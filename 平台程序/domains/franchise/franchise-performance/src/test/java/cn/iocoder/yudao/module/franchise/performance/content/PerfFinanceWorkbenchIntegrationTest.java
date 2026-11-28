@@ -359,7 +359,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       INSERT INTO fr_fin_receipt(id,company_id,customer_id,project_id,amount_cents,status,received_date,source_type,source_ref)
       VALUES(41,?,1001,101,25000,'已登记','2026-11-10','engineering','legacy:101'),
             (42,?,1002,102,30000,'已登记','2026-11-21','business','sale:201:SIGN_AFTER'),
-            (43,?,1001,101,30000,'已登记','2026-12-01','engineering','legacy:101')
+            (43,?,1001,101,30000,'已登记','2099-12-31','engineering','legacy:101')
       """,org,org,org);
   jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES(51,?,41,2000,'已核实','2026-11-12','client')",org);
   jdbc.update("""
