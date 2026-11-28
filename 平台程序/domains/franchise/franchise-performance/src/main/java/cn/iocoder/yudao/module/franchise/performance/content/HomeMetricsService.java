@@ -221,7 +221,7 @@ public class HomeMetricsService {
                     WHERE f.company_id=r.company_id AND f.receipt_id=r.id AND f.date<=(SELECT today FROM cfg)),0)
               END),0)::bigint collected
             FROM fr_eng_collection x
-            LEFT JOIN receipts r ON r.id=x.receipt_id AND r.company_id=x.company_id AND r.status='已登记' AND NOT r.deleted
+            LEFT JOIN receipts r ON r.id=x.receipt_id AND r.company_id=x.company_id AND r.status='已登记' AND r.received_date<=(SELECT today FROM cfg) AND NOT r.deleted
             WHERE x.company_id=p.company_id AND x.project_id=p.id AND x.stage=t.stage AND x.occurred_at<=(SELECT today FROM cfg)
           ) collected
           WHERE (t.create_time AT TIME ZONE 'Asia/Shanghai')::date <= (SELECT today FROM cfg)
