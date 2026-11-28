@@ -316,7 +316,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var boss=fixture.post(fixture.store().orgId(),"boss",null);
   long org=boss.orgId(); var home=new HomeMetricsService(jdbc);
   jdbc.update("INSERT INTO fr_customer VALUES(1,?,'客户','', '2026-10-31 16:00:01+00')",org);
-  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status) VALUES(10,?,1,'SIGNED'),(20,?,1,'SIGNED')",org,org);
+  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(10,?,1,'SIGNED','2026-10-30'),(20,?,1,'SIGNED','2026-10-31')",org,org);
   jdbc.update("INSERT INTO fr_eng_project VALUES(11,?,NULL,1,'旧项目'),(12,?,10,1,'已绑定')",org,org);
   jdbc.update("INSERT INTO fr_sale_payment_stage(id,company_id,customer_id,contract_id,amount_cents,due_date,stage) VALUES(31,?,1,10,850,'2020-01-01','CAP_DONE'),(32,?,1,20,500,'2020-01-01','tail')",org,org);
   jdbc.update("""
