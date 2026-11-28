@@ -347,13 +347,14 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   createHomeTables();
   var boss=fixture.post(fixture.store().orgId(),"boss",null);
   long org=boss.orgId();
-  jdbc.update("INSERT INTO fr_customer VALUES(1001,?,'旧客户','', '2026-10-01 00:00:00+08'),(1002,?,'转签客户','', '2026-10-01 00:00:00+08')",org,org);
-  jdbc.update("INSERT INTO fr_eng_project VALUES(101,?,NULL,1001,'旧项目'),(102,?,NULL,1002,'转签项目')",org,org);
+  jdbc.update("INSERT INTO fr_customer VALUES(1001,?,'旧客户','', '2026-10-01 00:00:00+08'),(1002,?,'转签客户','', '2026-10-01 00:00:00+08'),(1003,?,'已签后作废客户','', '2026-10-01 00:00:00+08')",org,org,org);
+  jdbc.update("INSERT INTO fr_eng_project VALUES(101,?,NULL,1001,'旧项目'),(102,?,NULL,1002,'转签项目'),(103,?,NULL,1003,'已签后作废项目')",org,org,org);
   jdbc.update("""
       INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents,create_time)
       VALUES(31,?,101,'START',100000,'2026-10-02 00:00:00+08'),
-            (32,?,102,'START',100000,'2026-10-02 00:00:00+08')
-      """,org,org);
+            (32,?,102,'START',100000,'2026-10-02 00:00:00+08'),
+            (33,?,103,'START',200000,'2026-10-02 00:00:00+08')
+      """,org,org,org);
   jdbc.update("""
       INSERT INTO fr_fin_receipt(id,company_id,customer_id,project_id,amount_cents,status,received_date,source_type,source_ref)
       VALUES(41,?,1001,101,25000,'已登记','2026-11-10','engineering','legacy:101'),
@@ -364,12 +365,18 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at)
       VALUES(?,101,'START',25000,41,'2026-11-10'),(?,101,'START',5000,NULL,'2026-11-11')
       """,org,org);
-  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(201,?,1002,'SIGNED','2026-11-03')",org);
+  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(201,?,1002,'SIGNED','2026-11-03'),(203,?,1003,'VOIDED','2026-11-03')",org,org);
   jdbc.update("""
-      INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,amount_cents,due_date,customer_id,stage)
-      VALUES(301,?,201,120000,'2026-12-20',1002,'SIGN_AFTER')
-      """,org);
+      INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,amount_cents,due_date,customer_id,stage,deleted)
+      VALUES(301,?,201,120000,'2026-12-20',1002,'SIGN_AFTER',false),
+            (303,?,203,200000,'2026-12-20',1003,'SIGN_AFTER',true)
+      """,org,org);
   jdbc.update("INSERT INTO fr_sale_stage_receipt(company_id,contract_id,stage_id,receipt_id,amount_cents) VALUES(?,201,301,42,30000)",org);
+  jdbc.update("""
+      INSERT INTO pf_command_event(domain,aggregate_type,aggregate_id,org_id,revision,command,occurred_at)
+      VALUES('franchise','fr-sale-contract',203,?,1,'sale-contract-sign','2026-11-03 10:00:00+08'),
+            ('franchise','fr-sale-contract',203,?,2,'sale-contract-void','2026-11-15 10:00:00+08')
+      """,org,org);
 
   var home=new HomeMetricsService(jdbc);
   var legacy=home.detail(boss,"owner","2026-11","receivable",1);
