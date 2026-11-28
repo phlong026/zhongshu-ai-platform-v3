@@ -402,6 +402,20 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(((Number)newSummary.get("paid_cents")).longValue()).isEqualTo(86000);
   assertThat(new FinProjectLedgerService(jdbc).page(post.orgId(),project,1,20).summary().paidCents()).isEqualTo(86000);
  }
+ @Test void exactFiveHundredBookRowsAreNotMarkedTruncatedButFiveHundredOneAre(){
+  for(int count:List.of(500,501)) {
+   long book=workbench.createBook(post,"ledger-boundary-"+count,bookCommand("账本边界"+count));
+   var rows=new ArrayList<Object[]>();
+   for(int i=0;i<count;i++) rows.add(new Object[]{com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),post.orgId(),book,post.userId(),LocalDate.now()});
+   jdbc.batchUpdate("""
+       INSERT INTO fr_fin_receipt(id,company_id,book_id,registrar_user_id,received_date,source_type,name,category,amount_cents,status)
+       VALUES(?,?,?,?,?,'manual','边界收款','其他收款',1,'已登记')
+       """,rows);
+   var ledger=workbench.ledger(post.orgId(),"book:"+book);
+   assertThat((List<?>)ledger.get("entries")).hasSize(Math.min(count,500));
+   assertThat(ledger.get("truncated")).isEqualTo(count>500);
+  }
+ }
  @Test void employeeBalancesRemainInTheirBookAfter501And1001CashEntries(){
   for(int count:List.of(501,1001)) {
    long book=workbench.createBook(post,"large-book-"+count,bookCommand("完整员工往来"+count));
