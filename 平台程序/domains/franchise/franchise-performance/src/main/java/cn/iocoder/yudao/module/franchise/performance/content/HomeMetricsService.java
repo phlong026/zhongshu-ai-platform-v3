@@ -160,6 +160,40 @@ public class HomeMetricsService {
              (r.source_type='manual' AND COALESCE(r.source_ref,'') NOT LIKE 'employee-recovery:%')) customer_receipt
           FROM fr_fin_receipt r WHERE r.company_id=(SELECT org FROM cfg)
         ),
+        signed_history AS (
+          SELECT c.id,c.company_id,c.customer_id,
+                 (v.occurred_at AT TIME ZONE 'Asia/Shanghai')::date AS void_date
+          FROM fr_sale_contract c
+          LEFT JOIN LATERAL (
+            SELECT e.revision,e.occurred_at FROM pf_command_event e
+            WHERE c.status='VOIDED' AND e.domain='franchise' AND e.aggregate_type='fr-sale-contract'
+              AND e.aggregate_id=c.id AND e.org_id=c.company_id AND e.command='sale-contract-void'
+            ORDER BY e.revision LIMIT 1
+          ) v ON true
+          WHERE c.company_id=(SELECT org FROM cfg) AND NOT c.deleted
+            AND c.signed_date<=(SELECT today FROM cfg)
+            AND (c.status='SIGNED' OR (v.revision IS NOT NULL AND EXISTS (
+              SELECT 1 FROM pf_command_event e
+              WHERE e.domain='franchise' AND e.aggregate_type='fr-sale-contract'
+                AND e.aggregate_id=c.id AND e.org_id=c.company_id AND e.command='sale-contract-sign'
+                AND e.revision<v.revision
+            )))
+        ),
+        sale_terms AS (
+          SELECT s.id,s.company_id,s.contract_id,s.customer_id,s.stage,
+                 CASE WHEN h.stage_id IS NULL THEN s.amount_cents ELSE h.amount_cents END AS amount_cents,
+                 CASE WHEN h.stage_id IS NULL THEN s.due_date ELSE h.due_date END AS due_date
+          FROM signed_history c
+          JOIN fr_sale_payment_stage s ON s.contract_id=c.id AND s.company_id=c.company_id
+          LEFT JOIN LATERAL (
+            SELECT h.stage_id,h.amount_cents,h.due_date,h.deleted
+            FROM fr_sale_stage_before_change h
+            WHERE h.company_id=s.company_id AND h.stage_id=s.id AND h.effective_on>(SELECT today FROM cfg)
+            ORDER BY h.effective_on,h.contract_revision LIMIT 1
+          ) h ON true
+          WHERE (c.void_date IS NULL OR c.void_date>(SELECT today FROM cfg))
+            AND NOT COALESCE(h.deleted,CASE WHEN c.void_date IS NOT NULL THEN false ELSE s.deleted END)
+        ),
         cash AS (
           SELECT r.id::text id,r.name title,'已登记收款' subtitle,r.received_date date,r.amount_cents amount,'receipt'::text source_type,r.id::text source_id,COALESCE(r.customer_id,p.customer_id)::text customer_id,r.project_id::text project_id,'RECEIPT' kind,(r.voucher_file_id IS NULL OR NULLIF(trim(r.transaction_no),'') IS NULL) missing,r.customer_receipt
           FROM receipts r LEFT JOIN fr_eng_project p ON p.id=r.project_id AND p.company_id=r.company_id WHERE r.company_id=(SELECT org FROM cfg) AND r.status='已登记' AND NOT r.deleted
@@ -172,9 +206,9 @@ public class HomeMetricsService {
           SELECT s.stage stage_code,s.id::text id,s.id::text stage_id,c.name title,CASE s.stage WHEN 'SIGN_AFTER' THEN '签约后收款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款' WHEN 'tail' THEN '交付尾款' ELSE s.stage END subtitle,s.due_date date,
           GREATEST(0,s.amount_cents-COALESCE(collected.collected,0))::bigint amount,
           'receivable'::text source_type,s.contract_id::text source_id,c.id::text customer_id,(SELECT p.id::text FROM projects p WHERE p.effective_contract_id=s.contract_id ORDER BY p.id LIMIT 1) project_id
-          FROM fr_sale_payment_stage s LEFT JOIN (
+          FROM sale_terms s LEFT JOIN (
         """+UnifiedStageAccountPort.STAGE_NET+"""
-          ) collected ON collected.stage_id=s.id AND collected.company_id=s.company_id JOIN fr_sale_contract k ON k.id=s.contract_id AND k.company_id=s.company_id JOIN customers c ON c.id=s.customer_id AND c.company_id=s.company_id WHERE k.status='SIGNED' AND NOT k.deleted AND NOT s.deleted
+          ) collected ON collected.stage_id=s.id AND collected.company_id=s.company_id JOIN customers c ON c.id=s.customer_id AND c.company_id=s.company_id
           UNION ALL
           SELECT t.stage stage_code,t.id::text id,t.id::text stage_id,p.name title,
                  ('工程约定收款 · '||COALESCE(t.stage,'未分类'))::text subtitle,NULL::date date,
@@ -192,14 +226,13 @@ public class HomeMetricsService {
           ) collected
           WHERE (t.create_time AT TIME ZONE 'Asia/Shanghai')::date <= (SELECT today FROM cfg)
             AND NOT EXISTS (
-              SELECT 1 FROM fr_sale_contract k WHERE k.company_id=p.company_id AND k.status='SIGNED' AND NOT k.deleted
+              SELECT 1 FROM signed_history k WHERE k.company_id=p.company_id
                 AND (k.id=p.sale_contract_id OR (p.sale_contract_id IS NULL AND k.customer_id=p.customer_id))
             )
             AND NOT EXISTS (
               SELECT 1 FROM fr_eng_collection x
               JOIN fr_sale_stage_receipt a ON a.receipt_id=x.receipt_id AND a.company_id=x.company_id
-              JOIN fr_sale_payment_stage s ON s.id=a.stage_id AND s.company_id=a.company_id AND NOT s.deleted
-              JOIN fr_sale_contract k ON k.id=s.contract_id AND k.company_id=s.company_id AND k.status='SIGNED' AND NOT k.deleted
+              JOIN sale_terms s ON s.id=a.stage_id AND s.company_id=a.company_id
               WHERE x.project_id=p.id AND x.company_id=p.company_id AND x.occurred_at<=(SELECT today FROM cfg)
             )
         ),
