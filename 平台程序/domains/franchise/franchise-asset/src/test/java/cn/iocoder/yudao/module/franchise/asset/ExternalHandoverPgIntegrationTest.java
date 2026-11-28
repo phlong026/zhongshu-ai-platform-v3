@@ -433,6 +433,13 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry(customer,"ACCEPTED");
         verify(settlement,never()).ensureInitialPayable(anyLong(),anyInt(),any());
         verify(settlement,never()).ensureTailPayable(anyLong(),anyInt(),any());
+
+        // 工程归档只是生命周期状态，不得撤销已经发生且凭据有效的实际开工事实。
+        jdbc.update("UPDATE fr_eng_project SET status='ARCHIVED' WHERE id=?",project);
+        var archived=reads.readAuthorized(tenant,sales.orgId(),customer);
+        assertThat(archived.completedCount()).isEqualTo(8);
+        assertThat(archived.steps().get(7).status()).isEqualTo("COMPLETED");
+        assertThat(archived.steps().get(7).fields()).containsEntry("actualStartAt",today().toString());
     }
 
     @Test void pairedMiniProgramRegistersExternalResultsAndReceivesOneEngineeringProject() throws Exception {
