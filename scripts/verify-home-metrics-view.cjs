@@ -13,6 +13,10 @@ test('home opens start registration and the original tail installment',()=>{
  const route=require('../miniprogram/pages/home-metrics/source-url');
  const start=route({project_id:'7',source_type:'node',milestone:'START',source_id:'200'},'engineering','nextNodes','2026-11','engineer');
  assert.match(start,/id=7&view=start$/);
+ const legacyStart={project_id:'7',source_type:'project-receivable',stage_code:'START',stage_id:'79'};
+ const legacyTopping={project_id:'7',source_type:'project-receivable',stage_code:'TOPPING',stage_id:'80'};
+ assert.match(route(legacyStart,'owner','receivable','2026-11','boss'),/view=collection&stage=start$/);
+ assert.match(route(legacyTopping,'owner','receivable','2026-11','boss'),/view=collection&stage=topping$/);
  const row={project_id:'7',source_type:'project-receivable',stage_code:'tail',stage_id:'81'};
  assert.match(route(row,'owner','projectDue','2026-11','boss'),/view=collection&stage=tail$/);
  assert.match(route(row,'finance','projectDue','2026-11','finance'),/homeStage=81$/);
