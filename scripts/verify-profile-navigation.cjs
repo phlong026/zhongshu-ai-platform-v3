@@ -643,6 +643,21 @@ test('老板客户与创作独立页保持原路由，不错误映射成业务�
   assert.deepEqual(navigation, [{ kind: 'navigateTo', url: '/pages/creation/index?editor=1' }]);
 });
 
+test('总部业务查询复用原只读页，切岗后不可沿旧入口进入', () => {
+  reset('hq-admin');
+  const post = {postId:42,userId:701,orgId:7,orgType:'headquarters',roleCode:'hq-admin'};
+  auth.savePosts([post]); auth.switchPost(42);
+  const profile = require('../miniprogram/pages/profile/profile-page')(4);
+  profile.openHeadquartersQuery();
+  assert.equal(navigation.length,1);
+  assert.equal(navigation[0].url,'/pages/headquarters/index?section=overview');
+  for (const change of [{roleCode:'finance'},{roleCode:'hq-admin',orgType:'store'},{roleCode:'sales',orgType:'store'}]) {
+    auth.savePosts([{...post,...change}]);
+    profile.openHeadquartersQuery();
+    assert.equal(navigation.length,1,'旧总部入口必须复核当前真实身份');
+  }
+});
+
 test('管理入口按独立的管理台配置复制，未配置时不拼接口地址', () => {
   reset('hq-admin');
   auth.savePosts([{postId:42,userId:701,orgId:7,orgType:'headquarters',roleCode:'hq-admin'}]);

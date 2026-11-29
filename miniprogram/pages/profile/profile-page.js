@@ -89,6 +89,11 @@ module.exports = function (tabIndex) {
   return {
     data: { loggedIn: false, name: '', role: '', company: '', avatar: '/assets/account-avatar.jpg', profileLoading: false, profileError: '', unread: 0, announcementTitle: '', ...emptyCourse(), learningAvailable: false, learningLoading: false, learningError: '', engineeringProfile: false, ownerProfile: false, headquartersProfile: false, showStoreServices: false, entries: [], managementEntries: [] },
     logout() { return require('../../utils/session-actions').logout(); },
+    openHeadquartersQuery() {
+      const post = auth.currentApiPost();
+      if (!profileScope() || !canViewAllStores(post) || post.roleCode !== 'hq-admin') return;
+      return require('../../utils/page-navigation').open('/pages/headquarters/index?section=overview');
+    },
     onHide() { this.__profileHidden = true; this.__profileFlight = null; },
     onUnload() { this.onHide(); },
     onShow() {

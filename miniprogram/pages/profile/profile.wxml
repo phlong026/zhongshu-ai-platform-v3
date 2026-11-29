@@ -129,6 +129,7 @@
       </button>
     </view>
     <view wx:if="{{headquartersProfile}}" class="hq-profile-utilities">
+      <button bindtap="openHeadquartersQuery">业务查询</button>
       <button data-action="messages" bindtap="open">消息<text wx:if="{{unread>0}}" class="hq-unread-count">{{unread>99?'99+':unread}}</text></button>
       <button data-action="privacy" bindtap="open">账号与隐私</button>
       <button bindtap="logout">退出登录</button>
