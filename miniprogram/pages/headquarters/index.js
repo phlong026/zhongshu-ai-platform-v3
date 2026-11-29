@@ -30,7 +30,7 @@ Page({
     if (this._filterScope !== ticket.scope) this._filters = {};
     this._filterScope = ticket.scope;
     this._section = this._section || (['finance', 'finance-lead'].includes(post.roleCode) ? 'finance' : 'overview');
-    this.setData({ loading: true, section: this._section, activeIndex: this._section === 'books' ? 22 : 21 });
+    this.setData({ loading: true, section: this._section, activeIndex: post.roleCode === 'hq-admin' ? 4 : this._section === 'books' ? 22 : 21 });
     try {
       const context = await api.context();
       if (!S.context(this, ticket, context)) return;
@@ -88,7 +88,7 @@ Page({
     if (!M.SECTIONS.some(item => item.key === section) || !this._hqContext) return;
     this._section = section; this.options.section = section;
     this._filters = { brandId: this._filters.brandId, companyId: this._filters.companyId };
-    this.setData({ section, activeIndex: section === 'books' ? 22 : 21 }); this.syncChoices();
+    this.setData({ section, activeIndex: S.current()?.roleCode === 'hq-admin' ? 4 : section === 'books' ? 22 : 21 }); this.syncChoices();
     return this.loadContent();
   },
   selectFinance(event) {
@@ -177,6 +177,6 @@ Page({
     const section = tab.key === 'headquarters-books' ? 'books' : S.current()?.roleCode === 'hq-admin' ? 'overview' : 'finance';
     this.selectSection({ currentTarget: { dataset: { section } } }); return true;
   },
-  hasWorkspaceSubpage() { return !['overview', 'books', 'finance'].includes(this.data.section); },
+  hasWorkspaceSubpage() { return S.current()?.roleCode === 'hq-admin' || !['overview', 'books', 'finance'].includes(this.data.section); },
   identity() { navigation.open('/pages/account/index?view=identity'); }
 });

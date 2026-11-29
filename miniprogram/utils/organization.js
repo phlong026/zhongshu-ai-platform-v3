@@ -10,7 +10,17 @@ function navigation(c){
  const base=[{key:'home',text:'首页',index:0},{key:'business',text:'业务',index:1},{key:'engineering',text:'工程',index:2},{key:'management',text:!guest&&['finance','finance-lead'].includes(c.role)?'财务':'管理',index:3},{key:'profile',text:'我的',index:4}];
  let tabs;
  if(guest)tabs=[base[0],base[4]];
- else if(c.active&&c.api&&headquartersReader(c))tabs=[{key:'headquarters-home',text:'总部',index:21,icon:'home',native:false,url:'/pages/headquarters/index?section='+(c.role==='hq-admin'?'overview':'finance')},{key:'headquarters-books',text:'账本',index:22,icon:'management',native:false,url:'/pages/headquarters/index?section=books'},c.role==='hq-admin'?base[4]:{...base[4],native:false,url:'/pages/admin/finance-desk/index?view=profile'}];
+ else if(c.active&&c.api&&headquartersReader(c)){
+  tabs=c.role==='hq-admin'?[
+   {key:'headquarters-workbench',text:'工作台',index:21,icon:'home',native:false,url:'/pages/headquarters/workbench'},
+   {key:'headquarters-franchises',text:'加盟商',index:22,icon:'business',native:false,url:'/pages/headquarters/franchises'},
+   base[4]
+  ]:[
+   {key:'headquarters-home',text:'总部',index:21,icon:'home',native:false,url:'/pages/headquarters/index?section=finance'},
+   {key:'headquarters-books',text:'账本',index:22,icon:'management',native:false,url:'/pages/headquarters/index?section=books'},
+   {...base[4],native:false,url:'/pages/admin/finance-desk/index?view=profile'}
+  ];
+ }
  else if(!c.active||c.role==='hq-admin')tabs=[base[4]];
  else if(boss)tabs=[['home','工作台','home','/pages/admin/home/index',false],['business','业务','business','/pages/business/index',true],['engineering','工程','engineering','/pages/engineering/index',true],['profile','我的','profile','/pages/profile/index',true]].map(t=>c.orgType==='store'&&['business','engineering'].includes(t[0])?[t[0],t[1],t[2],'/pages/admin/department/index?area='+t[0],false]:t).map((t,i)=>({key:'owner-'+t[0],text:t[1],icon:t[2],index:t[0]==='profile'?4:10+i,url:t[3],native:t[4]}));
  else if(['sales','sales-lead'].includes(c.role))tabs=[{key:'business',text:'首页',index:1,icon:'home'},{key:'creation',text:'创作',index:5,icon:'business',url:'/pages/home/index',native:true},{key:'customers',text:'客户',index:7,customIcon:'/assets/team.png',url:'/pages/management/index',native:true},base[4]];

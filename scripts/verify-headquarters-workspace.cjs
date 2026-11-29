@@ -88,7 +88,13 @@ async function setup(role = 'hq-admin', orgType = 'headquarters') {
 test('总部三种实际岗位进入只读工作台，门店财务和旧设计岗位不扩权', async () => {
   for (const role of ['hq-admin', 'finance', 'finance-lead']) {
     const env = await setup(role), nav = O.navigation(O.apiContext(env.post));
-    assert.equal(nav.tabs[0].url, HOME + '?section=' + (role === 'hq-admin' ? 'overview' : 'finance'));
+    if (role === 'hq-admin') {
+      assert.deepEqual(nav.tabs.map(({text,url}) => [text,url]), [
+        ['工作台', '/pages/headquarters/workbench'], ['加盟商', '/pages/headquarters/franchises'], ['我的', '/pages/profile/index']
+      ]);
+    } else {
+      assert.deepEqual(nav.tabs.slice(0,2).map(tab => tab.url), [HOME + '?section=finance', HOME + '?section=books']);
+    }
     const page = await env.open(HOME, 'reLaunch');
     assert.equal(page.data.ready, true); assert.equal(page.data.section, role === 'hq-admin' ? 'overview' : 'finance');
     assert.equal(page.data.roleName, O.roles[role]);
