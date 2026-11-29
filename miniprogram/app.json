@@ -49,6 +49,7 @@
         "training/index",
         "store-map/index",
         "store-profile/index",
+        "settings/index",
         "announcements/index",
         "announcements/detail"
       ],

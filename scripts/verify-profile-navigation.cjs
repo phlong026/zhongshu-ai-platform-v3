@@ -643,6 +643,21 @@ test('老板客户与创作独立页保持原路由，不错误映射成业务�
   assert.deepEqual(navigation, [{ kind: 'navigateTo', url: '/pages/creation/index?editor=1' }]);
 });
 
+test('总部业务查询复用原只读页，切岗后不可沿旧入口进入', () => {
+  reset('hq-admin');
+  const post = {postId:42,userId:701,orgId:7,orgType:'headquarters',roleCode:'hq-admin'};
+  auth.savePosts([post]); auth.switchPost(42);
+  const profile = require('../miniprogram/pages/profile/profile-page')(4);
+  profile.openHeadquartersQuery();
+  assert.equal(navigation.length,1);
+  assert.equal(navigation[0].url,'/pages/headquarters/index?section=overview');
+  for (const change of [{roleCode:'finance'},{roleCode:'hq-admin',orgType:'store'},{roleCode:'sales',orgType:'store'}]) {
+    auth.savePosts([{...post,...change}]);
+    profile.openHeadquartersQuery();
+    assert.equal(navigation.length,1,'旧总部入口必须复核当前真实身份');
+  }
+});
+
 test('管理入口按独立的管理台配置复制，未配置时不拼接口地址', () => {
   reset('hq-admin');
   auth.savePosts([{postId:42,userId:701,orgId:7,orgType:'headquarters',roleCode:'hq-admin'}]);
@@ -658,15 +673,25 @@ test('管理入口按独立的管理台配置复制，未配置时不拼接口�
       ['https://admin.example','https://admin.example']
     ]) {
       env.ADMIN_WEB_BASE=base;
-      for (const [label,suffix] of [['公告管理','/platform-announcements'],['加盟商名录','/platform-org/onboard']]) {
+      for (const [label,suffix] of [['公告管理','/platform-announcements'],['加盟商名录','/platform-org/onboard'],['账号与岗位','/platform-org/onboard']]) {
         profile.open({currentTarget:{dataset:{admin:label}}});
         assert.equal(copies.at(-1),expected+suffix);
       }
     }
-    assert.equal(copies.length,4);
+    assert.equal(copies.length,6);
+    let modal;
+    wx.showModal=options=>{modal=options;};
+    profile.open({currentTarget:{dataset:{admin:'账号与岗位'}}});
+    assert.match(modal.content,/成员与岗位/);
+    auth.savePosts([{postId:42,userId:701,orgId:7,orgType:'headquarters',roleCode:'finance'}]);
+    modal.success({confirm:true});
+    assert.equal(copies.length,6,'岗位变化后不再复制旧管理入口');
+    profile.open({currentTarget:{dataset:{admin:'账号与岗位'}}});
+    assert.equal(copies.length,6,'总部财务不获得管理员入口');
+    auth.savePosts([{postId:42,userId:701,orgId:7,orgType:'headquarters',roleCode:'hq-admin'}]);
     env.ADMIN_WEB_BASE='';
     profile.open({currentTarget:{dataset:{admin:'公告管理'}}});
-    assert.equal(copies.length,4);
+    assert.equal(copies.length,6);
     assert.match(toasts.at(-1),/管理台地址未配置/);
   } finally {
     env.ADMIN_WEB_BASE=original;

@@ -1,8 +1,20 @@
 <template name="profile">
-<view class="page profile-page {{nested?'profile-nested':''}}">
-  <brand-header title="我的" divider="{{true}}" branded="{{true}}"/>
+<view class="page profile-page {{nested?'profile-nested':''}} {{headquartersProfile?'profile-headquarters':''}}">
+  <brand-header title="我的" fixed="{{headquartersProfile}}" divider="{{true}}" branded="{{true}}"/>
   <view class="content">
     <view wx:if="{{loggedIn}}" class="profile-card">
+      <block wx:if="{{headquartersProfile}}">
+        <button class="hq-profile-person" data-action="profile" bindtap="open" aria-label="查看和编辑个人资料">
+          <image class="profile-avatar" src="{{avatar}}" mode="aspectFill"/>
+          <view class="profile-info">
+            <text class="profile-name">{{name||(profileLoading?'资料加载中…':'个人资料')}}</text>
+            <text class="profile-organization">{{identityRole}}<text wx:if="{{identityOrganization}}"> | {{identityOrganization}}</text></text>
+            <text wx:if="{{profileError}}" class="profile-organization">{{profileError}}</text>
+          </view>
+        </button>
+        <button class="hq-profile-switch" data-action="identity" bindtap="open"><text>切换身份</text></button>
+      </block>
+      <block wx:else>
       <image class="profile-avatar" src="{{avatar}}" mode="aspectFill"/>
       <view class="profile-info">
         <view class="profile-name-row">
@@ -16,6 +28,7 @@
         <text wx:if="{{profileError}}" class="profile-organization">{{profileError}}</text>
       </view>
       <button class="text-link profile-action" data-action="profile" bindtap="open">个人资料<view class="chevron"/></button>
+      </block>
     </view>
     <button wx:else class="profile-card guest-card" data-action="login" bindtap="open">
       <image class="profile-avatar" src="/assets/account-guest-avatar.jpg" mode="aspectFill"/>
@@ -28,12 +41,12 @@
         <image src="/assets/icons/profile-megaphone.svg" mode="aspectFit"/>
         <view class="row-body">
           <text class="announcement-title">公司公告</text>
-          <text wx:if="{{!loggedIn||announcementTitle}}" class="announcement-preview">{{loggedIn?announcementTitle:"登录后查看"}}</text>
+          <text wx:if="{{!loggedIn||announcementTitle||headquartersProfile}}" class="announcement-preview">{{!loggedIn?"登录后查看":announcementTitle||"查看总部发布的公告"}}</text>
         </view>
         <view class="chevron"/>
       </button>
     </view>
-    <view wx:if="{{loggedIn}}" class="section service-section message-section">
+    <view wx:if="{{loggedIn&&!headquartersProfile}}" class="section service-section message-section">
       <button class="service-row" data-action="messages" bindtap="open">
         <image src="/assets/account-message.jpg" mode="aspectFit"/>
         <text class="row-body">消息</text>
@@ -41,7 +54,15 @@
         <view class="chevron"/>
       </button>
     </view>
-    <view wx:if="{{loggedIn&&(!showAdminMap||managementEntries.length)}}" class="section service-section management-section">
+    <view wx:if="{{headquartersProfile}}" class="section service-section hq-management-section">
+      <view class="section-heading"><text class="section-title">管理服务</text></view>
+      <view class="two-grid">
+        <button wx:for="{{managementEntries}}" wx:key="text" class="tile" data-admin="{{item.admin}}" data-action="{{item.action}}" bindtap="open">
+          <image src="{{item.icon}}" mode="aspectFit"/><text>{{item.text}}</text><view class="chevron"/>
+        </button>
+      </view>
+    </view>
+    <view wx:elif="{{loggedIn&&(!showAdminMap||managementEntries.length)}}" class="section service-section management-section">
       <view class="section-heading"><text class="section-title">{{showAdminMap?'平台管理':ownerProfile?'门店管理':'岗位工作'}}</text></view>
       <button wx:if="{{!showAdminMap}}" class="service-row" data-action="performance" bindtap="open">
         <image src="/assets/account-chart.jpg" mode="aspectFit"/>
@@ -65,7 +86,7 @@
         <button class="tile" data-action="academy" bindtap="open"><image src="/assets/icons/profile-graduation-cap.svg" mode="aspectFit"/><text>商学院</text><view class="chevron"/></button>
       </view>
     </view>
-    <view wx:elif="{{showAdminMap}}" class="section service-section">
+    <view wx:elif="{{showAdminMap&&!headquartersProfile}}" class="section service-section">
       <view class="section-heading"><text class="section-title">总部工具</text></view>
       <button class="service-row" data-action="storeMap" bindtap="open">
         <image src="/assets/icons/map-pin.svg" mode="aspectFit"/><text class="row-body">加盟商地图</text><text class="text-link">全品牌</text><view class="chevron"/>
@@ -80,11 +101,15 @@
         <image class="course-image" src="{{courseImage}}" mode="aspectFill"/>
         <view class="course-info">
           <text class="course-title">{{courseTitle}}</text>
-          <block wx:if="{{loggedIn}}">
+          <block wx:if="{{loggedIn&&!headquartersProfile}}">
             <text class="course-status">已完成{{progress.completed}}/{{progress.total}}节<text wx:if="{{learningLoading||learningError}}"> · {{learningLoading?'更新中…':'更新失败'}}</text></text>
             <view class="progress-track"><view class="progress-value" style="width:{{progress.percent}}%"/></view>
           </block>
-          <text class="continue">{{loggedIn?'继续学习':'登录后学习'}}</text>
+          <block wx:if="{{headquartersProfile}}">
+            <text class="course-status">{{courseSummary||('已完成'+progress.completed+'/'+progress.total+'节')}}</text>
+            <text wx:if="{{learningLoading||learningError}}" class="course-status">{{learningLoading?'更新中…':'更新失败'}}</text>
+          </block>
+          <text class="continue">{{!loggedIn?'登录后学习':!headquartersProfile?'继续学习':progress.total>0&&progress.completed>=progress.total?'回顾课程':progress.completed>0?'继续学习':'开始学习'}}</text>
         </view>
       </button>
       <view wx:else class="course-status">{{learningLoading?'课程加载中…':learningError||'当前岗位暂无已开放课程'}}</view>
@@ -98,9 +123,24 @@
         <image src="/assets/account-headset.jpg" mode="aspectFit"/>
         <text class="row-body">帮助与反馈</text><view class="chevron"/>
       </button>
-      <button class="service-row" data-action="{{loggedIn?'privacy':'policy'}}" bindtap="open">
+      <button class="service-row" data-action="{{loggedIn&&!headquartersProfile?'privacy':'policy'}}" bindtap="open">
         <image src="/assets/account-shield.jpg" mode="aspectFit"/>
-        <text class="row-body">{{loggedIn?'账号与隐私':'隐私政策'}}</text><view class="chevron"/>
+        <text class="row-body">{{loggedIn&&!headquartersProfile?'账号与隐私':'隐私政策'}}</text><view class="chevron"/>
+      </button>
+    </view>
+    <view wx:if="{{headquartersProfile}}" class="section service-section">
+      <button class="service-row" bindtap="openHeadquartersQuery">
+        <image src="/assets/account-chart.jpg" mode="aspectFit"/>
+        <text class="row-body">业务查询</text><view class="chevron"/>
+      </button>
+      <button class="service-row" data-action="messages" bindtap="open">
+        <image src="/assets/account-message.jpg" mode="aspectFit"/>
+        <text class="row-body">消息</text>
+        <text wx:if="{{unread>0}}" class="message-count">{{unread>99?'99+':unread}}</text><view class="chevron"/>
+      </button>
+      <button class="service-row" data-action="settings" bindtap="open">
+        <image src="/assets/settings.png" mode="aspectFit"/>
+        <text class="row-body">设置</text><view class="chevron"/>
       </button>
     </view>
     <button wx:if="{{loggedIn}}" class="section profile-logout" bindtap="logout">退出登录</button>

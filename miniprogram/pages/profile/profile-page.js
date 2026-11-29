@@ -14,6 +14,7 @@ const TEAM = { 'sales-lead': ['业务团队', 'business-team'], 'project-manager
 const account = (view, extra = '') => '/pages/account/index?view=' + view + extra;
 const ACTIONS = {
   login: () => account('login'), profile: () => account('profile'), messages: () => account('messages'),
+  settings: () => '/pages/account/settings/index',
   announcements: () => '/pages/account/announcements/index',
   performance: (engineering, id, owner) => '/pages/admin/tasks/index?view=' + (owner ? 'team' : 'mine'),
   identity: () => account('identity'), help: () => account('help'), privacy: () => account('privacy'), policy: () => account('policy'), agreement: () => account('agreement'),
@@ -26,8 +27,13 @@ const ACTIONS = {
 };
 // actions that need a signed-in account
 const LOGIN_ONLY = ['profile','messages','announcements','performance','services','selection','storeMap','academy','learning','resources','course'];
-const ADMIN_LINKS = { '公告管理':'/platform-announcements', '加盟商名录':'/platform-org/onboard' };
-const emptyCourse = () => ({ courseId: '', courseTitle: '', courseImage: '', progress: { completed: 0, total: 0, percent: 0 } });
+const ADMIN_LINKS = { '公告管理':'/platform-announcements', '加盟商名录':'/platform-org/onboard', '账号与岗位':'/platform-org/onboard' };
+const ADMIN_GUIDANCE = {
+  '公告管理': '请在浏览器登录平台管理台办理公告发布和下架。',
+  '加盟商名录': '请在浏览器使用有加盟商名录权限的管理台账号登录，再打开「加盟商名录」标签。',
+  '账号与岗位': '请在浏览器使用已授权的管理台账号登录，在「已开通组织 → 详情 → 成员与岗位」查看账号与任职。可办理的操作以管理台权限为准。'
+};
+const emptyCourse = () => ({ courseId: '', courseTitle: '', courseSummary: '', courseImage: '', progress: { completed: 0, total: 0, percent: 0 } });
 const denied = error => error && (error.postInvalid || [401,403].includes(Number(error.code)));
 const profileScope = () => {
   const key = apiScope();
@@ -35,13 +41,15 @@ const profileScope = () => {
 };
 const emptyPrivate = () => ({ ...emptyCourse(), name: '', avatar: Profile.emptyProfile().avatar, unread: 0, role: '', company: '',
   identityOrganization: '', identityRole: '', announcementTitle: '', entries: [], managementEntries: [], profileLoading: false, learningLoading: false,
-  showAdminMap:false, showStoreMap:false });
+  showAdminMap:false, showStoreMap:false, headquartersProfile:false });
 
 function managementEntries(a) {
   if (!a.active) return [];
   if (a.api && a.orgType === 'headquarters' && a.role === 'hq-admin') return [
-    { text:'公告管理', icon:'/assets/icons/profile-megaphone.svg' },
-    { text:'加盟商名录', icon:'/assets/icons/profile-users.svg' }
+    { text:'加盟商管理', admin:'加盟商名录', icon:'/assets/account-shop.jpg' },
+    { text:'账号与岗位', admin:'账号与岗位', icon:'/assets/icons/profile-users.svg' },
+    { text:'品牌地图', action:'storeMap', icon:'/assets/icons/map-pin.svg' },
+    { text:'公告管理', admin:'公告管理', icon:'/assets/icons/profile-file-text.svg' }
   ];
   const X = require('../../utils/access');
   if (X.isBoss(a)) {
@@ -80,8 +88,13 @@ function entries(a) {
 
 module.exports = function (tabIndex) {
   return {
-    data: { loggedIn: false, name: '', role: '', company: '', avatar: '/assets/account-avatar.jpg', profileLoading: false, profileError: '', unread: 0, announcementTitle: '', ...emptyCourse(), learningAvailable: false, learningLoading: false, learningError: '', engineeringProfile: false, ownerProfile: false, showStoreServices: false, entries: [], managementEntries: [] },
+    data: { loggedIn: false, name: '', role: '', company: '', avatar: '/assets/account-avatar.jpg', profileLoading: false, profileError: '', unread: 0, announcementTitle: '', ...emptyCourse(), learningAvailable: false, learningLoading: false, learningError: '', engineeringProfile: false, ownerProfile: false, headquartersProfile: false, showStoreServices: false, entries: [], managementEntries: [] },
     logout() { return require('../../utils/session-actions').logout(); },
+    openHeadquartersQuery() {
+      const post = auth.currentApiPost();
+      if (!profileScope() || !canViewAllStores(post) || post.roleCode !== 'hq-admin') return;
+      return require('../../utils/page-navigation').open('/pages/headquarters/index?section=overview');
+    },
     onHide() { this.__profileHidden = true; this.__profileFlight = null; },
     onUnload() { this.onHide(); },
     onShow() {
@@ -97,6 +110,7 @@ module.exports = function (tabIndex) {
       const apiLoggedIn = !!apiPost, loggedIn = s.session.loggedIn || apiLoggedIn;
       const actor = apiLoggedIn ? { ...O.apiContext(apiPost), companyId: apiPost.orgId } : a;
       const storeProfile = actor.orgType === 'store', showAdminMap = canViewAllStores(apiPost);
+      const headquartersProfile = !!(actor.active && actor.api && showAdminMap && actor.role === 'hq-admin');
       const engineeringProfile = apiLoggedIn ? ['engineer','project-manager'].includes(apiPost.roleCode) : !!(a.active && O.has(a.role,'engineer'));
       const ownerProfile = apiLoggedIn ? ['boss','owner'].includes(apiPost.roleCode) : !!(a.active && require('../../utils/access').isBoss(a));
       const courses = Learning.coursesFor(actor.active ? actor.role : '');
@@ -106,11 +120,11 @@ module.exports = function (tabIndex) {
       const company = apiLoggedIn ? (apiPost.orgName || '') : (c ? c.name : '');
       const role = apiLoggedIn ? (O.roles[apiPost.roleCode] || apiPost.roleCode) : (A.roles[s.session.role] || '');
       this.setData({
-        identityOrganization: Profile.compactIdentity(company,''), identityRole: role === '总部管理员' ? '平台管理员' : role === '工程人员' ? '工程' : role,
+        identityOrganization: Profile.compactIdentity(company,''), identityRole: headquartersProfile ? '总部管理员' : role === '总部管理员' ? '平台管理员' : role === '工程人员' ? '工程' : role,
         ...(sameScope ? {} : { ...emptyCourse(), announcementTitle: '', courseId: course ? course.id : '',
           courseTitle: course ? course.name : '', courseImage: course ? (loggedIn ? course.image : '/assets/profile-management-course.jpg') : '', progress: { completed: 0, total: course ? course.lessons : 0, percent: 0 } }),
         learningAvailable: storeProfile || apiLoggedIn || !!course, learningLoading: apiLoggedIn, learningError: '',
-        engineeringProfile, ownerProfile, loggedIn, showStoreServices: !loggedIn || storeProfile || (actor.orgType === 'headquarters' && !showAdminMap),
+        engineeringProfile, ownerProfile, headquartersProfile, loggedIn, showStoreServices: !loggedIn || storeProfile || (actor.orgType === 'headquarters' && !showAdminMap),
         showAdminMap, showStoreMap: !loggedIn || storeProfile || showAdminMap,
         entries: entries(actor), managementEntries: managementEntries(actor),
         name: this.__profileDenied ? '' : s.profile.name, avatar: this.__profileDenied ? Profile.emptyProfile().avatar : s.profile.avatar, profileLoading: !!http.token(), profileError: '', role,
@@ -160,13 +174,13 @@ module.exports = function (tabIndex) {
       const courseRead = apiPost ? training.courses('').then(rows => {
         if (!alive()) return;
         const available = Array.isArray(rows) ? rows : Array.isArray(rows && rows.list) ? rows.list : [];
-        const next = available.find(c => c.completed > 0 && c.percent < 100) || available.find(c => ['boss','owner'].includes(apiPost.roleCode) && c.category === '经营管理') || available[0];
+        const next = available.find(c => c.completed > 0 && c.percent < 100) || available.find(c => (['boss','owner'].includes(apiPost.roleCode) || headquartersProfile) && c.category === '经营管理') || available[0];
         const cover = next ? JSON.stringify([next.id,next.coverVersionId]) : '';
         const fallback = next?.category === '经营管理' ? '/assets/profile-management-course.jpg' : A.courseImage;
         const image = cover && cover === this.__courseCover ? this.data.courseImage : fallback;
         this.__courseCover = cover;
         this.setData({ learningLoading: false, courseId: next ? next.id : '',
-          courseTitle: next ? next.title : '', courseImage: next ? image : '',
+          courseTitle: next ? next.title : '', courseSummary: next ? String(next.summary || next.category || '') : '', courseImage: next ? image : '',
           progress: { completed: next ? next.completed : 0, total: next ? next.lessons : 0, percent: next ? next.percent : 0 } });
         if (next && next.coverVersionId) return training.ticket(next.id,next.coverVersionId,'poster').then(async t => {
           if (!alive()) return;
@@ -183,6 +197,7 @@ module.exports = function (tabIndex) {
       let target = d.url;
       if (!target) {
         const action = d.action || (ACTIONS[d.view] ? d.view : ''), eng = this.data.engineeringProfile;
+        if (action === 'settings' && (!this.data.headquartersProfile || this.__profileKey !== profileScope())) return;
         if (action === 'storeMap' && !this.data.showStoreMap || action === 'performance' && this.data.showAdminMap) return;
         if (['services','selection','academy'].includes(action) && !this.data.showStoreServices) return;
         target = ACTIONS[action] ? ACTIONS[action](eng, d.id || (action === 'course' ? this.data.courseId : ''), this.data.ownerProfile) : d.view ? account(d.view, d.id ? '&id=' + encodeURIComponent(d.id) : '') : '';
@@ -205,7 +220,7 @@ function openAdmin(label) {
   const origin = parts && require('../../utils/fr-web-link').normalizeHost(parts[1]);
   if (!origin) return wx.showToast({title:'管理台地址未配置，请联系平台管理员',icon:'none'});
   const address = origin + parts[2] + ADMIN_LINKS[label];
-  wx.showModal({ title:label, content:label === '加盟商名录' ? '请在浏览器使用有加盟商名录权限的管理台账号登录，再打开「加盟商名录」标签。' : '请在浏览器登录平台管理台办理公告发布和下架。', confirmText:'复制地址',
+  wx.showModal({ title:label, content:ADMIN_GUIDANCE[label], confirmText:'复制地址',
     success:res => { if (res.confirm && scope === profileScope()) wx.setClipboardData({data:address}); }
   });
 }

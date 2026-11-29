@@ -41,3 +41,29 @@
 .progress-value{height:100%;background:#985523}
 .continue{align-self:flex-end;margin-top:auto;padding:2rpx 20rpx;border-radius:9rpx;background:#985523;color:var(--zs-card);font-size:24rpx;line-height:43rpx}
 .profile-page .profile-logout{width:100%;min-height:84rpx;line-height:82rpx;border:1rpx solid #d6bba7;color:var(--zs-brand)}
+
+/* Headquarters manager: reuse the account modules inside the confirmed three-tab layout. */
+.profile-page.profile-headquarters{background:var(--zs-bg)}
+.profile-headquarters .profile-card{min-height:180rpx;padding:20rpx 18rpx;gap:18rpx}
+.hq-profile-person{display:flex;align-items:center;gap:18rpx;flex:1;min-width:0;text-align:left}
+.profile-headquarters .profile-avatar{width:124rpx;height:124rpx;border-color:#eeeae5}
+.profile-headquarters .profile-name{font-size:38rpx;line-height:52rpx}
+.profile-headquarters .profile-organization{display:block;margin-top:5rpx;font-size:25rpx;line-height:34rpx}
+.hq-profile-switch{display:flex;align-items:center;flex:none;width:152rpx;min-height:88rpx;color:var(--zs-brand)}
+.hq-profile-switch>text{width:100%;padding:8rpx 12rpx;border:2rpx solid var(--zs-brand);border-radius:12rpx;font-size:28rpx;font-weight:600;line-height:36rpx;white-space:nowrap}
+.profile-headquarters .announcement-section .service-row{min-height:116rpx;gap:28rpx}
+.profile-headquarters .announcement-title{font-size:34rpx;line-height:46rpx;font-weight:700}
+.profile-headquarters .announcement-preview{font-size:25rpx;line-height:36rpx}
+.profile-headquarters .section-heading{min-height:76rpx;padding-top:8rpx}
+.profile-headquarters .section-title{font-size:34rpx;line-height:46rpx}
+.profile-headquarters .two-grid{gap:12rpx;padding:2rpx 0 24rpx}
+.profile-headquarters .tile{min-height:94rpx;padding:14rpx 18rpx;gap:18rpx;border-radius:14rpx}
+.profile-headquarters .tile image{width:50rpx;height:50rpx}
+.profile-headquarters .tile text{font-size:28rpx;line-height:40rpx}
+.profile-headquarters .course-card{min-height:196rpx;gap:18rpx;margin:0 0 20rpx}
+.profile-headquarters .course-image{width:39%;height:196rpx;min-height:196rpx}
+.profile-headquarters .course-info{padding:20rpx 12rpx 12rpx 0}
+.profile-headquarters .course-title{font-size:30rpx;line-height:42rpx;font-weight:700;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.profile-headquarters .course-status{font-size:25rpx;line-height:34rpx;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.profile-headquarters .continue{padding:4rpx 22rpx;font-size:24rpx;line-height:42rpx}
+.profile-headquarters .support-section .service-row{min-height:90rpx;font-size:31rpx}

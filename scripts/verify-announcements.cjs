@@ -64,7 +64,8 @@ test('所有加盟商岗位和总部代表岗位都能从我的打开公告列�
     assert.ok(profileText.indexOf('公司公告') < profileText.indexOf('学习培训'));
     assert.ok(profileText.indexOf('公司公告') < profileText.indexOf('消息'));
     assert.ok(profileText.indexOf('学习培训') < profileText.indexOf('帮助与反馈'));
-    assert.ok(profileText.indexOf('账号与隐私') < profileText.indexOf('退出登录'));
+    const accountEntry = role === 'hq-admin' ? '设置' : '账号与隐私';
+    assert.ok(profileText.includes(accountEntry) && profileText.indexOf(accountEntry) < profileText.indexOf('退出登录'));
     if (orgType === 'store') {
       const rendered = flat(env.render(page));
       const sections = rendered.map(node => node.attrs?.class || '');
@@ -74,11 +75,14 @@ test('所有加盟商岗位和总部代表岗位都能从我的打开公告列�
       assert.match(text(rendered[services].children), /展陈设计.*众墅甄选.*门店地图.*商学院/s);
       assert.match(text(rendered[training].children), /全部课程.*当前岗位暂无已开放课程.*学习资料/s);
     } else {
-      assert.match(profileText, /公司公告.*消息.*总部工具.*加盟商地图.*全品牌.*学习培训/s);
+      if (role === 'hq-admin') {
+        assert.match(profileText, /公司公告.*管理服务.*加盟商管理.*账号与岗位.*品牌地图.*公告管理.*学习培训.*帮助与反馈.*消息/s);
+      } else {
+        assert.match(profileText, /公司公告.*消息.*总部工具.*加盟商地图.*全品牌.*学习培训/s);
+      }
       assert.doesNotMatch(profileText, /加盟商服务|平台财务协作|平台财务管理|总部全品牌工作台|公司与项目账本|我的绩效任务/);
       assert.ok(!flat(env.render(page)).some(node => node.tag === 'point-asset-card'));
-      if (role === 'hq-admin') assert.match(profileText, /平台管理.*公告管理.*加盟商名录/s);
-      else assert.doesNotMatch(profileText, /平台管理|公告管理|加盟商名录/);
+      if (role !== 'hq-admin') assert.doesNotMatch(profileText, /平台管理|公告管理|加盟商名录|账号与岗位/);
     }
     await control.tap(); await flush();
     const list = getCurrentPages().at(-1);
