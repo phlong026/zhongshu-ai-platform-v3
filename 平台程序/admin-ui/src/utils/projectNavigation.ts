@@ -120,6 +120,15 @@ const platformOrganizationViews = [
   { path: 'franchises', title: '加盟商管理', icon: 'ep:shop' }
 ]
 
+
+const rolePermissionsPath = '/system/role'
+const headquartersPeoplePath = '/platform-org/people'
+const headquartersPeopleSections = [
+  { key: 'accounts', path: '/system/user', permission: 'system:user:query' },
+  { key: 'assignments', path: '/platform-org/onboard', permission: 'platform:org:onboard' },
+  { key: 'departments', path: '/system/dept', permission: 'system:dept:query' }
+] as const
+
 export function buildPlatformMenus(
   base: AppRouteRecordRaw[],
   authorized: AppRouteRecordRaw[],
@@ -150,6 +159,16 @@ export function buildPlatformMenus(
         ]
       : []
   const support = supportMenus(authorized).map((route) => {
+    if (route.path === '/system') {
+      return {
+        ...route,
+        children: route.children?.map((child) =>
+          fullPath(route.path, child.path) === rolePermissionsPath
+            ? { ...child, meta: { ...child.meta, title: '角色权限' } }
+            : child
+        )
+      }
+    }
     if (route.path !== '/platform-org' || !can(['platform:org:onboard'])) return route
     const onboard = route.children?.find(
       (child) => fullPath(route.path, child.path) === '/platform-org/onboard'
@@ -187,6 +206,35 @@ export function buildPlatformMenus(
       ]
     }
   })
+  const peopleSections = headquartersPeopleSections
+    .filter(({ path, permission }) =>
+      can([permission]) &&
+      support.some((parent) =>
+        parent.children?.some((child) => fullPath(parent.path, child.path) === path)
+      )
+    )
+    .map(({ key }) => key)
+  // Reuse an authorized layout and register one route for the available personnel pages.
+  const peopleParent =
+    support.find((route) => route.path === '/system') ??
+    support.find((route) => route.path === '/platform-org')
+  const supportWithPeople = support.map((route) =>
+    route !== peopleParent || !peopleSections.length
+      ? route
+      : {
+          ...route,
+          children: [
+            ...(route.children || []),
+            {
+              path: headquartersPeoplePath,
+              name: 'PlatformHeadquartersPeople',
+              component: () => import('@/views/zs/platform-org/HeadquartersPeople.vue'),
+              props: { sections: peopleSections },
+              meta: { title: '总部人员', icon: 'ep:user', noCache: true }
+            }
+          ]
+        }
+  )
   return [
     ...base.filter((route) => route.path === '/'),
     ...(base.some((route) => route.path === '/') && can(['platform:announcement:query'])
@@ -201,7 +249,7 @@ export function buildPlatformMenus(
       ? [{path:'/platform-task-ops',name:'PlatformTaskOperationsEntry',meta:{title:'任务与积分核对',icon:'ep:finished'}}]
       : []),
     ...operations,
-    ...support
+    ...supportWithPeople
   ]
 }
 
@@ -272,17 +320,17 @@ export function groupPlatformNavigation(routes: AppRouteRecordRaw[]): AppRouteRe
     }
   }
   visit(routes)
-  const accountSettings: Record<string, string> = {
-    '/system/user': '后台账号',
-    '/system/role': '角色权限',
-    '/system/dept': '内部部门'
-  }
   const groups = [
     {
       key: 'organization',
       title: '组织与权限',
       icon: 'ep:user-filled',
-      paths: ['/platform-org/brands', '/platform-org/franchises']
+      paths: [
+        '/platform-org/brands',
+        '/platform-org/franchises',
+        headquartersPeoplePath,
+        rolePermissionsPath
+      ]
     },
     { key: 'training', title: '课程培训', icon: 'ep:reading', paths: ['/training/courses', '/training/materials'] },
     { key: 'operations', title: '运营与积分', icon: 'ep:coin', paths: ['/platform-task-ops', '/platform-ops/wallets', '/platform-ops/orders', '/platform-ops/ledger', '/platform-ops/anomalies'] },
@@ -292,7 +340,6 @@ export function groupPlatformNavigation(routes: AppRouteRecordRaw[]): AppRouteRe
       title: '系统设置',
       icon: 'ep:setting',
       paths: [
-        ...Object.keys(accountSettings),
         '/infra/config',
         '/infra/file/file',
         '/infra/file/file-config',
@@ -304,20 +351,21 @@ export function groupPlatformNavigation(routes: AppRouteRecordRaw[]): AppRouteRe
       ]
     }
   ]
-  // 总部和旧开通页保留直达链接，跳过「其他功能」的兜底展示。
+  // 人员原页面和旧组织页保留直达链接，侧栏只显示汇总入口。
   const used = new Set([
     '/index',
     '/platform-announcements',
     '/platform-org/headquarters',
-    '/platform-org/onboard'
+    '/platform-org/onboard',
+    '/system/user',
+    '/system/dept'
   ])
   const result = groups.flatMap(group => {
     const children = group.paths.flatMap((path) => {
       const route = leaves.find((leaf) => leaf.path === path)
       if (!route) return []
       used.add(path)
-      const title = accountSettings[path]
-      return [title ? { ...route, meta: { ...route.meta, title } } : route]
+      return [route]
     })
     return children.length ? [{ path: `/navigation-${group.key}`, name: `PlatformNavigation${capitalize(group.key)}`, meta: { title: group.title, icon: group.icon, alwaysShow: true }, children }] : []
   })

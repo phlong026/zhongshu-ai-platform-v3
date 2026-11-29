@@ -22,7 +22,7 @@
       <el-form-item class="directory-actions">
         <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
         <el-button @click="reset">重置</el-button>
-        <el-button @click="$emit('create')">{{ createLabel }}</el-button>
+        <el-button v-if="!membersOnly" @click="$emit('create')">{{ createLabel }}</el-button>
       </el-form-item>
     </el-form>
     <el-alert v-if="error" :title="error" type="error" :closable="false" class="directory-error" />
@@ -54,15 +54,21 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" :width="orgType === 'store' ? 125 : 80" fixed="right">
+      <el-table-column
+        label="操作"
+        :width="membersOnly ? 110 : orgType === 'store' ? 125 : 80"
+        fixed="right"
+      >
         <template #default="{ row }">
-          <el-button type="primary" link @click="openDetail(row.orgId)">详情</el-button>
+          <el-button v-if="!membersOnly" type="primary" link @click="openDetail(row.orgId)"
+            >详情</el-button
+          >
           <el-button
-            v-if="orgType === 'store'"
+            v-if="membersOnly || orgType === 'store'"
             type="primary"
             link
             @click="openDetail(row.orgId, 'members')"
-          >成员</el-button>
+          >{{ membersOnly ? '成员与岗位' : '成员' }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -72,13 +78,15 @@
         <div class="directory-card-heading">
           <strong>{{ row.orgName }}</strong>
           <div>
-            <el-button type="primary" link @click="openDetail(row.orgId)">详情</el-button>
+            <el-button v-if="!membersOnly" type="primary" link @click="openDetail(row.orgId)"
+              >详情</el-button
+            >
             <el-button
-              v-if="orgType === 'store'"
+              v-if="membersOnly || orgType === 'store'"
               type="primary"
               link
               @click="openDetail(row.orgId, 'members')"
-            >成员</el-button>
+            >{{ membersOnly ? '成员与岗位' : '成员' }}</el-button>
           </div>
         </div>
         <dl>
@@ -131,7 +139,11 @@ import {
   type OrganizationDetail
 } from '@/api/zs/platform-org'
 
-const props = defineProps<{ orgType?: 'headquarters' | 'store'; brandId?: string }>()
+const props = defineProps<{
+  orgType?: 'headquarters' | 'store'
+  brandId?: string
+  membersOnly?: boolean
+}>()
 defineEmits<{ create: [] }>()
 const ownerLabel = props.orgType === 'headquarters' ? '首管理员' : '老板姓名'
 const createLabel = props.brandId
@@ -197,7 +209,7 @@ async function openDetail(orgId: number | string, tab: 'overview' | 'members' = 
   detailLoading.value = true
   detailError.value = ''
   detail.value = null
-  detailTab.value = tab
+  detailTab.value = props.membersOnly ? 'members' : tab
   try {
     const result = await getOrganizationDetail(orgId, props.brandId)
     if (generation !== detailGeneration) return
@@ -221,7 +233,7 @@ const route = useRoute()
 onMounted(() => {
   void load()
   const id = route.query.orgId
-  if (typeof id === 'string' && /^\d+$/.test(id)) void openDetail(id)
+  if (!props.membersOnly && typeof id === 'string' && /^\d+$/.test(id)) void openDetail(id)
 })
 </script>
 
