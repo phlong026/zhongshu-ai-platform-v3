@@ -36,8 +36,10 @@ class LegacyWriteUsageTest(unittest.TestCase):
             + line("/admin-api/franchise/customers/1/schemes", status=200),
             line("/admin-api/franchise/design-pricing-policies", status=200)
             + line("/admin-api/franchise/design-policies", method="GET"))
-        self.assertEqual(result["observedLegacyWriteRequests"], 3)
+        self.assertEqual(result["observedLegacyWriteRequests"], 2)
         self.assertEqual(result["observedPolicyConfigurationRequests"], 1)
+        self.assertEqual(result["observedPricingPolicyConfigurationRequests"], 1)
+        self.assertEqual(result["sources"]["admin"]["routes"]["design-pricing-policy-config-write"]["httpStatus"], {"200": 1})
         self.assertEqual(result["sources"]["api"]["routes"]["design-policy-config-write"]["httpStatus"], {"403": 1})
         self.assertEqual(result["sources"]["api"]["routes"]["customer-budget-confirmation-write"]["httpStatus"], {"409": 1})
         self.assertEqual(result["observedSchemeReplayRequests"], 1)

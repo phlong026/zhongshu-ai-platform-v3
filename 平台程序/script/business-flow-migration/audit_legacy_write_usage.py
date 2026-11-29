@@ -26,11 +26,11 @@ ROUTES = {
     "customer-follow-write": re.compile(PREFIX + r"customers/[1-9]\d*/follows/?$"),
     "customer-budget-confirmation-write": re.compile(PREFIX + r"customers/[1-9]\d*/budget-confirmation/?$"),
     "design-policy-config-write": re.compile(PREFIX + r"design-policies/?$"),
-    "design-pricing-policy-write": re.compile(PREFIX + r"design-pricing-policies/?$"),
+    "design-pricing-policy-config-write": re.compile(PREFIX + r"design-pricing-policies/?$"),
     # Already replay-only. Count separately; a replay is not proof of a new write.
     "customer-scheme-replay": re.compile(PREFIX + r"customers/[1-9]\d*/schemes/?$"),
 }
-WRITES = tuple(name for name in ROUTES if name not in {"customer-scheme-replay", "design-policy-config-write"})
+WRITES = tuple(name for name in ROUTES if name not in {"customer-scheme-replay", "design-policy-config-write", "design-pricing-policy-config-write"})
 MONTHS = {name: i for i, name in enumerate(
     ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
 
@@ -151,17 +151,19 @@ def audit(start, end, api_logs, admin_logs):
     writes = sum(s["routes"][r]["count"] for s in sources.values() for r in WRITES)
     replays = sum(s["routes"]["customer-scheme-replay"]["count"] for s in sources.values())
     policy_config = sum(s["routes"]["design-policy-config-write"]["count"] for s in sources.values())
+    pricing_policy_config = sum(s["routes"]["design-pricing-policy-config-write"]["count"] for s in sources.values())
     incomplete = any(s["unparsed"] or not s["requestsInWindow"] for s in sources.values())
     return {
         "windowStartUtc": start.isoformat(), "windowEndUtc": end.isoformat(),
         "sources": sources, "observedLegacyWriteRequests": writes,
         "observedPolicyConfigurationRequests": policy_config,
+        "observedPricingPolicyConfigurationRequests": pricing_policy_config,
         "observedSchemeReplayRequests": replays,
         "result": "MATCHES_FOUND" if writes else
                   "INCOMPLETE_OBSERVATION" if incomplete else "NO_OBSERVED_MATCHES",
         "coverageRequiresOperatorEvidence": True,
         "retirementApproved": False,
-        "note": "Counts include every HTTP status. design-policies is current standard-fee configuration and is reported separately, not treated as a retirement candidate. Check all active gateways, rotations, gaps, logging configuration and old client support cutoff. No raw IP, URL, payload or user-agent is returned.",
+        "note": "Counts include every HTTP status. design-policies and design-pricing-policies are current standard-fee/HQ pricing configuration and are reported separately, not treated as retirement candidates. Check all active gateways, rotations, gaps, logging configuration and old client support cutoff. No raw IP, URL, payload or user-agent is returned.",
     }
 
 
