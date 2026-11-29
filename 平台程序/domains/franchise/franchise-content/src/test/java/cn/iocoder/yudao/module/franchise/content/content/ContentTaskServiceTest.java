@@ -92,6 +92,28 @@ class ContentTaskServiceTest {
     }
 
     @Test
+    void headquartersTasksCaptureServerExecutionModeBeforeDispatch() {
+        ContentTaskStore store = mock(ContentTaskStore.class);
+        when(store.insert(anyLong(), eq(100L), eq(7L), anyString(), anyString(),
+                org.mockito.ArgumentMatchers.nullable(String.class))).thenAnswer(call ->
+                new FrContentTaskDO().setId(call.getArgument(0)).setInputSnapshot(call.getArgument(4))
+                        .setStatus("QUEUED"));
+        var settings = new ContentProviderProperties();
+        settings.setProvider(ContentProviderProperties.ProviderMode.FAKE);
+        var service = new ContentTaskService(store, mock(ContentQuotaService.class), null, null, null, null, null,
+                null, null, settings, mock(OrgPointPort.class));
+        assertThat(service.createCopy(100L, 7L, "合成文案", null, null, null).getInputSnapshot())
+                .contains("\"_contentProviderMode\":\"FAKE\"");
+        assertThat(service.createDigital(100L, 7L, "voice", "测试口播", "avatar", null, null).getInputSnapshot())
+                .contains("\"_contentProviderMode\":\"FAKE\"");
+        assertThat(service.createAiVideo(100L, 7L, "测试成片", List.of(), "768P", 8, "16:9").getInputSnapshot())
+                .contains("\"_contentProviderMode\":\"FAKE\"");
+        settings.setProvider(ContentProviderProperties.ProviderMode.REAL);
+        assertThat(service.createCopy(100L, 7L, "普通文案", null, null, null).getInputSnapshot())
+                .contains("\"_contentProviderMode\":\"REAL\"");
+    }
+
+    @Test
     void everyContentSubjectUsesCompanyPoolWithoutLegacyDailyGate() {
         ContentTaskStore store = mock(ContentTaskStore.class);
         ContentQuotaService legacyDailyUsage = mock(ContentQuotaService.class);

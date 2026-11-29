@@ -29,7 +29,12 @@ final class HeadquartersUsageFacts {
             FROM fr_content_task t JOIN hq_stores s ON s.id=t.company_id
            WHERE t.kind IN ('ai_video','digital','copy')
              AND (t.provider IS NULL OR t.provider<>'fake')
+             AND t.input_snapshot->>'_contentProviderMode' IS DISTINCT FROM 'FAKE'
              AND t.create_time>=:fromAt AND t.create_time<:untilAt
+             AND NOT EXISTS (
+                 SELECT 1 FROM fr_content_provider_call a
+                  WHERE a.company_id=t.company_id AND a.task_id=t.id AND a.provider='fake'
+             )
           UNION ALL
           SELECT b.org_id, 'QUICK_BUDGET', b.updated_at, TRUE
             FROM fr_design_remote_command b JOIN hq_stores s ON s.id=b.org_id
