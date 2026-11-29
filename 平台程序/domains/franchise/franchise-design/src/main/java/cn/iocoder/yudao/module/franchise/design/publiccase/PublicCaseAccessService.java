@@ -44,6 +44,7 @@ public final class PublicCaseAccessService implements AutoCloseable {
     private final ObjectMapper mapper;
     private final JdbcTemplate jdbc;
     private final PublicCaseAdmission admission;
+    private final InspirationUsageRecorder usage;
     private final Duration favoritePageTimeout;
     private final ThreadPoolExecutor hydrationExecutor;
 
@@ -62,6 +63,7 @@ public final class PublicCaseAccessService implements AutoCloseable {
         this.catalog = catalog;
         this.mapper = mapper;
         this.jdbc = new JdbcTemplate(dataSource);
+        this.usage = new InspirationUsageRecorder(dataSource);
         this.admission = admission;
         this.favoritePageTimeout = favoritePageTimeout;
         AtomicInteger threadNumber = new AtomicInteger();
@@ -117,7 +119,10 @@ public final class PublicCaseAccessService implements AutoCloseable {
     }
 
     public DesignServicePort.CaseDetailView getCaseDetail(PostSnapshot post, long caseId) {
-        return new DesignServicePort.CaseDetailView(detail(tenant(), post, caseId, null));
+        long tenantId = tenant();
+        var result = new DesignServicePort.CaseDetailView(detail(tenantId, post, caseId, null));
+        usage.record(tenantId, post, caseId);
+        return result;
     }
     public Object generation(PostSnapshot post,String path,Map<String,String> query) {
         return fromCatalog(tenant(),post,false,()->catalog.generation(path,query));

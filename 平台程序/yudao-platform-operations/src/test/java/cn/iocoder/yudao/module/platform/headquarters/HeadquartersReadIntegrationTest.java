@@ -105,6 +105,64 @@ class HeadquartersReadIntegrationTest extends PlatformPgIntegrationTest {
     @AfterEach void clear() { TenantContextHolder.clear(); SecurityContextHolder.clearContext(); }
 
     @Test
+    void headquartersUsageFactsUseAuthoritativeTasksReceiptsAndScopedDetailEvents() {
+        // The content schema is the real franchise migration. The two temporary
+        // read-source fixtures mirror the B-only design migration's columns;
+        // the real design migration and event writer run in PublicCaseAccessServiceTest.
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            jdbc.execute("""
+                    CREATE TEMP TABLE fr_design_remote_command (
+                        command_id bigint PRIMARY KEY, org_id bigint, tenant_id bigint, operation text,
+                        state text, audited boolean, receipt_id text, response_json jsonb,
+                        job_id bigint, updated_at timestamptz
+                    ) ON COMMIT DROP
+                    """);
+            jdbc.execute("""
+                    CREATE TEMP TABLE fr_platform_service_usage_event (
+                        id bigint PRIMARY KEY, tenant_id bigint, org_id bigint,
+                        service_code text, event_type text, occurred_at timestamptz
+                    ) ON COMMIT DROP
+                    """);
+            // 16:00 UTC on Oct 31 is precisely Nov 1 in Shanghai.
+            var at = java.time.OffsetDateTime.parse("2026-10-31T16:00:00Z");
+            var prior = at.minusSeconds(1);
+            for (var fact : List.of(
+                    List.of(companyA, "ai_video", "SUCCEEDED", at),
+                    List.of(companyA, "digital", "FAILED", at),
+                    List.of(companyA, "copy", "SUCCEEDED", at),
+                    List.of(companyA, "asr", "SUCCEEDED", at),
+                    List.of(companyA, "copy", "SUCCEEDED", prior),
+                    List.of(companyB, "ai_video", "SUCCEEDED", at),
+                    List.of(foreignCompany, "copy", "SUCCEEDED", at))) {
+                jdbc.update("""
+                        INSERT INTO fr_content_task(id,company_id,author_user_id,kind,input_snapshot,status,create_time)
+                        VALUES(?,?,?,?,'{}'::jsonb,?,?)
+                        """, id(), fact.get(0), user, fact.get(1), fact.get(2), fact.get(3));
+            }
+            jdbc.update("INSERT INTO fr_content_task(id,company_id,author_user_id,kind,input_snapshot,status,provider,create_time) VALUES(?,?,?,'copy','{}'::jsonb,'SUCCEEDED','fake',?)",
+                    id(), companyA, user, at);
+            jdbc.update("INSERT INTO fr_design_remote_command VALUES(?,?,?,'FLOW_BUDGET','SUCCEEDED',true,'receipt','{}'::jsonb,NULL,?)", id(), companyA, tenant, at);
+            jdbc.update("INSERT INTO fr_design_remote_command VALUES(?,?,?,'FLOW_BUDGET','REJECTED',false,NULL,NULL,NULL,?)", id(), companyA, tenant, at);
+            jdbc.update("INSERT INTO fr_design_remote_command VALUES(?,?,?,'FLOW_BUDGET','SUCCEEDED',true,'receipt','{}'::jsonb,NULL,?)", id(), companyA, foreignTenant, at);
+            jdbc.update("INSERT INTO fr_platform_service_usage_event VALUES(?,?,?,'INSPIRATION','CASE_DETAIL',?)", id(), tenant, companyA, at);
+            jdbc.update("INSERT INTO fr_platform_service_usage_event VALUES(?,?,?,'INSPIRATION','CASE_DETAIL',?)", id(), foreignTenant, companyA, at);
+            var rows = new HeadquartersUsageFacts(jdbc).aggregate(guard.require(),
+                    Set.of(companyA, companyB, headquarters, foreignCompany), LocalDate.of(2026,11,1), LocalDate.of(2026,11,1));
+            var mine = rows.stream().filter(r -> r.companyId().equals(Long.toString(companyA)))
+                    .collect(java.util.stream.Collectors.toMap(HeadquartersUsageFacts.Count::serviceCode, r -> r));
+            assertThat(mine.keySet()).containsExactlyInAnyOrder("AI_COPY","AI_VIDEO","INSPIRATION","QUICK_BUDGET");
+            assertThat(mine.get("AI_VIDEO").observedUses()).isEqualTo(2L);
+            assertThat(mine.get("AI_VIDEO").successfulUses()).isEqualTo(1L);
+            assertThat(mine.get("AI_COPY").observedUses()).isEqualTo(1L);
+            assertThat(mine.get("INSPIRATION").observedUses()).isEqualTo(1L);
+            assertThat(mine.get("QUICK_BUDGET").observedUses()).isEqualTo(1L);
+            assertThat(rows).hasSize(5).allMatch(r -> r.companyId().equals(Long.toString(companyA)) || r.companyId().equals(Long.toString(companyB)));
+            assertThat(rows).allMatch(r -> r.lastUsedAt().toInstant().equals(at.toInstant()));
+            tx.setRollbackOnly();
+        });
+    }
+
+    @Test
     void headquartersPayrollUsesExplicitCompanyAndRealHeadquartersGuardsForAllReadRoutes() throws Exception {
         var port=mock(PayrollReadPort.class);
         when(port.rulesAuthorized(anyLong(),anyLong(),nullable(String.class),anyInt(),anyInt())).thenReturn(Map.of("list",List.of()));
