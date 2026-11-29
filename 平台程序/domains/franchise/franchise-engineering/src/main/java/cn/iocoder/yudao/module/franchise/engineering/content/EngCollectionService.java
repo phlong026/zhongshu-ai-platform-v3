@@ -99,6 +99,11 @@ public class EngCollectionService {
         // 统一合同沿用统一实收账；存量工程按原收款单与已核实退款读净额。
         Long unifiedContractId = project.getSaleContractId() != null ? project.getSaleContractId()
                 : project.getCustomerId() == null ? null : unifiedStages.activeContractId(post, project.getCustomerId());
+        // An agreement migrated to a formal contract must not return as a legacy collection when it was voided.
+        if ((project.getSaleContractId() != null || unifiedContractId == null)
+                && hasVoidedSignedAgreement(post.orgId(), project.getSaleContractId(), project.getCustomerId())) {
+            return List.of();
+        }
         var balances = unifiedContractId == null ? List.<cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance>of()
                 : unifiedStages.stageBalances(post, unifiedContractId);
         var currentStages = balances == null || balances.isEmpty() ? List.of(FrEngCollectionTermDO.STAGE_SIGN_AFTER,
@@ -132,6 +137,31 @@ public class EngCollectionService {
             stages.add(row);
         }
         return stages;
+    }
+
+    private boolean hasVoidedSignedAgreement(long companyId, Long linkedContractId, Long customerId) {
+        Long linkedId = linkedContractId != null ? linkedContractId : customerId;
+        if (linkedId == null) return false;
+        // The identity predicate is chosen in code; ID and organization are always bound.
+        String identity = linkedContractId != null ? "c.id=?" : "c.customer_id=?";
+        LocalDate cutoff = LocalDate.now(COLLECTION_BUSINESS_ZONE);
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM fr_sale_contract c
+                    JOIN LATERAL (
+                        SELECT e.revision,e.occurred_at FROM pf_command_event e
+                        WHERE e.domain='franchise' AND e.aggregate_type='fr-sale-contract'
+                          AND e.aggregate_id=c.id AND e.org_id=c.company_id AND e.command='sale-contract-void'
+                        ORDER BY e.revision LIMIT 1
+                    ) v ON true
+                    WHERE c.company_id=? AND NOT c.deleted AND c.status='VOIDED'
+                      AND c.signed_date<=? AND (v.occurred_at AT TIME ZONE 'Asia/Shanghai')::date<=?
+                      AND EXISTS (SELECT 1 FROM pf_command_event e
+                          WHERE e.domain='franchise' AND e.aggregate_type='fr-sale-contract'
+                            AND e.aggregate_id=c.id AND e.org_id=c.company_id AND e.command='sale-contract-sign'
+                            AND e.revision<v.revision)
+                      AND
+                """ + identity + ")", Boolean.class, companyId, cutoff, cutoff, linkedId));
     }
 
     private static String legacyTermStage(List<FrEngCollectionTermDO> terms, String stage) {
