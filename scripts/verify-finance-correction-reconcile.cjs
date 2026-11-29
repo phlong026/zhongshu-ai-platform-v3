@@ -243,7 +243,11 @@ async function main() {
   assert.ok(actions.includes('replacesId: form.replacesId ? String(form.replacesId) : undefined'),
     '两分支 replacesId 雪花串透传');
   assert.ok(actions.includes("financeApi.voidRefund(refundId, correctionReason"), '作废原因固定留痕');
-  assert.ok(actions.includes('if (this.data.busy || this.data.registerBusy) return;'), 'R1 P2-1 更正入口双向互斥');
+  const paymentVoid = actions.split('page.openPaymentVoid = function')[1].split('page.openRevision = function')[0];
+  assert.ok(paymentVoid.includes('!this.data.busy && !this.data.registerBusy') &&
+    paymentVoid.includes('if (!canEnter()) return;') &&
+    paymentVoid.includes('!stillSame() || !canEnter()'),
+    'R1 P2-1 付款撤销打开与确认前均阻止并行登记或更正');
   assert.ok(actions.includes('if (this.data.registerBusy || this.data.busy) return;'), 'R1 P2-1 提交入口双向互斥');
   assert.ok(actions.includes('seq === this._registerSeq') && actions.includes('if (!alive()) return;'), 'R1 P2-1 成功回调代次校验');
 
