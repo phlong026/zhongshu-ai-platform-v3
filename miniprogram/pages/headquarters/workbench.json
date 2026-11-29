@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "工作台",
+  "usingComponents": {
+    "brand-header": "/components/brand-header/index",
+    "workspace-nav": "/custom-tab-bar/index"
+  }
+}

@@ -153,6 +153,7 @@
       "root": "pages/headquarters",
       "name": "headquarters-workspace",
       "pages": [
+        "workbench",
         "index",
         "franchise-detail",
         "detail",
