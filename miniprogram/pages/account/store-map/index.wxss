@@ -32,6 +32,7 @@
 .search-result > image { width: 28rpx; height: 28rpx; flex: none; }
 .search-result > text { flex: 1; line-height: 38rpx; }
 .search-result .result-chevron { width: 12rpx; height: 18rpx; }
+.brand-dot { width: 28rpx; height: 28rpx; flex: none; border-radius: 50%; }
 .name-search { width: 100%; min-height: 70rpx; text-align: left; }
 .map-overview { display: flex; flex-wrap: wrap; align-items: center; margin-top: 12rpx; padding: 14rpx 6rpx; }
 .overview-item { display: flex; align-items: center; justify-content: center; gap: 16rpx; width: 50%; min-width: 0; }

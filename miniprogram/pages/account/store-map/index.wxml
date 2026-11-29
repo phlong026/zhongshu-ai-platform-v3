@@ -9,6 +9,9 @@
       <button wx:if="{{query||keyword}}" bindtap="clearSearch">清除</button>
     </view>
     <view wx:if="{{searchOpen}}" class="search-results">
+      <button wx:for="{{brandSuggestions}}" wx:key="id" class="search-result" data-id="{{item.id}}" bindtap="chooseBrandSuggestion" aria-label="筛选品牌{{item.name}}">
+        <view class="brand-dot" style="background:{{item.color}}"/><text>品牌：{{item.name}}（{{item.count}}家）</text><image class="result-chevron" src="/assets/creation-chevron.png" mode="aspectFit"/>
+      </button>
       <button wx:for="{{suggestions}}" wx:key="code" class="search-result" data-code="{{item.code}}" bindtap="chooseSearchRegion">
         <image src="/assets/icons/map-pin.svg" mode="aspectFit"/><text>{{item.label}}</text><image class="result-chevron" src="/assets/creation-chevron.png" mode="aspectFit"/>
       </button>
