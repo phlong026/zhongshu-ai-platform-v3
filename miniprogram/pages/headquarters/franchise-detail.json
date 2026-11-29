@@ -1,0 +1,4 @@
+{
+  "navigationBarTitleText": "加盟商详情",
+  "usingComponents": { "brand-header": "/components/brand-header/index" }
+}
