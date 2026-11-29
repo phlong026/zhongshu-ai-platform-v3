@@ -711,19 +711,15 @@ public class CustomerService {
      * fr_customer 无终态（CHECK 约束仅允许 REGISTERED/FOLLOWING，均为在途），全员可转；
      * 显式 set（Codex R1 P2-3：接收岗位无团队时 team_id 须写 NULL，实体 NOT_NULL 策略会跳列），
      * 逐行推进 revision（Codex R1 P2-2：堵旧版本并发写绕过）；历史跟进流水与经办记录不变。
+     * 交接入口已授权目标组织，查询以显式组织及员工为范围，支持总部没有当前门店任职的情况。
      * @return 转移的客户数
      */
     @Transactional(rollbackFor = Exception.class)
     public int bulkTransferByOwner(long fromUserId, long toUserId, long orgId, long operatorUserId) {
         var receiverPost = findReceiverPost(toUserId, orgId);
         if (receiverPost == null) return 0;
-        return customerMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<CustomerDO>()
-                .eq(CustomerDO::getOwnerUserId, fromUserId)
-                .eq(CustomerDO::getCompanyId, orgId)
-                .set(CustomerDO::getOwnerUserId, toUserId)
-                .set(CustomerDO::getTeamId, receiverPost.getTeamId())
-                .setSql("revision = revision + 1")
-                .set(CustomerDO::getUpdateTime, OffsetDateTime.now()));
+        return customerMapper.transferForHandover(orgId, fromUserId, toUserId, receiverPost.getTeamId(),
+                OffsetDateTime.now());
     }
 
     /**
@@ -742,9 +738,7 @@ public class CustomerService {
      * M01-T04：离职交接在途扫描——该负责人在本组织名下客户数（只读；无终态过滤，见 bulkTransferByOwner）。
      */
     public long countInFlightByOwner(long ownerUserId, long orgId) {
-        return customerMapper.selectCount(new cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX<CustomerDO>()
-                .eq(CustomerDO::getOwnerUserId, ownerUserId)
-                .eq(CustomerDO::getCompanyId, orgId));
+        return customerMapper.countForHandover(orgId, ownerUserId);
     }
 
 
