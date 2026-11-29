@@ -20,7 +20,7 @@ public interface UnifiedStageAccountPort {
     String STAGE_NET = """
         SELECT x.stage_id, x.company_id, SUM(x.amount_cents - COALESCE((
             SELECT SUM(g.amount_cents) FROM fr_fin_refund g
-            WHERE g.receipt_id=x.receipt_id AND g.status='已核实' AND g.replaced_by_id IS NULL
+            WHERE g.receipt_id=x.receipt_id AND g.company_id=x.company_id AND g.status='已核实' AND g.replaced_by_id IS NULL AND NOT g.deleted
         ),0))::bigint AS collected
         FROM fr_sale_stage_receipt x GROUP BY x.company_id,x.stage_id
         """;
