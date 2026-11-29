@@ -163,6 +163,152 @@ class HeadquartersReadIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test
+    void headquartersDashboardSharesCurrentStoreScopeAndComparableBusinessFacts() {
+        long unknown = organization(tenant, "store", null);
+        long disabled = organization(tenant, "store", "合家美宅");
+        long unknownCustomer = customer(unknown, "未分品牌客户");
+        long disabledCustomer = customer(disabled, "已停用客户");
+        jdbc.update("UPDATE pf_org_unit SET status='DISABLED' WHERE dept_id=?", disabled);
+        long aLate = customer(companyA, "下一个业务日客户");
+        long aPrior = customer(companyA, "上期新增客户");
+        long hqCustomer = customer(headquarters, "总部不进入门店指标");
+        long foreignBrand = jdbc.queryForObject("SELECT id FROM pf_map_brand WHERE tenant_id=?", Long.class, foreignTenant);
+        var dashboard = new HeadquartersDashboardService(jdbc, guard);
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            // The actual B design migrations and writer are covered by PublicCaseAccessServiceTest.
+            // This fixture mirrors only columns read by HQ-01; CRM, contract and engineering use real migrated tables.
+            jdbc.execute("""
+                    CREATE TEMP TABLE fr_design_remote_command (
+                        command_id bigint PRIMARY KEY, org_id bigint, tenant_id bigint, operation text,
+                        state text, audited boolean, receipt_id text, response_json jsonb,
+                        job_id bigint, updated_at timestamptz
+                    ) ON COMMIT DROP
+                    """);
+            jdbc.execute("""
+                    CREATE TEMP TABLE fr_platform_service_usage_event (
+                        id bigint PRIMARY KEY, tenant_id bigint, org_id bigint,
+                        service_code text, event_type text, occurred_at timestamptz
+                    ) ON COMMIT DROP
+                    """);
+            var first = java.time.OffsetDateTime.parse("2026-10-31T16:00:00Z");
+            var last = java.time.OffsetDateTime.parse("2026-11-27T15:59:59Z");
+            var prior = java.time.OffsetDateTime.parse("2026-10-27T15:59:59Z");
+            jdbc.update("UPDATE fr_customer SET create_time=? WHERE id=?", last, customerA);
+            jdbc.update("UPDATE fr_customer SET create_time=? WHERE id=?", last.plusSeconds(1), aLate);
+            jdbc.update("UPDATE fr_customer SET create_time=? WHERE id=?", prior, aPrior);
+            jdbc.update("UPDATE fr_customer SET create_time=? WHERE id=?", prior.plusSeconds(1), peerCustomer);
+            for (long id : List.of(customerB, unknownCustomer, disabledCustomer, foreignCustomer, hqCustomer))
+                jdbc.update("UPDATE fr_customer SET create_time=? WHERE id=?", first, id);
+            long signed = contract(companyA, customerA, 7001);
+            jdbc.update("UPDATE fr_sale_contract SET signed_date=? WHERE id=?", LocalDate.of(2026,11,27), signed);
+            long previous = contract(companyA, aPrior, 7002);
+            jdbc.update("UPDATE fr_sale_contract SET signed_date=?, total_cents=2500 WHERE id=?", LocalDate.of(2026,10,27), previous);
+            long voided = contract(companyB, customerB, 7003);
+            jdbc.update("UPDATE fr_sale_contract SET status='VOIDED',signed_date=? WHERE id=?", LocalDate.of(2026,11,2), voided);
+            long excluded = contract(foreignCompany, foreignCustomer, 7004);
+            jdbc.update("UPDATE fr_sale_contract SET signed_date=? WHERE id=?", LocalDate.of(2026,11,2), excluded);
+            long stopped = contract(disabled, disabledCustomer, 7005);
+            jdbc.update("UPDATE fr_sale_contract SET signed_date=? WHERE id=?", LocalDate.of(2026,11,2), stopped);
+            // Multiple services at A are a single used franchise, with distinct service facts.
+            for (String kind : List.of("copy", "ai_video")) {
+                jdbc.update("""
+                        INSERT INTO fr_content_task(id,company_id,author_user_id,kind,input_snapshot,status,create_time)
+                        VALUES(?,?,?,?,'{}'::jsonb,'SUCCEEDED',?)
+                        """, id(), companyA, user, kind, first);
+            }
+            jdbc.update("INSERT INTO fr_content_task(id,company_id,author_user_id,kind,input_snapshot,status,create_time) VALUES(?,?,?,'copy','{}'::jsonb,'SUCCEEDED',?)",
+                    id(), foreignCompany, user, first);
+            jdbc.update("INSERT INTO fr_design_remote_command VALUES(?,?,?,'FLOW_BUDGET','SUCCEEDED',true,'receipt','{}'::jsonb,NULL,?)",
+                    id(), companyA, tenant, first);
+            jdbc.update("INSERT INTO fr_platform_service_usage_event VALUES(?,?,?,'INSPIRATION','CASE_DETAIL',?)",
+                    id(), tenant, companyA, first);
+            long activeProject = project(companyA, customerA, signed);
+            jdbc.update("UPDATE fr_eng_project SET status='IN_PROGRESS',actual_start_at=? WHERE id=?", LocalDate.of(2026,11,3), activeProject);
+            long finished = project(companyB, customerB, voided);
+            jdbc.update("UPDATE fr_eng_project SET status='READY_DELIVER',actual_start_at=? WHERE id=?", LocalDate.of(2026,10,1), finished);
+            for (int i=1;i<=2;i++) {
+                jdbc.update("INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,status,completed_at) VALUES(?,?,?,?,?,'DONE',?)",
+                        id(), companyB, finished, i, "施工节点"+i, LocalDate.of(2026,11,10+i));
+            }
+            long pending = project(companyA, customerA, signed);
+            long invalid = project(peerCompany, peerCustomer, previous);
+            jdbc.update("UPDATE fr_eng_project SET status='READY_DELIVER',actual_start_at=? WHERE id=?", LocalDate.of(2026,10,1), invalid);
+            long outside = project(foreignCompany, foreignCustomer, excluded);
+            jdbc.update("UPDATE fr_eng_project SET status='IN_PROGRESS',actual_start_at=? WHERE id=?", LocalDate.of(2026,11,3), outside);
+            var today = LocalDate.of(2026,11,27);
+            var all = dashboard.dashboardAt(null, "2026-11", today);
+            assertThat(all.readOnly()).isTrue();
+            assertThat(all.scope().franchiseCount()).isEqualTo(4);
+            assertThat(all.scope().brandCount()).isEqualTo(2);
+            assertThat(all.scope().dateTo()).isEqualTo("2026-11-27");
+            assertThat(all.business().newCustomers()).isEqualTo(3);
+            assertThat(all.business().newCustomersMoM()).isEqualByComparingTo("200.0");
+            assertThat(all.business().signedFranchiseCount()).isEqualTo(1);
+            assertThat(all.business().signedFranchiseRate()).isEqualByComparingTo("25.0");
+            assertThat(all.business().signedContracts()).isEqualTo(1);
+            assertThat(all.business().signedAmountCents()).isEqualTo("5000");
+            assertThat(all.business().signedAmountMoM()).isEqualByComparingTo("100.0");
+            assertThat(all.platform().usedFranchiseCount()).isEqualTo(1L);
+            assertThat(all.platform().coverageRate()).isEqualByComparingTo("25.0");
+            assertThat(all.engineering().building()).isEqualTo(1L);
+            assertThat(all.engineering().started()).isEqualTo(1L);
+            assertThat(all.engineering().completed()).isEqualTo(1L);
+            assertThat(all.dataQuality().unverifiedCompletionFacts()).isEqualTo(1);
+            assertThat(all.dataQuality().unresolvedBrandCount()).isEqualTo(1);
+            assertThat(all.dataQuality().usageCountsAreObservedOnly()).isTrue();
+            assertThat(all.trends().newCustomers()).hasSize(6);
+            assertThat(all.trends().newCustomers().get(4).value()).isEqualTo(1L);
+            assertThat(all.trends().newCustomers().get(5).value()).isEqualTo(3L);
+            assertThat(all.trends().usedFranchises().get(4).value()).isNull();
+            assertThat(all.franchisePreview()).hasSize(3);
+            assertThat(all.franchisePreview().get(0).companyId()).isEqualTo(s(companyA));
+            assertThat(all.franchisePreview().get(0).usedServices()).containsExactly("AI_VIDEO","AI_COPY","INSPIRATION","QUICK_BUDGET");
+            assertThat(JsonUtils.toJsonString(all)).doesNotContain("甲公司客户","外租户秘密","下一个业务日客户");
+            var singleBrand = dashboard.dashboardAt(brandA, "2026-11", today);
+            assertThat(singleBrand.scope().franchiseCount()).isEqualTo(2);
+            assertThat(singleBrand.business().newCustomers()).isEqualTo(1);
+            assertThat(singleBrand.platform().coverageRate()).isEqualByComparingTo("50.0");
+            assertThat(singleBrand.engineering().completed()).isNull();
+            assertThat(singleBrand.franchisePreview()).extracting(HeadquartersDashboardModel.FranchiseRow::companyId)
+                    .containsExactly(s(companyA), s(peerCompany));
+            code(404, () -> dashboard.dashboardAt(foreignBrand, "2026-11", today));
+            tx.setRollbackOnly();
+        });
+    }
+
+    @Test
+    void headquartersDashboardRejectsFinanceAndFutureMonthsWithoutChangingLegacyReadAccess() {
+        var dashboard = new HeadquartersDashboardService(jdbc, guard);
+        var today = LocalDate.of(2026,11,27);
+        code(400, () -> dashboard.dashboardAt(null, "2026-12", today));
+        code(400, () -> dashboard.dashboardAt(null, "2026-13", today));
+        var finance = post(user, headquarters, "headquarters", "finance");
+        actor(finance, tenant);
+        code(403, () -> dashboard.dashboardAt(null, "2026-11", today));
+        assertThat(reads.context().readOnly()).isTrue();
+        actor(admin, tenant);
+        jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now() WHERE id=?", admin.postId());
+        code(403, () -> dashboard.dashboardAt(null, "2026-11", today));
+    }
+
+    @Test
+    void headquartersDashboardCalendarAndDecimalRulesAreStable() {
+        var current = HeadquartersDashboardService.windows("2024-03", LocalDate.of(2024,3,30));
+        assertThat(current).hasSize(6);
+        assertThat(current.get(4).through()).isEqualTo(LocalDate.of(2024,2,29));
+        assertThat(current.get(5).through()).isEqualTo(LocalDate.of(2024,3,30));
+        var historical = HeadquartersDashboardService.windows("2024-01", LocalDate.of(2024,3,1));
+        assertThat(historical.get(4).month().toString()).isEqualTo("2023-12");
+        assertThat(historical.get(4).through()).isEqualTo(LocalDate.of(2023,12,31));
+        assertThat(historical.get(5).through()).isEqualTo(LocalDate.of(2024,1,31));
+        assertThat(HeadquartersDashboardService.ratio(0,0)).isNull();
+        assertThat(HeadquartersDashboardService.growth(7,0)).isNull();
+        assertThat(HeadquartersDashboardService.growth(0,7)).isEqualByComparingTo("-100.0");
+        assertThat(HeadquartersDashboardService.growth(new java.math.BigInteger("900719925474099300"),
+                new java.math.BigInteger("450359962737049650"))).isEqualByComparingTo("100.0");
+    }
+
+    @Test
     void headquartersPayrollUsesExplicitCompanyAndRealHeadquartersGuardsForAllReadRoutes() throws Exception {
         var port=mock(PayrollReadPort.class);
         when(port.rulesAuthorized(anyLong(),anyLong(),nullable(String.class),anyInt(),anyInt())).thenReturn(Map.of("list",List.of()));
