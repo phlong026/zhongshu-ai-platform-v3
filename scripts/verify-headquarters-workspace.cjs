@@ -496,3 +496,43 @@ test('原始导出响应返回前公司集合变化时不落盘，即使仍是�
   const page = await env.open(HOME + '?section=customers'); await page.exportRows();
   assert.equal(env.files.size, 0); assert.equal(page.data.exportReady, false); assert.equal(page.data.ready, false);
 });
+
+test('真实 posts/mine 不含租户字段，数字账号及岗位经 context 校验可以打开总部', async () => {
+  const env = await setup();
+  const post = { postId: 42, userId: 701, orgId: 7, roleCode: 'hq-admin', orgType: 'headquarters' };
+  env.handler = route => route === '/platform/posts/mine' ? [post] : undefined;
+  auth.saveLogin({ accessToken: 'hq-token', userId: 701 });
+  const posts = await auth.myPosts(); auth.savePosts(posts); auth.switchPost(posts[0].postId);
+  const page = await env.open(HOME + '?section=customers');
+  assert.equal(page.data.ready, true);
+  assert.equal(page.data.rows.length, 0);
+  assert.ok(env.reads().some(read => read.route.endsWith('/customers')));
+  env.handler = route => route.endsWith('/context') ? { ...context(post), tenantId: '2' } : undefined;
+  await page.reload();
+  assert.equal(page.data.ready, false);
+  assert.deepEqual(page.data.rows, []);
+  assert.equal(env.reads().at(-1).route, PREFIX + '/context');
+});
+
+test('无租户字段的岗位仍拒绝切租户、切岗后的旧结果与显式冲突的岗位缓存', async () => {
+  const env = await setup();
+  const post = { postId: 42, userId: 701, orgId: 7, roleCode: 'hq-admin', orgType: 'headquarters' };
+  auth.savePosts([post]);
+  let pending;
+  env.handler = (route, request) => route.endsWith('/customers') ? (pending = request, { pending: true }) : undefined;
+  const page = await env.open(HOME + '?section=customers');
+  assert.ok(pending);
+  wx.setStorageSync('zs-api-tenant-v1', '2');
+  send(pending, pageResult([row()])); await flush();
+  assert.equal(page.data.ready, false);
+  assert.deepEqual(page.data.rows, []);
+  wx.setStorageSync('zs-api-tenant-v1', '1');
+  page.reload(); await flush();
+  auth.switchPost('43');
+  send(pending, pageResult([row()])); await flush();
+  assert.equal(page.data.ready, false);
+  assert.deepEqual(page.data.rows, []);
+  auth.switchPost('42');
+  auth.savePosts([{ ...post, tenantId: '2' }]);
+  assert.equal(S.current(), null);
+});

@@ -5,19 +5,21 @@ const O = require('../../utils/organization');
 
 function current() {
   const post = http.token() && auth.currentApiPost();
+  // posts/mine identifies the assignment; context verifies its tenant before any business read.
   if (!post || !O.headquartersReader(post) || String(post.postId) !== String(http.currentPostId())
-      || String(post.userId) !== http.currentUserId() || String(post.tenantId) !== String(http.tenantId())) return null;
+      || String(post.userId) !== http.currentUserId()
+      || (post.tenantId != null && String(post.tenantId) !== String(http.tenantId()))) return null;
   return post;
 }
 function start(page) {
   page._hqHidden = false; page._hqEpoch = (page._hqEpoch || 0) + 1;
-  page._hqScope = apiScope(); page._hqContext = null;
+  page._hqScope = apiScope(); page._hqTenant = String(http.tenantId()); page._hqContext = null;
   return ticket(page);
 }
 function ticket(page) { return { epoch: page._hqEpoch, scope: page._hqScope }; }
 function alive(page, captured) {
   if (page._hqHidden || !captured || page._hqEpoch !== captured.epoch) return false;
-  if (!captured.scope || captured.scope !== apiScope() || !current()) {
+  if (!captured.scope || captured.scope !== apiScope() || page._hqTenant !== String(http.tenantId()) || !current()) {
     page._hqEpoch += 1; page._hqContext = null; page.clearPrivate();
     page.setData({ error: '工作身份已变化，请重新进入总部工作台', ready: false, loading: false });
     return false;
