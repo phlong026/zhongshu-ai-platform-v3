@@ -32,7 +32,7 @@ function taskRows(rows, staff) {
 Page({
   data: {
     ready: false, error: '', view: 'mine', title: '绩效任务', myName: '', memberStaffId:'', period: '', periodEnd: '', tabs: [], rows: [], taskCount: 0, goalRows: [], staff: [], types: P.TYPES,
-    form: {}, assigneeIndex: 0, typeIndex: 0, previous: null, reassignTask: null, evidenceTask: null,
+    form: {}, assigneeIndex: 0, assigneeNeedsReselect: false, typeIndex: 0, previous: null, reassignTask: null, evidenceTask: null,
     evidence: { note: '', photos: [] }, archive: null,
     canManage: false, submitting: false, taskOptionsOpen: false, taskOptions: [], taskOptionCount: 0, taskOptionsHeight: 0, taskQuery: '',
     reusableTasks: [], reuseBusy: false, reuseError: '', reusePeriod: '', reuseLoaded: false, membersFailed: false
@@ -55,7 +55,7 @@ Page({
     if (this.commandKeys) delete this.commandKeys.create;
     this.setData({
       form: { title: '', assigneeId: '', due: monthEnd(period), type: 'manual', target: '', note: '' },
-      assigneeIndex: 0, typeIndex: 0, previous: null, taskOptionsOpen: false, taskQuery: ''
+      assigneeIndex: 0, assigneeNeedsReselect: false, typeIndex: 0, previous: null, taskOptionsOpen: false, taskQuery: ''
     });
   },
   commandKey(action, payload) {
@@ -107,16 +107,18 @@ Page({
     try {
       // 团队范围仅管理者可见可查——sales 等岗位点「团队任务」会被后端 1_116_000_000 拒绝，改落本人视角
       const view = requested === 'archive' ? 'archive' : requested === 'team' && canManage ? 'team' : requested === 'member' ? 'member' : 'mine';
-      const [raw, members] = await Promise.all([
+      const [raw, roster] = await Promise.all([
         P.loadTasks(period, view, this.requestedMemberStaffId || undefined),
-        canManage ? P.loadMembers().catch(() => { this.membersFailed = true; return P.memberView([]); }) : Promise.resolve([])
+        canManage ? P.loadMembers().then(staff=>({staff,failed:false})).catch(()=>({staff:[],failed:true}))
+          : Promise.resolve({staff:[],failed:false})
       ]);
       if(!alive())return;
-      const staff = members.length ? members : raw.map(r => ({ id: r.assigneeUserId, name: r.assigneeName, dept: r.assigneeDept }));
+      const staff=roster.staff;
+      const displayStaff=staff.length?staff:raw.map(r=>({id:r.assigneeUserId,name:r.assigneeName,dept:r.assigneeDept}));
       this.apiStaff = staff;
       const archive = view === 'archive' ? P.archiveView(await P.api.tasks.archives(period)) : null;
       if(!alive())return;
-      const rows = taskRows(raw, staff);
+      const rows = taskRows(raw, displayStaff);
       if(this.messageTaskId)rows.sort((a,b)=>Number(String(b.id)===this.messageTaskId)-Number(String(a.id)===this.messageTaskId));
       const myName = this.data.myName || '当前成员';
       const title = view === 'mine' ? myName + ' · 我的绩效' : view === 'member' ? myName + ' · 绩效目标'
@@ -130,22 +132,24 @@ Page({
         { id: 'mine', label: '我的任务' },
         { id: 'archive', label: '任务归档' }
       ];
+      const selectedId = this.data.form.assigneeId || '';
+      const match = selectedId ? staff.findIndex(person => String(person.id) === String(selectedId)) : -1;
+      // On a failed read keep the choice for recovery, but do not display or submit it without a confirmed roster.
+      const needsReselect = !!this.data.assigneeNeedsReselect || (!!selectedId && match < 0 && !roster.failed);
+      const preselect = view === 'team' && canManage && staff.length === 1 && !selectedId && !needsReselect;
+      const assigneeId = match >= 0 ? staff[match].id : preselect ? staff[0].id : roster.failed ? selectedId : '';
       this.setData({
         ready: true, error: '', view, title, myName, memberStaffId: this.requestedMemberStaffId || '',
         period, periodEnd: monthEnd(period), tabs: view === 'member' ? [] : tabs, rows, taskCount: rows.length,
         types: P.TYPES,
         goalRows: ['mine', 'member'].includes(view) ? rows : [],
         canArchive: view === 'team' && raw.length > 0,
-        staff, archive: archive ? this.displayArchive(archive, staff) : null,
+        staff, assigneeChoices: [{ name: '请选择责任人' }, ...staff], archive: archive ? this.displayArchive(archive, displayStaff) : null,
         messageTaskId:this.messageTaskId||'',platPerf: true,
-        membersFailed: !!this.membersFailed
+        membersFailed: roster.failed,
+        assigneeIndex: Math.max(0, match), assigneeNeedsReselect: needsReselect, 'form.assigneeId': assigneeId
       });
-      this.membersFailed = false;
-      // 组织仅一名成员（如老板自测门店）时预选责任人，避免「请选择责任人」死路
-      if (view === 'team' && canManage && staff.length === 1 && !this.data.form.assigneeId) {
-        this.setData({ assigneeIndex: 0, 'form.assigneeId': staff[0].id });
-        this.updatePrevious();
-      }
+      this.updatePrevious();
       wx.setNavigationBarTitle({ title });
     } catch (error) {
       if(!alive())return;
@@ -232,20 +236,20 @@ Page({
     if(!task)return;
     const index=this.data.staff.findIndex(person=>String(person.id)===String(task.assigneeId));
     const last=Number(monthEnd(this.data.period).slice(-2)),day=Math.min(Number(String(task.due||'').slice(-2))||last,last);
-    this.setData({typeIndex:0,assigneeIndex:Math.max(0,index),previous:null,
+    this.setData({typeIndex:0,assigneeIndex:Math.max(0,index),assigneeNeedsReselect:index<0,previous:null,
       form:{title:task.title,assigneeId:index>=0?this.data.staff[index].id:'',type:'manual',target:'',note:'',due:this.data.period+'-'+String(day).padStart(2,'0')},
       error:index<0?'请选择本月责任人':'',taskOptionsOpen:false});
     wx.showToast({title:'已填入，请确认后派发',icon:'none'});
   },
   selectAssignee(event) {
-    const index = Number(event.detail.value), person = this.data.staff[index];
+    const index = Number(event.detail.value) - 1, person = this.data.staff[index];
     if (!person) return;
-    this.setData({ assigneeIndex: index, 'form.assigneeId': person.id, taskOptionsOpen: false });
+    this.setData({ assigneeIndex: index, assigneeNeedsReselect: false, 'form.assigneeId': person.id, taskOptionsOpen: false });
     this.updatePrevious();
   },
   updatePrevious() { // 在线态：上月参考取任务行自带 suggestion（API 真源），不再查本地账簿
     const form = this.data.form;
-    if (!form.assigneeId || !form.type) return;
+    if (!form.assigneeId || !form.type || this.data.membersFailed) return this.setData({ previous: null });
     const row = this.data.rows.find(item => item.assigneeId === form.assigneeId && item.type === form.type && item.suggestion);
     this.setData({ previous: row ? { period: row.suggestion.period, value: P.valueText(form.type, row.suggestion.value), unit: P.typeMeta(form.type).unit } : null });
   },
@@ -259,7 +263,8 @@ Page({
         const form = { ...this.data.form, ...(event&&event.detail&&event.detail.value||{}), period: this.data.period };
         if(!String(form.title||'').trim()||String(form.title).trim().length>60)throw {message:'请输入1–60字的任务内容'};
         form.title = String(form.title).trim();
-        if(!form.assigneeId)throw {message:this.data.staff.length?'请选择责任人':this.data.membersFailed?'成员列表未加载成功，请重试':'组织暂无成员，请先添加员工'};
+        if(this.data.membersFailed)throw {message:'成员列表未加载成功，请重试'};
+        if(!form.assigneeId)throw {message:this.data.assigneeNeedsReselect?'原责任人已不在名单，请重新选择':this.data.staff.length?'请选择责任人':'组织暂无成员，请先添加员工'};
         if(!/^\d{4}-\d{2}-\d{2}$/.test(form.due||'')||form.due<this.data.period+'-01'||form.due>monthEnd(this.data.period))throw {message:'截止日期须在任务月份内'};
         const person = this.data.staff.find(x => String(x.id) === String(form.assigneeId));
         if (!person) throw { message: '请选择有效责任人' };

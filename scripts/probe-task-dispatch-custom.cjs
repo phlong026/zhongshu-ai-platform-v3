@@ -32,11 +32,11 @@ const wxStub = {
   chooseMedia: () => {}, saveFile: () => {}
 };
 
-// 平台身份：boss 岗、org 121（对齐生产实测：荣先生 147 / org 121 / 仅本人一个 ACTIVE 岗）
+// 合成员工及门店，所有请求由桩截获。
 storage['zs-api-token-v1'] = 'probe-token';
-storage['zs-api-post-v1'] = '2122228713521225730';
+storage['zs-api-post-v1'] = '9000000000001234567';
 const POSTS_KEY = 'zs-api-posts-v1';
-storage[POSTS_KEY] = [{ postId: '2122228713521225730', roleCode: 'boss', orgId: 121, orgName: '合家美宅测试' }];
+storage[POSTS_KEY] = [{ postId: '9000000000001234567', roleCode: 'boss', orgId: 121, orgName: '合成测试门店' }];
 
 // http 桩：tenant/post/session 全部走 storage；请求转发 wxStub.request
 const Module = require('module');
@@ -72,17 +72,17 @@ const httpStub = {
     return new Promise(resolve => setTimeout(() => resolve({ code: 0, data: [] }), 5));
   }
 };
-let orgRows = [{ userId: 147, postId: 2122228713521225730, name: '荣先生', roleCode: 'boss', active: true }];
+let orgRows = [{ userId: 147, postId: 9000000000001234567, name: '测试店长', roleCode: 'boss', active: true }];
 let orgFail = false;
+let historicalTasks = [];
 let orgStaffCalls = 0;
 function orgApiStub() {
-  // 对齐生产实测：GET /platform/org/staff?orgId=121 → 200，230 字节（荣先生一行 ACTIVE）
   return { orgStaff: () => { orgStaffCalls++; if (orgFail) return Promise.reject({ message: 'org/staff down' }); return Promise.resolve(orgRows); } };
 }
 function perfApiStub() {
   return {
     tasks: {
-      list: () => httpStub.__req('GET', '/franchise/performance/tasks', {}).then(() => []),
+      list: () => httpStub.__req('GET', '/franchise/performance/tasks', {}).then(() => historicalTasks),
       create: (data, key) => httpStub.__req('POST', '/franchise/performance/tasks', data, { 'Idempotency-Key': key }).then(() => ({ id: '1', replayed: false })),
       archives: () => httpStub.__req('GET', '/franchise/performance/tasks/archives', {}).then(() => ({ archives: [] }))
     },
@@ -139,7 +139,7 @@ function setDeep(target, dotPath, value) {
 }
 
 (async () => {
-  // 1) 还原生产身份并完成首刷（模拟 onLoad：先 resetTaskForm 再 refresh）
+  // 1) 还原测试身份并完成首刷（模拟 onLoad：先 resetTaskForm 再 refresh）
   pageInstance.messageTaskId = '';
   pageInstance.requestedView = 'team';
   pageInstance.initialMemberStaffId = '';
@@ -150,7 +150,7 @@ function setDeep(target, dotPath, value) {
   await pageInstance.refresh();
   await new Promise(r => setTimeout(r, 30));
   const staffAfterRefresh = pageInstance.data.staff;
-  ok('刷新后 staff=[荣先生]（org/staff 真源）', staffAfterRefresh.length === 1 && staffAfterRefresh[0].name === '荣先生',
+  ok('刷新后 staff=[测试店长]（org/staff 真源）', staffAfterRefresh.length === 1 && staffAfterRefresh[0].name === '测试店长',
     JSON.stringify(staffAfterRefresh));
   ok('canManage=true（boss 岗可见派发表单）', pageInstance.data.canManage === true);
   ok('组织仅一名成员时责任人已预选', pageInstance.data.form.assigneeId === '147' && pageInstance.data.assigneeIndex === 0,
@@ -173,7 +173,7 @@ function setDeep(target, dotPath, value) {
 
   // 3) 回归：多成员组织不预选时未选责任人 → 仍拦「请选择责任人」，且不发出 POST
   toasts = []; calls.length = 0;
-  orgRows = [{ userId: 147, postId: '1', name: '荣先生', roleCode: 'boss', active: true }, { userId: 154, postId: '2', name: '李丽', roleCode: 'sales', active: true }];
+  orgRows = [{ userId: 147, postId: '1', name: '测试店长', roleCode: 'boss', active: true }, { userId: 154, postId: '2', name: '测试员工', roleCode: 'sales', active: true }];
   pageInstance.resetTaskForm();
   await pageInstance.refresh();
   await new Promise(r => setTimeout(r, 30));
@@ -185,16 +185,57 @@ function setDeep(target, dotPath, value) {
   // 4) 成员加载失败（org/staff 网络错误）→ 引导文案准确
   toasts = []; calls.length = 0;
   orgFail = true;
+  historicalTasks = [{id:'t1',assigneeUserId:'147',assigneeName:'上月已有任务的员工',period:pageInstance.data.period,title:'历史任务',type:'manual',status:'OPEN'}];
   pageInstance.resetTaskForm();
   await pageInstance.refresh();
   await new Promise(r => setTimeout(r, 30));
   pageInstance.submitTask({ detail: { value: { title: 'undefined' } } });
   await new Promise(r => setTimeout(r, 10));
+  ok('名单失败时历史任务仍显示但不作为派发人员', pageInstance.data.rows.length===1&&pageInstance.data.staff.length===0&&!pageInstance.data.form.assigneeId);
+  ok('名单失败且有历史任务，不发送派发', !calls.some(c=>c.method==='POST'));
   ok('成员加载失败时 toast=成员列表未加载成功，请重试', toasts[0] === '成员列表未加载成功，请重试', JSON.stringify(toasts));
 
-  // 5) sales 岗（无 platform:org:query）：看不到团队 tab、team 请求落回本人视角、不调 org/staff
+  // 5) 实际刷新导致下标变化，显示的责任人必须和提交对象一致。
+  orgFail = false;
+  historicalTasks = [];
+  const members = [
+    {userId: '201', postId: '21', name: '甲', roleCode: 'sales', active: true},
+    {userId: '202', postId: '22', name: '乙', roleCode: 'sales', active: true},
+    {userId: '203', postId: '23', name: '丙', roleCode: 'sales', active: true}
+  ];
+  orgRows = members;
+  pageInstance.resetTaskForm();
+  await pageInstance.refresh();
+  pageInstance.selectAssignee({detail:{value:'2'}});
+  orgRows = members.slice(1);
+  await pageInstance.refresh();
+  ok('前面的成员离开后仍显示原责任人乙', pageInstance.data.staff[pageInstance.data.assigneeIndex]?.name === '乙');
+  calls.length = 0;
+  await pageInstance.submitTask({detail:{value:{title:'刷新后仍派给乙'}}});
+  const stablePost = calls.find(c=>c.method==='POST');
+  ok('派发对象仍为乙', stablePost?.data?.assigneeUserId === '202' && stablePost?.data?.assigneeName === '乙', JSON.stringify(stablePost));
+
+  await pageInstance.refresh();
+  pageInstance.selectAssignee({detail:{value:'1'}});
+  pageInstance.inputTask({detail:{value:'保留待派发草稿'}});
+  orgRows = members.slice(2);
+  await pageInstance.refresh();
+  ok('所选员工离开后保留草稿，但明确要求重选', !pageInstance.data.form.assigneeId && pageInstance.data.assigneeNeedsReselect && pageInstance.data.form.title === '保留待派发草稿');
+  await pageInstance.refresh();
+  calls.length = 0; toasts = [];
+  await pageInstance.submitTask({detail:{value:{title:'保留待派发草稿'}}});
+  ok('剩下唯一成员也不静默替换，不发出 POST', !calls.some(c=>c.method==='POST') && toasts[0]==='原责任人已不在名单，请重新选择');
+  pageInstance.selectAssignee({detail:{value:'1'}});
+  ok('主动选择剩余员工可继续', pageInstance.data.form.assigneeId==='203' && !pageInstance.data.assigneeNeedsReselect);
+
+  calls.length = 0;
+  await pageInstance.submitTask({detail:{value:{title:'保留待派发草稿'}}});
+  ok('主动选丙后才实际派给丙', calls.find(c=>c.method==='POST')?.data?.assigneeUserId==='203');
+
+  // 6) sales 岗（无 platform:org:query）：看不到团队 tab、team 请求落回本人视角、不调 org/staff
   toasts = []; calls.length = 0;
   orgFail = false;
+  historicalTasks = [];
   orgRows = [];
   storage['zs-api-posts-v1'] = [{ postId: '9', roleCode: 'sales', orgId: 120 }];
   pageInstance.resetTaskForm();
