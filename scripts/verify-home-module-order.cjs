@@ -53,6 +53,11 @@ test('门店首页保持问候概览待办，总部三岗位进入带品牌公�
     const page = getCurrentPages().at(-1);
     const file = path.resolve(__dirname, '../miniprogram', page.route + '.wxml');
     const nodes = flatten(render(file, page.data));
+    if (roleCode === 'hq-admin') {
+      assert.equal(page.route, 'pages/headquarters/workbench');
+      assert.deepEqual(organization.navigation(organization.apiContext(post)).tabs.map(tab => tab.text), ['工作台', '加盟商', '我的']);
+      continue;
+    }
     if(organization.headquartersReader(post)){
       assert.equal(page.route,'pages/headquarters/index');assert.equal(page.data.ready,true);
       assert.equal(page.data.section,roleCode==='hq-admin'?'overview':'finance');
