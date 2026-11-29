@@ -490,3 +490,23 @@ test('迟到的付款撤销成功或失败回执不能覆盖新岗位或释放�
 test('切岗后旧台账尚未刷新时，不允许打开撤销确认',()=>{
  const h=paymentVoidHarness();h.state.post.postId='p2';h.open();assert.equal(h.modals.length,0);assert.equal(h.writes.length,0);
 });
+
+test('撤销提交后切后台再回同一账号，成功回执必须刷新事实但不能恢复旧弹窗提示',async()=>{
+ for(const mode of ['returned','hidden','other-tab','profile','disposed','failure']){
+  const h=paymentVoidHarness();let settle;
+  h.api.voidPayment=()=>new Promise((resolve,reject)=>{settle=mode==='failure'?()=>reject(new Error('old failure')):resolve;});
+  h.open();const pending=h.confirm();assert.equal(h.page.data.busy,true);
+  h.page.__financeReadEpoch++;
+  if(mode==='hidden')h.page.__financeHidden=true;
+  if(mode==='disposed')h.page.__disposed=true;
+  if(mode==='other-tab')h.page.data.flowTab='payables';
+  if(mode==='profile')h.page.data.view='profile';
+  h.page.data.bookEntryDetail={id:'current-detail'};
+  h.page.data.voidNotice='current-notice';h.page.data.ledgerError='current-error';
+  settle();await pending;
+  assert.deepEqual(h.refreshes,['returned','other-tab'].includes(mode)?[true]:[],mode);
+  assert.equal(h.page.data.busy,false,mode);assert.equal(h.toasts.length,0,mode);
+  assert.equal(h.page.data.voidNotice,'current-notice',mode);assert.equal(h.page.data.ledgerError,'current-error',mode);
+  assert.equal(h.page.data.bookEntryDetail.id,'current-detail',mode);
+ }
+});

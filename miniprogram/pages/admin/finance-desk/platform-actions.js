@@ -294,8 +294,18 @@ module.exports = function attach(page, financeApi, PF) {
     const viewKey = () => JSON.stringify([this.data.view, this.data.flowTab, this.data.flowScope, this.data.selectedMonth]);
     const view = viewKey(), generation = this.wbGeneration, epoch = this.__financeReadEpoch;
     const seq = this._voidSeq = (this._voidSeq || 0) + 1;
-    const stillSame = () => seq === this._voidSeq && scope === apiScope() && scope === this.__financeIdentity &&
-      !this.__disposed && !this.__financeHidden && generation === this.wbGeneration &&
+    const sameVisibleAccount = () => scope === apiScope() && scope === this.__financeIdentity &&
+      !this.__disposed && !this.__financeHidden;
+    const refreshOriginalAccount = () => {
+      // The committed mutation is still real after hide/return, but never refresh another account.
+      // Profile and original-design read-only pages reload their own content when entered.
+      if (!sameVisibleAccount() || ['profile','design-fees'].includes(this.data.view)) return;
+      this.loadPlatformFinance(true);
+      if (this.loadWorkbench) this.loadWorkbench();
+      if (this.data.view === 'book' && this.loadBookLedger) this.loadBookLedger();
+    };
+    const stillSame = () => seq === this._voidSeq && sameVisibleAccount() &&
+      generation === this.wbGeneration &&
       epoch === this.__financeReadEpoch && view === viewKey();
     let handled = false;
     const amountText = original.amountCents ? (original.amountCents / 100).toFixed(2) : '';
@@ -319,12 +329,18 @@ module.exports = function attach(page, financeApi, PF) {
         this.setData({ ledgerError: '', voidNotice: '' });
         return financeApi.voidPayment(paymentId, reason, financeApi.idemKey('payment-void'))
           .then(() => {
-            if (!stillSame()) return finishBusy(this, busyToken);
-            if (!finishBusy(this, busyToken, { voidNotice: PF.voidNoticeText(original),bookEntryDetail:null })) return;
+            if (!stillSame()) {
+              finishBusy(this, busyToken);
+              // Read fresh facts on the active account; do not apply the old dialog's UI or toast.
+              refreshOriginalAccount();
+              return;
+            }
+            if (!finishBusy(this, busyToken, { voidNotice: PF.voidNoticeText(original),bookEntryDetail:null })) {
+              refreshOriginalAccount();
+              return;
+            }
             wx.showToast({ title: '付款已撤销', icon: 'none' });
-            this.loadPlatformFinance(true);
-            if(this.loadWorkbench)this.loadWorkbench();
-            if(this.data.view==='book'&&this.loadBookLedger)this.loadBookLedger();
+            refreshOriginalAccount();
           })
           .catch(err => {
             if (!stillSame()) return finishBusy(this, busyToken);

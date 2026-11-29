@@ -214,10 +214,10 @@ async function main() {
     assert.equal(switched.data.busy, false, 'C当前失败后释放自己的忙状态');
     assert.equal(wx.toasts.length, beforeLateFailureToasts + 1, '仅C当前失败展示一次错误');
 
-    session = 30; post = { postId: 'void-A', orgId: 'org-A' };
+    session = 30; post = { postId: 'void-A', orgId: 'org-A', roleCode: 'finance-lead' };
     switched.onShow();
     switched.loads = 0;
-    switched.data.platformLedger = [{ id: 'p-9', amountCents: 123400, canVoid: true }];
+    switched.data.platformLedger = [{ id: 'p-9', sourceKind: 'payment', status: '已核实', amountCents: 123400, canVoid: true }];
     switched.openPaymentVoid({ currentTarget: { dataset: { id: 'p-9' } } });
     await flush();
     assert.equal(requests[4].kind, 'void', 'A身份付款撤销已挂起');
@@ -238,9 +238,9 @@ async function main() {
     requests[5].resolve({});
     await flush();
 
-    session = 32; post = { postId: 'void-A-fail', orgId: 'org-A' };
+    session = 32; post = { postId: 'void-A-fail', orgId: 'org-A', roleCode: 'finance-lead' };
     switched.onShow(); switched.loads = 0;
-    switched.data.platformLedger = [{ id: 'p-10', amountCents: 223400, canVoid: true }];
+    switched.data.platformLedger = [{ id: 'p-10', sourceKind: 'payment', status: '已核实', amountCents: 223400, canVoid: true }];
     switched.openPaymentVoid({ currentTarget: { dataset: { id: 'p-10' } } });
     await flush();
     session = 33; post = { postId: 'bank-B2', orgId: 'org-B' };
