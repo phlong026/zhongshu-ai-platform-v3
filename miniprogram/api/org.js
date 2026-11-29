@@ -10,8 +10,8 @@ function orgTeams(orgId) {
 }
 
 /** 在本组织下新建分组（部门）；后端存 system_dept，成功后重拉 teams 生效 */
-function createTeam(payload) {
-  return http.post('/platform/org/teams', payload);
+function createTeam(payload, key) {
+  return http.post('/platform/org/teams', payload, { 'Idempotency-Key': key });
 }
 
 /** 本组织成员与任职列表 */
