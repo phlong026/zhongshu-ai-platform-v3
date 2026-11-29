@@ -88,7 +88,14 @@ async function setup(role = 'hq-admin', orgType = 'headquarters') {
 test('总部三种实际岗位进入只读工作台，门店财务和旧设计岗位不扩权', async () => {
   for (const role of ['hq-admin', 'finance', 'finance-lead']) {
     const env = await setup(role), nav = O.navigation(O.apiContext(env.post));
-    assert.equal(nav.tabs[0].url, HOME + '?section=' + (role === 'hq-admin' ? 'overview' : 'finance'));
+    if (role === 'hq-admin') {
+      assert.deepEqual(nav.tabs.map(({text,url}) => [text,url]), [
+        ['工作台', '/pages/headquarters/workbench'], ['加盟商', '/pages/headquarters/franchises'], ['我的', '/pages/profile/index']
+      ]);
+      assert.equal(nav.tabs[1].customIcon, '/assets/account-shop.jpg');
+    } else {
+      assert.deepEqual(nav.tabs.slice(0,2).map(tab => tab.url), [HOME + '?section=finance', HOME + '?section=books']);
+    }
     const page = await env.open(HOME, 'reLaunch');
     assert.equal(page.data.ready, true); assert.equal(page.data.section, role === 'hq-admin' ? 'overview' : 'finance');
     assert.equal(page.data.roleName, O.roles[role]);
@@ -488,4 +495,44 @@ test('原始导出响应返回前公司集合变化时不落盘，即使仍是�
   };
   const page = await env.open(HOME + '?section=customers'); await page.exportRows();
   assert.equal(env.files.size, 0); assert.equal(page.data.exportReady, false); assert.equal(page.data.ready, false);
+});
+
+test('真实 posts/mine 不含租户字段，数字账号及岗位经 context 校验可以打开总部', async () => {
+  const env = await setup();
+  const post = { postId: 42, userId: 701, orgId: 7, roleCode: 'hq-admin', orgType: 'headquarters' };
+  env.handler = route => route === '/platform/posts/mine' ? [post] : undefined;
+  auth.saveLogin({ accessToken: 'hq-token', userId: 701 });
+  const posts = await auth.myPosts(); auth.savePosts(posts); auth.switchPost(posts[0].postId);
+  const page = await env.open(HOME + '?section=customers');
+  assert.equal(page.data.ready, true);
+  assert.equal(page.data.rows.length, 0);
+  assert.ok(env.reads().some(read => read.route.endsWith('/customers')));
+  env.handler = route => route.endsWith('/context') ? { ...context(post), tenantId: '2' } : undefined;
+  await page.reload();
+  assert.equal(page.data.ready, false);
+  assert.deepEqual(page.data.rows, []);
+  assert.equal(env.reads().at(-1).route, PREFIX + '/context');
+});
+
+test('无租户字段的岗位仍拒绝切租户、切岗后的旧结果与显式冲突的岗位缓存', async () => {
+  const env = await setup();
+  const post = { postId: 42, userId: 701, orgId: 7, roleCode: 'hq-admin', orgType: 'headquarters' };
+  auth.savePosts([post]);
+  let pending;
+  env.handler = (route, request) => route.endsWith('/customers') ? (pending = request, { pending: true }) : undefined;
+  const page = await env.open(HOME + '?section=customers');
+  assert.ok(pending);
+  wx.setStorageSync('zs-api-tenant-v1', '2');
+  send(pending, pageResult([row()])); await flush();
+  assert.equal(page.data.ready, false);
+  assert.deepEqual(page.data.rows, []);
+  wx.setStorageSync('zs-api-tenant-v1', '1');
+  page.reload(); await flush();
+  auth.switchPost('43');
+  send(pending, pageResult([row()])); await flush();
+  assert.equal(page.data.ready, false);
+  assert.deepEqual(page.data.rows, []);
+  auth.switchPost('42');
+  auth.savePosts([{ ...post, tenantId: '2' }]);
+  assert.equal(S.current(), null);
 });

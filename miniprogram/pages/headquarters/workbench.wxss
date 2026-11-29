@@ -1,0 +1,46 @@
+.wb{min-height:100vh;background:var(--zs-bg,#faf8f4);color:#211f1c;font-size:26rpx;line-height:1.32}
+.body{padding:0 18rpx calc(150rpx + env(safe-area-inset-bottom))}
+.filters,.heading,.filter,.tabs,.metric,.engineering{display:flex;align-items:center}
+.filters,.heading{justify-content:space-between;gap:16rpx}
+.filters{padding:2rpx 20rpx 0}
+.filter{padding:8rpx 0;font-weight:600;gap:12rpx}
+.filter image{width:18rpx;height:12rpx}
+.dates,.sub{display:block;color:#736b62;font-size:21rpx}
+.dates{padding:0 20rpx 8rpx}
+.card{margin:6rpx 0 7rpx;padding:10rpx 18rpx;background:white;border-radius:20rpx}
+.title{display:block;font-size:31rpx;font-weight:700;line-height:1.4}
+.card button{margin:0;padding:0;background:transparent;color:inherit;text-align:left;line-height:inherit;font-size:inherit;border-radius:0}
+.card button::after{border:0}
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6rpx 12rpx;margin-top:8rpx}
+.wb .metric{align-items:flex-start;min-width:0;padding:8rpx 10rpx;background:#f7f4ee;border-radius:12rpx;gap:10rpx}
+.metric-icon{width:38rpx;height:38rpx;flex-shrink:0;margin-top:3rpx}
+.metric-copy{flex:1;min-width:0}
+.label,.store-name{font-weight:600}
+.label{font-size:23rpx}
+.metric-number,.engineering-number,.store-total,.arrow,.wb .more{color:#894c21;font-weight:650}
+.metric-number{font-size:34rpx;overflow-wrap:anywhere;line-height:1.15}
+.unit{font-size:23rpx}
+.arrow{align-self:center;font-size:28rpx}
+.up{color:#327946}.down{color:#a64e23}
+.tabs{gap:18rpx}
+.tabs .tab,.wb .more{padding:8rpx 0;font-size:23rpx}
+.tabs .tab{color:#71695e;border-bottom:4rpx solid transparent}
+.tabs .tab.selected{color:#894c21;border-color:#a95923;font-weight:600}
+.chart{height:155rpx;position:relative;margin:4rpx 0}
+.canvas,.fallback{width:100%;height:100%;position:absolute;left:0;top:0}
+.transparent{opacity:0}
+.fallback,.fallback>view{display:flex;align-items:center;justify-content:space-around}
+.fallback>view{flex-direction:column;color:#79431d;font-size:22rpx;gap:8rpx}
+.fallback>view>text+text{font-size:18rpx;color:#796f64}
+.wb .store{width:100%;padding:5rpx 6rpx}
+.store+.store{border-top:1rpx solid #eee9e2}
+.store-name{font-size:26rpx;overflow-wrap:anywhere}
+.store-total{font-size:23rpx;text-align:right}
+.store-summary{font-size:22rpx}
+.engineering{margin-top:8rpx}
+.engineering>view{flex:1;min-width:0;text-align:center}
+.engineering>view+view{border-left:1rpx solid #e3d8c6}
+.engineering-number{display:block;font-size:34rpx}
+.state{text-align:center;padding:40rpx 18rpx}
+.wb .state button{color:#89512a;text-align:center;margin-top:12rpx}
+.engineering-note{margin-top:12rpx}

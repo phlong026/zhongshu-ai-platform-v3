@@ -1,0 +1,9 @@
+{
+  "navigationBarTitleText": "加盟商",
+  "usingComponents": {
+    "month-select": "/components/month-select/index",
+    "brand-header": "/components/brand-header/index",
+    "search-box": "/components/search-box/index",
+    "workspace-nav": "/custom-tab-bar/index"
+  }
+}

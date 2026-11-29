@@ -190,7 +190,7 @@ const enabledRoles = [
   ['store', 'project-manager', '/pages/build/home/index'],
   ['store', 'finance', '/pages/admin/finance-desk/index'],
   ['store', 'finance-lead', '/pages/admin/finance-desk/index'],
-  ['headquarters', 'hq-admin', '/pages/headquarters/index?section=overview'],
+  ['headquarters', 'hq-admin', '/pages/headquarters/workbench'],
   ['headquarters', 'finance', '/pages/headquarters/index?section=finance'],
   ['headquarters', 'finance-lead', '/pages/headquarters/index?section=finance'],
   ['headquarters', 'boss', '/pages/admin/home/index']
