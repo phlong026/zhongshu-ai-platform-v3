@@ -131,7 +131,11 @@ public class OrgDirectoryService {
                 FROM pf_staff_post p JOIN system_users u ON u.id=p.user_id AND u.deleted=0 AND u.tenant_id=?
                 LEFT JOIN system_role r ON r.code=p.role_code AND r.tenant_id=u.tenant_id AND r.deleted=0
                 LEFT JOIN system_dept t ON t.id=p.team_id AND t.tenant_id=u.tenant_id AND t.deleted=0
-                LEFT JOIN pf_franchise_account a ON a.tenant_id=u.tenant_id AND a.org_id=p.org_id AND a.user_id=u.id
+                LEFT JOIN LATERAL (
+                    SELECT a.login_name FROM pf_franchise_account a
+                    WHERE a.tenant_id=u.tenant_id AND a.org_id=p.org_id AND a.user_id=u.id
+                    ORDER BY (a.account_type='STAFF') DESC LIMIT 1
+                ) a ON TRUE
                 WHERE p.org_id=? AND p.status='ACTIVE'
                 """;
         Long total = jdbc.queryForObject("SELECT COUNT(DISTINCT u.id) " + from, Long.class,

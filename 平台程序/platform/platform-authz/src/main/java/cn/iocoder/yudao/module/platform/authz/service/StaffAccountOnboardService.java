@@ -141,7 +141,11 @@ public class StaffAccountOnboardService {
                                   String mobile, String roleCode, Long teamId, long operatorUserId, Parent parent) {
         boolean reusedUser = userId != null;
         List<Existing> existing = userId == null ? List.of() : jdbc.query(
-                "SELECT account_id,login_name,org_name FROM pf_franchise_account WHERE tenant_id=? AND org_id=? AND user_id=?",
+                """
+                SELECT account_id,login_name,org_name FROM pf_franchise_account
+                WHERE tenant_id=? AND org_id=? AND user_id=?
+                ORDER BY (account_type='STAFF') DESC LIMIT 1
+                """,
                 (rs, row) -> new Existing(rs.getString(1), rs.getString(2), rs.getString(3)), tenant, orgId, userId);
         String loginName = existing.isEmpty() ? availableLogin(tenant, person.pinyin()) : existing.get(0).loginName();
         String initial = reusedUser ? null : InitialAccountPassword.generate();

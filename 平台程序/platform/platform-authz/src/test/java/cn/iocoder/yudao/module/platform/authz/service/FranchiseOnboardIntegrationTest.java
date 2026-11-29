@@ -238,7 +238,8 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
     @Test
     void headquartersCanOpenStoreEmployeeWithoutTakingAStorePost() {
         long tenant = TenantContextHolder.getRequiredTenantId();
-        long store = open("总部开户测试", "13800101200").orgId();
+        var boss = open("总部开户测试", "13800101200");
+        long store = boss.orgId();
         addDepartment(store, tenant, "授权门店");
         long team = orgs.createTeam(store, null, "业务部", "sales");
         addDepartment(team, tenant, "业务部");
@@ -261,6 +262,12 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
         assertThat(repeat.reusedUser()).isTrue();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE tenant_id=? AND org_id=? AND user_id=?",
                 Long.class, tenant, store, employee.userId())).isEqualTo(1);
+
+        jdbc.update("UPDATE pf_franchise_account SET user_id=? WHERE account_id=?", employee.userId(), boss.accountId());
+        var afterHandover = staffAccounts.openFromHeadquarters(store, "甲进", "13900101200", "sales", team, 99);
+        assertThat(afterHandover.accountId()).isEqualTo(employee.accountId());
+        assertThat(afterHandover.loginName()).isEqualTo(employee.loginName());
+        assertThat(afterHandover.initialPassword()).isNull();
     }
 
     @Test

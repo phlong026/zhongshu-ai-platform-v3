@@ -514,6 +514,16 @@ class FranchiseAccountAuthServiceIntegrationTest extends PlatformPgIntegrationTe
         var reused = staffAccountOnboardService.open(boss.orgId(), employee.userId(), "张三", "13900108881", "journey-sales", null, boss.adminUserId(), boss.postId());
         assertThat(reused.accountId()).isEqualTo(employee.accountId());assertThat(reused.initialPassword()).isNull();
         assertThat(loadUser(employee.userId()).getPassword()).isEqualTo(savedPassword);
+
+        jdbc.update("UPDATE pf_franchise_account SET user_id=? WHERE account_id=?", employee.userId(), boss.accountId());
+        var organizationLogin = service.loginByName(boss.loginName(), "654321", null);
+        var personalLogin = service.loginByName(employee.loginName(), "654321", null);
+        assertThat(organizationLogin.accountId()).isEqualTo(boss.accountId());
+        assertThat(personalLogin.accountId()).isEqualTo(employee.accountId());
+        assertThat(organizationLogin.userId()).isEqualTo(employee.userId());
+        assertThat(personalLogin.userId()).isEqualTo(employee.userId());
+        assertCode(() -> service.loginByName(boss.loginName(), "BossSecure2026", null),
+                ACCOUNT_CREDENTIAL_INVALID.getCode());
     }
 
     @Test
