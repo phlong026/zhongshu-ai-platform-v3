@@ -863,6 +863,7 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(report).anySatisfy(row->assertThat(row).containsEntry("kind","PROJECT_CONTRACT").containsEntry("record_id",Long.toString(unlinked)).containsEntry("review_code","REVIEW_UNLINKED_MAIN_PROJECT"));
         assertThat(report).anySatisfy(row->assertThat(row).containsEntry("kind","PRELIMINARY_BOOK").containsEntry("record_id",Long.toString(book)).containsEntry("review_code","REVIEW_MISSING_BOOK_CUSTOMER"));
         var other=fixture.store();
+        jdbc.update("INSERT INTO system_dept(id,name,status,deleted,tenant_id) VALUES(?,'审计外租户门店',0,0,?) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id",other.orgId(),other.orgId());
         var rejected=jdbc.queryForList(closeoutAuditQuery("historical-finance-linkage-audit.sql","["+org+","+other.orgId()+"]","[]"));
         assertThat(rejected).hasSize(1);
         assertThat(rejected.get(0)).containsEntry("review_code","INVALID_SCOPE");
