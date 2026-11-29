@@ -171,13 +171,15 @@ class HeadquartersStoreMemberControllerTest {
                 new DepartureHandoverService.HandoverItem("franchise-crm", "客户", 3, 0, "PENDING_UNASSIGNED")));
         when(handover.receiverRoleCodesByDomain()).thenReturn(Map.of("franchise-crm", Set.of("sales", "sales-lead")));
         when(service.headquartersHandoverCandidates(12, 37)).thenReturn(List.of(
-                new StaffAccountOnboardService.HandoverCandidate("44", "工程员工", "engineer", "工程人员", null),
-                new StaffAccountOnboardService.HandoverCandidate("113", "客户接收人", "sales-lead", "当前角色名称", null)));
+                new StaffAccountOnboardService.HandoverCandidate("44", "工程员工", "engineer", "工程人员", null, null),
+                new StaffAccountOnboardService.HandoverCandidate("113", "客户接收人", "sales-lead", "当前角色名称", "71", "甲组"),
+                new StaffAccountOnboardService.HandoverCandidate("113", "客户接收人", "sales", "另一个业务岗位", "72", "乙组")));
         mvc.perform(get("/platform/org/directory/12/member-handover-preview").param("userId", "37"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.candidatesByDomain['franchise-crm'].length()").value(1))
                 .andExpect(jsonPath("$.data.candidatesByDomain['franchise-crm'][0].userId").value("113"))
-                .andExpect(jsonPath("$.data.candidatesByDomain['franchise-crm'][0].roleName").value("当前角色名称"));
+                .andExpect(jsonPath("$.data.candidatesByDomain['franchise-crm'][0].roleName").value("当前角色名称"))
+                .andExpect(jsonPath("$.data.candidatesByDomain['franchise-crm'][0].teamName").value("甲组"));
         mvc.perform(post("/platform/org/directory/12/member-handover").contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"fromUserId":"37","receivers":{"franchise-crm":"113"}}
