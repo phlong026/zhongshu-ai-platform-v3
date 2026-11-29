@@ -141,6 +141,33 @@ class HeadquartersReadIntegrationTest extends PlatformPgIntegrationTest {
             }
             jdbc.update("INSERT INTO fr_content_task(id,company_id,author_user_id,kind,input_snapshot,status,provider,create_time) VALUES(?,?,?,'copy','{}'::jsonb,'SUCCEEDED','fake',?)",
                     id(), companyA, user, at);
+            for (var fakeTask : List.of(List.of("ai_video", "QUEUED"), List.of("digital", "FAILED"),
+                    List.of("copy", "SUCCEEDED"))) {
+                jdbc.update("""
+                        INSERT INTO fr_content_task(id,company_id,author_user_id,kind,input_snapshot,status,create_time)
+                        VALUES(?,?,?,?,'{"_contentProviderMode":"FAKE"}'::jsonb,?,?)
+                        """, id(), companyA, user, fakeTask.get(0), fakeTask.get(1), at);
+            }
+            // Historical fake rewrite may be labelled deepseek; the recorded fake call is stronger.
+            long oldFakeCopy = id();
+            jdbc.update("""
+                    INSERT INTO fr_content_task(id,company_id,author_user_id,kind,input_snapshot,status,provider,create_time)
+                    VALUES(?,?,?,'copy','{}'::jsonb,'SUCCEEDED','deepseek',?)
+                    """, oldFakeCopy, companyA, user, at);
+            jdbc.update("""
+                    INSERT INTO fr_content_provider_call(id,company_id,task_id,provider,endpoint,latency_ms,result_code)
+                    VALUES(?,?,?,'fake','chat/completions',0,'OK')
+                    """, id(), companyA, oldFakeCopy);
+            long realCopy = id();
+            jdbc.update("""
+                    INSERT INTO fr_content_task(id,company_id,author_user_id,kind,input_snapshot,status,create_time)
+                    VALUES(?,?,?,'copy','{"_contentProviderMode":"REAL"}'::jsonb,'SUCCEEDED',?)
+                    """, realCopy, companyA, user, at);
+            // A bad reference in a different organization never removes this store's real task.
+            jdbc.update("""
+                    INSERT INTO fr_content_provider_call(id,company_id,task_id,provider,endpoint,latency_ms,result_code)
+                    VALUES(?,?,?,'fake','chat/completions',0,'OK')
+                    """, id(), foreignCompany, realCopy);
             jdbc.update("INSERT INTO fr_design_remote_command VALUES(?,?,?,'FLOW_BUDGET','SUCCEEDED',true,'receipt','{}'::jsonb,NULL,?)", id(), companyA, tenant, at);
             jdbc.update("INSERT INTO fr_design_remote_command VALUES(?,?,?,'FLOW_BUDGET','REJECTED',false,NULL,NULL,NULL,?)", id(), companyA, tenant, at);
             jdbc.update("INSERT INTO fr_design_remote_command VALUES(?,?,?,'FLOW_BUDGET','SUCCEEDED',true,'receipt','{}'::jsonb,NULL,?)", id(), companyA, foreignTenant, at);
@@ -153,7 +180,8 @@ class HeadquartersReadIntegrationTest extends PlatformPgIntegrationTest {
             assertThat(mine.keySet()).containsExactlyInAnyOrder("AI_COPY","AI_VIDEO","INSPIRATION","QUICK_BUDGET");
             assertThat(mine.get("AI_VIDEO").observedUses()).isEqualTo(2L);
             assertThat(mine.get("AI_VIDEO").successfulUses()).isEqualTo(1L);
-            assertThat(mine.get("AI_COPY").observedUses()).isEqualTo(1L);
+            assertThat(mine.get("AI_COPY").observedUses()).isEqualTo(2L);
+            assertThat(mine.get("AI_COPY").successfulUses()).isEqualTo(2L);
             assertThat(mine.get("INSPIRATION").observedUses()).isEqualTo(1L);
             assertThat(mine.get("QUICK_BUDGET").observedUses()).isEqualTo(1L);
             assertThat(rows).hasSize(5).allMatch(r -> r.companyId().equals(Long.toString(companyA)) || r.companyId().equals(Long.toString(companyB)));

@@ -264,6 +264,12 @@ public class ContentTaskService {
 
     private FrContentTaskDO insert(long id, long companyId, long authorUserId, String kind,
                                    Map<String, Object> input, String sha) {
+        if ("copy".equals(kind) || "digital".equals(kind) || "ai_video".equals(kind)) {
+            // Immutable task provenance; provider may only be known later or cleared by a rules fallback.
+            input = new LinkedHashMap<>(input);
+            input.put("_contentProviderMode", providerProperties.getProvider() == ContentProviderProperties.ProviderMode.FAKE
+                    ? "FAKE" : "REAL");
+        }
         return store.insert(id, companyId, authorUserId, kind, JsonUtils.toJsonString(input), sha);
     }
 
