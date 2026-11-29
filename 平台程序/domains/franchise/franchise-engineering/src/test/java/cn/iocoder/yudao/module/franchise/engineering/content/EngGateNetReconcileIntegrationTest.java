@@ -914,10 +914,11 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE company_id=? AND id=?",org,projectId);
         long second=IDS.incrementAndGet();
         jdbc.update("""
-                INSERT INTO fr_eng_project(id,company_id,customer_id,name,status,manager_user_id,
-                    source_type,revision,author_user_id,create_time,update_time)
-                VALUES (?,?,?,'第二个未关联合同工程','PENDING_START',?,'MANUAL',1,?,now(),now())
-                """,second,org,customerId,engineer.userId(),engineer.userId());
+                INSERT INTO fr_eng_project(id,company_id,customer_id,customer_name,name,status,
+                    manager_user_id,assigned_engineer_user_id,sale_contract_id,source_commission_id,source_type,
+                    revision,author_user_id,create_time,update_time)
+                VALUES (?,?,?,'陈先生','第二个未关联合同工程','PENDING_START',?,?,NULL,?,'HANDOVER',1,?,now(),now())
+                """,second,org,customerId,engineer.userId(),engineer.userId(),IDS.incrementAndGet(),engineer.userId());
         var rows=jdbc.queryForList(closeoutAuditQuery("delivery-date-retention-audit.sql","["+org+"]","[]"));
         var dateRows=rows.stream().filter(row->"DATE_STAGE".equals(row.get("kind"))
                 && Long.toString(stage).equals(row.get("record_id"))).toList();
