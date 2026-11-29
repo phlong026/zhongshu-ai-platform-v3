@@ -1,0 +1,45 @@
+@import "../../styles/component-tokens.wxss";
+
+.directory { min-height: 100vh; background: var(--zs-bg); color: var(--zs-ink); }
+.body { padding: 0 16rpx calc(146rpx + env(safe-area-inset-bottom)); }
+.scope, .advanced, .summary, .search-row, .store-head, .metrics, .services { display: flex; align-items: center; }
+.scope { gap: 22rpx; margin: 0 12rpx; font-size: 24rpx; font-weight: 600; }
+.scope picker { min-width: 0; max-width: 37%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 8rpx 0; }
+.scope .month { margin-left: auto; flex-shrink: 0; }
+.overview, .store-sub, .services, .growth { color: var(--zs-text-2); font-size: 21rpx; }
+.overview { margin: 0 12rpx 14rpx; }
+.cards { padding: 16rpx; margin: 10rpx 0; border-radius: 18rpx; background: var(--zs-card); }
+button { padding: 0; margin: 0; line-height: 1.4; background: transparent; font-weight: inherit; }
+button::after { border: 0; }
+.summary { gap: 12rpx; }
+.stat { display: flex; align-items: center; flex: 1; min-width: 0; gap: 10rpx; padding: 12rpx; text-align: left; border-radius: 12rpx; background: #f7f3ed; color: var(--zs-brand); font-size: 23rpx; }
+.stat.selected { box-shadow: inset 0 0 0 2rpx var(--zs-brand); }
+.stat image, .shop-icon image { width: 44rpx; height: 44rpx; }
+.stat-title { color: var(--zs-ink); font-size: 22rpx; font-weight: 600; }
+.number { font-size: 38rpx; font-weight: 700; }
+.arrow { color: var(--zs-brand); font-size: 32rpx; margin-left: auto; }
+.search-row { padding: 8rpx 12rpx; gap: 12rpx; }
+.search { flex: 1; min-width: 0; }
+.filter-button, .advanced picker, .region-error { color: var(--zs-text-2); font-size: 22rpx; padding: 8rpx 6rpx; }
+.applied, .region-error { color: var(--zs-brand); }
+.advanced { flex-wrap: wrap; gap: 10rpx; }
+.store { padding: 18rpx; }
+.store-head { gap: 12rpx; }
+.shop-icon { border-radius: 14rpx; background: #f7f3ed; width: 64rpx; height: 64rpx; display: grid; place-items: center; flex-shrink: 0; }
+.store-heading { flex: 1; min-width: 0; }
+.store-name, .store-sub { display: block; overflow-wrap: anywhere; }
+.store-name { font-size: 30rpx; font-weight: 700; }
+.badge { color: #71685f; background: #f3f0eb; border-radius: 10rpx; padding: 4rpx 10rpx; font-size: 20rpx; flex-shrink: 0; }
+.badge.active { color: var(--zs-success); background: var(--zs-success-bg); }
+.metrics { align-items: flex-start; margin: 16rpx 0 12rpx; text-align: center; font-size: 20rpx; color: var(--zs-text-2); }
+.metrics>view { flex: 1; min-width: 0; padding: 0 6rpx; }
+.metrics>view+view { border-left: 1rpx solid var(--zs-line); }
+.value { font-size: 29rpx; color: var(--zs-brand); font-weight: 700; word-break: break-all; }
+.value text { font-size: 21rpx; }
+.positive { color: var(--zs-success); }
+.negative { color: #aa5424; }
+.services { gap: 10rpx; flex-wrap: wrap; font-size: 20rpx; }
+.service { color: var(--zs-brand); background: #f7f3ed; padding: 2rpx 10rpx; border-radius: 8rpx; }
+.link, .notice, .feedback { text-align: center; font-size: 26rpx; padding: 18rpx; }
+.link { color: var(--zs-brand); }
+.notice { color: var(--zs-text-2); }

@@ -1,0 +1,57 @@
+<view class="directory zs-theme">
+  <brand-header branded fixed divider title="加盟商"/>
+  <view class="body">
+    <block wx:if="{{ready}}">
+      <view class="scope">
+        <picker range="{{brands}}" range-key="name" value="{{brandIndex}}" bindchange="selectBrand">
+          <text>{{brands[brandIndex].name}} ﹀</text>
+        </picker>
+        <button wx:if="{{regionError}}" class="region-error" bindtap="loadRegions">{{regionError}}</button>
+        <picker wx:else mode="multiSelector" range="{{regionNames}}" value="{{regionIndices}}" bindcolumnchange="changeRegionColumn" bindchange="selectRegion" bindcancel="resetRegionPicker">
+          <text>{{regionName}} ﹀</text>
+        </picker>
+        <picker class="month" mode="date" fields="month" start="1900-01" end="{{maxPeriod}}" value="{{period}}" bindchange="selectPeriod">
+          <text>{{period===maxPeriod?'本月':period}} ﹀</text>
+        </picker>
+      </view>
+      <view wx:if="{{summary}}" class="overview">
+        <text>共{{summary.count}}家加盟商 · </text><text>{{summary.used==='—'?'本期暂无平台使用记录':summary.used+'家本期有平台使用记录'}}</text>
+      </view>
+      <view class="cards summary">
+        <button class="stat {{indices.signedStatus===1?'selected':''}}" data-field="signedStatus" bindtap="quickFilter">
+          <image src="/assets/account-order.jpg"/><view><text class="stat-title">本期签约加盟商</text><view><text class="number">{{summary?summary.signed:'—'}}</text> 家</view></view><text class="arrow">›</text>
+        </button>
+        <button class="stat {{indices.usageStatus===1?'selected':''}}" data-field="usageStatus" bindtap="quickFilter">
+          <image src="/assets/team.png"/><view><text class="stat-title">本期使用加盟商</text><view><text class="number">{{summary?summary.used:'—'}}</text> 家</view></view><text class="arrow">›</text>
+        </button>
+      </view>
+      <view class="cards search-row">
+        <search-box class="search" variant="engineering" value="{{keyword}}" placeholder="搜索加盟商名称" maxlength="{{100}}" bind:input="search" bind:clear="search"/>
+        <button class="filter-button {{indices.sort||indices.usageStatus||indices.signedStatus?'applied':''}}" bindtap="toggleAdvanced">筛选</button>
+      </view>
+      <view wx:if="{{advanced}}" class="advanced cards">
+        <picker range="{{choices.sort}}" range-key="name" value="{{indices.sort}}" data-field="sort" bindchange="selectOption">{{choices.sort[indices.sort].name}} ⌄</picker>
+        <picker range="{{choices.signedStatus}}" range-key="name" value="{{indices.signedStatus}}" data-field="signedStatus" bindchange="selectOption">{{choices.signedStatus[indices.signedStatus].name}} ⌄</picker>
+        <picker range="{{choices.usageStatus}}" range-key="name" value="{{indices.usageStatus}}" data-field="usageStatus" bindchange="selectOption">{{choices.usageStatus[indices.usageStatus].name}} ⌄</picker>
+      </view>
+      <view wx:for="{{rows}}" wx:key="id" class="cards store" role="button" aria-role="button" data-id="{{item.id}}" bindtap="openDetail">
+        <view class="store-head">
+          <view class="shop-icon"><image mode="aspectFit" src="/assets/account-shop.jpg"/></view>
+          <view class="store-heading"><text class="store-name">{{item.name}}</text><text class="store-sub">{{item.brand}} ｜ {{item.region}}</text></view>
+          <text class="badge {{item.used?'active':''}}">{{item.used?'本期使用':'暂无使用记录'}}</text><text class="arrow">›</text>
+        </view>
+        <view class="metrics">
+          <view><text>新增客户</text><view class="value">{{item.customers}} <text>人</text></view><text class="growth">环比 <text class="{{item.growthTone}}">{{item.growth}}</text></text></view>
+          <view><text>本期签约单数</text><view class="value">{{item.contracts}} <text>单</text></view></view>
+          <view><text>签约金额</text><view class="value">{{item.amount}}</view></view>
+        </view>
+        <view class="services"><text>使用工具</text><text wx:for="{{item.services}}" wx:key="*this" wx:for-item="service" class="service">{{service}}</text><text wx:if="{{!item.services.length}}">暂无记录</text></view>
+      </view>
+      <view wx:if="{{!loading&&!error&&!rows.length}}" class="notice">当前筛选条件下暂无加盟商</view>
+      <button wx:if="{{hasMore&&!loading&&!error}}" class="link" bindtap="more">加载更多加盟商</button>
+    </block>
+    <view wx:if="{{loading}}" class="notice">正在加载…</view>
+    <view wx:if="{{error}}" class="cards feedback"><text>{{error}}</text><button class="link" bindtap="retry">重试</button><button wx:if="{{!ready}}" class="link" bindtap="identity">切换身份</button></view>
+  </view>
+  <workspace-nav nested active-index="{{22}}"/>
+</view>
