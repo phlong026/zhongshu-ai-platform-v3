@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.platform.authz.service;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.platform.org.OrgService;
 import jakarta.annotation.Resource;
@@ -27,7 +28,7 @@ public class OrgDirectoryService {
     public record Organization(long orgId, String orgName, String orgType, String status,
                                String ownerName, String mobile, String loginName, Integer accountStatus,
                                String brand, String province, String city, String area, String remark,
-                               OffsetDateTime createdAt, String accountId) { }
+                               OffsetDateTime createdAt, String accountId, List<FranchiseBrandService.Brand> brands) { }
     public record Detail(Organization organization, List<String> aliases) { }
 
     private static final String FROM = """
@@ -48,20 +49,34 @@ public class OrgDirectoryService {
                 CASE WHEN d.deleted<>0 THEN 'DELETED' WHEN o.status='ACTIVE' AND d.status=0 THEN 'ACTIVE' ELSE 'DISABLED' END AS org_status,
                 COALESCE(a.owner_name,u.nickname) AS owner_name, u.mobile,
                 COALESCE(a.login_name,u.username) AS login_name, u.status AS account_status,
-                a.brand, a.province, a.city, a.area, a.remark, o.create_time, a.account_id
+                a.brand, a.province, a.city, a.area, a.remark, o.create_time, a.account_id,
+                CASE WHEN o.org_type='store' THEN (
+                    SELECT json_agg(json_build_object('id', brand.id::text, 'name', brand.name)
+                        ORDER BY (brand.name=btrim(a.brand)) DESC NULLS LAST, brand.id)
+                    FROM pf_map_brand brand
+                    WHERE brand.tenant_id=d.tenant_id AND brand.id IN (
+            """ + FranchiseBrandService.ORG_BRAND_IDS + """
+                    )
+                ) END AS brands
             """;
     private static final RowMapper<Organization> ROW = (rs, row) -> new Organization(
             rs.getLong("dept_id"), rs.getString("name"), rs.getString("org_type"), rs.getString("org_status"),
             rs.getString("owner_name"), rs.getString("mobile"), rs.getString("login_name"),
             rs.getObject("account_status", Integer.class), rs.getString("brand"), rs.getString("province"),
             rs.getString("city"), rs.getString("area"), rs.getString("remark"),
-            rs.getObject("create_time", OffsetDateTime.class), rs.getString("account_id"));
+            rs.getObject("create_time", OffsetDateTime.class), rs.getString("account_id"),
+            JsonUtils.parseArray(rs.getString("brands"), FranchiseBrandService.Brand.class));
 
     public PageResult<Organization> page(String keyword, String orgType, int pageNo, int pageSize) {
         return page(keyword, orgType, pageNo, pageSize, false);
     }
 
     public PageResult<Organization> page(String keyword, String orgType, int pageNo, int pageSize, boolean includeDeleted) {
+        return page(keyword, orgType, pageNo, pageSize, includeDeleted, null);
+    }
+
+    public PageResult<Organization> page(String keyword, String orgType, int pageNo, int pageSize,
+                                         boolean includeDeleted, Long brandId) {
         if (pageNo < 1 || pageNo > 100000 || pageSize < 1 || pageSize > 100) {
             throw new ServiceException(400, "分页参数无效");
         }
@@ -71,6 +86,11 @@ public class OrgDirectoryService {
         if (orgType != null && !orgType.isBlank()) {
             filter += " AND o.org_type=?";
             args.add(orgType.trim());
+        }
+        if (brandId != null) {
+            FranchiseBrandService.requireValidId(brandId);
+            filter += FranchiseBrandService.ORG_BRAND_FILTER;
+            args.add(brandId);
         }
         if (keyword != null && !keyword.isBlank()) {
             if (keyword.length() > 100) throw new ServiceException(400, "搜索内容最多100字");
@@ -87,8 +107,16 @@ public class OrgDirectoryService {
     }
 
     public Detail detail(long orgId) {
-        var rows = jdbc.query(COLUMNS + FROM + " AND o.dept_id=?", ROW,
-                TenantContextHolder.getRequiredTenantId(), orgId);
+        return detail(orgId, null);
+    }
+
+    public Detail detail(long orgId, Long brandId) {
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        String query = COLUMNS + FROM + " AND o.dept_id=?";
+        if (brandId != null) FranchiseBrandService.requireValidId(brandId);
+        var rows = brandId == null
+                ? jdbc.query(query, ROW, tenant, orgId)
+                : jdbc.query(query + FranchiseBrandService.ORG_BRAND_FILTER, ROW, tenant, orgId, brandId);
         if (rows.isEmpty()) throw new ServiceException(404, "组织不存在或已删除");
         var org = rows.get(0);
         List<String> aliases = org.accountId() == null ? List.of() : jdbc.queryForList(
@@ -97,21 +125,46 @@ public class OrgDirectoryService {
         return new Detail(org, aliases);
     }
 
+    public record UserAssignment(String postId, String orgId, String orgName, String orgType,
+                                 String roleCode, String roleName, String teamName) { }
+
+    public List<UserAssignment> userAssignments(long userId) {
+        return jdbc.query("""
+                SELECT p.id::text, p.org_id::text, d.name, o.org_type, p.role_code,
+                    COALESCE(r.name, p.role_code), t.name
+                FROM pf_staff_post p
+                JOIN system_users u ON u.id=p.user_id AND u.deleted=0 AND u.status=0 AND u.tenant_id=?
+                JOIN pf_org_unit o ON o.dept_id=p.org_id AND o.kind='ORG' AND o.status='ACTIVE'
+                JOIN system_dept d ON d.id=o.dept_id AND d.tenant_id=u.tenant_id AND d.deleted=0 AND d.status=0
+                LEFT JOIN system_role r ON r.code=p.role_code AND r.tenant_id=u.tenant_id AND r.deleted=0
+                LEFT JOIN system_dept t ON t.id=p.team_id AND t.tenant_id=u.tenant_id AND t.deleted=0
+                WHERE p.user_id=? AND p.status='ACTIVE'
+                ORDER BY d.name, p.org_id, p.role_code, p.id
+                """, (row, index) -> new UserAssignment(row.getString(1), row.getString(2), row.getString(3),
+                row.getString(4), row.getString(5), row.getString(6), row.getString(7)),
+                TenantContextHolder.getRequiredTenantId(), userId);
+    }
+
     public PageResult<Map<String, Object>> members(long orgId, int pageNo, int pageSize) {
         detail(orgId);
         String from = """
                 FROM pf_staff_post p JOIN system_users u ON u.id=p.user_id AND u.deleted=0 AND u.tenant_id=?
                 LEFT JOIN system_role r ON r.code=p.role_code AND r.tenant_id=u.tenant_id AND r.deleted=0
                 LEFT JOIN system_dept t ON t.id=p.team_id AND t.tenant_id=u.tenant_id AND t.deleted=0
+                LEFT JOIN LATERAL (
+                    SELECT a.login_name FROM pf_franchise_account a
+                    WHERE a.tenant_id=u.tenant_id AND a.org_id=p.org_id AND a.user_id=u.id
+                    ORDER BY (a.account_type='STAFF') DESC LIMIT 1
+                ) a ON TRUE
                 WHERE p.org_id=? AND p.status='ACTIVE'
                 """;
         Long total = jdbc.queryForObject("SELECT COUNT(DISTINCT u.id) " + from, Long.class,
                 TenantContextHolder.getRequiredTenantId(), orgId);
         var rows = jdbc.queryForList("""
-                SELECT u.id::text AS id,u.nickname AS name,u.mobile,u.username AS login_name,u.status,
+                SELECT u.id::text AS id,u.nickname AS name,u.mobile,COALESCE(a.login_name,u.username) AS login_name,u.status,
                     string_agg(DISTINCT COALESCE(r.name,p.role_code),'、') AS roles,
                     string_agg(DISTINCT t.name,'、') AS teams
-                """ + from + " GROUP BY u.id,u.nickname,u.mobile,u.username,u.status ORDER BY u.id LIMIT ? OFFSET ?",
+                """ + from + " GROUP BY u.id,u.nickname,u.mobile,u.username,a.login_name,u.status ORDER BY u.id LIMIT ? OFFSET ?",
                 TenantContextHolder.getRequiredTenantId(), orgId, size(pageSize), offset(pageNo, pageSize));
         return new PageResult<>(rows, total == null ? 0L : total);
     }

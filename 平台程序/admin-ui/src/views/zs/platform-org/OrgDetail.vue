@@ -34,7 +34,7 @@
             organization.orgName
           }}</el-descriptions-item>
           <el-descriptions-item label="所属品牌">{{
-            organization.brand || '—'
+            organizationBrandText(organization)
           }}</el-descriptions-item>
           <el-descriptions-item label="所在地区">{{ region }}</el-descriptions-item>
           <el-descriptions-item label="老板姓名">{{
@@ -65,6 +65,7 @@
         <OrganizationProfilePanel
           v-if="canManage"
           :org-id="organization.orgId"
+          :brand-locked="brandLocked"
           @updated="profileUpdated"
         />
         <ResetAccountPassword
@@ -96,7 +97,31 @@
           <el-button v-else @click="prepare('restore')">恢复组织</el-button>
         </section>
       </el-tab-pane>
-      <el-tab-pane label="成员与岗位" name="members" />
+      <el-tab-pane label="成员与岗位" name="members">
+        <HeadquartersStaffAccount
+          v-if="tab === 'members' && canOpenHeadquartersAccount"
+          :key="organization.orgId"
+          :org-id="organization.orgId"
+          @created="refreshMembers"
+        />
+        <FranchiseMemberAccount
+          v-if="tab === 'members' && canManageFranchiseMembers"
+          :key="organization.orgId"
+          :org-id="organization.orgId"
+          @created="refreshMembers"
+        />
+      </el-tab-pane>
+      <el-tab-pane
+        v-if="canManage && organization.orgType === 'store' && organization.status !== 'DELETED'"
+        label="用户（客户 / 业主）"
+        name="customers"
+      >
+        <FranchiseCustomers
+          v-if="tab === 'customers'"
+          :org-id="organization.orgId"
+          :editable="organization.status === 'ACTIVE'"
+        />
+      </el-tab-pane>
       <el-tab-pane v-if="canManage" label="能力开通" name="capabilities">
         <OrganizationCapabilityPanel
           v-if="tab === 'capabilities'"
@@ -131,18 +156,31 @@
       <el-alert v-if="tableError" :title="tableError" type="error" :closable="false" />
       <el-table native-scrollbar v-if="tab === 'members'" :data="tableRows" empty-text="暂无成员">
         <el-table-column prop="name" label="姓名" min-width="100" />
+        <el-table-column prop="login_name" label="登录账号" min-width="155" show-overflow-tooltip />
         <el-table-column prop="mobile" label="手机号" min-width="140" />
-        <el-table-column prop="roles" label="岗位" min-width="160" />
-        <el-table-column prop="teams" label="部门" min-width="110" />
-        <el-table-column label="状态" width="90"
+        <el-table-column prop="roles" label="业务岗位" min-width="160" />
+        <el-table-column prop="teams" label="业务部门" min-width="110" />
+        <el-table-column label="账号状态" width="90"
           ><template #default="{ row }">{{
             row.status === 0 ? '正常' : '已停用'
           }}</template></el-table-column
         >
-        <el-table-column v-if="canCreditOrganization" label="操作" width="132" fixed="right">
+        <el-table-column
+          v-if="canManageFranchiseMembers || canCreditOrganization"
+          label="操作"
+          width="190"
+          fixed="right"
+        >
           <template #default="{ row }">
             <el-button
-              v-if="row.status === 0"
+              v-if="canManageFranchiseMembers"
+              type="primary"
+              link
+              @click="selectedMember = { userId: String(row.id), name: row.name }"
+              >管理任职</el-button
+            >
+            <el-button
+              v-if="canCreditOrganization && row.status === 0"
               type="primary"
               link
               @click="directCredit?.open(row.name)"
@@ -212,6 +250,16 @@
       />
     </div>
 
+    <FranchiseMemberAppointments
+      v-if="selectedMember && tab === 'members' && canManageFranchiseMembers"
+      :key="selectedMember.userId"
+      :org-id="organization.orgId"
+      :member="selectedMember"
+      @updated="refreshMembers"
+      @closed="selectedMember = null"
+      @manage-reserved="openOverview"
+    />
+
     <el-dialog
       v-model="actionVisible"
       :title="actionName(action)"
@@ -265,6 +313,11 @@ import ResetAccountPassword from './ResetAccountPassword.vue'
 import { formatInteger } from '@/views/platform/org-points/int64'
 import OrganizationProfilePanel from './OrganizationProfilePanel.vue'
 import OrganizationCapabilityPanel from './OrganizationCapabilityPanel.vue'
+import FranchiseMemberAccount from './FranchiseMemberAccount.vue'
+import FranchiseMemberAppointments from './FranchiseMemberAppointments.vue'
+import { organizationBrandText } from './franchiseAccountForm'
+import FranchiseCustomers from './FranchiseCustomers.vue'
+import HeadquartersStaffAccount from './HeadquartersStaffAccount.vue'
 import {
   getOrganizationOperationsAudit,
   type OrganizationProfile
@@ -276,17 +329,36 @@ import {
   type OrganizationDetail
 } from '@/api/zs/platform-org'
 
-const props = defineProps<{ detail: OrganizationDetail }>()
+const props = defineProps<{
+  detail: OrganizationDetail
+  initialTab?: 'overview' | 'members'
+  brandLocked?: boolean
+}>()
 const emit = defineEmits<{ changed: [value: OrganizationDetail] }>()
 const current = ref(props.detail)
 const organization = computed(() => current.value.organization)
-const canManage = computed(() => useUserStore().getRoles.includes('super_admin'))
-const canCreditOrganization = computed(
+const userStore = useUserStore()
+const canManage = computed(() => userStore.getRoles.includes('super_admin'))
+const canOpenHeadquartersAccount = computed(
+  () =>
+    canManage.value &&
+    organization.value.orgType === 'headquarters' &&
+    organization.value.status === 'ACTIVE' &&
+    (userStore.getPermissions.has('platform:org:onboard') || userStore.getPermissions.has('*:*:*'))
+)
+const canManageActiveStore = computed(
   () =>
     canManage.value &&
     organization.value.status === 'ACTIVE' &&
     organization.value.orgType === 'store'
 )
+const canCreditOrganization = canManageActiveStore
+const canManageFranchiseMembers = computed(
+  () =>
+    canManageActiveStore.value &&
+    (userStore.getPermissions.has('platform:org:onboard') || userStore.getPermissions.has('*:*:*'))
+)
+const selectedMember = ref<{ userId: string; name: string } | null>(null)
 const directCredit = ref<InstanceType<typeof DirectCreditControl> | null>(null)
 const region = computed(
   () =>
@@ -299,7 +371,7 @@ const memberTotal = ref<number | null>(null)
 const summaryError = ref('')
 const wideSummary = useMediaQuery('(min-width: 760px)')
 const summaryColumns = computed(() => (wideSummary.value ? 2 : 1))
-const tab = ref('overview')
+const tab = ref<string>(props.initialTab ?? 'overview')
 const tableTab = computed(() => ['members', 'points', 'generations', 'audits'].includes(tab.value))
 const tableRows = ref<Record<string, any>[]>([])
 const tableTotal = ref(0),
@@ -367,14 +439,18 @@ async function loadSummary() {
   summaryError.value = ''
   const results = await Promise.allSettled([
     getOrganizationPoints(organization.value.orgId),
-    getOrganizationSection(organization.value.orgId, 'members')
+    tab.value === 'members'
+      ? undefined
+      : getOrganizationSection(organization.value.orgId, 'members')
   ])
   if (results[0].status === 'fulfilled') points.value = results[0].value
   else summaryError.value = errorText(results[0].reason)
-  if (results[1].status === 'fulfilled') memberTotal.value = results[1].value.total
-  else summaryError.value = errorText(results[1].reason)
+  if (results[1].status === 'fulfilled') {
+    if (results[1].value) memberTotal.value = results[1].value.total
+  } else summaryError.value = errorText(results[1].reason)
 }
 function changeTab() {
+  if (tab.value !== 'members') selectedMember.value = null
   page.value = 1
   generation++
   tableRows.value = []
@@ -382,9 +458,18 @@ function changeTab() {
   tableError.value = ''
   if (tableTab.value) void loadTable(tab.value)
 }
+function openOverview() {
+  selectedMember.value = null
+  tab.value = 'overview'
+  changeTab()
+}
 async function refreshPoints() {
   await loadSummary()
   if (tab.value === 'points') await loadTable('points')
+}
+async function refreshMembers() {
+  page.value = 1
+  await Promise.all([loadSummary(), loadTable('members')])
 }
 async function loadTable(section: string) {
   if (!['members', 'points', 'generations', 'audits'].includes(section)) return
@@ -403,6 +488,7 @@ async function loadTable(section: string) {
     if (expected === generation) {
       tableRows.value = result.list
       tableTotal.value = result.total
+      if (section === 'members') memberTotal.value = result.total
     }
   } catch (e) {
     if (expected === generation) tableError.value = errorText(e)
@@ -451,7 +537,10 @@ async function saveState() {
     saving.value = false
   }
 }
-onMounted(loadSummary)
+onMounted(() => {
+  void loadSummary()
+  if (tab.value === 'members') void loadTable(tab.value)
+})
 </script>
 
 <style scoped>

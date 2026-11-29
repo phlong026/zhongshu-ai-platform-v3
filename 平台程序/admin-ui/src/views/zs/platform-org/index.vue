@@ -2,7 +2,10 @@
   <div class="zs-page">
     <div class="zs-page-header">
       <div>
-        <h1 class="zs-page-title">组织管理</h1>
+        <el-button v-if="brand" link type="primary" @click="$router.push('/platform-org/brands')">
+          返回品牌管理
+        </el-button>
+        <h1 class="zs-page-title">{{ pageTitle }}</h1>
       </div>
     </div>
 
@@ -11,18 +14,38 @@
       :class="{ 'onboard-card--directory': mode === 'directory' || mode === 'franchise-directory' }"
     >
       <el-tabs v-model="mode" @tab-change="changeMode">
-        <el-tab-pane label="已开通组织" name="directory" :disabled="submitting">
-          <OrgDirectory v-if="mode === 'directory'" @create="startFranchiseOnboarding" />
+        <el-tab-pane
+          :label="directoryLabel"
+          name="directory"
+          :disabled="submitting"
+        >
+          <OrgDirectory
+            v-if="mode === 'directory'"
+            :org-type="directoryType"
+            :brand-id="brand?.id"
+            @create="openOnboarding"
+          />
         </el-tab-pane>
-        <el-tab-pane label="加盟商名录" name="franchise-directory" :disabled="submitting">
+        <el-tab-pane
+          v-if="organizationView !== 'headquarters' && !brand"
+          label="加盟商名录"
+          name="franchise-directory"
+          :disabled="submitting"
+        >
           <FranchiseDirectoryPanel
             v-if="mode === 'franchise-directory'"
             @open-account="openDirectoryAccount"
             @busy="submitting = $event"
           />
         </el-tab-pane>
-        <el-tab-pane label="加盟门店开通" name="franchise" :disabled="submitting">
+        <el-tab-pane
+          v-if="organizationView !== 'headquarters'"
+          :label="brand ? '新建加盟商' : '加盟门店开通'"
+          name="franchise"
+          :disabled="submitting"
+        >
           <el-radio-group
+            v-if="!brand"
             v-model="onboardSource"
             :disabled="submitting"
             class="onboard-source"
@@ -44,12 +67,19 @@
             label-width="126px"
             class="onboard-form"
           >
-            <el-form-item label="所属品牌" prop="brand">
-              <el-input
-                v-model.trim="franchiseForm.brand"
-                maxlength="40"
+            <el-form-item label="所属品牌" prop="brands">
+              <FranchiseBrandSelect
+                v-model="franchiseForm.brands"
+                :required-brand="brand"
                 :disabled="submitting"
-                placeholder="请输入加盟品牌全称"
+              />
+            </el-form-item>
+            <el-form-item label="加盟商名称">
+              <el-input
+                v-model.trim="franchiseForm.customOrgName"
+                maxlength="30"
+                :disabled="submitting"
+                placeholder="留空则按品牌、地区和老板姓名生成"
               />
             </el-form-item>
             <el-form-item label="省市" prop="areaPath">
@@ -223,7 +253,7 @@
             />
             <el-alert
               v-if="!franchiseResult.reusedOrg"
-              title="新组织尚未开通 AI 能力，请在“组织列表 → 详情 → 能力开通”中设置。"
+              title="新组织尚未开通 AI 能力，请在加盟商详情的「能力开通」中设置。"
               type="info"
               :closable="false"
               class="result-alert"
@@ -231,7 +261,12 @@
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="其他组织开通" name="legacy" :disabled="submitting">
+        <el-tab-pane
+          v-if="!organizationView || organizationView === 'headquarters'"
+          label="总部组织开通"
+          name="legacy"
+          :disabled="submitting"
+        >
           <el-form
             ref="legacyFormRef"
             :model="legacyForm"
@@ -277,14 +312,16 @@
 </template>
 
 <script lang="ts" setup>
-import { onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { computed, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { getAreaTree } from '@/api/system/area'
 import OrgDirectory from './OrgDirectory.vue'
 import FranchiseDirectoryPanel from './FranchiseDirectoryPanel.vue'
 import DirectoryAccountForm from './DirectoryAccountForm.vue'
+import FranchiseBrandSelect from './FranchiseBrandSelect.vue'
 import type { DirectoryItem } from '@/api/zs/franchise-directory'
+import type { FranchiseBrand } from '@/api/zs/brand-management'
 import {
   onboardFranchise,
   getFranchiseDistricts,
@@ -300,6 +337,7 @@ import {
   canLeaveFranchiseOnboard,
   createPreviewGenerationGuard,
   findAreaNames,
+  orderedFranchiseBrands,
   resetOverrideWhenSourceChanges,
   toProvinceCityTree,
   type AreaNode
@@ -307,8 +345,27 @@ import {
 
 defineOptions({ name: 'PlatformOrgOnboard' })
 
+const props = defineProps<{
+  organizationView?: 'headquarters' | 'franchises'
+  brand?: FranchiseBrand
+}>()
+const views = {
+  headquarters: '众墅之家总部',
+  franchises: '加盟商管理'
+}
+const pageTitle = props.brand?.name || (props.organizationView ? views[props.organizationView] : '组织管理')
+const directoryType =
+  props.organizationView === 'headquarters'
+    ? 'headquarters'
+    : props.organizationView === 'franchises'
+      ? 'store'
+      : undefined
+const directoryLabel = props.brand
+  ? '旗下加盟商'
+  : directoryType === 'headquarters' ? '总部组织' : directoryType === 'store' ? '已开通加盟商' : '已开通组织'
 const mode = ref('directory')
-const onboardSource = ref('directory')
+const defaultOnboardSource = props.brand ? 'manual' : 'directory'
+const onboardSource = ref(defaultOnboardSource)
 const initialDirectoryRecord = ref<DirectoryItem | null>(null)
 const submitting = ref(false)
 const franchiseFormRef = ref<FormInstance>()
@@ -330,7 +387,8 @@ let previewTimer: ReturnType<typeof setTimeout> | undefined
 const areaProps = { label: 'name', value: 'id', children: 'children', emitPath: true }
 
 const franchiseForm = reactive({
-  brand: '合家美宅',
+  brands: props.brand ? [props.brand] : ([] as FranchiseBrand[]),
+  customOrgName: '',
   areaPath: [] as number[],
   districtCode: '',
   province: '',
@@ -342,6 +400,9 @@ const franchiseForm = reactive({
   ownerPinyin: '',
   remark: ''
 })
+const selectedFranchiseBrands = computed(() =>
+  orderedFranchiseBrands(franchiseForm.brands, props.brand)
+)
 
 const legacyForm = reactive({
   orgType: 'headquarters',
@@ -351,7 +412,7 @@ const legacyForm = reactive({
 })
 
 const franchiseRules: FormRules = {
-  brand: [{ required: true, message: '请输入所属品牌', trigger: 'blur' }],
+  brands: [{ required: true, type: 'array', message: '请选择至少一个所属品牌', trigger: 'change' }],
   areaPath: [
     {
       validator: (_rule, value: number[], callback) =>
@@ -428,7 +489,7 @@ function schedulePreview() {
   previewError.value = ''
   previewLoading.value = false
   if (
-    !franchiseForm.brand.trim() ||
+    !selectedFranchiseBrands.value.length ||
     !names.province ||
     !names.city ||
     !franchiseForm.area.trim() ||
@@ -443,7 +504,7 @@ async function runPreview() {
   previewLoading.value = true
   previewError.value = ''
   try {
-    const result = await previewFranchise(buildPreviewPayload(franchiseForm))
+    const result = await previewFranchise(franchisePreviewPayload())
     if (!previewGuard.isCurrent(generation)) return
     preview.value = result
   } catch (error: any) {
@@ -463,14 +524,14 @@ async function submitFranchise() {
     submitting.value = false
     return
   }
-  if (!preview.value) {
+  if (!selectedFranchiseBrands.value.length || !preview.value) {
     submitting.value = false
     ElMessage.error('请先等待账号预览生成完成')
     return
   }
   const generation = submitGuard.next()
   const payload = {
-    ...buildPreviewPayload(franchiseForm),
+    ...franchisePreviewPayload(),
     districtCode: franchiseForm.districtCode || undefined,
     adminMobile: franchiseForm.adminMobile.trim(),
     remark: franchiseForm.remark.trim() || undefined
@@ -520,20 +581,31 @@ async function submitLegacy() {
   }
 }
 
-function startFranchiseOnboarding() {
+function openOnboarding() {
   initialDirectoryRecord.value = null
-  onboardSource.value = 'directory'
-  mode.value = 'franchise'
+  onboardSource.value = defaultOnboardSource
+  mode.value = directoryType === 'headquarters' ? 'legacy' : 'franchise'
 }
 
 function changeMode() {
   if (mode.value !== 'franchise') {
     initialDirectoryRecord.value = null
-    onboardSource.value = 'directory'
+    onboardSource.value = defaultOnboardSource
   }
   clearCredentialResult()
   previewGuard.invalidate()
   submitGuard.invalidate()
+}
+
+function franchisePreviewPayload() {
+  const brands = selectedFranchiseBrands.value
+  const primary = brands[0]
+  return {
+    ...buildPreviewPayload({ ...franchiseForm, brand: primary?.name || '' }),
+    brandId: primary?.id,
+    brandIds: brands.map((brand) => brand.id),
+    customOrgName: franchiseForm.customOrgName.trim() || undefined
+  }
 }
 
 function openDirectoryAccount(record: DirectoryItem) {
@@ -594,7 +666,8 @@ watch(() => franchiseForm.areaPath?.join(','), loadDistricts)
 watch(
   () => [
     franchiseForm.areaPath?.join(',') || '',
-    franchiseForm.brand,
+    selectedFranchiseBrands.value.map((brand) => brand.id).join(','),
+    franchiseForm.customOrgName,
     franchiseForm.area,
     franchiseForm.adminName,
     franchiseForm.areaPinyin,
@@ -627,9 +700,13 @@ watch(
 
 watch(() => [franchiseForm.adminMobile, franchiseForm.remark], clearCredentialResult)
 
-onMounted(loadAreas)
+onMounted(() => {
+  if (directoryType !== 'headquarters') void loadAreas()
+})
 onDeactivated(handleDeactivated)
 onBeforeRouteLeave(handleRouteLeave)
+// 参数变化也会按 fullPath 重建页面，开通期间保留当前交付结果。
+onBeforeRouteUpdate(handleRouteLeave)
 onBeforeUnmount(handleDeactivated)
 </script>
 

@@ -72,8 +72,19 @@ public class FranchiseAccountNaming {
         return new Person(cleaned, pinyinOrOverride(cleaned, null), initials(cleaned));
     }
 
+    public static String normalizeBrand(String name) {
+        String brand = clean(cleanDisplayName(name), "品牌", 40);
+        initials(brand);
+        return brand;
+    }
+
     public Description describe(String brand, String province, String city, String area, String ownerName,
                                 String areaOverride, String ownerOverride) {
+        return describe(brand, province, city, area, ownerName, areaOverride, ownerOverride, null);
+    }
+
+    public Description describe(String brand, String province, String city, String area, String ownerName,
+                                String areaOverride, String ownerOverride, String customOrgName) {
         brand = clean(brand, "品牌", 40);
         String p = trimSuffix(clean(province, "省份", 30), "特别行政区", "维吾尔自治区", "壮族自治区", "回族自治区", "自治区", "省", "市");
         String c = trimSuffix(clean(city, "城市", 30), "自治州", "地区", "市");
@@ -86,8 +97,14 @@ public class FranchiseAccountNaming {
         String regionCode = p.equals(c) ? provinceCode : provinceCode + cityCode;
         String areaPinyin = pinyinOrOverride(a, areaOverride);
         String ownerPinyin = pinyinOrOverride(owner, ownerOverride);
-        String orgName = brand + "-" + p + (p.equals(c) ? "" : c) + "-" + a + "-" + owner;
-        if (orgName.length() > 30) throw new IllegalArgumentException("加盟商名称超过30字，请精简门店片区名称");
+        String orgName = cleanDisplayName(customOrgName);
+        if (orgName.isEmpty()) {
+            orgName = brand + "-" + p + (p.equals(c) ? "" : c) + "-" + a + "-" + owner;
+            if (orgName.length() > 30) throw new IllegalArgumentException("加盟商名称超过30字，请精简门店片区名称");
+        } else if (orgName.length() > 30 || orgName.codePoints().noneMatch(Character::isLetterOrDigit)
+                || orgName.codePoints().anyMatch(cn -> !Character.isLetterOrDigit(cn) && " 　-－—·._（）()".indexOf(cn) < 0)) {
+            throw new IllegalArgumentException("加盟商名称须为1至30个字符，可使用文字、数字、空格和名称分隔符");
+        }
         String baseLogin = initials(brand) + "-" + regionCode + "-" + areaPinyin;
         if (baseLogin.length() + ownerPinyin.length() + 5 > 100) throw new IllegalArgumentException("账号拼音过长，请精简片区拼音");
         return new Description(brand, p, c, a, owner, orgName, baseLogin, regionCode,

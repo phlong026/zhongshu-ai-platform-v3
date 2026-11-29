@@ -2143,6 +2143,30 @@
       "source_sha256": "c8d923a3003c0b1a82b452a3c948cab874a469574a1a0c601fc2cabf756631c3",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1301__franchise_directory_runtime_grants.sql",
+      "location": "pf",
+      "version": "20261129.1301",
+      "source_sha256": "20e4e8592232beb9f3156404c848fe785846109e0da42b8867042455cb7b4870",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1302__franchise_additional_brands.sql",
+      "location": "pf",
+      "version": "20261129.1302",
+      "source_sha256": "7b3d0a81c23123c5cf712a0c7e9e319802d81a2993580625313fc7365e775455",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1303__allow_staff_to_hold_franchise_owner_login.sql",
+      "location": "pf",
+      "version": "20261129.1303",
+      "source_sha256": "4fd38ebe5279ab494ff41be2b6c99fbd2a5743b66a3f2f661cb41ee1cb9fb205",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     }
   ],
   "tables": [
@@ -4066,7 +4090,8 @@
       "strategy": "filtered-copy",
       "selector": "tenant_id、org_id、user_id 与同组织既有账号闭合；保留 account_id、已停用/删除和账号类型差异。",
       "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql"
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql",
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1303__allow_staff_to_hold_franchise_owner_login.sql"
       ],
       "runtime_verified": false
     },
@@ -4379,6 +4404,16 @@
       "selector": "由同 tenant_id 的已审定 record_id 继承；保留一条名录对应多个地区的覆盖事实，核 region_code。",
       "source_migrations": [
         "platform/platform-org/src/main/resources/db/migration/pf/V20261124.991__franchise_directory.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_franchise_org_brand",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "关联双方均按同租户核准，完整保留一加盟商多品牌关系及原组织编号。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1302__franchise_additional_brands.sql"
       ],
       "runtime_verified": false
     },
@@ -5366,6 +5401,32 @@
           }
         ],
         "limitations": "仅接受已核验退役前备份中的真实原行临时快照；缺备份或现有身份/绑定冲突拒绝，同快照重复执行无新写。恢复原模板/角色及原绑定，不更新任职或自动复活 REVOKED 历史。DesignPostRetirementPgIntegrationTest 已覆盖隔离 PostgreSQL 恢复；execution_verified 仍为 false，目标环境备份、缓存及在途承接待核验。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261129.1302",
+        "source_migration": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1302__franchise_additional_brands.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "platform/platform-org/src/main/resources/db/migration-undo/pf/V20261129.1302__undo_franchise_additional_brands.sql",
+            "source_sha256": "b7e958fefc78c92cbcc1aaec871a0605127841c1f66f144c2465f9541ae8a102"
+          }
+        ],
+        "limitations": "只允许空表撤销，保留非空关联及原有账号数据。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261129.1303",
+        "source_migration": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1303__allow_staff_to_hold_franchise_owner_login.sql",
+        "status": "ISOLATED_PG_TESTED_TARGET_NOT_VERIFIED",
+        "undo_files": [
+          {
+            "path": "platform/platform-org/src/main/resources/db/migration-undo/pf/V20261129.1303__undo_allow_staff_to_hold_franchise_owner_login.sql",
+            "source_sha256": "3ecf4ee9c0bb0987a12f02ab5b1f41131f3dbe88512bdf777d24a23c695fb91b"
+          }
+        ],
+        "limitations": "存在同组织双账号时拒绝撤销，保留当前约束和账号数据。先停用交接并核对账号归属后再决定是否恢复旧约束。",
         "execution_verified": false
       }
     ]

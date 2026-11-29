@@ -31,7 +31,13 @@ public class FranchiseDirectoryService {
         }
     }
     public record FromDirectoryRequest(String recordId,Long expectedVersion,String adminName,String adminMobile,
-                                       String areaPinyin,String ownerPinyin,String remark,String districtCode) { }
+                                       String areaPinyin,String ownerPinyin,String remark,String districtCode,
+                                       List<String> brandIds) {
+        public FromDirectoryRequest(String recordId,Long expectedVersion,String adminName,String adminMobile,
+                                    String areaPinyin,String ownerPinyin,String remark,String districtCode) {
+            this(recordId,expectedVersion,adminName,adminMobile,areaPinyin,ownerPinyin,remark,districtCode,null);
+        }
+    }
     public record MapDisplayRequest(String publicName,String publicAddress,Boolean publicAddressAuthorized,Long expectedVersion,
                                     Boolean publicAddressConfirmed) {
         public MapDisplayRequest(String publicName,String publicAddress,Boolean publicAddressAuthorized,Long expectedVersion) {
@@ -360,8 +366,19 @@ public class FranchiseDirectoryService {
         if(entry.linkedOrgId()!=null)throw new ServiceException(409,"该名录已开户，请从组织目录管理");
         if(!entry.matchStatus().equals("RESOLVED"))throw invalid("请先修订并确认名录的具体区县，再开通账号");
         var district=chooseDistrict(entry.regionCodes(),input.districtCode());
-        var result=onboard.onboardWithDistrict(entry.brand(),district.provinceName(),district.cityName(),district.name(),input.adminName(),input.adminMobile(),
-                input.areaPinyin(),input.ownerPinyin(),input.remark(),actor,district.code());
+        var selectedBrandIds = FranchiseBrandService.parseBrandIds(input.brandIds());
+        long recordBrandId = Long.parseLong(entry.brandId());
+        if (!selectedBrandIds.isEmpty() && !selectedBrandIds.contains(recordBrandId)) {
+            throw invalid("请保留名录所属品牌");
+        }
+        var result = selectedBrandIds.isEmpty()
+                ? onboard.onboardWithDistrict(entry.brand(), district.provinceName(), district.cityName(), district.name(),
+                        input.adminName(), input.adminMobile(), input.areaPinyin(), input.ownerPinyin(), input.remark(), actor,
+                        district.code())
+                : onboard.onboardWithDistrict(entry.brand(), district.provinceName(), district.cityName(), district.name(),
+                        input.adminName(), input.adminMobile(), input.areaPinyin(), input.ownerPinyin(), input.remark(), actor,
+                        district.code(), recordBrandId, null,
+                        selectedBrandIds.stream().filter(id -> id != recordBrandId).toList());
         if(result.reusedOrg())throw new ServiceException(409,"该加盟商已开通，请核对已有组织后关联");
         // The legacy account trigger makes a transitional row; bind the selected source row instead.
         jdbc.update("DELETE FROM pf_franchise_directory WHERE tenant_id=? AND account_id=? AND id<>? AND source_key=?",tenant(),result.accountId(),entry.id(),"account:"+result.accountId());

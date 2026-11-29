@@ -7,11 +7,13 @@ import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.authz.PostPermissionEvaluator;
 import cn.iocoder.yudao.module.platform.authz.service.StaffAccountOnboardService;
 import cn.iocoder.yudao.module.platform.org.FranchiseAccountNaming;
+import cn.iocoder.yudao.module.platform.org.OrgService;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.org.StaffImportService;
 import cn.iocoder.yudao.module.platform.org.StaffPostService;
 import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import cn.iocoder.yudao.module.platform.org.dal.OrgUnitMapper;
+import cn.iocoder.yudao.module.platform.org.dal.StaffPostMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,7 +70,9 @@ class StaffImportControllerHttpContractTest {
             .withBean(StaffImportService.class, () -> service)
             // Keep the normal @Resource processor active for the inline Mockito service mock.
             .withBean(StaffPostService.class, () -> mock(StaffPostService.class))
+            .withBean(OrgService.class, () -> mock(OrgService.class))
             .withBean(OrgUnitMapper.class, () -> mock(OrgUnitMapper.class))
+            .withBean(StaffPostMapper.class, () -> mock(StaffPostMapper.class))
             .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
             .withBean(FranchiseAccountNaming.class, () -> mock(FranchiseAccountNaming.class))
             .withBean(StaffAccountOnboardService.class, () -> staffAccounts)

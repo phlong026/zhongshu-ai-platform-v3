@@ -72,6 +72,8 @@ function loadView(name, api = {}, props = {}, options = {}) {
       ...api
     },
     '@/api/zs/platform-org': { previewFranchise: async () => ({}), ...api },
+    '@/api/zs/brand-management': api,
+    './FranchiseBrandSelect.vue': {},
     './franchiseAccountForm': moduleFrom(
       fs.readFileSync(path.join(root, 'src/views/zs/platform-org/franchiseAccountForm.ts'), 'utf8')
     )
@@ -121,6 +123,49 @@ const file = (name) =>
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   })
 const eventFile = (value) => ({ target: { files: value ? [value] : [] } })
+test('brand picker keeps selected and required brands across pages and discards slow earlier search', async () => {
+  const earlier = deferred()
+  const primary = { id: '100', name: '主品牌' }
+  const selected = { id: '101', name: '已选品牌' }
+  const later = { id: '102', name: '后续品牌' }
+  const { state, events } = loadView('FranchiseBrandSelect.vue', {
+    getFranchiseBrands: ({ keyword, pageNo }) =>
+      keyword === '先查'
+        ? earlier.promise
+        : Promise.resolve({
+            list: pageNo === 1 ? [{ id: '103', name: '匹配品牌' }] : [later],
+            total: 31
+          })
+  }, { modelValue: [selected], requiredBrand: primary })
+  const previousSearch = state.searchBrands('先查')
+  await state.searchBrands('新查')
+  await state.loadMore()
+  earlier.resolve({ list: [{ id: '404', name: '过时结果' }], total: 1 })
+  await previousSearch
+  assert.deepEqual(plain(state.options.value.map((brand) => brand.id)), ['100', '101', '103', '102'])
+  assert.equal(state.hasMore.value, false)
+  state.selectBrands([selected.id, later.id])
+  assert.deepEqual(plain(events), [['update:modelValue', [primary, selected, later]]])
+})
+
+test('点击品牌按品牌 ID 查询，从第一页开始，清除后恢复全部名录', async () => {
+  const params = []
+  const { state } = loadView('FranchiseDirectoryPanel.vue', {
+    getFranchiseDirectory: async (value) => {
+      params.push(value)
+      return { list: [], total: 0 }
+    }
+  })
+  state.pageNo.value = 3
+  state.filterByBrand({ brandId: '9007199254740993', brandName: '示例品牌' })
+  await vue.nextTick()
+  assert.equal(params[0].brandId, '9007199254740993')
+  assert.equal(params[0].pageNo, 1)
+  state.filterByBrand(null)
+  await vue.nextTick()
+  assert.equal(params[1].brandId, undefined)
+})
+
 const region = {
   code: '420116',
   level: 'district',
@@ -398,7 +443,7 @@ test('unmount discards a pending import preview and the source file', async () =
   assert.equal(state.importResult.value, null)
 })
 
-const onboardEntry = { ...entry, recordType: 'FRANCHISE' }
+const onboardEntry = { ...entry, brandId: '9007199254740993', recordType: 'FRANCHISE' }
 
 test('ambiguous city data cannot open an account by choosing an unrelated district', async () => {
   const { state, hooks } = loadView(
@@ -418,17 +463,17 @@ test('ambiguous city data cannot open an account by choosing an unrelated distri
 
 test('opening from a resolved record carries its stable ID/version and does not create a second registry row', async () => {
   const pending = deferred(),
-    calls = []
+    calls = [],
+    previews = []
   const { state, hooks, flushTimers } = loadView(
     'DirectoryAccountForm.vue',
     {
       getDirectoryRegions: async () => [region],
       getDirectoryCandidates: async () => [onboardEntry],
-      previewFranchise: async () => ({
-        orgName: '测试开户名称',
-        loginName: 'test-login',
-        aliases: []
-      }),
+      previewFranchise: async (payload) => {
+        previews.push(payload)
+        return { orgName: '测试开户名称', loginName: 'test-login', aliases: [] }
+      },
       onboardFromDirectory: (payload) => {
         calls.push(payload)
         return pending.promise
@@ -437,10 +482,13 @@ test('opening from a resolved record carries its stable ID/version and does not 
     { initialRecord: onboardEntry }
   )
   await hooks.mounted()
+  state.selectedBrands.value = [{ id: '9007199254740994', name: '附加品牌' }]
   state.adminName.value = '测试人'
   state.adminMobile.value = '13800000000'
   await vue.nextTick()
   await flushTimers()
+  assert.equal(previews.at(-1).brandId, onboardEntry.brandId)
+  assert.deepEqual(plain(previews.at(-1).brandIds), [onboardEntry.brandId, '9007199254740994'])
   assert.equal(state.canSubmit.value, true)
   const first = state.submit()
   await state.submit()
@@ -448,6 +496,7 @@ test('opening from a resolved record carries its stable ID/version and does not 
   assert.deepEqual(plain(calls[0]), {
     recordId: 'record-test',
     expectedVersion: 7,
+    brandIds: [onboardEntry.brandId, '9007199254740994'],
     districtCode: '420116',
     adminName: '测试人',
     adminMobile: '13800000000'
@@ -516,8 +565,8 @@ test('reactivating a cached page reloads candidates without retaining a prior se
   assert.equal(state.selectedId.value, '')
 })
 
-test('onboarding search labels opened stores, excludes coverage, and clears contact when selecting another store', async () => {
-  const other = { ...onboardEntry, id: 'other', linkedOrgId: '998' }
+test('onboarding search labels opened stores, excludes coverage, and clears contact and extra brands when selecting another store', async () => {
+  const other = { ...onboardEntry, id: 'other', brandId: '80', linkedOrgId: '998' }
   const { state, hooks } = loadView('DirectoryAccountForm.vue', {
     getDirectoryRegions: async () => [region],
     getDirectoryCandidates: async () => [entry, onboardEntry, other]
@@ -527,8 +576,10 @@ test('onboarding search labels opened stores, excludes coverage, and clears cont
   assert.match(state.candidateLabel(other), /已开户/)
   state.adminName.value = '测试人'
   state.adminMobile.value = '13800000000'
+  state.selectedBrands.value = [{ id: '70', name: '附加品牌' }]
   state.selectRecord(other.id)
   assert.equal(state.adminName.value, '')
   assert.equal(state.adminMobile.value, '')
+  assert.deepEqual(plain(state.selectedOnboardBrands.value.map((brand) => brand.id)), ['80'])
   assert.equal(state.eligible.value, false)
 })

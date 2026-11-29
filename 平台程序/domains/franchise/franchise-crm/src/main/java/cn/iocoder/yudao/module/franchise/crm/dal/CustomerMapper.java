@@ -4,17 +4,37 @@ import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** 查询均受组织范围规则约束，只返回当前工作身份所在组织的数据 */
+/** 日常查询按当前工作身份过滤，交接专用语句按已授权的组织显式过滤。 */
 @Mapper
 public interface CustomerMapper extends BaseMapperX<CustomerDO> {
+
+    /** 交接服务已授权目标组织；总部操作者不需要持有该店岗位。 */
+    @InterceptorIgnore(dataPermission = "true")
+    @Select("SELECT COUNT(*) FROM fr_customer WHERE company_id=#{orgId} AND owner_user_id=#{ownerUserId}")
+    long countForHandover(@Param("orgId") long orgId, @Param("ownerUserId") long ownerUserId);
+
+    @InterceptorIgnore(dataPermission = "true")
+    @Update("""
+            UPDATE fr_customer
+            SET owner_user_id=#{toUserId}, team_id=#{teamId,jdbcType=BIGINT},
+                revision=revision+1, update_time=#{updatedAt}
+            WHERE company_id=#{orgId} AND owner_user_id=#{fromUserId}
+            """)
+    int transferForHandover(@Param("orgId") long orgId, @Param("fromUserId") long fromUserId,
+                            @Param("toUserId") long toUserId, @Param("teamId") Long teamId,
+                            @Param("updatedAt") OffsetDateTime updatedAt);
 
     enum FollowFilter { DUE, APPOINTMENTS, VISITED }
 

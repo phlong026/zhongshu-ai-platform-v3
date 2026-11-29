@@ -26,6 +26,10 @@ public final class MemberRolePolicy {
         }
     }
 
+    public static boolean allowsTeamLine(String roleLine, String teamLine) {
+        return roleLine != null && (roleLine.equals(teamLine) || "generic".equals(teamLine));
+    }
+
     public static void requireRevocable(String orgType, String roleCode) {
         if ("store".equals(orgType) && !isEmployeeRole(roleCode)) {
             throw new ServiceException(STAFF_RESERVED_ROLE);

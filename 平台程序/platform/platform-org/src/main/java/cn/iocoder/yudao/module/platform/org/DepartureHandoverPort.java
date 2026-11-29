@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.platform.org;
 
+import java.util.Set;
+
 /**
  * M01-T04：离职交接 Port——由业务域实现，扫描并批量转移离职员工的在途对象。
  *
@@ -37,6 +39,11 @@ public interface DepartureHandoverPort {
 
     /** 只读扫描：离职员工在该组织仍需承接的个人责任对象数 */
     long scanInFlight(long fromUserId, long orgId);
+
+    /** 预览用的岗位筛选。空集合表示无固定岗位限制，提交时仍以 validateReceiver 校验。 */
+    default Set<String> receiverRoleCodes() {
+        return Set.of();
+    }
 
     /** 只读校验：接收人在该组织能否承接本域业务；不合格抛业务异常（先于任何转移写入） */
     void validateReceiver(long toUserId, long orgId);

@@ -320,7 +320,10 @@ test('B权限store只注册本地运营及授权支持路由，A源码菜单函�
     false
   )
   assert.equal(values(state.getRouters, '/zs/budget').length, 0)
-  assert.ok(values(state.getRouters, '/system/user').includes('/system/user'))
+  assert.deepEqual(values(state.getRouters, '总部人员'), ['/platform-org/people'])
+  assert.deepEqual(values(state.getRouters, '/system/user'), [])
+  assert.ok(state.getAddRouters.find((route) => route.path === '/system')
+    .children.some((route) => route.path === 'user'))
 })
 
 test('真实搜索组件随权限菜单变化而更新，不扫描全部路由，选择后正常导航', () => {
@@ -385,15 +388,120 @@ test('用户和部门仅来自后端授权路由，菜单管理始终不进入�
   assert.deepEqual(values(menus(), '/system/dept'), ['/system/dept'])
 })
 
-test('总部六组导航保持所有授权页面地址，组织与权限排第二且最多两层', () => {
-  const input = [base[0], { path: '/platform-org', children: [leaf('onboard', '组织管理')] }, { path: '/system', children: [leaf('user', '用户管理')] }, { path: '/training', children: [leaf('courses', '课程管理'), leaf('materials', '资料库')] }, leaf('/platform-task-ops', '任务与积分核对'), leaf('/platform-pricing', '定价管理'), { path: '/infra', children: [leaf('config', '配置管理')] }]
-  const grouped = helpers.groupPlatformNavigation(input)
-  assert.deepEqual(Array.from(grouped, r => r.meta.title), ['工作台', '组织与权限', '课程培训', '运营与积分', '定价与套餐', '系统与审计'])
-  assert.deepEqual(Array.from(grouped[1].children, r => r.path), ['/platform-org/onboard', '/system/user'])
-  assert.ok(grouped.every(r => !r.children || r.children.every(c => c.path.startsWith('/') && !c.children)))
-  assert.equal(helpers.searchProjectMenus(grouped, '资料库')[0].value, '/training/materials')
-  assert.equal(input[1].children[0].path, 'onboard')
+test('组织与权限统一入口，总部人员聚合三项，系统设置保留技术配置', () => {
+  const onboard = { ...leaf('onboard', '组织管理'), component: () => {} }
+  const input = [
+    { path: '/platform-org', meta: {}, children: [onboard] },
+    { path: '/system', meta: {}, children: [leaf('user'), leaf('role'), leaf('dept')] },
+    {
+      path: '/training',
+      meta: {},
+      children: [leaf('courses', '课程管理'), leaf('materials', '资料库')]
+    },
+    { path: '/infra', meta: {}, children: [leaf('config', '配置管理')] }
+  ]
+  const can = ([permission]) =>
+    ['platform:org:onboard', 'system:user:query', 'system:dept:query',
+      'platform:operations:query', 'platform:org-point:price:query'].includes(permission)
+  const registered = helpers.buildPlatformMenus([], input, can)
+  const routes = registered.find((route) => route.path === '/platform-org').children
+  assert.deepEqual(
+    Array.from(routes, (route) => [route.path, route.props?.organizationView]),
+    [
+      ['onboard', undefined],
+      ['headquarters', 'headquarters'],
+      ['brands', undefined],
+      ['franchises', 'franchises'],
+      ['brands/:brandId', undefined]
+    ]
+  )
+  assert.equal(routes[0].component, onboard.component)
+  assert.equal(routes[2].meta.title, '品牌管理')
+  assert.equal(routes[4].meta.hidden, true)
+  assert.equal(routes[4].meta.activeMenu, '/platform-org/brands')
+  assert.ok(routes.every((route) => route.meta.noCache))
+  const systemRoutes = registered.find((route) => route.path === '/system').children
+  const people = systemRoutes.find((route) => route.path === '/platform-org/people')
+  assert.equal(typeof people?.component, 'function')
+  assert.deepEqual(Array.from(people.props.sections), ['accounts', 'assignments', 'departments'])
+  assert.ok(systemRoutes.some((route) => route.path === 'user'))
+  assert.ok(systemRoutes.some((route) => route.path === 'dept'))
+  assert.equal(systemRoutes.find((route) => route.path === 'role').meta.title, '角色权限')
+  const grouped = helpers.groupPlatformNavigation(helpers.buildPlatformMenus(base, registered, can))
+  assert.deepEqual(
+    Array.from(grouped, (route) => route.meta.title),
+    ['工作台', '组织与权限', '课程培训', '运营与积分', '定价与套餐', '系统设置']
+  )
+  assert.deepEqual(
+    Array.from(grouped[1].children, (route) => [route.path, route.meta.title]),
+    [
+      ['/platform-org/brands', '品牌管理'],
+      ['/platform-org/franchises', '加盟商管理'],
+      ['/platform-org/people', '总部人员'],
+      ['/system/role', '角色权限']
+    ]
+  )
+  assert.deepEqual(
+    Array.from(grouped[5].children, (route) => [route.path, route.meta.title]),
+    [['/infra/config', '配置管理']]
+  )
+  assert.ok(
+    grouped.every(
+      (route) =>
+        !route.children ||
+        route.children.every((child) => child.path.startsWith('/') && !child.children)
+    )
+  )
+  assert.deepEqual(values(grouped, '品牌'), ['/platform-org/brands'])
+  assert.deepEqual(values(grouped, '/system/user'), [])
+  assert.deepEqual(values(grouped, '/system/dept'), [])
+  assert.deepEqual(values(grouped, '角色权限'), ['/system/role'])
+  assert.deepEqual(values(grouped, '资料库'), ['/training/materials'])
+  assert.deepEqual(values(grouped, '/platform-org/headquarters'), [])
+  assert.deepEqual(values(grouped, '/platform-org/onboard'), [])
+  assert.deepEqual(Array.from(input[0].children, (route) => route.path), ['onboard'])
 })
+
+test('组织分入口同时依赖后台下发的组织路由和组织开通权限', () => {
+  const authorized = [
+    { path: '/platform-org', meta: {}, children: [leaf('onboard')] },
+    { path: '/system', meta: {}, children: [leaf('role')] }
+  ]
+  const denied = helpers.buildPlatformMenus(base, authorized, () => false)
+  assert.deepEqual(Array.from(denied[1].children, (route) => route.path), ['onboard'])
+  const grouped = helpers.groupPlatformNavigation(denied)
+  assert.deepEqual(Array.from(grouped, (route) => route.meta.title), ['工作台', '组织与权限'])
+  assert.deepEqual(Array.from(grouped[1].children, (route) => route.path), ['/system/role'])
+  const noRoute = helpers.buildPlatformMenus(base, [], (permissions) =>
+    permissions.includes('platform:org:onboard')
+  )
+  assert.deepEqual(Array.from(noRoute, (route) => route.path), ['/'])
+})
+
+test('总部人员只加载同时具备原菜单和查询权限的页签', () => {
+  const system = [{ path: '/system', meta: {}, children: [leaf('user'), leaf('dept')] }]
+  const departmentsOnly = ([permission]) =>
+    ['system:dept:query', 'platform:org:onboard'].includes(permission)
+  const registered = helpers.buildPlatformMenus([], system, departmentsOnly)
+  const people = registered[0].children.find((route) => route.path === '/platform-org/people')
+  assert.deepEqual(Array.from(people.props.sections), ['departments'])
+  const menu = helpers.groupPlatformNavigation(helpers.buildPlatformMenus(base, registered, departmentsOnly))
+  assert.deepEqual(values(menu, '总部人员'), ['/platform-org/people'])
+
+  const noTabs = helpers.buildPlatformMenus(base, system, ([permission]) =>
+    permission === 'platform:org:onboard'
+  )
+  const withoutPeople = helpers.groupPlatformNavigation(noTabs)
+  assert.deepEqual(values(withoutPeople, '总部人员'), [])
+
+  const onlyOrganization = [
+    { path: '/platform-org', meta: {}, children: [leaf('onboard')] }
+  ]
+  const businessOnly = helpers.buildPlatformMenus([], onlyOrganization, departmentsOnly)
+  const assignments = businessOnly[0].children.find((route) => route.path === '/platform-org/people')
+  assert.deepEqual(Array.from(assignments.props.sections), ['assignments'])
+})
+
 test('无权限的分组不补造菜单，未来授权页面仍保留入口', () => {
   const grouped = helpers.groupPlatformNavigation([base[0], leaf('/future/page', '未来模块')])
   assert.deepEqual(Array.from(grouped, r => r.meta.title), ['工作台', '其他功能'])

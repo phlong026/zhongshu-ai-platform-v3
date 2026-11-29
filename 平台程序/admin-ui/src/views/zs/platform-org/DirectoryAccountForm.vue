@@ -37,6 +37,13 @@
         :closable="false"
         class="selection-summary"
       />
+      <el-form-item v-if="directoryBrand" label="所属品牌" required>
+        <FranchiseBrandSelect
+          v-model="selectedBrands"
+          :required-brand="directoryBrand"
+          :disabled="busy || !eligible"
+        />
+      </el-form-item>
       <el-form-item label="开户区县">
         <el-select
           v-model="districtCode"
@@ -140,7 +147,9 @@ import {
   type FranchisePreviewResult,
   type FranchiseOnboardResult
 } from '@/api/zs/platform-org'
-import { buildCredentialCopyText } from './franchiseAccountForm'
+import type { FranchiseBrand } from '@/api/zs/brand-management'
+import FranchiseBrandSelect from './FranchiseBrandSelect.vue'
+import { buildCredentialCopyText, orderedFranchiseBrands } from './franchiseAccountForm'
 
 const props = defineProps<{ initialRecord?: DirectoryItem | null }>()
 const emit = defineEmits<{ busy: [value: boolean] }>()
@@ -148,6 +157,7 @@ const candidates = ref<DirectoryItem[]>([])
 const regions = ref<MapRegion[]>([])
 const selectedId = ref('')
 const record = ref<DirectoryItem | null>(null)
+const selectedBrands = ref<FranchiseBrand[]>([])
 const districtCode = ref('')
 const adminName = ref('')
 const adminMobile = ref('')
@@ -169,6 +179,17 @@ let submitGeneration = 0
 let credentialGeneration = 0
 let regionGeneration = 0
 let timer: ReturnType<typeof setTimeout> | undefined
+
+const directoryBrand = computed(() => {
+  const selected = record.value
+  return selected?.brandId
+    ? { id: selected.brandId, name: selected.brandName || selected.brand }
+    : undefined
+})
+const selectedOnboardBrands = computed(() =>
+  orderedFranchiseBrands(selectedBrands.value, directoryBrand.value)
+)
+const selectedBrandIds = computed(() => selectedOnboardBrands.value.map((brand) => brand.id))
 
 const districtOptions = computed(() =>
   regions.value.filter((r) => r.level === 'district' && record.value?.regionCodes.includes(r.code))
@@ -230,6 +251,7 @@ function selectRecord(id: string) {
   if (busy.value) return
   const next = candidates.value.find((r) => r.id === id && r.recordType === 'FRANCHISE') || null
   if (next?.id !== record.value?.id) {
+    selectedBrands.value = []
     adminName.value = ''
     adminMobile.value = ''
     ownerPinyin.value = ''
@@ -256,6 +278,8 @@ function schedulePreview() {
     try {
       const data = await previewFranchise({
         brand: selected.brandName || selected.brand,
+        brandId: directoryBrand.value?.id,
+        brandIds: directoryBrand.value ? selectedBrandIds.value : undefined,
         province: region.provinceName,
         city: region.cityName,
         area: region.name,
@@ -283,6 +307,7 @@ async function submit() {
     const response = await onboardFromDirectory({
       recordId: selected.id,
       expectedVersion: selected.version,
+      brandIds: directoryBrand.value ? selectedBrandIds.value : undefined,
       districtCode: districtCode.value,
       adminName: adminName.value.trim(),
       adminMobile: adminMobile.value.trim(),
@@ -317,10 +342,13 @@ async function copyCredentials() {
   }
 }
 
-watch([districtCode, adminName, ownerPinyin], () => {
-  clearCredentials()
-  schedulePreview()
-})
+watch(
+  [districtCode, adminName, ownerPinyin, () => selectedBrandIds.value.join(',')],
+  () => {
+    clearCredentials()
+    schedulePreview()
+  }
+)
 watch(adminName, () => {
   ownerPinyin.value = ''
 })
@@ -365,6 +393,7 @@ function dispose() {
   clearCredentials()
   selectedId.value = ''
   record.value = null
+  selectedBrands.value = []
   candidates.value = []
   regions.value = []
   districtCode.value = ''

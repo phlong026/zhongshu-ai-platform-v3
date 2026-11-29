@@ -10,7 +10,7 @@
           @keyup.enter="search"
         />
       </el-form-item>
-      <el-form-item label="组织类型">
+      <el-form-item v-if="!orgType" label="组织类型">
         <el-select v-model="filters.orgType" clearable placeholder="全部" style="width: 100%">
           <el-option label="加盟门店" value="store" />
           <el-option label="总部" value="headquarters" />
@@ -22,7 +22,7 @@
       <el-form-item class="directory-actions">
         <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
         <el-button @click="reset">重置</el-button>
-        <el-button @click="$emit('create')">开通组织</el-button>
+        <el-button v-if="!membersOnly" @click="$emit('create')">{{ createLabel }}</el-button>
       </el-form-item>
     </el-form>
     <el-alert v-if="error" :title="error" type="error" :closable="false" class="directory-error" />
@@ -36,10 +36,13 @@
       empty-text="暂无符合条件的组织"
     >
       <el-table-column prop="orgName" label="组织名称" min-width="260" show-overflow-tooltip />
-      <el-table-column label="类型" width="88">
+      <el-table-column v-if="!orgType" label="类型" width="88">
         <template #default="{ row }">{{ typeName(row.orgType) }}</template>
       </el-table-column>
-      <el-table-column prop="ownerName" label="老板姓名" width="90">
+      <el-table-column v-if="orgType === 'store'" label="所属品牌" min-width="110" show-overflow-tooltip>
+        <template #default="{ row }">{{ organizationBrandText(row) }}</template>
+      </el-table-column>
+      <el-table-column prop="ownerName" :label="ownerLabel" width="90">
         <template #default="{ row }">{{ row.ownerName || '未设置' }}</template>
       </el-table-column>
       <el-table-column prop="mobile" label="手机号" width="122" />
@@ -51,9 +54,21 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="80" fixed="right">
+      <el-table-column
+        label="操作"
+        :width="membersOnly ? 110 : orgType === 'store' ? 125 : 80"
+        fixed="right"
+      >
         <template #default="{ row }">
-          <el-button type="primary" link @click="openDetail(row.orgId)">详情</el-button>
+          <el-button v-if="!membersOnly" type="primary" link @click="openDetail(row.orgId)"
+            >详情</el-button
+          >
+          <el-button
+            v-if="membersOnly || orgType === 'store'"
+            type="primary"
+            link
+            @click="openDetail(row.orgId, 'members')"
+          >{{ membersOnly ? '成员与岗位' : '成员' }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -62,11 +77,22 @@
       <article v-for="row in rows" :key="row.orgId" class="directory-org-card">
         <div class="directory-card-heading">
           <strong>{{ row.orgName }}</strong>
-          <el-button type="primary" link @click="openDetail(row.orgId)">详情</el-button>
+          <div>
+            <el-button v-if="!membersOnly" type="primary" link @click="openDetail(row.orgId)"
+              >详情</el-button
+            >
+            <el-button
+              v-if="membersOnly || orgType === 'store'"
+              type="primary"
+              link
+              @click="openDetail(row.orgId, 'members')"
+            >{{ membersOnly ? '成员与岗位' : '成员' }}</el-button>
+          </div>
         </div>
         <dl>
-          <dt>类型</dt><dd>{{ typeName(row.orgType) }}</dd> <dt>老板姓名</dt
-          ><dd>{{ row.ownerName || '未设置' }}</dd> <dt>手机号</dt
+          <template v-if="!orgType"><dt>类型</dt><dd>{{ typeName(row.orgType) }}</dd></template>
+          <template v-if="orgType === 'store'"><dt>所属品牌</dt><dd>{{ organizationBrandText(row) }}</dd></template>
+          <dt>{{ ownerLabel }}</dt><dd>{{ row.ownerName || '未设置' }}</dd> <dt>手机号</dt
           ><dd>{{ row.mobile || '未设置' }}</dd> <dt>登录账号</dt
           ><dd>{{ row.loginName || '未设置' }}</dd> <dt>状态</dt
           ><dd>{{
@@ -92,6 +118,8 @@
           v-if="detail"
           :key="detail.organization.orgId"
           :detail="detail"
+          :initial-tab="detailTab"
+          :brand-locked="!!brandId"
           @changed="detailChanged"
         />
       </div>
@@ -103,6 +131,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import OrgDetail from './OrgDetail.vue'
+import { organizationBrandText } from './franchiseAccountForm'
 import {
   getOrganizationDetail,
   getOrganizationPage,
@@ -110,7 +139,16 @@ import {
   type OrganizationDetail
 } from '@/api/zs/platform-org'
 
+const props = defineProps<{
+  orgType?: 'headquarters' | 'store'
+  brandId?: string
+  membersOnly?: boolean
+}>()
 defineEmits<{ create: [] }>()
+const ownerLabel = props.orgType === 'headquarters' ? '首管理员' : '老板姓名'
+const createLabel = props.brandId
+  ? '新建加盟商'
+  : props.orgType === 'headquarters' ? '开通总部' : props.orgType === 'store' ? '开通加盟商' : '开通组织'
 const filters = reactive({
   keyword: '',
   orgType: '',
@@ -126,6 +164,7 @@ const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detailError = ref('')
 const detail = ref<OrganizationDetail | null>(null)
+const detailTab = ref<'overview' | 'members'>('overview')
 let listGeneration = 0
 let detailGeneration = 0
 const typeName = (type: string) => ({ store: '加盟门店', headquarters: '总部' })[type] || type
@@ -136,7 +175,12 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const result = await getOrganizationPage({ ...filters, keyword: filters.keyword.trim() })
+    const result = await getOrganizationPage({
+      ...filters,
+      orgType: props.orgType || filters.orgType,
+      brandId: props.brandId,
+      keyword: filters.keyword.trim()
+    })
     if (generation !== listGeneration) return
     rows.value = result.list
     total.value = result.total
@@ -159,15 +203,21 @@ function reset() {
   filters.includeDeleted = false
   search()
 }
-async function openDetail(orgId: number) {
+async function openDetail(orgId: number | string, tab: 'overview' | 'members' = 'overview') {
   const generation = ++detailGeneration
   detailVisible.value = true
   detailLoading.value = true
   detailError.value = ''
   detail.value = null
+  detailTab.value = props.membersOnly ? 'members' : tab
   try {
-    const result = await getOrganizationDetail(orgId)
-    if (generation === detailGeneration) detail.value = result
+    const result = await getOrganizationDetail(orgId, props.brandId)
+    if (generation !== detailGeneration) return
+    if (props.orgType && result.organization.orgType !== props.orgType) {
+      detailError.value = '所选组织不在当前目录中'
+      return
+    }
+    detail.value = result
   } catch (e) {
     if (generation === detailGeneration) detailError.value = message(e, '组织详情加载失败，请重试')
   } finally {
@@ -180,10 +230,10 @@ function detailChanged(value: OrganizationDetail) {
 }
 
 const route = useRoute()
-onMounted(async () => {
-  await load()
-  const id = String(route.query.orgId || '')
-  if (/^\d+$/.test(id)) void openDetail(Number(id))
+onMounted(() => {
+  void load()
+  const id = route.query.orgId
+  if (!props.membersOnly && typeof id === 'string' && /^\d+$/.test(id)) void openDetail(id)
 })
 </script>
 

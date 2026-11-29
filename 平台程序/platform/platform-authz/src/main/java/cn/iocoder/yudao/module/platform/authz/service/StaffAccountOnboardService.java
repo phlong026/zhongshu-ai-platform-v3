@@ -1,19 +1,23 @@
 package cn.iocoder.yudao.module.platform.authz.service;
 
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
-import cn.iocoder.yudao.module.platform.org.FranchiseAccountNaming;
 import cn.iocoder.yudao.module.platform.org.AccountDisplay;
+import cn.iocoder.yudao.module.platform.org.FranchiseAccountNaming;
 import cn.iocoder.yudao.module.platform.org.InitialAccountPassword;
 import cn.iocoder.yudao.module.platform.org.MemberRolePolicy;
+import cn.iocoder.yudao.module.platform.org.OrgService;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.org.StaffPostService;
 import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import cn.iocoder.yudao.module.platform.org.dal.OrgUnitMapper;
+import cn.iocoder.yudao.module.platform.org.dal.StaffPostMapper;
 import jakarta.annotation.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -23,13 +27,16 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.module.platform.authz.enums.PlatformAuthzErrorCodes.ORG_SCOPE_FORBIDDEN;
 import static cn.iocoder.yudao.module.platform.authz.enums.PlatformAuthzErrorCodes.POST_NOT_USABLE;
 import static cn.iocoder.yudao.module.platform.org.enums.PlatformOrgErrorCodes.*;
+import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.USER_MOBILE_EXISTS;
 
-/** 门店负责人为员工配置独立账号；不重置旧用户密码，不复制老板身份。 */
+/** 创建总部或门店员工登录账号，分配组织岗位并登记首次改密。 */
 @Service
 public class StaffAccountOnboardService {
     @Resource private StaffPostService posts;
     @Resource private SystemDirectory directory;
+    @Resource private OrgService orgs;
     @Resource private OrgUnitMapper units;
+    @Resource private StaffPostMapper staffPosts;
     @Resource private JdbcTemplate jdbc;
     @Resource private FranchiseAccountNaming naming;
 
@@ -44,6 +51,123 @@ public class StaffAccountOnboardService {
     private record Parent(String loginName, String orgName, String brand, String province, String city, String area, String areaPinyin) { }
     private record Existing(String accountId, String loginName, String orgName) { }
 
+    public record MemberRole(String roleCode, String line, boolean lead, String roleName) { }
+    public record MemberTeam(String deptId, String orgId, String name, String line) { }
+    public record MemberOptions(List<MemberRole> roles, List<MemberTeam> teams) { }
+    public record MemberCandidate(String userId, String name, String mobile, String username) { }
+    public record MemberAppointment(String postId, String userId, String roleCode, String roleName,
+                                    String teamId, String teamName, boolean manageable) { }
+    public record HandoverCandidate(String userId, String name, String roleCode, String roleName, String teamId) { }
+
+    private static final String ACTIVE_TEAMS = """
+            FROM pf_org_unit t
+            JOIN system_dept d ON d.id=t.dept_id AND d.tenant_id=?
+            WHERE t.org_id=? AND t.kind='TEAM' AND t.status='ACTIVE' AND d.status=0 AND d.deleted=0
+            """;
+
+    public MemberOptions headquartersMemberOptions(long orgId) {
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        requireActiveStore(tenant, orgId, false);
+        var teams = jdbc.query("""
+                SELECT t.dept_id::text, t.org_id::text, d.name, t.line
+                """ + ACTIVE_TEAMS + " ORDER BY t.dept_id",
+                (rs, row) -> new MemberTeam(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)),
+                tenant, orgId);
+        return new MemberOptions(storeEmployeeRoles(orgId), teams);
+    }
+
+    public List<MemberCandidate> headquartersMemberCandidates(long orgId, String keyword, long actor) {
+        requireHeadquartersActiveStore(orgId);
+        String search = keyword.trim();
+        if (search.length() < 2 || search.length() > 100) {
+            throw new ServiceException(400, "请输入2至100字的查询内容");
+        }
+        return jdbc.query("""
+                SELECT u.id::text, u.nickname, u.mobile, u.username
+                FROM system_users u
+                WHERE u.tenant_id=? AND u.deleted=0 AND u.status=0 AND u.id<>?
+                  AND btrim(u.nickname)<>'' AND char_length(btrim(u.nickname))<=20
+                  AND char_length(u.mobile)=11 AND left(u.mobile,1)='1'
+                  AND translate(u.mobile,'0123456789','')=''
+                  AND (strpos(lower(u.nickname), lower(?))>0 OR strpos(u.mobile, ?)>0
+                       OR strpos(lower(u.username), lower(?))>0)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM system_user_role ur JOIN system_role r ON r.id=ur.role_id
+                      WHERE ur.user_id=u.id AND ur.deleted=0 AND r.tenant_id=u.tenant_id
+                        AND r.deleted=0 AND r.code='super_admin'
+                  )
+                ORDER BY u.nickname, u.id LIMIT 20
+                """, (row, index) -> new MemberCandidate(row.getString(1), row.getString(2), row.getString(3),
+                row.getString(4)), TenantContextHolder.getRequiredTenantId(), actor, search, search, search);
+    }
+
+    public List<MemberAppointment> headquartersMemberAppointments(long orgId, long userId) {
+        requireHeadquartersActiveStore(orgId);
+        return jdbc.query("""
+                SELECT p.id::text, p.user_id::text, p.role_code, COALESCE(r.name,p.role_code),
+                    p.team_id::text, t.name
+                FROM pf_staff_post p
+                JOIN system_users u ON u.id=p.user_id AND u.tenant_id=? AND u.deleted=0
+                LEFT JOIN system_role r ON r.code=p.role_code AND r.tenant_id=u.tenant_id AND r.deleted=0
+                LEFT JOIN system_dept t ON t.id=p.team_id AND t.tenant_id=u.tenant_id AND t.deleted=0
+                WHERE p.org_id=? AND p.user_id=? AND p.status='ACTIVE'
+                ORDER BY p.role_code, p.id
+                """, (row, index) -> new MemberAppointment(row.getString(1), row.getString(2), row.getString(3),
+                row.getString(4), row.getString(5), row.getString(6), MemberRolePolicy.isEmployeeRole(row.getString(3))),
+                TenantContextHolder.getRequiredTenantId(), orgId, userId);
+    }
+
+    public List<HandoverCandidate> headquartersHandoverCandidates(long orgId, long fromUserId) {
+        return jdbc.query("""
+                SELECT p.user_id::text, u.nickname, p.role_code, COALESCE(r.name,p.role_code), p.team_id::text
+                FROM pf_staff_post p
+                JOIN system_users u ON u.id=p.user_id AND u.tenant_id=? AND u.deleted=0 AND u.status=0
+                LEFT JOIN system_role r ON r.code=p.role_code AND r.tenant_id=u.tenant_id AND r.deleted=0
+                WHERE p.org_id=? AND p.status='ACTIVE' AND p.user_id<>?
+                ORDER BY u.nickname, p.user_id, p.role_code
+                """, (row, index) -> new HandoverCandidate(row.getString(1), row.getString(2), row.getString(3),
+                row.getString(4), row.getString(5)), TenantContextHolder.getRequiredTenantId(), orgId, fromUserId);
+    }
+
+    public void requireHeadquartersDeparture(long orgId, long userId) {
+        List<MemberAppointment> appointments = headquartersMemberAppointments(orgId, userId);
+        if (appointments.isEmpty()) throw new ServiceException(404, "该人员当前不在此门店任职");
+        if (appointments.stream().anyMatch(post -> !post.manageable())) throw exception(STAFF_RESERVED_ROLE);
+    }
+
+    public void requireHeadquartersActiveStore(long orgId) {
+        requireActiveStore(TenantContextHolder.getRequiredTenantId(), orgId, false);
+    }
+
+    public void requireHeadquartersAppointmentRole(long orgId, String roleCode) {
+        requireHeadquartersActiveStore(orgId);
+        MemberRolePolicy.requireEmployeeRole(roleCode);
+        requireStoreEmployeeRole(orgId, roleCode);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Result openExistingFromHeadquarters(long orgId, long userId, String roleCode, Long teamId,
+                                               long operatorUserId) {
+        requireHeadquartersActiveStore(orgId);
+        var user = directory.usersByIds(List.of(userId)).stream().findFirst()
+                .orElseThrow(() -> exception(USER_NOT_FOUND));
+        return openAccount(orgId, userId, user.name(), user.mobile(), roleCode, teamId, operatorUserId, null, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Result openFromHeadquarters(long orgId, String name, String mobile, String roleCode, Long teamId,
+                                       long operatorUserId) {
+        requireActiveStore(TenantContextHolder.getRequiredTenantId(), orgId, false);
+        return openAccount(orgId, null, name, mobile, roleCode, teamId, operatorUserId, null, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Result openNewFromHeadquarters(long orgId, String name, String mobile, String roleCode, Long teamId,
+                                          long operatorUserId) {
+        requireHeadquartersActiveStore(orgId);
+        return openAccount(orgId, null, name, mobile, roleCode, teamId, operatorUserId, null, true);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public Result open(long orgId, Long requestedUserId, String name, String mobile, String roleCode, Long teamId,
                        long operatorUserId, long operatorPostId) {
@@ -52,25 +176,69 @@ public class StaffAccountOnboardService {
         if (!"store".equals(operator.orgType()) || !List.of("boss", "owner").contains(operator.roleCode())) {
             throw exception(ORG_SCOPE_FORBIDDEN).setMessage("员工账号只能由门店老板或负责人开通");
         }
+        return openAccount(orgId, requestedUserId, name, mobile, roleCode, teamId, operatorUserId, operatorPostId, false);
+    }
+
+    private Result openAccount(long orgId, Long requestedUserId, String name, String mobile, String roleCode,
+                               Long teamId, long operatorUserId, Long operatorPostId, boolean createNew) {
         MemberRolePolicy.requireEmployeeRole(roleCode);
-        if (mobile == null || !mobile.matches("1\\d{10}")) throw new IllegalArgumentException("请输入11位员工手机号");
+        validateMobile(mobile);
         var person = naming.person(name);
         long tenant = TenantContextHolder.getRequiredTenantId();
         units.lockOrgKeyForOnboard("franchise-mobile:" + tenant + ":" + mobile);
-        Parent parent = parent(tenant, orgId);
         // 同租户所有门店共用短登录名空间；连带数字姓名与重名序号也必须串行分配。
         units.lockOrgKeyForOnboard("franchise-staff-login:" + tenant);
-        posts.revalidateActivePost(operatorUserId, operatorPostId);
+        if (operatorPostId != null) posts.revalidateActivePost(operatorUserId, operatorPostId);
         Long userId = requestedUserId == null ? directory.userIdByMobile(mobile) : requestedUserId;
+        if (createNew && userId != null) {
+            throw exception(USER_MOBILE_EXISTS).setMessage("该手机号已有人员，请切换到选择已有人员");
+        }
+        if (operatorPostId == null) {
+            lockHeadquartersEnrollment(tenant, orgId, roleCode, teamId, userId, operatorUserId);
+        }
         if (userId != null) {
             SystemDirectory.UserBrief user = directory.usersByIds(List.of(userId)).stream().findFirst()
                     .orElseThrow(() -> exception(USER_NOT_FOUND));
             if (!mobile.equals(user.mobile())) throw exception(STAFF_USER_MOBILE_MISMATCH);
             if (!directory.userUsable(userId)) throw exception(STAFF_GLOBAL_RESUME_FORBIDDEN);
         }
+        Parent parent = parent(tenant, orgId);
+        return persistAccount(tenant, orgId, userId, person, mobile, roleCode, teamId, operatorUserId, parent);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Result openHeadquarters(long orgId, String name, String mobile, String roleCode, long operatorUserId) {
+        if (!"hq-admin".equals(roleCode) && !"finance".equals(roleCode)) {
+            throw exception(POST_NOT_ALLOWED_FOR_ORG).setMessage("总部独立开户仅支持总部管理员和财务岗位");
+        }
+        validateMobile(mobile);
+        var person = naming.person(name);
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        units.lockOrgKeyForOnboard("franchise-mobile:" + tenant + ":" + mobile);
+        units.lockOrgKeyForOnboard("franchise-staff-login:" + tenant);
+        // 与组织状态变更协议同序加锁，在新用户完成开户之前保留已校验的组织状态。
+        units.lockOrgForShare(orgId);
+        List<String> names = jdbc.queryForList("""
+                SELECT d.name FROM pf_org_unit o JOIN system_dept d ON d.id=o.dept_id
+                WHERE o.dept_id=? AND o.kind='ORG' AND o.org_type='headquarters' AND o.status='ACTIVE'
+                  AND d.tenant_id=? AND d.parent_id=0 AND d.status=0 AND d.deleted=0
+                FOR SHARE OF d
+                """, String.class, orgId, tenant);
+        if (names.isEmpty()) throw exception(ORG_SCOPE_FORBIDDEN).setMessage("只能在本租户启用的总部组织开通账号");
+        if (directory.userIdByMobile(mobile) != null) throw exception(USER_MOBILE_EXISTS);
+        var parent = new Parent("headquarters-" + orgId, names.get(0), "", "", "", "", "");
+        return persistAccount(tenant, orgId, null, person, mobile, roleCode, null, operatorUserId, parent);
+    }
+
+    private Result persistAccount(long tenant, long orgId, Long userId, FranchiseAccountNaming.Person person,
+                                  String mobile, String roleCode, Long teamId, long operatorUserId, Parent parent) {
         boolean reusedUser = userId != null;
         List<Existing> existing = userId == null ? List.of() : jdbc.query(
-                "SELECT account_id,login_name,org_name FROM pf_franchise_account WHERE tenant_id=? AND org_id=? AND user_id=?",
+                """
+                SELECT account_id,login_name,org_name FROM pf_franchise_account
+                WHERE tenant_id=? AND org_id=? AND user_id=?
+                ORDER BY (account_type='STAFF') DESC LIMIT 1
+                """,
                 (rs, row) -> new Existing(rs.getString(1), rs.getString(2), rs.getString(3)), tenant, orgId, userId);
         String loginName = existing.isEmpty() ? availableLogin(tenant, person.pinyin()) : existing.get(0).loginName();
         String initial = reusedUser ? null : InitialAccountPassword.generate();
@@ -106,6 +274,69 @@ public class StaffAccountOnboardService {
         return new Result(postId, userId, user.name(), mobile, true, roleCode, teamId, directory.deptName(teamId),
                 post.getCreateTime() == null ? "" : post.getCreateTime().toString(), account.accountId(), account.orgName(),
                 account.loginName(), aliases, initial, reusedUser, display.roleName(), display.shortOrgName());
+    }
+
+    private void lockHeadquartersEnrollment(long tenant, long orgId, String roleCode, Long teamId, Long userId,
+                                            long operatorUserId) {
+        // 沿用岗位写入的用户→组织锁序，并在写入前复核组织和部门未关闭。
+        if (userId != null) {
+            staffPosts.lockUserAdvisoryForWrite(userId);
+            Long adminRole = directory.roleIdByCode("super_admin");
+            if (userId == operatorUserId || (adminRole != null && directory.userRoleIds(userId).contains(adminRole))) {
+                throw new ServiceException(400, "平台管理员账号不能作为门店成员");
+            }
+        }
+        units.lockOrgForShare(orgId);
+        requireActiveStore(tenant, orgId, true);
+        MemberRole role = requireStoreEmployeeRole(orgId, roleCode);
+        if (!directory.lockEnabledRoleForAssignment(roleCode)) {
+            throw exception(ROLE_NOT_CONFIGURED).setMessage("所选员工岗位对应的角色未启用");
+        }
+        if (teamId != null) {
+            List<String> lines = jdbc.queryForList("SELECT t.line " + ACTIVE_TEAMS
+                    + " AND t.dept_id=? FOR SHARE OF t,d", String.class, tenant, orgId, teamId);
+            if (lines.isEmpty()) throw exception(TEAM_NOT_IN_ORG);
+            if (!MemberRolePolicy.allowsTeamLine(role.line(), lines.get(0))) throw exception(POST_TEAM_LINE_MISMATCH);
+        }
+    }
+
+    private MemberRole requireStoreEmployeeRole(long orgId, String roleCode) {
+        return storeEmployeeRoles(orgId).stream().filter(role -> role.roleCode().equals(roleCode)).findFirst()
+                .orElseThrow(() -> new ServiceException(400, "所选员工岗位未在门店配置或已停用"));
+    }
+
+    private List<MemberRole> storeEmployeeRoles(long orgId) {
+        var names = new HashMap<String, String>();
+        jdbc.query("""
+                SELECT code,name FROM system_role
+                WHERE tenant_id=? AND deleted=0 AND status=0
+                ORDER BY id
+                """, row -> {
+            names.putIfAbsent(row.getString(1), row.getString(2));
+        }, TenantContextHolder.getRequiredTenantId());
+        return orgs.listPostTemplates(orgId).stream()
+                .filter(template -> MemberRolePolicy.isEmployeeRole(template.getRoleCode()))
+                .filter(template -> names.containsKey(template.getRoleCode()))
+                .map(template -> new MemberRole(template.getRoleCode(), template.getLine(),
+                        Boolean.TRUE.equals(template.getLead()), names.get(template.getRoleCode())))
+                .toList();
+    }
+
+    private void requireActiveStore(long tenant, long orgId, boolean lockDepartment) {
+        String sql = """
+                SELECT o.dept_id FROM pf_org_unit o
+                JOIN system_dept d ON d.id=o.dept_id AND d.tenant_id=?
+                WHERE o.dept_id=? AND o.kind='ORG' AND o.org_type='store'
+                  AND o.status='ACTIVE' AND d.status=0 AND d.deleted=0
+                """;
+        if (lockDepartment) sql += " FOR SHARE OF d";
+        if (jdbc.queryForList(sql, Long.class, tenant, orgId).isEmpty()) {
+            throw new ServiceException(404, "加盟门店不存在或未启用");
+        }
+    }
+
+    private static void validateMobile(String mobile) {
+        if (mobile == null || !mobile.matches("1\\d{10}")) throw new IllegalArgumentException("请输入11位员工手机号");
     }
 
     private Parent parent(long tenant, long orgId) {
