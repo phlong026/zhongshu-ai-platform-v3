@@ -43,3 +43,4 @@
 .engineering-number{display:block;font-size:34rpx}
 .state{text-align:center;padding:40rpx 18rpx}
 .wb .state button{color:#89512a;text-align:center;margin-top:12rpx}
+.engineering-note{margin-top:12rpx}

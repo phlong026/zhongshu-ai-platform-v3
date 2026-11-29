@@ -44,6 +44,7 @@ function dashboard(result, filters) {
         amount: value.value + value.unit, growth: percent(row.newCustomersMoM, true), tone: row.newCustomersMoM > 0 ? 'up' : row.newCustomersMoM < 0 ? 'down' : '',
         services: (row.usedServices || []).map(code => tools[code] || code).join('、') || '暂无使用记录' };
     }),
+    partialEngineering: result.dataQuality?.unverifiedStartFacts > 0 || result.dataQuality?.unverifiedCompletionFacts > 0,
     engineering: [['当前在建', engineering.building], ['本期开工', engineering.started], ['本期完工', engineering.completed]]
       .map(([title, value]) => ({ title, value: count(value) }))
   };

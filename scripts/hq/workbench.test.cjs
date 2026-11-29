@@ -78,3 +78,13 @@ test('本期使用卡及品牌筛选带入加盟商列表', async () => {
   page.openList({ currentTarget: { dataset: { key: 'used' } } });
   assert.equal(paths[0], '/pages/headquarters/franchises?brandId=8&period=2026-10&usageStatus=USED');
 });
+
+test('工程实绩缺项时提示正数只覆盖已核实记录，完整数据不显示提示', async () => {
+  const { page, dashboards } = await setup();
+  send(dashboards[0], { ...response, dataQuality: { unverifiedStartFacts: 2, unverifiedCompletionFacts: 0 } }); await flush();
+  assert.equal(page.data.view.partialEngineering, true);
+  assert.equal(page.data.view.engineering[0].value, '3');
+  page.reload(); await flush();
+  send(dashboards[1], { ...response, dataQuality: { unverifiedStartFacts: 0, unverifiedCompletionFacts: 0 } }); await flush();
+  assert.equal(page.data.view.partialEngineering, false);
+});
