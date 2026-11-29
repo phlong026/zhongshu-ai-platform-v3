@@ -339,7 +339,9 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var cashNet=home.detail(boss,"owner","2026-11","net",1);
   assertThat(((Number)cashNet.get("cents")).longValue()).isEqualTo(530L);
   var operating=new PerfOperatingService(null,null,null,jdbc).analytics(boss,"2026-11");
-  assertThat(((Number)((Map<?,?>)operating.get("totals")).get("netCents")).longValue()).isEqualTo(530L);
+  var trend=(List<Map<String,Object>>)operating.get("trend");
+  assertThat(trend).filteredOn(row -> "2026-11".equals(row.get("period")))
+      .extracting(row -> row.get("netCents")).containsExactly(530L);
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
