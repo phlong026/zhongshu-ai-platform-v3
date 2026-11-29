@@ -54,7 +54,7 @@ test('从门店卡片打开的月份与品牌传给真实详情 API，按原始�
   assert.equal(last.data.brandId, brandId);
   assert.equal(last.data.period, '2026-09');
   const visible = text();
-  for (const content of ['武汉样本店', '武汉市', '新增客户', '900,719,925,474,099,912.31', 'AI 文案','AI 视频','灵感','快速预算','暂无记录','当前在建','本期开工','本期完工','9月'])
+  for (const content of ['武汉样本店', '武汉市', '新增客户', '900,719,925,474,099,912.31', 'AI 文案','AI 视频','灵感','快速预算','暂无记录','当前在建','开工项目','完工项目','9月'])
     assert.ok(visible.includes(content), content);
   assert.ok(visible.includes('—'), '未知开工事实与已知零开工分开');
 });
@@ -90,4 +90,18 @@ test('月切换丢弃旧回包，离页和撤岗清空详情', async () => {
   auth.savePosts([{...post,roleCode:'finance'}]);
   deliver(pending.at(-1),report('2026-08')); await flush();
   assert.ok(!text().includes('武汉样本店')); assert.ok(page.data.error);
+});
+
+test('单店详情从明确年月切换至上一年，保留门店与品牌，未来月份不更改状态', async () => {
+  const {page,requests} = await open({params:'companyId='+companyId+'&brandId='+brandId,
+    handle:req=>deliver(req,report(req.data.period))});
+  const {historical,done,returnToLatest} = require('./month-sheet.cjs').openPageSheet(page,'franchise-detail',page.data.latestMonth);
+  await done;
+  assert.equal(page.data.period,historical); assert.equal(page.data.ready,true);
+  const detail = requests.filter(r=>r.url.endsWith('/franchises/'+companyId));
+  assert.deepEqual(detail.map(r=>r.data.period), [page.data.latestMonth,historical]);
+  assert.equal(detail[1].data.brandId,brandId);
+  await page.changeMonth({detail:{value:'2999-01'}});
+  assert.equal(page.data.period,historical); assert.equal(page.data.ready,true);
+  await returnToLatest(); assert.equal(page.data.period,page.data.latestMonth);
 });

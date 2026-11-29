@@ -4,6 +4,7 @@ const { context: catalog } = require('./model');
 const S = require('./session');
 const { dashboard } = require('./workbench-model');
 const { draw } = require('./workbench-trend');
+const { validPeriod } = require('./period');
 const navigation = require('../../utils/page-navigation');
 const metricQuery = {
   all: {}, used: { usageStatus: 'USED' }, signed: { signedStatus: 'SIGNED' },
@@ -60,8 +61,8 @@ Page({
     return this.loadDashboard();
   },
   selectPeriod(event) {
-    const period = String(event.detail.value);
-    if (!this.data.view || !S.alive(this, S.ticket(this)) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || period > this.data.view.endMonth) return;
+    const period = event.detail.value;
+    if (!this.data.view || !S.alive(this, S.ticket(this)) || !validPeriod(period, this.data.view.endMonth) || period === this.data.view.period) return;
     this._filters.period = period;
     return this.loadDashboard();
   },

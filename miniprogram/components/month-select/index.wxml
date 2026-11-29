@@ -18,12 +18,12 @@
    <view class="month-year-row">
     <button class="month-select-button month-year-arrow" aria-label="上一年" disabled="{{year<=minYear}}" data-step="-1" bindtap="changeYear"><image class="month-arrow-left" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
     <text class="month-year">{{year}}年</text>
-    <button class="month-select-button month-year-arrow" aria-label="下一年" disabled="{{year>=maxYear}}" data-step="1" bindtap="changeYear"><image src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
+    <button class="month-select-button month-year-arrow" aria-label="下一年" disabled="{{year>=lastYear}}" data-step="1" bindtap="changeYear"><image src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
    </view>
    <view class="month-grid">
-    <button wx:for="{{months}}" wx:key="value" class="month-select-button month-cell {{item.selected?'month-cell-selected':''}}" hover-class="month-cell-pressed" aria-label="{{year}}年{{item.label}}{{item.selected?'，已选择':''}}" data-value="{{item.value}}" bindtap="choose"><text>{{item.label}}</text><icon wx:if="{{item.selected}}" type="success_no_circle" size="13" color="#fff"/></button>
+    <button wx:for="{{months}}" wx:key="value" class="month-select-button month-cell {{item.selected?'month-cell-selected':''}}" hover-class="month-cell-pressed" aria-label="{{year}}年{{item.label}}{{item.selected?'，已选择':''}}" disabled="{{item.disabled}}" data-value="{{item.value}}" bindtap="choose"><text>{{item.label}}</text><icon wx:if="{{item.selected}}" type="success_no_circle" size="13" color="#fff"/></button>
    </view>
-   <text class="month-caption">按所选月份查看收支，待办事项持续保留</text>
+   <text wx:if="{{caption}}" class="month-caption">{{caption}}</text>
   </view>
  </view>
 </block>

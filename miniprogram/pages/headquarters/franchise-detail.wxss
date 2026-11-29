@@ -8,14 +8,11 @@
 .fd-content { padding: 20rpx 24rpx calc(36rpx + env(safe-area-inset-bottom)); }
 .fd-card { margin-bottom: 16rpx; padding: 26rpx; border-radius: 22rpx; background: white; }
 .fd-head { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
-.fd-head picker { flex: none; }
 .fd-name { font-size: 38rpx; font-weight: 650; overflow-wrap: anywhere; }
 .fd-title { font-size: 32rpx; font-weight: 650; }
 .fd-meta, .fd-note { color: #776e63; font-size: 23rpx; line-height: 1.6; }
 .fd-meta { display: block; }
 .fd-note { margin-top: 18rpx; }
-.fd-month { padding: 12rpx 4rpx 12rpx 14rpx; font-size: 25rpx; }
-.fd-chevron { color: #8f7763; }
 .fd-business { display: grid; grid-template-columns: 1fr 1fr; gap: 12rpx; margin-top: 18rpx; }
 .fd-stat { min-width: 0; padding: 20rpx; background: #f8f5ef; border-radius: 14rpx; }
 .fd-wide { grid-column: 1 / -1; }

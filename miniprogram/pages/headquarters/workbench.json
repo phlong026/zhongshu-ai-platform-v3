@@ -1,6 +1,7 @@
 {
   "navigationBarTitleText": "工作台",
   "usingComponents": {
+    "month-select": "/components/month-select/index",
     "brand-header": "/components/brand-header/index",
     "workspace-nav": "/custom-tab-bar/index"
   }

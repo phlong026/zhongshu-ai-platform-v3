@@ -75,3 +75,13 @@ test('财务身份不请求经营列表，越界品牌参数不会退回全部�
     assert.ok(env.page.data.error); assert.deepEqual(env.page.data.rows,[]);
   }
 });
+
+test('加盟商筛选从明确年月切换至上一年，取消或未来月份不改变查询', async () => {
+  const {page,lists} = await setup();
+  const {historical, done, returnToLatest} = require('./month-sheet.cjs').openPageSheet(page, 'franchises', page.data.maxPeriod);
+  await done;
+  assert.deepEqual(lists().map(q => q.period), [page.data.maxPeriod,historical]);
+  await page.selectPeriod(event('2999-02'));
+  assert.equal(page.data.period,historical); assert.equal(lists().length,2);
+  await returnToLatest(); assert.equal(lists().at(-1).period,page.data.maxPeriod);
+});

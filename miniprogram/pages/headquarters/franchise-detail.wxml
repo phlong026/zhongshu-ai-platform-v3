@@ -10,9 +10,7 @@
       <view class="fd-card">
         <view class="fd-head">
           <view class="fd-name">{{detail.name}}</view>
-          <picker mode="date" fields="month" value="{{period}}" start="1900-01" end="{{latestMonth}}" bindchange="changeMonth">
-            <view class="fd-month" aria-label="选择统计月份，当前{{period}}">{{period === latestMonth ? '本月' : period}} <text class="fd-chevron">⌄</text></view>
-          </picker>
+          <month-select value="{{period}}" min-year="{{1900}}" end-month="{{latestMonth}}" caption="{{''}}" bind:change="changeMonth"/>
         </view>
         <view class="fd-meta">{{detail.brand}} · {{detail.region}}</view>
       </view>
@@ -20,16 +18,16 @@
         <view class="fd-title">经营概况</view>
         <view class="fd-business">
           <view class="fd-stat">
-            <text class="fd-label">本期新增客户</text>
+            <text class="fd-label">新增客户</text>
             <text class="fd-number">{{detail.customers}}<text class="fd-unit">人</text></text>
             <text class="fd-meta">环比 {{detail.growth}}</text>
           </view>
           <view class="fd-stat">
-            <text class="fd-label">本期施工签约</text>
+            <text class="fd-label">施工签约</text>
             <text class="fd-number">{{detail.contracts}}<text class="fd-unit">单</text></text>
           </view>
           <view class="fd-stat fd-wide">
-            <text class="fd-label">本期签约金额</text>
+            <text class="fd-label">签约金额</text>
             <text class="fd-number fd-amount">{{detail.amount}}<text class="fd-unit">元</text></text>
           </view>
         </view>

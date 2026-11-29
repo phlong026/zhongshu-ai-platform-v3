@@ -5,9 +5,7 @@
       <picker mode="selector" range="{{brands}}" range-key="name" value="{{brandIndex}}" bindchange="selectBrand">
         <view class="filter">{{brandName}}<image src="/assets/creation-down.png"/></view>
       </picker>
-      <picker wx:if="{{view}}" mode="date" fields="month" start="1900-01" end="{{view.endMonth}}" value="{{view.period}}" bindchange="selectPeriod">
-        <view class="filter">{{view.periodLabel}}<image src="/assets/creation-down.png"/></view>
-      </picker>
+      <month-select wx:if="{{view}}" value="{{view.period}}" min-year="{{1900}}" end-month="{{view.endMonth}}" caption="{{''}}" bind:change="selectPeriod"/>
     </view>
     <text wx:if="{{view}}" class="dates">{{view.dateRange}}</text>
     <view wx:if="{{error}}" class="card state"><text>{{error}}</text><button bindtap="reload">重新加载</button></view>
