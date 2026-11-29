@@ -129,18 +129,6 @@ test('覆盖记录不能标成加盟商一家；省下直辖县可直接选择',
   assert.equal(searchRegions(readRegions(regions),'武汉江夏')[0].code,'420115');
 });
 
-test('行政区统计不随视野改变；视野统计按真实点去重并区分家与条',()=>{
-  const snapshot=readSnapshot(fixture(),hq),catalog=readRegions(regions);
-  const bounds={southwest:{longitude:114.36,latitude:30.86},northeast:{longitude:114.39,latitude:30.89}};
-  const region=mapView(snapshot,county,catalog,'region',bounds);
-  assert.equal(region.summary.franchiseCount,2);
-  const viewport=mapView(snapshot,county,catalog,'viewport',bounds);
-  assert.equal(viewport.summary.franchiseCount,1);
-  assert.equal(viewport.summary.coverageRecordCount,0);
-  assert.deepEqual(viewport.rows.map(r=>r.id),['one']);
-  assert.equal(mapView(snapshot,county,catalog,'viewport').summary.status,'loading');
-});
-
 test('无效坐标不会制造落点；V2不回落旧stores虚构数据',()=>{
   const source=fixture();source.points=source.points.map(p=>({...p,latitude:999}));source.stores=[{id:'not-used',brandId:'a'}];
   const view=mapView(readSnapshot(source,hq),county,readRegions(regions));
@@ -174,16 +162,16 @@ async function openMap({manual=false,source=fixture(),post={postId:'hq-map',user
   auth.saveLogin({accessToken:'map-test-session',userId:7});
   auth.savePosts([post]);
   auth.switchPost(post.postId);
-  const network=[],viewports=[],fits=[];
+  const network=[],fits=[];
   wx.request=options=>{
     const url=new URL(options.url).pathname.replace('/admin-api','');
     network.push({url,options});
     if(!manual)setImmediate(()=>options.success({statusCode:200,data:{code:0,data:url.endsWith('/regions')?regions:source}}));
   };
-  wx.createMapContext=()=>({includePoints:options=>{fits.push(options);options.success?.();},getRegion:options=>viewports.push(options),getScale:options=>options.success({scale:9})});
+  wx.createMapContext=()=>({includePoints:options=>{fits.push(options);options.success?.();},getScale:options=>options.success({scale:9})});
   await runtime.callWxMethod('navigateTo',{url:'/pages/account/store-map/index'});await flush();
   const nativeMap=await (await runtime.currentPage()).$('map');if(nativeMap)await nativeMap.trigger('updated',{});
-  return {runtime,auth,page:getCurrentPages().at(-1),network,viewports,fits};
+  return {runtime,auth,page:getCurrentPages().at(-1),network,fits};
 }
 
 test('真实地图页面展示公开地址，Page 数据与搜索不保留原始联系人资料',async()=>{
@@ -246,20 +234,6 @@ test('真实Page地区优先搜索和品牌切换保留区县；setData不包含
   assert.equal(page.data.summary.franchiseCount,2,'名称搜索不能把区域真实登记数改小');
 });
 
-test('真实Page切视野后读取MapContext，乱序及隐藏后的旧范围不能覆盖当前结果',async()=>{
-  const {page,viewports}=await openMap();
-  page.changeMode({currentTarget:{dataset:{mode:'viewport'}}});
-  assert.equal(page.data.viewportLoading,true);
-  const north={southwest:{longitude:114.36,latitude:30.86},northeast:{longitude:114.39,latitude:30.89}};
-  const south={southwest:{longitude:114.30,latitude:30.33},northeast:{longitude:114.33,latitude:30.37}};
-  viewports[0].success(north);assert.equal(page.data.summary.franchiseCount,1);
-  page.onRegionChange({type:'end'});page.onRegionChange({type:'end'});
-  viewports[2].success(south);viewports[1].success(north);
-  assert.equal(page.data.summary.franchiseCount,2);
-  page.onRegionChange({type:'end'});page.onHide();viewports[3].success(north);
-  assert.equal(page.data.rows.length,0);assert.equal(page.data.summary,null);
-});
-
 test('地图和地区目录加载失败可重试，隐藏/重开后迟到的旧快照不回写',async()=>{
   const {page,network}=await openMap({manual:true});
   page.onHide();page.onShow();
@@ -281,7 +255,6 @@ test('同县点位先显示家数，点击后展示品牌明细及该点名单',
   await callout.tap();assert.equal(page.data.pinned,true);assert.equal(page.data.rows.length,3);
   const detail=await (await screen.$('.callout-detail')).text();
   assert.match(detail,/测试甲/);assert.match(detail,/测试乙/);assert.match(detail,/1条覆盖记录/);
-  assert.match(await (await screen.$('.area-quick-status')).text(),/江夏区\s*已有加盟商/);
 });
 
 test('名称搜索跨所选县找出全范围记录，点击跨县加盟商定位所有真实县中心并高亮',async()=>{
@@ -316,42 +289,12 @@ test('点击只有宽泛地区的待确认资料不生成坐标；单县记录�
   assert.match(page.data.focusNote,/江夏区中心/);assert.equal(page.data.callouts[0].selected,true);
 });
 
-test('视野加载/失败不展示旧名单和旧品牌数，切回行政区立即恢复；拖图不再次fit',async()=>{
-  const {page,runtime,viewports,fits}=await openMap();
-  const bounds={southwest:{longitude:114.30,latitude:30.33},northeast:{longitude:114.33,latitude:30.37}},fitCount=fits.length;
-  page.changeMode({currentTarget:{dataset:{mode:'viewport'}}});
-  assert.equal(await (await runtime.currentPage()).$('.brand-list'),null);
-  viewports[0].success(bounds);
-  assert.equal(page.data.summary.franchiseCount,2);assert.equal(fits.length,fitCount);
-  page.onRegionChange({detail:{type:'begin',causedBy:'gesture'}});page.onRegionChange({detail:{type:'end',causedBy:'drag'}});
-  viewports[1].fail({errMsg:'native map unavailable'});
-  const screen=await runtime.currentPage();
-  assert.equal(await screen.$('.brand-list'),null);assert.equal(await screen.$('.stores'),null);
-  assert.match(await (await screen.$('.area-quick-status')).text(),/范围读取失败/);
-  page.refreshViewport();page.changeMode({currentTarget:{dataset:{mode:'region'}}});
-  assert.equal(page.data.viewportLoading,false);assert(await screen.$('.summary-metrics'));assert(await screen.$('.stores'));
-  viewports[2].success(bounds);assert.equal(fits.length,fitCount);assert.equal(page.data.mode,'region');
-});
-
-test('首次视野状态仍为loading时，相同bounds的成功回调仍能完成统计',async()=>{
-  const {page,viewports}=await openMap();
-  page.changeMode({currentTarget:{dataset:{mode:'viewport'}}});
-  const bounds={southwest:{longitude:114.30,latitude:30.33},northeast:{longitude:114.33,latitude:30.37}};
-  page.bounds=bounds;
-  assert.equal(page.data.summary.status,'loading');
-  viewports[0].success(bounds);
-  assert.equal(page.data.summary.status,'registered');assert.equal(page.data.summary.franchiseCount,2);
-});
-
-test('点县气泡后展开唯一门店，视野刷新时列表和已展开项不丢失',async()=>{
+test('点县气泡后展开唯一门店，拖动地图时列表和已展开项不丢失',async()=>{
   const source=fixture(Array.from({length:31},(_,i)=>record('first-'+i)).concat(record('only','a',['420117'])));
   source.records=source.records.slice(3);
   const ids=new Set(source.records.map(r=>r.id));
   source.points=source.points.filter(p=>ids.has(p.recordId));
-  const {page,runtime,viewports}=await openMap({source});
-  const bounds={southwest:{longitude:114,latitude:30},northeast:{longitude:115,latitude:31}};
-  page.changeMode({currentTarget:{dataset:{mode:'viewport'}}});
-  viewports[0].success(bounds);
+  const {page,runtime}=await openMap({source});
   const screen=await runtime.currentPage();
   await (await screen.$('map')).trigger('markertap',{markerId:2});
   assert.deepEqual(page.data.rows.map(row=>row.id),['only']);
@@ -362,20 +305,13 @@ test('点县气泡后展开唯一门店，视野刷新时列表和已展开项�
   assert.equal(page.data.expandedId,'only');assert(page.data.pinned);
   assert.deepEqual(page.data.rows.map(row=>row.id),['only']);
   await (await screen.$('map')).trigger('regionchange',{type:'end'});
-  assert(await screen.$('.record-detail'),'定位更新期间也应保留已展开的选定点资料');
-  viewports[1].success({southwest:{longitude:114.78,latitude:30.82},northeast:{longitude:114.82,latitude:30.87}});
-  assert.equal(page.data.summary.franchiseCount,1);
-  assert.deepEqual(page.data.rows.map(row=>row.id),['only']);
-  assert.equal(page.data.expandedId,'only');
-  await (await screen.$('map')).trigger('regionchange',{type:'end',causedBy:'drag'});
-  viewports[2].success({southwest:{longitude:114.30,latitude:30.33},northeast:{longitude:114.33,latitude:30.37}});
-  assert.equal(page.data.summary.franchiseCount,31);
+  assert(await screen.$('.record-detail'),'拖动地图后也应保留已展开的选定点资料');
   assert.deepEqual(page.data.rows.map(row=>row.id),['only'],'移动镜头不等于关闭点位资料');
   assert.equal(page.data.expandedId,'only');
   await (await screen.$('.list-head button')).tap();
   assert.equal(page.data.pinned,false);
   assert.equal(page.data.expandedId,'');
-  assert.equal(page.data.total,31);
+  assert.equal(page.data.total,32);
 });
 
 test('加载第31条后可展开和收起；换品牌时清除旧点与旧分页',async()=>{
@@ -396,17 +332,14 @@ test('加载第31条后可展开和收起；换品牌时清除旧点与旧分页
   assert(page.data.rows.every(row=>row.brandId==='b'));
 });
 
-test('视野总数和跨地区名称匹配数分别显示；清空查询后只保留视野统计',async()=>{
-  const {page,runtime,viewports}=await openMap({source:fixture(Array.from({length:30},(_,i)=>record('extra-'+i)))});
+test('地区总数和跨地区名称匹配数分别显示；清空查询后保留地区统计',async()=>{
+  const {page,runtime}=await openMap({source:fixture(Array.from({length:30},(_,i)=>record('extra-'+i)))});
   const screen=await runtime.currentPage();
-  page.changeMode({currentTarget:{dataset:{mode:'viewport'}}});
-  viewports[0].success({southwest:{longitude:114.30,latitude:30.33},northeast:{longitude:114.33,latitude:30.37}});
   page.searchInput({detail:{value:'验收记录two'}});page.searchName();
   assert.equal(page.data.summary.franchiseCount,32);
   assert.equal(page.data.summary.coverageRecordCount,1);
   assert.equal(page.data.searchMatchCount,1);
   assert.equal(page.data.markers.length,1);
-  assert.match(await (await screen.$('.summary-note')).text(),/视野统计.*不随名称搜索变化/);
   assert.match(await (await screen.$('.query-note')).text(),/跨地区.*匹配 1 条资料/);
   page.searchInput({detail:{value:'没有这条记录'}});page.searchName();
   assert.match(await (await screen.$('.query-note')).text(),/匹配 0 条资料/);
@@ -429,11 +362,6 @@ test('省市覆盖资料只提示待确认，不扩成县点、视野统计或�
   assert.equal(view.rows.find(row=>row.id==='city-cover').upperCoverageLabel,'武汉市');
   assert.equal(view.markers.length,1);
   assert(!view.markers[0].storeIds.includes('city-cover'));
-  const bounds={southwest:{longitude:114,latitude:30},northeast:{longitude:115,latitude:32}};
-  const viewport=mapView(snapshot,county,catalog,'viewport',bounds);
-  assert.equal(viewport.upperCoverageLabel,'');
-  assert.equal(viewport.summary.franchiseCount,2);
-  assert.equal(viewport.summary.coverageRecordCount,1);
   assert.equal(mapView(snapshot,{...county,keyword:'武汉'},catalog).rows.find(row=>row.id==='city-cover').upperCoverageLabel,'武汉市');
 });
 
@@ -449,8 +377,6 @@ test('经明确确认的全市覆盖可查到下辖县，一条统计且不产�
   assert.deepEqual(view.markers.flatMap(marker=>marker.storeIds).sort(),['coverage','one','two']);
   const outside=mapView(snapshot,{province:'110000',district:'110101'},catalog);
   assert(!outside.rows.some(row=>row.id==='verified-area'));
-  const bounds={southwest:{longitude:114,latitude:30},northeast:{longitude:115,latitude:32}};
-  assert.equal(mapView(snapshot,county,catalog,'viewport',bounds).summary.coverageRecordCount,1);
   assert.equal(mapView(snapshot,{},catalog).summary.coverageRecordCount,2);
 });
 
@@ -467,6 +393,4 @@ test('同一筛选内省级和市级待确认资料都计入提示，仍各自�
     assert.equal(view.summary.franchiseCount,2);
     assert(!view.markers.flatMap(marker=>marker.storeIds).some(id=>['province-draft','city-draft','confirmed-area'].includes(id)));
   }
-  const bounds={southwest:{longitude:114,latitude:30},northeast:{longitude:115,latitude:32}};
-  assert.equal(mapView(snapshot,county,catalog,'viewport',bounds).upperCoverageLabel,'');
 });

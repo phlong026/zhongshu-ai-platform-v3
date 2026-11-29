@@ -125,14 +125,6 @@ function searchRegions(catalog, keyword) {
     .map(row => ({code:row.code,name:row.name,label:regionTitle(row),level:row.level}));
 }
 
-function inBounds(point, bounds) {
-  if (!bounds || !hasPosition(bounds.southwest || {}) || !hasPosition(bounds.northeast || {})) return false;
-  const { southwest:sw, northeast:ne } = bounds;
-  return point.latitude >= sw.latitude && point.latitude <= ne.latitude
-    && (sw.longitude <= ne.longitude ? point.longitude >= sw.longitude && point.longitude <= ne.longitude
-      : point.longitude >= sw.longitude || point.longitude <= ne.longitude);
-}
-
 function counts(records) {
   return {franchiseCount:records.filter(row => row.recordType === 'FRANCHISE').length,
     coverageRecordCount:records.filter(row => row.recordType === 'COVERAGE').length};
@@ -170,10 +162,10 @@ function groupMarkers(points, snapshot, catalog, selectedRecordId, selectedPoint
   });
 }
 
-function mapView(snapshot, filters = {}, catalog, mode = 'region', bounds = null) {
+function mapView(snapshot, filters = {}, catalog) {
   const suppliedCatalog = !!catalog;
   catalog = catalog?.byCode ? catalog : catalog ? readRegions(catalog) : legacyRegions(snapshot);
-  const target = selectedRegion(filters, catalog), viewport = mode === 'viewport';
+  const target = selectedRegion(filters, catalog);
   const allDistricts = unique(snapshot.records.flatMap(row => districtCodes(row, catalog)));
   const overview = {...counts(snapshot.records),districtCount:allDistricts.length};
   const candidates = snapshot.records.filter(row => !snapshot.admin || !filters.brand || row.brandId === filters.brand);
@@ -184,16 +176,14 @@ function mapView(snapshot, filters = {}, catalog, mode = 'region', bounds = null
   }) : snapshot.points;
   const validPoints = pointSource.filter(point => candidateIds.has(point.recordId) && hasPosition(point) && point.locationPrecision === 'district'
     && catalog.byCode.get(point.regionCode)?.level === 'district');
-  const visiblePoints = validPoints.filter(point => viewport ? inBounds(point,bounds) : contains(target,catalog.byCode.get(point.regionCode)));
-  const visibleIds = new Set(visiblePoints.map(point => point.recordId));
-  const confirmed = candidates.filter(row => viewport ? visibleIds.has(row.id)
-    : districtCodes(row,catalog).some(code => contains(target,catalog.byCode.get(code))));
+  const visiblePoints = validPoints.filter(point => contains(target,catalog.byCode.get(point.regionCode)));
+  const confirmed = candidates.filter(row => districtCodes(row,catalog).some(code => contains(target,catalog.byCode.get(code))));
   const upperById = new Map(candidates.map(row => [row.id,upperCoverageScope(row,catalog)]));
-  const whole = viewport ? [] : candidates.filter(row => {
+  const whole = candidates.filter(row => {
     const upper = upperById.get(row.id);
     return row.wholeAreaCoverage && upper && (contains(target,upper) || target && contains(upper,target));
   });
-  const pending = viewport ? [] : candidates.filter(row => !row.wholeAreaCoverage && incomplete(row,catalog) && mightCover(row,target,catalog));
+  const pending = candidates.filter(row => !row.wholeAreaCoverage && incomplete(row,catalog) && mightCover(row,target,catalog));
   const areaLabels = new Map();
   for (const row of pending) {
     const upper = upperById.get(row.id);
@@ -211,14 +201,12 @@ function mapView(snapshot, filters = {}, catalog, mode = 'region', bounds = null
   const upperCoverageLabel = [wholeCoverageLabel,pendingCoverageLabel].filter(Boolean).join('；');
   const areaConfirmed = [...confirmed,...whole];
   const amounts = counts(areaConfirmed), pendingCount = pending.length;
-  const status = viewport && !bounds ? 'loading' : amounts.franchiseCount || amounts.coverageRecordCount ? 'registered' : pendingCount ? 'pending' : 'empty';
+  const status = amounts.franchiseCount || amounts.coverageRecordCount ? 'registered' : pendingCount ? 'pending' : 'empty';
   const summary = { ...amounts, pendingCount, brandCount:new Set(areaConfirmed.map(row => row.brandId)).size,
-    districtCount:viewport ? new Set(visiblePoints.map(point => point.regionCode)).size
-      : new Set(confirmed.flatMap(row => districtCodes(row,catalog).filter(code => contains(target,catalog.byCode.get(code))))).size,
-    title:viewport ? '当前地图视野' : regionTitle(target),shortTitle:viewport ? '当前地图视野' : target?.name || '全国已登记范围',status,
-    statusText:status === 'loading' ? '正在读取地图范围' : status === 'pending' ? '资料待确认'
-      : status === 'empty' ? '暂无已登记加盟商' : amounts.franchiseCount ? '已有加盟商' : '已有覆盖记录',
-    offMapPendingCount:viewport ? candidates.filter(row => !row.wholeAreaCoverage && incomplete(row,catalog)).length : 0 };
+    districtCount:new Set(confirmed.flatMap(row => districtCodes(row,catalog).filter(code => contains(target,catalog.byCode.get(code))))).size,
+    title:regionTitle(target),shortTitle:target?.name || '全国已登记范围',status,
+    statusText:status === 'pending' ? '资料待确认'
+      : status === 'empty' ? '暂无已登记加盟商' : amounts.franchiseCount ? '已有加盟商' : '已有覆盖记录' };
   const keyword = text(filters.keyword).toLowerCase();
   const regionText = row => unique(row.regionCodes.map(code => catalog.byCode.get(code)).filter(Boolean).map(regionTitle)).join('；')
     || unique([row.provinceCode,row.cityCode].map(code => catalog.byCode.get(code)).filter(Boolean).map(regionTitle)).join('；') || '地区待补充';
@@ -235,7 +223,7 @@ function mapView(snapshot, filters = {}, catalog, mode = 'region', bounds = null
   const rows = resultRecords.filter(matchesName).map(formatRow);
   const mapRecordIds = new Set(candidates.filter(matchesName).map(row => row.id));
   const mapPoints = validPoints.filter(point => mapRecordIds.has(point.recordId)
-    && (keyword || viewport || point.recordId === filters.record || contains(target,catalog.byCode.get(point.regionCode))));
+    && (keyword || point.recordId === filters.record || contains(target,catalog.byCode.get(point.regionCode))));
   const markers = groupMarkers(mapPoints,snapshot,catalog,filters.record,filters.pointKey);
   const pinnedMarker = filters.pointKey && markers.find(marker => marker.key === filters.pointKey);
   // A point list is scoped to its pin, not to the camera bounds after moving the map.
