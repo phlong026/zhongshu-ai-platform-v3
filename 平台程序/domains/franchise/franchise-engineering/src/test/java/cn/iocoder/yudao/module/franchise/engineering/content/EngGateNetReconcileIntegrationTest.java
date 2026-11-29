@@ -638,6 +638,83 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void legacyProjectSummaryUsesTheOriginalReceiptNetAndOriginalStage() {
+        long legacyId = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_project(id,company_id,customer_name,name,status,manager_user_id,
+                    assigned_engineer_user_id,source_type,revision,author_user_id,create_time,update_time)
+                VALUES (?,?,'合成旧客户','合成旧工程','PENDING_START',?,?,'HANDOVER',1,?,now(),now())
+                """, legacyId, store.orgId(), engineer.userId(), engineer.userId(), engineer.userId());
+        LocalDate day = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).minusDays(2);
+        long receipt = IDS.incrementAndGet(), voidReceipt = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_fin_receipt (id,company_id,source_type,source_ref,name,amount_cents,status,
+                    received_date,registrar_user_id,method)
+                VALUES (?,?,'business',?,'合成原单',25000,'已登记',?,?,'cash'),
+                       (?,?,'business',?,'合成原单已撤销',30000,'已撤销',?,?,'cash')
+                """, receipt, store.orgId(), "legacy:" + receipt, day, finance.userId(),
+                voidReceipt, store.orgId(), "legacy:" + voidReceipt, day, finance.userId());
+        jdbc.update("""
+                INSERT INTO fr_fin_refund(id,receipt_id,company_id,amount_cents,status,reason,
+                    operator_user_id,refund_direction,date,voided_at)
+                VALUES (?,?,?,2000,'已核实','合成退款',?,'client',?,NULL),
+                       (?,?,?,900,'已作废','合成原退款',?,'client',?,now())
+                """, IDS.incrementAndGet(), receipt, store.orgId(), finance.userId(), day.plusDays(1),
+                IDS.incrementAndGet(), receipt, store.orgId(), finance.userId(), day);
+        jdbc.update("""
+                INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents)
+                VALUES (?,?,?,'SIGN_AFTER',100000),(?,?,?,'TOPPING',50000)
+                """, IDS.incrementAndGet(), store.orgId(), legacyId,
+                IDS.incrementAndGet(), store.orgId(), legacyId);
+        jdbc.update("""
+                INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,transaction_no,
+                    occurred_at,file_asset_id,receipt_id,purpose,registrar_user_id)
+                VALUES (?,?,?,'SIGN_AFTER',26000,?,?,9002,?,'工程预收款',?),
+                       (?,?,?,'SIGN_AFTER',5000,?,?,9002,NULL,'工程预收款',?),
+                       (?,?,?,'SIGN_AFTER',30000,?,?,9002,?,'工程预收款',?),
+                       (?,?,?,'TOPPING',1000,?,?,9002,NULL,'工程尾款',?)
+                """, IDS.incrementAndGet(), store.orgId(), legacyId, txn(), day, receipt, finance.userId(),
+                IDS.incrementAndGet(), store.orgId(), legacyId, txn(), day, finance.userId(),
+                IDS.incrementAndGet(), store.orgId(), legacyId, txn(), day, voidReceipt, finance.userId(),
+                IDS.incrementAndGet(), store.orgId(), legacyId, txn(), day, finance.userId());
+        var stages = as(finance, () -> collectionService.summary(finance, legacyId));
+        assertThat(stages).anySatisfy(row -> assertThat(row).containsEntry("stage", "SIGN_AFTER")
+                .containsEntry("expectedCents", 100000L).containsEntry("confirmedCents", 28000L)
+                .containsEntry("remainingCents", 72000L));
+        assertThat(stages).anySatisfy(row -> assertThat(row).containsEntry("stage", "TOPPING")
+                .containsEntry("expectedCents", 50000L).containsEntry("confirmedCents", 1000L)
+                .containsEntry("remainingCents", 49000L));
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void voidingASignedContractDoesNotRestoreItsLegacyProjectExpectations() {
+        long legacyId = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_project(id,company_id,customer_id,customer_name,name,status,manager_user_id,
+                    assigned_engineer_user_id,source_type,revision,author_user_id,create_time,update_time)
+                VALUES (?,?,?,'合成客户','转合同旧工程','PENDING_START',?,?,'HANDOVER',1,?,now(),now())
+                """, legacyId, store.orgId(), customerId, engineer.userId(), engineer.userId(), engineer.userId());
+        long legacyTerm = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents)
+                VALUES (?,?,?,'START',200000)
+                """, legacyTerm, store.orgId(), legacyId);
+        Long contractId = jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",
+                Long.class, projectId);
+        assertThat(as(finance, () -> collectionService.summary(finance, legacyId))).isNotEmpty();
+
+        as(engineer, () -> contracts.void_(engineer, contractId, "合成合同作废", revisionOf(contractId), idem()));
+
+        assertThat(as(finance, () -> collectionService.summary(finance, legacyId))).isEmpty();
+        // A project with an explicit link must also not fall back to the old amount.
+        assertThat(as(finance, () -> collectionService.summary(finance, projectId))).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_eng_collection_term WHERE id=?",
+                Long.class, legacyTerm)).isEqualTo(200000L);
+    }
+
+    @Test
     void singleCountStructureOneReceiptOneStage() {
         as(finance, () -> contracts.collect(finance, signStageId,
                 new SaleContractService.CollectCommand(25_000_000L, "bank", txn(), LocalDate.now()), idem()));

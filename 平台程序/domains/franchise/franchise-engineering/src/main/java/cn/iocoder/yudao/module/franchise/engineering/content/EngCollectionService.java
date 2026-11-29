@@ -93,32 +93,32 @@ public class EngCollectionService {
     public List<Map<String, Object>> summary(PostSnapshot post, long projectId) {
         FrEngProjectDO project = projectService.requireProject(post, projectId);
         List<FrEngCollectionTermDO> terms = collectionTerms.selectByProject(post.orgId(), projectId);
-        List<FrEngCollectionDO> rows = collections.selectByProject(post.orgId(), projectId);
         List<FrEngPlanNodeDO> nodes = planNodes.selectByProject(post.orgId(), projectId);
-        LocalDate startDue = nodes.isEmpty() ? null : nodes.get(0).getStartDate();
-        LocalDate toppingDue = nodes.stream()
-                .filter(n -> FrEngPlanNodeDO.MILESTONE_TOPPING.equals(n.getMilestone()))
-                .findFirst().map(FrEngPlanNodeDO::getEndDate).orElse(null);
         boolean full = canViewProjectAmounts(post,project);
         List<Map<String, Object>> stages = new ArrayList<>();
-        // M07-T06：三期遍历（存量两期值经迁移已映射；RUN 期旧值兼容保留遍历不删）
-        // M07-T06/R2 P1-1：统一余额贯穿读侧——有统一合同时期累计经统一端口（fr_sale_stage_receipt 净口径）；
-        // 无合同（存量）回退工程留痕行累计
+        // 统一合同沿用统一实收账；存量工程按原收款单与已核实退款读净额。
         Long unifiedContractId = project.getSaleContractId() != null ? project.getSaleContractId()
                 : project.getCustomerId() == null ? null : unifiedStages.activeContractId(post, project.getCustomerId());
+        // An agreement migrated to a formal contract must not return as a legacy collection when it was voided.
+        if ((project.getSaleContractId() != null || unifiedContractId == null)
+                && hasVoidedSignedAgreement(post.orgId(), project.getSaleContractId(), project.getCustomerId())) {
+            return List.of();
+        }
         var balances = unifiedContractId == null ? List.<cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance>of()
                 : unifiedStages.stageBalances(post, unifiedContractId);
         var currentStages = balances == null || balances.isEmpty() ? List.of(FrEngCollectionTermDO.STAGE_SIGN_AFTER,
                 FrEngCollectionTermDO.STAGE_BASE_DONE, FrEngCollectionTermDO.STAGE_CAP_DONE)
                 : balances.stream().map(cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance::stage).toList();
-        for (String stage : currentStages) {
+        var legacyCollected = unifiedContractId == null && full
+                ? legacyCollectionNet(post.orgId(), projectId) : Map.<String,Long>of();
+        for (String stageCode : currentStages) {
+            String stage = unifiedContractId == null ? legacyTermStage(terms, stageCode) : stageCode;
             var current = balances == null ? null : balances.stream().filter(b -> stage.equals(b.stage())).findFirst().orElse(null);
             long expected = current != null ? current.expectedCents() : terms.stream().filter(t -> stage.equals(t.getStage()))
                     .mapToLong(FrEngCollectionTermDO::getAmountCents).findFirst().orElse(0L);
             long confirmed = current != null ? current.collectedCents() : unifiedContractId != null
                     ? unifiedStages.stageCollectedCents(post, unifiedContractId, stage)
-                    : rows.stream().filter(c -> stage.equals(c.getStage()))
-                            .mapToLong(FrEngCollectionDO::getAmountCents).sum();
+                    : legacyCollected.getOrDefault(stage, 0L);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("stage", stage);
             if (full) {
@@ -137,6 +137,62 @@ public class EngCollectionService {
             stages.add(row);
         }
         return stages;
+    }
+
+    private boolean hasVoidedSignedAgreement(long companyId, Long linkedContractId, Long customerId) {
+        Long linkedId = linkedContractId != null ? linkedContractId : customerId;
+        if (linkedId == null) return false;
+        // The identity predicate is chosen in code; ID and organization are always bound.
+        String identity = linkedContractId != null ? "c.id=?" : "c.customer_id=?";
+        LocalDate cutoff = LocalDate.now(COLLECTION_BUSINESS_ZONE);
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM fr_sale_contract c
+                    JOIN LATERAL (
+                        SELECT e.revision,e.occurred_at FROM pf_command_event e
+                        WHERE e.domain='franchise' AND e.aggregate_type='fr-sale-contract'
+                          AND e.aggregate_id=c.id AND e.org_id=c.company_id AND e.command='sale-contract-void'
+                        ORDER BY e.revision LIMIT 1
+                    ) v ON true
+                    WHERE c.company_id=? AND NOT c.deleted AND c.status='VOIDED'
+                      AND c.signed_date<=? AND (v.occurred_at AT TIME ZONE 'Asia/Shanghai')::date<=?
+                      AND EXISTS (SELECT 1 FROM pf_command_event e
+                          WHERE e.domain='franchise' AND e.aggregate_type='fr-sale-contract'
+                            AND e.aggregate_id=c.id AND e.org_id=c.company_id AND e.command='sale-contract-sign'
+                            AND e.revision<v.revision)
+                      AND
+                """ + identity + ")", Boolean.class, companyId, cutoff, cutoff, linkedId));
+    }
+
+    private static String legacyTermStage(List<FrEngCollectionTermDO> terms, String stage) {
+        String alias = switch (stage) {
+            case FrEngCollectionTermDO.STAGE_SIGN_AFTER -> FrEngCollectionTermDO.STAGE_START;
+            case FrEngCollectionTermDO.STAGE_CAP_DONE -> FrEngCollectionTermDO.STAGE_TOPPING;
+            default -> stage;
+        };
+        return terms.stream().noneMatch(t -> stage.equals(t.getStage()))
+                && terms.stream().anyMatch(t -> alias.equals(t.getStage())) ? alias : stage;
+    }
+
+    private Map<String, Long> legacyCollectionNet(long companyId, long projectId) {
+        LocalDate cutoff = LocalDate.now(COLLECTION_BUSINESS_ZONE);
+        return jdbcTemplate.query("""
+                SELECT x.stage, COALESCE(sum(
+                    CASE WHEN x.receipt_id IS NULL THEN x.amount_cents
+                         ELSE r.amount_cents - COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f
+                                WHERE f.company_id=r.company_id AND f.receipt_id=r.id AND f.status='已核实'
+                                  AND f.replaced_by_id IS NULL AND NOT f.deleted AND f.date<=?),0)
+                    END),0)::bigint AS amount
+                FROM fr_eng_collection x
+                LEFT JOIN fr_fin_receipt r ON r.company_id=x.company_id AND r.id=x.receipt_id
+                  AND r.status='已登记' AND NOT r.deleted AND r.received_date<=?
+                WHERE x.company_id=? AND x.project_id=? AND x.occurred_at<=?
+                GROUP BY x.stage
+                """, rs -> {
+            Map<String, Long> values = new LinkedHashMap<>();
+            while (rs.next()) values.put(rs.getString("stage"), rs.getLong("amount"));
+            return values;
+        }, cutoff, cutoff, companyId, projectId, cutoff);
     }
 
     public List<Map<String,Object>> declarations(PostSnapshot post,long projectId) {
@@ -384,7 +440,7 @@ public class EngCollectionService {
     private static String purposeOf(String stage) {
         return switch (stage) {
             case FrEngCollectionTermDO.STAGE_BASE_DONE -> FrEngCollectionDO.PURPOSE_BASE_DONE;
-            case FrEngCollectionTermDO.STAGE_CAP_DONE -> FrEngCollectionDO.PURPOSE_TOPPING;
+            case FrEngCollectionTermDO.STAGE_CAP_DONE,FrEngCollectionTermDO.STAGE_TOPPING -> FrEngCollectionDO.PURPOSE_TOPPING;
             case FrEngCollectionTermDO.STAGE_SIGN_AFTER,FrEngCollectionTermDO.STAGE_START -> FrEngCollectionDO.PURPOSE_START;
             default -> "工程进度款";
         };
