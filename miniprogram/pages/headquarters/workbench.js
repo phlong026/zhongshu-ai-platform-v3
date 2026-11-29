@@ -4,13 +4,14 @@ const { context: catalog } = require('./model');
 const S = require('./session');
 const { dashboard } = require('./workbench-model');
 const { draw } = require('./workbench-trend');
+const { validPeriod } = require('./period');
 const navigation = require('../../utils/page-navigation');
 const metricQuery = {
   all: {}, used: { usageStatus: 'USED' }, signed: { signedStatus: 'SIGNED' },
   customers: { sort: 'NEW_CUSTOMERS' }, contracts: { sort: 'SIGNED_CONTRACTS' }, amount: { sort: 'SIGNED_AMOUNT' }
 };
 const empty = () => ({ brands: [], brandName: '全部品牌', brandIndex: 0, view: null, loading: false, ready: false,
-  error: '', trend: 'newCustomers', points: [], chartVisible: false });
+  error: '', monthSheetOpen: false, trend: 'newCustomers', points: [], chartVisible: false });
 Page({
   data: empty(),
   clearPrivate() {
@@ -60,8 +61,8 @@ Page({
     return this.loadDashboard();
   },
   selectPeriod(event) {
-    const period = String(event.detail.value);
-    if (!this.data.view || !S.alive(this, S.ticket(this)) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || period > this.data.view.endMonth) return;
+    const period = event.detail.value;
+    if (!this.data.view || !S.alive(this, S.ticket(this)) || !validPeriod(period, this.data.view.endMonth) || period === this.data.view.period) return;
     this._filters.period = period;
     return this.loadDashboard();
   },
@@ -70,11 +71,17 @@ Page({
     if (!this.data.view || !S.alive(this, S.ticket(this)) || !['newCustomers', 'usedFranchises'].includes(key)) return;
     this.setData({ trend: key, points: this.data.view.trends[key], chartVisible: false }, () => this.renderTrend());
   },
+  toggleMonthSheet(event) {
+    const monthSheetOpen = event.detail.visible;
+    this.setData({ monthSheetOpen, chartVisible: false }, () => {
+      if (!monthSheetOpen) this.renderTrend();
+    });
+  },
   renderTrend() {
     const ticket = S.ticket(this), points = this.data.points;
-    if (!points.length || !wx.createSelectorQuery) return;
+    if (this.data.monthSheetOpen || !points.length || !wx.createSelectorQuery) return;
     wx.createSelectorQuery().in(this).select('#operating-trend').fields({ node: true, size: true }).exec(values => {
-      if (!S.alive(this, ticket) || this.data.points !== points) return;
+      if (this.data.monthSheetOpen || !S.alive(this, ticket) || this.data.points !== points) return;
       if (values?.[0]?.node && draw(values[0], points)) this.setData({ chartVisible: true });
     });
   },

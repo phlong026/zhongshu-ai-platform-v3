@@ -10,19 +10,17 @@
         <picker wx:else mode="multiSelector" range="{{regionNames}}" value="{{regionIndices}}" bindcolumnchange="changeRegionColumn" bindchange="selectRegion" bindcancel="resetRegionPicker">
           <text>{{regionName}} ﹀</text>
         </picker>
-        <picker class="month" mode="date" fields="month" start="1900-01" end="{{maxPeriod}}" value="{{period}}" bindchange="selectPeriod">
-          <text>{{period===maxPeriod?'本月':period}} ﹀</text>
-        </picker>
+        <month-select class="month" value="{{period}}" min-year="{{1900}}" end-month="{{maxPeriod}}" caption="{{''}}" bind:change="selectPeriod"/>
       </view>
       <view wx:if="{{summary}}" class="overview">
-        <text>共{{summary.count}}家加盟商 · </text><text>{{summary.used==='—'?'本期暂无平台使用记录':summary.used+'家本期有平台使用记录'}}</text>
+        <text>共{{summary.count}}家加盟商 · </text><text>{{summary.used==='—'?'暂无平台使用记录':summary.used+'家有平台使用记录'}}</text>
       </view>
       <view class="cards summary">
         <button class="stat {{indices.signedStatus===1?'selected':''}}" data-field="signedStatus" bindtap="quickFilter">
-          <image src="/assets/account-order.jpg"/><view><text class="stat-title">本期签约加盟商</text><view><text class="number">{{summary?summary.signed:'—'}}</text> 家</view></view><text class="arrow">›</text>
+          <image src="/assets/account-order.jpg"/><view><text class="stat-title">签约加盟商</text><view><text class="number">{{summary?summary.signed:'—'}}</text> 家</view></view><text class="arrow">›</text>
         </button>
         <button class="stat {{indices.usageStatus===1?'selected':''}}" data-field="usageStatus" bindtap="quickFilter">
-          <image src="/assets/team.png"/><view><text class="stat-title">本期使用加盟商</text><view><text class="number">{{summary?summary.used:'—'}}</text> 家</view></view><text class="arrow">›</text>
+          <image src="/assets/team.png"/><view><text class="stat-title">使用平台的加盟商</text><view><text class="number">{{summary?summary.used:'—'}}</text> 家</view></view><text class="arrow">›</text>
         </button>
       </view>
       <view class="cards search-row">
@@ -38,11 +36,11 @@
         <view class="store-head">
           <view class="shop-icon"><image mode="aspectFit" src="/assets/account-shop.jpg"/></view>
           <view class="store-heading"><text class="store-name">{{item.name}}</text><text class="store-sub">{{item.brand}} ｜ {{item.region}}</text></view>
-          <text class="badge {{item.used?'active':''}}">{{item.used?'本期使用':'暂无使用记录'}}</text><text class="arrow">›</text>
+          <text class="badge {{item.used?'active':''}}">{{item.used?'已使用':'暂无使用记录'}}</text><text class="arrow">›</text>
         </view>
         <view class="metrics">
           <view><text>新增客户</text><view class="value">{{item.customers}} <text>人</text></view><text class="growth">环比 <text class="{{item.growthTone}}">{{item.growth}}</text></text></view>
-          <view><text>本期签约单数</text><view class="value">{{item.contracts}} <text>单</text></view></view>
+          <view><text>签约单数</text><view class="value">{{item.contracts}} <text>单</text></view></view>
           <view><text>签约金额</text><view class="value">{{item.amount}}</view></view>
         </view>
         <view class="services"><text>使用工具</text><text wx:for="{{item.services}}" wx:key="*this" wx:for-item="service" class="service">{{service}}</text><text wx:if="{{!item.services.length}}">暂无记录</text></view>

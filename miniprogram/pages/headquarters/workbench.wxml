@@ -5,9 +5,7 @@
       <picker mode="selector" range="{{brands}}" range-key="name" value="{{brandIndex}}" bindchange="selectBrand">
         <view class="filter">{{brandName}}<image src="/assets/creation-down.png"/></view>
       </picker>
-      <picker wx:if="{{view}}" mode="date" fields="month" start="1900-01" end="{{view.endMonth}}" value="{{view.period}}" bindchange="selectPeriod">
-        <view class="filter">{{view.periodLabel}}<image src="/assets/creation-down.png"/></view>
-      </picker>
+      <month-select wx:if="{{view}}" value="{{view.period}}" min-year="{{1900}}" end-month="{{view.endMonth}}" caption="{{''}}" bind:change="selectPeriod" bind:visibilitychange="toggleMonthSheet"/>
     </view>
     <text wx:if="{{view}}" class="dates">{{view.dateRange}}</text>
     <view wx:if="{{error}}" class="card state"><text>{{error}}</text><button bindtap="reload">重新加载</button></view>
@@ -33,7 +31,7 @@
             <button class="tab {{trend==='usedFranchises'?'selected':''}}" data-key="usedFranchises" bindtap="selectTrend">平台使用</button></view>
         </view>
         <view class="chart">
-          <canvas id="operating-trend" type="2d" class="canvas {{chartVisible?'':'transparent'}}" aria-label="六个月经营趋势"/>
+          <canvas wx:if="{{!monthSheetOpen}}" id="operating-trend" type="2d" class="canvas {{chartVisible?'':'transparent'}}" aria-label="六个月经营趋势"/>
           <view wx:if="{{!chartVisible}}" class="fallback">
             <view wx:for="{{points}}" wx:key="period"><text>{{item.value==null?'—':item.value}}</text><text>{{item.period}}</text></view>
           </view>

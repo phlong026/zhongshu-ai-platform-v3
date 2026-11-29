@@ -2,7 +2,7 @@ const session = require('./session');
 const api = require('./api');
 const http = require('../../api/http');
 const apiScope = require('../../utils/api-scope');
-const { day } = require('../../utils/finance-date');
+const { latestPeriod, validPeriod } = require('./period');
 const { formatTime } = require('../../utils/platform-messages');
 
 const tools = [
@@ -13,12 +13,6 @@ const tools = [
 ];
 const unavailable = '—';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? String(value) : unavailable;
-
-function checkedMonth(month, latest) {
-  if (typeof month !== 'string' || month.length !== 7 || !day(month + '-01') || month < '1900-01' || month > latest)
-    throw Error('请选择有效的统计月份');
-  return month;
-}
 
 // Contract aggregates are integer-cent strings and may exceed the safe range of Number.
 function signedAmount(cents) {
@@ -61,7 +55,7 @@ function viewOf(data, companyId, brandId, period) {
     region: region || '地区待核对', customers: count(row.newCustomers), contracts: count(row.signedContracts),
     growth: Number.isFinite(growth) ? (growth > 0 ? '+' : '') + growth + '%' : unavailable,
     amount: signedAmount(row.signedAmountCents), services, trend: trendPoints(data.newCustomerTrend),
-    engineering: [['当前在建', engineering.building], ['本期开工', engineering.started], ['本期完工', engineering.completed]]
+    engineering: [['当前在建', engineering.building], ['开工项目', engineering.started], ['完工项目', engineering.completed]]
       .map(([label, value]) => ({ label, value: count(value) })),
     incompleteEngineering: data.dataQuality.unverifiedStartFacts > 0 || data.dataQuality.unverifiedCompletionFacts > 0,
     usageObservedOnly: data.dataQuality.usageCountsAreObservedOnly === true };
@@ -72,7 +66,7 @@ Page({
   onLoad(options = {}) {
     this._route = options;
     this._routeScope = apiScope();
-    const latestMonth = day(Date.now()).slice(0, 7);
+    const latestMonth = latestPeriod();
     this.setData({ latestMonth, period: options.period || latestMonth });
   },
   onShow() { return this.reload(); },
@@ -86,7 +80,8 @@ Page({
       return this.setData({ error: '请使用总部管理员身份，从工作台重新打开门店' });
     this.setData({ loading: true });
     try {
-      const period = checkedMonth(this.data.period, this.data.latestMonth);
+      const period = this.data.period;
+      if (!validPeriod(period, this.data.latestMonth)) throw Error('请选择有效的统计月份');
       const companyId = api.id(this._route.companyId);
       const brandId = this._route.brandId ? api.id(this._route.brandId) : null;
       const context = await api.context();
@@ -100,7 +95,7 @@ Page({
   },
   changeMonth(event) {
     const period = event.detail.value;
-    if (period === this.data.period) return;
+    if (!validPeriod(period, this.data.latestMonth) || period === this.data.period) return;
     this.setData({ period });
     return this.reload();
   }

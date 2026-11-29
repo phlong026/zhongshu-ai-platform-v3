@@ -24,6 +24,7 @@
 .month-select-button.month-cell{position:relative;height:88rpx;border-radius:16rpx;background:#faf8f5;border:1rpx solid #eee8e0;display:flex;align-items:center;justify-content:center;color:#5a4b40;font-size:30rpx;font-weight:500;box-sizing:border-box}
 .month-select-button.month-cell-selected{background:#8b552c;border-color:#8b552c;color:#fff;font-weight:600}
 .month-cell icon{position:absolute;right:12rpx;bottom:9rpx;line-height:1}
+.month-cell[disabled]{opacity:.35}
 .month-cell-pressed{opacity:.7}
 .month-caption{display:block;margin-top:27rpx;text-align:center;font-size:24rpx;line-height:36rpx;color:#a1978e}
 @keyframes month-appear{from{transform:translateY(30rpx);opacity:.6}to{transform:translateY(0);opacity:1}}

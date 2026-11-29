@@ -88,3 +88,27 @@ test('工程实绩缺项时提示正数只覆盖已核实记录，完整数据�
   send(dashboards[1], { ...response, dataQuality: { unverifiedStartFacts: 0, unverifiedCompletionFacts: 0 } }); await flush();
   assert.equal(page.data.view.partialEngineering, false);
 });
+
+test('工作台月份弹层按后端截止月限制，跨年确认后查询所选年月', async () => {
+  const {page, dashboards} = await setup();
+  send(dashboards[0], {...response, scope:{...scope, period:'2026-11'}}); await flush();
+  const {historical, done, returnToLatest} = require('./month-sheet.cjs').openPageSheet(page, 'workbench', '2026-11');
+  assert.equal(dashboards[1].data.period,historical);
+  send(dashboards[1], {...response, scope:{...scope, period:historical}}); await done;
+  assert.equal(page.data.view.period,historical);
+  const restored = returnToLatest(); assert.equal(dashboards[2].data.period,'2026-11');
+  send(dashboards[2], {...response, scope:{...scope, period:'2026-11'}}); await restored;
+  assert.equal(page.data.view.period,'2026-11');
+});
+
+test('原财务调用保留收支说明和跨年选择未来月份的能力', () => {
+  let chosen;
+  const picker = require('./month-sheet.cjs').sheet({value:'2026-11'}, detail => { chosen = detail.value; });
+  picker.open();
+  assert.equal(picker.data.caption,'按所选月份查看收支，待办事项持续保留');
+  picker.changeYear({currentTarget:{dataset:{step:1}}});
+  assert.equal(picker.data.year,2027);
+  assert.ok(picker.data.months.every(month => !month.disabled));
+  picker.choose({currentTarget:{dataset:{value:'2027-01'}}}); picker.confirm();
+  assert.equal(chosen,'2027-01');
+});

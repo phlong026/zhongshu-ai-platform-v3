@@ -13,12 +13,12 @@ const allRegion = {code:'',name:'全部'};
 const emptyList = {rows:[], pageNo:0, hasMore:false, summary:null};
 const empty = () => ({...emptyList, brands:[], brandIndex:0, regionNames:[], regionIndices:[0,0,0],
   regionName:'全部区域', keyword:'', period:'', ready:false, loading:false, error:'', regionError:'', advanced:false});
-const monthNow = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0,7);
+const { latestPeriod, validPeriod } = require('./period');
 const display = value => value == null ? '—' : String(value);
 
 function initialQuery(options, brands) {
-  const period = options.period || monthNow();
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || period < '1900-01' || period > monthNow()) throw Error('查询月份无效');
+  const period = options.period || latestPeriod();
+  if (!validPeriod(period, latestPeriod())) throw Error('查询月份无效');
   const brandId = options.brandId || '';
   if (!brands.some(b => b.id === brandId)) throw Error('当前品牌不在可查看范围');
   const query = {period, brandId, keyword:'', regionCode:''};
@@ -59,7 +59,7 @@ function regionColumns(catalog, indices) {
 }
 
 Page({
-  data:{...empty(), choices, maxPeriod:monthNow()},
+  data:{...empty(), choices, maxPeriod:latestPeriod()},
   onLoad(options = {}) { this.entry = options; this.sequence = 0; },
   onShow() { return this.reload(); },
   onHide() { session.hide(this); },
@@ -76,7 +76,7 @@ Page({
     if (!post || post.roleCode !== 'hq-admin') return this.setData({error:'请切换到总部管理员身份'});
     if (this.queryScope !== ticket.scope) this.query = null;
     this.queryScope = ticket.scope;
-    this.setData({loading:true, maxPeriod:monthNow()});
+    this.setData({loading:true, maxPeriod:latestPeriod()});
     try {
       const context = await api.context();
       if (!session.context(this,ticket,context)) return;
@@ -162,8 +162,9 @@ Page({
     this.setData({brandIndex:index}); this.query.brandId = brand.id; return this.loadList();
   },
   selectPeriod(e) {
-    if (!this.active()) return;
-    this.query.period = e.detail.value; this.setData({period:this.query.period}); return this.loadList();
+    const period = e.detail.value;
+    if (!this.active() || !validPeriod(period, this.data.maxPeriod) || period === this.query.period) return;
+    this.query.period = period; this.setData({period}); return this.loadList();
   },
   search(e) {
     if (!this.active()) return;
