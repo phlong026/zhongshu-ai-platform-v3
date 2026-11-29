@@ -24,7 +24,7 @@ LINE = re.compile(
 PREFIX = r"/(?:admin-api/|app-api/)?franchise/"
 ROUTES = {
     "customer-follow-write": re.compile(PREFIX + r"customers/[1-9]\d*/follows/?$"),
-    "customer-budget-confirmation-write": re.compile(PREFIX + r"customers/[1-9]\\d*/budget-confirmation/?$"),
+    "customer-budget-confirmation-write": re.compile(PREFIX + r"customers/[1-9]\d*/budget-confirmation/?$"),
     "design-policy-write": re.compile(PREFIX + r"design-policies/?$"),
     "design-pricing-policy-write": re.compile(PREFIX + r"design-pricing-policies/?$"),
     # Already replay-only. Count separately; a replay is not proof of a new write.
