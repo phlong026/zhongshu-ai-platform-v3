@@ -438,3 +438,47 @@ test('切换月份后，上月任务的迟到响应不会填回新的月份',asy
   await page.openTaskOptions();assert.equal(page.data.reusePeriod,'2026-11');
   assert.ok(!page.data.taskOptions.some(option=>option.label==='旧月份任务'));
 });
+
+
+test('总部我的使用真实资料与四个现有入口，切回总部财务恢复原个人页', async () => {
+ const env=await setup('hq-admin', url=>url==='/training/app/courses'?[liveCourse(3,{summary:'总部课程说明'})]:undefined);
+ env.auth.savePosts([{...env.post,orgType:'headquarters',orgName:'测试总部'}]);env.auth.switchPost(env.post.postId);
+ const page=await env.open('/pages/profile/index');
+ assert.equal(page.data.headquartersProfile,true);assert.equal(page.data.identityRole,'总部管理员');
+ assert.equal(page.data.name,'裴火荣');assert.equal(page.data.courseSummary,'总部课程说明');
+ let nodes=flatten(render(profileMarkup(),page.data));
+ const inManagement=node=>{for(let p=node.parent;p;p=p.parent)if(hasClass(p,'hq-management-section'))return true;return false;};
+ const services=nodes.filter(n=>n.tag==='button'&&inManagement(n));
+ assert.deepEqual(services.map(n=>allText([n]).trim()),['加盟商管理','账号与岗位','品牌地图','公告管理']);
+ assert.equal(services[0].attrs['data-admin'],'加盟商名录');
+ assert.equal(services[1].attrs['data-admin'],'账号与岗位');
+ assert.equal(services[2].attrs['data-action'],'storeMap');
+ assert.equal(services[3].attrs['data-admin'],'公告管理');
+ for(const action of ['profile','identity','messages','privacy','policy','learning'])assert(nodes.some(n=>n.tag==='button'&&n.attrs['data-action']===action),action);
+ assert(nodes.some(n=>n.tag==='button'&&n.attrs.bindtap==='logout'));
+ assert(!nodes.some(n=>n.attrs?.['data-url']?.includes('api-members')));
+ assert(allText(nodes.filter(n=>hasClass(n,'continue'))).includes('继续学习'));
+ const bindings=fs.readFileSync(profileMarkup(),'utf8').match(/<template is="profile" data="([^"]+)"/)[1];
+ for(const field of ['headquartersProfile','courseSummary'])assert(bindings.split(/[{},]/).includes(field));
+ env.auth.savePosts([{...env.post,orgType:'headquarters',roleCode:'finance'}]);page.onShow();await flush();
+ assert.equal(page.data.headquartersProfile,false);
+ nodes=flatten(render(profileMarkup(),page.data));
+ assert(!nodes.some(n=>hasClass(n,'hq-management-section')));
+ assert(nodes.some(n=>hasClass(n,'message-section')));
+ assert(allText(nodes).includes('加盟商地图'));
+});
+
+test('总部课程缺失不使用示例课，未开始和完成课程的入口与真实进度一致', async () => {
+ let rows=[];
+ const env=await setup('hq-admin',url=>url==='/training/app/courses'?rows:undefined);
+ env.auth.savePosts([{...env.post,orgType:'headquarters'}]);env.auth.switchPost(env.post.postId);
+ const page=await env.open('/pages/profile/index');
+ assert.equal(page.data.courseId,'');assert.equal(page.data.courseSummary,'');
+ assert(allText(render(profileMarkup(),page.data)).includes('当前岗位暂无已开放课程'));
+ rows=[liveCourse(0),liveCourse(0,{id:'management-course',category:'经营管理'})];page.onShow();await flush();
+ assert.equal(page.data.courseId,'management-course','无在学课程时优先总部经营课程');
+ for(const [completed,label] of [[0,'开始学习'],[8,'回顾课程']]){
+  rows=[liveCourse(completed)];page.onShow();await flush();
+  assert(allText(render(profileMarkup(),page.data)).includes(label));
+ }
+});

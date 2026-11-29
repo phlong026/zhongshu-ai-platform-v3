@@ -658,15 +658,25 @@ test('管理入口按独立的管理台配置复制，未配置时不拼接口�
       ['https://admin.example','https://admin.example']
     ]) {
       env.ADMIN_WEB_BASE=base;
-      for (const [label,suffix] of [['公告管理','/platform-announcements'],['加盟商名录','/platform-org/onboard']]) {
+      for (const [label,suffix] of [['公告管理','/platform-announcements'],['加盟商名录','/platform-org/onboard'],['账号与岗位','/platform-org/onboard']]) {
         profile.open({currentTarget:{dataset:{admin:label}}});
         assert.equal(copies.at(-1),expected+suffix);
       }
     }
-    assert.equal(copies.length,4);
+    assert.equal(copies.length,6);
+    let modal;
+    wx.showModal=options=>{modal=options;};
+    profile.open({currentTarget:{dataset:{admin:'账号与岗位'}}});
+    assert.match(modal.content,/成员与岗位/);
+    auth.savePosts([{postId:42,userId:701,orgId:7,orgType:'headquarters',roleCode:'finance'}]);
+    modal.success({confirm:true});
+    assert.equal(copies.length,6,'岗位变化后不再复制旧管理入口');
+    profile.open({currentTarget:{dataset:{admin:'账号与岗位'}}});
+    assert.equal(copies.length,6,'总部财务不获得管理员入口');
+    auth.savePosts([{postId:42,userId:701,orgId:7,orgType:'headquarters',roleCode:'hq-admin'}]);
     env.ADMIN_WEB_BASE='';
     profile.open({currentTarget:{dataset:{admin:'公告管理'}}});
-    assert.equal(copies.length,4);
+    assert.equal(copies.length,6);
     assert.match(toasts.at(-1),/管理台地址未配置/);
   } finally {
     env.ADMIN_WEB_BASE=original;
