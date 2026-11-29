@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readSnapshot, readRegions, mapView, searchRegions } = require('../miniprogram/pages/account/store-map/model');
+const { readSnapshot, readRegions, mapView, searchRegions, searchBrands } = require('../miniprogram/pages/account/store-map/model');
 
 // Synthetic records only. District coordinates are the checked-in pf_map_region centers.
 const regions = [
@@ -153,6 +153,47 @@ test('省市无中心且零记录时，使用下属真实县中心定位视野�
   assert.equal(view.fitPoints.length,3);
   assert.deepEqual(view.fitPoints[0],{longitude:114.313961,latitude:30.349045});
   assert.deepEqual(view.center,view.fitPoints[0]);
+});
+
+test('品牌色以后端色值优先，缺失时知名品牌用指定色、其余品牌按 id 稳定取色',()=>{
+  const noColor=fixture().brands.map(({color,...brand})=>brand);
+  const source={...fixture(),brands:noColor,records:[],points:[]};
+  const colors=readSnapshot(source,hq).brands.map(row=>row.color);
+  for (const value of colors) assert.match(value,/^#[0-9a-f]{6}$/i);
+  assert.equal(new Set(colors).size,colors.length,'色板散列不应让 a/b/c 同色');
+  assert.deepEqual(readSnapshot({...source},hq).brands.map(row=>row.color),colors,'同一品牌 id 必须稳定同色');
+  const named=readSnapshot({...fixture(),brands:[{id:'x',name:'墅达人'},{id:'y',name:'金宅子'},{id:'z',name:'未知品牌'}],records:[],points:[]},hq).brands;
+  assert.equal(named[0].color,'#e64340');
+  assert.equal(named[1].color,'#d9a013');
+  assert.match(named[2].color,/^#[0-9a-f]{6}$/i);
+  assert.equal(readSnapshot(fixture(),hq).brands[0].color,'#965528','后端有效色值不被色板覆盖');
+});
+
+test('单品牌点位图钉随品牌色，混合点位保持灰色图钉；品牌搜索支持子串',()=>{
+  const catalog=readRegions(regions);
+  const namedBrands=[{id:'a',name:'墅达人'},{id:'b',name:'测试乙'}];
+  const rec=(id,brandId,codes=['420115'])=>({...record(id,brandId,codes),brandColor:undefined,
+    brandName:namedBrands.find(b=>b.id===brandId).name});
+  const point=(id,recordId,code,lng,lat)=>({id,recordId,regionCode:code,longitude:lng,latitude:lat,locationPrecision:'district'});
+  const source={schemaVersion:2,publicProjectionVersion:1,scope:'all',brandId:'',brandName:'',brands:namedBrands,
+    records:[rec('one','a'),rec('two','b',['420116'])],
+    points:[point('p1','one','420115',114.313961,30.349045),point('p2','two','420116',114.374025,30.874155)]};
+  const snapshot=readSnapshot(source,hq);
+  assert.equal(snapshot.records[0].color,'#e64340');
+  const view=mapView(snapshot,{},catalog);
+  const markerOne=view.markers.find(m=>m.storeIds.includes('one'));
+  const markerTwo=view.markers.find(m=>m.storeIds.includes('two'));
+  assert.equal(markerOne.iconPath,'/pages/account/store-map/pin-red.png');
+  assert.equal(markerOne.pinColor,'#e64340');
+  assert.equal(markerTwo.iconPath,'/pages/account/store-map/pin-gold.png','测试乙 按 id 散列落到金色');
+  const mixed={...source,records:[rec('one','a'),rec('two','b')],
+    points:[point('p1','one','420115',114.313961,30.349045),point('p2','two','420115',114.313961,30.349045)]};
+  const mixedView=mapView(readSnapshot(mixed,hq),{},catalog);
+  assert.equal(mixedView.markers.length,1);
+  assert.equal(mixedView.markers[0].iconPath,'/pages/account/store-map/pin.jpg');
+  assert.deepEqual(searchBrands(snapshot,'达人').map(b=>({id:b.id,name:b.name,count:b.count})),[{id:'a',name:'墅达人',count:1}]);
+  assert.equal(searchBrands(snapshot,'').length,0);
+  assert.equal(searchBrands(snapshot,'不存在的品牌').length,0);
 });
 
 const flush=async()=>{for(let i=0;i<12;i++)await new Promise(resolve=>setImmediate(resolve));};

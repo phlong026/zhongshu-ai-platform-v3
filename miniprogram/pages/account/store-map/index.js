@@ -1,11 +1,11 @@
 const http = require('../../../api/http');
 const auth = require('../../../api/auth');
-const { axes, readSnapshot, readRegions, mapView, searchRegions, hasPosition } = require('./model');
+const { axes, readSnapshot, readRegions, mapView, searchRegions, searchBrands, hasPosition } = require('./model');
 const PAGE_SIZE = 30;
 const route = '/pages/account/store-map/index';
 const initial = () => ({markers:[],callouts:[],rows:[],total:0,pinned:false,brands:[],brandCounts:[],pickers:[],
   selectedBrand:'',brandIndex:0,admin:false,brandName:'',error:'',loading:true,
-  query:'',keyword:'',searchMatchCount:0,suggestions:[],searchOpen:false,
+  query:'',keyword:'',searchMatchCount:0,suggestions:[],brandSuggestions:[],searchOpen:false,
   overview:{franchiseCount:0,coverageRecordCount:0,districtCount:0},summary:null,upperCoverageLabel:'',expandedId:'',focusNote:'',
   latitude:35.9,longitude:104.2,scale:4});
 
@@ -98,7 +98,7 @@ Page({
     this.filters[picker.key] = choice.id; this.resetListScope();
     axes.slice(index + 1).forEach(([key]) => delete this.filters[key]);
     if (picker.key === 'district' && choice.id) this.applyRegion(choice.id);
-    this.setData({suggestions:[],searchOpen:false,focusNote:''});
+    this.setData({suggestions:[],brandSuggestions:[],searchOpen:false,focusNote:''});
     this.renderMap(true);
   },
   applyRegion(code) {
@@ -118,15 +118,25 @@ Page({
   },
   searchInput(e) {
     const query = String(e.detail.value || '').slice(0,80);
-    this.setData({query,searchOpen:!!query.trim(),suggestions:this.catalog ? searchRegions(this.catalog,query) : []});
+    this.setData({query,searchOpen:!!query.trim(),suggestions:this.catalog ? searchRegions(this.catalog,query) : [],
+      brandSuggestions:this.snapshot?.admin ? searchBrands(this.snapshot,query) : []});
     if (!query.trim() && this.filters?.keyword) { delete this.filters.keyword; this.resetListScope(); this.renderMap(false); }
+  },
+  chooseBrandSuggestion(e) {
+    const id = String(e.currentTarget.dataset.id || '');
+    if (!this.snapshot?.brands.some(brand => brand.id === id)) return;
+    this.filters.brand = id;
+    delete this.filters.keyword;
+    this.resetListScope();
+    this.setData({query:'',suggestions:[],brandSuggestions:[],searchOpen:false,focusNote:''});
+    this.renderMap(true);
   },
   chooseSearchRegion(e) {
     if (!this.catalog) return;
     const region = this.catalog.byCode.get(String(e.currentTarget.dataset.code));
     if (!region) return;
     this.applyRegion(region.code); delete this.filters.keyword; this.resetListScope();
-    this.setData({query:'',suggestions:[],searchOpen:false,focusNote:''});
+    this.setData({query:'',suggestions:[],brandSuggestions:[],searchOpen:false,focusNote:''});
     this.renderMap(true);
   },
   confirmSearch() {
@@ -137,17 +147,20 @@ Page({
       return this.chooseSearchRegion({currentTarget:{dataset:{code:(exact[0] || suggestions[0]).code}}});
     }
     if (suggestions.length) return this.setData({searchOpen:true,suggestions});
+    const brandSuggestions = this.snapshot.admin ? searchBrands(this.snapshot,query) : [];
+    if (brandSuggestions.length === 1) return this.chooseBrandSuggestion({currentTarget:{dataset:{id:brandSuggestions[0].id}}});
+    if (brandSuggestions.length) return this.setData({searchOpen:true,brandSuggestions});
     this.searchName();
   },
   searchName() {
     if (!this.snapshot) return;
     this.filters.keyword = this.data.query.trim(); this.resetListScope();
-    this.setData({suggestions:[],searchOpen:false,focusNote:''});
+    this.setData({suggestions:[],brandSuggestions:[],searchOpen:false,focusNote:''});
     this.renderMap(true);
   },
   clearSearch() {
     if (this.filters) { delete this.filters.keyword; this.resetListScope(); }
-    this.setData({query:'',keyword:'',suggestions:[],searchOpen:false,focusNote:''});
+    this.setData({query:'',keyword:'',suggestions:[],brandSuggestions:[],searchOpen:false,focusNote:''});
     this.renderMap(false);
   },
   onRegionChange(e) {

@@ -3,7 +3,17 @@ const { canViewAllStores } = require('../../../utils/store-map-access');
 const axes = [['province', '全部省份'], ['city', '全部城市'], ['district', '全部区县']];
 const text = value => value == null ? '' : String(value).trim();
 const unique = values => [...new Set(values.filter(Boolean))];
-const color = value => /^#[0-9a-f]{6}$/i.test(value) ? value : '#89512a';
+// 品牌色：后端下发有效色值优先；否则知名品牌用指定色，其余品牌按 id 稳定散列到色板。
+const BRAND_PALETTE = ['#2f6fed', '#e64340', '#d9a013', '#2ea36b', '#7c5cd6', '#e67e22', '#16a3a3', '#d64f8e'];
+const BRAND_NAMED_COLORS = {'别墅先生': '#2f6fed', '墅达人': '#e64340', '金宅子': '#d9a013', '合家美宅': '#2ea36b'};
+const PIN_IMAGES = {'#2f6fed': 'pin-blue.png', '#e64340': 'pin-red.png', '#d9a013': 'pin-gold.png', '#2ea36b': 'pin-green.png',
+  '#7c5cd6': 'pin-purple.png', '#e67e22': 'pin-orange.png', '#16a3a3': 'pin-teal.png', '#d64f8e': 'pin-pink.png'};
+const MIXED_COLOR = '#89512a';
+const color = value => /^#[0-9a-f]{6}$/i.test(value) ? value : '';
+const brandColor = (id, name, supplied) => color(supplied) || BRAND_NAMED_COLORS[text(name)]
+  || BRAND_PALETTE[[...text(id)].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % BRAND_PALETTE.length]
+  || MIXED_COLOR;
+const pinImage = colorValue => '/pages/account/store-map/' + (PIN_IMAGES[colorValue] || 'pin.jpg');
 const hasPosition = row => Number.isFinite(row.latitude) && Number.isFinite(row.longitude)
   && Math.abs(row.latitude) <= 90 && Math.abs(row.longitude) <= 180;
 
@@ -27,7 +37,7 @@ function readSnapshot(payload, post) {
     const regionCodes = unique((version === 2 ? row.regionCodes || [] : [row.districtCode || row.cityCode || row.provinceCode]).map(text));
     // Explicit public DTO projection also drops private fields returned by older cached clients/proxies.
     const record = { id:text(row.id), brandId:text(row.brandId), name:publicProjection ? text(row.name) : '',
-      brandName:text(row.brandName), color:color(row.brandColor), recordType, regionCodes,
+      brandName:text(row.brandName), color:brandColor(row.brandId, row.brandName, row.brandColor), recordType, regionCodes,
       provinceCode:text(row.provinceCode), cityCode:text(row.cityCode),
       matchStatus:version === 2 ? row.matchStatus : row.districtCode ? 'RESOLVED' : 'UNRESOLVED',
       publicAddress:publicProjection ? text(row.publicAddress) : '',
@@ -39,7 +49,7 @@ function readSnapshot(payload, post) {
   const byId = new Map(records.map(row => [row.id, row]));
   const brands = version === 2 ? payload.brands.map(brand => {
     if (!brand.id || !admin && text(brand.id) !== brandId) throw Error('地图品牌目录范围异常');
-    return { id:text(brand.id), name:text(brand.name), color:color(brand.color) };
+    return { id:text(brand.id), name:text(brand.name), color:brandColor(brand.id, brand.name, brand.color) };
   }) : [...new Map(records.map(row => [row.brandId, {id:row.brandId,name:row.brandName,color:row.color}])).values()];
   const points = version === 2 ? payload.points.map(point => {
     const record = byId.get(text(point.recordId));
@@ -125,6 +135,15 @@ function searchRegions(catalog, keyword) {
     .map(row => ({code:row.code,name:row.name,label:regionTitle(row),level:row.level}));
 }
 
+// 品牌名子串匹配（如“达人”命中“墅达人”），供搜索框直接按品牌筛选。
+function searchBrands(snapshot, keyword) {
+  const query = text(keyword).toLowerCase();
+  if (!query || !snapshot) return [];
+  return snapshot.brands.filter(row => row.name.toLowerCase().includes(query)).slice(0,4)
+    .map(row => ({id:row.id, name:row.name, color:row.color,
+      count:snapshot.records.filter(rec => rec.brandId === row.id && rec.recordType === 'FRANCHISE').length}));
+}
+
 function counts(records) {
   return {franchiseCount:records.filter(row => row.recordType === 'FRANCHISE').length,
     coverageRecordCount:records.filter(row => row.recordType === 'COVERAGE').length};
@@ -153,12 +172,12 @@ function groupMarkers(points, snapshot, catalog, selectedRecordId, selectedPoint
       ? amount.franchiseCount + (snapshot.admin ? '' : '家')
       : amount.coverageRecordCount + '条';
     const display = selected || groups.size === 1 ? 'ALWAYS' : 'BYCLICK';
-    const pinColor = snapshot.admin && !mixed ? first.color : '#a56a2d';
+    const pinColor = mixed ? MIXED_COLOR : first.color;
     return {id:index + 1,key,latitude:group.latitude,longitude:group.longitude,storeIds:[...group.recordIds],
-      heading,brands,selected,pinText,pinColor,iconPath:'/pages/account/store-map/pin.jpg',width:groups.size === 1 ? 1 : 20,height:groups.size === 1 ? 1 : 25,zIndex:selected ? 10 : 1,
+      heading,brands,selected,pinText,pinColor,iconPath:pinImage(mixed ? '' : first.color),width:groups.size === 1 ? 1 : 20,height:groups.size === 1 ? 1 : 25,zIndex:selected ? 10 : 1,
       customCallout:{display,anchorY:0},
       callout:{content:(heading || (mixed ? '多品牌' : first.brandName)) + '\n' + detail,display,
-        color:'#ffffff',bgColor:mixed ? '#89512a' : first.color,borderRadius:8,padding:7,fontSize:11}};
+        color:'#ffffff',bgColor:mixed ? MIXED_COLOR : first.color,borderRadius:8,padding:7,fontSize:11}};
   });
 }
 
@@ -239,4 +258,4 @@ function mapView(snapshot, filters = {}, catalog) {
     center:keyword && markers.length ? markers[0] : hasPosition(target || {}) ? target : fitPoints[0] || {latitude:35.9,longitude:104.2} };
 }
 
-module.exports = { axes, readSnapshot, readRegions, mapView, searchRegions, hasPosition };
+module.exports = { axes, readSnapshot, readRegions, mapView, searchRegions, searchBrands, hasPosition };

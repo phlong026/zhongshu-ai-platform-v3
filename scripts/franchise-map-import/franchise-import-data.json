@@ -1,0 +1,8236 @@
+{
+  "generatedAt": "2026-11-29T17:40:39",
+  "sourceFile": "加盟数据(1)(1).xlsx",
+  "regionDataset": "modood/Administrative-divisions-of-China pca-code.json (GB/T 2260 六位区划码)",
+  "calibers": "每行=一家加盟商；地址含多个区县的拆为多个点位；大区条目落省/市中心并标记 isRegionalHub",
+  "brands": [
+    {
+      "name": "别墅先生",
+      "records": 63,
+      "areas": 63,
+      "district": 50,
+      "city": 13,
+      "province": 0,
+      "hub": 0
+    },
+    {
+      "name": "墅达人",
+      "records": 34,
+      "areas": 34,
+      "district": 25,
+      "city": 9,
+      "province": 0,
+      "hub": 0
+    },
+    {
+      "name": "金宅子",
+      "records": 22,
+      "areas": 22,
+      "district": 15,
+      "city": 4,
+      "province": 3,
+      "hub": 3
+    },
+    {
+      "name": "合家美宅",
+      "records": 268,
+      "areas": 275,
+      "district": 224,
+      "city": 51,
+      "province": 0,
+      "hub": 14
+    }
+  ],
+  "records": [
+    {
+      "brand": "别墅先生",
+      "seq": "1",
+      "rawAddress": "湖南省岳阳市汨罗市",
+      "sourceRow": 3,
+      "sourceCell": "C3",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "岳阳市",
+          "cityCode": "4306",
+          "district": "汨罗市",
+          "districtCode": "430681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "2",
+      "rawAddress": "湖南省衡阳市衡东县",
+      "sourceRow": 4,
+      "sourceCell": "C4",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": "衡东县",
+          "districtCode": "430424"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "3",
+      "rawAddress": "湖南省长沙市浏阳市",
+      "sourceRow": 5,
+      "sourceCell": "C5",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "长沙市",
+          "cityCode": "4301",
+          "district": "浏阳市",
+          "districtCode": "430181"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "4",
+      "rawAddress": "湖南省常德市石门县",
+      "sourceRow": 6,
+      "sourceCell": "C6",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "常德市",
+          "cityCode": "4307",
+          "district": "石门县",
+          "districtCode": "430726"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "5",
+      "rawAddress": "湖南省衡阳市常宁市",
+      "sourceRow": 7,
+      "sourceCell": "C7",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": "常宁市",
+          "districtCode": "430482"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "6",
+      "rawAddress": "湖南省常德市澧县",
+      "sourceRow": 8,
+      "sourceCell": "C8",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "常德市",
+          "cityCode": "4307",
+          "district": "澧县",
+          "districtCode": "430723"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "7",
+      "rawAddress": "湖南省衡阳市",
+      "sourceRow": 9,
+      "sourceCell": "C9",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "8",
+      "rawAddress": "湖南省湘西土家族苗族自治州龙山县",
+      "sourceRow": 10,
+      "sourceCell": "C10",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "湘西土家族苗族自治州",
+          "cityCode": "4331",
+          "district": "龙山县",
+          "districtCode": "433130"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "9",
+      "rawAddress": "湖南省长沙市",
+      "sourceRow": 11,
+      "sourceCell": "C11",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "长沙市",
+          "cityCode": "4301",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "10",
+      "rawAddress": "湖南省株洲市攸县",
+      "sourceRow": 12,
+      "sourceCell": "C12",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "株洲市",
+          "cityCode": "4302",
+          "district": "攸县",
+          "districtCode": "430223"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "11",
+      "rawAddress": "湖南省株洲市醴陵市",
+      "sourceRow": 13,
+      "sourceCell": "C13",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "株洲市",
+          "cityCode": "4302",
+          "district": "醴陵市",
+          "districtCode": "430281"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "12",
+      "rawAddress": "湖南省永州市道县",
+      "sourceRow": 14,
+      "sourceCell": "C14",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "永州市",
+          "cityCode": "4311",
+          "district": "道县",
+          "districtCode": "431124"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "13",
+      "rawAddress": "湖南省衡阳市衡阳县",
+      "sourceRow": 15,
+      "sourceCell": "C15",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": "衡阳县",
+          "districtCode": "430421"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "14",
+      "rawAddress": "湖南省岳阳市华容县",
+      "sourceRow": 16,
+      "sourceCell": "C16",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "岳阳市",
+          "cityCode": "4306",
+          "district": "华容县",
+          "districtCode": "430623"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "15",
+      "rawAddress": "湖北省天门市",
+      "sourceRow": 17,
+      "sourceCell": "C17",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": null,
+          "cityCode": null,
+          "district": "天门市",
+          "districtCode": "429006"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "16",
+      "rawAddress": "湖北省黄冈市武穴市",
+      "sourceRow": 18,
+      "sourceCell": "C18",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "武穴市",
+          "districtCode": "421182"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "17",
+      "rawAddress": "湖北省仙桃市",
+      "sourceRow": 19,
+      "sourceCell": "C19",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": null,
+          "cityCode": null,
+          "district": "仙桃市",
+          "districtCode": "429004"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "18",
+      "rawAddress": "湖北省孝感市应城市",
+      "sourceRow": 20,
+      "sourceCell": "C20",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "孝感市",
+          "cityCode": "4209",
+          "district": "应城市",
+          "districtCode": "420981"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "19",
+      "rawAddress": "湖北省潜江市",
+      "sourceRow": 21,
+      "sourceCell": "C21",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": null,
+          "cityCode": null,
+          "district": "潜江市",
+          "districtCode": "429005"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "20",
+      "rawAddress": "湖北省襄阳市宜城市",
+      "sourceRow": 22,
+      "sourceCell": "C22",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "襄阳市",
+          "cityCode": "4206",
+          "district": "宜城市",
+          "districtCode": "420684"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "21",
+      "rawAddress": "湖北省恩施土家族苗族自治州来凤县",
+      "sourceRow": 23,
+      "sourceCell": "C23",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "恩施土家族苗族自治州",
+          "cityCode": "4228",
+          "district": "来凤县",
+          "districtCode": "422827"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "22",
+      "rawAddress": "湖北省荆门市钟祥市",
+      "sourceRow": 24,
+      "sourceCell": "C24",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆门市",
+          "cityCode": "4208",
+          "district": "钟祥市",
+          "districtCode": "420881"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "23",
+      "rawAddress": "湖北省襄阳市枣阳市",
+      "sourceRow": 25,
+      "sourceCell": "C25",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "襄阳市",
+          "cityCode": "4206",
+          "district": "枣阳市",
+          "districtCode": "420683"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "24",
+      "rawAddress": "湖北省黄冈市团风县",
+      "sourceRow": 26,
+      "sourceCell": "C26",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "团风县",
+          "districtCode": "421121"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "25",
+      "rawAddress": "湖北省荆门市京山市",
+      "sourceRow": 27,
+      "sourceCell": "C27",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆门市",
+          "cityCode": "4208",
+          "district": "京山市",
+          "districtCode": "420882"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "26",
+      "rawAddress": "湖北省孝感市应城市",
+      "sourceRow": 28,
+      "sourceCell": "C28",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "孝感市",
+          "cityCode": "4209",
+          "district": "应城市",
+          "districtCode": "420981"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "27",
+      "rawAddress": "湖北省襄阳市",
+      "sourceRow": 29,
+      "sourceCell": "C29",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "襄阳市",
+          "cityCode": "4206",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "28",
+      "rawAddress": "江西省景德镇市乐平市",
+      "sourceRow": 30,
+      "sourceCell": "C30",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "景德镇市",
+          "cityCode": "3602",
+          "district": "乐平市",
+          "districtCode": "360281"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "29",
+      "rawAddress": "江西省抚州市",
+      "sourceRow": 31,
+      "sourceCell": "C31",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "抚州市",
+          "cityCode": "3610",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "30",
+      "rawAddress": "江西省宜春市万载县",
+      "sourceRow": 32,
+      "sourceCell": "C32",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "宜春市",
+          "cityCode": "3609",
+          "district": "万载县",
+          "districtCode": "360922"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "31",
+      "rawAddress": "江西省宜春市袁州区",
+      "sourceRow": 33,
+      "sourceCell": "C33",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "宜春市",
+          "cityCode": "3609",
+          "district": "袁州区",
+          "districtCode": "360902"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "32",
+      "rawAddress": "江西省九江市瑞昌市",
+      "sourceRow": 34,
+      "sourceCell": "C34",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "九江市",
+          "cityCode": "3604",
+          "district": "瑞昌市",
+          "districtCode": "360481"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "33",
+      "rawAddress": "江西省上饶市鄱阳县",
+      "sourceRow": 35,
+      "sourceCell": "C35",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "上饶市",
+          "cityCode": "3611",
+          "district": "鄱阳县",
+          "districtCode": "361128"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "34",
+      "rawAddress": "河南省驻马店市正阳县",
+      "sourceRow": 36,
+      "sourceCell": "C36",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "驻马店市",
+          "cityCode": "4117",
+          "district": "正阳县",
+          "districtCode": "411724"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "35",
+      "rawAddress": "河南省周口市商水县",
+      "sourceRow": 37,
+      "sourceCell": "C37",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "周口市",
+          "cityCode": "4116",
+          "district": "商水县",
+          "districtCode": "411623"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "36",
+      "rawAddress": "河南省许昌市襄城县",
+      "sourceRow": 38,
+      "sourceCell": "C38",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "许昌市",
+          "cityCode": "4110",
+          "district": "襄城县",
+          "districtCode": "411025"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "37",
+      "rawAddress": "河南省驻马店市平舆县",
+      "sourceRow": 39,
+      "sourceCell": "C39",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "驻马店市",
+          "cityCode": "4117",
+          "district": "平舆县",
+          "districtCode": "411723"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "38",
+      "rawAddress": "河南省信阳市固始县",
+      "sourceRow": 40,
+      "sourceCell": "C40",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "信阳市",
+          "cityCode": "4115",
+          "district": "固始县",
+          "districtCode": "411525"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "39",
+      "rawAddress": "河南省驻马店市新蔡县",
+      "sourceRow": 41,
+      "sourceCell": "C41",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "驻马店市",
+          "cityCode": "4117",
+          "district": "新蔡县",
+          "districtCode": "411729"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "40",
+      "rawAddress": "河南省南阳市邓州市",
+      "sourceRow": 42,
+      "sourceCell": "C42",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "南阳市",
+          "cityCode": "4113",
+          "district": "邓州市",
+          "districtCode": "411381"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "41",
+      "rawAddress": "河南省周口市淮阳区",
+      "sourceRow": 43,
+      "sourceCell": "C43",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "周口市",
+          "cityCode": "4116",
+          "district": "淮阳区",
+          "districtCode": "411603"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "42",
+      "rawAddress": "河南省郑州市",
+      "sourceRow": 44,
+      "sourceCell": "C44",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "郑州市",
+          "cityCode": "4101",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "43",
+      "rawAddress": "江苏省南通市",
+      "sourceRow": 45,
+      "sourceCell": "C45",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "南通市",
+          "cityCode": "3206",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "44",
+      "rawAddress": "江苏省泰州市",
+      "sourceRow": 46,
+      "sourceCell": "C46",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "泰州市",
+          "cityCode": "3212",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "45",
+      "rawAddress": "江苏省苏州市",
+      "sourceRow": 47,
+      "sourceCell": "C47",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "苏州市",
+          "cityCode": "3205",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "46",
+      "rawAddress": "江苏省苏州市张家港市",
+      "sourceRow": 48,
+      "sourceCell": "C48",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "苏州市",
+          "cityCode": "3205",
+          "district": "张家港市",
+          "districtCode": "320582"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "47",
+      "rawAddress": "江苏省常州市",
+      "sourceRow": 49,
+      "sourceCell": "C49",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "常州市",
+          "cityCode": "3204",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "48",
+      "rawAddress": "江苏省扬州市",
+      "sourceRow": 50,
+      "sourceCell": "C50",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "扬州市",
+          "cityCode": "3210",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "49",
+      "rawAddress": "江苏省南通市如皋市",
+      "sourceRow": 51,
+      "sourceCell": "C51",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "南通市",
+          "cityCode": "3206",
+          "district": "如皋市",
+          "districtCode": "320682"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "50",
+      "rawAddress": "安徽省宿州市",
+      "sourceRow": 52,
+      "sourceCell": "C52",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "宿州市",
+          "cityCode": "3413",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "51",
+      "rawAddress": "安徽省蚌埠市",
+      "sourceRow": 53,
+      "sourceCell": "C53",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "蚌埠市",
+          "cityCode": "3403",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "52",
+      "rawAddress": "安徽省蚌埠市怀远县",
+      "sourceRow": 54,
+      "sourceCell": "C54",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "蚌埠市",
+          "cityCode": "3403",
+          "district": "怀远县",
+          "districtCode": "340321"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "53",
+      "rawAddress": "安徽省滁州市天长市",
+      "sourceRow": 55,
+      "sourceCell": "C55",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "滁州市",
+          "cityCode": "3411",
+          "district": "天长市",
+          "districtCode": "341181"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "54",
+      "rawAddress": "安徽省宿州市砀山县",
+      "sourceRow": 56,
+      "sourceCell": "C56",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "宿州市",
+          "cityCode": "3413",
+          "district": "砀山县",
+          "districtCode": "341321"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "55",
+      "rawAddress": "安徽省亳州市蒙城县",
+      "sourceRow": 57,
+      "sourceCell": "C57",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "亳州市",
+          "cityCode": "3416",
+          "district": "蒙城县",
+          "districtCode": "341622"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "56",
+      "rawAddress": "安徽省安庆市宿松县",
+      "sourceRow": 58,
+      "sourceCell": "C58",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "安庆市",
+          "cityCode": "3408",
+          "district": "宿松县",
+          "districtCode": "340826"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "57",
+      "rawAddress": "安徽省阜阳市阜南县",
+      "sourceRow": 59,
+      "sourceCell": "C59",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "阜阳市",
+          "cityCode": "3412",
+          "district": "阜南县",
+          "districtCode": "341225"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "58",
+      "rawAddress": "河北省邯郸市丛台区",
+      "sourceRow": 60,
+      "sourceCell": "C60",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "邯郸市",
+          "cityCode": "1304",
+          "district": "丛台区",
+          "districtCode": "130403"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "59",
+      "rawAddress": "河北省廊坊市固安县",
+      "sourceRow": 61,
+      "sourceCell": "C61",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "廊坊市",
+          "cityCode": "1310",
+          "district": "固安县",
+          "districtCode": "131022"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "60",
+      "rawAddress": "河北省石家庄市辛集市",
+      "sourceRow": 62,
+      "sourceCell": "C62",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "石家庄市",
+          "cityCode": "1301",
+          "district": "辛集市",
+          "districtCode": "130181"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "61",
+      "rawAddress": "河北省沧州市",
+      "sourceRow": 63,
+      "sourceCell": "C63",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "沧州市",
+          "cityCode": "1309",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "62",
+      "rawAddress": "山东省菏泽市曹县",
+      "sourceRow": 64,
+      "sourceCell": "C64",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "山东省",
+          "provinceCode": "37",
+          "city": "菏泽市",
+          "cityCode": "3717",
+          "district": "曹县",
+          "districtCode": "371721"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "别墅先生",
+      "seq": "63",
+      "rawAddress": "浙江省绍兴市诸暨市",
+      "sourceRow": 65,
+      "sourceCell": "C65",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "绍兴市",
+          "cityCode": "3306",
+          "district": "诸暨市",
+          "districtCode": "330681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "1",
+      "rawAddress": "湖南省长沙市浏阳市",
+      "sourceRow": 3,
+      "sourceCell": "H3",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "长沙市",
+          "cityCode": "4301",
+          "district": "浏阳市",
+          "districtCode": "430181"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "2",
+      "rawAddress": "湖南省益阳市桃江县",
+      "sourceRow": 4,
+      "sourceCell": "H4",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "益阳市",
+          "cityCode": "4309",
+          "district": "桃江县",
+          "districtCode": "430922"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "3",
+      "rawAddress": "湖南省衡阳市衡东县",
+      "sourceRow": 5,
+      "sourceCell": "H5",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": "衡东县",
+          "districtCode": "430424"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "4",
+      "rawAddress": "湖南省邵阳市城步苗族自治县",
+      "sourceRow": 6,
+      "sourceCell": "H6",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "邵阳市",
+          "cityCode": "4305",
+          "district": "城步苗族自治县",
+          "districtCode": "430529"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "5",
+      "rawAddress": "湖南省邵阳市绥宁县",
+      "sourceRow": 7,
+      "sourceCell": "H7",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "邵阳市",
+          "cityCode": "4305",
+          "district": "绥宁县",
+          "districtCode": "430527"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "6",
+      "rawAddress": "湖南省邵阳市武冈市",
+      "sourceRow": 8,
+      "sourceCell": "H8",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "邵阳市",
+          "cityCode": "4305",
+          "district": "武冈市",
+          "districtCode": "430581"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "7",
+      "rawAddress": "湖南省邵阳市新宁县",
+      "sourceRow": 9,
+      "sourceCell": "H9",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "邵阳市",
+          "cityCode": "4305",
+          "district": "新宁县",
+          "districtCode": "430528"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "8",
+      "rawAddress": "湖南省益阳市南县",
+      "sourceRow": 10,
+      "sourceCell": "H10",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "益阳市",
+          "cityCode": "4309",
+          "district": "南县",
+          "districtCode": "430921"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "9",
+      "rawAddress": "湖南省岳阳市汨罗市",
+      "sourceRow": 11,
+      "sourceCell": "H11",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "岳阳市",
+          "cityCode": "4306",
+          "district": "汨罗市",
+          "districtCode": "430681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "10",
+      "rawAddress": "湖南省邵阳市",
+      "sourceRow": 12,
+      "sourceCell": "H12",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "邵阳市",
+          "cityCode": "4305",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "11",
+      "rawAddress": "湖南省邵阳市洞口县",
+      "sourceRow": 13,
+      "sourceCell": "H13",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "邵阳市",
+          "cityCode": "4305",
+          "district": "洞口县",
+          "districtCode": "430525"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "12",
+      "rawAddress": "湖南省衡阳市",
+      "sourceRow": 14,
+      "sourceCell": "H14",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "13",
+      "rawAddress": "湖南省永州市",
+      "sourceRow": 15,
+      "sourceCell": "H15",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "永州市",
+          "cityCode": "4311",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "14",
+      "rawAddress": "湖北省武汉市",
+      "sourceRow": 16,
+      "sourceCell": "H16",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "武汉市",
+          "cityCode": "4201",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "15",
+      "rawAddress": "湖北省仙桃市",
+      "sourceRow": 17,
+      "sourceCell": "H17",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": null,
+          "cityCode": null,
+          "district": "仙桃市",
+          "districtCode": "429004"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "16",
+      "rawAddress": "湖北省孝感市安陆市",
+      "sourceRow": 18,
+      "sourceCell": "H18",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "孝感市",
+          "cityCode": "4209",
+          "district": "安陆市",
+          "districtCode": "420982"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "17",
+      "rawAddress": "湖北省襄阳市襄州区",
+      "sourceRow": 19,
+      "sourceCell": "H19",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "襄阳市",
+          "cityCode": "4206",
+          "district": "襄州区",
+          "districtCode": "420607"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "18",
+      "rawAddress": "湖北省襄阳市南漳县",
+      "sourceRow": 20,
+      "sourceCell": "H20",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "襄阳市",
+          "cityCode": "4206",
+          "district": "南漳县",
+          "districtCode": "420624"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "19",
+      "rawAddress": "湖北省武汉市黄陂区",
+      "sourceRow": 21,
+      "sourceCell": "H21",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "武汉市",
+          "cityCode": "4201",
+          "district": "黄陂区",
+          "districtCode": "420116"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "20",
+      "rawAddress": "湖北省十堰市张湾区",
+      "sourceRow": 22,
+      "sourceCell": "H22",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "十堰市",
+          "cityCode": "4203",
+          "district": "张湾区",
+          "districtCode": "420303"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "21",
+      "rawAddress": "湖北省孝感市应城市",
+      "sourceRow": 23,
+      "sourceCell": "H23",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "孝感市",
+          "cityCode": "4209",
+          "district": "应城市",
+          "districtCode": "420981"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "22",
+      "rawAddress": "湖北省咸宁市赤壁市",
+      "sourceRow": 24,
+      "sourceCell": "H24",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "咸宁市",
+          "cityCode": "4212",
+          "district": "赤壁市",
+          "districtCode": "421281"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "23",
+      "rawAddress": "江西省九江市瑞昌市",
+      "sourceRow": 25,
+      "sourceCell": "H25",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "九江市",
+          "cityCode": "3604",
+          "district": "瑞昌市",
+          "districtCode": "360481"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "24",
+      "rawAddress": "江西省吉安市",
+      "sourceRow": 26,
+      "sourceCell": "H26",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "吉安市",
+          "cityCode": "3608",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "25",
+      "rawAddress": "河南省信阳市息县",
+      "sourceRow": 27,
+      "sourceCell": "H27",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "信阳市",
+          "cityCode": "4115",
+          "district": "息县",
+          "districtCode": "411528"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "26",
+      "rawAddress": "江苏省泰州市",
+      "sourceRow": 28,
+      "sourceCell": "H28",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "泰州市",
+          "cityCode": "3212",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "27",
+      "rawAddress": "江苏省苏州市张家港市",
+      "sourceRow": 29,
+      "sourceCell": "H29",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "苏州市",
+          "cityCode": "3205",
+          "district": "张家港市",
+          "districtCode": "320582"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "28",
+      "rawAddress": "江苏省淮安市金湖县黎城镇",
+      "sourceRow": 30,
+      "sourceCell": "H30",
+      "isRegionalHub": false,
+      "note": "细分区未匹配，落市: 金湖县黎城镇",
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "淮安市",
+          "cityCode": null,
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "29",
+      "rawAddress": "安徽省阜阳市临泉县",
+      "sourceRow": 31,
+      "sourceCell": "H31",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "阜阳市",
+          "cityCode": "3412",
+          "district": "临泉县",
+          "districtCode": "341221"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "30",
+      "rawAddress": "安徽省蚌埠市固镇县",
+      "sourceRow": 32,
+      "sourceCell": "H32",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "蚌埠市",
+          "cityCode": "3403",
+          "district": "固镇县",
+          "districtCode": "340323"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "31",
+      "rawAddress": "安徽省阜阳市颍州区",
+      "sourceRow": 33,
+      "sourceCell": "H33",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "阜阳市",
+          "cityCode": "3412",
+          "district": "颍州区",
+          "districtCode": "341202"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "32",
+      "rawAddress": "河北省邯郸市",
+      "sourceRow": 34,
+      "sourceCell": "H34",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "邯郸市",
+          "cityCode": "1304",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "33",
+      "rawAddress": "河北省衡水市五公镇",
+      "sourceRow": 35,
+      "sourceCell": "H35",
+      "isRegionalHub": false,
+      "note": "细分区未匹配，落市: 五公镇",
+      "areas": [
+        {
+          "level": "city",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "衡水市",
+          "cityCode": null,
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "墅达人",
+      "seq": "34",
+      "rawAddress": "浙江省绍兴市诸暨市",
+      "sourceRow": 36,
+      "sourceCell": "H36",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "绍兴市",
+          "cityCode": "3306",
+          "district": "诸暨市",
+          "districtCode": "330681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "1",
+      "rawAddress": "湖南大区",
+      "sourceRow": 3,
+      "sourceCell": "M3",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "province",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": null,
+          "cityCode": null,
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "2",
+      "rawAddress": "湖北大区",
+      "sourceRow": 4,
+      "sourceCell": "M4",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "province",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": null,
+          "cityCode": null,
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "3",
+      "rawAddress": "湖北省黄冈市蕲春县",
+      "sourceRow": 5,
+      "sourceCell": "M5",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "蕲春县",
+          "districtCode": "421126"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "4",
+      "rawAddress": "湖北省黄冈市浠水县",
+      "sourceRow": 6,
+      "sourceCell": "M6",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "浠水县",
+          "districtCode": "421125"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "5",
+      "rawAddress": "湖北省武汉市东湖新技术开发区（光谷）",
+      "sourceRow": 7,
+      "sourceCell": "M7",
+      "isRegionalHub": false,
+      "note": "注记: 光谷; 细分区未匹配，落市: 东湖新技术开发区",
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "武汉市",
+          "cityCode": null,
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "6",
+      "rawAddress": "湖北省咸宁市咸安区",
+      "sourceRow": 8,
+      "sourceCell": "M8",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "咸宁市",
+          "cityCode": "4212",
+          "district": "咸安区",
+          "districtCode": "421202"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "7",
+      "rawAddress": "湖北省襄阳市",
+      "sourceRow": 9,
+      "sourceCell": "M9",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "襄阳市",
+          "cityCode": "4206",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "8",
+      "rawAddress": "江西省景德镇市乐平市",
+      "sourceRow": 10,
+      "sourceCell": "M10",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "景德镇市",
+          "cityCode": "3602",
+          "district": "乐平市",
+          "districtCode": "360281"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "9",
+      "rawAddress": "江西省吉安市吉安县",
+      "sourceRow": 11,
+      "sourceCell": "M11",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "吉安市",
+          "cityCode": "3608",
+          "district": "吉安县",
+          "districtCode": "360821"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "10",
+      "rawAddress": "河南省开封市尉氏县",
+      "sourceRow": 12,
+      "sourceCell": "M12",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "开封市",
+          "cityCode": "4102",
+          "district": "尉氏县",
+          "districtCode": "410223"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "11",
+      "rawAddress": "河南省信阳市潢川县",
+      "sourceRow": 13,
+      "sourceCell": "M13",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "信阳市",
+          "cityCode": "4115",
+          "district": "潢川县",
+          "districtCode": "411526"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "12",
+      "rawAddress": "江苏省泰州市高港区",
+      "sourceRow": 14,
+      "sourceCell": "M14",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "泰州市",
+          "cityCode": "3212",
+          "district": "高港区",
+          "districtCode": "321203"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "13",
+      "rawAddress": "江苏省淮安市清江浦区",
+      "sourceRow": 15,
+      "sourceCell": "M15",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "淮安市",
+          "cityCode": "3208",
+          "district": "清江浦区",
+          "districtCode": "320812"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "14",
+      "rawAddress": "江苏省常州市武进区",
+      "sourceRow": 16,
+      "sourceCell": "M16",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "常州市",
+          "cityCode": "3204",
+          "district": "武进区",
+          "districtCode": "320412"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "15",
+      "rawAddress": "安徽省蚌埠市固镇县",
+      "sourceRow": 17,
+      "sourceCell": "M17",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "蚌埠市",
+          "cityCode": "3403",
+          "district": "固镇县",
+          "districtCode": "340323"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "16",
+      "rawAddress": "四川大区",
+      "sourceRow": 18,
+      "sourceCell": "M18",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "province",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": null,
+          "cityCode": null,
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "17",
+      "rawAddress": "四川省德阳市中江县",
+      "sourceRow": 19,
+      "sourceCell": "M19",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "德阳市",
+          "cityCode": "5106",
+          "district": "中江县",
+          "districtCode": "510623"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "18",
+      "rawAddress": "重庆市大足区",
+      "sourceRow": 20,
+      "sourceCell": "M20",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "重庆市",
+          "provinceCode": "50",
+          "city": "重庆市",
+          "cityCode": "5001",
+          "district": "大足区",
+          "districtCode": "500111"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "19",
+      "rawAddress": "山东省济南市",
+      "sourceRow": 21,
+      "sourceCell": "M21",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "山东省",
+          "provinceCode": "37",
+          "city": "济南市",
+          "cityCode": "3701",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "20",
+      "rawAddress": "浙江省嘉兴市",
+      "sourceRow": 22,
+      "sourceCell": "M22",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "嘉兴市",
+          "cityCode": "3304",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "21",
+      "rawAddress": "浙江省绍兴市诸暨市",
+      "sourceRow": 23,
+      "sourceCell": "M23",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "绍兴市",
+          "cityCode": "3306",
+          "district": "诸暨市",
+          "districtCode": "330681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "金宅子",
+      "seq": "22",
+      "rawAddress": "浙江省杭州市拱墅区",
+      "sourceRow": 24,
+      "sourceCell": "M24",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "杭州市",
+          "cityCode": "3301",
+          "district": "拱墅区",
+          "districtCode": "330105"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "1",
+      "rawAddress": "湖北省武汉市（大区）",
+      "sourceRow": 3,
+      "sourceCell": "S3",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "武汉市",
+          "cityCode": "4201",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "2",
+      "rawAddress": "湖北省荆州市监利市",
+      "sourceRow": 4,
+      "sourceCell": "S4",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆州市",
+          "cityCode": "4210",
+          "district": "监利市",
+          "districtCode": "421023"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "3",
+      "rawAddress": "湖北省仙桃市",
+      "sourceRow": 5,
+      "sourceCell": "S5",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": null,
+          "cityCode": null,
+          "district": "仙桃市",
+          "districtCode": "429004"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "4",
+      "rawAddress": "湖北省荆门市钟祥市",
+      "sourceRow": 6,
+      "sourceCell": "S6",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆门市",
+          "cityCode": "4208",
+          "district": "钟祥市",
+          "districtCode": "420881"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "5",
+      "rawAddress": "湖北省荆州市公安县",
+      "sourceRow": 7,
+      "sourceCell": "S7",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆州市",
+          "cityCode": "4210",
+          "district": "公安县",
+          "districtCode": "421022"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "6",
+      "rawAddress": "湖北省潜江市",
+      "sourceRow": 8,
+      "sourceCell": "S8",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": null,
+          "cityCode": null,
+          "district": "潜江市",
+          "districtCode": "429005"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "7",
+      "rawAddress": "湖北省荆州市松滋市",
+      "sourceRow": 9,
+      "sourceCell": "S9",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆州市",
+          "cityCode": "4210",
+          "district": "松滋市",
+          "districtCode": "421087"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "8",
+      "rawAddress": "湖北省荆州市石首市",
+      "sourceRow": 10,
+      "sourceCell": "S10",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆州市",
+          "cityCode": "4210",
+          "district": "石首市",
+          "districtCode": "421081"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "9",
+      "rawAddress": "湖北省荆州市洪湖市",
+      "sourceRow": 11,
+      "sourceCell": "S11",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆州市",
+          "cityCode": "4210",
+          "district": "洪湖市",
+          "districtCode": "421083"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "10",
+      "rawAddress": "湖北省襄阳市",
+      "sourceRow": 12,
+      "sourceCell": "S12",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "襄阳市",
+          "cityCode": "4206",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "11",
+      "rawAddress": "湖北省天门市",
+      "sourceRow": 13,
+      "sourceCell": "S13",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": null,
+          "cityCode": null,
+          "district": "天门市",
+          "districtCode": "429006"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "12",
+      "rawAddress": "湖北省孝感市汉川市",
+      "sourceRow": 14,
+      "sourceCell": "S14",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "孝感市",
+          "cityCode": "4209",
+          "district": "汉川市",
+          "districtCode": "420984"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "13",
+      "rawAddress": "湖北省孝感市应城市",
+      "sourceRow": 15,
+      "sourceCell": "S15",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "孝感市",
+          "cityCode": "4209",
+          "district": "应城市",
+          "districtCode": "420981"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "14",
+      "rawAddress": "湖北省宜昌市枝江市",
+      "sourceRow": 16,
+      "sourceCell": "S16",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "宜昌市",
+          "cityCode": "4205",
+          "district": "枝江市",
+          "districtCode": "420583"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "15",
+      "rawAddress": "湖北省黄冈市浠水县",
+      "sourceRow": 17,
+      "sourceCell": "S17",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "浠水县",
+          "districtCode": "421125"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "16",
+      "rawAddress": "湖北省荆州市江陵县",
+      "sourceRow": 18,
+      "sourceCell": "S18",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆州市",
+          "cityCode": "4210",
+          "district": "江陵县",
+          "districtCode": "421024"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "17",
+      "rawAddress": "湖北省荆门市京山市",
+      "sourceRow": 19,
+      "sourceCell": "S19",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆门市",
+          "cityCode": "4208",
+          "district": "京山市",
+          "districtCode": "420882"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "18",
+      "rawAddress": "湖北省宜昌市",
+      "sourceRow": 20,
+      "sourceCell": "S20",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "宜昌市",
+          "cityCode": "4205",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "19",
+      "rawAddress": "湖北省襄阳市谷城县",
+      "sourceRow": 21,
+      "sourceCell": "S21",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "襄阳市",
+          "cityCode": "4206",
+          "district": "谷城县",
+          "districtCode": "420625"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "20",
+      "rawAddress": "湖北省随州市",
+      "sourceRow": 22,
+      "sourceCell": "S22",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "随州市",
+          "cityCode": "4213",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "21",
+      "rawAddress": "湖北省咸宁市赤壁市",
+      "sourceRow": 23,
+      "sourceCell": "S23",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "咸宁市",
+          "cityCode": "4212",
+          "district": "赤壁市",
+          "districtCode": "421281"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "22",
+      "rawAddress": "湖北省孝感市孝昌县",
+      "sourceRow": 24,
+      "sourceCell": "S24",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "孝感市",
+          "cityCode": "4209",
+          "district": "孝昌县",
+          "districtCode": "420921"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "23",
+      "rawAddress": "湖北省黄冈市武穴市",
+      "sourceRow": 25,
+      "sourceCell": "S25",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "武穴市",
+          "districtCode": "421182"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "24",
+      "rawAddress": "湖北省宜昌市秭归县",
+      "sourceRow": 26,
+      "sourceCell": "S26",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "宜昌市",
+          "cityCode": "4205",
+          "district": "秭归县",
+          "districtCode": "420527"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "25",
+      "rawAddress": "湖北省孝感市",
+      "sourceRow": 27,
+      "sourceCell": "S27",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "孝感市",
+          "cityCode": "4209",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "26",
+      "rawAddress": "湖北省孝感市安陆市",
+      "sourceRow": 28,
+      "sourceCell": "S28",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "孝感市",
+          "cityCode": "4209",
+          "district": "安陆市",
+          "districtCode": "420982"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "27",
+      "rawAddress": "湖北省黄冈市麻城市",
+      "sourceRow": 29,
+      "sourceCell": "S29",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "麻城市",
+          "districtCode": "421181"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "28",
+      "rawAddress": "湖北省黄冈市蕲春县",
+      "sourceRow": 30,
+      "sourceCell": "S30",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "蕲春县",
+          "districtCode": "421126"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "29",
+      "rawAddress": "湖北省襄阳市南漳县",
+      "sourceRow": 31,
+      "sourceCell": "S31",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "襄阳市",
+          "cityCode": "4206",
+          "district": "南漳县",
+          "districtCode": "420624"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "30",
+      "rawAddress": "湖北省黄冈市英山县",
+      "sourceRow": 32,
+      "sourceCell": "S32",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "英山县",
+          "districtCode": "421124"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "31",
+      "rawAddress": "湖北省黄冈市罗田县",
+      "sourceRow": 33,
+      "sourceCell": "S33",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "罗田县",
+          "districtCode": "421123"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "32",
+      "rawAddress": "黄冈市团风县、黄州区",
+      "sourceRow": 34,
+      "sourceCell": "S34",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "团风县",
+          "districtCode": "421121"
+        },
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "黄州区",
+          "districtCode": "421102"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "33",
+      "rawAddress": "湖北省咸宁市通山县",
+      "sourceRow": 35,
+      "sourceCell": "S35",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "咸宁市",
+          "cityCode": "4212",
+          "district": "通山县",
+          "districtCode": "421224"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "34",
+      "rawAddress": "湖北省恩施土家族苗族自治州咸丰县",
+      "sourceRow": 36,
+      "sourceCell": "S36",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "恩施土家族苗族自治州",
+          "cityCode": "4228",
+          "district": "咸丰县",
+          "districtCode": "422826"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "35",
+      "rawAddress": "湖北省孝感市大悟县",
+      "sourceRow": 37,
+      "sourceCell": "S37",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "孝感市",
+          "cityCode": "4209",
+          "district": "大悟县",
+          "districtCode": "420922"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "36",
+      "rawAddress": "湖北省宜昌市当阳市",
+      "sourceRow": 38,
+      "sourceCell": "S38",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "宜昌市",
+          "cityCode": "4205",
+          "district": "当阳市",
+          "districtCode": "420582"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "37",
+      "rawAddress": "湖北省黄石市阳新县",
+      "sourceRow": 39,
+      "sourceCell": "S39",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄石市",
+          "cityCode": "4202",
+          "district": "阳新县",
+          "districtCode": "420222"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "38",
+      "rawAddress": "湖北省荆门市",
+      "sourceRow": 40,
+      "sourceCell": "S40",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "荆门市",
+          "cityCode": "4208",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "39",
+      "rawAddress": "湖北省恩施土家族苗族自治州宣恩县",
+      "sourceRow": 41,
+      "sourceCell": "S41",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "恩施土家族苗族自治州",
+          "cityCode": "4228",
+          "district": "宣恩县",
+          "districtCode": "422825"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "40",
+      "rawAddress": "湖北省宜昌市五峰土家族自治县",
+      "sourceRow": 42,
+      "sourceCell": "S42",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "宜昌市",
+          "cityCode": "4205",
+          "district": "五峰土家族自治县",
+          "districtCode": "420529"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "41",
+      "rawAddress": "湖北省武汉市新洲区",
+      "sourceRow": 43,
+      "sourceCell": "S43",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "武汉市",
+          "cityCode": "4201",
+          "district": "新洲区",
+          "districtCode": "420117"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "42",
+      "rawAddress": "湖北省随州市广水市",
+      "sourceRow": 44,
+      "sourceCell": "S44",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "随州市",
+          "cityCode": "4213",
+          "district": "广水市",
+          "districtCode": "421381"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "43",
+      "rawAddress": "湖北省黄冈市红安县",
+      "sourceRow": 45,
+      "sourceCell": "S45",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "黄冈市",
+          "cityCode": "4211",
+          "district": "红安县",
+          "districtCode": "421122"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "44",
+      "rawAddress": "湖北省宜昌市宜都市",
+      "sourceRow": 46,
+      "sourceCell": "S46",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖北省",
+          "provinceCode": "42",
+          "city": "宜昌市",
+          "cityCode": "4205",
+          "district": "宜都市",
+          "districtCode": "420581"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "45",
+      "rawAddress": "湖南省常德市",
+      "sourceRow": 47,
+      "sourceCell": "S47",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "常德市",
+          "cityCode": "4307",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "46",
+      "rawAddress": "湖南省常德市安乡县",
+      "sourceRow": 48,
+      "sourceCell": "S48",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "常德市",
+          "cityCode": "4307",
+          "district": "安乡县",
+          "districtCode": "430721"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "47",
+      "rawAddress": "湖南省益阳市南县（大区）",
+      "sourceRow": 49,
+      "sourceCell": "S49",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "益阳市",
+          "cityCode": "4309",
+          "district": "南县",
+          "districtCode": "430921"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "48",
+      "rawAddress": "湖南省常德市澧县",
+      "sourceRow": 50,
+      "sourceCell": "S50",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "常德市",
+          "cityCode": "4307",
+          "district": "澧县",
+          "districtCode": "430723"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "49",
+      "rawAddress": "湖南省岳阳市华容县",
+      "sourceRow": 51,
+      "sourceCell": "S51",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "岳阳市",
+          "cityCode": "4306",
+          "district": "华容县",
+          "districtCode": "430623"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "50",
+      "rawAddress": "湖南省岳阳市平江县",
+      "sourceRow": 52,
+      "sourceCell": "S52",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "岳阳市",
+          "cityCode": "4306",
+          "district": "平江县",
+          "districtCode": "430626"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "51",
+      "rawAddress": "湖南省常德市临澧县",
+      "sourceRow": 53,
+      "sourceCell": "S53",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "常德市",
+          "cityCode": "4307",
+          "district": "临澧县",
+          "districtCode": "430724"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "52",
+      "rawAddress": "湖南省长沙市宁乡市",
+      "sourceRow": 54,
+      "sourceCell": "S54",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "长沙市",
+          "cityCode": "4301",
+          "district": "宁乡市",
+          "districtCode": "430182"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "53",
+      "rawAddress": "湖南省衡阳市",
+      "sourceRow": 55,
+      "sourceCell": "S55",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "54",
+      "rawAddress": "湖南省株洲市醴陵市",
+      "sourceRow": 56,
+      "sourceCell": "S56",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "株洲市",
+          "cityCode": "4302",
+          "district": "醴陵市",
+          "districtCode": "430281"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "55",
+      "rawAddress": "湖南省岳阳市汨罗市",
+      "sourceRow": 57,
+      "sourceCell": "S57",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "岳阳市",
+          "cityCode": "4306",
+          "district": "汨罗市",
+          "districtCode": "430681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "56",
+      "rawAddress": "湖南省娄底市",
+      "sourceRow": 58,
+      "sourceCell": "S58",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "娄底市",
+          "cityCode": "4313",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "57",
+      "rawAddress": "湖南省长沙市浏阳市",
+      "sourceRow": 59,
+      "sourceCell": "S59",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "长沙市",
+          "cityCode": "4301",
+          "district": "浏阳市",
+          "districtCode": "430181"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "58",
+      "rawAddress": "湖南省衡阳市衡东县",
+      "sourceRow": 60,
+      "sourceCell": "S60",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": "衡东县",
+          "districtCode": "430424"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "59",
+      "rawAddress": "湖南省常德市津市市",
+      "sourceRow": 61,
+      "sourceCell": "S61",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "常德市",
+          "cityCode": "4307",
+          "district": "津市市",
+          "districtCode": "430781"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "60",
+      "rawAddress": "湖南省衡阳市耒阳市",
+      "sourceRow": 62,
+      "sourceCell": "S62",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": "耒阳市",
+          "districtCode": "430481"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "61",
+      "rawAddress": "湖南省湘潭市湘乡市",
+      "sourceRow": 63,
+      "sourceCell": "S63",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "湘潭市",
+          "cityCode": "4303",
+          "district": "湘乡市",
+          "districtCode": "430381"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "62",
+      "rawAddress": "湖南省邵阳市",
+      "sourceRow": 64,
+      "sourceCell": "S64",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "邵阳市",
+          "cityCode": "4305",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "63",
+      "rawAddress": "湖南省怀化市沅陵县",
+      "sourceRow": 65,
+      "sourceCell": "S65",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "怀化市",
+          "cityCode": "4312",
+          "district": "沅陵县",
+          "districtCode": "431222"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "64",
+      "rawAddress": "湖南省常德市桃源县",
+      "sourceRow": 66,
+      "sourceCell": "S66",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "常德市",
+          "cityCode": "4307",
+          "district": "桃源县",
+          "districtCode": "430725"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "65",
+      "rawAddress": "湖南省永州江华县，道县",
+      "sourceRow": 67,
+      "sourceCell": "S67",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "永州市",
+          "cityCode": "4311",
+          "district": "江华瑶族自治县",
+          "districtCode": "431129"
+        },
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "永州市",
+          "cityCode": "4311",
+          "district": "道县",
+          "districtCode": "431124"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "66",
+      "rawAddress": "湖南省衡阳市常宁市",
+      "sourceRow": 68,
+      "sourceCell": "S68",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": "常宁市",
+          "districtCode": "430482"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "67",
+      "rawAddress": "湖南省岳阳市＋岳阳县",
+      "sourceRow": 69,
+      "sourceCell": "S69",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "岳阳市",
+          "cityCode": "4306",
+          "district": null,
+          "districtCode": null
+        },
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "岳阳市",
+          "cityCode": "4306",
+          "district": "岳阳县",
+          "districtCode": "430621"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "68",
+      "rawAddress": "湖南省邵阳市邵东市",
+      "sourceRow": 70,
+      "sourceCell": "S70",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "邵阳市",
+          "cityCode": "4305",
+          "district": "邵东市",
+          "districtCode": "430582"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "69",
+      "rawAddress": "湖南省怀化市溆浦县",
+      "sourceRow": 71,
+      "sourceCell": "S71",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "怀化市",
+          "cityCode": "4312",
+          "district": "溆浦县",
+          "districtCode": "431224"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "70",
+      "rawAddress": "湖南省常德市汉寿县",
+      "sourceRow": 72,
+      "sourceCell": "S72",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "常德市",
+          "cityCode": "4307",
+          "district": "汉寿县",
+          "districtCode": "430722"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "71",
+      "rawAddress": "湖南省郴州市安仁县",
+      "sourceRow": 73,
+      "sourceCell": "S73",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "郴州市",
+          "cityCode": "4310",
+          "district": "安仁县",
+          "districtCode": "431028"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "72",
+      "rawAddress": "湖南省永州市东安县",
+      "sourceRow": 74,
+      "sourceCell": "S74",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "永州市",
+          "cityCode": "4311",
+          "district": "东安县",
+          "districtCode": "431122"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "73",
+      "rawAddress": "湖南省衡阳市衡山县",
+      "sourceRow": 75,
+      "sourceCell": "S75",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "衡阳市",
+          "cityCode": "4304",
+          "district": "衡山县",
+          "districtCode": "430423"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "74",
+      "rawAddress": "湖南省益阳市沅江市",
+      "sourceRow": 76,
+      "sourceCell": "S76",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "益阳市",
+          "cityCode": "4309",
+          "district": "沅江市",
+          "districtCode": "430981"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "75",
+      "rawAddress": "湖南省郴州市汝城县",
+      "sourceRow": 77,
+      "sourceCell": "S77",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "郴州市",
+          "cityCode": "4310",
+          "district": "汝城县",
+          "districtCode": "431026"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "76",
+      "rawAddress": "湖南省长沙市长沙县",
+      "sourceRow": 78,
+      "sourceCell": "S78",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "长沙市",
+          "cityCode": "4301",
+          "district": "长沙县",
+          "districtCode": "430121"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "77",
+      "rawAddress": "湖南省娄底市新化县",
+      "sourceRow": 79,
+      "sourceCell": "S79",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "娄底市",
+          "cityCode": "4313",
+          "district": "新化县",
+          "districtCode": "431322"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "78",
+      "rawAddress": "湖南省邵阳市武冈市",
+      "sourceRow": 80,
+      "sourceCell": "S80",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "邵阳市",
+          "cityCode": "4305",
+          "district": "武冈市",
+          "districtCode": "430581"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "79",
+      "rawAddress": "湖南省郴州市",
+      "sourceRow": 81,
+      "sourceCell": "S81",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "郴州市",
+          "cityCode": "4310",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "80",
+      "rawAddress": "湖南省张家界市慈利县",
+      "sourceRow": 82,
+      "sourceCell": "S82",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "张家界市",
+          "cityCode": "4308",
+          "district": "慈利县",
+          "districtCode": "430821"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "81",
+      "rawAddress": "湖南省岳阳市临湘市",
+      "sourceRow": 83,
+      "sourceCell": "S83",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "湖南省",
+          "provinceCode": "43",
+          "city": "岳阳市",
+          "cityCode": "4306",
+          "district": "临湘市",
+          "districtCode": "430682"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "82",
+      "rawAddress": "江西省南昌（大区）",
+      "sourceRow": 84,
+      "sourceCell": "S84",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "南昌市",
+          "cityCode": "3601",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "83",
+      "rawAddress": "江西省宜春市万载县",
+      "sourceRow": 85,
+      "sourceCell": "S85",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "宜春市",
+          "cityCode": "3609",
+          "district": "万载县",
+          "districtCode": "360922"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "84",
+      "rawAddress": "江西省九江市瑞昌市",
+      "sourceRow": 86,
+      "sourceCell": "S86",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "九江市",
+          "cityCode": "3604",
+          "district": "瑞昌市",
+          "districtCode": "360481"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "85",
+      "rawAddress": "江西省上饶市万年县",
+      "sourceRow": 87,
+      "sourceCell": "S87",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "上饶市",
+          "cityCode": "3611",
+          "district": "万年县",
+          "districtCode": "361129"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "86",
+      "rawAddress": "江西省宜春市高安市",
+      "sourceRow": 88,
+      "sourceCell": "S88",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "宜春市",
+          "cityCode": "3609",
+          "district": "高安市",
+          "districtCode": "360983"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "87",
+      "rawAddress": "江西省景德镇市乐平市",
+      "sourceRow": 89,
+      "sourceCell": "S89",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "景德镇市",
+          "cityCode": "3602",
+          "district": "乐平市",
+          "districtCode": "360281"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "88",
+      "rawAddress": "江西省九江市德安县",
+      "sourceRow": 90,
+      "sourceCell": "S90",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "九江市",
+          "cityCode": "3604",
+          "district": "德安县",
+          "districtCode": "360426"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "89",
+      "rawAddress": "江西省南昌市进贤县",
+      "sourceRow": 91,
+      "sourceCell": "S91",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "南昌市",
+          "cityCode": "3601",
+          "district": "进贤县",
+          "districtCode": "360124"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "90",
+      "rawAddress": "江西省抚州市临川区",
+      "sourceRow": 92,
+      "sourceCell": "S92",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "抚州市",
+          "cityCode": "3610",
+          "district": "临川区",
+          "districtCode": "361002"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "91",
+      "rawAddress": "江西省南昌市南昌县",
+      "sourceRow": 93,
+      "sourceCell": "S93",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "南昌市",
+          "cityCode": "3601",
+          "district": "南昌县",
+          "districtCode": "360121"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "92",
+      "rawAddress": "江西省吉安市泰和县",
+      "sourceRow": 94,
+      "sourceCell": "S94",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "吉安市",
+          "cityCode": "3608",
+          "district": "泰和县",
+          "districtCode": "360826"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "93",
+      "rawAddress": "江西省上饶市鄱阳县",
+      "sourceRow": 95,
+      "sourceCell": "S95",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "上饶市",
+          "cityCode": "3611",
+          "district": "鄱阳县",
+          "districtCode": "361128"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "94",
+      "rawAddress": "江西省宜春市上高县",
+      "sourceRow": 96,
+      "sourceCell": "S96",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "宜春市",
+          "cityCode": "3609",
+          "district": "上高县",
+          "districtCode": "360923"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "95",
+      "rawAddress": "江西省吉安市永丰县",
+      "sourceRow": 97,
+      "sourceCell": "S97",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "吉安市",
+          "cityCode": "3608",
+          "district": "永丰县",
+          "districtCode": "360825"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "96",
+      "rawAddress": "江西省抚州市东乡区",
+      "sourceRow": 98,
+      "sourceCell": "S98",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "抚州市",
+          "cityCode": "3610",
+          "district": "东乡区",
+          "districtCode": "361003"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "97",
+      "rawAddress": "江西省上饶市广丰区",
+      "sourceRow": 99,
+      "sourceCell": "S99",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "上饶市",
+          "cityCode": "3611",
+          "district": "广丰区",
+          "districtCode": "361103"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "98",
+      "rawAddress": "江西省鹰潭市贵溪市",
+      "sourceRow": 100,
+      "sourceCell": "S100",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "鹰潭市",
+          "cityCode": "3606",
+          "district": "贵溪市",
+          "districtCode": "360681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "99",
+      "rawAddress": "江西省上饶市余干县",
+      "sourceRow": 101,
+      "sourceCell": "S101",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "上饶市",
+          "cityCode": "3611",
+          "district": "余干县",
+          "districtCode": "361127"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "100",
+      "rawAddress": "江西省九江市",
+      "sourceRow": 102,
+      "sourceCell": "S102",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "九江市",
+          "cityCode": "3604",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "101",
+      "rawAddress": "江西省抚州市金溪县",
+      "sourceRow": 103,
+      "sourceCell": "S103",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "抚州市",
+          "cityCode": "3610",
+          "district": "金溪县",
+          "districtCode": "361027"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "102",
+      "rawAddress": "江西省萍乡市上栗县",
+      "sourceRow": 104,
+      "sourceCell": "S104",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "萍乡市",
+          "cityCode": "3603",
+          "district": "上栗县",
+          "districtCode": "360322"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "103",
+      "rawAddress": "江西省宜春市丰城市",
+      "sourceRow": 105,
+      "sourceCell": "S105",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "宜春市",
+          "cityCode": "3609",
+          "district": "丰城市",
+          "districtCode": "360981"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "104",
+      "rawAddress": "江西省上饶市信州区",
+      "sourceRow": 106,
+      "sourceCell": "S106",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "上饶市",
+          "cityCode": "3611",
+          "district": "信州区",
+          "districtCode": "361102"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "105",
+      "rawAddress": "江西省宜春市袁州区",
+      "sourceRow": 107,
+      "sourceCell": "S107",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "宜春市",
+          "cityCode": "3609",
+          "district": "袁州区",
+          "districtCode": "360902"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "106",
+      "rawAddress": "江西省赣州市兴国县",
+      "sourceRow": 108,
+      "sourceCell": "S108",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "赣州市",
+          "cityCode": "3607",
+          "district": "兴国县",
+          "districtCode": "360732"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "107",
+      "rawAddress": "江西省上饶市玉山县",
+      "sourceRow": 109,
+      "sourceCell": "S109",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "上饶市",
+          "cityCode": "3611",
+          "district": "玉山县",
+          "districtCode": "361123"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "108",
+      "rawAddress": "江西省上饶市德兴市",
+      "sourceRow": 110,
+      "sourceCell": "S110",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "上饶市",
+          "cityCode": "3611",
+          "district": "德兴市",
+          "districtCode": "361181"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "109",
+      "rawAddress": "江西省九江市修水县",
+      "sourceRow": 111,
+      "sourceCell": "S111",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "九江市",
+          "cityCode": "3604",
+          "district": "修水县",
+          "districtCode": "360424"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "110",
+      "rawAddress": "江西省景德镇市",
+      "sourceRow": 112,
+      "sourceCell": "S112",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "景德镇市",
+          "cityCode": "3602",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "111",
+      "rawAddress": "江西省赣州市章贡区",
+      "sourceRow": 113,
+      "sourceCell": "S113",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "赣州市",
+          "cityCode": "3607",
+          "district": "章贡区",
+          "districtCode": "360702"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "112",
+      "rawAddress": "江西省吉安市吉安县，吉州区",
+      "sourceRow": 114,
+      "sourceCell": "S114",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "吉安市",
+          "cityCode": "3608",
+          "district": "吉安县",
+          "districtCode": "360821"
+        },
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "吉安市",
+          "cityCode": "3608",
+          "district": "吉州区",
+          "districtCode": "360802"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "113",
+      "rawAddress": "江西省上饶市弋阳县",
+      "sourceRow": 115,
+      "sourceCell": "S115",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江西省",
+          "provinceCode": "36",
+          "city": "上饶市",
+          "cityCode": "3611",
+          "district": "弋阳县",
+          "districtCode": "361126"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "114",
+      "rawAddress": "河南省驻马店市平舆县",
+      "sourceRow": 116,
+      "sourceCell": "S116",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "驻马店市",
+          "cityCode": "4117",
+          "district": "平舆县",
+          "districtCode": "411723"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "115",
+      "rawAddress": "河南省驻马店市正阳县",
+      "sourceRow": 117,
+      "sourceCell": "S117",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "驻马店市",
+          "cityCode": "4117",
+          "district": "正阳县",
+          "districtCode": "411724"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "116",
+      "rawAddress": "河南省南阳市邓州市",
+      "sourceRow": 118,
+      "sourceCell": "S118",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "南阳市",
+          "cityCode": "4113",
+          "district": "邓州市",
+          "districtCode": "411381"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "117",
+      "rawAddress": "河南省南阳市",
+      "sourceRow": 119,
+      "sourceCell": "S119",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "南阳市",
+          "cityCode": "4113",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "118",
+      "rawAddress": "河南省驻马店市新蔡县",
+      "sourceRow": 120,
+      "sourceCell": "S120",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "驻马店市",
+          "cityCode": "4117",
+          "district": "新蔡县",
+          "districtCode": "411729"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "119",
+      "rawAddress": "河南省许昌市长葛市（大区）",
+      "sourceRow": 121,
+      "sourceCell": "S121",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "许昌市",
+          "cityCode": "4110",
+          "district": "长葛市",
+          "districtCode": "411082"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "120",
+      "rawAddress": "河南省商丘市永城市",
+      "sourceRow": 122,
+      "sourceCell": "S122",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "商丘市",
+          "cityCode": "4114",
+          "district": "永城市",
+          "districtCode": "411481"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "121",
+      "rawAddress": "河南省信阳市固始县",
+      "sourceRow": 123,
+      "sourceCell": "S123",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "信阳市",
+          "cityCode": "4115",
+          "district": "固始县",
+          "districtCode": "411525"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "122",
+      "rawAddress": "河南省郑州市新郑市",
+      "sourceRow": 124,
+      "sourceCell": "S124",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "郑州市",
+          "cityCode": "4101",
+          "district": "新郑市",
+          "districtCode": "410184"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "123",
+      "rawAddress": "河南省濮阳市",
+      "sourceRow": 125,
+      "sourceCell": "S125",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "濮阳市",
+          "cityCode": "4109",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "124",
+      "rawAddress": "河南省信阳市淮滨县",
+      "sourceRow": 126,
+      "sourceCell": "S126",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "信阳市",
+          "cityCode": "4115",
+          "district": "淮滨县",
+          "districtCode": "411527"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "125",
+      "rawAddress": "河南省许昌市襄城县",
+      "sourceRow": 127,
+      "sourceCell": "S127",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "许昌市",
+          "cityCode": "4110",
+          "district": "襄城县",
+          "districtCode": "411025"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "126",
+      "rawAddress": "河南省漯河市",
+      "sourceRow": 128,
+      "sourceCell": "S128",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "漯河市",
+          "cityCode": "4111",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "127",
+      "rawAddress": "河南省焦作市沁阳市",
+      "sourceRow": 129,
+      "sourceCell": "S129",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "焦作市",
+          "cityCode": "4108",
+          "district": "沁阳市",
+          "districtCode": "410882"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "128",
+      "rawAddress": "河南省焦作市武陟县、孟州县",
+      "sourceRow": 130,
+      "sourceCell": "S130",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "焦作市",
+          "cityCode": "4108",
+          "district": "武陟县",
+          "districtCode": "410823"
+        },
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "焦作市",
+          "cityCode": "4108",
+          "district": "孟州市",
+          "districtCode": "410883"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "129",
+      "rawAddress": "河南省周口市",
+      "sourceRow": 131,
+      "sourceCell": "S131",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "周口市",
+          "cityCode": "4116",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "130",
+      "rawAddress": "河南省信阳市潢川县",
+      "sourceRow": 132,
+      "sourceCell": "S132",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "信阳市",
+          "cityCode": "4115",
+          "district": "潢川县",
+          "districtCode": "411526"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "131",
+      "rawAddress": "河南省信阳市新县",
+      "sourceRow": 133,
+      "sourceCell": "S133",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "信阳市",
+          "cityCode": "4115",
+          "district": "新县",
+          "districtCode": "411523"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "132",
+      "rawAddress": "河南省开封市尉氏县",
+      "sourceRow": 134,
+      "sourceCell": "S134",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "开封市",
+          "cityCode": "4102",
+          "district": "尉氏县",
+          "districtCode": "410223"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "133",
+      "rawAddress": "河南省许昌市禹州市",
+      "sourceRow": 135,
+      "sourceCell": "S135",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "许昌市",
+          "cityCode": "4110",
+          "district": "禹州市",
+          "districtCode": "411081"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "134",
+      "rawAddress": "河南省新乡市辉县市",
+      "sourceRow": 136,
+      "sourceCell": "S136",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "新乡市",
+          "cityCode": "4107",
+          "district": "辉县市",
+          "districtCode": "410782"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "135",
+      "rawAddress": "河南省南阳市内乡县",
+      "sourceRow": 137,
+      "sourceCell": "S137",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "南阳市",
+          "cityCode": "4113",
+          "district": "内乡县",
+          "districtCode": "411325"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "136",
+      "rawAddress": "河南省济源市",
+      "sourceRow": 138,
+      "sourceCell": "S138",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": null,
+          "cityCode": null,
+          "district": "济源市",
+          "districtCode": "419001"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "137",
+      "rawAddress": "河南省新乡市新乡县",
+      "sourceRow": 139,
+      "sourceCell": "S139",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "新乡市",
+          "cityCode": "4107",
+          "district": "新乡县",
+          "districtCode": "410721"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "138",
+      "rawAddress": "河南省濮阳市濮阳县",
+      "sourceRow": 140,
+      "sourceCell": "S140",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "濮阳市",
+          "cityCode": "4109",
+          "district": "濮阳县",
+          "districtCode": "410928"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "139",
+      "rawAddress": "河南省信阳市平桥区+浉河区",
+      "sourceRow": 141,
+      "sourceCell": "S141",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "信阳市",
+          "cityCode": "4115",
+          "district": "平桥区",
+          "districtCode": "411503"
+        },
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "信阳市",
+          "cityCode": "4115",
+          "district": "浉河区",
+          "districtCode": "411502"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "140",
+      "rawAddress": "河南省开封市顺河回族区",
+      "sourceRow": 142,
+      "sourceCell": "S142",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "开封市",
+          "cityCode": "4102",
+          "district": "顺河回族区",
+          "districtCode": "410203"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "141",
+      "rawAddress": "河南省信阳市光山县",
+      "sourceRow": 143,
+      "sourceCell": "S143",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "信阳市",
+          "cityCode": "4115",
+          "district": "光山县",
+          "districtCode": "411522"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "142",
+      "rawAddress": "河南省安阳市内黄县",
+      "sourceRow": 144,
+      "sourceCell": "S144",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "安阳市",
+          "cityCode": "4105",
+          "district": "内黄县",
+          "districtCode": "410527"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "143",
+      "rawAddress": "河南省濮阳市南乐县",
+      "sourceRow": 145,
+      "sourceCell": "S145",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "濮阳市",
+          "cityCode": "4109",
+          "district": "南乐县",
+          "districtCode": "410923"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "144",
+      "rawAddress": "河南省安阳市",
+      "sourceRow": 146,
+      "sourceCell": "S146",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "安阳市",
+          "cityCode": "4105",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "145",
+      "rawAddress": "河南省安阳市滑县",
+      "sourceRow": 147,
+      "sourceCell": "S147",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "安阳市",
+          "cityCode": "4105",
+          "district": "滑县",
+          "districtCode": "410526"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "146",
+      "rawAddress": "河南省安阳市汤阴县",
+      "sourceRow": 148,
+      "sourceCell": "S148",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "安阳市",
+          "cityCode": "4105",
+          "district": "汤阴县",
+          "districtCode": "410523"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "147",
+      "rawAddress": "河南省周口市扶沟县",
+      "sourceRow": 149,
+      "sourceCell": "S149",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "周口市",
+          "cityCode": "4116",
+          "district": "扶沟县",
+          "districtCode": "411621"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "148",
+      "rawAddress": "河南省商丘市",
+      "sourceRow": 150,
+      "sourceCell": "S150",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "商丘市",
+          "cityCode": "4114",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "149",
+      "rawAddress": "河南省鹤壁市浚县",
+      "sourceRow": 151,
+      "sourceCell": "S151",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "鹤壁市",
+          "cityCode": "4106",
+          "district": "浚县",
+          "districtCode": "410621"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "150",
+      "rawAddress": "河南省新乡市封丘县",
+      "sourceRow": 152,
+      "sourceCell": "S152",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河南省",
+          "provinceCode": "41",
+          "city": "新乡市",
+          "cityCode": "4107",
+          "district": "封丘县",
+          "districtCode": "410727"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "151",
+      "rawAddress": "四川省成都市（大区）",
+      "sourceRow": 153,
+      "sourceCell": "S153",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "成都市",
+          "cityCode": "5101",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "152",
+      "rawAddress": "四川省自贡市",
+      "sourceRow": 154,
+      "sourceCell": "S154",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "自贡市",
+          "cityCode": "5103",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "153",
+      "rawAddress": "四川省内江市资中县",
+      "sourceRow": 155,
+      "sourceCell": "S155",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "内江市",
+          "cityCode": "5110",
+          "district": "资中县",
+          "districtCode": "511025"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "154",
+      "rawAddress": "四川省内江市威远县",
+      "sourceRow": 156,
+      "sourceCell": "S156",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "内江市",
+          "cityCode": "5110",
+          "district": "威远县",
+          "districtCode": "511024"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "155",
+      "rawAddress": "四川省泸州市",
+      "sourceRow": 157,
+      "sourceCell": "S157",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "泸州市",
+          "cityCode": "5105",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "156",
+      "rawAddress": "四川省南充市",
+      "sourceRow": 158,
+      "sourceCell": "S158",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "南充市",
+          "cityCode": "5113",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "157",
+      "rawAddress": "四川省宜宾市",
+      "sourceRow": 159,
+      "sourceCell": "S159",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "宜宾市",
+          "cityCode": "5115",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "158",
+      "rawAddress": "四川省达州市",
+      "sourceRow": 160,
+      "sourceCell": "S160",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "达州市",
+          "cityCode": "5117",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "159",
+      "rawAddress": "四川省资阳市",
+      "sourceRow": 161,
+      "sourceCell": "S161",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "资阳市",
+          "cityCode": "5120",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "160",
+      "rawAddress": "四川省南充市阆中市",
+      "sourceRow": 162,
+      "sourceCell": "S162",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "南充市",
+          "cityCode": "5113",
+          "district": "阆中市",
+          "districtCode": "511381"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "161",
+      "rawAddress": "四川省资阳市乐至县",
+      "sourceRow": 163,
+      "sourceCell": "S163",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "资阳市",
+          "cityCode": "5120",
+          "district": "乐至县",
+          "districtCode": "512022"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "162",
+      "rawAddress": "四川省遂宁市安居区",
+      "sourceRow": 164,
+      "sourceCell": "S164",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "遂宁市",
+          "cityCode": "5109",
+          "district": "安居区",
+          "districtCode": "510904"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "163",
+      "rawAddress": "四川省内江市",
+      "sourceRow": 165,
+      "sourceCell": "S165",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "内江市",
+          "cityCode": "5110",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "164",
+      "rawAddress": "四川省眉山市洪雅县",
+      "sourceRow": 166,
+      "sourceCell": "S166",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "眉山市",
+          "cityCode": "5114",
+          "district": "洪雅县",
+          "districtCode": "511423"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "165",
+      "rawAddress": "四川省雅安市",
+      "sourceRow": 167,
+      "sourceCell": "S167",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "雅安市",
+          "cityCode": "5118",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "166",
+      "rawAddress": "四川省德阳市绵竹市",
+      "sourceRow": 168,
+      "sourceCell": "S168",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "德阳市",
+          "cityCode": "5106",
+          "district": "绵竹市",
+          "districtCode": "510683"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "167",
+      "rawAddress": "四川省德阳市广汉市",
+      "sourceRow": 169,
+      "sourceCell": "S169",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "德阳市",
+          "cityCode": "5106",
+          "district": "广汉市",
+          "districtCode": "510681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "168",
+      "rawAddress": "四川省绵阳市三台县",
+      "sourceRow": 170,
+      "sourceCell": "S170",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "绵阳市",
+          "cityCode": "5107",
+          "district": "三台县",
+          "districtCode": "510722"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "169",
+      "rawAddress": "四川省绵阳市梓潼县",
+      "sourceRow": 171,
+      "sourceCell": "S171",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "绵阳市",
+          "cityCode": "5107",
+          "district": "梓潼县",
+          "districtCode": "510725"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "170",
+      "rawAddress": "四川省广安市岳池县",
+      "sourceRow": 172,
+      "sourceCell": "S172",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "广安市",
+          "cityCode": "5116",
+          "district": "岳池县",
+          "districtCode": "511621"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "171",
+      "rawAddress": "四川省德阳市中江县",
+      "sourceRow": 173,
+      "sourceCell": "S173",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "四川省",
+          "provinceCode": "51",
+          "city": "德阳市",
+          "cityCode": "5106",
+          "district": "中江县",
+          "districtCode": "510623"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "172",
+      "rawAddress": "安徽省安庆市宿松县",
+      "sourceRow": 174,
+      "sourceCell": "S174",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "安庆市",
+          "cityCode": "3408",
+          "district": "宿松县",
+          "districtCode": "340826"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "173",
+      "rawAddress": "安徽省阜阳市临泉县",
+      "sourceRow": 175,
+      "sourceCell": "S175",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "阜阳市",
+          "cityCode": "3412",
+          "district": "临泉县",
+          "districtCode": "341221"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "174",
+      "rawAddress": "安徽省阜阳市",
+      "sourceRow": 176,
+      "sourceCell": "S176",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "阜阳市",
+          "cityCode": "3412",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "175",
+      "rawAddress": "安徽省马鞍山市含山县",
+      "sourceRow": 177,
+      "sourceCell": "S177",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "马鞍山市",
+          "cityCode": "3405",
+          "district": "含山县",
+          "districtCode": "340522"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "176",
+      "rawAddress": "安徽省亳州市蒙城县",
+      "sourceRow": 178,
+      "sourceCell": "S178",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "亳州市",
+          "cityCode": "3416",
+          "district": "蒙城县",
+          "districtCode": "341622"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "177",
+      "rawAddress": "安徽省阜阳市阜南县",
+      "sourceRow": 179,
+      "sourceCell": "S179",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "阜阳市",
+          "cityCode": "3412",
+          "district": "阜南县",
+          "districtCode": "341225"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "178",
+      "rawAddress": "安徽省蚌埠市",
+      "sourceRow": 180,
+      "sourceCell": "S180",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "蚌埠市",
+          "cityCode": "3403",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "179",
+      "rawAddress": "安徽省安庆市桐城市",
+      "sourceRow": 181,
+      "sourceCell": "S181",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "安庆市",
+          "cityCode": "3408",
+          "district": "桐城市",
+          "districtCode": "340881"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "180",
+      "rawAddress": "安徽省宣城市广德市",
+      "sourceRow": 182,
+      "sourceCell": "S182",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "宣城市",
+          "cityCode": "3418",
+          "district": "广德市",
+          "districtCode": "341882"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "181",
+      "rawAddress": "安徽省马鞍山市当涂县（大区）",
+      "sourceRow": 183,
+      "sourceCell": "S183",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "马鞍山市",
+          "cityCode": "3405",
+          "district": "当涂县",
+          "districtCode": "340521"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "182",
+      "rawAddress": "安徽省马鞍山市",
+      "sourceRow": 184,
+      "sourceCell": "S184",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "马鞍山市",
+          "cityCode": "3405",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "183",
+      "rawAddress": "安徽省安庆市怀宁县",
+      "sourceRow": 185,
+      "sourceCell": "S185",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "安庆市",
+          "cityCode": "3408",
+          "district": "怀宁县",
+          "districtCode": "340822"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "184",
+      "rawAddress": "安徽省六安市",
+      "sourceRow": 186,
+      "sourceCell": "S186",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "六安市",
+          "cityCode": "3415",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "185",
+      "rawAddress": "安徽省铜陵市枞阳县",
+      "sourceRow": 187,
+      "sourceCell": "S187",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "铜陵市",
+          "cityCode": "3407",
+          "district": "枞阳县",
+          "districtCode": "340722"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "186",
+      "rawAddress": "安徽省蚌埠市怀远县",
+      "sourceRow": 188,
+      "sourceCell": "S188",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "蚌埠市",
+          "cityCode": "3403",
+          "district": "怀远县",
+          "districtCode": "340321"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "187",
+      "rawAddress": "安徽省滁州市天长市",
+      "sourceRow": 189,
+      "sourceCell": "S189",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "滁州市",
+          "cityCode": "3411",
+          "district": "天长市",
+          "districtCode": "341181"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "188",
+      "rawAddress": "安徽省亳州市利辛县",
+      "sourceRow": 190,
+      "sourceCell": "S190",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "亳州市",
+          "cityCode": "3416",
+          "district": "利辛县",
+          "districtCode": "341623"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "189",
+      "rawAddress": "安徽省黄山市祁门县",
+      "sourceRow": 191,
+      "sourceCell": "S191",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "黄山市",
+          "cityCode": "3410",
+          "district": "祁门县",
+          "districtCode": "341024"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "190",
+      "rawAddress": "安徽省安庆市望江县",
+      "sourceRow": 192,
+      "sourceCell": "S192",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "安庆市",
+          "cityCode": "3408",
+          "district": "望江县",
+          "districtCode": "340827"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "191",
+      "rawAddress": "安徽省阜阳市颍上县",
+      "sourceRow": 193,
+      "sourceCell": "S193",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "阜阳市",
+          "cityCode": "3412",
+          "district": "颍上县",
+          "districtCode": "341226"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "192",
+      "rawAddress": "安徽省合肥市庐阳区",
+      "sourceRow": 194,
+      "sourceCell": "S194",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "合肥市",
+          "cityCode": "3401",
+          "district": "庐阳区",
+          "districtCode": "340103"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "193",
+      "rawAddress": "安徽省亳州市涡阳县",
+      "sourceRow": 195,
+      "sourceCell": "S195",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "亳州市",
+          "cityCode": "3416",
+          "district": "涡阳县",
+          "districtCode": "341621"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "194",
+      "rawAddress": "安徽省马鞍山市和县",
+      "sourceRow": 196,
+      "sourceCell": "S196",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "马鞍山市",
+          "cityCode": "3405",
+          "district": "和县",
+          "districtCode": "340523"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "195",
+      "rawAddress": "安徽省合肥市庐江县",
+      "sourceRow": 197,
+      "sourceCell": "S197",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "合肥市",
+          "cityCode": "3401",
+          "district": "庐江县",
+          "districtCode": "340124"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "196",
+      "rawAddress": "安徽省淮南市寿县",
+      "sourceRow": 198,
+      "sourceCell": "S198",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "淮南市",
+          "cityCode": "3404",
+          "district": "寿县",
+          "districtCode": "340422"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "197",
+      "rawAddress": "安徽省安庆市潜山市",
+      "sourceRow": 199,
+      "sourceCell": "S199",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "安庆市",
+          "cityCode": "3408",
+          "district": "潜山市",
+          "districtCode": "340882"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "198",
+      "rawAddress": "安徽省六安市金安区",
+      "sourceRow": 200,
+      "sourceCell": "S200",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "安徽省",
+          "provinceCode": "34",
+          "city": "六安市",
+          "cityCode": "3415",
+          "district": "金安区",
+          "districtCode": "341502"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "199",
+      "rawAddress": "江苏省常州市",
+      "sourceRow": 201,
+      "sourceCell": "S201",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "常州市",
+          "cityCode": "3204",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "200",
+      "rawAddress": "江苏省镇江市丹阳市",
+      "sourceRow": 202,
+      "sourceCell": "S202",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "镇江市",
+          "cityCode": "3211",
+          "district": "丹阳市",
+          "districtCode": "321181"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "201",
+      "rawAddress": "江苏省南通市海安市",
+      "sourceRow": 203,
+      "sourceCell": "S203",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "南通市",
+          "cityCode": "3206",
+          "district": "海安市",
+          "districtCode": "320685"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "202",
+      "rawAddress": "江苏省连云港市灌云县",
+      "sourceRow": 204,
+      "sourceCell": "S204",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "连云港市",
+          "cityCode": "3207",
+          "district": "灌云县",
+          "districtCode": "320723"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "203",
+      "rawAddress": "江苏省淮安市金湖县",
+      "sourceRow": 205,
+      "sourceCell": "S205",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "淮安市",
+          "cityCode": "3208",
+          "district": "金湖县",
+          "districtCode": "320831"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "204",
+      "rawAddress": "江苏省泰州市姜堰区",
+      "sourceRow": 206,
+      "sourceCell": "S206",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "泰州市",
+          "cityCode": "3212",
+          "district": "姜堰区",
+          "districtCode": "321204"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "205",
+      "rawAddress": "江苏省泰州市泰兴市",
+      "sourceRow": 207,
+      "sourceCell": "S207",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "泰州市",
+          "cityCode": "3212",
+          "district": "泰兴市",
+          "districtCode": "321283"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "206",
+      "rawAddress": "江苏省扬州市宝应县",
+      "sourceRow": 208,
+      "sourceCell": "S208",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "扬州市",
+          "cityCode": "3210",
+          "district": "宝应县",
+          "districtCode": "321023"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "207",
+      "rawAddress": "江苏省泰州市海陵区",
+      "sourceRow": 209,
+      "sourceCell": "S209",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "泰州市",
+          "cityCode": "3212",
+          "district": "海陵区",
+          "districtCode": "321202"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "208",
+      "rawAddress": "江苏省扬州市（大区）",
+      "sourceRow": 210,
+      "sourceCell": "S210",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "扬州市",
+          "cityCode": "3210",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "209",
+      "rawAddress": "江苏省泰州市靖江市",
+      "sourceRow": 211,
+      "sourceCell": "S211",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "泰州市",
+          "cityCode": "3212",
+          "district": "靖江市",
+          "districtCode": "321282"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "210",
+      "rawAddress": "江苏省南通市崇川区",
+      "sourceRow": 212,
+      "sourceCell": "S212",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "南通市",
+          "cityCode": "3206",
+          "district": "崇川区",
+          "districtCode": "320602"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "211",
+      "rawAddress": "江苏省盐城市阜宁县",
+      "sourceRow": 213,
+      "sourceCell": "S213",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "盐城市",
+          "cityCode": "3209",
+          "district": "阜宁县",
+          "districtCode": "320923"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "212",
+      "rawAddress": "江苏省南通市如皋市",
+      "sourceRow": 214,
+      "sourceCell": "S214",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "南通市",
+          "cityCode": "3206",
+          "district": "如皋市",
+          "districtCode": "320682"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "213",
+      "rawAddress": "江苏省南通市海门区+启东市",
+      "sourceRow": 215,
+      "sourceCell": "S215",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "南通市",
+          "cityCode": "3206",
+          "district": "海门区",
+          "districtCode": "320684"
+        },
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "南通市",
+          "cityCode": "3206",
+          "district": "启东市",
+          "districtCode": "320681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "214",
+      "rawAddress": "江苏省南京市",
+      "sourceRow": 216,
+      "sourceCell": "S216",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "南京市",
+          "cityCode": "3201",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "215",
+      "rawAddress": "江苏省淮安市",
+      "sourceRow": 217,
+      "sourceCell": "S217",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "淮安市",
+          "cityCode": "3208",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "216",
+      "rawAddress": "江苏省无锡市江阴市",
+      "sourceRow": 218,
+      "sourceCell": "S218",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "无锡市",
+          "cityCode": "3202",
+          "district": "江阴市",
+          "districtCode": "320281"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "217",
+      "rawAddress": "江苏省镇江市润州区",
+      "sourceRow": 219,
+      "sourceCell": "S219",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "镇江市",
+          "cityCode": "3211",
+          "district": "润州区",
+          "districtCode": "321111"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "218",
+      "rawAddress": "江苏省无锡市",
+      "sourceRow": 220,
+      "sourceCell": "S220",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "无锡市",
+          "cityCode": "3202",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "219",
+      "rawAddress": "江苏省苏州市张家港市",
+      "sourceRow": 221,
+      "sourceCell": "S221",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "苏州市",
+          "cityCode": "3205",
+          "district": "张家港市",
+          "districtCode": "320582"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "220",
+      "rawAddress": "江苏省徐州市邳州市",
+      "sourceRow": 222,
+      "sourceCell": "S222",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "徐州市",
+          "cityCode": "3203",
+          "district": "邳州市",
+          "districtCode": "320382"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "221",
+      "rawAddress": "江苏省苏州市虎丘区",
+      "sourceRow": 223,
+      "sourceCell": "S223",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "江苏省",
+          "provinceCode": "32",
+          "city": "苏州市",
+          "cityCode": "3205",
+          "district": "虎丘区",
+          "districtCode": "320505"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "222",
+      "rawAddress": "河北省邢台市广宗县",
+      "sourceRow": 224,
+      "sourceCell": "S224",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "邢台市",
+          "cityCode": "1305",
+          "district": "广宗县",
+          "districtCode": "130531"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "223",
+      "rawAddress": "河北邯郸市（大区）",
+      "sourceRow": 225,
+      "sourceCell": "S225",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "邯郸市",
+          "cityCode": "1304",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "224",
+      "rawAddress": "河北省邯郸市馆陶县",
+      "sourceRow": 226,
+      "sourceCell": "S226",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "邯郸市",
+          "cityCode": "1304",
+          "district": "馆陶县",
+          "districtCode": "130433"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "225",
+      "rawAddress": "河北省唐山市",
+      "sourceRow": 227,
+      "sourceCell": "S227",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "唐山市",
+          "cityCode": "1302",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "226",
+      "rawAddress": "河北省邯郸市大名县",
+      "sourceRow": 228,
+      "sourceCell": "S228",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "邯郸市",
+          "cityCode": "1304",
+          "district": "大名县",
+          "districtCode": "130425"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "227",
+      "rawAddress": "河北省邯郸市肥乡区",
+      "sourceRow": 229,
+      "sourceCell": "S229",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "邯郸市",
+          "cityCode": "1304",
+          "district": "肥乡区",
+          "districtCode": "130407"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "228",
+      "rawAddress": "河北省邢台市临西县",
+      "sourceRow": 230,
+      "sourceCell": "S230",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "邢台市",
+          "cityCode": "1305",
+          "district": "临西县",
+          "districtCode": "130535"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "229",
+      "rawAddress": "河北省唐山市迁安市",
+      "sourceRow": 231,
+      "sourceCell": "S231",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "唐山市",
+          "cityCode": "1302",
+          "district": "迁安市",
+          "districtCode": "130283"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "230",
+      "rawAddress": "河北省石家庄市辛集市",
+      "sourceRow": 232,
+      "sourceCell": "S232",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "石家庄市",
+          "cityCode": "1301",
+          "district": "辛集市",
+          "districtCode": "130181"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "231",
+      "rawAddress": "河北省邯郸市魏县",
+      "sourceRow": 233,
+      "sourceCell": "S233",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "邯郸市",
+          "cityCode": "1304",
+          "district": "魏县",
+          "districtCode": "130434"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "232",
+      "rawAddress": "河北省保定市涿州市（大区）",
+      "sourceRow": 234,
+      "sourceCell": "S234",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "河北省",
+          "provinceCode": "13",
+          "city": "保定市",
+          "cityCode": "1306",
+          "district": "涿州市",
+          "districtCode": "130681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "233",
+      "rawAddress": "浙江省嘉兴市海宁市",
+      "sourceRow": 235,
+      "sourceCell": "S235",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "嘉兴市",
+          "cityCode": "3304",
+          "district": "海宁市",
+          "districtCode": "330481"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "234",
+      "rawAddress": "浙江省绍兴市诸暨市（大区）",
+      "sourceRow": 236,
+      "sourceCell": "S236",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "绍兴市",
+          "cityCode": "3306",
+          "district": "诸暨市",
+          "districtCode": "330681"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "235",
+      "rawAddress": "浙江省绍兴市柯桥区",
+      "sourceRow": 237,
+      "sourceCell": "S237",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "绍兴市",
+          "cityCode": "3306",
+          "district": "柯桥区",
+          "districtCode": "330603"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "236",
+      "rawAddress": "浙江省台州市",
+      "sourceRow": 238,
+      "sourceCell": "S238",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "台州市",
+          "cityCode": "3310",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "237",
+      "rawAddress": "浙江省金华市东阳市",
+      "sourceRow": 239,
+      "sourceCell": "S239",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "金华市",
+          "cityCode": "3307",
+          "district": "东阳市",
+          "districtCode": "330783"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "238",
+      "rawAddress": "浙江省宁波市鄞州区",
+      "sourceRow": 240,
+      "sourceCell": "S240",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "浙江省",
+          "provinceCode": "33",
+          "city": "宁波市",
+          "cityCode": "3302",
+          "district": "鄞州区",
+          "districtCode": "330212"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "239",
+      "rawAddress": "重庆市巴南区",
+      "sourceRow": 241,
+      "sourceCell": "S241",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "重庆市",
+          "provinceCode": "50",
+          "city": "重庆市",
+          "cityCode": "5001",
+          "district": "巴南区",
+          "districtCode": "500113"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "240",
+      "rawAddress": "重庆市荣昌区",
+      "sourceRow": 242,
+      "sourceCell": "S242",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "重庆市",
+          "provinceCode": "50",
+          "city": "重庆市",
+          "cityCode": "5001",
+          "district": "荣昌区",
+          "districtCode": "500153"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "241",
+      "rawAddress": "重庆市秀山土家族苗族自治县",
+      "sourceRow": 243,
+      "sourceCell": "S243",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "重庆市",
+          "provinceCode": "50",
+          "city": "重庆市",
+          "cityCode": "5002",
+          "district": "秀山土家族苗族自治县",
+          "districtCode": "500241"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "242",
+      "rawAddress": "重庆市北碚区",
+      "sourceRow": 244,
+      "sourceCell": "S244",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "重庆市",
+          "provinceCode": "50",
+          "city": "重庆市",
+          "cityCode": "5001",
+          "district": "北碚区",
+          "districtCode": "500109"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "243",
+      "rawAddress": "陕西省汉中市",
+      "sourceRow": 245,
+      "sourceCell": "S245",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "陕西省",
+          "provinceCode": "61",
+          "city": "汉中市",
+          "cityCode": "6107",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "244",
+      "rawAddress": "陕西省榆林市神木市",
+      "sourceRow": 246,
+      "sourceCell": "S246",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "陕西省",
+          "provinceCode": "61",
+          "city": "榆林市",
+          "cityCode": "6108",
+          "district": "神木市",
+          "districtCode": "610881"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "245",
+      "rawAddress": "贵州省黔东南苗族侗族自治州天柱县",
+      "sourceRow": 247,
+      "sourceCell": "S247",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "贵州省",
+          "provinceCode": "52",
+          "city": "黔东南苗族侗族自治州",
+          "cityCode": "5226",
+          "district": "天柱县",
+          "districtCode": "522627"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "246",
+      "rawAddress": "广东省湛江市徐闻县",
+      "sourceRow": 248,
+      "sourceCell": "S248",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "广东省",
+          "provinceCode": "44",
+          "city": "湛江市",
+          "cityCode": "4408",
+          "district": "徐闻县",
+          "districtCode": "440825"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "247",
+      "rawAddress": "广东省佛山市",
+      "sourceRow": 249,
+      "sourceCell": "S249",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "广东省",
+          "provinceCode": "44",
+          "city": "佛山市",
+          "cityCode": "4406",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "248",
+      "rawAddress": "广东省汕头市（大区）",
+      "sourceRow": 250,
+      "sourceCell": "S250",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "广东省",
+          "provinceCode": "44",
+          "city": "汕头市",
+          "cityCode": "4405",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "249",
+      "rawAddress": "广西百色市隆林各族自治县",
+      "sourceRow": 251,
+      "sourceCell": "S251",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "广西壮族自治区",
+          "provinceCode": "45",
+          "city": "百色市",
+          "cityCode": "4510",
+          "district": "隆林各族自治县",
+          "districtCode": "451031"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "250",
+      "rawAddress": "福建省南平市浦城县",
+      "sourceRow": 252,
+      "sourceCell": "S252",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "福建省",
+          "provinceCode": "35",
+          "city": "南平市",
+          "cityCode": "3507",
+          "district": "浦城县",
+          "districtCode": "350722"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "251",
+      "rawAddress": "福建省福州市长乐区",
+      "sourceRow": 253,
+      "sourceCell": "S253",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "福建省",
+          "provinceCode": "35",
+          "city": "福州市",
+          "cityCode": "3501",
+          "district": "长乐区",
+          "districtCode": "350112"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "252",
+      "rawAddress": "福建省泉州市",
+      "sourceRow": 254,
+      "sourceCell": "S254",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "福建省",
+          "provinceCode": "35",
+          "city": "泉州市",
+          "cityCode": "3505",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "253",
+      "rawAddress": "山东省临沂市兰山区",
+      "sourceRow": 255,
+      "sourceCell": "S255",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "山东省",
+          "provinceCode": "37",
+          "city": "临沂市",
+          "cityCode": "3713",
+          "district": "兰山区",
+          "districtCode": "371302"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "254",
+      "rawAddress": "山东省济宁市（大区）",
+      "sourceRow": 256,
+      "sourceCell": "S256",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "山东省",
+          "provinceCode": "37",
+          "city": "济宁市",
+          "cityCode": "3708",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "255",
+      "rawAddress": "山东省泰安市泰山区",
+      "sourceRow": 257,
+      "sourceCell": "S257",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "山东省",
+          "provinceCode": "37",
+          "city": "泰安市",
+          "cityCode": "3709",
+          "district": "泰山区",
+          "districtCode": "370902"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "256",
+      "rawAddress": "山东省临沂市兰陵县",
+      "sourceRow": 258,
+      "sourceCell": "S258",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "山东省",
+          "provinceCode": "37",
+          "city": "临沂市",
+          "cityCode": "3713",
+          "district": "兰陵县",
+          "districtCode": "371324"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "257",
+      "rawAddress": "山东省菏泽市曹县",
+      "sourceRow": 259,
+      "sourceCell": "S259",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "山东省",
+          "provinceCode": "37",
+          "city": "菏泽市",
+          "cityCode": "3717",
+          "district": "曹县",
+          "districtCode": "371721"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "258",
+      "rawAddress": "山东省临沂市沂南县",
+      "sourceRow": 260,
+      "sourceCell": "S260",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "山东省",
+          "provinceCode": "37",
+          "city": "临沂市",
+          "cityCode": "3713",
+          "district": "沂南县",
+          "districtCode": "371321"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "259",
+      "rawAddress": "山东省聊城市茌平区",
+      "sourceRow": 261,
+      "sourceCell": "S261",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "山东省",
+          "provinceCode": "37",
+          "city": "聊城市",
+          "cityCode": "3715",
+          "district": "茌平区",
+          "districtCode": "371503"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "260",
+      "rawAddress": "山东省菏泽市成武县",
+      "sourceRow": 262,
+      "sourceCell": "S262",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "山东省",
+          "provinceCode": "37",
+          "city": "菏泽市",
+          "cityCode": "3717",
+          "district": "成武县",
+          "districtCode": "371723"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "261",
+      "rawAddress": "山西省长治市",
+      "sourceRow": 263,
+      "sourceCell": "S263",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "山西省",
+          "provinceCode": "14",
+          "city": "长治市",
+          "cityCode": "1404",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "262",
+      "rawAddress": "山西省长治市黎城县",
+      "sourceRow": 264,
+      "sourceCell": "S264",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "山西省",
+          "provinceCode": "14",
+          "city": "长治市",
+          "cityCode": "1404",
+          "district": "黎城县",
+          "districtCode": "140426"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "263",
+      "rawAddress": "海南省海口市（大区）",
+      "sourceRow": 265,
+      "sourceCell": "S265",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "海南省",
+          "provinceCode": "46",
+          "city": "海口市",
+          "cityCode": "4601",
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "264",
+      "rawAddress": "北京市",
+      "sourceRow": 266,
+      "sourceCell": "S266",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "北京市",
+          "provinceCode": "11",
+          "city": "北京市",
+          "cityCode": null,
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "265",
+      "rawAddress": "天津市",
+      "sourceRow": 267,
+      "sourceCell": "S267",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "city",
+          "province": "天津市",
+          "provinceCode": "12",
+          "city": "天津市",
+          "cityCode": null,
+          "district": null,
+          "districtCode": null
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "266",
+      "rawAddress": "上海市崇明区",
+      "sourceRow": 268,
+      "sourceCell": "S268",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "上海市",
+          "provinceCode": "31",
+          "city": "上海市",
+          "cityCode": "3101",
+          "district": "崇明区",
+          "districtCode": "310151"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "267",
+      "rawAddress": "蒙自市（大区）",
+      "sourceRow": 269,
+      "sourceCell": "S269",
+      "isRegionalHub": true,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "云南省",
+          "provinceCode": "53",
+          "city": "红河哈尼族彝族自治州",
+          "cityCode": "5325",
+          "district": "蒙自市",
+          "districtCode": "532503"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "brand": "合家美宅",
+      "seq": "268",
+      "rawAddress": "云南省曲靖市罗平县",
+      "sourceRow": 270,
+      "sourceCell": "S270",
+      "isRegionalHub": false,
+      "note": null,
+      "areas": [
+        {
+          "level": "district",
+          "province": "云南省",
+          "provinceCode": "53",
+          "city": "曲靖市",
+          "cityCode": "5303",
+          "district": "罗平县",
+          "districtCode": "530324"
+        }
+      ],
+      "unresolved": []
+    }
+  ]
+}
