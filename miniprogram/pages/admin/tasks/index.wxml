@@ -49,7 +49,7 @@
           </view>
         </view>
         <view wx:if="{{form.type!=='manual'}}" class="selected-task-type">{{types[typeIndex].label}} · 按业务记录统计</view>
-        <label class="task-field"><text class="task-label">责任人</text><picker class="task-select" range="{{staff}}" range-key="name" value="{{assigneeIndex}}" disabled="{{submitting}}" bindchange="selectAssignee"><view class="picker">{{form.assigneeId?staff[assigneeIndex].name:'请选择责任人'}}</view></picker></label>
+        <label class="task-field"><text class="task-label">责任人</text><picker class="task-select" range="{{assigneeChoices}}" range-key="name" value="{{form.assigneeId&&!membersFailed?assigneeIndex+1:0}}" disabled="{{submitting||!staff.length}}" bindchange="selectAssignee"><view class="picker">{{membersFailed?'成员名单未加载':form.assigneeId?staff[assigneeIndex].name:assigneeNeedsReselect?'请重新选择责任人':'请选择责任人'}}</view></picker></label>
         <text wx:if="{{!staff.length}}" class="hint">{{membersFailed?'成员列表未加载成功，请下拉重试':'组织暂无成员，请先在成员与权限页添加'}}</text>
         <label class="task-field"><text class="task-label">截止日期</text><picker class="task-select" mode="date" value="{{form.due}}" start="{{period}}-01" end="{{periodEnd}}" disabled="{{submitting}}" bindchange="field" data-key="due"><view class="picker">{{form.due}}</view></picker></label>
         <label class="task-field" wx:if="{{form.type!=='manual'}}"><text class="task-label">目标值（{{types[typeIndex].unit}}）</text><input class="task-input" name="target" value="{{form.target}}" data-key="target" bindinput="field" disabled="{{submitting}}" type="digit" placeholder="请输入目标值"/></label>
