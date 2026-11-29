@@ -74,6 +74,7 @@ const httpStub = {
 };
 let orgRows = [{ userId: 147, postId: 2122228713521225730, name: '荣先生', roleCode: 'boss', active: true }];
 let orgFail = false;
+let historicalTasks = [];
 let orgStaffCalls = 0;
 function orgApiStub() {
   // 对齐生产实测：GET /platform/org/staff?orgId=121 → 200，230 字节（荣先生一行 ACTIVE）
@@ -82,7 +83,7 @@ function orgApiStub() {
 function perfApiStub() {
   return {
     tasks: {
-      list: () => httpStub.__req('GET', '/franchise/performance/tasks', {}).then(() => []),
+      list: () => httpStub.__req('GET', '/franchise/performance/tasks', {}).then(() => historicalTasks),
       create: (data, key) => httpStub.__req('POST', '/franchise/performance/tasks', data, { 'Idempotency-Key': key }).then(() => ({ id: '1', replayed: false })),
       archives: () => httpStub.__req('GET', '/franchise/performance/tasks/archives', {}).then(() => ({ archives: [] }))
     },
@@ -185,16 +186,20 @@ function setDeep(target, dotPath, value) {
   // 4) 成员加载失败（org/staff 网络错误）→ 引导文案准确
   toasts = []; calls.length = 0;
   orgFail = true;
+  historicalTasks = [{id:'t1',assigneeUserId:'147',assigneeName:'上月已有任务的员工',period:pageInstance.data.period,title:'历史任务',type:'manual',status:'OPEN'}];
   pageInstance.resetTaskForm();
   await pageInstance.refresh();
   await new Promise(r => setTimeout(r, 30));
   pageInstance.submitTask({ detail: { value: { title: 'undefined' } } });
   await new Promise(r => setTimeout(r, 10));
+  ok('名单失败时历史任务仍显示但不作为派发人员', pageInstance.data.rows.length===1&&pageInstance.data.staff.length===0&&!pageInstance.data.form.assigneeId);
+  ok('名单失败且有历史任务，不发送派发', !calls.some(c=>c.method==='POST'));
   ok('成员加载失败时 toast=成员列表未加载成功，请重试', toasts[0] === '成员列表未加载成功，请重试', JSON.stringify(toasts));
 
   // 5) sales 岗（无 platform:org:query）：看不到团队 tab、team 请求落回本人视角、不调 org/staff
   toasts = []; calls.length = 0;
   orgFail = false;
+  historicalTasks = [];
   orgRows = [];
   storage['zs-api-posts-v1'] = [{ postId: '9', roleCode: 'sales', orgId: 120 }];
   pageInstance.resetTaskForm();

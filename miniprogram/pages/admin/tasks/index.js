@@ -107,16 +107,18 @@ Page({
     try {
       // 团队范围仅管理者可见可查——sales 等岗位点「团队任务」会被后端 1_116_000_000 拒绝，改落本人视角
       const view = requested === 'archive' ? 'archive' : requested === 'team' && canManage ? 'team' : requested === 'member' ? 'member' : 'mine';
-      const [raw, members] = await Promise.all([
+      const [raw, roster] = await Promise.all([
         P.loadTasks(period, view, this.requestedMemberStaffId || undefined),
-        canManage ? P.loadMembers().catch(() => { this.membersFailed = true; return P.memberView([]); }) : Promise.resolve([])
+        canManage ? P.loadMembers().then(staff=>({staff,failed:false})).catch(()=>({staff:[],failed:true}))
+          : Promise.resolve({staff:[],failed:false})
       ]);
       if(!alive())return;
-      const staff = members.length ? members : raw.map(r => ({ id: r.assigneeUserId, name: r.assigneeName, dept: r.assigneeDept }));
+      const staff=roster.staff;
+      const displayStaff=staff.length?staff:raw.map(r=>({id:r.assigneeUserId,name:r.assigneeName,dept:r.assigneeDept}));
       this.apiStaff = staff;
       const archive = view === 'archive' ? P.archiveView(await P.api.tasks.archives(period)) : null;
       if(!alive())return;
-      const rows = taskRows(raw, staff);
+      const rows = taskRows(raw, displayStaff);
       if(this.messageTaskId)rows.sort((a,b)=>Number(String(b.id)===this.messageTaskId)-Number(String(a.id)===this.messageTaskId));
       const myName = this.data.myName || '当前成员';
       const title = view === 'mine' ? myName + ' · 我的绩效' : view === 'member' ? myName + ' · 绩效目标'
@@ -136,11 +138,10 @@ Page({
         types: P.TYPES,
         goalRows: ['mine', 'member'].includes(view) ? rows : [],
         canArchive: view === 'team' && raw.length > 0,
-        staff, archive: archive ? this.displayArchive(archive, staff) : null,
+        staff, archive: archive ? this.displayArchive(archive, displayStaff) : null,
         messageTaskId:this.messageTaskId||'',platPerf: true,
-        membersFailed: !!this.membersFailed
+        membersFailed: roster.failed
       });
-      this.membersFailed = false;
       // 组织仅一名成员（如老板自测门店）时预选责任人，避免「请选择责任人」死路
       if (view === 'team' && canManage && staff.length === 1 && !this.data.form.assigneeId) {
         this.setData({ assigneeIndex: 0, 'form.assigneeId': staff[0].id });
