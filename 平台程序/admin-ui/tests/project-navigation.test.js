@@ -385,15 +385,75 @@ test('用户和部门仅来自后端授权路由，菜单管理始终不进入�
   assert.deepEqual(values(menus(), '/system/dept'), ['/system/dept'])
 })
 
-test('总部六组导航保持所有授权页面地址，组织与权限排第二且最多两层', () => {
-  const input = [base[0], { path: '/platform-org', children: [leaf('onboard', '组织管理')] }, { path: '/system', children: [leaf('user', '用户管理')] }, { path: '/training', children: [leaf('courses', '课程管理'), leaf('materials', '资料库')] }, leaf('/platform-task-ops', '任务与积分核对'), leaf('/platform-pricing', '定价管理'), { path: '/infra', children: [leaf('config', '配置管理')] }]
-  const grouped = helpers.groupPlatformNavigation(input)
-  assert.deepEqual(Array.from(grouped, r => r.meta.title), ['工作台', '组织与权限', '课程培训', '运营与积分', '定价与套餐', '系统与审计'])
-  assert.deepEqual(Array.from(grouped[1].children, r => r.path), ['/platform-org/onboard', '/system/user'])
-  assert.ok(grouped.every(r => !r.children || r.children.every(c => c.path.startsWith('/') && !c.children)))
-  assert.equal(helpers.searchProjectMenus(grouped, '资料库')[0].value, '/training/materials')
-  assert.equal(input[1].children[0].path, 'onboard')
+test('总部侧栏为总部、品牌和加盟商提供独立路由，原组织链接继续可用', () => {
+  const onboard = { ...leaf('onboard', '组织管理'), component: () => {} }
+  const input = [
+    { path: '/platform-org', meta: {}, children: [onboard] },
+    { path: '/system', meta: {}, children: [leaf('user'), leaf('role'), leaf('dept')] },
+    {
+      path: '/training',
+      meta: {},
+      children: [leaf('courses', '课程管理'), leaf('materials', '资料库')]
+    },
+    { path: '/infra', meta: {}, children: [leaf('config', '配置管理')] }
+  ]
+  const can = ([permission]) =>
+    ['platform:org:onboard', 'platform:operations:query', 'platform:org-point:price:query'].includes(
+      permission
+    )
+  const registered = helpers.buildPlatformMenus([], input, can)
+  const routes = registered.find((route) => route.path === '/platform-org').children
+  assert.deepEqual(
+    Array.from(routes, (route) => [route.path, route.props?.organizationView]),
+    [
+      ['onboard', undefined],
+      ['headquarters', 'headquarters'],
+      ['brands', 'brands'],
+      ['franchises', 'franchises']
+    ]
+  )
+  assert.ok(routes.every((route) => route.component === onboard.component))
+  assert.ok(routes.every((route) => route.meta.noCache))
+  const grouped = helpers.groupPlatformNavigation(helpers.buildPlatformMenus(base, registered, can))
+  assert.deepEqual(
+    Array.from(grouped, (route) => route.meta.title),
+    ['工作台', '组织与权限', '课程培训', '运营与积分', '定价与套餐', '系统与审计']
+  )
+  assert.deepEqual(
+    Array.from(grouped[1].children, (route) => [route.path, route.meta.title]),
+    [
+      ['/platform-org/headquarters', '总部平台'],
+      ['/platform-org/brands', '品牌与名录'],
+      ['/platform-org/franchises', '加盟商管理'],
+      ['/system/user', '后台账号'],
+      ['/system/role', '角色权限'],
+      ['/system/dept', '内部部门']
+    ]
+  )
+  assert.ok(
+    grouped.every(
+      (route) =>
+        !route.children ||
+        route.children.every((child) => child.path.startsWith('/') && !child.children)
+    )
+  )
+  assert.deepEqual(values(grouped, '品牌'), ['/platform-org/brands'])
+  assert.deepEqual(values(grouped, '资料库'), ['/training/materials'])
+  assert.deepEqual(values(grouped, '/platform-org/onboard'), [])
+  assert.deepEqual(Array.from(input[0].children, (route) => route.path), ['onboard'])
 })
+
+test('组织分入口同时依赖后台下发的组织路由和组织开通权限', () => {
+  const authorized = [{ path: '/platform-org', meta: {}, children: [leaf('onboard')] }]
+  const denied = helpers.buildPlatformMenus(base, authorized, () => false)
+  assert.deepEqual(Array.from(denied[1].children, (route) => route.path), ['onboard'])
+  assert.deepEqual(values(helpers.groupPlatformNavigation(denied), '总部平台'), [])
+  const noRoute = helpers.buildPlatformMenus(base, [], (permissions) =>
+    permissions.includes('platform:org:onboard')
+  )
+  assert.deepEqual(Array.from(noRoute, (route) => route.path), ['/'])
+})
+
 test('无权限的分组不补造菜单，未来授权页面仍保留入口', () => {
   const grouped = helpers.groupPlatformNavigation([base[0], leaf('/future/page', '未来模块')])
   assert.deepEqual(Array.from(grouped, r => r.meta.title), ['工作台', '其他功能'])

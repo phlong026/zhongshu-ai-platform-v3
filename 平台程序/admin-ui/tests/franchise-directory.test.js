@@ -121,6 +121,24 @@ const file = (name) =>
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   })
 const eventFile = (value) => ({ target: { files: value ? [value] : [] } })
+test('点击品牌按品牌 ID 查询，从第一页开始，清除后恢复全部名录', async () => {
+  const params = []
+  const { state } = loadView('FranchiseDirectoryPanel.vue', {
+    getFranchiseDirectory: async (value) => {
+      params.push(value)
+      return { list: [], total: 0 }
+    }
+  })
+  state.pageNo.value = 3
+  state.filterByBrand({ brandId: '9007199254740993', brandName: '示例品牌' })
+  await vue.nextTick()
+  assert.equal(params[0].brandId, '9007199254740993')
+  assert.equal(params[0].pageNo, 1)
+  state.filterByBrand(null)
+  await vue.nextTick()
+  assert.equal(params[1].brandId, undefined)
+})
+
 const region = {
   code: '420116',
   level: 'district',

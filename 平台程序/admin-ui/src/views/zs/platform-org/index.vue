@@ -2,7 +2,7 @@
   <div class="zs-page">
     <div class="zs-page-header">
       <div>
-        <h1 class="zs-page-title">组织管理</h1>
+        <h1 class="zs-page-title">{{ pageTitle }}</h1>
       </div>
     </div>
 
@@ -11,17 +11,32 @@
       :class="{ 'onboard-card--directory': mode === 'directory' || mode === 'franchise-directory' }"
     >
       <el-tabs v-model="mode" @tab-change="changeMode">
-        <el-tab-pane label="已开通组织" name="directory" :disabled="submitting">
-          <OrgDirectory v-if="mode === 'directory'" @create="startFranchiseOnboarding" />
+        <el-tab-pane
+          v-if="organizationView !== 'brands'"
+          :label="directoryLabel"
+          name="directory"
+          :disabled="submitting"
+        >
+          <OrgDirectory v-if="mode === 'directory'" :org-type="directoryType" @create="openOnboarding" />
         </el-tab-pane>
-        <el-tab-pane label="加盟商名录" name="franchise-directory" :disabled="submitting">
+        <el-tab-pane
+          v-if="!organizationView || organizationView === 'brands'"
+          label="加盟商名录"
+          name="franchise-directory"
+          :disabled="submitting"
+        >
           <FranchiseDirectoryPanel
             v-if="mode === 'franchise-directory'"
             @open-account="openDirectoryAccount"
             @busy="submitting = $event"
           />
         </el-tab-pane>
-        <el-tab-pane label="加盟门店开通" name="franchise" :disabled="submitting">
+        <el-tab-pane
+          v-if="organizationView !== 'headquarters'"
+          label="加盟门店开通"
+          name="franchise"
+          :disabled="submitting"
+        >
           <el-radio-group
             v-model="onboardSource"
             :disabled="submitting"
@@ -223,7 +238,7 @@
             />
             <el-alert
               v-if="!franchiseResult.reusedOrg"
-              title="新组织尚未开通 AI 能力，请在“组织列表 → 详情 → 能力开通”中设置。"
+              title="新组织尚未开通 AI 能力，请在“加盟商管理 → 详情 → 能力开通”中设置。"
               type="info"
               :closable="false"
               class="result-alert"
@@ -231,7 +246,12 @@
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="其他组织开通" name="legacy" :disabled="submitting">
+        <el-tab-pane
+          v-if="!organizationView || organizationView === 'headquarters'"
+          label="总部组织开通"
+          name="legacy"
+          :disabled="submitting"
+        >
           <el-form
             ref="legacyFormRef"
             :model="legacyForm"
@@ -278,7 +298,7 @@
 
 <script lang="ts" setup>
 import { onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { getAreaTree } from '@/api/system/area'
 import OrgDirectory from './OrgDirectory.vue'
@@ -307,7 +327,22 @@ import {
 
 defineOptions({ name: 'PlatformOrgOnboard' })
 
-const mode = ref('directory')
+const props = defineProps<{ organizationView?: 'headquarters' | 'brands' | 'franchises' }>()
+const views = {
+  headquarters: '总部平台',
+  brands: '品牌与名录',
+  franchises: '加盟商管理'
+}
+const pageTitle = props.organizationView ? views[props.organizationView] : '组织管理'
+const directoryType =
+  props.organizationView === 'headquarters'
+    ? 'headquarters'
+    : props.organizationView === 'franchises'
+      ? 'store'
+      : undefined
+const directoryLabel =
+  directoryType === 'headquarters' ? '总部组织' : directoryType === 'store' ? '已开通加盟商' : '已开通组织'
+const mode = ref(props.organizationView === 'brands' ? 'franchise-directory' : 'directory')
 const onboardSource = ref('directory')
 const initialDirectoryRecord = ref<DirectoryItem | null>(null)
 const submitting = ref(false)
@@ -520,10 +555,10 @@ async function submitLegacy() {
   }
 }
 
-function startFranchiseOnboarding() {
+function openOnboarding() {
   initialDirectoryRecord.value = null
   onboardSource.value = 'directory'
-  mode.value = 'franchise'
+  mode.value = directoryType === 'headquarters' ? 'legacy' : 'franchise'
 }
 
 function changeMode() {
@@ -627,9 +662,13 @@ watch(
 
 watch(() => [franchiseForm.adminMobile, franchiseForm.remark], clearCredentialResult)
 
-onMounted(loadAreas)
+onMounted(() => {
+  if (directoryType !== 'headquarters') void loadAreas()
+})
 onDeactivated(handleDeactivated)
 onBeforeRouteLeave(handleRouteLeave)
+// 参数变化也会按 fullPath 重建页面，开通期间保留当前交付结果。
+onBeforeRouteUpdate(handleRouteLeave)
 onBeforeUnmount(handleDeactivated)
 </script>
 

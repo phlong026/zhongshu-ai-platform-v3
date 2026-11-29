@@ -131,6 +131,7 @@
       <el-alert v-if="tableError" :title="tableError" type="error" :closable="false" />
       <el-table native-scrollbar v-if="tab === 'members'" :data="tableRows" empty-text="暂无成员">
         <el-table-column prop="name" label="姓名" min-width="100" />
+        <el-table-column prop="login_name" label="登录账号" min-width="155" show-overflow-tooltip />
         <el-table-column prop="mobile" label="手机号" min-width="140" />
         <el-table-column prop="roles" label="岗位" min-width="160" />
         <el-table-column prop="teams" label="部门" min-width="110" />
@@ -276,7 +277,7 @@ import {
   type OrganizationDetail
 } from '@/api/zs/platform-org'
 
-const props = defineProps<{ detail: OrganizationDetail }>()
+const props = defineProps<{ detail: OrganizationDetail; initialTab?: 'overview' | 'members' }>()
 const emit = defineEmits<{ changed: [value: OrganizationDetail] }>()
 const current = ref(props.detail)
 const organization = computed(() => current.value.organization)
@@ -299,7 +300,7 @@ const memberTotal = ref<number | null>(null)
 const summaryError = ref('')
 const wideSummary = useMediaQuery('(min-width: 760px)')
 const summaryColumns = computed(() => (wideSummary.value ? 2 : 1))
-const tab = ref('overview')
+const tab = ref<string>(props.initialTab ?? 'overview')
 const tableTab = computed(() => ['members', 'points', 'generations', 'audits'].includes(tab.value))
 const tableRows = ref<Record<string, any>[]>([])
 const tableTotal = ref(0),
@@ -367,12 +368,15 @@ async function loadSummary() {
   summaryError.value = ''
   const results = await Promise.allSettled([
     getOrganizationPoints(organization.value.orgId),
-    getOrganizationSection(organization.value.orgId, 'members')
+    tab.value === 'members'
+      ? undefined
+      : getOrganizationSection(organization.value.orgId, 'members')
   ])
   if (results[0].status === 'fulfilled') points.value = results[0].value
   else summaryError.value = errorText(results[0].reason)
-  if (results[1].status === 'fulfilled') memberTotal.value = results[1].value.total
-  else summaryError.value = errorText(results[1].reason)
+  if (results[1].status === 'fulfilled') {
+    if (results[1].value) memberTotal.value = results[1].value.total
+  } else summaryError.value = errorText(results[1].reason)
 }
 function changeTab() {
   page.value = 1
@@ -403,6 +407,7 @@ async function loadTable(section: string) {
     if (expected === generation) {
       tableRows.value = result.list
       tableTotal.value = result.total
+      if (section === 'members') memberTotal.value = result.total
     }
   } catch (e) {
     if (expected === generation) tableError.value = errorText(e)
@@ -451,7 +456,10 @@ async function saveState() {
     saving.value = false
   }
 }
-onMounted(loadSummary)
+onMounted(() => {
+  void loadSummary()
+  if (tab.value === 'members') void loadTable(tab.value)
+})
 </script>
 
 <style scoped>

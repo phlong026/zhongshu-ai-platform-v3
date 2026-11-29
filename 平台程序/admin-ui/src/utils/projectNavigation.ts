@@ -114,6 +114,12 @@ const platformPermissions: Record<string, string> = {
   audit: 'platform:ops:audit:query'
 }
 
+const platformOrganizationViews = [
+  { path: 'headquarters', title: '总部平台', icon: 'ep:office-building' },
+  { path: 'brands', title: '品牌与名录', icon: 'ep:collection-tag' },
+  { path: 'franchises', title: '加盟商管理', icon: 'ep:shop' }
+]
+
 export function buildPlatformMenus(
   base: AppRouteRecordRaw[],
   authorized: AppRouteRecordRaw[],
@@ -143,6 +149,30 @@ export function buildPlatformMenus(
           }
         ]
       : []
+  const support = supportMenus(authorized).map((route) => {
+    if (route.path !== '/platform-org' || !can(['platform:org:onboard'])) return route
+    const onboard = route.children?.find(
+      (child) => fullPath(route.path, child.path) === '/platform-org/onboard'
+    )
+    if (!onboard) return route
+    return {
+      ...route,
+      // 分入口沿用已获授权的组织页面。旧链接仍可打开完整目录。
+      children: [
+        // KeepAlive 按组件名匹配，旧入口与分入口共用页面，也要关闭缓存。
+        ...(route.children || []).map((child) =>
+          child === onboard ? { ...child, meta: { ...child.meta, noCache: true } } : child
+        ),
+        ...platformOrganizationViews.map(({ path, title, icon }) => ({
+          ...onboard,
+          path,
+          name: `PlatformOrg${capitalize(path)}`,
+          props: { organizationView: path },
+          meta: { ...onboard.meta, title, icon, noCache: true }
+        }))
+      ]
+    }
+  })
   return [
     ...base.filter((route) => route.path === '/'),
     ...(base.some((route) => route.path === '/') && can(['platform:announcement:query'])
@@ -157,7 +187,7 @@ export function buildPlatformMenus(
       ? [{path:'/platform-task-ops',name:'PlatformTaskOperationsEntry',meta:{title:'任务与积分核对',icon:'ep:finished'}}]
       : []),
     ...operations,
-    ...supportMenus(authorized)
+    ...support
   ]
 }
 
@@ -228,16 +258,38 @@ export function groupPlatformNavigation(routes: AppRouteRecordRaw[]): AppRouteRe
     }
   }
   visit(routes)
+  const organizationPaths = platformOrganizationViews.map(({ path }) => `/platform-org/${path}`)
+  const hasOrganizationViews = leaves.some((route) => organizationPaths.includes(route.path))
+  const organizationTools: Record<string, string> = {
+    '/system/user': '后台账号',
+    '/system/role': '角色权限',
+    '/system/dept': '内部部门'
+  }
   const groups = [
-    { key: 'organization', title: '组织与权限', icon: 'ep:user-filled', paths: ['/platform-org/onboard', '/system/user', '/system/role', '/system/dept'] },
+    {
+      key: 'organization',
+      title: '组织与权限',
+      icon: 'ep:user-filled',
+      paths: [
+        ...(hasOrganizationViews ? organizationPaths : ['/platform-org/onboard']),
+        ...Object.keys(organizationTools)
+      ]
+    },
     { key: 'training', title: '课程培训', icon: 'ep:reading', paths: ['/training/courses', '/training/materials'] },
     { key: 'operations', title: '运营与积分', icon: 'ep:coin', paths: ['/platform-task-ops', '/platform-ops/wallets', '/platform-ops/orders', '/platform-ops/ledger', '/platform-ops/anomalies'] },
     { key: 'pricing', title: '定价与套餐', icon: 'ep:price-tag', paths: ['/platform-pricing', '/platform-ops/plans'] },
     { key: 'system', title: '系统与审计', icon: 'ep:setting', paths: ['/infra/config', '/infra/file/file', '/infra/file/file-config', '/system/log/operate-log', '/system/log/login-log', '/platform-ops/audit', '/infra/log/api-access-log', '/infra/log/api-error-log'] }
   ]
   const used = new Set<string>(['/index', '/platform-announcements'])
+  if (hasOrganizationViews) used.add('/platform-org/onboard')
   const result = groups.flatMap(group => {
-    const children = group.paths.flatMap(path => { const route = leaves.find(r => r.path === path); if (!route) return []; used.add(path); return [route] })
+    const children = group.paths.flatMap((path) => {
+      const route = leaves.find((leaf) => leaf.path === path)
+      if (!route) return []
+      used.add(path)
+      const title = organizationTools[path]
+      return [title ? { ...route, meta: { ...route.meta, title } } : route]
+    })
     return children.length ? [{ path: `/navigation-${group.key}`, name: `PlatformNavigation${capitalize(group.key)}`, meta: { title: group.title, icon: group.icon, alwaysShow: true }, children }] : []
   })
   const other = leaves.filter(route => !used.has(route.path))

@@ -84,8 +84,8 @@ export const getOrganizationPage = (params: {
 }): Promise<{ list: Organization[]; total: number }> =>
   request.get({ url: `${base}/directory`, params })
 
-export const getOrganizationDetail = (id: number): Promise<OrganizationDetail> =>
-  request.get({ url: `${base}/directory/${id}` })
+export const getOrganizationDetail = (id: number | string): Promise<OrganizationDetail> =>
+  request.get({ url: `${base}/directory/${encodeURIComponent(id)}` })
 
 export const getOrganizationPoints = (id: number): Promise<Record<string, string | null>> =>
   request.get({ url: `${base}/directory/${id}/points` })

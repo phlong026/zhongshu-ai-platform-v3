@@ -20,7 +20,7 @@ function loadModel() {
   return module.exports
 }
 
-function loadOnboardView({ onboardFranchise }) {
+function loadOnboardView({ onboardFranchise, organizationView } = {}) {
   const filename = path.join(root, 'src/views/zs/platform-org/index.vue')
   const descriptor = parse(fs.readFileSync(filename, 'utf8'), { filename }).descriptor
   const script = compileScript(descriptor, { id: 'franchise-onboard-real-sfc' }).content
@@ -52,6 +52,9 @@ function loadOnboardView({ onboardFranchise }) {
         'vue-router': {
           onBeforeRouteLeave(callback) {
             hooks.beforeRouteLeave = callback
+          },
+          onBeforeRouteUpdate(callback) {
+            hooks.beforeRouteUpdate = callback
           }
         },
         'element-plus': {
@@ -83,11 +86,32 @@ function loadOnboardView({ onboardFranchise }) {
     }
   })
   return {
-    state: module.exports.default.setup({}, { expose() {} }),
+    state: module.exports.default.setup({ organizationView }, { expose() {} }),
     hooks,
     messages
   }
 }
+
+test('侧栏入口打开各自组织范围和开通流程，兼容旧目录', () => {
+  const hq = loadOnboardView({ organizationView: 'headquarters' }).state
+  assert.equal(hq.directoryType, 'headquarters')
+  assert.equal(hq.mode.value, 'directory')
+  hq.openOnboarding()
+  assert.equal(hq.mode.value, 'legacy')
+
+  const brands = loadOnboardView({ organizationView: 'brands' }).state
+  assert.equal(brands.mode.value, 'franchise-directory')
+
+  const stores = loadOnboardView({ organizationView: 'franchises' }).state
+  assert.equal(stores.directoryType, 'store')
+  assert.equal(stores.mode.value, 'directory')
+  stores.openOnboarding()
+  assert.equal(stores.mode.value, 'franchise')
+
+  const legacy = loadOnboardView().state
+  assert.equal(legacy.directoryType, undefined)
+  assert.equal(legacy.mode.value, 'directory')
+})
 
 test('加盟商开通 API 区分预览和正式开通并保留旧组织接口', () => {
   const api = source('src/api/zs/platform-org.ts')
@@ -242,6 +266,7 @@ test('真实总部SFC路由守卫在pending时阻止离页，完成交付后才�
   await Promise.resolve()
   assert.equal(state.submitting.value, true)
   assert.equal(hooks.beforeRouteLeave(), false)
+  assert.equal(hooks.beforeRouteUpdate(), false)
   assert.equal(state.franchiseResult.value, null)
   assert.match(messages.warning[0], /开通处理中/)
 
@@ -263,7 +288,7 @@ test('真实总部SFC路由守卫在pending时阻止离页，完成交付后才�
   await submitting
   assert.equal(state.franchiseResult.value.initialPassword, 'FIXTURE-ONLY-********')
   const delivered = state.franchiseResult.value
-  assert.equal(hooks.beforeRouteLeave(), true)
+  assert.equal(hooks.beforeRouteUpdate(), true)
   assert.equal(delivered.initialPassword, null)
   assert.equal(state.franchiseResult.value, null)
 })
@@ -293,7 +318,7 @@ test('复制内容仅使用正式开通响应，新账号和复用账号文案�
 test('页面使用地区树、防抖预览、拼音校正、一键复制与敏感结果离页清理', () => {
   const page = source('src/views/zs/platform-org/index.vue')
   assert.match(page, /加盟门店开通/)
-  assert.match(page, /其他组织开通/)
+  assert.match(page, /总部组织开通/)
   assert.match(page, /getAreaTree/)
   assert.match(page, /previewFranchise/)
   assert.match(page, /setTimeout/)
