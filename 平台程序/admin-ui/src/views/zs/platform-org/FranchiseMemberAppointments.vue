@@ -55,7 +55,7 @@
               v-for="person in receiversFor(item.domain)"
               :key="person.userId"
               :value="person.userId"
-              :label="`${person.name} · ${person.roleName || roleLabel(person.roleCode)}`"
+              :label="receiverLabel(item.domain, person)"
             />
           </el-select>
           <p v-if="!receiversFor(item.domain).length">
@@ -178,6 +178,7 @@ import {
   revokeMemberAppointment,
   updateMemberAppointment,
   type MemberAppointment,
+  type MemberHandoverCandidate,
   type MemberHandoverPreview
 } from '@/api/zs/member-appointments'
 import { isCurrentGeneration, postGeneration, type PlatformId } from '@/utils/platformIdentity'
@@ -406,6 +407,13 @@ async function revoke(post: MemberAppointment) {
 
 function receiversFor(domain: string) {
   return preview.value?.candidatesByDomain[domain] ?? []
+}
+
+function receiverLabel(domain: string, person: MemberHandoverCandidate) {
+  const label = `${person.name} · ${person.roleName || roleLabel(person.roleCode)}`
+  if (domain !== 'franchise-crm') return label
+  const group = person.teamName || (person.teamId ? '分组名称待核对' : '全店（不分组）')
+  return `${label} · ${group}`
 }
 
 async function startHandover() {

@@ -29,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -731,7 +732,10 @@ public class CustomerService {
         return staffPostService.listActivePosts(toUserId).stream()
                 .filter(p2 -> p2.getOrgId() == orgId)
                 .filter(p2 -> HANDOVER_RECEIVER_ROLES.contains(p2.getRoleCode()))
-                .findFirst().orElse(null);
+                // Keep the same ordering as the headquarters preview, including ties in creation time.
+                .min(Comparator.comparing(StaffPostDO::getCreateTime, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(StaffPostDO::getId))
+                .orElse(null);
     }
 
     /**

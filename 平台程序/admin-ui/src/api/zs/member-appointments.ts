@@ -25,6 +25,7 @@ export interface MemberHandoverCandidate {
   roleCode: string
   roleName: string
   teamId: string | null
+  teamName?: string | null
 }
 
 export interface MemberHandoverPreview {

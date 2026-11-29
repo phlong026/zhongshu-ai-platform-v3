@@ -198,7 +198,8 @@ test('离职交接按业务域核对接收岗位，无合格接收人时禁止�
             name: '员工丙',
             roleCode: 'sales-lead',
             roleName: '现行角色名',
-            teamId: null
+            teamId: '71',
+            teamName: '甲组'
           }
         ],
         'franchise-engineering': [
@@ -213,6 +214,16 @@ test('离职交接按业务域核对接收岗位，无合格接收人时禁止�
   })
   await state.open()
   await state.startHandover()
+  const [candidate] = state.receiversFor('franchise-crm')
+  assert.equal(state.receiverLabel('franchise-crm', candidate), '员工丙 · 现行角色名 · 甲组')
+  assert.equal(
+    state.receiverLabel('franchise-crm', { ...candidate, teamId: null, teamName: null }),
+    '员工丙 · 现行角色名 · 全店（不分组）'
+  )
+  assert.equal(
+    state.receiverLabel('franchise-crm', { ...candidate, teamName: null }),
+    '员工丙 · 现行角色名 · 分组名称待核对'
+  )
   assert.equal(state.canSubmitHandover.value, false)
   state.receivers.value['franchise-crm'] = '54'
   await state.saveHandover()

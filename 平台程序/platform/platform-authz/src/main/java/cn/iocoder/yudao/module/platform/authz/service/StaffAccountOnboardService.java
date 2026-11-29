@@ -57,7 +57,8 @@ public class StaffAccountOnboardService {
     public record MemberCandidate(String userId, String name, String mobile, String username) { }
     public record MemberAppointment(String postId, String userId, String roleCode, String roleName,
                                     String teamId, String teamName, boolean manageable) { }
-    public record HandoverCandidate(String userId, String name, String roleCode, String roleName, String teamId) { }
+    public record HandoverCandidate(String userId, String name, String roleCode, String roleName,
+                                    String teamId, String teamName) { }
 
     private static final String ACTIVE_TEAMS = """
             FROM pf_org_unit t
@@ -117,16 +118,18 @@ public class StaffAccountOnboardService {
                 TenantContextHolder.getRequiredTenantId(), orgId, userId);
     }
 
+    // For each eligible user, preserve the same oldest-post order as CRM's findReceiverPost.
     public List<HandoverCandidate> headquartersHandoverCandidates(long orgId, long fromUserId) {
         return jdbc.query("""
-                SELECT p.user_id::text, u.nickname, p.role_code, COALESCE(r.name,p.role_code), p.team_id::text
+                SELECT p.user_id::text, u.nickname, p.role_code, COALESCE(r.name,p.role_code), p.team_id::text, t.name
                 FROM pf_staff_post p
                 JOIN system_users u ON u.id=p.user_id AND u.tenant_id=? AND u.deleted=0 AND u.status=0
                 LEFT JOIN system_role r ON r.code=p.role_code AND r.tenant_id=u.tenant_id AND r.deleted=0
+                LEFT JOIN system_dept t ON t.id=p.team_id AND t.tenant_id=u.tenant_id AND t.deleted=0
                 WHERE p.org_id=? AND p.status='ACTIVE' AND p.user_id<>?
-                ORDER BY u.nickname, p.user_id, p.role_code
+                ORDER BY u.nickname, p.user_id, p.create_time, p.id, r.id
                 """, (row, index) -> new HandoverCandidate(row.getString(1), row.getString(2), row.getString(3),
-                row.getString(4), row.getString(5)), TenantContextHolder.getRequiredTenantId(), orgId, fromUserId);
+                row.getString(4), row.getString(5), row.getString(6)), TenantContextHolder.getRequiredTenantId(), orgId, fromUserId);
     }
 
     public void requireHeadquartersDeparture(long orgId, long userId) {
