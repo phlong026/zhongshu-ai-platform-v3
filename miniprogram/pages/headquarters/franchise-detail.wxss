@@ -29,7 +29,7 @@
 .fd-point text { position: absolute; bottom: 12rpx; left: 50%; transform: translateX(-50%); font-size: 21rpx; color: #6e452b; }
 .fd-line { position: absolute; height: 3rpx; width: 18%; background: #ab815e; transform-origin: left center; }
 .fd-months { position: relative; height: 32rpx; }
-.fd-months text { position: absolute; transform: translateX(-50%); font-size: 22rpx; color: #786f65; }
+.fd-months text { position: absolute; transform: translateX(-50%); white-space: nowrap; font-size: 22rpx; color: #786f65; }
 .fd-service { display: flex; align-items: center; gap: 16rpx; padding: 22rpx 0; border-bottom: 1rpx solid #f0ece7; }
 .fd-icon { width: 44rpx; height: 44rpx; flex: none; }
 .fd-tool { flex: 1; min-width: 0; }
