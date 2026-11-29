@@ -2,8 +2,8 @@ package cn.iocoder.yudao.module.platform.authz.service;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
-import cn.iocoder.yudao.module.platform.org.FranchiseAccountNaming;
 import cn.iocoder.yudao.module.platform.org.AccountDisplay;
+import cn.iocoder.yudao.module.platform.org.FranchiseAccountNaming;
 import cn.iocoder.yudao.module.platform.org.InitialAccountPassword;
 import cn.iocoder.yudao.module.platform.org.MemberRolePolicy;
 import cn.iocoder.yudao.module.platform.org.OrgService;
@@ -26,8 +26,9 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.module.platform.authz.enums.PlatformAuthzErrorCodes.ORG_SCOPE_FORBIDDEN;
 import static cn.iocoder.yudao.module.platform.authz.enums.PlatformAuthzErrorCodes.POST_NOT_USABLE;
 import static cn.iocoder.yudao.module.platform.org.enums.PlatformOrgErrorCodes.*;
+import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.USER_MOBILE_EXISTS;
 
-/** 门店负责人和有组织开通权限的总部超级管理员可配置门店员工独立账号。 */
+/** 创建总部或门店员工登录账号，分配组织岗位并登记首次改密。 */
 @Service
 public class StaffAccountOnboardService {
     @Resource private StaffPostService posts;
@@ -91,7 +92,7 @@ public class StaffAccountOnboardService {
     private Result openAccount(long orgId, Long requestedUserId, String name, String mobile, String roleCode,
                                Long teamId, long operatorUserId, Long operatorPostId) {
         MemberRolePolicy.requireEmployeeRole(roleCode);
-        if (mobile == null || !mobile.matches("1\\d{10}")) throw new IllegalArgumentException("请输入11位员工手机号");
+        validateMobile(mobile);
         var person = naming.person(name);
         long tenant = TenantContextHolder.getRequiredTenantId();
         units.lockOrgKeyForOnboard("franchise-mobile:" + tenant + ":" + mobile);
@@ -109,6 +110,35 @@ public class StaffAccountOnboardService {
             if (!directory.userUsable(userId)) throw exception(STAFF_GLOBAL_RESUME_FORBIDDEN);
         }
         Parent parent = parent(tenant, orgId);
+        return persistAccount(tenant, orgId, userId, person, mobile, roleCode, teamId, operatorUserId, parent);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Result openHeadquarters(long orgId, String name, String mobile, String roleCode, long operatorUserId) {
+        if (!"hq-admin".equals(roleCode) && !"finance".equals(roleCode)) {
+            throw exception(POST_NOT_ALLOWED_FOR_ORG).setMessage("总部独立开户仅支持总部管理员和财务岗位");
+        }
+        validateMobile(mobile);
+        var person = naming.person(name);
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        units.lockOrgKeyForOnboard("franchise-mobile:" + tenant + ":" + mobile);
+        units.lockOrgKeyForOnboard("franchise-staff-login:" + tenant);
+        // 与组织状态变更协议同序加锁，在新用户完成开户之前保留已校验的组织状态。
+        units.lockOrgForShare(orgId);
+        List<String> names = jdbc.queryForList("""
+                SELECT d.name FROM pf_org_unit o JOIN system_dept d ON d.id=o.dept_id
+                WHERE o.dept_id=? AND o.kind='ORG' AND o.org_type='headquarters' AND o.status='ACTIVE'
+                  AND d.tenant_id=? AND d.parent_id=0 AND d.status=0 AND d.deleted=0
+                FOR SHARE OF d
+                """, String.class, orgId, tenant);
+        if (names.isEmpty()) throw exception(ORG_SCOPE_FORBIDDEN).setMessage("只能在本租户启用的总部组织开通账号");
+        if (directory.userIdByMobile(mobile) != null) throw exception(USER_MOBILE_EXISTS);
+        var parent = new Parent("headquarters-" + orgId, names.get(0), "", "", "", "", "");
+        return persistAccount(tenant, orgId, null, person, mobile, roleCode, null, operatorUserId, parent);
+    }
+
+    private Result persistAccount(long tenant, long orgId, Long userId, FranchiseAccountNaming.Person person,
+                                  String mobile, String roleCode, Long teamId, long operatorUserId, Parent parent) {
         boolean reusedUser = userId != null;
         List<Existing> existing = userId == null ? List.of() : jdbc.query(
                 "SELECT account_id,login_name,org_name FROM pf_franchise_account WHERE tenant_id=? AND org_id=? AND user_id=?",
@@ -190,6 +220,10 @@ public class StaffAccountOnboardService {
         if (jdbc.queryForList(sql, Long.class, tenant, orgId).isEmpty()) {
             throw new ServiceException(404, "加盟门店不存在或未启用");
         }
+    }
+
+    private static void validateMobile(String mobile) {
+        if (mobile == null || !mobile.matches("1\\d{10}")) throw new IllegalArgumentException("请输入11位员工手机号");
     }
 
     private Parent parent(long tenant, long orgId) {

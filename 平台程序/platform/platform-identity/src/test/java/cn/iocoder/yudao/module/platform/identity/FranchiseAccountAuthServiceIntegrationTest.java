@@ -79,6 +79,10 @@ import static cn.iocoder.yudao.module.platform.identity.enums.PlatformIdentityEr
 import static cn.iocoder.yudao.module.platform.identity.enums.PlatformIdentityErrorCodes.ACCOUNT_INITIAL_PASSWORD_EXPIRED;
 import static cn.iocoder.yudao.module.platform.identity.enums.PlatformIdentityErrorCodes.STAFF_NOT_ENROLLED;
 import static cn.iocoder.yudao.module.platform.identity.enums.PlatformIdentityErrorCodes.WECHAT_ALREADY_BOUND_OTHER;
+import static cn.iocoder.yudao.module.platform.authz.enums.PlatformAuthzErrorCodes.ORG_SCOPE_FORBIDDEN;
+import static cn.iocoder.yudao.module.platform.org.enums.PlatformOrgErrorCodes.POST_NOT_ALLOWED_FOR_ORG;
+import static cn.iocoder.yudao.module.platform.org.enums.PlatformOrgErrorCodes.ROLE_NOT_CONFIGURED;
+import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.USER_MOBILE_EXISTS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -510,6 +514,88 @@ class FranchiseAccountAuthServiceIntegrationTest extends PlatformPgIntegrationTe
         var reused = staffAccountOnboardService.open(boss.orgId(), employee.userId(), "张三", "13900108881", "journey-sales", null, boss.adminUserId(), boss.postId());
         assertThat(reused.accountId()).isEqualTo(employee.accountId());assertThat(reused.initialPassword()).isNull();
         assertThat(loadUser(employee.userId()).getPassword()).isEqualTo(savedPassword);
+    }
+
+    @Test
+    void headquartersAdministratorAndFinanceUseIndependentAccountsAndChangeTheirInitialPasswords() {
+        long orgId = staffOnboardOrg(tenantId, "headquarters", 0L, 0, 0, "ACTIVE");
+        directory.roleIdsByCode.put("hq-admin", 503L);
+        directory.roleIdsByCode.put("finance", 504L);
+        var admin = staffAccountOnboardService.openHeadquarters(orgId, "刘敏", "13900107821", "hq-admin", 9L);
+        var finance = staffAccountOnboardService.openHeadquarters(orgId, "李芳", "13900107822", "finance", 9L);
+
+        assertThat(admin.userId()).isNotEqualTo(finance.userId());
+        assertThat(admin.initialPassword()).isNotEqualTo(finance.initialPassword());
+        for (var account : List.of(admin, finance)) {
+            assertThat(account.reusedUser()).isFalse();
+            assertThat(account.initialPassword()).hasSize(16);
+            assertThat(account.toString()).doesNotContain(account.initialPassword());
+            assertThat(account.aliases()).contains(account.name(), account.loginName(), "众墅之家总部");
+            var initial = service.loginByName(account.loginName(), account.initialPassword(), null);
+            assertThat(initial.requirePasswordChange()).isTrue();
+            assertThat(initial.token()).isNull();
+            var changed = service.login(account.accountId(), account.initialPassword(), "StaffSecure2026!");
+            assertThat(changed.requirePasswordChange()).isFalse();
+            assertThat(changed.userId()).isEqualTo(account.userId());
+            assertThat(changed.preferredPostId()).isEqualTo(account.postId());
+            var active = staffPostService.findActivePost(account.userId(), account.postId()).orElseThrow();
+            assertThat(active.orgId()).isEqualTo(orgId);
+            assertThat(active.roleCode()).isEqualTo(account.roleCode());
+            assertThat(directory.userRoleIds(account.userId())).containsExactly(directory.roleIdByCode(account.roleCode()));
+            assertThat(staffPostService.getPost(account.postId()).orElseThrow().getCreatedBy()).isEqualTo(9L);
+        }
+        String savedHash = loadUser(admin.userId()).getPassword();
+        assertCode(() -> staffAccountOnboardService.openHeadquarters(orgId, "刘敏", admin.mobile(), "finance", 9L),
+                USER_MOBILE_EXISTS.getCode());
+        assertThat(loadUser(admin.userId()).getPassword()).isEqualTo(savedHash);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_staff_post WHERE user_id=?", Integer.class, admin.userId()))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void staffOnboardRejectsUnsupportedRolesAndAnyOrganizationOutsideTheActiveTenantHeadquartersRoot() {
+        long orgId = staffOnboardOrg(tenantId, "headquarters", 0L, 0, 0, "ACTIVE");
+        long storeId = staffOnboardOrg(tenantId, "store", 0L, 0, 0, "ACTIVE");
+        long nestedId = staffOnboardOrg(tenantId, "headquarters", orgId, 0, 0, "ACTIVE");
+        long foreignId = staffOnboardOrg(tenantId + 1_000_000_000L, "headquarters", 0L, 0, 0, "ACTIVE");
+        long disabledUnit = staffOnboardOrg(tenantId, "headquarters", 0L, 0, 0, "DISABLED");
+        long disabledDept = staffOnboardOrg(tenantId, "headquarters", 0L, 1, 0, "ACTIVE");
+        long deletedDept = staffOnboardOrg(tenantId, "headquarters", 0L, 0, 1, "ACTIVE");
+        String mobile = "13900107823";
+        assertCode(() -> staffAccountOnboardService.openHeadquarters(orgId, "刘敏", mobile, "boss", 9L),
+                POST_NOT_ALLOWED_FOR_ORG.getCode());
+        for (long invalidOrgId : List.of(storeId, nestedId, foreignId, disabledUnit, disabledDept, deletedDept)) {
+            assertCode(() -> staffAccountOnboardService.openHeadquarters(invalidOrgId, "刘敏", mobile, "finance", 9L),
+                    ORG_SCOPE_FORBIDDEN.getCode());
+        }
+        assertThat(directory.userIdByMobile(mobile)).isNull();
+    }
+
+    @Test
+    void staffOnboardRollsBackTheNewUserWhenHeadquartersRoleIsUnavailable() {
+        long orgId = staffOnboardOrg(tenantId, "headquarters", 0L, 0, 0, "ACTIVE");
+        directory.roleIdsByCode.remove("hq-admin");
+        String mobile = "13900107824";
+        assertCode(() -> staffAccountOnboardService.openHeadquarters(orgId, "刘敏", mobile, "hq-admin", 9L),
+                ROLE_NOT_CONFIGURED.getCode());
+        assertThat(directory.userIdByMobile(mobile)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE org_id=?", Integer.class, orgId))
+                .isZero();
+    }
+
+    private long staffOnboardOrg(long tenant, String type, long parentId, int status, int deleted, String unitStatus) {
+        jdbc.update("INSERT INTO pf_org_type(code,domain,name) VALUES ('headquarters','test','总部') ON CONFLICT DO NOTHING");
+        jdbc.update("""
+                INSERT INTO pf_post_template(role_code,domain,org_types,line,lead) VALUES
+                ('hq-admin','test','headquarters','management',FALSE),('finance','test','headquarters,store','finance',FALSE)
+                ON CONFLICT DO NOTHING
+                """);
+        long id = IDS.incrementAndGet();
+        jdbc.update("INSERT INTO system_dept(id,tenant_id,parent_id,name,status,deleted) VALUES (?,?,?,'众墅之家总部',?,?)",
+                id, tenant, parentId, status, deleted);
+        jdbc.update("INSERT INTO pf_org_unit(dept_id,kind,org_id,org_type,status) VALUES (?,'ORG',?,?,?)",
+                id, id, type, unitStatus);
+        return id;
     }
 
     @Test

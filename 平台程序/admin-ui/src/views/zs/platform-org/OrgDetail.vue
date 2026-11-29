@@ -98,10 +98,16 @@
         </section>
       </el-tab-pane>
       <el-tab-pane label="成员与岗位" name="members">
+        <HeadquartersStaffAccount
+          v-if="tab === 'members' && canOpenHeadquartersAccount"
+          :key="organization.orgId"
+          :org-id="organization.orgId"
+          @created="refreshMembers"
+        />
         <FranchiseMemberAccount
           v-if="tab === 'members' && canManage && organization.orgType === 'store' && organization.status === 'ACTIVE'"
           :org-id="organization.orgId"
-          @created="loadTable('members')"
+          @created="refreshMembers"
         />
       </el-tab-pane>
       <el-tab-pane
@@ -287,6 +293,7 @@ import OrganizationCapabilityPanel from './OrganizationCapabilityPanel.vue'
 import FranchiseMemberAccount from './FranchiseMemberAccount.vue'
 import { organizationBrandText } from './franchiseAccountForm'
 import FranchiseCustomers from './FranchiseCustomers.vue'
+import HeadquartersStaffAccount from './HeadquartersStaffAccount.vue'
 import {
   getOrganizationOperationsAudit,
   type OrganizationProfile
@@ -306,7 +313,15 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: [value: OrganizationDetail] }>()
 const current = ref(props.detail)
 const organization = computed(() => current.value.organization)
-const canManage = computed(() => useUserStore().getRoles.includes('super_admin'))
+const userStore = useUserStore()
+const canManage = computed(() => userStore.getRoles.includes('super_admin'))
+const canOpenHeadquartersAccount = computed(
+  () =>
+    canManage.value &&
+    organization.value.orgType === 'headquarters' &&
+    organization.value.status === 'ACTIVE' &&
+    (userStore.getPermissions.has('platform:org:onboard') || userStore.getPermissions.has('*:*:*'))
+)
 const canCreditOrganization = computed(
   () =>
     canManage.value &&
@@ -414,6 +429,10 @@ function changeTab() {
 async function refreshPoints() {
   await loadSummary()
   if (tab.value === 'points') await loadTable('points')
+}
+async function refreshMembers() {
+  page.value = 1
+  await Promise.all([loadSummary(), loadTable('members')])
 }
 async function loadTable(section: string) {
   if (!['members', 'points', 'generations', 'audits'].includes(section)) return
