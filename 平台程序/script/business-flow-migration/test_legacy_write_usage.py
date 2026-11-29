@@ -30,12 +30,14 @@ class LegacyWriteUsageTest(unittest.TestCase):
         result = self.run_logs(
             line("/admin-api/franchise/customers/9007199254740999/follows", status=409)
             + line("/app-api/franchise/design-policies", status=403)
+            + line("/admin-api/franchise/customers/9007199254740999/budget-confirmation", status=409)
             + line("/admin-api/franchise/design-policies/current", method="GET")
             + line("/admin-api/franchise/customers/1/follows", when="21/Nov/2026:00:00:00 +0800")
             + line("/admin-api/franchise/customers/1/schemes", status=200),
             line("/admin-api/franchise/design-pricing-policies", status=200)
             + line("/admin-api/franchise/design-policies", method="GET"))
-        self.assertEqual(result["observedLegacyWriteRequests"], 3)
+        self.assertEqual(result["observedLegacyWriteRequests"], 4)
+        self.assertEqual(result["sources"]["api"]["routes"]["customer-budget-confirmation-write"]["httpStatus"], {"409": 1})
         self.assertEqual(result["observedSchemeReplayRequests"], 1)
         self.assertEqual(result["sources"]["api"]["routes"]["customer-follow-write"]["httpStatus"], {"409": 1})
         self.assertEqual(result["result"], "MATCHES_FOUND")
