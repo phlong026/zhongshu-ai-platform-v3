@@ -64,7 +64,8 @@ test('所有加盟商岗位和总部代表岗位都能从我的打开公告列�
     assert.ok(profileText.indexOf('公司公告') < profileText.indexOf('学习培训'));
     assert.ok(profileText.indexOf('公司公告') < profileText.indexOf('消息'));
     assert.ok(profileText.indexOf('学习培训') < profileText.indexOf('帮助与反馈'));
-    assert.ok(profileText.indexOf('账号与隐私') < profileText.indexOf('退出登录'));
+    const accountEntry = role === 'hq-admin' ? '设置' : '账号与隐私';
+    assert.ok(profileText.includes(accountEntry) && profileText.indexOf(accountEntry) < profileText.indexOf('退出登录'));
     if (orgType === 'store') {
       const rendered = flat(env.render(page));
       const sections = rendered.map(node => node.attrs?.class || '');

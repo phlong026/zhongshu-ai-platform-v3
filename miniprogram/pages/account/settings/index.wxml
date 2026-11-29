@@ -1,0 +1,9 @@
+<brand-header title="设置" back="{{true}}"/>
+<view wx:if="{{allowed}}" class="account">
+  <view class="card">
+    <button class="row" bindtap="openPrivacy">
+      <image class="row-icon" src="/assets/account-shield.jpg" mode="aspectFit"/>
+      <text class="grow">账号与隐私</text><text class="arrow">›</text>
+    </button>
+  </view>
+</view>

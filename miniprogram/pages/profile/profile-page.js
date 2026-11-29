@@ -14,6 +14,7 @@ const TEAM = { 'sales-lead': ['业务团队', 'business-team'], 'project-manager
 const account = (view, extra = '') => '/pages/account/index?view=' + view + extra;
 const ACTIONS = {
   login: () => account('login'), profile: () => account('profile'), messages: () => account('messages'),
+  settings: () => '/pages/account/settings/index',
   announcements: () => '/pages/account/announcements/index',
   performance: (engineering, id, owner) => '/pages/admin/tasks/index?view=' + (owner ? 'team' : 'mine'),
   identity: () => account('identity'), help: () => account('help'), privacy: () => account('privacy'), policy: () => account('policy'), agreement: () => account('agreement'),
@@ -196,6 +197,7 @@ module.exports = function (tabIndex) {
       let target = d.url;
       if (!target) {
         const action = d.action || (ACTIONS[d.view] ? d.view : ''), eng = this.data.engineeringProfile;
+        if (action === 'settings' && (!this.data.headquartersProfile || this.__profileKey !== profileScope())) return;
         if (action === 'storeMap' && !this.data.showStoreMap || action === 'performance' && this.data.showAdminMap) return;
         if (['services','selection','academy'].includes(action) && !this.data.showStoreServices) return;
         target = ACTIONS[action] ? ACTIONS[action](eng, d.id || (action === 'course' ? this.data.courseId : ''), this.data.ownerProfile) : d.view ? account(d.view, d.id ? '&id=' + encodeURIComponent(d.id) : '') : '';

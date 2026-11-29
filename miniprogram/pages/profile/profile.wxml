@@ -1,6 +1,6 @@
 <template name="profile">
 <view class="page profile-page {{nested?'profile-nested':''}} {{headquartersProfile?'profile-headquarters':''}}">
-  <brand-header title="我的" divider="{{true}}" branded="{{true}}"/>
+  <brand-header title="我的" fixed="{{headquartersProfile}}" divider="{{true}}" branded="{{true}}"/>
   <view class="content">
     <view wx:if="{{loggedIn}}" class="profile-card">
       <block wx:if="{{headquartersProfile}}">
@@ -128,13 +128,22 @@
         <text class="row-body">{{loggedIn&&!headquartersProfile?'账号与隐私':'隐私政策'}}</text><view class="chevron"/>
       </button>
     </view>
-    <view wx:if="{{headquartersProfile}}" class="hq-profile-utilities">
-      <button bindtap="openHeadquartersQuery">业务查询</button>
-      <button data-action="messages" bindtap="open">消息<text wx:if="{{unread>0}}" class="hq-unread-count">{{unread>99?'99+':unread}}</text></button>
-      <button data-action="privacy" bindtap="open">账号与隐私</button>
-      <button bindtap="logout">退出登录</button>
+    <view wx:if="{{headquartersProfile}}" class="section service-section">
+      <button class="service-row" bindtap="openHeadquartersQuery">
+        <image src="/assets/account-chart.jpg" mode="aspectFit"/>
+        <text class="row-body">业务查询</text><view class="chevron"/>
+      </button>
+      <button class="service-row" data-action="messages" bindtap="open">
+        <image src="/assets/account-message.jpg" mode="aspectFit"/>
+        <text class="row-body">消息</text>
+        <text wx:if="{{unread>0}}" class="message-count">{{unread>99?'99+':unread}}</text><view class="chevron"/>
+      </button>
+      <button class="service-row" data-action="settings" bindtap="open">
+        <image src="/assets/settings.png" mode="aspectFit"/>
+        <text class="row-body">设置</text><view class="chevron"/>
+      </button>
     </view>
-    <button wx:if="{{loggedIn&&!headquartersProfile}}" class="section profile-logout" bindtap="logout">退出登录</button>
+    <button wx:if="{{loggedIn}}" class="section profile-logout" bindtap="logout">退出登录</button>
   </view>
 </view>
 </template>

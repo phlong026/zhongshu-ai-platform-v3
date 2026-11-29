@@ -454,7 +454,7 @@ test('总部我的使用真实资料与四个现有入口，切回总部财务�
  assert.equal(services[1].attrs['data-admin'],'账号与岗位');
  assert.equal(services[2].attrs['data-action'],'storeMap');
  assert.equal(services[3].attrs['data-admin'],'公告管理');
- for(const action of ['profile','identity','messages','privacy','policy','learning'])assert(nodes.some(n=>n.tag==='button'&&n.attrs['data-action']===action),action);
+ for(const action of ['profile','identity','messages','settings','policy','learning'])assert(nodes.some(n=>n.tag==='button'&&n.attrs['data-action']===action),action);
  assert(nodes.some(n=>n.tag==='button'&&n.attrs.bindtap==='logout'));
  assert(!nodes.some(n=>n.attrs?.['data-url']?.includes('api-members')));
  assert(allText(nodes.filter(n=>hasClass(n,'continue'))).includes('继续学习'));
@@ -481,4 +481,96 @@ test('总部课程缺失不使用示例课，未开始和完成课程的入口�
   rows=[liveCourse(completed)];page.onShow();await flush();
   assert(allText(render(profileMarkup(),page.data)).includes(label));
  }
+});
+
+test('总部我的可逐行进入业务查询、未读消息、设置和账号隐私，退出需二次确认', async () => {
+  const env = await setup('hq-admin', url => url === '/platform/messages/center/summary' ? { count: 105 } : undefined);
+  const post = { ...env.post, orgType: 'headquarters' };
+  env.auth.savePosts([post]);
+  const profile = await env.open('/pages/profile/index');
+  const click = async selector => {
+    const control = await (await env.runtime.currentPage()).$(selector);
+    assert.ok(control, selector);
+    await control.tap();
+    await flush();
+    return getCurrentPages().at(-1);
+  };
+  const rows = flatten(render(profileMarkup(), profile.data));
+  const buttons = rows.filter(n => n.tag === 'button');
+  const byAction = action => buttons.find(n => n.attrs['data-action'] === action);
+  assert.equal(rows.find(n => n.tag === 'brand-header').attrs.fixed, true);
+  assert.ok(hasClass(buttons.find(n => n.attrs.bindtap === 'openHeadquartersQuery'), 'service-row'));
+  assert.ok(hasClass(byAction('messages'), 'service-row'));
+  assert.ok(hasClass(byAction('settings'), 'service-row'));
+  assert.ok(allText([byAction('messages')]).includes('99+'));
+  assert.equal(byAction('privacy'), undefined);
+  assert.equal(buttons.at(-1).attrs.bindtap, 'logout');
+  assert.ok(hasClass(buttons.at(-1), 'profile-logout'));
+  assert.equal((await click('[bindtap="openHeadquartersQuery"]')).route, 'pages/headquarters/index');
+  await env.runtime.callWxMethod('navigateBack');
+  assert.equal((await click('[data-action="messages"]')).data.view, 'messages');
+  await env.runtime.callWxMethod('navigateBack');
+  const settings = await click('[data-action="settings"]');
+  assert.equal(settings.route, 'pages/account/settings/index');
+  assert.equal((await click('[bindtap="openPrivacy"]')).data.view, 'privacy');
+  await env.runtime.callWxMethod('navigateBack', { delta: 2 });
+  const http = require('../miniprogram/api/http');
+  let confirmation;
+  wx.showModal = options => { confirmation = options; };
+  await click('[bindtap="logout"]');
+  assert.equal(confirmation.title, '退出登录');
+  confirmation.success({ cancel: true });
+  assert.ok(http.token());
+  assert.equal(getCurrentPages().at(-1), profile);
+  await click('[bindtap="logout"]');
+  confirmation.success({ confirm: true });
+  assert.equal(http.token(), '');
+  assert.equal(env.auth.currentApiPost(), null);
+  assert.equal(getCurrentPages().at(-1).data.loggedIn, false);
+});
+
+test('切换账号或岗位后旧设置和待确认的退出操作失效，其余岗位保留原个人页', async () => {
+  const env = await setup('hq-admin');
+  const hq = { ...env.post, orgType: 'headquarters' };
+  env.auth.savePosts([hq]);
+  const profile = await env.open('/pages/profile/index');
+  let confirmation;
+  wx.showModal = options => { confirmation = options; };
+  profile.logout();
+  const settings = await env.open('/pages/account/settings/index');
+  const replacement = { ...hq, postId: 'other', userId: '8', roleCode: 'finance' };
+  env.auth.saveLogin({ accessToken: 'second-test-session', userId: '8' });
+  env.auth.savePosts([replacement]);
+  env.auth.switchPost(replacement.postId);
+  confirmation.success({ confirm: true });
+  assert.equal(env.auth.currentApiPost()?.postId, replacement.postId);
+  settings.openPrivacy();
+  await flush();
+  assert.equal(getCurrentPages().at(-1).route, 'pages/profile/index');
+  for (const post of [replacement, { ...replacement, orgType: 'store', roleCode: 'engineer' }]) {
+    env.auth.savePosts([post]);
+    const current = await env.open('/pages/profile/index');
+    const nodes = flatten(render(profileMarkup(), current.data));
+    const actions = nodes.filter(n => n.tag === 'button').map(n => n.attrs['data-action']);
+    assert.ok(actions.includes('privacy') && actions.includes('messages'));
+    assert.ok(!actions.includes('settings'));
+    assert.ok(!nodes.find(n => n.tag === 'brand-header').attrs.fixed);
+    const stale = await env.open('/pages/account/settings/index');
+    assert.equal(stale.route, 'pages/profile/index');
+  }
+});
+
+test('总部设置拒绝失配的选中岗位、账号和租户', async () => {
+  const env = await setup('hq-admin');
+  const post = { ...env.post, orgType: 'headquarters' };
+  for (const [savedPost, selected] of [
+    [post, 'revoked-post'],
+    [{ ...post, userId: 'another-user' }, post.postId],
+    [{ ...post, tenantId: 'another-tenant' }, post.postId]
+  ]) {
+    env.auth.savePosts([savedPost]);
+    env.auth.switchPost(selected);
+    const current = await env.open('/pages/account/settings/index');
+    assert.equal(current.route, 'pages/profile/index');
+  }
 });

@@ -67,6 +67,3 @@
 .profile-headquarters .course-status{font-size:25rpx;line-height:34rpx;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .profile-headquarters .continue{padding:4rpx 22rpx;font-size:24rpx;line-height:42rpx}
 .profile-headquarters .support-section .service-row{min-height:90rpx;font-size:31rpx}
-.hq-profile-utilities{display:flex;align-items:center;justify-content:center;gap:18rpx;flex-wrap:wrap;padding:2rpx 0 10rpx;color:var(--zs-text-3)}
-.hq-profile-utilities>button{display:flex;align-items:center;justify-content:center;gap:8rpx;min-height:88rpx;font-size:24rpx;line-height:34rpx}
-.hq-unread-count{padding:0 9rpx;min-width:32rpx;border-radius:20rpx;background:var(--zs-brand);color:var(--zs-card);font-size:20rpx;line-height:30rpx}
