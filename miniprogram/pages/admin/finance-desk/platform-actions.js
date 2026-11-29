@@ -268,55 +268,65 @@ module.exports = function attach(page, financeApi, PF) {
 
   // ===================== P1 批6：付款单撤销（DELETE /franchise/finance/payments/{id}，1_102_000_012/037） =====================
   page.openPaymentVoid = function (e) {
-    // 与挂起中的登记/更正互斥：旧回调会清表单，避免「已撤销但上下文被覆盖」
-    if (this.data.busy || this.data.registerBusy) return;
+    const canEnter = () => !this.__disposed && !this.__financeHidden &&
+      !this.data.busy && !this.data.registerBusy && !this.data.wbBusy &&
+      !this.data.paymentPending && !this.data.declarationPending;
+    if (!canEnter()) return;
     const rowId = String(e.currentTarget.dataset.id || '');
-    const paymentId = rowId.replace(/^p-/, '');
-    if (!paymentId) return;
-    const row = (this.data.platformLedger || []).find(r => String(r.id) === rowId)
+    if (!rowId.startsWith('p-') || rowId.length <= 2) return;
+    const paymentId = rowId.slice(2);
+    const apiScope = require('../../../utils/api-scope');
+    const scope = apiScope();
+    if (!scope) return;
+    const findRow = () => (this.data.platformLedger || []).find(r => String(r.id) === rowId)
       || (this.ledgerSource || []).find(r => String(r.id) === rowId);
-    // canVoid 由 index.js 按当前岗位 roleCode（仅 finance-lead 持 franchise:fin:payment-void）+ 行来源/状态预计算
-    if (!row || row.canVoid !== true) {
+    const canVoid = row => row && row.canVoid === true &&
+      PF.canVoidPayment((authApi.currentApiPost() || {}).roleCode, row.sourceKind, row.status);
+    const row = findRow();
+    if (!canVoid(row)) {
       return this.setData({ ledgerError: '仅财务负责人可撤销已核实付款，请刷新列表后重试' });
     }
-    const amountText = row.amountCents ? (row.amountCents / 100).toFixed(2) : '';
+    // Freeze account, source and view before showing the confirmation.
+    const original = { ...row };
+    const rowKey = r => JSON.stringify([r.id, r.sourceKind, r.status, r.amountCents, r.date]);
+    const originalKey = rowKey(original);
+    const viewKey = () => JSON.stringify([this.data.view, this.data.flowTab, this.data.flowScope, this.data.selectedMonth]);
+    const view = viewKey(), generation = this.wbGeneration, epoch = this.__financeReadEpoch;
+    const seq = this._voidSeq = (this._voidSeq || 0) + 1;
+    const stillSame = () => seq === this._voidSeq && scope === apiScope() &&
+      !this.__disposed && !this.__financeHidden && generation === this.wbGeneration &&
+      epoch === this.__financeReadEpoch && view === viewKey();
+    let handled = false;
+    const amountText = original.amountCents ? (original.amountCents / 100).toFixed(2) : '';
     wx.showModal({
       title: '撤销付款',
       content: '该笔付款' + (amountText ? ' ¥' + amountText : '') + '将作废留痕，对应应付未付余额恢复；请填写撤销原因。',
       editable: true,
       placeholderText: '撤销原因（必填）',
       success: res => {
-        if (!res.confirm) return;
+        if (handled) return;
+        handled = true;
+        if (!res.confirm || !stillSame() || !canEnter()) return;
+        const current = findRow();
+        if (!canVoid(current) || rowKey(current) !== originalKey) {
+          return this.setData({ ledgerError: '原付款记录已变化，请刷新列表后重试' });
+        }
         const reason = String(res.content || '').trim();
         const reasonError = PF.voidReasonError(reason);
         if (reasonError) return this.setData({ ledgerError: reasonError });
         const busyToken = beginBusy(this); if (!busyToken) return;
         this.setData({ ledgerError: '', voidNotice: '' });
-        // P2-3：发出时冻结岗位/会话/单据；回调写 UI/刷新前复核，换岗或会话变化后静默丢弃
-        const seq = this._voidSeq = (this._voidSeq || 0) + 1;
-        const context = {
-          postKey: String((authApi.currentApiPost() || {}).postId || ''),
-          session: httpApi.sessionGeneration(),
-          paymentId
-        };
-        const stillSame = () => context.session === httpApi.sessionGeneration()
-          && context.postKey === String((authApi.currentApiPost() || {}).postId || '');
-        const drop = () => {
-          if (seq !== this._voidSeq) return; // 已有更新的撤销接管，不动 busy
-          finishBusy(this, busyToken);
-        };
-        financeApi.voidPayment(paymentId, reason, financeApi.idemKey('payment-void'))
+        return financeApi.voidPayment(paymentId, reason, financeApi.idemKey('payment-void'))
           .then(() => {
-            if (!stillSame()) return drop();
-            // 作废释放额度：台账行已消失，联动提示说明应付余额恢复（刷新后不再出现该笔）
-            if (!finishBusy(this, busyToken, { voidNotice: PF.voidNoticeText(row),bookEntryDetail:null })) return;
+            if (!stillSame()) return finishBusy(this, busyToken);
+            if (!finishBusy(this, busyToken, { voidNotice: PF.voidNoticeText(original),bookEntryDetail:null })) return;
             wx.showToast({ title: '付款已撤销', icon: 'none' });
             this.loadPlatformFinance(true);
             if(this.loadWorkbench)this.loadWorkbench();
             if(this.data.view==='book'&&this.loadBookLedger)this.loadBookLedger();
           })
           .catch(err => {
-            if (!stillSame()) return drop();
+            if (!stillSame()) return finishBusy(this, busyToken);
             finishBusy(this, busyToken, { ledgerError: PF.errorMessage(err) });
           });
       }
