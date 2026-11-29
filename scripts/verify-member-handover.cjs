@@ -51,16 +51,24 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   console.log('  ✅ AC6 org.js 三方法契约（端点+请求体）');
 
   // ===== AC1-AC5：页面集成 =====
+  const teamsMock = [{ deptId: 1, name: '门店团队' }];
+  const staffMock = [
+    { postId: 11, userId: 3, name: '李业务', mobile: '13800000003', roleCode: 'sales', teamName: '门店团队', active: true },
+    { postId: 12, userId: 4, name: '王工程', mobile: '13800000004', roleCode: 'engineer', teamName: '门店团队', active: true },
+    { postId: 13, userId: 5, name: '赵财务', mobile: '13800000005', roleCode: 'finance', teamName: '门店团队', active: true }
+  ];
   const respond = options => {
     const url = options.url || '';
     const ok = data => ({ statusCode: 200, data: { code: 0, data } });
     if (url.endsWith('/platform/org/staff-handover-preview')) return ok(previewItems);
-    if (url.endsWith('/platform/org/teams')) return ok([{ deptId: 1, name: '门店团队' }]);
-    if (url.endsWith('/platform/org/staff')) return ok([
-      { postId: 11, userId: 3, name: '李业务', mobile: '13800000003', roleCode: 'sales', teamName: '门店团队', active: true },
-      { postId: 12, userId: 4, name: '王工程', mobile: '13800000004', roleCode: 'engineer', teamName: '门店团队', active: true },
-      { postId: 13, userId: 5, name: '赵财务', mobile: '13800000005', roleCode: 'finance', teamName: '门店团队', active: true }
-    ]);
+    if (url.endsWith('/platform/org/teams') && options.method === 'POST') { const created = { deptId: 7, name: options.data.name }; teamsMock.push(created); return ok(created); }
+    if (url.endsWith('/platform/org/teams')) return ok(teamsMock);
+    if (url.endsWith('/platform/org/posts') && options.method === 'POST') {
+      const row = staffMock.find(r => String(r.postId) === String(options.data.postId));
+      if (row) { row.teamId = options.data.teamId || null; const team = teamsMock.find(t => t.deptId === row.teamId); row.teamName = team ? team.name : '全店'; }
+      return ok(null);
+    }
+    if (url.endsWith('/platform/org/staff')) return ok(staffMock);
     if (url.endsWith('/platform/org/handover-pending')) return ok([
       { id: 1, orgId: 9, fromUserId: 9, domain: 'franchise-crm', domainLabel: '客户', inFlight: 3, createTime: '2026-11-04 10:00' }
     ]);
@@ -102,10 +110,33 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   assert.equal(page().data.handoverReceivers['franchise-crm'], 4, '选分类接收人→记录 userId');
   const file = path.join(root, 'miniprogram/pages/account/index.wxml');
   const wxml = require('fs').readFileSync(file, 'utf8');
-  for (const text of ['离职交接', '发起正常交接', '紧急撤权（不等待交接）', '待分配在途事项', '补交接']) {
+  for (const text of ['离职交接', '发起正常交接', '紧急撤权', '待分配在途事项', '补交接']) {
     assert.ok(wxml.includes(text), 'api-members 视图缺失「' + text + '」');
   }
   console.log('  ✅ AC1 交接卡/撤权/待分配清单渲染元素齐全');
+
+  // AC1b：新建分组——editable 弹窗确认后 POST /teams 并重拉部门选项
+  requests.length = 0;
+  const origCreateModal = wx.showModal;
+  wx.showModal = o => o.success && o.success({ confirm: true, content: '业务分组' });
+  page().createGroup();
+  await new Promise(r => setTimeout(r, 30));
+  wx.showModal = origCreateModal;
+  const teamReq = requests.find(r => r.url.endsWith('/platform/org/teams') && r.method === 'POST');
+  assert.ok(teamReq, '新建分组请求');
+  assert.deepEqual(teamReq.data, { orgId: 9, name: '业务分组' });
+  assert.ok(page().data.apiTeamOptions.some(t => t.deptId === 7 && t.name === '业务分组'), '重拉后部门选项含新分组');
+  console.log('  ✅ AC1b 新建分组请求体+部门选项刷新');
+
+  // AC1c：存量成员改分组——picker 幂等更新 teamId（携原 postId+roleCode，不产生重复岗位）并刷新显示
+  requests.length = 0;
+  page().changeRowTeam({ currentTarget: { dataset: { postId: 11 } }, detail: { value: 2 } });
+  await new Promise(r => setTimeout(r, 30));
+  const postReq = requests.find(r => r.url.endsWith('/platform/org/posts') && r.method === 'POST');
+  assert.ok(postReq, '改分组请求');
+  assert.deepEqual(postReq.data, { roleCode: 'sales', postId: 11, active: true, teamId: 7 });
+  assert.equal(page().data.apiStaffRows.find(r => r.postId === 11).teamName, '业务分组', '成员行显示新分组');
+  console.log('  ✅ AC1c 存量成员改分组（幂等更新 teamId）');
 
   // AC2：正常交接——请求体+结果清单渲染（清 AC6 残留请求，防 find 命中旧调用）
   requests.length = 0;

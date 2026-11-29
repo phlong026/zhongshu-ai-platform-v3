@@ -9,6 +9,11 @@ function orgTeams(orgId) {
   return http.get('/platform/org/teams', { orgId });
 }
 
+/** 在本组织下新建分组（部门）；后端存 system_dept，成功后重拉 teams 生效 */
+function createTeam(payload) {
+  return http.post('/platform/org/teams', payload);
+}
+
 /** 本组织成员与任职列表 */
 function orgStaff(orgId) {
   return http.get('/platform/org/staff', { orgId });
@@ -64,4 +69,4 @@ function handoverSources(orgId, keyword, pageNo) {
   return http.get('/platform/org/handover-sources', { orgId, keyword, pageNo: pageNo || 1 });
 }
 
-module.exports = { orgTeams, orgStaff, addStaff, openStaffAccount, assignPost, revokePost, setStaffStatus, staffHandover, handoverPreview, staffEmergencyRevoke, handoverPending, handoverSources };
+module.exports = { orgTeams, createTeam, orgStaff, addStaff, openStaffAccount, assignPost, revokePost, setStaffStatus, staffHandover, handoverPreview, staffEmergencyRevoke, handoverPending, handoverSources };
