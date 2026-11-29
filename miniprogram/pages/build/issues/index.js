@@ -1,9 +1,12 @@
 const api = require('../../../api/franchise/engineering');
 const auth = require('../../../api/auth');
 const http = require('../../../api/http');
+const apiScope = require('../../../utils/api-scope');
 const states = { OPEN:'待整改', REVIEW:'待复验', CLOSED:'已销项' };
 const actions = { create:'登记整改', assign:'分派负责人及期限', submit:'提交复验', return:'退回整改', pass:'复验通过并销项' };
-const formScope=({project,supply,receipt,issue})=>JSON.stringify([project,supply,receipt,issue]);
+const formScope=({project,supply,receipt,issue,node})=>JSON.stringify([project,supply,receipt,issue,node]);
+const emptyDraft={title:'',note:'',photo:'',ownerUserId:'',ownerIndex:-1,dueDate:'',editingAssignment:false};
+const accessDenied=e=>e?.postInvalid===true||[401,403].includes(Number(e?.code));
 function viewIssue(row) {
   const person = (name,id) => name || (id ? '人员 '+id : '');
   return {...row,status:states[row.state],ownerLabel:person(row.ownerName,row.ownerUserId),
@@ -24,13 +27,18 @@ Page({
     const scope=formScope(this.options);
     if(this.pending?.valid()&&this.pending.scope===scope)return;
     this.pending=null;
-    const valid=http.sessionGuard(),generation=this.generation=(this.generation||0)+1;
-    const alive=()=>!this.closed&&valid()&&generation===this.generation;
+    const identity=apiScope(),generation=this.generation=(this.generation||0)+1;
+    const valid=()=>!!identity&&identity===apiScope();
+    const alive=()=>!this.closed&&valid()&&generation===this.generation&&formScope(this.options)===scope;
     const {project,supply,receipt,issue}=this.options;
-    const keepDraft=this.loadedSession?.()&&this.loadedScope===scope;
+    // Keep the previously authorized draft separate from the current reload's write permission.
+    const draftScope=JSON.stringify([identity,scope]);
+    const keepDraft=!!identity&&this.draftScope===draftScope;
+    if(!keepDraft){this.draftScope=null;this.signature='';this.key=null;}
     this.loadedSession=null;
-    this.setData({loading:true,saving:false,error:'',selected:null,editable:false,rows:[],handlers:[],handlerError:'',
-      ...(keepDraft?{}:{title:'',note:'',photo:'',ownerUserId:'',ownerIndex:-1,dueDate:'',editingAssignment:false})});
+    this.setData({loading:!!identity,saving:false,error:identity?'':'请先选择有效工作身份',selected:null,editable:false,rows:[],handlers:[],handlerError:'',
+      ...(keepDraft?{}:emptyDraft)});
+    if(!identity)return;
     try{
       const [p,rows]=await Promise.all([api.projects.get(project),supply?api.materials.summary(project):
         http.get(issue?this.path+'/'+encodeURIComponent(issue):this.path)]);
@@ -50,19 +58,32 @@ Page({
           const ids=[...new Set([p.managerUserId,p.assignedEngineerUserId].filter(Boolean).map(String))];
           let names=[],handlerError='';
           try{names=await http.get(this.path+'/handlers');}
-          catch(e){handlerError=e.msg||e.message||'负责人名单暂时无法读取';}
+          catch(e){
+            if(accessDenied(e))throw e;
+            handlerError=e.msg||e.message||'负责人名单暂时无法读取';
+          }
           if(!alive())return;
           const handlers=ids.filter(id=>names.some(row=>String(row.id)===id)).map(id=>({id,
             name:names.find(row=>String(row.id)===id).name||(id===String(p.managerUserId)&&p.managerName)||'人员 '+id}));
           const keepAssignment=keepDraft&&(!selected||this.data.editingAssignment);
           const ownerIndex=handlers.findIndex(h=>h.id===String(keepAssignment?this.data.ownerUserId:selected?.ownerUserId));
-          this.setData({handlers,handlerError,ownerIndex,ownerUserId:ownerIndex>=0?handlers[ownerIndex].id:'',dueDate:keepAssignment?this.data.dueDate:selected?.dueDate||''});
+          // If the roster alone is offline, keep the old selection for retry, but don't let it submit.
+          const pendingOwner=keepAssignment&&handlerError?this.data.ownerUserId:'';
+          this.setData({handlers,handlerError,ownerIndex,ownerUserId:ownerIndex>=0?handlers[ownerIndex].id:pendingOwner,dueDate:keepAssignment?this.data.dueDate:selected?.dueDate||''});
         }
       }
+      const canEdit=editable&&((!supply&&!!issue)||!['DELIVERED','ARCHIVED','SETTLED'].includes(p.status))&&
+        this.data.selected?.state!=='CLOSED';
       this.loadedSession=valid;
       this.loadedScope=scope;
-      this.setData({projectName:p.name,loading:false,editable:editable&&((!supply&&!!issue)||!['DELIVERED','ARCHIVED','SETTLED'].includes(p.status))});
-    }catch(e){if(alive())this.setData({loading:false,error:e.msg||e.message||'读取失败'});}
+      this.draftScope=canEdit?draftScope:null;
+      this.setData({projectName:p.name,loading:false,editable:canEdit,...(canEdit?{}:emptyDraft)});
+    }catch(e){
+      if(!alive())return;
+      const denied=accessDenied(e);
+      if(denied){this.draftScope=null;this.signature='';this.key=null;}
+      this.setData({loading:false,error:e.msg||e.message||'读取失败',...(denied?emptyDraft:{})});
+    }
   },
   open(e){if(this.pending)return;this.options.issue=String(e.currentTarget.dataset.id);return this.load();},
   showAssignment(){if(!this.pending)this.setData({editingAssignment:true,error:''});},
@@ -76,17 +97,22 @@ Page({
   input(e){if(!this.pending)this.setData({[e.currentTarget.dataset.field]:e.detail.value});},
   photo(){
     if(this.pending)return;
-    const valid=http.sessionGuard(),scope=formScope(this.options);
+    const valid=this.loadedSession,scope=formScope(this.options);
+    if(!valid?.()||!this.data.editable)return;
     wx.chooseMedia({count:1,mediaType:['image'],success:r=>{
-      if(!this.closed&&valid()&&formScope(this.options)===scope&&!this.pending)this.setData({photo:r.tempFiles[0].tempFilePath});
+      if(!this.closed&&valid()&&this.data.editable&&this.loadedSession?.()&&
+          formScope(this.options)===scope&&!this.pending)this.setData({photo:r.tempFiles[0].tempFilePath});
     }});
   },
   async save(e){
     if(this.pending||this.data.saving||!this.data.editable)return;
-    if(!this.loadedSession||!this.loadedSession()){this.setData({editable:false,error:'岗位已切换，请重新加载原单'});return;}
+    if(!this.loadedSession?.()){
+      this.draftScope=null;this.signature='';this.key=null;
+      this.setData({...emptyDraft,editable:false,error:'岗位已切换，请重新加载原单'});return;
+    }
     const action=e.currentTarget.dataset.action,{note,title,photo,selected,quality}=this.data;
     if(!note.trim()||(action==='create'&&!title.trim())||(quality&&!photo)){this.setData({error:'请补全事项说明及所需凭据'});return;}
-    const valid=http.sessionGuard();
+    const valid=this.loadedSession;
     const cmd={action,note:note.trim(),...(action==='create'?{title:title.trim(),nodeId:this.options.node||null}:{issueId:selected.id})};
     if(!quality&&(action==='create'||action==='assign')){
       if(!this.data.handlers.some(h=>h.id===this.data.ownerUserId)||!/^\d{4}-\d{2}-\d{2}$/.test(this.data.dueDate)){
@@ -114,7 +140,7 @@ Page({
       this.pending=null;
       if(!quality)this.options.issue=String(savedIssue);
       const destination=formScope(this.options);
-      this.signature='';this.loadedScope=null;await this.load();
+      this.signature='';this.draftScope=null;this.loadedScope=null;await this.load();
       if(valid()&&!this.closed&&formScope(this.options)===destination)wx.showToast({title:'已保存'});
     }catch(e){if(alive())this.setData({error:e.msg||e.message||'保存失败，可重试'});}
     finally{if(this.pending===request){this.pending=null;if(!this.closed&&valid())this.setData({saving:false});}}
