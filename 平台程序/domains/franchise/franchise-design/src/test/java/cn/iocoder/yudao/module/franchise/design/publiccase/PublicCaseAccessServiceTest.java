@@ -349,6 +349,38 @@ class PublicCaseAccessServiceTest {
         }
     }
 
+    @Test
+    void headquartersUsageRecordsOnlySuccessfulExplicitStoreDetailsAndDeduplicates() {
+        var employee = new PostSnapshot(1101L, 101L, 10L, "store", "sales", null, false, Set.of());
+        var other = new PostSnapshot(1102L, 102L, 10L, "store", "sales", null, false, Set.of());
+        var peer = new PostSnapshot(1103L, 101L, 11L, "store", "sales", null, false, Set.of());
+        access.getCaseDetail(employee, 7);
+        access.getCaseDetail(employee, 7);
+        access.favoriteCase(employee, 7);
+        access.listFavorites(employee, null, 20);
+        access.getCaseDetail(other, 7);
+        access.getCaseDetail(peer, 7);
+        access.getCaseDetail(new PostSnapshot(1104L, 103L, 12L, "headquarters", "hq-admin", null, false, Set.of()), 7);
+        TenantContextHolder.setTenantId(32L);
+        access.getCaseDetail(employee, 7);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_platform_service_usage_event", Long.class)).isEqualTo(4L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_platform_service_usage_event WHERE tenant_id=31 AND org_id=10 AND actor_user_id=101 AND business_id=7 AND service_code='INSPIRATION'", Long.class)).isEqualTo(1L);
+        handler = exchange -> { try { reply(exchange, 503, "{}"); } catch (IOException error) { throw new RuntimeException(error); } };
+        assertThatThrownBy(() -> access.getCaseDetail(employee, 8)).isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_platform_service_usage_event", Long.class)).isEqualTo(4L);
+    }
+
+    @Test
+    void headquartersUsageDayUsesShanghaiAndReportingFailureDoesNotBreakCatalog() {
+        assertThat(InspirationUsageRecorder.key(101, 7, java.time.OffsetDateTime.parse("2026-11-28T15:59:59Z")))
+                .isEqualTo("case-detail:101:7:2026-11-28");
+        assertThat(InspirationUsageRecorder.key(101, 7, java.time.OffsetDateTime.parse("2026-11-28T16:00:00Z")))
+                .isEqualTo("case-detail:101:7:2026-11-29");
+        jdbc.execute("DROP TABLE fr_platform_service_usage_event");
+        var employee = new PostSnapshot(1101L, 101L, 10L, "store", "sales", null, false, Set.of());
+        assertThat(access.getCaseDetail(employee, 7).fields()).containsEntry("caseId", "7");
+    }
+
     private void insertFavorite(long id, long caseId) {
         jdbc.update("""
                 INSERT INTO fr_design_case_favorite(id,tenant_id,org_id,employee_user_id,external_case_id)
