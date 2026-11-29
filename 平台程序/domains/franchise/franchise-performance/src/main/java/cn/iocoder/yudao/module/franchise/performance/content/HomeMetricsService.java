@@ -117,7 +117,7 @@ public class HomeMetricsService {
             add(m,"clientRefund","客户退款","元",true,"本月有效的已核实客户退款。", "SELECT id,title,subtitle,date,-amount amount,source_type,source_id,customer_id,project_id FROM ("+cash("REFUND",false)+") f");
             add(m,"expenseRefund","支出退回","元",true,"本月已核实退回公司账户的支出款。",cash("EXPENSE_REFUND",false));
             add(m,"net","收支净额","元",true,"已登记收款 + 支出退回 − 已登记付款 − 客户退款；不是利润或银行余额。","SELECT id,title,subtitle,date,CASE WHEN kind='PAYMENT' THEN -amount ELSE amount END amount,source_type,source_id,customer_id,project_id FROM cash WHERE "+month("date"));
-            add(m,"receivable","待收余额","元",false,"有效施工合同各期约定款减财务确认净实收；按期分别封底为零。","SELECT * FROM debts WHERE amount>0");
+            add(m,"receivable","待收余额","元",false,"有效施工合同分期及未迁移项目工程约定，减财务确认净实收；旧工程无到期日时只计入待收余额，不计入到期待收。","SELECT * FROM debts WHERE amount>0");
             add(m,"dueReceipt","到期待收","元",false,"约定到期日不晚于今天的施工合同待收款，包含逾期款。","SELECT * FROM debts WHERE amount>0 AND date<=(SELECT today FROM cfg)");
             add(m,"payable","待付余额","元",false,"有效应付减实际核实付款；含员工待报销，扣除退款和冲抵影响。","SELECT * FROM obligations WHERE amount>0");
             add(m,"soonPayable","近期需付","元",false,"已逾期及今天至未来6天到期的待付款，未约定日期的款项不混入。","SELECT * FROM obligations WHERE amount>0 AND date<=(SELECT today+6 FROM cfg)");
@@ -160,6 +160,40 @@ public class HomeMetricsService {
              (r.source_type='manual' AND COALESCE(r.source_ref,'') NOT LIKE 'employee-recovery:%')) customer_receipt
           FROM fr_fin_receipt r WHERE r.company_id=(SELECT org FROM cfg)
         ),
+        signed_history AS (
+          SELECT c.id,c.company_id,c.customer_id,
+                 (v.occurred_at AT TIME ZONE 'Asia/Shanghai')::date AS void_date
+          FROM fr_sale_contract c
+          LEFT JOIN LATERAL (
+            SELECT e.revision,e.occurred_at FROM pf_command_event e
+            WHERE c.status='VOIDED' AND e.domain='franchise' AND e.aggregate_type='fr-sale-contract'
+              AND e.aggregate_id=c.id AND e.org_id=c.company_id AND e.command='sale-contract-void'
+            ORDER BY e.revision LIMIT 1
+          ) v ON true
+          WHERE c.company_id=(SELECT org FROM cfg) AND NOT c.deleted
+            AND c.signed_date<=(SELECT today FROM cfg)
+            AND (c.status='SIGNED' OR (v.revision IS NOT NULL AND EXISTS (
+              SELECT 1 FROM pf_command_event e
+              WHERE e.domain='franchise' AND e.aggregate_type='fr-sale-contract'
+                AND e.aggregate_id=c.id AND e.org_id=c.company_id AND e.command='sale-contract-sign'
+                AND e.revision<v.revision
+            )))
+        ),
+        sale_terms AS (
+          SELECT s.id,s.company_id,s.contract_id,s.customer_id,s.stage,
+                 CASE WHEN h.stage_id IS NULL THEN s.amount_cents ELSE h.amount_cents END AS amount_cents,
+                 CASE WHEN h.stage_id IS NULL THEN s.due_date ELSE h.due_date END AS due_date
+          FROM signed_history c
+          JOIN fr_sale_payment_stage s ON s.contract_id=c.id AND s.company_id=c.company_id
+          LEFT JOIN LATERAL (
+            SELECT h.stage_id,h.amount_cents,h.due_date,h.deleted
+            FROM fr_sale_stage_before_change h
+            WHERE h.company_id=s.company_id AND h.stage_id=s.id AND h.effective_on>(SELECT today FROM cfg)
+            ORDER BY h.effective_on,h.contract_revision LIMIT 1
+          ) h ON true
+          WHERE (c.void_date IS NULL OR c.void_date>(SELECT today FROM cfg))
+            AND NOT COALESCE(h.deleted,CASE WHEN c.void_date IS NOT NULL THEN false ELSE s.deleted END)
+        ),
         cash AS (
           SELECT r.id::text id,r.name title,'已登记收款' subtitle,r.received_date date,r.amount_cents amount,'receipt'::text source_type,r.id::text source_id,COALESCE(r.customer_id,p.customer_id)::text customer_id,r.project_id::text project_id,'RECEIPT' kind,(r.voucher_file_id IS NULL OR NULLIF(trim(r.transaction_no),'') IS NULL) missing,r.customer_receipt
           FROM receipts r LEFT JOIN fr_eng_project p ON p.id=r.project_id AND p.company_id=r.company_id WHERE r.company_id=(SELECT org FROM cfg) AND r.status='已登记' AND NOT r.deleted
@@ -169,12 +203,38 @@ public class HomeMetricsService {
           FROM valid_refunds f LEFT JOIN receipts r ON r.id=f.receipt_id AND r.company_id=f.company_id LEFT JOIN fr_fin_payment m ON m.id=f.payment_id AND m.company_id=f.company_id LEFT JOIN fr_fin_payable q ON q.id=m.payable_id AND q.company_id=m.company_id LEFT JOIN fr_eng_project p ON p.id=r.project_id AND p.company_id=r.company_id WHERE f.refund_direction='client' OR f.funding_type='COMPANY'
         ),
         debts AS (
-          SELECT s.stage stage_code,s.id::text id,c.name title,CASE s.stage WHEN 'SIGN_AFTER' THEN '签约后收款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款' WHEN 'tail' THEN '交付尾款' ELSE s.stage END subtitle,s.due_date date,
+          SELECT s.stage stage_code,s.id::text id,s.id::text stage_id,c.name title,CASE s.stage WHEN 'SIGN_AFTER' THEN '签约后收款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款' WHEN 'tail' THEN '交付尾款' ELSE s.stage END subtitle,s.due_date date,
           GREATEST(0,s.amount_cents-COALESCE(collected.collected,0))::bigint amount,
           'receivable'::text source_type,s.contract_id::text source_id,c.id::text customer_id,(SELECT p.id::text FROM projects p WHERE p.effective_contract_id=s.contract_id ORDER BY p.id LIMIT 1) project_id
-          FROM fr_sale_payment_stage s LEFT JOIN (
+          FROM sale_terms s LEFT JOIN (
         """+UnifiedStageAccountPort.STAGE_NET+"""
-          ) collected ON collected.stage_id=s.id AND collected.company_id=s.company_id JOIN fr_sale_contract k ON k.id=s.contract_id AND k.company_id=s.company_id JOIN customers c ON c.id=s.customer_id AND c.company_id=s.company_id WHERE k.status='SIGNED' AND NOT k.deleted AND NOT s.deleted
+          ) collected ON collected.stage_id=s.id AND collected.company_id=s.company_id JOIN customers c ON c.id=s.customer_id AND c.company_id=s.company_id
+          UNION ALL
+          SELECT t.stage stage_code,t.id::text id,t.id::text stage_id,p.name title,
+                 ('工程约定收款 · '||COALESCE(t.stage,'未分类'))::text subtitle,NULL::date date,
+                 GREATEST(0,t.amount_cents-COALESCE(collected.collected,0))::bigint amount,
+                 'project-receivable'::text source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
+          FROM projects p JOIN fr_eng_collection_term t ON t.company_id=p.company_id AND t.project_id=p.id
+          CROSS JOIN LATERAL (
+            SELECT COALESCE(sum(CASE WHEN x.receipt_id IS NULL THEN x.amount_cents ELSE
+                r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f
+                    WHERE f.company_id=r.company_id AND f.receipt_id=r.id AND f.date<=(SELECT today FROM cfg)),0)
+              END),0)::bigint collected
+            FROM fr_eng_collection x
+            LEFT JOIN receipts r ON r.id=x.receipt_id AND r.company_id=x.company_id AND r.status='已登记' AND r.received_date<=(SELECT today FROM cfg) AND NOT r.deleted
+            WHERE x.company_id=p.company_id AND x.project_id=p.id AND x.stage=t.stage AND x.occurred_at<=(SELECT today FROM cfg)
+          ) collected
+          WHERE (t.create_time AT TIME ZONE 'Asia/Shanghai')::date <= (SELECT today FROM cfg)
+            AND NOT EXISTS (
+              SELECT 1 FROM signed_history k WHERE k.company_id=p.company_id
+                AND (k.id=p.sale_contract_id OR (p.sale_contract_id IS NULL AND k.customer_id=p.customer_id))
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM fr_eng_collection x
+              JOIN fr_sale_stage_receipt a ON a.receipt_id=x.receipt_id AND a.company_id=x.company_id
+              JOIN sale_terms s ON s.id=a.stage_id AND s.company_id=a.company_id
+              WHERE x.project_id=p.id AND x.company_id=p.company_id AND x.occurred_at<=(SELECT today FROM cfg)
+            )
         ),
         obligations AS (
           SELECT q.id::text id,COALESCE(q.recipient,'待补收款方') title,COALESCE(q.stage,'待付款') subtitle,q.due_date date,
@@ -230,7 +290,7 @@ public class HomeMetricsService {
         var out=summary(post,key,metric,period);out.put("period",period);out.put("page",page);out.put("pageSize",30);
         var args=new ArrayList<>(Arrays.asList(args(post,period)));args.add((page-1)*30);
         String routing = switch(key) {
-            case "projectDue" -> ",stage_code,stage_id";
+            case "projectDue","receivable" -> ",stage_code,stage_id";
             case "nextNodes","overdueNodes" -> ",milestone";
             default -> "";
         };
