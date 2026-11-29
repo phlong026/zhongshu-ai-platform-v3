@@ -2135,6 +2135,14 @@
       "source_sha256": "f220f3b999d84aff7fddd1780400edfe691550850363aa4c602e12096360d739",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261129.1300__fr_platform_service_usage_event.sql",
+      "location": "franchise-design-remote",
+      "version": "20261129.1300",
+      "source_sha256": "c8d923a3003c0b1a82b452a3c948cab874a469574a1a0c601fc2cabf756631c3",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     }
   ],
   "tables": [
@@ -4491,6 +4499,16 @@
       "selector": "通过已核准 upload_id 继承；分片 size/hash 必须与实际私有对象核对，不能仅复制元数据即声称可恢复。",
       "source_migrations": [
         "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_platform_service_usage_event",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "保留同租户、同组织的服务事实；仅复制已证明归属的真实事件，不根据收藏反推浏览历史。",
+      "source_migrations": [
+        "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261129.1300__fr_platform_service_usage_event.sql"
       ],
       "runtime_verified": false
     }
