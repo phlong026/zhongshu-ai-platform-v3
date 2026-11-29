@@ -1,5 +1,5 @@
 <view class="wb zs-theme">
-  <brand-header branded home divider title="工作台"/>
+  <brand-header branded fixed home divider title="工作台"/>
   <view class="body">
     <view wx:if="{{ready}}" class="filters">
       <picker mode="selector" range="{{brands}}" range-key="name" value="{{brandIndex}}" bindchange="selectBrand">
