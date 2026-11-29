@@ -2159,6 +2159,14 @@
       "source_sha256": "7b3d0a81c23123c5cf712a0c7e9e319802d81a2993580625313fc7365e775455",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1303__allow_staff_to_hold_franchise_owner_login.sql",
+      "location": "pf",
+      "version": "20261129.1303",
+      "source_sha256": "4fd38ebe5279ab494ff41be2b6c99fbd2a5743b66a3f2f661cb41ee1cb9fb205",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     }
   ],
   "tables": [
@@ -4082,7 +4090,8 @@
       "strategy": "filtered-copy",
       "selector": "tenant_id、org_id、user_id 与同组织既有账号闭合；保留 account_id、已停用/删除和账号类型差异。",
       "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql"
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql",
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1303__allow_staff_to_hold_franchise_owner_login.sql"
       ],
       "runtime_verified": false
     },
@@ -5405,6 +5414,19 @@
           }
         ],
         "limitations": "只允许空表撤销，保留非空关联及原有账号数据。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261129.1303",
+        "source_migration": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1303__allow_staff_to_hold_franchise_owner_login.sql",
+        "status": "ISOLATED_PG_TESTED_TARGET_NOT_VERIFIED",
+        "undo_files": [
+          {
+            "path": "platform/platform-org/src/main/resources/db/migration-undo/pf/V20261129.1303__undo_allow_staff_to_hold_franchise_owner_login.sql",
+            "source_sha256": "3ecf4ee9c0bb0987a12f02ab5b1f41131f3dbe88512bdf777d24a23c695fb91b"
+          }
+        ],
+        "limitations": "存在同组织双账号时拒绝撤销，保留当前约束和账号数据。先停用交接并核对账号归属后再决定是否恢复旧约束。",
         "execution_verified": false
       }
     ]
