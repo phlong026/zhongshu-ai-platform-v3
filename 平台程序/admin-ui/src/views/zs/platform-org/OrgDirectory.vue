@@ -39,7 +39,7 @@
       <el-table-column v-if="!orgType" label="类型" width="88">
         <template #default="{ row }">{{ typeName(row.orgType) }}</template>
       </el-table-column>
-      <el-table-column v-if="orgType === 'store'" label="所属品牌" min-width="110" show-overflow-tooltip>
+      <el-table-column v-if="orgType === 'store' && !brandId" label="所属品牌" min-width="110" show-overflow-tooltip>
         <template #default="{ row }">{{ row.brand || '未登记' }}</template>
       </el-table-column>
       <el-table-column prop="ownerName" :label="ownerLabel" width="90">
@@ -83,7 +83,7 @@
         </div>
         <dl>
           <template v-if="!orgType"><dt>类型</dt><dd>{{ typeName(row.orgType) }}</dd></template>
-          <template v-if="orgType === 'store'"><dt>所属品牌</dt><dd>{{ row.brand || '未登记' }}</dd></template>
+          <template v-if="orgType === 'store' && !brandId"><dt>所属品牌</dt><dd>{{ row.brand || '未登记' }}</dd></template>
           <dt>{{ ownerLabel }}</dt><dd>{{ row.ownerName || '未设置' }}</dd> <dt>手机号</dt
           ><dd>{{ row.mobile || '未设置' }}</dd> <dt>登录账号</dt
           ><dd>{{ row.loginName || '未设置' }}</dd> <dt>状态</dt
@@ -111,6 +111,7 @@
           :key="detail.organization.orgId"
           :detail="detail"
           :initial-tab="detailTab"
+          :brand-locked="!!brandId"
           @changed="detailChanged"
         />
       </div>
@@ -129,11 +130,12 @@ import {
   type OrganizationDetail
 } from '@/api/zs/platform-org'
 
-const props = defineProps<{ orgType?: 'headquarters' | 'store' }>()
+const props = defineProps<{ orgType?: 'headquarters' | 'store'; brandId?: string }>()
 defineEmits<{ create: [] }>()
 const ownerLabel = props.orgType === 'headquarters' ? '首管理员' : '老板姓名'
-const createLabel =
-  props.orgType === 'headquarters' ? '开通总部' : props.orgType === 'store' ? '开通加盟商' : '开通组织'
+const createLabel = props.brandId
+  ? '新建加盟商'
+  : props.orgType === 'headquarters' ? '开通总部' : props.orgType === 'store' ? '开通加盟商' : '开通组织'
 const filters = reactive({
   keyword: '',
   orgType: '',
@@ -163,6 +165,7 @@ async function load() {
     const result = await getOrganizationPage({
       ...filters,
       orgType: props.orgType || filters.orgType,
+      brandId: props.brandId,
       keyword: filters.keyword.trim()
     })
     if (generation !== listGeneration) return
@@ -195,7 +198,7 @@ async function openDetail(orgId: number | string, tab: 'overview' | 'members' = 
   detail.value = null
   detailTab.value = tab
   try {
-    const result = await getOrganizationDetail(orgId)
+    const result = await getOrganizationDetail(orgId, props.brandId)
     if (generation !== detailGeneration) return
     if (props.orgType && result.organization.orgType !== props.orgType) {
       detailError.value = '所选组织不在当前目录中'

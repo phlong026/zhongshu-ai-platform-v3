@@ -62,6 +62,11 @@ public class OrgDirectoryService {
     }
 
     public PageResult<Organization> page(String keyword, String orgType, int pageNo, int pageSize, boolean includeDeleted) {
+        return page(keyword, orgType, pageNo, pageSize, includeDeleted, null);
+    }
+
+    public PageResult<Organization> page(String keyword, String orgType, int pageNo, int pageSize,
+                                         boolean includeDeleted, Long brandId) {
         if (pageNo < 1 || pageNo > 100000 || pageSize < 1 || pageSize > 100) {
             throw new ServiceException(400, "分页参数无效");
         }
@@ -71,6 +76,11 @@ public class OrgDirectoryService {
         if (orgType != null && !orgType.isBlank()) {
             filter += " AND o.org_type=?";
             args.add(orgType.trim());
+        }
+        if (brandId != null) {
+            FranchiseBrandService.requireValidId(brandId);
+            filter += FranchiseBrandService.ORG_BRAND_FILTER;
+            args.add(brandId);
         }
         if (keyword != null && !keyword.isBlank()) {
             if (keyword.length() > 100) throw new ServiceException(400, "搜索内容最多100字");
@@ -87,8 +97,16 @@ public class OrgDirectoryService {
     }
 
     public Detail detail(long orgId) {
-        var rows = jdbc.query(COLUMNS + FROM + " AND o.dept_id=?", ROW,
-                TenantContextHolder.getRequiredTenantId(), orgId);
+        return detail(orgId, null);
+    }
+
+    public Detail detail(long orgId, Long brandId) {
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        String query = COLUMNS + FROM + " AND o.dept_id=?";
+        if (brandId != null) FranchiseBrandService.requireValidId(brandId);
+        var rows = brandId == null
+                ? jdbc.query(query, ROW, tenant, orgId)
+                : jdbc.query(query + FranchiseBrandService.ORG_BRAND_FILTER, ROW, tenant, orgId, brandId);
         if (rows.isEmpty()) throw new ServiceException(404, "组织不存在或已删除");
         var org = rows.get(0);
         List<String> aliases = org.accountId() == null ? List.of() : jdbc.queryForList(
@@ -103,15 +121,16 @@ public class OrgDirectoryService {
                 FROM pf_staff_post p JOIN system_users u ON u.id=p.user_id AND u.deleted=0 AND u.tenant_id=?
                 LEFT JOIN system_role r ON r.code=p.role_code AND r.tenant_id=u.tenant_id AND r.deleted=0
                 LEFT JOIN system_dept t ON t.id=p.team_id AND t.tenant_id=u.tenant_id AND t.deleted=0
+                LEFT JOIN pf_franchise_account a ON a.tenant_id=u.tenant_id AND a.org_id=p.org_id AND a.user_id=u.id
                 WHERE p.org_id=? AND p.status='ACTIVE'
                 """;
         Long total = jdbc.queryForObject("SELECT COUNT(DISTINCT u.id) " + from, Long.class,
                 TenantContextHolder.getRequiredTenantId(), orgId);
         var rows = jdbc.queryForList("""
-                SELECT u.id::text AS id,u.nickname AS name,u.mobile,u.username AS login_name,u.status,
+                SELECT u.id::text AS id,u.nickname AS name,u.mobile,COALESCE(a.login_name,u.username) AS login_name,u.status,
                     string_agg(DISTINCT COALESCE(r.name,p.role_code),'、') AS roles,
                     string_agg(DISTINCT t.name,'、') AS teams
-                """ + from + " GROUP BY u.id,u.nickname,u.mobile,u.username,u.status ORDER BY u.id LIMIT ? OFFSET ?",
+                """ + from + " GROUP BY u.id,u.nickname,u.mobile,u.username,a.login_name,u.status ORDER BY u.id LIMIT ? OFFSET ?",
                 TenantContextHolder.getRequiredTenantId(), orgId, size(pageSize), offset(pageNo, pageSize));
         return new PageResult<>(rows, total == null ? 0L : total);
     }

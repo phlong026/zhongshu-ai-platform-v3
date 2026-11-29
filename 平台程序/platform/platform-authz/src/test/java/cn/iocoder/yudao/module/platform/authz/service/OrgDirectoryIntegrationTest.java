@@ -19,7 +19,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.*;
 
-@Import({OrgDirectoryService.class,OrgAccountAdminService.class,OrgServiceImpl.class,OrgDirectoryIntegrationTest.Config.class})
+@Import({OrgDirectoryService.class,OrgAccountAdminService.class,FranchiseBrandService.class,
+        OrgServiceImpl.class,OrgDirectoryIntegrationTest.Config.class})
 @Sql("/system-users-fixture.sql")
 class OrgDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     @TestConfiguration static class Config {
@@ -30,6 +31,7 @@ class OrgDirectoryIntegrationTest extends PlatformPgIntegrationTest {
         @Bean org.springframework.data.redis.core.StringRedisTemplate redisTemplate() { return Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class); }
     }
     @Resource private OrgDirectoryService service;
+    @Resource private FranchiseBrandService brands;
     @Resource private JdbcTemplate jdbc;
     @Resource private OrgAccountAdminService accounts;
     @Resource private cn.iocoder.yudao.module.system.service.user.AdminUserService users;
@@ -74,6 +76,34 @@ class OrgDirectoryIntegrationTest extends PlatformPgIntegrationTest {
         assertThat(service.page(null,null,1,20,true).getTotal()).isEqualTo(2);
         assertThatThrownBy(()->service.detail(org+10)).isInstanceOf(ServiceException.class);
     }
+    @Test void brandCatalogIncludesEmptyBrandsAndScopesDirectoryToExactTenantAndBrand() {
+        var first = brands.page("合家", 1, 20).getList().get(0);
+        var second = brands.create(" 金宅子 ");
+        assertThat(brands.get(Long.parseLong(second.id())).name()).isEqualTo("金宅子");
+        assertThat(brands.page("", 1, 1).getTotal()).isEqualTo(2);
+        assertThat(brands.page("金宅", 1, 20).getList()).containsExactly(second);
+        assertThatThrownBy(() -> brands.create("金宅子")).isInstanceOf(ServiceException.class)
+                .hasMessageContaining("已存在");
+        assertThatThrownBy(() -> brands.create("   ")).isInstanceOf(ServiceException.class);
+
+        long firstId = Long.parseLong(first.id());
+        long secondId = Long.parseLong(second.id());
+        assertThat(service.page(null, null, 1, 20, false, firstId).getList())
+                .extracting(OrgDirectoryService.Organization::orgId).containsExactly(org);
+        assertThat(service.page(null, null, 1, 20, false, secondId).getTotal()).isZero();
+        assertThat(service.detail(org, firstId).organization().orgId()).isEqualTo(org);
+        assertThatThrownBy(() -> service.detail(org, secondId)).isInstanceOf(ServiceException.class);
+
+        // Historical franchises without a map projection still resolve by an exact stored brand.
+        jdbc.update("DELETE FROM pf_store_location WHERE tenant_id=? AND org_id=?", tenant, org);
+        assertThat(service.detail(org, firstId).organization().orgId()).isEqualTo(org);
+
+        TenantContextHolder.setTenantId(tenant + 50000);
+        assertThat(brands.page(null, 1, 20).getTotal()).isZero();
+        assertThatThrownBy(() -> brands.get(firstId)).isInstanceOf(ServiceException.class);
+        assertThat(service.page(null, null, 1, 20, false, firstId).getTotal()).isZero();
+        assertThat(brands.create(second.name()).id()).isNotEqualTo(second.id());
+    }
     @Test void treatsSearchWildcardsLiterallyAndRejectsInvalidPagination(){
         assertThat(service.page("%",null,1,20).getTotal()).isZero();
         assertThat(service.page("_",null,1,20).getTotal()).isZero();
@@ -83,6 +113,7 @@ class OrgDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     @Test void memberPointsAndGenerationSectionsUseActualOrganization(){
         assertThat(service.members(org,1,20).getTotal()).isEqualTo(1);
         assertThat(service.members(org,1,20).getList().get(0).get("name")).isEqualTo("历史昵称");
+        assertThat(service.members(org,1,20).getList().get(0).get("login_name")).isEqualTo("hjmz-"+org);
         assertThat(service.pointSummary(org).get("balance")).isNull();
         assertThat(service.pointSummary(org).get("month_used")).isEqualTo("0");
         assertThat(service.ledger(org,1,20).getTotal()).isZero();

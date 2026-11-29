@@ -20,7 +20,7 @@ function loadModel() {
   return module.exports
 }
 
-function loadOnboardView({ onboardFranchise, organizationView } = {}) {
+function loadOnboardView({ onboardFranchise, organizationView, brand } = {}) {
   const filename = path.join(root, 'src/views/zs/platform-org/index.vue')
   const descriptor = parse(fs.readFileSync(filename, 'utf8'), { filename }).descriptor
   const script = compileScript(descriptor, { id: 'franchise-onboard-real-sfc' }).content
@@ -86,7 +86,7 @@ function loadOnboardView({ onboardFranchise, organizationView } = {}) {
     }
   })
   return {
-    state: module.exports.default.setup({ organizationView }, { expose() {} }),
+    state: module.exports.default.setup({ organizationView, brand }, { expose() {} }),
     hooks,
     messages
   }
@@ -99,9 +99,6 @@ test('侧栏入口打开各自组织范围和开通流程，兼容旧目录', ()
   hq.openOnboarding()
   assert.equal(hq.mode.value, 'legacy')
 
-  const brands = loadOnboardView({ organizationView: 'brands' }).state
-  assert.equal(brands.mode.value, 'franchise-directory')
-
   const stores = loadOnboardView({ organizationView: 'franchises' }).state
   assert.equal(stores.directoryType, 'store')
   assert.equal(stores.mode.value, 'directory')
@@ -111,6 +108,22 @@ test('侧栏入口打开各自组织范围和开通流程，兼容旧目录', ()
   const legacy = loadOnboardView().state
   assert.equal(legacy.directoryType, undefined)
   assert.equal(legacy.mode.value, 'directory')
+})
+
+test('品牌下开户始终提交当前品牌编号和名称', () => {
+  const brand = { id: '9007199254740993', name: '金宅子' }
+  const { state } = loadOnboardView({ organizationView: 'franchises', brand })
+  assert.equal(state.directoryLabel, '旗下加盟商')
+  assert.equal(state.franchiseForm.brand, '金宅子')
+  state.openOnboarding()
+  assert.equal(state.mode.value, 'franchise')
+  assert.equal(state.onboardSource.value, 'manual')
+  state.franchiseForm.brand = '另一品牌'
+  state.franchiseForm.customOrgName = '示例·南昌加盟商'
+  const payload = state.franchisePreviewPayload()
+  assert.equal(payload.brandId, brand.id)
+  assert.equal(payload.brand, brand.name)
+  assert.equal(payload.customOrgName, '示例·南昌加盟商')
 })
 
 test('加盟商开通 API 区分预览和正式开通并保留旧组织接口', () => {

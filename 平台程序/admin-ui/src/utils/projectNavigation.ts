@@ -116,7 +116,7 @@ const platformPermissions: Record<string, string> = {
 
 const platformOrganizationViews = [
   { path: 'headquarters', title: '总部平台', icon: 'ep:office-building' },
-  { path: 'brands', title: '品牌与名录', icon: 'ep:collection-tag' },
+  { path: 'brands', title: '品牌管理', icon: 'ep:collection-tag' },
   { path: 'franchises', title: '加盟商管理', icon: 'ep:shop' }
 ]
 
@@ -167,9 +167,23 @@ export function buildPlatformMenus(
           ...onboard,
           path,
           name: `PlatformOrg${capitalize(path)}`,
-          props: { organizationView: path },
+          ...(path === 'brands'
+            ? { component: () => import('@/views/zs/platform-org/BrandCatalog.vue') }
+            : { props: { organizationView: path } }),
           meta: { ...onboard.meta, title, icon, noCache: true }
-        }))
+        })),
+        {
+          path: 'brands/:brandId',
+          name: 'PlatformOrgBrandDetail',
+          component: () => import('@/views/zs/platform-org/BrandWorkspace.vue'),
+          meta: {
+            title: '旗下加盟商',
+            hidden: true,
+            canTo: true,
+            noCache: true,
+            activeMenu: '/platform-org/brands'
+          }
+        }
       ]
     }
   })

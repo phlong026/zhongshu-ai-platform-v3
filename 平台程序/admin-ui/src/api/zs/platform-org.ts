@@ -19,6 +19,8 @@ export interface OnboardPayload {
 
 export interface FranchisePreviewPayload {
   brand: string
+  brandId?: string
+  customOrgName?: string
   province: string
   city: string
   area: string
@@ -78,14 +80,15 @@ export interface OrganizationDetail {
 export const getOrganizationPage = (params: {
   keyword: string
   orgType: string
+  brandId?: string
   pageNo: number
   pageSize: number
   includeDeleted?: boolean
 }): Promise<{ list: Organization[]; total: number }> =>
   request.get({ url: `${base}/directory`, params })
 
-export const getOrganizationDetail = (id: number | string): Promise<OrganizationDetail> =>
-  request.get({ url: `${base}/directory/${encodeURIComponent(id)}` })
+export const getOrganizationDetail = (id: number | string, brandId?: string): Promise<OrganizationDetail> =>
+  request.get({ url: `${base}/directory/${encodeURIComponent(id)}`, params: { brandId } })
 
 export const getOrganizationPoints = (id: number): Promise<Record<string, string | null>> =>
   request.get({ url: `${base}/directory/${id}/points` })

@@ -30,15 +30,17 @@ public class OrgDirectoryController {
     public CommonResult<PageResult<OrgDirectoryService.Organization>> page(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String orgType,
+            @RequestParam(required = false) Long brandId,
             @RequestParam(defaultValue = "false") boolean includeDeleted,
             @RequestParam(defaultValue = "1") int pageNo,
             @RequestParam(defaultValue = "20") int pageSize) {
-        return success(service.page(keyword, orgType, pageNo, pageSize, includeDeleted));
+        return success(service.page(keyword, orgType, pageNo, pageSize, includeDeleted, brandId));
     }
 
     @GetMapping("/{orgId}")
-    public CommonResult<OrgDirectoryService.Detail> detail(@PathVariable long orgId) {
-        return success(service.detail(orgId));
+    public CommonResult<OrgDirectoryService.Detail> detail(@PathVariable long orgId,
+            @RequestParam(required = false) Long brandId) {
+        return success(service.detail(orgId, brandId));
     }
 
     @GetMapping("/{orgId}/members")

@@ -2,6 +2,9 @@
   <div class="zs-page">
     <div class="zs-page-header">
       <div>
+        <el-button v-if="brand" link type="primary" @click="$router.push('/platform-org/brands')">
+          返回品牌管理
+        </el-button>
         <h1 class="zs-page-title">{{ pageTitle }}</h1>
       </div>
     </div>
@@ -12,15 +15,19 @@
     >
       <el-tabs v-model="mode" @tab-change="changeMode">
         <el-tab-pane
-          v-if="organizationView !== 'brands'"
           :label="directoryLabel"
           name="directory"
           :disabled="submitting"
         >
-          <OrgDirectory v-if="mode === 'directory'" :org-type="directoryType" @create="openOnboarding" />
+          <OrgDirectory
+            v-if="mode === 'directory'"
+            :org-type="directoryType"
+            :brand-id="brand?.id"
+            @create="openOnboarding"
+          />
         </el-tab-pane>
         <el-tab-pane
-          v-if="!organizationView || organizationView === 'brands'"
+          v-if="organizationView !== 'headquarters' && !brand"
           label="加盟商名录"
           name="franchise-directory"
           :disabled="submitting"
@@ -33,11 +40,12 @@
         </el-tab-pane>
         <el-tab-pane
           v-if="organizationView !== 'headquarters'"
-          label="加盟门店开通"
+          :label="brand ? '新建加盟商' : '加盟门店开通'"
           name="franchise"
           :disabled="submitting"
         >
           <el-radio-group
+            v-if="!brand"
             v-model="onboardSource"
             :disabled="submitting"
             class="onboard-source"
@@ -63,8 +71,16 @@
               <el-input
                 v-model.trim="franchiseForm.brand"
                 maxlength="40"
-                :disabled="submitting"
+                :disabled="submitting || !!brand"
                 placeholder="请输入加盟品牌全称"
+              />
+            </el-form-item>
+            <el-form-item v-if="brand" label="加盟商名称">
+              <el-input
+                v-model.trim="franchiseForm.customOrgName"
+                maxlength="30"
+                :disabled="submitting"
+                placeholder="留空则按品牌、地区和老板姓名生成"
               />
             </el-form-item>
             <el-form-item label="省市" prop="areaPath">
@@ -238,7 +254,7 @@
             />
             <el-alert
               v-if="!franchiseResult.reusedOrg"
-              title="新组织尚未开通 AI 能力，请在“加盟商管理 → 详情 → 能力开通”中设置。"
+              title="新组织尚未开通 AI 能力，请在加盟商详情的「能力开通」中设置。"
               type="info"
               :closable="false"
               class="result-alert"
@@ -305,6 +321,7 @@ import OrgDirectory from './OrgDirectory.vue'
 import FranchiseDirectoryPanel from './FranchiseDirectoryPanel.vue'
 import DirectoryAccountForm from './DirectoryAccountForm.vue'
 import type { DirectoryItem } from '@/api/zs/franchise-directory'
+import type { FranchiseBrand } from '@/api/zs/brand-management'
 import {
   onboardFranchise,
   getFranchiseDistricts,
@@ -327,23 +344,27 @@ import {
 
 defineOptions({ name: 'PlatformOrgOnboard' })
 
-const props = defineProps<{ organizationView?: 'headquarters' | 'brands' | 'franchises' }>()
+const props = defineProps<{
+  organizationView?: 'headquarters' | 'franchises'
+  brand?: FranchiseBrand
+}>()
 const views = {
-  headquarters: '总部平台',
-  brands: '品牌与名录',
+  headquarters: '众墅之家总部',
   franchises: '加盟商管理'
 }
-const pageTitle = props.organizationView ? views[props.organizationView] : '组织管理'
+const pageTitle = props.brand?.name || (props.organizationView ? views[props.organizationView] : '组织管理')
 const directoryType =
   props.organizationView === 'headquarters'
     ? 'headquarters'
     : props.organizationView === 'franchises'
       ? 'store'
       : undefined
-const directoryLabel =
-  directoryType === 'headquarters' ? '总部组织' : directoryType === 'store' ? '已开通加盟商' : '已开通组织'
-const mode = ref(props.organizationView === 'brands' ? 'franchise-directory' : 'directory')
-const onboardSource = ref('directory')
+const directoryLabel = props.brand
+  ? '旗下加盟商'
+  : directoryType === 'headquarters' ? '总部组织' : directoryType === 'store' ? '已开通加盟商' : '已开通组织'
+const mode = ref('directory')
+const defaultOnboardSource = props.brand ? 'manual' : 'directory'
+const onboardSource = ref(defaultOnboardSource)
 const initialDirectoryRecord = ref<DirectoryItem | null>(null)
 const submitting = ref(false)
 const franchiseFormRef = ref<FormInstance>()
@@ -365,7 +386,8 @@ let previewTimer: ReturnType<typeof setTimeout> | undefined
 const areaProps = { label: 'name', value: 'id', children: 'children', emitPath: true }
 
 const franchiseForm = reactive({
-  brand: '合家美宅',
+  brand: props.brand?.name || '合家美宅',
+  customOrgName: '',
   areaPath: [] as number[],
   districtCode: '',
   province: '',
@@ -478,7 +500,7 @@ async function runPreview() {
   previewLoading.value = true
   previewError.value = ''
   try {
-    const result = await previewFranchise(buildPreviewPayload(franchiseForm))
+    const result = await previewFranchise(franchisePreviewPayload())
     if (!previewGuard.isCurrent(generation)) return
     preview.value = result
   } catch (error: any) {
@@ -505,7 +527,7 @@ async function submitFranchise() {
   }
   const generation = submitGuard.next()
   const payload = {
-    ...buildPreviewPayload(franchiseForm),
+    ...franchisePreviewPayload(),
     districtCode: franchiseForm.districtCode || undefined,
     adminMobile: franchiseForm.adminMobile.trim(),
     remark: franchiseForm.remark.trim() || undefined
@@ -557,18 +579,31 @@ async function submitLegacy() {
 
 function openOnboarding() {
   initialDirectoryRecord.value = null
-  onboardSource.value = 'directory'
+  onboardSource.value = defaultOnboardSource
   mode.value = directoryType === 'headquarters' ? 'legacy' : 'franchise'
 }
 
 function changeMode() {
   if (mode.value !== 'franchise') {
     initialDirectoryRecord.value = null
-    onboardSource.value = 'directory'
+    onboardSource.value = defaultOnboardSource
   }
   clearCredentialResult()
   previewGuard.invalidate()
   submitGuard.invalidate()
+}
+
+function franchisePreviewPayload() {
+  return {
+    ...buildPreviewPayload(franchiseForm),
+    ...(props.brand
+      ? {
+          brandId: props.brand.id,
+          brand: props.brand.name,
+          customOrgName: franchiseForm.customOrgName.trim() || undefined
+        }
+      : {})
+  }
 }
 
 function openDirectoryAccount(record: DirectoryItem) {
@@ -630,6 +665,7 @@ watch(
   () => [
     franchiseForm.areaPath?.join(',') || '',
     franchiseForm.brand,
+    franchiseForm.customOrgName,
     franchiseForm.area,
     franchiseForm.adminName,
     franchiseForm.areaPinyin,

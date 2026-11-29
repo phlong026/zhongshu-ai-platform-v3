@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.platform.authz.service;
 
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.platform.org.FranchiseAccountNaming;
 import cn.iocoder.yudao.module.platform.org.InitialAccountPassword;
@@ -38,15 +39,37 @@ public class FranchiseOnboardService {
 
     public Preview preview(String brand, String province, String city, String area, String owner,
                            String areaPinyin, String ownerPinyin) {
-        var description = naming.describe(brand, province, city, area, owner, areaPinyin, ownerPinyin);
-        String login = availableLogin(TenantContextHolder.getRequiredTenantId(), description);
+        return preview(brand, province, city, area, owner, areaPinyin, ownerPinyin, null, null);
+    }
+
+    public Preview preview(String brand, String province, String city, String area, String owner,
+                           String areaPinyin, String ownerPinyin, Long brandId, String customOrgName) {
+        var description = describe(brand, province, city, area, owner, areaPinyin, ownerPinyin, brandId, customOrgName);
+        String login = availableLogin(TenantContextHolder.getRequiredTenantId(), description, brandId);
         return new Preview(description.orgName(), login, description.aliases(login), description.areaPinyin(), description.ownerPinyin());
     }
 
     @Transactional(rollbackFor = Exception.class)
     public Result onboardWithDistrict(String brand,String province,String city,String area,String owner,String mobile,
                                       String areaPinyin,String ownerPinyin,String remark,long operator,String districtCode) {
-        var result=onboard(brand,province,city,area,owner,mobile,areaPinyin,ownerPinyin,remark,operator);
+        return onboardWithDistrict(brand, province, city, area, owner, mobile, areaPinyin, ownerPinyin,
+                remark, operator, districtCode, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Result onboardWithDistrict(String brand, String province, String city, String area, String owner,
+                                      String mobile, String areaPinyin, String ownerPinyin, String remark,
+                                      long operator, String districtCode, Long brandId) {
+        return onboardWithDistrict(brand, province, city, area, owner, mobile, areaPinyin, ownerPinyin,
+                remark, operator, districtCode, brandId, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Result onboardWithDistrict(String brand, String province, String city, String area, String owner,
+                                      String mobile, String areaPinyin, String ownerPinyin, String remark,
+                                      long operator, String districtCode, Long brandId, String customOrgName) {
+        var description = describe(brand, province, city, area, owner, areaPinyin, ownerPinyin, brandId, customOrgName);
+        var result = onboard(description, mobile, remark, operator, brandId);
         if (districtCode!=null && !districtCode.isBlank()) {
             int updated=jdbc.update("""
                     UPDATE pf_franchise_account a SET map_district_code=r.code FROM pf_map_region r
@@ -68,6 +91,21 @@ public class FranchiseOnboardService {
     public Result onboard(String brand, String province, String city, String area, String owner, String mobile,
                           String areaPinyin, String ownerPinyin, String remark, long operator) {
         var description = naming.describe(brand, province, city, area, owner, areaPinyin, ownerPinyin);
+        return onboard(description, mobile, remark, operator, null);
+    }
+
+    private FranchiseAccountNaming.Description describe(String brand, String province, String city, String area,
+                                                         String owner, String areaPinyin, String ownerPinyin,
+                                                         Long brandId, String customOrgName) {
+        String title = FranchiseAccountNaming.cleanDisplayName(customOrgName);
+        if (brandId == null && !title.isEmpty()) {
+            throw new ServiceException(400, "请在品牌下填写自定义加盟商名称");
+        }
+        return naming.describe(brand, province, city, area, owner, areaPinyin, ownerPinyin, title);
+    }
+
+    private Result onboard(FranchiseAccountNaming.Description description, String mobile, String remark,
+                           long operator, Long brandId) {
         if (mobile == null || !mobile.matches("1\\d{10}")) throw new IllegalArgumentException("请输入11位老板手机号");
         if (remark != null && remark.length() > 500) throw new IllegalArgumentException("备注最多500字");
         long tenant = TenantContextHolder.getRequiredTenantId();
@@ -85,6 +123,7 @@ public class FranchiseOnboardService {
                 tenant, description.orgName());
         if (!existing.isEmpty()) {
             Result account = existing.get(0);
+            requireOrgBrand(tenant, account.orgId(), brandId);
             if (existingUser == null || existingUser != account.adminUserId()) {
                 throw new IllegalArgumentException("该加盟商名称已开通为其他老板账号，请核对手机号");
             }
@@ -107,10 +146,11 @@ public class FranchiseOnboardService {
             }
             existingOrg = id;
         }
-        String login = availableLogin(tenant, description);
+        String login = availableLogin(tenant, description, brandId);
         long orgId = existingOrg == null ? orgService.createOrg("store", description.orgName(), null) : existingOrg;
         String initial = existingUser == null ? InitialAccountPassword.generate() : null;
-        long userId = existingUser == null ? directory.createUserWithPassword(owner.trim(), mobile, orgId, initial) : existingUser;
+        long userId = existingUser == null
+                ? directory.createUserWithPassword(description.ownerName(), mobile, orgId, initial) : existingUser;
         long postId = posts.assignPostInOrg(userId, orgId, "boss", null, operator);
         String accountId = UUID.randomUUID().toString();
         jdbc.update("""
@@ -120,6 +160,7 @@ public class FranchiseOnboardService {
                 """, accountId, tenant, orgId, userId, login, description.orgName(), description.ownerName(),
                 description.brand(), description.province(), description.city(), description.area(),
                 description.areaPinyin(), description.ownerPinyin(), remark, operator);
+        requireOrgBrand(tenant, orgId, brandId);
         for (String alias : description.aliases(login)) {
             jdbc.update("INSERT INTO pf_franchise_account_alias(tenant_id,account_id,alias) VALUES (?,?,?)",
                     tenant, accountId, alias.toLowerCase(java.util.Locale.ROOT));
@@ -146,10 +187,30 @@ public class FranchiseOnboardService {
         if (org == null || !org.isActive()) throw new IllegalArgumentException("该加盟商已停用，请联系平台管理员");
     }
 
-    private String availableLogin(long tenant, FranchiseAccountNaming.Description description) {
-        List<String> existing = jdbc.queryForList("SELECT login_name FROM pf_franchise_account WHERE tenant_id=? AND org_name=? AND account_type='BOSS'",
-                String.class, tenant, description.orgName());
-        if (!existing.isEmpty()) return existing.get(0);
+    private void requireOrgBrand(long tenant, long orgId, Long brandId) {
+        if (brandId == null) return;
+        // A reused name may belong to another brand after a profile change.
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM pf_org_unit o JOIN system_dept d ON d.id=o.dept_id
+                    WHERE d.tenant_id=? AND o.dept_id=?
+                """ + FranchiseBrandService.ORG_BRAND_FILTER + ")", Boolean.class, tenant, orgId, brandId))) {
+            throw new ServiceException(409, "加盟商不属于当前品牌，请核对组织资料");
+        }
+    }
+
+    private record NamedLogin(long orgId, String loginName) { }
+
+    private String availableLogin(long tenant, FranchiseAccountNaming.Description description, Long brandId) {
+        var existing = jdbc.query("""
+                SELECT org_id,login_name FROM pf_franchise_account
+                WHERE tenant_id=? AND org_name=? AND account_type='BOSS'
+                """, (rs, row) -> new NamedLogin(rs.getLong("org_id"), rs.getString("login_name")),
+                tenant, description.orgName());
+        if (!existing.isEmpty()) {
+            NamedLogin account = existing.get(0);
+            requireOrgBrand(tenant, account.orgId(), brandId);
+            return account.loginName();
+        }
         String base = description.baseLogin();
         String candidate = base;
         for (int suffix = 1; suffix <= 10000; suffix++) {

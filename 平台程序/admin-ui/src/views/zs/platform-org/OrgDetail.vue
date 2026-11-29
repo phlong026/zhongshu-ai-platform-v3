@@ -65,6 +65,7 @@
         <OrganizationProfilePanel
           v-if="canManage"
           :org-id="organization.orgId"
+          :brand-locked="brandLocked"
           @updated="profileUpdated"
         />
         <ResetAccountPassword
@@ -96,7 +97,24 @@
           <el-button v-else @click="prepare('restore')">恢复组织</el-button>
         </section>
       </el-tab-pane>
-      <el-tab-pane label="成员与岗位" name="members" />
+      <el-tab-pane label="成员与岗位" name="members">
+        <FranchiseMemberAccount
+          v-if="tab === 'members' && canManage && organization.orgType === 'store' && organization.status === 'ACTIVE'"
+          :org-id="organization.orgId"
+          @created="loadTable('members')"
+        />
+      </el-tab-pane>
+      <el-tab-pane
+        v-if="canManage && organization.orgType === 'store' && organization.status !== 'DELETED'"
+        label="用户（客户 / 业主）"
+        name="customers"
+      >
+        <FranchiseCustomers
+          v-if="tab === 'customers'"
+          :org-id="organization.orgId"
+          :editable="organization.status === 'ACTIVE'"
+        />
+      </el-tab-pane>
       <el-tab-pane v-if="canManage" label="能力开通" name="capabilities">
         <OrganizationCapabilityPanel
           v-if="tab === 'capabilities'"
@@ -266,6 +284,8 @@ import ResetAccountPassword from './ResetAccountPassword.vue'
 import { formatInteger } from '@/views/platform/org-points/int64'
 import OrganizationProfilePanel from './OrganizationProfilePanel.vue'
 import OrganizationCapabilityPanel from './OrganizationCapabilityPanel.vue'
+import FranchiseMemberAccount from './FranchiseMemberAccount.vue'
+import FranchiseCustomers from './FranchiseCustomers.vue'
 import {
   getOrganizationOperationsAudit,
   type OrganizationProfile
@@ -277,7 +297,11 @@ import {
   type OrganizationDetail
 } from '@/api/zs/platform-org'
 
-const props = defineProps<{ detail: OrganizationDetail; initialTab?: 'overview' | 'members' }>()
+const props = defineProps<{
+  detail: OrganizationDetail
+  initialTab?: 'overview' | 'members'
+  brandLocked?: boolean
+}>()
 const emit = defineEmits<{ changed: [value: OrganizationDetail] }>()
 const current = ref(props.detail)
 const organization = computed(() => current.value.organization)

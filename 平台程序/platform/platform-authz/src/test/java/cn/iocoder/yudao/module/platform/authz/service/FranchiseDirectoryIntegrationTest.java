@@ -22,7 +22,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.*;
 
 @Import({OrgServiceImpl.class,StaffPostServiceImpl.class,FranchiseAccountNaming.class,FranchiseOnboardService.class,
-        FranchiseRegionCatalog.class,FranchiseDirectoryService.class,FranchiseMapService.class,FranchiseDirectoryIntegrationTest.Config.class})
+        FranchiseRegionCatalog.class,FranchiseDirectoryService.class,FranchiseMapService.class,
+        FranchiseBrandService.class,FranchiseDirectoryIntegrationTest.Config.class})
 class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     @TestConfiguration static class Config {
         @Bean Directory fakeDirectory(JdbcTemplate jdbc){return new Directory(jdbc);}
@@ -48,6 +49,7 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     @Resource private FranchiseRegionCatalog regions;
     @Resource private FranchiseMapService maps;
     @Resource private FranchiseOnboardService onboard;
+    @Resource private FranchiseBrandService brandService;
     @Resource private Directory system;
     @Resource private SelectedPost selected;
     @Resource private JdbcTemplate jdbc;
@@ -74,6 +76,56 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     @SuppressWarnings("unchecked") private List<FranchiseMapService.Point> points(Map<String,Object> snapshot){return (List<FranchiseMapService.Point>)snapshot.get("points");}
     @SuppressWarnings("unchecked") private List<FranchiseMapService.Brand> brands(Map<String,Object> snapshot){return (List<FranchiseMapService.Brand>)snapshot.get("brands");}
     @SuppressWarnings("unchecked") private List<FranchiseMapService.Store> stores(Map<String,Object> snapshot){return (List<FranchiseMapService.Store>)snapshot.get("stores");}
+
+    @Test void brandScopedOnboardingProjectsTheSelectedBrandWithoutADistrictAndRefusesStaleBrandReuse() {
+        var brand = brandService.create("墅达人");
+        long brandId = Long.parseLong(brand.id());
+        var account = onboard.onboardWithDistrict(brand.name(), "湖北省", "武汉市", "测试园",
+                "张三", "13900001981", null, null, null, 7, null, brandId);
+        assertThat(directory.get(account.accountId()).brandId()).isEqualTo(brand.id());
+        assertThat(jdbc.queryForObject("SELECT brand_id FROM pf_store_location WHERE account_id=?",
+                Long.class, account.accountId())).isEqualTo(brandId);
+
+        var repeat = onboard.onboardWithDistrict(brand.name(), "湖北省", "武汉市", "测试园",
+                "张三", "13900001981", null, null, null, 7, null, brandId);
+        assertThat(repeat.orgId()).isEqualTo(account.orgId());
+        assertThat(repeat.initialPassword()).isNull();
+
+        jdbc.update("UPDATE pf_franchise_account SET brand='金宅子' WHERE account_id=?",
+                account.accountId());
+        assertThatThrownBy(() -> onboard.onboardWithDistrict(brand.name(), "湖北省", "武汉市", "测试园",
+                "张三", "13900001981", null, null, null, 7, null, brandId))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("不属于当前品牌");
+    }
+
+    @Test void longBrandCanOpenAStoreWithItsOwnNameAndTheNameCannotBeReusedAcrossBrands() {
+        var brand = brandService.create("Brand".repeat(8));
+        long brandId = Long.parseLong(brand.id());
+        var other = brandService.create("金宅子");
+        long otherId = Long.parseLong(other.id());
+        String title = "南昌 · 红谷滩店 (一店)";
+        assertThatThrownBy(() -> onboard.preview(brand.name(), "江西省", "南昌市", "红谷滩", "张三",
+                null, null, brandId, null)).hasMessageContaining("超过30字");
+        assertThatThrownBy(() -> onboard.preview(brand.name(), "江西省", "南昌市", "红谷滩", "张三",
+                null, null, null, title)).hasMessageContaining("品牌下");
+        assertThatThrownBy(() -> onboard.preview(brand.name(), "江西省", "南昌市", "红谷滩", "张三",
+                null, null, brandId, "无效<名称")).hasMessageContaining("加盟商名称");
+
+        var preview = onboard.preview(brand.name(), "江西省", "南昌市", "红谷滩", "张三",
+                null, null, brandId, title);
+        assertThat(preview.orgName()).isEqualTo(title);
+        var account = onboard.onboardWithDistrict(brand.name(), "江西省", "南昌市", "红谷滩",
+                "张三", "13900001982", null, null, null, 7, null, brandId, title);
+        assertThat(account.orgName()).isEqualTo(title);
+        assertThat(account.loginName()).isEqualTo(preview.loginName());
+        assertThat(directory.get(account.accountId()).brandId()).isEqualTo(brand.id());
+        assertThatThrownBy(() -> onboard.preview(other.name(), "江西省", "南昌市", "红谷滩", "张三",
+                null, null, otherId, title)).hasMessageContaining("不属于当前品牌");
+        assertThatThrownBy(() -> onboard.onboardWithDistrict(other.name(), "江西省", "南昌市", "红谷滩",
+                "张三", "13900001982", null, null, null, 7, null, otherId, title))
+                .hasMessageContaining("不属于当前品牌");
+        assertThat(directory.get(account.accountId()).brandId()).isEqualTo(brand.id());
+    }
 
     @Test void precheckDoesNotWriteAndRepeatedSubmissionKeepsOneSourceRecordWithTwoDistricts() {
         var input=row("source:sheet1:C3","测试甲","黄陂区、新洲区",List.of("420116","420117"));

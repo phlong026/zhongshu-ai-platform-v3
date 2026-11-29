@@ -408,11 +408,15 @@ test('总部侧栏为总部、品牌和加盟商提供独立路由，原组织�
     [
       ['onboard', undefined],
       ['headquarters', 'headquarters'],
-      ['brands', 'brands'],
-      ['franchises', 'franchises']
+      ['brands', undefined],
+      ['franchises', 'franchises'],
+      ['brands/:brandId', undefined]
     ]
   )
-  assert.ok(routes.every((route) => route.component === onboard.component))
+  assert.equal(routes[0].component, onboard.component)
+  assert.equal(routes[2].meta.title, '品牌管理')
+  assert.equal(routes[4].meta.hidden, true)
+  assert.equal(routes[4].meta.activeMenu, '/platform-org/brands')
   assert.ok(routes.every((route) => route.meta.noCache))
   const grouped = helpers.groupPlatformNavigation(helpers.buildPlatformMenus(base, registered, can))
   assert.deepEqual(
@@ -423,7 +427,7 @@ test('总部侧栏为总部、品牌和加盟商提供独立路由，原组织�
     Array.from(grouped[1].children, (route) => [route.path, route.meta.title]),
     [
       ['/platform-org/headquarters', '总部平台'],
-      ['/platform-org/brands', '品牌与名录'],
+      ['/platform-org/brands', '品牌管理'],
       ['/platform-org/franchises', '加盟商管理'],
       ['/system/user', '后台账号'],
       ['/system/role', '角色权限'],

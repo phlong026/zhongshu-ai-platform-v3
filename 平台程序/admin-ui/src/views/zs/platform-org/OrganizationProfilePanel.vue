@@ -55,7 +55,7 @@
         /></el-form-item>
         <template v-if="profile?.organization.accountId">
           <el-form-item label="品牌" required
-            ><el-input v-model="form.brand" maxlength="40"
+            ><el-input v-model="form.brand" maxlength="40" :disabled="brandLocked"
           /></el-form-item>
           <div class="region-fields">
             <el-form-item label="省" required
@@ -197,7 +197,7 @@ import {
   type OwnerTransfer
 } from '@/api/platform/organizationOperations'
 import { operationsError, useOperationsMutation } from '@/views/platform/operations/mutation'
-const props = defineProps<{ orgId: number }>()
+const props = defineProps<{ orgId: number; brandLocked?: boolean }>()
 const emit = defineEmits<{ updated: [OrganizationProfile] }>()
 const profile = ref<OrganizationProfile>(),
   loading = ref(false),
