@@ -154,7 +154,8 @@
       "name": "headquarters-workspace",
       "pages": [
         "index",
-        "detail"
+        "detail",
+        "franchises"
       ]
     },
     {
