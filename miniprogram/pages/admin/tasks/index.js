@@ -35,7 +35,7 @@ Page({
     form: {}, assigneeIndex: 0, typeIndex: 0, previous: null, reassignTask: null, evidenceTask: null,
     evidence: { note: '', photos: [] }, archive: null,
     canManage: false, submitting: false, taskOptionsOpen: false, taskOptions: [], taskOptionCount: 0, taskOptionsHeight: 0, taskQuery: '',
-    reusableTasks: [], reuseBusy: false, reuseError: '', reusePeriod: '', reuseLoaded: false
+    reusableTasks: [], reuseBusy: false, reuseError: '', reusePeriod: '', reuseLoaded: false, membersFailed: false
   },
   onLoad(options) {
     this.messageTaskId=/^\d+$/.test(String(options.messageTask||''))?String(options.messageTask):'';
@@ -105,10 +105,11 @@ Page({
     const post=P.apiPost(),canManage=!!post&&['boss','owner'].includes(post.roleCode);
     this.setData({canManage});
     try {
-      const view = requested === 'archive' ? 'archive' : requested === 'team' ? 'team' : requested === 'member' ? 'member' : 'mine';
+      // 团队范围仅管理者可见可查——sales 等岗位点「团队任务」会被后端 1_116_000_000 拒绝，改落本人视角
+      const view = requested === 'archive' ? 'archive' : requested === 'team' && canManage ? 'team' : requested === 'member' ? 'member' : 'mine';
       const [raw, members] = await Promise.all([
         P.loadTasks(period, view, this.requestedMemberStaffId || undefined),
-        P.loadMembers().catch(() => P.memberView([]))
+        canManage ? P.loadMembers().catch(() => { this.membersFailed = true; return P.memberView([]); }) : Promise.resolve([])
       ]);
       if(!alive())return;
       const staff = members.length ? members : raw.map(r => ({ id: r.assigneeUserId, name: r.assigneeName, dept: r.assigneeDept }));
@@ -121,8 +122,11 @@ Page({
       const title = view === 'mine' ? myName + ' · 我的绩效' : view === 'member' ? myName + ' · 绩效目标'
         : view === 'archive' ? '绩效任务归档' : '团队绩效任务';
       this.requestedView = '';
-      const tabs = [
+      const tabs = canManage ? [
         { id: 'team', label: '团队任务' },
+        { id: 'mine', label: '我的任务' },
+        { id: 'archive', label: '任务归档' }
+      ] : [
         { id: 'mine', label: '我的任务' },
         { id: 'archive', label: '任务归档' }
       ];
@@ -133,8 +137,15 @@ Page({
         goalRows: ['mine', 'member'].includes(view) ? rows : [],
         canArchive: view === 'team' && raw.length > 0,
         staff, archive: archive ? this.displayArchive(archive, staff) : null,
-        messageTaskId:this.messageTaskId||'',platPerf: true
+        messageTaskId:this.messageTaskId||'',platPerf: true,
+        membersFailed: !!this.membersFailed
       });
+      this.membersFailed = false;
+      // 组织仅一名成员（如老板自测门店）时预选责任人，避免「请选择责任人」死路
+      if (view === 'team' && canManage && staff.length === 1 && !this.data.form.assigneeId) {
+        this.setData({ assigneeIndex: 0, 'form.assigneeId': staff[0].id });
+        this.updatePrevious();
+      }
       wx.setNavigationBarTitle({ title });
     } catch (error) {
       if(!alive())return;
@@ -248,7 +259,7 @@ Page({
         const form = { ...this.data.form, ...(event&&event.detail&&event.detail.value||{}), period: this.data.period };
         if(!String(form.title||'').trim()||String(form.title).trim().length>60)throw {message:'请输入1–60字的任务内容'};
         form.title = String(form.title).trim();
-        if(!form.assigneeId)throw {message:'请选择责任人'};
+        if(!form.assigneeId)throw {message:this.data.staff.length?'请选择责任人':this.data.membersFailed?'成员列表未加载成功，请重试':'组织暂无成员，请先添加员工'};
         if(!/^\d{4}-\d{2}-\d{2}$/.test(form.due||'')||form.due<this.data.period+'-01'||form.due>monthEnd(this.data.period))throw {message:'截止日期须在任务月份内'};
         const person = this.data.staff.find(x => String(x.id) === String(form.assigneeId));
         if (!person) throw { message: '请选择有效责任人' };
