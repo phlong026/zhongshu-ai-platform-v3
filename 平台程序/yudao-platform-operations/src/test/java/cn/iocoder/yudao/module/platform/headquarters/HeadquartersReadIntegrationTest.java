@@ -277,6 +277,123 @@ class HeadquartersReadIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test
+    void franchiseListAndDetailShareDashboardFactsAndFilterRealDirectoryBeforePaging() {
+        long unknown=organization(tenant,"store",null);
+        long disabled=organization(tenant,"store","合家美宅");
+        jdbc.update("UPDATE pf_org_unit SET status='DISABLED' WHERE dept_id=?",disabled);
+        var dashboard=new HeadquartersDashboardService(jdbc,guard);
+        var franchises=new HeadquartersFranchiseService(dashboard,guard,jdbc,
+                new cn.iocoder.yudao.module.platform.authz.service.FranchiseRegionCatalog(jdbc));
+        var today=LocalDate.of(2026,11,27);
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            jdbc.execute("""
+                    CREATE TEMP TABLE fr_design_remote_command (
+                        command_id bigint PRIMARY KEY, org_id bigint, tenant_id bigint, operation text,
+                        state text, audited boolean, receipt_id text, response_json jsonb,
+                        job_id bigint, updated_at timestamptz
+                    ) ON COMMIT DROP
+                    """);
+            jdbc.execute("""
+                    CREATE TEMP TABLE fr_platform_service_usage_event (
+                        id bigint PRIMARY KEY, tenant_id bigint, org_id bigint,
+                        service_code text, event_type text, occurred_at timestamptz
+                    ) ON COMMIT DROP
+                    """);
+            jdbc.update("UPDATE system_dept SET name='100%_武汉门店' WHERE id=?",companyA);
+            jdbc.update("UPDATE system_dept SET name='南昌门店' WHERE id=?",companyB);
+            jdbc.update("UPDATE system_dept SET name='武汉待区县门店' WHERE id=?",peerCompany);
+            // Use canonical administrative codes, never infer geography from a shop name.
+            String directoryA=jdbc.queryForObject("SELECT id FROM pf_franchise_directory WHERE tenant_id=? AND org_id=?",String.class,tenant,companyA);
+            String directoryB=jdbc.queryForObject("SELECT id FROM pf_franchise_directory WHERE tenant_id=? AND org_id=?",String.class,tenant,companyB);
+            String directoryPeer=jdbc.queryForObject("SELECT id FROM pf_franchise_directory WHERE tenant_id=? AND org_id=?",String.class,tenant,peerCompany);
+            for(String dir:List.of(directoryA,directoryB,directoryPeer))
+                jdbc.update("DELETE FROM pf_franchise_directory_region WHERE tenant_id=? AND record_id=?",tenant,dir);
+            jdbc.update("UPDATE pf_franchise_directory SET province_code='420000',city_code='420100',match_status='RESOLVED' WHERE id=?",directoryA);
+            jdbc.update("INSERT INTO pf_franchise_directory_region(tenant_id,record_id,region_code) VALUES(?,?,'420116'),(?,?,'420117')",tenant,directoryA,tenant,directoryA);
+            jdbc.update("UPDATE pf_franchise_directory SET province_code='360000',city_code='360100',match_status='RESOLVED' WHERE id=?",directoryB);
+            jdbc.update("INSERT INTO pf_franchise_directory_region(tenant_id,record_id,region_code) VALUES(?,?,'360111')",tenant,directoryB);
+            jdbc.update("UPDATE pf_franchise_directory SET province_code='420000',city_code='420100',match_status='UNRESOLVED' WHERE id=?",directoryPeer);
+            var at=java.time.OffsetDateTime.parse("2026-11-10T00:00:00Z");
+            jdbc.update("UPDATE fr_customer SET create_time=? WHERE id IN (?,?,?,?)",at,customerA,customerB,peerCustomer,foreignCustomer);
+            long signed=contract(companyA,customerA,7001);
+            jdbc.update("UPDATE fr_sale_contract SET signed_date=? WHERE id=?",today,signed);
+            jdbc.update("INSERT INTO fr_content_task(id,company_id,author_user_id,kind,input_snapshot,status,create_time) VALUES(?,?,?,'copy','{}'::jsonb,'SUCCEEDED',?)",id(),companyA,user,at);
+            jdbc.update("INSERT INTO fr_content_task(id,company_id,author_user_id,kind,input_snapshot,status,create_time) VALUES(?,?,?,'copy','{}'::jsonb,'SUCCEEDED',?)",id(),foreignCompany,user,at);
+            long project=project(companyA,customerA,signed);
+            jdbc.update("UPDATE fr_eng_project SET status='IN_PROGRESS',actual_start_at=? WHERE id=?",today,project);
+
+            var all=franchises.pageAt(new HeadquartersFranchiseModel.Query(null,null,"2026-11",null,null,null,null,1,20),today);
+            var board=dashboard.dashboardAt(null,"2026-11",today);
+            assertThat(all.total()).isEqualTo(4);
+            assertThat(all.summary().franchiseCount()).isEqualTo(board.scope().franchiseCount());
+            assertThat(all.summary().observedUsedFranchiseCount()).isEqualTo(board.platform().observedUsedFranchiseCount());
+            assertThat(all.summary().signedFranchiseCount()).isEqualTo(board.business().signedFranchiseCount());
+            assertThat(all.list().subList(0,3).stream().map(HeadquartersFranchiseModel.Row::metrics).toList()).isEqualTo(board.franchisePreview());
+            assertThat(all.list()).extracting(r -> r.metrics().companyId()).contains(s(companyA),s(companyB),s(peerCompany),s(unknown))
+                    .doesNotContain(s(foreignCompany),s(disabled),s(headquarters));
+            var city=franchises.pageAt(new HeadquartersFranchiseModel.Query(brandA,"420100","2026-11",null,null,null,null,1,1),today);
+            assertThat(city.total()).isEqualTo(2);
+            assertThat(city.summary().franchiseCount()).isEqualTo(2);
+            assertThat(city.summary().observedUsedFranchiseCount()).isEqualTo(1);
+            assertThat(city.list().get(0).metrics().companyId()).isEqualTo(s(companyA));
+            assertThat(city.list().get(0).region().state()).isEqualTo("RESOLVED");
+            assertThat(city.list().get(0).region().regionCodes()).containsExactly("420116","420117");
+            var second=franchises.pageAt(new HeadquartersFranchiseModel.Query(brandA,"420100","2026-11",null,null,null,null,2,1),today);
+            assertThat(second.total()).isEqualTo(2);
+            assertThat(second.list().get(0).metrics().companyId()).isEqualTo(s(peerCompany));
+            assertThat(second.list().get(0).region().state()).isEqualTo("PARTIAL");
+            var district=franchises.pageAt(new HeadquartersFranchiseModel.Query(null,"420116","2026-11",null,null,null,null,1,20),today);
+            assertThat(district.list()).extracting(r -> r.metrics().companyId()).containsExactly(s(companyA));
+            var literal=franchises.pageAt(new HeadquartersFranchiseModel.Query(null,null,"2026-11","%_",null,null,null,1,20),today);
+            assertThat(literal.total()).isEqualTo(1);
+            var both=franchises.pageAt(new HeadquartersFranchiseModel.Query(brandA,"420100","2026-11",null,"USED","SIGNED","SIGNED_AMOUNT",1,20),today);
+            assertThat(both.total()).isEqualTo(1);
+            assertThat(both.summary()).isEqualTo(city.summary());
+            var absent=franchises.pageAt(new HeadquartersFranchiseModel.Query(brandA,"420100","2026-11",null,"NO_OBSERVED_USAGE","UNSIGNED","SIGNED_CONTRACTS",1,20),today);
+            assertThat(absent.total()).isEqualTo(1);
+            assertThat(absent.list().get(0).metrics().usageStatus()).isEqualTo("NO_OBSERVED_USAGE");
+            var detail=franchises.detailAt(companyA,brandA,"2026-11",today);
+            assertThat(detail.franchise()).isEqualTo(both.list().get(0));
+            assertThat(detail.newCustomerTrend()).hasSize(6);
+            assertThat(detail.newCustomerTrend().get(5).value()).isEqualTo(1L);
+            assertThat(detail.engineering().building()).isEqualTo(1L);
+            assertThat(detail.engineering().started()).isEqualTo(1L);
+            assertThat(JsonUtils.toJsonString(detail)).doesNotContain("甲公司客户","外租户秘密");
+            code(404,()->franchises.detailAt(companyA,brandB,"2026-11",today));
+            code(404,()->franchises.detailAt(foreignCompany,null,"2026-11",today));
+            code(404,()->franchises.detailAt(disabled,null,"2026-11",today));
+            code(404,()->franchises.detailAt(headquarters,null,"2026-11",today));
+            code(400,()->franchises.pageAt(new HeadquartersFranchiseModel.Query(null,"999999","2026-11",null,null,null,null,1,20),today));
+            code(400,()->franchises.pageAt(new HeadquartersFranchiseModel.Query(null,null,"2026-11",null,"UNUSED",null,null,1,20),today));
+            code(400,()->franchises.pageAt(new HeadquartersFranchiseModel.Query(null,null,"2026-11",null,null,null,"bad",1,20),today));
+            code(400,()->franchises.pageAt(new HeadquartersFranchiseModel.Query(null,null,"2026-11",null,null,null,null,1,101),today));
+            // A linked directory must agree with the store's resolved brand.
+            jdbc.update("UPDATE pf_franchise_directory SET brand_id=? WHERE id=?",brandB,directoryA);
+            assertThat(franchises.detailAt(companyA,brandA,"2026-11",today).franchise().region().state()).isEqualTo("CONFLICT");
+            assertThat(franchises.pageAt(new HeadquartersFranchiseModel.Query(null,"420116","2026-11",null,null,null,null,1,20),today).total()).isZero();
+            tx.setRollbackOnly();
+        });
+        actor(post(user,headquarters,"headquarters","finance"),tenant);
+        code(403,()->franchises.detailAt(companyA,null,"2026-11",today));
+        actor(post(user,companyA,"store","boss"),tenant);
+        code(403,()->franchises.pageAt(new HeadquartersFranchiseModel.Query(null,null,"2026-11",null,null,null,null,1,20),today));
+    }
+
+    @Test
+    void franchiseSortingAndDecimalStringPreserveLongIdsAndExactLargeAmounts() {
+        var first=new HeadquartersDashboardService.Store(9007199254740993L,"甲","1","品牌","RESOLVED");
+        var second=new HeadquartersDashboardService.Store(9007199254740995L,"乙","1","品牌","RESOLVED");
+        var facts=new HeadquartersDashboardService.MonthFacts(Map.of(first.id(),new HeadquartersDashboardService.Metrics(1,1,new java.math.BigInteger("900719925474099300")),
+                second.id(),new HeadquartersDashboardService.Metrics(1,1,new java.math.BigInteger("900719925474099301"))),Map.of());
+        assertThat(java.util.stream.Stream.of(first,second).sorted(HeadquartersFranchiseService.order(facts,"SIGNED_AMOUNT")).toList())
+                .containsExactly(second,first);
+        var item=HeadquartersDashboardService.row(second,facts,facts);
+        assertThat(item.companyId()).isEqualTo("9007199254740995");
+        assertThat(item.signedAmountCents()).isEqualTo("900719925474099301");
+        assertThat(JsonUtils.toJsonString(item)).contains("\"companyId\":\"9007199254740995\"","\"signedAmountCents\":\"900719925474099301\"");
+    }
+
+    @Test
     void headquartersDashboardRejectsFinanceAndFutureMonthsWithoutChangingLegacyReadAccess() {
         var dashboard = new HeadquartersDashboardService(jdbc, guard);
         var today = LocalDate.of(2026,11,27);

@@ -47,6 +47,28 @@ class HeadquartersReadControllerTest {
         verifyNoMoreInteractions(dashboards);
     }
 
+    @Test void franchiseRoutesBindFiltersAndLongCompanyIdsWithoutWriteHandlers() throws Exception {
+        var franchises=mock(HeadquartersFranchiseService.class);
+        var query=new HeadquartersFranchiseModel.Query(101L,"420100","2026-11","%_","USED","SIGNED","SIGNED_AMOUNT",2,10);
+        when(franchises.page(query)).thenReturn(new HeadquartersFranchiseModel.Page(
+                true,null,"420100","%_","USED","SIGNED","SIGNED_AMOUNT",null,7,2,10,List.of()));
+        when(franchises.detail(9007199254740995L,101L,"2026-11")).thenReturn(new HeadquartersFranchiseModel.Detail(
+                true,null,null,List.of(),null,null));
+        var routes=MockMvcBuilders.standaloneSetup(
+                new cn.iocoder.yudao.module.platform.headquarters.controller.admin.HeadquartersFranchiseController(franchises)).build();
+        routes.perform(get("/platform/headquarters/franchises").param("brandId","101").param("regionCode","420100")
+                        .param("period","2026-11").param("keyword","%_").param("usageStatus","USED").param("signedStatus","SIGNED")
+                        .param("sort","SIGNED_AMOUNT").param("pageNo","2").param("pageSize","10"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.readOnly").value(true)).andExpect(jsonPath("$.data.total").value(7));
+        routes.perform(get("/platform/headquarters/franchises/9007199254740995").param("brandId","101").param("period","2026-11"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.readOnly").value(true));
+        routes.perform(post("/platform/headquarters/franchises")).andExpect(status().isMethodNotAllowed());
+        routes.perform(put("/platform/headquarters/franchises/9007199254740995")).andExpect(status().isMethodNotAllowed());
+        verify(franchises).page(query);
+        verify(franchises).detail(9007199254740995L,101L,"2026-11");
+        verifyNoMoreInteractions(franchises);
+    }
+
     @Test void allPageRoutesBindTheSameExplicitBrandCompanyAndPaginationFilters() throws Exception {
         when(reads.page(anyString(), any())).thenReturn(new HeadquartersReadModel.Page(List.of(Map.of("id", "9007199254740999")), 7, 2, 10, true));
         for (String path : List.of("customers", "projects", "finance/receipts", "finance/payables", "finance/payments", "finance/refunds")) {
