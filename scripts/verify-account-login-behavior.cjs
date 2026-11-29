@@ -230,6 +230,8 @@ test('门店老板开员工独立账号，只提交当前门店岗位并在内�
   env.page.data.form = { memberName: '王五', memberMobile: '13800000000', roleIndex: 0, teamIndex: 0 };
   env.page.data.apiRoleOptionsForAdd = [{ id: 'sales', name: '业务员' }];
   env.page.data.apiTeamOptions = [{ deptId: 'team-1', name: '业务部' }];
+  env.page.data.apiTeamChoices = [{ deptId: null, name: '全店（不分组）' }, ...env.page.data.apiTeamOptions];
+  env.page.pickMemberField({currentTarget:{dataset:{key:'teamIndex'}},detail:{value:1}});
   env.page.handoverCtx = { postId: 'p1', orgId: 'store-1' };
   env.page.loadApiMembers = async () => {};
   env.page.addMember(); await flush(); await flush();
@@ -791,4 +793,38 @@ test('切换账号后，旧密码请求的迟到失败不能恢复上一账号�
  pending.reject({code:1104000011,message:'旧账号失败'});await flush();
  assert.equal(env.page.data.error,'');assert.equal(!!env.page.data.passwordLoginRecovery,false);
  env.page.onHide();
+});
+
+test('建首组和团队改序不自动改新增员工归属，删除已选分组后要求重选', async () => {
+  let teams=[];
+  const sent=[];
+  const env=createPage({
+    http:{token:()=> 'token',sessionGuard:()=>()=>true},
+    org:{orgTeams:async()=>teams,orgStaff:async()=>[],handoverPending:async()=>[],
+      openStaffAccount:async body=>{sent.push(body);return {loginName:'fixture',roleCode:body.roleCode};}}
+  });
+  const page=env.page;page.data.view='api-members';
+  const staff=()=>{page.setData({'form.memberName':'测试员工','form.memberMobile':'13800000000','form.roleIndex':0});page.addMember();};
+  const choose=value=>page.pickMemberField({currentTarget:{dataset:{key:'teamIndex'}},detail:{value}});
+  await page.loadApiMembers();
+  assert.equal(page.data.apiTeamChoices[0].name,'全店（不分组）');
+  teams=[{deptId:'9007199254740999411',name:'第一组'}];
+  await page.loadApiMembers();
+  staff();await flush();await flush();
+  assert.equal(sent[0].teamId,null);
+  choose(1);
+  const selected=teams[0];
+  teams=[{deptId:'19',name:'新组'},selected];
+  await page.loadApiMembers();
+  assert.equal(page.data.form.teamIndex,2);
+  staff();await flush();await flush();
+  assert.equal(sent[1].teamId,selected.deptId);
+  teams=[teams[0]];
+  await page.loadApiMembers();
+  staff();
+  assert.equal(sent.length,2);
+  assert.match(page.data.error,/重新选择部门/);
+  choose(1);
+  staff();await flush();await flush();
+  assert.equal(sent[2].teamId,null);
 });
