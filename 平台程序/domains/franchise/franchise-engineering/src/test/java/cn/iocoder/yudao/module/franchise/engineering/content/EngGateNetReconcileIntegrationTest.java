@@ -860,6 +860,10 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         var report=jdbc.queryForList(closeoutAuditQuery("historical-finance-linkage-audit.sql",companies,companies));
         assertThat(report.get(0)).containsEntry("review_code","SCOPE_OK");
         assertThat(report).anySatisfy(row->assertThat(row).containsEntry("kind","FINANCE_TOTALS").containsEntry("company_id",Long.toString(org)).containsEntry("test_org",true));
+        var totals=report.stream().filter(row->"FINANCE_TOTALS".equals(row.get("kind"))).findFirst().orElseThrow();
+        String totalsDetails=String.valueOf(totals.get("details"));
+        assertThat(totalsDetails).contains("payableCount","abnormalFundCount","pendingAbnormalFundGrossCents",
+                "transactionIdentityByOwnerType","receiptRevisionCount","receiptSourceFacts","payableSourceFacts");
         assertThat(report).anySatisfy(row->assertThat(row).containsEntry("kind","PROJECT_CONTRACT").containsEntry("record_id",Long.toString(unlinked)).containsEntry("review_code","REVIEW_UNLINKED_MAIN_PROJECT"));
         assertThat(report).anySatisfy(row->assertThat(row).containsEntry("kind","PRELIMINARY_BOOK").containsEntry("record_id",Long.toString(book)).containsEntry("review_code","REVIEW_MISSING_BOOK_CUSTOMER"));
         var other=fixture.store();
@@ -894,6 +898,34 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         var rejected=jdbc.queryForList(closeoutAuditQuery("delivery-date-retention-audit.sql","[]","[]"));
         assertThat(rejected).hasSize(1);
         assertThat(rejected.get(0)).containsEntry("review_code","INVALID_SCOPE");
+    }
+
+
+    @Test
+    void dateRetentionInventoryMarksMultipleLegacyProjectFallbacksAsAmbiguousOnce() throws Exception {
+        LocalDate fixedDate=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(45);
+        long contractId=jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,projectId);
+        long stage=IDS.incrementAndGet(),org=store.orgId();
+        jdbc.update("""
+                INSERT INTO fr_sale_payment_stage(id,company_id,customer_id,contract_id,stage,label,sequence,
+                    plan_version,amount_cents,due_date,after_delivery,trigger_type,status,deleted)
+                VALUES (?,?,?,?, 'DATE_AUDIT','待核固定日期款',4,2,18000000,?,false,'DATE','PENDING',false)
+                """,stage,org,customerId,contractId,fixedDate);
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE company_id=? AND id=?",org,projectId);
+        long second=IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_project(id,company_id,customer_id,name,status,manager_user_id,
+                    source_type,revision,author_user_id,create_time,update_time)
+                VALUES (?,?,?,'第二个未关联合同工程','PENDING_START',?,'MANUAL',1,?,now(),now())
+                """,second,org,customerId,engineer.userId(),engineer.userId());
+        var rows=jdbc.queryForList(closeoutAuditQuery("delivery-date-retention-audit.sql","["+org+"]","[]"));
+        var dateRows=rows.stream().filter(row->"DATE_STAGE".equals(row.get("kind"))
+                && Long.toString(stage).equals(row.get("record_id"))).toList();
+        assertThat(dateRows).hasSize(1);
+        assertThat(dateRows.get(0)).containsEntry("review_code","REVIEW_AMBIGUOUS_PROJECT_LINK");
+        assertThat(String.valueOf(dateRows.get(0).get("details"))).contains("AMBIGUOUS_FALLBACK","fallbackProjectCandidates=2");
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,projectId)).isNull();
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,second)).isNull();
     }
 
     // ========== helpers ==========

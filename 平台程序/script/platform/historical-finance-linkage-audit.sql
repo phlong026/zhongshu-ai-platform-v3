@@ -61,6 +61,25 @@ financial_totals AS (
              'verifiedClientRefundGrossCents',(SELECT COALESCE(sum(f.amount_cents),0)::text FROM fr_fin_refund f WHERE f.company_id=s.company_id AND NOT f.deleted AND f.status='已核实' AND f.refund_direction='client'),
              'verifiedCompanyExpenseReturnGrossCents',(SELECT COALESCE(sum(f.amount_cents),0)::text FROM fr_fin_refund f WHERE f.company_id=s.company_id AND NOT f.deleted AND f.status='已核实' AND f.refund_direction='expense' AND f.funding_type='COMPANY'),
              'verifiedEmployeeExpenseReturnGrossCents',(SELECT COALESCE(sum(f.amount_cents),0)::text FROM fr_fin_refund f WHERE f.company_id=s.company_id AND NOT f.deleted AND f.status='已核实' AND f.refund_direction='expense' AND f.funding_type='EMPLOYEE'),
+             'payableCount',(SELECT count(*) FROM fr_fin_payable q WHERE q.company_id=s.company_id),
+             'activePayableGrossCents',(SELECT COALESCE(sum(q.total_cents),0)::text FROM fr_fin_payable q WHERE q.company_id=s.company_id AND NOT q.deleted AND q.status<>'已作废'),
+             'voidedPayableCount',(SELECT count(*) FROM fr_fin_payable q WHERE q.company_id=s.company_id AND NOT q.deleted AND q.status='已作废'),
+             'abnormalFundCount',(SELECT count(*) FROM fr_fin_abnormal_fund a WHERE a.company_id=s.company_id AND NOT a.deleted),
+             'pendingAbnormalFundCount',(SELECT count(*) FROM fr_fin_abnormal_fund a WHERE a.company_id=s.company_id AND NOT a.deleted AND a.status='已核待关联'),
+             'pendingAbnormalFundGrossCents',(SELECT COALESCE(sum(a.amount_cents),0)::text FROM fr_fin_abnormal_fund a WHERE a.company_id=s.company_id AND NOT a.deleted AND a.status='已核待关联'),
+             'undatedAbnormalFundCount',(SELECT count(*) FROM fr_fin_abnormal_fund a WHERE a.company_id=s.company_id AND NOT a.deleted AND a.status='已核待关联' AND a.business_date IS NULL),
+             'transactionIdentityCount',(SELECT count(*) FROM fr_fin_txn_no t WHERE t.company_id=s.company_id),
+             'activeTransactionIdentityCount',(SELECT count(*) FROM fr_fin_txn_no t WHERE t.company_id=s.company_id AND NOT t.closed),
+             'closedTransactionIdentityCount',(SELECT count(*) FROM fr_fin_txn_no t WHERE t.company_id=s.company_id AND t.closed),
+             'transactionIdentityByOwnerType',COALESCE((SELECT jsonb_object_agg(x.owner_type,x.rows) FROM
+                 (SELECT t.owner_type,count(*) AS rows FROM fr_fin_txn_no t WHERE t.company_id=s.company_id GROUP BY t.owner_type) x),'{}'::jsonb),
+             'receiptRevisionCount',(SELECT count(*) FROM fr_fin_receipt_revision v JOIN fr_fin_receipt r ON r.id=v.receipt_id WHERE r.company_id=s.company_id),
+             'receiptSourceFacts',COALESCE((SELECT jsonb_object_agg(x.source_key,jsonb_build_object('count',x.rows,'grossCents',x.gross_cents::text)) FROM
+                 (SELECT COALESCE(r.source_type,'<NULL>') AS source_key,count(*) AS rows,COALESCE(sum(r.amount_cents),0) AS gross_cents
+                  FROM fr_fin_receipt r WHERE r.company_id=s.company_id AND NOT r.deleted AND r.status='已登记' GROUP BY COALESCE(r.source_type,'<NULL>')) x),'{}'::jsonb),
+             'payableSourceFacts',COALESCE((SELECT jsonb_object_agg(x.source_key,jsonb_build_object('count',x.rows,'grossCents',x.gross_cents::text)) FROM
+                 (SELECT COALESCE(q.source_type,'<NULL>')||':'||q.status AS source_key,count(*) AS rows,COALESCE(sum(q.total_cents),0) AS gross_cents
+                  FROM fr_fin_payable q WHERE q.company_id=s.company_id AND NOT q.deleted GROUP BY COALESCE(q.source_type,'<NULL>'),q.status) x),'{}'::jsonb),
              'bookCount',(SELECT count(*) FROM fr_fin_book b WHERE b.company_id=s.company_id)
            ) AS details
     FROM scope s

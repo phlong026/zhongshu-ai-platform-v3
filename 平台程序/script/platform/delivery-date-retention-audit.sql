@@ -48,11 +48,35 @@ scope_evidence AS (
              'snapshotAt',transaction_timestamp()) AS details
     FROM guard g CROSS JOIN input i
 ),
+project_matches AS (
+    SELECT c.company_id,c.id AS contract_id,
+        count(p.id) FILTER (WHERE p.sale_contract_id=c.id) AS frozen_count,
+        count(p.id) FILTER (WHERE p.sale_contract_id IS NULL) AS fallback_count,
+        min(p.id) FILTER (WHERE p.sale_contract_id=c.id) AS frozen_project_id,
+        min(p.id) FILTER (WHERE p.sale_contract_id IS NULL) AS fallback_project_id
+    FROM scope s
+    JOIN fr_sale_contract c ON c.company_id=s.company_id AND c.status='SIGNED' AND NOT c.deleted
+    LEFT JOIN fr_eng_project p ON p.company_id=c.company_id AND
+        (p.sale_contract_id=c.id OR (p.sale_contract_id IS NULL AND p.customer_id=c.customer_id))
+    GROUP BY c.company_id,c.id
+),
+project_choice AS (
+    SELECT company_id,contract_id,frozen_count,fallback_count,
+        CASE WHEN frozen_count=1 THEN frozen_project_id
+             WHEN frozen_count=0 AND fallback_count=1 THEN fallback_project_id ELSE NULL END AS project_id,
+        CASE WHEN frozen_count=1 THEN 'FROZEN'
+             WHEN frozen_count=0 AND fallback_count=1 THEN 'ACTIVE_CONTRACT_FALLBACK'
+             WHEN frozen_count=0 AND fallback_count=0 THEN 'NONE'
+             WHEN frozen_count>1 THEN 'AMBIGUOUS_FROZEN'
+             ELSE 'AMBIGUOUS_FALLBACK' END AS project_link
+    FROM project_matches
+),
 date_candidates AS (
     -- Match the existing delivery gate's STAGE_NET, not a replacement financial reconciliation.
     SELECT 'DATE_STAGE'::text AS kind,s.company_id::text,s.test_org,st.id::text AS record_id,p.id::text AS related_id,
         CASE WHEN st.after_delivery THEN 'REVIEW_DATE_ALREADY_MARKED_AFTER_DELIVERY'
              WHEN COALESCE(net.collected,0)>=st.amount_cents THEN 'REVIEW_DATE_ALREADY_COVERED'
+             WHEN pc.project_link LIKE 'AMBIGUOUS%' THEN 'REVIEW_AMBIGUOUS_PROJECT_LINK'
              WHEN p.id IS NULL THEN 'REVIEW_DATE_WITHOUT_PROJECT'
              WHEN cl.delivered_at IS NOT NULL AND st.due_date>cl.delivered_at THEN 'REVIEW_DATE_AFTER_RECORDED_DELIVERY'
              ELSE 'REVIEW_DATE_GATE_CLAUSE' END AS review_code,
@@ -61,13 +85,13 @@ date_candidates AS (
             'expectedCents',st.amount_cents::text,'gateNetCents',COALESCE(net.collected,0)::text,
             'gateGapCents',GREATEST(0,st.amount_cents-COALESCE(net.collected,0))::text,
             'contractEvidencePresent',c.asset_id IS NOT NULL,'signedDate',c.signed_date,
-            'projectLink',CASE WHEN p.id IS NULL THEN 'NONE' WHEN p.sale_contract_id=c.id THEN 'FROZEN' ELSE 'ACTIVE_CONTRACT_FALLBACK' END,
+            'projectLink',pc.project_link,'frozenProjectCandidates',pc.frozen_count,'fallbackProjectCandidates',pc.fallback_count,
             'projectStatus',p.status,'actualDelivery',cl.delivered_at,
             'lastRecordedCompletion',(SELECT max(n.completed_at) FROM fr_eng_plan_node n WHERE n.company_id=p.company_id AND n.project_id=p.id)) AS details
     FROM scope s JOIN fr_sale_contract c ON c.company_id=s.company_id AND c.status='SIGNED' AND NOT c.deleted
     JOIN fr_sale_payment_stage st ON st.company_id=c.company_id AND st.contract_id=c.id AND NOT st.deleted AND st.trigger_type='DATE'
-    LEFT JOIN fr_eng_project p ON p.company_id=c.company_id AND (p.sale_contract_id=c.id OR
-        (p.sale_contract_id IS NULL AND p.customer_id=c.customer_id))
+    LEFT JOIN project_choice pc ON pc.company_id=c.company_id AND pc.contract_id=c.id
+    LEFT JOIN fr_eng_project p ON p.company_id=pc.company_id AND p.id=pc.project_id
     LEFT JOIN fr_eng_closure cl ON cl.company_id=p.company_id AND cl.project_id=p.id
     LEFT JOIN LATERAL (
         SELECT SUM(x.amount_cents-COALESCE((
