@@ -239,7 +239,7 @@ public class SaleContractService {
                         && !("CAP_DONE".equals(previous.getStage()) && "LEGACY_TOPPING".equals(row.trigger()))) {
                     throw PaymentPlanRules.invalid("历史到期条件只能保留在原合同节点");
                 }
-                if (row.amountCents() < stageCollectedInTx(row.stageId())) throw PaymentPlanRules.invalid("节点金额不能小于已确认净收款，请先处理退款");
+                if (row.amountCents() < stageCollectedInTx(row.stageId(),post.orgId())) throw PaymentPlanRules.invalid("节点金额不能小于已确认净收款，请先处理退款");
                 retained.add(row.stageId());
             }
         }
@@ -271,7 +271,7 @@ public class SaleContractService {
                     WHERE contract_id=? AND company_id=? AND plan_version=? AND sequence=? AND NOT deleted
                     """,revision,effectiveOn,contractId,post.orgId(),version,row.sequence());
             } else {
-                long net = stageCollectedInTx(row.stageId());
+                long net = stageCollectedInTx(row.stageId(),post.orgId());
                 jdbcTemplate.update("""
                     UPDATE fr_sale_payment_stage SET label=?,sequence=?,amount_cents=?,ratio_bps=?,due_date=?,
                       trigger_type=?,trigger_node_index=?,plan_version=?,status=?,after_delivery=?
@@ -540,7 +540,7 @@ public class SaleContractService {
             }
             // ④收满拒绝（M09-T03/R1 净口径）：退款后净额 < 期额 → 期次回到可收（SETTLED 状态恢复补收——
             // 「资金门槛按已核实净实收」；补收后仍 SETTLED）
-            long collected = stageCollectedInTx(stageId);
+            long collected = stageCollectedInTx(stageId,post.orgId());
             if (collected >= stage.getAmountCents()) {
                 throw exception(STAGE_ALREADY_PAID);
             }
@@ -670,7 +670,7 @@ public class SaleContractService {
         return jdbcTemplate.queryForList("""
             SELECT s.id::text,s.contract_id::text,c.customer_id::text,customer.name AS customer_name,
               s.stage,s.label,s.sequence,s.trigger_type,s.trigger_node_index,s.plan_version,s.amount_cents,s.due_date,s.after_delivery,
-              COALESCE((SELECT sum(r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.receipt_id=r.id AND f.status='已核实'),0)) FROM fr_sale_stage_receipt x JOIN fr_fin_receipt r ON r.id=x.receipt_id AND r.company_id=x.company_id WHERE x.stage_id=s.id AND x.company_id=s.company_id AND r.status='已登记'),0) AS collected_cents
+              COALESCE((SELECT sum(r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.receipt_id=r.id AND f.company_id=r.company_id AND f.status='已核实' AND f.replaced_by_id IS NULL AND NOT f.deleted),0)) FROM fr_sale_stage_receipt x JOIN fr_fin_receipt r ON r.id=x.receipt_id AND r.company_id=x.company_id WHERE x.stage_id=s.id AND x.company_id=s.company_id AND r.status='已登记' AND NOT r.deleted),0) AS collected_cents
             FROM fr_sale_payment_stage s JOIN fr_sale_contract c ON c.id=s.contract_id AND c.company_id=s.company_id LEFT JOIN fr_customer customer ON customer.id=c.customer_id AND customer.company_id=c.company_id
             WHERE s.company_id=? AND c.status='SIGNED' AND NOT c.deleted AND NOT s.deleted ORDER BY c.id,s.sequence,s.id
             """,post.orgId());
@@ -731,12 +731,12 @@ public class SaleContractService {
             if(r.get("customer_id")!=null && ((Number)r.get("customer_id")).longValue()!=c.getCustomerId())throw exception(REFERENCE_INVALID);
             Long projectId=requireReceiptAllocationScope(post,c,r,book);
             long gross=((Number)r.get("amount_cents")).longValue();
-            long refunded=jdbcTemplate.queryForObject("SELECT COALESCE(sum(amount_cents),0) FROM fr_fin_refund WHERE receipt_id=? AND status='已核实'",Long.class,receiptId);
-            if(gross-refunded<=0 || gross-refunded>stage.getAmountCents()-stageCollectedInTx(stageId))throw exception(STAGE_AMOUNT_EXCEED);
+            long refunded=jdbcTemplate.queryForObject("SELECT COALESCE(sum(amount_cents),0) FROM fr_fin_refund WHERE receipt_id=? AND company_id=? AND status='已核实' AND replaced_by_id IS NULL AND NOT deleted",Long.class,receiptId,post.orgId());
+            if(gross-refunded<=0 || gross-refunded>stage.getAmountCents()-stageCollectedInTx(stageId,post.orgId()))throw exception(STAGE_AMOUNT_EXCEED);
             if(jdbcTemplate.queryForObject("SELECT count(*) FROM fr_sale_stage_receipt WHERE receipt_id=?",Long.class,receiptId)>0)throw exception(STAGE_ALREADY_PAID);
             stageReceipts.insert(new SaleStageReceiptDO().setCompanyId(post.orgId()).setContractId(c.getId()).setStageId(stageId).setReceiptId(receiptId).setAmountCents(gross));
             jdbcTemplate.update("UPDATE fr_fin_receipt SET customer_id=?,project_id=?,source_type='business',source_ref=? WHERE id=? AND company_id=?",c.getCustomerId(),projectId,"sale-allocation:"+c.getId()+":"+stageId+":"+receiptId,receiptId,post.orgId());
-            long net=stageCollectedInTx(stageId);
+            long net=stageCollectedInTx(stageId,post.orgId());
             jdbcTemplate.update("UPDATE fr_sale_payment_stage SET status=? WHERE id=?", "SETTLED".equals(stage.getStatus())||net>=stage.getAmountCents()?"SETTLED":"OPEN",stageId);
             commands.record(post,"sale-receipt-allocation",receiptId,1,"sale-receipt-allocation",input,key);
         });
@@ -854,13 +854,13 @@ public class SaleContractService {
     public long stageCollected(PostSnapshot post, long stageId) {
         var stage = stages.selectById(stageId);
         if (stage == null || stage.getCompanyId() != post.orgId()) throw exception(REFERENCE_INVALID);
-        return stageCollectedInTx(stageId);
+        return stageCollectedInTx(stageId,post.orgId());
     }
 
-    private long stageCollectedInTx(long stageId) {
+    private long stageCollectedInTx(long stageId,long companyId) {
         return jdbcTemplate.queryForObject("SELECT COALESCE((SELECT collected FROM ("
                 + cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.STAGE_NET
-                + ") amounts WHERE stage_id=?),0)",Long.class,stageId);
+                + ") amounts WHERE stage_id=? AND company_id=?),0)",Long.class,stageId,companyId);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -873,13 +873,14 @@ public class SaleContractService {
             if (Boolean.TRUE.equals(stage.getDeleted())) continue;
             // R2 P2-4：四列对账——gross 毛额（Σ全部分笔）/ refunded 退款（已核实）/ net 净额 / 剩余按净额
             Long grossQ = jdbcTemplate.queryForObject(
-                    "SELECT COALESCE(SUM(r.amount_cents), 0) FROM fr_sale_stage_receipt r WHERE r.stage_id = ?",
-                    Long.class, stage.getId());
+                    "SELECT COALESCE(SUM(r.amount_cents), 0) FROM fr_sale_stage_receipt r WHERE r.company_id=? AND r.contract_id=? AND r.stage_id = ?",
+                    Long.class, post.orgId(), contractId, stage.getId());
             Long refundedQ = jdbcTemplate.queryForObject(
                     "SELECT COALESCE((SELECT SUM(g.amount_cents) FROM fr_fin_refund g "
-                            + "JOIN fr_sale_stage_receipt r2 ON r2.receipt_id = g.receipt_id "
-                            + "WHERE r2.stage_id = ? AND g.status = '已核实' AND g.replaced_by_id IS NULL), 0)",
-                    Long.class, stage.getId());
+                            + "JOIN fr_sale_stage_receipt r2 ON r2.receipt_id = g.receipt_id AND r2.company_id = g.company_id "
+                            + "WHERE r2.company_id=? AND r2.contract_id=? AND r2.stage_id = ? "
+                            + "AND g.status = '已核实' AND g.replaced_by_id IS NULL AND NOT g.deleted), 0)",
+                    Long.class, post.orgId(), contractId, stage.getId());
             long gross = grossQ == null ? 0 : grossQ;
             long refunded = refundedQ == null ? 0 : refundedQ;
             long collected = stageCollected(post, stage.getId()); // 净口径（gross-refunded）

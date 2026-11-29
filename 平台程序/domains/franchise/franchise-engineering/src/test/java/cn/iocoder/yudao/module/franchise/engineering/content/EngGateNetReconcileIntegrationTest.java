@@ -904,13 +904,13 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     @Test
     void dateRetentionInventoryMarksMultipleLegacyProjectFallbacksAsAmbiguousOnce() throws Exception {
         LocalDate fixedDate=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(45);
-        long contractId=jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,projectId);
-        long stage=IDS.incrementAndGet(),org=store.orgId();
-        jdbc.update("""
-                INSERT INTO fr_sale_payment_stage(id,company_id,customer_id,contract_id,stage,label,sequence,
-                    plan_version,amount_cents,due_date,after_delivery,trigger_type,status,deleted)
-                VALUES (?,?,?,?, 'DATE_AUDIT','待核固定日期款',4,2,18000000,?,false,'DATE','PENDING',false)
-                """,stage,org,customerId,contractId,fixedDate);
+        seedProjectWithSignedPlan(java.util.List.of(
+                installment("开工款",40_000_000L,"BEFORE_START"),
+                new cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input(null,"待核固定日期款",18_000_000L,null,fixedDate,"DATE",null),
+                installment("交付后款",10_000_000L,"ON_FINISH")));
+        long contractId=contractsActiveId(),org=store.orgId();
+        long stage=jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND company_id=? AND trigger_type='DATE'",
+                Long.class,contractId,org);
         jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE company_id=? AND id=?",org,projectId);
         long second=IDS.incrementAndGet();
         jdbc.update("""
@@ -924,24 +924,27 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                 && Long.toString(stage).equals(row.get("record_id"))).toList();
         assertThat(dateRows).hasSize(1);
         assertThat(dateRows.get(0)).containsEntry("review_code","REVIEW_AMBIGUOUS_PROJECT_LINK");
-        assertThat(String.valueOf(dateRows.get(0).get("details"))).contains("AMBIGUOUS_FALLBACK","fallbackProjectCandidates=2");
+        var details=new com.fasterxml.jackson.databind.ObjectMapper().readTree(String.valueOf(dateRows.get(0).get("details")));
+        assertThat(details.path("projectLink").asText()).isEqualTo("AMBIGUOUS_FALLBACK");
+        assertThat(details.path("fallbackProjectCandidates").intValue()).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,projectId)).isNull();
         assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,second)).isNull();
     }
 
     @Test
     void dateAuditKeepsVoidedFrozenContractAndDoesNotApplyOutOfScopeRefund() throws Exception {
-        long org=store.orgId(),contractId=contractsActiveId();
-        LocalDate due=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(45);
-        long stage=IDS.incrementAndGet();
-        jdbc.update("""
-                INSERT INTO fr_sale_payment_stage(id,company_id,customer_id,contract_id,stage,label,sequence,
-                    plan_version,amount_cents,due_date,after_delivery,trigger_type,status,deleted)
-                VALUES (?,?,?,?, 'DATE_AUDIT','固定日期尾款',4,2,10000,?,false,'DATE','PENDING',false)
-                """,stage,org,customerId,contractId,due);
+        LocalDate today=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        LocalDate due=today.plusDays(45);
+        seedProjectWithSignedPlan(java.util.List.of(
+                installment("开工款",40_000_000L,"BEFORE_START"),
+                new cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input(null,"待核固定日期款",10_000L,null,due,"DATE",null),
+                installment("交付后款",27_990_000L,"ON_FINISH")));
+        long contractId=contractsActiveId(),org=store.orgId();
+        long stage=jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND company_id=? AND trigger_type='DATE'",
+                Long.class,contractId,org);
         as(finance,()->contracts.collect(finance,stage,
                 new cn.iocoder.yudao.module.franchise.sales.SaleContractService.CollectCommand(
-                        10000,"bank",txn(),LocalDate.now()),idem()));
+                        10000,"bank",txn(),today),idem()));
         long receipt=jdbc.queryForObject("SELECT receipt_id FROM fr_sale_stage_receipt WHERE company_id=? AND stage_id=?",
                 Long.class,org,stage);
         as(engineer,()->contracts.void_(engineer,contractId,"核查作废合同尾款",revisionOf(contractId),idem()));
@@ -965,8 +968,12 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         var dateRows=jdbc.queryForList(closeoutAuditQuery("delivery-date-retention-audit.sql","["+org+"]","[]"));
         var item=dateRows.stream().filter(row->Long.toString(stage).equals(row.get("record_id"))).findFirst().orElseThrow();
         assertThat(item.get("review_code")).isEqualTo("REVIEW_CROSS_COMPANY_REFUND_REFERENCE");
-        String details=String.valueOf(item.get("details"));
-        assertThat(details).contains("VOIDED","FROZEN","crossCompanyRefundCount","gateNetCents","10000");
+        var details=new com.fasterxml.jackson.databind.ObjectMapper().readTree(String.valueOf(item.get("details")));
+        assertThat(details.path("contractStatus").asText()).isEqualTo("VOIDED");
+        assertThat(details.path("projectLink").asText()).isEqualTo("FROZEN");
+        assertThat(details.path("crossCompanyRefundCount").intValue()).isEqualTo(1);
+        assertThat(details.path("gateNetCents").asText()).isEqualTo("10000");
+        assertThat(details.path("gateGapCents").asText()).isEqualTo("0");
         assertThat(jdbc.queryForObject("SELECT deleted FROM fr_sale_payment_stage WHERE id=?",Boolean.class,stage)).isFalse();
         assertThat(jdbc.queryForObject("SELECT status FROM fr_sale_contract WHERE id=?",String.class,contractId)).isEqualTo("VOIDED");
     }

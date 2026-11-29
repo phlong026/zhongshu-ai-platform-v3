@@ -166,7 +166,7 @@ payment_refs AS (
 ),
 refund_refs AS (
     SELECT 'REFUND_ORIGIN'::text AS kind,f.company_id::text,s.test_org,f.id::text AS record_id,
-      CASE WHEN f.refund_direction='expense' THEN f.payment_id::text ELSE f.receipt_id::text END AS related_id,
+      CASE WHEN f.refund_direction='expense' THEN m.id::text ELSE r.id::text END AS related_id,
       'REVIEW_MISSING_OR_OUT_OF_SCOPE_REFUND_ORIGIN'::text AS review_code,
       jsonb_build_object('amountCents',f.amount_cents::text,'direction',f.refund_direction,'fundingType',f.funding_type,'status',f.status) AS details
     FROM fr_fin_refund f JOIN scope s ON s.company_id=f.company_id
