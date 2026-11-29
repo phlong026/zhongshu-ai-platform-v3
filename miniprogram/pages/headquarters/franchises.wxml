@@ -1,5 +1,5 @@
 <view class="directory zs-theme">
-  <brand-header branded divider title="加盟商"/>
+  <brand-header branded fixed divider title="加盟商"/>
   <view class="body">
     <block wx:if="{{ready}}">
       <view class="scope">
@@ -22,7 +22,7 @@
           <image src="/assets/account-order.jpg"/><view><text class="stat-title">本期签约加盟商</text><view><text class="number">{{summary?summary.signed:'—'}}</text> 家</view></view><text class="arrow">›</text>
         </button>
         <button class="stat {{indices.usageStatus===1?'selected':''}}" data-field="usageStatus" bindtap="quickFilter">
-          <image src="/assets/account-shop.jpg"/><view><text class="stat-title">本期使用加盟商</text><view><text class="number">{{summary?summary.used:'—'}}</text> 家</view></view><text class="arrow">›</text>
+          <image src="/assets/team.png"/><view><text class="stat-title">本期使用加盟商</text><view><text class="number">{{summary?summary.used:'—'}}</text> 家</view></view><text class="arrow">›</text>
         </button>
       </view>
       <view class="cards search-row">
