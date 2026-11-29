@@ -199,7 +199,7 @@ Page({
     else{const stillPending=(pending||[]).some(pl=>String(pl.fromUserId)===String(source.userId));source=stillPending?{userId:source.userId,name:source.name,roleName:'已撤权'}:(source.fromHistory?source:null);}}
   const receivers=leavers.filter(l=>!source||String(l.userId)!==String(source.userId));
   const pendingFailed=this.handoverPendingFailed===true;this.handoverPendingFailed=false;
-  this.setData({apiMembersBusy:false,apiTeamOptions:teams,apiTeamPickerOptions:[{deptId:null,name:'全店'}].concat(teams||[]),apiStaffRows:rows,apiRoleOptionsForAdd:roles.map(r=>({id:r,name:O.roles[r]})),apiLeavers:leavers,handoverSource:source,apiReceivers:receivers,handoverPendingError:pendingFailed,apiPendingRows:(pending||[]).map(r=>({...r,fromName:names[String(r.fromUserId)]||('用户'+r.fromUserId),inFlightText:r.inFlight<0?'数量待核':'在途 '+r.inFlight+' 项'})),'form.teamIndex':this.data.form.teamIndex||0,'form.roleIndex':this.data.form.roleIndex||0});
+  this.setData({apiMembersBusy:false,apiTeamOptions:teams,apiStaffRows:rows,apiRoleOptionsForAdd:roles.map(r=>({id:r,name:O.roles[r]})),apiLeavers:leavers,handoverSource:source,apiReceivers:receivers,handoverPendingError:pendingFailed,apiPendingRows:(pending||[]).map(r=>({...r,fromName:names[String(r.fromUserId)]||('用户'+r.fromUserId),inFlightText:r.inFlight<0?'数量待核':'在途 '+r.inFlight+' 项'})),'form.teamIndex':this.data.form.teamIndex||0,'form.roleIndex':this.data.form.roleIndex||0});
   this.handoverCtx={orgId:post.orgId,postId:String(post.postId),alive:http.sessionGuard()};
   this.syncHandoverReceivers();
   if(source)return this.loadHandoverPreview();
@@ -303,8 +303,30 @@ Page({
  }});},
  reassignRow(e){const fromUserId=e.currentTarget.dataset.userId,name=e.currentTarget.dataset.name;const real=this.data.apiLeavers.find(l=>String(l.userId)===String(fromUserId));const pending=this.setHandoverSource(real?{...real}:{userId:fromUserId,name:name||('用户'+fromUserId),roleName:'已撤权'});wx.pageScrollTo({scrollTop:0,duration:0});this.setData({handoverResult:null,reassignHint:'待分配补交接：'+(name||'该成员')+'的在办事项，请按类别选择接收人后发起交接'});return pending;},
  pickMemberField(e){this.setData({['form.'+e.currentTarget.dataset.key]:Number(e.detail.value)});},
- createGroup(){const post=this.assertManage();if(!post)return; // 新建分组：editable 弹窗收名称，成功后重拉列表让部门 picker 立即可选
-  wx.showModal({title:'新建分组',editable:true,placeholderText:'输入分组名称',confirmText:'创建',success:res=>{if(!res.confirm)return;const name=String(res.content||'').trim();if(!name||name.length>20)return this.fail('请输入1-20字的分组名');const alive=http.sessionGuard();orgApi.createTeam({orgId:post.orgId,name}).then(()=>{if(!alive())return;wx.showToast({title:'分组已创建',icon:'none'});return this.loadApiMembers();}).catch(e=>{if(!alive()||(e&&e.silent))return;this.fail(e.message||'创建失败，请重试');});}});},
+ createGroup(){
+  if(this.data.apiMembersBusy||this.teamCreatePending||this.memberPageHidden||this.memberPageClosed)return;
+  const post=this.assertManage();if(!post)return;
+  const alive=http.sessionGuard(),scope=JSON.stringify([String(post.orgId),String(post.postId)]);
+  const here=()=>alive()&&!this.memberPageHidden&&!this.memberPageClosed&&this.data.view==='api-members';
+  wx.showModal({title:'新建分组',editable:true,placeholderText:'输入分组名称',confirmText:'创建',success:res=>{
+   if(!res.confirm||!here()||this.teamCreatePending||this.data.apiMembersBusy)return;
+   const current=this.assertManage();
+   if(!current||String(current.orgId)!==String(post.orgId)||String(current.postId)!==String(post.postId))return;
+   const name=String(res.content||'').trim();
+   if(!name||name.length>20)return this.fail('请输入1-20字的分组名');
+   const old=this.teamCreateRetry;
+   const retry=old&&old.alive()&&old.scope===scope&&old.name===name?old:
+    {scope,name,alive,key:'org-team-'+Date.now()+'-'+Math.random().toString(36).slice(2)};
+   this.teamCreateRetry=this.teamCreatePending=retry;
+   return orgApi.createTeam({orgId:post.orgId,name},retry.key).then(()=>{
+    if(this.teamCreateRetry===retry)this.teamCreateRetry=null;
+    if(!here())return;
+    wx.showToast({title:'分组已创建',icon:'none'});
+    return this.loadApiMembers();
+   }).catch(e=>{if(here()&&!e?.silent)this.fail(e?.message||'创建失败，请重试');})
+     .finally(()=>{if(this.teamCreatePending===retry)this.teamCreatePending=null;});
+  }});
+ },
  // Shared finance work remains with the organization's finance roles; it is neither an empty transfer nor a pending reassignment.
  handoverResultView(res,fromName,toName){
   const STATUS={HANDED_OVER:'已交接',NONE:'无在途事项',PENDING_UNASSIGNED:'转待分配',NOT_INTEGRATED:'域未接入',SCAN_FAILED:'扫描失败（待核）',ORGANIZATION_SHARED:'组织共享'};
@@ -323,21 +345,6 @@ Page({
  addMember(){if(this.data.apiMembersBusy)return;const post=this.assertManage();if(!post)return;this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({staffAccountDelivery:null});const name=(this.data.form.memberName||'').trim(),mobile=(this.data.form.memberMobile||'').trim(),teams=this.data.apiTeamOptions,roles=this.data.apiRoleOptionsForAdd;if(!name)return this.fail('请填写员工姓名');if(!/^1\d{10}$/.test(mobile))return this.fail('请输入正确的手机号');const role=roles[Number(this.data.form.roleIndex||0)];if(!role)return this.fail('请选择岗位');const team=teams[Number(this.data.form.teamIndex||0)],ctx=this.memberAddContext(post,name,mobile,role,team);this.setData({apiMembersBusy:true});this.submitMember(ctx);},
  copyStaffAccount(){const delivery=this.data.staffAccountDelivery;if(!delivery||!delivery.loginName)return this.fail('账号信息已失效，请重新开通或查询');const lines=['姓名：'+(delivery.personName||'员工'),'岗位：'+(delivery.roleName||'员工'),'门店：'+(delivery.shortOrgName||delivery.orgName||'当前门店'),'账号：'+delivery.loginName,'密码：'+(delivery.initialPassword||'沿用原密码')];if(delivery.aliases&&delivery.aliases.length)lines.push('简写：'+delivery.aliases.join(' / '));if(delivery.initialPassword)lines.push('初始密码请在48小时内登录修改；微信登录后初始密码失效。');wx.setClipboardData({data:lines.join('\n'),success:()=>wx.showToast({title:'账号已复制，可发送给员工',icon:'none'}),fail:()=>this.fail('复制失败，请长按账号手动复制')});},
  memberRemovalReason(userId,postId){const post=auth.currentApiPost();return (this.data.apiStaffRows||[]).some(row=>(postId!=null?String(row.postId)===String(postId):String(row.userId)===String(userId))&&isReservedMemberRole(post,row.roleCode))?RESERVED_MEMBER_REASON:'';},
- changeRowTeam(e){
-  if(this.data.apiMembersBusy)return;
-  const post=this.assertManage();if(!post)return;
-  const postId=e.currentTarget.dataset.postId;
-  const row=this.data.apiStaffRows.find(r=>String(r.postId)===String(postId));
-  if(!row||row.revokeBlockedReason)return this.fail('该成员身份由总部维护，请联系总部办理');
-  const opt=this.data.apiTeamPickerOptions[Number(e.detail.value)];if(!opt)return;
-  if((row.teamName||'全店')===opt.name)return; // 分组未变化不提交
-  const alive=http.sessionGuard();
-  this.setData({apiMembersBusy:true});
-  // POST /posts 幂等更新（T24 实证）：携原 postId+roleCode 换 teamId，不产生重复岗位
-  orgApi.assignPost({roleCode:row.roleCode,postId:row.postId,active:row.active!==false,teamId:opt.deptId||null}).then(()=>{
-   if(!alive())return;wx.showToast({title:'分组已更新',icon:'none'});return this.loadApiMembers();
-  }).catch(err=>{if(!alive()||err.silent)return;this.setData({apiMembersBusy:false});this.fail(err.message||'分组更新失败，请核对后重试');});
- },
  revokeRow(e){
   const post=this.assertManage();if(!post)return;
   const postId=e.currentTarget.dataset.postId,name=e.currentTarget.dataset.name;

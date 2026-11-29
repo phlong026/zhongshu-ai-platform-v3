@@ -25,13 +25,13 @@ assert(page.includes('revokeRow') && page.includes('toggleActiveRow') && page.in
 assert(page.includes("roleName:O.roles[r.roleCode]||r.roleCode"), '成员列表显示岗位中文名');
 assert(page.includes('isOrgManager(apiPost)') && page.includes("['boss','owner'].includes(post.roleCode)"), '管理入口仅对老板/门店负责人开放');
 assert(page.includes('createGroup'), '创建分组处理函数已接线（editable 弹窗+POST+重拉列表）');
-assert(page.includes('changeRowTeam') && page.includes('orgApi.assignPost('), '存量成员改分组走幂等岗位更新（携原 postId 换 teamId）');
+assert(!page.includes('changeRowTeam'), '现有岗位追加接口不支持换组，禁止尝试改写');
 
 // 3) 视图：表单、提示与入口
 assert(wxml.includes("view==='api-members'"), '成员与权限视图已注册');
 assert(wxml.includes('picker') && wxml.includes('addMember'), '添加成员表单含部门与岗位选择器');
 assert(wxml.includes('新建分组'), '部门行提供新建分组入口');
-assert(wxml.includes('changeRowTeam') && wxml.includes('apiTeamPickerOptions'), '成员行提供改分组选择器');
+assert(!wxml.includes('changeRowTeam') && wxml.includes('item.teamName'), '只读显示既有分组');
 assert(wxml.includes('管理本店成员与权限'), '身份页提供成员管理入口');
 assert(wxml.includes('业务负责人'), '界面明示可选业务负责人');
 

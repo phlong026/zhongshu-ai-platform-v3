@@ -61,13 +61,13 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
     const url = options.url || '';
     const ok = data => ({ statusCode: 200, data: { code: 0, data } });
     if (url.endsWith('/platform/org/staff-handover-preview')) return ok(previewItems);
-    if (url.endsWith('/platform/org/teams') && options.method === 'POST') { const created = { deptId: 7, name: options.data.name }; teamsMock.push(created); return ok(created); }
-    if (url.endsWith('/platform/org/teams')) return ok(teamsMock);
-    if (url.endsWith('/platform/org/posts') && options.method === 'POST') {
-      const row = staffMock.find(r => String(r.postId) === String(options.data.postId));
-      if (row) { row.teamId = options.data.teamId || null; const team = teamsMock.find(t => t.deptId === row.teamId); row.teamName = team ? team.name : '全店'; }
-      return ok(null);
+    if (url.endsWith('/platform/org/teams') && options.method === 'POST') {
+      assert.ok(options.header['Idempotency-Key'], '后端要求创建部门防重复键');
+      const prior = teamsMock.find(t => t.deptId === 7);
+      if (prior) return ok(prior);
+      const created = { deptId: 7, name: options.data.name }; teamsMock.push(created); return ok(created);
     }
+    if (url.endsWith('/platform/org/teams')) return ok(teamsMock);
     if (url.endsWith('/platform/org/staff')) return ok(staffMock);
     if (url.endsWith('/platform/org/handover-pending')) return ok([
       { id: 1, orgId: 9, fromUserId: 9, domain: 'franchise-crm', domainLabel: '客户', inFlight: 3, createTime: '2026-11-04 10:00' }
@@ -115,28 +115,30 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   }
   console.log('  ✅ AC1 交接卡/撤权/待分配清单渲染元素齐全');
 
-  // AC1b：新建分组——editable 弹窗确认后 POST /teams 并重拉部门选项
+  // 模拟已创建但响应丢失。重试必须携同一后端幂等键。
   requests.length = 0;
-  const origCreateModal = wx.showModal;
+  const originalTeamModal = wx.showModal, originalTeamRequest = wx.request;
+  let lost = false;
   wx.showModal = o => o.success && o.success({ confirm: true, content: '业务分组' });
+  wx.request = o => {
+    if (!lost && o.url.endsWith('/platform/org/teams') && o.method === 'POST') {
+      lost = true; requests.push(o); respond(o); o.fail({errMsg:'request:fail timeout'}); return;
+    }
+    return originalTeamRequest(o);
+  };
   page().createGroup();
   await new Promise(r => setTimeout(r, 30));
-  wx.showModal = origCreateModal;
-  const teamReq = requests.find(r => r.url.endsWith('/platform/org/teams') && r.method === 'POST');
-  assert.ok(teamReq, '新建分组请求');
-  assert.deepEqual(teamReq.data, { orgId: 9, name: '业务分组' });
-  assert.ok(page().data.apiTeamOptions.some(t => t.deptId === 7 && t.name === '业务分组'), '重拉后部门选项含新分组');
-  console.log('  ✅ AC1b 新建分组请求体+部门选项刷新');
-
-  // AC1c：存量成员改分组——picker 幂等更新 teamId（携原 postId+roleCode，不产生重复岗位）并刷新显示
-  requests.length = 0;
-  page().changeRowTeam({ currentTarget: { dataset: { postId: 11 } }, detail: { value: 2 } });
+  page().createGroup();
   await new Promise(r => setTimeout(r, 30));
-  const postReq = requests.find(r => r.url.endsWith('/platform/org/posts') && r.method === 'POST');
-  assert.ok(postReq, '改分组请求');
-  assert.deepEqual(postReq.data, { roleCode: 'sales', postId: 11, active: true, teamId: 7 });
-  assert.equal(page().data.apiStaffRows.find(r => r.postId === 11).teamName, '业务分组', '成员行显示新分组');
-  console.log('  ✅ AC1c 存量成员改分组（幂等更新 teamId）');
+  wx.showModal = originalTeamModal; wx.request = originalTeamRequest;
+  const teamRequests = requests.filter(r => r.url.endsWith('/platform/org/teams') && r.method === 'POST');
+  assert.equal(teamRequests.length, 2);
+  assert.deepEqual(teamRequests[0].data, { orgId: 9, name: '业务分组' });
+  assert.equal(teamRequests[0].header['Idempotency-Key'], teamRequests[1].header['Idempotency-Key']);
+  assert.equal(page().data.apiTeamOptions.filter(t => t.deptId === 7 && t.name === '业务分组').length, 1);
+  assert.ok(!wxml.includes('bindchange="changeRowTeam"'), '没有既有岗位换组接口时不开放写入口');
+  assert.equal(page().data.apiStaffRows.find(r => r.postId === 11).teamName, '门店团队');
+  assert.ok(!requests.some(r => r.url.endsWith('/platform/org/posts') && r.method === 'POST'));
 
   // AC2：正常交接——请求体+结果清单渲染（清 AC6 残留请求，防 find 命中旧调用）
   requests.length = 0;
