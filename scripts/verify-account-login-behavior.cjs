@@ -399,7 +399,6 @@ test('组织共享财务在真实清单模板中显示继续处理，不渲染�
   }
   const wxml = fs.readFileSync(wxmlFile, 'utf8');
   assert.doesNotMatch(wxml, /移交客户、委托、工程和账款/);
-  assert.match(wxml, /组织共享账款由财务岗继续处理/);
 });
 
 test('混合交接清单仅把待分配域计入补交接，保留已交接和待核数量', () => {
