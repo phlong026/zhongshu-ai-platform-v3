@@ -58,6 +58,7 @@ financial_totals AS (
              'companyPaymentGrossCents',(SELECT COALESCE(sum(m.amount_cents),0)::text FROM fr_fin_payment m WHERE m.company_id=s.company_id AND NOT m.deleted AND m.status='已核实' AND m.funding_type='COMPANY'),
              'employeePaymentGrossCents',(SELECT COALESCE(sum(m.amount_cents),0)::text FROM fr_fin_payment m WHERE m.company_id=s.company_id AND NOT m.deleted AND m.status='已核实' AND m.funding_type='EMPLOYEE'),
              'refundCount',(SELECT count(*) FROM fr_fin_refund f WHERE f.company_id=s.company_id),
+             'crossCompanyRefundReferenceCount',(SELECT count(*) FROM fr_fin_refund f JOIN fr_fin_receipt r ON r.id=f.receipt_id WHERE NOT f.deleted AND f.refund_direction='client' AND f.company_id<>r.company_id AND (f.company_id=s.company_id OR r.company_id=s.company_id)),
              'verifiedClientRefundGrossCents',(SELECT COALESCE(sum(f.amount_cents),0)::text FROM fr_fin_refund f WHERE f.company_id=s.company_id AND NOT f.deleted AND f.status='已核实' AND f.refund_direction='client'),
              'verifiedCompanyExpenseReturnGrossCents',(SELECT COALESCE(sum(f.amount_cents),0)::text FROM fr_fin_refund f WHERE f.company_id=s.company_id AND NOT f.deleted AND f.status='已核实' AND f.refund_direction='expense' AND f.funding_type='COMPANY'),
              'verifiedEmployeeExpenseReturnGrossCents',(SELECT COALESCE(sum(f.amount_cents),0)::text FROM fr_fin_refund f WHERE f.company_id=s.company_id AND NOT f.deleted AND f.status='已核实' AND f.refund_direction='expense' AND f.funding_type='EMPLOYEE'),
@@ -172,11 +173,27 @@ refund_refs AS (
     LEFT JOIN fr_fin_receipt r ON r.company_id=f.company_id AND r.id=f.receipt_id
     LEFT JOIN fr_fin_payment m ON m.company_id=f.company_id AND m.id=f.payment_id
     WHERE NOT f.deleted AND ((f.refund_direction='client' AND r.id IS NULL) OR (f.refund_direction='expense' AND m.id IS NULL))
+) ,cross_company_refund_refs AS (
+    SELECT 'REFUND_CROSS_COMPANY_RECEIPT'::text AS kind,
+      CASE WHEN sr.company_id IS NOT NULL THEN r.company_id ELSE f.company_id END::text AS company_id,
+      CASE WHEN sr.company_id IS NOT NULL THEN sr.test_org ELSE sf.test_org END AS test_org,
+      CASE WHEN sf.company_id IS NOT NULL THEN f.id::text ELSE NULL::text END AS record_id,
+      CASE WHEN sr.company_id IS NOT NULL THEN r.id::text ELSE NULL::text END AS related_id,
+      'REVIEW_CROSS_COMPANY_REFUND_REFERENCE'::text AS review_code,
+      jsonb_build_object('scopeSide',CASE WHEN sr.company_id IS NOT NULL THEN 'RECEIPT' ELSE 'REFUND' END,
+        'receiptInScope',sr.company_id IS NOT NULL,'refundInScope',sf.company_id IS NOT NULL,
+        'refundStatus',CASE WHEN sf.company_id IS NOT NULL THEN f.status ELSE NULL END,
+        'amountCents',CASE WHEN sf.company_id IS NOT NULL THEN f.amount_cents::text ELSE NULL END) AS details
+    FROM fr_fin_refund f JOIN fr_fin_receipt r ON r.id=f.receipt_id
+    LEFT JOIN scope sr ON sr.company_id=r.company_id
+    LEFT JOIN scope sf ON sf.company_id=f.company_id
+    WHERE NOT f.deleted AND f.refund_direction='client' AND f.company_id<>r.company_id
+      AND (sr.company_id IS NOT NULL OR sf.company_id IS NOT NULL)
 )
 SELECT * FROM (
     SELECT * FROM scope_evidence UNION ALL SELECT * FROM financial_totals
     UNION ALL SELECT * FROM project_refs UNION ALL SELECT * FROM book_refs
-    UNION ALL SELECT * FROM stage_refs UNION ALL SELECT * FROM payment_refs UNION ALL SELECT * FROM refund_refs
+    UNION ALL SELECT * FROM stage_refs UNION ALL SELECT * FROM payment_refs UNION ALL SELECT * FROM refund_refs UNION ALL SELECT * FROM cross_company_refund_refs
 ) report
 ORDER BY CASE WHEN kind='SCOPE' THEN 0 ELSE 1 END,company_id,kind,record_id;
 -- END AUDIT QUERY
