@@ -48,6 +48,7 @@ public class CustomerService {
     public static final String AGGREGATE = "customer";
     private static final int PAYLOAD_MAX = 64 * 1024;
     private static final Set<String> SCHEME_KINDS = Set.of(CustomerSchemeDO.KIND_BUDGET, CustomerSchemeDO.KIND_PLAN, CustomerSchemeDO.KIND_FACADE);
+    static final Set<String> HANDOVER_RECEIVER_ROLES = Set.of(SALES, SALES_LEAD);
     private static final Set<String> SALES_STAGES = Set.of("NEW", "CONTACTED", "PROPOSAL", "QUOTED", "SIGNED");
     private static final Set<String> FOLLOW_OUTCOMES = Set.of("UNREACHED", "AWAITING_REPLY", "ARRIVED", "DEFERRED");
 
@@ -733,7 +734,7 @@ public class CustomerService {
     public StaffPostDO findReceiverPost(long toUserId, long orgId) {
         return staffPostService.listActivePosts(toUserId).stream()
                 .filter(p2 -> p2.getOrgId() == orgId)
-                .filter(p2 -> SALES.equals(p2.getRoleCode()) || SALES_LEAD.equals(p2.getRoleCode()))
+                .filter(p2 -> HANDOVER_RECEIVER_ROLES.contains(p2.getRoleCode()))
                 .findFirst().orElse(null);
     }
 

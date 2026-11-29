@@ -11,7 +11,7 @@
         name="accounts"
         lazy
       >
-        <AccountManagement />
+        <AccountManagement headquarters-context />
       </el-tab-pane>
       <el-tab-pane
         v-if="visibleSections.includes('assignments')"

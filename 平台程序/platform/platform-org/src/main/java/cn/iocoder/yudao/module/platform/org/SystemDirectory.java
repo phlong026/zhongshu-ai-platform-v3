@@ -19,6 +19,11 @@ public interface SystemDirectory {
     /** 岗位编码对应的 yudao 角色编号；未配置返回 null */
     Long roleIdByCode(String roleCode);
 
+    /** 在任职写入事务内锁定仍启用的业务角色。 */
+    default boolean lockEnabledRoleForAssignment(String roleCode) {
+        return roleIdByCode(roleCode) != null;
+    }
+
     boolean userExists(long userId);
 
     /**

@@ -80,6 +80,23 @@ export interface OrganizationDetail {
   aliases: string[]
 }
 
+export interface UserBusinessAssignment {
+  postId: string
+  orgId: string
+  orgName: string
+  orgType: string
+  roleCode: string
+  roleName: string
+  teamName: string | null
+}
+
+export const getUserAssignments = (userId: number | string) =>
+  request.get<UserBusinessAssignment[]>({
+    url: `${base}/directory/user-assignments`,
+    params: { userId },
+    silentError: true
+  })
+
 export const getOrganizationPage = (params: {
   keyword: string
   orgType: string

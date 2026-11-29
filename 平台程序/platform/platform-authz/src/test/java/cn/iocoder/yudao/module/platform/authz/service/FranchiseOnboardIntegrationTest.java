@@ -77,6 +77,12 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
         jdbc.update("INSERT INTO pf_post_template(role_code, domain, org_types, line, lead) VALUES ('sales','test','store','sales',FALSE),('finance','test','store','finance',FALSE) ON CONFLICT DO NOTHING");
         directory.roleIdsByCode.put("sales", 502L);
         directory.roleIdsByCode.put("finance", 503L);
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        jdbc.execute("ALTER TABLE system_role ADD COLUMN IF NOT EXISTS deleted int2 DEFAULT 0");
+        jdbc.update("""
+                INSERT INTO system_role(id,name,code,status,tenant_id)
+                VALUES(?,'业务员','sales',0,?),(?,'财务专员','finance',0,?)
+                """, tenant * 100 + 51, tenant, tenant * 100 + 52, tenant);
     }
     @AfterEach void clearTenant() { TenantContextHolder.clear(); }
 
@@ -250,13 +256,19 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
         assertThat(options.teams()).containsExactly(
                 new StaffAccountOnboardService.MemberTeam(Long.toString(team), Long.toString(store), "业务部", "sales"));
 
-        var employee = staffAccounts.openFromHeadquarters(store, "甲进", "13900101200", "sales", team, 99);
+        var employee = staffAccounts.openNewFromHeadquarters(store, "甲进", "13900101200", "sales", team, 99);
         assertThat(employee.initialPassword()).hasSize(16);
         assertThat(employee.loginName()).isEqualTo("jiajin");
         assertThat(employee.teamId()).isEqualTo(team);
+        assertThatThrownBy(() -> staffAccounts.openNewFromHeadquarters(
+                store, "错录姓名", "13900101200", "finance", null, 99)).hasMessageContaining("选择已有人员");
+        assertThat(jdbc.queryForList("SELECT role_code FROM pf_staff_post WHERE user_id=? AND org_id=?",
+                String.class, employee.userId(), store)).containsExactly("sales");
+        assertThatThrownBy(() -> staffAccounts.openExistingFromHeadquarters(store, employee.userId(), "finance", team, 99))
+                .hasMessageContaining("部门与岗位条线不匹配");
         assertThat(jdbc.queryForObject("SELECT created_by FROM pf_staff_post WHERE id=?", Long.class, employee.postId()))
                 .isEqualTo(99);
-        var repeat = staffAccounts.openFromHeadquarters(store, "甲进", "13900101200", "sales", team, 99);
+        var repeat = staffAccounts.openExistingFromHeadquarters(store, employee.userId(), "sales", team, 99);
         assertThat(repeat.postId()).isEqualTo(employee.postId());
         assertThat(repeat.initialPassword()).isNull();
         assertThat(repeat.reusedUser()).isTrue();

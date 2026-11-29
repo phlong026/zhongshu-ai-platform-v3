@@ -125,6 +125,26 @@ public class OrgDirectoryService {
         return new Detail(org, aliases);
     }
 
+    public record UserAssignment(String postId, String orgId, String orgName, String orgType,
+                                 String roleCode, String roleName, String teamName) { }
+
+    public List<UserAssignment> userAssignments(long userId) {
+        return jdbc.query("""
+                SELECT p.id::text, p.org_id::text, d.name, o.org_type, p.role_code,
+                    COALESCE(r.name, p.role_code), t.name
+                FROM pf_staff_post p
+                JOIN system_users u ON u.id=p.user_id AND u.deleted=0 AND u.status=0 AND u.tenant_id=?
+                JOIN pf_org_unit o ON o.dept_id=p.org_id AND o.kind='ORG' AND o.status='ACTIVE'
+                JOIN system_dept d ON d.id=o.dept_id AND d.tenant_id=u.tenant_id AND d.deleted=0 AND d.status=0
+                LEFT JOIN system_role r ON r.code=p.role_code AND r.tenant_id=u.tenant_id AND r.deleted=0
+                LEFT JOIN system_dept t ON t.id=p.team_id AND t.tenant_id=u.tenant_id AND t.deleted=0
+                WHERE p.user_id=? AND p.status='ACTIVE'
+                ORDER BY d.name, p.org_id, p.role_code, p.id
+                """, (row, index) -> new UserAssignment(row.getString(1), row.getString(2), row.getString(3),
+                row.getString(4), row.getString(5), row.getString(6), row.getString(7)),
+                TenantContextHolder.getRequiredTenantId(), userId);
+    }
+
     public PageResult<Map<String, Object>> members(long orgId, int pageNo, int pageSize) {
         detail(orgId);
         String from = """

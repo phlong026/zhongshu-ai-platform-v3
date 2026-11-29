@@ -4,16 +4,31 @@ import type { PlatformId } from '@/utils/platformIdentity'
 
 const directory = '/platform/org/directory'
 
-export const getFranchiseMemberOptions = (orgId: PlatformId) =>
-  request.get<{ roles: PostTemplate[]; teams: Team[] }>({
-    url: `${directory}/${orgId}/member-options`
+export const getFranchiseMemberOptions = (orgId: PlatformId, platformGeneration?: number) =>
+  request.get<{ roles: MemberRoleOption[]; teams: Team[] }>({
+    url: `${directory}/${orgId}/member-options`,
+    platformGeneration,
+    silentError: true,
+    preserveBusinessError: true
   })
+
+export type MemberRoleOption = PostTemplate & { roleName?: string }
 
 export const createFranchiseMember = (
   orgId: PlatformId,
-  data: { name: string; mobile: string; roleCode: string; teamId?: PlatformId }
+  data: (
+    | { userId: string; name?: never; mobile?: never }
+    | { name: string; mobile: string; createNew: true; userId?: never }
+  ) & { roleCode: string; teamId?: PlatformId },
+  platformGeneration?: number
 ): Promise<StaffAccountResult> =>
-  request.post({ url: `${directory}/${orgId}/member-accounts`, data })
+  request.post({
+    url: `${directory}/${orgId}/member-accounts`,
+    data,
+    platformGeneration,
+    silentError: true,
+    preserveBusinessError: true
+  })
 
 export interface FranchiseCustomer {
   id: string

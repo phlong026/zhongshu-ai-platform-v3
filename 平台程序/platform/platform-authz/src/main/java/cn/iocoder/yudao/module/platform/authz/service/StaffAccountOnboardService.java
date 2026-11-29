@@ -17,6 +17,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -50,9 +51,13 @@ public class StaffAccountOnboardService {
     private record Parent(String loginName, String orgName, String brand, String province, String city, String area, String areaPinyin) { }
     private record Existing(String accountId, String loginName, String orgName) { }
 
-    public record MemberRole(String roleCode, String line, boolean lead) { }
+    public record MemberRole(String roleCode, String line, boolean lead, String roleName) { }
     public record MemberTeam(String deptId, String orgId, String name, String line) { }
     public record MemberOptions(List<MemberRole> roles, List<MemberTeam> teams) { }
+    public record MemberCandidate(String userId, String name, String mobile, String username) { }
+    public record MemberAppointment(String postId, String userId, String roleCode, String roleName,
+                                    String teamId, String teamName, boolean manageable) { }
+    public record HandoverCandidate(String userId, String name, String roleCode, String roleName, String teamId) { }
 
     private static final String ACTIVE_TEAMS = """
             FROM pf_org_unit t
@@ -71,11 +76,96 @@ public class StaffAccountOnboardService {
         return new MemberOptions(storeEmployeeRoles(orgId), teams);
     }
 
+    public List<MemberCandidate> headquartersMemberCandidates(long orgId, String keyword, long actor) {
+        requireHeadquartersActiveStore(orgId);
+        String search = keyword.trim();
+        if (search.length() < 2 || search.length() > 100) {
+            throw new ServiceException(400, "请输入2至100字的查询内容");
+        }
+        return jdbc.query("""
+                SELECT u.id::text, u.nickname, u.mobile, u.username
+                FROM system_users u
+                WHERE u.tenant_id=? AND u.deleted=0 AND u.status=0 AND u.id<>?
+                  AND btrim(u.nickname)<>'' AND char_length(btrim(u.nickname))<=20
+                  AND char_length(u.mobile)=11 AND left(u.mobile,1)='1'
+                  AND translate(u.mobile,'0123456789','')=''
+                  AND (strpos(lower(u.nickname), lower(?))>0 OR strpos(u.mobile, ?)>0
+                       OR strpos(lower(u.username), lower(?))>0)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM system_user_role ur JOIN system_role r ON r.id=ur.role_id
+                      WHERE ur.user_id=u.id AND ur.deleted=0 AND r.tenant_id=u.tenant_id
+                        AND r.deleted=0 AND r.code='super_admin'
+                  )
+                ORDER BY u.nickname, u.id LIMIT 20
+                """, (row, index) -> new MemberCandidate(row.getString(1), row.getString(2), row.getString(3),
+                row.getString(4)), TenantContextHolder.getRequiredTenantId(), actor, search, search, search);
+    }
+
+    public List<MemberAppointment> headquartersMemberAppointments(long orgId, long userId) {
+        requireHeadquartersActiveStore(orgId);
+        return jdbc.query("""
+                SELECT p.id::text, p.user_id::text, p.role_code, COALESCE(r.name,p.role_code),
+                    p.team_id::text, t.name
+                FROM pf_staff_post p
+                JOIN system_users u ON u.id=p.user_id AND u.tenant_id=? AND u.deleted=0
+                LEFT JOIN system_role r ON r.code=p.role_code AND r.tenant_id=u.tenant_id AND r.deleted=0
+                LEFT JOIN system_dept t ON t.id=p.team_id AND t.tenant_id=u.tenant_id AND t.deleted=0
+                WHERE p.org_id=? AND p.user_id=? AND p.status='ACTIVE'
+                ORDER BY p.role_code, p.id
+                """, (row, index) -> new MemberAppointment(row.getString(1), row.getString(2), row.getString(3),
+                row.getString(4), row.getString(5), row.getString(6), MemberRolePolicy.isEmployeeRole(row.getString(3))),
+                TenantContextHolder.getRequiredTenantId(), orgId, userId);
+    }
+
+    public List<HandoverCandidate> headquartersHandoverCandidates(long orgId, long fromUserId) {
+        return jdbc.query("""
+                SELECT p.user_id::text, u.nickname, p.role_code, COALESCE(r.name,p.role_code), p.team_id::text
+                FROM pf_staff_post p
+                JOIN system_users u ON u.id=p.user_id AND u.tenant_id=? AND u.deleted=0 AND u.status=0
+                LEFT JOIN system_role r ON r.code=p.role_code AND r.tenant_id=u.tenant_id AND r.deleted=0
+                WHERE p.org_id=? AND p.status='ACTIVE' AND p.user_id<>?
+                ORDER BY u.nickname, p.user_id, p.role_code
+                """, (row, index) -> new HandoverCandidate(row.getString(1), row.getString(2), row.getString(3),
+                row.getString(4), row.getString(5)), TenantContextHolder.getRequiredTenantId(), orgId, fromUserId);
+    }
+
+    public void requireHeadquartersDeparture(long orgId, long userId) {
+        List<MemberAppointment> appointments = headquartersMemberAppointments(orgId, userId);
+        if (appointments.isEmpty()) throw new ServiceException(404, "该人员当前不在此门店任职");
+        if (appointments.stream().anyMatch(post -> !post.manageable())) throw exception(STAFF_RESERVED_ROLE);
+    }
+
+    public void requireHeadquartersActiveStore(long orgId) {
+        requireActiveStore(TenantContextHolder.getRequiredTenantId(), orgId, false);
+    }
+
+    public void requireHeadquartersAppointmentRole(long orgId, String roleCode) {
+        requireHeadquartersActiveStore(orgId);
+        MemberRolePolicy.requireEmployeeRole(roleCode);
+        requireStoreEmployeeRole(orgId, roleCode);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Result openExistingFromHeadquarters(long orgId, long userId, String roleCode, Long teamId,
+                                               long operatorUserId) {
+        requireHeadquartersActiveStore(orgId);
+        var user = directory.usersByIds(List.of(userId)).stream().findFirst()
+                .orElseThrow(() -> exception(USER_NOT_FOUND));
+        return openAccount(orgId, userId, user.name(), user.mobile(), roleCode, teamId, operatorUserId, null, false);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public Result openFromHeadquarters(long orgId, String name, String mobile, String roleCode, Long teamId,
                                        long operatorUserId) {
         requireActiveStore(TenantContextHolder.getRequiredTenantId(), orgId, false);
-        return openAccount(orgId, null, name, mobile, roleCode, teamId, operatorUserId, null);
+        return openAccount(orgId, null, name, mobile, roleCode, teamId, operatorUserId, null, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Result openNewFromHeadquarters(long orgId, String name, String mobile, String roleCode, Long teamId,
+                                          long operatorUserId) {
+        requireHeadquartersActiveStore(orgId);
+        return openAccount(orgId, null, name, mobile, roleCode, teamId, operatorUserId, null, true);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -86,11 +176,11 @@ public class StaffAccountOnboardService {
         if (!"store".equals(operator.orgType()) || !List.of("boss", "owner").contains(operator.roleCode())) {
             throw exception(ORG_SCOPE_FORBIDDEN).setMessage("员工账号只能由门店老板或负责人开通");
         }
-        return openAccount(orgId, requestedUserId, name, mobile, roleCode, teamId, operatorUserId, operatorPostId);
+        return openAccount(orgId, requestedUserId, name, mobile, roleCode, teamId, operatorUserId, operatorPostId, false);
     }
 
     private Result openAccount(long orgId, Long requestedUserId, String name, String mobile, String roleCode,
-                               Long teamId, long operatorUserId, Long operatorPostId) {
+                               Long teamId, long operatorUserId, Long operatorPostId, boolean createNew) {
         MemberRolePolicy.requireEmployeeRole(roleCode);
         validateMobile(mobile);
         var person = naming.person(name);
@@ -100,6 +190,9 @@ public class StaffAccountOnboardService {
         units.lockOrgKeyForOnboard("franchise-staff-login:" + tenant);
         if (operatorPostId != null) posts.revalidateActivePost(operatorUserId, operatorPostId);
         Long userId = requestedUserId == null ? directory.userIdByMobile(mobile) : requestedUserId;
+        if (createNew && userId != null) {
+            throw exception(USER_MOBILE_EXISTS).setMessage("该手机号已有人员，请切换到选择已有人员");
+        }
         if (operatorPostId == null) {
             lockHeadquartersEnrollment(tenant, orgId, roleCode, teamId, userId, operatorUserId);
         }
@@ -195,21 +288,37 @@ public class StaffAccountOnboardService {
         }
         units.lockOrgForShare(orgId);
         requireActiveStore(tenant, orgId, true);
-        if (storeEmployeeRoles(orgId).stream().noneMatch(role -> role.roleCode().equals(roleCode))
-                || directory.roleIdByCode(roleCode) == null) {
-            throw new ServiceException(400, "所选员工岗位未在门店配置");
+        MemberRole role = requireStoreEmployeeRole(orgId, roleCode);
+        if (!directory.lockEnabledRoleForAssignment(roleCode)) {
+            throw exception(ROLE_NOT_CONFIGURED).setMessage("所选员工岗位对应的角色未启用");
         }
-        if (teamId != null && jdbc.queryForList("SELECT t.dept_id " + ACTIVE_TEAMS
-                + " AND t.dept_id=? FOR SHARE OF t,d", Long.class, tenant, orgId, teamId).isEmpty()) {
-            throw exception(TEAM_NOT_IN_ORG);
+        if (teamId != null) {
+            List<String> lines = jdbc.queryForList("SELECT t.line " + ACTIVE_TEAMS
+                    + " AND t.dept_id=? FOR SHARE OF t,d", String.class, tenant, orgId, teamId);
+            if (lines.isEmpty()) throw exception(TEAM_NOT_IN_ORG);
+            if (!MemberRolePolicy.allowsTeamLine(role.line(), lines.get(0))) throw exception(POST_TEAM_LINE_MISMATCH);
         }
     }
 
+    private MemberRole requireStoreEmployeeRole(long orgId, String roleCode) {
+        return storeEmployeeRoles(orgId).stream().filter(role -> role.roleCode().equals(roleCode)).findFirst()
+                .orElseThrow(() -> new ServiceException(400, "所选员工岗位未在门店配置或已停用"));
+    }
+
     private List<MemberRole> storeEmployeeRoles(long orgId) {
+        var names = new HashMap<String, String>();
+        jdbc.query("""
+                SELECT code,name FROM system_role
+                WHERE tenant_id=? AND deleted=0 AND status=0
+                ORDER BY id
+                """, row -> {
+            names.putIfAbsent(row.getString(1), row.getString(2));
+        }, TenantContextHolder.getRequiredTenantId());
         return orgs.listPostTemplates(orgId).stream()
                 .filter(template -> MemberRolePolicy.isEmployeeRole(template.getRoleCode()))
+                .filter(template -> names.containsKey(template.getRoleCode()))
                 .map(template -> new MemberRole(template.getRoleCode(), template.getLine(),
-                        Boolean.TRUE.equals(template.getLead())))
+                        Boolean.TRUE.equals(template.getLead()), names.get(template.getRoleCode())))
                 .toList();
     }
 

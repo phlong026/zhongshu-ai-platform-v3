@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.system.dal.mysql.permission;
 
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
@@ -30,6 +31,16 @@ public interface RoleMapper extends BaseMapperX<RoleDO> {
 
     default RoleDO selectByCode(String code) {
         return selectOne(RoleDO::getCode, code);
+    }
+
+    default boolean lockEnabledByCode(long tenantId, String code) {
+        return !selectList(new LambdaQueryWrapperX<RoleDO>()
+                .select(RoleDO::getId)
+                .eq(RoleDO::getTenantId, tenantId)
+                .eq(RoleDO::getCode, code)
+                .eq(RoleDO::getStatus, CommonStatusEnum.ENABLE.getStatus())
+                .orderByAsc(RoleDO::getId)
+                .last("LIMIT 1 FOR SHARE")).isEmpty();
     }
 
     default List<RoleDO> selectListByStatus(@Nullable Collection<Integer> statuses) {

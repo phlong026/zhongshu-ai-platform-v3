@@ -45,5 +45,6 @@ public interface PlatformOrgErrorCodes {
     ErrorCode HANDOVER_TARGET_REQUIRED = new ErrorCode(1_101_000_031, "请为每类有在办事项的业务选择接收人");
     ErrorCode HANDOVER_DOMAIN_INVALID = new ErrorCode(1_101_000_032, "交接类别已变化，请重新读取交接事项");
     ErrorCode HANDOVER_SCAN_UNCONFIRMED = new ErrorCode(1_101_000_033, "交接事项尚未核实，请重试读取后再办理");
+    ErrorCode POST_TEAM_LINE_MISMATCH = new ErrorCode(1_101_000_034, "所选部门与岗位条线不匹配");
 
 }

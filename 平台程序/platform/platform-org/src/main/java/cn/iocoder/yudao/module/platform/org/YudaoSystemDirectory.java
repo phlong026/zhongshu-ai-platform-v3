@@ -1,11 +1,13 @@
 package cn.iocoder.yudao.module.platform.org;
 
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.system.controller.admin.dept.vo.dept.DeptSaveReqVO;
 import cn.iocoder.yudao.module.system.controller.admin.user.vo.user.UserSaveReqVO;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.dept.DeptDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.permission.RoleDO;
+import cn.iocoder.yudao.module.system.dal.mysql.permission.RoleMapper;
 import cn.iocoder.yudao.module.system.dal.mysql.user.AdminUserMapper;
 import cn.iocoder.yudao.module.system.service.dept.DeptService;
 import cn.iocoder.yudao.module.system.service.permission.MenuService;
@@ -37,6 +39,8 @@ public class YudaoSystemDirectory implements SystemDirectory {
     private DeptService deptService;
     @Resource
     private RoleService roleService;
+    @Resource
+    private RoleMapper roleMapper;
     @Resource
     private PermissionService permissionService;
     @Resource
@@ -72,6 +76,11 @@ public class YudaoSystemDirectory implements SystemDirectory {
     public Long roleIdByCode(String roleCode) {
         RoleDO role = roleByCode(roleCode);
         return role == null ? null : role.getId();
+    }
+
+    @Override
+    public boolean lockEnabledRoleForAssignment(String roleCode) {
+        return roleMapper.lockEnabledByCode(TenantContextHolder.getRequiredTenantId(), roleCode);
     }
 
     @Override

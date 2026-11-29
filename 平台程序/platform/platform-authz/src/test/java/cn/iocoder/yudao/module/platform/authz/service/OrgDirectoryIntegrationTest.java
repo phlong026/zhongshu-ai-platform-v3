@@ -3,8 +3,11 @@ package cn.iocoder.yudao.module.platform.authz.service;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.platform.authz.FakeSystemDirectoryForOnboard;
+import cn.iocoder.yudao.module.platform.org.FranchiseAccountNaming;
 import cn.iocoder.yudao.module.platform.org.OrgServiceImpl;
+import cn.iocoder.yudao.module.platform.org.StaffPostService;
 import cn.iocoder.yudao.module.platform.test.PlatformPgIntegrationTest;
+import cn.iocoder.yudao.module.system.dal.mysql.permission.RoleMapper;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,17 +23,21 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.*;
 
 @Import({OrgDirectoryService.class,OrgAccountAdminService.class,FranchiseBrandService.class,
-        OrgServiceImpl.class,OrgDirectoryIntegrationTest.Config.class})
+        OrgServiceImpl.class, StaffAccountOnboardService.class, FranchiseAccountNaming.class,
+        OrgDirectoryIntegrationTest.Config.class})
 @Sql("/system-users-fixture.sql")
 class OrgDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     @TestConfiguration static class Config {
         @Bean FakeSystemDirectoryForOnboard directory() { return new FakeSystemDirectoryForOnboard(); }
+        @Bean StaffPostService posts() { return Mockito.mock(StaffPostService.class); }
         @Bean cn.iocoder.yudao.module.system.service.user.AdminUserService users() { return Mockito.mock(cn.iocoder.yudao.module.system.service.user.AdminUserService.class); }
         @Bean cn.iocoder.yudao.module.system.service.oauth2.OAuth2TokenService tokens() { return Mockito.mock(cn.iocoder.yudao.module.system.service.oauth2.OAuth2TokenService.class); }
         @Bean cn.iocoder.yudao.module.system.dal.redis.oauth2.OAuth2AccessTokenRedisDAO cache() { return Mockito.mock(cn.iocoder.yudao.module.system.dal.redis.oauth2.OAuth2AccessTokenRedisDAO.class); }
         @Bean org.springframework.data.redis.core.StringRedisTemplate redisTemplate() { return Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class); }
     }
     @Resource private OrgDirectoryService service;
+    @Resource private RoleMapper roleMapper;
+    @Resource private StaffAccountOnboardService members;
     @Resource private FranchiseBrandService brands;
     @Resource private JdbcTemplate jdbc;
     @Resource private OrgAccountAdminService accounts;
@@ -76,6 +83,59 @@ class OrgDirectoryIntegrationTest extends PlatformPgIntegrationTest {
         assertThat(service.page(null,null,1,20,true).getTotal()).isEqualTo(2);
         assertThatThrownBy(()->service.detail(org+10)).isInstanceOf(ServiceException.class);
     }
+    @Test void crossOrganizationAssignmentsOnlyIncludeCurrentTenantAndEnabledOrganizations() {
+        addOrg(tenant, org + 10, "本租户第二家", "老板乙", 0);
+        addOrg(tenant + 1, org + 20, "外租户门店", "老板丙", 0);
+        addOrg(tenant, org + 30, "已关闭门店", "老板丁", 0);
+        jdbc.update("UPDATE pf_org_unit SET status='DISABLED' WHERE dept_id=?", org + 30);
+        for (long target : new long[]{org + 10, org + 20, org + 30}) {
+            jdbc.update("INSERT INTO pf_staff_post(id,user_id,org_id,role_code) VALUES(?,?,?,'boss')",
+                    target + 3, org + 1, target);
+        }
+        jdbc.update("INSERT INTO system_role(id,name,code,status,tenant_id) VALUES(?,'角色自定义名称','boss',0,?)",
+                org + 40, tenant);
+
+        assertThat(service.userAssignments(org + 1))
+                .extracting(OrgDirectoryService.UserAssignment::orgId)
+                .containsExactlyInAnyOrder(Long.toString(org), Long.toString(org + 10));
+        assertThat(service.userAssignments(org + 1))
+                .extracting(OrgDirectoryService.UserAssignment::roleName)
+                .containsOnly("角色自定义名称");
+        assertThat(service.userAssignments(org + 21)).isEmpty();
+    }
+
+    @Test void memberSearchAndProtectedAppointmentsStayInAuthorizedStore() {
+        addOrg(tenant + 1, org + 10, "外租户门店", "老板乙", 0);
+        addOrg(tenant, org + 20, "本租户第二家", "老板丙", 0);
+        jdbc.update("UPDATE system_users SET nickname=? WHERE id IN (?,?,?)",
+                "成员搜索" + tenant, org + 1, org + 11, org + 21);
+        jdbc.update("INSERT INTO system_role(id,name,code,status,tenant_id) VALUES(?,'管理员','super_admin',0,?)",
+                org + 40, tenant);
+        jdbc.update("INSERT INTO system_user_role(user_id,role_id) VALUES(?,?)", org + 21, org + 40);
+
+        assertThat(members.headquartersMemberCandidates(org, "成员搜索" + tenant, 99))
+                .extracting(StaffAccountOnboardService.MemberCandidate::userId)
+                .containsExactly(Long.toString(org + 1));
+        assertThat(members.headquartersMemberCandidates(org, "成员搜索" + tenant, org + 1)).isEmpty();
+        assertThatThrownBy(() -> members.headquartersMemberCandidates(org + 10, "成员搜索" + tenant, 99))
+                .isInstanceOf(ServiceException.class);
+        assertThat(members.headquartersMemberAppointments(org, org + 1))
+                .singleElement().satisfies(appointment -> assertThat(appointment.manageable()).isFalse());
+        assertThat(members.headquartersMemberAppointments(org, org + 21)).isEmpty();
+        assertThatThrownBy(() -> members.requireHeadquartersDeparture(org, org + 1))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("老板");
+    }
+
+    @Test void appointmentRoleLockUsesOnlyEnabledDefinitionsInTheTargetTenant() {
+        String roleCode = "cross-tenant-" + tenant;
+        jdbc.update("""
+                INSERT INTO system_role(id,name,code,status,tenant_id)
+                VALUES(?,'本地角色',?,1,?),(?,'外租户角色',?,0,?)
+                """, org + 80, roleCode, tenant, org + 81, roleCode, tenant + 100);
+        assertThat(roleMapper.lockEnabledByCode(tenant, roleCode)).isFalse();
+        assertThat(roleMapper.lockEnabledByCode(tenant + 100, roleCode)).isTrue();
+    }
+
     @Test void brandCatalogIncludesEmptyBrandsAndScopesDirectoryToExactTenantAndBrand() {
         var first = brands.page("合家", 1, 20).getList().get(0);
         var second = brands.create(" 金宅子 ");

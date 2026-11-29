@@ -11,6 +11,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.platform.org.enums.PlatformOrgErrorCodes.*;
@@ -18,6 +19,8 @@ import static cn.iocoder.yudao.module.platform.org.enums.PlatformOrgErrorCodes.*
 /** 客户归属随 CRM 转移；这里只承接最新待接收移交包的当前工程接收责任。 */
 @Component
 public class CommissionDepartureHandoverPort implements DepartureHandoverPort {
+    private static final Set<String> RECEIVER_ROLES = Set.of(FranchiseRoles.ENGINEER, FranchiseRoles.PROJECT_MANAGER);
+
 
     private static final String CURRENT = """
             h.company_id = :org AND c.company_id = :org AND h.manager_user_id = :from
@@ -44,11 +47,15 @@ public class CommissionDepartureHandoverPort implements DepartureHandoverPort {
     }
 
     @Override
+    public Set<String> receiverRoleCodes() {
+        return RECEIVER_ROLES;
+    }
+
+    @Override
     public void validateReceiver(long toUserId, long orgId) {
         boolean valid = staffPosts.listActivePosts(toUserId).stream()
                 .filter(p -> p.getOrgId() == orgId)
-                .filter(p -> FranchiseRoles.ENGINEER.equals(p.getRoleCode())
-                        || FranchiseRoles.PROJECT_MANAGER.equals(p.getRoleCode()))
+                .filter(p -> RECEIVER_ROLES.contains(p.getRoleCode()))
                 .anyMatch(p -> staffPosts.findActivePost(toUserId, p.getId()).isPresent());
         if (!valid) throw exception(HANDOVER_TARGET_ROLE_MISMATCH);
     }

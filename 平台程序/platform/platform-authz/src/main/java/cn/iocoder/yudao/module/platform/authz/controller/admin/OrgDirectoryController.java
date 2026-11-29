@@ -3,6 +3,9 @@ package cn.iocoder.yudao.module.platform.authz.controller.admin;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.platform.authz.service.OrgDirectoryService;
+import cn.iocoder.yudao.module.system.service.user.AdminUserService;
+import io.swagger.v3.oas.annotations.Operation;
+import java.util.List;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import jakarta.annotation.Resource;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -25,6 +28,7 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 @PreAuthorize("@ss.hasPermission('platform:org:onboard')")
 public class OrgDirectoryController {
     @Resource private OrgDirectoryService service;
+    @Resource private AdminUserService users;
 
     @GetMapping
     public CommonResult<PageResult<OrgDirectoryService.Organization>> page(
@@ -35,6 +39,14 @@ public class OrgDirectoryController {
             @RequestParam(defaultValue = "1") int pageNo,
             @RequestParam(defaultValue = "20") int pageSize) {
         return success(service.page(keyword, orgType, pageNo, pageSize, includeDeleted, brandId));
+    }
+
+    @GetMapping("/user-assignments")
+    @Operation(summary = "查询可见账号在各组织的有效业务任职")
+    @PreAuthorize("@ss.hasPermission('platform:org:onboard') && @ss.hasPermission('system:user:query')")
+    public CommonResult<List<OrgDirectoryService.UserAssignment>> userAssignments(@RequestParam long userId) {
+        // 复用系统账号详情的租户及数据权限校验；目录联表本身只按租户隔离。
+        return success(users.getUser(userId) == null ? List.of() : service.userAssignments(userId));
     }
 
     @GetMapping("/{orgId}")

@@ -105,7 +105,8 @@
           @created="refreshMembers"
         />
         <FranchiseMemberAccount
-          v-if="tab === 'members' && canManage && organization.orgType === 'store' && organization.status === 'ACTIVE'"
+          v-if="tab === 'members' && canManageFranchiseMembers"
+          :key="organization.orgId"
           :org-id="organization.orgId"
           @created="refreshMembers"
         />
@@ -157,17 +158,29 @@
         <el-table-column prop="name" label="姓名" min-width="100" />
         <el-table-column prop="login_name" label="登录账号" min-width="155" show-overflow-tooltip />
         <el-table-column prop="mobile" label="手机号" min-width="140" />
-        <el-table-column prop="roles" label="岗位" min-width="160" />
-        <el-table-column prop="teams" label="部门" min-width="110" />
-        <el-table-column label="状态" width="90"
+        <el-table-column prop="roles" label="业务岗位" min-width="160" />
+        <el-table-column prop="teams" label="业务部门" min-width="110" />
+        <el-table-column label="账号状态" width="90"
           ><template #default="{ row }">{{
             row.status === 0 ? '正常' : '已停用'
           }}</template></el-table-column
         >
-        <el-table-column v-if="canCreditOrganization" label="操作" width="132" fixed="right">
+        <el-table-column
+          v-if="canManageFranchiseMembers || canCreditOrganization"
+          label="操作"
+          width="190"
+          fixed="right"
+        >
           <template #default="{ row }">
             <el-button
-              v-if="row.status === 0"
+              v-if="canManageFranchiseMembers"
+              type="primary"
+              link
+              @click="selectedMember = { userId: String(row.id), name: row.name }"
+              >管理任职</el-button
+            >
+            <el-button
+              v-if="canCreditOrganization && row.status === 0"
               type="primary"
               link
               @click="directCredit?.open(row.name)"
@@ -237,6 +250,16 @@
       />
     </div>
 
+    <FranchiseMemberAppointments
+      v-if="selectedMember && tab === 'members' && canManageFranchiseMembers"
+      :key="selectedMember.userId"
+      :org-id="organization.orgId"
+      :member="selectedMember"
+      @updated="refreshMembers"
+      @closed="selectedMember = null"
+      @manage-reserved="openOverview"
+    />
+
     <el-dialog
       v-model="actionVisible"
       :title="actionName(action)"
@@ -291,6 +314,7 @@ import { formatInteger } from '@/views/platform/org-points/int64'
 import OrganizationProfilePanel from './OrganizationProfilePanel.vue'
 import OrganizationCapabilityPanel from './OrganizationCapabilityPanel.vue'
 import FranchiseMemberAccount from './FranchiseMemberAccount.vue'
+import FranchiseMemberAppointments from './FranchiseMemberAppointments.vue'
 import { organizationBrandText } from './franchiseAccountForm'
 import FranchiseCustomers from './FranchiseCustomers.vue'
 import HeadquartersStaffAccount from './HeadquartersStaffAccount.vue'
@@ -322,12 +346,19 @@ const canOpenHeadquartersAccount = computed(
     organization.value.status === 'ACTIVE' &&
     (userStore.getPermissions.has('platform:org:onboard') || userStore.getPermissions.has('*:*:*'))
 )
-const canCreditOrganization = computed(
+const canManageActiveStore = computed(
   () =>
     canManage.value &&
     organization.value.status === 'ACTIVE' &&
     organization.value.orgType === 'store'
 )
+const canCreditOrganization = canManageActiveStore
+const canManageFranchiseMembers = computed(
+  () =>
+    canManageActiveStore.value &&
+    (userStore.getPermissions.has('platform:org:onboard') || userStore.getPermissions.has('*:*:*'))
+)
+const selectedMember = ref<{ userId: string; name: string } | null>(null)
 const directCredit = ref<InstanceType<typeof DirectCreditControl> | null>(null)
 const region = computed(
   () =>
@@ -419,12 +450,18 @@ async function loadSummary() {
   } else summaryError.value = errorText(results[1].reason)
 }
 function changeTab() {
+  if (tab.value !== 'members') selectedMember.value = null
   page.value = 1
   generation++
   tableRows.value = []
   tableTotal.value = 0
   tableError.value = ''
   if (tableTab.value) void loadTable(tab.value)
+}
+function openOverview() {
+  selectedMember.value = null
+  tab.value = 'overview'
+  changeTab()
 }
 async function refreshPoints() {
   await loadSummary()
