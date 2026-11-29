@@ -28,6 +28,7 @@ Component({
       const lastYear = limited ? Math.min(maxYear, Number(endMonth.slice(0, 4))) : maxYear;
       this.setData({ visible: true, draft, lastYear, year: Number(draft.slice(0, 4)) });
       this.updateMonths();
+      this.triggerEvent('visibilitychange', {visible:true});
     },
     updateMonths() {
       const year = this.data.year;
@@ -51,11 +52,14 @@ Component({
       if (!validMonth(value) || Number(value.slice(0, 4)) !== this.data.year || this.afterEnd(value)) return;
       this.setData({ draft: value }); this.updateMonths();
     },
-    cancel() { this.setData({ visible: false }); },
+    close() {
+      this.setData({ visible: false });
+      this.triggerEvent('visibilitychange', {visible:false});
+    },
     confirm() {
       const value = this.data.draft;
       if (!validMonth(value) || this.afterEnd(value)) return;
-      this.setData({ visible: false });
+      this.close();
       if (value !== this.data.value) this.triggerEvent('change', { value });
     },
     preventMove() {}

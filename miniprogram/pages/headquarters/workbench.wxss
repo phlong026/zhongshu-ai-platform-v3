@@ -9,8 +9,8 @@
 .dates{padding:0 20rpx 8rpx}
 .card{margin:6rpx 0 7rpx;padding:10rpx 18rpx;background:white;border-radius:20rpx}
 .title{display:block;font-size:31rpx;font-weight:700;line-height:1.4}
-.wb button{margin:0;padding:0;background:transparent;color:inherit;text-align:left;line-height:inherit;font-size:inherit;border-radius:0}
-.wb button::after{border:0}
+.card button{margin:0;padding:0;background:transparent;color:inherit;text-align:left;line-height:inherit;font-size:inherit;border-radius:0}
+.card button::after{border:0}
 .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6rpx 12rpx;margin-top:8rpx}
 .wb .metric{align-items:flex-start;min-width:0;padding:8rpx 10rpx;background:#f7f4ee;border-radius:12rpx;gap:10rpx}
 .metric-icon{width:38rpx;height:38rpx;flex-shrink:0;margin-top:3rpx}
@@ -23,9 +23,9 @@
 .arrow{align-self:center;font-size:28rpx}
 .up{color:#327946}.down{color:#a64e23}
 .tabs{gap:18rpx}
-.wb .tab,.wb .more{padding:8rpx 0;font-size:23rpx}
-.wb .tab{color:#71695e;border-bottom:4rpx solid transparent}
-.wb .tab.selected{color:#894c21;border-color:#a95923;font-weight:600}
+.tabs .tab,.wb .more{padding:8rpx 0;font-size:23rpx}
+.tabs .tab{color:#71695e;border-bottom:4rpx solid transparent}
+.tabs .tab.selected{color:#894c21;border-color:#a95923;font-weight:600}
 .chart{height:155rpx;position:relative;margin:4rpx 0}
 .canvas,.fallback{width:100%;height:100%;position:absolute;left:0;top:0}
 .transparent{opacity:0}

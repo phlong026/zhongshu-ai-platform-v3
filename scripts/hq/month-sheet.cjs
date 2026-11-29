@@ -9,13 +9,16 @@ const source = path.join(root, 'components/month-select/index');
 const flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children)]);
 const event = dataset => ({currentTarget:{dataset}});
 
-function sheet(properties, change) {
+function sheet(properties, change, visibility = () => {}) {
   let definition;
   vm.runInNewContext(fs.readFileSync(source + '.js','utf8'), {Component: value => { definition = value; }});
   const defaults = Object.fromEntries(Object.entries(definition.properties).map(([key, prop]) => [key, prop.value]));
   const component = {...definition.methods, data:{...defaults, ...definition.data, ...properties},
     setData(values) { Object.assign(this.data, values); },
-    triggerEvent(name, detail) { assert.equal(name, 'change'); change(detail); }};
+    triggerEvent(name, detail) {
+      if (name === 'visibilitychange') return visibility(detail);
+      assert.equal(name, 'change'); change(detail);
+    }};
   definition.lifetimes.attached.call(component);
   return component;
 }
@@ -30,9 +33,14 @@ function openPageSheet(page, name, latest) {
   assert.equal(attrs.caption,'');
   const pending = [];
   const widget = sheet({value:attrs.value, endMonth:attrs['end-month'], minYear:attrs['min-year'], caption:attrs.caption},
-    detail => pending.push(page[attrs['bind:change']]({detail})));
+    detail => pending.push(page[attrs['bind:change']]({detail})), detail => {
+      const handler = attrs['bind:visibilitychange'];
+      if (handler) page[handler]({detail});
+    });
   assert.equal(widget.data.displayValue, attrs.value);
   widget.open();
+  const hasCanvas = () => flatten(render(entry + '.wxml',page.data)).some(n => n.tag === 'canvas');
+  if (name === 'workbench') assert.equal(hasCanvas(),false,'月份弹层显示时须摘下微信原生 canvas');
   const cells = () => flatten(render(source + '.wxml', widget.data));
   assert.ok(!cells().some(n => String(n.text || '').includes('收支')));
   assert.equal(widget.data.minYear,1900);
@@ -49,8 +57,9 @@ function openPageSheet(page, name, latest) {
   }
   widget.changeYear(event({step:-1}));
   const historical = widget.data.year + '-12';
-  widget.choose(event({value:historical})); widget.cancel();
+  widget.choose(event({value:historical})); widget.close();
   assert.equal(pending.length,0);
+  if (name === 'workbench') assert.equal(hasCanvas(),true,'取消后恢复趋势图');
   widget.open();
   assert.equal(widget.data.draft,attrs.value);
   widget.changeYear(event({step:-1}));
