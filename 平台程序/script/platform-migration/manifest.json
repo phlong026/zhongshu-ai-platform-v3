@@ -2143,6 +2143,14 @@
       "source_sha256": "c8d923a3003c0b1a82b452a3c948cab874a469574a1a0c601fc2cabf756631c3",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1301__franchise_directory_runtime_grants.sql",
+      "location": "pf",
+      "version": "20261129.1301",
+      "source_sha256": "20e4e8592232beb9f3156404c848fe785846109e0da42b8867042455cb7b4870",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     }
   ],
   "tables": [
