@@ -84,3 +84,45 @@ test('cancelled material does not tell staff a linked payable was cancelled',()=
  assert.doesNotMatch(visible({cancelled:true,payableId:''}),/原应付请财务核对/);
  assert.doesNotMatch(visible({cancelled:false,payableId:'payable-a'}),/用料已取消/);
 });
+
+test('工程收款期次能展开并收起第四笔原到账申报，不影响原收款记录',()=>{
+ const {render}=require('./role-page-runtime.cjs'),file=path.join(root,'pages/build/record/index.wxml');
+ const {page}=harness('engineer');
+ page.data={...page.data,view:'collection',expanded:{},installments:[],actions:[],dunning:[],
+  collectionDeclarations:Array.from({length:4},(_,i)=>({id:'decl-'+i,amountText:'125.00',status:'待财务核实',date:'2026-11-29',transactionNo:'QA-DECL-'+i})),
+  collections:Array.from({length:4},(_,i)=>({id:'receipt-'+i,amountText:'100.00',date:'2026-11-29',transaction:'QA-RECEIPT-'+i}))};
+ // Match mini-program setData's nested-key semantics for the actual Page event.
+ page.setData=function(patch){
+  for(const [key,value] of Object.entries(patch)){
+   const [parent,child]=key.split('.');
+   if(child)this.data[parent][child]=value;else this.data[key]=value;
+  }
+ };
+ const nodes=()=>{const flat=rows=>rows.flatMap(n=>[n,...flat(n.children||[])]);const tree=render(file,page.data);return flat(Array.isArray(tree)?tree:[tree]);};
+ // This lightweight renderer evaluates wx:if before wx:for; evaluate the actual
+ // template expressions per row to match WeChat's loop scope.
+ const xml=fs.readFileSync(file,'utf8');
+ const visible=(rows,key)=>{
+  const opening=xml.match(new RegExp('<view wx:for="{{'+key+'}}"[^>]*wx:if="{{([^"]+)}}"'));
+  assert.ok(opening,'template condition for '+key);
+  return rows.filter((_,index)=>vm.runInNewContext(opening[1],{expanded:page.data.expanded,index}));
+ };
+ const declarations=()=>visible(page.data.collectionDeclarations,'collectionDeclarations');
+ const receipts=()=>visible(page.data.collections,'collections');
+ const click=section=>{
+  const button=nodes().find(n=>n.tag==='button'&&n.attrs['data-section']===section);
+  assert.ok(button,'实际模板提供展开按钮: '+section);
+  return page[button.attrs.bindtap]({currentTarget:{dataset:{section:button.attrs['data-section']}}});
+ };
+ assert.equal(declarations().length,3);
+ assert.equal(receipts().length,3);
+ click('declarations');
+ assert.equal(declarations().length,4);
+ assert.equal(declarations()[3].transactionNo,'QA-DECL-3');
+ assert.equal(receipts().length,3);
+ click('declarations');
+ assert.equal(declarations().length,3);
+ click('collections');
+ assert.equal(receipts().length,4);
+ assert.equal(declarations().length,3);
+});
