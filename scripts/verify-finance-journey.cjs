@@ -510,3 +510,12 @@ test('撤销提交后切后台再回同一账号，成功回执必须刷新事�
   assert.equal(h.page.data.bookEntryDetail.id,'current-detail',mode);
  }
 });
+
+test('付款撤销与登记、更正的忙状态双向互斥，打开和确认时都要重新检查',async()=>{
+ for(const field of ['busy','registerBusy','wbBusy','paymentPending','declarationPending']){
+  const first=paymentVoidHarness();first.page.data[field]=true;first.open();
+  assert.equal(first.modals.length,0,field);assert.equal(first.writes.length,0,field);
+  const second=paymentVoidHarness();second.open();second.page.data[field]=true;await second.confirm();
+  assert.equal(second.writes.length,0,field);assert.equal(second.page.data[field],true,field);
+ }
+});
