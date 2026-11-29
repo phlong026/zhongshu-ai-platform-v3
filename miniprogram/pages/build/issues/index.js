@@ -5,7 +5,7 @@ const apiScope = require('../../../utils/api-scope');
 const states = { OPEN:'待整改', REVIEW:'待复验', CLOSED:'已销项' };
 const actions = { create:'登记整改', assign:'分派负责人及期限', submit:'提交复验', return:'退回整改', pass:'复验通过并销项' };
 const formScope=({project,supply,receipt,issue,node})=>JSON.stringify([project,supply,receipt,issue,node]);
-const emptyDraft={title:'',note:'',photo:'',ownerUserId:'',ownerIndex:-1,dueDate:'',editingAssignment:false};
+const emptyDraft={title:'',note:'',previousDraftNote:'',photo:'',ownerUserId:'',ownerIndex:-1,dueDate:'',editingAssignment:false};
 const accessDenied=e=>e?.postInvalid===true||[401,403].includes(Number(e?.code));
 function viewIssue(row) {
   const person = (name,id) => name || (id ? '人员 '+id : '');
@@ -14,7 +14,7 @@ function viewIssue(row) {
       actorLabel:person(step.actorName,step.actorUserId),ownerLabel:person(step.ownerName,step.ownerUserId)}))};
 }
 Page({
-  data:{rows:[],selected:null,loading:true,saving:false,error:'',title:'',note:'',photo:'',quality:false,editable:false,
+  data:{rows:[],selected:null,loading:true,saving:false,error:'',title:'',note:'',previousDraftNote:'',photo:'',quality:false,editable:false,
     handlers:[],ownerUserId:'',ownerIndex:-1,dueDate:'',editingAssignment:false,handlerError:''},
   onLoad(options){
     this.options=options;
@@ -54,6 +54,11 @@ Page({
         const selected=issue?viewIssue(rows):null;
         if(selected&&String(selected.id)!==String(issue))throw Error('原整改单已变更，请返回重新打开');
         this.setData({rows:issue?[]:rows.map(viewIssue),selected});
+        const stateChanged=keepDraft&&this.draftState!==(selected?.state||'NEW');
+        if(stateChanged){
+          this.signature='';this.key=null;
+          this.setData({previousDraftNote:this.data.note.trim()||this.data.previousDraftNote,note:'',editingAssignment:false});
+        }
         if(editable&&(!selected||selected.state!=='CLOSED')){
           const ids=[...new Set([p.managerUserId,p.assignedEngineerUserId].filter(Boolean).map(String))];
           let names=[],handlerError='';
@@ -65,7 +70,7 @@ Page({
           if(!alive())return;
           const handlers=ids.filter(id=>names.some(row=>String(row.id)===id)).map(id=>({id,
             name:names.find(row=>String(row.id)===id).name||(id===String(p.managerUserId)&&p.managerName)||'人员 '+id}));
-          const keepAssignment=keepDraft&&(!selected||this.data.editingAssignment);
+          const keepAssignment=keepDraft&&!stateChanged&&(!selected||this.data.editingAssignment);
           const ownerIndex=handlers.findIndex(h=>h.id===String(keepAssignment?this.data.ownerUserId:selected?.ownerUserId));
           // If the roster alone is offline, keep the old selection for retry, but don't let it submit.
           const pendingOwner=keepAssignment&&handlerError?this.data.ownerUserId:'';
@@ -77,6 +82,7 @@ Page({
       this.loadedSession=valid;
       this.loadedScope=scope;
       this.draftScope=canEdit?draftScope:null;
+      this.draftState=this.data.selected?.state||'NEW';
       this.setData({projectName:p.name,loading:false,editable:canEdit,...(canEdit?{}:emptyDraft)});
     }catch(e){
       if(!alive())return;

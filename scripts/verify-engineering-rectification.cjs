@@ -26,7 +26,7 @@ function setup({role='engineer',legacy=false,quality=false,hold=false,suspended=
     get:async url=>{requests.push(url);if(url===base)return active?[snapshot(row)]:[];if(url===base+'/'+issue)return {...snapshot(row),history:snapshot(history)};
       if(url===base+'/handlers'){if(failHandlers)throw failHandlers;return [{id:manager,name:'张工'},...(suspended?[]:[{id:engineer,name:'李工'}]),{id:'51',name:'外项目'}];}throw Error(url);},
     post:async(url,cmd,headers)=>{calls.push({url,cmd:snapshot(cmd),headers});if(hold)await new Promise(ok=>{release=ok;});active=true;
-      if(cmd.ownerUserId){row.ownerUserId=cmd.ownerUserId;row.dueDate=cmd.dueDate;} if(cmd.action==='submit')row.state='REVIEW';
+      if(cmd.ownerUserId){row.ownerUserId=cmd.ownerUserId;row.dueDate=cmd.dueDate;} if(cmd.action==='submit')row.state='REVIEW'; if(cmd.action==='pass')row.state='CLOSED';
       history.push({id:String(history.length+10),action:cmd.action,note:cmd.note,actorName:'张工',actorUserId:manager,ownerUserId:row.ownerUserId,dueDate:row.dueDate,occurredAt:'2026-11-26 14:00:00'});return issue;}};
   const auth={currentApiPost:()=>current},scope={exports:null};
   vm.runInNewContext(fs.readFileSync(path.resolve('miniprogram/utils/api-scope.js'),'utf8'),
@@ -38,7 +38,7 @@ function setup({role='engineer',legacy=false,quality=false,hold=false,suspended=
   const textOf=node=>(node.text||'')+(node.children||[]).map(textOf).join('');
   const screen=()=>render(route+'.wxml',page.data).map(textOf).join('');
   return {page,calls,requests,screen,base,switchPost:()=>session++,release:()=>release(),
-    setProjectError:e=>failProject=e,setHandlerError:e=>failHandlers=e};
+    setProjectError:e=>failProject=e,setHandlerError:e=>failHandlers=e,setIssueState:state=>row.state=state};
 }
 
 test('新单需明确选择本项目负责人和期限，状态操作使用原单，逐次历史可读',async()=>{
@@ -117,4 +117,17 @@ test('授权被撤销或切岗后不会找回上一岗位的现场草稿',async(
     assert.equal(page.data.note,'',mode);assert.equal(page.data.photo,'',mode);
     assert.equal(h.calls.length,0,mode);
   }
+});
+
+test('同一原单待整改变待复验，原草稿仅供参考，不能作为销项意见',async()=>{
+  const h=setup({legacy:true});const {page,calls}=h;await page.load();
+  page.setData({note:'护栏已加固，申请复验'});
+  h.setProjectError({code:503,message:'临时断网'});await page.load();
+  h.setIssueState('REVIEW');h.setProjectError(null);await page.load();
+  assert.equal(page.data.note,'');assert.equal(page.data.previousDraftNote,'护栏已加固，申请复验');
+  assert.match(h.screen(),/上一办理草稿/);assert.match(h.screen(),/护栏已加固，申请复验/);
+  await page.save(event({action:'pass'}));assert.equal(calls.length,0);
+  page.setData({note:'已复测，确认通过'});await page.save(event({action:'pass'}));
+  assert.equal(calls.length,1);assert.deepEqual(calls[0].cmd,{action:'pass',issueId:issue,note:'已复测，确认通过'});
+  assert.equal(page.data.previousDraftNote,'');
 });
