@@ -434,3 +434,88 @@ test('工程申报和旧后台都不把占位银行当成财务选择',async()=>
   assert.equal(writes.length,1);assert.deepEqual(writes[0][1],{accountName:'门店现金',method:'cash'});
  }
 });
+
+/* V04: payment cancellation confirmation must stay bound to the original identity and source. */
+function paymentVoidHarness(){
+ const file=path.resolve('miniprogram/pages/admin/finance-desk/platform-actions.js');
+ const action={exports:{}},scope={exports:{}},real=createRequire(file);
+ const state={session:1,user:'u1',tenant:'t1',token:true,post:{postId:'p1',orgId:'o1',orgType:'headquarters',roleCode:'finance-lead',permissions:['payment-void']}};
+ const http={token:()=>state.token,sessionGeneration:()=>state.session,currentUserId:()=>state.user,tenantId:()=>state.tenant,currentPostId:()=>state.post.postId};
+ const auth={currentApiPost:()=>state.post};
+ vm.runInNewContext(fs.readFileSync(path.resolve('miniprogram/utils/api-scope.js'),'utf8'),{module:scope,require:n=>n.endsWith('/http')?http:auth});
+ const modals=[],writes=[],refreshes=[],toasts=[];
+ const wx={showModal:o=>modals.push(o),showToast:o=>toasts.push(o.title)};
+ vm.runInNewContext(fs.readFileSync(file,'utf8'),{module:action,require:n=>n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api-scope')?scope.exports:real(n),wx,console});
+ const id='9007199254740999',row={id:'p-'+id,sourceKind:'payment',status:'已核实',amountCents:123400,date:'2026-11-17',canVoid:true};
+ const page={data:{view:'flows',flowTab:'ledger',flowScope:'period',selectedMonth:'2026-11',platformLedger:[row],busy:false,voidNotice:'',ledgerError:''},
+  ledgerSource:[row],__financeIdentity:scope.exports(),wbGeneration:1,__financeReadEpoch:1,setData(patch){Object.assign(this.data,patch);},loadPlatformFinance(force){refreshes.push(force);}};
+ const api={idemKey:type=>'key-'+type,voidPayment(...args){writes.push(args);return Promise.resolve({});}};
+ action.exports(page,api,PF);
+ return {state,row,page,api,modals,writes,refreshes,toasts,id,open:()=>page.openPaymentVoid({currentTarget:{dataset:{id:'p-'+id}}}),confirm:(i=0,content='  原单登记有误  ')=>modals[i].success({confirm:true,content})};
+}
+test('付款撤销提交原长ID、原原因且确认回调仅消费一次',async()=>{
+ const h=paymentVoidHarness();h.open();assert.equal(h.modals.length,1);await h.confirm();await h.confirm();
+ assert.deepEqual(h.writes,[[h.id,'原单登记有误','key-payment-void']]);assert.deepEqual(h.refreshes,[true]);assert.equal(h.page.data.busy,false);assert.match(h.page.data.voidNotice,/付款已撤销/);
+});
+test('旧付款撤销弹窗不能跨岗位、租户、会话、权限、页面或月份提交',async()=>{
+ const changes=[
+  ['post',h=>{h.state.post.postId='p2';}],['role',h=>{h.state.post.roleCode='finance';}],['tenant',h=>{h.state.tenant='t2';}],['org',h=>{h.state.post.orgId='o2';}],
+  ['permission',h=>{h.state.post.permissions=[];}],['session',h=>{h.state.session++;}],['logout',h=>{h.state.token=false;}],['user',h=>{h.state.user='u2';}],
+  ['hidden',h=>{h.page.__financeHidden=true;}],['hide-return',h=>{h.page.__financeReadEpoch++;}],['disposed',h=>{h.page.__disposed=true;}],['generation',h=>{h.page.wbGeneration++;}],
+  ['month',h=>{h.page.data.selectedMonth='2026-10';}],['tab',h=>{h.page.data.flowTab='payables';}],['busy',h=>{h.page.data.wbBusy=true;}],['pending',h=>{h.page.data.paymentPending=true;}]
+ ];
+ for(const [label,change] of changes){const h=paymentVoidHarness();h.open();change(h);await h.confirm();assert.equal(h.writes.length,0,label);assert.equal(h.refreshes.length,0,label);}
+});
+test('付款原单金额、状态变化或消失时必须重新核对',async()=>{
+ for(const change of [h=>{h.row.amountCents=200;},h=>{h.row.status='已作废';},h=>{h.page.data.platformLedger=[];h.page.ledgerSource=[];}]){
+  const h=paymentVoidHarness();h.open();change(h);await h.confirm();assert.equal(h.writes.length,0);assert.match(h.page.data.ledgerError,/原付款记录已变化/);
+ }
+});
+test('新弹窗使旧弹窗失效，取消或空原因不发请求',async()=>{
+ const h=paymentVoidHarness();h.open();h.open();await h.confirm(0);assert.equal(h.writes.length,0);await h.confirm(1);assert.equal(h.writes.length,1);
+ const cancelled=paymentVoidHarness();cancelled.open();cancelled.modals[0].success({confirm:false});await cancelled.confirm();assert.equal(cancelled.writes.length,0);
+ const invalid=paymentVoidHarness();invalid.open();await invalid.confirm(0,' ');assert.equal(invalid.writes.length,0);assert.match(invalid.page.data.ledgerError,/填写撤销原因/);
+ const denied=paymentVoidHarness();denied.state.post.roleCode='finance';denied.open();assert.equal(denied.modals.length,0);
+});
+test('迟到的付款撤销成功或失败回执不能覆盖新岗位或释放新操作锁',async()=>{
+ for(const fail of [false,true]){
+  const h=paymentVoidHarness();let settle;h.api.voidPayment=()=>new Promise((resolve,reject)=>{settle=fail?()=>reject(new Error('old')):resolve;});
+  h.open();const pending=h.confirm();assert.equal(h.page.data.busy,true);
+  h.state.session++;h.state.post.postId='p2';h.page.__financeReadEpoch++;
+  const newer={};h.page.__financeBusyOwner=newer;h.page.data.ledgerError='new';h.page.data.voidNotice='new';settle();await pending;
+  assert.equal(h.page.__financeBusyOwner,newer);assert.equal(h.page.data.busy,true);assert.equal(h.page.data.ledgerError,'new');assert.equal(h.page.data.voidNotice,'new');assert.equal(h.refreshes.length,0);assert.equal(h.toasts.length,0);
+ }
+});
+
+test('切岗后旧台账尚未刷新时，不允许打开撤销确认',()=>{
+ const h=paymentVoidHarness();h.state.post.postId='p2';h.open();assert.equal(h.modals.length,0);assert.equal(h.writes.length,0);
+});
+
+test('撤销提交后切后台再回同一账号，成功回执必须刷新事实但不能恢复旧弹窗提示',async()=>{
+ for(const mode of ['returned','hidden','other-tab','profile','disposed','failure']){
+  const h=paymentVoidHarness();let settle;
+  h.api.voidPayment=()=>new Promise((resolve,reject)=>{settle=mode==='failure'?()=>reject(new Error('old failure')):resolve;});
+  h.open();const pending=h.confirm();assert.equal(h.page.data.busy,true);
+  h.page.__financeReadEpoch++;
+  if(mode==='hidden')h.page.__financeHidden=true;
+  if(mode==='disposed')h.page.__disposed=true;
+  if(mode==='other-tab')h.page.data.flowTab='payables';
+  if(mode==='profile')h.page.data.view='profile';
+  h.page.data.bookEntryDetail={id:'current-detail'};
+  h.page.data.voidNotice='current-notice';h.page.data.ledgerError='current-error';
+  settle();await pending;
+  assert.deepEqual(h.refreshes,['returned','other-tab'].includes(mode)?[true]:[],mode);
+  assert.equal(h.page.data.busy,false,mode);assert.equal(h.toasts.length,0,mode);
+  assert.equal(h.page.data.voidNotice,'current-notice',mode);assert.equal(h.page.data.ledgerError,'current-error',mode);
+  assert.equal(h.page.data.bookEntryDetail.id,'current-detail',mode);
+ }
+});
+
+test('付款撤销与登记、更正的忙状态双向互斥，打开和确认时都要重新检查',async()=>{
+ for(const field of ['busy','registerBusy','wbBusy','paymentPending','declarationPending']){
+  const first=paymentVoidHarness();first.page.data[field]=true;first.open();
+  assert.equal(first.modals.length,0,field);assert.equal(first.writes.length,0,field);
+  const second=paymentVoidHarness();second.open();second.page.data[field]=true;await second.confirm();
+  assert.equal(second.writes.length,0,field);assert.equal(second.page.data[field],true,field);
+ }
+});

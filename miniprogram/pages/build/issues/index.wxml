@@ -35,6 +35,10 @@
       <block wx:if="{{handlerError}}"><text class="error">{{handlerError}}</text><button bindtap="load">重新读取负责人</button></block>
       <text wx:elif="{{!handlers.length}}">项目暂无可分派的有效工程任职</text>
     </block>
+    <view wx:if="{{previousDraftNote}}" class="history">
+      <text>上一办理草稿（仅供参考，不随本次提交）</text>
+      <text selectable="{{true}}">{{previousDraftNote}}</text>
+    </view>
     <textarea placeholder="填写现场情况、处置或复验说明" maxlength="800" value="{{note}}" data-field="note" bindinput="input"/>
     <block wx:if="{{quality}}">
       <button bindtap="photo">{{photo?'已选择照片 · 更换':'选择质检凭据照片'}}</button>
