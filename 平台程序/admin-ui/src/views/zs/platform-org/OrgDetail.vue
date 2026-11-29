@@ -34,7 +34,7 @@
             organization.orgName
           }}</el-descriptions-item>
           <el-descriptions-item label="所属品牌">{{
-            organization.brand || '—'
+            organizationBrandText(organization)
           }}</el-descriptions-item>
           <el-descriptions-item label="所在地区">{{ region }}</el-descriptions-item>
           <el-descriptions-item label="老板姓名">{{
@@ -285,6 +285,7 @@ import { formatInteger } from '@/views/platform/org-points/int64'
 import OrganizationProfilePanel from './OrganizationProfilePanel.vue'
 import OrganizationCapabilityPanel from './OrganizationCapabilityPanel.vue'
 import FranchiseMemberAccount from './FranchiseMemberAccount.vue'
+import { organizationBrandText } from './franchiseAccountForm'
 import FranchiseCustomers from './FranchiseCustomers.vue'
 import {
   getOrganizationOperationsAudit,

@@ -54,7 +54,7 @@
           ><el-input v-model="form.orgName" maxlength="64"
         /></el-form-item>
         <template v-if="profile?.organization.accountId">
-          <el-form-item label="品牌" required
+          <el-form-item label="主品牌" required
             ><el-input v-model="form.brand" maxlength="40" :disabled="brandLocked"
           /></el-form-item>
           <div class="region-fields">

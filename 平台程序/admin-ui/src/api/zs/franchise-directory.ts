@@ -134,6 +134,7 @@ export const submitDirectoryImport = (file: File) => uploadDirectory(file, false
 export const onboardFromDirectory = (data: {
   recordId: string
   expectedVersion: number
+  brandIds?: string[]
   districtCode: string
   adminName: string
   adminMobile: string

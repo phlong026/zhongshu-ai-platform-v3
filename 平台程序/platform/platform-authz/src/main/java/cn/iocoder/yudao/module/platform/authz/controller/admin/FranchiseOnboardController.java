@@ -23,6 +23,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
 @Tag(name = "平台 - 加盟商账号开通")
@@ -45,7 +47,8 @@ public class FranchiseOnboardController {
                                  @NotBlank @Size(max=20) String area,
                                  @NotBlank @Size(max=20) String adminName,
                                  @Size(max=80) String areaPinyin, @Size(max=80) String ownerPinyin,
-                                 @Size(max=30) String customOrgName) { }
+                                 @Size(max=30) String customOrgName,
+                                 @Size(max=100) List<String> brandIds) { }
     public record OnboardRequest(@Size(max=40) String brand,
                                  Long brandId,
                                  @NotBlank @Size(max=40) String province,
@@ -55,7 +58,8 @@ public class FranchiseOnboardController {
                                  @NotBlank @Pattern(regexp="1\\d{10}") String adminMobile,
                                  @Size(max=80) String areaPinyin, @Size(max=80) String ownerPinyin,
                                  @Size(max=500) String remark, @Pattern(regexp="[0-9]{6}") String districtCode,
-                                 @Size(max=30) String customOrgName) { }
+                                 @Size(max=30) String customOrgName,
+                                 @Size(max=100) List<String> brandIds) { }
 
     @org.springframework.web.bind.annotation.GetMapping("/franchise-districts")
     @PreAuthorize("@ss.hasPermission('platform:org:onboard')")
@@ -70,8 +74,10 @@ public class FranchiseOnboardController {
     @PreAuthorize("@ss.hasPermission('platform:org:onboard')")
     @ApiAccessLog(requestEnable = false, responseEnable = false)
     public CommonResult<FranchiseOnboardService.Preview> preview(@Valid @RequestBody PreviewRequest req) {
-        return success(service.preview(resolveBrand(req.brandId(), req.brand()), req.province(), req.city(),
-                req.area(), req.adminName(), req.areaPinyin(), req.ownerPinyin(), req.brandId(), req.customOrgName()));
+        var selection = resolveBrands(req.brandId(), req.brand(), req.brandIds());
+        return success(service.preview(selection.name(), req.province(), req.city(), req.area(), req.adminName(),
+                req.areaPinyin(), req.ownerPinyin(), selection.primaryId(), req.customOrgName(),
+                selection.additionalIds()));
     }
 
     @PostMapping("/franchise-onboard")
@@ -81,19 +87,28 @@ public class FranchiseOnboardController {
     public CommonResult<FranchiseOnboardService.Result> onboard(@Valid @RequestBody OnboardRequest req,
                                                                  HttpServletResponse response) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "private, no-store");
-        String brand = resolveBrand(req.brandId(), req.brand());
-        return success(service.onboardWithDistrict(brand, req.province(), req.city(), req.area(),
+        var selection = resolveBrands(req.brandId(), req.brand(), req.brandIds());
+        return success(service.onboardWithDistrict(selection.name(), req.province(), req.city(), req.area(),
                 req.adminName(), req.adminMobile(), req.areaPinyin(), req.ownerPinyin(), req.remark(),
-                SecurityFrameworkUtils.getLoginUserId(), req.districtCode(), req.brandId(), req.customOrgName()));
+                SecurityFrameworkUtils.getLoginUserId(), req.districtCode(), selection.primaryId(),
+                req.customOrgName(), selection.additionalIds()));
     }
 
-    private String resolveBrand(Long brandId, String brand) {
-        if (brandId == null) return brand;
-        String selected = brands.get(brandId).name();
+    private record BrandSelection(String name, Long primaryId, List<Long> additionalIds) { }
+
+    private BrandSelection resolveBrands(Long brandId, String brand, List<String> brandIds) {
+        var selectedIds = FranchiseBrandService.parseBrandIds(brandIds);
+        Long primaryId = selectedIds.isEmpty() ? brandId : selectedIds.get(0);
+        if (brandId != null && !brandId.equals(primaryId)) {
+            throw new ServiceException(400, "当前品牌须为首选品牌");
+        }
+        if (primaryId == null) return new BrandSelection(brand, null, List.of());
+        String selected = brands.get(primaryId).name();
         String submitted = FranchiseAccountNaming.cleanDisplayName(brand);
         if (!submitted.isEmpty() && !selected.equals(submitted)) {
             throw new ServiceException(400, "提交的品牌与当前品牌不一致");
         }
-        return selected;
+        return new BrandSelection(selected, primaryId,
+                selectedIds.isEmpty() ? List.of() : selectedIds.subList(1, selectedIds.size()));
     }
 }

@@ -79,7 +79,8 @@ function loadOnboardView({ onboardFranchise, organizationView, brand } = {}) {
         './franchiseAccountForm': loadModel(),
         './OrgDirectory.vue': {},
         './FranchiseDirectoryPanel.vue': {},
-        './DirectoryAccountForm.vue': {}
+        './DirectoryAccountForm.vue': {},
+        './FranchiseBrandSelect.vue': {}
       }
       if (Object.hasOwn(imports, name)) return imports[name]
       throw new Error(`Unexpected import: ${name}`)
@@ -110,20 +111,44 @@ test('侧栏入口打开各自组织范围和开通流程，兼容旧目录', ()
   assert.equal(legacy.mode.value, 'directory')
 })
 
-test('品牌下开户始终提交当前品牌编号和名称', () => {
+test('品牌页多选时保留当前品牌为第一项并提交所有品牌编号', () => {
   const brand = { id: '9007199254740993', name: '金宅子' }
+  const secondary = { id: '9007199254740994', name: '墅达人' }
   const { state } = loadOnboardView({ organizationView: 'franchises', brand })
   assert.equal(state.directoryLabel, '旗下加盟商')
-  assert.equal(state.franchiseForm.brand, '金宅子')
   state.openOnboarding()
   assert.equal(state.mode.value, 'franchise')
   assert.equal(state.onboardSource.value, 'manual')
-  state.franchiseForm.brand = '另一品牌'
+  state.franchiseForm.brands = [secondary, { ...brand, name: '替换名称' }, secondary]
   state.franchiseForm.customOrgName = '示例·南昌加盟商'
   const payload = state.franchisePreviewPayload()
   assert.equal(payload.brandId, brand.id)
+  assert.deepEqual(Array.from(payload.brandIds), [brand.id, secondary.id])
   assert.equal(payload.brand, brand.name)
   assert.equal(payload.customOrgName, '示例·南昌加盟商')
+})
+
+test('加盟商管理手动开户显式选择品牌，第一个品牌用于账号命名', () => {
+  const { state } = loadOnboardView({ organizationView: 'franchises' })
+  assert.equal(state.franchiseForm.brands.length, 0)
+  state.franchiseForm.brands = [
+    { id: '9007199254740994', name: '墅达人' },
+    { id: '9007199254740993', name: '金宅子' }
+  ]
+  const payload = state.franchisePreviewPayload()
+  assert.equal(payload.brandId, '9007199254740994')
+  assert.equal(payload.brand, '墅达人')
+  assert.deepEqual(Array.from(payload.brandIds), ['9007199254740994', '9007199254740993'])
+})
+
+test('加盟商列表和详情显示全部品牌并兼容旧组织记录', () => {
+  const { organizationBrandText } = loadModel()
+  assert.equal(organizationBrandText({
+    brand: '金宅子',
+    brands: [{ id: '1', name: '金宅子' }, { id: '2', name: '墅达人' }]
+  }), '金宅子、墅达人')
+  assert.equal(organizationBrandText({ brand: '存量品牌' }), '存量品牌')
+  assert.equal(organizationBrandText({ brand: null }), '未登记')
 })
 
 test('加盟商开通 API 区分预览和正式开通并保留旧组织接口', () => {
@@ -254,11 +279,21 @@ test('可控异步开通期间阻止离页，结果交付后才允许离页清�
 
 test('真实总部SFC路由守卫在pending时阻止离页，完成交付后才清密', async () => {
   let resolveOnboard
+  let sent
   const deferred = new Promise((resolve) => {
     resolveOnboard = resolve
   })
-  const { state, hooks, messages } = loadOnboardView({ onboardFranchise: () => deferred })
+  const { state, hooks, messages } = loadOnboardView({
+    onboardFranchise: (payload) => {
+      sent = payload
+      return deferred
+    }
+  })
   Object.assign(state.franchiseForm, {
+    brands: [
+      { id: '1', name: '合家美宅' },
+      { id: '2', name: '金宅子' }
+    ],
     province: '江西省',
     city: '南昌市',
     area: '红谷滩',
@@ -299,6 +334,7 @@ test('真实总部SFC路由守卫在pending时阻止离页，完成交付后才�
     accountId: 'fixture-account'
   })
   await submitting
+  assert.deepEqual(Array.from(sent.brandIds), ['1', '2'])
   assert.equal(state.franchiseResult.value.initialPassword, 'FIXTURE-ONLY-********')
   const delivered = state.franchiseResult.value
   assert.equal(hooks.beforeRouteUpdate(), true)

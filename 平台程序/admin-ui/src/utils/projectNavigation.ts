@@ -272,9 +272,7 @@ export function groupPlatformNavigation(routes: AppRouteRecordRaw[]): AppRouteRe
     }
   }
   visit(routes)
-  const organizationPaths = platformOrganizationViews.map(({ path }) => `/platform-org/${path}`)
-  const hasOrganizationViews = leaves.some((route) => organizationPaths.includes(route.path))
-  const organizationTools: Record<string, string> = {
+  const accountSettings: Record<string, string> = {
     '/system/user': '后台账号',
     '/system/role': '角色权限',
     '/system/dept': '内部部门'
@@ -284,24 +282,41 @@ export function groupPlatformNavigation(routes: AppRouteRecordRaw[]): AppRouteRe
       key: 'organization',
       title: '组织与权限',
       icon: 'ep:user-filled',
-      paths: [
-        ...(hasOrganizationViews ? organizationPaths : ['/platform-org/onboard']),
-        ...Object.keys(organizationTools)
-      ]
+      paths: ['/platform-org/brands', '/platform-org/franchises']
     },
     { key: 'training', title: '课程培训', icon: 'ep:reading', paths: ['/training/courses', '/training/materials'] },
     { key: 'operations', title: '运营与积分', icon: 'ep:coin', paths: ['/platform-task-ops', '/platform-ops/wallets', '/platform-ops/orders', '/platform-ops/ledger', '/platform-ops/anomalies'] },
     { key: 'pricing', title: '定价与套餐', icon: 'ep:price-tag', paths: ['/platform-pricing', '/platform-ops/plans'] },
-    { key: 'system', title: '系统与审计', icon: 'ep:setting', paths: ['/infra/config', '/infra/file/file', '/infra/file/file-config', '/system/log/operate-log', '/system/log/login-log', '/platform-ops/audit', '/infra/log/api-access-log', '/infra/log/api-error-log'] }
+    {
+      key: 'system',
+      title: '系统设置',
+      icon: 'ep:setting',
+      paths: [
+        ...Object.keys(accountSettings),
+        '/infra/config',
+        '/infra/file/file',
+        '/infra/file/file-config',
+        '/system/log/operate-log',
+        '/system/log/login-log',
+        '/platform-ops/audit',
+        '/infra/log/api-access-log',
+        '/infra/log/api-error-log'
+      ]
+    }
   ]
-  const used = new Set<string>(['/index', '/platform-announcements'])
-  if (hasOrganizationViews) used.add('/platform-org/onboard')
+  // 总部和旧开通页保留直达链接，跳过「其他功能」的兜底展示。
+  const used = new Set([
+    '/index',
+    '/platform-announcements',
+    '/platform-org/headquarters',
+    '/platform-org/onboard'
+  ])
   const result = groups.flatMap(group => {
     const children = group.paths.flatMap((path) => {
       const route = leaves.find((leaf) => leaf.path === path)
       if (!route) return []
       used.add(path)
-      const title = organizationTools[path]
+      const title = accountSettings[path]
       return [title ? { ...route, meta: { ...route.meta, title } } : route]
     })
     return children.length ? [{ path: `/navigation-${group.key}`, name: `PlatformNavigation${capitalize(group.key)}`, meta: { title: group.title, icon: group.icon, alwaysShow: true }, children }] : []

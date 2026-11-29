@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.platform.authz.service;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.platform.org.OrgService;
 import jakarta.annotation.Resource;
@@ -27,7 +28,7 @@ public class OrgDirectoryService {
     public record Organization(long orgId, String orgName, String orgType, String status,
                                String ownerName, String mobile, String loginName, Integer accountStatus,
                                String brand, String province, String city, String area, String remark,
-                               OffsetDateTime createdAt, String accountId) { }
+                               OffsetDateTime createdAt, String accountId, List<FranchiseBrandService.Brand> brands) { }
     public record Detail(Organization organization, List<String> aliases) { }
 
     private static final String FROM = """
@@ -48,14 +49,23 @@ public class OrgDirectoryService {
                 CASE WHEN d.deleted<>0 THEN 'DELETED' WHEN o.status='ACTIVE' AND d.status=0 THEN 'ACTIVE' ELSE 'DISABLED' END AS org_status,
                 COALESCE(a.owner_name,u.nickname) AS owner_name, u.mobile,
                 COALESCE(a.login_name,u.username) AS login_name, u.status AS account_status,
-                a.brand, a.province, a.city, a.area, a.remark, o.create_time, a.account_id
+                a.brand, a.province, a.city, a.area, a.remark, o.create_time, a.account_id,
+                CASE WHEN o.org_type='store' THEN (
+                    SELECT json_agg(json_build_object('id', brand.id::text, 'name', brand.name)
+                        ORDER BY (brand.name=btrim(a.brand)) DESC NULLS LAST, brand.id)
+                    FROM pf_map_brand brand
+                    WHERE brand.tenant_id=d.tenant_id AND brand.id IN (
+            """ + FranchiseBrandService.ORG_BRAND_IDS + """
+                    )
+                ) END AS brands
             """;
     private static final RowMapper<Organization> ROW = (rs, row) -> new Organization(
             rs.getLong("dept_id"), rs.getString("name"), rs.getString("org_type"), rs.getString("org_status"),
             rs.getString("owner_name"), rs.getString("mobile"), rs.getString("login_name"),
             rs.getObject("account_status", Integer.class), rs.getString("brand"), rs.getString("province"),
             rs.getString("city"), rs.getString("area"), rs.getString("remark"),
-            rs.getObject("create_time", OffsetDateTime.class), rs.getString("account_id"));
+            rs.getObject("create_time", OffsetDateTime.class), rs.getString("account_id"),
+            JsonUtils.parseArray(rs.getString("brands"), FranchiseBrandService.Brand.class));
 
     public PageResult<Organization> page(String keyword, String orgType, int pageNo, int pageSize) {
         return page(keyword, orgType, pageNo, pageSize, false);

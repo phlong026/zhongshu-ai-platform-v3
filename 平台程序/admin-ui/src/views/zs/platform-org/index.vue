@@ -67,15 +67,14 @@
             label-width="126px"
             class="onboard-form"
           >
-            <el-form-item label="所属品牌" prop="brand">
-              <el-input
-                v-model.trim="franchiseForm.brand"
-                maxlength="40"
-                :disabled="submitting || !!brand"
-                placeholder="请输入加盟品牌全称"
+            <el-form-item label="所属品牌" prop="brands">
+              <FranchiseBrandSelect
+                v-model="franchiseForm.brands"
+                :required-brand="brand"
+                :disabled="submitting"
               />
             </el-form-item>
-            <el-form-item v-if="brand" label="加盟商名称">
+            <el-form-item label="加盟商名称">
               <el-input
                 v-model.trim="franchiseForm.customOrgName"
                 maxlength="30"
@@ -313,13 +312,14 @@
 </template>
 
 <script lang="ts" setup>
-import { onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { getAreaTree } from '@/api/system/area'
 import OrgDirectory from './OrgDirectory.vue'
 import FranchiseDirectoryPanel from './FranchiseDirectoryPanel.vue'
 import DirectoryAccountForm from './DirectoryAccountForm.vue'
+import FranchiseBrandSelect from './FranchiseBrandSelect.vue'
 import type { DirectoryItem } from '@/api/zs/franchise-directory'
 import type { FranchiseBrand } from '@/api/zs/brand-management'
 import {
@@ -337,6 +337,7 @@ import {
   canLeaveFranchiseOnboard,
   createPreviewGenerationGuard,
   findAreaNames,
+  orderedFranchiseBrands,
   resetOverrideWhenSourceChanges,
   toProvinceCityTree,
   type AreaNode
@@ -386,7 +387,7 @@ let previewTimer: ReturnType<typeof setTimeout> | undefined
 const areaProps = { label: 'name', value: 'id', children: 'children', emitPath: true }
 
 const franchiseForm = reactive({
-  brand: props.brand?.name || '合家美宅',
+  brands: props.brand ? [props.brand] : ([] as FranchiseBrand[]),
   customOrgName: '',
   areaPath: [] as number[],
   districtCode: '',
@@ -399,6 +400,9 @@ const franchiseForm = reactive({
   ownerPinyin: '',
   remark: ''
 })
+const selectedFranchiseBrands = computed(() =>
+  orderedFranchiseBrands(franchiseForm.brands, props.brand)
+)
 
 const legacyForm = reactive({
   orgType: 'headquarters',
@@ -408,7 +412,7 @@ const legacyForm = reactive({
 })
 
 const franchiseRules: FormRules = {
-  brand: [{ required: true, message: '请输入所属品牌', trigger: 'blur' }],
+  brands: [{ required: true, type: 'array', message: '请选择至少一个所属品牌', trigger: 'change' }],
   areaPath: [
     {
       validator: (_rule, value: number[], callback) =>
@@ -485,7 +489,7 @@ function schedulePreview() {
   previewError.value = ''
   previewLoading.value = false
   if (
-    !franchiseForm.brand.trim() ||
+    !selectedFranchiseBrands.value.length ||
     !names.province ||
     !names.city ||
     !franchiseForm.area.trim() ||
@@ -520,7 +524,7 @@ async function submitFranchise() {
     submitting.value = false
     return
   }
-  if (!preview.value) {
+  if (!selectedFranchiseBrands.value.length || !preview.value) {
     submitting.value = false
     ElMessage.error('请先等待账号预览生成完成')
     return
@@ -594,15 +598,13 @@ function changeMode() {
 }
 
 function franchisePreviewPayload() {
+  const brands = selectedFranchiseBrands.value
+  const primary = brands[0]
   return {
-    ...buildPreviewPayload(franchiseForm),
-    ...(props.brand
-      ? {
-          brandId: props.brand.id,
-          brand: props.brand.name,
-          customOrgName: franchiseForm.customOrgName.trim() || undefined
-        }
-      : {})
+    ...buildPreviewPayload({ ...franchiseForm, brand: primary?.name || '' }),
+    brandId: primary?.id,
+    brandIds: brands.map((brand) => brand.id),
+    customOrgName: franchiseForm.customOrgName.trim() || undefined
   }
 }
 
@@ -664,7 +666,7 @@ watch(() => franchiseForm.areaPath?.join(','), loadDistricts)
 watch(
   () => [
     franchiseForm.areaPath?.join(',') || '',
-    franchiseForm.brand,
+    selectedFranchiseBrands.value.map((brand) => brand.id).join(','),
     franchiseForm.customOrgName,
     franchiseForm.area,
     franchiseForm.adminName,

@@ -1,4 +1,5 @@
 import type { FranchiseOnboardResult, FranchisePreviewPayload } from '@/api/zs/platform-org'
+import type { FranchiseBrand } from '@/api/zs/brand-management'
 
 export interface AreaNode {
   id: number
@@ -17,6 +18,22 @@ export function toProvinceCityTree(tree: AreaNode[]): AreaNode[] {
 export interface FranchiseFormFields extends FranchisePreviewPayload {
   adminMobile?: string
   remark?: string
+}
+
+export function orderedFranchiseBrands(brands: FranchiseBrand[], requiredBrand?: FranchiseBrand) {
+  const result = new Map<string, FranchiseBrand>()
+  if (requiredBrand) result.set(requiredBrand.id, requiredBrand)
+  for (const brand of brands) {
+    if (!result.has(brand.id)) result.set(brand.id, brand)
+  }
+  return [...result.values()]
+}
+
+export function organizationBrandText(organization: {
+  brand: string | null
+  brands?: FranchiseBrand[]
+}) {
+  return organization.brands?.map((brand) => brand.name).join('、') || organization.brand || '未登记'
 }
 
 export function findAreaNames(

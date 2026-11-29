@@ -80,11 +80,14 @@ class FranchiseDirectorySecurityTest {
         var response = new MockHttpServletResponse();
         String name = "武汉 · 黄陂店";
         var preview = new FranchiseOnboardController.PreviewRequest(
-                null, 42L, "湖北省", "武汉市", "黄陂区", "张三", null, null, name);
+                null, 42L, "湖北省", "武汉市", "黄陂区", "张三", null, null, name, null);
         var conflicting = new FranchiseOnboardController.PreviewRequest(
-                "金宅子", 42L, "湖北省", "武汉市", "黄陂区", "张三", null, null, name);
+                "金宅子", 42L, "湖北省", "武汉市", "黄陂区", "张三", null, null, name, null);
         var onboard = new FranchiseOnboardController.OnboardRequest(
-                null, 42L, "湖北省", "武汉市", "黄陂区", "张三", "13900001981", null, null, null, null, name);
+                null, 42L, "湖北省", "武汉市", "黄陂区", "张三", "13900001981", null, null, null, null, name,
+                List.of("42", "43", "43"));
+        var mismatched = new FranchiseOnboardController.PreviewRequest(
+                null, 42L, "湖北省", "武汉市", "黄陂区", "张三", null, null, name, List.of("43", "42"));
         login();
         new ApplicationContextRunner().withUserConfiguration(Security.class, FranchiseBrandController.class,
                         FranchiseOnboardController.class)
@@ -108,14 +111,16 @@ class FranchiseDirectorySecurityTest {
                     assertThat(catalog.detail(42).getData()).isEqualTo(brand);
                     assertThat(catalog.create(create).getData()).isEqualTo(brand);
                     assertThatThrownBy(() -> franchise.preview(conflicting)).isInstanceOf(ServiceException.class);
+                    assertThatThrownBy(() -> franchise.preview(mismatched)).isInstanceOf(ServiceException.class)
+                            .hasMessageContaining("首选品牌");
                     verifyNoInteractions(onboarding);
                     franchise.preview(preview);
                     franchise.onboard(onboard, response);
                     assertThat(response.getHeader("Cache-Control")).isEqualTo("private, no-store");
                     verify(onboarding).preview(brand.name(), "湖北省", "武汉市", "黄陂区", "张三",
-                            null, null, 42L, name);
+                            null, null, 42L, name, List.of());
                     verify(onboarding).onboardWithDistrict(brand.name(), "湖北省", "武汉市", "黄陂区", "张三",
-                            "13900001981", null, null, null, 99, null, 42L, name);
+                            "13900001981", null, null, null, 99, null, 42L, name, List.of(43L));
                 });
     }
 

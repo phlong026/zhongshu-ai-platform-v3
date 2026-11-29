@@ -1,4 +1,5 @@
 import request from '@/config/axios'
+import type { FranchiseBrand } from './brand-management'
 
 /** M01-T06 / R02：正式组织开通（平台管理员，platform:org:onboard 权限） */
 export interface OnboardResult {
@@ -20,6 +21,7 @@ export interface OnboardPayload {
 export interface FranchisePreviewPayload {
   brand: string
   brandId?: string
+  brandIds?: string[]
   customOrgName?: string
   province: string
   city: string
@@ -64,6 +66,7 @@ export interface Organization {
   loginName: string | null
   accountStatus: number | null
   brand: string | null
+  brands?: FranchiseBrand[]
   province: string | null
   city: string | null
   area: string | null

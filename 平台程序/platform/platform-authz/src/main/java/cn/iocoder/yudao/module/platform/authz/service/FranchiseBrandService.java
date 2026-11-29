@@ -8,14 +8,16 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashSet;
+import java.util.List;
+
 @Service
 public class FranchiseBrandService {
     public record Brand(String id, String name) { }
 
-    // Map projection is authoritative when available. Legacy accounts resolve by their exact saved
-    // brand name. With multiple distinct brands we cannot place a store under a single brand.
-    static final String ORG_BRAND_FILTER = """
-             AND o.org_type='store' AND ? = (
+    // Preserve a single unambiguous account brand for existing map and account consumers.
+    static final String ORG_PRIMARY_BRAND_ID = """
+            (
                 SELECT CASE WHEN COUNT(DISTINCT COALESCE(l.brand_id,b.id))=1
                             THEN MIN(COALESCE(l.brand_id,b.id)) END
                 FROM pf_franchise_account fa
@@ -23,8 +25,17 @@ public class FranchiseBrandService {
                     AND l.org_id=fa.org_id
                 LEFT JOIN pf_map_brand b ON b.tenant_id=fa.tenant_id AND b.name=btrim(fa.brand)
                     AND l.brand_id IS NULL
-                WHERE fa.tenant_id=d.tenant_id AND fa.org_id=o.dept_id AND fa.account_type='BOSS')
+                WHERE fa.tenant_id=d.tenant_id AND fa.org_id=o.dept_id AND fa.account_type='BOSS'
+            )
             """;
+    static final String ORG_BRAND_IDS = "SELECT " + ORG_PRIMARY_BRAND_ID + """
+            UNION ALL
+            SELECT membership.brand_id
+            FROM pf_franchise_org_brand membership
+            WHERE membership.tenant_id=d.tenant_id AND membership.org_id=o.dept_id
+            """;
+    static final String ORG_BRAND_FILTER =
+            " AND o.org_type='store' AND ? IN (" + ORG_BRAND_IDS + ") ";
     private static final String SEARCH = """
              FROM pf_map_brand WHERE tenant_id=? AND strpos(lower(name),lower(?))>0
             """;
@@ -70,6 +81,25 @@ public class FranchiseBrandService {
                 """, BRAND, TenantContextHolder.getRequiredTenantId(), normalized);
         if (rows.isEmpty()) throw new ServiceException(409, "同名品牌已存在");
         return rows.get(0);
+    }
+
+    public static List<Long> parseBrandIds(List<String> brandIds) {
+        if (brandIds == null) return List.of();
+        if (brandIds.isEmpty() || brandIds.size() > 100) {
+            throw new ServiceException(400, "请选择1至100个所属品牌");
+        }
+        var ids = new LinkedHashSet<Long>();
+        for (String value : brandIds) {
+            Long id;
+            try {
+                id = Long.parseLong(value);
+            } catch (NumberFormatException e) {
+                throw new ServiceException(400, "品牌编号无效");
+            }
+            requireValidId(id);
+            ids.add(id);
+        }
+        return List.copyOf(ids);
     }
 
     static void requireValidId(long id) {

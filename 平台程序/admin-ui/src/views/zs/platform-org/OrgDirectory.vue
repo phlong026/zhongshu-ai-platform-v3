@@ -39,8 +39,8 @@
       <el-table-column v-if="!orgType" label="类型" width="88">
         <template #default="{ row }">{{ typeName(row.orgType) }}</template>
       </el-table-column>
-      <el-table-column v-if="orgType === 'store' && !brandId" label="所属品牌" min-width="110" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.brand || '未登记' }}</template>
+      <el-table-column v-if="orgType === 'store'" label="所属品牌" min-width="110" show-overflow-tooltip>
+        <template #default="{ row }">{{ organizationBrandText(row) }}</template>
       </el-table-column>
       <el-table-column prop="ownerName" :label="ownerLabel" width="90">
         <template #default="{ row }">{{ row.ownerName || '未设置' }}</template>
@@ -83,7 +83,7 @@
         </div>
         <dl>
           <template v-if="!orgType"><dt>类型</dt><dd>{{ typeName(row.orgType) }}</dd></template>
-          <template v-if="orgType === 'store' && !brandId"><dt>所属品牌</dt><dd>{{ row.brand || '未登记' }}</dd></template>
+          <template v-if="orgType === 'store'"><dt>所属品牌</dt><dd>{{ organizationBrandText(row) }}</dd></template>
           <dt>{{ ownerLabel }}</dt><dd>{{ row.ownerName || '未设置' }}</dd> <dt>手机号</dt
           ><dd>{{ row.mobile || '未设置' }}</dd> <dt>登录账号</dt
           ><dd>{{ row.loginName || '未设置' }}</dd> <dt>状态</dt
@@ -123,6 +123,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import OrgDetail from './OrgDetail.vue'
+import { organizationBrandText } from './franchiseAccountForm'
 import {
   getOrganizationDetail,
   getOrganizationPage,
