@@ -277,7 +277,8 @@ module.exports = function attach(page, financeApi, PF) {
     const paymentId = rowId.slice(2);
     const apiScope = require('../../../utils/api-scope');
     const scope = apiScope();
-    if (!scope) return;
+    // A role change can precede the next page refresh; never use a previous identity's rows.
+    if (!scope || scope !== this.__financeIdentity) return;
     const findRow = () => (this.data.platformLedger || []).find(r => String(r.id) === rowId)
       || (this.ledgerSource || []).find(r => String(r.id) === rowId);
     const canVoid = row => row && row.canVoid === true &&
@@ -293,7 +294,7 @@ module.exports = function attach(page, financeApi, PF) {
     const viewKey = () => JSON.stringify([this.data.view, this.data.flowTab, this.data.flowScope, this.data.selectedMonth]);
     const view = viewKey(), generation = this.wbGeneration, epoch = this.__financeReadEpoch;
     const seq = this._voidSeq = (this._voidSeq || 0) + 1;
-    const stillSame = () => seq === this._voidSeq && scope === apiScope() &&
+    const stillSame = () => seq === this._voidSeq && scope === apiScope() && scope === this.__financeIdentity &&
       !this.__disposed && !this.__financeHidden && generation === this.wbGeneration &&
       epoch === this.__financeReadEpoch && view === viewKey();
     let handled = false;

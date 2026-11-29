@@ -448,7 +448,7 @@ function paymentVoidHarness(){
  vm.runInNewContext(fs.readFileSync(file,'utf8'),{module:action,require:n=>n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api-scope')?scope.exports:real(n),wx,console});
  const id='9007199254740999',row={id:'p-'+id,sourceKind:'payment',status:'已核实',amountCents:123400,date:'2026-11-17',canVoid:true};
  const page={data:{view:'flows',flowTab:'ledger',flowScope:'period',selectedMonth:'2026-11',platformLedger:[row],busy:false,voidNotice:'',ledgerError:''},
-  ledgerSource:[row],wbGeneration:1,__financeReadEpoch:1,setData(patch){Object.assign(this.data,patch);},loadPlatformFinance(force){refreshes.push(force);}};
+  ledgerSource:[row],__financeIdentity:scope.exports(),wbGeneration:1,__financeReadEpoch:1,setData(patch){Object.assign(this.data,patch);},loadPlatformFinance(force){refreshes.push(force);}};
  const api={idemKey:type=>'key-'+type,voidPayment(...args){writes.push(args);return Promise.resolve({});}};
  action.exports(page,api,PF);
  return {state,row,page,api,modals,writes,refreshes,toasts,id,open:()=>page.openPaymentVoid({currentTarget:{dataset:{id:'p-'+id}}}),confirm:(i=0,content='  原单登记有误  ')=>modals[i].success({confirm:true,content})};
@@ -485,4 +485,8 @@ test('迟到的付款撤销成功或失败回执不能覆盖新岗位或释放�
   const newer={};h.page.__financeBusyOwner=newer;h.page.data.ledgerError='new';h.page.data.voidNotice='new';settle();await pending;
   assert.equal(h.page.__financeBusyOwner,newer);assert.equal(h.page.data.busy,true);assert.equal(h.page.data.ledgerError,'new');assert.equal(h.page.data.voidNotice,'new');assert.equal(h.refreshes.length,0);assert.equal(h.toasts.length,0);
  }
+});
+
+test('切岗后旧台账尚未刷新时，不允许打开撤销确认',()=>{
+ const h=paymentVoidHarness();h.state.post.postId='p2';h.open();assert.equal(h.modals.length,0);assert.equal(h.writes.length,0);
 });
