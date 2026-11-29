@@ -34,6 +34,19 @@ class HeadquartersReadControllerTest {
         mvc = MockMvcBuilders.standaloneSetup(new HeadquartersReadController(reads, exports), new HeadquartersDocumentController(assets)).build();
     }
 
+    @Test void dashboardBindsBrandAndMonthAndExposesOnlyRead() throws Exception {
+        var dashboards = mock(HeadquartersDashboardService.class);
+        when(dashboards.dashboard(101L, "2026-11")).thenReturn(new HeadquartersDashboardModel.Dashboard(
+                true, null, null, null, null, null, List.of(), null));
+        var boardMvc = MockMvcBuilders.standaloneSetup(
+                new cn.iocoder.yudao.module.platform.headquarters.controller.admin.HeadquartersDashboardController(dashboards)).build();
+        boardMvc.perform(get("/platform/headquarters/dashboard").param("brandId","101").param("period","2026-11"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.readOnly").value(true));
+        boardMvc.perform(post("/platform/headquarters/dashboard")).andExpect(status().isMethodNotAllowed());
+        verify(dashboards).dashboard(101L, "2026-11");
+        verifyNoMoreInteractions(dashboards);
+    }
+
     @Test void allPageRoutesBindTheSameExplicitBrandCompanyAndPaginationFilters() throws Exception {
         when(reads.page(anyString(), any())).thenReturn(new HeadquartersReadModel.Page(List.of(Map.of("id", "9007199254740999")), 7, 2, 10, true));
         for (String path : List.of("customers", "projects", "finance/receipts", "finance/payables", "finance/payments", "finance/refunds")) {
