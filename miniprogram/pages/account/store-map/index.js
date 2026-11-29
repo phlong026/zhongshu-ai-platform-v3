@@ -5,7 +5,7 @@ const PAGE_SIZE = 30;
 const route = '/pages/account/store-map/index';
 const initial = () => ({markers:[],callouts:[],rows:[],total:0,pinned:false,brands:[],brandCounts:[],pickers:[],
   selectedBrand:'',brandIndex:0,admin:false,brandName:'',error:'',loading:true,
-  query:'',keyword:'',searchMatchCount:0,suggestions:[],searchOpen:false,mode:'region',viewportError:'',viewportLoading:false,
+  query:'',keyword:'',searchMatchCount:0,suggestions:[],searchOpen:false,
   overview:{franchiseCount:0,coverageRecordCount:0,districtCount:0},summary:null,upperCoverageLabel:'',expandedId:'',focusNote:'',
   latitude:35.9,longitude:104.2,scale:4});
 
@@ -14,14 +14,14 @@ Page({
   onShow() { this.visible = true; return this.load(); },
   onHide() {
     this.visible = false; this.generation = (this.generation || 0) + 1;
-    this.snapshot = null; this.catalog = null; this.bounds = null; this.filters = {};
+    this.snapshot = null; this.catalog = null; this.filters = {};
     this.list = []; this.markerKeys = new Map(); this.rowLimit = PAGE_SIZE; this.mapPoints = []; this.fitPending = null; this.fitInFlight = false;
     this.setData(initial());
   },
   onUnload() { this.onHide(); },
   async load() {
     const generation = this.generation = (this.generation || 0) + 1, alive = http.sessionGuard();
-    this.snapshot = null; this.catalog = null; this.bounds = null; this.filters = {};
+    this.snapshot = null; this.catalog = null; this.filters = {};
     this.list = []; this.markerKeys = new Map(); this.rowLimit = PAGE_SIZE;
     this.fitPending = null; this.fitInFlight = false;
     this.setData(initial());
@@ -42,7 +42,7 @@ Page({
   },
   renderMap(fit = false) {
     if (!this.snapshot || !this.catalog) return;
-    const build = () => mapView(this.snapshot,this.filters,this.catalog,this.data.mode,this.bounds);
+    const build = () => mapView(this.snapshot,this.filters,this.catalog);
     let view = build();
     if (this.filters.pointKey && !view.pinnedRows) delete this.filters.pointKey;
     this.list = view.pinnedRows || view.rows;
@@ -98,8 +98,7 @@ Page({
     this.filters[picker.key] = choice.id; this.resetListScope();
     axes.slice(index + 1).forEach(([key]) => delete this.filters[key]);
     if (picker.key === 'district' && choice.id) this.applyRegion(choice.id);
-    this.viewportRequest = (this.viewportRequest || 0) + 1;
-    this.setData({mode:'region',viewportLoading:false,viewportError:'',suggestions:[],searchOpen:false,focusNote:''});
+    this.setData({suggestions:[],searchOpen:false,focusNote:''});
     this.renderMap(true);
   },
   applyRegion(code) {
@@ -115,7 +114,7 @@ Page({
     if (id === undefined || !this.data.brands.some(brand => brand.id === id)) return;
     this.filters.brand = id; this.resetListScope();
     this.setData({focusNote:''});
-    this.renderMap(this.data.mode === 'region');
+    this.renderMap(true);
   },
   searchInput(e) {
     const query = String(e.detail.value || '').slice(0,80);
@@ -127,8 +126,7 @@ Page({
     const region = this.catalog.byCode.get(String(e.currentTarget.dataset.code));
     if (!region) return;
     this.applyRegion(region.code); delete this.filters.keyword; this.resetListScope();
-    this.viewportRequest = (this.viewportRequest || 0) + 1;
-    this.setData({query:'',suggestions:[],searchOpen:false,mode:'region',viewportLoading:false,viewportError:'',focusNote:''});
+    this.setData({query:'',suggestions:[],searchOpen:false,focusNote:''});
     this.renderMap(true);
   },
   confirmSearch() {
@@ -152,46 +150,9 @@ Page({
     this.setData({query:'',keyword:'',suggestions:[],searchOpen:false,focusNote:''});
     this.renderMap(false);
   },
-  changeMode(e) {
-    const mode = e.currentTarget.dataset.mode;
-    if (!this.snapshot || !['region','viewport'].includes(mode) || this.data.mode === mode) return;
-    this.resetListScope();
-    this.viewportRequest = (this.viewportRequest || 0) + 1;
-    this.setData({mode,viewportError:'',viewportLoading:false});
-    this.renderMap(false);
-    if (mode === 'viewport') this.refreshViewport();
-  },
   onRegionChange(e) {
     const type = e.detail?.type || e.type, cause = e.detail?.causedBy || e.causedBy;
     if (type === 'begin' && cause === 'gesture') { this.fitPending = null; this.fitInFlight = false; }
-    if (type === 'end') this.refreshViewport();
-  },
-  refreshViewport() {
-    if (!this.snapshot) return;
-    const context = this.mapContext(), generation = this.generation, request = this.viewportRequest = (this.viewportRequest || 0) + 1;
-    if (!context?.getRegion) {
-      if (this.data.mode === 'viewport') this.setData({viewportLoading:false,viewportError:'当前环境无法读取地图范围，请使用行政区域统计'});
-      return;
-    }
-    const alive = http.sessionGuard();
-    if (this.data.mode === 'viewport') this.setData({viewportLoading:true,viewportError:''});
-    context.getRegion({
-      success:bounds => {
-        if (!alive() || generation !== this.generation || request !== this.viewportRequest) return;
-        if (!hasPosition(bounds.southwest || {}) || !hasPosition(bounds.northeast || {})) {
-          this.setData({viewportLoading:false,viewportError:'地图范围未能读取，请重试'}); return;
-        }
-        const previous = JSON.stringify(this.bounds);
-        this.bounds = {southwest:bounds.southwest,northeast:bounds.northeast};
-        this.setData({viewportLoading:false,viewportError:''});
-        if (this.data.mode === 'viewport' && (previous !== JSON.stringify(this.bounds) || this.data.summary?.status === 'loading')) this.renderMap(false);
-      },
-      fail:() => {
-        if (alive() && generation === this.generation && request === this.viewportRequest) {
-          this.setData({viewportLoading:false,viewportError:'地图范围未能读取，请重试'});
-        }
-      }
-    });
   },
   zoom(e) {
     const delta = Number(e.currentTarget.dataset.delta);

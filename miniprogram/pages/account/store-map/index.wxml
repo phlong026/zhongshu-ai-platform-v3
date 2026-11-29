@@ -32,14 +32,6 @@
         <cover-view class="zoom-button zoom-out" data-delta="-1" bindtap="zoom" aria-label="缩小地图">−</cover-view>
       </cover-view>
     </map>
-    <view class="map-options">
-      <view class="count-tabs">
-        <button class="{{mode==='region'?'active':''}}" data-mode="region" bindtap="changeMode">行政区域</button>
-        <button class="{{mode==='viewport'?'active':''}}" data-mode="viewport" bindtap="changeMode">地图视野</button>
-      </view>
-      <text class="summary-note">{{mode==='region'?'按所选行政区域统计，拖动地图不改变区域数据':'按地图视野统计，不随名称搜索变化；同一加盟商跨县只计一次'}}</text>
-      <text class="summary-note">地图点位按区县中心展示</text>
-    </view>
     <view class="map-overview">
       <view class="overview-item">
         <view class="metric-icon"><image src="/assets/account-shop.jpg" mode="aspectFit"/></view>
@@ -66,28 +58,12 @@
       </view>
     </view>
     <view wx:if="{{upperCoverageLabel}}" class="area-coverage-label">{{upperCoverageLabel}} · 不计入加盟商家数</view>
-    <view wx:if="{{admin&&brandCounts.length&&(mode==='region'||(!viewportLoading&&!viewportError&&summary.status!=='loading'))}}" class="map-legend">
+    <view wx:if="{{admin&&brandCounts.length}}" class="map-legend">
       <view wx:for="{{brandCounts}}" wx:key="id" class="legend-item"><text class="dot" style="background:{{item.color}}"/><text>{{item.name}} ({{item.franchiseCount}})</text></view>
     </view>
     <view wx:if="{{focusNote}}" class="focus-note">{{focusNote}}</view>
-    <view class="area-summary">
-      <view class="summary-heading area-quick-status">
-        <view class="summary-icon"><image src="/assets/icons/map-pin.svg" mode="aspectFit"/></view><text class="summary-title">{{summary.title}}</text>
-        <text class="status status-{{summary.status}}">{{mode==='viewport'&&viewportError?'范围读取失败':mode==='viewport'&&viewportLoading?'正在更新':summary.statusText}}</text>
-      </view>
-      <view wx:if="{{mode==='viewport'&&viewportError}}" class="viewport-error"><text>{{viewportError}}</text><button bindtap="refreshViewport">重试</button></view>
-      <view wx:elif="{{summary.status!=='loading'&&(mode==='region'||!viewportLoading)}}" class="summary-metrics {{admin?'summary-admin':'summary-store'}}">
-        <view><text wx:if="{{!admin}}" class="store-metric-label">本品牌加盟商</text><view class="summary-number">{{summary.franchiseCount}}<text>家</text></view><text wx:if="{{admin}}">加盟商总数</text></view>
-        <view wx:if="{{admin}}"><view class="summary-number">{{summary.brandCount}}<text>个</text></view><text>覆盖品牌</text></view>
-        <view wx:if="{{!admin&&summary.franchiseCount&&brandName}}" class="summary-brand"><text class="dot"/><text>覆盖门店（{{brandName}}）</text></view>
-      </view>
-      <text wx:if="{{summary.coverageRecordCount&&(mode==='region'||(!viewportError&&!viewportLoading))}}" class="coverage-note">另有 {{summary.coverageRecordCount}} 条覆盖记录</text>
-      <text wx:if="{{summary.pendingCount}}" class="pending-note">{{summary.pendingCount}} 条资料尚待确认区县，见下方名单</text>
-      <text wx:if="{{summary.offMapPendingCount}}" class="pending-note">另有 {{summary.offMapPendingCount}} 条资料未完整定位，不计入未确认地区的视野统计</text>
-    </view>
-    <block wx:if="{{mode==='region'||(!viewportError&&!viewportLoading&&summary.status!=='loading')}}">
     <block wx:if="{{admin&&brandCounts.length}}">
-      <view class="section-heading map-section-heading"><text class="section-title">品牌分布</text><text class="section-meta">{{mode==='region'?'当前行政区域':'当前地图视野'}}</text></view>
+      <view class="section-heading map-section-heading"><text class="section-title">品牌分布</text><text class="section-meta">当前行政区域</text></view>
       <view class="brand-list">
         <button wx:for="{{brandCounts}}" wx:key="id" class="brand-row {{item.franchiseCount||item.coverageRecordCount||item.pendingCount?'':'brand-empty'}}" data-id="{{item.id}}" bindtap="changeBrand">
           <text class="dot" style="background:{{item.color}}"/><text class="brand-name">{{item.name}}</text>
@@ -95,10 +71,8 @@
         </button>
       </view>
     </block>
-    </block>
-    <block wx:if="{{pinned||keyword||mode==='region'||(!viewportError&&!viewportLoading&&summary.status!=='loading')}}">
     <view class="section-heading map-section-heading list-head">
-      <text class="section-title">{{pinned?'该点资料':keyword?'名称查询结果':mode==='region'&&summary.shortTitle!=='全国已登记范围'?summary.shortTitle+' · 加盟商列表':'加盟商列表'}}（{{total}} {{pinned||keyword||summary.coverageRecordCount||summary.pendingCount?'条':'家'}}）</text>
+      <text class="section-title">{{pinned?'该点资料':keyword?'名称查询结果':summary.shortTitle!=='全国已登记范围'?summary.shortTitle+' · 加盟商列表':'加盟商列表'}}（{{total}} {{pinned||keyword||summary.coverageRecordCount||summary.pendingCount?'条':'家'}}）</text>
       <button wx:if="{{pinned}}" bindtap="showAll">查看全部</button>
     </view>
     <view wx:if="{{keyword}}" class="query-note"><text>名称搜索（跨地区）匹配 {{searchMatchCount}} 条资料：{{keyword}}</text><button bindtap="clearSearch">取消查询</button></view>
@@ -115,10 +89,9 @@
         </view>
         <image class="record-chevron {{expandedId===item.id?'expanded':''}}" src="/assets/creation-chevron.png" mode="aspectFit"/>
       </button>
-      <view wx:if="{{!total}}" class="map-message">{{keyword?'未找到匹配的门店名称、地址或地区':mode==='viewport'?'当前视野暂无可定位记录':'当前区域暂无已登记记录'}}</view>
+      <view wx:if="{{!total}}" class="map-message">{{keyword?'未找到匹配的门店名称、地址或地区':'当前区域暂无已登记记录'}}</view>
       <button wx:if="{{total>rows.length}}" class="more" bindtap="more">查看更多记录</button>
     </view>
-    </block>
 
   </block>
 </view>
