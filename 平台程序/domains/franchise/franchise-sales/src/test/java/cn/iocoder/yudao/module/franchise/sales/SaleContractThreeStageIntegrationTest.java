@@ -521,6 +521,38 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(((Number) signRow.get("balanceCents")).longValue()).isZero();
     }
 
+
+    @Test
+    void crossCompanyRefundReferenceCannotReduceAnotherCompanyStageNet() {
+        long customerId=newCustomer();
+        SaleContractDO created=as(salesA1,()->contracts.create(salesA1,
+                contract(customerId,30_000_000L,30_000_000L,0L,0L),idem()));
+        as(salesA1,()->contracts.sign(salesA1,created.getId(),
+                new SaleContractService.SignCommand(java.time.LocalDate.now(),9001L),
+                revisionOf(created.getId()),idem()));
+        long stage=stageIdOf(created.getId(),"SIGN_AFTER");
+        as(finance,()->contracts.collect(finance,stage,
+                new SaleContractService.CollectCommand(30_000_000L,"bank",txn(),java.time.LocalDate.now()),idem()));
+        long receipt=jdbc.queryForObject("SELECT receipt_id FROM fr_sale_stage_receipt WHERE company_id=? AND stage_id=?",
+                Long.class,store.orgId(),stage);
+        long otherCompany=PHONES.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_fin_refund(id,receipt_id,company_id,amount_cents,status,reason,
+                    operator_user_id,refund_direction,date,create_time)
+                VALUES (?,?,?,10000000,'已核实','跨公司错误引用',?,'client',CURRENT_DATE,now())
+                """,PHONES.incrementAndGet(),receipt,otherCompany,finance.userId());
+
+        assertThat(contracts.stageCollected(finance,stage)).isEqualTo(30_000_000L);
+        var summary=contracts.stageSummary(finance,created.getId()).stream()
+                .filter(row->"SIGN_AFTER".equals(row.get("stage"))).findFirst().orElseThrow();
+        assertThat(((Number)summary.get("grossCents")).longValue()).isEqualTo(30_000_000L);
+        assertThat(((Number)summary.get("refundedCents")).longValue()).isZero();
+        assertThat(((Number)summary.get("collectedCents")).longValue()).isEqualTo(30_000_000L);
+        var financial=contracts.financialStages(finance).stream()
+                .filter(row->Long.toString(stage).equals(row.get("id"))).findFirst().orElseThrow();
+        assertThat(((Number)financial.get("collected_cents")).longValue()).isEqualTo(30_000_000L);
+    }
+
     // ========== 统一视图契约 ==========
 
     @Test
