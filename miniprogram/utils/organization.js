@@ -13,7 +13,7 @@ function navigation(c){
  else if(c.active&&c.api&&headquartersReader(c)){
   tabs=c.role==='hq-admin'?[
    {key:'headquarters-workbench',text:'工作台',index:21,icon:'home',native:false,url:'/pages/headquarters/workbench'},
-   {key:'headquarters-franchises',text:'加盟商',index:22,icon:'business',native:false,url:'/pages/headquarters/franchises'},
+   {key:'headquarters-franchises',text:'加盟商',index:22,customIcon:'/assets/account-shop.jpg',native:false,url:'/pages/headquarters/franchises'},
    base[4]
   ]:[
    {key:'headquarters-home',text:'总部',index:21,icon:'home',native:false,url:'/pages/headquarters/index?section=finance'},

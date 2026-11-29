@@ -92,6 +92,7 @@ test('总部三种实际岗位进入只读工作台，门店财务和旧设计�
       assert.deepEqual(nav.tabs.map(({text,url}) => [text,url]), [
         ['工作台', '/pages/headquarters/workbench'], ['加盟商', '/pages/headquarters/franchises'], ['我的', '/pages/profile/index']
       ]);
+      assert.equal(nav.tabs[1].customIcon, '/assets/account-shop.jpg');
     } else {
       assert.deepEqual(nav.tabs.slice(0,2).map(tab => tab.url), [HOME + '?section=finance', HOME + '?section=books']);
     }
