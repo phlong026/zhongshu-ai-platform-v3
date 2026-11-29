@@ -9,6 +9,8 @@ from collections import Counter
 from datetime import datetime, timezone
 import gzip
 import json
+import os
+import stat
 from pathlib import Path
 import re
 import sys
@@ -76,25 +78,42 @@ def parse_line(line):
     return ts, route, match["status"]
 
 
-def scan_source(paths, start, end):
-    if not paths:
-        raise AuditError("Both API and admin gateway log sets are required")
-    counts = empty_counts()
+def validate_sources(api_logs, admin_logs):
+    # Use filesystem identity across BOTH sources; aliases and hard links do
+    # not establish independent coverage. Capture identity before reading.
     seen = set()
+    sources = {}
+    for name, paths in (("api", api_logs), ("admin", admin_logs)):
+        if not paths:
+            raise AuditError("Both API and admin gateway log sets are required")
+        sources[name] = []
+        for raw_path in paths:
+            path = Path(raw_path)
+            try:
+                info = path.stat()
+            except OSError:
+                raise AuditError("A required log file is unavailable") from None
+            if not stat.S_ISREG(info.st_mode):
+                raise AuditError("A required log input is not a regular file")
+            identity = (info.st_dev, info.st_ino)
+            if identity in seen:
+                raise AuditError("Duplicate log file across or within sources")
+            seen.add(identity)
+            sources[name].append((path, identity))
+    return sources
+
+
+def scan_source(paths, start, end):
+    counts = empty_counts()
     total = unparsed = in_window = 0
     first = last = None
-    for raw_path in paths:
-        path = Path(raw_path)
-        try:
-            identity = path.resolve(strict=True)
-        except OSError:
-            raise AuditError("A required log file is unavailable") from None
-        if identity in seen:
-            raise AuditError("Duplicate log path in one source")
-        seen.add(identity)
+    for path, identity in paths:
         opener = gzip.open if path.suffix == ".gz" else open
         try:
             with opener(path, "rt", encoding="utf-8", errors="replace") as stream:
+                opened = os.fstat(stream.fileno())
+                if (opened.st_dev, opened.st_ino) != identity:
+                    raise AuditError("A log file changed identity during observation")
                 for line in stream:
                     total += 1
                     row = parse_line(line)
@@ -112,7 +131,7 @@ def scan_source(paths, start, end):
         except (OSError, EOFError, UnicodeError):
             raise AuditError("A required log could not be read completely") from None
     return {
-        "files": len(seen), "lines": total, "unparsed": unparsed,
+        "files": len(paths), "lines": total, "unparsed": unparsed,
         "requestsInWindow": in_window,
         "firstObservedUtc": first.isoformat() if first else None,
         "lastObservedUtc": last.isoformat() if last else None,
@@ -125,8 +144,9 @@ def audit(start, end, api_logs, admin_logs):
     start, end = parse_window(start), parse_window(end)
     if end <= start:
         raise AuditError("The end must be later than the start")
-    sources = {"api": scan_source(api_logs, start, end),
-               "admin": scan_source(admin_logs, start, end)}
+    inputs = validate_sources(api_logs, admin_logs)
+    sources = {name: scan_source(paths, start, end)
+               for name, paths in inputs.items()}
     writes = sum(s["routes"][r]["count"] for s in sources.values() for r in WRITES)
     replays = sum(s["routes"]["customer-scheme-replay"]["count"] for s in sources.values())
     incomplete = any(s["unparsed"] or not s["requestsInWindow"] for s in sources.values())

@@ -1,5 +1,6 @@
 import gzip
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -75,6 +76,28 @@ class LegacyWriteUsageTest(unittest.TestCase):
                 audit(START, END, [p, p], [p])
             with self.assertRaises(AuditError):
                 audit(START, END, [p], [p.with_name("missing")])
+
+    def test_cross_source_same_file_or_alias_never_proves_independent_coverage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory) / "api.log"
+            symlink = Path(directory) / "alias.log"
+            hardlink = Path(directory) / "hard.log"
+            symlink.symlink_to(p)
+            for method in ("GET", "POST"):
+                p.write_text(line("/admin-api/franchise/design-policies", method=method))
+                if not hardlink.exists():
+                    os.link(p, hardlink)
+                for alias in (p, symlink, hardlink):
+                    with self.subTest(method=method, alias=alias.name):
+                        with self.assertRaisesRegex(AuditError, "Duplicate log file"):
+                            audit(START, END, [p], [alias])
+
+    def test_directories_are_not_log_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory) / "api.log"
+            p.write_text(line("/admin-api/franchise/customers", method="GET"))
+            with self.assertRaisesRegex(AuditError, "not a regular file"):
+                audit(START, END, [p], [Path(directory)])
 
 
 if __name__ == "__main__":
