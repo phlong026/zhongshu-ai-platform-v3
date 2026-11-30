@@ -1,3 +1,6 @@
+# 本文件是 A（yudao-server / zhongshu_design 库）的本地开发编排。
+# B（yudao-platform-server / zhongshu_platform_b）的编排入口在 deploy/platform/compose.yaml，
+# 不要混用两套环境。审计出处：docs/full-stack-audit-20261201 raw/04 C-7。
 name: zhongshu-backend-dev
 
 services:
