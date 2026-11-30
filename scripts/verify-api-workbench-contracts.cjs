@@ -70,7 +70,8 @@ async function main() {
   assert.equal(view.ledger.payTotal, '¥2,345.00');
   assert.equal(view.ledger.receivableTotal, '¥5,000.00');
   assert.equal(view.ledger.payableTotal, '¥2,500.00');
-  assert.equal(view.home.engineering.counts[0].value, '—', '未取项目时不用绩效节点冒充在建工地');
+  assert.equal(view.home.engineering.available, false);
+  assert.deepEqual(view.home.engineering.sites, [], '未取项目时不用绩效节点冒充在建工地');
   assert.equal(view.home.business.appointments.value, '—');
   assert.equal(view.home.business.acquisition.value, 7);
 
@@ -92,13 +93,12 @@ async function main() {
     period: '2026-11',
     projectsStatus: 'ready',
     projects: [
-      { id: 'p1', name: '在建项目', status: 'IN_PROGRESS', actualStartAt: '2026-11-01' },
-      { id: 'p2', name: '待开工项目', status: 'PENDING_START' },
-      { id: 'p3', name: '待交付项目', status: 'READY_DELIVER' }
+      { id: 'p1', title: '在建项目', note: 'IN_PROGRESS' },
+      { id: 'p2', title: '待开工项目', note: 'PENDING_START' },
+      { id: 'p3', title: '待交付项目', note: 'READY_DELIVER' }
     ]
   });
-  assert.deepEqual(projectOverview.home.engineering.counts.map(row => row.value), [1, 1, 1, 3]);
-  assert.equal(projectOverview.home.engineering.sites.length, 3);
+  assert.deepEqual(projectOverview.home.engineering.sites.map(row => row.stage), ['在建', '待开工', '待交付']);
   assert.equal(projectOverview.home.engineering.sites[0].url, '/pages/build/record/index?id=p1&view=overview');
   assert.equal(ownerHome.view({ period: '2026-11', projectsStatus: 'error' }).home.engineering.available, false);
 
@@ -125,7 +125,11 @@ async function main() {
     trend: [{ period: performance.currentPeriod(), incomeCents: 1234500, paidCents: 0 }],
     totals: { receivableOutstandingCents: 0, payableOutstandingCents: 0 }
   });
-  http.get = path => path === '/platform/profile/mine' ? Promise.resolve({ nickname: '测试老板' }) : Promise.reject(new Error(path));
+  http.get = path => {
+    if (path === '/platform/profile/mine') return Promise.resolve({ nickname: '测试老板' });
+    if (path === '/franchise/home/team/focus') return Promise.resolve({ rows: [] });
+    return Promise.reject(new Error(path));
+  };
   let todoRefreshes = 0;
   todosPage.refresh = ownerPage => { todoRefreshes += 1; ownerPage.setData({ 'platformTodos.status': 'ready' }); };
   let opened = '';

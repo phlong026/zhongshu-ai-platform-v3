@@ -1,7 +1,7 @@
 const PP = require('../../utils/platform-performance'); // 阶段 3 API 态（绩效 Tab 平台汇总）
 const A = require('../../utils/account');
 const OwnerHome = require('../../utils/platform-owner-home');
-const Engineering = require('../../utils/platform-engineering');
+const Home = require('../../utils/home-metrics');
 const http = require('../../api/http');
 const apiScope = require('../../utils/api-scope');
 const { routeValue } = require('../../utils/view-container');
@@ -30,13 +30,6 @@ module.exports = function(kind) {
     switchHomeFinanceTab(e) {
       const tab = e.currentTarget.dataset.tab;
       if (['operating', 'ledger'].includes(tab)) this.setData({ homeFinanceTab: tab });
-    },
-    toggleHomeMetric(e) {
-      const { module, key } = e.currentTarget.dataset;
-      const field = { business:'expandedBusiness', engineering:'expandedEngineering' }[module];
-      const section = this.data.desk && this.data.desk.home[module];
-      if (!field || !section || !section.available || !section.metrics.some(row => row.key === key)) return;
-      this.setData({ [field]: this.data[field] === key ? '' : key });
     },
     cancelOwnerReads() {
       this.__ownerHomeFlight = null; this.__ownerSummaryFlight = null; this.__ownerProfileFlight = null;
@@ -98,11 +91,11 @@ module.exports = function(kind) {
         if (this.ownerProjectsStatus !== 'ready') this.ownerProjectsStatus = 'error';
         this.refreshPlatView();
       };
-      // 首页指标由 home-overview 自取；这里只加载仍被重点项目列表消费的工程数据。
-      flight.promise = Engineering.api.projects.page().then(rows => {
+      // 重点项目是当前在办工程，沿用工程页排序，不随首页经营指标换月。
+      flight.promise = Home.teamFocus('engineering', Home.currentPeriod()).then(result => {
         if (stale()) return;
-        if (!Array.isArray(rows)) throw new Error('工程项目返回无效');
-        this.ownerProjectsStatus = 'ready'; this.ownerProjects = rows;
+        if (!Array.isArray(result?.rows)) throw new Error('重点项目返回无效');
+        this.ownerProjectsStatus = 'ready'; this.ownerProjects = result.rows;
         this.refreshPlatView();
       }).catch(failed).finally(() => this.finishOwnerRead('__ownerHomeFlight', flight));
       this.refreshPlatView();

@@ -32,4 +32,7 @@ function view(role,result){const raw=result&&result.metrics||{},mapped={};Object
  const out={metrics:mapped};Object.entries(groups[role]||{}).forEach(([k,keys])=>out[k]=keys.map(key=>mapped[key]));return out;
 }
 function detailUrl(role,key,period){return '/pages/home-metrics/index?role='+encodeURIComponent(role)+'&metric='+encodeURIComponent(key)+'&period='+encodeURIComponent(period);}
-module.exports={labels,groups,money,metric,view,currentPeriod,detailUrl,load:(role,period)=>http.get('/franchise/home',{role,period}),details:(role,period,key,page)=>http.get('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};
+function teamFocus(area, period, page = 1) {
+  return http.get('/franchise/home/team/focus', {area, period, page});
+}
+module.exports={labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,load:(role,period)=>http.get('/franchise/home',{role,period}),details:(role,period,key,page)=>http.get('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};

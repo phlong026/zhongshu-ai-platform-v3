@@ -3,13 +3,15 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { connect, render } = require('./role-page-runtime.cjs');
 const CRM = require('../miniprogram/utils/platform-crm');
-const Engineering = require('../miniprogram/utils/platform-engineering');
+const Home = require('../miniprogram/utils/home-metrics');
 
 const flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children)]);
 const text = node => (node.text || '') + node.children.map(text).join('');
 const hasClass = (node, name) => String(node.attrs?.class || '').split(/\s+/).includes(name);
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
 const file = path.resolve(__dirname, '../miniprogram/pages/admin/home/index.wxml');
+const focusRoute = '/franchise/home/team/focus';
+const focusResponse = rows => ({rows, total: rows.length, more: false});
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 
 function departmentFixture() {
@@ -23,7 +25,7 @@ function departmentFixture() {
   const dependencies=id=>{
     if(id.endsWith('/http'))return http;
     if(id.endsWith('/auth'))return {currentApiPost:()=>state.post};
-    if(id.endsWith('/home-metrics'))return {...Home,load:()=>request('home',page.data.area)};
+    if(id.endsWith('/home-metrics'))return {...Home,load:()=>request('home',page.data.area),teamFocus:area=>request('focus',area)};
     if(id.endsWith('/page-navigation'))return {open:url=>navigation.push({url})};
     if(id.endsWith('/workbench-nav'))return ()=>({tabs:tabs()});
     if(id.endsWith('/workspace-navigation')){const module={exports:{}};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/utils/workspace-navigation.js'),'utf8'),{module,require:dependencies,wx,getApp:()=>app,getCurrentPages:()=>[page]});return module.exports;}
@@ -80,7 +82,8 @@ test('owner navigation uses one transition and keeps only the last queued destin
   h.navigation[1].complete();assert.equal(h.app.globalData.workspaceNavigating,false);
 });
 
-async function setup(initialFailure={}, kind='home', role='boss') {
+async function setup(initialFailure={}, kind='home', role='boss', focusRows) {
+  focusRows = focusRows || ['IN_PROGRESS','PENDING_START','READY_DELIVER'].map((note, i) => ({ id:'p' + i, title:'工程' + i, note }));
   const runtime = await connect();
   const auth = require('../miniprogram/api/auth');
   const post = { postId:'boss-home', orgId:'store-home', orgName:'不应显示的门店名称', orgType:'store', roleCode:role };
@@ -93,7 +96,6 @@ async function setup(initialFailure={}, kind='home', role='boss') {
   }));
   const commissions = Array.from({ length:125 }, (_, i) => ({ id:'m' + i, customerName:'委托客户' + i, createTime:day, totalCents:10000 }));
   commissions.push({ id:'old', createTime:'2025-01-01', totalCents:9999900 });
-  const projects = ['IN_PROGRESS','PENDING_START','READY_DELIVER','DELIVERED','ARCHIVED'].map((status, i) => ({ id:'p' + i, name:'工程' + i, status }));
   const calls = [];
   let businessFailure = !!initialFailure.business, projectsFailure = !!initialFailure.projects, summaryFailure = !!initialFailure.summary;
   let intercept = () => false;
@@ -106,6 +108,7 @@ async function setup(initialFailure={}, kind='home', role='boss') {
     if (url === '/platform/profile/mine') data = { nickname:'裴火荣' };
     else if (url === '/platform/todos') data = { items:[], failedDomains:[], actionableCount:0 };
     else if (url === '/franchise/home') data = {metrics:{signed:{total:2,cents:350000},building:{total:1,cents:0}}};
+    else if (url === focusRoute) { data = focusResponse(focusRows); failed = projectsFailure; }
     // 业务首页的客户数字改读服务端跟进汇总，口径与这批客户数据一致：待跟进 3、预约 1、已逾期 1、跟进过 133。
     else if (url === '/franchise/customers/follow-summary') data = { total:customers.length, due:3, appointments:1, overdue:1, following:customers.length - 2, lost:0, paused:0 };
     else if (url === '/franchise/customers' || url === '/franchise/commissions') {
@@ -113,8 +116,7 @@ async function setup(initialFailure={}, kind='home', role='boss') {
       const rows = url === '/franchise/customers' ? customers : commissions;
       const { pageNo=1, pageSize=100 } = options.data || {};
       data = { list:rows.slice((pageNo - 1) * pageSize, pageNo * pageSize), total:rows.length };
-    } else if (url === '/franchise/engineering/projects') { data = projects; failed = projectsFailure; }
-    else if (url.includes('performance')) {
+    } else if (url.includes('performance')) {
       failed = summaryFailure;
       data = { departments:{ business:{ 'auto:collectionsAmount':1234500 }, engineering:{ 'auto:completedNodes':700 } }, totals:{}, trend:[], company:{}, members:[] };
     }
@@ -127,7 +129,7 @@ async function setup(initialFailure={}, kind='home', role='boss') {
   await runtime.callWxMethod('reLaunch', { url:'/pages/admin/'+kind+'/index' }); await flush();
   const page = getCurrentPages().at(-1);
   return {
-    runtime, page, auth, post, customers, commissions, projects, calls,
+    runtime, page, auth, post, customers, commissions, focusRows, calls,
     nodes:() => flatten(render(path.resolve(__dirname,'../miniprogram/'+page.route+'.wxml'), page.data)),
     failure:(type, value) => { if (type === 'business') businessFailure=value; if (type === 'projects') projectsFailure=value; if (type === 'summary') summaryFailure=value; },
     intercept:fn => { intercept=fn; }
@@ -135,6 +137,35 @@ async function setup(initialFailure={}, kind='home', role='boss') {
 }
 
 const unusedHomeRoutes = ['/franchise/customers','/franchise/commissions','/franchise/performance/tasks/summary','/franchise/performance/goals','/franchise/performance/operating/analytics'];
+
+test('同一个老板岗位在工程页和首页读取同一份重点项目，首页按原顺序展示前三个', async () => {
+  const focusRows = ['有逾期节点', '待交付项目', '待开工项目', '第四个项目'].map((title, index) => ({
+    id: String(index + 1), title, note: ['IN_PROGRESS', 'READY_DELIVER', 'PENDING_START', 'IN_PROGRESS'][index]
+  }));
+  focusRows[0].actual_start_at = '2026-11-10';
+  focusRows[2].actual_start_at = null;
+  const h = await setup({}, 'department', 'boss', focusRows);
+  await h.runtime.callWxMethod('reLaunch', { url:'/pages/admin/department/index?area=engineering' });
+  await flush();
+  const engineeringPage = getCurrentPages().at(-1);
+  assert.deepEqual(engineeringPage.data.focus.map(row => row.title), focusRows.map(row => row.title));
+
+  const start = h.calls.length;
+  await h.runtime.callWxMethod('reLaunch', { url:'/pages/admin/home/index' });
+  await flush();
+  const homePage = getCurrentPages().at(-1);
+  const cards = flatten(render(file, homePage.data)).filter(node => hasClass(node, 'home-project-row'));
+  assert.deepEqual(cards.map(card => card.attrs['data-url']), focusRows.slice(0, 3).map(row => '/pages/build/record/index?id=' + row.id + '&view=overview'));
+  assert.ok(cards.every((card, index) => text(card).includes(focusRows[index].title)));
+  assert.ok(text(cards[0]).includes('开工 2026-11-10'));
+  assert.ok(cards.slice(1).every(card => !text(card).includes('开工 ')));
+  const focusCalls = h.calls.filter(call => call.url === focusRoute && call.data.area === 'engineering');
+  assert.equal(focusCalls.length, 2);
+  assert.deepEqual(focusCalls[0].data, focusCalls[1].data);
+  assert.equal(h.auth.currentApiPost().postId, h.post.postId);
+  assert.ok(h.calls.slice(start).every(call => call.url !== '/franchise/engineering/projects'));
+});
+
 function homeOverview(h) {
   const mod=path.resolve(__dirname,'../miniprogram/components/home-overview/index');
   let def;const previous=global.Component;
@@ -147,7 +178,7 @@ test('老板和经营者首页只取实际消费的数据，指标及换月由�
   for(const role of ['boss','owner']) {
     const h=await setup({business:true,summary:true},'home',role), overview=homeOverview(h);
     await overview.attach();
-    assert.deepEqual(h.page.data.desk.home.engineering.counts,Engineering.homeStats(Engineering.listCards(h.projects)));
+    assert.equal(h.page.data.desk.home.engineering.available,true);
     assert.equal(h.nodes().filter(n=>hasClass(n,'home-project-row')).length,3);
     assert.equal(overview.component.data.board.metrics.signed.known,true);
     assert.deepEqual(h.calls.filter(row=>row.url==='/franchise/home').map(row=>row.data),[{role:'owner',period:h.page.platPeriod}]);
@@ -164,7 +195,7 @@ test('经营页面继续读取被消费的绩效汇总、目标和经营数据',
   for(const route of unusedHomeRoutes.slice(2))assert.equal(h.calls.filter(row=>row.url===route).length,1,route);
   assert.equal(h.page.platSummary.summary.departments.business['auto:collectionsAmount'],1234500);
   assert.equal(h.page.data.desk.ledger.inTotal,'¥12,345.00');
-  assert.equal(h.calls.filter(row=>row.url==='/franchise/engineering/projects').length,0);
+  assert.equal(h.calls.filter(row=>row.url===focusRoute).length,0);
 });
 
 async function ownerOverviewFixture(h) {
@@ -192,11 +223,11 @@ test('经营指标打开所选月份及岗位的明细',async()=>{
 test('普通失败保留重点工程，成功空结果才显示真实空态', async () => {
   const h = await setup();
   h.failure('projects',true);await h.page.refreshHomeModules();await flush();
-  assert.deepEqual(h.page.data.desk.home.engineering.counts,Engineering.homeStats(Engineering.listCards(h.projects)));assert.ok(h.page.ownerProjectsError);
-  h.failure('projects',false);h.projects.length=0;
+  assert.equal(h.page.data.desk.home.engineering.sites.length,3);assert.ok(h.page.ownerProjectsError);
+  h.failure('projects',false);h.focusRows.length=0;
   await h.page.refreshHomeModules();await flush();
-  assert.ok(h.page.data.desk.home.engineering.metrics.every(row=>row.value===0));
-  const empty=h.nodes().find(n=>hasClass(n,'home-empty'));assert.ok(empty);assert.equal(text(empty),'当前没有工程项目');
+  assert.equal(h.page.data.desk.home.engineering.sites.length,0);
+  const empty=h.nodes().find(n=>hasClass(n,'home-empty'));assert.ok(empty);assert.equal(text(empty),'当前暂无在办项目');
 });
 
 test('换月只影响经营账本；换岗与迟到响应不会恢复旧模块内容', async () => {
@@ -206,16 +237,16 @@ test('换月只影响经营账本；换岗与迟到响应不会恢复旧模块�
   assert.deepEqual(h.page.ownerProjects,originalProjects);assert.equal(h.calls.filter(row=>unusedHomeRoutes.includes(row.url)).length,0);
   const delayed = deferred();
   h.intercept((url, options) => {
-    if (url !== '/franchise/engineering/projects') return false;
-    delayed.promise.then(() => options.success({statusCode:200,data:{code:0,data:[{id:'late',name:'旧岗位工程',status:'IN_PROGRESS'}]}}));
+    if (url !== focusRoute) return false;
+    delayed.promise.then(() => options.success({statusCode:200,data:{code:0,data:focusResponse([{id:'late',title:'旧岗位工程',note:'IN_PROGRESS'}])}}));
     return true;
   });
   const oldRequest = h.page.refreshHomeModules();
   const next = {...h.post,postId:'new-boss',orgId:'new-store'};
   h.auth.savePosts([next]); h.auth.switchPost(next.postId);
-  h.customers.length=0; h.commissions.length=0; h.projects.length=0; h.intercept(() => false);
+  h.customers.length=0; h.commissions.length=0; h.focusRows.length=0; h.intercept(() => false);
   await h.page.refreshHomeModules(); delayed.resolve(); await oldRequest; await flush();
-  assert.ok(h.page.data.desk.home.engineering.metrics.every(row => row.value === 0));
+  assert.deepEqual(h.page.data.desk.home.engineering.sites,[]);
   assert.equal(h.page.data.expandedBusiness,''); assert.equal(h.page.data.expandedEngineering,'');
 });
 
@@ -286,13 +317,13 @@ test('first owner reads that fail never invent zero metrics or cached projects',
 });
 test('same-scope duplicate shows retain all owner cards and share pending domain reads',async()=>{
  const h=await setup(),before=JSON.stringify([h.page.data.desk.home,h.page.platSummary]);const held=[];
- h.intercept((url,o)=>{if(url==='/franchise/engineering/projects'){held.push(o);return true;}return false;});
+ h.intercept((url,o)=>{if(url===focusRoute){held.push(o);return true;}return false;});
  const start=h.calls.length;h.page.onShow();h.page.onShow();
  assert.equal(JSON.stringify([h.page.data.desk.home,h.page.platSummary]),before);
- await flush();for(const url of ['/franchise/engineering/projects','/platform/profile/mine'])assert.equal(h.calls.slice(start).filter(c=>c.url===url).length,1,url);
+ await flush();for(const url of [focusRoute,'/platform/profile/mine'])assert.equal(h.calls.slice(start).filter(c=>c.url===url).length,1,url);
  assert.equal(h.nodes().filter(n=>hasClass(n,'home-project-row')).length,3);
  assert(h.nodes().some(n=>n.tag==='#text'&&n.text.includes('更新中')));
- held[0].success({statusCode:200,data:{code:0,data:h.projects}});await flush();assert.equal(h.page.data.homeRefreshing,false);
+ held[0].success({statusCode:200,data:{code:0,data:focusResponse(h.focusRows)}});await flush();assert.equal(h.page.data.homeRefreshing,false);
 });
 test('an ordinary project refresh failure keeps mounted rows and retries from the existing heading',async()=>{
  const h=await setup();h.failure('projects',true);await h.page.refreshHomeModules();await flush();
@@ -310,28 +341,28 @@ test('owner summaries retain a failed domain while applying the other domain lat
 });
 test('same-post owner permission and organization changes clear every cached module before pending reads return',async()=>{
  for(const change of [{roleCode:'owner'},{orgType:'headquarters'},{permissions:['changed:scope']},{tenantId:'another-tenant'},{userId:'another-user'}]){
-  const h=await setup(),old=[];h.intercept((url,o)=>{if(url==='/franchise/engineering/projects'){old.push(o);return true;}return false;});h.page.refreshHomeModules();await flush();
+  const h=await setup(),old=[];h.intercept((url,o)=>{if(url===focusRoute){old.push(o);return true;}return false;});h.page.refreshHomeModules();await flush();
   h.auth.savePosts([{...h.post,...change}]);const held=[];h.intercept((url,o)=>{if(url.startsWith('/franchise/')){held.push(o);return true;}return false;});h.page.onShow();
   assert.equal(h.page.ownerProjects,null,JSON.stringify(change));assert.equal(h.page.ownerCustomers,null);assert.equal(h.page.platSummary,null);assert.equal(h.page.data.desk.home.engineering.sites.length,0);
-  old[0].success({statusCode:200,data:{code:0,data:[{id:'old-scope',status:'IN_PROGRESS'}]}});await flush();assert.equal(h.page.ownerProjects,null);
+  old[0].success({statusCode:200,data:{code:0,data:focusResponse([{id:'old-scope',note:'IN_PROGRESS'}])}});await flush();assert.equal(h.page.ownerProjects,null);
   h.page.onUnload();for(const o of held)o.success({statusCode:200,data:{code:0,data:[]}});await flush();
  }
 });
 test('hidden owner reads cannot merge with a return or overwrite its new projects, performance or profile',async()=>{
  for(const leave of ['onHide','onUnload']){
   const h=await setup(),held=[];
-  h.intercept((url,o)=>{if(['/franchise/engineering/projects','/platform/profile/mine'].includes(url)){held.push({url,o});return true;}return false;});h.page.onShow();await flush();
+  h.intercept((url,o)=>{if([focusRoute,'/platform/profile/mine'].includes(url)){held.push({url,o});return true;}return false;});h.page.onShow();await flush();
   const start=h.calls.length;h.page[leave]();h.intercept(()=>false);h.page.onShow();await flush();
-  for(const url of ['/franchise/engineering/projects','/platform/profile/mine'])assert.equal(h.calls.slice(start).filter(c=>c.url===url).length,1,url);
+  for(const url of [focusRoute,'/platform/profile/mine'])assert.equal(h.calls.slice(start).filter(c=>c.url===url).length,1,url);
   const latest=JSON.stringify(h.page.data.desk);for(const {url,o}of held)o.success({statusCode:200,data:{code:url==='/platform/profile/mine'?0:403,data:{nickname:'旧姓名'}}});await flush();assert.equal(JSON.stringify(h.page.data.desk),latest);
  }
 });
 test('current owner denial representations clear all retained summaries and project data',async()=>{
- const original=Engineering.api.projects.page;
+ const original=Home.teamFocus;
  try{for(const error of [{code:401},{code:403},{status:401},{status:403},{statusCode:401},{statusCode:403},{code:1103000002},{postInvalid:true}]){
-  Engineering.api.projects.page=original;const h=await setup();Engineering.api.projects.page=async()=>{throw error;};await h.page.refreshHomeModules();await flush();
+  Home.teamFocus=original;const h=await setup();Home.teamFocus=async()=>{throw error;};await h.page.refreshHomeModules();await flush();
   assert.equal(h.page.ownerProjects,null,JSON.stringify(error));assert.equal(h.page.ownerCustomers,null);assert.equal(h.page.platSummary,null);assert.equal(h.page.data.desk.home.engineering.sites.length,0);
- }}finally{Engineering.api.projects.page=original;}
+ }}finally{Home.teamFocus=original;}
 });
 test('month changes clear only the financial snapshot and reject late previous-period responses',async()=>{
  const h=await setup({},'finance'),projects=h.page.ownerProjects,customers=h.page.ownerCustomers,held=[];
@@ -343,10 +374,10 @@ test('month changes clear only the financial snapshot and reject late previous-p
 
 test('owner project retry starts a new read even when another home domain is still pending',async()=>{
  const h=await setup(),old=[];
- h.intercept((url,o)=>{if(url==='/platform/profile/mine'){old.push(o);return true;}if(url==='/franchise/engineering/projects'){setImmediate(()=>o.success({statusCode:200,data:{code:500,msg:'项目网络失败'}}));return true;}return false;});
+ h.intercept((url,o)=>{if(url==='/platform/profile/mine'){old.push(o);return true;}if(url===focusRoute){setImmediate(()=>o.success({statusCode:200,data:{code:500,msg:'项目网络失败'}}));return true;}return false;});
  h.page.onShow();await flush();assert(h.page.ownerProjectsError);assert.equal(old.length,1);const start=h.calls.length;
  h.intercept(()=>false);const p=await h.runtime.currentPage();await(await p.$('.home-section-heading button')).tap();await flush();
- assert.equal(h.calls.slice(start).filter(c=>c.url==='/franchise/engineering/projects').length,1,'explicit retry was swallowed by the other domain pending flight');
+ assert.equal(h.calls.slice(start).filter(c=>c.url===focusRoute).length,1,'explicit retry was swallowed by the other domain pending flight');
  assert.equal(h.page.ownerProjectsError,'');assert.equal(h.page.data.desk.home.engineering.sites.length,3);
  for(const o of old)o.success({statusCode:200,data:{code:0,data:{list:[],total:0}}});await flush();
 });
@@ -361,12 +392,12 @@ test('owner summary retry starts a fresh failed domain while the parallel summar
 });
 test('current owner denial followed by same-scope retry cannot revive any earlier domain owner',async()=>{
  const h=await setup(),old=[];
- h.intercept((url,o)=>{if(url==='/franchise/engineering/projects'){old.push({url,o});return true;}if(url==='/platform/profile/mine'){setImmediate(()=>o.success({statusCode:200,data:{code:403,msg:'当前权限拒绝'}}));return true;}return false;});
+ h.intercept((url,o)=>{if(url===focusRoute){old.push({url,o});return true;}if(url==='/platform/profile/mine'){setImmediate(()=>o.success({statusCode:200,data:{code:403,msg:'当前权限拒绝'}}));return true;}return false;});
  h.page.onShow();await flush();assert.equal(h.page.ownerProjects,null);assert.equal(h.page.ownerCustomers,null);assert.equal(h.page.platSummary,null);assert.equal(h.page.platProfileName,'');
  const fresh=[];h.intercept((url,o)=>{if(url==='/platform/todos')return false;fresh.push(o);return true;});h.page.retryHome();await flush();
- for(const{url,o}of old)o.success({statusCode:200,data:{code:0,data:url==='/franchise/engineering/projects'?[{id:'old-private',name:'旧权限工程',status:'IN_PROGRESS'}]:url==='/platform/profile/mine'?{nickname:'旧姓名'}:{departments:{business:{private:'old'}}}}});await flush();
+ for(const{url,o}of old)o.success({statusCode:200,data:{code:0,data:url===focusRoute?focusResponse([{id:'old-private',title:'旧权限工程',note:'IN_PROGRESS'}]):url==='/platform/profile/mine'?{nickname:'旧姓名'}:{departments:{business:{private:'old'}}}}});await flush();
  assert.equal(h.page.ownerProjects,null);assert.equal(h.page.platSummary,null);assert.equal(h.page.platProfileName,'');assert.equal(h.page.data.desk.home.engineering.sites.length,0);
- for(const o of fresh)o.success({statusCode:200,data:{code:0,data:o.url.includes('/profile/mine')?{nickname:'当前姓名'}:h.projects}});await flush();
+ for(const o of fresh)o.success({statusCode:200,data:{code:0,data:o.url.includes('/profile/mine')?{nickname:'当前姓名'}:focusResponse(h.focusRows)}});await flush();
  assert.equal(h.page.data.homeRefreshError,false);assert.equal(h.page.data.homeAccessError,'');assert.equal(h.page.data.desk.name,'当前姓名');
  assert.equal(h.page.data.desk.home.engineering.sites.length,3);
 });
