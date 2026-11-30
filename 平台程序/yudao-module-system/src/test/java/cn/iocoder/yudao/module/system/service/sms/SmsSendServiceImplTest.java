@@ -13,7 +13,6 @@ import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsTemplateDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.mq.message.sms.SmsSendMessage;
 import cn.iocoder.yudao.module.system.mq.producer.sms.SmsProducer;
-import cn.iocoder.yudao.module.system.service.member.MemberService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import org.assertj.core.util.Lists;
 import org.junit.jupiter.api.Assertions;
@@ -40,8 +39,6 @@ public class SmsSendServiceImplTest extends BaseMockitoUnitTest {
 
     @Mock
     private AdminUserService adminUserService;
-    @Mock
-    private MemberService memberService;
     @Mock
     private SmsChannelService smsChannelService;
     @Mock
@@ -97,9 +94,8 @@ public class SmsSendServiceImplTest extends BaseMockitoUnitTest {
         String templateCode = randomString();
         Map<String, Object> templateParams = MapUtil.<String, Object>builder().put("code", "1234")
                 .put("op", "login").build();
-        // mock memberService 的方法
+        // member 模块已移除（审计 raw/04 C-17），手机号由调用方显式传入
         String mobile = "15601691300";
-        when(memberService.getMemberUserMobile(eq(userId))).thenReturn(mobile);
 
         // mock SmsTemplateService 的方法
         SmsTemplateDO template = randomPojo(SmsTemplateDO.class, o -> {
@@ -120,7 +116,7 @@ public class SmsSendServiceImplTest extends BaseMockitoUnitTest {
                 eq(content), eq(templateParams))).thenReturn(smsLogId);
 
         // 调用
-        Long resultSmsLogId = smsSendService.sendSingleSmsToMember(null, userId, templateCode, templateParams);
+        Long resultSmsLogId = smsSendService.sendSingleSmsToMember(mobile, userId, templateCode, templateParams);
         // 断言
         assertEquals(smsLogId, resultSmsLogId);
         // 断言调用
