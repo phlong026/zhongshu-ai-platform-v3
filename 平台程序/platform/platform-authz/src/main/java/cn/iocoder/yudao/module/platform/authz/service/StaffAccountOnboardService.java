@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -50,6 +51,21 @@ public class StaffAccountOnboardService {
     }
     private record Parent(String loginName, String orgName, String brand, String province, String city, String area, String areaPinyin) { }
     private record Existing(String accountId, String loginName, String orgName) { }
+
+    /** 已认证组织成员管理使用：只提供当前组织在岗人员的正式登录名，不返回密码或其他组织账户。 */
+    public Map<Long, String> loginNamesInOrg(long orgId) {
+        Map<Long, String> result = new HashMap<>();
+        jdbc.query("""
+                SELECT DISTINCT ON (a.user_id) a.user_id, a.login_name
+                FROM pf_franchise_account a
+                WHERE a.tenant_id=? AND a.org_id=? AND EXISTS (
+                    SELECT 1 FROM pf_staff_post p WHERE p.org_id=a.org_id AND p.user_id=a.user_id AND p.status='ACTIVE'
+                )
+                ORDER BY a.user_id, (a.account_type='STAFF') DESC, a.created_at, a.account_id
+                """, rs -> { result.put(rs.getLong(1), rs.getString(2)); },
+                TenantContextHolder.getRequiredTenantId(), orgId);
+        return Map.copyOf(result);
+    }
 
     public record MemberRole(String roleCode, String line, boolean lead, String roleName) { }
     public record MemberTeam(String deptId, String orgId, String name, String line) { }
