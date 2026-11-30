@@ -156,11 +156,8 @@ public class ApiAccessLogFilter extends ApiRequestFilter {
                     .put("body", traceRequest ? SensitiveLogRedactor.RUNTIME_TRACE_OMITTED : sanitizeJson(requestBody, sanitizeKeys)).build();
             accessLog.setRequestParams(toJsonString(requestParams));
         }
-        // 响应结果：未标注 @ApiAccessLog 的接口默认记录（可由 yudao.access-log.response-enable=false 全局关闭），标注了则以注解为准。
-        // 记录的响应结果会脱敏 + 截断，排障时可直接看到接口返回了什么
-        Boolean responseEnable = accessLogAnnotation != null ? accessLogAnnotation.responseEnable()
-                : apiLogProperties.isResponseEnable();
-        if (BooleanUtil.isTrue(responseEnable)) {
+        // 保持业务响应私有：只记录逐接口审查后明确开启的响应正文。
+        if (apiLogProperties.isResponseEnable() && accessLogAnnotation != null && accessLogAnnotation.responseEnable()) {
             accessLog.setResponseBody(traceRequest ? SensitiveLogRedactor.RUNTIME_TRACE_OMITTED
                     : truncateResponseBody(sanitizeJson(result, sanitizeKeys), apiLogProperties.getResponseMaxLength()));
         }
