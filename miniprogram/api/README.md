@@ -8,7 +8,7 @@
 |---|---|---|
 | `http.js` | — | wx.request 封装：token、`X-Post-Id` 当前岗位、`tenant-id` 多租户头（默认 1）、超时、错误与 401 处理 |
 | `runtime-base.js` | — | 仅允许开发者工具读取接口基址覆写；真机和桌面微信固定使用 B 环境配置 |
-| `auth.js` | `/platform/auth/account/matches`、`/platform/auth/account/login`、`/platform/auth/wechat-login`、`/platform/auth/wechat-bind`、`/platform/posts/mine` | 账号密码和微信共用同一用户，简称匹配、首次改密、我的任职与岗位切换；短信API仅兼容，不在页面展示 |
+| `auth.js` | `/platform/auth/account/login`、`/platform/auth/wechat-login`、`/platform/auth/wechat-bind`、`/platform/posts/mine` | 账号密码和微信共用同一用户，完整账号认证、首次改密、我的任职与岗位切换；短信API仅兼容，不在页面展示 |
 | `org.js` | `/platform/org/staff-accounts`，以及现有 `/platform/org/*` | 门店老板开员工独立账号、一次性交付凭据；总部成员仍使用原staff接口 |
 | `todos.js` | `/platform/todos` | 当前岗位的待办（可办理在前） |
 | `franchise/crm.js` | `/franchise/leads`、`/franchise/customers` | 客资、客户、八步跟进、时间线、状态、汇总、授权历史方案和责任转交；新小程序不调用旧 `/follows` |
@@ -43,7 +43,7 @@
 
 ## 历史接入顺序（M2 设计 §12 M2.7）
 
-1. **账号与组织先行**：2026-11-16登录页使用 `auth.accountMatches` 定位候选、`auth.accountLogin` 验证密码，或 `auth.login` 使用微信登录。首次微信登录用官方手机号授权 code，由后端匹配后台预留手机号并自动关联同一用户，老板、负责人和员工一致；后续无需重复授权或手动绑定。`auth.myPosts` 获取有效岗位后才进入工作台，空岗位清会话，不回退旧本地身份。
+1. **账号与组织先行**：登录页使用 `auth.accountLoginByName` 提交管理员交付的完整个人账号及密码，或 `auth.login` 使用微信登录；已停用未认证的姓名/简称候选查询。首次微信登录用官方手机号授权 code，由后端匹配后台预留手机号并自动关联同一用户，老板、负责人和员工一致；后续无需重复授权或手动绑定。`auth.myPosts` 获取有效岗位后才进入工作台，空岗位清会话，不回退旧本地身份。
 2. 待办中心接 `todos.list`；
 3. 业务主链按 crm（客资→客户→跟进→预算）→ commission（委托→审批→首尾款→移交→接收）逐页替换。
 
