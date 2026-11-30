@@ -77,9 +77,30 @@ commerce 退役 vs 复活拍板（本轮已按"关停"处置：notify 开关默�
 ## 实施状态跟踪（2026-12-01 完成）
 
 - [x] 批次 1（BE-T1~T6）——7 commits：3290f2ea / c16055ac / 12b91b1f / 9799becf / 1149ea80 / ee290631 / 720bd015（评审修复）。门禁：ownership check + 全量 compile + test-compile 全过。
-- [x] 批次 2（BE-T7~T15）——9 commits：dfcbed99 / 9c5b2f8d / fc76eb4b / b5262671 / cc8a6611 / a8dc1d3f / 333b3f6e / 568c95ec / c71a38c9。三域 OrgScope 共注册 21 表、排除 4 表（无组织列，有据）；唯一合法跨组织 mapper 读以 executeIgnore 包裹。门禁：ownership check（168 迁移）+ 全量 compile 全过；新增 PG 集成测试由 CI 执行（本机无 Docker）。
+- [x] 批次 2（BE-T7~T15）——9 commits：dfcbed99（合并时被主线方案取代，见下方「合并前复核」）/ 9c5b2f8d / fc76eb4b / b5262671 / cc8a6611 / a8dc1d3f / 333b3f6e / 568c95ec / c71a38c9。三域 OrgScope 共注册 21 表、排除 4 表（无组织列，有据）；唯一合法跨组织 mapper 读以 executeIgnore 包裹。门禁：ownership check（168 迁移）+ 全量 compile 全过；新增 PG 集成测试由 CI 执行（本机无 Docker）。
 - [x] 批次 3（BE-T20~T25）——6 commits：b4a1bfd1 / bb948bd5 / 3e9c9906 / dc9a3855 / 21e2a79c / 941a767f。本地可跑测试全绿（notify controller 20/20、xpay adapter 19/19、stub safety）。
 - [x] 批次 4（FE-T1~T8）——9 commits：6961774e / d6a69824 / a6a121c0 / 54f2e609 / 47205850 / 0424533a / b30b918a / 29d05545 / 864adfbc。verify 孤儿 117→0 并挂主链；`npm run check` 全绿（含 54+ 组断言）。
 - 评审方式：每任务独立 commit + 每批次收口门禁（迁移清单门禁 / 全量编译 / npm run check 全绿）；评审发现并修复的问题：测试 mock 已删类（720bd015）、链内脚本夹具读已删文件（47205850）、测试 harness require 白名单缺新依赖（0424533a 内）、AI 设计契约测试保护不可达代码（54f2e609 内）。
-- 分支：前端 `refactor/audit-fe-20261201`（基于 main），后端 `refactor/audit-be-20261201`（基于 backend-main）。两分支已就绪待推送/PR；**未推送**（按仓库惯例由作者推送并走 PR 门禁）。
+- 分支：前端 `refactor/audit-fe-20261201`（基于 main），后端 `refactor/audit-be-20261201`（基于 backend-main）。
 - 回滚：提交级 revert 即精确回滚；发布级走 deploy_pair.py rollback（读同目录 deployment.json）+ ops.py；前端发布回滚 = DevTools 重新上传上一版本号。
+
+## 合并前复核（2026-12-01 晚，并入最新基线时）
+
+- **P1-1 老板交接改用主线方案，撤回 dfcbed99**：主线在分支点之后已独立修复同一问题——`613ac7a5` 把唯一键改为 `UNIQUE(tenant_id, org_id, user_id, account_type)`（迁移 V20261129.1303），`4acb19f1` 让接任人**保留原员工登录名**（两种登录身份并存）。本分支的「合并并删除 STAFF 行」会让原员工登录名失效，与主线产品决策相悖，合并时整体采用主线实现与测试（`ownerTransferPreservesBothAccounts…`），`OrganizationProfiles` 恢复为主线版本。
+- **限流按真实客户端 IP 分桶（ad5bd17d）**：`ClientIpRateLimiterKeyResolver` 原只取 `getRemoteAddr()`，而生产 A/B 都是「同机 nginx → 127.0.0.1」，全部用户共用一个桶——新增的登录 30 次/分、短信 10 次/分会变成全站配额。现仅当连接对端为回环时读取 nginx 覆盖写的 `X-Real-IP`（已核实两套 vhost 对 API 路径均 `$remote_addr` 覆盖写、`platform.zszhj.com` 直解到本机无 LB），直连客户端的转发头仍不可信，`X-Forwarded-For`/`Forwarded` 永不分桶。
+- **僵尸 Job 迁移改号 V20261201.008**（主线 #472 已占用同位置的 `.007`，避免乱序），并加 `to_regclass('infra_job')` 存在性保护（仅引导库 dump 建该表）；迁移清单 172 条门禁通过。
+- **权限注解零误伤核实**：被加闸的 simple-list / config 端点，消费方全部在 admin-ui 的 `views/system/**`、`views/infra/**`（总部超管页面），加盟商员工门户与小程序均无调用。
+- 基线漂移已并入：后端 +19 commits（#467~#476），前端 +8 commits（含启动闪烁 #477、请求编号 #474）；合并树门禁：后端 ownership + 全量 compile/test-compile，前端 `npm run check` 全绿。
+
+## 上线须知（部署这批后端改动时的行为变化）
+
+| 变化 | 影响 | 需要的动作 |
+|---|---|---|
+| 自助注册默认关闭（`yudao.auth.register-enabled=false`） | `/system/auth/register` 返回业务错误 | 无（账号开通走总部/门店开户流程） |
+| commerce 通知通道默认关闭、stub 不自动结算 | C 端充值回调 503；本就冻结 | 无；若要复活 C 端充值须先修 C-01/C-02 再显式开启 |
+| 登录/短信端点 IP 限流（真实客户端 IP） | 单 IP 登录 30 次/分、短信 10 次/分 | 无；日志出现 `[SECURITY-LOCK]` 可接告警 |
+| 文件上传：20MB 上限 + 可执行/脚本类扩展名黑名单 | 超限或 `.exe/.html/.svg/.js…` 被拒 | 无；头像/图片/文档不受影响 |
+| simple-list / config 读取需对应 `*:query` 权限 | 仅影响无系统权限的后台账号 | 总部超管不受影响；如给门店开后台账号，只授业务菜单 |
+| 跨租户访问仅平台租户（默认 1）可用 | 非平台租户带 `visit-tenant-id` 被拒 | 无；日志标记 `[SECURITY-VISIT]` / `[SECURITY-VISIT-DENY]` |
+| 财务/资产/设计 mapper 查询按当前岗位公司过滤 | 无工作身份的裸读返回空集（fail-closed） | 无；JdbcTemplate 路径不受影响，仍靠服务层校验 |
+| 僵尸 Job 种子清理（迁移 V20261201.008） | 后台「任务管理」少 15 条永不可执行的条目 | 无；回滚用配对 undo 迁移 |
