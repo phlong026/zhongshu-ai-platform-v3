@@ -321,6 +321,65 @@ class FranchiseAccountAuthServiceIntegrationTest extends PlatformPgIntegrationTe
     }
 
     @Test
+    void bossCanUseCurrentCompanyNameOrCurrentOwnerPinyinWithTheSamePassword() {
+        Account boss = createAccount(tenantId, IDS.incrementAndGet(), "boss-company-account", 0, "ACTIVE", false);
+        registerStoreBoss(boss, "武汉 总部（门店）", "王五");
+        for (String input : List.of("boss-company-account", "　武汉 总部（门店）　", " WANGWU ")) {
+            var result = service.loginByName(input, "Initial2026Pwd!", null);
+            assertThat(result.accountId()).isEqualTo(boss.accountId());
+            assertThat(result.loginName()).isEqualTo("boss-company-account");
+            assertThat(result.preferredPostId()).isEqualTo(boss.postId());
+            assertThat(service.matches(input).items()).isEmpty();
+        }
+        // The historical pinyin remains in the account row after a back-office owner transfer.
+        for (String invalid : List.of("lizhong", "王五", "武汉 总部", "wang", "武汉" + (char) 0 + "总部")) {
+            assertCode(() -> service.loginByName(invalid, "Initial2026Pwd!", null), ACCOUNT_CREDENTIAL_INVALID.getCode());
+        }
+    }
+
+    @Test
+    void bossAlternateLoginDoesNotPickBetweenSameNamesOrFallThroughAReservedFormalAccount() {
+        Account first = createAccount(tenantId, IDS.incrementAndGet(), "first-boss", 0, "ACTIVE", false);
+        Account second = createAccount(tenantId, IDS.incrementAndGet(), "second-boss", 0, "ACTIVE", false);
+        registerStoreBoss(first, "首家门店", "王五");
+        registerStoreBoss(second, "第二家门店", "王武");
+        assertCode(() -> service.loginByName("wangwu", "Initial2026Pwd!", null), ACCOUNT_CREDENTIAL_INVALID.getCode());
+        assertThat(service.loginByName("首家门店", "Initial2026Pwd!", null).userId()).isEqualTo(first.userId());
+        assertThat(service.loginByName("second-boss", "Initial2026Pwd!", null).userId()).isEqualTo(second.userId());
+
+        jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now() WHERE id=?", second.postId());
+        Account reserved = createAccount(tenantId, IDS.incrementAndGet(), "wangwu", 1, "ACTIVE", false);
+        assertCode(() -> service.loginByName("wangwu", "Initial2026Pwd!", null), ACCOUNT_CREDENTIAL_INVALID.getCode());
+        assertCode(() -> service.loginByName("第二家门店", "Initial2026Pwd!", null), ACCOUNT_CREDENTIAL_INVALID.getCode());
+        jdbc.update("UPDATE system_users SET status=0 WHERE id=?", reserved.userId());
+        assertThat(service.loginByName("wangwu", "Initial2026Pwd!", null).userId()).isEqualTo(reserved.userId());
+    }
+
+    @Test
+    void bossAlternateLoginUsesTheCurrentTenantsBossPostAndSharesTheFailureBudget() {
+        Account own = createAccount(tenantId, IDS.incrementAndGet(), "boss-lock-test", 0, "ACTIVE", false);
+        Account foreign = createAccount(tenantId + 1, IDS.incrementAndGet(), "foreign-boss", 0, "ACTIVE", false);
+        registerStoreBoss(own, "同名门店", "王五");
+        registerStoreBoss(foreign, "同名门店", "王五");
+        long salesPost = own.postId() - 1;
+        jdbc.update("INSERT INTO pf_staff_post(id,user_id,org_id,role_code,status) VALUES (?,?,?,'journey-sales','ACTIVE')",
+                salesPost, own.userId(), own.orgId());
+        assertThat(service.loginByName("wangwu", "Initial2026Pwd!", null).preferredPostId()).isEqualTo(own.postId());
+        for (String login : List.of("boss-lock-test", "同名门店", "wangwu", "同名门店", "wangwu")) {
+            assertCode(() -> service.loginByName(login, "wrong-password", null), ACCOUNT_CREDENTIAL_INVALID.getCode());
+        }
+        for (String login : List.of("boss-lock-test", "同名门店", "wangwu")) {
+            assertCode(() -> service.loginByName(login, "Initial2026Pwd!", null), ACCOUNT_CREDENTIAL_INVALID.getCode());
+        }
+        TenantContextHolder.setTenantId(tenantId + 1);
+        try {
+            assertThat(service.loginByName("同名门店", "Initial2026Pwd!", null).userId()).isEqualTo(foreign.userId());
+        } finally {
+            TenantContextHolder.setTenantId(tenantId);
+        }
+    }
+
+    @Test
     void exactLoginUsesCurrentTenantAndRejectsInvalidRealCompanyMembership() {
         var own=createAccount(tenantId,IDS.incrementAndGet(),"same-formal-name",0,"ACTIVE",false);
         var foreign=createAccount(tenantId+1,IDS.incrementAndGet(),"same-formal-name",0,"ACTIVE",false);
@@ -1419,6 +1478,13 @@ class FranchiseAccountAuthServiceIntegrationTest extends PlatformPgIntegrationTe
                 accountId, tenant, orgId, userId, loginName, orgName, "李忠", "合家美宅", "江西", "南昌", "高新",
                 "gaoxin", "lizhong", 1L);
         return new Account(accountId, userId, orgId, postId);
+    }
+
+    private void registerStoreBoss(Account account, String company, String ownerName) {
+        jdbc.update("UPDATE system_dept SET name=? WHERE id=?", company, account.orgId());
+        jdbc.update("UPDATE pf_org_unit SET org_type='store' WHERE dept_id=?", account.orgId());
+        jdbc.update("UPDATE pf_staff_post SET role_code='boss' WHERE id=?", account.postId());
+        jdbc.update("UPDATE pf_franchise_account SET owner_name=? WHERE account_id=?", ownerName, account.accountId());
     }
 
     private void addAlias(Account account, String alias) {
