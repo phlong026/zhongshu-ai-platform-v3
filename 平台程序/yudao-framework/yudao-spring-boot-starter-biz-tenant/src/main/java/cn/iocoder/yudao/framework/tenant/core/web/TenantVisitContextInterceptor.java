@@ -47,9 +47,21 @@ public class TenantVisitContextInterceptor implements HandlerInterceptor {
             throw exception0(GlobalErrorCodeConstants.FORBIDDEN.getCode(), "您无权切换租户");
         }
 
+        // [审计 raw/02 C1 整改] 只有平台租户的用户才允许跨租户访问：visit 放行后功能权限与数据权限
+        // 整体跳过，权限点 system:tenant:visit 一旦被误配到业务租户角色即是全租户横向越权，因此
+        // 在此按“来源租户 == 平台租户”做第二道防线（配置项 yudao.tenant.visit-platform-tenant-id）。
+        if (!ObjUtil.equal(loginUser.getTenantId(), tenantProperties.getVisitPlatformTenantId())) {
+            log.warn("[visitTenant][SECURITY-VISIT-DENY][userId={} fromTenant={} visitTenant={} uri={}] 非平台租户用户请求跨租户访问，已拒绝",
+                    loginUser.getId(), loginUser.getTenantId(), visitTenantId, request.getRequestURI());
+            throw exception0(GlobalErrorCodeConstants.FORBIDDEN.getCode(), "仅平台租户用户可切换租户");
+        }
+
         // 【重点】切换租户编号
         loginUser.setVisitTenantId(visitTenantId);
         TenantContextHolder.setTenantId(visitTenantId);
+        // [审计 raw/02 C1 整改] 跨租户访问为高权限行为，逐次留痕（稳定标记 [SECURITY-VISIT] 供告警抓取）
+        log.warn("[visitTenant][SECURITY-VISIT][userId={} fromTenant={} visitTenant={} uri={}] 跨租户访问",
+                loginUser.getId(), loginUser.getTenantId(), visitTenantId, request.getRequestURI());
         return true;
     }
 
