@@ -24,6 +24,52 @@ let transientToken = null;
 let transientResume = null;
 let transientUserId = '';
 let refreshFlight = null;
+// 请求编号：网关（nginx）为每个请求生成并经响应头 X-Request-Id 回传，服务端的访问日志、异常日志、控制台日志都以它串联。
+// 失败对象一律带 requestId；仅系统异常（5xx）在提示文案末尾显示短编号，业务校验类提示保持不变。用户报障时报编号即可定位到那一次请求。
+const REQUEST_ID_HEADER = 'x-request-id';
+const REQUEST_ID_DISPLAY_LENGTH = 12;
+function requestIdOf(res) {
+  const header = (res && res.header) || {};
+  const name = Object.keys(header).find(key => key.toLowerCase() === REQUEST_ID_HEADER);
+  const value = name ? String(header[name]).trim() : '';
+  return /^[A-Za-z0-9._-]{1,64}$/.test(value) ? value : '';
+}
+function rejectWithRequestId(error, res, showInMessage) {
+  const requestId = requestIdOf(res);
+  if (requestId) {
+    error.requestId = requestId;
+    if (showInMessage) error.message += '（编号 ' + requestId.slice(0, REQUEST_ID_DISPLAY_LENGTH) + '）';
+  }
+  return error;
+}
+
+// 会话键的同步读取合并：getStorageSync 是同步跨线程调用，页面一次 onShow 里 token/岗位会被读几十次
+// （每个请求 4~6 次、每次导航判断 2 次）。同一段同步代码内每个键只真正读一次，微任务结束即失效，
+// 因此别处对 storage 的直接写入在下一段同步代码里一定可见；本模块内的写入一律同步写穿。
+const storageMemo = { pending: false, values: Object.create(null) };
+function scheduleMemoReset() {
+  if (storageMemo.pending) return;
+  storageMemo.pending = true;
+  Promise.resolve().then(() => { storageMemo.pending = false; storageMemo.values = Object.create(null); });
+}
+function readStorage(key) {
+  scheduleMemoReset();
+  const values = storageMemo.values;
+  if (!(key in values)) values[key] = wx.getStorageSync(key);
+  // storage 每次读取都返回新反序列化的数组；这里保持同样语义，调用方拿到的仍是自己的副本。
+  const value = values[key];
+  return Array.isArray(value) ? value.slice() : value;
+}
+function writeStorage(key, value) {
+  scheduleMemoReset();
+  storageMemo.values[key] = value;
+  wx.setStorageSync(key, value);
+}
+function removeStorage(key) {
+  scheduleMemoReset();
+  delete storageMemo.values[key];
+  wx.removeStorageSync(key);
+}
 
 function expiryMillis(value) {
   if (typeof value === 'number') return value < 1e12 ? value * 1000 : value;
@@ -34,7 +80,7 @@ function expiryMillis(value) {
 }
 
 function resumeCredentials() {
-  return transientToken !== null ? transientResume : wx.getStorageSync(RESUME_KEY);
+  return transientToken !== null ? transientResume : readStorage(RESUME_KEY);
 }
 
 function base() {
@@ -42,18 +88,18 @@ function base() {
 }
 
 function token() {
-  return transientToken !== null ? transientToken : (wx.getStorageSync(TOKEN_KEY) || '');
+  return transientToken !== null ? transientToken : (readStorage(TOKEN_KEY) || '');
 }
 
 function currentPostId() {
-  return wx.getStorageSync(POST_KEY) || '';
+  return readStorage(POST_KEY) || '';
 }
 
 /** 来自登录结果的账号标识；兼容已有自动登录凭据，不使用任职或昵称缓存推测。 */
 function currentUserId() {
   if (!token()) return '';
   const saved = resumeCredentials();
-  const id = transientToken !== null ? transientUserId : wx.getStorageSync(USER_KEY) || (saved && saved.userId);
+  const id = transientToken !== null ? transientUserId : readStorage(USER_KEY) || (saved && saved.userId);
   return id == null ? '' : String(id);
 }
 
@@ -62,7 +108,7 @@ function resetProfile(userId) {
 }
 
 function tenantId() {
-  return wx.getStorageSync(TENANT_KEY) || '1';
+  return readStorage(TENANT_KEY) || '1';
 }
 
 function saveSession(next) {
@@ -73,23 +119,23 @@ function saveSession(next) {
     transientToken = null;
     transientResume = null;
     transientUserId = '';
-    wx.removeStorageSync(RESUME_KEY);
-    wx.removeStorageSync(USER_KEY);
+    removeStorage(RESUME_KEY);
+    removeStorage(USER_KEY);
     const credentials = next.refreshToken && next.userId !== undefined
       ? { refreshToken: next.refreshToken, userId: next.userId, expiresAt: expiryMillis(next.expiresTime) } : null;
     if (next.remember === false) {
-      wx.removeStorageSync(TOKEN_KEY);
+      removeStorage(TOKEN_KEY);
       transientToken = next.token;
       transientResume = credentials;
       transientUserId = userId;
     } else {
-      wx.setStorageSync(TOKEN_KEY, next.token);
-      if (userId) wx.setStorageSync(USER_KEY, userId);
-      if (credentials) wx.setStorageSync(RESUME_KEY, credentials);
+      writeStorage(TOKEN_KEY, next.token);
+      if (userId) writeStorage(USER_KEY, userId);
+      if (credentials) writeStorage(RESUME_KEY, credentials);
     }
   }
-  if (next.postId !== undefined) wx.setStorageSync(POST_KEY, next.postId);
-  if (next.tenantId !== undefined) wx.setStorageSync(TENANT_KEY, String(next.tenantId));
+  if (next.postId !== undefined) writeStorage(POST_KEY, next.postId);
+  if (next.tenantId !== undefined) writeStorage(TENANT_KEY, String(next.tenantId));
   sessionGen += 1;
 }
 
@@ -98,10 +144,10 @@ function clearSession() {
   transientToken = null;
   transientResume = null;
   transientUserId = '';
-  wx.removeStorageSync(TOKEN_KEY);
-  wx.removeStorageSync(RESUME_KEY);
-  wx.removeStorageSync(USER_KEY);
-  wx.removeStorageSync(POST_KEY);
+  removeStorage(TOKEN_KEY);
+  removeStorage(RESUME_KEY);
+  removeStorage(USER_KEY);
+  removeStorage(POST_KEY);
   sessionGen += 1;
   resetProfile();
 }
@@ -201,7 +247,7 @@ function refreshSession(generation) {
           // 同一用户续期不改变岗位或会话代次；退出、切岗、换账号会使在途续期作废。
           const next = { refreshToken: result.refreshToken, userId: result.userId, expiresAt: expiryMillis(result.expiresTime) };
           if (transientToken !== null) { transientToken = result.accessToken; transientResume = next; }
-          else { wx.setStorageSync(TOKEN_KEY, result.accessToken); wx.setStorageSync(RESUME_KEY, next); }
+          else { writeStorage(TOKEN_KEY, result.accessToken); writeStorage(RESUME_KEY, next); }
           resolve();
           return;
         }
@@ -254,6 +300,9 @@ function request(method, path, data, extraHeader, opts) {
     return request(method, path, data, extraHeader, Object.assign({}, opts, { resumed: true }));
   });
   const sentToken = opts && opts.anonymous ? '' : token();
+  // 同一次请求里 token/岗位/租户各只读一次 storage。
+  const sentPostId = opts && opts.anonymous ? '' : currentPostId();
+  const sentTenantId = tenantId();
   const unauthorized = (resolve, reject) => retryUnauthorized(requestSessionGen, sentToken, opts,
     next => request(method, path, data, extraHeader, next), resolve, reject);
   return new Promise((resolve, reject) => {
@@ -263,9 +312,9 @@ function request(method, path, data, extraHeader, opts) {
       data,
       timeout: Math.max(TIMEOUT, Math.min(120000, Number(opts && opts.timeout) || TIMEOUT)),
       header: Object.assign(
-        { 'content-type': 'application/json', 'tenant-id': tenantId() },
+        { 'content-type': 'application/json', 'tenant-id': sentTenantId },
         sentToken ? { Authorization: 'Bearer ' + sentToken } : {},
-        !(opts && opts.anonymous) && currentPostId() ? { 'X-Post-Id': currentPostId() } : {},
+        sentPostId ? { 'X-Post-Id': sentPostId } : {},
         extraHeader || {}
       ),
       success(res) {
@@ -297,11 +346,11 @@ function request(method, path, data, extraHeader, opts) {
           resolve(body.data);
           return;
         }
-        reject({
+        reject(rejectWithRequestId({
           code: body && body.code !== undefined ? body.code : res.statusCode,
           message: (body && body.msg) || ('请求失败（HTTP ' + res.statusCode + '）'),
           data: body && body.data
-        });
+        }, res, res.statusCode >= 500 || (!!body && Number(body.code) === 500)));
       },
       fail(err) {
         reject({ code: -1, message: (err && err.errMsg) || '网络异常，请稍后重试' });
@@ -354,10 +403,10 @@ function upload(path, filePath, formData, opts) {
           resolve(body.data);
           return;
         }
-        reject({
+        reject(rejectWithRequestId({
           code: body && body.code !== undefined ? body.code : res.statusCode,
           message: (body && body.msg) || ('上传失败（HTTP ' + res.statusCode + '）')
-        });
+        }, res, res.statusCode >= 500 || (!!body && Number(body.code) === 500)));
       },
       fail(err) {
         reject({ code: -1, message: (err && err.errMsg) || '网络异常，请稍后重试' });
@@ -374,6 +423,10 @@ module.exports = {
   currentPostId,
   currentUserId,
   tenantId,
+  // 会话键的统一读写口（auth.js 的任职缓存同样走这里），与上面的同步读取合并保持一致。
+  readStorage,
+  writeStorage,
+  removeStorage,
   sessionGeneration,
   sessionGuard,
   sequenceGuard,

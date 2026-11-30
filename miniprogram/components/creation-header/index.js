@@ -1,6 +1,6 @@
 Component({
 properties: { title: String, interceptBack: Boolean },
-data: { statusHeight: 47, navHeight: 44 },
+data: { statusHeight: require('../../utils/window-info').statusBarHeight(), navHeight: 44 },
 lifetimes: {
 attached() {
 const info = getApp().globalData.windowInfo || wx.getSystemInfoSync();

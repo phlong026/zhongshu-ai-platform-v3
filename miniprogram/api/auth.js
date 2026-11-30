@@ -37,7 +37,7 @@ function login(options) {
 function saveLogin(result, options) {
   http.saveSession({ token: result.accessToken, postId: '', refreshToken: result.refreshToken,
     userId: result.userId, expiresTime: result.expiresTime, remember: !options || options.remember !== false });
-  wx.removeStorageSync(POSTS_KEY);
+  http.removeStorage(POSTS_KEY);
 }
 
 let restoreFlight = null;
@@ -100,12 +100,12 @@ function smsLogin(mobile, captcha) {
 
 /** 保存本人任职列表（导航接管与身份切换的数据源）；过滤 posts/mine 对组织停用任职返回的 null 元素 */
 function savePosts(posts) {
-  wx.setStorageSync(POSTS_KEY, (posts || []).filter(Boolean));
+  http.writeStorage(POSTS_KEY, (posts || []).filter(Boolean));
 }
 
-/** 已缓存的本人任职列表 */
+/** 已缓存的本人任职列表（经 http.readStorage 合并同步读取：导航每次判断都要取当前岗位） */
 function apiPosts() {
-  return wx.getStorageSync(POSTS_KEY) || [];
+  return http.readStorage(POSTS_KEY) || [];
 }
 
 /** 当前生效岗位：对齐 X-Post-Id；未指定时取首个（与 saveLogin 一致） */
@@ -123,7 +123,7 @@ function switchPost(postId) {
 
 function logout() {
   http.clearSession();
-  wx.removeStorageSync(POSTS_KEY);
+  http.removeStorage(POSTS_KEY);
 }
 
 /**

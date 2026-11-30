@@ -177,12 +177,15 @@ test('旧令牌缺身份时不信历史资料，本次认证GET可展示；已�
   const env = boot();
   env.account.mutate(state => { state.profile = { name: '未归属旧资料', phone: '13800000000', avatar: '/old' }; });
   env.storage.set(env.http.TOKEN_KEY, 'legacy-token');
+  // http.js 在同一段同步代码内合并会话键的读取；直接改 storage 是模块外写入，下一段同步代码才可见。
+  await tick();
   env.auth.savePosts([{ postId: 'legacy', orgId: '31', roleCode: 'sales', orgType: 'store' }]);
   assert.equal(env.http.currentUserId(), ''); assert.equal(env.account.load().profile.name, '');
   const page = env.page('profile'); await flush();
   assert.equal(page.data.profile.name, '账号甲', '当前认证响应可以展示');
   assert.equal(env.account.load().profile.name, '', '缺少可信登录归属时不跨加载复用缓存');
   env.storage.set('zs-api-resume-v1', { userId: USER_A, refreshToken: 'old-refresh', expiresAt: Date.now() + 3600000 });
+  await tick(); // 同上：模块外写入下一段同步代码可见
   env.cacheProfile(remote(USER_A));
   assert.equal(env.http.currentUserId(), USER_A); assert.equal(env.account.load().profile.name, '账号甲');
 });

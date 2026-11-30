@@ -70,6 +70,8 @@ function pageOf(definition) {
 
 function reset(post) {
   storage.clear();
+  // http.js 在同一段同步代码内合并会话键读取；清空 storage 后经模块入口同步丢弃合并结果，每个用例仍从空会话开始。
+  auth.logout();
   navigation = [];
   requests = [];
   modal = null;

@@ -18,7 +18,7 @@ function plan(patch = {}) {
 }
 function harness(options = {}) {
   let definition, generation = 1, token = 'token', key = 0;
-  let post = { postId: '7', orgId: '9', orgType: 'store', roleCode: options.role || 'finance' };
+  let post = { postId: '7', orgId: '9', orgType: 'store', roleCode: options.role || 'finance', permissions: options.permissions };
   const h = { state: plan(options.state), calls: [], navigations: [], toasts: [], overrides: options.api || {} };
   const api = Object.fromEntries(['get', 'prepare', 'save', 'create', 'versions', 'draft', 'saveDraft'].map(name => [name, async (...args) => {
     h.calls.push({ name, args: copy(args) });
@@ -408,8 +408,8 @@ test('原合同页新建与已有计划入口均指向动态页，保留原需�
   page.data.requirementsStatus = 'ready'; page.__post.roleCode = 'owner'; page.openContractForm(); assert.equal(nav.length, 2);
 });
 
-test('业务草案模式单独读取客户草案，保存不创建合同，说明必填且不展示签约日期', async () => {
-  const h = harness({ role: 'sales', route: { customerId: '42', draft: '1' } }); await h.open();
+test('业务员返回空地图权限时仍可保存客户草案，说明必填且不创建合同', async () => {
+  const h = harness({ role: 'sales', permissions: [], route: { customerId: '42', draft: '1' } }); await h.open();
   assert.deepEqual(h.calls.map(c => c.name), ['draft']); assert.equal(h.page.data.drafting, true);
   assert.equal(h.page.data.creating, false); assert.equal(h.page.data.form.total, '');
   assert.equal(h.nodes().some(n => n.attrs?.['data-key'] === 'signedDate'), false);
