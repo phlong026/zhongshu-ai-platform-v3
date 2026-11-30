@@ -124,6 +124,24 @@ class OperationsIntegrationTest extends PlatformPgIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pf_staff_post WHERE org_id=? AND user_id=? AND role_code='sales' AND status='ACTIVE'",Integer.class,org,staff)).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT user_id,openid FROM pf_wechat_binding WHERE user_id IN (?,?) ORDER BY user_id",owner,staff)).isEqualTo(bindings);
     }
+    // [P1 回归 2026-12-01，审计 raw/01 C1] 接任人是经标准开户的在岗员工（已有 STAFF 账号行）时，
+    // 交接必须把员工账号并入老板账号而不是撞 UNIQUE(tenant_id,org_id,user_id) 报 500。
+    @Test void ownerTransferMergesOnboardedStaffAccountIntoBossAccount() {
+        var staffAccountId=UUID.randomUUID().toString();var staffLogin="staff-"+org;
+        jdbc.update("INSERT INTO pf_franchise_account(account_id,tenant_id,org_id,user_id,login_name,org_name,owner_name,account_type,brand,province,city,area,area_pinyin,owner_pinyin,created_by) VALUES(?,1,?,?,?,?,?,'STAFF','合家美宅','江西','南昌','青山湖','qingshanhu','boss',?)",
+                staffAccountId,org,staff,staffLogin,"联调门店"+org,"员工丙",admin);
+        jdbc.update("INSERT INTO pf_franchise_account_alias(tenant_id,account_id,alias) VALUES(1,?,?)",staffAccountId,"员工丙简称");
+        var original=profiles.get(org);
+        var changed=profiles.transfer(org,new OrganizationProfiles.Transfer(0,String.valueOf(staff),original.organization().orgName(),"老板交接",key()));
+        assertThat(changed.ownerUserId()).isEqualTo(String.valueOf(staff));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pf_franchise_account WHERE tenant_id=1 AND org_id=? AND user_id=? AND account_type='STAFF'",Integer.class,org,staff)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pf_franchise_account WHERE tenant_id=1 AND org_id=? AND account_type='BOSS' AND user_id=?",Integer.class,org,staff)).isEqualTo(1);
+        var bossAccountId=jdbc.queryForObject("SELECT account_id FROM pf_franchise_account WHERE tenant_id=1 AND org_id=? AND account_type='BOSS'",String.class,org);
+        assertThat(jdbc.queryForList("SELECT alias FROM pf_franchise_account_alias WHERE tenant_id=1 AND account_id=?",String.class,bossAccountId))
+                .contains("员工丙简称",staffLogin);
+        // 原登录名继续指向同一账号行且已改绑接任人（唯一键未受影响）
+        assertThat(jdbc.queryForObject("SELECT user_id FROM pf_franchise_account WHERE tenant_id=1 AND login_name=?",Long.class,login)).isEqualTo(staff);
+    }
     @Test void roleAndTenantChecksCannotBeBypassedByCallingServicesDirectly() {
         actor(owner,1);assertThatThrownBy(()->profiles.get(org)).isInstanceOf(ServiceException.class);
         assertThatThrownBy(()->profiles.transfer(org,new OrganizationProfiles.Transfer(0,String.valueOf(staff),"联调门店"+org,"越权交接",key()))).isInstanceOf(ServiceException.class);
