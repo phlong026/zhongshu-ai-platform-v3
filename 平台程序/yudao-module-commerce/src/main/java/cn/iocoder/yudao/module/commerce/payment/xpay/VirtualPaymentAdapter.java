@@ -215,10 +215,27 @@ public class VirtualPaymentAdapter implements PaymentPort {
         if (isBlank(signature) || isBlank(timestamp) || isBlank(nonce) || isBlank(pushToken)) {
             return false;
         }
+        // [审计 raw/03 C-04] SHA-1 三元组与消息体无关，截获一组签名参数即可永久重放：
+        // 校验时间戳在 ±300 秒窗口内（与 internal HMAC 通道同口径），过期/未来/非数字一律拒绝。
+        if (!freshPushTimestamp(timestamp)) {
+            return false;
+        }
         String computed = sha1Hex(sortedJoin(pushToken, timestamp, nonce));
         return MessageDigest.isEqual(
                 computed.getBytes(StandardCharsets.UTF_8),
                 signature.trim().toLowerCase().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** 明文推送验签的时间窗（秒）：签名三元组可脱离消息体重放，过期推送必须拒绝。 */
+    static final long PUSH_TIMESTAMP_WINDOW_SECONDS = 300;
+
+    private static boolean freshPushTimestamp(String timestamp) {
+        try {
+            long epoch = Long.parseLong(timestamp.trim());
+            return Math.abs(Instant.now().getEpochSecond() - epoch) <= PUSH_TIMESTAMP_WINDOW_SECONDS;
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
     }
 
     /** 消息推送验签（明文模式）：见 {@link #verifyPushSignature}；空消息体直接拒绝。 */
@@ -279,10 +296,10 @@ public class VirtualPaymentAdapter implements PaymentPort {
         if (!"SUCCEEDED".equals(state)) {
             throw new IllegalStateException("xpay 查单尚未确认支付: " + state);
         }
+        // [审计 raw/03 C-05] 实付金额一律取签名查单结果：查单缺 paidFee 时不回退到未签名
+        // 推送体的 GoodsInfo.ActualPrice（攻击者可在查单成功但金额缺失的窗口指定金额），
+        // 抛错等待重推/补偿扫描按查单重试。
         Long paidFee = info.getPaidFee();
-        if (paidFee == null && goodsInfo.hasNonNull("ActualPrice")) {
-            paidFee = goodsInfo.get("ActualPrice").asLong();
-        }
         if (paidFee == null) {
             throw new IllegalStateException("xpay 查单未返回实付金额");
         }

@@ -163,6 +163,8 @@ public class VirtualPaymentAdapter implements PaymentPort {
         String nonce = headers.get("nonce");
         if (blank(token) || blank(signature) || blank(timestamp) || blank(nonce) || signature.length() != 40
                 || timestamp.length() > 32 || nonce.length() > 128) return false;
+        // [审计 raw/03 C-04] SHA-1 三元组与消息体无关，可脱离消息体重放：时间戳须在 ±300 秒窗口内。
+        if (!freshPushTimestamp(timestamp)) return false;
         try {
             String[] values = {token, timestamp, nonce};
             Arrays.sort(values);
@@ -171,6 +173,18 @@ public class VirtualPaymentAdapter implements PaymentPort {
             return MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII), signature.getBytes(StandardCharsets.US_ASCII));
         } catch (java.security.NoSuchAlgorithmException failure) {
             throw new IllegalStateException("SHA-1 is unavailable");
+        }
+    }
+
+    /** 明文推送验签时间窗（秒），与 commerce 侧及 internal HMAC 通道同口径（审计 raw/03 C-04）。 */
+    static final long PUSH_TIMESTAMP_WINDOW_SECONDS = 300;
+
+    private static boolean freshPushTimestamp(String timestamp) {
+        try {
+            long epoch = Long.parseLong(timestamp.trim());
+            return Math.abs(Instant.now().getEpochSecond() - epoch) <= PUSH_TIMESTAMP_WINDOW_SECONDS;
+        } catch (NumberFormatException invalid) {
+            return false;
         }
     }
 
