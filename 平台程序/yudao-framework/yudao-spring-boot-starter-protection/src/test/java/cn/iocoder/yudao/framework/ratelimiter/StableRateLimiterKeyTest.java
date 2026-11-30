@@ -24,6 +24,32 @@ class StableRateLimiterKeyTest {
         assertThat(resolver.resolver(p,null)).isEqualTo(key);verify(p,never()).getArgs();
         request.setRemoteAddr("127.0.0.8");assertThat(resolver.resolver(p,null)).isNotEqualTo(key);
     }
+    // 生产拓扑是「同机 nginx → 127.0.0.1:端口」：对端地址对全部用户都是回环，按对端分桶等于全站共用一个配额。
+    // 回环对端时读取 nginx 覆盖写的 X-Real-IP；直连客户端的 X-Real-IP 仍然不可信。
+    String key(String peer,String... headers) {
+        var request=new MockHttpServletRequest();request.setRemoteAddr(peer);
+        for(int i=0;i<headers.length;i+=2) request.addHeader(headers[i],headers[i+1]);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        return new ClientIpRateLimiterKeyResolver().resolver(point(),null);
+    }
+    @Test void loopbackProxyPeerBucketsByTheRealIpNginxWrites() {
+        assertThat(key("127.0.0.1","X-Real-IP","198.51.100.10")).isNotEqualTo(key("127.0.0.1","X-Real-IP","198.51.100.11"));
+        assertThat(key("127.0.0.1","X-Real-IP","198.51.100.10")).isEqualTo(key("::ffff:127.0.0.1","X-Real-IP","198.51.100.10"));
+        assertThat(key("0:0:0:0:0:0:0:1","X-Real-IP","198.51.100.10")).isEqualTo(key("127.0.0.1","X-Real-IP","198.51.100.10"));
+        // 回环对端但代理没给合法地址：退回对端，不把任意字符串写进 Key
+        String fallback=key("127.0.0.1");
+        assertThat(key("127.0.0.1","X-Real-IP","")).isEqualTo(fallback);
+        assertThat(key("127.0.0.1","X-Real-IP","not-an-ip")).isEqualTo(fallback);
+        assertThat(key("127.0.0.1","X-Real-IP","198.51.100.10:8080")).isEqualTo(fallback);
+        assertThat(key("127.0.0.1","X-Real-IP","evil.example")).isEqualTo(fallback);
+        // 其余转发头即使来自回环对端也不参与分桶
+        assertThat(key("127.0.0.1","X-Forwarded-For","198.51.100.99","Forwarded","for=203.0.113.1")).isEqualTo(fallback);
+    }
+    @Test void directlyExposedPeerIgnoresClientSuppliedRealIp() {
+        String direct=key("203.0.113.50");
+        assertThat(key("203.0.113.50","X-Real-IP","198.51.100.99")).isEqualTo(direct);
+        assertThat(key("203.0.113.51","X-Real-IP","203.0.113.50")).isNotEqualTo(direct);
+    }
     @Test void defaultAndSecurityUserBucketsDoNotDependOnRequestArguments() {
         var p=point();var global=new DefaultRateLimiterKeyResolver();var user=new UserRateLimiterKeyResolver();
         String a=global.resolver(p,null),b=user.resolver(p,null);when(p.getArgs()).thenReturn(new Object[]{"another"});
