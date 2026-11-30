@@ -2143,6 +2143,19 @@
       "source_sha256": "c8d923a3003c0b1a82b452a3c948cab874a469574a1a0c601fc2cabf756631c3",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "yudao-module-infra/src/main/resources/db/migration/platform/V20261201.001__cleanup_upstream_zombie_job_seeds.sql",
+      "location": "platform",
+      "version": "20261201.001",
+      "source_sha256": "d8f1e085fbc044b734fbb379483ae929fc7906a23face4aafd206b99993878c8",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-module-infra-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform/V20261201.001__cleanup_upstream_zombie_job_seeds.sql",
+        "sha256": "d8f1e085fbc044b734fbb379483ae929fc7906a23face4aafd206b99993878c8"
+      }
     }
   ],
   "tables": [
