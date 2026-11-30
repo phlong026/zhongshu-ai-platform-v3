@@ -91,7 +91,7 @@ test('LIVE-07 API employees may open their account information without demo logi
     '../../api/auth': { currentApiPost: () => post, apiPosts: () => [post] },
     '../../api/http': { token: () => 'session', currentUserId: () => 'u' }, '../../api/org': {},
     '../../utils/organization': { roles: {}, has: () => false }, '../../utils/sample-files': {},
-    './procurement': {}, '../../utils/account': account,
+    './procurement': {}, '../../utils/account': account,    '../../utils/platform-profile': require('../miniprogram/utils/platform-profile'),
     '../../utils/platform-messages': { totalUnread: () => 0 }
   }, { redirectTo: options => redirects.push(options.url) });
   p.options = {}; p.refreshProcurement = () => {}; p.filter = () => {};

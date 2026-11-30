@@ -54,6 +54,7 @@ function createPage(overrides = {}) {
         '../../api/auth': auth, '../../utils/account-login': { defaultAccount: () => null, clearDefault() {}, saveDefault() {}, validNewPassword: () => true, consent: policy => ({accepted:true,agreementVersion:policy.agreementVersion,privacyVersion:policy.privacyVersion}), saveConsent:policy=>({accepted:true,agreementVersion:policy.agreementVersion,privacyVersion:policy.privacyVersion}), clearConsent(){}, ...overrides.accountLoginUtils },
         '../../api/http': http, '../../api/org': overrides.org || {}, '../../utils/organization': { roles: { boss: '老板', owner: '门店负责人', sales: '业务员', 'sales-lead': '业务负责人' }, templates: { store: ['boss', 'owner', 'sales', 'sales-lead'], headquarters: ['boss', 'owner', 'sales'] }, enabled: () => true, navigation: () => ({ tabs: [{ url: '/pages/admin/index', native: true }] }), apiContext: post => post, ...overrides.organization },
         '../../utils/sample-files': {}, './procurement': { products: [] }, '../../utils/account': account,
+        '../../utils/platform-profile': require('../miniprogram/utils/platform-profile'),
         '../../utils/platform-messages': { totalUnread: () => 0 }
       };
       if (id in modules) return modules[id];
@@ -578,6 +579,26 @@ test('账号交付仅在剪贴板成功后提示复制成功', () => {
   assert.equal(toasts.length, 1);
   assert.match(copied,/员工登录账号：jxnc-gaoxin-wangwu/);
   assert.doesNotMatch(copied,/简写：/);
+});
+
+// [2026-12-01 安全整改，审计 raw/05 C-11] 初始密码不再随账号整段进剪贴板：账号复制不含密码，
+// 密码走独立按钮复制并提示即用即清，避免整段账号+密码长期滞留剪贴板被其他应用读取。
+test('初始密码单独复制且不混入账号剪贴板', () => {
+  const toasts = [], failures = [];
+  let copied='';
+  const env = createPage({ wx: { setClipboardData: options => {copied=options.data;options.success();}, showToast: options => toasts.push(options.title) } });
+  env.page.fail = message => failures.push(message);
+  env.page.data.staffAccountDelivery = { orgName: '南昌高新店', loginName: 'jxnc-gaoxin-wangwu', initialPassword: 'Init123456' };
+  env.page.copyStaffAccount();
+  assert.doesNotMatch(copied, /Init123456/);
+  assert.match(copied, /密码请单独复制/);
+  env.page.copyInitialPassword();
+  assert.equal(copied, 'Init123456');
+  assert.match(toasts[toasts.length-1], /粘贴后立即转发/);
+  // 无初始密码（沿用原密码）时拒绝并提示
+  env.page.data.staffAccountDelivery = { orgName: '南昌高新店', loginName: 'jxnc-gaoxin-wangwu', initialPassword: null };
+  env.page.copyInitialPassword();
+  assert.match(failures[failures.length-1], /初始密码已失效或不存在/);
 });
 
 

@@ -28,7 +28,7 @@ function harness(overrides={}) {
     '../../utils/view-container':{routeValue:value=>value||'',fail(message){this.setData({error:message})}},
     '../../api/auth':auth,'../../api/http':http,'../../api/org':org,'../../utils/account-login':{},
     '../../utils/organization':{roles:{sales:'业务员',engineer:'工长'},templates:{store:['sales','engineer']},enabled:()=>true},
-    '../../utils/sample-files':{},'./procurement':{},'../../utils/account':{services:[],chapters:[]},
+    '../../utils/sample-files':{},'./procurement':{},'../../utils/account':{services:[],chapters:[]},'../../utils/platform-profile':require('../miniprogram/utils/platform-profile'),
     '../../utils/platform-messages':{},'../../utils/learning-catalog':{courses:[],resources:[]}
   };
   vm.runInNewContext(source,{Page:value=>{definition=value},require:id=>{if(!(id in modules))throw Error(id);return modules[id]},
