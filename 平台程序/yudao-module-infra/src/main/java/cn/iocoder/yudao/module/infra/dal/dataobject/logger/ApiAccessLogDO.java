@@ -37,6 +37,11 @@ public class ApiAccessLogDO extends BaseDO {
     public static final Integer RESULT_MSG_MAX_LENGTH = 512;
 
     /**
+     * {@link #responseBody} 的最大长度
+     */
+    public static final Integer RESPONSE_BODY_MAX_LENGTH = 16640;
+
+    /**
      * 编号
      */
     @TableId

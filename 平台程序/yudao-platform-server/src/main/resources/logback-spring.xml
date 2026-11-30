@@ -1,7 +1,10 @@
 <configuration>
+    <!-- 请求编号：RequestIdFilter 写入 MDC，接在 Spring Boot 默认格式的线程名之后；非请求线程显示 [-] -->
+    <property name="LOG_CORRELATION_PATTERN" value="[%replace(%X{traceId}){'^$','-'}] "/>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
     <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
-    <!-- Container logging owns rotation. Do not write into A's filesystem or a user-home log directory. -->
+    <!-- Container logging owns rotation. Do not write into A's filesystem or a user-home log directory.
+         需要文件落盘时改用 logging.config=classpath:logback-file.xml，并显式指定 platform.log.dir（见该文件说明）。 -->
     <logger name="software.amazon.awssdk" level="INFO"/>
     <logger name="software.amazon.awssdk.core.ResponseInputStream" level="INFO"/>
     <logger name="org.apache.hc.client5.http" level="INFO"/>

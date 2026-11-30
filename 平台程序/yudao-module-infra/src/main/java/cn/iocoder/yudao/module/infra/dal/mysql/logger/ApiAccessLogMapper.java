@@ -28,6 +28,7 @@ public interface ApiAccessLogMapper extends BaseMapperX<ApiAccessLogDO> {
                 .betweenIfPresent(ApiAccessLogDO::getBeginTime, reqVO.getBeginTime())
                 .geIfPresent(ApiAccessLogDO::getDuration, reqVO.getDuration())
                 .eqIfPresent(ApiAccessLogDO::getResultCode, reqVO.getResultCode())
+                .likeRightIfPresent(ApiAccessLogDO::getTraceId, reqVO.getTraceId())
                 .orderByDesc(ApiAccessLogDO::getId)
         );
     }
@@ -39,7 +40,8 @@ public interface ApiAccessLogMapper extends BaseMapperX<ApiAccessLogDO> {
      * @param limit      删除条数，防止一次删除太多
      * @return 删除条数
      */
-    @Delete("DELETE FROM infra_api_access_log WHERE create_time < #{createTime} LIMIT #{limit}")
+    // 用子查询限定条数：PostgreSQL 不支持 DELETE ... LIMIT
+    @Delete("DELETE FROM infra_api_access_log WHERE id IN (SELECT id FROM infra_api_access_log WHERE create_time < #{createTime} ORDER BY id LIMIT #{limit})")
     Integer deleteByCreateTimeLt(@Param("createTime") LocalDateTime createTime, @Param("limit") Integer limit);
 
 }

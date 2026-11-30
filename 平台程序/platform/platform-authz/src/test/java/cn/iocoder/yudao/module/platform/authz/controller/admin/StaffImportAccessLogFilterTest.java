@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.platform.authz.controller.admin;
 
+import cn.iocoder.yudao.framework.apilog.config.ApiLogProperties;
 import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.apilog.core.filter.ApiAccessLogFilter;
 import cn.iocoder.yudao.framework.apilog.core.interceptor.ApiAccessLogInterceptor;
@@ -47,7 +48,7 @@ class StaffImportAccessLogFilterTest {
     @BeforeEach
     void setUp() {
         apiAccessLogApi = mock(ApiAccessLogCommonApi.class);
-        filter = new ApiAccessLogFilter(new WebProperties(), "test-app", apiAccessLogApi);
+        filter = new ApiAccessLogFilter(new WebProperties(), "test-app", apiAccessLogApi, new ApiLogProperties());
     }
 
     @Test

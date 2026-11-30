@@ -1,0 +1,33 @@
+<configuration>
+    <!-- 可选的文件落盘，默认不启用（约定见 logback-spring.xml：日志只输出控制台，由 journald 负责轮转）。
+         需要时在部署单元设置两个环境变量即可，内容与控制台一致并带请求编号，按天 + 大小滚动，保留 30 天：
+           Environment=LOGGING_CONFIG=classpath:logback-file.xml
+           Environment=PLATFORM_LOG_DIR=/mnt/datadisk0/zhongshu-platform-b-logs
+         未指定 platform.log.dir 时落到 JVM 临时目录下的 logs（生产的数据盘），不会写进用户目录或发布目录。 -->
+    <include resource="logback-spring.xml"/>
+    <springProperty scope="context" name="LOG_DIR" source="platform.log.dir" defaultValue="${java.io.tmpdir}/logs"/>
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name"/>
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/${APP_NAME}.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/${APP_NAME}.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>200MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>8GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>${FILE_LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+    <!-- 异步写文件，队列满时丢弃而不阻塞请求线程 -->
+    <appender name="ASYNC_FILE" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>4096</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <neverBlock>true</neverBlock>
+        <appender-ref ref="FILE"/>
+    </appender>
+    <root level="INFO">
+        <appender-ref ref="ASYNC_FILE"/>
+    </root>
+</configuration>

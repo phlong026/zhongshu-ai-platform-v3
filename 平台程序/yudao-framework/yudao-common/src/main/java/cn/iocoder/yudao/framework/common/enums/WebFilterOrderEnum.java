@@ -13,6 +13,8 @@ public interface WebFilterOrderEnum {
 
     int TRACE_FILTER = CORS_FILTER + 1;
 
+    int REQUEST_ID_FILTER = TRACE_FILTER + 1; // 需要保证在所有业务 Filter 前面，日志 MDC 才能带上请求编号
+
     int REQUEST_BODY_CACHE_FILTER = Integer.MIN_VALUE + 500;
 
     int API_ENCRYPT_FILTER = REQUEST_BODY_CACHE_FILTER + 1;
