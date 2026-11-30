@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.framework.apilog.core.filter;
 
+import cn.iocoder.yudao.framework.apilog.config.ApiLogProperties;
 import cn.iocoder.yudao.framework.common.biz.infra.logger.ApiAccessLogCommonApi;
 import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.apilog.core.interceptor.ApiAccessLogInterceptor;
@@ -24,6 +25,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.method.HandlerMethod;
 
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -62,12 +64,153 @@ class ApiAccessLogFilterTest {
     private static final String MALFORMED_BODY = "{\"code\":" + SECRET + "}";
 
     private ApiAccessLogCommonApi apiAccessLogApi;
+    private ApiLogProperties apiLogProperties;
     private ApiAccessLogFilter filter;
 
     @BeforeEach
     void setUp() {
         apiAccessLogApi = mock(ApiAccessLogCommonApi.class);
-        filter = new ApiAccessLogFilter(new WebProperties(), "test-app", apiAccessLogApi);
+        apiLogProperties = new ApiLogProperties();
+        filter = new ApiAccessLogFilter(new WebProperties(), "test-app", apiAccessLogApi, apiLogProperties);
+    }
+
+    // ========== 响应结果入库、请求编号 ==========
+
+    @Test
+    void explicitlyEnabledResponseRemovesSensitiveKeys() throws Exception {
+        MockHttpServletRequest request = optInResponseRequest();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("name", "KEEP-NAME");
+        data.put("accessToken", "DROP-ACCESS-TOKEN");
+        data.put("mobile", "13800138000");
+        CommonResult<?> result = CommonResult.success(data);
+
+        try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
+            web.when(() -> WebFrameworkUtils.getCommonResult(request)).thenReturn(result);
+            filter.doFilterInternal(request, new MockHttpServletResponse(), (req, res) -> { });
+            ApiAccessLogCreateReqDTO dto = captureAccessLog();
+            // 已显式启用的响应仍应用字段脱敏。
+            assertThat(dto.getResponseBody()).isEqualTo("{\"code\":0,\"msg\":\"\",\"data\":{\"name\":\"KEEP-NAME\"}}");
+        }
+    }
+
+    @Test
+    void unannotatedBusinessResponseIsNotStoredEvenWhenLoggingIsEnabled() throws Exception {
+        MockHttpServletRequest request = plainRequest();
+        CommonResult<?> businessResult = CommonResult.success(Map.of(
+                "grossProfitCents", "12300", "uploadUrl", "https://example.invalid/synthetic"));
+        try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
+            web.when(() -> WebFrameworkUtils.getCommonResult(request)).thenReturn(businessResult);
+            filter.doFilterInternal(request, new MockHttpServletResponse(), (req, res) -> { });
+            assertThat(captureAccessLog().getResponseBody()).isNull();
+        }
+    }
+
+    private MockHttpServletRequest optInResponseRequest() throws NoSuchMethodException {
+        MockHttpServletRequest request = plainRequest();
+        request.setAttribute(ApiAccessLogInterceptor.ATTRIBUTE_HANDLER_METHOD,
+                new HandlerMethod(new ResponseLoggingController(), ResponseLoggingController.class.getMethod("detail")));
+        return request;
+    }
+
+    @Test
+    void annotatedEndpointFollowsItsAnnotationInsteadOfTheGlobalDefault() throws Exception {
+        // @ApiAccessLog(requestEnable = false) 未显式打开 responseEnable → 响应不记录，与既有接口的约定保持一致
+        MockHttpServletRequest request = plainRequest();
+        request.setAttribute(ApiAccessLogInterceptor.ATTRIBUTE_HANDLER_METHOD,
+                new HandlerMethod(new ResponseOptOutController(), ResponseOptOutController.class.getMethod("submit")));
+
+        try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
+            web.when(() -> WebFrameworkUtils.getCommonResult(request))
+                    .thenReturn(CommonResult.success(Map.of("name", "SHOULD-NOT-BE-LOGGED")));
+            filter.doFilterInternal(request, new MockHttpServletResponse(), (req, res) -> { });
+            assertThat(captureAccessLog().getResponseBody()).isNull();
+        }
+    }
+
+    @Test
+    void responseLoggingCanBeDisabledGlobally() throws Exception {
+        apiLogProperties.setResponseEnable(false);
+        MockHttpServletRequest request = optInResponseRequest();
+
+        try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
+            web.when(() -> WebFrameworkUtils.getCommonResult(request))
+                    .thenReturn(CommonResult.success(Map.of("name", "SHOULD-NOT-BE-LOGGED")));
+            filter.doFilterInternal(request, new MockHttpServletResponse(), (req, res) -> { });
+            assertThat(captureAccessLog().getResponseBody()).isNull();
+        }
+    }
+
+    @Test
+    void longResponseIsTruncatedWithItsTotalLength() throws Exception {
+        apiLogProperties.setResponseMaxLength(64);
+        MockHttpServletRequest request = optInResponseRequest();
+        CommonResult<?> longResult = CommonResult.success(Map.of("content", "x".repeat(200)));
+
+        try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
+            web.when(() -> WebFrameworkUtils.getCommonResult(request)).thenReturn(longResult);
+            filter.doFilterInternal(request, new MockHttpServletResponse(), (req, res) -> { });
+            ApiAccessLogCreateReqDTO dto = captureAccessLog();
+            // 截断到上限，并带上原文总长度
+            int totalLength = JsonUtils.toJsonString(longResult).length();
+            String suffix = "...[truncated, total " + totalLength + " chars]";
+            assertThat(dto.getResponseBody()).startsWith("{\"code\":0").endsWith(suffix).hasSize(64 + suffix.length());
+        }
+    }
+
+    @Test
+    void oversizedResponseIsOmitted() throws Exception {
+        MockHttpServletRequest request = optInResponseRequest();
+        CommonResult<?> oversizedResult = CommonResult.success(Map.of("content", "x".repeat(1024 * 1024 + 16)));
+
+        try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
+            web.when(() -> WebFrameworkUtils.getCommonResult(request)).thenReturn(oversizedResult);
+            filter.doFilterInternal(request, new MockHttpServletResponse(), (req, res) -> { });
+            ApiAccessLogCreateReqDTO dto = captureAccessLog();
+            // 超过 1M 字符的响应不再解析、脱敏，只记录占位符与原文长度
+            assertThat(dto.getResponseBody()).startsWith("[omitted-too-large: ").endsWith(" chars]").doesNotContain("xxxx");
+        }
+    }
+
+    @Test
+    void traceIdPrefersRequestIdOverTracingId() throws Exception {
+        MockHttpServletRequest request = plainRequest();
+        try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
+            web.when(() -> WebFrameworkUtils.getRequestId(request)).thenReturn("7f3a2c91");
+            filter.doFilterInternal(request, new MockHttpServletResponse(), (req, res) -> { });
+            assertThat(captureAccessLog().getTraceId()).isEqualTo("7f3a2c91");
+        }
+    }
+
+    @Test
+    void traceIdFallsBackToTracingIdWhenThereIsNoRequestId() throws Exception {
+        // 没有请求编号时退回链路追踪编号（未接入 OpenTelemetry 时为空串）
+        try (MockedStatic<WebFrameworkUtils> ignored = mockStatic(WebFrameworkUtils.class)) {
+            filter.doFilterInternal(plainRequest(), new MockHttpServletResponse(), (req, res) -> { });
+            assertThat(captureAccessLog().getTraceId()).isEmpty();
+        }
+    }
+
+    /** 未标注 @ApiAccessLog 的普通接口 */
+    public static class PlainController {
+        public void page() { }
+    }
+
+    /** 与员工导入 submit 相同的标注：只关闭请求参数，响应沿用注解默认值 */
+    public static class ResponseOptOutController {
+        @ApiAccessLog(requestEnable = false)
+        public void submit() { }
+    }
+
+    private MockHttpServletRequest plainRequest() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/admin-api/infra/api-access-log/page");
+        try {
+            request.setAttribute(ApiAccessLogInterceptor.ATTRIBUTE_HANDLER_METHOD,
+                    new HandlerMethod(new PlainController(), PlainController.class.getMethod("page")));
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException(e);
+        }
+        return request;
     }
 
     @Test

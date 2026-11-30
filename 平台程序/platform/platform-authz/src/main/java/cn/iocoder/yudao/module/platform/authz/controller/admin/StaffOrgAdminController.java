@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.platform.authz.controller.admin;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.authz.enums.PlatformAuthzErrorCodes;
+import cn.iocoder.yudao.module.platform.authz.service.StaffAccountOnboardService;
 import cn.iocoder.yudao.module.platform.org.DepartureHandoverService;
 import cn.iocoder.yudao.module.platform.org.OrgService;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
@@ -68,6 +69,8 @@ public class StaffOrgAdminController {
     private TeamCommandService teamCommandService;
     @Resource
     private SystemDirectory systemDirectory;
+    @Resource
+    private StaffAccountOnboardService staffAccountOnboardService;
     // CV01 联验修复（批次#38）：@Resource 按字段名注入撞 bean 名第四课——commission.HandoverService
     // 同简单名已注册（fatjar 全量装配），字段名 handoverService 按名命中错 bean。
     // 字段名与 bean 名严格一致改用 name 显式指定 + 命名带域前缀。
@@ -83,7 +86,11 @@ public class StaffOrgAdminController {
     }
 
     public record StaffRow(long postId, long userId, String name, String mobile, boolean active,
-                           String roleCode, Long teamId, String teamName, String createTime) {
+                           String roleCode, Long teamId, String teamName, String createTime, String loginName) {
+        public StaffRow(long postId, long userId, String name, String mobile, boolean active, String roleCode,
+                        Long teamId, String teamName, String createTime) {
+            this(postId, userId, name, mobile, active, roleCode, teamId, teamName, createTime, null);
+        }
     }
 
     public record CreateStaffReqVO(@NotNull(message = "组织不能为空") Long orgId,
@@ -163,6 +170,8 @@ public class StaffOrgAdminController {
         requireScope(orgId);
         List<StaffPostDO> posts = staffPostService.listOrgPosts(orgId);
         Map<Long, SystemDirectory.UserBrief> users = usersByPosts(posts);
+        Map<Long, String> loginNames = Set.of("boss", "owner").contains(scope().roleCode())
+                ? staffAccountOnboardService.loginNamesInOrg(orgId) : Map.of();
         return success(posts.stream().map(post -> {
             SystemDirectory.UserBrief user = users.get(post.getUserId());
             return new StaffRow(post.getId(), post.getUserId(),
@@ -171,7 +180,7 @@ public class StaffOrgAdminController {
                     user != null && user.active(),
                     post.getRoleCode(), post.getTeamId(),
                     systemDirectory.deptName(post.getTeamId()),
-                    post.getCreateTime() == null ? "" : post.getCreateTime().toString());
+                    post.getCreateTime() == null ? "" : post.getCreateTime().toString(), loginNames.get(post.getUserId()));
         }).toList());
     }
 

@@ -50,6 +50,8 @@ export interface StaffAccountResult extends StaffRow {
   reusedUser: boolean
 }
 
+export type HeadquartersStaffRole = 'hq-admin' | 'finance'
+
 export interface HandoverItem {
   domain: string
   label: string
@@ -120,6 +122,18 @@ export const createStaff = (data: CreateStaffPayload) =>
   request.post<StaffRow>({ url: `${orgBase}/staff`, data })
 export const createStaffAccount = (data: CreateStaffPayload) =>
   request.post<StaffAccountResult>({ url: `${orgBase}/staff-accounts`, data })
+export const createHeadquartersStaffAccount = (data: {
+  orgId: PlatformId
+  name: string
+  mobile: string
+  roleCode: HeadquartersStaffRole
+}) =>
+  request.post<StaffAccountResult & { roleName: string }>({
+    url: `${orgBase}/headquarters-staff-accounts`,
+    data,
+    silentError: true,
+    preserveBusinessError: true
+  })
 export const assignPost = (data: {
   orgId: PlatformId
   userId: PlatformId

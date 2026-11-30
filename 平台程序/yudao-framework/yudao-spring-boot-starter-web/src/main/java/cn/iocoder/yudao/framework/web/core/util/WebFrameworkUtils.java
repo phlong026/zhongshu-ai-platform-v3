@@ -23,6 +23,8 @@ public class WebFrameworkUtils {
 
     private static final String REQUEST_ATTRIBUTE_COMMON_RESULT = "common_result";
 
+    private static final String REQUEST_ATTRIBUTE_REQUEST_ID = "request_id";
+
     public static final String HEADER_TENANT_ID = "tenant-id";
     public static final String HEADER_VISIT_TENANT_ID = "visit-tenant-id";
 
@@ -32,6 +34,11 @@ public class WebFrameworkUtils {
      * @see cn.iocoder.yudao.framework.common.enums.TerminalEnum
      */
     public static final String HEADER_TERMINAL = "terminal";
+
+    /**
+     * 请求编号的 Header：网关（nginx）为每个请求生成并透传，用于贯穿前后端日志
+     */
+    public static final String HEADER_REQUEST_ID = "X-Request-Id";
 
     private static WebProperties properties;
 
@@ -142,6 +149,23 @@ public class WebFrameworkUtils {
 
     public static CommonResult<?> getCommonResult(ServletRequest request) {
         return (CommonResult<?>) request.getAttribute(REQUEST_ATTRIBUTE_COMMON_RESULT);
+    }
+
+    public static void setRequestId(ServletRequest request, String requestId) {
+        request.setAttribute(REQUEST_ATTRIBUTE_REQUEST_ID, requestId);
+    }
+
+    /**
+     * 获得请求编号，由 RequestIdFilter 设置；未经过该 Filter 时为 null
+     *
+     * @param request 请求
+     * @return 请求编号
+     */
+    public static String getRequestId(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        return (String) request.getAttribute(REQUEST_ATTRIBUTE_REQUEST_ID);
     }
 
     @SuppressWarnings("PatternVariableCanBeUsed")

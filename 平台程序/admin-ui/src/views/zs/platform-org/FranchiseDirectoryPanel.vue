@@ -21,12 +21,19 @@
       </el-select>
       <el-button :loading="loading" @click="search">查询</el-button>
     </div>
+    <el-tag v-if="brandFilter" closable class="brand-filter" @close="filterByBrand(null)">
+      所属品牌：{{ brandFilter.name }}
+    </el-tag>
     <el-alert v-if="listError" :title="listError" type="error" :closable="false" show-icon />
     <el-table v-loading="loading" :data="rows" row-key="id" empty-text="暂无符合条件的名录记录">
       <el-table-column label="名称 / 品牌" min-width="210">
         <template #default="{ row }"
           ><strong>{{ row.name || row.originalRegionText }}</strong
-          ><div class="muted">{{ row.brandName || row.brand }}</div
+          ><div>
+            <el-button link type="primary" :disabled="busy" @click="filterByBrand(row)">
+              {{ row.brandName || row.brand }}
+            </el-button>
+          </div
           ><div v-if="row.publicName" class="muted">地图名称：{{ row.publicName }}</div
           ><div v-if="row.recordType === 'FRANCHISE' && row.publicAddressAuthorized && row.publicAddress" class="muted">公开地址：{{ row.publicAddress }}</div></template
         >
@@ -63,6 +70,16 @@
             >修订</el-button
           >
           <el-button
+            v-if="row.recordType === 'FRANCHISE' && row.linkedOrgId"
+            link
+            type="primary"
+            :disabled="busy"
+            @click="
+              $router.push({ path: '/platform-org/franchises', query: { orgId: row.linkedOrgId } })
+            "
+          >查看组织</el-button>
+          <el-button
+            v-else
             link
             type="primary"
             :disabled="busy || !!row.linkedOrgId || row.recordType !== 'FRANCHISE' || row.matchStatus !== 'RESOLVED'"
@@ -73,7 +90,7 @@
       </el-table-column>
     </el-table>
     <p class="directory-note"
-      >区域资料按记录统计；一个记录关联多个县区时，仍是一条记录。已开通组织的信息请在“已开通组织”中维护。</p
+      >点击品牌名称可查看同品牌的名录记录。已开通组织的信息可在「加盟商管理」中维护。</p
     >
     <el-pagination
       v-model:current-page="pageNo"
@@ -310,6 +327,7 @@ const rows = ref<DirectoryItem[]>([])
 const total = ref(0)
 const pageNo = ref(1)
 const keyword = ref('')
+const brandFilter = ref<{ id: string; name: string } | null>(null)
 const matchStatus = ref('')
 const loading = ref(false)
 const listError = ref('')
@@ -428,6 +446,7 @@ async function loadList() {
   try {
     const result = await getFranchiseDirectory({
       keyword: keyword.value.trim(),
+      brandId: brandFilter.value?.id,
       matchStatus: matchStatus.value || undefined,
       pageNo: pageNo.value,
       pageSize: 20
@@ -447,6 +466,11 @@ async function loadList() {
 function search() {
   pageNo.value = 1
   void loadList()
+}
+
+function filterByBrand(row: DirectoryItem | null) {
+  brandFilter.value = row ? { id: row.brandId, name: row.brandName || row.brand } : null
+  search()
 }
 
 async function loadRegions() {
@@ -731,6 +755,10 @@ onBeforeUnmount(dispose)
 .directory-actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
+.brand-filter {
+  margin-bottom: 12px;
+}
+
 .directory-filters {
   display: grid;
   grid-template-columns: minmax(200px, 420px) 180px 80px;

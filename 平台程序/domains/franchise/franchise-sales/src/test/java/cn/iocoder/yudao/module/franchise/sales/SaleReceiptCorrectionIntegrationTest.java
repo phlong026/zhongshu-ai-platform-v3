@@ -138,9 +138,10 @@ class SaleReceiptCorrectionIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test void rejectsInvalidInputAndManualReceipts() {
         long stage=stageIds(contract()).get(0),receipt=collect(stage,40000);
-        for(var bad:List.of(new SaleReceiptCorrectionService.Correction(1,0L,LocalDate.now(),stage,"纠错"),
-                new SaleReceiptCorrectionService.Correction(1,20000L,LocalDate.now().plusDays(1),stage,"纠错"),
-                new SaleReceiptCorrectionService.Correction(1,20000L,LocalDate.now(),stage," "))) {
+        LocalDate businessToday=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        for(var bad:List.of(new SaleReceiptCorrectionService.Correction(1,0L,businessToday,stage,"纠错"),
+                new SaleReceiptCorrectionService.Correction(1,20000L,businessToday.plusDays(1),stage,"纠错"),
+                new SaleReceiptCorrectionService.Correction(1,20000L,businessToday,stage," "))) {
             assertThatThrownBy(()->as(finance,()->corrections.correct(finance,receipt,bad,key()))).isInstanceOf(RuntimeException.class);
         }
         jdbc.update("UPDATE fr_fin_receipt SET source_type='manual',source_ref=NULL WHERE id=?",receipt);

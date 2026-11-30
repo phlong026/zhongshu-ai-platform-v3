@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.platform.authz.controller.admin;
 
 import cn.iocoder.yudao.framework.test.core.util.AssertUtils;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
+import cn.iocoder.yudao.module.platform.authz.service.StaffAccountOnboardService;
 import cn.iocoder.yudao.module.platform.org.OrgService;
 import cn.iocoder.yudao.module.platform.org.StaffPostService;
 import cn.iocoder.yudao.module.platform.org.SystemDirectory;
@@ -17,6 +18,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static cn.iocoder.yudao.module.platform.authz.enums.PlatformAuthzErrorCodes.ORG_SCOPE_FORBIDDEN;
@@ -46,6 +48,8 @@ class StaffOrgAdminControllerTest {
     @Mock
     private SystemDirectory systemDirectory;
     @Mock
+    private StaffAccountOnboardService staffAccountOnboardService;
+    @Mock
     private cn.iocoder.yudao.module.platform.org.DepartureHandoverService handoverService;
     @Mock
     private cn.iocoder.yudao.module.platform.org.StaffHandoverHistoryQuery handoverHistory;
@@ -74,6 +78,7 @@ class StaffOrgAdminControllerTest {
         ReflectionTestUtils.setField(controller, "staffPostService", staffPostService);
         ReflectionTestUtils.setField(controller, "orgService", orgService);
         ReflectionTestUtils.setField(controller, "systemDirectory", systemDirectory);
+        ReflectionTestUtils.setField(controller, "staffAccountOnboardService", staffAccountOnboardService);
         ReflectionTestUtils.setField(controller, "handoverService", handoverService);
         ReflectionTestUtils.setField(controller, "handoverHistory", handoverHistory);
         ReflectionTestUtils.setField(controller, "teamCommandService", teamCommandService);
@@ -252,6 +257,7 @@ class StaffOrgAdminControllerTest {
         assertThatThrownBy(() -> controller.staff(999L))
                 .isInstanceOfSatisfying(cn.iocoder.yudao.framework.common.exception.ServiceException.class,
                         e -> assertThat(e.getCode()).isEqualTo(ORG_SCOPE_FORBIDDEN.getCode()));
+        org.mockito.Mockito.verifyNoInteractions(staffAccountOnboardService);
     }
 
     @Test
@@ -261,12 +267,14 @@ class StaffOrgAdminControllerTest {
         when(systemDirectory.usersByIds(any())).thenReturn(List.of(
                 new SystemDirectory.UserBrief(7L, "陈新", "13900001234", true)));
         when(systemDirectory.deptName(152L)).thenReturn("业务部");
+        when(staffAccountOnboardService.loginNamesInOrg(STORE_ORG)).thenReturn(Map.of(7L, "chenxin"));
 
         List<StaffOrgAdminController.StaffRow> rows = controller.staff(STORE_ORG).getData();
 
         assertThat(rows).hasSize(1);
         assertThat(rows.get(0).name()).isEqualTo("陈新");
         assertThat(rows.get(0).mobile()).isEqualTo("13900001234");
+        assertThat(rows.get(0).loginName()).isEqualTo("chenxin");
         assertThat(rows.get(0).roleCode()).isEqualTo("sales");
         assertThat(rows.get(0).teamName()).isEqualTo("业务部");
         assertThat(rows.get(0).active()).isTrue();

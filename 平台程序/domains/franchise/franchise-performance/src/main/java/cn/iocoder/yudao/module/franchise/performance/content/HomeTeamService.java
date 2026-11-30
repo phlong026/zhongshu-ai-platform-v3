@@ -96,6 +96,7 @@ public class HomeTeamService {
             ORDER BY c.next_visit_date NULLS LAST,c.create_time DESC,c.id LIMIT 11 OFFSET ?
             """:"""
             SELECT count(*) OVER() total,p.id::text,p.name title,u.nickname owner,p.status note,p.area,
+                to_char(p.actual_start_at,'YYYY-MM-DD') AS actual_start_at,
                 (SELECT json_agg(json_build_object('name',n.name,'done',n.status='DONE') ORDER BY n.node_index)::text
                  FROM fr_eng_plan_node n WHERE n.company_id=p.company_id AND n.project_id=p.id) timeline
             FROM fr_eng_project p LEFT JOIN system_users u ON u.id=p.manager_user_id

@@ -254,11 +254,8 @@
           <el-descriptions-item label="所属门店">{{
             staffAccountResult.orgName
           }}</el-descriptions-item>
-          <el-descriptions-item label="登录账号">{{
+          <el-descriptions-item label="员工登录账号">{{
             staffAccountResult.loginName
-          }}</el-descriptions-item>
-          <el-descriptions-item label="快捷查找">{{
-            staffAccountResult.aliases.join('、') || '使用完整账号'
           }}</el-descriptions-item>
           <el-descriptions-item label="密码">
             <template v-if="staffAccountResult.reusedUser">沿用原账号密码</template>
@@ -500,7 +497,7 @@
         <el-table :data="importAccounts" max-height="320" size="small">
           <el-table-column prop="name" label="员工" width="100" />
           <el-table-column prop="orgName" label="所属门店" min-width="160" />
-          <el-table-column prop="loginName" label="登录账号" min-width="120" />
+          <el-table-column prop="loginName" label="员工登录账号" min-width="120" />
           <el-table-column label="密码 / 登录方式" min-width="220">
             <template #default="{ row }">
               <strong v-if="row.initialPassword" class="credential-password">{{

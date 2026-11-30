@@ -1,4 +1,5 @@
 import request from '@/config/axios'
+import type { FranchiseBrand } from './brand-management'
 
 /** M01-T06 / R02：正式组织开通（平台管理员，platform:org:onboard 权限） */
 export interface OnboardResult {
@@ -19,6 +20,9 @@ export interface OnboardPayload {
 
 export interface FranchisePreviewPayload {
   brand: string
+  brandId?: string
+  brandIds?: string[]
+  customOrgName?: string
   province: string
   city: string
   area: string
@@ -29,6 +33,8 @@ export interface FranchisePreviewPayload {
 
 export interface FranchisePreviewResult {
   orgName: string
+  /** 正式开户交付的老板姓名；兼容升级前的响应。 */
+  ownerName?: string
   loginName: string
   aliases: string[]
   areaPinyin: string
@@ -62,6 +68,7 @@ export interface Organization {
   loginName: string | null
   accountStatus: number | null
   brand: string | null
+  brands?: FranchiseBrand[]
   province: string | null
   city: string | null
   area: string | null
@@ -75,17 +82,35 @@ export interface OrganizationDetail {
   aliases: string[]
 }
 
+export interface UserBusinessAssignment {
+  postId: string
+  orgId: string
+  orgName: string
+  orgType: string
+  roleCode: string
+  roleName: string
+  teamName: string | null
+}
+
+export const getUserAssignments = (userId: number | string) =>
+  request.get<UserBusinessAssignment[]>({
+    url: `${base}/directory/user-assignments`,
+    params: { userId },
+    silentError: true
+  })
+
 export const getOrganizationPage = (params: {
   keyword: string
   orgType: string
+  brandId?: string
   pageNo: number
   pageSize: number
   includeDeleted?: boolean
 }): Promise<{ list: Organization[]; total: number }> =>
   request.get({ url: `${base}/directory`, params })
 
-export const getOrganizationDetail = (id: number): Promise<OrganizationDetail> =>
-  request.get({ url: `${base}/directory/${id}` })
+export const getOrganizationDetail = (id: number | string, brandId?: string): Promise<OrganizationDetail> =>
+  request.get({ url: `${base}/directory/${encodeURIComponent(id)}`, params: { brandId } })
 
 export const getOrganizationPoints = (id: number): Promise<Record<string, string | null>> =>
   request.get({ url: `${base}/directory/${id}/points` })

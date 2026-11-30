@@ -1,9 +1,12 @@
 package cn.iocoder.yudao.module.platform.authz.controller.admin;
 
 import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.security.core.LoginUser;
+import cn.iocoder.yudao.module.platform.authz.service.FranchiseBrandService;
 import cn.iocoder.yudao.module.platform.authz.service.FranchiseDirectoryService;
 import cn.iocoder.yudao.module.platform.authz.service.FranchiseMapService;
+import cn.iocoder.yudao.module.platform.authz.service.FranchiseOnboardService;
 import cn.iocoder.yudao.module.platform.authz.service.FranchiseRegionCatalog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -66,6 +69,59 @@ class FranchiseDirectorySecurityTest {
             check.granted.clear();
             assertThatThrownBy(()->controller.submit(file,response)).isInstanceOf(AccessDeniedException.class);
         });
+    }
+
+    @Test void brandManagementAndScopedOnboardingUseExistingPlatformPermission() {
+        var check = new PermissionCheck();
+        var brands = mock(FranchiseBrandService.class);
+        var onboarding = mock(FranchiseOnboardService.class);
+        var brand = new FranchiseBrandService.Brand("42", "墅达人");
+        var create = new FranchiseBrandController.CreateRequest(brand.name());
+        var response = new MockHttpServletResponse();
+        String name = "武汉 · 黄陂店";
+        var preview = new FranchiseOnboardController.PreviewRequest(
+                null, 42L, "湖北省", "武汉市", "黄陂区", "张三", null, null, name, null);
+        var conflicting = new FranchiseOnboardController.PreviewRequest(
+                "金宅子", 42L, "湖北省", "武汉市", "黄陂区", "张三", null, null, name, null);
+        var onboard = new FranchiseOnboardController.OnboardRequest(
+                null, 42L, "湖北省", "武汉市", "黄陂区", "张三", "13900001981", null, null, null, null, name,
+                List.of("42", "43", "43"));
+        var mismatched = new FranchiseOnboardController.PreviewRequest(
+                null, 42L, "湖北省", "武汉市", "黄陂区", "张三", null, null, name, List.of("43", "42"));
+        login();
+        new ApplicationContextRunner().withUserConfiguration(Security.class, FranchiseBrandController.class,
+                        FranchiseOnboardController.class)
+                .withBean("ss", PermissionCheck.class, () -> check)
+                .withBean(FranchiseBrandService.class, () -> brands)
+                .withInitializer(ctx -> ctx.getBeanFactory().registerSingleton("franchiseOnboarding", onboarding))
+                .run(ctx -> {
+                    var catalog = ctx.getBean(FranchiseBrandController.class);
+                    var franchise = ctx.getBean(FranchiseOnboardController.class);
+                    check.granted.add(FranchiseMapService.READ_ALL);
+                    assertThatThrownBy(() -> catalog.page(null, 1, 20)).isInstanceOf(AccessDeniedException.class);
+                    assertThatThrownBy(() -> catalog.detail(42)).isInstanceOf(AccessDeniedException.class);
+                    assertThatThrownBy(() -> catalog.create(create)).isInstanceOf(AccessDeniedException.class);
+                    assertThatThrownBy(() -> franchise.preview(preview)).isInstanceOf(AccessDeniedException.class);
+                    assertThatThrownBy(() -> franchise.onboard(onboard, response)).isInstanceOf(AccessDeniedException.class);
+                    verifyNoInteractions(brands, onboarding);
+
+                    check.granted.add("platform:org:onboard");
+                    when(brands.get(42)).thenReturn(brand);
+                    when(brands.create(brand.name())).thenReturn(brand);
+                    assertThat(catalog.detail(42).getData()).isEqualTo(brand);
+                    assertThat(catalog.create(create).getData()).isEqualTo(brand);
+                    assertThatThrownBy(() -> franchise.preview(conflicting)).isInstanceOf(ServiceException.class);
+                    assertThatThrownBy(() -> franchise.preview(mismatched)).isInstanceOf(ServiceException.class)
+                            .hasMessageContaining("首选品牌");
+                    verifyNoInteractions(onboarding);
+                    franchise.preview(preview);
+                    franchise.onboard(onboard, response);
+                    assertThat(response.getHeader("Cache-Control")).isEqualTo("private, no-store");
+                    verify(onboarding).preview(brand.name(), "湖北省", "武汉市", "黄陂区", "张三",
+                            null, null, 42L, name, List.of());
+                    verify(onboarding).onboardWithDistrict(brand.name(), "湖北省", "武汉市", "黄陂区", "张三",
+                            "13900001981", null, null, null, 99, null, 42L, name, List.of(43L));
+                });
     }
 
     private static ApplicationContextRunner context(PermissionCheck check,FranchiseDirectoryService directory,FranchiseRegionCatalog regions) {

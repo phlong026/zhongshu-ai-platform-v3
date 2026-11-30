@@ -1,8 +1,4 @@
 <template>
-  <doc-alert title="用户体系" url="https://doc.iocoder.cn/user-center/" />
-  <doc-alert title="三方登陆" url="https://doc.iocoder.cn/social-user/" />
-  <doc-alert title="Excel 导入导出" url="https://doc.iocoder.cn/excel-import-and-export/" />
-
   <el-row :gutter="20" class="admin-split-layout">
     <!-- 左侧部门树 -->
     <el-col :span="4" :xs="24" class="admin-split-nav">
@@ -213,7 +209,7 @@
   </el-row>
 
   <!-- 添加或修改用户对话框 -->
-  <UserForm ref="formRef" @success="getList" />
+  <UserForm ref="formRef" :headquarters-context="headquartersContext" @success="getList" />
   <!-- 用户导入对话框 -->
   <UserImportForm ref="importFormRef" @success="getList" />
   <!-- 分配角色 -->
@@ -232,6 +228,7 @@ import UserAssignRoleForm from './UserAssignRoleForm.vue'
 import DeptTreeSelect from '@/views/system/dept/components/DeptTreeSelect.vue'
 
 defineOptions({ name: 'SystemUser' })
+defineProps<{ headquartersContext?: boolean }>()
 
 const message = useMessage() // 消息弹窗
 const { t } = useI18n() // 国际化

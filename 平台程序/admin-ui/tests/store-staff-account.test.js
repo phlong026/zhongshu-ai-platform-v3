@@ -331,6 +331,9 @@ test('员工账号复制文案区分新用户与复用用户', () => {
   })
   const created = buildStaffCredentialCopyText(createdAccount)
   assert.match(created, /员工独立账号/)
+  assert.match(created, /员工登录账号：/)
+  assert.doesNotMatch(created, /快捷查找：/)
+  assert.match(created, /完整账号/)
   assert.match(created, /FIXTURE-ONLY/)
   const reused = buildStaffCredentialCopyText({
     ...createdAccount,

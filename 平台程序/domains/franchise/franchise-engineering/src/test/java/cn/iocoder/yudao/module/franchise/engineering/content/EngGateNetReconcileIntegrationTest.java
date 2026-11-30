@@ -824,6 +824,160 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                 .noneMatch(t -> t.key().contains(":" + projectId));
     }
 
+    // Production closeout queries are deliberately read-only and separate from mutations.
+    private String closeoutAuditQuery(String name, String companies, String tests) throws java.io.IOException {
+        java.nio.file.Path cursor=java.nio.file.Path.of("").toAbsolutePath();
+        java.nio.file.Path file=null;
+        while(cursor!=null && file==null) {
+            for(String prefix:java.util.List.of("script/platform/","平台程序/script/platform/")) {
+                var candidate=cursor.resolve(prefix+name);
+                if(java.nio.file.Files.isRegularFile(candidate)) {file=candidate;break;}
+            }
+            cursor=cursor.getParent();
+        }
+        if(file==null)throw new java.io.IOException("Missing closeout audit "+name);
+        String source=java.nio.file.Files.readString(file);
+        assertThat(source).contains("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;","ROLLBACK;","-- BEGIN AUDIT QUERY","-- END AUDIT QUERY");
+        return source.split("-- BEGIN AUDIT QUERY",2)[1].split("-- END AUDIT QUERY",2)[0]
+                .replace(":'tenant'",Long.toString(store.orgId()))
+                .replace(":'company_ids'","'"+companies+"'")
+                .replace(":'test_org_ids'","'"+tests+"'");
+    }
+
+    @Test
+    void historicalCloseoutInventoryKeepsScopeAndOriginalFacts() throws Exception {
+        long org=store.orgId();
+        String companies="["+org+"]";
+        long unlinked=IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_project(id,company_id,customer_id,name,status,manager_user_id,
+                    source_type,revision,author_user_id,create_time,update_time)
+                VALUES (?,?,?,'审计未关联合同','PENDING_START',?,'MANUAL',1,?,now(),now())
+                """,unlinked,org,customerId,engineer.userId(),engineer.userId());
+        long book=IDS.incrementAndGet();
+        jdbc.update("INSERT INTO fr_fin_book(id,company_id,name) VALUES (?,?,'历史无来源账本')",book,org);
+        long oldReceiptCount=jdbc.queryForObject("SELECT count(*) FROM fr_fin_receipt WHERE company_id=?",Long.class,org);
+        var report=jdbc.queryForList(closeoutAuditQuery("historical-finance-linkage-audit.sql",companies,companies));
+        assertThat(report.get(0)).containsEntry("review_code","SCOPE_OK");
+        assertThat(report).anySatisfy(row->assertThat(row).containsEntry("kind","FINANCE_TOTALS").containsEntry("company_id",Long.toString(org)).containsEntry("test_org",true));
+        var totals=report.stream().filter(row->"FINANCE_TOTALS".equals(row.get("kind"))).findFirst().orElseThrow();
+        String totalsDetails=String.valueOf(totals.get("details"));
+        assertThat(totalsDetails).contains("payableCount","abnormalFundCount","pendingAbnormalFundGrossCents",
+                "transactionIdentityByOwnerType","receiptRevisionCount","receiptSourceFacts","payableSourceFacts");
+        assertThat(report).anySatisfy(row->assertThat(row).containsEntry("kind","PROJECT_CONTRACT").containsEntry("record_id",Long.toString(unlinked)).containsEntry("review_code","REVIEW_UNLINKED_MAIN_PROJECT"));
+        assertThat(report).anySatisfy(row->assertThat(row).containsEntry("kind","PRELIMINARY_BOOK").containsEntry("record_id",Long.toString(book)).containsEntry("review_code","REVIEW_MISSING_BOOK_CUSTOMER"));
+        var other=fixture.store();
+        jdbc.update("INSERT INTO system_dept(id,name,status,deleted,tenant_id) VALUES(?,'审计外租户门店',0,0,?) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id",other.orgId(),other.orgId());
+        var rejected=jdbc.queryForList(closeoutAuditQuery("historical-finance-linkage-audit.sql","["+org+","+other.orgId()+"]","[]"));
+        assertThat(rejected).hasSize(1);
+        assertThat(rejected.get(0)).containsEntry("review_code","INVALID_SCOPE");
+        assertThat(jdbc.queryForList(closeoutAuditQuery("historical-finance-linkage-audit.sql","["+org+","+org+"]","[]"))).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_receipt WHERE company_id=?",Long.class,org)).isEqualTo(oldReceiptCount);
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,unlinked)).isNull();
+        assertThat(jdbc.queryForObject("SELECT customer_id FROM fr_fin_book WHERE id=?",Long.class,book)).isNull();
+    }
+
+    @Test
+    void dateRetentionInventoryFindsCandidatesWithoutChangingContractOrDeliveryGate() throws Exception {
+        LocalDate fixedDate=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(30);
+        seedProjectWithSignedPlan(java.util.List.of(
+                installment("开工款",40_000_000L,"BEFORE_START"),
+                new cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input(null,"待核固定日期款",18_000_000L,null,fixedDate,"DATE",null),
+                installment("交付后款",10_000_000L,"ON_FINISH")));
+        long contractId=contractsActiveId(),org=store.orgId();
+        long stage=jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND trigger_type='DATE'",Long.class,contractId);
+        var rows=jdbc.queryForList(closeoutAuditQuery("delivery-date-retention-audit.sql","["+org+"]","[]"));
+        assertThat(rows.get(0)).containsEntry("review_code","SCOPE_OK");
+        var item=rows.stream().filter(row->Long.toString(stage).equals(row.get("record_id"))).findFirst().orElseThrow();
+        assertThat(item).containsEntry("kind","DATE_STAGE").containsEntry("related_id",Long.toString(projectId))
+                .containsEntry("review_code","REVIEW_DATE_GATE_CLAUSE");
+        String details=String.valueOf(item.get("details"));
+        assertThat(details).contains("gateGapCents","18000000",fixedDate.toString(),"FROZEN");
+        assertThat(jdbc.queryForObject("SELECT after_delivery FROM fr_sale_payment_stage WHERE id=?",Boolean.class,stage)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT delivered_at FROM fr_eng_closure WHERE project_id=?",LocalDate.class,projectId)).isNull();
+        var rejected=jdbc.queryForList(closeoutAuditQuery("delivery-date-retention-audit.sql","[]","[]"));
+        assertThat(rejected).hasSize(1);
+        assertThat(rejected.get(0)).containsEntry("review_code","INVALID_SCOPE");
+    }
+
+
+    @Test
+    void dateRetentionInventoryMarksMultipleLegacyProjectFallbacksAsAmbiguousOnce() throws Exception {
+        LocalDate fixedDate=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(45);
+        seedProjectWithSignedPlan(java.util.List.of(
+                installment("开工款",40_000_000L,"BEFORE_START"),
+                new cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input(null,"待核固定日期款",18_000_000L,null,fixedDate,"DATE",null),
+                installment("交付后款",10_000_000L,"ON_FINISH")));
+        long contractId=contractsActiveId(),org=store.orgId();
+        long stage=jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND company_id=? AND trigger_type='DATE'",
+                Long.class,contractId,org);
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE company_id=? AND id=?",org,projectId);
+        long second=IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_project(id,company_id,customer_id,customer_name,name,status,
+                    manager_user_id,assigned_engineer_user_id,sale_contract_id,source_commission_id,source_type,
+                    revision,author_user_id,create_time,update_time)
+                VALUES (?,?,?,'陈先生','第二个未关联合同工程','PENDING_START',?,?,NULL,?,'HANDOVER',1,?,now(),now())
+                """,second,org,customerId,engineer.userId(),engineer.userId(),IDS.incrementAndGet(),engineer.userId());
+        var rows=jdbc.queryForList(closeoutAuditQuery("delivery-date-retention-audit.sql","["+org+"]","[]"));
+        var dateRows=rows.stream().filter(row->"DATE_STAGE".equals(row.get("kind"))
+                && Long.toString(stage).equals(row.get("record_id"))).toList();
+        assertThat(dateRows).hasSize(1);
+        assertThat(dateRows.get(0)).containsEntry("review_code","REVIEW_AMBIGUOUS_PROJECT_LINK");
+        var details=new com.fasterxml.jackson.databind.ObjectMapper().readTree(String.valueOf(dateRows.get(0).get("details")));
+        assertThat(details.path("projectLink").asText()).isEqualTo("AMBIGUOUS_FALLBACK");
+        assertThat(details.path("fallbackProjectCandidates").intValue()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,projectId)).isNull();
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,second)).isNull();
+    }
+
+    @Test
+    void dateAuditKeepsVoidedFrozenContractAndDoesNotApplyOutOfScopeRefund() throws Exception {
+        LocalDate today=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        LocalDate due=today.plusDays(45);
+        seedProjectWithSignedPlan(java.util.List.of(
+                installment("开工款",40_000_000L,"BEFORE_START"),
+                new cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input(null,"待核固定日期款",10_000L,null,due,"DATE",null),
+                installment("交付后款",27_990_000L,"ON_FINISH")));
+        long contractId=contractsActiveId(),org=store.orgId();
+        long stage=jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND company_id=? AND trigger_type='DATE'",
+                Long.class,contractId,org);
+        as(finance,()->contracts.collect(finance,stage,
+                new cn.iocoder.yudao.module.franchise.sales.SaleContractService.CollectCommand(
+                        10000,"bank",txn(),today),idem()));
+        long receipt=jdbc.queryForObject("SELECT receipt_id FROM fr_sale_stage_receipt WHERE company_id=? AND stage_id=?",
+                Long.class,org,stage);
+        as(engineer,()->contracts.void_(engineer,contractId,"核查作废合同尾款",revisionOf(contractId),idem()));
+        long otherCompany=IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_fin_refund(id,receipt_id,company_id,amount_cents,status,reason,
+                    operator_user_id,refund_direction,date,create_time)
+                VALUES (?,?,?,10000,'已核实','错误跨公司退款引用',?,'client',CURRENT_DATE,now())
+                """,IDS.incrementAndGet(),receipt,otherCompany,finance.userId());
+
+        var financeRows=jdbc.queryForList(closeoutAuditQuery("historical-finance-linkage-audit.sql","["+org+"]","[]"));
+        var totals=financeRows.stream().filter(row->"FINANCE_TOTALS".equals(row.get("kind"))).findFirst().orElseThrow();
+        assertThat(String.valueOf(totals.get("details"))).contains("crossCompanyRefundReferenceCount");
+        assertThat(financeRows).anySatisfy(row->{
+            assertThat(row.get("kind")).isEqualTo("REFUND_CROSS_COMPANY_RECEIPT");
+            assertThat(row.get("review_code")).isEqualTo("REVIEW_CROSS_COMPANY_REFUND_REFERENCE");
+            assertThat(row.get("record_id")).isNull();
+            assertThat(row.get("related_id")).isEqualTo(Long.toString(receipt));
+        });
+
+        var dateRows=jdbc.queryForList(closeoutAuditQuery("delivery-date-retention-audit.sql","["+org+"]","[]"));
+        var item=dateRows.stream().filter(row->Long.toString(stage).equals(row.get("record_id"))).findFirst().orElseThrow();
+        assertThat(item.get("review_code")).isEqualTo("REVIEW_CROSS_COMPANY_REFUND_REFERENCE");
+        var details=new com.fasterxml.jackson.databind.ObjectMapper().readTree(String.valueOf(item.get("details")));
+        assertThat(details.path("contractStatus").asText()).isEqualTo("VOIDED");
+        assertThat(details.path("projectLink").asText()).isEqualTo("FROZEN");
+        assertThat(details.path("crossCompanyRefundCount").intValue()).isEqualTo(1);
+        assertThat(details.path("gateNetCents").asText()).isEqualTo("10000");
+        assertThat(details.path("gateGapCents").asText()).isEqualTo("0");
+        assertThat(jdbc.queryForObject("SELECT deleted FROM fr_sale_payment_stage WHERE id=?",Boolean.class,stage)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_sale_contract WHERE id=?",String.class,contractId)).isEqualTo("VOIDED");
+    }
+
     // ========== helpers ==========
 
     private static org.postgresql.util.PSQLException findPg(Throwable e) {

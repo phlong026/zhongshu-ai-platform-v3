@@ -34,7 +34,7 @@
             organization.orgName
           }}</el-descriptions-item>
           <el-descriptions-item label="所属品牌">{{
-            organization.brand || '—'
+            organizationBrandText(organization)
           }}</el-descriptions-item>
           <el-descriptions-item label="所在地区">{{ region }}</el-descriptions-item>
           <el-descriptions-item label="老板姓名">{{
@@ -43,18 +43,12 @@
           <el-descriptions-item label="手机号">{{
             organization.mobile || '未设置'
           }}</el-descriptions-item>
-          <el-descriptions-item label="登录账号" :span="summaryColumns">
+          <el-descriptions-item :label="organization.orgType === 'store' ? '老板登录账号' : '登录账号'" :span="summaryColumns">
             {{ organization.loginName || '未设置' }}
             <el-button v-if="organization.loginName" link type="primary" @click="copyAccount"
               >复制</el-button
             >
           </el-descriptions-item>
-          <el-descriptions-item label="查找简称" :span="summaryColumns">{{
-            current.aliases
-              .filter((a) => a.length <= 24)
-              .slice(0, 3)
-              .join('、') || '—'
-          }}</el-descriptions-item>
           <el-descriptions-item label="开通时间">{{
             date(organization.createdAt)
           }}</el-descriptions-item>
@@ -65,6 +59,7 @@
         <OrganizationProfilePanel
           v-if="canManage"
           :org-id="organization.orgId"
+          :brand-locked="brandLocked"
           @updated="profileUpdated"
         />
         <ResetAccountPassword
@@ -96,7 +91,31 @@
           <el-button v-else @click="prepare('restore')">恢复组织</el-button>
         </section>
       </el-tab-pane>
-      <el-tab-pane label="成员与岗位" name="members" />
+      <el-tab-pane label="成员与岗位" name="members">
+        <HeadquartersStaffAccount
+          v-if="tab === 'members' && canOpenHeadquartersAccount"
+          :key="organization.orgId"
+          :org-id="organization.orgId"
+          @created="refreshMembers"
+        />
+        <FranchiseMemberAccount
+          v-if="tab === 'members' && canManageFranchiseMembers"
+          :key="organization.orgId"
+          :org-id="organization.orgId"
+          @created="refreshMembers"
+        />
+      </el-tab-pane>
+      <el-tab-pane
+        v-if="canManage && organization.orgType === 'store' && organization.status !== 'DELETED'"
+        label="用户（客户 / 业主）"
+        name="customers"
+      >
+        <FranchiseCustomers
+          v-if="tab === 'customers'"
+          :org-id="organization.orgId"
+          :editable="organization.status === 'ACTIVE'"
+        />
+      </el-tab-pane>
       <el-tab-pane v-if="canManage" label="能力开通" name="capabilities">
         <OrganizationCapabilityPanel
           v-if="tab === 'capabilities'"
@@ -131,18 +150,48 @@
       <el-alert v-if="tableError" :title="tableError" type="error" :closable="false" />
       <el-table native-scrollbar v-if="tab === 'members'" :data="tableRows" empty-text="暂无成员">
         <el-table-column prop="name" label="姓名" min-width="100" />
-        <el-table-column prop="mobile" label="手机号" min-width="140" />
-        <el-table-column prop="roles" label="岗位" min-width="160" />
-        <el-table-column prop="teams" label="部门" min-width="110" />
-        <el-table-column label="状态" width="90"
+        <el-table-column prop="login_name" label="登录账号" min-width="155" show-overflow-tooltip />
+        <el-table-column
+          prop="mobile"
+          label="手机号"
+          :min-width="canUpdateMemberMobile ? 205 : 140"
+        >
+          <template #default="{ row }">
+            <span>{{ row.mobile || '未设置' }}</span>
+            <el-button
+              v-if="canEditMemberMobile(row)"
+              class="ml-8px"
+              type="primary"
+              link
+              :disabled="memberMobileSaving"
+              @click="openMemberMobile(row)"
+              >修改手机号</el-button
+            >
+          </template>
+        </el-table-column>
+        <el-table-column prop="roles" label="业务岗位" min-width="160" />
+        <el-table-column prop="teams" label="业务部门" min-width="110" />
+        <el-table-column label="账号状态" width="90"
           ><template #default="{ row }">{{
             row.status === 0 ? '正常' : '已停用'
           }}</template></el-table-column
         >
-        <el-table-column v-if="canCreditOrganization" label="操作" width="132" fixed="right">
+        <el-table-column
+          v-if="canManageFranchiseMembers || canCreditOrganization"
+          label="操作"
+          width="190"
+          fixed="right"
+        >
           <template #default="{ row }">
             <el-button
-              v-if="row.status === 0"
+              v-if="canManageFranchiseMembers"
+              type="primary"
+              link
+              @click="selectedMember = { userId: String(row.id), name: row.name }"
+              >管理任职</el-button
+            >
+            <el-button
+              v-if="canCreditOrganization && row.status === 0"
               type="primary"
               link
               @click="directCredit?.open(row.name)"
@@ -212,6 +261,67 @@
       />
     </div>
 
+    <FranchiseMemberAppointments
+      v-if="selectedMember && tab === 'members' && canManageFranchiseMembers"
+      :key="selectedMember.userId"
+      :org-id="organization.orgId"
+      :member="selectedMember"
+      @updated="refreshMembers"
+      @closed="selectedMember = null"
+      @manage-reserved="openOverview"
+    />
+
+    <el-dialog
+      :model-value="editingMemberMobile !== null"
+      title="修改员工手机号"
+      width="min(520px, 94vw)"
+      append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="!memberMobileSaving"
+      :show-close="!memberMobileSaving"
+      @close="closeMemberMobile"
+    >
+      <p>{{ editingMemberMobile?.name }} · {{ organization.orgName }}</p>
+      <p>当前登记手机号：{{ editingMemberMobile?.mobile || '未设置' }}</p>
+      <el-alert type="warning" :closable="false">
+        该员工在各门店和岗位共用这个手机号。改号后已有登录会失效，下次使用微信登录时需授权新手机号。
+      </el-alert>
+      <el-form
+        label-position="top"
+        class="action-form"
+        :disabled="memberMobileSaving"
+        @submit.prevent="saveMemberMobile"
+      >
+        <el-form-item label="手机号" :error="memberMobileError" required>
+          <el-input
+            v-model.trim="memberMobile"
+            maxlength="11"
+            inputmode="numeric"
+            autocomplete="off"
+            placeholder="请输入 11 位手机号"
+            @input="memberMobileError = ''"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button
+          v-if="memberMobileConflict"
+          :loading="memberMobileSaving"
+          @click="refreshMemberMobile"
+        >
+          刷新当前号码
+        </el-button>
+        <el-button :disabled="memberMobileSaving" @click="closeMemberMobile">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="memberMobileSaving"
+          :disabled="!canUpdateMemberMobile || !validMemberMobile || memberMobileConflict"
+          @click="saveMemberMobile"
+          >保存</el-button
+        >
+      </template>
+    </el-dialog>
+
     <el-dialog
       v-model="actionVisible"
       :title="actionName(action)"
@@ -257,14 +367,21 @@
 
 <script setup lang="ts">
 import { useMediaQuery } from '@vueuse/core'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/modules/user'
+import { checkPermi } from '@/utils/permission'
 import DirectCreditControl from '@/views/platform/org-points/DirectCreditControl.vue'
 import ResetAccountPassword from './ResetAccountPassword.vue'
 import { formatInteger } from '@/views/platform/org-points/int64'
 import OrganizationProfilePanel from './OrganizationProfilePanel.vue'
 import OrganizationCapabilityPanel from './OrganizationCapabilityPanel.vue'
+import FranchiseMemberAccount from './FranchiseMemberAccount.vue'
+import FranchiseMemberAppointments from './FranchiseMemberAppointments.vue'
+import { organizationBrandText } from './franchiseAccountForm'
+import FranchiseCustomers from './FranchiseCustomers.vue'
+import HeadquartersStaffAccount from './HeadquartersStaffAccount.vue'
+import { updateFranchiseMemberMobile } from '@/api/zs/franchise-people'
 import {
   getOrganizationOperationsAudit,
   type OrganizationProfile
@@ -276,17 +393,54 @@ import {
   type OrganizationDetail
 } from '@/api/zs/platform-org'
 
-const props = defineProps<{ detail: OrganizationDetail }>()
+const props = defineProps<{
+  detail: OrganizationDetail
+  initialTab?: 'overview' | 'members'
+  brandLocked?: boolean
+}>()
 const emit = defineEmits<{ changed: [value: OrganizationDetail] }>()
 const current = ref(props.detail)
 const organization = computed(() => current.value.organization)
-const canManage = computed(() => useUserStore().getRoles.includes('super_admin'))
-const canCreditOrganization = computed(
+const userStore = useUserStore()
+const canManage = computed(() => userStore.getRoles.includes('super_admin'))
+const canOpenHeadquartersAccount = computed(
+  () =>
+    canManage.value &&
+    organization.value.orgType === 'headquarters' &&
+    organization.value.status === 'ACTIVE' &&
+    (userStore.getPermissions.has('platform:org:onboard') || userStore.getPermissions.has('*:*:*'))
+)
+const canManageActiveStore = computed(
   () =>
     canManage.value &&
     organization.value.status === 'ACTIVE' &&
     organization.value.orgType === 'store'
 )
+const canCreditOrganization = canManageActiveStore
+const canManageFranchiseMembers = computed(
+  () =>
+    canManageActiveStore.value &&
+    (userStore.getPermissions.has('platform:org:onboard') || userStore.getPermissions.has('*:*:*'))
+)
+const canUpdateMemberMobile = computed(
+  () => canManageFranchiseMembers.value && checkPermi(['system:user:update'])
+)
+type MemberMobileRow = {
+  id: string
+  name: string
+  mobile: string | null
+  is_franchise_owner?: boolean
+}
+const editingMemberMobile = ref<MemberMobileRow | null>(null)
+const memberMobile = ref('')
+const memberMobileError = ref('')
+const memberMobileSaving = ref(false)
+const memberMobileConflict = ref(false)
+const validMemberMobile = computed(
+  () =>
+    /^1\d{10}$/.test(memberMobile.value) && memberMobile.value !== editingMemberMobile.value?.mobile
+)
+const selectedMember = ref<{ userId: string; name: string } | null>(null)
 const directCredit = ref<InstanceType<typeof DirectCreditControl> | null>(null)
 const region = computed(
   () =>
@@ -299,7 +453,7 @@ const memberTotal = ref<number | null>(null)
 const summaryError = ref('')
 const wideSummary = useMediaQuery('(min-width: 760px)')
 const summaryColumns = computed(() => (wideSummary.value ? 2 : 1))
-const tab = ref('overview')
+const tab = ref<string>(props.initialTab ?? 'overview')
 const tableTab = computed(() => ['members', 'points', 'generations', 'audits'].includes(tab.value))
 const tableRows = ref<Record<string, any>[]>([])
 const tableTotal = ref(0),
@@ -367,14 +521,21 @@ async function loadSummary() {
   summaryError.value = ''
   const results = await Promise.allSettled([
     getOrganizationPoints(organization.value.orgId),
-    getOrganizationSection(organization.value.orgId, 'members')
+    tab.value === 'members'
+      ? undefined
+      : getOrganizationSection(organization.value.orgId, 'members')
   ])
   if (results[0].status === 'fulfilled') points.value = results[0].value
   else summaryError.value = errorText(results[0].reason)
-  if (results[1].status === 'fulfilled') memberTotal.value = results[1].value.total
-  else summaryError.value = errorText(results[1].reason)
+  if (results[1].status === 'fulfilled') {
+    if (results[1].value) memberTotal.value = results[1].value.total
+  } else summaryError.value = errorText(results[1].reason)
 }
 function changeTab() {
+  if (tab.value !== 'members') {
+    selectedMember.value = null
+    editingMemberMobile.value = null
+  }
   page.value = 1
   generation++
   tableRows.value = []
@@ -382,9 +543,88 @@ function changeTab() {
   tableError.value = ''
   if (tableTab.value) void loadTable(tab.value)
 }
+function openOverview() {
+  selectedMember.value = null
+  tab.value = 'overview'
+  changeTab()
+}
 async function refreshPoints() {
   await loadSummary()
   if (tab.value === 'points') await loadTable('points')
+}
+async function refreshMembers() {
+  page.value = 1
+  await Promise.all([loadSummary(), loadTable('members')])
+}
+function canEditMemberMobile(member: MemberMobileRow) {
+  return canUpdateMemberMobile.value && member.is_franchise_owner === false
+}
+function openMemberMobile(member: MemberMobileRow) {
+  if (memberMobileSaving.value || !canEditMemberMobile(member)) return
+  memberMobileConflict.value = false
+  editingMemberMobile.value = member
+  memberMobile.value = member.mobile ?? ''
+  memberMobileError.value = ''
+}
+function closeMemberMobile() {
+  if (!memberMobileSaving.value) editingMemberMobile.value = null
+}
+async function refreshMemberMobile() {
+  const member = editingMemberMobile.value
+  if (!member || !memberMobileConflict.value || memberMobileSaving.value) return
+  memberMobileSaving.value = true
+  try {
+    const rows = await loadTable('members')
+    if (editingMemberMobile.value !== member) return
+    const latest = rows?.find((row) => row.id === member.id)
+    if (!latest || latest.is_franchise_owner !== false || !canUpdateMemberMobile.value) {
+      memberMobileError.value = '未能核对最新手机号，请重试或返回成员列表'
+      return
+    }
+    editingMemberMobile.value = {
+      id: member.id,
+      name: latest.name,
+      mobile: latest.mobile,
+      is_franchise_owner: false
+    }
+    memberMobileConflict.value = false
+    memberMobileError.value =
+      memberMobile.value === (latest.mobile ?? '') ? '当前号码已与输入一致，无需保存' : ''
+  } finally {
+    memberMobileSaving.value = false
+  }
+}
+async function saveMemberMobile() {
+  const member = editingMemberMobile.value
+  if (
+    !member ||
+    !canEditMemberMobile(member) ||
+    memberMobileSaving.value ||
+    !validMemberMobile.value ||
+    memberMobileConflict.value
+  )
+    return
+  memberMobileSaving.value = true
+  memberMobileError.value = ''
+  try {
+    await updateFranchiseMemberMobile(
+      organization.value.orgId,
+      member.id,
+      memberMobile.value,
+      member.mobile ?? ''
+    )
+    if (editingMemberMobile.value !== member) return
+    editingMemberMobile.value = null
+    ElMessage.success('手机号已修改')
+    if (tab.value === 'members') await loadTable('members')
+  } catch (error: any) {
+    if (editingMemberMobile.value === member) {
+      memberMobileConflict.value = Number(error?.code) === 412
+      memberMobileError.value = error?.msg || error?.message || '手机号保存失败，请重试'
+    }
+  } finally {
+    memberMobileSaving.value = false
+  }
 }
 async function loadTable(section: string) {
   if (!['members', 'points', 'generations', 'audits'].includes(section)) return
@@ -403,6 +643,8 @@ async function loadTable(section: string) {
     if (expected === generation) {
       tableRows.value = result.list
       tableTotal.value = result.total
+      if (section === 'members') memberTotal.value = result.total
+      return result.list
     }
   } catch (e) {
     if (expected === generation) tableError.value = errorText(e)
@@ -451,7 +693,13 @@ async function saveState() {
     saving.value = false
   }
 }
-onMounted(loadSummary)
+onMounted(() => {
+  void loadSummary()
+  if (tab.value === 'members') void loadTable(tab.value)
+})
+onBeforeUnmount(() => {
+  editingMemberMobile.value = null
+})
 </script>
 
 <style scoped>

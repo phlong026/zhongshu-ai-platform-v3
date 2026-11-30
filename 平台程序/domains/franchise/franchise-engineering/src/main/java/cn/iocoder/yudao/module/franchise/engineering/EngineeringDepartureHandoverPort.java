@@ -20,6 +20,8 @@ import static cn.iocoder.yudao.module.platform.org.enums.PlatformOrgErrorCodes.*
 /** 当前负责人仍掌握归档后催收等办理权，按项目承接，历史经办/完工/归档/延期记录保留。 */
 @Component
 public class EngineeringDepartureHandoverPort implements DepartureHandoverPort {
+    private static final Set<String> RECEIVER_ROLES = Set.of(FranchiseRoles.ENGINEER, FranchiseRoles.PROJECT_MANAGER);
+
 
     private static final String RESPONSIBILITY = """
             p.company_id = :org AND (p.manager_user_id = :from OR p.assigned_engineer_user_id = :from
@@ -46,11 +48,15 @@ public class EngineeringDepartureHandoverPort implements DepartureHandoverPort {
     }
 
     @Override
+    public Set<String> receiverRoleCodes() {
+        return RECEIVER_ROLES;
+    }
+
+    @Override
     public void validateReceiver(long toUserId, long orgId) {
         boolean valid = staffPosts.listActivePosts(toUserId).stream()
                 .filter(p -> p.getOrgId() == orgId)
-                .filter(p -> FranchiseRoles.ENGINEER.equals(p.getRoleCode())
-                        || FranchiseRoles.PROJECT_MANAGER.equals(p.getRoleCode()))
+                .filter(p -> RECEIVER_ROLES.contains(p.getRoleCode()))
                 .anyMatch(p -> staffPosts.findActivePost(toUserId, p.getId()).isPresent());
         if (!valid) throw exception(HANDOVER_TARGET_ROLE_MISMATCH);
     }

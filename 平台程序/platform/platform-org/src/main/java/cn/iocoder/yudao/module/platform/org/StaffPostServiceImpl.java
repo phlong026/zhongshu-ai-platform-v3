@@ -5,6 +5,7 @@ import jakarta.annotation.Resource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
@@ -94,10 +95,14 @@ public class StaffPostServiceImpl implements StaffPostService {
 
     private void revokePost(long postId, long operatorUserId, boolean headquarters) {
         StaffPostDO post = lockRevocablePost(postId, headquarters);
-        staffPostMapper.updateById(new StaffPostDO().setId(postId).setStatus(StaffPostDO.STATUS_REVOKED)
-                .setRevokedAt(OffsetDateTime.now()).setRevokedBy(operatorUserId));
+        markRevoked(postId, operatorUserId);
         syncUserRoles(post.getUserId());
         walletSessionRevocation.ifAvailable(cb -> cb.revokeForUserOrgs(post.getUserId(), List.of(post.getOrgId())));
+    }
+
+    private void markRevoked(long postId, long operatorUserId) {
+        staffPostMapper.updateById(new StaffPostDO().setId(postId).setStatus(StaffPostDO.STATUS_REVOKED)
+                .setRevokedAt(OffsetDateTime.now()).setRevokedBy(operatorUserId));
     }
 
     @Override
@@ -106,20 +111,89 @@ public class StaffPostServiceImpl implements StaffPostService {
         return lockRevocablePost(postId, false);
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public StaffPostDO lockEmployeePostInOrg(long orgId, long postId) {
+        return lockEmployeePost(orgId, postId).post();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public void replaceEmployeePostInOrg(long orgId, long postId, String roleCode, Long teamId, long operatorUserId) {
+        LockedPost locked = lockEmployeePost(orgId, postId);
+        StaffPostDO previous = locked.post();
+        if (!MemberRolePolicy.isEmployeeRole(roleCode)) {
+            throw exception(STAFF_RESERVED_ROLE);
+        }
+        if (Objects.equals(previous.getRoleCode(), roleCode) && Objects.equals(previous.getTeamId(), teamId)) {
+            return;
+        }
+        if (!systemDirectory.userUsable(previous.getUserId())) {
+            throw exception(STAFF_GLOBAL_RESUME_FORBIDDEN);
+        }
+        if (teamId != null) {
+            OrgUnitDO team = orgUnitMapper.selectById(teamId);
+            if (team == null || team.isOrg() || team.getOrgId() != orgId
+                    || !team.isActive() || systemDirectory.deptUnavailable(teamId)) {
+                throw exception(TEAM_NOT_IN_ORG);
+            }
+            PostTemplateDO template = postTemplateMapper.selectById(roleCode);
+            if (template == null) throw exception(POST_TEMPLATE_NOT_FOUND);
+            if (!MemberRolePolicy.allowsTeamLine(template.getLine(), team.getLine())) {
+                throw exception(POST_TEAM_LINE_MISMATCH);
+            }
+        }
+
+        if (!systemDirectory.lockEnabledRoleForAssignment(roleCode)) {
+            throw exception(ROLE_NOT_CONFIGURED).setMessage("所选员工岗位对应的角色未启用");
+        }
+        StaffPostDO replacement = new StaffPostDO().setUserId(previous.getUserId()).setRoleCode(roleCode);
+        if (!isEffectiveManager(replacement)) {
+            requireRevocable(locked.org(), locked.activePosts(), List.of(previous), false);
+        }
+        // 同岗换团队也保留旧记录，唯一索引要求旧任职先撤销。新任职失败会一并回滚。
+        markRevoked(postId, operatorUserId);
+        assignPost(previous.getUserId(), orgId, roleCode, teamId, operatorUserId);
+        walletSessionRevocation.ifAvailable(cb -> cb.revokeForUserOrgs(previous.getUserId(), List.of(orgId)));
+    }
+
+    private record LockedPost(OrgUnitDO org, List<StaffPostDO> activePosts, StaffPostDO post) {
+    }
+
+    private LockedPost lockEmployeePost(long orgId, long postId) {
+        LockedPost locked = lockActivePost(postId, orgId);
+        if (!locked.org().isActive() || systemDirectory.deptUnavailable(orgId)) {
+            throw exception(ORG_DISABLED);
+        }
+        if (!MemberRolePolicy.isEmployeeRole(locked.post().getRoleCode())) {
+            throw exception(STAFF_RESERVED_ROLE);
+        }
+        return locked;
+    }
+
     private StaffPostDO lockRevocablePost(long postId, boolean headquarters) {
+        LockedPost locked = lockActivePost(postId, null);
+        requireRevocable(locked.org(), locked.activePosts(), List.of(locked.post()), headquarters);
+        return locked.post();
+    }
+
+    private LockedPost lockActivePost(long postId, Long expectedOrgId) {
         StaffPostDO probe = staffPostMapper.selectById(postId);
-        if (probe == null) {
+        if (probe == null || expectedOrgId != null && !expectedOrgId.equals(probe.getOrgId())) {
             throw exception(POST_NOT_FOUND);
         }
-        // 沿用用户→组织锁序；组织锁串行化不同用户的撤权，锁查询同时清除 MyBatis 旧快照。
+        // 用户行在组织锁之前持有。替换需要重新指派，提前锁此用户的全部任职行。
         staffPostMapper.lockUserAdvisoryForWrite(probe.getUserId());
-        staffPostMapper.lockPostForUpdate(postId);
+        if (expectedOrgId != null) {
+            staffPostMapper.lockUserPostsForUpdate(probe.getUserId());
+        } else {
+            staffPostMapper.lockPostForUpdate(postId);
+        }
         OrgUnitDO org = lockRevocationOrg(probe.getOrgId());
         List<StaffPostDO> activePosts = staffPostMapper.selectActiveByOrg(org.getDeptId());
         StaffPostDO post = activePosts.stream().filter(p -> p.getId() == postId).findFirst()
                 .orElseThrow(() -> exception(POST_NOT_FOUND));
-        requireRevocable(org, activePosts, List.of(post), headquarters);
-        return post;
+        return new LockedPost(org, activePosts, post);
     }
 
     @Override
@@ -204,7 +278,7 @@ public class StaffPostServiceImpl implements StaffPostService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void revokeAllInOrg(long userId, long orgId, long operatorUserId) {
-        List<StaffPostDO> actives = lockRevocablePostsInOrg(userId, orgId);
+        List<StaffPostDO> actives = lockRevocablePostsInOrg(userId, orgId, false);
         if (actives.isEmpty()) {
             return; // 本组织无有效任职：幂等返回
         }
@@ -219,15 +293,32 @@ public class StaffPostServiceImpl implements StaffPostService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void validateRevokeAllInOrg(long userId, long orgId) {
-        lockRevocablePostsInOrg(userId, orgId);
+        lockRevocablePostsInOrg(userId, orgId, false);
     }
 
-    private List<StaffPostDO> lockRevocablePostsInOrg(long userId, long orgId) {
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public void validateActiveStoreHandover(long userId, long orgId) {
+        lockRevocablePostsInOrg(userId, orgId, true);
+    }
+
+    private List<StaffPostDO> lockRevocablePostsInOrg(long userId, long orgId, boolean activeStoreRequired) {
         staffPostMapper.lockUserAdvisoryForWrite(userId);
         staffPostMapper.lockUserPostsForUpdate(userId);
         OrgUnitDO org = lockRevocationOrg(orgId);
+        if (activeStoreRequired) {
+            if (!"store".equals(org.getOrgType())) {
+                throw exception(ORG_NOT_FOUND);
+            }
+            if (!org.isActive() || systemDirectory.deptUnavailable(orgId)) {
+                throw exception(ORG_DISABLED);
+            }
+        }
         List<StaffPostDO> activePosts = staffPostMapper.selectActiveByOrg(orgId);
         List<StaffPostDO> removed = activePosts.stream().filter(p -> p.getUserId() == userId).toList();
+        if (activeStoreRequired && removed.isEmpty()) {
+            throw exception(HANDOVER_SOURCE_NO_POST).setMessage("该员工在本门店已无有效任职，请刷新成员列表");
+        }
         requireRevocable(org, activePosts, removed, false);
         return removed;
     }

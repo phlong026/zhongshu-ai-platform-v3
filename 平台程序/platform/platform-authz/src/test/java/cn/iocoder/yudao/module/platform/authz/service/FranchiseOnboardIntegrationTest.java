@@ -60,6 +60,7 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
 
     @Resource private FranchiseOnboardService service;
     @Resource private StaffAccountOnboardService staffAccounts;
+    @Resource private cn.iocoder.yudao.module.platform.org.OrgService orgs;
     @Resource private Directory directory;
     @Resource private JdbcTemplate jdbc;
     @Resource private RegisteredCompanies registeredCompanies;
@@ -76,6 +77,12 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
         jdbc.update("INSERT INTO pf_post_template(role_code, domain, org_types, line, lead) VALUES ('sales','test','store','sales',FALSE),('finance','test','store','finance',FALSE) ON CONFLICT DO NOTHING");
         directory.roleIdsByCode.put("sales", 502L);
         directory.roleIdsByCode.put("finance", 503L);
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        jdbc.execute("ALTER TABLE system_role ADD COLUMN IF NOT EXISTS deleted int2 DEFAULT 0");
+        jdbc.update("""
+                INSERT INTO system_role(id,name,code,status,tenant_id)
+                VALUES(?,'业务员','sales',0,?),(?,'财务专员','finance',0,?)
+                """, tenant * 100 + 51, tenant, tenant * 100 + 52, tenant);
     }
     @AfterEach void clearTenant() { TenantContextHolder.clear(); }
 
@@ -121,16 +128,26 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
 
     @Test
     void opensSingleUserAndOnlyReturnsInitialPasswordOnce() {
+        var preview = service.preview("合家美宅", "江西省", "南昌市", "高新区", "李忠", null, null);
+        assertThat(preview.ownerName()).isEqualTo("李忠");
         var first = open("李忠", "13800100001");
+        assertThat(first.ownerName()).isEqualTo("李忠");
+        assertThat(first.loginName()).isEqualTo(preview.loginName());
         assertThat(first.loginName()).isEqualTo("hjmz-jxnc-gaoxin");
         assertThat(first.orgName()).isEqualTo("合家美宅-江西南昌-高新-李忠");
         assertThat(first.initialPassword()).hasSize(16);
         assertThat(directory.passwords.get(first.adminUserId())).isEqualTo(first.initialPassword());
         assertThat(first.requiresPasswordChange()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT user_id FROM pf_franchise_account WHERE account_id=?", Long.class, first.accountId()))
+                .isEqualTo(first.adminUserId());
+        assertThat(jdbc.queryForObject("SELECT role_code FROM pf_staff_post WHERE id=? AND user_id=? AND org_id=?",
+                String.class, first.postId(), first.adminUserId(), first.orgId())).isEqualTo("boss");
         var repeated = open("李忠", "13800100001");
         assertThat(repeated.orgId()).isEqualTo(first.orgId());
         assertThat(repeated.adminUserId()).isEqualTo(first.adminUserId());
         assertThat(repeated.accountId()).isEqualTo(first.accountId());
+        assertThat(repeated.ownerName()).isEqualTo(first.ownerName());
+        assertThat(repeated.loginName()).isEqualTo(first.loginName());
         assertThat(repeated.initialPassword()).isNull();
         assertThat(repeated.reusedUser()).isTrue();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pf_franchise_account WHERE account_id=?", Integer.class, first.accountId())).isEqualTo(1);
@@ -201,6 +218,7 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
                 boss.adminUserId(), boss.postId());
         assertThat(employee.userId()).isNotEqualTo(boss.adminUserId());
         assertThat(employee.loginName()).isEqualTo("zhangsan");
+        assertThat(staffAccounts.loginNamesInOrg(boss.orgId())).containsEntry(employee.userId(), employee.loginName());
         assertThat(employee.initialPassword()).hasSize(16).isNotEqualTo("zhangsan123");
         assertThat(employee.orgName()).isEqualTo(boss.orgName());
         assertThat(employee.aliases()).contains("zhangsan", "zs");
@@ -232,6 +250,96 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
         assertThatThrownBy(() -> staffAccounts.open(boss.orgId(), null, "新老板", "13900100004", "boss", null,
                 boss.adminUserId(), boss.postId())).hasMessageContaining("总部");
         assertThat(directory.userIdByMobile("13900100004")).isNull();
+    }
+
+    @Test
+    void headquartersCanOpenStoreEmployeeWithoutTakingAStorePost() {
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        var boss = open("总部开户测试", "13800101200");
+        long store = boss.orgId();
+        addDepartment(store, tenant, "授权门店");
+        long team = orgs.createTeam(store, null, "业务部", "sales");
+        addDepartment(team, tenant, "业务部");
+
+        var options = staffAccounts.headquartersMemberOptions(store);
+        assertThat(options.roles()).extracting(StaffAccountOnboardService.MemberRole::roleCode)
+                .contains("sales").doesNotContain("boss", "owner");
+        assertThat(options.teams()).containsExactly(
+                new StaffAccountOnboardService.MemberTeam(Long.toString(team), Long.toString(store), "业务部", "sales"));
+
+        var employee = staffAccounts.openNewFromHeadquarters(store, "甲进", "13900101200", "sales", team, 99);
+        assertThat(employee.initialPassword()).hasSize(16);
+        assertThat(employee.loginName()).isEqualTo("jiajin");
+        assertThat(employee.teamId()).isEqualTo(team);
+        assertThatThrownBy(() -> staffAccounts.openNewFromHeadquarters(
+                store, "错录姓名", "13900101200", "finance", null, 99)).hasMessageContaining("选择已有人员");
+        assertThat(jdbc.queryForList("SELECT role_code FROM pf_staff_post WHERE user_id=? AND org_id=?",
+                String.class, employee.userId(), store)).containsExactly("sales");
+        assertThatThrownBy(() -> staffAccounts.openExistingFromHeadquarters(store, employee.userId(), "finance", team, 99))
+                .hasMessageContaining("部门与岗位条线不匹配");
+        assertThat(jdbc.queryForObject("SELECT created_by FROM pf_staff_post WHERE id=?", Long.class, employee.postId()))
+                .isEqualTo(99);
+        var repeat = staffAccounts.openExistingFromHeadquarters(store, employee.userId(), "sales", team, 99);
+        assertThat(repeat.postId()).isEqualTo(employee.postId());
+        assertThat(repeat.initialPassword()).isNull();
+        assertThat(repeat.reusedUser()).isTrue();
+        assertThat(staffAccounts.loginNamesInOrg(store)).containsEntry(employee.userId(), employee.loginName());
+        var fromBoss = staffAccounts.open(store, employee.userId(), employee.name(), employee.mobile(), "sales", team,
+                boss.adminUserId(), boss.postId());
+        assertThat(fromBoss.accountId()).isEqualTo(employee.accountId());
+        assertThat(fromBoss.initialPassword()).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE tenant_id=? AND org_id=? AND user_id=?",
+                Long.class, tenant, store, employee.userId())).isEqualTo(1);
+
+        jdbc.update("UPDATE pf_franchise_account SET user_id=? WHERE account_id=?", employee.userId(), boss.accountId());
+        var afterHandover = staffAccounts.openFromHeadquarters(store, "甲进", "13900101200", "sales", team, 99);
+        assertThat(afterHandover.accountId()).isEqualTo(employee.accountId());
+        assertThat(afterHandover.loginName()).isEqualTo(employee.loginName());
+        assertThat(afterHandover.initialPassword()).isNull();
+    }
+
+    @Test
+    void headquartersRejectsOtherTenantInactiveStoreNonStoreAndOutOfScopeTeamBeforeOpening() {
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        long store = open("总部范围测试", "13800101201").orgId();
+        addDepartment(store, tenant + 1, "其他租户门店");
+        String mobile = "13900101201";
+
+        assertThatThrownBy(() -> staffAccounts.headquartersMemberOptions(store)).hasMessageContaining("门店");
+        assertThatThrownBy(() -> staffAccounts.openFromHeadquarters(store, "测试", mobile, "sales", null, 99))
+                .hasMessageContaining("门店");
+
+        jdbc.update("UPDATE system_dept SET tenant_id=?,status=1 WHERE id=?", tenant, store);
+        assertThatThrownBy(() -> staffAccounts.openFromHeadquarters(store, "测试", mobile, "sales", null, 99))
+                .hasMessageContaining("门店");
+        jdbc.update("UPDATE system_dept SET status=0 WHERE id=?", store);
+        jdbc.update("INSERT INTO pf_org_type(code,domain,name) VALUES('headquarters','test','总部') ON CONFLICT DO NOTHING");
+        long headquarters = orgs.createOrg("headquarters", "总部组织", null);
+        addDepartment(headquarters, tenant, "总部组织");
+        long foreignTeam = orgs.createTeam(headquarters, null, "总部团队", "sales");
+        addDepartment(foreignTeam, tenant, "总部团队");
+
+        assertThatThrownBy(() -> staffAccounts.openFromHeadquarters(headquarters, "测试", mobile, "sales", null, 99))
+                .hasMessageContaining("门店");
+        assertThatThrownBy(() -> staffAccounts.openFromHeadquarters(store, "测试", mobile, "sales", foreignTeam, 99))
+                .hasMessageContaining("团队");
+        assertThatThrownBy(() -> staffAccounts.openFromHeadquarters(store, "测试", mobile, "boss", null, 99))
+                .hasMessageContaining("员工岗位");
+        assertThatThrownBy(() -> staffAccounts.openFromHeadquarters(store, "测试", mobile, "unknown", null, 99))
+                .hasMessageContaining("岗位");
+        assertThat(directory.userIdByMobile(mobile)).isNull();
+
+        long admin = directory.createUser("平台管理员", mobile, headquarters);
+        directory.roleIdsByCode.put("super_admin", 504L);
+        directory.replaceUserRoles(admin, java.util.Set.of(504L));
+        assertThatThrownBy(() -> staffAccounts.openFromHeadquarters(store, "平台管理员", mobile, "sales", null, 99))
+                .hasMessageContaining("平台管理员");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_staff_post WHERE user_id=?", Long.class, admin))
+                .isZero();
+    }
+
+    private void addDepartment(long department, long tenant, String name) {
+        jdbc.update("INSERT INTO system_dept(id,name,tenant_id) VALUES(?,?,?)", department, name, tenant);
     }
 
     @Test

@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.platform.org.StaffImportService;
 import cn.iocoder.yudao.module.platform.org.StaffPostService;
 import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import cn.iocoder.yudao.module.platform.org.dal.OrgUnitMapper;
+import cn.iocoder.yudao.module.platform.org.dal.StaffPostMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -66,7 +67,9 @@ class StaffImportControllerConditionalTest {
                     .withBean(CurrentPost.class, () -> mock(CurrentPost.class))
                     .withBean(StaffPostService.class, () -> mock(StaffPostService.class))
                     .withBean(SystemDirectory.class, () -> mock(SystemDirectory.class))
+                    .withBean(OrgService.class, () -> mock(OrgService.class))
                     .withBean(OrgUnitMapper.class, () -> mock(OrgUnitMapper.class))
+                    .withBean(StaffPostMapper.class, () -> mock(StaffPostMapper.class))
                     .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
                     .withBean(FranchiseAccountNaming.class, () -> mock(FranchiseAccountNaming.class))
                     .withBean(StaffAccountOnboardService.class, () -> mock(StaffAccountOnboardService.class))

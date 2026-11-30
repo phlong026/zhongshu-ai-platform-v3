@@ -69,7 +69,7 @@
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="岗位">
+          <el-form-item :label="headquartersContext ? '内部岗位' : '岗位'">
             <el-select v-model="formData.postIds" multiple placeholder="请选择">
               <el-option
                 v-for="item in postList"
@@ -81,6 +81,19 @@
           </el-form-item>
         </el-col>
       </el-row>
+      <el-form-item v-if="showBusinessAssignments" label="业务任职">
+        <span v-if="businessAssignmentsLoading">正在加载业务任职…</span>
+        <span v-else-if="businessAssignmentsError" role="status">{{
+          businessAssignmentsError
+        }}</span>
+        <span v-else-if="businessAssignments.length === 0">暂无有效任职</span>
+        <ul v-else class="m-0 max-h-40 list-none overflow-auto p-0">
+          <li v-for="assignment in businessAssignments" :key="assignment.postId">
+            <span>{{ assignment.orgName }} · {{ assignment.roleName }}</span>
+            <span v-if="assignment.teamName"> · {{ assignment.teamName }}</span>
+          </li>
+        </ul>
+      </el-form-item>
       <el-row>
         <el-col :span="24">
           <el-form-item label="备注">
@@ -98,13 +111,16 @@
 <script lang="ts" setup>
 import { DICT_TYPE, getIntDictOptions } from '@/utils/dict'
 import { CommonStatusEnum } from '@/utils/constants'
+import { checkPermi } from '@/utils/permission'
 import { defaultProps, handleTree } from '@/utils/tree'
 import * as PostApi from '@/api/system/post'
 import * as DeptApi from '@/api/system/dept'
 import * as UserApi from '@/api/system/user'
+import { getUserAssignments, type UserBusinessAssignment } from '@/api/zs/platform-org'
 import { FormRules } from 'element-plus'
 
 defineOptions({ name: 'SystemUserForm' })
+const props = defineProps<{ headquartersContext?: boolean }>()
 
 const { t } = useI18n() // 国际化
 const message = useMessage() // 消息弹窗
@@ -150,25 +166,62 @@ const formRef = ref() // 表单 Ref
 const deptList = ref<Tree[]>([]) // 树形结构
 const postList = ref([] as PostApi.PostVO[]) // 岗位列表
 
+const showBusinessAssignments = computed(
+  () =>
+    props.headquartersContext === true &&
+    formType.value === 'update' &&
+    checkPermi(['system:user:query']) &&
+    checkPermi(['platform:org:onboard'])
+)
+const businessAssignments = ref<UserBusinessAssignment[]>([])
+const businessAssignmentsLoading = ref(false)
+const businessAssignmentsError = ref('')
+let dialogGeneration = 0
+
+async function loadBusinessAssignments(userId: number | string, isCurrentDialog: () => boolean) {
+  businessAssignmentsLoading.value = true
+  try {
+    const assignments = await getUserAssignments(userId)
+    if (isCurrentDialog()) businessAssignments.value = assignments
+  } catch {
+    if (isCurrentDialog()) businessAssignmentsError.value = '业务任职加载失败，请重新打开查看'
+  } finally {
+    if (isCurrentDialog()) businessAssignmentsLoading.value = false
+  }
+}
+
 /** 打开弹窗 */
 const open = async (type: string, id?: number) => {
+  const generation = ++dialogGeneration
+  const isCurrentDialog = () => dialogVisible.value && dialogGeneration === generation
   dialogVisible.value = true
   dialogTitle.value = t('action.' + type)
   formType.value = type
   resetForm()
+  businessAssignments.value = []
+  businessAssignmentsLoading.value = false
+  businessAssignmentsError.value = ''
   // 修改时，设置数据
   if (id) {
     formLoading.value = true
+    if (showBusinessAssignments.value) void loadBusinessAssignments(id, isCurrentDialog)
     try {
-      formData.value = await UserApi.getUser(id)
+      const user = await UserApi.getUser(id)
+      if (!isCurrentDialog()) return
+      formData.value = user
     } finally {
-      formLoading.value = false
+      if (isCurrentDialog()) formLoading.value = false
     }
+  } else {
+    formLoading.value = false
   }
   // 加载部门树
-  deptList.value = handleTree(await DeptApi.getSimpleDeptList())
+  const departments = await DeptApi.getSimpleDeptList()
+  if (!isCurrentDialog()) return
+  deptList.value = handleTree(departments)
   // 加载岗位列表
-  postList.value = await PostApi.getSimplePostList()
+  const posts = await PostApi.getSimplePostList()
+  if (isCurrentDialog()) postList.value = posts
 }
 defineExpose({ open }) // 提供 open 方法，用于打开弹窗
 

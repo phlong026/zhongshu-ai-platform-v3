@@ -220,3 +220,21 @@ jobs:
           retention-days: 7
           compression-level: 0
           if-no-files-found: error
+      - name: Store slim delivery for production rollout
+        run: |
+          mkdir -p "$RUNNER_TEMP/delivery-lite"
+          tar -xzf "$RUNNER_TEMP/delivery/zhongshu-paired-release.tar.gz" -C "$RUNNER_TEMP/delivery-lite" platform.jar web manifest.json
+          tar -czf "$RUNNER_TEMP/delivery-lite/admin-web.tgz" -C "$RUNNER_TEMP/delivery-lite/web/admin" .
+          rm -rf "$RUNNER_TEMP/delivery-lite/web"
+          cp "$RUNNER_TEMP"/delivery/SHA256SUMS "$RUNNER_TEMP"/delivery/*.json "$RUNNER_TEMP/delivery-lite/"
+          test -s "$RUNNER_TEMP/delivery-lite/platform.jar"
+          test -s "$RUNNER_TEMP/delivery-lite/admin-web.tgz"
+          test -s "$RUNNER_TEMP/delivery-lite/manifest.json"
+      - name: Upload slim delivery
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: delivery-lite
+          path: ${{ runner.temp }}/delivery-lite/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

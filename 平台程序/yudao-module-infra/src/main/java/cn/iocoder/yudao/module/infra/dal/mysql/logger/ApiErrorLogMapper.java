@@ -27,6 +27,7 @@ public interface ApiErrorLogMapper extends BaseMapperX<ApiErrorLogDO> {
                 .likeIfPresent(ApiErrorLogDO::getRequestUrl, reqVO.getRequestUrl())
                 .betweenIfPresent(ApiErrorLogDO::getExceptionTime, reqVO.getExceptionTime())
                 .eqIfPresent(ApiErrorLogDO::getProcessStatus, reqVO.getProcessStatus())
+                .likeRightIfPresent(ApiErrorLogDO::getTraceId, reqVO.getTraceId())
                 .orderByDesc(ApiErrorLogDO::getId)
         );
     }
@@ -38,7 +39,8 @@ public interface ApiErrorLogMapper extends BaseMapperX<ApiErrorLogDO> {
      * @param limit      删除条数，防止一次删除太多
      * @return 删除条数
      */
-    @Delete("DELETE FROM infra_api_error_log WHERE create_time < #{createTime} LIMIT #{limit}")
+    // 用子查询限定条数：PostgreSQL 不支持 DELETE ... LIMIT
+    @Delete("DELETE FROM infra_api_error_log WHERE id IN (SELECT id FROM infra_api_error_log WHERE create_time < #{createTime} ORDER BY id LIMIT #{limit})")
     Integer deleteByCreateTimeLt(@Param("createTime") LocalDateTime createTime, @Param("limit") Integer limit);
 
 }

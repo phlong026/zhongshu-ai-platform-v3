@@ -1,6 +1,4 @@
 <template>
-  <doc-alert title="系统日志" url="https://doc.iocoder.cn/system-log/" />
-
   <ContentWrap>
     <!-- 搜索工作栏 -->
     <el-form
@@ -11,6 +9,15 @@
       label-position="top"
       label-width="68px"
     >
+      <el-form-item label="请求编号" prop="traceId">
+        <el-input
+          v-model="queryParams.traceId"
+          placeholder="输入编号前缀即可"
+          clearable
+          @keyup.enter="handleQuery"
+          class="!w-240px"
+        />
+      </el-form-item>
       <el-form-item label="用户编号" prop="userId">
         <el-input
           v-model="queryParams.userId"
@@ -47,7 +54,7 @@
       <el-form-item label="请求路径" prop="requestUrl">
         <el-input
           v-model="queryParams.requestUrl"
-          placeholder="如 /design/，清空查看全部"
+          placeholder="如 /platform/，清空查看全部"
           clearable
           @keyup.enter="handleQuery"
           class="!w-240px"
@@ -104,6 +111,7 @@
       :data="list"
     >
       <el-table-column label="日志编号" align="center" prop="id" min-width="110" />
+      <el-table-column label="请求编号" align="center" prop="traceId" width="170" show-overflow-tooltip />
       <el-table-column label="用户编号" align="center" prop="userId" min-width="130" />
       <el-table-column label="用户类型" align="center" prop="userType" min-width="140">
         <template #default="scope">
@@ -212,8 +220,8 @@ const queryParams = reactive({
   userId: null,
   userType: null,
   applicationName: null,
-  // 本项目业务接口全部位于 /design/ 前缀下；默认只看项目相关错误，清空可查框架全部日志
-  requestUrl: '/design/',
+  requestUrl: null,
+  traceId: null,
   processStatus: null,
   exceptionTime: []
 })

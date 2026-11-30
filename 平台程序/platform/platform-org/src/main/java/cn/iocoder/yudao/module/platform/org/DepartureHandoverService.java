@@ -21,6 +21,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -103,7 +106,14 @@ public class DepartureHandoverService {
 
     /** 普通单岗撤销：不能跳过员工仍承担的责任，提交后复用现有残留复核。 */
     public void revokePost(long postId, long operatorUserId) {
-        StaffPostDO post = self.revokePostInNewTransaction(postId, operatorUserId);
+        verifyPostRevocation(self.revokePostInNewTransaction(postId, operatorUserId), operatorUserId);
+    }
+
+    public void revokePostInOrg(long orgId, long postId, long operatorUserId) {
+        verifyPostRevocation(self.revokePostInOrgInNewTransaction(orgId, postId, operatorUserId), operatorUserId);
+    }
+
+    private void verifyPostRevocation(StaffPostDO post, long operatorUserId) {
         if (!verifyResidualAfterCommit(post.getOrgId(), post.getUserId(), operatorUserId)) {
             throw exception(PlatformOrgErrorCodes.STAFF_POST_REVOKED_VERIFY_REQUIRED);
         }
@@ -111,25 +121,64 @@ public class DepartureHandoverService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public StaffPostDO revokePostInNewTransaction(long postId, long operatorUserId) {
-        StaffPostDO post = staffPostService.validateRevokePost(postId);
-        Map<String, DepartureHandoverPort> byDomain = portsByDomainOrThrow();
-        if (!byDomain.keySet().containsAll(KNOWN_DOMAINS.stream().map(KnownDomain::domain).toList())) {
-            throw exception(PlatformOrgErrorCodes.STAFF_HANDOVER_UNCONFIRMED);
+        return revokeLockedPost(staffPostService.validateRevokePost(postId), operatorUserId);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public StaffPostDO revokePostInOrgInNewTransaction(long orgId, long postId, long operatorUserId) {
+        return revokeLockedPost(staffPostService.lockEmployeePostInOrg(orgId, postId), operatorUserId);
+    }
+
+    private StaffPostDO revokeLockedPost(StaffPostDO post, long operatorUserId) {
+        requireNoInFlight(post);
+        staffPostService.revokePost(post.getId(), operatorUserId);
+        return post;
+    }
+
+    public void adjustPostInOrg(long orgId, long postId, String roleCode, Long teamId, long operatorUserId) {
+        var previous = self.adjustPostInOrgInNewTransaction(orgId, postId, roleCode, teamId, operatorUserId);
+        if (previous.isPresent() && !verifyResidualAfterCommit(orgId, previous.get().getUserId(), operatorUserId)) {
+            throw exception(PlatformOrgErrorCodes.STAFF_POST_REVOKED_VERIFY_REQUIRED)
+                    .setMessage("岗位已调整，但在途复核未完成，请核对待分配清单");
         }
-        // Port 的现有边界是员工/组织，兼岗时保守核验该员工全部在途责任，不猜测岗位归属。
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public Optional<StaffPostDO> adjustPostInOrgInNewTransaction(long orgId, long postId, String roleCode,
+                                                                 Long teamId, long operatorUserId) {
+        StaffPostDO previous = staffPostService.lockEmployeePostInOrg(orgId, postId);
+        if (!MemberRolePolicy.isEmployeeRole(roleCode)) {
+            throw exception(PlatformOrgErrorCodes.STAFF_RESERVED_ROLE);
+        }
+        if (Objects.equals(previous.getRoleCode(), roleCode) && Objects.equals(previous.getTeamId(), teamId)) {
+            return Optional.empty();
+        }
+        requireNoInFlight(previous);
+        staffPostService.replaceEmployeePostInOrg(orgId, postId, roleCode, teamId, operatorUserId);
+        return Optional.of(previous);
+    }
+
+    private void requireNoInFlight(StaffPostDO post) {
+        Map<String, DepartureHandoverPort> byDomain = portsByDomainOrThrow();
+        requireIntegratedHandoverDomains(byDomain);
+        // Port 按员工和组织核验，兼岗时保守检查该员工在本组织的全部责任。
         for (DepartureHandoverPort port : byDomain.values()) {
             long inFlight;
             try {
                 inFlight = port.scanInFlight(post.getUserId(), post.getOrgId());
             } catch (Exception error) {
-                log.warn("[revokePost][在途核验失败 postId={} domain={}]", postId, port.domain(), error);
+                log.warn("[requireNoInFlight][在途核验失败 postId={} domain={}]", post.getId(), port.domain(), error);
                 throw exception(PlatformOrgErrorCodes.STAFF_HANDOVER_UNCONFIRMED);
             }
             if (inFlight < 0) throw exception(PlatformOrgErrorCodes.STAFF_HANDOVER_UNCONFIRMED);
             if (inFlight > 0) throw exception(PlatformOrgErrorCodes.STAFF_HANDOVER_REQUIRED);
         }
-        staffPostService.revokePost(postId, operatorUserId);
-        return post;
+    }
+
+    private void requireIntegratedHandoverDomains(Map<String, DepartureHandoverPort> byDomain) {
+        if (!byDomain.keySet().containsAll(KNOWN_DOMAINS.stream().map(KnownDomain::domain).toList())) {
+            throw exception(PlatformOrgErrorCodes.STAFF_HANDOVER_UNCONFIRMED);
+        }
     }
 
     // ===================== 正常离职交接（含补交接） =====================
@@ -152,6 +201,12 @@ public class DepartureHandoverService {
         return List.copyOf(items);
     }
 
+    public Map<String, Set<String>> receiverRoleCodesByDomain() {
+        Map<String, Set<String>> roles = new LinkedHashMap<>();
+        portsByDomainOrThrow().forEach((domain, port) -> roles.put(domain, port.receiverRoleCodes()));
+        return roles;
+    }
+
     private HandoverItem previewDomain(DepartureHandoverPort port, long orgId, long fromUserId) {
         long count = confirmedInFlight(port, orgId, fromUserId);
         return new HandoverItem(port.domain(), port.label(), count, 0, count > 0 ? ST_PENDING_UNASSIGNED
@@ -171,6 +226,23 @@ public class DepartureHandoverService {
         return result;
     }
 
+    /** 总部成员页处理现有任职；门店状态和任职资格在写事务内复核。 */
+    public HandoverResult handoverActiveStore(long orgId, long fromUserId, Map<String, Long> receivers,
+                                               long operatorUserId) {
+        HandoverResult result = self.handoverInActiveStoreTransaction(orgId, fromUserId, receivers, operatorUserId);
+        if (!verifyResidualAfterCommit(orgId, fromUserId, operatorUserId)) {
+            throw exception(PlatformOrgErrorCodes.STAFF_POST_REVOKED_VERIFY_REQUIRED)
+                    .setMessage("离职交接已完成，但在途复核未完成，请核对待分配清单");
+        }
+        return result;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public HandoverResult handoverInActiveStoreTransaction(long orgId, long fromUserId, Map<String, Long> receivers,
+                                                            long operatorUserId) {
+        return handoverWithLockedScope(orgId, fromUserId, null, receivers, operatorUserId, true);
+    }
+
     /** 保留旧事务入口，供已存在的调用方兼容。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public HandoverResult handoverInNewTransaction(long orgId, long fromUserId, long toUserId, long operatorUserId) {
@@ -181,6 +253,12 @@ public class DepartureHandoverService {
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public HandoverResult handoverInNewTransaction(long orgId, long fromUserId, Long toUserId,
                                                    Map<String, Long> receivers, long operatorUserId) {
+        return handoverWithLockedScope(orgId, fromUserId, toUserId, receivers, operatorUserId, false);
+    }
+
+    private HandoverResult handoverWithLockedScope(long orgId, long fromUserId, Long toUserId,
+                                              Map<String, Long> receivers, long operatorUserId,
+                                              boolean activeStoreRequired) {
         Map<String, Long> selected = receivers == null ? Map.of() : new LinkedHashMap<>(receivers);
         Map<String, DepartureHandoverPort> byDomain = portsByDomainOrThrow();
         if (!byDomain.keySet().containsAll(selected.keySet())) {
@@ -194,10 +272,15 @@ public class DepartureHandoverService {
             userIds.add(target);
         }
         userIds.forEach(staffPostMapper::lockUserAdvisoryForWrite);
-        requireHandoverSource(orgId, fromUserId, byDomain);
-        // 旧请求即使没有事项仍维持原接收人校验；新分类请求零事项无需指定任何人。
-        if (toUserId != null) validateTarget(orgId, fromUserId, toUserId);
-        staffPostService.validateRevokeAllInOrg(fromUserId, orgId);
+        if (activeStoreRequired) {
+            requireIntegratedHandoverDomains(byDomain);
+            staffPostService.validateActiveStoreHandover(fromUserId, orgId);
+        } else {
+            requireHandoverSource(orgId, fromUserId, byDomain);
+            // 旧请求即使没有事项仍维持原接收人校验；新分类请求零事项无需指定任何人。
+            if (toUserId != null) validateTarget(orgId, fromUserId, toUserId);
+            staffPostService.validateRevokeAllInOrg(fromUserId, orgId);
+        }
 
         Map<String, Long> snapshots = new LinkedHashMap<>();
         for (DepartureHandoverPort port : byDomain.values()) {

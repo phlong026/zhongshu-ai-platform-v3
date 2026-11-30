@@ -5,6 +5,8 @@ import cn.iocoder.yudao.module.platform.org.enums.PlatformOrgErrorCodes;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
 
+import java.util.Set;
+
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 
 /**
@@ -35,6 +37,11 @@ public class CrmDepartureHandoverPort implements DepartureHandoverPort {
     @Override
     public long scanInFlight(long fromUserId, long orgId) {
         return customers.countInFlightByOwner(fromUserId, orgId);
+    }
+
+    @Override
+    public Set<String> receiverRoleCodes() {
+        return CustomerService.HANDOVER_RECEIVER_ROLES;
     }
 
     /** 域级接收资格（Codex R1 P1-1）：无 sales/sales-lead 岗位者（如财务、工程岗）不得接收客户 */

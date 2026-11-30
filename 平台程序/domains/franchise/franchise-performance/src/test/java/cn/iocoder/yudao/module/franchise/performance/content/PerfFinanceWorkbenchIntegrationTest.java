@@ -447,12 +447,16 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   long org=manager.orgId();
   java.time.LocalDate today=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
   String period=today.toString().substring(0,7);
-  jdbc.execute("ALTER TABLE fr_eng_project ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint, ADD customer_name text, ADD status text, ADD create_time timestamptz, ADD area numeric");
+  jdbc.execute("ALTER TABLE fr_eng_project ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint, ADD customer_name text, ADD status text, ADD create_time timestamptz, ADD area numeric, ADD actual_start_at date");
   jdbc.execute("ALTER TABLE fr_eng_plan_node ADD name text, ADD delay_owner_user_id bigint, ADD responsible_user_id bigint");
   jdbc.execute("CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,quality text,quality_resolution jsonb)");
   jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");
-  jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,manager_user_id,status,create_time) VALUES(11,?,'改排工程',?,'IN_PROGRESS',now()-interval '5 days'),(12,?,'正常工程',?,'IN_PROGRESS',now())",org,manager.userId(),org,manager.userId());
+  jdbc.update("""
+      INSERT INTO fr_eng_project(id,company_id,name,manager_user_id,status,create_time,actual_start_at) VALUES
+      (11,?,'改排工程',?,'IN_PROGRESS',now()-interval '5 days',?),
+      (12,?,'待开工工程',?,'PENDING_START',now(),NULL)
+      """,org,manager.userId(),today.minusDays(4),org,manager.userId());
   jdbc.update("""
       INSERT INTO fr_eng_plan_node(id,company_id,project_id,name,status,baseline_end_date,end_date) VALUES
       (51,?,11,'现场节点','IN_PROGRESS',?,?),(52,?,11,'旧节点','PENDING',NULL,?),
@@ -473,6 +477,8 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(pending).extracting(r->r.get("id")).containsExactly("51");
   var focus=(List<Map<String,Object>>)team.focus(boss,"engineering",period,1).get("rows");
   assertThat(focus).extracting(r->r.get("id")).containsExactly("11","12");
+  assertThat(focus.get(0)).containsEntry("actual_start_at",today.minusDays(4).toString());
+  assertThat(focus.get(1)).containsEntry("actual_start_at",null);
   var assigned=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
   jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=? WHERE id=11",assigned.userId());
   jdbc.update("UPDATE fr_eng_plan_node SET delay_owner_user_id=? WHERE id=51",assigned.userId());

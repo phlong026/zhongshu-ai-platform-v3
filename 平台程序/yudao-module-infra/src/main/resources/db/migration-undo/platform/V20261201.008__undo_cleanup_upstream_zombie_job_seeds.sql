@@ -1,4 +1,4 @@
--- [2026-12-01 审计整改 raw/04 C-15] 恢复被 V20261201.001__cleanup_upstream_zombie_job_seeds.sql 删除的
+-- [2026-12-01 审计整改 raw/04 C-15] 恢复被 V20261201.008__cleanup_upstream_zombie_job_seeds.sql 删除的
 -- 上游基线种子任务行（原样回插，含原 create_time/update_time；deleted='0'）。
 -- 仅应在回滚上述迁移时执行：这些 handler 所在模块已移除，行恢复后仍是不可执行的展示项。
 INSERT INTO infra_job (id, name, status, handler_name, handler_param, cron_expression, retry_count, retry_interval, monitor_timeout, creator, create_time, updater, update_time, deleted) VALUES (5, '支付通知 Job', 2, 'payNotifyJob', NULL, '* * * * * ?', 0, 0, 0, '1', '2021-10-27 08:34:42', '1', '2024-09-12 13:32:48', '0');

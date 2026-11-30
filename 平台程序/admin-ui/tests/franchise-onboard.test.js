@@ -20,7 +20,7 @@ function loadModel() {
   return module.exports
 }
 
-function loadOnboardView({ onboardFranchise }) {
+function loadOnboardView({ onboardFranchise, organizationView, brand } = {}) {
   const filename = path.join(root, 'src/views/zs/platform-org/index.vue')
   const descriptor = parse(fs.readFileSync(filename, 'utf8'), { filename }).descriptor
   const script = compileScript(descriptor, { id: 'franchise-onboard-real-sfc' }).content
@@ -52,6 +52,9 @@ function loadOnboardView({ onboardFranchise }) {
         'vue-router': {
           onBeforeRouteLeave(callback) {
             hooks.beforeRouteLeave = callback
+          },
+          onBeforeRouteUpdate(callback) {
+            hooks.beforeRouteUpdate = callback
           }
         },
         'element-plus': {
@@ -76,18 +79,77 @@ function loadOnboardView({ onboardFranchise }) {
         './franchiseAccountForm': loadModel(),
         './OrgDirectory.vue': {},
         './FranchiseDirectoryPanel.vue': {},
-        './DirectoryAccountForm.vue': {}
+        './DirectoryAccountForm.vue': {},
+        './FranchiseBrandSelect.vue': {}
       }
       if (Object.hasOwn(imports, name)) return imports[name]
       throw new Error(`Unexpected import: ${name}`)
     }
   })
   return {
-    state: module.exports.default.setup({}, { expose() {} }),
+    state: module.exports.default.setup({ organizationView, brand }, { expose() {} }),
     hooks,
     messages
   }
 }
+
+test('侧栏入口打开各自组织范围和开通流程，兼容旧目录', () => {
+  const hq = loadOnboardView({ organizationView: 'headquarters' }).state
+  assert.equal(hq.directoryType, 'headquarters')
+  assert.equal(hq.mode.value, 'directory')
+  hq.openOnboarding()
+  assert.equal(hq.mode.value, 'legacy')
+
+  const stores = loadOnboardView({ organizationView: 'franchises' }).state
+  assert.equal(stores.directoryType, 'store')
+  assert.equal(stores.mode.value, 'directory')
+  stores.openOnboarding()
+  assert.equal(stores.mode.value, 'franchise')
+
+  const legacy = loadOnboardView().state
+  assert.equal(legacy.directoryType, undefined)
+  assert.equal(legacy.mode.value, 'directory')
+})
+
+test('品牌页多选时保留当前品牌为第一项并提交所有品牌编号', () => {
+  const brand = { id: '9007199254740993', name: '金宅子' }
+  const secondary = { id: '9007199254740994', name: '墅达人' }
+  const { state } = loadOnboardView({ organizationView: 'franchises', brand })
+  assert.equal(state.directoryLabel, '旗下加盟商')
+  state.openOnboarding()
+  assert.equal(state.mode.value, 'franchise')
+  assert.equal(state.onboardSource.value, 'manual')
+  state.franchiseForm.brands = [secondary, { ...brand, name: '替换名称' }, secondary]
+  state.franchiseForm.customOrgName = '示例·南昌加盟商'
+  const payload = state.franchisePreviewPayload()
+  assert.equal(payload.brandId, brand.id)
+  assert.deepEqual(Array.from(payload.brandIds), [brand.id, secondary.id])
+  assert.equal(payload.brand, brand.name)
+  assert.equal(payload.customOrgName, '示例·南昌加盟商')
+})
+
+test('加盟商管理手动开户显式选择品牌，第一个品牌用于账号命名', () => {
+  const { state } = loadOnboardView({ organizationView: 'franchises' })
+  assert.equal(state.franchiseForm.brands.length, 0)
+  state.franchiseForm.brands = [
+    { id: '9007199254740994', name: '墅达人' },
+    { id: '9007199254740993', name: '金宅子' }
+  ]
+  const payload = state.franchisePreviewPayload()
+  assert.equal(payload.brandId, '9007199254740994')
+  assert.equal(payload.brand, '墅达人')
+  assert.deepEqual(Array.from(payload.brandIds), ['9007199254740994', '9007199254740993'])
+})
+
+test('加盟商列表和详情显示全部品牌并兼容旧组织记录', () => {
+  const { organizationBrandText } = loadModel()
+  assert.equal(organizationBrandText({
+    brand: '金宅子',
+    brands: [{ id: '1', name: '金宅子' }, { id: '2', name: '墅达人' }]
+  }), '金宅子、墅达人')
+  assert.equal(organizationBrandText({ brand: '存量品牌' }), '存量品牌')
+  assert.equal(organizationBrandText({ brand: null }), '未登记')
+})
 
 test('加盟商开通 API 区分预览和正式开通并保留旧组织接口', () => {
   const api = source('src/api/zs/platform-org.ts')
@@ -217,11 +279,21 @@ test('可控异步开通期间阻止离页，结果交付后才允许离页清�
 
 test('真实总部SFC路由守卫在pending时阻止离页，完成交付后才清密', async () => {
   let resolveOnboard
+  let sent
   const deferred = new Promise((resolve) => {
     resolveOnboard = resolve
   })
-  const { state, hooks, messages } = loadOnboardView({ onboardFranchise: () => deferred })
+  const { state, hooks, messages } = loadOnboardView({
+    onboardFranchise: (payload) => {
+      sent = payload
+      return deferred
+    }
+  })
   Object.assign(state.franchiseForm, {
+    brands: [
+      { id: '1', name: '合家美宅' },
+      { id: '2', name: '金宅子' }
+    ],
     province: '江西省',
     city: '南昌市',
     area: '红谷滩',
@@ -242,6 +314,7 @@ test('真实总部SFC路由守卫在pending时阻止离页，完成交付后才�
   await Promise.resolve()
   assert.equal(state.submitting.value, true)
   assert.equal(hooks.beforeRouteLeave(), false)
+  assert.equal(hooks.beforeRouteUpdate(), false)
   assert.equal(state.franchiseResult.value, null)
   assert.match(messages.warning[0], /开通处理中/)
 
@@ -261,9 +334,10 @@ test('真实总部SFC路由守卫在pending时阻止离页，完成交付后才�
     accountId: 'fixture-account'
   })
   await submitting
+  assert.deepEqual(Array.from(sent.brandIds), ['1', '2'])
   assert.equal(state.franchiseResult.value.initialPassword, 'FIXTURE-ONLY-********')
   const delivered = state.franchiseResult.value
-  assert.equal(hooks.beforeRouteLeave(), true)
+  assert.equal(hooks.beforeRouteUpdate(), true)
   assert.equal(delivered.initialPassword, null)
   assert.equal(state.franchiseResult.value, null)
 })
@@ -272,6 +346,7 @@ test('复制内容仅使用正式开通响应，新账号和复用账号文案�
   const { buildCredentialCopyText } = loadModel()
   const common = {
     orgName: '合家美宅-江西南昌-高新-李忠',
+    ownerName: '李忠',
     loginName: 'hjmz-jxnc-gaoxin-lizhong',
     aliases: ['jxnc-gaoxin-lizhong', 'lizhong']
   }
@@ -281,8 +356,11 @@ test('复制内容仅使用正式开通响应，新账号和复用账号文案�
     reusedUser: false
   })
   assert.match(created, /初始密码：A7mP9q2K/)
-  assert.match(created, /首次登录后请修改初始密码/)
-  assert.match(created, /门店老板账号/)
+  assert.match(created, /48小时内登录并修改/)
+  assert.match(created, /加盟商名称：合家美宅-江西南昌-高新-李忠/)
+  assert.match(created, /老板姓名：李忠/)
+  assert.match(created, /老板登录账号：hjmz-jxnc-gaoxin-lizhong/)
+  assert.doesNotMatch(created, /快捷查找：/)
   assert.doesNotMatch(created, /undefined|null/)
 
   const reused = buildCredentialCopyText({ ...common, initialPassword: null, reusedUser: true })
@@ -293,12 +371,15 @@ test('复制内容仅使用正式开通响应，新账号和复用账号文案�
 test('页面使用地区树、防抖预览、拼音校正、一键复制与敏感结果离页清理', () => {
   const page = source('src/views/zs/platform-org/index.vue')
   assert.match(page, /加盟门店开通/)
-  assert.match(page, /其他组织开通/)
+  assert.match(page, /总部组织开通/)
   assert.match(page, /getAreaTree/)
   assert.match(page, /previewFranchise/)
   assert.match(page, /setTimeout/)
   assert.match(page, /areaPinyin/)
   assert.match(page, /ownerPinyin/)
+  assert.match(page, /老板账号预览/)
+  assert.match(page, /老板登录账号/)
+  assert.doesNotMatch(page, /快捷查找/)
   assert.match(page, /navigator\.clipboard\.writeText/)
   assert.match(page, /onBeforeUnmount/)
   assert.match(page, /onDeactivated/)

@@ -64,6 +64,21 @@ class DepartureHandoverIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void explicitOrganizationHandoverWorksWithoutChoosingAnOperatorPost() {
+        long currentCustomer = capture(salesA1, phone());
+        Store other = fixture.store();
+        PostSnapshot otherPosition = fixture.postFor(salesA1.userId(), other.orgId(), SALES, other.salesTeamA());
+        long otherCustomer = capture(otherPosition, phone());
+        currentPost.clear();
+
+        assertThat(customers.countInFlightByOwner(salesA1.userId(), store.orgId())).isEqualTo(1);
+        assertThat(customers.bulkTransferByOwner(salesA1.userId(), salesB.userId(), store.orgId(), boss.userId()))
+                .isEqualTo(1);
+        assertThat(ownerOf(currentCustomer)).isEqualTo(salesB.userId());
+        assertThat(ownerOf(otherCustomer)).isEqualTo(salesA1.userId());
+    }
+
+    @Test
     void normalHandoverMovesInFlightCustomersToReceiverAndKeepsHistory() {
         long c1 = capture(salesA1, phone());
         long c2 = capture(salesA1, phone());

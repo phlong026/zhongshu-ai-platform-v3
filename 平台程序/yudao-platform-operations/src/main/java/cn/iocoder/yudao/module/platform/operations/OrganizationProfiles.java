@@ -122,16 +122,6 @@ public class OrganizationProfiles {
         // 总部守卫已通过；先建立接任身份，再撤旧身份，避免移除组织最后一个管理岗位。
         posts.assignPostInOrg(target,org,"boss",null,actor.userId());
         for(var post:oldPosts)if(post.getUserId()!=target)posts.revokePostForHeadquarters(post.getId(),actor.userId());
-        // [P1 修复 2026-12-01，审计 raw/01 C1] 接任人若经标准员工开户（StaffAccountOnboardService），
-        // 本组织已存在其 STAFF 账号行；BOSS 行改绑 user_id 会撞 UNIQUE(tenant_id,org_id,user_id)。
-        // 交接语义＝员工账号并入老板账号：别名与原登录名迁移为 BOSS 行检索别名，删除 STAFF 行后再改绑。
-        var staffAccounts=jdbc.queryForList("SELECT account_id,login_name FROM pf_franchise_account WHERE tenant_id=? AND org_id=? AND user_id=? AND account_type='STAFF'",actor.tenantId(),org,target);
-        for(var staffAccount:staffAccounts) {
-            var staffAccountId=String.valueOf(staffAccount.get("account_id"));
-            jdbc.update("INSERT INTO pf_franchise_account_alias(tenant_id,account_id,alias) SELECT tenant_id,?,alias FROM pf_franchise_account_alias WHERE tenant_id=? AND account_id=? ON CONFLICT DO NOTHING",owner.accountId(),actor.tenantId(),staffAccountId);
-            jdbc.update("INSERT INTO pf_franchise_account_alias(tenant_id,account_id,alias) VALUES(?,?,?) ON CONFLICT DO NOTHING",actor.tenantId(),owner.accountId(),String.valueOf(staffAccount.get("login_name")));
-            jdbc.update("DELETE FROM pf_franchise_account WHERE account_id=? AND tenant_id=? AND user_id=? AND account_type='STAFF'",staffAccountId,actor.tenantId(),target);
-        }
         jdbc.update("UPDATE pf_franchise_account SET user_id=?,owner_name=? WHERE account_id=? AND tenant_id=?",target,String.valueOf(candidates.get(0).get("nickname")),owner.accountId(),actor.tenantId());
         jdbc.update("INSERT INTO pf_org_profile(tenant_id,org_id,version,updated_by) VALUES(?,?,?,?) ON CONFLICT(tenant_id,org_id) DO UPDATE SET version=excluded.version,updated_by=excluded.updated_by,updated_at=now()",actor.tenantId(),org,before.version()+1,actor.userId());
         sessions.ifAvailable(s->{s.revokeForUserOrgs(owner.userId(),List.of(org));s.revokeForUserOrgs(target,List.of(org));});

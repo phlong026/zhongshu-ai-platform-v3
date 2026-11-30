@@ -17,12 +17,15 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.jdbc.Sql;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.*;
 
 @Import({OrgServiceImpl.class,StaffPostServiceImpl.class,FranchiseAccountNaming.class,FranchiseOnboardService.class,
-        FranchiseRegionCatalog.class,FranchiseDirectoryService.class,FranchiseMapService.class,FranchiseDirectoryIntegrationTest.Config.class})
+        FranchiseRegionCatalog.class,FranchiseDirectoryService.class,FranchiseMapService.class,
+        FranchiseBrandService.class,OrgDirectoryService.class,FranchiseDirectoryIntegrationTest.Config.class})
+@Sql("/system-users-fixture.sql")
 class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     @TestConfiguration static class Config {
         @Bean Directory fakeDirectory(JdbcTemplate jdbc){return new Directory(jdbc);}
@@ -48,6 +51,8 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     @Resource private FranchiseRegionCatalog regions;
     @Resource private FranchiseMapService maps;
     @Resource private FranchiseOnboardService onboard;
+    @Resource private FranchiseBrandService brandService;
+    @Resource private OrgDirectoryService orgDirectory;
     @Resource private Directory system;
     @Resource private SelectedPost selected;
     @Resource private JdbcTemplate jdbc;
@@ -74,6 +79,157 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     @SuppressWarnings("unchecked") private List<FranchiseMapService.Point> points(Map<String,Object> snapshot){return (List<FranchiseMapService.Point>)snapshot.get("points");}
     @SuppressWarnings("unchecked") private List<FranchiseMapService.Brand> brands(Map<String,Object> snapshot){return (List<FranchiseMapService.Brand>)snapshot.get("brands");}
     @SuppressWarnings("unchecked") private List<FranchiseMapService.Store> stores(Map<String,Object> snapshot){return (List<FranchiseMapService.Store>)snapshot.get("stores");}
+
+    @Test void brandScopedOnboardingProjectsTheSelectedBrandWithoutADistrictAndRefusesStaleBrandReuse() {
+        var brand = brandService.create("墅达人");
+        long brandId = Long.parseLong(brand.id());
+        var account = onboard.onboardWithDistrict(brand.name(), "湖北省", "武汉市", "测试园",
+                "张三", "13900001981", null, null, null, 7, null, brandId);
+        assertThat(directory.get(account.accountId()).brandId()).isEqualTo(brand.id());
+        assertThat(jdbc.queryForObject("SELECT brand_id FROM pf_store_location WHERE account_id=?",
+                Long.class, account.accountId())).isEqualTo(brandId);
+
+        var repeat = onboard.onboardWithDistrict(brand.name(), "湖北省", "武汉市", "测试园",
+                "张三", "13900001981", null, null, null, 7, null, brandId);
+        assertThat(repeat.orgId()).isEqualTo(account.orgId());
+        assertThat(repeat.initialPassword()).isNull();
+
+        jdbc.update("UPDATE pf_franchise_account SET brand='金宅子' WHERE account_id=?",
+                account.accountId());
+        assertThatThrownBy(() -> onboard.onboardWithDistrict(brand.name(), "湖北省", "武汉市", "测试园",
+                "张三", "13900001981", null, null, null, 7, null, brandId))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("不属于当前品牌");
+    }
+
+    @Test void longBrandCanOpenAStoreWithItsOwnNameAndTheNameCannotBeReusedAcrossBrands() {
+        var brand = brandService.create("Brand".repeat(8));
+        long brandId = Long.parseLong(brand.id());
+        var other = brandService.create("金宅子");
+        long otherId = Long.parseLong(other.id());
+        String title = "南昌 · 红谷滩店 (一店)";
+        assertThatThrownBy(() -> onboard.preview(brand.name(), "江西省", "南昌市", "红谷滩", "张三",
+                null, null, brandId, null)).hasMessageContaining("超过30字");
+        assertThatThrownBy(() -> onboard.preview(brand.name(), "江西省", "南昌市", "红谷滩", "张三",
+                null, null, null, title)).hasMessageContaining("品牌下");
+        assertThatThrownBy(() -> onboard.preview(brand.name(), "江西省", "南昌市", "红谷滩", "张三",
+                null, null, brandId, "无效<名称")).hasMessageContaining("加盟商名称");
+
+        var preview = onboard.preview(brand.name(), "江西省", "南昌市", "红谷滩", "张三",
+                null, null, brandId, title);
+        assertThat(preview.orgName()).isEqualTo(title);
+        var account = onboard.onboardWithDistrict(brand.name(), "江西省", "南昌市", "红谷滩",
+                "张三", "13900001982", null, null, null, 7, null, brandId, title);
+        assertThat(account.orgName()).isEqualTo(title);
+        assertThat(account.loginName()).isEqualTo(preview.loginName());
+        assertThat(directory.get(account.accountId()).brandId()).isEqualTo(brand.id());
+        assertThatThrownBy(() -> onboard.preview(other.name(), "江西省", "南昌市", "红谷滩", "张三",
+                null, null, otherId, title)).hasMessageContaining("不属于当前品牌");
+        assertThatThrownBy(() -> onboard.onboardWithDistrict(other.name(), "江西省", "南昌市", "红谷滩",
+                "张三", "13900001982", null, null, null, 7, null, otherId, title))
+                .hasMessageContaining("不属于当前品牌");
+        assertThat(directory.get(account.accountId()).brandId()).isEqualTo(brand.id());
+    }
+
+    @Test void manualMultiBrandOpeningReusesTheSameOrganizationBossAndAccount() {
+        var primary = brandService.create("合家美宅");
+        var secondary = brandService.create("金宅子");
+        long primaryId = Long.parseLong(primary.id());
+        long secondaryId = Long.parseLong(secondary.id());
+        var opened = onboard.onboardWithDistrict(primary.name(), "湖北省", "武汉市", "黄陂区",
+                "张三", "13900001983", null, null, null, 7, "420116", primaryId, "多品牌武汉门店",
+                List.of(secondaryId));
+        var repeated = onboard.onboardWithDistrict(primary.name(), "湖北省", "武汉市", "黄陂区",
+                "张三", "13900001983", null, null, null, 7, "420116", primaryId, "多品牌武汉门店",
+                List.of(secondaryId));
+
+        assertThat(repeated.orgId()).isEqualTo(opened.orgId());
+        assertThat(repeated.adminUserId()).isEqualTo(opened.adminUserId());
+        assertThat(repeated.accountId()).isEqualTo(opened.accountId());
+        assertThat(repeated.postId()).isEqualTo(opened.postId());
+        assertThat(repeated.initialPassword()).isNull();
+        assertThat(orgDirectory.page("", "store", 1, 20, false, primaryId).getList())
+                .extracting(OrgDirectoryService.Organization::orgId).containsExactly(opened.orgId());
+        assertThat(orgDirectory.page("", "store", 1, 20, false, secondaryId).getList())
+                .extracting(OrgDirectoryService.Organization::orgId).containsExactly(opened.orgId());
+        var secondaryView = orgDirectory.detail(opened.orgId(), secondaryId).organization();
+        assertThat(secondaryView.brands()).containsExactly(primary, secondary);
+        var primaryView = orgDirectory.detail(opened.orgId(), primaryId).organization();
+        jdbc.execute("ALTER TABLE system_role ADD COLUMN IF NOT EXISTS deleted int2 DEFAULT 0");
+        jdbc.update("INSERT INTO system_users(id,nickname,mobile,username,tenant_id) VALUES(?,?,?,?,?)",
+                opened.adminUserId(), "张三", "13900001983", opened.loginName(), tenant);
+        var members = orgDirectory.members(primaryView.orgId(), 1, 20).getList();
+        assertThat(members).hasSize(1);
+        assertThat(members.get(0)).containsEntry("id", Long.toString(opened.adminUserId()));
+        assertThat(orgDirectory.members(secondaryView.orgId(), 1, 20).getList()).isEqualTo(members);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_staff_post WHERE org_id=?", Long.class,
+                opened.orgId())).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE org_id=?", Long.class,
+                opened.orgId())).isEqualTo(1L);
+        assertThatThrownBy(() -> onboard.onboardWithDistrict(secondary.name(), "湖北省", "武汉市", "黄陂区",
+                "张三", "13900001983", null, null, null, 7, "420116", secondaryId, "多品牌武汉门店",
+                List.of(primaryId))).isInstanceOf(ServiceException.class).hasMessageContaining("不属于当前品牌");
+        assertThat(jdbc.queryForObject("SELECT brand_id FROM pf_store_location WHERE account_id=?", Long.class,
+                opened.accountId())).isEqualTo(primaryId);
+    }
+
+    @Test void automaticNamesDoNotDuplicateAStoreWhenAnAdditionalBrandIsOpenedAgain() {
+        var primary = brandService.create("合家美宅");
+        var secondary = brandService.create("金宅子");
+        long primaryId = Long.parseLong(primary.id());
+        long secondaryId = Long.parseLong(secondary.id());
+        var original = onboard.onboardWithDistrict(primary.name(), "湖北省", "武汉市", "黄陂区",
+                "张三", "13900001985", null, null, null, 7, "420116", primaryId, null, List.of(secondaryId));
+
+        assertThatThrownBy(() -> onboard.onboardWithDistrict(secondary.name(), "湖北省", "武汉市", "黄陂",
+                "张三", "13900001985", null, null, null, 7, "420116", secondaryId, null, List.of(primaryId)))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("已有加盟商");
+        assertThatThrownBy(() -> onboard.onboardWithDistrict(secondary.name(), "湖北省", "武汉市", "黄陂",
+                "张三", "13900001985", null, null, null, 7, "420116", secondaryId))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("已有加盟商");
+
+        var source = directory.create(new FranchiseDirectoryService.RecordRequest(
+                "黄陂区加盟商资料", secondary.name(), "FRANCHISE", "黄陂区", List.of("420116"),
+                "420000", "420100", null), 7);
+        assertThatThrownBy(() -> directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(
+                source.id(), source.version(), "张三", "13900001985", null, null, null, "420116",
+                List.of(secondary.id(), primary.id())), 7)).hasMessageContaining("已有加盟商");
+        assertThat(directory.get(source.id()).linkedOrgId()).isNull();
+        assertThat(orgDirectory.page("", "store", 1, 20).getList())
+                .extracting(OrgDirectoryService.Organization::orgId).containsExactly(original.orgId());
+
+        var other = onboard.onboardWithDistrict(secondary.name(), "湖北省", "武汉市", "黄陂",
+                "张三", "13900001985", null, null, null, 7, "420116", secondaryId, "黄陂另设门店",
+                List.of(primaryId));
+        assertThat(other.orgId()).isNotEqualTo(original.orgId());
+        assertThat(other.adminUserId()).isEqualTo(original.adminUserId());
+    }
+
+    @Test void directoryMultiBrandOpeningKeepsTheRecordBrandAndRejectsInvalidSelections() {
+        var item = create("黄陂区", List.of("420116"));
+        var additional = brandService.create("金宅子");
+        TenantContextHolder.setTenantId(IDS.incrementAndGet());
+        var foreign = brandService.create("租户乙品牌");
+        TenantContextHolder.setTenantId(tenant);
+
+        assertThatThrownBy(() -> directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(
+                item.id(), item.version(), "张三", "13900001984", null, null, null, "420116",
+                List.of(additional.id())), 7)).hasMessageContaining("名录所属品牌");
+        assertThatThrownBy(() -> directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(
+                item.id(), item.version(), "张三", "13900001984", null, null, null, "420116",
+                List.of(item.brandId(), foreign.id())), 7)).isInstanceOf(ServiceException.class);
+        assertThat(directory.get(item.id()).linkedOrgId()).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE tenant_id=?", Long.class,
+                tenant)).isZero();
+
+        var opened = directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(
+                item.id(), item.version(), "张三", "13900001984", null, null, null, "420116",
+                List.of(additional.id(), item.brandId())), 7);
+        assertThat(directory.get(item.id()).brandId()).isEqualTo(item.brandId());
+        assertThat(orgDirectory.detail(opened.orgId(), Long.parseLong(additional.id())).organization().brands())
+                .extracting(FranchiseBrandService.Brand::id).containsExactly(item.brandId(), additional.id());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE org_id=?", Long.class,
+                opened.orgId())).isEqualTo(1L);
+    }
 
     @Test void precheckDoesNotWriteAndRepeatedSubmissionKeepsOneSourceRecordWithTwoDistricts() {
         var input=row("source:sheet1:C3","测试甲","黄陂区、新洲区",List.of("420116","420117"));

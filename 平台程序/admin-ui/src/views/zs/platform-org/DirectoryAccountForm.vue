@@ -37,6 +37,13 @@
         :closable="false"
         class="selection-summary"
       />
+      <el-form-item v-if="directoryBrand" label="所属品牌" required>
+        <FranchiseBrandSelect
+          v-model="selectedBrands"
+          :required-brand="directoryBrand"
+          :disabled="busy || !eligible"
+        />
+      </el-form-item>
       <el-form-item label="开户区县">
         <el-select
           v-model="districtCode"
@@ -85,32 +92,35 @@
           maxlength="200"
         />
       </el-form-item>
-      <el-form-item label="账号预览">
+      <el-form-item label="老板账号预览">
         <div class="directory-preview">
           <span v-if="previewLoading">正在生成账号预览…</span>
           <template v-else-if="preview">
             <strong>{{ preview.orgName }}</strong>
-            <span>登录账号：{{ preview.loginName }}</span>
+            <span>老板姓名：{{ preview.ownerName || adminName }}</span>
+            <span>老板登录账号（预计）：{{ preview.loginName }}</span>
+            <span>登录请使用正式开通后交付的完整账号。</span>
           </template>
           <span v-else>{{ previewError || '选择名录和区县，填写姓名后自动生成' }}</span>
         </div>
       </el-form-item>
       <el-form-item>
         <el-button type="primary" :loading="busy" :disabled="!canSubmit" @click="submit">
-          开通账号并关联名录
+          开通老板账号并关联名录
         </el-button>
       </el-form-item>
     </el-form>
     <div v-if="result" class="directory-credentials">
       <h2>开通完成</h2>
-      <p>{{ result.orgName }}</p>
+      <p>加盟商名称：{{ result.orgName }}</p>
+      <p>老板姓名：{{ result.ownerName || '请在加盟商详情中核对' }}</p>
       <p
-        >登录账号：<strong>{{ result.loginName }}</strong></p
+        >老板登录账号：<strong>{{ result.loginName }}</strong></p
       >
       <p v-if="result.reusedUser">沿用该用户原账号密码。</p>
       <p v-else
         >初始密码：<strong>{{ result.initialPassword }}</strong
-        >，首次登录后请修改。</p
+        >，请在48小时内登录改密；微信登录后初始密码失效。</p
       >
       <p>名录已关联此组织，地图不会重复增加一条记录。</p>
       <el-button type="primary" @click="copyCredentials">复制账号信息</el-button>
@@ -140,7 +150,9 @@ import {
   type FranchisePreviewResult,
   type FranchiseOnboardResult
 } from '@/api/zs/platform-org'
-import { buildCredentialCopyText } from './franchiseAccountForm'
+import type { FranchiseBrand } from '@/api/zs/brand-management'
+import FranchiseBrandSelect from './FranchiseBrandSelect.vue'
+import { buildCredentialCopyText, orderedFranchiseBrands } from './franchiseAccountForm'
 
 const props = defineProps<{ initialRecord?: DirectoryItem | null }>()
 const emit = defineEmits<{ busy: [value: boolean] }>()
@@ -148,6 +160,7 @@ const candidates = ref<DirectoryItem[]>([])
 const regions = ref<MapRegion[]>([])
 const selectedId = ref('')
 const record = ref<DirectoryItem | null>(null)
+const selectedBrands = ref<FranchiseBrand[]>([])
 const districtCode = ref('')
 const adminName = ref('')
 const adminMobile = ref('')
@@ -169,6 +182,17 @@ let submitGeneration = 0
 let credentialGeneration = 0
 let regionGeneration = 0
 let timer: ReturnType<typeof setTimeout> | undefined
+
+const directoryBrand = computed(() => {
+  const selected = record.value
+  return selected?.brandId
+    ? { id: selected.brandId, name: selected.brandName || selected.brand }
+    : undefined
+})
+const selectedOnboardBrands = computed(() =>
+  orderedFranchiseBrands(selectedBrands.value, directoryBrand.value)
+)
+const selectedBrandIds = computed(() => selectedOnboardBrands.value.map((brand) => brand.id))
 
 const districtOptions = computed(() =>
   regions.value.filter((r) => r.level === 'district' && record.value?.regionCodes.includes(r.code))
@@ -230,6 +254,7 @@ function selectRecord(id: string) {
   if (busy.value) return
   const next = candidates.value.find((r) => r.id === id && r.recordType === 'FRANCHISE') || null
   if (next?.id !== record.value?.id) {
+    selectedBrands.value = []
     adminName.value = ''
     adminMobile.value = ''
     ownerPinyin.value = ''
@@ -256,6 +281,8 @@ function schedulePreview() {
     try {
       const data = await previewFranchise({
         brand: selected.brandName || selected.brand,
+        brandId: directoryBrand.value?.id,
+        brandIds: directoryBrand.value ? selectedBrandIds.value : undefined,
         province: region.provinceName,
         city: region.cityName,
         area: region.name,
@@ -283,6 +310,7 @@ async function submit() {
     const response = await onboardFromDirectory({
       recordId: selected.id,
       expectedVersion: selected.version,
+      brandIds: directoryBrand.value ? selectedBrandIds.value : undefined,
       districtCode: districtCode.value,
       adminName: adminName.value.trim(),
       adminMobile: adminMobile.value.trim(),
@@ -317,10 +345,13 @@ async function copyCredentials() {
   }
 }
 
-watch([districtCode, adminName, ownerPinyin], () => {
-  clearCredentials()
-  schedulePreview()
-})
+watch(
+  [districtCode, adminName, ownerPinyin, () => selectedBrandIds.value.join(',')],
+  () => {
+    clearCredentials()
+    schedulePreview()
+  }
+)
 watch(adminName, () => {
   ownerPinyin.value = ''
 })
@@ -365,6 +396,7 @@ function dispose() {
   clearCredentials()
   selectedId.value = ''
   record.value = null
+  selectedBrands.value = []
   candidates.value = []
   regions.value = []
   districtCode.value = ''
