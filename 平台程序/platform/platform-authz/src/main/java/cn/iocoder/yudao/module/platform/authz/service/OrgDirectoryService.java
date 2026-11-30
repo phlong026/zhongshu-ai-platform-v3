@@ -162,6 +162,7 @@ public class OrgDirectoryService {
                 TenantContextHolder.getRequiredTenantId(), orgId);
         var rows = jdbc.queryForList("""
                 SELECT u.id::text AS id,u.nickname AS name,u.mobile,COALESCE(a.login_name,u.username) AS login_name,u.status,
+                    bool_or(p.role_code='boss') AS is_franchise_owner,
                     string_agg(DISTINCT COALESCE(r.name,p.role_code),'、') AS roles,
                     string_agg(DISTINCT t.name,'、') AS teams
                 """ + from + " GROUP BY u.id,u.nickname,u.mobile,u.username,a.login_name,u.status ORDER BY u.id LIMIT ? OFFSET ?",
