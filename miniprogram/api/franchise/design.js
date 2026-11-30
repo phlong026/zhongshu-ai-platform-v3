@@ -35,10 +35,6 @@ const projects = {
   saveToCustomer: (projectId, data, key) => http.post('/franchise/design/projects/' + projectId + '/save-to-customer', data, idem(key, 'save'))
 };
 
-const budget = {
-  ruleInfo: (regionCode, structureType, materialGrade) =>
-    http.get('/franchise/design/budget/rule-info', { regionCode, structureType, materialGrade }),
-  estimate: (projectId, data, key) => http.post('/franchise/design/projects/' + projectId + '/budget-estimates', data, idem(key, 'budget'))
-};
-
-module.exports = { cases, assets, projects, budget };
+// [2026-12-01 清理，审计 raw/06 B-3] 旧 budget 封装（ruleInfo/estimate）全仓零消费：
+// design-migration 子包走自己的 utils/api.js 预算通道，此对象连同导出一并删除。
+module.exports = { cases, assets, projects };

@@ -23,8 +23,9 @@ const base = id => '/franchise/customers/' + encodeURIComponent(id);
 const idem = idempotencyKey => (idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined);
 
 const customers = {
-  page: (pageNo, pageSize, keyword, followFilter, stablePrefix, previousPrefix) =>
-    http.get('/franchise/customers', { pageNo, pageSize, ...(keyword ? {keyword} : {}), ...(followFilter ? {followFilter} : {}), ...(stablePrefix ? {stablePrefix:true} : {}), ...(previousPrefix ? {previousPrefix} : {}) }),
+  // [2026-12-01 清理，审计 raw/06 B-15] stablePrefix/previousPrefix 两个参数全仓无调用方传入，已移除。
+  page: (pageNo, pageSize, keyword, followFilter) =>
+    http.get('/franchise/customers', { pageNo, pageSize, ...(keyword ? {keyword} : {}), ...(followFilter ? {followFilter} : {}) }),
   /** 跟进汇总（与列表分栏同口径） */
   followSummary: () => http.get('/franchise/customers/follow-summary'),
   /** 详情（含升级前的跟进与方案版本；follows createTime ASC、schemes kind,version ASC） */

@@ -95,10 +95,8 @@ function bankFlows() {
   return http.get('/franchise/finance/bank-flows', { status: '待匹配' });
 }
 
-/** 项目账聚合 */
-function projectAccount(projectId) {
-  return http.get('/franchise/finance/project-accounts/' + projectId);
-}
+// [2026-12-01 清理，审计 raw/06 B-2] projectAccount 封装全仓无调用方，已随审计删除
+//（后端 /franchise/finance/project-accounts/{id} 端点仍在，由项目核算页经其他封装消费）。
 function originalDesignFees(commissionId, submissionVersion) {
   return http.get('/franchise/finance/design-fees/original', { commissionId, submissionVersion });
 }
@@ -339,6 +337,6 @@ module.exports = {
   registerReceipt, registerPayment, registerRefund, registerExpenseRefund, registerPayable,
   voidRefund, reconciliation,
   voidPayment,
-  confirmBank, bankFlows, projectAccount, designFees, originalDesignFees, projectLedger, projects,
+  confirmBank, bankFlows, designFees, originalDesignFees, projectLedger, projects,
   uploadVoucher, reviseReceipt, revisions, contractReceiptCorrection, correctContractReceipt, sha256Hex, readFileBase64, guessMime, sniffMime, voucherMime, voucherRejectText
 };
