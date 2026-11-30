@@ -346,6 +346,7 @@ test('复制内容仅使用正式开通响应，新账号和复用账号文案�
   const { buildCredentialCopyText } = loadModel()
   const common = {
     orgName: '合家美宅-江西南昌-高新-李忠',
+    ownerName: '李忠',
     loginName: 'hjmz-jxnc-gaoxin-lizhong',
     aliases: ['jxnc-gaoxin-lizhong', 'lizhong']
   }
@@ -355,8 +356,11 @@ test('复制内容仅使用正式开通响应，新账号和复用账号文案�
     reusedUser: false
   })
   assert.match(created, /初始密码：A7mP9q2K/)
-  assert.match(created, /首次登录后请修改初始密码/)
-  assert.match(created, /门店老板账号/)
+  assert.match(created, /48小时内登录并修改/)
+  assert.match(created, /加盟商名称：合家美宅-江西南昌-高新-李忠/)
+  assert.match(created, /老板姓名：李忠/)
+  assert.match(created, /老板登录账号：hjmz-jxnc-gaoxin-lizhong/)
+  assert.doesNotMatch(created, /快捷查找：/)
   assert.doesNotMatch(created, /undefined|null/)
 
   const reused = buildCredentialCopyText({ ...common, initialPassword: null, reusedUser: true })
@@ -373,6 +377,9 @@ test('页面使用地区树、防抖预览、拼音校正、一键复制与敏�
   assert.match(page, /setTimeout/)
   assert.match(page, /areaPinyin/)
   assert.match(page, /ownerPinyin/)
+  assert.match(page, /老板账号预览/)
+  assert.match(page, /老板登录账号/)
+  assert.doesNotMatch(page, /快捷查找/)
   assert.match(page, /navigator\.clipboard\.writeText/)
   assert.match(page, /onBeforeUnmount/)
   assert.match(page, /onDeactivated/)
