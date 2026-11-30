@@ -173,7 +173,7 @@
                 placeholder="仅总部内部留档，可不填"
               />
             </el-form-item>
-            <el-form-item label="账号预览">
+            <el-form-item label="老板账号预览">
               <div class="preview-panel" :class="{ 'is-error': previewError }">
                 <span v-if="previewLoading" class="preview-muted">正在生成账号预览…</span>
                 <template v-else-if="preview">
@@ -181,11 +181,12 @@
                     ><span>加盟商</span><strong>{{ preview.orgName }}</strong></div
                   >
                   <div
-                    ><span>预计账号</span><strong>{{ preview.loginName }}</strong></div
+                    ><span>老板姓名</span><strong>{{ preview.ownerName || franchiseForm.adminName }}</strong></div
                   >
                   <div
-                    ><span>快捷查找</span><strong>{{ preview.aliases.join('、') }}</strong></div
+                    ><span>老板登录账号（预计）</span><strong>{{ preview.loginName }}</strong></div
                   >
+                  <div class="preview-muted">登录时使用正式开通后交付的完整账号，不使用姓名或简称。</div>
                   <div
                     ><span>拼音结果</span
                     ><strong>{{ preview.areaPinyin }} / {{ preview.ownerPinyin }}</strong></div
@@ -204,7 +205,7 @@
                 :disabled="submitting || previewLoading || !preview"
                 @click="submitFranchise"
               >
-                正式开通并生成账号
+                正式开通并生成老板账号
               </el-button>
             </el-form-item>
           </el-form>
@@ -221,12 +222,12 @@
               <el-descriptions-item label="加盟商名称">{{
                 franchiseResult.orgName
               }}</el-descriptions-item>
-              <el-descriptions-item label="登录账号">{{
+              <el-descriptions-item label="老板姓名">{{
+                franchiseResult.ownerName || '请在加盟商详情中核对'
+              }}</el-descriptions-item>
+              <el-descriptions-item label="老板登录账号">{{
                 franchiseResult.loginName
               }}</el-descriptions-item>
-              <el-descriptions-item label="快捷查找">
-                {{ franchiseResult.aliases.join('、') || '使用完整账号' }}
-              </el-descriptions-item>
               <el-descriptions-item label="密码">
                 <template v-if="franchiseResult.reusedUser">沿用该用户原账号密码</template>
                 <template v-else>

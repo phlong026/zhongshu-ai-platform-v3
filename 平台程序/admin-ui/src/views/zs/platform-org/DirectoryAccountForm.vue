@@ -92,32 +92,35 @@
           maxlength="200"
         />
       </el-form-item>
-      <el-form-item label="账号预览">
+      <el-form-item label="老板账号预览">
         <div class="directory-preview">
           <span v-if="previewLoading">正在生成账号预览…</span>
           <template v-else-if="preview">
             <strong>{{ preview.orgName }}</strong>
-            <span>登录账号：{{ preview.loginName }}</span>
+            <span>老板姓名：{{ preview.ownerName || adminName }}</span>
+            <span>老板登录账号（预计）：{{ preview.loginName }}</span>
+            <span>登录请使用正式开通后交付的完整账号。</span>
           </template>
           <span v-else>{{ previewError || '选择名录和区县，填写姓名后自动生成' }}</span>
         </div>
       </el-form-item>
       <el-form-item>
         <el-button type="primary" :loading="busy" :disabled="!canSubmit" @click="submit">
-          开通账号并关联名录
+          开通老板账号并关联名录
         </el-button>
       </el-form-item>
     </el-form>
     <div v-if="result" class="directory-credentials">
       <h2>开通完成</h2>
-      <p>{{ result.orgName }}</p>
+      <p>加盟商名称：{{ result.orgName }}</p>
+      <p>老板姓名：{{ result.ownerName || '请在加盟商详情中核对' }}</p>
       <p
-        >登录账号：<strong>{{ result.loginName }}</strong></p
+        >老板登录账号：<strong>{{ result.loginName }}</strong></p
       >
       <p v-if="result.reusedUser">沿用该用户原账号密码。</p>
       <p v-else
         >初始密码：<strong>{{ result.initialPassword }}</strong
-        >，首次登录后请修改。</p
+        >，请在48小时内登录改密；微信登录后初始密码失效。</p
       >
       <p>名录已关联此组织，地图不会重复增加一条记录。</p>
       <el-button type="primary" @click="copyCredentials">复制账号信息</el-button>

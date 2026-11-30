@@ -46,7 +46,7 @@
         <template #default="{ row }">{{ row.ownerName || '未设置' }}</template>
       </el-table-column>
       <el-table-column prop="mobile" label="手机号" width="122" />
-      <el-table-column prop="loginName" label="登录账号" min-width="230" show-overflow-tooltip />
+      <el-table-column prop="loginName" :label="orgType === 'store' ? '老板登录账号' : '登录账号'" min-width="230" show-overflow-tooltip />
       <el-table-column label="状态" width="78">
         <template #default="{ row }">
           <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'">
@@ -93,7 +93,7 @@
           <template v-if="!orgType"><dt>类型</dt><dd>{{ typeName(row.orgType) }}</dd></template>
           <template v-if="orgType === 'store'"><dt>所属品牌</dt><dd>{{ organizationBrandText(row) }}</dd></template>
           <dt>{{ ownerLabel }}</dt><dd>{{ row.ownerName || '未设置' }}</dd> <dt>手机号</dt
-          ><dd>{{ row.mobile || '未设置' }}</dd> <dt>登录账号</dt
+          ><dd>{{ row.mobile || '未设置' }}</dd> <dt>{{ row.orgType === 'store' ? '老板登录账号' : '登录账号' }}</dt
           ><dd>{{ row.loginName || '未设置' }}</dd> <dt>状态</dt
           ><dd>{{
             row.status === 'ACTIVE' ? '正常' : row.status === 'DELETED' ? '已删除' : '已关闭'

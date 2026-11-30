@@ -79,19 +79,22 @@ export const canLeaveFranchiseOnboard = (submitting: boolean) => !submitting
 export function buildCredentialCopyText(
   result: Pick<
     FranchiseOnboardResult,
-    'orgName' | 'loginName' | 'aliases' | 'initialPassword' | 'reusedUser'
+    'orgName' | 'ownerName' | 'loginName' | 'initialPassword' | 'reusedUser'
   >
 ): string {
   const lines = [
-    `门店老板账号：${result.orgName}`,
-    `登录账号：${result.loginName}`,
-    `快捷查找：${result.aliases.join('、') || '使用完整账号'}`
+    `加盟商名称：${result.orgName}`,
+    `老板姓名：${result.ownerName || '请在加盟商详情中核对'}`,
+    `老板登录账号：${result.loginName}`
   ]
   if (result.reusedUser) {
     lines.push('密码：沿用原账号密码')
   } else {
-    lines.push(`初始密码：${result.initialPassword || ''}`, '提示：首次登录后请修改初始密码')
+    lines.push(
+      `初始密码：${result.initialPassword || ''}`,
+      '提示：初始密码仅本次交付，请在48小时内登录并修改；微信登录后初始密码失效'
+    )
   }
-  lines.push('使用方式：进入小程序，选择账号密码登录')
+  lines.push('使用方式：进入小程序，选择账号密码登录，输入以上完整老板登录账号；不要输入姓名或简称')
   return lines.join('\n')
 }
