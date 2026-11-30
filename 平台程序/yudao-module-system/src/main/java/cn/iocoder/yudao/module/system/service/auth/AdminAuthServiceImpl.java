@@ -85,6 +85,16 @@ public class AdminAuthServiceImpl implements AdminAuthService {
     @Setter // 为了单测：调整豁免清单
     private String captchaSkipUsernames;
 
+    /**
+     * 是否开放自助注册。默认关闭（审计 raw/02 C17）：/system/auth/register 此前 @PermitAll，
+     * 任何公网访客过滑块即可在本平台创建无角色账号。账号开通统一走
+     * platform:org:onboard（总部开通加盟商）与 platform:org:manage（门店开员工号）。
+     * 个别部署如确需开放，配置 yudao.auth.register-enabled=true。
+     */
+    @Value("${yudao.auth.register-enabled:false}")
+    @Setter // 为了单测：切换开关
+    private Boolean registerEnabled;
+
     @Override
     public AdminUserDO authenticate(String username, String password) {
         final LoginLogTypeEnum logTypeEnum = LoginLogTypeEnum.LOGIN_USERNAME;
@@ -292,6 +302,10 @@ public class AdminAuthServiceImpl implements AdminAuthService {
 
     @Override
     public AuthLoginRespVO register(AuthRegisterReqVO registerReqVO) {
+        // 0. 默认拒绝自助注册（审计 raw/02 C17）：开关默认 false，见 registerEnabled 注释
+        if (!Boolean.TRUE.equals(registerEnabled)) {
+            throw exception(AUTH_REGISTER_DISABLED);
+        }
         // 1. 校验验证码
         validateCaptcha(registerReqVO);
 
