@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.platform.identity;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.module.platform.org.FranchiseAccountNaming;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.dal.mysql.user.AdminUserMapper;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
@@ -26,7 +27,7 @@ import java.util.UUID;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.platform.identity.enums.PlatformIdentityErrorCodes.*;
 
-/** 完整加盟商账号与密码认证；匿名入口不提供人员或账号候选。 */
+/** 加盟商账号与密码认证；匿名入口不提供人员或账号候选。 */
 @Service
 @Slf4j
 public class FranchiseAccountAuthService {
@@ -35,15 +36,25 @@ public class FranchiseAccountAuthService {
     private static final Duration FAILURE_WINDOW = Duration.ofMinutes(15);
     private static final BCryptPasswordEncoder STRONG_ENCODER = new BCryptPasswordEncoder(10);
     private static final String DUMMY_PASSWORD_HASH = STRONG_ENCODER.encode(UUID.randomUUID().toString());
-    private static final String ACTIVE_ACCOUNT_SELECT = """
-            SELECT a.account_id,a.org_id,a.user_id,a.login_name,a.org_name,valid_post.preferred_post_id
+    private static final String ACCOUNT_SELECT = """
+            SELECT a.account_id,a.org_id,a.user_id,a.login_name,a.org_name,valid_post.preferred_post_id,
+                   d.name AS company_name,a.owner_name
             FROM pf_franchise_account a
             JOIN system_users u ON u.id=a.user_id AND u.tenant_id=a.tenant_id AND u.status=0 AND u.deleted=0
             JOIN system_dept d ON d.id=a.org_id AND d.tenant_id=a.tenant_id AND d.status=0 AND d.deleted=0
             JOIN pf_org_unit org ON org.dept_id=a.org_id AND org.org_id=a.org_id AND org.kind='ORG' AND org.status='ACTIVE'
             JOIN LATERAL (SELECT p.id AS preferred_post_id,p.role_code FROM pf_staff_post p
-              WHERE p.user_id=a.user_id AND p.org_id=a.org_id AND p.status='ACTIVE'
+              WHERE p.user_id=a.user_id AND p.org_id=a.org_id AND p.status='ACTIVE' %s
               ORDER BY p.id LIMIT 1) valid_post ON TRUE
+            """;
+    private static final String ACTIVE_ACCOUNT_SELECT = ACCOUNT_SELECT.formatted("");
+    private static final String BOSS_LOGIN_SELECT = ACCOUNT_SELECT.formatted("AND p.role_code='boss'") + """
+            WHERE a.tenant_id=? AND a.account_type='BOSS' AND org.org_type='store'
+              AND NOT EXISTS (
+                 SELECT 1 FROM pf_franchise_account formal
+                 WHERE formal.tenant_id=a.tenant_id AND formal.login_name=?
+              )
+              AND (? OR btrim(d.name, ?)=?)
             """;
     private static final DefaultRedisScript<Long> RECORD_FAILURE_SCRIPT = new DefaultRedisScript<>("""
             local count = redis.call('INCR', KEYS[1])
@@ -60,6 +71,7 @@ public class FranchiseAccountAuthService {
     @Resource private AdminUserMapper adminUserMapper;
     @Resource private TokenIssuer tokenIssuer;
     @Resource private StringRedisTemplate redis;
+    @Resource private FranchiseAccountNaming naming;
 
     public record AccountMatch(String accountId, String loginName, String orgName, String ownerName,
                                String personName, String roleCode, String roleName, String shortOrgName) {}
@@ -73,7 +85,7 @@ public class FranchiseAccountAuthService {
             rs.getString("org_name"), rs.getLong("preferred_post_id"));
 
     public MatchResult matches(String query) {
-        // Compatibility response for older clients; never query by name, alias, or prefix.
+        // Compatibility response for older clients; no account lookup before password submission.
         return new MatchResult(List.of(), false);
     }
 
@@ -86,17 +98,55 @@ public class FranchiseAccountAuthService {
     @Transactional(rollbackFor = Exception.class)
     public LoginResult loginByName(String loginName, String password, String newPassword) {
         long tenantId = TenantContextHolder.getRequiredTenantId();
-        String normalized = AccountPasswordRules.normalizeLoginName(loginName);
-        List<AccountRow> rows = normalized == null ? List.of() : jdbc.query(ACTIVE_ACCOUNT_SELECT
-                + " WHERE a.tenant_id=? AND a.login_name=?", ACCOUNT_ROW_MAPPER, tenantId, normalized);
         try {
-            return authenticate(rows.isEmpty() ? null : rows.get(0), tenantId, password, newPassword);
+            return authenticate(resolveLogin(loginName, tenantId), tenantId, password, newPassword);
         } catch (ServiceException error) {
             if (!Objects.equals(error.getCode(), ACCOUNT_LOGIN_LOCKED.getCode())) throw error;
             // Public names must not reveal which accounts exist after repeated invalid passwords.
             // Keep the actual Redis lock and match the password work used for absent accounts.
             if (AccountPasswordRules.validBcryptInput(password)) STRONG_ENCODER.matches(password, DUMMY_PASSWORD_HASH);
             throw exception(ACCOUNT_CREDENTIAL_INVALID);
+        }
+    }
+
+    private AccountRow resolveLogin(String input, long tenantId) {
+        String identifier = FranchiseAccountNaming.cleanDisplayName(input);
+        if (identifier.isEmpty() || identifier.length() > 100 || identifier.indexOf(0) >= 0) return null;
+        String formalName = AccountPasswordRules.normalizeLoginName(identifier);
+        if (formalName != null) {
+            List<AccountRow> formal = jdbc.query(ACTIVE_ACCOUNT_SELECT + " WHERE a.tenant_id=? AND a.login_name=?",
+                    ACCOUNT_ROW_MAPPER, tenantId, formalName);
+            if (!formal.isEmpty()) return formal.get(0);
+        }
+        boolean pinyin = formalName != null && formalName.chars().allMatch(c -> c >= 'a' && c <= 'z');
+        return jdbc.query(connection -> {
+            var statement = connection.prepareStatement(BOSS_LOGIN_SELECT);
+            statement.setLong(1, tenantId);
+            statement.setString(2, formalName);
+            statement.setBoolean(3, pinyin);
+            statement.setString(4, FranchiseAccountNaming.DISPLAY_NAME_EDGE_SPACES);
+            statement.setString(5, identifier);
+            statement.setFetchSize(64);
+            return statement;
+        }, result -> {
+            AccountRow match = null;
+            while (result.next()) {
+                boolean company = identifier.equals(FranchiseAccountNaming.cleanDisplayName(result.getString("company_name")));
+                if (!company && !(pinyin && matchesOwnerPinyin(formalName, result.getString("owner_name")))) continue;
+                if (match != null) return null;
+                match = ACCOUNT_ROW_MAPPER.mapRow(result, 0);
+            }
+            return match;
+        });
+    }
+
+    private boolean matchesOwnerPinyin(String input, String ownerName) {
+        // A historical owner_pinyin or alias can still refer to a previous owner after a handover.
+        try {
+            return input.equals(naming.person(ownerName).pinyin());
+        } catch (IllegalArgumentException unsupportedName) {
+            // A legacy display name outside the pinyin dictionary can still use the company or formal login.
+            return false;
         }
     }
 
