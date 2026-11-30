@@ -119,4 +119,26 @@ class RefundRecoveryIntegrationTest {
         assertThat(points.findAccount(901).orElseThrow().reservedPoints()).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM design_point_ledger WHERE type LIKE '%REVERSAL'",Integer.class)).isEqualTo(2);
     }
+
+    // [审计 raw/03 C-14 回归] 渠道终态失败的退款单不得锁死受理入口：同键重发以派生 -retry 键
+    // 重开新受理（原键保留失败历史），订单守卫与预留语义不变。PG 集成测试由 CI 执行。
+    @org.junit.jupiter.api.Test
+    void channelFailedRefundReopensAcceptanceInsteadOfLocking() {
+        var order=paid();stub.scriptRefund(order.orderNo(),"FAILED");
+        long first=payment.requestRefund(order.orderId(),"fixture","fixture","admin-refund-"+order.orderId());
+        assertThat(jdbc.queryForObject("SELECT channel_state||'/'||point_reversal_state FROM refund_order WHERE id=?",String.class,first))
+                .isEqualTo("FAILED/RELEASED");
+        assertThat(points.findAccount(901).orElseThrow().reservedPoints()).isZero();
+        stub.scriptRefund(order.orderNo(),"SUCCEEDED");
+        long second=payment.requestRefund(order.orderId(),"fixture","fixture","admin-refund-"+order.orderId());
+        assertThat(second).isNotEqualTo(first);
+        assertThat(jdbc.queryForObject("SELECT channel_state||'/'||point_reversal_state FROM refund_order WHERE id=?",String.class,second))
+                .isEqualTo("CREATED/RESERVED");
+        assertThat(points.findAccount(901).orElseThrow().reservedPoints()).isEqualTo(120);
+        // 终态成功冲正后整单闭环：渠道退款身份唯一（新受理有新 channel_refund_id）
+        due(second);
+        assertThat(payment.recoverPendingRefunds()).isEqualTo(1);
+        assertThat(points.findAccount(901).orElseThrow().reservedPoints()).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM refund_order WHERE order_id=?",Integer.class,order.orderId())).isEqualTo(2);
+    }
 }

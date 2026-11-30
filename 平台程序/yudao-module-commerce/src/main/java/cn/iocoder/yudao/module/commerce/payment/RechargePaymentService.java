@@ -941,18 +941,34 @@ public class RechargePaymentService {
     public Long requestRefund(long orderId, String operator, String reason, String requestKey) {
         // 受理事务：锁订单与账户 → 校验 → 全额预留
         Long refundId = txTemplate.execute(status -> {
-            // 幂等重放优先：同 requestKey 直接返回既有退款单（在订单状态守卫之前）
-            List<Long> existingRows = jdbcTemplate.query(
-                    "SELECT id FROM refund_order WHERE refund_request_key = ?",
-                    (rs, i) -> rs.getLong("id"), requestKey);
+            // 幂等重放优先：同 requestKey 直接返回既有退款单（在订单状态守卫之前）。
+            // [审计 raw/03 C-14] 例外：渠道终态失败（channel_state=FAILED 且预留已 RELEASED）的
+            // 退款单不得永久锁死受理入口——原键保留失败历史（UNIQUE(request_key) 不动），
+            // 以派生新键 "-retry-<id>" 重开一次受理；订单状态守卫与 priorRefunds 检查照常生效，
+            // 新单创建失败时预留照常回滚，不会出现双预留。
+            String effectiveKey = requestKey;
+            List<Map<String, Object>> existingRows = jdbcTemplate.query(
+                    "SELECT id, channel_state, point_reversal_state FROM refund_order WHERE refund_request_key = ?",
+                    (rs, i) -> Map.of("id", rs.getLong("id"),
+                            "channel_state", String.valueOf(rs.getString("channel_state")),
+                            "point_reversal_state", String.valueOf(rs.getString("point_reversal_state"))),
+                    requestKey);
             if (!existingRows.isEmpty()) {
-                return existingRows.get(0);
+                Map<String, Object> prior = existingRows.get(0);
+                boolean terminalFailed = "FAILED".equals(prior.get("channel_state"))
+                        && "RELEASED".equals(prior.get("point_reversal_state"));
+                if (!terminalFailed) {
+                    return (Long) prior.get("id");
+                }
+                effectiveKey = requestKey + "-retry-" + IdWorker.getId();
+                log.info("[requestRefund][order={}] 原退款单 {} 渠道终态失败，以派生键重开受理: {}",
+                        orderId, prior.get("id"), effectiveKey);
             }
             Map<String, Object> order = jdbcTemplate.queryForMap(
                     "SELECT id, order_no, user_id, amount_cents, base_points, bonus_points, "
                             + "payment_state, fulfillment_state FROM recharge_order "
                             + "WHERE id = ? AND deleted = FALSE FOR UPDATE", orderId);
-            var lockedReplay = jdbcTemplate.queryForList("SELECT id FROM refund_order WHERE refund_request_key=?",Long.class,requestKey);
+            var lockedReplay = jdbcTemplate.queryForList("SELECT id FROM refund_order WHERE refund_request_key=?",Long.class,effectiveKey);
             if (!lockedReplay.isEmpty()) return lockedReplay.get(0);
             if (!"SUCCEEDED".equals(order.get("payment_state"))
                     || !"CREDITED".equals(order.get("fulfillment_state"))) {
@@ -993,7 +1009,7 @@ public class RechargePaymentService {
                     "INSERT INTO refund_order (id, order_id, refund_request_key, amount_cents, "
                             + "channel_state, point_reversal_state, reserved_base, reserved_bonus, "
                             + "operator_id, reason, channel_refund_id) VALUES (?, ?, ?, ?, 'CREATED', 'RESERVED', ?, ?, ?, ?, ?)",
-                    id, orderId, requestKey, ((Number) order.get("amount_cents")).longValue(),
+                    id, orderId, effectiveKey, ((Number) order.get("amount_cents")).longValue(),
                     basePoints, bonusPoints, operator, reason, "refund-" + id);
             return id;
         });
