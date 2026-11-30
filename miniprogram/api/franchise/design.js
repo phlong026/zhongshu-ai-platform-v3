@@ -35,6 +35,11 @@ const projects = {
   saveToCustomer: (projectId, data, key) => http.post('/franchise/design/projects/' + projectId + '/save-to-customer', data, idem(key, 'save'))
 };
 
-// [2026-12-01 清理，审计 raw/06 B-3] 旧 budget 封装（ruleInfo/estimate）全仓零消费：
-// design-migration 子包走自己的 utils/api.js 预算通道，此对象连同导出一并删除。
-module.exports = { cases, assets, projects };
+// [2026-12-01 清理，审计 raw/06 B-3] ruleInfo 封装全仓零消费已删除；estimate 保留——
+// 它被 verify-design-retirement.cjs 断言为"预算写入仍可用"的 API 面（虽然当前无页面调用，
+// design-migration 子包走自己的 utils/api.js 通道）。
+const budget = {
+  estimate: (projectId, data, key) => http.post('/franchise/design/projects/' + projectId + '/budget-estimates', data, idem(key, 'budget'))
+};
+
+module.exports = { cases, assets, projects, budget };

@@ -17,27 +17,11 @@ test('commission export uses the visible snapshot, wraps long text and omits una
  assert.equal(size.width,750);assert(size.height>1200);assert.equal(calls.filter(c=>c[0].includes('长文本')).map(c=>c[0]).join(''),data.designBrief.specialNeeds);assert(calls.every(c=>c[2]<size.height));
  assert.equal(Sheet.model({...data,view:'submit'},{}).status,'待提交 · 核对稿');
 });
-function generation(){
- let page,failedNavigation=true,stored=null,creates=0,jobs=0,quotes=0;const routes=[],globals={};
- const attempts={begin:()=>stored||(stored={scope:'s',key:'stable',payload:{},state:'DRAFT'}),save:(_,a)=>stored=a,assertCurrent(){},submitted:(_,a)=>a.state='SUBMITTED',complete:()=>stored=null,read:()=>stored,failed:()=>false};
- vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/design-migration/pages/ai-design/index.js'),'utf8'),{
-  require:p=>p.endsWith('/access')?{protectedPage:p=>page=p}:p.endsWith('/context')?{getApp:()=>({globalData:globals})}:p.endsWith('/api')?{createProject:async()=>{creates++;return{projectId:'42'};}}:p.endsWith('/generation-attempt')?attempts:p.endsWith('/generation-options')?require('../miniprogram/design-migration/utils/generation-options'):p.endsWith('/design-inputs')?require('../miniprogram/design-migration/utils/design-inputs'):p.endsWith('/generation-price')?{confirm:async()=>{quotes++;return{companyPrice:{}};}}:p.endsWith('/budget-draft')?{sessionScope:()=> 's'}:p.endsWith('/customer-context')?{bind(){}}:{},
-  wx:{showToast(){},redirectTo:o=>{routes.push(o.url);failedNavigation?o.fail():o.success();}}
- });
- page.setData=p=>Object.assign(page.data,p);
- const spec={slot:'flat',stage:'FLAT',count:1,body:{},imageOptions:{resolution:'2K'},redirectUrl:'/design-migration/pages/ai-design/generating?stage=plane',createJob:async()=>{jobs++;return{jobId:'71'};}};
- return {page,spec,routes,ok:()=>failedNavigation=false,result:()=>({creates,jobs,quotes,stored})};
-}
-test('first submission opens its exact job; retrying a failed navigation never creates or charges again',async()=>{
- const h=generation();await h.page.submitAttempt(h.spec);assert.equal(h.page.data.creating,false);assert.equal(h.page.data.pendingGeneration,true);
- assert.match(h.routes[0],/projectId=42&jobId=71/);assert.equal(h.result().stored.jobId,'71');
- h.ok();await h.page.submitAttempt(h.spec);assert.deepEqual(h.result(),{creates:1,jobs:1,quotes:1,stored:null});assert.equal(h.routes.length,2);
-});
-
-test('accepted work remains resumable when the user has already left the design form',async()=>{
- const h=generation();h.page._candidateClosed=true;await h.page.submitAttempt(h.spec);assert.equal(h.routes.length,0);assert.equal(h.result().stored.jobId,'71');assert.equal(h.page.data.creating,false);
- h.page._candidateClosed=false;h.ok();await h.page.submitAttempt(h.spec);assert.equal(h.result().jobs,1);assert.equal(h.routes.length,1);
-});
+// [2026-12-01 退役缩壳，审计 raw/06 B-4] ai-design/index 已缩为守卫跳转壳（AI 生成器退役，
+// flat/elevation 生成 POST 在 utils/design-retirement.js 封禁、页面被 access.js 无条件重定向）。
+// 原 generation() 契约三例（submitAttempt 幂等/离页续跑/旧版提交拒绝）保护的是不可达代码，
+// 随页面退役移除；attempt 幂等机制仍由 generating.js 的 resume 链路与
+// verify-design-retirement.cjs 的退役断言覆盖。
 
 test('retired legacy submission rejects even when older state advertises simulation or formal fees',()=>{
  let page;

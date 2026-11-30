@@ -120,7 +120,9 @@ test('both rendered entry points handle actual image failure without clearing a 
  const h=harness({projects:[coveredProject()]});await h.api.load(h.page);await flush();
  const module={exports:{}};vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/utils/sales-design-page'),'utf8'),{module,require:p=>p==='./design-recent'?h.api:{}});
  const definition=module.exports();
- for(const file of ['templates/sales-design.wxml','pages/design/index.wxml']){
+ // [2026-12-01] templates/sales-design.wxml（退役着陆模板）已删除（审计 raw/06 B-6），
+ // 近期设计卡的渲染入口仅剩 pages/design/index.wxml。
+ for(const file of ['pages/design/index.wxml']){
   const source=fs.readFileSync(require.resolve('../miniprogram/'+file),'utf8');
   assert.match(source,/<image[^>]*src="\{\{item.coverUrl\}\}"[^>]*data-id="\{\{item.id\}\}"[^>]*data-cover="\{\{item.coverUrl\}\}"[^>]*binderror="recentCoverError"/);
  }
@@ -137,7 +139,7 @@ test('a real scheduled list failure keeps the visible card, offers inline retry 
  assert.equal(h.page.data.recentCount,1);assert.equal(h.page.data.recentTasks[0].coverUrl,'wxfile://real.png');
  assert.equal(h.timers.length,2);assert(h.page.data.recentError);
  const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children)]);
- for(const file of ['templates/sales-design.wxml','pages/design/index.wxml']){
+ for(const file of ['pages/design/index.wxml']){
   const nodes=flatten(render(require.resolve('../miniprogram/'+file),{...h.page.data,entranceEnabled:true}));
   assert(nodes.some(n=>n.tag==='image'&&n.attrs.src==='wxfile://real.png'));
   assert(nodes.some(n=>n.tag==='button'&&n.attrs.bindtap==='retryRecent'&&n.parent.attrs.class.includes('recent-heading')));
