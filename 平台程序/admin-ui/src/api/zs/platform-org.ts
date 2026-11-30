@@ -33,6 +33,8 @@ export interface FranchisePreviewPayload {
 
 export interface FranchisePreviewResult {
   orgName: string
+  /** 正式开户交付的老板姓名；兼容升级前的响应。 */
+  ownerName?: string
   loginName: string
   aliases: string[]
   areaPinyin: string
