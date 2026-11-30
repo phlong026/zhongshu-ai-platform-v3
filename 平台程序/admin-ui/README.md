@@ -7,7 +7,7 @@
 | 总部管理后台 | `/index` → `src/views/platform/home/index.vue` | 页面标题“总部运营工作台”，总部运营与组织开通菜单 |
 | 总部运营 | `/platform-ops/*` → `src/api/platform/operations.ts` | 接口 `/admin-api/platform/ops/*`，总部权限校验 |
 | 员工门户 | `/platform-login`、`/fr/*` | 员工短信身份及岗位，不代替总部验收 |
-| 后端制品 | `yudao-platform-server` | B默认端口48081，独立数据库与Redis |
+| 后端制品 | `yudao-platform-server` | B默认端口48080（48081 仅为仓内 Compose 宿主映射，见 README.md），独立数据库与Redis |
 
 `src/views/zs/` 中仍有历史A代码，仅复用已明确保留的组织配置组件；入口注册与构建边界由测试约束。历史 `yudao-server`、48080及“设计管理后台”不作为本轮B运行候选。
 

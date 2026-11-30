@@ -10,7 +10,6 @@ import cn.iocoder.yudao.module.system.dal.dataobject.mail.MailTemplateDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.mq.message.mail.MailSendMessage;
 import cn.iocoder.yudao.module.system.mq.producer.mail.MailProducer;
-import cn.iocoder.yudao.module.system.service.member.MemberService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import com.google.common.annotations.VisibleForTesting;
 import jakarta.annotation.Resource;
@@ -41,9 +40,6 @@ public class MailSendServiceImpl implements MailSendService {
 
     @Resource
     private AdminUserService adminUserService;
-    @Resource
-    private MemberService memberService;
-
     @Resource
     private MailAccountService mailAccountService;
     @Resource
@@ -111,9 +107,8 @@ public class MailSendServiceImpl implements MailSendService {
                 return user.getEmail();
             }
         }
-        if (UserTypeEnum.MEMBER.getValue().equals(userType)) {
-            return memberService.getMemberUserEmail(userId);
-        }
+        // [2026-12-01 清理] 原 MEMBER 分支经 member shim 反射查会员邮箱；member 模块已从
+        // 本仓库移除（审计 raw/04 C-17），非 ADMIN 用户类型不再有邮箱主数据。
         return null;
     }
 

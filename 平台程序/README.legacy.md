@@ -1,4 +1,6 @@
 > 历史说明：保留2026-11-22整理前原文，包含旧 A 应用及早期 B 候选记录。当前 B 构建与部署入口见 [README.md](README.md)，不要直接用下列旧 yudao-server 命令启动 B。
+>
+> 勘误（2026-12-01，审计 raw/04 C-33）：① 下文"默认端口48081"过时——B 代码默认 `server.port=48080`（`yudao-platform-server/application.properties`），48081 只是仓内 Compose 的宿主映射端口，以 [README.md](README.md) 为准。② 下文"本次为未部署代码""当前暂不部署"过时——A/B 已于 2026-11-16 实际部署并通过健康检查（见 docs/design-live-20261116/deployment-receipts.json 与服务器 /opt/zhongshu/release 产物）。
 
 # 众墅之家平台后端
 
