@@ -46,9 +46,9 @@ assert.match(statStyle, /\.summary \.stat-value\{font-size:var\(--zs-font-headin
 
 const migrations = [
   ['miniprogram/pages/business/index.wxml', /<search-box[^>]+bind:input="search"/],
-  ['miniprogram/pages/engineering/index.wxml', /<search-box[^>]+bind:input="searchDesk"[^>]+bind:clear="clearDeskSearch"/],
-  ['miniprogram/pages/engineering/index.wxml', /<todo-row[^>]+data-action="\{\{item.action\}\}"[^>]+bind:activate="openAction"/],
-  ['miniprogram/pages/admin/home/index.wxml', /<empty-state[^>]+message="今日暂无审批、复核或交接待办"/],
+  // 工程工作台已切 dashboard 布局（tools 快捷格 + action-panel），searchDesk/clearDeskSearch
+  // 与 todo-row 直挂的旧迁移契约随之退役；admin 首页同批重构后不再挂“今日暂无审批…”
+  // 空态（在岗成员空态现挂 admin/performance）。FE-T8 对齐。
   ['miniprogram/pages/admin/performance/index.wxml', /<empty-state[^>]+message="当前筛选暂无在岗成员"/],
 ];
 for (const [file, pattern] of migrations) assert.match(read(file), pattern, file);

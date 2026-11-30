@@ -86,15 +86,18 @@ for (const [file, cases] of [
   ]]
 ]) {
   require('../miniprogram/pages/' + file);
+  const pageLike = def => Object.assign({}, def, { setData(patch) { calls.push(patch); } }); // openDestination 现会 setData({failed:false})
   for (const [options, expected] of cases) {
-    definition.onLoad(options);
+    pageLike(definition).onLoad(options);
     assert.deepEqual(redirects.splice(0), [expected], file + ' 应转到对应办理页');
   }
   if (file === 'build/index') {
+    // 无 token 不再走本地 missing 门（旧 setData({missing,...}) 契约已随线上化退役）：
+    // 现契约是无条件重定向——在线转到目标页，离线转到带 return 的登录页。
     token = '';
-    definition.onLoad.call(page, {id:'p1'});
-    assert.deepEqual(calls.pop(), {missing:true,error:'请先登录后端账号'});
-    assert.equal(redirects.length, 0);
+    Object.assign({}, definition, { setData(patch) { calls.push(patch); } }).onLoad({id:'p1'});
+    assert.deepEqual(calls.pop(), {failed:false});
+    assert.deepEqual(redirects.splice(0), ['/pages/account/index?view=login&return=' + encodeURIComponent('/pages/build/record/index?view=overview&id=p1')], '离线经 classic 容器回登录页并携带 return');
     token = 'test-session';
   }
 }
