@@ -7,7 +7,8 @@
     <view class="launch-block launch-greeting"></view>
     <view class="launch-card"><view class="launch-grid"><view wx:for="{{[0,1,2,3]}}" wx:key="*this" class="launch-cell"><view class="launch-block launch-num"></view><view class="launch-block launch-label"></view></view></view></view>
     <view class="launch-card"><view class="launch-row"><view class="launch-block launch-dot"></view><view class="launch-line"><view class="launch-block launch-text"></view><view class="launch-block launch-text launch-short"></view></view></view><view class="launch-row"><view class="launch-block launch-dot"></view><view class="launch-line"><view class="launch-block launch-text"></view><view class="launch-block launch-text launch-short"></view></view></view></view>
-    <text wx:if="{{resumeSlow}}" class="launch-hint">正在进入工作台…</text>
+    <button wx:if="{{resumeFailed}}" class="launch-retry" bindtap="login">工作台打开失败，点此重试</button>
+    <text wx:elif="{{resumeSlow}}" class="launch-hint">正在进入工作台…</text>
   </view>
 </view>
 </block>
