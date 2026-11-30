@@ -38,7 +38,8 @@ class MemberMobileControllerTest {
     private static final long USER_ID = 9_007_199_254_740_995L;
     private static final long ACTOR_ID = 81L;
     private static final String MOBILE = "13900000001";
-    private static final String BODY = "{\"mobile\":\"" + MOBILE + "\"}";
+    private static final String OLD_MOBILE = "13900000002";
+    private static final String BODY = "{\"mobile\":\"" + MOBILE + "\",\"expectedMobile\":\"" + OLD_MOBILE + "\"}";
 
     private final PermissionCheck access = new PermissionCheck();
     private final MemberMobileService service = mock(MemberMobileService.class);
@@ -112,7 +113,7 @@ class MemberMobileControllerTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.code").value(0))
                     .andExpect(jsonPath("$.data").value(true));
-            verify(service).update(ORG_ID, USER_ID, MOBILE, ACTOR_ID);
+            verify(service).update(ORG_ID, USER_ID, MOBILE, OLD_MOBILE, ACTOR_ID);
         });
     }
 
@@ -123,6 +124,8 @@ class MemberMobileControllerTest {
             for (String body : List.of("{}", "{\"mobile\":\"123\"}", "{\"mobile\":\"23900000001\"}")) {
                 mvc.perform(update(ORG_ID, USER_ID, body)).andExpect(jsonPath("$.code").value(400));
             }
+            mvc.perform(update(ORG_ID, USER_ID, "{\"mobile\":\"" + MOBILE + "\"}"))
+                    .andExpect(jsonPath("$.code").value(412));
             mvc.perform(update(0, USER_ID, BODY)).andExpect(jsonPath("$.code").value(400));
             mvc.perform(update(ORG_ID, -1, BODY)).andExpect(jsonPath("$.code").value(400));
             verifyNoInteractions(service);

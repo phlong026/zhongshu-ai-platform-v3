@@ -282,6 +282,7 @@
       @close="closeMemberMobile"
     >
       <p>{{ editingMemberMobile?.name }} · {{ organization.orgName }}</p>
+      <p>当前登记手机号：{{ editingMemberMobile?.mobile || '未设置' }}</p>
       <el-alert type="warning" :closable="false">
         该员工在各门店和岗位共用这个手机号。改号后已有登录会失效，下次使用微信登录时需授权新手机号。
       </el-alert>
@@ -303,11 +304,18 @@
         </el-form-item>
       </el-form>
       <template #footer>
+        <el-button
+          v-if="memberMobileConflict"
+          :loading="memberMobileSaving"
+          @click="refreshMemberMobile"
+        >
+          刷新当前号码
+        </el-button>
         <el-button :disabled="memberMobileSaving" @click="closeMemberMobile">取消</el-button>
         <el-button
           type="primary"
           :loading="memberMobileSaving"
-          :disabled="!canUpdateMemberMobile || !validMemberMobile"
+          :disabled="!canUpdateMemberMobile || !validMemberMobile || memberMobileConflict"
           @click="saveMemberMobile"
           >保存</el-button
         >
@@ -427,6 +435,7 @@ const editingMemberMobile = ref<MemberMobileRow | null>(null)
 const memberMobile = ref('')
 const memberMobileError = ref('')
 const memberMobileSaving = ref(false)
+const memberMobileConflict = ref(false)
 const validMemberMobile = computed(
   () =>
     /^1\d{10}$/.test(memberMobile.value) && memberMobile.value !== editingMemberMobile.value?.mobile
@@ -552,6 +561,7 @@ function canEditMemberMobile(member: MemberMobileRow) {
 }
 function openMemberMobile(member: MemberMobileRow) {
   if (memberMobileSaving.value || !canEditMemberMobile(member)) return
+  memberMobileConflict.value = false
   editingMemberMobile.value = member
   memberMobile.value = member.mobile ?? ''
   memberMobileError.value = ''
@@ -559,25 +569,57 @@ function openMemberMobile(member: MemberMobileRow) {
 function closeMemberMobile() {
   if (!memberMobileSaving.value) editingMemberMobile.value = null
 }
+async function refreshMemberMobile() {
+  const member = editingMemberMobile.value
+  if (!member || !memberMobileConflict.value || memberMobileSaving.value) return
+  memberMobileSaving.value = true
+  try {
+    const rows = await loadTable('members')
+    if (editingMemberMobile.value !== member) return
+    const latest = rows?.find((row) => row.id === member.id)
+    if (!latest || latest.is_franchise_owner !== false || !canUpdateMemberMobile.value) {
+      memberMobileError.value = '未能核对最新手机号，请重试或返回成员列表'
+      return
+    }
+    editingMemberMobile.value = {
+      id: member.id,
+      name: latest.name,
+      mobile: latest.mobile,
+      is_franchise_owner: false
+    }
+    memberMobileConflict.value = false
+    memberMobileError.value =
+      memberMobile.value === (latest.mobile ?? '') ? '当前号码已与输入一致，无需保存' : ''
+  } finally {
+    memberMobileSaving.value = false
+  }
+}
 async function saveMemberMobile() {
   const member = editingMemberMobile.value
   if (
     !member ||
     !canEditMemberMobile(member) ||
     memberMobileSaving.value ||
-    !validMemberMobile.value
+    !validMemberMobile.value ||
+    memberMobileConflict.value
   )
     return
   memberMobileSaving.value = true
   memberMobileError.value = ''
   try {
-    await updateFranchiseMemberMobile(organization.value.orgId, member.id, memberMobile.value)
+    await updateFranchiseMemberMobile(
+      organization.value.orgId,
+      member.id,
+      memberMobile.value,
+      member.mobile ?? ''
+    )
     if (editingMemberMobile.value !== member) return
     editingMemberMobile.value = null
     ElMessage.success('手机号已修改')
     if (tab.value === 'members') await loadTable('members')
   } catch (error: any) {
     if (editingMemberMobile.value === member) {
+      memberMobileConflict.value = Number(error?.code) === 412
       memberMobileError.value = error?.msg || error?.message || '手机号保存失败，请重试'
     }
   } finally {
@@ -602,6 +644,7 @@ async function loadTable(section: string) {
       tableRows.value = result.list
       tableTotal.value = result.total
       if (section === 'members') memberTotal.value = result.total
+      return result.list
     }
   } catch (e) {
     if (expected === generation) tableError.value = errorText(e)

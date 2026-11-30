@@ -94,7 +94,7 @@ class MemberMobileServiceIntegrationTest extends PlatformPgIntegrationTest {
                 "SELECT username,password,nickname,dept_id,status FROM system_users WHERE id=?", user);
         var posts = jdbc.queryForList("SELECT * FROM pf_staff_post WHERE user_id=? ORDER BY id", user);
 
-        service.update(store, user, NEXT, OPERATOR);
+        service.update(store, user, NEXT, OLD, OPERATOR);
 
         assertThat(mobile(user)).isEqualTo(NEXT);
         assertThat(jdbc.queryForMap(
@@ -111,13 +111,24 @@ class MemberMobileServiceIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test
+    void staleCorrectionCannotReplaceCommittedNumberOrRevokeSessionsAgain() {
+        when(staffPosts.listOrgIdsEverHeld(user)).thenReturn(List.of(store));
+        service.update(store, user, NEXT, OLD, OPERATOR);
+        service.update(store, user, NEXT, OLD, OPERATOR);
+        assertRejected(412, () -> service.update(store, user, "13900008003", OLD, OPERATOR + 1));
+        assertThat(mobile(user)).isEqualTo(NEXT);
+        verify(tokenIssuer).revokeAll(user);
+        verify(walletSessions).revokeForUserOrgs(user, List.of(store));
+    }
+
+    @Test
     void sameNumberIsANoOpAndAStoreManagerCanChangeTheirNumber() {
         long manager = user(tenant, NEXT);
         post(store, manager, "owner", "ACTIVE");
-        service.update(store, user, OLD, OPERATOR);
+        service.update(store, user, OLD, OLD, OPERATOR);
         verifyNoInteractions(tokenIssuer, walletSessions);
 
-        service.update(store, manager, "13900008003", OPERATOR);
+        service.update(store, manager, "13900008003", NEXT, OPERATOR);
         assertThat(mobile(manager)).isEqualTo("13900008003");
         verify(tokenIssuer).revokeAll(manager);
     }
@@ -125,28 +136,28 @@ class MemberMobileServiceIntegrationTest extends PlatformPgIntegrationTest {
     @Test
     void rejectsDuplicatesInactiveStoresOtherTenantsRevokedPostsAndProtectedAccounts() {
         long duplicate = user(tenant, NEXT);
-        assertRejected(409, () -> service.update(store, user, NEXT, OPERATOR));
-        assertRejected(404, () -> service.update(store, duplicate, "13900008003", OPERATOR));
+        assertRejected(409, () -> service.update(store, user, NEXT, OLD, OPERATOR));
+        assertRejected(404, () -> service.update(store, duplicate, "13900008003", NEXT, OPERATOR));
         post(store, duplicate, "sales", "REVOKED");
-        assertRejected(404, () -> service.update(store, duplicate, "13900008003", OPERATOR));
+        assertRejected(404, () -> service.update(store, duplicate, "13900008003", NEXT, OPERATOR));
 
         long otherTenantStore = store(tenant + 1);
         long otherTenantUser = user(tenant + 1, NEXT);
         post(otherTenantStore, otherTenantUser, "sales", "ACTIVE");
-        assertRejected(404, () -> service.update(otherTenantStore, otherTenantUser, "13900008003", OPERATOR));
-        assertRejected(404, () -> service.update(store, otherTenantUser, "13900008003", OPERATOR));
-        assertRejected(404, () -> service.update(store(tenant), user, "13900008003", OPERATOR));
+        assertRejected(404, () -> service.update(otherTenantStore, otherTenantUser, "13900008003", NEXT, OPERATOR));
+        assertRejected(404, () -> service.update(store, otherTenantUser, "13900008003", NEXT, OPERATOR));
+        assertRejected(404, () -> service.update(store(tenant), user, "13900008003", OLD, OPERATOR));
 
         long owner = user(tenant, "13900008004");
         post(store, owner, "boss", "ACTIVE");
         post(store, owner, "sales", "ACTIVE");
-        assertRejected(403, () -> service.update(store, owner, "13900008003", OPERATOR));
+        assertRejected(403, () -> service.update(store, owner, "13900008003", "13900008004", OPERATOR));
         when(directory.roleIdByCode("super_admin")).thenReturn(1L);
         when(directory.userRoleIds(user)).thenReturn(Set.of(1L));
-        assertRejected(403, () -> service.update(store, user, "13900008003", OPERATOR));
+        assertRejected(403, () -> service.update(store, user, "13900008003", OLD, OPERATOR));
         when(directory.userRoleIds(user)).thenReturn(Set.of());
         jdbc.update("UPDATE pf_org_unit SET status='DISABLED' WHERE dept_id=?", store);
-        assertRejected(404, () -> service.update(store, user, "13900008003", OPERATOR));
+        assertRejected(404, () -> service.update(store, user, "13900008003", OLD, OPERATOR));
         assertThat(mobile(user)).isEqualTo(OLD);
         verifyNoInteractions(tokenIssuer, walletSessions);
     }
@@ -158,8 +169,8 @@ class MemberMobileServiceIntegrationTest extends PlatformPgIntegrationTest {
         var start = new CyclicBarrier(2);
         var pool = Executors.newFixedThreadPool(2);
         try {
-            var first = pool.submit(changeAtBarrier(start, user));
-            var second = pool.submit(changeAtBarrier(start, other));
+            var first = pool.submit(changeAtBarrier(start, user, OLD));
+            var second = pool.submit(changeAtBarrier(start, other, "13900008003"));
             assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(200, 409);
             assertThat(jdbc.queryForObject("""
@@ -170,12 +181,12 @@ class MemberMobileServiceIntegrationTest extends PlatformPgIntegrationTest {
         }
     }
 
-    private Callable<Integer> changeAtBarrier(CyclicBarrier start, long userId) {
+    private Callable<Integer> changeAtBarrier(CyclicBarrier start, long userId, String expectedMobile) {
         return () -> {
             TenantContextHolder.setTenantId(tenant);
             try {
                 start.await(5, TimeUnit.SECONDS);
-                service.update(store, userId, NEXT, OPERATOR);
+                service.update(store, userId, NEXT, expectedMobile, OPERATOR);
                 return 200;
             } catch (ServiceException exception) {
                 return exception.getCode();

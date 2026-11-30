@@ -33,11 +33,12 @@ export const createFranchiseMember = (
 export const updateFranchiseMemberMobile = (
   orgId: PlatformId,
   userId: string,
-  mobile: string
+  mobile: string,
+  expectedMobile: string
 ): Promise<boolean> =>
   request.put({
     url: `${directory}/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}/mobile`,
-    data: { mobile },
+    data: { mobile, expectedMobile },
     silentError: true,
     preserveBusinessError: true
   })
