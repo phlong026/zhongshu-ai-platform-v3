@@ -35,3 +35,4 @@
 .launch-text{width:70%;height:28rpx}
 .launch-short{width:44%;height:22rpx}
 .launch-hint{display:block;margin-top:8rpx;text-align:center;font-size:var(--zs-font-caption);line-height:34rpx;color:var(--zs-text-3)}
+.launch-retry{margin-top:8rpx;color:var(--zs-text-1);font-size:var(--zs-font-caption);background:#fff}

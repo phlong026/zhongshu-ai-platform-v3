@@ -104,6 +104,46 @@ test('已登录冷启动：停留骨架 → 并行预下载落地分包 → 任�
   assert.equal(http.token(), 'launch-fixture');
 });
 
+test('弱网时导航发起后仍保留骨架；失败可重试且迟到回调不覆盖新尝试', async () => {
+  await connect({ lifecycles: true });
+  const auth = require('../miniprogram/api/auth');
+  const http = require('../miniprogram/api/http');
+  auth.saveLogin({ accessToken: 'slow-launch-fixture', userId: 9 });
+  auth.savePosts([post('engineer')]);
+  auth.switchPost(31);
+  const requests = [], navigations = [];
+  wx.request = options => requests.push(options);
+  wx.reLaunch = options => navigations.push(options); // 模拟下载分包时源页面仍可见
+  const page = getCurrentPages().at(-1);
+  const enter = async (attempt) => {
+    requests[attempt].success({ statusCode: 200, data: { code: 0, data: [post('engineer')] } });
+    await Promise.resolve();
+  };
+
+  const first = page.onShow();
+  await enter(0);
+  await first;
+  assert.equal(navigations[0].url, '/pages/build/home/index');
+  assert.equal(page.data.resuming, true, '下载前不得闪回访客首页');
+  assert.ok(!text(render(home, page.data)).includes('立即登录'));
+  navigations[0].fail();
+  assert.equal(page.data.resumeFailed, true);
+  assert.ok(text(render(home, page.data)).includes('点此重试'));
+
+  const retry = page.login();
+  await enter(1);
+  await retry;
+  assert.equal(navigations.length, 2);
+  navigations[0].fail();
+  assert.equal(page.data.resumeFailed, false);
+  assert.equal(page.data.resuming, true);
+  page.onHide();
+  navigations[1].fail();
+  assert.equal(page.data.resumeFailed, false);
+  assert.equal(page.data.resuming, false);
+  assert.equal(http.token(), 'slow-launch-fixture');
+});
+
 test('没有登录态时不预下载，也不进入骨架', async () => {
   await connect({ lifecycles: true });
   const loaded = [];
