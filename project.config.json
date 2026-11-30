@@ -223,6 +223,530 @@
       {
         "type": "file",
         "value": "pages/engineering/assets/project-chen.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/check.png"
+      },
+      {
+        "type": "file",
+        "value": "assets/creation-button-surface.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/creation-section-mark.png"
+      },
+      {
+        "type": "file",
+        "value": "assets/management-appeal.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/message.png"
+      },
+      {
+        "type": "file",
+        "value": "assets/site.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/studio-check-green.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/alipay.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/course-hero.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/login-shield.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/manifest.json"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/privacy-agreement.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/privacy-phone.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/privacy-shield.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/privacy-wechat.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/profile-edit.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/profile-lock.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/receipt-proof.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/account/assets/wechat-pay.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/admin/assets/agreement.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/admin/assets/cost-design.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/admin/assets/cost-labor.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/admin/assets/cost-material.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/admin/assets/cost-subcontract.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/admin/assets/cost-transport.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/admin/assets/design-proof.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/admin/assets/finance.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/admin/assets/house.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/add.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/archive-contract.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/archive-delivery.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/archive-drawing.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/archive-funds.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/archive-inspection.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/archive-warranty.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/bell.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/boss-box.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/boss-file.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/boss-home.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/boss-inspect.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/boss-summary.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/boss-warning.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/box.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/brief.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/calendar.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/camera.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/cart.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/cement-icon.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/cement.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/checkbox-checked.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/checkbox-empty.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/clock.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/close.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/document.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/drawing.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/export.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/file.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/foundation.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/house-icon.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/house-lin.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/inspect.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/manager.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/manifest.json"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/material-sand.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/owner-confirm.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/owner-sign.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/pdf.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/plus.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/recheck.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/rectify-after.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/rectify-before.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/save.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/send.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/shovel.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/build/assets/site.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/design/assets/biz-case-2.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/design/assets/biz-case-3.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/design/assets/biz-case-4.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/engineering/assets/add.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/engineering/assets/arrow-muted.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/engineering/assets/house.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-button-surface.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-clear.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-control-play.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-digital-presenter.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-edit.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-fullscreen.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-portrait-wide.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-portrait.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-publication-cover.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-record-cover.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-save.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-section-mark.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-spinner.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-task-error.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-task-success.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/studio/assets/studio-volume.png"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-add.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-camera.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-case-1.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-case-2.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-case-3.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-case-4.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-case-hero.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-case-plan-hero.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-checkbox-checked.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-checkbox-empty.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-document.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-formal-plan.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-heart.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-info.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-insurance.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-light.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-lightning.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-measure.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-method-phone.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-method-store.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-method-wechat.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-money.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-paint.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-pdf.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-plan-3.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-plan-4.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-quote-house.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-quote-other.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-quote-window.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-site.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-stone.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-timeline-dot.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-waterproof.jpg"
+      },
+      {
+        "type": "file",
+        "value": "pages/workflow/assets/biz-window.jpg"
       }
     ],
     "include": []

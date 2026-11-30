@@ -1,6 +1,8 @@
 const navigation = require('../../utils/navigation');
 const getDesignApp = require('../../utils/context').getApp;
 "use strict";
+// 首帧即用真实状态栏高度：占位默认值会先渲染一帧再被 attached 改掉，页面进入时导航栏跳一下。
+const initialStatusBarHeight = require('../../../utils/window-info').statusBarHeight();
 
 Component({
   properties: {
@@ -9,9 +11,9 @@ Component({
     showBrand: { type: Boolean, value: true }
   },
   data: {
-    statusBarHeight: 20,
+    statusBarHeight: initialStatusBarHeight,
     menuHeight: 44,
-    navigationHeight: 64
+    navigationHeight: initialStatusBarHeight + 44
   },
   lifetimes: {
     attached() {
