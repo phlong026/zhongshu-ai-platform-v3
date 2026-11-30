@@ -18,7 +18,7 @@ function state(status = 'WAIT_SIGN') {
 }
 function harness(options = {}) {
   let definition, generation = 1, key = 0, token = 'token', clock = Date.UTC(2026, 10, 25, 1);
-  let post = { postId: '7', orgId: '9', orgType: 'store', roleCode: options.role || 'sales', permissions: options.permissions };
+  let post = { postId: '7', orgId: '9', orgType: options.orgType || 'store', roleCode: options.role || 'sales', permissions: options.permissions };
   const h = { state: state(options.status), calls: [], toasts: [], navigations: [], previews: [], overrides: options.api || {} };
   const api = Object.fromEntries(['get', 'sign', 'evidence', 'download'].map(name => [name, async (...args) => {
     h.calls.push({ name, args: copy(args) }); if (h.overrides[name]) return h.overrides[name](...args);
@@ -59,15 +59,26 @@ test('实际签约日期、长资产ID与已签补录原因校验，不把本地
   assert.equal(model.payload({ ...form, reason: ' 补录纸质合同 ' }, context, '2026-11-25').reason, '补录纸质合同');
 });
 
-test('付款计划canEdit不能授予财务签约权限；总部、作废和缺写许可均只读', async () => {
+test('付款计划 canEdit 不能授予财务签约入口；总部和作废合同只读', async () => {
   for (const role of ['finance', 'finance-lead', 'owner', 'hq-admin']) {
     const h = harness({ role }); await h.open(); h.page.startEdit(); await h.page.submit();
     assert.equal(h.page.data.context.canWrite, false); assert.equal(h.page.data.editing, false); assert.equal(h.callsFor('sign').length, 0);
     assert.equal(h.visibleControls().some(n => n.attrs?.bindtap === 'submit' || n.attrs?.bindtap === 'startEdit'), false);
   }
-  const revokedPermission = harness({ permissions: [] }); await revokedPermission.open(); assert.equal(revokedPermission.page.data.context.canWrite, false);
+  const headquarters = harness({ role: 'boss', orgType: 'headquarters', permissions: ['franchise:store-map:read-all'] });
+  await headquarters.open(); assert.equal(headquarters.page.data.context.canWrite, false);
   const voided = harness({ status: 'VOIDED' }); await voided.open(); assert.equal(voided.page.data.context.canWrite, false);
   const sales = harness(); sales.state.canEdit = false; await sales.open(); assert.equal(sales.page.data.context.canWrite, true);
+});
+
+test('真实门店岗位返回空地图权限时，业务员仍可以登记待签合同', async () => {
+  const sales = harness({ permissions: [] });
+  await sales.open();
+  assert.equal(sales.page.data.editing, true);
+  await sales.fill();
+  await sales.page.submit();
+  assert.equal(sales.callsFor('sign').length, 1);
+  assert.equal(sales.page.data.context.status, 'SIGNED');
 });
 
 test('待签合同需要日期和已验收文件，签约只提交证据及版本，不重建付款计划', async () => {

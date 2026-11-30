@@ -1,7 +1,9 @@
 const { day } = require('../../utils/finance-date');
+const { can } = require('../../utils/platform-crm');
 const id = value => typeof value === 'number' && !Number.isSafeInteger(value) ? '' : /^[1-9]\d{0,18}$/.test(String(value || '')) ? String(value) : '';
-const canWrite = post => !!post && post.orgType === 'store' && ['sales', 'sales-lead', 'boss'].includes(post.roleCode)
-  && (!Array.isArray(post.permissions) || post.permissions.includes('franchise:sale:write'));
+// posts/mine currently reports map capabilities. Match the contract list's role gate;
+// signing and evidence updates both enforce their write permission on the server.
+const canWrite = post => post?.orgType === 'store' && can(post, 'saleWrite');
 function detail(value, contractId, companyId, post) {
   const contract = value?.contract;
   if (!contract || id(contract.id) !== contractId || id(contract.companyId) !== companyId || !id(contract.customerId)
