@@ -168,7 +168,8 @@ public class FranchiseAccountAuthService {
                 List.of(failureKey(tenantId, userId), lockKey(tenantId, userId)),
                 String.valueOf(FAILURE_WINDOW.toMillis()), String.valueOf(MAX_FAILURES));
         if (count != null && count >= MAX_FAILURES) {
-            log.warn("[accountLogin][tenantId={} userId={}] 密码连续失败，账号临时锁定", tenantId, userId);
+            // [SECURITY-LOCK] 稳定标记，供日志告警规则抓取（审计 raw/01 C9/E6）。
+            log.warn("[accountLogin][SECURITY-LOCK][tenantId={} userId={}] 密码连续失败，账号临时锁定", tenantId, userId);
         }
     }
 
