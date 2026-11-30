@@ -13,7 +13,7 @@ public class ApiLogProperties {
     /**
      * 访问日志是否记录响应结果
      *
-     * 仅对未标注 @ApiAccessLog 的接口生效（标注了的以注解为准）。记录的响应结果会脱敏，并截断到 {@link #responseMaxLength}
+     * 只允许显式标注 @ApiAccessLog(responseEnable = true) 的接口记录；关闭后所有响应正文均省略。
      */
     private boolean responseEnable = true;
 

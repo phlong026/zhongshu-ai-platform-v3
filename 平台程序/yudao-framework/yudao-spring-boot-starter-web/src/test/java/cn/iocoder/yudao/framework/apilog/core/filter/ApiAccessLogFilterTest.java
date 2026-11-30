@@ -77,8 +77,8 @@ class ApiAccessLogFilterTest {
     // ========== 响应结果入库、请求编号 ==========
 
     @Test
-    void responseBodyIsRecordedByDefaultWithSensitiveKeysRemoved() throws Exception {
-        MockHttpServletRequest request = plainRequest();
+    void explicitlyEnabledResponseRemovesSensitiveKeys() throws Exception {
+        MockHttpServletRequest request = optInResponseRequest();
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("name", "KEEP-NAME");
         data.put("accessToken", "DROP-ACCESS-TOKEN");
@@ -89,9 +89,28 @@ class ApiAccessLogFilterTest {
             web.when(() -> WebFrameworkUtils.getCommonResult(request)).thenReturn(result);
             filter.doFilterInternal(request, new MockHttpServletResponse(), (req, res) -> { });
             ApiAccessLogCreateReqDTO dto = captureAccessLog();
-            // 未标注 @ApiAccessLog 的接口默认记录响应：凭据、手机号等敏感键移除，普通业务字段保留，便于排障
+            // 已显式启用的响应仍应用字段脱敏。
             assertThat(dto.getResponseBody()).isEqualTo("{\"code\":0,\"msg\":\"\",\"data\":{\"name\":\"KEEP-NAME\"}}");
         }
+    }
+
+    @Test
+    void unannotatedBusinessResponseIsNotStoredEvenWhenLoggingIsEnabled() throws Exception {
+        MockHttpServletRequest request = plainRequest();
+        CommonResult<?> businessResult = CommonResult.success(Map.of(
+                "grossProfitCents", "12300", "uploadUrl", "https://example.invalid/synthetic"));
+        try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
+            web.when(() -> WebFrameworkUtils.getCommonResult(request)).thenReturn(businessResult);
+            filter.doFilterInternal(request, new MockHttpServletResponse(), (req, res) -> { });
+            assertThat(captureAccessLog().getResponseBody()).isNull();
+        }
+    }
+
+    private MockHttpServletRequest optInResponseRequest() throws NoSuchMethodException {
+        MockHttpServletRequest request = plainRequest();
+        request.setAttribute(ApiAccessLogInterceptor.ATTRIBUTE_HANDLER_METHOD,
+                new HandlerMethod(new ResponseLoggingController(), ResponseLoggingController.class.getMethod("detail")));
+        return request;
     }
 
     @Test
@@ -112,7 +131,7 @@ class ApiAccessLogFilterTest {
     @Test
     void responseLoggingCanBeDisabledGlobally() throws Exception {
         apiLogProperties.setResponseEnable(false);
-        MockHttpServletRequest request = plainRequest();
+        MockHttpServletRequest request = optInResponseRequest();
 
         try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
             web.when(() -> WebFrameworkUtils.getCommonResult(request))
@@ -125,7 +144,7 @@ class ApiAccessLogFilterTest {
     @Test
     void longResponseIsTruncatedWithItsTotalLength() throws Exception {
         apiLogProperties.setResponseMaxLength(64);
-        MockHttpServletRequest request = plainRequest();
+        MockHttpServletRequest request = optInResponseRequest();
         CommonResult<?> longResult = CommonResult.success(Map.of("content", "x".repeat(200)));
 
         try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
@@ -141,7 +160,7 @@ class ApiAccessLogFilterTest {
 
     @Test
     void oversizedResponseIsOmitted() throws Exception {
-        MockHttpServletRequest request = plainRequest();
+        MockHttpServletRequest request = optInResponseRequest();
         CommonResult<?> oversizedResult = CommonResult.success(Map.of("content", "x".repeat(1024 * 1024 + 16)));
 
         try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {

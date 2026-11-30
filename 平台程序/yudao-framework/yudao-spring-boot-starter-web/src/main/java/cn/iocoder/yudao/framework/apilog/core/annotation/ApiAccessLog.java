@@ -31,7 +31,7 @@ public @interface ApiAccessLog {
     /**
      * 是否记录响应结果
      *
-     * 标注了本注解的接口以该值（默认 false）为准；未标注的接口默认记录（可由 yudao.access-log.response-enable 全局关闭）。
+     * 必须显式启用；无注解时不记录。yudao.access-log.response-enable=false 可全局关闭。
      * 记录的响应结果会脱敏并截断
      */
     boolean responseEnable() default false;
