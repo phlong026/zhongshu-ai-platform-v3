@@ -71,6 +71,8 @@ zhongshu:
       provider: stub
       # 本机联调显式开启 stub 自动结算；生产基线（pg/prod）默认关闭。
       stub-auto-settle: ${ZS_PAY_STUB_AUTO_SETTLE:true}
+      # [审计 raw/03 C-34] zsdev 本机联调显式开放通知通道（全局默认关闭）。
+      notify-enabled: ${ZS_COMMERCE_NOTIFY_ENABLED:true}
       virtual:
         offer-id: ${ZS_XPAY_OFFER_ID:}
         app-key: ${ZS_XPAY_APP_KEY:}

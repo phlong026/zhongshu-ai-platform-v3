@@ -27,6 +27,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -79,6 +80,9 @@ class WechatPayNotifyControllerTest {
         controller = new WechatPayNotifyController();
         // @Resource 字段注入：standalone MockMvc 不走 Spring 容器，用 ReflectionTestUtils 手动注入 mock
         ReflectionTestUtils.setField(controller, "rechargePaymentService", rechargePaymentService);
+        // [审计 raw/03 C-34] 通道开关默认关闭；本测试验证开关开启后的处理契约，
+        // 关闭态行为由下方 dedicated 用例覆盖
+        ReflectionTestUtils.setField(controller, "notifyEnabled", true);
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(JSON))
                 // 复用框架 CacheRequestBodyFilter，让 ServletUtils.getBodyBytes 能重复读取
@@ -451,6 +455,27 @@ class WechatPayNotifyControllerTest {
         assertThat(WechatPayNotifyController.MAX_BODY_SIZE)
                 .as("请求体上限必须是 64KB")
                 .isEqualTo(64 * 1024);
+    }
+
+    // ==================== 通道开关（审计 raw/03 C-34） ====================
+
+    @Test
+    @DisplayName("开关默认关闭：合法通知也返回 503 FAIL，不进入验签与资金处理")
+    void disabledByDefaultRejectsWithoutTouchingPaymentService() throws Exception {
+        WechatPayNotifyController closed = new WechatPayNotifyController();
+        ReflectionTestUtils.setField(closed, "rechargePaymentService", rechargePaymentService);
+        // 不注入 notifyEnabled（保持字段默认 false），验证 Spring 缺省行为
+        MockMvc closedMvc = MockMvcBuilders.standaloneSetup(closed)
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(JSON))
+                .addFilters(new CacheRequestBodyFilter())
+                .build();
+        verifyNoInteractions(rechargePaymentService);
+        closedMvc.perform(post("/design/v1/payments/wechat/notify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventId\":\"e1\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("FAIL"));
+        verifyNoInteractions(rechargePaymentService);
     }
 
     // ==================== 辅助 ====================

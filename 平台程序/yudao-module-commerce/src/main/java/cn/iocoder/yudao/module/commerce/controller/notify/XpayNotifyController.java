@@ -80,6 +80,14 @@ public class XpayNotifyController {
     private String pushToken;
 
     /**
+     * [审计 raw/03 C-34 整改] 事件推送开关，默认关闭（与微信支付通知入口同一开关语义）。
+     * URL 验证（GET /push）保留签名门控不变，便于日后复通时在 MP 后台完成配置核对；
+     * 事件处理（POST /push）关闭时返回 5xx，微信按重试策略放弃。
+     */
+    @org.springframework.beans.factory.annotation.Value("${zhongshu.commerce.notify-enabled:false}")
+    private boolean notifyEnabled;
+
+    /**
      * MP 后台保存消息推送配置时的 URL 有效性验证（GET + echostr）：
      * 验签通过则原样返回 echostr（纯文本），微信才允许保存配置。
      */
@@ -105,6 +113,11 @@ public class XpayNotifyController {
     @RateLimiter(time = 1, count = 1000, keyResolver = ClientIpRateLimiterKeyResolver.class)
     @Operation(summary = "虚拟支付发货/退款事件推送（xpay_goods_deliver_notify / xpay_refund_notify）")
     public ResponseEntity<String> handlePush(HttpServletRequest request) {
+        // [审计 raw/03 C-34] 通道开关默认关闭：冻结链路不随进程暴露可触达的资金入口
+        if (!notifyEnabled) {
+            log.warn("[xpay推送] 通道未开放（zhongshu.commerce.notify-enabled 未开启），拒绝处理");
+            return fail(request, HttpStatus.SERVICE_UNAVAILABLE);
+        }
         long contentLength = request.getContentLengthLong();
         if (contentLength > MAX_BODY_SIZE) {
             log.warn("[xpay推送] 请求体超限（Content-Length）: size={}B", contentLength);

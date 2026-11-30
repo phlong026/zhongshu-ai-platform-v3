@@ -12,6 +12,7 @@ import jakarta.annotation.Resource;
 import jakarta.annotation.security.PermitAll;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -75,6 +76,18 @@ public class WechatPayNotifyController {
     private RechargePaymentService rechargePaymentService;
 
     /**
+     * [审计 raw/03 C-34 整改] 通知通道开关，默认关闭。
+     *
+     * <p>commerce C 端充值链路整体处于冻结维持状态（{@code zhongshu.commerce.recharge.enabled=false}、
+     * 小程序钱包页已退役为公司积分池入口），但本控制器此前随进程无条件装配 {@code @PermitAll} 端点。
+     * 默认关闭后，未显式配置 {@code zhongshu.commerce.notify-enabled=true} 的环境对通知返回
+     * HTTP 503（FAIL），渠道按退避策略重试后放弃，不会进入验签与资金处理。
+     * 需要联调/复通的环境显式开启，zsdev 基线已显式置 true。
+     */
+    @Value("${zhongshu.commerce.notify-enabled:false}")
+    private boolean notifyEnabled;
+
+    /**
      * 支付结果通知入口。
      *
      * <p>微信在用户完成支付后 POST 到本端点，body 为加密的 JSON（含 {@code resource.ciphertext}），
@@ -113,6 +126,13 @@ public class WechatPayNotifyController {
         String uri = request.getRequestURI();
         // 日志用通知类型（“支付”/“退款”），避免两条链路日志混淆
         String kind = isRefund ? "退款" : "支付";
+
+        // [审计 raw/03 C-34] 通道开关默认关闭：冻结链路不再随进程暴露可触达的资金入口
+        if (!notifyEnabled) {
+            log.warn("[微信通知] 通道未开放（zhongshu.commerce.notify-enabled 未开启），拒绝处理: kind={}, uri={}", kind, uri);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("code", "FAIL", "message", "支付通道未开放"));
+        }
 
         // 1. Content-Length 预检（不读入内存即可拒绝超大请求，防 OOM）
         long contentLength = request.getContentLengthLong();

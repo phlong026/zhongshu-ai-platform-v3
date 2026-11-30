@@ -86,6 +86,9 @@ zhongshu:
       # 生产安全基线：stub 通道默认不再自动结算（查单返回 UNKNOWN），
       # 避免开发替身把未支付订单查成已支付并触发自动到账。本地联调由 zsdev 显式开启。
       stub-auto-settle: ${ZS_PAY_STUB_AUTO_SETTLE:false}
+      # [审计 raw/03 C-34] 通知通道默认关闭（冻结链路不随进程暴露资金入口）；
+      # 复通 C 端充值时与 recharge.enabled 一并显式开启。
+      notify-enabled: ${ZS_COMMERCE_NOTIFY_ENABLED:false}
     recharge:
       # 临时充值总开关：真实支付通道未就绪时保持 false（建单 503、方案列表为空、前端隐藏入口）。
       enabled: ${ZS_RECHARGE_ENABLED:false}
