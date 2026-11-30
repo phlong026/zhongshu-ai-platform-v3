@@ -128,16 +128,26 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
 
     @Test
     void opensSingleUserAndOnlyReturnsInitialPasswordOnce() {
+        var preview = service.preview("合家美宅", "江西省", "南昌市", "高新区", "李忠", null, null);
+        assertThat(preview.ownerName()).isEqualTo("李忠");
         var first = open("李忠", "13800100001");
+        assertThat(first.ownerName()).isEqualTo("李忠");
+        assertThat(first.loginName()).isEqualTo(preview.loginName());
         assertThat(first.loginName()).isEqualTo("hjmz-jxnc-gaoxin");
         assertThat(first.orgName()).isEqualTo("合家美宅-江西南昌-高新-李忠");
         assertThat(first.initialPassword()).hasSize(16);
         assertThat(directory.passwords.get(first.adminUserId())).isEqualTo(first.initialPassword());
         assertThat(first.requiresPasswordChange()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT user_id FROM pf_franchise_account WHERE account_id=?", Long.class, first.accountId()))
+                .isEqualTo(first.adminUserId());
+        assertThat(jdbc.queryForObject("SELECT role_code FROM pf_staff_post WHERE id=? AND user_id=? AND org_id=?",
+                String.class, first.postId(), first.adminUserId(), first.orgId())).isEqualTo("boss");
         var repeated = open("李忠", "13800100001");
         assertThat(repeated.orgId()).isEqualTo(first.orgId());
         assertThat(repeated.adminUserId()).isEqualTo(first.adminUserId());
         assertThat(repeated.accountId()).isEqualTo(first.accountId());
+        assertThat(repeated.ownerName()).isEqualTo(first.ownerName());
+        assertThat(repeated.loginName()).isEqualTo(first.loginName());
         assertThat(repeated.initialPassword()).isNull();
         assertThat(repeated.reusedUser()).isTrue();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pf_franchise_account WHERE account_id=?", Integer.class, first.accountId())).isEqualTo(1);
