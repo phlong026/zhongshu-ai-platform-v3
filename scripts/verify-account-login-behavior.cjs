@@ -126,6 +126,21 @@ test('账号和密码都必填，但不需要选择任何匿名候选', () => {
   assert.equal(calls,0);
 });
 
+test('验证成功后使用账号所属的服务端首选岗位，不由输入姓名推断加盟商', async () => {
+  const selected=[];
+  const other={postId:'p1',orgId:'store-1',orgType:'store',roleCode:'sales'};
+  const owner={postId:'p2',orgId:'store-2',orgType:'store',roleCode:'boss'};
+  const env=createPage({currentPost:owner,auth:{
+    accountLoginByName:async()=>({accessToken:'verified-token',userId:7,accountId:'verified-id',loginName:'owner-account',preferredPostId:'p2'}),
+    myPosts:async()=>[other,owner]
+  },http:{saveSession:value=>selected.push(value)}});
+  env.page.data.form={accountQuery:'owner-account',password:'fixture-password'};
+  env.page.accountLogin();await flush();await flush();
+  assert.equal(selected.length,1);
+  assert.equal(selected[0].postId,owner.postId);
+  assert.equal(env.navigated.length,1);
+});
+
 test('登录页onHide取消慢登录并清除密码', async () => {
   const pending = deferred();
   const env = createPage({ auth: { accountLoginByName: () => pending.promise } });
@@ -772,6 +787,7 @@ test('密码登录失败统一提供恢复说明，不透露账号存在、停�
   messages.push(env.page.data.error);
  }
  assert.equal(new Set(messages).size,1);
+ assert.match(messages[0],/完整账号和密码/);
  assert.doesNotMatch(messages[0],/不存在|停用|失效|过期/);
 });
 
