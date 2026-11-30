@@ -42,10 +42,10 @@ Page({
     const flight={scope,area,promise:null};this.__flight=flight;
     http.get('/platform/profile/mine').then(profile=>{if(current())this.setData({nickname:profile.nickname||''});}).catch(()=>{});
     flight.promise=(async()=>{try{
-      const [home,members,first]=await Promise.all([Home.load('owner',period),http.get('/franchise/home/team',{area,period}),http.get('/franchise/home/team/focus',{area,period,page:1})]);
+      const [home,members,first]=await Promise.all([Home.load('owner',period),http.get('/franchise/home/team',{area,period}),Home.teamFocus(area,period)]);
       if(!current())return;
       let focus=first,rows=first.rows,page=1;
-      while(focus.more&&page<lastFocusPage){focus=await http.get('/franchise/home/team/focus',{area,period,page:++page});if(!current())return;rows=rows.concat(focus.rows);}
+      while(focus.more&&page<lastFocusPage){focus=await Home.teamFocus(area,period,++page);if(!current())return;rows=rows.concat(focus.rows);}
       const metrics=sections[area].map(key=>{const metric=Home.metric(key,home.metrics[key],'owner');return {...metric,label:labels[key]||metric.label,unit:['budgets','handover'].includes(key)?'单':metric.unit};});
       this.focusPage=page;this.__readyArea=area;
       this.setData({viewReady:true,large:metrics.slice(0,2),small:metrics.slice(2),members,focus:this.decorate(rows),focusTotal:first.total,focusMore:focus.more,busy:false,refreshing:false});this.rememberView();
@@ -95,7 +95,7 @@ Page({
     if(!this.data.focusMore||this.data.focusBusy||this.data.busy||this.data.refreshing)return;
     const {area,period}=this.data,page=this.focusPage+1,version=this.version,alive=http.sessionGuard(),scope=scopeOf(this);
     this.setData({focusBusy:true,focusError:''});
-    try{const d=await http.get('/franchise/home/team/focus',{area,period,page});
+    try{const d=await Home.teamFocus(area,period,page);
       if(this.currentView(version,scope)&&alive()){this.focusPage=page;this.setData({focus:this.data.focus.concat(this.decorate(d.rows)),focusMore:d.more});}
     }catch(e){if(this.currentView(version,scope)&&alive()){if(denied(e))this.clearView(e.msg||e.message||'当前身份无法查看');else this.setData({focusError:e.msg||e.message});}}
     finally{if(this.currentView(version,scope)&&alive())this.setData({focusBusy:false});}

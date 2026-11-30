@@ -90,41 +90,17 @@ function currentTrend(operating, period) {
 
 function projectsView(source) {
   const available = source.projectsStatus === 'ready';
-  if (!available) {
-    return {
-      available: false,
-      loading: source.projectsStatus === 'loading',
-      message: source.projectsStatus === 'loading' ? '项目概览加载中…' : '项目概览暂不可用',
-      counts: Engineering.homeStats([], false),
-      metrics: Engineering.homeStats([], false).map(row => ({ ...row, key: row.filter, unit: '' })),
-      panels: [],
-      sites: []
-    };
-  }
-  const cards = Engineering.listCards(source.projects || []);
-  const counts = Engineering.homeStats(cards);
+  const rows = available ? source.projects || [] : [];
   return {
-    available: true,
-    message: cards.length ? '' : '当前没有工程项目',
-    counts,
-    metrics: counts.map(row => ({ ...row, key: row.filter, unit: '个' })),
-    panels: counts.map(stat => {
-      const rows = cards.filter(card => Engineering.statusMatches(card.statusKey, stat.filter));
-      return {
-        key: stat.filter, title: stat.label === '在建' ? '在建项目' : stat.label === '全部项目' ? stat.label : stat.label + '项目',
-        rows: rows.slice(0, 8).map(card => ({ key: String(card.id), name: card.name, detail: card.statusText, url: card.url })),
-        total: rows.length, hasMore: rows.length > 8,
-        url: '/pages/build/projects/index' + (stat.filter === '全部' ? '' : '?filter=' + encodeURIComponent(stat.filter)),
-        emptyText: '暂无' + (stat.label === '全部项目' ? '工程项目' : stat.label + '项目')
-      };
-    }),
-    sites: cards.filter(card => !['DELIVERED', 'ARCHIVED'].includes(card.statusKey)).slice(0, 3).map(card => ({
-      key: 'project-' + card.id,
-      name: card.name,
-      stage: card.statusText,
-      date: card.actualStart,
-      image: card.image,
-      url: card.url
+    available,
+    message: available ? '当前暂无在办项目'
+      : source.projectsStatus === 'loading' ? '重点项目加载中…' : '重点项目暂不可用',
+    sites: rows.slice(0, 3).map(row => ({
+      key: 'project-' + row.id,
+      name: row.title,
+      stage: Engineering.statusView(row.note),
+      image: '/pages/build/assets/house.jpg',
+      url: '/pages/build/record/index?id=' + encodeURIComponent(String(row.id)) + '&view=overview'
     }))
   };
 }
