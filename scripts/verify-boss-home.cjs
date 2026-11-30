@@ -198,6 +198,26 @@ test('经营页面继续读取被消费的绩效汇总、目标和经营数据',
   assert.equal(h.calls.filter(row=>row.url===focusRoute).length,0);
 });
 
+test('经营页按北京时间跨月，设备时区不同也读取正确月份的到账额', async t => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = 'UTC';
+  t.after(() => {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-30T15:59:59Z') });
+  for (const [instant, month] of [
+    ['2026-11-30T15:59:59Z', '2026-11'],
+    ['2026-11-30T16:00:00Z', '2026-12']
+  ]) {
+    t.mock.timers.setTime(Date.parse(instant));
+    const h = await setup({}, 'finance');
+    assert.equal(h.page.data.desk.period, month);
+    assert.equal(h.calls.find(row => row.url.endsWith('/operating/analytics')).data.period, month);
+    assert.equal(h.page.data.desk.ledger.inTotal, '¥12,345.00');
+  }
+});
+
 async function ownerOverviewFixture(h) {
   const mod=path.resolve(__dirname,'../miniprogram/components/home-overview/index');
   let def;const previous=global.Component;
