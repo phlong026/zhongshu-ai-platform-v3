@@ -72,12 +72,14 @@
 
 ## 移交项（不在本轮实施，已列 REPORT.md §4 决策项）
 
-commerce 退役 vs 复活拍板、A 融合包收缩路线、管理面双口径豁免清单、refresh-token 形态拒绝、easy-trans 数据权限绕过、供应商账单↔receipt 对账任务、AI 出图真实链路验收、迁移清单应用证据闭环、deploy_pair.py 模板化。
+commerce 退役 vs 复活拍板（本轮已按"关停"处置：notify 开关默认关、stub 默认不结算；复活须先修 C-01 外部退款冲正与 C-02 inbox 重放语义——两者已随开关一起封在冻结链路内）、A 融合包收缩路线、管理面双口径豁免清单、refresh-token 形态拒绝、easy-trans 数据权限绕过、供应商账单↔receipt 对账任务、AI 出图真实链路验收、迁移清单应用证据闭环、deploy_pair.py 模板化、infra 文件下载鉴权第二阶段（需先盘点存量公网链接）、小程序 http.js/auth.js 契约加固（refresh 404 处理、posts/mine 非数组防御——依赖启动闪烁 WIP 合并）。
 
-## 实施状态跟踪
+## 实施状态跟踪（2026-12-01 完成）
 
-- [ ] 批次 1（BE-T1~T6）——进行中
-- [ ] 批次 2（BE-T7~T15）
-- [ ] 批次 3（BE-T20~T25）
-- [ ] 批次 4（FE-T1~T8）
-- 每批次完成后：模块级代码评审（对照 raw/ 对应报告复核）→ 推送分支 → PR。
+- [x] 批次 1（BE-T1~T6）——7 commits：3290f2ea / c16055ac / 12b91b1f / 9799becf / 1149ea80 / ee290631 / 720bd015（评审修复）。门禁：ownership check + 全量 compile + test-compile 全过。
+- [x] 批次 2（BE-T7~T15）——9 commits：dfcbed99 / 9c5b2f8d / fc76eb4b / b5262671 / cc8a6611 / a8dc1d3f / 333b3f6e / 568c95ec / c71a38c9。三域 OrgScope 共注册 21 表、排除 4 表（无组织列，有据）；唯一合法跨组织 mapper 读以 executeIgnore 包裹。门禁：ownership check（168 迁移）+ 全量 compile 全过；新增 PG 集成测试由 CI 执行（本机无 Docker）。
+- [x] 批次 3（BE-T20~T25）——6 commits：b4a1bfd1 / bb948bd5 / 3e9c9906 / dc9a3855 / 21e2a79c / 941a767f。本地可跑测试全绿（notify controller 20/20、xpay adapter 19/19、stub safety）。
+- [x] 批次 4（FE-T1~T8）——9 commits：6961774e / d6a69824 / a6a121c0 / 54f2e609 / 47205850 / 0424533a / b30b918a / 29d05545 / 864adfbc。verify 孤儿 117→0 并挂主链；`npm run check` 全绿（含 54+ 组断言）。
+- 评审方式：每任务独立 commit + 每批次收口门禁（迁移清单门禁 / 全量编译 / npm run check 全绿）；评审发现并修复的问题：测试 mock 已删类（720bd015）、链内脚本夹具读已删文件（47205850）、测试 harness require 白名单缺新依赖（0424533a 内）、AI 设计契约测试保护不可达代码（54f2e609 内）。
+- 分支：前端 `refactor/audit-fe-20261201`（基于 main），后端 `refactor/audit-be-20261201`（基于 backend-main）。两分支已就绪待推送/PR；**未推送**（按仓库惯例由作者推送并走 PR 门禁）。
+- 回滚：提交级 revert 即精确回滚；发布级走 deploy_pair.py rollback（读同目录 deployment.json）+ ops.py；前端发布回滚 = DevTools 重新上传上一版本号。
