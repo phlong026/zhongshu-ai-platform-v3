@@ -1,6 +1,9 @@
 <configuration>
-    <!-- 请求编号：RequestIdFilter 写入 MDC，接在 Spring Boot 默认格式的线程名之后；非请求线程显示 [-] -->
-    <property name="LOG_CORRELATION_PATTERN" value="[%replace(%X{traceId}){'^$','-'}] "/>
+    <!-- 与 Spring Boot 默认控制台格式一致，只在线程名之后多输出一个请求编号：RequestIdFilter 写入 MDC，
+         非请求线程显示 [-]。不用 Spring Boot 的 LOG_CORRELATION_PATTERN 挂点，是因为 logback 会裁掉属性值末尾的空格，
+         编号会紧贴后面的 logger 名。 -->
+    <property name="CONSOLE_LOG_PATTERN"
+              value="%clr(%d{${LOG_DATEFORMAT_PATTERN:-yyyy-MM-dd'T'HH:mm:ss.SSSXXX}}){faint} %clr(${LOG_LEVEL_PATTERN:-%5p}){} %clr(${PID:-}){magenta} %clr(--- %esb(){APPLICATION_NAME}%esb{APPLICATION_GROUP}[%15.15t]){faint} %clr([%replace(%X{traceId}){'^$','-'}]){faint} %clr(%-40.40logger{39}){cyan} %clr(:){faint} %m%n${LOG_EXCEPTION_CONVERSION_WORD:-%wEx}"/>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
     <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
     <!-- Container logging owns rotation. Do not write into A's filesystem or a user-home log directory.
