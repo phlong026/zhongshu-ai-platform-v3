@@ -28,14 +28,6 @@ export const getSimpleUser = (id: number | string) => {
   return request.get<UserVO>({ url: '/system/user/get-simple', params: { id } })
 }
 
-// 按昵称模糊搜索用户（加好友）
-export const getSimpleUserListByNickname = (nickname: string) => {
-  return request.get<UserVO[]>({
-    url: '/system/user/list-by-nickname',
-    params: { nickname }
-  })
-}
-
 // 查询用户管理列表
 export const getUserPage = (params: PageParam) => {
   return request.get({ url: '/system/user/page', params })

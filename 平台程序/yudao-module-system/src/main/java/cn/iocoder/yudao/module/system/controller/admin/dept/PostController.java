@@ -82,6 +82,7 @@ public class PostController {
     }
 
     @GetMapping(value = {"/list-all-simple", "simple-list"})
+    @PreAuthorize("@ss.hasPermission('system:post:query')") // 审计 raw/02 C4
     @Operation(summary = "获取岗位全列表", description = "只包含被开启的岗位，主要用于前端的下拉选项")
     public CommonResult<List<PostSimpleRespVO>> getSimplePostList() {
         // 获得岗位列表，只要开启状态的
