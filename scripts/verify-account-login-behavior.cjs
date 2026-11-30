@@ -268,6 +268,19 @@ test('成员页onHide废弃慢开户响应，返回后不能重看初始密码',
   assert.equal(env.page.data.apiMembersBusy, false);
 });
 
+test('老板重新加载本店成员时展示总部或老板开通的正式账号，不展示密码', async () => {
+  let roster=[];
+  const env=createPage({http:{token:()=> 'token',sessionGuard:()=>()=>true},org:{orgTeams:async()=>[],orgStaff:async()=>roster,handoverPending:async()=>[]}});
+  env.page.data.view='api-members';await env.page.loadApiMembers();
+  assert.equal(env.page.data.apiStaffRows.length,0);
+  roster=[{postId:'hq-added',userId:'u2',name:'测试员工',roleCode:'sales',mobile:'13900000000',active:true,loginName:'formal-employee-account'}];
+  await env.page.loadApiMembers();
+  assert.equal(env.page.data.apiStaffRows[0].loginName,'formal-employee-account');
+  const nodes=loginRender(env.page);
+  assert.ok(nodes.some(n=>n.tag==='text'&&nodeText(n)==='登录账号：formal-employee-account'));
+  assert.ok(!nodes.some(n=>n.tag==='text'&&nodeText(n).includes('一次性初始密码')));
+});
+
 test('门店添加岗位不提供boss/owner，总部旧模板保持可用', async () => {
   const org = { orgTeams: async () => [], orgStaff: async () => [], handoverPending: async () => [] };
   const store = createPage({ http: { token: () => 'token', sessionGuard: () => () => true }, org });
@@ -529,9 +542,12 @@ test('账号交付仅在剪贴板成功后提示复制成功', () => {
   env.page.copyStaffAccount();
   assert.equal(toasts.length, 0);
   assert.match(failures[0], /复制失败/);
-  env.wx.setClipboardData = options => options.success();
+  let copied='';
+  env.wx.setClipboardData = options => {copied=options.data;options.success();};
   env.page.copyStaffAccount();
   assert.equal(toasts.length, 1);
+  assert.match(copied,/员工登录账号：jxnc-gaoxin-wangwu/);
+  assert.doesNotMatch(copied,/简写：/);
 });
 
 
