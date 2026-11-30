@@ -24,6 +24,24 @@ let transientToken = null;
 let transientResume = null;
 let transientUserId = '';
 let refreshFlight = null;
+// 请求编号：网关（nginx）为每个请求生成并经响应头 X-Request-Id 回传，服务端的访问日志、异常日志、控制台日志都以它串联。
+// 失败对象一律带 requestId；仅系统异常（5xx）在提示文案末尾显示短编号，业务校验类提示保持不变。用户报障时报编号即可定位到那一次请求。
+const REQUEST_ID_HEADER = 'x-request-id';
+const REQUEST_ID_DISPLAY_LENGTH = 12;
+function requestIdOf(res) {
+  const header = (res && res.header) || {};
+  const name = Object.keys(header).find(key => key.toLowerCase() === REQUEST_ID_HEADER);
+  const value = name ? String(header[name]).trim() : '';
+  return /^[A-Za-z0-9._-]{1,64}$/.test(value) ? value : '';
+}
+function rejectWithRequestId(error, res, showInMessage) {
+  const requestId = requestIdOf(res);
+  if (requestId) {
+    error.requestId = requestId;
+    if (showInMessage) error.message += '（编号 ' + requestId.slice(0, REQUEST_ID_DISPLAY_LENGTH) + '）';
+  }
+  return error;
+}
 
 function expiryMillis(value) {
   if (typeof value === 'number') return value < 1e12 ? value * 1000 : value;
@@ -297,11 +315,11 @@ function request(method, path, data, extraHeader, opts) {
           resolve(body.data);
           return;
         }
-        reject({
+        reject(rejectWithRequestId({
           code: body && body.code !== undefined ? body.code : res.statusCode,
           message: (body && body.msg) || ('请求失败（HTTP ' + res.statusCode + '）'),
           data: body && body.data
-        });
+        }, res, res.statusCode >= 500 || (!!body && Number(body.code) === 500)));
       },
       fail(err) {
         reject({ code: -1, message: (err && err.errMsg) || '网络异常，请稍后重试' });
@@ -354,10 +372,10 @@ function upload(path, filePath, formData, opts) {
           resolve(body.data);
           return;
         }
-        reject({
+        reject(rejectWithRequestId({
           code: body && body.code !== undefined ? body.code : res.statusCode,
           message: (body && body.msg) || ('上传失败（HTTP ' + res.statusCode + '）')
-        });
+        }, res, res.statusCode >= 500 || (!!body && Number(body.code) === 500)));
       },
       fail(err) {
         reject({ code: -1, message: (err && err.errMsg) || '网络异常，请稍后重试' });
