@@ -2,7 +2,7 @@
  * 客户跟进状态弹层（标记流失 / 暂缓跟进 / 恢复跟进）的页面行为，八步跟进页使用。
  * 客户工作区的“暂缓 / 标记流失 / 恢复”按钮带 status 参数进入本页后自动打开。
  * 页面提供两个方法：statusContext() 返回 {customerId, api}（api 含 get 与 status），不可办理时返回空；
- * statusDone() 在提交成功后刷新页面。流程版本以服务端当前值为准，别人刚改过就提示刷新，不覆盖。
+ * statusDone() 在提交成功后刷新页面。用打开弹层时看到的流程版本保存，别人刚改过就提示刷新，不覆盖。
  */
 const PF = require('../../utils/platform-crm');
 
@@ -17,6 +17,8 @@ const LOST_REASONS = [
 ];
 const SHEET_TITLE = { lost: '标记流失', paused: '暂缓跟进', resume: '恢复跟进' };
 const today = () => PF.today();
+const REVISION_CHANGED = '客户跟进状态或记录已更新，请刷新后重新确认';
+const revisionConflict = error => [409, 1099000001].includes(Number(error?.code));
 
 const actions = {
   openStatus(e) {
@@ -24,21 +26,23 @@ const actions = {
     if (!SHEET_TITLE[kind] || (this.data.statusSheet && this.data.statusSheet.busy)) return;
     if (typeof this.statusContext !== 'function' || !this.statusContext()) return;
     if (this.__statusCommand) return;
-    this.setData({ statusSheet: { kind, title: SHEET_TITLE[kind], reasonCode: '', reasonText: '', nextFollowOn: '', error: '', busy: false, pending: false } });
+    const revision = this.data.workflow?.revision;
+    if (!Number.isSafeInteger(revision) || revision < 0) return;
+    this.setData({ statusSheet: { kind, revision, title: SHEET_TITLE[kind], reasonCode: '', reasonText: '', nextFollowOn: '', error: '', busy: false, pending: false } });
   },
   statusPick(e) {
     const sheet = this.data.statusSheet;
-    if (!sheet || sheet.busy || this.__statusCommand) return;
+    if (!sheet || sheet.busy || sheet.stale || this.__statusCommand) return;
     this.setData({ 'statusSheet.reasonCode': String(e.currentTarget.dataset.code || ''), 'statusSheet.error': '' });
   },
   statusInput(e) {
     const sheet = this.data.statusSheet;
-    if (!sheet || sheet.busy || this.__statusCommand) return;
+    if (!sheet || sheet.busy || sheet.stale || this.__statusCommand) return;
     this.setData({ 'statusSheet.reasonText': String(e.detail.value || ''), 'statusSheet.error': '' });
   },
   statusDate(e) {
     const sheet = this.data.statusSheet;
-    if (!sheet || sheet.busy || this.__statusCommand) return;
+    if (!sheet || sheet.busy || sheet.stale || this.__statusCommand) return;
     this.setData({ 'statusSheet.nextFollowOn': String(e.detail.value || ''), 'statusSheet.error': '' });
   },
   closeStatus() {
@@ -49,6 +53,10 @@ const actions = {
   async submitStatus() {
     const sheet = this.data.statusSheet;
     if (!sheet || sheet.busy) return;
+    if (sheet.stale) {
+      this.closeStatus();
+      return this.load();
+    }
     const fail = error => this.setData({ 'statusSheet.busy': false, 'statusSheet.error': error });
     const context = this.statusContext();
     if (!context) return fail('当前岗位不能办理该客户');
@@ -56,9 +64,15 @@ const actions = {
       const active = this.statusContext();
       return active && active.scope === context.scope && active.customerId === context.customerId && this.data.statusSheet?.kind === sheet.kind;
     };
+    const stale = () => {
+      this.__statusCommand = null;
+      this.setData({ 'statusSheet.pending': false, 'statusSheet.stale': true });
+      return fail(REVISION_CHANGED);
+    };
     let pending = this.__statusCommand;
     if (pending && (pending.scope !== context.scope || pending.customerId !== context.customerId || pending.kind !== sheet.kind)) return;
     if (!pending) {
+      if (this.data.workflow?.revision !== sheet.revision) return stale();
       const text = String(sheet.reasonText || '').trim();
       const body = { status: sheet.kind === 'lost' ? 'LOST' : sheet.kind === 'paused' ? 'PAUSED' : 'ACTIVE' };
       if (sheet.kind === 'lost') {
@@ -84,8 +98,9 @@ const actions = {
       if (!pending.ready) {
         const view = await context.api.get(context.customerId);
         if (!current()) return;
-        // 不确定是否已保存时只能重发首次内容，不能用刷新后的版本覆盖原编号。
-        pending.body = { ...pending.body, revision: view.revision };
+        // 最新读取仅检查冲突，不替员工确认他没看到过的版本；随后仍由服务端原子校验。
+        if (view.revision !== sheet.revision || this.data.workflow?.revision !== sheet.revision) return stale();
+        pending.body = { ...pending.body, revision: sheet.revision };
         pending.ready = true;
       }
       await context.api.status(context.customerId, pending.body, pending.key);
@@ -95,6 +110,7 @@ const actions = {
         this.setData({ 'statusSheet.pending': true });
         return fail('未收到保存确认，可重试原提交');
       }
+      if (revisionConflict(error)) return stale();
       this.__statusCommand = null;
       this.setData({ 'statusSheet.pending': false });
       return fail(PF.errorMessage(error));

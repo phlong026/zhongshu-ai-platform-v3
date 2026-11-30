@@ -970,8 +970,12 @@ test('状态提交结果未知时保留原键重试，确定失败时提示原�
   await h.page.submitStatus();
   assert.deepEqual(h.callsFor('status')[1].args, h.callsFor('status')[0].args, '回执丢失后只重发原日期、原原因、原版本和原编号');
   assert.equal(h.callsFor('get').length,readCount,'结果未知时不重新取版本');
-  assert.match(h.page.data.statusSheet.error, /流程已更新/);
+  assert.match(h.page.data.statusSheet.error, /已更新，请刷新后重新确认/);
   delete h.overrides.status;
+  await h.page.submitStatus();
+  assert.equal(h.callsFor('status').length, 2, '刷新不写状态');
+  h.page.openStatus({ currentTarget: { dataset: { kind: 'paused' } } });
+  h.page.statusInput({ detail: { value: '等批复' } }); h.page.statusDate({ detail: { value: dayText(9) } });
   await h.page.submitStatus();
   assert.notEqual(h.callsFor('status')[2].args[2], h.callsFor('status')[0].args[2], '确定失败后换新的幂等键');
   assert.equal(h.page.data.statusSheet, null);
@@ -1002,7 +1006,7 @@ test('状态已保存但回执丢失，重试找回原结果且不再执行变�
   assert.deepEqual(requests[1], requests[0], '真实 HTTP 请求保留首次日期、版本、内容和 Idempotency-Key');
 });
 
-test('状态 revision 冲突保留原状态和填写，重试读取最新版本并使用新命令', async () => {
+test('状态 revision 冲突保留填写直到刷新，重新打开才可用新版提交', async () => {
   const h = harness(); await h.open();
   h.page.openStatus({ currentTarget: { dataset: { kind: 'paused' } } });
   h.page.statusInput({ detail: { value: '等审批' } });
@@ -1014,16 +1018,41 @@ test('状态 revision 冲突保留原状态和填写，重试读取最新版本�
   assert.equal(h.state.status, 'ACTIVE');
   assert.equal(h.page.data.workflow.status, 'ACTIVE');
   assert.equal(h.page.data.statusSheet.reasonText, '等审批');
-  assert.match(h.page.data.statusSheet.error, /流程已更新/);
+  assert.match(h.page.data.statusSheet.error, /已更新，请刷新后重新确认/);
   assert.equal(h.page.data.statusSheet.pending, false);
   assert.equal(h.page.__statusCommand, null);
   delete h.overrides.status;
+  await h.page.submitStatus();
+  assert.equal(h.callsFor('status').length, 1, '刷新不写状态');
+  assert.equal(h.page.data.workflow.revision, 4);
+  h.page.openStatus({ currentTarget: { dataset: { kind: 'paused' } } });
+  h.page.statusInput({ detail: { value: '等审批' } }); h.page.statusDate({ detail: { value: dayText(3) } });
   await h.page.submitStatus();
   const [first, retry] = h.callsFor('status');
   assert.equal(first.args[1].revision, 0);
   assert.equal(retry.args[1].revision, 4);
   assert.notEqual(retry.args[2], first.args[2]);
   assert.equal(h.page.data.workflow.status, 'PAUSED');
+});
+
+test('旧恢复弹层不会覆盖同事刚标记的流失，刷新并重新确认才会保存', async () => {
+  const h = harness(); Object.assign(h.state, { status: 'PAUSED', revision: 17 }); await h.open();
+  const event = { currentTarget: { dataset: { kind: 'resume' } } };
+  h.page.openStatus(event);
+  Object.assign(h.state, { status: 'LOST', revision: 18 });
+  await h.page.submitStatus();
+  assert.equal(h.page.data.workflow.status, 'PAUSED', '初次点击没有替员工确认他还没看到的状态');
+  assert.equal(h.state.status, 'LOST');
+  assert.equal(h.callsFor('status').length, 0);
+  assert.match(h.page.data.statusSheet.error, /已更新，请刷新后重新确认/);
+  await h.page.submitStatus();
+  assert.equal(h.callsFor('status').length, 0, '刷新没有写入');
+  assert.equal(h.page.data.workflow.status, 'LOST');
+  assert.equal(h.page.data.statusSheet, null);
+  h.page.openStatus(event);
+  await h.page.submitStatus();
+  assert.deepEqual(h.callsFor('status')[0].args[1], { status: 'ACTIVE', revision: 18 });
+  assert.equal(h.state.status, 'ACTIVE');
 });
 
 test('状态读取或提交后切换客户/岗位，迟到响应不能污染当前客户或新的弹层', async () => {
