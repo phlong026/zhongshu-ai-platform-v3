@@ -6,7 +6,7 @@
 
 | 文件 | 对应后端接口 | 说明 |
 |---|---|---|
-| `http.js` | — | wx.request 封装：token、`X-Post-Id` 当前岗位、`tenant-id` 多租户头（默认 1）、超时、错误与 401 处理 |
+| `http.js` | — | wx.request 封装：token、`X-Post-Id` 当前岗位、`tenant-id` 多租户头（默认 1）、超时、错误与 401 处理；失败对象带 `requestId`（网关请求编号），仅 5xx 在提示末尾显示短编号 |
 | `runtime-base.js` | — | 仅允许开发者工具读取接口基址覆写；真机和桌面微信固定使用 B 环境配置 |
 | `auth.js` | `/platform/auth/account/login`、`/platform/auth/wechat-login`、`/platform/auth/wechat-bind`、`/platform/posts/mine` | 账号密码和微信共用同一用户，完整账号认证、首次改密、我的任职与岗位切换；短信API仅兼容，不在页面展示 |
 | `org.js` | `/platform/org/staff-accounts`，以及现有 `/platform/org/*` | 门店老板开员工独立账号、一次性交付凭据；总部成员仍使用原staff接口 |
