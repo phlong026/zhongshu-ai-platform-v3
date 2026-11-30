@@ -102,7 +102,11 @@ public class FinReceiptService {
             designLocks.source("design",sourceRef);
             if(amountCents<=0) throw exception(DESIGN_RECEIPT_EXCEED_PAYMENT);
             if(cmd.originPaymentId()==null) throw exception(DESIGN_SOURCE_INVALID);
-            var origin=designPayments.lockById(cmd.originPaymentId());
+            // 设计核收唯一合法跨组织 mapper 读：原付款归委托门店（company_id=门店），核收岗是总部设计组织——
+            // OrgScope 注册后总部岗位对门店付款默认不可见，这里显式绕过组织过滤取回来源行；
+            // 来源真伪由下方 origin.getCompanyId()==fee.companyId() 等五项门禁显式校验兜底（raw/02 C8 / BE-T13）。
+            var origin=cn.iocoder.yudao.framework.datapermission.core.util.DataPermissionUtils
+                    .executeIgnore(() -> designPayments.lockById(cmd.originPaymentId()));
             var payable=origin==null?null:designPayables.selectById(origin.getPayableId());
             if(origin==null || payable==null || !"已核实".equals(origin.getStatus()) || origin.getCompanyId()!=fee.companyId()
                     || payable.getCompanyId()!=fee.companyId() || !java.util.Objects.equals(payable.getDesignOrgId(),fee.designOrgId())

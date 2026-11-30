@@ -71,7 +71,10 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
     @Test void realPartialReceiptsAreBoundToOriginAndNetRefundsReopenGate() {
         var store=fixture.post(storeOrg,"finance",null); var hq=fixture.post(headquartersOrg,"finance",null);
         long payable=payable(5010,store);
+        // BE-T13：fr_fin_* 注册 OrgScope 后，mapper 走的服务调用按当前工作身份过滤——门店/总部操作切换 currentPost
+        currentPost.use(store);
         long payment=payments.register(store,"payment-5010",new FinPaymentService.PaymentCommand(payable,10000,java.time.LocalDate.now(),"store5010",null));
+        currentPost.use(hq);
         long first=receipts.register(hq,"receipt5010a",receipt(5010,payment,4000));
         long second=receipts.register(hq,"receipt5010b",receipt(5010,payment,6000));
         assertThat(settlement.read(5010,1).readyToComplete()).isTrue();
@@ -85,20 +88,26 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(settlement.read(5010,1).readyToDispatch()).isTrue();
         OVERRIDES.put(5010L,new CommissionQueryPort.CommissionFeeView(5010,storeOrg,headquartersOrg,1,"DISPATCHED",10000,0,
                 DesignFeeSettlementPort.Mode.AREA_FULL,321,1,1,new java.math.BigDecimal("100"),100L,"总部设计"));
+        currentPost.use(store);
         long expense=refunds.registerExpense(store,"expense5010",new FinRefundService.ExpenseRefundCommand(payment,200,"设计退回",java.time.LocalDate.now(),null,null,null));
         assertThat(settlement.read(5010,1).stages().get(0).storePaidNetCents()).isEqualTo(9800);
         assertThat(settlement.read(5010,1).readyToComplete()).isFalse();
         assertThat(engineeringLedger.paidCents(store,payable)).isEqualTo(9800);
+        currentPost.use(hq);
         assertThat(engineeringLedger.paidCents(hq,payable)).isZero();
         assertThat(actions.page(headquartersOrg,1,100).getList().stream().filter(i->i.commissionId()==5010).findFirst().orElseThrow().payments().get(0).receivableCents()).isZero();
         var exception=actions.page(headquartersOrg,1,100).getList().stream().filter(i->i.commissionId()==5010).findFirst().orElseThrow();
         assertThat(exception.originPaymentOverReceivedCents()).isEqualTo(200);assertThat(exception.financialException()).isTrue();
+        currentPost.use(hq);
         refunds.register(hq,"refund5010correction",new FinRefundService.RegisterCommand(second,200,"核收更正",java.time.LocalDate.now(),null,null,null));
+        currentPost.use(store);
         long replacement=payments.register(store,"payment5010replacement",new FinPaymentService.PaymentCommand(payable,200,java.time.LocalDate.now(),null,null));
+        currentPost.use(hq);
         receipts.register(hq,"receipt5010replacement",receipt(5010,replacement,200));
         var corrected=actions.page(headquartersOrg,1,100).getList().stream().filter(i->i.commissionId()==5010).findFirst().orElseThrow();
         assertThat(corrected.financialException()).isFalse();assertThat(corrected.originPaymentOverReceivedCents()).isZero();
         assertThat(settlement.read(5010,1).readyToDispatch()).isTrue();
+        currentPost.use(store);
         assertThatThrownBy(()->refunds.void_(store,expense,"补付后不能恢复超额付款","voidExpense5010")).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
         assertThatThrownBy(()->jdbc.update("UPDATE fr_fin_payable SET customer_id=99 WHERE id=?",payable)).isInstanceOf(org.springframework.dao.DataAccessException.class);
     }
@@ -107,6 +116,7 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
         OVERRIDES.put(5020L,new CommissionQueryPort.CommissionFeeView(5020,storeOrg,headquartersOrg,1,"DESIGNING",10000,4000));
         var store=fixture.post(storeOrg,"finance",null);
         long first=payable(5020,store);
+        currentPost.use(store);
         payments.register(store,"legacy5020",new FinPaymentService.PaymentCommand(first,4000,java.time.LocalDate.now(),null,null));
         assertThat(settlement.read(5020,1).readyToComplete()).isTrue();
         assertThat(settlement.read(5020,1).readyToDispatch()).isFalse();
@@ -116,14 +126,16 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test void sameKeyConcurrentReceiptReplaysOneActualPartialAmount() throws Exception {
         var store=fixture.post(storeOrg,"finance",null); var hq=fixture.post(headquartersOrg,"finance",null);
+        currentPost.use(store);
         long payment=payments.register(store,"payment5030",new FinPaymentService.PaymentCommand(payable(5030,store),10000,java.time.LocalDate.now(),null,null));
         var executor=java.util.concurrent.Executors.newFixedThreadPool(2); var start=new java.util.concurrent.CountDownLatch(1);
+        currentPost.use(hq);
         try {
             var left=executor.submit(()->{start.await();return receipts.register(hq,"same5030",receipt(5030,payment,6000));});
             var right=executor.submit(()->{start.await();return receipts.register(hq,"same5030",receipt(5030,payment,6000));});
             start.countDown(); assertThat(left.get(10,java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(right.get(10,java.util.concurrent.TimeUnit.SECONDS));
             assertThat(jdbc.queryForObject("SELECT sum(amount_cents) FROM fr_fin_receipt WHERE origin_payment_id=?",Long.class,payment)).isEqualTo(6000);
-        } finally {executor.shutdownNow();}
+        } finally {currentPost.clear();executor.shutdownNow();}
     }
 
     @Test void pendingApprovalIsReadableButNeverReady() {
@@ -134,20 +146,23 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test void concurrentDistinctReceiptsCannotOverCollectOriginPayment() throws Exception {
         var store=fixture.post(storeOrg,"finance",null); var hq=fixture.post(headquartersOrg,"finance",null);
+        currentPost.use(store);
         long payment=payments.register(store,"payment5031",new FinPaymentService.PaymentCommand(payable(5031,store),10000,java.time.LocalDate.now(),null,null));
         var executor=java.util.concurrent.Executors.newFixedThreadPool(2); var start=new java.util.concurrent.CountDownLatch(1);
         var outcomes=new java.util.ArrayList<java.util.concurrent.Future<Object>>();
+        currentPost.use(hq);
         try {
             for(int i=0;i<2;i++) {final int index=i;outcomes.add(executor.submit(()->{start.await();try{return receipts.register(hq,"different5031-"+index,receipt(5031,payment,6000));}catch(cn.iocoder.yudao.framework.common.exception.ServiceException e){return e;}}));}
             start.countDown();int failures=0;
             for(var future:outcomes) if(future.get(10,java.util.concurrent.TimeUnit.SECONDS) instanceof cn.iocoder.yudao.framework.common.exception.ServiceException) failures++;
             assertThat(failures).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT sum(amount_cents) FROM fr_fin_receipt WHERE origin_payment_id=?",Long.class,payment)).isEqualTo(6000);
-        } finally {executor.shutdownNow();}
+        } finally {currentPost.clear();executor.shutdownNow();}
     }
 
     @Test void ledgerIncludesPreProjectDesignCostsAndPagesSameScopedSummary() {
         var store=fixture.post(storeOrg,"finance",null);
+        currentPost.use(store);
         new TransactionTemplate(transactionManager).executeWithoutResult(tx->{
             // 财务模块不依赖工程实现；事务内临时表只提供工程Port既有持久化列，测试查询范围而非工程迁移。
             jdbc.execute("CREATE TEMP TABLE fr_eng_project(id bigint,company_id bigint,source_commission_id bigint,sale_contract_id bigint,name text,status text,create_time timestamptz DEFAULT now()) ON COMMIT DROP");
@@ -187,7 +202,9 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test void mandatoryLockingReadRetainsStageLockUntilOuterCommit() throws Exception {
         var store=fixture.post(storeOrg,"finance",null);var hq=fixture.post(headquartersOrg,"finance",null);
+        currentPost.use(store);
         long payment=payments.register(store,"payment5060",new FinPaymentService.PaymentCommand(payable(5060,store),10000,java.time.LocalDate.now(),null,null));
+        currentPost.use(hq);
         long receipt=receipts.register(hq,"receipt5060",receipt(5060,payment,10000));
         var executor=java.util.concurrent.Executors.newFixedThreadPool(2);
         var locked=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
@@ -209,18 +226,22 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
             assertThat(refund.isDone()).isFalse();release.countDown();assertThat(gate.get(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
             assertThat(refund.get(5,java.util.concurrent.TimeUnit.SECONDS)).isPositive();
             assertThat(settlement.read(5060,1).readyToDispatch()).isFalse();
-        } finally {release.countDown();executor.shutdownNow();}
+        } finally {currentPost.clear();release.countDown();executor.shutdownNow();}
     }
 
     @Test void nonPositiveRefundsCannotInflateNetSettlementOrPersistCash() {
         var store=fixture.post(storeOrg,"finance",null);var hq=fixture.post(headquartersOrg,"finance",null);
+        currentPost.use(store);
         long payment=payments.register(store,"payment5070",new FinPaymentService.PaymentCommand(payable(5070,store),10000,java.time.LocalDate.now(),null,null));
+        currentPost.use(hq);
         long receipt=receipts.register(hq,"receipt5070",receipt(5070,payment,5000));
         var before=settlement.read(5070,1);
         assertThat(before.readyToComplete()).isFalse();
         for(long amount:new long[]{0,-1,-5000}) {
+            currentPost.use(hq);
             assertThatThrownBy(()->refunds.register(hq,"invalidClient5070-"+amount,new FinRefundService.RegisterCommand(receipt,amount,"拒绝负款",java.time.LocalDate.now(),null,null,null)))
                     .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+            currentPost.use(store);
             assertThatThrownBy(()->refunds.registerExpense(store,"invalidExpense5070-"+amount,new FinRefundService.ExpenseRefundCommand(payment,amount,"拒绝负款",java.time.LocalDate.now(),null,null,null)))
                     .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
         }
@@ -231,8 +252,11 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
     @Test void replacementPaymentCannotReuseOrphanedReceiptAndConcurrentCorrectionsRestoreReadiness() throws Exception {
         var store=fixture.post(storeOrg,"finance",null);var hq=fixture.post(headquartersOrg,"finance",null);
         long payable=payable(5080,store);
+        currentPost.use(store);
         long original=payments.register(store,"payment5080original",new FinPaymentService.PaymentCommand(payable,10000,java.time.LocalDate.now(),null,null));
+        currentPost.use(hq);
         long receipt=receipts.register(hq,"receipt5080original",receipt(5080,original,10000));
+        currentPost.use(store);
         refunds.registerExpense(store,"expense5080",new FinRefundService.ExpenseRefundCommand(original,10000,"真实支出退回",java.time.LocalDate.now(),null,null,null));
         long replacement=payments.register(store,"payment5080replacement",new FinPaymentService.PaymentCommand(payable,10000,java.time.LocalDate.now(),null,null));
         var stale=settlement.read(5080,1).stages().get(0);
@@ -240,13 +264,15 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(stale.storeReady()).isTrue();assertThat(stale.headquartersReady()).isFalse();
         assertThat(settlement.read(5080,1).readyToComplete()).isFalse();assertThat(settlement.read(5080,1).readyToDispatch()).isFalse();
         var executor=java.util.concurrent.Executors.newFixedThreadPool(2);var start=new java.util.concurrent.CountDownLatch(1);
+        currentPost.use(hq);
         try {
             var correction=executor.submit(()->{start.await();return refunds.register(hq,"refund5080original",new FinRefundService.RegisterCommand(receipt,10000,"原核收更正退款",java.time.LocalDate.now(),null,null,null));});
             var newReceipt=executor.submit(()->{start.await();return receipts.register(hq,"receipt5080replacement",receipt(5080,replacement,10000));});
             start.countDown();assertThat(correction.get(10,java.util.concurrent.TimeUnit.SECONDS)).isPositive();assertThat(newReceipt.get(10,java.util.concurrent.TimeUnit.SECONDS)).isPositive();
-        } finally {executor.shutdownNow();}
+        } finally {currentPost.clear();executor.shutdownNow();}
         assertThat(settlement.read(5080,1).readyToDispatch()).isTrue();
         assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_receipt WHERE id=?",Long.class,receipt)).isEqualTo(10000);
+        currentPost.use(store);
         assertThatThrownBy(()->payments.void_(store,replacement,"不能留下孤儿核收","void5080"))
                 .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class)
                 .extracting(e->((cn.iocoder.yudao.framework.common.exception.ServiceException)e).getCode())
@@ -255,6 +281,7 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test void paymentTransactionIdentityReplaysAndSurvivesVoid() {
         var store=fixture.post(storeOrg,"finance",null);long payable=payable(5090,store);
+        currentPost.use(store);
         var command=new FinPaymentService.PaymentCommand(payable,5000,java.time.LocalDate.now(),"bank5090",null);
         long payment=payments.register(store,"payment5090",command);
         assertThat(payments.register(store,"payment5090",command)).isEqualTo(payment);
@@ -265,8 +292,10 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
                 .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_txn_no WHERE company_id=? AND txn_no='bank5090' AND owner_type='payment'",Long.class,storeOrg)).isEqualTo(1);
         var other=fixture.post(fixture.store().orgId(),"finance",null);
+        currentPost.use(other);
         long otherPayable=payments.registerPayable(other,"other5090",new FinPaymentService.PayableCommand(other.orgId(),null,"材料",10000,"供应商",null));
         assertThat(payments.register(other,"otherBank5090",new FinPaymentService.PaymentCommand(otherPayable,5000,java.time.LocalDate.now(),"bank5090",null))).isPositive();
+        currentPost.use(store);
         long blankPayable=payments.registerPayable(store,"blank5090",new FinPaymentService.PayableCommand(store.orgId(),null,"劳务",10000,"施工班组",null));
         assertThat(payments.register(store,"blank5090a",new FinPaymentService.PaymentCommand(blankPayable,5000,java.time.LocalDate.now(),null,null))).isPositive();
         assertThat(payments.register(store,"blank5090b",new FinPaymentService.PaymentCommand(blankPayable,5000,java.time.LocalDate.now()," ",null))).isPositive();
@@ -280,6 +309,7 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
         var store=fixture.post(storeOrg,"finance",null);long leftPayable=payable(5091,store),rightPayable=payable(5092,store);
         var executor=java.util.concurrent.Executors.newFixedThreadPool(2);var start=new java.util.concurrent.CountDownLatch(1);
         var outcomes=new java.util.ArrayList<java.util.concurrent.Future<Object>>();
+        currentPost.use(store);
         try {
             for(long payable:java.util.List.of(leftPayable,rightPayable)) outcomes.add(executor.submit(()->{
                 start.await();try{return payments.register(store,"bank5091-"+payable,new FinPaymentService.PaymentCommand(payable,5000,java.time.LocalDate.now(),"bank5091",null));}
@@ -290,11 +320,12 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
             assertThat(rejected).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE company_id=? AND transaction_no='bank5091'",Long.class,storeOrg)).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_txn_no WHERE company_id=? AND txn_no='bank5091'",Long.class,storeOrg)).isEqualTo(1);
-        } finally {executor.shutdownNow();}
+        } finally {currentPost.clear();executor.shutdownNow();}
     }
 
     @Test void legacyPaymentWithoutIdentityBlocksAllReceiptAndRefundReuseEvenAfterVoid() {
         var store=fixture.post(storeOrg,"finance",null);
+        currentPost.use(store);
         long payable=payments.registerPayable(store,"legacy5100",new FinPaymentService.PayableCommand(store.orgId(),null,"材料",10000,"历史供应商",null));
         jdbc.update("INSERT INTO fr_fin_payment(id,payable_id,company_id,amount_cents,status,operator_user_id,transaction_no) VALUES(51009,?,?,5000,'已核实',?,'legacy5100')",payable,storeOrg,store.userId());
         long payment=payments.register(store,"validPayment5100",new FinPaymentService.PaymentCommand(payable,5000,java.time.LocalDate.now(),null,null));
@@ -323,6 +354,7 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test void confirmedBankReceiptAlsoReservesPermanentCrossTypeIdentity() {
         var store=fixture.post(storeOrg,"finance",null);
+        currentPost.use(store);
         long flow=bank.injectFlow(store,storeOrg,"bank5110",1000,java.time.LocalDate.now(),"e2e");
         long pending=bank.injectPendingReceipt(storeOrg,1000,"跨端预期");
         assertThat(bank.confirm(store,"bankConfirm5110",flow,pending)).isPositive();

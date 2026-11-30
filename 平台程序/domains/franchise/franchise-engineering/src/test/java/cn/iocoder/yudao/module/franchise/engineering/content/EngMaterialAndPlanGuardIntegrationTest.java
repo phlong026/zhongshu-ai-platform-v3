@@ -262,12 +262,12 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(as(engineer,()->expensesService.terms(engineer,expenseId,terms,termsKey)).get("payableId")).isEqualTo(Long.toString(payable));
         assertExpenseCostViews(finance,boss,80000,0);
         assertThat(ledgerPort.projectCostAmounts(engineer,projectId)).containsOnly(java.util.Map.entry(payable,80000L));
-        long payment=paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,30000,java.time.LocalDate.now(),null,null));
+        long payment=as(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,30000,java.time.LocalDate.now(),null,null)));
         assertExpenseCostViews(finance,boss,80000,30000);
-        refundService.registerExpense(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(payment,5000,"原付款部分退回",java.time.LocalDate.now(),null,null,null));
+        asVoid(finance,()->refundService.registerExpense(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(payment,5000,"原付款部分退回",java.time.LocalDate.now(),null,null,null)));
         assertExpenseCostViews(finance,boss,80000,25000);
-        long duplicate=paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,20000,java.time.LocalDate.now(),null,null));
-        paymentService.void_(finance,duplicate,"实际未支出，作废原付款");
+        long duplicate=as(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,20000,java.time.LocalDate.now(),null,null)));
+        asVoid(finance,()->paymentService.void_(finance,duplicate,"实际未支出，作废原付款"));
         assertExpenseCostViews(finance,boss,80000,25000);
 
         String sourceHash=(String)accountingCosts.readAuthorized(store.orgId(),projectId).get("sourceHash");
@@ -1951,13 +1951,13 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         String paymentKey = idem();
         var payment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
                 payableId, 4000, LocalDate.now(), null, null);
-        long paymentId = paymentService.register(finance, paymentKey, payment);
-        assertThat(paymentService.register(finance, paymentKey, payment)).isEqualTo(paymentId);
+        long paymentId = as(finance, () -> paymentService.register(finance, paymentKey, payment));
+        assertThat(as(finance, () -> paymentService.register(finance, paymentKey, payment))).isEqualTo(paymentId);
         assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
                 .containsEntry("materialsTotalCents", 10000L).containsEntry("materialsPaidCents", 4000L)
                 .containsEntry("materialsRemainingCents", 6000L).containsEntry("expensesTotalCents", 0L);
-        refundService.registerExpense(finance, idem(), new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
-                paymentId, 4000, "原采购取消后实际退回", LocalDate.now(), null, null, null));
+        asVoid(finance, () -> refundService.registerExpense(finance, idem(), new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
+                paymentId, 4000, "原采购取消后实际退回", LocalDate.now(), null, null, null)));
         financeWorkbench.adjustPayable(finance, payableId, idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableAdjustment(0, "原采购已核对取消", null));
         assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
@@ -1983,8 +1983,8 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var finance=fixture.post(store.orgId(),"finance",null);
         as(engineer, () -> materialsService.adjust(engineer,materialId,
                 new EngMaterialService.AdjustCommand(BigDecimal.ZERO,"甲材料取消"),idem()));
-        long payment=paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
-                first,10000,LocalDate.now(),null,null));
+        long payment=as(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
+                first,10000,LocalDate.now(),null,null)));
         financeWorkbench.adjustPayable(finance,first,idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableAdjustment(0,"甲合同解除待退款",null));
 
@@ -1992,8 +1992,8 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(summary).containsEntry("materialsTotalCents",10000L)
                 .containsEntry("materialsPaidCents",10000L).containsEntry("materialsRemainingCents",10000L);
         assertThat(summary.get("materialsNote").toString()).contains("超过原应付","退款");
-        refundService.registerExpense(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
-                payment,10000,"甲付款已原路退回",LocalDate.now(),null,null,null));
+        asVoid(finance,()->refundService.registerExpense(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
+                payment,10000,"甲付款已原路退回",LocalDate.now(),null,null,null)));
         assertThat(as(engineer, () -> closuresService.settleSummary(engineer,projectId)))
                 .containsEntry("materialsPaidCents",0L).containsEntry("materialsRemainingCents",10000L)
                 .containsEntry("materialsNote","");
@@ -2172,9 +2172,9 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         as(engineer, () -> expensesService.register(engineer, projectId,
                 new EngExpenseService.RegisterCommand("未挂应付费用", "OTHER", new BigDecimal("50"), ""), idem()));
         var finance = fixture.post(store.orgId(), "finance", null);
-        long payment = paymentService.register(finance, idem(),
+        long payment = as(finance, () -> paymentService.register(finance, idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
-                        first, 10000, LocalDate.now(), null, null));
+                        first, 10000, LocalDate.now(), null, null)));
         financeWorkbench.adjustPayable(finance, first, idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableAdjustment(
                         0, "甲费用核减，原付款待退回", null));
@@ -2182,9 +2182,9 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
                 .containsEntry("expensesTotalCents", 15000L).containsEntry("expensesPaidCents", 10000L)
                 .containsEntry("expensesRemainingCents", 15000L);
-        refundService.registerExpense(finance, idem(),
+        asVoid(finance, () -> refundService.registerExpense(finance, idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
-                        payment, 10000, "甲原付款已退回", LocalDate.now(), null, null, null));
+                        payment, 10000, "甲原付款已退回", LocalDate.now(), null, null, null)));
         assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
                 .containsEntry("expensesTotalCents", 15000L).containsEntry("expensesPaidCents", 0L)
                 .containsEntry("expensesRemainingCents", 15000L);
@@ -2217,10 +2217,10 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var firstPayment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
                 payableId, 40000, java.time.LocalDate.now(), null, null);
         String paymentKey = idem();
-        long paid = paymentService.register(finance, paymentKey, firstPayment);
-        assertThat(paymentService.register(finance, paymentKey, firstPayment)).isEqualTo(paid);
-        paymentService.register(finance, idem(), new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
-                payableId, 60000, java.time.LocalDate.now(), null, null));
+        long paid = as(finance, () -> paymentService.register(finance, paymentKey, firstPayment));
+        assertThat(as(finance, () -> paymentService.register(finance, paymentKey, firstPayment))).isEqualTo(paid);
+        asVoid(finance, () -> paymentService.register(finance, idem(), new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
+                payableId, 60000, java.time.LocalDate.now(), null, null)));
         assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
                 .containsEntry("expensesTotalCents", 100000L).containsEntry("expensesPaidCents", 100000L)
                 .containsEntry("expensesRemainingCents", 0L);
@@ -2298,8 +2298,8 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(((Number) as(engineer,()->closuresService.settleSummary(engineer,projectId)).get("expensesTotalCents"))
                 .longValue()).isEqualTo(80000);
         var finance=fixture.post(store.orgId(),"finance",null);
-        long paymentId = paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
-                payableId,100000,java.time.LocalDate.now(),null,null));
+        long paymentId = as(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
+                payableId,100000,java.time.LocalDate.now(),null,null)));
         // 实际付出多于已修应付时保留实付证据，仅超出部分进入待关联。
         assertThat(jdbc.queryForObject("SELECT pending_link_cents FROM fr_fin_payment WHERE id=?",Long.class,paymentId)).isEqualTo(20000);
         as(engineer, () -> expensesService.revise(engineer, expenseId, new BigDecimal("700"), "已付款后核减", idem()));
@@ -2325,9 +2325,9 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 new EngExpenseService.TermsCommand("收款人", "原凭据"), idem()));
         long payable = Long.parseLong((String) withPayable.get("payableId"));
         var finance = fixture.post(store.orgId(), "finance", null);
-        long payment = paymentService.register(finance, idem(),
+        long payment = as(finance, () -> paymentService.register(finance, idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
-                        payable, 100000, java.time.LocalDate.now(), null, null));
+                        payable, 100000, java.time.LocalDate.now(), null, null)));
         assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
                 .doesNotContainKey("expenseReviewRows");
         as(engineer, () -> expensesService.revise(engineer, Long.parseLong(expenseId),
@@ -2348,9 +2348,9 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThatThrownBy(() -> as(outsider, () -> closuresService.settleSummary(outsider, projectId)))
                 .isInstanceOf(ServiceException.class);
 
-        refundService.registerExpense(finance, idem(),
+        asVoid(finance, () -> refundService.registerExpense(finance, idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
-                        payment, 20000, "核实的支出退回", java.time.LocalDate.now(), null, null, null));
+                        payment, 20000, "核实的支出退回", java.time.LocalDate.now(), null, null, null)));
         var returned = new java.util.HashMap<>(expected);
         returned.put("netPaidCents", 80000L);
         returned.put("netAboveRevisedCents", 0L);
@@ -2393,7 +2393,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT recipient FROM fr_fin_payable WHERE id=?",String.class,payable)).isEqualTo("新供应商");
         assertThat(jdbc.queryForObject("SELECT agreement_ref FROM fr_fin_payable WHERE id=?",String.class,payable)).isEqualTo("新合同");
         var finance=fixture.post(store.orgId(),"finance",null);
-        paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,1,java.time.LocalDate.now(),null,null));
+        asVoid(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,1,java.time.LocalDate.now(),null,null)));
         assertThatThrownBy(()->as(engineer,()->materialsService.terms(engineer,supplyId,initial,idem()))).isInstanceOf(ServiceException.class);
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payable)).isEqualTo(20500);
         var other=fixture.store();var alien=fixture.post(other.orgId(),"engineer",other.engineeringTeam());
@@ -2438,13 +2438,13 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         as(engineer,()->materialsService.terms(engineer,supplyId,initial,idem()));
         long payable=jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?",Long.class,supplyId);
         var finance=fixture.post(store.orgId(),"finance",null);
-        long payment=paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,10000,java.time.LocalDate.now(),null,null));
-        long refund=refundService.registerExpense(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(payment,10000,"全额真实支出退回",java.time.LocalDate.now(),null,null,null));
-        assertThat(ledgerPort.paidCents(engineer,payable)).isZero();
-        assertThat(ledgerPort.hasActivePayment(engineer,payable)).isTrue();
-        assertThat(ledgerPort.activePaymentsByPayableIds(engineer,java.util.List.of(payable,-1L))).containsEntry(payable,true).containsEntry(-1L,false);
+        long payment=as(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,10000,java.time.LocalDate.now(),null,null)));
+        long refund=as(finance,()->refundService.registerExpense(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(payment,10000,"全额真实支出退回",java.time.LocalDate.now(),null,null,null)));
+        assertThat(as(engineer,()->ledgerPort.paidCents(engineer,payable))).isZero();
+        assertThat(as(engineer,()->ledgerPort.hasActivePayment(engineer,payable))).isTrue();
+        assertThat(as(engineer,()->ledgerPort.activePaymentsByPayableIds(engineer,java.util.List.of(payable,-1L)))).containsEntry(payable,true).containsEntry(-1L,false);
         var other=fixture.store();var alien=fixture.post(other.orgId(),"finance",null);
-        assertThat(ledgerPort.hasActivePayment(alien,payable)).isFalse();
+        assertThat(as(alien,()->ledgerPort.hasActivePayment(alien,payable))).isFalse();
         assertThatThrownBy(()->as(engineer,()->materialsService.terms(engineer,supplyId,revised,idem()))).isInstanceOf(ServiceException.class);
         assertThatThrownBy(()->new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(tx->
                 payablePort.updateUnpaid(engineer,payable,new cn.iocoder.yudao.module.franchise.api.EngineeringPayablePort.PayableCommand(
@@ -2456,10 +2456,10 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(materialsService.supplyView(engineer,supply()).get("termsLocked")).isEqualTo(true);
         assertThat(summaryLine().get("termsLocked")).isEqualTo(true);
         assertThat(summaryLine().get("paidCents")).isEqualTo(0L);
-        refundService.void_(finance,refund,"更正退回事实");
-        paymentService.void_(finance,payment,"原付款更正");
-        assertThat(ledgerPort.hasActivePayment(engineer,payable)).isFalse();
-        assertThat(ledgerPort.activePaymentsByPayableIds(engineer,java.util.List.of(payable))).containsEntry(payable,false);
+        asVoid(finance,()->refundService.void_(finance,refund,"更正退回事实"));
+        asVoid(finance,()->paymentService.void_(finance,payment,"原付款更正"));
+        assertThat(as(engineer,()->ledgerPort.hasActivePayment(engineer,payable))).isFalse();
+        assertThat(as(engineer,()->ledgerPort.activePaymentsByPayableIds(engineer,java.util.List.of(payable)))).containsEntry(payable,false);
         as(engineer,()->materialsService.terms(engineer,supplyId,revised,idem()));
         assertThat(materialsService.supplyView(engineer,supply()).get("termsLocked")).isEqualTo(false);
         assertThat(summaryLine().get("termsLocked")).isEqualTo(false);
@@ -2516,7 +2516,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var locked=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
         try {
             var first=pool.submit(()->new org.springframework.transaction.support.TransactionTemplate(transactions).execute(tx->{
-                if(paymentFirst) paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,1,java.time.LocalDate.now(),null,null));
+                if(paymentFirst) asVoid(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,1,java.time.LocalDate.now(),null,null)));
                 else as(engineer,()->materialsService.terms(engineer,supplyId,revised,idem()));
                 locked.countDown();
                 try {if(!release.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("test transaction timeout");}
@@ -2527,7 +2527,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
             var second=pool.submit(()->{
                 try {
                     if(paymentFirst) as(engineer,()->materialsService.terms(engineer,supplyId,revised,idem()));
-                    else paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,20500,java.time.LocalDate.now(),null,null));
+                    else asVoid(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,20500,java.time.LocalDate.now(),null,null)));
                     return (Throwable)null;
                 } catch(Throwable e){return e;}
             });
