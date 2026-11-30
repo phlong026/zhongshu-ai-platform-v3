@@ -31,9 +31,9 @@ public class FranchiseOnboardService {
     @Resource private JdbcTemplate jdbc;
     @Resource private org.springframework.context.ApplicationEventPublisher events;
 
-    public record Preview(String orgName, String loginName, List<String> aliases, String areaPinyin, String ownerPinyin) { }
+    public record Preview(String orgName, String ownerName, String loginName, List<String> aliases, String areaPinyin, String ownerPinyin) { }
     public record Result(long orgId, long adminUserId, long postId, boolean reusedOrg, boolean reusedUser,
-                         String orgName, String loginName, List<String> aliases, String initialPassword,
+                         String orgName, String ownerName, String loginName, List<String> aliases, String initialPassword,
                          boolean requiresPasswordChange, String accountId) {
         @Override public String toString() {
             return "FranchiseOnboardResult[orgId=" + orgId + ", userId=" + adminUserId + ", loginName=" + loginName + "]";
@@ -57,7 +57,7 @@ public class FranchiseOnboardService {
         validateAdditionalBrands(tenant, additionalBrandIds);
         var description = describe(brand, province, city, area, owner, areaPinyin, ownerPinyin, brandId, customOrgName);
         String login = availableLogin(tenant, description, brandId);
-        return new Preview(description.orgName(), login, description.aliases(login), description.areaPinyin(), description.ownerPinyin());
+        return new Preview(description.orgName(), description.ownerName(), login, description.aliases(login), description.areaPinyin(), description.ownerPinyin());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -168,7 +168,8 @@ public class FranchiseOnboardService {
         }
         List<Result> existing = jdbc.query("SELECT * FROM pf_franchise_account WHERE tenant_id=? AND org_name=? AND account_type='BOSS'",
                 (rs, row) -> new Result(rs.getLong("org_id"), rs.getLong("user_id"), 0, true, true,
-                        rs.getString("org_name"), rs.getString("login_name"), List.of(), null, false, rs.getString("account_id")),
+                        rs.getString("org_name"), rs.getString("owner_name"), rs.getString("login_name"),
+                         List.of(), null, false, rs.getString("account_id")),
                 tenant, description.orgName());
         if (!existing.isEmpty()) {
             Result account = existing.get(0);
@@ -179,7 +180,7 @@ public class FranchiseOnboardService {
             requireActiveOrg(account.orgId());
             long postId = posts.assignPostInOrg(existingUser, account.orgId(), "boss", null, operator);
             return result(account.orgId(), existingUser, postId, true, true, description,
-                    account.loginName(), null, account.accountId(), tenant);
+                    account.ownerName(), account.loginName(), null, account.accountId(), tenant);
         }
 
         if (generatedName && existingUser != null && brandId != null) {
@@ -220,7 +221,7 @@ public class FranchiseOnboardService {
         if (initial != null) {
             jdbc.update("INSERT INTO pf_staff_password_policy(tenant_id,user_id,require_change) VALUES (?,?,TRUE)", tenant, userId);
         }
-        return result(orgId, userId, postId, existingOrg != null, existingUser != null, description, login, initial, accountId, tenant);
+        return result(orgId, userId, postId, existingOrg != null, existingUser != null, description, description.ownerName(), login, initial, accountId, tenant);
     }
 
     private void rejectDuplicateGeneratedStore(long tenant, long userId, FranchiseAccountNaming.Description store,
@@ -249,13 +250,13 @@ public class FranchiseOnboardService {
     }
 
     private Result result(long orgId, long userId, long postId, boolean reusedOrg, boolean reusedUser,
-                          FranchiseAccountNaming.Description description, String login, String initial, String accountId, long tenant) {
+                          FranchiseAccountNaming.Description description, String ownerName, String login, String initial, String accountId, long tenant) {
         boolean requiresChange = Boolean.TRUE.equals(jdbc.query("SELECT require_change FROM pf_staff_password_policy WHERE tenant_id=? AND user_id=?",
                 rs -> rs.next() ? rs.getBoolean(1) : false, tenant, userId));
         List<String> aliases = jdbc.queryForList("SELECT alias FROM pf_franchise_account_alias WHERE tenant_id=? AND account_id=? ORDER BY alias",
                 String.class, tenant, accountId);
         events.publishEvent(new cn.iocoder.yudao.module.platform.org.CompanyAccountRegistered(tenant, orgId));
-        return new Result(orgId, userId, postId, reusedOrg, reusedUser, description.orgName(), login,
+        return new Result(orgId, userId, postId, reusedOrg, reusedUser, description.orgName(), ownerName, login,
                 aliases, initial, requiresChange, accountId);
     }
 
