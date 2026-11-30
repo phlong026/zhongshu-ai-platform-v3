@@ -1,6 +1,7 @@
 <configuration>
-    <!-- 请求编号：RequestIdFilter 写入 MDC，接在 Spring Boot 默认格式的线程名之后；非请求线程显示 [-] -->
-    <property name="LOG_CORRELATION_PATTERN" value="[%replace(%X{traceId}){'^$','-'}] "/>
+    <!-- 请求编号：RequestIdFilter 写入 MDC，接在 Spring Boot 默认格式的线程名之后；非请求线程显示 [-]。
+         末尾空格用 &#32; 保留（XML 属性值两端的空白会被裁掉），否则编号会紧贴后面的 logger 名 -->
+    <property name="LOG_CORRELATION_PATTERN" value="[%replace(%X{traceId}){'^$','-'}]&#32;"/>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
     <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
     <!-- Container logging owns rotation. Do not write into A's filesystem or a user-home log directory.
