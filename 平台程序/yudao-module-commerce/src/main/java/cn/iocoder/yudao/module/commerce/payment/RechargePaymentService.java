@@ -733,10 +733,11 @@ public class RechargePaymentService {
 
     private void markInbox(String eventId, String status, String error) {
         // T13-22：channel 过滤条件同样取自 paymentPort.channel()，防止 stub/real 切换时误改他渠道 Inbox
+        // [审计 raw/03 C-07] retry_count 只在失败时累加：成功处理的 inbox 不消耗补偿重试配额口径。
         jdbcTemplate.update(
                 "UPDATE payment_notification_inbox SET process_status = ?, last_error = ?, "
-                        + "retry_count = retry_count + 1, update_time = now() WHERE channel = ? AND event_id = ?",
-                status, error, paymentPort.channel(), eventId);
+                        + "retry_count = retry_count + ?, update_time = now() WHERE channel = ? AND event_id = ?",
+                status, error, "FAILED".equals(status) ? 1 : 0, paymentPort.channel(), eventId);
     }
 
     /** 补偿一：重投失败 Inbox（重放事件；同幂等链不重复改变事实）。

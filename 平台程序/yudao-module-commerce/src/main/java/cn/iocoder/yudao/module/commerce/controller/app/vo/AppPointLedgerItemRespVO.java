@@ -19,10 +19,10 @@ public class AppPointLedgerItemRespVO {
     private String type;
 
     @Schema(description = "变化值（正入负出）")
-    private Integer delta;
+    private Long delta;
 
     @Schema(description = "变化后总余额")
-    private Integer balanceAfter;
+    private Long balanceAfter;
 
     @Schema(description = "关联业务类型")
     private String bizType;
