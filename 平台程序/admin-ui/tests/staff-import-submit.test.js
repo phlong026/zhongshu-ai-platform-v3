@@ -245,7 +245,7 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-test('AUTH05 real SFC delivers returned aliases and initial password with one-click copy', async () => {
+test('AUTH05 real SFC delivers formal login name and initial password with one-click copy', async () => {
   const { page, bindings } = makePage()
   page.api.submitStaffImport = async () => resultOf([accountRow(1)])
   await prepareReady(bindings)
@@ -254,7 +254,9 @@ test('AUTH05 real SFC delivers returned aliases and initial password with one-cl
   await bindings.copyImportCredential(bindings.importAccounts.value[0])
   assert.equal(page.copied.length, 1)
   assert.match(page.copied[0], /登录账号：yuangong1/)
-  assert.match(page.copied[0], /快捷查找：yuangong1、yg1/)
+  assert.match(page.copied[0], /员工登录账号：yuangong1/)
+  assert.doesNotMatch(page.copied[0], /快捷查找：/)
+  assert.match(page.copied[0], /完整账号/)
   assert.match(page.copied[0], /初始密码：fixture-password-1/)
   assert.match(page.copied[0], /48小时内登录并改密/)
   assert.match(page.copied[0], /微信登录后初始密码失效/)
