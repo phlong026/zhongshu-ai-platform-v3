@@ -9,6 +9,15 @@
       label-position="top"
       label-width="68px"
     >
+      <el-form-item label="请求编号" prop="traceId">
+        <el-input
+          v-model="queryParams.traceId"
+          placeholder="输入编号前缀即可"
+          clearable
+          @keyup.enter="handleQuery"
+          class="!w-240px"
+        />
+      </el-form-item>
       <el-form-item label="用户编号" prop="userId">
         <el-input
           v-model="queryParams.userId"
@@ -96,6 +105,7 @@
       :data="list"
     >
       <el-table-column label="日志编号" align="center" prop="id" width="100" fix="right" />
+      <el-table-column label="请求编号" align="center" prop="traceId" width="170" show-overflow-tooltip />
       <el-table-column label="用户编号" align="center" prop="userId" min-width="130" />
       <el-table-column label="用户类型" align="center" prop="userType" min-width="140">
         <template #default="scope">
@@ -179,6 +189,7 @@ const list = ref([]) // 列表的数据
 const queryParams = reactive({
   pageNo: 1,
   pageSize: 10,
+  traceId: null,
   userId: null,
   userType: null,
   applicationName: null,

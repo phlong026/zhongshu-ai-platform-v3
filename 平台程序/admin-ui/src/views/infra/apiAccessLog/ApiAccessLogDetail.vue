@@ -15,7 +15,7 @@
       <el-descriptions-item label="日志主键" min-width="120">
         {{ detailData.id }}
       </el-descriptions-item>
-      <el-descriptions-item label="链路追踪">
+      <el-descriptions-item label="请求编号">
         {{ detailData.traceId }}
       </el-descriptions-item>
       <el-descriptions-item label="应用名">

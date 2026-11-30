@@ -7,6 +7,7 @@ import cn.hutool.core.map.MapUtil;
 import cn.hutool.core.util.ArrayUtil;
 import cn.hutool.core.util.BooleanUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.apilog.config.ApiLogProperties;
 import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.apilog.core.enums.OperateTypeEnum;
 import cn.iocoder.yudao.framework.common.biz.infra.logger.ApiAccessLogCommonApi;
@@ -50,14 +51,23 @@ import static cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString
 @Slf4j
 public class ApiAccessLogFilter extends ApiRequestFilter {
 
+    /**
+     * 响应结果超过该长度（字符数）时不再解析、脱敏，直接记录占位符，避免大响应拖慢请求线程
+     */
+    private static final int RESPONSE_SKIP_LENGTH = 1024 * 1024;
+
     private final String applicationName;
 
     private final ApiAccessLogCommonApi apiAccessLogApi;
 
-    public ApiAccessLogFilter(WebProperties webProperties, String applicationName, ApiAccessLogCommonApi apiAccessLogApi) {
+    private final ApiLogProperties apiLogProperties;
+
+    public ApiAccessLogFilter(WebProperties webProperties, String applicationName, ApiAccessLogCommonApi apiAccessLogApi,
+                              ApiLogProperties apiLogProperties) {
         super(webProperties);
         this.applicationName = applicationName;
         this.apiAccessLogApi = apiAccessLogApi;
+        this.apiLogProperties = apiLogProperties;
     }
 
     @Override
@@ -133,8 +143,9 @@ public class ApiAccessLogFilter extends ApiRequestFilter {
         } else {
             accessLog.setResultCode(GlobalErrorCodeConstants.SUCCESS.getCode()).setResultMsg("");
         }
-        // 设置请求字段
-        accessLog.setTraceId(TracerUtils.getTraceId()).setApplicationName(applicationName)
+        // 设置请求字段。请求编号优先取 RequestIdFilter 确定的编号（与网关、控制台日志一致），其次取链路追踪编号
+        accessLog.setTraceId(StrUtil.blankToDefault(WebFrameworkUtils.getRequestId(request), TracerUtils.getTraceId()))
+                .setApplicationName(applicationName)
                 .setRequestUrl(request.getRequestURI()).setRequestMethod(request.getMethod())
                 .setUserAgent(ServletUtils.getUserAgent(request)).setUserIp(ServletUtils.getClientIP(request));
         String[] sanitizeKeys = accessLogAnnotation != null ? accessLogAnnotation.sanitizeKeys() : null;
@@ -145,9 +156,13 @@ public class ApiAccessLogFilter extends ApiRequestFilter {
                     .put("body", traceRequest ? SensitiveLogRedactor.RUNTIME_TRACE_OMITTED : sanitizeJson(requestBody, sanitizeKeys)).build();
             accessLog.setRequestParams(toJsonString(requestParams));
         }
-        Boolean responseEnable = accessLogAnnotation != null ? accessLogAnnotation.responseEnable() : Boolean.FALSE;
-        if (BooleanUtil.isTrue(responseEnable)) { // 默认不记录，默认强制要求 true
-            accessLog.setResponseBody(traceRequest ? SensitiveLogRedactor.RUNTIME_TRACE_OMITTED : sanitizeJson(result, sanitizeKeys));
+        // 响应结果：未标注 @ApiAccessLog 的接口默认记录（可由 yudao.access-log.response-enable=false 全局关闭），标注了则以注解为准。
+        // 记录的响应结果会脱敏 + 截断，排障时可直接看到接口返回了什么
+        Boolean responseEnable = accessLogAnnotation != null ? accessLogAnnotation.responseEnable()
+                : apiLogProperties.isResponseEnable();
+        if (BooleanUtil.isTrue(responseEnable)) {
+            accessLog.setResponseBody(traceRequest ? SensitiveLogRedactor.RUNTIME_TRACE_OMITTED
+                    : truncateResponseBody(sanitizeJson(result, sanitizeKeys), apiLogProperties.getResponseMaxLength()));
         }
         // 持续时间
         accessLog.setBeginTime(beginTime).setEndTime(LocalDateTime.now())
@@ -237,15 +252,26 @@ public class ApiAccessLogFilter extends ApiRequestFilter {
             return null;
         }
         String jsonString = toJsonString(commonResult);
+        if (jsonString.length() > RESPONSE_SKIP_LENGTH) {
+            return String.format("[omitted-too-large: %d chars]", jsonString.length());
+        }
         try {
             JsonNode rootNode = JsonUtils.parseTree(jsonString);
             sanitizeJson(rootNode.get("data"), sanitizeKeys); // 只处理 data 字段，不处理 code、msg 字段，避免错误被脱敏掉
             return JsonUtils.toJsonString(rootNode);
         } catch (Exception e) {
-            // 脱敏失败的情况下，直接忽略异常，避免影响用户请求
-            log.error("[sanitizeJson][脱敏({}) 发生异常]", jsonString, e);
-            return jsonString;
+            // 脱敏失败时整体省略，与请求体的策略一致：绝不落库 / 打印可能含凭据的原文，且不影响用户请求
+            log.error("[sanitizeJson][响应结果脱敏发生异常({})]", e.getClass().getName());
+            return "[omitted-sanitize-failed]";
         }
+    }
+
+    private static String truncateResponseBody(String responseBody, int maxLength) {
+        if (responseBody == null || responseBody.length() <= maxLength) {
+            return responseBody;
+        }
+        // 截断后带上原文总长度，读日志的人能知道响应有多大
+        return responseBody.substring(0, maxLength) + String.format("...[truncated, total %d chars]", responseBody.length());
     }
 
     private static void sanitizeJson(JsonNode node, String[] sanitizeKeys) {

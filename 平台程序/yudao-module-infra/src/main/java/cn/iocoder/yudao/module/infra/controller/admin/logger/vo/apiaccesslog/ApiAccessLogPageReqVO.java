@@ -35,4 +35,7 @@ public class ApiAccessLogPageReqVO extends PageParam {
     @Schema(description = "结果码", example = "0")
     private Integer resultCode;
 
+    @Schema(description = "请求编号，前缀匹配", example = "1a2b3c4d")
+    private String traceId;
+
 }

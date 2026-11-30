@@ -88,6 +88,17 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void errorLogUsesRequestIdAsTraceId() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/admin-api/infra/api-access-log/page");
+        try (MockedStatic<WebFrameworkUtils> web = mockStatic(WebFrameworkUtils.class)) {
+            // 请求编号与访问日志、网关、控制台日志保持一致，凭一个编号可串起同一次请求的全部记录
+            web.when(() -> WebFrameworkUtils.getRequestId(request)).thenReturn("7f3a2c91");
+            handler.defaultExceptionHandler(request, new IllegalStateException("boom"));
+            assertThat(captureErrorLog().getTraceId()).isEqualTo("7f3a2c91");
+        }
+    }
+
+    @Test
     void traceDefaultErrorOmitsBodyCopiesQueryAndAllThrowableTextFromLogsAndErrorDto() {
         MockHttpServletRequest request = traceRequest();
         IllegalStateException exception = new IllegalStateException("RUNTIME_TRACE_CONFLICT TRACE-PROMPT-MARKER",

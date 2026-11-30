@@ -416,8 +416,8 @@ public class GlobalExceptionHandler {
             errorLog.setExceptionMethodName("unknown");
             errorLog.setExceptionLineNumber(-1);
         }
-        // 设置其它字段
-        errorLog.setTraceId(TracerUtils.getTraceId());
+        // 设置其它字段。请求编号优先取 RequestIdFilter 确定的编号（与访问日志、网关、控制台日志一致），其次取链路追踪编号
+        errorLog.setTraceId(StrUtil.blankToDefault(WebFrameworkUtils.getRequestId(request), TracerUtils.getTraceId()));
         errorLog.setApplicationName(applicationName);
         errorLog.setRequestUrl(SensitiveLogRedactor.redactRequestPath(request.getRequestURI()));
         Map<String, Object> requestParams = MapUtil.<String, Object>builder()
