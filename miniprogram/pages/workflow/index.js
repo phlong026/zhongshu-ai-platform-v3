@@ -78,7 +78,7 @@ Page({
    this.setData({platformStatus:'ready',customer:model.customer,schemesList:(model.schemesList||[]).map(s2=>({...s2,formal:!!(this.__promoted[s2.id]||s2.formal)})),showSizeBlock:model.showSizeBlock,blocked:null,
     customerInitial:(model.customer.name||'').slice(0,1),phone:PFc.maskPhone(model.customer.phone)||model.customer.wechat||'',
     projectSummary:model.customer.summary||'',city:(model.customer.city||'').replace(/市$/,''),
-    registered:model.customer.status==='已登记',hasDesign:false,simpleBusiness:false});// 成功不清 error：版本冲突等提示保留至用户下次操作
+    registered:model.customer.status==='已登记'});// 成功不清 error：版本冲突等提示保留至用户下次操作
    if(view==='transfer')this.reconcileTransferOwner();
    this.loadContentSources(this.id,gen,sessionGen,postKey);
    this.loadFlow(gen,sessionGen,postKey);
