@@ -14,6 +14,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Objects;
+
 import static cn.iocoder.yudao.module.platform.identity.dal.WechatBindingDO.REASON_MOBILE_CHANGED;
 
 @Service
@@ -30,7 +32,7 @@ public class MemberMobileService {
     private final ObjectProvider<WalletSessionRevocation> walletSessions;
 
     @Transactional(rollbackFor = Exception.class)
-    public void update(long orgId, long userId, String mobile, long operatorId) {
+    public void update(long orgId, long userId, String mobile, String expectedMobile, long operatorId) {
         long tenantId = TenantContextHolder.getRequiredTenantId();
         // 与开户共用号码锁，与任职变更共用用户锁。
         orgUnits.lockOrgKeyForOnboard("franchise-mobile:" + tenantId + ":" + mobile);
@@ -59,7 +61,11 @@ public class MemberMobileService {
         if (userId == operatorId || (adminRole != null && directory.userRoleIds(userId).contains(adminRole))) {
             throw new ServiceException(403, "请在后台账号中维护平台管理员手机号");
         }
-        if (mobile.equals(current.get(0))) return;
+        String currentMobile = Objects.toString(current.get(0), "");
+        if (mobile.equals(currentMobile)) return; // Clients may retry after a lost response.
+        if (!Objects.equals(expectedMobile, currentMobile)) {
+            throw new ServiceException(412, "该员工的手机号已变更，请刷新核对后再保存");
+        }
 
         if (Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(

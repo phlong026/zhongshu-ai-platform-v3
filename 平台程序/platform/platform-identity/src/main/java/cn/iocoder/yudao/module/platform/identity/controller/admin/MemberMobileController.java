@@ -30,7 +30,7 @@ public class MemberMobileController {
         this.service = service;
     }
 
-    public record MobileRequest(String mobile) {}
+    public record MobileRequest(String mobile, String expectedMobile) {}
 
     @PutMapping
     @Operation(summary = "总部修改加盟门店员工账号手机号")
@@ -44,7 +44,10 @@ public class MemberMobileController {
         if (request.mobile() == null || !request.mobile().matches("1\\d{10}")) {
             throw new ServiceException(400, "请输入11位员工手机号");
         }
-        service.update(orgId, userId, request.mobile(), actor);
+        if (request.expectedMobile() == null || request.expectedMobile().length() > 11) {
+            throw new ServiceException(412, "请刷新管理台页面后重新确认员工手机号");
+        }
+        service.update(orgId, userId, request.mobile(), request.expectedMobile(), actor);
         return success(true);
     }
 }
