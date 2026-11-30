@@ -142,6 +142,8 @@ test('同一个老板岗位在工程页和首页读取同一份重点项目，�
   const focusRows = ['有逾期节点', '待交付项目', '待开工项目', '第四个项目'].map((title, index) => ({
     id: String(index + 1), title, note: ['IN_PROGRESS', 'READY_DELIVER', 'PENDING_START', 'IN_PROGRESS'][index]
   }));
+  focusRows[0].actual_start_at = '2026-11-10';
+  focusRows[2].actual_start_at = null;
   const h = await setup({}, 'department', 'boss', focusRows);
   await h.runtime.callWxMethod('reLaunch', { url:'/pages/admin/department/index?area=engineering' });
   await flush();
@@ -155,6 +157,8 @@ test('同一个老板岗位在工程页和首页读取同一份重点项目，�
   const cards = flatten(render(file, homePage.data)).filter(node => hasClass(node, 'home-project-row'));
   assert.deepEqual(cards.map(card => card.attrs['data-url']), focusRows.slice(0, 3).map(row => '/pages/build/record/index?id=' + row.id + '&view=overview'));
   assert.ok(cards.every((card, index) => text(card).includes(focusRows[index].title)));
+  assert.ok(text(cards[0]).includes('开工 2026-11-10'));
+  assert.ok(cards.slice(1).every(card => !text(card).includes('开工 ')));
   const focusCalls = h.calls.filter(call => call.url === focusRoute && call.data.area === 'engineering');
   assert.equal(focusCalls.length, 2);
   assert.deepEqual(focusCalls[0].data, focusCalls[1].data);

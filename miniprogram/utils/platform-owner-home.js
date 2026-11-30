@@ -99,6 +99,7 @@ function projectsView(source) {
       key: 'project-' + row.id,
       name: row.title,
       stage: Engineering.statusView(row.note),
+      date: Engineering.dateOf(row.actual_start_at),
       image: '/pages/build/assets/house.jpg',
       url: '/pages/build/record/index?id=' + encodeURIComponent(String(row.id)) + '&view=overview'
     }))
