@@ -2167,6 +2167,14 @@
       "source_sha256": "4fd38ebe5279ab494ff41be2b6c99fbd2a5743b66a3f2f661cb41ee1cb9fb205",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "yudao-module-infra/src/main/resources/db/migration/platform/V20261201.007__widen_api_log_columns_for_request_tracing.sql",
+      "location": "platform",
+      "version": "20261201.007",
+      "source_sha256": "16641bb426e4c7de77940df398fc764a3a1a52f85f1719c2a7ef4b4605adbe9d",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     }
   ],
   "tables": [
