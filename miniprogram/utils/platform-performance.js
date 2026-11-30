@@ -15,6 +15,7 @@ const api = require('../api/franchise/performance');
 const http = require('../api/http');
 const auth = require('../api/auth');
 const orgApi = require('../api/org');
+const { today } = require('./platform-crm');
 
 // ===================== 常量与工具 =====================
 
@@ -53,10 +54,8 @@ const ROLE_DEPT = {
 };
 
 const validPeriod = period => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(period || ''));
-const currentPeriod = () => {
-  const d = new Date();
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-};
+// 月报和到账统计以北京时间分月，不随设备时区跨月。
+const currentPeriod = () => today().slice(0, 7);
 const monthEnd = period => new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 0)).toISOString().slice(0, 10);
 const previousPeriod = period => {
   const d = new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 2, 1));
