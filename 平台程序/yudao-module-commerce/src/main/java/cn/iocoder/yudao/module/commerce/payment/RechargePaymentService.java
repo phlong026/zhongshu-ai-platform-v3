@@ -66,9 +66,10 @@ public class RechargePaymentService {
      * 与 StubPaymentPortAdapter 同源开关：关闭时禁止 stub 通道的任何自动到账
      * （补偿查单、通知、管理端对账、到账事务全部拒绝）。
      *
-     * <p>生产基线（pg/prod）默认关闭，zsdev 显式开启；字段初值 true 兼容手工 new 的合同测试。
-     */
-    @Value("${zhongshu.commerce.payment.stub-auto-settle:true}")
+     * <p>生产基线（pg/prod）默认关闭，zsdev 显式开启；字段初值 true 仅兼容手工 new 的合同测试；
+     * Spring 缺省值为 false（审计 raw/03 C-8）：provider=stub 且漏配本键的环境不得自动到账，
+     * 需要自动结算的环境（zsdev）必须显式配置 stub-auto-settle=true。 */
+    @Value("${zhongshu.commerce.payment.stub-auto-settle:false}")
     private boolean stubAutoSettle = true;
 
     /**
