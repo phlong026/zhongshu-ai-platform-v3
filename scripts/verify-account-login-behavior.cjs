@@ -281,6 +281,36 @@ test('老板重新加载本店成员时展示总部或老板开通的正式账�
   assert.ok(!nodes.some(n=>n.tag==='text'&&nodeText(n).includes('一次性初始密码')));
 });
 
+test('成员页新身份只展示本次加载的正式账号，读取失败保留原地重试', async () => {
+ const first={postId:'manager-1',orgId:'store-fixture',orgType:'store',roleCode:'boss'};
+ const next={...first,postId:'manager-2',roleCode:'owner'};
+ let post=first, response=Promise.resolve([{postId:'staff-1',userId:'u1',name:'示例甲',roleCode:'sales',active:true,loginName:'fixture-first'}]);
+ const env=createPage({auth:{currentApiPost:()=>post},http:{token:()=> 'token'},org:{orgTeams:async()=>[],orgStaff:()=>response,handoverPending:async()=>[]}});
+ const page=env.page;
+ page.data.view='api-members';
+ await page.loadApiMembers();
+ assert.equal(page.data.memberRosterStatus,'ready');
+ assert.equal(page.data.apiStaffRows[0].loginName,'fixture-first');
+ const pending=deferred();
+ post=next;
+ response=pending.promise;
+ const changed=page.loadApiMembers();
+ assert.equal(page.data.memberRosterStatus,'loading');
+ assert.equal(page.data.apiStaffRows.length,0);
+ assert.ok(!loginRender(page).some(n=>n.tag==='text'&&nodeText(n).includes('fixture-first')));
+ pending.reject(new Error('模拟网络暂不可用'));
+ await changed;
+ assert.equal(page.data.memberRosterStatus,'error');
+ assert.ok(loginRender(page).some(n=>n.tag==='button'&&n.attrs.bindtap==='loadApiMembers'));
+ assert.ok(!loginRender(page).some(n=>n.tag==='text'&&nodeText(n).includes('暂无成员')));
+ response=Promise.resolve([{postId:'staff-2',userId:'u2',name:'示例乙',roleCode:'sales',active:true,loginName:'fixture-fresh'}]);
+ await page.loadApiMembers();
+ assert.equal(page.data.memberRosterStatus,'ready');
+ assert.ok(loginRender(page).some(n=>n.tag==='text'&&nodeText(n)==='登录账号：fixture-fresh'));
+ page.onHide();
+ assert.equal(page.data.apiStaffRows.length,0);
+});
+
 test('门店添加岗位不提供boss/owner，总部旧模板保持可用', async () => {
   const org = { orgTeams: async () => [], orgStaff: async () => [], handoverPending: async () => [] };
   const store = createPage({ http: { token: () => 'token', sessionGuard: () => () => true }, org });
