@@ -1,3 +1,10 @@
 const N=require('../../../utils/workbench-nav');
 const Workspace=require('../../../utils/workspace-navigation');
-Component({properties:{active:{type:String,value:'',observer(){this.refresh();}}},data:{tabs:[]},lifetimes:{attached(){this.refresh();}},pageLifetimes:{show(){this.refresh();}},methods:{refresh(){this.setData({tabs:N().tabs.filter(t=>t.key.startsWith('owner-')).map(t=>({...t,page:t.key.slice(6),image:t.key==='owner-home'?'/assets/tab-home'+(this.properties.active==='home'?'-active':'')+'.png':t.key==='owner-profile'?'/assets/tab-profile'+(this.properties.active==='profile'?'-active':'')+'.png':t.key==='owner-business'?'/pages/admin/owner-nav/art/business'+(this.properties.active==='business'?'-active':'')+'.png':t.key==='owner-engineering'?'/assets/tab-engineering'+(this.properties.active==='engineering'?'-active':'')+'.png':t.key==='owner-finance'?'/assets/money.png':'/assets/chart.png'}))});},go(e){this.refresh();const t=this.data.tabs.find(t=>t.page===e.currentTarget.dataset.page);if(t)return Workspace.select(t.index,true,this.data.tabs.find(item=>item.page===this.properties.active)?.index,this);}}});
+// 老板底栏的常态/选中两态图：[常态, 选中]。两态都常驻、只用透明度切换，不换 src，切页时图标不闪。
+const ART={home:['/assets/tab-home','/assets/tab-home-active'],profile:['/assets/tab-profile','/assets/tab-profile-active'],business:['/pages/admin/owner-nav/art/business','/pages/admin/owner-nav/art/business-active'],engineering:['/assets/tab-engineering','/assets/tab-engineering-active']};
+const art=page=>{const pair=ART[page];if(pair)return {image:pair[0]+'.png',activeImage:pair[1]+'.png'};return {image:page==='finance'?'/assets/money.png':'/assets/chart.png',activeImage:''};};
+Component({properties:{active:{type:String,value:'',observer(){this.refresh();}}},data:{tabs:[]},lifetimes:{attached(){this.refresh();}},pageLifetimes:{show(){this.refresh();}},methods:{
+ // 每个页面 onShow 都会走到这里：tabs 不变时不重设，底栏不做无谓重绘。
+ refresh(){const tabs=N().tabs.filter(t=>t.key.startsWith('owner-')).map(t=>({page:t.key.slice(6),...t,...art(t.key.slice(6))}));if(JSON.stringify(tabs)!==JSON.stringify(this.data.tabs))this.setData({tabs});},
+ go(e){this.refresh();const t=this.data.tabs.find(t=>t.page===e.currentTarget.dataset.page);if(t)return Workspace.select(t.index,true,this.data.tabs.find(item=>item.page===this.properties.active)?.index,this);}
+}});

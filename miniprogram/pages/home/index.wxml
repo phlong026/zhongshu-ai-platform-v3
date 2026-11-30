@@ -1,4 +1,16 @@
 <block wx:if="{{salesNative}}"><include src="../../templates/sales-creation.wxml"/></block>
+<block wx:elif="{{resuming}}">
+<!-- 任职复核期间的启动骨架：与各岗位工作台同底色，先出一帧稳定画面，再跳转工作台。 -->
+<view class="page home-page launch-page">
+  <view class="home-header"><brand-header home /></view>
+  <view class="launch-body">
+    <view class="launch-block launch-greeting"></view>
+    <view class="launch-card"><view class="launch-grid"><view wx:for="{{[0,1,2,3]}}" wx:key="*this" class="launch-cell"><view class="launch-block launch-num"></view><view class="launch-block launch-label"></view></view></view></view>
+    <view class="launch-card"><view class="launch-row"><view class="launch-block launch-dot"></view><view class="launch-line"><view class="launch-block launch-text"></view><view class="launch-block launch-text launch-short"></view></view></view><view class="launch-row"><view class="launch-block launch-dot"></view><view class="launch-line"><view class="launch-block launch-text"></view><view class="launch-block launch-text launch-short"></view></view></view></view>
+    <text wx:if="{{resumeSlow}}" class="launch-hint">正在进入工作台…</text>
+  </view>
+</view>
+</block>
 <block wx:else>
 <view class="page home-page">
   <view class="home-header"><brand-header home /></view>
