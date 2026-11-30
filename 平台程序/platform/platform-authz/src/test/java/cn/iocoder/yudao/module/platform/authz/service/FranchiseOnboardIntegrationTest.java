@@ -208,6 +208,7 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
                 boss.adminUserId(), boss.postId());
         assertThat(employee.userId()).isNotEqualTo(boss.adminUserId());
         assertThat(employee.loginName()).isEqualTo("zhangsan");
+        assertThat(staffAccounts.loginNamesInOrg(boss.orgId())).containsEntry(employee.userId(), employee.loginName());
         assertThat(employee.initialPassword()).hasSize(16).isNotEqualTo("zhangsan123");
         assertThat(employee.orgName()).isEqualTo(boss.orgName());
         assertThat(employee.aliases()).contains("zhangsan", "zs");
@@ -272,6 +273,11 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
         assertThat(repeat.postId()).isEqualTo(employee.postId());
         assertThat(repeat.initialPassword()).isNull();
         assertThat(repeat.reusedUser()).isTrue();
+        assertThat(staffAccounts.loginNamesInOrg(store)).containsEntry(employee.userId(), employee.loginName());
+        var fromBoss = staffAccounts.open(store, employee.userId(), employee.name(), employee.mobile(), "sales", team,
+                boss.adminUserId(), boss.postId());
+        assertThat(fromBoss.accountId()).isEqualTo(employee.accountId());
+        assertThat(fromBoss.initialPassword()).isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE tenant_id=? AND org_id=? AND user_id=?",
                 Long.class, tenant, store, employee.userId())).isEqualTo(1);
 
