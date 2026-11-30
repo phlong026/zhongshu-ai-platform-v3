@@ -226,19 +226,7 @@ service.interceptors.response.use(
       if (!silentError) ElMessage.error(t('sys.api.errMsg500'))
       return Promise.reject(new Error(msg))
     } else if (code === 901) {
-      if (!silentError)
-        ElMessage.error({
-          offset: 300,
-          dangerouslyUseHTMLString: true,
-          message:
-            '<div>' +
-            t('sys.api.errMsg901') +
-            '</div>' +
-            '<div> &nbsp; </div>' +
-            '<div>参考 https://doc.iocoder.cn/ 教程</div>' +
-            '<div> &nbsp; </div>' +
-            '<div>5 分钟搭建本地环境</div>'
-        })
+      if (!silentError) ElMessage.error(t('sys.api.errMsg901'))
       return Promise.reject(new Error(msg))
     } else if (code !== 0 && code !== 200) {
       if (msg === '无效的刷新令牌') {
