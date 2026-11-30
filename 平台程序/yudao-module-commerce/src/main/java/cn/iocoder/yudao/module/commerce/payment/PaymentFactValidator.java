@@ -30,7 +30,9 @@ import static cn.iocoder.yudao.module.commerce.enums.ErrorCodeConstants.PAYMENT_
  * <p><b>事务边界</b>：审计写入使用独立 auto-commit，调用点（{@code handleNotification} Phase 2 前 /
  * {@code reconcile} 推进前）均无活动事务（两者内部各自持有 {@code txTemplate}），
  * 因此硬拒绝抛异常后审计记录仍持久化，不随主事务回滚。
- */
+  * <p>[审计 raw/03 C-37] platform/platform-wallet 下存在同名类（迁移移植产物）：语义不同
+ *（本类为 commerce 冻结链路实现；wallet 版为 B 端活跃实现），跨包排障时注意区分。
+*/
 @Slf4j
 @Component
 public class PaymentFactValidator {

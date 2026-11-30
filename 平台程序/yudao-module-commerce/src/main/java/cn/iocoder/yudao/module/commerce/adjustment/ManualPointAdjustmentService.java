@@ -53,7 +53,16 @@ public class ManualPointAdjustmentService {
         this.auditPort = auditPort;
     }
 
-    /** 制单并直接提交复核（P0 不单独保留草稿态操作入口） */
+    /**
+     * 制单并直接提交复核（P0 不单独保留草稿态操作入口）。
+     *
+     * @deprecated [审计 raw/03 C-35] 本方法全仓无 controller 调用方：生产端到端只有
+     * {@link #submitAndExecute}（2026-10-02 运营决策 maker=checker 单人生效）。没有 submit
+     * 就不会产生 SUBMITTED 单，{@link #review} 链路因此端到端不可达。需要双人复核（SoD）的
+     * 调点请使用 platform-wallet 的 ManualPointAdjustmentService（maker=actor 恒拒、调减校验
+     * spending_frozen）。保留仅为兼容历史数据查看，请勿新用。
+     */
+    @Deprecated
     public long submit(long targetUserId, long delta, String reason, long makerUserId) {
         if (delta == 0) {
             throw new IllegalArgumentException("调整点数不能为 0");
@@ -123,6 +132,11 @@ public class ManualPointAdjustmentService {
      * 复核：approve=true 时在同一事务内完成「APPROVED→EXECUTED + 流水 + 余额 + 审计」；
      * approve=false 走 REJECTED。
      */
+    /**
+     * @deprecated [审计 raw/03 C-35] 依赖 {@link #submit} 产生的 SUBMITTED 单，而后者无生产
+     * 调用方——本端到端链路不可达。双人复核使用 platform-wallet 版本（强制 checker≠maker）。
+     */
+    @Deprecated
     public Long review(long adjustmentId, long checkerUserId, boolean approve, String comment) {
         return txTemplate.execute(status -> {
             AdjustmentRow row = lockById(adjustmentId);
