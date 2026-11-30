@@ -56,7 +56,6 @@ Page({
         const result = await api.draft(this.customerId);
         if (!current()) return;
         const context = model.draft(result, this.customerId);
-        context.canEdit = !Array.isArray(post.permissions) || post.permissions.includes('franchise:sale:write');
         if (this.data.context && context.revision < this.data.context.revision) { this.setData({ loading: false, refreshing: false }); return; }
         const keep = !options.replace && this.data.dirty && context.canEdit;
         const form = keep ? this.data.form : clone(context.form);
