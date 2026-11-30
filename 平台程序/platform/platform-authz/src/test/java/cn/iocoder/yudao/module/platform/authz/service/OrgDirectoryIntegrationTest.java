@@ -171,9 +171,16 @@ class OrgDirectoryIntegrationTest extends PlatformPgIntegrationTest {
         assertThatThrownBy(()->service.members(org,1,101)).isInstanceOf(ServiceException.class);
     }
     @Test void memberPointsAndGenerationSectionsUseActualOrganization(){
-        assertThat(service.members(org,1,20).getTotal()).isEqualTo(1);
-        assertThat(service.members(org,1,20).getList().get(0).get("name")).isEqualTo("历史昵称");
-        assertThat(service.members(org,1,20).getList().get(0).get("login_name")).isEqualTo("hjmz-"+org);
+        jdbc.update("INSERT INTO pf_post_template(role_code,domain,org_types) VALUES('sales','test','store') ON CONFLICT DO NOTHING");
+        jdbc.update("INSERT INTO system_users(id,nickname,username,tenant_id) VALUES(?,?,?,?)",
+                org+3,"门店员工","staff"+org,tenant);
+        jdbc.update("INSERT INTO pf_staff_post(id,user_id,org_id,role_code) VALUES(?,?,?,'sales')",org+4,org+3,org);
+        var members = service.members(org,1,20);
+        assertThat(members.getTotal()).isEqualTo(2);
+        assertThat(members.getList().get(0)).containsEntry("name","历史昵称")
+                .containsEntry("login_name","hjmz-"+org).containsEntry("is_franchise_owner",true);
+        assertThat(members.getList().get(1)).containsEntry("name","门店员工")
+                .containsEntry("is_franchise_owner",false);
         assertThat(service.pointSummary(org).get("balance")).isNull();
         assertThat(service.pointSummary(org).get("month_used")).isEqualTo("0");
         assertThat(service.ledger(org,1,20).getTotal()).isZero();

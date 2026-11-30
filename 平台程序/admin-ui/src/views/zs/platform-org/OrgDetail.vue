@@ -157,7 +157,24 @@
       <el-table native-scrollbar v-if="tab === 'members'" :data="tableRows" empty-text="暂无成员">
         <el-table-column prop="name" label="姓名" min-width="100" />
         <el-table-column prop="login_name" label="登录账号" min-width="155" show-overflow-tooltip />
-        <el-table-column prop="mobile" label="手机号" min-width="140" />
+        <el-table-column
+          prop="mobile"
+          label="手机号"
+          :min-width="canUpdateMemberMobile ? 205 : 140"
+        >
+          <template #default="{ row }">
+            <span>{{ row.mobile || '未设置' }}</span>
+            <el-button
+              v-if="canEditMemberMobile(row)"
+              class="ml-8px"
+              type="primary"
+              link
+              :disabled="memberMobileSaving"
+              @click="openMemberMobile(row)"
+              >修改手机号</el-button
+            >
+          </template>
+        </el-table-column>
         <el-table-column prop="roles" label="业务岗位" min-width="160" />
         <el-table-column prop="teams" label="业务部门" min-width="110" />
         <el-table-column label="账号状态" width="90"
@@ -261,6 +278,49 @@
     />
 
     <el-dialog
+      :model-value="editingMemberMobile !== null"
+      title="修改员工手机号"
+      width="min(520px, 94vw)"
+      append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="!memberMobileSaving"
+      :show-close="!memberMobileSaving"
+      @close="closeMemberMobile"
+    >
+      <p>{{ editingMemberMobile?.name }} · {{ organization.orgName }}</p>
+      <el-alert type="warning" :closable="false">
+        该员工在各门店和岗位共用这个手机号。改号后已有登录会失效，下次使用微信登录时需授权新手机号。
+      </el-alert>
+      <el-form
+        label-position="top"
+        class="action-form"
+        :disabled="memberMobileSaving"
+        @submit.prevent="saveMemberMobile"
+      >
+        <el-form-item label="手机号" :error="memberMobileError" required>
+          <el-input
+            v-model.trim="memberMobile"
+            maxlength="11"
+            inputmode="numeric"
+            autocomplete="off"
+            placeholder="请输入 11 位手机号"
+            @input="memberMobileError = ''"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="memberMobileSaving" @click="closeMemberMobile">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="memberMobileSaving"
+          :disabled="!canUpdateMemberMobile || !validMemberMobile"
+          @click="saveMemberMobile"
+          >保存</el-button
+        >
+      </template>
+    </el-dialog>
+
+    <el-dialog
       v-model="actionVisible"
       :title="actionName(action)"
       width="min(520px, 94vw)"
@@ -305,9 +365,10 @@
 
 <script setup lang="ts">
 import { useMediaQuery } from '@vueuse/core'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/modules/user'
+import { checkPermi } from '@/utils/permission'
 import DirectCreditControl from '@/views/platform/org-points/DirectCreditControl.vue'
 import ResetAccountPassword from './ResetAccountPassword.vue'
 import { formatInteger } from '@/views/platform/org-points/int64'
@@ -318,6 +379,7 @@ import FranchiseMemberAppointments from './FranchiseMemberAppointments.vue'
 import { organizationBrandText } from './franchiseAccountForm'
 import FranchiseCustomers from './FranchiseCustomers.vue'
 import HeadquartersStaffAccount from './HeadquartersStaffAccount.vue'
+import { updateFranchiseMemberMobile } from '@/api/zs/franchise-people'
 import {
   getOrganizationOperationsAudit,
   type OrganizationProfile
@@ -357,6 +419,23 @@ const canManageFranchiseMembers = computed(
   () =>
     canManageActiveStore.value &&
     (userStore.getPermissions.has('platform:org:onboard') || userStore.getPermissions.has('*:*:*'))
+)
+const canUpdateMemberMobile = computed(
+  () => canManageFranchiseMembers.value && checkPermi(['system:user:update'])
+)
+type MemberMobileRow = {
+  id: string
+  name: string
+  mobile: string | null
+  is_franchise_owner?: boolean
+}
+const editingMemberMobile = ref<MemberMobileRow | null>(null)
+const memberMobile = ref('')
+const memberMobileError = ref('')
+const memberMobileSaving = ref(false)
+const validMemberMobile = computed(
+  () =>
+    /^1\d{10}$/.test(memberMobile.value) && memberMobile.value !== editingMemberMobile.value?.mobile
 )
 const selectedMember = ref<{ userId: string; name: string } | null>(null)
 const directCredit = ref<InstanceType<typeof DirectCreditControl> | null>(null)
@@ -450,7 +529,10 @@ async function loadSummary() {
   } else summaryError.value = errorText(results[1].reason)
 }
 function changeTab() {
-  if (tab.value !== 'members') selectedMember.value = null
+  if (tab.value !== 'members') {
+    selectedMember.value = null
+    editingMemberMobile.value = null
+  }
   page.value = 1
   generation++
   tableRows.value = []
@@ -470,6 +552,43 @@ async function refreshPoints() {
 async function refreshMembers() {
   page.value = 1
   await Promise.all([loadSummary(), loadTable('members')])
+}
+function canEditMemberMobile(member: MemberMobileRow) {
+  return canUpdateMemberMobile.value && member.is_franchise_owner === false
+}
+function openMemberMobile(member: MemberMobileRow) {
+  if (memberMobileSaving.value || !canEditMemberMobile(member)) return
+  editingMemberMobile.value = member
+  memberMobile.value = member.mobile ?? ''
+  memberMobileError.value = ''
+}
+function closeMemberMobile() {
+  if (!memberMobileSaving.value) editingMemberMobile.value = null
+}
+async function saveMemberMobile() {
+  const member = editingMemberMobile.value
+  if (
+    !member ||
+    !canEditMemberMobile(member) ||
+    memberMobileSaving.value ||
+    !validMemberMobile.value
+  )
+    return
+  memberMobileSaving.value = true
+  memberMobileError.value = ''
+  try {
+    await updateFranchiseMemberMobile(organization.value.orgId, member.id, memberMobile.value)
+    if (editingMemberMobile.value !== member) return
+    editingMemberMobile.value = null
+    ElMessage.success('手机号已修改')
+    if (tab.value === 'members') await loadTable('members')
+  } catch (error: any) {
+    if (editingMemberMobile.value === member) {
+      memberMobileError.value = error?.msg || error?.message || '手机号保存失败，请重试'
+    }
+  } finally {
+    memberMobileSaving.value = false
+  }
 }
 async function loadTable(section: string) {
   if (!['members', 'points', 'generations', 'audits'].includes(section)) return
@@ -540,6 +659,9 @@ async function saveState() {
 onMounted(() => {
   void loadSummary()
   if (tab.value === 'members') void loadTable(tab.value)
+})
+onBeforeUnmount(() => {
+  editingMemberMobile.value = null
 })
 </script>
 

@@ -35,13 +35,16 @@ pnpm dev --port 5186 --strictPort
 | `GET /{orgId}/member-options` | 读取当前门店可分配的员工角色及部门 |
 | `GET /{orgId}/member-candidates?keyword=…` | 按姓名、手机号或账号搜索最多 20 个可复用人员 |
 | `POST /{orgId}/member-accounts` | 用 `userId` 复用账号，或用姓名、手机号和 `createNew: true` 录入新人，再指派 `roleCode` 和可选 `teamId` |
+| `PUT /{orgId}/members/{userId}/mobile` | 更新在该加盟商任职的员工账号手机号。路径使用十进制编号，请求体为 `{ mobile }`，成功返回布尔值 `true` |
 | `GET /{orgId}/member-appointments?userId=…` | 查询人员在当前门店的有效任职 |
 | `PUT /{orgId}/member-appointments/{postId}` | 提交目标 `roleCode` 和可选 `teamId`，原任职保留历史 |
 | `DELETE /{orgId}/member-appointments/{postId}` | 核验在途事项后撤销单条任职 |
 | `GET /{orgId}/member-handover-preview?userId=…` | 查看已接入的交接类别和本店接收人候选 |
 | `POST /{orgId}/member-handover` | 以 `fromUserId` 和分域 `receivers` 办理交接并撤销该人在本店的任职 |
 
-跨组织任职查询要求组织目录与账号查询权限。门店管理接口沿用组织开通权限和超级管理员角色，并校验目标门店所属租户与启用状态。老板和门店负责人继续使用专门流程。
+跨组织任职查询要求组织目录与账号查询权限。门店管理接口沿用组织开通权限和超级管理员角色，并校验目标门店所属租户与启用状态。老板和门店负责人的任职继续使用专门流程。
+
+员工改号另需 `system:user:update` 权限。新号码须为本租户未被其他账号占用的 11 位手机号。同一账号的所有门店任职共用新手机号。员工需重新登录，微信登录时重新授权新号码。同号提交直接返回成功。老板账号改号走组织资料维护。
 
 ## 验证
 

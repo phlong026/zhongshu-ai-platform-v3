@@ -30,6 +30,18 @@ export const createFranchiseMember = (
     preserveBusinessError: true
   })
 
+export const updateFranchiseMemberMobile = (
+  orgId: PlatformId,
+  userId: string,
+  mobile: string
+): Promise<boolean> =>
+  request.put({
+    url: `${directory}/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}/mobile`,
+    data: { mobile },
+    silentError: true,
+    preserveBusinessError: true
+  })
+
 export interface FranchiseCustomer {
   id: string
   name: string
