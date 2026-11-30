@@ -19,14 +19,18 @@ import cn.iocoder.yudao.module.infra.framework.file.core.utils.FileTypeUtils;
 import com.google.common.annotations.VisibleForTesting;
 import jakarta.annotation.Resource;
 import lombok.SneakyThrows;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static cn.hutool.core.date.DatePattern.PURE_DATE_PATTERN;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.infra.enums.ErrorCodeConstants.FILE_NOT_EXISTS;
+import static cn.iocoder.yudao.module.infra.enums.ErrorCodeConstants.FILE_UPLOAD_EXTENSION_FORBIDDEN;
+import static cn.iocoder.yudao.module.infra.enums.ErrorCodeConstants.FILE_UPLOAD_SIZE_EXCEEDED;
 
 /**
  * 文件 Service 实现类
@@ -56,6 +60,22 @@ public class FileServiceImpl implements FileService {
      */
     static boolean PATH_SUFFIX_AS_DIRECTORY = true;
 
+    /**
+     * [审计 raw/02 C2 整改] 上传统一护栏。此前 /infra/file/upload（头像、管理台文件页共用通道）
+     * 仅需登录即可上传任意类型任意大小文件，且内容经匿名 GET 公网可读，构成恶意文件分发/图床通道。
+     * 可执行与浏览器可执行类扩展名一律拒绝（阻断存储型 XSS / 脚本落盘）；大小默认 20MB，可配置。
+     * 注意：模式二（presigned-url 前端直传）的字节不经本服务，护栏只覆盖经服务器的上传路径。
+     */
+    static final Set<String> FORBIDDEN_UPLOAD_EXTENSIONS = Set.of("exe", "bat", "cmd", "com", "msi", "scr",
+            "sh", "jsp", "jspx", "php", "asp", "aspx", "asax", "html", "htm", "svg", "js", "mjs",
+            "vbs", "vbe", "ps1", "psm1", "dll", "jar", "war");
+
+    /**
+     * 单文件大小上限，默认 20MB（yudao.file.upload-max-size-bytes 可覆盖）。
+     */
+    @Value("${yudao.file.upload-max-size-bytes:20971520}")
+    private long maxUploadSizeBytes;
+
     @Resource
     private FileConfigService fileConfigService;
 
@@ -72,6 +92,9 @@ public class FileServiceImpl implements FileService {
     public String createFile(byte[] content, String name, String directory, String type) {
         // 1.1 处理 name 的合法性，禁止携带目录路径
         name = FilePathUtils.validateFileName(name);
+
+        // 1.0 [审计 raw/02 C2] 大小与扩展名护栏（在类型推断/补后缀之前，按原始文件名判断）
+        validateUpload(content, name);
 
         // 1.2.1 处理 type 为空的情况
         if (StrUtil.isEmpty(type)) {
@@ -222,6 +245,22 @@ public class FileServiceImpl implements FileService {
             throw exception(FILE_NOT_EXISTS);
         }
         return fileDO;
+    }
+
+    /**
+     * [审计 raw/02 C2] 上传护栏：大小上限 + 危险扩展名黑名单（大小写不敏感）。
+     * 扩展名按原始文件名判断；无后缀文件仅受大小约束。
+     */
+    @VisibleForTesting
+    void validateUpload(byte[] content, String name) {
+        if (content != null && content.length > maxUploadSizeBytes) {
+            throw exception(FILE_UPLOAD_SIZE_EXCEEDED);
+        }
+        String extension = FileUtil.extName(name);
+        if (StrUtil.isNotEmpty(extension)
+                && FORBIDDEN_UPLOAD_EXTENSIONS.contains(extension.toLowerCase())) {
+            throw exception(FILE_UPLOAD_EXTENSION_FORBIDDEN);
+        }
     }
 
     @Override

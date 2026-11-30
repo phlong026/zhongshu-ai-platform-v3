@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicReference;
@@ -24,6 +25,8 @@ import static cn.iocoder.yudao.framework.test.core.util.AssertUtils.assertServic
 import static cn.iocoder.yudao.framework.test.core.util.RandomUtils.*;
 import static cn.iocoder.yudao.module.infra.enums.ErrorCodeConstants.FILE_NOT_EXISTS;
 import static cn.iocoder.yudao.module.infra.enums.ErrorCodeConstants.FILE_PATH_INVALID;
+import static cn.iocoder.yudao.module.infra.enums.ErrorCodeConstants.FILE_UPLOAD_EXTENSION_FORBIDDEN;
+import static cn.iocoder.yudao.module.infra.enums.ErrorCodeConstants.FILE_UPLOAD_SIZE_EXCEEDED;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.*;
@@ -481,6 +484,29 @@ public class FileServiceImplTest extends BaseDbUnitTest {
         // 断言
         // 格式为：yyyyMMdd/{UUID}/test.jpg
         assertTrue(path.matches("\\d{8}/[0-9a-f-]{36}/test\\.jpg"));
+    }
+
+    // [审计 raw/02 C2] 上传护栏：大小上限与危险扩展名黑名单
+    @Test
+    public void testCreateFile_rejectsOversizedAndForbiddenExtensions() {
+        try {
+            // 1. 大小超限（把上限压到 4 字节）
+            ReflectionTestUtils.setField(fileService, "maxUploadSizeBytes", 4L);
+            assertServiceException(() -> fileService.createFile(new byte[5], "big.png", "profile/avatar", "image/png"),
+                    FILE_UPLOAD_SIZE_EXCEEDED);
+            // 2. 危险扩展名（大小写不敏感；html/svg/js 可经匿名下载通道构成存储型 XSS）
+            assertServiceException(() -> fileService.createFile(new byte[]{1}, "evil.HTML", "misc", "text/html"),
+                    FILE_UPLOAD_EXTENSION_FORBIDDEN);
+            assertServiceException(() -> fileService.createFile(new byte[]{1}, "payload.SVG", "misc", null),
+                    FILE_UPLOAD_EXTENSION_FORBIDDEN);
+            assertServiceException(() -> fileService.createFile(new byte[]{1}, "shell.jsp", "misc", null),
+                    FILE_UPLOAD_EXTENSION_FORBIDDEN);
+            // 3. 无后缀文件仅受大小约束，可通过（直接验证护栏单元，createFile 后续依赖 mock 客户端）
+            assertDoesNotThrow(() -> fileService.validateUpload(new byte[]{1, 2, 3}, "noext"));
+            assertDoesNotThrow(() -> fileService.validateUpload(new byte[]{1, 2, 3}, "avatar.png"));
+        } finally {
+            ReflectionTestUtils.setField(fileService, "maxUploadSizeBytes", 20 * 1024 * 1024L);
+        }
     }
 
 }
