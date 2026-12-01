@@ -47,6 +47,8 @@ public class CustomerWorkflowReadService {
     /**
      * 客户跟进时间线的一份行来源：八步事件（跳过带看还原为 SKIP）、步骤补充记录、升级前的普通跟进。
      * 升级前的“实际接待”归到店面讲解一行，其余标为 LEGACY；它们只读，不再新增。
+     * 排序口径是业务发生日（occurred_on 优先，无发生日的补充记录按录入日补位），不是录入先后；
+     * 客户端据此把“发生日期早于录入日”的行标注为补录。
      */
     private static final String TIMELINE = """
             SELECT e.id::text AS id, e.step_code,
@@ -138,7 +140,9 @@ public class CustomerWorkflowReadService {
         Object[] scope = {tenantId, companyId, customerId, tenantId, companyId, customerId, companyId, customerId};
         Long total = jdbc.queryForObject("SELECT count(*) FROM (" + TIMELINE + ") t", Long.class, scope);
         List<Object> params = new ArrayList<>(List.of(scope)); params.add(pageSize); params.add((pageNo - 1L) * pageSize);
-        List<RecordView> entries = jdbc.query("SELECT * FROM (" + TIMELINE + ") t ORDER BY t.created_at DESC, t.id::bigint DESC LIMIT ? OFFSET ?",
+        // 时间线按业务发生日倒序（叙事顺序）：补录的历史记录落到对应日期区段，不再浮在最新位置；
+        // 无发生日的补充记录用录入日补位，同日内仍按录入先后稳定排序。
+        List<RecordView> entries = jdbc.query("SELECT * FROM (" + TIMELINE + ") t ORDER BY COALESCE(t.occurred_on, (t.created_at AT TIME ZONE 'Asia/Shanghai')::date) DESC, t.created_at DESC, t.id::bigint DESC LIMIT ? OFFSET ?",
                 (rs, n) -> new RecordView(rs.getString("id"), rs.getString("step_code"), rs.getString("type"),
                         rs.getObject("occurred_on", LocalDate.class), rs.getString("note"), rs.getObject("created_at", OffsetDateTime.class),
                         Long.toString(rs.getLong("actor_user_id")), "", rs.getLong("revision"),

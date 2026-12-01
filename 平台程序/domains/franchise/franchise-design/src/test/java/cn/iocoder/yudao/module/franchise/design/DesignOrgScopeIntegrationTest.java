@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 当前全走 JdbcTemplate，注册为未来 mapper 化预留 SQL 层强制。
  */
 @org.springframework.context.annotation.Import({DesignOrgScope.class})
-@TestPropertySource(properties = "platform.test.extra-flyway-locations=,classpath:db/migration/franchise,classpath:db/migration/franchise-design-remote")
+@TestPropertySource(properties = "platform.test.extra-flyway-locations=,classpath:db/migration/platform-wallet,classpath:db/migration/franchise,classpath:db/migration/franchise-design-remote")
 class DesignOrgScopeIntegrationTest extends FranchisePgIntegrationTest {
 
     private static final AtomicLong IDS = new AtomicLong(9_800_000_000L + System.nanoTime() % 200_000_000L);

@@ -66,6 +66,42 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  design-tests:
+    name: Design domain tests (Testcontainers)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: '平台程序/**/pom.xml'
+      - name: Build reactor dependencies
+        run: >-
+          mvn -B -ntp -f 平台程序/pom.xml
+          -pl domains/franchise/franchise-design -am -DskipTests install
+      - name: Install media decoders used in production
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libheif-examples libheif-plugin-libde265 libheif-plugin-x265 libheif-plugin-aomdec
+      - name: Run full design test suites on Testcontainers
+        # 设计域套件使用 PlatformPgIntegrationTest 的静态 Testcontainers 容器，不接共享
+        # service postgres（#487：与财务作业共享库的迁移位置集冲突）；各套件的
+        # extra-flyway-locations 已统一为同一超集，同 JVM 内共享容器安全。
+        run: >-
+          mvn -B -ntp -f 平台程序/pom.xml
+          -pl domains/franchise/franchise-design
+          -DfailIfNoTests=true
+          verify
+      - name: Upload design test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: backend-design-test-reports
+          path: '平台程序/domains/franchise/franchise-design/target/surefire-reports/'
+          retention-days: 7
+          if-no-files-found: warn
+
   release-regression:
     name: Release regressions (PostgreSQL and Redis)
     runs-on: ubuntu-24.04
