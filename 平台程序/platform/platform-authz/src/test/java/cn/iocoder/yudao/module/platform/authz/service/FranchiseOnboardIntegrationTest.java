@@ -56,11 +56,15 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
             passwords.put(id, password);
             return id;
         }
+        @Override public boolean roleHasPermission(String roleCode, String permission) {
+            return "boss".equals(roleCode) && "platform:org:manage".equals(permission);
+        }
     }
 
     @Resource private FranchiseOnboardService service;
     @Resource private StaffAccountOnboardService staffAccounts;
     @Resource private cn.iocoder.yudao.module.platform.org.OrgService orgs;
+    @Resource private cn.iocoder.yudao.module.platform.org.StaffPostService staffPosts;
     @Resource private Directory directory;
     @Resource private JdbcTemplate jdbc;
     @Resource private RegisteredCompanies registeredCompanies;
@@ -278,6 +282,71 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
                 Long.class, primary.accountId())).isEqualTo(primary.adminUserId());
         assertThatThrownBy(() -> staffAccounts.open(store, null, "越权老板", "13900101233", "boss", null,
                 second.userId(), second.postId())).hasMessageContaining("总部");
+    }
+
+    private void persistUser(long userId, String name, String mobile) {
+        jdbc.update("""
+                INSERT INTO system_users(id,tenant_id,nickname,mobile,username)
+                VALUES(?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET tenant_id=excluded.tenant_id,nickname=excluded.nickname,
+                    mobile=excluded.mobile,username=excluded.username
+                """, userId, TenantContextHolder.getRequiredTenantId(), name, mobile, "user" + userId);
+    }
+
+    @Test
+    void headquartersCanSuspendRestoreCoOwnersAndProtectPrimaryAndLastBoss() {
+        var primary = open("生命周期主联系人", "13800101241");
+        long store = primary.orgId();
+        addDepartment(store, TenantContextHolder.getRequiredTenantId(), "老板生命周期门店");
+        persistUser(primary.adminUserId(), primary.ownerName(), "13800101241");
+        var coOwner = staffAccounts.openBossFromHeadquarters(store, null, "共同老板", "13900101241", 99);
+        persistUser(coOwner.userId(), coOwner.name(), coOwner.mobile());
+
+        var initial = staffAccounts.headquartersBossAccounts(store);
+        assertThat(initial).hasSize(2);
+        assertThat(initial).anySatisfy(item -> {
+            assertThat(item.userId()).isEqualTo(Long.toString(primary.adminUserId()));
+            assertThat(item.primary()).isTrue();
+            assertThat(item.active()).isTrue();
+        });
+        assertThat(initial).anySatisfy(item -> {
+            assertThat(item.userId()).isEqualTo(Long.toString(coOwner.userId()));
+            assertThat(item.primary()).isFalse();
+            assertThat(item.active()).isTrue();
+        });
+
+        String disableKey = "boss-disable-" + store;
+        staffAccounts.setBossStatusFromHeadquarters(store, coOwner.userId(), false, "共同经营者离开门店",
+                disableKey, 99);
+        assertThat(staffAccounts.headquartersBossAccounts(store))
+                .anySatisfy(item -> {
+                    assertThat(item.userId()).isEqualTo(Long.toString(coOwner.userId()));
+                    assertThat(item.active()).isFalse();
+                });
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM pf_franchise_account
+                WHERE tenant_id=? AND org_id=? AND user_id=? AND account_type='STAFF'
+                """, Long.class, TenantContextHolder.getRequiredTenantId(), store, coOwner.userId())).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM pf_staff_post WHERE org_id=? AND user_id=? AND role_code='boss' AND status='ACTIVE'
+                """, Long.class, store, coOwner.userId())).isZero();
+
+        staffAccounts.setBossStatusFromHeadquarters(store, coOwner.userId(), true, "恢复共同经营者权限",
+                "boss-enable-" + store, 99);
+        assertThat(staffAccounts.headquartersBossAccounts(store))
+                .anySatisfy(item -> {
+                    assertThat(item.userId()).isEqualTo(Long.toString(coOwner.userId()));
+                    assertThat(item.active()).isTrue();
+                });
+        assertThatThrownBy(() -> staffAccounts.setBossStatusFromHeadquarters(store, primary.adminUserId(), false,
+                "尝试停用主联系人", "boss-primary-" + store, 99))
+                .hasMessageContaining("主联系人");
+
+        // 模拟历史数据中主联系人岗位已被撤销的异常状态，仍不得撤销最后一位有效老板。
+        staffPosts.revokePostForHeadquarters(primary.postId(), 99);
+        assertThatThrownBy(() -> staffAccounts.setBossStatusFromHeadquarters(store, coOwner.userId(), false,
+                "尝试撤销最后一位老板", "boss-last-" + store, 99))
+                .isInstanceOf(RuntimeException.class);
     }
 
     @Test
