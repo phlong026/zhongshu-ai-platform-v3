@@ -16,11 +16,9 @@ public class OAuth2AccessTokenRespVO {
     @Schema(description = "编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1024")
     private Long id;
 
-    @Schema(description = "访问令牌", requiredMode = Schema.RequiredMode.REQUIRED, example = "tudou")
-    private String accessToken;
-
-    @Schema(description = "刷新令牌", requiredMode = Schema.RequiredMode.REQUIRED, example = "nice")
-    private String refreshToken;
+    // [审计 raw/02 补充，Codex 评审发现] 不返回 accessToken/refreshToken 原文：持有
+    // system:oauth2-token:page 权限即可读出全租户有效凭据。监控页只需元数据；强退走
+    // /delete-id（按 id）。需要原始令牌的场景（网关自检）不应经过该管理接口。
 
     @Schema(description = "用户编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "666")
     private Long userId;

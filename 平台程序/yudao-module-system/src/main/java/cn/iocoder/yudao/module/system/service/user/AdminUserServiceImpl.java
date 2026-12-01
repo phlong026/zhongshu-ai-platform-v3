@@ -263,7 +263,8 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         // 3. 记录操作日志上下文
         LogRecordContext.putVariable("user", user);
-        LogRecordContext.putVariable("newPassword", updateObj.getPassword());
+        // [审计 raw/02 补充] 不再把 newPassword（bcrypt 哈希）放进日志上下文：
+        // 操作日志可查看、可导出，哈希即凭据。日志模板也不再引用旧哈希。
     }
 
     @Override

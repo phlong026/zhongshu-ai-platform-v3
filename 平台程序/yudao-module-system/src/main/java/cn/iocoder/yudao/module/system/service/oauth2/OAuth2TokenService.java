@@ -51,6 +51,14 @@ public interface OAuth2TokenService {
     OAuth2AccessTokenDO getAccessToken(String accessToken);
 
     /**
+     * 按编号获得访问令牌（供令牌监控页按 id 强退；不经过 Redis，也不会把 refresh 记录转换成 access 记录）。
+     *
+     * @param id 令牌编号
+     * @return 令牌；不存在或已过期时返回 null
+     */
+    OAuth2AccessTokenDO getAccessTokenById(Long id);
+
+    /**
      * 校验访问令牌
      *
      * @param accessToken 访问令牌

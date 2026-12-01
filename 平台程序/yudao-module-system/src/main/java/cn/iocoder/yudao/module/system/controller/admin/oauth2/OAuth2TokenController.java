@@ -6,6 +6,7 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.system.controller.admin.oauth2.vo.token.OAuth2AccessTokenPageReqVO;
 import cn.iocoder.yudao.module.system.controller.admin.oauth2.vo.token.OAuth2AccessTokenRespVO;
 import cn.iocoder.yudao.module.system.dal.dataobject.oauth2.OAuth2AccessTokenDO;
+import java.util.Objects;
 import cn.iocoder.yudao.module.system.enums.logger.LoginLogTypeEnum;
 import cn.iocoder.yudao.module.system.service.auth.AdminAuthService;
 import cn.iocoder.yudao.module.system.service.oauth2.OAuth2TokenService;
@@ -37,6 +38,18 @@ public class OAuth2TokenController {
     public CommonResult<PageResult<OAuth2AccessTokenRespVO>> getAccessTokenPage(@Valid OAuth2AccessTokenPageReqVO reqVO) {
         PageResult<OAuth2AccessTokenDO> pageResult = oauth2TokenService.getAccessTokenPage(reqVO);
         return success(BeanUtils.toBean(pageResult, OAuth2AccessTokenRespVO.class));
+    }
+
+    @DeleteMapping("/delete-id")
+    @Operation(summary = "按编号强制下线", description = "监控页使用；不要求调用方持有令牌原文")
+    @Parameter(name = "id", description = "令牌编号", required = true, example = "1024")
+    @PreAuthorize("@ss.hasPermission('system:oauth2-token:delete')")
+    public CommonResult<Boolean> deleteAccessTokenById(@RequestParam("id") Long id) {
+        OAuth2AccessTokenDO accessToken = oauth2TokenService.getAccessTokenById(id);
+        if (Objects.nonNull(accessToken)) {
+            authService.logout(accessToken.getAccessToken(), LoginLogTypeEnum.LOGOUT_DELETE.getType());
+        }
+        return success(true);
     }
 
     @DeleteMapping("/delete")

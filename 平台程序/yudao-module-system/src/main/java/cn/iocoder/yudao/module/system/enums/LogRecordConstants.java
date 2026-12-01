@@ -18,7 +18,9 @@ public interface LogRecordConstants {
     String SYSTEM_USER_DELETE_SUB_TYPE = "删除用户";
     String SYSTEM_USER_DELETE_SUCCESS = "删除了用户【{{#user.nickname}}】";
     String SYSTEM_USER_UPDATE_PASSWORD_SUB_TYPE = "重置用户密码";
-    String SYSTEM_USER_UPDATE_PASSWORD_SUCCESS = "将用户【{{#user.nickname}}】的密码从【{{#user.password}}】重置为【{{#newPassword}}】";
+    // [审计 raw/02 补充，Codex 评审发现] 不得在操作日志中记录旧/新密码哈希：日志可查看、可导出，
+    // 哈希值一旦泄露可直接用于身份验证（bcrypt 哈希即凭据）。只记录动作与对象。
+    String SYSTEM_USER_UPDATE_PASSWORD_SUCCESS = "重置了用户【{{#user.nickname}}】的登录密码";
 
     // ======================= SYSTEM_ROLE 角色 =======================
 
