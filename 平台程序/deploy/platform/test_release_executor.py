@@ -1,0 +1,189 @@
+"""release_executor 纯函数的单元测试（不需要 Linux/systemd/Docker）。
+
+覆盖：spec 校验、release 目录名规则、manifest 校验、jar 内容断言（含嵌套 starter）、
+candidate_web 的 web 包校验与语义标记。部署/回滚的系统触达部分不能在本机执行，
+由生产发布时的 validate/preflight 只读演练与 paired-release 演练覆盖。
+
+运行：cd 平台程序/deploy/platform && python -m unittest test_release_executor -v
+"""
+
+import hashlib
+import io
+import json
+import tarfile
+import unittest
+import zipfile
+from io import BytesIO
+
+import release_executor
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def minimal_spec(**overrides):
+    spec = {
+        'release_prefix': '20261215-example-feature',
+        'flyway_signature': '171|0|e0522ea445f9a74f0d13acc45fc9f9e8',
+        'jar_checks': [],
+        'web_markers': [],
+        'app_routes': [],
+    }
+    spec.update(overrides)
+    return spec
+
+
+def minimal_manifest():
+    index = b'<html><body><script src="/admin/assets/app.js"></script></body></html>'
+    clone = b'<html><body><script src="/admin/assets/app.js"></script></body></html>'
+    app_js = b'window.app="v1"'
+    manifest = {
+        'commit': 'a' * 40,
+        'tree': 'b' * 40,
+        'web_source_tree': 'c' * 40,
+        'jar_sha256': sha256(b'jar-bytes'),
+        'web_sha256': sha256(b'web-archive'),
+        'web_index_sha256': sha256(index),
+        'web_probes': {'assets/app.js': sha256(app_js)},
+    }
+    return index, clone, app_js, manifest
+
+
+def web_tar_bytes(index, clone, app_js):
+    buffer = BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
+        for name, payload in (('index.html', index), ('clone-upload.html', clone),
+                              ('assets/app.js', app_js)):
+            info = tarfile.TarInfo(name)
+            info.size = len(payload)
+            archive.addfile(info, BytesIO(payload))
+    return buffer.getvalue()
+
+
+class ValidateSpecTest(unittest.TestCase):
+
+    def test_minimal_spec_passes(self):
+        release_executor.validate_spec(minimal_spec())
+
+    def test_missing_required_field_is_rejected(self):
+        spec = minimal_spec()
+        del spec['flyway_signature']
+        with self.assertRaises(AssertionError):
+            release_executor.validate_spec(spec)
+
+    def test_invalid_flyway_signature_is_rejected(self):
+        with self.assertRaises(AssertionError):
+            release_executor.validate_spec(minimal_spec(flyway_signature='not-a-signature'))
+
+    def test_invalid_release_prefix_is_rejected(self):
+        with self.assertRaises(AssertionError):
+            release_executor.validate_spec(minimal_spec(release_prefix='2026/12/15 slash'))
+
+    def test_jvm_args_must_look_like_jvm_options(self):
+        with self.assertRaises(AssertionError):
+            release_executor.validate_spec(minimal_spec(jvm_args=['not-an-option']))
+
+    def test_web_markers_must_be_pairs(self):
+        with self.assertRaises(AssertionError):
+            release_executor.validate_spec(minimal_spec(web_markers=['only-one']))
+
+
+class ReleaseNamePatternTest(unittest.TestCase):
+
+    def test_full_match(self):
+        spec = minimal_spec(release_prefix='20261215-order-tracking')
+        pattern = release_executor.release_name_pattern(spec, 'a' * 40)
+        self.assertTrue(pattern.fullmatch('20261215-order-tracking-aaaaaaaa-Ab09'))
+
+    def test_wrong_prefix_rejected(self):
+        spec = minimal_spec(release_prefix='20261215-order-tracking')
+        pattern = release_executor.release_name_pattern(spec, 'a' * 40)
+        self.assertIsNone(pattern.fullmatch('20261216-other-aaaaaaaa-x'))
+
+
+class ValidateManifestTest(unittest.TestCase):
+
+    def test_minimal_manifest_passes(self):
+        _, _, _, manifest = minimal_manifest()
+        release_executor.validate_manifest(manifest)
+
+    def test_bad_commit_rejected(self):
+        _, _, _, manifest = minimal_manifest()
+        manifest['commit'] = 'short'
+        with self.assertRaises(AssertionError):
+            release_executor.validate_manifest(manifest)
+
+
+class JarEntryContainsTest(unittest.TestCase):
+
+    def test_boot_classpath_entry(self):
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as boot:
+            boot.writestr('BOOT-INF/classes/logback-spring.xml', 'pattern LOG_CORRELATION_PATTERN here')
+        boot = zipfile.ZipFile(BytesIO(buffer.getvalue()))
+        check = {'entry': 'BOOT-INF/classes/logback-spring.xml', 'contains': 'LOG_CORRELATION_PATTERN'}
+        release_executor.jar_entry_contains(boot, check)  # 不抛即通过
+
+    def test_nested_starter_entry(self):
+        nested_buffer = BytesIO()
+        with zipfile.ZipFile(nested_buffer, 'w') as nested:
+            nested.writestr('cn/iocoder/yudao/framework/web/core/filter/RequestIdFilter.class',
+                            b'resolveRequestId-magic')
+        boot_buffer = BytesIO()
+        with zipfile.ZipFile(boot_buffer, 'w') as boot:
+            boot.writestr('BOOT-INF/lib/yudao-spring-boot-starter-web-1.0.jar', nested_buffer.getvalue())
+        boot = zipfile.ZipFile(BytesIO(boot_buffer.getvalue()))
+        check = {'starter_regex': r'BOOT-INF/lib/yudao-spring-boot-starter-web-[^/]+\.jar',
+                 'entry': 'cn/iocoder/yudao/framework/web/core/filter/RequestIdFilter.class',
+                 'contains': 'resolveRequestId'}
+        release_executor.jar_entry_contains(boot, check)  # 不抛即通过
+
+    def test_missing_bytes_asserts(self):
+        boot = zipfile.ZipFile(BytesIO(), 'w')
+        boot.writestr('BOOT-INF/classes/other.xml', 'nothing')
+        check = {'entry': 'BOOT-INF/classes/other.xml', 'contains': 'expected-bytes'}
+        with self.assertRaises(AssertionError):
+            release_executor.jar_entry_contains(boot, check)
+
+
+class CandidateWebTest(unittest.TestCase):
+
+    def test_valid_archive_passes_and_returns_full_probe_map(self):
+        index, clone, app_js, manifest = minimal_manifest()
+        spec = minimal_spec(web_markers=[['v1', 'v1']])
+        with tarfile.open(fileobj=BytesIO(web_tar_bytes(index, clone, app_js)), mode='r:gz') as archive:
+            probes = release_executor.candidate_web(archive, manifest, spec)
+        self.assertEqual(probes['assets/app.js'], sha256(app_js))
+
+    def test_index_mismatch_asserts(self):
+        index, clone, app_js, manifest = minimal_manifest()
+        spec = minimal_spec()
+        manifest['web_index_sha256'] = sha256(b'tampered')
+        with tarfile.open(fileobj=BytesIO(web_tar_bytes(index, clone, app_js)), mode='r:gz') as archive:
+            with self.assertRaises(AssertionError):
+                release_executor.candidate_web(archive, manifest, spec)
+
+    def test_missing_web_marker_asserts(self):
+        index, clone, app_js, manifest = minimal_manifest()
+        spec = minimal_spec(web_markers=[['new-ui-text', 'escaped']])
+        with tarfile.open(fileobj=BytesIO(web_tar_bytes(index, clone, app_js)), mode='r:gz') as archive:
+            with self.assertRaises(AssertionError):
+                release_executor.candidate_web(archive, manifest, spec)
+
+    def test_unsafe_archive_path_asserts(self):
+        index, clone, app_js, manifest = minimal_manifest()
+        spec = minimal_spec()
+        buffer = BytesIO()
+        with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
+            for name, payload in (('index.html', index), ('../evil.txt', b'x')):
+                info = tarfile.TarInfo(name)
+                info.size = len(payload)
+                archive.addfile(info, BytesIO(payload))
+        with tarfile.open(fileobj=BytesIO(buffer.getvalue()), mode='r:gz') as archive:
+            with self.assertRaises(AssertionError):
+                release_executor.candidate_web(archive, manifest, spec)
+
+
+if __name__ == '__main__':
+    unittest.main()
