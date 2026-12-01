@@ -98,6 +98,13 @@
           :org-id="organization.orgId"
           @created="refreshMembers"
         />
+        <FranchiseOwnerManagement
+          v-if="tab === 'members' && canManageFranchiseMembers"
+          :key="'owners-' + organization.orgId"
+          :org-id="organization.orgId"
+          :org-name="organization.orgName"
+          @updated="refreshMembers"
+        />
         <FranchiseMemberAccount
           v-if="tab === 'members' && canManageFranchiseMembers"
           :key="organization.orgId"
@@ -378,6 +385,7 @@ import { formatInteger } from '@/views/platform/org-points/int64'
 import OrganizationProfilePanel from './OrganizationProfilePanel.vue'
 import OrganizationCapabilityPanel from './OrganizationCapabilityPanel.vue'
 import FranchiseMemberAccount from './FranchiseMemberAccount.vue'
+import FranchiseOwnerManagement from './FranchiseOwnerManagement.vue'
 import FranchiseMemberAppointments from './FranchiseMemberAppointments.vue'
 import { organizationBrandText } from './franchiseAccountForm'
 import FranchiseCustomers from './FranchiseCustomers.vue'
