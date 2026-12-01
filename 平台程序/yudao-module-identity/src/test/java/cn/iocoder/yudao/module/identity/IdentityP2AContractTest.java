@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.identity;
 
+import cn.iocoder.yudao.module.platform.test.InfraApiLogTables;
+
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.identity.account.AccountLoginService;
 import cn.iocoder.yudao.module.identity.accesscode.AccessCodeCipher;
@@ -83,7 +85,9 @@ class IdentityP2AContractTest {
         DataSource dataSource = ds;
         jdbc = new JdbcTemplate(dataSource);
 
-        Flyway.configure()
+        // V20261201.007 会 ALTER infra_api_*_log（表仅由引导库创建）；纯 Flyway 测试库先补齐（Codex 评审 .007 修法）
+        InfraApiLogTables.ensure(dataSource);
+        Flyway.configure().baselineOnMigrate(true).baselineVersion("0") // 助手先建表→schema 非空，需 baseline（版本 0，全部迁移仍会执行）
                 .dataSource(dataSource)
                 .locations("classpath:db/migration/platform", "classpath:db/migration/identity")
                 .load()
