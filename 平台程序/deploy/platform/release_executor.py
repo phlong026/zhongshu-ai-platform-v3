@@ -491,7 +491,17 @@ def rollback(root, spec, period):
     assert dropin.parent == DROPIN_DIR and dropin.name.endswith('-' + root.name + '.conf'), 'Unexpected drop-in'
     _, jar = active_api()
     assert jar in (root / 'platform.jar', Path(deployed['previous_jar'])), 'Another B rollout is currently active'
-    outcome = recover(root, spec, period, dropin, deployed)
+    # Deployment receipts describe both the live candidate and its predecessor.
+    # Recovery expects the predecessor in the same shape as the preflight record.
+    before = {
+        'active_jar': deployed['previous_jar'],
+        'web': deployed['previous_web'],
+        'protected_pids': deployed['protected_pids'],
+    }
+    previous_web = Path(before['web']['path'])
+    assert WEB.is_symlink() and WEB.resolve(strict=False) in (root / 'web', previous_web), \
+        'Another Web rollout is currently active'
+    outcome = recover(root, spec, period, dropin, before)
     write_receipt(root, 'rollback.json', outcome)
     return int(any(name.endswith('error') for name in outcome))
 
