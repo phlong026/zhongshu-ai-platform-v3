@@ -349,21 +349,35 @@ test('我的页未读数响应带会话守卫：换会话后迟到响应不回�
   assert.equal(page.data.unread, 0, '迟到响应不得更新未读角标');
 });
 
-test('未知岗位 roleCode：workbench-nav 回退本地导航并告警一次', () => {
+test('未知岗位 roleCode：保留登录态只开放我的资料页，不回退本地身份，同岗位只告警一次', () => {
   reset(null);
   http.saveSession({ token: 'profile-navigation-fixture', userId: 701, postId: '42' });
   auth.savePosts([{ postId: 42, userId: 701, orgId: 7, roleCode: 'brand-new-role', orgType: 'store', lead: false }]);
   const warnings = [];
   const originalWarn = console.warn;
   console.warn = (...args) => warnings.push(args.join(' '));
+  let nav;
   try {
-    const nav = require('../miniprogram/utils/workbench-nav')();
-    assert.equal(nav.guest, true, '未知岗位回退本地(游客)导航');
+    nav = require('../miniprogram/utils/workbench-nav')();
     require('../miniprogram/utils/workbench-nav')(); // 第二次调用不重复告警
   } finally {
     console.warn = originalWarn;
   }
+  assert.equal(nav.guest, false, '未知岗位保留登录态，不回退游客/本地身份');
+  assert.equal(nav.homeTab, 'profile', '落地中性资料页');
+  assert.deepEqual(nav.tabs.map(tab => tab.key), ['profile'], '未知 API 岗位仅开放我的资料页');
+  assert.deepEqual(nav.tabs.map(tab => tab.url), ['/pages/profile/index']);
   assert.equal(warnings.filter(w => w.includes('brand-new-role')).length, 1, '同岗位只告警一次');
+});
+
+test('organization：未知 API 岗位上下文只给资料页，本地 demo 身份行为不变', () => {
+  const O = require('../miniprogram/utils/organization');
+  const api = O.navigation(O.apiContext({ postId: 1, roleCode: 'brand-new-role', orgType: 'store' }));
+  assert.equal(api.guest, false);
+  assert.deepEqual(api.tabs.map(tab => tab.key), ['profile']);
+  assert.equal(api.homeTab, 'profile');
+  const demo = O.navigation({ loggedIn: true, active: true, role: 'sales' }); // 无 api 标记的本地身份不受影响
+  assert.ok(demo.tabs.some(tab => tab.key === 'business'), 'demo 业务身份保留业务 tab');
 });
 
 // F01: exercise actual route callers, native wrappers and customer requests together.
