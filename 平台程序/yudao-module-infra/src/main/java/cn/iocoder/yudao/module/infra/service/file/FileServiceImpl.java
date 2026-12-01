@@ -100,6 +100,12 @@ public class FileServiceImpl implements FileService {
         if (StrUtil.isEmpty(type)) {
             type = FileTypeUtils.getMineType(content, name);
         }
+        // 1.2.2 [审计 raw/02 补充，Codex 评审 D6] 头像/资料目录只接受真实栅格图片：
+        // 该目录经匿名 URL 内联渲染，按内容魔数判定（伪装扩展名的 HTML/SVG 在此被拒）。
+        if (StrUtil.startWithIgnoreCase(directory, "profile/")
+                && !FileTypeUtils.isInlineSafe(type)) {
+            throw exception(FILE_UPLOAD_EXTENSION_FORBIDDEN);
+        }
         // 1.2.2 处理 name 为空的情况
         if (StrUtil.isEmpty(name)) {
             name = DigestUtil.sha256Hex(content);
