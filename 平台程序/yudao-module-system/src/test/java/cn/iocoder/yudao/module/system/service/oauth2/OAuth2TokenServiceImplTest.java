@@ -263,6 +263,25 @@ public class OAuth2TokenServiceImplTest extends BaseDbAndRedisUnitTest {
     }
 
     @Test
+    public void testExpiredAccessTokenRecordCanStillBeRevokedById() {
+        TenantContextHolder.setTenantId(0L);
+        OAuth2AccessTokenDO access = randomPojo(OAuth2AccessTokenDO.class)
+                .setExpiresTime(LocalDateTime.now().minusDays(1));
+        oauth2AccessTokenMapper.insert(access);
+        OAuth2RefreshTokenDO refresh = randomPojo(OAuth2RefreshTokenDO.class)
+                .setRefreshToken(access.getRefreshToken())
+                .setExpiresTime(LocalDateTime.now().plusDays(1));
+        oauth2RefreshTokenMapper.insert(refresh);
+
+        OAuth2AccessTokenDO selected = oauth2TokenService.getAccessTokenById(access.getId());
+        assertNotNull(selected);
+        assertEquals(access.getId(), selected.getId());
+        assertNotNull(oauth2TokenService.removeAccessToken(selected.getAccessToken()));
+        assertNull(oauth2TokenService.getAccessTokenById(access.getId()));
+        assertNull(oauth2RefreshTokenMapper.selectByRefreshToken(refresh.getRefreshToken()));
+    }
+
+    @Test
     public void testCheckAccessToken_null() {
         // 调研，并断言
         assertServiceException(() -> oauth2TokenService.checkAccessToken(randomString()),
