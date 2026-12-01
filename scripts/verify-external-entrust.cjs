@@ -201,10 +201,11 @@ test('quotation preview never opens after loss of permission, source replacement
 
 test('API writes preserve frozen body/key and typed customer/version downloads, without legacy budget or price calls', async () => {
   const calls = [], api = load('miniprogram/pages/external-entrust/api.js', { '../../api/http': { get: (...a) => calls.push(['GET', ...a]), post: (...a) => calls.push(['POST', ...a]) } });
-  const body = { revision: 7, paymentPlanRef: noneRef() }; await api.get('42'); await api.register('42', body, 'k1'); await api.convert('42', body, 'k2'); await api.results('42', { revision: 8 }, 'k3'); await api.download('42', 'requests', 3, '900719925474099999');
+  const body = { revision: 7, paymentPlanRef: noneRef() }; await api.get('42'); await api.register('42', body, 'k1'); await api.convert('42', body, 'k2'); await api.results('42', { revision: 8 }, 'k3'); await api.download('42', 'requests', 3, '900719925474099999'); await api.workflowFile('42', '24601');
   assert.deepEqual(copy(calls), [['GET', '/franchise/customers/42/external-entrust'], ['POST', '/franchise/customers/42/external-entrust', body, { 'Idempotency-Key': 'k1' }],
     ['POST', '/franchise/customers/42/external-entrust/convert-legacy', body, { 'Idempotency-Key': 'k2' }], ['POST', '/franchise/customers/42/external-entrust/results', { revision: 8 }, { 'Idempotency-Key': 'k3' }],
-    ['POST', '/franchise/customers/42/external-entrust/requests/3/assets/900719925474099999/download-tickets']]);
+    ['POST', '/franchise/customers/42/external-entrust/requests/3/assets/900719925474099999/download-tickets'],
+    ['POST', '/franchise/customers/42/workflow/steps/QUOTATION/assets/24601/download-tickets', {}]]);
 });
 
 test('request validates real dates, bounded dimensions, attachment IDs, exact plan reference and reason rules', () => {
