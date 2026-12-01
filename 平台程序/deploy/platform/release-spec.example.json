@@ -1,0 +1,21 @@
+{
+  "release_prefix": "20261215-example-feature",
+  "flyway_signature": "171|0|e0522ea445f9a74f0d13acc45fc9f9e8",
+  "expected_old": {
+    "jar_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "web_index_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "jar_checks": [
+    { "entry": "BOOT-INF/classes/logback-spring.xml", "contains": "LOG_CORRELATION_PATTERN" },
+    {
+      "starter_regex": "BOOT-INF/lib/yudao-spring-boot-starter-web-[^/]+\\.jar",
+      "entry": "cn/iocoder/yudao/framework/web/core/filter/RequestIdFilter.class",
+      "contains": "resolveRequestId"
+    }
+  ],
+  "web_markers": [
+    ["本轮新增界面的特征文案", "\\u8f6c\\u4e49\\u5f62\\u5f0f\\u4f5c\\u4e3a\\u5907\\u7528"]
+  ],
+  "app_routes": ["/admin/infra/log/api-access-log"],
+  "jvm_args": ["-Dyudao.access-log.response-enable=false"]
+}
