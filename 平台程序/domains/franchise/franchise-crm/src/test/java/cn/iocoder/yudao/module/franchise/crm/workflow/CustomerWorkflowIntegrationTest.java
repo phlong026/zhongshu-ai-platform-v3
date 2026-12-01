@@ -868,6 +868,21 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void timelineOrdersByBusinessDateSoBackdatedRowsFallIntoTheirDay() {
+        long id = customer();
+        LocalDate today = today();
+        as(sales, () -> workflow.save(sales, id, "INVITATION", new SaveCommand(0, today, "当天",
+                Map.of("contactMethod", "微信", "invitationResult", "PENDING"), List.of(), null), "today-save"));
+        // 后录入但业务日期更早（补录）：时间线按发生日排序，补录行落到旧日期区段，不再浮在最新位置。
+        as(sales, () -> workflow.save(sales, id, "INTRODUCTION", new SaveCommand(1, today.minusDays(2), "补录上周讲解",
+                Map.of("receptionist", "张业务", "requirements", "两层", "feedback", "已讲解"), List.of(), null), "backdated-save"));
+        var timeline = as(sales, () -> workflow.timeline(sales, id, 1, 20));
+        assertThat(timeline.getTotal()).isEqualTo(2L);
+        assertThat(timeline.getList()).extracting(RecordView::occurredOn).containsExactly(today, today.minusDays(2));
+        assertThat(timeline.getList()).extracting(RecordView::note).containsExactly("当天", "补录上周讲解");
+    }
+
+    @Test
     void timelineMergesStepsSupplementsConsultsAndLegacyFollows() {
         long id = customer();
         as(sales, () -> customers.follow(sales, id, new CustomerService.FollowCommand("升级前的电话沟通", today()), null));
