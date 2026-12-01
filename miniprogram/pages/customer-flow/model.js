@@ -173,12 +173,18 @@ function records(rows) {
       attachments: attachments(row.attachments) };
   });
 }
-/** 邀约的计划与实际成对：约定到店取本步字段，实际到店以店面讲解的发生日期为准（讲解必然在到店之后）。 */
-function invitationView(step = {}, workflow) {
-  const fields = step.fields || {}, appointment = dateTime(fields.appointmentAt) || date(fields.appointmentAt);
-  const intro = (workflow?.steps || []).find(s => s.code === 'INTRODUCTION'), actualText = date(intro?.occurredOn);
-  return { appointmentText: appointment, actualText,
-    overdue: !actualText && appointment && String(appointment).slice(0, 10) < today() };
+/** 约定时间是服务端保存的北京时间；只有完成店面讲解才带出到店日期。 */
+function invitationView(step = {}, workflow, now = Date.now()) {
+  const raw = step.fields?.appointmentAt;
+  const local = typeof raw === 'string'
+    ? raw.match(/^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/)
+    : null;
+  const appointmentText = local ? local[1] + ' ' + local[2] + ':' + local[3] : date(raw);
+  const currentLocal = dateTime(now);
+  const intro = (workflow?.steps || []).find(s => s.code === 'INTRODUCTION');
+  const actualText = intro?.status === 'COMPLETED' ? date(intro.occurredOn) : '';
+  const due = local ? currentLocal : currentLocal.slice(0, 10);
+  return { appointmentText, actualText, overdue: !!(!actualText && appointmentText && appointmentText < due) };
 }
 function facts(step) {
   const f = step.fields || {};
