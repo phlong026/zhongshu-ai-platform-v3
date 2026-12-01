@@ -30,6 +30,19 @@ export const createFranchiseMember = (
     preserveBusinessError: true
   })
 
+export const createFranchiseBoss = (
+  orgId: PlatformId,
+  data: { userId: string; name?: never; mobile?: never } | { name: string; mobile: string; userId?: never },
+  platformGeneration?: number
+): Promise<StaffAccountResult> =>
+  request.post({
+    url: `${directory}/${encodeURIComponent(orgId)}/boss-accounts`,
+    data,
+    platformGeneration,
+    silentError: true,
+    preserveBusinessError: true
+  })
+
 export const updateFranchiseMemberMobile = (
   orgId: PlatformId,
   userId: string,

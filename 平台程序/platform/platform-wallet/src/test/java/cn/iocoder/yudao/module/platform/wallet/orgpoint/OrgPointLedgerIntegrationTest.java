@@ -62,6 +62,28 @@ class OrgPointLedgerIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test
+    void differentOwnersUseOneOrganizationPointPoolWithSeparateActorLedgerEntries() {
+        long orgId = 1005L;
+        service.ensurePool(orgId);
+        service.adjust(orgId, 200, "multi-owner-adjust", "主联系人充值", 101L);
+        assertThat(jdbc.queryForObject("SELECT balance FROM org_point_account WHERE org_id=?",
+                Long.class, orgId)).isEqualTo(200L);
+
+        service.reserve(new OrgPointPort.ReserveCommand(
+                "content:multi-owner:copy", orgId, 202L, null, "copy", 1, "content_task", 202L));
+        assertThat(jdbc.queryForObject("SELECT balance FROM org_point_account WHERE org_id=?",
+                Long.class, orgId)).isLessThan(200L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM org_point_account WHERE org_id=?",
+                Integer.class, orgId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT actor_user_id) FROM org_point_ledger WHERE org_id=?",
+                Integer.class, orgId)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM org_point_ledger WHERE org_id=? AND actor_user_id=?",
+                Integer.class, orgId, 101L)).isPositive();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM org_point_ledger WHERE org_id=? AND actor_user_id=?",
+                Integer.class, orgId, 202L)).isPositive();
+    }
+
+    @Test
     void reserveSettleAlgebraEqualsActualCharge() {
         service.ensurePool(1001L);
         service.adjust(1001L, 1000, "adjust:t-1", "测试充值", 1L);

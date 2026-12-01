@@ -120,7 +120,7 @@
       :close-on-press-escape="!transfer.saving.value"
     >
       <el-alert
-        title="原老板的本组织老板岗位将撤销，新老板使用自己的现有密码。登录账号保持不变，个人微信绑定和密码不会转交。"
+        title="原主联系人的本组织老板岗位将撤销，其他共同老板继续保留。新主联系人使用自己的现有密码；登录账号和个人微信绑定不会转交。"
         type="warning"
         :closable="false"
       />

@@ -292,6 +292,25 @@ class FranchiseAccountAuthServiceIntegrationTest extends PlatformPgIntegrationTe
     }
 
     @Test
+    void coOwnerStaffLoginPrefersBossWorkspaceWhenThePersonAlsoHasEmployeePost() {
+        Account coOwner = createAccount(tenantId, IDS.incrementAndGet(), "co-owner-formal-login", 0, "ACTIVE", false);
+        registerStoreBoss(coOwner, "合家美宅-多老板测试店", "共同老板");
+        jdbc.update("UPDATE pf_franchise_account SET account_type='STAFF' WHERE account_id=?", coOwner.accountId());
+
+        long bossPostId = IDS.incrementAndGet();
+        jdbc.update("UPDATE pf_staff_post SET id=? WHERE id=?", bossPostId, coOwner.postId());
+        jdbc.update("INSERT INTO pf_staff_post(id,user_id,org_id,role_code,status) VALUES(?,?,?,'journey-sales','ACTIVE')",
+                coOwner.postId(), coOwner.userId(), coOwner.orgId());
+
+        var result = service.loginByName("co-owner-formal-login", "Initial2026Pwd!", null);
+
+        assertThat(result.userId()).isEqualTo(coOwner.userId());
+        assertThat(result.accountId()).isEqualTo(coOwner.accountId());
+        assertThat(result.preferredPostId()).isEqualTo(bossPostId);
+        verify(tokenIssuer).issue(coOwner.userId());
+    }
+
+    @Test
     void onlyCompleteFormalAccountWithPasswordCanResolveIdentity() {
         Account base = createAccount(tenantId, IDS.incrementAndGet(), "hjmz-jxnc-gaoxin", 0, "ACTIVE", false);
         addAlias(base, "jxnc-gaoxin");

@@ -1,9 +1,10 @@
 <template>
-  <el-button type="primary" class="mb-12px" @click="open">添加成员</el-button>
+  <el-button type="primary" class="mb-12px" @click="open(false)">添加成员</el-button>
+  <el-button type="primary" plain class="mb-12px" @click="open(true)">新增老板</el-button>
   <el-dialog
     v-model="visible"
     append-to-body
-    title="添加加盟商成员"
+    :title="bossMode ? '新增加盟商老板' : '添加加盟商成员'"
     width="min(560px, 94vw)"
     :close-on-click-modal="false"
     :close-on-press-escape="!saving"
@@ -12,11 +13,11 @@
   >
     <el-input
       v-if="result"
-      :model-value="buildStaffCredentialCopyText(result)"
+      :model-value="buildStaffCredentialCopyText(result, bossMode)"
       readonly
       type="textarea"
       :rows="7"
-      aria-label="员工账号交付信息"
+      :aria-label="bossMode ? '老板账号交付信息' : '员工账号交付信息'"
     />
     <el-form v-else label-position="top" :disabled="loading || saving" @submit.prevent>
       <el-form-item label="人员来源">
@@ -81,7 +82,14 @@
           <el-input v-model.trim="form.mobile" maxlength="11" />
         </el-form-item>
       </template>
-      <el-form-item label="业务岗位" required>
+      <el-alert
+        v-if="bossMode"
+        title="新增老板与原老板共享本门店经营管理权限，不变更主联系人或创建新门店。"
+        type="info"
+        :closable="false"
+        class="mb-12px"
+      />
+      <el-form-item v-if="!bossMode" label="业务岗位" required>
         <el-select v-model="form.roleCode" placeholder="选择岗位" @change="form.teamId = undefined">
           <el-option
             v-for="role in roles"
@@ -92,7 +100,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="业务部门">
+      <el-form-item v-if="!bossMode" label="业务部门">
         <el-select v-model="form.teamId" clearable placeholder="不选择部门">
           <el-option
             v-for="team in eligibleTeams"
@@ -111,7 +119,7 @@
       <el-button v-if="result" type="primary" @click="copy">复制账号信息</el-button>
       <el-button v-else-if="optionsFailed" @click="loadOptions">重新加载岗位</el-button>
       <el-button v-else type="primary" :loading="saving" :disabled="!canSave" @click="save">
-        保存成员
+        {{ bossMode ? '开通老板' : '保存成员' }}
       </el-button>
     </template>
   </el-dialog>
@@ -124,6 +132,7 @@ import { ElMessage } from 'element-plus'
 import type { StaffAccountResult, Team } from '@/api/platform/staff'
 import {
   createFranchiseMember,
+  createFranchiseBoss,
   getFranchiseMemberOptions,
   type MemberRoleOption
 } from '@/api/zs/franchise-people'
@@ -140,6 +149,7 @@ import { buildStaffCredentialCopyText } from '@/views/fr/org-staff/staffAccountD
 const props = defineProps<{ orgId: PlatformId }>()
 const emit = defineEmits<{ created: [] }>()
 const visible = ref(false)
+const bossMode = ref(false)
 const loading = ref(false)
 const optionsFailed = ref(false)
 const saving = ref(false)
@@ -169,12 +179,15 @@ const eligibleTeams = computed(() => {
 const heldRoles = computed(() => new Set(appointments.value.map((post) => post.roleCode)))
 const canSave = computed(() => {
   if (loading.value || saving.value || optionsFailed.value || searching.value) return false
-  if (
-    !roles.value.some((role) => role.roleCode === form.roleCode) ||
-    heldRoles.value.has(form.roleCode)
-  )
-    return false
-  if (form.teamId && !eligibleTeams.value.some((team) => team.deptId === form.teamId)) return false
+  if (bossMode.value) {
+    if (heldRoles.value.has('boss')) return false
+  } else {
+    if (
+      !roles.value.some((role) => role.roleCode === form.roleCode) ||
+      heldRoles.value.has(form.roleCode)
+    ) return false
+    if (form.teamId && !eligibleTeams.value.some((team) => team.deptId === form.teamId)) return false
+  }
   return mode.value === 'new'
     ? !!form.name && /^1\d{10}$/.test(form.mobile)
     : !!candidateId.value && !appointmentLoading.value && !appointmentFailed.value
@@ -208,7 +221,7 @@ async function loadOptions() {
     if (!isCurrent(generation, orgId)) return
     roles.value = options.roles
     teams.value = options.teams
-    if (!roles.value.length) error.value = '该加盟商暂无可指派的员工岗位'
+    if (!bossMode.value && !roles.value.length) error.value = '该加盟商暂无可指派的员工岗位'
   } catch (e: any) {
     if (!isCurrent(generation, orgId)) return
     optionsFailed.value = true
@@ -250,11 +263,12 @@ function clear() {
   resetPerson()
 }
 
-function open() {
+function open(asBoss: boolean) {
   clear()
+  bossMode.value = asBoss
   identityGeneration = postGeneration()
   visible.value = true
-  void loadOptions()
+  if (!asBoss) void loadOptions()
 }
 
 async function searchCandidates() {
@@ -321,7 +335,11 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
-    const account = await createFranchiseMember(orgId, data, identityGeneration)
+    const account = bossMode.value
+      ? await createFranchiseBoss(orgId,
+          mode.value === 'existing' ? { userId: candidateId.value } : { name: form.name, mobile: form.mobile },
+          identityGeneration)
+      : await createFranchiseMember(orgId, data, identityGeneration)
     if (!isCurrent(generation, orgId)) {
       account.initialPassword = null
       return
@@ -338,7 +356,7 @@ async function save() {
 async function copy() {
   if (!result.value || !currentIdentity()) return
   try {
-    await navigator.clipboard.writeText(buildStaffCredentialCopyText(result.value))
+    await navigator.clipboard.writeText(buildStaffCredentialCopyText(result.value, bossMode.value))
     ElMessage.success('账号信息已复制')
   } catch {
     error.value = '复制失败，请选中文字手动复制'
