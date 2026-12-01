@@ -24,7 +24,7 @@ SELECT ur.user_id,
        count(*)                                     AS super_admin_role_count,
        min(ur.tenant_id)                            AS tenant_id
 FROM system_user_role ur
-JOIN system_role r ON r.id = ur.role_id AND r.deleted = 0 AND r.code = 'super_admin'
+JOIN system_role r ON r.id = ur.role_id AND r.deleted = 0 AND r.status = 0 AND r.code = 'super_admin'
 WHERE ur.deleted = 0
 GROUP BY ur.user_id
 ORDER BY ur.user_id;
@@ -47,20 +47,22 @@ ORDER BY system_perm_count DESC, infra_perm_count DESC, ur.user_id;
 
 \echo '===== §3 [告警] 门店岗位 × 管理面权限（system:*/infra:* 或 super_admin）交叉授予 ====='
 SELECT ur.user_id,
-       string_agg(DISTINCT r.code, ',')                                         AS role_codes,
+       string_agg(DISTINCT r.code, ',') FILTER (WHERE r.code = 'super_admin' OR m.permission IS NOT NULL) AS role_codes,
        count(DISTINCT m.permission) FILTER (WHERE m.permission LIKE 'system:%')  AS system_perm_count,
        count(DISTINCT m.permission) FILTER (WHERE m.permission LIKE 'infra:%')   AS infra_perm_count,
-       count(DISTINCT p.org_id)                                                  AS store_post_count
+       count(DISTINCT p.org_id)                                                  AS store_post_count,
+       MAX(CASE WHEN r.code = 'super_admin' THEN 1 ELSE 0 END) = 1               AS implicit_super_admin
 FROM system_user_role ur
 JOIN system_role r ON r.id = ur.role_id AND r.deleted = 0 AND r.status = 0
-JOIN system_role_menu rm ON rm.role_id = r.id AND rm.deleted = 0
-JOIN system_menu m ON m.id = rm.menu_id AND m.deleted = 0
+LEFT JOIN system_role_menu rm ON rm.role_id = r.id AND rm.deleted = 0
+LEFT JOIN system_menu m ON m.id = rm.menu_id AND m.deleted = 0
        AND (m.permission LIKE 'system:%' OR m.permission LIKE 'infra:%')
 JOIN pf_staff_post p ON p.user_id = ur.user_id AND p.status = 'ACTIVE'
 JOIN pf_org_unit ou ON ou.dept_id = p.org_id AND ou.org_type = 'store'
 WHERE ur.deleted = 0
 GROUP BY ur.user_id
-HAVING count(DISTINCT m.permission) > 0;
+HAVING count(DISTINCT m.permission) > 0
+    OR MAX(CASE WHEN r.code = 'super_admin' THEN 1 ELSE 0 END) = 1;
 
 \echo '===== §4 敏感权限持有者（逐条；super_admin 隐式持有另行见 §1） ====='
 SELECT ur.user_id,

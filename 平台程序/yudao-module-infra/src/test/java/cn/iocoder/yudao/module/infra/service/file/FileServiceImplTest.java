@@ -526,4 +526,21 @@ public class FileServiceImplTest extends BaseDbUnitTest {
                 FILE_UPLOAD_EXTENSION_FORBIDDEN);
     }
 
+    @Test
+    void testCreateFile_profileTypeDoesNotComeFromUploadMetadata() throws Exception {
+        byte[] text = "This is a text fixture".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertServiceException(() -> fileService.createFile(text, "avatar.png", "profile/avatar", "image/png"),
+                FILE_UPLOAD_EXTENSION_FORBIDDEN);
+        assertServiceException(() -> fileService.createFile(text, "avatar.png", "profile", "image/png"),
+                FILE_UPLOAD_EXTENSION_FORBIDDEN);
+
+        FileClient client = mock(FileClient.class);
+        when(fileConfigService.getMasterFileClient()).thenReturn(client);
+        when(client.upload(any(), anyString(), anyString())).thenReturn("url");
+        when(client.getId()).thenReturn(10L);
+        byte[] pngMagic = new byte[]{(byte) 0x89, 'P', 'N', 'G', (byte) 0x0D, (byte) 0x0A, 0x1A, 0x0A, 0, 0, 0, 0};
+        assertNotNull(fileService.createFile(pngMagic, "avatar.png", "profile/avatar", "application/octet-stream"));
+        verify(client).upload(eq(pngMagic), anyString(), eq("image/png"));
+    }
+
 }
