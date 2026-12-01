@@ -86,7 +86,10 @@ class HeadquartersStoreMemberControllerTest {
                     var request = new HeadquartersStoreMemberController.MemberRequest(
                             null, null, "张三", "13900100000", "sales", 37L);
                     var bossRequest = new HeadquartersStoreMemberController.BossRequest(null, "新老板", "13900100001");
+                    var bossStatus = new HeadquartersStoreMemberController.BossStatusRequest(false, "老板离开", "status-key");
                     access.canOnboard = true;
+                    assertThatThrownBy(() -> controller.bossAccounts(12)).isInstanceOf(AccessDeniedException.class);
+                    assertThatThrownBy(() -> controller.bossStatus(12, 14, bossStatus)).isInstanceOf(AccessDeniedException.class);
                     assertThatThrownBy(() -> controller.openBoss(12, bossRequest, new MockHttpServletResponse()))
                             .isInstanceOf(AccessDeniedException.class);
                     assertThatThrownBy(() -> controller.options(12)).isInstanceOf(AccessDeniedException.class);
@@ -94,6 +97,8 @@ class HeadquartersStoreMemberControllerTest {
                             .isInstanceOf(AccessDeniedException.class);
                     access.canOnboard = false;
                     access.superAdmin = true;
+                    assertThatThrownBy(() -> controller.bossAccounts(12)).isInstanceOf(AccessDeniedException.class);
+                    assertThatThrownBy(() -> controller.bossStatus(12, 14, bossStatus)).isInstanceOf(AccessDeniedException.class);
                     assertThatThrownBy(() -> controller.openBoss(12, bossRequest, new MockHttpServletResponse()))
                             .isInstanceOf(AccessDeniedException.class);
                     assertThatThrownBy(() -> controller.options(12)).isInstanceOf(AccessDeniedException.class);
@@ -136,6 +141,21 @@ class HeadquartersStoreMemberControllerTest {
                             .thenReturn(new StaffAccountOnboardService.Result(13, 14, "新老板", "13900100001",
                                     true, "boss", null, null, "", "boss-test", "门店", "xinlaoban",
                                     List.of("xinlaoban"), "SyntheticPassword", false, "老板", "门店"));
+                    when(service.headquartersBossAccounts(12)).thenReturn(List.of(
+                            new StaffAccountOnboardService.BossAccount("14", "新老板", "13900100001",
+                                    "xinlaoban", false, true, true)));
+                    mvc.perform(get("/platform/org/directory/12/boss-accounts"))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.data[0].primary").value(false));
+                    mvc.perform(put("/platform/org/directory/12/boss-accounts/14/status")
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("""
+                                            {"active":false,"reason":"老板离开","requestKey":"status-key"}
+                                            """))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.data").value(true));
+                    verify(service).setBossStatusFromHeadquarters(12, 14, false, "老板离开", "status-key", 99);
+
                     mvc.perform(post("/platform/org/directory/12/boss-accounts")
                                     .contentType(MediaType.APPLICATION_JSON)
                                     .content("""
