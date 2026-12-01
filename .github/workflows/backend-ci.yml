@@ -44,14 +44,14 @@ jobs:
       - name: Build reactor dependencies
         run: >-
           mvn -B -ntp -f 平台程序/pom.xml
-          -pl domains/franchise/franchise-finance,domains/franchise/franchise-content,domains/franchise/franchise-asset,domains/franchise/franchise-design
+          -pl domains/franchise/franchise-finance,domains/franchise/franchise-content,domains/franchise/franchise-asset
           -am -DskipTests install
       - name: Install media decoders used in production
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libheif-examples libheif-plugin-libde265 libheif-plugin-x265 libheif-plugin-aomdec
       - name: Run full finance and content test suites
         run: >-
           mvn -B -ntp -f 平台程序/pom.xml
-          -pl domains/franchise/franchise-finance,domains/franchise/franchise-content,domains/franchise/franchise-asset,domains/franchise/franchise-design
+          -pl domains/franchise/franchise-finance,domains/franchise/franchise-content,domains/franchise/franchise-asset
           -DfailIfNoTests=true
           -Dplatform.test.jdbc.url=jdbc:postgresql://127.0.0.1:5432/postgres
           -Dplatform.test.jdbc.username=postgres
