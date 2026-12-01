@@ -4,7 +4,9 @@ const teamForRole=r=>r==='hq-admin'?'management':['sales','sales-lead'].includes
 const allowed=(type,role)=>(templates[type]||[]).includes(role);
 const enabled=(type,role)=>allowed(type,role)&&(type!=='headquarters'||['hq-admin','finance','finance-lead','boss'].includes(role));
 const headquartersReader=c=>!!c&&c.orgType==='headquarters'&&['hq-admin','finance','finance-lead'].includes(c.roleCode||c.role);
-const home=c=>c.active&&c.api&&headquartersReader(c)?'headquarters':!c.active||c.role==='hq-admin'?'profile':['finance','finance-lead','boss','owner'].includes(c.role)?'management':['engineer','project-manager'].includes(c.role)?'engineering':'business';
+// [审计 raw/05 补充，Codex 评审 D12-4] 后端新增岗位而前端未发版（c.api 且 roles 无此键）：
+// 一律视为非工作岗，只给「我的」资料页，绝不落到本地演示身份。
+const home=c=>c.active&&c.api&&headquartersReader(c)?'headquarters':!c.active||c.role==='hq-admin'||(c.api&&!roles[c.role])?'profile':['finance','finance-lead','boss','owner'].includes(c.role)?'management':['engineer','project-manager'].includes(c.role)?'engineering':'business';
 function navigation(c){
  const guest=!c.loggedIn,boss=['boss','owner'].includes(c.role),canBusiness=c.active&&(boss||['sales','sales-lead'].includes(c.role)),canEngineering=c.active&&(boss||['engineer','project-manager'].includes(c.role)),canManagement=c.active&&(boss||['finance','finance-lead'].includes(c.role)),homeTab=home(c),homeTitle={business:'业务工作台',engineering:'工程工作台',management:['finance','finance-lead'].includes(c.role)?'财务工作台':'管理工作台',headquarters:'总部工作台',profile:'我的'}[homeTab];
  const base=[{key:'home',text:'首页',index:0},{key:'business',text:'业务',index:1},{key:'engineering',text:'工程',index:2},{key:'management',text:!guest&&['finance','finance-lead'].includes(c.role)?'财务':'管理',index:3},{key:'profile',text:'我的',index:4}];
@@ -21,7 +23,7 @@ function navigation(c){
    {...base[4],native:false,url:'/pages/admin/finance-desk/index?view=profile'}
   ];
  }
- else if(!c.active||c.role==='hq-admin')tabs=[base[4]];
+ else if(!c.active||c.role==='hq-admin'||(c.api&&!roles[c.role]))tabs=[base[4]];
  else if(boss)tabs=[['home','工作台','home','/pages/admin/home/index',false],['business','业务','business','/pages/business/index',true],['engineering','工程','engineering','/pages/engineering/index',true],['profile','我的','profile','/pages/profile/index',true]].map(t=>c.orgType==='store'&&['business','engineering'].includes(t[0])?[t[0],t[1],t[2],'/pages/admin/department/index?area='+t[0],false]:t).map((t,i)=>({key:'owner-'+t[0],text:t[1],icon:t[2],index:t[0]==='profile'?4:10+i,url:t[3],native:t[4]}));
  else if(['sales','sales-lead'].includes(c.role))tabs=[{key:'business',text:'首页',index:1,icon:'home'},{key:'creation',text:'创作',index:5,icon:'business',url:'/pages/home/index',native:true},{key:'customers',text:'客户',index:7,customIcon:'/assets/team.png',url:'/pages/management/index',native:true},base[4]];
  else if(['engineer','project-manager'].includes(c.role))tabs=[{key:'engineering',text:'首页',index:2,icon:'home',url:'/pages/build/home/index',native:false},{key:'projects',text:'项目',index:8,customIcon:'/pages/engineering/assets/folder.png',url:'/pages/build/projects/index',native:false},{key:'materials',text:'材料',index:9,customIcon:'/assets/box.png',url:'/pages/build/projects/index?destination=materials',native:false},base[4]];
