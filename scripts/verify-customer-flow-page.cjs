@@ -29,7 +29,7 @@ function harness(options = {}) {
     if (h.overrides[name]) return h.overrides[name](...args);
     if (name === 'get') return copy(h.state);
     if (name === 'status') { h.state.revision += 1; h.state.status = args[1].status; h.state.reconsulted = false; return copy(h.state); }
-    if (name === 'entryCustomer' || name === 'entryProfile') return null;
+    if (name === 'entryCustomer' || name === 'entryProfile' || name === 'entrust') return null;
     if (name === 'records') return { list: [], total: 0 };
     if (name === 'listQuotes') return [];
     if (name === 'download') return { downloadUrl: 'https://storage.test/file', expiresAt: '2026-11-25T12:00:00Z' };
@@ -55,6 +55,7 @@ function harness(options = {}) {
       if (route === '/workflow') return respond('get', id);
       if (route === '/workflow/quotes') return respond('listQuotes', id);
       if (route === '/workflow/records') return respond('records', id, body.pageNo);
+      if (route === '/external-entrust') return respond('entrust', id);
     }
     if (method === 'POST' && route === '/workflow/status') return respond('status', id, body, key);
     const step = /^\/workflow\/steps\/([^/]+)(.*)$/.exec(route);
@@ -411,22 +412,41 @@ test('外部正式报价改版或替换文件须重新登记沟通，原单选�
   assert.equal(h.page.data.form.occurredOn, oldDate);
 });
 
-test('05测量和06报价能进入外部委托，06保留预算并提供付款草案，跳转不保存或完成步骤', async () => {
+test('05测量直达外部委托，06改为移交任务卡聚合资料并跳转，跳转不保存或完成步骤', async () => {
   const { render } = require('./role-page-runtime.cjs'), flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
-  for (const step of ['MEASUREMENT', 'QUOTATION']) {
-    const h = harness({ step }); await h.open();
-    const controls = flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), h.page.data));
-    assert.equal(controls.some(node => node.attrs?.bindtap === 'openEntrust'), true);
-    h.page.openEntrust(); assert.equal(h.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
-    if (step === 'QUOTATION') {
-      assert.equal(controls.some(node => node.attrs?.bindtap === 'openBudget'), true);
-      assert.equal(controls.some(node => node.attrs?.bindtap === 'openPaymentDraft'), true);
-      h.page.openPaymentDraft(); assert.equal(h.navigations.at(-1).url, '/pages/workflow/payment-plan/index?customerId=42&draft=1');
-    }
-    assert.equal(h.callsFor('save').length + h.callsFor('complete').length, 0);
-  }
-  const start = harness({ step: 'START' }); await start.open(); start.page.openSource(); assert.match(start.navigations.at(-1).url, /external-entrust\/index\?customerId=42/);
-  start.state.steps[7].fields.projectId = '77'; await start.page.load(); start.page.openSource(); assert.equal(start.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
+  const m = harness({ step: 'MEASUREMENT' }); await m.open();
+  let controls = flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), m.page.data));
+  assert.equal(controls.some(node => node.attrs?.bindtap === 'openEntrust'), true);
+  m.page.openEntrust(); assert.equal(m.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
+  const h = harness({ step: 'QUOTATION' }); await h.open(); await tick();
+  assert.ok(h.callsFor('entrust').length, '06 步加载移交任务卡');
+  assert.equal(h.page.data.handoverCard.statusLabel, '待登记委托');
+  controls = flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), h.page.data));
+  assert.equal(controls.some(node => node.attrs?.bindtap === 'openHandoverCard'), true);
+  h.page.openHandoverCard(); assert.equal(h.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
+  assert.equal(controls.some(node => node.attrs?.bindtap === 'openBudget'), true);
+  assert.equal(controls.some(node => node.attrs?.bindtap === 'openPaymentDraft'), true);
+  h.page.openPaymentDraft(); assert.equal(h.navigations.at(-1).url, '/pages/workflow/payment-plan/index?customerId=42&draft=1');
+  assert.equal(h.callsFor('save').length + h.callsFor('complete').length, 0);
+  const start = harness({ step: 'START' }); await start.open(); await tick(); start.page.openSource(); assert.match(start.navigations.at(-1).url, /external-entrust\/index\?customerId=42/);
+  start.state.steps[7].fields.projectId = '77'; await start.page.load(); await tick(); start.page.openSource(); assert.equal(start.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
+});
+
+test('移交任务卡按委托状态跳转，失败可重试，已接收不再跳转', async () => {
+  const ready = harness({ step: 'QUOTATION', api: { entrust: async () => ({ status: 'EXTERNAL_READY', commissionId: '9007199254740991234',
+    currentResult: { version: 1, data: { resultAssetId: '11', drawingAssetId: '12', reviewAssetId: '13' }, attachments: [] } }) } });
+  await ready.open(); await tick();
+  assert.equal(ready.page.data.handoverCard.statusLabel, '待移交工程');
+  ready.page.openHandoverCard(); assert.equal(ready.navigations.at(-1).url, '/pages/external-handover/index?commissionId=9007199254740991234');
+  const failed = harness({ step: 'QUOTATION', api: { entrust: async () => { throw Error('网络失败'); } } });
+  await failed.open(); await tick();
+  assert.equal(failed.page.data.handoverCard, null); assert.ok(failed.page.data.handoverError);
+  failed.overrides.entrust = async () => null; await failed.page.retryHandover(); await tick();
+  assert.equal(failed.page.data.handoverCard.statusLabel, '待登记委托');
+  const done = harness({ step: 'CONTRACT', api: { entrust: async () => ({ status: 'ACCEPTED', commissionId: '9007199254740991234' }) } });
+  await done.open(); await tick();
+  assert.equal(done.page.data.handoverCard.accepted, true);
+  done.page.openHandoverCard(); assert.equal(done.navigations.length, 0, '已接收不再跳转');
 });
 
 test('第08步业务岗保留真实开工事实，无工程查询权限时进入当前客户委托与移交', async () => {

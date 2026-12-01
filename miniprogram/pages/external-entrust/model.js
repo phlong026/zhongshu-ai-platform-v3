@@ -9,10 +9,10 @@ const sourceLabels = { NONE: '尚未约定', DRAFT: '客户付款草案', CONTRA
 const triggerLabels = { ON_SIGN: '签约时', BEFORE_START: '开工前', NODE_COMPLETED: '工程节点完成', ON_FINISH: '完工时', DATE: '约定日期', MANUAL: '手动登记', LEGACY_BASE_DONE: '原基础完工', LEGACY_TOPPING: '原封顶' };
 const slots = [{ key: 'resultAssetId', label: '外部设计成果' }, { key: 'drawingAssetId', label: '施工图文件' }, { key: 'reviewAssetId', label: '专业审核依据' }];
 const requestFields = [
-  { key: 'providerName', label: '外部服务方', max: 100, required: true, placeholder: '填写设计公司或服务方名称' },
+  { key: 'providerName', label: '外部服务方', max: 100, placeholder: '选填，填写设计公司或服务方名称' },
   { key: 'providerReference', label: '外部订单 / 项目编号', max: 100, placeholder: '选填' },
-  { key: 'text', label: '委托需求', kind: 'textarea', max: 2000, required: true, placeholder: '记录客户需求、测量情况和需调整的内容' },
-  { key: 'scope', label: '服务范围', kind: 'textarea', max: 500, required: true, placeholder: '填写本次约定交付的内容' },
+  { key: 'text', label: '委托需求', kind: 'textarea', max: 2000, placeholder: '选填，记录客户需求与需调整的内容' },
+  { key: 'scope', label: '服务范围', kind: 'textarea', max: 500, placeholder: '选填，填写本次约定交付的内容' },
   { key: 'area', label: '建筑面积（㎡）', type: 'digit', max: 9, placeholder: '选填，最多两位小数' },
   { key: 'floors', label: '建筑层数（层）', type: 'number', max: 2, placeholder: '选填，1 至 20 层' }
 ];
@@ -67,7 +67,7 @@ function version(value, kind, customerId, companyId) {
   return { ...value, key: kind + '-' + value.version, kind, data, attachments, actorUserId: id(value.actorUserId),
     createdOn: day(value.createdAt), occurredOn: day(request ? data.entrustedOn : data.deliveredOn),
     title: request ? ({ REGISTER: '登记委托需求', UPDATE: '变更委托需求', CONVERT: '转入外部流程' }[value.action] || '委托需求') : '登记外部成果',
-    description: request ? data.providerName : data.drawingVersion,
+    description: request ? data.providerName || '' : data.drawingVersion || '',
     reason: request ? data.reason : data.note,
     ...(request ? { plan: plan(value.paymentPlan, customerId, companyId) } : {}) };
 }
@@ -104,10 +104,13 @@ function requestForm(context) {
     attachments: copy((context.request?.attachments || []).filter(file => !measured.has(file.assetId))),
     measurementRef: source.measurementRef ? copy(source.measurementRef) : null, reason: '' };
 }
-function resultForm(context) {
+function resultForm(context, designFileAssetId) {
   const source = context.result?.data || {};
-  return { deliveredOn: day(source.deliveredOn), drawingVersion: source.drawingVersion || '', note: '',
+  const form = { deliveredOn: day(source.deliveredOn), drawingVersion: source.drawingVersion || '', note: '',
     ...Object.fromEntries(slots.map(slot => [slot.key, id(source[slot.key])])) };
+  // 外部设计成果默认引用 06 步已传设计文件：已登记的成果版本不被覆盖，空值才带默认。
+  if (!form.resultAssetId && id(designFileAssetId)) form.resultAssetId = id(designFileAssetId);
+  return form;
 }
 function string(value, max, required, label) {
   const result = String(value || '').trim(); if (required && !result || result.length > max) throw Error(label + (required ? '必填，' : '') + '最多' + max + '字'); return result;
@@ -132,8 +135,9 @@ function payload(action, form, context, today) {
   const selected = form.measurementRef ? measurement(form.measurementRef, context.customerId) : null;
   if (selected && new Set([...attachments, ...selected.attachments].map(file => file.assetId)).size > 20)
     throw Error('委托附件与测量原件合计最多20份');
-  return { revision: context.revision, entrustedOn: date(form.entrustedOn, today, '实际委托日期'), providerName: string(form.providerName, 100, true, '外部服务方'),
-    providerReference: string(form.providerReference, 100, false, '外部编号'), text: string(form.text, 2000, true, '委托需求'), scope: string(form.scope, 500, true, '服务范围'),
+  return { revision: context.revision, entrustedOn: form.entrustedOn ? date(form.entrustedOn, today, '实际委托日期') : null,
+    providerName: string(form.providerName, 100, false, '外部服务方'),
+    providerReference: string(form.providerReference, 100, false, '外部编号'), text: string(form.text, 2000, false, '委托需求'), scope: string(form.scope, 500, false, '服务范围'),
     area: area ? Number(area) : null, floors: floors ? Number(floors) : null, attachments, paymentPlanRef: planRef(context.planRef),
     reason: string(form.reason, 500, action === 'convert' || !!context.request, '变更原因'),
     ...(selected ? { measurementRef: { eventId: selected.eventId, revision: selected.revision,

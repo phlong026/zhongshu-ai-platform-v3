@@ -21,8 +21,7 @@ const accessRevoked = error => error.postInvalid || [401, 403, 404, 1110000000, 
 Page({
   ...visitEntry.actions,
   ...statusSheet.actions,
-  data: { workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, loading: false, refreshing: false,
-    error: '', busy: false, dirty: false, conflict: false, uncertain: false, uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false,
+  data: { workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, handoverCard: null, handoverLoading: false, handoverError: '', loading: false, refreshing: false,
     uploadName: '', journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
     quoteOptions: [], quotesLoading: false, quotesError: '',
     statusSheet: null, lostReasons: statusSheet.LOST_REASONS, todayStr: '' },
@@ -36,7 +35,7 @@ Page({
     this._visitEntry = null;
     this.__statusCommand = null;
     this._request = null; this._historyRequest = null; this._quoteRequest = null; this._previewRequest = null; this._pending = null; this._pendingFile = null; this._drafts = {}; this._localFiles = {};
-    this.setData({ workflow: null, step: null, form: null, fields: [], facts: [], loading: false, refreshing: false,
+    this.setData({ workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, handoverCard: null, handoverLoading: false, handoverError: '', loading: false, refreshing: false,
       visitSites: [], visitTimes: [], visitFeedback: [], visitSiteMore: false, visitSiteLoading: false, visitSiteError: '',
       busy: false, dirty: false, conflict: false, uncertain: false, uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false, uploadName: '',
       journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
@@ -92,6 +91,8 @@ Page({
       conflict: !!draft && draft.revision !== this.data.workflow.revision, showHistory: false, activeRecord: null,
       quoteOptions: [], quotesLoading: false, quotesError: '', error: '' });
     if (code === 'QUOTATION' && step.canWrite) this.loadQuotes();
+    if (['QUOTATION', 'CONTRACT'].includes(code)) this.loadHandover();
+    else this.setData({ handoverCard: null, handoverLoading: false, handoverError: '' });
     visitEntry.prepare(this, step, draft, auth.currentApiPost(), http.currentUserId?.(), api);
   },
   journeyLocked() { return this.data.busy || this.data.uploading || this.data.uploadFailed || this.data.uncertain; },
@@ -178,6 +179,30 @@ Page({
       if (accessRevoked(error)) this.clear(model.errorText(error));
       else this.setData({ quotesLoading: false, quotesError: model.errorText(error) });
     }
+  },
+  /** 移交任务卡：06/07 步聚合委托状态与八步已有资料，失败静默保留重试入口，不阻塞本步表单。 */
+  async loadHandover() {
+    if (!this._visible || !this.alive() || !['QUOTATION', 'CONTRACT'].includes(this.selectedCode)) return;
+    const request = this._handoverRequest = { scope: this._scope };
+    const current = () => this._visible && this._handoverRequest === request && this.alive(request.scope)
+      && ['QUOTATION', 'CONTRACT'].includes(this.selectedCode);
+    this.setData({ handoverLoading: true, handoverError: '' });
+    try {
+      const response = await api.entrust(this.customerId);
+      if (!current()) return;
+      this.setData({ handoverLoading: false, handoverCard: model.handoverChecklist(this.data.workflow, response) });
+    } catch (error) {
+      if (!current()) return;
+      if (accessRevoked(error)) this.clear(model.errorText(error));
+      else this.setData({ handoverLoading: false, handoverCard: null, handoverError: model.errorText(error) });
+    }
+  },
+  retryHandover() { if (!this.data.handoverLoading) return this.loadHandover(); },
+  openHandoverCard() {
+    const card = this.data.handoverCard;
+    if (!card || this.journeyLocked() || card.accepted) return;
+    if (card.action === 'handover' && card.commissionId) return this.openRelated('/pages/external-handover/index?commissionId=' + encodeURIComponent(card.commissionId));
+    return this.openEntrust();
   },
   chooseQuote(event) {
     if (!this.editable() || this.selectedCode !== 'QUOTATION') return;
