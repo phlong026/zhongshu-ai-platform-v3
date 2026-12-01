@@ -3,31 +3,31 @@ const workflowProgress = require('../../utils/platform-crm').workflowProgress;
 const field = (key, label, type = 'text', extra = {}) => ({ key, label, type,
   maxLength: ['requirements', 'feedback'].includes(key) ? 4000 : 1000, ...extra });
 const STEPS = [
-  { code: 'INVITATION', name: '邀约进店', fields: [
+  { code: 'INVITATION', name: '邀约进店', dateLabel: '邀约日期', fields: [
     field('contactMethod', '邀约方式', 'pick', { options: ['电话', '微信', '当面沟通', '其他'].map(value => ({ value, label: value })) }),
     field('invitationResult', '邀约结果', 'pick', { options: [{ value: 'PENDING', label: '待客户确认' }, { value: 'CONFIRMED', label: '客户已确认' }, { value: 'DECLINED', label: '暂不进店' }] }),
     field('appointmentAt', '约定到店', 'datetime')
   ] },
-  { code: 'INTRODUCTION', name: '店面讲解', fields: [
+  { code: 'INTRODUCTION', name: '店面讲解', dateLabel: '讲解日期', fields: [
     field('receptionist', '接待人'), field('requirements', '建房需求', 'textarea'), field('feedback', '讲解反馈', 'textarea')
   ] },
-  { code: 'HOUSE_SELECTION', name: '户型选择', fields: [
+  { code: 'HOUSE_SELECTION', name: '户型选择', dateLabel: '选型日期', fields: [
     field('selectionMode', '选型方式', 'pick', { options: houseSelection.options }),
     field('customDirection', '实际定制方向', 'textarea'),
     field('referenceCaseId', '参考户型', 'reference'), field('referenceCaseName', '户型名称', 'hidden'),
     field('selectionResult', '选型结果', 'textarea'), field('versionLabel', '确认版本'), field('confirmed', '客户已确认选型', 'boolean')
   ] },
-  { code: 'SITE_VISIT', name: '带看工地', fields: [
+  { code: 'SITE_VISIT', name: '带看工地', dateLabel: '带看日期', fields: [
     field('siteName', '工地／案例名称'), field('address', '工地地址'), field('feedback', '客户反馈', 'textarea')
   ] },
-  { code: 'MEASUREMENT', name: '现场测量', fields: [
+  { code: 'MEASUREMENT', name: '现场测量', dateLabel: '测量日期', fields: [
     field('address', '实测地址'), field('measurer', '测量人'), field('width', '面宽', 'number', { unit: 'm' }),
     field('depth', '进深', 'number', { unit: 'm' }), field('area', '建筑面积', 'number', { unit: '㎡' }),
     field('floors', '层数', 'integer', { unit: '层' }), field('orientation', '实测朝向（选填）'),
     field('siteElevationNote', '影响设计的现场高差或说明（选填）', 'textarea'), field('checked', '测量资料已核对', 'boolean'),
     field('designContractAssetId', '设计合同', 'hidden'), field('designContractName', '设计合同名称', 'hidden')
   ] },
-  { code: 'QUOTATION', name: '别墅报价', fields: [
+  { code: 'QUOTATION', name: '别墅报价', dateLabel: '报价日期', fields: [
     field('quoteId', '正式报价原单', 'hidden'),
     field('amountCents', '正式报价金额', 'money', { unit: '元' }), field('scope', '报价范围', 'textarea'),
     field('versionLabel', '报价版本'), field('result', '沟通结果', 'textarea'), field('communicated', '已向客户说明报价', 'boolean'),
@@ -55,6 +55,8 @@ function slotFiles(source = {}) {
   });
 }
 const definition = code => STEPS.find(step => step.code === code);
+/** 步骤日期按节点命名（邀约日期、测量日期……），口径与界面一致；签约开工等事实步骤兜底「发生日期」。 */
+const dateLabel = code => definition(code)?.dateLabel || '发生日期';
 function id(value) {
   if (typeof value === 'number' && !Number.isSafeInteger(value)) return '';
   const text = String(value == null ? '' : value);
@@ -152,7 +154,7 @@ function workflow(response, customerId) {
     const s = response.steps.find(row => row.code === def.code);
     const skipped = def.code === 'SITE_VISIT' && s.status === 'SKIPPED';
     const finished = s.status === 'COMPLETED' || skipped;
-    return { ...s, skipped, finished, name: def.name, number: String(index + 1).padStart(2, '0'),
+    return { ...s, skipped, finished, name: def.name, dateLabel: def.dateLabel || '', number: String(index + 1).padStart(2, '0'),
       statusLabel: skipped ? '已跳过' : def.code === 'SITE_VISIT' && finished ? '已带看' : STATUS[s.status] || '待核对',
       attachments: attachments(s.attachments), completionErrors: Array.isArray(s.completionErrors) ? s.completionErrors : [],
       canWrite: response.canWrite === true && s.canWrite === true && index < 6,
@@ -161,10 +163,22 @@ function workflow(response, customerId) {
   return { ...response, steps, statusLabel: FLOW_STATUS[response.status] || '待核对', ...workflowProgress(response) };
 }
 function records(rows) {
-  return (Array.isArray(rows) ? rows : []).map(row => ({ ...row, id: String(row.id), stepName: definition(row.stepCode)?.name || '跟进记录',
-    actorName: row.actorName || (row.type === 'SKIP' ? row.actorUserId : ''),
-    actionLabel: EVENT[row.type] || '更新记录', createdText: dateTime(row.createdAt), occurredText: date(row.occurredOn),
-    attachments: attachments(row.attachments) }));
+  return (Array.isArray(rows) ? rows : []).map(row => {
+    const occurredText = date(row.occurredOn), createdText = dateTime(row.createdAt);
+    return { ...row, id: String(row.id), stepName: definition(row.stepCode)?.name || '跟进记录', dateLabel: dateLabel(row.stepCode),
+      actorName: row.actorName || (row.type === 'SKIP' ? row.actorUserId : ''),
+      actionLabel: EVENT[row.type] || '更新记录', createdText, occurredText,
+      // 业务日期早于录入日即补录：时间线上显式标注，避免与当天记录混淆。
+      backdated: !!(occurredText && createdText && occurredText < createdText.slice(0, 10)),
+      attachments: attachments(row.attachments) };
+  });
+}
+/** 邀约的计划与实际成对：约定到店取本步字段，实际到店以店面讲解的发生日期为准（讲解必然在到店之后）。 */
+function invitationView(step = {}, workflow) {
+  const fields = step.fields || {}, appointment = dateTime(fields.appointmentAt) || date(fields.appointmentAt);
+  const intro = (workflow?.steps || []).find(s => s.code === 'INTRODUCTION'), actualText = date(intro?.occurredOn);
+  return { appointmentText: appointment, actualText,
+    overdue: !actualText && appointment && String(appointment).slice(0, 10) < today() };
 }
 function facts(step) {
   const f = step.fields || {};
@@ -179,4 +193,4 @@ function facts(step) {
   return [];
 }
 function errorText(error) { return String(error && (error.msg || error.message) || '操作未完成，请重试'); }
-module.exports = { houseSelection, STEPS, SLOTS, definition, id, date, dateTime, fromCents, toCents, form, fieldRows, payload, quoteOptions, slotFiles, workflow, records, facts, errorText };
+module.exports = { houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, errorText };

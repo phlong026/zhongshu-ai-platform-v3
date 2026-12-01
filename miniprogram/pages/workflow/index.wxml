@@ -53,7 +53,7 @@
      <view wx:for="{{timeline}}" wx:key="id" class="cw-tl {{item.kind}}">
       <view class="cw-tl-dot"></view>
       <view class="cw-tl-body">
-       <view class="cw-tl-head"><text class="cw-tl-time">{{item.time}}</text><text class="cw-tl-title">{{item.title}}</text><text class="cw-tl-who">{{item.actor}}</text></view>
+       <view class="cw-tl-head"><text class="cw-tl-time">{{item.time}}</text><text class="cw-tl-title">{{item.title}}</text><text wx:if="{{item.backdated}}" class="cw-tl-tag">补录</text><text class="cw-tl-who">{{item.actor}}</text></view>
        <text wx:if="{{item.note}}" class="cw-tl-note">{{item.note}}</text>
        <text wx:if="{{item.next}}" class="cw-tl-next">{{item.next}}</text>
        <text wx:if="{{item.files}}" class="cw-tl-files">附件 {{item.files}} 个，可在八步跟进页查看</text>

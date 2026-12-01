@@ -21,7 +21,7 @@ const accessRevoked = error => error.postInvalid || [401, 403, 404, 1110000000, 
 Page({
   ...visitEntry.actions,
   ...statusSheet.actions,
-  data: { workflow: null, step: null, form: null, fields: [], facts: [], loading: false, refreshing: false,
+  data: { workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, loading: false, refreshing: false,
     error: '', busy: false, dirty: false, conflict: false, uncertain: false, uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false,
     uploadName: '', journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
     quoteOptions: [], quotesLoading: false, quotesError: '',
@@ -88,6 +88,7 @@ Page({
     if (!draft) visitEntry.defaultDate(step, form);
     this._formRevision = draft ? draft.revision : this.data.workflow.revision;
     this.setData({ step: { ...step, canReadEngineering: this.canReadEngineering() }, form, fields: model.fieldRows(code, form), facts: model.facts(step), dirty: !!draft,
+      invitation: code === 'INVITATION' ? model.invitationView(step, this.data.workflow) : null,
       conflict: !!draft && draft.revision !== this.data.workflow.revision, showHistory: false, activeRecord: null,
       quoteOptions: [], quotesLoading: false, quotesError: '', error: '' });
     if (code === 'QUOTATION' && step.canWrite) this.loadQuotes();
