@@ -166,7 +166,7 @@ test('步骤日期按节点命名，补录显式标注，邀约的计划与实�
     { code: 'INVITATION', status: 'COMPLETED', occurredOn: '2026-11-25', fields: {} },
     { code: 'INTRODUCTION', status: 'TODO', occurredOn: null, fields: {} } ] };
   const waiting = model.invitationView({ code: 'INVITATION', fields: { appointmentAt: '2020-01-01T14:00' } }, flow);
-  assert.match(waiting.appointmentText, /^2020-01-01 /, '约定到店展示保留日期前缀（时刻经dateTime按设备时区渲染，断言只锁日期）'); assert.equal(waiting.actualText, ''); assert.equal(waiting.overdue, true, '约定已过且未讲解即待确认到店');
+  assert.equal(waiting.appointmentText, '2020-01-01 14:00', '服务端保存的是北京时间，不随设备时区变化'); assert.equal(waiting.actualText, ''); assert.equal(waiting.overdue, true, '约定已过且未讲解即待确认到店');
   const visited = model.invitationView({ code: 'INVITATION', fields: { appointmentAt: '2020-01-01T14:00' } },
     { steps: [flow.steps[0], { ...flow.steps[1], status: 'COMPLETED', occurredOn: '2020-01-02' }] });
   assert.equal(visited.actualText, '2020-01-02'); assert.equal(visited.overdue, false, '已讲解即实际到店成立');
@@ -174,6 +174,7 @@ test('步骤日期按节点命名，补录显式标注，邀约的计划与实�
   assert.equal(planned.overdue, false, '未来约定不算逾期');
   assert.equal(model.invitationView({ code: 'INVITATION', fields: {} }, flow).appointmentText, '');
 });
+
 
 test('移交任务卡聚合八步资料与委托成果，按阶段给出动作', () => {
   const workflow = { steps: [
@@ -193,4 +194,22 @@ test('移交任务卡聚合八步资料与委托成果，按阶段给出动作',
   assert.equal(accepted.accepted, true); assert.equal(accepted.action, '');
   const bare = model.handoverChecklist({ steps: [{ code: 'MEASUREMENT', fields: {}, attachments: [] }, { code: 'QUOTATION', fields: {} }] }, null);
   assert.equal(bare.items.filter(item => item.done).length, 0);
+});
+
+test('只认已完成的讲解，按北京时间判断当天预约是否已过', () => {
+  const step = { fields: { appointmentAt: '2026-12-01T09:00' } };
+  const before = Date.parse('2026-12-01T00:59:00Z');
+  const after = Date.parse('2026-12-01T06:00:00Z');
+  const draft = { steps: [{ code: 'INTRODUCTION', status: 'DRAFT', occurredOn: '2026-12-01' }] };
+  assert.deepEqual(model.invitationView(step, draft, before), {
+    appointmentText: '2026-12-01 09:00', actualText: '', overdue: false
+  });
+  assert.deepEqual(model.invitationView(step, draft, after), {
+    appointmentText: '2026-12-01 09:00', actualText: '', overdue: true
+  });
+  const finished = { steps: [{ ...draft.steps[0], status: 'COMPLETED' }] };
+  assert.deepEqual(model.invitationView(step, finished, after), {
+    appointmentText: '2026-12-01 09:00', actualText: '2026-12-01', overdue: false
+  });
+
 });
