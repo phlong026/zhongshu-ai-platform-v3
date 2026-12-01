@@ -15,7 +15,6 @@ import cn.iocoder.yudao.module.system.enums.logger.LoginResultEnum;
 import cn.iocoder.yudao.module.system.enums.sms.SmsSceneEnum;
 import cn.iocoder.yudao.module.system.enums.social.SocialTypeEnum;
 import cn.iocoder.yudao.module.system.service.logger.LoginLogService;
-import cn.iocoder.yudao.module.system.service.member.MemberService;
 import cn.iocoder.yudao.module.system.service.oauth2.OAuth2TokenService;
 import cn.iocoder.yudao.module.system.service.social.SocialUserService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
@@ -57,8 +56,6 @@ public class AdminAuthServiceImplTest extends BaseDbUnitTest {
     private SmsCodeApi smsCodeApi;
     @MockitoBean
     private OAuth2TokenService oauth2TokenService;
-    @MockitoBean
-    private MemberService memberService;
     @MockitoBean
     private Validator validator;
 
@@ -305,6 +302,8 @@ public class AdminAuthServiceImplTest extends BaseDbUnitTest {
     public void testRegister_success() {
         // 准备参数
         AuthRegisterReqVO reqVO = randomPojo(AuthRegisterReqVO.class);
+        // 默认拒绝自助注册（审计 raw/02 C17），开放开关后走原注册链路
+        authService.setRegisterEnabled(true);
         authService.setCaptchaEnable(false);
         AdminUserDO user = randomPojo(AdminUserDO.class, o -> o.setId(1L)
                 .setUsername(reqVO.getUsername()).setStatus(CommonStatusEnum.ENABLE.getStatus()));
@@ -318,6 +317,16 @@ public class AdminAuthServiceImplTest extends BaseDbUnitTest {
         AuthLoginRespVO loginRespVO = authService.register(reqVO);
         assertPojoEquals(accessTokenDO, loginRespVO);
         verify(userService, never()).getUser(anyLong());
+    }
+
+    @Test
+    public void testRegister_disabledByDefault() {
+        // 开关默认 false（审计 raw/02 C17）：不创建用户、不签发令牌，返回统一提示
+        AuthRegisterReqVO reqVO = randomPojo(AuthRegisterReqVO.class);
+        authService.setRegisterEnabled(false);
+        assertServiceException(() -> authService.register(reqVO), AUTH_REGISTER_DISABLED);
+        verify(userService, never()).registerUser(any());
+        verify(oauth2TokenService, never()).createAccessToken(anyLong(), anyInt(), anyString(), any());
     }
 
     @Test

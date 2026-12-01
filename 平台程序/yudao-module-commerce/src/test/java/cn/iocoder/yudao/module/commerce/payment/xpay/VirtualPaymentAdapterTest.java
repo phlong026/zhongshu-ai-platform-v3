@@ -158,28 +158,49 @@ class VirtualPaymentAdapterTest {
     // ========== 推送验签 ==========
 
     @Test
-    @DisplayName("verifyPushSignature：官方规则 SHA-1(字典序(token,timestamp,nonce))，消息体/echostr 不参与")
+    @DisplayName("verifyPushSignature：官方规则 SHA-1(字典序(token,timestamp,nonce))，消息体/echostr 不参与；时间戳须在±300s窗口")
     void verifyPushSignature() throws Exception {
-        // 独立按官方文档计算期望值（不复用被测类的工具方法）：字典序排序后直接拼接再 SHA-1
-        String[] parts = {"push-token-test", "1694400000", "nonce-1"};
+        // 独立按官方文档计算期望值（不复用被测类的工具方法）：字典序排序后直接拼接再 SHA-1。
+        // [审计 raw/03 C-04] 时间戳必须取当前时间（±300s 窗口），签名随时间戳一起重算。
+        String now = String.valueOf(java.time.Instant.now().getEpochSecond());
+        String[] parts = {"push-token-test", now, "nonce-1"};
         java.util.Arrays.sort(parts);
         String good = HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-1")
                 .digest(String.join("", parts).getBytes(StandardCharsets.UTF_8)));
-        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", good, "1694400000", "nonce-1"))
+        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", good, now, "nonce-1"))
                 .isTrue();
-        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", good.toUpperCase(), "1694400000", "nonce-1"))
+        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", good.toUpperCase(), now, "nonce-1"))
                 .isTrue(); // 大写 hex 等价
-        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", good, "1694400001", "nonce-1"))
-                .isFalse(); // 时间戳被改
-        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", "deadbeef", "1694400000", "nonce-1"))
+        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", good,
+                String.valueOf(java.time.Instant.now().getEpochSecond() + 1), "nonce-1"))
+                .isFalse(); // 时间戳被改（签名不匹配）
+        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", "deadbeef", now, "nonce-1"))
                 .isFalse();
-        assertThat(VirtualPaymentAdapter.verifyPushSignature("", good, "1694400000", "nonce-1"))
+        assertThat(VirtualPaymentAdapter.verifyPushSignature("", good, now, "nonce-1"))
                 .isFalse(); // 未配置 Token 恒拒绝
+        // [审计 raw/03 C-04] 新鲜度窗口：过期/未来/非数字时间戳一律拒绝（签名本身正确也不行）
+        String stale = HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-1")
+                .digest(String.join("", sortedParts("push-token-test", "1694400000", "nonce-1")).getBytes(StandardCharsets.UTF_8)));
+        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", stale, "1694400000", "nonce-1"))
+                .isFalse(); // 2023 年的历史合法签名三元组重放 → 拒绝
+        String future = String.valueOf(java.time.Instant.now().getEpochSecond() + 3600);
+        String futureSig = HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-1")
+                .digest(String.join("", sortedParts("push-token-test", future, "nonce-1")).getBytes(StandardCharsets.UTF_8)));
+        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", futureSig, future, "nonce-1"))
+                .isFalse(); // 超前 1 小时 → 拒绝
+        assertThat(VirtualPaymentAdapter.verifyPushSignature("push-token-test", good, "not-a-number", "nonce-1"))
+                .isFalse(); // 非数字时间戳 → 拒绝
         // verifyNotification：同一签名对任意非空消息体成立（明文模式消息体不受保护 → 必须查单确认）
-        assertThat(adapter.verifyNotification(Map.of("signature", good, "timestamp", "1694400000", "nonce", "nonce-1"),
+        assertThat(adapter.verifyNotification(Map.of("signature", good, "timestamp", now, "nonce", "nonce-1"),
                 "{\"any\":1}".getBytes(StandardCharsets.UTF_8))).isTrue();
-        assertThat(adapter.verifyNotification(Map.of("signature", good, "timestamp", "1694400000", "nonce", "nonce-1"),
+        assertThat(adapter.verifyNotification(Map.of("signature", good, "timestamp", now, "nonce", "nonce-1"),
                 new byte[0])).isFalse();
+    }
+
+    /** 与被测类同口径的官方签名三元组排序（测试独立复算用） */
+    private static String[] sortedParts(String... parts) {
+        java.util.Arrays.sort(parts);
+        return parts;
     }
 
     // ========== 发货/退款推送解析（JSON + XML） ==========

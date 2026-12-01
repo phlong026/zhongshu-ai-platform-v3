@@ -2175,6 +2175,14 @@
       "source_sha256": "16641bb426e4c7de77940df398fc764a3a1a52f85f1719c2a7ef4b4605adbe9d",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "yudao-module-infra/src/main/resources/db/migration/platform/V20261201.008__cleanup_upstream_zombie_job_seeds.sql",
+      "location": "platform",
+      "version": "20261201.008",
+      "source_sha256": "eb6b9b1bb82c25805de5608db6a2404f41bbdd3979a80dc830dc3bd333bca637",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     }
   ],
   "tables": [

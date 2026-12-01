@@ -41,6 +41,15 @@ public class TenantProperties {
     private Set<String> ignoreVisitUrls = Collections.emptySet();
 
     /**
+     * 允许跨（切换）租户访问的来源租户编号，默认 1（平台租户）。
+     *
+     * 审计 raw/02 C1：visit-tenant-id 一旦放行，功能权限与数据权限整体跳过（skipPermissionCheck），
+     * 因此 system:tenant:visit 权限点必须只可能出现在平台租户的管理角色上。此前任意租户下的角色
+     * 若被误配该权限码即可横向访问全部租户。非平台租户用户即使持有该权限码也会被拒绝。
+     */
+    private Long visitPlatformTenantId = 1L;
+
+    /**
      * 需要忽略多租户的表
      *
      * 即默认所有表都开启多租户的功能，所以记得添加对应的 tenant_id 字段哟

@@ -80,6 +80,7 @@ public class ConfigController {
     }
 
     @GetMapping(value = "/get-value-by-key")
+    @PreAuthorize("@ss.hasPermission('infra:config:query')") // 审计 raw/02 C3：配置值此前登录即可按键枚举
     @Operation(summary = "根据参数键名查询参数值", description = "不可见的配置，不允许返回给前端")
     @Parameter(name = "key", description = "参数键", required = true, example = "yunai.biz.username")
     public CommonResult<String> getConfigKey(@RequestParam("key") String key) {

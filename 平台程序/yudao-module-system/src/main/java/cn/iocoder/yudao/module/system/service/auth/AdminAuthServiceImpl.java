@@ -22,7 +22,6 @@ import cn.iocoder.yudao.module.system.enums.logger.LoginResultEnum;
 import cn.iocoder.yudao.module.system.enums.oauth2.OAuth2ClientConstants;
 import cn.iocoder.yudao.module.system.enums.sms.SmsSceneEnum;
 import cn.iocoder.yudao.module.system.service.logger.LoginLogService;
-import cn.iocoder.yudao.module.system.service.member.MemberService;
 import cn.iocoder.yudao.module.system.service.oauth2.OAuth2TokenService;
 import cn.iocoder.yudao.module.system.service.social.SocialUserService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
@@ -63,8 +62,6 @@ public class AdminAuthServiceImpl implements AdminAuthService {
     @Resource
     private SocialUserService socialUserService;
     @Resource
-    private MemberService memberService;
-    @Resource
     private Validator validator;
     @Resource
     private CaptchaService captchaService;
@@ -87,6 +84,16 @@ public class AdminAuthServiceImpl implements AdminAuthService {
     @Value("${yudao.auth.captcha-skip-usernames:}")
     @Setter // 为了单测：调整豁免清单
     private String captchaSkipUsernames;
+
+    /**
+     * 是否开放自助注册。默认关闭（审计 raw/02 C17）：/system/auth/register 此前 @PermitAll，
+     * 任何公网访客过滑块即可在本平台创建无角色账号。账号开通统一走
+     * platform:org:onboard（总部开通加盟商）与 platform:org:manage（门店开员工号）。
+     * 个别部署如确需开放，配置 yudao.auth.register-enabled=true。
+     */
+    @Value("${yudao.auth.register-enabled:false}")
+    @Setter // 为了单测：切换开关
+    private Boolean registerEnabled;
 
     @Override
     public AdminUserDO authenticate(String username, String password) {
@@ -272,9 +279,9 @@ public class AdminAuthServiceImpl implements AdminAuthService {
         reqDTO.setUserType(userType);
         if (ObjectUtil.equal(getUserType().getValue(), userType)) {
             reqDTO.setUsername(getUsername(userId));
-        } else {
-            reqDTO.setUsername(memberService.getMemberUserMobile(userId));
         }
+        // [2026-12-01 清理] 原 else 分支经 member shim 反射查会员手机号；member 模块已从
+        // 本仓库移除（审计 raw/04 C-17），非 ADMIN 用户类型不再有用户主数据，用户名留空。
         reqDTO.setUserAgent(ServletUtils.getUserAgent());
         reqDTO.setUserIp(ServletUtils.getClientIP());
         reqDTO.setResult(LoginResultEnum.SUCCESS.getResult());
@@ -295,6 +302,10 @@ public class AdminAuthServiceImpl implements AdminAuthService {
 
     @Override
     public AuthLoginRespVO register(AuthRegisterReqVO registerReqVO) {
+        // 0. 默认拒绝自助注册（审计 raw/02 C17）：开关默认 false，见 registerEnabled 注释
+        if (!Boolean.TRUE.equals(registerEnabled)) {
+            throw exception(AUTH_REGISTER_DISABLED);
+        }
         // 1. 校验验证码
         validateCaptcha(registerReqVO);
 

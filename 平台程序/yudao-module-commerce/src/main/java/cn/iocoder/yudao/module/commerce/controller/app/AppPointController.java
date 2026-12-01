@@ -56,8 +56,8 @@ public class AppPointController {
         long userId = requireAccountId(authorization);
         PointAccountService.PointAccount account = pointAccountService.ensureAccount(userId);
         AppPointAccountRespVO vo = new AppPointAccountRespVO();
-        vo.setAvailablePoints((int) account.availablePoints());
-        vo.setReservedPoints((int) account.reservedPoints());
+        vo.setAvailablePoints(account.availablePoints());
+        vo.setReservedPoints(account.reservedPoints());
         vo.setVersion(account.version());
         vo.setAllowedActions(rechargeEnabled
                 ? List.of("RECHARGE", "VIEW_LEDGER")
@@ -78,11 +78,11 @@ public class AppPointController {
             AppPointLedgerItemRespVO vo = new AppPointLedgerItemRespVO();
             vo.setLedgerId(String.valueOf(row.id()));
             vo.setType(row.type());
-            vo.setDelta((int) row.delta());
-            vo.setBalanceAfter((int) (row.availableAfter() + row.reservedAfter()));
+            vo.setDelta(row.delta());
+            vo.setBalanceAfter(row.availableAfter() + row.reservedAfter());
             vo.setBizType(row.bizType());
             vo.setBizId(row.bizId());
-            vo.setCreatedAt(java.time.LocalDateTime.ofInstant(row.createTime(), java.time.ZoneOffset.UTC));
+            vo.setCreatedAt(java.time.LocalDateTime.ofInstant(row.createTime(), java.time.ZoneId.of("Asia/Shanghai")));
             return vo;
         }).toList());
         // ai_job 流水回填归属方案：小程序端点数明细 → 方案详情的反向跳转依赖此字段

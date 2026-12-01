@@ -10,6 +10,14 @@
 # 与 pg profile 的分工：
 # - pg     = 数据库基线 + 生产安全默认（无密钥、不播种、不开内容端点）
 # - zsdev  = 开发便利开关（占位密钥、种子数据、本地对象内容端点）
+
+# [2026-12-01 安全整改] 基座 application.yaml 的短信验证码默认已改为随机区间
+#（raw/04 C-3）；zsdev 本机演示显式降级回固定 9999，本 profile 严禁用于共享或生产。
+yudao:
+  sms-code:
+    begin-code: 9999
+    end-code: 9999
+
 zhongshu:
   ai:
     # P2-D（报告 15）：取消收敛调度器——未领取的 CANCEL_REQUESTED 任务即时结算退款，
@@ -63,6 +71,8 @@ zhongshu:
       provider: stub
       # 本机联调显式开启 stub 自动结算；生产基线（pg/prod）默认关闭。
       stub-auto-settle: ${ZS_PAY_STUB_AUTO_SETTLE:true}
+      # [审计 raw/03 C-34] zsdev 本机联调显式开放通知通道（全局默认关闭）。
+      notify-enabled: ${ZS_COMMERCE_NOTIFY_ENABLED:true}
       virtual:
         offer-id: ${ZS_XPAY_OFFER_ID:}
         app-key: ${ZS_XPAY_APP_KEY:}

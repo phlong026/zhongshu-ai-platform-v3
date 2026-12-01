@@ -109,7 +109,13 @@ public class RechargeOrderAdminController {
     public CommonResult<Map<String, Object>> createRefundRequest(@PathVariable("orderId") String orderId,
                                                                  @RequestBody(required = false) Map<String, Object> body) {
         String operator = String.valueOf(SecurityFrameworkUtils.getLoginUserId());
-        String requestKey = "admin-refund-" + orderId;
+        // [审计 raw/03 C-14] 缺省键固定为 admin-refund-{orderId}（幂等重放语义不变）；
+        // 渠道终态失败后，管理端可携 body.requestKey 以新键重开受理（自动落在订单命名空间内，
+        // 服务侧也会对终态失败的单自动派生 -retry 键，本字段仅为显式追溯标识）。
+        Object explicit = body == null ? null : body.get("requestKey");
+        String requestKey = explicit == null || String.valueOf(explicit).isBlank()
+                ? "admin-refund-" + orderId
+                : "admin-refund-" + orderId + "-" + String.valueOf(explicit).trim();
         Long refundId = paymentService.requestRefund(Long.parseLong(orderId), operator,
                 body == null ? null : String.valueOf(body.get("reason")), requestKey);
         return success(Map.of("refundId", String.valueOf(refundId)));

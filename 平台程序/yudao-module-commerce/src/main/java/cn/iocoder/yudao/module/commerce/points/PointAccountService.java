@@ -28,7 +28,9 @@ import static cn.iocoder.yudao.module.commerce.enums.ErrorCodeConstants.POINTS_I
  * - 预留（可用→预留）与释放只做账户内转移，总余额不变，因此不写流水；
  * - 总余额不变量：available + reserved = 初始值 + Σ流水 delta；
  * - idempotencyKey 命中时直接返回既有流水，不重复记账。
- */
+  * <p>[审计 raw/03 C-37] platform/platform-wallet 下存在同名类（迁移移植产物）：语义不同
+ *（本类为 commerce 冻结链路实现；wallet 版为 B 端活跃实现），跨包排障时注意区分。
+*/
 @Slf4j
 @Service
 public class PointAccountService {

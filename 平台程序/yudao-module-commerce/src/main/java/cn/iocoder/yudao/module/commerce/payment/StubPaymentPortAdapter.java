@@ -45,9 +45,10 @@ public class StubPaymentPortAdapter implements PaymentPort {
     /**
      * 自动结算开关（安全加固）：只有显式开启时，未注入剧本的查单才默认返回 {@code SUCCEEDED}。
      * 生产基线（pg/prod）默认关闭，避免开发替身把未支付订单查成已支付并触发自动到账。
-     * 字段初值 true 兼容手工 new 的合同测试；Spring 装配时按配置覆盖。
+     * 字段初值 true 仅兼容手工 new 的合同测试；Spring 缺省值为 false（审计 raw/03 C-8）：
+     * provider=stub 且漏配本键的环境不得自动到账，需要自动结算的环境（zsdev）必须显式配置 true。
      */
-    @Value("${zhongshu.commerce.payment.stub-auto-settle:true}")
+    @Value("${zhongshu.commerce.payment.stub-auto-settle:false}")
     private boolean stubAutoSettle = true;
 
     /** 查单剧本：orderNo → state（SUCCEEDED/PENDING/...）；测试与运维注入 */

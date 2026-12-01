@@ -53,11 +53,11 @@ public class PointAdminController {
             vo.setLedgerId(String.valueOf(row.id()));
             vo.setUserId(String.valueOf(row.userId()));
             vo.setType(row.type());
-            vo.setDelta((int) row.delta());
-            vo.setBalanceAfter((int) (row.availableAfter() + row.reservedAfter()));
+            vo.setDelta(row.delta());
+            vo.setBalanceAfter(row.availableAfter() + row.reservedAfter());
             vo.setBizType(row.bizType());
             vo.setBizId(row.bizId());
-            vo.setCreatedAt(java.time.LocalDateTime.ofInstant(row.createTime(), java.time.ZoneOffset.UTC));
+            vo.setCreatedAt(java.time.LocalDateTime.ofInstant(row.createTime(), java.time.ZoneId.of("Asia/Shanghai")));
             return vo;
         }).toList());
         return success(result);

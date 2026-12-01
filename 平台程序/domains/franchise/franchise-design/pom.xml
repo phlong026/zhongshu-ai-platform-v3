@@ -37,6 +37,13 @@
             <version>${revision}</version>
             <scope>test</scope>
         </dependency>
+        <!-- BE-T15：OrgScope 注册的 PG 集成测试复用加盟域测试基建（FranchisePgIntegrationTest/FranchiseFixture） -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>yudao-domain-franchise-test-support</artifactId>
+            <version>${revision}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>cn.iocoder.boot</groupId>
             <artifactId>yudao-domain-franchise-api</artifactId>

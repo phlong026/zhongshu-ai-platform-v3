@@ -66,9 +66,10 @@ public class RechargePaymentService {
      * 与 StubPaymentPortAdapter 同源开关：关闭时禁止 stub 通道的任何自动到账
      * （补偿查单、通知、管理端对账、到账事务全部拒绝）。
      *
-     * <p>生产基线（pg/prod）默认关闭，zsdev 显式开启；字段初值 true 兼容手工 new 的合同测试。
-     */
-    @Value("${zhongshu.commerce.payment.stub-auto-settle:true}")
+     * <p>生产基线（pg/prod）默认关闭，zsdev 显式开启；字段初值 true 仅兼容手工 new 的合同测试；
+     * Spring 缺省值为 false（审计 raw/03 C-8）：provider=stub 且漏配本键的环境不得自动到账，
+     * 需要自动结算的环境（zsdev）必须显式配置 stub-auto-settle=true。 */
+    @Value("${zhongshu.commerce.payment.stub-auto-settle:false}")
     private boolean stubAutoSettle = true;
 
     /**
@@ -732,10 +733,11 @@ public class RechargePaymentService {
 
     private void markInbox(String eventId, String status, String error) {
         // T13-22：channel 过滤条件同样取自 paymentPort.channel()，防止 stub/real 切换时误改他渠道 Inbox
+        // [审计 raw/03 C-07] retry_count 只在失败时累加：成功处理的 inbox 不消耗补偿重试配额口径。
         jdbcTemplate.update(
                 "UPDATE payment_notification_inbox SET process_status = ?, last_error = ?, "
-                        + "retry_count = retry_count + 1, update_time = now() WHERE channel = ? AND event_id = ?",
-                status, error, paymentPort.channel(), eventId);
+                        + "retry_count = retry_count + ?, update_time = now() WHERE channel = ? AND event_id = ?",
+                status, error, "FAILED".equals(status) ? 1 : 0, paymentPort.channel(), eventId);
     }
 
     /** 补偿一：重投失败 Inbox（重放事件；同幂等链不重复改变事实）。
@@ -940,18 +942,34 @@ public class RechargePaymentService {
     public Long requestRefund(long orderId, String operator, String reason, String requestKey) {
         // 受理事务：锁订单与账户 → 校验 → 全额预留
         Long refundId = txTemplate.execute(status -> {
-            // 幂等重放优先：同 requestKey 直接返回既有退款单（在订单状态守卫之前）
-            List<Long> existingRows = jdbcTemplate.query(
-                    "SELECT id FROM refund_order WHERE refund_request_key = ?",
-                    (rs, i) -> rs.getLong("id"), requestKey);
+            // 幂等重放优先：同 requestKey 直接返回既有退款单（在订单状态守卫之前）。
+            // [审计 raw/03 C-14] 例外：渠道终态失败（channel_state=FAILED 且预留已 RELEASED）的
+            // 退款单不得永久锁死受理入口——原键保留失败历史（UNIQUE(request_key) 不动），
+            // 以派生新键 "-retry-<id>" 重开一次受理；订单状态守卫与 priorRefunds 检查照常生效，
+            // 新单创建失败时预留照常回滚，不会出现双预留。
+            String effectiveKey = requestKey;
+            List<Map<String, Object>> existingRows = jdbcTemplate.query(
+                    "SELECT id, channel_state, point_reversal_state FROM refund_order WHERE refund_request_key = ?",
+                    (rs, i) -> Map.of("id", rs.getLong("id"),
+                            "channel_state", String.valueOf(rs.getString("channel_state")),
+                            "point_reversal_state", String.valueOf(rs.getString("point_reversal_state"))),
+                    requestKey);
             if (!existingRows.isEmpty()) {
-                return existingRows.get(0);
+                Map<String, Object> prior = existingRows.get(0);
+                boolean terminalFailed = "FAILED".equals(prior.get("channel_state"))
+                        && "RELEASED".equals(prior.get("point_reversal_state"));
+                if (!terminalFailed) {
+                    return (Long) prior.get("id");
+                }
+                effectiveKey = requestKey + "-retry-" + IdWorker.getId();
+                log.info("[requestRefund][order={}] 原退款单 {} 渠道终态失败，以派生键重开受理: {}",
+                        orderId, prior.get("id"), effectiveKey);
             }
             Map<String, Object> order = jdbcTemplate.queryForMap(
                     "SELECT id, order_no, user_id, amount_cents, base_points, bonus_points, "
                             + "payment_state, fulfillment_state FROM recharge_order "
                             + "WHERE id = ? AND deleted = FALSE FOR UPDATE", orderId);
-            var lockedReplay = jdbcTemplate.queryForList("SELECT id FROM refund_order WHERE refund_request_key=?",Long.class,requestKey);
+            var lockedReplay = jdbcTemplate.queryForList("SELECT id FROM refund_order WHERE refund_request_key=?",Long.class,effectiveKey);
             if (!lockedReplay.isEmpty()) return lockedReplay.get(0);
             if (!"SUCCEEDED".equals(order.get("payment_state"))
                     || !"CREDITED".equals(order.get("fulfillment_state"))) {
@@ -992,7 +1010,7 @@ public class RechargePaymentService {
                     "INSERT INTO refund_order (id, order_id, refund_request_key, amount_cents, "
                             + "channel_state, point_reversal_state, reserved_base, reserved_bonus, "
                             + "operator_id, reason, channel_refund_id) VALUES (?, ?, ?, ?, 'CREATED', 'RESERVED', ?, ?, ?, ?, ?)",
-                    id, orderId, requestKey, ((Number) order.get("amount_cents")).longValue(),
+                    id, orderId, effectiveKey, ((Number) order.get("amount_cents")).longValue(),
                     basePoints, bonusPoints, operator, reason, "refund-" + id);
             return id;
         });

@@ -1,4 +1,8 @@
 #!/bin/bash
+# [归档说明 2026-12-01] 本脚本是 A 端（yudao-server）的旧手动部署路径，仅存档参考；
+# 正式发布入口见 deploy/platform/（ops.py backup/migrate/start/rollback）与
+# CI paired-release 操练流程。不要用本脚本部署 B（yudao-platform-server）。
+# 审计出处：docs/full-stack-audit-20261201 raw/04 C-13。
 set -e
 
 DATE=$(date +%Y%m%d%H%M)

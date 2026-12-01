@@ -2,6 +2,8 @@ package cn.iocoder.yudao.module.platform.identity.controller.admin;
 
 import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.ratelimiter.core.annotation.RateLimiter;
+import cn.iocoder.yudao.framework.ratelimiter.core.keyresolver.impl.ClientIpRateLimiterKeyResolver;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.platform.identity.FranchiseAccountAuthService;
 import cn.iocoder.yudao.module.platform.identity.StaffSmsLoginService;
@@ -65,6 +67,9 @@ public class PlatformAuthController {
 
     @PostMapping("/account/login")
     @PermitAll
+    // [2026-12-01 安全整改，审计 raw/01 C9] 密码锁定是 per-user 的（5 次/15 分钟），无 IP 限流时
+    // 攻击者可周期性重锁任意老板账号或对海量账号低速喷洒。与 C 端 AppAuthController 同口径。
+    @RateLimiter(time = 60, count = 30, keyResolver = ClientIpRateLimiterKeyResolver.class)
     @ApiAccessLog(requestEnable = false, responseEnable = false)
     @Operation(summary = "加盟商账号密码登录；初始密码首次使用时强制修改")
     public CommonResult<AccountLoginRespVO> accountLogin(@Valid @RequestBody AccountLoginReqVO req) {
@@ -91,6 +96,8 @@ public class PlatformAuthController {
     @PostMapping("/wechat-login")
     @ApiAccessLog(requestEnable = false, responseEnable = false)
     @PermitAll
+    // [2026-12-01 安全整改，审计 raw/01 C9] code2session 是微信侧计费/限频调用，需挡 IP 级滥用。
+    @RateLimiter(time = 60, count = 30, keyResolver = ClientIpRateLimiterKeyResolver.class)
     @Operation(summary = "小程序员工微信登录")
     public CommonResult<WechatLoginRespVO> wechatLogin(@Valid @RequestBody WechatLoginReqVO req) {
         LoginPolicy.require(req.getConsent(), req.getLoginVersion());
@@ -106,6 +113,9 @@ public class PlatformAuthController {
 
     @PostMapping("/sms/send")
     @PermitAll
+    // [2026-12-01 安全整改，审计 raw/01 C9] 手机号维度的 60s/日限流已有；IP 维度收紧到 10 次/分，
+    // 防止单一来源对大量手机号轮喷验证码（短信轰炸/费用面）。
+    @RateLimiter(time = 60, count = 10, keyResolver = ClientIpRateLimiterKeyResolver.class)
     @Operation(summary = "发送登录短信验证码（60s 一条、每日上限，内置限流）")
     public CommonResult<Boolean> sendSmsCaptcha(@Valid @RequestBody SmsCaptchaSendReqVO req) {
         staffSmsLoginService.sendCaptcha(req.getMobile());
@@ -114,6 +124,8 @@ public class PlatformAuthController {
 
     @PostMapping("/sms/login")
     @PermitAll
+    // [2026-12-01 安全整改，审计 raw/01 C9] 验证码一次性（错 5 次作废）已限手机号维度；IP 维度防扫号。
+    @RateLimiter(time = 60, count = 30, keyResolver = ClientIpRateLimiterKeyResolver.class)
     @Operation(summary = "小程序员工手机号验证码登录")
     public CommonResult<SmsLoginRespVO> smsLogin(@Valid @RequestBody SmsLoginReqVO req) {
         WechatLoginResult result = staffSmsLoginService.login(req.getMobile(), req.getCaptcha());

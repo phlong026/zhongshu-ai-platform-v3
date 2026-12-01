@@ -58,6 +58,9 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
         note varchar(500),author_user_id bigint NOT NULL,create_time timestamptz NOT NULL DEFAULT now(),update_time timestamptz NOT NULL DEFAULT now())
       """);
 
+  // BE-T13：fr_fin_* 注册 OrgScope 后，mapper 走的服务调用（payments/refunds）需挂当前工作身份；
+  // 离职交接用例内部会按岗位切换覆盖此默认值。
+  currentPost.use(post);
  }
  private FinWorkbenchService.BookCommand bookCommand(String name){return new FinWorkbenchService.BookCommand(name,bookCustomer,null);}
  private void linkBook(long book,long project,String key){

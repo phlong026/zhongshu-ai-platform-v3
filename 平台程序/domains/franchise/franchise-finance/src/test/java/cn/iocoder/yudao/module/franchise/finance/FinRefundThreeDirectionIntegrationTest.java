@@ -408,7 +408,8 @@ class FinRefundThreeDirectionIntegrationTest extends FranchisePgIntegrationTest 
         long fundId = as(financeA, () -> abnormalFundService.register(financeA, idem(),
                 new FinAbnormalFundService.RegisterCommand("客户收款", 600_000L, "王某",
                         projectId, null, "基础完成后", null, "bank", null, "原单缺失待补", null)));
-        FinAbnormalFundDO fund = abnormalFundMapper.selectById(fundId);
+        // BE-T13：fr_fin_abnormal_fund 注册 OrgScope 后，mapper 读与服务调用同款挂当前工作身份
+        FinAbnormalFundDO fund = as(financeA, () -> abnormalFundMapper.selectById(fundId));
         assertThat(fund.getStatus()).isEqualTo(FinAbnormalFundDO.STATUS_PENDING_LINK);
         assertThat(fund.getBusinessDate()).isNull();
 
@@ -450,7 +451,7 @@ class FinRefundThreeDirectionIntegrationTest extends FranchisePgIntegrationTest 
         asRun(financeA, () -> abnormalFundService.link(financeA, fundId, "receipt", receiptId));
         assertError(() -> asRun(financeA, () -> abnormalFundService.link(financeA, fundId, "receipt", receiptId)),
                 ABNORMAL_FUND_ALREADY_LINKED);
-        assertThat(abnormalFundMapper.selectById(fundId).getStatus()).isEqualTo(FinAbnormalFundDO.STATUS_LINKED);
+        assertThat(as(financeA, () -> abnormalFundMapper.selectById(fundId)).getStatus()).isEqualTo(FinAbnormalFundDO.STATUS_LINKED);
         long second = as(financeA, () -> abnormalFundService.register(financeA, idem(),
                 new FinAbnormalFundService.RegisterCommand("客户收款", 600_000L, null,
                         projectId, null, null, null, "bank", "ABN-TXN-2", "第二笔待关联", null)));
@@ -472,7 +473,7 @@ class FinRefundThreeDirectionIntegrationTest extends FranchisePgIntegrationTest 
         // 作废幂等 + R2 P2-5：已作废行让出同号（部分唯一索引排除已作废）——作废 ABN-TXN-2 持有者后同号重登成功
         asRun(financeA, () -> abnormalFundService.void_(financeA, fundId, "事实误录"));
         asRun(financeA, () -> abnormalFundService.void_(financeA, fundId, "重复作废无二次效果"));
-        assertThat(abnormalFundMapper.selectById(fundId).getStatus()).isEqualTo(FinAbnormalFundDO.STATUS_VOIDED);
+        assertThat(as(financeA, () -> abnormalFundMapper.selectById(fundId)).getStatus()).isEqualTo(FinAbnormalFundDO.STATUS_VOIDED);
         asRun(financeA, () -> abnormalFundService.void_(financeA, second, "让出流水号"));
         long reregistered = as(financeA, () -> abnormalFundService.register(financeA, idem(),
                 new FinAbnormalFundService.RegisterCommand("客户收款", 600_000L, null,

@@ -131,6 +131,7 @@ public class UserController {
     }
 
     @GetMapping({"/list-all-simple", "/simple-list"})
+    @PreAuthorize("@ss.hasPermission('system:user:query')") // 审计 raw/02 C4（数据范围过滤仍在 DeptDataPermissionRule 生效）
     @Operation(summary = "获取用户精简信息列表", description = "只包含被开启的用户，主要用于前端的下拉选项")
     public CommonResult<List<UserSimpleRespVO>> getSimpleUserList(
             @RequestParam(value = "deptId", required = false) Long deptId) {
@@ -216,17 +217,7 @@ public class UserController {
                 Collections.singletonList(user), deptMap)));
     }
 
-    @GetMapping("/list-by-nickname")
-    @Operation(summary = "按昵称模糊搜索用户精简信息", description = "用于加好友等场景；免鉴权；当前仅按昵称匹配")
-    @Parameter(name = "nickname", description = "昵称关键词", required = true, example = "芋道")
-    public CommonResult<List<UserSimpleRespVO>> getSimpleUserListByNickname(@RequestParam("nickname") String nickname) {
-        if (StrUtil.isBlank(nickname)) {
-            return success(Collections.emptyList());
-        }
-        // 拼接数据
-        List<AdminUserDO> list = userService.getUserListByNickname(nickname.trim());
-        Map<Long, DeptDO> deptMap = deptService.getDeptMap(convertList(list, AdminUserDO::getDeptId));
-        return success(UserConvert.INSTANCE.convertSimpleList(list, deptMap));
-    }
+    // [2026-12-01 清理，审计 raw/02 C4/D] /list-by-nickname 为上游 IM“加好友”场景遗留死端点
+    //（免鉴权枚举用户），本仓无任何调用方，admin-ui 的包装函数亦无使用，随审计一并删除。
 
 }

@@ -10,10 +10,10 @@ import java.util.List;
 public class AppPointAccountRespVO {
 
     @Schema(description = "可用设计点（任务只扣可用点）")
-    private Integer availablePoints;
+    private Long availablePoints;
 
     @Schema(description = "预留设计点（退款预留等，总余额 = 可用 + 预留）")
-    private Integer reservedPoints;
+    private Long reservedPoints;
 
     @Schema(description = "账户版本号（并发乐观锁展示用）")
     private Long version;
