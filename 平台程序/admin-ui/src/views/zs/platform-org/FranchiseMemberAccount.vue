@@ -268,7 +268,7 @@ function open(asBoss: boolean) {
   bossMode.value = asBoss
   identityGeneration = postGeneration()
   visible.value = true
-  void loadOptions()
+  if (!asBoss) void loadOptions()
 }
 
 async function searchCandidates() {
