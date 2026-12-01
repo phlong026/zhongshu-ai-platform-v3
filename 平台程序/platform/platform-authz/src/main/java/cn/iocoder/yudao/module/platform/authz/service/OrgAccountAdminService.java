@@ -43,19 +43,33 @@ public class OrgAccountAdminService {
                           boolean resetAllowed,String blockedReason) { }
     private record Owner(long userId,String loginName,String ownerName) { }
 
-    private Owner owner(long orgId,boolean lock) {
+    private Owner owner(long orgId,boolean lock) { return owner(orgId, null, lock); }
+
+    private Owner owner(long orgId, Long targetUserId, boolean lock) {
         var org=orgDirectoryService.detail(orgId).organization();
         if (!"store".equals(org.orgType()) || "DELETED".equals(org.status()))
             throw new ServiceException(400,"请选择未删除的加盟门店");
-        var result=jdbc.query("""
+        String base = """
                 SELECT a.user_id,a.login_name,a.owner_name FROM pf_franchise_account a
                 JOIN system_users u ON u.id=a.user_id AND u.tenant_id=a.tenant_id AND u.deleted=0
-                WHERE a.tenant_id=? AND a.org_id=? AND a.account_type='BOSS'
-                ORDER BY a.created_at,a.account_id LIMIT 1
-                """+(lock?" FOR UPDATE OF u,a":""),
-                (r,n)->new Owner(r.getLong(1),r.getString(2),r.getString(3)),
-                TenantContextHolder.getRequiredTenantId(),orgId);
-        if(result.isEmpty())throw new ServiceException(404,"该组织没有可管理的加盟商账号");
+                WHERE a.tenant_id=? AND a.org_id=?
+                """;
+        String filter = targetUserId == null
+                ? " AND a.account_type='BOSS' "
+                : """
+                  AND a.user_id=? AND a.account_type IN ('BOSS','STAFF')
+                  AND (a.account_type='BOSS' OR EXISTS(
+                    SELECT 1 FROM pf_staff_post p WHERE p.org_id=a.org_id AND p.user_id=a.user_id
+                      AND p.role_code='boss' AND p.status='ACTIVE'))
+                  """;
+        String sql = base + filter + " ORDER BY (a.account_type='BOSS') DESC,a.created_at,a.account_id LIMIT 1"
+                + (lock ? " FOR UPDATE OF u,a" : "");
+        var mapper = (org.springframework.jdbc.core.RowMapper<Owner>) (r,n) ->
+                new Owner(r.getLong(1),r.getString(2),r.getString(3));
+        var result = targetUserId == null
+                ? jdbc.query(sql, mapper, TenantContextHolder.getRequiredTenantId(), orgId)
+                : jdbc.query(sql, mapper, TenantContextHolder.getRequiredTenantId(), orgId, targetUserId);
+        if(result.isEmpty())throw new ServiceException(404,"该组织没有可管理的老板账号");
         return result.get(0);
     }
     private String blocked(Owner owner,long actor) {
@@ -67,18 +81,31 @@ public class OrgAccountAdminService {
                 """,Boolean.class,owner.userId(),TenantContextHolder.getRequiredTenantId());
         return Boolean.TRUE.equals(administrator)?"该账号同时具有平台超级管理员权限，请通过系统用户管理处理":"";
     }
-    public Account account(long orgId,long actor) {
-        Owner owner=owner(orgId,false);
+    public Account account(long orgId,long actor) { return account(orgId, null, actor); }
+
+    public Account account(long orgId, Long targetUserId, long actor) {
+        Owner owner=owner(orgId,targetUserId,false);
         List<String> related=jdbc.queryForList("""
                 SELECT DISTINCT d.name FROM pf_franchise_account a JOIN system_dept d ON d.id=a.org_id
                 WHERE a.tenant_id=? AND d.tenant_id=a.tenant_id AND d.deleted=0
-                  AND a.user_id=? AND a.account_type='BOSS' ORDER BY d.name
+                  AND a.user_id=? ORDER BY d.name
                 """,String.class,TenantContextHolder.getRequiredTenantId(),owner.userId());
         String reason=blocked(owner,actor);
         return new Account(owner.loginName(),owner.ownerName(),related,reason.isEmpty(),reason);
     }
     @Transactional(rollbackFor=Exception.class)
     public void reset(long orgId,long actor,String password,String confirmedName,String reason,String requestKey) {
+        reset(orgId, null, actor, password, confirmedName, reason, requestKey);
+    }
+
+    @Transactional(rollbackFor=Exception.class)
+    public void resetForUser(long orgId,long targetUserId,long actor,String password,String confirmedName,
+                             String reason,String requestKey) {
+        reset(orgId, targetUserId, actor, password, confirmedName, reason, requestKey);
+    }
+
+    @Transactional(rollbackFor=Exception.class)
+    public void reset(long orgId,Long targetUserId,long actor,String password,String confirmedName,String reason,String requestKey) {
         if(password==null || !password.matches("[\\x21-\\x7E]{8,32}")
                 || !password.matches(".*[A-Za-z].*") || !password.matches(".*[0-9].*"))
             throw new ServiceException(400,"密码需为8至32位，包含字母和数字，不含空格");
@@ -89,18 +116,21 @@ public class OrgAccountAdminService {
         if(!org.orgName().equals(confirmedName))throw new ServiceException(400,"组织名称确认不一致");
         long tenant=TenantContextHolder.getRequiredTenantId();
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,tenant+":"+requestKey);
-        var prior=jdbc.queryForList("SELECT org_id,actor_id,action,reason FROM pf_org_admin_audit WHERE tenant_id=? AND request_key=?",tenant,requestKey);
+        var prior=jdbc.queryForList("SELECT org_id,actor_id,action,reason,target_user_id FROM pf_org_admin_audit WHERE tenant_id=? AND request_key=?",tenant,requestKey);
         if(!prior.isEmpty()) {
             var p=prior.get(0);
+            Object oldTarget=p.get("target_user_id");
             if(((Number)p.get("org_id")).longValue()!=orgId || ((Number)p.get("actor_id")).longValue()!=actor
-                    || !"reset-password".equals(p.get("action")) || !reason.trim().equals(p.get("reason")))
+                    || !"reset-password".equals(p.get("action")) || !reason.trim().equals(p.get("reason"))
+                    || (targetUserId == null ? oldTarget != null
+                        : oldTarget == null || ((Number)oldTarget).longValue()!=targetUserId))
                 throw new ServiceException(409,"请求编号已用于其他操作");
             return;
         }
-        Owner preview=owner(orgId,false);
+        Owner preview=owner(orgId,targetUserId,false);
         // 与首次改密登录保持相同的锁顺序，避免旧初始密码登录覆盖管理员重置结果。
         jdbc.queryForList("SELECT user_id FROM pf_staff_password_policy WHERE tenant_id=? AND user_id=? FOR UPDATE",tenant,preview.userId());
-        Owner owner=owner(orgId,true);
+        Owner owner=owner(orgId,targetUserId,true);
         if(owner.userId()!=preview.userId())throw new ServiceException(409,"账号归属已改变，请重新打开组织详情");
         String denied=blocked(owner,actor);
         if(!denied.isEmpty())throw new ServiceException(403,denied);
@@ -118,8 +148,9 @@ public class OrgAccountAdminService {
         walletSessions.ifAvailable(s->s.revokeForUserOrgs(owner.userId(),orgIds));
         events.publishEvent(new PasswordResetTokenKeys(keys));
         jdbc.update("""
-                INSERT INTO pf_org_admin_audit(id,tenant_id,org_id,actor_id,action,reason,request_key)
-                VALUES(?,?,?,?,'reset-password',?,?)
-                """,UUID.randomUUID().toString(),tenant,orgId,actor,reason.trim(),requestKey);
+                INSERT INTO pf_org_admin_audit(id,tenant_id,org_id,actor_id,action,reason,request_key,target_user_id)
+                VALUES(?,?,?,?,'reset-password',?,?,?)
+                """,UUID.randomUUID().toString(),tenant,orgId,actor,reason.trim(),requestKey,targetUserId);
     }
+
 }
