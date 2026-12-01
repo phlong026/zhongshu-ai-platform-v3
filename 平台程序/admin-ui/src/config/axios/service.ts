@@ -270,10 +270,12 @@ service.interceptors.response.use(
 )
 
 const refreshToken = async () => {
+  // [审计 raw/02 补充，Codex 评审 D3] refreshToken 改走请求体：查询参数会进入访问日志、
+  // 浏览器历史与代理日志（后端也已不再从查询参数读取令牌）。
   return await axios.post(
-    base_url + '/system/auth/refresh-token?refreshToken=' + getRefreshToken(),
-    undefined,
-    { headers: { 'tenant-id': getTenantId() } }
+    base_url + '/system/auth/refresh-token',
+    'refreshToken=' + encodeURIComponent(getRefreshToken()),
+    { headers: { 'tenant-id': getTenantId(), 'Content-Type': 'application/x-www-form-urlencoded' } }
   )
 }
 const handleAuthorized = () => {
