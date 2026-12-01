@@ -287,7 +287,8 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 .hasMessageContaining("当前岗位");
     }
 
-
+    @Test
+    void bossCanReadButCannotConfirmEvenWithAForgedFinanceRole() {
         var cmd=command(accounting.get(finance,project));
         var boss=fixture.post(finance.orgId(),"boss",null);directory(boss);actor(boss);
         assertThat(accounting.get(boss,project)).containsEntry("canConfirm",false);

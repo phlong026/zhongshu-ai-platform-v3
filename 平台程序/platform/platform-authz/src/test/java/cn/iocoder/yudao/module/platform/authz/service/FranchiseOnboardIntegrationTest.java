@@ -72,6 +72,7 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
 
     @BeforeEach
     void setup() {
+        jdbc.execute("CREATE TABLE IF NOT EXISTS system_users(id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, nickname VARCHAR(128), mobile VARCHAR(32), username VARCHAR(64), status INT DEFAULT 0, deleted INT2 DEFAULT 0)");
         registeredCompanies.events.clear();
         registeredCompanies.fail = false;
         TenantContextHolder.setTenantId(IDS.incrementAndGet());
