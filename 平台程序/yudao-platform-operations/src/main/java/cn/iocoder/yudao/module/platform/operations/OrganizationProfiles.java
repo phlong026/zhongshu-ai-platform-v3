@@ -121,7 +121,9 @@ public class OrganizationProfiles {
         var oldPosts=posts.listActivePostsInOrg(org,"boss");
         // 总部守卫已通过；先建立接任身份，再撤旧身份，避免移除组织最后一个管理岗位。
         posts.assignPostInOrg(target,org,"boss",null,actor.userId());
-        for(var post:oldPosts)if(post.getUserId()!=target)posts.revokePostForHeadquarters(post.getId(),actor.userId());
+        // 仅撤销原主联系人的老板身份；其他共同老板继续保留，不因主联系人变更而被连带撤权。
+         for(var post:oldPosts)if(post.getUserId()==owner.userId() && post.getUserId()!=target)
+             posts.revokePostForHeadquarters(post.getId(),actor.userId());
         jdbc.update("UPDATE pf_franchise_account SET user_id=?,owner_name=? WHERE account_id=? AND tenant_id=?",target,String.valueOf(candidates.get(0).get("nickname")),owner.accountId(),actor.tenantId());
         jdbc.update("INSERT INTO pf_org_profile(tenant_id,org_id,version,updated_by) VALUES(?,?,?,?) ON CONFLICT(tenant_id,org_id) DO UPDATE SET version=excluded.version,updated_by=excluded.updated_by,updated_at=now()",actor.tenantId(),org,before.version()+1,actor.userId());
         sessions.ifAvailable(s->{s.revokeForUserOrgs(owner.userId(),List.of(org));s.revokeForUserOrgs(target,List.of(org));});
