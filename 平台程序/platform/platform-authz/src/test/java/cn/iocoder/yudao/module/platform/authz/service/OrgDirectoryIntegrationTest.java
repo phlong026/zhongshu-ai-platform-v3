@@ -51,6 +51,10 @@ class OrgDirectoryIntegrationTest extends PlatformPgIntegrationTest {
         tenant=IDS.incrementAndGet();org=tenant*100;
         TenantContextHolder.setTenantId(tenant);
         jdbc.execute("ALTER TABLE system_dept ADD COLUMN IF NOT EXISTS update_time timestamptz DEFAULT now()");
+        // The onboarding suite can create the same minimal table first in the shared test database.
+        jdbc.execute("CREATE TABLE IF NOT EXISTS system_users(id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, nickname VARCHAR(128), mobile VARCHAR(32), username VARCHAR(64), status INT DEFAULT 0, deleted INT2 DEFAULT 0)");
+        jdbc.execute("ALTER TABLE system_users ADD COLUMN IF NOT EXISTS password VARCHAR(100)");
+        jdbc.execute("ALTER TABLE system_users ADD COLUMN IF NOT EXISTS update_time timestamptz");
         jdbc.execute("ALTER TABLE system_role ADD COLUMN IF NOT EXISTS deleted int2 DEFAULT 0");
         jdbc.execute("CREATE TABLE IF NOT EXISTS system_user_role(id bigserial PRIMARY KEY,user_id bigint,role_id bigint,deleted int2 DEFAULT 0)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS system_oauth2_refresh_token(id bigserial PRIMARY KEY,tenant_id bigint,user_id bigint,user_type int)");
@@ -225,6 +229,7 @@ class OrgDirectoryIntegrationTest extends PlatformPgIntegrationTest {
         jdbc.update("INSERT INTO system_oauth2_refresh_token(tenant_id,user_id,user_type) VALUES(?,?,2)",tenant,org+1);
         accounts.reset(org,1,"TestOwner321!","验收门店","加盟商申请","reset-once");
         String hash=jdbc.queryForObject("SELECT password FROM system_users WHERE id=?",String.class,org+1);
+        assertThat(jdbc.queryForObject("SELECT update_time IS NOT NULL FROM system_users WHERE id=?",Boolean.class,org+1)).isTrue();
         accounts.reset(org,1,"TestOwner321!","验收门店","加盟商申请","reset-once");
         assertThat(hash).startsWith("$2a$10$");
         assertThat(new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().matches("TestOwner321!",hash)).isTrue();

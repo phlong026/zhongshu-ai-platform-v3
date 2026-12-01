@@ -295,6 +295,24 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test
+    void headquartersCannotRestoreBossStatusForAnEmployeeWithoutBossHistory() {
+        var primary = open("恢复边界主联系人", "13800101242");
+        long store = primary.orgId();
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        addDepartment(store, tenant, "恢复边界门店");
+        long team = orgs.createTeam(store, null, "业务部", "sales");
+        addDepartment(team, tenant, "业务部");
+        var employee = staffAccounts.openNewFromHeadquarters(store, "普通业务员", "13900101242", "sales", team, 99);
+        persistUser(employee.userId(), employee.name(), employee.mobile());
+        assertThatThrownBy(() -> staffAccounts.setBossStatusFromHeadquarters(store, employee.userId(), true,
+                "尝试恢复无历史的老板身份", "never-boss-" + store, 99))
+                .hasMessageContaining("不是本门店老板");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM pf_staff_post WHERE org_id=? AND user_id=? AND role_code='boss'
+                """, Long.class, store, employee.userId())).isZero();
+    }
+
+    @Test
     void headquartersCanSuspendRestoreCoOwnersAndProtectPrimaryAndLastBoss() {
         var primary = open("生命周期主联系人", "13800101241");
         long store = primary.orgId();
