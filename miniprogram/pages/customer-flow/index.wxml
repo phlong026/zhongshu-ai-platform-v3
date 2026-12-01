@@ -87,8 +87,8 @@
         </view>
         <view wx:if="{{step.code==='INVITATION'&&invitation}}" class="flow-card">
           <view class="flow-fact"><text>约定到店</text><text>{{invitation.appointmentText||'未约定'}}</text></view>
-          <view class="flow-fact"><text>实际到店</text><text>{{invitation.actualText||(step.canWrite?'尚未讲解（完成第 2 步即记录）':'未到店')}}</text></view>
-          <text wx:if="{{invitation.overdue}}" class="flow-muted">已过约定时间客户未进店：请在下方更新约定时间，或按实际情况标记流失。</text>
+          <view class="flow-fact"><text>实际到店</text><text>{{invitation.actualText||'到店待确认'}}</text></view>
+          <text wx:if="{{invitation.overdue}}" class="flow-muted">已过约定时间，实际到店待确认。请先核实客户情况，再决定是否改期。</text>
         </view>
         <view class="flow-card flow-form">
           <view class="flow-dates">
