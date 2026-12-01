@@ -65,7 +65,9 @@ public interface RedisKeyConstants {
      * <p>
      * 由于动态过期时间，使用 RedisTemplate 操作
      */
-    String OAUTH2_ACCESS_TOKEN = "oauth2_access_token:%s";
+    // v2（审计 raw/02 补充 D3）：refresh 合成访问令牌的路径已删除；换 key 使历史遗留的合成缓存条目
+    //（refresh 记录的 30 天有效期）立即失效。真实令牌在 DB 均有记录，请求会回源重建缓存，无需重新登录。
+    String OAUTH2_ACCESS_TOKEN = "oauth2_access_token:v2:%s";
 
     /**
      * 站内信模版的缓存

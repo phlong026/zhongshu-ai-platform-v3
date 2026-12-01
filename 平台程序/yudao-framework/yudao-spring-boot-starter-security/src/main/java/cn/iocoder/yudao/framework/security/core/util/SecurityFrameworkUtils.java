@@ -35,16 +35,15 @@ public class SecurityFrameworkUtils {
      *
      * @param request 请求
      * @param headerName 认证 Token 对应的 Header 名字
-     * @param parameterName 认证 Token 对应的 Parameter 名字
+     * @param parameterName 认证 Token 对应的 Parameter 名字（已不再读取，保留参数兼容既有调用方签名）
      * @return 认证 Token
      */
     public static String obtainAuthorization(HttpServletRequest request,
                                              String headerName, String parameterName) {
-        // 1. 获得 Token。优先级：Header > Parameter
+        // 1. 获得 Token。[审计 raw/02 补充，Codex 评审 D3/C7] 只认 Header：查询参数携带的令牌会进入
+        // 访问日志、浏览器历史与代理日志（原参数回退仅服务于已移除的 jmreport 与 WebSocket 握手场景）。
+        // 资产下载等业务票据走各自控制器的一次性参数，不经 Spring Security，不受影响。
         String token = request.getHeader(headerName);
-        if (StrUtil.isEmpty(token)) {
-            token = request.getParameter(parameterName);
-        }
         if (!StringUtils.hasText(token)) {
             return null;
         }
