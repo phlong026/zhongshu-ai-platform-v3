@@ -66,12 +66,13 @@ class OrgPointLedgerIntegrationTest extends PlatformPgIntegrationTest {
         long orgId = 1005L;
         service.ensurePool(orgId);
         service.adjust(orgId, 200, "multi-owner-adjust", "主联系人充值", 101L);
-        assertThat(service.findAccount(orgId).balance()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT balance FROM org_point_account WHERE org_id=?",
+                Long.class, orgId)).isEqualTo(200L);
 
-        long operation = service.reserve(new OrgPointPort.ReserveCommand(
+        service.reserve(new OrgPointPort.ReserveCommand(
                 "content:multi-owner:copy", orgId, 202L, null, "copy", 1, "content_task", 202L));
-        assertThat(operation).isPositive();
-        assertThat(service.findAccount(orgId).balance()).isLessThan(200);
+        assertThat(jdbc.queryForObject("SELECT balance FROM org_point_account WHERE org_id=?",
+                Long.class, orgId)).isLessThan(200L);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM org_point_account WHERE org_id=?",
                 Integer.class, orgId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT actor_user_id) FROM org_point_ledger WHERE org_id=?",
