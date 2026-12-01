@@ -13,6 +13,8 @@ const USER_KEY = 'zs-api-user-v1';
 const DEFAULT_BASE = require('../config/env').API_BASE;
 const runtimeBase = require('./runtime-base');
 const TIMEOUT = 15000;
+// [审计 raw/05 补充，Codex 评审 D12] 上传（大文件/弱网）独立默认上限；opts.timeout 可调（120s 封顶）
+const UPLOAD_TIMEOUT = 60000;
 // M02-T01/I05：岗位失效错误码（后端 PlatformAuthzErrorCodes.POST_NOT_USABLE 1_103_000_002）
 // ——token 仍有效而当前岗位被撤/组织停用，与账号失效（401）分属不同恢复路径
 const POST_INVALID_CODE = 1103000002;
@@ -252,7 +254,11 @@ function refreshSession(generation) {
           return;
         }
         const code = body && body.code !== undefined ? body.code : res.statusCode;
-        if (res.statusCode >= 500 || res.statusCode === 429 || Number(code) >= 500 && Number(code) < 600) {
+        // [审计 raw/05 补充，Codex 评审 D12] 404 与 5xx/429 同类：多为后端滚动发布或网关缺路由，
+        // 凭据本身大概率仍有效——保留会话进入可重试态；只有后端明确拒绝（当前 400/401 口径）
+        // 才清会话。将来后端提供稳定的“凭据失效”错误码后在此收紧。
+        if (res.statusCode >= 500 || res.statusCode === 429 || res.statusCode === 404
+            || Number(code) >= 500 && Number(code) < 600) {
           reject({ code, message: '自动登录暂未完成，请稍后重试' });
           return;
         }
@@ -362,7 +368,9 @@ function request(method, path, data, extraHeader, opts) {
 /**
  * 文件上传（基-1 通道）：wx.uploadFile 的 Promise 封装，契约与 request 对齐。
  * 后端：POST /infra/file/upload（multipart，字段 file；formData.directory 可选），data 返回 URL 字符串。
- * 401/body401 与 request 同契约处理；响应体为 JSON 字符串须显式解析。
+ * 401/body401/岗位失效与 request 同契约处理；响应体为 JSON 字符串须显式解析。
+ * [审计 raw/05 补充，Codex 评审 D12] 令牌/岗位单次快照；预续期重试保留原 opts；
+ * 大文件独立默认超时（60s，120s 封顶）；网络层失败标记可重试。
  */
 function upload(path, filePath, formData, opts) {
   const requestSessionGen = sessionGen;
@@ -371,9 +379,10 @@ function upload(path, filePath, formData, opts) {
   }
   if (resumeBeforeRequest(opts)) return refreshSession(requestSessionGen).then(() => {
     if (requestSessionGen !== sessionGen) throw { code: 401, silent: true, message: '旧会话请求已忽略' };
-    return upload(path, filePath, formData, { resumed: true });
+    return upload(path, filePath, formData, Object.assign({}, opts, { resumed: true }));
   });
   const sentToken = token();
+  const sentPostId = currentPostId();
   const unauthorized = (resolve, reject) => retryUnauthorized(requestSessionGen, sentToken, opts,
     next => upload(path, filePath, formData, next), resolve, reject);
   return new Promise((resolve, reject) => {
@@ -382,11 +391,11 @@ function upload(path, filePath, formData, opts) {
       filePath,
       name: 'file',
       formData,
-      timeout: TIMEOUT,
+      timeout: Math.max(UPLOAD_TIMEOUT, Math.min(120000, Number(opts && opts.timeout) || UPLOAD_TIMEOUT)),
       header: Object.assign(
         { 'tenant-id': tenantId() },
-        token() ? { Authorization: 'Bearer ' + token() } : {},
-        currentPostId() ? { 'X-Post-Id': currentPostId() } : {}
+        sentToken ? { Authorization: 'Bearer ' + sentToken } : {},
+        sentPostId ? { 'X-Post-Id': sentPostId } : {}
       ),
       success(res) {
         if (res.statusCode === 401) {
@@ -399,17 +408,28 @@ function upload(path, filePath, formData, opts) {
           unauthorized(resolve, reject);
           return;
         }
+        // [D12-3] 岗位失效（token 仍有效）→ 触发恢复流，与 request 同契约
+        if (body && body.code === POST_INVALID_CODE && requestSessionGen === sessionGen
+            && postInvalidHandler && !postInvalidRecovering) {
+          postInvalidRecovering = true;
+          try {
+            postInvalidHandler(currentPostId());
+          } catch (e) {
+            postInvalidRecovering = false;
+          }
+        }
         if (res.statusCode >= 200 && res.statusCode < 300 && body && body.code === 0) {
           resolve(body.data);
           return;
         }
         reject(rejectWithRequestId({
           code: body && body.code !== undefined ? body.code : res.statusCode,
+          postInvalid: !!(body && body.code === POST_INVALID_CODE),
           message: (body && body.msg) || ('上传失败（HTTP ' + res.statusCode + '）')
         }, res, res.statusCode >= 500 || (!!body && Number(body.code) === 500)));
       },
       fail(err) {
-        reject({ code: -1, message: (err && err.errMsg) || '网络异常，请稍后重试' });
+        reject({ code: -1, retryable: true, message: (err && err.errMsg) || '网络异常，请稍后重试' });
       }
     });
   });

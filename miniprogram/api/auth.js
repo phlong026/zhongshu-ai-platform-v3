@@ -49,7 +49,10 @@ function restoreSession() {
   const flight = { generation };
   flight.promise = myPosts().then(posts => {
     if (generation !== http.sessionGeneration()) throw { silent: true };
-    const list = (posts || []).filter(Boolean);
+    // [审计 raw/05 补充，Codex 评审 D12] 协议防御：posts/mine 必须是数组（允许 null 元素）。
+    // 形状漂移（如 {list:[...]} 包装）保留凭据进入可重试态，绝不因此登出或清会话。
+    if (!Array.isArray(posts)) throw { code: -1, protocol: true, retryable: true, message: '任职数据格式异常，请稍后重试' };
+    const list = posts.filter(Boolean);
     if (!list.length) { logout(); http.notifySessionExpired(); throw { code: 401, message: '当前账号暂无有效任职' }; }
     const post = list.find(item => String(item.postId) === String(http.currentPostId())) || list[0];
     savePosts(list);
@@ -148,7 +151,8 @@ function recoverPostInvalid(invalidPostId) {
   return myPosts()
     .then(posts => {
       if (http.sessionGeneration() !== gen) return { status: 'stale' };
-      const list = (posts || []).filter(Boolean);
+      if (!Array.isArray(posts)) throw { code: -1, protocol: true, retryable: true, message: '任职数据格式异常，请稍后重试' };
+      const list = posts.filter(Boolean);
       savePosts(list);
       const next = list.find(p => String(p.postId) !== String(invalidPostId));
       if (next) {
@@ -166,6 +170,9 @@ function recoverPostInvalid(invalidPostId) {
         if (http.sessionGeneration() !== gen) {
           return { status: 'stale' }; // 会话已被换走（如期间登录了新账号）：新会话自行处理，不登出、不按约定抛错
         }
+        // [审计 raw/05 补充，Codex 评审 D12] 协议形状漂移（posts/mine 非数组）不是凭据失效：
+        // 保留凭据进入可重试态（不登出、不清会话）；真实网络/服务失败维持既有登出兜底（J5）。
+        if (err && err.protocol) throw err;
         logout();
         http.notifySessionExpired();
         throw err;

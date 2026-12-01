@@ -205,6 +205,25 @@ const POST_INVALID_CODE = 1103000002; // PlatformAuthzErrorCodes.POST_NOT_USABLE
   await wait();
   ok(JSON.stringify(postInvalidCalls) === '["11","11"]', '失败路径复位去抖：后续失效可再次触发');
 
+  // [审计 raw/05 补充，Codex 评审 D12] 协议防御：posts/mine 形状漂移（{list:[...]} 包装）
+  // 不得登出或清凭据——恢复流进入可重试失败，凭据原样保留。
+  console.log('[auth-contract] 协议防御（非数组响应保留凭据）');
+  reset(); unauthorizedCalls = 0; postInvalidCalls = []; reLaunchCalls = 0; requests.length = 0;
+  storage.set(TOKEN_KEY, 't-p1'); storage.set(POST_KEY, '11');
+  requestPlans.push({ statusCode: 200, data: { code: POST_INVALID_CODE } });
+  requestPlans.push({ statusCode: 200, data: { code: 0, data: { list: [{ postId: 33 }] } } }); // 形状漂移
+  await http.get('/biz').catch(() => {});
+  await wait();
+  ok(storage.has(TOKEN_KEY), '形状漂移：凭据保留（不清会话不登出）');
+  ok(unauthorizedCalls === 0, '形状漂移：不触发 401 引导');
+  ok(JSON.stringify(postInvalidCalls) === '["11"]', '形状漂移：恢复流失败一次且可复位');
+  storage.set(TOKEN_KEY, 't-p2'); storage.set(POST_KEY, '11');
+  requestPlans.push({ statusCode: 200, data: { code: POST_INVALID_CODE } }); // /biz 触发恢复流
+  requestPlans.push({ statusCode: 200, data: { code: 0, data: [{ postId: 44 }] } }); // 恢复正常后可切换岗位
+  await http.get('/biz').catch(() => {});
+  await wait();
+  ok(String(http.currentPostId()) === '44', '形状漂移恢复后：正常数据仍可切换岗位');
+
   console.log('[auth-contract] 恢复流会话代次护栏（真实在途竞态）');
   // K1 恢复期间手动切岗：确认 myPosts 已发起挂起后再切岗，迟到恢复不覆盖手动选择
   reset(); unauthorizedCalls = 0; postInvalidCalls = []; reLaunchCalls = 0; reLaunchCalls = 0; requests.length = 0;
