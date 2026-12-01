@@ -279,9 +279,8 @@ public class StaffAccountOnboardService {
             return;
         }
 
-        // 与任职写入/老板交接一致：先锁用户，再锁组织，避免反向锁序。
+        // 与任职写入/老板交接一致：先锁用户，再锁账号和组织资料，避免反向锁序。
         staffPosts.lockUserAdvisoryForWrite(userId);
-        units.lockOrgForShare(orgId);
         requireActiveStore(tenant, orgId, true);
         List<String> accountTypes = jdbc.queryForList("""
                 SELECT a.account_type FROM pf_franchise_account a
