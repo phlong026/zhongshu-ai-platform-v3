@@ -35,11 +35,18 @@ class OrgAccountAdminSecurityTest {
                         var c=ctx.getBean(OrgAccountAdminController.class);
                         var body=new OrgAccountAdminController.ResetPassword("Example321!","门店","本人申请","key");
                         assertThatThrownBy(()->c.account(7)).isInstanceOf(AccessDeniedException.class);
+                        assertThatThrownBy(()->c.accountForUser(7, 12)).isInstanceOf(AccessDeniedException.class);
+                        assertThatThrownBy(()->c.resetForUser(7, 12, body)).isInstanceOf(AccessDeniedException.class);
                         check.granted.add("platform:org:onboard");
                         assertThatThrownBy(()->c.reset(7,body)).isInstanceOf(AccessDeniedException.class);
+                        assertThatThrownBy(()->c.accountForUser(7, 12)).isInstanceOf(AccessDeniedException.class);
                         check.granted.add("system:user:update-password");
                         c.reset(7,body);
+                        c.accountForUser(7,12);
+                        c.resetForUser(7,12,body);
                         verify(service).reset(7,99,"Example321!","门店","本人申请","key");
+                        verify(service).account(7,12,99);
+                        verify(service).resetForUser(7,12,99,"Example321!","门店","本人申请","key");
                         check.granted.remove("platform:org:onboard");
                         assertThatThrownBy(()->c.reset(7,body)).isInstanceOf(AccessDeniedException.class);
                     });
@@ -48,5 +55,8 @@ class OrgAccountAdminSecurityTest {
     @Test void neverLogsPasswordRequestOrResponse() throws Exception {
         var annotation=OrgAccountAdminController.class.getMethod("reset",long.class,OrgAccountAdminController.ResetPassword.class).getAnnotation(ApiAccessLog.class);
         assertThat(annotation.requestEnable()).isFalse();assertThat(annotation.responseEnable()).isFalse();
+        var targetAnnotation=OrgAccountAdminController.class.getMethod("resetForUser",long.class,long.class,
+                OrgAccountAdminController.ResetPassword.class).getAnnotation(ApiAccessLog.class);
+        assertThat(targetAnnotation.requestEnable()).isFalse();assertThat(targetAnnotation.responseEnable()).isFalse();
     }
 }
