@@ -302,21 +302,25 @@ public class OAuth2TokenServiceImplTest extends BaseDbAndRedisUnitTest {
                 new ErrorCode(401, "访问令牌已过期"));
     }
 
+    /**
+     * [审计 raw/02 补充，Codex 评审 D3] 反向钉板：refresh 令牌不得再被合成为可用的访问令牌
+     *（原实现把 refresh 记录按 30 天有效期原样转成 Bearer 并写入 Redis，等于长效会话接管）。
+     */
     @Test
-    public void testCheckAccessToken_refreshToken() {
-        // mock 数据（访问令牌）
+    public void testCheckAccessToken_refreshTokenIsNotAccessTicket() {
+        // mock 数据（刷新令牌，有效期 30 天）
         OAuth2RefreshTokenDO refreshTokenDO = randomPojo(OAuth2RefreshTokenDO.class)
                 .setUserId(0L)
-                .setExpiresTime(LocalDateTime.now().plusDays(1));
+                .setExpiresTime(LocalDateTime.now().plusDays(30));
         oauth2RefreshTokenMapper.insert(refreshTokenDO);
-        // 准备参数
+        // 准备参数：把 refresh 令牌当 access 令牌出示
         String accessToken = refreshTokenDO.getRefreshToken();
 
-        // 调研，并断言
-        OAuth2AccessTokenDO result = oauth2TokenService.getAccessToken(accessToken);
-        // 断言
-        assertPojoEquals(refreshTokenDO, result, "expiresTime", "createTime", "updateTime", "deleted",
-                "creator", "updater");
+        // 调用，并断言：查不到（也不会写入 Redis 缓存）
+        assertNull(oauth2TokenService.getAccessToken(accessToken));
+        assertNull(oauth2AccessTokenRedisDAO.get(accessToken));
+        // 刷新令牌记录原样保留（后续 /system/auth/refresh-token 正常续期不受影响）
+        assertNotNull(oauth2RefreshTokenMapper.selectByRefreshToken(accessToken));
     }
 
     @Test

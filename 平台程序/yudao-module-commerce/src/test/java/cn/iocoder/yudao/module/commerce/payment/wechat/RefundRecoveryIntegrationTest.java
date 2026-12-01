@@ -1,4 +1,6 @@
 package cn.iocoder.yudao.module.commerce.payment.wechat;
+
+import cn.iocoder.yudao.module.platform.test.InfraApiLogTables;
 import cn.iocoder.yudao.module.commerce.payment.*;
 import cn.iocoder.yudao.module.commerce.points.*;
 import cn.iocoder.yudao.module.infra.zhongshu.event.JdbcReliableEventPort;
@@ -35,7 +37,9 @@ class RefundRecoveryIntegrationTest {
             container=cn.iocoder.yudao.module.platform.test.TestPostgres.database("postgres:17-alpine");container.start();
             ds.setUrl(container.getJdbcUrl());ds.setUsername(container.getUsername());ds.setPassword(container.getPassword());
         }
-        Flyway.configure().dataSource(ds).locations("classpath:db/migration/platform","classpath:db/migration/commerce").load().migrate();
+        // V20261201.007 会 ALTER infra_api_*_log（表仅由引导库创建）；纯 Flyway 测试库先补齐（Codex 评审 .007 修法）
+        InfraApiLogTables.ensure(ds);
+        Flyway.configure().baselineOnMigrate(true).baselineVersion("0").dataSource(ds).locations("classpath:db/migration/platform","classpath:db/migration/commerce").load().migrate();
         jdbc=new JdbcTemplate(ds);tx=new DataSourceTransactionManager(ds);points=new PointAccountService(ds,tx);
     }
     @AfterAll void stop() {if(container!=null)container.stop();}

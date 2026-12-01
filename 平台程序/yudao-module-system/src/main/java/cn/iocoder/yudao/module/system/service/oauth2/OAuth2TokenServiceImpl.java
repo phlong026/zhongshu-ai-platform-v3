@@ -127,15 +127,9 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
 
         // 获取不到，从 MySQL 中获取访问令牌
         accessTokenDO = oauth2AccessTokenMapper.selectByAccessToken(accessToken);
-        if (accessTokenDO == null) {
-            // 特殊：从 MySQL 中获取刷新令牌。原因：解决部分场景不方便刷新访问令牌场景
-            // 例如说，积木报表只允许传递 token，不允许传递 refresh_token，导致无法刷新访问令牌
-            // 再例如说，前端 WebSocket 的 token 直接跟在 url 上，无法传递 refresh_token
-            OAuth2RefreshTokenDO refreshTokenDO = oauth2RefreshTokenMapper.selectByRefreshToken(accessToken);
-            if (refreshTokenDO != null && !DateUtils.isExpired(refreshTokenDO.getExpiresTime())) {
-                accessTokenDO = convertToAccessToken(refreshTokenDO);
-            }
-        }
+        // [审计 raw/02 补充，Codex 评审 D3] 不再把刷新令牌合成为访问令牌：convertToAccessToken 会把
+        // refresh 记录（30 天有效期）原样变成可用 Bearer 并写入 Redis，等于长效会话接管。
+        // 原依赖该路径的场景均已不存在：积木报表未引入、Demo WebSocket 监听器已删、B 端 WebSocket 关闭。
 
         // 如果在 MySQL 存在，则往 Redis 中写入
         if (accessTokenDO != null && !DateUtils.isExpired(accessTokenDO.getExpiresTime())) {
