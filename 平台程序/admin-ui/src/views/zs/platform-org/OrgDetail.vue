@@ -99,7 +99,7 @@
           @created="refreshMembers"
         />
         <FranchiseOwnerManagement
-          v-if="tab === 'members' && canManageFranchiseMembers"
+          v-if="tab === 'members' && organization.orgType === 'store' && canManageFranchiseMembers"
           :key="'owners-' + organization.orgId"
           :org-id="organization.orgId"
           :org-name="organization.orgName"
