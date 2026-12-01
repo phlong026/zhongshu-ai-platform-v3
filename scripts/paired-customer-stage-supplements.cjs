@@ -51,6 +51,10 @@ function mount(page) {
   wx.request = request => {
     const url=new URL(request.url);const endpoint=url.pathname.replace(/^\/admin-api/,'');
     if(endpoint==='/platform/posts/mine') {setImmediate(()=>request.success({statusCode:200,data:{code:0,data:[fixture[actor()]]}}));return {};}
+    // 移交任务卡的委托视图不在这组配对端点里：返回无委托，卡片按待登记引导，不桥接到 MockMvc。
+    if(request.method==='GET' && endpoint==='/franchise/customers/'+customer+'/external-entrust') {
+      setImmediate(()=>request.success({statusCode:200,data:{code:0,data:null}}));return {};
+    }
     const ownProfile=request.method==='GET' && endpoint==='/platform/profile/mine';
     assert.ok(ownProfile || endpoint.startsWith('/franchise/customers/'),endpoint);
     if(request.method==='GET')for(const [name,value] of Object.entries(request.data||{}))url.searchParams.set(name,String(value));
