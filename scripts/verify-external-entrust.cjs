@@ -137,7 +137,14 @@ test('request validates real dates, bounded dimensions, attachment IDs, exact pl
   const context = model.detail(state(), '42', '9', { orgType: 'store', roleCode: 'sales' }), form = { ...requestData(), area: '260.50', floors: '2' };
   const body = model.payload('register', form, context, '2026-11-25'); assert.equal(body.area, 260.5); assert.equal(body.floors, 2); assert.deepEqual(body.paymentPlanRef, noneRef());
   assert.equal(model.id('9223372036854775807'), '9223372036854775807'); assert.equal(model.id('9223372036854775808'), ''); assert.equal(model.id(9007199254740999), '');
-  for (const entrustedOn of ['', '2026-02-30', '2026-11-26', '2026-11-24T08:00']) assert.throws(() => model.payload('register', { ...form, entrustedOn }, context, '2026-11-25'), /日期/);
+  // 委托叙事（服务方/需求/范围）与实际委托日期均为选填：委托只是移交包载体，工程建档要的是成果与冻结版本。
+  const slim = model.payload('register', { revision: form.revision, paymentPlanRef: form.paymentPlanRef, attachments: [] }, context, '2026-11-25');
+  assert.equal(slim.providerName, ''); assert.equal(slim.text, ''); assert.equal(slim.scope, ''); assert.equal(slim.entrustedOn, null);
+  // 成果表单默认引用 06 步已传设计文件：仅空值带默认，已登记成果不被覆盖。
+  assert.equal(model.resultForm({ result: null }, '2').resultAssetId, '2');
+  assert.equal(model.resultForm({ result: null }, '').resultAssetId, '');
+  assert.equal(model.resultForm({ result: { data: { resultAssetId: '11' } } }, '2').resultAssetId, '11');
+  for (const entrustedOn of ['2026-02-30', '2026-11-26', '2026-11-24T08:00']) assert.throws(() => model.payload('register', { ...form, entrustedOn }, context, '2026-11-25'), /日期/);
   for (const area of ['0', '-1', '1.005', '1000000', '1e3']) assert.throws(() => model.payload('register', { ...form, area }, context, '2026-11-25'), /面积/);
   for (const floors of ['0', '21', '2.5']) assert.throws(() => model.payload('register', { ...form, floors }, context, '2026-11-25'), /层数/);
   for (const [key, max] of [['providerName',100], ['providerReference',100], ['text',2000], ['scope',500], ['reason',500]]) assert.throws(() => model.payload('register', { ...form, [key]: 'a'.repeat(max+1) }, context, '2026-11-25'));

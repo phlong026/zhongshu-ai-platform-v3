@@ -2,6 +2,8 @@ const http = require('../../api/http');
 const base = id => '/franchise/customers/' + encodeURIComponent(id) + '/external-entrust';
 module.exports = {
   get: id => http.get(base(id)),
+  /** 八步视图：成果登记默认引用 06 步已传的设计文件，避免同一文件重复上传。 */
+  workflow: id => http.get('/franchise/customers/' + encodeURIComponent(id) + '/workflow'),
   measurements: (id, before) => http.get(base(id) + '/measurements?pageSize=20' + (before ? '&before=' + encodeURIComponent(before) : '')),
   resolve: id => http.get('/franchise/commissions/' + encodeURIComponent(id)),
   register: (id, body, key) => http.post(base(id), body, { 'Idempotency-Key': key }),

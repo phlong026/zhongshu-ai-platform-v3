@@ -38,7 +38,7 @@ Page({
   },
   clear(error = '') {
     this._read = null; this._preview = null; this._pending = null; this._pendingFile = null; this._localFiles = {}; this._edit = null;
-    this._measurementRead = null; this._suspended = null; this._picker = null; this._baseRevision = null; this._basePlanRef = null;
+    this._measurementRead = null; this._suspended = null; this._picker = null; this._baseRevision = null; this._basePlanRef = null; this._designFileAssetId = '';
     this.setData({ ...emptyMeasurements(), loading: false, ready: false, context: null, form: null, editing: '', dirty: false, fileSlots: [], historyKey: '',
       busy: false, uploading: false, uploadFailed: false, uploadRetryable: false, uploadRestartAllowed: false, uploadName: '', uncertain: false, conflict: false, error });
   },
@@ -49,6 +49,17 @@ Page({
     this.setData({ ...emptyMeasurements(), loading: false, ready: true, context, form: null, editing: '', dirty: false, conflict: false, busy: false, uploading: false, uncertain: false,
       uploadFailed: false, uploadName: '', uploadRestartAllowed: false, fileSlots: this.slotsFor(context.result?.data), error: '' });
     if (!context.commissionId && context.canRegister && this.data.tab === 'request') this.startEdit({ currentTarget: { dataset: { action: 'register' } } });
+    this.pullDesignFile();
+  },
+  /** 提示性默认值：06 步已传设计文件可在成果登记时引用，拉取失败静默降级，不阻塞委托页。 */
+  async pullDesignFile() {
+    const request = this._designRead = { scope: scope() };
+    try {
+      const flow = await api.workflow(this.customerId);
+      if (this._designRead !== request || !this.alive()) return;
+      const quotation = (Array.isArray(flow?.steps) ? flow.steps : []).find(step => step.code === 'QUOTATION');
+      this._designFileAssetId = model.id(quotation?.fields?.designFileAssetId) || '';
+    } catch (error) { if (this._designRead === request) this._designFileAssetId = ''; }
   },
   async load(options = {}) {
     if (!this._visible || this._disposed) return;
@@ -109,7 +120,7 @@ Page({
     if (!this.alive() || !this.allowed(action) || this.data.busy || this.data.uploading || this.data.uncertain || this.data.dirty) return;
     const context = this.data.context; this._read = null; this._preview = null; this._pendingFile = null; this._localFiles = {}; this._edit = {};
     this._baseRevision = context.revision; this._basePlanRef = model.copy(context.planRef);
-    const form = action === 'results' ? model.resultForm(context) : model.requestForm(context);
+    const form = action === 'results' ? model.resultForm(context, this._designFileAssetId) : model.requestForm(context);
     this.setData({ ...emptyMeasurements(), form, editing: action, tab: action === 'results' ? 'result' : 'request', dirty: false, conflict: false, error: '',
       fileSlots: this.slotsFor(action === 'results' ? form : context.result?.data), uploadFailed: false, uploadName: '', uploadRestartAllowed: false });
   },
