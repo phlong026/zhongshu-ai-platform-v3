@@ -2,7 +2,11 @@
 
 承接 [业务工程整改台账 §8.7.5/8.7.8](./V3-business-engineering-remediation-20261127.md) 与 [原路线图 B02/B04/B06](./V3-module-remediation-plan-20261125.md)。本文件只记录执行依据和待决策项，不授权生产部署、批量改账、退役写口、自动算薪或删除分支。
 
-## 1. 当前基线及证据
+## 1. 建档基线及后续核验
+
+2026-12-01 已重新读取两条远端主干、PR 和 CI，最新冻结基线及逐项状态见[整改总表第8.7.9节](./V3-business-engineering-remediation-20261127.md#879-2026-12-01-财务与老板整改重新核验)。#438 已合并为 `aea1fc2fc37fdea81187ad009bd1fc99508d6e24`，#439 已合并为 `bd8f30e50a9f83a37cf985452d6f781f673e0001`，均在本次 backend-main 中。工具代码合并不代表本表的生产查询、日志取证或现场验收已完成。
+
+以下项目符号保留11月29日建档快照，包括当时的在途 PR 和 CI 状态；不作为实时待开发清单。原需求 R02“合同关联统计”已由 #429 完成，与本表 CLOSE-01 使用的 R02“生产历史账验收”分别追踪。
 
 - 前端 main: `e3468c946d121f016327ed00d0dc8e19990a00fd`，合并 #430；[CI](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/runs/46217824134)，[配对](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/runs/46217824076) 已通过。
 - 后端 backend-main: `795f1ed3ab4b61325f121e3343ad9436ceb7274f`，合并 #435；[CI](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/runs/46217885095)，[配对](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/runs/46217885098) 已通过。
