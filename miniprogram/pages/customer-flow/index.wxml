@@ -1,4 +1,19 @@
 <import src="./status-sheet.wxml" />
+<template name="handover-card">
+  <view class="flow-card">
+    <view class="flow-section-heading"><text>移交工程</text><text wx:if="{{handoverCard}}" class="flow-muted {{handoverCard.accepted?'is-done':''}}">{{handoverCard.statusLabel}}</text><text wx:elif="{{handoverLoading}}" class="flow-muted">正在读取移交进度…</text></view>
+    <view wx:if="{{handoverCard}}">
+      <view wx:for="{{handoverCard.items}}" wx:key="key" class="flow-checklist {{item.done?'is-done':''}}">
+        <text class="flow-checklist-mark">{{item.done?'✓':'○'}}</text>
+        <text class="flow-checklist-label">{{item.label}}</text>
+        <text class="flow-checklist-detail">{{item.detail}}</text>
+      </view>
+      <text class="flow-muted">清单齐备后提交移交，工程接收后自动建档并点亮开工大吉。</text>
+      <view class="flow-inline-actions"><button class="flow-secondary" bindtap="openHandoverCard" disabled="{{busy||uploading||uncertain||handoverCard.accepted}}">{{handoverCard.accepted?'工程已接收':handoverCard.submitted?'查看移交':handoverCard.action==='handover'?'办理移交':'去登记委托与成果'}}</button></view>
+    </view>
+    <view wx:elif="{{handoverError}}" class="flow-inline-actions"><text class="flow-muted">{{handoverError}}</text><button class="flow-link" bindtap="retryHandover">重试</button></view>
+  </view>
+</template>
 <view class="customer-flow">
   <business-header title="客户跟进" />
   <view wx:if="{{!workflow}}" class="flow-empty">
@@ -56,6 +71,7 @@
           <view wx:if="{{step.completionErrors.length}}" class="flow-requirements"><text wx:for="{{step.completionErrors}}" wx:key="*this">{{item}}</text></view>
           <view class="flow-inline-actions"><button class="flow-primary" bindtap="openSource">{{step.code==='CONTRACT'?'查看施工合同':step.fields.projectId&&step.canReadEngineering?'查看工程记录':'查看委托与移交'}}</button></view>
         </view>
+        <template wx:if="{{step.code==='CONTRACT'}}" is="handover-card" data="{{handoverCard,handoverLoading,handoverError}}" />
       </block>
       <view wx:elif="{{step.skipped}}" class="flow-card">
         <text class="flow-label">已跳过带看</text>
@@ -114,7 +130,8 @@
         </view>
         <view wx:if="{{step.code==='QUOTATION'}}" class="flow-card flow-tool-row"><view><text class="flow-label">预算参考</text><text class="flow-muted">前期测算</text></view><button class="flow-secondary" bindtap="openBudget">快速预算</button></view>
         <view wx:if="{{step.code==='QUOTATION'}}" class="flow-card flow-tool-row"><view><text class="flow-label">工程付款约定</text><text class="flow-muted">随委托保存本版约定</text></view><button class="flow-secondary" bindtap="openPaymentDraft" disabled="{{busy||uploading||uncertain}}">付款草案</button></view>
-        <view wx:if="{{step.code==='MEASUREMENT'||step.code==='QUOTATION'}}" class="flow-card flow-tool-row"><view><text class="flow-label">外部设计委托</text><text class="flow-muted">需求与成果登记</text></view><button class="flow-secondary" bindtap="openEntrust" disabled="{{busy||uploading||uncertain}}">查看 / 办理</button></view>
+        <view wx:if="{{step.code==='MEASUREMENT'}}" class="flow-card flow-tool-row"><view><text class="flow-label">外部设计委托</text><text class="flow-muted">需求与成果登记</text></view><button class="flow-secondary" bindtap="openEntrust" disabled="{{busy||uploading||uncertain}}">查看 / 办理</button></view>
+        <template wx:if="{{step.code==='QUOTATION'}}" is="handover-card" data="{{handoverCard,handoverLoading,handoverError}}" />
         <view wx:if="{{step.code==='MEASUREMENT'}}" class="flow-card">
           <view class="flow-section-heading"><text>设计合同</text><text class="flow-muted">选填</text></view>
           <view wx:if="{{form.fields.designContractAssetId}}" class="flow-file"><button class="flow-file-name" data-id="{{form.fields.designContractAssetId}}" bindtap="previewFile">{{form.fields.designContractName||'设计合同'}}</button><button wx:if="{{step.canWrite}}" class="flow-link" data-slot="designContract" bindtap="removeSlotFile" disabled="{{busy||uploading||uncertain||conflict}}">移除</button></view>

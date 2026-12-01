@@ -180,6 +180,34 @@ function invitationView(step = {}, workflow) {
   return { appointmentText: appointment, actualText,
     overdue: !actualText && appointment && String(appointment).slice(0, 10) < today() };
 }
+/** 移交工程任务卡：聚合八步 05/06 步已有资料与委托成果，清单齐了才能提交移交（时序在签约前后、开工之前）。 */
+const HANDOVER_STAGES = { NOT_REGISTERED: ['待登记委托', 'entrust'], EXTERNAL_PENDING: ['等待外部成果', 'entrust'],
+  EXTERNAL_READY: ['待移交工程', 'handover'], HANDOVER_SUBMITTED: ['已提交，待工程接收', 'handover'],
+  HANDOVER_RETURNED: ['已退回，需补充', 'handover'], ACCEPTED: ['工程已接收', ''] };
+function handoverChecklist(workflow, entrust) {
+  const steps = Array.isArray(workflow?.steps) ? workflow.steps : [];
+  const step = code => steps.find(s => s.code === code) || {};
+  const measurement = step('MEASUREMENT'), quotation = step('QUOTATION');
+  const qFields = quotation.fields || {};
+  const result = entrust?.currentResult?.data || {};
+  const items = [
+    { key: 'measurement', label: '测量资料', done: measurement.fields?.checked === true && (measurement.attachments || []).length > 0,
+      detail: measurement.fields?.checked ? '自动带入 05 步' : '05 步完成测量后自动带入' },
+    { key: 'designFile', label: '设计文件', done: !!id(qFields.designFileAssetId), detail: '自动带入 06 步' },
+    { key: 'quote', label: '正式报价', done: !!id(qFields.quoteId),
+      detail: qFields.versionLabel ? '06 步报价原单 ' + qFields.versionLabel : '完成 06 步报价后自动带入' },
+    { key: 'confirmation', label: '客户确认凭据', done: qFields.communicated === true,
+      detail: qFields.communicated ? '引用 06 步客户确认' : '06 步向客户说明报价后勾选' },
+    { key: 'resultFile', label: '外部设计成果', done: !!id(result.resultAssetId),
+      detail: id(result.resultAssetId) ? '委托成果已登记' : id(qFields.designFileAssetId) ? '可引用 06 步已传设计文件' : '登记成果时上传' },
+    { key: 'drawing', label: '正式施工图', done: !!id(result.drawingAssetId), detail: result.drawingAssetId ? '委托成果已登记' : '登记成果时上传' },
+    { key: 'review', label: '专业审核依据', done: !!id(result.reviewAssetId), detail: result.reviewAssetId ? '委托成果已登记' : '登记成果时上传' }
+  ];
+  const [statusLabel, action] = HANDOVER_STAGES[entrust?.status] || HANDOVER_STAGES.NOT_REGISTERED;
+  return { statusLabel, action, commissionId: id(entrust?.commissionId), items,
+    doneCount: items.filter(item => item.done).length, totalCount: items.length,
+    accepted: entrust?.status === 'ACCEPTED', submitted: ['HANDOVER_SUBMITTED', 'HANDOVER_RETURNED', 'ACCEPTED'].includes(entrust?.status) };
+}
 function facts(step) {
   const f = step.fields || {};
   if (step.skipped) return [{label: '跳过原因', value: step.note},
@@ -193,4 +221,4 @@ function facts(step) {
   return [];
 }
 function errorText(error) { return String(error && (error.msg || error.message) || '操作未完成，请重试'); }
-module.exports = { houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, errorText };
+module.exports = { houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, handoverChecklist, errorText };
