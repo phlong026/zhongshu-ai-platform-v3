@@ -45,7 +45,7 @@ class OrgAccountAdminSecurityTest {
                         c.accountForUser(7,12);
                         c.resetForUser(7,12,body);
                         verify(service).reset(7,99,"Example321!","门店","本人申请","key");
-                        verify(service).account(7,12,99);
+                        verify(service).account(7,12L,99);
                         verify(service).resetForUser(7,12,99,"Example321!","门店","本人申请","key");
                         check.granted.remove("platform:org:onboard");
                         assertThatThrownBy(()->c.reset(7,body)).isInstanceOf(AccessDeniedException.class);
