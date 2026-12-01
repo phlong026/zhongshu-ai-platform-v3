@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.franchise.content.content.*;
 import cn.iocoder.yudao.module.franchise.content.provider.ContentProviderProperties;
 import cn.iocoder.yudao.module.infra.zhongshu.audit.AuditPort;
 import cn.iocoder.yudao.module.platform.authz.service.OrgDirectoryService;
+import cn.iocoder.yudao.module.platform.authz.service.OrgAccountAdminService;
 import cn.iocoder.yudao.module.platform.org.*;
 import cn.iocoder.yudao.module.platform.test.PlatformPgIntegrationTest;
 import cn.iocoder.yudao.module.platform.wallet.orgpoint.*;
@@ -60,7 +61,7 @@ class OperationsIntegrationTest extends PlatformPgIntegrationTest {
     }
     @Resource JdbcTemplate jdbc;
     @Resource OrganizationProfiles profiles;
-     @Resource OrgAccountAdminService orgAccounts;
+    @Resource OrgAccountAdminService orgAccounts;
     @Resource OrgDirectoryService orgDirectory;
     @Resource OrganizationCapabilities capabilities;
     @Resource OrgPointPort points;
