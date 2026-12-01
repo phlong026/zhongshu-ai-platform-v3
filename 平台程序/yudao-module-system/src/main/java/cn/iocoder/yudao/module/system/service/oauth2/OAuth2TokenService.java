@@ -54,7 +54,7 @@ public interface OAuth2TokenService {
      * 按编号获得访问令牌（供令牌监控页按 id 强退；不经过 Redis，也不会把 refresh 记录转换成 access 记录）。
      *
      * @param id 令牌编号
-     * @return 令牌；不存在或已过期时返回 null
+     * @return 当前租户的令牌记录，包括到期记录；记录不存在时返回 null
      */
     OAuth2AccessTokenDO getAccessTokenById(Long id);
 

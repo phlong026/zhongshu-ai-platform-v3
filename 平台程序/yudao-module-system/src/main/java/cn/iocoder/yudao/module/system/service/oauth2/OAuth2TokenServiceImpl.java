@@ -113,11 +113,8 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
 
     @Override
     public OAuth2AccessTokenDO getAccessTokenById(Long id) {
-        OAuth2AccessTokenDO accessTokenDO = oauth2AccessTokenMapper.selectById(id);
-        if (accessTokenDO == null || DateUtils.isExpired(accessTokenDO.getExpiresTime())) {
-            return null;
-        }
-        return accessTokenDO;
+        // 强退需要撤销整个会话；访问令牌到期后，仍可通过本租户原记录撤销。
+        return oauth2AccessTokenMapper.selectById(id);
     }
 
     @Override
