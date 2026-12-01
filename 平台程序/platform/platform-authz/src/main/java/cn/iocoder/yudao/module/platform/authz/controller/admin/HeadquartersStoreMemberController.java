@@ -59,6 +59,26 @@ public class HeadquartersStoreMemberController {
                               @Size(max = 20, message = "姓名最长 20 字") String name,
                               @Pattern(regexp = "1\\d{10}", message = "请输入11位手机号") String mobile) { }
 
+    @GetMapping("/boss-accounts")
+    @Operation(summary = "查询加盟商主联系人及共同老板账号")
+    public CommonResult<List<StaffAccountOnboardService.BossAccount>> bossAccounts(
+            @PathVariable("orgId") @Positive long orgId) {
+        return success(service.headquartersBossAccounts(orgId));
+    }
+
+    public record BossStatusRequest(@NotNull Boolean active,
+                                    @NotBlank @Size(max = 500) String reason,
+                                    @NotBlank @Size(max = 100) String requestKey) { }
+
+    @PutMapping("/boss-accounts/{userId}/status")
+    @Operation(summary = "总部停用或恢复共同老板在本门店的老板身份")
+    public CommonResult<Boolean> bossStatus(@PathVariable("orgId") @Positive long orgId,
+            @PathVariable("userId") @Positive long userId, @Valid @RequestBody BossStatusRequest request) {
+        service.setBossStatusFromHeadquarters(orgId, userId, request.active(), request.reason(),
+                request.requestKey(), actor());
+        return success(true);
+    }
+
     @PostMapping("/boss-accounts")
     @Operation(summary = "总部为现有加盟商新增独立老板账号")
     @ApiAccessLog(requestEnable = false, responseEnable = false)
