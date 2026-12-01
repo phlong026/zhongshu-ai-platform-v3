@@ -96,15 +96,14 @@ public class FileServiceImpl implements FileService {
         // 1.0 [审计 raw/02 C2] 大小与扩展名护栏（在类型推断/补后缀之前，按原始文件名判断）
         validateUpload(content, name);
 
-        // 1.2.1 处理 type 为空的情况
-        if (StrUtil.isEmpty(type)) {
+        // 头像/资料使用实际内容识别的类型，不信任上传声明或文件名。
+        if ("profile".equalsIgnoreCase(directory) || StrUtil.startWithIgnoreCase(directory, "profile/")) {
+            type = FileTypeUtils.getMineType(content);
+            if (!FileTypeUtils.isInlineSafe(type)) {
+                throw exception(FILE_UPLOAD_EXTENSION_FORBIDDEN);
+            }
+        } else if (StrUtil.isEmpty(type)) {
             type = FileTypeUtils.getMineType(content, name);
-        }
-        // 1.2.2 [审计 raw/02 补充，Codex 评审 D6] 头像/资料目录只接受真实栅格图片：
-        // 该目录经匿名 URL 内联渲染，按内容魔数判定（伪装扩展名的 HTML/SVG 在此被拒）。
-        if (StrUtil.startWithIgnoreCase(directory, "profile/")
-                && !FileTypeUtils.isInlineSafe(type)) {
-            throw exception(FILE_UPLOAD_EXTENSION_FORBIDDEN);
         }
         // 1.2.2 处理 name 为空的情况
         if (StrUtil.isEmpty(name)) {
