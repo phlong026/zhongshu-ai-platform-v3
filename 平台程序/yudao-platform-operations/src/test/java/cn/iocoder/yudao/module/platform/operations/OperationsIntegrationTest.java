@@ -19,6 +19,7 @@ import org.junit.jupiter.api.*;
 import org.mockito.Mockito;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.*;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -42,6 +43,8 @@ class OperationsIntegrationTest extends PlatformPgIntegrationTest {
         @Bean AuditPort auditPort(){return Mockito.mock(AuditPort.class);}
         @Bean OAuth2TokenService tokens(){return Mockito.mock(OAuth2TokenService.class);}
         @Bean OAuth2AccessTokenRedisDAO tokenCache(){return Mockito.mock(OAuth2AccessTokenRedisDAO.class);}
+        // OAuth2AccessTokenRedisDAO 自带 @Resource StringRedisTemplate 字段，mock 也会被字段注入，容器需有该 bean
+        @Bean StringRedisTemplate redisTemplate(){return Mockito.mock(StringRedisTemplate.class);}
         @Bean ContentTaskService tasks(ContentTaskStore store,OrgPointPort points){return new ContentTaskService(store,null,null,null,null,null,null,null,null,new ContentProviderProperties(),points);}
         @Bean SystemDirectory directory(JdbcTemplate jdbc) {
             return Mockito.mock(SystemDirectory.class,call->{
