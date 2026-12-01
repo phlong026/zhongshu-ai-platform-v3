@@ -42,6 +42,28 @@ class ZhongshuPgProfileConfigContractTest {
         assertThat(flyway.get("baseline-on-migrate")).isEqualTo(true);
     }
 
+    /**
+     * 通知通道开关必须落在 zhongshu.commerce.notify-enabled：通知控制器以
+     * {@code @Value("${zhongshu.commerce.notify-enabled:false}")} 取值，放在 payment 下的同名键不会生效
+     * （bb948bd5 曾把它放低了一层，zsdev 的显式开启因此静默失效）。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void commerceNotifySwitchMustSitAtTheLevelTheControllersRead() throws Exception {
+        for (String profile : List.of("application-pg.yaml", "application-zsdev.yaml")) {
+            try (InputStream in = getClass().getClassLoader().getResourceAsStream(profile)) {
+                assertThat(in).as("%s 必须存在于 classpath", profile).isNotNull();
+                Map<String, Object> root = new Yaml().load(in);
+                Map<String, Object> commerce = (Map<String, Object>) ((Map<String, Object>) root.get("zhongshu")).get("commerce");
+                assertThat(commerce).as("%s 必须包含 zhongshu.commerce", profile).isNotNull();
+                assertThat(commerce.get("notify-enabled"))
+                        .as("%s 的通知开关须在 zhongshu.commerce.notify-enabled", profile).isNotNull();
+                assertThat((Map<String, Object>) commerce.get("payment"))
+                        .as("%s 的 payment 段不得再放 notify-enabled", profile).doesNotContainKey("notify-enabled");
+            }
+        }
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void pgProfileMustOverrideDynamicDatasourceMaster() throws Exception {

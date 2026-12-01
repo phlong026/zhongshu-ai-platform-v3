@@ -64,6 +64,9 @@ zhongshu:
     # 旧默认值解码为 33 字节会导致管理端创建授权码 500（测试报告 15 P1-1）。
     access-code-artifact-key: ${ZS_ACCESS_CODE_ARTIFACT_KEY:WlNkZXYtYXJ0aWZhY3Qta2V5LTMyLWJ5dGVzLW9rISE=}
   commerce:
+    # [审计 raw/03 C-34] zsdev 本机联调显式开放通知通道（全局默认关闭）。
+    # 键位：通知控制器读取的是 zhongshu.commerce.notify-enabled，必须放在 commerce 层（不是 payment 下）。
+    notify-enabled: ${ZS_COMMERCE_NOTIFY_ENABLED:true}
     payment:
       # T13-01 实现选择：stub=开发替身（本 profile 默认）；real=B4 商户号微信支付；
       # virtual=T-XPAY 微信虚拟支付（wx.requestVirtualPayment）。切 virtual 需以下键经环境变量提供真实值
@@ -71,8 +74,6 @@ zhongshu:
       provider: stub
       # 本机联调显式开启 stub 自动结算；生产基线（pg/prod）默认关闭。
       stub-auto-settle: ${ZS_PAY_STUB_AUTO_SETTLE:true}
-      # [审计 raw/03 C-34] zsdev 本机联调显式开放通知通道（全局默认关闭）。
-      notify-enabled: ${ZS_COMMERCE_NOTIFY_ENABLED:true}
       virtual:
         offer-id: ${ZS_XPAY_OFFER_ID:}
         app-key: ${ZS_XPAY_APP_KEY:}
