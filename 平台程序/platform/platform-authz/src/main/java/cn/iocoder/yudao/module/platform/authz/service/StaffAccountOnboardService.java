@@ -292,7 +292,11 @@ public class StaffAccountOnboardService {
                 """, String.class, tenant, orgId, userId);
         if (accountTypes.isEmpty()) throw new ServiceException(404, "该人员没有本门店老板账号");
         boolean primary = accountTypes.contains("BOSS");
+        boolean hasBossHistory = primary || !jdbc.queryForList("""
+                SELECT id FROM pf_staff_post WHERE org_id=? AND user_id=? AND role_code='boss' LIMIT 1
+                """, Long.class, orgId, userId).isEmpty();
         if (!active && primary) throw new ServiceException(409, "当前主联系人不能直接停用，请先办理老板交接");
+        if (!active && !hasBossHistory) throw new ServiceException(404, "该人员不是本门店老板");
         if (!directory.userUsable(userId)) throw exception(STAFF_GLOBAL_RESUME_FORBIDDEN);
 
         List<Long> activePosts = jdbc.queryForList("""

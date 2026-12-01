@@ -16,7 +16,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import java.util.List;
 import java.util.UUID;
 
-/** 加盟商账号管理；不接受客户端传入用户编号，不返回或记录密码。 */
+/** 加盟商账号管理；目标用户编号必须先校验为本门店老板，不返回或记录密码。 */
 @Service
 @Transactional(readOnly=true)
 public class OrgAccountAdminService {
@@ -122,8 +122,8 @@ public class OrgAccountAdminService {
             Object oldTarget=p.get("target_user_id");
             if(((Number)p.get("org_id")).longValue()!=orgId || ((Number)p.get("actor_id")).longValue()!=actor
                     || !"reset-password".equals(p.get("action")) || !reason.trim().equals(p.get("reason"))
-                    || (targetUserId == null ? oldTarget != null
-                        : oldTarget == null || ((Number)oldTarget).longValue()!=targetUserId))
+                    || (targetUserId != null
+                        && (oldTarget == null || ((Number)oldTarget).longValue()!=targetUserId)))
                 throw new ServiceException(409,"请求编号已用于其他操作");
             return;
         }
@@ -150,7 +150,8 @@ public class OrgAccountAdminService {
         jdbc.update("""
                 INSERT INTO pf_org_admin_audit(id,tenant_id,org_id,actor_id,action,reason,request_key,target_user_id)
                 VALUES(?,?,?,?,'reset-password',?,?,?)
-                """,UUID.randomUUID().toString(),tenant,orgId,actor,reason.trim(),requestKey,targetUserId);
+                """,UUID.randomUUID().toString(),tenant,orgId,actor,reason.trim(),requestKey,
+                targetUserId == null ? owner.userId() : targetUserId);
     }
 
 }
