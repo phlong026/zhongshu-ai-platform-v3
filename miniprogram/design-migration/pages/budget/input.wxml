@@ -1,10 +1,10 @@
 <view class="v12-page budget-page" wx:if="{{accessReady}}">
   <v12-navbar title="快速预算" show-back show-brand="{{false}}" />
   <view wx:if="{{noProject}}" class="budget-card state-card">
-    <text class="section-title">请选择已生成的方案</text>
+    <text class="section-title">请选择已有方案或查看户型库</text>
     <view class="state-actions">
       <button class="text-action" bindtap="openMyProjects">选择已有方案</button>
-      <button class="text-action" bindtap="selectProject">新建 AI 方案</button>
+      <button class="text-action" bindtap="openLibrary">去户型库</button>
     </view>
   </view>
   <view wx:elif="{{loading || error}}" class="budget-card state-card"><v12-state status="{{loading ? 'loading' : 'error'}}" text="{{loading ? '正在导入项目参数…' : error}}" action-text="{{loading ? '' : '重新加载'}}" bind:action="load" card="{{false}}" /></view>

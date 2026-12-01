@@ -62,6 +62,59 @@ test('direct drawing page deep links redirect before showing or running page han
  let page;const routes=[];const access=load('miniprogram/design-migration/utils/access.js',id=>id.endsWith('/http')?{token:()=>true}:id.endsWith('/auth')?{currentApiPost:()=>({roleCode:'sales'})}:{pageMode:()=> 'api'},{Page:d=>page=d,wx:{redirectTo:o=>routes.push(o.url)}});
  let calls=0;access.protectedPage({data:{},onLoad(){calls++;},submit(){calls++;}});page.route='design-migration/pages/ai-design/index';page.setData=p=>Object.assign(page.data,p);page.onLoad();page.submit();assert.equal(calls,0);assert.equal(page.data.accessReady,false);assert.deepEqual(routes,['/design-migration/pages/library/index']);
 });
+test('the registered retired drawing page redirects real old links and still checks access',()=>{
+ const base='miniprogram/design-migration';
+ const route='design-migration/pages/ai-design/index';
+ for(const [token,role,target] of [
+   ['session','sales','/design-migration/pages/library/index'],
+   ['','sales','/pages/account/index?view=login&return='+encodeURIComponent('/'+route+'?projectId=71')],
+   ['session','engineer','/pages/account/index?view=access&content='+encodeURIComponent('设计赋能')],
+ ]){
+   let definition;const routes=[];const wx={redirectTo:o=>routes.push(o.url)};
+   const access=load(base+'/utils/access.js',id=>id.endsWith('/http')?{token:()=>token}:id.endsWith('/auth')?{currentApiPost:()=>({roleCode:role})}:require('../miniprogram/utils/platform-design'),{Page:d=>definition=d,wx});
+   load(base+'/pages/ai-design/index.js',id=>{
+     assert.equal(id,'../../utils/access');
+     return access;
+   });
+   const page={...definition,route,options:{projectId:'71'},setData:p=>Object.assign(page.data,p)};
+   page.onLoad(page.options);
+   assert.equal(page.data.accessReady,false);
+   assert.deepEqual(routes,[target]);
+ }
+});
+
+test('budget without a project opens the library directly and retains the existing project shortcut',()=>{
+ const base='miniprogram/design-migration', route='design-migration/pages/budget/input';
+ let definition,interrupted=true;const routes=[],notices=[],writes=[];
+ const wx={
+   redirectTo:o=>{routes.push(o.url);if(interrupted)o.fail();},
+   navigateTo:o=>routes.push(o.url),
+   switchTab:()=>assert.fail('户型库不是原生 tab'),
+   showToast:o=>notices.push(o.title)
+ };
+ const access=load(base+'/utils/access.js',id=>id.endsWith('/http')?{token:()=>true}:id.endsWith('/auth')?{currentApiPost:()=>({roleCode:'sales'})}:require('../miniprogram/utils/platform-design'),{Page:d=>definition=d,wx});
+ const navigation=load(base+'/utils/navigation.js',()=>({}),{wx});
+ load(base+'/pages/budget/input.js',id=>({
+   '../../utils/access':access,'../../utils/navigation':navigation,
+   '../../utils/context':{getApp:()=>({globalData:{}})},
+   '../../utils/budget-draft':{id:value=>value||null,write:value=>writes.push(value)},
+   '../../utils/api':{getBudgetInputs:()=>assert.fail('未选择项目不应读取项目预算')}
+ }[id]||{}),{wx});
+ const page={...definition,route,setData:p=>Object.assign(page.data,p)};
+ page.onLoad({});
+ assert.equal(page.data.noProject,true);
+ const template=fs.readFileSync(base+'/pages/budget/input.wxml','utf8');
+ assert.match(template,/bindtap="openLibrary">去户型库/);
+ assert.doesNotMatch(template,/新建 AI 方案/);
+ page.openLibrary();
+ assert.deepEqual(notices,['户型库暂时打不开，请重试']);
+ interrupted=false;
+ page.openLibrary();
+ page.openMyProjects();
+ assert.deepEqual(routes,['/design-migration/pages/library/index','/design-migration/pages/library/index','/design-migration/pages/profile/records?type=projects']);
+ assert.deepEqual(writes,[]);
+});
+
 test('authorized sales can open every budget editor and save through its guarded handlers',()=>{
  for(const editor of ['quick','input','parameters','prices','body','exterior']){
    let page;let called=0;const routes=[];
