@@ -80,6 +80,19 @@ class ExternalCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
     }
     @AfterEach void clear() { storage.beforeRead=null; TenantContextHolder.clear(); }
 
+    @Test void slimRegisterAcceptsBlankNarrativeAndStillFreezesPlanAndCreatesCommission() {
+        long customer=customer(sales); var before=as(sales,()->service.get(sales,customer));
+        var slim=new RequestCommand(before.revision(),null,null,null,null,null,null,null,List.of(),before.currentPaymentPlanRef(),null);
+        var view=as(sales,()->service.register(sales,customer,slim,key()));
+        assertThat(view.mode()).isEqualTo("EXTERNAL"); assertThat(view.status()).isEqualTo("EXTERNAL_PENDING");
+        long commissionId=Long.parseLong(view.commissionId());
+        assertThat(jdbc.queryForObject("SELECT data->>'providerName' FROM fr_commission_external_version WHERE commission_id=? AND version=1",String.class,commissionId)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT data->>'text' FROM fr_commission_external_version WHERE commission_id=? AND version=1",String.class,commissionId)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_commission_external_version WHERE commission_id=? AND version=1",Long.class,commissionId)).isEqualTo(1);
+        assertThat(count("fr_commission","customer_id",customer)).isEqualTo(1);
+
+    }
+
     @Test void readDoesNotCreateAndRegisterNeedsNoBudgetHeadquartersPolicyOrPayment() {
         long customer=customer(sales); var before=as(sales,()->service.get(sales,customer));
         assertThat(before.revision()).isZero(); assertThat(before.currentPaymentPlan()).isNull();
