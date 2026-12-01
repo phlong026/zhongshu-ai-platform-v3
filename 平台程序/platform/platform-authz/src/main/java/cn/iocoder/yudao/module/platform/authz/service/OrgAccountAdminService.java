@@ -60,7 +60,7 @@ public class OrgAccountAdminService {
                   AND a.user_id=? AND a.account_type IN ('BOSS','STAFF')
                   AND (a.account_type='BOSS' OR EXISTS(
                     SELECT 1 FROM pf_staff_post p WHERE p.org_id=a.org_id AND p.user_id=a.user_id
-                      AND p.role_code='boss' AND p.status='ACTIVE'))
+                      AND p.role_code='boss'))
                   """;
         String sql = base + filter + " ORDER BY (a.account_type='BOSS') DESC,a.created_at,a.account_id LIMIT 1"
                 + (lock ? " FOR UPDATE OF u,a" : "");
