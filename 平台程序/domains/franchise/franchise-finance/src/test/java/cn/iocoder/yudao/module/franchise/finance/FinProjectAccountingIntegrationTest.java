@@ -259,7 +259,36 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThatThrownBy(()->accounting.confirm(finance,project,"revoked-post",cmd)).hasMessageContaining("当前岗位");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_project_accounting WHERE project_id=?",Long.class,project)).isZero();
     }
-    @Test void bossCanReadButCannotConfirmEvenWithAForgedFinanceRole() {
+    @Test void coOwnersReadTheSameCompanyProjectAccountingAndBothRemainReadOnly() {
+        var financeSnapshot = accounting.get(finance, project);
+        var boss = fixture.post(finance.orgId(), "boss", null);
+        directory(boss);
+        actor(boss);
+        var primaryRead = accounting.get(boss, project);
+        assertThat(primaryRead).containsEntry("canConfirm", false)
+                .containsEntry("confirmedCostCents", financeSnapshot.get("confirmedCostCents"))
+                .containsEntry("grossProfitCents", financeSnapshot.get("grossProfitCents"));
+
+        var coOwner = fixture.post(finance.orgId(), "boss", null);
+        directory(coOwner);
+        actor(coOwner);
+        var coOwnerRead = accounting.get(coOwner, project);
+        assertThat(coOwnerRead).containsEntry("canConfirm", false)
+                .containsEntry("confirmedCostCents", primaryRead.get("confirmedCostCents"))
+                .containsEntry("grossProfitCents", primaryRead.get("grossProfitCents"))
+                .containsEntry("sourceHash", primaryRead.get("sourceHash"));
+        var cmd = command(coOwnerRead);
+        assertThatThrownBy(() -> accounting.confirm(coOwner, project, "co-owner-write", cmd))
+                .hasMessageContaining("仅本公司财务");
+
+        var forged = new PostSnapshot(coOwner.postId(), coOwner.userId(), coOwner.orgId(), "store", "finance", null, false, Set.of());
+        currentPost.use(forged);
+        assertThatThrownBy(() -> accounting.confirm(forged, project, "forged-finance", cmd))
+                .hasMessageContaining("当前岗位");
+    }
+
+    @Test
+    void bossCanReadButCannotConfirmEvenWithAForgedFinanceRole() {
         var cmd=command(accounting.get(finance,project));
         var boss=fixture.post(finance.orgId(),"boss",null);directory(boss);actor(boss);
         assertThat(accounting.get(boss,project)).containsEntry("canConfirm",false);

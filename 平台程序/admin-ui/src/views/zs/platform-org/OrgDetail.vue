@@ -37,13 +37,13 @@
             organizationBrandText(organization)
           }}</el-descriptions-item>
           <el-descriptions-item label="所在地区">{{ region }}</el-descriptions-item>
-          <el-descriptions-item label="老板姓名">{{
+          <el-descriptions-item label="主要联系人">{{
             organization.ownerName || '未设置'
           }}</el-descriptions-item>
           <el-descriptions-item label="手机号">{{
             organization.mobile || '未设置'
           }}</el-descriptions-item>
-          <el-descriptions-item :label="organization.orgType === 'store' ? '老板登录账号' : '登录账号'" :span="summaryColumns">
+          <el-descriptions-item :label="organization.orgType === 'store' ? '主联系人登录账号' : '登录账号'" :span="summaryColumns">
             {{ organization.loginName || '未设置' }}
             <el-button v-if="organization.loginName" link type="primary" @click="copyAccount"
               >复制</el-button
@@ -97,6 +97,13 @@
           :key="organization.orgId"
           :org-id="organization.orgId"
           @created="refreshMembers"
+        />
+        <FranchiseOwnerManagement
+          v-if="tab === 'members' && organization.orgType === 'store' && canManageFranchiseMembers"
+          :key="'owners-' + organization.orgId"
+          :org-id="organization.orgId"
+          :org-name="organization.orgName"
+          @updated="refreshMembers"
         />
         <FranchiseMemberAccount
           v-if="tab === 'members' && canManageFranchiseMembers"
@@ -236,6 +243,7 @@
           ><template #default="{ row }">{{ actionName(row.action) }}</template></el-table-column
         >
         <el-table-column prop="actor_name" label="操作人" width="110" />
+        <el-table-column prop="target_name" label="目标人员" width="110" />
         <el-table-column prop="reason" label="原因" min-width="220" />
       </el-table>
       <el-table native-scrollbar v-else :data="tableRows" empty-text="暂无积分流水">
@@ -377,6 +385,7 @@ import { formatInteger } from '@/views/platform/org-points/int64'
 import OrganizationProfilePanel from './OrganizationProfilePanel.vue'
 import OrganizationCapabilityPanel from './OrganizationCapabilityPanel.vue'
 import FranchiseMemberAccount from './FranchiseMemberAccount.vue'
+import FranchiseOwnerManagement from './FranchiseOwnerManagement.vue'
 import FranchiseMemberAppointments from './FranchiseMemberAppointments.vue'
 import { organizationBrandText } from './franchiseAccountForm'
 import FranchiseCustomers from './FranchiseCustomers.vue'
@@ -477,6 +486,8 @@ const actionName = (v: string) =>
     delete: '删除组织',
     restore: '恢复组织',
     'reset-password': '重置登录密码',
+    'boss-enable': '恢复老板身份',
+    'boss-disable': '停用老板身份',
     profile: '维护组织资料',
     capabilities: '设置组织能力',
     'owner-transfer': '老板交接',

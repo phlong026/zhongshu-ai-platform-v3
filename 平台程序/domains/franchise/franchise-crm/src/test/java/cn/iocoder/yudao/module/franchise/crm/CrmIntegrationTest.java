@@ -214,6 +214,24 @@ class CrmIntegrationTest extends FranchisePgIntegrationTest {
                 .extracting(CustomerDO::getId).doesNotContain(id);
     }
 
+    @Test
+    void coOwnersShareStoreCustomerReadScopeButCannotWriteOrCrossStoreRead() {
+        long customerId = capture(salesA1, phone()).customerId();
+        PostSnapshot coOwner = fixture.post(store.orgId(), BOSS, null);
+
+        assertThat(as(boss, () -> customers.get(boss, customerId))).isNotNull();
+        assertThat(as(coOwner, () -> customers.get(coOwner, customerId))).isNotNull();
+        assertThat(as(coOwner, () -> customers.page(coOwner, page(), null)).getList())
+                .extracting(CustomerDO::getId).contains(customerId);
+        assertError(() -> as(coOwner, () -> customers.follow(coOwner, customerId,
+                follow("共同老板不能直接办理客户跟进"), null)), CUSTOMER_FORBIDDEN);
+
+        Store anotherStore = fixture.store();
+        PostSnapshot otherStoreBoss = fixture.post(anotherStore.orgId(), BOSS, null);
+        assertError(() -> as(otherStoreBoss, () -> customers.get(otherStoreBoss, customerId)),
+                CUSTOMER_NOT_FOUND);
+    }
+
     // ===================== 跟进、编辑、方案 =====================
 
     @Test

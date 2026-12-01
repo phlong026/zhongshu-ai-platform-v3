@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.franchise.content.content.*;
 import cn.iocoder.yudao.module.franchise.content.provider.ContentProviderProperties;
 import cn.iocoder.yudao.module.infra.zhongshu.audit.AuditPort;
 import cn.iocoder.yudao.module.platform.authz.service.OrgDirectoryService;
+import cn.iocoder.yudao.module.platform.authz.service.OrgAccountAdminService;
 import cn.iocoder.yudao.module.platform.org.*;
 import cn.iocoder.yudao.module.platform.test.PlatformPgIntegrationTest;
 import cn.iocoder.yudao.module.platform.wallet.orgpoint.*;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.*;
 import org.mockito.Mockito;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.*;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -32,7 +34,7 @@ import static org.assertj.core.api.Assertions.*;
 
 @TestPropertySource(properties={"platform.test.extra-flyway-locations=,classpath:db/migration/franchise,classpath:db/migration/platform-wallet,classpath:db/migration/franchise-asset","zhongshu.org-point.headquarters-tenant-id=1","platform.legacy-design-bridge.enabled=false"})
 @Import({OperationsIntegrationTest.Config.class,OperationsGuard.class,OperationsAudit.class,OrganizationProfiles.class,OrganizationCapabilities.class,
- OrganizationCapabilityGate.class,OrganizationPointSummaryAspect.class,TaskOperationsQuery.class,TaskReconciliation.class,OrgDirectoryService.class,OrgServiceImpl.class,
+ OrganizationCapabilityGate.class,OrganizationPointSummaryAspect.class,TaskOperationsQuery.class,TaskReconciliation.class,OrgDirectoryService.class,OrgAccountAdminService.class,OrgServiceImpl.class,
  StaffPostServiceImpl.class,OrgPointService.class,OrgPointPriceService.class,ContentTaskStore.class})
 @Sql("/fixtures/operations-system-users.sql")
 class OperationsIntegrationTest extends PlatformPgIntegrationTest {
@@ -41,6 +43,8 @@ class OperationsIntegrationTest extends PlatformPgIntegrationTest {
         @Bean AuditPort auditPort(){return Mockito.mock(AuditPort.class);}
         @Bean OAuth2TokenService tokens(){return Mockito.mock(OAuth2TokenService.class);}
         @Bean OAuth2AccessTokenRedisDAO tokenCache(){return Mockito.mock(OAuth2AccessTokenRedisDAO.class);}
+        // OAuth2AccessTokenRedisDAO 自带 @Resource StringRedisTemplate 字段，mock 也会被字段注入，容器需有该 bean
+        @Bean StringRedisTemplate redisTemplate(){return Mockito.mock(StringRedisTemplate.class);}
         @Bean ContentTaskService tasks(ContentTaskStore store,OrgPointPort points){return new ContentTaskService(store,null,null,null,null,null,null,null,null,new ContentProviderProperties(),points);}
         @Bean SystemDirectory directory(JdbcTemplate jdbc) {
             return Mockito.mock(SystemDirectory.class,call->{
@@ -60,6 +64,7 @@ class OperationsIntegrationTest extends PlatformPgIntegrationTest {
     }
     @Resource JdbcTemplate jdbc;
     @Resource OrganizationProfiles profiles;
+    @Resource OrgAccountAdminService orgAccounts;
     @Resource OrgDirectoryService orgDirectory;
     @Resource OrganizationCapabilities capabilities;
     @Resource OrgPointPort points;
@@ -159,6 +164,56 @@ class OperationsIntegrationTest extends PlatformPgIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pf_ops_action_audit WHERE request_key=?",
                 Integer.class, input.requestKey())).isEqualTo(1);
     }
+    @Test void primaryOwnerTransferPreservesOtherCoOwners() {
+        long coOwner=IDS.incrementAndGet();
+        String coMobile="18"+String.format("%09d",coOwner);
+        jdbc.update("INSERT INTO system_users(id,tenant_id,nickname,mobile,username) VALUES(?,1,?,?,?)",
+                coOwner,"共同老板",coMobile,"coowner"+coOwner);
+        jdbc.update("INSERT INTO pf_staff_post(id,user_id,org_id,role_code) VALUES(?,?,?,'boss')",
+                IDS.incrementAndGet(),coOwner,org);
+        jdbc.update("""
+                INSERT INTO pf_franchise_account(account_id,tenant_id,org_id,user_id,login_name,org_name,owner_name,
+                    account_type,brand,province,city,area,area_pinyin,owner_pinyin,created_by)
+                VALUES (?,1,?,?,?,?,?,'STAFF','合家美宅','江西','南昌','青山湖','qingshanhu','coowner',?)
+                """,key(),org,coOwner,"coowner-"+org,"联调门店"+org,"共同老板",admin);
+
+        var original=profiles.get(org);
+        var changed=profiles.transfer(org,new OrganizationProfiles.Transfer(original.version(),String.valueOf(staff),
+                original.organization().orgName(),"主联系人调整，保留其他共同老板",key()));
+        assertThat(changed.ownerUserId()).isEqualTo(String.valueOf(staff));
+        assertThat(jdbc.queryForList("""
+                SELECT user_id FROM pf_staff_post WHERE org_id=? AND role_code='boss' AND status='ACTIVE' ORDER BY user_id
+                """,Long.class,org)).containsExactlyInAnyOrder(staff,coOwner);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM pf_staff_post WHERE org_id=? AND user_id=? AND role_code='boss' AND status='ACTIVE'
+                """,Integer.class,org,owner)).isZero();
+    }
+
+    @Test void headquartersCanResetSpecificCoOwnerAndAuditTargetWithoutChangingPrimaryAccount() {
+        String staffAccountId=key();
+        String staffLogin="coowner-login-"+org;
+        jdbc.update("INSERT INTO pf_staff_post(id,user_id,org_id,role_code) VALUES(?,?,?,'boss')",
+                IDS.incrementAndGet(),staff,org);
+        jdbc.update("""
+                INSERT INTO pf_franchise_account(account_id,tenant_id,org_id,user_id,login_name,org_name,owner_name,
+                    account_type,brand,province,city,area,area_pinyin,owner_pinyin,created_by)
+                VALUES (?,1,?,?,?,?,?,'STAFF','合家美宅','江西','南昌','青山湖','qingshanhu','staff',?)
+                """,staffAccountId,org,staff,staffLogin,"联调门店"+org,"共同老板",admin);
+        var account=orgAccounts.account(org,staff,admin);
+        assertThat(account.loginName()).isEqualTo(staffLogin);
+        assertThat(account.resetAllowed()).isTrue();
+        String newPassword="Reset1234!";
+        String request=key();
+        orgAccounts.resetForUser(org,staff,admin,newPassword,"联调门店"+org,"共同老板申请重置",request);
+        String hash=jdbc.queryForObject("SELECT password FROM system_users WHERE id=?",String.class,staff);
+        assertThat(new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10).matches(newPassword,hash)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT target_user_id FROM pf_org_admin_audit WHERE tenant_id=1 AND request_key=?",
+                Long.class,request)).isEqualTo(staff);
+        assertThat(jdbc.queryForObject("SELECT user_id FROM pf_franchise_account WHERE account_id=?",
+                Long.class,orgDirectory.detail(org).organization().accountId())).isEqualTo(owner);
+        Mockito.verify(tokens).removeAccessToken(staff,2);
+    }
+
     @Test void roleAndTenantChecksCannotBeBypassedByCallingServicesDirectly() {
         actor(owner,1);assertThatThrownBy(()->profiles.get(org)).isInstanceOf(ServiceException.class);
         assertThatThrownBy(()->profiles.transfer(org,new OrganizationProfiles.Transfer(0,String.valueOf(staff),"联调门店"+org,"越权交接",key()))).isInstanceOf(ServiceException.class);

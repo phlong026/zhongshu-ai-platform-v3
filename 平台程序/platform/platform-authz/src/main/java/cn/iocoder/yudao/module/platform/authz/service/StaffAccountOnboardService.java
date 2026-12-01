@@ -198,9 +198,147 @@ public class StaffAccountOnboardService {
         return openAccount(orgId, requestedUserId, name, mobile, roleCode, teamId, operatorUserId, operatorPostId, false);
     }
 
+    /**
+     * 仅供总部受保护的老板开户入口调用。BOSS 类型账号仍表示历史主联系人；
+     * 共同经营者复用个人登录账号，实际权限由当前门店 boss 任职决定。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Result openBossFromHeadquarters(long orgId, Long userId, String name, String mobile,
+                                           long operatorUserId) {
+        requireHeadquartersActiveStore(orgId);
+        if (userId != null) {
+            var user = directory.usersByIds(List.of(userId)).stream().findFirst()
+                    .orElseThrow(() -> exception(USER_NOT_FOUND));
+            return openAccount(orgId, userId, user.name(), user.mobile(), "boss", null, operatorUserId, null, false, true);
+        }
+        return openAccount(orgId, null, name, mobile, "boss", null, operatorUserId, null, true, true);
+    }
+
+    public record BossAccount(String userId, String name, String mobile, String loginName,
+                              boolean primary, boolean active, boolean userActive) { }
+
+    /** 总部查看本门店所有曾配置过老板身份的账号，包含已停用共同老板。 */
+    @Transactional(readOnly = true)
+    public List<BossAccount> headquartersBossAccounts(long orgId) {
+        requireHeadquartersActiveStore(orgId);
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        return jdbc.query("""
+                SELECT u.id::text,u.nickname,u.mobile,account.login_name,
+                    account.account_type='BOSS' AS is_primary,
+                    EXISTS(SELECT 1 FROM pf_staff_post p WHERE p.org_id=? AND p.user_id=u.id
+                        AND p.role_code='boss' AND p.status='ACTIVE') AS boss_active,
+                    u.status=0 AS user_active
+                FROM (
+                    SELECT DISTINCT a.user_id
+                    FROM pf_franchise_account a
+                    WHERE a.tenant_id=? AND a.org_id=?
+                      AND (a.account_type='BOSS' OR EXISTS(
+                        SELECT 1 FROM pf_staff_post p WHERE p.org_id=a.org_id AND p.user_id=a.user_id
+                          AND p.role_code='boss'))
+                ) owners
+                JOIN system_users u ON u.id=owners.user_id AND u.tenant_id=? AND u.deleted=0
+                LEFT JOIN LATERAL (
+                    SELECT fa.login_name,fa.account_type FROM pf_franchise_account fa
+                    WHERE fa.tenant_id=? AND fa.org_id=? AND fa.user_id=u.id
+                    ORDER BY (fa.account_type='BOSS') DESC,fa.created_at,fa.account_id LIMIT 1
+                ) account ON TRUE
+                ORDER BY (account.account_type='BOSS') DESC,u.id
+                """, (rs, row) -> new BossAccount(rs.getString(1), rs.getString(2), rs.getString(3),
+                rs.getString(4), rs.getBoolean(5), rs.getBoolean(6), rs.getBoolean(7)),
+                orgId, tenant, orgId, tenant, tenant, orgId);
+    }
+
+    /**
+     * 总部停用/恢复共同老板：仅撤销或恢复本门店 boss 任职，不停用个人系统账号，
+     * 不影响其在其他组织的任职或本门店其他员工岗位。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void setBossStatusFromHeadquarters(long orgId, long userId, boolean active,
+                                               String reason, String requestKey, long operatorUserId) {
+        if (userId <= 0 || reason == null || reason.isBlank() || reason.length() > 500
+                || requestKey == null || requestKey.isBlank() || requestKey.length() > 100) {
+            throw new ServiceException(400, "老板账号及操作原因无效");
+        }
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        String action = active ? "boss-enable" : "boss-disable";
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class,
+                tenant + ":" + requestKey);
+        var prior = jdbc.queryForList("""
+                SELECT org_id,actor_id,action,reason,target_user_id
+                FROM pf_org_admin_audit WHERE tenant_id=? AND request_key=?
+                """, tenant, requestKey);
+        if (!prior.isEmpty()) {
+            var old = prior.get(0);
+            Object oldTarget = old.get("target_user_id");
+            if (((Number) old.get("org_id")).longValue() != orgId
+                    || ((Number) old.get("actor_id")).longValue() != operatorUserId
+                    || !action.equals(old.get("action")) || !reason.trim().equals(old.get("reason"))
+                    || oldTarget == null || ((Number) oldTarget).longValue() != userId) {
+                throw new ServiceException(409, "该请求编号已用于其他操作");
+            }
+            return;
+        }
+
+        // 与主联系人交接共用组织级锁，再锁目标用户，串行化同门店老板停用/恢复与交接。
+        jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", tenant + ":ops-org:" + orgId);
+        staffPosts.lockUserAdvisoryForWrite(userId);
+        requireActiveStore(tenant, orgId, true);
+        List<String> accountTypes = jdbc.queryForList("""
+                SELECT a.account_type FROM pf_franchise_account a
+                JOIN system_users u ON u.id=a.user_id AND u.tenant_id=a.tenant_id
+                WHERE a.tenant_id=? AND a.org_id=? AND a.user_id=? AND u.deleted=0
+                ORDER BY (a.account_type='BOSS') DESC,a.created_at
+                FOR UPDATE OF a,u
+                """, String.class, tenant, orgId, userId);
+        if (accountTypes.isEmpty()) throw new ServiceException(404, "该人员没有本门店老板账号");
+        boolean primary = accountTypes.contains("BOSS");
+        boolean hasBossHistory = primary || !jdbc.queryForList("""
+                SELECT id FROM pf_staff_post WHERE org_id=? AND user_id=? AND role_code='boss' LIMIT 1
+                """, Long.class, orgId, userId).isEmpty();
+        if (!active && primary) throw new ServiceException(409, "当前主联系人不能直接停用，请先办理老板交接");
+        if (!active && !hasBossHistory) throw new ServiceException(404, "该人员不是本门店老板");
+        if (!directory.userUsable(userId)) throw exception(STAFF_GLOBAL_RESUME_FORBIDDEN);
+
+        List<Long> activePosts = jdbc.queryForList("""
+                SELECT id FROM pf_staff_post WHERE org_id=? AND user_id=? AND role_code='boss'
+                  AND status='ACTIVE' ORDER BY id
+                """, Long.class, orgId, userId);
+        if (active) {
+            if (activePosts.isEmpty()) posts.assignPostInOrg(userId, orgId, "boss", null, operatorUserId);
+        } else if (!activePosts.isEmpty()) {
+            Long otherBosses = jdbc.queryForObject("""
+                    SELECT COUNT(DISTINCT user_id) FROM pf_staff_post
+                    WHERE org_id=? AND role_code='boss' AND status='ACTIVE' AND user_id<>?
+                    """, Long.class, orgId, userId);
+            if (otherBosses == null || otherBosses == 0) {
+                throw new ServiceException(409, "不能停用加盟商最后一位有效老板");
+            }
+            // 底层岗位服务再次保护最后一个有效管理岗位，作为第二道并发防线。
+            for (Long postId : activePosts) posts.revokePostForHeadquarters(postId, operatorUserId);
+        }
+        jdbc.update("""
+                INSERT INTO pf_org_admin_audit(id,tenant_id,org_id,actor_id,action,reason,request_key,target_user_id)
+                VALUES(?,?,?,?,?,?,?,?)
+                """, UUID.randomUUID().toString(), tenant, orgId, operatorUserId, action, reason.trim(),
+                requestKey, userId);
+    }
+
     private Result openAccount(long orgId, Long requestedUserId, String name, String mobile, String roleCode,
                                Long teamId, long operatorUserId, Long operatorPostId, boolean createNew) {
-        MemberRolePolicy.requireEmployeeRole(roleCode);
+        return openAccount(orgId, requestedUserId, name, mobile, roleCode, teamId, operatorUserId,
+                operatorPostId, createNew, false);
+    }
+
+    private Result openAccount(long orgId, Long requestedUserId, String name, String mobile, String roleCode,
+                               Long teamId, long operatorUserId, Long operatorPostId, boolean createNew,
+                               boolean headquartersBoss) {
+        if (headquartersBoss) {
+            if (operatorPostId != null || !"boss".equals(roleCode) || teamId != null) {
+                throw new ServiceException(403, "仅总部可开通门店老板账号");
+            }
+        } else {
+            MemberRolePolicy.requireEmployeeRole(roleCode);
+        }
         validateMobile(mobile);
         var person = naming.person(name);
         long tenant = TenantContextHolder.getRequiredTenantId();
@@ -213,7 +351,7 @@ public class StaffAccountOnboardService {
             throw exception(USER_MOBILE_EXISTS).setMessage("该手机号已有人员，请切换到选择已有人员");
         }
         if (operatorPostId == null) {
-            lockHeadquartersEnrollment(tenant, orgId, roleCode, teamId, userId, operatorUserId);
+            lockHeadquartersEnrollment(tenant, orgId, roleCode, teamId, userId, operatorUserId, headquartersBoss);
         }
         if (userId != null) {
             SystemDirectory.UserBrief user = directory.usersByIds(List.of(userId)).stream().findFirst()
@@ -296,7 +434,7 @@ public class StaffAccountOnboardService {
     }
 
     private void lockHeadquartersEnrollment(long tenant, long orgId, String roleCode, Long teamId, Long userId,
-                                            long operatorUserId) {
+                                            long operatorUserId, boolean headquartersBoss) {
         // 沿用岗位写入的用户→组织锁序，并在写入前复核组织和部门未关闭。
         if (userId != null) {
             staffPosts.lockUserAdvisoryForWrite(userId);
@@ -307,7 +445,11 @@ public class StaffAccountOnboardService {
         }
         units.lockOrgForShare(orgId);
         requireActiveStore(tenant, orgId, true);
-        MemberRole role = requireStoreEmployeeRole(orgId, roleCode);
+        // 老板岗位不进入普通员工选项；独立总部入口仍检查门店模板和启用角色。
+        MemberRole role = headquartersBoss ? null : requireStoreEmployeeRole(orgId, roleCode);
+        if (headquartersBoss && orgs.listPostTemplates(orgId).stream().noneMatch(t -> "boss".equals(t.getRoleCode()))) {
+            throw new ServiceException(400, "该门店未配置老板岗位");
+        }
         if (!directory.lockEnabledRoleForAssignment(roleCode)) {
             throw exception(ROLE_NOT_CONFIGURED).setMessage("所选员工岗位对应的角色未启用");
         }

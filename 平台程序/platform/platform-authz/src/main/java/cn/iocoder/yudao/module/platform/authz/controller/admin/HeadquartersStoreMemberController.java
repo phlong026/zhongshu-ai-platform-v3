@@ -55,6 +55,47 @@ public class HeadquartersStoreMemberController {
                                 @NotBlank(message = "请选择员工岗位") @Size(max = 64) String roleCode,
                                 @Positive Long teamId) { }
 
+    public record BossRequest(@Positive Long userId,
+                              @Size(max = 20, message = "姓名最长 20 字") String name,
+                              @Pattern(regexp = "1\\d{10}", message = "请输入11位手机号") String mobile) { }
+
+    @GetMapping("/boss-accounts")
+    @Operation(summary = "查询加盟商主联系人及共同老板账号")
+    public CommonResult<List<StaffAccountOnboardService.BossAccount>> bossAccounts(
+            @PathVariable("orgId") @Positive long orgId) {
+        return success(service.headquartersBossAccounts(orgId));
+    }
+
+    public record BossStatusRequest(@NotNull Boolean active,
+                                    @NotBlank @Size(max = 500) String reason,
+                                    @NotBlank @Size(max = 100) String requestKey) { }
+
+    @PutMapping("/boss-accounts/{userId}/status")
+    @Operation(summary = "总部停用或恢复共同老板在本门店的老板身份")
+    public CommonResult<Boolean> bossStatus(@PathVariable("orgId") @Positive long orgId,
+            @PathVariable("userId") @Positive long userId, @Valid @RequestBody BossStatusRequest request) {
+        service.setBossStatusFromHeadquarters(orgId, userId, request.active(), request.reason(),
+                request.requestKey(), actor());
+        return success(true);
+    }
+
+    @PostMapping("/boss-accounts")
+    @Operation(summary = "总部为现有加盟商新增独立老板账号")
+    @ApiAccessLog(requestEnable = false, responseEnable = false)
+    public CommonResult<StaffAccountOnboardService.Result> openBoss(@PathVariable("orgId") @Positive long orgId,
+            @Valid @RequestBody BossRequest request, HttpServletResponse response) {
+        long actor = actor();
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "private, no-store");
+        if (request.userId() != null) {
+            if (request.name() != null || request.mobile() != null) {
+                throw new ServiceException(400, "选已有人员时请仅传人员编号");
+            }
+        } else if (request.name() == null || request.name().isBlank() || request.mobile() == null) {
+            throw new ServiceException(400, "新建人员请填写姓名和手机号");
+        }
+        return success(service.openBossFromHeadquarters(orgId, request.userId(), request.name(), request.mobile(), actor));
+    }
+
     public record AppointmentRequest(@NotBlank(message = "请选择目标岗位") @Size(max = 64) String roleCode,
                                      @Positive Long teamId) { }
 

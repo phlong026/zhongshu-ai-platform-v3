@@ -27,6 +27,97 @@
       }
     },
     {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261114.920__design_reference_asset.sql",
+      "location": "franchise-asset",
+      "version": "20261114.920",
+      "source_sha256": "52eb2b75624bdf9da28eab0a6ce6cdff375a7ed5f3e59c8f62d23d8920ca95c4",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise-asset/V20261114.920__design_reference_asset.sql",
+        "sha256": "52eb2b75624bdf9da28eab0a6ce6cdff375a7ed5f3e59c8f62d23d8920ca95c4"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261115.984__design_deliverables_scopes.sql",
+      "location": "franchise-asset",
+      "version": "20261115.984",
+      "source_sha256": "df5d8f16a4425c9afe8a549646c85116b0245bfc5adfa795677f1ca86170015b",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise-asset/V20261115.984__design_deliverables_scopes.sql",
+        "sha256": "df5d8f16a4425c9afe8a549646c85116b0245bfc5adfa795677f1ca86170015b"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261125.1041__business_document_assets.sql",
+      "location": "franchise-asset",
+      "version": "20261125.1041",
+      "source_sha256": "58cba86001225ea7855a1c1a9b0c9ad1e3a12501ad6cfd7367f31b7ee190c250",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise-asset/V20261125.1041__business_document_assets.sql",
+        "sha256": "58cba86001225ea7855a1c1a9b0c9ad1e3a12501ad6cfd7367f31b7ee190c250"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261125.1043__workflow_download_scope.sql",
+      "location": "franchise-asset",
+      "version": "20261125.1043",
+      "source_sha256": "76ab01a552ab9151f1fbe7ebbe1a4bebf478729e1d94d1fe6ce0bab9d44bd420",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise-asset/V20261125.1043__workflow_download_scope.sql",
+        "sha256": "76ab01a552ab9151f1fbe7ebbe1a4bebf478729e1d94d1fe6ce0bab9d44bd420"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261125.1046__contract_download_scope.sql",
+      "location": "franchise-asset",
+      "version": "20261125.1046",
+      "source_sha256": "e871d7a8510e392f336c511b3717db0661644be9d4d50172dedc9aa3b3a2dc62",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise-asset/V20261125.1046__contract_download_scope.sql",
+        "sha256": "e871d7a8510e392f336c511b3717db0661644be9d4d50172dedc9aa3b3a2dc62"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261125.1062__external_handover_download_scope.sql",
+      "location": "franchise-asset",
+      "version": "20261125.1062",
+      "source_sha256": "71ce9b0c47760d3a033b8ddf3128cb8bbe7917fe65ce4d32005638db2259e921",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise-asset/V20261125.1062__external_handover_download_scope.sql",
+        "sha256": "71ce9b0c47760d3a033b8ddf3128cb8bbe7917fe65ce4d32005638db2259e921"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261126.1103__customer_supplement_ticket_scope.sql",
+      "location": "franchise-asset",
+      "version": "20261126.1103",
+      "source_sha256": "093c6354637adedad9e4b47efcfdce0730c85a9b82dce3844f465d38c5e24256",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "resource": "db/migration/franchise-asset/V20261126.1103__customer_supplement_ticket_scope.sql",
+        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
+        "sha256": "093c6354637adedad9e4b47efcfdce0730c85a9b82dce3844f465d38c5e24256"
+      }
+    },
+    {
       "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261022.803__fr_commission.sql",
       "location": "franchise",
       "version": "20261022.803",
@@ -79,6 +170,71 @@
       }
     },
     {
+      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261115.981__commission_fee_modes_pricing.sql",
+      "location": "franchise",
+      "version": "20261115.981",
+      "source_sha256": "fb25e2f29c7c0108f1e9e3c251c1c7c356eb9ce091f13915d2cdf4e8458e537f",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-commission-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261115.981__commission_fee_modes_pricing.sql",
+        "sha256": "fb25e2f29c7c0108f1e9e3c251c1c7c356eb9ce091f13915d2cdf4e8458e537f"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261115.982__commission_dispatch_manifest.sql",
+      "location": "franchise",
+      "version": "20261115.982",
+      "source_sha256": "a44d67bda1c90693efdc0204c9c84ca77bb5e083be0025d4d95c41ab4341c398",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-commission-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261115.982__commission_dispatch_manifest.sql",
+        "sha256": "a44d67bda1c90693efdc0204c9c84ca77bb5e083be0025d4d95c41ab4341c398"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261116.942__commission_simulated_payment.sql",
+      "location": "franchise",
+      "version": "20261116.942",
+      "source_sha256": "65cd3015046a8d932f99f2075e75adeb8e89214a3e3c3fe9ae72266038e0f6b0",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-commission-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261116.942__commission_simulated_payment.sql",
+        "sha256": "65cd3015046a8d932f99f2075e75adeb8e89214a3e3c3fe9ae72266038e0f6b0"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261125.1060__external_commission.sql",
+      "location": "franchise",
+      "version": "20261125.1060",
+      "source_sha256": "8d04ad75bfc6de3479e13bb0c6a272388d640705c27593147782b0f6cd723fc6",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-commission-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1060__external_commission.sql",
+        "sha256": "8d04ad75bfc6de3479e13bb0c6a272388d640705c27593147782b0f6cd723fc6"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261125.1061__external_handover.sql",
+      "location": "franchise",
+      "version": "20261125.1061",
+      "source_sha256": "f2574dbf227157362c07e70033c0ed6a653dfd8e9ca94136c38909618d4bfc83",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-commission-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1061__external_handover.sql",
+        "sha256": "f2574dbf227157362c07e70033c0ed6a653dfd8e9ca94136c38909618d4bfc83"
+      }
+    },
+    {
       "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261102.812__fr_content_core.sql",
       "location": "franchise",
       "version": "20261102.812",
@@ -102,6 +258,248 @@
         "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
         "resource": "db/migration/franchise/V20261102.813__fr_content_persona_video.sql",
         "sha256": "e0bd7b8b23610d9b495ee614b95629bc75a35dccd462ae3713a1d13783fb2bfd"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261114.916__fr_content_pool_biz_key.sql",
+      "location": "franchise",
+      "version": "20261114.916",
+      "source_sha256": "5f1992d0fecf4d35445ba92da532c07b69e30cf684336d6645a06b6718adaa18",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261114.916__fr_content_pool_biz_key.sql",
+        "sha256": "5f1992d0fecf4d35445ba92da532c07b69e30cf684336d6645a06b6718adaa18"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261115.917__fr_content_digital_clones.sql",
+      "location": "franchise",
+      "version": "20261115.917",
+      "source_sha256": "535ec74862e82b5fba4ab2a8e30002bd284f760a99464def1fc85df68230bedc",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261115.917__fr_content_digital_clones.sql",
+        "sha256": "535ec74862e82b5fba4ab2a8e30002bd284f760a99464def1fc85df68230bedc"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261116.923__fr_content_persona_ip_profile.sql",
+      "location": "franchise",
+      "version": "20261116.923",
+      "source_sha256": "a8ea89aea58d053cd4bcbaf0b318cab5cb41d1de7241044ce63179e5da7a8c3d",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261116.923__fr_content_persona_ip_profile.sql",
+        "sha256": "a8ea89aea58d053cd4bcbaf0b318cab5cb41d1de7241044ce63179e5da7a8c3d"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261116.924__fr_content_hifly_direct_upload.sql",
+      "location": "franchise",
+      "version": "20261116.924",
+      "source_sha256": "7cd546b42738de68fc885fe02aeff7f5ab4a0fb46f76c91c1239bc3deae31a91",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261116.924__fr_content_hifly_direct_upload.sql",
+        "sha256": "7cd546b42738de68fc885fe02aeff7f5ab4a0fb46f76c91c1239bc3deae31a91"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261116.926__content_clone_defaults.sql",
+      "location": "franchise",
+      "version": "20261116.926",
+      "source_sha256": "26bf8bf0c0e70128298f3b0012cf743b7a11fe7730208550199d331b270f2ad8",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261116.926__content_clone_defaults.sql",
+        "sha256": "26bf8bf0c0e70128298f3b0012cf743b7a11fe7730208550199d331b270f2ad8"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261117.945__content_persona_drafts.sql",
+      "location": "franchise",
+      "version": "20261117.945",
+      "source_sha256": "08fad4ec15b4f74b13444b2e5df55b16ff2ef8aba1f87dcedef7e1ec0d901c88",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261117.945__content_persona_drafts.sql",
+        "sha256": "08fad4ec15b4f74b13444b2e5df55b16ff2ef8aba1f87dcedef7e1ec0d901c88"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261117.960__persona_publication_version.sql",
+      "location": "franchise",
+      "version": "20261117.960",
+      "source_sha256": "35209b3fa4d9172aac940b855196c2245a03d1cf2ea50c9ca9e62f672010f5d3",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261117.960__persona_publication_version.sql",
+        "sha256": "35209b3fa4d9172aac940b855196c2245a03d1cf2ea50c9ca9e62f672010f5d3"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261117.961__content_result_delivery.sql",
+      "location": "franchise",
+      "version": "20261117.961",
+      "source_sha256": "56cf9ff1a8c1bf30774c05b98fa39ae36eb2695ff165dd7ed7b7878f65d0248e",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261117.961__content_result_delivery.sql",
+        "sha256": "56cf9ff1a8c1bf30774c05b98fa39ae36eb2695ff165dd7ed7b7878f65d0248e"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261117.962__video_draft_scope_revision.sql",
+      "location": "franchise",
+      "version": "20261117.962",
+      "source_sha256": "dbbfc8942a1a82b5b444f80e9acd6105f5df630436d790f3d2e417d729b36d78",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261117.962__video_draft_scope_revision.sql",
+        "sha256": "dbbfc8942a1a82b5b444f80e9acd6105f5df630436d790f3d2e417d729b36d78"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261118.963__content_material_library.sql",
+      "location": "franchise",
+      "version": "20261118.963",
+      "source_sha256": "9826ff1f2e2d79118c6f822fc96f8e66f525b1786299f3333d3d50495b0ff7d9",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.963__content_material_library.sql",
+        "sha256": "9826ff1f2e2d79118c6f822fc96f8e66f525b1786299f3333d3d50495b0ff7d9"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261118.972__content_result_delivery.sql",
+      "location": "franchise",
+      "version": "20261118.972",
+      "source_sha256": "36f4c27733239b4982af18a95ab4a308719f2e4daf384cf6aca288b46e12d1c0",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.972__content_result_delivery.sql",
+        "sha256": "36f4c27733239b4982af18a95ab4a308719f2e4daf384cf6aca288b46e12d1c0"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261118.987__hifly_file_upload.sql",
+      "location": "franchise",
+      "version": "20261118.987",
+      "source_sha256": "c1a800bd1248a70929743782e8ee536327858771290cf052480d25dcf8bfc048",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.987__hifly_file_upload.sql",
+        "sha256": "c1a800bd1248a70929743782e8ee536327858771290cf052480d25dcf8bfc048"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261123.1021__normalized_clone_asset_import.sql",
+      "location": "franchise",
+      "version": "20261123.1021",
+      "source_sha256": "292ae5879f8e614d9c6612f2908fa67b3f7718b519211e1eb7176192df7d18de",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261123.1021__normalized_clone_asset_import.sql",
+        "sha256": "292ae5879f8e614d9c6612f2908fa67b3f7718b519211e1eb7176192df7d18de"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261123.1022__content_task_personal_dismiss.sql",
+      "location": "franchise",
+      "version": "20261123.1022",
+      "source_sha256": "2149d01e1bbad9986e4b8fcab41fd78a613e4e74ec7701497383b0b4807be2c0",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261123.1022__content_task_personal_dismiss.sql",
+        "sha256": "2149d01e1bbad9986e4b8fcab41fd78a613e4e74ec7701497383b0b4807be2c0"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261123.1023__content_clone_archive.sql",
+      "location": "franchise",
+      "version": "20261123.1023",
+      "source_sha256": "c28a52be65ecdca5becc9037d22cebc2d7c958aae76318d172950250b083834f",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261124.1022__publication_platform_identity.sql",
+      "location": "franchise",
+      "version": "20261124.1022",
+      "source_sha256": "ffc1a0cee737e335eaa729e2411bd822e813b6575c12a4bc7ff4a716f9152aa7",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261124.1022__publication_platform_identity.sql",
+        "sha256": "ffc1a0cee737e335eaa729e2411bd822e813b6575c12a4bc7ff4a716f9152aa7"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261124.1023__content_publisher_accounts.sql",
+      "location": "franchise",
+      "version": "20261124.1023",
+      "source_sha256": "673996287fab5296e3c9b503908db66aee04cb887b0da36b040f29efcd7609e5",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261124.1023__content_publisher_accounts.sql",
+        "sha256": "673996287fab5296e3c9b503908db66aee04cb887b0da36b040f29efcd7609e5"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261124.1025__content_cover_requests.sql",
+      "location": "franchise",
+      "version": "20261124.1025",
+      "source_sha256": "ff2aede3e992805002d23cd5504e9714370c111834929cb78ed75745a02d222c",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261124.1025__content_cover_requests.sql",
+        "sha256": "ff2aede3e992805002d23cd5504e9714370c111834929cb78ed75745a02d222c"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261126.1002__personal_work_trash.sql",
+      "location": "franchise",
+      "version": "20261126.1002",
+      "source_sha256": "3c29e97b33dbedfb06aa72e88795f0d511bf69fab8d7aa22f7537f73f773f1e3",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261126.1002__personal_work_trash.sql",
+        "sha256": "3c29e97b33dbedfb06aa72e88795f0d511bf69fab8d7aa22f7537f73f773f1e3"
       }
     },
     {
@@ -144,6 +542,87 @@
       }
     },
     {
+      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261116.928__crm_customer_address.sql",
+      "location": "franchise",
+      "version": "20261116.928",
+      "source_sha256": "7dd2b35aa7ead1ad1f20452f1670bedc3d4a7daf78ffdb162fa0c86fd19dd439",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-crm-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261116.928__crm_customer_address.sql",
+        "sha256": "7dd2b35aa7ead1ad1f20452f1670bedc3d4a7daf78ffdb162fa0c86fd19dd439"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261118.971__home_business_facts.sql",
+      "location": "franchise",
+      "version": "20261118.971",
+      "source_sha256": "efb5f36af25ac907b42d1d3314b406e3cec6356a6361f9518607118cc371a591",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-crm-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.971__home_business_facts.sql",
+        "sha256": "efb5f36af25ac907b42d1d3314b406e3cec6356a6361f9518607118cc371a591"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261119.981__customer_follow_progress.sql",
+      "location": "franchise",
+      "version": "20261119.981",
+      "source_sha256": "9fff81afa0d2e9274ac448f3011cc44ab1e891f4c2acb9eeca9220e5928cca0b",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261125.1040__customer_eight_step_workflow.sql",
+      "location": "franchise",
+      "version": "20261125.1040",
+      "source_sha256": "ac7498d38e01d8d86daa7765c9275dd779caa2242eabe4e5c1e02a8dfc81759a",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-crm-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1040__customer_eight_step_workflow.sql",
+        "sha256": "ac7498d38e01d8d86daa7765c9275dd779caa2242eabe4e5c1e02a8dfc81759a"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261125.1042__customer_workflow_asset_lookup.sql",
+      "location": "franchise",
+      "version": "20261125.1042",
+      "source_sha256": "00bd79ae5a2abaf0a30d5560f87537e75f3748da23eef26c598fecd9031b8cff",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-crm-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1042__customer_workflow_asset_lookup.sql",
+        "sha256": "00bd79ae5a2abaf0a30d5560f87537e75f3748da23eef26c598fecd9031b8cff"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1102__customer_step_supplements.sql",
+      "location": "franchise",
+      "version": "20261126.1102",
+      "source_sha256": "8bb0b3cb1da45a655b66d1f7ef4cf8643521a5033580fe9a3970f45cbf18986b",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "resource": "db/migration/franchise/V20261126.1102__customer_step_supplements.sql",
+        "source": "yudao-domain-franchise-crm-2026.08-SNAPSHOT.jar",
+        "sha256": "8bb0b3cb1da45a655b66d1f7ef4cf8643521a5033580fe9a3970f45cbf18986b"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1104__customer_followup_single_source.sql",
+      "location": "franchise",
+      "version": "20261126.1104",
+      "source_sha256": "b426dc6c62900d3aa6e9eb0707fa40e1d6086dd647970555f65466a0a0ccdcb4",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261111.925__remote_design_commands.sql",
       "location": "franchise-design-remote",
       "version": "20261111.925",
@@ -181,6 +660,40 @@
         "resource": "db/migration/franchise-design-remote/V20261111.961__design_operations_admin.sql",
         "sha256": "cf3c0d921c879a9d76aa803413c848bb50f69b8f5a1cb529f972c52d962dbba4"
       }
+    },
+    {
+      "path": "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261114.915__local_public_case_favorites.sql",
+      "location": "franchise-design-remote",
+      "version": "20261114.915",
+      "source_sha256": "baadf18606cd7402f5db472e4559f518a8512a30b7502633ed0eea0eed5d5ff1",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-design-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise-design-remote/V20261114.915__local_public_case_favorites.sql",
+        "sha256": "baadf18606cd7402f5db472e4559f518a8512a30b7502633ed0eea0eed5d5ff1"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261115.970__reference_asset_mirror.sql",
+      "location": "franchise-design-remote",
+      "version": "20261115.970",
+      "source_sha256": "09892e8a2ca064b9772241e8e501e4c05499c900d446afa9682897327db4c0fb",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-design-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise-design-remote/V20261115.970__reference_asset_mirror.sql",
+        "sha256": "09892e8a2ca064b9772241e8e501e4c05499c900d446afa9682897327db4c0fb"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261129.1300__fr_platform_service_usage_event.sql",
+      "location": "franchise-design-remote",
+      "version": "20261129.1300",
+      "source_sha256": "c8d923a3003c0b1a82b452a3c948cab874a469574a1a0c601fc2cabf756631c3",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     },
     {
       "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261102.814__fr_eng_core.sql",
@@ -258,6 +771,84 @@
         "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
         "resource": "db/migration/franchise/V20261104.824__fr_eng_expense.sql",
         "sha256": "2dc5885fc16ae63c298520b680aa286300d921b6778cad23b21954651b004f42"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.950__fr_eng_progress_camera.sql",
+      "location": "franchise",
+      "version": "20261118.950",
+      "source_sha256": "ccff98372b55ea9afc609728d8d61c969c92e25cd62bd84ba349d9a7092ddb17",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.950__fr_eng_progress_camera.sql",
+        "sha256": "ccff98372b55ea9afc609728d8d61c969c92e25cd62bd84ba349d9a7092ddb17"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.974__site_rectification.sql",
+      "location": "franchise",
+      "version": "20261118.974",
+      "source_sha256": "737b9590a800d25a97291b0e038cca52655e56789f54fc8186c5f2d9257ece19",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.974__site_rectification.sql",
+        "sha256": "737b9590a800d25a97291b0e038cca52655e56789f54fc8186c5f2d9257ece19"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.986__engineering_owner_lookup.sql",
+      "location": "franchise",
+      "version": "20261118.986",
+      "source_sha256": "b04f2a5b5879e77d56c08def84aae669b0e156b214187a19e1e92463357f4143",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.986__engineering_owner_lookup.sql",
+        "sha256": "b04f2a5b5879e77d56c08def84aae669b0e156b214187a19e1e92463357f4143"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.993__link_verified_manual_contracts.sql",
+      "location": "franchise",
+      "version": "20261118.993",
+      "source_sha256": "98dc0d6cd0ba5365af893184485d411f42bb14aeadbc787aa1e95c5c1b00f7af",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.993__link_verified_manual_contracts.sql",
+        "sha256": "98dc0d6cd0ba5365af893184485d411f42bb14aeadbc787aa1e95c5c1b00f7af"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261125.1051__engineering_payment_plan.sql",
+      "location": "franchise",
+      "version": "20261125.1051",
+      "source_sha256": "3855f01af70f2a4e2017e5d8b7553305aa57b00a8650b202cac12428c5756165",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1051__engineering_payment_plan.sql",
+        "sha256": "3855f01af70f2a4e2017e5d8b7553305aa57b00a8650b202cac12428c5756165"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261126.1006__engineering_rectification_assignment.sql",
+      "location": "franchise",
+      "version": "20261126.1006",
+      "source_sha256": "7684234009596c5fa06cc75e745bea8645f01d05ce5e26ec0f67773a455a08fe",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "resource": "db/migration/franchise/V20261126.1006__engineering_rectification_assignment.sql",
+        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
+        "sha256": "7684234009596c5fa06cc75e745bea8645f01d05ce5e26ec0f67773a455a08fe"
       }
     },
     {
@@ -378,16 +969,94 @@
       }
     },
     {
-      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise/V20261022.801__fr_org.sql",
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261115.983__design_fee_sources.sql",
       "location": "franchise",
-      "version": "20261022.801",
-      "source_sha256": "dc02066a6a88ac89ad08ffc3f0dca9f3151cca517820e2c5f7941c340b1f31e6",
+      "version": "20261115.983",
+      "source_sha256": "48af82d0e05fcf18bf035f800a50b623359c7e8510bae8fe7a1d8a4616b3b8d5",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED",
       "artifact_resource": {
-        "source": "yudao-domain-franchise-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261022.801__fr_org.sql",
-        "sha256": "dc02066a6a88ac89ad08ffc3f0dca9f3151cca517820e2c5f7941c340b1f31e6"
+        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261115.983__design_fee_sources.sql",
+        "sha256": "48af82d0e05fcf18bf035f800a50b623359c7e8510bae8fe7a1d8a4616b3b8d5"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261117.943__finance_workbench.sql",
+      "location": "franchise",
+      "version": "20261117.943",
+      "source_sha256": "23795a8bb15220bf62e67a19f95bd5aec6bc4c91a3e1005c9e30b58bad292106",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261117.943__finance_workbench.sql",
+        "sha256": "23795a8bb15220bf62e67a19f95bd5aec6bc4c91a3e1005c9e30b58bad292106"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261118.965__close_void_advance_reimbursements.sql",
+      "location": "franchise",
+      "version": "20261118.965",
+      "source_sha256": "669b00c9253b8a39b6e30b71a1223e31b4875913e8563e38d0285625c87cdf95",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.965__close_void_advance_reimbursements.sql",
+        "sha256": "669b00c9253b8a39b6e30b71a1223e31b4875913e8563e38d0285625c87cdf95"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261118.992__payable_settlement_status.sql",
+      "location": "franchise",
+      "version": "20261118.992",
+      "source_sha256": "b86d287a990bba6f41f3ad227dcb9b162ab69bd7c3b7d5ae9c108d7fc54359d0",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.992__payable_settlement_status.sql",
+        "sha256": "b86d287a990bba6f41f3ad227dcb9b162ab69bd7c3b7d5ae9c108d7fc54359d0"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1047__fr_project_accounting.sql",
+      "location": "franchise",
+      "version": "20261125.1047",
+      "source_sha256": "de12a06425a11897c4b4862a9fa8697482d1a0b13c7aa71df0b7ade1fadfc52b",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1047__fr_project_accounting.sql",
+        "sha256": "de12a06425a11897c4b4862a9fa8697482d1a0b13c7aa71df0b7ade1fadfc52b"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1048__fr_payroll_ports.sql",
+      "location": "franchise",
+      "version": "20261125.1048",
+      "source_sha256": "a1d9926b000a055fc324604d31ffb43c76a27381a9dfbd280b2a5ef06c9fd3a0",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1048__fr_payroll_ports.sql",
+        "sha256": "a1d9926b000a055fc324604d31ffb43c76a27381a9dfbd280b2a5ef06c9fd3a0"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261126.1070__fr_payroll_payment_source.sql",
+      "location": "franchise",
+      "version": "20261126.1070",
+      "source_sha256": "f173da75aa973b4e723aadf5f79f4cfa39b366686febf138f13d33364d0b2f43",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "resource": "db/migration/franchise/V20261126.1070__fr_payroll_payment_source.sql",
+        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
+        "sha256": "f173da75aa973b4e723aadf5f79f4cfa39b366686febf138f13d33364d0b2f43"
       }
     },
     {
@@ -495,6 +1164,82 @@
       }
     },
     {
+      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261116.927__content_persona_self_permission.sql",
+      "location": "franchise-system",
+      "version": "20261116.927",
+      "source_sha256": "8e37a9f6018467bf42c374754308449268ce4692d782be1d9ed6d710629274e8",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise-system/V20261116.927__content_persona_self_permission.sql",
+        "sha256": "8e37a9f6018467bf42c374754308449268ce4692d782be1d9ed6d710629274e8"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261125.1033__announcement_permissions.sql",
+      "location": "franchise-system",
+      "version": "20261125.1033",
+      "source_sha256": "1711b431ceacb43694b94f21b864b3d753bdcc0b9ccc08a4c8b6867422bad710",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise-system/V20261125.1033__announcement_permissions.sql",
+        "sha256": "1711b431ceacb43694b94f21b864b3d753bdcc0b9ccc08a4c8b6867422bad710"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261127.1201__retire_design_posts.sql",
+      "location": "franchise-system",
+      "version": "20261127.1201",
+      "source_sha256": "1850b5ed691ae78fd00f77b39ac15ab6229b466cd374a673857e6d9f4f943f18",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise/V20261022.801__fr_org.sql",
+      "location": "franchise",
+      "version": "20261022.801",
+      "source_sha256": "dc02066a6a88ac89ad08ffc3f0dca9f3151cca517820e2c5f7941c340b1f31e6",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261022.801__fr_org.sql",
+        "sha256": "dc02066a6a88ac89ad08ffc3f0dca9f3151cca517820e2c5f7941c340b1f31e6"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise/V20261125.1032__hq_admin_announcement_post.sql",
+      "location": "franchise",
+      "version": "20261125.1032",
+      "source_sha256": "25eed8d6bfc209c74ea4daa3925b139e1231c5e3c9181eaf75bb2efc285bbe58",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1032__hq_admin_announcement_post.sql",
+        "sha256": "25eed8d6bfc209c74ea4daa3925b139e1231c5e3c9181eaf75bb2efc285bbe58"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise/V20261127.1200__retire_design_posts.sql",
+      "location": "franchise",
+      "version": "20261127.1200",
+      "source_sha256": "6eaebc30dfa600deee90fa31a24ff80d5b675346302c8eeca5db94994e56e430",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise/V20261127.1211__design_post_history.sql",
+      "location": "franchise",
+      "version": "20261127.1211",
+      "source_sha256": "f220f3b999d84aff7fddd1780400edfe691550850363aa4c602e12096360d739",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261102.817__fr_perf_core.sql",
       "location": "franchise",
       "version": "20261102.817",
@@ -560,6 +1305,19 @@
       }
     },
     {
+      "path": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261123.996__fr_perf_reconciliation_snapshot.sql",
+      "location": "franchise",
+      "version": "20261123.996",
+      "source_sha256": "366f1ef338df3dcbb7369d06a5c1b24d311ac3fadd2e6c6a83860807548fe900",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-performance-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261123.996__fr_perf_reconciliation_snapshot.sql",
+        "sha256": "366f1ef338df3dcbb7369d06a5c1b24d311ac3fadd2e6c6a83860807548fe900"
+      }
+    },
+    {
       "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261102.808__fr_sales.sql",
       "location": "franchise",
       "version": "20261102.808",
@@ -596,6 +1354,84 @@
         "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
         "resource": "db/migration/franchise/V20261104.812__fr_sale_three_stage.sql",
         "sha256": "b8be50e1eeda782162f96c99ca2fbfdcb230209979b0e931fdb92a5507a100ec"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261115.985__quote_budget_basis.sql",
+      "location": "franchise",
+      "version": "20261115.985",
+      "source_sha256": "d3e2ec69a2a3bc60258232f3b40e3701824b03d5dcbffe3a234c3fac9b3a738b",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261115.985__quote_budget_basis.sql",
+        "sha256": "d3e2ec69a2a3bc60258232f3b40e3701824b03d5dcbffe3a234c3fac9b3a738b"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261117.944__sale_finance_confirmation.sql",
+      "location": "franchise",
+      "version": "20261117.944",
+      "source_sha256": "08e7e2026aac35217d37cc424abb53ccee8b89e926854564a51e40eb3ef3249c",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261117.944__sale_finance_confirmation.sql",
+        "sha256": "08e7e2026aac35217d37cc424abb53ccee8b89e926854564a51e40eb3ef3249c"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261118.966__sale_stage_as_of.sql",
+      "location": "franchise",
+      "version": "20261118.966",
+      "source_sha256": "4311ffa008e08fd425efe395d0001fec58361e73303e1ebb73e5cba3eec2b39e",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261118.966__sale_stage_as_of.sql",
+        "sha256": "4311ffa008e08fd425efe395d0001fec58361e73303e1ebb73e5cba3eec2b39e"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1044__contract_evidence_history.sql",
+      "location": "franchise",
+      "version": "20261125.1044",
+      "source_sha256": "537574caa020bfa332298656c95bfbebe30083b0d3e6e42973bd4efeecfb9423",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1044__contract_evidence_history.sql",
+        "sha256": "537574caa020bfa332298656c95bfbebe30083b0d3e6e42973bd4efeecfb9423"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1050__flexible_payment_plan.sql",
+      "location": "franchise",
+      "version": "20261125.1050",
+      "source_sha256": "2c1e09968b5408f9a6d64e5efb9aeabede62e827399e59fceb6b3db6e99ac79b",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1050__flexible_payment_plan.sql",
+        "sha256": "2c1e09968b5408f9a6d64e5efb9aeabede62e827399e59fceb6b3db6e99ac79b"
+      }
+    },
+    {
+      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1052__customer_payment_plan_draft.sql",
+      "location": "franchise",
+      "version": "20261125.1052",
+      "source_sha256": "ad5fc32548e48f1cc0255d3c91be6e4a0aad8819b0e05f550f83f8104ab59860",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261125.1052__customer_payment_plan_draft.sql",
+        "sha256": "ad5fc32548e48f1cc0255d3c91be6e4a0aad8819b0e05f550f83f8104ab59860"
       }
     },
     {
@@ -703,6 +1539,176 @@
       }
     },
     {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql",
+      "location": "pf",
+      "version": "20261115.710",
+      "source_sha256": "574bc95e328f238550232f78dd27f0236dca4d59cd0c6262898ac4ea8a67154d",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261115.710__pf_franchise_account.sql",
+        "sha256": "574bc95e328f238550232f78dd27f0236dca4d59cd0c6262898ac4ea8a67154d"
+      }
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261115.711__pf_org_admin_audit.sql",
+      "location": "pf",
+      "version": "20261115.711",
+      "source_sha256": "d88c249f9f3d634a6867584af4f998cd0cb432cb9a6ec89b293fe28beb3096bf",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261115.711__pf_org_admin_audit.sql",
+        "sha256": "d88c249f9f3d634a6867584af4f998cd0cb432cb9a6ec89b293fe28beb3096bf"
+      }
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261115.712__pf_org_directory_menu.sql",
+      "location": "pf",
+      "version": "20261115.712",
+      "source_sha256": "f7281b3377bb231400cf99747a751fc714de8ee4e116fe332944a50ae3cf77d5",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261115.712__pf_org_directory_menu.sql",
+        "sha256": "f7281b3377bb231400cf99747a751fc714de8ee4e116fe332944a50ae3cf77d5"
+      }
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261115.713__pf_org_account_reset_audit.sql",
+      "location": "pf",
+      "version": "20261115.713",
+      "source_sha256": "892e5bcab577cb9a6cef89d80ba6537b000c63cb00ee5baa99ba7043c0c07b2a",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261115.713__pf_org_account_reset_audit.sql",
+        "sha256": "892e5bcab577cb9a6cef89d80ba6537b000c63cb00ee5baa99ba7043c0c07b2a"
+      }
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261118.988__franchise_store_map.sql",
+      "location": "pf",
+      "version": "20261118.988",
+      "source_sha256": "e7d5aced9ceb7be4d986e87c2f4b819dcbc10ab9c5b200fd4cf2ecc6f0fd869d",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261118.988__franchise_store_map.sql",
+        "sha256": "e7d5aced9ceb7be4d986e87c2f4b819dcbc10ab9c5b200fd4cf2ecc6f0fd869d"
+      }
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261118.989__franchise_district_centers.sql",
+      "location": "pf",
+      "version": "20261118.989",
+      "source_sha256": "f60f8ecec1f4d057473e6179a9f8c1b9bc2b2b7662f19507af5f025e62386647",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261118.989__franchise_district_centers.sql",
+        "sha256": "f60f8ecec1f4d057473e6179a9f8c1b9bc2b2b7662f19507af5f025e62386647"
+      }
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261122.990__pf_initial_password_expiry.sql",
+      "location": "pf",
+      "version": "20261122.990",
+      "source_sha256": "8f355c526a50278e610735ce7194d7f41e9292901cc7852e2730d037a51173a9",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261122.990__pf_initial_password_expiry.sql",
+        "sha256": "8f355c526a50278e610735ce7194d7f41e9292901cc7852e2730d037a51173a9"
+      }
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261124.991__franchise_directory.sql",
+      "location": "pf",
+      "version": "20261124.991",
+      "source_sha256": "f765ea90e5a079e356b8ad60c75a7a21ce1c9212aae1ec4ef82bf0b0742aa393",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261124.991__franchise_directory.sql",
+        "sha256": "f765ea90e5a079e356b8ad60c75a7a21ce1c9212aae1ec4ef82bf0b0742aa393"
+      }
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261125.1045__franchise_public_map_name.sql",
+      "location": "pf",
+      "version": "20261125.1045",
+      "source_sha256": "638f48f061a7906f2a0fb9e3bf15e61d34a3d2995c053264ad47e1faeb2c8fbb",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261125.1045__franchise_public_map_name.sql",
+        "sha256": "638f48f061a7906f2a0fb9e3bf15e61d34a3d2995c053264ad47e1faeb2c8fbb"
+      }
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261126.1001__franchise_public_map_address.sql",
+      "location": "pf",
+      "version": "20261126.1001",
+      "source_sha256": "34ffe7cd53187d6fbf37cb869c24d4bcf732517d2d9def00390dae06f263920c",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261126.1001__franchise_public_map_address.sql",
+        "sha256": "34ffe7cd53187d6fbf37cb869c24d4bcf732517d2d9def00390dae06f263920c"
+      }
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261127.1210__franchise_whole_area_coverage.sql",
+      "location": "pf",
+      "version": "20261127.1210",
+      "source_sha256": "ba2a76ba9d28323cffb5e2482598f9e1793770a8611fa931c9de841e594c46ec",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1301__franchise_directory_runtime_grants.sql",
+      "location": "pf",
+      "version": "20261129.1301",
+      "source_sha256": "20e4e8592232beb9f3156404c848fe785846109e0da42b8867042455cb7b4870",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1302__franchise_additional_brands.sql",
+      "location": "pf",
+      "version": "20261129.1302",
+      "source_sha256": "7b3d0a81c23123c5cf712a0c7e9e319802d81a2993580625313fc7365e775455",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1303__allow_staff_to_hold_franchise_owner_login.sql",
+      "location": "pf",
+      "version": "20261129.1303",
+      "source_sha256": "4fd38ebe5279ab494ff41be2b6c99fbd2a5743b66a3f2f661cb41ee1cb9fb205",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261201.1304__pf_org_boss_lifecycle_audit.sql",
+      "location": "pf",
+      "version": "20261201.1304",
+      "source_sha256": "36e2bc605bad35ca5f3bcc8d0bca454e5d1fd2119107504d617558a26068c014",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261111.901__pf_wallet_accounting.sql",
       "location": "platform-wallet",
       "version": "20261111.901",
@@ -794,6 +1800,136 @@
       }
     },
     {
+      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.911__org_point_pool.sql",
+      "location": "platform-wallet",
+      "version": "20261114.911",
+      "source_sha256": "f12f28dc667ae9a6c5431a5c32fac77dcb2387de4ff58e98a708648d10435904",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform-wallet/V20261114.911__org_point_pool.sql",
+        "sha256": "f12f28dc667ae9a6c5431a5c32fac77dcb2387de4ff58e98a708648d10435904"
+      }
+    },
+    {
+      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.912__design_billing_binding.sql",
+      "location": "platform-wallet",
+      "version": "20261114.912",
+      "source_sha256": "18cd82e989b6f7b567021b1f9019ab5b48c941c40a0e19bd1bf64c3875bb681e",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform-wallet/V20261114.912__design_billing_binding.sql",
+        "sha256": "18cd82e989b6f7b567021b1f9019ab5b48c941c40a0e19bd1bf64c3875bb681e"
+      }
+    },
+    {
+      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.913__design_prompt_receipt.sql",
+      "location": "platform-wallet",
+      "version": "20261114.913",
+      "source_sha256": "d0c9d4f04cad009f1f95e5a2eb8c24df454dd920a58407c926055a9525f2d90d",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform-wallet/V20261114.913__design_prompt_receipt.sql",
+        "sha256": "d0c9d4f04cad009f1f95e5a2eb8c24df454dd920a58407c926055a9525f2d90d"
+      }
+    },
+    {
+      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.914__org_point_subject_price.sql",
+      "location": "platform-wallet",
+      "version": "20261114.914",
+      "source_sha256": "4bedefe90172ce8c3d7a9e0ccd63fc512622e7744a1dc8e79b64b9291812caea",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform-wallet/V20261114.914__org_point_subject_price.sql",
+        "sha256": "4bedefe90172ce8c3d7a9e0ccd63fc512622e7744a1dc8e79b64b9291812caea"
+      }
+    },
+    {
+      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.917__org_point_headquarters_admin.sql",
+      "location": "platform-wallet",
+      "version": "20261114.917",
+      "source_sha256": "e88e91a8fd3aed660d176fe8950501ddde205c1c1879fc93c6dd7564bb8258c4",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform-wallet/V20261114.917__org_point_headquarters_admin.sql",
+        "sha256": "e88e91a8fd3aed660d176fe8950501ddde205c1c1879fc93c6dd7564bb8258c4"
+      }
+    },
+    {
+      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.918__org_point_hq_price_idempotency.sql",
+      "location": "platform-wallet",
+      "version": "20261114.918",
+      "source_sha256": "ce221688f5c9791de6bebe5ffca54f17f7ebdd1dfd149b1c129d8a99132ce062",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform-wallet/V20261114.918__org_point_hq_price_idempotency.sql",
+        "sha256": "ce221688f5c9791de6bebe5ffca54f17f7ebdd1dfd149b1c129d8a99132ce062"
+      }
+    },
+    {
+      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261118.990__isolated_simulated_package.sql",
+      "location": "platform-wallet",
+      "version": "20261118.990",
+      "source_sha256": "e217f6e5ad1aa011126da55a1b54604e31ad2cf47f906ae353f23ef1ad12c3f1",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform-wallet/V20261118.990__isolated_simulated_package.sql",
+        "sha256": "e217f6e5ad1aa011126da55a1b54604e31ad2cf47f906ae353f23ef1ad12c3f1"
+      }
+    },
+    {
+      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261118.991__transfer_reviewed_simulated_points.sql",
+      "location": "platform-wallet",
+      "version": "20261118.991",
+      "source_sha256": "216d0f3b4ed09f82e5412b386924b3ed7be0b23e80e34f7af83f83dbb550c8fa",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform-wallet/V20261118.991__transfer_reviewed_simulated_points.sql",
+        "sha256": "216d0f3b4ed09f82e5412b386924b3ed7be0b23e80e34f7af83f83dbb550c8fa"
+      }
+    },
+    {
+      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261118.994__company_recharge.sql",
+      "location": "platform-wallet",
+      "version": "20261118.994",
+      "source_sha256": "14eafa413544df6d3a4dd5fb1cef8454c03813eca60ea82d44162ae5e3b01cbc",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform-wallet/V20261118.994__company_recharge.sql",
+        "sha256": "14eafa413544df6d3a4dd5fb1cef8454c03813eca60ea82d44162ae5e3b01cbc"
+      }
+    },
+    {
+      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261125.1100__org_point_pool_backfill.sql",
+      "location": "platform-wallet",
+      "version": "20261125.1100",
+      "source_sha256": "3e86dfe21d553d08f99ef342b71714fc7a43f9e70426209dbbfaa17020593bb0",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/platform-wallet/V20261125.1100__org_point_pool_backfill.sql",
+        "sha256": "3e86dfe21d553d08f99ef342b71714fc7a43f9e70426209dbbfaa17020593bb0"
+      }
+    },
+    {
       "path": "platform/platform-workflow/src/main/resources/db/migration/pf/V20261022.703__pf_approval.sql",
       "location": "pf",
       "version": "20261022.703",
@@ -817,6 +1953,45 @@
         "source": "yudao-platform-workflow-2026.08-SNAPSHOT.jar",
         "resource": "db/migration/pf/V20261101.705__pf_message.sql",
         "sha256": "26798bab2537aef7a39a4d271ee3767e24769d4d0ec498b406fdc9b921b23e9b"
+      }
+    },
+    {
+      "path": "platform/platform-workflow/src/main/resources/db/migration/pf/V20261116.941__business_message_delivery.sql",
+      "location": "pf",
+      "version": "20261116.941",
+      "source_sha256": "4220ebdf28e873c3a5900ba6ea7d4ec8b9dd4bfa21c221da109dcb4ec47fa6aa",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-workflow-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261116.941__business_message_delivery.sql",
+        "sha256": "4220ebdf28e873c3a5900ba6ea7d4ec8b9dd4bfa21c221da109dcb4ec47fa6aa"
+      }
+    },
+    {
+      "path": "platform/platform-workflow/src/main/resources/db/migration/pf/V20261117.946__message_center_context.sql",
+      "location": "pf",
+      "version": "20261117.946",
+      "source_sha256": "f4dc533154c7e2a6d492db82383a2e14a274459aa7a2bd7c68c78e16f6f079e8",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-workflow-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261117.946__message_center_context.sql",
+        "sha256": "f4dc533154c7e2a6d492db82383a2e14a274459aa7a2bd7c68c78e16f6f079e8"
+      }
+    },
+    {
+      "path": "platform/platform-workflow/src/main/resources/db/migration/pf/V20261118.964__message_read_snapshots.sql",
+      "location": "pf",
+      "version": "20261118.964",
+      "source_sha256": "a9d9701e7c4f1ef5aaa2ea734e8c7b99741dffcb8e8a81c43462a62849945799",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-platform-workflow-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/pf/V20261118.964__message_read_snapshots.sql",
+        "sha256": "a9d9701e7c4f1ef5aaa2ea734e8c7b99741dffcb8e8a81c43462a62849945799"
       }
     },
     {
@@ -885,290 +2060,20 @@
       }
     },
     {
-      "path": "yudao-platform-server/src/main/resources/db/migration/platform-bootstrap/V20260904.001__platform_system_infra.sql",
-      "location": "platform-bootstrap",
-      "version": "20260904.001",
-      "source_sha256": "18ad0d0a65a1ff3e31b8e3988c1a25b3256ca1d02b374b1c314979189c936a5c",
+      "path": "yudao-module-infra/src/main/resources/db/migration/platform/V20261201.007__widen_api_log_columns_for_request_tracing.sql",
+      "location": "platform",
+      "version": "20261201.007",
+      "source_sha256": "16641bb426e4c7de77940df398fc764a3a1a52f85f1719c2a7ef4b4605adbe9d",
       "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-server.jar",
-        "resource": "db/migration/platform-bootstrap/V20260904.001__platform_system_infra.sql",
-        "sha256": "18ad0d0a65a1ff3e31b8e3988c1a25b3256ca1d02b374b1c314979189c936a5c"
-      }
+      "applied_in_source": "NOT_VERIFIED"
     },
     {
-      "path": "yudao-platform-server/src/main/resources/db/migration/platform-bootstrap/V20260904.002__platform_quartz.sql",
-      "location": "platform-bootstrap",
-      "version": "20260904.002",
-      "source_sha256": "67532571354d10d490cfbfdad0723b2ed03a2f142130108cc1131eed2ea53355",
+      "path": "yudao-module-infra/src/main/resources/db/migration/platform/V20261201.008__cleanup_upstream_zombie_job_seeds.sql",
+      "location": "platform",
+      "version": "20261201.008",
+      "source_sha256": "eb6b9b1bb82c25805de5608db6a2404f41bbdd3979a80dc830dc3bd333bca637",
       "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-server.jar",
-        "resource": "db/migration/platform-bootstrap/V20260904.002__platform_quartz.sql",
-        "sha256": "67532571354d10d490cfbfdad0723b2ed03a2f142130108cc1131eed2ea53355"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261115.970__reference_asset_mirror.sql",
-      "location": "franchise-design-remote",
-      "version": "20261115.970",
-      "source_sha256": "09892e8a2ca064b9772241e8e501e4c05499c900d446afa9682897327db4c0fb",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-design-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise-design-remote/V20261115.970__reference_asset_mirror.sql",
-        "sha256": "09892e8a2ca064b9772241e8e501e4c05499c900d446afa9682897327db4c0fb"
-      }
-    },
-    {
-      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.911__org_point_pool.sql",
-      "location": "platform-wallet",
-      "version": "20261114.911",
-      "source_sha256": "f12f28dc667ae9a6c5431a5c32fac77dcb2387de4ff58e98a708648d10435904",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/platform-wallet/V20261114.911__org_point_pool.sql",
-        "sha256": "f12f28dc667ae9a6c5431a5c32fac77dcb2387de4ff58e98a708648d10435904"
-      }
-    },
-    {
-      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.912__design_billing_binding.sql",
-      "location": "platform-wallet",
-      "version": "20261114.912",
-      "source_sha256": "18cd82e989b6f7b567021b1f9019ab5b48c941c40a0e19bd1bf64c3875bb681e",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/platform-wallet/V20261114.912__design_billing_binding.sql",
-        "sha256": "18cd82e989b6f7b567021b1f9019ab5b48c941c40a0e19bd1bf64c3875bb681e"
-      }
-    },
-    {
-      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.913__design_prompt_receipt.sql",
-      "location": "platform-wallet",
-      "version": "20261114.913",
-      "source_sha256": "d0c9d4f04cad009f1f95e5a2eb8c24df454dd920a58407c926055a9525f2d90d",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/platform-wallet/V20261114.913__design_prompt_receipt.sql",
-        "sha256": "d0c9d4f04cad009f1f95e5a2eb8c24df454dd920a58407c926055a9525f2d90d"
-      }
-    },
-    {
-      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.914__org_point_subject_price.sql",
-      "location": "platform-wallet",
-      "version": "20261114.914",
-      "source_sha256": "4bedefe90172ce8c3d7a9e0ccd63fc512622e7744a1dc8e79b64b9291812caea",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/platform-wallet/V20261114.914__org_point_subject_price.sql",
-        "sha256": "4bedefe90172ce8c3d7a9e0ccd63fc512622e7744a1dc8e79b64b9291812caea"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261114.915__local_public_case_favorites.sql",
-      "location": "franchise-design-remote",
-      "version": "20261114.915",
-      "source_sha256": "baadf18606cd7402f5db472e4559f518a8512a30b7502633ed0eea0eed5d5ff1",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-design-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise-design-remote/V20261114.915__local_public_case_favorites.sql",
-        "sha256": "baadf18606cd7402f5db472e4559f518a8512a30b7502633ed0eea0eed5d5ff1"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261114.916__fr_content_pool_biz_key.sql",
-      "location": "franchise",
-      "version": "20261114.916",
-      "source_sha256": "5f1992d0fecf4d35445ba92da532c07b69e30cf684336d6645a06b6718adaa18",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261114.916__fr_content_pool_biz_key.sql",
-        "sha256": "5f1992d0fecf4d35445ba92da532c07b69e30cf684336d6645a06b6718adaa18"
-      }
-    },
-    {
-      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.917__org_point_headquarters_admin.sql",
-      "location": "platform-wallet",
-      "version": "20261114.917",
-      "source_sha256": "e88e91a8fd3aed660d176fe8950501ddde205c1c1879fc93c6dd7564bb8258c4",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/platform-wallet/V20261114.917__org_point_headquarters_admin.sql",
-        "sha256": "e88e91a8fd3aed660d176fe8950501ddde205c1c1879fc93c6dd7564bb8258c4"
-      }
-    },
-    {
-      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.918__org_point_hq_price_idempotency.sql",
-      "location": "platform-wallet",
-      "version": "20261114.918",
-      "source_sha256": "ce221688f5c9791de6bebe5ffca54f17f7ebdd1dfd149b1c129d8a99132ce062",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/platform-wallet/V20261114.918__org_point_hq_price_idempotency.sql",
-        "sha256": "ce221688f5c9791de6bebe5ffca54f17f7ebdd1dfd149b1c129d8a99132ce062"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261114.920__design_reference_asset.sql",
-      "location": "franchise-asset",
-      "version": "20261114.920",
-      "source_sha256": "52eb2b75624bdf9da28eab0a6ce6cdff375a7ed5f3e59c8f62d23d8920ca95c4",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise-asset/V20261114.920__design_reference_asset.sql",
-        "sha256": "52eb2b75624bdf9da28eab0a6ce6cdff375a7ed5f3e59c8f62d23d8920ca95c4"
-      }
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql",
-      "location": "pf",
-      "version": "20261115.710",
-      "source_sha256": "574bc95e328f238550232f78dd27f0236dca4d59cd0c6262898ac4ea8a67154d",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261115.710__pf_franchise_account.sql",
-        "sha256": "574bc95e328f238550232f78dd27f0236dca4d59cd0c6262898ac4ea8a67154d"
-      }
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261115.711__pf_org_admin_audit.sql",
-      "location": "pf",
-      "version": "20261115.711",
-      "source_sha256": "d88c249f9f3d634a6867584af4f998cd0cb432cb9a6ec89b293fe28beb3096bf",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261115.711__pf_org_admin_audit.sql",
-        "sha256": "d88c249f9f3d634a6867584af4f998cd0cb432cb9a6ec89b293fe28beb3096bf"
-      }
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261115.712__pf_org_directory_menu.sql",
-      "location": "pf",
-      "version": "20261115.712",
-      "source_sha256": "f7281b3377bb231400cf99747a751fc714de8ee4e116fe332944a50ae3cf77d5",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261115.712__pf_org_directory_menu.sql",
-        "sha256": "f7281b3377bb231400cf99747a751fc714de8ee4e116fe332944a50ae3cf77d5"
-      }
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261115.713__pf_org_account_reset_audit.sql",
-      "location": "pf",
-      "version": "20261115.713",
-      "source_sha256": "892e5bcab577cb9a6cef89d80ba6537b000c63cb00ee5baa99ba7043c0c07b2a",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261115.713__pf_org_account_reset_audit.sql",
-        "sha256": "892e5bcab577cb9a6cef89d80ba6537b000c63cb00ee5baa99ba7043c0c07b2a"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261115.917__fr_content_digital_clones.sql",
-      "location": "franchise",
-      "version": "20261115.917",
-      "source_sha256": "535ec74862e82b5fba4ab2a8e30002bd284f760a99464def1fc85df68230bedc",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261115.917__fr_content_digital_clones.sql",
-        "sha256": "535ec74862e82b5fba4ab2a8e30002bd284f760a99464def1fc85df68230bedc"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261115.981__commission_fee_modes_pricing.sql",
-      "location": "franchise",
-      "version": "20261115.981",
-      "source_sha256": "fb25e2f29c7c0108f1e9e3c251c1c7c356eb9ce091f13915d2cdf4e8458e537f",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-commission-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261115.981__commission_fee_modes_pricing.sql",
-        "sha256": "fb25e2f29c7c0108f1e9e3c251c1c7c356eb9ce091f13915d2cdf4e8458e537f"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261115.982__commission_dispatch_manifest.sql",
-      "location": "franchise",
-      "version": "20261115.982",
-      "source_sha256": "a44d67bda1c90693efdc0204c9c84ca77bb5e083be0025d4d95c41ab4341c398",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-commission-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261115.982__commission_dispatch_manifest.sql",
-        "sha256": "a44d67bda1c90693efdc0204c9c84ca77bb5e083be0025d4d95c41ab4341c398"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261115.983__design_fee_sources.sql",
-      "location": "franchise",
-      "version": "20261115.983",
-      "source_sha256": "48af82d0e05fcf18bf035f800a50b623359c7e8510bae8fe7a1d8a4616b3b8d5",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261115.983__design_fee_sources.sql",
-        "sha256": "48af82d0e05fcf18bf035f800a50b623359c7e8510bae8fe7a1d8a4616b3b8d5"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261115.984__design_deliverables_scopes.sql",
-      "location": "franchise-asset",
-      "version": "20261115.984",
-      "source_sha256": "df5d8f16a4425c9afe8a549646c85116b0245bfc5adfa795677f1ca86170015b",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise-asset/V20261115.984__design_deliverables_scopes.sql",
-        "sha256": "df5d8f16a4425c9afe8a549646c85116b0245bfc5adfa795677f1ca86170015b"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261115.985__quote_budget_basis.sql",
-      "location": "franchise",
-      "version": "20261115.985",
-      "source_sha256": "d3e2ec69a2a3bc60258232f3b40e3701824b03d5dcbffe3a234c3fac9b3a738b",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261115.985__quote_budget_basis.sql",
-        "sha256": "d3e2ec69a2a3bc60258232f3b40e3701824b03d5dcbffe3a234c3fac9b3a738b"
-      }
+      "applied_in_source": "NOT_VERIFIED"
     },
     {
       "path": "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.730__platform_operations.sql",
@@ -1223,32 +2128,6 @@
       }
     },
     {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261116.923__fr_content_persona_ip_profile.sql",
-      "location": "franchise",
-      "version": "20261116.923",
-      "source_sha256": "a8ea89aea58d053cd4bcbaf0b318cab5cb41d1de7241044ce63179e5da7a8c3d",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261116.923__fr_content_persona_ip_profile.sql",
-        "sha256": "a8ea89aea58d053cd4bcbaf0b318cab5cb41d1de7241044ce63179e5da7a8c3d"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261116.924__fr_content_hifly_direct_upload.sql",
-      "location": "franchise",
-      "version": "20261116.924",
-      "source_sha256": "7cd546b42738de68fc885fe02aeff7f5ab4a0fb46f76c91c1239bc3deae31a91",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261116.924__fr_content_hifly_direct_upload.sql",
-        "sha256": "7cd546b42738de68fc885fe02aeff7f5ab4a0fb46f76c91c1239bc3deae31a91"
-      }
-    },
-    {
       "path": "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.925__training_material_categories.sql",
       "location": "pf",
       "version": "20261116.925",
@@ -1259,487 +2138,6 @@
         "source": "yudao-platform-operations-2026.08-SNAPSHOT.jar",
         "resource": "db/migration/pf/V20261116.925__training_material_categories.sql",
         "sha256": "a27d660016d6082c8a2e33a4c54faee52e17f8d89e1384ca3bc1ae3b0e232f1b"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261116.926__content_clone_defaults.sql",
-      "location": "franchise",
-      "version": "20261116.926",
-      "source_sha256": "26bf8bf0c0e70128298f3b0012cf743b7a11fe7730208550199d331b270f2ad8",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261116.926__content_clone_defaults.sql",
-        "sha256": "26bf8bf0c0e70128298f3b0012cf743b7a11fe7730208550199d331b270f2ad8"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261116.927__content_persona_self_permission.sql",
-      "location": "franchise-system",
-      "version": "20261116.927",
-      "source_sha256": "8e37a9f6018467bf42c374754308449268ce4692d782be1d9ed6d710629274e8",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise-system/V20261116.927__content_persona_self_permission.sql",
-        "sha256": "8e37a9f6018467bf42c374754308449268ce4692d782be1d9ed6d710629274e8"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261116.928__crm_customer_address.sql",
-      "location": "franchise",
-      "version": "20261116.928",
-      "source_sha256": "7dd2b35aa7ead1ad1f20452f1670bedc3d4a7daf78ffdb162fa0c86fd19dd439",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-crm-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261116.928__crm_customer_address.sql",
-        "sha256": "7dd2b35aa7ead1ad1f20452f1670bedc3d4a7daf78ffdb162fa0c86fd19dd439"
-      }
-    },
-    {
-      "path": "platform/platform-workflow/src/main/resources/db/migration/pf/V20261116.941__business_message_delivery.sql",
-      "location": "pf",
-      "version": "20261116.941",
-      "source_sha256": "4220ebdf28e873c3a5900ba6ea7d4ec8b9dd4bfa21c221da109dcb4ec47fa6aa",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-workflow-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261116.941__business_message_delivery.sql",
-        "sha256": "4220ebdf28e873c3a5900ba6ea7d4ec8b9dd4bfa21c221da109dcb4ec47fa6aa"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261116.942__commission_simulated_payment.sql",
-      "location": "franchise",
-      "version": "20261116.942",
-      "source_sha256": "65cd3015046a8d932f99f2075e75adeb8e89214a3e3c3fe9ae72266038e0f6b0",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-commission-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261116.942__commission_simulated_payment.sql",
-        "sha256": "65cd3015046a8d932f99f2075e75adeb8e89214a3e3c3fe9ae72266038e0f6b0"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261117.943__finance_workbench.sql",
-      "location": "franchise",
-      "version": "20261117.943",
-      "source_sha256": "23795a8bb15220bf62e67a19f95bd5aec6bc4c91a3e1005c9e30b58bad292106",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261117.943__finance_workbench.sql",
-        "sha256": "23795a8bb15220bf62e67a19f95bd5aec6bc4c91a3e1005c9e30b58bad292106"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261117.944__sale_finance_confirmation.sql",
-      "location": "franchise",
-      "version": "20261117.944",
-      "source_sha256": "08e7e2026aac35217d37cc424abb53ccee8b89e926854564a51e40eb3ef3249c",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261117.944__sale_finance_confirmation.sql",
-        "sha256": "08e7e2026aac35217d37cc424abb53ccee8b89e926854564a51e40eb3ef3249c"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261117.945__content_persona_drafts.sql",
-      "location": "franchise",
-      "version": "20261117.945",
-      "source_sha256": "08fad4ec15b4f74b13444b2e5df55b16ff2ef8aba1f87dcedef7e1ec0d901c88",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261117.945__content_persona_drafts.sql",
-        "sha256": "08fad4ec15b4f74b13444b2e5df55b16ff2ef8aba1f87dcedef7e1ec0d901c88"
-      }
-    },
-    {
-      "path": "platform/platform-workflow/src/main/resources/db/migration/pf/V20261117.946__message_center_context.sql",
-      "location": "pf",
-      "version": "20261117.946",
-      "source_sha256": "f4dc533154c7e2a6d492db82383a2e14a274459aa7a2bd7c68c78e16f6f079e8",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-workflow-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261117.946__message_center_context.sql",
-        "sha256": "f4dc533154c7e2a6d492db82383a2e14a274459aa7a2bd7c68c78e16f6f079e8"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261117.960__persona_publication_version.sql",
-      "location": "franchise",
-      "version": "20261117.960",
-      "source_sha256": "35209b3fa4d9172aac940b855196c2245a03d1cf2ea50c9ca9e62f672010f5d3",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261117.960__persona_publication_version.sql",
-        "sha256": "35209b3fa4d9172aac940b855196c2245a03d1cf2ea50c9ca9e62f672010f5d3"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261117.961__content_result_delivery.sql",
-      "location": "franchise",
-      "version": "20261117.961",
-      "source_sha256": "56cf9ff1a8c1bf30774c05b98fa39ae36eb2695ff165dd7ed7b7878f65d0248e",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261117.961__content_result_delivery.sql",
-        "sha256": "56cf9ff1a8c1bf30774c05b98fa39ae36eb2695ff165dd7ed7b7878f65d0248e"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261117.962__video_draft_scope_revision.sql",
-      "location": "franchise",
-      "version": "20261117.962",
-      "source_sha256": "dbbfc8942a1a82b5b444f80e9acd6105f5df630436d790f3d2e417d729b36d78",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261117.962__video_draft_scope_revision.sql",
-        "sha256": "dbbfc8942a1a82b5b444f80e9acd6105f5df630436d790f3d2e417d729b36d78"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.950__fr_eng_progress_camera.sql",
-      "location": "franchise",
-      "version": "20261118.950",
-      "source_sha256": "ccff98372b55ea9afc609728d8d61c969c92e25cd62bd84ba349d9a7092ddb17",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.950__fr_eng_progress_camera.sql",
-        "sha256": "ccff98372b55ea9afc609728d8d61c969c92e25cd62bd84ba349d9a7092ddb17"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261118.963__content_material_library.sql",
-      "location": "franchise",
-      "version": "20261118.963",
-      "source_sha256": "9826ff1f2e2d79118c6f822fc96f8e66f525b1786299f3333d3d50495b0ff7d9",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.963__content_material_library.sql",
-        "sha256": "9826ff1f2e2d79118c6f822fc96f8e66f525b1786299f3333d3d50495b0ff7d9"
-      }
-    },
-    {
-      "path": "platform/platform-workflow/src/main/resources/db/migration/pf/V20261118.964__message_read_snapshots.sql",
-      "location": "pf",
-      "version": "20261118.964",
-      "source_sha256": "a9d9701e7c4f1ef5aaa2ea734e8c7b99741dffcb8e8a81c43462a62849945799",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-workflow-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261118.964__message_read_snapshots.sql",
-        "sha256": "a9d9701e7c4f1ef5aaa2ea734e8c7b99741dffcb8e8a81c43462a62849945799"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261118.965__close_void_advance_reimbursements.sql",
-      "location": "franchise",
-      "version": "20261118.965",
-      "source_sha256": "669b00c9253b8a39b6e30b71a1223e31b4875913e8563e38d0285625c87cdf95",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.965__close_void_advance_reimbursements.sql",
-        "sha256": "669b00c9253b8a39b6e30b71a1223e31b4875913e8563e38d0285625c87cdf95"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261118.966__sale_stage_as_of.sql",
-      "location": "franchise",
-      "version": "20261118.966",
-      "source_sha256": "4311ffa008e08fd425efe395d0001fec58361e73303e1ebb73e5cba3eec2b39e",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.966__sale_stage_as_of.sql",
-        "sha256": "4311ffa008e08fd425efe395d0001fec58361e73303e1ebb73e5cba3eec2b39e"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261118.971__home_business_facts.sql",
-      "location": "franchise",
-      "version": "20261118.971",
-      "source_sha256": "efb5f36af25ac907b42d1d3314b406e3cec6356a6361f9518607118cc371a591",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-crm-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.971__home_business_facts.sql",
-        "sha256": "efb5f36af25ac907b42d1d3314b406e3cec6356a6361f9518607118cc371a591"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261118.972__content_result_delivery.sql",
-      "location": "franchise",
-      "version": "20261118.972",
-      "source_sha256": "36f4c27733239b4982af18a95ab4a308719f2e4daf384cf6aca288b46e12d1c0",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.972__content_result_delivery.sql",
-        "sha256": "36f4c27733239b4982af18a95ab4a308719f2e4daf384cf6aca288b46e12d1c0"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.974__site_rectification.sql",
-      "location": "franchise",
-      "version": "20261118.974",
-      "source_sha256": "737b9590a800d25a97291b0e038cca52655e56789f54fc8186c5f2d9257ece19",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.974__site_rectification.sql",
-        "sha256": "737b9590a800d25a97291b0e038cca52655e56789f54fc8186c5f2d9257ece19"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.986__engineering_owner_lookup.sql",
-      "location": "franchise",
-      "version": "20261118.986",
-      "source_sha256": "b04f2a5b5879e77d56c08def84aae669b0e156b214187a19e1e92463357f4143",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.986__engineering_owner_lookup.sql",
-        "sha256": "b04f2a5b5879e77d56c08def84aae669b0e156b214187a19e1e92463357f4143"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261118.987__hifly_file_upload.sql",
-      "location": "franchise",
-      "version": "20261118.987",
-      "source_sha256": "c1a800bd1248a70929743782e8ee536327858771290cf052480d25dcf8bfc048",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.987__hifly_file_upload.sql",
-        "sha256": "c1a800bd1248a70929743782e8ee536327858771290cf052480d25dcf8bfc048"
-      }
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261118.988__franchise_store_map.sql",
-      "location": "pf",
-      "version": "20261118.988",
-      "source_sha256": "e7d5aced9ceb7be4d986e87c2f4b819dcbc10ab9c5b200fd4cf2ecc6f0fd869d",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261118.988__franchise_store_map.sql",
-        "sha256": "e7d5aced9ceb7be4d986e87c2f4b819dcbc10ab9c5b200fd4cf2ecc6f0fd869d"
-      }
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261118.989__franchise_district_centers.sql",
-      "location": "pf",
-      "version": "20261118.989",
-      "source_sha256": "f60f8ecec1f4d057473e6179a9f8c1b9bc2b2b7662f19507af5f025e62386647",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261118.989__franchise_district_centers.sql",
-        "sha256": "f60f8ecec1f4d057473e6179a9f8c1b9bc2b2b7662f19507af5f025e62386647"
-      }
-    },
-    {
-      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261118.990__isolated_simulated_package.sql",
-      "location": "platform-wallet",
-      "version": "20261118.990",
-      "source_sha256": "e217f6e5ad1aa011126da55a1b54604e31ad2cf47f906ae353f23ef1ad12c3f1",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/platform-wallet/V20261118.990__isolated_simulated_package.sql",
-        "sha256": "e217f6e5ad1aa011126da55a1b54604e31ad2cf47f906ae353f23ef1ad12c3f1"
-      }
-    },
-    {
-      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261118.991__transfer_reviewed_simulated_points.sql",
-      "location": "platform-wallet",
-      "version": "20261118.991",
-      "source_sha256": "216d0f3b4ed09f82e5412b386924b3ed7be0b23e80e34f7af83f83dbb550c8fa",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/platform-wallet/V20261118.991__transfer_reviewed_simulated_points.sql",
-        "sha256": "216d0f3b4ed09f82e5412b386924b3ed7be0b23e80e34f7af83f83dbb550c8fa"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261118.992__payable_settlement_status.sql",
-      "location": "franchise",
-      "version": "20261118.992",
-      "source_sha256": "b86d287a990bba6f41f3ad227dcb9b162ab69bd7c3b7d5ae9c108d7fc54359d0",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.992__payable_settlement_status.sql",
-        "sha256": "b86d287a990bba6f41f3ad227dcb9b162ab69bd7c3b7d5ae9c108d7fc54359d0"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.993__link_verified_manual_contracts.sql",
-      "location": "franchise",
-      "version": "20261118.993",
-      "source_sha256": "98dc0d6cd0ba5365af893184485d411f42bb14aeadbc787aa1e95c5c1b00f7af",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261118.993__link_verified_manual_contracts.sql",
-        "sha256": "98dc0d6cd0ba5365af893184485d411f42bb14aeadbc787aa1e95c5c1b00f7af"
-      }
-    },
-    {
-      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261118.994__company_recharge.sql",
-      "location": "platform-wallet",
-      "version": "20261118.994",
-      "source_sha256": "14eafa413544df6d3a4dd5fb1cef8454c03813eca60ea82d44162ae5e3b01cbc",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/platform-wallet/V20261118.994__company_recharge.sql",
-        "sha256": "14eafa413544df6d3a4dd5fb1cef8454c03813eca60ea82d44162ae5e3b01cbc"
-      }
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261122.990__pf_initial_password_expiry.sql",
-      "location": "pf",
-      "version": "20261122.990",
-      "source_sha256": "8f355c526a50278e610735ce7194d7f41e9292901cc7852e2730d037a51173a9",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261122.990__pf_initial_password_expiry.sql",
-        "sha256": "8f355c526a50278e610735ce7194d7f41e9292901cc7852e2730d037a51173a9"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261123.996__fr_perf_reconciliation_snapshot.sql",
-      "location": "franchise",
-      "version": "20261123.996",
-      "source_sha256": "366f1ef338df3dcbb7369d06a5c1b24d311ac3fadd2e6c6a83860807548fe900",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-performance-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261123.996__fr_perf_reconciliation_snapshot.sql",
-        "sha256": "366f1ef338df3dcbb7369d06a5c1b24d311ac3fadd2e6c6a83860807548fe900"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261123.1021__normalized_clone_asset_import.sql",
-      "location": "franchise",
-      "version": "20261123.1021",
-      "source_sha256": "292ae5879f8e614d9c6612f2908fa67b3f7718b519211e1eb7176192df7d18de",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261123.1021__normalized_clone_asset_import.sql",
-        "sha256": "292ae5879f8e614d9c6612f2908fa67b3f7718b519211e1eb7176192df7d18de"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261123.1022__content_task_personal_dismiss.sql",
-      "location": "franchise",
-      "version": "20261123.1022",
-      "source_sha256": "2149d01e1bbad9986e4b8fcab41fd78a613e4e74ec7701497383b0b4807be2c0",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261123.1022__content_task_personal_dismiss.sql",
-        "sha256": "2149d01e1bbad9986e4b8fcab41fd78a613e4e74ec7701497383b0b4807be2c0"
-      }
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261124.991__franchise_directory.sql",
-      "location": "pf",
-      "version": "20261124.991",
-      "source_sha256": "f765ea90e5a079e356b8ad60c75a7a21ce1c9212aae1ec4ef82bf0b0742aa393",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261124.991__franchise_directory.sql",
-        "sha256": "f765ea90e5a079e356b8ad60c75a7a21ce1c9212aae1ec4ef82bf0b0742aa393"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261124.1022__publication_platform_identity.sql",
-      "location": "franchise",
-      "version": "20261124.1022",
-      "source_sha256": "ffc1a0cee737e335eaa729e2411bd822e813b6575c12a4bc7ff4a716f9152aa7",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261124.1022__publication_platform_identity.sql",
-        "sha256": "ffc1a0cee737e335eaa729e2411bd822e813b6575c12a4bc7ff4a716f9152aa7"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261124.1023__content_publisher_accounts.sql",
-      "location": "franchise",
-      "version": "20261124.1023",
-      "source_sha256": "673996287fab5296e3c9b503908db66aee04cb887b0da36b040f29efcd7609e5",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261124.1023__content_publisher_accounts.sql",
-        "sha256": "673996287fab5296e3c9b503908db66aee04cb887b0da36b040f29efcd7609e5"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261124.1025__content_cover_requests.sql",
-      "location": "franchise",
-      "version": "20261124.1025",
-      "source_sha256": "ff2aede3e992805002d23cd5504e9714370c111834929cb78ed75745a02d222c",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261124.1025__content_cover_requests.sql",
-        "sha256": "ff2aede3e992805002d23cd5504e9714370c111834929cb78ed75745a02d222c"
       }
     },
     {
@@ -1756,32 +2154,6 @@
       }
     },
     {
-      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise/V20261125.1032__hq_admin_announcement_post.sql",
-      "location": "franchise",
-      "version": "20261125.1032",
-      "source_sha256": "25eed8d6bfc209c74ea4daa3925b139e1231c5e3c9181eaf75bb2efc285bbe58",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1032__hq_admin_announcement_post.sql",
-        "sha256": "25eed8d6bfc209c74ea4daa3925b139e1231c5e3c9181eaf75bb2efc285bbe58"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261125.1033__announcement_permissions.sql",
-      "location": "franchise-system",
-      "version": "20261125.1033",
-      "source_sha256": "1711b431ceacb43694b94f21b864b3d753bdcc0b9ccc08a4c8b6867422bad710",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise-system/V20261125.1033__announcement_permissions.sql",
-        "sha256": "1711b431ceacb43694b94f21b864b3d753bdcc0b9ccc08a4c8b6867422bad710"
-      }
-    },
-    {
       "path": "yudao-platform-operations/src/main/resources/db/migration/pf/V20261125.1034__announcement_create_request.sql",
       "location": "pf",
       "version": "20261125.1034",
@@ -1795,394 +2167,30 @@
       }
     },
     {
-      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261125.1040__customer_eight_step_workflow.sql",
-      "location": "franchise",
-      "version": "20261125.1040",
-      "source_sha256": "ac7498d38e01d8d86daa7765c9275dd779caa2242eabe4e5c1e02a8dfc81759a",
+      "path": "yudao-platform-server/src/main/resources/db/migration/platform-bootstrap/V20260904.001__platform_system_infra.sql",
+      "location": "platform-bootstrap",
+      "version": "20260904.001",
+      "source_sha256": "18ad0d0a65a1ff3e31b8e3988c1a25b3256ca1d02b374b1c314979189c936a5c",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED",
       "artifact_resource": {
-        "source": "yudao-domain-franchise-crm-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1040__customer_eight_step_workflow.sql",
-        "sha256": "ac7498d38e01d8d86daa7765c9275dd779caa2242eabe4e5c1e02a8dfc81759a"
+        "source": "yudao-platform-server.jar",
+        "resource": "db/migration/platform-bootstrap/V20260904.001__platform_system_infra.sql",
+        "sha256": "18ad0d0a65a1ff3e31b8e3988c1a25b3256ca1d02b374b1c314979189c936a5c"
       }
     },
     {
-      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261125.1041__business_document_assets.sql",
-      "location": "franchise-asset",
-      "version": "20261125.1041",
-      "source_sha256": "58cba86001225ea7855a1c1a9b0c9ad1e3a12501ad6cfd7367f31b7ee190c250",
+      "path": "yudao-platform-server/src/main/resources/db/migration/platform-bootstrap/V20260904.002__platform_quartz.sql",
+      "location": "platform-bootstrap",
+      "version": "20260904.002",
+      "source_sha256": "67532571354d10d490cfbfdad0723b2ed03a2f142130108cc1131eed2ea53355",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED",
       "artifact_resource": {
-        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise-asset/V20261125.1041__business_document_assets.sql",
-        "sha256": "58cba86001225ea7855a1c1a9b0c9ad1e3a12501ad6cfd7367f31b7ee190c250"
+        "source": "yudao-platform-server.jar",
+        "resource": "db/migration/platform-bootstrap/V20260904.002__platform_quartz.sql",
+        "sha256": "67532571354d10d490cfbfdad0723b2ed03a2f142130108cc1131eed2ea53355"
       }
-    },
-    {
-      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261125.1042__customer_workflow_asset_lookup.sql",
-      "location": "franchise",
-      "version": "20261125.1042",
-      "source_sha256": "00bd79ae5a2abaf0a30d5560f87537e75f3748da23eef26c598fecd9031b8cff",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-crm-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1042__customer_workflow_asset_lookup.sql",
-        "sha256": "00bd79ae5a2abaf0a30d5560f87537e75f3748da23eef26c598fecd9031b8cff"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261125.1043__workflow_download_scope.sql",
-      "location": "franchise-asset",
-      "version": "20261125.1043",
-      "source_sha256": "76ab01a552ab9151f1fbe7ebbe1a4bebf478729e1d94d1fe6ce0bab9d44bd420",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise-asset/V20261125.1043__workflow_download_scope.sql",
-        "sha256": "76ab01a552ab9151f1fbe7ebbe1a4bebf478729e1d94d1fe6ce0bab9d44bd420"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1044__contract_evidence_history.sql",
-      "location": "franchise",
-      "version": "20261125.1044",
-      "source_sha256": "537574caa020bfa332298656c95bfbebe30083b0d3e6e42973bd4efeecfb9423",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1044__contract_evidence_history.sql",
-        "sha256": "537574caa020bfa332298656c95bfbebe30083b0d3e6e42973bd4efeecfb9423"
-      }
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261125.1045__franchise_public_map_name.sql",
-      "location": "pf",
-      "version": "20261125.1045",
-      "source_sha256": "638f48f061a7906f2a0fb9e3bf15e61d34a3d2995c053264ad47e1faeb2c8fbb",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261125.1045__franchise_public_map_name.sql",
-        "sha256": "638f48f061a7906f2a0fb9e3bf15e61d34a3d2995c053264ad47e1faeb2c8fbb"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261125.1046__contract_download_scope.sql",
-      "location": "franchise-asset",
-      "version": "20261125.1046",
-      "source_sha256": "e871d7a8510e392f336c511b3717db0661644be9d4d50172dedc9aa3b3a2dc62",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise-asset/V20261125.1046__contract_download_scope.sql",
-        "sha256": "e871d7a8510e392f336c511b3717db0661644be9d4d50172dedc9aa3b3a2dc62"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1047__fr_project_accounting.sql",
-      "location": "franchise",
-      "version": "20261125.1047",
-      "source_sha256": "de12a06425a11897c4b4862a9fa8697482d1a0b13c7aa71df0b7ade1fadfc52b",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1047__fr_project_accounting.sql",
-        "sha256": "de12a06425a11897c4b4862a9fa8697482d1a0b13c7aa71df0b7ade1fadfc52b"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1048__fr_payroll_ports.sql",
-      "location": "franchise",
-      "version": "20261125.1048",
-      "source_sha256": "a1d9926b000a055fc324604d31ffb43c76a27381a9dfbd280b2a5ef06c9fd3a0",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1048__fr_payroll_ports.sql",
-        "sha256": "a1d9926b000a055fc324604d31ffb43c76a27381a9dfbd280b2a5ef06c9fd3a0"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1050__flexible_payment_plan.sql",
-      "location": "franchise",
-      "version": "20261125.1050",
-      "source_sha256": "2c1e09968b5408f9a6d64e5efb9aeabede62e827399e59fceb6b3db6e99ac79b",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1050__flexible_payment_plan.sql",
-        "sha256": "2c1e09968b5408f9a6d64e5efb9aeabede62e827399e59fceb6b3db6e99ac79b"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261125.1051__engineering_payment_plan.sql",
-      "location": "franchise",
-      "version": "20261125.1051",
-      "source_sha256": "3855f01af70f2a4e2017e5d8b7553305aa57b00a8650b202cac12428c5756165",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1051__engineering_payment_plan.sql",
-        "sha256": "3855f01af70f2a4e2017e5d8b7553305aa57b00a8650b202cac12428c5756165"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1052__customer_payment_plan_draft.sql",
-      "location": "franchise",
-      "version": "20261125.1052",
-      "source_sha256": "ad5fc32548e48f1cc0255d3c91be6e4a0aad8819b0e05f550f83f8104ab59860",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-sales-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1052__customer_payment_plan_draft.sql",
-        "sha256": "ad5fc32548e48f1cc0255d3c91be6e4a0aad8819b0e05f550f83f8104ab59860"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261125.1060__external_commission.sql",
-      "location": "franchise",
-      "version": "20261125.1060",
-      "source_sha256": "8d04ad75bfc6de3479e13bb0c6a272388d640705c27593147782b0f6cd723fc6",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-commission-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1060__external_commission.sql",
-        "sha256": "8d04ad75bfc6de3479e13bb0c6a272388d640705c27593147782b0f6cd723fc6"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261125.1061__external_handover.sql",
-      "location": "franchise",
-      "version": "20261125.1061",
-      "source_sha256": "f2574dbf227157362c07e70033c0ed6a653dfd8e9ca94136c38909618d4bfc83",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-commission-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261125.1061__external_handover.sql",
-        "sha256": "f2574dbf227157362c07e70033c0ed6a653dfd8e9ca94136c38909618d4bfc83"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261125.1062__external_handover_download_scope.sql",
-      "location": "franchise-asset",
-      "version": "20261125.1062",
-      "source_sha256": "71ce9b0c47760d3a033b8ddf3128cb8bbe7917fe65ce4d32005638db2259e921",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise-asset/V20261125.1062__external_handover_download_scope.sql",
-        "sha256": "71ce9b0c47760d3a033b8ddf3128cb8bbe7917fe65ce4d32005638db2259e921"
-      }
-    },
-    {
-      "path": "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261125.1100__org_point_pool_backfill.sql",
-      "location": "platform-wallet",
-      "version": "20261125.1100",
-      "source_sha256": "3e86dfe21d553d08f99ef342b71714fc7a43f9e70426209dbbfaa17020593bb0",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "platform-wallet-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/platform-wallet/V20261125.1100__org_point_pool_backfill.sql",
-        "sha256": "3e86dfe21d553d08f99ef342b71714fc7a43f9e70426209dbbfaa17020593bb0"
-      }
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261126.1001__franchise_public_map_address.sql",
-      "location": "pf",
-      "version": "20261126.1001",
-      "source_sha256": "34ffe7cd53187d6fbf37cb869c24d4bcf732517d2d9def00390dae06f263920c",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-platform-org-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/pf/V20261126.1001__franchise_public_map_address.sql",
-        "sha256": "34ffe7cd53187d6fbf37cb869c24d4bcf732517d2d9def00390dae06f263920c"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261126.1002__personal_work_trash.sql",
-      "location": "franchise",
-      "version": "20261126.1002",
-      "source_sha256": "3c29e97b33dbedfb06aa72e88795f0d511bf69fab8d7aa22f7537f73f773f1e3",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "source": "yudao-domain-franchise-content-2026.08-SNAPSHOT.jar",
-        "resource": "db/migration/franchise/V20261126.1002__personal_work_trash.sql",
-        "sha256": "3c29e97b33dbedfb06aa72e88795f0d511bf69fab8d7aa22f7537f73f773f1e3"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261126.1006__engineering_rectification_assignment.sql",
-      "location": "franchise",
-      "version": "20261126.1006",
-      "source_sha256": "7684234009596c5fa06cc75e745bea8645f01d05ce5e26ec0f67773a455a08fe",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "resource": "db/migration/franchise/V20261126.1006__engineering_rectification_assignment.sql",
-        "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
-        "sha256": "7684234009596c5fa06cc75e745bea8645f01d05ce5e26ec0f67773a455a08fe"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261126.1070__fr_payroll_payment_source.sql",
-      "location": "franchise",
-      "version": "20261126.1070",
-      "source_sha256": "f173da75aa973b4e723aadf5f79f4cfa39b366686febf138f13d33364d0b2f43",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "resource": "db/migration/franchise/V20261126.1070__fr_payroll_payment_source.sql",
-        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
-        "sha256": "f173da75aa973b4e723aadf5f79f4cfa39b366686febf138f13d33364d0b2f43"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1102__customer_step_supplements.sql",
-      "location": "franchise",
-      "version": "20261126.1102",
-      "source_sha256": "8bb0b3cb1da45a655b66d1f7ef4cf8643521a5033580fe9a3970f45cbf18986b",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "resource": "db/migration/franchise/V20261126.1102__customer_step_supplements.sql",
-        "source": "yudao-domain-franchise-crm-2026.08-SNAPSHOT.jar",
-        "sha256": "8bb0b3cb1da45a655b66d1f7ef4cf8643521a5033580fe9a3970f45cbf18986b"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261126.1103__customer_supplement_ticket_scope.sql",
-      "location": "franchise-asset",
-      "version": "20261126.1103",
-      "source_sha256": "093c6354637adedad9e4b47efcfdce0730c85a9b82dce3844f465d38c5e24256",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED",
-      "artifact_resource": {
-        "resource": "db/migration/franchise-asset/V20261126.1103__customer_supplement_ticket_scope.sql",
-        "source": "yudao-domain-franchise-asset-2026.08-SNAPSHOT.jar",
-        "sha256": "093c6354637adedad9e4b47efcfdce0730c85a9b82dce3844f465d38c5e24256"
-      }
-    },
-    {
-      "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261123.1023__content_clone_archive.sql",
-      "location": "franchise",
-      "version": "20261123.1023",
-      "source_sha256": "c28a52be65ecdca5becc9037d22cebc2d7c958aae76318d172950250b083834f",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261119.981__customer_follow_progress.sql",
-      "location": "franchise",
-      "version": "20261119.981",
-      "source_sha256": "9fff81afa0d2e9274ac448f3011cc44ab1e891f4c2acb9eeca9220e5928cca0b",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1104__customer_followup_single_source.sql",
-      "location": "franchise",
-      "version": "20261126.1104",
-      "source_sha256": "b426dc6c62900d3aa6e9eb0707fa40e1d6086dd647970555f65466a0a0ccdcb4",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261127.1201__retire_design_posts.sql",
-      "location": "franchise-system",
-      "version": "20261127.1201",
-      "source_sha256": "1850b5ed691ae78fd00f77b39ac15ab6229b466cd374a673857e6d9f4f943f18",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise/V20261127.1200__retire_design_posts.sql",
-      "location": "franchise",
-      "version": "20261127.1200",
-      "source_sha256": "6eaebc30dfa600deee90fa31a24ff80d5b675346302c8eeca5db94994e56e430",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261127.1210__franchise_whole_area_coverage.sql",
-      "location": "pf",
-      "version": "20261127.1210",
-      "source_sha256": "ba2a76ba9d28323cffb5e2482598f9e1793770a8611fa931c9de841e594c46ec",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise/V20261127.1211__design_post_history.sql",
-      "location": "franchise",
-      "version": "20261127.1211",
-      "source_sha256": "f220f3b999d84aff7fddd1780400edfe691550850363aa4c602e12096360d739",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261129.1300__fr_platform_service_usage_event.sql",
-      "location": "franchise-design-remote",
-      "version": "20261129.1300",
-      "source_sha256": "c8d923a3003c0b1a82b452a3c948cab874a469574a1a0c601fc2cabf756631c3",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1301__franchise_directory_runtime_grants.sql",
-      "location": "pf",
-      "version": "20261129.1301",
-      "source_sha256": "20e4e8592232beb9f3156404c848fe785846109e0da42b8867042455cb7b4870",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1302__franchise_additional_brands.sql",
-      "location": "pf",
-      "version": "20261129.1302",
-      "source_sha256": "7b3d0a81c23123c5cf712a0c7e9e319802d81a2993580625313fc7365e775455",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1303__allow_staff_to_hold_franchise_owner_login.sql",
-      "location": "pf",
-      "version": "20261129.1303",
-      "source_sha256": "4fd38ebe5279ab494ff41be2b6c99fbd2a5743b66a3f2f661cb41ee1cb9fb205",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "yudao-module-infra/src/main/resources/db/migration/platform/V20261201.007__widen_api_log_columns_for_request_tracing.sql",
-      "location": "platform",
-      "version": "20261201.007",
-      "source_sha256": "16641bb426e4c7de77940df398fc764a3a1a52f85f1719c2a7ef4b4605adbe9d",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "yudao-module-infra/src/main/resources/db/migration/platform/V20261201.008__cleanup_upstream_zombie_job_seeds.sql",
-      "location": "platform",
-      "version": "20261201.008",
-      "source_sha256": "eb6b9b1bb82c25805de5608db6a2404f41bbdd3979a80dc830dc3bd333bca637",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
     }
   ],
   "tables": [
