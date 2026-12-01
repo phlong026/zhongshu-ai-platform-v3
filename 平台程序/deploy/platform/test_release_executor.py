@@ -14,6 +14,9 @@ import tarfile
 import unittest
 import zipfile
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 import release_executor
 
@@ -183,6 +186,54 @@ class CandidateWebTest(unittest.TestCase):
         with tarfile.open(fileobj=BytesIO(buffer.getvalue()), mode='r:gz') as archive:
             with self.assertRaises(AssertionError):
                 release_executor.candidate_web(archive, manifest, spec)
+
+
+class ManualRollbackTest(unittest.TestCase):
+    def test_manual_rollback_uses_predecessor_not_candidate(self):
+        self.check_manual_rollback(other_web=False)
+
+    def test_manual_rollback_refuses_unrelated_web_before_recovery(self):
+        self.check_manual_rollback(other_web=True)
+
+    def check_manual_rollback(self, other_web):
+        with TemporaryDirectory() as work:
+            base = Path(work)
+            root = base / 'candidate'
+            root.mkdir()
+            previous_jar = base / 'previous' / 'platform.jar'
+            previous_web = {'path': str(base / 'previous' / 'web'), 'index_sha256': 'a' * 64}
+            protected = {'unchanged.service': 42}
+            dropin = base / 'systemd' / 'z-candidate.conf'
+            (root / 'deployment.json').write_text(json.dumps({
+                'active_jar': str(root / 'platform.jar'),
+                'web': {'path': str(root / 'web'), 'index_sha256': 'b' * 64},
+                'previous_jar': str(previous_jar),
+                'previous_web': previous_web,
+                'protected_pids': protected,
+                'systemd_dropin': str(dropin),
+            }))
+            web_link = Mock()
+            web_link.is_symlink.return_value = True
+            web_link.resolve.return_value = base / 'unrelated' if other_web else root / 'web'
+            spec = minimal_spec()
+            with patch.object(release_executor, 'DROPIN_DIR', dropin.parent), \
+                    patch.object(release_executor, 'WEB', web_link), \
+                    patch.object(release_executor, 'active_api', return_value=(123, root / 'platform.jar')), \
+                    patch.object(release_executor, 'recover', return_value={}) as recovery, \
+                    patch.object(release_executor, 'write_receipt') as receipt:
+                if other_web:
+                    with self.assertRaisesRegex(AssertionError, 'Another Web rollout'):
+                        release_executor.rollback(root, spec, '2026-12')
+                    recovery.assert_not_called()
+                    receipt.assert_not_called()
+                else:
+                    self.assertEqual(release_executor.rollback(root, spec, '2026-12'), 0)
+                    recovery.assert_called_once_with(root, spec, '2026-12', dropin, {
+                        'active_jar': str(previous_jar),
+                        'web': previous_web,
+                        'protected_pids': protected,
+                    })
+                    receipt.assert_called_once_with(root, 'rollback.json', {})
 
 
 if __name__ == '__main__':

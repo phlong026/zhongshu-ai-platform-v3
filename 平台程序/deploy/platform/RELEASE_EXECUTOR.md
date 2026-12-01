@@ -42,7 +42,8 @@ sudo -n python3 release_executor.py rollback      # （如需）依据 deploymen
 
 - `validate` / `preflight` 是只读的，可随时重复执行。
 - 首次采用本执行器的发布：**与上一轮手写脚本的 validate/preflight 输出对照**（两者应等价）后再 deploy；
-  并先跑一次「升级 → 回滚 → 再升级」演练确认回滚链路。
+  并先在隔离环境跑一次「A → B1 → 手动退回 A → B2」：核对回滚回执中的上一版 JAR、Web 及健康状态。
+  B2 使用与 B1 相同的已校验制品和 manifest、全新的发布目录，仅复制原始输入文件；保留 B1 的发布与回滚回执。
 - 回执：`preflight.json` / `deployment.json` / `deployment-failed.json` / `rollback.json`（0600，原子写）。
 
 ## 与手写脚本的差异（评审要点）
