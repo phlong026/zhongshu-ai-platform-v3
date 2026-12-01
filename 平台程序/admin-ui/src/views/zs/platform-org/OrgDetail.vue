@@ -236,6 +236,7 @@
           ><template #default="{ row }">{{ actionName(row.action) }}</template></el-table-column
         >
         <el-table-column prop="actor_name" label="操作人" width="110" />
+        <el-table-column prop="target_name" label="目标人员" width="110" />
         <el-table-column prop="reason" label="原因" min-width="220" />
       </el-table>
       <el-table native-scrollbar v-else :data="tableRows" empty-text="暂无积分流水">
@@ -477,6 +478,8 @@ const actionName = (v: string) =>
     delete: '删除组织',
     restore: '恢复组织',
     'reset-password': '重置登录密码',
+    'boss-enable': '恢复老板身份',
+    'boss-disable': '停用老板身份',
     profile: '维护组织资料',
     capabilities: '设置组织能力',
     'owner-transfer': '老板交接',
