@@ -45,7 +45,7 @@ public class FranchiseAccountAuthService {
             JOIN pf_org_unit org ON org.dept_id=a.org_id AND org.org_id=a.org_id AND org.kind='ORG' AND org.status='ACTIVE'
             JOIN LATERAL (SELECT p.id AS preferred_post_id,p.role_code FROM pf_staff_post p
               WHERE p.user_id=a.user_id AND p.org_id=a.org_id AND p.status='ACTIVE' %s
-              ORDER BY p.id LIMIT 1) valid_post ON TRUE
+              ORDER BY (p.role_code='boss') DESC,p.id LIMIT 1) valid_post ON TRUE
             """;
     private static final String ACTIVE_ACCOUNT_SELECT = ACCOUNT_SELECT.formatted("");
     private static final String BOSS_LOGIN_SELECT = ACCOUNT_SELECT.formatted("AND p.role_code='boss'") + """
