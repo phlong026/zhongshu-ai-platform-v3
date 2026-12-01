@@ -33,6 +33,7 @@ module.exports = {
   startUpload(file, slot = 'attachments') {
     if (!this.editable() || this._pendingFile) return;
     if (slot === 'attachments' ? this.data.editing === 'results' || this.data.form.attachments.length >= 20 : this.data.editing !== 'results' || !model.slots.some(item => item.key === slot)) return;
+    if (slot === 'resultAssetId' && this._edit) this._edit.manualResultFile = true;
     this._read = null; this._pendingFile = { file, slot, scope: this._scope, edit: this._edit }; return this.retryUpload();
   },
   async retryUpload() {

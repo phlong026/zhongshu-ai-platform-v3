@@ -84,9 +84,10 @@ function harness(options = {}) {
   let definition, generation = 1, key = 0, token = 'token', clock = Date.UTC(2026, 10, 25, 1);
   let post = { postId: '7', orgId: '9', orgType: 'store', roleCode: options.role || 'sales', permissions: options.permissions };
   const h = { state: state(options.kind), calls: [], toasts: [], navigations: [], previews: [], overrides: options.api || {} };
-  const api = Object.fromEntries(['get', 'resolve', 'register', 'convert', 'results', 'download', 'measurements'].map(name => [name, async (...args) => {
+  const api = Object.fromEntries(['get', 'resolve', 'register', 'convert', 'results', 'download', 'measurements', 'workflow'].map(name => [name, async (...args) => {
     h.calls.push({ name, args: copy(args) }); if (h.overrides[name]) return h.overrides[name](...args);
     if (name === 'get') return copy(h.state);
+    if (name === 'workflow') return { customerId: args[0], steps: [] };
     if (name === 'measurements') return { customerId: '42', list: [], nextBeforeId: null };
     if (name === 'resolve') return { commission: { id: '91', customerId: '42' } };
     if (name === 'download') return { downloadUrl: 'https://store.test/file.pdf', expiresAt: 1891234567 };
@@ -124,6 +125,49 @@ function harness(options = {}) {
   h.controls = () => { const flat = nodes => nodes.flatMap(n => [n, ...flat(n.children || [])]); return flat(render(path.join(root, 'miniprogram/pages/external-entrust/index.wxml'), h.page.data)); };
   return h;
 }
+
+function designFile(assetId, customerId = '42') {
+  return { customerId, steps: [{ code: 'QUOTATION', fields: { designFileAssetId: assetId } }] };
+}
+test('a delayed quotation file populates an open results form and is submitted without uploading it again', async () => {
+  const slow = deferred(), drawing = deferred(), uploads = [];
+  const h = harness({ kind: 'pending', api: { workflow: () => slow.promise },
+    upload: async file => { uploads.push(file.slot); if (file.slot === 'drawingAssetId') await drawing.promise; return { assetId: file.slot === 'drawingAssetId' ? '101' : '102', fileName: 'test.pdf', mimeType: 'application/pdf' }; } });
+  await h.open();
+  h.page.startEdit(actionEvent('results'));
+  h.page.input(event('deliveredOn', '2026-11-24'));
+  h.page.input(event('drawingVersion', '外部V2'));
+  assert.equal(h.page.data.form.resultAssetId, '');
+  const drawingUpload = h.page.startUpload({ path: '/drawing.pdf', name: '施工图.pdf' }, 'drawingAssetId');
+  slow.resolve(designFile('24601')); await tick();
+  assert.equal(h.page.data.form.resultAssetId, '24601');
+  assert.equal(h.page.data.fileSlots.find(slot => slot.key === 'resultAssetId').assetId, '24601');
+  assert.equal(h.page.data.form.drawingVersion, '外部V2');
+  drawing.resolve(); await drawingUpload;
+  await h.page.startUpload({ path: '/review.pdf', name: '审核依据.pdf' }, 'reviewAssetId');
+  await h.page.submit();
+  assert.deepEqual(uploads, ['drawingAssetId', 'reviewAssetId']);
+  assert.equal(h.callsFor('results')[0].args[1].resultAssetId, '24601');
+});
+
+test('a delayed default cannot replace an existing result, a manual choice, or populate another customer or working identity', async () => {
+  for (const kind of ['ready', 'pending']) {
+    const slow = deferred(), h = harness({ kind, api: { workflow: () => slow.promise } });
+    await h.open(); h.page.startEdit(actionEvent('results'));
+    if (kind === 'pending') await h.page.startUpload({ path: '/chosen.pdf', name: '手选.pdf' }, 'resultAssetId');
+    slow.resolve(designFile('24601')); await tick();
+    assert.equal(h.page.data.form.resultAssetId, kind === 'ready' ? '89' : '900719925474099999');
+  }
+  for (const change of ['identity', 'customer', 'hidden']) {
+    const slow = deferred(), h = harness({ kind: 'pending', api: { workflow: () => slow.promise } });
+    await h.open(); h.page.startEdit(actionEvent('results'));
+    if (change === 'identity') h.switchSession();
+    if (change === 'hidden') h.page.onHide();
+    slow.resolve(designFile('24601', change === 'customer' ? '99' : '42')); await tick();
+    assert.equal(h.page.data.form?.resultAssetId || '', '');
+    assert.equal(h.page._designFileAssetId, '');
+  }
+});
 
 test('API writes preserve frozen body/key and typed customer/version downloads, without legacy budget or price calls', async () => {
   const calls = [], api = load('miniprogram/pages/external-entrust/api.js', { '../../api/http': { get: (...a) => calls.push(['GET', ...a]), post: (...a) => calls.push(['POST', ...a]) } });

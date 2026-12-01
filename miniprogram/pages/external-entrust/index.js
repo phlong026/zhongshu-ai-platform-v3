@@ -30,6 +30,7 @@ Page({
   },
   suspend() {
     this._view = null; this._read = null; this._preview = null; this._measurementRead = null;
+    this._designRead = null; this._designFileAssetId = '';
     if (!this.data.ready) return;
     const { context, form, editing, dirty, historyKey, conflict } = this.data;
     this._suspended = { revision: context.revision, form, editing, dirty, historyKey, conflict };
@@ -38,7 +39,7 @@ Page({
   },
   clear(error = '') {
     this._read = null; this._preview = null; this._pending = null; this._pendingFile = null; this._localFiles = {}; this._edit = null;
-    this._measurementRead = null; this._suspended = null; this._picker = null; this._baseRevision = null; this._basePlanRef = null; this._designFileAssetId = '';
+    this._measurementRead = null; this._suspended = null; this._picker = null; this._baseRevision = null; this._basePlanRef = null; this._designRead = null; this._designFileAssetId = '';
     this.setData({ ...emptyMeasurements(), loading: false, ready: false, context: null, form: null, editing: '', dirty: false, fileSlots: [], historyKey: '',
       busy: false, uploading: false, uploadFailed: false, uploadRetryable: false, uploadRestartAllowed: false, uploadName: '', uncertain: false, conflict: false, error });
   },
@@ -53,13 +54,21 @@ Page({
   },
   /** 提示性默认值：06 步已传设计文件可在成果登记时引用，拉取失败静默降级，不阻塞委托页。 */
   async pullDesignFile() {
-    const request = this._designRead = { scope: scope() };
+    const customer = this.customerId, savedScope = this._scope, view = this._view;
+    const request = this._designRead = {};
+    this._designFileAssetId = '';
     try {
-      const flow = await api.workflow(this.customerId);
-      if (this._designRead !== request || !this.alive()) return;
-      const quotation = (Array.isArray(flow?.steps) ? flow.steps : []).find(step => step.code === 'QUOTATION');
-      this._designFileAssetId = model.id(quotation?.fields?.designFileAssetId) || '';
-    } catch (error) { if (this._designRead === request) this._designFileAssetId = ''; }
+      const flow = await api.workflow(customer);
+      if (this._designRead !== request || this._view !== view || !this._visible ||
+        this.customerId !== customer || !this.alive(savedScope) || model.id(flow?.customerId) !== customer) return;
+      const quotation = (Array.isArray(flow.steps) ? flow.steps : []).find(step => step.code === 'QUOTATION');
+      const assetId = this._designFileAssetId = model.id(quotation?.fields?.designFileAssetId);
+      if (!assetId || !this.data.ready || this.data.editing !== 'results' || !this.allowed('results') ||
+        this.data.busy || this.data.uncertain || this.data.conflict || this._edit?.manualResultFile ||
+        this._picker?.slot === 'resultAssetId' || this._pendingFile?.slot === 'resultAssetId' || this.data.form?.resultAssetId) return;
+      const form = { ...this.data.form, resultAssetId: assetId };
+      this.setData({ form, fileSlots: this.slotsFor(form) });
+    } catch (error) { /* Retain the existing manual file flow when the optional read is unavailable. */ }
   },
   async load(options = {}) {
     if (!this._visible || this._disposed) return;
@@ -110,6 +119,7 @@ Page({
       conflict: saved.conflict || this._baseRevision !== context.revision || saved.editing !== 'results' && model.refKey(this._basePlanRef) !== model.refKey(context.planRef),
       error: uncertain ? '办理结果尚未确认，请用原请求重试核对' : '' });
     this.finishPicker();
+    this.pullDesignFile();
   },
   allowed(action, context = this.data.context) {
     return !!context && model.canWrite(auth.currentApiPost()) && ({ register: context.canRegister, convert: context.canConvert, results: context.canResults })[action] === true;
