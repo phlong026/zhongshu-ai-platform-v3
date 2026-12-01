@@ -509,4 +509,21 @@ public class FileServiceImplTest extends BaseDbUnitTest {
         }
     }
 
+    // [审计 raw/02 补充，Codex 评审 D6] 头像/资料目录（匿名 URL 内联渲染）只接受真实栅格图片：
+    // 按 PNG 魔数判定内容，文本伪装 .txt 扩展名（绕过扩展名黑名单）在此被拒。
+    @Test
+    public void testCreateFile_profileDirectoryRequiresRealRasterImages() throws Exception {
+        FileClient client = mock(FileClient.class);
+        when(fileConfigService.getMasterFileClient()).thenReturn(client);
+        when(client.upload(any(), anyString(), anyString())).thenReturn("url");
+        when(client.getId()).thenReturn(10L);
+        byte[] pngMagic = new byte[]{(byte) 0x89, 'P', 'N', 'G', (byte) 0x0D, (byte) 0x0A, (byte) 0x1A, (byte) 0x0A, 0, 0, 0, 0};
+        // 真实 PNG 魔数 → 通过
+        assertNotNull(fileService.createFile(pngMagic, "avatar.png", "profile/avatar", null));
+        // 文本内容伪装 .txt 扩展名 → 按内容魔数拒绝
+        String svgText = "<svg xmlns='http://www.w3.org/2000/svg'></svg>";
+        assertServiceException(() -> fileService.createFile(svgText.getBytes(), "photo.txt", "profile/avatar", null),
+                FILE_UPLOAD_EXTENSION_FORBIDDEN);
+    }
+
 }

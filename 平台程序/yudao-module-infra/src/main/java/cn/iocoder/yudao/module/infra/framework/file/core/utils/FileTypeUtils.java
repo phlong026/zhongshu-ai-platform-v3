@@ -83,7 +83,9 @@ public class FileTypeUtils {
         String mineType = getMineType(content, filename);
         response.setContentType(mineType);
         // 设置内容显示、下载文件名：https://www.cnblogs.com/wq-9/articles/12165056.html
-        if (isImage(mineType)) {
+        // [审计 raw/02 补充，Codex 评审 D6] inline 仅限明确安全的栅格图片白名单（匿名下载端点
+        // 之前以 image/ 前缀判定，image/svg+xml 属 inline 却可携带脚本——存储型 XSS 面）。
+        if (isInlineSafe(mineType)) {
             // 参见 https://github.com/YunaiV/ruoyi-vue-pro/issues/692 讨论
             response.setHeader("Content-Disposition", buildContentDisposition("inline", filename));
         } else {
@@ -129,6 +131,16 @@ public class FileTypeUtils {
      */
     public static boolean isImage(String mineType) {
         return StrUtil.startWith(mineType, "image/");
+    }
+
+    /**
+     * [审计 raw/02 补充，Codex 评审 D6] 是否允许浏览器内联渲染（Content-Disposition: inline）。
+     * 只有确定无害的栅格图片可内联；SVG 等可携带脚本的类型一律按附件下载。
+     * isImage() 保留原有语义不变，供其他调用方使用。
+     */
+    public static boolean isInlineSafe(String mineType) {
+        return StrUtil.equalsAnyIgnoreCase(mineType,
+                "image/png", "image/jpeg", "image/webp", "image/gif");
     }
 
 }
