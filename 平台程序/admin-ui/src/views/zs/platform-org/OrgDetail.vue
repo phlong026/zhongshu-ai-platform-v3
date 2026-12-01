@@ -37,13 +37,13 @@
             organizationBrandText(organization)
           }}</el-descriptions-item>
           <el-descriptions-item label="所在地区">{{ region }}</el-descriptions-item>
-          <el-descriptions-item label="老板姓名">{{
+          <el-descriptions-item label="主要联系人">{{
             organization.ownerName || '未设置'
           }}</el-descriptions-item>
           <el-descriptions-item label="手机号">{{
             organization.mobile || '未设置'
           }}</el-descriptions-item>
-          <el-descriptions-item :label="organization.orgType === 'store' ? '老板登录账号' : '登录账号'" :span="summaryColumns">
+          <el-descriptions-item :label="organization.orgType === 'store' ? '主联系人登录账号' : '登录账号'" :span="summaryColumns">
             {{ organization.loginName || '未设置' }}
             <el-button v-if="organization.loginName" link type="primary" @click="copyAccount"
               >复制</el-button
