@@ -791,6 +791,22 @@ test('讲解仅带同一客户档案与当前任职本人的资料，可编辑�
   await mismatch.open();await tick();assert.equal(mismatch.page.data.form.fields.requirements,'');assert.equal(mismatch.page.data.form.fields.receptionist,'');
 });
 
+test('现场测量自动带入客户登记地址，手填优先，旧记录不再请求详情', async () => {
+  const customer=deferred(),h=harness({step:'MEASUREMENT',post:{userId:'20',orgId:'9'},loginUser:'20',
+    api:{entryCustomer:()=>customer.promise,entryProfile:async()=>{throw Error('测量步骤不应请求个人档案');}}});
+  await h.open();assert.deepEqual(h.callsFor('entryCustomer')[0].args,['42']);
+  customer.resolve({customer:{id:'42',province:'湖北省',city:'武汉市',district:'洪山区',town:'关山街道',village:'周店村',addressDetail:'12号'}});await tick();
+  assert.equal(h.page.data.form.fields.address,'湖北省 武汉市 洪山区 关山街道 周店村 12号');assert.equal(h.page.data.dirty,false);
+  assert.equal(h.callsFor('entryProfile').length,0);assert.equal(h.callsFor('save').length+h.callsFor('complete').length,0);
+  const late=deferred(),l=harness({step:'MEASUREMENT',api:{entryCustomer:()=>late.promise}});
+  await l.open();l.page.input(event('address','现场改在村委会对面'));late.resolve({customer:{id:'42',province:'湖北省',city:'武汉市'}});await tick();
+  assert.equal(l.page.data.form.fields.address,'现场改在村委会对面');
+  const mismatch=harness({step:'MEASUREMENT',api:{entryCustomer:async()=>({customer:{id:'43',province:'湖南省'}})}});
+  await mismatch.open();await tick();assert.equal(mismatch.page.data.form.fields.address,'');
+  const old=harness({step:'MEASUREMENT'});Object.assign(old.state.steps[4],{status:'DRAFT',revision:3,fields:{width:'12'}});await old.open();
+  assert.equal(old.callsFor('entryCustomer').length,0);assert.equal(old.page.data.form.fields.address,'');
+});
+
 test('切公司、已有历史、用户开始输入后，迟到的默认来源均不覆盖草稿', async () => {
   const source=deferred(), me=deferred();const h=harness({step:'INTRODUCTION',post:{userId:'20',orgId:'9'},loginUser:'20',api:{entryCustomer:()=>source.promise,entryProfile:()=>me.promise}});
   await h.open();h.page.input(event('requirements','手填新的需求'));source.resolve({customer:{id:'42',summary:'过期'}});me.resolve({id:'20',nickname:'自动名'});await tick();
