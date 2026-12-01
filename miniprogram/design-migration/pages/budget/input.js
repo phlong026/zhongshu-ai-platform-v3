@@ -202,7 +202,10 @@ protectedPage({
       },
     });
   },
-  selectProject() { navigation.switchTab({ url: '/design-migration/pages/ai-design/index' }); },
+  openLibrary() {
+    navigation.switchTab({ url: '/design-migration/pages/library/index',
+      fail: () => wx.showToast({ title: '户型库暂时打不开，请重试', icon: 'none' }) });
+  },
   // 首页预算入口无参进入且 globalData 已清空（如重启）时，引导从已有项目进入而不是只能重新生成
   openMyProjects() {
     wx.navigateTo({ url: '/design-migration/pages/profile/records?type=projects', fail: () => navigation.switchTab({ url: '/pages/profile/index' }) });
