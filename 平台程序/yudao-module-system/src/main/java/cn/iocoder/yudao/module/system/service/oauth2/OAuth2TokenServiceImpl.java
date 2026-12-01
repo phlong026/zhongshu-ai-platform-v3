@@ -112,6 +112,15 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
     }
 
     @Override
+    public OAuth2AccessTokenDO getAccessTokenById(Long id) {
+        OAuth2AccessTokenDO accessTokenDO = oauth2AccessTokenMapper.selectById(id);
+        if (accessTokenDO == null || DateUtils.isExpired(accessTokenDO.getExpiresTime())) {
+            return null;
+        }
+        return accessTokenDO;
+    }
+
+    @Override
     public OAuth2AccessTokenDO getAccessToken(String accessToken) {
         // 优先从 Redis 中获取
         OAuth2AccessTokenDO accessTokenDO = oauth2AccessTokenRedisDAO.get(accessToken);
