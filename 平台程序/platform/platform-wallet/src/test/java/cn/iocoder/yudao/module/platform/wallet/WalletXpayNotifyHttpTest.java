@@ -181,6 +181,9 @@ class WalletXpayNotifyHttpTest extends PlatformPgIntegrationTest {
         var bad = mvc.perform(get(PATH + "?signature=wrong&timestamp=1&nonce=2&echostr=bad")).andReturn().getResponse();
         assertThat(bad.getStatus()).isEqualTo(403);
         assertThat(bad.getContentAsString()).isEqualTo("verify failed");
+        // 签名正确但时间戳过期（历史三元组重放）同样 403：验签带 ±300s 新鲜度窗口（审计 raw/03 C-04）
+        var stale = mvc.perform(get(PATH + "?" + signed("1") + "&echostr=stale")).andReturn().getResponse();
+        assertThat(stale.getStatus()).isEqualTo(403);
         assertThat(inboxCount()).isZero();
     }
 
@@ -305,10 +308,16 @@ class WalletXpayNotifyHttpTest extends PlatformPgIntegrationTest {
         return ("{\"Event\":\"xpay_goods_deliver_notify\",\"OutTradeNo\":\"" + order + "\"}").getBytes(StandardCharsets.UTF_8);
     }
 
+    /** 当前时间戳签名：推送验签要求 timestamp 在 ±300s 窗口内（审计 raw/03 C-04）。 */
     private String query() {
-        String signature = cn.hutool.crypto.digest.DigestUtil.sha1Hex(java.util.stream.Stream.of(properties.getPushToken(), "1", "2")
+        return signed(String.valueOf(java.time.Instant.now().getEpochSecond()));
+    }
+
+    /** 按指定 timestamp 计算官方签名三元组 SHA-1(字典序(token,timestamp,nonce))。 */
+    private String signed(String timestamp) {
+        String signature = cn.hutool.crypto.digest.DigestUtil.sha1Hex(java.util.stream.Stream.of(properties.getPushToken(), timestamp, "2")
                 .sorted().collect(java.util.stream.Collectors.joining()));
-        return "signature=" + signature + "&timestamp=1&nonce=2";
+        return "signature=" + signature + "&timestamp=" + timestamp + "&nonce=2";
     }
 
     @RestController
