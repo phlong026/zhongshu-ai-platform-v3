@@ -1076,7 +1076,7 @@ PAUSED/LOST 不进入首次、到期或逾期催办；PAUSED 的未来预约继�
 
 | 会话审计编号 | 内容 | 状态 | 对应 PR/依据 | 专项证据及保留边界 |
 | --- | --- | --- | --- | --- |
-| 财务 F01 | 定金抵扣原项目及合同范围 | 已合并 | [#390](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/390) | 核对原定金、合同、项目及账本归属，34 项 PG 通过。 |
+| 财务 F01 | 定金抵扣原项目及合同范围 | 已合并 | [#390](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/390)、[#407](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/407)、[#408](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/408) | #390 校验原定金、合同、项目及账本归属；#407/#408 补齐前端候选筛选，排除已被其他合同使用的同一前期账本。当前复核见第8.7.9节。 |
 | 财务 F02 | 合同收款原单纠错 | 已合并 | [#394](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/394)、[#395](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/395)、[#396](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/396)、[#405](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/405) | 沿原收据和期次更正金额、日期、期次；原工程镜像/申报保留输入留痕。工程当前列表投影更正后的财务事实，原键重放不改写。 |
 | 财务 F03-H（历史编号） | 工程原应付改归属 | 已合并 | [#353](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/353)、[#354](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/354) | 原工程材料/费用应付不可脱离原工程移动；与 ENG-E04 为同一修复。为避免与本轮手工费用纠错重号，历史编号仅作追溯。 |
 | 财务 F03-M | 无上游来源的手工费用错误归属更正 | 已合并 | [#411](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/411)、[#412](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/412)、[#415](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/415)、[#416](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/416)、[#417](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/417) | 仅无上游来源的手工应付可更正；同步原付款、员工垫付/归还收据；更正时显示原归属；后端校验过期归属，防止并发覆盖。工程原单、非手工来源、作废记录继续拒绝。 |
@@ -1168,3 +1168,37 @@ PAUSED/LOST 不进入首次、到期或逾期催办；PAUSED 的未来预约继�
 | 4 老板 | 今日待办与三条预览、经营数据、原项目账本下钻、只读凭据和员工退款方向 | 在三家试点核对同一原单的业务/工程/财务/老板投影。正式薪酬和公共费用分摊按原 B02/B04 等待业务规则；B06设备、账号和排期由用户安排。 |
 
 各步继续使用既有页面、服务、数据库原生事务及测试基座。发现有复现证据的新代码缺口时，按独立任务分支、专项评审、CI与精确配对通过后合并；本表不因某项依赖环境而把已完成实现重新列为待开发。
+
+#### 8.7.9 2026-12-01 财务与老板整改重新核验
+
+本次从远端重新读取 main、backend-main、PR #394—#404、开放 PR 与 CI，再对当前源码复核。以下是本次冻结基线；上文的历史候选及运行编号继续保留作追溯，不作为当前主干状态。
+
+| 对象 | 本次核验提交 | 远端证据 |
+| --- | --- | --- |
+| 前端 main | `38dcf4df34e6248ffa79d2b5eb558529fa07731f` | [前端 CI](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/runs/46546803096) 成功 |
+| 后端 backend-main | `9975555564cca6f87ab26634767310a71d42f771` | [后端 CI](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/runs/46551052021) 成功 |
+| 上述两端准确配对 | 同表内两个完整 SHA | [配对演练](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/runs/46551051978) 成功，日志 frontendCommit/backendCommit 与表内一致 |
+
+PR #394—#404 均已合并至各自 main 或 backend-main。#403/#404 保留过被后续运行替代的取消记录，最终相应 CI 和配对均成功；取消或跳过的记录不计通过。本轮没有重新创建这些任务的分支或重复实现。核验时另有 #482/#483 开放，它们不属于本轮财务整改，不合并或删除其分支。
+
+**原需求编号与现有台账的对应关系。** 原需求 R02 指合同关联统计，现有第8.7.4节却用“财务 R02”标记历史数据和目标环境验收。两者分别追踪：
+
+| 原需求 | 当前实现与状态 | 保留边界 |
+| --- | --- | --- |
+| F04 前期账来源接续 | #403/#404 已合并；来源客户、同客委托、多工程选择、旧账补来源及双向接续继续保留 | 真实旧账归属需只读盘点，不自动迁账 |
+| F01 定金候选与反向归属保护 | #390/#407/#408 已合并；后端保护及前端候选筛选分别存在 | 客户、工程、委托、账本或合同不一致时不猜测归属 |
+| F02/R01 原单纠错与弱网恢复 | #394—#396/#400/#401/#405 已合并；原 body/key 持久恢复、原单结果查询与审计保留 | 不把丢失回执视为未入账，不新增现金事实 |
+| B02 退款方向 | #388/#389/#402 已合并；退给员工无公司入账“+”，公司实际收到款才显示入账 | 老板原账只读，财务办理 |
+| F03-M 手工费用错归属 | #411/#412/#415—#417 已合并；原归属回显、过期归属保护、原付款及员工归还收据同步保留 | 工程原单及其他有上游来源的应付不能按手工单挪动 |
+| L02 历史存量 | #413/#418/#422/#423/#438 已合并，具备分期承接、原版本只读查询及关联审计 | 尚未取得生产只读连接、租户/公司及测试组织清单或实际审计结果；不记生产盘点完成 |
+| L04 冗余清理 | #397/#414 已合并；退休本地写路径移出生产包，历史只读适配保留 | 不删除历史记录，不停用仍待旧端退出证据的兼容口 |
+| 原需求 R02 合同关联统计 | [#429](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/429) 已合入 backend-main，合并提交 `a1acb8aee9c99d1c71301b7e231f09dd85313786` 为本次后端基线祖先；旧工程约定与正式合同分期不叠加，已签后作废不复活旧工程约定 | 真实原单跨岗位、跨历史月份核对仍须目标环境证据；不要与历史验收 R02 混淆 |
+| R03 报表时间口径 | 既有经营/对账业务日期规则保留；[#470](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/470) 已合入 main，合并提交 `b8f3f4a1145dfc3e218fb455b5881ce219af9a59` 为本次前端基线祖先；默认月份按北京时间，手选月份原样传入 | 真实历史样本未取证，不用当前月自动化替代历史验收 |
+
+**本次实际执行。** 在上述前端提交重新安装锁定依赖，完整 `npm run check`、`check:role-homes` 和 `check:packages` 成功；独立专项 `check:finance-workbench`、`check:finance-project-readonly`、`check:home-order` 及月末对账通过。F04/F01 独立测试18项、老板只读13项、月末对账18项均通过且无跳过。完整检查包括项目现有语法、页面绑定、资源、包预算及测试门槛；项目没有独立 TypeScript 类型检查，本次不虚列 typecheck 已执行。生产依赖审计未报告已知漏洞，锁定开发依赖仍有5项中危提示，未改依赖。
+
+在本次后端提交使用 Testcontainers 隔离 PostgreSQL 17 重跑 `SaleReceiptAllocationScopeIntegrationTest` 7项、`FinWorkbenchIntegrationTest` 36项、`CommissionIntegrationTest#readOnlyAuditKeepsMissingVersionsAndMarksTestPairs` 1项，均0失败、错误和跳过；覆盖原款反向归属、并发关联、前期账接续、手工费用归属及历史模拟审计边界。本地隔离库与生产数据验收分别记录；截至本次文档提交前，文档自身的 CI、准确配对及合并后复验尚未执行，后续将以该 PR 的实际执行回执登记，不借用旧执行结果。
+
+**复用评估与剩余开发。** 这些财务任务已经复用现有 API、原单、数据库事务锁和持久请求恢复工具；无需新开源账务系统或依赖替换。老板首页的经营/账本、今日待办及重点项目已有实现，但“八阶段业务概况”和“AI 分析”未实现，也不能据原账整改完成而关闭：仓库同时存在客户业务八步与旧工程八阶段，尚缺阶段范围和当前分布/累计漏斗定义；旧资料将 AI 简报列为后续范围，当前没有新的输入、输出、权限、调用和审计契约。应先补明确口径，再沿现有 `/franchise/home` 聚合接口和 `home-overview` 组件独立开发、专项评审、配对验证，不恢复已退休的全客户拉取或模拟写账，也不把确定性提示冒称 AI 分析。
+
+本次未部署、未读取或修改生产数据、未迁移历史账、未发生真实收付款。线下真实收付款、无需新增审批、老板只读、财务办理、不可重复记账和历史可追溯继续作为实现约束。真实盘点输入、首页业务口径和目标环境验收仍未完成；本节只关闭已实测的重新核验及台账遗漏。
