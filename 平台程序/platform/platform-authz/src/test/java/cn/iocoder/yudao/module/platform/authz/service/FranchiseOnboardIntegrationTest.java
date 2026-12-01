@@ -256,6 +256,7 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
     void headquartersCanAddMultipleBossesWithoutReplacingPrimaryAccount() {
         var primary = open("多老板测试", "13800101231");
         long store = primary.orgId();
+        addDepartment(store, TenantContextHolder.getRequiredTenantId(), "多老板门店");
         var second = staffAccounts.openBossFromHeadquarters(store, null, "共同经营者", "13900101231", 99);
         assertThat(second.userId()).isNotEqualTo(primary.adminUserId());
         assertThat(second.roleCode()).isEqualTo("boss");
