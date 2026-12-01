@@ -59,6 +59,7 @@ function requirePage(name) {
   if (name === '../../utils/organization') return organization;
   if (name === '../../utils/sample-files') return { displayFile: value => value };
   if (name === './procurement') return { products: [] };
+  if (name === '../../utils/platform-profile') return require('../miniprogram/utils/platform-profile');
   if (name === '../../utils/account') return { courseImage: '', services: [], chapters: [], roles: {} };
   if (name === '../../utils/platform-messages') return {};
   throw new Error('Unexpected module: ' + name);

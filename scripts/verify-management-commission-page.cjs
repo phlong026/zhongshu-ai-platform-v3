@@ -56,7 +56,7 @@ assert.equal(controls(nodes,'commission-release').length,0);
 (async()=>{
  let definition,role='finance',returned;
  const P={online:()=>true,apiPost:()=>({roleCode:role,orgId:'org-1'}),loadCommission:async()=>base.commissionRows,loadMembers:async()=>[{id:'sales-1',name:'业务甲',roleCode:'sales'}]};
- require('node:vm').runInNewContext(source,{Page:d=>definition=d,require:p=>p.includes('page-navigation')?{back:v=>returned=v}:p.includes('platform-performance')?P:p.includes('clone')?v=>structuredClone(v):{},wx:{showToast(){}},console});
+ require('node:vm').runInNewContext(source,{Page:d=>definition=d,require:p=>p.includes('page-navigation')?{back:v=>returned=v}:p.includes('platform-performance')?P:p.includes('clone')?v=>structuredClone(v):p.includes('api/http')?{sessionGuard(){let gen=0;return()=>gen===0;},currentPostId:()=>'post-1'}:{},wx:{showToast(){}},console});
  for(role of ['boss','owner','finance','finance-lead']){
   const page={...definition,data:{...definition.data},setData(v){Object.assign(this.data,v);}};
   page.onLoad({from:'finance-profile'});await page.refreshOnline();

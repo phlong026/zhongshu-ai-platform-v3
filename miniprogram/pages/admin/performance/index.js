@@ -7,9 +7,6 @@ page.onLoad = function(options = {}) {
   loadHistory.call(this, options);
 };
 page.onShow = function() { if (this.historyMode) showHistory.call(this); };
-const __origOnShow = page.onShow;
-page.onShow = function() {
-  __origOnShow.call(this);
-  // R3 P1-A：自动判定（refreshPlatView 的 platDegraded=local / 平台健康=api），不硬编码 mixed
-};
+// [2026-12-01 清理，审计 raw/05 C-28] 原此处还有一个只含注释的死 onShow 包装（无任何逻辑），已移除。
+// R3 P1-A 的降级判定在 refreshPlatView 内自动完成（platDegraded=local / 平台健康=api），不硬编码 mixed。
 Page(page);

@@ -172,10 +172,13 @@ test('home cards use the canonical direct case route and expose image failure re
   h.page.data.catalogCases = [{ id: 'case 1', coverAssetId: 'asset-1' }];
   h.page.openCatalogCase({ currentTarget: { dataset: { id: 'case 1' } } });
   assert.equal(h.navigations[0], '/pages/workflow/explore/index?view=case&id=case%201');
-  const wxml = fs.readFileSync(path.join(ROOT, 'miniprogram/templates/sales-design.wxml'), 'utf8');
+  // [2026-12-01] 断言对象从已退役的 templates/sales-design.wxml 改为唯一活入口
+  // pages/design/index.wxml（审计 raw/06 B-6）：封面失败走 catalogImageError/独立重试视图。
+  const wxml = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/design/index.wxml'), 'utf8');
   assert.match(wxml, /catalogCases/);
   assert.match(wxml, /retryCatalog/);
   assert.match(wxml, /retryCatalogCover/);
+  assert.match(wxml, /catalogImageError/);
   assert.match(wxml, /coverUrl/);
   assert.match(wxml, /暂无封面/);
 });

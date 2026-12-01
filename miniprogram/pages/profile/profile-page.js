@@ -60,12 +60,10 @@ function managementEntries(a) {
       }
       return items;
     }
-    // Same urls the owner pages build; the admin pages live in a subpackage, so they are spelled out here.
-    const admin = view => '/pages/admin/index?view=' + view, detail = view => '/pages/admin/detail/index?view=' + view;
-    return [
-      { text: '成员与权限', url: admin('staff') }, { text: '审批设置', url: detail('settings') }, { text: '我的规矩', url: detail('rules') },
-      { text: '门店资料', url: detail('company') }, { text: '操作记录', url: detail('activity') }
-    ];
+    // [2026-12-01 收敛，审计 raw/05 D-37] 本地（非 API）老板身份的管理入口已随平台化收口退役：
+    // 审批设置/我的规矩/门店资料/操作记录在 owner-page 均为「暂未接入平台」降级桩（且旧落点曾
+    // 错位到财务台），成员与权限需 API 会话。组织管理入口以 API 岗位分支为准（上方 a.api 分支）。
+    return [];
   }
   return [];
 }

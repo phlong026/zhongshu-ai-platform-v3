@@ -1,23 +1,46 @@
-const assert=require('assert/strict'),fs=require('fs'),a=require('miniprogram-automator');
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
-(async()=>{const mp=await a.connect({wsEndpoint:process.env.WECHAT_AUTOMATION_ENDPOINT||'ws://127.0.0.1:9420'});const checks=[],errors=[];mp.on('exception',e=>errors.push(e));const keys=['zhongshu-business-v3','zhongshu-local-records','zhongshu-saved-design','zhongshu-account-v1','zhongshu-management-v1','zhongshu-engineering-v1'];const before=await mp.evaluate(keys=>keys.map(key=>({key,value:wx.getStorageSync(key)})),keys);
-const data=async key=>(await mp.currentPage()).data(key);const current=()=>mp.evaluate(()=>({route:getCurrentPages().slice(-1)[0].route,view:getCurrentPages().slice(-1)[0].data.view}));
-const invoke=(method,...args)=>mp.evaluate(({method,args})=>getCurrentPages().slice(-1)[0][method](...args),{method,args});
-const tab=async name=>{await mp.switchTab('/pages/'+name+'/index');await wait(800);};
-const tap=async selector=>{let el;for(let i=0;i<30;i++){el=await(await mp.currentPage()).$(selector);if(el)break;await wait(150);}assert(el,selector);await el.tap();await wait(1000);};
-const ready=async(view,selector)=>{for(let i=0;i<50;i++){const p=await mp.currentPage();const state=await current();if(state.view===view&&(!selector||await p.$(selector)))return;await wait(150);}throw Error('Page not ready: '+view);};
-const pass=name=>{checks.push({name,result:'passed'});console.log('PASS '+name);};
-try{
- await mp.reLaunch('/pages/home/index');for(let i=0;i<40;i++){if(await mp.evaluate(()=>!!getApp()))break;await wait(150);}await mp.evaluate(()=>{const app=getApp();if(app&&typeof app.onLaunch==='function')app.onLaunch();});await wait(800);
- const account=require('../miniprogram/utils/account').seed();account.session.role='owner';await mp.evaluate(s=>wx.setStorageSync('zhongshu-account-v1',s),account);
- for(const[index,name]of ['home','business','engineering','management','profile'].entries()){await tab(name);const s=await mp.evaluate(()=>({route:getCurrentPages().slice(-1)[0].route,selected:getCurrentPages().slice(-1)[0].getTabBar().data.selected,font:getApp().globalData.fontLoaded}));assert.equal(s.route,'pages/'+name+'/index');assert.equal(s.selected,index);assert(s.font);pass(name+'工作台、导航选中态及内置标题字体');}
- await tab('business');let p=await mp.currentPage();const search=await p.$('.search-box input');await search.input('李');await wait(250);assert.equal((await data('filteredCustomers'))[0].name,'李女士');await search.input('不存在的姓名');await wait(250);assert.equal((await data('filteredCustomers')).length,0);await search.input('');pass('工作台客户搜索及无结果状态');
- await tap('.customer-row [data-action="customerDetail"]');await ready('customer','.customer-banner');const selectedCustomer=await data('customer');assert.equal(selectedCustomer.name,'李女士');assert.equal(selectedCustomer.projectId,'project-'+selectedCustomer.id);pass('今日待办携带对应客户，不串到演示陈先生');
- await tab('business');await tap('.design-cards [data-action="budget"]');await ready('customers','.list-title');assert.equal((await current()).view,'customers');assert.equal(await mp.evaluate(()=>getCurrentPages().slice(-1)[0].options.destination),'budget');pass('方案设计中的报价测算先选客户，再进入预算工作台');
- for(const[action,route]of [['remix','pages/creation/index'],['digital','pages/studio/index'],['video','pages/ai-video/index'],['works','pages/studio/index']]){await tab('business');await tap('[data-action="'+action+'"]');for(let i=0;i<35;i++){if((await current()).route===route)break;await wait(200);}assert.equal((await current()).route,route);pass(action+'内容创作入口回归');}
- await tab('engineering');await tap('[data-action="siteConfirm"]');if((await current()).route==='pages/build/index'){assert.equal((await current()).view,'prepare');assert.equal(await data('title'),'开工准备');}else{assert.equal((await current()).view,'customers');assert.equal(await mp.evaluate(()=>getCurrentPages().slice(-1)[0].options.destination),'start-check');}pass('工程开工核对入口');
- await tab('management');await tap('[data-view="project"]');assert.equal((await current()).route,'pages/admin/index');assert.equal((await current()).view,'project');pass('管理入口进入原生项目收支');
- await tab('profile');const learned=(await data('progress')).completed;await tap('[data-view="course"]');await invoke('continueCourse');await tap('.sheet .solid');assert.equal((await data('progress')).completed,Math.min(8,learned+1));pass('课程学习进度保持可操作且与首页同步');
- assert.equal(errors.length,0);fs.writeFileSync('qa/management-profile-20261018/dashboard-regression.json',JSON.stringify({result:'passed',system:await mp.systemInfo(),checks,errors},null,2));
-}finally{await mp.evaluate(records=>records.forEach(({key,value})=>{if(value)wx.setStorageSync(key,value);else wx.removeStorageSync(key);}),before);await mp.callWxMethod('reLaunch',{url:'/pages/business/index'});await mp.disconnect();}
-})().catch(e=>{console.error(e);process.exit(1)});
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+// FE-T8 对齐（2026-12）：本脚本原为微信开发者工具里的工作台走查（A.seed 演示身份 +
+// 李女士/陈先生演示数据 + automator 真机事件），演示链已随切生产剔除批退役，无法离线复现。
+// 改为钉住工作台的现行静态契约：五 Tab 顺序、创作入口路由映射、目标页存在、课程续学能力。
+const root = path.resolve(__dirname, '..');
+const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
+const app = JSON.parse(read('miniprogram/app.json'));
+
+// 1. 五工作台 Tab 与顺序保持不变（原走查按 home/business/engineering/management/profile 切换）
+assert.deepEqual((app.tabBar && app.tabBar.list || []).map(item => item.pagePath),
+  ['pages/home/index', 'pages/business/index', 'pages/engineering/index', 'pages/management/index', 'pages/profile/index'],
+  '工作台五 Tab 及顺序回归');
+
+// 2. 创作入口路由映射（business 工作台 creation 卡 → 目标页），与原走查期望一致
+const dashboard = read('miniprogram/utils/dashboard.js');
+const routesBlock = dashboard.match(/const creationRoutes = \{([^}]*)\}/);
+assert(routesBlock, 'dashboard 需保留 creationRoutes 路由映射');
+const routes = Object.fromEntries([...routesBlock[1].matchAll(/([A-Za-z]+)\s*:\s*'([^']+)'/g)].map(row => [row[1], row[2]]));
+assert.equal(routes.remix, '/pages/creation/index');
+assert.equal(routes.digital, '/pages/studio/index?view=digital');
+assert.equal(routes.video, '/pages/ai-video/index');
+assert.equal(routes.works, '/pages/studio/index?view=works');
+for (const route of Object.values(routes)) {
+  const pagePath = route.split('?')[0].replace(/^\//, '');
+  assert(fs.existsSync(path.join(root, 'miniprogram', pagePath + '.js')), '创作入口目标页存在：' + pagePath);
+}
+
+// 3. 业务工作台创作卡暴露 remix/digital/video 三个入口动作
+const businessPage = read('miniprogram/pages/business/index.js');
+for (const action of ['remix', 'digital', 'video']) assert(businessPage.includes("action: '" + action + "'"), '业务工作台创作卡缺入口：' + action);
+assert(read('miniprogram/pages/business/index.wxml').includes('bindtap="openAction"'), '创作卡经 openAction 分发');
+
+// 4. 管理与工程目标页仍存在（管理项目收支走 admin project 视图）
+assert(fs.existsSync(path.join(root, 'miniprogram/pages/management/index.js')));
+assert(fs.existsSync(path.join(root, 'miniprogram/pages/engineering/index.js')));
+assert(fs.existsSync(path.join(root, 'miniprogram/pages/admin/index.js')));
+
+// 5. 课程续学能力保持：account 页 continueCourse 处理器 + AI 视频课程目录非空（原走查断言 8 节）
+assert(read('miniprogram/pages/account/index.js').includes('continueCourse'), '课程续学入口保留在 account 页');
+const catalog = require(path.join(root, 'miniprogram/utils/learning-catalog.js'));
+assert(Array.isArray(catalog.chapters && catalog.chapters['ai-video']) && catalog.chapters['ai-video'].length === 8, 'AI 视频课程目录保持 8 节');
+
+console.log('PASS 工作台导航、创作入口路由与管理/课程目标页契约（dashboard 回归）');

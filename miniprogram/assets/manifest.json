@@ -206,17 +206,6 @@
     "transparent": true
   },
   {
-    "asset": "check.png",
-    "source": "business",
-    "crop": [
-      604,
-      1446,
-      645,
-      1485
-    ],
-    "transparent": true
-  },
-  {
     "asset": "ruler.png",
     "source": "business",
     "crop": [
@@ -389,17 +378,6 @@
       1092,
       136,
       1150
-    ],
-    "transparent": true
-  },
-  {
-    "asset": "message.png",
-    "source": "profile",
-    "crop": [
-      80,
-      1201,
-      134,
-      1254
     ],
     "transparent": true
   },

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * 卫生债巡检：扫描 scripts/verify-*.cjs，对照 package.json scripts 找出无 npm 入口的孤儿脚本。
- * 口径：verify 脚本被任一 npm script 命令行引用，或被其他 scripts/*.cjs require（verify.cjs 的
+ * 口径：verify 脚本被任一 npm script 命令行引用（含 `node --test scripts/xxx-*.cjs` 这类
+ * glob 入口——字面子串匹配不到 glob，需展开比对），或被其他 scripts/*.cjs require（verify.cjs 的
  * 内联 helper 先例），视为有入口；两者皆无 → 孤儿。有孤儿输出清单并以退出码 1 结束。
  * 用法：node scripts/check-verify-orphan.cjs（npm run check:verify-orphan）
  */
@@ -14,6 +15,9 @@ const scriptDir = path.join(root, 'scripts');
 
 // npm scripts 全量命令文本（check 链/capture 链里的 node scripts/verify-*.cjs 都算入口）
 const npmText = Object.values(pkg.scripts || {}).join('\n');
+// npm scripts 里的 .cjs glob 入口（如 verify-customer-flow-*.cjs、hq/*.test.cjs）展开成正则
+const globRegexes = [...new Set(npmText.match(/\S*\*\S*\.cjs/g) || [])].map(g =>
+  new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*') + '$'));
 // scripts 目录内 require 引用（./verify-xxx.cjs 形态）
 const requireText = fs.readdirSync(scriptDir)
   .filter(f => f.endsWith('.cjs') && f !== 'check-verify-orphan.cjs')
@@ -21,7 +25,9 @@ const requireText = fs.readdirSync(scriptDir)
 
 const orphans = fs.readdirSync(scriptDir)
   .filter(f => /^verify-.+\.cjs$/.test(f))
-  .filter(f => !npmText.includes(f) && !new RegExp("require\\([^)]*'\\./" + f + "'\\)").test(requireText))
+  .filter(f => !npmText.includes(f)
+    && !globRegexes.some(re => re.test('scripts/' + f))
+    && !new RegExp("require\\([^)]*'\\./" + f + "'\\)").test(requireText))
   .sort();
 
 if (orphans.length) {

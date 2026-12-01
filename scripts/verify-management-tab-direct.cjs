@@ -1,7 +1,7 @@
 // 批次A1验收：管理Tab按角色直达工作台，删除双人格中转渲染
 const assert=require('assert/strict');
 let store={},redirects=[];
-global.wx={getStorageSync:k=>store[k],setStorageSync:(k,v)=>{store[k]=JSON.parse(JSON.stringify(v));},removeStorageSync:k=>{delete store[k];},getStorageInfoSync:()=>({keys:Object.keys(store)}),redirectTo:o=>redirects.push(o.url),switchTab:o=>redirects.push(o.url),navigateTo:()=>{},showToast:()=>{},showModal:()=>{}};
+global.wx={getStorageSync:k=>store[k],setStorageSync:(k,v)=>{store[k]=JSON.parse(JSON.stringify(v));},removeStorageSync:k=>{delete store[k];},getStorageInfoSync:()=>({keys:Object.keys(store)}),redirectTo:o=>redirects.push(o.url),switchTab:o=>redirects.push(o.url),reLaunch:o=>redirects.push(o.url),navigateTo:()=>{},showToast:()=>{},showModal:()=>{}};
 global.getApp=()=>({globalData:{}});
 global.getCurrentPages=()=>[{route:'pages/management/index',switchWorkspaceTab:()=>false}];
 const pages=[];global.Page=c=>{pages.push(c);return c;};
