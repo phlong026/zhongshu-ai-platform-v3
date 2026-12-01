@@ -340,7 +340,8 @@ public class ExternalCommissionService {
     static long tenant() { Long id=TenantContextHolder.getTenantId(); if(id==null) throw new ServiceException(401,"缺少租户身份"); return id; }
     private static RequestCommand request(RequestCommand value) {
         if (value == null || value.revision() == null || value.revision() < 0 || value.paymentPlanRef() == null) throw invalid("请填写委托并核对付款计划版本");
-        date(value.entrustedOn(), "实际委托日期");
+        // 实际委托日期选填：委托只是移交包载体，日期可后补；成果交付日期仍必填（见 result 归一化）。
+        if (value.entrustedOn() != null) date(value.entrustedOn(), "实际委托日期");
         if (value.area() != null && (value.area().signum() <= 0 || value.area().compareTo(new BigDecimal("999999.99")) > 0 || value.area().stripTrailingZeros().scale() > 2)) throw invalid("建筑面积须为有效的两位小数");
         if (value.floors() != null && (value.floors() < 1 || value.floors() > 20)) throw invalid("层数须在1至20之间");
         var files = value.attachments() == null ? List.<Attachment>of() : value.attachments();
@@ -354,8 +355,10 @@ public class ExternalCommissionService {
         var source = ExternalCommissionMeasurements.selection(value.measurementRef());
         Boolean remove = Boolean.TRUE.equals(value.removeMeasurement()) ? true : null;
         if (source != null && remove != null) throw invalid("请选择测量版本或移除当前引用");
-        return new RequestCommand(value.revision(), value.entrustedOn(), text(value.providerName(),100,true,"外部服务方"),
-                text(value.providerReference(),100,false,"外部编号"), text(value.text(),2000,true,"需求说明"), text(value.scope(),500,true,"服务范围"),
+        // 需求三项（服务方/说明/范围）选填：客户自带方案或设计文件已在八步登记时，委托只是移交包的载体；
+        // 工程建档要的是成果与冻结版本，不是委托故事。付款计划快照核对保持必经。
+        return new RequestCommand(value.revision(), value.entrustedOn(), text(value.providerName(),100,false,"外部服务方"),
+                text(value.providerReference(),100,false,"外部编号"), text(value.text(),2000,false,"需求说明"), text(value.scope(),500,false,"服务范围"),
                 value.area(), value.floors(), List.copyOf(normalized), value.paymentPlanRef(), text(value.reason(),500,false,"变更原因"), source, remove);
     }
     private static ResultCommand result(ResultCommand value) {
