@@ -214,6 +214,104 @@ public class StaffAccountOnboardService {
         return openAccount(orgId, null, name, mobile, "boss", null, operatorUserId, null, true, true);
     }
 
+    public record BossAccount(String userId, String name, String mobile, String loginName,
+                              boolean primary, boolean active, boolean userActive) { }
+
+    /** 总部查看本门店所有曾配置过老板身份的账号，包含已停用共同老板。 */
+    @Transactional(readOnly = true)
+    public List<BossAccount> headquartersBossAccounts(long orgId) {
+        requireHeadquartersActiveStore(orgId);
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        return jdbc.query("""
+                SELECT u.id::text,u.nickname,u.mobile,account.login_name,
+                    account.account_type='BOSS' AS is_primary,
+                    EXISTS(SELECT 1 FROM pf_staff_post p WHERE p.org_id=? AND p.user_id=u.id
+                        AND p.role_code='boss' AND p.status='ACTIVE') AS boss_active,
+                    u.status=0 AS user_active
+                FROM (
+                    SELECT DISTINCT a.user_id
+                    FROM pf_franchise_account a
+                    WHERE a.tenant_id=? AND a.org_id=?
+                      AND (a.account_type='BOSS' OR EXISTS(
+                        SELECT 1 FROM pf_staff_post p WHERE p.org_id=a.org_id AND p.user_id=a.user_id
+                          AND p.role_code='boss'))
+                ) owners
+                JOIN system_users u ON u.id=owners.user_id AND u.tenant_id=? AND u.deleted=0
+                LEFT JOIN LATERAL (
+                    SELECT fa.login_name,fa.account_type FROM pf_franchise_account fa
+                    WHERE fa.tenant_id=? AND fa.org_id=? AND fa.user_id=u.id
+                    ORDER BY (fa.account_type='BOSS') DESC,fa.created_at,fa.account_id LIMIT 1
+                ) account ON TRUE
+                ORDER BY (account.account_type='BOSS') DESC,u.id
+                """, (rs, row) -> new BossAccount(rs.getString(1), rs.getString(2), rs.getString(3),
+                rs.getString(4), rs.getBoolean(5), rs.getBoolean(6), rs.getBoolean(7)),
+                orgId, tenant, orgId, tenant, tenant, orgId);
+    }
+
+    /**
+     * 总部停用/恢复共同老板：仅撤销或恢复本门店 boss 任职，不停用个人系统账号，
+     * 不影响其在其他组织的任职或本门店其他员工岗位。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void setBossStatusFromHeadquarters(long orgId, long userId, boolean active,
+                                               String reason, String requestKey, long operatorUserId) {
+        if (userId <= 0 || reason == null || reason.isBlank() || reason.length() > 500
+                || requestKey == null || requestKey.isBlank() || requestKey.length() > 100) {
+            throw new ServiceException(400, "老板账号及操作原因无效");
+        }
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        String action = active ? "boss-enable" : "boss-disable";
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class,
+                tenant + ":" + requestKey);
+        var prior = jdbc.queryForList("""
+                SELECT org_id,actor_id,action,reason,target_user_id
+                FROM pf_org_admin_audit WHERE tenant_id=? AND request_key=?
+                """, tenant, requestKey);
+        if (!prior.isEmpty()) {
+            var old = prior.get(0);
+            Object oldTarget = old.get("target_user_id");
+            if (((Number) old.get("org_id")).longValue() != orgId
+                    || ((Number) old.get("actor_id")).longValue() != operatorUserId
+                    || !action.equals(old.get("action")) || !reason.trim().equals(old.get("reason"))
+                    || oldTarget == null || ((Number) oldTarget).longValue() != userId) {
+                throw new ServiceException(409, "该请求编号已用于其他操作");
+            }
+            return;
+        }
+
+        // 与任职写入/老板交接一致：先锁用户，再锁组织，避免反向锁序。
+        staffPosts.lockUserAdvisoryForWrite(userId);
+        units.lockOrgForShare(orgId);
+        requireActiveStore(tenant, orgId, true);
+        List<String> accountTypes = jdbc.queryForList("""
+                SELECT a.account_type FROM pf_franchise_account a
+                JOIN system_users u ON u.id=a.user_id AND u.tenant_id=a.tenant_id
+                WHERE a.tenant_id=? AND a.org_id=? AND a.user_id=? AND u.deleted=0
+                ORDER BY (a.account_type='BOSS') DESC,a.created_at
+                FOR UPDATE OF a,u
+                """, String.class, tenant, orgId, userId);
+        if (accountTypes.isEmpty()) throw new ServiceException(404, "该人员没有本门店老板账号");
+        boolean primary = accountTypes.contains("BOSS");
+        if (!active && primary) throw new ServiceException(409, "当前主联系人不能直接停用，请先办理老板交接");
+        if (!directory.userUsable(userId)) throw exception(STAFF_GLOBAL_RESUME_FORBIDDEN);
+
+        List<Long> activePosts = jdbc.queryForList("""
+                SELECT id FROM pf_staff_post WHERE org_id=? AND user_id=? AND role_code='boss'
+                  AND status='ACTIVE' ORDER BY id
+                """, Long.class, orgId, userId);
+        if (active) {
+            if (activePosts.isEmpty()) posts.assignPostInOrg(userId, orgId, "boss", null, operatorUserId);
+        } else if (!activePosts.isEmpty()) {
+            // revokePostForHeadquarters 会再次校验最后一个有效管理岗位，防止并发撤权。
+            for (Long postId : activePosts) posts.revokePostForHeadquarters(postId, operatorUserId);
+        }
+        jdbc.update("""
+                INSERT INTO pf_org_admin_audit(id,tenant_id,org_id,actor_id,action,reason,request_key,target_user_id)
+                VALUES(?,?,?,?,?,?,?,?)
+                """, UUID.randomUUID().toString(), tenant, orgId, operatorUserId, action, reason.trim(),
+                requestKey, userId);
+    }
+
     private Result openAccount(long orgId, Long requestedUserId, String name, String mobile, String roleCode,
                                Long teamId, long operatorUserId, Long operatorPostId, boolean createNew) {
         return openAccount(orgId, requestedUserId, name, mobile, roleCode, teamId, operatorUserId,
