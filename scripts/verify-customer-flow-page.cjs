@@ -734,6 +734,13 @@ test('流失与暂缓的客户置灰且不进到期催办；暂缓未来日期�
   assert.deepEqual(follow.railView({ currentStepCode: 'HOUSE_SELECTION', steps: [{ code: 'INVITATION', status: 'COMPLETED' }, { code: 'INTRODUCTION', status: 'COMPLETED' }, { code: 'HOUSE_SELECTION', status: 'TODO' }] }).map(row => row.active), [false, false, true]);
   const timeline = follow.timelineView({ list: [{ id: '9', stepCode: 'INTRODUCTION', type: 'CONSULT', note: '想了解两层报价', createdAt: Date.now(), actorName: '李业务', attachments: [] }], total: 9 });
   assert.equal(timeline.timeline[0].title, '店面讲解 · 再次咨询'); assert.equal(timeline.timeline[0].kind, 'lead'); assert.equal(timeline.timelineMore, true); assert.equal(timeline.timelineTotal, 9);
+  // 时间线行显示业务发生日期；业务日期早于录入日标「补录」，无业务日期回退录入时刻。
+  const backdated = follow.timelineView({ list: [
+    { id: '10', stepCode: 'MEASUREMENT', type: 'COMPLETE', occurredOn: '2026-11-20', createdAt: '2026-12-01T02:00:00Z', actorName: '张业务', attachments: [] },
+    { id: '11', stepCode: 'INVITATION', type: 'SUPPLEMENT', occurredOn: null, createdAt: '2026-12-01T02:00:00Z', actorName: '张业务', attachments: [] }
+  ], total: 2 });
+  assert.equal(backdated.timeline[0].time, '11-20'); assert.equal(backdated.timeline[0].backdated, true);
+  assert.equal(backdated.timeline[1].backdated, false); assert.match(backdated.timeline[1].time, /^\d\d-\d\d \d\d:\d\d$/);
 });
 
 test('明确未上传后页面允许换票重传，保留文件字节并清除原票据；切岗后不能重传', async () => {

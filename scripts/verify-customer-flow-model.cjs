@@ -147,3 +147,30 @@ test('列表与八步页共用当前原包及主工程事实，接收不等于�
     assert.equal(detail.currentStepName,'户型选择');
   }
 });
+
+test('步骤日期按节点命名，补录显式标注，邀约的计划与实际到店成对', () => {
+  assert.equal(model.dateLabel('INVITATION'), '邀约日期');
+  assert.equal(model.dateLabel('MEASUREMENT'), '测量日期');
+  assert.equal(model.dateLabel('QUOTATION'), '报价日期');
+  assert.equal(model.dateLabel('CONTRACT'), '发生日期', '事实步骤兜底通用口径');
+  const created = '2026-12-01T02:00:00Z';
+  const rows = model.records([
+    { id: '1', stepCode: 'MEASUREMENT', type: 'COMPLETE', occurredOn: '2026-11-20', createdAt: created, attachments: [] },
+    { id: '2', stepCode: 'INVITATION', type: 'SAVE', occurredOn: '2026-12-01', createdAt: created, attachments: [] },
+    { id: '3', stepCode: 'QUOTATION', type: 'SAVE', occurredOn: null, createdAt: created, attachments: [] }
+  ]);
+  assert.equal(rows[0].backdated, true); assert.equal(rows[0].dateLabel, '测量日期');
+  assert.equal(rows[1].backdated, false); assert.equal(rows[1].dateLabel, '邀约日期');
+  assert.equal(rows[2].backdated, false); assert.equal(rows[2].dateLabel, '报价日期');
+  const flow = { steps: [
+    { code: 'INVITATION', status: 'COMPLETED', occurredOn: '2026-11-25', fields: {} },
+    { code: 'INTRODUCTION', status: 'TODO', occurredOn: null, fields: {} } ] };
+  const waiting = model.invitationView({ code: 'INVITATION', fields: { appointmentAt: '2020-01-01T14:00' } }, flow);
+  assert.equal(waiting.appointmentText, '2020-01-01 14:00'); assert.equal(waiting.actualText, ''); assert.equal(waiting.overdue, true, '约定已过且未讲解即待确认到店');
+  const visited = model.invitationView({ code: 'INVITATION', fields: { appointmentAt: '2020-01-01T14:00' } },
+    { steps: [flow.steps[0], { ...flow.steps[1], status: 'COMPLETED', occurredOn: '2020-01-02' }] });
+  assert.equal(visited.actualText, '2020-01-02'); assert.equal(visited.overdue, false, '已讲解即实际到店成立');
+  const planned = model.invitationView({ code: 'INVITATION', fields: { appointmentAt: '2099-01-01T09:00' } }, flow);
+  assert.equal(planned.overdue, false, '未来约定不算逾期');
+  assert.equal(model.invitationView({ code: 'INVITATION', fields: {} }, flow).appointmentText, '');
+});

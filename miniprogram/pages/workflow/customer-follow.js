@@ -17,7 +17,7 @@ function railView(flow) {
   });
 }
 
-/** 客户工作区的跟进时间线：一条记录 = 时间 + 步骤 · 动作 + 经办人 + 说明 + 当时约定的下次跟进日期。 */
+/** 客户工作区的跟进时间线：一行 = 业务日期（补录显式标注）+ 步骤 · 动作 + 经办人 + 说明 + 当时约定的下次跟进日期。时间线按业务日期排序（后端口径）。 */
 function timelineView(response) {
   const rows = response && Array.isArray(response.list) ? response.list : [];
   const total = Number(response && response.total);
@@ -25,8 +25,12 @@ function timelineView(response) {
     timeline: rows.map(row => {
       const step = TIMELINE_STEPS[row.stepCode] || '', type = TIMELINE_TYPES[row.type] || '更新记录';
       const created = new Date((epochMsOf(row.createdAt) || 0) + 8 * 3600e3).toISOString();
+      const occurred = typeof row.occurredOn === 'string' && /^\d{4}-\d{2}-\d{2}/.test(row.occurredOn) ? row.occurredOn.slice(0, 10) : '';
       return { id: String(row.id), kind: row.type === 'COMPLETE' ? 'done' : row.type === 'CONSULT' ? 'lead' : '',
-        time: created.slice(5, 16).replace('T', ' '), title: step ? step + ' · ' + type : type, note: String(row.note || ''),
+        // 时间显示业务发生日；没有业务日期的补充记录回退到录入时刻。业务日期早于录入日标「补录」。
+        time: occurred ? occurred.slice(5) : created.slice(5, 16).replace('T', ' '),
+        backdated: !!(occurred && occurred < created.slice(0, 10)),
+        title: step ? step + ' · ' + type : type, note: String(row.note || ''),
         actor: String(row.actorName || ''), files: Array.isArray(row.attachments) ? row.attachments.length : 0,
         next: row.nextFollowOn ? '约定 ' + toDate(row.nextFollowOn) + ' 跟进' : '' };
     }),
