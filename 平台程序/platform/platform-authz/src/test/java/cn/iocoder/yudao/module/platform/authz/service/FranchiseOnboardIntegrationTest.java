@@ -253,6 +253,33 @@ class FranchiseOnboardIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test
+    void headquartersCanAddMultipleBossesWithoutReplacingPrimaryAccount() {
+        var primary = open("多老板测试", "13800101231");
+        long store = primary.orgId();
+        var second = staffAccounts.openBossFromHeadquarters(store, null, "共同经营者", "13900101231", 99);
+        assertThat(second.userId()).isNotEqualTo(primary.adminUserId());
+        assertThat(second.roleCode()).isEqualTo("boss");
+        assertThat(second.initialPassword()).isNotBlank();
+        assertThat(jdbc.queryForObject("SELECT account_type FROM pf_franchise_account WHERE account_id=?",
+                String.class, second.accountId())).isEqualTo("STAFF");
+        var repeated = staffAccounts.openBossFromHeadquarters(store, second.userId(), null, null, 99);
+        assertThat(repeated.postId()).isEqualTo(second.postId());
+        assertThat(repeated.accountId()).isEqualTo(second.accountId());
+        assertThat(repeated.initialPassword()).isNull();
+        var employee = staffAccounts.open(store, null, "合伙员工", "13900101232", "sales", null,
+                primary.adminUserId(), primary.postId());
+        var third = staffAccounts.openBossFromHeadquarters(store, employee.userId(), null, null, 99);
+        assertThat(third.accountId()).isEqualTo(employee.accountId());
+        assertThat(third.initialPassword()).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pf_staff_post WHERE org_id=? AND role_code='boss' AND status='ACTIVE'",
+                Long.class, store)).isEqualTo(3L);
+        assertThat(jdbc.queryForObject("SELECT user_id FROM pf_franchise_account WHERE account_id=?",
+                Long.class, primary.accountId())).isEqualTo(primary.adminUserId());
+        assertThatThrownBy(() -> staffAccounts.open(store, null, "越权老板", "13900101233", "boss", null,
+                second.userId(), second.postId())).hasMessageContaining("总部");
+    }
+
+    @Test
     void headquartersCanOpenStoreEmployeeWithoutTakingAStorePost() {
         long tenant = TenantContextHolder.getRequiredTenantId();
         var boss = open("总部开户测试", "13800101200");

@@ -198,9 +198,38 @@ public class StaffAccountOnboardService {
         return openAccount(orgId, requestedUserId, name, mobile, roleCode, teamId, operatorUserId, operatorPostId, false);
     }
 
+    /**
+     * 仅供总部受保护的老板开户入口调用。BOSS 类型账号仍表示历史主联系人；
+     * 共同经营者复用个人登录账号，实际权限由当前门店 boss 任职决定。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Result openBossFromHeadquarters(long orgId, Long userId, String name, String mobile,
+                                           long operatorUserId) {
+        requireHeadquartersActiveStore(orgId);
+        if (userId != null) {
+            var user = directory.usersByIds(List.of(userId)).stream().findFirst()
+                    .orElseThrow(() -> exception(USER_NOT_FOUND));
+            return openAccount(orgId, userId, user.name(), user.mobile(), "boss", null, operatorUserId, null, false, true);
+        }
+        return openAccount(orgId, null, name, mobile, "boss", null, operatorUserId, null, true, true);
+    }
+
     private Result openAccount(long orgId, Long requestedUserId, String name, String mobile, String roleCode,
                                Long teamId, long operatorUserId, Long operatorPostId, boolean createNew) {
-        MemberRolePolicy.requireEmployeeRole(roleCode);
+        return openAccount(orgId, requestedUserId, name, mobile, roleCode, teamId, operatorUserId,
+                operatorPostId, createNew, false);
+    }
+
+    private Result openAccount(long orgId, Long requestedUserId, String name, String mobile, String roleCode,
+                               Long teamId, long operatorUserId, Long operatorPostId, boolean createNew,
+                               boolean headquartersBoss) {
+        if (headquartersBoss) {
+            if (operatorPostId != null || !"boss".equals(roleCode) || teamId != null) {
+                throw new ServiceException(403, "仅总部可开通门店老板账号");
+            }
+        } else {
+            MemberRolePolicy.requireEmployeeRole(roleCode);
+        }
         validateMobile(mobile);
         var person = naming.person(name);
         long tenant = TenantContextHolder.getRequiredTenantId();
@@ -213,7 +242,7 @@ public class StaffAccountOnboardService {
             throw exception(USER_MOBILE_EXISTS).setMessage("该手机号已有人员，请切换到选择已有人员");
         }
         if (operatorPostId == null) {
-            lockHeadquartersEnrollment(tenant, orgId, roleCode, teamId, userId, operatorUserId);
+            lockHeadquartersEnrollment(tenant, orgId, roleCode, teamId, userId, operatorUserId, headquartersBoss);
         }
         if (userId != null) {
             SystemDirectory.UserBrief user = directory.usersByIds(List.of(userId)).stream().findFirst()
@@ -296,7 +325,7 @@ public class StaffAccountOnboardService {
     }
 
     private void lockHeadquartersEnrollment(long tenant, long orgId, String roleCode, Long teamId, Long userId,
-                                            long operatorUserId) {
+                                            long operatorUserId, boolean headquartersBoss) {
         // 沿用岗位写入的用户→组织锁序，并在写入前复核组织和部门未关闭。
         if (userId != null) {
             staffPosts.lockUserAdvisoryForWrite(userId);
@@ -307,7 +336,11 @@ public class StaffAccountOnboardService {
         }
         units.lockOrgForShare(orgId);
         requireActiveStore(tenant, orgId, true);
-        MemberRole role = requireStoreEmployeeRole(orgId, roleCode);
+        // 老板岗位不进入普通员工选项；独立总部入口仍检查门店模板和启用角色。
+        MemberRole role = headquartersBoss ? null : requireStoreEmployeeRole(orgId, roleCode);
+        if (headquartersBoss && orgs.listPostTemplates(orgId).stream().noneMatch(t -> "boss".equals(t.getRoleCode()))) {
+            throw new ServiceException(400, "该门店未配置老板岗位");
+        }
         if (!directory.lockEnabledRoleForAssignment(roleCode)) {
             throw exception(ROLE_NOT_CONFIGURED).setMessage("所选员工岗位对应的角色未启用");
         }
