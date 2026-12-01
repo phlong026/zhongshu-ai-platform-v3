@@ -84,13 +84,13 @@ function harness(options = {}) {
   let definition, generation = 1, key = 0, token = 'token', clock = Date.UTC(2026, 10, 25, 1);
   let post = { postId: '7', orgId: '9', orgType: 'store', roleCode: options.role || 'sales', permissions: options.permissions };
   const h = { state: state(options.kind), calls: [], toasts: [], navigations: [], previews: [], overrides: options.api || {} };
-  const api = Object.fromEntries(['get', 'resolve', 'register', 'convert', 'results', 'download', 'measurements', 'workflow'].map(name => [name, async (...args) => {
+  const api = Object.fromEntries(['get', 'resolve', 'register', 'convert', 'results', 'download', 'measurements', 'workflow', 'workflowFile'].map(name => [name, async (...args) => {
     h.calls.push({ name, args: copy(args) }); if (h.overrides[name]) return h.overrides[name](...args);
     if (name === 'get') return copy(h.state);
     if (name === 'workflow') return { customerId: args[0], steps: [] };
     if (name === 'measurements') return { customerId: '42', list: [], nextBeforeId: null };
     if (name === 'resolve') return { commission: { id: '91', customerId: '42' } };
-    if (name === 'download') return { downloadUrl: 'https://store.test/file.pdf', expiresAt: 1891234567 };
+    if (name === 'download' || name === 'workflowFile') return { downloadUrl: 'https://store.test/file.pdf', expiresAt: 1891234567 };
     const body = copy(args[1]); h.state.revision += 1; h.state.commissionId = '91'; h.state.mode = 'EXTERNAL'; h.state.canWrite = true; h.state.canConvert = false;
     h.state.allowedActions = ['external-entrust-register', 'external-results-register'];
     if (name !== 'results') {
@@ -169,6 +169,36 @@ test('a delayed default cannot replace an existing result, a manual choice, or p
   }
 });
 
+test('an unregistered reused design opens via the quotation ticket, never the commission history ticket', async () => {
+  const h = harness({ kind: 'pending', api: { workflow: async () => designFile('24601') } });
+  await h.open(); await tick(); h.page.startEdit(actionEvent('results'));
+  await h.page.previewFile({currentTarget: {dataset: {assetId: '24601', kind: 'results'}}});
+  assert.deepEqual(h.callsFor('workflowFile').map(call => call.args), [['42', '24601']]);
+  assert.equal(h.callsFor('download').length, 0);
+  assert.equal(h.previews.length, 1);
+});
+test('quotation preview never opens after loss of permission, source replacement or changing identities', async () => {
+  for (const failure of ['permission', 'replacement', 'identity']) {
+    const pending = deferred(); let currentAsset = '24601';
+    const h = harness({ kind: 'pending', api: {
+      workflow: async () => designFile(currentAsset), workflowFile: () => pending.promise
+    } });
+    await h.open(); await tick(); h.page.startEdit(actionEvent('results'));
+    const preview = h.page.previewFile({currentTarget: {dataset: {assetId: '24601', kind: 'results'}}});
+    if (failure === 'permission') pending.reject({ code: 403 });
+    else {
+      if (failure === 'replacement') currentAsset = '24602';
+      if (failure === 'identity') h.switchSession();
+      pending.resolve({ downloadUrl: 'https://store.test/file.pdf' });
+    }
+    await preview;
+    assert.equal(h.previews.length, 0);
+    assert.equal(h.callsFor('download').length, 0);
+    assert.equal(h.callsFor('results').length, 0);
+    if (failure === 'permission') assert.equal(h.page.data.form.resultAssetId, '24601');
+  }
+});
+
 test('API writes preserve frozen body/key and typed customer/version downloads, without legacy budget or price calls', async () => {
   const calls = [], api = load('miniprogram/pages/external-entrust/api.js', { '../../api/http': { get: (...a) => calls.push(['GET', ...a]), post: (...a) => calls.push(['POST', ...a]) } });
   const body = { revision: 7, paymentPlanRef: noneRef() }; await api.get('42'); await api.register('42', body, 'k1'); await api.convert('42', body, 'k2'); await api.results('42', { revision: 8 }, 'k3'); await api.download('42', 'requests', 3, '900719925474099999');
@@ -199,7 +229,7 @@ test('request validates real dates, bounded dimensions, attachment IDs, exact pl
 });
 
 test('first GET never creates a commission; first register needs no internal budget/HQ policy or payment', async () => {
-  const h = harness(); await h.open(); assert.equal(h.page.data.editing, 'register'); assert.equal(h.calls.length, 1); assert.equal(h.calls[0].name, 'get');
+  const h = harness(); await h.open(); assert.equal(h.page.data.editing, 'register'); assert.deepEqual(h.calls.map(call => call.name), ['get', 'workflow']); assert.equal(h.state.commissionId, null);
   h.fill(); await h.page.submit(); const body = h.callsFor('register')[0].args[1];
   assert.equal(body.revision, 0); assert.equal(body.text, '三房两厅，带老人房'); assert.equal(body.attachments.length, 0); assert.deepEqual(body.paymentPlanRef, noneRef());
   assert.equal(h.page.data.context.status, 'EXTERNAL_PENDING'); assert.equal(h.page.data.editing, '');
@@ -245,7 +275,7 @@ test('result requires three accepted asset slots, actual delivery and drawing ve
   assert.equal(h.page.data.context.status, 'EXTERNAL_READY'); assert.equal(h.page.data.context.result.attachments.length, 3);
   h.page.startEdit(actionEvent('results')); await h.page.submit(); assert.equal(h.callsFor('results').length, 1); assert.match(h.page.data.error, /更正原因/);
   h.page.input(event('note', '已按客户确认修正窗位')); await h.page.submit(); assert.equal(h.page.data.context.results.length, 2);
-  assert.equal(h.calls.some(call => /contract|workflow|start/.test(call.name)), false);
+  assert.equal(h.calls.every(call => ['get', 'workflow', 'results'].includes(call.name)), true);
 });
 
 test('changing request leaves old result in history and clears current result; new result binds new request version', async () => {
