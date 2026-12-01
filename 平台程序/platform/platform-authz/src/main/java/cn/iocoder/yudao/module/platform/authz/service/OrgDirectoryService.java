@@ -229,8 +229,12 @@ public class OrgDirectoryService {
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM pf_org_admin_audit WHERE tenant_id=? AND org_id=?",
                 Long.class, tenant, orgId);
         var rows = jdbc.queryForList("""
-                SELECT a.id,a.action,a.reason,a.request_key,a.create_time,COALESCE(u.nickname,'已删除用户') AS actor_name
-                FROM pf_org_admin_audit a LEFT JOIN system_users u ON u.id=a.actor_id AND u.tenant_id=a.tenant_id AND u.deleted=0
+                SELECT a.id,a.action,a.reason,a.request_key,a.create_time,
+                       COALESCE(u.nickname,'已删除用户') AS actor_name,a.target_user_id::text AS target_user_id,
+                       COALESCE(tu.nickname,'—') AS target_name
+                FROM pf_org_admin_audit a
+                LEFT JOIN system_users u ON u.id=a.actor_id AND u.tenant_id=a.tenant_id AND u.deleted=0
+                LEFT JOIN system_users tu ON tu.id=a.target_user_id AND tu.tenant_id=a.tenant_id AND tu.deleted=0
                 WHERE a.tenant_id=? AND a.org_id=? ORDER BY a.create_time DESC,a.id DESC LIMIT ? OFFSET ?
                 """, tenant, orgId, size(pageSize), offset(pageNo, pageSize));
         return new PageResult<>(rows, total == null ? 0L : total);
