@@ -18,7 +18,7 @@ import java.sql.Connection;
 import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 
-@TestPropertySource(properties = "platform.test.extra-flyway-locations=,classpath:db/migration/platform-wallet,classpath:db/migration/franchise-design-remote")
+@TestPropertySource(properties = "platform.test.extra-flyway-locations=,classpath:db/migration/platform-wallet,classpath:db/migration/franchise,classpath:db/migration/franchise-design-remote")
 class OperationsFactIntegrationTest extends PlatformPgIntegrationTest {
     @Autowired DataSource source;
     @Autowired PlatformTransactionManager manager;
