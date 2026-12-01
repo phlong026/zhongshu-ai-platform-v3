@@ -279,7 +279,8 @@ public class StaffAccountOnboardService {
             return;
         }
 
-        // 与任职写入/老板交接一致：先锁用户，再锁账号和组织资料，避免反向锁序。
+        // 与主联系人交接共用组织级锁，再锁目标用户，串行化同门店老板停用/恢复与交接。
+        jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", tenant + ":ops-org:" + orgId);
         staffPosts.lockUserAdvisoryForWrite(userId);
         requireActiveStore(tenant, orgId, true);
         List<String> accountTypes = jdbc.queryForList("""
@@ -301,7 +302,14 @@ public class StaffAccountOnboardService {
         if (active) {
             if (activePosts.isEmpty()) posts.assignPostInOrg(userId, orgId, "boss", null, operatorUserId);
         } else if (!activePosts.isEmpty()) {
-            // revokePostForHeadquarters 会再次校验最后一个有效管理岗位，防止并发撤权。
+            Long otherBosses = jdbc.queryForObject("""
+                    SELECT COUNT(DISTINCT user_id) FROM pf_staff_post
+                    WHERE org_id=? AND role_code='boss' AND status='ACTIVE' AND user_id<>?
+                    """, Long.class, orgId, userId);
+            if (otherBosses == null || otherBosses == 0) {
+                throw new ServiceException(409, "不能停用加盟商最后一位有效老板");
+            }
+            // 底层岗位服务再次保护最后一个有效管理岗位，作为第二道并发防线。
             for (Long postId : activePosts) posts.revokePostForHeadquarters(postId, operatorUserId);
         }
         jdbc.update("""
