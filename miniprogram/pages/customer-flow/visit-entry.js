@@ -47,15 +47,19 @@ function applySource(page, context, key, value) {
   const form = { ...page.data.form, fields: { ...page.data.form.fields, [key]: value } };
   page.setData({ form, fields: model.fieldRows(context.code, form) });
 }
+/** 客户详情预填映射：店面讲解带建房需求，现场测量带客户登记时的建房地址，不再让经办人重抄一遍。 */
+const customerPrefill = { INTRODUCTION: 'requirements', MEASUREMENT: 'address' };
+const registrationAddress = customer => text([customer.province, customer.city, customer.district, customer.town,
+  customer.village, customer.addressDetail].filter(Boolean).join(' '));
 function prepare(page, step, draft, actor, user, api) {
   const context = page._visitEntry = { customer: page.customerId, company: model.id(page.data.workflow.companyId), scope: page._scope, read: page._request, code: step.code, revision: page.data.workflow.revision, page: 1, api };
   const show = step.canWrite && supported.includes(step.code);
   page.setData({ visitTimes: show && step.code === 'INVITATION' ? appointmentTimes() : [], visitFeedback: show ? feedback[step.code] || [] : [],
     visitSites: show && step.code === 'SITE_VISIT' ? visitSites(page.data.workflow.events, context) : [],
     visitSiteMore: show && step.code === 'SITE_VISIT' && page.data.workflow.hasMoreEvents === true, visitSiteLoading: false, visitSiteError: '' });
-  if (!show || step.code !== 'INTRODUCTION' || draft || !fresh(step)) return;
+  if (!customerPrefill[step.code] || draft || !fresh(step)) return;
   // A profile is usable only for the same account and active appointment as this authorized customer workflow.
-  if (model.id(user) && model.id(actor?.userId) === model.id(user) && context.company && model.id(actor?.orgId) === context.company) {
+  if (step.code === 'INTRODUCTION' && model.id(user) && model.id(actor?.userId) === model.id(user) && context.company && model.id(actor?.orgId) === context.company) {
     api.entryProfile().then(profile => {
       if (model.id(profile?.id) === model.id(user)) applySource(page, context, 'receptionist', text(profile.nickname));
     }).catch(() => {});
@@ -63,7 +67,8 @@ function prepare(page, step, draft, actor, user, api) {
   api.entryCustomer(context.customer).then(detail => {
     const customer = detail?.customer;
     if (model.id(customer?.id) !== context.customer || (customer.companyId != null && model.id(customer.companyId) !== context.company)) return;
-    applySource(page, context, 'requirements', text(customer.summary));
+    applySource(page, context, customerPrefill[context.code],
+      context.code === 'INTRODUCTION' ? text(customer.summary) : registrationAddress(customer));
   }).catch(error => {
     if (current(page, context) && page._request === context.read && revoked(error)) page.clear(model.errorText(error));
   });
