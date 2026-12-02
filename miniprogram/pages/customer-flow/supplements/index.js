@@ -42,7 +42,9 @@ Component({
   },
   methods: {
     toggleExpanded() {
-      this.setData({expanded:!this.data.expanded});
+      const expanded = !this.data.expanded;
+      this.setData({expanded});
+      if (expanded && this.data.loadError) return this.refresh();
     },
     same(context) {
       return !!context && this._mounted && identity() === context.identity && model.id(this.data.customerId) === context.customer
@@ -56,10 +58,11 @@ Component({
       if (this._context?.key === key) return this._context;
       if (!this._drafts || user !== this._context?.identity || customer !== this._context?.customer) this._drafts = new Map();
       for (const [id, cmd] of commands) if (cmd.identity !== user) commands.delete(id);
+      const expanded = !this._context && this.data.expanded;
       this._context = {key,identity:user,customer,code};
       this._choice = this._read = this._preview = this._watch = null;
       this._page = 0;
-      this.setData({...empty(),expanded:false});
+      this.setData({...empty(),expanded});
       return this._context;
     },
     draft(context) {
@@ -83,7 +86,14 @@ Component({
     async loadPage(page) {
       if (!this._mounted || !this._visible) return;
       const context = this.context();
-      if (!context) { this.clearAccess(this._context); this._context = null; this._drafts = null; return; }
+      if (!context) {
+        this.clearAccess(this._context);
+        this._context = null;
+        this._drafts = null;
+        const validStep = model.id(this.data.customerId) && model.definition(this.data.stepCode);
+        this.setData({loadError: validStep ? '请登录并选择当前工作身份，再重新加载附加资料' : '客户或步骤信息未就绪，请从客户跟进页重新进入'});
+        return;
+      }
       if (this._read?.context === context && this._read.page === page) return this._read.promise;
       const request = this._read = {context,page};
       this.setData({loading:true,loadError:'', ...(page === 1 ? {canWrite:false} : {})});
@@ -92,6 +102,10 @@ Component({
           const result = await api.listSupplements(context.customer,context.code,page);
           if (!this.visible(context) || this._read !== request) return;
           if (!Array.isArray(result?.list)) throw Error('资料清单暂不可用，请重试');
+          if (typeof result.canWrite !== 'boolean') {
+            this.setData({canWrite:false});
+            throw Error('附加资料权限未确认，请重新加载');
+          }
           const next = result.list.map(r => savedRow(r,context.customer,context.code));
           const rows = [...new Map((page === 1 ? next : this.data.rows.concat(next)).map(row => [row.id,row])).values()];
           this._page = page;

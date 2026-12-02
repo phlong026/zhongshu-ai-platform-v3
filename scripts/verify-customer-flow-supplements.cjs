@@ -58,6 +58,43 @@ function harness(step = 'CONTRACT') {
   return h;
 }
 
+test('客户、步骤或身份未就绪时给出原因，身份恢复后展开即可填写并保存', async () => {
+  for (const [field, value] of [['customerId', ''], ['stepCode', 'UNKNOWN']]) {
+    const h = harness();
+    h.c.data[field] = value;
+    await h.c.start();
+    await h.tap('toggleExpanded');
+    assert.match(h.c.data.loadError, /客户|步骤/);
+    assert.equal(h.call('list').length, 0);
+    assert.ok(!h.nodes().some(n => n.text === '暂无附加资料'));
+  }
+  const h = harness('INTRODUCTION');
+  h.post = '';
+  await h.c.start();
+  assert.match(h.c.data.loadError, /身份|登录/);
+  h.post = '9';
+  await h.tap('toggleExpanded');
+  assert.ok(h.c.data.expanded);
+  assert.ok(h.nodes().some(n => n.tag === 'textarea'));
+  h.input('到店补充说明');
+  await h.tap('saveSupplement');
+  assert.equal(h.c.data.rows[0].note, '到店补充说明');
+});
+
+test('明确只读和未返回写权限显示不同原因，均不开放写入', async () => {
+  const h = harness();
+  h.write = false;
+  await h.c.start();
+  await h.tap('toggleExpanded');
+  assert.ok(h.nodes().some(n => /只能查看|仅可查看/.test(n.text || '')));
+  assert.ok(!h.nodes().some(n => n.tag === 'textarea'));
+  h.list = async () => ({ list: [], total: 0 });
+  await h.c.refresh();
+  assert.match(h.c.data.loadError, /权限/);
+  assert.ok(!h.nodes().some(n => n.tag === 'textarea'));
+  assert.equal(h.call('add').length, 0);
+});
+
 test('八个阶段各自显示一处选填区，合同、工程与快速预算原入口仍在', () => {
   const file=path.join(pageRoot,'index.wxml');
   const flatten = nodes => nodes.flatMap(n=>[n,...flatten(n.children||[])]);
