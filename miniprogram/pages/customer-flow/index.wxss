@@ -81,3 +81,109 @@
 
 .add-evidence {width:100%;min-height:70rpx;margin:8rpx 0 12rpx;padding:12rpx;background:#f4e8d9;color:#84512d;font-size:26rpx;font-weight:550;line-height:44rpx;border:1rpx solid #e6cdb2;border-radius:8rpx}
 .add-evidence::after {border:0}
+
+.flow-body { box-sizing:border-box; height:auto; padding:16rpx 22rpx calc(14rpx + env(safe-area-inset-bottom)); }
+.journey-card[hidden] { display:none!important; }
+.flow-body .flow-card { margin-bottom:10rpx; }
+.flow-field.flow-field-long .flow-textarea,.flow-textarea { box-sizing:border-box; height:90rpx; min-height:64rpx; }
+.flow-fact>text:last-child,.flow-file-name,.flow-value,.journey-note,.journey-person,.flow-record-note,.flow-error>text,.flow-record-top text,.flow-select { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.flow-select>text { margin-left:10rpx; }
+.flow-fact>text:last-child,.flow-value { min-width:0; }
+.flow-full-value { padding:24rpx 0; line-height:1.6; white-space:normal; overflow-wrap:anywhere; }
+.value-mask { z-index:110; }
+.flow-footer .flow-reopen { margin:0; }
+.journey-sheet-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8rpx; max-height:none; }
+.journey-sheet-list .journey-row { flex-wrap:wrap; justify-content:flex-start; padding:10rpx; gap:7rpx; min-height:70rpx; }
+.journey-sheet-list .journey-row-line,.journey-sheet-list .journey-chevron { display:none; }
+.journey-sheet-list .journey-row-status { margin:0 0 0 auto; font-size:20rpx; }
+.flow-section-heading .flow-link { max-width:50%; }
+@media (max-height:680px) {
+  .flow-body { padding-top:7rpx; }
+  .journey-card { padding:6rpx 16rpx; margin-bottom:6rpx; }
+  .journey-stage-heading { margin:8rpx 0; }
+  .flow-card .flow-section-heading { margin:4rpx 0 8rpx; }
+  .flow-card .flow-file,.flow-card .flow-fact,.flow-card .flow-field { padding-top:4rpx; padding-bottom:4rpx; min-height:55rpx; }
+  .flow-card .flow-field-long { gap:0; }
+  .flow-card .flow-inline-actions { margin-top:5rpx; }
+  .flow-body .flow-card { margin-bottom:6rpx; }
+}
+@media (max-height:450px) {
+  .flow-footer { padding-top:2rpx; }
+  .flow-footer .flow-primary,.flow-footer .flow-secondary { min-height:58rpx; padding:2rpx 8rpx; }
+}
+
+/* The quotation is one continuous worksheet with direct access to both originals. */
+.quote-page .journey-card {display:grid;grid-template-columns:minmax(0,1fr) 1.2fr;align-items:center;gap:0 14rpx;padding:8rpx 18rpx}
+.quote-page .journey-labels {min-height:32rpx;margin:0}
+.quote-page .journey-client .journey-person {font-size:30rpx}
+.quote-page .journey-bottom,.quote-page .journey-note {grid-column:1 / -1}
+.quote-page .journey-stage-heading {margin:8rpx 2rpx}
+.q-card {padding:2rpx 16rpx}
+.q-row {display:flex;align-items:center;gap:10rpx;min-height:61rpx;border-bottom:1rpx solid #f0e9e1;min-width:0}
+.q-row:last-child {border-bottom:0}
+.q-label {flex:none;white-space:nowrap;font-size:25rpx;color:#786b60}
+.q-row>picker,.q-file,.q-value,.q-row .q-input {flex:1;min-width:0}
+.q-value,.q-file,.q-input {display:block;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:26rpx;color:#3b2c22;text-align:right}
+.q-input {width:0;height:52rpx;min-height:0;line-height:52rpx;padding:0;margin:0}
+.q-file,.q-action {margin:0;padding:4rpx 3rpx;border:0;background:transparent;line-height:44rpx;color:#87502c;font-size:25rpx}
+.q-action {flex:none}
+.q-file::after,.q-action::after {border:0}
+.q-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16rpx}
+.q-pair .q-row {border-bottom:1rpx solid #f0e9e1}
+.q-row>switch {margin-left:auto;transform:scale(.78);transform-origin:right center}
+.q-tools {display:flex;justify-content:space-between;gap:4rpx}
+@media (max-width:375px) {.q-pair {gap:10rpx}.q-label {font-size:23rpx}.q-value,.q-input {font-size:24rpx}}
+@media (max-height:680px) {.q-row {min-height:51rpx}.q-input {height:48rpx;line-height:48rpx}.quote-page .journey-stage-heading {margin:2rpx 0}.quote-page .flow-footer button {min-height:68rpx;padding:6rpx}.quote-page .journey-note {display:none}}
+
+.q-row>.q-action:last-child {margin-left:auto}
+@media (min-height:700px) {
+  .quote-page .flow-body {padding-top:18rpx}
+  .quote-page .journey-card {min-height:104rpx;padding:12rpx 22rpx}
+  .quote-page .journey-stage-heading {margin:18rpx 2rpx 16rpx}
+  .q-card {padding:4rpx 22rpx}
+  .q-row {min-height:82rpx;gap:10rpx}
+  .q-card:first-child .q-row,.q-card .q-row:last-child {min-height:86rpx}
+  .q-label {font-size:27rpx}
+  .q-input,.q-value,.q-file,.q-action {font-size:28rpx}
+  .q-input {height:62rpx;line-height:62rpx}
+  .q-action,.q-file {padding:7rpx 3rpx}
+  .q-tools {margin-top:8rpx}
+  .quote-page .q-card {margin-bottom:16rpx}
+}
+
+@media (min-height:700px) {
+  .flow-body { padding:18rpx 24rpx 0; }
+  .journey-card { padding:16rpx 22rpx 10rpx; }
+  .journey-stage-heading { margin:20rpx 2rpx 14rpx; }
+  .flow-card .flow-field, .flow-card .flow-fact, .flow-card .fold-row { min-height:82rpx; padding:12rpx 0; }
+  .flow-card .flow-file { align-items:center; min-height:78rpx; box-sizing:border-box; padding:10rpx 0; }
+  .flow-card .flow-field .flow-label, .flow-fact>text:first-child { font-size:27rpx; }
+  .flow-card .flow-field .flow-select, .flow-card .flow-value { font-size:28rpx; }
+  .flow-card .flow-field-long { gap:6rpx; }
+  .flow-card .flow-section-heading { margin:12rpx 0; }
+  .flow-body .flow-card { margin-bottom:16rpx; }
+  .flow-card.measurement-form .measurement-cell { min-height:102rpx; padding:7rpx 4rpx; gap:4rpx; }
+  .flow-card.measurement-form .measurement-cell .flow-label { font-size:24rpx; }
+  .flow-footer { padding:16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom)); }
+  .flow-footer .flow-primary,.flow-footer .flow-secondary { min-height:84rpx; }
+}
+
+.q-needed {flex:none;font-size:22rpx;color:#8e5a36}
+
+/* Main records use natural document height, with the action bar outside the scroll container. */
+.flow-body {height:auto;min-height:100%;padding-bottom:18rpx}
+.flow-body .flow-field-long {flex-direction:row;align-items:flex-start;gap:14rpx}
+.flow-body .flow-field-long>.flow-label {max-width:40%}
+.flow-body .flow-field-long>.flow-value,.flow-body .flow-field-long>.flow-textarea {flex:1;width:0;min-width:0}
+.flow-body .flow-field-long>.flow-label,.flow-body .flow-field-long>.flow-value {padding-top:5rpx}
+.flow-body .flow-field-long>.flow-textarea {height:auto;min-height:52rpx}
+.flow-body .flow-value,.flow-body .flow-fact>text:last-child,.flow-body .flow-error>text,.flow-full-value {white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
+.flow-full-value {display:block}
+.record-detail-body {max-height:60vh}
+.file-list-body {max-height:48vh}
+.flow-card .flow-input-row {min-width:0}
+.q-card .q-value {white-space:normal;overflow-wrap:anywhere}
+.q-card .q-row>picker {text-align:right}
+@media (min-height:700px) {
+  .flow-card .flow-field-long {min-height:76rpx}
+}

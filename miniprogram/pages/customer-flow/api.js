@@ -5,8 +5,9 @@ const headers = key => ({ 'Idempotency-Key': key });
 module.exports = {
   get: id => http.get(base(id)),
   listQuotes: id => http.get(base(id) + '/quotes'),
-  /** 外部设计委托视图：移交任务卡聚合它的状态与成果登记情况（原始响应，清单判定在 model.handoverChecklist）。 */
+  /** Older servers identify previously submitted packets through the customer's historical record. */
   entrust: id => http.get('/franchise/customers/' + encodeURIComponent(id) + '/external-entrust'),
+  engineeringHandover: id => http.get('/franchise/customers/' + encodeURIComponent(id) + '/engineering-handover'),
   handover: id => http.get('/franchise/commissions/' + encodeURIComponent(id) + '/external-handover'),
   entryCustomer: id => require('../../api/franchise/crm').customers.get(id),
   entryProfile: () => http.get('/platform/profile/mine'),

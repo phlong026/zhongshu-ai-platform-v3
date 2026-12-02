@@ -7,6 +7,7 @@ function sourceUrl(row,role,key,period,roleCode){
  case 'contract':if(roleCode==='owner'&&row.source_type==='contract')return '/pages/home-metrics/record?role='+role+'&metric='+key+'&period='+period+'&type=contract&id='+id;
   return role==='finance'?'/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+encodeURIComponent(row.id):'/pages/workflow/index?view=contract&id='+customer+'&contractId='+id;
  case 'commission':return '/pages/workflow/commission/index?commissionId='+id+'&customerId='+customer+'&view=progress';
+ case 'customer_handover':return customer?'/pages/external-handover/index?customerId='+customer:'';
  case 'handover':return '/pages/workflow/commission/index?commissionId='+id+'&customerId='+customer+'&view='+(role==='engineering'?'receive':'progress');
  case 'publication':return '/pages/studio/index?view=detail&record='+encodeURIComponent(row.id);
  case 'project':return base+'&view=overview';

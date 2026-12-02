@@ -30,7 +30,7 @@ function savedRow(row, customer, code) {
 
 Component({
   properties: { customerId: String, stepCode: String },
-  data: empty(),
+  data: {...empty(),expanded:false},
   observers: { 'customerId, stepCode': function() { if (this._mounted) return this.refresh(); } },
   lifetimes: {
     attached() { this._mounted = true; this._visible = true; return this.refresh(); },
@@ -41,6 +41,9 @@ Component({
     hide() { this._visible = false; this._read = this._preview = null; this.setData({rows:[], canWrite:false, previewError:''}); }
   },
   methods: {
+    toggleExpanded() {
+      this.setData({expanded:!this.data.expanded});
+    },
     same(context) {
       return !!context && this._mounted && identity() === context.identity && model.id(this.data.customerId) === context.customer
         && this.data.stepCode === context.code && this._context === context;
@@ -56,7 +59,7 @@ Component({
       this._context = {key,identity:user,customer,code};
       this._read = this._preview = this._watch = null;
       this._page = 0;
-      this.setData(empty());
+      this.setData({...empty(),expanded:false});
       return this._context;
     },
     draft(context) {

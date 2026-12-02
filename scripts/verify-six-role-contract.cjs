@@ -27,7 +27,8 @@ assert.equal(historyFiles.length, 3, 'authorized participants need real historic
 assert.equal(historyFiles[1].file.dispatchSeq, 1);
 assert.equal(P.formInit(frozen, 'handover').confirmationFile, null, 'new dispatch must not inherit old customer confirmation');
 const workflow = fs.readFileSync(path.join(root, 'miniprogram/pages/workflow/index.wxml'), 'utf8');
-assert.match(workflow, /data-view="commission"/);
+assert.match(workflow, /data-tool="documents" bindtap="openDesignTool"/);
+assert.doesNotMatch(workflow, /发起设计委托/);
 const pagePath = path.join(root, 'miniprogram/pages/workflow/commission/index.js');
 let page;
 const actualRequire = createRequire(pagePath);

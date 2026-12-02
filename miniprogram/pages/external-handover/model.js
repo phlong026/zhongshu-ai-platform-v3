@@ -131,4 +131,4 @@ function payload(action, form, context, receivers, today) {
   if (action === 'receive' && form.confirmed !== true) throw Error('请确认已核对本版移交资料');
   return { revision: context.revision, handoverVersion: context.currentPacket.version, reason: text(form.reason, 500, action === 'return', action === 'return' ? '退回原因' : '接收说明'), confirmed: action === 'receive' };
 }
-module.exports = { id, copy, slots, canSubmit, canDecide, detail, source, receivers, form, payload };
+module.exports = { id, copy, slots, canSubmit, canDecide, detail, source, receivers, form, payload, materials, plan };

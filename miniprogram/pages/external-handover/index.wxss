@@ -33,3 +33,18 @@ page{background:#faf8f4;color:#352f29}.entrust-page{min-height:100vh}.entrust-bo
 .material-heading > text:first-child { min-width: 0; overflow-wrap: anywhere; }
 .material-heading > text:last-child { flex: none; }
 .entrust-field textarea.entrust-textarea { flex: 1 0 100%; width: 100%; min-height: 80rpx; text-align: left; }
+.direct-body {flex:1;min-height:0;padding:14rpx 24rpx;box-sizing:border-box}
+.direct-title,.direct-file-row,.direct-line,.direct-alert {display:flex;align-items:center;justify-content:space-between;gap:16rpx;min-width:0}
+.direct-title {padding:12rpx 4rpx 18rpx;font-size:36rpx;font-weight:600}
+.direct-title>text:first-child,.direct-line>text:last-child,.direct-choice {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.direct-tabs {margin-bottom:14rpx}
+.direct-page .entrust-card {padding:10rpx 20rpx;margin-bottom:14rpx}
+.direct-file-row,.direct-line {margin:0;background:transparent;padding:6rpx 0;width:100%;box-sizing:border-box;min-height:66rpx;text-align:left;font-size:27rpx;font-weight:400;line-height:38rpx}
+.direct-file-row>text:first-child,.direct-line>text:first-child {flex:none}
+.direct-file-row picker {min-width:0}
+.direct-file-row .direct-original {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.direct-choice,.direct-line>text:last-child {color:#82522e}
+.direct-line::after {border:0}
+.direct-note {box-sizing:border-box;width:100%;height:84rpx;min-height:0;margin:8rpx 0;padding:8rpx 12rpx}
+.direct-alert {color:#903e20;font-size:24rpx;line-height:34rpx}
+.direct-alert>text {min-width:0;overflow-wrap:anywhere}

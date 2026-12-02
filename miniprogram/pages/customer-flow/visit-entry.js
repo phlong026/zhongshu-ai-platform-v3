@@ -46,6 +46,7 @@ function applySource(page, context, key, value) {
   if (!current(page, context) || page._request !== context.read || !page.editable() || page.data.dirty || page._pending || !value || page.data.form.fields[key]) return;
   const form = { ...page.data.form, fields: { ...page.data.form.fields, [key]: value } };
   page.setData({ form, fields: model.fieldRows(context.code, form), readyToFinish: model.readyToFinish(context.code, form) });
+
 }
 /** 客户详情预填映射：店面讲解带建房需求，现场测量带客户登记时的建房地址，不再让经办人重抄一遍。 */
 const customerPrefill = { INTRODUCTION: 'requirements', MEASUREMENT: 'address' };
@@ -75,6 +76,7 @@ function prepare(page, step, draft, actor, user, api) {
   });
 }
 const actions = {
+  pickVisitSite(event) { return this.chooseVisitEntry({currentTarget:{dataset:{kind:'site',index:Number(event.detail.value)}}}); },
   chooseVisitEntry(event) {
     const context = this._visitEntry;
     if (!context || !current(this, context) || !this.editable()) return;

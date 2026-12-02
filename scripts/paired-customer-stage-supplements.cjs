@@ -34,8 +34,6 @@ function actor() {
 }
 let component;
 async function mount(page,screen) {
-  const expand = await screen.$('button[data-section="extra"]');
-  if (expand && !page.data.expanded.extra) await expand.tap();
   const section=flat(render(path.join(drawer,'index.wxml'),page.data)).find(n=>n.tag==='step-supplements');
   assert.ok(section,'supplements are mounted for '+page.data.step.code);
   const view={...component.methods,data:{...structuredClone(component.data),customerId:section.attrs['customer-id'],stepCode:section.attrs['step-code']},

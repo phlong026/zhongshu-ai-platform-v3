@@ -24,7 +24,6 @@ module.exports = async function recordSiteObservations(fixture) {
   await (await screen.$('input[data-key="orientation"]')).input(notes.orientation);
   await (await screen.$('textarea[data-key="siteElevationNote"]')).input(notes.siteElevationNote);
   if (fixture.newMeasurementNote) {
-    await (await screen.$('button[data-section="extra"]')).tap();
     await (await screen.$('textarea[data-key="note"]')).input(fixture.newMeasurementNote);
   }
   assert.equal(page.data.form.fields.orientation,notes.orientation);

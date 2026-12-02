@@ -55,7 +55,8 @@ test('八个阶段各自显示一处选填区，合同、工程与快速预算�
   assert.equal(cfg.usingComponents['step-supplements'],'./supplements/index');
   for (const s of model.STEPS) {
     const step={code:s.code,name:s.name,fields:{},completionErrors:[],canWrite:false,canReadEngineering:false};
-    const nodes=flatten(render(file,{workflow:{customerId:CUSTOMER,steps:[step]},step,skipMode:false,showHistory:false,expanded:{extra:true},form:{attachments:[],fields:{}},fields:[],facts:[]}));
+    const state={workflow:{customerId:CUSTOMER,steps:[step]},step,skipMode:false,showHistory:false,expanded:{},form:{attachments:[],fields:{}},fields:[],facts:[]};
+    const nodes=flatten(render(file,state));
     const areas=nodes.filter(n=>n.tag==='step-supplements');
     assert.equal(areas.length,1,s.code);assert.equal(areas[0].attrs['step-code'],s.code);assert.equal(areas[0].attrs['customer-id'],CUSTOMER);
     if(['CONTRACT','START'].includes(s.code))assert.ok(nodes.some(n=>n.attrs?.bindtap==='openSource'));
@@ -98,6 +99,7 @@ test('分页按编号去重，未知经办与时间保留，原件按当前客�
   await c.start();assert.equal(c.data.canWrite,false);await c.moreSupplements();assert.equal(c.data.rows.length,2);
   assert.equal(c.data.rows[1].actorName,'经办人未留存');assert.equal(c.data.rows[1].createdText,'时间未留存');
   const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
+  c.toggleExpanded();
   const shown=flatten(render(path.join(pageRoot,'supplements/index.wxml'),c.data));
   assert.ok(shown.some(n=>n.text==='李工'));assert.ok(shown.some(n=>n.text==='2026-11-26 01:04'));
   assert.ok(shown.some(n=>n.attrs?.bindtap==='openAttachment' && n.attrs['data-asset']===ASSET));
@@ -119,6 +121,23 @@ test('切步、切岗和撤权隔离旧读取、已发保存回执和原件预�
   const transfer=later();h.download=()=>transfer.promise;const opening=c.openAttachment({currentTarget:{dataset:{id:c.data.rows[0].id,asset:ASSET}}});await flush();
   h.list=async()=>{throw {code:403,message:'权限已撤回'};};await c.show();transfer.resolve({tempFilePath:'/old',contentType:'image/png'});await opening;
   assert.equal(h.previews.length,0);assert.equal(c.data.rows.length,0);assert.equal(c.data.canWrite,false);
+});
+
+test('附加资料首次折叠，展开后可看全部原件，收起保留草稿，进入下一步重新折叠',async()=>{
+  const h=harness('MEASUREMENT'),c=h.c;
+  h.rows=[record('MEASUREMENT',{attachments:Array.from({length:20},(_,i)=>({assetId:String(100+i),title:'测量'+i+'.pdf'}))})];
+  await c.start();
+  const flatten=nodes=>nodes.flatMap(node=>[node,...flatten(node.children||[])]);
+  const collapsed=flatten(render(path.join(pageRoot,'supplements/index.wxml'),c.data));
+  assert.ok(collapsed.some(node=>node.attrs?.bindtap==='toggleExpanded'));
+  assert.ok(!collapsed.some(node=>node.attrs?.bindtap==='saveSupplement'));
+  c.toggleExpanded();
+  const nodes=flatten(render(path.join(pageRoot,'supplements/index.wxml'),c.data));
+  assert.ok(nodes.some(node=>node.attrs?.bindtap==='saveSupplement'));
+  const files=nodes.filter(node=>node.attrs?.bindtap==='openAttachment');
+  assert.equal(files.length,20);assert.equal(files[19].attrs['data-asset'],'119');
+  h.input('未保存的附加说明');c.toggleExpanded();c.toggleExpanded();assert.equal(c.data.note,'未保存的附加说明');
+  h.rows=[];await c.switchStep('QUOTATION');assert.equal(c.data.expanded,false);
 });
 
 test('在途登记返回原步骤时清除已入账草稿，其余步骤的文字保留', async()=>{

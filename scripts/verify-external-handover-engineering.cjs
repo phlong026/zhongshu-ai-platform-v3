@@ -91,6 +91,44 @@ test('legacy engineering projects do not request external handover or change dis
   await h.open(); assert.equal(h.calls.length, 0); assert.equal(h.page.data.docs[0].file.dispatchSeq, 2); assert.equal(h.page.data.externalHandoverUrl, '');
 });
 
+function directProject(h) {
+  h.bundle.detail = {...h.bundle.detail,handoverMode:'CUSTOMER_DIRECT',customerId:'77',sourceCommissionId:null,
+    sourceCustomerHandoverId:'91',customerHandoverVersion:2,documents:[
+      {kind:'CUSTOMER_HANDOVER',name:'设计文件',fileRef:'900719925474099999'},
+      {kind:'CUSTOMER_HANDOVER',name:'报价文件',fileRef:'102'},
+      {kind:'MANUAL',name:'现场笔记',fileRef:JSON.stringify({text:'原工程的笔记'})}
+    ]};
+  h.state={mode:'DIRECT',projectId:'55',customerId:'77',packets:[{version:2,status:'ACCEPTED',
+    designFiles:[{assetId:'900719925474099999',title:'图纸.pdf',stepCode:'HOUSE_SELECTION'}],
+    quoteFiles:[{assetId:'102',title:'报价.pdf',stepCode:'QUOTATION'}]
+  }]};
+}
+test('工程待接收及已建档项目直接打开本客户移交，原件使用已接收版本的下载权限',async()=>{
+  const route=require('../miniprogram/pages/home-metrics/source-url');
+  assert.equal(route({source_type:'customer_handover',source_id:'91',customer_id:'77'},'engineering'),'/pages/external-handover/index?customerId=77');
+  assert.equal(route({source_type:'customer_handover',source_id:'91'},'engineering'),'');
+  const h=harness();directProject(h);await h.open();
+  const docs=h.page.data.docs;
+  assert.equal(h.page.data.externalHandoverUrl,'/pages/external-handover/index?customerId=77');
+  for (const doc of docs.slice(0,2)) await h.page.preview({currentTarget:{dataset:{file:doc.file}}});
+  assert.deepEqual(h.calls.filter(row=>row[0]==='POST').map(row=>row[1]),[
+    '/franchise/customers/77/engineering-handover/versions/2/materials/HOUSE_SELECTION/assets/900719925474099999/download-tickets',
+    '/franchise/customers/77/engineering-handover/versions/2/materials/QUOTATION/assets/102/download-tickets'
+  ]);
+  assert.equal(h.previews.length,2);assert.ok(!h.calls.some(row=>row[0]==='GENERIC'));
+  assert.equal(docs[2].file.text,'原工程的笔记');assert.equal(docs[3].file.assetId,'700');
+});
+test('直接移交只暴露有权访问的原件，其他客户和未接受的版本不会打开',async()=>{
+  const h=harness();directProject(h);h.bundle.detail.canReadHandover=false;await h.open();
+  assert.equal(h.calls.length,0);assert.equal(h.page.data.externalHandoverUrl,'');
+  assert.deepEqual(h.page.data.docs.map(doc=>doc.name),['现场笔记','工程合同附件']);
+  for(const change of [h=>h.state.customerId='78',h=>h.state.packets[0].status='RETURNED',h=>h.state.packets[0].designFiles=[]]){
+    const h=harness();directProject(h);await h.open();const file=h.page.data.docs[0].file;
+    change(h);await h.page.preview({currentTarget:{dataset:{file}}});
+    assert.equal(h.previews.length,0);assert.equal(h.page.data.p,null);
+  }
+});
+
 test('limited engineering detail keeps basic project visible while missing/false canReadHandover never reads or shows packet files', async () => {
   for (const permission of [false, undefined]) {
     const h = harness(); h.bundle.detail.canReadHandover = permission; h.bundle.detail.contractAssetId = null;

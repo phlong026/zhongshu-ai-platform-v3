@@ -1,5 +1,7 @@
 <import src="./parts.wxml"/>
-<view class="entrust-page">
+<import src="./direct.wxml"/>
+<template wx:if="{{directMode}}" is="direct-handover" data="{{ready,loading,error,busy,uncertain,conflict,direct,directTab,directVersion,directRecord,directGroups,directGroup,directGroupIndex,directReceivers,directReceiverIndex,directNote,directConfirmed,directPreviewing}}"/>
+<view wx:else class="entrust-page">
   <business-header title="{{context.canDecide||context.canReceive||context.canReturn?'工程接收':'工程移交'}}"/>
   <scroll-view class="entrust-viewport" scroll-y>
   <view class="entrust-body">

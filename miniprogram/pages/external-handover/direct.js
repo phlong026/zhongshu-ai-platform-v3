@@ -1,0 +1,208 @@
+const api = require('./api');
+const direct = require('./direct-model');
+const { id } = require('./model');
+const auth = require('../../api/auth');
+const http = require('../../api/http');
+const scope = require('../../utils/api-scope');
+const nav = require('../../utils/page-navigation');
+const { commandKey } = require('../../utils/platform-crm');
+const denied = error => error?.postInvalid || [401,403,404,1099000002,1110000000,1110000001,1112000000].includes(Number(error?.code));
+const message = error => String(error?.msg||error?.message||'未能读取工程移交，请重试');
+const emptyForm = () => ({directNote:'',directConfirmed:false,directReceiverIndex:-1,dirty:false});
+function viewState(context, tab='current', version=0, groupIndex=0) {
+  const record = tab==='history' ? context.packets.find(row=>row.version===version)||context.packets[0] : null;
+  const groups=(record||context).businessMaterials?.sections||[];
+  const index=Math.max(0,Math.min(groupIndex,groups.length-1));
+  return {directTab:tab, directRecord:record||null, directVersion:record?.version||0,directGroups:groups,
+    directGroupIndex:index,directGroup:groups[index]||null};
+}
+module.exports={
+  clearDirect(error='') {
+    this._directCommand=null;this._directRead=null;this._directPreview=null;this._directMaterialVersion=null;
+    this.setData({...emptyForm(),ready:false,loading:false,direct:null,directRecord:null,directGroups:[],
+      directGroup:null,directReceivers:[],directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
+  },
+  async loadDirect(options={}) {
+    if (!this._visible||this._disposed) return;
+    const post=auth.currentApiPost(), savedScope=scope();
+    if (!this.alive(savedScope)) return this.clearDirect('请先登录并选择工作身份');
+    if (savedScope!==this._scope) {this.clearDirect();this._scope=savedScope;}
+    if (this.data.busy||this.data.uncertain) return;
+    const previous=this.data.direct, token=this._directRead={};this._directPreview=null;
+    const active=()=>this._visible && this.alive(savedScope) && token===this._directRead;
+    this.setData({loading:true,error:'',directPreviewing:false});
+    try {
+      const value=await api.directGet(this.directId);if (!active()) return;
+      const context=direct.detail(value,this.directId,post);
+      let receivers=[],receiverError='';
+      if (context.canSubmit) {
+        try {receivers=direct.receivers(await api.directReceivers(this.directId),id(post.userId));}
+        catch(error) {if(denied(error))throw error;receiverError=message(error);}
+        if(!active())return;
+      }
+      const keep=!options.replace && this.data.dirty && previous &&
+        (context.canSubmit&&previous.canSubmit || context.canDecide&&previous.canDecide);
+      const selected = keep ? this.data.directReceivers[this.data.directReceiverIndex]?.userId
+        : context.status==='RETURNED' ? context.current?.managerUserId : '';
+      const conflict=!!keep && (this._directRevision!==context.revision || this._directMaterialVersion!==context.businessMaterials?.versionToken);
+      if(!keep){this._directRevision=context.revision;this._directMaterialVersion=context.businessMaterials?.versionToken;}
+      const tab=this.data.directTab==='history' && context.packets.length?'history':this.data.directTab==='materials'?'materials':'current';
+      this.setData({...(keep?{}:{...emptyForm(),directNote:context.status==='RETURNED'?context.current?.note||'':''}),
+        ready:true,loading:false,direct:context,directReceivers:receivers,
+        directReceiverIndex:receivers.findIndex(person=>person.userId===selected),conflict,error:receiverError,
+        ...viewState(context,tab,this.data.directVersion,this.data.directGroupIndex)});
+    } catch(error) {
+      if(!active())return;
+      if(denied(error))return this.clearDirect(message(error));
+      this.setData({loading:false,conflict:!!previous,error:message(error)});
+    }
+  },
+  directTabChange(event) {
+    const tab=event.currentTarget.dataset.tab;
+    if (!this.data.direct || !this.alive() || this.data.busy || this.data.uncertain || !['current','history','materials'].includes(tab))return;
+    this.setData(viewState(this.data.direct,tab));
+  },
+  directPickVersion(event) {
+    const selected=this.data.direct?.packets[Number(event.detail.value)];
+    if (selected && this.alive()) this.setData(viewState(this.data.direct,'history',selected.version));
+  },
+  directPickGroup(event) {
+    const index=Number(event.detail.value);
+    if(this.data.directGroups[index] && this.alive()) this.setData(viewState(this.data.direct,this.data.directTab,this.data.directVersion,index));
+  },
+  directGroupFacts() {
+    if(!this.alive()||!this.data.directGroup)return;
+    const group=this.data.directGroup;
+    wx.showModal({title:group.title,content:group.entries.map(item=>item.label+'　'+item.value).join('\n'),showCancel:false});
+  },
+  directPlan() {
+    const plan=(this.data.directRecord||this.data.direct)?.paymentPlan;
+    if(!this.alive()||!plan)return;
+    const lines=plan.rows.map(row=>row.label+'　¥'+row.amountText+'　'+row.condition);
+    wx.showModal({title:'合同付款约定',content:lines.join('\n')||'暂无付款约定',showCancel:false});
+  },
+  async directPreview(event) {
+    const source=event.currentTarget.dataset.source;
+    if(!this.alive() || this.data.directPreviewing || !this.data.direct || !['designFiles','quoteFiles','group'].includes(source))return;
+    const context=this.data.direct,history=this.data.directRecord;
+    const record=history || (context.canPrepare?null:context.current);
+    const version=record?.version||0, group=this.data.directGroup;
+    const items=source==='group'?group?.files:(record||context)[source];
+    const item=items?.[Number(event.detail?.value??0)];
+    if(!item) return;
+    const step=source==='group'?group.code:item.stepCode,asset=item.assetId;
+    if(!version && source==='group' && !group.workflowSource)return;
+    const materialVersion=context.businessMaterials?.versionToken;
+    const ticketToken=this._directPreview={},userScope=this._scope;
+    const alive=()=>this._visible && this.alive(userScope) && this._directPreview===ticketToken;
+    this.setData({directPreviewing:true,error:''});
+    try {
+      const ticket=version?await api.directDownload(this.directId,version,step,asset):await api.workflowDownload(this.directId,step,asset);
+      if(!alive())return;
+      const doc=await require('../../utils/b-asset-download').downloadTicketFile({http,downloadUrl:ticket.downloadUrl,alive,label:'工程移交原件'});
+      if(!alive())return;
+      const latest=await api.directGet(this.directId); if(!alive())return;
+      const fresh=direct.detail(latest,this.directId,auth.currentApiPost());
+      const allowed=version?fresh.packets.find(row=>row.version===version)
+        :fresh.businessMaterials?.versionToken===materialVersion?fresh:null;
+      const files=source==='group'?allowed?.businessMaterials?.sections.find(row=>row.key===group.key)?.files:allowed?.[source];
+      if(!files?.some(file=>file.assetId===asset && (source==='group'||file.stepCode===step)))throw {code:403,msg:'该版本的原件访问权限已更新'};
+      const fail=()=>{if(alive())this.setData({error:'原件暂时无法预览，请重试'});};
+      if(/^image\//i.test(doc.contentType))wx.previewImage({urls:[doc.tempFilePath],fail});
+      else wx.openDocument({filePath:doc.tempFilePath,showMenu:true,fail});
+    }catch(error){
+      if(!alive())return;
+      if(denied(error))return this.clearDirect(message(error));
+      this.setData({error:message(error)});
+    }finally{if(alive())this.setData({directPreviewing:false});}
+  },
+  directText(event) {
+    const key=event.currentTarget.dataset.key;
+    if(!this.alive() || !['decisionNote','note','missing'].includes(key))return;
+    const record=this.data.directRecord||this.data.direct?.current;
+    const text=key==='missing'?this.data.direct?.missing.join('\n'):record?.[key];
+    if(text) wx.showModal({title:key==='missing'?'待补资料':key==='note'?'交底说明':'办理意见',content:text,showCancel:false});
+  },
+  directFilesTarget() {
+    if(this.alive() && !this.data.busy && !this.data.uncertain)
+      nav.open('/pages/customer-flow/index?customerId='+encodeURIComponent(this.directId)+'&step=QUOTATION');
+  },
+  directContract() {
+    if(this.alive() && ['sales','sales-lead'].includes(auth.currentApiPost()?.roleCode) && !this.data.busy && !this.data.uncertain)
+      nav.open('/pages/workflow/index?view=contract&id='+encodeURIComponent(this.directId));
+  },
+  directMeasurement() {
+    if(this.data.direct?.canPrepare&&this.alive()&&!this.data.busy&&!this.data.uncertain)
+      nav.open('/pages/customer-flow/index?customerId='+encodeURIComponent(this.directId)+'&step=MEASUREMENT');
+  },
+  directProject() {
+    if(this.alive()&&this.data.direct?.canOpenProject&&this.data.direct.status==='ACCEPTED')
+      nav.open('/pages/build/record/index?id='+encodeURIComponent(this.data.direct.projectId)+'&view=overview');
+  },
+  directWritable() {
+    return this.alive()&&this.data.ready&&!this.data.loading&&!this.data.busy&&!this.data.uncertain&&!this.data.conflict;
+  },
+  directPickReceiver(event) {
+    const index=Number(event.detail.value);
+    if(this.directWritable()&&this.data.direct.canSubmit&&this.data.directReceivers[index])
+      this.setData({directReceiverIndex:index,dirty:true,error:''});
+  },
+  directInput(event) {
+    if(this.directWritable()&&(this.data.direct.canSubmit||this.data.direct.canDecide))
+      this.setData({directNote:String(event.detail.value||''),dirty:true,error:''});
+  },
+  directCheck() {
+    if(this.directWritable()&&this.data.direct.canDecide)
+      this.setData({directConfirmed:!this.data.directConfirmed,dirty:true,error:''});
+  },
+  directSubmit(event) {
+    const context=this.data.direct,action=event.currentTarget.dataset.action;
+    if(!this.directWritable()||this._directCommand||!context)return;
+    const note=this.data.directNote.trim();
+    let body;
+    if (action==='submit' && context.canSubmit) {
+      const manager=this.data.directReceivers[this.data.directReceiverIndex];
+      if(!manager || context.missing.length || !this._directMaterialVersion)return this.setData({error:'请补齐移交文件并选择工程接收人'});
+      body={revision:this._directRevision,checkedMaterialsVersion:this._directMaterialVersion,managerUserId:manager.userId,note};
+    } else if (['return','receive'].includes(action)&&context.canDecide&&context.current) {
+      if(action==='return'&&!note)return this.setData({error:'请填写退回原因'});
+      if(action==='receive'&&!this.data.directConfirmed)return this.setData({error:'请先核对本版移交资料'});
+      body={revision:this._directRevision,handoverVersion:context.current.version,confirmed:action==='receive',reason:note};
+    } else return;
+    this._directCommand={scope:this._scope,customerId:this.directId,action,body,key:commandKey('customer-handover')};
+    return this.directRetry();
+  },
+  async directRetry() {
+    const cmd=this._directCommand;
+    if(!cmd||this.data.busy||cmd.customerId!==this.directId||!this.alive(cmd.scope))return;
+    this._directRead=null;this._directPreview=null;
+    this.setData({busy:true,uncertain:false,error:'',directPreviewing:false});
+    try {
+      const response=await api.directAction(cmd.customerId,cmd.action,cmd.body,cmd.key);
+      if(!this.alive(cmd.scope)||this._directCommand!==cmd)return;
+      const fresh=direct.detail(response,this.directId,auth.currentApiPost());
+      if(fresh.revision<=cmd.body.revision)throw Error('移交回执待核对');
+      this._directCommand=null;this._directRevision=fresh.revision;
+      this.setData({...emptyForm(),ready:true,busy:false,direct:fresh,...viewState(fresh)});
+      wx.showToast({title:{submit:'已移交工程',return:'已退回补充',receive:'工程已接收'}[cmd.action],icon:'none'});
+    }catch(error){
+      if(!this.alive(cmd.scope)||this._directCommand!==cmd)return;
+      if(denied(error))return this.clearDirect(message(error));
+      const code=Number(error?.code),uncertain=!Number.isFinite(code)||code<=0||code===1099000000||code>=500&&code<600;
+      if(!uncertain)this._directCommand=null;
+      this.setData({busy:false,uncertain,conflict:code===409||code===1099000001,error:uncertain?'提交回执待核对':message(error)});
+    }
+  },
+  directReload() {
+    if(!this.data.dirty)return this.loadDirect({replace:true});
+    wx.showModal({title:'重新读取移交资料',content:'重新读取后会替换当前填写。',success:r=>{
+      if(r.confirm)this.loadDirect({replace:true});
+    }});
+  },
+  leaveDirect() {
+    if(this.data.busy||this.data.uncertain)return wx.showToast({title:'请先核对移交回执',icon:'none'});
+    const go=()=>nav.back({skipLocal:true,fallback:'/pages/business/index'});
+    if(!this.data.dirty)return go();
+    wx.showModal({title:'离开工程移交',content:'当前填写尚未保存。',confirmText:'离开',success:r=>{if(r.confirm)go();}});
+  }
+};

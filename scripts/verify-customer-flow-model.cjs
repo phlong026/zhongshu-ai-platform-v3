@@ -176,28 +176,20 @@ test('步骤日期按节点命名，补录显式标注，邀约的计划与实�
 });
 
 
-test('移交任务卡聚合八步资料与委托成果，按阶段给出动作', () => {
-  const workflow = { steps: [
-    { code: 'MEASUREMENT', fields: { checked: true }, attachments: [{ assetId: '1', title: 'a' }] },
-    { code: 'QUOTATION', fields: { designFileAssetId: '2', quoteId: '9', versionLabel: 'V2', communicated: true } } ] };
-  const none = model.handoverChecklist(workflow, null);
-  assert.equal(none.statusLabel, '待登记委托'); assert.equal(none.action, 'entrust');
-  assert.equal(none.items.filter(item => item.done).length, 4, '05/06 已有资料自动勾选');
-  const communication = none.items.find(item => item.key === 'quoteCommunication');
-  assert.equal(communication.label, '报价已沟通');
-  assert.equal(communication.done, true);
-  assert.equal(none.items.some(item => item.label === '客户确认凭据' && item.done), false, '沟通记录不是确认凭据');
-  assert.equal(none.items.find(item => item.key === 'resultFile').detail, '可引用 06 步已传设计文件');
-  const entrust = { status: 'EXTERNAL_READY', commissionId: '9007199254740991234',
-    currentResult: { version: 1, data: { resultAssetId: '11', drawingAssetId: '12', reviewAssetId: '13' }, attachments: [] } };
-  const ready = model.handoverChecklist(workflow, entrust);
-  assert.equal(ready.statusLabel, '待移交工程'); assert.equal(ready.action, 'handover');
-  assert.equal(ready.doneCount, 7); assert.equal(ready.commissionId, '9007199254740991234'); assert.equal(ready.submitted, false);
-  assert.equal(model.handoverChecklist(workflow, { status: 'HANDOVER_SUBMITTED', commissionId: '9007199254740991234' }).submitted, true);
-  const accepted = model.handoverChecklist(workflow, { status: 'ACCEPTED', commissionId: '9007199254740991234' });
-  assert.equal(accepted.accepted, true); assert.equal(accepted.action, '');
-  const bare = model.handoverChecklist({ steps: [{ code: 'MEASUREMENT', fields: {}, attachments: [] }, { code: 'QUOTATION', fields: {} }] }, null);
-  assert.equal(bare.items.filter(item => item.done).length, 0);
+test('工程移交复用确认的设计文件，预览、待收与退回取自工程回执', () => {
+  const plan={code:'HOUSE_SELECTION',status:'COMPLETED',fields:{confirmed:true},attachments:[{assetId:'7',title:'外部方案'}]};
+  const flow={steps:[plan,{code:'MEASUREMENT',fields:{checked:true},attachments:[{assetId:'8'}]},
+    {code:'QUOTATION',status:'COMPLETED',fields:{quoteId:'9',versionLabel:'V2'},attachments:[{assetId:'19'}]}]};
+  const before=model.handoverChecklist(flow,null);
+  assert.equal(before.items.find(row=>row.key==='quote').done,false,'系统报价沟通附件不能作为原报价');
+  assert.equal(before.items.find(row=>row.key==='designFile').done,true);
+  assert.equal(before.statusLabel,'待移交工程');assert.equal(before.submitted,false);
+  plan.fields.selectionMode='EXTERNAL_CUSTOM';assert.deepEqual(model.reusableDesign(flow),[]);
+  plan.fields.selectionMode='';plan.fields.referenceCaseId='7';assert.equal(model.reusableDesign(flow)[0].assetId,'7');
+  for (const [status,label] of [['PENDING','已提交，待工程接收'],['RETURNED','已退回，需补充'],['ACCEPTED','工程已接收']]) {
+    const actual=model.handoverChecklist(flow,{mode:'DIRECT',status,designFiles:[{assetId:'2'}],quoteFiles:[{assetId:'3'}]});
+    assert.equal(actual.statusLabel,label);assert.equal(actual.submitted,true);assert.equal(actual.items.find(row=>row.key==='quote').done,true);
+  }
 });
 
 test('只认已完成的讲解，按北京时间判断当天预约是否已过', () => {

@@ -65,7 +65,7 @@ const follow=(c.follows||[]).filter(f=>f.kind!=='capture'&&!String(f.note||'').s
 if(p&&p.actualStart){const node=(p.plan?.nodes||[]).find(n=>n.status!=='已完成'),r=(p.siteRecords||[]).at(-1),f=r?.file||{},src=f.path||f.url||f.fileID||'',delivered=index>=STAGES.length;
 return {title:delivered?'工程已交付':node?node.name+'施工中':'主体施工已完成',owner:p.assignedEngineerName||p.manager||'',next:delivered?'':node?node.name+'验收':'工程交付',latest:r?{date:r.date,by:r.by||'',text:r.note,image:/\.(jpe?g|png|webp)$/i.test(src)||f.fileID?src:''}:followLatest};}
 if(index>=3){const n=require('./design-coordination').next(c);return {title:n.state,owner:n.owner,next:'',latest:followLatest};}
-return {title:['待首次沟通','需求沟通中','方案预算已出'][index],owner:c.owner||'',next:index<2?'出方案与预算':'发起设计委托',latest:followLatest};
+return {title:['待首次沟通','需求沟通中','方案预算已出'][index],owner:c.owner||'',next:index<2?'出方案与预算':'办理别墅报价',latest:followLatest};
 }
 function stage(c) {
 if(require('./commission-history').is(c))return require('./commission-history').next(c).state;

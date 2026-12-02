@@ -464,7 +464,7 @@ test('旧客户外部直链仍可兼容：参数在正常 onShow 前生效且不
   show('/pages/customers/index?focus=appointments&intent=entrust');
   const customers = settleNavigation();
   assert.deepEqual(navigation, [{ kind: 'switchTab', url: '/pages/management/index' }]);
-  assert.equal(customers.data.intent, 'entrust');
+  assert.equal(customers.data.intent, 'documents');
   assert.equal(customers.data.tab, 'appointments');
   assert.equal(customerRequests().length, 1);
   assert.equal(customerRequests()[0].data.followFilter, 'APPOINTMENTS');
@@ -478,7 +478,7 @@ test('已激活客户 Tab 仍能消费一次新入口参数，无重新导航且
   settleNavigation();
   assert.deepEqual(navigation, []);
   assert.equal(customers.data.tab, 'due');
-  assert.equal(customers.data.intent, 'entrust');
+  assert.equal(customers.data.intent, 'documents');
   assert.equal(customerRequests().length, 1);
   requests = [];
   nav.open('/pages/customers/index?focus=all');
@@ -558,7 +558,7 @@ test('已激活 Tab 换会话后重新初始化，再应用新会话意图', () 
   assert.deepEqual(navigation, [{ kind: 'reLaunch', url: '/pages/management/index' }]);
   assert.equal(current.data.keyword, '');
   assert.equal(current.data.tab, 'due');
-  assert.equal(current.data.intent, 'entrust');
+  assert.equal(current.data.intent, 'documents');
   assert.equal(customerRequests().length, 1);
   assert.equal(customerRequests()[0].header['X-Post-Id'], '43');
 });

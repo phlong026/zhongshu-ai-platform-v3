@@ -11,10 +11,15 @@ const revoked = error => error?.postInvalid || [401, 403, 404, 1110000000, 11100
 
 Page({
   ...require('./files'),
+  ...require('./direct'),
   data: { ready: false, loading: false, context: null, source: null, form: null, editing: false, dirty: false, tab: 'current',
     today: '', receivers: [], receiverIndex: -1, receiverError: '', historyVersion: 0, expandedMaterial: '', expanded: {}, busy: false, uncertain: false, conflict: false,
     uploading: false, uploadFailed: false, uploadRetryable: false, uploadRestartAllowed: false, uploadName: '', confirmationTitle: '', error: '' },
-  onLoad(options = {}) { this.commissionId = model.id(options.commissionId); this.setData({ today: day(Date.now()) }); },
+  onLoad(options = {}) {
+    this.commissionId = model.id(options.commissionId);
+    this.directId = this.commissionId ? '' : model.id(options.customerId);
+    this.setData({ today: day(Date.now()), directMode: !!this.directId });
+  },
   onShow() { this._visible = true; this.setData({ today: day(Date.now()) }); return this.load(); },
   onHide() { this._visible = false; this._read = null; this._preview = null; },
   onUnload() { this._disposed = true; this.onHide(); this.clear(); },
@@ -39,6 +44,7 @@ Page({
       confirmationTitle: '', conflict: false, uploadFailed: false, uploadName: '', uploadRestartAllowed: false, error: '' });
   },
   async load(options = {}) {
+    if (this.directId) return this.loadDirect(options);
     if (!this._visible || this._disposed) return;
     const currentScope = scope(), post = auth.currentApiPost();
     if (!http.token() || !post || !currentScope || String(post.postId) !== String(http.currentPostId())) return this.clear('请先登录并选择工作身份');
@@ -172,6 +178,7 @@ Page({
   },
   chooseIdentity() { navigation.open('/pages/account/index?view=' + (http.token() ? 'identity' : 'login')); },
   navigationBack() {
+    if (this.directId) return this.leaveDirect();
     if (this.data.busy || this.data.uploading || this.data.uncertain) return wx.showToast({ title: this.data.uncertain ? '请先核对办理结果' : '请等待当前操作完成', icon: 'none' });
     const savedScope = this._scope, back = () => { if (this.alive(savedScope) && !this.data.busy && !this.data.uploading && !this.data.uncertain) navigation.back({ skipLocal: true, fallback: '/pages/business/index' }); };
     if (!this.data.dirty && !this._pendingFile) return back();

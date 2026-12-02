@@ -293,7 +293,7 @@ Page({
   commandPayload(action) {
     const f = this.data.form;
     const assetId = file => file && file.assetId ? String(file.assetId) : undefined;
-    if (action === 'commission-submit') throw Error('旧委托新增已停用，请从客户跟进登记外部委托');
+    if (action === 'commission-submit') throw Error('旧委托新增已停用，请从客户跟进上传设计与报价文件');
     if (action === 'packet-submit') {
       if (!String(f.drawingVersion || '').trim()) throw Error('请填写本次施工图版本');
       if (!f.confirmationDate || String(f.confirmationDate) > require('../../../utils/account').localDate()) throw Error('请填写有效的客户确认日期');
