@@ -117,8 +117,9 @@ function quotationMaterials(form, workflow) {
   return {hasDesign, hasQuote, duplicated};
 }
 const PRESETS = {
-  INTRODUCTION: {requirements: ['自住新建','改善居住','旧房重建']},
+  INTRODUCTION: {requirements: ['自住新建','改善居住','旧房重建'], feedback: ['想进一步了解','需要调整方案','稍后再联系']},
   HOUSE_SELECTION: {selectionResult: ['客户已确认方案','待客户确认','需要调整方案'], customDirection: ['按宅基地定制','调整现有户型','重新设计户型']},
+  SITE_VISIT: {feedback: ['认可施工质量','想再看其他工地','有问题需跟进']},
   MEASUREMENT: {orientation: ['坐北朝南','坐南朝北','坐东朝西','坐西朝东','东南向','西南向','东北向','西北向'],
     siteElevationNote: ['场地平整','临路有高差','地块有坡度','需现场复核']}
 };
@@ -128,6 +129,13 @@ const NOTES = {INVITATION:['已发送门店定位','已告知到店准备事项'
 function choices(code,key) {
   const options = key==='note' ? NOTES[code] : PRESETS[code]?.[key];
   return options ? [...options,customChoice] : code==='QUOTATION' ? QUOTE_CHOICES[key] : undefined;
+}
+function choiceState(options, value) {
+  if (!Array.isArray(options) || !options.length) return { index: 0, custom: false };
+  const exact = options.indexOf(value);
+  if (exact >= 0) return { index: exact, custom: options[exact] === customChoice };
+  const custom = String(value == null ? '' : value).length > 0 ? options.indexOf(customChoice) : -1;
+  return { index: custom >= 0 ? custom : 0, custom: custom >= 0 };
 }
 const requiredKeys = { INVITATION:['contactMethod','invitationResult','appointmentAt'], INTRODUCTION:['receptionist','requirements','feedback'],
   HOUSE_SELECTION:['customDirection','selectionResult','confirmed'], SITE_VISIT:['siteName','feedback'], MEASUREMENT:['address','measurer','width','depth','area','checked'], QUOTATION:[] };
@@ -175,9 +183,14 @@ function displayField(row, value) {
 function fieldRows(code, value) {
   const linked = code === 'QUOTATION' && id(value.fields.quoteId);
   return houseSelection.fields(definition(code), value).filter(row => row.type !== 'hidden' &&
-    (!linked || (!QUOTE_SNAPSHOT_FIELDS.has(row.key) && !['communicated', 'result'].includes(row.key)))).map(row => ({ ...row,
-    value: value.fields[row.key], displayValue: displayField(row, value.fields[row.key]), required: requiredKeys[code]?.includes(row.key)||false, choices: choices(code,row.key)||null, optionLabel: row.options?.find(o => o.value === value.fields[row.key])?.label || '请选择',
-    optionIndex: Math.max(0, row.options?.findIndex(o => o.value === value.fields[row.key]) || 0) }));
+    (!linked || (!QUOTE_SNAPSHOT_FIELDS.has(row.key) && !['communicated', 'result'].includes(row.key)))).map(row => {
+    const current = value.fields[row.key], suggestions = choices(code,row.key)||null;
+    const suggestion = choiceState(suggestions,current);
+    return { ...row, value: current, displayValue: displayField(row,current), required: requiredKeys[code]?.includes(row.key)||false,
+      choices: suggestions, choiceIndex: suggestion.index, choiceCustom: suggestion.custom,
+      optionLabel: row.options?.find(option => option.value === current)?.label || String(current || '请选择'),
+      optionIndex: Math.max(0,row.options?.findIndex(option => option.value === current) ?? 0) };
+  });
 }
 function payload(code, value, revision, workflow) {
   const def = definition(code);
@@ -334,4 +347,4 @@ function facts(step, workflow = {}) {
   return [];
 }
 function errorText(error) { return String(error && (error.msg || error.message) || '操作未完成，请重试'); }
-module.exports = { choices, customChoice, completionIssues, QUOTE_CHOICES, houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, readyToFinish, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, reusableDesign, quotationMaterials, handoverChecklist, errorText };
+module.exports = { choices, choiceState, customChoice, completionIssues, QUOTE_CHOICES, houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, readyToFinish, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, reusableDesign, quotationMaterials, handoverChecklist, errorText };

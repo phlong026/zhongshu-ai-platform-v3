@@ -37,7 +37,7 @@
             <button class="flow-link" bindtap="loadQuotes">重试</button>
           </view>
           <view wx:elif="{{quoteOptions.length}}" class="flow-field">
-            <picker class="zs-select-control" range="{{quoteOptions}}" range-key="label" bindchange="chooseQuote" disabled="{{busy||uploading||uncertain||conflict}}">
+            <picker class="zs-select-control" range="{{quoteOptions}}" range-key="label" value="{{pickerIndexes.quote}}" bindchange="chooseQuote" disabled="{{busy||uploading||uncertain||conflict}}">
               <view class="flow-input flow-select zs-select-trigger">{{form.fields.quoteId?'更换正式报价':'选择正式报价'}}
               </view>
             </picker>

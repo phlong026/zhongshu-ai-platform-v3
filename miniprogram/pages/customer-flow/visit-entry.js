@@ -1,10 +1,6 @@
 const model = require('./model');
 const { toDate } = require('../../utils/platform-crm');
 
-const feedback = {
-  INTRODUCTION: ['想进一步了解', '需要调整方案', '稍后再联系'],
-  SITE_VISIT: ['认可施工质量', '想再看其他工地', '有问题需跟进']
-};
 const supported = ['INVITATION', 'INTRODUCTION', 'SITE_VISIT'];
 const text = value => typeof value === 'string' ? value.trim() : '';
 const revoked = error => error?.postInvalid || [401, 403, 404, 1110000000, 1110000001].includes(Number(error?.code));
@@ -43,9 +39,12 @@ function current(page, context) {
     && page.selectedCode === context.code && page.data.workflow?.revision === context.revision && page.data.step?.canWrite;
 }
 function applySource(page, context, key, value) {
-  if (!current(page, context) || page._request !== context.read || !page.editable() || page.data.dirty || page._pending || !value || page.data.form.fields[key]) return;
+  if (!current(page, context) || page._request !== context.read || !page.editable() || page.data.dirty || page._pending
+      || !value || page.data.form.fields[key] || page.data.expanded[key]) return;
   const form = { ...page.data.form, fields: { ...page.data.form.fields, [key]: value } };
-  page.setData({form, fields:model.fieldRows(context.code,form), completionIssues:model.completionIssues(context.code,form,page.data.workflow), readyToFinish:model.readyToFinish(context.code,form,page.data.workflow)});
+  const fields=model.fieldRows(context.code,form), field=fields.find(row=>row.key===key);
+  const expanded=field?.choiceCustom ? {...page.data.expanded,[key]:true} : page.data.expanded;
+  page.setData({form,fields,expanded,completionIssues:model.completionIssues(context.code,form,page.data.workflow),readyToFinish:model.readyToFinish(context.code,form,page.data.workflow)});
 
 }
 /** 客户详情预填映射：店面讲解带建房需求，现场测量带客户登记时的建房地址，不再让经办人重抄一遍。 */
@@ -55,8 +54,9 @@ const registrationAddress = customer => text([customer.province, customer.city, 
 function prepare(page, step, draft, actor, user, api) {
   const context = page._visitEntry = { customer: page.customerId, company: model.id(page.data.workflow.companyId), scope: page._scope, read: page._request, code: step.code, revision: page.data.workflow.revision, page: 1, api };
   const show = step.canWrite && supported.includes(step.code);
-  page.setData({ visitTimes: show && step.code === 'INVITATION' ? appointmentTimes() : [], visitFeedback: show ? feedback[step.code] || [] : [],
-    feedbackChoices: [...(feedback[step.code] || []), model.customChoice],
+  const feedbackChoices = model.choices(step.code,'feedback') || [];
+  page.setData({ visitTimes: show && step.code === 'INVITATION' ? appointmentTimes() : [], visitFeedback: show ? feedbackChoices.slice(0,-1) : [],
+    feedbackChoices,
     visitSites: show && step.code === 'SITE_VISIT' ? visitSites(page.data.workflow.events, context) : [],
     visitSiteMore: show && step.code === 'SITE_VISIT' && page.data.workflow.hasMoreEvents === true, visitSiteLoading: false, visitSiteError: '' });
   if (!customerPrefill[step.code] || draft || !fresh(step)) return;
@@ -91,7 +91,7 @@ const actions = {
     } else if (kind === 'site' && context.code === 'SITE_VISIT') {
       const site = this.data.visitSites[index]; if (!site) return;
       form.fields.siteName = site.name; form.fields.address = site.address;
-    } else if (kind === 'feedback' && feedback[context.code]) {
+    } else if (kind === 'feedback' && this.data.visitFeedback.length) {
       const choice = this.data.visitFeedback[index]; if (!choice) return;
       const previous = String(form.fields.feedback || '');
       if (previous.split('\n').includes(choice)) return;

@@ -25,6 +25,18 @@ function quoteSourceChanged(previous, next) {
       || previous.attachments.some((file, i) => file.assetId !== next.attachments[i].assetId)));
 }
 const accessRevoked = error => error.postInvalid || [401, 403, 404, 1110000000, 1110000001].includes(Number(error.code));
+function pickerIndexes(code, form, quoteOptions = []) {
+  const at = (options, value) => model.choiceState(options, value).index;
+  const result = form.fields.result;
+  const quote = quoteOptions.findIndex(option => option.id === form.fields.quoteId);
+  return { note: at(model.choices(code,'note'),form.note), scope: at(model.QUOTE_CHOICES.scope,form.fields.scope),
+    result: at(model.QUOTE_CHOICES.result,result), linkedResult: at(model.QUOTE_CHOICES.result.slice(0,-1),result), quote: Math.max(0,quote) };
+}
+function expandedFields(fields, noteChoices, note) {
+  const expanded = Object.fromEntries(fields.filter(row => row.choiceCustom).map(row => [row.key,true]));
+  if (model.choiceState(noteChoices,note).custom) expanded.note=true;
+  return expanded;
+}
 
 Page({
   ...visitEntry.actions,
@@ -32,7 +44,7 @@ Page({
   ...statusSheet.actions,
   data: { missingTarget:'', noteChoices:[], completionIssues:[], quoteDialog:'', linkedQuoteResults:model.QUOTE_CHOICES.result.slice(0,-1), quoteChoices:model.QUOTE_CHOICES, fullValue:'', workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, handoverCard: null, handoverLoading: false, handoverError: '', loading: false, refreshing: false,
     uploadName: '', correcting: false, correctionReason: '', correctionLoading: false, legacySkipped: false, journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
-    quoteOptions: [], quotesLoading: false, quotesError: '', expanded: {}, skipMode: false, skipReason: '',
+    quoteOptions: [], quotesLoading: false, quotesError: '', pickerIndexes: {note:0,scope:0,result:0,linkedResult:0,quote:0}, expanded: {}, skipMode: false, skipReason: '', skipReasonIndex:0,
     skipReasons: ['客户暂不需要带看', '客户已自行参观', '暂无法安排', '其他'], statusSheet: null, lostReasons: statusSheet.LOST_REASONS, todayStr: '' },
   onLoad(options = {}) { this.customerId = model.id(options.customerId); this.selectedCode = model.definition(options.step)?.code || '';
     if (this.customerId && ['HOUSE_SELECTION','MEASUREMENT','QUOTATION'].includes(this.selectedCode)) {
@@ -58,7 +70,7 @@ Page({
       visitSites: [], visitTimes: [], visitFeedback: [], visitSiteMore: false, visitSiteLoading: false, visitSiteError: '',
       busy: false, dirty: false, conflict: false, uncertain: false, uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false, uploadName: '',
       correcting: false, correctionReason: '', correctionLoading: false, legacySkipped: false, journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
-      quoteOptions: [], quotesLoading: false, quotesError: '', expanded: {}, skipMode: false, skipReason: '', skipOther: '', statusSheet: null, error });
+      quoteOptions: [], quotesLoading: false, quotesError: '', expanded: {}, skipMode: false, skipReason: '', skipReasonIndex:0, skipOther: '', statusSheet: null, error });
   },
   validPost() {
     const post = auth.currentApiPost();
@@ -110,17 +122,18 @@ Page({
       canWrite: savedStep.canReopen && !draft.needsOriginal && !legacySkipped } : savedStep;
     const switched = this.selectedCode !== code;
     this.selectedCode = code;
-    if (switched || replace || !this.data.step) this.setData({ expanded: {}, skipMode: false, skipReason: '', skipOther: '' });
+    if (switched || replace || !this.data.step) this.setData({ skipMode:false, skipReason:'', skipReasonIndex:0, skipOther:'' });
     this._quoteRequest = null; this._handoverRequest = null;
     const pending = this.data.workflow.steps.find(item => item.code !== code && !item.finished);
     const destination = code === 'QUOTATION' ? (this.data.workflow.steps[6].finished ? '完成并去工程移交' : '完成并去签约') : pending ? '完成并去' + ({INVITATION:'邀约',INTRODUCTION:'讲解',HOUSE_SELECTION:'选型',SITE_VISIT:'带看',
       MEASUREMENT:'测量',QUOTATION:'报价',CONTRACT:'签约',START:'开工'}[pending.code]) : '完成本步';
     const form = draft ? clone(draft.form) : model.form(step, this.data.workflow.nextFollowOn);
     if (!draft) visitEntry.defaultDate(step, form);
+    const noteChoices=model.choices(code,'note')||[], fields=model.fieldRows(code,form);
     this._formRevision = draft ? draft.revision : this.data.workflow.revision;
     if (switched || replace || this.data.correcting !== correcting) this.setData({quoteDialog:''});
-    this.setData({ missingTarget:'', completionIssues:model.completionIssues(code,form,this.data.workflow), noteChoices:model.choices(code,'note')||[], correcting, correctionReason: draft?.correctionReason || '', correctionLoading: !!draft?.needsOriginal, legacySkipped,
-      step: { ...step, completeLabel: destination, canReadEngineering: this.canReadEngineering() }, form, fields: model.fieldRows(code, form), readyToFinish: model.readyToFinish(code, form, this.data.workflow), facts: model.facts(step, this.data.workflow), dirty: !!draft,
+    this.setData({ missingTarget:'', completionIssues:model.completionIssues(code,form,this.data.workflow), noteChoices, pickerIndexes:pickerIndexes(code,form), expanded:expandedFields(fields,noteChoices,form.note), correcting, correctionReason: draft?.correctionReason || '', correctionLoading: !!draft?.needsOriginal, legacySkipped,
+      step: { ...step, completeLabel: destination, canReadEngineering: this.canReadEngineering() }, form, fields, readyToFinish: model.readyToFinish(code, form, this.data.workflow), facts: model.facts(step, this.data.workflow), dirty: !!draft,
       invitation: code === 'INVITATION' ? model.invitationView(step, this.data.workflow, Date.now(), step.canWrite ? form : null) : null,
       fullValue:'', conflict: !!draft && draft.revision !== this.data.workflow.revision, showHistory: false, activeRecord: null,
       quoteOptions: [], quotesLoading: false, quotesError: '', error: '' });
@@ -205,7 +218,7 @@ Page({
     if (dirty) this._drafts[this.selectedCode] = { ...this._drafts[this.selectedCode], form: clone(form), revision: this._formRevision };
     else delete this._drafts[this.selectedCode];
     this.setData({ form, completionIssues:model.completionIssues(this.selectedCode,form,this.data.workflow), quoteMaterials:this.selectedCode==='QUOTATION'?model.quotationMaterials(form,this.data.workflow):null,
-      invitation, fields: model.fieldRows(this.selectedCode, form), readyToFinish: model.readyToFinish(this.selectedCode, form, this.data.workflow), dirty, error: '' });
+      invitation, fields: model.fieldRows(this.selectedCode, form), pickerIndexes:pickerIndexes(this.selectedCode,form,this.data.quoteOptions), readyToFinish: model.readyToFinish(this.selectedCode, form, this.data.workflow), dirty, error: '' });
   },
   input(event) {
     if (!this.editable()) return;
@@ -226,9 +239,14 @@ Page({
     if (!this.editable()) return;
     const key = event.currentTarget.dataset.key;
     const options=model.choices(this.selectedCode,key);
-    const choice=options?.[Number(event.detail.value)];
+    const choiceIndex=Number(event.detail.value), choice=options?.[choiceIndex];
     if (!choice) return;
-    this.setData({expanded:{...this.data.expanded,[key]:choice===model.customChoice}});
+    const patch={expanded:{...this.data.expanded,[key]:choice===model.customChoice}};
+    if (choice===model.customChoice) {
+      patch.fields=this.data.fields.map(row=>row.key===key?{...row,choiceIndex,choiceCustom:true}:row);
+      if (Object.hasOwn(this.data.pickerIndexes,key)) patch.pickerIndexes={...this.data.pickerIndexes,[key]:choiceIndex};
+    }
+    this.setData(patch);
     if (choice===model.customChoice) return;
     const form=clone(this.data.form);
     if (key==='note') form.note=choice;
@@ -243,10 +261,11 @@ Page({
   },
   pickFeedback(event) {
     if (!this.editable()) return;
-    const choice = this.data.feedbackChoices?.[Number(event.detail.value)];
+    const choiceIndex=Number(event.detail.value), choice=this.data.feedbackChoices?.[choiceIndex];
     if (!choice) return;
     if (choice === model.customChoice) {
-      this.setData({ expanded: { ...this.data.expanded, feedback: true } });
+      this.setData({expanded:{...this.data.expanded,feedback:true},
+        fields:this.data.fields.map(row=>row.key==='feedback'?{...row,choiceIndex,choiceCustom:true}:row)});
       return;
     }
     this.setData({expanded:{...this.data.expanded,feedback:false}});
@@ -279,7 +298,8 @@ Page({
     try {
       const rows = await api.listQuotes(this.customerId);
       if (!current()) return;
-      this.setData({ quotesLoading: false, quoteOptions: model.quoteOptions(rows, this.customerId, request.companyId) });
+      const quoteOptions=model.quoteOptions(rows,this.customerId,request.companyId);
+      this.setData({ quotesLoading:false, quoteOptions, pickerIndexes:pickerIndexes(this.selectedCode,this.data.form,quoteOptions) });
     } catch (error) {
       if (!current()) return;
       if (accessRevoked(error)) this.clear(model.errorText(error));
@@ -482,7 +502,10 @@ Page({
     this.setData({ skipMode: event.currentTarget.dataset.mode === 'skip', error: '' });
   },
   pickSkipReason(event) {
-    if (this.editable() && this.data.skipMode) this.setData({ skipReason: this.data.skipReasons[Number(event.detail.value)] || '' });
+    if (this.editable() && this.data.skipMode) {
+      const skipReasonIndex=Number(event.detail.value);
+      this.setData({skipReasonIndex,skipReason:this.data.skipReasons[skipReasonIndex]||''});
+    }
   },
   inputSkipOther(event) {
     if (this.editable() && this.data.skipMode) this.setData({ skipOther: String(event.detail.value || '') });

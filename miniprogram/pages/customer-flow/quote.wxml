@@ -62,7 +62,7 @@
       <block wx:if="{{!step.canWrite||form.fields.quoteId}}">
         <text class="q-value" bindtap="openValue" data-label="报价范围" data-value="{{form.fields.scope}}">{{form.fields.scope||'—'}}</text>
       </block>
-      <picker wx:elif="{{!expanded.scope}}" class="zs-select-control" range="{{quoteChoices.scope}}" data-key="scope" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
+      <picker wx:elif="{{!expanded.scope}}" class="zs-select-control" range="{{quoteChoices.scope}}" value="{{pickerIndexes.scope}}" data-key="scope" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
         <view class="q-value zs-select-trigger">{{form.fields.scope||'请选择'}}</view>
       </picker>
       <textarea wx:else auto-height="{{true}}" class="q-input" data-key="scope" value="{{form.fields.scope}}" maxlength="1000" placeholder="填写" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
@@ -85,7 +85,7 @@
     <view id="flow-field-result" class="q-row {{step.canWrite&&!expanded.result?'has-select':''}}">
       <text class="q-label"><text class="field-required">★</text>沟通结果</text>
       <block wx:if="{{form.fields.quoteId&&step.canWrite}}">
-        <picker class="zs-select-control" range="{{linkedQuoteResults}}" bindchange="pickQuoteResult">
+        <picker class="zs-select-control" range="{{linkedQuoteResults}}" value="{{pickerIndexes.linkedResult}}" bindchange="pickQuoteResult">
           <view class="q-value zs-select-trigger">{{form.fields.result||'请选择'}}</view>
         </picker>
       </block>
@@ -93,7 +93,7 @@
         <block wx:if="{{!step.canWrite}}">
           <text class="q-value" bindtap="openValue" data-label="沟通结果" data-value="{{form.fields.result}}">{{form.fields.result||'—'}}</text>
         </block>
-        <picker wx:elif="{{!expanded.result}}" class="zs-select-control" range="{{quoteChoices.result}}" data-key="result" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
+        <picker wx:elif="{{!expanded.result}}" class="zs-select-control" range="{{quoteChoices.result}}" value="{{pickerIndexes.result}}" data-key="result" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
           <view class="q-value zs-select-trigger">{{form.fields.result||'请选择'}}</view>
         </picker>
         <textarea wx:else auto-height="{{true}}" class="q-input" data-key="result" value="{{form.fields.result}}" maxlength="1000" placeholder="填写" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
@@ -106,7 +106,7 @@
     </view>
     <view class="q-row {{expanded.note?'custom-field':'has-select'}}">
       <text class="q-label">办理说明</text>
-      <picker wx:if="{{step.canWrite}}" class="zs-select-control" range="{{noteChoices}}" data-key="note" bindchange="pickSuggestion" disabled="{{busy||uploading||uncertain||conflict}}"><view class="q-value zs-select-trigger">{{expanded.note?'自定义':form.note||'选填'}}</view></picker>
+      <picker wx:if="{{step.canWrite}}" class="zs-select-control" range="{{noteChoices}}" value="{{pickerIndexes.note}}" data-key="note" bindchange="pickSuggestion" disabled="{{busy||uploading||uncertain||conflict}}"><view class="q-value zs-select-trigger">{{expanded.note?'自定义':form.note||'选填'}}</view></picker>
       <text wx:else class="q-value" bindtap="openValue" data-label="办理说明" data-value="{{form.note}}">{{form.note||'—'}}</text>
       <textarea wx:if="{{step.canWrite&&expanded.note}}" auto-height="{{true}}" class="q-input custom-input" data-key="note" maxlength="4000" value="{{form.note}}" bindinput="input" placeholder="填写办理说明" disabled="{{busy||uploading||uncertain||conflict}}"/>
     </view>

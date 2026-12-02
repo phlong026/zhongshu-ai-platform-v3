@@ -49,6 +49,19 @@ test('普通表单选择器覆盖整行并保持箭头固定在行尾', () => {
   assert.match(flowStyles, /\.flow-field\.has-select>picker \.zs-select-trigger::after[^}]*right:0/);
 });
 
+test('自定义选择器保持行尾箭头且输入框独占下一行', () => {
+  const index = templates.find(([file]) => file === 'index.wxml')[1];
+  const quote = templates.find(([file]) => file === 'quote.wxml')[1];
+  assert.match(index, /class="flow-field \{\{expanded\[item\.key\]\?'custom-field':''\}\}/);
+  assert.match(index, /flow-field flow-field-long \{\{expanded\.note\?'custom-field':'has-select'\}\}/);
+  assert.match(quote, /class="q-row \{\{expanded\.note\?'custom-field':'has-select'\}\}/);
+  assert.match(flowStyles, /\.flow-body \.custom-field,.q-board \.q-row\.custom-field[^}]*display:grid[^}]*grid-template-columns:/);
+  assert.match(flowStyles, /\.flow-body \.custom-field>picker\.zs-select-control,.q-board \.q-row\.custom-field>picker\.zs-select-control[^}]*grid-column:1 \/ -1[^}]*width:100%/);
+  assert.match(flowStyles, /\.flow-body \.custom-field>picker \.zs-select-trigger,.q-board \.q-row\.custom-field>picker \.zs-select-trigger[^}]*justify-content:flex-end[^}]*padding-left:calc\(48% \+ 16rpx\)[^}]*padding-right:30rpx/);
+  assert.match(flowStyles, /\.flow-body \.custom-field>picker \.zs-select-trigger::after,.q-board \.q-row\.custom-field>picker \.zs-select-trigger::after[^}]*right:0/);
+  assert.match(flowStyles, /\.flow-body \.custom-field>\.custom-input,.q-board \.custom-field>\.custom-input[^}]*grid-column:1 \/ -1[^}]*grid-row:2/);
+});
+
 test('全部步骤和附加资料使用可表达展开状态的统一箭头', () => {
   const index = templates.find(([file]) => file === 'index.wxml')[1];
   const supplements = templates.find(([file]) => file === 'supplements/index.wxml')[1];

@@ -880,6 +880,25 @@ test('讲解仅带同一客户档案与当前任职本人的资料，可编辑�
   await mismatch.open();await tick();assert.equal(mismatch.page.data.form.fields.requirements,'');assert.equal(mismatch.page.data.form.fields.receptionist,'');
 });
 
+test('迟到的客户摘要按自定义需求展开，业务员已主动开始自定义时不再打断',async()=>{
+  const customer=deferred(),h=harness({step:'INTRODUCTION',api:{entryCustomer:()=>customer.promise}});
+  await h.open();
+  const summary='三代同堂，老人房在一层\n保留南向院落';
+  customer.resolve({customer:{id:'42',companyId:'9',summary}});await tick();
+  assert.equal(h.page.data.form.fields.requirements,summary);
+  assert.equal(h.page.data.expanded.requirements,true);
+  assert.equal(h.page.data.fields.find(row=>row.key==='requirements').choiceIndex,
+    model.choices('INTRODUCTION','requirements').indexOf(model.customChoice));
+
+  const late=deferred(),manual=harness({step:'INTRODUCTION',api:{entryCustomer:()=>late.promise}});
+  await manual.open();
+  manual.page.pickSuggestion(event('requirements',model.choices('INTRODUCTION','requirements').indexOf(model.customChoice)));
+  assert.equal(manual.page.data.dirty,false);
+  late.resolve({customer:{id:'42',companyId:'9',summary:'后台稍后返回的摘要'}});await tick();
+  assert.equal(manual.page.data.form.fields.requirements,'');
+  assert.equal(manual.page.data.expanded.requirements,true);
+});
+
 test('讲解预填失败提示手填，任职失效时关闭当前流程', async () => {
   const options = {step:'INTRODUCTION',post:{userId:'55',orgId:'9'},loginUser:'55'};
   const network = harness({...options, api:{entryProfile:async()=>{throw Error('网络暂不可用');}}});
@@ -1793,4 +1812,68 @@ test('06自动版本首次可完成、手填版本可覆盖；指定同一旧报
   assert.equal(p.data.form.fields.communicated,false);assert.equal(p.data.form.fields.result,'');
   p.input(event('versionLabel','供应商修订 B'));await p.submit({currentTarget:{dataset:{action:'save'}}});
   assert.equal(h.callsFor('save')[0].args[2].fields.versionLabel,'供应商修订 B');
+});
+
+test('已有预设和正式报价重新进入时，所有 picker 定位到真实当前项', async()=>{
+  const intro=harness({step:'INTRODUCTION'});
+  Object.assign(intro.state.steps[1],{status:'DRAFT',note:'已介绍服务范围',fields:{
+    receptionist:'孙老师',requirements:'改善居住',feedback:'稍后再联系'
+  }});
+  await intro.open();
+  assert.equal(intro.page.data.fields.find(row=>row.key==='requirements').choiceIndex,1);
+  assert.equal(intro.page.data.fields.find(row=>row.key==='feedback').choiceIndex,2);
+  assert.equal(intro.page.data.pickerIndexes.note,1);
+  intro.page.pickSuggestion(event('requirements',model.choices('INTRODUCTION','requirements').indexOf(model.customChoice)));
+  intro.page.pickFeedback({detail:{value:intro.page.data.feedbackChoices.indexOf(model.customChoice)}});
+  intro.page.pickSuggestion(event('note',intro.page.data.noteChoices.indexOf(model.customChoice)));
+  assert.equal(intro.page.data.fields.find(row=>row.key==='requirements').choiceIndex,3);
+  assert.equal(intro.page.data.fields.find(row=>row.key==='feedback').choiceIndex,3);
+  assert.equal(intro.page.data.pickerIndexes.note,3);
+
+  const external=harness({step:'QUOTATION'});
+  Object.assign(external.state.steps[5],{status:'DRAFT',fields:{
+    amountCents:'250000',scope:'主体及装修',versionLabel:'V2',communicated:true,result:'客户要求调整'
+  }});
+  await external.open();
+  assert.equal(external.page.data.pickerIndexes.scope,1);
+  assert.equal(external.page.data.pickerIndexes.result,2);
+
+  const quoteId='900719925474099992';
+  const quote=harness({step:'QUOTATION',api:{listQuotes:async()=>[
+    {id:'900719925474099991',customerId:'42',companyId:'9',totalCents:'100000',budgetVersion:1},
+    {id:quoteId,customerId:'42',companyId:'9',totalCents:'250000',budgetVersion:2}
+  ]}});
+  Object.assign(quote.state.steps[5],{status:'DRAFT',note:'已解释报价范围',fields:{
+    quoteId,amountCents:'250000',versionLabel:'V2',communicated:true,result:'已向客户讲解'
+  }});
+  await quote.open();await tick();
+  assert.deepEqual(quote.page.data.pickerIndexes,{note:1,scope:0,result:1,linkedResult:1,quote:1});
+  const quoteTemplate=fs.readFileSync(path.join(root,'miniprogram/pages/customer-flow/quote.wxml'),'utf8');
+  const dialogTemplate=fs.readFileSync(path.join(root,'miniprogram/pages/customer-flow/quote-dialog.wxml'),'utf8');
+  assert.match(quoteTemplate,/value="\{\{pickerIndexes\.linkedResult\}\}" bindchange="pickQuoteResult"/);
+  assert.match(dialogTemplate,/value="\{\{pickerIndexes\.quote\}\}" bindchange="chooseQuote"/);
+});
+
+test('历史自定义原文自动展开并在无关改动后原样保存，未知旧枚举不伪装成首项', async()=>{
+  const requirements='三代同堂，老人房在一层\n保留南向院落';
+  const feedback='客户希望先核对宅基地红线，再和家人确定';
+  const note='讲解了结构差异\n下周带图纸复核';
+  const h=harness({step:'INTRODUCTION'});
+  Object.assign(h.state.steps[1],{status:'DRAFT',note,fields:{receptionist:'孙老师',requirements,feedback}});
+  await h.open();
+  assert.deepEqual(h.page.data.expanded,{requirements:true,feedback:true,note:true});
+  const rows=Object.fromEntries(h.page.data.fields.map(row=>[row.key,row]));
+  assert.equal(rows.requirements.choiceIndex,model.choices('INTRODUCTION','requirements').indexOf(model.customChoice));
+  assert.equal(rows.feedback.choiceIndex,h.page.data.feedbackChoices.indexOf(model.customChoice));
+  h.page.input(event('receptionist','李老师'));
+  await h.page.submit({currentTarget:{dataset:{action:'save'}}});
+  const saved=h.callsFor('save')[0].args[2];
+  assert.equal(saved.fields.requirements,requirements);
+  assert.equal(saved.fields.feedback,feedback);
+  assert.equal(saved.note,note);
+
+  const legacy=model.form({code:'INVITATION',fields:{contactMethod:'短信',invitationResult:'PENDING'}});
+  const contact=model.fieldRows('INVITATION',legacy).find(row=>row.key==='contactMethod');
+  assert.equal(contact.optionLabel,'短信');
+  assert.equal(contact.optionIndex,0);
 });
