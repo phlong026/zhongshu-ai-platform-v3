@@ -135,9 +135,9 @@ function commission(prepare,contextOverride={}){
  const p={...definition,data:structuredClone(definition.data),setData(patch){Object.assign(this.data,patch)}};p.onLoad({view:'submit',customerId:'100'});
  return {p,getOpened:()=>opened};
 }
-for(const prepare of [true,false])test('old submit link follows external registration without a legacy budget form (canPrepareBudget='+prepare+')',async()=>{
+for(const prepare of [true,false])test('old submit link opens direct customer quotation (canPrepareBudget='+prepare+')',async()=>{
  const {p,getOpened}=commission(prepare);await p.onShow();
- assert.equal(getOpened(),'/pages/external-entrust/index?customerId=100');
+ assert.equal(getOpened(),'/pages/customer-flow/index?customerId=100&step=QUOTATION');
  assert.equal(p.data.customer,null);assert.equal(p.action,undefined);assert.equal(p.data.primary,'');
 });
 test('returning to a historical simulated commission only opens read-only progress',async()=>{

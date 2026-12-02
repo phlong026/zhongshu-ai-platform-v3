@@ -137,29 +137,29 @@ function archive({post, customer, navigationFails=false}={}) {
  });page.data=clone(page.data);page.setData=p=>Object.assign(page.data,p);
  return {page,calls,navigations,storage,changeSession:()=>scope='session-b'};
 }
-async function selectCommission(h) {h.page.onLoad({budgetId:'901',revisionId:'902',next:'commission'});await flush();h.page.choose({currentTarget:{dataset:{id:'701'}}});}
-test('发起委托先归档选定预算版本，完成后进入同一客户的现有委托表单',async()=>{
- const w=deferred(),h=archive({post:()=>w.promise});await selectCommission(h);
+async function selectQuotation(h) {h.page.onLoad({budgetId:'901',revisionId:'902',next:'quotation'});await flush();h.page.choose({currentTarget:{dataset:{id:'701'}}});}
+test('先归档选定预算版本，完成后进入同一客户的别墅报价页',async()=>{
+ const w=deferred(),h=archive({post:()=>w.promise});await selectQuotation(h);
  const run=h.page.save();await h.page.save();assert.equal(h.calls.length,1);assert.equal(h.navigations.length,0);
  assert.deepEqual(h.calls[0].body,{customerId:'701',budgetId:'901',revisionId:'902'});
  w.resolve({schemeId:'801',version:1});await run;
- assert.deepEqual(h.navigations,['/pages/workflow/commission/index?view=submit&customerId=701&customerName='+encodeURIComponent('测试客户')]);assert.equal(h.page.data.saved,true);
+ assert.deepEqual(h.navigations,['/pages/customer-flow/index?customerId=701&step=QUOTATION']);assert.equal(h.page.data.saved,true);
 });
 test('发送至客户保留归档功能，不自动创建委托',async()=>{
  const h=archive();h.page.onLoad({budgetId:'901',revisionId:'902'});await flush();h.page.choose({currentTarget:{dataset:{id:'701'}}});await h.page.save();
  assert.equal(h.page.data.saved,true);assert.equal(h.navigations.length,0);assert.equal(h.calls[0].route,'/franchise/design/flow-budget-archive');
 });
-test('归档失败保留幂等键重试，未确认成功时不打开委托',async()=>{
- let failed=true;const h=archive({post:()=>failed?Promise.reject(Error('offline')):Promise.resolve({schemeId:'801',version:1})});await selectCommission(h);
+test('归档失败保留幂等键重试，未确认成功时不打开报价页',async()=>{
+ let failed=true;const h=archive({post:()=>failed?Promise.reject(Error('offline')):Promise.resolve({schemeId:'801',version:1})});await selectQuotation(h);
  await h.page.save();assert.equal(h.navigations.length,0);assert.equal(h.page.data.saved,false);failed=false;await h.page.save();
  assert.equal(h.calls[0].headers['Idempotency-Key'],h.calls[1].headers['Idempotency-Key']);assert.equal(h.navigations.length,1);
 });
-test('打开委托失败后可直接重试导航，不重复归档',async()=>{
- const h=archive({navigationFails:true});await selectCommission(h);await h.page.save();assert(h.page.data.error);assert.equal(h.page.data.saved,true);
+test('打开报价页失败后可直接重试导航，不重复归档',async()=>{
+ const h=archive({navigationFails:true});await selectQuotation(h);await h.page.save();assert(h.page.data.error);assert.equal(h.page.data.saved,true);
  await h.page.save();assert.equal(h.calls.length,1);assert.equal(h.navigations.length,2);
 });
-test('账号变更后的归档响应不打开旧客户的委托',async()=>{
- const w=deferred(),h=archive({post:()=>w.promise});await selectCommission(h);const run=h.page.save();h.changeSession();w.resolve({schemeId:'801',version:1});await run;assert.equal(h.navigations.length,0);assert.equal(h.page.data.saved,false);
+test('账号变更后的归档响应不打开旧客户的报价页',async()=>{
+ const w=deferred(),h=archive({post:()=>w.promise});await selectQuotation(h);const run=h.page.save();h.changeSession();w.resolve({schemeId:'801',version:1});await run;assert.equal(h.navigations.length,0);assert.equal(h.page.data.saved,false);
 });
 
 test('从客户预算进入预选原客户，用户核对确认前不得归档',async()=>{

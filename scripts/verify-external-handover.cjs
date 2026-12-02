@@ -7,6 +7,53 @@ const event = (key, value) => ({ currentTarget: { dataset: { key } }, detail: { 
 const action = action => ({ currentTarget: { dataset: { action } } });
 const fileEvent = file => ({ currentTarget: { dataset: file } });
 const tick = () => new Promise(resolve => setImmediate(resolve));
+function directState() {
+  return {mode:'DIRECT',customerId:'42',customerName:'测试客户',status:'READY',revision:0,projectId:null,canSubmit:true,canDecide:false,
+    missing:[],businessMaterials:{versionToken:'business-v1',sections:[]},paymentPlan:null,
+    designFiles:[{stepCode:'HOUSE_SELECTION',title:'三层设计.pdf',assetId:'900719925474099999'}],
+    quoteFiles:[{stepCode:'QUOTATION',title:'正式报价.pdf',assetId:'111'}],currentPacket:null,packets:[]};
+}
+test('退回后缺件展示当前待补清单，仍可补报价和签约；历史保留当时原件',async()=>{
+  const original=directState(), archived={...original,version:1,status:'RETURNED',managerUserId:'8',managerName:'王工',decisionNote:'补报价'};
+  for (const status of ['READY','RETURNED']) {
+    const value={...original,canSubmit:false,quoteFiles:[],status,missing:['报价文件','正式施工合同'],
+      currentPacket:status==='RETURNED'?archived:null,packets:status==='RETURNED'?[archived]:[]};
+    const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api:{directGet:async()=>value}});
+    await h.open();assert.equal(h.page.data.direct.canPrepare,true);assert.equal(h.page.data.direct.quoteFiles.length,0);
+    const flat=ns=>ns.flatMap(n=>[n,...flat(n.children||[])]);
+    const nodes=flat(render(path.join(root,'miniprogram/pages/external-handover/index.wxml'),h.page.data));
+    for(const method of ['directFilesTarget','directContract'])assert.ok(nodes.some(n=>n.attrs?.bindtap===method));
+    if(status==='RETURNED')assert.equal(h.page.data.direct.packets[0].quoteFiles.length,1);
+  }
+});
+test('按客户复用设计和报价原件；未知回执用同一幂等键重试，工程打开冻结版本',async()=>{
+  let value=directState(), fail=true;
+  const api={
+    directGet:async()=>copy(value),directReceivers:async()=>[{userId:'8',name:'王工'}],
+    directDownload:async()=>({downloadUrl:'/files/authorized'}),
+    directAction:async(_id,method,body)=>{
+      if (fail){fail=false;throw Error('lost receipt');}
+      if(method==='submit'){
+        const row={version:1,status:'PENDING',managerUserId:'8',managerName:'王工',note:body.note,designFiles:value.designFiles,
+          quoteFiles:value.quoteFiles,businessMaterials:value.businessMaterials,paymentPlan:null};
+        value={...value,status:'PENDING',revision:1,canSubmit:false,canDecide:true,currentPacket:row,packets:[row]};
+      }
+      return copy(value);
+    }};
+  const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api});await h.open();
+  assert.equal(h.page.data.direct.canSubmit,true);assert.equal(h.page.data.direct.designFiles[0].stepCode,'HOUSE_SELECTION');
+  const tree=render(path.join(root,'miniprogram/pages/external-handover/index.wxml'),h.page.data);
+  const flat=ns=>ns.flatMap(n=>[n,...flat(n.children||[])]);
+  assert.ok(flat(tree).some(n=>n.attrs?.bindtap==='directSubmit'));
+  assert.ok(!flat(tree).some(n=>['choosePhoto','chooseFile'].includes(n.attrs?.bindtap)));
+  h.page.directPickReceiver({detail:{value:0}});await h.page.directSubmit(action('submit'));assert.ok(h.page.data.uncertain);
+  await h.page.directRetry();const calls=h.callsFor('directAction');assert.deepEqual(calls[0].args,calls[1].args);
+  assert.deepEqual(calls[1].args[2],{revision:0,checkedMaterialsVersion:'business-v1',managerUserId:'8',note:''});
+  const engineer=harness({role:'engineer',route:{customerId:'42'},api});await engineer.open();assert.ok(engineer.page.data.direct.canDecide);
+  await engineer.page.directPreview({currentTarget:{dataset:{source:'quoteFiles'}},detail:{value:0}});
+  assert.deepEqual(engineer.callsFor('directDownload')[0].args,['42',1,'QUOTATION','111']);
+  assert.equal(engineer.previews.length,1);assert.equal(engineer.callsFor('source').length,0);assert.equal(h.callsFor('get').length,0);
+});
 function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
 function load(file, mocks, globals = {}) {
   const filename = path.join(root, file), real = createRequire(filename), module = { exports: {} };
@@ -35,11 +82,11 @@ function harness(options = {}) {
   let definition, generation = 1, key = 0, token = 'token';
   let post = { postId: '70', userId: options.role === 'engineer' || options.role === 'project-manager' ? '8' : '7', orgId: '9', orgType: options.orgType || 'store', roleCode: options.role || 'sales', permissions: options.permissions };
   const h = { state: state(options.kind), source: source(), calls: [], toasts: [], navigations: [], previews: [], overrides: options.api || {} };
-  const api = Object.fromEntries(['get', 'source', 'receivers', 'submit', 'return', 'receive', 'download', 'sourceDownload'].map(name => [name, async (...args) => {
+  const api = Object.fromEntries(['get', 'source', 'receivers', 'submit', 'return', 'receive', 'download', 'businessDownload', 'workflowDownload', 'sourceDownload','directGet','directReceivers','directAction','directDownload'].map(name => [name, async (...args) => {
     h.calls.push({ name, args: copy(args) }); if (h.overrides[name]) return h.overrides[name](...args);
     if (name === 'get') return copy(h.state); if (name === 'source') return copy(h.source);
     if (name === 'receivers') return [{ userId: '7', name: '自己', roleCode: 'engineer' }, { userId: '8', name: '工程师', roleCode: 'engineer' }, { userId: '9', name: '项目经理', roleCode: 'project-manager' }, { userId: '10', name: '财务', roleCode: 'finance' }, { userId: '11', roleCode: 'engineer', active: false }];
-    if (name === 'download' || name === 'sourceDownload') return { downloadUrl: 'https://store.test/authorized-file', expiresAt: 1891234567 };
+    if (['download','sourceDownload','businessDownload','workflowDownload'].includes(name)) return { downloadUrl: 'https://store.test/authorized-file', expiresAt: 1891234567 };
     const body = copy(args[1]); h.state.revision += 1;
     if (name === 'submit') {
       const value = packet(h.state.packets.length + 1); Object.assign(value, { resultVersion: body.resultVersion, note: body.note, confirmationDate: body.confirmationDate, managerUserId: body.managerUserId });
@@ -61,6 +108,7 @@ function harness(options = {}) {
     './upload': { run: options.upload || (async pending => ({ assetId: '103', fileName: pending.file.name || '客户确认.pdf', mimeType: 'application/pdf' })) },
     '../../utils/b-asset-download': { downloadTicketFile: options.download || (async () => ({ tempFilePath: '/download.pdf', contentType: 'application/pdf' })) } };
   mocks['./files'] = load('miniprogram/pages/external-handover/files.js', mocks, globals);
+  mocks['./direct'] = load('miniprogram/pages/external-handover/direct.js', mocks, globals);
   load('miniprogram/pages/external-handover/index.js', mocks, { ...globals, Page: value => definition = value });
   h.page = { ...definition, data: copy(definition.data), setData(patch) { Object.assign(this.data, copy(patch)); } };
   h.page.onLoad(options.route || { commissionId: '91' }); h.open = () => h.page.onShow(); h.callsFor = name => h.calls.filter(call => call.name === name);
@@ -200,9 +248,14 @@ test('late file response after role switch never opens bytes; asset denial first
 });
 
 test('real WXML shows four packet files, exact form limits, readonly history and decision buttons only for current receiver', async () => {
-  const submit = harness(); await submit.open(); const controls = submit.controls(); assert.equal(controls.find(node => node.tag === 'picker' && node.attrs.mode === 'date').attrs.end, '2026-11-25');
+  const submit = harness(); await submit.open();
+  assert.equal(submit.controls().filter(node => node.attrs?.bindtap === 'previewFile').length,0);
+  submit.page.toggleGroup({currentTarget:{dataset:{group:'files'}}});
+  const controls = submit.controls(); assert.equal(controls.find(node => node.tag === 'picker' && node.attrs.mode === 'date').attrs.end, '2026-11-25');
   assert.equal(Number(controls.find(node => node.attrs?.['data-key'] === 'note').attrs.maxlength), 1000); assert.equal(controls.filter(node => node.attrs?.bindtap === 'previewFile').length, 3);
-  const h = harness({ kind: 'pending', role: 'engineer' }); await h.open(); assert.equal(h.controls().filter(node => node.attrs?.bindtap === 'previewFile').length, 4);
+  const h = harness({ kind: 'pending', role: 'engineer' }); await h.open();
+  assert.equal(h.controls().filter(node => node.attrs?.bindtap === 'previewFile').length,0);
+  h.page.toggleGroup({currentTarget:{dataset:{group:'files'}}}); assert.equal(h.controls().filter(node => node.attrs?.bindtap === 'previewFile').length, 4);
   assert.equal(Number(h.controls().find(node => node.attrs?.['data-key'] === 'reason').attrs.maxlength), 500); assert.equal(h.controls().filter(node => node.attrs?.bindtap === 'submit').length, 2);
   h.page.changeTab({ currentTarget: { dataset: { tab: 'history' } } }); h.page.toggleHistory({ currentTarget: { dataset: { version: 1 } } });
   assert.equal(h.controls().filter(node => node.attrs?.bindtap === 'previewFile').length, 4); assert.equal(h.controls().some(node => node.tag === 'textarea' || node.attrs?.bindtap === 'submit'), false);
@@ -235,3 +288,39 @@ test('legacy handover/receive deep links redirect EXTERNAL after authorized GET 
 });
 
 module.exports = { load, harness, state, packet, plan, deferred, tick };
+
+const quoteSection = {code:'QUOTATION',title:'正式报价',status:'COMPLETED',recordId:'44',revision:1,occurredOn:'2026-11-24',
+  entries:[{label:'金额',value:'680000'}], files:[{assetId:'71',title:'报价V1.pdf'}]};
+const terms = versionToken => ({plan:{...plan(),source:'CONTRACT',contractId:'51',contractPlanVersion:2},
+  businessMaterials:{versionToken,sections:[quoteSection]}});
+test('本次业务目录在签约后随提交冻结，预览期间报价改变要重新核对',async()=>{
+  const h=harness();h.state.submissionTerms=terms('source-a');await h.open();
+  h.page.toggleMaterial({currentTarget:{dataset:{key:'QUOTATION-44',version:0}}});
+  assert.ok(h.controls().some(node=>node.attrs?.['data-kind']==='workflow' && node.attrs?.['data-asset-id']==='71'));
+  await h.page.previewFile(fileEvent({kind:'workflow',code:'QUOTATION',assetId:'71',version:0}));
+  assert.deepEqual(h.callsFor('workflowDownload')[0].args,['42','QUOTATION','71']);
+  await h.fill();h.state.submissionTerms=terms('source-b');await h.page.load();
+  assert.equal(h.page.data.conflict,true);await h.page.submit(action('submit'));assert.equal(h.callsFor('submit').length,0);
+  await h.page.load({replace:true});assert.equal(h.page.data.form.confirmed,false);await h.fill();await h.page.submit(action('submit'));
+  assert.equal(h.callsFor('submit')[0].args[1].checkedMaterialsVersion,'source-b');
+  const unsigned=harness();unsigned.state.submissionTerms={...terms('unsigned'),plan:plan()};
+  await unsigned.open();await unsigned.fill();await unsigned.page.submit(action('submit'));
+  assert.equal(unsigned.callsFor('submit').length,0);assert.match(unsigned.page.data.error,/施工合同/);
+});
+test('工程目录按版本和分组取票，旧包不补新目录，退回预填原交底与接收人',async()=>{
+  const h=harness({kind:'pending',role:'engineer'});
+  const supplement=id=>({...quoteSection,code:'SUPPLEMENT',status:'RECORDED',recordId:id,files:[{assetId:id,title:'补充资料'}]});
+  const materials={versionToken:'frozen',sections:[quoteSection,supplement('99'),supplement('98'),
+    {...quoteSection,code:'INTRODUCTION',recordId:'77',status:'DRAFT',files:[]}]};
+  h.state.currentPacket.businessMaterials=materials;h.state.packets=[copy(h.state.currentPacket)];
+  await h.open();const sections=h.page.data.context.currentPacket.businessMaterials.sections;
+  assert.deepEqual(sections.map(row=>row.status),['已完成','已登记','已登记','草稿']);
+  h.page.toggleMaterial({currentTarget:{dataset:{version:1,key:'SUPPLEMENT-98'}}});
+  assert.ok(h.controls().some(node=>node.attrs?.['data-kind']==='business'&&node.attrs?.['data-asset-id']==='98'));
+  await h.page.previewFile(fileEvent({kind:'business',code:'SUPPLEMENT',assetId:'98',version:1}));
+  assert.deepEqual(h.callsFor('businessDownload')[0].args,['91',1,'SUPPLEMENT','98']);assert.equal(h.previews.length,1);
+  await h.page.previewFile(fileEvent({kind:'business',code:'QUOTATION',assetId:'98',version:1}));
+  await h.page.previewFile(fileEvent({kind:'business',code:'SUPPLEMENT',assetId:'98',version:2}));assert.equal(h.callsFor('businessDownload').length,1);
+  const old=harness({kind:'returned'});await old.open();assert.equal(old.page.data.context.currentPacket.businessMaterials,null);
+  assert.equal(old.page.data.form.note,old.state.currentPacket.note);assert.equal(old.page.data.form.managerUserId,'8');assert.equal(old.page.data.form.confirmationAssetId,'');
+});

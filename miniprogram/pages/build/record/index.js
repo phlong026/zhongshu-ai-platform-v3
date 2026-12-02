@@ -127,7 +127,7 @@ Page({
       expenses:expenses||undefined,expenseMode:this.data.expenseMode||'register'}); // 856 write 口径（后端另校验负责人本人）+collect 岗（批次#36）
     if(view==='material')MaterialFlow.apply(data,bundle);
     Payments.apply(data,bundle,payment,{view,reset:!this.initialized||reset});
-    this.__externalProject=bundle.detail?.handoverMode==='EXTERNAL';
+    this.__externalProject=['EXTERNAL','CUSTOMER_DIRECT'].includes(bundle.detail?.handoverMode);
     if(this.__externalProject){await EH.bind(bundle.detail,data,alive);if(!alive())return;}
     else{data.externalHandoverUrl='';data.externalHandoverVersion=0;}
     if(!this.initialized&&this.homeSupply){const selected=data.form?.supplyOptions?.find(s=>String(s.id)===String(this.homeSupply));if(selected){data.form.supplyId=selected.id;data.form.supplyLabel=selected.label;}}

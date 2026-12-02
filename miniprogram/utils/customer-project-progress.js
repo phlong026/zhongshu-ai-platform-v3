@@ -134,7 +134,7 @@ return{
 journeyIndex,
 title:['待首次沟通','需求沟通中','方案预算已出'][journeyIndex],
 owner:customer.owner||'',
-next:journeyIndex<2?'出方案与预算':'发起设计委托',
+next:journeyIndex<2?'出方案与预算':'办理别墅报价',
 latest
 };
 }

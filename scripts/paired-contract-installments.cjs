@@ -31,7 +31,19 @@ async function scenario() {
   assert.equal(before.submissionTerms.plan.source, 'DRAFT');
   const form = { ...model.form(before), confirmationDate: f.today, confirmationAssetId: f.confirmationFile,
     managerUserId: f.engineer.userId, note: '按本版客户成果交接资料', confirmed: true };
-  await handover.submit(f.commission,model.payload('submit',form,before,[f.engineer],f.today),key('design-only'));
+  // A released client reviewed only the draft installment plan. Preserve that historical packet
+  // so engineering still has to reject it; the current submit flow must stop before signing.
+  const historicalTerms = { plan: before.submissionTerms.plan, checkedContract: before.submissionTerms.checkedContract };
+  const historicalRequest = model.payload('submit',form,{ ...before, submissionTerms: historicalTerms },[f.engineer],f.today);
+  assert.ok(!Object.hasOwn(historicalRequest, 'checkedMaterialsVersion'));
+  if (before.submissionTerms.businessMaterials) {
+    assert.throws(() => model.payload('submit',form,before,[f.engineer],f.today), /请先签署正式施工合同/);
+    await assert.rejects(handover.submit(f.commission,
+      { ...historicalRequest, checkedMaterialsVersion: before.submissionTerms.businessMaterials.versionToken },
+      key('unsigned-modern')), error => error.code === 409 && /正式施工合同/.test(error.message));
+  }
+  const historicalPacket = read(await handover.submit(f.commission,historicalRequest,key('design-only')),f.sales);
+  assert.equal(historicalPacket.currentPacket.businessMaterials,null);
   actor = 'engineer';
   const unsigned = read(await handover.get(f.commission), f.engineer);
   assert.equal(unsigned.canReceive,false); assert.equal(unsigned.canReturn,true); assert.equal(unsigned.projectId,'');
@@ -79,10 +91,15 @@ async function scenario() {
   form.note = '按正式施工合同逐期交接，首期已登记原预收款';
   const submit = model.payload('submit', form, context, [f.engineer], f.today);
   // A pre-signing client can still see the old design proposal. Never silently substitute it.
-  const legacy = { ...submit }; delete legacy.checkedContract;
+  const legacy = { ...submit }; delete legacy.checkedContract; delete legacy.checkedMaterialsVersion;
   await assert.rejects(handover.submit(f.commission, legacy, key('obsolete')), /施工合同|付款计划/);
   const sent = read(await handover.submit(f.commission, submit, key('handover')), f.sales);
   assert.equal(sent.currentPacket.plan.rows[0].paidText, '100.00');
+  if (context.submissionTerms.businessMaterials) {
+    assert.equal(submit.checkedMaterialsVersion, context.submissionTerms.businessMaterials.versionToken);
+    assert.deepEqual(sent.currentPacket.businessMaterials, context.submissionTerms.businessMaterials);
+    assert.equal(sent.packets.find(packet => packet.version === historicalPacket.currentPacket.version).businessMaterials,null);
+  }
   actor = 'engineer';
   context = read(await handover.get(f.commission), f.engineer);
   const received = read(await handover.receive(f.commission,

@@ -29,16 +29,26 @@ function harness(options = {}) {
     if (h.overrides[name]) return h.overrides[name](...args);
     if (name === 'get') return copy(h.state);
     if (name === 'status') { h.state.revision += 1; h.state.status = args[1].status; h.state.reconsulted = false; return copy(h.state); }
-    if (name === 'entryCustomer' || name === 'entryProfile' || name === 'entrust') return null;
+    if (['entryCustomer','entryProfile','entrust','handover'].includes(name)) return null;
     if (name === 'records') return { list: [], total: 0 };
     if (name === 'listQuotes') return [];
     if (name === 'download') return { downloadUrl: 'https://storage.test/file', expiresAt: '2026-11-25T12:00:00Z' };
     const step = h.state.steps.find(s => s.code === args[1]);
     h.state.revision += 1;
+    if (name === 'correct') {
+      const correction = args[2];
+      Object.assign(step, copy(correction.save), {status:correction.complete?'COMPLETED':'DRAFT',
+        canWrite:!correction.complete,canComplete:!correction.complete,canReopen:correction.complete});
+      h.state.completedCount = h.state.steps.filter(row=>['COMPLETED','SKIPPED'].includes(row.status)).length;
+      h.state.progressPercent = h.state.completedCount * 12.5;
+      h.state.currentStepCode = h.state.steps.find(row=>!['COMPLETED','SKIPPED'].includes(row.status))?.code || null;
+    }
     if (name === 'save') Object.assign(step, copy(args[2]), { status: 'DRAFT' });
     if (name === 'complete') {
       Object.assign(step, { status: 'COMPLETED', canWrite: false, canComplete: false, canReopen: true });
       h.state.completedCount += 1; h.state.progressPercent = h.state.completedCount * 12.5;
+      const pending = h.state.steps.filter(row => !['COMPLETED', 'SKIPPED'].includes(row.status));
+      h.state.currentStepCode = pending[0]?.code || null; h.state.nextStepCode = pending[1]?.code || null;
     }
     if (name === 'reopen') Object.assign(step, { status: 'DRAFT', canWrite: true, canReopen: false });
     return copy(h.state);
@@ -47,6 +57,8 @@ function harness(options = {}) {
   const request = async (method, url, body, headers) => {
     requests.push(copy({ method, url, body, headers }));
     if (method === 'GET' && url === '/platform/profile/mine') return respond('entryProfile');
+    const receipt = /^\/franchise\/commissions\/([^/]+)\/external-handover$/.exec(url);
+    if (method === 'GET' && receipt) return respond('handover', receipt[1]);
     const match = /^\/franchise\/customers\/([^/]+)(.*)$/.exec(url);
     assert.ok(match, 'unexpected request: ' + method + ' ' + url);
     const id = decodeURIComponent(match[1]), route = match[2], key = headers?.['Idempotency-Key'];
@@ -55,6 +67,7 @@ function harness(options = {}) {
       if (route === '/workflow') return respond('get', id);
       if (route === '/workflow/quotes') return respond('listQuotes', id);
       if (route === '/workflow/records') return respond('records', id, body.pageNo);
+      if (route === '/engineering-handover') return respond('engineeringHandover',id);
       if (route === '/external-entrust') return respond('entrust', id);
     }
     if (method === 'POST' && route === '/workflow/status') return respond('status', id, body, key);
@@ -64,6 +77,8 @@ function harness(options = {}) {
       if (method === 'PUT' && step[2] === '') return respond('save', id, code, body, key);
       if (method === 'POST' && step[2] === '/complete') return respond('complete', id, code, body, key);
       if (method === 'POST' && step[2] === '/skip') return respond('skipVisit', id, body, key);
+      if (method === 'GET' && step[2] === '/correction-form') return respond('correctionForm', id, code);
+      if (method === 'POST' && step[2] === '/correct') return respond('correct', id, code, body, key);
       if (method === 'POST' && step[2] === '/reopen') return respond('reopen', id, code, body, key);
       const asset = /^\/assets\/([^/]+)\/download-tickets$/.exec(step[2]);
       if (method === 'POST' && asset) return respond('download', id, code, decodeURIComponent(asset[1]));
@@ -200,13 +215,13 @@ test('进度卡与全部步骤按原单状态显示，跨步补录与切换保�
   const flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
   const controls = () => flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), page.data));
   const named = name => controls().filter(node => (node.attrs?.class || '').split(/\s+/).includes(name));
-  assert.equal(named('journey-node').length, 8);
-  assert.deepEqual(named('journey-node-done').map(n => n.attrs['data-code']), ['HOUSE_SELECTION']);
-  assert.equal(named('journey-connector-done').length, 1);
+  assert.equal(controls().find(node => node.tag === 'progress').attrs.percent, 12.5);
+  assert.equal(named('journey-row').length, 0);
   assert.equal(page.data.workflow.currentStepName, model.definition('INVITATION').name);
   page.input(event('note', '到店前再联系'));
   page.showJourney();
   assert.equal(named('journey-row').length, 8);
+  assert.equal(named('journey-row-done').length, 1);
   page.selectStep({ currentTarget: { dataset: { code: 'CONTRACT' } } });
   assert.equal(page.data.journeyOpen, false);
   assert.equal(page.data.step.code, 'CONTRACT');
@@ -252,6 +267,9 @@ test('step six uses an exact quote for this customer and submits a communication
   const file = path.join(root, 'miniprogram/pages/customer-flow/index.wxml');
   const flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
   const controls = () => flatten(render(file, h.page.data));
+  assert.ok(!controls().some(node => node.attrs?.bindchange === 'chooseQuote'));
+  assert.ok(controls().some(node => node.attrs?.bindtap === 'chooseEvidence'));
+  h.page.showQuoteDialog({currentTarget:{dataset:{dialog:'systemQuote'}}});
   assert.ok(controls().some(node => node.attrs?.bindchange === 'chooseQuote'));
   assert.ok(controls().some(node => node.attrs?.bindtap === 'openBudget'));
   assert.deepEqual(h.page.data.quoteOptions.map(item => item.id), [quote.id]);
@@ -262,7 +280,8 @@ test('step six uses an exact quote for this customer and submits a communication
   h.page.chooseQuote({ detail: { value: '0' } });
   assert.equal(h.page.data.form.fields.amountCents, '12345.00');
   assert.ok(!h.page.data.fields.some(field => field.key === 'amountCents'));
-  assert.ok(controls().some(node => node.attrs?.bindtap === 'quoteCommunicated'));
+  h.page.closeQuoteDialog();
+  assert.ok(controls().some(node => node.attrs?.bindchange === 'pickQuoteResult'));
   h.page.openLinkedQuote();
   assert.equal(h.navigations.at(-1).url, '/pages/workflow/quote-export/index?quote-id=' + quote.id + '&source=customer-flow&customerId=42');
   h.page.quoteCommunicated({ currentTarget: { dataset: { result: '已发给客户' } } });
@@ -412,65 +431,54 @@ test('外部正式报价改版或替换文件须重新登记沟通，原单选�
   assert.equal(h.page.data.form.occurredOn, oldDate);
 });
 
-test('05测量直达外部委托，06改为移交任务卡聚合资料并跳转，跳转不保存或完成步骤', async () => {
-  const { render } = require('./role-page-runtime.cjs'), flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
-  const m = harness({ step: 'MEASUREMENT' }); await m.open();
-  let controls = flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), m.page.data));
-  assert.equal(controls.some(node => node.attrs?.bindtap === 'openEntrust'), true);
-  m.page.openEntrust(); assert.equal(m.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
-  const h = harness({ step: 'QUOTATION' }); await h.open(); await tick();
-  assert.ok(h.callsFor('entrust').length, '06 步加载移交任务卡');
-  assert.equal(h.page.data.handoverCard.statusLabel, '待登记委托');
-  controls = flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), h.page.data));
-  assert.equal(controls.some(node => node.attrs?.bindtap === 'openHandoverCard'), true);
-  h.page.openHandoverCard(); assert.equal(h.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
-  assert.equal(controls.some(node => node.attrs?.bindtap === 'openBudget'), true);
-  assert.equal(controls.some(node => node.attrs?.bindtap === 'openPaymentDraft'), true);
-  h.page.openPaymentDraft(); assert.equal(h.navigations.at(-1).url, '/pages/workflow/payment-plan/index?customerId=42&draft=1');
-  assert.equal(h.callsFor('save').length + h.callsFor('complete').length, 0);
-  const start = harness({ step: 'START' }); await start.open(); await tick(); start.page.openSource(); assert.match(start.navigations.at(-1).url, /external-entrust\/index\?customerId=42/);
-  start.state.steps[7].fields.projectId = '77'; await start.page.load(); await tick(); start.page.openSource(); assert.equal(start.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
+test('05测量没有设计委托或设计合同入口，06默认展示设计和报价原件及全部必办字段', async () => {
+  const {render}=require('./role-page-runtime.cjs');
+  const flatten=nodes=>nodes.flatMap(node=>[node,...flatten(node.children||[])]);
+  const controls=h=>flatten(render(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),h.page.data));
+  const m=harness({step:'MEASUREMENT'});await m.open();
+  assert.ok(!controls(m).some(node=>node.attrs?.bindtap==='openEntrust'||node.attrs?.['data-slot']==='designContract'));
+  for(const readonly of [false,true]) {
+    const h=harness({step:'QUOTATION'});h.state.canWrite=!readonly;
+    h.state.steps[2]={...h.state.steps[2],status:'COMPLETED',fields:{confirmed:true},attachments:[{assetId:'1234',title:'方案 A.pdf'}]};
+    await h.open();const nodes=controls(h), labels=nodes.map(node=>node.text||'').join('');
+    for(const label of ['设计文件','报价文件','金额','版本','报价范围','沟通日期','下次跟进','沟通结果','已向客户说明','办理说明','系统报价','快速测算']) assert.ok(labels.includes(label),label);
+    assert.ok(!nodes.some(node=>node.attrs?.bindchange==='pickPanel'));
+    assert.ok(nodes.some(node=>node.tag==='step-supplements'));
+    assert.ok(nodes.some(node=>node.attrs?.bindchange==='previewReusedDesign'));
+    await h.page.previewReusedDesign({detail:{value:0}});
+    assert.deepEqual(h.callsFor('download').at(-1).args,['42','HOUSE_SELECTION','1234']);
+    assert.equal(h.callsFor('save').length+h.callsFor('complete').length+h.callsFor('entrust').length,0);
+  }
 });
 
-test('07 合同签约缺委托资料时，移交卡直达同一客户登记且不保存本步', async () => {
-  const h = harness({ step: 'CONTRACT' });
-  await h.open(); await tick();
-  assert.equal(h.page.data.handoverCard.statusLabel, '待登记委托');
-  const { render } = require('./role-page-runtime.cjs');
-  const flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
-  const controls = flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), h.page.data));
-  assert.ok(controls.some(node => node.attrs?.bindtap === 'openHandoverCard'));
-  assert.ok(controls.some(node => /工程接收是建档，不是实际开工/.test(node.text || '')));
-  h.page.openHandoverCard();
-  assert.equal(h.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
-  assert.equal(h.callsFor('save').length + h.callsFor('complete').length, 0);
+test('07 正式合同签后直达本客户工程移交，首次打开不创建委托', async () => {
+  const h=harness({step:'CONTRACT',api:{engineeringHandover:async()=>({customerId:'42',mode:'DIRECT',status:'READY'})}});
+  h.state.supportsDirectEngineeringHandover=true;h.state.steps[6].status='COMPLETED';
+  await h.open();await tick();
+  assert.equal(h.page.data.handoverCard.statusLabel,'待移交工程');
+  assert.equal(h.callsFor('entrust').length,0);
+  h.page.openHandoverCard();assert.equal(h.navigations.at(-1).url,'/pages/external-handover/index?customerId=42');
+  assert.equal(h.callsFor('save').length+h.callsFor('complete').length,0);
 });
 
-test('移交任务卡按委托状态跳转，失败可重试，已接收不再跳转', async () => {
-  const ready = harness({ step: 'QUOTATION', api: { entrust: async () => ({ status: 'EXTERNAL_READY', commissionId: '9007199254740991234',
-    currentResult: { version: 1, data: { resultAssetId: '11', drawingAssetId: '12', reviewAssetId: '13' }, attachments: [] } }) } });
-  await ready.open(); await tick();
-  assert.equal(ready.page.data.handoverCard.statusLabel, '待移交工程');
-  ready.page.openHandoverCard(); assert.equal(ready.navigations.at(-1).url, '/pages/external-handover/index?commissionId=9007199254740991234');
-  const failed = harness({ step: 'QUOTATION', api: { entrust: async () => { throw Error('网络失败'); } } });
-  await failed.open(); await tick();
-  assert.equal(failed.page.data.handoverCard, null); assert.ok(failed.page.data.handoverError);
-  failed.overrides.entrust = async () => null; await failed.page.retryHandover(); await tick();
-  assert.equal(failed.page.data.handoverCard.statusLabel, '待登记委托');
-  const done = harness({ step: 'CONTRACT', api: { entrust: async () => ({ status: 'ACCEPTED', commissionId: '9007199254740991234' }) } });
-  await done.open(); await tick();
-  assert.equal(done.page.data.handoverCard.accepted, true);
-  done.page.openHandoverCard(); assert.equal(done.navigations.length, 0, '已接收不再跳转');
+test('工程移交读取失败可重试，历史已提交包仍按版本查看', async () => {
+  const h=harness({step:'CONTRACT',api:{engineeringHandover:async()=>{throw Error('网络失败');}}});
+  h.state.supportsDirectEngineeringHandover=true;await h.open();await tick();
+  assert.ok(h.page.data.handoverError);assert.equal(h.page.data.handoverCard,null);
+  h.overrides.engineeringHandover=async()=>({customerId:'42',mode:'DIRECT',legacyCommissionId:'811'});
+  h.overrides.handover=async()=>({customerId:'42',commissionId:'811',status:'ACCEPTED',currentPacket:{status:'ACCEPTED',version:3,managerName:'李工'}});
+  await h.page.retryHandover();assert.equal(h.page.data.handoverCard.accepted,true);
+  h.page.openHandoverCard();assert.equal(h.navigations.at(-1).url,'/pages/external-handover/index?commissionId=811');
 });
 
-test('第08步业务岗保留真实开工事实，无工程查询权限时进入当前客户委托与移交', async () => {
+test('第08步业务岗保留真实开工事实，无工程查询权限时进入当前客户工程移交', async () => {
   const { render } = require('./role-page-runtime.cjs'), flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
   for (const post of [{ roleCode: 'sales' }, { roleCode: 'sales-lead' }, { roleCode: 'boss', permissions: [] }]) {
     const h = harness({ step: 'START', post }); h.state.steps[7].fields = { projectId: '77', actualStartAt: '2026-11-24', status: 'STARTED' }; await h.open();
-    h.page.openSource(); assert.equal(h.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
+    h.page.openSource(); assert.equal(h.navigations.at(-1).url, '/pages/external-handover/index?customerId=42');
     assert.ok(h.page.data.facts.some(fact => fact.value === '2026-11-24')); assert.equal(h.page.data.step.canWrite, false);
     const button = flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), h.page.data)).find(node => node.attrs?.bindtap === 'openSource');
-    assert.match(button.children.map(node => node.text || '').join(''), /查看委托与移交/);
+    assert.match(button.children.map(node => node.text || '').join(''), /查看工程移交/);
   }
 });
 
@@ -484,7 +492,7 @@ test('第08步具有工程查询权限的门店岗位可进入真实工程，只
 
 test('相关办理入口对未保存填写给出提示，保存结果未知或切岗后不跳转', async () => {
   const h = harness({ step: 'QUOTATION' }); await h.open(); h.page.input(event('note', '测量资料尚未保存'));
-  h.page.openEntrust(); assert.equal(h.navigations.length, 0); assert.ok(h.modal); h.modal.success({ confirm: true }); assert.equal(h.navigations.length, 1);
+  h.page.openPaymentDraft(); assert.equal(h.navigations.length, 0); assert.ok(h.modal); h.modal.success({ confirm: true }); assert.equal(h.navigations.length, 1);
   h.page.data.uncertain = true; h.page.openPaymentDraft(); assert.equal(h.navigations.length, 1);
   h.page.data.uncertain = false; h.page.openPaymentDraft(); h.switchSession(); h.modal.success({ confirm: true }); assert.equal(h.navigations.length, 1);
   assert.equal(h.callsFor('save').length + h.callsFor('complete').length, 0);
@@ -493,7 +501,7 @@ test('相关办理入口对未保存填写给出提示，保存结果未知或�
 test('未保存提示打开后进入提交或上传状态，确认不跳转', async () => {
   for (const state of ['busy', 'uploading', 'uncertain']) {
     const h = harness({ step: 'QUOTATION' }); await h.open(); h.page.input(event('note', '尚未保存'));
-    h.page.openEntrust(); assert.ok(h.modal); h.page.data[state] = true; h.modal.success({ confirm: true });
+    h.page.openPaymentDraft(); assert.ok(h.modal); h.page.data[state] = true; h.modal.success({ confirm: true });
     assert.equal(h.navigations.length, 0, state);
   }
 });
@@ -519,7 +527,10 @@ test('完成成功采用服务端进度和revision，不要求按顺序办理', 
   assert.equal(save.args[1], 'QUOTATION'); assert.equal(save.args[2].fields.amountCents, '12345678');
   assert.equal(save.args[2].revision, 0); assert.equal(complete.args[2].revision, 1);
   assert.notEqual(save.args[3], complete.args[3]);
-  assert.equal(h.page.data.workflow.progressPercent, 12.5); assert.equal(h.page.data.step.status, 'COMPLETED');
+  assert.equal(h.page.data.workflow.progressPercent, 12.5);
+  assert.equal(h.page.data.workflow.steps.find(step => step.code === 'QUOTATION').status, 'COMPLETED');
+  assert.equal(h.page.data.step.code, 'CONTRACT');
+  assert.equal(h.page.data.workflow.currentStepCode,'INVITATION','跨步办理仍保留服务端真实进度');
 });
 
 test('完成请求超时后只重试同一完成命令，不重复保存或允许修改其内容', async () => {
@@ -649,7 +660,7 @@ test('07/08只读真实事实且没有完成按钮；预算入口仍携带客户
     h.page.openSource();
   }
   assert.equal(h.navigations[0].url, '/pages/workflow/index?view=contract&id=42');
-  assert.equal(h.navigations[1].url, '/pages/external-entrust/index?customerId=42');
+  assert.equal(h.navigations[1].url, '/pages/external-handover/index?customerId=42');
   h.page.select('QUOTATION'); h.page.openBudget();
   assert.equal(h.navigations[2].url, '/design-migration/pages/budget/quick?customerId=42');
   h.page.openSalesQuote(); assert.equal(h.navigations.at(-1).url, '/pages/workflow/index?view=budget&id=42');
@@ -663,7 +674,7 @@ test('第07步为合同签约，设计合同归档后待办，签署施工合同
   const renderedText = node => node.text || (node.children || []).map(renderedText).join('');
   const visible = () => render(file, h.page.data).map(renderedText).join('');
   assert.equal(h.page.data.step.name, '合同签约');
-  assert.match(visible(), /设计服务合同可归入设计委托档案/);
+  assert.match(visible(), /办理施工合同/);
   Object.assign(h.state.steps[6], { status: 'COMPLETED', fields: { contractId: '8101', signedDate: '2026-11-25', totalCents: '100000' } });
   Object.assign(h.state, { completedCount: 1, progressPercent: 12.5 });
   h.page.applyWorkflow(h.state);
@@ -678,8 +689,10 @@ test('文本输入长度和后端契约一致，避免保存时才发现已超�
   const { render } = require('./role-page-runtime.cjs'), file = path.join(root, 'miniprogram/pages/customer-flow/index.wxml');
   const flatten = nodes => nodes.flatMap(n => [n, ...flatten(n.children || [])]);
   const controls = () => flatten(render(file, h.page.data));
-  assert.equal(controls().find(n => n.attrs?.['data-key'] === 'scope').attrs.maxlength, 1000);
-  assert.equal(controls().find(n => n.attrs?.['data-key'] === 'result').attrs.maxlength, 1000);
+  assert.ok(controls().some(n => n.attrs?.['data-key'] === 'scope' && n.attrs.bindchange === 'pickSuggestion'));
+  h.page.pickSuggestion(event('scope',3));h.page.pickSuggestion(event('result',3));
+  assert.equal(Number(controls().find(n => n.attrs?.['data-key'] === 'scope').attrs.maxlength), 1000);
+  assert.equal(Number(controls().find(n => n.attrs?.['data-key'] === 'result').attrs.maxlength), 1000);
   h.page.select('INTRODUCTION');
   assert.equal(controls().find(n => n.attrs?.['data-key'] === 'requirements').attrs.maxlength, 4000);
   assert.equal(controls().find(n => n.attrs?.['data-key'] === 'receptionist').attrs.maxlength, 1000);
@@ -876,6 +889,8 @@ test('当前客户读权撤回会清除建议，较早历史失败可重试且�
   held.resolve({total:25,list:[{id:'198',stepCode:'SITE_VISIT',type:'COMPLETE',fields:{siteName:'上一步记录'}}]});await pending;assert.deepEqual(history.page.data.visitSites,[]);
   const render = require('./role-page-runtime.cjs').render, file = path.join(root,'miniprogram/pages/customer-flow/index.wxml');
   const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
+  assert.ok(!flatten(render(file,history.page.data)).some(n=>n.attrs?.['data-kind']==='time'));
+  history.page.pick(event('invitationResult', 1));
   assert.ok(flatten(render(file,history.page.data)).some(n=>n.attrs?.['data-kind']==='time' && n.attrs?.bindtap==='chooseVisitEntry'));
   history.state.canWrite=false;await history.open();assert.ok(!flatten(render(file,history.page.data)).some(n=>n.attrs?.bindtap==='chooseVisitEntry'));
 });
@@ -888,7 +903,7 @@ test('带看由经办人填写原因后主动跳过，续办复用原命令，�
   let calls = 0;
   h.overrides.skipVisit = async () => {
     if (++calls === 1) throw Error('回执丢失');
-    Object.assign(h.state, {revision:1,completedCount:1,progressPercent:12.5,events:[receipt]});
+    Object.assign(h.state, {revision:1,completedCount:1,progressPercent:12.5,currentStepCode:'MEASUREMENT',events:[receipt]});
     Object.assign(h.state.steps[3], {status:'SKIPPED',revision:1,note:reason,fields:{visitSkip:evidence},completedAt:createdAt,canWrite:false,canComplete:false,canReopen:true});
     return copy(h.state);
   };
@@ -899,7 +914,8 @@ test('带看由经办人填写原因后主动跳过，续办复用原命令，�
   page.skipVisit(); await h.modal.success({confirm:true,content:reason}); assert.equal(page.data.uncertain,true);
   await page.runPending(); const attempts=h.callsFor('skipVisit');
   assert.deepEqual(attempts[0].args,attempts[1].args);assert.deepEqual(attempts[0].args[1],{revision:0,reason});
-  assert.equal(page.data.workflow.completedCount,1); assert.equal(page.data.step.statusLabel,'已跳过');
+  assert.equal(page.data.workflow.completedCount,1); assert.equal(page.data.step.code,'MEASUREMENT');
+  page.select('SITE_VISIT'); assert.equal(page.data.step.statusLabel,'已跳过');
   assert.deepEqual(page.data.facts.map(f=>f.value),[reason,'张工','2026-11-26 19:04']);
   assert.equal(h.callsFor('complete').length,0);assert.equal(h.callsFor('save').length,0);
   await page.toggleHistory(); page.viewRecord({currentTarget:{dataset:{id:receipt.id}}});
@@ -1146,7 +1162,10 @@ test('八步页模板包含下次跟进日期、可点的流程状态和状态�
   const template = path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
   const nodes = flatten(render(template, h.page.data));
   assert.ok(nodes.some(node => node.tag === 'picker' && node.attrs['data-key'] === 'nextFollowOn'));
-  assert.ok(nodes.some(node => node.attrs && node.attrs.bindtap === 'journeyState'));
+  assert.ok(!nodes.some(node => node.attrs && node.attrs.bindtap === 'journeyState'));
+  h.page.showJourney();
+  assert.ok(flatten(render(template,h.page.data)).some(node => node.attrs?.bindtap === 'journeyState'));
+  h.page.hideJourney();
   assert.equal(nodes.some(node => node.attrs && node.attrs.bindtap === 'statusPick'), false, '未打开时不渲染弹层');
   h.page.openStatus({ currentTarget: { dataset: { kind: 'lost' } } });
   const sheet = flatten(render(template, h.page.data));
@@ -1236,12 +1255,12 @@ test('专用资料拍照后按上传识别的类型预览，无需先保存或�
   assert.equal(h.callsFor('download').length, 0);
 });
 
-test('八步页模板只为测量与报价步骤渲染各自的专用资料槽位', async () => {
+test('历史测量设计合同可回看，现行报价原件在报价主页面办理', async () => {
   const { render } = require('./role-page-runtime.cjs');
   const template = path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
   const h = harness({ step: 'MEASUREMENT' }); await h.open();
   let nodes = flatten(render(template, h.page.data));
-  assert.ok(nodes.some(node => node.attrs && node.attrs.bindtap === 'chooseSlotFile' && node.attrs['data-slot'] === 'designContract'));
+  assert.equal(nodes.some(node => node.attrs?.['data-slot'] === 'designContract'),false);
   assert.equal(nodes.some(node => node.attrs && node.attrs['data-slot'] === 'designFile'), false, '测量步骤不渲染设计文件槽位');
   h.page.select('QUOTATION');
   nodes = flatten(render(template, h.page.data));
@@ -1249,4 +1268,236 @@ test('八步页模板只为测量与报价步骤渲染各自的专用资料槽�
   h.page.setData({ form: { ...h.page.data.form, fields: { ...h.page.data.form.fields, designFileAssetId: '801', designFileName: '设计文件.pdf' } } });
   nodes = flatten(render(template, h.page.data));
   assert.ok(nodes.some(node => node.attrs && node.attrs.bindtap === 'removeSlotFile' && node.attrs['data-slot'] === 'designFile'), '已登记后出现移除按钮');
+});
+
+test('带看选择原因直接跳过；下一步骤已有未保存草稿仍可核对', async () => {
+  const h = harness({step:'MEASUREMENT'}); await h.open();
+  h.page.input(event('measurer','保留经办人'));
+  h.page.select('SITE_VISIT');
+  h.page.setVisitMode({currentTarget:{dataset:{mode:'skip'}}});
+  h.page.pickSkipReason({detail:{value:0}});
+  h.overrides.skipVisit = async () => {
+    Object.assign(h.state,{revision:1,currentStepCode:'MEASUREMENT',nextStepCode:'QUOTATION',completedCount:1,progressPercent:12.5});
+    Object.assign(h.state.steps[3],{status:'SKIPPED',canWrite:false});
+    return copy(h.state);
+  };
+  await h.page.skipVisit();
+  assert.equal(h.callsFor('skipVisit')[0].args[1].reason,'客户暂不需要带看');
+  assert.equal(h.page.data.step.code,'MEASUREMENT');
+  assert.equal(h.page.data.form.fields.measurer,'保留经办人');
+  assert.equal(h.page.data.conflict,true);
+});
+test('已接收的移交回执与实际开工凭据各自打开对应原单', async () => {
+  const h = harness({step:'START',post:{roleCode:'engineer',permissions:['franchise:engineering:query']},api:{
+    entrust:async()=>({customerId:'42',commissionId:'11',status:'ACCEPTED'}),
+    handover:async()=>({customerId:'42',commissionId:'11',status:'ACCEPTED',currentPacket:{version:2,status:'ACCEPTED',managerName:'李工',decidedAt:'2026-11-28T08:00:00+08:00'}})
+  }});
+  Object.assign(h.state.steps[7],{status:'COMPLETED',fields:{projectId:'123',startNodeId:'456',actualStartAt:'2026-11-30T08:00:00+08:00',commissionId:'11'}});
+  await h.open();await tick();h.page.openSource();
+  assert.equal(h.navigations.at(-1).url,'/pages/build/record/index?view=node&id=123&nodeId=456');
+  assert.ok(h.page.data.handoverCard.receipt.some(row=>row.label==='工程接收人'&&row.value==='李工'));
+  h.page.openHandoverCard();assert.equal(h.navigations.at(-1).url,'/pages/external-handover/index?commissionId=11');
+});
+test('外部报价只要与原件一起完成即可进入移交清单，系统试算或草稿不能冒充', async () => {
+  const h=harness();const quote=h.state.steps[5];
+  Object.assign(quote,{status:'COMPLETED',occurredOn:'2026-11-28',fields:{amountCents:'68000000',versionLabel:'V2',scope:'主体',result:'已讲解',communicated:true},attachments:[{assetId:'199',title:'报价V2.pdf'}]});
+  const line=()=>model.handoverChecklist(h.state,null).items.find(row=>row.key==='quote');
+  assert.equal(line().done,true);assert.equal(line().detail,'已登记');
+  quote.status='DRAFT';assert.equal(line().done,false);quote.status='COMPLETED';quote.attachments=[];assert.equal(line().done,false);
+});
+
+test('合同已签、开工尚未发生时先办理移交，已接收后可直达08',async()=>{
+  const h=harness({api:{entrust:async()=>({customerId:'42',status:'EXTERNAL_READY',commissionId:'99'})}});
+  for(const step of h.state.steps.slice(0,7))Object.assign(step,{status:'COMPLETED',canWrite:false});
+  Object.assign(h.state,{currentStepCode:'START',nextStepCode:null,completedCount:7,progressPercent:87.5});
+  await h.open();await tick();assert.equal(h.page.data.step.code,'CONTRACT');
+  assert.equal(h.page.data.workflow.currentStepCode,'START');
+  h.overrides.entrust=async()=>({customerId:'42',status:'ACCEPTED',commissionId:'99'});
+  h.overrides.handover=async()=>({customerId:'42',status:'ACCEPTED',commissionId:'99',currentPacket:{status:'ACCEPTED',version:1}});
+  await h.page.load();await tick();
+  const {render}=require('./role-page-runtime.cjs'),flat=nodes=>nodes.flatMap(node=>[node,...flat(node.children||[])]);
+  const button=flat(render(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),h.page.data)).find(node=>node.attrs?.['data-code']==='START'&&node.attrs?.bindtap==='selectStep');
+  assert.ok(button);h.page.selectStep({currentTarget:{dataset:{code:'START'}}});await tick();assert.equal(h.page.data.step.code,'START');
+});
+test('未确认邀约可存草稿，确认且约定到店后才点亮完成，并按服务端返回转到讲解',async()=>{
+  const h=harness();await h.open();
+  assert.equal(h.page.data.readyToFinish,false);
+  h.page.pick(event('contactMethod',1));h.page.pick(event('invitationResult',1));
+  h.page.input(event('appointmentDate','2026-12-03'));h.page.input(event('appointmentTime','14:00'));
+  assert.equal(h.page.data.readyToFinish,true);
+  h.page.pick(event('invitationResult',0));
+  assert.equal(h.page.data.readyToFinish,false);assert.equal(h.page.data.form.appointmentDate,'');
+  await h.page.submit({currentTarget:{dataset:{action:'save'}}});assert.equal(h.page.data.step.code,'INVITATION');
+  h.page.pick(event('invitationResult',1));h.page.input(event('appointmentDate','2026-12-03'));h.page.input(event('appointmentTime','14:00'));
+  await h.page.submit({currentTarget:{dataset:{action:'complete'}}});assert.equal(h.page.data.step.code,'INTRODUCTION');
+});
+
+function completedMeasurement(atomic = true) {
+  const h = harness({step:'MEASUREMENT'});
+  Object.assign(h.state,{supportsAtomicCorrection:atomic,completedCount:1,progressPercent:12.5});
+  Object.assign(h.state.steps[4],{status:'COMPLETED',canWrite:false,canReopen:true,occurredOn:'2026-11-20',note:'原说明',
+    fields:{address:'原乡镇地址',measurer:'李工',width:'8',depth:'11',area:'88',checked:true},
+    attachments:[{assetId:'51',title:'原测量.pdf'}]});
+  return h;
+}
+test('重新填写直接打开原表单，跨步返回保留编辑与原因，取消不更改原件和进度',async()=>{
+  const h=completedMeasurement();await h.open();
+  const p=h.page, original=copy(p.data.form);
+  p.reopen();assert.equal(h.modal,undefined);assert.equal(p.data.correcting,true);assert.equal(p.data.step.canWrite,true);
+  assert.deepEqual(p.data.form,original);p.inputCorrectionReason(event('correctionReason','复测'));p.input(event('measurer','王工'));
+  p.select('INVITATION');p.select('MEASUREMENT');
+  assert.equal(p.data.correctionReason,'复测');assert.equal(p.data.form.fields.measurer,'王工');
+  p.cancelCorrection();assert.equal(p.data.correcting,false);assert.equal(p.data.step.canReopen,true);assert.deepEqual(p.data.form,original);
+  for(const name of ['reopen','save','correct','complete'])assert.equal(h.callsFor(name).length,0);
+  assert.equal(p.data.workflow.completedCount,1);
+});
+test('原子更正失败保留旧完成记录，断线按原请求重试一次并停留在已保存草稿',async()=>{
+  const h=completedMeasurement();await h.open();
+  const p=h.page;p.reopen();p.input(event('note','新测量说明'));
+  await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('correct').length,0);assert.match(p.data.error,/更正原因/);
+  p.inputCorrectionReason(event('correctionReason','复核实测'));
+  h.overrides.correct=async()=>{throw {code:400,message:'校验未通过'};};
+  await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(p.data.step.status,'COMPLETED');assert.equal(p.data.form.note,'新测量说明');assert.equal(p.data.workflow.completedCount,1);
+  h.overrides.correct=async()=>{throw {code:-1,message:'回执丢失'};};
+  await p.submit({currentTarget:{dataset:{action:'save'}}});assert.equal(p.data.uncertain,true);
+  p.cancelCorrection();p.inputCorrectionReason(event('correctionReason','不能改'));assert.equal(p.data.correctionReason,'复核实测');
+  delete h.overrides.correct;await p.runPending();
+  const attempts=h.callsFor('correct').slice(1);assert.deepEqual(attempts[0].args,attempts[1].args);
+  assert.equal(attempts[1].args[2].save.revision,0);assert.equal(attempts[1].args[2].complete,false);
+  assert.equal(p.data.correcting,false);assert.equal(p.data.step.code,'MEASUREMENT');assert.equal(p.data.step.status,'DRAFT');
+  assert.equal(p.data.workflow.completedCount,0);assert.equal(h.callsFor('reopen').length+h.callsFor('save').length,0);
+});
+test('已跳过带看从只读校正接口带回私有草稿，不将跳过原因当作实访记录',async()=>{
+  const h=harness({step:'SITE_VISIT'});h.state.supportsAtomicCorrection=true;
+  Object.assign(h.state.steps[3],{status:'SKIPPED',canWrite:false,canReopen:true,note:'原跳过原因',fields:{visitSkip:{reason:'免看'}}});
+  h.overrides.correctionForm=async()=>({revision:0,occurredOn:'2026-11-01',fields:{siteName:'旧工地',feedback:'复核'},attachments:[{assetId:'23',title:'草稿.pdf'}],note:'未提交现场记录'});
+  await h.open();h.page.reopen();await tick();assert.equal(h.callsFor('correctionForm').length,1);
+  assert.equal(h.page.data.form.fields.siteName,'旧工地');assert.equal(h.page.data.form.note,'未提交现场记录');
+  assert.equal(h.page.data.form.attachments[0].assetId,'23');assert.equal(h.page.data.step.canWrite,true);
+  h.page.inputCorrectionReason(event('correctionReason','现场已带看'));await h.page.submit({currentTarget:{dataset:{action:'complete'}}});
+  const req=h.callsFor('correct')[0].args[2];
+  assert.equal(req.complete,true);assert.equal(req.reason,'现场已带看');assert.equal(req.save.fields.siteName,'旧工地');assert.equal(req.save.fields.visitSkip,undefined);
+  assert.equal(h.page.data.workflow.steps[3].status,'COMPLETED');assert.equal(h.page.data.step.code,h.page.data.workflow.currentStepCode);
+});
+test('旧服务在确认保存时才重开，保存失败和重试不会再次重开',async()=>{
+  const h=completedMeasurement(false);await h.open();const p=h.page;p.reopen();p.inputCorrectionReason(event('correctionReason','重新测量'));p.input(event('note','新说明'));
+  h.overrides.save=async()=>{throw {code:400,message:'请修改表单'};};
+  await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('reopen').length,1);assert.equal(p.data.correcting,false);assert.equal(p.data.form.note,'新说明');assert.equal(p.data.dirty,true);
+  delete h.overrides.save;await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('reopen').length,1);assert.equal(h.callsFor('correct').length,0);assert.equal(p.data.step.code,'MEASUREMENT');
+});
+test('并发更新的更正草稿必须核对，迟到的旧读取不覆盖已取消的带看',async()=>{
+  const h=completedMeasurement();await h.open();h.page.reopen();h.page.inputCorrectionReason(event('correctionReason','现场复核'));
+  h.state.revision++;await h.page.load();assert.equal(h.page.data.conflict,true);
+  await h.page.submit({currentTarget:{dataset:{action:'save'}}});assert.equal(h.callsFor('correct').length,0);
+  h.page.cancelCorrection();assert.equal(h.page.data.correcting,false);
+  const deferredRead=deferred(),old=harness({step:'SITE_VISIT',api:{correctionForm:()=>deferredRead.promise}});
+  old.state.supportsAtomicCorrection=true;Object.assign(old.state.steps[3],{status:'SKIPPED',canWrite:false,canReopen:true,note:'免看'});
+  await old.open();old.page.reopen();old.page.cancelCorrection();deferredRead.resolve({revision:0,fields:{siteName:'迟到的原草稿'}});await tick();
+  assert.equal(old.page.data.step.skipped,true);assert.equal(old.page.data.correcting,false);assert.equal(old.page.data.form.fields.siteName,'');
+});
+
+test('旧服务的已跳过步骤只有明确恢复后才重开，只读投影不会覆盖隐藏原草稿',async()=>{
+  const h=harness({step:'SITE_VISIT'});
+  Object.assign(h.state.steps[3],{status:'SKIPPED',canWrite:false,canReopen:true,note:'未带看',fields:{visitSkip:{reason:'免看'}}});
+  h.overrides.reopen=async()=>{
+    h.state.revision++;
+    Object.assign(h.state.steps[3],{status:'DRAFT',canWrite:true,canReopen:false,note:'原草稿',fields:{siteName:'旧工地'},attachments:[{assetId:'23',title:'旧资料'}]});
+    return copy(h.state);
+  };
+  await h.open();h.page.reopen();
+  assert.equal(h.page.data.legacySkipped,true);assert.equal(h.page.data.step.canWrite,false);
+  h.page.inputCorrectionReason(event('correctionReason','到访'));h.page.cancelCorrection();assert.equal(h.callsFor('reopen').length,0);
+  h.page.reopen();h.page.inputCorrectionReason(event('correctionReason','重新带看'));await h.page.restoreSkipped();
+  assert.equal(h.callsFor('reopen').length,1);assert.equal(h.callsFor('correct').length+h.callsFor('save').length+h.callsFor('correctionForm').length,0);
+  assert.equal(h.page.data.correcting,false);assert.equal(h.page.data.form.fields.siteName,'旧工地');assert.equal(h.page.data.form.attachments[0].assetId,'23');
+});
+test('更正确认回执损坏可使用原命令恢复，迟到的文件选择不会更改已取消的表单',async()=>{
+  const h=completedMeasurement();await h.open();h.page.reopen();h.page.chooseFile();const chosen=h.filePicker;
+  h.page.cancelCorrection();chosen.success({tempFiles:[{name:'迟到.pdf',path:'/late.pdf'}]});await tick();
+  assert.equal(h.page.data.form.attachments.length,1);assert.equal(h.page.data.dirty,false);
+  h.page.reopen();h.page.inputCorrectionReason(event('correctionReason','复核'));
+  h.overrides.correct=async()=>({customerId:'42',steps:[]});
+  await h.page.submit({currentTarget:{dataset:{action:'complete'}}});assert.equal(h.page.data.uncertain,true);assert.equal(h.page.data.busy,false);
+  delete h.overrides.correct;await h.page.runPending();
+  assert.deepEqual(h.callsFor('correct')[0].args,h.callsFor('correct')[1].args);
+  assert.equal(h.page.data.uncertain,false);assert.equal(h.page.data.step.code,h.state.currentStepCode);
+});
+
+test('01–08 日常办理、只读、重新填写共同展开核心字段、原件与说明，长内容可上下滑动',async()=>{
+  const {render}=require('./role-page-runtime.cjs');
+  const flatten=rows=>rows.flatMap(row=>[row,...flatten(row.children||[])]);
+  const pathToPage=path.join(root,'miniprogram/pages/customer-flow/index.wxml');
+  const renderPage=p=>flatten(render(pathToPage,p.data));
+  const files=Array.from({length:10},(_,i)=>({assetId:String(i+100),title:'测量原件'+i+'.pdf'}));
+  for(const readonly of [false,true]) {
+    const h=harness(),p=h.page;
+    h.state.steps[0].fields={invitationResult:'CONFIRMED',appointmentAt:'2026-12-10T10:30'};
+    h.state.steps[4].attachments=files;
+    h.state.steps[4].fields={address:'上庄乡'.repeat(35)};
+    h.state.canWrite=!readonly;
+    await h.open();
+    for (const step of h.state.steps) {
+      p.select(step.code);await tick();
+      const nodes=renderPage(p),labels=nodes.map(node=>node.text||'').join(''),has=f=>nodes.some(f);
+      assert.ok(has(n=>n.tag==='scroll-view'&&n.attrs.class==='flow-viewport'&&n.attrs['show-scrollbar']===false));
+      assert.ok(!has(n=>['pickPanel','shiftPanel','toggleSection'].includes(n.attrs?.bindtap||n.attrs?.bindchange)),step.code);
+      assert.ok(has(n=>n.tag==='step-supplements'),step.code);
+      if (step.order<=5) {
+        p.data.fields.filter(f=>f.type!=='reference').forEach(f=>assert.ok(labels.includes(f.label),step.code+f.key));
+        assert.ok(labels.includes('本次办理说明'),step.code);assert.ok(labels.includes(step.order===3?'外部方案':step.order===5?'测量原件':'本次办理凭据'));
+        assert.ok(has(n=>n.attrs?.['data-key']==='nextFollowOn'),step.code);
+        if(!readonly)assert.ok(has(n=>n.attrs?.['data-action']==='save')&&has(n=>n.attrs?.['data-action']==='complete'));
+      }
+      if (step.code==='MEASUREMENT') {
+        const ids=nodes.filter(n=>n.attrs?.bindtap==='previewFile').map(n=>n.attrs['data-id']);
+        assert.deepEqual(ids,files.map(f=>f.assetId));if(readonly)assert.ok(labels.includes('上庄乡'.repeat(35)));
+      }
+      if (step.code==='CONTRACT')assert.ok(labels.includes('签约资料')&&labels.includes('移交工程'));
+      if (step.code==='START')assert.ok(labels.includes('实际开工')&&labels.includes('工程移交回执'));
+    }
+  }
+  const h=harness({step:'MEASUREMENT'});Object.assign(h.state.steps[4],{status:'COMPLETED',canReopen:true,fields:{address:'山西乡',checked:true},attachments:files});
+  await h.open();await h.page.reopen();
+  const controls=renderPage(h.page);
+  for(const key of ['correctionReason','address','width','depth','floors','area','orientation','siteElevationNote','checked','note','nextFollowOn']) assert.ok(controls.some(n=>n.attrs?.['data-key']===key),key);
+  assert.ok(controls.some(n=>n.attrs?.bindtap==='previewFile'));
+});
+test('系统报价专用报价原件独立上传、更换和移除，保留历史沟通凭据',async()=>{
+ const h=harness({step:'QUOTATION',upload:async p=>({assetId:'887',title:p.file.name,mimeType:'application/pdf'})});
+ h.state.supportsDirectEngineeringHandover=true;
+ Object.assign(h.state.steps[5],{fields:{quoteId:'750',versionLabel:'V1',amountCents:'10000'},attachments:[{assetId:'8',title:'沟通记录.jpg'}]});
+ await h.open();
+ const slot={currentTarget:{dataset:{slot:'quoteFile'}}};
+ h.page.chooseSlotFile(slot);h.filePicker.success({tempFiles:[{name:'系统正式报价.pdf',path:'/local/quote.pdf',size:100}]});
+ for(let i=0;i<10&&!h.page.data.form.fields.quoteFileAssetId;i++)await tick();
+ await h.page.submit({currentTarget:{dataset:{action:'save'}}});
+ const first=h.callsFor('save')[0].args[2];assert.equal(first.fields.quoteId,'750');assert.equal(first.fields.quoteFileAssetId,'887');assert.deepEqual(first.attachments,[{assetId:'8',title:'沟通记录.jpg'}]);
+ h.page.removeSlotFile(slot);await h.page.submit({currentTarget:{dataset:{action:'save'}}});
+ assert.equal(h.callsFor('save')[1].args[2].fields.quoteFileAssetId,'');
+});
+
+test('新版06完成检查两类独立原件，系统原单与沟通凭据不替代报价文件，03设计原件可沿用',async()=>{
+  const h=harness({step:'QUOTATION'}),p=h.page;
+  h.state.supportsDirectEngineeringHandover=true;
+  h.state.steps[2]={...h.state.steps[2],status:'COMPLETED',fields:{confirmed:true,referenceCaseId:'197'},attachments:[{assetId:'19',title:'实际上传方案.pdf'}]};
+  Object.assign(h.state.steps[5],{occurredOn:'2026-11-18',fields:{quoteId:'9',versionLabel:'V2',amountCents:'600000',communicated:true,result:'已发给客户'},attachments:[{assetId:'201',title:'沟通记录.jpg'}]});
+  h.overrides.save=async(id,code,body)=>{
+    h.state.revision+=1;
+    Object.assign(h.state.steps[5],body,{fields:{...body.fields,versionLabel:'V2',amountCents:'600000'},status:'DRAFT'});
+    return copy(h.state);
+  };
+  await h.open();assert.equal(p.data.readyToFinish,false);assert.equal(p.data.quoteMaterials.hasDesign,true);assert.equal(p.data.quoteMaterials.hasQuote,false);
+  await p.submit({currentTarget:{dataset:{action:'complete'}}});
+  assert.match(p.data.error,/报价文件/);assert.equal(h.callsFor('save').length,0);assert.equal(h.callsFor('complete').length,0);
+  await p.submit({currentTarget:{dataset:{action:'save'}}});assert.equal(h.callsFor('save').length,1);
+  const edited=copy(p.data.form);edited.fields.quoteFileAssetId='19';p.change(edited);assert.equal(p.data.quoteMaterials.duplicated,true);
+  assert.equal(p.data.readyToFinish,false);
+  const corrected=copy(p.data.form);corrected.fields.quoteFileAssetId='30';p.change(corrected);
+  p.quoteCommunicated({currentTarget:{dataset:{result:'已发给客户'}}});
+  assert.equal(p.data.readyToFinish,true);
+  await p.submit({currentTarget:{dataset:{action:'complete'}}});assert.equal(h.callsFor('complete').length,1);assert.equal(p.data.step.code,'CONTRACT');
 });

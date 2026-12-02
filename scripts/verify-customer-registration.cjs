@@ -345,7 +345,7 @@ for(const action of ['capture','update','transfer']){
       assert.equal(page.data.busy,false);
       assert.equal(page.data.modal,'');
       if(action==='update')assert.equal(page.data.customer.name,'已修改');
-      else assert.equal(page.destination.view,'customer');
+      else assert.equal(page.destination.view,action==='capture'?'flow':'customer');
     });
   }
   for(const replyWhileHidden of [true,false]){
@@ -390,7 +390,7 @@ test('a saved linked registration retries only the detail read and navigates aft
   const retry=h.send();page.onHide();
   reads[1].resolve({});await retry;
   assert.equal(page.destination,undefined);
-  page.onShow();assert.equal(page.destination.id,'99');
+  page.onShow();assert.deepEqual(page.destination,{view:'flow',id:'99'});
   assert.equal(calls.length,1);assert.equal(reads.length,2);
 });
 

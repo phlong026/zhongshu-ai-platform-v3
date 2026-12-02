@@ -33,7 +33,7 @@ function actor() {
   assert.ok(role,'known fixture post');return role;
 }
 let component;
-function mount(page) {
+async function mount(page,screen) {
   const section=flat(render(path.join(drawer,'index.wxml'),page.data)).find(n=>n.tag==='step-supplements');
   assert.ok(section,'supplements are mounted for '+page.data.step.code);
   const view={...component.methods,data:{...structuredClone(component.data),customerId:section.attrs['customer-id'],stepCode:section.attrs['step-code']},
@@ -90,7 +90,8 @@ function mount(page) {
     return {onHeadersReceived(fn){header=fn;}};
   };
   const opened=[];wx.showToast=()=>{};wx.openDocument=o=>opened.push(o.filePath);wx.previewImage=o=>opened.push(o.urls[0]);
-  let picker;
+  let picker, sourceMenu;
+  wx.showActionSheet=options=>{sourceMenu=options;};
   wx.chooseMedia=wx.chooseMessageFile=opts=>{picker=opts;};
   // The fixture has already accepted these exact bytes through the production upload service.
   // Return its receipt at the upload boundary, then use real component commands and authorized downloads.
@@ -101,8 +102,19 @@ function mount(page) {
     await wait(()=>getCurrentPages().at(-1)?.data.step?.code===step);
     return getCurrentPages().at(-1);
   }
+  const controls=view=>flat(render(path.join(drawer,'supplements/index.wxml'),view.data));
+  function tap(view,handler){
+    const button=controls(view).find(node=>node.tag==='button'&&node.attrs?.bindtap===handler);
+    assert.ok(button&&!button.attrs.disabled,handler);return view[button.attrs.bindtap]();
+  }
   async function addFile(view,asset,kind) {
-    view.chooseAttachment({currentTarget:{dataset:{kind}}});assert.ok(picker);
+    if(!view.data.expanded)tap(view,'toggleExpanded');
+    const actions=controls(view).find(node=>node.attrs?.class==='attachment-actions').children.filter(node=>node.tag==='button');
+    assert.deepEqual(actions.map(node=>node.attrs.bindtap),['chooseAttachment','saveSupplement']);
+    sourceMenu=null;picker=null;tap(view,'chooseAttachment');assert.ok(sourceMenu);
+    assert.deepEqual(Array.from(sourceMenu.itemList),['拍照','从相册选择','从聊天选择文件']);
+    sourceMenu.success({tapIndex:kind==='photo'?0:2});assert.ok(picker);
+    if(kind==='photo')assert.deepEqual(Array.from(picker.sourceType),['camera']);else assert.equal(picker.type,'file');
     await picker.success({tempFiles:[{name:asset.title,path:'/chosen/'+asset.assetId,tempFilePath:'/chosen/'+asset.assetId}]});
     assert.ok(view.data.files.some(f=>f.assetId===String(asset.assetId)));
   }
@@ -110,16 +122,17 @@ function mount(page) {
   const pdf=fixture.assets.find(f=>String(f.contentType||f.mimeType||f.title).match(/pdf/i));assert.ok(photo&&pdf);
   const page=await open('sales','INVITATION');
   const before={revision:page.data.workflow.revision,completedCount:page.data.workflow.completedCount,progressPercent:page.data.workflow.progressPercent};
-  let view=mount(page);await view.ready;assert.ok(view.data.canWrite);
-  view.inputNote({detail:{value:'  与客户沟通时补充图纸  '}});await addFile(view,pdf,'file');await view.saveSupplement();assert.ok(view.data.uncertain);
-  await view.saveSupplement();assert.equal(writes.length,2);assert.equal(writes[0].key,writes[1].key);assert.deepEqual(writes[0].body,writes[1].body);
+  const screen=await runtime.currentPage();
+  let view=await mount(page,screen);await view.ready;assert.ok(view.data.canWrite);
+  view.inputNote({detail:{value:'  与客户沟通时补充图纸  '}});await addFile(view,pdf,'file');await tap(view,'saveSupplement');assert.ok(view.data.uncertain);
+  await tap(view,'saveSupplement');assert.equal(writes.length,2);assert.equal(writes[0].key,writes[1].key);assert.deepEqual(writes[0].body,writes[1].body);
   assert.equal(view.data.rows.filter(r=>r.note==='与客户沟通时补充图纸').length,1);
   const first=view.data.rows.find(r=>r.note==='与客户沟通时补充图纸');assert.ok(first.actorName && first.createdText);
   await view.openAttachment({currentTarget:{dataset:{id:first.id,asset:String(pdf.assetId)}}});
   assert.equal(opened.at(-1),'/paired/'+pdf.assetId);view.detach();
   for(const code of steps.slice(1)) {
     page.selectStep({currentTarget:{dataset:{code}}});assert.equal(page.data.step.code,code);
-    view=mount(page);await view.ready;assert.ok(view.data.canWrite,code);
+    view=await mount(page,screen);await view.ready;assert.ok(view.data.canWrite,code);
     if(code==='INTRODUCTION') {
       await wait(()=>signedInProfile && customerArchive && page.data.form.fields.receptionist && page.data.form.fields.requirements);
       assert.equal(String(signedInProfile.id),String(fixture.sales.userId));
@@ -132,7 +145,7 @@ function mount(page) {
       assert.ok(flat(render(path.join(drawer,'index.wxml'),page.data)).some(n=>n.attrs?.bindtap==='openSource'));
     }
     if(code==='START') {
-      await addFile(view,photo,'photo');await view.saveSupplement();assert.equal(view.data.uncertain,false);
+      await addFile(view,photo,'photo');await tap(view,'saveSupplement');assert.equal(view.data.uncertain,false);
       const field=view.data.rows.find(r=>r.attachments.some(a=>a.assetId===String(photo.assetId)));assert.ok(field);
       await view.openAttachment({currentTarget:{dataset:{id:field.id,asset:String(photo.assetId)}}});
       assert.equal(opened.at(-1),'/paired/'+photo.assetId);
@@ -142,7 +155,7 @@ function mount(page) {
   const latest=await api.get(customer);
   for(const [key,val] of Object.entries(before))assert.equal(latest[key],val,key);
   assert.equal(writes.length,3);
-  const roPage=await open('readonly','INVITATION');view=mount(roPage);await view.ready;assert.equal(view.data.canWrite,false);
+  const roPage=await open('readonly','INVITATION');view=await mount(roPage,await runtime.currentPage());await view.ready;assert.equal(view.data.canWrite,false);
   assert.ok(view.data.rows.some(row=>row.id===first.id));view.inputNote({detail:{value:'只读岗位'}});await view.saveSupplement();assert.equal(writes.length,3);
   await view.openAttachment({currentTarget:{dataset:{id:first.id,asset:String(pdf.assetId)}}});assert.equal(downloads.at(-1).role,'readonly');view.detach();
   await assert.rejects(api.download(customer,'START',String(pdf.assetId)));

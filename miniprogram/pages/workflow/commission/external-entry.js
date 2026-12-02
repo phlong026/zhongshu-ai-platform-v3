@@ -6,6 +6,10 @@ module.exports = page => {
       || page.historyOnly || !['submit', 'progress'].includes(page.view)) return false;
   const value = page.customerId || page.id;
   if (!/^[1-9]\d{0,18}$/.test(String(value || ''))) return false;
-  navigation.open('/pages/external-entrust/index?' + (page.customerId ? 'customerId=' : 'commissionId=') + encodeURIComponent(value), { replace: true });
+  if (page.customerId && (page.view==='submit' || !page.id)) {
+    navigation.open('/pages/customer-flow/index?customerId='+encodeURIComponent(page.customerId)+'&step=QUOTATION', {replace:true});
+  } else {
+    navigation.open('/pages/external-entrust/index?commissionId='+encodeURIComponent(page.id), {replace:true});
+  }
   return true;
 };

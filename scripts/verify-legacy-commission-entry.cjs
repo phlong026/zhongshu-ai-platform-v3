@@ -44,11 +44,11 @@ function fixture(role = 'sales', loggedIn = true) {
     async open(options){page.onLoad(options);await page.onShow();}};
 }
 
-for(const role of ['sales','sales-lead','boss'])test(role+' old submit links use external registration without reading legacy pricing or drafts',async()=>{
+for(const role of ['sales','sales-lead','boss'])test(role+' customer links open quotation while existing commission links keep their records',async()=>{
   for(const options of [{view:'submit',customerId:'90071992547409971'}, {view:'submit',id:'90071992547409971'}, {view:'submit',commissionId:'90071992547409972'}]){
     const h=fixture(role);await h.open(options);
     assert.equal(h.calls.length,0);assert.equal(h.routes.length,1);
-    assert.equal(h.routes[0].url,'/pages/external-entrust/index?'+(options.commissionId?'commissionId=90071992547409972':'customerId=90071992547409971'));
+    assert.equal(h.routes[0].url,options.commissionId?'/pages/external-entrust/index?commissionId=90071992547409972':'/pages/customer-flow/index?customerId=90071992547409971&step=QUOTATION');
     assert.equal(h.page.data.fields.length,0);assert.equal(h.page.data.primary,'');
   }
 });

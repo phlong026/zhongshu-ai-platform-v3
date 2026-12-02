@@ -1,0 +1,43 @@
+<view wx:if="{{step.code==='QUOTATION'&&!showHistory&&quoteDialog}}" class="flow-sheet-mask" catchtap="closeQuoteDialog">
+  <view class="flow-sheet" catchtap="noop">
+    <view class="flow-title-row">
+      <text>{{quoteDialog==='files'?'报价文件':quoteDialog==='systemQuote'?'系统报价':'沟通凭据'}}</text>
+      <button class="flow-link" bindtap="closeQuoteDialog">返回报价</button>
+    </view>
+    <block wx:if="{{quoteDialog==='systemQuote'}}">
+      <block>
+        <view class="flow-section-heading">
+          <text>系统正式报价</text>
+          <button class="flow-link" bindtap="openSalesQuote">办理系统报价 ›</button>
+        </view>
+        <view wx:if="{{form.fields.quoteId}}" class="flow-reference-value">
+          <text>{{form.fields.versionLabel}} · ¥ {{form.fields.amountCents}}</text>
+          <button class="flow-link" bindtap="openLinkedQuote">查看原单</button>
+        </view>
+        <block wx:if="{{step.canWrite}}">
+          <text wx:if="{{quotesLoading}}" class="flow-muted">正在读取本客户的报价</text>
+          <view wx:elif="{{quotesError}}" class="flow-inline-actions">
+            <text class="flow-muted">报价列表读取失败</text>
+            <button class="flow-link" bindtap="loadQuotes">重试</button>
+          </view>
+          <view wx:elif="{{quoteOptions.length}}" class="flow-field">
+            <picker range="{{quoteOptions}}" range-key="label" bindchange="chooseQuote" disabled="{{busy||uploading||uncertain||conflict}}">
+              <view class="flow-input flow-select">{{form.fields.quoteId?'更换正式报价':'选择正式报价'}}<text>⌄</text>
+              </view>
+            </picker>
+          </view>
+          <text wx:elif="{{!form.fields.quoteId}}" class="flow-muted">暂无可关联的系统报价</text>
+          <button wx:if="{{form.fields.quoteId}}" class="flow-link" bindtap="removeQuote" disabled="{{busy||uploading||uncertain||conflict}}">改用外部报价</button>
+        </block>
+      </block>
+    </block>
+    <block wx:else>
+      <scroll-view class="file-list-body" scroll-y enhanced show-scrollbar="{{false}}"><view wx:for="{{form.attachments}}" wx:key="assetId" class="flow-file">
+        <button class="flow-file-name" data-id="{{item.assetId}}" bindtap="previewFile">{{item.title}}</button>
+        <button wx:if="{{step.canWrite}}" class="flow-link" data-id="{{item.assetId}}" bindtap="removeFile">移除</button>
+      </view></scroll-view>
+
+      <button wx:if="{{step.canWrite&&form.attachments.length<10}}" class="add-evidence" bindtap="chooseEvidence">添加文件</button>
+    </block>
+  </view>
+</view>

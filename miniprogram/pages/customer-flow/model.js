@@ -31,6 +31,7 @@ const STEPS = [
     field('quoteId', '正式报价原单', 'hidden'),
     field('amountCents', '正式报价金额', 'money', { unit: '元' }), field('scope', '报价范围', 'textarea'),
     field('versionLabel', '报价版本'), field('result', '沟通结果', 'textarea'), field('communicated', '已向客户说明报价', 'boolean'),
+    field('quoteFileAssetId', '报价文件', 'hidden'), field('quoteFileName', '报价文件名称', 'hidden'),
     field('designFileAssetId', '设计文件', 'hidden'), field('designFileName', '设计文件名称', 'hidden')
   ] },
   { code: 'CONTRACT', name: '合同签约', fields: [] },
@@ -44,6 +45,7 @@ const QUOTE_SNAPSHOT_FIELDS = new Set(['amountCents', 'scope', 'versionLabel']);
 /** 专用资料槽位：05 步设计合同、06 步设计文件。文件引用存在步骤 fields 里，与通用附件列表分开。 */
 const SLOTS = {
   designContract: { code: 'MEASUREMENT', asset: 'designContractAssetId', name: 'designContractName', fallback: '设计合同' },
+  quoteFile: { code: 'QUOTATION', asset: 'quoteFileAssetId', name: 'quoteFileName', fallback: '报价文件' },
   designFile: { code: 'QUOTATION', asset: 'designFileAssetId', name: 'designFileName', fallback: '设计文件' }
 };
 /** 已登记的槽位文件转成附件形状，供预览和历史查看复用附件渲染。 */
@@ -106,11 +108,51 @@ function form(step = {}, currentNextFollowOn) {
     appointmentDate: date(appointment), appointmentTime: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(appointment) ? appointment.slice(11, 16) : '',
     attachments: attachments(step.attachments) };
 }
+const QUOTE_CHOICES = {
+  scope: ['主体施工','主体及装修','设计与施工','其他（填写）'],
+  result: ['已发给客户','已向客户讲解','客户要求调整','其他（填写）']
+};
+function quotationMaterials(form, workflow) {
+  const designId = id(form.fields.designFileAssetId);
+  const designIds = new Set(designId ? [designId] : reusableDesign(workflow).map(file => file.assetId));
+  const prices = form.fields.quoteId ? [id(form.fields.quoteFileAssetId)] : form.attachments.map(file => id(file.assetId));
+  const hasDesign = designIds.size > 0;
+  const hasQuote = prices.some(assetId => assetId && !designIds.has(assetId));
+  const duplicated = !hasQuote && prices.some(assetId => assetId && designIds.has(assetId));
+  return {hasDesign, hasQuote, duplicated};
+}
+function readyToFinish(code, form, workflow) {
+  const f = form.fields;
+  if (!form.occurredOn || !form.nextFollowOn) return false;
+  const present = (...keys) => keys.every(key => String(f[key] || '').trim());
+  switch (code) {
+    case 'INVITATION': return !!(f.contactMethod && f.invitationResult === 'CONFIRMED' && form.appointmentDate && form.appointmentTime);
+    case 'INTRODUCTION': return present('receptionist','requirements','feedback');
+    case 'HOUSE_SELECTION': return f.confirmed && (houseSelection.isCustom(form) ? present('customDirection') : present('selectionResult') && !!(f.referenceCaseId || form.attachments.length));
+    case 'SITE_VISIT': return present('siteName','feedback');
+    case 'MEASUREMENT': return !!(present('address','measurer') && ['width','depth','area'].every(key => Number(f[key]) > 0) && f.checked && form.attachments.length);
+    case 'QUOTATION': {
+      if (workflow?.supportsDirectEngineeringHandover === true) {
+        const {hasDesign,hasQuote}=quotationMaterials(form,workflow);
+        if (!hasDesign || !hasQuote) return false;
+      }
+      return !!(Number(f.amountCents) > 0 && present('versionLabel','result') && f.communicated && (f.quoteId || present('scope') && form.attachments.length));
+    }
+    default: return false;
+  }
+}
+function displayField(row, value) {
+  if (value == null || value === '') return '';
+  if (row.type === 'boolean') return value === true ? '是' : '否';
+  if (row.type === 'pick') return row.options.find(option => option.value === value)?.label || String(value);
+  if (row.type === 'datetime') return String(value).replace('T', ' ').slice(0, 16);
+  return String(value) + (row.unit ? ' ' + row.unit : '');
+}
 function fieldRows(code, value) {
   const linked = code === 'QUOTATION' && id(value.fields.quoteId);
   return houseSelection.fields(definition(code), value).filter(row => row.type !== 'hidden' &&
     (!linked || (!QUOTE_SNAPSHOT_FIELDS.has(row.key) && !['communicated', 'result'].includes(row.key)))).map(row => ({ ...row,
-    value: value.fields[row.key], optionLabel: row.options?.find(o => o.value === value.fields[row.key])?.label || '请选择',
+    value: value.fields[row.key], displayValue: displayField(row, value.fields[row.key]), choices: code === 'QUOTATION' ? QUOTE_CHOICES[row.key] || null : null, optionLabel: row.options?.find(o => o.value === value.fields[row.key])?.label || '请选择',
     optionIndex: Math.max(0, row.options?.findIndex(o => o.value === value.fields[row.key]) || 0) }));
 }
 function payload(code, value, revision) {
@@ -119,6 +161,8 @@ function payload(code, value, revision) {
   const fields = {};
   for (const row of houseSelection.fields(def, value, true)) {
     if (code === 'QUOTATION' && id(value.fields.quoteId) && QUOTE_SNAPSHOT_FIELDS.has(row.key)) continue;
+    if (code === 'QUOTATION' && ['quoteFileAssetId','quoteFileName'].includes(row.key)
+        && !value.fields.quoteFileAssetId && !value.clearQuoteFile) continue;
     const input = value.fields[row.key];
     fields[row.key] = row.type === 'boolean' ? input === true : row.type === 'money' ? toCents(input) : String(input == null ? '' : input).trim();
   }
@@ -186,45 +230,47 @@ function invitationView(step = {}, workflow, now = Date.now()) {
   const due = local ? currentLocal : currentLocal.slice(0, 10);
   return { appointmentText, actualText, overdue: !!(!actualText && appointmentText && appointmentText < due) };
 }
-/** 移交工程任务卡：聚合八步 05/06 步已有资料与委托成果，清单齐了才能提交移交（时序在签约前后、开工之前）。 */
-const HANDOVER_STAGES = { NOT_REGISTERED: ['待登记委托', 'entrust'], EXTERNAL_PENDING: ['等待外部成果', 'entrust'],
-  EXTERNAL_READY: ['待移交工程', 'handover'], HANDOVER_SUBMITTED: ['已提交，待工程接收', 'handover'],
-  HANDOVER_RETURNED: ['已退回，需补充', 'handover'], ACCEPTED: ['工程已接收', ''] };
-function handoverChecklist(workflow, entrust) {
-  const steps = Array.isArray(workflow?.steps) ? workflow.steps : [];
-  const step = code => steps.find(s => s.code === code) || {};
-  const measurement = step('MEASUREMENT'), quotation = step('QUOTATION');
-  const qFields = quotation.fields || {};
-  const result = entrust?.currentResult?.data || {};
-  const items = [
-    { key: 'measurement', label: '测量资料', done: measurement.fields?.checked === true && (measurement.attachments || []).length > 0,
-      detail: measurement.fields?.checked ? '自动带入 05 步' : '05 步完成测量后自动带入' },
-    { key: 'designFile', label: '设计文件', done: !!id(qFields.designFileAssetId), detail: '自动带入 06 步' },
-    { key: 'quote', label: '正式报价', done: !!id(qFields.quoteId),
-      detail: qFields.versionLabel ? '06 步报价原单 ' + qFields.versionLabel : '完成 06 步报价后自动带入' },
-    { key: 'quoteCommunication', label: '报价已沟通', done: qFields.communicated === true,
-      detail: qFields.communicated ? '06 步已记录' : '06 步向客户说明报价后勾选' },
-    { key: 'resultFile', label: '外部设计成果', done: !!id(result.resultAssetId),
-      detail: id(result.resultAssetId) ? '委托成果已登记' : id(qFields.designFileAssetId) ? '可引用 06 步已传设计文件' : '登记成果时上传' },
-    { key: 'drawing', label: '正式施工图', done: !!id(result.drawingAssetId), detail: result.drawingAssetId ? '委托成果已登记' : '登记成果时上传' },
-    { key: 'review', label: '专业审核依据', done: !!id(result.reviewAssetId), detail: result.reviewAssetId ? '委托成果已登记' : '登记成果时上传' }
-  ];
-  const [statusLabel, action] = HANDOVER_STAGES[entrust?.status] || HANDOVER_STAGES.NOT_REGISTERED;
-  return { statusLabel, action, commissionId: id(entrust?.commissionId), items,
-    doneCount: items.filter(item => item.done).length, totalCount: items.length,
-    accepted: entrust?.status === 'ACCEPTED', submitted: ['HANDOVER_SUBMITTED', 'HANDOVER_RETURNED', 'ACCEPTED'].includes(entrust?.status) };
+function reusableDesign(workflow) {
+  const plan = workflow?.steps?.find(step => step.code === 'HOUSE_SELECTION');
+  if (plan?.status !== 'COMPLETED' || !plan.fields?.confirmed || plan.fields.selectionMode === 'EXTERNAL_CUSTOM') return [];
+  return attachments(plan.attachments).filter(file => file.assetId);
 }
-function facts(step) {
+function handoverChecklist(workflow, response) {
+  const step = code => workflow?.steps?.find(row => row.code === code) || {};
+  const quote = step('QUOTATION'), measurement = step('MEASUREMENT');
+  const direct = response?.mode === 'DIRECT';
+  const status = response?.currentPacket?.status || response?.status;
+  const accepted = status === 'ACCEPTED', returned = ['RETURNED','HANDOVER_RETURNED'].includes(status);
+  const submitted = accepted || returned || ['PENDING','HANDOVER_SUBMITTED'].includes(status);
+  const design = direct ? response.designFiles?.length : id(quote.fields?.designFileAssetId) || reusableDesign(workflow).length;
+  const items = [
+    {key:'measurement',label:'测量资料',stepCode:'MEASUREMENT',target:'查看测量',done:measurement.status==='COMPLETED'
+      && measurement.fields?.checked===true && !!measurement.fields?.measurer && !!measurement.attachments?.length
+      && !(response?.missing || []).some(message=>String(message).includes('测量'))},
+    {key:'designFile',label:'设计文件',stepCode:'QUOTATION',target:'查看报价',done:!!design},
+    {key:'quote',label:'报价文件',stepCode:'QUOTATION',target:'查看报价',done:direct ? !!response.quoteFiles?.length : quote.status === 'COMPLETED' && !!(quote.fields?.quoteId ? id(quote.fields.quoteFileAssetId) : quote.attachments?.some(file=>id(file.assetId) && id(file.assetId)!==id(quote.fields?.designFileAssetId)))},
+    {key:'contract',label:'施工合同',done:step('CONTRACT').status === 'COMPLETED'}
+  ].map(row=>({...row,detail:row.done?'已登记':'待补充'}));
+  const statusLabel = accepted?'工程已接收':returned?'已退回，需补充':submitted?'已提交，待工程接收':'待移交工程';
+  return {statusLabel,action:'handover',commissionId:id(response?.legacyCommissionId || response?.commissionId),items,
+    doneCount:items.filter(row=>row.done).length,totalCount:items.length,accepted,submitted};
+}
+function facts(step, workflow = {}) {
   const f = step.fields || {};
   if (step.skipped) return [{label: '跳过原因', value: step.note},
     {label: '经办人', value: f.visitSkip?.actorName || f.visitSkip?.actorUserId},
     {label: '办理时间', value: dateTime(step.completedAt)}];
+  if (step.code === 'CONTRACT' && !step.finished && step.status !== 'COMPLETED' && !f.contractId) {
+    const quote = workflow.steps?.find(item => item.code === 'QUOTATION');
+    return [{ label: '正式报价', value: quote?.status === 'COMPLETED' ? quote.fields?.versionLabel || '已登记' : '待完成报价' },
+      { label: '报价金额', value: quote?.status === 'COMPLETED' && fromCents(quote.fields?.amountCents) ? '¥' + fromCents(quote.fields.amountCents) : '' }];
+  }
   if (step.code === 'CONTRACT') return [{ label: '合同编号', value: f.contractNo || f.contractId },
     { label: '签约日期', value: date(f.signedDate) }, { label: '合同总额', value: fromCents(f.totalCents) ? '¥' + fromCents(f.totalCents) : '' }];
-  if (step.code === 'START') return [{ label: '原委托编号', value: f.commissionId }, { label: '移交版本', value: f.handoverVersion ? 'V' + f.handoverVersion : '' },
+  if (step.code === 'START') return [{ label: '移交版本', value: f.handoverVersion ? 'V' + f.handoverVersion : '' },
     { label: '主工程编号', value: f.projectId }, { label: '实际开工', value: date(f.actualStartAt) },
     { label: '工程负责人', value: f.managerName || (f.managerUserId ? '编号 ' + f.managerUserId : '') }];
   return [];
 }
 function errorText(error) { return String(error && (error.msg || error.message) || '操作未完成，请重试'); }
-module.exports = { houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, handoverChecklist, errorText };
+module.exports = { QUOTE_CHOICES, houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, readyToFinish, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, reusableDesign, quotationMaterials, handoverChecklist, errorText };

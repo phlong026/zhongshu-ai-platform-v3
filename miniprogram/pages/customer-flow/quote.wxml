@@ -1,0 +1,118 @@
+<view class="q-board">
+  <view class="flow-card q-card">
+    <view class="q-row">
+      <text class="q-label">设计文件</text>
+      <text wx:if="{{step.canWrite&&workflow.supportsDirectEngineeringHandover&&!quoteMaterials.hasDesign}}" class="q-needed">待上传</text>
+      <block wx:if="{{form.fields.designFileAssetId}}">
+        <button class="q-file" data-id="{{form.fields.designFileAssetId}}" bindtap="previewFile">{{form.fields.designFileName||'设计文件'}}</button>
+        <button wx:if="{{step.canWrite}}" class="q-action" data-slot="designFile" bindtap="removeSlotFile">移除</button>
+      </block>
+      <picker wx:elif="{{designSources.length}}" range="{{designSources}}" range-key="title" bindchange="previewReusedDesign">
+        <view class="q-file">03 方案 · {{designSources.length}} 份</view>
+      </picker>
+      <button wx:if="{{step.canWrite&&!form.fields.designFileAssetId}}" class="q-action" data-slot="designFile" bindtap="chooseSlotFile">{{designSources.length?'换新版':'＋ 上传'}}</button>
+      <text wx:if="{{!step.canWrite&&!form.fields.designFileAssetId&&!designSources.length}}" class="flow-muted">待上传</text>
+    </view>
+    <view class="q-row">
+      <text class="q-label">报价文件</text>
+      <text wx:if="{{step.canWrite&&workflow.supportsDirectEngineeringHandover&&!quoteMaterials.hasQuote}}" class="q-needed">{{quoteMaterials.duplicated?'需独立原件':'待上传'}}</text>
+      <block wx:if="{{form.fields.quoteId}}">
+        <block wx:if="{{form.fields.quoteFileAssetId}}">
+          <button class="q-file" data-id="{{form.fields.quoteFileAssetId}}" bindtap="previewFile">{{form.fields.quoteFileName||'报价文件'}}</button>
+          <button wx:if="{{step.canWrite}}" class="q-action" data-slot="quoteFile" bindtap="removeSlotFile">移除</button>
+        </block>
+        <button wx:if="{{step.canWrite&&!form.fields.quoteFileAssetId&&workflow.supportsDirectEngineeringHandover}}" class="q-action" data-slot="quoteFile" bindtap="chooseSlotFile">＋ 上传</button>
+        <text wx:if="{{!step.canWrite&&!form.fields.quoteFileAssetId}}" class="flow-muted">待上传</text>
+      </block>
+      <block wx:else>
+        <button wx:if="{{form.attachments.length===1}}" class="q-file" data-id="{{form.attachments[0].assetId}}" bindtap="previewFile">{{form.attachments[0].title}}</button>
+          <button wx:elif="{{form.attachments.length}}" class="q-file" data-dialog="files" bindtap="showQuoteDialog">{{form.attachments[0].title}} · {{form.attachments.length}}份</button>
+          <button wx:if="{{step.canWrite&&form.attachments.length===1}}" class="q-action" data-id="{{form.attachments[0].assetId}}" bindtap="removeFile">移除</button>
+        <button wx:if="{{step.canWrite&&form.attachments.length<10}}" class="q-action" bindtap="chooseEvidence">＋ 上传</button>
+        <text wx:if="{{!step.canWrite&&!form.attachments.length}}" class="flow-muted">待上传</text>
+      </block>
+    </view>
+  </view>
+  <view class="flow-card q-card">
+    <view class="q-pair">
+      <view class="q-row">
+        <text class="q-label">金额（元）</text>
+        <block wx:if="{{!step.canWrite||form.fields.quoteId}}">
+          <text class="q-value" bindtap="openValue" data-label="金额（元）" data-value="{{form.fields.amountCents}}">{{form.fields.amountCents||'—'}}</text>
+        </block>
+        <input wx:else class="q-input" data-key="amountCents" value="{{form.fields.amountCents}}" maxlength="20" type="digit" placeholder="金额" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
+      </view>
+      <view class="q-row">
+        <text class="q-label">版本</text>
+        <block wx:if="{{!step.canWrite||form.fields.quoteId}}">
+          <text class="q-value" bindtap="openValue" data-label="版本" data-value="{{form.fields.versionLabel}}">{{form.fields.versionLabel||'—'}}</text>
+        </block>
+        <input wx:else class="q-input" data-key="versionLabel" value="{{form.fields.versionLabel}}" maxlength="1000" placeholder="填写" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
+      </view>
+    </view>
+    <view class="q-row">
+      <text class="q-label">报价范围</text>
+      <block wx:if="{{!step.canWrite||form.fields.quoteId}}">
+        <text class="q-value" bindtap="openValue" data-label="报价范围" data-value="{{form.fields.scope}}">{{form.fields.scope||'—'}}</text>
+      </block>
+      <picker wx:elif="{{!expanded.scope}}" range="{{quoteChoices.scope}}" data-key="scope" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
+        <view class="q-value">{{form.fields.scope||'请选择'}} ﹀</view>
+      </picker>
+      <textarea wx:else auto-height="{{true}}" class="q-input" data-key="scope" value="{{form.fields.scope}}" maxlength="1000" placeholder="填写" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
+    </view>
+    <view class="q-pair">
+      <view class="q-row">
+        <text class="q-label">沟通日期</text>
+        <picker mode="date" end="{{todayStr}}" data-key="occurredOn" value="{{form.occurredOn}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
+          <view class="q-value">{{form.occurredOn||'选择日期'}} ﹀</view>
+        </picker>
+      </view>
+      <view class="q-row">
+        <text class="q-label">下次跟进</text>
+        <picker mode="date" start="{{todayStr}}" data-key="nextFollowOn" value="{{form.nextFollowOn}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
+          <view class="q-value">{{form.nextFollowOn||'选择日期'}} ﹀</view>
+        </picker>
+      </view>
+    </view>
+    <view class="q-row">
+      <text class="q-label">沟通结果</text>
+      <block wx:if="{{form.fields.quoteId&&step.canWrite}}">
+        <picker range="{{linkedQuoteResults}}" bindchange="pickQuoteResult">
+          <view class="q-value">{{form.fields.result||'请选择'}} ﹀</view>
+        </picker>
+      </block>
+      <block wx:else>
+        <block wx:if="{{!step.canWrite}}">
+          <text class="q-value" bindtap="openValue" data-label="沟通结果" data-value="{{form.fields.result}}">{{form.fields.result||'—'}}</text>
+        </block>
+        <picker wx:elif="{{!expanded.result}}" range="{{quoteChoices.result}}" data-key="result" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
+          <view class="q-value">{{form.fields.result||'请选择'}} ﹀</view>
+        </picker>
+        <textarea wx:else auto-height="{{true}}" class="q-input" data-key="result" value="{{form.fields.result}}" maxlength="1000" placeholder="填写" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
+      </block>
+    </view>
+    <view class="q-row">
+      <text class="q-label">已向客户说明</text>
+      <switch wx:if="{{step.canWrite&&!form.fields.quoteId}}" data-key="communicated" checked="{{form.fields.communicated}}" bindchange="toggle" color="#82522e" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
+      <text wx:else class="q-value">{{form.fields.communicated?'是':'否'}}</text>
+    </view>
+    <view class="q-row">
+      <text class="q-label">办理说明</text>
+      <textarea wx:if="{{step.canWrite}}" auto-height="{{true}}" class="q-input" data-key="note" maxlength="4000" value="{{form.note}}" bindinput="input" placeholder="选填" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
+      <text wx:else class="q-value" bindtap="openValue" data-label="办理说明" data-value="{{form.note}}">{{form.note||'—'}}</text>
+    </view>
+  </view>
+  <view class="q-tools">
+    <button class="q-action" data-dialog="systemQuote" bindtap="showQuoteDialog">系统报价</button>
+    <button class="q-action" bindtap="openBudget">快速测算</button>
+    <button class="q-action" bindtap="openPaymentDraft">付款草案</button>
+    
+  </view>
+  <view wx:if="{{correcting||form.fields.quoteId||uploading||uploadFailed}}" class="q-tools">
+    
+    <button wx:if="{{form.fields.quoteId}}" class="q-action" data-dialog="evidence" bindtap="showQuoteDialog">沟通凭据（{{form.attachments.length}}）</button>
+    <button wx:if="{{uploadFailed}}" class="q-action" bindtap="retryUpload">重试上传</button>
+    <button wx:if="{{uploadRestartAllowed}}" class="q-action" bindtap="restartUpload">重新上传</button>
+    <button wx:if="{{uploadFailed}}" class="q-action" bindtap="discardUpload">取消上传</button>
+  </view>
+</view>

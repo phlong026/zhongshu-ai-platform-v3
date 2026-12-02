@@ -451,12 +451,12 @@ test('real WXML has explicit form lengths, date ceilings, typed result slots and
 test('legacy business deep links route to new module without loading old prerequisites; history flag cannot perform writes', async () => {
   const opened = [], redirect = load('miniprogram/pages/workflow/commission/external-entry.js', { '../../../utils/page-navigation': { open: (...args) => opened.push(args) } });
   const page = { post: () => ({ orgType: 'store', roleCode: 'sales' }), view: 'submit', customerId: '900719925474099999', id: '' };
-  assert.equal(redirect(page), true); assert.deepEqual(copy(opened[0]), ['/pages/external-entrust/index?customerId=900719925474099999', { replace: true }]);
+  assert.equal(redirect(page), true); assert.deepEqual(copy(opened[0]), ['/pages/customer-flow/index?customerId=900719925474099999&step=QUOTATION', { replace: true }]);
   page.view = 'progress'; page.customerId = ''; page.id = '91'; assert.equal(redirect(page), true); assert.match(opened[1][0], /commissionId=91$/);
   page.historyOnly = true; assert.equal(redirect(page), false); page.historyOnly = false; page.view = 'receipt'; assert.equal(redirect(page), false);
   let definition; load('miniprogram/pages/workflow/commission/index.js', { '../../../utils/view-container': { makeFormHandlers: () => ({}) }, './external-entry': redirect }, { Page: value => definition = value });
   let legacyRead = 0; const entry = { ...definition, ...page, view: 'submit', customerId: '42', historyOnly: false, refresh: () => legacyRead++ };
-  entry.onShow(); assert.equal(legacyRead, 0); assert.equal(opened.at(-1)[0], '/pages/external-entrust/index?customerId=42');
+  entry.onShow(); assert.equal(legacyRead, 0); assert.equal(opened.at(-1)[0], '/pages/customer-flow/index?customerId=42&step=QUOTATION');
   const historic = { ...definition, data: copy(definition.data), setData(patch) { Object.assign(this.data, patch); } }; historic.onLoad({ view: 'submit', commissionId: '91', history: '1' });
   assert.equal(historic.view, 'progress'); historic.action = 'commission-submit'; await historic.submit(); await historic.returnPacket(); assert.equal(historic.data.busy, false);
 });

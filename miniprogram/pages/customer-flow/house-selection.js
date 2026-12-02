@@ -21,7 +21,11 @@ function update(previous, next) {
     if (previous.fields.confirmed) next.occurredOn = '';
     return;
   }
-  if (!isCustom(next)) return;
+  if (!isCustom(next)) {
+    if (previous.fields.confirmed && (['versionLabel', 'selectionResult', 'referenceCaseId'].some(key => previous.fields[key] !== next.fields[key])
+        || JSON.stringify(previous.attachments) !== JSON.stringify(next.attachments))) next.fields.confirmed = false;
+    return;
+  }
   if (previous.fields.confirmed && previous.fields.customDirection.trim() !== next.fields.customDirection.trim()) {
     next.fields.confirmed = false;
     next.occurredOn = '';

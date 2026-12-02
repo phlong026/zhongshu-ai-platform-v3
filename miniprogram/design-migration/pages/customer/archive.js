@@ -8,17 +8,17 @@ const sha = require('../../utils/sha256');
 
 protectedPage({
   data: { rows: [], rowCount: 0, keyword: '', loading: false, busy: false, error: '', hasMore: false,
-    selected: '', saved: false, forCommission: false },
+    selected: '', saved: false, forQuotation: false },
   onLoad(q) {
     this._token = session.captureSession();
     this._project = id(q.projectId); this._version = id(q.resultVersionId);
     this._budget = id(q.budgetId); this._revision = id(q.revisionId);
     this._kind = q.kind === 'ELEVATION' ? 'FACADE' : 'PLAN';
-    this.setData({ forCommission: q.next === 'commission' && !!this._budget });
+    this.setData({ forQuotation: ['quotation','commission'].includes(q.next) && !!this._budget });
     if (!this._budget && (!this._project || !this._version)) {
       this.setData({ error: '方案编号无效，请返回结果页重新进入' }); return;
     }
-    if (this.data.forCommission && id(q.customerId)) this.inheritCustomer(q.customerId);
+    if (this.data.forQuotation && id(q.customerId)) this.inheritCustomer(q.customerId);
     else this.load(true);
   },
   async inheritCustomer(customerId) {
@@ -34,7 +34,7 @@ protectedPage({
       // Carry the verified customer, but archive only after the user confirms this screen.
     } catch(e) {
       if (!current()) return;
-      this.setData({loading:false,error:'原客户暂不可用，请重新选择委托客户'});
+      this.setData({loading:false,error:'原客户暂不可用，请重新选择客户'});
       return this.load(true);
     }
   },
@@ -74,7 +74,7 @@ protectedPage({
   async save() {
     if (!this.current() || this.data.busy || !id(this.data.selected)
         || !this.data.rows.some(row => String(row.id) === this.data.selected)) return;
-    if (this.data.saved) { if (this.data.forCommission) this.openCommission(); return; }
+    if (this.data.saved) { if (this.data.forQuotation) this.openQuotation(); return; }
     const customer = this.data.selected;
     const body = this._budget ? { customerId: customer, budgetId: this._budget, revisionId: this._revision }
       : { customerId: customer, kind: this._kind, resultVersionId: this._version };
@@ -87,24 +87,22 @@ protectedPage({
       const result = this._budget ? await http.post('/franchise/design/flow-budget-archive', body, { 'Idempotency-Key': key })
         : await design.projects.saveToCustomer(this._project, body, key);
       if (!this.current()) return;
-      if (this.data.forCommission && (!result || !id(String(result.schemeId)) || !Number.isInteger(result.version) || result.version < 1))
+      if (this.data.forQuotation && (!result || !id(String(result.schemeId)) || !Number.isInteger(result.version) || result.version < 1))
         throw Error('预算归档结果未确认，请重试');
       this._savedCustomer = customer;
       this.setData({ busy: false, saved: true });
-      if (this.data.forCommission) this.openCommission();
+      if (this.data.forQuotation) this.openQuotation();
       else wx.showToast({ title: '已发送至客户', icon: 'success' });
     } catch (e) {
       if (this.current()) this.setData({ busy: false, error: e.msg || e.message || '发送失败，可重试同一请求' });
     }
   },
-  openCommission() {
+  openQuotation() {
     if (!this.current() || this.data.busy || !this.data.saved || this._savedCustomer !== this.data.selected) return;
     this.setData({ busy: true, error: '' });
-    const customer = this.data.rows.find(row => String(row.id) === this._savedCustomer);
-    wx.navigateTo({ url: '/pages/workflow/commission/index?view=submit&customerId=' + encodeURIComponent(this._savedCustomer)
-      + (customer && customer.name ? '&customerName=' + encodeURIComponent(customer.name) : ''),
+    wx.navigateTo({ url: '/pages/customer-flow/index?customerId=' + encodeURIComponent(this._savedCustomer) + '&step=QUOTATION',
       success: () => { if (this.current()) this.setData({ busy: false }); },
-      fail: () => { if (this.current()) this.setData({ busy: false, error: '委托页面未打开，请重试；预算已发送至所选客户' }); }
+      fail: () => { if (this.current()) this.setData({ busy: false, error: '报价页面未打开，请重试；预算已发送至所选客户' }); }
     });
   },
   back() { wx.navigateBack(); }

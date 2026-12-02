@@ -8,7 +8,7 @@ const { commandKey } = require('../../../utils/platform-crm');
 // A lost receipt is retried with its original body even when the same stage is reopened.
 const commands = new Map();
 const empty = () => ({ rows: [], more: false, loading: false, loadError: '', canWrite: false,
-  note: '', files: [], saving: false, uncertain: false, uploading: false, uploadName: '', uploadError: '',
+  note: '', files: [], picking: false, saving: false, uncertain: false, uploading: false, uploadName: '', uploadError: '',
   retryUploadAllowed: false, writeError: '', previewError: '' });
 const denied = error => error?.postInvalid || [401, 403, 404, 1110000000, 1110000001].includes(Number(error?.code));
 const uncertain = error => {
@@ -30,7 +30,7 @@ function savedRow(row, customer, code) {
 
 Component({
   properties: { customerId: String, stepCode: String },
-  data: empty(),
+  data: {...empty(),expanded:false},
   observers: { 'customerId, stepCode': function() { if (this._mounted) return this.refresh(); } },
   lifetimes: {
     attached() { this._mounted = true; this._visible = true; return this.refresh(); },
@@ -41,6 +41,9 @@ Component({
     hide() { this._visible = false; this._read = this._preview = null; this.setData({rows:[], canWrite:false, previewError:''}); }
   },
   methods: {
+    toggleExpanded() {
+      this.setData({expanded:!this.data.expanded});
+    },
     same(context) {
       return !!context && this._mounted && identity() === context.identity && model.id(this.data.customerId) === context.customer
         && this.data.stepCode === context.code && this._context === context;
@@ -54,9 +57,9 @@ Component({
       if (!this._drafts || user !== this._context?.identity || customer !== this._context?.customer) this._drafts = new Map();
       for (const [id, cmd] of commands) if (cmd.identity !== user) commands.delete(id);
       this._context = {key,identity:user,customer,code};
-      this._read = this._preview = this._watch = null;
+      this._choice = this._read = this._preview = this._watch = null;
       this._page = 0;
-      this.setData(empty());
+      this.setData({...empty(),expanded:false});
       return this._context;
     },
     draft(context) {
@@ -73,7 +76,7 @@ Component({
     },
     clearAccess(context) {
       if (context) { commands.delete(context.key); this._drafts?.delete(context.code); }
-      this._preview = this._read = this._watch = null;
+      this._choice = this._preview = this._read = this._watch = null;
       this.setData(empty());
     },
     refresh() { return this.loadPage(1); },
@@ -116,20 +119,46 @@ Component({
       const draft=this.draft(context);draft.note=String(e.detail.value || '').slice(0,4000);
       this.setData({note:draft.note,writeError:''});
     },
-    chooseAttachment(e) {
-      const context=this._context;
-      if (!this.mayEdit(context)) return;
-      const draft=this.draft(context), count=Math.min(9,20-draft.files.length);
-      if (count<=0 || draft.queue.length) return;
-      const options={count,success:result=>{
-        if (!this.same(context) || !this._drafts || this._drafts.get(context.code)!==draft || commands.has(context.key)) return;
-        for (const file of (result.tempFiles || []).slice(0,count)) draft.queue.push({file});
+    chooseAttachment() {
+      const context = this._context;
+      if (!this.mayEdit(context) || this._choice) return;
+      const draft = this.draft(context);
+      const count = Math.min(9, 20 - draft.files.length);
+      if (count <= 0 || draft.queue.length) return;
+
+      const choice = this._choice = {context};
+      this.setData({picking:true,writeError:''});
+      const current = () => this._choice === choice && this.same(context)
+        && this._drafts?.get(context.code) === draft && !commands.has(context.key);
+      const finish = () => {
+        if (this._choice !== choice) return;
+        this._choice = null;
+        if (this.same(context)) this.setData({picking:false});
+      };
+      const fail = error => {
+        if (current() && this.visible(context) && !/cancel/i.test(error?.errMsg || '')) {
+          this.setData({writeError:'选择资料失败，请重试'});
+        }
+        finish();
+      };
+      const selected = result => {
+        if (!current()) { finish(); return; }
+        const remaining = Math.max(0, Math.min(count, 20 - draft.files.length - draft.queue.length));
+        for (const file of (result.tempFiles || []).slice(0,remaining)) draft.queue.push({file});
+        finish();
         if (this._visible && this.data.canWrite) return this.retryUpload();
-      }, fail:error=>{
-        if (this.visible(context) && !/cancel/i.test(error.errMsg || '')) this.setData({writeError:'选择资料失败，请重试'});
-      }};
-      if (e.currentTarget.dataset.kind==='photo') wx.chooseMedia({...options,mediaType:['image'],sourceType:['album','camera']});
-      else wx.chooseMessageFile({...options,type:'file',extension:['pdf','jpg','jpeg','png']});
+      };
+      wx.showActionSheet({
+        itemList:['拍照','从相册选择','从聊天选择文件'],
+        success: ({tapIndex}) => {
+          if (!current() || !this.mayEdit(context)) { finish(); return; }
+          const options = {count,success:selected,fail};
+          if (tapIndex === 2) wx.chooseMessageFile({...options,type:'file',extension:['pdf','jpg','jpeg','png']});
+          else if (tapIndex === 0 || tapIndex === 1) wx.chooseMedia({...options,mediaType:['image'],sourceType:[tapIndex === 0 ? 'camera' : 'album']});
+          else finish();
+        },
+        fail
+      });
     },
     async retryUpload() {
       const context=this._context;
@@ -171,7 +200,7 @@ Component({
       this.projectDraft(context);
     },
     saveSupplement() {
-      const context=this._context;if (!this.visible(context) || !this.data.canWrite) return;
+      const context=this._context;if (!this.visible(context) || !this.data.canWrite || this._choice) return;
       let cmd=commands.get(context.key);
       if (!cmd) {
         const draft=this.draft(context);if(draft.queue.length || draft.uploading)return;
