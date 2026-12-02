@@ -8,7 +8,7 @@
         <text class="flow-checklist-label">{{item.label}}</text>
         <text class="flow-checklist-detail">{{item.detail}}</text>
       </view>
-      <text class="flow-muted">清单齐备后提交移交，工程接收后自动建档并点亮开工大吉。</text>
+      <text class="flow-muted">客户确认凭据在移交页核对。工程接收是建档，不是实际开工。</text>
       <view class="flow-inline-actions"><button class="flow-secondary" bindtap="openHandoverCard" disabled="{{busy||uploading||uncertain||handoverCard.accepted}}">{{handoverCard.accepted?'工程已接收':handoverCard.submitted?'查看移交':handoverCard.action==='handover'?'办理移交':'去登记委托与成果'}}</button></view>
     </view>
     <view wx:elif="{{handoverError}}" class="flow-inline-actions"><text class="flow-muted">{{handoverError}}</text><button class="flow-link" bindtap="retryHandover">重试</button></view>

@@ -432,6 +432,20 @@ test('05测量直达外部委托，06改为移交任务卡聚合资料并跳转�
   start.state.steps[7].fields.projectId = '77'; await start.page.load(); await tick(); start.page.openSource(); assert.equal(start.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
 });
 
+test('07 合同签约缺委托资料时，移交卡直达同一客户登记且不保存本步', async () => {
+  const h = harness({ step: 'CONTRACT' });
+  await h.open(); await tick();
+  assert.equal(h.page.data.handoverCard.statusLabel, '待登记委托');
+  const { render } = require('./role-page-runtime.cjs');
+  const flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
+  const controls = flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), h.page.data));
+  assert.ok(controls.some(node => node.attrs?.bindtap === 'openHandoverCard'));
+  assert.ok(controls.some(node => /工程接收是建档，不是实际开工/.test(node.text || '')));
+  h.page.openHandoverCard();
+  assert.equal(h.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
+  assert.equal(h.callsFor('save').length + h.callsFor('complete').length, 0);
+});
+
 test('移交任务卡按委托状态跳转，失败可重试，已接收不再跳转', async () => {
   const ready = harness({ step: 'QUOTATION', api: { entrust: async () => ({ status: 'EXTERNAL_READY', commissionId: '9007199254740991234',
     currentResult: { version: 1, data: { resultAssetId: '11', drawingAssetId: '12', reviewAssetId: '13' }, attachments: [] } }) } });

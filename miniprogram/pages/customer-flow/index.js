@@ -433,7 +433,7 @@ Page({
     }
   },
   openEntrust() {
-    if (['MEASUREMENT', 'QUOTATION', 'START'].includes(this.selectedCode)) this.openRelated('/pages/external-entrust/index?customerId=' + encodeURIComponent(this.customerId));
+    if (['MEASUREMENT', 'QUOTATION', 'CONTRACT', 'START'].includes(this.selectedCode)) this.openRelated('/pages/external-entrust/index?customerId=' + encodeURIComponent(this.customerId));
   },
   openPaymentDraft() {
     if (this.selectedCode === 'QUOTATION') this.openRelated('/pages/workflow/payment-plan/index?customerId=' + encodeURIComponent(this.customerId) + '&draft=1');
