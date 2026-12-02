@@ -20,10 +20,11 @@ function harness(options = {}) {
   let definition, generation = 1, token = 'token', key = 0;
   let post = { postId: '7', orgId: '9', orgType: 'store', roleCode: options.role || 'finance', permissions: options.permissions };
   const h = { state: plan(options.state), calls: [], navigations: [], toasts: [], overrides: options.api || {} };
-  const api = Object.fromEntries(['get', 'prepare', 'save', 'create', 'versions', 'draft', 'saveDraft'].map(name => [name, async (...args) => {
+  const api = Object.fromEntries(['get', 'prepare', 'workflow', 'save', 'create', 'versions', 'draft', 'saveDraft', 'sign'].map(name => [name, async (...args) => {
     h.calls.push({ name, args: copy(args) });
     if (h.overrides[name]) return h.overrides[name](...args);
     if (name === 'get') return copy(h.state);
+    if (name === 'workflow') return {customerId:'42',companyId:'9',customerName:'本店客户',steps:[]};
     if (name === 'draft') return copy(h.draftState || { customerId: '42', revision: 0, totalCents: null, stages: [], note: '' });
     if (name === 'saveDraft') {
       const body = args[1]; let allocated = 0;
@@ -41,13 +42,16 @@ function harness(options = {}) {
   const file = path.join(root, 'miniprogram/pages/workflow/payment-plan/index.js'), real = createRequire(file);
   const mocks = {
     '../../../api/http': http, '../../../api/auth': { currentApiPost: () => post },
+    '../../../utils/contract-upload': { run: (...args) => h.upload(...args) },
+    '../../../utils/customer-journey-return': { returnToHandover: id => h.navigations.push({handover:id}) },
     '../../../utils/api-scope': () => JSON.stringify([generation, post?.postId, post?.orgId]),
     '../../../utils/page-navigation': { open: url => h.navigations.push({ url }), back: options => h.navigations.push({ back: options }) },
     '../../../utils/platform-crm': { commandKey: prefix => prefix + '-' + ++key }, './api': api
   };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), { Page: value => definition = value,
     require: name => name in mocks ? mocks[name] : real(name), console,
-    wx: { showToast: value => h.toasts.push(value), showModal: value => h.modal = value }
+    getCurrentPages: () => options.stack || [],
+    wx: { showToast: value => h.toasts.push(value), showModal: value => h.modal = value, chooseMessageFile: value => h.selectedFile = value }
   }, { filename: file });
   const page = h.page = { ...definition, data: copy(definition.data), setData(patch) { Object.assign(this.data, copy(patch)); } };
   page.onLoad(options.route || (options.create ? { customerId: '42' } : { contractId: '91' }));
@@ -403,7 +407,7 @@ test('原合同页新建与已有计划入口均指向动态页，保留原需�
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), { Page: p => definition = p, require: name => { if (!(name in mocks)) throw Error(name); return mocks[name]; }, console, wx: {} });
   const page = { ...definition, id: '42', __post: { roleCode: 'sales' }, data: { requirementsStatus: 'ready', salesContracts: [{ id: '91' }] }, setData(patch) { Object.assign(this.data, patch); } };
   page.openContractForm(); page.openPaymentPlan(tap({ id: '91' })); page.openPaymentPlan(tap({ id: '92' }));
-  assert.deepEqual(nav, ['/pages/workflow/payment-plan/index?customerId=42', '/pages/workflow/payment-plan/index?contractId=91']);
+  assert.deepEqual(nav, ['/pages/workflow/payment-plan/index?customerId=42&mode=sign', '/pages/workflow/payment-plan/index?contractId=91']);
   page.data.requirementsStatus = 'loading'; page.platformSubmitContract(); assert.equal(nav.length, 2);
   page.data.requirementsStatus = 'ready'; page.__post.roleCode = 'owner'; page.openContractForm(); assert.equal(nav.length, 2);
 });
@@ -474,4 +478,131 @@ test('草案API使用独立GET/PUT与原幂等键，不发送合同命令', asyn
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), { module, require: name => name.endsWith('/http') ? http : {} });
   await module.exports.draft('900719925474099999'); await module.exports.saveDraft('900719925474099999', { revision: 2, note: '约定' }, 'draft-same-key');
   assert.deepEqual(calls, [['get', '/franchise/sales/customers/900719925474099999/payment-plan-draft'], ['put', '/franchise/sales/customers/900719925474099999/payment-plan-draft', { revision: 2, note: '约定' }, { 'Idempotency-Key': 'draft-same-key' }]]);
+});
+
+const signingRoute = { mode: 'sign', customerId: '42' };
+const signed = body => ({ contractId: '91', revision: body.revision + 1, status: 'SIGNED',
+  signedDate: body.signedDate, assetId: body.assetId });
+function attachSignature(h) {
+  h.page.setSignatureDate({ detail: { value: '2026-11-20' } });
+  h.page.setData({ signatureAsset: '900719925474099999', signatureName: '原件.pdf', signatureDirty: true });
+}
+function fillNewPlan(h) {
+  h.page.input(event('total', '100')); h.page.input(event('amount', '100', 'new-1'));
+  h.page.trigger({ currentTarget: { dataset: { row: 'new-1' } }, detail: { value: '0' } });
+}
+test('07 无报价姓名时校验客户，查询失败或客户不符可重新加载', async () => {
+  const h = harness({role:'sales', route:signingRoute, api:{
+    prepare:async () => ({contracts:[], requirements:[], quotes:[]}),
+    workflow:async () => { throw Error('网络暂不可用'); }
+  }});
+  await h.open();
+  assert.equal(h.page.data.ready, false);
+  assert.match(h.page.data.error, /客户姓名读取失败/);
+  h.overrides.workflow = async () => ({customerId:'43',companyId:'9',customerName:'其他客户',steps:[]});
+  await h.page.load();
+  assert.equal(h.page.data.ready, false);
+  assert.match(h.page.data.error, /当前客户不匹配/);
+  delete h.overrides.workflow;
+  await h.page.load();
+  assert.equal(h.page.data.ready, true);
+  assert.equal(h.page.data.customerName, '本店客户');
+});
+
+test('07 可带入本客户第06步已完成的外部报价金额，待定报价留空', async () => {
+  for (const status of ['COMPLETED','DRAFT']) {
+    const h = harness({role:'sales',route:signingRoute,api:{
+      workflow:async () => ({customerId:'42',companyId:'9',customerName:'本店客户',
+        steps:[{code:'QUOTATION',status,fields:{amountCents:'28000000',versionLabel:'V2'}}]})
+    }});
+    await h.open();
+    assert.equal(h.page.data.form.total, status==='COMPLETED'?'280000.00':'');
+    assert.equal(h.page.data.form.rows[0].amount,'');
+    assert.equal(h.callsFor('create').length,0);
+  }
+});
+
+test('07 只有客户编号时续办当前待签合同，原计划和金额无需重录，真实签约回到该客户工程移交', async () => {
+  const h = harness({ role: 'sales', route: signingRoute, api: {
+    prepare: async () => ({ contracts: [{ contract: { id: '91', customerId: '42', status: 'WAIT_SIGN' } }] }),
+    sign: async (id, body) => signed(body)
+  } });
+  await h.open(); assert.equal(h.page.contractId, '91'); assert.equal(h.page.data.editing, true);
+  assert.equal(h.page.data.form.total, '100.00'); assert.equal(h.page.data.summary.rows.length, 2);
+  const confirm = h.nodes().find(n => n.attrs?.bindtap === 'submitSignature');
+  assert.match(flatten([confirm]).map(node => node.text || '').join(''), /确认签约，去移交/); await h.page.submitSignature();
+  assert.match(h.page.data.error, /实际签约日期/); assert.equal(h.callsFor('sign').length, 0);
+  attachSignature(h); await h.page.submitSignature();
+  assert.deepEqual(h.callsFor('sign')[0].args.slice(0,2), ['91',{revision:3,signedDate:'2026-11-20',assetId:'900719925474099999'}]);
+  assert.equal(h.callsFor('create').length,0); assert.equal(h.callsFor('save').length,0);
+  assert.deepEqual(h.navigations,[{handover:'42'}]);
+});
+test('07 首次创建及签约响应丢失，两个命令各自重用原请求且签约只使用已确认版本', async () => {
+  let creates=0, signs=0;
+  const h = harness({ role:'sales', route: signingRoute, api:{
+    create: async () => { if (++creates===1) throw {code:-1}; return {contractId:'91',revision:1,confirmedRevision:1,status:'WAIT_SIGN'}; },
+    sign: async (id,body) => { if (++signs===1) throw {code:-1}; return signed(body); }
+  } });
+  await h.open(); fillNewPlan(h); attachSignature(h); await h.page.submitSignature();
+  assert.equal(h.page.data.uncertain,true); assert.equal(signs,0);
+  h.page.onHide(); await h.open(); await h.page.runPending();
+  assert.equal(h.page.data.uncertain,true); assert.equal(creates,2); assert.equal(signs,1);
+  assert.deepEqual(h.callsFor('create')[0].args,h.callsFor('create')[1].args);
+  assert.ok(!('signedDate' in h.callsFor('create')[0].args[0]));
+  h.page.setSignatureDate({detail:{value:'2026-11-21'}}); await h.page.runPending();
+  assert.equal(creates,2); assert.equal(signs,2); assert.deepEqual(h.callsFor('sign')[0].args,h.callsFor('sign')[1].args);
+  assert.equal(h.callsFor('sign')[1].args[1].revision,1); assert.deepEqual(h.navigations,[{handover:'42'}]);
+});
+test('07 付款版本受并发修改时保留表单并要求重新核对，绝不自动改用新版本签约', async () => {
+  const h = harness({role:'sales',route:{...signingRoute,contractId:'91',focus:'paymentPlan'},api:{
+    save: async () => ({contract:{id:'91',status:'WAIT_SIGN',revision:5},confirmedRevision:4})
+  }});
+  await h.open(); assert.equal(h.page.data.panel,'payment'); attachSignature(h);
+  h.page.input(event('label','变更期次','900719925474099991')); h.page.input(event('reason','客户确认调整'));
+  await h.page.submitSignature(); assert.equal(h.page.data.conflict,true); assert.equal(h.callsFor('save').length,1);
+  assert.equal(h.callsFor('sign').length,0); assert.deepEqual(h.navigations,[]);
+});
+test('07 从客户入口打开已签合同为只读，链接客户不匹配、错误签约回执均不能跳转', async () => {
+  const h=harness({role:'sales',route:signingRoute,api:{prepare:async()=>({contracts:[{contract:{id:'91',customerId:'42',status:'SIGNED'}}]})}});
+  h.state.contract.status='SIGNED'; await h.open(); assert.equal(h.page.data.editing,false); await h.page.submitSignature();
+  assert.equal(h.callsFor('create').length,0); assert.ok(h.nodes().some(n=>n.attrs?.bindtap==='openEvidence'));
+  const wrong=harness({role:'sales',route:{...signingRoute,customerId:'43',contractId:'91'}});
+  await wrong.open(); assert.equal(wrong.page.data.ready,false); assert.match(wrong.page.data.error,/不匹配/);
+  const other=harness({role:'sales',route:{...signingRoute,contractId:'91'},api:{sign:async(id,body)=>({...signed(body),assetId:'89'})}});
+  await other.open(); attachSignature(other); await other.page.submitSignature();
+  assert.deepEqual(other.navigations,[]); assert.equal(other.page.data.conflict,true);
+});
+test('付款草案保存完成按发起步骤返回，不新建合同、不自动签约', async()=>{
+  for(const step of ['CONTRACT','QUOTATION']){
+    const h=harness({role:'sales',route:{draft:'1',customerId:'42',fromStep:step},
+      stack:[{route:'pages/customer-flow/index',customerId:'42',selectedCode:step},{}]});
+    await h.open(); fillNewPlan(h); h.page.input(event('reason','客户确认约定')); await h.page.submit();
+    assert.deepEqual(copy(h.navigations),[{back:{skipLocal:true,fallback:'/pages/customer-flow/index?customerId=42&step='+step}}]);
+    assert.equal(h.callsFor('saveDraft').length,1); assert.equal(h.callsFor('create').length+h.callsFor('sign').length,0);
+  }
+});
+
+test('未改动的历史三期允许保留零额未约定节点，改约仍逐期校验', async () => {
+  const h = harness({role:'sales', route:{...signingRoute,contractId:'91'},api:{sign:async(id,body)=>signed(body)}});
+  h.state.stages[0].amountCents=10000; h.state.stages[1].amountCents=0; h.state.stages[1].trigger='MANUAL';
+  await h.open(); attachSignature(h); await h.page.submitSignature();
+  assert.equal(h.callsFor('save').length,0); assert.equal(h.callsFor('sign').length,1);
+  const changed=copy(h.page.data.form); assert.match(model.signedPlanIssue(changed,false).message,/第2期/);
+});
+test('移交与草案同时标记来源时回到发起步骤，栈中的其他客户不会被唤起',async()=>{
+  const h=harness({role:'sales',route:{draft:'1',customerId:'42',fromStep:'CONTRACT',fromHandover:'42'},
+    stack:[{route:'pages/customer-flow/index',customerId:'43',selectedCode:'CONTRACT'},{}]});
+  await h.open(); fillNewPlan(h); h.page.input(event('reason','按客户约定')); await h.page.submit();
+  assert.deepEqual(h.navigations,[{url:'/pages/customer-flow/index?customerId=42&step=CONTRACT'}]);
+});
+test('选取已签合同原件后，仅已验收资产可用于签约，PDF与相册共用验收过程',async()=>{
+  const h=harness({role:'sales',route:{...signingRoute,contractId:'91'},api:{sign:async(id,body)=>signed(body)}});
+  await h.open(); h.page.setSignatureDate({detail:{value:'2026-11-20'}});
+  h.page.chooseOriginal(tap({source:'file'}));
+  assert.deepEqual(copy(h.selectedFile.extension),['pdf','jpg','jpeg','png']);
+  const uploaded=deferred(); h.upload=()=>uploaded.promise;
+  h.selectedFile.success({tempFiles:[{path:'/signed.pdf',name:'合同原件.pdf'}]});
+  await h.page.submitSignature(); assert.equal(h.page.data.uploading,true); assert.equal(h.callsFor('sign').length,0);
+  uploaded.resolve({assetId:'133',fileName:'合同原件.pdf'}); await tick();
+  await h.page.submitSignature(); assert.equal(h.callsFor('sign')[0].args[1].assetId,'133');
 });

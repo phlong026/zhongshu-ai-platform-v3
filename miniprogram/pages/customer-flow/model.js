@@ -1,4 +1,5 @@
 const houseSelection = require('./house-selection');
+const { id, attachments, reusableDesign, quotationFileIds } = require('../../utils/customer-quote-files');
 const workflowProgress = require('../../utils/platform-crm').workflowProgress;
 const field = (key, label, type = 'text', extra = {}) => ({ key, label, type,
   maxLength: ['requirements', 'feedback'].includes(key) ? 4000 : 1000, ...extra });
@@ -59,11 +60,6 @@ function slotFiles(source = {}) {
 const definition = code => STEPS.find(step => step.code === code);
 /** 步骤日期按节点命名（邀约日期、测量日期……），口径与界面一致；签约开工等事实步骤兜底「发生日期」。 */
 const dateLabel = code => definition(code)?.dateLabel || '发生日期';
-function id(value) {
-  if (typeof value === 'number' && !Number.isSafeInteger(value)) return '';
-  const text = String(value == null ? '' : value);
-  return /^[1-9]\d{0,18}$/.test(text) ? text : '';
-}
 function date(value) {
   if (Array.isArray(value)) return value.length === 3 ? value.map((n, i) => i ? String(n).padStart(2, '0') : n).join('-') : '';
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : '';
@@ -87,9 +83,6 @@ function toCents(value) {
   const [whole, decimals = ''] = text.split('.');
   return (whole + decimals.padEnd(2, '0')).replace(/^0+(?=\d)/, '');
 }
-function attachments(rows) {
-  return (Array.isArray(rows) ? rows : []).map(row => ({ assetId: id(row?.assetId), title: String(row?.title || row?.name || '附件'), mimeType: row?.mimeType || '' }));
-}
 /** 下次跟进日期是客户层面的约定：本步已约就用本步的；没约时沿用客户当前还没过期的约定，过期的留空让经办人重新约。 */
 function nextFollowOnOf(step = {}, current) {
   const own = date(step.nextFollowOn), existing = date(current), day = today();
@@ -109,14 +102,11 @@ function form(step = {}, currentNextFollowOn) {
     appointmentDate: date(appointment), appointmentTime: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(appointment) ? appointment.slice(11, 16) : '',
     attachments: attachments(step.attachments) };
 }
+const customChoice = '自定义填写';
 const QUOTE_CHOICES = {
-  scope: ['主体施工','主体及装修','设计与施工','其他（填写）'],
-  result: ['已发给客户','已向客户讲解','客户要求调整','其他（填写）']
+  scope: ['主体施工','主体及装修','设计与施工',customChoice],
+  result: ['已发给客户','已向客户讲解','客户要求调整',customChoice]
 };
-function quotationFileIds(fields, attachments = []) {
-  const explicit = id(fields?.quoteFileAssetId);
-  return explicit || id(fields?.quoteId) ? [explicit] : attachments.map(file => id(file.assetId));
-}
 function quotationMaterials(form, workflow) {
   const designId = id(form.fields.designFileAssetId);
   const designIds = new Set(designId ? [designId] : reusableDesign(workflow).map(file => file.assetId));
@@ -126,25 +116,54 @@ function quotationMaterials(form, workflow) {
   const duplicated = !hasQuote && prices.some(assetId => assetId && designIds.has(assetId));
   return {hasDesign, hasQuote, duplicated};
 }
-function readyToFinish(code, form, workflow) {
-  const f = form.fields;
-  if (code === 'INVITATION') return !invitationCompletionHint(form);
-  if (!form.occurredOn || !form.nextFollowOn) return false;
-  const present = (...keys) => keys.every(key => String(f[key] || '').trim());
-  switch (code) {
-    case 'INTRODUCTION': return present('receptionist','requirements','feedback');
-    case 'HOUSE_SELECTION': return f.confirmed && (houseSelection.isCustom(form) ? present('customDirection') : present('selectionResult') && !!(f.referenceCaseId || form.attachments.length));
-    case 'SITE_VISIT': return present('siteName','feedback');
-    case 'MEASUREMENT': return !!(present('address','measurer') && ['width','depth','area'].every(key => Number(f[key]) > 0) && f.checked && form.attachments.length);
-    case 'QUOTATION': {
-      if (workflow?.supportsDirectEngineeringHandover === true) {
-        const {hasDesign,hasQuote}=quotationMaterials(form,workflow);
-        if (!hasDesign || !hasQuote) return false;
-      }
-      return !!(Number(f.amountCents) > 0 && present('versionLabel','result') && f.communicated && (f.quoteId || present('scope') && quotationFileIds(f, form.attachments).some(Boolean)));
+const PRESETS = {
+  INTRODUCTION: {requirements: ['自住新建','改善居住','旧房重建']},
+  HOUSE_SELECTION: {selectionResult: ['客户已确认方案','待客户确认','需要调整方案'], customDirection: ['按宅基地定制','调整现有户型','重新设计户型']},
+  MEASUREMENT: {orientation: ['坐北朝南','坐南朝北','坐东朝西','坐西朝东','东南向','西南向','东北向','西北向'],
+    siteElevationNote: ['场地平整','临路有高差','地块有坡度','需现场复核']}
+};
+const NOTES = {INVITATION:['已发送门店定位','已告知到店准备事项'], INTRODUCTION:['已介绍建房流程','已介绍服务范围','需进一步沟通需求'],
+  HOUSE_SELECTION:['已发送方案供家庭讨论','已说明方案调整内容'], SITE_VISIT:['已介绍现场施工工艺','需安排二次带看'],
+  MEASUREMENT:['已核对用地边界','已拍摄现场情况','需进一步复测'], QUOTATION:['已发送报价明细','已解释报价范围','等待客户反馈']};
+function choices(code,key) {
+  const options = key==='note' ? NOTES[code] : PRESETS[code]?.[key];
+  return options ? [...options,customChoice] : code==='QUOTATION' ? QUOTE_CHOICES[key] : undefined;
+}
+const requiredKeys = { INVITATION:['contactMethod','invitationResult','appointmentAt'], INTRODUCTION:['receptionist','requirements','feedback'],
+  HOUSE_SELECTION:['customDirection','selectionResult','confirmed'], SITE_VISIT:['siteName','feedback'], MEASUREMENT:['address','measurer','width','depth','area','checked'], QUOTATION:[] };
+function completionIssues(code, form, workflow) {
+  if (!requiredKeys[code]) return [];
+  const def=definition(code), f=form.fields, issues=[];
+  const add=(key,label,valid)=>{if (!valid) issues.push({key,label});};
+  add('occurredOn',def.dateLabel,form.occurredOn && form.occurredOn<=today());
+  if (form.nextFollowOn) add('nextFollowOn','下次跟进日期',form.nextFollowOn>=today());
+  if (code==='INVITATION') {
+    add('contactMethod','邀约方式',f.contactMethod);
+    add('invitationResult','客户确认邀约',f.invitationResult==='CONFIRMED');
+    if (f.invitationResult==='CONFIRMED') add('appointmentAt','到店日期和时间',form.appointmentDate&&form.appointmentTime);
+  } else if (code==='QUOTATION') {
+    if (workflow?.supportsDirectEngineeringHandover) {
+      const material=quotationMaterials(form,workflow);
+      add('designFile','设计文件',material.hasDesign);add('quoteFile','报价文件',material.hasQuote);
+    } else if (!f.quoteId) add('quoteFile','报价文件',quotationFileIds(f,form.attachments).some(Boolean));
+    add('amountCents','报价金额',Number(f.amountCents)>0);
+    if (f.quoteId || !workflow?.supportsAutomaticDocumentVersions) add('versionLabel','报价版本',String(f.versionLabel||'').trim());
+    if (!f.quoteId) add('scope','报价范围',String(f.scope||'').trim());
+    add('result','沟通结果',String(f.result||'').trim());
+    add('communicated','已向客户说明报价',f.communicated);
+  } else {
+    for (const row of houseSelection.fields(def,form)) {
+      if (!requiredKeys[code].includes(row.key)) continue;
+      const value=f[row.key];
+      add(row.key,row.label,row.type==='boolean' ? value : row.type==='number' ? Number(value)>0 : String(value||'').trim());
     }
-    default: return false;
+    if (code==='HOUSE_SELECTION'&&!houseSelection.isCustom(form)) add('attachments','方案文件或参考户型',f.referenceCaseId||form.attachments.length);
+    if (code==='MEASUREMENT') add('attachments','测量原件',form.attachments.length);
   }
+  return issues;
+}
+function readyToFinish(code, form, workflow) {
+  return !!requiredKeys[code] && !completionIssues(code,form,workflow).length;
 }
 function displayField(row, value) {
   if (value == null || value === '') return '';
@@ -157,14 +176,15 @@ function fieldRows(code, value) {
   const linked = code === 'QUOTATION' && id(value.fields.quoteId);
   return houseSelection.fields(definition(code), value).filter(row => row.type !== 'hidden' &&
     (!linked || (!QUOTE_SNAPSHOT_FIELDS.has(row.key) && !['communicated', 'result'].includes(row.key)))).map(row => ({ ...row,
-    value: value.fields[row.key], displayValue: displayField(row, value.fields[row.key]), choices: code === 'QUOTATION' ? QUOTE_CHOICES[row.key] || null : null, optionLabel: row.options?.find(o => o.value === value.fields[row.key])?.label || '请选择',
+    value: value.fields[row.key], displayValue: displayField(row, value.fields[row.key]), required: requiredKeys[code]?.includes(row.key)||false, choices: choices(code,row.key)||null, optionLabel: row.options?.find(o => o.value === value.fields[row.key])?.label || '请选择',
     optionIndex: Math.max(0, row.options?.findIndex(o => o.value === value.fields[row.key]) || 0) }));
 }
-function payload(code, value, revision) {
+function payload(code, value, revision, workflow) {
   const def = definition(code);
   if (!def || ['CONTRACT', 'START'].includes(code)) throw Error('签约与开工由业务事实同步');
   const fields = {};
   for (const row of houseSelection.fields(def, value, true)) {
+    if (row.key === 'versionLabel' && workflow?.supportsAutomaticDocumentVersions && !value.manualVersion) continue;
     if (code === 'QUOTATION' && id(value.fields.quoteId) && QUOTE_SNAPSHOT_FIELDS.has(row.key)) continue;
     if (code === 'QUOTATION' && ['quoteFileAssetId','quoteFileName'].includes(row.key)
         && !value.fields.quoteFileAssetId && !value.clearQuoteFile) continue;
@@ -276,11 +296,6 @@ function invitationView(step = {}, workflow, now = Date.now(), editing) {
   }
   return view;
 }
-function reusableDesign(workflow) {
-  const plan = workflow?.steps?.find(step => step.code === 'HOUSE_SELECTION');
-  if (plan?.status !== 'COMPLETED' || !plan.fields?.confirmed || plan.fields.selectionMode === 'EXTERNAL_CUSTOM') return [];
-  return attachments(plan.attachments).filter(file => file.assetId);
-}
 function handoverChecklist(workflow, response) {
   const step = code => workflow?.steps?.find(row => row.code === code) || {};
   const quote = step('QUOTATION'), measurement = step('MEASUREMENT');
@@ -319,4 +334,4 @@ function facts(step, workflow = {}) {
   return [];
 }
 function errorText(error) { return String(error && (error.msg || error.message) || '操作未完成，请重试'); }
-module.exports = { QUOTE_CHOICES, houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, readyToFinish, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, reusableDesign, quotationMaterials, handoverChecklist, errorText };
+module.exports = { choices, customChoice, completionIssues, QUOTE_CHOICES, houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, readyToFinish, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, reusableDesign, quotationMaterials, handoverChecklist, errorText };

@@ -54,6 +54,13 @@ page{background:#fdfcf9;color:#0e0e0e;font-family:var(--zs-font-family);font-siz
 .design-tools .tool-grid{gap:8rpx}
 .design-tools .tool-grid>button{min-height:132rpx;gap:8rpx;padding:12rpx 6rpx}
 .design-tools .tool-grid>button>image:first-child{width:64rpx;height:64rpx}
+.design-tools .customer-tools{grid-template-columns:repeat(2,minmax(0,1fr));gap:14rpx}
+.design-tools .customer-tools>button{min-height:88rpx;flex-direction:row;gap:12rpx}
+.design-tools .customer-tools>button>image:first-child{width:46rpx;height:46rpx}
+.customer-documents button{display:flex;align-items:center;gap:14rpx;width:100%;min-height:78rpx;margin:0;padding:12rpx 0;background:transparent;border-top:1rpx solid var(--line);border-radius:0;color:var(--text);font-size:var(--zs-font-body)}
+.customer-documents button::after{border:0}
+.customer-documents .document-value{flex:1;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:var(--zs-font-meta)}
+.customer-tools+.customer-documents{margin-top:16rpx}
 /* Contract collections keep reasons and amounts readable on narrow screens. */.sales-contract-stage{padding:22rpx 0;border-bottom:1rpx solid #eee7df;}
 .sales-stage-heading,.sales-declaration-heading{display:flex;align-items:center;justify-content:space-between;gap:16rpx;}
 .sales-stage-heading>view{display:flex;align-items:center;flex-wrap:wrap;gap:12rpx;min-width:0;}
@@ -124,3 +131,4 @@ page{background:#fdfcf9;color:#0e0e0e;font-family:var(--zs-font-family);font-siz
 .sheet-register .input-row > .flex, .sheet-register .input-row .business-input { min-width: 0; }
 .sheet-register .input-row picker .input { height: auto; white-space: normal; overflow-wrap: anywhere; }
 .sheet-register .sheet-actions { box-sizing: border-box; }
+.reg-required {color:#bd352e; margin-right:5rpx; font-weight:600;}

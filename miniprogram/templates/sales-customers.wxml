@@ -17,6 +17,7 @@
         </view>
         <button class="customer-follow {{item.cueTone}}" data-id="{{item.id}}" catchtap="act" aria-label="{{item.action}}，{{item.name}}">{{intent==='documents'&&canRegister?'设计与报价':item.cue||item.action}} ›</button>
         <button wx:if="{{item.hasPhone}}" class="customer-call" data-id="{{item.id}}" catchtap="call" aria-label="拨打{{item.name}}电话"><image src="/assets/phone.png" mode="aspectFit" /></button>
+        <button class="customer-more" data-id="{{item.id}}" catchtap="customerActions" aria-label="{{item.name}}的更多操作" loading="{{moreCustomerId===item.id}}">{{moreCustomerId===item.id?'':'更多'}}</button>
       </view>
       <view wx:if="{{platformMode&&platformStatus==='loading'}}" class="sales-empty">正在加载客户…</view>
       <view wx:elif="{{platformMode&&platformStatus==='degraded'}}" class="sales-empty">加载失败：{{platformError}}<button class="outline customer-action" style="margin-top:16rpx" bindtap="retryPlatform">重试</button><button wx:if="{{authError}}" class="outline customer-action" style="margin:16rpx 0 0 16rpx" bindtap="goLogin">重新登录</button></view>

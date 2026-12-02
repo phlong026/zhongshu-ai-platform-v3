@@ -5,7 +5,9 @@ const fixture = JSON.parse(process.argv[2]);
 const input = createInterface({input:process.stdin});
 const replies = input[Symbol.asyncIterator]();
 let actor = 'sales', lastWrite;
-global.wx = {getStorageSync:()=>'', getSystemInfoSync:()=>({}), showToast(){}};
+let nextPage;
+global.getCurrentPages = () => [];
+global.wx = {getStorageSync:()=>'', getSystemInfoSync:()=>({}), showToast(){}, redirectTo:({url})=>{nextPage=url;}};
 const http = require('../miniprogram/api/http');
 const auth = require('../miniprogram/api/auth');
 auth.currentApiPost = () => fixture[actor];
@@ -36,6 +38,9 @@ const salesApi=require('../miniprogram/api/franchise/sales');
 let definition;
 global.Page=page=>{definition=page;};
 require('../miniprogram/pages/external-handover/index');
+const handoverPage=definition;
+require('../miniprogram/pages/workflow/payment-plan/index');
+const signingPage=definition;
 const {designAssetId,quoteAssetId,engineer,today}=fixture;
 let customerId=fixture.customerId;
 const key=action=>'direct-demo-'+fixture.caseId+'-'+action;
@@ -79,23 +84,35 @@ async function completeSalesSteps(address) {
       assert.equal(fields.readyToFinish(code,form,flow),true,'只上传正式报价即可完成');
       if (fixture.communicationAssetId) form.attachments=[{assetId:fixture.communicationAssetId,title:'沟通记录.png'}];
     }
-    flow=await workflow.save(customerId,code,fields.payload(code,form,flow.revision),key('save-'+code));
+    flow=await workflow.save(customerId,code,fields.payload(code,form,flow.revision,flow),key('save-'+code));
     flow=await workflow.complete(customerId,code,{revision:flow.revision},key('complete-'+code));
     assert.equal(flow.completedCount,i+1,code);
+    if (['HOUSE_SELECTION','QUOTATION'].includes(code)) assert.equal(flow.steps.find(s=>s.code===code).fields.versionLabel,'V1');
   }
-  const contract=await salesApi.contracts.create({customerId,totalCents:100000,paymentStages:[
-    {label:'开工前',amountCents:40000,trigger:'BEFORE_START'},{label:'完工',amountCents:60000,trigger:'ON_FINISH'}
-  ]},key('contract'));
-  const contractId=fields.id(contract.contractId);assert.ok(contractId);
+  const paymentModel=require('../miniprogram/pages/workflow/payment-plan/model');
+  const signer={...signingPage,data:structuredClone(signingPage.data),setData(patch){Object.assign(this.data,patch);}};
+  signer.onLoad({customerId,mode:'sign'});await signer.onShow();
+  assert.equal(signer.data.ready,true,signer.data.error);
+  assert.equal(signer.data.canSign,true,signer.data.error);
+  assert.equal(signer.data.form.total,'1000.00','签约应带入第06步已完成的正式报价金额');
+  const form=structuredClone(signer.data.form);
+  form.rows=[{...paymentModel.emptyRow('first'),label:'开工前',amount:'400.00',trigger:'BEFORE_START'},
+    {...paymentModel.emptyRow('last'),label:'完工',amount:'600.00',trigger:'ON_FINISH'}];
+  signer.setForm(form);
+  signer.setSignatureDate({detail:{value:today}});
+  signer.setData({signatureAsset:fixture.contractAssetId,signatureName:'已签施工合同.pdf',signatureDirty:true});
+  await signer.submitSignature();
+  assert.equal(signer.data.error,'');
+  assert.ok(nextPage?.startsWith('/pages/external-handover/index?customerId='+customerId),'签完合同直达本客户的移交页');
+  const contractId=fields.id(signer.contractId);assert.ok(contractId);
   const list=await salesApi.contracts.list(customerId);
   const row=list.find(row=>fields.id(row.contract.id)===contractId);assert.ok(row);
-  const signed=await salesApi.contracts.sign(contractId,{signedDate:today,assetId:fixture.contractAssetId,revision:row.contract.revision},key('sign'));
-  assert.equal(signed.status,'SIGNED');assert.equal((await workflow.get(customerId)).completedCount,7);
+  assert.equal(row.contract.status,'SIGNED');assert.equal((await workflow.get(customerId)).completedCount,7);
   return contractId;
 }
 async function open(role) {
   actor=role;
-  const page={...definition,data:structuredClone(definition.data),setData(patch){Object.assign(this.data,patch);}};
+  const page={...handoverPage,data:structuredClone(handoverPage.data),setData(patch){Object.assign(this.data,patch);}};
   page.onLoad({customerId});await page.onShow();
   assert.equal(page.data.ready,true,page.data.error);
   assert.equal(page.data.direct.customerId,customerId);

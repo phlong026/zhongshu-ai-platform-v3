@@ -1,4 +1,24 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+
+test('客户更多按服务端状态显示流失、暂缓或恢复；取消和切岗不会修改客户',async()=>{
+ const CRM=require('../miniprogram/utils/platform-crm');
+ const mod={exports:{}},urls=[];let menu,session=1,reads=0;
+ const wx={showActionSheet:options=>{menu=options;},navigateTo:({url})=>urls.push(url),showToast:()=>{}};
+ vm.runInNewContext(fs.readFileSync('miniprogram/utils/sales-customers-page.js','utf8'),{module:mod,require:id=>id.endsWith('platform-crm')?CRM:id==='./page-navigation'?{open:url=>urls.push(url)}:{},wx});
+ const p=mod.exports(), row=CRM.customerRow({id:'39',name:'陈先生'},{canWrite:true});
+ p.setData=values=>Object.assign(p.data,values);p.data.visibleCustomers=[row];p.__postKey='sales';p.__http={sessionGeneration:()=>session};
+ let flow={customerId:'39',status:'ACTIVE',canChangeStatus:true};
+ p.__crmApi={customers:{workflow:async id=>{assert.equal(id,'39');reads++;return flow;}}};
+ const click=()=>p.customerActions({currentTarget:{dataset:{id:row.id}}});
+ await click();assert.deepEqual(Array.from(menu.itemList),['查看客户资料','暂缓跟进','标记流失']);menu.complete();
+ assert.deepEqual(urls,[]);
+ await click();menu.success({tapIndex:2});menu.complete();assert.deepEqual(urls,[row.flowUrl+'&status=lost']);
+ flow={...flow,status:'LOST'};await click();assert.deepEqual(Array.from(menu.itemList),['查看客户资料','恢复跟进']);menu.success({tapIndex:1});menu.complete();
+ assert.equal(urls.at(-1),row.flowUrl+'&status=resume');
+ flow={...flow,status:'PAUSED'};await click();session++;menu.success({tapIndex:1});menu.complete();assert.equal(urls.length,2);
+ flow={...flow,canChangeStatus:false};await click();assert.deepEqual(Array.from(menu.itemList),['查看客户资料']);menu.complete();
+ const previousReads=reads;p.data.visibleCustomers=[{...row,canFollow:false}];await click();assert.equal(reads,previousReads);assert.deepEqual(Array.from(menu.itemList),['查看客户资料']);
+});
 function model(){const module={exports:{}};vm.runInNewContext(fs.readFileSync('miniprogram/utils/home-metrics.js','utf8'),{module,require:p=>p==='../api/http'?{}:{localDate:()=> '2026-11-18'}});return module.exports;}
 test('金额以分计算，万元显示不丢原始明细金额，负净额保留负号',()=>{const h=model();assert.equal(h.money(18420000).value,'18.42');assert.equal(h.money(-9380000).value,'-9.38');assert.equal(h.money(12345,false).value,'123.45');assert.equal(h.money(null).value,'0');assert.equal(h.metric('net',null,'finance').value,'—');});
 test('退款和待报销按金额展示，工程到期未收按项目数展示',()=>{const h=model(),r={total:2,cents:240000};assert.equal(h.metric('reimbursements',r,'finance').value,'2,400');assert.equal(h.metric('projectDue',r,'engineering').value,'2');});

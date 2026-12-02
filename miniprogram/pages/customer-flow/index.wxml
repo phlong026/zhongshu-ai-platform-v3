@@ -17,7 +17,7 @@
     <text>{{loading ? '正在加载客户流程…' : error || '暂无客户流程'}}</text>
     <view wx:if="{{!loading}}" class="flow-inline-actions"><button class="flow-secondary" bindtap="load">重新加载</button><button class="flow-primary" bindtap="chooseIdentity">登录／切换身份</button></view>
   </view>
-  <scroll-view wx:else class="flow-viewport" scroll-y enhanced show-scrollbar="{{false}}" scroll-into-view="flow-top-{{step.code}}-{{correcting?'edit':'read'}}-{{showHistory?'history':'form'}}">
+  <scroll-view wx:else class="flow-viewport" scroll-y enhanced show-scrollbar="{{false}}" scroll-into-view="{{!showHistory && (missingTarget || (step.code==='QUOTATION' && fileTarget)) || ('flow-top-'+step.code+'-'+(correcting?'edit':'read')+'-'+(showHistory?'history':'form'))}}">
     <view class="flow-body" id="flow-top-{{step.code}}-{{correcting?'edit':'read'}}-{{showHistory?'history':'form'}}">
     <view class="journey-card" hidden="{{keyboardVisible}}">
       <view class="journey-client"><text class="journey-person">{{workflow.customerName || '当前客户'}}</text></view>
@@ -43,7 +43,7 @@
     </block>
     <block wx:else>
       <view wx:if="{{correcting}}" class="flow-card">
-        <view class="flow-section-heading"><text>更正原因（必填）</text><button class="flow-link" bindtap="cancelCorrection" disabled="{{busy||uploading||uploadFailed||uncertain}}">取消重填</button></view>
+        <view class="flow-section-heading"><text><text class="field-required">★</text>更正原因</text><button class="flow-link" bindtap="cancelCorrection" disabled="{{busy||uploading||uploadFailed||uncertain}}">取消重填</button></view>
         <textarea class="flow-input flow-textarea" data-key="correctionReason" value="{{correctionReason}}" maxlength="1000" auto-height="{{true}}" bindinput="inputCorrectionReason" placeholder="填写本次改动的原因" disabled="{{busy||uploading||uncertain||conflict}}"/>
       </view>
       <view wx:if="{{legacySkipped}}" class="flow-card"><text class="flow-muted">恢复原草稿后可继续填写，本步将变为待办理。</text><button class="flow-secondary" bindtap="restoreSkipped" disabled="{{busy||uncertain||conflict}}">恢复原草稿</button></view>
@@ -65,12 +65,12 @@
       <block wx:else>
         <view wx:if="{{step.code==='SITE_VISIT'&&step.canWrite&&!correcting}}" class="flow-card">
           <view class="flow-mode"><button data-mode="visit" bindtap="setVisitMode" class="{{!skipMode?'selected':''}}">登记带看</button><button data-mode="skip" bindtap="setVisitMode" class="{{skipMode?'selected':''}}">跳过带看</button></view>
-          <view wx:if="{{skipMode}}" class="flow-field"><text class="flow-label">跳过原因</text><picker range="{{skipReasons}}" bindchange="pickSkipReason" disabled="{{busy||uncertain||conflict}}"><view class="flow-input flow-select">{{skipReason||'请选择'}} ﹀</view></picker></view>
+          <view wx:if="{{skipMode}}" class="flow-field"><text class="flow-label"><text class="field-required">★</text>跳过原因</text><picker range="{{skipReasons}}" bindchange="pickSkipReason" disabled="{{busy||uncertain||conflict}}"><view class="flow-input flow-select">{{skipReason||'请选择'}} ﹀</view></picker></view>
           <textarea wx:if="{{skipMode&&skipReason==='其他'}}" value="{{skipOther}}" bindinput="inputSkipOther" class="flow-input flow-textarea" maxlength="1000" placeholder="填写实际原因"/>
         </view>
         <block wx:if="{{!skipMode}}">
-<view wx:if="{{step.code==='HOUSE_SELECTION'||step.code==='MEASUREMENT'}}" class="flow-card">
-          <view class="flow-section-heading"><text>{{step.code==='MEASUREMENT'?'测量原件':form.fields.selectionMode==='EXTERNAL_CUSTOM'?'定制方向凭据':'外部方案'}}</text><text class="flow-muted">{{form.attachments.length}}/10</text></view>
+<view id="flow-field-attachments" wx:if="{{step.code==='HOUSE_SELECTION'||step.code==='MEASUREMENT'}}" class="flow-card">
+          <view class="flow-section-heading"><text><text wx:if="{{step.code==='MEASUREMENT'||!form.fields.referenceCaseId&&form.fields.selectionMode!=='EXTERNAL_CUSTOM'}}" class="field-required">★</text>{{step.code==='MEASUREMENT'?'测量原件':form.fields.selectionMode==='EXTERNAL_CUSTOM'?'定制方向凭据':'外部方案'}}</text><text class="flow-muted">{{form.attachments.length}}/10</text></view>
           <view wx:for="{{form.attachments}}" wx:key="assetId" class="flow-file"><button class="flow-file-name" data-id="{{item.assetId}}" bindtap="previewFile">{{item.title}}</button><button wx:if="{{step.canWrite}}" class="flow-link" data-id="{{item.assetId}}" bindtap="removeFile" disabled="{{busy||uploading||uncertain||conflict}}">移除</button></view>
           <text wx:if="{{!form.attachments.length&&!step.canWrite}}" class="flow-muted">暂无资料</text>
           <button wx:if="{{step.canWrite&&form.attachments.length<10}}" class="add-evidence" bindtap="chooseEvidence" disabled="{{busy||uploading||uncertain||conflict}}">＋ {{step.code==='HOUSE_SELECTION'?(form.fields.selectionMode==='EXTERNAL_CUSTOM'?'添加定制方向凭据':'上传设计方案'):'添加测量原件'}}</button>
@@ -81,10 +81,11 @@
           <text wx:if="{{invitation.overdue}}" class="flow-muted">已过约定时间，实际到店待确认</text>
         </view>
         <view class="flow-card flow-form step-form-{{step.code}} {{step.code==='MEASUREMENT'?'measurement-form':''}}">
-            <view class="flow-field"><text class="flow-label">{{step.dateLabel || '发生日期'}}</text><picker mode="date" end="{{todayStr}}" value="{{form.occurredOn}}" data-key="occurredOn" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select {{!form.occurredOn?'placeholder':''}}">{{form.occurredOn || '选择日期'}}<text>⌄</text></view></picker></view>
-          <block wx:for="{{fields}}" wx:key="key"><view wx:if="{{(item.key!=='appointmentAt'||form.fields.invitationResult==='CONFIRMED')&&item.key!=='referenceCaseId'}}" class="flow-field {{item.unit&&step.code==='MEASUREMENT'?'measurement-cell':''}} {{item.key==='appointmentAt'||item.key==='siteName'?'has-choices':''}} {{item.type==='boolean'?'flow-switch-field':''}} {{item.type==='textarea'||item.key==='address'?'flow-field-long':''}}">
-            <text class="flow-label">{{item.label}}</text>
+            <view id="flow-field-occurredOn" class="flow-field"><text class="flow-label"><text class="field-required">★</text>{{step.dateLabel || '发生日期'}}</text><picker mode="date" end="{{todayStr}}" value="{{form.occurredOn}}" data-key="occurredOn" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select {{!form.occurredOn?'placeholder':''}}">{{form.occurredOn || '选择日期'}}<text>⌄</text></view></picker></view>
+          <block wx:for="{{fields}}" wx:key="key"><view id="flow-field-{{item.key}}" wx:if="{{(item.key!=='appointmentAt'||form.fields.invitationResult==='CONFIRMED')&&item.key!=='referenceCaseId'}}" class="flow-field {{expanded[item.key]?'custom-field':''}} {{item.unit&&step.code==='MEASUREMENT'?'measurement-cell':''}} {{item.key==='appointmentAt'||item.key==='siteName'?'has-choices':''}} {{item.type==='boolean'?'flow-switch-field':''}} {{item.type==='textarea'||item.key==='address'?'flow-field-long':''}}">
+            <text class="flow-label"><text wx:if="{{item.required}}" class="field-required">★</text>{{item.label}}</text>
             <text wx:if="{{!step.canWrite}}" bindtap="openValue" data-label="{{item.label}}" data-value="{{item.displayValue}}" class="flow-value {{!item.displayValue?'flow-muted':''}}">{{item.displayValue || '—'}}</text>
+            <text wx:elif="{{item.key==='versionLabel'&&workflow.supportsAutomaticDocumentVersions}}" class="flow-value">{{item.value||'保存后生成'}}</text>
             <switch wx:elif="{{item.type==='boolean'}}" color="#82522e" checked="{{item.value}}" data-key="{{item.key}}" bindchange="toggle" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}" />
             <view wx:elif="{{item.type==='reference'}}" class="flow-reference">
               <view wx:if="{{form.fields.referenceCaseId}}" class="flow-reference-value"><text>{{form.fields.referenceCaseName || '已选参考户型'}}</text><button wx:if="{{step.canWrite}}" class="flow-link" bindtap="clearReference" disabled="{{busy||uploading||uncertain||conflict}}">移除</button></view>
@@ -93,17 +94,22 @@
             <picker wx:elif="{{item.type==='pick'}}" range="{{item.options}}" range-key="label" value="{{item.optionIndex}}" data-key="{{item.key}}" bindchange="pick" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select">{{item.optionLabel}}<text>⌄</text></view></picker>
             <picker wx:elif="{{item.type==='date'}}" mode="date" value="{{item.value}}" data-key="{{item.key}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select {{!item.value?'placeholder':''}}">{{item.value || '选择日期'}}<text>⌄</text></view></picker>
             <view wx:elif="{{item.type==='datetime'}}" class="flow-datetime"><picker mode="date" value="{{form.appointmentDate}}" data-key="appointmentDate" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select">{{form.appointmentDate || '选择日期'}}<text>⌄</text></view></picker><picker mode="time" value="{{form.appointmentTime}}" data-key="appointmentTime" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select">{{form.appointmentTime || '选择时间'}}<text>⌄</text></view></picker></view>
-            <picker wx:elif="{{item.key==='feedback'&&visitFeedback.length&&!expanded.feedback}}" range="{{feedbackChoices}}" bindchange="pickFeedback" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select">{{item.value||'请选择'}} ﹀</view></picker>
-            <picker wx:elif="{{item.choices&&!expanded[item.key]}}" range="{{item.choices}}" data-key="{{item.key}}" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select">{{item.value||'选择或填写'}} ﹀</view></picker>
+            <picker wx:elif="{{item.key==='feedback'&&visitFeedback.length}}" range="{{feedbackChoices}}" bindchange="pickFeedback" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select">{{expanded.feedback?'自定义':item.value||'请选择'}} ﹀</view></picker>
+            <picker wx:elif="{{item.choices}}" range="{{item.choices}}" data-key="{{item.key}}" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select">{{expanded[item.key]?'自定义':item.value||'请选择'}} ﹀</view></picker>
             <textarea wx:elif="{{item.type==='textarea'||item.key==='address'}}" class="flow-input flow-textarea" value="{{item.value}}" data-key="{{item.key}}" bindinput="input" maxlength="{{item.maxLength}}" auto-height="{{true}}" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}" placeholder="填写{{item.label}}" />
             <view wx:else class="flow-input-row"><input class="flow-input" type="{{item.type==='integer'?'number':item.type==='number'||item.type==='money'?'digit':'text'}}" value="{{item.value}}" data-key="{{item.key}}" bindinput="input" maxlength="{{item.type==='text'?item.maxLength:20}}" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}" placeholder="填写{{item.label}}"/><text wx:if="{{item.unit}}" class="flow-unit">{{item.unit}}</text></view>
+            <textarea wx:if="{{step.canWrite&&expanded[item.key]&&(item.choices||item.key==='feedback')}}" class="flow-input flow-textarea custom-input" value="{{item.value}}" data-key="{{item.key}}" bindinput="input" maxlength="{{item.maxLength}}" auto-height="{{true}}" disabled="{{busy||uploading||uncertain||conflict}}" placeholder="填写{{item.label}}" />
             <include src="./visit-fields.wxml" />
           </view></block>
-            <view class="flow-field"><text class="flow-label">{{form.nextFollowOn?'下次跟进':'安排下次跟进'}}</text><picker mode="date" start="{{todayStr}}" value="{{form.nextFollowOn}}" data-key="nextFollowOn" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select {{!form.nextFollowOn?'placeholder':''}}">{{form.nextFollowOn || (step.code==='INVITATION'?'选填':'完成前选择')}}<text>⌄</text></view></picker></view>
+            <view id="flow-field-nextFollowOn" class="flow-field"><text class="flow-label">{{form.nextFollowOn?'下次跟进':'安排下次跟进'}}</text><picker mode="date" start="{{todayStr}}" value="{{form.nextFollowOn}}" data-key="nextFollowOn" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select {{!form.nextFollowOn?'placeholder':''}}">{{form.nextFollowOn || '选填'}}<text>⌄</text></view></picker><button wx:if="{{step.canWrite&&form.nextFollowOn}}" class="flow-link" bindtap="clearFollowUp" aria-label="清除本步跟进日期">清除</button></view>
         </view>
         <view wx:if="{{step.code==='HOUSE_SELECTION'&&form.fields.selectionMode!=='EXTERNAL_CUSTOM'}}" class="flow-card flow-tools"><view class="flow-field"><text class="flow-label">检索户型库</text><button class="flow-link" bindtap="chooseReference" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">{{form.fields.referenceCaseName||'选择参考户型'}} ›</button><button wx:if="{{step.canWrite&&form.fields.referenceCaseId}}" class="flow-link" bindtap="clearReference">移除</button></view></view>
 <view class="flow-card">
-          <view class="flow-field flow-field-long"><text class="flow-label">本次办理说明</text><text wx:if="{{!step.canWrite}}" bindtap="openValue" data-label="本次办理说明" data-value="{{form.note}}" class="flow-value">{{form.note || '—'}}</text><textarea wx:else class="flow-input flow-textarea" value="{{form.note}}" data-key="note" bindinput="input" maxlength="4000" auto-height="{{true}}" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}" placeholder="沟通内容、调整意见等" /></view>
+          <view class="flow-field flow-field-long {{expanded.note?'custom-field':''}}"><text class="flow-label">本次办理说明</text>
+            <text wx:if="{{!step.canWrite}}" bindtap="openValue" data-label="本次办理说明" data-value="{{form.note}}" class="flow-value">{{form.note||'—'}}</text>
+            <picker wx:else range="{{noteChoices}}" data-key="note" bindchange="pickSuggestion" disabled="{{busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select">{{expanded.note?'自定义':form.note||'选填'}} ﹀</view></picker>
+            <textarea wx:if="{{step.canWrite&&expanded.note}}" class="flow-input flow-textarea custom-input" value="{{form.note}}" data-key="note" bindinput="input" maxlength="4000" auto-height="{{true}}" disabled="{{busy||uploading||uncertain||conflict}}" placeholder="填写办理说明"/>
+          </view>
 </view>
         <view wx:if="{{step.code!=='MEASUREMENT'&&step.code!=='HOUSE_SELECTION'}}" class="flow-card">
           <view class="flow-section-heading"><text>本次办理凭据</text><text class="flow-muted">{{form.attachments.length}}/10</text></view>
@@ -116,6 +122,9 @@
         </block>
       </block>
     </block>
+    <view wx:if="{{step.canWrite&&!skipMode&&!showHistory&&completionIssues.length&&!(step.code==='INVITATION'&&invitation.awaiting)}}" class="completion-missing">
+      <text>完成前需补充</text><button wx:for="{{completionIssues}}" wx:key="key" data-key="{{item.key}}" bindtap="locateMissing">{{item.label}} ›</button>
+    </view>
     <view hidden="{{showHistory}}"><step-supplements customer-id="{{workflow.customerId}}" step-code="{{step.code}}" /></view>
     </view>
   </scroll-view>

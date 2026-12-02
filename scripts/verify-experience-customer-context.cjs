@@ -431,11 +431,11 @@ test('new contract routes without choosing an estimate; only the explicit quote 
     { id: '21', totalText: '480000.00', date: '2026-11-24' }
   ] });
   page.openContractForm();
-  assert.equal(h.navigations.at(-1), '/pages/workflow/payment-plan/index?customerId=customer-9');
+  assert.equal(h.navigations.at(-1), '/pages/workflow/payment-plan/index?customerId=customer-9&mode=sign');
   assert.equal(page.data.contractForm, undefined, '金额仅在独立付款编辑器录入，入口不创建默认表单');
   assert.equal(h.contractCreates.length, 0);
   page.useContractQuote({ currentTarget: { dataset: { quoteId: '21' } } });
-  assert.equal(h.navigations.at(-1), '/pages/workflow/payment-plan/index?customerId=customer-9&quoteId=21');
+  assert.equal(h.navigations.at(-1), '/pages/workflow/payment-plan/index?customerId=customer-9&quoteId=21&mode=sign');
   assert.equal(h.navigations.length, 2);
   page.useContractQuote({ currentTarget: { dataset: { quoteId: 'unknown' } } });
   assert.equal(h.navigations.length, 2); assert.equal(h.contractCreates.length, 0);
@@ -450,7 +450,7 @@ test('a contract with no quote opens the same editor for explicit manual totals 
   const h = harness(), page = h.page;
   page.setData({ view: 'contract', requirementsStatus: 'ready', salesQuotes: [] });
   page.openContractForm();
-  assert.equal(h.navigations.at(-1), '/pages/workflow/payment-plan/index?customerId=customer-9');
+  assert.equal(h.navigations.at(-1), '/pages/workflow/payment-plan/index?customerId=customer-9&mode=sign');
   assert.equal(h.contractCreates.length, 0);
   // The editor behavior and exact manual payload are exercised by verify-payment-plan-page.cjs.
 });

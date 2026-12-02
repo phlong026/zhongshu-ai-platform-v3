@@ -25,15 +25,69 @@ test('退回后缺件展示当前待补清单，仍可补报价和签约；历�
   for (const status of ['READY','RETURNED']) {
     const value={...original,canSubmit:false,quoteFiles:[],status,missing:['缺少本次正式报价原件','请完成现场测量并上传原件','请签署正式施工合同并核对付款计划'],
       currentPacket:status==='RETURNED'?archived:null,packets:status==='RETURNED'?[archived]:[]};
-    const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api:{directGet:async()=>value}});
+    const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api:{directGet:async()=>value,
+      directReceivers:async()=>[{userId:'8',name:'王工'}]}});
     await h.open();assert.equal(h.page.data.direct.canPrepare,true);assert.equal(h.page.data.direct.quoteFiles.length,0);
     const flat=ns=>ns.flatMap(n=>[n,...flat(n.children||[])]);
     const nodes=flat(render(path.join(root,'miniprogram/pages/external-handover/index.wxml'),h.page.data));
-    for(const method of ['directFilesTarget','directMeasurement','directContract'])assert.ok(nodes.some(n=>n.attrs?.bindtap===method));
+    assert.equal(h.page.data.directReceiverId,'8');
+    assert.equal(nodes.filter(n=>n.attrs?.bindtap==='directSupplement').length,3);
     const text=nodes.map(n=>n.text||'').join(' ');
     for(const missing of value.missing) assert.ok(text.includes(missing),missing);
     assert.ok(!nodes.some(n=>n.attrs?.['data-action']==='submit'));
     if(status==='RETURNED')assert.equal(h.page.data.direct.packets[0].quoteFiles.length,1);
+  }
+});
+test('缺件时先选择工程对接人；按缺项补录回原页后保留人和交底，按新资料版本提交',async()=>{
+  const items=[
+    ['DESIGN_FILE','HOUSE_SELECTION','需补设计图'],['QUOTE_FILE','QUOTATION','需补报价原件'],
+    ['CONTRACT','CONTRACT','需补签署的合同'],['MEASUREMENT','MEASUREMENT','需补测量原件'],
+    ['PAYMENT_PLAN','CONTRACT','需补合同付款分期']
+  ].map(([code,stepCode,message])=>({code,stepCode,message}));
+  let value={...directState(),missingItems:items,missing:items.map(row=>row.message),canSubmit:false};
+  value.designFiles[0].versionLabel='设计二稿';
+  const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api:{
+    directGet:async()=>copy(value),directReceivers:async()=>[{userId:'8',name:'王工'},{userId:'9',name:'张工'}],
+    directAction:async()=>{throw Error('receipt');}
+  }});
+  await h.open();
+  assert.equal(h.page.data.directReceiverIndex,-1);
+  assert.ok(h.controls().find(n=>n.attrs?.bindchange==='directPickReceiver'));
+  assert.match(h.page.data.direct.designFiles[0].sourceLabel,/03 户型选择 · 设计二稿/);
+  const rendered=h.controls().map(n=>n.text||'').join(' ');
+  assert.ok(rendered.indexOf('工程对接人')<rendered.indexOf('待补资料'));
+  h.page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:1}}); assert.equal(h.page.data.directReceiverId,'8');
+  h.page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:2}}); h.page.directInput({detail:{value:'施工前核对边界'}});
+  for(const [index,item] of items.entries()){
+    h.page.directSupplement(fileEvent({key:index}));
+    const target=item.stepCode==='CONTRACT'?'/pages/workflow/payment-plan/index?customerId=42&mode=sign'
+      +(item.code==='PAYMENT_PLAN'?'&focus=paymentPlan':'')
+      :'/pages/customer-flow/index?customerId=42&step='+item.stepCode;
+    assert.equal(h.navigations.at(-1).url,target+'&fromHandover=42');
+  }
+  h.page.onHide();
+  value={...value,missingItems:[],missing:[],canSubmit:true,businessMaterials:{versionToken:'after-repair',sections:[]}};
+  await h.open();assert.equal(h.page.data.conflict,false);
+  assert.equal(h.page.data.directReceiverIndex,1);assert.equal(h.page.data.directNote,'施工前核对边界');
+  await h.page.directSubmit(action('submit'));
+  assert.deepEqual(h.callsFor('directAction')[0].args[2],{
+    managerUserId:'9',note:'施工前核对边界',checkedMaterialsVersion:'after-repair',revision:0});
+});
+test('补件替换深层页面后仅同客户同岗位可恢复；历史包和并发版本继续校验',async()=>{
+  for (const variant of ['same','post','customer','revision','unrelated']) {
+    let value={...directState(),canSubmit:false,missing:['缺报价文件']};
+    const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api:{
+      directGet:async()=>copy(value),directReceivers:async()=>[{userId:'8',name:'王工'},{userId:'9',name:'张工'}]
+    }});
+    await h.open();h.page.directPickReceiver({detail:{value:1}});h.page.directInput({detail:{value:'交底草稿'}});
+    h.page.directSupplement(fileEvent({key:0}));h.page.onUnload();
+    if(variant==='post')h.switchSession();
+    const customerId=variant==='customer'?'43':'42';
+    value={...value,customerId,revision:variant==='revision'?1:0,businessMaterials:{versionToken:'corrected',sections:[]}};
+    h.mount({customerId,resumeHandover:variant==='unrelated'?'':customerId});await h.open();
+    assert.equal(h.page.data.directNote,['same','revision'].includes(variant)?'交底草稿':'',variant);
+    assert.equal(h.page.data.directReceiverIndex,['same','revision'].includes(variant)?1:-1,variant);
+    assert.equal(h.page.data.conflict,variant==='revision',variant);
   }
 });
 test('按客户复用设计和报价原件；未知回执用同一幂等键重试，工程打开冻结版本',async()=>{
@@ -68,7 +122,8 @@ test('按客户复用设计和报价原件；未知回执用同一幂等键重�
 test('展开全部业务分组和合同分期，可直接打开最后一份设计、报价及测量原件',async()=>{
   const value=directState();
   value.designFiles.push({stepCode:'HOUSE_SELECTION',assetId:'116',title:'二层立面修改图.pdf'});
-  value.quoteFiles.push({stepCode:'QUOTATION',assetId:'117',title:'报价分项明细.pdf'});
+  value.quoteFiles.push({stepCode:'QUOTATION',assetId:'117',title:'报价分项明细.pdf',
+    versionLabel:'报价V3',originStepCode:'MEASUREMENT',originSource:'SUPPLEMENT',originVersionLabel:'复核V2'});
   const measurement={code:'MEASUREMENT',recordId:'35',title:'实测资料清单',status:'COMPLETED',
     entries:[{label:'实测地址',value:'戴河镇现场实测点'}],files:[{assetId:'118',title:'现场测量复核.pdf'}]};
   const additional=Array.from({length:24},(_,i)=>({code:'SUPPLEMENT',recordId:String(60+i),status:'RECORDED',
@@ -78,6 +133,8 @@ test('展开全部业务分组和合同分期，可直接打开最后一份设�
   const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],
     api:{directGet:async()=>copy(value),directReceivers:async()=>[{userId:'8',name:'王工'}]}});
   await h.open();assert.equal(h.page.data.ready,true);
+  assert.equal(h.page.data.direct.quoteFiles[1].sourceLabel,'05 现场测量 · 附加资料 · 复核V2');
+  assert.equal(h.page.data.direct.quoteFiles[1].filingLabel,'06 别墅报价 · 报价V3');
   await h.page.directPreview(originalButton(h,'designFiles','116'));
   await h.page.directPreview(originalButton(h,'quoteFiles','117'));
   const materialsTab=h.controls().find(n=>n.attrs?.['data-tab']==='materials');
@@ -115,7 +172,7 @@ test('只读历史按所选冻结版本与分组下载，旧版本撤权后不�
     directDownload:async()=>({downloadUrl:'/frozen-ticket'})},
     download:async()=>hold?held.promise:{tempFilePath:'/from-history.pdf',contentType:'application/pdf'}});
   await h.open();
-  const editing=['directPickReceiver','directInput','directCheck','directSubmit','directFilesTarget','directContract','directMeasurement'];
+  const editing=['directPickReceiver','directInput','directCheck','directSubmit','directSupplement'];
   assert.ok(!h.controls().some(n=>editing.includes(n.attrs?.bindtap||n.attrs?.bindchange||n.attrs?.bindinput)));
   assert.ok(h.controls().some(n=>n.attrs?.['data-tab']==='history'));
   h.page.directTabChange(fileEvent({tab:'history'}));
@@ -193,8 +250,11 @@ function harness(options = {}) {
   mocks['./files'] = load('miniprogram/pages/external-handover/files.js', mocks, globals);
   mocks['./direct'] = load('miniprogram/pages/external-handover/direct.js', mocks, globals);
   load('miniprogram/pages/external-handover/index.js', mocks, { ...globals, Page: value => definition = value });
-  h.page = { ...definition, data: copy(definition.data), setData(patch) { Object.assign(this.data, copy(patch)); } };
-  h.page.onLoad(options.route || { commissionId: '91' }); h.open = () => h.page.onShow(); h.callsFor = name => h.calls.filter(call => call.name === name);
+  h.mount=route=>{
+    h.page={...definition,data:copy(definition.data),setData(patch){Object.assign(this.data,copy(patch));}};
+    h.page.onLoad(route);
+  };
+  h.mount(options.route || { commissionId: '91' }); h.open = () => h.page.onShow(); h.callsFor = name => h.calls.filter(call => call.name === name);
   h.fill = async () => { h.page.input(event('confirmationDate', '2026-11-24')); h.page.input(event('note', '已与客户核对窗位及现场坡差'));
     h.page.pickReceiver({ detail: { value: 0 } }); h.page.toggleConfirmed(); await h.page.startUpload({ path: '/confirmation.pdf', name: '客户签字.pdf' }); };
   h.switchSession = (next = {}) => { generation++; post = { ...post, postId: String(70 + generation), ...next }; };

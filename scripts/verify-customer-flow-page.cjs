@@ -38,6 +38,7 @@ function harness(options = {}) {
     if (['entryCustomer','entryProfile','entrust','handover'].includes(name)) return null;
     if (name === 'records') return { list: [], total: 0 };
     if (name === 'listQuotes') return [];
+    if (name === 'quoteOriginals') return {items:[]};
     if (name === 'download') return { downloadUrl: 'https://storage.test/file', expiresAt: '2026-11-25T12:00:00Z' };
     const step = h.state.steps.find(s => s.code === args[1]);
     h.state.revision += 1;
@@ -72,6 +73,7 @@ function harness(options = {}) {
       if (route === '') return respond('entryCustomer', id);
       if (route === '/workflow') return respond('get', id);
       if (route === '/workflow/quotes') return respond('listQuotes', id);
+      if (route === '/workflow/quotation-file-candidates') return respond('quoteOriginals', id);
       if (route === '/workflow/records') return respond('records', id, body.pageNo);
       if (route === '/engineering-handover') return respond('engineeringHandover',id);
       if (route === '/external-entrust') return respond('entrust', id);
@@ -94,9 +96,9 @@ function harness(options = {}) {
   const http = { token: () => 'token', currentUserId: () => options.loginUser || '', currentPostId: () => post?.postId || '',
     get: (url, query) => request('GET', url, query), post: (url, body, headers) => request('POST', url, body, headers),
     put: (url, body, headers) => request('PUT', url, body, headers) };
-  const loadApi = (file, dependencies) => {
+  const loadApi = (file, dependencies, globals = {}) => {
     const module = { exports: {} };
-    vm.runInNewContext(fs.readFileSync(path.join(root, file), 'utf8'), { module, require: name => {
+    vm.runInNewContext(fs.readFileSync(path.join(root, file), 'utf8'), { ...globals, module, require: name => {
       if (!(name in dependencies)) throw Error(name);
       return dependencies[name];
     } });
@@ -107,6 +109,9 @@ function harness(options = {}) {
   const requires = {
     '../../api/http': http, '../../api/auth': { currentApiPost: () => post }, '../../utils/api-scope': () => JSON.stringify([session, post?.postId]),
     '../../utils/page-navigation': { open: url => navigations.push({ url }), back: value => navigations.push({ back: value }) },
+    '../../utils/customer-journey-return': {
+      returnToHandover: id => navigations.push({handover:id}), returnToCustomer: id => navigations.push({customer:id})
+    },
     './visit-entry': require('../miniprogram/pages/customer-flow/visit-entry'),
     '../../utils/platform-crm': { commandKey: prefix => prefix + '-' + ++keyCount }, './api': api, './model': model,
     './status-sheet': require('../miniprogram/pages/customer-flow/status-sheet'),
@@ -119,23 +124,39 @@ function harness(options = {}) {
     chooseMedia: value => h.mediaPicker = value, previewImage: value => h.preview = value, openDocument: value => h.preview = value };
   // 状态弹层模块由 Node 直接加载，不在页面 vm 里；让它看到同一份 wx 桩（小程序运行时 wx 是全局）。
   global.wx = wx;
+  requires['./quote-originals'] = loadApi('miniprogram/pages/customer-flow/quote-originals.js', requires, {wx});
   vm.runInNewContext(fs.readFileSync(path.join(root, 'miniprogram/pages/customer-flow/index.js'), 'utf8'), {
     Page: value => definition = value, require: name => { if (!(name in requires)) throw Error(name); return requires[name]; }, wx, console
   });
   // 与真实 setData 一致：支持 'statusSheet.reasonCode' 这类路径键。
-  const page = h.page = { ...definition, data: copy(definition.data), setData(patch) {
+  const page = h.page = { ...definition, data: copy(definition.data), setData(patch,done) {
     for (const [key, value] of Object.entries(patch)) {
       const parts = key.split('.'); let target = this.data;
       while (parts.length > 1) { const part = parts.shift(); target = target[part] || (target[part] = {}); }
       target[parts[0]] = copy(value);
     }
+    done?.();
   } };
-  page.onLoad({ customerId: options.customerId || '42', step: options.step || '', status: options.status || '' });
+  page.onLoad({ customerId: options.customerId || '42', step: options.step || '', status: options.status || '', ...options.entry });
   h.switchSession = () => { session += 1; post = { postId: String(7 + session), roleCode: 'sales', brandId: '4' }; };
   h.open = () => page.onShow();
   h.callsFor = name => calls.filter(call => call.name === name);
   return h;
 }
+
+test('从同客资料入口或移交补件进入，保存成功返回发起页，其他客户参数无效', async () => {
+  for (const [entry, destination] of [
+    [{fromHandover:'42'}, {handover:'42'}], [{fromCustomer:'42',fileSlot:'designFile'}, {customer:'42'}],
+    [{fromHandover:'24',fileSlot:'wrong'}, null]
+  ]) {
+    const h=harness({step:'QUOTATION',entry}); await h.open();
+    assert.equal(h.page.data.fileTarget || '',entry.fileSlot==='designFile'?'flow-field-designFile':'');
+    h.page.input(event('note','已核对上传资料'));
+    await h.page.submit({currentTarget:{dataset:{action:'save'}}});
+    assert.equal(h.callsFor('save').length,1);
+    assert.deepEqual(h.navigations,destination?[destination]:[]);
+  }
+});
 
 test('第03步外部定制由客户确认实际方向，标准户型和旧外部资料仍可选择', async () => {
   const h = harness({ step: 'HOUSE_SELECTION' }); await h.open();
@@ -172,8 +193,9 @@ test('现场测量可登记朝向和高差，已核对旧单保留空值，历�
   const page = h.page, template = path.join(root,'miniprogram/pages/customer-flow/index.wxml');
   const flatten = nodes => nodes.flatMap(node => [node,...flatten(node.children || [])]);
   const inputs = flatten(render(template,page.data));
-  assert.ok(inputs.some(node => node.tag === 'input' && node.attrs['data-key'] === 'orientation'));
-  assert.ok(inputs.some(node => node.tag === 'textarea' && node.attrs['data-key'] === 'siteElevationNote'));
+  assert.ok(inputs.some(node => node.tag === 'picker' && node.attrs['data-key'] === 'orientation'));
+  for (const key of ['orientation','siteElevationNote']) page.pickSuggestion(event(key,model.choices('MEASUREMENT',key).indexOf(model.customChoice)));
+  assert.ok(flatten(render(template,page.data)).some(node => node.tag === 'textarea' && node.attrs['data-key'] === 'siteElevationNote'));
   assert.equal(page.data.form.fields.orientation,''); assert.equal(page.data.form.fields.siteElevationNote,'');
   page.toggle(event('checked',true));
   page.input(event('orientation','南偏东 15°')); page.input(event('siteElevationNote','屋后 T 形路口高 0.45 米'));
@@ -450,7 +472,7 @@ test('05测量没有设计委托或设计合同入口，06默认展示设计和�
     for(const label of ['设计文件','报价文件','金额','版本','报价范围','沟通日期','下次跟进','沟通结果','已向客户说明','办理说明','系统报价','快速测算']) assert.ok(labels.includes(label),label);
     assert.ok(!nodes.some(node=>node.attrs?.bindchange==='pickPanel'));
     assert.ok(nodes.some(node=>node.tag==='step-supplements'));
-    assert.ok(nodes.some(node=>node.attrs?.bindchange==='previewReusedDesign'));
+    assert.ok(nodes.some(node=>node.attrs?.bindtap==='previewFile'&&node.attrs?.['data-source']==='HOUSE_SELECTION'&&node.attrs?.['data-id']==='1234'));
     await h.page.previewReusedDesign({detail:{value:0}});
     assert.deepEqual(h.callsFor('download').at(-1).args,['42','HOUSE_SELECTION','1234']);
     assert.equal(h.callsFor('save').length+h.callsFor('complete').length+h.callsFor('entrust').length,0);
@@ -498,16 +520,16 @@ test('第08步具有工程查询权限的门店岗位可进入真实工程，只
 
 test('相关办理入口对未保存填写给出提示，保存结果未知或切岗后不跳转', async () => {
   const h = harness({ step: 'QUOTATION' }); await h.open(); h.page.input(event('note', '测量资料尚未保存'));
-  h.page.openPaymentDraft(); assert.equal(h.navigations.length, 0); assert.ok(h.modal); h.modal.success({ confirm: true }); assert.equal(h.navigations.length, 1);
-  h.page.data.uncertain = true; h.page.openPaymentDraft(); assert.equal(h.navigations.length, 1);
-  h.page.data.uncertain = false; h.page.openPaymentDraft(); h.switchSession(); h.modal.success({ confirm: true }); assert.equal(h.navigations.length, 1);
+  h.page.openBudget(); assert.equal(h.navigations.length, 0); assert.ok(h.modal); h.modal.success({ confirm: true }); assert.equal(h.navigations.length, 1);
+  h.page.data.uncertain = true; h.page.openBudget(); assert.equal(h.navigations.length, 1);
+  h.page.data.uncertain = false; h.page.openBudget(); h.switchSession(); h.modal.success({ confirm: true }); assert.equal(h.navigations.length, 1);
   assert.equal(h.callsFor('save').length + h.callsFor('complete').length, 0);
 });
 
 test('未保存提示打开后进入提交或上传状态，确认不跳转', async () => {
   for (const state of ['busy', 'uploading', 'uncertain']) {
     const h = harness({ step: 'QUOTATION' }); await h.open(); h.page.input(event('note', '尚未保存'));
-    h.page.openPaymentDraft(); assert.ok(h.modal); h.page.data[state] = true; h.modal.success({ confirm: true });
+    h.page.openBudget(); assert.ok(h.modal); h.page.data[state] = true; h.modal.success({ confirm: true });
     assert.equal(h.navigations.length, 0, state);
   }
 });
@@ -671,7 +693,7 @@ test('07/08只读真实事实且没有完成按钮；预算入口仍携带客户
     assert.ok(!flatten(render(file, h.page.data)).some(n => n.attrs?.bindtap === 'submit'));
     h.page.openSource();
   }
-  assert.equal(h.navigations[0].url, '/pages/workflow/index?view=contract&id=42');
+  assert.equal(h.navigations[0].url, '/pages/workflow/payment-plan/index?customerId=42&mode=sign&contractId=81');
   assert.equal(h.navigations[1].url, '/pages/external-handover/index?customerId=42');
   h.page.select('QUOTATION'); h.page.openBudget();
   assert.equal(h.navigations[2].url, '/design-migration/pages/budget/quick?customerId=42');
@@ -706,7 +728,8 @@ test('文本输入长度和后端契约一致，避免保存时才发现已超�
   assert.equal(Number(controls().find(n => n.attrs?.['data-key'] === 'scope').attrs.maxlength), 1000);
   assert.equal(Number(controls().find(n => n.attrs?.['data-key'] === 'result').attrs.maxlength), 1000);
   h.page.select('INTRODUCTION');
-  assert.equal(controls().find(n => n.attrs?.['data-key'] === 'requirements').attrs.maxlength, 4000);
+  h.page.pickSuggestion(event('requirements',model.choices('INTRODUCTION','requirements').indexOf(model.customChoice)));
+  assert.equal(Number(controls().find(n => n.tag==='textarea' && n.attrs?.['data-key'] === 'requirements').attrs.maxlength), 4000);
   assert.equal(controls().find(n => n.attrs?.['data-key'] === 'receptionist').attrs.maxlength, 1000);
 });
 
@@ -857,6 +880,18 @@ test('讲解仅带同一客户档案与当前任职本人的资料，可编辑�
   await mismatch.open();await tick();assert.equal(mismatch.page.data.form.fields.requirements,'');assert.equal(mismatch.page.data.form.fields.receptionist,'');
 });
 
+test('讲解预填失败提示手填，任职失效时关闭当前流程', async () => {
+  const options = {step:'INTRODUCTION',post:{userId:'55',orgId:'9'},loginUser:'55'};
+  const network = harness({...options, api:{entryProfile:async()=>{throw Error('网络暂不可用');}}});
+  await network.open(); await tick();
+  assert.equal(network.page.data.form.fields.receptionist, '');
+  assert.ok(network.toasts.some(toast => toast.title === '接待人读取失败，请手动填写'));
+  const expired = harness({...options, api:{entryProfile:async()=>{throw {code:401,message:'请重新登录'};}}});
+  await expired.open(); await tick();
+  assert.equal(expired.page.data.workflow, null);
+  assert.equal(expired.page.data.error, '请重新登录');
+});
+
 test('现场测量自动带入客户登记地址，手填优先，旧记录不再请求详情', async () => {
   const customer=deferred(),h=harness({step:'MEASUREMENT',post:{userId:'20',orgId:'9'},loginUser:'20',
     api:{entryCustomer:()=>customer.promise,entryProfile:async()=>{throw Error('测量步骤不应请求个人档案');}}});
@@ -954,25 +989,17 @@ test('其他步骤、已实际带看及过期的免带看弹窗均不能发出�
 // ===== 下次跟进日期与流程状态（八步流程是客户跟进的唯一事实来源） =====
 const dayText = offset => require('../miniprogram/utils/platform-crm').toDate(Date.now() + offset * 86400000);
 
-test('讲解完成前必须约定下次跟进日期；仅保存记录可不填，带了就随记录提交', async () => {
-  const h = harness({step:'INTRODUCTION'}); await h.open();
-  // 本步还没单独约定时，沿用客户当前还没过期的约定
-  assert.equal(h.page.data.form.nextFollowOn, nextFollowOn);
-  h.page.input(event('nextFollowOn', ''));
-  await h.page.submit({ currentTarget: { dataset: { action: 'complete' } } });
-  assert.match(h.page.data.error, /请先约定下次跟进日期/);
-  assert.equal(h.callsFor('save').length, 0, '未约定日期时不发出任何保存或完成请求');
-  await h.page.submit({ currentTarget: { dataset: { action: 'save' } } });
-  assert.equal(h.callsFor('save')[0].args[2].nextFollowOn, null);
-  h.page.input(event('nextFollowOn', '2000-01-01'));
-  await h.page.submit({ currentTarget: { dataset: { action: 'save' } } });
-  assert.match(h.page.data.error, /下次跟进日期不能早于今天/);
-  assert.equal(h.callsFor('save').length, 1);
-  h.page.input(event('nextFollowOn', dayText(0)));
-  await h.page.submit({ currentTarget: { dataset: { action: 'complete' } } });
-  assert.equal(h.callsFor('save').at(-1).args[2].nextFollowOn, dayText(0));
-  assert.equal(h.callsFor('complete').length, 1);
-  assert.equal(h.page.data.error, '');
+test('讲解沿用已约提醒，允许不安排下次跟进，过期提醒仍须修正', async () => {
+  const h=harness({step:'INTRODUCTION'});await h.open();
+  assert.equal(h.page.data.form.nextFollowOn,nextFollowOn);
+  h.page.input(event('nextFollowOn','2000-01-01'));await h.page.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.match(h.page.data.error,/下次跟进日期不能早于今天/);assert.equal(h.callsFor('save').length,0);
+  h.page.input(event('nextFollowOn',dayText(0)));await h.page.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('save')[0].args[2].nextFollowOn,dayText(0));
+  for (const [k,v] of Object.entries({nextFollowOn:'',occurredOn:dayText(0),receptionist:'李经理',requirements:'自住新建',feedback:'想进一步了解'})) h.page.input(event(k,v));
+  assert.ok(h.page.data.readyToFinish);
+  await h.page.submit({currentTarget:{dataset:{action:'complete'}}});
+  assert.equal(h.callsFor('save').at(-1).args[2].nextFollowOn,null);assert.equal(h.callsFor('complete').length,1);
 });
 
 test('标记流失：必选原因，“其他”须自填；按服务端当前流程版本提交并刷新', async () => {
@@ -1493,6 +1520,26 @@ function completedMeasurement(atomic = true) {
     attachments:[{assetId:'51',title:'原测量.pdf'}]});
   return h;
 }
+
+test('从06报价实际入口选用既有测量原件，保存后再次打开保留文件编号与名称',async()=>{
+  const id='900719925474099991', title='报价交底.pdf';
+  const h=harness({step:'QUOTATION',api:{quoteOriginals:()=>({items:[
+    {assetId:id,title,source:'MEASUREMENT_FILE',stepCode:'MEASUREMENT',allowedSlots:['quoteFile']}
+  ]})}});
+  h.state.supportsQuotationFileCandidates=true;
+  await h.open();await tick();
+  const {render}=require('./role-page-runtime.cjs'), template=path.join(root,'miniprogram/pages/customer-flow/index.wxml');
+  const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
+  const controls=()=>flat(render(template,h.page.data));
+  const entry=controls().find(n=>n.attrs?.bindtap==='openQuoteOriginals'&&n.attrs['data-slot']==='quoteFile');
+  assert.ok(entry);assert.ok(!controls().some(n=>n.attrs?.bindtap==='openQuoteOriginals'&&n.attrs['data-slot']==='designFile'));
+  h.page[entry.attrs.bindtap]({currentTarget:{dataset:{slot:entry.attrs['data-slot']}}});
+  const select=controls().find(n=>n.attrs?.bindtap==='assignQuoteOriginal'&&n.attrs['data-id']===id);assert.ok(select);
+  h.page[select.attrs.bindtap]({currentTarget:{dataset:{id:select.attrs['data-id']}}});
+  await h.page.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('save')[0].args[2].fields.quoteFileAssetId,id);
+  assert.equal(h.page.data.form.fields.quoteFileName,title);
+});
 test('重新填写直接打开原表单，跨步返回保留编辑与原因，取消不更改原件和进度',async()=>{
   const h=completedMeasurement();await h.open();
   const p=h.page, original=copy(p.data.form);
@@ -1684,8 +1731,66 @@ test('第06步外部报价使用独立原件槽，PDF单独可完成，历史附
     attachments:[{assetId:'83',title:'历史报价.pdf'}]});
   await old.open();
   assert.equal(old.page.data.readyToFinish,true);
-  const legacy=renderPage(old.page).find(n=>n.attrs?.['data-dialog']==='files');
-  assert.ok(legacy,'旧附件入口应保留');
-  old.page.showQuoteDialog({currentTarget:{dataset:{dialog:'files'}}});
-  assert.ok(renderPage(old.page).some(n=>n.attrs?.bindtap==='previewFile' && String(n.attrs?.['data-id'])==='83'));
+  const legacy=renderPage(old.page).find(n=>n.attrs?.bindtap==='previewFile' && n.attrs?.['data-id']==='83');
+  assert.ok(legacy,'仅一份的历史报价原件直接可见');
+  await old.page.previewFile({currentTarget:{dataset:{id:'83'}}});
+  assert.ok(old.callsFor('download').some(call=>call.args[1]==='QUOTATION'&&call.args[2]==='83'));
+});
+
+test('选型结果点选、人工确认和版本生成保留真实业务状态',async()=>{
+  const h=harness({step:'HOUSE_SELECTION'});h.state.supportsAutomaticDocumentVersions=true;await h.open();
+  const p=h.page, key='selectionResult';
+  const options=model.choices('HOUSE_SELECTION',key);
+  p.pickSuggestion(event(key,options.indexOf('待客户确认')));assert.equal(p.data.form.fields.confirmed,false);
+  p.pickSuggestion(event(key,options.indexOf(model.customChoice)));p.input(event(key,'销售转述客户可能意向'));
+  assert.equal(p.data.form.fields.confirmed,false);
+  p.pickSuggestion(event(key,options.indexOf('客户已确认方案')));assert.equal(p.data.form.fields.confirmed,true);
+  assert.equal(p.data.form.occurredOn,p.data.todayStr);
+  p.pickSuggestion(event(key,options.indexOf('需要调整方案')));assert.equal(p.data.form.fields.confirmed,false);
+  await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.ok(!Object.hasOwn(h.callsFor('save')[0].args[2].fields,'versionLabel'));
+  assert.equal(h.callsFor('save')[0].args[2].fields.selectionResult,'需要调整方案');
+});
+
+test('各步办理说明支持预设及原文，缺项定位准确，报价只引用系统原单，付款入口留在07', async()=>{
+  const h=harness({step:'INTRODUCTION'});h.state.supportsAutomaticDocumentVersions=true;
+  h.state.supportsDirectEngineeringHandover=true;await h.open();const p=h.page;
+  const file=path.join(root,'miniprogram/pages/customer-flow/index.wxml'),{render}=require('./role-page-runtime.cjs');
+  const flatten=nodes=>nodes.flatMap(node=>[node,...flatten(node.children||[])]);
+  const nodes=()=>flatten(render(file,p.data));
+  const notes=[];
+  for (const code of ['INVITATION','INTRODUCTION','HOUSE_SELECTION','SITE_VISIT','MEASUREMENT','QUOTATION']) {
+    p.select(code);const labels=p.data.noteChoices;notes.push(labels[0]);
+    assert.ok(nodes().some(n=>n.tag==='picker' && n.attrs['data-key']==='note'));
+    p.pickSuggestion(event('note',0));assert.equal(p.data.form.note,labels[0]);
+    p.pickSuggestion(event('note',labels.indexOf(model.customChoice)));assert.ok(nodes().some(n=>n.tag==='textarea' && n.attrs['data-key']==='note'));
+    p.input(event('note','现场原话 '+code));assert.equal(p.data.form.note,'现场原话 '+code);
+    for(const issue of p.data.completionIssues) {
+      assert.ok(nodes().some(n=>n.attrs?.id==='flow-field-'+issue.key),code+issue.key);
+    }
+    if (p.data.completionIssues.length) {
+      const key=p.data.completionIssues[0].key;
+      p.locateMissing({currentTarget:{dataset:{key}}});
+      assert.equal(nodes().find(n=>n.tag==='scroll-view'&&n.attrs.class==='flow-viewport').attrs['scroll-into-view'],'flow-field-'+key);
+    }
+  }
+  assert.equal(new Set(notes).size,notes.length);
+  assert.ok(!nodes().some(n=>n.attrs?.bindtap==='openPaymentDraft'));
+  p.select('CONTRACT');assert.ok(nodes().some(n=>n.attrs?.bindtap==='openPaymentDraft'));
+});
+
+test('06自动版本首次可完成、手填版本可覆盖；指定同一旧报价原件保留沟通，换件须重新核对',async()=>{
+  const h=harness({step:'QUOTATION'});h.state.supportsAutomaticDocumentVersions=true;
+  Object.assign(h.state.steps[5],{occurredOn:'2026-11-18',fields:{amountCents:'68000000',scope:'主体施工',result:'已向客户讲解',communicated:true},
+    attachments:[{assetId:'199',title:'原报价.pdf'}]});
+  await h.open();const p=h.page;p.clearFollowUp();
+  assert.equal(p.data.readyToFinish,true);
+  const saved=model.payload('QUOTATION',p.data.form,p.data.workflow.revision,p.data.workflow);
+  assert.ok(!Object.hasOwn(saved.fields,'versionLabel'));assert.equal(saved.nextFollowOn,null);
+  let next=copy(p.data.form);Object.assign(next.fields,{quoteFileAssetId:'199',quoteFileName:'原报价.pdf'});p.change(next);
+  assert.equal(p.data.form.fields.communicated,true);assert.equal(p.data.form.occurredOn,'2026-11-18');
+  next=copy(p.data.form);Object.assign(next.fields,{quoteFileAssetId:'211',quoteFileName:'新版报价.pdf'});p.change(next);
+  assert.equal(p.data.form.fields.communicated,false);assert.equal(p.data.form.fields.result,'');
+  p.input(event('versionLabel','供应商修订 B'));await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('save')[0].args[2].fields.versionLabel,'供应商修订 B');
 });

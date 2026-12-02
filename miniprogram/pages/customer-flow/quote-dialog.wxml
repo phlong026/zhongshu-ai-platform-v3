@@ -1,10 +1,26 @@
 <view wx:if="{{step.code==='QUOTATION'&&!showHistory&&quoteDialog}}" class="flow-sheet-mask" catchtap="closeQuoteDialog">
   <view class="flow-sheet" catchtap="noop">
     <view class="flow-title-row">
-      <text>{{quoteDialog==='files'?'报价文件':quoteDialog==='systemQuote'?'系统报价':'沟通凭据'}}</text>
+      <text>{{quoteDialog==='originals'?(quoteOriginalSlot==='designFile'?'选择正式设计文件':'选择正式报价文件'):quoteDialog==='files'?'报价文件':quoteDialog==='systemQuote'?'系统报价':'沟通凭据'}}</text>
       <button class="flow-link" bindtap="closeQuoteDialog">返回报价</button>
     </view>
-    <block wx:if="{{quoteDialog==='systemQuote'}}">
+    <block wx:if="{{quoteDialog==='originals'}}">
+      <text wx:if="{{quoteOriginalMessage}}" class="flow-muted">{{quoteOriginalMessage}}</text>
+      <scroll-view wx:if="{{quoteOriginalItems.length}}" class="file-list-body" scroll-y enhanced show-scrollbar="{{false}}">
+        <view wx:for="{{quoteOriginalItems}}" wx:key="assetId" class="flow-field flow-field-long">
+          <button class="flow-file-name" data-id="{{item.assetId}}" bindtap="previewQuoteOriginal">{{item.title}}</button>
+          <view class="flow-section-heading"><text class="flow-muted">{{item.origin}}</text>
+            <button class="flow-link" data-id="{{item.assetId}}" bindtap="assignQuoteOriginal" disabled="{{item.conflicts||!step.canWrite||busy||uploading||uploadFailed||uncertain||conflict}}">{{item.conflicts?(quoteOriginalSlot==='designFile'?'已用作报价':'已用作设计'):(quoteOriginalSlot==='designFile'?'设为正式设计文件':'设为正式报价文件')}}</button>
+          </view>
+        </view>
+      </scroll-view>
+      <text wx:elif="{{!quoteOriginalLoading&&!quoteOriginalError&&!quoteOriginalHasMore}}" class="flow-muted">当前客户暂无可选原件</text>
+      <text wx:if="{{quoteOriginalLoading}}" class="flow-muted">正在读取已有原件</text>
+      <text wx:if="{{quoteOriginalError}}" class="flow-muted">{{quoteOriginalError}}</text>
+      <button wx:if="{{quoteOriginalHasMore}}" class="flow-link" bindtap="moreQuoteOriginals" disabled="{{quoteOriginalLoading}}">{{quoteOriginalError?'重试':'加载更多原件'}}</button>
+      <button wx:elif="{{quoteOriginalError}}" class="flow-link" bindtap="loadQuoteOriginals">重试</button>
+    </block>
+    <block wx:elif="{{quoteDialog==='systemQuote'}}">
       <block>
         <view class="flow-section-heading">
           <text>系统正式报价</text>

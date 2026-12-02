@@ -18,6 +18,7 @@ Page({
   onLoad(options = {}) {
     this.commissionId = model.id(options.commissionId);
     this.directId = this.commissionId ? '' : model.id(options.customerId);
+    this._resumeDirect = !!this.directId && model.id(options.resumeHandover) === this.directId;
     this.setData({ today: day(Date.now()), directMode: !!this.directId });
   },
   onShow() { this._visible = true; this.setData({ today: day(Date.now()) }); return this.load(); },

@@ -69,7 +69,7 @@ Page({
   const PFc=this.__pf,post=this.__post;
   const gen=this.__loadGen=(this.__loadGen||0)+1,sessionGen=this.__http.sessionGeneration(),postKey=this.__postKey;
   const canW=PFc.can(post,'write');
-  this.setData({platformStatus:'loading',error:this.data.error==='正在加载…'?'':this.data.error,customer:null,canEditCustomer:canW,canFollow:canW,saleWrite:PFc.can(post,'saleWrite')});// 加载态由 platformStatus 表达，error 只保留实际业务提示
+  this.setData({platformStatus:'loading',error:this.data.error==='正在加载…'?'':this.data.error,customer:null,flow:null,customerFiles:null,canChange:false,canEditCustomer:canW,canFollow:canW,saleWrite:PFc.can(post,'saleWrite')});// 加载态由 platformStatus 表达，error 只保留实际业务提示
   if(view==='transfer')this.loadTransferTargets(sessionGen);
   this.__crmApi.customers.get(this.id).then(detail=>{
    if(this.stale(gen,sessionGen,postKey))return;
@@ -97,11 +97,12 @@ Page({
   const PFc=this.__pf;
   Promise.resolve().then(()=>this.__crmApi.customers.workflow(this.id)).then(view=>{
    if(this.stale(gen,sessionGen,postKey))return;
+   if(view?.customerId!=null&&String(view.customerId)!==String(this.id))throw Error('返回的跟进资料与当前客户不匹配');
    this.applyFlow(view);
   }).catch(err=>{
    if(this.handle401(err,sessionGen))return;
    if(this.stale(gen,sessionGen,postKey))return;
-   this.setData({flow:null,rail:[],canChange:false,nextFollowText:PFc.errorMessage(err),nextFollowLate:false});
+   this.setData({flow:null,rail:[],customerFiles:null,canChange:false,nextFollowText:PFc.errorMessage(err),nextFollowLate:false});
   });
  },
  applyFlow(view){
@@ -109,7 +110,7 @@ Page({
   const day=PFc.today(),next=PFc.toDate(view&&view.nextFollowOn),lost=view&&view.status==='LOST';
   const nextFollowText=lost?'已流失，不再进入待跟进':next?(next<day?'约定 '+next+' 跟进，已逾期 '+PFc.daysBetween(next,day)+' 天':next===day?'约定今天跟进':'下次跟进：'+next):'尚未约定下次跟进';
   const rail=this.customerFollow().railView(view);
-  this.setData({flow:view||null,rail,...PFc.workflowProgress(view),canChange:!!(view&&view.canChangeStatus),nextFollowText,nextFollowLate:!!next&&next<day&&!lost,todayStr:day});
+  this.setData({flow:view||null,rail,...PFc.workflowProgress(view),customerFiles:this.customerFollow().documentSummary(view),canChange:!!(view&&view.canChangeStatus),nextFollowText,nextFollowLate:!!next&&next<day&&!lost,todayStr:day});
  },
  loadTimeline(gen,sessionGen,postKey,append=false){
   const PFc=this.__pf,pageNo=append?(this.__timelinePage||1)+1:1;
@@ -433,14 +434,14 @@ Page({
    this.setData({latestRequirementId:latest?latest.id:''});
   });
  },
- openContractForm(){if(!this.data.busy&&!this.data.contractsHasActive&&this.guardTradeSubmit('contractError'))require('../../utils/page-navigation').open('/pages/workflow/payment-plan/index?customerId='+encodeURIComponent(this.id));},
+ openContractForm(){if(!this.data.busy&&!this.data.contractsHasActive&&this.guardTradeSubmit('contractError'))require('../../utils/page-navigation').open('/pages/workflow/payment-plan/index?customerId='+encodeURIComponent(this.id)+'&mode=sign');},
  useContractQuote(e){
   if(this.data.busy||this.data.contractsHasActive||!this.guardTradeSubmit('contractError'))return;
   const id=String(e.currentTarget.dataset.quoteId),quote=(this.data.salesQuotes||[]).find(q=>String(q.id)===id);
   if(!quote||!PF.toCents(quote.totalText))return this.setData({contractError:'这份报价已不可用，请重新选报价或手填金额'});
-  require('../../utils/page-navigation').open('/pages/workflow/payment-plan/index?customerId='+encodeURIComponent(this.id)+'&quoteId='+encodeURIComponent(id));
+  require('../../utils/page-navigation').open('/pages/workflow/payment-plan/index?customerId='+encodeURIComponent(this.id)+'&quoteId='+encodeURIComponent(id)+'&mode=sign');
  },
- openPaymentDraft(){if(this.guardTradeSubmit('contractError'))require('../../utils/page-navigation').open('/pages/workflow/payment-plan/index?draft=1&customerId='+encodeURIComponent(this.id));},
+ openPaymentDraft(){if(this.guardTradeSubmit('contractError'))require('../../utils/page-navigation').open('/pages/workflow/payment-plan/index?draft=1&from=contractList&customerId='+encodeURIComponent(this.id));},
  openPaymentPlan(e){const id=String(e.currentTarget.dataset.id);if((this.data.salesContracts||[]).some(c=>c.id===id))require('../../utils/page-navigation').open('/pages/workflow/payment-plan/index?contractId='+encodeURIComponent(id));},
  platformSubmitContract(){return this.openContractForm();},
  platformCommandFor(action,targetId){this.__cmdKeys=this.__cmdKeys||{};const k=action+':'+targetId;if(!this.__cmdKeys[k])this.__cmdKeys[k]=PF.commandKey(action);return this.__cmdKeys[k];},
@@ -448,7 +449,7 @@ Page({
  platformContractSign(e){
   const card=(this.data.salesContracts||[]).find(c=>c.id===String(e.currentTarget.dataset.id));
   if(this.data.busy||!PF.can(this.__post,'saleWrite')||!card||card.status!=='WAIT_SIGN')return;
-  return this.openContractEvidence(e);
+  return require('../../utils/page-navigation').open('/pages/workflow/payment-plan/index?mode=sign&contractId='+encodeURIComponent(card.id)+(this.id?'&customerId='+encodeURIComponent(this.id):''));
  },
  openContractEvidence(e){
   const id=String(e.currentTarget.dataset.id);
@@ -651,7 +652,13 @@ Page({
  go(e){const d=e.currentTarget.dataset;if(!d.view)return;if(['receipt-supplement','pay-supplement'].includes(d.view))return require('../../utils/page-navigation').open('/pages/admin/index?view='+d.view+'&id='+encodeURIComponent(d.record));this.openView(d.view,false,null,d.record||'');},
  openDesignTool(e){
   const tool=e.currentTarget.dataset.tool;
-  if(tool==='documents'&&this.id)return require('../../utils/page-navigation').open('/pages/customer-flow/index?customerId='+encodeURIComponent(this.id)+'&step=QUOTATION');
+  if(['designFile','quoteFile','documents'].includes(tool)){
+   if(!this.id||!this.data.customer||String(this.data.customer.id)!==String(this.id))return;
+   const id=encodeURIComponent(this.id);
+   return require('../../utils/page-navigation').open('/pages/customer-flow/index?customerId='+id+'&step=QUOTATION'
+    +(tool==='documents'?'':'&fileSlot='+tool)+'&fromCustomer='+id);
+  }
+  if(!this.data.canDesign||!this.data.saleWrite)return;
   const routes={inspiration:'/design-migration/pages/library/index',budget:'/design-migration/pages/budget/quick'};
   if(routes[tool])require('../../utils/page-navigation').open(routes[tool]+(this.id?(routes[tool].includes('?')?'&':'?')+'customerId='+encodeURIComponent(this.id):''));
  },

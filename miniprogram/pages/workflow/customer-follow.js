@@ -2,6 +2,7 @@
  * 客户工作区的八步视图：进度条节点与跟进时间线。客户工作区分包专用，口径与 utils/platform-crm 的客户行一致。
  */
 const PF = require('../../utils/platform-crm');
+const {documentSummary} = require('../../utils/customer-quote-files');
 const epochMsOf = require('../../utils/epoch-ms').epochMsOf;
 const toDate = PF.toDate;
 const TIMELINE_STEPS = { INVITATION: '邀约进店', INTRODUCTION: '店面讲解', HOUSE_SELECTION: '户型选择', SITE_VISIT: '带看工地', MEASUREMENT: '现场测量', QUOTATION: '别墅报价', CONTRACT: '合同签约', START: '开工大吉' };
@@ -40,4 +41,4 @@ function timelineView(response) {
 }
 
 
-module.exports = { railView, timelineView };
+module.exports = { railView, timelineView, documentSummary };

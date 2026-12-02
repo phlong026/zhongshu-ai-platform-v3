@@ -45,7 +45,7 @@ function current(page, context) {
 function applySource(page, context, key, value) {
   if (!current(page, context) || page._request !== context.read || !page.editable() || page.data.dirty || page._pending || !value || page.data.form.fields[key]) return;
   const form = { ...page.data.form, fields: { ...page.data.form.fields, [key]: value } };
-  page.setData({ form, fields: model.fieldRows(context.code, form), readyToFinish: model.readyToFinish(context.code, form) });
+  page.setData({form, fields:model.fieldRows(context.code,form), completionIssues:model.completionIssues(context.code,form,page.data.workflow), readyToFinish:model.readyToFinish(context.code,form,page.data.workflow)});
 
 }
 /** 客户详情预填映射：店面讲解带建房需求，现场测量带客户登记时的建房地址，不再让经办人重抄一遍。 */
@@ -56,24 +56,27 @@ function prepare(page, step, draft, actor, user, api) {
   const context = page._visitEntry = { customer: page.customerId, company: model.id(page.data.workflow.companyId), scope: page._scope, read: page._request, code: step.code, revision: page.data.workflow.revision, page: 1, api };
   const show = step.canWrite && supported.includes(step.code);
   page.setData({ visitTimes: show && step.code === 'INVITATION' ? appointmentTimes() : [], visitFeedback: show ? feedback[step.code] || [] : [],
-    feedbackChoices: [...(feedback[step.code] || []), '其他（填写）'],
+    feedbackChoices: [...(feedback[step.code] || []), model.customChoice],
     visitSites: show && step.code === 'SITE_VISIT' ? visitSites(page.data.workflow.events, context) : [],
     visitSiteMore: show && step.code === 'SITE_VISIT' && page.data.workflow.hasMoreEvents === true, visitSiteLoading: false, visitSiteError: '' });
   if (!customerPrefill[step.code] || draft || !fresh(step)) return;
+  const prefillFailed = (error, label, key) => {
+    if (!current(page, context) || page._request !== context.read) return;
+    if (revoked(error)) return page.clear(model.errorText(error));
+    if (!page.data.form.fields[key]) wx.showToast({ title: label + '读取失败，请手动填写', icon: 'none' });
+  };
   // A profile is usable only for the same account and active appointment as this authorized customer workflow.
   if (step.code === 'INTRODUCTION' && model.id(user) && model.id(actor?.userId) === model.id(user) && context.company && model.id(actor?.orgId) === context.company) {
     api.entryProfile().then(profile => {
       if (model.id(profile?.id) === model.id(user)) applySource(page, context, 'receptionist', text(profile.nickname));
-    }).catch(() => {});
+    }).catch(error => prefillFailed(error, '接待人', 'receptionist'));
   }
   api.entryCustomer(context.customer).then(detail => {
     const customer = detail?.customer;
     if (model.id(customer?.id) !== context.customer || (customer.companyId != null && model.id(customer.companyId) !== context.company)) return;
     applySource(page, context, customerPrefill[context.code],
       context.code === 'INTRODUCTION' ? text(customer.summary) : registrationAddress(customer));
-  }).catch(error => {
-    if (current(page, context) && page._request === context.read && revoked(error)) page.clear(model.errorText(error));
-  });
+  }).catch(error => prefillFailed(error, context.code === 'INTRODUCTION' ? '建房需求' : '登记地址', customerPrefill[context.code]));
 }
 const actions = {
   pickVisitSite(event) { return this.chooseVisitEntry({currentTarget:{dataset:{kind:'site',index:Number(event.detail.value)}}}); },

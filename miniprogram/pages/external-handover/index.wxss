@@ -53,3 +53,11 @@ page{background:#faf8f4;color:#352f29}.entrust-page{min-height:100vh}.entrust-bo
 .direct-note {width:100%;min-height:76rpx;box-sizing:border-box;margin:8rpx 0;padding:8rpx 12rpx}
 .direct-alert {color:#903e20;font-size:24rpx;line-height:34rpx}
 .direct-alert>text {min-width:0;overflow-wrap:anywhere}
+.direct-source {display:block;line-height:1.45;overflow-wrap:anywhere}
+.direct-receiver>text:first-child {color:#392c23;font-weight:600}
+.direct-missing {padding:10rpx 0}
+.direct-missing+.direct-missing {border-top:1rpx solid #f0e9e2}
+.direct-missing-line {display:flex;align-items:center;justify-content:space-between;gap:12rpx}
+.direct-missing-line>text {min-width:0;overflow-wrap:anywhere}
+.direct-missing-line .entrust-link {margin:0;flex:none}
+.handover-required {color:#bd352e; margin-right:5rpx; font-weight:600;}

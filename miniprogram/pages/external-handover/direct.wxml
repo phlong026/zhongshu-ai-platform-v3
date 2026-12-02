@@ -5,6 +5,8 @@
     <view wx:for="{{files}}" wx:key="assetId">
       <text wx:if="{{metadataOnly}}" class="direct-file-name">{{item.title}}</text>
       <button wx:else class="entrust-link direct-file-link" data-source="{{source}}" data-group-key="{{groupKey}}" data-asset-id="{{item.assetId}}" bindtap="directPreview" disabled="{{busy}}">{{item.title}} ›</button>
+      <text wx:if="{{item.sourceLabel}}" class="entrust-muted direct-source">来源 {{item.sourceLabel}}</text>
+      <text wx:if="{{item.filingLabel}}" class="entrust-muted direct-source">归档 {{item.filingLabel}}</text>
     </view>
     <text wx:if="{{!files.length}}" class="entrust-muted">{{emptyLabel || '待补充'}}</text>
   </view>
@@ -30,39 +32,46 @@
         <view wx:if="{{!ready}}" class="entrust-card"><text>{{loading?'正在读取移交资料…':'当前移交无法显示'}}</text><button wx:if="{{!loading}}" class="entrust-link" bindtap="load">重新加载</button></view>
         <block wx:elif="{{directTab==='current'}}">
           <view class="entrust-card">
-            <template is="direct-files" data="{{label:'设计文件',files:direct.designFiles,source:'designFiles',busy:directPreviewing}}"/>
-            <template is="direct-files" data="{{label:'报价文件',files:direct.quoteFiles,source:'quoteFiles',busy:directPreviewing}}"/>
-            <button wx:if="{{direct.canPrepare}}" class="entrust-link" bindtap="directFilesTarget">查看设计与报价 ›</button>
-          </view>
-          <view wx:if="{{direct.missing.length}}" class="entrust-card">
-            <text class="entrust-heading">待补资料</text>
-            <text wx:for="{{direct.missing}}" wx:key="*this" class="direct-copy">{{item}}</text>
-            <button wx:if="{{direct.canPrepare&&direct.needsMeasurement}}" class="entrust-link" bindtap="directMeasurement">补充现场测量 ›</button>
-            <button wx:if="{{direct.canPrepare&&direct.paymentPlan.source!=='CONTRACT'}}" class="entrust-link" bindtap="directContract">办理施工合同 ›</button>
-          </view>
-          <view class="entrust-card">
-            <text class="entrust-heading">工程交接</text>
-            <view wx:if="{{direct.current.decisionNote}}" class="direct-fact"><text>办理意见</text><text>{{direct.current.decisionNote}}</text></view>
-            <block wx:if="{{direct.canSubmit}}">
-              <view class="direct-fact"><text>工程接收人</text><picker range="{{directReceivers}}" range-key="name" value="{{directReceiverIndex}}" bindchange="directPickReceiver" disabled="{{busy||!directReceivers.length||uncertain||conflict}}"><view class="direct-choice">{{directReceiverIndex>=0?directReceivers[directReceiverIndex].name:directReceivers.length?'请选择 ›':'暂无可选接收人'}}</view></picker></view>
+            <block wx:if="{{direct.canPrepare}}">
+              <view class="direct-fact direct-receiver"><text><text class="handover-required">★</text>工程对接人</text>
+                <picker wx:if="{{directReceivers.length>1}}" range="{{directReceiverOptions}}" data-placeholder="1" value="{{directReceiverIndex+1}}" bindchange="directPickReceiver" disabled="{{busy||loading||uncertain||conflict}}">
+                  <view class="direct-choice">{{directReceiverIndex>=0?directReceivers[directReceiverIndex].name:'请选择'}} ›</view>
+                </picker>
+                <text wx:else>{{directReceivers.length?directReceivers[0].name:'暂无可选对接人'}}</text>
+              </view>
               <text class="direct-label">交底说明（选填）</text>
-              <textarea class="entrust-input direct-note" auto-height maxlength="1000" placeholder="填写施工注意事项" value="{{directNote}}" bindinput="directInput" disabled="{{busy||uncertain||conflict}}"/>
+              <textarea class="entrust-input direct-note" auto-height maxlength="1000" placeholder="填写施工注意事项" value="{{directNote}}" bindinput="directInput" disabled="{{busy||loading||uncertain||conflict}}"/>
             </block>
             <block wx:else>
-              <view class="direct-fact"><text>工程接收人</text><text>{{direct.current.managerName || '尚未指定'}}</text></view>
+              <view class="direct-fact direct-receiver"><text>工程对接人</text><text>{{direct.current.managerName || '尚未指定'}}</text></view>
               <view wx:if="{{direct.current}}" class="direct-fact"><text>交底说明</text><text>{{direct.current.note || '未填写'}}</text></view>
               <text wx:if="{{direct.status==='READY'&&!direct.canPrepare}}" class="entrust-muted">当前身份仅可查看</text>
-              <block wx:if="{{direct.canDecide}}">
-                <textarea class="entrust-input direct-note" auto-height maxlength="500" value="{{directNote}}" placeholder="办理意见（退回时必填）" bindinput="directInput" disabled="{{busy||uncertain||conflict}}"/>
-                <button class="handover-confirm" bindtap="directCheck" disabled="{{busy||uncertain||conflict}}"><text class="handover-check {{directConfirmed?'checked':''}}">{{directConfirmed?'✓':''}}</text><text>已核对本版移交资料</text></button>
-              </block>
             </block>
+            <view wx:if="{{direct.current.decisionNote}}" class="direct-fact"><text>办理意见</text><text>{{direct.current.decisionNote}}</text></view>
+          </view>
+          <view wx:if="{{direct.missingItems.length}}" class="entrust-card">
+            <text class="entrust-heading">待补资料</text>
+            <view wx:for="{{direct.missingItems}}" wx:key="key" class="direct-missing">
+              <view class="direct-missing-line"><text>{{item.label}}</text>
+                <button wx:if="{{direct.canPrepare&&item.step}}" class="entrust-link" data-key="{{item.key}}" bindtap="directSupplement" disabled="{{loading||busy||uncertain||conflict}}">去补充 ›</button>
+              </view>
+              <text wx:if="{{item.message}}" class="entrust-muted direct-source">{{item.message}}</text>
+            </view>
+          </view>
+          <view class="entrust-card">
+            <text wx:if="{{direct.current&&!direct.canPrepare}}" class="entrust-heading">移交版本 V{{direct.current.version}}</text>
+            <template is="direct-files" data="{{label:'设计文件',files:direct.designFiles,source:'designFiles',busy:directPreviewing}}"/>
+            <template is="direct-files" data="{{label:'报价文件',files:direct.quoteFiles,source:'quoteFiles',busy:directPreviewing}}"/>
+          </view>
+          <view wx:if="{{direct.canDecide}}" class="entrust-card">
+            <textarea class="entrust-input direct-note" auto-height maxlength="500" value="{{directNote}}" placeholder="退回时请填写原因" bindinput="directInput" disabled="{{busy||uncertain||conflict}}"/>
+            <button class="handover-confirm" bindtap="directCheck" disabled="{{busy||uncertain||conflict}}"><text class="handover-check {{directConfirmed?'checked':''}}">{{directConfirmed?'✓':''}}</text><text><text class="handover-required">★</text>已核对本版移交资料</text></button>
           </view>
         </block>
         <block wx:else>
           <view wx:if="{{directTab==='history'&&directRecord}}" class="entrust-card">
             <picker range="{{direct.packets}}" range-key="label" bindchange="directPickVersion"><view class="direct-fact"><text>移交版本</text><text class="direct-choice">{{directRecord.label}} ﹀</text></view></picker>
-            <view class="direct-fact"><text>工程接收人</text><text>{{directRecord.managerName}}</text></view>
+            <view class="direct-fact"><text>工程对接人</text><text>{{directRecord.managerName}}</text></view>
             <view wx:if="{{directRecord.date}}" class="direct-fact"><text>移交日期</text><text>{{directRecord.date}}</text></view>
             <template is="direct-files" data="{{label:'设计文件',files:directRecord.designFiles,source:'designFiles',busy:directPreviewing}}"/>
             <template is="direct-files" data="{{label:'报价文件',files:directRecord.quoteFiles,source:'quoteFiles',busy:directPreviewing}}"/>

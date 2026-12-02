@@ -11,7 +11,7 @@ function signature(value) {
   return JSON.stringify(LEVELS.map(level=>value[level.key]||'').concat(value.regionCode||''));
 }
 Component({
-  properties:{value:{type:Object,value:{},observer:'syncValue'},disabled:Boolean},
+  properties:{value:{type:Object,value:{},observer:'syncValue'},disabled:Boolean,required:Boolean},
   data:{rows:[],error:'',manualVillage:false},
   lifetimes:{
     attached(){this._ready=true;this._cache={};this.syncValue(this.data.value);},

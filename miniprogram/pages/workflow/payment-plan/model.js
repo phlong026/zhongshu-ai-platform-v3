@@ -57,7 +57,7 @@ function detail(response, contractId, companyId) {
     signedDate: day(c.signedDate), reason: '', rows };
   return { contractId, customerId: id(c.customerId), customerName: String(response.customerName || ''), status: c.status,
     statusLabel: STATUS[c.status] || '待核对', revision: c.revision, planVersion: c.paymentPlanVersion,
-    totalText: money(c.totalCents), canEdit: response.canEdit === true && c.status === 'WAIT_SIGN', form };
+    totalText: money(c.totalCents), assetId: id(c.assetId), canEdit: response.canEdit === true && c.status === 'WAIT_SIGN', form };
 }
 function draft(response, customerId) {
   if (!response || id(response.customerId) !== customerId || !Number.isSafeInteger(response.revision) || response.revision < 0
@@ -130,6 +130,25 @@ function payload(form, context) {
     paymentStages: stages.map(row => ({ ...row, stageId: null })),
     ...(form.signedDate ? { signedDate: form.signedDate } : {}), ...(context.requirementId ? { requirementId: context.requirementId } : {}) };
 }
+// Older three-installment contracts may leave later stages at zero. An unchanged contract
+// signs against its stored amounts and agreed due conditions, including the historical milestones.
+function signedPlanIssue(form, original) {
+  const rows = form.rows, summary = preview(form);
+  if (original) {
+    const total = toCents(form.total);
+    if (!total || rows.reduce((sum, row) => sum + Math.round(Number(row.amount) * 100), 0) !== total)
+      return { message: '请核对合同金额与付款分期合计' };
+  } else if (!summary.valid) {
+    const message = summary.errors[0], stage = /^第(\d+)期/.exec(message);
+    return { message, index: stage ? Number(stage[1]) - 1 : 0 };
+  }
+  const index = rows.findIndex(row => {
+    if (original && Number(row.amount) === 0 || row.dueDate) return false;
+    if (row.trigger === 'NODE_COMPLETED') return !Number.isInteger(Number(row.nodeIndex)) || Number(row.nodeIndex) < 1 || Number(row.nodeIndex) > 100;
+    return !['ON_SIGN', 'BEFORE_START', 'ON_FINISH', 'LEGACY_BASE_DONE', 'LEGACY_TOPPING'].includes(row.trigger);
+  });
+  return index >= 0 ? { message: '请为第' + (index + 1) + '期约定到期条件或日期', index } : null;
+}
 function versions(value) {
   if (!Array.isArray(value)) throw Error('付款计划历史数据不完整');
   return value.map(v => ({ version: v.version, revision: v.contractRevision ?? v.contract_revision,
@@ -137,4 +156,4 @@ function versions(value) {
     actorName: String(v.actorName || ''), rows: (Array.isArray(v.stages) ? v.stages : []).map((row, index) => ({ ...stage(row, index),
       amountText: money(row.amountCents ?? row.amount_cents), triggerLabel: triggerLabel(row.trigger || row.trigger_type) })) }));
 }
-module.exports = { TRIGGERS, id, money, bps, ratioAmount, emptyRow, initial, detail, draft, preview, payload, versions };
+module.exports = { TRIGGERS, id, money, bps, ratioAmount, emptyRow, initial, detail, draft, preview, payload, signedPlanIssue, versions };

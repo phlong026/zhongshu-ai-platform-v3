@@ -511,7 +511,7 @@ function errorMessage(err, action) {
 }
 
 module.exports = {
-  CRM_ROLES, pageMode, can, collectError, toDate, dateToArray, today, daysBetween, maskPhone, statusText,
+  CRM_ROLES, CRM_ROLESTEPS, pageMode, can, collectError, toDate, dateToArray, today, daysBetween, maskPhone, statusText,
   customerRow, workflowProgress, sortRows, tabFilter, loadSummaryRows, homeSummary, latestSchemeSize, detailView,
   commandKey, capturePayload, updatePayload, addressPayload, addressError, transferPayload,
   validPhone, within, errorMessage,

@@ -1,13 +1,44 @@
 const model = require('./model');
 const { day } = require('../../utils/finance-date');
+const { CRM_ROLESTEPS } = require('../../utils/platform-crm');
 
 const labels = { READY:'待移交', PENDING:'待工程接收', RETURNED:'已退回', ACCEPTED:'工程已接收' };
+const stepLabels=Object.fromEntries(Object.entries(CRM_ROLESTEPS).map(([code,name],index)=>[code,String(index+1).padStart(2,'0')+' '+name]));
+const originalLabels={SCHEME_FILE:'已确认方案',MEASUREMENT_FILE:'测量附件',WORKFLOW_FILE:'历史附件',
+  DESIGN_FILE:'设计文件',QUOTE_FILE:'报价文件',SUPPLEMENT:'附加资料'};
+const corrections = {
+  DESIGN_FILE: {label:'设计文件',steps:['HOUSE_SELECTION','QUOTATION']},
+  QUOTE_FILE: {label:'报价文件',steps:['QUOTATION']},
+  MEASUREMENT: {label:'现场测量',steps:['MEASUREMENT']},
+  CONTRACT: {label:'施工合同',steps:['CONTRACT']},
+  PAYMENT_PLAN: {label:'付款分期',steps:['CONTRACT']}
+};
+function missingItems(raw) {
+  if (Array.isArray(raw.missingItems) && raw.missingItems.length) return raw.missingItems.map((row,index)=>{
+    const rule=Object.hasOwn(corrections,row?.code) && corrections[row.code];
+    const step=rule && rule.steps.includes(row.stepCode) ? row.stepCode : '';
+    return {key:index,code:row?.code,step,label:rule?.label||'待补资料',message:String(row?.message||'')};
+  });
+  const messages=Array.isArray(raw.missing)?raw.missing:[];
+  return messages.map((message,index)=>{
+    const code=/测量/.test(message)?'MEASUREMENT':/合同|签署/.test(message)?'CONTRACT':
+      /分期|付款/.test(message)?'PAYMENT_PLAN':/设计|方案/.test(message)?'DESIGN_FILE':/报价/.test(message)?'QUOTE_FILE':'';
+    const rule=corrections[code];
+    return {key:index,code,step:code==='DESIGN_FILE'?'QUOTATION':rule?.steps[0]||'',label:rule?.label||'待补资料',message:String(message)};
+  });
+}
 function sourceFiles(items) {
   if (!Array.isArray(items)) throw Error('工程移交缺少文件清单');
   return items.map(file => {
     const assetId = model.id(file.assetId);
     if (!assetId || !['HOUSE_SELECTION','QUOTATION'].includes(file.stepCode)) throw Error('移交文件来源不匹配');
-    return {assetId, stepCode:file.stepCode, title:String(file.title||'原件')};
+    const origin=Object.hasOwn(stepLabels,file.originStepCode)?file.originStepCode:file.stepCode;
+    const kind=Object.hasOwn(originalLabels,file.originSource)?originalLabels[file.originSource]:'';
+    const originVersion=file.originVersionLabel || (origin===file.stepCode?file.versionLabel:'');
+    const separate=origin!==file.stepCode || (!!file.versionLabel && originVersion!==file.versionLabel);
+    return {assetId, stepCode:file.stepCode, title:String(file.title||'原件'),
+      sourceLabel:[stepLabels[origin],kind,originVersion].filter(Boolean).join(' · '),
+      filingLabel:separate?[stepLabels[file.stepCode],file.versionLabel].filter(Boolean).join(' · '):''};
   });
 }
 function contents(raw, customerId, companyId) {
@@ -34,8 +65,9 @@ function detail(raw, customerId, post) {
   if (current && !packets.some(row=>row.version===current.version && JSON.stringify(row)===JSON.stringify(current))) throw Error('当前移交版本不匹配');
   const canWriteCustomer = ['sales','sales-lead'].includes(post.roleCode) &&
     (!Array.isArray(post.permissions)||post.permissions.includes('franchise:customer:write')||post.permissions.includes('franchise:commission:submit'));
-  const canSubmit = canWriteCustomer && raw.canSubmit===true && ['READY','RETURNED'].includes(raw.status);
   const canPrepare = canWriteCustomer && !!raw.businessMaterials && ['READY','RETURNED'].includes(raw.status);
+  const missingDetails=missingItems(raw);
+  const canSubmit = canPrepare && raw.canSubmit===true && !missingDetails.length;
   const canDecide = model.canDecide(post) && raw.canDecide===true && raw.status==='PENDING' &&
     current?.status==='PENDING' && current.managerUserId===model.id(post.userId);
   // After submission, display the frozen material set returned to this reader.
@@ -44,7 +76,7 @@ function detail(raw, customerId, post) {
   return {...currentFiles, customerId, customerName:String(raw.customerName||'当前客户'),revision:raw.revision,
     projectId:model.id(raw.projectId), status:raw.status,statusLabel:labels[raw.status],canPrepare,canSubmit,canDecide:!!canDecide,
     canOpenProject:!!model.id(raw.projectId)&&['engineer','project-manager','boss','owner'].includes(post.roleCode),
-    missing,needsMeasurement:missing.some(item=>item.includes('测量')),current,packets};
+    missing,missingItems:missingDetails,current,packets};
 }
 function receivers(rows, userId) {
   if (!Array.isArray(rows)) throw Error('接收人列表暂不可用');

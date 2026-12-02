@@ -224,9 +224,9 @@ function uploadHarness(options = {}) {
   let reads = 0, puts = 0, current = true;
   const http = { post: async (url, body) => { posts.push({ url, body }); return options.post ? options.post(url, body)
     : url.endsWith('upload-tickets') ? { assetId: '900719925474099999', uploadUrl: 'https://upload.test/contract' } : { uploadStatus: 'ACCEPTED' }; } };
-  const api = load('miniprogram/pages/contract-documents/upload.js', { '../../api/http': http,
-    '../../api/finance': { readFileBase64: async () => { reads++; return data.toString('base64'); }, voucherMime: files.voucherMime, sha256Hex: files.sha256Hex },
-    '../../utils/b-asset-upload': { putTicketBytes: async args => { puts++; if (options.put) await options.put(args); } }
+  const api = load('miniprogram/utils/contract-upload.js', { '../api/http': http,
+    '../api/finance': { readFileBase64: async () => { reads++; return data.toString('base64'); }, voucherMime: files.voucherMime, sha256Hex: files.sha256Hex },
+    './b-asset-upload': { putTicketBytes: async args => { puts++; if (options.put) await options.put(args); } }
   }, { wx: { base64ToArrayBuffer: value => Uint8Array.from(Buffer.from(value, 'base64')).buffer } });
   return { api, posts, alive: () => current, revoke: () => current = false, counts: () => ({ reads, puts }) };
 }
@@ -284,7 +284,7 @@ test('合同文件20MiB上限、空文件、不支持的图片和REJECTED资产�
   const stale = uploadHarness({ put: async () => stale.revoke() }); await assert.rejects(stale.api.run({ file: { path: '/contract.pdf' } }, stale.alive), /身份/); assert.equal(stale.posts.length, 1);
 });
 
-test('原签约按钮进入证据页，不再以仅revision的命令直接签约', () => {
+test('原签约按钮进入综合签约页，不再以仅revision的命令直接签约', () => {
   let definition; const navigations = [];
   load('miniprogram/pages/workflow/index.js', {
     '../../utils/organization': { roles: {} }, '../../utils/view-container': { routeValue: x => x, fail() {} },
@@ -292,7 +292,7 @@ test('原签约按钮进入证据页，不再以仅revision的命令直接签约
     '../../utils/page-navigation': { open: url => navigations.push(url) }
   }, { Page: value => definition = value, console, wx: {} });
   const page = { ...definition, __post: { roleCode: 'sales' }, data: { salesContracts: [{ id: '91', status: 'WAIT_SIGN' }] }, platformSalesApi() { throw Error('旧直接签约不可调用'); } };
-  page.platformContractSign({ currentTarget: { dataset: { id: '91' } } }); assert.deepEqual(navigations, ['/pages/contract-documents/index?contractId=91']);
+  page.platformContractSign({ currentTarget: { dataset: { id: '91' } } }); assert.deepEqual(navigations, ['/pages/workflow/payment-plan/index?mode=sign&contractId=91']);
   page.data.salesContracts[0].status = 'SIGNED'; page.platformContractSign({ currentTarget: { dataset: { id: '91' } } }); assert.equal(navigations.length, 1);
   page.openContractEvidence({ currentTarget: { dataset: { id: '91' } } }); assert.equal(navigations.length, 2);
 });

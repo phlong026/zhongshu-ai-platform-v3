@@ -8,8 +8,8 @@ module.exports=()=>({
  data:{keyword:'',tab:'all',tabs:[],customers:[],filteredCustomers:[],visibleCustomers:[],pageSize:10,platformMode:false,platformStatus:'',platformError:'',platformRefreshing:false,authError:false},
  onLoad(o={}){this.applyEntryIntent(o);},
  applyEntryIntent(o={},refresh=false){this.cancelSearch();this.setData({intent:['documents','entrust','commission'].includes(o.intent)?'documents':'',...(TABS.some(([key])=>key===o.focus)?{tab:o.focus,keyword:'',pageSize:10}:{})});if(refresh)return this.loadPlatformList();},
- onHide(){this.__loadGen=(this.__loadGen||0)+1;this.__listFlight=null;this.cancelSearch();this.setData({platformRefreshing:false});},
- onUnload(){this.__unloaded=true;this.cancelSearch();},
+ onHide(){this.__loadGen=(this.__loadGen||0)+1;this.__listFlight=null;this.__moreRequest=null;this.cancelSearch();this.setData({platformRefreshing:false,moreCustomerId:''});},
+ onUnload(){this.__unloaded=true;this.__moreRequest=null;this.cancelSearch();},
  cancelSearch(){if(this.__searchTimer){clearTimeout(this.__searchTimer);this.__searchTimer=null;}},
  onShow(){
   this.cancelSearch();
@@ -136,6 +136,37 @@ module.exports=()=>({
   return this.loadPlatformList(true);
  },
  register(){if(this.data.canRegister)wx.navigateTo({url:'/pages/workflow/index?view=customers&modal=register'});},
+ async customerActions(e){
+  const id=String(e.currentTarget.dataset.id),row=this.data.visibleCustomers.find(c=>c.id===id);
+  if(!row||this.__moreRequest||!this.__http)return;
+  const request=this.__moreRequest={},session=this.__http.sessionGeneration(),post=this.__postKey;
+  const current=()=>this.__moreRequest===request&&!this.__unloaded&&this.__http.sessionGeneration()===session
+   &&this.__postKey===post&&this.data.visibleCustomers.some(c=>c.id===id);
+  const finish=()=>{if(this.__moreRequest===request){this.__moreRequest=null;this.setData({moreCustomerId:''});}};
+  const actions=[{label:'查看客户资料',url:row.url}];
+  try{
+   if(row.canFollow){
+    this.setData({moreCustomerId:id});
+    const flow=await this.__crmApi.customers.workflow(id);
+    if(!current())return finish();
+    if(String(flow?.customerId)!==id)throw Error('客户流程已变化，请刷新后重试');
+    if(flow.canChangeStatus===true){
+     const choices=flow.status==='ACTIVE'?[['暂缓跟进','paused'],['标记流失','lost']]:
+      ['PAUSED','LOST'].includes(flow.status)?[['恢复跟进','resume']]:[];
+     for(const [label,kind] of choices)actions.push({label,url:row.flowUrl+'&status='+kind});
+    }
+   }
+   if(!current())return finish();
+   this.setData({moreCustomerId:''});
+   wx.showActionSheet({itemList:actions.map(action=>action.label),success:result=>{
+    const action=actions[result.tapIndex];
+    if(current()&&action)require('./page-navigation').open(action.url);
+   },complete:finish});
+  }catch(error){
+   if(current()&&!this.handle401(error,session))wx.showToast({title:PF.errorMessage(error),icon:'none'});
+   finish();
+  }
+ },
  open(e){const id=e.currentTarget.dataset.id;
   if(this.data.customers.some(c=>String(c.id)===String(id)))wx.navigateTo({url:this.data.intent==='documents'&&this.data.canRegister?'/pages/customer-flow/index?customerId='+encodeURIComponent(id)+'&step=QUOTATION':'/pages/workflow/index?view=customer&id='+encodeURIComponent(id)});},
  act(e){const row=this.data.customers.find(c=>String(c.id)===String(e.currentTarget.dataset.id));

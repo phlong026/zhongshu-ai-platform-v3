@@ -7,6 +7,32 @@ const CRM = require('../miniprogram/utils/platform-crm');
 const root = path.resolve(__dirname, '..');
 const copy = value => JSON.parse(JSON.stringify(value));
 const address = {province:'湖北省',city:'武汉市',district:'江夏区',town:'纸坊街道',village:'某社区',regionCode:'420115001001',addressDetail:'一组12号'};
+
+test('跟进工作区显示已存设计与报价原件；文件入口共用06且精确定位槽位，保留当前客户回程',()=>{
+ const files=require('../miniprogram/utils/customer-quote-files');
+ const plan={code:'HOUSE_SELECTION',status:'COMPLETED',fields:{confirmed:true},attachments:[{assetId:'100',title:'已确认户型.pdf'}]};
+ const quote={code:'QUOTATION',canWrite:true,fields:{},attachments:[{assetId:'110',title:'原报价.pdf'}]};
+ const view={steps:[plan,quote]};
+ assert.deepEqual(files.documentSummary(view),{designFile:'已确认户型.pdf',quoteFile:'原报价.pdf'});
+ quote.fields={designFileAssetId:'210',designFileName:'设计V2.pdf',quoteFileAssetId:'310',quoteFileName:'正式报价V2.pdf'};
+ assert.deepEqual(files.documentSummary(view),{designFile:'设计V2.pdf',quoteFile:'正式报价V2.pdf'});
+ quote.fields={quoteId:'5'};assert.equal(files.documentSummary(view).quoteFile,'待上传');
+ const urls=[],{page}=pageHarness({},urls);page.id='39';page.data.customer={id:'39'};
+ const {render}=require('./role-page-runtime.cjs');
+ const visibleTools=data=>{
+  const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
+  return flatten(render(path.join(root,'miniprogram/pages/workflow/index.wxml'),{
+   ...page.data,view:'customer',activeCustomerTab:1,customerFiles:files.documentSummary(view),...data
+  })).filter(n=>n.attrs?.bindtap==='openDesignTool').map(n=>n.attrs['data-tool']);
+ };
+ assert.deepEqual(visibleTools({canDesign:false,saleWrite:false}),['designFile','quoteFile']);
+ assert.deepEqual(visibleTools({canDesign:true,saleWrite:true}),['inspiration','budget','designFile','quoteFile']);
+ for(const tool of ['designFile','quoteFile','budget','inspiration'])page.openDesignTool({currentTarget:{dataset:{tool}}});
+ assert.deepEqual(urls,['/pages/customer-flow/index?customerId=39&step=QUOTATION&fileSlot=designFile&fromCustomer=39','/pages/customer-flow/index?customerId=39&step=QUOTATION&fileSlot=quoteFile&fromCustomer=39']);
+ page.data.canDesign=true;page.data.saleWrite=true;
+ for(const tool of ['budget','inspiration'])page.openDesignTool({currentTarget:{dataset:{tool}}});
+ assert.deepEqual(urls.slice(2),['/design-migration/pages/budget/quick?customerId=39','/design-migration/pages/library/index?customerId=39']);
+});
 function instance(definition) {
   return {...definition,data:copy(definition.data),setData(values,done){
     for(const [key,value] of Object.entries(values)){

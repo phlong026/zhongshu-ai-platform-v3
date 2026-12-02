@@ -8,7 +8,9 @@ const nav = require('../../utils/page-navigation');
 const { commandKey } = require('../../utils/platform-crm');
 const denied = error => error?.postInvalid || [401,403,404,1099000002,1110000000,1110000001,1112000000].includes(Number(error?.code));
 const message = error => String(error?.msg||error?.message||'未能读取工程移交，请重试');
-const emptyForm = () => ({directNote:'',directConfirmed:false,directReceiverIndex:-1,dirty:false});
+const emptyForm = () => ({directNote:'',directConfirmed:false,directReceiverIndex:-1,directReceiverId:'',dirty:false});
+// A deep native stack can replace the handover page while the salesperson completes a missing item.
+let supplementDraft=null;
 function viewState(context, tab='current', version=0) {
   const record = tab==='history' ? context.packets.find(row=>row.version===version)||context.packets[0] : null;
   const groups=(record||context).businessMaterials?.sections||[];
@@ -17,13 +19,15 @@ function viewState(context, tab='current', version=0) {
 module.exports={
   clearDirect(error='') {
     this._directCommand=null;this._directRead=null;this._directPreview=null;this._directMaterialVersion=null;
+    if (error && supplementDraft?.customerId===this.directId) supplementDraft=null;
     this.setData({...emptyForm(),ready:false,loading:false,direct:null,directRecord:null,directGroups:[],
-      directReceivers:[],directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
+      directReceivers:[],directReceiverOptions:[],directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
   },
   async loadDirect(options={}) {
     if (!this._visible||this._disposed) return;
     const post=auth.currentApiPost(), savedScope=scope();
     if (!this.alive(savedScope)) return this.clearDirect('请先登录并选择工作身份');
+    if (supplementDraft && (supplementDraft.scope!==savedScope || supplementDraft.customerId!==this.directId)) supplementDraft=null;
     if (savedScope!==this._scope) {this.clearDirect();this._scope=savedScope;}
     if (this.data.busy||this.data.uncertain) return;
     const previous=this.data.direct, token=this._directRead={};this._directPreview=null;
@@ -33,21 +37,28 @@ module.exports={
       const value=await api.directGet(this.directId);if (!active()) return;
       const context=direct.detail(value,this.directId,post);
       let receivers=[],receiverError='';
-      if (context.canSubmit) {
+      if (context.canPrepare) {
         try {receivers=direct.receivers(await api.directReceivers(this.directId),id(post.userId));}
         catch(error) {if(denied(error))throw error;receiverError=message(error);}
         if(!active())return;
       }
+      const draft=(!options.replace && context.canPrepare && (this._resumeDirect||this._supplementing))?supplementDraft:null;
+      this._supplementing=false;this._resumeDirect=false;supplementDraft=null;
       const keep=!options.replace && this.data.dirty && previous &&
-        (context.canSubmit&&previous.canSubmit || context.canDecide&&previous.canDecide);
-      const selected = keep ? this.data.directReceivers[this.data.directReceiverIndex]?.userId
+        (context.canPrepare&&previous.canPrepare || context.canDecide&&previous.canDecide);
+      const selected = draft ? draft.receiverId : keep ? this.data.directReceiverId
         : context.status==='RETURNED' ? context.current?.managerUserId : '';
-      const conflict=!!keep && (this._directRevision!==context.revision || this._directMaterialVersion!==context.businessMaterials?.versionToken);
-      if(!keep){this._directRevision=context.revision;this._directMaterialVersion=context.businessMaterials?.versionToken;}
+      let receiverIndex=receivers.findIndex(person=>person.userId===selected);
+      if (receiverIndex<0 && receivers.length===1) receiverIndex=0;
+      const conflict=draft ? draft.revision!==context.revision : !!keep &&
+        (this._directRevision!==context.revision || this._directMaterialVersion!==context.businessMaterials?.versionToken);
+      if(!conflict){this._directRevision=context.revision;this._directMaterialVersion=context.businessMaterials?.versionToken;}
       const tab=this.data.directTab==='history' && context.packets.length?'history':this.data.directTab==='materials'?'materials':'current';
       this.setData({...(keep?{}:{...emptyForm(),directNote:context.status==='RETURNED'?context.current?.note||'':''}),
-        ready:true,loading:false,direct:context,directReceivers:receivers,
-        directReceiverIndex:receivers.findIndex(person=>person.userId===selected),conflict,error:receiverError,
+        ...(draft?{dirty:draft.dirty,directNote:draft.note}:{}),
+        ready:true,loading:false,direct:context,directReceivers:receivers,directReceiverOptions:['请选择',...receivers.map(person=>person.name)],
+        directReceiverId:receivers[receiverIndex]?.userId || (receiverError?selected:'') || '',
+        directReceiverIndex:receiverIndex,conflict,error:receiverError,
         ...viewState(context,tab,this.data.directVersion)});
     } catch(error) {
       if(!active())return;
@@ -103,17 +114,18 @@ module.exports={
       this.setData({error:message(error)});
     }finally{if(alive())this.setData({directPreviewing:false});}
   },
-  directFilesTarget() {
-    if(this.alive() && !this.data.busy && !this.data.uncertain)
-      nav.open('/pages/customer-flow/index?customerId='+encodeURIComponent(this.directId)+'&step=QUOTATION');
-  },
-  directContract() {
-    if(this.alive() && ['sales','sales-lead'].includes(auth.currentApiPost()?.roleCode) && !this.data.busy && !this.data.uncertain)
-      nav.open('/pages/workflow/index?view=contract&id='+encodeURIComponent(this.directId));
-  },
-  directMeasurement() {
-    if(this.data.direct?.canPrepare&&this.alive()&&!this.data.busy&&!this.data.uncertain)
-      nav.open('/pages/customer-flow/index?customerId='+encodeURIComponent(this.directId)+'&step=MEASUREMENT');
+  directSupplement(event) {
+    if (!this.data.direct?.canPrepare || !this.directWritable() || this.data.directTab!=='current') return;
+    const item=this.data.direct.missingItems.find(row=>row.key===Number(event.currentTarget.dataset.key));
+    if (!item?.step) return;
+    const customer=encodeURIComponent(this.directId);
+    const destination=item.step==='CONTRACT'?'/pages/workflow/payment-plan/index?customerId='+customer+'&mode=sign'
+      +(item.code==='PAYMENT_PLAN'?'&focus=paymentPlan':'')
+      :'/pages/customer-flow/index?customerId='+customer+'&step='+item.step;
+    supplementDraft={scope:this._scope,customerId:this.directId,revision:this._directRevision,
+      receiverId:this.data.directReceiverId,note:this.data.directNote,dirty:this.data.dirty};
+    this._supplementing=true;
+    nav.open(destination+'&fromHandover='+customer);
   },
   directProject() {
     if(this.alive()&&this.data.direct?.canOpenProject&&this.data.direct.status==='ACCEPTED')
@@ -123,12 +135,12 @@ module.exports={
     return this.alive()&&this.data.ready&&!this.data.loading&&!this.data.busy&&!this.data.uncertain&&!this.data.conflict;
   },
   directPickReceiver(event) {
-    const index=Number(event.detail.value);
-    if(this.directWritable()&&this.data.direct.canSubmit&&this.data.directReceivers[index])
-      this.setData({directReceiverIndex:index,dirty:true,error:''});
+    const index=Number(event.detail.value)-(event.currentTarget?.dataset?.placeholder?1:0);
+    if(this.directWritable()&&this.data.direct.canPrepare&&this.data.directReceivers[index])
+      this.setData({directReceiverIndex:index,directReceiverId:this.data.directReceivers[index].userId,dirty:true,error:''});
   },
   directInput(event) {
-    if(this.directWritable()&&(this.data.direct.canSubmit||this.data.direct.canDecide))
+    if(this.directWritable()&&(this.data.direct.canPrepare||this.data.direct.canDecide))
       this.setData({directNote:String(event.detail.value||''),dirty:true,error:''});
   },
   directCheck() {

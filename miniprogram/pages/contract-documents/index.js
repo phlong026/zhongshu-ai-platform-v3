@@ -12,8 +12,10 @@ const revoked = e => e?.postInvalid || [401, 403, 404, 1110000000, 1110000001, 1
 Page({
   data: { loading: false, ready: false, context: null, form: null, today: '', editing: false, dirty: false,
     busy: false, uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false, uploadName: '', uncertain: false, conflict: false, error: '' },
-  onLoad(options = {}) { this.contractId = model.id(options.contractId); this.setData({ today: day(Date.now()) }); },
-  onShow() { this._visible = true; this.setData({ today: day(Date.now()) }); return this.load(); },
+  onLoad(options = {}) { this.contractId = model.id(options.contractId); this.fromHandover = model.id(options.fromHandover); this.setData({ today: day(Date.now()) }); },
+  onShow() { this._visible = true;
+    if (this._returnCustomer && this.alive()) { const id = this._returnCustomer; this._returnCustomer = ''; return require('../../utils/customer-journey-return').returnToHandover(id); }
+    this.setData({ today: day(Date.now()) }); return this.load(); },
   onHide() { this._visible = false; this._read = null; this._preview = null; },
   onUnload() { this._disposed = true; this.onHide(); this._pending = null; this._pendingFile = null; this._localFile = null; },
   alive(savedScope = this._scope) {
@@ -21,7 +23,7 @@ Page({
     return !this._disposed && !!http.token() && !!savedScope && savedScope === scope() && post && String(post.postId) === String(http.currentPostId());
   },
   clear(error = '') {
-    this._read = null; this._preview = null; this._pending = null; this._pendingFile = null; this._localFile = null;
+    this._returnCustomer = ''; this._read = null; this._preview = null; this._pending = null; this._pendingFile = null; this._localFile = null;
     this.setData({ loading: false, ready: false, context: null, form: null, editing: false, dirty: false, busy: false,
       uploading: false, uploadFailed: false, uploadRestartAllowed: false, uploadName: '', uncertain: false, conflict: false, error });
   },
@@ -147,9 +149,15 @@ Page({
       if (!this.alive(command.scope) || this._pending !== command) return;
       if (model.id(result?.contractId) !== this.contractId || !['SIGNED', 'VOIDED'].includes(result.status)
           || !Number.isSafeInteger(result.revision) || result.revision <= command.body.revision) throw Error('合同结果尚未确认');
+      const returnCustomer = result.status === 'SIGNED' && this.fromHandover === this.data.context?.customerId ? this.fromHandover : '';
       this._pending = null; this._pendingFile = null; this._localFile = null;
       this.setData({ busy: false, uncertain: false, dirty: false, editing: false, context: null, form: null, ready: false, conflict: false });
       wx.showToast({ title: result.status !== 'SIGNED' ? '合同状态已变化' : command.action === 'sign' ? '签约已登记' : '合同凭证已更新', icon: 'none' });
+      if (returnCustomer) {
+        if (this._visible) return require('../../utils/customer-journey-return').returnToHandover(returnCustomer);
+        this._returnCustomer = returnCustomer;
+        return;
+      }
       return this.load({ replace: true });
     } catch (e) {
       if (!this.alive(command.scope) || this._pending !== command) return;
@@ -167,7 +175,8 @@ Page({
     const savedScope = this._scope;
     wx.showModal({ title: '载入最新合同', content: '当前未保存的日期、文件和说明将被最新记录替换。', success: r => { if (r.confirm && this.alive(savedScope)) this.load({ replace: true }); } });
   },
-  openPlan() { if (this.alive() && !this.data.busy && !this.data.uploading) navigation.open('/pages/workflow/payment-plan/index?contractId=' + encodeURIComponent(this.contractId)); },
+  openPlan() { if (this.alive() && !this.data.busy && !this.data.uploading) navigation.open('/pages/workflow/payment-plan/index?contractId=' + encodeURIComponent(this.contractId)
+    + (this.fromHandover && this.fromHandover === this.data.context?.customerId ? '&mode=sign&focus=paymentPlan&fromHandover=' + encodeURIComponent(this.fromHandover) : '')); },
   chooseIdentity() { navigation.open('/pages/account/index?view=' + (http.token() ? 'identity' : 'login')); },
   navigationBack() {
     if (this.data.busy || this.data.uploading || this.data.uncertain) return wx.showToast({ title: this.data.uncertain ? '请先核对办理结果' : '请等待当前操作完成', icon: 'none' });
