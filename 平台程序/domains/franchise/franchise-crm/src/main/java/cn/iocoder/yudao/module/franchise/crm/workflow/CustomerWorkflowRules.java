@@ -189,7 +189,7 @@ public final class CustomerWorkflowRules {
             schemeFiles.forEach(f->design.put(f.assetId(),f));
         }
         if (present(quotation,"quoteFileAssetId")) slotFile(quote,quotation,"quoteFile","正式报价文件");
-        if (!present(quotation,"quoteId")) quotationFiles.forEach(f->quote.putIfAbsent(f.assetId(),f));
+        else if (!present(quotation,"quoteId")) quotationFiles.forEach(f->quote.putIfAbsent(f.assetId(),f));
         design.keySet().forEach(quote::remove);
         return new DeliveryFiles(List.copyOf(design.values()),List.copyOf(quote.values()));
     }
