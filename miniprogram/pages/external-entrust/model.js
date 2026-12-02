@@ -16,7 +16,9 @@ const requestFields = [
   { key: 'area', label: '建筑面积（㎡）', type: 'digit', max: 9, placeholder: '选填，最多两位小数' },
   { key: 'floors', label: '建筑层数（层）', type: 'number', max: 2, placeholder: '选填，1 至 20 层' }
 ];
-const canWrite = post => post?.orgType === 'store' && ['sales', 'sales-lead'].includes(post.roleCode)
+// 与后端 @post.has('franchise:commission:submit') 同口径：按角色码与权限点判定，不限组织层级
+// （总部业务负责人同属业务线，组织归属由服务端数据域校验兜底）。
+const canWrite = post => ['sales', 'sales-lead'].includes(post?.roleCode)
   && (!Array.isArray(post.permissions) || post.permissions.includes('franchise:commission:submit'));
 function planRef(value) {
   if (!value || !['NONE', 'DRAFT', 'CONTRACT'].includes(value.source) || !Number.isSafeInteger(value.revision) || value.revision < 0

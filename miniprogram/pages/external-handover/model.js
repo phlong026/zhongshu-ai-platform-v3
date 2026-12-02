@@ -12,7 +12,8 @@ const slots = [
 const statusLabels = { EXTERNAL_PENDING: '等待外部成果', EXTERNAL_READY: '待移交工程', HANDOVER_SUBMITTED: '待工程接收', HANDOVER_RETURNED: '退回补充', ACCEPTED: '工程已接收' };
 const packetLabels = { PENDING: '待接收', RETURNED: '已退回', ACCEPTED: '已接收' };
 const triggers = { ON_SIGN: '签约时', BEFORE_START: '开工前', NODE_COMPLETED: '工程节点完成', ON_FINISH: '完工时', DATE: '约定日期', MANUAL: '手动登记', LEGACY_BASE_DONE: '原基础完工', LEGACY_TOPPING: '原封顶' };
-const role = (post, roles, permission) => post?.orgType === 'store' && roles.includes(post.roleCode)
+// 与后端 @post.has 同口径：按角色码与权限点判定，不限组织层级（总部业务负责人同属业务线）。
+const role = (post, roles, permission) => roles.includes(post?.roleCode)
   && (!Array.isArray(post.permissions) || post.permissions.includes(permission));
 const canSubmit = post => role(post, ['sales', 'sales-lead'], 'franchise:commission:submit');
 const canDecide = post => role(post, ['engineer', 'project-manager'], 'franchise:commission:receive');
