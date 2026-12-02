@@ -650,6 +650,23 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
    assertHomeIds(home,foreignLead,"business","2026-11",metric,"103","104");
    assertHomeIds(home,other,"business","2026-11",metric,"105");
   }
+  // A signed customer now goes directly to the engineering handover; an old design draft is not counted twice.
+  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(12,?,2,'SIGNED','2026-11-12')",store.orgId());
+  assertHomeIds(home,colleague,"business","2026-11","handover","2");
+  assertHomeIds(home,sales,"business","2026-11","handover","101");
+  jdbc.update("INSERT INTO system_dept(id,name,status,deleted,tenant_id) VALUES(?,'移交门店',0,0,1) ON CONFLICT(id) DO NOTHING",store.orgId());
+  jdbc.update("""
+      INSERT INTO fr_customer_engineering_handover(id,tenant_id,company_id,customer_id,version,status,manager_user_id,created_at)
+      SELECT 201,tenant_id,id,2,1,'RETURNED',901,now() FROM system_dept WHERE id=?
+      """,store.orgId());
+  assertHomeIds(home,lead,"business","2026-11","handover","101","201","104");
+  assertHomeIds(home,foreignLead,"business","2026-11","handover","103","104");
+  jdbc.update("""
+      INSERT INTO fr_customer_engineering_handover(id,tenant_id,company_id,customer_id,version,status,manager_user_id,created_at)
+      SELECT 202,tenant_id,id,2,2,'PENDING',902,now() FROM system_dept WHERE id=?
+      """,store.orgId());
+  assertHomeIds(home,colleague,"business","2026-11","handover");
+  assertHomeIds(home,boss,"owner","2026-11","receiving","202");
   var hq=new cn.iocoder.yudao.module.platform.org.PostSnapshot(1,1,store.orgId(),"headquarters","boss",null,true,Set.of());
   assertThatThrownBy(()->home.detail(hq,"owner","2026-11","commissions",1)).isInstanceOf(ServiceException.class);
  }
@@ -706,7 +723,9 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  private void createHomeCommissionTables() {
   createHomeTables();
   jdbc.execute("ALTER TABLE fr_customer ADD owner_user_id bigint, ADD team_id bigint");
-  jdbc.execute("CREATE TEMP TABLE fr_commission(id bigint PRIMARY KEY,company_id bigint,customer_id bigint,status text,workflow_mode text,create_time timestamptz)");
+  jdbc.execute("CREATE TEMP TABLE fr_commission(id bigint PRIMARY KEY,company_id bigint,customer_id bigint,status text,workflow_mode text,create_time timestamptz,handover_version int,customer_name text)");
+  jdbc.execute("CREATE TEMP TABLE fr_commission_handover(id bigint,company_id bigint,commission_id bigint,version int,status text,manager_user_id bigint,create_time timestamptz)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_engineering_handover(id bigint,tenant_id bigint,company_id bigint,customer_id bigint,version int,status text,manager_user_id bigint,created_at timestamptz)");
   jdbc.execute("CREATE TEMP TABLE fr_commission_submission(commission_id bigint,company_id bigint,version int,create_time timestamptz,PRIMARY KEY(commission_id,version))");
   jdbc.execute("CREATE TEMP TABLE fr_commission_external_version(commission_id bigint,company_id bigint,customer_id bigint,version int,action text,created_at timestamptz,PRIMARY KEY(commission_id,version))");
  }
