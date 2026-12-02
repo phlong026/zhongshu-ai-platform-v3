@@ -106,6 +106,7 @@ public class HandoverService {
             throw exception(COMMISSION_NOT_FOUND);
         }
         if (ExternalCommissionService.external(commission)) throw exception(COMMISSION_STATE_INVALID);
+        DirectCustomerHandoverService.requireNoActiveDirect(jdbc,post.orgId(),commission.getCustomerId());
         if (!CommissionDO.STATUS_DISPATCHED.equals(commission.getStatus())
                 && !CommissionDO.STATUS_HANDOVER_RETURNED.equals(commission.getStatus())) {
             throw exception(COMMISSION_STATE_INVALID);

@@ -22,6 +22,7 @@ import cn.iocoder.yudao.module.platform.org.DepartureHandoverPort;
 import cn.iocoder.yudao.module.platform.org.DepartureHandoverService;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.org.StaffPostService;
+import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,7 @@ class DepartureHandoverDomainsIntegrationTest extends FranchisePgIntegrationTest
     @Resource private DepartureHandoverService departures;
     @Resource private List<DepartureHandoverPort> ports;
     @Resource private StaffPostService staffPosts;
+    @Resource private SystemDirectory directory;
     @Resource private LeadService leads;
     @Resource private CustomerService customers;
     @Resource private CommissionAccess commissionAccess;
@@ -193,6 +195,38 @@ class DepartureHandoverDomainsIntegrationTest extends FranchisePgIntegrationTest
         assertThat(number("SELECT revision FROM fr_commission WHERE id=?", commission)).isEqualTo(1);
         assertThat(number("SELECT manager_user_id FROM fr_commission_handover WHERE commission_id=? AND version=2", commission)).isEqualTo(source.userId());
         assertThat(staffPosts.findActivePost(source.userId(), source.postId())).isPresent();
+    }
+
+    @Test
+    void departingDirectReceiverTransfersOnlyThePendingPacketAndPreservesFrozenBusinessEvidence() {
+        long customer = customer(receiver);
+        long historical = id(), pending = id();
+        jdbc.update("""
+                INSERT INTO fr_customer_engineering_handover(id,tenant_id,company_id,customer_id,version,revision,status,
+                  manager_user_id,manager_name,submitted_by,decided_by,decided_at,frozen)
+                VALUES(?,?,?,?,1,2,'RETURNED',?,'原工程',?,?,now(),'{"designFiles":[{"assetId":"1001"}]}'::jsonb),
+                      (?,?,?,?,2,3,'PENDING',?,'原工程',?,null,null,'{"designFiles":[{"assetId":"1002"}]}'::jsonb)
+                """,historical,store.orgId(),store.orgId(),customer,source.userId(),receiver.userId(),source.userId(),
+                pending,store.orgId(),store.orgId(),customer,source.userId(),receiver.userId());
+        String before = jdbc.queryForObject("SELECT frozen::text FROM fr_customer_engineering_handover WHERE id=?",String.class,pending);
+        assertError(() -> as(boss, () -> {departures.revokePost(sourceEngineer.postId(),boss.userId());return null;}),STAFF_HANDOVER_REQUIRED);
+        assertError(() -> as(boss, () -> departures.handover(store.orgId(),source.userId(),receiver.userId(),boss.userId())),
+                FranchiseCommissionErrorCodes.HANDOVER_TARGET_INVALID);
+        assertThat(number("SELECT revision FROM fr_customer_engineering_handover WHERE id=?",pending)).isEqualTo(3);
+        var emergency = as(boss,() -> departures.emergencyRevoke(store.orgId(),source.userId(),boss.userId()));
+        assertThat(item(emergency,"franchise-commission").inFlight()).isEqualTo(1);
+        long successor = directory.createUser("继任项目经理",String.valueOf(PHONES.incrementAndGet()),store.orgId());
+        var next = fixture.postFor(successor,store.orgId(),PROJECT_MANAGER,store.engineeringTeam());
+        var moved = as(boss,() -> departures.handover(store.orgId(),source.userId(),next.userId(),boss.userId()));
+        assertThat(item(moved,"franchise-commission").transferred()).isEqualTo(1);
+        assertThat(jdbc.queryForMap("SELECT manager_user_id,revision,version,submitted_by,status,frozen::text AS evidence "
+                + "FROM fr_customer_engineering_handover WHERE id=?",pending)).containsAllEntriesOf(Map.of(
+                        "manager_user_id",next.userId(),"revision",4L,"version",2,"submitted_by",receiver.userId(),"status","PENDING","evidence",before));
+        assertThat(jdbc.queryForObject("SELECT manager_name FROM fr_customer_engineering_handover WHERE id=?",String.class,pending))
+                .isEqualTo("继任项目经理");
+        assertThat(jdbc.queryForMap("SELECT manager_user_id,revision,decided_by FROM fr_customer_engineering_handover WHERE id=?",historical))
+                .containsAllEntriesOf(Map.of("manager_user_id",source.userId(),"revision",2L,"decided_by",source.userId()));
+        assertThat(departures.listPending(store.orgId())).isEmpty();
     }
 
     @Test

@@ -32,7 +32,7 @@ public class ExternalHandoverAccess {
     }
     record Subject(CommissionDO commission, CustomerDO customer) { }
 
-    Subject subject(PostSnapshot actor, long commissionId) {
+    void requireActiveStore(PostSnapshot actor) {
         if (!actor.equals(posts.require()) || !FranchiseRoles.atStore(actor)
                 || !staff.findActivePost(actor.userId(), actor.postId()).filter(actor::equals).isPresent()
                 || directory.usersByIds(List.of(actor.userId())).stream().noneMatch(u -> u.active() && u.userId()==actor.userId()))
@@ -44,6 +44,11 @@ public class ExternalHandoverAccess {
                   AND o.kind='ORG' AND o.org_type='store' AND o.status='ACTIVE'
                   AND p.id=? AND p.user_id=? AND p.role_code=? AND p.team_id IS NOT DISTINCT FROM ?)
                 """, Boolean.class, actor.orgId(), ExternalCommissionService.tenant(),actor.postId(),actor.userId(),actor.roleCode(),actor.teamId());
+        if (!Boolean.TRUE.equals(company)) throw exception(RESOURCE_FORBIDDEN);
+    }
+
+    Subject subject(PostSnapshot actor, long commissionId) {
+        requireActiveStore(actor);
         // These fresh JDBC reads also avoid a MyBatis session retaining pre-lock ownership or revision values.
         CommissionDO row = jdbc.query("SELECT * FROM fr_commission WHERE id=? AND company_id=?",(rs,n) -> new CommissionDO()
                 .setId(rs.getLong("id")).setCompanyId(rs.getLong("company_id")).setDesignOrgId(rs.getLong("design_org_id"))
@@ -52,7 +57,7 @@ public class ExternalHandoverAccess {
                 .setExternalResultVersion(rs.getObject("external_result_version",Integer.class)).setSubmissionVersion(rs.getInt("submission_version"))
                 .setHandoverVersion(rs.getObject("handover_version",Integer.class)).setRevision(rs.getLong("revision")),
                 commissionId,actor.orgId()).stream().findFirst().orElse(null);
-        if (!Boolean.TRUE.equals(company) || row==null || row.getCompanyId()!=actor.orgId()
+        if (row==null || row.getCompanyId()!=actor.orgId()
                 || !ExternalCommissionService.external(row)) throw exception(RESOURCE_FORBIDDEN);
         CustomerDO customer = jdbc.query("SELECT * FROM fr_customer WHERE id=? AND company_id=?",(rs,n) -> new CustomerDO()
                 .setId(rs.getLong("id")).setCompanyId(rs.getLong("company_id")).setOwnerUserId(rs.getObject("owner_user_id",Long.class))
@@ -106,6 +111,11 @@ public class ExternalHandoverAccess {
         if (assetId <= 0 || row.getBusinessSnapshot()==null || !canReadMaterials(actor,subject,row))
             throw exception(RESOURCE_FORBIDDEN);
         var materials = JsonUtils.parseObject(row.getBusinessSnapshot(),ExternalHandoverModel.BusinessMaterials.class);
+        requireFrozenSource(actor,subject.customer().getId(),commissionId,materials,stepCode,assetId);
+    }
+
+    void requireFrozenSource(PostSnapshot actor,long customerId,Long commissionId,ExternalHandoverModel.BusinessMaterials materials,
+                             String stepCode,long assetId) {
         var section = materials.sections().stream().filter(item -> item.code().equals(stepCode)
                 && item.files().stream().anyMatch(file -> file.assetId().equals(Long.toString(assetId))))
                 .findFirst().orElseThrow(() -> exception(RESOURCE_FORBIDDEN));
@@ -115,29 +125,29 @@ public class ExternalHandoverAccess {
             valid = Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT EXISTS(SELECT 1 FROM fr_sale_contract
                     WHERE id=? AND company_id=? AND customer_id=? AND asset_id=? AND NOT deleted)
-                    """,Boolean.class,source,actor.orgId(),subject.customer().getId(),assetId));
+                    """,Boolean.class,source,actor.orgId(),customerId,assetId));
         } else if ("SUPPLEMENT".equals(stepCode)) {
             valid = Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT EXISTS(SELECT 1 FROM fr_customer_step_supplement
                     WHERE id=? AND tenant_id=? AND company_id=? AND customer_id=? AND step_code<>'START'
                       AND attachments @> jsonb_build_array(jsonb_build_object('assetId',CAST(? AS text))))
-                    """,Boolean.class,source,ExternalCommissionService.tenant(),actor.orgId(),subject.customer().getId(),Long.toString(assetId)));
+                    """,Boolean.class,source,ExternalCommissionService.tenant(),actor.orgId(),customerId,Long.toString(assetId)));
         } else if ("ENTRUST".equals(stepCode)) {
             valid = Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT EXISTS(SELECT 1 FROM fr_commission_external_version
                     WHERE commission_id=? AND tenant_id=? AND company_id=? AND customer_id=? AND version=?
                       AND data->'attachments' @> jsonb_build_array(jsonb_build_object('assetId',CAST(? AS text))))
                     """,Boolean.class,commissionId,ExternalCommissionService.tenant(),actor.orgId(),
-                    subject.customer().getId(),source,Long.toString(assetId)));
+                    customerId,source,Long.toString(assetId)));
         } else {
             valid = Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT EXISTS(SELECT 1 FROM fr_customer_workflow_event e JOIN fr_customer_workflow w
                       ON w.id=e.workflow_id AND w.company_id=e.company_id AND w.tenant_id=e.tenant_id
                       WHERE e.id=? AND e.tenant_id=? AND e.company_id=? AND w.customer_id=? AND e.step_code=?
                       AND (e.attachments @> jsonb_build_array(jsonb_build_object('assetId',CAST(? AS text)))
-                           OR e.fields->>'designContractAssetId'=? OR e.fields->>'designFileAssetId'=?))
-                    """,Boolean.class,source,ExternalCommissionService.tenant(),actor.orgId(),subject.customer().getId(),
-                    stepCode,Long.toString(assetId),Long.toString(assetId),Long.toString(assetId)));
+                           OR ? IN (e.fields->>'designContractAssetId',e.fields->>'designFileAssetId',e.fields->>'quoteFileAssetId')))
+                    """,Boolean.class,source,ExternalCommissionService.tenant(),actor.orgId(),customerId,
+                    stepCode,Long.toString(assetId),Long.toString(assetId)));
         }
         if (!valid) throw exception(RESOURCE_FORBIDDEN);
     }

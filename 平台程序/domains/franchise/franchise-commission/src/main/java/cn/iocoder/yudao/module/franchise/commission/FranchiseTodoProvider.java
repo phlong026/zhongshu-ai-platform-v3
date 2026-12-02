@@ -40,6 +40,9 @@ public class FranchiseTodoProvider implements TodoProvider {
     private final CommissionAccess access;
     private final CommissionSubmissionMapper submissionMapper;
     private final CommissionHandoverMapper handoverMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DirectCustomerHandoverService directHandovers;
+
 
     public FranchiseTodoProvider(CustomerService customers, LeadService leads, CommissionService commissions,
                                  CommissionAccess access, CommissionSubmissionMapper submissionMapper,
@@ -66,6 +69,13 @@ public class FranchiseTodoProvider implements TodoProvider {
         }
         pendingLeadTodos(post, items);
         commissionTodos(post, items);
+        if (directHandovers != null && FranchiseRoles.atStore(post) && FranchiseRoles.has(post,FranchiseRoles.ENGINEER)) {
+            for (var row : directHandovers.inbox(post)) {
+                items.add(item("customer-handover:"+row.customerId()+":"+row.version(),
+                        "「"+row.customerName()+"」工程资料待接收","PENDING",null,true,
+                        "/pages/external-handover/index?customerId="+row.customerId(),null));
+            }
+        }
         for (var commission : commissions.pendingHistoricalSettlements(post)) {
             items.add(item("historical-settlement:"+commission.getId()+":"+commission.getSubmissionVersion(),
                     "「"+commission.getCustomerName()+"」历史设计费用待复核", "HISTORICAL_SETTLEMENT",null,true,

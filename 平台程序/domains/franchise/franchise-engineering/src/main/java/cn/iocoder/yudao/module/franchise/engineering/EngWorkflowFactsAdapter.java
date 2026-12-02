@@ -29,7 +29,7 @@ public class EngWorkflowFactsAdapter implements CustomerWorkflowFactsPort {
     public List<Fact> findFacts(long tenantId, Map<Long, Long> customerCompanies) {
         if (customerCompanies.isEmpty()) return List.of();
         var rows = jdbc.query("""
-                SELECT p.id,p.company_id,p.customer_id,p.actual_start_at,p.manager_user_id,p.status,p.revision,
+                SELECT p.id,p.company_id,p.customer_id,p.source_customer_handover_id,p.actual_start_at,p.manager_user_id,p.status,p.revision,
                   COALESCE((SELECT jsonb_agg(jsonb_build_object('nodeId',n.id,'files',r.file_asset_ids) ORDER BY r.id DESC) FROM fr_eng_plan_node n JOIN fr_eng_site_record r
                     ON r.company_id=n.company_id AND r.project_id=n.project_id AND r.node_id=n.id
                     WHERE n.company_id=p.company_id AND n.project_id=p.id AND n.milestone='START'
@@ -38,14 +38,15 @@ public class EngWorkflowFactsAdapter implements CustomerWorkflowFactsPort {
                       AND jsonb_typeof(r.file_asset_ids)='array'), '[]'::jsonb)::text AS start_files
                 FROM fr_eng_project p JOIN system_dept d ON d.id=p.company_id
                 WHERE d.tenant_id=:tenant AND d.status=0 AND d.deleted=0
-                  AND p.source_type<>'INCREMENT' AND p.customer_id IN (:customers)
-                ORDER BY p.create_time DESC,p.id DESC
+                  AND p.source_type<>'INCREMENT' AND p.parent_project_id IS NULL AND p.customer_id IN (:customers)
+                ORDER BY (p.source_customer_handover_id IS NOT NULL) DESC,p.create_time DESC,p.id DESC
                 """, Map.of("tenant", tenantId, "customers", customerCompanies.keySet()), (rs, n) -> {
             long customer = rs.getLong("customer_id"), company = rs.getLong("company_id");
             if (!Objects.equals(customerCompanies.get(customer), company)) return null;
             LocalDate start = rs.getObject("actual_start_at", LocalDate.class);
             Map<String, Object> fields = new LinkedHashMap<>();
             fields.put("projectId", Long.toString(rs.getLong("id")));
+            if (rs.getString("source_customer_handover_id") != null) fields.put("handoverMode","CUSTOMER_DIRECT");
             fields.put("actualStartAt", start == null ? null : start.toString());
             fields.put("managerUserId", Long.toString(rs.getLong("manager_user_id")));
             fields.put("status", rs.getString("status"));
@@ -55,7 +56,7 @@ public class EngWorkflowFactsAdapter implements CustomerWorkflowFactsPort {
             return new Candidate(new Fact(customer, company, "START", start, fields, missing.isEmpty(), List.copyOf(missing)),
                     records(rs.getString("start_files")));
         });
-        // Increment projects never complete a customer's first construction step; newest primary is authoritative.
+        // A customer handover identifies the accepted main project. Older customers use their newest primary project.
         Map<Long, Candidate> latest = new LinkedHashMap<>();
         rows.stream().filter(Objects::nonNull).forEach(row -> latest.putIfAbsent(row.fact().customerId(), row));
         java.util.Set<Long> ids=new java.util.HashSet<>();

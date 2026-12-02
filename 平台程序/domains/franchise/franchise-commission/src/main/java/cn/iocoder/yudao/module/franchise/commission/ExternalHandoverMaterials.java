@@ -66,7 +66,7 @@ final class ExternalHandoverMaterials {
                     rs.getObject("occurred_on",LocalDate.class),fields,files,rs.getString("note")));
         },tenant,company,customer,tenant,company);
         // The request may deliberately reference an older checked site survey.
-        var pinned = request.data().measurementRef();
+        var pinned = request == null ? null : request.data().measurementRef();
         if (pinned != null && pinned.fields()!=null && pinned.attachments()!=null && pinned.revision()!=null) {
             saved.put(Step.MEASUREMENT,section(Step.MEASUREMENT,"COMPLETED",pinned.eventId(),pinned.revision(),
                     pinned.occurredOn(),pinned.fields(),pinned.attachments(),pinned.note()));
@@ -75,17 +75,19 @@ final class ExternalHandoverMaterials {
             if (step.manual()) sections.add(saved.getOrDefault(step,new BusinessSection(step.name(),step.label,
                     "TODO",null,0,null,List.of(),List.of())));
         }
-        var entrusted = request.data();
-        var requestEntries = new ArrayList<BusinessEntry>();
-        add(requestEntries,"设计服务方",entrusted.providerName()); add(requestEntries,"委托编号",entrusted.providerReference());
-        add(requestEntries,"委托需求",entrusted.text()); add(requestEntries,"委托范围",entrusted.scope());
-        add(requestEntries,"委托面积（㎡）",entrusted.area()); add(requestEntries,"委托层数",entrusted.floors());
-        var requestFiles = new LinkedHashMap<String,BusinessFile>();
-        if (entrusted.attachments()!=null) {
-            for (var original:entrusted.attachments()) file(requestFiles,original.assetId(),original.title(),"委托附件");
+        if (request != null) {
+            var entrusted = request.data();
+            var requestEntries = new ArrayList<BusinessEntry>();
+            add(requestEntries,"设计服务方",entrusted.providerName()); add(requestEntries,"委托编号",entrusted.providerReference());
+            add(requestEntries,"委托需求",entrusted.text()); add(requestEntries,"委托范围",entrusted.scope());
+            add(requestEntries,"委托面积（㎡）",entrusted.area()); add(requestEntries,"委托层数",entrusted.floors());
+            var requestFiles = new LinkedHashMap<String,BusinessFile>();
+            if (entrusted.attachments()!=null) {
+                for (var original:entrusted.attachments()) file(requestFiles,original.assetId(),original.title(),"委托附件");
+            }
+            sections.add(new BusinessSection("ENTRUST","外部设计委托","RECORDED",Integer.toString(request.version()),
+                    request.version(),entrusted.entrustedOn(),requestEntries,List.copyOf(requestFiles.values())));
         }
-        sections.add(new BusinessSection("ENTRUST","外部设计委托","RECORDED",Integer.toString(request.version()),
-                request.version(),entrusted.entrustedOn(),requestEntries,List.copyOf(requestFiles.values())));
         if (contract != null) {
             var entries = new ArrayList<BusinessEntry>();
             add(entries,"合同金额",money(contract.totalCents()));
@@ -171,6 +173,7 @@ final class ExternalHandoverMaterials {
                 add(entries,"报价范围",fields.get("scope")); add(entries,"报价版本",fields.get("versionLabel"));
                 add(entries,"沟通结果",fields.get("result"));
                 file(files,fields.get("designFileAssetId"),fields.get("designFileName"),"设计文件");
+                file(files,fields.get("quoteFileAssetId"),fields.get("quoteFileName"),"正式报价文件");
             }
             default -> throw new IllegalArgumentException("Unexpected manual workflow step " + step);
         }

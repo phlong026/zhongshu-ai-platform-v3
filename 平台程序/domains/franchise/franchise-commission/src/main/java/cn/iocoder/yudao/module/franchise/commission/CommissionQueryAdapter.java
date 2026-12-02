@@ -23,6 +23,20 @@ public class CommissionQueryAdapter implements CommissionQueryPort {
     private CommissionMapper commissionMapper;
     @Resource private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
+    @Override public HandoverContext findCustomerHandoverContext(long companyId,long customerId,long firstPacketId,long projectId) {
+        return jdbc.query("""
+                SELECT h.version,(h.frozen -> 'paymentPlan')::text AS payment_plan
+                FROM fr_customer_engineering_handover h JOIN fr_customer_engineering_handover first_packet
+                  ON first_packet.tenant_id=h.tenant_id AND first_packet.company_id=h.company_id
+                  AND first_packet.customer_id=h.customer_id AND first_packet.version=1
+                WHERE h.tenant_id=? AND h.company_id=? AND h.customer_id=? AND first_packet.id=?
+                  AND h.project_id=? AND h.status='ACCEPTED'
+                """,(rs,n) -> new HandoverContext("CUSTOMER_DIRECT",rs.getInt("version"),
+                rs.getString("payment_plan")==null?null:cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObject(
+                        rs.getString("payment_plan"),cn.iocoder.yudao.module.franchise.api.CustomerPaymentPlanDraftPort.Snapshot.class)),
+                ExternalCommissionService.tenant(),companyId,customerId,firstPacketId,projectId).stream().findFirst().orElse(null);
+    }
+
     @Override public HandoverContext findHandoverContext(long companyId,long commissionId) {
         return jdbc.query("""
                 SELECT h.source_mode,h.version,h.payment_plan_snapshot::text AS payment_plan

@@ -52,6 +52,27 @@ public class HomeMetricsService {
             WHERE
             """;
     private static final String HANDOVER="SELECT h.id::text id,s.customer_name title,h.status subtitle,(h.create_time AT TIME ZONE 'Asia/Shanghai')::date date,0::bigint amount,'handover' source_type,s.id::text source_id,s.customer_id::text customer_id,NULL::text project_id FROM fr_commission_handover h JOIN fr_commission s ON s.id=h.commission_id AND s.company_id=h.company_id WHERE h.company_id=(SELECT org FROM cfg) AND h.version=s.handover_version AND ";
+    private static final String CUSTOMER_HANDOVER = """
+            SELECT h.id::text id,c.name title,h.status subtitle,(h.created_at AT TIME ZONE 'Asia/Shanghai')::date date,
+                   0::bigint amount,'customer_handover' source_type,h.id::text source_id,c.id::text customer_id,NULL::text project_id
+            FROM fr_customer_engineering_handover h JOIN customers c ON c.id=h.customer_id AND c.company_id=h.company_id
+            WHERE h.tenant_id=(SELECT d.tenant_id FROM system_dept d WHERE d.id=c.company_id AND d.status=0 AND d.deleted=0)
+                AND NOT EXISTS (SELECT 1 FROM fr_customer_engineering_handover newer WHERE newer.tenant_id=h.tenant_id
+                 AND newer.company_id=h.company_id AND newer.customer_id=h.customer_id AND newer.version>h.version) AND
+            """;
+    private static final String SIGNED_CUSTOMER_HANDOVER = """
+            SELECT c.id::text id,c.name title,'待移交' subtitle,MAX(k.signed_date) date,0::bigint amount,
+                   'customer_handover' source_type,c.id::text source_id,c.id::text customer_id,NULL::text project_id
+            FROM customers c JOIN fr_sale_contract k ON k.company_id=c.company_id AND k.customer_id=c.id
+            WHERE k.status='SIGNED' AND NOT k.deleted AND k.signed_date IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM fr_customer_engineering_handover h JOIN system_dept d
+                    ON d.id=h.company_id AND d.tenant_id=h.tenant_id
+                    WHERE h.customer_id=c.id AND h.company_id=c.company_id)
+                AND NOT EXISTS (SELECT 1 FROM fr_commission s JOIN fr_commission_handover h ON s.id=h.commission_id
+                    AND s.company_id=h.company_id AND s.handover_version=h.version WHERE s.company_id=c.company_id
+                    AND s.customer_id=c.id AND h.status IN ('PENDING','ACCEPTED'))
+            GROUP BY c.id,c.name
+            """;
     private static String month(String date) { if(date.endsWith("create_time")||date.endsWith("published_at"))date="("+date+" AT TIME ZONE 'Asia/Shanghai')"; return date+">=(SELECT begin_date FROM cfg) AND "+date+"<(SELECT end_date FROM cfg)"; }
     private static String cash(String kind,boolean customersOnly) {
         String q="SELECT * FROM cash WHERE kind='"+kind+"' AND "+month("date");
@@ -72,12 +93,16 @@ public class HomeMetricsService {
             add(m,"designs","设计办理中","单",false,"已提交、尚未完成工程接收的有效设计委托。",COMMISSION+"s.status NOT IN ('DRAFT','ACCEPTED','CANCELLED','VOID')");
             add(m,"commissions","设计委托","单",true,"外部委托按首次登记、旧委托按首次提交计入当月；变更、重试和旧单转换不重复计数。",FIRST_COMMISSION+month("(COALESCE(v.create_time,e.created_at) AT TIME ZONE 'Asia/Shanghai')"));
             add(m,"followups","待跟进","人",false,"尚未首次跟进，或约定的下次跟进日期已到（含今天）的客户；已流失不计入。",CUSTOMER.replace("(c.create_time AT TIME ZONE 'Asia/Shanghai')::date date","c.next_visit_date date")+"NOT"+LOST+" AND (c.last_follow_at IS NULL OR c.next_visit_date<=(SELECT today FROM cfg))");
-            add(m,"handover","待移交","项",false,"外部成果已登记或旧设计成果已下发，待业务提交或重新提交工程移交的委托。",COMMISSION+"s.status IN ('EXTERNAL_READY','DISPATCHED','HANDOVER_RETURNED')");
+            String legacyReady = COMMISSION+"s.status IN ('EXTERNAL_READY','DISPATCHED','HANDOVER_RETURNED') AND NOT EXISTS "
+                    +"(SELECT 1 FROM fr_sale_contract k WHERE k.company_id=c.company_id AND k.customer_id=c.id AND k.status='SIGNED' AND NOT k.deleted AND k.signed_date IS NOT NULL)";
+            add(m,"handover","待移交","项",false,"已签约待首次移交、工程退回待补充的客户及待移交的历史业务。",
+                    SIGNED_CUSTOMER_HANDOVER+" UNION ALL "+CUSTOMER_HANDOVER+"h.status='RETURNED' UNION ALL "+legacyReady);
         }
         if(role.equals("engineering")||role.equals("owner")) {
             add(m,"building","在建项目","个",false,"当前处于施工中的工程。",PROJECT+"p.status='IN_PROGRESS'");
             add(m,"preparing","待开工","个",false,"已建档或已接收、尚未正式开工的工程。",PROJECT+"p.status='PENDING_START'");
-            add(m,"receiving","待接收","个",false,"提交给当前工程负责人的最新待接收移交。",HANDOVER+"h.status='PENDING'"+(role.equals("engineering")?" AND h.manager_user_id="+post.userId():""));
+            String pending = "h.status='PENDING'" + (role.equals("engineering") ? " AND h.manager_user_id="+post.userId() : "");
+            add(m,"receiving","待接收","个",false,"已提交给工程接收人的最新待办。",HANDOVER+pending+" UNION ALL "+CUSTOMER_HANDOVER+pending);
             add(m,"nextNodes","近7天节点","个",false,"今天至未来6天计划到期、尚未完成的施工节点。",NODE.formatted("n.end_date")+"n.end_date BETWEEN (SELECT today FROM cfg) AND (SELECT today+6 FROM cfg)");
             add(m,"toDeliver","待交付","个",false,"施工节点已完成、尚未登记交付的项目。",PROJECT+"p.status='READY_DELIVER'");
             add(m,"delivered","本月交付","个",true,"按工程交付登记日期统计，每个项目计一次。","SELECT p.id::text id,p.name title,COALESCE(p.customer_name,'') subtitle,e.delivered_at date,0::bigint amount,'project' source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id FROM projects p JOIN fr_eng_closure e ON e.project_id=p.id AND e.company_id=p.company_id WHERE "+month("e.delivered_at"));

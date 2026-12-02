@@ -116,6 +116,18 @@ class WorkflowSourceFactsPgIntegrationTest extends FranchisePgIntegrationTest {
         });
     }
 
+    @Test void directHandoverSelectsItsPrimaryProjectWithoutClaimingConstructionStarted() {
+        long project=primaryProject(), source=IdWorker.getId(), contract=IdWorker.getId();
+        jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,total_cents,first_cents,status,author_user_id) VALUES(?,?,?,10000,1000,'SIGNED',1)",
+                contract,store.orgId(),customer);
+        jdbc.update("UPDATE fr_eng_project SET source_customer_handover_id=?,sale_contract_id=? WHERE id=?",source,contract,project);
+        primaryProject();
+        assertThat(engineering.findFacts(tenant,Map.of(customer,store.orgId()))).singleElement().satisfies(fact -> {
+            assertThat(fact.fields()).containsEntry("projectId",Long.toString(project)).containsEntry("handoverMode","CUSTOMER_DIRECT");
+            assertThat(fact.complete()).isFalse();
+        });
+    }
+
     private long primaryProject() {
         long id = IdWorker.getId();
         jdbc.update("INSERT INTO fr_eng_project(id,company_id,customer_id,source_type,manager_user_id,name,author_user_id) VALUES(?,?,?,'HANDOVER',1,?,1)", id, store.orgId(), customer, "主工程" + id);

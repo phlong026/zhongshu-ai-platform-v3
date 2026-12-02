@@ -106,6 +106,7 @@ public class ExternalHandoverService {
         var subject=lock(post,commissionId,key,true); var commission=subject.commission();
         var mutation=new Mutation(action,commissionId,input);
         if (replay(post,key,mutation)) return get(post,commissionId);
+        DirectCustomerHandoverService.requireNoActiveDirect(jdbc,post.orgId(),subject.customer().getId());
         revision(input.revision(),commission.getRevision());
         if (!Set.of(STATUS_EXTERNAL_READY,STATUS_HANDOVER_RETURNED).contains(commission.getStatus())) throw conflict("请先登记外部成果或等待工程退回后再提交");
         if (!Objects.equals(commission.getExternalResultVersion(),input.resultVersion())) throw exception(STATE_VERSION_CONFLICT);
@@ -232,7 +233,7 @@ public class ExternalHandoverService {
         if (jdbc.update("UPDATE fr_commission SET status=?,handover_version=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=? AND company_id=? AND revision=?",
                 status,handoverVersion,row.getId(),row.getCompanyId(),row.getRevision())!=1) throw exception(STATE_VERSION_CONFLICT);
     }
-    private void requireManager(PostSnapshot actor,long target) {
+    void requireManager(PostSnapshot actor,long target) {
         boolean active=directory.usersByIds(List.of(target)).stream().anyMatch(u -> u.userId()==target && u.active());
         boolean engineer=List.of(FranchiseRoles.ENGINEER,FranchiseRoles.PROJECT_MANAGER).stream()
                 .flatMap(role -> staff.listActivePostsInOrg(actor.orgId(),role).stream()).anyMatch(p -> p.getUserId()==target);
@@ -244,7 +245,7 @@ public class ExternalHandoverService {
         var owners=query.acceptedOwners(ExternalCommissionService.tenant(),ids,Set.of("BUSINESS_DOCUMENT"));
         if (ids.stream().anyMatch(id -> !Objects.equals(owners.get(id),packet.getCompanyId()))) throw invalid("移交资料未验收或已失效，请退回业务补充");
     }
-    private void requireBusinessEvidence(long companyId,BusinessMaterials directory) {
+    void requireBusinessEvidence(long companyId,BusinessMaterials directory) {
         var source=evidence.getIfAvailable();
         if (source==null) throw new ServiceException(503,"资料验收服务暂不可用");
         var documents=new HashSet<Long>();
@@ -268,7 +269,7 @@ public class ExternalHandoverService {
         if (ids.stream().anyMatch(id -> !Objects.equals(owners.get(id),companyId)))
             throw invalid("业务目录原件未验收或已失效，请核对来源");
     }
-    private void requireCurrentContract(PostSnapshot post,long customerId,ContractVersion expected) {
+    void requireCurrentContract(PostSnapshot post,long customerId,ContractVersion expected) {
         var current=contracts.findPaymentPlan(post,customerId);
         var actual=current==null?new ContractVersion(null,null):new ContractVersion(Long.toString(current.contractId()),current.version());
         if (current==null || !actual.equals(expected) || current.stages().isEmpty() || current.totalCents()<=0
@@ -278,14 +279,14 @@ public class ExternalHandoverService {
             throw conflict("本包的施工合同或付款计划已变化，请退回业务重新移交");
         }
     }
-    private static boolean validConstructionTerms(CustomerPaymentPlanDraftPort.Snapshot plan) {
+    static boolean validConstructionTerms(CustomerPaymentPlanDraftPort.Snapshot plan) {
         return plan!=null && "CONTRACT".equals(plan.source()) && plan.contractId()!=null && plan.contractPlanVersion()!=null
                 && plan.contractPlanVersion()>0 && plan.stages()!=null && !plan.stages().isEmpty() && plan.totalCents()>0
                 && plan.stages().stream().mapToLong(CustomerPaymentPlanDraftPort.Stage::amountCents).sum()==plan.totalCents()
                 && plan.stages().stream().allMatch(s -> s.amountCents()>=0 && (s.amountCents()==0
                     || SaleContractQueryPort.hasAgreedDueCondition(s.trigger(),s.nodeIndex(),s.dueDate())));
     }
-    private CustomerPaymentPlanDraftPort.Snapshot terms(PostSnapshot post,long customerId,CustomerPaymentPlanDraftPort.Snapshot proposal) {
+    CustomerPaymentPlanDraftPort.Snapshot terms(PostSnapshot post,long customerId,CustomerPaymentPlanDraftPort.Snapshot proposal) {
         // Stabilize the signed version, its stage amounts and net receipts for this snapshot.
         jdbc.queryForList("SELECT id FROM fr_sale_contract WHERE company_id=? AND customer_id=? AND NOT deleted AND status IN ('WAIT_SIGN','SIGNED') FOR UPDATE",
                 Long.class,post.orgId(),customerId);

@@ -39,6 +39,7 @@ public class FrEngProjectDO {
     private String customerName;
     private String phone;
     private Long sourceCommissionId;
+    private Long sourceCustomerHandoverId;
     /** M06-T03：关联统一建房合同（客户无活跃合同时 NULL 兼容；合同变更不回写） */
     private Long saleContractId;
     private String sourceType;

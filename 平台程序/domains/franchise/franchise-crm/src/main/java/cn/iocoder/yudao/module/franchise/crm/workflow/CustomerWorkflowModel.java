@@ -76,5 +76,7 @@ public final class CustomerWorkflowModel {
                        String statusReasonCode, String statusReason, boolean reconsulted, boolean canChangeStatus) {
         @com.fasterxml.jackson.annotation.JsonProperty("supportsAtomicCorrection")
         public boolean supportsAtomicCorrection() { return true; }
+        @com.fasterxml.jackson.annotation.JsonProperty("supportsDirectEngineeringHandover")
+        public boolean supportsDirectEngineeringHandover() { return true; }
     }
 }

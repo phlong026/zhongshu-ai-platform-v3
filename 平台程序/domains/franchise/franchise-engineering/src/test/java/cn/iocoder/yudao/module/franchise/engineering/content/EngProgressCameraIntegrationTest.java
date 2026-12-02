@@ -66,6 +66,28 @@ class EngProgressCameraIntegrationTest extends FranchisePgIntegrationTest {
         return issues.detail(post,projectId,id);
     }
 
+    @Test void directCustomerHandoverReusesContractProjectWithoutACommissionAndPreservesManualFiles() {
+        long[] signed = signedCustomer("客户李先生", "13900008231");
+        long project = ((Number) projects.create(engineer, new EngProjectService.CreateCommand(
+                "李先生主工程", "客户李先生", "武汉", "13900008231", null, 2, null), key()).get("id")).longValue();
+        long source = com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
+        jdbc.update("INSERT INTO fr_eng_document(id,company_id,project_id,name,file_ref,kind) VALUES(?,?,?,'原工程文件','old-file','DOCUMENT')",
+                com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),engineer.orgId(),project);
+        var files=List.of(Map.of("name","报价原件.pdf","fileRef","7101","kind","CUSTOMER_HANDOVER","version","V1"));
+        for (int retry=0;retry<2;retry++) {
+            assertThat(projects.receiveFromHandoverSource(engineer,true,source,signed[0],"客户李先生","武汉","13900008231",
+                    null,2,engineer.userId(),"V1","",files,signed[1],"V1")).isEqualTo(project);
+        }
+        assertThat(jdbc.queryForList("SELECT file_ref FROM fr_eng_document WHERE project_id=?",String.class,project))
+                .containsExactlyInAnyOrder("old-file","7101");
+        assertThat(jdbc.queryForMap("SELECT source_commission_id,source_customer_handover_id FROM fr_eng_project WHERE id=?", project))
+                .containsEntry("source_commission_id",null).containsEntry("source_customer_handover_id",source);
+        assertThatThrownBy(()->projects.receiveFromHandover(engineer,source,signed[0],"客户李先生","武汉","13900008231",
+                null,2,engineer.userId(),"V1","",List.of(),signed[1],"V1")).hasMessageContaining("已关联其他工程");
+        assertThatThrownBy(()->projects.receiveFromHandoverSource(engineer,true,source,signed[0]+1,"另一客户","武汉","",
+                null,2,engineer.userId(),"V1","",files,signed[1],"V1")).hasMessageContaining("与有效的已签正式施工合同不匹配");
+    }
+
     @Test void rectificationAssignmentAndHistoryDriveTheRealEngineeringTodo() {
         var assignee=fixture.post(engineer.orgId(),"engineer",engineer.teamId());
         jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=? WHERE id=?",assignee.userId(),projectId);

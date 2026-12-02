@@ -36,6 +36,8 @@ import static org.assertj.core.api.Assertions.*;
         CustomerSchemeAdapter.class, CustomerService.class, FranchiseCommands.class, CommandLogImpl.class,
         CustomerWorkflowReadService.class, CustomerWorkflowService.class, CustomerWorkflowAssetPolicy.class})
 class SaleQuoteBudgetIntegrationTest extends FranchisePgIntegrationTest {
+    @org.springframework.boot.test.mock.mockito.MockBean private cn.iocoder.yudao.module.franchise.api.AssetAccessPort originals;
+    @org.springframework.boot.test.mock.mockito.MockBean private cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort accounts;
     @Resource private SaleQuoteService quotes;
     @Resource private CustomerWorkflowService workflow;
     @Resource private JdbcTemplate jdbc;
@@ -195,7 +197,14 @@ class SaleQuoteBudgetIntegrationTest extends FranchisePgIntegrationTest {
             String first = original.getId().toString(), second = replacement.getId().toString();
             assertThat(as(() -> quotes.exportSheet(sales, original.getId())))
                     .containsEntry("quoteVersionLabel", "V" + original.getBudgetVersion() + " · 原价目");
-            var firstFields = Map.<String,Object>of("quoteId", first, "communicated", true, "result", "客户要求调整");
+            org.mockito.Mockito.when(accounts.requireServiceAccount(sales.orgId())).thenReturn(sales.orgId());
+            org.mockito.Mockito.when(originals.validateReference(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyLong(),
+                    org.mockito.ArgumentMatchers.anySet())).thenAnswer(call -> {
+                var actor=call.<cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor>getArgument(0);
+                return actor.orgId()==sales.orgId() && java.util.Set.of(9001L,9002L,9003L).contains(call.<Long>getArgument(1));
+            });
+            var firstFields = Map.<String,Object>of("quoteId", first, "communicated", true, "result", "客户要求调整",
+                    "designFileAssetId","9001","quoteFileAssetId","9002");
             var saved = as(() -> workflow.save(sales, customer, "QUOTATION",
                     new SaveCommand(0, date.minusDays(1), "", firstFields, List.of()), key()));
             var done = as(() -> workflow.complete(sales, customer, "QUOTATION", saved.revision(), key()));
@@ -205,7 +214,7 @@ class SaleQuoteBudgetIntegrationTest extends FranchisePgIntegrationTest {
             assertThat(unconfirmed.steps().get(5).canComplete()).isFalse();
             assertThatThrownBy(() -> as(() -> workflow.complete(sales, customer, "QUOTATION", unconfirmed.revision(), key())))
                     .isInstanceOf(ServiceException.class).hasMessageContaining("向客户发送或说明");
-            var secondFields = Map.<String,Object>of("quoteId", second, "communicated", true, "result", "已向客户讲解");
+            var secondFields = Map.<String,Object>of("quoteId", second,"designFileAssetId","9001","quoteFileAssetId","9003", "communicated", true, "result", "已向客户讲解");
             var confirmed = as(() -> workflow.save(sales, customer, "QUOTATION",
                     new SaveCommand(unconfirmed.revision(), date, "", secondFields, List.of()), key()));
             var result = as(() -> workflow.complete(sales, customer, "QUOTATION", confirmed.revision(), key()));

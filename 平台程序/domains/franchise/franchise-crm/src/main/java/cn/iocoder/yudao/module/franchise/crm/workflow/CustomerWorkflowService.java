@@ -176,7 +176,16 @@ public class CustomerWorkflowService {
         if (!errors.isEmpty()) throw invalid(String.join("；", errors));
         Map<String, Object> source = referencedFields(post, customerId, step, draft.fields());
         if (step == Step.QUOTATION && !source.equals(draft.fields())) throw conflict("报价原单已更新，请重新选择核对后再完成");
-        validateAttachments(post, customerId, draft.attachments());
+        if (step==Step.QUOTATION) {
+            var selection=reads.step(workflow.tenantId(),workflow.companyId(),workflow.id(),Step.HOUSE_SELECTION);
+            var originals=CustomerWorkflowReadService.deliveryFiles(selection,draft);
+            var missing=originals.missing();
+            if(!missing.isEmpty()) throw invalid(String.join("；",missing));
+            var verified=new LinkedHashMap<String,Attachment>();
+            for(var group:List.of(draft.attachments(),originals.design(),originals.quote()))
+                for(var file:group) verified.putIfAbsent(file.assetId(),file);
+            validateAttachments(post,customerId,List.copyOf(verified.values()));
+        } else validateAttachments(post, customerId, draft.attachments());
         jdbc.update("UPDATE fr_customer_workflow_step SET status='COMPLETED',revision=revision+1,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"
                 + " WHERE tenant_id=? AND company_id=? AND workflow_id=? AND step_code=?", workflow.tenantId(), workflow.companyId(), workflow.id(), step.name());
         record(post, workflow, step, "COMPLETE", draft.occurredOn(), draft.note(), draft.fields(), draft.attachments(), draft.nextFollowOn(), fingerprint, key);
@@ -471,9 +480,10 @@ public class CustomerWorkflowService {
                                               Map<String, Object> requested, Map<String, Object> fields) {
         for (String slotKey : CustomerWorkflowRules.SLOT_ASSET_FIELDS) {
             if (!slotAssetStep(slotKey).equals(step) || fields.containsKey(slotKey)) continue;
-            String nameKey = "designContractAssetId".equals(slotKey) ? "designContractName" : "designFileName";
+            String nameKey = slotKey.replace("AssetId","Name");
             fields.remove(nameKey);
             if (requested != null && requested.get(slotKey) instanceof String supplied && supplied.isBlank()) continue;
+            if ("quoteFileAssetId".equals(slotKey) && !java.util.Objects.equals(previous.get("quoteId"),fields.get("quoteId"))) continue;
             if (previous.containsKey(slotKey)) {
                 fields.put(slotKey, previous.get(slotKey));
                 if (previous.containsKey(nameKey)) fields.put(nameKey, previous.get(nameKey));

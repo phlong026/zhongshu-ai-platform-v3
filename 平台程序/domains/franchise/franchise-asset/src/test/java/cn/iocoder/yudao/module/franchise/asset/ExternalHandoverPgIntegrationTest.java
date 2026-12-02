@@ -54,7 +54,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /** Actual PostgreSQL business services with a supplied content-provider result, storage and external identity fixtures. */
-@Import({ExternalCommissionService.class, ExternalCommissionDocumentReferences.class,
+@Import({ExternalCommissionService.class, ExternalCommissionDocumentReferences.class, DirectCustomerHandoverService.class,
         ExternalHandoverService.class, ExternalHandoverAccess.class, CommissionDeliverableAccessAdapter.class,
         CommissionSimulatedPayments.class, CommissionService.class, CommissionAccess.class,
         DesignPricingService.class, CommissionManifestService.class, CommissionQueryAdapter.class,
@@ -95,6 +95,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     private static final byte[] PDF = "%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n%%EOF".getBytes(StandardCharsets.US_ASCII);
     @Resource ExternalCommissionService external;
     @Resource ExternalHandoverService handover;
+    @Resource DirectCustomerHandoverService direct;
     @Resource ExternalHandoverAccess handoverAccess;
     @Resource HandoverService legacyHandover;
     @Resource CommissionService legacyCommission;
@@ -371,6 +372,79 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 base.area(),base.floors(),files,base.paymentPlanRef(),base.reason(),source,remove);
     }
 
+    @Test void directCustomerHandoverUsesSeparateVerifiedFilesWithoutAnyCommissionAndKeepsReturnedVersions() throws Exception {
+        long customer=customer(sales), design=upload(sales,"BUSINESS_DOCUMENT"), quotation=upload(sales,"BUSINESS_DOCUMENT");
+        completeManualSix(customer,design,quotation);
+        var unsigned=as(sales,()->direct.get(sales,customer));
+        assertThat(unsigned.canSubmit()).isFalse();
+        assertThat(unsigned.designFiles()).extracting(DirectCustomerHandoverModel.SourceFile::assetId).containsExactly(Long.toString(design));
+        assertThat(unsigned.quoteFiles()).extracting(DirectCustomerHandoverModel.SourceFile::assetId).containsExactly(Long.toString(quotation));
+        assertThat(unsigned.missing()).anyMatch(message->message.contains("合同"));
+        signed(customer);
+        var survey=as(sales,()->workflow.correctionForm(sales,customer,"MEASUREMENT"));
+        var draft=as(sales,()->workflow.correct(sales,customer,"MEASUREMENT",
+                new CustomerWorkflowModel.CorrectCommand("复核现场尺寸",survey,false),key()));
+        var missingSurvey=as(sales,()->direct.get(sales,customer));
+        assertThat(missingSurvey.canSubmit()).isFalse();
+        assertThat(missingSurvey.missing()).anyMatch(reason->reason.contains("现场测量"));
+        assertThatThrownBy(()->as(sales,()->direct.submit(sales,customer,new DirectCustomerHandoverModel.Submit(
+                0L,missingSurvey.businessMaterials().versionToken(),Long.toString(engineer.userId()),""),key()))).isInstanceOf(ServiceException.class);
+        as(sales,()->workflow.complete(sales,customer,"MEASUREMENT",draft.revision(),key()));
+        var preview=as(sales,()->direct.get(sales,customer));
+        var v1=new DirectCustomerHandoverModel.Submit(preview.revision(),preview.businessMaterials().versionToken(),Long.toString(engineer.userId()),"");
+        String sendKey=key();
+        var sent=as(sales,()->direct.submit(sales,customer,v1,sendKey));
+        assertThat(sent.status()).isEqualTo("PENDING");
+        assertThat(as(sales,()->direct.submit(sales,customer,v1,sendKey)).packets()).hasSize(1);
+        assertThat(sent.currentPacket().businessMaterials().sections()).extracting(BusinessSection::code).doesNotContain("ENTRUST");
+        assertThat(as(engineer,()->direct.inbox(engineer))).extracting(DirectCustomerHandoverModel.InboxItem::customerId).contains(Long.toString(customer));
+        as(engineer,()->{direct.requireBusinessMaterial(engineer,customer,1,"HOUSE_SELECTION",design);return true;});
+        assertThatThrownBy(()->as(secondEngineer,()->direct.get(secondEngineer,customer))).isInstanceOf(ServiceException.class);
+        var back=new DirectCustomerHandoverModel.Decision(sent.revision(),1,false,"请核对报价");
+        as(engineer,()->direct.decide(engineer,customer,back,key(),false));
+        var returned=as(sales,()->direct.get(sales,customer));
+        var v2=new DirectCustomerHandoverModel.Submit(returned.revision(),returned.businessMaterials().versionToken(),Long.toString(secondEngineer.userId()),"已核对");
+        var second=as(sales,()->direct.submit(sales,customer,v2,key()));
+        assertThat(second.packets()).extracting(DirectCustomerHandoverModel.Packet::status).containsExactly("PENDING","RETURNED");
+        assertThatThrownBy(()->as(engineer,()->direct.get(engineer,customer))).isInstanceOf(ServiceException.class);
+        var decision=new DirectCustomerHandoverModel.Decision(second.revision(),2,true,"核对原件");
+        String receiveKey=key();
+        var received=as(secondEngineer,()->direct.decide(secondEngineer,customer,decision,receiveKey,true));
+        assertThat(received.projectId()).isNotBlank();
+        assertThat(as(secondEngineer,()->direct.decide(secondEngineer,customer,decision,receiveKey,true)).projectId()).isEqualTo(received.projectId());
+        assertThat(count("fr_commission","customer_id",customer)).isZero();
+        assertThat(count("fr_eng_project","customer_id",customer)).isOne();
+        assertThatThrownBy(()->as(finance,()->direct.get(finance,customer))).isInstanceOf(ServiceException.class);
+    }
+
+    @Test void directHandoverRefusesSameFileAsBothDesignAndQuoteAndRejectsStalePreview() throws Exception {
+        long customer=customer(sales), shared=upload(sales,"BUSINESS_DOCUMENT");
+        completeManualSix(customer,shared,upload(sales,"BUSINESS_DOCUMENT")); signed(customer);
+        // Model an archived pre-upgrade quote in which the same PDF was used as both originals.
+        jdbc.update("""
+                UPDATE fr_customer_workflow_event e SET attachments=jsonb_build_array(jsonb_build_object('assetId',CAST(? AS text),'title','历史报价'))
+                FROM fr_customer_workflow w WHERE e.workflow_id=w.id AND w.customer_id=? AND e.step_code='QUOTATION'
+                """,Long.toString(shared),customer);
+        var incomplete=as(sales,()->direct.get(sales,customer));
+        assertThat(incomplete.canSubmit()).isFalse(); assertThat(incomplete.quoteFiles()).isEmpty();
+        long quote=upload(sales,"BUSINESS_DOCUMENT");
+        var form=as(sales,()->workflow.correctionForm(sales,customer,"QUOTATION"));
+        var update=new CustomerWorkflowModel.SaveCommand(form.revision(),form.occurredOn(),form.note(),form.fields(),
+                List.of(new Attachment(Long.toString(quote),"正式报价")),form.nextFollowOn());
+        as(sales,()->workflow.correct(sales,customer,"QUOTATION",new CustomerWorkflowModel.CorrectCommand("更换正式报价",update,true),key()));
+        var stale=new DirectCustomerHandoverModel.Submit(0L,incomplete.businessMaterials().versionToken(),Long.toString(engineer.userId()),"");
+        assertThatThrownBy(()->as(sales,()->direct.submit(sales,customer,stale,key()))).isInstanceOf(ServiceException.class);
+        assertThat(count("fr_customer_engineering_handover","customer_id",customer)).isZero();
+        var ready=ready(customer);
+        var current=as(sales,()->direct.get(sales,customer));
+        var now=new DirectCustomerHandoverModel.Submit(0L,current.businessMaterials().versionToken(),Long.toString(engineer.userId()),"");
+        as(sales,()->direct.submit(sales,customer,now,key()));
+        long commissionId=Long.parseLong(ready.commissionId()), confirm=upload(sales,"BUSINESS_DOCUMENT");
+        var legacy=as(sales,()->handover.get(sales,commissionId));
+        assertThatThrownBy(()->as(sales,()->handover.submit(sales,commissionId,submitCommand(legacy,confirm,engineer),key())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("直接工程移交");
+    }
+
     @Test void submittedBusinessDirectoryIsFrozenAndOnlyItsAssignedEngineerCanOpenTheQuotedOriginal() throws Exception {
         long customer=customer(sales), document=upload(sales,"BUSINESS_DOCUMENT"), quotation=upload(sales,"BUSINESS_DOCUMENT");
         completeManualSix(customer,document,quotation);
@@ -432,7 +506,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Test void allEightStepsUseActualExternalEvidenceSignedContractNetCollectionAndEngineeringStart() throws Exception {
         long customer=customerFromPublishedWork(), document=upload(sales,"BUSINESS_DOCUMENT");
         var publishedSources = growth.customerSources(sales, customer);
-        completeManualSix(customer,document,document);
+        completeManualSix(customer,document,upload(sales,"BUSINESS_DOCUMENT"));
         assertProgress(customer,6);
         saveDraft(customer,0,100000);
         var ready=ready(customer);
@@ -508,7 +582,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(java.nio.file.Files.isRegularFile(java.nio.file.Path.of(client))).isTrue();
         long customer=customer(sales);
         long workflowEvidence=upload(sales,"BUSINESS_DOCUMENT");
-        completeManualSix(customer,workflowEvidence,workflowEvidence);
+        completeManualSix(customer,workflowEvidence,upload(sales,"BUSINESS_DOCUMENT"));
         saveDraft(customer,0,100000);
         var contract=signed(customer);
         assertProgress(customer,7);
@@ -590,6 +664,52 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(count("pf_approval","subject_id",commission)).isZero();
         verify(settlement,never()).ensureInitialPayable(anyLong(),anyInt(),any());
         verify(settlement,never()).ensureTailPayable(anyLong(),anyInt(),any());
+        var directClient=java.nio.file.Path.of(client).toAbsolutePath().resolveSibling("paired-customer-direct-handover.cjs");
+        if (java.nio.file.Files.isRegularFile(directClient)) verifyDirectCustomerPair(directClient.toString());
+    }
+
+    private void verifyDirectCustomerPair(String client) throws Exception {
+        long caseId=IdWorker.getId();
+        byte[] quotedPdf=new String(PDF,StandardCharsets.US_ASCII).replace("%%EOF","% quotation original\n%%EOF").getBytes(StandardCharsets.US_ASCII);
+        long designFile=upload(sales,"BUSINESS_DOCUMENT"), quoteFile=uploadBytes(sales,"BUSINESS_DOCUMENT","application/pdf",quotedPdf);
+        var directSales=new LinkedHashMap<>(miniActor(sales));
+        directSales.put("permissions",List.of("franchise:customer:query","franchise:customer:write",
+                "franchise:lead:capture","franchise:sale:write","franchise:sale:query"));
+        var fixture=new LinkedHashMap<String,Object>();
+        fixture.put("companyId",Long.toString(sales.orgId())); fixture.put("caseId",Long.toString(caseId));
+        fixture.put("sales",directSales); fixture.put("engineer",miniActor(engineer)); fixture.put("today",today().toString());
+        fixture.put("phone","139"+String.format("%08d",Math.floorMod(caseId,100000000)));
+        fixture.put("designAssetId",Long.toString(designFile)); fixture.put("quoteAssetId",Long.toString(quoteFile));
+        fixture.put("siteAssetId",Long.toString(upload(sales,"BUSINESS_DOCUMENT")));
+        fixture.put("contractAssetId",Long.toString(upload(sales,"CONTRACT_ATTACHMENT")));
+        var fileAccess=new AssetAccessService(assets,serviceAccounts,commands,currentPost);
+        var steps=new cn.iocoder.yudao.module.franchise.crm.controller.admin.CustomerWorkflowController(workflow,currentPost);
+        var result=runMini(client,fixture,
+                new cn.iocoder.yudao.module.franchise.crm.controller.admin.CrmRegionController(),
+                new cn.iocoder.yudao.module.franchise.crm.controller.admin.LeadController(leads,currentPost),
+                new cn.iocoder.yudao.module.franchise.crm.controller.admin.CustomerController(customers,currentPost,FakeSystemDirectory.INSTANCE),steps,
+                new cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController(null,null,contracts,null,salesAccess,null,currentPost,saleStages),
+                new cn.iocoder.yudao.module.franchise.commission.controller.admin.DirectCustomerHandoverController(direct,currentPost),
+                new cn.iocoder.yudao.module.franchise.asset.controller.admin.HandoverMaterialFileController(fileAccess,assets));
+        long customer=Long.parseLong(result.path("customerId").asText()), contract=Long.parseLong(result.path("contractId").asText());
+        long project=Long.parseLong(result.path("projectId").asText());
+        assertThat(count("fr_commission","customer_id",customer)).isZero();
+        assertThat(count("fr_eng_project","customer_id",customer)).isOne();
+        assertThat(jdbc.queryForObject("SELECT source_customer_handover_id FROM fr_eng_project WHERE id=? AND source_commission_id IS NULL",Long.class,project)).isPositive();
+        assertThat(as(engineer,()->assets.readDownload(actor(engineer),designFile,token(result.path("designTicket").asText()))).bytes()).isEqualTo(PDF);
+        assertThat(as(engineer,()->assets.readDownload(actor(engineer),quoteFile,token(result.path("quoteTicket").asText()))).bytes()).isEqualTo(quotedPdf);
+        assertProgress(customer,7);
+        prepare(project,engineer); collectBeforeStart(contract);
+        var eng=new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController();
+        org.springframework.test.util.ReflectionTestUtils.setField(eng,"plans",plans);
+        org.springframework.test.util.ReflectionTestUtils.setField(eng,"currentPost",currentPost);
+        fixture.put("phase","start"); fixture.put("customerId",Long.toString(customer)); fixture.put("projectId",Long.toString(project));
+        fixture.put("startAssetId",Long.toString(upload(engineer,"ENG_DRAWING")));
+        var started=runMini(client,fixture,eng,steps);
+        assertThat(started.path("completed").asInt()).isEqualTo(8);
+        assertProgress(customer,8);
+        System.out.printf("CUSTOMER_DIRECT_PAIR customer=%d 八步验收模拟客户：已登记乡镇和村，01邀约进店 02店面讲解 03户型选择 04带看工地 "+
+                "05现场测量 06别墅报价 07合同签约 移交退回并重新接收 08实际开工；8/8，原设计与报价均核验字节，委托数0，工程=%d%n",customer,project);
     }
 
     @Test void pairedNativeInstallmentsUseTheSamePrepaidReceiptDeclarationAndFinanceConfirmation() throws Exception {
@@ -1544,7 +1664,10 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         boolean reference=Set.of("DESIGN_REFERENCE","ENG_SITE_PHOTO").contains(type);
         if (reference) javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(1,1,java.awt.image.BufferedImage.TYPE_INT_RGB),"png",image);
         byte[] bytes=reference?image.toByteArray():PDF;
-        return as(post,()->{ var ticket=assets.createUploadTicket(actor(post),type,reference?"image/png":"application/pdf",bytes.length,sha(bytes));
+        return uploadBytes(post,type,reference?"image/png":"application/pdf",bytes);
+    }
+    private long uploadBytes(PostSnapshot post,String type,String mime,byte[] bytes) {
+        return as(post,()->{ var ticket=assets.createUploadTicket(actor(post),type,mime,bytes.length,sha(bytes));
             assets.receiveUpload(actor(post),ticket.assetId(),token(ticket.uploadUrl()),new ByteArrayInputStream(bytes));
             assertThat(assets.completeUpload(actor(post),ticket.assetId()).uploadStatus()).isEqualTo("ACCEPTED"); return ticket.assetId(); });
     }

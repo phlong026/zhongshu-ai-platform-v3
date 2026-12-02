@@ -105,7 +105,7 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         when(accounts.requireServiceAccount(anyLong())).thenReturn(5001L);
         when(assets.validateReference(any(), anyLong(), anySet())).thenAnswer(invocation -> {
             AssetAccessPort.Actor actor = invocation.getArgument(0);
-            return actor.orgId() == store.orgId() && (long) invocation.getArgument(1) == 9001L;
+            return actor.orgId() == store.orgId() && java.util.Set.of(9001L,9003L).contains((long) invocation.getArgument(1));
         });
     }
     @AfterEach void clearTenant() { TenantContextHolder.clear(); }
@@ -160,7 +160,7 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         // Formal quotation still follows its own source/evidence and explicit completion command.
         View quoted = as(sales, () -> workflow.save(sales, id, "QUOTATION",
                 new SaveCommand(0, today(), "已说明正式报价",
-                        Map.of("quoteId", "1234567890123456789", "communicated", true, "result", "客户已收到正式报价"), List.of()), "formal-quote"));
+                        Map.of("quoteId", "1234567890123456789", "communicated", true, "result", "客户已收到正式报价", "designFileAssetId","9003","quoteFileAssetId","9001"), List.of()), "formal-quote"));
         assertThat(quoted.steps().get(5).status()).isNotEqualTo("COMPLETED");
         assertThat(quoted.steps().get(5).fields()).containsEntry("quoteId", "1234567890123456789");
         View completed = as(sales, () -> workflow.complete(sales, id, "QUOTATION", quoted.revision(), "formal-quote-complete"));
@@ -452,7 +452,7 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         View draft = as(sales, () -> workflow.save(sales, id, "INVITATION", pending, "pending"));
         assertThat(draft.steps().get(0).canComplete()).isFalse();
         failure(400, () -> as(sales, () -> workflow.complete(sales, id, "INVITATION", 1, "bad-complete")));
-        var quote = Map.<String, Object>of("amountCents", "12000000", "scope", "主体土建", "versionLabel", "V1", "communicated", true, "result", "客户接受");
+        var quote = Map.<String, Object>of("amountCents", "12000000", "scope", "主体土建", "versionLabel", "V1", "communicated", true, "result", "客户接受", "designFileAssetId","9003");
         failure(400, () -> as(sales, () -> workflow.save(sales, id, "QUOTATION",
                 new SaveCommand(1, today(), "报价", quote, List.of(new Attachment("9002", "别店报价.pdf"))), "bad-file")));
         assertThat(as(sales, () -> workflow.get(sales, id)).revision()).isEqualTo(1);
