@@ -689,7 +689,6 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 new cn.iocoder.yudao.module.franchise.crm.controller.admin.LeadController(leads,currentPost),
                 new cn.iocoder.yudao.module.franchise.crm.controller.admin.CustomerController(customers,currentPost,FakeSystemDirectory.INSTANCE),steps,
                 new cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController(null,null,contracts,null,salesAccess,null,currentPost,saleStages),
-                new cn.iocoder.yudao.module.franchise.commission.controller.admin.DirectCustomerHandoverController(direct,currentPost),
                 new cn.iocoder.yudao.module.franchise.asset.controller.admin.HandoverMaterialFileController(fileAccess,assets));
         long customer=Long.parseLong(result.path("customerId").asText()), contract=Long.parseLong(result.path("contractId").asText());
         long project=Long.parseLong(result.path("projectId").asText());
@@ -1123,7 +1122,10 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 .featuresToDisable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         new cn.iocoder.yudao.framework.jackson.config.YudaoJacksonAutoConfiguration().ldtEpochMillisCustomizer().customize(builder);
         var json=builder.build();
-        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controllers)
+        // Any mounted customer step can refresh its current engineering handover.
+        List<Object> routes=new ArrayList<>(Arrays.asList(controllers));
+        routes.add(new cn.iocoder.yudao.module.franchise.commission.controller.admin.DirectCustomerHandoverController(direct,currentPost));
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(routes.toArray())
                 .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(json)).build();
         // The pinned client expects JSON in argv[2]. Passing it through the environment preserves
         // embedded quotes on Windows as well as Linux, including for previously released clients.
@@ -1136,21 +1138,24 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         com.fasterxml.jackson.databind.JsonNode completed=null;
         try(var requests=process.inputReader(StandardCharsets.UTF_8); var replies=process.outputWriter(StandardCharsets.UTF_8)) {
             try {
-                for(int n=0;n<60;n++) {
+                long deadline=System.nanoTime()+TimeUnit.MINUTES.toNanos(3);
+                int handled=0;
+                while(System.nanoTime()<deadline) {
                     String line=io.submit((Callable<String>)requests::readLine).get(15,TimeUnit.SECONDS);
                     var request=json.readTree(Objects.requireNonNull(line,"配对小程序提前退出"));
                     if(request.path("done").asBoolean()) { completed=request; break; }
-                    String role=request.path("actor").asText(), method=request.path("method").asText();
+                    String role=request.path("actor").asText(), method=request.path("method").asText(), path=request.path("path").asText();
+                    handled++;
                     assertThat(role).isIn("sales","engineer","secondEngineer","finance","boss"); assertThat(method).isIn("GET","POST","PUT");
                     currentPost.use(switch (role) { case "sales" -> sales; case "boss" -> boss; case "finance" -> finance; case "secondEngineer" -> secondEngineer; default -> engineer; });
                     String response;
                     try {
                         var http=org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                                .request(org.springframework.http.HttpMethod.valueOf(method),request.path("path").asText());
+                                .request(org.springframework.http.HttpMethod.valueOf(method),path);
                         if(request.hasNonNull("body")) http.contentType("application/json").content(request.get("body").toString());
                         if(request.hasNonNull("key")) http.header("Idempotency-Key",request.get("key").asText());
                         var result=mvc.perform(http).andReturn();
-                        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+                        assertThat(result.getResponse().getStatus()).as("%s %s as %s",method,path,role).isEqualTo(200);
                         response=result.getResponse().getContentAsString(StandardCharsets.UTF_8);
                     } catch(jakarta.servlet.ServletException error) {
                         if(!(error.getCause() instanceof ServiceException failure)) throw error;
@@ -1158,7 +1163,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                     } finally { currentPost.clear(); }
                     replies.write(response); replies.newLine(); replies.flush();
                 }
-                assertThat(completed).as("client must report its checked result").isNotNull();
+                assertThat(completed).as("client must report its checked result within three minutes (%s requests handled)",handled).isNotNull();
                 assertThat(process.waitFor(10,TimeUnit.SECONDS)).isTrue(); assertThat(process.exitValue()).isZero();
             } finally {
                 // Kill before closing BufferedReader: close would otherwise wait on a blocked readLine lock.
