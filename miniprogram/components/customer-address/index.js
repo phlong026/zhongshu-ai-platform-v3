@@ -37,7 +37,10 @@ Component({
           this._cache[parentCode]=options;
           const row=rows[index];row.loading=false;row.options=options;row.disabled=!options.length;
           row.placeholder='请选择'+row.label;
-          const selected=options.findIndex(option=>String(option.code)===String(value.regionCode||'').slice(0,row.length)||option.name===value[row.key]);
+          const code=String(value.regionCode||'').slice(0,row.length);
+          let selected=options.findIndex(option=>String(option.code)===code);
+          if(selected<0)selected=options.findIndex(option=>option.name===value[row.key]);
+          if(selected>=0)row.selected=options[selected].name;
           row.index=Math.max(0,selected);
           this.setData({rows,manualVillage:index===4&&!options.length});
           if(selected<0)break;
@@ -52,7 +55,7 @@ Component({
       const index=Number(event.currentTarget.dataset.level),row=this.data.rows[index];
       const option=row&&row.options[Number(event.detail.value)];if(!option)return;
       const value={...this.data.value,regionCode:String(option.code)};
-      LEVELS.forEach((level,i)=>{if(i===index)value[level.key]=option.name;else if(i>index)value[level.key]='';});
+      LEVELS.forEach((level,i)=>{value[level.key]=i<index?this.data.rows[i].selected:i===index?option.name:'';});
       this._signature=signature(value);this.triggerEvent('change',{value});this.load(value);
     },
     manual(event){

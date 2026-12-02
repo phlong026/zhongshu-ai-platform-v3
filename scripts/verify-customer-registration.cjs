@@ -127,6 +127,18 @@ test('cascading selectors restore saved addresses and clear downstream selection
   assert.equal(component.data.rows[1].options[0].name,'广州市');
 });
 
+test('saved region codes restore canonical names even when the old name matches another option',async()=>{
+  const {component,events}=componentHarness(async parent=>regions[parent]||[]);
+  component.data.value={province:'湖北省',regionCode:'4401'};
+  await component.load(component.data.value);
+  assert.equal(component.data.rows[0].selected,'广东省');
+  assert.equal(component.data.rows[1].selected,'广州市');
+  component.choose({currentTarget:{dataset:{level:1}},detail:{value:'0'}});
+  const value=events.find(event=>event.name==='change').detail.value;
+  assert.equal(value.province,'广东省');
+  assert.equal(value.city,'广州市');
+});
+
 test('late address options cannot overwrite a newer selection or a new session',async()=>{
   let resolve;const pending=new Promise(done=>{resolve=done;});
   const h=componentHarness(parent=>parent==='42'?pending:Promise.resolve(regions[parent]||[]));
