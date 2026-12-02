@@ -33,6 +33,7 @@ module.exports = {
   startUpload(file, slot = 'attachments') {
     if (!this.editable() || this._pendingFile) return;
     if (slot === 'attachments' ? this.data.editing === 'results' || this.data.form.attachments.length >= 20 : this.data.editing !== 'results' || !model.slots.some(item => item.key === slot)) return;
+    if (slot === 'resultAssetId' && this._edit) this._edit.manualResultFile = true;
     this._read = null; this._pendingFile = { file, slot, scope: this._scope, edit: this._edit }; return this.retryUpload();
   },
   async retryUpload() {
@@ -81,23 +82,38 @@ module.exports = {
     if (!this.alive() || !assetId || !this.data.context) return;
     const local = this._localFiles?.[assetId], kind = data.kind, version = Number(data.version);
     const referenced = context => context?.history.some(record => record.kind === kind && record.version === version && record.attachments.some(file => file.assetId === assetId));
-    if (!local && !referenced(this.data.context)) return;
+    const onRecord = referenced(this.data.context), customer = this.customerId, view = this._view, edit = this._edit;
+    const stillInForm = () => this._edit === edit && this.data.editing === 'results' && this.data.form?.resultAssetId === assetId;
+    const quotation = !local && !onRecord && kind === 'results' && assetId === this._designFileAssetId && stillInForm();
+    if (!local && !onRecord && !quotation) return;
     const request = this._preview = { scope: this._scope };
-    const alive = () => this.alive(request.scope) && this._preview === request;
+    const alive = () => this.alive(request.scope) && this._preview === request && this._visible && this._view === view && this.customerId === customer;
     try {
       let path = local?.path, mime = local?.mimeType;
       if (!local) {
-        const ticket = await api.download(this.customerId, kind, version, assetId); if (!alive()) return;
+        const ticket = quotation ? await api.workflowFile(customer, assetId) : await api.download(customer, kind, version, assetId);
+        if (!alive() || quotation && !stillInForm()) return;
         const file = await require('../../utils/b-asset-download').downloadTicketFile({ http, downloadUrl: ticket.downloadUrl, alive, label: '委托资料' });
         if (!alive()) return; path = file.tempFilePath; mime = file.contentType;
       }
       const fresh = await api.get(this.customerId); if (!alive()) return;
       const context = model.detail(fresh, this.customerId, model.id(auth.currentApiPost().orgId), auth.currentApiPost());
-      if (!local && !referenced(context) || local && !this.allowed(this.data.editing, context)) throw { code: 1099000002, msg: '文件访问范围已变化' };
+      if (quotation) {
+        if (!stillInForm()) return;
+        const flow = await api.workflow(customer);
+        if (!alive() || !stillInForm()) return;
+        const step = (Array.isArray(flow?.steps) ? flow.steps : []).find(item => item.code === 'QUOTATION');
+        if (model.id(flow?.customerId) !== customer || model.id(step?.fields?.designFileAssetId) !== assetId || !this.allowed('results', context))
+          throw { code: 1099000002, msg: '原设计文件已变更或权限已变化，请重新加载后查看' };
+      } else if (!local && !referenced(context) || local && !this.allowed(this.data.editing, context)) throw { code: 1099000002, msg: '文件访问范围已变化' };
       if (/^image\//i.test(mime || '')) wx.previewImage({ urls: [path] });
       else wx.openDocument({ filePath: path, fileType: 'pdf', showMenu: true, fail: () => { if (alive()) this.setData({ error: '文件暂不能预览，请重试' }); } });
     } catch (error) {
       if (!alive()) return;
+      if (quotation && revoked(error)) {
+        this._preview = null;
+        return this.setData({ error: Number(error?.code) === 1099000002 ? errorText(error) : '当前无法查看原设计文件，请核对客户或工作身份' });
+      }
       if (revoked(error)) return this.recheckAccess(error);
       // Proxy download failures may be envelopes without a code; check customer access again before retaining the view.
       try { await api.get(this.customerId); if (!alive()) return; }
