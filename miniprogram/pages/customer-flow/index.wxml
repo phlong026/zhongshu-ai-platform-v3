@@ -122,7 +122,7 @@
   <view wx:if="{{step.canWrite&&step.code==='INVITATION'&&!showHistory&&invitation.hint}}" class="invitation-hint" aria-live="polite">{{invitation.hint}}</view>
   <view wx:if="{{workflow&&!showHistory&&(step.canWrite||step.canReopen||step.code==='CONTRACT'||step.code==='START')}}" class="flow-footer">
     <block wx:if="{{step.canWrite&&!skipMode}}">
-      <button class="{{step.code==='INVITATION'&&invitation.awaiting?'flow-primary':'flow-secondary'}}" data-action="save" bindtap="submit" disabled="{{busy||uploading||uploadFailed||uncertain||conflict||(step.code==='INVITATION'&&!correcting&&!invitation.canSave)}}" loading="{{busy}}">{{correcting?'保存为草稿':step.code==='INVITATION'?(invitation.saved?'记录已保存':'保存邀约记录'):'保存记录'}}</button>
+      <button class="{{step.code==='INVITATION'&&invitation.awaiting?'flow-primary':'flow-secondary'}}" data-action="save" bindtap="submit" disabled="{{busy||uploading||uploadFailed||uncertain||conflict||(step.code==='INVITATION'&&(invitation.partialAppointment||!correcting&&!invitation.canSave))}}" loading="{{busy}}">{{correcting?'保存为草稿':step.code==='INVITATION'?(invitation.saved?'记录已保存':'保存邀约记录'):'保存记录'}}</button>
       <button wx:if="{{step.code!=='INVITATION'||!invitation.awaiting}}" class="flow-primary" data-action="complete" bindtap="submit" disabled="{{busy||uploading||uploadFailed||uncertain||conflict||!readyToFinish}}">{{correcting?'保存并完成':step.completeLabel}}</button>
     </block>
     <button wx:elif="{{skipMode}}" class="flow-primary" bindtap="skipVisit" disabled="{{!skipReason||skipReason==='其他'&&!skipOther||busy||uncertain||conflict}}">确认跳过并去测量</button>

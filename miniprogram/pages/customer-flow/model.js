@@ -240,11 +240,11 @@ function invitationCompletionHint(form) {
 }
 // 比对持久化的内容即可。缺少编号的旧附件仍须显示，原件校验在提交时执行。
 function sameInvitationDraft(current, saved) {
-  const appointment = form => form.appointmentDate && form.appointmentTime ? form.appointmentDate + 'T' + form.appointmentTime : '';
   return current.occurredOn === saved.occurredOn && current.nextFollowOn === saved.nextFollowOn
     && current.note.trim() === saved.note.trim() && current.legacyNextContactOn === saved.legacyNextContactOn
     && current.fields.contactMethod === saved.fields.contactMethod && current.fields.invitationResult === saved.fields.invitationResult
-    && appointment(current) === appointment(saved) && current.attachments.length === saved.attachments.length
+    && current.appointmentDate === saved.appointmentDate && current.appointmentTime === saved.appointmentTime
+    && current.attachments.length === saved.attachments.length
     && current.attachments.every((file, index) => id(file?.assetId) === saved.attachments[index].assetId
       && (file?.title || file?.name || '附件') === saved.attachments[index].title);
 }
@@ -270,7 +270,9 @@ function invitationView(step = {}, workflow, now = Date.now(), editing) {
     // 自动带入的邀约日期和客户提醒不能单独产生沟通记录。
     const hasEntry = !!(result || editing.fields.contactMethod || editing.note.trim() || editing.attachments.length);
     view.saved = step.status === 'DRAFT' && sameInvitationDraft(editing, form(step, workflow?.nextFollowOn));
-    view.canSave = hasEntry && !view.saved;
+    // 只填一半的预约不能写入后端。保留在当前页面的草稿里，等业务员补齐。
+    view.partialAppointment = result === 'CONFIRMED' && Boolean(editing.appointmentDate) !== Boolean(editing.appointmentTime);
+    view.canSave = hasEntry && !view.saved && !view.partialAppointment;
   }
   return view;
 }

@@ -1380,6 +1380,41 @@ test('邀约空白不制造跟进：暂不进店保存一次，确认且约好�
   assert.equal(h.callsFor('complete').length, 1); assert.equal(p.data.step.code,'INTRODUCTION');
 });
 
+test('已保存邀约补填一半到店时间时，切换步骤不丢草稿、不误显示已保存', async () => {
+  const {render} = require('./role-page-runtime.cjs');
+  const flatten = nodes => nodes.flatMap(node => [node,...flatten(node.children || [])]);
+  for (const [first, value, other, rest] of [
+    ['appointmentDate', nextFollowOn, 'appointmentTime', '14:00'],
+    ['appointmentTime', '14:00', 'appointmentDate', nextFollowOn]
+  ]) {
+    const h = harness(), p = h.page;
+    h.state.nextFollowOn = null;
+    Object.assign(h.state.steps[0], {status:'DRAFT', occurredOn:dayText(0),
+      fields:{contactMethod:'微信',invitationResult:'CONFIRMED'}});
+    await h.open();
+    assert.equal(p.data.invitation.saved, true);
+    p.input(event(first, value));
+    assert.equal(p.data.dirty, true);
+    assert.equal(p.data.invitation.saved, false);
+    const save = flatten(render(path.join(root,'miniprogram/pages/customer-flow/index.wxml'), p.data))
+      .find(node => node.attrs?.['data-action'] === 'save');
+    assert.equal(save.attrs.disabled, true);
+    await p.submit();
+    assert.equal(h.callsFor('save').length, 0, '不把缺一半的预约当作已保存');
+    const switchTo = code => p.selectStep({currentTarget:{dataset:{code}}});
+    switchTo('INTRODUCTION'); assert.equal(p.data.step.code, 'INTRODUCTION');
+    switchTo('INVITATION');
+    assert.equal(p.data.form[first], value);
+    assert.equal(p.data.invitation.saved, false);
+    p.input(event(other, rest));
+    assert.equal(p.data.invitation.canSave, true);
+    await p.submit();
+    assert.equal(h.callsFor('save').length, 1);
+    assert.equal(h.callsFor('save')[0].args[2].fields.appointmentAt, nextFollowOn+'T14:00');
+    assert.equal(p.data.invitation.saved, true);
+  }
+});
+
 test('改为待确认即撤销旧预约提示，保留讲解的实际到店事实与已完成邀约更正', async () => {
   const h = harness(), p = h.page;
   Object.assign(h.state.steps[0], {status:'DRAFT', occurredOn:dayText(-2), nextFollowOn:dayText(-1),
