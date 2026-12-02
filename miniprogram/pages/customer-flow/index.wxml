@@ -99,7 +99,7 @@
             <view wx:else class="flow-input-row"><input class="flow-input" type="{{item.type==='integer'?'number':item.type==='number'||item.type==='money'?'digit':'text'}}" value="{{item.value}}" data-key="{{item.key}}" bindinput="input" maxlength="{{item.type==='text'?item.maxLength:20}}" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}" placeholder="填写{{item.label}}"/><text wx:if="{{item.unit}}" class="flow-unit">{{item.unit}}</text></view>
             <include src="./visit-fields.wxml" />
           </view></block>
-            <view class="flow-field"><text class="flow-label">{{form.nextFollowOn?'下次跟进':'安排下次跟进'}}</text><picker mode="date" start="{{todayStr}}" value="{{form.nextFollowOn}}" data-key="nextFollowOn" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select {{!form.nextFollowOn?'placeholder':''}}">{{form.nextFollowOn || '完成前选择'}}<text>⌄</text></view></picker></view>
+            <view class="flow-field"><text class="flow-label">{{form.nextFollowOn?'下次跟进':'安排下次跟进'}}</text><picker mode="date" start="{{todayStr}}" value="{{form.nextFollowOn}}" data-key="nextFollowOn" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"><view class="flow-input flow-select {{!form.nextFollowOn?'placeholder':''}}">{{form.nextFollowOn || (step.code==='INVITATION'?'选填':'完成前选择')}}<text>⌄</text></view></picker></view>
         </view>
         <view wx:if="{{step.code==='HOUSE_SELECTION'&&form.fields.selectionMode!=='EXTERNAL_CUSTOM'}}" class="flow-card flow-tools"><view class="flow-field"><text class="flow-label">检索户型库</text><button class="flow-link" bindtap="chooseReference" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">{{form.fields.referenceCaseName||'选择参考户型'}} ›</button><button wx:if="{{step.canWrite&&form.fields.referenceCaseId}}" class="flow-link" bindtap="clearReference">移除</button></view></view>
 <view class="flow-card">
@@ -107,7 +107,7 @@
 </view>
         <view wx:if="{{step.code!=='MEASUREMENT'&&step.code!=='HOUSE_SELECTION'}}" class="flow-card">
           <view class="flow-section-heading"><text>本次办理凭据</text><text class="flow-muted">{{form.attachments.length}}/10</text></view>
-          <view wx:for="{{form.attachments}}" wx:key="assetId" class="flow-file"><button class="flow-file-name" data-id="{{item.assetId}}" bindtap="previewFile">{{item.title}}</button><button wx:if="{{step.canWrite}}" class="flow-link" data-id="{{item.assetId}}" bindtap="removeFile" disabled="{{busy||uploading||uncertain||conflict}}">移除</button></view>
+          <view wx:for="{{form.attachments}}" wx:key="assetId" class="flow-file"><button class="flow-file-name" data-id="{{item.assetId}}" bindtap="previewFile">{{item.title}}</button><button wx:if="{{step.canWrite}}" class="flow-link" data-id="{{item.assetId}}" data-index="{{index}}" bindtap="removeFile" disabled="{{busy||uploading||uncertain||conflict}}">移除</button></view>
           <text wx:if="{{!form.attachments.length&&!step.canWrite}}" class="flow-muted">暂无资料</text>
           <view wx:if="{{step.canWrite&&form.attachments.length<10}}" class="flow-inline-actions"><button class="flow-secondary" bindtap="chooseFile" disabled="{{busy||uploading||uncertain||conflict}}">上传文件</button><button class="flow-secondary" bindtap="choosePhoto" disabled="{{busy||uploading||uncertain||conflict}}">拍照／相册</button></view>
           <text wx:if="{{step.canWrite}}" class="flow-file-hint">PDF、JPG、PNG，单件最多 30 MB</text>
@@ -119,8 +119,12 @@
     <view hidden="{{showHistory}}"><step-supplements customer-id="{{workflow.customerId}}" step-code="{{step.code}}" /></view>
     </view>
   </scroll-view>
+  <view wx:if="{{step.canWrite&&step.code==='INVITATION'&&!showHistory&&invitation.hint}}" class="invitation-hint" aria-live="polite">{{invitation.hint}}</view>
   <view wx:if="{{workflow&&!showHistory&&(step.canWrite||step.canReopen||step.code==='CONTRACT'||step.code==='START')}}" class="flow-footer">
-    <block wx:if="{{step.canWrite&&!skipMode}}"><button class="flow-secondary" data-action="save" bindtap="submit" disabled="{{busy||uploading||uploadFailed||uncertain||conflict}}" loading="{{busy}}">{{correcting?'保存为草稿':'保存记录'}}</button><button class="flow-primary" data-action="complete" bindtap="submit" disabled="{{busy||uploading||uploadFailed||uncertain||conflict||!readyToFinish}}">{{correcting?'保存并完成':step.completeLabel}}</button></block>
+    <block wx:if="{{step.canWrite&&!skipMode}}">
+      <button class="{{step.code==='INVITATION'&&invitation.awaiting?'flow-primary':'flow-secondary'}}" data-action="save" bindtap="submit" disabled="{{busy||uploading||uploadFailed||uncertain||conflict||(step.code==='INVITATION'&&!correcting&&!invitation.canSave)}}" loading="{{busy}}">{{correcting?'保存为草稿':step.code==='INVITATION'?(invitation.saved?'记录已保存':'保存邀约记录'):'保存记录'}}</button>
+      <button wx:if="{{step.code!=='INVITATION'||!invitation.awaiting}}" class="flow-primary" data-action="complete" bindtap="submit" disabled="{{busy||uploading||uploadFailed||uncertain||conflict||!readyToFinish}}">{{correcting?'保存并完成':step.completeLabel}}</button>
+    </block>
     <button wx:elif="{{skipMode}}" class="flow-primary" bindtap="skipVisit" disabled="{{!skipReason||skipReason==='其他'&&!skipOther||busy||uncertain||conflict}}">确认跳过并去测量</button>
 <button wx:elif="{{step.canReopen}}" class="flow-secondary flow-reopen" bindtap="reopen" disabled="{{busy||uncertain}}">重新填写</button>
     <button wx:elif="{{step.code==='CONTRACT'&&!step.finished}}" class="flow-primary" bindtap="openSource">办理施工合同</button>

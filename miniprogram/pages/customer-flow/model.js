@@ -88,18 +88,19 @@ function toCents(value) {
   return (whole + decimals.padEnd(2, '0')).replace(/^0+(?=\d)/, '');
 }
 function attachments(rows) {
-  return (Array.isArray(rows) ? rows : []).map(row => ({ assetId: id(row.assetId), title: String(row.title || row.name || '附件'), mimeType: row.mimeType || '' }));
+  return (Array.isArray(rows) ? rows : []).map(row => ({ assetId: id(row?.assetId), title: String(row?.title || row?.name || '附件'), mimeType: row?.mimeType || '' }));
 }
 /** 下次跟进日期是客户层面的约定：本步已约就用本步的；没约时沿用客户当前还没过期的约定，过期的留空让经办人重新约。 */
 function nextFollowOnOf(step = {}, current) {
   const own = date(step.nextFollowOn), existing = date(current), day = today();
+  if (step.code === 'INVITATION' && step.canWrite && own && own < day) return existing >= day ? existing : '';
   return own || (existing && existing >= day ? existing : '');
 }
 function form(step = {}, currentNextFollowOn) {
   const def = definition(step.code), source = step.fields || {}, fields = {};
   for (const row of def ? def.fields : []) fields[row.key] = row.type === 'boolean' ? source[row.key] === true
     : row.type === 'money' ? fromCents(source[row.key]) : String(source[row.key] == null ? '' : source[row.key]);
-  const appointment = String(source.appointmentAt || '');
+  const appointment = ['PENDING','DECLINED'].includes(source.invitationResult) ? '' : String(source.appointmentAt || '');
   // 升级前第 1 步的“下次联系”不再是表单项；已保存的值原样带回，不因本版的一次保存而丢失。
   const legacyNextContactOn = step.code === 'INVITATION' && /^\d{4}-\d{2}-\d{2}$/.test(String(source.nextContactOn || ''))
     ? String(source.nextContactOn) : '';
@@ -127,10 +128,10 @@ function quotationMaterials(form, workflow) {
 }
 function readyToFinish(code, form, workflow) {
   const f = form.fields;
+  if (code === 'INVITATION') return !invitationCompletionHint(form);
   if (!form.occurredOn || !form.nextFollowOn) return false;
   const present = (...keys) => keys.every(key => String(f[key] || '').trim());
   switch (code) {
-    case 'INVITATION': return !!(f.contactMethod && f.invitationResult === 'CONFIRMED' && form.appointmentDate && form.appointmentTime);
     case 'INTRODUCTION': return present('receptionist','requirements','feedback');
     case 'HOUSE_SELECTION': return f.confirmed && (houseSelection.isCustom(form) ? present('customDirection') : present('selectionResult') && !!(f.referenceCaseId || form.attachments.length));
     case 'SITE_VISIT': return present('siteName','feedback');
@@ -221,9 +222,38 @@ function records(rows) {
       attachments: attachments(row.attachments) };
   });
 }
-/** 约定时间是服务端保存的北京时间；只有完成店面讲解才带出到店日期。 */
-function invitationView(step = {}, workflow, now = Date.now()) {
-  const raw = step.fields?.appointmentAt;
+function invitationCompletionHint(form) {
+  const { contactMethod, invitationResult } = form.fields;
+  if (['PENDING','DECLINED'].includes(invitationResult)) return '客户确认并约定到店后，可完成邀约。';
+  const missing = [];
+  if (!form.occurredOn) missing.push('邀约日期');
+  if (!contactMethod) missing.push('邀约方式');
+  if (invitationResult !== 'CONFIRMED') missing.push('邀约结果');
+  if (invitationResult === 'CONFIRMED') {
+    if (!form.appointmentDate) missing.push('到店日期');
+    if (!form.appointmentTime) missing.push('到店时间');
+  }
+  if (missing.length) return '请选择' + missing.join('、');
+  if (form.occurredOn > today()) return '邀约日期不能晚于今天';
+  if (form.nextFollowOn && form.nextFollowOn < today()) return '下次跟进日期不能早于今天';
+  return '';
+}
+// 比对持久化的内容即可。缺少编号的旧附件仍须显示，原件校验在提交时执行。
+function sameInvitationDraft(current, saved) {
+  const appointment = form => form.appointmentDate && form.appointmentTime ? form.appointmentDate + 'T' + form.appointmentTime : '';
+  return current.occurredOn === saved.occurredOn && current.nextFollowOn === saved.nextFollowOn
+    && current.note.trim() === saved.note.trim() && current.legacyNextContactOn === saved.legacyNextContactOn
+    && current.fields.contactMethod === saved.fields.contactMethod && current.fields.invitationResult === saved.fields.invitationResult
+    && appointment(current) === appointment(saved) && current.attachments.length === saved.attachments.length
+    && current.attachments.every((file, index) => id(file?.assetId) === saved.attachments[index].assetId
+      && (file?.title || file?.name || '附件') === saved.attachments[index].title);
+}
+/** 编辑中的约定即时更新；实际到店始终来自已完成的店面讲解。 */
+function invitationView(step = {}, workflow, now = Date.now(), editing) {
+  let raw = step.fields?.appointmentAt;
+  const result = editing ? editing.fields.invitationResult : step.fields?.invitationResult;
+  if (editing) raw = editing.appointmentDate && editing.appointmentTime ? editing.appointmentDate + 'T' + editing.appointmentTime : '';
+  if (['PENDING','DECLINED'].includes(result)) raw = '';
   const local = typeof raw === 'string'
     ? raw.match(/^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/)
     : null;
@@ -232,7 +262,17 @@ function invitationView(step = {}, workflow, now = Date.now()) {
   const intro = (workflow?.steps || []).find(s => s.code === 'INTRODUCTION');
   const actualText = intro?.status === 'COMPLETED' ? date(intro.occurredOn) : '';
   const due = local ? currentLocal : currentLocal.slice(0, 10);
-  return { appointmentText, actualText, overdue: !!(!actualText && appointmentText && appointmentText < due) };
+  const view = { appointmentText, actualText, overdue: !!(!actualText && appointmentText && appointmentText < due) };
+  if (editing) {
+    view.hint = invitationCompletionHint(editing);
+    view.awaiting = ['PENDING','DECLINED'].includes(result);
+    if (view.awaiting && intro && intro.status !== 'COMPLETED') view.hint = '客户确认并约定到店后，可进入店面讲解。';
+    // 自动带入的邀约日期和客户提醒不能单独产生沟通记录。
+    const hasEntry = !!(result || editing.fields.contactMethod || editing.note.trim() || editing.attachments.length);
+    view.saved = step.status === 'DRAFT' && sameInvitationDraft(editing, form(step, workflow?.nextFollowOn));
+    view.canSave = hasEntry && !view.saved;
+  }
+  return view;
 }
 function reusableDesign(workflow) {
   const plan = workflow?.steps?.find(step => step.code === 'HOUSE_SELECTION');

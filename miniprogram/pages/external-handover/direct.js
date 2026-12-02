@@ -9,18 +9,16 @@ const { commandKey } = require('../../utils/platform-crm');
 const denied = error => error?.postInvalid || [401,403,404,1099000002,1110000000,1110000001,1112000000].includes(Number(error?.code));
 const message = error => String(error?.msg||error?.message||'未能读取工程移交，请重试');
 const emptyForm = () => ({directNote:'',directConfirmed:false,directReceiverIndex:-1,dirty:false});
-function viewState(context, tab='current', version=0, groupIndex=0) {
+function viewState(context, tab='current', version=0) {
   const record = tab==='history' ? context.packets.find(row=>row.version===version)||context.packets[0] : null;
   const groups=(record||context).businessMaterials?.sections||[];
-  const index=Math.max(0,Math.min(groupIndex,groups.length-1));
-  return {directTab:tab, directRecord:record||null, directVersion:record?.version||0,directGroups:groups,
-    directGroupIndex:index,directGroup:groups[index]||null};
+  return {directTab:tab, directRecord:record||null, directVersion:record?.version||0, directGroups:groups};
 }
 module.exports={
   clearDirect(error='') {
     this._directCommand=null;this._directRead=null;this._directPreview=null;this._directMaterialVersion=null;
     this.setData({...emptyForm(),ready:false,loading:false,direct:null,directRecord:null,directGroups:[],
-      directGroup:null,directReceivers:[],directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
+      directReceivers:[],directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
   },
   async loadDirect(options={}) {
     if (!this._visible||this._disposed) return;
@@ -50,7 +48,7 @@ module.exports={
       this.setData({...(keep?{}:{...emptyForm(),directNote:context.status==='RETURNED'?context.current?.note||'':''}),
         ready:true,loading:false,direct:context,directReceivers:receivers,
         directReceiverIndex:receivers.findIndex(person=>person.userId===selected),conflict,error:receiverError,
-        ...viewState(context,tab,this.data.directVersion,this.data.directGroupIndex)});
+        ...viewState(context,tab,this.data.directVersion)});
     } catch(error) {
       if(!active())return;
       if(denied(error))return this.clearDirect(message(error));
@@ -60,38 +58,27 @@ module.exports={
   directTabChange(event) {
     const tab=event.currentTarget.dataset.tab;
     if (!this.data.direct || !this.alive() || this.data.busy || this.data.uncertain || !['current','history','materials'].includes(tab))return;
-    this.setData(viewState(this.data.direct,tab));
+    if (tab===this.data.directTab || tab==='history'&&!this.data.direct.packets.length) return;
+    this._directPreview=null;
+    this.setData({...viewState(this.data.direct,tab),directPreviewing:false});
   },
   directPickVersion(event) {
     const selected=this.data.direct?.packets[Number(event.detail.value)];
-    if (selected && this.alive()) this.setData(viewState(this.data.direct,'history',selected.version));
-  },
-  directPickGroup(event) {
-    const index=Number(event.detail.value);
-    if(this.data.directGroups[index] && this.alive()) this.setData(viewState(this.data.direct,this.data.directTab,this.data.directVersion,index));
-  },
-  directGroupFacts() {
-    if(!this.alive()||!this.data.directGroup)return;
-    const group=this.data.directGroup;
-    wx.showModal({title:group.title,content:group.entries.map(item=>item.label+'　'+item.value).join('\n'),showCancel:false});
-  },
-  directPlan() {
-    const plan=(this.data.directRecord||this.data.direct)?.paymentPlan;
-    if(!this.alive()||!plan)return;
-    const lines=plan.rows.map(row=>row.label+'　¥'+row.amountText+'　'+row.condition);
-    wx.showModal({title:'合同付款约定',content:lines.join('\n')||'暂无付款约定',showCancel:false});
+    if (!selected || !this.alive() || this.data.directTab!=='history' || this.data.busy || this.data.uncertain) return;
+    this._directPreview=null;
+    this.setData({...viewState(this.data.direct,'history',selected.version),directPreviewing:false});
   },
   async directPreview(event) {
-    const source=event.currentTarget.dataset.source;
-    if(!this.alive() || this.data.directPreviewing || !this.data.direct || !['designFiles','quoteFiles','group'].includes(source))return;
-    const context=this.data.direct,history=this.data.directRecord;
-    const record=history || (context.canPrepare?null:context.current);
-    const version=record?.version||0, group=this.data.directGroup;
-    const items=source==='group'?group?.files:(record||context)[source];
-    const item=items?.[Number(event.detail?.value??0)];
-    if(!item) return;
-    const step=source==='group'?group.code:item.stepCode,asset=item.assetId;
-    if(!version && source==='group' && !group.workflowSource)return;
+    const {source,groupKey,assetId}=event.currentTarget.dataset;
+    const asset=id(assetId);
+    if(!asset || !this.alive() || this.data.directPreviewing || !this.data.direct || !['designFiles','quoteFiles','group'].includes(source))return;
+    const context=this.data.direct, record=this.data.directRecord || (context.canPrepare?null:context.current);
+    const version=record?.version||0, group=source==='group'?this.data.directGroups.find(row=>row.key===groupKey):null;
+    if(source==='group' && (!group || !version&&!group.workflowSource))return;
+    const files=group?group.files:(record||context)[source];
+    const item=files.find(file=>file.assetId===asset);
+    if(!item)return;
+    const step=group?group.code:item.stepCode;
     const materialVersion=context.businessMaterials?.versionToken;
     const ticketToken=this._directPreview={},userScope=this._scope;
     const alive=()=>this._visible && this.alive(userScope) && this._directPreview===ticketToken;
@@ -115,13 +102,6 @@ module.exports={
       if(denied(error))return this.clearDirect(message(error));
       this.setData({error:message(error)});
     }finally{if(alive())this.setData({directPreviewing:false});}
-  },
-  directText(event) {
-    const key=event.currentTarget.dataset.key;
-    if(!this.alive() || !['decisionNote','note','missing'].includes(key))return;
-    const record=this.data.directRecord||this.data.direct?.current;
-    const text=key==='missing'?this.data.direct?.missing.join('\n'):record?.[key];
-    if(text) wx.showModal({title:key==='missing'?'待补资料':key==='note'?'交底说明':'办理意见',content:text,showCancel:false});
   },
   directFilesTarget() {
     if(this.alive() && !this.data.busy && !this.data.uncertain)

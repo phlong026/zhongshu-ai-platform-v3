@@ -8,6 +8,7 @@
 .flow-viewport { width: 100%; flex: 1; min-height: 0; height: 0; }
 .flow-body { padding: 18rpx 22rpx calc(20rpx + env(safe-area-inset-bottom)); }
 .flow-footer { position: static; flex: none; }
+.invitation-hint { flex: none; padding: 4rpx 24rpx 0; color: #705540; font-size: 24rpx; line-height: 1.45; }
 .flow-footer button { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .flow-field > .flow-label { min-width: 0; max-width: 48%; flex: none; white-space: normal; }
 .flow-value { flex: 1; min-width: 0; text-align: right; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 27rpx; line-height: 42rpx; }

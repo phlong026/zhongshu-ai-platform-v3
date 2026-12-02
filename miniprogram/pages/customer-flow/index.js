@@ -111,7 +111,7 @@ Page({
     if (switched || replace || this.data.correcting !== correcting) this.setData({quoteDialog:''});
     this.setData({ correcting, correctionReason: draft?.correctionReason || '', correctionLoading: !!draft?.needsOriginal, legacySkipped,
       step: { ...step, completeLabel: destination, canReadEngineering: this.canReadEngineering() }, form, fields: model.fieldRows(code, form), readyToFinish: model.readyToFinish(code, form, this.data.workflow), facts: model.facts(step, this.data.workflow), dirty: !!draft,
-      invitation: code === 'INVITATION' ? model.invitationView(step, this.data.workflow) : null,
+      invitation: code === 'INVITATION' ? model.invitationView(step, this.data.workflow, Date.now(), step.canWrite ? form : null) : null,
       fullValue:'', conflict: !!draft && draft.revision !== this.data.workflow.revision, showHistory: false, activeRecord: null,
       quoteOptions: [], quotesLoading: false, quotesError: '', error: '' });
     if (code === 'QUOTATION' && step.canWrite) this.loadQuotes();
@@ -184,8 +184,13 @@ Page({
           || JSON.stringify(previous.attachments) !== JSON.stringify(form.attachments))) {
       form.fields.checked = false;
     }
-    this._drafts[this.selectedCode] = { ...this._drafts[this.selectedCode], form: clone(form), revision: this._formRevision };
-    this.setData({ form, quoteMaterials:this.selectedCode==='QUOTATION'?model.quotationMaterials(form,this.data.workflow):null, fields: model.fieldRows(this.selectedCode, form), readyToFinish: model.readyToFinish(this.selectedCode, form, this.data.workflow), dirty: true, error: '' });
+    const invitation = this.selectedCode === 'INVITATION'
+      ? model.invitationView(this.data.step, this.data.workflow, Date.now(), form) : null;
+    const dirty = !invitation?.saved || this.data.correcting;
+    if (dirty) this._drafts[this.selectedCode] = { ...this._drafts[this.selectedCode], form: clone(form), revision: this._formRevision };
+    else delete this._drafts[this.selectedCode];
+    this.setData({ form, quoteMaterials:this.selectedCode==='QUOTATION'?model.quotationMaterials(form,this.data.workflow):null,
+      invitation, fields: model.fieldRows(this.selectedCode, form), readyToFinish: model.readyToFinish(this.selectedCode, form, this.data.workflow), dirty, error: '' });
   },
   input(event) {
     if (!this.editable()) return;
@@ -344,6 +349,11 @@ Page({
   async submit(event) {
     if (!this.editable() || this.data.uploadFailed) return;
     const action = event?.currentTarget?.dataset?.action === 'complete' ? 'complete' : 'save';
+    const invitation = this.data.invitation;
+    if (this.selectedCode === 'INVITATION') {
+      if (action === 'complete' && invitation.hint) return this.setData({error:invitation.hint});
+      if (action === 'save' && !this.data.correcting && !invitation.canSave) return;
+    }
     if (action === 'complete' && this.selectedCode === 'QUOTATION' && this.data.workflow.supportsDirectEngineeringHandover === true) {
       const materials=model.quotationMaterials(this.data.form,this.data.workflow);
       if (!materials.hasDesign || !materials.hasQuote) {
@@ -351,9 +361,9 @@ Page({
         return this.setData({error: materials.duplicated ? '设计文件与报价文件须分别上传' : '请先上传'+missing});
       }
     }
-    // 下次跟进日期是唯一的提醒来源：完成本步必须约定；只保存记录可以不填。
+    // 邀约单独安排回访，后续手工步骤在完成前约定下次跟进。
     if (this.data.form.nextFollowOn && this.data.form.nextFollowOn < today()) return this.setData({ error: '下次跟进日期不能早于今天' });
-    if (action === 'complete' && !this.data.form.nextFollowOn) return this.setData({ error: '请先约定下次跟进日期' });
+    if (action === 'complete' && this.selectedCode !== 'INVITATION' && !this.data.form.nextFollowOn) return this.setData({ error: '请先约定下次跟进日期' });
     try {
       const save = model.payload(this.selectedCode, this.data.form, this._formRevision);
       const command = { scope: this._scope, code: this.selectedCode, action };
@@ -365,6 +375,8 @@ Page({
         } else {
           this._pending = { ...command, stage: 'legacyCorrection', save, body: { reason, revision: this._formRevision }, key: commandKey('workflow-reopen') };
         }
+      } else if (action === 'complete' && invitation?.saved && model.date(this.data.step.nextFollowOn) === (save.nextFollowOn || '')) {
+        this._pending = { ...command, stage: 'complete', body: {revision:this._formRevision}, key: commandKey('workflow-complete') };
       } else this._pending = { ...command, stage: 'save', body: save, key: commandKey('workflow-save') };
       return this.runPending();
     } catch (error) { this.setData({ error: model.errorText(error) }); }
@@ -465,7 +477,9 @@ Page({
     const step = this.data.step;
     if (!this.alive() || !step?.canReopen || this.journeyLocked() || this.data.correcting) return;
     const needsOriginal = step.skipped && this.data.workflow.supportsAtomicCorrection === true;
-    this._drafts[step.code] = { revision: this.data.workflow.revision, form: clone(this.data.form), correctionReason: '', needsOriginal };
+    const form = step.code === 'INVITATION'
+      ? model.form({...step,canWrite:true}, this.data.workflow.nextFollowOn) : clone(this.data.form);
+    this._drafts[step.code] = { revision: this.data.workflow.revision, form, correctionReason: '', needsOriginal };
     this.select(step.code);
   },
   async loadCorrectionForm() {
@@ -588,7 +602,13 @@ Page({
   discardUpload() { if (!this.data.uploading) { this._pendingFile = null; this.setData({ uploadFailed: false, uploadRestartAllowed: false, uploadName: '', error: '' }); } },
   removeFile(event) {
     if (!this.editable()) return;
-    const form = clone(this.data.form); form.attachments = form.attachments.filter(f => f.assetId !== String(event.currentTarget.dataset.id)); this.change(form);
+    const form = clone(this.data.form), target = event.currentTarget.dataset;
+    if (this.selectedCode === 'INVITATION' && !model.id(target.id)) {
+      const index = Number(target.index);
+      if (!Number.isInteger(index) || !form.attachments[index] || model.id(form.attachments[index].assetId)) return;
+      form.attachments.splice(index, 1);
+    } else form.attachments = form.attachments.filter(f => f.assetId !== String(target.id));
+    this.change(form);
   },
   removeSlotFile(event) {
     const slot = model.SLOTS[event.currentTarget.dataset.slot];
