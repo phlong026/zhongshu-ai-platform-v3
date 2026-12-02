@@ -143,7 +143,7 @@ Component({
       };
       const selected = result => {
         if (!current()) { finish(); return; }
-        const remaining = Math.min(count,20 - draft.files.length - draft.queue.length);
+        const remaining = Math.max(0, Math.min(count, 20 - draft.files.length - draft.queue.length));
         for (const file of (result.tempFiles || []).slice(0,remaining)) draft.queue.push({file});
         finish();
         if (this._visible && this.data.canWrite) return this.retryUpload();

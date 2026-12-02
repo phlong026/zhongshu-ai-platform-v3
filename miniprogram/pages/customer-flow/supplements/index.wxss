@@ -10,6 +10,7 @@
 .note{box-sizing:border-box;width:100%;min-height:128rpx;max-height:260rpx}
 .attachment-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14rpx}
 .attachment-actions>button{box-sizing:border-box;min-width:0;min-height:76rpx;margin:0;padding:12rpx 8rpx;line-height:1.45;white-space:normal}
+.supplements .flow-file>text{flex:1;min-width:0;overflow-wrap:anywhere}
 .record{border-top:1rpx solid #eee6db;padding-top:18rpx;overflow-wrap:anywhere}
 .record-note{white-space:pre-wrap}
 .message{color:#9e3529;font-size:26rpx}

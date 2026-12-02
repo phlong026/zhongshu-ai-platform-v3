@@ -102,16 +102,16 @@ async function mount(page,screen) {
     await wait(()=>getCurrentPages().at(-1)?.data.step?.code===step);
     return getCurrentPages().at(-1);
   }
+  const controls=view=>flat(render(path.join(drawer,'supplements/index.wxml'),view.data));
+  function tap(view,handler){
+    const button=controls(view).find(node=>node.tag==='button'&&node.attrs?.bindtap===handler);
+    assert.ok(button&&!button.attrs.disabled,handler);return view[button.attrs.bindtap]();
+  }
   async function addFile(view,asset,kind) {
-    const controls=()=>flat(render(path.join(drawer,'supplements/index.wxml'),view.data));
-    const tap=handler=>{
-      const button=controls().find(node=>node.tag==='button'&&node.attrs?.bindtap===handler);
-      assert.ok(button&&!button.attrs.disabled,handler);return view[button.attrs.bindtap]();
-    };
-    if(!view.data.expanded)tap('toggleExpanded');
-    const actions=controls().find(node=>node.attrs?.class==='attachment-actions').children.filter(node=>node.tag==='button');
+    if(!view.data.expanded)tap(view,'toggleExpanded');
+    const actions=controls(view).find(node=>node.attrs?.class==='attachment-actions').children.filter(node=>node.tag==='button');
     assert.deepEqual(actions.map(node=>node.attrs.bindtap),['chooseAttachment','saveSupplement']);
-    sourceMenu=null;picker=null;tap('chooseAttachment');assert.ok(sourceMenu);
+    sourceMenu=null;picker=null;tap(view,'chooseAttachment');assert.ok(sourceMenu);
     assert.deepEqual(Array.from(sourceMenu.itemList),['拍照','从相册选择','从聊天选择文件']);
     sourceMenu.success({tapIndex:kind==='photo'?0:2});assert.ok(picker);
     if(kind==='photo')assert.deepEqual(Array.from(picker.sourceType),['camera']);else assert.equal(picker.type,'file');
@@ -124,8 +124,8 @@ async function mount(page,screen) {
   const before={revision:page.data.workflow.revision,completedCount:page.data.workflow.completedCount,progressPercent:page.data.workflow.progressPercent};
   const screen=await runtime.currentPage();
   let view=await mount(page,screen);await view.ready;assert.ok(view.data.canWrite);
-  view.inputNote({detail:{value:'  与客户沟通时补充图纸  '}});await addFile(view,pdf,'file');await view.saveSupplement();assert.ok(view.data.uncertain);
-  await view.saveSupplement();assert.equal(writes.length,2);assert.equal(writes[0].key,writes[1].key);assert.deepEqual(writes[0].body,writes[1].body);
+  view.inputNote({detail:{value:'  与客户沟通时补充图纸  '}});await addFile(view,pdf,'file');await tap(view,'saveSupplement');assert.ok(view.data.uncertain);
+  await tap(view,'saveSupplement');assert.equal(writes.length,2);assert.equal(writes[0].key,writes[1].key);assert.deepEqual(writes[0].body,writes[1].body);
   assert.equal(view.data.rows.filter(r=>r.note==='与客户沟通时补充图纸').length,1);
   const first=view.data.rows.find(r=>r.note==='与客户沟通时补充图纸');assert.ok(first.actorName && first.createdText);
   await view.openAttachment({currentTarget:{dataset:{id:first.id,asset:String(pdf.assetId)}}});
@@ -145,7 +145,7 @@ async function mount(page,screen) {
       assert.ok(flat(render(path.join(drawer,'index.wxml'),page.data)).some(n=>n.attrs?.bindtap==='openSource'));
     }
     if(code==='START') {
-      await addFile(view,photo,'photo');await view.saveSupplement();assert.equal(view.data.uncertain,false);
+      await addFile(view,photo,'photo');await tap(view,'saveSupplement');assert.equal(view.data.uncertain,false);
       const field=view.data.rows.find(r=>r.attachments.some(a=>a.assetId===String(photo.assetId)));assert.ok(field);
       await view.openAttachment({currentTarget:{dataset:{id:field.id,asset:String(photo.assetId)}}});
       assert.equal(opened.at(-1),'/paired/'+photo.assetId);
