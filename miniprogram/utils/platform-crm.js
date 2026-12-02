@@ -13,6 +13,12 @@ const STATUS_TEXT = { REGISTERED: '已登记', FOLLOWING: '跟进中' };
 /** 八步流程状态里需要单独显示的三种；进行中（ACTIVE）显示当前步骤。 */
 const FLOW_STATE = { PAUSED: '暂缓', LOST: '已流失', COMPLETED: '已开工' };
 const CRM_ROLESTEPS = { INVITATION: '邀约进店', INTRODUCTION: '店面讲解', HOUSE_SELECTION: '户型选择', SITE_VISIT: '带看工地', MEASUREMENT: '现场测量', QUOTATION: '别墅报价', CONTRACT: '合同签约', START: '开工大吉' };
+const STAGE_ORDER = [...Object.values(CRM_ROLESTEPS), '暂缓', '已流失', '已开工', '待办理', '已登记', '跟进中'];
+const STAGE_TONE = {
+  邀约进店: 0, 店面讲解: 1, 别墅报价: 2, 开工大吉: 3,
+  户型选择: 4, 带看工地: 5, 现场测量: 6, 合同签约: 7,
+  暂缓: 4, 已流失: 6, 已开工: 3, 待办理: 7, 已登记: 0, 跟进中: 1
+};
 const TIMELINE_TYPES = { SAVE: '保存记录', COMPLETE: '完成步骤', SKIP: '已跳过带看', REOPEN: '重新办理', STATUS: '更新状态', SUPPLEMENT: '补充记录', CONSULT: '再次咨询', LEGACY: '跟进记录', VISIT: '实际接待' };
 
 /** 五态判定归并：guest/no-post/non-role → demo；仅 token+销售家族岗位 → api（岗位缓存不作为依据） */
@@ -175,6 +181,25 @@ function workflowProgress(flow) {
 function sortRows(rows) {
   return rows.slice().sort((a, b) => a.rank - b.rank ||
     String(a.sortKey).localeCompare(String(b.sortKey)) || String(a.id).localeCompare(String(b.id)));
+}
+
+/** 客户阶段图只描述当前已加载的真实名单；total 单独保留服务端总数，防止把分页窗口误写成全量。 */
+function stageDistribution(rows, total) {
+  const loaded = Array.isArray(rows) ? rows.length : 0;
+  const safeTotal = Number.isInteger(total) && total >= loaded ? total : loaded;
+  if (!loaded) return { loaded: 0, total: safeTotal, complete: safeTotal === 0, segments: [] };
+  const counts = new Map();
+  for (const row of rows) {
+    const name = String(row && row.stageName || '待办理');
+    counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  const order = name => {
+    const index = STAGE_ORDER.indexOf(name);
+    return index < 0 ? STAGE_ORDER.length : index;
+  };
+  const segments = [...counts].sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ name, count, percent: Math.round(count * 100 / loaded), tone: STAGE_TONE[name] ?? 6 }));
+  return { loaded, total: safeTotal, complete: loaded === safeTotal, segments };
 }
 
 /**
@@ -512,7 +537,7 @@ function errorMessage(err, action) {
 
 module.exports = {
   CRM_ROLES, CRM_ROLESTEPS, pageMode, can, collectError, toDate, dateToArray, today, daysBetween, maskPhone, statusText,
-  customerRow, workflowProgress, sortRows, tabFilter, loadSummaryRows, homeSummary, latestSchemeSize, detailView,
+  customerRow, workflowProgress, sortRows, stageDistribution, tabFilter, loadSummaryRows, homeSummary, latestSchemeSize, detailView,
   commandKey, capturePayload, updatePayload, addressPayload, addressError, transferPayload,
   validPhone, within, errorMessage,
   // P2 交易流（契约=docs/backend-parity/12）

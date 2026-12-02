@@ -1,29 +1,42 @@
 <view class="page customers-page workbench-page sales-page">
   <view class="workbench-header"><brand-header wx:if="{{isBossView}}" back="{{true}}" divider="{{true}}" title="客户" /><brand-header wx:else divider="{{true}}" title="客户" /></view>
   <view class="content">
-    <view class="section customer-overview">
-      <view class="customer-toolbar">
-        <view class="sales-search customer-search"><image src="/assets/search.png" mode="aspectFit" /><input placeholder="搜索姓名、手机号或地区" value="{{keyword}}" bindinput="search" confirm-type="search" /></view>
-        <button wx:if="{{canRegister}}" class="primary" bindtap="register">＋ 登记客户</button>
-      </view>
-      <text wx:if="{{intent==='documents'}}" class="hint">选择要办理设计与报价的客户</text>
-      <view class="customer-work-filters customer-tabs"><button wx:for="{{tabs}}" wx:key="key" class="customer-day-button {{tab===item.key?'active':''}}" data-tab="{{item.key}}" bindtap="selectTab"><text>{{item.label}}</text><view wx:if="{{item.dot}}" class="sales-stat-dot" aria-label="有逾期跟进"/></button></view>
-      <view wx:if="{{platformRefreshing||platformError}}" class="customer-sync-state" aria-live="polite"><text wx:if="{{platformRefreshing}}">正在更新…</text><button wx:elif="{{platformStatus==='ready'&&platformError}}" bindtap="retryPlatform">更新未完成，点击重试</button></view>
-      <view wx:for="{{visibleCustomers}}" wx:key="id" class="customer-list-row {{item.off?'customer-row-off':''}}" data-id="{{item.id}}" bindtap="open">
-        <view class="customer-row-copy">
-          <view class="customer-row-heading"><text>{{item.name}}</text><text class="sales-badge {{item.lost?'customer-badge-lost':item.paused?'customer-badge-paused':''}}">{{item.stageName}}</text></view>
-          <text class="hint">{{item.brief}}</text>
-          <text wx:if="{{item.engineeringHint}}" class="hint">{{item.engineeringHint}}</text>
+    <view class="customer-overview">
+      <view class="customer-toolbar-card">
+        <view class="customer-toolbar">
+          <view class="sales-search customer-search"><image src="/assets/search.png" mode="aspectFit" /><input placeholder="搜索姓名、手机号或地区" value="{{keyword}}" bindinput="search" confirm-type="search" /></view>
+          <button wx:if="{{canRegister}}" class="primary" bindtap="register">＋ 登记客户</button>
         </view>
-        <button class="customer-follow {{item.cueTone}}" data-id="{{item.id}}" catchtap="act" aria-label="{{item.action}}，{{item.name}}">{{intent==='documents'&&canRegister?'设计与报价':item.cue||item.action}} ›</button>
-        <button wx:if="{{item.hasPhone}}" class="customer-call" data-id="{{item.id}}" catchtap="call" aria-label="拨打{{item.name}}电话"><image src="/assets/phone.png" mode="aspectFit" /></button>
-        <button class="customer-more" data-id="{{item.id}}" catchtap="customerActions" aria-label="{{item.name}}的更多操作" loading="{{moreCustomerId===item.id}}">{{moreCustomerId===item.id?'':'更多'}}</button>
+        <text wx:if="{{intent==='documents'}}" class="hint">选择要办理设计与报价的客户</text>
       </view>
-      <view wx:if="{{platformMode&&platformStatus==='loading'}}" class="sales-empty">正在加载客户…</view>
-      <view wx:elif="{{platformMode&&platformStatus==='degraded'}}" class="sales-empty">加载失败：{{platformError}}<button class="outline customer-action" style="margin-top:16rpx" bindtap="retryPlatform">重试</button><button wx:if="{{authError}}" class="outline customer-action" style="margin:16rpx 0 0 16rpx" bindtap="goLogin">重新登录</button></view>
-      <view wx:elif="{{(!platformMode||platformStatus==='ready')&&!filteredCustomers.length}}" class="sales-empty">{{emptyText}}</view>
-      <button wx:if="{{hasMore}}" class="sales-footer-link" bindtap="more">查看更多客户<view class="chevron" /></button>
-      <text wx:elif="{{tab==='due'&&filteredCustomers.length&&!keyword}}" class="sales-note customer-list-end">今天的跟进就这 {{filteredCustomers.length}} 位</text>
+      <view wx:if="{{platformStatus==='ready'&&stageOverview.segments.length}}" class="customer-stage-overview">
+        <view class="customer-stage-heading"><text>客户阶段分布</text><text wx:if="{{stageOverview.complete}}">共 {{stageOverview.total}} 位</text><text wx:else>已加载 {{stageOverview.loaded}} / 共 {{stageOverview.total}} 位</text></view>
+        <view class="customer-stage-bar" aria-label="客户阶段分布">
+          <button wx:for="{{stageOverview.segments}}" wx:key="name" class="customer-stage-segment stage-tone-{{item.tone}} {{selectedStage===item.name?'active':''}}" style="flex-grow:{{item.count}}" data-stage="{{item.name}}" bindtap="selectStage" aria-label="{{item.name}} {{item.count}} 位，占已加载名单 {{item.percent}}%" />
+        </view>
+        <view class="customer-stage-legend"><button wx:for="{{stageOverview.segments}}" wx:key="name" class="{{selectedStage===item.name?'active':''}}" data-stage="{{item.name}}" bindtap="selectStage"><view class="customer-stage-dot stage-tone-{{item.tone}}"/><text>{{item.name}} {{item.count}}</text></button></view>
+      </view>
+      <view class="customer-work-filters customer-tabs"><button wx:for="{{tabs}}" wx:key="key" class="customer-day-button {{tab===item.key?'active':''}}" data-tab="{{item.key}}" bindtap="selectTab"><text class="customer-tab-label">{{item.label}}</text><view wx:if="{{item.dot}}" class="sales-stat-dot" aria-label="有逾期跟进"/></button></view>
+      <view wx:if="{{platformRefreshing||platformError}}" class="customer-sync-state" aria-live="polite"><text wx:if="{{platformRefreshing}}">正在更新…</text><button wx:elif="{{platformStatus==='ready'&&platformError}}" bindtap="retryPlatform">更新未完成，点击重试</button></view>
+      <view class="customer-list-panel">
+        <view wx:for="{{visibleCustomers}}" wx:key="id" class="customer-list-row {{item.off?'customer-row-off':''}}" data-id="{{item.id}}" bindtap="open">
+          <view class="customer-row-copy">
+            <view class="customer-row-heading"><text>{{item.name}}</text><text class="sales-badge {{item.lost?'customer-badge-lost':item.paused?'customer-badge-paused':''}}">{{item.stageName}}</text></view>
+            <text class="hint">{{item.brief}}</text>
+            <button class="customer-follow {{item.cueTone}}" data-id="{{item.id}}" catchtap="act" aria-label="{{item.action}}，{{item.name}}"><image wx:if="{{intent!=='documents'||!canRegister}}" class="customer-follow-calendar" src="/assets/icons/month-calendar.svg" mode="aspectFit"/><text>{{intent==='documents'&&canRegister?'设计与报价':item.cue||item.action}}</text></button>
+            <text wx:if="{{item.engineeringHint}}" class="hint customer-engineering-hint">{{item.engineeringHint}}</text>
+          </view>
+          <view class="customer-row-actions">
+            <button wx:if="{{item.hasPhone}}" class="customer-call" data-id="{{item.id}}" catchtap="call" aria-label="拨打{{item.name}}电话"><image src="/assets/phone.png" mode="aspectFit" /></button>
+            <button class="customer-more" data-id="{{item.id}}" catchtap="customerActions" aria-label="{{item.name}}的更多操作" loading="{{moreCustomerId===item.id}}">{{moreCustomerId===item.id?'':'···'}}</button>
+          </view>
+        </view>
+        <view wx:if="{{platformMode&&platformStatus==='loading'}}" class="sales-empty">正在加载客户…</view>
+        <view wx:elif="{{platformMode&&platformStatus==='degraded'}}" class="sales-empty">加载失败：{{platformError}}<button class="outline customer-action" style="margin-top:16rpx" bindtap="retryPlatform">重试</button><button wx:if="{{authError}}" class="outline customer-action" style="margin:16rpx 0 0 16rpx" bindtap="goLogin">重新登录</button></view>
+        <view wx:elif="{{(!platformMode||platformStatus==='ready')&&!filteredCustomers.length}}" class="sales-empty">{{emptyText}}</view>
+        <button wx:if="{{hasMore}}" class="sales-footer-link" bindtap="more">查看更多客户<view class="chevron" /></button>
+        <text wx:elif="{{tab==='due'&&filteredCustomers.length&&!keyword}}" class="sales-note customer-list-end">今天的跟进就这 {{filteredCustomers.length}} 位</text>
+      </view>
     </view>
   </view>
 </view>
