@@ -1501,3 +1501,38 @@ test('新版06完成检查两类独立原件，系统原单与沟通凭据不替
   assert.equal(p.data.readyToFinish,true);
   await p.submit({currentTarget:{dataset:{action:'complete'}}});assert.equal(h.callsFor('complete').length,1);assert.equal(p.data.step.code,'CONTRACT');
 });
+
+test('第06步外部报价使用独立原件槽，PDF单独可完成，历史附件仍可查看', async () => {
+  const {render}=require('./role-page-runtime.cjs');
+  const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
+  const renderPage=page=>flatten(render(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),page.data));
+  const h=harness({step:'QUOTATION',upload:async()=>({assetId:'82',title:'外部报价.pdf',mimeType:'application/pdf'})}), p=h.page;
+  h.state.supportsDirectEngineeringHandover=true;
+  Object.assign(h.state.steps[2],{status:'COMPLETED',fields:{confirmed:true},attachments:[{assetId:'81',title:'设计.pdf'}]});
+  Object.assign(h.state.steps[5],{occurredOn:'2026-11-18',nextFollowOn,
+    fields:{amountCents:'600000',scope:'主体',versionLabel:'V2',communicated:true,result:'已发给客户'},attachments:[]});
+  await h.open();
+  assert.equal(p.data.readyToFinish,false);
+  const slot=renderPage(p).find(n=>n.attrs?.bindtap==='chooseSlotFile' && n.attrs?.['data-slot']==='quoteFile');
+  assert.ok(slot,'未关联系统报价也应显示专用上传');
+  p.chooseSlotFile({currentTarget:{dataset:{slot:slot.attrs['data-slot']}}});
+  h.filePicker.success({tempFiles:[{name:'外部报价.pdf',path:'/local/external.pdf'}]});
+  for(let i=0;i<10&&!p.data.form.fields.quoteFileAssetId;i++) await tick();
+  assert.equal(p.data.readyToFinish,true);
+  await p.submit({currentTarget:{dataset:{action:'complete'}}});
+  const saved=h.callsFor('save')[0].args[2];
+  assert.equal(saved.fields.quoteFileAssetId,'82'); assert.deepEqual(saved.attachments,[]);
+  assert.equal(h.callsFor('complete').length,1);
+  const old=harness({step:'QUOTATION'});
+  old.state.supportsDirectEngineeringHandover=true;
+  Object.assign(old.state.steps[2],h.state.steps[2]);
+  Object.assign(old.state.steps[5],{occurredOn:'2026-11-18',nextFollowOn,
+    fields:{amountCents:'600000',scope:'主体',versionLabel:'V1',communicated:true,result:'已发给客户'},
+    attachments:[{assetId:'83',title:'历史报价.pdf'}]});
+  await old.open();
+  assert.equal(old.page.data.readyToFinish,true);
+  const legacy=renderPage(old.page).find(n=>n.attrs?.['data-dialog']==='files');
+  assert.ok(legacy,'旧附件入口应保留');
+  old.page.showQuoteDialog({currentTarget:{dataset:{dialog:'files'}}});
+  assert.ok(renderPage(old.page).some(n=>n.attrs?.bindtap==='previewFile' && String(n.attrs?.['data-id'])==='83'));
+});

@@ -112,10 +112,14 @@ const QUOTE_CHOICES = {
   scope: ['主体施工','主体及装修','设计与施工','其他（填写）'],
   result: ['已发给客户','已向客户讲解','客户要求调整','其他（填写）']
 };
+function quotationFileIds(fields, attachments = []) {
+  const explicit = id(fields?.quoteFileAssetId);
+  return explicit || id(fields?.quoteId) ? [explicit] : attachments.map(file => id(file.assetId));
+}
 function quotationMaterials(form, workflow) {
   const designId = id(form.fields.designFileAssetId);
   const designIds = new Set(designId ? [designId] : reusableDesign(workflow).map(file => file.assetId));
-  const prices = form.fields.quoteId ? [id(form.fields.quoteFileAssetId)] : form.attachments.map(file => id(file.assetId));
+  const prices = quotationFileIds(form.fields, form.attachments);
   const hasDesign = designIds.size > 0;
   const hasQuote = prices.some(assetId => assetId && !designIds.has(assetId));
   const duplicated = !hasQuote && prices.some(assetId => assetId && designIds.has(assetId));
@@ -136,7 +140,7 @@ function readyToFinish(code, form, workflow) {
         const {hasDesign,hasQuote}=quotationMaterials(form,workflow);
         if (!hasDesign || !hasQuote) return false;
       }
-      return !!(Number(f.amountCents) > 0 && present('versionLabel','result') && f.communicated && (f.quoteId || present('scope') && form.attachments.length));
+      return !!(Number(f.amountCents) > 0 && present('versionLabel','result') && f.communicated && (f.quoteId || present('scope') && quotationFileIds(f, form.attachments).some(Boolean)));
     }
     default: return false;
   }
@@ -248,7 +252,7 @@ function handoverChecklist(workflow, response) {
       && measurement.fields?.checked===true && !!measurement.fields?.measurer && !!measurement.attachments?.length
       && !(response?.missing || []).some(message=>String(message).includes('测量'))},
     {key:'designFile',label:'设计文件',stepCode:'QUOTATION',target:'查看报价',done:!!design},
-    {key:'quote',label:'报价文件',stepCode:'QUOTATION',target:'查看报价',done:direct ? !!response.quoteFiles?.length : quote.status === 'COMPLETED' && !!(quote.fields?.quoteId ? id(quote.fields.quoteFileAssetId) : quote.attachments?.some(file=>id(file.assetId) && id(file.assetId)!==id(quote.fields?.designFileAssetId)))},
+    {key:'quote',label:'报价文件',stepCode:'QUOTATION',target:'查看报价',done:direct ? !!response.quoteFiles?.length : quote.status === 'COMPLETED' && !!quotationFileIds(quote.fields, quote.attachments).some(assetId=>assetId && assetId!==id(quote.fields?.designFileAssetId))},
     {key:'contract',label:'施工合同',done:step('CONTRACT').status === 'COMPLETED'}
   ].map(row=>({...row,detail:row.done?'已登记':'待补充'}));
   const statusLabel = accepted?'工程已接收':returned?'已退回，需补充':submitted?'已提交，待工程接收':'待移交工程';

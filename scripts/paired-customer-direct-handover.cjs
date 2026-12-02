@@ -73,8 +73,12 @@ async function completeSalesSteps(address) {
     Object.assign(form.fields,values);
     if (code==='HOUSE_SELECTION') form.attachments=[{assetId:designAssetId,title:'二层乡墅设计图.pdf'}];
     if (code==='MEASUREMENT') form.attachments=[{assetId:fixture.siteAssetId,title:'现场测量记录.pdf'}];
-    // Migrated quotation records can have their formal file only in attachments.
-    if (code==='QUOTATION') form.attachments=[{assetId:quoteAssetId,title:'主体施工正式报价.pdf'}];
+    if (code==='QUOTATION') {
+      form.fields.quoteFileAssetId=quoteAssetId;
+      form.fields.quoteFileName='主体施工正式报价.pdf';
+      assert.equal(fields.readyToFinish(code,form,flow),true,'只上传正式报价即可完成');
+      if (fixture.communicationAssetId) form.attachments=[{assetId:fixture.communicationAssetId,title:'沟通记录.png'}];
+    }
     flow=await workflow.save(customerId,code,fields.payload(code,form,flow.revision),key('save-'+code));
     flow=await workflow.complete(customerId,code,{revision:flow.revision},key('complete-'+code));
     assert.equal(flow.completedCount,i+1,code);
@@ -99,7 +103,7 @@ async function open(role) {
 }
 function checkOriginals(context) {
   assert.ok(context.designFiles.some(file=>file.stepCode==='HOUSE_SELECTION'&&file.assetId===designAssetId),'03 原设计件须可直接使用');
-  assert.ok(context.quoteFiles.some(file=>file.stepCode==='QUOTATION'&&file.assetId===quoteAssetId),'06 原报价格式须可直接使用');
+  assert.deepEqual(context.quoteFiles.map(file=>[file.stepCode,file.assetId]),[['QUOTATION',quoteAssetId]],'06 只将专用原件归为正式报价');
   assert.equal(context.paymentPlan.source,'CONTRACT');
 }
 async function submit(page,action) {

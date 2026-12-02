@@ -14,7 +14,12 @@ function quoteSourceChanged(previous, next) {
   if (previous.fields.quoteId || next.fields.quoteId) {
     return previous.fields.quoteId !== next.fields.quoteId || !!previous.fields.quoteFileAssetId && previous.fields.quoteFileAssetId !== next.fields.quoteFileAssetId;
   }
-  return ['versionLabel', 'amountCents', 'scope'].some(key => previous.fields[key] !== next.fields[key])
+  const quotationChanged = ['versionLabel', 'amountCents', 'scope'].some(key => previous.fields[key] !== next.fields[key]);
+  const oldFile = previous.fields.quoteFileAssetId, newFile = next.fields.quoteFileAssetId;
+  if (oldFile || newFile) {
+    return quotationChanged || !!(oldFile || previous.attachments.length) && oldFile !== newFile;
+  }
+  return quotationChanged
     || (previous.attachments.length > 0 && (previous.attachments.length !== next.attachments.length
       || previous.attachments.some((file, i) => file.assetId !== next.attachments[i].assetId)));
 }
@@ -533,7 +538,7 @@ Page({
       success: response => { if (this.alive(savedScope) && code === this.selectedCode && response.tempFiles?.[0]) this.startUpload(response.tempFiles[0]); },
       fail: error => { if (this.alive(savedScope) && !/cancel/i.test(error.errMsg || '')) this.setData({ error: '照片选择失败，请重试' }); } });
   },
-  // 专用资料槽位（05 设计合同、06 设计文件）：同一条上传链路，成功后写入步骤 fields 而不是通用附件列表。
+  // 专用资料槽位（05 设计合同、06 设计和报价文件）：同一条上传链路，成功后写入步骤 fields 而不是通用附件列表。
   chooseSlotFile(event) {
     const slot = model.SLOTS[event.currentTarget.dataset.slot];
     if (!slot || slot.code !== this.selectedCode || !this.editable() || this.data.form.fields[slot.asset]) return;
