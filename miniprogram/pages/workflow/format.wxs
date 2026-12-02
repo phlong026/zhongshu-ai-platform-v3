@@ -5,4 +5,11 @@ function money(n) {
  b.unshift(a.join(''));
  return b.join(',');
 }
-module.exports = { money: money };
+function index(values, value) {
+ if (!values) return 0;
+ for (var i = 0; i < values.length; i++) {
+  if (values[i] === value) return i;
+ }
+ return 0;
+}
+module.exports = { money: money, index: index };

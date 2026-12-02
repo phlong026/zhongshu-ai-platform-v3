@@ -16,7 +16,7 @@ Page({
  ...ManagerTransfer.handlers,
  // M07-T02：在线 prepare 三期金额输入即校验（四项金额齐后 Σ≠总额即时报差额；无保存入口也保持口径提示可达——R2 P2）
  input(e){if(this.data.busy||(this.data.view==='start'&&this.data.startSaveState)||(this.data.view==='delay'&&Delay.held(this))||this.data.paymentUncertain||this.__expenseSave)return;baseHandlers.input.call(this,e);if(this.data.view==='prepare'&&this.data.platEng&&!this.data.paymentPlan&&['total','signAfter','baseDone','capDone'].every(k=>String(this.data.form[k]==null?'':this.data.form[k]).trim()!=='')){const err=P.threeStageSumError(this.data.form);if(err)this.setData({error:err.msg});}},
- data:{view:'overview',title:'工程项目',startSaveState:'',startCanRetry:false,p:null,form:{},fields:[],actions:[],pending:[],waiting:[],plans:[],error:'',busy:false,showPlan:false,expanded:{},inspectionHistoryId:'',planEditorId:'',samplePreview:null,expenseMode:'register',expenseSaveState:'',expenseSaveLabel:'',externalHandoverUrl:'',externalHandoverVersion:0},
+ data:{view:'overview',title:'工程项目',startSaveState:'',startCanRetry:false,p:null,form:{},fields:[],actions:[],pending:[],waiting:[],plans:[],delayOwnerIndex:0,supplyIndex:0,qualityIndex:0,purposeIndex:0,error:'',busy:false,showPlan:false,expanded:{},inspectionHistoryId:'',planEditorId:'',samplePreview:null,expenseMode:'register',expenseSaveState:'',expenseSaveLabel:'',externalHandoverUrl:'',externalHandoverVersion:0},
  onLoad(o){this.id=o.id;this.planId=o.planId||'';this.homeSupply=o.homeSupply||'';this.nodeId=o.nodeId||'';this.stage=String(o.stage||'');const view=titles[o.view]?o.view:'overview';this.setData({view:view==='collection'&&!this.stage?'payments':view});this.refresh(true);},
  onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();if(this.__identity!==identity){this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__identity=identity;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.__expenseSave=null;this.__paymentPending=null;this.__paymentRead=0;this.setData({playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id&&!this.showExpenseResult())this.refresh();
   },
@@ -147,6 +147,11 @@ Page({
     data.error='';data.busy=false;
     if(view==='start')StartRecord.reconcile(this,data,bundle.detail,http);
     if(view==='delay')Delay.apply(this,data,handlers);
+    const form=data.form||{};
+    data.delayOwnerIndex=Math.max(0,(handlers||[]).findIndex(row=>String(row.id)===String(form.delayOwnerUserId||'')));
+    data.supplyIndex=Math.max(0,(form.supplyOptions||[]).findIndex(row=>String(row.id)===String(form.supplyId||'')));
+    data.qualityIndex=form.quality==='不合格'?1:0;
+    data.purposeIndex=Math.max(0,(data.purposes||[]).findIndex(row=>row.code===form.purposeCode));
     this.setData({...data,view:this.data.view,title:titles[this.data.view],nodeId:this.nodeId,
       platEng:true});
    }catch(e){if(!alive())return; // 失败显示错误态（不回落本地演示数据），平台错误以 toast 保留
@@ -264,14 +269,14 @@ Page({
    if(action==='node-reopen')Object.assign(f,{reason:f.nodeReason,date:undefined});
    return this.performOnline(action,f,this.data.node);},
  pickArrival(e){const r=this.data.arrivals.find(r=>r.id===e.currentTarget.dataset.id);if(r)this.setData({'form.correctId':r.id,'form.correctActual':String(r.actual),'form.correctReason':''});},
- pickArrivalQuality(e){if(!this.data.busy)this.setData({'form.quality':Number(e.detail.value)===1?'不合格':'合格'});},
+ pickArrivalQuality(e){if(!this.data.busy){const qualityIndex=Number(e.detail.value);this.setData({'form.quality':qualityIndex===1?'不合格':'合格',qualityIndex});}},
  supplyPick(e){ // R4 P1-2/R5：到货供应事项显式选定（picker index→id+label 预计算——WXML 只读字段）
   const idx=Number(e.detail.value),opts=(this.data.form&&this.data.form.supplyOptions)||[];
-  if(opts[idx])this.setData({'form.supplyId':opts[idx].id,'form.supplyLabel':opts[idx].label});
+  if(opts[idx])this.setData({'form.supplyId':opts[idx].id,'form.supplyLabel':opts[idx].label,supplyIndex:idx});
  },
  pickPurpose(e){if(this.__expenseSave)return; // 费用用途枚举 picker（LABOR/TRAVEL/OTHER——Codex R2 P2：code 与显示 label 同步更新）
   const i=Number(e.detail.value),p=(this.data.purposes||[])[i];
-  if(p)this.setData({'form.purposeCode':p.code,purposeLabel:p.label});
+  if(p)this.setData({'form.purposeCode':p.code,purposeLabel:p.label,purposeIndex:i});
  },
  expenseMode(e){if(this.__expenseSave)return; // 费用四模式切换（register 默认/terms 挂应付/revise 修订/cancel 取消——行内选定目标后重建 fields）
   const d=e.currentTarget.dataset,mode=d.mode||'register',row=(this.data.expenseRows||[]).find(r=>r.id===d.id);
@@ -297,7 +302,7 @@ Page({
   }
   Nav.open('/pages/admin/home/index?view=operating&id='+encodeURIComponent(p.projectId)+((this.data.view==='funding'||this.data.view==='node')&&this.data.node?'&nodeId='+encodeURIComponent(this.data.node.id):''));
  },
- pickDelayOwner(e){if(this.data.busy||(this.data.view==='delay'&&Delay.held(this)))return;const p=(this.data.handlers||[])[Number(e.detail.value)];if(p)this.setData({'form.delayOwnerUserId':String(p.id),'form.delayOwnerName':p.name});},
+ pickDelayOwner(e){if(this.data.busy||(this.data.view==='delay'&&Delay.held(this)))return;const delayOwnerIndex=Number(e.detail.value),p=(this.data.handlers||[])[delayOwnerIndex];if(p)this.setData({'form.delayOwnerUserId':String(p.id),'form.delayOwnerName':p.name,delayOwnerIndex});},
  editCamera(e){if(!this.data.canManageCameras)return;const c=this.data.cameras.find(c=>String(c.id)===String(e.currentTarget.dataset.id));this.setData({cameraFormOpen:true,playbackUrl:'',playingCameraId:'','form.cameraId':c?.id||'','form.cameraName':c?.name||'','form.cameraLocation':c?.location||'','form.cameraUrl':'','form.cameraEnabled':c?c.enabled:true});},
  closeCameraForm(){this.setData({cameraFormOpen:false,'form.cameraUrl':''});},
  toggleCameraEnabled(){this.setData({'form.cameraEnabled':!this.data.form.cameraEnabled});},

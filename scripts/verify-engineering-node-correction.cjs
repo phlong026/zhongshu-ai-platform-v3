@@ -44,7 +44,7 @@ function pageHarness(P) {
       : name.endsWith('/sample-files') ? { displayFile: file => file, release: () => true }
       : name.endsWith('/http') ? http : {},
   });
-  const page = { ...definition, id: '100', data: { ...P.recordView(bundle(), { view: 'node', nodeId: '101', writeRole: true }),
+  const page = { ...definition, id: '100', data: { ...definition.data, ...P.recordView(bundle(), { view: 'node', nodeId: '101', writeRole: true }),
     view: 'node', fileNames: {}, expanded: {}, error: '', busy: false }, setData };
   return { page, native };
 }

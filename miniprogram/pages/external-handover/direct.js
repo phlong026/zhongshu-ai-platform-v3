@@ -14,13 +14,14 @@ let supplementDraft=null;
 function viewState(context, tab='current', version=0) {
   const record = tab==='history' ? context.packets.find(row=>row.version===version)||context.packets[0] : null;
   const groups=(record||context).businessMaterials?.sections||[];
-  return {directTab:tab, directRecord:record||null, directVersion:record?.version||0, directGroups:groups};
+  const directVersionIndex=record?Math.max(0,context.packets.findIndex(row=>row.version===record.version)):0;
+  return {directTab:tab, directRecord:record||null, directVersion:record?.version||0, directVersionIndex, directGroups:groups};
 }
 module.exports={
   clearDirect(error='') {
     this._directCommand=null;this._directRead=null;this._directPreview=null;this._directMaterialVersion=null;
     if (error && supplementDraft?.customerId===this.directId) supplementDraft=null;
-    this.setData({...emptyForm(),ready:false,loading:false,direct:null,directRecord:null,directGroups:[],
+    this.setData({...emptyForm(),ready:false,loading:false,direct:null,directRecord:null,directVersionIndex:0,directGroups:[],
       directReceivers:[],directReceiverOptions:[],directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
   },
   async loadDirect(options={}) {

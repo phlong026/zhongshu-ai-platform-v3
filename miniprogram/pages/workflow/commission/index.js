@@ -19,7 +19,7 @@ const commandKey = action => {
 
 Page({
   ...makeFormHandlers(),
-  data: {"exporting":false,"orderSheet":null,"hasOrderSheet":false,"designBrief":{},"briefSummary":"","orderCustomer":{},"designBriefEnabled":false,"title":"设计委托","view":"progress","customer":null,"fields":[],"form":{},"rows":[],"error":"","busy":false,"primary":"","canReturn":false,"budgetBasis":null,"pricingQuote":null,"isComplete":false,"platformStatus":"loading","preview":null,"retiredEntry":false},
+  data: {"exporting":false,"orderSheet":null,"hasOrderSheet":false,"designBrief":{},"briefSummary":"","orderCustomer":{},"designBriefEnabled":false,"title":"设计委托","view":"progress","customer":null,"fields":[],"form":{},"rows":[],"error":"","busy":false,"primary":"","canReturn":false,"budgetBasis":null,"pricingQuote":null,"isComplete":false,"platformStatus":"loading","preview":null,"retiredEntry":false,"managerIndex":0},
   onLoad(options = {}) {
     this.__settlementCommand = null;
     this.disposed = false; this.options = options || {}; this.customerId = options.customerId || ''; this.id = options.commissionId || options.id || '';
@@ -45,7 +45,7 @@ Page({
     this.dropCmdKey('historical-settlement');
     this.setData({settlementNote:'',settlementPending:false,busy:false});
     this.action = ''; this.nextView = ''; this.initialized = false;
-    this.setData({ orderSheet:null,hasOrderSheet:false,exporting:false,designBriefEnabled:false,designBrief:{},briefSummary:'',orderCustomer:{},paymentOrder:null,managerOptions: [] });
+    this.setData({ orderSheet:null,hasOrderSheet:false,exporting:false,designBriefEnabled:false,designBrief:{},briefSummary:'',orderCustomer:{},paymentOrder:null,managerOptions: [],managerIndex:0 });
     this.setData({ platformStatus: 'degraded', error: message, needsLogin:!this.post(), customer: null, rows: [], form: {}, fields: [], preview: null, primary: '', canReturn: false, isComplete: false, budgetBasis: null, pricingQuote: null });
   },
   refresh(reset = false) {
@@ -55,7 +55,7 @@ Page({
     if (this.__identity && this.__identity !== identity) {
       this.__settlementCommand = null;
       this.setData({settlementNote:'',settlementPending:false});
-      this.action = ''; this.nextView = ''; this.initialized = false; this.__context = null; this.__cmdKeys = {}; this.setData({ form: {}, fields: [], rows: [], busy: false, primary: '', canReturn: false, managerOptions: [] });
+      this.action = ''; this.nextView = ''; this.initialized = false; this.__context = null; this.__cmdKeys = {}; this.setData({ form: {}, fields: [], rows: [], busy: false, primary: '', canReturn: false, managerOptions: [],managerIndex:0 });
     }
     this.__identity = identity;
     this.__post = post;
@@ -207,7 +207,9 @@ Page({
     this.initialized = true;
     const fields = Presentation.fieldsFor(c, view, can, canReturn);
     const rows = Presentation.rowsFor(c, n).filter(row=>!(Brief.snapshot(c.request)&&row.label==='设计需求'));
+    let managerError = '';
     if (view === 'handover' && can) {
+      this.setData({managerOptions:[],managerIndex:0});
       try {
         const staff = await API.commissions.receivers(this.id);
         if (!alive() || this.disposed) return;
@@ -215,16 +217,21 @@ Page({
         this.setData({ managerOptions: this.__receivers.map(p => ({ id: String(p.userId), label: p.name || String(p.userId) })) });
         const selected = this.data.managerOptions.find(p => p.id === String(form.managerUserId || ''));
         form = { ...form, managerUserId: selected ? selected.id : '', managerName: selected ? selected.label : '' };
-      } catch (e) { if (!alive() || this.disposed) return; this.setData({ error: '工程接收人加载失败：' + Presentation.errorMessage(e) }); }
+      } catch (e) {
+        if (!alive() || this.disposed) return;
+        managerError = '工程接收人加载失败：' + Presentation.errorMessage(e);
+        form = { ...form, managerUserId: '', managerName: '' };
+      }
     }
     const labels = { handover: c.handover ? '补充后移交给工程' : '移交给工程', receive: '确认接收' };
     this.action = can ? action : '';
     this.nextView = !this.historyOnly && !can && n.actionable && n.view !== view && Presentation.actionFor(n.view) ? n.view : '';
     this.setData({
       title: ({ progress: '委托与交付', handover: '成果与移交', receive: '业务资料接收' })[view] || '委托与交付',
-      view, platformStatus: 'ready', error: '',
+      view, platformStatus: 'ready', error: managerError,
       customer: c.id || c.name ? { id: c.id, projectId: c.projectId, name: c.name, city: c.city, revision: c.revision } : null,
       form, fields, rows,
+      managerIndex: Math.max(0, (this.data.managerOptions || []).findIndex(row => row.id === String(form.managerUserId || ''))),
       paymentOrder:paymentView(c.simulatedPayment),
       budgetBasis: basis,
       pricingQuote: Presentation.quoteOf(c),
@@ -251,7 +258,7 @@ Page({
     const key = e.currentTarget.dataset.key, checked = e.detail.value.length > 0;
     this.setData({ ['form.' + key]: checked, error: '' });
   },
-  chooseManager(e) { const p = (this.data.managerOptions || [])[Number(e.detail.value)]; if (p) this.setData({ 'form.managerUserId': p.id, 'form.managerName': p.label }); },
+  chooseManager(e) { const managerIndex=Number(e.detail.value),p=(this.data.managerOptions||[])[managerIndex];if(p)this.setData({'form.managerUserId':p.id,'form.managerName':p.label,managerIndex}); },
   chooseFile(e) {
     if (this.data.busy) return;
     const key = e.currentTarget.dataset.key;

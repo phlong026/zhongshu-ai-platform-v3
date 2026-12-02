@@ -3,7 +3,7 @@ const { projects } = require('../../../api/franchise/engineering');
 const { commandKey } = require('../../../utils/platform-crm');
 
 const empty = () => ({ managerTransferOpen: false, managerTransferLoading: false, managerTransferRows: [],
-  managerTransferName: '', managerTransferSelected: false, managerTransferPending: false, managerTransferError: '' });
+  managerTransferIndex: 0, managerTransferName: '', managerTransferSelected: false, managerTransferPending: false, managerTransferError: '' });
 const text = e => String(e?.msg || e?.message || '转交未完成，请重试');
 function guard(page) {
   const current = http.sessionGuard(), id = page.id, view = page.data.view;
@@ -43,10 +43,11 @@ const handlers = {
   },
   pickManagerTransfer(e) {
     if (!canOpen(this)) return;
-    const next = this.data.managerTransferRows[Number(e.detail.value)];
+    const managerTransferIndex = Number(e.detail.value);
+    const next = this.data.managerTransferRows[managerTransferIndex];
     if (!next) return;
     this.__managerChoice = next;
-    this.setData({managerTransferName: next.name, managerTransferSelected: true});
+    this.setData({managerTransferIndex, managerTransferName: next.name, managerTransferSelected: true});
   },
   confirmManagerTransfer() {
     const choice = this.__managerChoice;

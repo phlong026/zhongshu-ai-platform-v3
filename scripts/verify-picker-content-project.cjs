@@ -1,0 +1,137 @@
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const root = path.resolve(__dirname, '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const plain = value => JSON.parse(JSON.stringify(value));
+
+function loadModule(file, requireStub, globals = {}) {
+  const module = { exports: {} };
+  vm.runInNewContext(read(file), {
+    module, exports: module.exports, require: requireStub,
+    console, setTimeout, clearTimeout, ...globals
+  }, { filename: file });
+  return module.exports;
+}
+
+function loadPage(file, requireStub) {
+  let definition;
+  loadModule(file, requireStub, { Page: value => { definition = value; } });
+  return definition;
+}
+
+const scopedWxml = [
+  'miniprogram/pages/build',
+  'miniprogram/pages/workflow',
+  'miniprogram/pages/external-entrust',
+  'miniprogram/pages/external-handover',
+  'miniprogram/pages/contract-documents',
+  'miniprogram/pages/engineering'
+];
+
+function filesIn(dir) {
+  const full = path.join(root, dir);
+  return fs.readdirSync(full, { withFileTypes: true }).flatMap(entry => {
+    const next = path.join(dir, entry.name);
+    return entry.isDirectory() ? filesIn(next) : entry.name.endsWith('.wxml') ? [next] : [];
+  });
+}
+
+const pickerTags = scopedWxml.flatMap(filesIn).flatMap(file =>
+  [...read(file).matchAll(/<picker\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map(match => ({ file, tag: match[0] }))
+);
+
+assert.strictEqual(pickerTags.length, 39, '项目办理范围内的 picker 数量变化后须重新核对');
+for (const { file, tag } of pickerTags) {
+  if (!/mode="date"/.test(tag)) {
+    assert(/\bvalue=/.test(tag), `${file} 的选项 picker 必须绑定真实当前索引：${tag}`);
+  }
+}
+
+const workflowWxml = read('miniprogram/pages/workflow/index.wxml');
+assert(workflowWxml.includes('value="{{fmt.index('), '报价参数、需求风格和客户来源须按当前值计算索引');
+const format = require(path.join(root, 'miniprogram/pages/workflow/format.wxs'));
+assert.strictEqual(format.index(['现代简约', '新中式'], '新中式'), 1);
+assert.strictEqual(format.index(['现代简约', '新中式'], '已下线风格'), 0);
+
+const recordWxml = read('miniprogram/pages/build/record/index.wxml');
+for (const value of ['delayOwnerIndex', 'supplyIndex', 'qualityIndex', 'purposeIndex', 'managerTransferIndex']) {
+  assert(recordWxml.includes(`value="{{${value}}}"`), `工程记录选择器缺少 ${value}`);
+}
+const recordJs = read('miniprogram/pages/build/record/index.js');
+for (const value of ['delayOwnerIndex', 'supplyIndex', 'qualityIndex', 'purposeIndex']) {
+  assert(recordJs.includes(value), `工程记录未同步 ${value}`);
+}
+const transferJs = read('miniprogram/pages/build/record/manager-transfer.js');
+assert(transferJs.includes('managerTransferIndex'), '工程转交未同步当前名单索引');
+
+const recordPage = loadPage('miniprogram/pages/build/record/index.js', request => {
+  if (request.endsWith('view-container')) return { makeFormHandlers: () => ({}) };
+  if (request === './manager-transfer') return { handlers: {}, clear() {} };
+  if (request === './delay') return { held: () => null };
+  return {};
+});
+let patch;
+const recordContext = {
+  data: {
+    busy: false, view: 'material', form: { supplyOptions: [{ id: '7', label: '钢筋' }] },
+    purposes: [{ code: 'LABOR', label: '劳务' }, { code: 'TRAVEL', label: '差旅' }],
+    handlers: [{ id: '11', name: '甲' }, { id: '12', name: '乙' }]
+  },
+  setData(value) { patch = value; }
+};
+recordPage.supplyPick.call(recordContext, { detail: { value: '0' } });
+assert.deepStrictEqual(plain(patch), { 'form.supplyId': '7', 'form.supplyLabel': '钢筋', supplyIndex: 0 });
+recordPage.pickPurpose.call(recordContext, { detail: { value: '1' } });
+assert.deepStrictEqual(plain(patch), { 'form.purposeCode': 'TRAVEL', purposeLabel: '差旅', purposeIndex: 1 });
+recordPage.pickDelayOwner.call(recordContext, { detail: { value: '1' } });
+assert.deepStrictEqual(plain(patch), { 'form.delayOwnerUserId': '12', 'form.delayOwnerName': '乙', delayOwnerIndex: 1 });
+
+const commissionWxml = read('miniprogram/pages/workflow/commission/index.wxml');
+assert(commissionWxml.includes('value="{{managerIndex}}"'), '业务移交接收人未绑定当前索引');
+const commissionJs = read('miniprogram/pages/workflow/commission/index.js');
+assert(commissionJs.includes('managerIndex'), '业务移交接收人未同步当前索引');
+const commissionPage = loadPage('miniprogram/pages/workflow/commission/index.js', request => {
+  if (request.endsWith('view-container')) return { makeFormHandlers: () => ({}) };
+  return {};
+});
+patch = null;
+commissionPage.chooseManager.call({
+  data: { managerOptions: [{ id: '21', label: '工程甲' }, { id: '22', label: '工程乙' }] },
+  setData(value) { patch = value; }
+}, { detail: { value: '1' } });
+assert.deepStrictEqual(plain(patch), { 'form.managerUserId': '22', 'form.managerName': '工程乙', managerIndex: 1 });
+assert(commissionWxml.includes('disabled="{{busy||!managerOptions.length}}"'), '工程接收人空名单时不得打开空选择器');
+assert(commissionJs.includes("error: managerError"), '工程接收人读取失败须保留错误提示');
+
+const directWxml = read('miniprogram/pages/external-handover/direct.wxml');
+assert(directWxml.includes('value="{{directVersionIndex}}"'), '历史移交版本未绑定当前索引');
+assert(read('miniprogram/pages/external-handover/index.wxml').includes('directVersionIndex'), '历史版本索引未传入模板');
+assert(read('miniprogram/pages/external-handover/direct.js').includes('directVersionIndex'), '历史移交版本未同步当前索引');
+const directMethods = loadModule('miniprogram/pages/external-handover/direct.js', () => ({}));
+patch = null;
+directMethods.directPickVersion.call({
+  data: {
+    direct: { packets: [
+      { version: 1, label: 'V1', businessMaterials: { sections: [] } },
+      { version: 2, label: 'V2', businessMaterials: { sections: [] } }
+    ] },
+    directTab: 'history', busy: false, uncertain: false
+  },
+  alive: () => true,
+  setData(value) { patch = value; }
+}, { detail: { value: '1' } });
+assert.strictEqual(patch.directVersion, 2);
+assert.strictEqual(patch.directVersionIndex, 1);
+
+const paymentWxml = read('miniprogram/pages/workflow/payment-plan/index.wxml');
+assert(/range="{{summary\.rows}}"[^>]*range-key="label"[^>]*value="{{stageIndex}}"/.test(paymentWxml), '分期阶段须使用真实行索引');
+assert(/range="{{item\.triggerChoices}}"[^>]*range-key="label"[^>]*value="{{item\.triggerIndex}}"/.test(paymentWxml), '分期触发条件须使用真实选项索引');
+
+const materialWxml = read('miniprogram/pages/build/material-flow/index.wxml');
+assert(/range="{{receivers}}"[^>]*range-key="name"[^>]*value="{{receiverIndex}}"/.test(materialWxml), '材料接收人须按真实名单索引回显');
+assert(read('miniprogram/pages/build/material-flow/index.js').includes("{ id: '', name: '未指定' }"), '选填接收人必须保留明确的未指定选项');
+
+console.log(`picker-content-project: ok (${pickerTags.length} pickers)`);
