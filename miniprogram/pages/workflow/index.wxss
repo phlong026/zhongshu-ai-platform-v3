@@ -118,3 +118,9 @@ page{background:#fdfcf9;color:#0e0e0e;font-family:var(--zs-font-family);font-siz
 .sheet-register .register-back { position: absolute; left: 26rpx; margin: 0; padding: 8rpx; color: #80502f; background: transparent; font-size: 28rpx; font-weight: 400; }
 .sheet-register .register-back::after { border: none; }
 .sheet-register .sheet-save[disabled] { background: #eae2d7; color: #83766a; opacity: 1; }
+
+.sheet-register .sheet-head { box-sizing: content-box; flex: none; }
+.sheet-register .input-row > .label { max-width: 40%; flex-shrink: 0; white-space: normal; }
+.sheet-register .input-row > .flex, .sheet-register .input-row .business-input { min-width: 0; }
+.sheet-register .input-row picker .input { height: auto; white-space: normal; overflow-wrap: anywhere; }
+.sheet-register .sheet-actions { box-sizing: border-box; }

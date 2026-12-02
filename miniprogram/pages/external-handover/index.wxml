@@ -1,6 +1,7 @@
 <import src="./parts.wxml"/>
 <view class="entrust-page">
   <business-header title="{{context.canDecide||context.canReceive||context.canReturn?'工程接收':'工程移交'}}"/>
+  <scroll-view class="entrust-viewport" scroll-y>
   <view class="entrust-body">
     <view wx:if="{{error||conflict||uncertain}}" class="entrust-error" role="alert"><text>{{error||(conflict?'移交版本已更新，请载入最新记录后重新核对。':'')}}</text><button wx:if="{{uncertain}}" class="entrust-link" loading="{{busy}}" disabled="{{busy}}" bindtap="runPending">用原请求重试核对</button><button wx:elif="{{conflict}}" class="entrust-link" bindtap="reloadLatest">载入最新记录</button></view>
     <view wx:if="{{loading&&!ready}}" class="entrust-empty">正在读取工程移交…</view>
@@ -52,6 +53,7 @@
       <view wx:if="{{uploading||uploadFailed}}" class="entrust-upload"><text>{{uploadName}}</text><text>{{uploading?'正在上传并验收文件…':uploadRetryable?'上传结果待核对':'文件验收未通过，请重新选择'}}</text><view wx:if="{{!uploading}}" class="entrust-actions"><button wx:if="{{uploadRetryable}}" class="entrust-secondary" bindtap="retryUpload">重试核对</button><button wx:if="{{uploadRestartAllowed}}" class="entrust-secondary" bindtap="restartUpload">重新上传</button><button class="entrust-link" bindtap="discardUpload">取消本次选择</button></view></view>
     </block>
   </view>
+  </scroll-view>
   <view wx:if="{{ready&&editing&&tab==='current'}}" class="entrust-footer">
     <button wx:if="{{context.canSubmit}}" class="entrust-primary" data-action="submit" loading="{{busy}}" disabled="{{busy||uploading||uploadFailed||uncertain||conflict||!source||!receivers.length||context.submissionTerms.businessMaterials&&!context.submissionTerms.checkedContract.id}}" bindtap="submit">{{context.currentPacket.status==='RETURNED'?'重新提交工程接收':'提交工程接收'}}</button>
     <view wx:else class="handover-decision"><button wx:if="{{context.canReturn}}" class="entrust-secondary" data-action="return" disabled="{{busy||uncertain||conflict}}" bindtap="submit">退回补充</button><button wx:if="{{context.canReceive}}" class="entrust-primary" data-action="receive" loading="{{busy}}" disabled="{{busy||uncertain||conflict}}" bindtap="submit">确认接收并建档</button></view>

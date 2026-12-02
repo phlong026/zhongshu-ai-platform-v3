@@ -13,9 +13,13 @@ module.exports = async function recordSiteObservations(fixture) {
   assert.equal(page.data.step?.status,'COMPLETED',page.data.error);
   assert.equal(page.data.form.fields.orientation,''); assert.equal(page.data.form.fields.siteElevationNote,'');
   if (fixture.legacyMeasurementNote) assert.equal(page.data.form.note,fixture.legacyMeasurementNote);
-  let reopened;
-  wx.showModal = options => { reopened=options.success({confirm:true,content:'复测现场朝向和道路高差'}); };
-  await (await screen.$('.flow-reopen')).tap(); await reopened;
+  wx.showModal = () => assert.fail('重新填写应在本步表单内办理');
+  const beforeRevision = page.data.workflow.revision;
+  await (await screen.$('.flow-reopen')).tap();
+  assert.equal(page.data.correcting,true);
+  assert.equal(page.data.workflow.revision,beforeRevision);
+  assert.equal(page.data.workflow.completedCount,7);
+  await (await screen.$('textarea[data-key="correctionReason"]')).input('复测现场朝向和道路高差');
   assert.equal(page.data.step.canWrite,true,page.data.error);
   await (await screen.$('input[data-key="orientation"]')).input(notes.orientation);
   await (await screen.$('textarea[data-key="siteElevationNote"]')).input(notes.siteElevationNote);
@@ -32,7 +36,7 @@ module.exports = async function recordSiteObservations(fixture) {
     assert.ok(await screen.$('button[data-action="complete"][disabled="true"]'));
     await page.submit({currentTarget:{dataset:{action:'complete'}}});
     assert.equal(page.data.error,'请先约定下次跟进日期');
-    assert.equal(page.data.step.status,'DRAFT');
+    assert.equal(page.data.workflow.steps.find(step => step.code === 'MEASUREMENT').status,'COMPLETED');
     await (await screen.$('picker[data-key="nextFollowOn"]')).trigger('change',{value:page.data.todayStr});
     assert.equal(page.data.form.nextFollowOn,page.data.todayStr);
   }

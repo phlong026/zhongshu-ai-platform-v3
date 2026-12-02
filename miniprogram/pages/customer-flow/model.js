@@ -124,11 +124,18 @@ function readyToFinish(code, form) {
     default: return false;
   }
 }
+function displayField(row, value) {
+  if (value == null || value === '') return '';
+  if (row.type === 'boolean') return value === true ? '是' : '否';
+  if (row.type === 'pick') return row.options.find(option => option.value === value)?.label || String(value);
+  if (row.type === 'datetime') return String(value).replace('T', ' ').slice(0, 16);
+  return String(value) + (row.unit ? ' ' + row.unit : '');
+}
 function fieldRows(code, value) {
   const linked = code === 'QUOTATION' && id(value.fields.quoteId);
   return houseSelection.fields(definition(code), value).filter(row => row.type !== 'hidden' &&
     (!linked || (!QUOTE_SNAPSHOT_FIELDS.has(row.key) && !['communicated', 'result'].includes(row.key)))).map(row => ({ ...row,
-    value: value.fields[row.key], choices: code === 'QUOTATION' ? QUOTE_CHOICES[row.key] || null : null, optionLabel: row.options?.find(o => o.value === value.fields[row.key])?.label || '请选择',
+    value: value.fields[row.key], displayValue: displayField(row, value.fields[row.key]), choices: code === 'QUOTATION' ? QUOTE_CHOICES[row.key] || null : null, optionLabel: row.options?.find(o => o.value === value.fields[row.key])?.label || '请选择',
     optionIndex: Math.max(0, row.options?.findIndex(o => o.value === value.fields[row.key]) || 0) }));
 }
 function payload(code, value, revision) {

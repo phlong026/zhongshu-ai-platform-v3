@@ -13,6 +13,8 @@ module.exports = {
   save: (id, code, body, key) => http.put(step(id, code), body, headers(key)),
   complete: (id, code, body, key) => http.post(step(id, code) + '/complete', body, headers(key)),
   skipVisit: (id, body, key) => http.post(step(id, 'SITE_VISIT') + '/skip', body, headers(key)),
+  correctionForm: (id, code) => http.get(step(id, code) + '/correction-form'),
+  correct: (id, code, body, key) => http.post(step(id, code) + '/correct', body, headers(key)),
   reopen: (id, code, body, key) => http.post(step(id, code) + '/reopen', body, headers(key)),
   /** 流程状态：{revision,status,reasonCode?,reason?,nextFollowOn?} → 最新八步视图 */
   status: (id, body, key) => http.post(base(id) + '/status', body, headers(key)),

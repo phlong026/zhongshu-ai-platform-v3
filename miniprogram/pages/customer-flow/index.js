@@ -22,23 +22,23 @@ Page({
   ...visitEntry.actions,
   ...statusSheet.actions,
   data: { workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, handoverCard: null, handoverLoading: false, handoverError: '', loading: false, refreshing: false,
-    uploadName: '', journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
+    uploadName: '', correcting: false, correctionReason: '', correctionLoading: false, legacySkipped: false, journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
     quoteOptions: [], quotesLoading: false, quotesError: '', expanded: {}, skipMode: false, skipReason: '',
     skipReasons: ['客户暂不需要带看', '客户已自行参观', '暂无法安排', '其他'], statusSheet: null, lostReasons: statusSheet.LOST_REASONS, todayStr: '' },
   onLoad(options = {}) { this.customerId = model.id(options.customerId); this.selectedCode = model.definition(options.step)?.code || '';
     // 从客户工作区的“暂缓 / 标记流失 / 恢复”进入：流程读回来后自动打开对应弹层。
     this.__entryStatus = ['lost', 'paused', 'resume'].includes(options.status) ? options.status : ''; this._drafts = {}; this._localFiles = {}; },
   onShow() { this._visible = true; return this.load(); },
-  onHide() { this._visible = false; this._handoverRequest = null; this._request = null; this._historyRequest = null; this._quoteRequest = null; },
+  onHide() { this._visible = false; this._correctionRead = null; this._handoverRequest = null; this._request = null; this._historyRequest = null; this._quoteRequest = null; },
   onUnload() { this.__statusCommand = null; this._disposed = true; this.onHide(); this._drafts = {}; this._pendingFile = null; this._localFiles = {}; },
   clear(error = '') {
-    this._visitEntry = null; this._handoverRequest = null; this._initialHandoverLanding = false;
+    this._correctionRead = null; this._visitEntry = null; this._handoverRequest = null; this._initialHandoverLanding = false;
     this.__statusCommand = null;
     this._request = null; this._historyRequest = null; this._quoteRequest = null; this._previewRequest = null; this._pending = null; this._pendingFile = null; this._drafts = {}; this._localFiles = {};
     this.setData({ workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, handoverCard: null, handoverLoading: false, handoverError: '', loading: false, refreshing: false,
       visitSites: [], visitTimes: [], visitFeedback: [], visitSiteMore: false, visitSiteLoading: false, visitSiteError: '',
       busy: false, dirty: false, conflict: false, uncertain: false, uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false, uploadName: '',
-      journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
+      correcting: false, correctionReason: '', correctionLoading: false, legacySkipped: false, journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
       quoteOptions: [], quotesLoading: false, quotesError: '', expanded: {}, skipMode: false, skipReason: '', skipOther: '', statusSheet: null, error });
   },
   validPost() {
@@ -81,9 +81,14 @@ Page({
     this.select(code, options.replace);
   },
   select(code, replace = false) {
-    const step = this.data.workflow?.steps.find(s => s.code === code);
-    if (!step) return;
+    const savedStep = this.data.workflow?.steps.find(s => s.code === code);
+    if (!savedStep) return;
+    this._correctionRead = null;
     const draft = replace ? null : this._drafts[code];
+    const correcting = draft?.correctionReason != null;
+    const legacySkipped = correcting && savedStep.skipped && this.data.workflow.supportsAtomicCorrection !== true;
+    const step = correcting ? { ...savedStep, canReopen: false, skipped: false, statusLabel: '重新填写',
+      canWrite: savedStep.canReopen && !draft.needsOriginal && !legacySkipped } : savedStep;
     const switched = this.selectedCode !== code;
     this.selectedCode = code;
     if (switched || replace || !this.data.step) this.setData({ expanded: {}, skipMode: false, skipReason: '', skipOther: '' });
@@ -94,14 +99,17 @@ Page({
     const form = draft ? clone(draft.form) : model.form(step, this.data.workflow.nextFollowOn);
     if (!draft) visitEntry.defaultDate(step, form);
     this._formRevision = draft ? draft.revision : this.data.workflow.revision;
-    this.setData({ step: { ...step, completeLabel: destination, canReadEngineering: this.canReadEngineering() }, form, fields: model.fieldRows(code, form), readyToFinish: model.readyToFinish(code, form), facts: model.facts(step, this.data.workflow), dirty: !!draft,
+    this.setData({ correcting, correctionReason: draft?.correctionReason || '', correctionLoading: !!draft?.needsOriginal, legacySkipped,
+      step: { ...step, completeLabel: destination, canReadEngineering: this.canReadEngineering() }, form, fields: model.fieldRows(code, form), readyToFinish: model.readyToFinish(code, form), facts: model.facts(step, this.data.workflow), dirty: !!draft,
       invitation: code === 'INVITATION' ? model.invitationView(step, this.data.workflow) : null,
       conflict: !!draft && draft.revision !== this.data.workflow.revision, showHistory: false, activeRecord: null,
       quoteOptions: [], quotesLoading: false, quotesError: '', error: '' });
     if (code === 'QUOTATION' && step.canWrite) this.loadQuotes();
-    if (['QUOTATION', 'CONTRACT', 'START'].includes(code)) this.loadHandover();
+    this.setData({ measurementEntrust: null });
+    if (['MEASUREMENT', 'QUOTATION', 'CONTRACT', 'START'].includes(code)) this.loadHandover();
     else this.setData({ handoverCard: null, handoverLoading: false, handoverError: '' });
     visitEntry.prepare(this, step, draft, auth.currentApiPost(), http.currentUserId?.(), api);
+    if (draft?.needsOriginal && savedStep.canReopen && !this.data.conflict) this.loadCorrectionForm();
   },
   journeyLocked() { return this.data.busy || this.data.uploading || this.data.uploadFailed || this.data.uncertain; },
   showJourney() {
@@ -151,7 +159,7 @@ Page({
           || JSON.stringify(previous.attachments) !== JSON.stringify(form.attachments))) {
       form.fields.checked = false;
     }
-    this._drafts[this.selectedCode] = { form: clone(form), revision: this._formRevision };
+    this._drafts[this.selectedCode] = { ...this._drafts[this.selectedCode], form: clone(form), revision: this._formRevision };
     this.setData({ form, fields: model.fieldRows(this.selectedCode, form), readyToFinish: model.readyToFinish(this.selectedCode, form), dirty: true, error: '' });
   },
   input(event) {
@@ -219,10 +227,10 @@ Page({
   },
   /** 移交任务卡：06/07 步聚合委托状态与八步已有资料，失败静默保留重试入口，不阻塞本步表单。 */
   async loadHandover() {
-    if (!this._visible || !this.alive() || !['QUOTATION', 'CONTRACT', 'START'].includes(this.selectedCode)) return;
+    if (!this._visible || !this.alive() || !['MEASUREMENT', 'QUOTATION', 'CONTRACT', 'START'].includes(this.selectedCode)) return;
     const request = this._handoverRequest = { scope: this._scope };
     const current = () => this._visible && this._handoverRequest === request && this.alive(request.scope)
-      && ['QUOTATION', 'CONTRACT', 'START'].includes(this.selectedCode);
+      && ['MEASUREMENT', 'QUOTATION', 'CONTRACT', 'START'].includes(this.selectedCode);
     this.setData({ handoverCard: null, handoverLoading: true, handoverError: '' });
     try {
       const factsCommission = this.selectedCode === 'START' && model.id(this.data.step?.fields?.commissionId);
@@ -236,6 +244,11 @@ Page({
       if (!current()) return;
       if (response?.customerId != null && model.id(response.customerId) !== this.customerId) throw Error('客户委托响应不匹配');
       const card = model.handoverChecklist(this.data.workflow, response);
+      if (this.selectedCode === 'MEASUREMENT') {
+        const linked = response?.mode === 'EXTERNAL' && model.id(response.customerId) === this.customerId && card.commissionId;
+        this.setData({ handoverLoading: false, measurementEntrust: linked ? { id: card.commissionId, status: card.statusLabel } : null });
+        return;
+      }
       const factsId = model.id(this.data.step?.fields?.commissionId);
       if (this.selectedCode === 'START' && factsId && card.commissionId && card.commissionId !== factsId) throw Error('移交与工程记录不匹配');
       if (this._initialHandoverLanding && this.selectedCode === 'START') {
@@ -305,8 +318,17 @@ Page({
     if (this.data.form.nextFollowOn && this.data.form.nextFollowOn < today()) return this.setData({ error: '下次跟进日期不能早于今天' });
     if (action === 'complete' && !this.data.form.nextFollowOn) return this.setData({ error: '请先约定下次跟进日期' });
     try {
-      const body = model.payload(this.selectedCode, this.data.form, this._formRevision);
-      this._pending = { scope: this._scope, code: this.selectedCode, action, stage: 'save', body, key: commandKey('workflow-save') };
+      const save = model.payload(this.selectedCode, this.data.form, this._formRevision);
+      const command = { scope: this._scope, code: this.selectedCode, action };
+      if (this.data.correcting) {
+        const reason = this.data.correctionReason.trim();
+        if (!reason || reason.length > 1000) return this.setData({ error: '请填写 1 至 1000 字的更正原因' });
+        if (this.data.workflow.supportsAtomicCorrection === true) {
+          this._pending = { ...command, stage: 'correct', body: { reason, save, complete: action === 'complete' }, key: commandKey('workflow-correct') };
+        } else {
+          this._pending = { ...command, stage: 'legacyCorrection', save, body: { reason, revision: this._formRevision }, key: commandKey('workflow-reopen') };
+        }
+      } else this._pending = { ...command, stage: 'save', body: save, key: commandKey('workflow-save') };
       return this.runPending();
     } catch (error) { this.setData({ error: model.errorText(error) }); }
   },
@@ -317,6 +339,22 @@ Page({
     this.setData({ busy: true, uncertain: false, refreshing: false, historyLoading: false, error: '' });
     try {
       let result;
+      if (pending.stage === 'legacyCorrection' || pending.stage === 'restoreSkipped') {
+        result = await api.reopen(this.customerId, pending.code, pending.body, pending.key);
+        if (!this.alive(pending.scope) || this._pending !== pending) return;
+        const reopened = model.workflow(result, this.customerId);
+        const step = reopened.steps.find(item => item.code === pending.code);
+        if (!step.canWrite || reopened.revision !== pending.body.revision + 1) {
+          this.applyWorkflow(result);
+          throw { code: 409, message: '本步已被更新，请重新核对后保存' };
+        }
+        if (pending.stage === 'legacyCorrection') {
+          this._drafts[pending.code] = { form: clone(this.data.form), revision: reopened.revision };
+          this.applyWorkflow(result);
+          pending.stage = 'save'; pending.body = { ...pending.save, revision: reopened.revision }; pending.key = commandKey('workflow-save');
+        }
+      }
+      if (pending.stage === 'correct') result = await api.correct(this.customerId, pending.code, pending.body, pending.key);
       if (pending.stage === 'save') {
         result = await api.save(this.customerId, pending.code, pending.body, pending.key);
         if (!this.alive(pending.scope) || this._pending !== pending) return;
@@ -329,14 +367,18 @@ Page({
       }
       if (pending.stage === 'complete') result = await api.complete(this.customerId, pending.code, pending.body, pending.key);
       if (pending.stage === 'skip') result = await api.skipVisit(this.customerId, pending.body, pending.key);
-      if (pending.stage === 'reopen') result = await api.reopen(this.customerId, pending.code, pending.body, pending.key);
       if (!this.alive(pending.scope) || this._pending !== pending) return;
+      // Keep the immutable command available if the response was cut off after commit.
+      if (pending.stage === 'correct') {
+        const view = model.workflow(result, this.customerId);
+        if (view.revision <= pending.body.save.revision) throw Error('更正回执尚未确认');
+      }
       this._pending = null;
       delete this._drafts[pending.code];
-      const advance = pending.stage === 'complete' || pending.stage === 'skip';
+      const advance = pending.stage === 'complete' || pending.stage === 'skip' || pending.stage === 'correct' && pending.body.complete;
       this.applyWorkflow(result, { replace: !advance, advance });
       this.setData({ busy: false, uncertain: false });
-      wx.showToast({ title: pending.stage === 'skip' ? '已跳过带看' : pending.stage === 'complete' ? '本步已完成' : pending.stage === 'reopen' ? '已重新办理' : '记录已保存', icon: 'none' });
+      wx.showToast({ title: pending.stage === 'skip' ? '已跳过带看' : pending.stage === 'complete' ? '本步已完成' : pending.stage === 'restoreSkipped' ? '已恢复原草稿' : pending.stage === 'correct' ? '更正已保存' : '记录已保存', icon: 'none' });
     } catch (error) {
       if (!this.alive(pending.scope) || this._pending !== pending) return;
       const code = Number(error.code), uncertain = !Number.isFinite(code) || code === -1 || code >= 500 && code < 600;
@@ -384,16 +426,50 @@ Page({
       } });
   },
   reopen() {
-    if (!this.alive() || !this.data.step?.canReopen || this.data.busy || this.data.uncertain) return;
-    const savedScope = this._scope, code = this.selectedCode, revision = this.data.workflow.revision;
-    wx.showModal({ title: '重新办理本步', editable: true, placeholderText: '填写更正原因',
-      success: result => {
-        if (!result.confirm || !this.alive(savedScope) || code !== this.selectedCode) return;
-        const reason = String(result.content || '').trim();
-        if (!reason) return this.setData({ error: '请填写更正原因' });
-        this._pending = { scope: savedScope, code, action: 'reopen', stage: 'reopen', body: { revision, reason }, key: commandKey('workflow-reopen') };
-        return this.runPending();
-      } });
+    const step = this.data.step;
+    if (!this.alive() || !step?.canReopen || this.journeyLocked() || this.data.correcting) return;
+    const needsOriginal = step.skipped && this.data.workflow.supportsAtomicCorrection === true;
+    this._drafts[step.code] = { revision: this.data.workflow.revision, form: clone(this.data.form), correctionReason: '', needsOriginal };
+    this.select(step.code);
+  },
+  async loadCorrectionForm() {
+    const code = this.selectedCode, draft = this._drafts[code];
+    if (!this.alive() || !draft?.needsOriginal || this._correctionRead) return;
+    const request = this._correctionRead = { scope: this._scope };
+    const active = () => this._visible && this.alive(request.scope) && this._correctionRead === request && this._drafts[code] === draft;
+    this.setData({ correctionLoading: true, error: '' });
+    try {
+      const source = await api.correctionForm(this.customerId, code);
+      if (!active()) return;
+      if (source?.revision !== draft.revision) throw { code: 409, message: '原记录已更新，请载入最新记录' };
+      draft.form = model.form({ ...source, code }, this.data.workflow.nextFollowOn);
+      draft.needsOriginal = false;
+      this.select(code);
+    } catch (error) {
+      if (!active()) return;
+      this._correctionRead = null;
+      if (accessRevoked(error)) return this.clear(model.errorText(error));
+      this.setData({ correctionLoading: false, error: model.errorText(error), conflict: Number(error.code) === 409 });
+    }
+  },
+  inputCorrectionReason(event) {
+    if (!this.alive() || !this.data.correcting || this.journeyLocked() || this.data.conflict) return;
+    const draft = this._drafts[this.selectedCode];
+    if (!draft) return;
+    draft.correctionReason = String(event.detail.value || '');
+    this.setData({ correctionReason: draft.correctionReason, error: '' });
+  },
+  cancelCorrection() {
+    if (!this.alive() || !this.data.correcting || this.journeyLocked()) return;
+    delete this._drafts[this.selectedCode];
+    this.select(this.selectedCode, true);
+  },
+  restoreSkipped() {
+    if (!this.alive() || !this.data.legacySkipped || this.journeyLocked() || this.data.conflict) return;
+    const reason = this.data.correctionReason.trim();
+    if (!reason || reason.length > 1000) return this.setData({ error: '请填写 1 至 1000 字的更正原因' });
+    this._pending = {scope:this._scope, code:this.selectedCode, stage:'restoreSkipped', body:{revision:this._formRevision,reason}, key:commandKey('workflow-reopen')};
+    return this.runPending();
   },
   reloadLatest() {
     if (this.data.busy || this.data.uncertain) return;
@@ -443,7 +519,11 @@ Page({
       success: response => { if (this.alive(savedScope) && code === this.selectedCode && response.tempFiles?.[0]) this.startUpload(response.tempFiles[0], slot); },
       fail: error => { if (this.alive(savedScope) && !/cancel/i.test(error.errMsg || '')) this.setData({ error: '照片选择失败，请重试' }); } });
   },
-  startUpload(file, slot = null) { this._pendingFile = { file, scope: this._scope, code: this.selectedCode, slot }; return this.retryUpload(); },
+  startUpload(file, slot = null) {
+    if (!this.editable() || this._pendingFile) return;
+    this._pendingFile = { file, scope: this._scope, code: this.selectedCode, slot };
+    return this.retryUpload();
+  },
   async retryUpload() {
     const pending = this._pendingFile;
     if (!pending || !this.alive(pending.scope) || pending.code !== this.selectedCode || this.data.uploading) return;
@@ -534,7 +614,12 @@ Page({
     }
   },
   openEntrust() {
-    if (['MEASUREMENT', 'QUOTATION', 'CONTRACT', 'START'].includes(this.selectedCode)) this.openRelated('/pages/external-entrust/index?customerId=' + encodeURIComponent(this.customerId));
+    if (this.selectedCode === 'MEASUREMENT') {
+      const linked = this.data.measurementEntrust;
+      if (linked) this.openRelated('/pages/external-entrust/index?customerId=' + encodeURIComponent(this.customerId) + '&commissionId=' + encodeURIComponent(linked.id));
+      return;
+    }
+    if (['QUOTATION', 'CONTRACT', 'START'].includes(this.selectedCode)) this.openRelated('/pages/external-entrust/index?customerId=' + encodeURIComponent(this.customerId));
   },
   openPaymentDraft() {
     if (this.selectedCode === 'CONTRACT' && this.data.step?.finished) {
@@ -616,6 +701,7 @@ Page({
   navigationBack() {
     if (this.data.activeRecord) return this.closeRecord();
     if (this.data.journeyOpen) return this.hideJourney();
+    if (this.data.showHistory && !this.data.busy) return this.toggleHistory();
     if (this.data.busy || this.data.uploading || this.data.uncertain) return wx.showToast({ title: this.data.uncertain ? '请先核对保存结果' : '请等待当前操作完成', icon: 'none' });
     const back = () => navigation.back({ skipLocal: true, fallback: '/pages/workflow/index?view=customer&id=' + encodeURIComponent(this.customerId || '') });
     if (!Object.keys(this._drafts).length && !this._pendingFile) return back();

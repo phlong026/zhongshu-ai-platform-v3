@@ -17,3 +17,19 @@ page{background:#faf8f4;color:#352f29}.entrust-page{min-height:100vh}.entrust-bo
 .entrust-fact {margin:0;padding:12rpx 0;border-bottom:1rpx solid #f0e9e2}
 .entrust-footer {padding:12rpx 22rpx calc(12rpx + env(safe-area-inset-bottom));background:#faf8f4;border:0}
 .entrust-footer .entrust-primary {background:#82522e}.entrust-footer .entrust-primary[disabled]{background:#eae2d7;color:#887a6d}
+
+
+.entrust-page { height: 100vh; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.entrust-page > business-header { flex: none; }
+.entrust-viewport { width: 100%; flex: 1; height: 0; min-height: 0; }
+.entrust-body { padding-bottom: calc(24rpx + env(safe-area-inset-bottom)); }
+.entrust-footer { position: static; flex: none; }
+.entrust-footer button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.entrust-heading > text, .entrust-plan-row > view, .entrust-file > text, .entrust-history-heading > view { min-width: 0; overflow-wrap: anywhere; }
+.entrust-fact > text:first-child { max-width: 46%; }
+.entrust-fact > text:last-child { min-width: 0; }
+.entrust-plan-row > view:last-child { max-width: 54%; flex-shrink: 1; }
+.material-heading { gap: 16rpx; white-space: normal; }
+.material-heading > text:first-child { min-width: 0; overflow-wrap: anywhere; }
+.material-heading > text:last-child { flex: none; }
+.entrust-field textarea.entrust-textarea { flex: 1 0 100%; width: 100%; min-height: 80rpx; text-align: left; }

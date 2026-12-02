@@ -35,6 +35,14 @@ function harness(options = {}) {
     if (name === 'download') return { downloadUrl: 'https://storage.test/file', expiresAt: '2026-11-25T12:00:00Z' };
     const step = h.state.steps.find(s => s.code === args[1]);
     h.state.revision += 1;
+    if (name === 'correct') {
+      const correction = args[2];
+      Object.assign(step, copy(correction.save), {status:correction.complete?'COMPLETED':'DRAFT',
+        canWrite:!correction.complete,canComplete:!correction.complete,canReopen:correction.complete});
+      h.state.completedCount = h.state.steps.filter(row=>['COMPLETED','SKIPPED'].includes(row.status)).length;
+      h.state.progressPercent = h.state.completedCount * 12.5;
+      h.state.currentStepCode = h.state.steps.find(row=>!['COMPLETED','SKIPPED'].includes(row.status))?.code || null;
+    }
     if (name === 'save') Object.assign(step, copy(args[2]), { status: 'DRAFT' });
     if (name === 'complete') {
       Object.assign(step, { status: 'COMPLETED', canWrite: false, canComplete: false, canReopen: true });
@@ -68,6 +76,8 @@ function harness(options = {}) {
       if (method === 'PUT' && step[2] === '') return respond('save', id, code, body, key);
       if (method === 'POST' && step[2] === '/complete') return respond('complete', id, code, body, key);
       if (method === 'POST' && step[2] === '/skip') return respond('skipVisit', id, body, key);
+      if (method === 'GET' && step[2] === '/correction-form') return respond('correctionForm', id, code);
+      if (method === 'POST' && step[2] === '/correct') return respond('correct', id, code, body, key);
       if (method === 'POST' && step[2] === '/reopen') return respond('reopen', id, code, body, key);
       const asset = /^\/assets\/([^/]+)\/download-tickets$/.exec(step[2]);
       if (method === 'POST' && asset) return respond('download', id, code, decodeURIComponent(asset[1]));
@@ -419,12 +429,18 @@ test('外部正式报价改版或替换文件须重新登记沟通，原单选�
   assert.equal(h.page.data.form.occurredOn, oldDate);
 });
 
-test('05测量直达外部委托，06改为移交任务卡聚合资料并跳转，跳转不保存或完成步骤', async () => {
+test('05仅关联已有设计委托，06可发起委托，跳转不保存或完成步骤', async () => {
   const { render } = require('./role-page-runtime.cjs'), flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
   const m = harness({ step: 'MEASUREMENT' }); await m.open();
   let controls = flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), m.page.data));
-  assert.equal(controls.some(node => node.attrs?.bindtap === 'openEntrust'), true);
-  m.page.openEntrust(); assert.equal(m.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42');
+  assert.equal(controls.some(node => node.attrs?.bindtap === 'openEntrust'), false);
+  m.page.openEntrust(); assert.equal(m.navigations.length, 0);
+  m.overrides.entrust = () => ({customerId:'42',commissionId:'89',mode:'EXTERNAL',status:'EXTERNAL_PENDING'});
+  await m.page.loadHandover();
+  controls = flatten(render(path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), m.page.data));
+  assert.equal(controls.filter(node => node.attrs?.bindtap === 'openEntrust').length, 1);
+  assert.equal(m.page.data.measurementEntrust.status, '等待外部成果');
+  m.page.openEntrust(); assert.equal(m.navigations.at(-1).url, '/pages/external-entrust/index?customerId=42&commissionId=89');
   const h = harness({ step: 'QUOTATION' }); await h.open(); await tick();
   assert.ok(h.callsFor('entrust').length, '06 步加载移交任务卡');
   assert.equal(h.page.data.handoverCard.statusLabel, '待登记委托');
@@ -1331,4 +1347,99 @@ test('未确认邀约可存草稿，确认且约定到店后才点亮完成，�
   await h.page.submit({currentTarget:{dataset:{action:'save'}}});assert.equal(h.page.data.step.code,'INVITATION');
   h.page.pick(event('invitationResult',1));h.page.input(event('appointmentDate','2026-12-03'));h.page.input(event('appointmentTime','14:00'));
   await h.page.submit({currentTarget:{dataset:{action:'complete'}}});assert.equal(h.page.data.step.code,'INTRODUCTION');
+});
+
+function completedMeasurement(atomic = true) {
+  const h = harness({step:'MEASUREMENT'});
+  Object.assign(h.state,{supportsAtomicCorrection:atomic,completedCount:1,progressPercent:12.5});
+  Object.assign(h.state.steps[4],{status:'COMPLETED',canWrite:false,canReopen:true,occurredOn:'2026-11-20',note:'原说明',
+    fields:{address:'原乡镇地址',measurer:'李工',width:'8',depth:'11',area:'88',checked:true},
+    attachments:[{assetId:'51',title:'原测量.pdf'}]});
+  return h;
+}
+test('重新填写直接打开原表单，跨步返回保留编辑与原因，取消不更改原件和进度',async()=>{
+  const h=completedMeasurement();await h.open();
+  const p=h.page, original=copy(p.data.form);
+  p.reopen();assert.equal(h.modal,undefined);assert.equal(p.data.correcting,true);assert.equal(p.data.step.canWrite,true);
+  assert.deepEqual(p.data.form,original);p.inputCorrectionReason(event('correctionReason','复测'));p.input(event('measurer','王工'));
+  p.select('INVITATION');p.select('MEASUREMENT');
+  assert.equal(p.data.correctionReason,'复测');assert.equal(p.data.form.fields.measurer,'王工');
+  p.cancelCorrection();assert.equal(p.data.correcting,false);assert.equal(p.data.step.canReopen,true);assert.deepEqual(p.data.form,original);
+  for(const name of ['reopen','save','correct','complete'])assert.equal(h.callsFor(name).length,0);
+  assert.equal(p.data.workflow.completedCount,1);
+});
+test('原子更正失败保留旧完成记录，断线按原请求重试一次并停留在已保存草稿',async()=>{
+  const h=completedMeasurement();await h.open();
+  const p=h.page;p.reopen();p.input(event('note','新测量说明'));
+  await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('correct').length,0);assert.match(p.data.error,/更正原因/);
+  p.inputCorrectionReason(event('correctionReason','复核实测'));
+  h.overrides.correct=async()=>{throw {code:400,message:'校验未通过'};};
+  await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(p.data.step.status,'COMPLETED');assert.equal(p.data.form.note,'新测量说明');assert.equal(p.data.workflow.completedCount,1);
+  h.overrides.correct=async()=>{throw {code:-1,message:'回执丢失'};};
+  await p.submit({currentTarget:{dataset:{action:'save'}}});assert.equal(p.data.uncertain,true);
+  p.cancelCorrection();p.inputCorrectionReason(event('correctionReason','不能改'));assert.equal(p.data.correctionReason,'复核实测');
+  delete h.overrides.correct;await p.runPending();
+  const attempts=h.callsFor('correct').slice(1);assert.deepEqual(attempts[0].args,attempts[1].args);
+  assert.equal(attempts[1].args[2].save.revision,0);assert.equal(attempts[1].args[2].complete,false);
+  assert.equal(p.data.correcting,false);assert.equal(p.data.step.code,'MEASUREMENT');assert.equal(p.data.step.status,'DRAFT');
+  assert.equal(p.data.workflow.completedCount,0);assert.equal(h.callsFor('reopen').length+h.callsFor('save').length,0);
+});
+test('已跳过带看从只读校正接口带回私有草稿，不将跳过原因当作实访记录',async()=>{
+  const h=harness({step:'SITE_VISIT'});h.state.supportsAtomicCorrection=true;
+  Object.assign(h.state.steps[3],{status:'SKIPPED',canWrite:false,canReopen:true,note:'原跳过原因',fields:{visitSkip:{reason:'免看'}}});
+  h.overrides.correctionForm=async()=>({revision:0,occurredOn:'2026-11-01',fields:{siteName:'旧工地',feedback:'复核'},attachments:[{assetId:'23',title:'草稿.pdf'}],note:'未提交现场记录'});
+  await h.open();h.page.reopen();await tick();assert.equal(h.callsFor('correctionForm').length,1);
+  assert.equal(h.page.data.form.fields.siteName,'旧工地');assert.equal(h.page.data.form.note,'未提交现场记录');
+  assert.equal(h.page.data.form.attachments[0].assetId,'23');assert.equal(h.page.data.step.canWrite,true);
+  h.page.inputCorrectionReason(event('correctionReason','现场已带看'));await h.page.submit({currentTarget:{dataset:{action:'complete'}}});
+  const req=h.callsFor('correct')[0].args[2];
+  assert.equal(req.complete,true);assert.equal(req.reason,'现场已带看');assert.equal(req.save.fields.siteName,'旧工地');assert.equal(req.save.fields.visitSkip,undefined);
+  assert.equal(h.page.data.workflow.steps[3].status,'COMPLETED');assert.equal(h.page.data.step.code,h.page.data.workflow.currentStepCode);
+});
+test('旧服务在确认保存时才重开，保存失败和重试不会再次重开',async()=>{
+  const h=completedMeasurement(false);await h.open();const p=h.page;p.reopen();p.inputCorrectionReason(event('correctionReason','重新测量'));p.input(event('note','新说明'));
+  h.overrides.save=async()=>{throw {code:400,message:'请修改表单'};};
+  await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('reopen').length,1);assert.equal(p.data.correcting,false);assert.equal(p.data.form.note,'新说明');assert.equal(p.data.dirty,true);
+  delete h.overrides.save;await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('reopen').length,1);assert.equal(h.callsFor('correct').length,0);assert.equal(p.data.step.code,'MEASUREMENT');
+});
+test('并发更新的更正草稿必须核对，迟到的旧读取不覆盖已取消的带看',async()=>{
+  const h=completedMeasurement();await h.open();h.page.reopen();h.page.inputCorrectionReason(event('correctionReason','现场复核'));
+  h.state.revision++;await h.page.load();assert.equal(h.page.data.conflict,true);
+  await h.page.submit({currentTarget:{dataset:{action:'save'}}});assert.equal(h.callsFor('correct').length,0);
+  h.page.cancelCorrection();assert.equal(h.page.data.correcting,false);
+  const deferredRead=deferred(),old=harness({step:'SITE_VISIT',api:{correctionForm:()=>deferredRead.promise}});
+  old.state.supportsAtomicCorrection=true;Object.assign(old.state.steps[3],{status:'SKIPPED',canWrite:false,canReopen:true,note:'免看'});
+  await old.open();old.page.reopen();old.page.cancelCorrection();deferredRead.resolve({revision:0,fields:{siteName:'迟到的原草稿'}});await tick();
+  assert.equal(old.page.data.step.skipped,true);assert.equal(old.page.data.correcting,false);assert.equal(old.page.data.form.fields.siteName,'');
+});
+
+test('旧服务的已跳过步骤只有明确恢复后才重开，只读投影不会覆盖隐藏原草稿',async()=>{
+  const h=harness({step:'SITE_VISIT'});
+  Object.assign(h.state.steps[3],{status:'SKIPPED',canWrite:false,canReopen:true,note:'未带看',fields:{visitSkip:{reason:'免看'}}});
+  h.overrides.reopen=async()=>{
+    h.state.revision++;
+    Object.assign(h.state.steps[3],{status:'DRAFT',canWrite:true,canReopen:false,note:'原草稿',fields:{siteName:'旧工地'},attachments:[{assetId:'23',title:'旧资料'}]});
+    return copy(h.state);
+  };
+  await h.open();h.page.reopen();
+  assert.equal(h.page.data.legacySkipped,true);assert.equal(h.page.data.step.canWrite,false);
+  h.page.inputCorrectionReason(event('correctionReason','到访'));h.page.cancelCorrection();assert.equal(h.callsFor('reopen').length,0);
+  h.page.reopen();h.page.inputCorrectionReason(event('correctionReason','重新带看'));await h.page.restoreSkipped();
+  assert.equal(h.callsFor('reopen').length,1);assert.equal(h.callsFor('correct').length+h.callsFor('save').length+h.callsFor('correctionForm').length,0);
+  assert.equal(h.page.data.correcting,false);assert.equal(h.page.data.form.fields.siteName,'旧工地');assert.equal(h.page.data.form.attachments[0].assetId,'23');
+});
+test('更正确认回执损坏可使用原命令恢复，迟到的文件选择不会更改已取消的表单',async()=>{
+  const h=completedMeasurement();await h.open();h.page.reopen();h.page.chooseFile();const chosen=h.filePicker;
+  h.page.cancelCorrection();chosen.success({tempFiles:[{name:'迟到.pdf',path:'/late.pdf'}]});await tick();
+  assert.equal(h.page.data.form.attachments.length,1);assert.equal(h.page.data.dirty,false);
+  h.page.reopen();h.page.inputCorrectionReason(event('correctionReason','复核'));
+  h.overrides.correct=async()=>({customerId:'42',steps:[]});
+  await h.page.submit({currentTarget:{dataset:{action:'complete'}}});assert.equal(h.page.data.uncertain,true);assert.equal(h.page.data.busy,false);
+  delete h.overrides.correct;await h.page.runPending();
+  assert.deepEqual(h.callsFor('correct')[0].args,h.callsFor('correct')[1].args);
+  assert.equal(h.page.data.uncertain,false);assert.equal(h.page.data.step.code,h.state.currentStepCode);
 });
