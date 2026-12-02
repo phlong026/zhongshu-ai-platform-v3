@@ -19,7 +19,10 @@ async function request(method, path, body, headers = {}) {
   if (result.code !== 0) throw Object.assign(new Error(result.msg || 'Backend rejected the request'), { code: result.code });
   return result.data;
 }
-http.get = path => request('GET', path);
+http.get = (path, params) => {
+  const query = new URLSearchParams(params).toString();
+  return request('GET', query ? path + (path.includes('?') ? '&' : '?') + query : path);
+};
 http.post = (path, body, headers) => request('POST', path, body, headers);
 http.put = (path, body, headers) => request('PUT', path, body, headers);
 
@@ -94,10 +97,20 @@ async function verify() {
   const submitBody = Handover.payload('submit', { ...Handover.form(transfer), confirmationDate: fixture.today,
     confirmationAssetId: expectedFiles.CONFIRMATION, managerUserId: Entrust.id(engineer.userId),
     note: '客户已确认本版成果、施工图及正式合同付款约定，提交工程接收', confirmed: true }, transfer, receivers, fixture.today);
+  const reviewed = transfer.submissionTerms?.businessMaterials;
+  if (reviewed) {
+    assert.equal(submitBody.checkedMaterialsVersion, reviewed.versionToken);
+    const measurement = reviewed.sections.find(section => section.code === 'MEASUREMENT');
+    assert.equal(measurement.status, '已完成'); assert.ok(measurement.files.length);
+    if (context.request.data.measurementRef) assert.equal(measurement.recordId, context.request.data.measurementRef.eventId);
+    assert.ok(reviewed.sections.some(section => section.code === 'QUOTATION' && section.files.length));
+    assert.ok(reviewed.sections.some(section => section.code === 'CONTRACT' && section.files.length));
+  }
   transfer = readHandover(await handover.submit(commissionId, submitBody, key('submit')));
   assert.equal(transfer.status, 'HANDOVER_SUBMITTED'); assert.equal(transfer.currentPacket.status, 'PENDING');
   assert.equal(transfer.projectId, '');
   const handoverVersion = transfer.currentPacket.version;
+  if (reviewed) assert.deepEqual(transfer.currentPacket.businessMaterials, reviewed);
 
   actor = 'engineer';
   transfer = readHandover(await handover.get(commissionId));
@@ -117,6 +130,7 @@ async function verify() {
     assert.equal(value.currentPacket.paymentPlan.source, 'CONTRACT'); assert.equal(value.currentPacket.paymentPlan.stages.length, 2);
     assert.equal(Entrust.id(value.currentPacket.paymentPlan.contractId), formalPlan.contractId);
     assert.deepEqual(value.currentPacket.plan, source.plan);
+    if (reviewed) assert.deepEqual(value.currentPacket.businessMaterials, reviewed);
   }
   accepted(received);
   // Deliberately reuse the original revision/body/key after acceptance, as an uncertain-result retry would.

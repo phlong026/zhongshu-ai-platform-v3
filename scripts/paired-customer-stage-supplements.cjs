@@ -33,7 +33,9 @@ function actor() {
   assert.ok(role,'known fixture post');return role;
 }
 let component;
-function mount(page) {
+async function mount(page,screen) {
+  const expand = await screen.$('button[data-section="extra"]');
+  if (expand && !page.data.expanded.extra) await expand.tap();
   const section=flat(render(path.join(drawer,'index.wxml'),page.data)).find(n=>n.tag==='step-supplements');
   assert.ok(section,'supplements are mounted for '+page.data.step.code);
   const view={...component.methods,data:{...structuredClone(component.data),customerId:section.attrs['customer-id'],stepCode:section.attrs['step-code']},
@@ -110,7 +112,8 @@ function mount(page) {
   const pdf=fixture.assets.find(f=>String(f.contentType||f.mimeType||f.title).match(/pdf/i));assert.ok(photo&&pdf);
   const page=await open('sales','INVITATION');
   const before={revision:page.data.workflow.revision,completedCount:page.data.workflow.completedCount,progressPercent:page.data.workflow.progressPercent};
-  let view=mount(page);await view.ready;assert.ok(view.data.canWrite);
+  const screen=await runtime.currentPage();
+  let view=await mount(page,screen);await view.ready;assert.ok(view.data.canWrite);
   view.inputNote({detail:{value:'  与客户沟通时补充图纸  '}});await addFile(view,pdf,'file');await view.saveSupplement();assert.ok(view.data.uncertain);
   await view.saveSupplement();assert.equal(writes.length,2);assert.equal(writes[0].key,writes[1].key);assert.deepEqual(writes[0].body,writes[1].body);
   assert.equal(view.data.rows.filter(r=>r.note==='与客户沟通时补充图纸').length,1);
@@ -119,7 +122,7 @@ function mount(page) {
   assert.equal(opened.at(-1),'/paired/'+pdf.assetId);view.detach();
   for(const code of steps.slice(1)) {
     page.selectStep({currentTarget:{dataset:{code}}});assert.equal(page.data.step.code,code);
-    view=mount(page);await view.ready;assert.ok(view.data.canWrite,code);
+    view=await mount(page,screen);await view.ready;assert.ok(view.data.canWrite,code);
     if(code==='INTRODUCTION') {
       await wait(()=>signedInProfile && customerArchive && page.data.form.fields.receptionist && page.data.form.fields.requirements);
       assert.equal(String(signedInProfile.id),String(fixture.sales.userId));
@@ -142,7 +145,7 @@ function mount(page) {
   const latest=await api.get(customer);
   for(const [key,val] of Object.entries(before))assert.equal(latest[key],val,key);
   assert.equal(writes.length,3);
-  const roPage=await open('readonly','INVITATION');view=mount(roPage);await view.ready;assert.equal(view.data.canWrite,false);
+  const roPage=await open('readonly','INVITATION');view=await mount(roPage,await runtime.currentPage());await view.ready;assert.equal(view.data.canWrite,false);
   assert.ok(view.data.rows.some(row=>row.id===first.id));view.inputNote({detail:{value:'只读岗位'}});await view.saveSupplement();assert.equal(writes.length,3);
   await view.openAttachment({currentTarget:{dataset:{id:first.id,asset:String(pdf.assetId)}}});assert.equal(downloads.at(-1).role,'readonly');view.detach();
   await assert.rejects(api.download(customer,'START',String(pdf.assetId)));

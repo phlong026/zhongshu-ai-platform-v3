@@ -19,23 +19,33 @@ module.exports = async function recordSiteObservations(fixture) {
   assert.equal(page.data.step.canWrite,true,page.data.error);
   await (await screen.$('input[data-key="orientation"]')).input(notes.orientation);
   await (await screen.$('textarea[data-key="siteElevationNote"]')).input(notes.siteElevationNote);
-  if (fixture.newMeasurementNote) await (await screen.$('textarea[data-key="note"]')).input(fixture.newMeasurementNote);
+  if (fixture.newMeasurementNote) {
+    await (await screen.$('button[data-section="extra"]')).tap();
+    await (await screen.$('textarea[data-key="note"]')).input(fixture.newMeasurementNote);
+  }
   assert.equal(page.data.form.fields.orientation,notes.orientation);
   assert.equal(page.data.form.fields.siteElevationNote,notes.siteElevationNote);
   assert.equal(page.data.form.fields.checked,false);
   await (await screen.$('switch[data-key="checked"]')).trigger('change',{value:true});
   // 完成本步必须约定下次跟进日期：没有可沿用的约定时，直接完成会被拦下，选了日期才能完成
   if (!page.data.form.nextFollowOn) {
-    await (await screen.$('button[data-action="complete"]')).tap();
+    assert.ok(await screen.$('button[data-action="complete"][disabled="true"]'));
+    await page.submit({currentTarget:{dataset:{action:'complete'}}});
     assert.equal(page.data.error,'请先约定下次跟进日期');
     assert.equal(page.data.step.status,'DRAFT');
     await (await screen.$('picker[data-key="nextFollowOn"]')).trigger('change',{value:page.data.todayStr});
     assert.equal(page.data.form.nextFollowOn,page.data.todayStr);
   }
   await (await screen.$('button[data-action="complete"]')).tap();
-  assert.equal(page.data.step.status,'COMPLETED',page.data.error);
+  assert.equal(page.data.workflow.steps.find(step => step.code === 'MEASUREMENT').status,'COMPLETED',page.data.error);
   assert.equal(page.data.workflow.completedCount,7);
-  await page.toggleHistory();
+  assert.equal(page.data.workflow.currentStepCode,'START');
+  assert.equal(page.data.step.code,'START');
+  assert.equal(page.data.step.finished,false);
+  await (await screen.$('button[bindtap="showJourney"]')).tap();
+  await (await screen.$('button[data-code="MEASUREMENT"]')).tap();
+  assert.equal(page.data.step.status,'COMPLETED');
+  await (await screen.$('button[bindtap="toggleHistory"]')).tap();
   const legacy = page.data.records.find(row=>row.id===fixture.measurementEventId);
   assert.ok(legacy); assert.equal(legacy.fields.orientation,undefined); assert.equal(legacy.fields.siteElevationNote,undefined);
   const source = page.data.records.find(row=>row.stepCode==='MEASUREMENT' && row.type==='SAVE' && row.id!==legacy.id);
