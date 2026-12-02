@@ -1,0 +1,10 @@
+function index(rows, selected, key) {
+ if (!rows || selected === undefined || selected === null || selected === '') return 0;
+ for (var i = 0; i < rows.length; i++) {
+  var value = key ? rows[i] && rows[i][key] : rows[i];
+  if (value !== undefined && value !== null && value + '' === selected + '') return i;
+ }
+ return 0;
+}
+
+module.exports = { index: index };

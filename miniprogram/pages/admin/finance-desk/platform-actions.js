@@ -68,15 +68,16 @@ module.exports = function attach(page, financeApi, PF) {
   };
   page.bankPick = function (e) {
     const flowId = e.currentTarget.dataset.flowId;
-    this.setData({ ['bankPick' + flowId]: Number(e.detail.value) });
+    const receipt = (this.data.platformRegister?.pendingReceipts || [])[Number(e.detail.value)];
+    if (flowId && receipt) this.setData({ bankReceiptIds: { ...(this.data.bankReceiptIds || {}), [flowId]: String(receipt.id) } });
   };
   page.confirmBankSubmitInner = function (e) {
     const flowId = e.currentTarget.dataset.flowId;
     if (!flowId || this.data.busy) return;
     const reg = this.data.platformRegister || {};
     const options = reg.pendingReceipts || [];
-    const pick = this.data['bankPick' + flowId];
-    const receipt = options[pick === undefined ? -1 : pick];
+    const receiptId = this.data.bankReceiptIds?.[flowId];
+    const receipt = options.find(r => String(r.id) === String(receiptId));
     if (!receipt) {
       wx.showToast({ title: '请先选择对应待登记应收', icon: 'none' });
       return;

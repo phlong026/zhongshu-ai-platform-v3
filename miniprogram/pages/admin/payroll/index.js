@@ -12,7 +12,7 @@ const readable = post => post?.orgType === 'store' && ['finance', 'finance-lead'
 const writable = post => readable(post) && ['finance', 'finance-lead'].includes(post.roleCode);
 Page({
   data: { ready: false, loading: false, error: '', headquarters: false, companyName: '', month: '', families: model.FAMILIES, familyIndex: 0, kind: 'records',
-    context: null, activeRule: null, staff: [], rows: [], listBusy: false, listError: '', hasMore: false,
+    context: null, activeRule: null, staff: [], staffIndex: 0, rows: [], listBusy: false, listError: '', hasMore: false,
     form: null, formLoading: false, ruleForm: null, totalText: '—', busy: false, uncertain: false, conflict: false,
     detail: null, settlement: null, settlementError: '', versions: [], versionsMore: false, versionsLoading: false, versionsError: '' },
   onLoad(options = {}) { this.headquarters = options.headquarters === '1'; this.companyId = model.id(options.companyId); this.setData({ headquarters: this.headquarters, month: require('../../../utils/finance-date').day(Date.now()).slice(0, 7) }); this._lineNo = 0; },
@@ -88,13 +88,13 @@ Page({
   changeMonth(event) { const month = model.month(event.detail.value); if (month && this.idle()) { this.setData({ month }); return this.load(); } },
   changeFamily(event) { const index = Number(event.currentTarget.dataset.index); if (model.FAMILIES[index] && this.idle()) { this.setData({ familyIndex: index }); return this.load(); } },
   changeKind(event) { const kind = event.currentTarget.dataset.kind; if (['records', 'rules'].includes(kind) && this.idle()) { this.setData({ kind }); return this.load(); } },
-  newRecord() { if (this.canEdit()) this.setData({ detail: null, ruleForm: null, form: this.blank(), totalText: '—', error: '' }); },
+  newRecord() { if (this.canEdit()) this.setData({ detail: null, ruleForm: null, form: this.blank(), staffIndex: 0, totalText: '—', error: '' }); },
   blank() { return { userId: '', userName: '', expectedVersion: 0, base: '', adjustment: '0.00', commissions: [], note: '', confirmed: false }; },
   async chooseStaff(event) {
     if (!this.canEdit() || !this.data.form) return;
-    const person = this.data.staff[Number(event.detail.value)]; if (!person) return;
+    const index = Number(event.detail.value), person = this.data.staff[index]; if (!person) return;
     const request = this._formRead = {}, saved = this._scope, family = this.family(), month = this.data.month;
-    this.setData({ form: { ...this.blank(), userId: person.id, userName: person.name }, formLoading: true, totalText: '—', error: '' });
+    this.setData({ form: { ...this.blank(), userId: person.id, userName: person.name }, staffIndex: index, formLoading: true, totalText: '—', error: '' });
     try {
       const result = await http.get(base + '/latest', { userId: person.id, family, month });
       if (this._formRead !== request || !this.alive(saved) || !this.data.form || this.data.form.userId !== person.id) return;
@@ -103,7 +103,7 @@ Page({
         const record = model.record(result.record, this.data.context.companyId);
         if (record.userId !== person.id || record.family !== family || record.month !== month) throw Error('员工核算范围不匹配');
         const form = { ...this.blank(), userId: person.id, userName: person.name, expectedVersion: record.version, base: record.base,
-          adjustment: record.adjustment, commissions: record.commissions.map(line => ({ ...line, key: String(++this._lineNo), stages: [], stagesLoading: false, stageError: '' })) };
+          adjustment: record.adjustment, commissions: record.commissions.map(line => ({ ...line, key: String(++this._lineNo), projectIndex: Math.max(0, this.data.context.projects.findIndex(project => project.id === line.projectId)), stageIndex: 0, stages: [], stagesLoading: false, stageError: '' })) };
         this.setData({ form, totalText: model.total(form) });
         for (const line of form.commissions) this.loadStages(line.key, line.projectId, line.stageId);
       }
@@ -129,7 +129,7 @@ Page({
   },
   check(event) { if (this.canEdit()) this.setData({ [(this.data.ruleForm ? 'ruleForm' : 'form') + '.confirmed']: (event.detail.value || []).includes('confirmed') }); },
   closeForm() { if (this.idle()) { this._formRead = null; this.setData({ form: null, ruleForm: null, formLoading: false, error: '' }); } },
-  addLine() { if (this.canEdit() && this.data.form && this.data.form.commissions.length < 30) { const form = clone(this.data.form); form.commissions.push({ key: String(++this._lineNo), projectId: '', projectName: '', stageId: '', stages: [], amount: '', basis: '' }); this.setData({ form, totalText: model.total(form) }); } },
+  addLine() { if (this.canEdit() && this.data.form && this.data.form.commissions.length < 30) { const form = clone(this.data.form); form.commissions.push({ key: String(++this._lineNo), projectId: '', projectName: '', projectIndex: 0, stageId: '', stageIndex: 0, stages: [], amount: '', basis: '' }); this.setData({ form, totalText: model.total(form) }); } },
   removeLine(event) { if (this.canEdit() && this.data.form) { const form = clone(this.data.form); form.commissions = form.commissions.filter(row => row.key !== event.currentTarget.dataset.key); this.setData({ form, totalText: model.total(form) }); } },
   lineInput(event) {
     if (!this.canEdit() || !this.data.form || !['amount', 'basis'].includes(event.currentTarget.dataset.field)) return;
@@ -140,7 +140,7 @@ Page({
     if (!this.canEdit() || !this.data.form) return;
     const project = this.data.context.projects[Number(event.detail.value)], form = clone(this.data.form), line = form.commissions.find(r => r.key === event.currentTarget.dataset.key);
     if (!project || !line) return;
-    Object.assign(line, { projectId: project.id, projectName: project.name, stageId: '', stageName: '不关联付款节点', netText: '', stages: [], stageError: '' });
+    Object.assign(line, { projectId: project.id, projectName: project.name, projectIndex: Number(event.detail.value), stageId: '', stageIndex: 0, stageName: '不关联付款节点', netText: '', stages: [], stageError: '' });
     this.setData({ form }); return this.loadStages(line.key, project.id, '');
   },
   async loadStages(key, project, selected) {
@@ -151,13 +151,13 @@ Page({
     update({ stagesLoading: true, stageError: '' });
     try {
       const response = await http.get(base + '/projects/' + encodeURIComponent(project) + '/stages'), stages = model.stages(response, project), choice = stages.find(s => s.stageId === selected);
-      update({ stages, stagesLoading: false, stageName: choice?.label || '原付款节点已变更，请重新选择', netText: choice?.netText || '', stageError: choice ? '' : '原付款节点已变更，请重新核对' });
+      update({ stages, stagesLoading: false, stageIndex: Math.max(0, stages.findIndex(stage => stage.stageId === selected)), stageName: choice?.label || '原付款节点已变更，请重新选择', netText: choice?.netText || '', stageError: choice ? '' : '原付款节点已变更，请重新核对' });
     } catch (error) { if (!this.alive(saved) || this._stages[key] !== request) return; if (revoked(error)) this.clear(message(error)); else update({ stages: [], stagesLoading: false, stageError: message(error) }); }
   },
   chooseStage(event) {
     if (!this.canEdit() || !this.data.form) return;
     const form = clone(this.data.form), line = form.commissions.find(r => r.key === event.currentTarget.dataset.key), stage = line?.stages?.[Number(event.detail.value)]; if (!stage) return;
-    Object.assign(line, { stageId: stage.stageId, stageName: stage.label, netText: stage.netText, stageError: '' }); this.setData({ form });
+    Object.assign(line, { stageId: stage.stageId, stageIndex: Number(event.detail.value), stageName: stage.label, netText: stage.netText, stageError: '' }); this.setData({ form });
   },
   submit() {
     if (!this.canEdit()) return;
