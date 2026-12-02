@@ -3,12 +3,13 @@ const getDesignApp = require('../../utils/context').getApp;
 'use strict';
 const { protectedPage } = require('../../utils/access');
 const api = require('../../utils/api');
+const budgetRegions = require('../../utils/budget-regions');
 const draftStore = require('../../utils/budget-draft');
 
 protectedPage({
   data: { loading: false, error: '', draft: null, values: {}, regions: [], regionNames: [], regionIndex: -1, regionName: '请选择',
-    // 层数口径与设计输入端一致（1~4 层）；超出范围的历史草稿由草稿校验拦截
-    floorNames: ['1层', '2层', '3层', '4层'], floorIndex: -1,
+    // 预算合同允许 1~20 层；设计生成页的 1~4 层限制不适用于预算参数
+    floorNames: Array.from({ length: 20 }, (_, index) => (index + 1) + '层'), floorIndex: -1,
     errors: {}, needsReview: false, storageError: '', saving: false, quantities: {} },
   onLoad(options) {
     this._projectId = draftStore.id(options.projectId);
@@ -35,11 +36,7 @@ protectedPage({
     this._sessionScope = scope;
     const requestId = this._requestId = (this._requestId || 0) + 1;
     this.setData({ loading: true, error: '', regionsError: '' });
-    const regionRequest = Promise.all([api.getBudgetRegions(), api.listMyRegions().catch(() => [])])
-      .then(([platform, mine]) => ({
-        regions: platform.concat((mine || []).map(item => Object.assign({ custom: true }, item)))
-      }))
-      .catch(() => ({ regions: [], regionsError: '地区加载失败，请重试' }));
+    const regionRequest = budgetRegions(api);
     Promise.all([api.getBudgetInputs(this._projectId, this._versionId), regionRequest]).then(([response, regionResult]) => {
       if (!this.acceptResponse(scope, requestId)) return;
       if (response.projectId !== this._projectId || (response.resultVersionId || null) !== this._versionId) throw new Error('项目参数不匹配');
@@ -75,7 +72,7 @@ protectedPage({
     const values = draftStore.values(draft);
     const regionIndex = this.data.regions.findIndex(item => item.code === values.regionCode);
     const region = regionIndex >= 0 ? this.data.regions[regionIndex] : null;
-    this.setData({ draft, values, regionIndex, regionName: region ? region.name : values.regionCode ? '原地区已不可选' : '请选择',
+    this.setData({ draft, values, regionIndex, regionName: region ? region.name : values.regionCode ? (this.data.regionsError ? '原地区待核对' : '原地区已不可选') : '请选择',
       regionCustom: !!(region && region.custom),
       floorIndex: values.floorCount ? Number(values.floorCount) - 1 : -1,
       quantities: Object.assign({}, draft.imported && draft.imported.quantities, draft.overrides && draft.overrides.quantities),

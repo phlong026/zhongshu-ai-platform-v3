@@ -3,6 +3,7 @@ const getDesignApp = require('../../utils/context').getApp;
 'use strict';
 const { protectedPage } = require('../../utils/access');
 const api = require('../../utils/api');
+const budgetRegions = require('../../utils/budget-regions');
 const assertFreeBudget = require('../../utils/budget-free');
 const draftStore = require('../../utils/budget-draft');
 const selection = require('../../utils/budget-selection');
@@ -53,8 +54,7 @@ protectedPage({
     this._sessionScope = scope;
     const requestId = this._requestId = (this._requestId || 0) + 1;
     this.setData({ loading: true, error: '', regionsError: '' });
-    const regionRequest = api.getBudgetRegions().then(regions => ({ regions }))
-      .catch(() => ({ regions: [], regionsError: '地区加载失败，可重试' }));
+    const regionRequest = budgetRegions(api);
     // Server ownership is checked on entry before a local draft is shown.
     api.getProject(this._projectId).then(project => {
       if (!this.acceptResponse(scope, requestId)) return null;
@@ -118,7 +118,7 @@ protectedPage({
     else if (this.data.storageError) disabledReason = '页面数据不可用，请重试';
     else if (!this.data.catalogReady) disabledReason = this.data.catalogError ? '预算配置加载失败，请点上方「重试」' : '正在校验地区可选配置…';
     else if (this._catalogRegion !== values.regionCode) disabledReason = '正在同步当前地区的可选配置…';
-    this.setData({ draft, values, regionName: region ? region.name : values.regionCode ? '原地区已不可选' : '待选择',
+    this.setData({ draft, values, regionName: region ? region.name : values.regionCode ? (this.data.regionsError ? '原地区待核对' : '原地区已不可选') : '待选择',
       sourceLabel: draft.resultVersionId ? '已关联 AI 方案' : '已关联设计项目', needsReview: validation.needsReview,
       bodyCount: body.completeCount, exteriorCount: exterior.completeCount,
       customCount: body.selectedCustomCount + exterior.selectedCustomCount,

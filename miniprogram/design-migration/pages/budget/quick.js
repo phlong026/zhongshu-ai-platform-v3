@@ -14,7 +14,7 @@ const QUANTITIES = [
 ];
 const key = prefix => prefix + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 12);
 protectedPage({
-  data: { draft: null, draftRows: [], draftNames: [], draftCursor: null, loading: false, busy: false, error: '', notice: '', storageError: '',
+  data: { draft: null, draftRows: [], draftNames: [], draftIndex: 0, draftCursor: null, loading: false, busy: false, error: '', notice: '', storageError: '',
     values: {}, overrides: {}, regions: [], regionNames: [], regionName: '请选择', floorNames: Array.from({ length: 20 }, (_, i) => (i + 1) + '层'),
     quantityRows: [], configCells: [], catalogReady: false, catalogLoading: false, catalogError: '', dirty: false, localConflict: false,
     projects: [], projectNames: [], projectCursor: null, projectsLoaded: false, showImport: false, regionIndex: 0, floorIndex: 0 },
@@ -43,7 +43,7 @@ protectedPage({
   cacheKey(id) { return 'zs_ind_budget_v1:' + this._scope + ':' + id; },
   resetContext() {
     this._conflictingLocal = null; this._catalog = []; this._catalogRegion = null;
-    this.setData({ draft: null, draftRows: [], draftNames: [], draftCursor: null, values: {}, overrides: {}, quantityRows: [], configCells: [],
+    this.setData({ draft: null, draftRows: [], draftNames: [], draftIndex: 0, draftCursor: null, values: {}, overrides: {}, quantityRows: [], configCells: [],
       projects: [], projectNames: [], projectCursor: null, projectsLoaded: false, showImport: false, regions: [], regionNames: [], regionName: '请选择',
       dirty: false, localConflict: false, storageError: '', notice: '', catalogReady: false, catalogLoading: false, catalogError: '' });
   },
@@ -66,20 +66,25 @@ protectedPage({
       if (!Array.isArray(rows) || !Array.isArray(platform) || !Array.isArray(mine)) throw Error('预算资料读取失败');
       const regions = platform.concat(mine.map(r => ({ ...r, custom: true })));
       this.setData({ regions, regionNames: regions.map(r => r.name), loading: false });
-      this.applyRows(rows);
+      this.applyRows(rows, rows.length === 20 ? rows.at(-1).draftId : null);
       if (this._caseEntry) await this.newDraft();
       else if (this._requestedId) await this.openDraft(this._requestedId);
       else if (rows.length) await this.openDraft(rows[0].draftId);
       else await this.newDraft();
     } catch (e) { if (this.current(seq)) this.setData({ loading: false, error: view.errorText(e) }); }
   },
-  applyRows(rows) {
-    this.setData({ draftRows: rows, draftNames: rows.map(d => d.name + ' · ' + d.draftId.slice(-6)), draftCursor: rows.length && rows.length % 20 === 0 ? rows.at(-1).draftId : null });
+  applyRows(rows, cursor = this.data.draftCursor) {
+    const current = this.data.draft;
+    const choices = new Map(rows.map(row => [row.draftId, row]));
+    if (current) choices.set(current.draftId, current);
+    const draftRows = Array.from(choices.values());
+    this.setData({ draftRows, draftNames: draftRows.map(d => d.name + ' · ' + d.draftId.slice(-6)),
+      draftIndex: Math.max(0, draftRows.findIndex(row => row.draftId === current?.draftId)), draftCursor: cursor });
   },
   async moreDrafts() {
     if (!this.current(this._seq) || this.data.busy || this.data.localConflict || !this.data.draftCursor) return;
     const seq = this._seq; this.setData({ busy: true, error: '' });
-    try { const rows = await api.getBudgetDrafts(this.data.draftCursor); if (this.current(seq)) { this.applyRows(this.data.draftRows.concat(rows)); this.setData({ draftCursor: rows.length === 20 ? rows.at(-1).draftId : null }); } }
+    try { const rows = await api.getBudgetDrafts(this.data.draftCursor); if (this.current(seq)) { this.applyRows(this.data.draftRows.concat(rows), rows.length === 20 ? rows.at(-1).draftId : null); } }
     catch (e) { if (this.current(seq)) this.setData({ error: view.errorText(e) }); }
     finally { if (this.current(seq)) this.setData({ busy: false }); }
   },
@@ -122,6 +127,7 @@ protectedPage({
     }
     this._catalog = []; this._catalogRegion = null;
     this.setData({ draft, dirty, notice, localConflict: !!this._conflictingLocal, storageError: '', catalogReady: false, catalogError: '', error: '' });
+    this.applyRows(this.data.draftRows);
     this.render(); this.loadCatalog();
   },
   render() {
@@ -142,7 +148,7 @@ protectedPage({
         optionIds: group.options.map(option => option.optionId),
         index: Math.max(0, group.options.findIndex(option => option.selected) + 1) });
     }));
-    this.setData({ values, overrides, regionName: region ? region.name : '请选择',
+    this.setData({ values, overrides, regionName: region ? region.name : values.regionCode ? '原地区已不可选' : this.data.regions.length ? '请选择' : '暂无可选地区',
       regionIndex: Math.max(0, this.data.regions.findIndex(r => r.code === values.regionCode)),
       floorIndex: Math.max(0, Number(values.floorCount || 1) - 1),
       quantityRows: QUANTITIES.map(([code, label, unit]) => ({ code, label, unit, value: quantities[code] || '' })),
@@ -222,7 +228,7 @@ protectedPage({
       // 改名响应携带服务端存量 state，可能落后于本地未保存编辑；只合并名称，绝不整体替换草稿。
       if (!updated || updated.draftId !== id || updated.name !== name) throw Error('改名响应不匹配');
       this.setData({ draft: { ...this.data.draft, name: updated.name }, busy: false });
-      this.applyRows(this.data.draftRows.map(row => row.draftId === id ? { ...row, name: updated.name } : row));
+      this.applyRows(this.data.draftRows);
     }).catch(e => { if (this.current(seq)) this.setData({ busy: false, error: view.errorText(e) }); });
   },
   async saveCurrent() {
