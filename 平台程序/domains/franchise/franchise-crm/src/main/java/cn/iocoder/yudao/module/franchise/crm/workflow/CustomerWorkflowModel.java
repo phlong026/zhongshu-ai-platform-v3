@@ -36,6 +36,7 @@ public final class CustomerWorkflowModel {
     public record RevisionCommand(long revision) { }
     public record SkipVisitCommand(long revision, String reason) { }
     public record ReopenCommand(long revision, String reason) { }
+    public record CorrectCommand(String reason, SaveCommand save, Boolean complete) { }
     /** 流失必选 reasonCode（“其他”须自填 reason）；暂缓必填 reason 与再联系日期 nextFollowOn；恢复可不填原因。 */
     public record StatusCommand(long revision, String status, String reasonCode, String reason, LocalDate nextFollowOn) {
         public StatusCommand(long revision, String status, String reason) {
@@ -72,5 +73,8 @@ public final class CustomerWorkflowModel {
                        int totalSteps, BigDecimal progressPercent, String currentStepCode,
                        String nextStepCode, boolean canWrite, List<StepView> steps,
                        List<RecordView> events, boolean hasMoreEvents, LocalDate nextFollowOn,
-                       String statusReasonCode, String statusReason, boolean reconsulted, boolean canChangeStatus) { }
+                       String statusReasonCode, String statusReason, boolean reconsulted, boolean canChangeStatus) {
+        @com.fasterxml.jackson.annotation.JsonProperty("supportsAtomicCorrection")
+        public boolean supportsAtomicCorrection() { return true; }
+    }
 }

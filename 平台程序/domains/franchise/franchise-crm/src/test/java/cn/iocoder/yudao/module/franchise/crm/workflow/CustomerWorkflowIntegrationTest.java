@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
@@ -268,6 +269,88 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(history.getList().get(0).note()).isEqualTo("到店时间需要更正");
         assertThat(history.getList().get(1).fields()).containsEntry("invitationResult", "CONFIRMED");
         assertThat(count("fr_customer_workflow", id)).isEqualTo(1);
+    }
+
+    @Test
+    void correctionRollsBackAllEventsAndCanRetryWithTheSameKey() {
+        long id = customer();
+        String code = "MEASUREMENT";
+        var fields = Map.<String,Object>of("address","原宅基地","measurer","陈工","width","12","depth","15","area","180","checked",true);
+        var attachments = List.of(new Attachment("9001","测量原件"));
+        as(sales, () -> workflow.save(sales,id,code,new SaveCommand(0,today(),"原记录",fields,attachments),"measure"));
+        var original = as(sales, () -> workflow.complete(sales,id,code,1,"complete"));
+        var invalid = new CorrectCommand("现场复核",new SaveCommand(2,today(),"更正",fields,List.of()),true);
+        failure(400, () -> as(sales, () -> workflow.correct(sales,id,code,invalid,"correct")));
+        var afterFailure = as(sales, () -> workflow.get(sales,id));
+        assertThat(afterFailure.revision()).isEqualTo(original.revision());
+        assertThat(afterFailure.steps().get(4)).isEqualTo(original.steps().get(4));
+        assertThat(afterFailure.events()).isEqualTo(original.events());
+
+        var changed = new java.util.TreeMap<>(fields);
+        changed.put("orientation","东南");
+        var update = new CorrectCommand("现场复核",new SaveCommand(2,today(),"补充朝向",changed,attachments),true);
+        var applied = as(sales, () -> workflow.correct(sales,id,code,update,"correct"));
+        assertThat(applied.revision()).isEqualTo(5);
+        assertThat(applied.completedCount()).isOne();
+        assertThat(applied.steps().get(4).fields()).containsEntry("orientation","东南");
+        assertThat(applied.events()).extracting(RecordView::type).containsExactly("COMPLETE","SAVE","REOPEN","COMPLETE","SAVE");
+        assertThat(applied.events().get(1).note()).isEqualTo("补充朝向");
+        assertThat(applied.events().get(2).note()).isEqualTo("现场复核");
+        assertThat(applied.events().get(4).note()).isEqualTo("原记录");
+        assertThat(as(sales, () -> workflow.correct(sales,id,code,update,"correct")).revision()).isEqualTo(5);
+        failure(409, () -> as(sales, () -> workflow.correct(sales,id,code,update,"outdated")));
+        failure(1_099_000_000, () -> as(sales, () -> workflow.correct(sales,id,code,new CorrectCommand("另一原因",update.save(),false),"correct")));
+    }
+
+    @Test
+    void simultaneousCorrectionsOfOneRevisionCommitOnlyOneReplacement() throws Exception {
+        long id=customer();
+        as(sales, () -> workflow.save(sales,id,"INVITATION",invitation(0),"invite"));
+        as(sales, () -> workflow.complete(sales,id,"INVITATION",1,"complete"));
+        var start=new CountDownLatch(1);
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var attempts=new java.util.ArrayList<Future<Boolean>>();
+            for (String reason : List.of("第一次更正","第二次更正")) {
+                attempts.add(pool.submit(() -> {
+                    TenantContextHolder.setTenantId(tenant);
+                    try {
+                        assertThat(start.await(5,TimeUnit.SECONDS)).isTrue();
+                        as(sales, () -> workflow.correct(sales,id,"INVITATION",new CorrectCommand(reason,invitation(2),true),reason));
+                        return true;
+                    } catch (ServiceException stale) {
+                        assertThat(stale.getCode()).isEqualTo(409);
+                        return false;
+                    } finally { currentPost.clear(); TenantContextHolder.clear(); }
+                }));
+            }
+            start.countDown();
+            assertThat(List.of(attempts.get(0).get(10,TimeUnit.SECONDS),attempts.get(1).get(10,TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true,false);
+            var finalView=as(sales, () -> workflow.get(sales,id));
+            assertThat(finalView.revision()).isEqualTo(5);
+            assertThat(finalView.completedCount()).isOne();
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void correctionCanSaveAnExplicitDraftWithoutLosingSkippedVisitFiles() {
+        long id=customer();
+        var draft = new SaveCommand(0,today(),"原草稿",Map.of("siteName","客户选定的现场"),List.of(new Attachment("9001","原计划")));
+        as(sales, () -> workflow.save(sales,id,"SITE_VISIT",draft,"visit"));
+        var skipped=as(sales, () -> workflow.skipVisit(sales,id,new SkipVisitCommand(1,"客户暂不参观"),"skip"));
+        assertThat(skipped.steps().get(3).attachments()).isEmpty();
+        assertThatThrownBy(() -> as(boss, () -> workflow.correctionForm(boss,id,"SITE_VISIT"))).isInstanceOf(ServiceException.class);
+        var form=as(sales, () -> workflow.correctionForm(sales,id,"SITE_VISIT"));
+        assertThat(form.revision()).isEqualTo(skipped.revision());
+        assertThat(form.fields()).isEqualTo(draft.fields());
+        assertThat(form.note()).isEqualTo(draft.note());
+        assertThat(form.attachments()).isEqualTo(draft.attachments());
+        assertThat(as(sales, () -> workflow.get(sales,id)).steps().get(3).status()).isEqualTo("SKIPPED");
+        var rescheduled=as(sales, () -> workflow.correct(sales,id,"SITE_VISIT",new CorrectCommand("客户重新预约",form,false),"reschedule"));
+        assertThat(rescheduled.revision()).isEqualTo(4);
+        assertThat(rescheduled.steps().get(3).status()).isEqualTo("DRAFT");
+        assertThat(rescheduled.steps().get(3).attachments()).isEqualTo(draft.attachments());
     }
 
     @Test

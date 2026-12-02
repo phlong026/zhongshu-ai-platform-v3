@@ -72,6 +72,19 @@ public class CustomerWorkflowController {
         return success(workflows.reopen(posts.require(), id, step, body, key));
     }
 
+    @GetMapping("/{id}/workflow/steps/{step}/correction-form")
+    @PreAuthorize("@post.has('franchise:customer:write')")
+    public CommonResult<SaveCommand> correctionForm(@PathVariable long id, @PathVariable String step) {
+        return success(workflows.correctionForm(posts.require(), id, step));
+    }
+
+    @PostMapping("/{id}/workflow/steps/{step}/correct")
+    @PreAuthorize("@post.has('franchise:customer:write')")
+    public CommonResult<View> correct(@PathVariable long id, @PathVariable String step, @RequestBody CorrectCommand body,
+                                      @RequestHeader("Idempotency-Key") String key) {
+        return success(workflows.correct(posts.require(), id, step, body, key));
+    }
+
     @PostMapping("/{id}/workflow/steps/SITE_VISIT/skip")
     @PreAuthorize("@post.has('franchise:customer:write')")
     public CommonResult<View> skipVisit(@PathVariable long id, @RequestBody SkipVisitCommand body,

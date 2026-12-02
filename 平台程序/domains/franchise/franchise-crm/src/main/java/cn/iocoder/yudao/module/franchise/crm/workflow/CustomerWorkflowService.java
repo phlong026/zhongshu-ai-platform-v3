@@ -93,15 +93,27 @@ public class CustomerWorkflowService {
     @Transactional(rollbackFor = Exception.class)
     public View save(PostSnapshot post, long customerId, String code, SaveCommand request, String key) {
         Step step = manual(code);
+        var input = normalizedSave(step, request);
+        var fingerprint = new Mutation("SAVE", customerId, step.name(), input);
+        CustomerDO customer = lockWritable(post, customerId, key);
+        if (commands.replayed(post, key, fingerprint).isEmpty()) {
+            saveDraft(post, customer, step, request, input, key);
+        }
+        return reads.read(post, refreshed(customer));
+    }
+
+    private static SaveCommand normalizedSave(Step step, SaveCommand request) {
         SaveCommand normalized = CustomerWorkflowRules.normalizeForReplay(step, request);
         Map<String, Object> inputFields = new LinkedHashMap<>(normalized.fields());
         inputFields.remove("referenceCaseName"); // the catalog, not the caller, supplies the persisted display name
         // 只有请求里明确的 nextFollowOn 才改客户的下次跟进日期。第 1 步升级前的“下次联系”是八步自己的日期，
         // 不并入（与小程序 PR #287 一致：客户列表的提醒只认客户的下次跟进日期）。
-        SaveCommand input = new SaveCommand(normalized.revision(), normalized.occurredOn(), normalized.note(), inputFields, normalized.attachments(), normalized.nextFollowOn());
+        return new SaveCommand(normalized.revision(), normalized.occurredOn(), normalized.note(), inputFields, normalized.attachments(), normalized.nextFollowOn());
+    }
+
+    private void saveDraft(PostSnapshot post, CustomerDO customer, Step step, SaveCommand request, SaveCommand input, String key) {
+        long customerId = customer.getId();
         var fingerprint = new Mutation("SAVE", customerId, step.name(), input);
-        CustomerDO customer = lockWritable(post, customerId, key);
-        if (commands.replayed(post, key, fingerprint).isPresent()) return reads.read(post, refreshed(customer));
         CustomerWorkflowRules.validateSaveDates(input, CustomerWorkflowRules.today());
         var workflow = requireWorkflow(customer, input.revision(), true);
         requireActive(workflow);
@@ -138,7 +150,6 @@ public class CustomerWorkflowService {
                 input.occurredOn(), input.note(), JsonUtils.toJsonString(fields), JsonUtils.toJsonString(input.attachments()), input.nextFollowOn());
         record(post, workflow, step, "SAVE", input.occurredOn(), input.note(), fields, input.attachments(), input.nextFollowOn(), fingerprint, key);
         touch(customer, input.nextFollowOn());
-        return reads.read(post, refreshed(customer));
     }
 
     /**
@@ -150,7 +161,13 @@ public class CustomerWorkflowService {
         Step step = manual(code);
         var fingerprint = new Mutation("COMPLETE", customerId, step.name(), new RevisionCommand(revision));
         CustomerDO customer = lockWritable(post, customerId, key);
-        if (commands.replayed(post, key, fingerprint).isPresent()) return reads.read(post, refreshed(customer));
+        if (commands.replayed(post, key, fingerprint).isEmpty()) completeDraft(post, customer, step, revision, key);
+        return reads.read(post, refreshed(customer));
+    }
+
+    private void completeDraft(PostSnapshot post, CustomerDO customer, Step step, long revision, String key) {
+        long customerId = customer.getId();
+        var fingerprint = new Mutation("COMPLETE", customerId, step.name(), new RevisionCommand(revision));
         var workflow = requireWorkflow(customer, revision, false); requireActive(workflow);
         var draft = reads.step(workflow.tenantId(), workflow.companyId(), workflow.id(), step);
         if (draft == null) throw invalid("请先保存本步骤的工作记录");
@@ -164,7 +181,6 @@ public class CustomerWorkflowService {
                 + " WHERE tenant_id=? AND company_id=? AND workflow_id=? AND step_code=?", workflow.tenantId(), workflow.companyId(), workflow.id(), step.name());
         record(post, workflow, step, "COMPLETE", draft.occurredOn(), draft.note(), draft.fields(), draft.attachments(), draft.nextFollowOn(), fingerprint, key);
         touch(customer, draft.nextFollowOn());
-        return reads.read(post, refreshed(customer));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -203,7 +219,11 @@ public class CustomerWorkflowService {
         var input = new ReopenCommand(request.revision(), CustomerWorkflowRules.reason(request.reason()));
         var fingerprint = new Mutation("REOPEN", customerId, step.name(), input);
         CustomerDO customer = lockWritable(post, customerId, key);
-        if (commands.replayed(post, key, fingerprint).isPresent()) return reads.read(post, refreshed(customer));
+        if (commands.replayed(post, key, fingerprint).isEmpty()) reopenStep(post, customer, step, input, fingerprint, key);
+        return reads.read(post, refreshed(customer));
+    }
+
+    private void reopenStep(PostSnapshot post, CustomerDO customer, Step step, ReopenCommand input, Mutation fingerprint, String key) {
         var workflow = requireWorkflow(customer, input.revision(), false); requireActive(workflow);
         var saved = reads.step(workflow.tenantId(), workflow.companyId(), workflow.id(), step);
         if (saved == null || !"COMPLETED".equals(saved.status())) throw conflict("只有已完成的步骤可以重开");
@@ -213,6 +233,49 @@ public class CustomerWorkflowService {
         fields.remove("visitSkip");
         record(post, workflow, step, "REOPEN", saved.occurredOn(), input.reason(), fields, saved.attachments(), saved.nextFollowOn(), fingerprint, key);
         touch(customer, null);
+    }
+
+    /** Skipped visit projections hide the previous visit details. Load them only for an authorized editor. */
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public SaveCommand correctionForm(PostSnapshot post, long customerId, String code) {
+        Step step = manual(code);
+        var customer = customers.requireWritable(post, customerId);
+        long tenant = CustomerWorkflowReadService.tenant();
+        reads.requireTenantCompany(tenant, customer.getCompanyId());
+        var workflow = reads.latest(tenant, customer.getCompanyId(), customerId);
+        if (workflow == null) throw conflict("只有已完成的步骤可以更正");
+        requireActive(workflow);
+        var saved = reads.step(tenant, customer.getCompanyId(), workflow.id(), step);
+        if (saved == null || !"COMPLETED".equals(saved.status())) throw conflict("只有已完成的步骤可以更正");
+        var fields = new LinkedHashMap<>(saved.fields());
+        fields.remove("visitSkip");
+        return new SaveCommand(workflow.revision(), saved.occurredOn(), saved.note(), fields, saved.attachments(), saved.nextFollowOn());
+    }
+
+    /** Reopen, replace and optionally complete as one customer-locked command with the usual audit events. */
+    @Transactional(rollbackFor = Exception.class)
+    public View correct(PostSnapshot post, long customerId, String code, CorrectCommand request, String key) {
+        Step step = manual(code);
+        if (request == null || request.save() == null || request.complete() == null) throw invalid("请提供更正资料和保存方式");
+        String reason = CustomerWorkflowRules.reason(request.reason());
+        SaveCommand source = request.save();
+        var normalized = normalizedSave(step, source);
+        // Explicit empty slot/reference values mean "remove"; absent keys preserve legacy references.
+        var orderedFields = source.fields() == null ? Map.<String,Object>of() : new java.util.TreeMap<>(source.fields());
+        var replayInput = new SaveCommand(source.revision(), source.occurredOn(), source.note(), orderedFields,
+                source.attachments(), source.nextFollowOn());
+        var fingerprint = new Mutation("CORRECT", customerId, step.name(),
+                new Correction(post.postId(), new CorrectCommand(reason, replayInput, request.complete())));
+        CustomerDO customer = lockWritable(post, customerId, key);
+        if (commands.replayed(post, key, fingerprint).isPresent()) return reads.read(post, refreshed(customer));
+
+        // The outer key is recorded once, on REOPEN. All three events and their projections commit or roll back together.
+        reopenStep(post, customer, step, new ReopenCommand(source.revision(), reason), fingerprint, key);
+        long reopenedRevision = source.revision() + 1;
+        var updated = new SaveCommand(reopenedRevision, normalized.occurredOn(), normalized.note(), normalized.fields(),
+                normalized.attachments(), normalized.nextFollowOn());
+        saveDraft(post, customer, step, source, updated, null);
+        if (request.complete()) completeDraft(post, customer, step, reopenedRevision + 1, null);
         return reads.read(post, refreshed(customer));
     }
 
@@ -458,4 +521,5 @@ public class CustomerWorkflowService {
     private static void requireActive(CustomerWorkflowReadService.WorkflowRow row) { if (!"ACTIVE".equals(row.status())) throw conflict("请先恢复该客户的跟进流程"); }
     private static ServiceException conflict(String message) { return new ServiceException(409, message); }
     private record Mutation(String action, long customerId, String stepCode, Object body) { }
+    private record Correction(long actorPostId, CorrectCommand command) { }
 }
