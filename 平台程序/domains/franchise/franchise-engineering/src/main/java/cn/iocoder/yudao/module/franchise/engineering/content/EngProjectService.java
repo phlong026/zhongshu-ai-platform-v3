@@ -293,7 +293,21 @@ public class EngProjectService {
                                     long managerUserId, String drawingVersion, String drawingFile,
                                     List<Map<String, String>> documentRows,
                                     Long saleContractId, String frozenSchemeVersion) {
-        List<FrEngProjectDO> existing = projects.selectByCommission(post.orgId(), commissionId);
+        return receiveFromHandoverSource(post, false, commissionId, customerId, customerName, city, phone, area,
+                floors, managerUserId, drawingVersion, drawingFile, documentRows, saleContractId, frozenSchemeVersion);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public long receiveFromHandoverSource(PostSnapshot post, boolean customerHandover, long sourceId, Long customerId,
+                                          String customerName, String city, String phone, BigDecimal area, Integer floors,
+                                          long managerUserId, String drawingVersion, String drawingFile,
+                                          List<Map<String, String>> documentRows, Long saleContractId, String frozenSchemeVersion) {
+        if (customerHandover && (customerId == null || saleContractId == null || post.userId() != managerUserId)) {
+            throw exception(ENGINEERING_INPUT_INVALID, "请由指定接收人核对客户及已签施工合同");
+        }
+        List<FrEngProjectDO> existing = customerHandover ? projects.selectByCustomerHandover(post.orgId(), sourceId)
+                : projects.selectByCommission(post.orgId(), sourceId);
+        String sourceKey = customerHandover ? "customerHandoverId" : "commissionId";
         Long linked = saleContractId == null ? null : contractProject(post.orgId(), saleContractId);
         // Prepare/start already lock project then contract. Reuse must use that same order.
         var lockedProjects=new java.util.TreeSet<Long>();
@@ -313,12 +327,13 @@ public class EngProjectService {
                     cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.STATE_VERSION_CONFLICT);
         }
         if (linked != null && !existing.isEmpty() && !linked.equals(existing.get(0).getId())) {
-            throw exception(ENGINEERING_INPUT_INVALID, "该委托与合同已关联不同工程，请核对移交档案");
+            throw exception(ENGINEERING_INPUT_INVALID, "该移交与合同已关联不同工程，请核对移交档案");
         }
         if (linked != null && existing.isEmpty()) {
             FrEngProjectDO manual = projects.lockById(linked);
             if (manual == null || !FrEngProjectDO.SOURCE_MANUAL.equals(manual.getSourceType())
-                    || manual.getSourceCommissionId() != null || FrEngProjectDO.STATUS_ARCHIVED.equals(manual.getStatus())
+                    || manual.getSourceCommissionId() != null || manual.getSourceCustomerHandoverId() != null
+                    || FrEngProjectDO.STATUS_ARCHIVED.equals(manual.getStatus())
                     || manual.getCustomerId() != null && !java.util.Objects.equals(manual.getCustomerId(), customerId)) {
                 throw exception(ENGINEERING_INPUT_INVALID, "销售合同已关联其他工程或已归档，请核对移交档案");
             }
@@ -326,7 +341,9 @@ public class EngProjectService {
                 throw exception(HANDOVER_TRANSFER_REQUIRED, manual.getName());
             }
             Revisions.requireUpdated(projects.updateByRevision(linked, manual.getRevision(), u -> u
-                    .set(FrEngProjectDO::getSourceCommissionId, commissionId)));
+                    .set(customerHandover && manual.getCustomerId() == null, FrEngProjectDO::getCustomerId, customerId)
+                    .set(customerHandover, FrEngProjectDO::getSourceCustomerHandoverId, sourceId)
+                    .set(!customerHandover, FrEngProjectDO::getSourceCommissionId, sourceId)));
             existing = List.of(manual);
         }
         if (!existing.isEmpty()) {
@@ -350,7 +367,7 @@ public class EngProjectService {
                             customer_id=COALESCE(customer_id,?),sale_contract_id=COALESCE(sale_contract_id,?),update_time=now()
                         WHERE company_id=? AND id=?
                         """, drawingVersion,customerId,saleContractId,post.orgId(),project.getId());
-                if (documentRows != null) {
+                if (!customerHandover && documentRows != null) {
                     var prior = documents.selectByProject(post.orgId(), project.getId());
                     for (var row : documentRows) {
                         boolean recorded = prior.stream().anyMatch(d -> java.util.Objects.equals(d.getFileRef(), row.get("fileRef"))
@@ -363,12 +380,17 @@ public class EngProjectService {
                 jdbcTemplate.update("UPDATE fr_eng_project SET city=?,phone=?,area=?,floors=?,drawing_version=?,"
                                 + "customer_id=COALESCE(customer_id,?),sale_contract_id=COALESCE(sale_contract_id,?),update_time=now() WHERE id=? AND company_id=?",
                         city,phone,area,floors,drawingVersion,customerId,saleContractId,project.getId(),post.orgId());
-                refreshDocuments(post, project.getId(), documentRows);
+                if (!customerHandover) refreshDocuments(post, project.getId(), documentRows);
+            }
+            if (customerHandover) {
+                jdbcTemplate.update("DELETE FROM fr_eng_document WHERE company_id=? AND project_id=? AND kind='CUSTOMER_HANDOVER'",
+                        post.orgId(), project.getId());
+                for (var row : documentRows) insertDocument(post, project.getId(), row);
             }
             // revision 取新雪花 id：refresh 与首建不同命令链，不走 aggregate 版本递增（避免与首建 revision=1 冲突）
             commands.record(post, AGGREGATE, project.getId(), com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),
                     "eng-project-handover-refresh",
-                    Map.of("commissionId", commissionId,
+                    Map.of(sourceKey, sourceId,
                             "drawingVersion", StrUtil.nullToEmpty(drawingVersion),
                             "frozenSchemeVersion", StrUtil.nullToEmpty(frozenSchemeVersion),
                             "contractBackfill", contractBackfill, "customerBackfill", customerBackfill), null);
@@ -383,7 +405,8 @@ public class EngProjectService {
         FrEngProjectDO project = new FrEngProjectDO()
                 .setCompanyId(post.orgId())
                 .setCustomerId(customerId).setCustomerName(customerName).setPhone(phone)
-                .setSourceCommissionId(commissionId).setSourceType(FrEngProjectDO.SOURCE_HANDOVER)
+                .setSourceCommissionId(customerHandover ? null : sourceId)
+                .setSourceCustomerHandoverId(customerHandover ? sourceId : null).setSourceType(FrEngProjectDO.SOURCE_HANDOVER)
                 .setManagerUserId(managerUserId).setAssignedEngineerUserId(managerUserId)
                 .setCity(city).setArea(area).setFloors(floors).setName(name)
                 .setStatus(FrEngProjectDO.STATUS_PENDING_START)
@@ -396,7 +419,7 @@ public class EngProjectService {
         initTemplatePlan(post, project);
         continueFinanceBook(post,project.getId());
         commands.record(post, AGGREGATE, project.getId(), 1, "eng-project-from-handover",
-                Map.of("commissionId", commissionId, "managerUserId", managerUserId,
+                Map.of(sourceKey, sourceId, "managerUserId", managerUserId,
                         "drawingVersion", StrUtil.nullToEmpty(drawingVersion),
                         "frozenSchemeVersion", StrUtil.nullToEmpty(frozenSchemeVersion),
                         "saleContractId", saleContractId == null ? "" : String.valueOf(saleContractId)), null);
@@ -593,12 +616,20 @@ public class EngProjectService {
         view.put("floors", project.getFloors());
         view.put("sourceType", project.getSourceType());
         view.put("sourceCommissionId", project.getSourceCommissionId());
+        boolean customerHandover = project.getSourceCustomerHandoverId() != null;
         var handover = commissionQuery==null || project.getSourceCommissionId()==null ? null
                 : commissionQuery.findHandoverContext(post.orgId(),project.getSourceCommissionId());
+        if (full && customerHandover && commissionQuery != null) {
+            handover = commissionQuery.findCustomerHandoverContext(post.orgId(), project.getCustomerId(),
+                    project.getSourceCustomerHandoverId(), projectId);
+        }
         boolean externalHandover=handover!=null && "EXTERNAL".equals(handover.mode());
-        view.put("handoverMode",handover==null?null:handover.mode());
+        view.put("sourceCustomerHandoverId", full ? project.getSourceCustomerHandoverId() : null);
+        view.put("handoverMode", customerHandover ? "CUSTOMER_DIRECT" : handover==null?null:handover.mode());
+        view.put("customerHandoverVersion", customerHandover && handover!=null ? handover.version() : null);
         view.put("externalHandoverVersion",externalHandover?handover.version():null);
-        view.put("canReadHandover",full && externalHandover);
+        boolean canReadPacket = full && handover != null && (externalHandover || customerHandover);
+        view.put("canReadHandover",canReadPacket);
         view.put("handoverPaymentPlan",full && handover!=null?handover.paymentPlan():null);
         view.put("parentProjectId", project.getParentProjectId());
         view.put("managerUserId", project.getManagerUserId());
@@ -623,7 +654,9 @@ public class EngProjectService {
             view.put("contractDate", project.getContractDate());
             view.put("contractAssetId", project.getContractAssetId());
         }
-        view.put("documents", externalHandover && !full ? List.of() : documents.selectByProject(post.orgId(), projectId).stream().map(d -> {
+        view.put("documents", (externalHandover || customerHandover) && !full ? List.of() : documents.selectByProject(post.orgId(), projectId).stream()
+                .filter(d -> !"CUSTOMER_HANDOVER".equals(d.getKind()) || canReadPacket)
+                .map(d -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", d.getId());
             row.put("name", d.getName());

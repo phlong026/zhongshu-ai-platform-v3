@@ -110,14 +110,14 @@ public class CustomerWorkflowAssetPolicy implements AssetVisibilityPort, Custome
                   SELECT 1 FROM fr_customer_workflow w JOIN fr_customer_workflow_step s
                     ON s.workflow_id=w.id AND s.tenant_id=w.tenant_id AND s.company_id=w.company_id
                     WHERE w.tenant_id=? AND w.company_id=? AND w.customer_id=? AND s.step_code=?
-                      AND (s.fields->>'designContractAssetId'=? OR s.fields->>'designFileAssetId'=?)
+                      AND (? IN (s.fields->>'designContractAssetId',s.fields->>'designFileAssetId',s.fields->>'quoteFileAssetId'))
                   UNION ALL
                   SELECT 1 FROM fr_customer_workflow w JOIN fr_customer_workflow_event e
                     ON e.workflow_id=w.id AND e.tenant_id=w.tenant_id AND e.company_id=w.company_id
                     WHERE w.tenant_id=? AND w.company_id=? AND w.customer_id=? AND e.step_code=?
-                      AND (e.fields->>'designContractAssetId'=? OR e.fields->>'designFileAssetId'=?))
+                      AND (? IN (e.fields->>'designContractAssetId',e.fields->>'designFileAssetId',e.fields->>'quoteFileAssetId')))
                 """, Boolean.class, tenant, company, customerId, code, json, tenant, company, customerId, code, json,
-                tenant, company, customerId, code, slot, slot, tenant, company, customerId, code, slot, slot);
+                tenant, company, customerId, code, slot, tenant, company, customerId, code, slot);
         if (!Boolean.TRUE.equals(exists)) throw exception(RESOURCE_FORBIDDEN);
     }
 
@@ -138,15 +138,15 @@ public class CustomerWorkflowAssetPolicy implements AssetVisibilityPort, Custome
                   UNION
                   SELECT w.customer_id FROM fr_customer_workflow w JOIN fr_customer_workflow_step s
                     ON s.workflow_id=w.id AND s.tenant_id=w.tenant_id AND s.company_id=w.company_id
-                    WHERE w.tenant_id=? AND w.company_id=? AND (s.fields->>'designContractAssetId'=? OR s.fields->>'designFileAssetId'=?)
+                    WHERE w.tenant_id=? AND w.company_id=? AND (? IN (s.fields->>'designContractAssetId',s.fields->>'designFileAssetId',s.fields->>'quoteFileAssetId'))
                   UNION
                   SELECT w.customer_id FROM fr_customer_workflow w JOIN fr_customer_workflow_event e
                     ON e.workflow_id=w.id AND e.tenant_id=w.tenant_id AND e.company_id=w.company_id
-                    WHERE w.tenant_id=? AND w.company_id=? AND (e.fields->>'designContractAssetId'=? OR e.fields->>'designFileAssetId'=?))
+                    WHERE w.tenant_id=? AND w.company_id=? AND (? IN (e.fields->>'designContractAssetId',e.fields->>'designFileAssetId',e.fields->>'quoteFileAssetId')))
                 """, (rs, n) -> new CustomerDO().setId(rs.getLong("id")).setCompanyId(rs.getLong("company_id"))
                         .setOwnerUserId(rs.getLong("owner_user_id")).setTeamId(rs.getObject("team_id", Long.class)),
                 company, tenant, company, json, tenant, company, json, tenant, company, json,
-                tenant, company, slot, slot, tenant, company, slot, slot));
+                tenant, company, slot, tenant, company, slot));
         var extra = references.orderedStream().flatMap(port -> port.customerIds(tenant, company, asset).stream())
                 .filter(id -> owners.stream().noneMatch(customer -> customer.getId().equals(id))).distinct().toList();
         if (!extra.isEmpty()) {

@@ -40,6 +40,12 @@ public interface FrEngProjectMapper extends BaseMapperX<FrEngProjectDO> {
                 .eq(FrEngProjectDO::getSourceCommissionId, commissionId));
     }
 
+    default java.util.List<FrEngProjectDO> selectByCustomerHandover(long companyId, long sourceId) {
+        return selectList(new cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX<FrEngProjectDO>()
+                .eq(FrEngProjectDO::getCompanyId, companyId)
+                .eq(FrEngProjectDO::getSourceCustomerHandoverId, sourceId));
+    }
+
     /** CAS 条件更新（revision 乐观锁；CommissionMapper 同款） */
     default int updateByRevision(Long id, long expectedRevision,
                                  java.util.function.Consumer<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<FrEngProjectDO>> changes) {

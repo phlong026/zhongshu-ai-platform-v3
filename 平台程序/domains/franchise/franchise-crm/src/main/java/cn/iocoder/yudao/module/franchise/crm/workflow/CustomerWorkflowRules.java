@@ -27,13 +27,13 @@ public final class CustomerWorkflowRules {
             Step.MEASUREMENT, Set.of("address", "measurer", "width", "depth", "area", "floors", "orientation", "siteElevationNote", "checked",
                     "designContractAssetId", "designContractName"),
             Step.QUOTATION, Set.of("quoteId", "amountCents", "scope", "versionLabel", "communicated", "result",
-                    "designFileAssetId", "designFileName"));
+                    "designFileAssetId", "designFileName", "quoteFileAssetId", "quoteFileName"));
     private static final Set<String> BOOLEAN_FIELDS = Set.of("confirmed", "checked", "communicated");
     private static final Set<String> DECIMAL_FIELDS = Set.of("width", "depth", "area");
     private static final Set<String> MEASUREMENT_SITE_FIELDS = Set.of("orientation", "siteElevationNote");
     private static final Set<String> QUOTE_SNAPSHOT_FIELDS = Set.of("amountCents", "scope", "versionLabel");
     /** 专用资料槽位的资产引用字段：05 步设计合同、06 步设计文件，与通用附件列表分开存放。 */
-    public static final Set<String> SLOT_ASSET_FIELDS = Set.of("designContractAssetId", "designFileAssetId");
+    public static final Set<String> SLOT_ASSET_FIELDS = Set.of("designContractAssetId", "designFileAssetId", "quoteFileAssetId");
 
     public static SaveCommand normalize(Step step, SaveCommand input) {
         SaveCommand normalized = normalizeForReplay(step, input);
@@ -161,12 +161,43 @@ public final class CustomerWorkflowRules {
                 if (!Boolean.TRUE.equals(fields.get("communicated"))) errors.add("向客户发送或说明正式报价后才能完成本步");
                 if (!present(fields, "quoteId")) {
                     required(errors, fields, "scope", "报价范围");
-                    if (attachments.isEmpty()) errors.add("请关联正式报价原单，或上传外部正式报价文件");
+                    if (attachments.isEmpty() && !present(fields,"quoteFileAssetId")) errors.add("请关联正式报价原单，或上传外部正式报价文件");
                 }
             }
             default -> throw invalid("该步骤由正式业务事实更新");
         }
         return List.copyOf(errors);
+    }
+
+    public record DeliveryFiles(List<Attachment> design,List<Attachment> quote) {
+        public List<String> missing() {
+            var errors=new ArrayList<String>();
+            if (design.isEmpty()) errors.add("请在户型选型或报价步骤上传设计文件");
+            if (quote.isEmpty()) errors.add("请在报价步骤上传独立的正式报价文件");
+            return errors;
+        }
+    }
+
+    /** A library reference alone has no file. A confirmed external plan may also refer to a library case. */
+    public static DeliveryFiles deliveryFiles(Map<String,Object> scheme,List<Attachment> schemeFiles,
+                                              Map<String,Object> quotation,List<Attachment> quotationFiles) {
+        var design=new LinkedHashMap<String,Attachment>();
+        var quote=new LinkedHashMap<String,Attachment>();
+        if (present(quotation,"designFileAssetId")) {
+            slotFile(design,quotation,"designFile","设计文件");
+        } else if (Boolean.TRUE.equals(scheme.get("confirmed")) && !"EXTERNAL_CUSTOM".equals(scheme.get("selectionMode"))) {
+            schemeFiles.forEach(f->design.put(f.assetId(),f));
+        }
+        if (present(quotation,"quoteFileAssetId")) slotFile(quote,quotation,"quoteFile","正式报价文件");
+        if (!present(quotation,"quoteId")) quotationFiles.forEach(f->quote.putIfAbsent(f.assetId(),f));
+        design.keySet().forEach(quote::remove);
+        return new DeliveryFiles(List.copyOf(design.values()),List.copyOf(quote.values()));
+    }
+
+    private static void slotFile(Map<String,Attachment> target,Map<String,Object> fields,String prefix,String fallback) {
+        String asset=String.valueOf(fields.get(prefix+"AssetId"));
+        String title=java.util.Objects.toString(fields.get(prefix+"Name"),"").trim();
+        target.put(asset,new Attachment(asset,title.isEmpty()?fallback:title));
     }
 
     public static String reason(String value) {

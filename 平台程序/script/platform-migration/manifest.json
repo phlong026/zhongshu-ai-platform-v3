@@ -118,6 +118,22 @@
       }
     },
     {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261202.1311__handover_business_tickets.sql",
+      "location": "franchise-asset",
+      "version": "20261202.1311",
+      "source_sha256": "9b3e95831d819335033227fa7757bf2e1f0d748cf1bea2987571ace773afab91",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261202.1315__customer_handover_material_tickets.sql",
+      "location": "franchise-asset",
+      "version": "20261202.1315",
+      "source_sha256": "b594122f5c0de2ac12ee4ab4bf92babadc91b0f20cd1df79efc0d97436a12512",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261022.803__fr_commission.sql",
       "location": "franchise",
       "version": "20261022.803",
@@ -233,6 +249,22 @@
         "resource": "db/migration/franchise/V20261125.1061__external_handover.sql",
         "sha256": "f2574dbf227157362c07e70033c0ed6a653dfd8e9ca94136c38909618d4bfc83"
       }
+    },
+    {
+      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261202.1310__external_business_snapshot.sql",
+      "location": "franchise",
+      "version": "20261202.1310",
+      "source_sha256": "0c6d58d7c24165a7956b512c67f6d38284ed0719b9216c2428cc1d802bdb1694",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261202.1313__direct_customer_engineering_handover.sql",
+      "location": "franchise",
+      "version": "20261202.1313",
+      "source_sha256": "103be471d2066313421ffa4bbbfc2226ff4e76470679af36903481b9c2966b91",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     },
     {
       "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261102.812__fr_content_core.sql",
@@ -850,6 +882,14 @@
         "source": "yudao-domain-franchise-engineering-2026.08-SNAPSHOT.jar",
         "sha256": "7684234009596c5fa06cc75e745bea8645f01d05ce5e26ec0f67773a455a08fe"
       }
+    },
+    {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261202.1314__fr_eng_customer_handover_source.sql",
+      "location": "franchise",
+      "version": "20261202.1314",
+      "source_sha256": "71c305d5474e0305e8109d9e84df61441e552c4eff78dd4da689e8baa43e17c1",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     },
     {
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql",
@@ -4570,6 +4610,16 @@
         "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261129.1300__fr_platform_service_usage_event.sql"
       ],
       "runtime_verified": false
+    },
+    {
+      "name": "fr_customer_engineering_handover",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "仅保留同租户、同门店客户的真实工程移交及其冻结版本。",
+      "source_migrations": [
+        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261202.1313__direct_customer_engineering_handover.sql"
+      ],
+      "runtime_verified": false
     }
   ],
   "sequences": [
@@ -5451,6 +5501,71 @@
           }
         ],
         "limitations": "存在同组织双账号时拒绝撤销，保留当前约束和账号数据。先停用交接并核对账号归属后再决定是否恢复旧约束。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261202.1310",
+        "source_migration": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261202.1310__external_business_snapshot.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-commission/src/main/resources/db/migration-undo/franchise/V20261202.1310__undo_external_business_snapshot.sql",
+            "source_sha256": "a48504b3702ea19a49634c8e9fbccef024d10a669f3e742dc3f7ce931fa87fbd"
+          }
+        ],
+        "limitations": "保留历史移交资料；撤销前核对现存业务快照及未使用的下载票据。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261202.1311",
+        "source_migration": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261202.1311__handover_business_tickets.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-asset/src/main/resources/db/migration-undo/franchise-asset/V20261202.1311__undo_handover_business_tickets.sql",
+            "source_sha256": "6e91f8c29b295de6188493165a79c27a2f834b6ffc15c579bc532a1f9c2c85b6"
+          }
+        ],
+        "limitations": "保留历史移交资料；撤销前核对现存业务快照及未使用的下载票据。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261202.1313",
+        "source_migration": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261202.1313__direct_customer_engineering_handover.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-commission/src/main/resources/db/migration-undo/franchise/V20261202.1313__undo_direct_customer_engineering_handover.sql",
+            "source_sha256": "7a71bf383eb45921b804fac5b7b1c849a1e797b50b71757cd87cee1894843793"
+          }
+        ],
+        "limitations": "撤销前核对已接收工程、客户移交历史和在用原件票据。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261202.1314",
+        "source_migration": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261202.1314__fr_eng_customer_handover_source.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration-undo/franchise/V20261202.1314__undo_fr_eng_customer_handover_source.sql",
+            "source_sha256": "3086611feb7703656cef04dc6d6e7e53179480bbd1715afd57a5b5a183511b4a"
+          }
+        ],
+        "limitations": "撤销前核对已接收工程、客户移交历史和在用原件票据。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261202.1315",
+        "source_migration": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261202.1315__customer_handover_material_tickets.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-asset/src/main/resources/db/migration-undo/franchise-asset/V20261202.1315__undo_customer_handover_material_tickets.sql",
+            "source_sha256": "435296ce4f0eb201826c50f4c97314d6ca7bf1400199401d15a52b380c3d74ba"
+          }
+        ],
+        "limitations": "撤销前核对已接收工程、客户移交历史和在用原件票据。",
         "execution_verified": false
       }
     ]

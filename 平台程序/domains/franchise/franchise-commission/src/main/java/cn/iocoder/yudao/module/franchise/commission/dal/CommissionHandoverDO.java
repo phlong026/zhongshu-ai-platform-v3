@@ -49,4 +49,8 @@ public class CommissionHandoverDO {
     private Long submittedByUserId;
     private OffsetDateTime createTime;
 
+    /** Populated only by the external packet query, never written by generic mapper updates. */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String businessSnapshot;
+
 }

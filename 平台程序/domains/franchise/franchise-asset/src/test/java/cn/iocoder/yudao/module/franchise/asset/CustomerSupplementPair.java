@@ -41,13 +41,16 @@ final class CustomerSupplementPair {
         var io=Executors.newSingleThreadExecutor();
         try(var incoming=child.inputReader(StandardCharsets.UTF_8);var outgoing=child.outputWriter(StandardCharsets.UTF_8)) {
             try {
-                for(int i=0;i<120;i++) {
+                long deadline=System.nanoTime()+TimeUnit.MINUTES.toNanos(3);
+                int handled=0;
+                while(System.nanoTime()<deadline) {
                     String line=io.submit((Callable<String>)incoming::readLine).get(25,TimeUnit.SECONDS);
                     JsonNode request=json.readTree(Objects.requireNonNull(line,"八步配对页面提前退出"));
                     if(request.path("done").asBoolean()) {
                         assertThat(child.waitFor(10,TimeUnit.SECONDS)).isTrue();assertThat(child.exitValue()).isZero();
                         return request;
                     }
+                    handled++;
                     var actor=Objects.requireNonNull(actors.get(request.path("actor").asText()));
                     posts.use(actor);
                     String response;
@@ -90,7 +93,7 @@ final class CustomerSupplementPair {
                     }
                     outgoing.write(response);outgoing.newLine();outgoing.flush();
                 }
-                throw new AssertionError("八步配对未返回完成结果");
+                throw new AssertionError("八步配对三分钟内未返回完成结果，已处理请求数 "+handled);
             } finally {child.destroyForcibly();io.shutdownNow();}
         }
     }

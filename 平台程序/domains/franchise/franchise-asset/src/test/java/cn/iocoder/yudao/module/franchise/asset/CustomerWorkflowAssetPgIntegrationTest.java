@@ -3,6 +3,16 @@ package cn.iocoder.yudao.module.franchise.asset;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
+import cn.iocoder.yudao.module.franchise.api.EngineeringPort;
+import cn.iocoder.yudao.module.franchise.commission.DirectCustomerHandoverService;
+import cn.iocoder.yudao.module.franchise.commission.ExternalCommissionService;
+import cn.iocoder.yudao.module.franchise.commission.ExternalHandoverAccess;
+import cn.iocoder.yudao.module.franchise.commission.ExternalHandoverService;
+import cn.iocoder.yudao.module.franchise.commission.controller.admin.DirectCustomerHandoverController;
+import cn.iocoder.yudao.module.franchise.engineering.EngineeringProjectContextAdapter;
+import cn.iocoder.yudao.module.franchise.sales.SaleContractQueryAdapter;
+import cn.iocoder.yudao.module.franchise.sales.SaleContractService;
+import cn.iocoder.yudao.module.franchise.sales.UnifiedStageAccountAdapter;
 import cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort;
 import cn.iocoder.yudao.module.franchise.crm.CrmOrgScope;
 import cn.iocoder.yudao.module.franchise.crm.CustomerSchemeAdapter;
@@ -66,6 +76,8 @@ import static org.mockito.Mockito.when;
 /** Real PG, upload scanning, accepted bytes and permission rechecks. Storage alone is an in-memory fixture. */
 @Import({LeadService.class, CustomerService.class, CrmOrgScope.class, FranchiseCommands.class, CommandLogImpl.class,
         SaleQuoteService.class, SaleRequirementService.class, SalesAccess.class, CustomerSchemeAdapter.class,
+        DirectCustomerHandoverService.class, ExternalHandoverAccess.class, ExternalHandoverService.class,
+        EngineeringProjectContextAdapter.class, SaleContractQueryAdapter.class, UnifiedStageAccountAdapter.class,
         StaffProfileService.class, StaffProfileController.class,
         CustomerWorkflowService.class, CustomerWorkflowReadService.class, CustomerWorkflowAssetPolicy.class,CustomerWorkflowSupplementService.class,
         cn.iocoder.yudao.module.franchise.sales.SaleWorkflowFactsAdapter.class,cn.iocoder.yudao.module.franchise.engineering.EngWorkflowFactsAdapter.class,
@@ -83,6 +95,11 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
     @Resource CustomerService customers;
     @Resource SaleQuoteService quotes;
     @Resource StaffProfileController profiles;
+    @Resource DirectCustomerHandoverService direct;
+    // This read-only bridge uses the production contract, payment, directory and authorization queries.
+    @MockitoBean ExternalCommissionService externalCommands;
+    @MockitoBean EngineeringPort engineeringCommands;
+    @MockitoBean SaleContractService contractCommands;
     @MockitoBean StaffProfileStore profileStore;
     @Resource MemoryStorage storage;
     private PostSnapshot sales, colleague, lead, boss, other;
@@ -252,7 +269,7 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
         var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
                 new CustomerWorkflowController(workflow,currentPost), new CustomerWorkflowSupplementController(supplements,currentPost),
                 new CustomerController(customers,currentPost,directory), new CustomerWorkflowQuotesController(quotes,currentPost),
-                profiles)
+                profiles, new DirectCustomerHandoverController(direct,currentPost))
                 .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(json)).build();
         var actors=Map.of("sales",sales,"readonly",boss,"otherPost",other);
         Map<String,Object> input=new java.util.LinkedHashMap<>();

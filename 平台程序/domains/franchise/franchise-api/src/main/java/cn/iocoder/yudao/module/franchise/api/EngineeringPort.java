@@ -18,15 +18,16 @@ public interface EngineeringPort {
 
     long receiveFromHandover(PostSnapshot post, HandoverProject command);
 
-    /**
-     * @param sourceRef        finance 应付幂等源（engineering-payable:{projectId}:{supplyId}，F9）
-     * @param projectId        关联业务侧项目 id（finance payable.project_id）
-     * @param amountCents      应付总额=单价×数量+运费（分）
-     */
-    record HandoverProject(long commissionId, Long customerId, String customerName, String city, String phone,
+    /** 从客户已签约的直接移交包建档；sourceId 是本客户的首个包编号。 */
+    long receiveFromCustomerHandover(PostSnapshot post, HandoverProject command);
+
+    /** 按调用的方法区分来源：委托编号或客户直接移交的首包编号。 */
+    record HandoverProject(long sourceId, Long customerId, String customerName, String city, String phone,
                            BigDecimal area, Integer floors, long managerUserId,
                            String drawingVersion, String drawingFile, List<HandoverDocument> documents,
                            String note, Long saleContractId, String frozenSchemeVersion) {
+        /** 旧委托调用方使用的来源名称。 */
+        public long commissionId() { return sourceId; }
     }
 
     /** fileRef=JSON 引用（{name,url}），由 commission 移交包原样带入 */

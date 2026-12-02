@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
@@ -104,7 +105,7 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         when(accounts.requireServiceAccount(anyLong())).thenReturn(5001L);
         when(assets.validateReference(any(), anyLong(), anySet())).thenAnswer(invocation -> {
             AssetAccessPort.Actor actor = invocation.getArgument(0);
-            return actor.orgId() == store.orgId() && (long) invocation.getArgument(1) == 9001L;
+            return actor.orgId() == store.orgId() && java.util.Set.of(9001L,9003L).contains((long) invocation.getArgument(1));
         });
     }
     @AfterEach void clearTenant() { TenantContextHolder.clear(); }
@@ -159,7 +160,7 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         // Formal quotation still follows its own source/evidence and explicit completion command.
         View quoted = as(sales, () -> workflow.save(sales, id, "QUOTATION",
                 new SaveCommand(0, today(), "已说明正式报价",
-                        Map.of("quoteId", "1234567890123456789", "communicated", true, "result", "客户已收到正式报价"), List.of()), "formal-quote"));
+                        Map.of("quoteId", "1234567890123456789", "communicated", true, "result", "客户已收到正式报价", "designFileAssetId","9003","quoteFileAssetId","9001"), List.of()), "formal-quote"));
         assertThat(quoted.steps().get(5).status()).isNotEqualTo("COMPLETED");
         assertThat(quoted.steps().get(5).fields()).containsEntry("quoteId", "1234567890123456789");
         View completed = as(sales, () -> workflow.complete(sales, id, "QUOTATION", quoted.revision(), "formal-quote-complete"));
@@ -271,6 +272,88 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void correctionRollsBackAllEventsAndCanRetryWithTheSameKey() {
+        long id = customer();
+        String code = "MEASUREMENT";
+        var fields = Map.<String,Object>of("address","原宅基地","measurer","陈工","width","12","depth","15","area","180","checked",true);
+        var attachments = List.of(new Attachment("9001","测量原件"));
+        as(sales, () -> workflow.save(sales,id,code,new SaveCommand(0,today(),"原记录",fields,attachments),"measure"));
+        var original = as(sales, () -> workflow.complete(sales,id,code,1,"complete"));
+        var invalid = new CorrectCommand("现场复核",new SaveCommand(2,today(),"更正",fields,List.of()),true);
+        failure(400, () -> as(sales, () -> workflow.correct(sales,id,code,invalid,"correct")));
+        var afterFailure = as(sales, () -> workflow.get(sales,id));
+        assertThat(afterFailure.revision()).isEqualTo(original.revision());
+        assertThat(afterFailure.steps().get(4)).isEqualTo(original.steps().get(4));
+        assertThat(afterFailure.events()).isEqualTo(original.events());
+
+        var changed = new java.util.TreeMap<>(fields);
+        changed.put("orientation","东南");
+        var update = new CorrectCommand("现场复核",new SaveCommand(2,today(),"补充朝向",changed,attachments),true);
+        var applied = as(sales, () -> workflow.correct(sales,id,code,update,"correct"));
+        assertThat(applied.revision()).isEqualTo(5);
+        assertThat(applied.completedCount()).isOne();
+        assertThat(applied.steps().get(4).fields()).containsEntry("orientation","东南");
+        assertThat(applied.events()).extracting(RecordView::type).containsExactly("COMPLETE","SAVE","REOPEN","COMPLETE","SAVE");
+        assertThat(applied.events().get(1).note()).isEqualTo("补充朝向");
+        assertThat(applied.events().get(2).note()).isEqualTo("现场复核");
+        assertThat(applied.events().get(4).note()).isEqualTo("原记录");
+        assertThat(as(sales, () -> workflow.correct(sales,id,code,update,"correct")).revision()).isEqualTo(5);
+        failure(409, () -> as(sales, () -> workflow.correct(sales,id,code,update,"outdated")));
+        failure(1_099_000_000, () -> as(sales, () -> workflow.correct(sales,id,code,new CorrectCommand("另一原因",update.save(),false),"correct")));
+    }
+
+    @Test
+    void simultaneousCorrectionsOfOneRevisionCommitOnlyOneReplacement() throws Exception {
+        long id=customer();
+        as(sales, () -> workflow.save(sales,id,"INVITATION",invitation(0),"invite"));
+        as(sales, () -> workflow.complete(sales,id,"INVITATION",1,"complete"));
+        var start=new CountDownLatch(1);
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var attempts=new java.util.ArrayList<Future<Boolean>>();
+            for (String reason : List.of("第一次更正","第二次更正")) {
+                attempts.add(pool.submit(() -> {
+                    TenantContextHolder.setTenantId(tenant);
+                    try {
+                        assertThat(start.await(5,TimeUnit.SECONDS)).isTrue();
+                        as(sales, () -> workflow.correct(sales,id,"INVITATION",new CorrectCommand(reason,invitation(2),true),reason));
+                        return true;
+                    } catch (ServiceException stale) {
+                        assertThat(stale.getCode()).isEqualTo(409);
+                        return false;
+                    } finally { currentPost.clear(); TenantContextHolder.clear(); }
+                }));
+            }
+            start.countDown();
+            assertThat(List.of(attempts.get(0).get(10,TimeUnit.SECONDS),attempts.get(1).get(10,TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true,false);
+            var finalView=as(sales, () -> workflow.get(sales,id));
+            assertThat(finalView.revision()).isEqualTo(5);
+            assertThat(finalView.completedCount()).isOne();
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void correctionCanSaveAnExplicitDraftWithoutLosingSkippedVisitFiles() {
+        long id=customer();
+        var draft = new SaveCommand(0,today(),"原草稿",Map.of("siteName","客户选定的现场"),List.of(new Attachment("9001","原计划")));
+        as(sales, () -> workflow.save(sales,id,"SITE_VISIT",draft,"visit"));
+        var skipped=as(sales, () -> workflow.skipVisit(sales,id,new SkipVisitCommand(1,"客户暂不参观"),"skip"));
+        assertThat(skipped.steps().get(3).attachments()).isEmpty();
+        assertThatThrownBy(() -> as(boss, () -> workflow.correctionForm(boss,id,"SITE_VISIT"))).isInstanceOf(ServiceException.class);
+        var form=as(sales, () -> workflow.correctionForm(sales,id,"SITE_VISIT"));
+        assertThat(form.revision()).isEqualTo(skipped.revision());
+        assertThat(form.fields()).isEqualTo(draft.fields());
+        assertThat(form.note()).isEqualTo(draft.note());
+        assertThat(form.attachments()).isEqualTo(draft.attachments());
+        assertThat(as(sales, () -> workflow.get(sales,id)).steps().get(3).status()).isEqualTo("SKIPPED");
+        var rescheduled=as(sales, () -> workflow.correct(sales,id,"SITE_VISIT",new CorrectCommand("客户重新预约",form,false),"reschedule"));
+        assertThat(rescheduled.revision()).isEqualTo(4);
+        assertThat(rescheduled.steps().get(3).status()).isEqualTo("DRAFT");
+        assertThat(rescheduled.steps().get(3).attachments()).isEqualTo(draft.attachments());
+    }
+
+    @Test
     void legacyQuotationSaveCannotSilentlyRemoveALinkedFormalQuote() {
         long id = customer();
         String quoteId = "1234567890123456789";
@@ -369,7 +452,7 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         View draft = as(sales, () -> workflow.save(sales, id, "INVITATION", pending, "pending"));
         assertThat(draft.steps().get(0).canComplete()).isFalse();
         failure(400, () -> as(sales, () -> workflow.complete(sales, id, "INVITATION", 1, "bad-complete")));
-        var quote = Map.<String, Object>of("amountCents", "12000000", "scope", "主体土建", "versionLabel", "V1", "communicated", true, "result", "客户接受");
+        var quote = Map.<String, Object>of("amountCents", "12000000", "scope", "主体土建", "versionLabel", "V1", "communicated", true, "result", "客户接受", "designFileAssetId","9003");
         failure(400, () -> as(sales, () -> workflow.save(sales, id, "QUOTATION",
                 new SaveCommand(1, today(), "报价", quote, List.of(new Attachment("9002", "别店报价.pdf"))), "bad-file")));
         assertThat(as(sales, () -> workflow.get(sales, id)).revision()).isEqualTo(1);

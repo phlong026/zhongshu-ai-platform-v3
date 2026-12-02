@@ -10,5 +10,8 @@ public interface CommissionDeliverableAccessPort {
         public boolean external() { return name().startsWith("EXT_"); }
     }
     record DeliverableRef(long assetId, long ownerOrgId, long commissionId, int dispatchSeq, Slot slot) { }
+    default void requireBusinessMaterial(PostSnapshot actor, long commissionId, int version, String stepCode, long assetId) {
+        throw new IllegalArgumentException("业务移交目录授权未配置");
+    }
     DeliverableRef requireReadable(PostSnapshot actor, long commissionId, int dispatchSeq, Slot slot);
 }

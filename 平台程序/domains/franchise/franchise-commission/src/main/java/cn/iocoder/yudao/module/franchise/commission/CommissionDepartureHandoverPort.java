@@ -4,6 +4,7 @@ import cn.iocoder.yudao.module.franchise.org.FranchiseRoles;
 import cn.iocoder.yudao.module.franchise.commission.enums.FranchiseCommissionErrorCodes;
 import cn.iocoder.yudao.module.platform.org.DepartureHandoverPort;
 import cn.iocoder.yudao.module.platform.org.StaffPostService;
+import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -28,21 +29,26 @@ public class CommissionDepartureHandoverPort implements DepartureHandoverPort {
             AND h.version = c.handover_version
             """;
 
+    private static final String DIRECT_PENDING = "h.company_id=:org AND h.manager_user_id=:from AND h.status='PENDING'";
     private final NamedParameterJdbcTemplate jdbc;
     private final StaffPostService staffPosts;
 
-    public CommissionDepartureHandoverPort(JdbcTemplate jdbc, StaffPostService staffPosts) {
+    private final SystemDirectory directory;
+
+    public CommissionDepartureHandoverPort(JdbcTemplate jdbc, StaffPostService staffPosts, SystemDirectory directory) {
         this.jdbc = new NamedParameterJdbcTemplate(jdbc);
         this.staffPosts = staffPosts;
+        this.directory = directory;
     }
 
     @Override public String domain() { return "franchise-commission"; }
-    @Override public String label() { return "设计委托"; }
+    @Override public String label() { return "工程移交"; }
 
     @Override
     public long scanInFlight(long fromUserId, long orgId) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM fr_commission_handover h "
-                + "JOIN fr_commission c ON c.id = h.commission_id WHERE " + CURRENT,
+        return jdbc.queryForObject("SELECT (SELECT COUNT(*) FROM fr_commission_handover h "
+                + "JOIN fr_commission c ON c.id = h.commission_id WHERE " + CURRENT + ")"
+                + " + (SELECT COUNT(*) FROM fr_customer_engineering_handover h WHERE " + DIRECT_PENDING + ")",
                 args(fromUserId, orgId), Long.class);
     }
 
@@ -64,11 +70,12 @@ public class CommissionDepartureHandoverPort implements DepartureHandoverPort {
     public int bulkTransfer(long fromUserId, long toUserId, long orgId, long operatorUserId) {
         var params = args(fromUserId, orgId).addValue("to", toUserId);
         try {
+            int directCount = transferDirect(params, toUserId);
             // 与接收/退回的 h → c 写入顺序一致；有并发办理时回滚重试，不与其它路径互等。
             List<Long> ids = jdbc.queryForList("SELECT h.id FROM fr_commission_handover h "
                     + "JOIN fr_commission c ON c.id = h.commission_id WHERE " + CURRENT
                     + " ORDER BY h.id FOR UPDATE OF h NOWAIT", params, Long.class);
-            if (ids.isEmpty()) return 0;
+            if (ids.isEmpty()) return directCount;
             params.addValue("ids", ids);
             jdbc.queryForList("SELECT c.id FROM fr_commission c JOIN fr_commission_handover h "
                     + "ON h.commission_id = c.id WHERE h.id IN (:ids) AND c.company_id = :org "
@@ -81,7 +88,7 @@ public class CommissionDepartureHandoverPort implements DepartureHandoverPort {
                 throw exception(FranchiseCommissionErrorCodes.HANDOVER_TARGET_INVALID);
             }
             // 两行已锁定后重核当前版本；revision 推进使锁前打开的接收表单不能覆盖新责任。
-            return jdbc.update("""
+            return directCount + jdbc.update("""
                     WITH moved AS (
                         UPDATE fr_commission_handover h SET manager_user_id = :to
                         FROM fr_commission c
@@ -95,6 +102,24 @@ public class CommissionDepartureHandoverPort implements DepartureHandoverPort {
         } catch (PessimisticLockingFailureException conflict) {
             throw exception(HANDOVER_TRANSFER_INCOMPLETE);
         }
+    }
+
+    private int transferDirect(MapSqlParameterSource params, long receiver) {
+        // A direct decision locks the customer first. NOWAIT leaves the departure transaction retryable.
+        List<Long> ids = jdbc.queryForList("SELECT h.id FROM fr_customer_engineering_handover h "
+                + "JOIN fr_customer c ON c.id=h.customer_id AND c.company_id=h.company_id WHERE " + DIRECT_PENDING
+                + " ORDER BY c.id FOR UPDATE OF c,h NOWAIT", params, Long.class);
+        if (ids.isEmpty()) return 0;
+        params.addValue("directIds", ids);
+        boolean selfApproval = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 "
+                + "FROM fr_customer_engineering_handover WHERE id IN (:directIds) AND submitted_by=:to)", params, Boolean.class));
+        if (selfApproval) throw exception(FranchiseCommissionErrorCodes.HANDOVER_TARGET_INVALID);
+        var target = directory.usersByIds(List.of(receiver)).stream()
+                .filter(user -> user.userId() == receiver && user.active()).findFirst()
+                .orElseThrow(() -> exception(HANDOVER_TARGET_ROLE_MISMATCH));
+        params.addValue("targetName", target.name() == null ? "" : target.name());
+        return jdbc.update("UPDATE fr_customer_engineering_handover h SET manager_user_id=:to, manager_name=:targetName, "
+                + "revision=revision+1 WHERE h.id IN (:directIds) AND " + DIRECT_PENDING, params);
     }
 
     private static MapSqlParameterSource args(long fromUserId, long orgId) {

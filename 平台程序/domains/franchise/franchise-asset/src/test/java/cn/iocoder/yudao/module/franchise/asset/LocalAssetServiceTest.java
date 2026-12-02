@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.asset;
 
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor;
+import cn.iocoder.yudao.module.franchise.api.AssetVisibilityPort;
 import cn.iocoder.yudao.module.franchise.api.CommissionDeliverableAccessPort;
 import cn.iocoder.yudao.module.franchise.api.CommissionDeliverableAccessPort.Slot;
 import cn.iocoder.yudao.module.franchise.api.HeadquartersDocumentAccessPort;
@@ -40,6 +41,7 @@ class LocalAssetServiceTest {
     private LocalAssetService service;
     private CommissionDeliverableAccessPort.DeliverableRef scopedRef;
     private boolean scopeAllowed;
+    private long businessMaterialId;
     private boolean ownerMappingActive;
 
     @Test
@@ -191,6 +193,8 @@ class LocalAssetServiceTest {
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/franchise-asset/V20261125.1041__business_document_assets.sql")).execute(ds);
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/franchise-asset/V20261125.1043__workflow_download_scope.sql")).execute(ds);
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/franchise-asset/V20261125.1046__contract_download_scope.sql")).execute(ds);
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/franchise-asset/V20261202.1311__handover_business_tickets.sql")).execute(ds);
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/franchise-asset/V20261202.1315__customer_handover_material_tickets.sql")).execute(ds);
         jdbc.execute("CREATE TABLE pf_org_unit (dept_id BIGINT,org_id BIGINT,kind VARCHAR(8),status VARCHAR(16))");
         jdbc.execute("CREATE TABLE system_dept (id BIGINT,tenant_id BIGINT,status INT,deleted INT)");
         jdbc.update("INSERT INTO pf_org_unit VALUES (33,33,'ORG','ACTIVE')");
@@ -214,10 +218,16 @@ class LocalAssetServiceTest {
                         if (tenant != 1 || org != 33 || !ownerMappingActive) throw new ServiceAccountInactiveException(org);
                         return 777;
                     }
-                }, (actor, commission, seq, slot) -> {
-                    if (!scopeAllowed || commission != 42 || seq != 1 || scopedRef == null || slot != scopedRef.slot())
-                        throw new IllegalArgumentException("无权查看委托文件");
-                    return scopedRef;
+                }, new CommissionDeliverableAccessPort() {
+                    public DeliverableRef requireReadable(PostSnapshot actor, long commission, int seq, Slot slot) {
+                        if (!scopeAllowed || commission != 42 || seq != 1 || scopedRef == null || slot != scopedRef.slot())
+                            throw new IllegalArgumentException("无权查看委托文件");
+                        return scopedRef;
+                    }
+                    public void requireBusinessMaterial(PostSnapshot actor, long commission, int version, String step, long assetId) {
+                        if (!scopeAllowed || commission != 42 || version != 2 || !"QUOTATION".equals(step) || assetId != businessMaterialId)
+                            throw new IllegalArgumentException("无权查看本版本资料");
+                    }
                 });
     }
 
@@ -443,6 +453,68 @@ class LocalAssetServiceTest {
     }
 
     private static String tokenOf(String url) { return url.substring(url.indexOf("token=") + 6); }
+
+    @Test
+    void directCustomerFileIsBoundToFrozenVersionAndReauthorizedWhileReading() throws Exception {
+        current = new PostSnapshot(11, 22, 33, "store", "sales", null, false, Set.of());
+        service.setVisibilityPolicies(java.util.List.of(new AssetVisibilityPort() {
+            public boolean supports(String type) { return "BUSINESS_DOCUMENT".equals(type); }
+            public void requireReadable(long tenant, Actor actor, long id) {
+                if (!"sales".equals(current.roleCode())) throw new IllegalArgumentException("该岗位不能直接读取业务原件");
+            }
+        }));
+        var upload = service.createUploadTicket(ACTOR, "BUSINESS_DOCUMENT", "application/pdf", PDF.length, sha(PDF));
+        long assetId = upload.assetId();
+        service.receiveUpload(ACTOR, assetId, tokenOf(upload.uploadUrl()), new ByteArrayInputStream(PDF));
+        service.completeUpload(ACTOR, assetId);
+
+        current = new PostSnapshot(11, 22, 33, "store", "engineer", null, false, Set.of());
+        assertThatThrownBy(() -> service.createDownloadUrl(ACTOR, assetId)).isInstanceOf(RuntimeException.class);
+        scopeAllowed = true;
+        service.setCustomerHandovers((actor,customerId,version,step,id) -> {
+            if (!scopeAllowed || customerId != 43 || version != 2 || !"QUOTATION".equals(step) || id != assetId)
+                throw new IllegalArgumentException("无权读取本版资料");
+        });
+        assertThatThrownBy(() -> service.createCustomerHandoverMaterialDownloadUrl(ACTOR, 42, 2, "QUOTATION", assetId)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.createCustomerHandoverMaterialDownloadUrl(ACTOR, 43, 1, "QUOTATION", assetId)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.createCustomerHandoverMaterialDownloadUrl(ACTOR, 43, 2, "HOUSE_SELECTION", assetId)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.createCustomerHandoverMaterialDownloadUrl(ACTOR, 43, 2, "QUOTATION", assetId + 1)).isInstanceOf(IllegalArgumentException.class);
+        String token = tokenOf(service.createCustomerHandoverMaterialDownloadUrl(ACTOR, 43, 2, "QUOTATION", assetId).downloadUrl());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fr_asset_download_ticket WHERE scope_customer_id=43 AND scope_handover_version=2"
+                + " AND scope_workflow_step='QUOTATION' AND scope_commission_id IS NULL", Integer.class)).isEqualTo(1);
+        assertThat(service.readDownload(ACTOR, assetId, token).bytes()).isEqualTo(PDF);
+        assertThatThrownBy(() -> service.readDownload(ACTOR, assetId, token)).isInstanceOf(RuntimeException.class);
+        String revoked = tokenOf(service.createCustomerHandoverMaterialDownloadUrl(ACTOR, 43, 2, "QUOTATION", assetId).downloadUrl());
+        storage.onGet = () -> scopeAllowed = false;
+        assertThatThrownBy(() -> service.readDownload(ACTOR, assetId, revoked)).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void frozenBusinessFileRequiresExactVersionStepAndAssetEvenDuringRead() throws Exception {
+        current = new PostSnapshot(11, 22, 33, "store", "sales", null, false, Set.of());
+        service.setVisibilityPolicies(java.util.List.of(new AssetVisibilityPort() {
+            public boolean supports(String type) { return "BUSINESS_DOCUMENT".equals(type); }
+            public void requireReadable(long tenant, Actor actor, long assetId) {
+                if (!"sales".equals(current.roleCode())) throw new IllegalArgumentException("无权直接读取本客户原件");
+            }
+        }));
+        var upload = service.createUploadTicket(ACTOR, "BUSINESS_DOCUMENT", "application/pdf", PDF.length, sha(PDF));
+        businessMaterialId = upload.assetId();
+        service.receiveUpload(ACTOR, businessMaterialId, tokenOf(upload.uploadUrl()), new ByteArrayInputStream(PDF));
+        service.completeUpload(ACTOR, businessMaterialId);
+        current = new PostSnapshot(11, 22, 33, "store", "engineer", null, false, Set.of());
+        scopeAllowed = true;
+        assertThatThrownBy(() -> service.createDownloadUrl(ACTOR, businessMaterialId)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> service.createHandoverMaterialDownloadUrl(ACTOR, 42, 1, "QUOTATION", businessMaterialId)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> service.createHandoverMaterialDownloadUrl(ACTOR, 42, 2, "SITE_VISIT", businessMaterialId)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> service.createHandoverMaterialDownloadUrl(ACTOR, 42, 2, "QUOTATION", businessMaterialId + 1)).isInstanceOf(RuntimeException.class);
+        var url = service.createHandoverMaterialDownloadUrl(ACTOR, 42, 2, "QUOTATION", businessMaterialId).downloadUrl();
+        assertThat(service.readDownload(ACTOR, businessMaterialId, tokenOf(url)).bytes()).isEqualTo(PDF);
+        assertThatThrownBy(() -> service.readDownload(ACTOR, businessMaterialId, tokenOf(url))).isInstanceOf(RuntimeException.class);
+        var second = service.createHandoverMaterialDownloadUrl(ACTOR, 42, 2, "QUOTATION", businessMaterialId).downloadUrl();
+        storage.onGet = () -> scopeAllowed = false;
+        assertThatThrownBy(() -> service.readDownload(ACTOR, businessMaterialId, tokenOf(second))).isInstanceOf(RuntimeException.class);
+    }
 
     @Test
     void headquartersGetsOnlyReferencedAcceptedBytesWithoutCreatingAnExternalUrlOrStoreIdentity() throws Exception {

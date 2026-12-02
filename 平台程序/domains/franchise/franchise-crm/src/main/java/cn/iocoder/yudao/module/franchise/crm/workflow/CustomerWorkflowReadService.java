@@ -215,6 +215,10 @@ public class CustomerWorkflowReadService {
                     List<String> errors = CustomerWorkflowRules.missing(code, row == null ? null : row.occurredOn(),
                             row == null ? Map.of() : row.fields(), row == null ? List.of() : row.attachments());
                     boolean completed = row != null && "COMPLETED".equals(row.status());
+                    if (code == Step.QUOTATION && !completed) {
+                        errors=new ArrayList<>(errors);
+                        errors.addAll(deliveryFiles(rows.get(Step.HOUSE_SELECTION.name()),row).missing());
+                    }
                     steps.add(new StepView(code.name(), code.label, code.ordinal() + 1, row == null ? "TODO" : row.status(),
                             row == null ? 0 : row.revision(), row == null ? null : row.occurredOn(), row == null ? "" : row.note(),
                             row == null ? Map.of() : row.fields(), row == null ? List.of() : row.attachments(), row == null ? null : row.completedAt(),
@@ -333,5 +337,10 @@ public class CustomerWorkflowReadService {
         return tenant;
     }
     static String placeholders(int size) { return String.join(",", java.util.Collections.nCopies(size, "?")); }
+    static CustomerWorkflowRules.DeliveryFiles deliveryFiles(StepRow selection,StepRow quotation) {
+        boolean confirmed=selection!=null && "COMPLETED".equals(selection.status());
+        return CustomerWorkflowRules.deliveryFiles(confirmed?selection.fields():Map.of(),confirmed?selection.attachments():List.of(),
+                quotation==null?Map.of():quotation.fields(),quotation==null?List.of():quotation.attachments());
+    }
     static ServiceException missing() { return new ServiceException(404, "客户流程不存在或无权查看"); }
 }

@@ -51,6 +51,14 @@ public interface AssetAccessPort {
         throw new IllegalArgumentException("客户节点资料访问未配置");
     }
 
+    default DownloadUrlView createHandoverMaterialDownloadUrl(Actor actor, long commissionId, int version, String stepCode, long assetId) {
+        throw new IllegalArgumentException("业务移交目录文件访问未配置");
+    }
+
+    default DownloadUrlView createCustomerHandoverMaterialDownloadUrl(Actor actor, long customerId, int version, String stepCode, long assetId) {
+        throw new IllegalArgumentException("客户工程移交文件访问未配置");
+    }
+
     /** 独立 B 的委托成果范围票据；属主从不可变下发清单派生，禁止客户端指定。 */
     default DownloadUrlView createCommissionDownloadUrl(Actor actor, long commissionId, int dispatchSeq,
                                                        CommissionDeliverableAccessPort.Slot slot) {

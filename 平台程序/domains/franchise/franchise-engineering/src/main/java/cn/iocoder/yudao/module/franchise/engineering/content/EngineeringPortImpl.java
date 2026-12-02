@@ -23,6 +23,15 @@ public class EngineeringPortImpl implements EngineeringPort {
 
     @Override
     public long receiveFromHandover(PostSnapshot post, HandoverProject command) {
+        return receive(post, command, false);
+    }
+
+    @Override
+    public long receiveFromCustomerHandover(PostSnapshot post, HandoverProject command) {
+        return receive(post, command, true);
+    }
+
+    private long receive(PostSnapshot post, HandoverProject command, boolean customerHandover) {
         List<Map<String, String>> documentRows = new ArrayList<>();
         for (HandoverDocument doc : command.documents()) {
             documentRows.add(Map.of(
@@ -32,7 +41,7 @@ public class EngineeringPortImpl implements EngineeringPort {
                     "version", doc.version() == null ? "" : doc.version()));
         }
         // M06-T03：统一合同关联与冻结方案版本透传至工程档案
-        return projects.receiveFromHandover(post, command.commissionId(), command.customerId(),
+        return projects.receiveFromHandoverSource(post, customerHandover, command.sourceId(), command.customerId(),
                 command.customerName(), command.city(), command.phone(), command.area(), command.floors(),
                 command.managerUserId(), command.drawingVersion(), command.drawingFile(), documentRows,
                 command.saleContractId(), command.frozenSchemeVersion());
