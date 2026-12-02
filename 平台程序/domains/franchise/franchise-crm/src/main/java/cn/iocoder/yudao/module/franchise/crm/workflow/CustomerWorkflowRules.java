@@ -48,6 +48,7 @@ public final class CustomerWorkflowRules {
         boolean linkedQuote = step == Step.QUOTATION && present(source, "quoteId");
         for (var entry : source.entrySet()) {
             String key = entry.getKey();
+            if (step==Step.QUOTATION && ("designFileOrigin".equals(key)||"quoteFileOrigin".equals(key))) continue;
             if (!FIELDS.get(step).contains(key)) throw invalid("不支持的步骤字段：" + key);
             if (linkedQuote && QUOTE_SNAPSHOT_FIELDS.contains(key)) continue;
             Object value = entry.getValue();

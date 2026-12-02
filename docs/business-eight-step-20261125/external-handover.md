@@ -2,6 +2,8 @@
 
 ## 接口与页面
 
+客户直交使用 `GET /franchise/customers/{id}/engineering-handover`。可办理的业务岗位可提前请求同路径的 `/receivers`，即使资料尚待补齐。详情中的 `missingItems` 提供缺项的 `code,stepCode,message`，原 `missing` 文本列表可供现有客户端使用。设计和报价原件同时给出本次 `versionLabel` 及 `originStepCode,originSource,originVersionLabel`。正式提交继续核对接收人、资料完整性和当次资料版本。提交后按冻结包展示原件，合同凭证更正后的历史原件继续核验原合同关联及读取权限。
+
 新页面 `/pages/external-handover/index?commissionId=...`。保留旧移交历史入口；EXTERNAL 委托不能调用旧 packet-submit / packet-return / packet-receive 命令。
 
 全部接口的基址为 `/franchise/commissions/{commissionId}/external-handover`，使用当前登录租户、公司、岗位。ID 为不透明十进制字符串，revision/version 为数值，日期 `YYYY-MM-DD`。所有业务写操作必须有 `Idempotency-Key`；结果未知时保留原请求与原键，不重传旧的一次性上传 PUT。

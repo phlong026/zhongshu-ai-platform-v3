@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.franchise.commission;
 
 import cn.iocoder.yudao.module.franchise.api.CommissionDeliverableAccessPort;
+import cn.iocoder.yudao.module.franchise.api.ContractDocumentAccessPort;
 import cn.iocoder.yudao.module.franchise.api.EngineeringProjectContextPort;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.commission.dal.*;
@@ -11,6 +12,7 @@ import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.org.StaffPostService;
 import cn.iocoder.yudao.module.platform.org.SystemDirectory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import java.util.List;
@@ -26,9 +28,11 @@ public class ExternalHandoverAccess {
     private final StaffPostService staff;
     private final SystemDirectory directory;
     private final EngineeringProjectContextPort engineering;
+    private final ObjectProvider<ContractDocumentAccessPort> contractDocuments;
     public ExternalHandoverAccess(JdbcTemplate jdbc, CurrentPost posts, StaffPostService staff, SystemDirectory directory,
-            EngineeringProjectContextPort engineering) {
+            EngineeringProjectContextPort engineering, ObjectProvider<ContractDocumentAccessPort> contractDocuments) {
         this.jdbc=jdbc; this.posts=posts; this.staff=staff; this.directory=directory; this.engineering=engineering;
+        this.contractDocuments=contractDocuments;
     }
     record Subject(CommissionDO commission, CustomerDO customer) { }
 
@@ -116,16 +120,20 @@ public class ExternalHandoverAccess {
 
     void requireFrozenSource(PostSnapshot actor,long customerId,Long commissionId,ExternalHandoverModel.BusinessMaterials materials,
                              String stepCode,long assetId) {
-        var section = materials.sections().stream().filter(item -> item.code().equals(stepCode)
-                && item.files().stream().anyMatch(file -> file.assetId().equals(Long.toString(assetId))))
+        if (materials == null || materials.sections() == null) throw exception(RESOURCE_FORBIDDEN);
+        String expectedAsset = Long.toString(assetId);
+        var section = materials.sections().stream().filter(item -> item != null && Objects.equals(item.code(),stepCode)
+                && item.files() != null && item.files().stream().anyMatch(file -> file != null && expectedAsset.equals(file.assetId())))
                 .findFirst().orElseThrow(() -> exception(RESOURCE_FORBIDDEN));
-        long source = Long.parseLong(section.recordId());
+        long source;
+        try { source = Long.parseLong(section.recordId()); }
+        catch (NumberFormatException invalidRecord) { throw exception(RESOURCE_FORBIDDEN); }
         boolean valid;
         if ("CONTRACT".equals(stepCode)) {
-            valid = Boolean.TRUE.equals(jdbc.queryForObject("""
-                    SELECT EXISTS(SELECT 1 FROM fr_sale_contract
-                    WHERE id=? AND company_id=? AND customer_id=? AND asset_id=? AND NOT deleted)
-                    """,Boolean.class,source,actor.orgId(),customerId,assetId));
+            var documents = contractDocuments.getIfAvailable();
+            if (documents == null) throw exception(RESOURCE_FORBIDDEN);
+            documents.requireFrozenReference(actor,customerId,source,assetId);
+            return;
         } else if ("SUPPLEMENT".equals(stepCode)) {
             valid = Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT EXISTS(SELECT 1 FROM fr_customer_step_supplement

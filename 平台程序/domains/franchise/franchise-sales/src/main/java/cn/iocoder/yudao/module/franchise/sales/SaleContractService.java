@@ -54,6 +54,8 @@ public class SaleContractService {
      * M06-T04 三期合同命令：三期金额由合同约定（不设固定比例），Σ三期=totalCents；
      * baseDoneCents/capDoneCents 允许 0=未约定（期行照建，余额自然为 0）。
      */
+    public static final long INITIAL_CONTRACT_REVISION = 1L;
+
     public record ContractCommand(long customerId, long totalCents, long signAfterCents,
                                   long baseDoneCents, long capDoneCents,
                                   LocalDate signedDate, Long assetId, Long requirementId,
@@ -166,7 +168,7 @@ public class SaleContractService {
                 .setPaymentPlanVersion(1)
                 .setPaymentPlanMode(customPlan == null ? "LEGACY" : "CUSTOM")
                 .setSignedDate(cmd.signedDate()).setAssetId(cmd.assetId())
-                .setStatus(STATUS_WAIT_SIGN).setRequirementId(cmd.requirementId())
+                .setStatus(STATUS_WAIT_SIGN).setRevision(INITIAL_CONTRACT_REVISION).setRequirementId(cmd.requirementId())
                 .setAuthorUserId(post.userId());
         contracts.insert(contract);
         if (customPlan == null) createStages(post, contract, cmd);

@@ -47,7 +47,9 @@ public class DirectCustomerHandoverService implements CustomerHandoverMaterialAc
 
     private record Row(long id,long revision,Long project,Packet packet,java.math.BigDecimal area,Integer floors) {}
     private record Mutation(String action,long customer,long post,Object input) {}
-    private record Review(Frozen frozen,List<String> missing) {}
+    private record Review(Frozen frozen,List<MissingItem> missingItems) {
+        List<String> missing() { return missingItems.stream().map(MissingItem::message).toList(); }
+    }
     private record Evidence(Map<String,Object> fields,List<Attachment> files) {}
     private static final TypeReference<Map<String,Object>> FIELDS = new TypeReference<>() {};
 
@@ -69,7 +71,7 @@ public class DirectCustomerHandoverService implements CustomerHandoverMaterialAc
                 writable && review.missing().isEmpty(),canDecide(actor,current),
                 review==null?List.of():review.missing(),frozen==null?null:frozen.businessMaterials(),
                 frozen==null?List.of():frozen.designFiles(),frozen==null?List.of():frozen.quoteFiles(),
-                frozen==null?null:frozen.paymentPlan(),current==null?null:current.packet(),history);
+                frozen==null?null:frozen.paymentPlan(),current==null?null:current.packet(),history,review==null?List.of():review.missingItems());
     }
 
     @Transactional(readOnly=true)
@@ -203,18 +205,30 @@ public class DirectCustomerHandoverService implements CustomerHandoverMaterialAc
         var floors=survey.get("floors")==null?null:Integer.valueOf(survey.get("floors").toString());
         var delivery=CustomerWorkflowRules.deliveryFiles(scheme.fields(),scheme.files(),quoted.fields(),quoted.files());
         var designStep=quoted.fields().get("designFileAssetId")==null?"HOUSE_SELECTION":"QUOTATION";
-        var design=delivery.design().stream().map(f->new SourceFile(f.assetId(),f.title(),designStep)).toList();
-        var quote=delivery.quote().stream().map(f->new SourceFile(f.assetId(),f.title(),"QUOTATION")).toList();
-        var missing=new ArrayList<>(delivery.missing());
+        String designVersion=Objects.toString(("HOUSE_SELECTION".equals(designStep)?scheme:quoted).fields().get("versionLabel"),"");
+        String quoteVersion=Objects.toString(quoted.fields().get("versionLabel"),"");
+        var design=delivery.design().stream().map(f->sourceFile(f,designStep,designVersion,quoted.fields().get("designFileOrigin"))).toList();
+        var quote=delivery.quote().stream().map(f->sourceFile(f,"QUOTATION",quoteVersion,quoted.fields().get("quoteFileOrigin"))).toList();
+        var missing=new ArrayList<MissingItem>();
+        if(design.isEmpty()) missing.add(new MissingItem("DESIGN_FILE","QUOTATION","请上传设计文件或指定已有方案"));
+        if(quote.isEmpty()) missing.add(new MissingItem("QUOTE_FILE","QUOTATION","请指定独立的正式报价文件"));
         if(!Boolean.TRUE.equals(survey.get("checked")) || evidence.getOrDefault("MEASUREMENT",empty).files().isEmpty()
                 || Objects.toString(survey.get("measurer"),"").isBlank()) {
-            missing.add("请完成现场测量，核对测量人、测量数据并上传测量原件");
+            missing.add(new MissingItem("MEASUREMENT","MEASUREMENT","请完成现场测量，核对测量人、测量数据并上传测量原件"));
         }
-        if(!ExternalHandoverService.validConstructionTerms(plan)||sections.stream().noneMatch(s->"CONTRACT".equals(s.code())&&!s.files().isEmpty()))
-            missing.add("请签署正式施工合同并核对付款计划");
+        if(sections.stream().noneMatch(s->"CONTRACT".equals(s.code())&&!s.files().isEmpty()))
+            missing.add(new MissingItem("CONTRACT","CONTRACT","请签署正式施工合同并上传原件"));
+        else if(!ExternalHandoverService.validConstructionTerms(plan))
+            missing.add(new MissingItem("PAYMENT_PLAN","CONTRACT","请核对合同付款分期、金额及到期条件"));
         var token=DigestUtil.sha256Hex(JsonUtils.toJsonString(Arrays.asList(directory.versionToken(),design,quote,plan)));
         return new Review(new Frozen(new ExternalHandoverModel.BusinessMaterials(token,directory.sections()),
                 List.copyOf(design),List.copyOf(quote),plan,area,floors),List.copyOf(missing));
+    }
+
+    private static SourceFile sourceFile(Attachment file,String step,String version,Object origin) {
+        var data=origin instanceof Map<?,?> map ? map : Map.of();
+        return new SourceFile(file.assetId(),file.title(),step,version,Objects.toString(data.get("stepCode"),step),
+                Objects.toString(data.get("source"),""),Objects.toString(data.get("versionLabel"),version));
     }
 
     private void lockEmployee(long userId) {

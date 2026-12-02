@@ -354,6 +354,85 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void automaticPlanAndQuoteVersionsFollowFormalContentAndPreserveLegacyLabelsOnRetries() {
+        long id=customer();
+        List<Attachment> drawing=List.of(new Attachment("9001","设计方案.pdf"));
+        Map<String,Object> plan=Map.of("selectionResult","两层四室","confirmed",true);
+        var first=new SaveCommand(0,today(),"首次沟通",plan,drawing);
+        var saved=as(sales,()->workflow.save(sales,id,"HOUSE_SELECTION",first,"plan-first"));
+        assertThat(saved.steps().get(2).fields()).containsEntry("versionLabel","V1");
+        assertThat(as(sales,()->workflow.save(sales,id,"HOUSE_SELECTION",first,"plan-first")).revision()).isEqualTo(saved.revision());
+        var copied=new SaveCommand(1,today(),"修改说明",plan,List.of(new Attachment("9001","重新命名.pdf")));
+        assertThat(as(sales,()->workflow.save(sales,id,"HOUSE_SELECTION",copied,"plan-note")).steps().get(2).fields()).containsEntry("versionLabel","V1");
+        var newer=new SaveCommand(2,today(),"",Map.of("selectionResult","三层六室","confirmed",true),drawing);
+        assertThat(as(sales,()->workflow.save(sales,id,"HOUSE_SELECTION",newer,"plan-draft")).steps().get(2).fields()).containsEntry("versionLabel","V1");
+        as(sales,()->workflow.complete(sales,id,"HOUSE_SELECTION",3,"publish-plan"));
+        // The same file with a different actual reference case is a new confirmed selection.
+        var referenced=new SaveCommand(4,today(),"",Map.of("referenceCaseId","7001","selectionResult","三层六室","confirmed",true),drawing);
+        var correct=new CorrectCommand("修改参考户型",referenced,true);
+        assertThat(as(sales,()->workflow.correct(sales,id,"HOUSE_SELECTION",correct,"new-published-plan")).steps().get(2).fields()).containsEntry("versionLabel","V2");
+        assertThat(as(sales,()->workflow.correct(sales,id,"HOUSE_SELECTION",correct,"new-published-plan")).revision()).isEqualTo(7);
+        failure(409,()->as(sales,()->workflow.correct(sales,id,"HOUSE_SELECTION",correct,"stale-plan")));
+        var label=new SaveCommand(7,today(),"",Map.of("selectionResult","三层六室","versionLabel","蓝图初审","confirmed",true),drawing);
+        as(sales,()->workflow.correct(sales,id,"HOUSE_SELECTION",new CorrectCommand("保留图纸版本",label,false),"legacy-label"));
+        assertThat(as(sales,()->workflow.save(sales,id,"HOUSE_SELECTION",
+                new SaveCommand(9,today(),"",newer.fields(),drawing),"preserve-label")).steps().get(2).fields()).containsEntry("versionLabel","蓝图初审");
+
+        var q1=new SaveCommand(10,today(),"",Map.of("amountCents","12000"),List.of());
+        assertThat(as(sales,()->workflow.save(sales,id,"QUOTATION",q1,"q1")).steps().get(5).fields()).containsEntry("versionLabel","V1");
+        Map<String,Object> formal=Map.of("amountCents","12000","scope","主体","designFileAssetId","9001",
+                "quoteFileAssetId","9003","communicated",true,"result","已发送");
+        var ready=new SaveCommand(11,today(),"",formal,List.of());
+        assertThat(as(sales,()->workflow.save(sales,id,"QUOTATION",ready,"q1-ready")).steps().get(5).fields()).containsEntry("versionLabel","V1");
+        as(sales,()->workflow.complete(sales,id,"QUOTATION",12,"q-publish"));
+        var quoteNote=new SaveCommand(13,today(),"客户反馈",formal,drawing);
+        assertThat(as(sales,()->workflow.correct(sales,id,"QUOTATION",new CorrectCommand("补充沟通附件",quoteNote,true),"q-note"))
+                .steps().get(5).fields()).containsEntry("versionLabel","V1");
+        var changed=new java.util.LinkedHashMap<>(formal); changed.put("amountCents","13000");
+        var q2=new SaveCommand(16,today(),"",changed,List.of());
+        assertThat(as(sales,()->workflow.correct(sales,id,"QUOTATION",new CorrectCommand("核对金额",q2,false),"q2"))
+                .steps().get(5).fields()).containsEntry("versionLabel","V2");
+        changed.put("scope","主体及屋面");
+        assertThat(as(sales,()->workflow.save(sales,id,"QUOTATION",new SaveCommand(18,today(),"",changed,List.of()),"q2-scope"))
+                .steps().get(5).fields()).containsEntry("versionLabel","V2");
+        assertThat(as(sales,()->workflow.save(sales,id,"QUOTATION",new SaveCommand(19,today(),"",formal,List.of()),"q-revert"))
+                .steps().get(5).fields()).containsEntry("versionLabel","V1");
+    }
+
+    @Test
+    void classifyOwnArchivedFilesExplicitlyWithoutReuploadAndRejectConflictingRolesOrOtherCustomers() {
+        long id=customer(),otherId=customer();
+        var scheme=new SaveCommand(0,today(),"",Map.of("selectionResult","二层方案","confirmed",true),List.of(new Attachment("9001","设计原件.pdf")));
+        as(sales,()->workflow.save(sales,id,"HOUSE_SELECTION",scheme,"scheme"));
+        as(sales,()->workflow.complete(sales,id,"HOUSE_SELECTION",1,"scheme-done"));
+        var measured=new SaveCommand(2,today(),"",Map.of(),List.of(new Attachment("9003","现场带回的预算书.pdf")));
+        as(sales,()->workflow.save(sales,id,"MEASUREMENT",measured,"measure"));
+        var candidates=as(sales,()->workflow.quotationFileCandidates(sales,id,1,20)).items();
+        assertThat(candidates).filteredOn(c->c.assetId().equals("9001")).singleElement().satisfies(c->{
+            assertThat(c.allowedSlots()).containsExactly("designFile");assertThat(c.versionLabel()).isEqualTo("V1");
+        });
+        assertThat(candidates).filteredOn(c->c.assetId().equals("9003")).singleElement()
+                .satisfies(c->assertThat(c.source()).isEqualTo("MEASUREMENT_FILE"));
+        assertThat(as(sales,()->workflow.quotationFileCandidates(sales,otherId,1,20)).items()).isEmpty();
+        assertThatThrownBy(()->as(colleague,()->workflow.quotationFileCandidates(colleague,id,1,20))).isInstanceOf(ServiceException.class);
+        var firstPage=as(sales,()->workflow.quotationFileCandidates(sales,id,1,1));
+        var secondPage=as(sales,()->workflow.quotationFileCandidates(sales,id,2,1));
+        assertThat(firstPage.hasMore()).isTrue();
+        assertThat(secondPage.hasMore()).isFalse();
+        assertThat(firstPage.items()).extracting(QuotationFileCandidate::assetId).containsExactly("9003");
+        assertThat(secondPage.items()).extracting(QuotationFileCandidate::assetId).containsExactly("9001");
+        failure(400,()->as(sales,()->workflow.save(sales,id,"QUOTATION",
+                new SaveCommand(3,today(),"",Map.of("quoteFileAssetId","9001"),List.of()),"wrong-role")));
+        var chosen=as(sales,()->workflow.save(sales,id,"QUOTATION",new SaveCommand(3,today(),"",
+                Map.of("designFileAssetId","9001","quoteFileAssetId","9003","quoteFileName","随意改名.pdf","quoteFileOrigin","伪造来源"),List.of()),"assign"));
+        var fields=chosen.steps().get(5).fields();
+        assertThat(fields).containsEntry("quoteFileName","现场带回的预算书.pdf");
+        assertThat(((Map<?,?>)fields.get("quoteFileOrigin")).get("stepCode")).isEqualTo("MEASUREMENT");
+        assertThat(((Map<?,?>)fields.get("designFileOrigin")).get("versionLabel")).isEqualTo("V1");
+        failure(400,()->as(sales,()->workflow.save(sales,otherId,"QUOTATION",new SaveCommand(0,today(),"",Map.of("quoteFileAssetId","9003"),List.of()),"other")));
+    }
+
+    @Test
     void legacyQuotationSaveCannotSilentlyRemoveALinkedFormalQuote() {
         long id = customer();
         String quoteId = "1234567890123456789";

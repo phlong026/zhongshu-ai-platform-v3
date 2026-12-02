@@ -14,6 +14,7 @@
 - `POST /franchise/customers/{id}/workflow/steps/{code}/reopen`：重开已完成节点，reason 必填。
 - `POST /franchise/customers/{id}/workflow/status`：ACTIVE/PAUSED/LOST，变更原因必填。
 - `GET /franchise/customers/{id}/workflow/records?pageNo&pageSize`：版本/事件快照分页。
+- `GET /franchise/customers/{id}/workflow/quotation-file-candidates?pageNo&pageSize`：仅客户经办权限可查询本客户可复用的受控原件。默认每页核验 10 件，最多 20 件。先按历史用途去重，再分批核验资产，返回 `items[]` 与 `hasMore`。个别原件失效时当前页可能少于请求条数。条目含 `assetId,title,stepCode,source,versionLabel,recordId,allowedSlots`，允许槽位为 `designFile` 或 `quoteFile`。通过来源步骤的受控票据打开原件，指定槽位时重新核验客户归属及历史用途。
 - `GET /franchise/customers/workflow-summaries?customerIds=1,2`：最多100个客户的批量进度，返回 customerId 为 key 的摘要对象；逐个验证可读范围。
 
 写请求均带 `Idempotency-Key`（1-80字符）、流程 `revision`。保存体另含 `occurredOn`（YYYY-MM-DD）、`note`、`fields`、`attachments:[{assetId,title}]`。相同命令键重试不重复落记录；相同键不同客户/动作/内容拒绝；并发旧 revision 返回冲突。
@@ -34,6 +35,8 @@
 | START | projectId,actualStartAt,managerUserId,status | 服务端实际开工及现场记录，只读 |
 
 `invitationResult=CONFIRMED/PENDING/DECLINED`；`appointmentAt` 为本地 ISO 日期时间；数值允许数字字符串，保存时规范化，ID 一律字符串。附件 ID 必须为当前调用人有权引用的受控资产，不接受外部 URL。未填完可以保存草稿。
+
+`supportsAutomaticDocumentVersions` 和 `supportsQuotationFileCandidates` 标明当前服务支持自动版本和旧原件复用。第 03 步正式选型和第 06 步外部正式报价可由服务器生成 `versionLabel`，第 06 步引用系统报价时使用源报价版本。补充说明和相同命令重试沿用版本。第 06 步的正式报价槽位 `quoteFileAssetId/quoteFileName` 与设计文件槽位、沟通附件单独记录，交接时保留来源。
 
 专用资料槽位（2026-11-27）：第 05 步 `designContractAssetId/designContractName` 存已签设计合同（选填），第 06 步 `designFileAssetId/designFileName` 存外部软件导出的设计文件（选填，是否作为完成条件待业务确认）。文件引用存在步骤 `fields` 里，与通用附件列表分开；保存时与附件走同一资产归属校验，下载票据同样接受 fields 引用。旧版保存若省略槽位编号则保留已登记的文件和名称；明确传空字符串才清除编号及名称；是否设为完成条件确定前，完成校验不检查槽位。
 

@@ -24,6 +24,9 @@ public final class CustomerWorkflowModel {
         }
     }
 
+    public record QuotationFileCandidate(String assetId,String title,String stepCode,String source,String versionLabel,
+                                         String recordId,List<String> allowedSlots) {}
+    public record QuotationFileCandidates(List<QuotationFileCandidate> items, boolean hasMore) {}
     public record Attachment(String assetId, String title) { }
     /** nextFollowOn 是这条记录约定的下次跟进日期；升级前的小程序不携带，第 1 步只有 nextContactOn。 */
     public record SaveCommand(long revision, LocalDate occurredOn, String note,
@@ -74,6 +77,12 @@ public final class CustomerWorkflowModel {
                        String nextStepCode, boolean canWrite, List<StepView> steps,
                        List<RecordView> events, boolean hasMoreEvents, LocalDate nextFollowOn,
                        String statusReasonCode, String statusReason, boolean reconsulted, boolean canChangeStatus) {
+        @com.fasterxml.jackson.annotation.JsonProperty("supportsAutomaticDocumentVersions")
+        public boolean supportsAutomaticDocumentVersions() { return true; }
+
+        @com.fasterxml.jackson.annotation.JsonProperty("supportsQuotationFileCandidates")
+        public boolean supportsQuotationFileCandidates() { return true; }
+
         @com.fasterxml.jackson.annotation.JsonProperty("supportsAtomicCorrection")
         public boolean supportsAtomicCorrection() { return true; }
         @com.fasterxml.jackson.annotation.JsonProperty("supportsDirectEngineeringHandover")

@@ -63,7 +63,7 @@ import static org.mockito.Mockito.*;
         ContentPublicationService.class, ContentPublisherAccountService.class, ContentPublicationCoverService.class,
         ContentDraftService.class, ContentGrowthService.class,
         CustomerWorkflowService.class, CustomerWorkflowReadService.class, CustomerWorkflowSupplementService.class,
-        SalesAccess.class, SalesOrgScope.class, SaleContractService.class, SaleRequirementService.class,
+        SalesAccess.class, SalesOrgScope.class, SaleContractService.class, SaleRequirementService.class, SaleQuoteService.class,
         SaleContractQueryAdapter.class, SaleWorkflowFactsAdapter.class, ContractDocumentAccessPolicy.class,
         UnifiedStageAccountAdapter.class, CustomerPaymentPlanDraftService.class,
         EngProjectService.class, EngPlanService.class, EngineeringPortImpl.class,
@@ -112,6 +112,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource ContentGrowthService growth;
     @Resource LeadService leads;
     @Resource SaleContractService contracts;
+    @Resource SaleRequirementService requirements;
+    @Resource SaleQuoteService quotes;
     @Resource EngProjectService projects;
     @Resource EngCollectionService collections;
     @Resource cn.iocoder.yudao.module.franchise.finance.FinReceiptService financeReceipts;
@@ -377,6 +379,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         completeManualSix(customer,design,quotation);
         var unsigned=as(sales,()->direct.get(sales,customer));
         assertThat(unsigned.canSubmit()).isFalse();
+        assertThat(unsigned.missingItems()).extracting(DirectCustomerHandoverModel.MissingItem::code).contains("CONTRACT");
+        assertThat(as(sales,()->direct.receivers(sales,customer))).extracting(DirectCustomerHandoverModel.Receiver::userId).contains(Long.toString(engineer.userId()));
         assertThat(unsigned.designFiles()).extracting(DirectCustomerHandoverModel.SourceFile::assetId).containsExactly(Long.toString(design));
         assertThat(unsigned.quoteFiles()).extracting(DirectCustomerHandoverModel.SourceFile::assetId).containsExactly(Long.toString(quotation));
         assertThat(unsigned.missing()).anyMatch(message->message.contains("合同"));
@@ -443,6 +447,39 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         var legacy=as(sales,()->handover.get(sales,commissionId));
         assertThatThrownBy(()->as(sales,()->handover.submit(sales,commissionId,submitCommand(legacy,confirm,engineer),key())))
                 .isInstanceOf(ServiceException.class).hasMessageContaining("直接工程移交");
+    }
+
+    @Test void frozenContractTicketRechecksAllCustomersAndUsesVerifiedCorrectionHistory() throws Exception {
+        long customer = customer(sales);
+        completeManualSix(customer,upload(sales,"BUSINESS_DOCUMENT"),upload(sales,"BUSINESS_DOCUMENT"));
+        var first = signed(customer);
+        long frozenFile = first.getAssetId();
+        var preview = as(sales,() -> direct.get(sales,customer));
+        var command = new DirectCustomerHandoverModel.Submit(preview.revision(),preview.businessMaterials().versionToken(),
+                Long.toString(engineer.userId()),"");
+        as(sales,() -> direct.submit(sales,customer,command,key()));
+        var original = as(engineer,() -> assets.createCustomerHandoverMaterialDownloadUrl(actor(engineer),customer,1,"CONTRACT",frozenFile));
+        long replacement = upload(sales,"CONTRACT_ATTACHMENT");
+        as(sales,() -> contracts.supplementEvidence(sales,first.getId(),
+                new SaleContractService.EvidenceCommand(today(),replacement,"更正扫描件",first.getRevision()),key()));
+        assertThat(as(engineer,() -> assets.readDownload(actor(engineer),frozenFile,token(original.downloadUrl()))).bytes()).isNotEmpty();
+        assertError(1099000002,() -> as(engineer,() -> assets.createCustomerHandoverMaterialDownloadUrl(actor(engineer),customer,1,"CONTRACT",replacement)));
+
+        long otherCustomer = customer(sales);
+        var second = signed(otherCustomer);
+        long secondFile = second.getAssetId();
+        var shared = as(sales,() -> contracts.supplementEvidence(sales,second.getId(),
+                new SaleContractService.EvidenceCommand(today(),frozenFile,"补录双方合同附件",second.getRevision()),key()));
+        as(sales,() -> contracts.supplementEvidence(sales,second.getId(),
+                new SaleContractService.EvidenceCommand(today(),secondFile,"更正附件",shared.getRevision()),key()));
+        assertError(1099000002,() -> as(engineer,() -> assets.createCustomerHandoverMaterialDownloadUrl(actor(engineer),customer,1,"CONTRACT",frozenFile)));
+        var authorized = as(sales,() -> assets.createCustomerHandoverMaterialDownloadUrl(actor(sales),customer,1,"CONTRACT",frozenFile));
+        storage.beforeRead = () -> jdbc.update("UPDATE fr_customer SET owner_user_id=? WHERE id=?",colleague.userId(),otherCustomer);
+        assertError(1099000002,() -> as(sales,() -> assets.readDownload(actor(sales),frozenFile,token(authorized.downloadUrl()))));
+        assertError(1099000002,() -> as(sales,() -> assets.createCustomerHandoverMaterialDownloadUrl(actor(sales),customer,1,"CONTRACT",frozenFile)));
+        // A legacy packet without a verifiable reference in its own contract cannot use another contract's history.
+        jdbc.update("UPDATE fr_sale_contract_evidence_event SET before_evidence='{}'::jsonb WHERE contract_id=?",first.getId());
+        assertError(1099000002,() -> as(boss,() -> assets.createCustomerHandoverMaterialDownloadUrl(actor(boss),customer,1,"CONTRACT",frozenFile)));
     }
 
     @Test void submittedBusinessDirectoryIsFrozenAndOnlyItsAssignedEngineerCanOpenTheQuotedOriginal() throws Exception {
@@ -689,7 +726,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 new cn.iocoder.yudao.module.franchise.crm.controller.admin.CrmRegionController(),
                 new cn.iocoder.yudao.module.franchise.crm.controller.admin.LeadController(leads,currentPost),
                 new cn.iocoder.yudao.module.franchise.crm.controller.admin.CustomerController(customers,currentPost,FakeSystemDirectory.INSTANCE),steps,
-                new cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController(null,null,contracts,null,salesAccess,null,currentPost,saleStages),
+                new cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController(requirements,quotes,contracts,null,salesAccess,null,currentPost,saleStages),
+                new cn.iocoder.yudao.module.franchise.sales.controller.admin.CustomerPaymentPlanDraftController(currentPost,drafts),
                 new cn.iocoder.yudao.module.franchise.asset.controller.admin.HandoverMaterialFileController(fileAccess,assets));
         long customer=Long.parseLong(result.path("customerId").asText()), contract=Long.parseLong(result.path("contractId").asText());
         long project=Long.parseLong(result.path("projectId").asText());
@@ -1016,6 +1054,32 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(as(engineer,()->collections.declarations(engineer,secondProject))).isEmpty();
         jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=? WHERE id=?",engineer.userId(),project);
         assertThat(as(secondEngineer,()->collections.declarations(secondEngineer,project))).isEmpty();
+    }
+
+    @Test void signingRetriesRemainBoundToThePaymentTermsActuallyConfirmedOnTheForm() throws Exception {
+        long customer=customer(sales);
+        var api=new cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController(
+                null,null,contracts,null,salesAccess,null,currentPost,saleStages);
+        var request=new cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController.ContractReq(customer,100000L,
+                null,null,null,null,null,null,List.of(new PaymentPlanRules.Input(null,"开工前",100000L,null,null,"BEFORE_START",null)));
+        String createKey=key(),editKey=key();
+        var created=as(sales,()->api.createContract(request,createKey).getData());
+        long id=((Number)created.get("contractId")).longValue();
+        assertThat(created).containsEntry("confirmedRevision",1L).containsEntry("revision",1L);
+        var terms=new SaleContractService.PaymentPlanCommand(100000,List.of(new PaymentPlanRules.Input(null,"完工",100000L,null,null,"ON_FINISH",null)),1L,"客户重新确认");
+        var edited=(Map<?,?>)as(sales,()->api.paymentPlan(id,editKey,terms).getData());
+        assertThat(edited.get("confirmedRevision")).isEqualTo(2L);
+        assertThat(as(sales,()->api.createContract(request,createKey).getData())).containsEntry("confirmedRevision",1L).containsEntry("revision",2L);
+        long file=upload(sales,"CONTRACT_ATTACHMENT");
+        assertThatThrownBy(()->as(sales,()->contracts.sign(sales,id,new SaleContractService.SignCommand(today(),file),1L,key())))
+                .isInstanceOf(ServiceException.class);
+        String signKey=key();
+        var signed=as(sales,()->contracts.sign(sales,id,new SaleContractService.SignCommand(today(),file),2L,signKey));
+        assertThat(signed.getStatus()).isEqualTo("SIGNED");
+        assertThat(((Map<?,?>)as(sales,()->api.paymentPlan(id,editKey,terms).getData())).get("confirmedRevision")).isEqualTo(2L);
+        assertThat(as(sales,()->contracts.sign(sales,id,new SaleContractService.SignCommand(today(),file),2L,signKey)).getRevision())
+                .isEqualTo(signed.getRevision());
+        assertThat(count("fr_sale_contract","customer_id",customer)).isOne();
     }
 
     @Test void signingWinsAgainstAnEditThatIsWaitingOnTheSameContract() throws Exception {

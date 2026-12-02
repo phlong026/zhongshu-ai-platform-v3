@@ -79,10 +79,14 @@ public class CustomerWorkflowAssetPolicy implements AssetVisibilityPort, Custome
         for (long asset : assetIds) {
             long lock = FranchiseCommandKeys.lockKey(new FranchiseCommandKeys.PostKeyScope("fr-workflow-asset", tenant), Long.toString(asset));
             jdbc.queryForObject("SELECT pg_advisory_xact_lock(?)", Object.class, lock);
-            if (owners(tenant, post.orgId(), asset).stream().anyMatch(customer -> customer.getId() != customerId))
+            if (!onlyThisCustomer(tenant, post.orgId(), customerId, asset))
                 throw CustomerWorkflowRules.invalid(slotAssets.contains(asset)
                         ? "该资料已归属其他客户，请为当前客户重新上传" : "该附件已归属其他客户，请为当前客户重新上传");
         }
+    }
+
+    boolean onlyThisCustomer(long tenant,long company,long customer,long asset) {
+        return owners(tenant,company,asset).stream().allMatch(row->row.getId()==customer);
     }
 
     /** The caller must authorize the customer first; this only proves the exact node/history reference. */

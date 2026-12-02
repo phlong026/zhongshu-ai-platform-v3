@@ -18,6 +18,8 @@
 
 `GET /franchise/sales/contracts/{id}/payment-plan` 返回 `contract,stages,canEdit,customerName`；包含合同 revision/paymentPlanVersion/paymentPlanMode。财务在合同领域读取本公司信息，不因此获得普通 CRM 客户权限。阶段响应沿用 stageId/stage/amountCents/collectedCents/refundedCents/balanceCents，并增加 label/sequence/ratioBps/trigger/nodeIndex/planVersion。
 
+新建待签合同的响应含 `revision` 和 `confirmedRevision`。保存付款计划的响应也含 `confirmedRevision`，对应原命令确认的合同版本。签约页连续提交时，使用该版本调用签约接口。若保存重试期间已有更新，重新读取并核对后提交，防止为后来版本签约。
+
 ## 修改与版本
 
 `POST /franchise/sales/contracts/{id}/payment-plan`：

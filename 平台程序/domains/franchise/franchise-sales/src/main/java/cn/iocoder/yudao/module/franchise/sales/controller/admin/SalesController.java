@@ -161,6 +161,7 @@ public class SalesController {
                 req.baseDoneCents()==null?0:req.baseDoneCents(), req.capDoneCents()==null?0:req.capDoneCents(),
                 req.signedDate(), req.assetId(), req.requirementId(),req.paymentStages()), idem);
         return success(Map.of("contractId", created.getId(), "status", created.getStatus(),
+                "revision",created.getRevision(),"confirmedRevision",SaleContractService.INITIAL_CONTRACT_REVISION,
                 "paymentPlanVersion",created.getPaymentPlanVersion(),
                 "stages", contracts.stageSummary(post(), created.getId())));
     }
@@ -177,7 +178,8 @@ public class SalesController {
     public CommonResult<?> paymentPlan(@PathVariable long contractId,
             @RequestHeader("Idempotency-Key") String key, @RequestBody SaleContractService.PaymentPlanCommand command) {
         var contract=contracts.replacePaymentPlan(post(),contractId,command,key);
-        return success(Map.of("contract",contract,"stages",contracts.stageSummary(post(),contractId)));
+        // A replay can read newer terms. Only the originally confirmed revision is safe for the following sign command.
+        return success(Map.of("contract",contract,"confirmedRevision",command.revision()+1,"stages",contracts.stageSummary(post(),contractId)));
     }
 
     @GetMapping("/contracts/{contractId}/payment-plan/versions")

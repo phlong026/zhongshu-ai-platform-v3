@@ -36,15 +36,30 @@ public class ContractDocumentAccessPolicy implements ContractDocumentAccessPort 
 
     @Override public void requireAssetReadable(PostSnapshot post, long assetId) {
         requireActor(post);
-        var customerIds = jdbc.queryForList("""
-                SELECT DISTINCT c.customer_id FROM fr_sale_contract c
+        // Unlinked historical channels retain their existing behavior. Once linked, generic URLs cannot bypass CRM visibility.
+        references(post, assetId).stream().map(Reference::customerId).distinct().forEach(id -> requireCustomer(post, id));
+    }
+
+    @Override public void requireFrozenReference(PostSnapshot post, long customerId, long contractId, long assetId) {
+        requireActor(post);
+        var linked = references(post, assetId);
+        if (linked.stream().noneMatch(ref -> ref.customerId() == customerId && ref.contractId() == contractId && !ref.deleted()))
+            throw exception(RESOURCE_FORBIDDEN);
+        // The packet grant covers only its own customer, including that contract's verified evidence corrections.
+        linked.stream().map(Reference::customerId).filter(id -> id != customerId).distinct().forEach(id -> requireCustomer(post, id));
+    }
+
+    private record Reference(long contractId, long customerId, boolean deleted) {}
+
+    private java.util.List<Reference> references(PostSnapshot post, long assetId) {
+        return jdbc.query("""
+                SELECT c.id,c.customer_id,c.deleted FROM fr_sale_contract c
                 WHERE c.company_id=? AND (c.asset_id=? OR EXISTS(
                     SELECT 1 FROM fr_sale_contract_evidence_event e
                     WHERE e.contract_id=c.id AND e.company_id=c.company_id
                       AND (e.before_evidence->>'assetId'=? OR e.after_evidence->>'assetId'=?)))
-                """, Long.class, post.orgId(), assetId, Long.toString(assetId), Long.toString(assetId));
-        // Unlinked historical channels retain their existing behavior. Once linked, generic URLs cannot bypass CRM visibility.
-        for (long customerId : customerIds) requireCustomer(post, customerId);
+                """, (rs, n) -> new Reference(rs.getLong("id"),rs.getLong("customer_id"),rs.getBoolean("deleted")),
+                post.orgId(), assetId, Long.toString(assetId), Long.toString(assetId));
     }
 
     private void requireCustomer(PostSnapshot post, long customerId) {

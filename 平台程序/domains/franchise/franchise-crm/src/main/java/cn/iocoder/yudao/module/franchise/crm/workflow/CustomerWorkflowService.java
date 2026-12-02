@@ -84,6 +84,33 @@ public class CustomerWorkflowService {
         return reads.recordsAuthorized(CustomerWorkflowReadService.tenant(), customer.getCompanyId(), customerId, pageNo, pageSize);
     }
 
+    @Transactional(readOnly=true)
+    public QuotationFileCandidates quotationFileCandidates(PostSnapshot post,long customerId,int pageNo,int pageSize) {
+        var customer=customers.requireWritable(post,customerId);
+        long tenant=CustomerWorkflowReadService.tenant();
+        reads.requireTenantCompany(tenant,customer.getCompanyId());
+        var files=CustomerQuotationFileCatalog.read(jdbc,tenant,customer.getCompanyId(),customerId).candidates();
+        int size = Math.min(pageSize, 20);
+        int from = (int) Math.min((pageNo - 1L) * size, files.size());
+        int to = Math.min(from + size, files.size());
+        if (from == to) return new QuotationFileCandidates(List.of(), false);
+        var port=assets.getIfAvailable(); var account=accounts.getIfAvailable();
+        if (port==null || account==null) throw new ServiceException(503,"资料校验暂不可用");
+        var actor=new AssetAccessPort.Actor(post.orgId(),account.requireServiceAccount(post.orgId()),post.userId(),post.postId());
+        var visible=new java.util.ArrayList<QuotationFileCandidate>();
+        for (var file:files.subList(from, to)) {
+            try {
+                long asset=Long.parseLong(file.assetId());
+                if (attachmentPolicy.onlyThisCustomer(tenant,customer.getCompanyId(),customerId,asset)
+                        && port.validateReference(actor,asset,Set.of("BUSINESS_DOCUMENT","DESIGN_REFERENCE")))
+                    visible.add(file);
+            } catch (ServiceException denied) {
+                if (!java.util.Objects.equals(denied.getCode(),cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.RESOURCE_FORBIDDEN.getCode())) throw denied;
+            }
+        }
+        return new QuotationFileCandidates(List.copyOf(visible), to < files.size());
+    }
+
     /** 跟进时间线：八步的步骤记录与状态变更、补充记录、升级前的普通跟进，按时间倒序。 */
     public PageResult<RecordView> timeline(PostSnapshot post, long customerId, int pageNo, int pageSize) {
         CustomerDO customer = customers.requireReadable(post, customerId);
@@ -136,6 +163,11 @@ public class CustomerWorkflowService {
                 .map(fields::get).filter(java.util.Objects::nonNull).map(value -> Long.parseLong(String.valueOf(value))).toList();
         validateAttachments(post, customerId, input.attachments(), slotAssets);
         preserveUnchangedSlot(step, previous == null ? Map.of() : previous.fields(), request.fields(), fields);
+        if (step==Step.QUOTATION && (fields.get("designFileAssetId")!=null || fields.get("quoteFileAssetId")!=null)) {
+            var catalog=CustomerQuotationFileCatalog.read(jdbc,workflow.tenantId(),workflow.companyId(),customerId);
+            catalog.classify(previous==null?Map.of():previous.fields(),fields);
+        }
+        CustomerWorkflowDocumentVersions.apply(jdbc, workflow, step, previous, fields, input.attachments());
         if (step == Step.MEASUREMENT) {
             CustomerWorkflowRules.applyMeasurementSiteFields(fields, previous == null ? Map.of() : previous.fields());
         }

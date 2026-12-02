@@ -26,6 +26,12 @@ public class CustomerWorkflowController {
     @PreAuthorize("@post.has('franchise:customer:query')")
     public CommonResult<View> get(@PathVariable long id) { return success(workflows.get(posts.require(), id)); }
 
+    @GetMapping("/{id}/workflow/quotation-file-candidates")
+    @PreAuthorize("@post.has('franchise:customer:write')")
+    public CommonResult<QuotationFileCandidates> quotationFileCandidates(@PathVariable long id, @Valid PageParam page) {
+        return success(workflows.quotationFileCandidates(posts.require(), id, page.getPageNo(), page.getPageSize()));
+    }
+
     @GetMapping("/workflow-summaries")
     @PreAuthorize("@post.has('franchise:customer:query')")
     public CommonResult<Map<Long, Summary>> summaries(@RequestParam List<Long> customerIds) {

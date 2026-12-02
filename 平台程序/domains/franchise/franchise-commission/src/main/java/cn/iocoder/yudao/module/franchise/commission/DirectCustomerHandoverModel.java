@@ -8,7 +8,9 @@ import java.util.List;
 
 public final class DirectCustomerHandoverModel {
     private DirectCustomerHandoverModel() {}
-    public record SourceFile(String assetId,String title,String stepCode) {}
+    public record SourceFile(String assetId,String title,String stepCode,String versionLabel,String originStepCode,
+                             String originSource,String originVersionLabel) {}
+    public record MissingItem(String code,String stepCode,String message) {}
     public record Frozen(BusinessMaterials businessMaterials,List<SourceFile> designFiles,List<SourceFile> quoteFiles,Snapshot paymentPlan,
                          java.math.BigDecimal area,Integer floors) {}
     public record Submit(Long revision,String checkedMaterialsVersion,String managerUserId,String note) {}
@@ -21,5 +23,5 @@ public final class DirectCustomerHandoverModel {
     public record View(String customerId,String customerName,String mode,String status,long revision,String projectId,
                        String legacyCommissionId,boolean canSubmit,boolean canDecide,List<String> missing,
                        BusinessMaterials businessMaterials,List<SourceFile> designFiles,List<SourceFile> quoteFiles,
-                       Snapshot paymentPlan,Packet currentPacket,List<Packet> packets) {}
+                       Snapshot paymentPlan,Packet currentPacket,List<Packet> packets,List<MissingItem> missingItems) {}
 }
