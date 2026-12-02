@@ -48,17 +48,27 @@ module.exports = {
   async previewFile(event) {
     const data = event.currentTarget.dataset, assetId = model.id(data.assetId), version = Number(data.version), kind = data.kind, slot = data.slot;
     if (!this.alive() || !assetId || !this.data.context) return;
-    const local = this._localFile?.assetId === assetId ? this._localFile : null;
-    const referenced = (context, source) => kind === 'results'
+    const local = !kind && this._localFile?.assetId === assetId ? this._localFile : null;
+    const code = String(data.code || '');
+    const previewToken = this.data.context.submissionTerms?.businessMaterials?.versionToken;
+    const referenced = (context, source) => kind === 'workflow'
+      ? context.canSubmit && context.submissionTerms?.businessMaterials?.versionToken === previewToken
+        && context.submissionTerms?.businessMaterials?.sections.some(section => section.workflowSource && section.code === code && section.files.some(file => file.assetId === assetId))
+      : kind === 'business'
+      ? context.packets.find(record => record.version === version)?.businessMaterials?.sections
+        .some(section => section.code === code && section.files.some(file => file.assetId === assetId))
+      : kind === 'results'
       ? context.canSubmit && source?.resultVersion === version && source.files.some(file => file.assetId === assetId && file.slot === slot)
-      : context.packets.some(record => record.version === version && record.files.some(file => file.assetId === assetId && file.slot === slot));
+      : kind === 'packets' && context.packets.some(record => record.version === version && record.files.some(file => file.assetId === assetId && file.slot === slot));
     if (!local && !referenced(this.data.context, this.data.source)) return;
     const request = this._preview = { scope: this._scope }, edit = this._edit;
     const alive = () => this._visible && this.alive(request.scope) && this._preview === request && (!local || this._edit === edit);
     try {
       let path = local?.path, mime = local?.mimeType;
       if (!local) {
-        const ticket = kind === 'results' ? await api.sourceDownload(this.data.context.customerId, version, assetId) : await api.download(this.commissionId, version, slot);
+        const ticket = kind === 'workflow' ? await api.workflowDownload(this.data.context.customerId, code, assetId)
+          : kind === 'business' ? await api.businessDownload(this.commissionId, version, code, assetId)
+          : kind === 'results' ? await api.sourceDownload(this.data.context.customerId, version, assetId) : await api.download(this.commissionId, version, slot);
         if (!alive()) return;
         const file = await require('../../utils/b-asset-download').downloadTicketFile({ http, downloadUrl: ticket.downloadUrl, alive, label: '工程移交资料' });
         if (!alive()) return; path = file.tempFilePath; mime = file.contentType;

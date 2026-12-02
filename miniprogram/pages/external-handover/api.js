@@ -8,5 +8,7 @@ module.exports = {
   return: (id, body, key) => http.post(base(id) + '/return', body, { 'Idempotency-Key': key }),
   receive: (id, body, key) => http.post(base(id) + '/receive', body, { 'Idempotency-Key': key }),
   download: (id, version, slot) => http.post(base(id) + '/versions/' + version + '/assets/' + encodeURIComponent(slot) + '/download-tickets'),
+  businessDownload: (id, version, stepCode, assetId) => http.post(base(id) + '/versions/' + version + '/business-materials/' + encodeURIComponent(stepCode) + '/' + encodeURIComponent(assetId) + '/download-tickets'),
+  workflowDownload: (id, code, assetId) => http.post('/franchise/customers/' + encodeURIComponent(id) + '/workflow/steps/' + encodeURIComponent(code) + '/assets/' + encodeURIComponent(assetId) + '/download-tickets', {}),
   sourceDownload: (id, version, assetId) => http.post('/franchise/customers/' + encodeURIComponent(id) + '/external-entrust/results/' + version + '/assets/' + encodeURIComponent(assetId) + '/download-tickets')
 };

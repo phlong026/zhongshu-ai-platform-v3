@@ -106,11 +106,29 @@ function form(step = {}, currentNextFollowOn) {
     appointmentDate: date(appointment), appointmentTime: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(appointment) ? appointment.slice(11, 16) : '',
     attachments: attachments(step.attachments) };
 }
+const QUOTE_CHOICES = {
+  scope: ['主体施工','主体及装修','设计与施工','其他（填写）'],
+  result: ['已发给客户','已向客户讲解','客户要求调整','其他（填写）']
+};
+function readyToFinish(code, form) {
+  const f = form.fields;
+  if (!form.occurredOn || !form.nextFollowOn) return false;
+  const present = (...keys) => keys.every(key => String(f[key] || '').trim());
+  switch (code) {
+    case 'INVITATION': return !!(f.contactMethod && f.invitationResult === 'CONFIRMED' && form.appointmentDate && form.appointmentTime);
+    case 'INTRODUCTION': return present('receptionist','requirements','feedback');
+    case 'HOUSE_SELECTION': return f.confirmed && (houseSelection.isCustom(form) ? present('customDirection') : present('selectionResult') && !!(f.referenceCaseId || form.attachments.length));
+    case 'SITE_VISIT': return present('siteName','feedback');
+    case 'MEASUREMENT': return !!(present('address','measurer') && ['width','depth','area'].every(key => Number(f[key]) > 0) && f.checked && form.attachments.length);
+    case 'QUOTATION': return !!(Number(f.amountCents) > 0 && present('versionLabel','result') && f.communicated && (f.quoteId || present('scope') && form.attachments.length));
+    default: return false;
+  }
+}
 function fieldRows(code, value) {
   const linked = code === 'QUOTATION' && id(value.fields.quoteId);
   return houseSelection.fields(definition(code), value).filter(row => row.type !== 'hidden' &&
     (!linked || (!QUOTE_SNAPSHOT_FIELDS.has(row.key) && !['communicated', 'result'].includes(row.key)))).map(row => ({ ...row,
-    value: value.fields[row.key], optionLabel: row.options?.find(o => o.value === value.fields[row.key])?.label || '请选择',
+    value: value.fields[row.key], choices: code === 'QUOTATION' ? QUOTE_CHOICES[row.key] || null : null, optionLabel: row.options?.find(o => o.value === value.fields[row.key])?.label || '请选择',
     optionIndex: Math.max(0, row.options?.findIndex(o => o.value === value.fields[row.key]) || 0) }));
 }
 function payload(code, value, revision) {
@@ -195,13 +213,17 @@ function handoverChecklist(workflow, entrust) {
   const step = code => steps.find(s => s.code === code) || {};
   const measurement = step('MEASUREMENT'), quotation = step('QUOTATION');
   const qFields = quotation.fields || {};
+  const externalQuote = quotation.status === 'COMPLETED' && date(quotation.occurredOn)
+    && Number(qFields.amountCents) > 0 && qFields.versionLabel && qFields.scope && qFields.result
+    && qFields.communicated === true && quotation.attachments?.some(file => id(file.assetId));
   const result = entrust?.currentResult?.data || {};
   const items = [
     { key: 'measurement', label: '测量资料', done: measurement.fields?.checked === true && (measurement.attachments || []).length > 0,
       detail: measurement.fields?.checked ? '自动带入 05 步' : '05 步完成测量后自动带入' },
     { key: 'designFile', label: '设计文件', done: !!id(qFields.designFileAssetId), detail: '自动带入 06 步' },
-    { key: 'quote', label: '正式报价', done: !!id(qFields.quoteId),
-      detail: qFields.versionLabel ? '06 步报价原单 ' + qFields.versionLabel : '完成 06 步报价后自动带入' },
+    { key: 'quote', label: '正式报价', done: !!(id(qFields.quoteId) || externalQuote),
+      detail: id(qFields.quoteId) ? '系统正式报价' + (qFields.versionLabel ? ' ' + qFields.versionLabel : '')
+        : externalQuote ? '外部正式报价 ' + qFields.versionLabel : '完成 06 步报价后自动带入' },
     { key: 'quoteCommunication', label: '报价已沟通', done: qFields.communicated === true,
       detail: qFields.communicated ? '06 步已记录' : '06 步向客户说明报价后勾选' },
     { key: 'resultFile', label: '外部设计成果', done: !!id(result.resultAssetId),
@@ -214,11 +236,16 @@ function handoverChecklist(workflow, entrust) {
     doneCount: items.filter(item => item.done).length, totalCount: items.length,
     accepted: entrust?.status === 'ACCEPTED', submitted: ['HANDOVER_SUBMITTED', 'HANDOVER_RETURNED', 'ACCEPTED'].includes(entrust?.status) };
 }
-function facts(step) {
+function facts(step, workflow = {}) {
   const f = step.fields || {};
   if (step.skipped) return [{label: '跳过原因', value: step.note},
     {label: '经办人', value: f.visitSkip?.actorName || f.visitSkip?.actorUserId},
     {label: '办理时间', value: dateTime(step.completedAt)}];
+  if (step.code === 'CONTRACT' && !step.finished && step.status !== 'COMPLETED' && !f.contractId) {
+    const quote = workflow.steps?.find(item => item.code === 'QUOTATION');
+    return [{ label: '正式报价', value: quote?.status === 'COMPLETED' ? quote.fields?.versionLabel || '已登记' : '待完成报价' },
+      { label: '报价金额', value: quote?.status === 'COMPLETED' && fromCents(quote.fields?.amountCents) ? '¥' + fromCents(quote.fields.amountCents) : '' }];
+  }
   if (step.code === 'CONTRACT') return [{ label: '合同编号', value: f.contractNo || f.contractId },
     { label: '签约日期', value: date(f.signedDate) }, { label: '合同总额', value: fromCents(f.totalCents) ? '¥' + fromCents(f.totalCents) : '' }];
   if (step.code === 'START') return [{ label: '原委托编号', value: f.commissionId }, { label: '移交版本', value: f.handoverVersion ? 'V' + f.handoverVersion : '' },
@@ -227,4 +254,4 @@ function facts(step) {
   return [];
 }
 function errorText(error) { return String(error && (error.msg || error.message) || '操作未完成，请重试'); }
-module.exports = { houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, handoverChecklist, errorText };
+module.exports = { houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, readyToFinish, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, handoverChecklist, errorText };

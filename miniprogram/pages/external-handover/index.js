@@ -12,7 +12,7 @@ const revoked = error => error?.postInvalid || [401, 403, 404, 1110000000, 11100
 Page({
   ...require('./files'),
   data: { ready: false, loading: false, context: null, source: null, form: null, editing: false, dirty: false, tab: 'current',
-    today: '', receivers: [], receiverIndex: -1, receiverError: '', historyVersion: 0, busy: false, uncertain: false, conflict: false,
+    today: '', receivers: [], receiverIndex: -1, receiverError: '', historyVersion: 0, expandedMaterial: '', expanded: {}, busy: false, uncertain: false, conflict: false,
     uploading: false, uploadFailed: false, uploadRetryable: false, uploadRestartAllowed: false, uploadName: '', confirmationTitle: '', error: '' },
   onLoad(options = {}) { this.commissionId = model.id(options.commissionId); this.setData({ today: day(Date.now()) }); },
   onShow() { this._visible = true; this.setData({ today: day(Date.now()) }); return this.load(); },
@@ -25,14 +25,17 @@ Page({
   clear(error = '') {
     this._read = null; this._preview = null; this._pending = null; this._pendingFile = null; this._localFile = null; this._edit = null;
     this.setData({ ready: false, loading: false, context: null, source: null, form: null, editing: false, dirty: false,
-      receivers: [], receiverIndex: -1, receiverError: '', historyVersion: 0, busy: false, uncertain: false, conflict: false,
+      receivers: [], receiverIndex: -1, receiverError: '', historyVersion: 0, expandedMaterial: '', expanded: {}, busy: false, uncertain: false, conflict: false,
       uploading: false, uploadFailed: false, uploadRetryable: false, uploadRestartAllowed: false, uploadName: '', confirmationTitle: '', error });
   },
   apply(context, source = null, receivers = [], receiverError = '') {
     this._read = null; this._preview = null; this._pendingFile = null; this._localFile = null; this._edit = {};
     this._baseRevision = context.revision;
-    this.setData({ ready: true, loading: false, context, source, receivers, receiverError, receiverIndex: -1,
-      editing: context.canSubmit || context.canReceive || context.canReturn, form: model.form(context), dirty: false,
+    this._baseMaterialsVersion = context.submissionTerms?.businessMaterials?.versionToken;
+    const form = model.form(context), receiverIndex = receivers.findIndex(person => person.userId === form.managerUserId);
+    if (receiverIndex < 0) form.managerUserId = '';
+    this.setData({ ready: true, loading: false, context, source, receivers, receiverError, receiverIndex, expandedMaterial: '', expanded: {},
+      editing: context.canSubmit || context.canReceive || context.canReturn, form, dirty: false,
       confirmationTitle: '', conflict: false, uploadFailed: false, uploadName: '', uploadRestartAllowed: false, error: '' });
   },
   async load(options = {}) {
@@ -62,7 +65,8 @@ Page({
         && (context.canSubmit && this.data.context?.canSubmit || (context.canReceive || context.canReturn) && (this.data.context?.canReceive || this.data.context?.canReturn));
       if (!keep) this.apply(context, source, receivers, receiverError);
       else this.setData({ ready: true, loading: false, context, source, receivers, receiverError,
-        receiverIndex: receivers.findIndex(person => person.userId === this.data.form.managerUserId), conflict: context.revision !== this._baseRevision });
+        receiverIndex: receivers.findIndex(person => person.userId === this.data.form.managerUserId), conflict: context.revision !== this._baseRevision
+          || context.submissionTerms?.businessMaterials?.versionToken !== this._baseMaterialsVersion });
     } catch (error) {
       if (!current()) return;
       if (revoked(error)) return this.clear(message(error));
@@ -89,7 +93,27 @@ Page({
   },
   changeTab(event) {
     const tab = event.currentTarget.dataset.tab;
-    if (this.alive() && ['current', 'history'].includes(tab) && !this.data.busy && !this.data.uploading && !this.data.uncertain) this.setData({ tab });
+    if (this.alive() && ['current', 'history'].includes(tab) && !this.data.busy && !this.data.uploading && !this.data.uncertain)
+      this.setData({ tab, expandedMaterial: '' });
+  },
+  toggleGroup(event) {
+    if (!this.alive()) return;
+    const group = event.currentTarget.dataset.group;
+    if (['files', 'plan', 'note'].includes(group)) this.setData({ expanded: {...this.data.expanded, [group]: !this.data.expanded[group]} });
+  },
+  toggleMaterial(event) {
+    if (!this.alive()) return;
+    const { key: sectionKey, version } = event.currentTarget.dataset;
+    const key = String(version) + '-' + sectionKey;
+    this.setData({ expandedMaterial: this.data.expandedMaterial === key ? '' : key });
+  },
+  openResult() {
+    if (this.alive() && this.data.context?.canSubmit && !this.data.busy && !this.data.uploading && !this.data.uncertain) {
+      navigation.open('/pages/external-entrust/index?customerId=' + encodeURIComponent(this.data.context.customerId));
+    }
+  },
+  openContract() {
+    if (this.alive() && this.data.context?.canSubmit) navigation.open('/pages/workflow/index?view=contract&id=' + encodeURIComponent(this.data.context.customerId));
   },
   toggleHistory(event) {
     const version = Number(event.currentTarget.dataset.version);

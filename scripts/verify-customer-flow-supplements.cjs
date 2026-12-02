@@ -55,7 +55,7 @@ test('八个阶段各自显示一处选填区，合同、工程与快速预算�
   assert.equal(cfg.usingComponents['step-supplements'],'./supplements/index');
   for (const s of model.STEPS) {
     const step={code:s.code,name:s.name,fields:{},completionErrors:[],canWrite:false,canReadEngineering:false};
-    const nodes=flatten(render(file,{workflow:{customerId:CUSTOMER,steps:[step]},step,form:{attachments:[],fields:{}},fields:[],facts:[]}));
+    const nodes=flatten(render(file,{workflow:{customerId:CUSTOMER,steps:[step]},step,skipMode:false,showHistory:false,expanded:{extra:true},form:{attachments:[],fields:{}},fields:[],facts:[]}));
     const areas=nodes.filter(n=>n.tag==='step-supplements');
     assert.equal(areas.length,1,s.code);assert.equal(areas[0].attrs['step-code'],s.code);assert.equal(areas[0].attrs['customer-id'],CUSTOMER);
     if(['CONTRACT','START'].includes(s.code))assert.ok(nodes.some(n=>n.attrs?.bindtap==='openSource'));
@@ -169,7 +169,7 @@ test('上传时换步再返回会收到原步骤的文件，换客户或换岗�
 
 test('查看跟进记录时原步骤资料区保持挂载并隐藏，返回后可继续未保存内容', () => {
   const file=path.join(pageRoot,'index.wxml'), step={code:'INVITATION',name:'邀约',fields:{},completionErrors:[]};
-  const state={workflow:{customerId:CUSTOMER,steps:[step]},step,form:{attachments:[],fields:{}},fields:[],facts:[]};
+  const state={workflow:{customerId:CUSTOMER,steps:[step]},step,skipMode:false,showHistory:false,expanded:{extra:true},form:{attachments:[],fields:{}},fields:[],facts:[]};
   const find=(nodes)=>{for(const node of nodes){if((node.children||[]).some(child=>child.tag==='step-supplements'))return node;
     const child=find(node.children||[]);if(child)return child;}return null;};
   const shown=find(render(file,{...state,showHistory:false}));assert.ok(shown);assert.ok(!shown.attrs.hidden);

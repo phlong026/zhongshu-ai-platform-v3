@@ -36,6 +36,26 @@ function plan(value, customerId, companyId) {
   return { source: value.source, sourceLabel: value.source === 'CONTRACT' ? '正式合同快照' : '客户付款草案', rows,
     totalText: (total / 100).toFixed(2), version: value.source === 'CONTRACT' ? value.contractPlanVersion : value.revision };
 }
+function materials(value) {
+  if (value == null) return null;
+  if (typeof value.versionToken !== 'string' || !value.versionToken || !Array.isArray(value.sections)) throw Error('业务资料目录无效，请重新加载');
+  const seen = new Set();
+  const sections = value.sections.map(section => {
+    const sectionKey = section && section.code + '-' + (id(section.recordId) || '');
+    if (!section || !/^[A-Z][A-Z_]*$/.test(section.code) || seen.has(sectionKey)
+        || !Array.isArray(section.files) || !Array.isArray(section.entries)) throw Error('业务资料分组无效');
+    seen.add(sectionKey);
+    const labels = { COMPLETED: '已完成', RECORDED: '已登记', DRAFT: '草稿', IN_PROGRESS: '办理中', TODO: '未办理', SKIPPED: '已跳过' };
+    const workflowSource = ['INVITATION','INTRODUCTION','HOUSE_SELECTION','SITE_VISIT','MEASUREMENT','QUOTATION'].includes(section.code);
+    return { key: sectionKey, workflowSource, code: section.code, recordId: id(section.recordId), title: String(section.title || section.code), status: labels[section.status] || String(section.status || ''),
+      occurredOn: day(section.occurredOn), entries: section.entries.map(row => ({ label: String(row.label || ''), value: String(row.value ?? '') })),
+      files: section.files.map(file => {
+        if (!id(file.assetId)) throw Error('业务资料文件编号无效');
+        return { assetId: id(file.assetId), title: String(file.title || '业务附件') };
+      }) };
+  });
+  return { versionToken: value.versionToken, sections };
+}
 function packet(value, customerId, companyId) {
   if (!value || !positive(value.version) || !positive(value.resultVersion) || !packetLabels[value.status] || !id(value.managerUserId)
       || !Array.isArray(value.files) || value.files.length !== 4 || new Set(value.files.map(file => file.slot)).size !== 4) throw Error('移交包记录无效');
@@ -43,7 +63,7 @@ function packet(value, customerId, companyId) {
     const file = value.files.find(item => item.slot === slot.slot); if (!id(file?.assetId)) throw Error('移交资料不完整');
     return { slot: slot.slot, assetId: id(file.assetId), title: String(file.title || slot.label), kind: 'packets', version: value.version };
   });
-  return { ...value, managerUserId: id(value.managerUserId), statusLabel: packetLabels[value.status], files,
+  return { ...value, managerUserId: id(value.managerUserId), statusLabel: packetLabels[value.status], files, businessMaterials: materials(value.businessMaterials),
     confirmationDate: day(value.confirmationDate), createdOn: day(value.createdAt), decidedOn: day(value.decidedAt), plan: plan(value.paymentPlan, customerId, companyId) };
 }
 function detail(value, commissionId, companyId, post) {
@@ -63,7 +83,7 @@ function detail(value, commissionId, companyId, post) {
     canReceive: decider && value.canDecide === true && value.allowedActions.includes('external-packet-receive'),
     canReturn: decider && value.canDecide === true && value.allowedActions.includes('external-packet-return'),
     currentContractTerms: value.currentContractTerms ? plan(value.currentContractTerms, customerId, companyId) : null,
-    submissionTerms: value.submissionTerms ? { plan: plan(value.submissionTerms.plan, customerId, companyId),
+    submissionTerms: value.submissionTerms ? { businessMaterials: materials(value.submissionTerms.businessMaterials), plan: plan(value.submissionTerms.plan, customerId, companyId),
       checkedContract: value.submissionTerms.plan?.source === 'CONTRACT'
         ? { id: id(value.submissionTerms.plan.contractId), version: value.submissionTerms.plan.contractPlanVersion } : { id: null, version: null } } : null,
     currentPacket, packets: packets.sort((a, b) => b.version - a.version) };
@@ -88,7 +108,8 @@ function receivers(values, post) {
     .map(value => ({ userId: id(value.userId), name: String(value.name || '工程人员 ' + value.userId) }));
 }
 function form(context) {
-  return { confirmationDate: '', confirmationAssetId: '', note: '', managerUserId: '', confirmed: false, reason: '' };
+  const returned = context?.currentPacket?.status === 'RETURNED' ? context.currentPacket : null;
+  return { confirmationDate: '', confirmationAssetId: '', note: returned?.note || '', managerUserId: returned?.managerUserId || '', confirmed: false, reason: '' };
 }
 function text(value, max, required, label) {
   const result = String(value || '').trim(); if (required && !result || result.length > max) throw Error(label + (required ? '必填，' : '') + '最多' + max + '字'); return result;
@@ -96,13 +117,15 @@ function text(value, max, required, label) {
 function payload(action, form, context, receivers, today) {
   if (action === 'submit') {
     if (!context.canSubmit) throw Error('当前委托不能提交工程移交');
+    if (context.submissionTerms?.businessMaterials && !context.submissionTerms.checkedContract?.id) throw Error('请先签署正式施工合同');
     if (!id(form.confirmationAssetId)) throw Error('请上传客户确认凭据');
     const date = form.confirmationDate;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || day(date) !== date || date > today) throw Error('请选择不晚于今天的客户确认日期');
     if (!id(form.managerUserId) || !receivers.some(person => person.userId === id(form.managerUserId))) throw Error('请选择有效的工程接收人');
     if (form.confirmed !== true) throw Error('请确认已核对客户确认、成果资料及付款约定');
     return { revision: context.revision, resultVersion: context.resultVersion, confirmationAssetId: id(form.confirmationAssetId), confirmationDate: date,
-      note: text(form.note, 1000, true, '交底说明'), managerUserId: id(form.managerUserId), confirmed: true, ...(context.submissionTerms ? { checkedContract: context.submissionTerms.checkedContract } : {}) };
+      note: text(form.note, 1000, true, '交底说明'), managerUserId: id(form.managerUserId), confirmed: true, ...(context.submissionTerms?.businessMaterials ? { checkedMaterialsVersion: context.submissionTerms.businessMaterials.versionToken } : {}),
+      ...(context.submissionTerms ? { checkedContract: context.submissionTerms.checkedContract } : {}) };
   }
   if (!(action === 'receive' ? context.canReceive : action === 'return' && context.canReturn) || !context.currentPacket) throw Error('当前移交不能办理接收或退回');
   if (action === 'receive' && form.confirmed !== true) throw Error('请确认已核对本版移交资料');

@@ -1,7 +1,7 @@
 const Job=require('./organization');
 const PF=require('./platform-crm'),http=require('../api/http');
 const SERVER_PAGE_SIZE=50,MAX_WINDOW_PAGES=4;
-const TABS=[['due','今日待跟进'],['appointments','预约跟进'],['all','全部'],['visited','已到店']];
+const TABS=[['all','全部'],['due','今日待跟进'],['appointments','预约跟进'],['visited','已到店']];
 const EMPTY={due:'今天的跟进都办完了',appointments:'暂无预约跟进的客户',visited:'暂无已到店的客户',all:'当前没有可见客户，可先登记客户。'};
 const EMPTY_API={due:'今天的跟进都办完了',appointments:'暂无预约跟进客户',visited:'暂无已到店客户',all:'当前没有可见客户，可先登记客户。'};
 module.exports=()=>({

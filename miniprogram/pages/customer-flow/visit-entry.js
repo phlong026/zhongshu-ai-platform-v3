@@ -45,7 +45,7 @@ function current(page, context) {
 function applySource(page, context, key, value) {
   if (!current(page, context) || page._request !== context.read || !page.editable() || page.data.dirty || page._pending || !value || page.data.form.fields[key]) return;
   const form = { ...page.data.form, fields: { ...page.data.form.fields, [key]: value } };
-  page.setData({ form, fields: model.fieldRows(context.code, form) });
+  page.setData({ form, fields: model.fieldRows(context.code, form), readyToFinish: model.readyToFinish(context.code, form) });
 }
 /** 客户详情预填映射：店面讲解带建房需求，现场测量带客户登记时的建房地址，不再让经办人重抄一遍。 */
 const customerPrefill = { INTRODUCTION: 'requirements', MEASUREMENT: 'address' };
@@ -55,6 +55,7 @@ function prepare(page, step, draft, actor, user, api) {
   const context = page._visitEntry = { customer: page.customerId, company: model.id(page.data.workflow.companyId), scope: page._scope, read: page._request, code: step.code, revision: page.data.workflow.revision, page: 1, api };
   const show = step.canWrite && supported.includes(step.code);
   page.setData({ visitTimes: show && step.code === 'INVITATION' ? appointmentTimes() : [], visitFeedback: show ? feedback[step.code] || [] : [],
+    feedbackChoices: [...(feedback[step.code] || []), '其他（填写）'],
     visitSites: show && step.code === 'SITE_VISIT' ? visitSites(page.data.workflow.events, context) : [],
     visitSiteMore: show && step.code === 'SITE_VISIT' && page.data.workflow.hasMoreEvents === true, visitSiteLoading: false, visitSiteError: '' });
   if (!customerPrefill[step.code] || draft || !fresh(step)) return;

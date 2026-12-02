@@ -283,7 +283,7 @@ Page({
    if(action==='update'){this.applyDetail(detail);return wx.showToast({title:'已保存',icon:'none'});}
    if(action==='transfer'){wx.showToast({title:'已转交',icon:'none'});return this.openView('customer',true);}
    const {result,customerId:cid}=write.receipt||{};
-   if(cid!=null&&(result==='CREATED'||result==='LINKED'))return this.openView('customer',true,String(cid));
+   if(cid!=null&&(result==='CREATED'||result==='LINKED'))return this.openView('flow',true,String(cid));
    this.setData({error:result==='LINK_REQUIRED'?'已登记，待负责人关联原客户':'登记结果异常，请刷新核对'});
   });
  },
@@ -656,7 +656,9 @@ Page({
   const routes={inspiration:'/design-migration/pages/library/index',budget:'/design-migration/pages/budget/quick'};
   if(routes[tool])require('../../utils/page-navigation').open(routes[tool]+(this.id?(routes[tool].includes('?')?'&':'?')+'customerId='+encodeURIComponent(this.id):''));
  },
- openView(view,replace=false,id,record=''){if(view==='commission')return require('../../utils/page-navigation').open('/pages/workflow/commission/index?view=submit&customerId='+encodeURIComponent(id||this.id||''));if(view==='ai-facade')view='facade-config';if(!['customers','customer','arrival','transfer','requirement','budget','contract','delivery','progress'].includes(view)){require('../../utils/page-navigation').open('/pages/workflow/explore/index');return wx.showToast({title:'请在设计页办理',icon:'none'});}if(view==='arrival')view='customer';const target=id||this.id||'';if(view==='customers'&&!target)return this.platformBlocked('customers');return require('../../utils/page-navigation').open('/pages/workflow/index?view='+view+(view!=='customers'?'&id='+encodeURIComponent(target):''),{replace});},
+ openView(view,replace=false,id,record=''){
+  if(view==='flow')return require('../../utils/page-navigation').open('/pages/customer-flow/index?customerId='+encodeURIComponent(id),{replace});
+  if(view==='commission')return require('../../utils/page-navigation').open('/pages/workflow/commission/index?view=submit&customerId='+encodeURIComponent(id||this.id||''));if(view==='ai-facade')view='facade-config';if(!['customers','customer','arrival','transfer','requirement','budget','contract','delivery','progress'].includes(view)){require('../../utils/page-navigation').open('/pages/workflow/explore/index');return wx.showToast({title:'请在设计页办理',icon:'none'});}if(view==='arrival')view='customer';const target=id||this.id||'';if(view==='customers'&&!target)return this.platformBlocked('customers');return require('../../utils/page-navigation').open('/pages/workflow/index?view='+view+(view!=='customers'?'&id='+encodeURIComponent(target):''),{replace});},
  openModal(name){if(this.data.busy)return;this.__customerWrite=null;this.setData({customerRetry:''});this.prepareFormSheet();this.__cmdKeys={};if(name==='register')return this.setData({form:{name:'',phone:'',source:'',summary:'',province:'',city:'',district:'',town:'',village:'',regionCode:'',addressDetail:''},modal:'register',error:''});if(name==='edit'){const c=this.data.customer;if(!c)return;return this.setData({form:{name:c.name,phone:c.phone,wechat:c.wechat,source:c.source,...PF.addressPayload(c),summary:c.summary},modal:'edit',error:''});}if(name==='follow')return this.openCustomerFlow();return this.setData({modal:'',error:''});},
  initFormKeyboard(){
   this.__keyboardHandler=event=>this.formKeyboardChanged(event);
@@ -667,7 +669,7 @@ Page({
   this.__formWindowHeight=info.windowHeight;
   this.__formTopInset=info.statusBarHeight?info.statusBarHeight+44:12;
   this.__focusedFormField='';
-  this.setData({keyboardInset:0,sheetHeight:Math.round(info.windowHeight*.9),sheetFocusTarget:'',sheetScrollTop:0});
+  this.setData({keyboardInset:0,formStatusHeight:info.statusBarHeight||20,sheetHeight:Math.round(info.windowHeight*.9),sheetFocusTarget:'',sheetScrollTop:0});
  },
  formKeyboardChanged(event){
   if(!this.data.modal)return;

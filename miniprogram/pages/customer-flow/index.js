@@ -23,23 +23,23 @@ Page({
   ...statusSheet.actions,
   data: { workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, handoverCard: null, handoverLoading: false, handoverError: '', loading: false, refreshing: false,
     uploadName: '', journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
-    quoteOptions: [], quotesLoading: false, quotesError: '',
-    statusSheet: null, lostReasons: statusSheet.LOST_REASONS, todayStr: '' },
+    quoteOptions: [], quotesLoading: false, quotesError: '', expanded: {}, skipMode: false, skipReason: '',
+    skipReasons: ['客户暂不需要带看', '客户已自行参观', '暂无法安排', '其他'], statusSheet: null, lostReasons: statusSheet.LOST_REASONS, todayStr: '' },
   onLoad(options = {}) { this.customerId = model.id(options.customerId); this.selectedCode = model.definition(options.step)?.code || '';
     // 从客户工作区的“暂缓 / 标记流失 / 恢复”进入：流程读回来后自动打开对应弹层。
     this.__entryStatus = ['lost', 'paused', 'resume'].includes(options.status) ? options.status : ''; this._drafts = {}; this._localFiles = {}; },
   onShow() { this._visible = true; return this.load(); },
-  onHide() { this._visible = false; this._request = null; this._historyRequest = null; this._quoteRequest = null; },
+  onHide() { this._visible = false; this._handoverRequest = null; this._request = null; this._historyRequest = null; this._quoteRequest = null; },
   onUnload() { this.__statusCommand = null; this._disposed = true; this.onHide(); this._drafts = {}; this._pendingFile = null; this._localFiles = {}; },
   clear(error = '') {
-    this._visitEntry = null;
+    this._visitEntry = null; this._handoverRequest = null; this._initialHandoverLanding = false;
     this.__statusCommand = null;
     this._request = null; this._historyRequest = null; this._quoteRequest = null; this._previewRequest = null; this._pending = null; this._pendingFile = null; this._drafts = {}; this._localFiles = {};
     this.setData({ workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, handoverCard: null, handoverLoading: false, handoverError: '', loading: false, refreshing: false,
       visitSites: [], visitTimes: [], visitFeedback: [], visitSiteMore: false, visitSiteLoading: false, visitSiteError: '',
       busy: false, dirty: false, conflict: false, uncertain: false, uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false, uploadName: '',
       journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
-      quoteOptions: [], quotesLoading: false, quotesError: '', statusSheet: null, error });
+      quoteOptions: [], quotesLoading: false, quotesError: '', expanded: {}, skipMode: false, skipReason: '', skipOther: '', statusSheet: null, error });
   },
   validPost() {
     const post = auth.currentApiPost();
@@ -72,7 +72,10 @@ Page({
   },
   applyWorkflow(response, options = {}) {
     const workflow = model.workflow(response, this.customerId);
-    const code = model.definition(this.selectedCode)?.code || workflow.currentStepCode || (workflow.completedCount === 8 ? 'START' : 'INVITATION');
+    const code = (!options.advance && model.definition(this.selectedCode)?.code) || workflow.currentStepCode || (workflow.completedCount === 8 ? 'START' : 'INVITATION');
+    if (!this.selectedCode && code === 'START' && !options.advance && workflow.steps.find(item => item.code === 'CONTRACT')?.finished) {
+      this._initialHandoverLanding = true;
+    }
     if (options.replace) delete this._drafts[code];
     this.setData({ workflow, loading: false, refreshing: false, error: '', todayStr: today() });
     this.select(code, options.replace);
@@ -81,17 +84,22 @@ Page({
     const step = this.data.workflow?.steps.find(s => s.code === code);
     if (!step) return;
     const draft = replace ? null : this._drafts[code];
+    const switched = this.selectedCode !== code;
     this.selectedCode = code;
-    this._quoteRequest = null;
+    if (switched || replace || !this.data.step) this.setData({ expanded: {}, skipMode: false, skipReason: '', skipOther: '' });
+    this._quoteRequest = null; this._handoverRequest = null;
+    const pending = this.data.workflow.steps.find(item => item.code !== code && !item.finished);
+    const destination = pending ? '完成并去' + ({INVITATION:'邀约',INTRODUCTION:'讲解',HOUSE_SELECTION:'选型',SITE_VISIT:'带看',
+      MEASUREMENT:'测量',QUOTATION:'报价',CONTRACT:'签约',START:'开工'}[pending.code]) : '完成本步';
     const form = draft ? clone(draft.form) : model.form(step, this.data.workflow.nextFollowOn);
     if (!draft) visitEntry.defaultDate(step, form);
     this._formRevision = draft ? draft.revision : this.data.workflow.revision;
-    this.setData({ step: { ...step, canReadEngineering: this.canReadEngineering() }, form, fields: model.fieldRows(code, form), facts: model.facts(step), dirty: !!draft,
+    this.setData({ step: { ...step, completeLabel: destination, canReadEngineering: this.canReadEngineering() }, form, fields: model.fieldRows(code, form), readyToFinish: model.readyToFinish(code, form), facts: model.facts(step, this.data.workflow), dirty: !!draft,
       invitation: code === 'INVITATION' ? model.invitationView(step, this.data.workflow) : null,
       conflict: !!draft && draft.revision !== this.data.workflow.revision, showHistory: false, activeRecord: null,
       quoteOptions: [], quotesLoading: false, quotesError: '', error: '' });
     if (code === 'QUOTATION' && step.canWrite) this.loadQuotes();
-    if (['QUOTATION', 'CONTRACT'].includes(code)) this.loadHandover();
+    if (['QUOTATION', 'CONTRACT', 'START'].includes(code)) this.loadHandover();
     else this.setData({ handoverCard: null, handoverLoading: false, handoverError: '' });
     visitEntry.prepare(this, step, draft, auth.currentApiPost(), http.currentUserId?.(), api);
   },
@@ -107,6 +115,7 @@ Page({
     const workflow = this.data.workflow;
     if (!workflow || !workflow.canChangeStatus || this.journeyLocked()) return;
     const active = workflow.status === 'ACTIVE';
+    this.hideJourney();
     wx.showActionSheet({ itemList: active ? ['暂缓跟进', '标记流失'] : ['恢复跟进'], success: choice => this.openStatus({
       currentTarget: { dataset: { kind: active ? (choice.tapIndex === 0 ? 'paused' : 'lost') : 'resume' } } }) });
   },
@@ -120,6 +129,7 @@ Page({
   selectStep(event) {
     if (this.journeyLocked()) return;
     if (!this.alive()) return this.load();
+    this._initialHandoverLanding = false;
     this.select(event.currentTarget.dataset.code);
     this.hideJourney();
   },
@@ -137,11 +147,12 @@ Page({
       model.houseSelection.update(previous, form);
     }
     if (this.selectedCode === 'MEASUREMENT' && previous.fields.checked
-        && (previous.fields.orientation !== form.fields.orientation || previous.fields.siteElevationNote !== form.fields.siteElevationNote)) {
+        && (['address','width','depth','area','floors','orientation','siteElevationNote'].some(key => previous.fields[key] !== form.fields[key])
+          || JSON.stringify(previous.attachments) !== JSON.stringify(form.attachments))) {
       form.fields.checked = false;
     }
     this._drafts[this.selectedCode] = { form: clone(form), revision: this._formRevision };
-    this.setData({ form, fields: model.fieldRows(this.selectedCode, form), dirty: true, error: '' });
+    this.setData({ form, fields: model.fieldRows(this.selectedCode, form), readyToFinish: model.readyToFinish(this.selectedCode, form), dirty: true, error: '' });
   },
   input(event) {
     if (!this.editable()) return;
@@ -153,11 +164,37 @@ Page({
     else return;
     this.change(form);
   },
+  pickSuggestion(event) {
+    if (!this.editable()) return;
+    const key = event.currentTarget.dataset.key;
+    const row = this.data.fields.find(item => item.key === key);
+    const choice = row?.choices?.[Number(event.detail.value)];
+    if (!choice) return;
+    if (choice === '其他（填写）') return this.setData({ expanded: { ...this.data.expanded, [key]: true } });
+    const form = clone(this.data.form); form.fields[key] = choice; this.change(form);
+  },
+  pickFeedback(event) {
+    if (!this.editable()) return;
+    const choice = this.data.feedbackChoices?.[Number(event.detail.value)];
+    if (!choice) return;
+    if (choice === '其他（填写）') {
+      this.setData({ expanded: { ...this.data.expanded, feedback: true } });
+      return;
+    }
+    const form = clone(this.data.form);
+    form.fields.feedback = choice;
+    this.change(form);
+  },
   pick(event) {
     if (!this.editable()) return;
     const field = model.definition(this.selectedCode).fields.find(f => f.key === event.currentTarget.dataset.key);
     const selected = field?.options?.[Number(event.detail.value)];
-    if (selected) { const form = clone(this.data.form); form.fields[field.key] = selected.value; this.change(form); }
+    if (selected) { const form = clone(this.data.form);
+      form.fields[field.key] = selected.value;
+      if (field.key === 'invitationResult' && selected.value !== 'CONFIRMED') {
+        form.appointmentDate = ''; form.appointmentTime = '';
+      }
+      this.change(form); }
   },
   toggle(event) {
     if (!this.editable()) return;
@@ -182,26 +219,57 @@ Page({
   },
   /** 移交任务卡：06/07 步聚合委托状态与八步已有资料，失败静默保留重试入口，不阻塞本步表单。 */
   async loadHandover() {
-    if (!this._visible || !this.alive() || !['QUOTATION', 'CONTRACT'].includes(this.selectedCode)) return;
+    if (!this._visible || !this.alive() || !['QUOTATION', 'CONTRACT', 'START'].includes(this.selectedCode)) return;
     const request = this._handoverRequest = { scope: this._scope };
     const current = () => this._visible && this._handoverRequest === request && this.alive(request.scope)
-      && ['QUOTATION', 'CONTRACT'].includes(this.selectedCode);
-    this.setData({ handoverLoading: true, handoverError: '' });
+      && ['QUOTATION', 'CONTRACT', 'START'].includes(this.selectedCode);
+    this.setData({ handoverCard: null, handoverLoading: true, handoverError: '' });
     try {
-      const response = await api.entrust(this.customerId);
+      const factsCommission = this.selectedCode === 'START' && model.id(this.data.step?.fields?.commissionId);
+      let response;
+      if (factsCommission) {
+        const detail = await api.handover(factsCommission);
+        if (!current()) return;
+        if (model.id(detail?.customerId) !== this.customerId || model.id(detail?.commissionId) !== factsCommission) throw Error('移交回执与工程记录不匹配');
+        response = detail;
+      } else response = await api.entrust(this.customerId);
       if (!current()) return;
-      this.setData({ handoverLoading: false, handoverCard: model.handoverChecklist(this.data.workflow, response) });
+      if (response?.customerId != null && model.id(response.customerId) !== this.customerId) throw Error('客户委托响应不匹配');
+      const card = model.handoverChecklist(this.data.workflow, response);
+      const factsId = model.id(this.data.step?.fields?.commissionId);
+      if (this.selectedCode === 'START' && factsId && card.commissionId && card.commissionId !== factsId) throw Error('移交与工程记录不匹配');
+      if (this._initialHandoverLanding && this.selectedCode === 'START') {
+        this._initialHandoverLanding = false;
+        if (!card.accepted && !this.data.step.finished && !this.data.step.fields?.projectId) {
+          this.select('CONTRACT');
+          return;
+        }
+      }
+      this.setData({ handoverLoading: false, handoverCard: card });
+      if (!card.submitted || !card.commissionId || this.selectedCode === 'QUOTATION') return;
+      const detail = factsCommission ? response : await api.handover(card.commissionId);
+      if (!current()) return;
+      if (model.id(detail?.customerId) !== this.customerId || model.id(detail?.commissionId) !== card.commissionId) throw Error('移交回执与当前客户不匹配');
+      const packet = detail.currentPacket;
+      if (!packet) return;
+      const receipt = [
+        ['移交版本', packet.version ? 'V' + packet.version : ''], ['提交时间', model.dateTime(packet.createdAt)],
+        ['客户确认日期', model.date(packet.confirmationDate)], ['工程接收人', packet.managerName],
+        ['接收日期', packet.status === 'ACCEPTED' ? model.dateTime(packet.decidedAt) : ''],
+        ['退回原因', packet.status === 'RETURNED' ? packet.decisionNote : '']
+      ].filter(([, value]) => value).map(([label, value]) => ({label, value}));
+      this.setData({ handoverCard: { ...card, receipt } });
     } catch (error) {
       if (!current()) return;
-      if (accessRevoked(error)) this.clear(model.errorText(error));
-      else this.setData({ handoverLoading: false, handoverCard: null, handoverError: model.errorText(error) });
+      if (error.postInvalid || Number(error.code) === 401) return this.clear(model.errorText(error));
+      this.setData({ handoverLoading: false, handoverError: model.errorText(error) });
     }
   },
   retryHandover() { if (!this.data.handoverLoading) return this.loadHandover(); },
   openHandoverCard() {
     const card = this.data.handoverCard;
-    if (!card || this.journeyLocked() || card.accepted) return;
-    if (card.action === 'handover' && card.commissionId) return this.openRelated('/pages/external-handover/index?commissionId=' + encodeURIComponent(card.commissionId));
+    if (!card || this.journeyLocked()) return;
+    if ((card.action === 'handover' || card.accepted) && card.commissionId) return this.openRelated('/pages/external-handover/index?commissionId=' + encodeURIComponent(card.commissionId));
     return this.openEntrust();
   },
   chooseQuote(event) {
@@ -265,7 +333,8 @@ Page({
       if (!this.alive(pending.scope) || this._pending !== pending) return;
       this._pending = null;
       delete this._drafts[pending.code];
-      this.applyWorkflow(result, { replace: true });
+      const advance = pending.stage === 'complete' || pending.stage === 'skip';
+      this.applyWorkflow(result, { replace: !advance, advance });
       this.setData({ busy: false, uncertain: false });
       wx.showToast({ title: pending.stage === 'skip' ? '已跳过带看' : pending.stage === 'complete' ? '本步已完成' : pending.stage === 'reopen' ? '已重新办理' : '记录已保存', icon: 'none' });
     } catch (error) {
@@ -277,10 +346,33 @@ Page({
         error: uncertain ? '保存结果尚未确认，请重试核对' : model.errorText(error) });
     }
   },
+  toggleSection(event) {
+    const key = event.currentTarget.dataset.section;
+    if (!['extra','quote','source','follow','handover'].includes(key) || this.journeyLocked()) return;
+    this.setData({ expanded: { ...this.data.expanded, [key]: !this.data.expanded[key] } });
+  },
+  setVisitMode(event) {
+    if (this.selectedCode !== 'SITE_VISIT' || !this.editable() || this.journeyLocked()) return;
+    if (this.data.dirty && event.currentTarget.dataset.mode === 'skip')
+      return this.setData({ error: '请先保存已填写的带看记录，再办理跳过' });
+    this.setData({ skipMode: event.currentTarget.dataset.mode === 'skip', error: '' });
+  },
+  pickSkipReason(event) {
+    if (this.editable() && this.data.skipMode) this.setData({ skipReason: this.data.skipReasons[Number(event.detail.value)] || '' });
+  },
+  inputSkipOther(event) {
+    if (this.editable() && this.data.skipMode) this.setData({ skipOther: String(event.detail.value || '') });
+  },
   skipVisit() {
     if (this.selectedCode !== 'SITE_VISIT' || !this.editable() || this.journeyLocked()) return;
     if (this.data.dirty) return this.setData({error: '请先保存已填写的带看记录，再办理跳过'});
     const savedScope = this._scope, revision = this.data.workflow.revision;
+    if (this.data.skipMode) {
+      const reason = (this.data.skipReason === '其他' ? this.data.skipOther : this.data.skipReason || '').trim();
+      if (!reason || reason.length > 1000) return this.setData({ error: '请选择或填写跳过原因' });
+      this._pending = { scope: savedScope, code: 'SITE_VISIT', stage: 'skip', body: { revision, reason }, key: commandKey('workflow-visit-skip') };
+      return this.runPending();
+    }
     wx.showModal({ title: '免带看', editable: true, placeholderText: '填写跳过带看的原因', confirmText: '跳过带看',
       success: choice => {
         if (!choice.confirm || this.selectedCode !== 'SITE_VISIT' || !this.alive(savedScope) || !this._visible
@@ -309,6 +401,15 @@ Page({
     if (!this.data.dirty) return this.load({ replace: true });
     wx.showModal({ title: '载入最新记录', content: '当前未保存的填写将被最新记录替换。', success: r => {
       if (r.confirm && this.alive(savedScope)) this.load({ replace: true });
+    } });
+  },
+  chooseEvidence() {
+    if (!this.editable() || this._pendingFile || this.data.form.attachments.length >= 10) return;
+    const code = this.selectedCode, editScope = this._scope;
+    wx.showActionSheet({ itemList: ['选择文件', '拍照／相册'], success: ({tapIndex}) => {
+      if (!this._visible || !this.alive(editScope) || this.selectedCode !== code || !this.editable()) return;
+      if (tapIndex === 0) this.chooseFile();
+      else if (tapIndex === 1) this.choosePhoto();
     } });
   },
   chooseFile() {
@@ -436,7 +537,11 @@ Page({
     if (['MEASUREMENT', 'QUOTATION', 'CONTRACT', 'START'].includes(this.selectedCode)) this.openRelated('/pages/external-entrust/index?customerId=' + encodeURIComponent(this.customerId));
   },
   openPaymentDraft() {
-    if (this.selectedCode === 'QUOTATION') this.openRelated('/pages/workflow/payment-plan/index?customerId=' + encodeURIComponent(this.customerId) + '&draft=1');
+    if (this.selectedCode === 'CONTRACT' && this.data.step?.finished) {
+      const contract = model.id(this.data.step.fields.contractId);
+      return contract ? this.openRelated('/pages/workflow/payment-plan/index?contractId=' + encodeURIComponent(contract)) : this.openSource();
+    }
+    if (['CONTRACT','QUOTATION'].includes(this.selectedCode)) this.openRelated('/pages/workflow/payment-plan/index?customerId=' + encodeURIComponent(this.customerId) + '&draft=1');
   },
   openRelated(url) {
     if (!this.alive() || this.data.busy || this.data.uploading || this.data.uncertain) return;
@@ -456,7 +561,15 @@ Page({
     if (!this.alive() || this.data.busy || this.data.uploading || this.data.uncertain) return;
     if (this.selectedCode === 'CONTRACT') return navigation.open('/pages/workflow/index?view=contract&id=' + encodeURIComponent(this.customerId));
     const projectId = model.id(this.data.step?.fields?.projectId);
+    const nodeId = model.id(this.data.step?.fields?.startNodeId);
+    if (projectId && nodeId && this.data.step?.finished && this.canReadEngineering()) {
+      return navigation.open('/pages/build/record/index?view=node&id=' + encodeURIComponent(projectId) + '&nodeId=' + encodeURIComponent(nodeId));
+    }
     if (projectId && this.canReadEngineering()) navigation.open('/pages/build/index?view=overview&id=' + encodeURIComponent(projectId));
+    else if (this.data.step?.fields?.commissionId && model.id(this.data.step.fields.commissionId)) {
+      this.openRelated('/pages/external-handover/index?commissionId=' + encodeURIComponent(this.data.step.fields.commissionId));
+    }
+    else if (this.data.handoverCard?.submitted) this.openHandoverCard();
     else this.openEntrust();
   },
   toggleHistory() { if (!this.alive() || this.data.busy) return; this.setData({ showHistory: !this.data.showHistory, activeRecord: null }); if (this.data.showHistory) return this.loadHistory(true); },
@@ -502,6 +615,7 @@ Page({
   chooseIdentity() { navigation.open('/pages/account/index?view=' + (http.token() ? 'identity' : 'login')); },
   navigationBack() {
     if (this.data.activeRecord) return this.closeRecord();
+    if (this.data.journeyOpen) return this.hideJourney();
     if (this.data.busy || this.data.uploading || this.data.uncertain) return wx.showToast({ title: this.data.uncertain ? '请先核对保存结果' : '请等待当前操作完成', icon: 'none' });
     const back = () => navigation.back({ skipLocal: true, fallback: '/pages/workflow/index?view=customer&id=' + encodeURIComponent(this.customerId || '') });
     if (!Object.keys(this._drafts).length && !this._pendingFile) return back();
