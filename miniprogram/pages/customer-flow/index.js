@@ -352,6 +352,7 @@ Page({
     const invitation = this.data.invitation;
     if (this.selectedCode === 'INVITATION') {
       if (action === 'complete' && invitation.hint) return this.setData({error:invitation.hint});
+      if (action === 'save' && invitation.partialAppointment) return this.setData({error:invitation.hint});
       if (action === 'save' && !this.data.correcting && !invitation.canSave) return;
     }
     if (action === 'complete' && this.selectedCode === 'QUOTATION' && this.data.workflow.supportsDirectEngineeringHandover === true) {
