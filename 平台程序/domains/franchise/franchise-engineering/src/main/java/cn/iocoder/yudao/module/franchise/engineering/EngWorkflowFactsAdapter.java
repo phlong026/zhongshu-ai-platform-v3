@@ -21,7 +21,8 @@ public class EngWorkflowFactsAdapter implements CustomerWorkflowFactsPort {
     private final NamedParameterJdbcTemplate jdbc;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<AssetEvidenceQueryPort> evidence;
-    private record Candidate(Fact fact, List<List<Long>> records) { }
+    private record StartRecord(long nodeId, List<Long> files) { }
+    private record Candidate(Fact fact, List<StartRecord> records) { }
     public EngWorkflowFactsAdapter(JdbcTemplate jdbc) { this.jdbc = new NamedParameterJdbcTemplate(jdbc); }
 
     @Override
@@ -29,7 +30,7 @@ public class EngWorkflowFactsAdapter implements CustomerWorkflowFactsPort {
         if (customerCompanies.isEmpty()) return List.of();
         var rows = jdbc.query("""
                 SELECT p.id,p.company_id,p.customer_id,p.actual_start_at,p.manager_user_id,p.status,p.revision,
-                  COALESCE((SELECT jsonb_agg(r.file_asset_ids ORDER BY r.id) FROM fr_eng_plan_node n JOIN fr_eng_site_record r
+                  COALESCE((SELECT jsonb_agg(jsonb_build_object('nodeId',n.id,'files',r.file_asset_ids) ORDER BY r.id DESC) FROM fr_eng_plan_node n JOIN fr_eng_site_record r
                     ON r.company_id=n.company_id AND r.project_id=n.project_id AND r.node_id=n.id
                     WHERE n.company_id=p.company_id AND n.project_id=p.id AND n.milestone='START'
                       AND n.status='DONE' AND n.completed_at=p.actual_start_at
@@ -58,14 +59,19 @@ public class EngWorkflowFactsAdapter implements CustomerWorkflowFactsPort {
         Map<Long, Candidate> latest = new LinkedHashMap<>();
         rows.stream().filter(Objects::nonNull).forEach(row -> latest.putIfAbsent(row.fact().customerId(), row));
         java.util.Set<Long> ids=new java.util.HashSet<>();
-        latest.values().forEach(row -> row.records().forEach(ids::addAll));
+        latest.values().forEach(row -> row.records().forEach(record -> ids.addAll(record.files())));
         var verifier=evidence==null?null:evidence.getIfAvailable();
         var owners=verifier==null?Map.<Long,Long>of():verifier.acceptedOwners(tenantId,ids,java.util.Set.of("ENG_SITE_PHOTO","ENG_DRAWING"));
         return latest.values().stream().map(row -> {
             Fact fact=row.fact();
-            boolean valid=row.records().stream().anyMatch(files -> !files.isEmpty()
-                    && files.stream().allMatch(id -> Objects.equals(owners.get(id),fact.companyId())));
-            if (valid) return fact;
+            var verified = row.records().stream().filter(record -> record.files().stream()
+                    .allMatch(id -> Objects.equals(owners.get(id), fact.companyId()))).findFirst();
+            if (verified.isPresent()) {
+                if (!fact.complete()) return fact;
+                var fields = new LinkedHashMap<>(fact.fields());
+                fields.put("startNodeId", Long.toString(verified.get().nodeId()));
+                return new Fact(fact.customerId(), fact.companyId(), fact.stepCode(), fact.occurredOn(), fields, true, List.of());
+            }
             List<String> missing=new ArrayList<>(fact.missingEvidence());
             missing.add("待补录工程正式开工记录及通过验收的本公司凭据");
             return new Fact(fact.customerId(),fact.companyId(),fact.stepCode(),fact.occurredOn(),fact.fields(),false,List.copyOf(missing));
@@ -73,20 +79,22 @@ public class EngWorkflowFactsAdapter implements CustomerWorkflowFactsPort {
     }
 
     /** A malformed element invalidates its whole record; strings or numeric longs are both legacy-compatible. */
-    private static List<List<Long>> records(String value) {
-        var result=new ArrayList<List<Long>>();
+    private static List<StartRecord> records(String value) {
+        var result=new ArrayList<StartRecord>();
         try {
             var rows=JsonUtils.parseTree(value);
             if (!rows.isArray()) return List.of();
             for (var row:rows) {
-                if (!row.isArray() || row.isEmpty()) continue;
+                var fileIds = row.path("files");
+                long nodeId = row.path("nodeId").asLong(0);
+                if (nodeId <= 0 || !fileIds.isArray() || fileIds.isEmpty()) continue;
                 var files=new ArrayList<Long>(); boolean valid=true;
-                for (var file:row) {
+                for (var file:fileIds) {
                     String id=file.asText();
                     if (!(file.isTextual() || file.isIntegralNumber()) || !id.matches("[1-9][0-9]{0,18}")) { valid=false; break; }
                     try { files.add(Long.parseLong(id)); } catch (NumberFormatException invalid) { valid=false; break; }
                 }
-                if (valid) result.add(List.copyOf(files));
+                if (valid) result.add(new StartRecord(nodeId, List.copyOf(files)));
             }
         } catch (RuntimeException invalid) { return List.of(); }
         return List.copyOf(result);

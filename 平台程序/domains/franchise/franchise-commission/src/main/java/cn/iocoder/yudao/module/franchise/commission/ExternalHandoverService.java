@@ -45,6 +45,7 @@ public class ExternalHandoverService {
     private final UnifiedStageAccountPort stageAccounts;
     private final StoreServiceAccountPort accounts;
     private final ObjectProvider<AssetEvidenceQueryPort> evidence;
+    private final ExternalHandoverMaterials materials;
     public ExternalHandoverService(JdbcTemplate jdbc, ExternalHandoverAccess access, ExternalCommissionService external,
             CommissionHandoverMapper handovers, CustomerMapper customers, FranchiseCommands commands, StaffPostService staff,
             SystemDirectory directory, EngineeringPort engineering, EngineeringProjectContextPort projects,
@@ -53,6 +54,7 @@ public class ExternalHandoverService {
         this.jdbc=jdbc; this.access=access; this.external=external; this.handovers=handovers; this.customers=customers;
         this.commands=commands; this.staff=staff; this.directory=directory; this.engineering=engineering; this.projects=projects;
         this.contracts=contracts; this.stageAccounts=stageAccounts; this.assets=assets; this.accounts=accounts; this.evidence=evidence;
+        this.materials=new ExternalHandoverMaterials(jdbc);
     }
 
     @Transactional(rollbackFor=Exception.class)
@@ -70,7 +72,8 @@ public class ExternalHandoverService {
         Map<Long,String> names=new HashMap<>();
         if (!rows.isEmpty()) directory.usersByIds(rows.stream().map(CommissionHandoverDO::getManagerUserId).distinct().toList())
                 .forEach(u -> names.put(u.userId(),u.name()));
-        var packets=rows.stream().map(h -> packet(h,names.getOrDefault(h.getManagerUserId(),""))).toList();
+        var packets=rows.stream().map(h -> packet(h,names.getOrDefault(h.getManagerUserId(),""),
+                access.canReadMaterials(post,subject,h))).toList();
         Packet currentPacket=packets.stream().filter(h -> Objects.equals(h.version(),commission.getHandoverVersion())).findFirst().orElse(null);
         CustomerPaymentPlanDraftPort.Snapshot currentTerms=null;
         if (currentPacket!=null && currentPacket.paymentPlan()!=null && currentPacket.paymentPlan().contractId()!=null
@@ -85,7 +88,11 @@ public class ExternalHandoverService {
             var request=external.requests(commissionId,post.orgId()).stream()
                     .filter(r -> Objects.equals(r.version(),commission.getExternalRequestVersion())).findFirst()
                     .orElseThrow(() -> conflict("当前委托版本不存在"));
-            submissionTerms=new SubmissionTerms(terms(post,subject.customer().getId(),request.paymentPlan()));
+            long customerId=subject.customer().getId();
+            var plan=terms(post,customerId,request.paymentPlan());
+            var directory=materials.read(ExternalCommissionService.tenant(),post.orgId(),customerId,request,
+                    contracts.findPaymentPlan(post,customerId));
+            submissionTerms=new SubmissionTerms(plan,directory);
         }
         return new View(Long.toString(commissionId),subject.customer().getId().toString(),subject.customer().getName(),
                 "EXTERNAL",commission.getStatus(),commission.getRevision(),commission.getExternalResultVersion(),
@@ -116,16 +123,26 @@ public class ExternalHandoverService {
         // identifies the same construction contract and installment version that will be handed over.
         var checked=input.checkedContract()==null?ContractVersion.of(request.paymentPlan()):input.checkedContract();
         if (!checked.equals(ContractVersion.of(plan))) throw conflict("施工合同或付款计划已变化，请重新核对后移交");
+        BusinessMaterials frozen=null;
+        if (input.checkedMaterialsVersion()!=null) {
+            if (!validConstructionTerms(plan)) throw conflict("请先完成正式施工合同和付款计划再移交工程");
+            var signed=contracts.findPaymentPlan(post,subject.customer().getId());
+            if (signed==null || signed.assetId()==null) throw conflict("请先核对已签施工合同原件");
+            frozen=materials.read(ExternalCommissionService.tenant(),post.orgId(),subject.customer().getId(),request,signed);
+            if (!frozen.versionToken().equals(input.checkedMaterialsVersion()))
+                throw conflict("客户业务资料已更新，请重新核对后移交");
+            requireBusinessEvidence(post.orgId(),frozen);
+        }
         Integer prior=handovers.selectMaxVersion(commissionId); int version=prior==null?1:prior+1;
         jdbc.update("""
                 INSERT INTO fr_commission_handover(id,company_id,commission_id,version,dispatch_seq,source_mode,
                   external_result_version,result_file,drawing_file,review_file,confirmation_file,confirmation_asset_id,
-                  drawing_version,confirmation_date,note,manager_user_id,status,submitted_by_user_id,payment_plan_snapshot)
-                VALUES(?,?,?,?,0,'EXTERNAL',?,?,?,?,?,?,?,?,?,?,'PENDING',?,CAST(? AS jsonb))
+                  drawing_version,confirmation_date,note,manager_user_id,status,submitted_by_user_id,payment_plan_snapshot,business_snapshot)
+                VALUES(?,?,?,?,0,'EXTERNAL',?,?,?,?,?,?,?,?,?,?,'PENDING',?,CAST(? AS jsonb),CAST(? AS jsonb))
                 """,IdWorker.getId(),post.orgId(),commissionId,version,input.resultVersion(),result.data().resultAssetId(),
                 result.data().drawingAssetId(),result.data().reviewAssetId(),input.confirmationAssetId(),Long.parseLong(input.confirmationAssetId()),
                 result.data().drawingVersion(),input.confirmationDate(),input.note(),Long.parseLong(input.managerUserId()),post.userId(),
-                plan==null?null:JsonUtils.toJsonString(plan));
+                plan==null?null:JsonUtils.toJsonString(plan),frozen==null?null:JsonUtils.toJsonString(frozen));
         updateCommission(commission,STATUS_HANDOVER_SUBMITTED,version);
         commands.record(post,AGGREGATE,commissionId,commission.getRevision()+1,action,mutation,key);
         return get(post,commissionId);
@@ -151,6 +168,8 @@ public class ExternalHandoverService {
         if (accept) {
             external.requireHistoricalSettlement(post,commission);
             requireEvidence(packet);
+            if (packet.getBusinessSnapshot()!=null) requireBusinessEvidence(post.orgId(),
+                    JsonUtils.parseObject(packet.getBusinessSnapshot(),BusinessMaterials.class));
         }
         int changed=jdbc.update("UPDATE fr_commission_handover SET status=?,decision_note=?,decided_by_user_id=?,decided_at=CURRENT_TIMESTAMP"
                 +" WHERE id=? AND company_id=? AND status='PENDING'",accept?"ACCEPTED":"RETURNED",reason,post.userId(),packet.getId(),post.orgId());
@@ -225,6 +244,30 @@ public class ExternalHandoverService {
         var owners=query.acceptedOwners(ExternalCommissionService.tenant(),ids,Set.of("BUSINESS_DOCUMENT"));
         if (ids.stream().anyMatch(id -> !Objects.equals(owners.get(id),packet.getCompanyId()))) throw invalid("移交资料未验收或已失效，请退回业务补充");
     }
+    private void requireBusinessEvidence(long companyId,BusinessMaterials directory) {
+        var source=evidence.getIfAvailable();
+        if (source==null) throw new ServiceException(503,"资料验收服务暂不可用");
+        var documents=new HashSet<Long>();
+        var entrusted=new HashSet<Long>();
+        var contracts=new HashSet<Long>();
+        for (var section:directory.sections()) {
+            var ids=switch (section.code()) {
+                case "CONTRACT" -> contracts;
+                case "ENTRUST" -> entrusted;
+                default -> documents;
+            };
+            section.files().forEach(file -> ids.add(Long.parseLong(file.assetId())));
+        }
+        requireOwned(source,companyId,documents,Set.of("BUSINESS_DOCUMENT","DESIGN_REFERENCE"));
+        requireOwned(source,companyId,entrusted,Set.of("BUSINESS_DOCUMENT"));
+        requireOwned(source,companyId,contracts,Set.of("CONTRACT_ATTACHMENT"));
+    }
+    private static void requireOwned(AssetEvidenceQueryPort source,long companyId,Set<Long> ids,Set<String> types) {
+        if (ids.isEmpty()) return;
+        var owners=source.acceptedOwners(ExternalCommissionService.tenant(),ids,types);
+        if (ids.stream().anyMatch(id -> !Objects.equals(owners.get(id),companyId)))
+            throw invalid("业务目录原件未验收或已失效，请核对来源");
+    }
     private void requireCurrentContract(PostSnapshot post,long customerId,ContractVersion expected) {
         var current=contracts.findPaymentPlan(post,customerId);
         var actual=current==null?new ContractVersion(null,null):new ContractVersion(Long.toString(current.contractId()),current.version());
@@ -258,10 +301,11 @@ public class ExternalHandoverService {
         String plan=jdbc.queryForObject("SELECT payment_plan_snapshot::text FROM fr_commission_handover WHERE id=? AND company_id=?",String.class,row.getId(),row.getCompanyId());
         return plan==null?null:JsonUtils.parseObject(plan,CustomerPaymentPlanDraftPort.Snapshot.class);
     }
-    private Packet packet(CommissionHandoverDO row,String name) {
+    private Packet packet(CommissionHandoverDO row,String name,boolean canReadMaterials) {
         return new Packet(row.getVersion(),row.getExternalResultVersion(),row.getStatus(),row.getDrawingVersion(),row.getConfirmationDate(),
                 row.getNote(),row.getManagerUserId().toString(),name,files(row),storedPlan(row),
-                row.getSubmittedByUserId().toString(),row.getCreateTime(),row.getDecisionNote(),row.getDecidedByUserId()==null?null:row.getDecidedByUserId().toString(),row.getDecidedAt());
+                row.getSubmittedByUserId().toString(),row.getCreateTime(),row.getDecisionNote(),row.getDecidedByUserId()==null?null:row.getDecidedByUserId().toString(),row.getDecidedAt(),
+                canReadMaterials && row.getBusinessSnapshot()!=null ? JsonUtils.parseObject(row.getBusinessSnapshot(),BusinessMaterials.class) : null);
     }
     private static List<File> files(CommissionHandoverDO row) {
         return List.of(new File("RESULT",row.getResultFile(),"外部设计成果"),new File("DRAWING",row.getDrawingFile(),"外部施工图"),
@@ -270,8 +314,10 @@ public class ExternalHandoverService {
     private static Submit normalize(Submit value) {
         if (value==null || value.revision()==null || value.resultVersion()<1 || !value.confirmed()) throw invalid("请核对当前成果并确认提交移交");
         if (value.confirmationDate()==null || value.confirmationDate().isAfter(LocalDate.now(ZoneId.of("Asia/Shanghai")))) throw invalid("客户确认日期须为已发生的日期");
+        if (value.checkedMaterialsVersion()!=null && !value.checkedMaterialsVersion().matches("[0-9a-f]{64}"))
+            throw invalid("业务资料版本无效，请重新载入");
         return new Submit(value.revision(),value.resultVersion(),id(value.confirmationAssetId()),value.confirmationDate(),
-                text(value.note(),1000,true,"交底说明"),id(value.managerUserId()),true,value.checkedContract());
+                text(value.note(),1000,true,"交底说明"),id(value.managerUserId()),true,value.checkedContract(),value.checkedMaterialsVersion());
     }
     private static String id(String value) {
         try { if (value==null || !value.matches("[1-9][0-9]{0,18}")) throw new NumberFormatException(); return Long.toString(Long.parseLong(value)); }

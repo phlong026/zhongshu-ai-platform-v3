@@ -118,6 +118,14 @@
       }
     },
     {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261202.1311__handover_business_tickets.sql",
+      "location": "franchise-asset",
+      "version": "20261202.1311",
+      "source_sha256": "9b3e95831d819335033227fa7757bf2e1f0d748cf1bea2987571ace773afab91",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261022.803__fr_commission.sql",
       "location": "franchise",
       "version": "20261022.803",
@@ -233,6 +241,14 @@
         "resource": "db/migration/franchise/V20261125.1061__external_handover.sql",
         "sha256": "f2574dbf227157362c07e70033c0ed6a653dfd8e9ca94136c38909618d4bfc83"
       }
+    },
+    {
+      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261202.1310__external_business_snapshot.sql",
+      "location": "franchise",
+      "version": "20261202.1310",
+      "source_sha256": "0c6d58d7c24165a7956b512c67f6d38284ed0719b9216c2428cc1d802bdb1694",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     },
     {
       "path": "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261102.812__fr_content_core.sql",
@@ -5451,6 +5467,32 @@
           }
         ],
         "limitations": "存在同组织双账号时拒绝撤销，保留当前约束和账号数据。先停用交接并核对账号归属后再决定是否恢复旧约束。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261202.1310",
+        "source_migration": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261202.1310__external_business_snapshot.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-commission/src/main/resources/db/migration-undo/franchise/V20261202.1310__undo_external_business_snapshot.sql",
+            "source_sha256": "a48504b3702ea19a49634c8e9fbccef024d10a669f3e742dc3f7ce931fa87fbd"
+          }
+        ],
+        "limitations": "保留历史移交资料；撤销前核对现存业务快照及未使用的下载票据。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261202.1311",
+        "source_migration": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261202.1311__handover_business_tickets.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-asset/src/main/resources/db/migration-undo/franchise-asset/V20261202.1311__undo_handover_business_tickets.sql",
+            "source_sha256": "6e91f8c29b295de6188493165a79c27a2f834b6ffc15c579bc532a1f9c2c85b6"
+          }
+        ],
+        "limitations": "保留历史移交资料；撤销前核对现存业务快照及未使用的下载票据。",
         "execution_verified": false
       }
     ]

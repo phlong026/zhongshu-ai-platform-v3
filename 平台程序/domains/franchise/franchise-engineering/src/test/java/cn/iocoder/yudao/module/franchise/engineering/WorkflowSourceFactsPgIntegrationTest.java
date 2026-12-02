@@ -79,7 +79,9 @@ class WorkflowSourceFactsPgIntegrationTest extends FranchisePgIntegrationTest {
         }
         jdbc.update("UPDATE fr_eng_site_record SET file_asset_ids='[\"9003\"]'::jsonb WHERE id=?", record);
         assertThat(engineering.findFacts(tenant, Map.of(customer, store.orgId()))).singleElement().satisfies(fact -> {
-            assertThat(fact.complete()).isTrue(); assertThat(fact.fields()).containsEntry("projectId", Long.toString(project));
+            assertThat(fact.complete()).isTrue();
+            assertThat(fact.fields()).containsEntry("projectId", Long.toString(project))
+                    .containsEntry("startNodeId", Long.toString(node));
         });
         assertThat(engineering.findFacts(tenant + 1, Map.of(customer, store.orgId()))).isEmpty();
         assertThat(engineering.findFacts(tenant, Map.of(customer, store.orgId() + 1))).isEmpty();
@@ -109,7 +111,8 @@ class WorkflowSourceFactsPgIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("INSERT INTO fr_eng_project(id,company_id,customer_id,source_type,parent_project_id,manager_user_id,name,actual_start_at,status,author_user_id) VALUES(?,?,?,'INCREMENT',?,1,?,?,'IN_PROGRESS',1)",
                 increment, store.orgId(), customer, primary, "增项" + increment, today());
         assertThat(engineering.findFacts(tenant, Map.of(customer, store.orgId()))).singleElement().satisfies(fact -> {
-            assertThat(fact.fields()).containsEntry("projectId", Long.toString(primary)); assertThat(fact.complete()).isFalse();
+            assertThat(fact.fields()).containsEntry("projectId", Long.toString(primary)).doesNotContainKey("startNodeId");
+            assertThat(fact.complete()).isFalse();
         });
     }
 

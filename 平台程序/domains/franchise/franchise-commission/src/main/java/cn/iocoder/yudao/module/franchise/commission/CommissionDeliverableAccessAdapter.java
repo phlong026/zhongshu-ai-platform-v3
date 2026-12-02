@@ -27,6 +27,12 @@ public class CommissionDeliverableAccessAdapter implements CommissionDeliverable
         this.jdbc=jdbc;this.commissions=commissions;this.handovers=handovers;this.access=access;this.engineering=engineering;this.simulations=simulations;
         this.settlement=settlement;
     }
+    @Override
+    public void requireBusinessMaterial(PostSnapshot actor, long commissionId, int version, String stepCode, long assetId) {
+        if (externalHandovers == null) throw exception(COMMISSION_FORBIDDEN);
+        externalHandovers.requireBusinessMaterial(actor, commissionId, version, stepCode, assetId);
+    }
+
     @Override public DeliverableRef requireReadable(PostSnapshot actor,long commissionId,int dispatchSeq,Slot slot) {
         if (slot!=null && slot.external()) {
             if (externalHandovers==null) throw exception(COMMISSION_FORBIDDEN);

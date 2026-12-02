@@ -62,7 +62,7 @@ import static org.mockito.Mockito.*;
         CustomerService.class, CrmOrgScope.class, CustomerSchemeAdapter.class, LeadService.class,
         ContentPublicationService.class, ContentPublisherAccountService.class, ContentPublicationCoverService.class,
         ContentDraftService.class, ContentGrowthService.class,
-        CustomerWorkflowService.class, CustomerWorkflowReadService.class,
+        CustomerWorkflowService.class, CustomerWorkflowReadService.class, CustomerWorkflowSupplementService.class,
         SalesAccess.class, SalesOrgScope.class, SaleContractService.class, SaleRequirementService.class,
         SaleContractQueryAdapter.class, SaleWorkflowFactsAdapter.class, ContractDocumentAccessPolicy.class,
         UnifiedStageAccountAdapter.class, CustomerPaymentPlanDraftService.class,
@@ -95,12 +95,14 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     private static final byte[] PDF = "%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n%%EOF".getBytes(StandardCharsets.US_ASCII);
     @Resource ExternalCommissionService external;
     @Resource ExternalHandoverService handover;
+    @Resource ExternalHandoverAccess handoverAccess;
     @Resource HandoverService legacyHandover;
     @Resource CommissionService legacyCommission;
     @Resource CustomerService customers;
     @Resource CustomerPaymentPlanDraftService drafts;
     @Resource CustomerWorkflowService workflow;
     @Resource CustomerWorkflowReadService reads;
+    @Resource CustomerWorkflowSupplementService supplements;
     @Resource ContentTaskService contentTasks;
     @Resource StoreServiceAccountPort serviceAccounts;
     @Resource ContentDraftService contentDrafts;
@@ -367,6 +369,64 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         var base = request(view, "按已核对的测量资料办理");
         return new RequestCommand(base.revision(),base.entrustedOn(),base.providerName(),base.providerReference(),base.text(),base.scope(),
                 base.area(),base.floors(),files,base.paymentPlanRef(),base.reason(),source,remove);
+    }
+
+    @Test void submittedBusinessDirectoryIsFrozenAndOnlyItsAssignedEngineerCanOpenTheQuotedOriginal() throws Exception {
+        long customer=customer(sales), document=upload(sales,"BUSINESS_DOCUMENT"), quotation=upload(sales,"BUSINESS_DOCUMENT");
+        completeManualSix(customer,document,quotation);
+        signed(customer);
+        long commission=Long.parseLong(ready(customer).commissionId());
+        long confirmation=upload(sales,"BUSINESS_DOCUMENT");
+        var preview=as(sales,()->handover.get(sales,commission));
+        var oldCommand=reviewedSubmit(preview,confirmation);
+        long addendum=upload(sales,"BUSINESS_DOCUMENT");
+        var note=as(sales,()->supplements.append(sales,customer,"QUOTATION",new CustomerWorkflowSupplementService.Input(
+                "工程需核对的补充说明",List.of(new Attachment(Long.toString(addendum),"补充明细"))),key()));
+        assertThatThrownBy(()->as(sales,()->handover.submit(sales,commission,oldCommand,key())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("业务资料已更新");
+        assertThat(count("fr_commission_handover","commission_id",commission)).isZero();
+        var checked=as(sales,()->handover.get(sales,commission));
+        var command=reviewedSubmit(checked,confirmation);
+        String sameKey=key();
+        var first=as(sales,()->handover.submit(sales,commission,command,sameKey));
+        var materials=first.currentPacket().businessMaterials();
+        assertThat(materials).isEqualTo(checked.submissionTerms().businessMaterials());
+        assertThat(first.currentPacket().files()).hasSize(4);
+        var quote=materials.sections().stream().filter(s->s.code().equals("QUOTATION")).findFirst().orElseThrow();
+        assertThat(quote.recordId()).isNotBlank();
+        assertThat(quote.entries()).contains(new BusinessEntry("报价来源","外部正式报价"));
+        assertThat(quote.files()).extracting(BusinessFile::assetId).containsExactly(Long.toString(quotation));
+        assertThat(materials.sections()).filteredOn(s->s.code().equals("SUPPLEMENT")).singleElement().satisfies(s->{
+            assertThat(s.recordId()).isEqualTo(note.id());
+            assertThat(s.entries()).contains(new BusinessEntry("补充说明","工程需核对的补充说明"));
+            assertThat(s.files()).containsExactly(new BusinessFile(Long.toString(addendum),"补充明细"));
+        });
+        assertThat(as(engineer,()->handover.get(engineer,commission)).currentPacket().businessMaterials()).isEqualTo(materials);
+        as(engineer,()->{handoverAccess.requireBusinessMaterial(engineer,commission,1,"QUOTATION",quotation);return true;});
+        as(engineer,()->{handoverAccess.requireBusinessMaterial(engineer,commission,1,"SUPPLEMENT",addendum);return true;});
+        assertThatThrownBy(()->as(engineer,()->{handoverAccess.requireBusinessMaterial(engineer,commission,1,"MEASUREMENT",quotation);return true;}))
+                .isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(secondEngineer,()->{handoverAccess.requireBusinessMaterial(secondEngineer,commission,1,"QUOTATION",quotation);return true;}))
+                .isInstanceOf(ServiceException.class);
+        jdbc.update("UPDATE fr_customer SET summary='接收前再次修改',revision=revision+1 WHERE id=?",customer);
+        assertThat(as(sales,()->handover.submit(sales,commission,command,sameKey)).currentPacket().businessMaterials()).isEqualTo(materials);
+        var returned=as(engineer,()->handover.returnPacket(engineer,commission,new Decision(first.revision(),1,"请补充新需求",false),key()));
+        assertThat(returned.currentPacket().status()).isEqualTo("RETURNED");
+        var recheck=as(sales,()->handover.get(sales,commission)); var revised=reviewedSubmit(recheck,confirmation);
+        var second=as(sales,()->handover.submit(sales,commission,revised,key()));
+        assertThat(second.currentPacket().version()).isEqualTo(2);
+        assertThat(second.currentPacket().businessMaterials().versionToken()).isNotEqualTo(materials.versionToken());
+        assertThat(second.packets()).filteredOn(p->p.version()==1).extracting(Packet::businessMaterials).containsExactly(materials);
+        receive(second,engineer,key());
+        assertThat(as(finance,()->handover.get(finance,commission)).currentPacket().businessMaterials()).isNull();
+        assertThatThrownBy(()->as(finance,()->{handoverAccess.requireBusinessMaterial(finance,commission,2,"QUOTATION",quotation);return true;}))
+                .isInstanceOf(ServiceException.class);
+    }
+
+    private Submit reviewedSubmit(View view,long file) {
+        var base=submitCommand(view,file,engineer);
+        return new Submit(base.revision(),base.resultVersion(),base.confirmationAssetId(),base.confirmationDate(),base.note(),
+                base.managerUserId(),base.confirmed(),base.checkedContract(),view.submissionTerms().businessMaterials().versionToken());
     }
 
     @Test void allEightStepsUseActualExternalEvidenceSignedContractNetCollectionAndEngineeringStart() throws Exception {

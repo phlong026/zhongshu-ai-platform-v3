@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.commission;
 
 import cn.iocoder.yudao.module.franchise.api.CommissionDeliverableAccessPort;
 import cn.iocoder.yudao.module.franchise.api.EngineeringProjectContextPort;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.commission.dal.*;
 import cn.iocoder.yudao.module.franchise.crm.CustomerAccess;
 import cn.iocoder.yudao.module.franchise.crm.dal.CustomerDO;
@@ -94,11 +95,59 @@ public class ExternalHandoverAccess {
                 .orElseThrow(() -> exception(RESOURCE_FORBIDDEN));
     }
 
+    boolean canReadMaterials(PostSnapshot actor, Subject subject, CommissionHandoverDO row) {
+        return canReadPacket(actor,subject,row) && (CustomerAccess.canRead(actor,subject.customer())
+                || FranchiseRoles.has(actor,FranchiseRoles.ENGINEER));
+    }
+
+    public void requireBusinessMaterial(PostSnapshot actor,long commissionId,int version,String stepCode,long assetId) {
+        Subject subject = readable(actor,commissionId);
+        var row = packet(actor,subject,version);
+        if (assetId <= 0 || row.getBusinessSnapshot()==null || !canReadMaterials(actor,subject,row))
+            throw exception(RESOURCE_FORBIDDEN);
+        var materials = JsonUtils.parseObject(row.getBusinessSnapshot(),ExternalHandoverModel.BusinessMaterials.class);
+        var section = materials.sections().stream().filter(item -> item.code().equals(stepCode)
+                && item.files().stream().anyMatch(file -> file.assetId().equals(Long.toString(assetId))))
+                .findFirst().orElseThrow(() -> exception(RESOURCE_FORBIDDEN));
+        long source = Long.parseLong(section.recordId());
+        boolean valid;
+        if ("CONTRACT".equals(stepCode)) {
+            valid = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM fr_sale_contract
+                    WHERE id=? AND company_id=? AND customer_id=? AND asset_id=? AND NOT deleted)
+                    """,Boolean.class,source,actor.orgId(),subject.customer().getId(),assetId));
+        } else if ("SUPPLEMENT".equals(stepCode)) {
+            valid = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM fr_customer_step_supplement
+                    WHERE id=? AND tenant_id=? AND company_id=? AND customer_id=? AND step_code<>'START'
+                      AND attachments @> jsonb_build_array(jsonb_build_object('assetId',CAST(? AS text))))
+                    """,Boolean.class,source,ExternalCommissionService.tenant(),actor.orgId(),subject.customer().getId(),Long.toString(assetId)));
+        } else if ("ENTRUST".equals(stepCode)) {
+            valid = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM fr_commission_external_version
+                    WHERE commission_id=? AND tenant_id=? AND company_id=? AND customer_id=? AND version=?
+                      AND data->'attachments' @> jsonb_build_array(jsonb_build_object('assetId',CAST(? AS text))))
+                    """,Boolean.class,commissionId,ExternalCommissionService.tenant(),actor.orgId(),
+                    subject.customer().getId(),source,Long.toString(assetId)));
+        } else {
+            valid = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM fr_customer_workflow_event e JOIN fr_customer_workflow w
+                      ON w.id=e.workflow_id AND w.company_id=e.company_id AND w.tenant_id=e.tenant_id
+                      WHERE e.id=? AND e.tenant_id=? AND e.company_id=? AND w.customer_id=? AND e.step_code=?
+                      AND (e.attachments @> jsonb_build_array(jsonb_build_object('assetId',CAST(? AS text)))
+                           OR e.fields->>'designContractAssetId'=? OR e.fields->>'designFileAssetId'=?))
+                    """,Boolean.class,source,ExternalCommissionService.tenant(),actor.orgId(),subject.customer().getId(),
+                    stepCode,Long.toString(assetId),Long.toString(assetId),Long.toString(assetId)));
+        }
+        if (!valid) throw exception(RESOURCE_FORBIDDEN);
+    }
+
     List<CommissionHandoverDO> packets(long commission,long company) {
         return jdbc.query("SELECT * FROM fr_commission_handover WHERE commission_id=? AND company_id=? AND source_mode='EXTERNAL' ORDER BY version DESC",
                 (rs,n) -> new CommissionHandoverDO().setId(rs.getLong("id")).setCompanyId(rs.getLong("company_id"))
                 .setCommissionId(rs.getLong("commission_id")).setVersion(rs.getInt("version")).setDispatchSeq(rs.getInt("dispatch_seq"))
                 .setSourceMode(rs.getString("source_mode")).setExternalResultVersion(rs.getInt("external_result_version"))
+                .setBusinessSnapshot(rs.getString("business_snapshot"))
                 .setResultFile(rs.getString("result_file")).setDrawingFile(rs.getString("drawing_file")).setReviewFile(rs.getString("review_file"))
                 .setConfirmationFile(rs.getString("confirmation_file")).setConfirmationAssetId(rs.getLong("confirmation_asset_id"))
                 .setDrawingVersion(rs.getString("drawing_version")).setConfirmationDate(rs.getObject("confirmation_date",java.time.LocalDate.class))

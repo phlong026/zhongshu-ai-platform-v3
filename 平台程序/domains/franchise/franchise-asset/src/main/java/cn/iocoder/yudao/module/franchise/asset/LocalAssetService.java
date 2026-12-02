@@ -358,14 +358,40 @@ public class LocalAssetService implements AssetAccessPort {
         long tenant = authorize(actor);
         var ref = requireScope(commissionId, dispatchSeq, slot);
         scopedAsset(tenant, actor, ref);
+        return issuePacketTicket(tenant, actor, ref.assetId(), ref.ownerOrgId(), commissionId, dispatchSeq, slot.name());
+    }
+
+    @Override
+    public DownloadUrlView createHandoverMaterialDownloadUrl(Actor actor, long commissionId, int version, String stepCode, long assetId) {
+        long tenant = authorize(actor);
+        materialAsset(tenant, actor, commissionId, version, stepCode, assetId);
+        return issuePacketTicket(tenant, actor, assetId, actor.orgId(), commissionId, version, "MAT:" + stepCode);
+    }
+
+    private DownloadUrlView issuePacketTicket(long tenant, Actor actor, long assetId, long ownerOrgId,
+                                               long commissionId, int version, String slot) {
         String token = token();
-        db("issue-scoped-download", ref.assetId(), () -> jdbc.update("INSERT INTO fr_asset_download_ticket"
+        Instant expiry = Instant.now().plusSeconds(DOWNLOAD_TTL);
+        db("issue-scoped-download", assetId, () -> jdbc.update("INSERT INTO fr_asset_download_ticket"
                         + " (token_hash,asset_id,tenant_id,org_id,user_id,post_id,expires_at,owner_org_id,"
                         + "scope_commission_id,scope_dispatch_seq,scope_slot) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                hash(token), ref.assetId(), tenant, actor.orgId(), actor.userId(), actor.postId(),
-                Timestamp.from(Instant.now().plusSeconds(DOWNLOAD_TTL)), ref.ownerOrgId(), commissionId, dispatchSeq, slot.name()));
-        return new DownloadUrlView("/admin-api/franchise/assets/" + ref.assetId() + "/content?token=" + token,
-                Instant.now().plusSeconds(DOWNLOAD_TTL).toEpochMilli());
+                hash(token), assetId, tenant, actor.orgId(), actor.userId(), actor.postId(), Timestamp.from(expiry),
+                ownerOrgId, commissionId, version, slot));
+        return new DownloadUrlView("/admin-api/franchise/assets/" + assetId + "/content?token=" + token, expiry.toEpochMilli());
+    }
+
+    private Asset materialAsset(long tenant, Actor actor, long commissionId, int version, String step, long id) {
+        if (deliverables == null || version <= 0 || id <= 0 || step == null) throw exception(RESOURCE_FORBIDDEN);
+        deliverables.requireBusinessMaterial(posts.require(), commissionId, version, step, id);
+        Asset asset = loadOwned(tenant, actor.orgId(), actor.serviceAccountId(), id);
+        if (asset == null || !"ACCEPTED".equals(asset.status()) || asset.objectKey() == null
+                || asset.acceptedSize() <= 0 || !isSha256(asset.acceptedSha())) throw exception(RESOURCE_FORBIDDEN);
+        if ("CONTRACT".equals(step)) {
+            if (!"CONTRACT_ATTACHMENT".equals(asset.type())) throw exception(RESOURCE_FORBIDDEN);
+        } else if ("ENTRUST".equals(step)) {
+            if (!"BUSINESS_DOCUMENT".equals(asset.type())) throw exception(RESOURCE_FORBIDDEN);
+        } else requireWorkflowType(asset);
+        return asset;
     }
 
     private CommissionDeliverableAccessPort.DeliverableRef requireScope(long commissionId, int dispatchSeq, Slot slot) {
@@ -413,13 +439,20 @@ public class LocalAssetService implements AssetAccessPort {
         Long customerId = ticket.get("scope_customer_id") instanceof Number n ? n.longValue() : null;
         Long contractId = ticket.get("scope_contract_id") instanceof Number n ? n.longValue() : null;
         String workflowStep = (String) ticket.get("scope_workflow_step");
+        String slot = (String) ticket.get("scope_slot");
+        String materialStep = slot != null && slot.startsWith("MAT:") ? slot.substring(4) : null;
+        int version = ticket.get("scope_dispatch_seq") instanceof Number n ? n.intValue() : 0;
         CommissionDeliverableAccessPort.DeliverableRef ref = null;
         Asset asset;
         if (commissionId == null) {
             asset = accepted(tenant, actor, id);
             requireDownloadScope(actor, asset, customerId, workflowStep, contractId);
+        } else if (materialStep != null) {
+            if (!(ticket.get("owner_org_id") instanceof Number owner) || owner.longValue() != actor.orgId())
+                throw exception(RESOURCE_FORBIDDEN);
+            asset = materialAsset(tenant, actor, commissionId, version, materialStep, id);
         } else {
-            ref = requireScope(commissionId, ((Number) ticket.get("scope_dispatch_seq")).intValue(), Slot.valueOf((String) ticket.get("scope_slot")));
+            ref = requireScope(commissionId, version, Slot.valueOf(slot));
             if (ref.assetId() != id || ref.ownerOrgId() != ((Number) ticket.get("owner_org_id")).longValue())
                 throw exception(RESOURCE_FORBIDDEN);
             asset = scopedAsset(tenant, actor, ref);
@@ -429,7 +462,11 @@ public class LocalAssetService implements AssetAccessPort {
             byte[] bytes = input.readNBytes(Math.toIntExact(MAX_BYTES.get(asset.type())) + 1);
             if (bytes.length > MAX_BYTES.get(asset.type())) throw invalid("资产大小异常");
             authorize(actor);
-            if (ref == null) {
+            if (materialStep != null) {
+                Asset current = materialAsset(tenant, actor, commissionId, version, materialStep, id);
+                if (!asset.objectKey().equals(current.objectKey()) || bytes.length != current.acceptedSize()
+                        || !hash(bytes).equals(current.acceptedSha())) throw exception(RESOURCE_FORBIDDEN);
+            } else if (ref == null) {
                 // Customer ownership may change while storage I/O is in flight; the ticket is not an authorization cache.
                 Asset current = accepted(tenant, actor, id);
                 requireDownloadScope(actor, current, customerId, workflowStep, contractId);
