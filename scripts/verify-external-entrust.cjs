@@ -219,6 +219,10 @@ test('request validates real dates, bounded dimensions, attachment IDs, exact pl
   assert.equal(model.resultForm({ result: null }, '2').resultAssetId, '2');
   assert.equal(model.resultForm({ result: null }, '').resultAssetId, '');
   assert.equal(model.resultForm({ result: { data: { resultAssetId: '11' } } }, '2').resultAssetId, '11');
+  // 写权与后端 @post.has('franchise:commission:submit') 同口径：总部业务负责人可办，角色码不在业务线内仍只读。
+  assert.equal(model.canWrite({ orgType: 'headquarters', roleCode: 'sales-lead', permissions: ['franchise:commission:submit'] }), true);
+  assert.equal(model.canWrite({ orgType: 'headquarters', roleCode: 'hq-admin' }), false);
+  assert.equal(model.canWrite({ orgType: 'store', roleCode: 'sales', permissions: [] }), false);
   for (const entrustedOn of ['2026-02-30', '2026-11-26', '2026-11-24T08:00']) assert.throws(() => model.payload('register', { ...form, entrustedOn }, context, '2026-11-25'), /日期/);
   for (const area of ['0', '-1', '1.005', '1000000', '1e3']) assert.throws(() => model.payload('register', { ...form, area }, context, '2026-11-25'), /面积/);
   for (const floors of ['0', '21', '2.5']) assert.throws(() => model.payload('register', { ...form, floors }, context, '2026-11-25'), /层数/);
