@@ -680,6 +680,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         fixture.put("sales",directSales); fixture.put("engineer",miniActor(engineer)); fixture.put("today",today().toString());
         fixture.put("phone","139"+String.format("%08d",Math.floorMod(caseId,100000000)));
         fixture.put("designAssetId",Long.toString(designFile)); fixture.put("quoteAssetId",Long.toString(quoteFile));
+        fixture.put("communicationAssetId",Long.toString(upload(sales,"DESIGN_REFERENCE")));
         fixture.put("siteAssetId",Long.toString(upload(sales,"BUSINESS_DOCUMENT")));
         fixture.put("contractAssetId",Long.toString(upload(sales,"CONTRACT_ATTACHMENT")));
         var fileAccess=new AssetAccessService(assets,serviceAccounts,commands,currentPost);

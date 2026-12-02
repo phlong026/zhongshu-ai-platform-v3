@@ -29,4 +29,17 @@ class CustomerWorkflowDeliveryFilesTest {
         files=CustomerWorkflowRules.deliveryFiles(Map.of("confirmed",true),List.of(design),Map.of(),List.of(design));
         assertThat(files.quote()).isEmpty();
     }
+    @Test void externalQuoteUsesDesignatedOriginalAndFallsBackOnlyWhenMissing() {
+        var scheme=Map.<String,Object>of("confirmed",true);
+        var explicit=Map.<String,Object>of("quoteFileAssetId","2","quoteFileName","正式报价.pdf");
+        var screenshot=new Attachment("3","沟通截图.jpg");
+        assertThat(CustomerWorkflowRules.deliveryFiles(scheme,List.of(design),explicit,List.of()).quote())
+                .containsExactly(quote);
+        assertThat(CustomerWorkflowRules.deliveryFiles(scheme,List.of(design),explicit,List.of(screenshot)).quote())
+                .containsExactly(quote);
+        assertThat(CustomerWorkflowRules.deliveryFiles(scheme,List.of(design),Map.of(),List.of(quote)).quote())
+                .containsExactly(quote);
+        assertThat(CustomerWorkflowRules.deliveryFiles(scheme,List.of(design),Map.of("quoteFileAssetId","1"),List.of(screenshot)).quote())
+                .isEmpty();
+    }
 }
