@@ -13,16 +13,26 @@ function directState() {
     designFiles:[{stepCode:'HOUSE_SELECTION',title:'三层设计.pdf',assetId:'900719925474099999'}],
     quoteFiles:[{stepCode:'QUOTATION',title:'正式报价.pdf',assetId:'111'}],currentPacket:null,packets:[]};
 }
+function originalButton(h, source, assetId, groupKey) {
+  const node=h.controls().find(n => n.tag==='button' && n.attrs.bindtap==='directPreview'
+    && n.attrs['data-source']===source && n.attrs['data-asset-id']===assetId
+    && (source!=='group' || n.attrs['data-group-key']===groupKey));
+  assert.ok(node, '应直接显示原件按钮 '+[source,groupKey,assetId].filter(Boolean).join('/'));
+  return fileEvent({source:node.attrs['data-source'],assetId:node.attrs['data-asset-id'],groupKey:node.attrs['data-group-key']});
+}
 test('退回后缺件展示当前待补清单，仍可补报价和签约；历史保留当时原件',async()=>{
   const original=directState(), archived={...original,version:1,status:'RETURNED',managerUserId:'8',managerName:'王工',decisionNote:'补报价'};
   for (const status of ['READY','RETURNED']) {
-    const value={...original,canSubmit:false,quoteFiles:[],status,missing:['报价文件','正式施工合同'],
+    const value={...original,canSubmit:false,quoteFiles:[],status,missing:['缺少本次正式报价原件','请完成现场测量并上传原件','请签署正式施工合同并核对付款计划'],
       currentPacket:status==='RETURNED'?archived:null,packets:status==='RETURNED'?[archived]:[]};
     const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api:{directGet:async()=>value}});
     await h.open();assert.equal(h.page.data.direct.canPrepare,true);assert.equal(h.page.data.direct.quoteFiles.length,0);
     const flat=ns=>ns.flatMap(n=>[n,...flat(n.children||[])]);
     const nodes=flat(render(path.join(root,'miniprogram/pages/external-handover/index.wxml'),h.page.data));
-    for(const method of ['directFilesTarget','directContract'])assert.ok(nodes.some(n=>n.attrs?.bindtap===method));
+    for(const method of ['directFilesTarget','directMeasurement','directContract'])assert.ok(nodes.some(n=>n.attrs?.bindtap===method));
+    const text=nodes.map(n=>n.text||'').join(' ');
+    for(const missing of value.missing) assert.ok(text.includes(missing),missing);
+    assert.ok(!nodes.some(n=>n.attrs?.['data-action']==='submit'));
     if(status==='RETURNED')assert.equal(h.page.data.direct.packets[0].quoteFiles.length,1);
   }
 });
@@ -50,9 +60,82 @@ test('按客户复用设计和报价原件；未知回执用同一幂等键重�
   await h.page.directRetry();const calls=h.callsFor('directAction');assert.deepEqual(calls[0].args,calls[1].args);
   assert.deepEqual(calls[1].args[2],{revision:0,checkedMaterialsVersion:'business-v1',managerUserId:'8',note:''});
   const engineer=harness({role:'engineer',route:{customerId:'42'},api});await engineer.open();assert.ok(engineer.page.data.direct.canDecide);
-  await engineer.page.directPreview({currentTarget:{dataset:{source:'quoteFiles'}},detail:{value:0}});
+  await engineer.page.directPreview(originalButton(engineer,'quoteFiles','111'));
   assert.deepEqual(engineer.callsFor('directDownload')[0].args,['42',1,'QUOTATION','111']);
   assert.equal(engineer.previews.length,1);assert.equal(engineer.callsFor('source').length,0);assert.equal(h.callsFor('get').length,0);
+});
+
+test('展开全部业务分组和合同分期，可直接打开最后一份设计、报价及测量原件',async()=>{
+  const value=directState();
+  value.designFiles.push({stepCode:'HOUSE_SELECTION',assetId:'116',title:'二层立面修改图.pdf'});
+  value.quoteFiles.push({stepCode:'QUOTATION',assetId:'117',title:'报价分项明细.pdf'});
+  const measurement={code:'MEASUREMENT',recordId:'35',title:'实测资料清单',status:'COMPLETED',
+    entries:[{label:'实测地址',value:'戴河镇现场实测点'}],files:[{assetId:'118',title:'现场测量复核.pdf'}]};
+  const additional=Array.from({length:24},(_,i)=>({code:'SUPPLEMENT',recordId:String(60+i),status:'RECORDED',
+    title:'补充资料第'+(i+1)+'组',entries:[{label:'现场备注',value:'附注第'+(i+1)+'条'}],files:[]}));
+  value.businessMaterials.sections=[quoteSection,measurement,...additional];
+  value.paymentPlan={...plan(),source:'CONTRACT',contractId:'51',contractPlanVersion:2};
+  const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],
+    api:{directGet:async()=>copy(value),directReceivers:async()=>[{userId:'8',name:'王工'}]}});
+  await h.open();assert.equal(h.page.data.ready,true);
+  await h.page.directPreview(originalButton(h,'designFiles','116'));
+  await h.page.directPreview(originalButton(h,'quoteFiles','117'));
+  const materialsTab=h.controls().find(n=>n.attrs?.['data-tab']==='materials');
+  assert.ok(materialsTab);
+  h.page[materialsTab.attrs.bindtap](fileEvent({tab:materialsTab.attrs['data-tab']}));
+  const nodes=h.controls(),viewport=nodes.find(n=>n.tag==='scroll-view' && 'scroll-y' in n.attrs);
+  assert.ok(viewport,'长目录可在内容区滚动');
+  const visibleText=n=>[n.text,...(n.children||[]).map(visibleText)].filter(Boolean).join(' ');
+  const text=visibleText(viewport);
+  for(const label of ['正式报价','实测资料清单','戴河镇现场实测点','补充资料第24组','附注第24条','开工前','完工验收','500.01']) {
+    assert.ok(text.includes(label),'打开后可读到 '+label);
+  }
+  assert.ok(!nodes.some(n=>['directPickGroup','directGroupFacts','directPlan'].includes(n.attrs?.bindtap||n.attrs?.bindchange)));
+  await h.page.directPreview(originalButton(h,'group','118','MEASUREMENT-35'));
+  assert.deepEqual(h.callsFor('workflowDownload').map(c=>c.args),[
+    ['42','HOUSE_SELECTION','116'],['42','QUOTATION','117'],['42','MEASUREMENT','118']]);
+  await h.page.directPreview(fileEvent({source:'group',assetId:'118',groupKey:'QUOTATION-44'}));
+  assert.equal(h.callsFor('workflowDownload').length,3);assert.equal(h.callsFor('directDownload').length,0);
+  assert.equal(h.previews.length,3);
+});
+
+test('只读历史按所选冻结版本与分组下载，旧版本撤权后不打开已取回的原件',async()=>{
+  const current=directState();
+  const supplement=(recordId,assetId,title)=>({code:'SUPPLEMENT',recordId,title,status:'RECORDED',
+    entries:[{label:'补充说明',value:title+'说明'}],files:[{assetId,title:title+'.pdf'}]});
+  const first={...current,version:1,status:'RETURNED',managerUserId:'8',managerName:'王工',decisionNote:'补充后再交',
+    quoteFiles:[{stepCode:'QUOTATION',assetId:'201',title:'第一版正式报价.pdf'}],
+    businessMaterials:{versionToken:'frozen-1',sections:[supplement('72','202','第一次复测'),supplement('73','203','第二次复测')]}};
+  const latest={...current,version:2,status:'ACCEPTED',managerUserId:'8',managerName:'王工',
+    businessMaterials:{versionToken:'frozen-2',sections:[supplement('81','204','最新复测')]}};
+  let value={...current,status:'ACCEPTED',revision:4,projectId:'91',canSubmit:false,canDecide:false,
+    currentPacket:latest,packets:[latest,first]};
+  const held=deferred();let hold=false;
+  const h=harness({route:{customerId:'42'},role:'boss',api:{directGet:async()=>copy(value),
+    directDownload:async()=>({downloadUrl:'/frozen-ticket'})},
+    download:async()=>hold?held.promise:{tempFilePath:'/from-history.pdf',contentType:'application/pdf'}});
+  await h.open();
+  const editing=['directPickReceiver','directInput','directCheck','directSubmit','directFilesTarget','directContract','directMeasurement'];
+  assert.ok(!h.controls().some(n=>editing.includes(n.attrs?.bindtap||n.attrs?.bindchange||n.attrs?.bindinput)));
+  assert.ok(h.controls().some(n=>n.attrs?.['data-tab']==='history'));
+  h.page.directTabChange(fileEvent({tab:'history'}));
+  assert.ok(h.controls().some(n=>n.attrs?.bindchange==='directPickVersion'));
+  h.page.directPickVersion({detail:{value:1}});
+  assert.equal(h.page.data.directRecord.version,1);
+  const text=h.controls().map(n=>n.text||'').join(' ');
+  for(const term of ['第一版正式报价.pdf','第一次复测说明','第二次复测说明'])assert.ok(text.includes(term),term);
+  assert.ok(!text.includes('最新复测说明'));
+  await h.page.directPreview(originalButton(h,'quoteFiles','201'));
+  const second=originalButton(h,'group','203','SUPPLEMENT-73');
+  await h.page.directPreview(second);
+  await h.page.directPreview(fileEvent({source:'group',assetId:'203',groupKey:'SUPPLEMENT-72'}));
+  assert.deepEqual(h.callsFor('directDownload').map(c=>c.args),[['42',1,'QUOTATION','201'],['42',1,'SUPPLEMENT','203']]);
+  assert.equal(h.callsFor('workflowDownload').length,0);assert.equal(h.previews.length,2);
+  hold=true;
+  const pending=h.page.directPreview(second);await tick();
+  value={...value,packets:[latest]};
+  held.resolve({tempFilePath:'/no-longer-permitted.pdf',contentType:'application/pdf'});await pending;
+  assert.equal(h.previews.length,2);assert.equal(h.page.data.ready,false);
 });
 function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
 function load(file, mocks, globals = {}) {

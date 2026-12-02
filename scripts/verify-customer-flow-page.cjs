@@ -9,6 +9,12 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const event = (key, value) => ({ currentTarget: { dataset: { key } }, detail: { value } });
+function confirmInvitation(page) {
+  page.pick(event('contactMethod', 1));
+  page.pick(event('invitationResult', 1));
+  page.input(event('appointmentDate', nextFollowOn));
+  page.input(event('appointmentTime', '14:00'));
+}
 // 客户当前约定的下次跟进日期（未过期），新记录没单独约定时沿用它。
 const nextFollowOn = new Date(Date.now() + 3 * 86400e3 + 8 * 3600e3).toISOString().slice(0, 10);
 function workflow(patch = {}) {
@@ -512,6 +518,9 @@ test('保存未齐资料只产生草稿，不本地推进百分比；完成先�
   await h.page.submit({ currentTarget: { dataset: { action: 'save' } } });
   assert.equal(h.callsFor('save').length, 1); assert.equal(h.callsFor('complete').length, 0);
   assert.equal(h.page.data.workflow.progressPercent, 0); assert.equal(h.page.data.step.status, 'DRAFT');
+  await h.page.submit({ currentTarget: { dataset: { action: 'complete' } } });
+  assert.equal(h.callsFor('complete').length, 0, '未确认时客户端阻止误提交');
+  confirmInvitation(h.page);
   h.overrides.complete = async () => { throw { code: 400, message: '请补充约定到店时间' }; };
   await h.page.submit({ currentTarget: { dataset: { action: 'complete' } } });
   assert.equal(h.callsFor('save').length, 2); assert.equal(h.callsFor('complete').length, 1);
@@ -535,6 +544,7 @@ test('完成成功采用服务端进度和revision，不要求按顺序办理', 
 
 test('完成请求超时后只重试同一完成命令，不重复保存或允许修改其内容', async () => {
   const h = harness(); await h.open(); let attempts = 0;
+  confirmInvitation(h.page);
   h.overrides.complete = async () => {
     if (++attempts === 1) throw { code: -1, message: 'timeout' };
     const result = copy(h.state); result.revision = 2; result.completedCount = 1; result.progressPercent = 12.5;
@@ -557,6 +567,7 @@ test('保存超时原body和幂等键重试；确定的领域错误不会错误�
   h.page.input(event('note', '不应进入重试内容')); await h.page.runPending();
   assert.deepEqual(h.callsFor('save')[0].args, h.callsFor('save')[1].args);
   h.overrides.save = async () => { throw { code: 1099000000, message: '幂等键已被使用' }; };
+  h.page.input(event('note', '再次沟通'));
   await h.page.submit(); assert.equal(h.page.data.uncertain, false); assert.match(h.page.data.error, /幂等键/);
 });
 
@@ -566,6 +577,7 @@ test('保存或完成结果未知时切回页面仍可点击重试，保留原�
   for (const action of ['save', 'complete']) {
     const h = harness(); await h.open();
     h.page.input(event('note', '待核对的原始记录'));
+    if (action === 'complete') confirmInvitation(h.page);
     h.overrides[action] = async () => { throw { code: -1, message: 'timeout' }; };
     await h.page.submit({ currentTarget: { dataset: { action } } });
     const original = h.callsFor(action)[0], pending = h.page._pending;
@@ -942,8 +954,8 @@ test('其他步骤、已实际带看及过期的免带看弹窗均不能发出�
 // ===== 下次跟进日期与流程状态（八步流程是客户跟进的唯一事实来源） =====
 const dayText = offset => require('../miniprogram/utils/platform-crm').toDate(Date.now() + offset * 86400000);
 
-test('完成本步前必须约定下次跟进日期；仅保存记录可不填，带了就随记录提交', async () => {
-  const h = harness(); await h.open();
+test('讲解完成前必须约定下次跟进日期；仅保存记录可不填，带了就随记录提交', async () => {
+  const h = harness({step:'INTRODUCTION'}); await h.open();
   // 本步还没单独约定时，沿用客户当前还没过期的约定
   assert.equal(h.page.data.form.nextFollowOn, nextFollowOn);
   h.page.input(event('nextFollowOn', ''));
@@ -1330,6 +1342,112 @@ test('未确认邀约可存草稿，确认且约定到店后才点亮完成，�
   await h.page.submit({currentTarget:{dataset:{action:'save'}}});assert.equal(h.page.data.step.code,'INVITATION');
   h.page.pick(event('invitationResult',1));h.page.input(event('appointmentDate','2026-12-03'));h.page.input(event('appointmentTime','14:00'));
   await h.page.submit({currentTarget:{dataset:{action:'complete'}}});assert.equal(h.page.data.step.code,'INTRODUCTION');
+});
+
+test('邀约空白不制造跟进：暂不进店保存一次，确认且约好时间后无需回访日期即可进入讲解', async () => {
+  const {render} = require('./role-page-runtime.cjs');
+  const h = harness(), p = h.page;
+  h.state.nextFollowOn = null;
+  await h.open();
+  const fire = action => p.submit({currentTarget:{dataset:{action}}});
+  const flatten = nodes => nodes.flatMap(node => [node,...flatten(node.children || [])]);
+  const button = action => flatten(render(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),p.data))
+    .find(node => node.attrs?.['data-action'] === action);
+  assert.equal(button('save').attrs.disabled, true);
+  await fire('save'); assert.equal(h.callsFor('save').length, 0);
+  p.pick(event('contactMethod', 1)); p.pick(event('invitationResult', 2));
+  assert.equal(button('complete'), undefined);
+  assert.equal(button('save').attrs.disabled, false);
+  assert.match(p.data.invitation.hint, /客户确认.*店面讲解/);
+  await fire('save');
+  assert.equal(p.data.step.status, 'DRAFT'); assert.equal(p.data.workflow.completedCount, 0);
+  assert.equal(button('save').attrs.disabled, true);
+  p.input(event('note','临时补充')); p.input(event('note',''));
+  assert.equal(p.data.dirty,false);
+  await fire('save'); assert.equal(h.callsFor('save').length, 1);
+  p.pick(event('invitationResult', 1));
+  assert.match(p.data.invitation.hint, /到店日期、到店时间/);
+  assert.equal(button('complete').attrs.disabled, true);
+  p.input(event('appointmentDate', nextFollowOn));
+  assert.match(p.data.invitation.hint, /请选择到店时间/);
+  p.input(event('appointmentTime','14:00'));
+  assert.equal(button('complete').attrs.disabled, false);
+  assert.equal(p.data.form.nextFollowOn, '');
+  await fire('save'); assert.equal(h.callsFor('save').length, 2);
+  assert.equal(h.callsFor('save').at(-1).args[2].nextFollowOn, null);
+  await fire('complete');
+  assert.equal(h.callsFor('save').length, 2, '完成未改动的已保存草稿不重复生成保存事件');
+  assert.equal(h.callsFor('complete').length, 1); assert.equal(p.data.step.code,'INTRODUCTION');
+});
+
+test('改为待确认即撤销旧预约提示，保留讲解的实际到店事实与已完成邀约更正', async () => {
+  const h = harness(), p = h.page;
+  Object.assign(h.state.steps[0], {status:'DRAFT', occurredOn:dayText(-2), nextFollowOn:dayText(-1),
+    fields:{contactMethod:'电话',invitationResult:'CONFIRMED',appointmentAt:dayText(-1)+'T10:00'}});
+  h.state.nextFollowOn = null;
+  await h.open();
+  assert.equal(p.data.invitation.overdue, true); assert.equal(p.data.form.nextFollowOn, '');
+  p.pick(event('invitationResult',0));
+  assert.equal(p.data.invitation.overdue, false); assert.equal(p.data.invitation.appointmentText,'');
+  await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('save')[0].args[2].fields.appointmentAt, '');
+  Object.assign(h.state.steps[0], {status:'COMPLETED',canWrite:false,canReopen:true,nextFollowOn:dayText(-1),
+    fields:{contactMethod:'电话',invitationResult:'CONFIRMED',appointmentAt:dayText(-1)+'T10:00'}});
+  Object.assign(h.state.steps[1], {status:'COMPLETED',occurredOn:dayText(-1)});
+  h.state.supportsAtomicCorrection = true;
+  p.select('INVITATION'); await p.load(); p.reopen();
+  assert.equal(p.data.form.nextFollowOn,'', '更正旧邀约时可不另约回访');
+  assert.equal(p.data.correcting,true); assert.equal(p.data.invitation.actualText,dayText(-1));
+  p.pick(event('invitationResult',2));
+  assert.equal(p.data.invitation.actualText,dayText(-1)); assert.equal(p.data.invitation.overdue,false);
+  p.inputCorrectionReason({detail:{value:'按客户最新反馈更正'}});
+  await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('correct').length,1);
+  assert.equal(h.callsFor('correct')[0].args[2].complete,false);
+  assert.equal(h.state.steps[1].status,'COMPLETED');
+});
+
+test('旧草稿的过期回访不会随完成动作写回客户，已撤销的到店时间不会在再次确认时复用', async () => {
+  const h = harness(), p = h.page;
+  h.state.nextFollowOn = nextFollowOn;
+  Object.assign(h.state.steps[0], {status:'DRAFT', occurredOn:dayText(-2), nextFollowOn:dayText(-1),
+    fields:{contactMethod:'电话',invitationResult:'CONFIRMED',appointmentAt:dayText(1)+'T10:00'}});
+  await h.open();
+  assert.equal(p.data.form.nextFollowOn,nextFollowOn);
+  await p.submit({currentTarget:{dataset:{action:'complete'}}});
+  assert.equal(h.callsFor('save').length,1); assert.equal(h.callsFor('save')[0].args[2].nextFollowOn,nextFollowOn);
+  assert.equal(h.callsFor('complete').length,1);
+  const old = harness();
+  Object.assign(old.state.steps[0], {status:'DRAFT',occurredOn:dayText(-2),
+    fields:{contactMethod:'微信',invitationResult:'DECLINED',appointmentAt:dayText(-1)+'T10:00'}});
+  await old.open(); old.page.pick(event('invitationResult',1));
+  assert.equal(old.page.data.invitation.overdue,false);
+  assert.equal(old.page.data.form.appointmentDate,''); assert.equal(old.page.data.readyToFinish,false);
+});
+
+test('有缺失编号的旧邀约及未完成上传均能查看和修改，只在实际提交时校验文件', async () => {
+  const h = harness(), p = h.page;
+  Object.assign(h.state.steps[0], {status:'DRAFT', occurredOn:dayText(-2), fields:{invitationResult:'PENDING'},
+    attachments:[{name:'旧凭据.pdf'},{assetId:'91',title:'有效凭据.pdf'},null]});
+  await h.open();
+  assert.equal(p.data.error,''); assert.equal(p.data.step.status,'DRAFT');
+  assert.deepEqual(Array.from(p.data.form.attachments, f=>f.title), ['旧凭据.pdf','有效凭据.pdf','附件']);
+  assert.equal(p.data.invitation.saved,true);
+  await p.submit(); assert.equal(h.callsFor('save').length,0);
+  p.input(event('note','已重新核对凭据')); await p.submit();
+  assert.match(p.data.error,/资料尚未上传/); assert.equal(h.callsFor('save').length,0);
+  p.removeFile({currentTarget:{dataset:{id:'',index:2}}});
+  assert.deepEqual(Array.from(p.data.form.attachments, f=>f.title), ['旧凭据.pdf','有效凭据.pdf']);
+  p.removeFile({currentTarget:{dataset:{id:'',index:0}}});
+  await p.submit(); assert.equal(h.callsFor('save').length,1);
+  assert.deepEqual(h.callsFor('save')[0].args[2].attachments,[{assetId:'91',title:'有效凭据.pdf'}]);
+  assert.equal(p.data.invitation.saved,true);
+  const local = copy(p.data.form);
+  local.attachments.push({title:'上传中的凭据.jpg'});
+  p.change(local);
+  assert.equal(p.data.invitation.saved,false); assert.equal(p.data.dirty,true);
+  await p.submit(); assert.match(p.data.error,/资料尚未上传/);
+  assert.equal(h.callsFor('save').length,1);
 });
 
 function completedMeasurement(atomic = true) {
