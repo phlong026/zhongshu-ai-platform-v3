@@ -1,3 +1,4 @@
+@import "../../styles/selection.wxss";
 :host{display:block;flex-shrink:0}
 .month-select-button{margin:0;padding:0;line-height:1.4;background:transparent;border:0;font-family:inherit}.month-select-button::after{border:0}
 .month-trigger{height:84rpx;display:flex;align-items:center;padding:0 0 0 8rpx;box-sizing:border-box;min-width:218rpx}
@@ -5,8 +6,6 @@
 .month-trigger-pressed .month-pill,.month-pill-open{background:#f8f1e8;border-color:#bfa184}
 .month-calendar{width:29rpx;height:29rpx;flex-shrink:0}
 .month-value{color:#47372b;font-size:28rpx;line-height:36rpx;font-weight:600;letter-spacing:.4rpx;font-variant-numeric:tabular-nums}
-.month-chevron{width:16rpx;height:22rpx;margin-left:3rpx;transform:rotate(90deg);opacity:.7;transition:transform .15s}
-.month-chevron-open{transform:rotate(-90deg)}
 .month-overlay{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10000;color:#29231e;font-family:var(--zs-font-family,-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif)}
 .month-mask{position:absolute;top:0;right:0;bottom:0;left:0;background:rgba(28,23,18,.4)}
 .month-sheet{position:absolute;bottom:0;left:0;right:0;background:#fff;border-radius:32rpx 32rpx 0 0;padding:14rpx 32rpx calc(28rpx + env(safe-area-inset-bottom));box-sizing:border-box;box-shadow:0 -8rpx 40rpx rgba(53,35,20,.08);animation:month-appear .18s ease-out}

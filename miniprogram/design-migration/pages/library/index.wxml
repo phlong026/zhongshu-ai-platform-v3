@@ -12,7 +12,7 @@
         <view class="dimension-field"><input type="digit" placeholder="进深 如12" value="{{filters.depth}}" bindinput="onDimensionInput" bindblur="onDimensionSearch" bindconfirm="onDimensionSearch" data-key="depth" /><text class="dimension-unit">m</text><text wx:if="{{filters.depth}}" class="dimension-clear" data-key="depth" bindtap="onDimensionClear">×</text></view>
       </view></view>
     </view>
-    <view class="sort-row"><text wx:if="{{!caseCount && loading}}">正在加载方案…</text><text wx:elif="{{!caseCount && error}}">方案尚未加载成功</text><text wx:else>已加载 {{visibleCount}} 套方案</text><view>面积从小到大 <t-icon name="chevron-down" size="16px" color="#786858" /></view></view>
+    <view class="sort-row"><text wx:if="{{!caseCount && loading}}">正在加载方案…</text><text wx:elif="{{!caseCount && error}}">方案尚未加载成功</text><text wx:else>已加载 {{visibleCount}} 套方案</text><view>面积从小到大</view></view>
     <view class="case-grid">
       <view class="v12-card case-card case-cover-watch" wx:for="{{visibleCases}}" wx:key="id" bindtap="openDetail" data-id="{{item.id}}">
         <view class="image-wrap"><image wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFit" lazy-load data-id="{{item.id}}" binderror="imageError" /><view wx:elif="{{item.imageLoading}}" class="cover-state">图片加载中…</view><view wx:elif="{{item.imageError}}" class="cover-state cover-retry" role="button" data-id="{{item.id}}" catchtap="retryCover">点击重试</view><view wx:else class="cover-state">暂无封面</view><text wx:if="{{item.tag}}">{{item.tag}}</text></view>

@@ -50,13 +50,13 @@
       <view wx:if="{{admin}}" class="region-field brand-filter">
         <text class="picker-label">品牌</text>
         <picker range="{{brands}}" range-key="name" value="{{brandIndex}}" bindchange="changeBrand">
-          <view class="picker-value"><text>{{selectedBrand?brands[brandIndex].name:'全部'}}</text><image src="/assets/creation-chevron.png" mode="aspectFit"/></view>
+          <view class="picker-value zs-select-trigger"><text>{{selectedBrand?brands[brandIndex].name:'全部'}}</text></view>
         </picker>
       </view>
       <view wx:for="{{pickers}}" wx:key="key" class="region-field">
         <text class="picker-label">{{item.title}}</text>
         <picker range="{{item.choices}}" range-key="name" value="{{item.index}}" disabled="{{item.disabled}}" data-index="{{index}}" bindchange="changeRegion">
-          <view class="picker-value {{item.disabled?'disabled':''}}"><text>{{item.choices[item.index].name}}</text><image src="/assets/creation-chevron.png" mode="aspectFit"/></view>
+          <view class="picker-value {{item.disabled?'disabled':''}} zs-select-trigger"><text>{{item.choices[item.index].name}}</text></view>
         </picker>
       </view>
     </view>

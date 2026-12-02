@@ -3,7 +3,7 @@
   <view class="body">
     <view wx:if="{{ready}}" class="filters">
       <picker mode="selector" range="{{brands}}" range-key="name" value="{{brandIndex}}" bindchange="selectBrand">
-        <view class="filter">{{brandName}}<image src="/assets/creation-down.png"/></view>
+        <view class="filter zs-select-trigger zs-select-compact">{{brandName}}</view>
       </picker>
       <month-select wx:if="{{view}}" value="{{view.period}}" min-year="{{1900}}" end-month="{{view.endMonth}}" caption="{{''}}" bind:change="selectPeriod" bind:visibilitychange="toggleMonthSheet"/>
     </view>

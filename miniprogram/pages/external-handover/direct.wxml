@@ -33,9 +33,9 @@
         <block wx:elif="{{directTab==='current'}}">
           <view class="entrust-card">
             <block wx:if="{{direct.canPrepare}}">
-              <view class="direct-fact direct-receiver"><text><text class="handover-required">★</text>工程对接人</text>
+              <view class="direct-fact direct-receiver zs-select-row"><text><text class="handover-required">★</text>工程对接人</text>
                 <picker wx:if="{{directReceivers.length>1}}" range="{{directReceiverOptions}}" data-placeholder="1" value="{{directReceiverIndex+1}}" bindchange="directPickReceiver" disabled="{{busy||loading||uncertain||conflict}}">
-                  <view class="direct-choice">{{directReceiverIndex>=0?directReceivers[directReceiverIndex].name:'请选择'}} ›</view>
+                  <view class="direct-choice zs-select-trigger">{{directReceiverIndex>=0?directReceivers[directReceiverIndex].name:'请选择'}} </view>
                 </picker>
                 <text wx:else>{{directReceivers.length?directReceivers[0].name:'暂无可选对接人'}}</text>
               </view>
@@ -70,7 +70,7 @@
         </block>
         <block wx:else>
           <view wx:if="{{directTab==='history'&&directRecord}}" class="entrust-card">
-            <picker range="{{direct.packets}}" range-key="label" bindchange="directPickVersion"><view class="direct-fact"><text>移交版本</text><text class="direct-choice">{{directRecord.label}} ﹀</text></view></picker>
+                <picker range="{{direct.packets}}" range-key="label" bindchange="directPickVersion"><view class="direct-fact"><text>移交版本</text><view class="direct-choice zs-select-trigger">{{directRecord.label}}</view></view></picker>
             <view class="direct-fact"><text>工程对接人</text><text>{{directRecord.managerName}}</text></view>
             <view wx:if="{{directRecord.date}}" class="direct-fact"><text>移交日期</text><text>{{directRecord.date}}</text></view>
             <template is="direct-files" data="{{label:'设计文件',files:directRecord.designFiles,source:'designFiles',busy:directPreviewing}}"/>

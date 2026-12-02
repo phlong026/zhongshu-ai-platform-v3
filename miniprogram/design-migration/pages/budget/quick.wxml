@@ -6,7 +6,7 @@
     <view class="card head-card">
       <view class="name-row">
         <input class="name-input" value="{{draft.name === '独立快速预算' ? '' : draft.name}}" placeholder="新建预算项目" placeholder-class="name-placeholder" maxlength="100" bindblur="renameDraft" disabled="{{busy}}" aria-label="预算项目名称" />
-        <picker range="{{draftNames}}" bindchange="switchDraft" disabled="{{busy}}"><view class="draft-selector">切换草稿 ▾</view></picker>
+        <picker range="{{draftNames}}" bindchange="switchDraft" disabled="{{busy}}"><view class="draft-selector zs-select-trigger zs-select-compact {{busy?'zs-select-disabled':''}}">切换草稿</view></picker>
       </view>
       <view class="meta-row"><text class="meta-text">{{dirty ? '有修改尚未保存' : '已保存到账号'}} · 第 {{draft.version}} 版</text><button class="ghost" bindtap="newDraft" disabled="{{busy}}">新建草稿</button></view>
       <button wx:if="{{draftCursor}}" bindtap="moreDrafts" disabled="{{busy}}">读取更早的草稿</button>
@@ -16,14 +16,14 @@
     </view>
     <view class="card">
       <text class="section-title">基础参数</text>
-      <picker range="{{regionNames}}" value="{{regionIndex}}" bindchange="region" disabled="{{busy || localConflict}}"><view class="parameter"><text>建造地区</text><view class="picker-value"><text>{{regionName}}</text><t-icon name="chevron-right" size="16px" color="#a89a8c" /></view></view></picker>
+      <picker range="{{regionNames}}" value="{{regionIndex}}" bindchange="region" disabled="{{busy || localConflict}}"><view class="parameter"><text>建造地区</text><view class="picker-value zs-select-trigger {{busy || localConflict?'zs-select-disabled':''}}"><text>{{regionName}}</text></view></view></picker>
       <view class="grid-2">
         <view class="field"><text class="field-label">面宽（米）</text><input type="digit" maxlength="20" value="{{overrides.faceWidth || ''}}" data-field="faceWidth" bindinput="edit" disabled="{{busy}}" placeholder="如 12" aria-label="面宽" /></view>
         <view class="field"><text class="field-label">进深（米）</text><input type="digit" maxlength="20" value="{{overrides.depth || ''}}" data-field="depth" bindinput="edit" disabled="{{busy}}" placeholder="如 15" aria-label="进深" /></view>
       </view>
       <view class="grid-2">
         <view class="field"><text class="field-label">占地面积（㎡）</text><input type="digit" maxlength="20" value="{{overrides.footprintArea || ''}}" data-field="footprintArea" bindinput="edit" disabled="{{busy}}" placeholder="留空按面宽×进深" aria-label="占地面积" /></view>
-        <view class="field"><text class="field-label">建筑层数</text><picker range="{{floorNames}}" value="{{floorIndex}}" bindchange="floor" disabled="{{busy || localConflict}}"><view class="field-picker"><text>{{values.floorCount ? values.floorCount + '层' : '请选择'}}</text><t-icon name="chevron-down" size="14px" color="#a89a8c" /></view></picker></view>
+        <view class="field"><text class="field-label">建筑层数</text><picker range="{{floorNames}}" value="{{floorIndex}}" bindchange="floor" disabled="{{busy || localConflict}}"><view class="field-picker zs-select-trigger {{busy || localConflict?'zs-select-disabled':''}}"><text>{{values.floorCount ? values.floorCount + '层' : '请选择'}}</text></view></picker></view>
       </view>
       <view class="parameter"><text>建筑面积（㎡）</text><input type="digit" maxlength="20" value="{{overrides.buildingArea || ''}}" data-field="buildingArea" bindinput="edit" disabled="{{busy || localConflict}}" placeholder="{{values.buildingArea || '自动计算'}}" aria-label="建筑面积" /></view>
       <view class="parameter"><text>屋顶面积（㎡）</text><input type="digit" maxlength="20" value="{{overrides.roofArea || ''}}" data-field="roofArea" bindinput="edit" disabled="{{busy}}" placeholder="未知可留空" aria-label="屋顶面积" /></view>
@@ -40,14 +40,14 @@
         <view class="config-cell" wx:for="{{configCells}}" wx:key="key">
           <text class="config-label">{{item.label}}</text>
           <picker range="{{item.range}}" value="{{item.index}}" data-key="{{item.key}}" bindchange="choose" disabled="{{busy || localConflict}}">
-            <view class="config-value {{item.index === 0 ? 'empty' : ''}}"><text>{{item.range[item.index]}}</text><t-icon name="chevron-down" size="14px" color="#a89a8c" /></view>
+            <view class="config-value zs-select-trigger {{busy || localConflict?'zs-select-disabled':''}} {{item.index === 0 ? 'empty' : ''}}"><text>{{item.range[item.index]}}</text></view>
           </picker>
         </view>
       </view>
     </view>
-    <view class="secondary-actions"><button class="text-action" bindtap="toggleImport" disabled="{{busy || localConflict}}">导入项目参数 <t-icon name="{{showImport ? 'chevron-up' : 'chevron-down'}}" size="14px" color="#8b4818" /></button><button class="text-action" bindtap="history" disabled="{{busy}}">预算历史 <t-icon name="chevron-right" size="14px" color="#8b4818" /></button></view>
+    <view class="secondary-actions"><button class="text-action" bindtap="toggleImport" disabled="{{busy || localConflict}}">导入项目参数 <view class="zs-disclosure-arrow {{showImport?'is-open':''}}" aria-hidden="true"/></button><button class="text-action" bindtap="history" disabled="{{busy}}">预算历史 <t-icon name="chevron-right" size="14px" color="#8b4818" /></button></view>
     <view wx:if="{{showImport}}" class="card import-card">
-      <picker wx:if="{{projects.length}}" range="{{projectNames}}" bindchange="importProject" disabled="{{busy || localConflict}}"><view class="parameter"><text>选择项目</text><t-icon name="chevron-right" size="16px" color="#a89a8c" /></view></picker>
+      <picker wx:if="{{projects.length}}" range="{{projectNames}}" bindchange="importProject" disabled="{{busy || localConflict}}"><view class="parameter zs-select-trigger {{busy || localConflict?'zs-select-disabled':''}}"><text>选择项目</text></view></picker>
       <text wx:elif="{{projectsLoaded}}" class="muted">暂无可导入的项目</text>
       <button wx:if="{{!projectsLoaded || projectCursor}}" class="text-action" bindtap="loadProjects" loading="{{busy}}" disabled="{{busy || localConflict}}">{{projectsLoaded ? '更多项目' : '加载项目'}}</button>
     </view>

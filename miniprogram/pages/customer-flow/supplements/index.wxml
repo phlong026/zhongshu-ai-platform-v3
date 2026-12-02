@@ -1,6 +1,6 @@
 <view class="flow-card supplements">
   <button class="supplement-toggle" bindtap="toggleExpanded" aria-expanded="{{expanded}}" aria-label="{{expanded?'收起附加资料':'展开附加资料'}}">
-    <text>附加资料</text><view class="supplement-state"><text>选填</text><view class="supplement-arrow {{expanded?'open':''}}"></view></view>
+    <text>附加资料</text><view class="supplement-state"><text>选填</text><view class="zs-disclosure-arrow {{expanded?'is-open':''}}"></view></view>
   </button>
   <block wx:if="{{expanded}}">
   <view wx:if="{{canWrite}}" class="entry">

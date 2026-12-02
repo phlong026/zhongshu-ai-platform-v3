@@ -3,7 +3,7 @@
 <view class="body wb-content {{area}}">
   <view class="hello wb-greeting"><text>{{nickname?'你好，'+nickname:'你好'}}</text></view>
   <view class="section overview">
-    <view class="head"><text>{{area==='business'?'业务概览':'工程概览'}}</text><picker mode="date" fields="month" value="{{period}}" bindchange="month" aria-label="选择统计月份"><view class="month">{{period}}<image src="/assets/creation-down.png"/></view></picker></view>
+    <view class="head"><text>{{area==='business'?'业务概览':'工程概览'}}</text><picker mode="date" fields="month" value="{{period}}" bindchange="month" aria-label="选择统计月份"><view class="month zs-select-trigger zs-select-compact">{{period}}</view></picker></view>
     <view class="department-status" aria-live="polite"><button wx:if="{{error}}" class="link" bindtap="reload">{{error}} · 重试</button><text wx:else class="muted">{{busy||refreshing?'正在更新业务记录…':''}}</text></view>
     <view class="hero"><button wx:for="{{large}}" wx:key="key" id="k-{{item.key}}" data-key="{{item.key}}" bindtap="metric"><image class="hero-icon" src="./art/{{item.key}}.png" mode="aspectFit"/><view class="hero-copy"><view class="label">{{item.label}}<image class="arrow" src="/assets/creation-chevron.png"/></view><view class="big {{item.value.length>6?'long':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view></view></button></view>
     <view class="tiles"><button wx:for="{{small}}" wx:key="key" id="k-{{item.key}}" data-key="{{item.key}}" bindtap="metric"><image class="tile-icon" src="./art/{{item.key}}.png" mode="aspectFit"/><view class="label">{{item.label}}<image class="arrow" src="/assets/creation-chevron.png"/></view><view class="value">{{item.value}}<text class="unit">{{item.unit}}</text></view></button></view>

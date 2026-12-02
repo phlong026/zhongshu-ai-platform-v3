@@ -21,8 +21,8 @@
   <view wx:elif="{{canEditPolicy}}" class="owner-card">
     <view class="owner-heading"><text>设置提成</text></view>
     <text class="owner-note">老板确认绩效调整后的提成金额，阶段款收齐后由财务登记付款。</text>
-    <picker range="{{commissionProjects}}" range-key="name" value="{{commissionProjectIndex}}" bindchange="commissionProject"><view class="ops-field">项目：{{commissionProjects[commissionProjectIndex].name||'请选择项目'}}</view></picker>
-    <picker range="{{commissionStaff}}" range-key="name" value="{{commissionStaffIndex}}" bindchange="commissionStaff"><view class="ops-field">提成归属：{{commissionStaff[commissionStaffIndex].name||'请选择在岗人员'}}</view></picker>
+    <picker range="{{commissionProjects}}" range-key="name" value="{{commissionProjectIndex}}" bindchange="commissionProject"><view class="ops-field zs-select-trigger">项目：{{commissionProjects[commissionProjectIndex].name||'请选择项目'}}</view></picker>
+    <picker range="{{commissionStaff}}" range-key="name" value="{{commissionStaffIndex}}" bindchange="commissionStaff"><view class="ops-field zs-select-trigger">提成归属：{{commissionStaff[commissionStaffIndex].name||'请选择在岗人员'}}</view></picker>
     <text class="commission-label">绩效确认后的提成总额（元）</text>
     <input class="ops-field" type="digit" data-key="amount" value="{{commissionForm.amount}}" placeholder="已确认提成总额（元）" bindinput="commissionInput"/>
     <text class="commission-label">签约后提成（元）</text>

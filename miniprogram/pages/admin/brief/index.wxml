@@ -1,7 +1,7 @@
 <view class="owner-page owner-brief">
 <owner-header id="brief-header" title="经营简报" back/>
 <view class="owner-content">
-<view class="owner-period"><text class="owner-muted">金额单位：元</text><picker mode="date" fields="month" value="{{period}}" bindchange="month"><view>{{periodLabel}}<image class="owner-arrow owner-select-icon" src="/assets/creation-chevron.png"/></view></picker></view>
+<view class="owner-period"><text class="owner-muted">金额单位：元</text><picker mode="date" fields="month" value="{{period}}" bindchange="month"><view class="zs-select-trigger zs-select-compact">{{periodLabel}}</view></picker></view>
 <text wx:if="{{error}}" class="owner-error">{{error}}</text>
 <view wx:if="{{brief}}" class="owner-card brief-mode"><view class="owner-heading"><text>{{brief.modeText}}</text><text class="owner-muted">{{brief.periodLabel}}</text></view><text class="owner-muted">{{brief.modeNote}}</text></view>
 <block wx:if="{{ready&&brief}}">

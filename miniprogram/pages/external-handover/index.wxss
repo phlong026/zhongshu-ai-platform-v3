@@ -32,6 +32,7 @@ page{background:#faf8f4;color:#352f29}.entrust-page{min-height:100vh}.entrust-bo
 .material-heading { gap: 16rpx; white-space: normal; }
 .material-heading > text:first-child { min-width: 0; overflow-wrap: anywhere; }
 .material-heading > text:last-child { flex: none; }
+.entrust-disclosure { display: flex; align-items: center; gap: 12rpx; flex: none; }
 .entrust-field textarea.entrust-textarea { flex: 1 0 100%; width: 100%; min-height: 80rpx; text-align: left; }
 .direct-top {flex:none;padding:10rpx 24rpx 0}
 .direct-body {padding:0 24rpx calc(16rpx + env(safe-area-inset-bottom));box-sizing:border-box}

@@ -1,7 +1,7 @@
 <view class="task-page">
   <owner-header title="{{team?'团队周期复核':'我的绩效周期'}}" back="{{true}}"/>
   <view class="task-content">
-    <view class="period-row"><text>考核月份</text><picker mode="date" fields="month" value="{{period}}" bindchange="month" disabled="{{saving}}"><view class="period-picker">{{period}}<image src="/assets/creation-chevron.png" mode="aspectFit"/></view></picker></view>
+    <view class="period-row"><text>考核月份</text><picker mode="date" fields="month" value="{{period}}" bindchange="month" disabled="{{saving}}"><view class="period-picker zs-select-trigger zs-select-compact">{{period}}</view></picker></view>
     <text wx:if="{{notice}}" class="hint cycle-notice">{{notice}}</text>
     <view wx:if="{{error}}" class="error">{{error}}<button wx:if="{{!current && !loading}}" class="secondary" bindtap="refresh">重新读取</button></view>
     <text wx:if="{{loading}}" class="hint">正在读取本月周期…</text>
@@ -12,7 +12,7 @@
     <view wx:if="{{current}}" class="card">
       <view class="list-head"><text>{{team?'成员周期':'本人周期'}}</text><text>{{current.statusLabel}}</text></view>
       <text class="meta" selectable>成员编号 {{current.userId}}</text>
-      <picker wx:if="{{versionLabels.length>1}}" range="{{versionLabels}}" value="{{versionIndex}}" bindchange="selectVersion" disabled="{{saving}}"><view class="picker">{{versionLabels[versionIndex]}}　切换版本</view></picker>
+      <picker wx:if="{{versionLabels.length>1}}" range="{{versionLabels}}" value="{{versionIndex}}" bindchange="selectVersion" disabled="{{saving}}"><view class="picker zs-select-trigger">{{versionLabels[versionIndex]}}　切换版本</view></picker>
       <text wx:elif="{{snapshot}}" class="hint">{{snapshot.label}}</text>
       <block wx:if="{{snapshot}}">
         <view class="cycle-section"><view class="heading">提交说明</view><text selectable>{{snapshot.note||'原记录未填写'}}</text><text wx:if="{{snapshot.at}}" class="meta">{{snapshot.at}}</text></view>

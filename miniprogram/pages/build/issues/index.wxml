@@ -29,9 +29,9 @@
     <button wx:if="{{!quality&&selected&&!editingAssignment}}" bindtap="showAssignment">分派或调整负责人、期限</button>
     <block wx:if="{{!quality&&(!selected||editingAssignment)}}">
       <picker range="{{handlers}}" range-key="name" value="{{ownerIndex}}" bindchange="pickOwner">
-        <view class="picker">负责人 · {{ownerIndex>=0?handlers[ownerIndex].name:'请选择本项目人员'}}</view>
+        <view class="picker zs-select-trigger">负责人 · {{ownerIndex>=0?handlers[ownerIndex].name:'请选择本项目人员'}}</view>
       </picker>
-      <picker mode="date" value="{{dueDate}}" bindchange="pickDate"><view class="picker">整改期限 · {{dueDate||'请选择日期'}}</view></picker>
+      <picker mode="date" value="{{dueDate}}" bindchange="pickDate"><view class="picker zs-select-trigger">整改期限 · {{dueDate||'请选择日期'}}</view></picker>
       <block wx:if="{{handlerError}}"><text class="error">{{handlerError}}</text><button bindtap="load">重新读取负责人</button></block>
       <text wx:elif="{{!handlers.length}}">项目暂无可分派的有效工程任职</text>
     </block>

@@ -2,7 +2,7 @@
  <view class="month-pill {{visible?'month-pill-open':''}}">
   <image class="month-calendar" src="/assets/icons/month-calendar.svg" mode="aspectFit"/>
   <text class="month-value">{{displayValue}}</text>
-  <image class="month-chevron {{visible?'month-chevron-open':''}}" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+  <view class="zs-disclosure-arrow {{visible?'is-open':''}}" aria-hidden="true"/>
  </view>
 </button>
 <block wx:if="{{visible}}">

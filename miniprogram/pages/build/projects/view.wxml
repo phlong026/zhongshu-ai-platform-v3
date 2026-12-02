@@ -16,7 +16,7 @@
         <view class="record-field"><text>客户称呼</text><input placeholder="填写客户姓名" value="{{createForm.customer}}" data-key="customer" bindinput="createInput"/></view>
         <view class="record-field"><text>所在城市</text><input placeholder="填写所在城市" value="{{createForm.city}}" data-key="city" bindinput="createInput"/></view>
         <view class="record-field"><text>客户手机号</text><input type="number" placeholder="已签约客户请填建档手机号" value="{{createForm.phone}}" data-key="phone" bindinput="createInput"/></view>
-        <picker range="{{['1','2','3','4','5']}}" value="{{createForm.floors-1}}" bindchange="pickCreateFloors"><view class="record-field">建筑层数：{{createForm.floors}} 层</view></picker>
+        <picker range="{{['1','2','3','4','5']}}" value="{{createForm.floors-1}}" bindchange="pickCreateFloors"><view class="record-field zs-select-trigger">建筑层数：{{createForm.floors}} 层</view></picker>
         <view class="record-field"><text>建筑面积㎡（选填）</text><input type="digit" placeholder="填写建筑面积" value="{{createForm.area}}" data-key="area" bindinput="createInput"/></view>
         <text class="eng-muted">已有档案请沿用原名称及客户资料核对；未签正式施工合同请先由业务办理。增项在原工程继续办理，不单独建立收款项目。</text>
         <button class="eng-primary eng-submit" bindtap="submitCreate" loading="{{busy}}" disabled="{{busy}}">核对合同并继续</button>

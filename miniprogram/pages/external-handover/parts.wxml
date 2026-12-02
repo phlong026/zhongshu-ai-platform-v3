@@ -3,7 +3,7 @@
     <view class="entrust-heading"><text>业务资料目录</text><text class="entrust-muted">{{materials.sections.length}} 项</text></view>
     <block wx:for="{{materials.sections}}" wx:for-item="section" wx:key="key">
       <button class="material-heading" data-key="{{section.key}}" data-version="{{version}}" bindtap="toggleMaterial">
-        <text>{{section.title}}</text><text class="entrust-muted">{{section.status}}　{{expandedMaterial===version+'-'+section.key?'⌃':'⌄'}}</text>
+        <text>{{section.title}}</text><view class="entrust-disclosure"><text class="entrust-muted">{{section.status}}</text><view class="zs-disclosure-arrow {{expandedMaterial===version+'-'+section.key?'is-open':''}}"/></view>
       </button>
       <view wx:if="{{expandedMaterial===version+'-'+section.key}}" class="material-detail">
         <view wx:if="{{section.occurredOn}}" class="entrust-fact"><text>发生日期</text><text>{{section.occurredOn}}</text></view>
@@ -25,7 +25,7 @@
   <view class="entrust-fact"><text>对应外部成果</text><text>V{{record.resultVersion}} · {{record.drawingVersion}}</text></view>
   <view class="entrust-fact"><text>客户确认日期</text><text>{{record.confirmationDate||'—'}}</text></view>
   <view class="entrust-fact"><text>工程接收人</text><text>{{record.managerName||'编号 '+record.managerUserId}}</text></view>
-  <button class="material-heading" data-group="files" bindtap="toggleGroup"><text>本版移交文件</text><text>{{record.files.length}} 份　⌄</text></button>
+  <button class="material-heading" data-group="files" bindtap="toggleGroup"><text>本版移交文件</text><view class="entrust-disclosure"><text>{{record.files.length}} 份</text><view class="zs-disclosure-arrow {{expanded.files||history?'is-open':''}}"/></view></button>
   <template wx:if="{{expanded.files||history}}" is="files" data="{{files:record.files}}"/>
   <text class="entrust-label">交底说明</text><text class="entrust-copy">{{record.note}}</text>
   <view wx:if="{{record.decisionNote}}"><text class="entrust-label">{{record.status==='RETURNED'?'退回原因':'接收说明'}}</text><text class="entrust-copy">{{record.decisionNote}}</text></view>

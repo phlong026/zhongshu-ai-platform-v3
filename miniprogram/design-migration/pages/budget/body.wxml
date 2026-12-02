@@ -10,7 +10,7 @@
         <t-icon name="{{item.complete ? 'check-circle-filled' : 'circle'}}" size="24px" color="{{item.complete ? '#49745c' : '#b6b4b0'}}" />
         <view class="selection-copy"><text class="item-name">{{item.name}}</text><text class="item-hint">{{item.hint}}</text></view>
         <view class="selection-value"><text>{{item.selectedLabel}}</text><text wx:if="{{item.partial}}" class="selection-warning">配置待补齐</text><text wx:if="{{item.pendingPrice}}" class="selection-warning">待补价</text></view>
-        <t-icon name="chevron-right" size="16px" color="#a89a8c" />
+        <view class="zs-disclosure-arrow" aria-hidden="true"/>
       </view>
     </view>
     <view wx:if="{{customRows.length}}" class="budget-card category-card custom-card">
@@ -19,7 +19,7 @@
         <t-icon name="{{item.complete ? 'check-circle-filled' : 'circle'}}" size="24px" color="{{item.complete ? '#49745c' : '#b6b4b0'}}" />
         <view class="selection-copy"><text class="item-name">{{item.name}}</text></view>
         <view class="selection-value"><text>{{item.selectedLabel}}</text><text wx:if="{{item.pendingPrice}}" class="selection-warning">待补价</text></view>
-        <t-icon name="chevron-right" size="16px" color="#a89a8c" />
+        <view class="zs-disclosure-arrow" aria-hidden="true"/>
       </view>
     </view>
     <view wx:if="{{pendingPriceCount}}" class="inline-warning">{{pendingPriceCount}} 项待补价，预算未计全。</view>

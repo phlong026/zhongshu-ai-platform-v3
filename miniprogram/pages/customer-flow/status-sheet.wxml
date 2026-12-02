@@ -16,7 +16,7 @@
       </block>
       <block wx:if="{{sheet.kind==='paused'}}">
         <text class="css-label"><text class="field-required">★</text>再联系日期</text>
-        <picker mode="date" start="{{todayStr}}" value="{{sheet.nextFollowOn}}" bindchange="statusDate" disabled="{{sheet.busy||sheet.pending||sheet.stale}}"><view class="css-input {{sheet.nextFollowOn?'':'css-placeholder'}}">{{sheet.nextFollowOn||'选择日期'}}<text>⌄</text></view></picker>
+        <picker class="zs-select-control" mode="date" start="{{todayStr}}" value="{{sheet.nextFollowOn}}" bindchange="statusDate" disabled="{{sheet.busy||sheet.pending||sheet.stale}}"><view class="css-input zs-select-trigger {{sheet.nextFollowOn?'':'css-placeholder'}}">{{sheet.nextFollowOn||'选择日期'}}</view></picker>
         <text class="css-label"><text class="field-required">★</text>暂缓原因</text>
         <textarea class="css-textarea" placeholder="例如：等宅基地批复，客户说年后再谈" value="{{sheet.reasonText}}" bindinput="statusInput" maxlength="1000" disabled="{{sheet.busy||sheet.pending||sheet.stale}}" show-confirm-bar="{{false}}" />
       </block>

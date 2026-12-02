@@ -1,0 +1,59 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const root = path.resolve(__dirname, '..');
+const flowDir = path.join(root, 'miniprogram/pages/customer-flow');
+const flowStyles = fs.readFileSync(path.join(flowDir, 'index.wxss'), 'utf8');
+const supplementStyles = fs.readFileSync(path.join(flowDir, 'supplements/index.wxss'), 'utf8');
+const templates = [
+  'index.wxml',
+  'quote.wxml',
+  'quote-dialog.wxml',
+  'status-sheet.wxml',
+  'visit-fields.wxml',
+  'supplements/index.wxml',
+].map(file => [file, fs.readFileSync(path.join(flowDir, file), 'utf8')]);
+
+test('客户跟进页的选择控件统一使用行尾箭头', () => {
+  for (const [file, source] of templates) {
+    assert.doesNotMatch(source, /[⌄﹀▼]/u, `${file} 仍包含文本箭头`);
+    const pickers = source.match(/<picker\b[\s\S]*?<\/picker>/g) || [];
+    for (const picker of pickers) {
+      assert.match(picker, /class="[^"]*zs-select-(?:trigger|compact)[^"]*"/, `${file} 的 picker 未使用统一选择箭头`);
+    }
+  }
+});
+
+test('下次跟进日期和清除按钮保持独立点击区域', () => {
+  const index = templates.find(([file]) => file === 'index.wxml')[1];
+  const quote = templates.find(([file]) => file === 'quote.wxml')[1];
+  for (const [file, source] of [['index.wxml', index], ['quote.wxml', quote]]) {
+    assert.match(source, /id="flow-field-nextFollowOn"[^>]*has-select-clear[^>]*step\.canWrite&&form\.nextFollowOn\?'has-clear-value':''[\s\S]*?<picker\b[\s\S]*?<\/picker>\s*<button\b[^>]*catchtap="clearFollowUp"/, `${file} 的清除按钮应位于 picker 外部，且仅有值时为其预留空间`);
+  }
+  assert.match(flowStyles, /\.flow-field\.has-select-clear\.has-clear-value>picker \.zs-select-trigger[^}]*padding-right:/);
+  assert.match(flowStyles, /\.flow-field\.has-select-clear\.has-clear-value>\.flow-link[^}]*right:/);
+  assert.doesNotMatch(flowStyles, /\.flow-field\.has-select-clear>picker \.zs-select-trigger[^}]*padding-right:/);
+});
+
+test('普通表单选择器覆盖整行并保持箭头固定在行尾', () => {
+  const index = templates.find(([file]) => file === 'index.wxml')[1];
+  const quote = templates.find(([file]) => file === 'quote.wxml')[1];
+  assert.match(index, /id="flow-field-occurredOn" class="flow-field has-select"/);
+  assert.match(index, /item\.key!=='siteName'&&[\s\S]*item\.type==='pick'\|\|item\.type==='date'[\s\S]*\?'has-select':''/);
+  assert.match(quote, /id="flow-field-occurredOn" class="q-row has-select"/);
+  assert.match(flowStyles, /\.flow-field\.has-select[^}]*display:grid[^}]*grid-template-columns:/);
+  assert.match(flowStyles, /\.flow-field\.has-select>picker\.zs-select-control[^}]*grid-column:1 \/ -1[^}]*width:100%/);
+  assert.match(flowStyles, /\.flow-field\.has-select>picker \.zs-select-trigger[^}]*position:relative[^}]*white-space:normal/);
+  assert.match(flowStyles, /\.flow-field\.has-select>picker \.zs-select-trigger::after[^}]*right:0/);
+});
+
+test('全部步骤和附加资料使用可表达展开状态的统一箭头', () => {
+  const index = templates.find(([file]) => file === 'index.wxml')[1];
+  const supplements = templates.find(([file]) => file === 'supplements/index.wxml')[1];
+  assert.match(index, /class="zs-disclosure-arrow \{\{journeyOpen\?'is-open':''\}\}"/);
+  assert.match(supplements, /class="zs-disclosure-arrow \{\{expanded\?'is-open':''\}\}"/);
+  assert.match(supplementStyles, /@import "\.\.\/\.\.\/\.\.\/styles\/selection\.wxss"/);
+  assert.doesNotMatch(supplements, /supplement-arrow/);
+});

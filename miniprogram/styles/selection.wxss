@@ -1,0 +1,56 @@
+/* 选择内容能换行，行尾图标始终有独立空间；紧凑筛选只占自身宽度。 */
+.zs-select-control {
+  flex: 1;
+  min-width: 0;
+}
+.zs-select-row {
+  position: relative;
+}
+.zs-select-row > text,
+.zs-select-row > .label {
+  pointer-events: none;
+}
+.zs-select-row > picker {
+  position: static;
+  flex: 1;
+  min-width: 0;
+}
+/* 只用于单一选择动作的横行。覆盖层属于 picker，点标签也会打开同一个选择器。 */
+.zs-select-row > picker::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.zs-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12rpx;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.zs-select-trigger > text { min-width: 0; }
+.zs-select-trigger.zs-select-compact,
+.zs-select-compact > .zs-select-trigger {
+  display: inline-flex;
+  gap: 8rpx;
+}
+.zs-select-trigger::after,
+.zs-disclosure-arrow {
+  content: "";
+  display: inline-block;
+  position: static;
+  box-sizing: border-box;
+  width: 12rpx;
+  height: 12rpx;
+  flex: 0 0 12rpx;
+  border: 0;
+  border-right: 2rpx solid var(--zs-text-3, #776e64);
+  border-bottom: 2rpx solid var(--zs-text-3, #776e64);
+  border-radius: 0;
+  transform: translateY(-2rpx) rotate(45deg);
+  pointer-events: none;
+}
+.zs-disclosure-arrow.is-open { transform: translateY(3rpx) rotate(225deg); }
+.zs-select-trigger.zs-select-disabled::after,
+picker[disabled] .zs-select-trigger::after { display: none; }

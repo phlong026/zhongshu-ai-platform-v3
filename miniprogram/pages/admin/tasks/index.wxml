@@ -5,7 +5,7 @@
     <text wx:if="{{error}}" class="error">{{error}}</text>
     <view class="period-row">
       <text>任务月份</text>
-      <picker mode="date" fields="month" value="{{period}}" bindchange="month"><view class="period-picker"><text>{{period}}</text><image src="/assets/creation-chevron.png" mode="aspectFit"/></view></picker>
+      <picker mode="date" fields="month" value="{{period}}" bindchange="month"><view class="period-picker zs-select-trigger zs-select-compact"><text>{{period}}</text></view></picker>
     </view>
     <view wx:if="{{tabs.length>1}}" class="tabs"><button wx:for="{{tabs}}" wx:key="id" class="{{view===item.id?'active':''}}" data-view="{{item.id}}" bindtap="tab">{{item.label}}</button></view>
 
@@ -49,9 +49,9 @@
           </view>
         </view>
         <view wx:if="{{form.type!=='manual'}}" class="selected-task-type">{{types[typeIndex].label}} · 按业务记录统计</view>
-        <label class="task-field"><text class="task-label">责任人</text><picker class="task-select" range="{{assigneeChoices}}" range-key="name" value="{{form.assigneeId&&!membersFailed?assigneeIndex+1:0}}" disabled="{{submitting||!staff.length}}" bindchange="selectAssignee"><view class="picker">{{membersFailed?'成员名单未加载':form.assigneeId?staff[assigneeIndex].name:assigneeNeedsReselect?'请重新选择责任人':'请选择责任人'}}</view></picker></label>
+        <label class="task-field"><text class="task-label">责任人</text><picker class="task-select" range="{{assigneeChoices}}" range-key="name" value="{{form.assigneeId&&!membersFailed?assigneeIndex+1:0}}" disabled="{{submitting||!staff.length}}" bindchange="selectAssignee"><view class="picker zs-select-trigger">{{membersFailed?'成员名单未加载':form.assigneeId?staff[assigneeIndex].name:assigneeNeedsReselect?'请重新选择责任人':'请选择责任人'}}</view></picker></label>
         <text wx:if="{{!staff.length}}" class="hint">{{membersFailed?'成员列表未加载成功，请下拉重试':'组织暂无成员，请先在成员与权限页添加'}}</text>
-        <label class="task-field"><text class="task-label">截止日期</text><picker class="task-select" mode="date" value="{{form.due}}" start="{{period}}-01" end="{{periodEnd}}" disabled="{{submitting}}" bindchange="field" data-key="due"><view class="picker">{{form.due}}</view></picker></label>
+        <label class="task-field"><text class="task-label">截止日期</text><picker class="task-select" mode="date" value="{{form.due}}" start="{{period}}-01" end="{{periodEnd}}" disabled="{{submitting}}" bindchange="field" data-key="due"><view class="picker zs-select-trigger">{{form.due}}</view></picker></label>
         <label class="task-field" wx:if="{{form.type!=='manual'}}"><text class="task-label">目标值（{{types[typeIndex].unit}}）</text><input class="task-input" name="target" value="{{form.target}}" data-key="target" bindinput="field" disabled="{{submitting}}" type="digit" placeholder="请输入目标值"/></label>
         <view wx:if="{{previous}}" class="hint">上月同类事实：{{previous.value}}{{previous.unit}}（{{previous.period}}）</view>
         <button class="primary" form-type="submit" loading="{{submitting}}" disabled="{{submitting}}">{{submitting?'正在派发':'派发任务'}}</button>
@@ -86,6 +86,6 @@
     </block>
   </view>
 
-  <view wx:if="{{reassignTask}}" class="overlay"><view class="sheet"><form class="task-sheet-form" bindsubmit="submitReassign"><view class="sheet-head"><text class="sheet-title">改派：{{reassignTask.title}}</text><button class="sheet-close" bindtap="cancelReassign" aria-label="关闭改派弹层">×</button></view><picker class="task-select" name="assigneeIndex" range="{{staff}}" range-key="name" value="{{reassignIndex}}"><view class="picker">{{staff[reassignIndex].name}}</view></picker><textarea class="task-textarea" name="note" placeholder="填写改派原因" maxlength="300"/><button class="primary" form-type="submit">确认改派并留痕</button></form></view></view>
+  <view wx:if="{{reassignTask}}" class="overlay"><view class="sheet"><form class="task-sheet-form" bindsubmit="submitReassign"><view class="sheet-head"><text class="sheet-title">改派：{{reassignTask.title}}</text><button class="sheet-close" bindtap="cancelReassign" aria-label="关闭改派弹层">×</button></view><picker class="task-select" name="assigneeIndex" range="{{staff}}" range-key="name" value="{{reassignIndex}}"><view class="picker zs-select-trigger">{{staff[reassignIndex].name}}</view></picker><textarea class="task-textarea" name="note" placeholder="填写改派原因" maxlength="300"/><button class="primary" form-type="submit">确认改派并留痕</button></form></view></view>
   <view wx:if="{{evidenceTask}}" class="overlay"><view class="sheet"><form class="task-sheet-form" bindsubmit="completeManual"><view class="sheet-head"><text class="sheet-title">完成凭证：{{evidenceTask.title}}</text><button class="sheet-close" bindtap="cancelManual" aria-label="关闭完成凭证弹层">×</button></view><textarea class="task-textarea" name="note" value="{{evidence.note}}" bindinput="evidenceNote" placeholder="说明完成情况" maxlength="500"/><view class="photos"><button wx:for="{{evidence.photos}}" wx:key="*this" data-index="{{index}}" bindtap="removePhoto"><image src="{{item}}" mode="aspectFill"/><text>删除</text></button><button wx:if="{{evidence.photos.length<6}}" bindtap="choosePhotos">添加照片</button></view><button class="primary" form-type="submit">保存完成凭证</button></form></view></view>
 </view>

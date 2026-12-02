@@ -1,8 +1,8 @@
 <view class="address-fields">
-  <view wx:for="{{rows}}" wx:key="key" class="address-row">
+  <view wx:for="{{rows}}" wx:key="key" class="address-row zs-select-row">
     <text class="address-label"><text wx:if="{{required&&!(manualVillage&&item.key==='village')}}" class="reg-required">★</text>{{item.label}}</text>
     <picker class="address-picker" range="{{item.options}}" range-key="name" value="{{item.index}}" disabled="{{disabled||item.disabled||item.loading}}" data-level="{{index}}" bindchange="choose">
-      <view class="address-control {{!item.selected?'address-placeholder':''}}"><text>{{item.loading?'加载中…':item.selected||item.placeholder}}</text><text class="address-arrow">⌄</text></view>
+      <view class="address-control zs-select-trigger {{disabled||item.disabled||item.loading?'zs-select-disabled':''}} {{!item.selected?'address-placeholder':''}}"><text>{{item.loading?'加载中…':item.selected||item.placeholder}}</text></view>
     </picker>
   </view>
   <view wx:if="{{manualVillage}}" class="address-row">

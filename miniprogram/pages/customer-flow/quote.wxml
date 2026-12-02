@@ -8,8 +8,8 @@
         <button wx:if="{{step.canWrite}}" class="q-action" data-slot="designFile" bindtap="removeSlotFile">移除</button>
       </block>
       <button wx:elif="{{designSources.length===1}}" class="q-file" data-source="HOUSE_SELECTION" data-id="{{designSources[0].assetId}}" bindtap="previewFile">{{designSources[0].title}}</button>
-      <picker wx:elif="{{designSources.length}}" range="{{designSources}}" range-key="title" bindchange="previewReusedDesign">
-        <view class="q-file">{{designSources[0].title}} 等 {{designSources.length}} 份</view>
+      <picker wx:elif="{{designSources.length}}" class="zs-select-control" range="{{designSources}}" range-key="title" bindchange="previewReusedDesign">
+        <view class="q-file zs-select-trigger">{{designSources[0].title}} 等 {{designSources.length}} 份</view>
       </picker>
       <button wx:if="{{step.canWrite&&!form.fields.designFileAssetId}}" class="q-action" data-slot="designFile" bindtap="chooseSlotFile">{{designSources.length?'换新版':'＋ 上传'}}</button>
       <button wx:if="{{step.canWrite&&!form.fields.designFileAssetId&&(quoteOriginalCounts.designFile||quoteOriginalHasMore||quoteOriginalError)}}" class="q-action" data-slot="designFile" bindtap="openQuoteOriginals">选已有文件</button>
@@ -57,44 +57,44 @@
         <input wx:else class="q-input" data-key="versionLabel" value="{{form.fields.versionLabel}}" maxlength="1000" placeholder="{{workflow.supportsAutomaticDocumentVersions?'自动生成，可指定':'版本名称'}}" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
       </view>
     </view>
-    <view id="flow-field-scope" class="q-row">
+    <view id="flow-field-scope" class="q-row {{!step.canWrite||form.fields.quoteId||expanded.scope?'':'has-select'}}">
       <text class="q-label"><text wx:if="{{!form.fields.quoteId}}" class="field-required">★</text>报价范围</text>
       <block wx:if="{{!step.canWrite||form.fields.quoteId}}">
         <text class="q-value" bindtap="openValue" data-label="报价范围" data-value="{{form.fields.scope}}">{{form.fields.scope||'—'}}</text>
       </block>
-      <picker wx:elif="{{!expanded.scope}}" range="{{quoteChoices.scope}}" data-key="scope" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
-        <view class="q-value">{{form.fields.scope||'请选择'}} ﹀</view>
+      <picker wx:elif="{{!expanded.scope}}" class="zs-select-control" range="{{quoteChoices.scope}}" data-key="scope" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
+        <view class="q-value zs-select-trigger">{{form.fields.scope||'请选择'}}</view>
       </picker>
       <textarea wx:else auto-height="{{true}}" class="q-input" data-key="scope" value="{{form.fields.scope}}" maxlength="1000" placeholder="填写" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
     </view>
     <view class="q-pair">
-      <view id="flow-field-occurredOn" class="q-row">
+      <view id="flow-field-occurredOn" class="q-row has-select">
         <text class="q-label"><text class="field-required">★</text>沟通日期</text>
-        <picker mode="date" end="{{todayStr}}" data-key="occurredOn" value="{{form.occurredOn}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
-          <view class="q-value">{{form.occurredOn||'选择日期'}} ﹀</view>
+        <picker class="zs-select-control" mode="date" end="{{todayStr}}" data-key="occurredOn" value="{{form.occurredOn}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
+          <view class="q-value zs-select-trigger">{{form.occurredOn||'选择日期'}}</view>
         </picker>
       </view>
-      <view id="flow-field-nextFollowOn" class="q-row">
+      <view id="flow-field-nextFollowOn" class="q-row has-select has-select-clear {{step.canWrite&&form.nextFollowOn?'has-clear-value':''}}">
         <text class="q-label">下次跟进</text>
-        <picker mode="date" start="{{todayStr}}" data-key="nextFollowOn" value="{{form.nextFollowOn}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
-          <view class="q-value">{{form.nextFollowOn||'选填'}} ﹀</view>
+        <picker class="zs-select-control" mode="date" start="{{todayStr}}" data-key="nextFollowOn" value="{{form.nextFollowOn}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
+          <view class="q-value zs-select-trigger">{{form.nextFollowOn||'选填'}}</view>
         </picker>
-        <button wx:if="{{step.canWrite&&form.nextFollowOn}}" class="q-action" bindtap="clearFollowUp" aria-label="清除本步跟进日期">清除</button>
+        <button wx:if="{{step.canWrite&&form.nextFollowOn}}" class="q-action" catchtap="clearFollowUp" aria-label="清除本步跟进日期">清除</button>
       </view>
     </view>
-    <view id="flow-field-result" class="q-row">
+    <view id="flow-field-result" class="q-row {{step.canWrite&&!expanded.result?'has-select':''}}">
       <text class="q-label"><text class="field-required">★</text>沟通结果</text>
       <block wx:if="{{form.fields.quoteId&&step.canWrite}}">
-        <picker range="{{linkedQuoteResults}}" bindchange="pickQuoteResult">
-          <view class="q-value">{{form.fields.result||'请选择'}} ﹀</view>
+        <picker class="zs-select-control" range="{{linkedQuoteResults}}" bindchange="pickQuoteResult">
+          <view class="q-value zs-select-trigger">{{form.fields.result||'请选择'}}</view>
         </picker>
       </block>
       <block wx:else>
         <block wx:if="{{!step.canWrite}}">
           <text class="q-value" bindtap="openValue" data-label="沟通结果" data-value="{{form.fields.result}}">{{form.fields.result||'—'}}</text>
         </block>
-        <picker wx:elif="{{!expanded.result}}" range="{{quoteChoices.result}}" data-key="result" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
-          <view class="q-value">{{form.fields.result||'请选择'}} ﹀</view>
+        <picker wx:elif="{{!expanded.result}}" class="zs-select-control" range="{{quoteChoices.result}}" data-key="result" bindchange="pickSuggestion" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
+          <view class="q-value zs-select-trigger">{{form.fields.result||'请选择'}}</view>
         </picker>
         <textarea wx:else auto-height="{{true}}" class="q-input" data-key="result" value="{{form.fields.result}}" maxlength="1000" placeholder="填写" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
       </block>
@@ -104,9 +104,9 @@
       <switch wx:if="{{step.canWrite&&!form.fields.quoteId}}" data-key="communicated" checked="{{form.fields.communicated}}" bindchange="toggle" color="#82522e" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
       <text wx:else class="q-value">{{form.fields.communicated?'是':'否'}}</text>
     </view>
-    <view class="q-row {{expanded.note?'custom-field':''}}">
+    <view class="q-row {{expanded.note?'custom-field':'has-select'}}">
       <text class="q-label">办理说明</text>
-      <picker wx:if="{{step.canWrite}}" range="{{noteChoices}}" data-key="note" bindchange="pickSuggestion" disabled="{{busy||uploading||uncertain||conflict}}"><view class="q-value">{{expanded.note?'自定义':form.note||'选填'}} ﹀</view></picker>
+      <picker wx:if="{{step.canWrite}}" class="zs-select-control" range="{{noteChoices}}" data-key="note" bindchange="pickSuggestion" disabled="{{busy||uploading||uncertain||conflict}}"><view class="q-value zs-select-trigger">{{expanded.note?'自定义':form.note||'选填'}}</view></picker>
       <text wx:else class="q-value" bindtap="openValue" data-label="办理说明" data-value="{{form.note}}">{{form.note||'—'}}</text>
       <textarea wx:if="{{step.canWrite&&expanded.note}}" auto-height="{{true}}" class="q-input custom-input" data-key="note" maxlength="4000" value="{{form.note}}" bindinput="input" placeholder="填写办理说明" disabled="{{busy||uploading||uncertain||conflict}}"/>
     </view>

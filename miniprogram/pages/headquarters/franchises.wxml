@@ -4,11 +4,11 @@
     <block wx:if="{{ready}}">
       <view class="scope">
         <picker range="{{brands}}" range-key="name" value="{{brandIndex}}" bindchange="selectBrand">
-          <text>{{brands[brandIndex].name}} ﹀</text>
+          <view class="zs-select-trigger">{{brands[brandIndex].name}}</view>
         </picker>
         <button wx:if="{{regionError}}" class="region-error" bindtap="loadRegions">{{regionError}}</button>
         <picker wx:else mode="multiSelector" range="{{regionNames}}" value="{{regionIndices}}" bindcolumnchange="changeRegionColumn" bindchange="selectRegion" bindcancel="resetRegionPicker">
-          <text>{{regionName}} ﹀</text>
+          <view class="zs-select-trigger">{{regionName}}</view>
         </picker>
         <month-select class="month" value="{{period}}" min-year="{{1900}}" end-month="{{maxPeriod}}" caption="{{''}}" bind:change="selectPeriod"/>
       </view>
@@ -28,9 +28,9 @@
         <button class="filter-button {{indices.sort||indices.usageStatus||indices.signedStatus?'applied':''}}" bindtap="toggleAdvanced">筛选</button>
       </view>
       <view wx:if="{{advanced}}" class="advanced cards">
-        <picker range="{{choices.sort}}" range-key="name" value="{{indices.sort}}" data-field="sort" bindchange="selectOption">{{choices.sort[indices.sort].name}} ⌄</picker>
-        <picker range="{{choices.signedStatus}}" range-key="name" value="{{indices.signedStatus}}" data-field="signedStatus" bindchange="selectOption">{{choices.signedStatus[indices.signedStatus].name}} ⌄</picker>
-        <picker range="{{choices.usageStatus}}" range-key="name" value="{{indices.usageStatus}}" data-field="usageStatus" bindchange="selectOption">{{choices.usageStatus[indices.usageStatus].name}} ⌄</picker>
+        <picker range="{{choices.sort}}" range-key="name" value="{{indices.sort}}" data-field="sort" bindchange="selectOption"><view class="zs-select-trigger zs-select-compact">{{choices.sort[indices.sort].name}}</view></picker>
+        <picker range="{{choices.signedStatus}}" range-key="name" value="{{indices.signedStatus}}" data-field="signedStatus" bindchange="selectOption"><view class="zs-select-trigger zs-select-compact">{{choices.signedStatus[indices.signedStatus].name}}</view></picker>
+        <picker range="{{choices.usageStatus}}" range-key="name" value="{{indices.usageStatus}}" data-field="usageStatus" bindchange="selectOption"><view class="zs-select-trigger zs-select-compact">{{choices.usageStatus[indices.usageStatus].name}}</view></picker>
       </view>
       <view wx:for="{{rows}}" wx:key="id" class="cards store" role="button" aria-role="button" data-id="{{item.id}}" bindtap="openDetail">
         <view class="store-head">
