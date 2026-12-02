@@ -21,7 +21,7 @@ function harness(step = 'CONTRACT') {
     async addSupplement(id,code,body,key) { h.calls.push(['add',id,code,copy(body),key]); if (h.add) return h.add(id,code,body,key); const r=record(code,body); h.rows=[r,...h.rows]; return r; },
     async download(id,code,asset) { h.calls.push(['download',id,code,asset]); return { downloadUrl: '/original' }; }
   };
-  const wx = { chooseMedia: options => {h.picker=options;}, chooseMessageFile: options => {h.picker=options;},
+  const wx = { showActionSheet:options=>{h.sheet=options;}, chooseMedia: options => {h.picker=options;}, chooseMessageFile: options => {h.picker=options;},
     showToast: () => {}, previewImage: options => h.previews.push(options), openDocument: options => h.previews.push(options) };
   const modules = {
     '../api': api, '../model': model, '../../../utils/api-scope': () => h.post ? 'orgA/post'+h.post : '',
@@ -45,6 +45,16 @@ function harness(step = 'CONTRACT') {
   };
   h.c=h.mount(step); h.input=value=>h.c.inputNote({detail:{value}});
   h.call=name=>h.calls.filter(r=>r[0]===name);
+  h.nodes=()=>{const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);return flat(render(path.join(pageRoot,'supplements/index.wxml'),h.c.data));};
+  h.tap=handler=>{
+    const node=h.nodes().find(n=>n.attrs?.bindtap===handler);
+    assert.ok(node,handler);assert.ok(!node.attrs.disabled,handler);return h.c[node.attrs.bindtap]();
+  };
+  h.choose=index=>{
+    if(!h.c.data.expanded)h.tap('toggleExpanded');
+    h.tap('chooseAttachment');assert.deepEqual(Array.from(h.sheet.itemList),['拍照','从相册选择','从聊天选择文件']);
+    h.sheet.success({tapIndex:index});
+  };
   return h;
 }
 
@@ -70,17 +80,17 @@ test('完成后的阶段可单独补文字或附件，当前岗和北京时间�
   assert.equal(h.call('add').length,1);
   assert.deepEqual(h.call('add')[0].slice(1,4),[CUSTOMER,'START',{note:'完工后补记',attachments:[]}]);
   assert.equal(c.data.rows[0].actorName,'李工');assert.equal(c.data.rows[0].createdText,'2026-11-26 01:04');
-  c.chooseAttachment({currentTarget:{dataset:{kind:'photo'}}});assert.deepEqual(Array.from(h.picker.sourceType),['album','camera']);
+  h.choose(0);assert.deepEqual(Array.from(h.picker.sourceType),['camera']);
   await h.picker.success({tempFiles:[{name:'核对照片.jpg',tempFilePath:'/p.jpg'}]});await flush();await c.saveSupplement();
   assert.deepEqual(h.call('add')[1][3],{note:'',attachments:[{assetId:ASSET,title:'核对照片.jpg'}]});
-  c.chooseAttachment({currentTarget:{dataset:{kind:'file'}}});assert.ok(h.picker.extension.includes('pdf'));
+  h.choose(2);assert.ok(h.picker.extension.includes('pdf'));
   assert.ok(!h.calls.some(row=>['complete','save','reopen'].includes(row[0])));
 });
 
 test('附件核对失败后沿用同一上传，未知保存回执换页仍按原键正文重试', async () => {
   const h=harness(),c=h.c;await c.start();let fail=true;
   h.upload=async job=>{if(fail){fail=false;throw Error('网络中断');}return {assetId:ASSET,title:job.file.name};};
-  c.chooseAttachment({currentTarget:{dataset:{kind:'file'}}});
+  h.choose(2);
   await h.picker.success({tempFiles:[{name:'凭据.pdf',path:'/file.pdf'}]});await flush();
   assert.ok(c.data.uploadError);await c.retryUpload();assert.equal(h.uploads[0],h.uploads[1]);
   h.input('合同后补');h.add=async()=>{throw {code:-1,message:'回执丢失'};};
@@ -168,7 +178,7 @@ test('读取原件或保存时撤权会清空旧内容，并可从当前步骤�
 test('上传时换步再返回会收到原步骤的文件，换客户或换岗会隔离在途选择', async () => {
   const h=harness('INVITATION'), c=h.c;
   await c.start(); h.input('邀约未保存');
-  const select=name=>{c.chooseAttachment({currentTarget:{dataset:{kind:'photo'}}});return h.picker.success({tempFiles:[{name,tempFilePath:'/camera/photo.jpg'}]});};
+  const select=name=>{h.choose(0);return h.picker.success({tempFiles:[{name,tempFilePath:'/camera/photo.jpg'}]});};
   const file=later(); h.upload=()=>file.promise;
   const selected=select('邀约现场.jpg'); assert.equal(c.data.uploading,true);
   await c.switchStep('INTRODUCTION');h.input('介绍阶段草稿');
@@ -194,4 +204,40 @@ test('查看跟进记录时原步骤资料区保持挂载并隐藏，返回后�
   const shown=find(render(file,{...state,showHistory:false}));assert.ok(shown);assert.ok(!shown.attrs.hidden);
   assert.equal(find(render(file,{...state,showHistory:true})),null);
   assert.match(fs.readFileSync(file,'utf8'),/<view hidden="{{showHistory}}">\s*<step-supplements\b/);
+});
+
+test('附加资料展开后的同排操作支持取消、相册和聊天文件，上限只禁用添加',async()=>{
+  const h=harness(),c=h.c;await c.start();h.tap('toggleExpanded');
+  const row=h.nodes().find(node=>node.attrs?.class==='attachment-actions');
+  const buttons=row.children.filter(node=>node.tag==='button');
+  assert.deepEqual(buttons.map(n=>n.children[0].text),['添加文件','保存附加资料']);
+  assert.deepEqual(buttons.map(n=>n.attrs.class),['flow-secondary','flow-primary']);
+  h.input('保留说明');
+  h.tap('chooseAttachment');const cancelled=h.sheet;c.chooseAttachment();assert.equal(h.sheet,cancelled);
+  cancelled.fail({errMsg:'showActionSheet:fail cancel'});assert.equal(c.data.picking,false);assert.equal(h.picker,undefined);
+  h.choose(1);assert.deepEqual(Array.from(h.picker.sourceType),['album']);h.picker.fail({errMsg:'chooseMedia:fail cancel'});
+  assert.equal(c.data.note,'保留说明');assert.equal(c.data.writeError,'');assert.equal(c.data.picking,false);
+  h.upload=async job=>({assetId:job.file.name.split('.')[0],title:job.file.name});
+  let issued=100;
+  for(const expected of [9,9,2]){
+    h.choose(2);assert.equal(h.picker.count,expected);assert.equal(h.picker.type,'file');
+    const selected=Array.from({length:9},()=>({name:(++issued)+'.pdf',path:'/chat.pdf'}));
+    await h.picker.success({tempFiles:selected});
+  }
+  assert.equal(c.data.files.length,20);
+  assert.equal(h.nodes().find(n=>n.attrs?.bindtap==='chooseAttachment').attrs.disabled,true);
+  const fullSheet=h.sheet;c.chooseAttachment();assert.equal(h.sheet,fullSheet);
+  await h.tap('saveSupplement');assert.equal(h.call('add')[0][3].attachments.length,20);
+  assert.equal(h.call('add')[0][3].note,'保留说明');assert.equal(c.data.files.length,0);
+  assert.ok(!h.nodes().find(n=>n.attrs?.bindtap==='chooseAttachment').attrs.disabled);
+});
+
+test('在系统来源菜单和文件选择器打开期间切步或失去权限，旧回调不写入当前客户',async()=>{
+  const h=harness(),c=h.c;await c.start();h.tap('toggleExpanded');h.tap('chooseAttachment');
+  const staleMenu=h.sheet;await c.switchStep('INVITATION');staleMenu.success({tapIndex:2});
+  assert.equal(h.picker,undefined);assert.equal(c.data.picking,false);
+  h.choose(1);const stalePicker=h.picker;c.data.customerId='9007199254740993129';await c.show();
+  await stalePicker.success({tempFiles:[{name:'旧客户照片.jpg'}]});assert.deepEqual(c.data.files,[]);assert.equal(h.uploads.length,0);
+  h.tap('toggleExpanded');h.tap('chooseAttachment');const revoked=h.sheet;h.write=false;await c.refresh();
+  revoked.success({tapIndex:0});assert.equal(h.picker,stalePicker);assert.equal(c.data.canWrite,false);assert.equal(c.data.picking,false);
 });

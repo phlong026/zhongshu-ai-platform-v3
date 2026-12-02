@@ -90,7 +90,8 @@ async function mount(page,screen) {
     return {onHeadersReceived(fn){header=fn;}};
   };
   const opened=[];wx.showToast=()=>{};wx.openDocument=o=>opened.push(o.filePath);wx.previewImage=o=>opened.push(o.urls[0]);
-  let picker;
+  let picker, sourceMenu;
+  wx.showActionSheet=options=>{sourceMenu=options;};
   wx.chooseMedia=wx.chooseMessageFile=opts=>{picker=opts;};
   // The fixture has already accepted these exact bytes through the production upload service.
   // Return its receipt at the upload boundary, then use real component commands and authorized downloads.
@@ -102,7 +103,18 @@ async function mount(page,screen) {
     return getCurrentPages().at(-1);
   }
   async function addFile(view,asset,kind) {
-    view.chooseAttachment({currentTarget:{dataset:{kind}}});assert.ok(picker);
+    const controls=()=>flat(render(path.join(drawer,'supplements/index.wxml'),view.data));
+    const tap=handler=>{
+      const button=controls().find(node=>node.tag==='button'&&node.attrs?.bindtap===handler);
+      assert.ok(button&&!button.attrs.disabled,handler);return view[button.attrs.bindtap]();
+    };
+    if(!view.data.expanded)tap('toggleExpanded');
+    const actions=controls().find(node=>node.attrs?.class==='attachment-actions').children.filter(node=>node.tag==='button');
+    assert.deepEqual(actions.map(node=>node.attrs.bindtap),['chooseAttachment','saveSupplement']);
+    sourceMenu=null;picker=null;tap('chooseAttachment');assert.ok(sourceMenu);
+    assert.deepEqual(Array.from(sourceMenu.itemList),['拍照','从相册选择','从聊天选择文件']);
+    sourceMenu.success({tapIndex:kind==='photo'?0:2});assert.ok(picker);
+    if(kind==='photo')assert.deepEqual(Array.from(picker.sourceType),['camera']);else assert.equal(picker.type,'file');
     await picker.success({tempFiles:[{name:asset.title,path:'/chosen/'+asset.assetId,tempFilePath:'/chosen/'+asset.assetId}]});
     assert.ok(view.data.files.some(f=>f.assetId===String(asset.assetId)));
   }
