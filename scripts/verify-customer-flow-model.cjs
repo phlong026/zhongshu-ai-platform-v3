@@ -183,6 +183,10 @@ test('移交任务卡聚合八步资料与委托成果，按阶段给出动作',
   const none = model.handoverChecklist(workflow, null);
   assert.equal(none.statusLabel, '待登记委托'); assert.equal(none.action, 'entrust');
   assert.equal(none.items.filter(item => item.done).length, 4, '05/06 已有资料自动勾选');
+  const communication = none.items.find(item => item.key === 'quoteCommunication');
+  assert.equal(communication.label, '报价已沟通');
+  assert.equal(communication.done, true);
+  assert.equal(none.items.some(item => item.label === '客户确认凭据' && item.done), false, '沟通记录不是确认凭据');
   assert.equal(none.items.find(item => item.key === 'resultFile').detail, '可引用 06 步已传设计文件');
   const entrust = { status: 'EXTERNAL_READY', commissionId: '9007199254740991234',
     currentResult: { version: 1, data: { resultAssetId: '11', drawingAssetId: '12', reviewAssetId: '13' }, attachments: [] } };
