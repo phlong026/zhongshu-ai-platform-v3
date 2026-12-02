@@ -132,3 +132,8 @@ page {
     font-size: 28rpx;
   }
 }
+
+/* icon 组件原裸标签 text 规则在各页的全局效果下沉至此（组件已改用 class），保持现有外观。 */
+text {
+  font-family: Arial, sans-serif;
+}

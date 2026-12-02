@@ -43,3 +43,5 @@ button::after { border: 0; }
 .link, .notice, .feedback { text-align: center; font-size: 26rpx; padding: 18rpx; }
 .link { color: var(--zs-brand); }
 .notice { color: var(--zs-text-2); }
+/* search-box 组件原裸标签 input 规则在本页的全局效果下沉至此（组件已改用 class），保持现有外观。 */
+input { flex: 1; min-width: 0; height: 58rpx; font-size: var(--zs-font-body); line-height: 40rpx; }

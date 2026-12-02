@@ -16,3 +16,5 @@
 
 @import "../projects/view.wxss";
 .workspace-hidden{display:none!important}
+/* home-overview 组件原裸标签 button 规则在本页的全局效果下沉至此（组件已改用 class），保持现有外观。pages/projects 复用本样式表。 */
+button{padding:0;margin:0;background:transparent;line-height:1.4;border-radius:0;color:inherit;font-size:26rpx;text-align:left;font-weight:400}
