@@ -29,6 +29,7 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 public class DirectCustomerHandoverService implements CustomerHandoverMaterialAccessPort {
     private static final String TABLE="fr_customer_engineering_handover";
     private static final String SCOPE=" WHERE tenant_id=? AND company_id=? AND customer_id=?";
+    private static final String REPLACED_RECEIVER_NOTE="原工程接收人已失效，业务重新指定";
     private final JdbcTemplate jdbc;
     private final ExternalHandoverAccess access;
     private final ExternalHandoverService checks;
@@ -62,13 +63,15 @@ public class DirectCustomerHandoverService implements CustomerHandoverMaterialAc
         if (!sales && !engineeringCanRead(actor,customerId,current)) throw exception(RESOURCE_FORBIDDEN);
         var legacy=sales?legacyCommission(actor,customerId):null;
         String status=current==null?"READY":current.packet().status();
-        boolean writable=CustomerAccess.canWrite(actor,customer) && legacy==null && Set.of("READY","RETURNED").contains(status);
+        boolean canReplaceReceiver=CustomerAccess.canWrite(actor,customer) && legacy==null && replaceable(actor,current);
+        boolean writable=CustomerAccess.canWrite(actor,customer) && legacy==null
+                && (Set.of("READY","RETURNED").contains(status) || canReplaceReceiver);
         Review review=writable?review(actor,customerId):null;
         var frozen=review==null?null:review.frozen();
         List<Packet> history=sales?rows.stream().map(Row::packet).toList():List.of(current.packet());
         return new View(Long.toString(customerId),customer.getName(),"DIRECT",status,current==null?0:current.revision(),
                 current==null||current.project()==null?null:current.project().toString(),legacy==null?null:legacy.toString(),
-                writable && review.missing().isEmpty(),canDecide(actor,current),
+                canReplaceReceiver,writable && review.missing().isEmpty(),canDecide(actor,current),
                 review==null?List.of():review.missing(),frozen==null?null:frozen.businessMaterials(),
                 frozen==null?List.of():frozen.designFiles(),frozen==null?List.of():frozen.quoteFiles(),
                 frozen==null?null:frozen.paymentPlan(),current==null?null:current.packet(),history,review==null?List.of():review.missingItems());
@@ -105,8 +108,9 @@ public class DirectCustomerHandoverService implements CustomerHandoverMaterialAc
         String note=text(input.note(),1000);
         var request=new Submit(input.revision(),input.checkedMaterialsVersion(),Long.toString(manager),note);
         // Staff departure takes exclusive user locks before transferring or revoking active duties.
-        lockEmployee(Math.min(actor.userId(),manager));
-        if (actor.userId()!=manager) lockEmployee(Math.max(actor.userId(),manager));
+        var employees=new TreeSet<Long>(List.of(actor.userId(),manager));
+        pendingManagerBeforeLock(actor,customerId).ifPresent(employees::add);
+        employees.forEach(this::lockEmployee);
         var customer=lock(actor,customerId,key);
         if (!CustomerAccess.canWrite(actor,customer)) throw exception(RESOURCE_FORBIDDEN);
         var mutation=new Mutation("submit",customerId,actor.postId(),request);
@@ -114,7 +118,8 @@ public class DirectCustomerHandoverService implements CustomerHandoverMaterialAc
         var rows=rows(actor,customerId);
         var last=rows.isEmpty()?null:rows.get(0);
         if (input.revision()!=(last==null?0:last.revision())) throw conflict("移交已更新，请刷新后核对");
-        if ((last!=null&&!"RETURNED".equals(last.packet().status()))||legacyCommission(actor,customerId)!=null)
+        boolean replacing=replaceable(actor,last);
+        if ((last!=null&&!"RETURNED".equals(last.packet().status())&&!replacing)||legacyCommission(actor,customerId)!=null)
             throw conflict("已有工程移交，请查看当前版本");
         checks.requireManager(actor,manager);
         String managerName=directory.usersByIds(List.of(manager)).stream().filter(u->u.userId()==manager&&u.active())
@@ -125,7 +130,13 @@ public class DirectCustomerHandoverService implements CustomerHandoverMaterialAc
         if (!frozen.businessMaterials().versionToken().equals(input.checkedMaterialsVersion())) throw conflict("业务资料已更新，请重新核对");
         checks.requireBusinessEvidence(actor.orgId(),frozen.businessMaterials());
         var version=last==null?1:last.packet().version()+1;
-        var revision=input.revision()+1;
+        long revision=input.revision()+1;
+        if (replacing) {
+            int changed=jdbc.update("UPDATE "+TABLE+" SET status='RETURNED',revision=revision+1,decision_note=?,decided_by=?,decided_at=now()"
+                    + " WHERE id=? AND revision=? AND status='PENDING'",REPLACED_RECEIVER_NOTE,actor.userId(),last.id(),last.revision());
+            if (changed!=1) throw conflict("移交已更新，请刷新后核对");
+            revision++;
+        }
         jdbc.update("""
                 INSERT INTO fr_customer_engineering_handover(id,tenant_id,company_id,customer_id,version,revision,status,
                         manager_user_id,manager_name,submitted_by,note,frozen) VALUES(?,?,?,?,?,?,'PENDING',?,?,?,?,CAST(? AS jsonb))
@@ -235,6 +246,11 @@ public class DirectCustomerHandoverService implements CustomerHandoverMaterialAc
         jdbc.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock_shared(?)) responsibility",Integer.class,userId);
     }
 
+    private Optional<Long> pendingManagerBeforeLock(PostSnapshot actor,long customerId) {
+        return jdbc.queryForList("SELECT manager_user_id FROM "+TABLE+SCOPE+" AND status='PENDING'"
+                + " ORDER BY version DESC LIMIT 1",Long.class,tenant(),actor.orgId(),customerId).stream().findFirst();
+    }
+
     private CustomerDO lock(PostSnapshot actor,long id,String key) {
         access.requireActiveStore(actor);
         var normalized=commands.requireIdempotencyKey(key);
@@ -272,6 +288,10 @@ public class DirectCustomerHandoverService implements CustomerHandoverMaterialAc
     private boolean canDecide(PostSnapshot actor,Row current) {
         return current!=null&&"PENDING".equals(current.packet().status())&&FranchiseRoles.has(actor,FranchiseRoles.ENGINEER)
                 &&current.packet().managerUserId().equals(Long.toString(actor.userId()));
+    }
+    private boolean replaceable(PostSnapshot actor,Row current) {
+        return current!=null && "PENDING".equals(current.packet().status())
+                && !checks.eligibleManager(actor.orgId(),Long.parseLong(current.packet().managerUserId()));
     }
     private Long legacyCommission(PostSnapshot actor,long customer) {
         return jdbc.queryForList("SELECT c.id FROM fr_commission c JOIN fr_commission_handover h ON c.id=h.commission_id AND c.company_id=h.company_id"

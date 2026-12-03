@@ -421,6 +421,62 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThatThrownBy(()->as(finance,()->direct.get(finance,customer))).isInstanceOf(ServiceException.class);
     }
 
+    @Test void salesCanReplaceOnlyAnIneligiblePendingDirectReceiverAndKeepsTheOldVersion() throws Exception {
+        long customer=customer(sales), design=upload(sales,"BUSINESS_DOCUMENT"), quotation=upload(sales,"BUSINESS_DOCUMENT");
+        completeManualSix(customer,design,quotation);
+        signed(customer);
+        var ready=as(sales,()->direct.get(sales,customer));
+        var first=as(sales,()->direct.submit(sales,customer,new DirectCustomerHandoverModel.Submit(
+                ready.revision(),ready.businessMaterials().versionToken(),Long.toString(engineer.userId()),"首次移交"),key()));
+
+        assertThat(first.canReplaceReceiver()).isFalse();
+        assertThatThrownBy(()->as(sales,()->direct.submit(sales,customer,new DirectCustomerHandoverModel.Submit(
+                first.revision(),first.currentPacket().businessMaterials().versionToken(),
+                Long.toString(secondEngineer.userId()),"不允许改派在岗接收人"),key())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("已有工程移交");
+
+        jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now(),revoked_by=? WHERE id=?",
+                sales.userId(),engineer.postId());
+        assertThatThrownBy(()->as(engineer,()->direct.get(engineer,customer))).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(engineer,()->direct.decide(engineer,customer,
+                new DirectCustomerHandoverModel.Decision(first.revision(),1,true,"离岗后抢先接收"),key(),true)))
+                .isInstanceOf(ServiceException.class);
+        var replaceable=as(sales,()->direct.get(sales,customer));
+        assertThat(replaceable.canReplaceReceiver()).isTrue();
+        assertThat(replaceable.canSubmit()).isTrue();
+        assertThat(replaceable.businessMaterials()).isNotNull();
+        assertThat(as(sales,()->direct.receivers(sales,customer)))
+                .extracting(DirectCustomerHandoverModel.Receiver::userId)
+                .contains(Long.toString(secondEngineer.userId())).doesNotContain(Long.toString(engineer.userId()));
+
+        var replacement=new DirectCustomerHandoverModel.Submit(replaceable.revision(),
+                replaceable.businessMaterials().versionToken(),Long.toString(secondEngineer.userId()),"接收人离岗后改派");
+        String replacementKey=key();
+        var retries=concurrently(sales,
+                ()->direct.submit(sales,customer,replacement,replacementKey),
+                ()->direct.submit(sales,customer,replacement,replacementKey));
+        assertThat(retries).allSatisfy(result->{
+            assertThat(result.status()).isEqualTo("PENDING");
+            assertThat(result.canReplaceReceiver()).isFalse();
+            assertThat(result.packets()).extracting(DirectCustomerHandoverModel.Packet::status)
+                    .containsExactly("PENDING","RETURNED");
+        });
+        var reassigned=retries.get(0);
+        assertThat(jdbc.queryForMap("SELECT status,revision,decision_note FROM fr_customer_engineering_handover "
+                + "WHERE customer_id=? AND version=1",customer)).containsAllEntriesOf(Map.of(
+                        "status","RETURNED","revision",2L,"decision_note","原工程接收人已失效，业务重新指定"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_customer_engineering_handover WHERE customer_id=? "
+                + "AND manager_user_id=? AND status='PENDING'",Long.class,customer,engineer.userId())).isZero();
+        assertThatThrownBy(()->as(engineer,()->direct.get(engineer,customer))).isInstanceOf(ServiceException.class);
+        assertThat(as(secondEngineer,()->direct.get(secondEngineer,customer)).canDecide()).isTrue();
+
+        var received=as(secondEngineer,()->direct.decide(secondEngineer,customer,
+                new DirectCustomerHandoverModel.Decision(reassigned.revision(),2,true,"核对原件"),key(),true));
+        assertThat(received.status()).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT manager_user_id FROM fr_eng_project WHERE id=?",Long.class,
+                Long.parseLong(received.projectId()))).isEqualTo(secondEngineer.userId());
+    }
+
     @Test void directHandoverRefusesSameFileAsBothDesignAndQuoteAndRejectsStalePreview() throws Exception {
         long customer=customer(sales), shared=upload(sales,"BUSINESS_DOCUMENT");
         completeManualSix(customer,shared,upload(sales,"BUSINESS_DOCUMENT")); signed(customer);

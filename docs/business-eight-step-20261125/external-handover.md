@@ -4,6 +4,8 @@
 
 客户直交使用 `GET /franchise/customers/{id}/engineering-handover`。可办理的业务岗位可提前请求同路径的 `/receivers`，即使资料尚待补齐。详情中的 `missingItems` 提供缺项的 `code,stepCode,message`，原 `missing` 文本列表可供现有客户端使用。设计和报价原件同时给出本次 `versionLabel` 及 `originStepCode,originSource,originVersionLabel`。正式提交继续核对接收人、资料完整性和当次资料版本。提交后按冻结包展示原件，合同凭证更正后的历史原件继续核验原合同关联及读取权限。
 
+直交详情的 `canReplaceReceiver` 是改派权威标识。它仅在当前包为 `PENDING`、当前业务岗位仍有客户写权限，且原接收人已不再是同公司在岗工程师/项目经理时为 true。正常人事交接已把当前包转给有效接收人时仍为 false。改派继续使用原 `/submit` 及 `Submit { revision, checkedMaterialsVersion, managerUserId, note }`：服务端在同一事务内把旧包留存为 `RETURNED`并新建 `PENDING` 版本。当前接收人仍有效时不允许改派；`/receivers` 无有效人员时返回空列表。
+
 新页面 `/pages/external-handover/index?commissionId=...`。保留旧移交历史入口；EXTERNAL 委托不能调用旧 packet-submit / packet-return / packet-receive 命令。
 
 全部接口的基址为 `/franchise/commissions/{commissionId}/external-handover`，使用当前登录租户、公司、岗位。ID 为不透明十进制字符串，revision/version 为数值，日期 `YYYY-MM-DD`。所有业务写操作必须有 `Idempotency-Key`；结果未知时保留原请求与原键，不重传旧的一次性上传 PUT。

@@ -234,10 +234,14 @@ public class ExternalHandoverService {
                 status,handoverVersion,row.getId(),row.getCompanyId(),row.getRevision())!=1) throw exception(STATE_VERSION_CONFLICT);
     }
     void requireManager(PostSnapshot actor,long target) {
+        if (target==actor.userId() || !eligibleManager(actor.orgId(),target))
+            throw invalid("请选择同公司在岗且非本人的工程接收人");
+    }
+    boolean eligibleManager(long orgId,long target) {
         boolean active=directory.usersByIds(List.of(target)).stream().anyMatch(u -> u.userId()==target && u.active());
         boolean engineer=List.of(FranchiseRoles.ENGINEER,FranchiseRoles.PROJECT_MANAGER).stream()
-                .flatMap(role -> staff.listActivePostsInOrg(actor.orgId(),role).stream()).anyMatch(p -> p.getUserId()==target);
-        if (target==actor.userId() || !active || !engineer) throw invalid("请选择同公司在岗且非本人的工程接收人");
+                .flatMap(role -> staff.listActivePostsInOrg(orgId,role).stream()).anyMatch(p -> p.getUserId()==target);
+        return active && engineer;
     }
     private void requireEvidence(CommissionHandoverDO packet) {
         var query=evidence.getIfAvailable(); if (query==null) throw new ServiceException(503,"资料验收服务暂不可用");

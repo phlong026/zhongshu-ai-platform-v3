@@ -21,7 +21,7 @@ public final class DirectCustomerHandoverModel {
                          OffsetDateTime createdAt,OffsetDateTime decidedAt,LocalDate submittedOn,List<SourceFile> designFiles,List<SourceFile> quoteFiles,
                          BusinessMaterials businessMaterials,Snapshot paymentPlan) {}
     public record View(String customerId,String customerName,String mode,String status,long revision,String projectId,
-                       String legacyCommissionId,boolean canSubmit,boolean canDecide,List<String> missing,
+                       String legacyCommissionId,boolean canReplaceReceiver,boolean canSubmit,boolean canDecide,List<String> missing,
                        BusinessMaterials businessMaterials,List<SourceFile> designFiles,List<SourceFile> quoteFiles,
                        Snapshot paymentPlan,Packet currentPacket,List<Packet> packets,List<MissingItem> missingItems) {}
 }
