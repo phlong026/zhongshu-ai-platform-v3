@@ -30,13 +30,40 @@ module.exports = function (page, api) {
     } catch (e) { if (alive() && !this.__disposed){const patch={workbenchError:e.message||e.msg||'账本及报销加载失败',bookEmployeeFactsLoading:false};if(this.financeReadError)this.financeReadError(e,patch);else this.setData(patch);} }
   };
   page.returnCollectionDeclaration=function(e){
-    if(this.data.wbBusy||this.data.declarationPending)return;
-    const id=String(e.currentTarget.dataset.id),alive=http.sessionGuard();
-    wx.showModal({title:'退回补充到账资料',editable:true,placeholderText:'填写需补充或更正的内容',success:async result=>{
-      if(!result.confirm||!alive()||this.__disposed)return;
-      if(!(result.content||'').trim())return this.setData({workbenchError:'请填写退回原因'});
-      try{await http.post('/franchise/sales/collection-declarations/'+encodeURIComponent(id)+'/return',{reason:result.content.trim()},{'Idempotency-Key':api.idemKey('collection-return')});if(alive()&&!this.__disposed){if(String(this.data.journeyDeclaration?.id||'')===id&&this.closeFinanceEntry)this.closeFinanceEntry();this.loadWorkbench();if(this.refreshFinanceTasks)this.refreshFinanceTasks();wx.showToast({title:'已退回补充'});}}
-      catch(error){if(alive()&&!this.__disposed)this.setData({workbenchError:error.message||'退回失败'});}
+    const id=Accounting.id(e.currentTarget.dataset.id);
+    const authorized=()=>!this.__disposed&&['finance','finance-lead'].includes(auth.currentApiPost()?.roleCode);
+    if(!id||!authorized()||this.data.wbBusy||this.data.declarationPending)return;
+    const requests=this.__collectionReturnRequests ||= new Map();
+    for(const [rowId,request] of requests)if(!request.alive())requests.delete(rowId);
+    const run=async command=>{
+      const alive=()=>authorized()&&command.alive()&&requests.get(id)===command;
+      if(!alive()||command.running||this.data.wbBusy||this.data.declarationPending)return;
+      command.running=true;
+      this.setData({workbenchError:''});
+      try{
+        await http.post('/franchise/sales/collection-declarations/'+encodeURIComponent(id)+'/return',command.body,{'Idempotency-Key':command.key});
+        if(!alive())return;
+        requests.delete(id);
+        if(String(this.data.journeyDeclaration?.id||'')===id&&this.closeFinanceEntry)this.closeFinanceEntry();
+        this.loadWorkbench();if(this.refreshFinanceTasks)this.refreshFinanceTasks();wx.showToast({title:'已退回补充'});
+      }catch(error){
+        if(!alive())return;
+        const code=Number(error?.code??error?.status??error?.statusCode);
+        const uncertain=!Number.isFinite(code)||code<=0||code===408||code===1099000000||code>=500&&code<600;
+        if(!uncertain)requests.delete(id);
+        const patch={workbenchError:uncertain?'退回结果待核对，请点原单的「退回补充」重试，无需重填原因。':error.message||error.msg||'退回失败'};
+        if(this.financeReadError)this.financeReadError(error,patch);else this.setData(patch);
+      }finally{command.running=false;}
+    };
+    if(requests.has(id))return run(requests.get(id));
+    const alive=http.sessionGuard();
+    wx.showModal({title:'退回补充到账资料',editable:true,placeholderText:'填写需补充或更正的内容',success:result=>{
+      if(!result.confirm||!alive()||!authorized()||requests.has(id)||this.data.wbBusy||this.data.declarationPending)return;
+      const reason=(result.content||'').trim();
+      if(!reason||reason.length>500)return this.setData({workbenchError:'请填写退回原因，不超过500字'});
+      const command={alive,body:Object.freeze({reason}),key:api.idemKey('collection-return'),running:false};
+      requests.set(id,command);
+      return run(command);
     }});
   };
   page.declarationInput=function(e){
@@ -50,6 +77,7 @@ module.exports = function (page, api) {
     if(!['finance','finance-lead'].includes(auth.currentApiPost()?.roleCode))return;
     if(!this.data.journeyDeclaration||String(this.data.journeyDeclaration.id)!==id)return;
     if(!this.__declarationFormAlive?.())return;
+    if(this.__collectionReturnRequests?.get(id)?.alive())return this.setData({workbenchError:'请先核对这笔退回结果，再确认到账'});
     let command=this.__declarationPending;
     if(command&&command.id!==id)return;
     if(!command){
