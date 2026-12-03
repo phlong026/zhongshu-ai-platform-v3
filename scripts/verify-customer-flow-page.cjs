@@ -1667,7 +1667,14 @@ test('01–08 日常办理、只读、重新填写共同展开核心字段、原
       assert.ok(has(n=>n.tag==='step-supplements'),step.code);
       if (step.order<=5) {
         p.data.fields.filter(f=>f.type!=='reference').forEach(f=>assert.ok(labels.includes(f.label),step.code+f.key));
-        assert.ok(labels.includes('本次办理说明'),step.code);assert.ok(labels.includes(step.order===3?'外部方案':step.order===5?'测量原件':'本次办理凭据'));
+        assert.ok(has(n=>n.text==='办理说明'),step.code);
+        if (readonly) {
+          assert.ok(has(n=>n.attrs?.['data-label']==='办理说明'),step.code);
+          for (const row of nodes.filter(n=>n.children?.some(child=>child.attrs?.class?.split(' ').includes('flow-value')))) {
+            assert.doesNotMatch(row.attrs.class, /(?:^| )(?:has-select|custom-field)(?: |$)/,step.code);
+          }
+        }
+        assert.ok(labels.includes(step.order===3?'外部方案':step.order===5?'测量原件':'本次办理凭据'));
         assert.ok(has(n=>n.attrs?.['data-key']==='nextFollowOn'),step.code);
         if(!readonly)assert.ok(has(n=>n.attrs?.['data-action']==='save')&&has(n=>n.attrs?.['data-action']==='complete'));
       }

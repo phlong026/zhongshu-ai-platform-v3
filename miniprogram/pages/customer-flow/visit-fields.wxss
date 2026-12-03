@@ -1,0 +1,28 @@
+.visit-site-history {
+  display: grid;
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+  row-gap: 8rpx;
+  padding: 4rpx 0 2rpx;
+}
+
+.visit-site-picker {
+  width: 100%;
+  min-width: 0;
+}
+
+.visit-site-picker .zs-select-trigger {
+  min-height: 56rpx;
+  text-align: right;
+  white-space: normal;
+}
+
+.visit-site-more {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+  text-align: right;
+  overflow-wrap: anywhere;
+}

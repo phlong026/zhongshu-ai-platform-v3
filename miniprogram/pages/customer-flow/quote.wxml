@@ -104,7 +104,7 @@
       <switch wx:if="{{step.canWrite&&!form.fields.quoteId}}" data-key="communicated" checked="{{form.fields.communicated}}" bindchange="toggle" color="#82522e" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
       <text wx:else class="q-value">{{form.fields.communicated?'是':'否'}}</text>
     </view>
-    <view class="q-row {{expanded.note?'custom-field':'has-select'}}">
+    <view class="q-row {{step.canWrite?(expanded.note?'custom-field':'has-select'):''}}">
       <text class="q-label">办理说明</text>
       <picker wx:if="{{step.canWrite}}" class="zs-select-control" range="{{noteChoices}}" value="{{pickerIndexes.note}}" data-key="note" bindchange="pickSuggestion" disabled="{{busy||uploading||uncertain||conflict}}"><view class="q-value zs-select-trigger">{{expanded.note?'自定义':form.note||'选填'}}</view></picker>
       <text wx:else class="q-value" bindtap="openValue" data-label="办理说明" data-value="{{form.note}}">{{form.note||'—'}}</text>

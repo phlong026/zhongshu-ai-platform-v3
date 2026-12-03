@@ -58,9 +58,9 @@ test('普通表单选择器覆盖整行并保持箭头固定在行尾', () => {
 test('自定义选择器保持行尾箭头且输入框独占下一行', () => {
   const index = templates.find(([file]) => file === 'index.wxml')[1];
   const quote = templates.find(([file]) => file === 'quote.wxml')[1];
-  assert.match(index, /class="flow-field \{\{expanded\[item\.key\]\?'custom-field':''\}\}/);
-  assert.match(index, /flow-field flow-field-long \{\{expanded\.note\?'custom-field':'has-select'\}\}/);
-  assert.match(quote, /class="q-row \{\{expanded\.note\?'custom-field':'has-select'\}\}/);
+  assert.match(index, /class="flow-field \{\{step\.canWrite&&expanded\[item\.key\]\?'custom-field':''\}\}/);
+  assert.match(index, /flow-field flow-field-long \{\{step\.canWrite\?\(expanded\.note\?'custom-field':'has-select'\):''\}\}/);
+  assert.match(quote, /class="q-row \{\{step\.canWrite\?\(expanded\.note\?'custom-field':'has-select'\):''\}\}/);
   assert.match(flowStyles, /\.flow-body \.custom-field,.q-board \.q-row\.custom-field[^}]*display:grid[^}]*grid-template-columns:/);
   assert.match(flowStyles, /\.flow-body \.custom-field>picker\.zs-select-control,.q-board \.q-row\.custom-field>picker\.zs-select-control[^}]*grid-column:1 \/ -1[^}]*width:100%/);
   assert.match(flowStyles, /\.flow-body \.custom-field>picker \.zs-select-trigger,.q-board \.q-row\.custom-field>picker \.zs-select-trigger[^}]*justify-content:flex-end[^}]*padding-left:calc\(48% \+ 16rpx\)[^}]*padding-right:30rpx/);
@@ -75,4 +75,23 @@ test('全部步骤和附加资料使用可表达展开状态的统一箭头', ()
   assert.match(supplements, /class="zs-disclosure-arrow \{\{expanded\?'is-open':''\}\}"/);
   assert.match(supplementStyles, /@import "\.\.\/\.\.\/\.\.\/styles\/selection\.wxss"/);
   assert.doesNotMatch(supplements, /supplement-arrow/);
+});
+
+test('办理类选择器复用行尾对齐并保留分期切换箭头', () => {
+  const styles = [
+    [path.join(flowDir, 'status-sheet.wxss'), '.css-input'],
+    [path.join(root, 'miniprogram/pages/workflow/payment-plan/index.wxss'), '.plan-picker'],
+    [path.join(root, 'miniprogram/pages/contract-documents/index.wxss'), '.evidence-picker'],
+  ];
+  for (const [file, selector] of styles) {
+    const css = fs.readFileSync(file, 'utf8');
+    const rule = css.split(selector + '{')[1].split('}')[0];
+    assert.doesNotMatch(rule, /justify-content:\s*(?:space-between|flex-start)/, selector);
+  }
+  const payment = fs.readFileSync(styles[1][0], 'utf8');
+  assert.doesNotMatch(payment, /(?:^|[},])\.plan-link::after[^{}]*\{border:0\}/m);
+});
+
+test('约定到店的日期和时间在窄屏仍可与标签同排', () => {
+  assert.doesNotMatch(flowStyles, /\.flow-field\.has-choices\s*>\s*\.flow-datetime\s*\{[^}]*flex:\s*1 0 100%/);
 });
