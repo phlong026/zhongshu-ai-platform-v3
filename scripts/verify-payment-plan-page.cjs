@@ -606,3 +606,12 @@ test('选取已签合同原件后，仅已验收资产可用于签约，PDF与�
   uploaded.resolve({assetId:'133',fileName:'合同原件.pdf'}); await tick();
   await h.page.submitSignature(); assert.equal(h.callsFor('sign')[0].args[1].assetId,'133');
 });
+
+test('实际签订日期的 picker 本体覆盖整行并保留行尾触发器',()=>{
+  const wxml=fs.readFileSync(path.join(root,'miniprogram/pages/workflow/payment-plan/index.wxml'),'utf8');
+  const wxss=fs.readFileSync(path.join(root,'miniprogram/pages/workflow/payment-plan/index.wxss'),'utf8');
+  assert.match(wxml,/class="plan-fact zs-select-row sign-date-row"[\s\S]*?<picker[^>]*class="zs-select-control"[^>]*bindchange="setSignatureDate"/);
+  assert.match(wxss,/\.sign-date-row\s*\{[^}]*display:grid[^}]*grid-template-columns:/);
+  assert.match(wxss,/\.sign-date-row>picker\.zs-select-control\s*\{[^}]*grid-column:1 \/ -1[^}]*width:100%/);
+  assert.match(wxss,/\.sign-date-row>picker \.zs-select-trigger\s*\{[^}]*padding-left:calc\(48% \+ 16rpx\)[^}]*padding-right:/);
+});

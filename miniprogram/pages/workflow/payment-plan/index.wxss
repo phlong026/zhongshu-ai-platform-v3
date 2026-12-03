@@ -13,6 +13,10 @@
 
 .sign-required{font-size:20rpx;color:#b74030;margin-left:6rpx}
 .sign-page .plan-label,.sign-page .plan-fact>text:first-child,.sign-page .plan-input,.sign-page .plan-fact .plan-link{font-weight:600}
+.sign-date-row{display:grid;grid-template-columns:minmax(0,48%) minmax(0,1fr);align-items:center;column-gap:16rpx}
+.sign-date-row>text:first-child{position:relative;z-index:2;grid-column:1;grid-row:1;pointer-events:none}
+.sign-date-row>picker.zs-select-control{position:relative;z-index:1;grid-column:1 / -1;grid-row:1;width:100%;height:auto}
+.sign-date-row>picker .zs-select-trigger{box-sizing:border-box;width:100%;min-height:44rpx;padding-left:calc(48% + 16rpx);padding-right:30rpx;text-align:right}
 .sign-installment{padding-left:20rpx;border-bottom:1rpx solid #f2ece5}
 .sign-installment button{width:100%;display:flex;justify-content:space-between;gap:12rpx}
 .sign-installment button>text:first-child{min-width:0;overflow-wrap:anywhere;text-align:left}

@@ -37,6 +37,12 @@ test('下次跟进日期和清除按钮保持独立点击区域', () => {
   assert.doesNotMatch(flowStyles, /\.flow-field\.has-select-clear>picker \.zs-select-trigger[^}]*padding-right:/);
 });
 
+test('报价沟通日期和下次跟进日期各占一行', () => {
+  const quote = templates.find(([file]) => file === 'quote.wxml')[1];
+  assert.match(quote, /class="q-pair q-date-pair"[\s\S]*?id="flow-field-occurredOn"[\s\S]*?id="flow-field-nextFollowOn"/);
+  assert.match(flowStyles, /\.q-date-pair\s*\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
+});
+
 test('普通表单选择器覆盖整行并保持箭头固定在行尾', () => {
   const index = templates.find(([file]) => file === 'index.wxml')[1];
   const quote = templates.find(([file]) => file === 'quote.wxml')[1];

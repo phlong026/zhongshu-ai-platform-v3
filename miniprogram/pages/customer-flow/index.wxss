@@ -137,6 +137,7 @@
 .q-action {flex:none}
 .q-file::after,.q-action::after {border:0}
 .q-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16rpx}
+.q-date-pair {grid-template-columns:minmax(0,1fr)}
 .q-pair .q-row {border-bottom:1rpx solid #f0e9e1}
 .q-row>switch {margin-left:auto;transform:scale(.78);transform-origin:right center}
 .q-tools {display:flex;justify-content:space-between;gap:4rpx}
