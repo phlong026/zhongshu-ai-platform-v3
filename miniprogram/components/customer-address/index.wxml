@@ -2,7 +2,7 @@
   <view wx:for="{{rows}}" wx:key="key" class="address-row zs-select-row">
     <text class="address-label"><text wx:if="{{required&&!(manualVillage&&item.key==='village')}}" class="reg-required">★</text>{{item.label}}</text>
     <picker class="address-picker" range="{{item.options}}" range-key="name" value="{{item.index}}" disabled="{{disabled||item.disabled||item.loading}}" data-level="{{index}}" bindchange="choose">
-      <view class="address-control zs-select-trigger {{disabled||item.disabled||item.loading?'zs-select-disabled':''}} {{!item.selected?'address-placeholder':''}}"><text>{{item.loading?'加载中…':item.selected||item.placeholder}}</text></view>
+      <view class="address-control zs-select-trigger {{disabled||item.disabled||item.loading?'zs-select-disabled':''}} {{!item.selected?'address-placeholder':''}}"><text class="address-value">{{item.loading?'加载中…':item.selected||item.placeholder}}</text></view>
     </picker>
   </view>
   <view wx:if="{{manualVillage}}" class="address-row">
@@ -10,5 +10,5 @@
     <input class="address-manual" value="{{value.village}}" placeholder="请填写实际村／社区" maxlength="64" disabled="{{disabled}}" adjust-position="{{false}}" cursor-spacing="24" bindfocus="focus" bindblur="blur" bindinput="manual"/>
   </view>
   <text wx:if="{{manualVillage}}" class="address-note">该乡镇暂无村／社区选项，请填写名称。</text>
-  <view wx:if="{{error}}" class="address-error"><text>{{error}}</text><button bindtap="retry" size="mini" disabled="{{disabled}}">重试</button></view>
+  <view wx:if="{{error}}" class="address-error"><text>{{error}}</text><button class="address-retry" bindtap="retry" size="mini" disabled="{{disabled}}">重试</button></view>
 </view>

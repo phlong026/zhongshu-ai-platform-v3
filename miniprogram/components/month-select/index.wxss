@@ -18,12 +18,12 @@
 .month-year-row{height:90rpx;display:flex;align-items:center;justify-content:space-between;margin:3rpx 5rpx 22rpx}
 .month-year{font-size:34rpx;font-weight:600;letter-spacing:1rpx;font-variant-numeric:tabular-nums}
 .month-select-button.month-year-arrow{display:flex;align-items:center;justify-content:center;width:76rpx;height:76rpx;border-radius:50%;background:#faf8f5}
-.month-year-arrow[disabled]{opacity:.25}.month-year-arrow image{width:18rpx;height:26rpx}.month-arrow-left{transform:rotate(180deg)}
+.month-year-arrow.is-disabled{opacity:.25}.month-arrow{width:18rpx;height:26rpx}.month-arrow-left{transform:rotate(180deg)}
 .month-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18rpx}
 .month-select-button.month-cell{position:relative;height:88rpx;border-radius:16rpx;background:#faf8f5;border:1rpx solid #eee8e0;display:flex;align-items:center;justify-content:center;color:#5a4b40;font-size:30rpx;font-weight:500;box-sizing:border-box}
 .month-select-button.month-cell-selected{background:#8b552c;border-color:#8b552c;color:#fff;font-weight:600}
-.month-cell icon{position:absolute;right:12rpx;bottom:9rpx;line-height:1}
-.month-cell[disabled]{opacity:.35}
+.month-check{position:absolute;right:12rpx;bottom:9rpx;line-height:1}
+.month-cell.is-disabled{opacity:.35}
 .month-cell-pressed{opacity:.7}
 .month-caption{display:block;margin-top:27rpx;text-align:center;font-size:24rpx;line-height:36rpx;color:#a1978e}
 @keyframes month-appear{from{transform:translateY(30rpx);opacity:.6}to{transform:translateY(0);opacity:1}}

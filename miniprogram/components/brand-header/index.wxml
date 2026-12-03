@@ -2,7 +2,7 @@
  <view class="action-spacer zs-theme" style="height:calc({{statusHeight}}px + 96rpx)"/>
  <view class="header header-action zs-theme {{accountFont?'account-font':''}}" style="padding-top:{{statusHeight}}px">
   <view class="action-row">
-   <button class="action-back" bindtap="returnToOrigin" disabled="{{busy}}" aria-label="{{returnLabel}}"><image src="/assets/creation-back.png" mode="aspectFit"/><text>{{returnLabel}}</text></button>
+   <button class="action-back {{busy?'is-disabled':''}}" bindtap="returnToOrigin" disabled="{{busy}}" aria-label="{{returnLabel}}"><image class="action-back-icon" src="/assets/creation-back.png" mode="aspectFit"/><text class="action-back-text">{{returnLabel}}</text></button>
    <text class="action-title">{{title}}</text><view/>
   </view>
  </view>
