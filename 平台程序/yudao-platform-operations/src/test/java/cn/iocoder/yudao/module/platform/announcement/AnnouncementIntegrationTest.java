@@ -149,10 +149,17 @@ class AnnouncementIntegrationTest extends PlatformPgIntegrationTest {
         assertThat(service.appList("", 1, 20).list()).extracting(Summary::id).containsExactlyInAnyOrder(a.id(), global.id());
         denied(404, () -> service.appDetail(b.id()));
         denied(403, service::options);
-        var legacyAdmin = createPost(tenant, hq, "headquarters", "hq-design-admin");
-        select(legacyAdmin);
+        var operations = createPost(tenant, hq, "headquarters", "hq-operations");
+        select(operations);
         assertThat(service.appList("", 1, 20).list()).extracting(Summary::id).containsExactly(global.id());
-        denied(403, () -> service.create(save("旧岗位越权", List.of())));
+        denied(403, () -> service.create(save("总部岗位越权", List.of())));
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM pf_post_template WHERE role_code='hq-design-admin'", Long.class)).isZero();
+        var retiredDesignAdmin = new PostSnapshot(id(), operations.userId(), hq, "headquarters",
+                "hq-design-admin", null, false, Set.of());
+        select(retiredDesignAdmin);
+        denied(1_103_000_002, () -> service.appList("", 1, 20));
+        denied(1_103_000_002, () -> service.create(save("旧岗位越权", List.of())));
     }
 
     @Test
