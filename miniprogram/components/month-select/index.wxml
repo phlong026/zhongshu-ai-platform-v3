@@ -16,12 +16,12 @@
     <button class="month-select-button month-confirm" hover-class="month-action-pressed" bindtap="confirm">确定</button>
    </view>
    <view class="month-year-row">
-    <button class="month-select-button month-year-arrow" aria-label="上一年" disabled="{{year<=minYear}}" data-step="-1" bindtap="changeYear"><image class="month-arrow-left" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
+    <button class="month-select-button month-year-arrow {{year<=minYear?'is-disabled':''}}" aria-label="上一年" disabled="{{year<=minYear}}" data-step="-1" bindtap="changeYear"><image class="month-arrow month-arrow-left" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
     <text class="month-year">{{year}}年</text>
-    <button class="month-select-button month-year-arrow" aria-label="下一年" disabled="{{year>=lastYear}}" data-step="1" bindtap="changeYear"><image src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
+    <button class="month-select-button month-year-arrow {{year>=lastYear?'is-disabled':''}}" aria-label="下一年" disabled="{{year>=lastYear}}" data-step="1" bindtap="changeYear"><image class="month-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
    </view>
    <view class="month-grid">
-    <button wx:for="{{months}}" wx:key="value" class="month-select-button month-cell {{item.selected?'month-cell-selected':''}}" hover-class="month-cell-pressed" aria-label="{{year}}年{{item.label}}{{item.selected?'，已选择':''}}" disabled="{{item.disabled}}" data-value="{{item.value}}" bindtap="choose"><text>{{item.label}}</text><icon wx:if="{{item.selected}}" type="success_no_circle" size="13" color="#fff"/></button>
+    <button wx:for="{{months}}" wx:key="value" class="month-select-button month-cell {{item.selected?'month-cell-selected':''}} {{item.disabled?'is-disabled':''}}" hover-class="month-cell-pressed" aria-label="{{year}}年{{item.label}}{{item.selected?'，已选择':''}}" disabled="{{item.disabled}}" data-value="{{item.value}}" bindtap="choose"><text>{{item.label}}</text><icon wx:if="{{item.selected}}" class="month-check" type="success_no_circle" size="13" color="#fff"/></button>
    </view>
    <text wx:if="{{caption}}" class="month-caption">{{caption}}</text>
   </view>
