@@ -47,10 +47,13 @@ module.exports={
       this._supplementing=false;this._resumeDirect=false;supplementDraft=null;
       const keep=!options.replace && this.data.dirty && previous &&
         (context.canPrepare&&previous.canPrepare || context.canDecide&&previous.canDecide);
-      const selected = draft ? draft.receiverId : keep ? this.data.directReceiverId
-        : context.status==='RETURNED' ? context.current?.managerUserId : '';
+      const previousReceiver=context.canPrepare && previous?.canPrepare ? this.data.directReceiverId : '';
+      const selected = draft?.receiverId || previousReceiver
+        || (context.status==='RETURNED' ? context.current?.managerUserId : '');
       let receiverIndex=receivers.findIndex(person=>person.userId===selected);
-      if (receiverIndex<0 && receivers.length===1) receiverIndex=0;
+      // Only suggest the sole receiver on first selection. Refreshing must not replace a known recipient.
+      if (!selected && receiverIndex<0 && receivers.length===1) receiverIndex=0;
+      const receiverUnavailable=!!selected && receiverIndex<0 && !receiverError;
       const conflict=draft ? draft.revision!==context.revision : !!keep &&
         (this._directRevision!==context.revision || this._directMaterialVersion!==context.businessMaterials?.versionToken);
       if(!conflict){this._directRevision=context.revision;this._directMaterialVersion=context.businessMaterials?.versionToken;}
@@ -58,8 +61,8 @@ module.exports={
       this.setData({...(keep?{}:{...emptyForm(),directNote:context.status==='RETURNED'?context.current?.note||'':''}),
         ...(draft?{dirty:draft.dirty,directNote:draft.note}:{}),
         ready:true,loading:false,direct:context,directReceivers:receivers,directReceiverOptions:['请选择',...receivers.map(person=>person.name)],
-        directReceiverId:receivers[receiverIndex]?.userId || (receiverError?selected:'') || '',
-        directReceiverIndex:receiverIndex,conflict,error:receiverError,
+        directReceiverId:receivers[receiverIndex]?.userId || selected || '',
+        directReceiverIndex:receiverIndex,conflict,error:receiverError || (receiverUnavailable?'原工程对接人已不在可选名单，请重新选择':''),
         ...viewState(context,tab,this.data.directVersion)});
     } catch(error) {
       if(!active())return;

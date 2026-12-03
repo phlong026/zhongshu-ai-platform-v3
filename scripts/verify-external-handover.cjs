@@ -73,6 +73,32 @@ test('缺件时先选择工程对接人；按缺项补录回原页后保留人�
   assert.deepEqual(h.callsFor('directAction')[0].args[2],{
     managerUserId:'9',note:'施工前核对边界',checkedMaterialsVersion:'after-repair',revision:0});
 });
+test('工程对接人从名单移除时，多次刷新也不得自动换成唯一剩下的人',async()=>{
+  for (const withDraft of [false,true]) {
+    let receivers=withDraft?[{userId:'8',name:'甲'},{userId:'9',name:'乙'}]:[{userId:'8',name:'甲'}];
+    const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api:{
+      directGet:async()=>directState(),directReceivers:async()=>receivers,directAction:async()=>{throw Error('receipt');}
+    }});
+    await h.open();
+    if(withDraft) {
+      h.page.directPickReceiver({detail:{value:0}});
+      h.page.directInput({detail:{value:'原交底说明'}});
+    }
+    assert.equal(h.page.data.directReceiverId,'8');
+    receivers=[{userId:'9',name:'乙'}];
+    for(let refresh=0;refresh<2;refresh++){
+      await h.page.loadDirect();
+      assert.equal(h.page.data.directReceiverIndex,-1);
+      assert.match(h.page.data.error,/请重新选择/);
+      assert.equal(h.page.data.directNote,withDraft?'原交底说明':'');
+      await h.page.directSubmit(action('submit'));
+      assert.equal(h.callsFor('directAction').length,0);
+    }
+    h.page.directPickReceiver({detail:{value:0}});
+    await h.page.directSubmit(action('submit'));
+    assert.equal(h.callsFor('directAction')[0].args[2].managerUserId,'9');
+  }
+});
 test('补件替换深层页面后仅同客户同岗位可恢复；历史包和并发版本继续校验',async()=>{
   for (const variant of ['same','post','customer','revision','unrelated']) {
     let value={...directState(),canSubmit:false,missing:['缺报价文件']};
