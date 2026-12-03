@@ -13,6 +13,9 @@
 
 .sign-required{font-size:20rpx;color:#b74030;margin-left:6rpx}
 .sign-page .plan-label,.sign-page .plan-fact>text:first-child,.sign-page .plan-input,.sign-page .plan-fact .plan-link{font-weight:600}
+.sign-date-row{display:block;width:100%;height:auto}
+.sign-date-content{display:grid;grid-template-columns:minmax(0,48%) minmax(0,1fr);align-items:center;column-gap:16rpx}
+.sign-date-trigger{width:100%;justify-content:flex-end;color:#82522e;font-size:25rpx;font-weight:600;line-height:38rpx;text-align:right}
 .sign-installment{padding-left:20rpx;border-bottom:1rpx solid #f2ece5}
 .sign-installment button{width:100%;display:flex;justify-content:space-between;gap:12rpx}
 .sign-installment button>text:first-child{min-width:0;overflow-wrap:anywhere;text-align:left}

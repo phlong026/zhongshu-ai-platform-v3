@@ -231,7 +231,9 @@ Page({
     if (Number.isInteger(index) && index >= 0 && index < this.data.form.rows.length) this.setData({ stageIndex: index });
   },
   setSignatureDate(e) {
-    if (this.editable() && this.data.canSign) this.setData({ signatureDate: String(e.detail.value || ''), signatureDirty: true, error: '' });
+    const value = String(e.detail.value || '');
+    if (value && this.editable() && this.data.canSign && day(value) === value)
+      this.setData({ signatureDate: value, signatureDirty: true, error: '' });
   },
   chooseOriginal(e) {
     if (!this.editable() || !this.data.canSign) return;

@@ -606,3 +606,24 @@ test('选取已签合同原件后，仅已验收资产可用于签约，PDF与�
   uploaded.resolve({assetId:'133',fileName:'合同原件.pdf'}); await tick();
   await h.page.submitSignature(); assert.equal(h.callsFor('sign')[0].args[1].assetId,'133');
 });
+
+test('实际签订日期的 picker 本体覆盖整行并保留行尾触发器',()=>{
+  const wxml=fs.readFileSync(path.join(root,'miniprogram/pages/workflow/payment-plan/index.wxml'),'utf8');
+  const wxss=fs.readFileSync(path.join(root,'miniprogram/pages/workflow/payment-plan/index.wxss'),'utf8');
+  assert.match(wxml,/<picker[^>]*class="sign-date-row zs-select-control"[^>]*value="{{signatureDate\|\|today}}"[^>]*bindchange="setSignatureDate"[\s\S]*?class="plan-fact sign-date-content"/);
+  assert.match(wxml,/class="sign-date-trigger zs-select-trigger"/);
+  assert.doesNotMatch(wxml,/class="plan-link zs-select-trigger"/);
+  assert.match(wxss,/\.sign-date-row\s*\{[^}]*display:block[^}]*width:100%/);
+  assert.match(wxss,/\.sign-date-content\s*\{[^}]*display:grid[^}]*grid-template-columns:/);
+  assert.match(wxss,/\.sign-date-trigger\s*\{[^}]*justify-content:flex-end/);
+  assert.doesNotMatch(wxss,/\.sign-date-trigger\s*\{[^}]*padding-right:/);
+});
+
+test('空签订日期只用今日定位日历，取消不回填，确认后才更新',async()=>{
+  const h=harness({role:'sales',route:{mode:'sign',contractId:'91'}}); await h.open();
+  assert.equal(h.page.data.signatureDate,''); assert.equal(h.page.data.signatureDirty,false);
+  h.page.setSignatureDate({detail:{value:''}});
+  assert.equal(h.page.data.signatureDate,''); assert.equal(h.page.data.signatureDirty,false);
+  h.page.setSignatureDate({detail:{value:'2026-12-03'}});
+  assert.equal(h.page.data.signatureDate,'2026-12-03'); assert.equal(h.page.data.signatureDirty,true);
+});

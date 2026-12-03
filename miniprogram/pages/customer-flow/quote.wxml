@@ -67,7 +67,7 @@
       </picker>
       <textarea wx:else auto-height="{{true}}" class="q-input" data-key="scope" value="{{form.fields.scope}}" maxlength="1000" placeholder="填写" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
     </view>
-    <view class="q-pair">
+    <view class="q-pair q-date-pair">
       <view id="flow-field-occurredOn" class="q-row has-select">
         <text class="q-label"><text class="field-required">★</text>沟通日期</text>
         <picker class="zs-select-control" mode="date" end="{{todayStr}}" data-key="occurredOn" value="{{form.occurredOn}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
