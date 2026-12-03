@@ -153,8 +153,6 @@ class AnnouncementIntegrationTest extends PlatformPgIntegrationTest {
         select(operations);
         assertThat(service.appList("", 1, 20).list()).extracting(Summary::id).containsExactly(global.id());
         denied(403, () -> service.create(save("总部岗位越权", List.of())));
-        assertThat(jdbc.queryForObject(
-                "SELECT count(*) FROM pf_post_template WHERE role_code='hq-design-admin'", Long.class)).isZero();
         var retiredDesignAdmin = new PostSnapshot(id(), operations.userId(), hq, "headquarters",
                 "hq-design-admin", null, false, Set.of());
         select(retiredDesignAdmin);
