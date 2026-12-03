@@ -81,7 +81,7 @@ test('plain label and picker rows use one full-row hit target while split contro
   assert.doesNotMatch(financeDesk, /class="fin-flow-row zs-select-row"/);
   assert.match(financeWorkbench, /class="fin-form-row zs-select-row"><text>实际日期<\/text><picker/);
   assert.doesNotMatch(financeWorkbench, /class="fin-form-row zs-select-row"><text>原工程<\/text>/);
-  assert.match(paymentPlan, /class="plan-fact zs-select-row"><text>实际签订日期/);
+  assert.match(paymentPlan, /class="plan-fact zs-select-row(?: [^"]+)?"><text>实际签订日期/);
   assert.doesNotMatch(paymentPlan, /plan-label-row zs-select-row/);
   assert.doesNotMatch(materialFlow, /flow-field zs-select-row/);
 });
