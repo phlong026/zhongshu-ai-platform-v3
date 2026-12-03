@@ -215,14 +215,25 @@ test('到账退回切换财务身份后旧回执失效，切回原身份也必�
  h.page.returnCollectionDeclaration(click);const pending=respond({confirm:true,content:'原身份退回原因'});
  let definition;vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:value=>definition=value,require:()=>({})});
  definition.syncFinanceIdentity.call(h.page,'finance-b');
+ definition.syncFinanceIdentity.call(h.page,'finance-a');
  release(true);await pending;
  assert.deepEqual([reads,toasts],[0,0]);
- definition.syncFinanceIdentity.call(h.page,'finance-a');
  const nextClick=openDeclaration(h);h.http.post=async(...args)=>{writes.push(JSON.parse(JSON.stringify(args)));return true;};
  h.page.returnCollectionDeclaration(nextClick);
  assert.equal(modals,2,'旧身份命令不得在切回后静默重放');
  await respond({confirm:true,content:'重新确认退回原因'});
  assert.equal(writes.length,2);assert.notEqual(writes[0][2]['Idempotency-Key'],writes[1][2]['Idempotency-Key']);
+});
+test('到账退回旧弹窗经过身份来回切换后不能发起写入',async()=>{
+ const h=harness(),click=openDeclaration(h);let respond,modals=0,writes=0;
+ h.page.__financeIdentity='finance-a';h.page.clearFinanceSnapshot=()=>{};
+ h.wx.showModal=options=>{modals++;respond=options.success;};h.http.post=async()=>{writes++;return true;};
+ h.page.returnCollectionDeclaration(click);const staleRespond=respond;
+ let definition;vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:value=>definition=value,require:()=>({})});
+ definition.syncFinanceIdentity.call(h.page,'finance-b');definition.syncFinanceIdentity.call(h.page,'finance-a');
+ await staleRespond({confirm:true,content:'旧身份弹窗原因'});assert.equal(writes,0);
+ const nextClick=openDeclaration(h);h.page.returnCollectionDeclaration(nextClick);
+ assert.equal(modals,2);await respond({confirm:true,content:'当前身份重新确认'});assert.equal(writes,1);
 });
 test('task targets retain original records and display remaining payment instead of full agreement',()=>{const {page}=harness();page.data.journeyPayables=[{id:'123',canPay:true,projectName:'张先生乡墅',name:'设计费',remainingText:'600.00',paidCents:180000}];assert.equal(page.financeTaskTarget('fr-design-fin:123').row.id,'123');const card=page.presentFinanceTask({key:'fr-design-fin:123'});assert.equal(card.name,'张先生乡墅 · 设计费');assert.equal(card.amount,'¥600.00');assert.equal(card.status,'部分付款');assert.equal(page.financeTaskTarget('fr-design-fin:123:other'),null);});
 test('home task opens original payment and returns to home; completed task never opens an empty form',()=>{const {page}=harness();page.data.view='desk';page.data.journeyPayables=[{id:'123',canPay:true,remainingCents:60000,totalCents:240000,paidCents:180000,label:'设计费',scope:'company',projectName:'公司日常账'}];page.openFinanceTask(event('',{key:'fr-design-fin:123'}));assert.equal(page.data.registerForm.payableId,'123');assert.equal(page.data.journeyReturnLabel,'返回财务首页');page.closeFinanceEntry();assert.equal(page.data.view,'desk');page.data.journeyPayables[0].canPay=false;page.openFinanceTask(event('',{key:'fr-design-fin:123'}));assert.equal(page.data.registerType,'');assert.equal(page.data.view,'desk');});

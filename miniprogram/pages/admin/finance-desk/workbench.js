@@ -31,13 +31,13 @@ module.exports = function (page, api) {
   };
   page.returnCollectionDeclaration=function(e){
     const id=Accounting.id(e.currentTarget.dataset.id);
-    const identity=this.__financeIdentity;
-    const authorized=()=>identity===this.__financeIdentity&&!this.__disposed&&['finance','finance-lead'].includes(auth.currentApiPost()?.roleCode);
-    if(!id||!authorized()||this.data.wbBusy||this.data.declarationPending)return;
+    if(!id)return;
     const requests=this.__collectionReturnRequests ||= new Map();
-    for(const [rowId,request] of requests)if(request.identity!==identity||!request.alive())requests.delete(rowId);
+    const authorized=()=>requests===this.__collectionReturnRequests&&!this.__disposed&&['finance','finance-lead'].includes(auth.currentApiPost()?.roleCode);
+    if(!authorized()||this.data.wbBusy||this.data.declarationPending)return;
+    for(const [rowId,request] of requests)if(!request.alive())requests.delete(rowId);
     const run=async command=>{
-      const alive=()=>authorized()&&command.identity===identity&&command.alive()&&requests.get(id)===command;
+      const alive=()=>authorized()&&command.alive()&&requests.get(id)===command;
       if(!alive()||command.running||this.data.wbBusy||this.data.declarationPending)return;
       command.running=true;
       this.setData({workbenchError:''});
@@ -62,7 +62,7 @@ module.exports = function (page, api) {
       if(!result.confirm||!alive()||!authorized()||requests.has(id)||this.data.wbBusy||this.data.declarationPending)return;
       const reason=(result.content||'').trim();
       if(!reason||reason.length>500)return this.setData({workbenchError:'请填写退回原因，不超过500字'});
-      const command={identity,alive,body:Object.freeze({reason}),key:api.idemKey('collection-return'),running:false};
+      const command={alive,body:Object.freeze({reason}),key:api.idemKey('collection-return'),running:false};
       requests.set(id,command);
       return run(command);
     }});
