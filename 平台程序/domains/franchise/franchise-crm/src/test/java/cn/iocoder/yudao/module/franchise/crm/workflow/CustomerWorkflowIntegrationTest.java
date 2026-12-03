@@ -433,6 +433,29 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void draftQuotationFileCanChangeSlotsWithoutReuploadButPublishedRoleRemains() {
+        long id=customer();
+        var pickedByMistake=new SaveCommand(0,today(),"",Map.of("designFileAssetId","9001",
+                "designFileName","正式报价.pdf"),List.of());
+        as(sales,()->workflow.save(sales,id,"QUOTATION",pickedByMistake,"wrong-draft-file-role"));
+        var candidates=as(sales,()->workflow.quotationFileCandidates(sales,id,1,20)).items();
+        assertThat(candidates).filteredOn(file->file.assetId().equals("9001")).singleElement()
+                .satisfies(file->assertThat(file.allowedSlots()).containsExactly("designFile","quoteFile"));
+        var corrected=as(sales,()->workflow.save(sales,id,"QUOTATION",new SaveCommand(1,today(),"",Map.of(
+                "amountCents","12000","scope","主体","designFileAssetId","9003","designFileName","设计图.pdf",
+                "quoteFileAssetId","9001","communicated",true,"result","已发送"),List.of()),"select-correct-slots"));
+        assertThat(corrected.steps().get(5).fields()).containsEntry("quoteFileAssetId","9001")
+                .containsEntry("quoteFileName","正式报价.pdf").containsEntry("designFileAssetId","9003");
+        var published=as(sales,()->workflow.complete(sales,id,"QUOTATION",corrected.revision(),"publish-correct-files"));
+        var original=as(sales,()->workflow.quotationFileCandidates(sales,id,1,20)).items();
+        assertThat(original).filteredOn(file->file.assetId().equals("9001")).singleElement()
+                .satisfies(file->assertThat(file.allowedSlots()).containsExactly("quoteFile"));
+        var wrongCorrection=new CorrectCommand("误改正式来源",
+                new SaveCommand(published.revision(),today(),"",Map.of("designFileAssetId","9001","quoteFileAssetId",""),List.of()),false);
+        failure(400,()->as(sales,()->workflow.correct(sales,id,"QUOTATION",wrongCorrection,"wrong-published-role")));
+    }
+
+    @Test
     void legacyQuotationSaveCannotSilentlyRemoveALinkedFormalQuote() {
         long id = customer();
         String quoteId = "1234567890123456789";
