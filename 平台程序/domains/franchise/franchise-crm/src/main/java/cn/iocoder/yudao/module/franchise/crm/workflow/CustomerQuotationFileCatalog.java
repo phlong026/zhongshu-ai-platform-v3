@@ -48,8 +48,14 @@ final class CustomerQuotationFileCatalog {
                 catalog.addAll(files,step,"MEASUREMENT_FILE",version,record,EITHER);
             } else {
                 catalog.addAll(files,step,"WORKFLOW_FILE",version,record,EITHER);
-                catalog.fromSlot(fields,"designFile",step,"DESIGN_FILE",version,record,DESIGN);
-                catalog.fromSlot(fields,"quoteFile",step,"QUOTE_FILE",version,record,QUOTE);
+                if ("COMPLETE".equals(action)) {
+                    catalog.fromSlot(fields,"designFile",step,"DESIGN_FILE",version,record,DESIGN);
+                    catalog.fromSlot(fields,"quoteFile",step,"QUOTE_FILE",version,record,QUOTE);
+                } else {
+                    // A draft makes its upload reusable, but only publication fixes its role.
+                    catalog.fromSlot(fields,"designFile",step,"WORKFLOW_FILE","",record,EITHER);
+                    catalog.fromSlot(fields,"quoteFile",step,"WORKFLOW_FILE","",record,EITHER);
+                }
             }
         },tenant,company,customer,tenant,company,customer);
         return catalog;
