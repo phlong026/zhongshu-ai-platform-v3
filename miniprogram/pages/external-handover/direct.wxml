@@ -33,8 +33,9 @@
         <block wx:elif="{{directTab==='current'}}">
           <view class="entrust-card">
             <block wx:if="{{direct.canPrepare}}">
+              <text wx:if="{{direct.canReplaceReceiver}}" class="entrust-muted">{{direct.current.managerName}}已无法接收，请重新选择工程对接人。</text>
               <view class="direct-fact direct-receiver zs-select-row"><text><text class="handover-required">★</text>工程对接人</text>
-                <picker wx:if="{{directReceivers.length>1}}" range="{{directReceiverOptions}}" data-placeholder="1" value="{{directReceiverIndex+1}}" bindchange="directPickReceiver" disabled="{{busy||loading||uncertain||conflict}}">
+                <picker wx:if="{{directReceivers.length>1 || (directReceivers.length===1 && directReceiverIndex<0)}}" range="{{directReceiverOptions}}" data-placeholder="1" value="{{directReceiverIndex+1}}" bindchange="directPickReceiver" disabled="{{busy||loading||uncertain||conflict}}">
                   <view class="direct-choice zs-select-trigger">{{directReceiverIndex>=0?directReceivers[directReceiverIndex].name:'请选择'}} </view>
                 </picker>
                 <text wx:else>{{directReceivers.length?directReceivers[0].name:'暂无可选对接人'}}</text>
@@ -91,7 +92,7 @@
       </view>
     </scroll-view>
     <view wx:if="{{ready&&directTab==='current'&&(direct.canSubmit||direct.canDecide||direct.canOpenProject)}}" class="entrust-footer">
-      <button wx:if="{{direct.canSubmit}}" class="entrust-primary" bindtap="directSubmit" data-action="submit" loading="{{busy}}" disabled="{{busy||loading||uncertain||conflict||direct.missing.length||directReceiverIndex<0}}">{{direct.status==='RETURNED'?'重新移交工程':'移交工程'}}</button>
+      <button wx:if="{{direct.canSubmit}}" class="entrust-primary" bindtap="directSubmit" data-action="submit" loading="{{busy}}" disabled="{{busy||loading||uncertain||conflict||direct.missing.length||directReceiverIndex<0}}">{{direct.canReplaceReceiver?'改派工程接收人':direct.status==='RETURNED'?'重新移交工程':'移交工程'}}</button>
       <view wx:elif="{{direct.canDecide}}" class="handover-decision"><button class="entrust-secondary" bindtap="directSubmit" data-action="return" disabled="{{busy||loading||uncertain||conflict}}">退回补充</button><button class="entrust-primary" bindtap="directSubmit" data-action="receive" disabled="{{busy||loading||uncertain||conflict||!directConfirmed}}">确认接收</button></view>
       <button wx:elif="{{direct.canOpenProject}}" class="entrust-primary" bindtap="directProject">查看工程记录</button>
     </view>

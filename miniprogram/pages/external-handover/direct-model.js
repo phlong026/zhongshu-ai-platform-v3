@@ -63,9 +63,9 @@ function detail(raw, customerId, post) {
   if (new Set(packets.map(row=>row.version)).size!==packets.length) throw Error('移交版本重复');
   const current = raw.currentPacket ? packet(raw.currentPacket,customerId,companyId) : null;
   if (current && !packets.some(row=>row.version===current.version && JSON.stringify(row)===JSON.stringify(current))) throw Error('当前移交版本不匹配');
-  const canWriteCustomer = ['sales','sales-lead'].includes(post.roleCode) &&
-    (!Array.isArray(post.permissions)||post.permissions.includes('franchise:customer:write')||post.permissions.includes('franchise:commission:submit'));
-  const canPrepare = canWriteCustomer && !!raw.businessMaterials && ['READY','RETURNED'].includes(raw.status);
+  const canReplaceReceiver = model.canSubmit(post) && raw.canReplaceReceiver===true && raw.status==='PENDING' && current?.status==='PENDING';
+  const canPrepare = model.canSubmit(post) && !!raw.businessMaterials &&
+    (['READY','RETURNED'].includes(raw.status) || canReplaceReceiver);
   const missingDetails=missingItems(raw);
   const canSubmit = canPrepare && raw.canSubmit===true && !missingDetails.length;
   const canDecide = model.canDecide(post) && raw.canDecide===true && raw.status==='PENDING' &&
@@ -74,7 +74,7 @@ function detail(raw, customerId, post) {
   const currentFiles = current && !canPrepare ? current : contents(raw,customerId,companyId);
   const missing=Array.isArray(raw.missing)?raw.missing.map(String):[];
   return {...currentFiles, customerId, customerName:String(raw.customerName||'当前客户'),revision:raw.revision,
-    projectId:model.id(raw.projectId), status:raw.status,statusLabel:labels[raw.status],canPrepare,canSubmit,canDecide:!!canDecide,
+    projectId:model.id(raw.projectId), status:raw.status,statusLabel:labels[raw.status],canPrepare,canSubmit,canReplaceReceiver,canDecide:!!canDecide,
     canOpenProject:!!model.id(raw.projectId)&&['engineer','project-manager','boss','owner'].includes(post.roleCode),
     missing,missingItems:missingDetails,current,packets};
 }

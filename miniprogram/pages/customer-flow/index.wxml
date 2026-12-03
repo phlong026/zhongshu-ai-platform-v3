@@ -138,7 +138,7 @@
 <button wx:elif="{{step.canReopen}}" class="flow-secondary flow-reopen" bindtap="reopen" disabled="{{busy||uncertain}}">重新填写</button>
     <button wx:elif="{{step.code==='CONTRACT'&&!step.finished}}" class="flow-primary" bindtap="openSource">办理施工合同</button>
     <block wx:elif="{{step.code==='CONTRACT'&&handoverCard.accepted}}"><button class="flow-secondary" bindtap="openHandoverCard">移交回执</button><button class="flow-primary" data-code="START" bindtap="selectStep">查看开工进度</button></block>
-    <button wx:elif="{{handoverCard}}" class="flow-primary" bindtap="openHandoverCard">{{handoverCard.accepted?'查看移交回执':handoverCard.submitted?'查看本次移交':'移交工程'}}</button>
+    <button wx:elif="{{handoverCard}}" class="flow-primary" bindtap="openHandoverCard">{{handoverCard.accepted?'查看移交回执':handoverCard.canReplaceReceiver?'改派工程接收人':handoverCard.submitted?'查看本次移交':'移交工程'}}</button>
   </view>
   <view wx:if="{{workflow&&journeyOpen}}" class="journey-dim" catchtap="hideJourney">
     <view class="journey-sheet" catchtap="noop" aria-role="dialog" aria-label="全部步骤">

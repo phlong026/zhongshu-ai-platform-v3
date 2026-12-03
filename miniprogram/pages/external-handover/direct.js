@@ -52,13 +52,13 @@ module.exports={
         || (context.status==='RETURNED' ? context.current?.managerUserId : '');
       let receiverIndex=receivers.findIndex(person=>person.userId===selected);
       // Only suggest the sole receiver on first selection. Refreshing must not replace a known recipient.
-      if (!selected && receiverIndex<0 && receivers.length===1) receiverIndex=0;
+      if (!selected && receiverIndex<0 && receivers.length===1 && !context.canReplaceReceiver) receiverIndex=0;
       const receiverUnavailable=!!selected && receiverIndex<0 && !receiverError;
       const conflict=draft ? draft.revision!==context.revision : !!keep &&
         (this._directRevision!==context.revision || this._directMaterialVersion!==context.businessMaterials?.versionToken);
       if(!conflict){this._directRevision=context.revision;this._directMaterialVersion=context.businessMaterials?.versionToken;}
       const tab=this.data.directTab==='history' && context.packets.length?'history':this.data.directTab==='materials'?'materials':'current';
-      this.setData({...(keep?{}:{...emptyForm(),directNote:context.status==='RETURNED'?context.current?.note||'':''}),
+      this.setData({...(keep?{}:{...emptyForm(),directNote:context.status==='RETURNED'||context.canReplaceReceiver?context.current?.note||'':''}),
         ...(draft?{dirty:draft.dirty,directNote:draft.note}:{}),
         ready:true,loading:false,direct:context,directReceivers:receivers,directReceiverOptions:['请选择',...receivers.map(person=>person.name)],
         directReceiverId:receivers[receiverIndex]?.userId || selected || '',
@@ -190,6 +190,7 @@ module.exports={
     }
   },
   directReload() {
+    if(!this.data.conflict)return this.loadDirect();
     if(!this.data.dirty)return this.loadDirect({replace:true});
     wx.showModal({title:'重新读取移交资料',content:'重新读取后会替换当前填写。',success:r=>{
       if(r.confirm)this.loadDirect({replace:true});

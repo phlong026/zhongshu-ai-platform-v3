@@ -52,6 +52,8 @@ test('缺件时先选择工程对接人；按缺项补录回原页后保留人�
   }});
   await h.open();
   assert.equal(h.page.data.directReceiverIndex,-1);
+  const entryWxml = fs.readFileSync(path.join(root, 'miniprogram/pages/external-handover/index.wxml'), 'utf8');
+  assert.match(entryWxml, /is="direct-handover"[^>]*data="[^"]*\bdirectReceiverOptions\b/, '原生模板须接收包含“请选择”的候选名单');
   assert.ok(h.controls().find(n=>n.attrs?.bindchange==='directPickReceiver'));
   assert.match(h.page.data.direct.designFiles[0].sourceLabel,/03 户型选择 · 设计二稿/);
   const rendered=h.controls().map(n=>n.text||'').join(' ');
@@ -81,7 +83,7 @@ test('工程对接人从名单移除时，多次刷新也不得自动换成唯�
     }});
     await h.open();
     if(withDraft) {
-      h.page.directPickReceiver({detail:{value:0}});
+      h.page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:1}});
       h.page.directInput({detail:{value:'原交底说明'}});
     }
     assert.equal(h.page.data.directReceiverId,'8');
@@ -91,13 +93,85 @@ test('工程对接人从名单移除时，多次刷新也不得自动换成唯�
       assert.equal(h.page.data.directReceiverIndex,-1);
       assert.match(h.page.data.error,/请重新选择/);
       assert.equal(h.page.data.directNote,withDraft?'原交底说明':'');
+      const picker = h.controls().find(node => node.tag === 'picker' && node.attrs.bindchange === 'directPickReceiver');
+      assert.ok(picker && !picker.attrs.disabled, '只剩一名候选时也应能打开选择器');
+      assert.deepEqual(h.page.data.directReceiverOptions, ['请选择', '乙']);
+      h.page.directPickReceiver({currentTarget:{dataset:{placeholder:picker.attrs['data-placeholder']}},detail:{value:0}});
+      assert.equal(h.page.data.directReceiverIndex,-1);
       await h.page.directSubmit(action('submit'));
       assert.equal(h.callsFor('directAction').length,0);
     }
-    h.page.directPickReceiver({detail:{value:0}});
+    h.page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:1}});
     await h.page.directSubmit(action('submit'));
     assert.equal(h.callsFor('directAction')[0].args[2].managerUserId,'9');
   }
+});
+test('名单在提交时才变化，业务员能重新读取并保留原交底',async()=>{
+  let people=[{userId:'8',name:'甲'},{userId:'9',name:'乙'}];
+  const h=harness({route:{customerId:'42'},api:{
+    directGet:async()=>directState(),directReceivers:async()=>people,
+    directAction:async()=>{throw Object.assign(new Error('请选择同公司在岗且非本人的工程接收人'),{code:400});}
+  }});
+  await h.open();
+  h.page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:1}});
+  h.page.directInput({detail:{value:'需要保留的现场交底'}});
+  people=[{userId:'9',name:'乙'}];
+  await h.page.directSubmit(action('submit'));
+  assert.match(h.page.data.error,/在岗/);
+  await h.page.directReload();
+  assert.equal(h.page.data.directReceiverIndex,-1);
+  assert.equal(h.page.data.directNote,'需要保留的现场交底');
+  assert.match(h.page.data.error,/重新选择/);
+  assert.equal(h.callsFor('directAction').length,1);
+});
+test('待接收的原工程人员离岗后由业务显式改派，保留交底并使用当前资料版本',async()=>{
+  const ready=directState();
+  const old={...ready,version:1,status:'PENDING',managerUserId:'8',managerName:'原工程人员',note:'保留原交底'};
+  let value={...ready,status:'PENDING',revision:6,canSubmit:true,canDecide:false,canReplaceReceiver:true,
+    businessMaterials:{versionToken:'business-current',sections:[]},currentPacket:old,packets:[old]};
+  const api={directGet:async()=>copy(value),directReceivers:async()=>[{userId:'9',name:'新工程人员'}],
+    directAction:async(_id,method,body)=>{
+      assert.equal(method,'submit');
+      const current={...old,version:2,managerUserId:body.managerUserId,managerName:'新工程人员',note:body.note};
+      value={...value,revision:8,canSubmit:false,canReplaceReceiver:false,currentPacket:current,packets:[current,{...old,status:'RETURNED'}]};
+      return copy(value);
+    }};
+  const h=harness({route:{customerId:'42'},role:'sales',api});
+  await h.open();
+  assert.equal(h.page.data.direct.canReplaceReceiver,true);
+  assert.equal(h.page.data.directReceiverIndex,-1,'即使只剩一名有效人员也必须手选');
+  assert.equal(h.page.data.directNote,'保留原交底');
+  assert.equal(h.page.data.direct.businessMaterials.versionToken,'business-current');
+  assert.match(h.controls().map(node=>node.text||'').join(' '),/原工程人员已无法接收.*重新选择/);
+  await h.page.directSubmit(action('submit'));
+  assert.equal(h.callsFor('directAction').length,0);
+  h.page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:1}});
+  await h.page.directSubmit(action('submit'));
+  assert.deepEqual(h.callsFor('directAction')[0].args.slice(0,3),['42','submit',{
+    revision:6,checkedMaterialsVersion:'business-current',managerUserId:'9',note:'保留原交底'}]);
+  assert.equal(h.page.data.direct.canReplaceReceiver,false);
+  assert.equal(h.page.data.direct.current.managerUserId,'9');
+
+  const noneValue={...value,revision:8,canSubmit:true,canReplaceReceiver:true,currentPacket:old,packets:[old]};
+  const none=harness({route:{customerId:'42'},role:'sales',api:{directGet:async()=>copy(noneValue),directReceivers:async()=>[]}});
+  await none.open();
+  await none.page.directSubmit(action('submit'));
+  assert.equal(none.callsFor('directAction').length,0,'没有有效接收人时不得提交');
+
+  for(const options of [{role:'engineer',replace:true},{role:'sales',replace:false}]){
+    const readonly=harness({route:{customerId:'42'},role:options.role,api:{directGet:async()=>copy({...value,revision:9,
+      canReplaceReceiver:options.replace}),directReceivers:async()=>{throw Error('不应读取名单');}}});
+    await readonly.open();
+    assert.equal(readonly.page.data.direct.canPrepare,false,options.role);
+    assert.equal(readonly.callsFor('directReceivers').length,0,options.role);
+  }
+
+  const customerModel=require('../miniprogram/pages/customer-flow/model');
+  const card=customerModel.handoverChecklist({steps:[]},{...noneValue,canReplaceReceiver:true});
+  assert.equal(card.canReplaceReceiver,true);
+  assert.match(card.statusLabel,/无法接收.*改派/);
+  const customerWxml=fs.readFileSync(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),'utf8');
+  assert.match(customerWxml,/handoverCard\.canReplaceReceiver\?'改派工程接收人'/);
 });
 test('补件替换深层页面后仅同客户同岗位可恢复；历史包和并发版本继续校验',async()=>{
   for (const variant of ['same','post','customer','revision','unrelated']) {
@@ -127,10 +201,13 @@ test('按客户复用设计和报价原件；未知回执用同一幂等键重�
         const row={version:1,status:'PENDING',managerUserId:'8',managerName:'王工',note:body.note,designFiles:value.designFiles,
           quoteFiles:value.quoteFiles,businessMaterials:value.businessMaterials,paymentPlan:null};
         value={...value,status:'PENDING',revision:1,canSubmit:false,canDecide:true,currentPacket:row,packets:[row]};
+      } else if(method==='receive'){
+        const accepted={...value.currentPacket,status:'ACCEPTED'};
+        value={...value,status:'ACCEPTED',revision:2,canDecide:false,projectId:'55',currentPacket:accepted,packets:[accepted]};
       }
       return copy(value);
     }};
-  const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api});await h.open();
+  const h=harness({role:'sales',route:{customerId:'42'},permissions:[],api});await h.open();
   assert.equal(h.page.data.direct.canSubmit,true);assert.equal(h.page.data.direct.designFiles[0].stepCode,'HOUSE_SELECTION');
   const tree=render(path.join(root,'miniprogram/pages/external-handover/index.wxml'),h.page.data);
   const flat=ns=>ns.flatMap(n=>[n,...flat(n.children||[])]);
@@ -139,10 +216,20 @@ test('按客户复用设计和报价原件；未知回执用同一幂等键重�
   h.page.directPickReceiver({detail:{value:0}});await h.page.directSubmit(action('submit'));assert.ok(h.page.data.uncertain);
   await h.page.directRetry();const calls=h.callsFor('directAction');assert.deepEqual(calls[0].args,calls[1].args);
   assert.deepEqual(calls[1].args[2],{revision:0,checkedMaterialsVersion:'business-v1',managerUserId:'8',note:''});
-  const engineer=harness({role:'engineer',route:{customerId:'42'},api});await engineer.open();assert.ok(engineer.page.data.direct.canDecide);
+  const engineer=harness({role:'engineer',route:{customerId:'42'},permissions:[],api});await engineer.open();assert.ok(engineer.page.data.direct.canDecide);
   await engineer.page.directPreview(originalButton(engineer,'quoteFiles','111'));
   assert.deepEqual(engineer.callsFor('directDownload')[0].args,['42',1,'QUOTATION','111']);
   assert.equal(engineer.previews.length,1);assert.equal(engineer.callsFor('source').length,0);assert.equal(h.callsFor('get').length,0);
+  assert.ok(engineer.controls().some(node => node.tag === 'button' && node.attrs['data-action'] === 'receive'));
+  await engineer.page.directSubmit(action('receive'));
+  assert.equal(engineer.callsFor('directAction').length,0);
+  engineer.page.directCheck();
+  await engineer.page.directSubmit(action('receive'));
+  const received=engineer.callsFor('directAction')[0].args;
+  assert.deepEqual(received.slice(0,3),['42','receive',{revision:1,handoverVersion:1,confirmed:true,reason:''}]);
+  assert.equal(engineer.page.data.direct.status,'ACCEPTED');
+  assert.equal(engineer.page.data.direct.projectId,'55');
+  assert.equal(engineer.page.data.direct.current.managerUserId,'8');
 });
 
 test('展开全部业务分组和合同分期，可直接打开最后一份设计、报价及测量原件',async()=>{
@@ -246,7 +333,7 @@ function source() { return { commissionId: '91', customerId: '42', mode: 'EXTERN
     attachments: model.slots.slice(0, 3).map((slot, i) => ({ assetId: ['900719925474099999', '101', '102'][i], title: slot.label })) } }; }
 function harness(options = {}) {
   let definition, generation = 1, key = 0, token = 'token';
-  let post = { postId: '70', userId: options.role === 'engineer' || options.role === 'project-manager' ? '8' : '7', orgId: '9', orgType: options.orgType || 'store', roleCode: options.role || 'sales', permissions: options.permissions };
+  let post = { postId: '70', userId: options.role === 'engineer' || options.role === 'project-manager' ? '8' : '7', orgId: '9', orgType: options.orgType || 'store', roleCode: options.role || 'sales', permissions: options.permissions ?? [] };
   const h = { state: state(options.kind), source: source(), calls: [], toasts: [], navigations: [], previews: [], overrides: options.api || {} };
   const api = Object.fromEntries(['get', 'source', 'receivers', 'submit', 'return', 'receive', 'download', 'businessDownload', 'workflowDownload', 'sourceDownload','directGet','directReceivers','directAction','directDownload'].map(name => [name, async (...args) => {
     h.calls.push({ name, args: copy(args) }); if (h.overrides[name]) return h.overrides[name](...args);
@@ -318,7 +405,7 @@ test('first submit shows frozen request plan and three files, then adds confirma
 });
 
 test('engineering receiver reads only frozen packet, requires confirmation to receive and opens actual project after success', async () => {
-  const h = harness({ kind: 'pending', role: 'engineer' }); await h.open(); assert.equal(h.callsFor('source').length + h.callsFor('receivers').length, 0);
+  const h = harness({ kind: 'pending', role: 'engineer', permissions: ['franchise:engineering:query'] }); await h.open(); assert.equal(h.callsFor('source').length + h.callsFor('receivers').length, 0);
   await h.page.submit(action('receive')); assert.equal(h.callsFor('receive').length, 0); assert.match(h.page.data.error, /确认/);
   h.page.toggleConfirmed(); h.page.input(event('reason', '资料核对完成')); await h.page.submit(action('receive'));
   assert.deepEqual(h.callsFor('receive')[0].args[1], { revision: 3, handoverVersion: 1, reason: '资料核对完成', confirmed: true });
@@ -340,7 +427,10 @@ test('boss, finance and headquarters remain readonly; server flags alone do not 
     assert.equal(h.page.data.editing, false, role); assert.equal(h.controls().some(node => node.attrs?.bindtap === 'submit'), false, role); assert.equal(h.callsFor('source').length, 0);
   }
   const other = harness({ role: 'engineer', kind: 'pending' }); other.state.currentPacket.managerUserId = '9'; other.state.packets[0].managerUserId = '9'; await other.open(); assert.equal(other.page.data.editing, false);
-  const noPermission = harness({ permissions: [] }); await noPermission.open(); assert.equal(noPermission.page.data.context.canSubmit, false);
+  const readOnly = harness({ permissions: [] });
+  readOnly.state.canSubmit = false;
+  await readOnly.open(); assert.equal(readOnly.page.data.context.canSubmit, false);
+  assert.equal(readOnly.callsFor('receivers').length, 0);
 });
 
 test('sales read accepted handover and project ID without entering engineering domain; authorized engineering/finance may open it', async () => {

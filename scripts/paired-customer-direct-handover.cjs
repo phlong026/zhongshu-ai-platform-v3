@@ -112,6 +112,8 @@ async function completeSalesSteps(address) {
 }
 async function open(role) {
   actor=role;
+  // 门店登录的 posts/mine 返回空地图权限，办理资格由本次移交的真实接口返回。
+  auth.currentApiPost = () => ({...fixture[actor],permissions:[]});
   const page={...handoverPage,data:structuredClone(handoverPage.data),setData(patch){Object.assign(this.data,patch);}};
   page.onLoad({customerId});await page.onShow();
   assert.equal(page.data.ready,true,page.data.error);
@@ -141,7 +143,7 @@ async function verify() {
   assert.equal(state.status,'READY');assert.deepEqual(state.missing,[]);checkOriginals(state);
   const idx=page.data.directReceivers.findIndex(person=>person.userId===engineer.userId);
   assert.ok(idx>=0,'真实接收人目录须返回指定工程师');
-  page.directPickReceiver({detail:{value:idx}});
+  page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:idx+1}});
   state=await submit(page,'submit');
   assert.equal(state.status,'PENDING');assert.equal(state.projectId,'');
   page=await open('engineer');

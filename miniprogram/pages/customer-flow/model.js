@@ -316,6 +316,7 @@ function handoverChecklist(workflow, response) {
   const status = response?.currentPacket?.status || response?.status;
   const accepted = status === 'ACCEPTED', returned = ['RETURNED','HANDOVER_RETURNED'].includes(status);
   const submitted = accepted || returned || ['PENDING','HANDOVER_SUBMITTED'].includes(status);
+  const canReplaceReceiver = direct && status === 'PENDING' && response?.canReplaceReceiver === true;
   const design = direct ? response.designFiles?.length : id(quote.fields?.designFileAssetId) || reusableDesign(workflow).length;
   const items = [
     {key:'measurement',label:'测量资料',stepCode:'MEASUREMENT',target:'查看测量',done:measurement.status==='COMPLETED'
@@ -325,9 +326,9 @@ function handoverChecklist(workflow, response) {
     {key:'quote',label:'报价文件',stepCode:'QUOTATION',target:'查看报价',done:direct ? !!response.quoteFiles?.length : quote.status === 'COMPLETED' && !!quotationFileIds(quote.fields, quote.attachments).some(assetId=>assetId && assetId!==id(quote.fields?.designFileAssetId))},
     {key:'contract',label:'施工合同',done:step('CONTRACT').status === 'COMPLETED'}
   ].map(row=>({...row,detail:row.done?'已登记':'待补充'}));
-  const statusLabel = accepted?'工程已接收':returned?'已退回，需补充':submitted?'已提交，待工程接收':'待移交工程';
+  const statusLabel = accepted?'工程已接收':returned?'已退回，需补充':canReplaceReceiver?'原接收人已无法接收，待改派':submitted?'已提交，待工程接收':'待移交工程';
   return {statusLabel,action:'handover',commissionId:id(response?.legacyCommissionId || response?.commissionId),items,
-    doneCount:items.filter(row=>row.done).length,totalCount:items.length,accepted,submitted};
+    doneCount:items.filter(row=>row.done).length,totalCount:items.length,accepted,submitted,canReplaceReceiver};
 }
 function facts(step, workflow = {}) {
   const f = step.fields || {};
