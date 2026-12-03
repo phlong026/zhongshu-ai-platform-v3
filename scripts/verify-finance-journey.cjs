@@ -186,6 +186,26 @@ test('旧列表共享核实表单退回成功回原列表，迟到回执不关�
   else{assert.equal(h.page.data.journeyDeclaration,null);assert.equal(h.page.data.declarationForm,null);assert.equal(h.page.__entryOrigin,null);}
  }
 });
+test('到账退回弱网回执丢失，同一单沿用原原因与原请求，不要求再填',async()=>{
+ const h=harness(),click=openDeclaration(h);let respond,modals=0,sequence=0,reads=0,appliedKey='',applies=0;
+ const requests=[];h.api.idemKey=()=>String(++sequence);
+ h.wx.showModal=options=>{modals++;respond=options.success;};h.page.loadWorkbench=()=>{reads++;};
+ h.http.post=async(path,body,headers)=>{
+  const key=headers['Idempotency-Key'];requests.push([path,body.reason,key]);
+  if(!appliedKey){appliedKey=key;applies++;throw {code:-1,msg:'网络超时'};}
+  if(key!==appliedKey)throw {code:400,msg:'原单不在待核实'};
+  return true;
+ };
+ h.page.returnCollectionDeclaration(click);
+ await respond({confirm:true,content:'请补原凭据'});
+ assert.match(h.page.data.workbenchError,/退回结果待核对/);
+ assert.equal(h.page.data.journeyDeclaration.id,'9007199254741999');
+ await h.page.confirmCollectionDeclaration(click);assert.equal(requests.length,1);
+ assert.match(h.page.data.workbenchError,/先核对这笔退回/);
+ await h.page.returnCollectionDeclaration(click);
+ assert.equal(modals,1);assert.equal(requests.length,2);assert.deepEqual(requests[0],requests[1]);
+ assert.equal(reads,1);assert.equal(applies,1);assert.equal(h.page.data.journeyDeclaration,null);
+});
 test('task targets retain original records and display remaining payment instead of full agreement',()=>{const {page}=harness();page.data.journeyPayables=[{id:'123',canPay:true,projectName:'张先生乡墅',name:'设计费',remainingText:'600.00',paidCents:180000}];assert.equal(page.financeTaskTarget('fr-design-fin:123').row.id,'123');const card=page.presentFinanceTask({key:'fr-design-fin:123'});assert.equal(card.name,'张先生乡墅 · 设计费');assert.equal(card.amount,'¥600.00');assert.equal(card.status,'部分付款');assert.equal(page.financeTaskTarget('fr-design-fin:123:other'),null);});
 test('home task opens original payment and returns to home; completed task never opens an empty form',()=>{const {page}=harness();page.data.view='desk';page.data.journeyPayables=[{id:'123',canPay:true,remainingCents:60000,totalCents:240000,paidCents:180000,label:'设计费',scope:'company',projectName:'公司日常账'}];page.openFinanceTask(event('',{key:'fr-design-fin:123'}));assert.equal(page.data.registerForm.payableId,'123');assert.equal(page.data.journeyReturnLabel,'返回财务首页');page.closeFinanceEntry();assert.equal(page.data.view,'desk');page.data.journeyPayables[0].canPay=false;page.openFinanceTask(event('',{key:'fr-design-fin:123'}));assert.equal(page.data.registerType,'');assert.equal(page.data.view,'desk');});
 test('cash listing matches company totals and excludes employee advances and personal refunds',()=>{const rows=J.cashRows(facts,books,stages,'finance');assert.equal(rows.length,3);assert.equal(rows.reduce((n,r)=>n+(r.sign==='+'?1:-1)*r.amount_cents,0),85000);assert.equal(PF.metrics(facts.receipts,facts.payments,facts.refunds,'2026-11').net,'850.00');assert.equal(rows.find(r=>r.type==='PAYMENT').name,'材料采购');assert.equal(rows.find(r=>r.type==='RECEIPT').projectName,'张先生乡墅');});
