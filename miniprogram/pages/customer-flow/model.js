@@ -98,7 +98,7 @@ function form(step = {}, currentNextFollowOn) {
   const legacyNextContactOn = step.code === 'INVITATION' && /^\d{4}-\d{2}-\d{2}$/.test(String(source.nextContactOn || ''))
     ? String(source.nextContactOn) : '';
   return { occurredOn: date(step.occurredOn), nextFollowOn: nextFollowOnOf(step, currentNextFollowOn), note: String(step.note || ''), fields,
-    legacyNextContactOn,
+    legacyNextContactOn, quoteFileSlotUsed: source.quoteFileSlotUsed === true,
     appointmentDate: date(appointment), appointmentTime: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(appointment) ? appointment.slice(11, 16) : '',
     attachments: attachments(step.attachments) };
 }
@@ -110,7 +110,7 @@ const QUOTE_CHOICES = {
 function quotationMaterials(form, workflow) {
   const designId = id(form.fields.designFileAssetId);
   const designIds = new Set(designId ? [designId] : reusableDesign(workflow).map(file => file.assetId));
-  const prices = quotationFileIds(form.fields, form.attachments);
+  const prices = quotationFileIds(form.fields, form.attachments, form.clearQuoteFile || form.quoteFileSlotUsed);
   const hasDesign = designIds.size > 0;
   const hasQuote = prices.some(assetId => assetId && !designIds.has(assetId));
   const duplicated = !hasQuote && prices.some(assetId => assetId && designIds.has(assetId));
@@ -153,7 +153,7 @@ function completionIssues(code, form, workflow) {
     if (workflow?.supportsDirectEngineeringHandover) {
       const material=quotationMaterials(form,workflow);
       add('designFile','设计文件',material.hasDesign);add('quoteFile','报价文件',material.hasQuote);
-    } else if (!f.quoteId) add('quoteFile','报价文件',quotationFileIds(f,form.attachments).some(Boolean));
+    } else if (!f.quoteId) add('quoteFile','报价文件',quotationFileIds(f,form.attachments,form.clearQuoteFile || form.quoteFileSlotUsed).some(Boolean));
     add('amountCents','报价金额',Number(f.amountCents)>0);
     if (f.quoteId || !workflow?.supportsAutomaticDocumentVersions) add('versionLabel','报价版本',String(f.versionLabel||'').trim());
     if (!f.quoteId) add('scope','报价范围',String(f.scope||'').trim());

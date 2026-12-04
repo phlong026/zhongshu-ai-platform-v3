@@ -11,9 +11,11 @@ function reusableDesign(workflow) {
   if (plan?.status !== 'COMPLETED' || !plan.fields?.confirmed || plan.fields.selectionMode === 'EXTERNAL_CUSTOM') return [];
   return attachments(plan.attachments).filter(file => file.assetId);
 }
-function quotationFileIds(fields, files = []) {
+function quotationFileIds(fields, files = [], slotUsed = false) {
   const explicit = id(fields?.quoteFileAssetId);
-  return explicit || id(fields?.quoteId) ? [explicit] : files.map(file => id(file.assetId));
+  if (explicit) return [explicit];
+  // Only records that never used a formal quote slot may have attachment-only originals.
+  return slotUsed || fields?.quoteFileSlotUsed === true || id(fields?.quoteId) ? [] : files.map(file => id(file.assetId));
 }
 function documentSummary(workflow) {
   const quote = workflow?.steps?.find(step => step.code === 'QUOTATION');

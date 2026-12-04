@@ -19,17 +19,17 @@
       <text class="q-label"><text wx:if="{{workflow.supportsDirectEngineeringHandover}}" class="field-required">★</text>报价文件</text>
       <text wx:if="{{step.canWrite&&workflow.supportsDirectEngineeringHandover&&!quoteMaterials.hasQuote}}" class="q-needed">{{quoteMaterials.duplicated?'需独立原件':'待上传'}}</text>
       <button wx:if="{{step.canWrite&&!form.fields.quoteFileAssetId&&(quoteOriginalCounts.quoteFile||quoteOriginalHasMore||quoteOriginalError)}}" class="q-action" data-slot="quoteFile" bindtap="openQuoteOriginals">选已有文件</button>
-      <block wx:if="{{workflow.supportsDirectEngineeringHandover||form.fields.quoteId||form.fields.quoteFileAssetId}}">
+      <block wx:if="{{workflow.supportsDirectEngineeringHandover||form.fields.quoteId||form.fields.quoteFileAssetId||form.clearQuoteFile||form.quoteFileSlotUsed}}">
         <block wx:if="{{form.fields.quoteFileAssetId}}">
           <button class="q-file" data-id="{{form.fields.quoteFileAssetId}}" data-slot="quoteFile" bindtap="previewAssignedOriginal">{{form.fields.quoteFileName||'报价文件'}}</button>
           <button wx:if="{{step.canWrite}}" class="q-action" data-slot="quoteFile" bindtap="removeSlotFile">移除</button>
         </block>
-        <block wx:if="{{workflow.supportsDirectEngineeringHandover&&!form.fields.quoteId&&!form.fields.quoteFileAssetId&&form.attachments.length}}">
+        <block wx:if="{{workflow.supportsDirectEngineeringHandover&&!form.fields.quoteId&&!form.fields.quoteFileAssetId&&!form.clearQuoteFile&&!form.quoteFileSlotUsed&&form.attachments.length}}">
           <button wx:if="{{form.attachments.length===1}}" class="q-file" data-id="{{form.attachments[0].assetId}}" bindtap="previewFile">{{form.attachments[0].title}}</button>
           <button wx:else class="q-file" data-dialog="files" bindtap="showQuoteDialog">{{form.attachments[0].title}} 等 {{form.attachments.length}} 份</button>
         </block>
-        <button wx:if="{{step.canWrite&&!form.fields.quoteFileAssetId&&workflow.supportsDirectEngineeringHandover}}" class="q-action" data-slot="quoteFile" bindtap="chooseSlotFile">{{!form.fields.quoteId&&form.attachments.length?'换新版':'＋ 上传'}}</button>
-        <text wx:if="{{!step.canWrite&&!form.fields.quoteFileAssetId&&(form.fields.quoteId||!form.attachments.length)}}" class="flow-muted">待上传</text>
+        <button wx:if="{{step.canWrite&&!form.fields.quoteFileAssetId&&workflow.supportsDirectEngineeringHandover}}" class="q-action" data-slot="quoteFile" bindtap="chooseSlotFile">{{!form.fields.quoteId&&!form.clearQuoteFile&&!form.quoteFileSlotUsed&&form.attachments.length?'换新版':'＋ 上传'}}</button>
+        <text wx:if="{{!step.canWrite&&!form.fields.quoteFileAssetId&&(form.fields.quoteId||form.clearQuoteFile||form.quoteFileSlotUsed||!form.attachments.length)}}" class="flow-muted">待上传</text>
       </block>
       <block wx:else>
         <button wx:if="{{form.attachments.length===1}}" class="q-file" data-id="{{form.attachments[0].assetId}}" bindtap="previewFile">{{form.attachments[0].title}}</button>
@@ -116,9 +116,9 @@
     <button class="q-action" bindtap="openBudget">快速测算</button>
     
   </view>
-  <view wx:if="{{correcting||form.fields.quoteId||(workflow.supportsDirectEngineeringHandover&&form.fields.quoteFileAssetId&&form.attachments.length)||uploading||uploadFailed}}" class="q-tools">
+  <view wx:if="{{correcting||form.fields.quoteId||((form.fields.quoteFileAssetId||form.clearQuoteFile||form.quoteFileSlotUsed)&&form.attachments.length)||uploading||uploadFailed}}" class="q-tools">
     
-    <button wx:if="{{form.fields.quoteId||(workflow.supportsDirectEngineeringHandover&&form.fields.quoteFileAssetId&&form.attachments.length)}}" class="q-action" data-dialog="evidence" bindtap="showQuoteDialog">沟通凭据（{{form.attachments.length}}）</button>
+    <button wx:if="{{form.fields.quoteId||((form.fields.quoteFileAssetId||form.clearQuoteFile||form.quoteFileSlotUsed)&&form.attachments.length)}}" class="q-action" data-dialog="evidence" bindtap="showQuoteDialog">沟通凭据（{{form.attachments.length}}）</button>
     <button wx:if="{{uploadFailed}}" class="q-action" bindtap="retryUpload">重试上传</button>
     <button wx:if="{{uploadRestartAllowed}}" class="q-action" bindtap="restartUpload">重新上传</button>
     <button wx:if="{{uploadFailed}}" class="q-action" bindtap="discardUpload">取消上传</button>
