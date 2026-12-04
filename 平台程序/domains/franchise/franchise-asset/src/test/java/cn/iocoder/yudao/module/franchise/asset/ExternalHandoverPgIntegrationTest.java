@@ -384,6 +384,31 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(unsigned.designFiles()).extracting(DirectCustomerHandoverModel.SourceFile::assetId).containsExactly(Long.toString(design));
         assertThat(unsigned.quoteFiles()).extracting(DirectCustomerHandoverModel.SourceFile::assetId).containsExactly(Long.toString(quotation));
         assertThat(unsigned.missing()).anyMatch(message->message.contains("合同"));
+
+        var quoteForm=as(sales,()->workflow.correctionForm(sales,customer,"QUOTATION"));
+        var formal=new LinkedHashMap<>(quoteForm.fields());
+        formal.put("quoteFileAssetId",Long.toString(quotation));
+        formal.put("quoteFileName","正式报价.pdf");
+        var screenshot=List.of(new Attachment(Long.toString(upload(sales,"DESIGN_REFERENCE")),"沟通截图.png"));
+        var withOriginal=new CustomerWorkflowModel.SaveCommand(quoteForm.revision(),quoteForm.occurredOn(),
+                quoteForm.note(),formal,screenshot,quoteForm.nextFollowOn());
+        var withSlot=as(sales,()->workflow.correct(sales,customer,"QUOTATION",
+                new CustomerWorkflowModel.CorrectCommand("单独指定报价文件",withOriginal,true),key()));
+        var cleared=new LinkedHashMap<>(formal);
+        cleared.put("quoteFileAssetId","");
+        var removeQuote=new CustomerWorkflowModel.SaveCommand(withSlot.revision(),today(),"",cleared,screenshot);
+        var quoteDraft=as(sales,()->workflow.correct(sales,customer,"QUOTATION",
+                new CustomerWorkflowModel.CorrectCommand("移除作废报价",removeQuote,false),key()));
+        assertThatThrownBy(()->as(sales,()->workflow.complete(sales,customer,"QUOTATION",quoteDraft.revision(),key())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("正式报价");
+        var withoutQuote=as(sales,()->direct.get(sales,customer));
+        assertThat(withoutQuote.quoteFiles()).isEmpty();
+        assertThat(withoutQuote.missingItems()).extracting(DirectCustomerHandoverModel.MissingItem::code).contains("QUOTE_FILE");
+        var restoredQuote=as(sales,()->workflow.save(sales,customer,"QUOTATION",
+                new CustomerWorkflowModel.SaveCommand(quoteDraft.revision(),today(),"",formal,screenshot),key()));
+        as(sales,()->workflow.complete(sales,customer,"QUOTATION",restoredQuote.revision(),key()));
+        assertThat(as(sales,()->direct.get(sales,customer)).quoteFiles())
+                .extracting(DirectCustomerHandoverModel.SourceFile::assetId).containsExactly(Long.toString(quotation));
         signed(customer);
         var survey=as(sales,()->workflow.correctionForm(sales,customer,"MEASUREMENT"));
         var draft=as(sales,()->workflow.correct(sales,customer,"MEASUREMENT",

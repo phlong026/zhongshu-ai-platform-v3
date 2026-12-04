@@ -68,7 +68,7 @@ final class CustomerWorkflowDocumentVersions {
             return reference.isEmpty() && ids.isEmpty() ? List.of() : List.of(reference,string(fields,"selectionResult"),ids);
         }
         String official = string(fields,"quoteFileAssetId");
-        List<String> originals = official.isEmpty() && !fields.containsKey("quoteId") ? ids : List.of();
+        List<String> originals = CustomerWorkflowRules.usesLegacyQuoteAttachments(fields) ? ids : List.of();
         var amount = string(fields,"amountCents"); var scope = string(fields,"scope");
         if (amount.isEmpty() && scope.isEmpty() && official.isEmpty() && originals.isEmpty()
                 && !fields.containsKey("designFileAssetId") && !fields.containsKey("quoteId")) return List.of();

@@ -32,6 +32,7 @@ public final class CustomerWorkflowRules {
     private static final Set<String> DECIMAL_FIELDS = Set.of("width", "depth", "area");
     private static final Set<String> MEASUREMENT_SITE_FIELDS = Set.of("orientation", "siteElevationNote");
     private static final Set<String> QUOTE_SNAPSHOT_FIELDS = Set.of("amountCents", "scope", "versionLabel");
+    static final String QUOTE_FILE_SLOT_USED = "quoteFileSlotUsed";
     /** 专用资料槽位的资产引用字段：05 步设计合同、06 步设计文件，与通用附件列表分开存放。 */
     public static final Set<String> SLOT_ASSET_FIELDS = Set.of("designContractAssetId", "designFileAssetId", "quoteFileAssetId");
 
@@ -48,7 +49,8 @@ public final class CustomerWorkflowRules {
         boolean linkedQuote = step == Step.QUOTATION && present(source, "quoteId");
         for (var entry : source.entrySet()) {
             String key = entry.getKey();
-            if (step==Step.QUOTATION && ("designFileOrigin".equals(key)||"quoteFileOrigin".equals(key))) continue;
+            if (step==Step.QUOTATION && ("designFileOrigin".equals(key)||"quoteFileOrigin".equals(key)
+                    || QUOTE_FILE_SLOT_USED.equals(key))) continue; // server-managed metadata
             if (!FIELDS.get(step).contains(key)) throw invalid("不支持的步骤字段：" + key);
             if (linkedQuote && QUOTE_SNAPSHOT_FIELDS.contains(key)) continue;
             Object value = entry.getValue();
@@ -162,7 +164,7 @@ public final class CustomerWorkflowRules {
                 if (!Boolean.TRUE.equals(fields.get("communicated"))) errors.add("向客户发送或说明正式报价后才能完成本步");
                 if (!present(fields, "quoteId")) {
                     required(errors, fields, "scope", "报价范围");
-                    if (attachments.isEmpty() && !present(fields,"quoteFileAssetId")) errors.add("请关联正式报价原单，或上传外部正式报价文件");
+                    if (!present(fields,"quoteFileAssetId") && (!usesLegacyQuoteAttachments(fields) || attachments.isEmpty())) errors.add("请关联正式报价原单，或上传外部正式报价文件");
                 }
             }
             default -> throw invalid("该步骤由正式业务事实更新");
@@ -190,9 +192,14 @@ public final class CustomerWorkflowRules {
             schemeFiles.forEach(f->design.put(f.assetId(),f));
         }
         if (present(quotation,"quoteFileAssetId")) slotFile(quote,quotation,"quoteFile","正式报价文件");
-        else if (!present(quotation,"quoteId")) quotationFiles.forEach(f->quote.putIfAbsent(f.assetId(),f));
+        else if (usesLegacyQuoteAttachments(quotation)) quotationFiles.forEach(f->quote.putIfAbsent(f.assetId(),f));
         design.keySet().forEach(quote::remove);
         return new DeliveryFiles(List.copyOf(design.values()),List.copyOf(quote.values()));
+    }
+
+    static boolean usesLegacyQuoteAttachments(Map<String,Object> fields) {
+        return !Boolean.TRUE.equals(fields.get(QUOTE_FILE_SLOT_USED))
+                && !present(fields,"quoteId") && !present(fields,"quoteFileAssetId");
     }
 
     private static void slotFile(Map<String,Attachment> target,Map<String,Object> fields,String prefix,String fallback) {

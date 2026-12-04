@@ -162,7 +162,14 @@ public class CustomerWorkflowService {
         var slotAssets = CustomerWorkflowRules.SLOT_ASSET_FIELDS.stream().filter(slotKey -> slotAssetStep(slotKey).equals(step))
                 .map(fields::get).filter(java.util.Objects::nonNull).map(value -> Long.parseLong(String.valueOf(value))).toList();
         validateAttachments(post, customerId, input.attachments(), slotAssets);
-        preserveUnchangedSlot(step, previous == null ? Map.of() : previous.fields(), request.fields(), fields);
+        var previousFields = previous == null ? Map.<String,Object>of() : previous.fields();
+        preserveUnchangedSlot(step, previousFields, request.fields(), fields);
+        if (step == Step.QUOTATION && (Boolean.TRUE.equals(previousFields.get(CustomerWorkflowRules.QUOTE_FILE_SLOT_USED))
+                || previousFields.containsKey("quoteFileAssetId") || fields.containsKey("quoteFileAssetId")
+                || request.fields() != null && request.fields().get("quoteFileAssetId") instanceof String value && value.isBlank())) {
+            // Once this step uses a dedicated slot, clearing it must not promote communication evidence.
+            fields.put(CustomerWorkflowRules.QUOTE_FILE_SLOT_USED, true);
+        }
         if (step==Step.QUOTATION && (fields.get("designFileAssetId")!=null || fields.get("quoteFileAssetId")!=null)) {
             var catalog=CustomerQuotationFileCatalog.read(jdbc,workflow.tenantId(),workflow.companyId(),customerId);
             catalog.classify(previous==null?Map.of():previous.fields(),fields);
