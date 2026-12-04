@@ -462,7 +462,8 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
                 List.of(new Attachment("9001","设计原件.pdf")));
         as(sales,()->workflow.save(sales,id,"HOUSE_SELECTION",scheme,"quote-slot-scheme"));
         var confirmed=as(sales,()->workflow.complete(sales,id,"HOUSE_SELECTION",1,"quote-slot-scheme-done"));
-        when(assets.validateReference(any(), eq(9005L), anySet())).thenReturn(true);
+        doAnswer(invocation -> ((AssetAccessPort.Actor) invocation.getArgument(0)).orgId() == store.orgId())
+                .when(assets).validateReference(any(), eq(9005L), anySet());
         var evidence=List.of(new Attachment("9005","沟通截图.png"));
         var metadata=Map.<String,Object>of("amountCents","12000","scope","主体","communicated",true,"result","已发送");
         var readyFields=new java.util.LinkedHashMap<>(metadata);
