@@ -75,6 +75,7 @@ async function bind(detail, data, alive) {
   data.externalHandoverVersion = version;
 }
 function clear(page, error) {
+  page.discardExpense?.();
   page.__accessEpoch = (page.__accessEpoch || 0) + 1; page.__externalPreview = null; page.__previewClosed = true;
   page.__fileSelectionGeneration = (page.__fileSelectionGeneration || 0) + 1; page.__idemKeys = {}; page.initialized = false;
   page.__paymentPending = null; page.__paymentRead = (page.__paymentRead || 0) + 1;

@@ -221,6 +221,18 @@ Page({
    this.__expenseSave=null;
    this.__resumedExpense=null;
   },
+  discardExpense(){
+   const scope=currentExpenseScope(require('../../../api/http')),ticket=scope.tickets.get(String(this.id));
+   if(ticket){
+    scope.tickets.delete(ticket.id);
+    const owner=ticket.owner;
+    if(owner&&owner!==this&&owner.__expenseSave===ticket){
+     owner.detachExpense();
+     owner.setData({expenseSaveState:'',expenseSaveLabel:''});
+    }
+   }
+   this.detachExpense();
+  },
   restoreExpense(){
    if(this.data.view!=='expenses')return;
    const scope=currentExpenseScope(require('../../../api/http')),ticket=scope.tickets.get(String(this.id));
@@ -279,9 +291,9 @@ Page({
    wx.showToast({title:ticket.error,icon:'none'});
    if(!resumed||this.data.p)return true;
    // A reopened page may not have loaded the project yet. Load first, then offer the old draft for editing.
-   const http=require('../../../api/http');
+   const http=require('../../../api/http'),epoch=this.__accessEpoch||0;
    return Promise.resolve(this.refreshOnline()).then(()=>{
-    if(this.__disposed||this.__inactive||this.__expenseSave||this.data.view!==ticket.view||String(this.id)!==ticket.id
+    if((this.__accessEpoch||0)!==epoch||this.__disposed||this.__inactive||this.__expenseSave||this.data.view!==ticket.view||String(this.id)!==ticket.id
       ||currentExpenseScope(http)!==ticket.scope||!this.data.p||!this.data.own)return;
     const restored={error:ticket.error};
     for(const key of ['expenseName','expenseAmount','purposeCode','note'])restored['form.'+key]=ticket.form[key]??'';
