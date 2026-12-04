@@ -22,8 +22,8 @@ function fixture(file,P){
     getApp:()=>({globalData:{}}),Date,Math,Promise
   });
   spec=spec||mod.exports;
-  const page=Object.assign({},spec,{data:structuredClone(spec.data),setData(o){Object.assign(this.data,o);}});
-  return{page,notices,http,wx,switchPost(){post='B';gen++;}};
+  const newPage=()=>Object.assign({},spec,{data:structuredClone(spec.data),setData(o){Object.assign(this.data,o);}});
+  return{page:newPage(),newPage,notices,http,wx,switchPost(next='B'){post=next;gen++;}};
 }
 test('slow engineering list from old organization cannot replace the new organization list',async()=>{
   const a=deferred(),b=deferred();let n=0;
@@ -162,18 +162,79 @@ test('an explicit expense rejection restores editing; a pending record is cleare
  assert.equal(f.p.data.expenseSaveState,'');assert.equal(f.p.data.expenseSaveLabel,'');assert.equal(f.reloads(),0);
  assert.deepEqual(f.notices.map(x=>x.title),['请填金额']);
 });
+function reopenExpense(f,id=f.p.id){
+ const p=f.newPage();
+ p.id=id;p.data.view='expenses';p.refresh=()=>{};p.refreshOnline=async()=>{};
+ p.setData=f.p.setData;
+ p.onShow();
+ return p;
+}
+test('closing and reopening expenses restores the same uncertain command, not a second cost',async()=>{
+ const calls=[], rows=new Map(), f=expenseSaveFixture((...args)=>{
+  calls.push(args);if(!rows.has(args[4]))rows.set(args[4],Number(args[2].expenseAmount));
+  return calls.length===1?Promise.reject({code:-1,message:'offline after save'}):Promise.resolve({expenseId:'one'});
+ });
+ await f.submit();f.p.onUnload();
+ const p=reopenExpense(f);
+ assert.equal(p.data.expenseSaveState,'unknown');
+ assert.equal(p.data.expenseSaveLabel,'卸货费 · 200元');
+ await p.perform({currentTarget:{dataset:{action:'expense-register'}}});
+ assert.equal(calls.length,1);
+ await p.retryExpense();assert.deepEqual(calls[0],calls[1]);
+ assert.deepEqual([...rows.values()],[200]);
+ assert.equal(p.data.expenseSaveState,'');
+});
+test('an in-flight expense finishes on the reopened page without resending',async()=>{
+ const reply=deferred(),calls=[],f=expenseSaveFixture((...args)=>{calls.push(args);return reply.promise;});
+ const first=f.submit();f.p.onUnload();
+ const p=reopenExpense(f);
+ assert.equal(p.data.expenseSaveState,'sending');
+ assert.equal(f.p.__expenseSave,null);
+ reply.resolve({expenseId:'one'});await first;
+ assert.equal(p.data.expenseSaveState,'');assert.equal(calls.length,1);
+ assert.equal(f.notices.at(-1).title,'费用已保存');
+});
+test('a receipt arriving with no expense page open can be acknowledged on return',async()=>{
+ const reply=deferred(),calls=[],f=expenseSaveFixture((...args)=>{calls.push(args);return reply.promise;});
+ const first=f.submit();f.p.onUnload();
+ reply.resolve({expenseId:'one'});await first;
+ assert.equal(f.notices.length,0);
+ const p=reopenExpense(f);
+ assert.equal(p.data.expenseSaveState,'');assert.equal(calls.length,1);
+ assert.equal(f.notices.at(-1).title,'费用已保存');
+});
+test('other projects and a switch out and back cannot resume a previous post session expense',async()=>{
+ const calls=[],f=expenseSaveFixture((...args)=>{calls.push(args);return Promise.reject({code:-1,message:'unconfirmed'});});
+ await f.submit();f.p.onUnload();
+ const other=reopenExpense(f,'other-project');
+ assert.equal(other.data.expenseSaveState,'');
+ assert.equal(reopenExpense(f).data.expenseSaveState,'unknown');
+ f.switchPost('B');assert.equal(reopenExpense(f).data.expenseSaveState,'');
+ f.switchPost('A');const same=reopenExpense(f);assert.equal(same.data.expenseSaveState,'');
+ await same.retryExpense();assert.equal(calls.length,1);
+});
+test('a definite rejection restores the original editable draft after a page reopen',async()=>{
+ const calls=[],f=expenseSaveFixture((...args)=>{calls.push(args);return Promise.reject(calls.length===1?{code:-1,message:'unconfirmed'}:{code:400,message:'请核金额'});});
+ await f.submit();f.p.onUnload();const p=reopenExpense(f);
+ p.refreshOnline=async()=>{p.data.p={id:p.id};p.data.own=true;p.data.purposes=[{code:'OTHER',label:'其它'}];};
+ await p.retryExpense();
+ assert.equal(p.data.expenseSaveState,'');assert.equal(p.data.form.expenseAmount,'200');
+ assert.equal(p.data.form.note,'今天。');assert.equal(p.data.purposeLabel,'其它');
+ assert.equal(p.data.error,'请核金额');
+});
 test('expense form and write actions stay hidden until the original save can be checked',()=>{
  const {render}=require('./role-page-runtime.cjs');
  const file=path.join(__dirname,'../miniprogram/pages/build/record/index.wxml');
  const flatten=n=>[n,...(n.children||[]).flatMap(flatten)];
- const read=expenseSaveState=>{
-  const tree=render(file,{view:'expenses',p:{id:'project'},own:true,expanded:{},expenseSaveState,
+ const read=(expenseSaveState,p={id:'project'})=>{
+  const tree=render(file,{view:'expenses',p,own:true,expanded:{},expenseSaveState,
    expenseSaveLabel:'卸货费 · 200元',expenseMode:'register',expenseRows:[{id:'item',name:'劳务',canTerms:true}],
    fields:[{key:'expenseName',label:'费用名称'}],form:{},actions:[{action:'expense-register',label:'登记费用'}]});
   return (Array.isArray(tree)?tree.flatMap(flatten):flatten(tree)).filter(n=>n.tag==='button');
  };
  assert.equal(read('sending').some(x=>['retryExpense','expenseMode','perform'].includes(x.attrs.bindtap)),false);
  assert.deepEqual(read('unknown').filter(x=>['retryExpense','expenseMode','perform'].includes(x.attrs.bindtap)).map(x=>x.attrs.bindtap),['retryExpense']);
+ assert.equal(read('unknown',null).some(x=>x.attrs.bindtap==='retryExpense'),true);
  assert.equal(read('').some(x=>x.attrs.bindtap==='perform'),true);
 });
 
