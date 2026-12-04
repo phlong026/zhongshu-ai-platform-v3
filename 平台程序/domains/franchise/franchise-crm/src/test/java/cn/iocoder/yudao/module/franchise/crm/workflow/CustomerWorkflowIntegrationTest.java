@@ -456,6 +456,42 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void removingExternalQuoteKeepsEvidenceButRequiresAnOriginalAcrossFurtherSaves() {
+        long id=customer();
+        var scheme=new SaveCommand(0,today(),"",Map.of("selectionResult","二层方案","confirmed",true),
+                List.of(new Attachment("9001","设计原件.pdf")));
+        as(sales,()->workflow.save(sales,id,"HOUSE_SELECTION",scheme,"quote-slot-scheme"));
+        var confirmed=as(sales,()->workflow.complete(sales,id,"HOUSE_SELECTION",1,"quote-slot-scheme-done"));
+        when(assets.validateReference(any(), eq(9005L), anySet())).thenReturn(true);
+        var evidence=List.of(new Attachment("9005","沟通截图.png"));
+        var metadata=Map.<String,Object>of("amountCents","12000","scope","主体","communicated",true,"result","已发送");
+        var readyFields=new java.util.LinkedHashMap<>(metadata);
+        readyFields.put("quoteFileAssetId","9003");
+        readyFields.put("quoteFileName","正式报价.pdf");
+        var ready=as(sales,()->workflow.save(sales,id,"QUOTATION",
+                new SaveCommand(confirmed.revision(),today(),"",readyFields,evidence),"slot-quote-ready"));
+        var remove=new java.util.LinkedHashMap<>(metadata);
+        remove.put("quoteFileAssetId","");
+        var removed=as(sales,()->workflow.save(sales,id,"QUOTATION",
+                new SaveCommand(ready.revision(),today(),"",remove,evidence),"slot-quote-clear"));
+        var legacySave=as(sales,()->workflow.save(sales,id,"QUOTATION",
+                new SaveCommand(removed.revision(),today(),"沟通已补记",metadata,evidence),"slot-quote-note"));
+        var reread=as(sales,()->workflow.get(sales,id)).steps().get(5);
+        assertThat(reread.fields()).containsEntry("quoteFileSlotUsed",true).doesNotContainKey("quoteFileAssetId");
+        assertThat(reread.attachments()).containsExactlyElementsOf(evidence);
+        assertThat(reread.completionErrors()).anyMatch(message->message.contains("正式报价"));
+        failure(400,()->as(sales,()->workflow.complete(sales,id,"QUOTATION",legacySave.revision(),"slot-quote-missing")));
+        assertThat(CustomerWorkflowRules.deliveryFiles(scheme.fields(),scheme.attachments(),reread.fields(),reread.attachments()).quote())
+                .isEmpty();
+        var restored=as(sales,()->workflow.save(sales,id,"QUOTATION",
+                new SaveCommand(legacySave.revision(),today(),"",readyFields,evidence),"slot-quote-restored"));
+        var done=as(sales,()->workflow.complete(sales,id,"QUOTATION",restored.revision(),"slot-quote-completed")).steps().get(5);
+        assertThat(done.status()).isEqualTo("COMPLETED");
+        assertThat(CustomerWorkflowRules.deliveryFiles(scheme.fields(),scheme.attachments(),done.fields(),done.attachments()).quote())
+                .extracting(Attachment::assetId).containsExactly("9003");
+    }
+
+    @Test
     void legacyQuotationSaveCannotSilentlyRemoveALinkedFormalQuote() {
         long id = customer();
         String quoteId = "1234567890123456789";
