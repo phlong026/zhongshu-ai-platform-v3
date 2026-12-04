@@ -20,6 +20,7 @@ function quoteSourceChanged(previous, next) {
     const oldOriginal=oldFile || (previous.attachments.length===1 ? previous.attachments[0].assetId : '');
     return quotationChanged || !!(oldFile || previous.attachments.length) && oldOriginal !== newFile;
   }
+  if (previous.quoteFileSlotUsed || next.quoteFileSlotUsed || next.clearQuoteFile) return quotationChanged;
   return quotationChanged
     || (previous.attachments.length > 0 && (previous.attachments.length !== next.attachments.length
       || previous.attachments.some((file, i) => file.assetId !== next.attachments[i].assetId)));

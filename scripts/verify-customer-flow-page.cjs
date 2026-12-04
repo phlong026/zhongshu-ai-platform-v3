@@ -1763,6 +1763,48 @@ test('第06步外部报价使用独立原件槽，PDF单独可完成，历史附
   assert.ok(old.callsFor('download').some(call=>call.args[1]==='QUOTATION'&&call.args[2]==='83'));
 });
 
+test('移除外部正式报价后截图仅作沟通凭据，保存重开仍阻止第06步完成', async () => {
+  const today=require('../miniprogram/utils/finance-date').day(Date.now());
+  const h=harness({step:'QUOTATION'}), p=h.page;
+  const summary=require('../miniprogram/utils/customer-quote-files').documentSummary;
+  h.state.supportsDirectEngineeringHandover=true;
+  Object.assign(h.state.steps[2],{status:'COMPLETED',fields:{confirmed:true},attachments:[{assetId:'101',title:'设计.pdf'}]});
+  const row=h.state.steps[5], evidence={assetId:'103',title:'沟通截图.png'};
+  Object.assign(row,{status:'DRAFT',occurredOn:today,nextFollowOn,
+    fields:{amountCents:'600000',scope:'主体',versionLabel:'V1',communicated:true,result:'已发给客户',quoteFileAssetId:'102',quoteFileName:'正式报价.pdf'},
+    attachments:[evidence]});
+  h.overrides.save=async(_id,_code,body)=>{
+    h.state.revision+=1;
+    const fields={...body.fields,quoteFileSlotUsed:true};
+    if (!fields.quoteFileAssetId) delete fields.quoteFileAssetId;
+    Object.assign(row,body,{fields,status:'DRAFT',revision:h.state.revision});
+    return copy(h.state);
+  };
+  await h.open();
+  assert.equal(p.data.quoteMaterials.hasQuote,true);
+  p.removeSlotFile({currentTarget:{dataset:{slot:'quoteFile'}}});
+  assert.equal(p.data.quoteMaterials.hasQuote,false);
+  p.input(event('occurredOn',today));
+  p.quoteCommunicated({currentTarget:{dataset:{result:'已发给客户'}}});
+  assert.equal(p.data.readyToFinish,false);
+  await p.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('save')[0].args[2].fields.quoteFileAssetId,'');
+  assert.deepEqual(h.callsFor('save')[0].args[2].attachments,[evidence]);
+  await h.open();
+  assert.equal(summary(h.state).quoteFile,'待上传');
+  assert.equal(p.data.quoteMaterials.hasQuote,false);
+  const {render}=require('./role-page-runtime.cjs');
+  const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
+  const controls=()=>flat(render(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),p.data));
+  assert.ok(!controls().some(n=>n.attrs?.bindtap==='previewFile' && n.attrs?.['data-id']==='103'));
+  assert.ok(controls().some(n=>n.attrs?.bindtap==='showQuoteDialog' && n.attrs?.['data-dialog']==='evidence'));
+  p.showQuoteDialog({currentTarget:{dataset:{dialog:'evidence'}}});
+  assert.ok(controls().some(n=>n.attrs?.bindtap==='previewFile' && n.attrs?.['data-id']==='103'));
+  await p.submit({currentTarget:{dataset:{action:'complete'}}});
+  assert.equal(h.callsFor('complete').length,0);
+  assert.match(p.data.error,/报价文件/);
+});
+
 test('选型结果点选、人工确认和版本生成保留真实业务状态',async()=>{
   const h=harness({step:'HOUSE_SELECTION'});h.state.supportsAutomaticDocumentVersions=true;await h.open();
   const p=h.page, key='selectionResult';
