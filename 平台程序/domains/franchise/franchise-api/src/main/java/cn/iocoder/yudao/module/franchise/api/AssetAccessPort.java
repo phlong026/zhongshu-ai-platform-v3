@@ -41,6 +41,10 @@ public interface AssetAccessPort {
         throw new IllegalArgumentException("总部资料读取未配置");
     }
 
+    default DownloadUrlView createProjectDownloadUrl(Actor actor, long projectId, long assetId) {
+        throw new IllegalArgumentException("工程资料签票未配置");
+    }
+
     /** Current contract evidence; the ticket never caches customer or contract authorization. */
     default DownloadUrlView createContractDownloadUrl(Actor actor, long contractId, long assetId) {
         throw new IllegalArgumentException("合同凭证访问未配置");

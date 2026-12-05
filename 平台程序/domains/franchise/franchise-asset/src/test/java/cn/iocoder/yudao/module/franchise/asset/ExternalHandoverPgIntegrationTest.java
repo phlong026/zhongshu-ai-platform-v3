@@ -54,7 +54,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /** Actual PostgreSQL business services with a supplied content-provider result, storage and external identity fixtures. */
-@Import({ExternalCommissionService.class, ExternalCommissionDocumentReferences.class, DirectCustomerHandoverService.class,
+@Import({cn.iocoder.yudao.module.franchise.engineering.content.EngineeringDocumentAccess.class, ExternalCommissionService.class, ExternalCommissionDocumentReferences.class, DirectCustomerHandoverService.class,
         ExternalHandoverService.class, ExternalHandoverAccess.class, CommissionDeliverableAccessAdapter.class,
         CommissionSimulatedPayments.class, CommissionService.class, CommissionAccess.class,
         DesignPricingService.class, CommissionManifestService.class, CommissionQueryAdapter.class,
@@ -130,6 +130,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource SaleContractEvidencePgIntegrationTest.MemoryStorage storage;
     private PostSnapshot sales, colleague, lead, boss, engineer, secondEngineer, finance, other;
     private long tenant;
+    private PostSnapshot projectManager;
 
     @BeforeEach void organization() {
         reset(settlement);
@@ -140,6 +141,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         boss=fixture.post(store.orgId(),"boss",null);
         engineer=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
         secondEngineer=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
+        projectManager=fixture.post(store.orgId(),"project-manager",store.engineeringTeam());
         finance=fixture.post(store.orgId(),"finance",null);
         var second=fixture.store(); other=fixture.post(second.orgId(),"engineer",second.engineeringTeam());
         for(long company:List.of(store.orgId(),second.orgId())) jdbc.update(
@@ -147,6 +149,49 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         TenantContextHolder.setTenantId(tenant); storage.beforeRead=null; currentPost.use(sales);
     }
     @AfterEach void clear() { storage.beforeRead=null; TenantContextHolder.clear(); }
+
+    @Test void projectDocumentTicketOpensFiledContractAndRechecksAssignment() throws Exception {
+        long customer = customer(sales);
+        var contract = signed(customer);
+        long project = manualProject(customer, engineer);
+        long original = contract.getAssetId();
+        var access = new AssetAccessService(assets, serviceAccounts, commands, currentPost);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+                new cn.iocoder.yudao.module.franchise.asset.controller.admin.HandoverMaterialFileController(access, assets),
+                new cn.iocoder.yudao.module.franchise.asset.controller.admin.AssetContentController(access, assets)).build();
+        currentPost.use(engineer);
+        var issued = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
+                "/franchise/engineering/{project}/documents/{asset}/download-tickets", project, original))
+                .andReturn().getResponse();
+        assertThat(issued.getStatus()).isEqualTo(200);
+        var url = JsonUtils.parseTree(issued.getContentAsString()).path("data").path("downloadUrl").asText();
+        assertThat(url).startsWith("/admin-api/franchise/assets/" + original + "/content?");
+        var downloaded = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                "/franchise/assets/{asset}/content", original).param("token", token(url))).andReturn().getResponse();
+        assertThat(downloaded.getStatus()).isEqualTo(200);
+        assertThat(downloaded.getContentAsByteArray()).isEqualTo(PDF);
+        assertError(1099000002, () -> as(engineer, () -> assets.createDownloadUrl(actor(engineer), original)));
+        var beforeTransfer = as(engineer, () -> assets.createProjectDownloadUrl(actor(engineer), project, original));
+        as(engineer, () -> projects.changeManager(engineer, project, new EngProjectService.ManagerCommand(projectManager.userId(), "移交资料管理"), key()));
+        assertError(1099000002, () -> as(engineer, () -> assets.readDownload(actor(engineer), original, token(beforeTransfer.downloadUrl()))));
+        var managerTicket = as(projectManager, () -> assets.createProjectDownloadUrl(actor(projectManager), project, original));
+        assertThat(as(projectManager, () -> assets.readDownload(actor(projectManager), original, token(managerTicket.downloadUrl()))).bytes()).isEqualTo(PDF);
+    }
+
+    @Test void ordinaryDrawingTicketsRespectAssignedProjectAndHistoricalReference() throws Exception {
+        long first = manualProject(signedCustomer(), engineer), second = manualProject(signedCustomer(), secondEngineer);
+        long drawing = upload(engineer, "ENG_DRAWING");
+        jdbc.update("INSERT INTO fr_eng_document(id,company_id,project_id,name,file_ref,kind,version) VALUES(?,?,?,?,?,?,?)",
+                IdWorker.getId(), engineer.orgId(), first, "原工程图纸", "{\"assetId\":\"" + drawing + "\"}", "DRAWING", "V1");
+        var ticket = as(engineer, () -> assets.createProjectDownloadUrl(actor(engineer), first, drawing));
+        assertThat(as(engineer, () -> assets.readDownload(actor(engineer), drawing, token(ticket.downloadUrl()))).bytes()).isEqualTo(PDF);
+        assertError(1099000002, () -> as(secondEngineer, () -> assets.createDownloadUrl(actor(secondEngineer), drawing)));
+        assertError(1099000002, () -> as(secondEngineer, () -> assets.createProjectDownloadUrl(actor(secondEngineer), second, drawing)));
+        assertError(1099000002, () -> as(secondEngineer, () -> assets.createProjectDownloadUrl(actor(secondEngineer), first, drawing)));
+        var beforeRemoval = as(engineer, () -> assets.createProjectDownloadUrl(actor(engineer), first, drawing));
+        storage.beforeRead = () -> jdbc.update("DELETE FROM fr_eng_document WHERE project_id=? AND name=?", first, "原工程图纸");
+        assertError(1099000002, () -> as(engineer, () -> assets.readDownload(actor(engineer), drawing, token(beforeRemoval.downloadUrl()))));
+    }
 
     @Test void preliminaryBookFollowsActualEngineeringFilingAndRollsBackWithTheProject() throws Exception {
         long customer=signedCustomer();

@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.franchise.api.CommissionDeliverableAccessPort;
 import cn.iocoder.yudao.module.franchise.api.CommissionDeliverableAccessPort.Slot;
 import cn.iocoder.yudao.module.franchise.api.CustomerHandoverMaterialAccessPort;
 import cn.iocoder.yudao.module.franchise.api.HeadquartersDocumentAccessPort;
+import cn.iocoder.yudao.module.franchise.api.EngineeringDocumentAccessPort;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.lang.Nullable;
@@ -70,6 +71,10 @@ public class LocalAssetService implements AssetAccessPort {
     private cn.iocoder.yudao.module.franchise.api.CustomerWorkflowAssetScopePort workflowScopes;
     private CustomerHandoverMaterialAccessPort customerHandovers;
     private HeadquartersDocumentAccessPort headquartersDocuments;
+    private EngineeringDocumentAccessPort projectDocuments;
+
+    @Autowired(required = false)
+    public void setProjectDocuments(EngineeringDocumentAccessPort scope) { projectDocuments = scope; }
 
     @Autowired(required = false)
     public void setHeadquartersDocuments(HeadquartersDocumentAccessPort access) {
@@ -308,10 +313,48 @@ public class LocalAssetService implements AssetAccessPort {
         long tenant = authorize(actor);
         Asset asset = accepted(tenant, actor, id);
         requireChannel(actor, asset.type());
-        requireContractAssetVisibility(asset);
+        requireGenericVisibility(asset);
         String token = issueDownload(tenant, actor, id);
         return new DownloadUrlView("/admin-api/franchise/assets/" + id + "/content?token=" + token,
                 Instant.now().plusSeconds(DOWNLOAD_TTL).toEpochMilli());
+    }
+
+    @Override
+    public DownloadUrlView createProjectDownloadUrl(Actor actor, long projectId, long assetId) {
+        long tenant = authorize(actor);
+        projectFile(tenant, actor, projectId, assetId);
+        String token = token();
+        Instant expires = Instant.now().plusSeconds(DOWNLOAD_TTL);
+        db("issue-project-document", assetId, () -> jdbc.update("""
+                INSERT INTO fr_asset_download_ticket(token_hash,asset_id,tenant_id,org_id,user_id,post_id,expires_at,scope_project_id)
+                VALUES (?,?,?,?,?,?,?,?)
+                """, hash(token), assetId, tenant, actor.orgId(), actor.userId(), actor.postId(), Timestamp.from(expires), projectId));
+        return new DownloadUrlView("/admin-api/franchise/assets/" + assetId + "/content?token=" + token, expires.toEpochMilli());
+    }
+
+    private Asset projectFile(long tenant, Actor actor, long projectId, long assetId) {
+        if (projectDocuments == null) throw exception(RESOURCE_FORBIDDEN);
+        Asset asset = accepted(tenant, actor, assetId);
+        var signed = db("authorize-project-document", assetId,
+                () -> projectDocuments.requireProjectFile(posts.require(), projectId, assetId));
+        if (signed != null) {
+            if (contractScopes == null || !"CONTRACT_ATTACHMENT".equals(asset.type())) throw exception(RESOURCE_FORBIDDEN);
+            contractScopes.requireFrozenReference(posts.require(), signed.customerId(), signed.contractId(), assetId);
+        } else {
+            requireChannel(actor, asset.type());
+            requireContractAssetVisibility(asset);
+        }
+        return asset;
+    }
+
+    private void requireGenericVisibility(Asset asset) {
+        requireContractAssetVisibility(asset);
+        if (projectDocuments != null) {
+            db("authorize-legacy-project-document", asset.id(), () -> {
+                projectDocuments.requireLegacyReferencesReadable(posts.require(), asset.id());
+                return true;
+            });
+        } else if (Set.of("ENG_DRAWING", "ENG_SITE_PHOTO").contains(asset.type())) throw exception(RESOURCE_FORBIDDEN);
     }
 
     @Override
@@ -460,12 +503,13 @@ public class LocalAssetService implements AssetAccessPort {
     public DownloadContent readDownload(Actor actor, long id, String token) {
         long tenant = authorize(actor);
         if (token == null || token.length() != 64) throw exception(RESOURCE_FORBIDDEN);
-        var tickets = db("read-download-scope", id, () -> jdbc.queryForList("SELECT owner_org_id,scope_commission_id,scope_dispatch_seq,scope_slot,scope_customer_id,scope_workflow_step,scope_contract_id,scope_handover_version"
+        var tickets = db("read-download-scope", id, () -> jdbc.queryForList("SELECT scope_project_id,owner_org_id,scope_commission_id,scope_dispatch_seq,scope_slot,scope_customer_id,scope_workflow_step,scope_contract_id,scope_handover_version"
                         + " FROM fr_asset_download_ticket WHERE token_hash=? AND asset_id=? AND tenant_id=? AND org_id=?"
                         + " AND user_id=? AND post_id=? AND consumed_at IS NULL AND expires_at>CURRENT_TIMESTAMP",
                 hash(token), id, tenant, actor.orgId(), actor.userId(), actor.postId()));
         if (tickets.size() != 1) throw exception(RESOURCE_FORBIDDEN);
         var ticket = tickets.get(0);
+        Long projectId = ticket.get("scope_project_id") instanceof Number n ? n.longValue() : null;
         Long commissionId = ticket.get("scope_commission_id") instanceof Number n ? n.longValue() : null;
         Long customerId = ticket.get("scope_customer_id") instanceof Number n ? n.longValue() : null;
         Long contractId = ticket.get("scope_contract_id") instanceof Number n ? n.longValue() : null;
@@ -484,7 +528,9 @@ public class LocalAssetService implements AssetAccessPort {
             material = new MaterialScope(MaterialSource.COMMISSION, commissionId, version, materialStep);
         }
         Asset asset;
-        if (material != null) {
+        if (projectId != null) {
+            asset = projectFile(tenant, actor, projectId, id);
+        } else if (material != null) {
             asset = materialAsset(tenant, actor, material, id);
         } else if (commissionId == null) {
             asset = accepted(tenant, actor, id);
@@ -500,8 +546,8 @@ public class LocalAssetService implements AssetAccessPort {
             byte[] bytes = input.readNBytes(Math.toIntExact(MAX_BYTES.get(asset.type())) + 1);
             if (bytes.length > MAX_BYTES.get(asset.type())) throw invalid("资产大小异常");
             authorize(actor);
-            if (material != null) {
-                Asset current = materialAsset(tenant, actor, material, id);
+            if (projectId != null || material != null) {
+                Asset current = projectId != null ? projectFile(tenant, actor, projectId, id) : materialAsset(tenant, actor, material, id);
                 if (!asset.objectKey().equals(current.objectKey()) || bytes.length != current.acceptedSize()
                         || !hash(bytes).equals(current.acceptedSha())) throw exception(RESOURCE_FORBIDDEN);
             } else if (ref == null) {
@@ -574,7 +620,7 @@ public class LocalAssetService implements AssetAccessPort {
         } else if (customerId != null) {
             requireWorkflowScope(customerId, workflowStep, asset.id()); requireWorkflowType(asset);
         } else {
-            requireChannel(actor, asset.type()); requireContractAssetVisibility(asset);
+            requireChannel(actor, asset.type()); requireGenericVisibility(asset);
         }
     }
 
