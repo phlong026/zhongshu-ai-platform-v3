@@ -64,9 +64,13 @@ function startPlanReady(nodes) {
 }
 
 /** 节点视图（含 TOPPING 里程碑标记与日期归一；record 页 nodeRows 形状） */
+function activeNode(node) {
+  return node.active !== false && node.enabled !== false && !node.cancelled && !node.deleted
+    && ['PENDING','IN_PROGRESS','DONE'].includes(node.status);
+}
 function nodeRows(nodes) {
   return (nodes || []).map(n => ({
-    id: String(n.id), nodeIndex: n.nodeIndex, name: n.name,
+    id: String(n.id), active:activeNode(n), nodeIndex: n.nodeIndex, name: n.name,
     start: dateOf(n.startDate), end: dateOf(n.endDate),
     status: nodeStatusView(n.status), milestone: n.milestone === 'TOPPING' ? 'topping' : n.milestone === 'START' ? 'start' : '',
     baselineEnd:dateOf(n.baselineEndDate),deviationDays:n.deviationDays,delayReason:n.delayReason||'',delayOwnerUserId:String(n.delayOwnerUserId||''),delayOwnerName:n.delayOwnerUserId?n.delayOwnerName||'':'',recoveryDate:dateOf(n.recoveryDate),recoveryAction:n.recoveryAction||'',delayHistory:parseJsonList(n.delayHistory),
@@ -86,7 +90,7 @@ function stagesView(stages, urlOf) {
   return (stages || []).map(s => {
     const expected = centsText(s.expectedCents), confirmed = centsText(s.confirmedCents), remaining = centsText(s.remainingCents);
     return {
-      stage: STAGE_URL[s.stage] || String(s.stage || ''), key: String(s.stage || ''), trigger: s.trigger, waitingForWork: !!s.waitingForWork, stageId: s.stageId ? String(s.stageId) : '',
+      stage: STAGE_URL[s.stage] || String(s.stage || ''), key: String(s.stage || ''), trigger: s.trigger, waitingForWork: !!s.waitingForWork, stageId: s.stageId && (typeof s.stageId==='string' || Number.isSafeInteger(s.stageId)) ? String(s.stageId) : '', planVersion: s.planVersion,
       name: s.label || STAGE_NAME[s.stage] || s.stage,
       expected, confirmed, remaining, due: dateOf(s.due),
       expectedText: expected, confirmedText: confirmed, remainingText: remaining,
@@ -211,7 +215,7 @@ function projectView(detail) {
 }
 
 module.exports = {
-  api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, nodeStatusView,
+  api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, settleView, errorText, projectView,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady,
   idemFingerprint
@@ -402,6 +406,7 @@ async function perform(action, id, form, node, key, batchExpected) {
       return api.collections.register(id, {
         stage: ({start:'SIGN_AFTER',base:'BASE_DONE',topping:'CAP_DONE'})[f.stage] || f.stage,
         amount: yuan(f, 'amount', '收款金额'),
+        ...(f.stageId?{stageId:f.stageId,planVersion:f.planVersion}:{}),
         transactionNo: String(f.transaction || '').trim(), occurredAt: dateStr,
         // R2 P1-2：收款凭据走 FIN_VOUCHER 通道（finance 岗在 FIN 白名单内；ENG 类通道签票即 403）
         fileAssetId: await uploadVoucher(f.file && f.file.path, 'FIN_VOUCHER')
@@ -574,10 +579,11 @@ function recordView(bundle, ctx) {
   const base = '/pages/build/record/index?id=' + encodeURIComponent(String(d.id)) + '&view=';
   const p = data.p;
   const nodes = p.plan.nodes;
+  const materialNodes = nodes.filter(n => n.active && n.milestone!=='start' && n.status!=='已完成');
   const materialNodeId = data.plans.find(r => r.id === String(opts.planId || ''))?.nodeId;
-  const node = (view === 'start' && nodes.find(n => n.milestone === 'start'))
-    || ((opts.nodeId || materialNodeId) && nodes.find(n => n.id === String(opts.nodeId || materialNodeId)))
-    || nodes.find(n => n.status !== '已完成') || nodes[nodes.length - 1] || null;
+  const node = ((opts.nodeId || materialNodeId) && nodes.find(n => n.id === String(opts.nodeId || materialNodeId)))
+    || (view === 'start' && nodes.find(n => n.milestone === 'start'))
+    || nodes.find(n => n.active && n.status !== '已完成') || nodes[nodes.length - 1] || null;
   if(opts.nodeId&&['node','delay'].includes(view)&&node?.id!==String(opts.nodeId))throw Error('原施工节点已变化，请返回刷新');
   if(node?.delayOwnerUserId&&!node.delayOwnerName)
     node.delayOwnerName=(opts.handlers||[]).find(h=>String(h.id)===node.delayOwnerUserId)?.name||node.delayOwnerUserId;
@@ -621,7 +627,7 @@ function recordView(bundle, ctx) {
         .map(l => ({ id: String(l.supplyId), label: l.name + ' · 余 ' + l.remainingQty + l.unit })),
       supplyId: null, supplyLabel: '', // R5 P1-1：WXML 禁方法调用——label 预计算（wcc find() 编译失败教训）
       date: form.date || today, note: '', file: null, files: [],
-      nodeId: (view==='materials'&&node?.milestone==='start'?nodes.find(n=>n.milestone!=='start'):node)?.id, nodes: nodes.map(n => ({ ...n })),
+      nodeId: (view==='materials' && !opts.nodeId ? materialNodes[0] : node)?.id, nodes: nodes.map(n => ({ ...n })),
       lines: [{ name: '', spec: '', quantity: '', unit: '包' }], due: form.due || today,
       stage, transaction: '', amount: '', total: '', first: '', receiver: '', recipient: '',
       adjustReason: '', correctId: '', correctActual: '', correctReason: '',
@@ -682,7 +688,7 @@ function recordView(bundle, ctx) {
     }
   } else if (view === 'node' && node && node.milestone !== 'start') {
     // R1 P1-4：节点完成/更正/重开恢复（own；完成态切换表单）
-    if (own && !archived && !delivery && p.actualStart && node.status !== '已完成' && nodes.find(n=>n.status!=='已完成')?.id===node.id) {
+    if (own && !archived && !delivery && p.actualStart && node.status !== '已完成' && nodes.find(n=>n.active && n.status!=='已完成')?.id===node.id) {
       fields = [viewField('date', '节点完成日期', 'date'), viewField('note', '节点完成情况', 'textarea'),
         viewField('file', '节点完成凭据（jpg/png/pdf）', 'file')];
       // R2 P1-4：现场记录创建恢复（多张照片，perform site→api.site.create）
@@ -766,7 +772,7 @@ function recordView(bundle, ctx) {
     }
   }
 
-  const current = nodes.find(n => n.status !== '已完成');
+  const current = nodes.find(n => n.active && n.status !== '已完成');
   const links = [['项目记录与计划', 'project'], ['项目资料', 'documents'], ['材料计划', 'materials'], ['项目收付款', 'payments'],
     ['交付与归档', delivery ? 'archive' : 'delivery'], ...(delivery ? [['项目结算', 'settlement']] : [])]
     .map(([label, v]) => ({ label, url: base + v }));
@@ -782,7 +788,7 @@ function recordView(bundle, ctx) {
   return {
     p, form, fields, actions, fileNames: {},
     // M07-T02：期次行补 collection 跳转（BASE_DONE 收款入口；stage 已是 STAGE_URL 归一值 start/base/topping）
-    installments: data.installments.map(i => ({ ...i, url: i.stage === 'tail' && financeRole ? '/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '') : base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) })),
+    installments: data.installments.map(i => ({ ...i, url: i.stage === 'tail' && financeRole ? '/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '') : base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId?'&installmentId='+encodeURIComponent(i.stageId):'') })),
     plans: view === 'materials' && opts.nodeId ? plans.filter(r=>r.nodeId===String(opts.nodeId)) : plans, settle: data.settle,
     // R2 P1-4：现场记录透出（后端 detail.siteRecords——JSONB 文本解析；site-correct 更正入口数据源）
     siteRecords: (d.siteRecords || []).filter(r => String(r.node_id) === String((node && node.id) || '')).map(r => {
@@ -841,8 +847,8 @@ function recordView(bundle, ctx) {
     ]:[],waiting:[],engineers:[],engineerIndex:0,templates:[],templateIndex:0,
     links, next,
     node: node || null, plan: plan || null,
-    materialNodes:nodes.filter(n=>n.milestone!=='start'),
-    nodeIndex: Math.max(0, (view==='materials'?nodes.filter(n=>n.milestone!=='start'):nodes).findIndex(n => n.id === (form.nodeId || (node && node.id)))),
+    materialNodes,
+    nodeIndex: Math.max(0, (view==='materials'?materialNodes:nodes).findIndex(n => n.id === (form.nodeId || (node && node.id)))),
     nodeMaterialUrl: node ? base + 'materials&nodeId=' + encodeURIComponent(node.id) : '',
     nodeFundingUrl: node ? base + 'funding&nodeId=' + encodeURIComponent(node.id) : '',
     nodeRecordUrl: node ? base + 'node&nodeId=' + encodeURIComponent(node.id) : '',

@@ -13,15 +13,21 @@ test('四入口使用同一工程并保留不透明事项 ID；未知标签回�
   assert.equal(Hub.view({view:'closure', tab:'archive'}), 'archive');
   assert.equal(Hub.view({view:'collection'}), 'payments');
   assert.equal(Hub.view({view:'material'}), 'materials');
+  assert.equal(Hub.url('','funds',{tab:'payments',filter:'在建',installmentId:'30'}),'/pages/build/projects/index?destination=payments&filter='+encodeURIComponent('在建'));
 });
 
 test('材料行、供货与合同期次须同时匹配当前工程中的原事项', () => {
   const bundle = {detail:{id},materials:{plans:[{materialPlanId:'20', lines:[{materialId:'21',supplyId:'22'}]}]},
     collections:{stages:[{stageId:'30',stage:'stage:30'}]}};
-  assert.deepEqual(Hub.item({materialId:'21',planId:'20'}, 'material', bundle), {planId:'20', supplyId:'22'});
-  assert.deepEqual(Hub.item({installmentId:'30'}, 'collection', bundle), {stage:'stage:30'});
+  assert.deepEqual(Hub.item({materialId:'21',planId:'20'}, 'material', bundle), {planId:'20', materialId:'21', supplyId:'22'});
+  assert.deepEqual(Hub.item({installmentId:'30'}, 'collection', bundle), {stage:'stage:30',installmentId:'30',readOnly:false});
   assert.throws(() => Hub.item({materialId:'21',homeSupply:'99'}, 'material', bundle), /材料/);
   assert.throws(() => Hub.item({installmentId:'30',stage:'wrong'}, 'collection', bundle), /期次/);
+  assert.throws(() => Hub.item({installmentId:'30',stage:'base'}, 'collection',
+    {...bundle,collections:{stages:[{stage:'BASE_DONE'}]}}), /期次/);
+  for (const view of ['materials','funding','node','delay']) {
+    assert.throws(() => Hub.item({nodeId:'91'}, view, {...bundle,detail:{id,nodes:[{id:'91',status:'CANCELLED'}]}}), /节点/);
+  }
 });
 
 const project = {id,name:'林宅',status:'IN_PROGRESS',managerUserId:'7',preparedAt:'2026-11-28',actualStartAt:'2026-11-29',
@@ -32,17 +38,22 @@ async function fixture() {
   const post={postId:'91',userId:'7',orgId:'19',orgType:'store',roleCode:'engineer',
     permissions:['franchise:engineering:query','franchise:engineering:write']};
   auth.saveLogin({accessToken:'project-home-test',userId:'7'});auth.savePosts([post]);auth.switchPost(post.postId);
-  const state={detail:{...project},post,runtime,auth,requests:[],pending:[]};
+  const state={detail:{...project},post,runtime,auth,requests:[],writes:[],pending:[]};
   wx.request=req=>{
     const path=new URL(req.url).pathname;
     state.requests.push(path);
     const send=(code,data,msg)=>setImmediate(()=>req.success({statusCode:200,data:{code,data,msg}}));
+    if(req.method && req.method!=='GET'){
+      state.writes.push({path,body:req.data});
+      if(state.noReceipt)return setImmediate(()=>req.fail({errMsg:'request:fail timeout'}));
+      return send(0,{id});
+    }
     if(path.endsWith('/'+id)){
       if(state.hold){state.pending.push(()=>send(0,project));return;}
       return send(state.code||0,state.detail,state.message);
     }
     const data=path.endsWith('/projects')?[state.detail]:path.endsWith('/payment-plan')?{paymentPlan:null,needsRefresh:false,contractChanged:false}:
-      path.endsWith('/materials/summary')?{plans:[]}:path.endsWith('/collections')?{stages:[],records:[]}:path.endsWith('/settle-summary')?{}:[];
+      path.endsWith('/materials/summary')?(state.materials||{plans:[]}):path.endsWith('/collections')?(state.collections||{stages:[],records:[]}):path.endsWith('/settle-summary')?{}:[];
     send(0,data);
   };
   state.open=async url=>{await runtime.callWxMethod('reLaunch',{url});await flush();return runtime.currentPage();};
@@ -101,4 +112,120 @@ test('同组织换岗隔离加载和迟到响应，支持失败重试、失权�
   f.code=0;f.detail=null;await instance.refreshOnline();assert.match(instance.data.error,/工程不存在/);
   const before=f.requests.length;page=await f.open('/pages/build/record/index?view=overview');
   assert.match(await (await page.$('.eng-empty')).text(),/未指定工程/);assert.equal(f.requests.length,before);
+});
+
+const event=(action,objectId,projectId=id)=>({currentTarget:{dataset:{action,projectId,objectId}}});
+const current=()=>getCurrentPages().at(-1);
+const button=(action,objectId)=>'[data-action="'+action+'"][data-project-id="'+id+'"][data-object-id="'+objectId+'"]';
+
+test('从旧节点资金入口打开原节点材料计划，控件和提交保留同一个非当前节点',async()=>{
+  const f=await fixture();
+  f.detail={...project,nodes:[...project.nodes,{id:'803',name:'屋面',status:'PENDING'}]};
+  let screen=await f.open('/pages/build/index?projectId='+id+'&view=funding&nodeId=803');
+  assert.equal(current().data.node.id,'803');
+  await (await screen.$('[data-url="'+current().data.nodeRecordUrl+'"]')).tap();await flush();
+  assert.equal(current().data.node.id,'803');
+  screen=await f.runtime.currentPage();
+  await (await screen.$('[data-url="'+current().data.nodeMaterialUrl+'"]')).tap();await flush();
+  const page=current();screen=await f.runtime.currentPage();
+  assert.equal(page.data.form.nodeId,'803');assert.equal(page.data.node.id,'803');
+  const save=await screen.$(button('material-plan','803'));assert.ok(save);
+  await page.perform(event('material-plan','802'));
+  await page.perform(event('material-plan','803','123'));
+  page.setData({'form.nodeId':'802'});await save.tap();
+  assert.equal(f.writes.length,0);
+  page.setData({'form.nodeId':'803','form.lines':[{name:'瓦片',unit:'片',quantity:'2'}]});
+  await save.tap();await flush();
+  assert.equal(f.writes.length,1);assert.ok(f.writes[0].path.endsWith('/'+id+'/materials'));
+  assert.equal(f.writes[0].body.nodeId,'803');
+});
+
+test('精确期次与旧编码同时核对，只有原工程、原期次控件能够发起催收',async()=>{
+  const f=await fixture();
+  const term={stage:'BASE_DONE',stageId:'30',expectedCents:100,remainingCents:100};
+  f.collections={stages:[term,{...term,stage:'SIGN_AFTER',stageId:'31'}]};
+  const screen=await f.open('/pages/build/index?id='+id+'&view=collection&stage=base&installmentId=30');
+  const page=current(), save=await screen.$(button('dunning','30'));
+  assert.ok(save);assert.equal(page.data.form.stage,'BASE_DONE');
+  await page.perform(event('dunning','31'));await page.perform(event('dunning','30','123'));
+  page.setData({'form.stageId':'31'});await save.tap();
+  assert.equal(f.writes.length,0);page.setData({'form.stageId':'30'});await save.tap();
+  assert.equal(f.writes.length,1);assert.ok(f.writes[0].path.endsWith('/'+id+'/dunning'));
+  assert.equal(f.writes[0].body.stage,term.stage);
+  f.collections={stages:[{...term,stageId:'31'}]};
+  await page.refreshOnline(true);await flush();
+  assert.equal(current().data.view,'payments');assert.equal(current().data.actions.length,0);
+  await page.perform(event('dunning','30'));assert.equal(f.writes.length,1);
+});
+
+test('失效或缺失事项回同项目列表、保留筛选；刷新与显式返回不会重选或写入',async()=>{
+  const f=await fixture();
+  f.detail={...project,nodes:[...project.nodes,{id:'899',name:'已停用',status:'PENDING',active:false}]};
+  f.materials={plans:[{materialPlanId:'50',nodeId:'802',lines:[{materialId:'51',supplyId:'52',name:'瓦片',remaining:2}]}]};
+  f.collections={stages:[{stage:'BASE_DONE',expectedCents:100,remainingCents:100}]};
+  for(const [path,parent,notice,action] of [
+    ['view=node&nodeId=899','project','node','site'],
+    ['view=delay','project','node','delay'],
+    ['view=funding&nodeId=900','payments','node','dunning'],
+    ['view=materials&nodeId=','materials','node','material-plan'],
+    ['view=materials&nodeId=999','materials','node','material-plan'],
+    ['view=funds&tab=materials&planId=59','materials','material','material-adjust'],
+    ['view=material&planId=50&materialId=59&nodeId=802','materials','material','arrival'],
+    ['view=material&planId=50&homeSupply=59','materials','material','arrival'],
+    ['view=funds&tab=payments&installmentId=30&stage=base','payments','installment','dunning'],
+    ['view=collection&installmentId=&stage=base','payments','installment','dunning'],
+    ['view=collection','payments','installment','collect'],
+    ['view=material','materials','material','material-plan']
+  ]){
+    const screen=await f.open('/pages/build/index?projectId='+id+'&'+path+'&filter=在建&tag=现场');
+    const page=current();assert.equal(page.id,id,path);assert.equal(page.data.view,parent,path);
+    assert.equal(page.data.routeNotice,Hub.notices[notice],path);
+    assert.equal(page.entry.tag,'现场');assert.equal(page.entry.filter,'在建');
+    assert.equal(page.entry.tab,path.includes('tab=materials')?'materials':path.includes('tab=payments')?'payments':undefined);
+    for(const key of ['materialId','planId','homeSupply','installmentId','stage'])assert.equal(page.entry[key],undefined,path);
+    assert.equal(page.data.form.nodeId||'',path.includes('nodeId=802')?'802':'',path);
+    assert.equal(await screen.$('[bindtap="perform"]'),null,path);
+    await page.perform(event(action,'899'));
+    const before=f.requests.length;await page.refreshOnline(true);await flush();
+    assert.equal(current(),page);assert.equal(page.data.p.id,id);assert.equal(await screen.$('[bindtap="perform"]'),null);
+    const reads=f.requests.slice(before);assert.ok(reads.length>0);assert.ok(reads.every(url=>url.includes('/'+id)));
+    assert.equal(f.writes.length,0);
+    await (await screen.$('[data-url="'+page.data.projectHomeUrl+'"]')).tap();await flush();
+    assert.equal(current().data.view,'overview');assert.equal(current().data.p.id,id);
+  }
+  f.auth.savePosts([{...f.post,permissions:[]}]);
+  const denied=await f.open(Hub.url(id,'funding',{nodeId:'999'}));
+  assert.equal(current().data.p,null);assert.equal(current().data.view,'funding');
+  assert.match(current().data.error,/无权/);assert.equal(await denied.$('[bindtap="perform"]'),null);
+  await current().perform(event('material-plan','999'));assert.equal(f.writes.length,0);
+});
+
+test('历史期次无具体编号仅可查阅；原材料行只开放自己的实际动作',async()=>{
+  const f=await fixture();
+  f.collections={stages:[{stage:'BASE_DONE',expectedCents:100,remainingCents:100}]};
+  let screen=await f.open(Hub.url(id,'collection',{stage:'base'}));
+  assert.equal(current().data.form.stage,'BASE_DONE');assert.match(current().data.routeNotice,/仅供查阅/);
+  assert.equal(await screen.$('[bindtap="perform"]'),null);
+  await current().perform(event('dunning','30'));assert.equal(f.writes.length,0);
+  f.materials={plans:[{materialPlanId:'50',nodeId:'802',lines:['51','61'].map((materialId,i)=>({
+    materialId,supplyId:i?'62':'52',remaining:2,name:'原材料'+i,unit:'片',quantity:2,received:0,termsLocked:false
+  }))}]};
+  screen=await f.open(Hub.url(id,'funds',{planId:'50',materialId:'61'}));const page=current();
+  assert.ok(await screen.$(button('arrival','62')));assert.equal(page.data.form.supplyId,'62');
+  assert.deepEqual(page.data.form.lines.map(line=>line.id),['61']);
+  await page.perform(event('arrival','52'));assert.equal(f.writes.length,0);
+  page.setData({'expanded.adjust':true,'form.lines[0].adjust':'3','form.adjustReason':'现场复核'});
+  const adjust=await screen.$(button('material-adjust','62'));assert.ok(adjust);await adjust.tap();
+  assert.equal(f.writes.length,1);assert.ok(f.writes[0].path.endsWith('/engineering/materials/61'));
+  assert.equal(f.writes[0].body.quantity,3);
+});
+
+
+test('现场保存丢失回执时只提交一次，保留原工程节点和错误提示',async()=>{
+  const f=await fixture();f.noReceipt=true;
+  const screen=await f.open(Hub.url(id,'progress',{tab:'site',nodeId:'802',focus:'record'}));
+  current().setData({'form.note':'现场复核'});
+  await (await screen.$(button('site','802'))).tap();await flush();
+  assert.equal(f.writes.length,1);assert.ok(f.writes[0].path.includes('/'+id+'/'));
+  assert.equal(String(f.writes[0].body.nodeId),'802');assert.ok(current().data.error);
 });

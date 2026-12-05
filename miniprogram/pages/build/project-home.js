@@ -1,6 +1,8 @@
 const record = '/pages/build/record/index';
 const list = '/pages/build/projects/index';
-const contextKeys = ['nodeId', 'stage', 'planId', 'homeSupply', 'materialId', 'installmentId', 'tab', 'focus'];
+const contextKeys = ['nodeId', 'stage', 'planId', 'homeSupply', 'materialId', 'installmentId', 'tab', 'focus', 'filter', 'tag', 'notice'];
+const materialKeys = ['materialId','homeSupply','planId'];
+const objectKeys = ['nodeId','installmentId',...materialKeys];
 const has = (table, key) => Object.prototype.hasOwnProperty.call(table, key);
 const groups = {
   progress: {plan:'project', site:'node'},
@@ -16,7 +18,7 @@ function view(options) {
   const group = has(groups, options.view) && groups[options.view];
   let target = group ? (has(group, options.tab) ? group[options.tab] : defaults[options.view])
     : has(aliases, options.view) ? aliases[options.view] : options.view;
-  if (options.view === 'funds' && !options.tab && (options.installmentId || options.stage)) target = 'payments';
+  if (options.view === 'funds' && !options.tab && (has(options,'installmentId') || options.stage)) target = 'payments';
   if (options.view === 'progress' && !options.tab && options.nodeId) target = 'node';
   if (target === 'materials' && (options.materialId || options.planId || options.homeSupply)) target = 'material';
   if (target === 'material' && !(options.materialId || options.planId || options.homeSupply)) target = 'materials';
@@ -27,45 +29,70 @@ function view(options) {
 
 function url(id, target = 'overview', context = {}) {
   if (!id) {
-    const destination = has(destinations, target) && destinations[target];
-    return list + (destination ? '?destination=' + destination : '');
+    const destination = target==='funds' && context.tab==='payments' ? 'payments' : has(destinations, target) && destinations[target];
+    const args=[destination&&'destination='+destination,context.filter&&'filter='+encodeURIComponent(context.filter),context.tag&&'tag='+encodeURIComponent(context.tag)].filter(Boolean);
+    return list + (args.length ? '?' + args.join('&') : '');
   }
-  const query = contextKeys.filter(key => context[key]).map(key => '&' + key + '=' + encodeURIComponent(context[key])).join('');
+  const query = contextKeys.filter(key => context[key] || (objectKeys.includes(key) && has(context,key) && context[key]==='')).map(key => '&' + key + '=' + encodeURIComponent(context[key])).join('');
   return record + '?view=' + encodeURIComponent(target) + '&id=' + encodeURIComponent(id) + query;
+}
+
+const notices = {
+  node:'原施工节点缺失、已停用或已变化，请重新选择。',
+  material:'原材料或计划已变化，请从本项目重新选择。',
+  installment:'原合同期次缺少可核对的编号或已变化，请重新选择。'
+};
+function unavailable(kind, parent, nodeId) {
+  return Object.assign(Error(notices[kind]), {kind, parent, nodeId});
+}
+function fallbackUrl(id, {parent,kind,nodeId}, entry) {
+  const {tab,filter,tag}=entry;
+  return url(id,parent,{tab,filter,tag,nodeId,notice:kind});
 }
 
 // Resolve every supplied identifier against this project's authorized response.
 function item(options, target, bundle) {
+  const P=require('../../utils/platform-engineering');
+  const nodeRequired=['node','delay','funding'].includes(target);
+  const nodeScoped=nodeRequired || (['material','materials','project','start'].includes(target) && has(options,'nodeId'));
+  let nodeId='';
+  if (nodeScoped) {
+    const node=(bundle.detail.nodes||[]).find(row=>options.nodeId && String(row.id)===options.nodeId);
+    const parent=target==='funding'?'payments':['materials','material'].includes(target)?'materials':'project';
+    if(!node || !P.activeNode(node)
+      || (target==='start' && node.milestone!=='START'))throw unavailable('node',parent);
+    nodeId=String(node.id);
+  }
+  if (['material','materials'].includes(target) && materialKeys.some(key=>has(options,key) && !options[key]))throw unavailable('material','materials',nodeId||undefined);
+  if (['collection','payments'].includes(target) && has(options,'installmentId') && !options.installmentId)throw unavailable('installment','payments');
   if (target === 'material' && (options.materialId || options.homeSupply || options.planId)) {
     for (const plan of bundle.materials?.plans || []) {
+      if (plan.cancelled || !plan.materialPlanId) continue;
       if (options.planId && String(plan.materialPlanId) !== options.planId) continue;
-      if (options.nodeId && String(plan.nodeId) !== options.nodeId) continue;
+      if (nodeId && String(plan.nodeId || plan.lines?.[0]?.nodeId || '') !== nodeId) continue;
       if (!options.materialId && !options.homeSupply) return {planId:String(plan.materialPlanId)};
-      const line = (plan.lines || []).find(row => (!options.materialId || String(row.materialId) === options.materialId)
+      const line = (plan.lines || []).find(row => !row.cancelled && (!options.materialId || String(row.materialId) === options.materialId)
         && (!options.homeSupply || String(row.supplyId) === options.homeSupply));
-      if (line) return {planId:String(plan.materialPlanId), supplyId:String(line.supplyId || '')};
+      if (line?.materialId) return {planId:String(plan.materialPlanId), materialId:String(line.materialId), supplyId:String(line.supplyId || '')};
     }
-    throw Error('原材料或供货事项已变化，请返回项目核对');
+    throw unavailable('material','materials',nodeId||undefined);
   }
-  if (target === 'collection' && options.installmentId) {
-    const stages=require('../../utils/platform-engineering').stagesView(bundle.collections?.stages);
-    const sameStage=row=>row.key===options.stage||row.stage===options.stage;
-    let row=stages.find(s=>s.stageId===options.installmentId);
-    // Historical engineering terms expose only their unique stage code.
-    if(!row&&['start','base','topping','tail'].includes(options.stage)){
-      const legacy=stages.filter(sameStage);
-      if(legacy.length===1&&!legacy[0].stageId)row=legacy[0];
-    }
-    if(!row||(options.stage&&!sameStage(row)))throw Error('原合同期次已变化，请返回项目核对');
-    return {stage:row.key};
+  if (target === 'collection') {
+    const rows=P.stagesView(bundle.collections?.stages);
+    const matches=rows.filter(row=>(!options.installmentId||row.stageId===options.installmentId)
+      && (!options.stage||row.key===options.stage||row.stage===options.stage));
+    if(!(options.stage||options.installmentId)||matches.length!==1)throw unavailable('installment','payments');
+    const row=matches[0];
+    if(!row.key || rows.some(other=>other!==row && (other.key===row.key || row.stageId && row.stageId===other.stageId)))throw unavailable('installment','payments');
+    return {stage:row.key,installmentId:row.stageId,readOnly:!row.stageId};
   }
-  return {};
+  return nodeId ? {nodeId} : {};
 }
 
 function summary(data) {
   const {p, next} = data;
   const nodes = data.nodeRows || [];
-  const current = nodes.find(node => node.status !== '已完成');
+  const current = nodes.find(node => node.active!==false && node.status !== '已完成');
   const archived = p.archived || p.statusRaw === 'ARCHIVED';
   const delivered = !!p.delivery || p.statusRaw === 'DELIVERED';
   const closureTab = archived || p.settlement ? 'archive' : delivered ? 'settlement' : 'delivery';
@@ -99,4 +126,4 @@ function summary(data) {
   return {heading, action, entries, archived};
 }
 
-module.exports = {url, view, item, summary};
+module.exports = {url, view, item, summary, fallbackUrl, notices};

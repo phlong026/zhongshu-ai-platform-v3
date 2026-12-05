@@ -9,6 +9,7 @@ const id = '9007199254740993';
 const post = {userId:'17', postId:'101', orgId:'8', tenantId:'1', roleCode:'engineer', orgType:'store',
   permissions:['franchise:engineering:query','franchise:engineering:write']};
 const project = {id, name:'林先生 · 泉州乡墅', city:'泉州', floors:2, area:268, managerUserId:'17', managerName:'张工',
+  documents:[{name:'现场交底说明',fileRef:{text:'本工程原交底记录'}}],
   status:'IN_PROGRESS', preparedAt:'2026-12-01', actualStartAt:'2026-12-02',
   nodes:[{id:'801',name:'实际开工',status:'DONE',milestone:'START'}, {id:'802',name:'主体一层',status:'IN_PROGRESS'}]};
 const prefix = '/franchise/engineering/';
@@ -41,16 +42,17 @@ async function main() {
       wx.setStorageSync('zs-api-base',origin); wx.setStorageSync('zs-api-token-v1','local-hub-fixture');
       wx.setStorageSync('zs-api-post-v1',post.postId); wx.setStorageSync('zs-api-posts-v1',[post]);
     },{origin,post});
-    async function wait(selector) {
+    async function wait(selector,view) {
       for(let end=Date.now()+15000;Date.now()<end;){
         try {
           const page=await app.currentPage(), el=await page.$(selector);
-          if(el)return el;
+          if(el&&(!view||await page.data('view')===view))return el;
           const error=await page.data('error');if(error)throw Error(error);
         }catch(error){if(!error.message.includes('not on top of page stack'))throw error;}
         await sleep(150);
       }
-      throw Error('未出现 '+selector);
+      const state=await (await app.currentPage()).data();
+      throw Error('未出现 '+selector+' '+JSON.stringify({view:state.view,project:state.p?.id,node:state.node?.id,error:state.error,actions:state.actions}));
     }
     await app.reLaunch('/pages/build/projects/index');
     await (await wait('.eng-project-open')).tap();
@@ -79,10 +81,23 @@ async function main() {
     assert.equal(form.p.id,id);assert.equal(form.node.id,'802');assert.equal(form.actions[0].action,'site');
     await sleep(300);
     await app.screenshot({path:path.join(out,'field-record.png')});
+    await app.reLaunch('/pages/build/projects/index');
+    await (await wait('.eng-project-open')).tap();
+    await wait('.hub-entry','overview');
+    const entries=await (await app.currentPage()).$$('.hub-entry');
+    await entries[2].tap();
+    await wait('button.eng-row','documents');
+    const documents=await (await app.currentPage()).data();
+    assert.equal(documents.view,'documents');assert.equal(documents.p.id,id);
+    assert.equal(documents.docs[0].file.text,'本工程原交底记录');
+    await (await wait('button.eng-row')).tap();
+    await (await app.currentPage()).waitFor(async()=>!!await (await app.currentPage()).data('samplePreview'));
+    const preview=await (await app.currentPage()).data('samplePreview');
+    assert.equal(preview.text,'本工程原交底记录');
     const result={model:info.model,width:info.windowWidth,height:info.windowHeight,sdk:info.SDKVersion,
       runtime:info.platform,fixture:origin,role:post.roleCode,projectId:id,home:home.path,fieldForm:state.hub.action.url,
       entries:state.hub.entries.map(({label},i)=>({label,top:bounds[0][i].top,bottom:bounds[0][i].bottom})),barTop,
-      routes:touched};
+      documents:{projectId:documents.p.id,view:documents.view,preview:preview.text},routes:touched};
     await fs.writeFile(path.join(out,'result.json'),JSON.stringify(result,null,2)+'\n');
     console.log(JSON.stringify(result));
   } finally {
