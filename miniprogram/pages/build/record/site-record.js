@@ -19,6 +19,15 @@ function scope(page, http) {
     ? identity + ':' + page.id + ':' + page.data.node.id : '';
 }
 
+function writeScope(page, http, node) {
+  const current = scope(page, http);
+  if (current) return current;
+  const identity = String(page.__identity || '');
+  return page.data.view === 'node' && page.id && node?.id && page.data.node?.id === node.id
+    && identity && identity.split(':')[0] === String(http.currentPostId())
+    ? identity + ':' + page.id + ':' + node.id : '';
+}
+
 function store(http) {
   if (!byClient.has(http)) byClient.set(http, new Map());
   const entries = byClient.get(http);
@@ -79,10 +88,11 @@ function reconcile(page, data, detail, http) {
   Object.assign(data, blankState);
   const records = Array.isArray(data.siteRecords) ? data.siteRecords : [];
   if (!ticket) return;
-  if (!ticket.permitted || ticket.page !== page) {
-    ticket.page = page;
-    ticket.permitted = data.own && data.actions.some(action => action.action === 'site');
-  }
+  ticket.page = page;
+  const hasSiteAction = data.actions.some(action => action.action === 'site');
+  const retained = (ticket.state === 'unknown' || ticket.state === 'sending') && !data.actions.length;
+  if (!retained) ticket.authorized = data.own && hasSiteAction;
+  ticket.permitted = data.own && ticket.authorized && (hasSiteAction || retained);
   if (ticket.state === 'failed') {
     store(http).delete(ticket.scope);
     if (ticket.permitted) {
@@ -92,18 +102,20 @@ function reconcile(page, data, detail, http) {
     data.error = ticket.error;
     return;
   }
-  const authoritative = ticket.state === 'saved' && ticket.recordId != null && String(ticket.recordId) !== ''
+  const uncertain = ticket.state === 'unknown';
+  const authoritative = (ticket.state === 'saved' || uncertain) && ticket.recordId != null && String(ticket.recordId) !== ''
     ? String(ticket.recordId) : '';
   if (authoritative && !records.some(row => String(row.id) === authoritative)) {
     data.siteRecords = [...records, {
       id: authoritative,
-      nodeId: ticket.nodeId,
+      node_id: ticket.nodeId,
+      uncertain,
       note: ticket.body?.note || '',
       date: ticket.body?.occurredAt || '',
       completion: false,
       files: (ticket.body?.fileAssetIds || []).map(assetId => ({ assetId })),
       corrections: [],
-      canCorrect: data.own && !data.p?.delivery
+      canCorrect: ticket.state === 'saved' && data.own && !data.p?.delivery
     }];
   }
   lockView(data, ticket);
@@ -121,14 +133,13 @@ function begin(page, http, api, form, node, writeScope) {
   const key = writeScope || page.__siteContext || scope(page, http), entries = store(http);
   if (!key || page.__disposed || page.__inactive || entries.has(key) || !page.data.own ||
       !page.data.actions.some(action => action.action === 'site')) return;
-  let draftFiles;
-  try { draftFiles = files(form); } catch (error) { return page.fail(error.message); }
+  try { files(form); } catch (error) { return page.fail(error.message); }
   const ticket = {
     scope: key, projectId: String(page.id), nodeId: String(node?.id || page.data.node.id),
     authorization: authorization(http), page, key: 'eng-site-' + Date.now() + '-' + Math.floor(Math.random() * 1e8),
     draft: { date: form.date || '', note: form.note || '', file: form.file ? { ...form.file } : null,
       files: form.files ? form.files.map(row => ({ ...row })) : [] },
-    body: null, permitted: true, state: 'sending'
+    body: null, permitted: true, authorized: true, state: 'sending'
   };
   entries.set(key, ticket);
   page.__siteContext = key;
@@ -173,16 +184,36 @@ async function send(ticket, entries, http, api) {
   } catch (error) {
     if (!current()) return;
     const code = Number(error?.code ?? error?.data?.code);
-    const uncertain = ticket.body && (!Number.isFinite(code) || code <= 0 || (code >= 500 && code < 600) || code === 1099000000);
+    const uncertain = ticket.body && (!Number.isFinite(code) || code < 0 || code === 0
+      || (code >= 500 && code < 600) || code === 1099000000);
     ticket.state = uncertain || code === 409 ? 'unknown' : 'failed';
     ticket.error = error?.msg || error?.message || '现场记录未保存，请核对';
   } finally {
     const page = ticket.page;
     if (current() && page) {
       if (ticket.state === 'unknown') {
-        page.setData({ busy: false, error: '现场回执待核对，请使用原记录重试', siteSaveState: 'unknown', siteCanRetry: ticket.permitted });
+        const candidate = ticket.recordId != null && String(ticket.recordId) !== ''
+          && String(page.id) === ticket.projectId && String(page.data.node?.id) === ticket.nodeId;
+        const records = candidate && Array.isArray(page.data.siteRecords) ? page.data.siteRecords : [];
+        const authoritative = candidate ? String(ticket.recordId) : '';
+        page.setData({ busy: false, error: '现场回执待核对，请使用原记录重试', siteSaveState: 'unknown', siteCanRetry: ticket.permitted,
+          ...(authoritative && !records.some(row => String(row.id) === authoritative) ? { siteRecords: [...records, {
+            id: authoritative, node_id: ticket.nodeId, uncertain: true,
+            note: ticket.body?.note || '', date: ticket.body?.occurredAt || '', completion: false,
+            files: (ticket.body?.fileAssetIds || []).map(assetId => ({ assetId })), corrections: [], canCorrect: false
+          }] } : {}) });
       } else {
-        if (visible(page, ticket, http)) await page.refreshOnline(ticket.state === 'saved');
+        if (ticket.state === 'saved' && visible(page, ticket, http)) {
+          const records = Array.isArray(page.data.siteRecords) ? page.data.siteRecords : [];
+          const authoritative = String(ticket.recordId || '');
+          page.setData({ busy: false, siteSaveState: 'saved', siteCanRetry: false,
+            siteRecords: authoritative && !records.some(row => String(row.id) === authoritative) ? [...records, {
+              id: authoritative, node_id: ticket.nodeId, note: ticket.body?.note || '',
+              date: ticket.body?.occurredAt || '', completion: false,
+              files: (ticket.body?.fileAssetIds || []).map(assetId => ({ assetId })), corrections: [],
+              canCorrect: page.data.own && !page.data.p?.delivery
+            }] : records });
+        } else if (visible(page, ticket, http)) await page.refreshOnline(ticket.state === 'saved');
         else if (ticket.state === 'saved') { page.__inactive = false; await page.refreshOnline(true); }
         else page.setData({ busy: false, siteSaveState: ticket.state });
       }
@@ -190,4 +221,4 @@ async function send(ticket, entries, http, api) {
   }
 }
 
-module.exports = { scope, authorization, enter, reconcile, readFailed, begin, retry, hide };
+module.exports = { scope, writeScope, authorization, enter, reconcile, readFailed, begin, retry, hide };

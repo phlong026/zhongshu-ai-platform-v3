@@ -763,7 +763,13 @@ function recordView(bundle, ctx) {
       fields = [viewField('date', '节点完成日期', 'date'), viewField('note', '节点完成情况', 'textarea'),
         viewField('file', '节点完成凭据（jpg/png/pdf）', 'file')];
       // R2 P1-4：现场记录创建恢复（多张照片，perform site→api.site.create）
-      actions = [{ action: 'node', label: '标记节点完成' }, { action: 'site', label: '留存现场照片' }];
+      if (view === 'node' && opts.siteEntry && !archived) {
+        fields = [viewField('date', '记录日期', 'date'), viewField('note', '现场说明', 'textarea'),
+          viewField('file', '现场凭据（jpg/png）', 'file')];
+        actions = [{ action: 'site', label: '保存现场记录' }];
+      } else {
+        actions = [{ action: 'node', label: '标记节点完成' }, { action: 'site', label: '留存现场照片' }];
+      }
     } else if (effectiveOwn && !delivery && node.status === '已完成') {
       // 完成态只使用明确保留/替换原凭据的更正表单，不能再展示无目标的通用上传控件。
       actions = [{ action: 'node-correct', label: '更正节点记录' }];
@@ -947,7 +953,7 @@ function recordView(bundle, ctx) {
     paceOverdue: nodes.filter(n => n.status !== '已完成' && n.deviationDays>0).length,
     stage, stageText: p.stageText, partLabel: part?.name || (stage === 'base' ? '基础完成后期款'
       : stage === 'topping' ? '封顶后期款' : stage === 'tail' ? '交付尾款' : '签约后期款'),
-    own, canPay: false, finance: financeRole,
+    canPay: false, finance: financeRole,
     canAdjust: own && !delivery && !!plan && !plan.cancelled && plan.lines.some(line=>!line.locked),
     canTerms: (opts.termsRole == null ? financeRole : !!opts.termsRole) && !archived && !!plan && !plan.cancelled && plan.lines.some(l => l.termsEditable),
     own: effectiveOwn,

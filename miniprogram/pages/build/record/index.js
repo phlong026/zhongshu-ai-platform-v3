@@ -279,7 +279,7 @@ Page({
       if(this.data.routeNotice&&!selected.nodeId){data.node=null;data.form.nodeId='';}
     }
     this.__writeTarget={...selected,project:id,scope,view,readOnly:routeReadOnly};
-    data.writeObject=selected.installmentId||selected.supplyId||selected.materialId||selected.planId||selected.nodeId||'';
+    data.writeObject=String(selected.installmentId||selected.supplyId||selected.materialId||selected.planId||selected.nodeId||'');
     if(view==='overview'){data.hub=Hub.summary(data);data.engineeringTabs=engineering;}
     data.siteEntry=view==='node'&&this.entry?.focus==='record';
     if(data.siteEntry){
@@ -328,7 +328,7 @@ Page({
     if(error)return this.fail(error);
    }
    if(action==='start')return StartRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form);
-  const originalWriteScope=SiteRecord.scope(this,require('../../../api/http'));
+  const originalWriteScope=typeof SiteRecord.writeScope==="function"&&SiteRecord.writeScope(this,require('../../../api/http'),node||this.data.node);
   if(action==='site')return SiteRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form,node||this.data.node,originalWriteScope);
    if(action==='delay')return Delay.save(this,f||this.data.form,node||this.data.node);
    if(action==='expense-register')return this.saveExpense(f||this.data.form);

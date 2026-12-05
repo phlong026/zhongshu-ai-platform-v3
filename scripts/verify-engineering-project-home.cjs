@@ -168,12 +168,13 @@ const project = {id,name:'林宅',status:'IN_PROGRESS',managerUserId:'7',prepare
   nodes:[{id:'801',name:'开工',status:'DONE',milestone:'START'}, {id:'802',name:'主体一层',status:'IN_PROGRESS'}]};
 const flush = async () => {for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
 async function fixture() {
-  const runtime=await connect({lifecycles:true}), auth=require('../miniprogram/api/auth');
+  const runtime=await connect({lifecycles:true}), auth=require('../miniprogram/api/auth'), http=require('../miniprogram/api/http');
   const post={postId:'91',userId:'7',orgId:'19',orgType:'store',roleCode:'engineer',
     permissions:['franchise:engineering:query','franchise:engineering:write']};
   auth.saveLogin({accessToken:'project-home-test',userId:'7'});auth.savePosts([post]);auth.switchPost(post.postId);
+  const baseGeneration=http.sessionGeneration();
   const state={detail:{...project},post,runtime,auth,requests:[],writes:[],pending:[]};
-  wx.getFileSystemManager=()=>({readFile:({success})=>success({data:'Zm9v'}),statSync:()=>({size:3})});
+  wx.getFileSystemManager=()=>({readFile:({success})=>success({data:'/9j/4AAQ'}),statSync:()=>({size:6})});
   wx.base64ToArrayBuffer=data=>Buffer.from(data,'base64');
   const request=wx.request;
   wx.request=req=>{
@@ -183,14 +184,14 @@ async function fixture() {
     if(path.endsWith('/upload-tickets'))return send(0,{assetId:'asset-1',uploadUrl:'https://upload.verify.test/site'});
     if(path.endsWith('/assets/asset-1/complete'))return send(0,{uploadStatus:'ACCEPTED'});
     if(req.url==='https://upload.verify.test/site')return send(0,{});
+    if(path==='/admin-api/franchise/engineering/'+id){
+      if(state.hold){state.pending.push(()=>send(0,project));return;}
+      return send(state.code||0,state.detail,state.message);
+    }
     if(req.method && req.method!=='GET'){
       state.writes.push({path,body:req.data});
       if(state.noReceipt)return setImmediate(()=>req.fail({errMsg:'request:fail timeout'}));
       return send(0,{id});
-    }
-    if(path.endsWith('/'+id)){
-      if(state.hold){state.pending.push(()=>send(0,project));return;}
-      return send(state.code||0,state.detail,state.message);
     }
     const other=state.otherProjects?.find(project=>path.endsWith('/'+project.id));
     if(other)return send(0,other);
@@ -199,6 +200,7 @@ async function fixture() {
     send(0,data);
   };
   state.open=async url=>{await runtime.callWxMethod('reLaunch',{url});await flush();return runtime.currentPage();};
+  state.page=async (page,url)=>{page.__identity=String(http.currentPostId())+':'+baseGeneration;page.__recordScope=http.sessionGeneration()+'|'+url;await page.onShow();await flush();return page;};
   return state;
 }
 
@@ -420,7 +422,8 @@ test('历史期次无具体编号仅可查阅；原材料行只开放自己的�
 test('现场保存丢失回执时只提交一次，保留原工程节点和错误提示',async()=>{
   const f=await fixture();f.noReceipt=true;
   const screen=await f.open(Hub.url(id,'progress',{tab:'site',nodeId:'802',focus:'record'}));
-  current().setData({'form.note':'现场复核'});
+  current().setData({'form.note':'现场复核','form.date':'2026-12-05',
+    'form.file':{name:'site.jpg',path:'/tmp/site.jpg'},'form.files':[{name:'site.jpg',path:'/tmp/site.jpg'}]});
   await (await screen.$(button('site','802'))).tap();await flush();
   assert.equal(f.writes.length,1);assert.ok(f.writes[0].path.includes('/'+id+'/'));
   assert.equal(String(f.writes[0].body.nodeId),'802');assert.ok(current().data.error);
@@ -500,6 +503,8 @@ test('site save distinguishes success, retryable failure, and uncertain receipts
   f.detail=detail;
   await f.open('/pages/build/record/index?view=node&id='+id+'&nodeId=802');
   const page=getCurrentPages().at(-1);
+  page.__identity='91:10';
+  page.__recordScope=page.recordScope().replace('[20,','[10,');
   page.data.form=form;
   const submit=page.perform({currentTarget:{dataset:{action:'site'}}});
   await Promise.resolve();
