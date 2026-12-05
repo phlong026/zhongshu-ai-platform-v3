@@ -6,7 +6,9 @@ Page({
  onLoad(o={}){this.entry=o;this.openDestination();},
  openDestination(){
   const o=this.entry||{};
-  const target=Hub.url(o.id || o.projectId, o.id || o.projectId ? Hub.view(o) : o.view, o);
+  const project=o.id||o.projectId;
+  const view=project&&!['material','collection'].includes(o.view)?Hub.view(o):o.view;
+  const target=Hub.url(project,view,o);
   const url=P.online()?target:'/pages/account/index?view=login&return='+encodeURIComponent(target);
   this.setData({failed:false});
   wx.redirectTo({url,fail:()=>this.setData({failed:true})});

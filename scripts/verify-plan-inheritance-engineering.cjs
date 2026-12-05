@@ -50,7 +50,7 @@ function harness(view = 'prepare', overrides = {}) {
     },
     uploadVoucher: async (...args) => { calls.push(['upload', ...args]); return overrides.upload ? overrides.upload(...args) : '900719925474099995'; }
   };
-  const wx = { showToast: value => calls.push(['toast', value]), getStorageSync: () => '', getSystemInfoSync: () => ({}) };
+  const wx = { redirectTo: ({url})=>calls.push(['redirect',url]), showToast: value => calls.push(['toast', value]), getStorageSync: () => '', getSystemInfoSync: () => ({}) };
   global.wx = wx;
   const P = moduleAt('miniprogram/utils/platform-engineering.js', { '../api/franchise/engineering': api, '../api/http': http }, wx);
   const Payments = moduleAt('miniprogram/pages/build/payment-plan.js', { '../../api/http': http, '../../api/franchise/engineering': api }, wx);
@@ -418,7 +418,7 @@ test('工程收款/催收保持真实稳定key及服务端名称，任意节点�
   assert.deepEqual(h.calls.filter(c => c[0] === 'collect').map(c => c[2].stage), ['STAGE_123','tail']);
   await assert.rejects(h.P.perform('collect','100',{amount:'1'},null,'empty'), /付款节点/);
   h.page.stage = 'unknown'; h.page.initialized = false; await h.page.refreshOnline(true);
-  assert.equal(h.page.data.actions.length, 0); assert.match(h.page.data.partLabel, /不存在/);
+  assert.equal(h.page.data.actions.length, 0); assert.match(h.calls.find(c=>c[0]==='redirect')[1], /view=payments&id=100&notice=installment/);
 });
 
 test('未触发施工条件的节点不得催收，旧基础/封顶深链仍指向原期次', async () => {
@@ -427,8 +427,8 @@ test('未触发施工条件的节点不得催收，旧基础/封顶深链仍指�
   const legacy = h.P.stagesView([{ stage:'BASE_DONE',label:'原基础期款',expectedCents:100,remainingCents:100 },{stage:'CAP_DONE',expectedCents:200,remainingCents:200}]);
   assert.deepEqual(clone(legacy.map(r=>[r.stage,r.key])), [['base','BASE_DONE'],['topping','CAP_DONE']]);
   h.bundle.collections.stages = [{ stage:'BASE_DONE',label:'原基础期款',expectedCents:100,confirmedCents:0,remainingCents:100 }];
-  h.page.stage = 'base'; await h.page.refreshOnline(true); assert.equal(h.page.data.form.stage,'BASE_DONE');
-  await h.page.perform(tap('dunning')); assert.equal(h.calls.find(c=>c[0]==='dunning')[2],'BASE_DONE');
+  h.page.onLoad({id:'100',view:'collection',stage:'base'}); await h.page.refreshOnline(true); assert.equal(h.page.data.form.stage,'BASE_DONE');
+  assert.equal(h.page.data.actions.length,0); await h.page.perform(tap('dunning')); assert.equal(h.calls.some(c=>c[0]==='dunning'),false);
 });
 
 test('旧收款链接缺少期次时打开原款项列表，明确期次保持原链接', () => {
@@ -487,4 +487,21 @@ test('稳定CAP_DONE深链仍保留原封顶收款门槛，不因URL改为key绕
   Object.assign(h.bundle.detail.nodes[1], { milestone: 'TOPPING', status: 'DONE' });
   data = h.P.recordView(h.bundle, { view: 'collection', stage: 'CAP_DONE', financeRole: true, today: '2026-11-25' });
   assert.equal(data.actions[0].action, 'collect'); assert.equal(data.form.stage, 'CAP_DONE');
+});
+
+test('财务从具体期次登记时，控件、上传和收款正文均核对同一工程及期次', async () => {
+  const h=harness('collection'), target=h.bundle.collections.stages[1];
+  h.switchSession('finance');
+  h.page.onLoad({id:'100',view:'collection',installmentId:target.stageId,stage:target.stage});
+  await h.open();
+  const save=h.nodes().find(node=>node.attrs?.['data-action']==='collect');
+  assert.equal(save.attrs['data-project-id'],'100');assert.equal(save.attrs['data-object-id'],target.stageId);
+  Object.assign(h.page.data.form,{amount:'1',file:{path:'/proof.pdf'},transaction:'同一期收款'});
+  const submit=(projectId,objectId)=>h.page.perform({currentTarget:{dataset:{action:'collect',projectId,objectId}}});
+  await submit('100',h.bundle.collections.stages[0].stageId);await submit('99',target.stageId);
+  assert.ok(!h.calls.some(c=>['upload','collect'].includes(c[0])));
+  await submit('100',target.stageId);
+  const calls=h.calls.filter(c=>c[0]==='collect');
+  assert.equal(calls.length,1);assert.equal(calls[0][1],'100');assert.equal(calls[0][2].stageId,target.stageId);
+  assert.equal(calls[0][2].stage,target.stage);assert.equal(calls[0][2].planVersion,target.planVersion);
 });
