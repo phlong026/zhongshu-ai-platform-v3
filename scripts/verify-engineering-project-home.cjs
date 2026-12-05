@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const Hub = require('../miniprogram/pages/build/project-home');
 const MaterialFlow = require('../miniprogram/pages/build/material-flow/entry');
 const P = require('../miniprogram/utils/platform-engineering');
+const {createRequire} = require('module');
+const path = require('path');
 const {connect} = require('./role-page-runtime.cjs');
 
 const id = '9007199254740993';
@@ -416,6 +418,109 @@ test('现场保存丢失回执时只提交一次，保留原工程节点和错�
   await (await screen.$(button('site','802'))).tap();await flush();
   assert.equal(f.writes.length,1);assert.ok(f.writes[0].path.includes('/'+id+'/'));
   assert.equal(String(f.writes[0].body.nodeId),'802');assert.ok(current().data.error);
+});
+
+test('progress plan and site tabs share one project while preserving explicit node context', () => {
+  assert.equal(Hub.view({view:'progress', tab:'plan'}), 'project');
+  assert.equal(Hub.view({view:'progress', tab:'site'}), 'node');
+  const route = Hub.url(id, 'progress', {tab:'site', nodeId:'802', focus:'record'});
+  assert.equal(route, '/pages/build/record/index?view=progress&id='+id+'&nodeId=802&tab=site&focus=record');
+});
+
+test('ordinary and completion records keep one authoritative ID for node and site readback', () => {
+  const P = require('../miniprogram/utils/platform-engineering');
+  const bundle = {detail:{id, managerUserId:'7', assignedEngineerUserId:'7', actualStartAt:'2026-11-29',
+    nodes:[{id:'801',nodeIndex:0,name:'开工',status:'DONE',milestone:'START',completedAt:'2026-11-29'},
+      {id:'802',nodeIndex:1,name:'主体一层',status:'IN_PROGRESS'}],
+    siteRecords:[{id:'6001',node_id:'801',completion:false,occurred_at:'2026-11-30',note:'普通现场记录',file_asset_ids:'[]',corrections:'[]'},
+      {id:'6002',node_id:'801',completion:true,occurred_at:'2026-11-29',note:'开工完成',file_asset_ids:'["7001"]',corrections:'[]'}]},
+    collections:{stages:[]}, materials:{plans:[]}, settle:{}, followups:[]};
+  const own = {writeRole:true, userId:'7'};
+  const node = P.recordView(bundle, {...own, view:'node', nodeId:'801'});
+  const site = P.recordView(bundle, {...own, view:'progress', tab:'site', nodeId:'801'});
+  assert.deepEqual(node.inspections.map(r=>r.id), ['6002']);
+  assert.deepEqual(node.siteRecords.map(r=>r.id), ['6001','6002']);
+  assert.equal(site.node.id, '801');
+  assert.deepEqual(site.siteRecords.map(r=>r.id), ['6001','6002']);
+  assert.ok(site.nodeRows.every(row=>row.id));
+});
+
+test('record gate names missing supplies and links to the matching supply task', () => {
+  const P = require('../miniprogram/utils/platform-engineering');
+  const bundle = {detail:{id, managerUserId:'7', assignedEngineerUserId:'7', actualStartAt:'2026-11-29',
+    nodes:[{id:'802',nodeIndex:1,name:'主体一层',status:'IN_PROGRESS'}]},
+    collections:{stages:[]}, settle:{}, followups:[],
+    materials:{plans:[{materialPlanId:'20',nodeId:'802',arrival:'部分到货',
+      lines:[{materialId:'21',supplyId:'22',name:'商品混凝土 C30',quantity:35,remaining:29,unit:'m³',cancelled:false,supplier:'供应商'}]}]}};
+  const view = P.recordView(bundle, {view:'node', nodeId:'802', writeRole:true, userId:'7'});
+  assert.equal(view.actions.map(row=>row.action).includes('node'), true);
+  assert.deepEqual(view.materialGate.missing, [{supplyId:'22', label:'商品混凝土 C30 · 尚缺 29m³',
+    url:'/pages/build/record/index?id='+id+'&view=material&planId=20&homeSupply=22'}]);
+  assert.equal(view.materialGate.url, '/pages/build/record/index?id='+id+'&view=material&planId=20&homeSupply=22');
+});
+
+test('archive read-only context does not expose completion or record actions', () => {
+  const P = require('../miniprogram/utils/platform-engineering');
+  const bundle = {detail:{id, status:'ARCHIVED', closure:{archivedAt:'2026-12-01'}, managerUserId:'7',
+    assignedEngineerUserId:'7', actualStartAt:'2026-11-29',
+    nodes:[{id:'802',nodeIndex:1,name:'主体一层',status:'IN_PROGRESS'}]}, collections:{stages:[]},
+    materials:{plans:[]}, settle:{}, followups:[]};
+  const view = P.recordView(bundle, {view:'node', nodeId:'802', writeRole:true, userId:'7'});
+  assert.equal(view.own, false);
+  assert.deepEqual(view.actions, []);
+  assert.deepEqual(view.materialGate.missing, []);
+});
+
+test('site save distinguishes success, retryable failure, and uncertain receipts without a new command', async () => {
+  const f=await fixture();
+  const pageRequire=createRequire(path.join(__dirname,'../miniprogram/pages/build/record/index.js'));
+  const engineering=pageRequire('../../../../miniprogram/api/franchise/engineering');
+  const bundle={detail:{id,managerUserId:'7',assignedEngineerUserId:'7',actualStartAt:'2026-11-29',
+    nodes:[{id:'802',nodeIndex:1,name:'主体一层',status:'IN_PROGRESS'}],
+    siteRecords:[{id:'6000',node_id:'802',completion:false,occurred_at:'2026-12-04',note:'旧记录',file_asset_ids:'[]',corrections:'[]'}]},
+    collections:{stages:[]},materials:{plans:[]},settle:{},followups:[]};
+  const commands=[],uploads=[],pending=[];let mode='ready';
+  const form={date:'2026-12-05',note:'现场事实',file:{name:'site.jpg',path:'/tmp/site.jpg'},
+    files:[{name:'site.jpg',path:'/tmp/site.jpg'}]};
+  const previousUpload=engineering.uploadVoucher,previousCreate=engineering.site.create;
+  engineering.uploadVoucher=async()=>{uploads.push('site.jpg');return '7002';};
+  engineering.site.create=(...args)=>{commands.push(args);if(mode==='ready'){let reply;const held=new Promise(resolve=>{reply=resolve;});pending.push(reply);return held;}
+    if(mode==='failed')return Promise.reject({code:1115000000,msg:'工程暂不可用'});
+    if(mode==='conflict')return Promise.reject({code:409,msg:'该现场记录已保存，请刷新核对'});
+    return Promise.resolve({id:'7001'});};
+  const runtime=f.runtime;
+  const detail={...project,actualStartAt:'2026-11-29',
+    siteRecords:[{id:'6000',node_id:'802',completion:false,occurred_at:'2026-12-04',note:'旧记录',file_asset_ids:'[]',corrections:'[]'}]};
+  f.detail=detail;
+  await f.open('/pages/build/record/index?view=node&id='+id+'&nodeId=802');
+  const page=getCurrentPages().at(-1);
+  page.data.form=form;
+  const submit=page.perform({currentTarget:{dataset:{action:'site'}}});
+  await Promise.resolve();
+  assert.equal(page.__siteContext,'91:10:'+page.id+':802');
+  for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(page.data.siteSaveState,'sending');
+  assert.equal(commands.length,1);
+  page.onHide();for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(page.__inactive,true);
+  page.onShow();for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(page.data.siteSaveState,'sending');
+  const duplicate=page.perform({currentTarget:{dataset:{action:'site'}}});
+  for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(commands.length,1);
+  mode='failed';page.__inactive=true;pending.splice(0).forEach(resolve=>resolve({id:'7001',uncertain:true}));await Promise.all([submit,duplicate]);
+  assert.equal(page.data.siteSaveState,'unknown');
+  const firstKey=commands[0][5];
+  mode='conflict';await page.retrySite();for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual([...new Set(commands.map(row=>row[5]))],[firstKey]);
+  mode='ready';page.__inactive=false;const saved=page.retrySite();
+  await new Promise(resolve=>setImmediate(resolve));
+  for(let i=0;i<50;i++)await new Promise(resolve=>setImmediate(resolve));
+  await Promise.race([saved,new Promise(resolve=>setImmediate(resolve))]);
+  assert.deepEqual([...new Set(commands.map(row=>row[5]))],[firstKey]);
+  page.__inactive=false;for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(page.data.siteRecords.at(-1).id,'7001');
+  engineering.uploadVoucher=previousUpload;engineering.site.create=previousCreate;
 });
 test('项目列表验收及只带项目的旧现场进入本工程节点，显式节点不改选',async()=>{
   const f=await fixture();
