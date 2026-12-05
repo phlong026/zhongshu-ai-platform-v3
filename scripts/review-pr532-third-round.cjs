@@ -50,7 +50,13 @@ async function fixture() {
       state.commands.push({key,body:req.data});
       let row = state.ledger.get(key);
       if (!row) {
-        row = {id:String(8000+state.ledger.size),node_id:req.data.nodeId,note:state.trimServerNotes ? req.data.note.trim() : req.data.note,
+        if (state.concurrent && !state.concurrentAdded) {
+          state.concurrentAdded = true;
+          state.ledger.set('seed-7999',{id:'7999',node_id:'802',note:'同一说明',occurred_at:'2026-12-05',
+            file_asset_ids:'["7002"]',completion:false,corrections:'[]'});
+        }
+        row = {id:state.firstRecordId && state.commands.length===1 ? state.firstRecordId : String(8000+state.ledger.size),
+          node_id:req.data.nodeId,note:state.trimServerNotes ? req.data.note.trim() : req.data.note,
           occurred_at:req.data.occurredAt,file_asset_ids:JSON.stringify(req.data.fileAssetIds),completion:false,corrections:'[]'};
         state.ledger.set(key,row);
       }
@@ -58,13 +64,26 @@ async function fixture() {
       if (state.mode==='conflict') return reply(null,409,'原记录回查暂未完成');
       if (state.mode==='candidate') return reply({id:row.id,uncertain:true});
       if (state.mode==='deferred') { state.hold.push(() => reply({id:row.id})); return; }
-      if (state.mode==='backend') return reply({records:{records:[...state.ledger.values()].sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at) || (state.reverseTies ? Number(b.id)-Number(a.id) : 0)).map(record=>({
+      const backendResult=()=>({records:{records:[...state.ledger.values()].sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at)
+        || (state.reverseTies ? Number(b.id)-Number(a.id) : 0)).map(record=>({
         id:record.id,nodeId:record.node_id,note:record.note,occurredAt:record.occurred_at,
         fileAssetIds:record.file_asset_ids,completion:record.completion,corrections:record.corrections}))}});
+      if (state.mode==='backend-frozen-deferred') {
+        const snapshot=backendResult();
+        state.hold.push(() => reply(snapshot));
+        return;
+      }
+      if (state.mode==='backend-deferred-uncertain') {
+        state.hold.push(() => reply({...backendResult(),uncertain:true,recordId:row.id}));
+        return;
+      }
+      if (state.mode==='backend') {
+        return state.createdId ? reply({createdId:row.id,...backendResult()}) : reply(backendResult());
+      }
       return reply({id:row.id});
     }
     if (pathname===projectRoot || pathname===projectRoot+'/site-records') {
-      if (state.denyOtherOrg && auth.currentApiPost()?.orgId !== post.orgId) return reply(null,1115000000,'工程不存在或无权查看');
+      if (state.rejectDetail || (state.denyOtherOrg && auth.currentApiPost()?.orgId !== post.orgId)) return reply(null,1115000000,'工程不存在或无权查看');
       const siteRecords = state.hideReadback ? [] : [...state.ledger.values()].sort((a,b)=>
         b.occurred_at.localeCompare(a.occurred_at) || Number(b.id)-Number(a.id));
       return reply(pathname===projectRoot ? {...state.detail,siteRecords} : {records:siteRecords});
@@ -523,5 +542,133 @@ test('详情暂未回显已有同说明记录时，保存回执不能把新凭�
   await draft(screen,'同一说明');await submit(screen);
   assert.equal(f.ledger.size,2);
   const wrongRow=current().data.siteRecords.some(row=>row.id==='7999' && row.files[0]?.assetId==='7100');
-  assert.deepEqual({newRow:current().data.siteRecords.some(row=>row.id==='8001' && row.files[0]?.assetId==='7100'),wrongRow},{newRow:true,wrongRow:false});
+  assert.deepEqual({newRow:current().data.siteRecords.some(row=>row.id==='8001' && row.files[0]?.assetId==='7100'),wrongRow,
+    state:current().data.siteSaveState,retry:!!await screen.$(retrySelector),error:current().data.error},
+    {newRow:true,wrongRow:false,state:'',retry:false,error:''});
+});
+
+test('并发同内容不同凭据时按原始凭据指纹归属',async()=>{
+  const f=await fixture();
+  f.mode='backend';f.concurrent=true;f.reverseTies=true;
+  f.ledger.set('seed-7998',{id:'7998',node_id:'802',note:'同一说明',occurred_at:'2026-12-05',
+    file_asset_ids:'["7001"]',completion:false,corrections:'[]'});
+  let screen=await f.open();
+  await draft(screen,'同一说明');await submit(screen);
+  const own=[...f.ledger.values()].find(row=>row.id==='8002');
+  assert.ok(own);
+  assert.deepEqual(current().data.siteRecords.map(row=>[row.id,row.files[0]?.assetId]),
+    [['8002','7100'],['7999','7002'],['7998','7001']]);
+  assert.deepEqual({state:current().data.siteSaveState,retry:!!await screen.$(retrySelector),
+    error:current().data.error,commands:f.commands.length},
+    {state:'',retry:false,error:'',commands:1});
+});
+
+test('后端 createdId 可在并发同内容中可靠回显原请求记录',async()=>{
+  const f=await fixture();
+  f.mode='backend';f.concurrent=true;f.createdId=true;f.reverseTies=true;
+  f.ledger.set('seed-7998',{id:'7998',node_id:'802',note:'同一说明',occurred_at:'2026-12-05',
+    file_asset_ids:'["7001"]',completion:false,corrections:'[]'});
+  const screen=await f.open();
+  await draft(screen,'同一说明');await submit(screen);
+  assert.equal(f.commands.length,1);
+  assert.deepEqual(current().data.siteRecords.map(row=>[row.id,row.files[0]?.assetId]),
+    [['8002','7100'],['7999','7002'],['7998','7001']]);
+  assert.deepEqual({state:current().data.siteSaveState,save:!!await screen.$(saveSelector),retry:!!await screen.$(retrySelector)},
+    {state:'',save:true,retry:false});
+});
+
+function authorityPair(page) {
+  return Object.fromEntries(page.data.siteRecords.map(row=>[row.id,row.files.map(file=>file.assetId)]));
+}
+
+test('回执列表按原始凭据指纹归属并逐行回显各自凭据',async()=>{
+  const f=await fixture();
+  f.firstRecordId='8000';f.mode='backend';
+  let screen=await f.open();
+  await draft(screen,'同一说明');
+  await submit(screen);
+  f.ledger.set('authorized-other-command',{
+    id:'8001',node_id:'802',note:'同一说明',occurred_at:'2026-12-05',
+    file_asset_ids:'["7002"]',completion:false,corrections:'[]'
+  });
+  const expected={'8000':['7100'],'8001':['7002']};
+  for(const url of [Hub.url(f.id,'node',{nodeId:'802'}),f.url]) {
+    screen=await f.open(url);
+    assert.deepEqual(authorityPair(current()),expected);
+    assert.equal(current().data.siteSaveState,'');
+  }
+});
+
+test('同键重放接受服务端已更正的原行和最新凭据',async()=>{
+  const f=await fixture();
+  f.mode='timeout';
+  const screen=await f.open();
+  await draft(screen,'原说明');await submit(screen);
+  const command=f.commands[0];
+  const row=f.ledger.get(command.key);
+  row.note='服务端已更正说明';
+  row.file_asset_ids='["7002"]';
+  f.mode='backend';
+  await (await screen.$(retrySelector)).tap();await flush();
+  assert.deepEqual({commands:f.commands.map(item=>item.key),
+    records:current().data.siteRecords.map(item=>[item.id,item.note,item.files[0]?.assetId]),
+    state:current().data.siteSaveState},
+    {commands:[command.key,command.key],records:[[row.id,'服务端已更正说明','7002']],state:''});
+});
+
+test('合成未知回包不使用最大ID提前解除核对',async()=>{
+  const f=await fixture();
+  f.firstRecordId='8000';f.mode='backend-deferred-uncertain';
+  let screen=await f.open();
+  await draft(screen,'同一说明');
+  const inFlight=(await screen.$(saveSelector)).tap();await flush();
+  f.ledger.set('authorized-other-command',{
+    id:'8001',node_id:'802',note:'同一说明',occurred_at:'2026-12-05',
+    file_asset_ids:'["7002"]',completion:false,corrections:'[]'
+  });
+  f.hold.shift()();
+  await inFlight;await flush();
+  const candidate=current().data.siteRecords.find(row=>row.uncertain);
+  assert.deepEqual({candidate:candidate&&[candidate.id,candidate.files[0]?.assetId],
+    retry:!!await screen.$(retrySelector),state:current().data.siteSaveState,commands:f.commands.length},
+    {candidate:['8000','7100'],retry:true,state:'unknown',commands:1});
+});
+
+test('同授权详情暂拒并恢复时保留原幂等键',async()=>{
+  const f=await fixture();
+  f.mode='timeout';f.hideReadback=true;
+  let screen=await f.open();
+  await draft(screen,'同一说明');await submit(screen);
+  const command=f.commands[0];
+  await f.open(Hub.url(f.id,'overview'),'navigateTo');
+  f.rejectDetail=true;
+  screen=await f.back();
+  assert.equal(current().data.p,null);
+  assert.equal(await screen.$(retrySelector),null);
+  f.rejectDetail=false;f.mode='backend';
+  screen=await f.open();
+  await (await screen.$(retrySelector)).tap();await flush();
+  assert.deepEqual({keys:f.commands.map(row=>row.key),records:f.ledger.size,state:current().data.siteSaveState},
+    {keys:[command.key,command.key],records:1,state:''});
+});
+
+test('迟到成功列表不能覆盖已读取的新并发记录和凭据',async()=>{
+  const f=await fixture();
+  f.firstRecordId='8000';f.mode='backend-frozen-deferred';
+  let screen=await f.open();
+  await draft(screen,'同一说明');
+  const inFlight=(await screen.$(saveSelector)).tap();await flush();
+  f.ledger.set('authorized-other-command',{
+    id:'8001',node_id:'802',note:'同一说明',occurred_at:'2026-12-05',
+    file_asset_ids:'["7002"]',completion:false,corrections:'[]'
+  });
+  f.ledger.get(f.commands[0].key).file_asset_ids='["7003"]';
+  await f.open(Hub.url(f.id,'overview'),'navigateTo');
+  screen=await f.back();
+  const expected={'8000':['7003'],'8001':['7002']};
+  assert.deepEqual(authorityPair(current()),expected);
+  f.hold.shift()();
+  await inFlight;await flush();
+  assert.deepEqual({records:authorityPair(current()),state:current().data.siteSaveState},
+    {records:expected,state:''});
 });
