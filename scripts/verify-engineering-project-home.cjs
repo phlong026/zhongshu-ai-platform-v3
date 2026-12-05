@@ -63,7 +63,7 @@ test('材料供货详情展示三状态、合格实收、采购与财务原账�
   assert.deepEqual(view.materialBuckets,[{key:'pending',label:'待到货',count:1},{key:'confirm',label:'待确认',count:0},{key:'received',label:'已到货',count:0}]);
   assert.equal(line.receiptText,'合格实收 6 / 35m³ · 尚缺 29m³');
   assert.equal(line.supplyDetailUrl,'/pages/build/record/index?view=material&id='+id+'&planId=20&homeSupply=22&materialId=21');
-  assert.equal(line.financeUrl,'/pages/admin/finance-desk/index?view=flows&tab=payables&homePayable=500');
+  assert.equal(line.financeUrl,'/pages/admin/finance-desk/index?view=flows&tab=payables&homePayable=500&projectId='+id);
   assert.equal(line.reshipText,'待补发 2m³ · 原收货单 601');
   const funds = P.recordView(JSON.parse(JSON.stringify(bundle)),{view:'payments'});
   assert.deepEqual(funds.installments.map(row=>[row.name,row.netCents,row.pendingCents,row.balanceCents,row.status]),[
@@ -74,6 +74,37 @@ test('材料供货详情展示三状态、合格实收、采购与财务原账�
   assert.equal(funds.materialSummary.payableCents,1400000);
   assert.equal(funds.materialSummary.paidCents,600000);
   assert.equal(funds.materialSummary.remainingAmountCents,800000);
+});
+
+test('共用应付按原应付单汇总一次，取消计划不进入口径', () => {
+  const shared={name:'共用供应商材料',spec:'C30',unit:'m³',quantity:10,received:10,remaining:0,remainingQty:0,
+    payableId:'500',supplier:'建材商',paymentStatus:'部分已付',termsLocked:true};
+  const other={name:'独立应付材料',unit:'片',quantity:2,received:2,remaining:0,remainingQty:0,
+    payableId:'501',supplier:'瓦商',paymentStatus:'已付清',termsLocked:true};
+  const bundle={detail:{id,nodes:[{id:'802',name:'主体一层',status:'IN_PROGRESS'}]},settle:{},followups:[],
+    materials:{projectId:id,plans:[
+      {materialPlanId:'20',nodeId:'802',arrival:'已验收齐全',lines:[{...shared,materialId:'21',supplyId:'22',
+        totalCents:90000,paidCents:40000,remainingCents:50000}]},
+      {materialPlanId:'30',nodeId:'802',arrival:'已验收齐全',lines:[{...shared,materialId:'31',supplyId:'23',
+        totalCents:90000,paidCents:40000,remainingCents:50000}]},
+      {materialPlanId:'40',nodeId:'802',arrival:'已取消',lines:[{...shared,materialId:'41',supplyId:'24',cancelled:true,
+        totalCents:999999,paidCents:999999,remainingCents:999999}]},
+      {materialPlanId:'50',nodeId:'802',arrival:'已验收齐全',lines:[{...shared,materialId:'42',supplyId:'25',cancelled:true,
+        totalCents:null,paidCents:null,remainingCents:null}]},
+      {materialPlanId:'60',nodeId:'802',arrival:'已验收齐全',lines:[{...other,materialId:'61',supplyId:'62',
+        totalCents:70000,paidCents:70000,remainingCents:0}]}
+    ]},
+    collections:{stages:[{stageId:'70',stage:'SIGN_AFTER',label:'签约款',expectedCents:120000,confirmedCents:70000,
+      remainingCents:50000,pendingCents:30000,due:'2026-12-01'}],records:[]}};
+  const funds=P.recordView(JSON.parse(JSON.stringify(bundle)),{view:'payments'});
+  assert.deepEqual(
+    [funds.materialSummary.payableCents,funds.materialSummary.paidCents,funds.materialSummary.remainingAmountCents],
+    [250000,150000,100000]
+  );
+  assert.deepEqual(
+    [funds.materialSummary.receivedCents,funds.materialSummary.confirmedCents,funds.materialSummary.pendingCents,funds.materialSummary.remainingCents],
+    [120000,70000,30000,50000]
+  );
 });
 
 test('整单取消计划不开放到货、供货、款项或原账，仅 planId 直达回同项目清单', () => {
@@ -123,8 +154,10 @@ test('材料三状态按有效材料行计数并保留项目内筛选与权限�
   ]);
   const materials=P.recordView(bundle,{view:'materials',nodeId:'802'});
   assert.deepEqual(materials.plans.map(plan=>plan.id),['20','40']);
-  assert.equal(materials.links[2].url,'/pages/build/record/index?id='+id+'&view=materials');
-  assert.equal(materials.links[3].url,'/pages/build/record/index?id='+id+'&view=payments');
+  const materialsWithContext=P.recordView(bundle,{view:'materials',nodeId:'802',filter:'在建',tag:'现场'});
+  assert.equal(materialsWithContext.links[2].url,'/pages/build/record/index?id='+id+'&view=materials&nodeId=802&filter='+encodeURIComponent('在建')+'&tag='+encodeURIComponent('现场'));
+  assert.equal(materialsWithContext.links[3].url,'/pages/build/record/index?id='+id+'&view=payments&nodeId=802&filter='+encodeURIComponent('在建')+'&tag='+encodeURIComponent('现场'));
+  assert.deepEqual(materialsWithContext.materialBuckets.map(row=>row.count),[2,1,1]);
   const finance=P.recordView(JSON.parse(JSON.stringify(bundle)),{view:'payments',termsRole:true});
   assert.equal(finance.canTerms,false);
 });

@@ -100,6 +100,16 @@ module.exports=function(page,api){
    if(stage&&Number(stage.amount_cents)>Number(stage.collected_cents))this.collectJourneyStage({currentTarget:{dataset:{id:homeStage}}});
    else this.setData({workbenchError:'该期款项已收齐或原单已变化，请核对最新记录'});
   }
+  this.openHomePayable();
+ };
+ page.openHomePayable=function(){
+  const homePayable=String((this.options||{}).homePayable||''),projectId=String((this.options||{}).projectId||'');
+  if(!homePayable||!projectId||this.__homePayableOpened||!this.__messageWorkbenchReady||!this.__financeFacts)return;
+  this.__homePayableOpened=true;
+  const payable=(this.data.journeyPayables||[]).find(r=>String(r.id)===homePayable&&String(r.projectId||r.project_id||'')===projectId);
+  if(!payable)return this.setData({workbenchError:'原应付单已变化或当前岗位不可查看，请在项目应付列表核对'});
+  if(payable.canPay)return this.payJourneyRow({currentTarget:{dataset:{id:homePayable}}});
+  this.setData({flowTab:'payables',workbenchError:'该应付单当前无需付款，可在列表核对最新状态'});
  };
  page.syncJourneyForm=function(){
   if(!this.data.journeyEnabled)return;
