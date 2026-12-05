@@ -151,6 +151,7 @@ Page({
     if(this.planId)route.planId=this.planId;
     if(this.homeSupply)route.homeSupply=this.homeSupply;
     const selected=Hub.item(route,view,bundle);
+    if(selected.nodeId)this.nodeId=selected.nodeId;
     this.planId=selected.planId||this.planId;this.stage=selected.stage||this.stage;
     if(selected.installmentId)this.installmentId=selected.installmentId;
     const routeReadOnly=!!(this.data.routeNotice||selected.readOnly);
@@ -413,7 +414,7 @@ Page({
   if(control?.projectId && String(control.projectId)!==String(target.project))return false;
   if(control?.objectId && String(control.objectId)!==String(data.writeObject||form.nodeId))return false;
   if(required==='material'){
-    if(!target.planId||target.planId!==data.plan?.id||target.planId!==form.planId)return false;
+    if(!target.planId||target.planId!==data.plan?.id||target.planId!==form.planId||data.plan.cancelled)return false;
     if(target.materialId && !form.lines.every(line=>line.id===target.materialId && String(line.supplyId||'')===target.supplyId))return false;
     if(action==='material-adjust'||action==='material-terms'){
       const terms=action==='material-terms';

@@ -15,7 +15,8 @@ const project = {id, name:'林先生 · 泉州乡墅', city:'泉州', floors:2, 
 const prefix = '/franchise/engineering/';
 const routes = {
   [prefix+'projects']:[project], [prefix+'projects/contract-filing']:false, [prefix+id]:project,
-  [prefix+id+'/materials/summary']:{plans:[]}, [prefix+id+'/collections']:{stages:[],records:[]},
+  [prefix+id+'/materials/summary']:{projectId:id,plans:[{materialPlanId:60,arrival:'已取消',
+    lines:[{materialId:61,supplyId:62,nodeId:'802',name:'已取消的瓦片',quantity:2,received:0,remaining:0,cancelled:true,termsLocked:false}]}]}, [prefix+id+'/collections']:{stages:[],records:[]},
   [prefix+id+'/settle-summary']:{}, [prefix+id+'/followups']:[],
   [prefix+id+'/payment-plan']:{paymentPlan:null,needsRefresh:false,contractChanged:false}
 };
@@ -30,7 +31,7 @@ async function main() {
     res.end(JSON.stringify(ok ? {code:0,data:routes[route]} : {code:403,msg:'当前工程不可查阅'}));
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  let app, installed=false;
+  let app, installed=false, phase='连接开发者工具';
   const keys=['zs-api-base','zs-api-post-v1','zs-api-token-v1','zs-api-posts-v1'];
   try {
     await fs.mkdir(out,{recursive:true});
@@ -56,6 +57,7 @@ async function main() {
     }
     await app.reLaunch('/pages/build/projects/index');
     await (await wait('.eng-project-open')).tap();
+    phase='打开项目主页';
     await wait('.hub-action');
     const home=await app.currentPage();
     assert.equal(home.path,'pages/build/record/index');
@@ -75,12 +77,14 @@ async function main() {
     assert(info.windowWidth<=375,'请选择窄屏设备');
     for(const rect of bounds[0])assert(rect.top>=0&&rect.bottom<=barTop&&rect.right<=info.windowWidth&&rect.left>=0);
     await app.screenshot({path:path.join(out,'project-home.png')});
+    phase='打开原节点现场表单';
     await (await wait('.hub-action')).tap();
     await wait('.record-fields');
     const form=await (await app.currentPage()).data();
     assert.equal(form.p.id,id);assert.equal(form.node.id,'802');assert.equal(form.actions[0].action,'site');
     await sleep(300);
     await app.screenshot({path:path.join(out,'field-record.png')});
+    phase='查阅本工程资料';
     await app.reLaunch('/pages/build/projects/index');
     await (await wait('.eng-project-open')).tap();
     await wait('.hub-entry','overview');
@@ -94,12 +98,49 @@ async function main() {
     await (await app.currentPage()).waitFor(async()=>!!await (await app.currentPage()).data('samplePreview'));
     const preview=await (await app.currentPage()).data('samplePreview');
     assert.equal(preview.text,'本工程原交底记录');
+    phase='项目列表验收';
+    await app.reLaunch('/pages/build/projects/index');
+    await wait('.eng-project-tool');
+    const projectTools=await (await app.currentPage()).$$('.eng-project-tool');
+    await projectTools[3].tap();
+    await wait('.record-node-menu','node');
+    const inspection=await (await app.currentPage()).data();
+    assert.equal(inspection.p.id,id);assert.equal(inspection.node.id,'802');
+    assert.ok(inspection.actions.some(action=>action.action==='node'));
+    phase='取消计划退回项目材料清单';
+    await app.reLaunch('/pages/build/projects/index');
+    await wait('.eng-project-tool');
+    const materialTools=await (await app.currentPage()).$$('.eng-project-tool');
+    await materialTools[1].tap();
+    await wait('button.eng-row','materials');
+    // redirectTo replaces the tapped detail before DevTools can acknowledge the gesture.
+    // Observe the resulting native page after a lost acknowledgement; never tap again.
+    try {
+      await (await wait('button.eng-row')).tap();
+    } catch(error) {
+      if(!error.message.includes('timeout waiting for automator response')&&!error.message.includes('not on top of page stack'))throw error;
+    }
+    const deadline=Date.now()+15000;
+    let recovered;
+    while(Date.now()<deadline){
+      recovered=await app.evaluate(()=>{
+        const pages=getCurrentPages(),data=pages[pages.length-1].data;
+        return {view:data.view,p:data.p&&{id:data.p.id},routeNotice:data.routeNotice,actions:data.actions};
+      });
+      if(recovered.view==='materials'&&recovered.p?.id===id&&recovered.routeNotice)break;
+      await sleep(200);
+    }
+    assert.equal(recovered.p?.id,id);assert.equal(recovered.view,'materials');
+    assert.match(recovered.routeNotice,/材料/);assert.deepEqual(recovered.actions,[]);
     const result={model:info.model,width:info.windowWidth,height:info.windowHeight,sdk:info.SDKVersion,
       runtime:info.platform,fixture:origin,role:post.roleCode,projectId:id,home:home.path,fieldForm:state.hub.action.url,
       entries:state.hub.entries.map(({label},i)=>({label,top:bounds[0][i].top,bottom:bounds[0][i].bottom})),barTop,
-      documents:{projectId:documents.p.id,view:documents.view,preview:preview.text},routes:touched};
+      documents:{projectId:documents.p.id,view:documents.view,preview:preview.text},
+      inspection:{projectId:inspection.p.id,nodeId:inspection.node.id},cancelledPlan:{projectId:recovered.p.id,view:recovered.view,notice:recovered.routeNotice},routes:touched};
     await fs.writeFile(path.join(out,'result.json'),JSON.stringify(result,null,2)+'\n');
     console.log(JSON.stringify(result));
+  } catch(error) {
+    throw new Error(phase+'：'+error.message,{cause:error});
   } finally {
     try {
       if(installed)await app.evaluate(keys=>keys.forEach(key=>wx.removeStorageSync(key)),keys);

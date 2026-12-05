@@ -52,6 +52,8 @@ async function fixture() {
       if(state.hold){state.pending.push(()=>send(0,project));return;}
       return send(state.code||0,state.detail,state.message);
     }
+    const other=state.otherProjects?.find(project=>path.endsWith('/'+project.id));
+    if(other)return send(0,other);
     const data=path.endsWith('/projects')?[state.detail]:path.endsWith('/payment-plan')?{paymentPlan:null,needsRefresh:false,contractChanged:false}:
       path.endsWith('/materials/summary')?(state.materials||{plans:[]}):path.endsWith('/collections')?(state.collections||{stages:[],records:[]}):path.endsWith('/settle-summary')?{}:[];
     send(0,data);
@@ -228,4 +230,73 @@ test('现场保存丢失回执时只提交一次，保留原工程节点和错�
   await (await screen.$(button('site','802'))).tap();await flush();
   assert.equal(f.writes.length,1);assert.ok(f.writes[0].path.includes('/'+id+'/'));
   assert.equal(String(f.writes[0].body.nodeId),'802');assert.ok(current().data.error);
+});
+
+test('项目列表验收及只带项目的旧现场进入本工程节点，显式节点不改选',async()=>{
+  const f=await fixture();
+  f.otherProjects=[{...project,id:'902',nodes:[{id:'901',name:'另一工程楼板',status:'IN_PROGRESS'}]}];
+  await f.open(Hub.url('902','node',{nodeId:'901'}));assert.equal(current().data.p.id,'902');assert.equal(current().data.node.id,'901');
+  const list=await f.open('/pages/build/projects/index');
+  await (await list.$('.eng-project-tool[data-view="node"]')).tap();await flush();
+  assert.equal(current().data.view,'node');assert.equal(current().data.p.id,id);
+  assert.equal(current().data.node.id,'802');
+  assert.ok(await (await f.runtime.currentPage()).$(button('node','802')));
+  for(const view of ['site','inspection']){
+    const screen=await f.open('/pages/build/index?id='+id+'&view='+view);
+    assert.equal(current().data.node.id,'802');assert.ok(await screen.$(button('site','802')));
+    await current().perform(event('site','888'));assert.equal(f.writes.length,0);
+  }
+  const old=current();
+  f.detail={...project,nodes:[{id:'803',name:'下一节点',status:'IN_PROGRESS'}]};
+  await old.refreshOnline(true);await flush();
+  assert.equal(current().data.view,'project');assert.match(current().data.routeNotice,/节点/);
+  assert.equal(await (await f.runtime.currentPage()).$('[bindtap="perform"]'),null);
+  for(const view of ['site','inspection']){
+    let screen=await f.open('/pages/build/index?id='+id+'&view='+view+'&nodeId=803');
+    assert.equal(current().data.node.id,'803');assert.ok(await screen.$(button('site','803')));
+    for(const nodeId of ['802','901','']){
+      screen=await f.open('/pages/build/index?id='+id+'&view='+view+'&nodeId='+nodeId);
+      assert.equal(current().data.p.id,id);assert.equal(current().data.view,'project');
+      assert.equal(await screen.$('[bindtap="perform"]'),null);
+      await current().perform(event('site',nodeId));assert.equal(f.writes.length,0);
+    }
+  }
+  f.detail={...project,nodes:[project.nodes[0],{id:'802',status:'PENDING',active:false}]};
+  const empty=await f.open('/pages/build/index?id='+id+'&view=site');
+  assert.equal(current().data.p.id,id);assert.match(current().data.routeNotice,/暂无可.*节点/);
+  assert.equal(await empty.$('[bindtap="perform"]'),null);
+  await current().perform(event('site','802'));assert.equal(f.writes.length,0);
+});
+
+test('材料服务投影的有效、整单取消和单行取消共用一个汇总回归',async()=>{
+  const f=await fixture();
+  const line=(materialId,supplyId,cancelled)=>({materialId,supplyId,nodeId:'802',name:'瓦片',unit:'片',
+    quantity:2,received:0,remaining:cancelled?0:2,termsLocked:false,cancelled});
+  f.materials={projectId:id,plans:[
+    {materialPlanId:50,arrival:'待到货',lines:[line(51,52,false)]},
+    {materialPlanId:60,arrival:'已取消',lines:[line(61,62,true)]},
+    {materialPlanId:70,arrival:'待到货',lines:[line(71,72,true),line(73,74,false)]}
+  ]};
+  const valid=await f.open(Hub.url(id,'material',{planId:'50'}));
+  current().setData({'expanded.adjust':true,'form.lines[0].adjust':'1','form.adjustReason':'数量复核'});
+  await (await valid.$(button('material-adjust','50'))).tap();
+  assert.equal(f.writes.length,1);assert.ok(f.writes[0].path.endsWith('/engineering/materials/51'));
+  for(const context of [{planId:'60'},{planId:'60',materialId:'61'},{planId:'70',materialId:'71'}]){
+    const screen=await f.open(Hub.url(id,'material',{...context,tag:'待到货',filter:'在建'}));
+    const page=current();assert.equal(page.data.p.id,id);assert.equal(page.data.view,'materials');
+    assert.equal(page.data.routeNotice,Hub.notices.material);assert.equal(page.entry.tag,'待到货');assert.equal(page.entry.filter,'在建');
+    assert.equal(page.entry.planId,undefined);assert.equal(page.entry.materialId,undefined);
+    assert.equal(await screen.$('[bindtap="perform"]'),null);
+    await page.perform(event('material-adjust',context.planId));await page.refreshOnline(true);
+    assert.equal(await screen.$('[bindtap="perform"]'),null);assert.equal(f.writes.length,1);
+    await (await screen.$('[data-url="'+page.data.projectHomeUrl+'"]')).tap();await flush();
+    assert.equal(current().data.p.id,id);assert.equal(current().data.view,'overview');
+  }
+  await f.open(Hub.url(id,'material',{planId:'70'}));
+  assert.deepEqual(current().data.form.lines.map(row=>row.id),['73']);
+  const cancelled=current().data.plan.lines.find(row=>row.id==='71');
+  current().setData({'form.lines':[{...cancelled,locked:false,adjust:'1'}],'form.adjustReason':'已取消行'});
+  await current().perform(event('material-adjust','70'));assert.equal(f.writes.length,1);
+  const active=await f.open(Hub.url(id,'material',{planId:'70',materialId:'73'}));
+  assert.ok(await active.$(button('arrival','74')));assert.deepEqual(current().data.form.lines.map(row=>row.id),['73']);
 });
