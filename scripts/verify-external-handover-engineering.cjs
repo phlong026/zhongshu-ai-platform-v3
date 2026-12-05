@@ -249,9 +249,14 @@ test('同一签约资产只显示可点开的移交原件', async () => {
   const h=harness();
   Object.assign(h.bundle.detail,{customerId:'77',saleContractId:'800',contractAssetId:'701'});
   h.state.packets[0].businessMaterials={sections:[contractSection()]};
+  h.bundle.detail.sourceType='MANUAL';
+  h.bundle.detail.documents.push({kind:'DOCUMENT',name:'原工程签约底档',version:'签约底档 V1',
+    fileRef:JSON.stringify({name:'签约扫描',assetId:'701'})});
   await h.open();
   const rows=h.page.data.materialsView.groups[0].rows.filter(row=>row.file.assetId==='701');
   assert.equal(rows.length,1);
+  assert.equal(h.page.data.materialsView.legacy.filter(row=>row.file.assetId==='701').length,0);
+  assert.match(rows[0].meta,/签约底档 V1/);
   await h.page.previewProjectDocument({currentTarget:{dataset:{group:'contract',key:rows[0].key}}});
   assert.equal(h.previews.length,1);
   assert.match(h.calls.find(row=>row[0]==='POST')[1],/business-materials\/CONTRACT\/701\/download-tickets$/);

@@ -51,10 +51,18 @@ async function build(detail, data, accepted, post, projectId) {
   for (const [kind, files] of [['design', accepted?.designFiles], ['other', accepted?.quoteFiles]]) {
     for (const file of files || []) sourceFiles.set(file.stepCode + '/' + file.assetId, { kind, file });
   }
+  const signedHistory = new Map();
   for (const [index, row] of data.docs.entries()) {
     const file = row.file, raw = rawDocuments[index];
     const signed = packetFiles.has('CONTRACT/' + file.assetId);
-    if (signed && !file.externalHandover && (!raw || !raw.version)) continue;
+    if (signed && !file.externalHandover) {
+      if (raw?.version) {
+        const versions = signedHistory.get(file.assetId) || new Set();
+        versions.add(String(raw.version));
+        signedHistory.set(file.assetId, versions);
+      }
+      continue;
+    }
     if (file.externalHandover) {
       const key = file.stepCode + '/' + file.assetId, original = sourceFiles.get(key);
       const section = packetFiles.get(key)?.section;
@@ -79,6 +87,10 @@ async function build(detail, data, accepted, post, projectId) {
     const length = rows.length;
     add(rows, file.name, file, [source, day(section.occurredOn)].filter(Boolean).join(' · '));
     if (rows.length > length) data.docs.push({ name: file.name, file });
+  }
+  for (const row of byGroup.contract) {
+    const versions = signedHistory.get(row.file.assetId);
+    if (versions) row.meta += ' · 历史登记 ' + [...versions].join('、');
   }
   if (accepted?.note) {
     const name = direct ? '业务移交说明' : '电子交底';
