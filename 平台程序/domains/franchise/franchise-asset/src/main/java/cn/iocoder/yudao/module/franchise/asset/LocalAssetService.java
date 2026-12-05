@@ -313,8 +313,8 @@ public class LocalAssetService implements AssetAccessPort {
         long tenant = authorize(actor);
         Asset asset = accepted(tenant, actor, id);
         requireChannel(actor, asset.type());
-        requireGenericVisibility(asset);
-        String token = issueDownload(tenant, actor, id);
+        String refs = genericProjectReferences(asset);
+        String token = issueDownload(tenant, actor, id, refs);
         return new DownloadUrlView("/admin-api/franchise/assets/" + id + "/content?token=" + token,
                 Instant.now().plusSeconds(DOWNLOAD_TTL).toEpochMilli());
     }
@@ -322,39 +322,59 @@ public class LocalAssetService implements AssetAccessPort {
     @Override
     public DownloadUrlView createProjectDownloadUrl(Actor actor, long projectId, long assetId) {
         long tenant = authorize(actor);
-        projectFile(tenant, actor, projectId, assetId);
+        var file = projectFile(tenant, actor, projectId, assetId);
         String token = token();
         Instant expires = Instant.now().plusSeconds(DOWNLOAD_TTL);
         db("issue-project-document", assetId, () -> jdbc.update("""
-                INSERT INTO fr_asset_download_ticket(token_hash,asset_id,tenant_id,org_id,user_id,post_id,expires_at,scope_project_id)
-                VALUES (?,?,?,?,?,?,?,?)
-                """, hash(token), assetId, tenant, actor.orgId(), actor.userId(), actor.postId(), Timestamp.from(expires), projectId));
+                INSERT INTO fr_asset_download_ticket(token_hash,asset_id,tenant_id,org_id,user_id,post_id,expires_at,scope_project_id,scope_contract_id)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                """, hash(token), assetId, tenant, actor.orgId(), actor.userId(), actor.postId(), Timestamp.from(expires), projectId, file.contractId()));
         return new DownloadUrlView("/admin-api/franchise/assets/" + assetId + "/content?token=" + token, expires.toEpochMilli());
     }
 
-    private Asset projectFile(long tenant, Actor actor, long projectId, long assetId) {
-        if (projectDocuments == null) throw exception(RESOURCE_FORBIDDEN);
-        Asset asset = accepted(tenant, actor, assetId);
-        var signed = db("authorize-project-document", assetId,
-                () -> projectDocuments.requireProjectFile(posts.require(), projectId, assetId));
-        if (signed != null) {
-            if (contractScopes == null || !"CONTRACT_ATTACHMENT".equals(asset.type())) throw exception(RESOURCE_FORBIDDEN);
-            contractScopes.requireFrozenReference(posts.require(), signed.customerId(), signed.contractId(), assetId);
-        } else {
-            requireChannel(actor, asset.type());
-            requireContractAssetVisibility(asset);
+    private record ProjectFile(Asset asset, Long contractId) {}
+
+    @Override public boolean canReadProjectDocument(Actor actor, long projectId, long assetId, boolean signedContract) {
+        try {
+            var file = projectFile(authorize(actor), actor, projectId, assetId);
+            return !signedContract || file.contractId() != null;
+        } catch (ServiceException error) {
+            if (RESOURCE_FORBIDDEN.getCode().equals(error.getCode())) return false;
+            throw error;
         }
-        return asset;
     }
 
-    private void requireGenericVisibility(Asset asset) {
+    private Asset currentProjectFile(long tenant, Actor actor, long projectId, long id, Long contractId) {
+        var file = projectFile(tenant, actor, projectId, id);
+        if (!java.util.Objects.equals(file.contractId(), contractId)) throw exception(RESOURCE_FORBIDDEN);
+        return file.asset();
+    }
+
+    private ProjectFile projectFile(long tenant, Actor actor, long projectId, long assetId) {
+        if (projectDocuments == null) throw exception(RESOURCE_FORBIDDEN);
+        Asset asset = accepted(tenant, actor, assetId);
+        var reference = db("authorize-project-document", assetId,
+                () -> projectDocuments.requireProjectFile(posts.require(), projectId, assetId));
+        if (reference.contractId() != null) {
+            if (contractScopes == null || !"CONTRACT_ATTACHMENT".equals(asset.type())) throw exception(RESOURCE_FORBIDDEN);
+            contractScopes.requireFrozenReference(posts.require(), reference.customerId(), reference.contractId(), assetId);
+        } else {
+            // An explicitly filed attachment retains its customer ACL even when its engineering role differs from sales.
+            if (!reference.projectContract() || !"CONTRACT_ATTACHMENT".equals(asset.type())) requireChannel(actor, asset.type());
+            requireContractAssetVisibility(asset);
+        }
+        return new ProjectFile(asset, reference.contractId());
+    }
+
+    private String genericProjectReferences(Asset asset) {
         requireContractAssetVisibility(asset);
-        if (projectDocuments != null) {
-            db("authorize-legacy-project-document", asset.id(), () -> {
-                projectDocuments.requireLegacyReferencesReadable(posts.require(), asset.id());
-                return true;
-            });
-        } else if (Set.of("ENG_DRAWING", "ENG_SITE_PHOTO").contains(asset.type())) throw exception(RESOURCE_FORBIDDEN);
+        if (projectDocuments == null) {
+            if (Set.of("ENG_DRAWING", "ENG_SITE_PHOTO").contains(asset.type())) throw exception(RESOURCE_FORBIDDEN);
+            return null;
+        }
+        var references = db("authorize-legacy-project-document", asset.id(),
+                () -> projectDocuments.readableLegacyProjects(posts.require(), asset.id()));
+        return references.isEmpty() ? null : hash(references.toString());
     }
 
     @Override
@@ -503,12 +523,13 @@ public class LocalAssetService implements AssetAccessPort {
     public DownloadContent readDownload(Actor actor, long id, String token) {
         long tenant = authorize(actor);
         if (token == null || token.length() != 64) throw exception(RESOURCE_FORBIDDEN);
-        var tickets = db("read-download-scope", id, () -> jdbc.queryForList("SELECT scope_project_id,owner_org_id,scope_commission_id,scope_dispatch_seq,scope_slot,scope_customer_id,scope_workflow_step,scope_contract_id,scope_handover_version"
+        var tickets = db("read-download-scope", id, () -> jdbc.queryForList("SELECT scope_project_refs_hash,scope_project_id,owner_org_id,scope_commission_id,scope_dispatch_seq,scope_slot,scope_customer_id,scope_workflow_step,scope_contract_id,scope_handover_version"
                         + " FROM fr_asset_download_ticket WHERE token_hash=? AND asset_id=? AND tenant_id=? AND org_id=?"
                         + " AND user_id=? AND post_id=? AND consumed_at IS NULL AND expires_at>CURRENT_TIMESTAMP",
                 hash(token), id, tenant, actor.orgId(), actor.userId(), actor.postId()));
         if (tickets.size() != 1) throw exception(RESOURCE_FORBIDDEN);
         var ticket = tickets.get(0);
+        String projectRefs = (String) ticket.get("scope_project_refs_hash");
         Long projectId = ticket.get("scope_project_id") instanceof Number n ? n.longValue() : null;
         Long commissionId = ticket.get("scope_commission_id") instanceof Number n ? n.longValue() : null;
         Long customerId = ticket.get("scope_customer_id") instanceof Number n ? n.longValue() : null;
@@ -529,12 +550,12 @@ public class LocalAssetService implements AssetAccessPort {
         }
         Asset asset;
         if (projectId != null) {
-            asset = projectFile(tenant, actor, projectId, id);
+            asset = currentProjectFile(tenant, actor, projectId, id, contractId);
         } else if (material != null) {
             asset = materialAsset(tenant, actor, material, id);
         } else if (commissionId == null) {
             asset = accepted(tenant, actor, id);
-            requireDownloadScope(actor, asset, customerId, workflowStep, contractId);
+            requireDownloadScope(actor, asset, customerId, workflowStep, contractId, projectRefs);
         } else {
             ref = requireScope(commissionId, version, Slot.valueOf(slot));
             if (ref.assetId() != id || ref.ownerOrgId() != ((Number) ticket.get("owner_org_id")).longValue())
@@ -547,13 +568,13 @@ public class LocalAssetService implements AssetAccessPort {
             if (bytes.length > MAX_BYTES.get(asset.type())) throw invalid("资产大小异常");
             authorize(actor);
             if (projectId != null || material != null) {
-                Asset current = projectId != null ? projectFile(tenant, actor, projectId, id) : materialAsset(tenant, actor, material, id);
+                Asset current = projectId != null ? currentProjectFile(tenant, actor, projectId, id, contractId) : materialAsset(tenant, actor, material, id);
                 if (!asset.objectKey().equals(current.objectKey()) || bytes.length != current.acceptedSize()
                         || !hash(bytes).equals(current.acceptedSha())) throw exception(RESOURCE_FORBIDDEN);
             } else if (ref == null) {
                 // Customer ownership may change while storage I/O is in flight; the ticket is not an authorization cache.
                 Asset current = accepted(tenant, actor, id);
-                requireDownloadScope(actor, current, customerId, workflowStep, contractId);
+                requireDownloadScope(actor, current, customerId, workflowStep, contractId, projectRefs);
                 if (!java.util.Objects.equals(asset.objectKey(), current.objectKey())) throw exception(RESOURCE_FORBIDDEN);
                 if (("BUSINESS_DOCUMENT".equals(current.type()) || "CONTRACT_ATTACHMENT".equals(current.type()))
                         && (bytes.length != current.acceptedSize() || !hash(bytes).equals(current.acceptedSha())))
@@ -614,13 +635,14 @@ public class LocalAssetService implements AssetAccessPort {
         return asset;
     }
 
-    private void requireDownloadScope(Actor actor, Asset asset, Long customerId, String workflowStep, Long contractId) {
+    private void requireDownloadScope(Actor actor, Asset asset, Long customerId, String workflowStep, Long contractId, String projectRefs) {
         if (contractId != null) {
             requireChannel(actor, asset.type()); requireContractScope(contractId, asset);
         } else if (customerId != null) {
             requireWorkflowScope(customerId, workflowStep, asset.id()); requireWorkflowType(asset);
         } else {
-            requireChannel(actor, asset.type()); requireGenericVisibility(asset);
+            requireChannel(actor, asset.type());
+            if (!java.util.Objects.equals(projectRefs, genericProjectReferences(asset))) throw exception(RESOURCE_FORBIDDEN);
         }
     }
 
@@ -680,16 +702,16 @@ public class LocalAssetService implements AssetAccessPort {
         if (!requiredType.equals(asset.type())) throw exception(RESOURCE_FORBIDDEN);
         String url = storage.presignDownloadUrl(asset.objectKey(), DOWNLOAD_TTL);
         if (url.startsWith("local://")) throw invalid("外部内容服务需要配置 B 私有对象存储");
-        String token = issueDownload(tenant, service, id);
+        String token = issueDownload(tenant, service, id, null);
         consumeDownload(tenant, service, id, token);
         return new DownloadUrlView(url, Instant.now().plusSeconds(DOWNLOAD_TTL).toEpochMilli());
     }
 
-    private String issueDownload(long tenant, Actor actor, long id) {
+    private String issueDownload(long tenant, Actor actor, long id, String projectRefs) {
         String token = token();
         db("issue-download", id, () -> jdbc.update("INSERT INTO fr_asset_download_ticket"
-                        + " (token_hash,asset_id,tenant_id,org_id,user_id,post_id,expires_at) VALUES (?,?,?,?,?,?,?)",
-                hash(token), id, tenant, actor.orgId(), actor.userId(), actor.postId(), Timestamp.from(Instant.now().plusSeconds(DOWNLOAD_TTL))));
+                        + " (token_hash,asset_id,tenant_id,org_id,user_id,post_id,expires_at,scope_project_refs_hash) VALUES (?,?,?,?,?,?,?,?)",
+                hash(token), id, tenant, actor.orgId(), actor.userId(), actor.postId(), Timestamp.from(Instant.now().plusSeconds(DOWNLOAD_TTL)), projectRefs));
         return token;
     }
 

@@ -24,32 +24,41 @@ public class EngineeringDocumentAccess implements EngineeringDocumentAccessPort 
 
     public EngineeringDocumentAccess(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-    @Override public SignedContract requireProjectFile(PostSnapshot post, long projectId, long assetId) {
+    @Override public Reference requireProjectFile(PostSnapshot post, long projectId, long assetId) {
         var files = jdbc.query("""
-                SELECT p.manager_user_id,p.assigned_engineer_user_id,c.customer_id,c.id AS contract_id
+                SELECT p.manager_user_id,p.assigned_engineer_user_id,p.contract_asset_id AS project_asset,c.customer_id,c.id AS contract_id,
+                    (p.parent_project_id IS NULL AND p.source_customer_handover_id IS NULL AND
+                     (p.source_commission_id IS NULL OR EXISTS (
+                        SELECT 1 FROM fr_commission legacy JOIN fr_commission_handover h ON h.company_id=legacy.company_id
+                          AND h.commission_id=legacy.id AND h.version=legacy.handover_version
+                        WHERE legacy.id=p.source_commission_id AND legacy.company_id=p.company_id AND legacy.customer_id=p.customer_id
+                          AND legacy.workflow_mode='LEGACY' AND legacy.status='ACCEPTED' AND h.source_mode='LEGACY' AND h.status='ACCEPTED')))
+                    AS signed_source
                 FROM fr_eng_project p LEFT JOIN fr_sale_contract c ON c.company_id=p.company_id
-                  AND c.customer_id=p.customer_id AND c.id=p.sale_contract_id AND c.asset_id=?
-                  AND c.status='SIGNED' AND NOT c.deleted AND p.parent_project_id IS NULL
-                  AND p.source_commission_id IS NULL AND p.source_customer_handover_id IS NULL
+                  AND c.customer_id=p.customer_id AND c.id=p.sale_contract_id AND c.asset_id=? AND c.status='SIGNED' AND NOT c.deleted
                 WHERE p.company_id=? AND p.id=?
                 """, (rs, i) -> {
             requireReader(post, rs.getLong("manager_user_id"), rs.getObject("assigned_engineer_user_id", Long.class));
             Long contract = rs.getObject("contract_id", Long.class);
-            return contract == null ? null : new SignedContract(rs.getLong("customer_id"), contract);
+            if (contract != null && !rs.getBoolean("signed_source")) throw exception(RESOURCE_FORBIDDEN);
+            return new Reference(rs.getObject("customer_id",Long.class), contract, java.util.Objects.equals(rs.getObject("project_asset",Long.class),assetId));
         }, assetId, post.orgId(), projectId);
         if (files.size() != 1) throw exception(RESOURCE_FORBIDDEN);
-        var contract = files.get(0);
-        if (contract == null && !Boolean.TRUE.equals(jdbc.queryForObject(
+        var reference = files.get(0);
+        if (reference.contractId() == null && !reference.projectContract() && !Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM (" + DOCUMENTS + ") refs WHERE project_id=?)",
                 Boolean.class, post.orgId(), Long.toString(assetId), post.orgId(), assetId, projectId)))
             throw exception(RESOURCE_FORBIDDEN);
-        return contract;
+        return reference;
     }
 
-    @Override public void requireLegacyReferencesReadable(PostSnapshot post, long assetId) {
-        jdbc.query("SELECT p.manager_user_id,p.assigned_engineer_user_id FROM (" + DOCUMENTS
-                        + ") refs JOIN fr_eng_project p ON p.id=refs.project_id AND p.company_id=?",
-                rs -> { requireReader(post, rs.getLong(1), rs.getObject(2, Long.class)); },
+    @Override public java.util.List<Long> readableLegacyProjects(PostSnapshot post, long assetId) {
+        return jdbc.query("SELECT p.id,p.manager_user_id,p.assigned_engineer_user_id FROM (" + DOCUMENTS
+                        + ") refs JOIN fr_eng_project p ON p.id=refs.project_id AND p.company_id=? ORDER BY p.id",
+                (rs, i) -> {
+                    requireReader(post, rs.getLong(2), rs.getObject(3, Long.class));
+                    return rs.getLong(1);
+                },
                 post.orgId(), Long.toString(assetId), post.orgId(), assetId, post.orgId());
     }
 

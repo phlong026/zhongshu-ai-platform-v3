@@ -196,6 +196,7 @@ class LocalAssetServiceTest {
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/franchise-asset/V20261202.1311__handover_business_tickets.sql")).execute(ds);
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/franchise-asset/V20261202.1315__customer_handover_material_tickets.sql")).execute(ds);
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/franchise-asset/V20261205.1502__project_document_ticket.sql")).execute(ds);
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/franchise-asset/V20261206.1503__project_ticket_reference_scope.sql")).execute(ds);
         jdbc.execute("CREATE TABLE pf_org_unit (dept_id BIGINT,org_id BIGINT,kind VARCHAR(8),status VARCHAR(16))");
         jdbc.execute("CREATE TABLE system_dept (id BIGINT,tenant_id BIGINT,status INT,deleted INT)");
         jdbc.update("INSERT INTO pf_org_unit VALUES (33,33,'ORG','ACTIVE')");

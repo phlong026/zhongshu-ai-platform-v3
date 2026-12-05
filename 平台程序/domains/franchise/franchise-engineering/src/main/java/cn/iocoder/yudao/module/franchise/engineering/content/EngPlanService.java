@@ -366,7 +366,10 @@ public class EngPlanService {
     }
 
     public Map<String,Object> paymentPlanView(PostSnapshot post,long projectId) {
-        var project=projectService.requireProject(post,projectId);
+        return paymentPlanView(post, projectService.requireProject(post,projectId));
+    }
+
+    private Map<String,Object> paymentPlanView(PostSnapshot post, FrEngProjectDO project) {
         if(!EngProjectService.isFinanceOrAbove(post) && !java.util.Objects.equals(project.getManagerUserId(),post.userId())
                 && !java.util.Objects.equals(project.getAssignedEngineerUserId(),post.userId()))
             throw exception(ENGINEERING_INPUT_INVALID,"无权查看该工程付款计划");
@@ -375,6 +378,22 @@ public class EngPlanService {
         result.put("paymentPlan",current);result.put("preparedVersion",project.getPaymentPlanVersion());
         result.put("contractChanged",project.getSaleContractId()!=null && (current==null || project.getSaleContractId()!=current.contractId()));
         result.put("needsRefresh",current!=null && !java.util.Objects.equals(project.getPaymentPlanVersion(),current.version()));
+        return result;
+    }
+
+    public Map<String,Object> documentPaymentPlanView(PostSnapshot post, long projectId) {
+        var project = projectService.requireProject(post, projectId);
+        var result = paymentPlanView(post, project);
+        var plan = (cn.iocoder.yudao.module.franchise.api.SaleContractQueryPort.PaymentPlan) result.get("paymentPlan");
+        var actor = new cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor(post.orgId(),
+                serviceAccounts.requireServiceAccount(post.orgId()), post.userId(), post.postId());
+        Long signed = null;
+        if (plan != null && plan.assetId() != null && java.util.Objects.equals(project.getSaleContractId(), plan.contractId())
+                && assets.canReadProjectDocument(actor, projectId, plan.assetId(), true)) signed = plan.assetId();
+        var stored = project.getContractAssetId();
+        if (stored != null && !stored.equals(signed) && !assets.canReadProjectDocument(actor, projectId, stored, false)) stored = null;
+        result.put("signedDocumentAssetId", signed == null ? null : signed.toString());
+        result.put("projectContractAssetId", stored == null ? null : stored.toString());
         return result;
     }
 
