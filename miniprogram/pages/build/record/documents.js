@@ -52,19 +52,9 @@ async function build(detail, data, accepted, post, projectId) {
   for (const [kind, files] of [['design', accepted?.designFiles], ['other', accepted?.quoteFiles]]) {
     for (const file of files || []) sourceFiles.set(file.stepCode + '/' + file.assetId, { kind, file });
   }
-  const signedHistory = new Map();
   let storedContract;
   for (const [index, row] of data.docs.entries()) {
     const file = row.file, raw = rawDocuments[index];
-    const signed = packetFiles.has('CONTRACT/' + file.assetId);
-    if (signed && !file.externalHandover) {
-      if (raw?.version) {
-        const versions = signedHistory.get(file.assetId) || new Set();
-        versions.add(String(raw.version));
-        signedHistory.set(file.assetId, versions);
-      }
-      continue;
-    }
     if (file.externalHandover) {
       const key = file.stepCode + '/' + file.assetId, original = sourceFiles.get(key);
       const section = packetFiles.get(key)?.section;
@@ -74,7 +64,7 @@ async function build(detail, data, accepted, post, projectId) {
       add(byGroup[group], row.name, file, [source, version, day(section?.occurredOn)].filter(Boolean).join(' · '));
     } else if (!raw && file.assetId && file.assetId === id(detail.contractAssetId)) {
       storedContract = {row, file};
-      if (accepted) add(byGroup.contract, row.name, file, ['工程合同附件', day(detail.contractDate)].filter(Boolean).join(' · '));
+      if (accepted && !packetFiles.has('CONTRACT/' + file.assetId)) add(byGroup.contract, row.name, file, ['工程合同附件', day(detail.contractDate)].filter(Boolean).join(' · '));
     } else {
       // Old rows have no effective flag. Preserve their recorded version without choosing a newer row by name.
       add(legacy, row.name, file, String(raw?.version || ''));
@@ -91,15 +81,11 @@ async function build(detail, data, accepted, post, projectId) {
     add(rows, file.name, file, [source, day(section.occurredOn)].filter(Boolean).join(' · '));
     if (rows.length > length) data.docs.push({ name: file.name, file });
   }
-  for (const row of byGroup.contract) {
-    const versions = signedHistory.get(row.file.assetId);
-    if (versions) row.meta += ' · 历史登记 ' + [...versions].join('、');
-  }
   if (accepted?.note) {
     const name = direct ? '业务移交说明' : '电子交底';
     add(byGroup.measurement, name, { name, text: accepted.note }, source);
   }
-  let plan = null, notice = '', retryPlan = false;
+  let plan = null, notice = '', retryPlan = false, formalAssetId = '';
   if (accepted?.paymentPlan?.source === 'CONTRACT') {
     if (!contractId || id(accepted.paymentPlan.contractId) !== contractId) throw Error('移交付款计划与工程合同不一致，请核对原件');
     plan = frozenPlan(accepted.paymentPlan, id(detail.customerId), id(post?.orgId));
@@ -122,11 +108,25 @@ async function build(detail, data, accepted, post, projectId) {
       else if (contractId) {
         plan = Payments.parse(value);
         const assetId = id(value.paymentPlan.assetId);
-        if (assetId && assetId === signedAsset) add(byGroup.contract, '施工合同原件', { name:'施工合同原件', assetId }, '正式施工合同');
+        if (assetId && assetId === signedAsset) {
+          add(byGroup.contract, '施工合同原件', { name:'施工合同原件', assetId }, '正式施工合同');
+          formalAssetId = assetId;
+        }
       }
     }
   }
-  return { projectId: id(projectId), groups, legacy, source, plan, notice, retryPlan };
+  const signedRows = new Map(byGroup.contract
+    .filter(row => row.file.externalHandover ? row.file.stepCode === 'CONTRACT' : row.file.assetId === formalAssetId)
+    .map(row => [row.file.assetId, row]));
+  // A dispatch has its own version and ticket, even if its bytes also appear in the contract.
+  const historicalRows = legacy.filter(row => {
+    const signed = signedRows.get(row.file.assetId);
+    if (!signed || row.file.commissionId || row.file.externalVersion) return true;
+    const label = [row.name, row.meta].filter(Boolean).join(' · ');
+    if (label) signed.meta += ' · 历史登记 ' + label;
+    return false;
+  });
+  return { projectId: id(projectId), groups, legacy:historicalRows, source, plan, notice, retryPlan };
 }
 
 function rowAt(view, group, key) {
@@ -143,25 +143,37 @@ async function preview(page, event) {
     page.data.view === 'documents' && page.recordScope() === scope && epoch === (page.__accessEpoch || 0) && view.projectId === id(page.id);
   const fileError = message => {
     if (alive() && page.data.p && page.data.materialsView) {
-      page.setData({materialsView:{...page.data.materialsView,fileNotice:{group,message}}});
+      const current = rowAt(page.data.materialsView, group, key);
+      const retryKey = current?.available && JSON.stringify(current.file) === JSON.stringify(selected.file) ? current.key : null;
+      page.setData({materialsView:{...page.data.materialsView,fileNotice:{group,message,retryKey}}});
     }
   };
-  let row = selected;
-  if (!row.file.externalHandover) {
-    // These archive rows have no packet ticket. Re-read membership through the project API before using the original preview.
-    await page.refreshOnline(false);
-    if (!alive() || !page.data.p) return;
-    row = rowAt(page.data.materialsView, group, key);
-    if (view === page.data.materialsView || !row || row.name !== selected.name || row.meta !== selected.meta ||
-        JSON.stringify(row.file) !== JSON.stringify(selected.file)) {
-      warn('preview-membership', view.projectId);
-      return fileError('资料已变化，请重新选择当前可查看的原件');
-    }
+  if (view.fileNotice) page.setData({materialsView:{...view,fileNotice:null}});
+  const onFileError = async error => {
+    if (!alive()) return;
+    if (Handover.revoked(error)) await page.refreshOnline(false);
+    fileError(String(error?.msg || error?.message || '该原件暂时无法查看，请重试'));
+  };
+  if (selected.file.externalHandover) {
+    return Handover.preview(page, selected.file, {alive, onFileError});
   }
-  if (row.file.assetId && !row.file.externalHandover && !row.file.commissionId) {
+  // These archive rows have no packet ticket. Re-read membership through the project API before using the original preview.
+  const beforeRead = page.data.materialsView;
+  await page.refreshOnline(false);
+  if (!alive() || !page.data.p) return;
+  const row = rowAt(page.data.materialsView, group, key);
+  if (beforeRead === page.data.materialsView || !row || row.name !== selected.name || row.meta !== selected.meta ||
+      JSON.stringify(row.file) !== JSON.stringify(selected.file)) {
+    warn('preview-membership', view.projectId);
+    return fileError('资料已变化，请重新选择当前可查看的原件');
+  }
+  if (row.file.assetId) {
     const project = view.projectId, asset = id(row.file.assetId);
     try {
-      const ticket = await http.post('/franchise/engineering/' + project + '/documents/' + asset + '/download-tickets');
+      const {commissionId, dispatchSeq, slot} = row.file;
+      const ticket = commissionId
+        ? await require('../../../api/franchise/commission').commissions.downloadTicket(encodeURIComponent(commissionId), dispatchSeq, encodeURIComponent(slot))
+        : await http.post('/franchise/engineering/' + project + '/documents/' + asset + '/download-tickets');
       if (!alive()) return;
       const file = await require('../../../utils/b-asset-download').downloadTicketFile({http, downloadUrl:ticket.downloadUrl, alive, label:'工程资料'});
       if (!alive() || !page.data.p) return;
@@ -175,8 +187,7 @@ async function preview(page, event) {
     } catch (error) {
       if (!alive()) return;
       warn('project-download-ticket', project, error);
-      if (Handover.revoked(error)) await page.refreshOnline(false);
-      fileError(String(error.msg || error.message || '该原件暂时无法查看，请重试'));
+      await onFileError(error);
     }
     return;
   }

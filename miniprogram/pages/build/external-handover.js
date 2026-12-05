@@ -91,7 +91,7 @@ function clear(page, error) {
   }
   page.setData({ ...patch, p: null, error });
 }
-async function preview(page, data) {
+async function preview(page, data, documentView) {
   const savedScope = scope(), projectId = id(page.id), commissionId = id(data.commissionId), version = data.externalVersion, assetId = id(data.assetId), slot = data.slot;
   const customerId = id(data.customerId), stepCode = data.stepCode;
   const referenced = () => (page.data.docs || []).some(row => row.file?.externalHandover && row.file.assetId === assetId
@@ -112,7 +112,7 @@ async function preview(page, data) {
   };
   const request = page.__externalPreview = {}, epoch = page.__accessEpoch || 0;
   const alive = () => page.__externalPreview === request && !page.__disposed && !page.__inactive && !page.__previewClosed
-    && id(page.id) === projectId && scope() === savedScope && (page.__accessEpoch || 0) === epoch && referenced();
+    && (!documentView || documentView.alive()) && id(page.id) === projectId && scope() === savedScope && (page.__accessEpoch || 0) === epoch && referenced();
   try {
     const url = customerId ? customerBase(customerId) + '/versions/' + version + '/materials/' + encodeURIComponent(stepCode) + '/assets/' + encodeURIComponent(assetId) + '/download-tickets'
       : stepCode ? base(commissionId) + '/versions/' + version + '/business-materials/' + encodeURIComponent(stepCode) + '/' + assetId + '/download-tickets'
@@ -124,6 +124,7 @@ async function preview(page, data) {
     const fail = () => {
       if (!alive()) return;
       require('./record/documents').warn('open-file', projectId);
+      if (documentView) return documentView.onFileError(Error('文件暂不能打开，请重试'));
       page.fail('文件暂不能打开，请重试');
     };
     if (/^image\//i.test(file.contentType)) wx.previewImage({ urls: [file.tempFilePath], fail });
@@ -131,6 +132,7 @@ async function preview(page, data) {
   } catch (error) {
     if (!alive()) return;
     require('./record/documents').warn('download-ticket-file', projectId, error);
+    if (documentView) return documentView.onFileError(error);
     if (revoked(error)) return clear(page, String(error.msg || error.message || '工程资料权限已变化'));
     try { const allowed = await check(); if (!alive()) return; if (!allowed) return clear(page, '移交资料权限已变化'); }
     catch (accessError) { if (alive() && revoked(accessError)) return clear(page, String(accessError.msg || accessError.message || '工程资料权限已变化')); }

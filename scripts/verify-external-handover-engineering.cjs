@@ -23,6 +23,7 @@ function harness(options = {}) {
     recordView: options.recordView || (value => { const p = projectView(value.detail); return { p, docs: p.documents, form: {}, fields: [], actions: [], links: [], events: [], collections: [] }; }),
     online: () => true, errorText: error => String(error.msg || error.message || 'failed'), idemFingerprint: () => 'stable', perform: options.perform || (async () => ({})) };
   const documents = load('miniprogram/pages/build/record/documents.js', { '../../../api/http': http, '../external-handover': helper,
+    '../../../api/franchise/commission': load('miniprogram/api/franchise/commission.js', {'../http':http}),
     '../../../utils/b-asset-download': { downloadTicketFile: options.download || (async () => ({tempFilePath:'/project.pdf',contentType:'application/pdf'})) } }, {...globals,console});
   const mocks = { './documents': documents, '../../../utils/platform-engineering': P, '../external-handover': helper, '../../../api/http': http,
     '../../../api/auth': { currentApiPost: () => post }, '../../../utils/view-container': { makeFormHandlers: () => ({}) },
@@ -253,15 +254,20 @@ test('同一签约资产只显示可点开的移交原件', async () => {
   h.state.packets[0].businessMaterials={sections:[contractSection()]};
   h.bundle.detail.sourceType='MANUAL';
   h.bundle.detail.documents.push({kind:'DOCUMENT',name:'原工程签约底档',version:'签约底档 V1',
-    fileRef:JSON.stringify({name:'签约扫描',assetId:'701'})});
+    fileRef:JSON.stringify({name:'签约扫描',assetId:'701'})},
+    {kind:'DOCUMENT',name:'同件另外下发',version:'下发 V3',fileRef:JSON.stringify({assetId:'701',commissionId:'91',dispatchSeq:3,slot:'DRAWING'})});
   await h.open();
   const rows=h.page.data.materialsView.groups[0].rows.filter(row=>row.file.assetId==='701');
   assert.equal(rows.length,1);
-  assert.equal(h.page.data.materialsView.legacy.filter(row=>row.file.assetId==='701').length,0);
+  const dispatch=h.page.data.materialsView.legacy.filter(row=>row.file.assetId==='701');
+  assert.deepEqual(dispatch.map(row=>row.meta),['下发 V3']);
   assert.match(rows[0].meta,/签约底档 V1/);
   await h.page.previewProjectDocument({currentTarget:{dataset:{group:'contract',key:rows[0].key}}});
   assert.equal(h.previews.length,1);
   assert.match(h.calls.find(row=>row[0]==='POST')[1],/business-materials\/CONTRACT\/701\/download-tickets$/);
+  await h.page.previewProjectDocument({currentTarget:{dataset:{group:'legacy',key:dispatch[0].key}}});
+  assert.equal(h.previews.length,2);
+  assert.equal(h.calls.filter(row=>row[0]==='POST').at(-1)[1],'/franchise/commissions/91/dispatches/3/files/DRAWING/download-tickets');
 });
 
 test('付款计划暂时不可用时仍可读已有历史档案，重试成功后撤权清理资料', async () => {
@@ -379,4 +385,56 @@ test('已接收旧设计委托仅展示服务器准入的签约文件，原工�
   assert.equal(h.page.data.materialsView.groups[0].rows.length,0);
   assert.equal(h.page.data.materialsView.legacy.length,1);
   assert.match(h.page.data.materialsView.fileNotice.message,/原件/);
+});
+
+test('随包签约票据单件拒绝时保留工程与其他图纸，重试沿用同一版本，工程撤权仍清页',async()=>{
+  for (const direct of [false,true]) {
+    const h=harness();
+    if (direct) directProject(h);
+    Object.assign(h.bundle.detail,{customerId:'77',saleContractId:'800'});
+    h.state.packets[0].businessMaterials={sections:[contractSection()]};
+    await h.open();
+    const event={currentTarget:{dataset:{group:'contract',key:h.page.data.materialsView.groups[0].rows.find(row=>row.file.assetId==='701').key}}};
+    h.overrides.post=async()=>{throw {code:1099000002,msg:'该原件暂不可读'};};
+    await h.page.previewProjectDocument(event);
+    assert.equal(h.page.data.p?.id,'55');
+    const view=h.page.data.materialsView;
+    assert.ok(view.groups.find(group=>group.key==='design').rows.length);
+    assert.equal(view.fileNotice.group,'contract');
+    assert.match(view.fileNotice.message,/原件/);
+    assert.equal(view.fileNotice.retryKey,event.currentTarget.dataset.key);
+    assert.equal(h.previews.length,0);
+    h.overrides.post=async()=>({downloadUrl:'https://store.test/authorized'});
+    await h.page.previewProjectDocument(event);
+    assert.equal(h.previews.length,1);
+    assert.ok(!h.page.data.materialsView.fileNotice);
+    const tickets=h.calls.filter(row=>row[0]==='POST').map(row=>row[1]);
+    assert.equal(tickets[0],tickets[1]);
+    assert.match(tickets[0],/versions\/2\/.*CONTRACT.*701\/download-tickets$/);
+    h.overrides.post=async()=>{throw {code:1099000002,msg:'原件拒绝'};};
+    h.overrides.loadProject=async()=>{throw {code:1099000002,msg:'工程已转交'};};
+    await h.page.previewProjectDocument(event);
+    assert.equal(h.page.data.materialsView,null);
+    assert.equal(h.page.data.p,null);
+  }
+});
+
+test('按合同查档把同资产版本登记附在授权原件上，不同原件及独立下发版本继续可查',async()=>{
+  const h=harness();
+  const archive=(assetId,version,ref={})=>({name:'工程签约底档',kind:'DOCUMENT',version,fileRef:JSON.stringify({assetId,...ref})});
+  Object.assign(h.bundle.detail,{handoverMode:'LEGACY',sourceCommissionId:'91',customerId:'77',saleContractId:'800',contractAssetId:'701',
+    documents:[archive('701','登记 V1'),archive('701','登记 V2'),archive('710','旧扫描 V1'),archive('701','独立下发 V3',{commissionId:'91',dispatchSeq:3,slot:'DRAWING'})]});
+  h.overrides.get=async()=>({contractChanged:false,needsRefresh:false,signedDocumentAssetId:'701',projectContractAssetId:'701',
+    paymentPlan:{contractId:'800',version:2,assetId:'701',totalCents:100,stages:[{id:'82',key:'FIRST',sequence:1,label:'签约',amountCents:100,trigger:'ON_SIGN'}]}});
+  await h.open();
+  const view=h.page.data.materialsView,rows=view.groups[0].rows;
+  assert.equal(rows.length,1);
+  assert.deepEqual(view.legacy.map(row=>row.meta),['旧扫描 V1','独立下发 V3']);
+  assert.match(rows[0].meta,/正式施工合同/);
+  assert.match(rows[0].meta,/登记 V1/);
+  assert.match(rows[0].meta,/登记 V2/);
+  assert.equal(view.source,'设计委托移交');
+  await h.page.previewProjectDocument({currentTarget:{dataset:{group:'contract',key:rows[0].key}}});
+  assert.deepEqual(h.calls.filter(row=>row[0]==='POST'),[['POST','/franchise/engineering/55/documents/701/download-tickets']]);
+  assert.equal(h.previews.length,1);
 });
