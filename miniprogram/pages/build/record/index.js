@@ -99,6 +99,7 @@ Page({
  },
  onHide(){this.__inactive=true;if(this.data.view==='start')StartRecord.hide(this,require('../../../api/http'));this.__previewClosed=true;this.__externalPreview=null;this.setData({playbackUrl:'',playingCameraId:''});},
  onUnload(){this.__disposed=true;if(this.data.view==='start')StartRecord.hide(this,require('../../../api/http'));this.__previewClosed=true;this.__externalPreview=null;this.__managerRead=null;this.__managerChoice=null;this.__managerCommand=null;this.detachExpense();},
+ previewProjectDocument(e){return require('./documents').preview(this,e);},
  closeSamplePreview(){this.setData({samplePreview:null});},
   async refreshOnline(reset){
    if(this.data.paymentUncertain||this.__paymentPending||this.__expenseSave)return;
@@ -136,8 +137,18 @@ Page({
     if(view==='material')MaterialFlow.apply(data,bundle);
     Payments.apply(data,bundle,payment,{view,reset:!this.initialized||reset});
     this.__externalProject=['EXTERNAL','CUSTOMER_DIRECT'].includes(bundle.detail?.handoverMode);
-    if(this.__externalProject){await EH.bind(bundle.detail,data,alive);if(!alive())return;}
-    else{data.externalHandoverUrl='';data.externalHandoverVersion=0;}
+    let accepted;
+    try {
+      if(this.__externalProject){accepted=await EH.bind(bundle.detail,data,alive);if(!alive())return;}
+      else{data.externalHandoverUrl='';data.externalHandoverVersion=0;}
+      if(view==='documents'){
+        data.materialsView=await require('./documents').build(bundle.detail,data,accepted,apiPost,id);
+        if(!alive())return;
+      }
+    } catch(error) {
+      if(view==='documents' && alive()) require('./documents').warn('read',id,error);
+      throw error;
+    }
     if(!this.initialized&&this.homeSupply){const selected=data.form?.supplyOptions?.find(s=>String(s.id)===String(this.homeSupply));if(selected){data.form.supplyId=selected.id;data.form.supplyLabel=selected.label;}}
     this.initialized=true;
     const ledgerRole=apiPost?.orgType==='store'&&['boss','owner','finance','finance-lead'].includes(apiRole);

@@ -1,0 +1,127 @@
+const http = require('../../../api/http');
+const { id, plan: frozenPlan } = require('../../../utils/handover-payment-plan');
+const { day } = require('../../../utils/finance-date');
+const Payments = require('../payment-plan');
+
+function warn(operation, projectId, error) {
+  console.warn('[engineering-documents]', { operation, projectId, code: error?.code || 'DOCUMENT_ERROR' });
+}
+
+function sectionGroup(code) {
+  if (code === 'CONTRACT') return 'contract';
+  if (code === 'MEASUREMENT') return 'measurement';
+  if (code === 'HOUSE_SELECTION') return 'design';
+  return 'other';
+}
+
+async function build(detail, data, accepted, post, projectId) {
+  if (!id(projectId) || id(detail.id) !== id(projectId)) throw Error('工程资料与当前项目不匹配，请重新进入');
+  const groups = [
+    { key:'contract', title:'合同与付款计划', rows:[] }, { key:'design', title:'设计图纸', rows:[] },
+    { key:'measurement', title:'测量与交底', rows:[] }, { key:'other', title:'其他资料', rows:[] }
+  ];
+  const byGroup = Object.fromEntries(groups.map(group => [group.key, group.rows]));
+  const direct = detail.handoverMode === 'CUSTOMER_DIRECT';
+  const source = accepted ? (direct ? '业务直接移交' : '设计委托移交') + ' · V' + accepted.version : '';
+  const legacy = [], seen = new Set();
+  function add(rows, name, file, meta) {
+    const key = file.assetId && [file.customerId, file.commissionId, file.externalVersion, file.stepCode,
+      file.dispatchSeq, file.slot, file.assetId].join('/');
+    if (key && rows !== legacy) {
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
+    rows.push({ key: rows.length + 1, name, file, meta, available: !!(file.assetId || file.text) });
+  }
+  const directory = accepted?.businessMaterials?.sections || [];
+  const contractId = id(detail.saleContractId);
+  const packetFiles = new Map();
+  for (const section of directory) {
+    if (section.code === 'CONTRACT' && contractId && id(section.recordId) !== contractId)
+      throw Error('签约原件与工程合同不一致，请核对移交版本');
+    for (const file of section.files || []) {
+      if (!id(file.assetId)) throw Error('移交原件编号无效，请重新加载');
+      packetFiles.set(section.code + '/' + file.assetId, { section, file });
+    }
+  }
+  const rawDocuments = (detail.documents || []).filter(doc => detail.canReadHandover === true ||
+    (detail.handoverMode !== 'EXTERNAL' && (!direct || doc.kind !== 'CUSTOMER_HANDOVER')));
+  const sourceFiles = new Map();
+  for (const [kind, files] of [['design', accepted?.designFiles], ['other', accepted?.quoteFiles]]) {
+    for (const file of files || []) sourceFiles.set(file.stepCode + '/' + file.assetId, { kind, file });
+  }
+  for (const [index, row] of data.docs.entries()) {
+    const file = row.file, raw = rawDocuments[index];
+    if (file.externalHandover) {
+      const key = file.stepCode + '/' + file.assetId, original = sourceFiles.get(key);
+      const section = packetFiles.get(key)?.section;
+      const group = original?.kind || (['RESULT','DRAWING'].includes(file.slot) ? 'design' : sectionGroup(file.stepCode));
+      const version = original?.file.originVersionLabel || original?.file.versionLabel ||
+        (file.slot === 'DRAWING' ? accepted.drawingVersion : '');
+      add(byGroup[group], row.name, file, [source, version, day(section?.occurredOn)].filter(Boolean).join(' · '));
+    } else if (!raw && file.assetId && file.assetId === id(detail.contractAssetId)) {
+      add(byGroup.contract, row.name, file, ['工程合同附件', day(detail.contractDate)].filter(Boolean).join(' · '));
+    } else {
+      // Old rows have no effective flag. Preserve their recorded version without choosing a newer row by name.
+      add(legacy, row.name, file, String(raw?.version || ''));
+    }
+  }
+  // Design commissions persist only the four deliverables as engineering documents.
+  // Their signed contract and survey originals live in the separately authorized frozen directory.
+  for (const { section, file: original } of packetFiles.values()) {
+    const file = { name: original.title || section.title, assetId: id(original.assetId), stepCode: section.code,
+      externalVersion: accepted.version, externalHandover: true,
+      ...(direct ? { customerId: id(detail.customerId) } : { commissionId: id(detail.sourceCommissionId) }) };
+    const rows = byGroup[sectionGroup(section.code)];
+    const length = rows.length;
+    add(rows, file.name, file, [source, day(section.occurredOn)].filter(Boolean).join(' · '));
+    if (rows.length > length) data.docs.push({ name: file.name, file });
+  }
+  if (accepted?.note) {
+    const name = direct ? '业务移交说明' : '电子交底';
+    add(byGroup.measurement, name, { name, text: accepted.note }, source);
+  }
+  let plan = null, notice = '';
+  if (accepted?.paymentPlan?.source === 'CONTRACT') {
+    if (!contractId || id(accepted.paymentPlan.contractId) !== contractId) throw Error('移交付款计划与工程合同不一致，请核对原件');
+    plan = frozenPlan(accepted.paymentPlan, id(detail.customerId), id(post?.orgId));
+  } else if (!accepted && !['EXTERNAL','CUSTOMER_DIRECT'].includes(detail.handoverMode) && contractId) {
+    const value = await http.get('/franchise/engineering/' + id(projectId) + '/payment-plan');
+    if (value?.contractChanged || id(value?.paymentPlan?.contractId) !== contractId) notice = '关联的施工合同已变化，请核对原档案';
+    else {
+      plan = Payments.parse(value);
+      const assetId = id(value.paymentPlan.assetId);
+      if (assetId) add(byGroup.contract, '施工合同原件', { name:'施工合同原件', assetId }, '正式施工合同');
+    }
+  }
+  return { projectId: id(projectId), groups, legacy, source, plan, notice };
+}
+
+function rowAt(view, group, key) {
+  const rows = group === 'legacy' ? view?.legacy : view?.groups.find(item => item.key === group)?.rows;
+  return rows?.find(row => row.key === Number(key));
+}
+
+async function preview(page, event) {
+  const view = page.data.materialsView, { group, key } = event.currentTarget.dataset;
+  const selected = rowAt(view, group, key);
+  if (!selected?.available || !page.data.p || view.projectId !== id(page.id)) return;
+  const session = http.sessionGuard(), request = page.__materialPreview = {};
+  const alive = () => page.__materialPreview === request && session() && !page.__inactive && !page.__disposed &&
+    page.data.view === 'documents' && view.projectId === id(page.id);
+  let row = selected;
+  if (!row.file.externalHandover) {
+    // These archive rows have no packet ticket. Re-read membership through the project API before using the original preview.
+    await page.refreshOnline(false);
+    if (!alive() || !page.data.p) return;
+    row = rowAt(page.data.materialsView, group, key);
+    if (view === page.data.materialsView || !row || row.name !== selected.name || row.meta !== selected.meta ||
+        JSON.stringify(row.file) !== JSON.stringify(selected.file)) {
+      warn('preview-membership', view.projectId);
+      return page.fail('资料已变化，请重新选择当前可查看的原件');
+    }
+  }
+  await page.preview({ currentTarget: { dataset: { file: row.file } } });
+  if (alive() && page.data.error) warn('preview', view.projectId);
+}
+module.exports = { build, preview, warn };

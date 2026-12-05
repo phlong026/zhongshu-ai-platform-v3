@@ -22,7 +22,8 @@ function harness(options = {}) {
   const P = { loadProject: () => options.loadProject ? options.loadProject() : Promise.resolve(copy(h.bundle)),
     recordView: value => { const p = projectView(value.detail); return { p, docs: p.documents, form: {}, fields: [], actions: [], links: [], events: [], collections: [] }; },
     online: () => true, errorText: error => String(error.msg || error.message || 'failed'), idemFingerprint: () => 'stable', perform: options.perform || (async () => ({})) };
-  const mocks = { '../../../utils/platform-engineering': P, '../external-handover': helper, '../../../api/http': http,
+  const documents = load('miniprogram/pages/build/record/documents.js', { '../../../api/http': http }, {console});
+  const mocks = { './documents': documents, '../../../utils/platform-engineering': P, '../external-handover': helper, '../../../api/http': http,
     '../../../api/auth': { currentApiPost: () => post }, '../../../utils/view-container': { makeFormHandlers: () => ({}) },
     '../../../api/franchise/engineering': { cameras: { list: async () => [] }, assets: { downloadTicket: async id => { h.calls.push(['GENERIC', id]); return { downloadUrl: 'https://store.test/generic' }; } } },
     '../../../utils/organization': { has: () => false }, '../../../utils/account': { localDate: () => '2026-11-25' } };
@@ -135,4 +136,109 @@ test('limited engineering detail keeps basic project visible while missing/false
     await h.open(); assert.equal(h.page.data.p.name, '本店工程'); assert.equal(h.page.data.docs.length, 0); assert.equal(h.page.data.p.documents.length, 0);
     assert.equal(h.page.data.externalHandoverUrl, ''); assert.equal(h.calls.length, 0);
   }
+});
+
+function acceptedTerms() {
+  return { source:'CONTRACT', customerId:'77', companyId:'9', contractId:'800', contractPlanVersion:3,
+    revision:5, totalCents:20000, stages:[{sequence:1,label:'签约款',amountCents:20000,trigger:'ON_SIGN'}] };
+}
+function contractSection() {
+  return {code:'CONTRACT', recordId:'800', occurredOn:null, files:[{assetId:'701',title:'施工合同原件'}]};
+}
+test('设计委托工程按已接收版本展示签约原件和付款快照，原件使用随包业务资料票据', async () => {
+  const h=harness(), accepted=h.state.packets[0];
+  Object.assign(h.bundle.detail,{customerId:'77',saleContractId:'800'});
+  accepted.businessMaterials={sections:[contractSection()]};
+  accepted.paymentPlan=acceptedTerms();
+  accepted.note='施工交底采用本版建筑图';
+  accepted.drawingVersion='施工图 V3';
+  h.state.submissionTerms={plan:{...acceptedTerms(),contractPlanVersion:9}};
+  await h.open();
+  const {groups,source,plan}=h.page.data.materialsView;
+  assert.equal(source,'设计委托移交 · V2');
+  assert.deepEqual(groups.map(group=>group.title),['合同与付款计划','设计图纸','测量与交底','其他资料']);
+  assert.equal(plan.version,3);
+  assert.match(groups[1].rows.find(row=>row.file.slot==='DRAWING').meta,/施工图 V3/);
+  assert.equal(plan.rows[0].amountText,'200.00');
+  assert.ok(groups[2].rows.some(row=>row.file.text===accepted.note));
+  const original=groups[0].rows.find(row=>row.file.assetId==='701');
+  await h.page.preview({currentTarget:{dataset:{file:original.file}}});
+  assert.deepEqual(h.calls.filter(row=>row[0]==='POST').map(row=>row[1]),
+    ['/franchise/commissions/91/external-handover/versions/2/business-materials/CONTRACT/701/download-tickets']);
+  assert.equal(h.previews.length,1);
+});
+
+test('直接移交保留正式设计及报价来源，历史工程资料保留原文和已登记的版本', async () => {
+  const h=harness();directProject(h);
+  h.bundle.detail.documents[2].version='原卷 2019';
+  h.state.packets[0].businessMaterials={sections:[contractSection(),{code:'MEASUREMENT',occurredOn:[2026,11,12],files:[{assetId:'709',title:'现场测量原件'}]}]};
+  h.state.packets[0].designFiles[0].versionLabel='已确认方案 V6';
+  h.bundle.detail.documents.push({kind:'CUSTOMER_HANDOVER',fileRef:'709',name:'现场测量原件'});
+  await h.open();
+  const view=h.page.data.materialsView;
+  assert.equal(view.source,'业务直接移交 · V2');
+  assert.equal(view.groups[1].rows[0].file.assetId,'900719925474099999');
+  assert.match(view.groups[1].rows[0].meta,/已确认方案 V6/);
+  assert.equal(view.groups[2].rows[0].meta.includes('2026-11-12'),true);
+  assert.equal(view.groups[3].rows[0].file.assetId,'102');
+  assert.equal(view.legacy[0].meta,'原卷 2019');
+  assert.equal(view.legacy[0].file.text,'原工程的笔记');
+});
+
+test('查档沿工程保存的合同编号读取原计划，合同已变更时只提示核对', async () => {
+  const h=harness();
+  Object.assign(h.bundle.detail,{handoverMode:null,documents:[],customerId:'77',saleContractId:'800',contractAssetId:null});
+  h.overrides.get=async () => ({contractChanged:true,needsRefresh:true,
+    paymentPlan:{...acceptedTerms(),contractId:'801',version:5,assetId:'777'}});
+  await h.open();
+  assert.equal(h.page.data.materialsView.plan,null);
+  assert.match(h.page.data.materialsView.notice,/合同/);
+  assert.equal(h.page.data.materialsView.groups[0].rows.length,0);
+});
+
+test('按合同查档的资料页展示本工程正式付款计划及签约原件', async () => {
+  const h=harness();
+  Object.assign(h.bundle.detail,{handoverMode:null,documents:[],customerId:'77',saleContractId:'800',contractAssetId:null});
+  h.overrides.get=async () => ({contractChanged:false,needsRefresh:false,
+    paymentPlan:{contractId:'800',version:4,totalCents:30000,assetId:'701',
+      stages:[{id:'82',key:'FIRST',sequence:1,label:'合同款',amountCents:30000,trigger:'ON_SIGN'}]}});
+  await h.open();
+  assert.deepEqual(h.calls,[['GET','/franchise/engineering/55/payment-plan']]);
+  assert.equal(h.page.data.materialsView.groups[0].rows[0].file.assetId,'701');
+  assert.equal(h.page.data.materialsView.plan.rows[0].amountText,'300.00');
+  assert.equal(h.page.data.materialsView.plan.version,4);
+});
+
+test('签约文件目录与本工程合同不一致时要求重新核对', async () => {
+  const h=harness();h.bundle.detail.saleContractId='800';
+  h.state.packets[0].businessMaterials={sections:[{...contractSection(),recordId:'802'}]};
+  await h.open();
+  assert.equal(h.page.data.p,null);
+  assert.match(h.page.data.error,/合同/);
+});
+
+test('按合同复用的原工程可同时读取旧版本原件、移交原件和电子交底', async () => {
+  const h=harness(), historic={name:'原工程归档图', fileRef:JSON.stringify({
+    name:'原施工图',assetId:'482',commissionId:'75',dispatchSeq:4,slot:'DRAWING'
+  })};
+  h.bundle.detail.sourceType='MANUAL';
+  h.bundle.detail.documents.unshift({...historic,version:'图纸 V4'},{...historic,version:'复核 V5'},
+    {name:'存量纸档',fileRef:'纸档登记',version:''});
+  await h.open();
+  assert.deepEqual(h.page.data.materialsView.legacy.map(row=>row.meta),['图纸 V4','复核 V5','']);
+  assert.equal(h.page.data.materialsView.legacy[2].available,false);
+  assert.equal(h.page.data.materialsView.legacy[1].file.dispatchSeq,4);
+  assert.ok(h.page.data.materialsView.groups[1].rows.some(row=>row.file.slot==='DRAWING'));
+});
+
+test('打开历史原文前重新读取工程授权，已移出的资料不再打开', async () => {
+  const h=harness();directProject(h);await h.open();
+  const event={currentTarget:{dataset:{group:'legacy',key:1}}};
+  await h.page.previewProjectDocument(event);
+  assert.equal(h.page.data.samplePreview.text,'原工程的笔记');
+  h.page.data.samplePreview=null;
+  h.bundle.detail.documents=h.bundle.detail.documents.filter(doc=>doc.kind!=='MANUAL');
+  await h.page.previewProjectDocument(event);
+  assert.equal(h.page.data.samplePreview,null);
+  assert.match(h.page.data.error,/资料已变化/);
 });
