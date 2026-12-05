@@ -297,6 +297,8 @@ async function send(ticket, entries, http, api) {
           await page.refreshOnline(false);
         }
         else { page.__inactive = false; await page.refreshOnline(true); }
+        if (entries.get(ticket.scope) === ticket && ticket.state === 'unknown') ticket.receiptRefreshed = true;
+        if (entries.get(ticket.scope) !== ticket || ticket.state !== 'saved') return;
         if (entries.get(ticket.scope) === ticket) {
           entries.delete(ticket.scope);
           page.__siteContext = '';

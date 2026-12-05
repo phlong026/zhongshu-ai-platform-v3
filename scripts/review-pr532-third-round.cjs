@@ -883,3 +883,37 @@ test('仅记录编号指向验收行时不结清普通现场请求',async()=>{
     state:current().data.siteSaveState,retry:!!await screen.$(retrySelector),commands:f.commands.length},
     {candidate:null,row:true,state:'unknown',retry:true,commands:1});
 });
+
+test('仅编号成功回执未确认时当前核对复用原请求',async()=>{
+  const f=await fixture();
+  f.mode='saved';f.hideReadback=true;
+  const screen=await f.open();
+  await draft(screen,'待授权详情确认');await submit(screen);
+  const original=f.commands[0];
+  assert.deepEqual({rows:current().data.siteRecords,state:current().data.siteSaveState,
+    retry:!!await screen.$(retrySelector),save:!!await screen.$(saveSelector),commands:f.commands.length},
+    {rows:[],state:'unknown',retry:true,save:false,commands:1});
+  f.mode='backend';f.hideReadback=false;
+  await (await screen.$(retrySelector)).tap();await flush();
+  assert.deepEqual({commands:f.commands,rows:f.ledger.size,uploads:f.uploads,
+    state:current().data.siteSaveState,retry:!!await screen.$(retrySelector)},
+    {commands:[original,original],rows:1,uploads:['PUT'],state:'',retry:false});
+});
+
+test('仅编号成功回执未确认时重进继续原请求',async()=>{
+  const f=await fixture();
+  f.mode='saved';f.hideReadback=true;
+  let screen=await f.open();
+  await draft(screen,'待授权详情确认');await submit(screen);
+  const original=f.commands[0];
+  assert.ok(await screen.$(retrySelector));
+  await f.open(Hub.url(f.id,'overview'));
+  screen=await f.open();
+  const retry=await screen.$(retrySelector);
+  const save=await screen.$(saveSelector);
+  f.mode='backend';
+  if(retry) await retry.tap();
+  else if(save) {await draft(screen,'待授权详情确认');await submit(screen);}
+  assert.deepEqual({showedRetry:!!retry,showedSave:!!save,commands:f.commands,rows:f.ledger.size},
+    {showedRetry:true,showedSave:false,commands:[original,original],rows:1});
+});
