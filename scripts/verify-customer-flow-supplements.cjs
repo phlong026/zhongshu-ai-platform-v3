@@ -248,7 +248,7 @@ test('附加资料展开后的同排操作支持取消、相册和聊天文件�
   const row=h.nodes().find(node=>node.attrs?.class==='attachment-actions');
   const buttons=row.children.filter(node=>node.tag==='button');
   assert.deepEqual(buttons.map(n=>n.children[0].text),['添加文件','保存附加资料']);
-  assert.deepEqual(buttons.map(n=>n.attrs.class),['flow-secondary','flow-primary']);
+  assert.deepEqual(buttons.map(n=>n.attrs.class.trim().split(/\s+/)),[['flow-secondary'],['flow-primary']]);
   h.input('保留说明');
   h.tap('chooseAttachment');const cancelled=h.sheet;c.chooseAttachment();assert.equal(h.sheet,cancelled);
   cancelled.fail({errMsg:'showActionSheet:fail cancel'});assert.equal(c.data.picking,false);assert.equal(h.picker,undefined);
@@ -277,4 +277,26 @@ test('在系统来源菜单和文件选择器打开期间切步或失去权限�
   await stalePicker.success({tempFiles:[{name:'旧客户照片.jpg'}]});assert.deepEqual(c.data.files,[]);assert.equal(h.uploads.length,0);
   h.tap('toggleExpanded');h.tap('chooseAttachment');const revoked=h.sheet;h.write=false;await c.refresh();
   revoked.success({tapIndex:0});assert.equal(h.picker,stalePicker);assert.equal(c.data.canWrite,false);assert.equal(c.data.picking,false);
+});
+
+test('附加资料的禁用样式与按钮 disabled 状态一致，未知回执仍能重试', async () => {
+  const h = harness(), c = h.c;
+  await c.start();
+  h.tap('toggleExpanded');
+  for (const [state, expected] of [
+    [{}, [false, false]],
+    [{picking:true}, [true, true]],
+    [{saving:true}, [true, true]],
+    [{uploading:true}, [true, true]],
+    [{uploadName:'待上传.pdf'}, [true, true]],
+    [{uncertain:true}, [true, false]],
+    [{files:Array.from({length:20}, (_, i) => ({assetId:String(i+1),title:'资料.pdf'}))}, [true, false]],
+  ]) {
+    c.setData({picking:false,saving:false,uploading:false,uploadName:'',uncertain:false,files:[],...state});
+    const buttons = ['chooseAttachment','saveSupplement'].map(handler =>
+      h.nodes().find(node => node.attrs?.bindtap === handler));
+    assert.ok(buttons.every(Boolean));
+    assert.deepEqual(buttons.map(node => Boolean(node.attrs.disabled)), expected);
+    assert.deepEqual(buttons.map(node => node.attrs.class.split(/\s+/).includes('is-disabled')), expected);
+  }
 });

@@ -73,7 +73,19 @@ test('全部步骤和附加资料使用可表达展开状态的统一箭头', ()
   const supplements = templates.find(([file]) => file === 'supplements/index.wxml')[1];
   assert.match(index, /class="zs-disclosure-arrow \{\{journeyOpen\?'is-open':''\}\}"/);
   assert.match(supplements, /class="zs-disclosure-arrow \{\{expanded\?'is-open':''\}\}"/);
-  assert.match(supplementStyles, /@import "\.\.\/\.\.\/\.\.\/styles\/selection\.wxss"/);
+  // The component must not import the whole selection sheet (it contains tag/attribute selectors).
+  const shared = fs.readFileSync(path.join(root, 'miniprogram/styles/selection.wxss'), 'utf8');
+  const ruleBody = (css, selector) => {
+    const uncommented = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const rule = [...uncommented.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .find(match => match[1].split(',').some(part => part.trim() === selector));
+    assert.ok(rule, selector);
+    return rule[2].replace(/\s/g, '');
+  };
+  for (const selector of ['.zs-disclosure-arrow', '.zs-disclosure-arrow.is-open']) {
+    assert.equal(ruleBody(supplementStyles, selector), ruleBody(shared, selector), selector);
+  }
+  assert.doesNotMatch(supplementStyles, /@import\b/);
   assert.doesNotMatch(supplements, /supplement-arrow/);
 });
 

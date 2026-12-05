@@ -8,8 +8,8 @@
     <textarea class="flow-input note" value="{{note}}" maxlength="4000" placeholder="填写本步的补充说明" bindinput="inputNote" disabled="{{saving||uncertain}}" />
     <view wx:for="{{files}}" wx:key="assetId" class="flow-file"><text class="flow-file-title">{{item.title}}</text><button class="flow-link" data-asset="{{item.assetId}}" bindtap="removeAttachment" disabled="{{saving||uncertain}}">移除</button></view>
     <view class="attachment-actions">
-      <button class="flow-secondary" bindtap="chooseAttachment" disabled="{{files.length>=20||picking||saving||uncertain||uploading||uploadName}}">添加文件</button>
-      <button class="flow-primary" bindtap="saveSupplement" loading="{{saving}}" disabled="{{picking||saving||uploading||uploadName}}">{{uncertain?'重试原记录':'保存附加资料'}}</button>
+      <button class="flow-secondary {{(files.length>=20||picking||saving||uncertain||uploading||uploadName)?'is-disabled':''}}" bindtap="chooseAttachment" disabled="{{files.length>=20||picking||saving||uncertain||uploading||uploadName}}">添加文件</button>
+      <button class="flow-primary {{(picking||saving||uploading||uploadName)?'is-disabled':''}}" bindtap="saveSupplement" loading="{{saving}}" disabled="{{picking||saving||uploading||uploadName}}">{{uncertain?'重试原记录':'保存附加资料'}}</button>
     </view>
     <text class="flow-muted">支持 PDF、JPG、PNG，每件最多 30 MB，最多 20 件</text>
     <view wx:if="{{uploadName}}" class="flow-upload-state"><text>{{uploading?'正在上传':'待上传'}} · {{uploadName}}</text><text wx:if="{{uploadError}}">{{uploadError}}</text>
@@ -18,7 +18,7 @@
     <text wx:if="{{writeError||uncertain}}" class="message" aria-live="polite">{{uncertain?'保存回执未确认，请重试原记录':writeError}}</text>
   </view>
   <view wx:for="{{rows}}" wx:key="id" wx:for-item="record" class="record">
-    <view class="flow-record-top"><text>{{record.actorName}}</text><text class="flow-muted">{{record.createdText}}</text></view>
+    <view class="flow-record-top"><text class="flow-record-text">{{record.actorName}}</text><text class="flow-muted flow-record-text">{{record.createdText}}</text></view>
     <text wx:if="{{record.note}}" class="record-note">{{record.note}}</text>
     <button wx:for="{{record.attachments}}" wx:key="assetId" wx:for-item="file" class="flow-file-name" data-id="{{record.id}}" data-asset="{{file.assetId}}" bindtap="openAttachment">{{file.title}}</button>
   </view>
