@@ -328,7 +328,8 @@ Page({
     if(error)return this.fail(error);
    }
    if(action==='start')return StartRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form);
-   if(action==='site')return SiteRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form,node||this.data.node);
+  const originalWriteScope=SiteRecord.scope(this,require('../../../api/http'));
+  if(action==='site')return SiteRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form,node||this.data.node,originalWriteScope);
    if(action==='delay')return Delay.save(this,f||this.data.form,node||this.data.node);
    if(action==='expense-register')return this.saveExpense(f||this.data.form);
    if(action==='declare'||action==='dunning'||action==='prepare'&&this.data.paymentPlan)return Payments.submit(this,action,f||this.data.form);

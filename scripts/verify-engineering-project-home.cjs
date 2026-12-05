@@ -173,10 +173,16 @@ async function fixture() {
     permissions:['franchise:engineering:query','franchise:engineering:write']};
   auth.saveLogin({accessToken:'project-home-test',userId:'7'});auth.savePosts([post]);auth.switchPost(post.postId);
   const state={detail:{...project},post,runtime,auth,requests:[],writes:[],pending:[]};
+  wx.getFileSystemManager=()=>({readFile:({success})=>success({data:'Zm9v'}),statSync:()=>({size:3})});
+  wx.base64ToArrayBuffer=data=>Buffer.from(data,'base64');
+  const request=wx.request;
   wx.request=req=>{
     const path=new URL(req.url).pathname;
     state.requests.push(path);
     const send=(code,data,msg)=>setImmediate(()=>req.success({statusCode:200,data:{code,data,msg}}));
+    if(path.endsWith('/upload-tickets'))return send(0,{assetId:'asset-1',uploadUrl:'https://upload.verify.test/site'});
+    if(path.endsWith('/assets/asset-1/complete'))return send(0,{uploadStatus:'ACCEPTED'});
+    if(req.url==='https://upload.verify.test/site')return send(0,{});
     if(req.method && req.method!=='GET'){
       state.writes.push({path,body:req.data});
       if(state.noReceipt)return setImmediate(()=>req.fail({errMsg:'request:fail timeout'}));

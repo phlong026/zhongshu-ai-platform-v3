@@ -7,6 +7,12 @@ function files(form) {
   return rows.map(row => ({ name: row.name || '', path: row.path }));
 }
 
+function authorization(http) {
+  const post = http.token() ? require('../../../api/auth').currentApiPost() : null;
+  return JSON.stringify([http.currentPostId(), http.currentUserId?.(), http.tenantId?.(),
+    post?.userId, post?.orgId, post?.tenantId, post?.roleCode, post?.orgType, post?.permissions]);
+}
+
 function scope(page, http) {
   const identity = String(http.currentPostId()) + ':' + http.sessionGeneration();
   return page.data.view === 'node' && page.id && page.data.node?.id && page.__identity === identity
@@ -16,13 +22,27 @@ function scope(page, http) {
 function store(http) {
   if (!byClient.has(http)) byClient.set(http, new Map());
   const entries = byClient.get(http);
-  for (const [key, ticket] of entries) if (!ticket.session()) entries.delete(key);
+  const currentAuthorization = authorization(http);
+  for (const [key, ticket] of entries) if (ticket.authorization !== currentAuthorization) entries.delete(key);
   return entries;
 }
 
+function findTicket(entries, page, http) {
+  const currentAuthorization = authorization(http);
+  return [...entries.values()].find(ticket => ticket.authorization === currentAuthorization
+    && String(ticket.projectId) === String(page.id) && String(ticket.nodeId) === String(page.data.node?.id));
+}
+
 function enter(page, http) {
-  const key = scope(page, http);
+  const key = page.__siteContext || scope(page, http);
   if (!key || page.__siteContext === key) return;
+  const resumed = findTicket(store(http), page, http);
+  if (resumed) {
+    resumed.page = page;
+    resumed.permitted = false;
+    page.__siteContext = resumed.scope;
+    return;
+  }
   if (page.__siteContext) {
     const earlier = store(http).get(page.__siteContext);
     if (earlier?.page === page) { earlier.page = null; earlier.permitted = false; }
@@ -34,11 +54,12 @@ function enter(page, http) {
 }
 
 function visible(page, ticket, http) {
-  return page && !page.__inactive && !page.__disposed && scope(page, http) === ticket.scope && ticket.session();
+  return page && !page.__inactive && !page.__disposed && page.__siteContext === ticket.scope
+    && ticket.authorization === authorization(http);
 }
 
 function hide(page, http) {
-  const ticket = store(http).get(scope(page, http));
+  const ticket = store(http).get(page.__siteContext || scope(page, http));
   if (ticket?.page === page) { ticket.page = null; ticket.permitted = false; }
   if (!page.__disposed) page.setData({ p: null, actions: [], fields: [], siteCanRetry: false,
     ...(ticket ? { form: {}, fileNames: {} } : {}) });
@@ -54,7 +75,7 @@ function lockView(data, ticket) {
 
 function reconcile(page, data, detail, http) {
   if (String(detail.id) !== String(page.id)) throw Error('现场原单与当前工程不匹配，请重新进入工程');
-  const ticket = store(http).get(scope(page, http));
+  const ticket = store(http).get(page.__siteContext || scope(page, http));
   Object.assign(data, blankState);
   const records = Array.isArray(data.siteRecords) ? data.siteRecords : [];
   if (!ticket) return;
@@ -89,22 +110,22 @@ function reconcile(page, data, detail, http) {
 }
 
 function readFailed(page, http, error) {
-  const entries = store(http), ticket = entries.get(scope(page, http));
+  const entries = store(http), ticket = entries.get(page.__siteContext || scope(page, http));
   if (!ticket) return;
   ticket.permitted = false;
   if ([401, 403, 404, 1099000002, 1115000000].includes(Number(error?.code ?? error?.data?.code))) entries.delete(ticket.scope);
   page.setData({ ...blankState, busy: false });
 }
 
-function begin(page, http, api, form, node) {
-  const key = scope(page, http), entries = store(http);
+function begin(page, http, api, form, node, writeScope) {
+  const key = writeScope || page.__siteContext || scope(page, http), entries = store(http);
   if (!key || page.__disposed || page.__inactive || entries.has(key) || !page.data.own ||
       !page.data.actions.some(action => action.action === 'site')) return;
   let draftFiles;
   try { draftFiles = files(form); } catch (error) { return page.fail(error.message); }
   const ticket = {
     scope: key, projectId: String(page.id), nodeId: String(node?.id || page.data.node.id),
-    session: http.sessionGuard(), page, key: 'eng-site-' + Date.now() + '-' + Math.floor(Math.random() * 1e8),
+    authorization: authorization(http), page, key: 'eng-site-' + Date.now() + '-' + Math.floor(Math.random() * 1e8),
     draft: { date: form.date || '', note: form.note || '', file: form.file ? { ...form.file } : null,
       files: form.files ? form.files.map(row => ({ ...row })) : [] },
     body: null, permitted: true, state: 'sending'
@@ -117,7 +138,7 @@ function begin(page, http, api, form, node) {
 }
 
 function retry(page, http, api) {
-  const entries = store(http), ticket = entries.get(scope(page, http));
+  const entries = store(http), ticket = entries.get(page.__siteContext || scope(page, http));
   if (!ticket || ticket.state !== 'unknown' || ticket.page !== page || !ticket.permitted || !visible(page, ticket, http)) return;
   return send(ticket, entries, http, api);
 }
@@ -126,7 +147,7 @@ async function send(ticket, entries, http, api) {
   ticket.state = 'sending';
   const initialPage = ticket.page;
   if (initialPage) initialPage.setData({ busy: true, error: '', siteSaveState: 'sending', siteCanRetry: false, fields: [], actions: [] });
-  const current = () => entries.get(ticket.scope) === ticket && ticket.session();
+  const current = () => entries.get(ticket.scope) === ticket && ticket.authorization === authorization(http);
   try {
     if (!ticket.body) {
       const assetIds = [];
@@ -169,4 +190,4 @@ async function send(ticket, entries, http, api) {
   }
 }
 
-module.exports = { enter, reconcile, readFailed, begin, retry, hide };
+module.exports = { scope, authorization, enter, reconcile, readFailed, begin, retry, hide };
