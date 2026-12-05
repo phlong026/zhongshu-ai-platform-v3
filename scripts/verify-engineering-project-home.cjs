@@ -340,10 +340,9 @@ test('仅 planId 的整单取消计划回同项目清单，保留 tab 和筛选�
   assert.equal(page.id,id);assert.equal(page.data.view,'materials');assert.equal(page.data.routeNotice,Hub.notices.material);
   assert.equal(page.entry.tab,'materials');assert.equal(page.entry.filter,'在建');assert.equal(page.entry.tag,'现场');
   assert.equal(page.entry.planId,undefined);
-  assert.equal(await screen.$('.record-actions'),null);
-  assert.equal(await screen.$('.eng-link[data-url*="homeSupply"]'),null);
-  assert.equal(await screen.$('.eng-link[data-url*="homePayable"]'),null);
-  assert.equal(await screen.$('.eng-link[data-url*="installmentId"]'),null);
+  assert.equal(page.data.actions.length,0);
+  assert.equal(page.data.canAdjust,false);
+  assert.equal(page.data.canTerms,false);
   assert.equal(f.writes.length,0);
   const before=f.requests.length;
   await page.perform(event('arrival','62'));
