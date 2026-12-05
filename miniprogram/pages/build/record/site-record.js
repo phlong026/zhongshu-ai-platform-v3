@@ -66,6 +66,7 @@ function enter(page, http) {
     if (resumed) {
       resumed.page = page;
       resumed.permitted = false;
+      resumed.pendingRead = true;
       page.__siteContext = resumed.scope;
       return;
     }
@@ -80,6 +81,7 @@ function enter(page, http) {
   if (resumed) {
     resumed.page = page;
     resumed.permitted = false;
+    resumed.pendingRead = true;
     page.__siteContext = resumed.scope;
     return;
   }
@@ -129,6 +131,7 @@ function reconcile(page, data, detail, http) {
   Object.assign(data, blankState);
   const records = Array.isArray(data.siteRecords) ? data.siteRecords : [];
   if (!ticket || ticket.authorization !== authorization(http)) return;
+  ticket.pendingRead = false;
   if (ticket.state === 'saved') {
     const authoritative = ticket.recordId != null && String(ticket.recordId) !== '' ? String(ticket.recordId) : '';
     const receiptRow = authoritative ? authoritativeReceiptRow(ticket, page.id) : null;
@@ -168,7 +171,8 @@ function reconcile(page, data, detail, http) {
     }
   }
   const authoritativeRow = authoritativeReadback(ticket, records, page.id);
-  if (ticket.state === 'unknown' && authoritativeRow && ticket.readbackResolvable && ticket.receiptRefreshed) {
+  if (ticket.state === 'unknown' && (ticket.commandReceiptConfirmed
+      || (authoritativeRow && ticket.readbackResolvable && ticket.receiptRefreshed))) {
     entries.delete(ticket.scope);
     page.__siteContext = '';
     return;
@@ -219,7 +223,7 @@ function begin(page, http, api, form, node, writeScope) {
       files: form.files ? form.files.map(row => ({ ...row })) : [] },
     fields: (page.data.fields || []).map(row => ({ ...row })),
     actions: (page.data.actions || []).map(row => ({ ...row })),
-    body: null, permitted: true, authorized: true, state: 'sending'
+    body: null, permitted: true, authorized: true, pendingRead: false, state: 'sending'
   };
   entries.set(key, ticket);
   page.__siteContext = key;
@@ -280,6 +284,7 @@ async function send(ticket, entries, http, api) {
       ticket.error = '现场回执待核对，请使用原记录重试';
       return;
     }
+    ticket.commandReceiptConfirmed = Array.isArray(receiptRows);
     ticket.state = 'saved';
   } catch (error) {
     if (!current()) return;
@@ -297,6 +302,13 @@ async function send(ticket, entries, http, api) {
         if (stillVisible) {
           await page.refreshOnline(false);
         }
+        else if (!authoritativeReceipt && ticket.pendingRead && visible(page, ticket, http)
+            && !page.__inactive && !page.__disposed) {
+          ticket.state = 'unknown';
+          ticket.error = '现场记录待核对，请使用原记录重试';
+          ticket.receiptRefreshed = true;
+          return;
+        }
         else { page.__inactive = false; await page.refreshOnline(true); }
         if (entries.get(ticket.scope) !== ticket) return;
         if (authoritativeReceipt) {
@@ -306,7 +318,7 @@ async function send(ticket, entries, http, api) {
         else {
           ticket.state = 'unknown';
           ticket.error = '现场记录待核对，请使用原记录重试';
-          ticket.receiptRefreshed = stillVisible;
+          ticket.receiptRefreshed = true;
         }
         return;
       }
