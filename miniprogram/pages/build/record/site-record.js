@@ -43,6 +43,20 @@ function findTicket(entries, page, http) {
     && (!ticket.page || ticket.page === page));
 }
 
+function authoritativeReadback(ticket, records, projectId) {
+  if (ticket.recordId == null || String(ticket.recordId) === '' || String(ticket.projectId) !== String(projectId)) return null;
+  const row = records.find(item => String(item.id) === String(ticket.recordId));
+  const nodeId = String(row?.nodeId ?? row?.node_id ?? '');
+  return row && nodeId === String(ticket.nodeId) && !row.completion ? row : null;
+}
+
+function authoritativeReceiptRow(ticket, projectId) {
+  const row = ticket.receiptRow;
+  const nodeId = String(row?.nodeId ?? row?.node_id ?? '');
+  return row && String(ticket.projectId) === String(projectId)
+    && nodeId === String(ticket.nodeId) && !row.completion ? row : null;
+}
+
 function enter(page, http) {
   const entries = store(http);
   const staleTicket = page.__siteContext ? entries.get(page.__siteContext) : null;
@@ -117,30 +131,44 @@ function reconcile(page, data, detail, http) {
   if (!ticket || ticket.authorization !== authorization(http)) return;
   if (ticket.state === 'saved') {
     const authoritative = ticket.recordId != null && String(ticket.recordId) !== '' ? String(ticket.recordId) : '';
-    if (authoritative && !records.some(row => String(row.id) === authoritative)) {
-      const row = ticket.receiptRow;
+    const receiptRow = authoritative ? authoritativeReceiptRow(ticket, page.id) : null;
+    if (receiptRow && !records.some(row => String(row.id) === authoritative)) {
       let files = [];
-      try { files = JSON.parse(row?.fileAssetIds ?? row?.file_asset_ids ?? '[]').map(assetId => ({ assetId })); }
-      catch (_) { files = (Array.isArray(row?.fileAssetIds ?? row?.file_asset_ids)
-        ? (row.fileAssetIds ?? row.file_asset_ids) : []).map(assetId => ({ assetId })); }
+      try { files = JSON.parse(receiptRow.fileAssetIds ?? receiptRow.file_asset_ids ?? '[]').map(assetId => ({ assetId })); }
+      catch (_) { files = (Array.isArray(receiptRow.fileAssetIds ?? receiptRow.file_asset_ids)
+        ? (receiptRow.fileAssetIds ?? receiptRow.file_asset_ids) : []).map(assetId => ({ assetId })); }
       let corrections = [];
-      try { corrections = JSON.parse(row?.corrections ?? '[]'); }
-      catch (_) { corrections = Array.isArray(row?.corrections) ? row.corrections : []; }
+      try { corrections = JSON.parse(receiptRow.corrections ?? '[]'); }
+      catch (_) { corrections = Array.isArray(receiptRow.corrections) ? receiptRow.corrections : []; }
       data.siteRecords = [...records, {
         id: authoritative, node_id: ticket.nodeId,
-        note: row?.note ?? (ticket.body?.note || ''),
-        date: row ? String(row.occurredAt ?? row.occurred_at ?? '').slice(0, 10) : ticket.body?.occurredAt || '',
-        completion: row ? !!row.completion : false,
+        note: receiptRow.note || '',
+        date: String(receiptRow.occurredAt ?? receiptRow.occurred_at ?? '').slice(0, 10),
+        completion: false,
         files, corrections,
         canCorrect: data.own && !data.p?.delivery
       }];
     }
-    entries.delete(ticket.scope);
-    page.__siteContext = '';
-    return;
+    if (receiptRow || (authoritative && authoritativeReadback(ticket, records, page.id))) {
+      entries.delete(ticket.scope);
+      page.__siteContext = '';
+      return;
+    }
+    if (authoritative && !authoritativeReadback(ticket, records, page.id)) {
+      ticket.state = 'unknown';
+      ticket.error = '现场记录待核对，请使用原记录重试';
+      lockView(data, ticket);
+      data.error = ticket.error;
+      return;
+    }
+    if (!authoritative) {
+      entries.delete(ticket.scope);
+      page.__siteContext = '';
+      return;
+    }
   }
-  if (ticket.state === 'unknown' && ticket.recordId != null && String(ticket.recordId) !== ''
-    && ticket.readbackResolvable && ticket.receiptRefreshed && records.some(row => String(row.id) === String(ticket.recordId))) {
+  const authoritativeRow = authoritativeReadback(ticket, records, page.id);
+  if (ticket.state === 'unknown' && authoritativeRow && ticket.readbackResolvable && ticket.receiptRefreshed) {
     entries.delete(ticket.scope);
     page.__siteContext = '';
     return;
@@ -159,39 +187,8 @@ function reconcile(page, data, detail, http) {
     return;
   }
   const uncertain = ticket.state === 'unknown';
-  const authoritative = (ticket.state === 'saved' || uncertain) && ticket.recordId != null && String(ticket.recordId) !== ''
-    ? String(ticket.recordId) : '';
-  if (authoritative && !records.some(row => String(row.id) === authoritative)) {
-    data.siteRecords = [...records, {
-      id: authoritative,
-      node_id: ticket.nodeId,
-      uncertain,
-      note: ticket.body?.note || '',
-      date: ticket.body?.occurredAt || '',
-      completion: false,
-      files: (ticket.body?.fileAssetIds || []).map(assetId => ({ assetId })),
-      corrections: [],
-      canCorrect: ticket.state === 'saved' && data.own && !data.p?.delivery
-    }];
-  }
   if (uncertain) {
-    let candidate = null;
-    if (authoritative) {
-      candidate = records.some(row => String(row.id) === authoritative) ? records.find(row => String(row.id) === authoritative) : null;
-    }
-    if (!candidate && authoritative && ticket.receiptRow) {
-      const row = ticket.receiptRow;
-      let files = [];
-      try { files = JSON.parse(row?.fileAssetIds ?? row?.file_asset_ids ?? '[]').map(assetId => ({ assetId })); }
-      catch (_) { files = (Array.isArray(row?.fileAssetIds ?? row?.file_asset_ids)
-        ? (row.fileAssetIds ?? row.file_asset_ids) : []).map(assetId => ({ assetId })); }
-      let corrections = [];
-      try { corrections = JSON.parse(row?.corrections ?? '[]'); }
-      catch (_) { corrections = Array.isArray(row?.corrections) ? row.corrections : []; }
-      candidate = { id: authoritative, node_id: ticket.nodeId, note: row?.note || '',
-        date: String(row?.occurredAt ?? row?.occurred_at ?? '').slice(0, 10), completion: !!row?.completion,
-        files, corrections };
-    }
+    const candidate = authoritativeRow;
     if (candidate && !candidate.id) candidate = null;
     if (candidate) {
       const row = { ...candidate, uncertain: true, canCorrect: false };
@@ -262,6 +259,8 @@ async function send(ticket, entries, http, api) {
       String(row?.nodeId ?? row?.node_id ?? '') === ticket.body.nodeId
       && String(row?.occurredAt ?? row?.occurred_at ?? '') === String(ticket.body.occurredAt || '')
       && !row?.completion) : [];
+    const authorizedRows = Array.isArray(receiptRows) ? receiptRows.filter(row =>
+      String(row?.nodeId ?? row?.node_id ?? '') === ticket.body.nodeId && !row?.completion) : [];
     const rowAssets = row => {
       const raw = row?.fileAssetIds ?? row?.file_asset_ids;
       try { return JSON.stringify(JSON.parse(raw ?? '[]')); }
@@ -270,7 +269,7 @@ async function send(ticket, entries, http, api) {
     const requestAssets = JSON.stringify(ticket.body.fileAssetIds || []);
     const assetRows = structuralRows.filter(row => rowAssets(row) === requestAssets);
     const receiptRow = explicitReceiptId != null && String(explicitReceiptId) !== ''
-      ? (Array.isArray(receiptRows) ? structuralRows.find(row => String(row.id) === String(explicitReceiptId)) : null)
+      ? (Array.isArray(receiptRows) ? authorizedRows.find(row => String(row.id) === String(explicitReceiptId)) : null)
       : assetRows.length === 1 ? assetRows[0] : null;
     const receiptId = receiptRow?.id ?? (Array.isArray(receiptRows) ? undefined : explicitReceiptId);
     if (receiptId != null && String(receiptId) !== '') ticket.recordId = String(receiptId);

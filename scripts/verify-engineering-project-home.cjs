@@ -527,11 +527,15 @@ test('site save distinguishes success, retryable failure, and uncertain receipts
   assert.deepEqual([...new Set(commands.map(row=>row[5]))],[firstKey]);
   mode='ready';page.__inactive=false;const saved=page.retrySite();
   await new Promise(resolve=>setImmediate(resolve));
+  detail.siteRecords=[...detail.siteRecords,{id:'7001',node_id:'802',completion:false,occurred_at:'2026-12-05',note:'现场事实',file_asset_ids:'["7002"]',corrections:'[]'}];
+  pending.splice(0).forEach(resolve=>resolve({id:'7001'}));
   for(let i=0;i<50;i++)await new Promise(resolve=>setImmediate(resolve));
   await Promise.race([saved,new Promise(resolve=>setImmediate(resolve))]);
   assert.deepEqual([...new Set(commands.map(row=>row[5]))],[firstKey]);
   page.__inactive=false;for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(page.data.siteRecords.at(-1).id,'7001');
+  const savedRecords=page.data.siteRecords;
+  assert.deepEqual(savedRecords.map(row=>row.id),['6000','7001']);
+  assert.deepEqual(savedRecords.at(-1).completion,false);
   engineering.uploadVoucher=previousUpload;engineering.site.create=previousCreate;
 });
 test('项目列表验收及只带项目的旧现场进入本工程节点，显式节点不改选',async()=>{

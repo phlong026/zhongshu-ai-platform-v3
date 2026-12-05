@@ -352,7 +352,9 @@ test('切换为同组织只读角色后返回旧页面，不展示原角色未�
   auth.savePosts([f.post,{...f.reader,orgId:f.post.orgId,userId:f.post.userId}]);
   let screen=await f.open();
   await draft(screen,'未确认原角色候选');await submit(screen);
-  assert.equal(current().data.siteRecords.at(-1).note,'未确认原角色候选');
+  assert.deepEqual({rows:current().data.siteRecords,state:current().data.siteSaveState,
+    retry:!!await screen.$(retrySelector),save:!!await screen.$(saveSelector)},
+    {rows:[],state:'unknown',retry:true,save:false});
   await f.open(Hub.url(f.id,'overview'),'navigateTo');
   auth.switchPost(f.reader.postId);
   screen=await f.back();
@@ -459,7 +461,9 @@ test('同组织另一个可写岗位新开页面仅见自己的结果，返回�
   auth.savePosts([f.post,{...f.post,postId:f.reader.postId,roleCode:'project-manager'}]);
   let screen=await f.open();
   await draft(screen,'原岗现场');await submit(screen);
-  assert.equal(current().data.siteRecords.at(-1).note,'原岗现场');
+  assert.deepEqual({rows:current().data.siteRecords,state:current().data.siteSaveState,
+    retry:!!await screen.$(retrySelector),save:!!await screen.$(saveSelector)},
+    {rows:[],state:'unknown',retry:true,save:false});
   const first=f.commands[0];
   auth.switchPost(f.reader.postId);
   screen=await f.open(f.url,'navigateTo');
@@ -468,7 +472,9 @@ test('同组织另一个可写岗位新开页面仅见自己的结果，返回�
   assert.equal(await screen.$(retrySelector),null);
   f.mode='saved';
   await draft(screen,'另岗现场');await submit(screen);
-  assert.deepEqual(current().data.siteRecords.map(row=>row.note),['另岗现场']);
+  assert.deepEqual({rows:current().data.siteRecords,state:current().data.siteSaveState,
+    retry:!!await screen.$(retrySelector),save:!!await screen.$(saveSelector)},
+    {rows:[],state:'unknown',retry:true,save:false});
   assert.notEqual(f.commands[1].key,first.key);
   auth.switchPost(f.post.postId);
   screen=await f.back();
@@ -819,4 +825,61 @@ test('成功回执遇到无写权限详情时不恢复旧操作',async()=>{
   assert.deepEqual({retry:!!await screen.$(retrySelector),save:!!await screen.$(saveSelector),
     busy:current().data.busy,state:current().data.siteSaveState,writes:f.commands.length},
     {retry:false,save:false,busy:false,state:'',writes:1});
+});
+
+async function explicitIdReceipt(target) {
+  const f=await fixture();
+  f.firstRecordId=SITE_OWN_ID;f.mode='backend-deferred-uncertain';
+  const screen=await f.open();
+  await draft(screen,'同一说明');
+  const saving=(await screen.$(saveSelector)).tap();await flush();
+  let explicit=SITE_OWN_ID;
+  if(target==='other-node') {
+    f.ledger.set('foreign-node',{id:'8002',node_id:'803',note:'同一说明',occurred_at:'2026-12-05',
+      file_asset_ids:'["7003"]',completion:false,corrections:'[]'});
+    explicit='8002';
+  } else if(target==='other-project') {
+    explicit='9007199254741201';
+  } else if(target==='completion') {
+    f.ledger.set('completion-row',{id:'8003',node_id:'802',note:'同一说明',occurred_at:'2026-12-05',
+      file_asset_ids:'["7100"]',completion:true,corrections:'[]'});
+    explicit='8003';
+  }
+  f.transformReceipt=()=>({createdId:explicit});
+  f.hold.shift()();await saving;await flush();
+  return {f,screen,explicit};
+}
+
+test('仅记录编号回执经同节点普通现场读回后结清',async()=>{
+  const {f,screen,explicit}=await explicitIdReceipt('own');
+  assert.deepEqual({candidate:current().data.siteRecords.find(row=>row.uncertain)?.id ?? null,
+    retry:!!await screen.$(retrySelector),commands:f.commands.length},
+    {candidate:explicit,retry:true,commands:1});
+});
+
+test('仅记录编号指向其他节点时不生成候选且仍可原键核对',async()=>{
+  const {f,screen,explicit}=await explicitIdReceipt('other-node');
+  assert.deepEqual({candidate:current().data.siteRecords.find(row=>row.uncertain)?.id ?? null,
+    foreign:current().data.siteRecords.some(row=>row.id===explicit),commands:f.commands.length},
+    {candidate:null,foreign:false,commands:1});
+  f.mode='backend';
+  await (await screen.$(retrySelector)).tap();await flush();
+  assert.deepEqual({commands:f.commands.map(row=>row.key),records:f.ledger.size},
+    {commands:[f.commands[0].key,f.commands[0].key],records:2});
+});
+
+test('仅记录编号无对应权威行时不拼草稿记录',async()=>{
+  const {f,screen,explicit}=await explicitIdReceipt('other-project');
+  assert.deepEqual({candidate:current().data.siteRecords.find(row=>row.uncertain)?.id ?? null,
+    foreign:current().data.siteRecords.some(row=>row.id===explicit),
+    retry:!!await screen.$(retrySelector),commands:f.commands.length},
+    {candidate:null,foreign:false,retry:true,commands:1});
+});
+
+test('仅记录编号指向验收行时不结清普通现场请求',async()=>{
+  const {f,screen,explicit}=await explicitIdReceipt('completion');
+  assert.deepEqual({candidate:current().data.siteRecords.find(row=>row.uncertain)?.id ?? null,
+    row:current().data.siteRecords.find(row=>row.id===explicit)?.completion ?? null,
+    state:current().data.siteSaveState,retry:!!await screen.$(retrySelector),commands:f.commands.length},
+    {candidate:null,row:true,state:'unknown',retry:true,commands:1});
 });
