@@ -58,13 +58,15 @@ async function fixture() {
       if (state.mode==='conflict') return reply(null,409,'原记录回查暂未完成');
       if (state.mode==='candidate') return reply({id:row.id,uncertain:true});
       if (state.mode==='deferred') { state.hold.push(() => reply({id:row.id})); return; }
-      if (state.mode==='backend') return reply({records:{records:[...state.ledger.values()].map(record=>({
+      if (state.mode==='backend') return reply({records:{records:[...state.ledger.values()].sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at)).map(record=>({
         id:record.id,nodeId:record.node_id,note:record.note,occurredAt:record.occurred_at,
         fileAssetIds:record.file_asset_ids,completion:record.completion,corrections:record.corrections}))}});
       return reply({id:row.id});
     }
     if (pathname===projectRoot || pathname===projectRoot+'/site-records') {
-      const siteRecords = state.hideReadback ? [] : [...state.ledger.values()];
+      if (state.denyOtherOrg && auth.currentApiPost()?.orgId !== post.orgId) return reply(null,1115000000,'工程不存在或无权查看');
+      const siteRecords = state.hideReadback ? [] : [...state.ledger.values()].sort((a,b)=>
+        b.occurred_at.localeCompare(a.occurred_at) || Number(b.id)-Number(a.id));
       return reply(pathname===projectRoot ? {...state.detail,siteRecords} : {records:siteRecords});
     }
     if (pathname.endsWith('/collections')) return reply({stages:[],records:[]});
@@ -280,4 +282,92 @@ test('现有后端 records 响应应直接确认并回显新保存的一条',asy
   assert.deepEqual({ids:current().data.siteRecords.map(row=>row.id),
     unknown:rendered.includes('现场保存结果待确认'),save:!!await screen.$(saveSelector)},
     {ids:['8000'],unknown:false,save:true});
+});
+
+test('按发生日期排序的全工程回执必须回显刚补录的较早记录',async()=>{
+  const f=await fixture();
+  f.mode='backend';
+  f.ledger.set('existing',{id:'7999',node_id:'802',note:'已有较晚记录',occurred_at:'2026-12-06',
+    file_asset_ids:'[]',completion:false,corrections:'[]'});
+  const screen=await f.open();
+  await draft(screen,'补录前一日');await submit(screen);
+  const newRow=[...f.ledger.values()].find(row=>row.note==='补录前一日');
+  assert.ok(newRow);
+  assert.deepEqual({row:current().data.siteRecords.find(row=>row.id===newRow.id)?.note,
+    waiting:current().data.siteSaveState},{row:'补录前一日',waiting:''});
+});
+
+test('旧项目级现场链接切组织再切回后仍沿用原票',async()=>{
+  const f=await fixture();
+  f.mode='timeout';f.hideReadback=true;f.denyOtherOrg=true;
+  const legacy='/pages/build/index?id='+f.id+'&view=site';
+  let screen=await f.open(legacy);
+  assert.equal(current().data.node.id,'802');
+  await draft(screen);await submit(screen);
+  const first=f.commands[0];
+  auth.switchPost(f.reader.postId);
+  screen=await f.open(legacy);
+  assert.equal(current().data.p,null);
+  assert.equal(await screen.$(retrySelector),null);
+  auth.switchPost(f.post.postId);
+  screen=await f.open(legacy);
+  const retry=await screen.$(retrySelector);
+  f.mode='saved';
+  if(retry) await retry.tap();
+  else if(await screen.$(saveSelector)) { await draft(screen);await submit(screen); }
+  assert.deepEqual({retry:!!retry,commands:f.commands,records:f.ledger.size},
+    {retry:true,commands:[first,first],records:1});
+});
+
+test('切换为同组织只读角色后返回旧页面，不展示原角色未确认候选',async()=>{
+  const f=await fixture();
+  f.mode='candidate';f.hideReadback=true;
+  auth.savePosts([f.post,{...f.reader,orgId:f.post.orgId,userId:f.post.userId}]);
+  let screen=await f.open();
+  await draft(screen,'未确认原角色候选');await submit(screen);
+  assert.equal(current().data.siteRecords.at(-1).note,'未确认原角色候选');
+  await f.open(Hub.url(f.id,'overview'),'navigateTo');
+  auth.switchPost(f.reader.postId);
+  screen=await f.back();
+  assert.equal(await screen.$(retrySelector),null);
+  assert.equal(await screen.$(saveSelector),null);
+  assert.deepEqual({rows:current().data.siteRecords,state:current().data.siteSaveState},
+    {rows:[],state:''});
+});
+
+test('已交付成功迟到时不恢复写入口，也不能再次发POST',async()=>{
+  const f=await fixture();
+  f.mode='deferred';
+  let screen=await f.open();
+  await draft(screen);
+  const pending=(await screen.$(saveSelector)).tap();
+  await flush();
+  assert.equal(f.commands.length,1);
+  assert.equal(f.hold.length,1);
+  await f.open(Hub.url(f.id,'overview'),'navigateTo');
+  f.detail.closure={deliveredAt:'2026-12-06'};
+  screen=await f.back();
+  assert.ok(current().data.p.delivery);
+  assert.equal(await screen.$(saveSelector),null);
+  f.hold.shift()();
+  await pending;await flush();
+  const save=await screen.$(saveSelector);
+  f.mode='saved';
+  if(save) { await draft(screen,'不应保存');await submit(screen); }
+  assert.deepEqual({save:!!save,commands:f.commands.length},{save:false,commands:1});
+});
+
+test('同组织同岗位更新为仅查询后，不能核对或新写原记录',async()=>{
+  const f=await fixture();
+  f.mode='timeout';
+  let screen=await f.open();
+  await draft(screen);await submit(screen);
+  const staleRetry=await screen.$(retrySelector);
+  await f.open(Hub.url(f.id,'overview'),'navigateTo');
+  auth.savePosts([{...f.post,permissions:['franchise:engineering:query']}]);
+  screen=await f.back();
+  assert.equal(await screen.$(saveSelector),null);
+  assert.equal(await screen.$(retrySelector),null);
+  await staleRetry.tap();
+  assert.equal(f.commands.length,1);
 });
