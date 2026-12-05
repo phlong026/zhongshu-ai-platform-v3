@@ -121,6 +121,36 @@ ok('6');
      '/pages/admin/commission/index?id=99&reviewStage=SIGN_AFTER');
  }
 
+
+// The current backend and the older-client fallback may both return one commission stage.
+{
+  const ownerTodos = require('../miniprogram/utils/owner-todo-view');
+  const projectId = '9007199254740993';
+  const appPath = '/pages/admin/commission/index?id=' + projectId + '&reviewStage=SIGN_AFTER';
+  const issued = { key: 'commission-review:' + projectId + ':SIGN_AFTER',
+    title: '核对签约后期 · 合成工程', actionable: true, appPath };
+  const response = { items: [issued], actionableCount: 1, failedDomains: [] };
+  const reviews = [{ projectId, project: '合成工程', stages: [
+    { stage: 'start', canReconcile: true }, { stage: 'base', canReconcile: true },
+    { stage: 'topping', canReconcile: false }
+  ] }];
+  const ctx = ctxOf(1);
+  const boardOf = res => ownerTodos.board(PT.applyResponse(PT.initialState(), res, ctx, ctx).state.rows);
+  const merged = ownerTodos.mergeReviews(response, reviews);
+  assert.equal(merged.actionableCount, 2);
+  assert.deepEqual(merged.items.map(item => item.key),
+    [issued.key, 'owner-commission-review:' + projectId + ':BASE_DONE']);
+  const combined = boardOf(merged);
+  assert.equal(combined.total, 2);
+  assert.equal(combined.decisionTotal, 2);
+  assert.equal(ownerTodos.filter(combined.rows, 'finance', true)[0].path, appPath);
+  const providerOnly = boardOf(ownerTodos.mergeReviews(response, null, true));
+  assert.equal(providerOnly.decisionTotal, 1, 'supplemental failure must not hide issued decisions');
+  assert.equal(providerOnly.rows[0].source, 'finance');
+  const fallbackOnly = boardOf(ownerTodos.mergeReviews({ items: [], actionableCount: 0 }, reviews));
+  assert.equal(fallbackOnly.total, 2, 'older backend retains both eligible stages');
+}
+
 // ---- AC7 重复/缺 key 清洗与计数异常 ----
 const r7 = PT.applyResponse(PT.initialState(), {
   items: [
