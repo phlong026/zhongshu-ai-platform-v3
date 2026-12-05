@@ -144,7 +144,10 @@ function readFailed(page, http, error) {
   const entries = store(http), ticket = entries.get(page.__siteContext || scope(page, http));
   if (!ticket) return;
   ticket.permitted = false;
-  if ([401, 403, 404, 1099000002, 1115000000].includes(Number(error?.code ?? error?.data?.code))) entries.delete(ticket.scope);
+  if (ticket.authorization === authorization(http)
+    && [401, 403, 404, 1099000002, 1115000000].includes(Number(error?.code ?? error?.data?.code))) {
+    entries.delete(ticket.scope);
+  }
   page.setData({ ...blankState, busy: false });
 }
 
@@ -192,15 +195,18 @@ async function send(ticket, entries, http, api) {
     const receipt = await api.site.create(ticket.projectId, ticket.body.nodeId, ticket.body.note,
       ticket.body.fileAssetIds, ticket.body.occurredAt, ticket.key);
     const receiptUncertain = receipt?.uncertain === true || receipt?.data?.uncertain === true;
-    const receiptRows = receipt?.records?.records ?? receipt?.data?.records?.records;
+    const receiptRows = Array.isArray(receipt?.records) ? receipt.records
+      : receipt?.records?.records ?? receipt?.data?.records?.records;
+    const submittedNote = String(ticket.body.note || '').trim();
     const payloadRows = Array.isArray(receiptRows) ? receiptRows.filter(row =>
       String(row?.nodeId ?? row?.node_id ?? '') === ticket.body.nodeId
       && String(row?.occurredAt ?? row?.occurred_at ?? '') === String(ticket.body.occurredAt || '')
-      && String(row?.note ?? '') === String(ticket.body.note || '')) : [];
+      && String(row?.note ?? '').trim() === submittedNote) : [];
     const receiptId = payloadRows.length
-      ? payloadRows.at(-1)?.id
+      ? payloadRows.reduce((latest, row) => BigInt(String(row.id)) > BigInt(String(latest.id)) ? row : latest)?.id
       : receipt?.id ?? receipt?.recordId ?? receipt?.data?.id ?? receipt?.data?.recordId;
     if (receiptId != null && String(receiptId) !== '') ticket.recordId = String(receiptId);
+    ticket.authoritativeRows = payloadRows.length ? receiptRows : null;
     if (receiptUncertain) {
       ticket.state = 'unknown';
       ticket.error = '现场回执待核对，请使用原记录重试';
@@ -222,6 +228,25 @@ async function send(ticket, entries, http, api) {
         entries.delete(ticket.scope);
         page.__siteContext = '';
         if (stillVisible) {
+          if (ticket.authoritativeRows) {
+            const rows = ticket.authoritativeRows;
+            ticket.authoritativeRows = null;
+            const mapped = rows.filter(row => String(row?.nodeId ?? row?.node_id ?? '') === ticket.nodeId).map(row => {
+              let files = [];
+              try { files = JSON.parse(row?.fileAssetIds ?? row?.file_asset_ids ?? '[]').map(assetId => ({ assetId })); }
+              catch (_) { files = (Array.isArray(row?.fileAssetIds ?? row?.file_asset_ids)
+                ? (row.fileAssetIds ?? row.file_asset_ids) : []).map(assetId => ({ assetId })); }
+              let corrections = [];
+              try { corrections = JSON.parse(row?.corrections ?? '[]'); }
+              catch (_) { corrections = Array.isArray(row?.corrections) ? row.corrections : []; }
+              return { id: String(row.id), node_id: ticket.nodeId, note: row?.note || '',
+                date: String(row?.occurredAt ?? row?.occurred_at ?? '').slice(0, 10), completion: !!row?.completion,
+                files, corrections, canCorrect: !row?.completion && page.data.own && !page.data.p?.delivery };
+            });
+            page.setData({ busy: false, error: '', siteSaveState: '', siteCanRetry: false,
+              fields: ticket.fields, actions: ticket.actions, siteRecords: mapped });
+            return;
+          }
           const records = Array.isArray(page.data.siteRecords) ? page.data.siteRecords : [];
           const authoritative = String(ticket.recordId || '');
           page.setData({ busy: false, error: '', siteSaveState: '', siteCanRetry: false,
@@ -233,6 +258,7 @@ async function send(ticket, entries, http, api) {
               canCorrect: page.data.own && !page.data.p?.delivery
             }] : records });
         }
+        else page.setData({ busy: false, error: '', siteSaveState: '', siteCanRetry: false, fields: [], actions: [] });
         return;
       }
       if (ticket.state === 'unknown') {
