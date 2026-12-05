@@ -73,8 +73,16 @@ async function fixture() {
         state.hold.push(() => reply(snapshot));
         return;
       }
+      if (state.mode==='backend-deferred') {
+        state.hold.push(() => reply(backendResult()));
+        return;
+      }
       if (state.mode==='backend-deferred-uncertain') {
-        state.hold.push(() => reply({...backendResult(),uncertain:true,recordId:row.id}));
+        state.hold.push(() => {
+          const body=backendResult();
+          const shaped=state.transformReceipt ? state.transformReceipt(body,row) : {...body,recordId:row.id};
+          return reply({...shaped,uncertain:true});
+        });
         return;
       }
       if (state.mode==='backend') {
@@ -671,4 +679,79 @@ test('迟到成功列表不能覆盖已读取的新并发记录和凭据',async(
   await inFlight;await flush();
   assert.deepEqual({records:authorityPair(current()),state:current().data.siteSaveState},
     {records:expected,state:''});
+});
+
+const SITE_OWN_ID='8000',SITE_OTHER_ID='8001',SITE_OTHER_ASSET='7002';
+
+function competingRecord(nodeId='802',assetId=SITE_OTHER_ASSET) {
+  return {id:nodeId==='802'?SITE_OTHER_ID:'8002',node_id:nodeId,note:'同一说明',occurred_at:'2026-12-05',
+    file_asset_ids:JSON.stringify([assetId]),completion:false,corrections:'[]'};
+}
+
+async function uncertainReceipt(transform) {
+  const f=await fixture();
+  f.firstRecordId=SITE_OWN_ID;f.mode='backend-deferred-uncertain';
+  let screen=await f.open();
+  await draft(screen,'同一说明');
+  const save=(await screen.$(saveSelector)).tap();await flush();
+  f.ledger.set('competing-802',competingRecord());
+  f.ledger.set('competing-803',competingRecord('803','7003'));
+  f.transformReceipt=transform;
+  f.hold.shift()();
+  await save;await flush();
+  return {f,screen,candidates:current().data.siteRecords.filter(row=>row.uncertain).map(row=>row.id)};
+}
+
+test('明确 createdId 匹配本节点行时保留同一候选',async()=>{
+  const {screen,candidates}=await uncertainReceipt((body,row)=>({...body,createdId:row.id}));
+  assert.deepEqual({candidates,retry:!!await screen.$(retrySelector)},{candidates:[SITE_OWN_ID],retry:true});
+});
+
+test('唯一相符凭据可核对未知原请求',async()=>{
+  const {screen,candidates}=await uncertainReceipt(body=>body);
+  assert.deepEqual({candidates,retry:!!await screen.$(retrySelector)},{candidates:[SITE_OWN_ID],retry:true});
+});
+
+test('createdId 指向其他节点时不生成本节点候选',async()=>{
+  const {screen,candidates}=await uncertainReceipt((body,row)=>({...body,createdId:'8002'}));
+  assert.deepEqual({candidates,retry:!!await screen.$(retrySelector)},{candidates:[],retry:true});
+});
+
+for(const mismatch of ['缺失','不匹配','多条共享']) {
+  test('无明确ID且凭据'+mismatch+'时不凭说明绑定候选',async()=>{
+    const {screen,candidates}=await uncertainReceipt((body,written)=>{
+      const actual=body.records.records.find(row=>row.id===written.id);
+      actual.note='已被更正';
+      if(mismatch==='缺失') {actual.fileAssetIds=null;body.records.records.find(row=>row.id===SITE_OTHER_ID).fileAssetIds=null;}
+      if(mismatch==='不匹配') actual.fileAssetIds='["7009"]';
+      if(mismatch==='多条共享') body.records.records.find(row=>row.id===SITE_OTHER_ID).fileAssetIds=actual.fileAssetIds;
+      return body;
+    });
+    assert.deepEqual({candidates,retry:!!await screen.$(retrySelector)},{candidates:[],retry:true});
+  });
+}
+
+test('成功回执返回同内容两行时结清提交并显示完整授权列表',async()=>{
+  const f=await fixture();
+  f.firstRecordId=SITE_OWN_ID;f.mode='backend-deferred';
+  const screen=await f.open();
+  await draft(screen,'同一说明');
+  const save=(await screen.$(saveSelector)).tap();await flush();
+  f.ledger.set('competing-802',competingRecord('802','7100'));
+  f.hold.shift()();
+  await save;await flush();
+  assert.deepEqual({list:authorityPair(current()),state:current().data.siteSaveState,
+    writes:f.commands.length,save:!!await screen.$(saveSelector),retry:!!await screen.$(retrySelector)},
+    {list:{[SITE_OWN_ID]:['7100'],[SITE_OTHER_ID]:['7100']},state:'',writes:1,save:true,retry:false});
+});
+
+test('补录后保留同节点其他日期历史行',async()=>{
+  const f=await fixture();
+  f.firstRecordId=SITE_OWN_ID;f.mode='backend';
+  const old=competingRecord();old.occurred_at='2026-12-04';
+  f.ledger.set('old-other-date',old);
+  const screen=await f.open();
+  assert.deepEqual(authorityPair(current()),{[SITE_OTHER_ID]:[SITE_OTHER_ASSET]});
+  await draft(screen,'同一说明');await submit(screen);
+  assert.deepEqual(authorityPair(current()),{[SITE_OWN_ID]:['7100'],[SITE_OTHER_ID]:[SITE_OTHER_ASSET]});
 });

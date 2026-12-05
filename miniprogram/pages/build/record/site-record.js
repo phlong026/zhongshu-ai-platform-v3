@@ -98,12 +98,31 @@ function reconcile(page, data, detail, http) {
   const records = Array.isArray(data.siteRecords) ? data.siteRecords : [];
   if (!ticket || ticket.authorization !== authorization(http)) return;
   if (ticket.state === 'saved') {
+    const authoritative = ticket.recordId != null && String(ticket.recordId) !== '' ? String(ticket.recordId) : '';
+    if (authoritative && !records.some(row => String(row.id) === authoritative)) {
+      const row = ticket.receiptRow;
+      let files = [];
+      try { files = JSON.parse(row?.fileAssetIds ?? row?.file_asset_ids ?? '[]').map(assetId => ({ assetId })); }
+      catch (_) { files = (Array.isArray(row?.fileAssetIds ?? row?.file_asset_ids)
+        ? (row.fileAssetIds ?? row.file_asset_ids) : []).map(assetId => ({ assetId })); }
+      let corrections = [];
+      try { corrections = JSON.parse(row?.corrections ?? '[]'); }
+      catch (_) { corrections = Array.isArray(row?.corrections) ? row.corrections : []; }
+      data.siteRecords = [...records, {
+        id: authoritative, node_id: ticket.nodeId,
+        note: row?.note ?? (ticket.body?.note || ''),
+        date: row ? String(row.occurredAt ?? row.occurred_at ?? '').slice(0, 10) : ticket.body?.occurredAt || '',
+        completion: row ? !!row.completion : false,
+        files, corrections,
+        canCorrect: data.own && !data.p?.delivery
+      }];
+    }
     entries.delete(ticket.scope);
     page.__siteContext = '';
     return;
   }
   if (ticket.state === 'unknown' && ticket.recordId != null && String(ticket.recordId) !== ''
-    && records.some(row => String(row.id) === String(ticket.recordId))) {
+    && ticket.readbackResolvable && ticket.receiptRefreshed && records.some(row => String(row.id) === String(ticket.recordId))) {
     entries.delete(ticket.scope);
     page.__siteContext = '';
     return;
@@ -137,6 +156,31 @@ function reconcile(page, data, detail, http) {
       canCorrect: ticket.state === 'saved' && data.own && !data.p?.delivery
     }];
   }
+  if (uncertain) {
+    let candidate = null;
+    if (authoritative) {
+      candidate = records.some(row => String(row.id) === authoritative) ? records.find(row => String(row.id) === authoritative) : null;
+    }
+    if (!candidate && authoritative && ticket.receiptRow) {
+      const row = ticket.receiptRow;
+      let files = [];
+      try { files = JSON.parse(row?.fileAssetIds ?? row?.file_asset_ids ?? '[]').map(assetId => ({ assetId })); }
+      catch (_) { files = (Array.isArray(row?.fileAssetIds ?? row?.file_asset_ids)
+        ? (row.fileAssetIds ?? row.file_asset_ids) : []).map(assetId => ({ assetId })); }
+      let corrections = [];
+      try { corrections = JSON.parse(row?.corrections ?? '[]'); }
+      catch (_) { corrections = Array.isArray(row?.corrections) ? row.corrections : []; }
+      candidate = { id: authoritative, node_id: ticket.nodeId, note: row?.note || '',
+        date: String(row?.occurredAt ?? row?.occurred_at ?? '').slice(0, 10), completion: !!row?.completion,
+        files, corrections };
+    }
+    if (candidate && !candidate.id) candidate = null;
+    if (candidate) {
+      const row = { ...candidate, uncertain: true, canCorrect: false };
+      const index = records.findIndex(item => String(item.id) === String(candidate.id));
+      data.siteRecords = index < 0 ? [...records, row] : records.map((item, position) => position === index ? row : item);
+    }
+  }
   lockView(data, ticket);
   if (ticket.state === 'unknown') data.error = ticket.error || '现场回执待核对，请使用原记录重试';
 }
@@ -162,7 +206,6 @@ function begin(page, http, api, form, node, writeScope) {
     actions: (page.data.actions || []).map(row => ({ ...row })),
     body: null, permitted: true, authorized: true, state: 'sending'
   };
-  ticket.recordsVersion = page.__siteRecordsVersion || 0;
   entries.set(key, ticket);
   page.__siteContext = key;
   page.__paymentRead = (page.__paymentRead || 0) + 1;
@@ -195,7 +238,6 @@ async function send(ticket, entries, http, api) {
     const receiptUncertain = receipt?.uncertain === true || receipt?.data?.uncertain === true;
     const receiptRows = Array.isArray(receipt?.records) ? receipt.records
       : receipt?.records?.records ?? receipt?.data?.records?.records;
-    const submittedNote = String(ticket.body.note || '').trim();
     const explicitReceiptId = receipt?.createdId ?? receipt?.data?.createdId
       ?? receipt?.id ?? receipt?.recordId ?? receipt?.data?.id ?? receipt?.data?.recordId;
     const structuralRows = Array.isArray(receiptRows) ? receiptRows.filter(row =>
@@ -208,28 +250,21 @@ async function send(ticket, entries, http, api) {
     };
     const requestAssets = JSON.stringify(ticket.body.fileAssetIds || []);
     const assetRows = structuralRows.filter(row => rowAssets(row) === requestAssets);
-    const noteRows = structuralRows.filter(row => String(row?.note ?? '').trim() === submittedNote);
     const replayed = Boolean(ticket.body);
     const receiptRow = explicitReceiptId != null && String(explicitReceiptId) !== ''
-      ? (Array.isArray(receiptRows) ? receiptRows.find(row => String(row.id) === String(explicitReceiptId)) : null)
+      ? (Array.isArray(receiptRows) ? structuralRows.find(row => String(row.id) === String(explicitReceiptId)) : null)
       : assetRows.length === 1 ? assetRows[0]
-        : noteRows.length === 1 ? noteRows[0]
-          : replayed && structuralRows.length === 1 ? structuralRows[0] : null;
-    const receiptId = explicitReceiptId ?? receiptRow?.id;
-    ticket.ambiguousReceipt = !receiptUncertain && Array.isArray(receiptRows)
-      && (receiptId == null || String(receiptId) === '') && structuralRows.length > 1;
+        : replayed && structuralRows.length === 1 ? structuralRows[0] : null;
+    const receiptId = receiptRow?.id ?? (Array.isArray(receiptRows) ? undefined : explicitReceiptId);
     if (receiptId != null && String(receiptId) !== '') ticket.recordId = String(receiptId);
-    ticket.authoritativeRows = receiptRow ? structuralRows : null;
+    ticket.receiptRow = receiptRow;
+    ticket.readbackResolvable = explicitReceiptId != null && String(explicitReceiptId) !== '' && !Array.isArray(receiptRows);
     if (receiptUncertain) {
       ticket.state = 'unknown';
       ticket.error = '现场回执待核对，请使用原记录重试';
       return;
     }
     ticket.state = 'saved';
-    if (ticket.ambiguousReceipt) {
-      ticket.state = 'unknown';
-      ticket.error = '现场回执有多条新记录，请核对归属后再继续';
-    }
   } catch (error) {
     if (!current()) return;
     const code = Number(error?.code ?? error?.data?.code);
@@ -242,80 +277,22 @@ async function send(ticket, entries, http, api) {
     if (current() && page) {
       if (ticket.state === 'saved') {
         const stillVisible = visible(page, ticket, http) && ticket.permitted;
-        const hasNewerRead = Number(page.__siteRecordsVersion || 0) !== Number(ticket.recordsVersion || 0);
-        entries.delete(ticket.scope);
-        page.__siteContext = '';
-        if (stillVisible && !hasNewerRead) {
-          if (ticket.authoritativeRows) {
-            const rows = ticket.authoritativeRows;
-            ticket.authoritativeRows = null;
-            const mapped = rows.filter(row => String(row?.nodeId ?? row?.node_id ?? '') === ticket.nodeId).map(row => {
-              let files = [];
-              try { files = JSON.parse(row?.fileAssetIds ?? row?.file_asset_ids ?? '[]').map(assetId => ({ assetId })); }
-              catch (_) { files = (Array.isArray(row?.fileAssetIds ?? row?.file_asset_ids)
-                ? (row.fileAssetIds ?? row.file_asset_ids) : []).map(assetId => ({ assetId })); }
-              let corrections = [];
-              try { corrections = JSON.parse(row?.corrections ?? '[]'); }
-              catch (_) { corrections = Array.isArray(row?.corrections) ? row.corrections : []; }
-              return { id: String(row.id), node_id: ticket.nodeId, note: row?.note || '',
-                date: String(row?.occurredAt ?? row?.occurred_at ?? '').slice(0, 10), completion: !!row?.completion,
-                files, corrections, canCorrect: !row?.completion && page.data.own && !page.data.p?.delivery };
-            });
-            page.setData({ busy: false, error: '', siteSaveState: '', siteCanRetry: false,
-              fields: ticket.fields, actions: ticket.actions, siteRecords: mapped });
-            return;
-          }
-          const records = Array.isArray(page.data.siteRecords) ? page.data.siteRecords : [];
-          const authoritative = String(ticket.recordId || '');
-          page.setData({ busy: false, error: '', siteSaveState: '', siteCanRetry: false,
-            fields: ticket.fields, actions: ticket.actions,
-            siteRecords: authoritative && !records.some(row => String(row.id) === authoritative) ? [...records, {
-              id: authoritative, node_id: ticket.nodeId, note: ticket.body?.note || '',
-              date: ticket.body?.occurredAt || '', completion: false,
-              files: (ticket.body?.fileAssetIds || []).map(assetId => ({ assetId })), corrections: [],
-              canCorrect: page.data.own && !page.data.p?.delivery
-            }] : records });
+        if (stillVisible) {
+          await page.refreshOnline(false);
         }
-        else page.setData({ busy: false, error: '', siteSaveState: '', siteCanRetry: false, fields: [], actions: [] });
-        if (hasNewerRead && stillVisible) page.setData({ busy: false, error: '', siteSaveState: '', siteCanRetry: false,
-          fields: ticket.fields, actions: ticket.actions });
+        else { page.__inactive = false; await page.refreshOnline(true); }
+        if (entries.get(ticket.scope) === ticket) {
+          entries.delete(ticket.scope);
+          page.__siteContext = '';
+        }
         return;
       }
       if (ticket.state === 'unknown') {
-        if (ticket.ambiguousReceipt) {
-          ticket.ambiguousReceipt = false;
-          const rows = ticket.authoritativeRows;
-          ticket.authoritativeRows = null;
-          if (Array.isArray(rows) && rows.length) {
-            const mapped = rows.filter(row => String(row?.nodeId ?? row?.node_id ?? '') === ticket.nodeId).map(row => {
-              let files = [];
-              try { files = JSON.parse(row?.fileAssetIds ?? row?.file_asset_ids ?? '[]').map(assetId => ({ assetId })); }
-              catch (_) { files = (Array.isArray(row?.fileAssetIds ?? row?.file_asset_ids)
-                ? (row.fileAssetIds ?? row.file_asset_ids) : []).map(assetId => ({ assetId })); }
-              let corrections = [];
-              try { corrections = JSON.parse(row?.corrections ?? '[]'); }
-              catch (_) { corrections = Array.isArray(row?.corrections) ? row.corrections : []; }
-              return { id: String(row.id), node_id: ticket.nodeId, note: row?.note || '',
-                date: String(row?.occurredAt ?? row?.occurred_at ?? '').slice(0, 10), completion: !!row?.completion,
-                files, corrections, uncertain: true, canCorrect: false };
-            });
-            page.setData({ busy: false, error: ticket.error || '现场回执待核对，请使用原记录重试',
-              siteSaveState: 'unknown', siteCanRetry: ticket.permitted, fields: [], actions: [], siteRecords: mapped });
-            return;
-          }
-          await page.refreshOnline(false);
-          return;
-        }
-        const candidate = ticket.recordId != null && String(ticket.recordId) !== ''
-          && String(page.id) === ticket.projectId && String(page.data.node?.id) === ticket.nodeId;
-        const records = candidate && Array.isArray(page.data.siteRecords) ? page.data.siteRecords : [];
-        const authoritative = candidate ? String(ticket.recordId) : '';
-        page.setData({ busy: false, error: ticket.error || '现场回执待核对，请使用原记录重试', siteSaveState: 'unknown', siteCanRetry: ticket.permitted,
-          ...(authoritative && !records.some(row => String(row.id) === authoritative) ? { siteRecords: [...records, {
-            id: authoritative, node_id: ticket.nodeId, uncertain: true,
-            note: ticket.body?.note || '', date: ticket.body?.occurredAt || '', completion: false,
-            files: (ticket.body?.fileAssetIds || []).map(assetId => ({ assetId })), corrections: [], canCorrect: false
-          }] } : {}) });
+        ticket.receiptPendingRefresh = true;
+        if (visible(page, ticket, http)) await page.refreshOnline(false);
+        else { page.__inactive = false; await page.refreshOnline(true); }
+        ticket.receiptPendingRefresh = false;
+        ticket.receiptRefreshed = true;
       } else {
         if (ticket.state === 'saved' && visible(page, ticket, http)) {
           const records = Array.isArray(page.data.siteRecords) ? page.data.siteRecords : [];

@@ -288,7 +288,7 @@ Page({
     }
     data.error='';data.busy=false;
     if(view==='start')StartRecord.reconcile(this,data,bundle.detail,http);
-    if(view==='node'){this.__siteRecordsVersion=(this.__siteRecordsVersion||0)+1;SiteRecord.reconcile(this,data,bundle.detail,http);}
+    if(view==='node')SiteRecord.reconcile(this,data,bundle.detail,http);
     if(view==='delay')Delay.apply(this,data,handlers);
     const form=data.form||{};
     data.delayOwnerIndex=Math.max(0,(handlers||[]).findIndex(row=>String(row.id)===String(form.delayOwnerUserId||'')));
