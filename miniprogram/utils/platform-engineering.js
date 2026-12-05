@@ -182,7 +182,7 @@ function projectView(detail) {
     phone: detail.phone || '', area: detail.area, floors: detail.floors,
     sourceType: detail.sourceType, parentProjectId: detail.parentProjectId==null?'':String(detail.parentProjectId), drawingVersion: detail.drawingVersion || '',
     managerId: detail.managerUserId, manager: detail.managerName || (detail.managerUserId ? '已指派工程人员' : '待指派'),
-    archived: !!closure.archivedAt, delivery: closure.deliveredAt ? {
+    archived: detail.status === 'ARCHIVED' || !!closure.archivedAt, delivery: closure.deliveredAt ? {
       date: dateOf(closure.deliveredAt), recipient: closure.recipient || '', note: closure.deliverNote || '',
       // M09-T02 批次#37：签收凭据真实可读——交付/业主签收 assetId（授权查看数据源）
       fileAssetId: closure.fileAssetId || null, ownerAssetId: closure.ownerAssetId || null
@@ -816,7 +816,7 @@ function recordView(bundle, ctx) {
       ...nodes.filter(n=>n.status==='已完成').map(n=>({id:'node-'+n.id,title:n.name+'已完成',time:n.completedAt,by:actor(n.milestone==='start'?'eng-start':'eng-node-complete:'+n.id)})),
       ...(delivery?[{id:'deliver',title:'工程已交付 · '+delivery.recipient,time:delivery.date,by:actor('eng-deliver')}]:[]),
       ...(settlement?[{id:'settle',title:'项目已确认结算',time:settlement.date,by:actor('eng-settle')}]:[]),
-      ...(archived?[{id:'archive',title:'项目资料已归档',time:dateOf(d.closure.archivedAt),by:actor('eng-archive')}]:[])
+      ...(archived?[{id:'archive',title:'项目资料已归档',time:dateOf(d.closure?.archivedAt),by:actor('eng-archive')}]:[])
     ],
     nodeRows:nodes.map(n=>({...n,url:base+(n.milestone==='start'?'start':'node&nodeId='+encodeURIComponent(n.id)),delayUrl:base+'delay&nodeId='+encodeURIComponent(n.id)})),
     cameraUrl:base+'cameras',delayUrl:node?base+'delay&nodeId='+encodeURIComponent(node.id):'',

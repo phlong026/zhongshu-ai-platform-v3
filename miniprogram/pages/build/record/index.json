@@ -1,7 +1,7 @@
 {
   "navigationStyle": "custom",
   "usingComponents": {
-    "brand-header": "/components/brand-header/index",
-    "todo-preview": "/components/todo-preview/index"
+    "custom-tab-bar": "/custom-tab-bar/index",
+    "brand-header": "/components/brand-header/index"
   }
 }

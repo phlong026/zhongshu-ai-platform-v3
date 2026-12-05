@@ -17,9 +17,9 @@ function sourceUrl(row,role,key,period,roleCode){
  case 'issue':return '/pages/build/issues/index?project='+project+'&issue='+id;
  case 'project-receivable': {
   const stage=({SIGN_AFTER:'start',START:'start',BASE_DONE:'base',CAP_DONE:'topping',TOPPING:'topping',tail:'tail',签约后收款:'start',基础完成款:'base',封顶款:'topping',交付尾款:'tail'})[row.stage_code||row.subtitle];
-  if(!stage)return base+'&view=payments';
+  if(!stage)return row.stage_id?base+'&view=collection&installmentId='+encodeURIComponent(row.stage_id):base+'&view=payments';
   if(stage==='tail'&&['finance','finance-lead'].includes(roleCode)&&row.stage_id)return '/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+encodeURIComponent(row.stage_id);
-  return base+'&view=collection&stage='+stage;
+  return base+'&view=collection&stage='+stage+(row.stage_id?'&installmentId='+encodeURIComponent(row.stage_id):'');
  }
  case 'declaration':return '/pages/admin/finance-desk/index?view=flows&tab=receivables&messageType=sale_collection_declaration&messageObject='+id;
  case 'receipt':case 'payment':case 'refund':case 'payable':case 'reimbursement':
