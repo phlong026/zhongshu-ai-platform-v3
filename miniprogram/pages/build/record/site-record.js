@@ -39,13 +39,30 @@ function findTicket(entries, page, http) {
   const currentAuthorization = authorization(http);
   const nodeId = page.data.node?.id || page.nodeId || '';
   return [...entries.values()].find(ticket => ticket.authorization === currentAuthorization
-    && String(ticket.projectId) === String(page.id) && String(ticket.nodeId) === String(nodeId));
+    && String(ticket.projectId) === String(page.id) && String(ticket.nodeId) === String(nodeId)
+    && (!ticket.page || ticket.page === page));
 }
 
 function enter(page, http) {
+  const entries = store(http);
+  const staleTicket = page.__siteContext ? entries.get(page.__siteContext) : null;
+  if (page.__siteContext && (!staleTicket || staleTicket.authorization !== authorization(http))) {
+    if (staleTicket?.page === page) { staleTicket.page = null; staleTicket.permitted = false; }
+    const resumed = findTicket(entries, page, http);
+    if (resumed) {
+      resumed.page = page;
+      resumed.permitted = false;
+      page.__siteContext = resumed.scope;
+      return;
+    }
+    page.initialized = false;
+    page.__fileSelectionGeneration = (page.__fileSelectionGeneration || 0) + 1;
+    page.setData({ ...blankState, p: null, form: {}, fields: [], actions: [], siteRecords: [], fileNames: {}, busy: false, error: '' });
+    page.__siteContext = '';
+  }
   const key = page.__siteContext || scope(page, http);
   if (!key || page.__siteContext === key) return;
-  const resumed = findTicket(store(http), page, http);
+  const resumed = findTicket(entries, page, http);
   if (resumed) {
     resumed.page = page;
     resumed.permitted = false;
@@ -53,7 +70,7 @@ function enter(page, http) {
     return;
   }
   if (page.__siteContext) {
-    const earlier = store(http).get(page.__siteContext);
+    const earlier = entries.get(page.__siteContext);
     if (earlier?.page === page) { earlier.page = null; earlier.permitted = false; }
     page.initialized = false;
     page.__fileSelectionGeneration = (page.__fileSelectionGeneration || 0) + 1;
@@ -86,6 +103,7 @@ function reconcile(page, data, detail, http) {
   if (String(detail.id) !== String(page.id)) throw Error('现场原单与当前工程不匹配，请重新进入工程');
   const entries = store(http);
   let ticket = entries.get(page.__siteContext || scope(page, http));
+  if (ticket && ticket.authorization !== authorization(http)) ticket = null;
   if (!ticket) {
     ticket = findTicket(entries, page, http);
     if (ticket) {
@@ -242,7 +260,8 @@ async function send(ticket, entries, http, api) {
       ?? receipt?.id ?? receipt?.recordId ?? receipt?.data?.id ?? receipt?.data?.recordId;
     const structuralRows = Array.isArray(receiptRows) ? receiptRows.filter(row =>
       String(row?.nodeId ?? row?.node_id ?? '') === ticket.body.nodeId
-      && String(row?.occurredAt ?? row?.occurred_at ?? '') === String(ticket.body.occurredAt || '')) : [];
+      && String(row?.occurredAt ?? row?.occurred_at ?? '') === String(ticket.body.occurredAt || '')
+      && !row?.completion) : [];
     const rowAssets = row => {
       const raw = row?.fileAssetIds ?? row?.file_asset_ids;
       try { return JSON.stringify(JSON.parse(raw ?? '[]')); }
@@ -250,11 +269,9 @@ async function send(ticket, entries, http, api) {
     };
     const requestAssets = JSON.stringify(ticket.body.fileAssetIds || []);
     const assetRows = structuralRows.filter(row => rowAssets(row) === requestAssets);
-    const replayed = Boolean(ticket.body);
     const receiptRow = explicitReceiptId != null && String(explicitReceiptId) !== ''
       ? (Array.isArray(receiptRows) ? structuralRows.find(row => String(row.id) === String(explicitReceiptId)) : null)
-      : assetRows.length === 1 ? assetRows[0]
-        : replayed && structuralRows.length === 1 ? structuralRows[0] : null;
+      : assetRows.length === 1 ? assetRows[0] : null;
     const receiptId = receiptRow?.id ?? (Array.isArray(receiptRows) ? undefined : explicitReceiptId);
     if (receiptId != null && String(receiptId) !== '') ticket.recordId = String(receiptId);
     ticket.receiptRow = receiptRow;

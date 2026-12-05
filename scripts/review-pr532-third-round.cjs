@@ -755,3 +755,68 @@ test('补录后保留同节点其他日期历史行',async()=>{
   await draft(screen,'同一说明');await submit(screen);
   assert.deepEqual(authorityPair(current()),{[SITE_OWN_ID]:['7100'],[SITE_OTHER_ID]:[SITE_OTHER_ASSET]});
 });
+
+async function unknownSingleOther(evidence) {
+  const f=await fixture();
+  f.firstRecordId=SITE_OWN_ID;f.mode='backend-deferred-uncertain';f.hideReadback=true;
+  const screen=await f.open();
+  await draft(screen,'同一说明');
+  const waiting=(await screen.$(saveSelector)).tap();await flush();
+  const other={id:SITE_OTHER_ID,node_id:'802',note:'本项目同日另一项记录',occurred_at:'2026-12-05',
+    file_asset_ids:evidence==='缺失' ? null : evidence==='验收' ? '["7100"]' : '["7003"]',
+    completion:evidence==='验收',corrections:'[]'};
+  f.ledger.set('other',other);
+  f.transformReceipt=body=>({records:{records:[other]}});
+  f.hold.shift()();
+  await waiting;await flush();
+  return {f,screen,candidates:current().data.siteRecords.filter(row=>row.uncertain).map(row=>row.id)};
+}
+
+for(const evidence of ['缺失','不匹配','验收']) {
+  test('未知回执只有同节点单行时'+evidence+'证据不足以绑定',async()=>{
+    const {f,screen,candidates}=await unknownSingleOther(evidence);
+    assert.deepEqual({candidates,retry:!!await screen.$(retrySelector),writes:f.commands.length},
+      {candidates:[],retry:true,writes:1});
+  });
+}
+
+test('回到栈内旧页面时恢复当前岗位自己的原票',async()=>{
+  const f=await fixture();
+  f.mode='backend-frozen-deferred';f.hideReadback=true;
+  const other={...f.post,postId:f.reader.postId,roleCode:'project-manager'};
+  auth.savePosts([f.post,other]);
+  const first=await f.open();
+  const firstPage=current();
+  await draft(first,'前一个岗位的现场');
+  const earlier=(await first.$(saveSelector)).tap();await flush();
+  auth.switchPost(other.postId);
+  const second=await f.open(f.url,'navigateTo');
+  await draft(second,'当前岗位的现场');
+  f.mode='timeout';
+  await submit(second);
+  const secondCommand=f.commands[1];
+  f.hold.shift()();await earlier;await flush();
+  auth.switchPost(f.post.postId);auth.switchPost(other.postId);
+  const back=await f.back();
+  const retry=await back.$(retrySelector);
+  f.mode='backend';
+  await retry.tap();await flush();
+  assert.deepEqual({currentKey:f.commands[2]?.key,currentPayload:f.commands[2]?.body,
+    retriesOriginal:!!retry,rows:f.ledger.size},
+    {currentKey:secondCommand.key,currentPayload:secondCommand.body,retriesOriginal:true,rows:2});
+});
+
+test('成功回执遇到无写权限详情时不恢复旧操作',async()=>{
+  const f=await fixture();
+  f.mode='backend-frozen-deferred';
+  let screen=await f.open();
+  await draft(screen,'同一说明');
+  const saving=(await screen.$(saveSelector)).tap();await flush();
+  await f.open(Hub.url(f.id,'overview'),'navigateTo');
+  f.detail.closure={deliveredAt:'2026-12-06'};
+  screen=await f.back();
+  f.hold.shift()();await saving;await flush();
+  assert.deepEqual({retry:!!await screen.$(retrySelector),save:!!await screen.$(saveSelector),
+    busy:current().data.busy,state:current().data.siteSaveState,writes:f.commands.length},
+    {retry:false,save:false,busy:false,state:'',writes:1});
+});
