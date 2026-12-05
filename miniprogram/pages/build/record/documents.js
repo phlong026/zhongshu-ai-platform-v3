@@ -23,7 +23,8 @@ async function build(detail, data, accepted, post, projectId) {
   ];
   const byGroup = Object.fromEntries(groups.map(group => [group.key, group.rows]));
   const direct = detail.handoverMode === 'CUSTOMER_DIRECT';
-  const source = accepted ? (direct ? '业务直接移交' : '设计委托移交') + ' · V' + accepted.version : '';
+  const source = accepted ? (direct ? '业务直接移交' : '设计委托移交') + ' · V' + accepted.version :
+    detail.handoverMode === 'LEGACY' ? '设计委托移交' : '';
   const legacy = [], seen = new Set();
   function add(rows, name, file, meta) {
     const key = file.assetId && [file.customerId, file.commissionId, file.externalVersion, file.stepCode,
@@ -52,6 +53,7 @@ async function build(detail, data, accepted, post, projectId) {
     for (const file of files || []) sourceFiles.set(file.stepCode + '/' + file.assetId, { kind, file });
   }
   const signedHistory = new Map();
+  let storedContract;
   for (const [index, row] of data.docs.entries()) {
     const file = row.file, raw = rawDocuments[index];
     const signed = packetFiles.has('CONTRACT/' + file.assetId);
@@ -71,7 +73,8 @@ async function build(detail, data, accepted, post, projectId) {
         (file.slot === 'DRAWING' ? accepted.drawingVersion : '');
       add(byGroup[group], row.name, file, [source, version, day(section?.occurredOn)].filter(Boolean).join(' · '));
     } else if (!raw && file.assetId && file.assetId === id(detail.contractAssetId)) {
-      add(byGroup.contract, row.name, file, ['工程合同附件', day(detail.contractDate)].filter(Boolean).join(' · '));
+      storedContract = {row, file};
+      if (accepted) add(byGroup.contract, row.name, file, ['工程合同附件', day(detail.contractDate)].filter(Boolean).join(' · '));
     } else {
       // Old rows have no effective flag. Preserve their recorded version without choosing a newer row by name.
       add(legacy, row.name, file, String(raw?.version || ''));
@@ -100,10 +103,10 @@ async function build(detail, data, accepted, post, projectId) {
   if (accepted?.paymentPlan?.source === 'CONTRACT') {
     if (!contractId || id(accepted.paymentPlan.contractId) !== contractId) throw Error('移交付款计划与工程合同不一致，请核对原件');
     plan = frozenPlan(accepted.paymentPlan, id(detail.customerId), id(post?.orgId));
-  } else if (!accepted && !['EXTERNAL','CUSTOMER_DIRECT'].includes(detail.handoverMode) && contractId) {
+  } else if (!accepted && !['EXTERNAL','CUSTOMER_DIRECT'].includes(detail.handoverMode) && (contractId || storedContract)) {
     let value;
     try {
-      value = await http.get('/franchise/engineering/' + id(projectId) + '/payment-plan');
+      value = await http.get('/franchise/engineering/' + id(projectId) + '/payment-plan?includeDocuments=true');
     } catch (error) {
       if (Handover.revoked(error)) throw error;
       warn('read-payment-plan', projectId, error);
@@ -111,11 +114,15 @@ async function build(detail, data, accepted, post, projectId) {
       retryPlan = true;
     }
     if (!retryPlan) {
-      if (value?.contractChanged || id(value?.paymentPlan?.contractId) !== contractId) notice = '关联的施工合同已变化，请核对原档案';
-      else {
+      const signedAsset = id(value?.signedDocumentAssetId);
+      if (storedContract && id(value?.projectContractAssetId) === storedContract.file.assetId && signedAsset !== storedContract.file.assetId) {
+        add(byGroup.contract, storedContract.row.name, storedContract.file, ['工程合同附件', day(detail.contractDate)].filter(Boolean).join(' · '));
+      }
+      if (contractId && (value?.contractChanged || id(value?.paymentPlan?.contractId) !== contractId)) notice = '关联的施工合同已变化，请核对原档案';
+      else if (contractId) {
         plan = Payments.parse(value);
         const assetId = id(value.paymentPlan.assetId);
-        if (assetId) add(byGroup.contract, '施工合同原件', { name:'施工合同原件', assetId }, '正式施工合同');
+        if (assetId && assetId === signedAsset) add(byGroup.contract, '施工合同原件', { name:'施工合同原件', assetId }, '正式施工合同');
       }
     }
   }
@@ -134,6 +141,11 @@ async function preview(page, event) {
   const epoch = page.__accessEpoch || 0, scope = page.recordScope(), session = http.sessionGuard(), request = page.__materialPreview = {};
   const alive = () => page.__materialPreview === request && session() && !page.__inactive && !page.__disposed &&
     page.data.view === 'documents' && page.recordScope() === scope && epoch === (page.__accessEpoch || 0) && view.projectId === id(page.id);
+  const fileError = message => {
+    if (alive() && page.data.p && page.data.materialsView) {
+      page.setData({materialsView:{...page.data.materialsView,fileNotice:{group,message}}});
+    }
+  };
   let row = selected;
   if (!row.file.externalHandover) {
     // These archive rows have no packet ticket. Re-read membership through the project API before using the original preview.
@@ -143,7 +155,7 @@ async function preview(page, event) {
     if (view === page.data.materialsView || !row || row.name !== selected.name || row.meta !== selected.meta ||
         JSON.stringify(row.file) !== JSON.stringify(selected.file)) {
       warn('preview-membership', view.projectId);
-      return page.fail('资料已变化，请重新选择当前可查看的原件');
+      return fileError('资料已变化，请重新选择当前可查看的原件');
     }
   }
   if (row.file.assetId && !row.file.externalHandover && !row.file.commissionId) {
@@ -156,15 +168,15 @@ async function preview(page, event) {
       const fail = () => {
         if (!alive()) return;
         warn('open-project-file', project);
-        page.fail('文件暂不能打开，请重试');
+        fileError('文件暂不能打开，请重试');
       };
       if (/^image\//i.test(file.contentType)) wx.previewImage({urls:[file.tempFilePath], fail});
       else wx.openDocument({filePath:file.tempFilePath, ...(/application\/pdf/i.test(file.contentType) ? {fileType:'pdf'} : {}), showMenu:true, fail});
     } catch (error) {
       if (!alive()) return;
       warn('project-download-ticket', project, error);
-      if (Handover.revoked(error)) return Handover.clear(page, String(error.msg || error.message || '工程资料权限已变化'));
-      page.fail(String(error.msg || error.message || '工程资料查看失败，请重试'));
+      if (Handover.revoked(error)) await page.refreshOnline(false);
+      fileError(String(error.msg || error.message || '该原件暂时无法查看，请重试'));
     }
     return;
   }

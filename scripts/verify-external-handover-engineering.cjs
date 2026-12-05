@@ -91,7 +91,7 @@ test('switching roles or hiding before authorized bytes arrive never opens the p
 
 test('legacy engineering projects do not request external handover or change dispatch-scoped files', async () => {
   const h = harness(); h.bundle.detail.handoverMode = 'LEGACY'; h.bundle.detail.documents = [{ name: '历史施工图', fileRef: JSON.stringify({ assetId: '11', commissionId: '91', dispatchSeq: 2, slot: 'DRAWING' }) }];
-  await h.open(); assert.equal(h.calls.length, 0); assert.equal(h.page.data.docs[0].file.dispatchSeq, 2); assert.equal(h.page.data.externalHandoverUrl, '');
+  await h.open(); assert.deepEqual(h.calls,[['GET','/franchise/engineering/55/payment-plan?includeDocuments=true']]); assert.equal(h.page.data.docs[0].file.dispatchSeq, 2); assert.equal(h.page.data.externalHandoverUrl, '');
 });
 
 function directProject(h) {
@@ -201,11 +201,11 @@ test('查档沿工程保存的合同编号读取原计划，合同已变更时�
 test('按合同查档的资料页展示本工程正式付款计划及签约原件', async () => {
   const h=harness();
   Object.assign(h.bundle.detail,{handoverMode:null,documents:[],customerId:'77',saleContractId:'800',contractAssetId:null});
-  h.overrides.get=async () => ({contractChanged:false,needsRefresh:false,
+  h.overrides.get=async () => ({contractChanged:false,needsRefresh:false,signedDocumentAssetId:'701',
     paymentPlan:{contractId:'800',version:4,totalCents:30000,assetId:'701',
       stages:[{id:'82',key:'FIRST',sequence:1,label:'合同款',amountCents:30000,trigger:'ON_SIGN'}]}});
   await h.open();
-  assert.deepEqual(h.calls,[['GET','/franchise/engineering/55/payment-plan']]);
+  assert.deepEqual(h.calls,[['GET','/franchise/engineering/55/payment-plan?includeDocuments=true']]);
   assert.equal(h.page.data.materialsView.groups[0].rows[0].file.assetId,'701');
   assert.equal(h.page.data.materialsView.plan.rows[0].amountText,'300.00');
   assert.equal(h.page.data.materialsView.plan.version,4);
@@ -242,7 +242,9 @@ test('打开历史原文前重新读取工程授权，已移出的资料不再�
   h.bundle.detail.documents=h.bundle.detail.documents.filter(doc=>doc.kind!=='MANUAL');
   await h.page.previewProjectDocument(event);
   assert.equal(h.page.data.samplePreview,null);
-  assert.match(h.page.data.error,/资料已变化/);
+  assert.equal(h.page.data.materialsView.fileNotice.group,'legacy');
+  assert.match(h.page.data.materialsView.fileNotice.message,/资料已变化/);
+  assert.equal(h.page.data.materialsView.groups.length,4);
 });
 
 test('同一签约资产只显示可点开的移交原件', async () => {
@@ -285,7 +287,7 @@ test('付款计划暂时不可用时仍可读已有历史档案，重试成功�
 test('工程经办人从查档资料点击签约原件时绑定当前工程签票并打开 PDF', async () => {
   const h=harness();
   Object.assign(h.bundle.detail,{handoverMode:null,customerId:'77',saleContractId:'800',contractAssetId:null,documents:[]});
-  h.overrides.get=async()=>({contractChanged:false,needsRefresh:false,paymentPlan:{contractId:'800',version:1,totalCents:100,assetId:'701',
+  h.overrides.get=async()=>({contractChanged:false,needsRefresh:false,signedDocumentAssetId:'701',paymentPlan:{contractId:'800',version:1,totalCents:100,assetId:'701',
     stages:[{id:'82',key:'FIRST',sequence:1,label:'签约',amountCents:100,trigger:'ON_SIGN'}]}});
   await h.open();
   await h.page.previewProjectDocument({currentTarget:{dataset:{group:'contract',key:1}}});
@@ -356,4 +358,25 @@ test('同组织换岗时立即清除资料，迟到的原岗读取和原入口�
   assert.equal(h.page.data.samplePreview,null);
   assert.equal(h.page.data.p,null);
   assert.equal(h.previews.length,0);
+});
+
+test('已接收旧设计委托仅展示服务器准入的签约文件，原工程附件与其相同也只出现一次', async () => {
+  const h=harness();
+  Object.assign(h.bundle.detail,{handoverMode:'LEGACY',sourceCommissionId:'91',customerId:'77',saleContractId:'800',contractAssetId:'701',
+    documents:[{name:'现场原文',version:'V1',fileRef:JSON.stringify({text:'原文'})}]});
+  let allowed=true;
+  h.overrides.get=async()=>({contractChanged:false,needsRefresh:false,signedDocumentAssetId:allowed?'701':null,
+    paymentPlan:{contractId:'800',version:1,totalCents:100,assetId:'701',stages:[{id:'82',key:'FIRST',sequence:1,label:'签约',amountCents:100,trigger:'ON_SIGN'}]}});
+  await h.open();
+  assert.equal(h.page.data.materialsView.source,'设计委托移交');
+  assert.equal(h.page.data.materialsView.groups[0].rows.length,1);
+  const event={currentTarget:{dataset:{group:'contract',key:1}}};
+  await h.page.previewProjectDocument(event);
+  assert.equal(h.previews.length,1);
+  h.overrides.post=async()=>{allowed=false;throw {code:1099000002,msg:'当前签约原件不可查看'};};
+  await h.page.previewProjectDocument(event);
+  assert.equal(h.page.data.p.id,'55');
+  assert.equal(h.page.data.materialsView.groups[0].rows.length,0);
+  assert.equal(h.page.data.materialsView.legacy.length,1);
+  assert.match(h.page.data.materialsView.fileNotice.message,/原件/);
 });

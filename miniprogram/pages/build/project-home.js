@@ -38,6 +38,7 @@ function url(id, target = 'overview', context = {}) {
 }
 
 const notices = {
+  noNode:'本项目暂无可查阅的施工节点，请查看施工计划。',
   node:'原施工节点缺失、已停用或已变化，请重新选择。',
   material:'原材料或计划已变化，请从本项目重新选择。',
   installment:'原合同期次缺少可核对的编号或已变化，请重新选择。'
@@ -53,6 +54,13 @@ function fallbackUrl(id, {parent,kind,nodeId}, entry) {
 // Resolve every supplied identifier against this project's authorized response.
 function item(options, target, bundle) {
   const P=require('../../utils/platform-engineering');
+  // 历史项目列表「验收」和「现场」只带工程号；带空值的节点参数仍代表一次明确定位。
+  if(target==='node' && !has(options,'nodeId') && options.focus!=='record'){
+    const nodes=(bundle.detail.nodes||[]).filter(node=>node.id && P.activeNode(node) && node.milestone!=='START');
+    const current=nodes.find(node=>node.status!=='DONE')||nodes[nodes.length-1];
+    if(!current)throw unavailable('noNode','project');
+    return {nodeId:String(current.id)};
+  }
   const nodeRequired=['node','delay','funding'].includes(target);
   const nodeScoped=nodeRequired || (['material','materials','project','start'].includes(target) && has(options,'nodeId'));
   let nodeId='';
@@ -67,7 +75,7 @@ function item(options, target, bundle) {
   if (['collection','payments'].includes(target) && has(options,'installmentId') && !options.installmentId)throw unavailable('installment','payments');
   if (target === 'material' && (options.materialId || options.homeSupply || options.planId)) {
     for (const plan of bundle.materials?.plans || []) {
-      if (plan.cancelled || !plan.materialPlanId) continue;
+      if (P.cancelledMaterialPlan(plan) || !plan.materialPlanId) continue;
       if (options.planId && String(plan.materialPlanId) !== options.planId) continue;
       if (nodeId && String(plan.nodeId || plan.lines?.[0]?.nodeId || '') !== nodeId) continue;
       if (!options.materialId && !options.homeSupply) return {planId:String(plan.materialPlanId)};
