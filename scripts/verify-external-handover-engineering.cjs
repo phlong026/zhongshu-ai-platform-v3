@@ -20,15 +20,17 @@ function harness(options = {}) {
   const helper = load('miniprogram/pages/build/external-handover.js', { '../../api/http': http, '../../utils/api-scope': () => 'scope-' + generation,
     '../../utils/b-asset-download': { downloadTicketFile: options.download || (async () => ({ tempFilePath: '/scope-file.pdf', contentType: 'application/pdf' })) } }, globals);
   const P = { loadProject: () => options.loadProject ? options.loadProject() : Promise.resolve(copy(h.bundle)),
-    recordView: value => { const p = projectView(value.detail); return { p, docs: p.documents, form: {}, fields: [], actions: [], links: [], events: [], collections: [] }; },
+    recordView: options.recordView || (value => { const p = projectView(value.detail); return { p, docs: p.documents, form: {}, fields: [], actions: [], links: [], events: [], collections: [] }; }),
     online: () => true, errorText: error => String(error.msg || error.message || 'failed'), idemFingerprint: () => 'stable', perform: options.perform || (async () => ({})) };
-  const documents = load('miniprogram/pages/build/record/documents.js', { '../../../api/http': http }, {console});
+  const documents = load('miniprogram/pages/build/record/documents.js', { '../../../api/http': http, '../external-handover': helper,
+    '../../../utils/b-asset-download': { downloadTicketFile: options.download || (async () => ({tempFilePath:'/project.pdf',contentType:'application/pdf'})) } }, {...globals,console});
   const mocks = { './documents': documents, '../../../utils/platform-engineering': P, '../external-handover': helper, '../../../api/http': http,
     '../../../api/auth': { currentApiPost: () => post }, '../../../utils/view-container': { makeFormHandlers: () => ({}) },
     '../../../api/franchise/engineering': { cameras: { list: async () => [] }, assets: { downloadTicket: async id => { h.calls.push(['GENERIC', id]); return { downloadUrl: 'https://store.test/generic' }; } } },
     '../../../utils/organization': { has: () => false }, '../../../utils/account': { localDate: () => '2026-11-25' } };
   load('miniprogram/pages/build/record/index.js', mocks, { ...globals, Page: value => definition = value });
   h.page = { ...definition, id: '55', data: copy(definition.data), setData(value) { Object.assign(this.data, copy(value)); } };
+  h.switchPost = changes => Object.assign(post, changes);
   h.page.data.view = 'documents'; h.open = () => h.page.refreshOnline(true); h.helper = helper; h.switchSession = () => { generation++; }; return h;
 }
 
@@ -241,4 +243,112 @@ test('打开历史原文前重新读取工程授权，已移出的资料不再�
   await h.page.previewProjectDocument(event);
   assert.equal(h.page.data.samplePreview,null);
   assert.match(h.page.data.error,/资料已变化/);
+});
+
+test('同一签约资产只显示可点开的移交原件', async () => {
+  const h=harness();
+  Object.assign(h.bundle.detail,{customerId:'77',saleContractId:'800',contractAssetId:'701'});
+  h.state.packets[0].businessMaterials={sections:[contractSection()]};
+  await h.open();
+  const rows=h.page.data.materialsView.groups[0].rows.filter(row=>row.file.assetId==='701');
+  assert.equal(rows.length,1);
+  await h.page.previewProjectDocument({currentTarget:{dataset:{group:'contract',key:rows[0].key}}});
+  assert.equal(h.previews.length,1);
+  assert.match(h.calls.find(row=>row[0]==='POST')[1],/business-materials\/CONTRACT\/701\/download-tickets$/);
+});
+
+test('付款计划暂时不可用时仍可读已有历史档案，重试成功后撤权清理资料', async () => {
+  const h=harness();
+  Object.assign(h.bundle.detail,{handoverMode:null,customerId:'77',saleContractId:'800',contractAssetId:null,
+    documents:[{name:'测量记录',version:'V1',fileRef:JSON.stringify({name:'测量记录',text:'现场记录'})}]});
+  h.overrides.get=async()=>{throw {code:503,msg:'服务暂不可用'};};
+  await h.open();
+  assert.equal(h.page.data.materialsView.legacy.length,1);
+  assert.equal(h.page.data.materialsView.retryPlan,true);
+  await h.page.previewProjectDocument({currentTarget:{dataset:{group:'legacy',key:1}}});
+  assert.equal(h.page.data.samplePreview.text,'现场记录');
+  h.overrides.get=async()=>({contractChanged:true});
+  await h.page.reloadProject();
+  assert.equal(h.page.data.materialsView.retryPlan,false);
+  h.overrides.get=async()=>{throw {code:1099000002,msg:'无权查看'};};
+  await h.page.reloadProject();
+  assert.equal(h.page.data.p,null);
+  assert.equal(h.page.data.materialsView,null);
+  assert.equal(h.page.data.samplePreview,null);
+});
+
+test('工程经办人从查档资料点击签约原件时绑定当前工程签票并打开 PDF', async () => {
+  const h=harness();
+  Object.assign(h.bundle.detail,{handoverMode:null,customerId:'77',saleContractId:'800',contractAssetId:null,documents:[]});
+  h.overrides.get=async()=>({contractChanged:false,needsRefresh:false,paymentPlan:{contractId:'800',version:1,totalCents:100,assetId:'701',
+    stages:[{id:'82',key:'FIRST',sequence:1,label:'签约',amountCents:100,trigger:'ON_SIGN'}]}});
+  await h.open();
+  await h.page.previewProjectDocument({currentTarget:{dataset:{group:'contract',key:1}}});
+  assert.ok(h.calls.some(row=>row[0]==='POST'&&row[1]==='/franchise/engineering/55/documents/701/download-tickets'), JSON.stringify({calls:h.calls,error:h.page.data.error,view:h.page.data.materialsView}));
+  assert.equal(h.previews.length,1);
+});
+
+test('原工程同计划两条供货从第二条直达，第二条收齐后清空到货操作', async () => {
+  const h=harness({recordView:require('../miniprogram/utils/platform-engineering').recordView});
+  Object.assign(h.bundle.detail,{handoverMode:null,managerUserId:'8',documents:[]});
+  h.bundle.materials={plans:[{materialPlanId:'20',nodeId:'10',arrival:'部分到货',lines:[
+    {materialId:'21',supplyId:'31',name:'钢材',unit:'吨',quantity:4,remaining:4},
+    {materialId:'22',supplyId:'32',name:'砖',unit:'块',quantity:8,remaining:3}
+  ]}]};
+  h.page.onLoad({view:'material',id:'55',planId:'20',homeSupply:'32'});
+  await h.open();
+  assert.deepEqual(h.page.data.form.supplyOptions.map(row=>row.id),['32']);
+  assert.equal(h.page.data.form.supplyId,'32');
+  assert.match(h.page.data.form.supplyLabel,/砖/);
+  assert.ok(h.page.data.actions.some(row=>row.action==='arrival'));
+  h.bundle.materials.plans[0].lines[1].remaining=0;
+  await h.open();
+  assert.deepEqual(h.page.data.form.supplyOptions,[]);
+  assert.equal(h.page.data.form.supplyId,'');
+  assert.equal(h.page.data.actions.some(row=>row.action==='arrival'),false);
+  assert.deepEqual(h.page.data.fields,[]);
+});
+
+function historicalProject(h) {
+  Object.assign(h.bundle.detail,{handoverMode:null,contractAssetId:null,documents:[
+    {name:'工程原始记录',version:'V1',fileRef:JSON.stringify({text:'历史工程原文'})}
+  ]});
+}
+const historyClick={currentTarget:{dataset:{group:'legacy',key:1}}};
+
+test('工程详情先返回无权时清除普通工程资料与正在展示的原文', async () => {
+  const h=harness();
+  historicalProject(h);
+  await h.open();
+  await h.page.previewProjectDocument(historyClick);
+  assert.equal(h.page.data.samplePreview.text,'历史工程原文');
+  h.overrides.loadProject=async()=>{throw {code:1099000002,msg:'无权查看工程'};};
+  await h.open();
+  assert.equal(h.page.data.materialsView,null);
+  assert.equal(h.page.data.samplePreview,null);
+  assert.equal(h.page.data.p,null);
+  assert.match(h.page.data.error,/无权/);
+});
+
+test('同组织换岗时立即清除资料，迟到的原岗读取和原入口均不能恢复内容', async () => {
+  const h=harness(), oldRead=deferred(), newRead=deferred();
+  historicalProject(h);
+  h.page.onShow();
+  await tick();
+  await h.page.previewProjectDocument(historyClick);
+  assert.equal(h.page.data.samplePreview.text,'历史工程原文');
+  h.overrides.loadProject=()=>oldRead.promise;
+  const pending=h.page.previewProjectDocument(historyClick);
+  h.switchPost({postId:'10',roleCode:'sales',permissions:[]});
+  h.overrides.loadProject=()=>newRead.promise;
+  h.page.onShow();
+  assert.equal(h.page.data.materialsView,null);
+  assert.equal(h.page.data.samplePreview,null);
+  await h.page.previewProjectDocument(historyClick);
+  oldRead.resolve(copy(h.bundle)); await pending;
+  newRead.resolve(copy(h.bundle)); await tick();
+  assert.equal(h.page.data.materialsView,null);
+  assert.equal(h.page.data.samplePreview,null);
+  assert.equal(h.page.data.p,null);
+  assert.equal(h.previews.length,0);
 });

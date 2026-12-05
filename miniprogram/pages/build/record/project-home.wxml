@@ -1,0 +1,16 @@
+<block wx:if="{{view==='overview'&&hub}}">
+  <view class="eng-section record-project-header">
+    <view class="record-title-row"><text class="eng-name">{{p.name}}</text><text class="eng-tag">{{stageText}}</text></view>
+    <text class="eng-muted">{{p.city}}{{p.area?' · '+p.area+'㎡':''}}{{p.floors?' · '+p.floors+' 层':''}}{{p.manager?' · '+p.manager:''}}</text>
+    <view class="hub-current"><text>{{hub.heading}}</text><text>{{paceDone}} / {{paceTotal}} 个节点</text></view>
+    <text wx:if="{{p.actualStart}}" class="eng-muted">实际开工 {{p.actualStart.date}}</text>
+    <button wx:if="{{hub.action}}" class="{{hub.archived?'eng-outline':'eng-primary'}} hub-action" data-url="{{hub.action.url}}" bindtap="go">{{hub.action.title}}</button>
+  </view>
+  <view class="hub-entries">
+    <button wx:for="{{hub.entries}}" wx:key="label" class="hub-entry" data-url="{{item.url}}" bindtap="go">
+      <image class="hub-icon" src="{{item.icon}}" mode="aspectFit"/>
+      <view class="hub-caption"><text>{{item.label}}</text><text>{{item.note}}</text></view>
+      <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+    </button>
+  </view>
+</block>

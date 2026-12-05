@@ -2,6 +2,7 @@ const http = require('../../../api/http');
 const { id, plan: frozenPlan } = require('../../../utils/handover-payment-plan');
 const { day } = require('../../../utils/finance-date');
 const Payments = require('../payment-plan');
+const Handover = require('../external-handover');
 
 function warn(operation, projectId, error) {
   console.warn('[engineering-documents]', { operation, projectId, code: error?.code || 'DOCUMENT_ERROR' });
@@ -52,6 +53,8 @@ async function build(detail, data, accepted, post, projectId) {
   }
   for (const [index, row] of data.docs.entries()) {
     const file = row.file, raw = rawDocuments[index];
+    const signed = packetFiles.has('CONTRACT/' + file.assetId);
+    if (signed && !file.externalHandover && (!raw || !raw.version)) continue;
     if (file.externalHandover) {
       const key = file.stepCode + '/' + file.assetId, original = sourceFiles.get(key);
       const section = packetFiles.get(key)?.section;
@@ -81,20 +84,30 @@ async function build(detail, data, accepted, post, projectId) {
     const name = direct ? '业务移交说明' : '电子交底';
     add(byGroup.measurement, name, { name, text: accepted.note }, source);
   }
-  let plan = null, notice = '';
+  let plan = null, notice = '', retryPlan = false;
   if (accepted?.paymentPlan?.source === 'CONTRACT') {
     if (!contractId || id(accepted.paymentPlan.contractId) !== contractId) throw Error('移交付款计划与工程合同不一致，请核对原件');
     plan = frozenPlan(accepted.paymentPlan, id(detail.customerId), id(post?.orgId));
   } else if (!accepted && !['EXTERNAL','CUSTOMER_DIRECT'].includes(detail.handoverMode) && contractId) {
-    const value = await http.get('/franchise/engineering/' + id(projectId) + '/payment-plan');
-    if (value?.contractChanged || id(value?.paymentPlan?.contractId) !== contractId) notice = '关联的施工合同已变化，请核对原档案';
-    else {
-      plan = Payments.parse(value);
-      const assetId = id(value.paymentPlan.assetId);
-      if (assetId) add(byGroup.contract, '施工合同原件', { name:'施工合同原件', assetId }, '正式施工合同');
+    let value;
+    try {
+      value = await http.get('/franchise/engineering/' + id(projectId) + '/payment-plan');
+    } catch (error) {
+      if (Handover.revoked(error)) throw error;
+      warn('read-payment-plan', projectId, error);
+      notice = '付款计划暂时无法读取，请重试';
+      retryPlan = true;
+    }
+    if (!retryPlan) {
+      if (value?.contractChanged || id(value?.paymentPlan?.contractId) !== contractId) notice = '关联的施工合同已变化，请核对原档案';
+      else {
+        plan = Payments.parse(value);
+        const assetId = id(value.paymentPlan.assetId);
+        if (assetId) add(byGroup.contract, '施工合同原件', { name:'施工合同原件', assetId }, '正式施工合同');
+      }
     }
   }
-  return { projectId: id(projectId), groups, legacy, source, plan, notice };
+  return { projectId: id(projectId), groups, legacy, source, plan, notice, retryPlan };
 }
 
 function rowAt(view, group, key) {
@@ -106,9 +119,9 @@ async function preview(page, event) {
   const view = page.data.materialsView, { group, key } = event.currentTarget.dataset;
   const selected = rowAt(view, group, key);
   if (!selected?.available || !page.data.p || view.projectId !== id(page.id)) return;
-  const session = http.sessionGuard(), request = page.__materialPreview = {};
+  const epoch = page.__accessEpoch || 0, scope = page.recordScope(), session = http.sessionGuard(), request = page.__materialPreview = {};
   const alive = () => page.__materialPreview === request && session() && !page.__inactive && !page.__disposed &&
-    page.data.view === 'documents' && view.projectId === id(page.id);
+    page.data.view === 'documents' && page.recordScope() === scope && epoch === (page.__accessEpoch || 0) && view.projectId === id(page.id);
   let row = selected;
   if (!row.file.externalHandover) {
     // These archive rows have no packet ticket. Re-read membership through the project API before using the original preview.
@@ -120,6 +133,28 @@ async function preview(page, event) {
       warn('preview-membership', view.projectId);
       return page.fail('资料已变化，请重新选择当前可查看的原件');
     }
+  }
+  if (row.file.assetId && !row.file.externalHandover && !row.file.commissionId) {
+    const project = view.projectId, asset = id(row.file.assetId);
+    try {
+      const ticket = await http.post('/franchise/engineering/' + project + '/documents/' + asset + '/download-tickets');
+      if (!alive()) return;
+      const file = await require('../../../utils/b-asset-download').downloadTicketFile({http, downloadUrl:ticket.downloadUrl, alive, label:'工程资料'});
+      if (!alive() || !page.data.p) return;
+      const fail = () => {
+        if (!alive()) return;
+        warn('open-project-file', project);
+        page.fail('文件暂不能打开，请重试');
+      };
+      if (/^image\//i.test(file.contentType)) wx.previewImage({urls:[file.tempFilePath], fail});
+      else wx.openDocument({filePath:file.tempFilePath, ...(/application\/pdf/i.test(file.contentType) ? {fileType:'pdf'} : {}), showMenu:true, fail});
+    } catch (error) {
+      if (!alive()) return;
+      warn('project-download-ticket', project, error);
+      if (Handover.revoked(error)) return Handover.clear(page, String(error.msg || error.message || '工程资料权限已变化'));
+      page.fail(String(error.msg || error.message || '工程资料查看失败，请重试'));
+    }
+    return;
   }
   await page.preview({ currentTarget: { dataset: { file: row.file } } });
   if (alive() && page.data.error) warn('preview', view.projectId);

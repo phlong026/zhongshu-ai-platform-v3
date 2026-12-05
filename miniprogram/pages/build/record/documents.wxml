@@ -6,6 +6,7 @@
   <view class="eng-heading"><text>{{group.title}}</text></view>
   <block wx:if="{{group.key==='contract'}}">
     <text wx:if="{{materialsView.notice}}" class="eng-muted">{{materialsView.notice}}</text>
+    <button wx:if="{{materialsView.retryPlan}}" class="eng-link" bindtap="reloadProject">重试付款计划</button>
     <view wx:if="{{materialsView.plan}}">
       <text class="eng-name">付款计划 V{{materialsView.plan.version}}</text>
       <view wx:for="{{materialsView.plan.rows}}" wx:key="sequence" wx:for-item="stage" class="eng-row">
