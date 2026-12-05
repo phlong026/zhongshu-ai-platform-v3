@@ -15,8 +15,9 @@ function authorization(http) {
 
 function scope(page, http) {
   const identity = String(http.currentPostId()) + ':' + http.sessionGeneration();
-  return page.data.view === 'node' && page.id && page.data.node?.id && page.__identity === identity
-    ? identity + ':' + page.id + ':' + page.data.node.id : '';
+  const nodeId = page.data.node?.id || page.nodeId || '';
+  return page.data.view === 'node' && page.id && nodeId && page.__identity === identity
+    ? identity + ':' + page.id + ':' + nodeId : '';
 }
 
 function writeScope(page, http, node) {
@@ -31,15 +32,14 @@ function writeScope(page, http, node) {
 function store(http) {
   if (!byClient.has(http)) byClient.set(http, new Map());
   const entries = byClient.get(http);
-  const currentAuthorization = authorization(http);
-  for (const [key, ticket] of entries) if (ticket.authorization !== currentAuthorization) entries.delete(key);
   return entries;
 }
 
 function findTicket(entries, page, http) {
   const currentAuthorization = authorization(http);
+  const nodeId = page.data.node?.id || page.nodeId || '';
   return [...entries.values()].find(ticket => ticket.authorization === currentAuthorization
-    && String(ticket.projectId) === String(page.id) && String(ticket.nodeId) === String(page.data.node?.id));
+    && String(ticket.projectId) === String(page.id) && String(ticket.nodeId) === String(nodeId));
 }
 
 function enter(page, http) {
@@ -84,15 +84,25 @@ function lockView(data, ticket) {
 
 function reconcile(page, data, detail, http) {
   if (String(detail.id) !== String(page.id)) throw Error('现场原单与当前工程不匹配，请重新进入工程');
-  const ticket = store(http).get(page.__siteContext || scope(page, http));
+  const entries = store(http), ticket = entries.get(page.__siteContext || scope(page, http));
   Object.assign(data, blankState);
   const records = Array.isArray(data.siteRecords) ? data.siteRecords : [];
   if (!ticket) return;
+  if (ticket.state === 'saved') {
+    entries.delete(ticket.scope);
+    page.__siteContext = '';
+    return;
+  }
+  if (ticket.state === 'unknown' && ticket.recordId != null && String(ticket.recordId) !== ''
+    && records.some(row => String(row.id) === String(ticket.recordId))) {
+    entries.delete(ticket.scope);
+    page.__siteContext = '';
+    return;
+  }
   ticket.page = page;
   const hasSiteAction = data.actions.some(action => action.action === 'site');
-  const retained = (ticket.state === 'unknown' || ticket.state === 'sending') && !data.actions.length;
-  if (!retained) ticket.authorized = data.own && hasSiteAction;
-  ticket.permitted = data.own && ticket.authorized && (hasSiteAction || retained);
+  ticket.authorized = data.own && hasSiteAction;
+  ticket.permitted = ticket.authorized;
   if (ticket.state === 'failed') {
     store(http).delete(ticket.scope);
     if (ticket.permitted) {
@@ -139,6 +149,8 @@ function begin(page, http, api, form, node, writeScope) {
     authorization: authorization(http), page, key: 'eng-site-' + Date.now() + '-' + Math.floor(Math.random() * 1e8),
     draft: { date: form.date || '', note: form.note || '', file: form.file ? { ...form.file } : null,
       files: form.files ? form.files.map(row => ({ ...row })) : [] },
+    fields: (page.data.fields || []).map(row => ({ ...row })),
+    actions: (page.data.actions || []).map(row => ({ ...row })),
     body: null, permitted: true, authorized: true, state: 'sending'
   };
   entries.set(key, ticket);
@@ -171,16 +183,17 @@ async function send(ticket, entries, http, api) {
     const receipt = await api.site.create(ticket.projectId, ticket.body.nodeId, ticket.body.note,
       ticket.body.fileAssetIds, ticket.body.occurredAt, ticket.key);
     const receiptUncertain = receipt?.uncertain === true || receipt?.data?.uncertain === true;
-    const receiptId = receipt?.id ?? receipt?.recordId ?? receipt?.data?.id ?? receipt?.data?.recordId;
+    const receiptRows = receipt?.records?.records ?? receipt?.data?.records?.records;
+    const receiptId = Array.isArray(receiptRows) && receiptRows.length
+      ? receiptRows.at(-1)?.id
+      : receipt?.id ?? receipt?.recordId ?? receipt?.data?.id ?? receipt?.data?.recordId;
     if (receiptId != null && String(receiptId) !== '') ticket.recordId = String(receiptId);
     if (receiptUncertain) {
       ticket.state = 'unknown';
       ticket.error = '现场回执待核对，请使用原记录重试';
       return;
     }
-    const deliveredVisible = () => current() && ticket.permitted && visible(ticket.page, ticket, http);
     ticket.state = 'saved';
-    if (!deliveredVisible()) return;
   } catch (error) {
     if (!current()) return;
     const code = Number(error?.code ?? error?.data?.code);
@@ -191,6 +204,24 @@ async function send(ticket, entries, http, api) {
   } finally {
     const page = ticket.page;
     if (current() && page) {
+      if (ticket.state === 'saved') {
+        const stillVisible = visible(page, ticket, http);
+        entries.delete(ticket.scope);
+        page.__siteContext = '';
+        if (stillVisible) {
+          const records = Array.isArray(page.data.siteRecords) ? page.data.siteRecords : [];
+          const authoritative = String(ticket.recordId || '');
+          page.setData({ busy: false, error: '', siteSaveState: '', siteCanRetry: false,
+            fields: ticket.fields, actions: ticket.actions,
+            siteRecords: authoritative && !records.some(row => String(row.id) === authoritative) ? [...records, {
+              id: authoritative, node_id: ticket.nodeId, note: ticket.body?.note || '',
+              date: ticket.body?.occurredAt || '', completion: false,
+              files: (ticket.body?.fileAssetIds || []).map(assetId => ({ assetId })), corrections: [],
+              canCorrect: page.data.own && !page.data.p?.delivery
+            }] : records });
+        }
+        return;
+      }
       if (ticket.state === 'unknown') {
         const candidate = ticket.recordId != null && String(ticket.recordId) !== ''
           && String(page.id) === ticket.projectId && String(page.data.node?.id) === ticket.nodeId;

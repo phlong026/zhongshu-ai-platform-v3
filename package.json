@@ -45,6 +45,7 @@
     "check:business:full": "node scripts/verify-business-completion-simulator.cjs",
     "check:engineering": "node scripts/verify-engineering-module.cjs",
     "check:engineering-project-home:native": "node scripts/verify-project-home-native.cjs",
+    "check:engineering-progress-site": "node --test scripts/verify-engineering-progress-site.cjs",
     "check:engineering:simulator": "node scripts/verify-engineering-simulator.cjs",
     "check:engineering:extra": "node scripts/verify-engineering-extra-simulator.cjs",
     "capture:engineering": "node scripts/capture-engineering.cjs final",

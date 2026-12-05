@@ -1,0 +1,283 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {connect} = require('./role-page-runtime.cjs');
+const auth = require('../miniprogram/api/auth');
+const http = require('../miniprogram/api/http');
+const Hub = require('../miniprogram/pages/build/project-home');
+
+const current = () => getCurrentPages().at(-1);
+const flush = async () => { for (let i=0;i<24;i++) await new Promise(resolve => setImmediate(resolve)); };
+const saveSelector = 'button[data-action="site"]';
+const retrySelector = 'button[bindtap="retrySite"]';
+let sequence = 9200;
+
+async function fixture() {
+  const runtime = await connect({lifecycles:true});
+  const id = String(++sequence);
+  const post = {postId:'91',userId:'7',orgId:'19',orgType:'store',roleCode:'engineer',
+    permissions:['franchise:engineering:query','franchise:engineering:write']};
+  const reader = {...post,postId:'92',userId:'8',orgId:'20',permissions:['franchise:engineering:query']};
+  auth.saveLogin({accessToken:'pr532-fixture',userId:'7'});
+  auth.savePosts([post,reader]);
+  auth.switchPost(post.postId);
+  const state = {id, post, reader, detail:{id,name:'合成工程',status:'IN_PROGRESS',managerUserId:'7',
+    actualStartAt:'2026-11-29',nodes:[{id:'801',name:'开工',status:'DONE',milestone:'START'},
+      {id:'802',name:'主体一层',status:'IN_PROGRESS'}, {id:'803',name:'屋面',status:'PENDING'}]},
+    requests:[], commands:[], uploads:[], ledger:new Map(), mode:'saved', hold:[]};
+  const projectRoot = '/admin-api/franchise/engineering/'+id;
+  wx.showActionSheet = ({success}) => success({tapIndex:0});
+  wx.chooseMedia = ({success}) => success({tempFiles:[{tempFilePath:'/tmp/pr532-fixture-'+id+'.jpg'}]});
+  wx.saveFile = ({tempFilePath,success}) => success({savedFilePath:tempFilePath});
+  wx.getFileSystemManager = () => ({readFile:({success})=>success({data:'/9j/4AAQ'}),statSync:()=>({size:6})});
+  wx.base64ToArrayBuffer = data => Buffer.from(data,'base64');
+  wx.request = req => {
+    const url = new URL(req.url);
+    const {pathname} = url;
+    const method = req.method || 'GET';
+    const reply = (data,code=0,msg) => setImmediate(() => req.success({statusCode:200,data:{code,data,msg}}));
+    state.requests.push({pathname,method});
+    if (pathname.endsWith('/upload-tickets')) return reply({assetId:'7100',uploadUrl:'https://fixture.invalid/site.jpg'});
+    if (url.hostname==='fixture.invalid') {
+      state.uploads.push(method);
+      if (state.uploadFail) return setImmediate(() => req.fail({errMsg:'request:fail timeout'}));
+      if (state.uploadHold) { state.hold.push(() => reply({})); return; }
+      return reply({});
+    }
+    if (pathname.endsWith('/assets/7100/complete')) return reply({uploadStatus:'ACCEPTED'});
+    if (pathname===projectRoot+'/site-records' && method==='POST') {
+      const key = Object.entries(req.header).find(([name])=>name.toLowerCase()==='idempotency-key')?.[1];
+      assert.ok(key);
+      state.commands.push({key,body:req.data});
+      let row = state.ledger.get(key);
+      if (!row) {
+        row = {id:String(8000+state.ledger.size),node_id:req.data.nodeId,note:req.data.note,
+          occurred_at:req.data.occurredAt,file_asset_ids:JSON.stringify(req.data.fileAssetIds),completion:false,corrections:'[]'};
+        state.ledger.set(key,row);
+      }
+      if (state.mode==='timeout') return setImmediate(() => req.fail({errMsg:'request:fail timeout'}));
+      if (state.mode==='conflict') return reply(null,409,'原记录回查暂未完成');
+      if (state.mode==='candidate') return reply({id:row.id,uncertain:true});
+      if (state.mode==='deferred') { state.hold.push(() => reply({id:row.id})); return; }
+      if (state.mode==='backend') return reply({records:{records:[...state.ledger.values()].map(record=>({
+        id:record.id,nodeId:record.node_id,note:record.note,occurredAt:record.occurred_at,
+        fileAssetIds:record.file_asset_ids,completion:record.completion,corrections:record.corrections}))}});
+      return reply({id:row.id});
+    }
+    if (pathname===projectRoot || pathname===projectRoot+'/site-records') {
+      const siteRecords = state.hideReadback ? [] : [...state.ledger.values()];
+      return reply(pathname===projectRoot ? {...state.detail,siteRecords} : {records:siteRecords});
+    }
+    if (pathname.endsWith('/collections')) return reply({stages:[],records:[]});
+    if (pathname.endsWith('/materials/summary')) return reply({projectId:id,plans:[]});
+    return reply(pathname.endsWith('/settle-summary') ? {} : []);
+  };
+  state.url = Hub.url(id,'progress',{tab:'site',nodeId:'802',focus:'record'});
+  state.open = async (url=state.url,method='reLaunch') => {
+    await runtime.callWxMethod(method,{url});
+    await flush();
+    return runtime.currentPage();
+  };
+  state.back = async () => { await runtime.callWxMethod('navigateBack'); await flush(); return runtime.currentPage(); };
+  return state;
+}
+async function draft(screen,note='隔离现场') {
+  if (!await screen.$(saveSelector)) throw Error(JSON.stringify({path:screen.path,entry:current().entry, error:current().data.error, routeNotice:current().data.routeNotice,p:current().data.p?.id,node:current().data.node?.id,actions:current().data.actions,post:auth.currentApiPost(),url:current().data.recoveryUrl}));
+  await (await screen.$('picker[data-key="date"]')).trigger('change',{value:'2026-12-05'});
+  await (await screen.$('textarea[data-key="note"]')).input(note);
+  await (await screen.$('button[bindtap="upload"][data-key="file"]')).tap();
+}
+async function submit(screen) {
+  await (await screen.$(saveSelector)).tap();
+  await flush();
+}
+
+test('保存成功一条，成功后应退出待确认态并容许下一条',async()=>{
+  const f=await fixture();
+  const screen=await f.open();
+  await draft(screen);
+  await submit(screen);
+  assert.equal(f.commands.length,1);
+  assert.equal(f.ledger.size,1);
+  assert.deepEqual(current().data.siteRecords.map(row=>row.id),['8000']);
+  assert.deepEqual({state:current().data.siteSaveState, save:!!await screen.$(saveSelector)},
+    {state:'',save:true});
+});
+
+test('同身份关闭重进应自动核对或保留旧票入口，不能重新产生新单',async()=>{
+  const f=await fixture();
+  f.mode='timeout';f.hideReadback=true;
+  let screen=await f.open();
+  await draft(screen);
+  await submit(screen);
+  assert.ok(await screen.$(retrySelector));
+  const first=f.commands[0];
+  const before=http.sessionGeneration();
+  await f.open(Hub.url(f.id,'overview'));
+  screen=await f.open();
+  const details={siteState:current().data.siteSaveState,retry:!!await screen.$(retrySelector),
+    save:!!await screen.$(saveSelector),sameSession:before===http.sessionGeneration()};
+  if (details.retry) { f.mode='saved';await (await screen.$(retrySelector)).tap();await flush(); }
+  else if (details.save) { await draft(screen); await submit(screen); }
+  assert.deepEqual({details, count:f.ledger.size, commands:f.commands.map(x=>x.key)},
+    {details:{siteState:'unknown',retry:true,save:false,sameSession:true},count:1,commands:[first.key,first.key]});
+});
+
+test('同页未知回执真实核对按钮重发原键原载荷，且不再上传',async()=>{
+  const f=await fixture();
+  f.mode='timeout';
+  const screen=await f.open();
+  await draft(screen);
+  await submit(screen);
+  const start=f.commands[0];
+  const retry=await screen.$(retrySelector);
+  assert.ok(retry);
+  assert.equal(await screen.$(saveSelector),null);
+  f.mode='saved';
+  await retry.tap();await flush();
+  assert.deepEqual(f.commands,[start,start]);
+  assert.equal(f.ledger.size,1);
+  assert.deepEqual(f.uploads,['PUT']);
+  assert.deepEqual(current().data.siteRecords.map(row=>row.id),['8000']);
+});
+
+test('已交付且现场入口变只读，未决票不得继续提交',async()=>{
+  const f=await fixture();
+  f.mode='timeout';
+  let screen=await f.open();
+  await draft(screen);await submit(screen);
+  await f.open(Hub.url(f.id,'overview'),'navigateTo');
+  f.detail.closure={deliveredAt:'2026-12-06'};
+  screen=await f.back();
+  assert.ok(current().data.p.delivery);
+  assert.equal(await screen.$(saveSelector),null);
+  const retry=await screen.$(retrySelector);
+  if (retry) await retry.tap();
+  assert.deepEqual({retry:!!retry,requests:f.commands.length},{retry:false,requests:1});
+});
+
+test('归档及换组织身份和节点后，原保存/核对控件不可写原对象',async()=>{
+  const f=await fixture();
+  f.mode='timeout';
+  let screen=await f.open();
+  await draft(screen);await submit(screen);
+  const staleRetry=await screen.$(retrySelector);
+  await f.open(Hub.url(f.id,'overview'),'navigateTo');
+  f.detail.status='ARCHIVED';
+  f.detail.closure={archivedAt:'2026-12-06'};
+  screen=await f.back();
+  assert.equal(await screen.$(saveSelector),null);
+  assert.equal(await screen.$(retrySelector),null);
+  assert.equal(await screen.$('button[bindtap="pickSite"]'),null);
+  assert.ok(current().data.siteRecords.every(row=>!row.canCorrect));
+  await staleRetry.tap();
+  auth.switchPost(f.reader.postId);
+  screen=await f.open();
+  assert.equal(await screen.$(saveSelector),null);
+  assert.equal(await screen.$(retrySelector),null);
+  await staleRetry.tap();
+  auth.switchPost(f.post.postId);
+  screen=await f.open(Hub.url(f.id,'progress',{tab:'site',nodeId:'803',focus:'record'}));
+  assert.equal(current().data.node.id,'803');
+  assert.deepEqual(current().data.siteRecords,[]);
+  assert.equal(await screen.$(retrySelector),null);
+  await staleRetry.tap();
+  assert.equal(f.commands.length,1);
+});
+
+test('上传断开时无现场 POST，保留草稿和可重试保存',async()=>{
+  const f=await fixture();
+  f.uploadFail=true;
+  const screen=await f.open();
+  await draft(screen);await submit(screen);
+  assert.equal(f.commands.length,0);
+  assert.equal(f.uploads.length,1);
+  assert.equal(current().data.form.note,'隔离现场');
+  assert.ok(await screen.$(saveSelector));
+  assert.equal(await screen.$(retrySelector),null);
+  f.uploadFail=false;
+  await submit(screen);
+  assert.equal(f.ledger.size,1);
+});
+
+test('上传途中切换组织身份，原页迟到响应不能跨身份发现场 POST',async()=>{
+  const f=await fixture();
+  f.uploadHold=true;
+  const screen=await f.open();
+  await draft(screen);
+  const pending=(await screen.$(saveSelector)).tap();
+  await flush();
+  assert.equal(f.hold.length,1);
+  auth.switchPost(f.reader.postId);
+  const other=await f.open();
+  f.hold.shift()();
+  await pending;await flush();
+  assert.equal(await other.$(saveSelector),null);
+  assert.equal(await other.$(retrySelector),null);
+  assert.equal(f.commands.length,0);
+});
+
+test('普通现场与节点页回看同一服务端记录和凭据',async()=>{
+  const f=await fixture();
+  let screen=await f.open();
+  await draft(screen);await submit(screen);
+  const rows=[...f.ledger.values()];
+  for(let i=1;i<=3;i++) f.ledger.set('seed-'+i,{...rows[0],id:String(8000-i),note:'旧记录 '+i,file_asset_ids:'[]'});
+  for(const url of [Hub.url(f.id,'node',{nodeId:'802'}),f.url]) {
+    screen=await f.open(url);
+    assert.deepEqual(current().data.siteRecords.map(row=>row.id),[rows[0].id,'7999','7998','7997']);
+    await (await screen.$('button.record-more[data-section="site"]')).tap();
+    assert.match(await (await screen.$('.node-site-records')).text(),/隔离现场/);
+    assert.deepEqual(current().data.siteRecords[0].files,[{assetId:'7100'}]);
+    // Verify the readback asset in Page state. Preview execution is an independent native check.
+  }
+  assert.equal(f.commands.length,1);
+});
+test('换组织后切回原权限，已提交但无回执的原单不能用新键重做',async()=>{
+  const f=await fixture();
+  f.mode='timeout';f.hideReadback=true;
+  let screen=await f.open();
+  await draft(screen);await submit(screen);
+  const first=f.commands[0];
+  auth.switchPost(f.reader.postId);
+  screen=await f.open();
+  assert.equal(await screen.$(retrySelector),null);
+  assert.equal(await screen.$(saveSelector),null);
+  auth.switchPost(f.post.postId);
+  screen=await f.open();
+  const retry=await screen.$(retrySelector);
+  const save=await screen.$(saveSelector);
+  f.mode='saved';
+  if (retry) await retry.tap();
+  else if(save) { await draft(screen);await save.tap(); }
+  assert.deepEqual({keys:f.commands.map(x=>x.key),records:f.ledger.size},
+    {keys:[first.key,first.key],records:1});
+});
+
+test('带ID的未知回执应在已读到同一服务端记录后解除待确认',async()=>{
+  const f=await fixture();
+  f.mode='candidate';
+  let screen=await f.open();
+  await draft(screen);await submit(screen);
+  const row=current().data.siteRecords.find(item=>item.id==='8000');
+  assert.equal(row.uncertain,true);
+  assert.equal(row.canCorrect,false);
+  await f.open(Hub.url(f.id,'overview'),'navigateTo');
+  screen=await f.back();
+  assert.equal(current().data.siteRecords.filter(item=>item.id==='8000').length,1);
+  assert.deepEqual({retry:!!await screen.$(retrySelector), save:!!await screen.$(saveSelector)},
+    {retry:false,save:true});
+});
+
+test('现有后端 records 响应应直接确认并回显新保存的一条',async()=>{
+  const f=await fixture();
+  f.mode='backend';
+  const screen=await f.open();
+  await draft(screen);
+  await submit(screen);
+  assert.equal(f.commands.length,1);
+  assert.equal(f.ledger.size,1);
+  const rendered=await (await screen.$('.record-page')).text();
+  assert.deepEqual({ids:current().data.siteRecords.map(row=>row.id),
+    unknown:rendered.includes('现场保存结果待确认'),save:!!await screen.$(saveSelector)},
+    {ids:['8000'],unknown:false,save:true});
+});

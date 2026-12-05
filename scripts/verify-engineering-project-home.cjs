@@ -8,6 +8,7 @@ const path = require('path');
 const {connect} = require('./role-page-runtime.cjs');
 
 const id = '9007199254740993';
+let fixtureSequence = 0;
 test('四入口使用同一工程并保留不透明事项 ID；未知标签回到本组默认页', () => {
   assert.equal(Hub.url(id, 'progress', {tab:'site', nodeId:'-9007199254740994'}), '/pages/build/record/index?view=progress&id='+id+'&nodeId=-9007199254740994&tab=site');
   assert.equal(Hub.view({view:'progress', tab:'site'}), 'node');
@@ -169,7 +170,7 @@ const project = {id,name:'林宅',status:'IN_PROGRESS',managerUserId:'7',prepare
 const flush = async () => {for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
 async function fixture() {
   const runtime=await connect({lifecycles:true}), auth=require('../miniprogram/api/auth'), http=require('../miniprogram/api/http');
-  const post={postId:'91',userId:'7',orgId:'19',orgType:'store',roleCode:'engineer',
+  const post={postId:'91',userId:'7',orgId:String(19+(++fixtureSequence)),orgType:'store',roleCode:'engineer',
     permissions:['franchise:engineering:query','franchise:engineering:write']};
   auth.saveLogin({accessToken:'project-home-test',userId:'7'});auth.savePosts([post]);auth.switchPost(post.postId);
   const baseGeneration=http.sessionGeneration();
