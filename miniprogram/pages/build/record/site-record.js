@@ -293,15 +293,20 @@ async function send(ticket, entries, http, api) {
     if (current() && page) {
       if (ticket.state === 'saved') {
         const stillVisible = visible(page, ticket, http) && ticket.permitted;
+        const authoritativeReceipt = Boolean(ticket.receiptRow);
         if (stillVisible) {
           await page.refreshOnline(false);
         }
         else { page.__inactive = false; await page.refreshOnline(true); }
-        if (entries.get(ticket.scope) === ticket && ticket.state === 'unknown') ticket.receiptRefreshed = true;
-        if (entries.get(ticket.scope) !== ticket || ticket.state !== 'saved') return;
-        if (entries.get(ticket.scope) === ticket) {
+        if (entries.get(ticket.scope) !== ticket) return;
+        if (authoritativeReceipt) {
           entries.delete(ticket.scope);
           page.__siteContext = '';
+        }
+        else {
+          ticket.state = 'unknown';
+          ticket.error = '现场记录待核对，请使用原记录重试';
+          ticket.receiptRefreshed = stillVisible;
         }
         return;
       }
