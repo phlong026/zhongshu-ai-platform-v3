@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { connect } = require('./role-page-runtime.cjs');
+const { connect, render } = require('./role-page-runtime.cjs');
 const Hub = require('../miniprogram/pages/build/project-home');
 const auth = require('../miniprogram/api/auth');
 
@@ -14,7 +14,9 @@ const handoverPath = '/admin-api/franchise/customers/' + customerId + '/engineer
 const contractTicket = handoverPath + '/versions/2/materials/CONTRACT/assets/' + contractAsset + '/download-tickets';
 const settlementTicket = projectPath + '/documents/' + settlementAsset + '/download-tickets';
 const today = '2026-12-05';
+const siteNote = '合成现场记录';
 const current = () => getCurrentPages().at(-1);
+const flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children)]);
 const flush = async () => {
   for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve));
 };
@@ -29,11 +31,16 @@ async function fixture() {
   auth.savePosts([engineer, finance]);
   auth.switchPost(engineer.postId);
 
-  const node = { id: nodeId, nodeIndex: 1, name: '合成验收节点', status: 'IN_PROGRESS' };
+  // Keep the real expand controls available for exercising the node and record lists.
+  const priorNodes = ['317', '318', '319'].map((id, index) => ({ id, nodeIndex: index + 1,
+    name: '合成前置节点 ' + id, status: 'DONE', completedAt: '2026-12-04' }));
+  const priorRecords = ['327', '328', '329'].map(id => ({ id, node_id: nodeId, note: '合成历史记录 ' + id,
+    occurred_at: Date.parse('2026-12-04T08:00:00+08:00'), file_asset_ids: '[]', completion: false }));
+  const node = { id: nodeId, nodeIndex: 4, name: '合成验收节点', status: 'IN_PROGRESS' };
   const detail = { id: projectId, customerId, saleContractId: contractId, customer: '合成客户', name: '合成主工程',
     managerUserId: engineer.userId, assignedEngineerUserId: engineer.userId,
     actualStartAt: '2026-12-01', status: 'IN_PROGRESS', handoverMode: 'CUSTOMER_DIRECT',
-    sourceCustomerHandoverId: '361', customerHandoverVersion: 2, nodes: [node], siteRecords: [], closure: {} };
+    sourceCustomerHandoverId: '361', customerHandoverVersion: 2, nodes: [...priorNodes, node], siteRecords: priorRecords, closure: {} };
   const stages = [
     { stageId: preDeliveryId, stage: 'STAGE_331', label: '交付前进度款', expectedCents: 1000, confirmedCents: 800,
       remainingCents: 200, planVersion: 4, trigger: 'ON_SIGN', afterDelivery: false },
@@ -107,7 +114,7 @@ async function fixture() {
     }
     writes.push({ path, body });
     if (path === projectPath + '/site-records') {
-      detail.siteRecords.push({ id: recordId, node_id: body.nodeId, occurred_at: body.occurredAt, note: body.note,
+      detail.siteRecords.unshift({ id: recordId, node_id: body.nodeId, occurred_at: Date.parse(body.occurredAt + 'T08:00:00+08:00'), note: body.note,
         file_asset_ids: JSON.stringify(body.fileAssetIds), completion: false });
       return reply({ createdId: recordId, records: { records: [{
         id: recordId, nodeId: body.nodeId, occurredAt: body.occurredAt, note: body.note,
@@ -141,11 +148,38 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
     return current();
   };
   const follow = url => tap('[data-url="' + url + '"]');
+  const tapRouteButton = async (className, url, label) => {
+    const page = current();
+    const matched = flatten(render(page.file, page.data)).filter(node => node.tag === 'button'
+      && String(node.attrs.class).split(/\s+/).includes(className) && node.attrs['data-url'] === url);
+    assert.equal(matched.length, 1, label + '应显示唯一入口按钮');
+    const disabled = matched[0].attrs.disabled;
+    assert.ok(disabled === undefined || disabled === false, label + '入口可点击');
+    const selector = 'button.' + className + '[data-url="' + url + '"]';
+    assert.ok((await (await control(selector)).text()).includes(label), label + '入口文案可见');
+    return tap(selector);
+  };
   const openEntry = async index => {
     const home = await open(Hub.url(projectId));
-    const page = await follow(home.data.hub.entries[index].url);
+    const { url, label } = home.data.hub.entries[index];
+    const page = await tapRouteButton('hub-entry', url, label);
     assert.equal(page.data.p.id, projectId);
+    assert.equal(page.data.view, ['project', 'materials', 'documents', 'closure'][index], label);
     return page;
+  };
+  const assertSiteRecord = async (page, entry, archived = false) => {
+    assert.deepEqual([page.data.p.id, page.data.node.id], [projectId, nodeId], entry);
+    assert.ok(await control('.node-site-records'), entry + '显示现场记录区');
+    await tap('button.record-more[data-section="site"]');
+    const section = await control('.node-site-records');
+    const visibleText = await section.text();
+    assert.ok(visibleText.includes(today + ' · ' + siteNote), entry + '显示原记录日期和正文');
+    const edit = await control('.node-site-records button[data-id="' + recordId + '"]');
+    if (archived) assert.equal(edit, null, entry + '隐藏原记录更正入口');
+    else assert.equal(await edit?.text(), '更正', entry + '更正按钮指向原记录');
+    const original = page.data.siteRecords.filter(row => row.note === siteNote);
+    assert.deepEqual(original.map(row => [row.id, row.nodeId, row.files]),
+      [[recordId, nodeId, [{ assetId: siteAsset }]]], entry);
   };
 
   const home = await open(Hub.url(projectId));
@@ -163,20 +197,20 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   assert.deepEqual(f.opened, ['/synthetic/' + contractAsset + '.pdf']);
 
   let progress = await openEntry(0);
-  const site = await follow(progress.data.nodeRecordUrl);
+  const site = await tapRouteButton('eng-link', progress.data.nodeRecordUrl, '查看现场记录');
   const photo = { name: 'site.jpg', path: '/synthetic/site.jpg' };
-  site.setData({ 'form.date': today, 'form.note': '合成现场记录', 'form.file': photo, 'form.files': [photo] });
+  site.setData({ 'form.date': today, 'form.note': siteNote, 'form.file': photo, 'form.files': [photo] });
   await tap('[data-action="site"]');
   assert.equal(f.writes.length, 1);
   assert.equal(f.writes[0].path, projectPath + '/site-records');
   assert.equal(f.writes[0].body.nodeId, nodeId);
   assert.deepEqual(f.writes[0].body.fileAssetIds, [siteAsset]);
-  const records = page => page.data.siteRecords.map(row => [row.id, row.note]);
-  assert.deepEqual(records(current()), [[recordId, '合成现场记录']]);
+  await assertSiteRecord(site, '查看现场记录');
   progress = await openEntry(0);
   const progressNode = progress.data.nodeRows.find(row => row.id === nodeId);
   assert.ok(progressNode);
-  assert.deepEqual(records(await open(progressNode.url)), [[recordId, '合成现场记录']]);
+  await tap('button.record-more[data-section="progress"]');
+  await assertSiteRecord(await tapRouteButton('progress-node-row', progressNode.url, progressNode.name), '施工节点列表');
 
   const materials = await openEntry(1);
   assert.equal(materials.data.plans[0].id, planId);
@@ -218,7 +252,7 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   await tap('.closeout-plan-history');
   assert.equal(closure.data.closureHistory.rows[0].nodes[0].name, '合成计划原版');
   const archivedSite = await follow(closure.data.closeoutSiteLinks[0].url);
-  assert.deepEqual(records(archivedSite), [[recordId, '合成现场记录']]);
+  await assertSiteRecord(archivedSite, '项目归档', true);
   assert.deepEqual(archivedSite.data.actions, []);
 
   for (let index = 0; index < 4; index++) {
