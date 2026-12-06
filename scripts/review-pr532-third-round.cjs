@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {connect} = require('./role-page-runtime.cjs');
 const auth = require('../miniprogram/api/auth');
 const http = require('../miniprogram/api/http');
+const engineering = require('../miniprogram/api/franchise/engineering');
 const Hub = require('../miniprogram/pages/build/project-home');
 
 const current = () => getCurrentPages().at(-1);
@@ -64,6 +65,10 @@ async function fixture() {
       if (state.mode==='conflict') return reply(null,409,'原记录回查暂未完成');
       if (state.mode==='candidate') return reply({id:row.id,uncertain:true});
       if (state.mode==='deferred') { state.hold.push(() => reply({id:row.id})); return; }
+      if (state.mode==='deferred-fail') {
+        state.hold.push(() => req.fail({errMsg:'request:fail timeout'}));
+        return;
+      }
       const backendResult=()=>({records:{records:[...state.ledger.values()].sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at)
         || (state.reverseTies ? Number(b.id)-Number(a.id) : 0)).map(record=>({
         id:record.id,nodeId:record.node_id,note:record.note,occurredAt:record.occurred_at,
@@ -243,6 +248,70 @@ test('上传途中切换组织身份，原页迟到响应不能跨身份发现�
   assert.equal(await other.$(saveSelector),null);
   assert.equal(await other.$(retrySelector),null);
   assert.equal(f.commands.length,0);
+});
+
+for (const result of ['完成','失败']) {
+  test(`切岗后上传${result}，回原岗位可重新保存未提交草稿`,async t=>{
+    const f=await fixture();
+    const firstUpload=Promise.withResolvers();
+    const originalUpload=engineering.uploadVoucher;
+    const uploads=[];
+    t.mock.method(engineering,'uploadVoucher',(path,type)=>{
+      uploads.push(path);
+      return uploads.length===1 ? firstUpload.promise : originalUpload(path,type);
+    });
+    let screen=await f.open();
+    await draft(screen,'切岗前草稿');
+    const firstFile=current().data.form.files[0];
+    current().setData({'form.files':[firstFile,{name:'另一张.jpg',path:'/tmp/pr532-second.jpg'}]});
+    const saving=(await screen.$(saveSelector)).tap();
+    await flush();
+    assert.equal(uploads.length,1);
+    auth.switchPost(f.reader.postId);
+    screen=await f.open();
+    if(result==='完成')firstUpload.resolve('7100');
+    else firstUpload.reject({code:0,msg:'身份已切换，请重新选择文件'});
+    await saving;await flush();
+    assert.equal(uploads.length,1);
+    assert.equal(f.commands.length,0);
+    assert.equal(await screen.$(saveSelector),null);
+    auth.switchPost(f.post.postId);
+    screen=await f.open();
+    assert.equal(current().data.busy,false);
+    assert.equal(current().data.form.note,'切岗前草稿');
+    assert.equal(await screen.$(retrySelector),null);
+    assert.ok(await screen.$(saveSelector));
+    await submit(screen);
+    assert.equal(f.commands.length,1);
+    assert.equal(f.ledger.size,1);
+  });
+}
+
+test('切岗后现场 POST 拒绝回包，回原岗位仍可核对原请求',async()=>{
+  const f=await fixture();
+  f.mode='deferred-fail';f.hideReadback=true;
+  let screen=await f.open();
+  await draft(screen);
+  const saving=(await screen.$(saveSelector)).tap();
+  await flush();
+  const original=f.commands[0];
+  assert.ok(original);
+  auth.switchPost(f.reader.postId);
+  screen=await f.open();
+  f.hold.shift()();
+  await saving;await flush();
+  assert.equal(await screen.$(retrySelector),null);
+  auth.switchPost(f.post.postId);
+  screen=await f.open();
+  assert.equal(current().data.busy,false);
+  const retry=await screen.$(retrySelector);
+  assert.ok(retry);
+  assert.equal(await screen.$(saveSelector),null);
+  f.mode='backend';f.hideReadback=false;
+  await retry.tap();await flush();
+  assert.deepEqual(f.commands,[original,original]);
+  assert.equal(f.uploads.length,1);
+  assert.equal(f.ledger.size,1);
 });
 
 test('普通现场与节点页回看同一服务端记录和凭据',async()=>{

@@ -246,8 +246,11 @@ async function send(ticket, entries, http, api) {
   try {
     if (!ticket.body) {
       const assetIds = [];
-      for (const file of files(ticket.draft)) assetIds.push(await api.uploadVoucher(file.path, 'ENG_SITE_PHOTO'));
-      if (!current()) return;
+      for (const file of files(ticket.draft)) {
+        const assetId = await api.uploadVoucher(file.path, 'ENG_SITE_PHOTO');
+        if (!current()) throw Error('身份已切换，请返回原岗位重新保存');
+        assetIds.push(assetId);
+      }
       ticket.body = Object.freeze({ nodeId: ticket.nodeId, note: ticket.draft.note, fileAssetIds: assetIds,
         occurredAt: ticket.draft.date || null });
       if (!ticket.permitted || !visible(ticket.page, ticket, http)) { ticket.state = 'unknown'; return; }
@@ -287,7 +290,7 @@ async function send(ticket, entries, http, api) {
     ticket.commandReceiptConfirmed = Array.isArray(receiptRows);
     ticket.state = 'saved';
   } catch (error) {
-    if (!current()) return;
+    if (entries.get(ticket.scope) !== ticket) return;
     const code = Number(error?.code ?? error?.data?.code);
     const uncertain = ticket.body && (!Number.isFinite(code) || code < 0 || code === 0
       || (code >= 500 && code < 600) || code === 1099000000);
