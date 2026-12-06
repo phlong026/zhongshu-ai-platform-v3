@@ -75,6 +75,6 @@ public class UnifiedStageAccountAdapter implements UnifiedStageAccountPort {
                 ((Number)row.get("collectedCents")).longValue(),
                 "ON_SIGN".equals(row.get("trigger")) && contract!=null ? contract.getSignedDate() : (java.time.LocalDate) row.get("dueDate"), ((Number) row.get("stageId")).longValue(),
                 ((Number) row.get("refundedCents")).longValue(),(String)row.get("label"),(String)row.get("trigger"),
-                (Integer)row.get("nodeIndex"),(Integer)row.get("planVersion"))).toList();
+                (Integer)row.get("nodeIndex"),(Integer)row.get("planVersion"), Boolean.TRUE.equals(row.get("afterDelivery")))).toList();
     }
 }

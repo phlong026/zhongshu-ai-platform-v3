@@ -238,12 +238,18 @@ public class EngClosureService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> archive(PostSnapshot post, long projectId, String idempotencyKey) {
-        FrEngProjectDO project = projectService.requireOwned(post, projectId, "archive");
-        var replayed = commands.replayed(post, idempotencyKey, Map.of("projectId", projectId));
+        FrEngProjectDO project = lockOwnedProject(post, projectId);
+        var payload = Map.of("projectId", projectId);
+        var replayed = commands.replayed(post, idempotencyKey, payload);
+        FrEngClosureDO closure = closures.selectByProject(post.orgId(), projectId);
         if (replayed.isPresent()) {
+            requireClosureEvent(replayed.get(), projectId, "eng-archive");
+            if (closure == null || closure.getArchivedAt() == null) {
+                throw exception(IDEMPOTENCY_KEY_REUSED);
+            }
             return projectService.detail(post, projectId);
         }
-        FrEngClosureDO closure = closures.selectByProject(post.orgId(), projectId);
+        EngGuard.requireActionAllowed(closure, "archive");
         if (closure == null || closure.getDeliveredAt() == null) {
             throw exception(CLOSURE_ORDER_INVALID); // 请先登记交付
         }
@@ -255,7 +261,7 @@ public class EngClosureService {
         projectService.recalcStatus(post, project);
         commands.record(post, AGGREGATE, projectId,
                 projectService.bumpRevision(post, project),
-                "eng-archive", Map.of("projectId", projectId), idempotencyKey);
+                "eng-archive", payload, idempotencyKey);
         return projectService.detail(post, projectId);
     }
 

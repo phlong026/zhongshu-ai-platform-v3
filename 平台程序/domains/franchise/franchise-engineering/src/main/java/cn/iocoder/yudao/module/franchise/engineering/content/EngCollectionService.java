@@ -130,6 +130,7 @@ public class EngCollectionService {
             if(current!=null) {
                 row.put("stageId",current.stageId());row.put("label",current.label());
                 row.put("trigger",current.trigger());row.put("nodeIndex",current.nodeIndex());row.put("planVersion",current.planVersion());
+                row.put("afterDelivery", current.afterDelivery());
             } else row.put("label",stageLabel(stage));
             row.put("due",EngPaymentDates.due(balance,nodes));
             row.put("waitingForWork",EngPaymentDates.waitingForWork(balance,nodes));
