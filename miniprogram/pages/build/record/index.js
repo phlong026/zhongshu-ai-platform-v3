@@ -298,7 +298,7 @@ Page({
     }
     data.error='';data.busy=false;
     if(view==='start')StartRecord.reconcile(this,data,bundle.detail,http);
-    if(view==='node')SiteRecord.reconcile(this,data,bundle.detail,http);
+    const refreshSiteReceipt=view==='node'&&SiteRecord.reconcile(this,data,bundle.detail,http);
     if(view==='delay')Delay.apply(this,data,handlers);
     const form=data.form||{};
     data.delayOwnerIndex=Math.max(0,(handlers||[]).findIndex(row=>String(row.id)===String(form.delayOwnerUserId||'')));
@@ -309,6 +309,7 @@ Page({
       platEng:true},()=>{
         if(data.siteEntry&&data.fields.length&&alive())this.jumpNodeSection({currentTarget:{dataset:{section:'site'}}});
       });
+    if(refreshSiteReceipt&&alive())return this.refreshOnline(false);
    }catch(e){
     if(!alive()){
       if(!this.__disposed&&!this.__inactive&&paymentRead===this.__paymentRead&&scope!==this.recordScope()&&this.__recordScope===scope)this.onShow();
@@ -479,6 +480,7 @@ Page({
   },
   retryStart(){return StartRecord.retry(this,require('../../../api/http'),require('../../../api/franchise/engineering'));},
  retrySite(){return SiteRecord.retry(this,require('../../../api/http'),require('../../../api/franchise/engineering'));},
+ setAsideSiteReceipt(){return SiteRecord.setAside(this,require('../../../api/http'));},
   retryPayment(){return Payments.retry(this);},
   reloadPayment(){if(!this.data.busy&&!this.data.paymentUncertain)return this.refreshOnline(false);},
   perform(e){if(this.__expenseSave||this.data.busy||this.data.paymentUncertain||this.data.paymentConflict||this.data.managerTransferPending)return; // 本地 R.run 分支已下线：无条件在线；离线态 fields/actions 为空天然禁用

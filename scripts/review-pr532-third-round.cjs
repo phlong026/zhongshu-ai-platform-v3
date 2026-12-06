@@ -24,7 +24,7 @@ async function fixture() {
   const state = {id, post, reader, detail:{id,name:'合成工程',status:'IN_PROGRESS',managerUserId:'7',
     actualStartAt:'2026-11-29',nodes:[{id:'801',name:'开工',status:'DONE',milestone:'START'},
       {id:'802',name:'主体一层',status:'IN_PROGRESS'}, {id:'803',name:'屋面',status:'PENDING'}]},
-    requests:[], commands:[], uploads:[], ledger:new Map(), mode:'saved', hold:[]};
+    requests:[], commands:[], uploads:[], receiptQueries:[], ledger:new Map(), mode:'saved', hold:[]};
   const projectRoot = '/admin-api/franchise/engineering/'+id;
   wx.showActionSheet = ({success}) => success({tapIndex:0});
   wx.chooseMedia = ({success}) => success({tempFiles:[{tempFilePath:'/tmp/pr532-fixture-'+id+'.jpg'}]});
@@ -45,6 +45,14 @@ async function fixture() {
       return reply({});
     }
     if (pathname.endsWith('/assets/7100/complete')) return reply({uploadStatus:'ACCEPTED'});
+    if (pathname===projectRoot+'/site-records/receipt' && method==='GET') {
+      state.receiptQueries.push({nodeId:req.data.nodeId,key:req.header['Idempotency-Key']});
+      state.releaseReceipt = receipt => reply(receipt);
+      state.failReceipt = statusCode => statusCode
+        ? req.success({statusCode})
+        : req.fail({errMsg:'request:fail timeout'});
+      return;
+    }
     if (pathname===projectRoot+'/site-records' && method==='POST') {
       const key = Object.entries(req.header).find(([name])=>name.toLowerCase()==='idempotency-key')?.[1];
       assert.ok(key);
@@ -99,7 +107,16 @@ async function fixture() {
       if (state.rejectDetail || (state.denyOtherOrg && auth.currentApiPost()?.orgId !== post.orgId)) return reply(null,1115000000,'工程不存在或无权查看');
       const siteRecords = state.hideReadback ? [] : [...state.ledger.values()].sort((a,b)=>
         b.occurred_at.localeCompare(a.occurred_at) || Number(b.id)-Number(a.id));
+      if (pathname===projectRoot && state.holdNextDetail) {
+        state.holdNextDetail = false;
+        const snapshot = {...state.detail,siteRecords};
+        state.releaseDetail = () => reply(snapshot);
+        return;
+      }
       return reply(pathname===projectRoot ? {...state.detail,siteRecords} : {records:siteRecords});
+    }
+    if (state.otherProjectId && pathname==='/admin-api/franchise/engineering/'+state.otherProjectId) {
+      return reply({...state.detail,id:state.otherProjectId,siteRecords:[]});
     }
     if (pathname.endsWith('/collections')) return reply({stages:[],records:[]});
     if (pathname.endsWith('/materials/summary')) return reply({projectId:id,plans:[]});
@@ -112,6 +129,7 @@ async function fixture() {
     return runtime.currentPage();
   };
   state.back = async () => { await runtime.callWxMethod('navigateBack'); await flush(); return runtime.currentPage(); };
+  state.detailReads = () => state.requests.filter(({pathname,method}) => pathname===projectRoot && method==='GET').length;
   return state;
 }
 async function draft(screen,note='隔离现场') {
@@ -143,6 +161,159 @@ test('保存成功一条，成功后应退出待确认态并容许下一条',asy
   assert.equal(f.ledger.size,2);
   assert.equal(f.commands[1].body.note,'下一条现场');
 });
+
+async function beginColdReceiptLookup(f) {
+  const key = 'eng-site-1796565361000-187';
+  const slot = `eng-site-receipt-v1:${http.tenantId()}:${f.post.orgId}:${f.post.userId}:${f.post.postId}:${f.id}:802`;
+  wx.setStorageSync(slot,key);
+  const screen = await f.open();
+  const retry = await screen.$(retrySelector);
+  assert.ok(retry);
+  const lookup = retry.tap();
+  await flush();
+  assert.deepEqual(f.receiptQueries,[{nodeId:'802',key}]);
+  return {key,slot,lookup,screen};
+}
+
+for (const resume of ['重开页面','返回原页面']) {
+ test(`冷启动 SAVED 早于${resume}的旧详情时自动读回准确记录`,async()=>{
+  const f = await fixture();
+  const decoy = {id:'7999',node_id:'802',note:'同日同说明',occurred_at:'2026-12-05',file_asset_ids:'["7001"]'};
+  f.ledger.set('decoy',decoy);
+  const {lookup,key,slot} = await beginColdReceiptLookup(f);
+  const back = resume==='返回原页面';
+  if (back) await f.open(Hub.url(f.id,'overview'),'navigateTo');
+  const beforeResume = f.detailReads();
+  f.holdNextDetail = true;
+  const reopened = back ? await f.back() : await f.open();
+  assert.equal(typeof f.releaseDetail,'function');
+  const firstReads = f.detailReads();
+  assert.equal(firstReads,beforeResume+1);
+  f.ledger.set(key,{...decoy,id:'8000',file_asset_ids:'["7100"]'});
+
+  f.releaseReceipt({state:'SAVED',recordId:'8000'});
+  await lookup;
+  assert.equal(f.detailReads(),firstReads);
+  assert.equal(wx.getStorageSync(slot),key);
+  assert.equal(await reopened.$(saveSelector),null);
+
+  f.holdNextDetail = true;
+  f.releaseDetail();
+  await flush();
+  assert.equal(f.detailReads(),firstReads+1,'旧详情回包后应自动发起一次权威刷新');
+  assert.equal(await (await reopened.$('text.eng-name')).text(),'正在核对现场记录');
+  assert.equal(await reopened.$(retrySelector),null);
+  f.releaseDetail();
+  await flush();
+  assert.equal(f.detailReads(),firstReads+1);
+  assert.deepEqual(authorityPair(current()),{'7999':['7001'],'8000':['7100']});
+  assert.ok(await reopened.$('view.node-site-records'));
+  assert.ok(await reopened.$(saveSelector));
+  assert.equal(await reopened.$(retrySelector),null);
+  assert.equal(wx.getStorageSync(slot),undefined);
+  assert.equal(f.receiptQueries.length,1);
+  assert.deepEqual(f.commands,[]);
+ });
+}
+
+test('冷启动只读核对期间在页面上显示正在核对',async()=>{
+  const f = await fixture();
+  const {lookup,screen} = await beginColdReceiptLookup(f);
+  const headline = await (await screen.$('text.eng-name')).text();
+  f.releaseReceipt({state:'NO_RECEIPT'});
+  await lookup;
+  assert.equal(headline,'正在核对现场记录');
+  assert.deepEqual(f.commands,[]);
+});
+
+for (const [order,result] of [
+  ['详情先到','SAVED'],
+  ['详情先到','超时'],
+  ['回执先到','超时'],
+  ['详情先到','404'],
+  ['回执先到','404']
+]) {
+  test(`重进现场页，${order}的冷启动核对收到 ${result}`,async()=>{
+    const f = await fixture();
+    const {lookup,key,slot} = await beginColdReceiptLookup(f);
+    f.holdNextDetail = true;
+    const reopened = await f.open();
+    assert.equal(typeof f.releaseDetail,'function');
+    const reads = f.detailReads();
+    const releaseReceipt = () => result==='SAVED'
+      ? f.releaseReceipt({state:'SAVED',recordId:'8000'})
+      : f.failReceipt(result==='404' ? 404 : undefined);
+    if (result==='SAVED') {
+      f.ledger.set(key,{id:'8000',node_id:'802',note:'原现场记录',occurred_at:'2026-12-05',
+        file_asset_ids:'["7100"]',completion:false,corrections:'[]'});
+    }
+    if (order==='详情先到') {
+      f.releaseDetail();
+      await flush();
+      assert.equal(await (await reopened.$('text.eng-name')).text(),'正在核对现场记录');
+      assert.equal(await reopened.$(retrySelector),null);
+      releaseReceipt();
+      await lookup;
+    } else {
+      releaseReceipt();
+      await lookup;
+      assert.equal(f.detailReads(),reads);
+      assert.equal(wx.getStorageSync(slot),key);
+      f.releaseDetail();
+    }
+    await flush();
+    assert.equal(current().data.busy,false);
+    assert.equal(f.receiptQueries.length,1);
+    assert.deepEqual(f.commands,[]);
+    assert.deepEqual(f.uploads,[]);
+    if (result==='SAVED') {
+      assert.equal(f.detailReads(),reads+1);
+      assert.deepEqual(authorityPair(current()),{'8000':['7100']});
+      assert.ok(await reopened.$('view.node-site-records'));
+      assert.ok(await reopened.$(saveSelector));
+      assert.equal(wx.getStorageSync(slot),undefined);
+    } else {
+      assert.equal(f.detailReads(),reads);
+      assert.match(current().data.error,/暂时无法核对/);
+      assert.equal(wx.getStorageSync(slot),key);
+      assert.ok(await reopened.$(retrySelector));
+      assert.equal(Boolean(await reopened.$('button[bindtap="setAsideSiteReceipt"]')),result==='404');
+      assert.equal(await reopened.$(saveSelector),null);
+    }
+  });
+}
+
+for (const destination of ['岗位','工程','节点']) {
+  test(`冷启动重进的旧详情不能在切换${destination}后触发刷新`,async()=>{
+    const f = await fixture();
+    const {lookup,key,slot} = await beginColdReceiptLookup(f);
+    f.holdNextDetail = true;
+    await f.open();
+    assert.equal(typeof f.releaseDetail,'function');
+    f.releaseReceipt({state:'SAVED',recordId:'8000'});
+    await lookup;
+
+    let url = f.url;
+    if (destination==='岗位') auth.switchPost(f.reader.postId);
+    if (destination==='工程') {
+      f.otherProjectId = String(100000+Number(f.id));
+      url = Hub.url(f.otherProjectId,'progress',{tab:'site',nodeId:'802',focus:'record'});
+    }
+    if (destination==='节点') url = Hub.url(f.id,'node',{nodeId:'803'});
+    const other = await f.open(url);
+    assert.equal(current().data.p.id,f.otherProjectId || f.id);
+    assert.equal(current().data.node.id,destination==='节点' ? '803' : '802');
+    const before = f.requests.length;
+    f.releaseDetail();
+    await flush();
+    assert.equal(f.requests.length,before);
+    assert.equal(await other.$(retrySelector),null);
+    assert.deepEqual(current().data.siteRecords,[]);
+    assert.equal(wx.getStorageSync(slot),key);
+    assert.equal(f.receiptQueries.length,1);
+    assert.deepEqual(f.commands,[]);
+  });
+}
 
 test('同身份关闭重进应自动核对或保留旧票入口，不能重新产生新单',async()=>{
   const f=await fixture();
