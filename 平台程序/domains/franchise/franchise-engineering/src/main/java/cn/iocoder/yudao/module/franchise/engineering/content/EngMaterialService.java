@@ -343,14 +343,15 @@ public class EngMaterialService {
             payableId=supply.getPayableId();
             payables.updateUnpaid(post,payableId,payableCommand,"eng-terms:"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(idempotencyKey));
         }
-        supplies.updateById(new FrEngSupplyDO().setId(supplyId)
-                .setSupplier(StrUtil.trim(cmd.supplier())).setContact(StrUtil.nullToEmpty(cmd.contact()))
-                .setPromiseDate(cmd.promiseDate())
+        supplies.update(new FrEngSupplyDO().setSupplier(StrUtil.trim(cmd.supplier())).setContact(StrUtil.nullToEmpty(cmd.contact()))
                 .setUnitPriceCents(unitPrice).setFreightCents(freight)
                 .setBasis(StrUtil.trim(cmd.basis())).setPayer(FrEngSupplyDO.PAYER_STORE)
                 .setStatus(FrEngSupplyDO.STATUS_READY_FINANCE)
                 .setTermsUserId(post.userId()).setTermsAt(java.time.OffsetDateTime.now())
-                .setPayableId(payableId).setPaid(false));
+                .setPayableId(payableId).setPaid(false),
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<FrEngSupplyDO>()
+                        .eq(FrEngSupplyDO::getId, supplyId).eq(FrEngSupplyDO::getCompanyId, post.orgId())
+                        .set(FrEngSupplyDO::getPromiseDate, cmd.promiseDate()));
         commands.record(post, AGGREGATE, supply.getProjectId(),
                 projectService.bumpRevision(post, project),
                 "eng-material-terms", termsPayload(supplyId, cmd), idempotencyKey);
@@ -741,6 +742,104 @@ public class EngMaterialService {
 
     // ===================== 汇总（到货+付款派生态，蓝本 plans()） =====================
 
+
+    /** Cross-project material queue. Its rows and three counts come from one scoped snapshot. */
+    public Map<String, Object> materialPage(PostSnapshot post, String state, int page, int pageSize,
+                                            String projectStatus, String keyword) {
+        if (!List.of("pending", "confirm", "received").contains(state) || page < 1 || pageSize < 1 || pageSize > 100) {
+            throw exception(ENGINEERING_INPUT_INVALID, "材料状态或页码无效");
+        }
+        List<Object> args = new ArrayList<>();
+        args.add(post.orgId());
+        String conditions = "";
+        if (!EngProjectService.isFinanceOrAbove(post)) {
+            conditions += " AND (p.manager_user_id=? OR p.assigned_engineer_user_id=?)";
+            args.add(post.userId());
+            args.add(post.userId());
+        }
+        if (StrUtil.isNotBlank(projectStatus)) {
+            conditions += " AND p.status=?";
+            args.add(projectStatus);
+        }
+        if (StrUtil.isNotBlank(keyword)) {
+            conditions += " " + """
+                    AND (strpos(lower(p.name), lower(?)) > 0 OR strpos(lower(p.customer_name), lower(?)) > 0
+                      OR strpos(lower(p.city), lower(?)) > 0 OR strpos(lower(m.name), lower(?)) > 0
+                      OR strpos(lower(coalesce(m.spec, '')), lower(?)) > 0)
+                    """;
+            for (int i = 0; i < 5; i++) args.add(keyword.trim());
+        }
+        long offset = (page - 1L) * pageSize;
+        args.add(state);
+        args.add(pageSize);
+        args.add(offset);
+        var results = jdbcTemplate.queryForList("""
+                WITH scoped AS (
+                    SELECT s.id AS sort_id, s.company_id, p.id AS project_id, p.name AS "projectName",
+                           m.material_plan_id::text AS "materialPlanId", m.id::text AS "materialId",
+                           s.id::text AS "supplyId", m.name, m.spec, m.unit, m.quantity,
+                           n.name AS "nodeName", n.start_date::text AS "nodeStartDate",
+                           s.promise_date::text AS "expectedArrivalDate",
+                           coalesce(s.supplier, '') ~ '^[[:space:]]*$' AS missing_supplier,
+                           coalesce(s.unit_price_cents, 0) <= 0 AS missing_unit_price,
+                           coalesce(s.basis, '') ~ '^[[:space:]]*$' AS missing_basis
+                    FROM fr_eng_supply s
+                    JOIN fr_eng_project p ON p.id=s.project_id AND p.company_id=s.company_id
+                    JOIN fr_eng_material m ON m.id=s.material_id AND m.project_id=p.id AND m.company_id=p.company_id
+                    LEFT JOIN fr_eng_plan_node n ON n.id=m.node_id AND n.project_id=p.id AND n.company_id=p.company_id
+                           AND n.status <> 'CANCELLED'
+                    WHERE p.company_id=? AND m.status <> 'CANCELLED' AND s.status <> 'CANCELLED'
+                """ + conditions + """
+                ), good_receipts AS (
+                    SELECT r.supply_id, sum(r.actual_quantity) AS quantity
+                    FROM scoped s
+                    JOIN fr_eng_supply_receipt r ON r.supply_id=s.sort_id AND r.company_id=s.company_id
+                         AND r.project_id=s.project_id
+                    WHERE r.actual_quantity IS NOT NULL
+                      AND (r.quality='OK' OR strpos(r.quality_resolution::text, '"更换后合格"') > 0)
+                    GROUP BY r.supply_id
+                ), classified AS (
+                    SELECT s.*, coalesce(r.quantity, 0) AS received,
+                           greatest(s.quantity - coalesce(r.quantity, 0), 0) AS remaining,
+                           CASE WHEN missing_supplier OR missing_unit_price OR missing_basis THEN 'confirm'
+                                WHEN coalesce(r.quantity, 0) < s.quantity THEN 'pending' ELSE 'received' END AS "materialState"
+                    FROM scoped s LEFT JOIN good_receipts r ON r.supply_id=s.sort_id
+                ), counts AS (
+                    SELECT count(*) FILTER (WHERE "materialState"='pending') AS pending,
+                           count(*) FILTER (WHERE "materialState"='confirm') AS confirm,
+                           count(*) FILTER (WHERE "materialState"='received') AS received_count
+                    FROM classified
+                ), page AS (
+                    SELECT * FROM classified WHERE "materialState"=?
+                    ORDER BY "nodeStartDate" NULLS LAST, sort_id LIMIT ? OFFSET ?
+                )
+                SELECT counts.*, page.*, page.project_id::text AS "projectId"
+                FROM counts LEFT JOIN page ON true ORDER BY page."nodeStartDate" NULLS LAST, page.sort_id
+                """, args.toArray());
+        var first = results.get(0);
+        var counts = Map.of("pending", (Long) first.get("pending"), "confirm", (Long) first.get("confirm"),
+                "received", (Long) first.get("received_count"));
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (var row : results) {
+            if (row.get("supplyId") == null) continue;
+            row.put("termsMissing", missingTerms(Boolean.TRUE.equals(row.remove("missing_supplier")),
+                    Boolean.TRUE.equals(row.remove("missing_unit_price")), Boolean.TRUE.equals(row.remove("missing_basis"))));
+            for (String internal : List.of("pending", "confirm", "received_count", "sort_id", "company_id", "project_id")) {
+                row.remove(internal);
+            }
+            items.add(row);
+        }
+        return Map.of("items", items, "counts", counts, "hasMore", counts.get(state) > offset + items.size());
+    }
+
+    private static List<String> missingTerms(boolean supplier, boolean unitPrice, boolean basis) {
+        List<String> missing = new ArrayList<>(3);
+        if (supplier) missing.add("SUPPLIER");
+        if (unitPrice) missing.add("UNIT_PRICE");
+        if (basis) missing.add("BASIS");
+        return missing;
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> summary(PostSnapshot post, long projectId, Long materialPlanId) {
         FrEngProjectDO project = projects.selectById(projectId);
@@ -751,11 +850,20 @@ public class EngMaterialService {
                 .filter(m -> materialPlanId == null || materialPlanId.equals(m.getMaterialPlanId())).toList();
         List<FrEngSupplyDO> supplyRows = supplies.selectByProject(post.orgId(), projectId);
         List<FrEngSupplyReceiptDO> receiptRows = supplyReceipts.selectByProject(post.orgId(), projectId);
-        Map<Long, Long> paidByPayable = ledger.paidCentsByPayableIds(post,
-                supplyRows.stream().map(FrEngSupplyDO::getPayableId).filter(java.util.Objects::nonNull).toList());
-        Map<Long,Boolean> lockedByPayable=ledger.activePaymentsByPayableIds(post,
-                supplyRows.stream().map(FrEngSupplyDO::getPayableId).filter(java.util.Objects::nonNull).toList());
-        boolean full = EngProjectService.isFinanceOrAbove(post)
+        List<Long> payableIds = supplyRows.stream().map(FrEngSupplyDO::getPayableId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        boolean finance = EngProjectService.isFinanceOrAbove(post);
+        Map<Long, Long> paidByPayable = finance ? ledger.paidCentsByPayableIds(post, payableIds) : Map.of();
+        Map<Long, Boolean> lockedByPayable = ledger.activePaymentsByPayableIds(post, payableIds);
+        Map<Long, Long> totalsByPayable = new LinkedHashMap<>();
+        if (finance && !payableIds.isEmpty()) {
+            new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbcTemplate).query(
+                    "SELECT id, total_cents FROM fr_fin_payable WHERE company_id=:companyId AND id IN (:ids)",
+                    Map.of("companyId", post.orgId(), "ids", payableIds), rs -> {
+                        totalsByPayable.put(rs.getLong("id"), rs.getLong("total_cents"));
+                    });
+        }
+        boolean full = finance
                 || post.userId() == project.getManagerUserId()
                 || (project.getAssignedEngineerUserId() != null && post.userId() == project.getAssignedEngineerUserId());
 
@@ -772,18 +880,18 @@ public class EngMaterialService {
         }
         List<Map<String, Object>> plans = new ArrayList<>();
         Map<Long, List<Map<String, Object>>> planGroups = new LinkedHashMap<>();
+        Map<Long, FrEngSupplyDO> supplyByMaterial = new LinkedHashMap<>();
+        supplyRows.forEach(supply -> supplyByMaterial.putIfAbsent(supply.getMaterialId(), supply));
         for (FrEngMaterialDO m : rows) {
-            FrEngSupplyDO s = supplyRows.stream().filter(x -> x.getMaterialId() != null && x.getMaterialId().equals(m.getId())).findFirst().orElse(null);
+            FrEngSupplyDO s = supplyByMaterial.get(m.getId());
             List<FrEngSupplyReceiptDO> receipts = s == null ? List.of() : bySupply.getOrDefault(s.getId(), List.of());
             BigDecimal received = EngGuard.goodQuantity(receipts);
-            long total = s == null || s.getUnitPriceCents() == null || s.getUnitPriceCents() == 0 ? 0
-                    : BigDecimal.valueOf(s.getUnitPriceCents()).multiply(m.getQuantity())
-                            .setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
-                            + (s.getFreightCents() == null ? 0 : s.getFreightCents());
-            if(s!=null && s.getPayableId()!=null){var financial=jdbcTemplate.queryForList("SELECT total_cents FROM fr_fin_payable WHERE id=? AND company_id=?",Long.class,s.getPayableId(),post.orgId());if(!financial.isEmpty())total=financial.get(0);}
-
-            long paid = s == null || s.getPayableId() == null ? 0 : paidByPayable.getOrDefault(s.getPayableId(), 0L);
-            boolean cancelled = FrEngMaterialDO.STATUS_CANCELLED.equals(m.getStatus());
+            BigDecimal remaining = m.getQuantity().subtract(received).max(BigDecimal.ZERO);
+            boolean cancelled = FrEngMaterialDO.STATUS_CANCELLED.equals(m.getStatus())
+                    || (s != null && FrEngSupplyDO.STATUS_CANCELLED.equals(s.getStatus()));
+            List<String> missing = missingTerms(s == null || StrUtil.isBlank(s.getSupplier()),
+                    s == null || s.getUnitPriceCents() == null || s.getUnitPriceCents() <= 0,
+                    s == null || StrUtil.isBlank(s.getBasis()));
             Map<String, Object> line = new LinkedHashMap<>();
             line.put("materialId", m.getId());
             line.put("nodeId", String.valueOf(m.getNodeId()));
@@ -795,10 +903,11 @@ public class EngMaterialService {
             line.put("cancelled", cancelled);
             line.put("termsLocked",s!=null && s.getPayableId()!=null && !Boolean.FALSE.equals(lockedByPayable.get(s.getPayableId())));
             line.put("received", received);
-            line.put("remaining", cancelled ? BigDecimal.ZERO
-                    : m.getQuantity().subtract(received).max(BigDecimal.ZERO));
-            line.put("paymentStatus", cancelled ? "已取消"
-                    : total == 0 ? "待记录采购金额" : paid >= total ? "已付清" : paid > 0 ? "部分已付" : "待付款");
+            line.put("remaining", cancelled ? BigDecimal.ZERO : remaining);
+            line.put("termsMissing", missing);
+            line.put("materialState", cancelled || s == null ? null
+                    : !missing.isEmpty() ? "confirm" : remaining.signum() > 0 ? "pending" : "received");
+            line.put("expectedArrivalDate", s == null ? null : s.getPromiseDate());
             if (full) {
                 var history = byMaterial.getOrDefault(m.getId(), List.of());
                 BigDecimal allocated = BigDecimal.ZERO;
@@ -836,6 +945,17 @@ public class EngMaterialService {
                     return receipt;
                 }).toList());
                 line.put("supplyId", s == null ? null : s.getId());
+            }
+            if (finance) {
+                Long payableId = s == null ? null : s.getPayableId();
+                long total = s == null || s.getUnitPriceCents() == null || s.getUnitPriceCents() == 0 ? 0
+                        : BigDecimal.valueOf(s.getUnitPriceCents()).multiply(m.getQuantity())
+                                .setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
+                                + (s.getFreightCents() == null ? 0 : s.getFreightCents());
+                if (payableId != null) total = totalsByPayable.getOrDefault(payableId, total);
+                long paid = payableId == null ? 0 : paidByPayable.getOrDefault(payableId, 0L);
+                line.put("paymentStatus", cancelled ? "已取消"
+                        : total == 0 ? "待记录采购金额" : paid >= total ? "已付清" : paid > 0 ? "部分已付" : "待付款");
                 line.put("payableId",s==null || s.getPayableId()==null?null:String.valueOf(s.getPayableId()));
                 line.put("supplier", s == null ? "" : StrUtil.nullToEmpty(s.getSupplier()));
                 line.put("totalCents", total);
@@ -848,12 +968,6 @@ public class EngMaterialService {
             List<Map<String, Object>> lines = group.getValue();
             List<Map<String, Object>> active = lines.stream()
                     .filter(l -> !Boolean.TRUE.equals(l.get("cancelled"))).toList();
-            BigDecimal allReceived = BigDecimal.ZERO;
-            BigDecimal allQuantity = BigDecimal.ZERO;
-            for (Map<String, Object> l : lines) {
-                allReceived = allReceived.add((BigDecimal) l.get("received"));
-                allQuantity = allQuantity.add((BigDecimal) l.get("quantity"));
-            }
             String arrival = active.isEmpty() ? "已取消"
                     : active.stream().allMatch(l -> ((BigDecimal) l.get("remaining")).compareTo(BigDecimal.ZERO) == 0)
                     ? "已验收齐全"
@@ -863,7 +977,7 @@ public class EngMaterialService {
             plan.put("materialPlanId", group.getKey());
             plan.put("lines", lines);
             plan.put("arrival", arrival);
-            if (full) {
+            if (finance) {
                 long total = lines.stream().mapToLong(l -> l.get("totalCents") == null ? 0
                         : (long) l.get("totalCents")).sum();
                 long paid = lines.stream().mapToLong(l -> l.get("paidCents") == null ? 0
