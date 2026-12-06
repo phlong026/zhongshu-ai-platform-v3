@@ -298,7 +298,7 @@ Page({
     }
     data.error='';data.busy=false;
     if(view==='start')StartRecord.reconcile(this,data,bundle.detail,http);
-    if(view==='node')SiteRecord.reconcile(this,data,bundle.detail,http);
+    const refreshSiteReceipt=view==='node'&&SiteRecord.reconcile(this,data,bundle.detail,http);
     if(view==='delay')Delay.apply(this,data,handlers);
     const form=data.form||{};
     data.delayOwnerIndex=Math.max(0,(handlers||[]).findIndex(row=>String(row.id)===String(form.delayOwnerUserId||'')));
@@ -309,6 +309,7 @@ Page({
       platEng:true},()=>{
         if(data.siteEntry&&data.fields.length&&alive())this.jumpNodeSection({currentTarget:{dataset:{section:'site'}}});
       });
+    if(refreshSiteReceipt&&alive())return this.refreshOnline(false);
    }catch(e){
     if(!alive()){
       if(!this.__disposed&&!this.__inactive&&paymentRead===this.__paymentRead&&scope!==this.recordScope()&&this.__recordScope===scope)this.onShow();

@@ -16,8 +16,8 @@
    <button wx:if="{{expenseSaveState==='unknown'}}" class="eng-outline" bindtap="retryExpense">核对原费用</button>
   </view>
   <view wx:if="{{view==='node'&&siteSaveState}}" class="eng-section">
-   <text class="eng-name">{{siteSaveState==='sending'?'正在提交现场记录':'现场保存结果待确认'}}</text>
-   <text class="eng-muted">{{siteSaveState==='sending'?'同一条原现场记录正在提交':'若网络回执丢失，请用原记录重试'}}</text>
+   <text class="eng-name">{{siteSaveState==='checking'?'正在核对现场记录':siteSaveState==='sending'?'正在提交现场记录':'现场保存结果待确认'}}</text>
+   <text class="eng-muted">{{siteSaveState==='checking'?'正在查询原现场记录的保存结果':siteSaveState==='sending'?'同一条原现场记录正在提交':'若网络回执丢失，请用原记录重试'}}</text>
    <button wx:if="{{siteCanRetry}}" class="eng-outline" bindtap="retrySite" disabled="{{busy}}">核对原现场记录</button>
    <button wx:if="{{siteCanSetAside}}" class="eng-link" bindtap="setAsideSiteReceipt" disabled="{{busy}}">登记另一条</button>
   </view>
