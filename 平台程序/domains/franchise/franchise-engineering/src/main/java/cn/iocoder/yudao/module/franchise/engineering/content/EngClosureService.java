@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -112,38 +113,17 @@ public class EngClosureService {
         }
         EngGuard.requireActionAllowed(closure, "deliver");
         List<FrEngPlanNodeDO> nodes = planNodes.selectByProject(post.orgId(), projectId);
-        if (project.getActualStartAt() == null
-                || nodes.stream().anyMatch(n -> !FrEngPlanNodeDO.STATUS_DONE.equals(n.getStatus()))) {
-            throw exception(CLOSURE_ORDER_INVALID); // 请先记录全部施工节点完成
-        }
-        if (!planService.materialReadyForNode(post, projectId, null)) {
-            throw exception(GATE_NOT_MET); // 请先核对材料到货
-        }
-        // Keep the project's frozen contract; a replacement contract must not clear this project.
-        Long contractId = project.getSaleContractId();
-        if (contractId == null && project.getCustomerId() != null) {
-            contractId = unifiedStages.activeContractId(post, project.getCustomerId());
-        }
-        if (contractId != null) {
-            // An installment must be covered by its own net receipts in the current contract plan.
-            boolean outstanding = Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
-                    SELECT EXISTS (
-                        SELECT 1 FROM fr_sale_payment_stage s
-                        LEFT JOIN (
-                    """ + cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.STAGE_NET + """
-                        ) net ON net.company_id=s.company_id AND net.stage_id=s.id
-                        WHERE s.contract_id=? AND s.company_id=? AND NOT s.deleted AND NOT s.after_delivery
-                          AND COALESCE(net.collected,0)<s.amount_cents
-                    )
-                    """, Boolean.class, contractId, post.orgId()));
-            if (outstanding) throw exception(GATE_NOT_MET);
-        } else {
-            long expected = collectionTerms.selectByProject(post.orgId(), projectId).stream()
-                    .mapToLong(FrEngCollectionTermDO::getAmountCents).sum();
-            long received = collections.selectByProject(post.orgId(), projectId).stream()
-                    .mapToLong(FrEngCollectionDO::getAmountCents).sum();
-            if (received < expected) throw exception(GATE_NOT_MET);
-        }
+        var blockers = new ArrayList<Map<String, Object>>();
+        if (project.getActualStartAt() == null) blockers.add(Map.of("kind", "start"));
+        nodes.stream().filter(node -> !FrEngPlanNodeDO.STATUS_DONE.equals(node.getStatus()))
+                .filter(node -> project.getActualStartAt() != null || !"START".equals(node.getMilestone()))
+                .map(node -> Map.<String, Object>of("kind", "node", "nodeId", node.getId().toString(),
+                        "name", node.getName(), "milestone", java.util.Objects.toString(node.getMilestone(), "")))
+                .forEach(blockers::add);
+        boolean orderInvalid = !blockers.isEmpty();
+        blockers.addAll(planService.materialBlockers(post, projectId, null));
+        blockers.addAll(deliveryPaymentBlockers(post, project));
+        if (!blockers.isEmpty()) throw new EngGateFailure(orderInvalid ? CLOSURE_ORDER_INVALID : GATE_NOT_MET, blockers);
         LocalDate date = EngGuard.actualDate(cmd.date());
         LocalDate lastCompletion = nodes.stream().map(FrEngPlanNodeDO::getCompletedAt)
                 .filter(java.util.Objects::nonNull).max(LocalDate::compareTo).orElse(project.getActualStartAt());
@@ -168,6 +148,50 @@ public class EngClosureService {
                 projectService.bumpRevision(post, project),
                 "eng-deliver", payload, idempotencyKey);
         return projectService.detail(post, projectId);
+    }
+
+    private List<Map<String, Object>> deliveryPaymentBlockers(PostSnapshot post, FrEngProjectDO project) {
+        // Keep the project's frozen contract; a replacement agreement must not clear this project.
+        Long contractId = project.getSaleContractId();
+        if (contractId == null && project.getCustomerId() != null) {
+            contractId = unifiedStages.activeContractId(post, project.getCustomerId());
+        }
+        boolean amountsVisible = EngCollectionService.canViewProjectAmounts(post, project);
+        if (contractId != null) {
+            return jdbcTemplate.query("""
+                    SELECT s.id, COALESCE(s.label,s.stage) AS label, s.amount_cents,
+                           COALESCE(net.collected,0) AS net_received
+                    FROM fr_sale_payment_stage s
+                    LEFT JOIN (
+                    """ + cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.STAGE_NET + """
+                    ) net ON net.company_id=s.company_id AND net.stage_id=s.id
+                    WHERE s.contract_id=? AND s.company_id=? AND NOT s.deleted AND NOT s.after_delivery
+                      AND COALESCE(net.collected,0)<s.amount_cents
+                    ORDER BY s.sequence,s.id
+                    """, (row, index) -> paymentBlocker("installment", row.getString("id"), row.getString("label"),
+                    row.getLong("amount_cents"), row.getLong("net_received"), amountsVisible), contractId, post.orgId());
+        }
+
+        long expected = collectionTerms.selectByProject(post.orgId(), project.getId()).stream()
+                .mapToLong(FrEngCollectionTermDO::getAmountCents).sum();
+        long received = collections.selectByProject(post.orgId(), project.getId()).stream()
+                .mapToLong(FrEngCollectionDO::getAmountCents).sum();
+        return received < expected
+                ? List.of(paymentBlocker("legacy-payment", null, "历史工程收款", expected, received, amountsVisible)) : List.of();
+    }
+
+    private static Map<String, Object> paymentBlocker(String kind, String installmentId, String name,
+                                                      long expected, long received, boolean amountsVisible) {
+        var item = new LinkedHashMap<String, Object>();
+        item.put("kind", kind);
+        item.put("name", name);
+        if (installmentId != null) item.put("installmentId", installmentId);
+        if (amountsVisible) {
+            item.put("expectedCents", expected);
+            item.put("netReceivedCents", received);
+            item.put("shortfallCents", expected - received);
+        }
+        return item;
     }
 
     // ===================== 结算（返回结算屏汇总） =====================

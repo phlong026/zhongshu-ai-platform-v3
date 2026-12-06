@@ -61,7 +61,8 @@ public class EngSiteRecordService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> create(PostSnapshot post, long projectId, SiteRecordCommand cmd, String idempotencyKey) {
-        FrEngProjectDO project = projectService.requireOwned(post, projectId, "site");
+        // Lock the same project row as node start before checking either side of the date chain.
+        FrEngProjectDO project = projectService.lockOwnedProject(post, projectId, "site");
         // 重放输入=落账输入（评审十三 P1-3）：nodeId+note 两处同形
         Map<String, Object> payload = Map.of("nodeId", cmd.nodeId(), "note", StrUtil.nullToEmpty(cmd.note()));
         var replayed = commands.replayed(post, idempotencyKey, payload);
@@ -83,10 +84,11 @@ public class EngSiteRecordService {
         if (date.isAfter(LocalDate.now())) {
             throw exception(ENGINEERING_INPUT_INVALID, "现场记录日期不能晚于今天");
         }
-        boolean nodeExists = planNodes.selectByProject(post.orgId(), projectId).stream()
-                .anyMatch(n -> n.getId() == cmd.nodeId());
-        if (!nodeExists) {
-            throw exception(ENGINEERING_INPUT_INVALID, "请选择本项目的施工节点");
+        FrEngPlanNodeDO node = planNodes.selectByProject(post.orgId(), projectId).stream()
+                .filter(n -> n.getId() == cmd.nodeId()).findFirst()
+                .orElseThrow(() -> exception(ENGINEERING_INPUT_INVALID, "请选择本项目的施工节点"));
+        if (EngGuard.isBeforeNodeStart(node, date)) {
+            throw exception(ENGINEERING_INPUT_INVALID, "现场记录日期不能早于节点实际开始日期");
         }
         // R2 P1-6：10 列对 10 值表达式（HEAD 既有错位——FALSE 落 note 位、绑定数不符必执行失败）
         long recordId = cn.hutool.core.util.IdUtil.getSnowflakeNextId();
@@ -96,7 +98,7 @@ public class EngSiteRecordService {
                 recordId, post.orgId(), projectId, cmd.nodeId(),
                 date, StrUtil.trim(cmd.note()),
                 EngPlanService.JsonList.of(cmd.fileAssetIds().toArray()), post.userId());
-        long revision = projectService.bumpRevision(post, projectService.requireProject(post, projectId));
+        long revision = projectService.bumpRevision(post, project);
         commands.record(post, AGGREGATE, projectId, revision, SITE_COMMAND, payload, idempotencyKey);
         commands.previous(post, idempotencyKey, SITE_COMMAND, projectId).ifPresent(event -> {
             requireReceiptScope(post, projectId, event);

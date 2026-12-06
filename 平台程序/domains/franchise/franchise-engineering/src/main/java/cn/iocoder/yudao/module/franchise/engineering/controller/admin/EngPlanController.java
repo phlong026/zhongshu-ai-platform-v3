@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.franchise.engineering.controller.admin;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.franchise.engineering.EngineeringPermissions;
 import cn.iocoder.yudao.module.franchise.engineering.content.EngPlanService;
+import cn.iocoder.yudao.module.franchise.engineering.content.EngGateFailure;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import io.swagger.v3.oas.annotations.Operation;
@@ -87,15 +88,28 @@ public class EngPlanController {
         return success(plans.history(post(), id));
     }
 
+    @PostMapping("/{id}/nodes/{nodeId}/start")
+    @Operation(summary = "登记当前施工节点的实际开始日期")
+    @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
+    public CommonResult<Map<String, Object>> startNode(@PathVariable long id, @PathVariable long nodeId,
+                                                      @RequestBody Map<String, Object> body,
+                                                      @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
+        return success(plans.startNode(post(), id, nodeId, localDate(body.get("date")), requireIdem(idem)));
+    }
+
     @PostMapping("/{id}/nodes/{nodeId}/complete")
     @Operation(summary = "节点完成（材料门禁 007+completion 记录自动落；无收款门禁）")
     @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
     public CommonResult<Map<String, Object>> complete(@PathVariable long id, @PathVariable long nodeId,
                                                       @RequestBody Map<String, Object> body,
                                                       @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
-        return success(plans.completeNode(post(), id, nodeId, new EngPlanService.NodeRecordCommand(
-                localDate(body.get("date")), str(body.get("note")), longOrNull(body.get("fileAssetId")),
-                Boolean.TRUE.equals(body.get("noMaterials")), body.containsKey("fileAssetIds") ? longList(body.get("fileAssetIds")) : null), requireIdem(idem)));
+        try {
+            return success(plans.completeNode(post(), id, nodeId, new EngPlanService.NodeRecordCommand(
+                    localDate(body.get("date")), str(body.get("note")), longOrNull(body.get("fileAssetId")),
+                    Boolean.TRUE.equals(body.get("noMaterials")), body.containsKey("fileAssetIds") ? longList(body.get("fileAssetIds")) : null), requireIdem(idem)));
+        } catch (EngGateFailure failure) {
+            return failure.result();
+        }
     }
 
     @PostMapping("/{id}/nodes/{nodeId}/reopen")

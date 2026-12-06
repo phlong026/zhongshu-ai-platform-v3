@@ -633,6 +633,18 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                 VALUES (?, ?, ?, 10000, '已核实', '协商退款', ?, 'client', CURRENT_DATE)
                 """, IDS.incrementAndGet(), receiptId, store.orgId(), finance.userId());
         assertError(() -> asRun(engineer, () -> closureService.deliver(engineer, projectId, command, idem())), GATE_NOT_MET);
+        var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngClosureController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "closures", closureService);
+        var response = as(engineer, () -> controller.deliver(projectId,
+                Map.of("date", command.date().toString(), "recipient", command.recipient(), "fileAssetId", command.fileAssetId()), idem()));
+        assertThat(response.getCode()).isEqualTo(GATE_NOT_MET.getCode());
+        var blockers = (java.util.List<?>) response.getData().get("blockers");
+        assertThat(blockers).hasSize(1);
+        var gap = (Map<?, ?>) blockers.get(0);
+        assertThat(gap.get("installmentId")).isEqualTo(ids.get(2).toString());
+        assertThat(gap.get("shortfallCents")).isEqualTo(10_000L);
+        assertThat(gap.get("netReceivedCents")).isEqualTo(11_990_000L);
         as(finance, () -> contracts.collect(finance, ids.get(2),
                 new SaleContractService.CollectCommand(10_000L, "bank", txn(), LocalDate.now()), idem()));
         String deliverKey = idem(), settleKey = idem(), archiveKey = idem();
