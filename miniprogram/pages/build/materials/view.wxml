@@ -20,6 +20,10 @@
     <view wx:if="{{materialError}}" class="eng-empty"><text class="eng-error">{{materialError}}</text><button class="eng-outline" bindtap="loadMaterials">重试</button></view>
     <view wx:elif="{{materialLoading}}" class="eng-empty"><text>正在加载材料…</text></view>
     <view wx:elif="{{!materialRows.length}}" class="eng-empty"><text>当前状态暂无材料</text></view>
+    <view wx:elif="{{materialFirstPageOnly}}" class="eng-empty material-first-page">
+      <text>旧版材料接口仅显示前 20 项，可搜索缩小范围。</text>
+      <button class="eng-outline" bindtap="loadMaterials">刷新</button>
+    </view>
     <button wx:elif="{{materialMore}}" class="eng-outline material-next" bindtap="moreMaterials">加载更多</button>
   </view>
 </view>

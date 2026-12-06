@@ -175,6 +175,92 @@ test('材料真实翻页并按供货事项返回原工作台，保留完整快�
 });
 
 
+test('旧接口冷开及从详情返回都只展示当次首屏，保留真实汇总和原供货入口', async () => {
+  const h = await setup();
+  const many = Array.from({length:21}, (_, index) => supply(rows[0], index+1));
+  const request = wx.request, queries = [];
+  let listed = many, counts = {pending:21,confirm:2,received:3};
+  wx.request = options => {
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    queries.push(options.data);
+    return setImmediate(() => options.success({statusCode:200,data:{code:0,data:{
+      items:listed.slice(0,20),counts,hasMore:listed.length>20
+    }}}));
+  };
+  const screen = await h.open('/pages/build/projects/index?destination=materials');
+  const page = current();
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),many.slice(0,20).map(row=>row.supplyId));
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[21,2,3]);
+  assert.match(await (await screen.$('.material-first-page')).text(),/旧版.*前 20 项/);
+  assert.equal(await screen.$('.material-next'),null);
+  await page.moreMaterials();
+  assert.deepEqual(queries.map(row=>row.page),[1]);
+  await (await screen.$('.material-supply')).tap(); await flush();
+  assert.equal(current().__materialTarget.supplyId,many[0].supplyId);
+  listed = [...many.slice(1), supply(rows[0],22), supply(rows[0],23)];
+  counts = {pending:22,confirm:1,received:3};
+  await h.runtime.callWxMethod('navigateBack',{delta:1}); await flush();
+  assert.equal(current(),page);
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),listed.slice(0,20).map(row=>row.supplyId));
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[22,1,3]);
+  assert.deepEqual(queries.map(row=>[row.page,row.pageSize]),[[1,20],[1,20]]);
+});
+
+test('新版分页已读到第二页时降级到旧接口，仅替换为新的有效首屏', async () => {
+  const h = await setup();
+  const many = Array.from({length:21}, (_, index) => supply(rows[0], index+1));
+  h.materials(many);
+  const screen = await h.open('/pages/build/projects/index?destination=materials');
+  const page = current();
+  await page.moreMaterials();
+  assert.equal(page.data.materialRows.length,21);
+  const updated = [...many.slice(1),supply(rows[0],22)];
+  const request = wx.request, queries = [];
+  wx.request = options => {
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    queries.push(options.data.page);
+    return setImmediate(() => options.success({statusCode:200,data:{code:0,data:{
+      items:updated.slice(0,20),counts:{pending:21,confirm:0,received:0},hasMore:true
+    }}}));
+  };
+  await page.loadMaterials();
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),updated.slice(0,20).map(row=>row.supplyId));
+  assert.equal(page.data.materialTabs[0].count,21);
+  assert.equal(page.data.materialPage,1);
+  assert.deepEqual(queries,[1]);
+  assert.ok(await screen.$('.material-first-page'));
+  assert.equal(await screen.$('.material-next'),null);
+});
+
+test('旧接口当前首页刷新失败会清空旧条目和徽标，重试可重新查到当次材料', async () => {
+  const h = await setup();
+  const request = wx.request, calls = [];
+  let failed = false, list = [supply(rows[0])];
+  wx.request = options => {
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    calls.push(options.data.page);
+    const response = failed ? {code:503,msg:'材料首屏暂不可用'} : {code:0,data:{
+      items:list,counts:{pending:list.length,confirm:0,received:0},hasMore:false
+    }};
+    return setImmediate(() => options.success({statusCode:200,data:response}));
+  };
+  const screen = await h.open('/pages/build/projects/index?destination=materials');
+  const page = current();
+  assert.equal(page.data.materialRows.length,1);
+  assert.equal(page.data.materialTabs[0].count,1);
+  failed = true;
+  await page.loadMaterials();
+  assert.deepEqual(page.data.materialRows,[]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[0,0,0]);
+  assert.match(await (await screen.$('.eng-error')).text(),/材料首屏暂不可用/);
+  list = [supply(rows[1],2),supply(rows[2],3)];
+  failed = false;
+  await (await screen.$('button[bindtap="loadMaterials"]')).tap();
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),list.map(row=>row.supplyId));
+  assert.equal(page.data.materialTabs[0].count,2);
+  assert.deepEqual(calls,[1,1,1]);
+});
+
 for (const change of ['首项转出', '等量更替', '排序变更']) {
   test('跨页间' + change + '后从一致版本重建当前查询', async () => {
     const h = await setup();

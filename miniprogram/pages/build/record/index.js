@@ -315,7 +315,10 @@ Page({
     }
     this.__writeTarget={...selected,project:id,scope,view,readOnly:routeReadOnly};
     data.writeObject=String(selected.installmentId||selected.supplyId||selected.materialId||selected.planId||selected.nodeId||'');
-    if(view==='overview'){data.hub=Hub.summary(data);data.engineeringTabs=engineering;}
+    if(view==='overview'){
+      data.materialBuckets=data.plans?.length?MaterialFlow.materialPlanBuckets(data.plans):[];
+      data.hub=Hub.summary(data);data.engineeringTabs=engineering;
+    }
     data.siteEntry=view==='node'&&this.entry?.focus==='record';
     if(data.siteEntry){
       data.actions=data.actions.filter(row=>row.action==='site').map(row=>({...row,label:'保存现场记录'}));

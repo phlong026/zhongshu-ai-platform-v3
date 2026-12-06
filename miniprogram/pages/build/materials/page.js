@@ -8,7 +8,7 @@ const { routeValue } = require('../../../utils/view-container');
 
 const pageSize = 20;
 const refreshLimit = 2;
-const empty = { materialRows:[], materialPage:0, materialMore:false };
+const empty = { materialRows:[], materialPage:0, materialMore:false, materialFirstPageOnly:false };
 const projectStatuses = {'在建':'IN_PROGRESS', '待开工':'PENDING_START', '待交付':'READY_DELIVER',
   '已交付':'DELIVERED', '已归档':'ARCHIVED', '待接收':'PENDING_ACCEPT'};
 const canRead = () => {
@@ -17,8 +17,8 @@ const canRead = () => {
 };
 
 module.exports = {
-  data: { materialState:'pending', materialTabs:tabs(), materialRows:[], materialPage:0,
-    materialMore:false, materialLoading:false, materialError:'', materialKeyword:'', materialProjectFilter:'' },
+  data: { ...empty, materialState:'pending', materialTabs:tabs(),
+    materialLoading:false, materialError:'', materialKeyword:'', materialProjectFilter:'' },
   clearMaterials() {
     this.stopMaterialRead();
     this.__materialRevision = '';
@@ -100,8 +100,7 @@ module.exports = {
           }
           if (!Array.isArray(result?.items) || !result.counts) throw Error('未收到材料状态清单');
           const nextRevision = typeof result.revision === 'string' ? result.revision : '';
-          if (!nextRevision && (page > 1 || result.hasMore)) throw Error('材料清单缺少分页版本，请重试');
-          if (page > 1 && nextRevision !== revision) break;
+          if (page > 1 && (!nextRevision || nextRevision !== revision)) break;
           if (!attempt && page === 1 && currentRevision) {
             if (nextRevision === currentRevision) {
               this.__materialsNeedRefresh = false;
@@ -121,11 +120,13 @@ module.exports = {
               url:Hub.url(String(item.projectId), 'material', { planId:String(item.materialPlanId),
                 homeSupply:supplyId, materialId:String(item.materialId) }) });
           }
-          const more = result.hasMore === true;
+          const hasMore = result.hasMore === true;
+          const more = hasMore && !!revision;
           if (page === last || !more) {
             this.__materialsNeedRefresh = false;
             this.__materialRevision = revision;
-            this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page, materialMore:more });
+            this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page,
+              materialMore:more, materialFirstPageOnly:hasMore && !revision });
             return;
           }
         }
@@ -141,7 +142,7 @@ module.exports = {
       if (scope() !== identity) return this.syncWorkspaceScope();
       if (!canRead() || error?.postInvalid || [401,403,1103000002].includes(Number(error?.code ?? error?.statusCode))) {
         this.clearMaterials();
-      }
+      } else if (!append) this.resetMaterialRows();
       this.setData({ materialError:P.errorText(error) });
     } finally {
       if (this.__materialRequest === request) this.stopMaterialRead();

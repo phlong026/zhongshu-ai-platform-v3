@@ -281,6 +281,33 @@ test('工程首页仍有四入口，延期提醒直达延期原节点，查阅�
   assert.equal(await screen.$('.hub-delay-link'),null);
 });
 
+test('工程概览材料入口仅统计原单有权读取的待到货供货，排除取消和有限投影', async () => {
+  const f = await fixture();
+  const pending = {materialId:'21',supplyId:'22',name:'横梁',quantity:12,received:6,remaining:6,
+    termsMissing:[],materialState:'pending',termsLocked:true};
+  const cancelled = {...pending,materialId:'23',supplyId:'24',cancelled:true};
+  const plan = {materialPlanId:'20',nodeId:'802',arrival:'部分到货'};
+  const show = async lines => {
+    f.materials = {projectId:id,plans:[{...plan,lines}]};
+    return f.open(Hub.url(id));
+  };
+  const entry = screen => screen.$('[data-url="' + Hub.url(id,'funds') + '"]');
+  f.auth.savePosts([{...f.post,permissions:['franchise:engineering:query']}]);
+  let screen = await show([pending,cancelled]);
+  assert.match(await (await entry(screen)).text(),/材料与款项.*1 项待到货/);
+  assert.equal(getCurrentPages().at(-1).data.materialBuckets[0].count,1);
+
+  screen = await show([cancelled]);
+  assert.match(await (await entry(screen)).text(),/材料与项目款项/);
+  assert.doesNotMatch(await (await entry(screen)).text(),/项待到货/);
+
+  f.detail = {...project,managerUserId:'97'};
+  const {supplyId,termsMissing,materialState,...limited} = pending;
+  screen = await show([limited]);
+  assert.match(await (await entry(screen)).text(),/材料与项目款项/);
+  assert.doesNotMatch(await (await entry(screen)).text(),/项待到货/);
+});
+
 test('从项目列表一次进入主页，再点击记现场直接到原节点表单',async()=>{
   const f=await fixture(), list=await f.open('/pages/build/projects/index');
   await (await list.$('.eng-project-open')).tap();await flush();
