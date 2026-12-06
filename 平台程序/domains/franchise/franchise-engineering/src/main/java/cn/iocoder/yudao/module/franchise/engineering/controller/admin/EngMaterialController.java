@@ -114,6 +114,17 @@ public class EngMaterialController {
                 localDate(body.get("promiseDate")), str(body.get("note"))), requireIdem(idem)));
     }
 
+    @GetMapping("/materials/page")
+    @Operation(summary = "跨项目材料供货分页（待到货 pending、待确认 confirm、已到货 received）")
+    @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")
+    public CommonResult<Map<String, Object>> materialPage(@RequestParam(defaultValue = "pending") String state,
+                                                          @RequestParam(defaultValue = "1") int page,
+                                                          @RequestParam(defaultValue = "20") int pageSize,
+                                                          @RequestParam(required = false) String projectStatus,
+                                                          @RequestParam(required = false) String keyword) {
+        return success(materials.materialPage(post(), state, page, pageSize, projectStatus, keyword));
+    }
+
     @GetMapping("/{id}/materials/summary")
     @Operation(summary = "计划级汇总（到货+付款派生态；?materialPlanId=）")
     @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")

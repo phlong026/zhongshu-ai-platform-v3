@@ -124,7 +124,7 @@ public class EngFollowupService {
         return list(post, projectId);
     }
 
-    /** 材料催到货（material_plan_id 维度；计划未到齐未取消；承诺日≥今天；同日同内容幂等） */
+    /** 材料催到货（material_plan_id 维度；预计到货日可空；同日同内容幂等） */
     @Transactional(rollbackFor = Exception.class)
     public List<Map<String, Object>> materialFollowup(PostSnapshot post, long projectId,
                                                       MaterialFollowupCommand cmd, String idempotencyKey) {
@@ -151,7 +151,7 @@ public class EngFollowupService {
         }
         LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
         if (cmd.promiseDate() != null && cmd.promiseDate().isBefore(today)) {
-            throw exception(ENGINEERING_INPUT_INVALID, "承诺到货日须为今天或之后的日期");
+            throw exception(ENGINEERING_INPUT_INVALID, "预计到货日须为今天或之后的日期");
         }
         String promise = cmd.promiseDate() == null ? "" : cmd.promiseDate().toString();
         String note = StrUtil.trim(cmd.note());
