@@ -19,6 +19,7 @@
    <text class="eng-name">{{siteSaveState==='sending'?'正在提交现场记录':'现场保存结果待确认'}}</text>
    <text class="eng-muted">{{siteSaveState==='sending'?'同一条原现场记录正在提交':'若网络回执丢失，请用原记录重试'}}</text>
    <button wx:if="{{siteCanRetry}}" class="eng-outline" bindtap="retrySite" disabled="{{busy}}">核对原现场记录</button>
+   <button wx:if="{{siteCanSetAside}}" class="eng-link" bindtap="setAsideSiteReceipt" disabled="{{busy}}">登记另一条</button>
   </view>
   <block wx:if="{{p}}">
    <view wx:if="{{routeNotice}}" class="eng-section"><text class="eng-muted">{{routeNotice}}</text><button class="eng-link" data-url="{{projectHomeUrl}}" bindtap="go">返回项目主页</button></view>

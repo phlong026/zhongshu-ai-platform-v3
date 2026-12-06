@@ -108,6 +108,8 @@ const site = {
   /** 普通现场记录（note+多图资产；前置已开工） */
   create: (id, nodeId, note, fileAssetIds, occurredAt, key) =>
     http.post('/franchise/engineering/' + id + '/site-records', { nodeId, note, fileAssetIds, occurredAt }, idem(key, 'site')),
+  receipt: (id, nodeId, key) =>
+    http.request('GET', '/franchise/engineering/' + id + '/site-records/receipt', { nodeId }, idem(key, 'site')),
   /** 现场记录更正（原值入 corrections；completion 记录走节点更正） */
   correct: (recordId, note, fileAssetIds, reason, key) =>
     http.post('/franchise/engineering/site-records/' + recordId + '/correct', { note, fileAssetIds, reason }, idem(key, 'scorr')),

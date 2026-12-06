@@ -1,5 +1,5 @@
 const byClient = new WeakMap();
-const blankState = { siteSaveState: '', siteCanRetry: false };
+const blankState = { siteSaveState: '', siteCanRetry: false, siteCanSetAside: false };
 
 function files(form) {
   const rows = form.files && form.files.length ? form.files : form.file ? [form.file] : [];
@@ -41,6 +41,22 @@ function findTicket(entries, page, http) {
   return [...entries.values()].find(ticket => ticket.authorization === currentAuthorization
     && String(ticket.projectId) === String(page.id) && String(ticket.nodeId) === String(nodeId)
     && (!ticket.page || ticket.page === page));
+}
+
+// This marker contains the opaque operation key only. Never store drafts, files, or session tokens.
+function receiptSlot(http, projectId, nodeId) {
+  const post = http.token() ? require('../../../api/auth').currentApiPost() : null;
+  const ids = [http.tenantId?.(), post?.orgId, http.currentUserId?.(), http.currentPostId(), projectId, nodeId];
+  return ids.every(id => /^\d+$/.test(String(id || ''))) ? 'eng-site-receipt-v1:' + ids.join(':') : '';
+}
+
+function readReceiptSlot(http, slot) {
+  const key = slot && http.readStorage?.(slot);
+  return typeof key === 'string' && /^eng-site-[0-9]+-[0-9]+$/.test(key) ? key : '';
+}
+
+function clearReceiptSlot(http, ticket) {
+  if (ticket.slot && readReceiptSlot(http, ticket.slot) === ticket.key) http.removeStorage?.(ticket.slot);
 }
 
 function authoritativeReadback(ticket, records, projectId) {
@@ -110,6 +126,7 @@ function hide(page, http) {
 function lockView(data, ticket) {
   data.siteSaveState = ticket.state;
   data.siteCanRetry = ticket.state === 'unknown' && ticket.permitted;
+  data.siteCanSetAside = data.siteCanRetry && ticket.cold && ticket.checkedMissing && ticket.canStartAnother;
   data.busy = ticket.state === 'sending';
   data.fields = [];
   data.actions = [];
@@ -128,12 +145,24 @@ function reconcile(page, data, detail, http) {
       page.__siteContext = ticket.scope;
     }
   }
+  if (!ticket && data.own && data.node?.id) {
+    const slot = receiptSlot(http, page.id, data.node.id), key = readReceiptSlot(http, slot);
+    const currentScope = scope(page, http);
+    if (key && currentScope) {
+      ticket = { page, scope: currentScope, authorization: authorization(http), cold: true, slot, key,
+        projectId: String(page.id), nodeId: String(data.node.id), state: 'unknown',
+        error: '上次现场记录还没核对，请先查看原记录' };
+      entries.set(currentScope, ticket);
+      page.__siteContext = currentScope;
+    }
+  }
   Object.assign(data, blankState);
   const records = Array.isArray(data.siteRecords) ? data.siteRecords : [];
   if (!ticket || ticket.authorization !== authorization(http)) return;
   ticket.pendingRead = false;
   const authoritativeRow = authoritativeReadback(ticket, records, page.id);
   const confirm = () => {
+    clearReceiptSlot(http, ticket);
     entries.delete(ticket.scope);
     page.__siteContext = '';
     Object.assign(data.form, { note: '', file: null, files: [] });
@@ -175,8 +204,10 @@ function reconcile(page, data, detail, http) {
   ticket.page = page;
   const hasSiteAction = data.actions.some(action => action.action === 'site');
   ticket.authorized = data.own && hasSiteAction;
-  ticket.permitted = ticket.authorized;
+  ticket.canStartAnother = ticket.authorized;
+  ticket.permitted = ticket.cold ? data.own : ticket.authorized;
   if (ticket.state === 'failed') {
+    clearReceiptSlot(http, ticket);
     store(http).delete(ticket.scope);
     if (ticket.permitted) {
       Object.assign(data.form, ticket.draft);
@@ -212,6 +243,7 @@ function begin(page, http, api, form, node, writeScope) {
   try { files(form); } catch (error) { return page.fail(error.message); }
   const ticket = {
     scope: key, projectId: String(page.id), nodeId: String(node?.id || page.data.node.id),
+    slot: receiptSlot(http, page.id, node?.id || page.data.node.id),
     authorization: authorization(http), page, key: 'eng-site-' + Date.now() + '-' + Math.floor(Math.random() * 1e8),
     draft: { date: form.date || '', note: form.note || '', file: form.file ? { ...form.file } : null,
       files: form.files ? form.files.map(row => ({ ...row })) : [] },
@@ -229,7 +261,59 @@ function begin(page, http, api, form, node, writeScope) {
 function retry(page, http, api) {
   const entries = store(http), ticket = entries.get(page.__siteContext || scope(page, http));
   if (!ticket || ticket.state !== 'unknown' || ticket.page !== page || !ticket.permitted || !visible(page, ticket, http)) return;
-  return send(ticket, entries, http, api);
+  return ticket.cold ? lookupReceipt(ticket, entries, http, api) : send(ticket, entries, http, api);
+}
+
+async function lookupReceipt(ticket, entries, http, api) {
+  const page = ticket.page;
+  ticket.state = 'sending';
+  page.setData({ busy: true, siteSaveState: 'sending', siteCanRetry: false, siteCanSetAside: false });
+  try {
+    const receipt = await api.site.receipt(ticket.projectId, ticket.nodeId, ticket.key);
+    if (entries.get(ticket.scope) !== ticket) return;
+    ticket.state = 'unknown';
+    if (ticket.page !== page || !visible(page, ticket, http)) return;
+    if (receipt?.state === 'SAVED' && /^\d+$/.test(String(receipt.recordId || ''))) {
+      ticket.recordId = String(receipt.recordId);
+      ticket.readbackResolvable = true;
+      ticket.receiptRefreshed = true;
+      ticket.checkedMissing = false;
+      ticket.error = '已查到原记录，正在核对本节点的记录列表';
+    } else if (receipt?.state === 'NO_RECEIPT') {
+      ticket.checkedMissing = true;
+      ticket.error = '暂时没查到，不代表没保存。可稍后再核对。';
+    } else {
+      ticket.error = '原现场记录暂时无法核对，请稍后再试';
+    }
+    await page.refreshOnline(false);
+  } catch (error) {
+    ticket.state = 'unknown';
+    if (ticket.page === page && visible(page, ticket, http)) {
+      // Older server versions have no read-only endpoint; do not call create to probe.
+      ticket.checkedMissing = Number(error?.code) === 404;
+      page.setData({ busy: false, siteSaveState: 'unknown', siteCanRetry: true,
+        siteCanSetAside: ticket.checkedMissing && ticket.canStartAnother,
+        error: '原现场记录暂时无法核对，请稍后再试' });
+    }
+  }
+}
+
+function setAside(page, http) {
+  const entries = store(http), ticket = entries.get(page.__siteContext);
+  if (!ticket?.cold || ticket.state !== 'unknown' || !ticket.permitted || !ticket.checkedMissing || !ticket.canStartAnother
+      || ticket.page !== page || !visible(page, ticket, http)) return;
+  wx.showModal({ title: '登记另一条现场记录？',
+    content: '上次可能还在保存。若是同一条，请继续核对，不要重新登记。',
+    confirmText: '另登一条', cancelText: '继续核对',
+    success: result => {
+      if (!result.confirm || entries.get(ticket.scope) !== ticket || ticket.page !== page
+          || !ticket.permitted || ticket.state !== 'unknown' || !visible(page, ticket, http)) return;
+      clearReceiptSlot(http, ticket);
+      entries.delete(ticket.scope);
+      page.__siteContext = '';
+      return page.refreshOnline(false);
+    }
+  });
 }
 
 async function send(ticket, entries, http, api) {
@@ -249,12 +333,16 @@ async function send(ticket, entries, http, api) {
         occurredAt: ticket.draft.date || null });
       if (!ticket.permitted || !visible(ticket.page, ticket, http)) { ticket.state = 'unknown'; return; }
     }
+    if (ticket.slot && http.writeStorage && readReceiptSlot(http, ticket.slot) !== ticket.key) {
+      http.writeStorage(ticket.slot, ticket.key);
+    }
     const receipt = await api.site.create(ticket.projectId, ticket.body.nodeId, ticket.body.note,
       ticket.body.fileAssetIds, ticket.body.occurredAt, ticket.key);
     const receiptUncertain = receipt?.uncertain === true || receipt?.data?.uncertain === true;
     const receiptRows = Array.isArray(receipt?.records) ? receipt.records
       : receipt?.records?.records ?? receipt?.data?.records?.records;
-    const explicitReceiptId = receipt?.createdId ?? receipt?.data?.createdId
+    const explicitReceiptId = receipt?.createdId ?? receipt?.records?.createdId
+      ?? receipt?.data?.createdId ?? receipt?.data?.records?.createdId
       ?? receipt?.id ?? receipt?.recordId ?? receipt?.data?.id ?? receipt?.data?.recordId;
     const structuralRows = Array.isArray(receiptRows) ? receiptRows.filter(row =>
       String(row?.nodeId ?? row?.node_id ?? '') === ticket.body.nodeId
@@ -309,6 +397,7 @@ async function send(ticket, entries, http, api) {
         else { page.__inactive = false; await page.refreshOnline(true); }
         if (entries.get(ticket.scope) !== ticket) return;
         if (authoritativeReceipt) {
+          clearReceiptSlot(http, ticket);
           entries.delete(ticket.scope);
           page.__siteContext = '';
         }
@@ -344,4 +433,4 @@ async function send(ticket, entries, http, api) {
   }
 }
 
-module.exports = { scope, writeScope, authorization, enter, reconcile, readFailed, begin, retry, hide };
+module.exports = { scope, writeScope, authorization, enter, reconcile, readFailed, begin, retry, setAside, hide };
