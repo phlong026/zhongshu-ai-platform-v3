@@ -12,7 +12,7 @@ refs = {k: Image.open(ROOT / '效果图' / v).convert('RGB') for k, v in {
 }.items()}
 manifest = []
 
-def crop(name, ref, box, transparent=False):
+def crop(name, ref, box, transparent=False, directory=Path('.')):
     im = refs[ref].crop(box)
     if transparent:
         # Recover antialiased source ink on a transparent background. This keeps
@@ -30,13 +30,14 @@ def crop(name, ref, box, transparent=False):
         rgba.putdata(pixels)
         im = rgba
     ext = '.png' if transparent or name == 'floor-plan' else '.jpg'
+    asset = directory / (name + ext)
     if ext == '.jpg':
-        im.save(OUT / (name + ext), quality=97, subsampling=0, optimize=True)
-        old = OUT / (name + '.png')
+        im.save(OUT / asset, quality=97, subsampling=0, optimize=True)
+        old = OUT / asset.with_suffix('.png')
         if old.is_file(): old.unlink()
     else:
-        im.save(OUT / (name + ext), optimize=True)
-    manifest.append({'asset': name+ext, 'source': ref, 'crop': box, 'transparent': transparent})
+        im.save(OUT / asset, optimize=True)
+    manifest.append({'asset': asset.as_posix(), 'source': ref, 'crop': box, 'transparent': transparent})
 
 crop('brand', 'business', (34,96,284,160), True)
 crop('home-hero', 'home', (0,163,853,731))
@@ -89,7 +90,9 @@ icons = {
  'design-support':('home',(458,1466,507,1514)),
  'delivery-support':('home',(665,1466,715,1514)),
 }
-for name, (ref, box) in icons.items(): crop(name, ref, box, True)
+for name, (ref, box) in icons.items():
+    directory = Path('../pages/admin/assets') if name == 'chart' else Path('.')
+    crop(name, ref, box, True, directory)
 
 tab_boxes=[(59,1708,106,1756),(231,1708,280,1756),(398,1708,455,1757),(574,1708,619,1756),(747,1708,796,1756)]
 active=[('home',(68,1721,116,1767)),('business',tab_boxes[1]),('engineering',(370,1582,430,1632)),('management',(535,1582,584,1633)),('profile',(697,1582,747,1633))]
