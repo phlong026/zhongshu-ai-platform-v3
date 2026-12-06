@@ -1,7 +1,7 @@
 const http = require('../../api/http');
 const api = require('../../api/franchise/engineering');
 const { day } = require('../../utils/finance-date');
-const { startPlanReady } = require('../../utils/platform-engineering');
+const { cancelledMaterialPlan, fundsSummary, projectMaterials, startPlanReady } = require('../../utils/platform-engineering');
 const id = value => typeof value === 'number' && !Number.isSafeInteger(value) ? '' : /^[1-9]\d{0,18}$/.test(String(value || '')) ? String(value) : '';
 const amount = value => value != null && Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 const money = value => amount(value) == null ? '—' : (Number(value) / 100).toFixed(2);
@@ -9,6 +9,24 @@ const label = { ON_SIGN: '签约时', BEFORE_START: '开工前', NODE_COMPLETED:
 const field = (key, name, type = 'text') => ({ key, label: name, type, ...(type === 'textarea' ? { maxLength: 1000 } : {}) });
 const revoked = error => error?.postInvalid || [401, 403, 404, 1115000000].includes(Number(error?.code));
 const errorText = error => String(error?.msg || error?.message || '操作未完成，请重试');
+function declarationVisible(row, bundle) {
+  if (row.cancelled === true || row.planCancelled === true || row.lineCancelled === true) return false;
+  const projectId = row.projectId ?? row.project_id;
+  if (projectId != null && String(projectId) !== String(bundle.detail.id)) return false;
+  const plans = projectMaterials(bundle.materials, bundle.detail.id);
+  const planId = row.materialPlanId ?? row.material_plan_id ?? row.planId ?? row.plan_id;
+  if (planId != null) {
+    const plan = plans.find(item => String(item.materialPlanId) === String(planId));
+    if (!plan || cancelledMaterialPlan(plan)) return false;
+  }
+  const materialId = row.materialId ?? row.material_id;
+  if (materialId != null) {
+    return plans.some(plan => !cancelledMaterialPlan(plan)
+      && (plan.lines || []).some(line => String(line.materialId) === String(materialId) && !line.cancelled));
+  }
+  if (planId != null) return true;
+  return true;
+}
 function read(projectId, view) {
   return ['overview', 'prepare', 'start'].includes(view)
     ? http.get('/franchise/engineering/' + encodeURIComponent(projectId) + '/payment-plan') : Promise.resolve(undefined);
@@ -38,7 +56,8 @@ function apply(data, bundle, response, options = {}) {
     data.partLabel = part?.name || '付款节点不存在，请返回项目刷新';
     data.dunning = data.dunning.filter(r => r.stage === part?.key);
     const statuses = { PENDING: '待财务核实', RETURNED: '已退回', SUPERSEDED: '已重新提交', CONFIRMED: '已核实到账' };
-    data.collectionDeclarations = (bundle.collections?.declarations || []).filter(row => row.stage === part?.key).map(row => ({
+    data.collectionDeclarations = (bundle.collections?.declarations || [])
+      .filter(row => declarationVisible(row, bundle) && row.stage === part?.key).map(row => ({
       id: id(row.id), amountText: money(row.amountCents), date: day(row.receivedDate), transactionNo: row.transactionNo,
       status: statuses[row.status] || '待核对', reason: row.returnReason, receiptId: id(row.receiptId)
     }));
@@ -51,6 +70,25 @@ function apply(data, bundle, response, options = {}) {
       data.actions.push({ action: 'declare', label: '提交到账凭据给财务' });
     }
     if (!part) { data.fields = []; data.actions = []; }
+  }
+  if (options.view === 'payments' && Array.isArray(bundle.collections?.declarations)) {
+    const stages = new Map(data.installments.map(row=>[row.key,row]));
+    const statuses = { PENDING: '待财务核实', RETURNED: '已退回', SUPERSEDED: '已重新提交', CONFIRMED: '已核实到账' };
+    const declarations = bundle.collections.declarations.filter(row => declarationVisible(row, bundle));
+    data.paymentDeclarations = declarations.map(row=>{
+      const stage=stages.get(String(row.stage));
+      return {id:id(row.id),stage:stage?.name||row.stage,amountText:money(row.amountCents),date:day(row.receivedDate),transactionNo:row.transactionNo,status:statuses[row.status]||'待核对'};
+    });
+    const pendingByStage = new Map();
+    for (const row of declarations) if (row.status === 'PENDING') {
+      const key = String(row.stage), value = Number(row.amountCents || 0);
+      pendingByStage.set(key, (pendingByStage.get(key) || 0) + value);
+    }
+    data.installments = data.installments.map(row=>{
+      const pendingCents=pendingByStage.get(row.key) || 0;
+      return {...row,pendingCents,pendingText:(pendingCents / 100).toFixed(2)};
+    });
+    data.materialSummary = fundsSummary(data.plans, data.installments, bundle.detail.id);
   }
   if (response === undefined) return;
   const plan = parse(response), detail = bundle.detail, base = '/pages/build/record/index?id=' + encodeURIComponent(detail.id) + '&view=';
