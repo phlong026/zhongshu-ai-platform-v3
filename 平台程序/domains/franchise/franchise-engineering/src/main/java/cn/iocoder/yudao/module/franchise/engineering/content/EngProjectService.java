@@ -710,6 +710,7 @@ public class EngProjectService {
             c.put("ownerAssetId", closure.getOwnerAssetId());
             c.put("settledAt", closure.getSettledAt());
             c.put("settleNote", closure.getSettleNote());
+            c.put("settleAssetId", closure.getSettleAssetId());
             c.put("archivedAt", closure.getArchivedAt());
             view.put("closure", c);
         }

@@ -31,6 +31,7 @@ import java.time.LocalDate;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.CLOSURE_ORDER_INVALID;
 import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.GATE_NOT_MET;
 import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -67,6 +68,8 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                     org.mockito.ArgumentMatchers.eq(9002L), org.mockito.ArgumentMatchers.eq(java.util.Set.of("ENG_SITE_PHOTO", "ENG_DRAWING")))).thenReturn(true);
             org.mockito.Mockito.when(port.validateReference(org.mockito.ArgumentMatchers.any(cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor.class),
                     org.mockito.ArgumentMatchers.eq(9003L), org.mockito.ArgumentMatchers.eq(java.util.Set.of("ENG_SITE_PHOTO", "ENG_DRAWING", "FIN_VOUCHER")))).thenReturn(true);
+            org.mockito.Mockito.when(port.validateReference(org.mockito.ArgumentMatchers.any(cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor.class),
+                    org.mockito.ArgumentMatchers.eq(9002L), org.mockito.ArgumentMatchers.eq(java.util.Set.of("ENG_SITE_PHOTO", "ENG_DRAWING", "FIN_VOUCHER", "CONTRACT_ATTACHMENT")))).thenReturn(true);
             org.mockito.Mockito.when(port.isOwnAcceptedUpload(org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.eq(9002L), org.mockito.ArgumentMatchers.eq("FIN_VOUCHER"))).thenReturn(true);
             return port;
@@ -157,7 +160,7 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
 
         @Bean
         cn.iocoder.yudao.module.franchise.api.EngineeringLedgerQueryPort engineeringLedgerQueryPort() {
-            return untouchedStub(cn.iocoder.yudao.module.franchise.api.EngineeringLedgerQueryPort.class);
+            return org.mockito.Mockito.mock(cn.iocoder.yudao.module.franchise.api.EngineeringLedgerQueryPort.class);
         }
 
         @SuppressWarnings("unchecked")
@@ -607,6 +610,14 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                 SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND NOT deleted ORDER BY sequence
                 """, Long.class, contractId);
         assertThat(ids).hasSize(5);
+        var projected = as(engineer, () -> collectionService.summary(engineer, projectId));
+        assertThat(projected).hasSize(5);
+        assertThat(projected.get(3)).containsEntry("afterDelivery", false);
+        assertThat(projected.get(4)).containsEntry("afterDelivery", true);
+        assertThat(as(engineer, () -> collectionService.declarations(engineer, projectId))).isEmpty();
+        var settlement = new EngClosureService.SettleCommand(LocalDate.now(), "已核对项目原账", 9002L);
+        assertError(() -> asRun(engineer, () -> closureService.settle(engineer, projectId, settlement, idem())), CLOSURE_ORDER_INVALID);
+        assertError(() -> asRun(engineer, () -> closureService.archive(engineer, projectId, idem())), CLOSURE_ORDER_INVALID);
         jdbc.update("UPDATE fr_eng_project SET actual_start_at=CURRENT_DATE WHERE id=?", projectId);
         var command = new EngClosureService.DeliverCommand(LocalDate.now(), "接收人", null, 9002L, "交付");
         for (int i = 0; i < 4; i++) {
@@ -624,7 +635,21 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         assertError(() -> asRun(engineer, () -> closureService.deliver(engineer, projectId, command, idem())), GATE_NOT_MET);
         as(finance, () -> contracts.collect(finance, ids.get(2),
                 new SaleContractService.CollectCommand(10_000L, "bank", txn(), LocalDate.now()), idem()));
-        assertThat(as(engineer, () -> closureService.deliver(engineer, projectId, command, idem()))).isNotEmpty();
+        String deliverKey = idem(), settleKey = idem(), archiveKey = idem();
+        assertThat(as(engineer, () -> closureService.deliver(engineer, projectId, command, deliverKey))).containsEntry("status", "DELIVERED");
+        assertThat(as(engineer, () -> closureService.deliver(engineer, projectId, command, deliverKey))).containsEntry("status", "DELIVERED");
+        assertError(() -> asRun(engineer, () -> closureService.archive(engineer, projectId, idem())), CLOSURE_ORDER_INVALID);
+        as(engineer, () -> closureService.settle(engineer, projectId, settlement, settleKey));
+        as(engineer, () -> closureService.settle(engineer, projectId, settlement, settleKey));
+        assertThat((Map<?, ?>) as(engineer, () -> projectService.detail(engineer, projectId)).get("closure"))
+                .satisfies(closure -> assertThat(closure.get("settleAssetId")).isEqualTo(9002L));
+        for (int i = 0; i < 2; i++) {
+            assertThat(as(engineer, () -> closureService.archive(engineer, projectId, archiveKey))).containsEntry("status", "ARCHIVED");
+        }
+        assertThat(jdbc.queryForList("""
+                SELECT command FROM pf_command_event WHERE domain='franchise' AND aggregate_type='fr-eng-project'
+                  AND aggregate_id=? AND command IN ('eng-deliver','eng-settle','eng-archive') ORDER BY revision
+                """, String.class, projectId)).containsExactly("eng-deliver", "eng-settle", "eng-archive");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_stage_receipt WHERE stage_id=?", Long.class, ids.get(4))).isZero();
         var unchanged=as(finance,()->contracts.stageSummary(finance,contractId));
         assertThatThrownBy(()->as(finance,()->contracts.replacePaymentPlan(finance,contractId,

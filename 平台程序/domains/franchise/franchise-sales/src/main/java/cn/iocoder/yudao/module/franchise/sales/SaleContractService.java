@@ -894,6 +894,7 @@ public class SaleContractService {
             row.put("sequence", stage.getSequence());
             row.put("ratioBps", stage.getRatioBps());
             row.put("trigger", stage.getTriggerType());
+            row.put("afterDelivery", Boolean.TRUE.equals(stage.getAfterDelivery()));
             row.put("nodeIndex", stage.getTriggerNodeIndex());
             row.put("planVersion", stage.getPlanVersion());
             row.put("amountCents", stage.getAmountCents());

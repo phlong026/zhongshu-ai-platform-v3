@@ -44,6 +44,10 @@ bash script/platform/build-platform.sh
 
 升级先应用 `V20261123.1023__content_clone_archive.sql`，再启动带归档过滤的版本。尚无归档数据时可以回退应用，保留新增列。已有归档后，直接回到不读取 `archived_at` 的旧版本会让已删除资源重新可见及可选。需要回退时应使用保留归档过滤的兼容版本。逆向 SQL 在存在归档记录时拒绝删除列。
 
+## 工程交付、结算与归档
+
+工程收款汇总 `GET /admin-api/franchise/engineering/{id}/collections` 的统一合同期次通过 `afterDelivery` 标记交付后款，字段取自该项目合同的期次记录。空申报返回 `declarations: []`。工程详情的 `closure.settleAssetId` 回显选填的结算凭据，可按现有凭据权限申请查看。原交付、结算与归档接口继续按顺序确认。归档成功后，原岗位以同一幂等键重试可读取已归档结果。
+
 ## 管理台与部署
 
 管理台源码在 [admin-ui](admin-ui/)，Node/pnpm 命令见仓库入口；环境样例及构建模式由该目录维护。
