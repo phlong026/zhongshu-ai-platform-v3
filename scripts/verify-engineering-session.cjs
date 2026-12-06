@@ -243,7 +243,7 @@ test('settlement names the revised expense and displays the difference without c
  const {settleView}=require('../miniprogram/utils/platform-engineering');
  const file=path.join(__dirname,'../miniprogram/pages/build/record/index.wxml');
  const row={expenseId:'labor',name:'劳务核减',revisedCents:80000,bookedCents:100000,netPaidCents:100000,netAboveRevisedCents:20000};
- const show=(remaining,...rows)=>render(file,{view:'settlement',p:{id:'project'},expanded:{},actions:[],
+ const show=(remaining,...rows)=>render(file,{view:'closure',closureOpen:'settlement',closure:{steps:[{key:'settlement'}]},p:{id:'project'},expanded:{},actions:[],
    settle:settleView({expensesTotalCents:100000,expensesPaidCents:100000-remaining,expensesRemainingCents:remaining,...(rows.length?{expenseReviewRows:rows}:{})})});
  const snapshot=tree=>JSON.stringify(tree,(key,value)=>key==='parent'?undefined:value);
  const before=snapshot(show(0,row));
@@ -306,7 +306,7 @@ test('original expense terms use the existing exact expense and preserve active-
 test('cancelled-material settlement keeps original debt and only adds the server review note',()=>{
  const {render}=require('./role-page-runtime.cjs'), {settleView}=require('../miniprogram/utils/platform-engineering');
  const file=path.join(__dirname,'../miniprogram/pages/build/record/index.wxml');
- const show=facts=>JSON.stringify(render(file,{view:'settlement',p:{id:'original-project'},expanded:{},actions:[],settle:settleView(facts)}),(key,value)=>key==='parent'?undefined:value);
+ const show=facts=>JSON.stringify(render(file,{view:'closure',closureOpen:'settlement',closure:{steps:[{key:'settlement'}]},p:{id:'original-project'},expanded:{},actions:[],settle:settleView(facts)}),(key,value)=>key==='parent'?undefined:value);
  const facts={materialsTotalCents:10000,materialsPaidCents:4000,materialsRemainingCents:6000,materialsNote:'已取消材料仍有原应付或实际付款，请财务核对原付款事项。'};
  const view=settleView(facts);
  assert.equal(view.materialsTotalText,'¥ 100');

@@ -1,0 +1,72 @@
+<block wx:if="{{view==='closure'}}">
+ <view wx:for="{{closure.steps}}" wx:key="key" wx:for-item="step" class="eng-section closeout-step">
+  <button class="record-disclosure closeout-stage" data-step="{{step.key}}" bindtap="toggleCloseout"
+    disabled="{{step.locked||busy}}" aria-expanded="{{closureOpen===step.key}}">
+   <text>{{step.title}}</text><text>{{step.status}}</text>
+  </button>
+  <block wx:if="{{closureOpen===step.key}}">
+   <block wx:if="{{step.key==='delivery'}}">
+    <block wx:if="{{p.delivery}}">
+     <text class="eng-muted">{{p.delivery.date}} · 接收人：{{p.delivery.recipient}}</text>
+     <text wx:if="{{p.delivery.note}}" class="eng-muted">{{p.delivery.note}}</text>
+     <button wx:if="{{p.delivery.fileAssetId}}" class="eng-link" data-asset-id="{{p.delivery.fileAssetId}}" catchtap="previewAsset">{{p.delivery.ownerAssetId===p.delivery.fileAssetId?'查看业主签收凭据':'查看交付凭据'}}</button>
+     <button wx:if="{{p.delivery.ownerAssetId&&p.delivery.ownerAssetId!==p.delivery.fileAssetId}}" class="eng-link" data-asset-id="{{p.delivery.ownerAssetId}}" catchtap="previewAsset">查看业主签收凭据</button>
+    </block>
+    <block wx:elif="{{closure.blockers.length}}">
+     <text class="eng-name">交付前待处理</text>
+     <button wx:for="{{closure.blockers}}" wx:key="key" class="eng-row" data-url="{{item.url}}" bindtap="go">
+      <text class="eng-grow">{{item.text}}</text><text>查看 ›</text>
+     </button>
+    </block>
+    <text wx:elif="{{closure.deliveryPending}}" class="eng-muted">工程尚未进入待交付阶段，请核对最新施工计划。</text>
+    <button wx:if="{{closure.deliveryPending}}" class="eng-link" data-url="{{closure.historyUrl}}" bindtap="go">查看施工计划</button>
+   </block>
+   <block wx:if="{{step.key==='settlement'}}">
+    <text wx:if="{{p.settlement}}" class="eng-muted">{{p.settlement.date}} · {{p.settlement.note}}</text>
+    <button wx:if="{{p.settlement.assetId}}" class="eng-link" data-asset-id="{{p.settlement.assetId}}" catchtap="previewAsset">查看结算凭据</button>
+    <view class="settlement-table">
+     <view><text>支出</text><text>应付</text><text>净已付</text><text>待付</text></view>
+     <view><text>材料</text><text>{{settle.materialsTotalText}}</text><text>{{settle.materialsPaidText}}</text><text>{{settle.materialsRemainingText}}</text></view>
+     <view><text>费用</text><text>{{settle.expensesTotalText}}</text><text>{{settle.expensesPaidText}}</text><text>{{settle.expensesRemainingText}}{{settle.expenseReview.length?'（原账余额，待核对）':''}}</text></view>
+    </view>
+    <text wx:if="{{settle.materialsNote}}" class="eng-note">{{settle.materialsNote}}</text>
+    <view wx:if="{{settle.expenseReview.length}}" class="eng-note">
+     <text class="eng-name">工程费用已修订，请财务核对原单</text>
+     <view wx:for="{{settle.expenseReview}}" wx:key="id">
+      <text>{{item.name}}：工程修订 {{item.revised}}，财务原应付 {{item.booked}}，净已付 {{item.paid}}</text>
+      <text wx:if="{{item.above}}">（净已付比修订金额多 {{item.above}}）</text>
+     </view>
+    </view>
+    <view wx:if="{{installments.length}}" class="settlement-table">
+     <view><text>合同期次</text><text>应收</text><text>净实收</text><text>待收</text></view>
+     <button wx:for="{{installments}}" wx:key="key" class="closeout-installment" data-url="{{item.url}}" bindtap="go">
+      <text>{{item.name}}{{item.afterDelivery?'（交付后）':''}}</text><text>{{item.expected}}</text><text>{{item.confirmed}}</text><text>{{item.remaining}}</text>
+     </button>
+    </view>
+    <button wx:if="{{closureLedger}}" class="eng-link" data-view="costs" bindtap="operating">查看原项目账</button>
+   </block>
+   <block wx:if="{{step.key==='archive'}}">
+    <button class="eng-row closeout-documents" data-url="{{closure.documentsUrl}}" bindtap="go">项目资料及历史版本 ›</button>
+    <button class="eng-row" data-url="{{closure.historyUrl}}" bindtap="go">施工节点与验收记录 ›</button>
+    <button wx:for="{{closeoutSiteLinks}}" wx:key="id" class="eng-row" data-url="{{item.url}}" bindtap="go">{{item.name}} · 现场与更正 ›</button>
+    <block wx:if="{{p.archived}}">
+     <button class="eng-row closeout-plan-history" bindtap="readCloseoutHistory" disabled="{{closureHistory.loading}}"
+       loading="{{closureHistory.loading}}">{{closureHistory.rows&&closureHistory.open?'收起施工计划历史':'查看施工计划历史版本'}}</button>
+     <block wx:if="{{closureHistory.open}}">
+      <text wx:if="{{closureHistory.error}}" class="eng-error">{{closureHistory.error}}</text>
+      <text wx:if="{{closureHistory.rows&&!closureHistory.rows.length}}" class="eng-muted">暂无施工计划历史版本</text>
+      <view wx:for="{{closureHistory.rows}}" wx:key="version" wx:for-item="version" class="record-field">
+       <text class="eng-name">施工计划 V{{version.version}}</text>
+       <text wx:for="{{version.nodes}}" wx:key="nodeIndex" class="eng-muted">{{item.name}} · {{item.startDate||'未排期'}}{{item.endDate&&item.endDate!==item.startDate?' 至 '+item.endDate:''}}</text>
+      </view>
+     </block>
+    </block>
+   </block>
+   <block wx:if="{{closure.stage===step.key&&actions.length}}">
+    <template wx:if="{{fields.length}}" is="record-fields" data="{{layout:view,fields:fields,form:form,fileNames:fileNames,busy:busy}}"/>
+    <button class="eng-primary closeout-confirm" data-project-id="{{p.id}}" data-action="{{actions[0].action}}"
+      bindtap="confirmCloseout" disabled="{{busy}}" loading="{{busy}}">{{actions[0].label}}</button>
+   </block>
+  </block>
+ </view>
+</block>

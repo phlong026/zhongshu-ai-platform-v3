@@ -30,9 +30,16 @@ test('engineering contract is a real asset document; missing legacy bytes do not
 });
 
 test('工程交付和归档只将登记人员显示为接收人，不把交付附件视为已签收',()=>{
-  const view=require('node:fs').readFileSync(require('node:path').join(__dirname,'../miniprogram/pages/build/record/index.wxml'),'utf8');
-  assert.equal((view.match(/接收人：\{\{p\.delivery\.recipient\}\}/g)||[]).length,2);
-  assert.doesNotMatch(view,/业主签收：\{\{p\.delivery\.recipient\}\}/);
-  assert.match(view,/\{\{p\.delivery\.ownerAssetId&&p\.delivery\.ownerAssetId!==p\.delivery\.fileAssetId\}\}[^>]*>查看业主签收凭据/);
-  assert.match(view,/\{\{p\.delivery\.fileAssetId\}\}[^>]*data-asset-id="\{\{p\.delivery\.fileAssetId\}\}"[^>]*>查看交付凭据/);
+  const {render}=require('./role-page-runtime.cjs');
+  const file=require('node:path').join(__dirname,'../miniprogram/pages/build/record/closeout.wxml');
+  const read=ownerAssetId=>JSON.stringify(render(file,{view:'closure',closureOpen:'delivery',
+    closure:{steps:[{key:'delivery'}]},actions:[],
+    p:{delivery:{recipient:'登记人',fileAssetId:'10',ownerAssetId}}
+  }),(key,value)=>key==='parent'?undefined:value);
+  const legacy=read(null);
+  assert.match(legacy,/接收人：登记人/);
+  assert.match(legacy,/查看交付凭据/);
+  assert.doesNotMatch(legacy,/业主签收/);
+  assert.equal((read('10').match(/查看业主签收凭据/g)||[]).length,1);
+  assert.match(read('11'),/查看交付凭据.*查看业主签收凭据/);
 });
