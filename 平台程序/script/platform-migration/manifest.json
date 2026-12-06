@@ -134,6 +134,22 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261205.1502__project_document_ticket.sql",
+      "location": "franchise-asset",
+      "version": "20261205.1502",
+      "source_sha256": "1acb0942ea93a029b00fe8a4a7c2f2df4535e59ff0ed942ea1ad395c84b61228",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261206.1503__project_ticket_reference_scope.sql",
+      "location": "franchise-asset",
+      "version": "20261206.1503",
+      "source_sha256": "0c043914349f47b8fe19213ca9379768ff16e058fd587d64d3721eb500f5805a",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261022.803__fr_commission.sql",
       "location": "franchise",
       "version": "20261022.803",
@@ -5567,6 +5583,32 @@
         ],
         "limitations": "撤销前核对已接收工程、客户移交历史和在用原件票据。",
         "execution_verified": false
+      },
+      {
+        "version": "20261205.1502",
+        "source_migration": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261205.1502__project_document_ticket.sql",
+        "status": "ISOLATED_POSTGRES_TEMP_TABLE_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-asset/src/main/resources/db/migration-undo/franchise-asset/V20261205.1502__undo_project_document_ticket.sql",
+            "source_sha256": "5dcaa17a7cc0047dd1991ed56eb2b7e7b75f0b26b5a9c1e3f0106fd9210b3c9e"
+          }
+        ],
+        "limitations": "在隔离 PostgreSQL 的临时票据表验证了通用票据保留和工程票据作废。部署降级需先使在用的工程票据失效。",
+        "execution_verified": true
+      },
+      {
+        "version": "20261206.1503",
+        "source_migration": "domains/franchise/franchise-asset/src/main/resources/db/migration/franchise-asset/V20261206.1503__project_ticket_reference_scope.sql",
+        "status": "ISOLATED_POSTGRES_TEMP_TABLE_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-asset/src/main/resources/db/migration-undo/franchise-asset/V20261206.1503__undo_project_ticket_reference_scope.sql",
+            "source_sha256": "a7138ddf11e602e0e9a14ea292871b3fc97d5ac84655e86ca104b52efd5a3d0e"
+          }
+        ],
+        "limitations": "升级会使旧通用票据失效。降级作废工程票据与带工程集合摘要的通用票据，需要重新申请。",
+        "execution_verified": true
       }
     ]
   },

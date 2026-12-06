@@ -41,6 +41,13 @@ public interface AssetAccessPort {
         throw new IllegalArgumentException("总部资料读取未配置");
     }
 
+    /** Returns only assets that would qualify for the same project ticket at this instant. */
+    default boolean canReadProjectDocument(Actor actor, long projectId, long assetId, boolean signedContract) { return false; }
+
+    default DownloadUrlView createProjectDownloadUrl(Actor actor, long projectId, long assetId) {
+        throw new IllegalArgumentException("工程资料签票未配置");
+    }
+
     /** Current contract evidence; the ticket never caches customer or contract authorization. */
     default DownloadUrlView createContractDownloadUrl(Actor actor, long contractId, long assetId) {
         throw new IllegalArgumentException("合同凭证访问未配置");

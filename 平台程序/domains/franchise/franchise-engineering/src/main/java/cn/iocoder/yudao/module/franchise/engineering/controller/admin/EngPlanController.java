@@ -48,8 +48,8 @@ public class EngPlanController {
 
     @GetMapping("/{id}/payment-plan")
     @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")
-    public CommonResult<Map<String,Object>> paymentPlan(@PathVariable long id) {
-        return success(plans.paymentPlanView(post(),id));
+    public CommonResult<Map<String,Object>> paymentPlan(@PathVariable long id, @RequestParam(defaultValue = "false") boolean includeDocuments) {
+        return success(includeDocuments ? plans.documentPaymentPlanView(post(),id) : plans.paymentPlanView(post(),id));
     }
 
     @PostMapping("/{id}/start")

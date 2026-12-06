@@ -20,6 +20,12 @@ public class HandoverMaterialFileController {
         this.assets = assets;
     }
 
+    @PostMapping("/franchise/engineering/{projectId}/documents/{assetId}/download-tickets")
+    @PreAuthorize("@post.has('franchise:engineering:query')")
+    public CommonResult<AssetAccessPort.DownloadUrlView> projectDocument(@PathVariable long projectId, @PathVariable long assetId) {
+        return success(assets.createProjectDownloadUrl(access.actor(access.post()), projectId, assetId));
+    }
+
     @PostMapping("/franchise/commissions/{commissionId}/external-handover/versions/{version}/business-materials/{stepCode}/{assetId}/download-tickets")
     @PreAuthorize("@post.has('franchise:commission:query') or @post.has('franchise:engineering:query')")
     public CommonResult<AssetAccessPort.DownloadUrlView> download(@PathVariable long commissionId, @PathVariable int version,
