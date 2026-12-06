@@ -300,13 +300,13 @@ Page({
     data.error='';data.busy=false;
     if(view==='start')StartRecord.reconcile(this,data,bundle.detail,http);
     if(view==='node')SiteRecord.reconcile(this,data,bundle.detail,http);
-    data.canStartNode=view==='node'&&data.actions.some(row=>row.action==='node-start');
     if(view==='delay')Delay.apply(this,data,handlers);
     const form=data.form||{};
     data.delayOwnerIndex=Math.max(0,(handlers||[]).findIndex(row=>String(row.id)===String(form.delayOwnerUserId||'')));
     data.supplyIndex=Math.max(0,(form.supplyOptions||[]).findIndex(row=>String(row.id)===String(form.supplyId||'')));
     data.qualityIndex=form.quality==='不合格'?1:0;
     data.purposeIndex=Math.max(0,(data.purposes||[]).findIndex(row=>row.code===form.purposeCode));
+    data.canStartNode=view==='node'&&data.actions.some(row=>row.action==='node-start');
     this.setData({...data,view:this.data.view,title:data.siteEntry?'记现场':titles[this.data.view],nodeId:this.nodeId,
       platEng:true},()=>{
         if(data.siteEntry&&data.fields.length&&alive())this.jumpNodeSection({currentTarget:{dataset:{section:'site'}}});
