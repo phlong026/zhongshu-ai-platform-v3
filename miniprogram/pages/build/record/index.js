@@ -147,11 +147,16 @@ Page({
  preview(e){const raw=e.currentTarget.dataset.file;if(raw&&raw.text&&!raw.assetId){this.setData({samplePreview:{name:raw.name||'项目资料',text:raw.text}});return;}if(raw&&raw.assetId)return this.previewAsset({currentTarget:{dataset:raw}});const f=Files.displayFile(raw);if(!f)return;if(f.path){if(/\.(png|jpe?g|webp|gif)$/i.test(f.name||''))return wx.previewImage({urls:[f.path]});wx.openDocument({filePath:f.path,showMenu:true,fail:()=>this.fail('文件暂时无法打开')});}else if(P.online())this.fail('资料尚未关联有效文件，请联系业务人员补充');else this.setData({samplePreview:f.previewKind?{...f,previewImage:({result:'/pages/build/assets/commission-result.jpg',drawing:'/pages/build/assets/commission-plan.jpg'})[f.previewKind]||'',projectName:this.data.p?.name||'',projectId:this.data.p?.projectId||''}:f});},
  zoomSampleImage(){const image=this.data.samplePreview?.previewImage;if(image)wx.previewImage({current:image,urls:[image]});},
  async previewAsset(e){
-  const d=e.currentTarget.dataset,id=d.assetId;if(d.externalHandover||d.externalVersion||(this.data.docs||[]).some(row=>row.file?.externalHandover&&row.file.assetId===id))return EH.preview(this,d);if(!id)return;
+  const d=e.currentTarget.dataset,id=d.assetId,settlement=!!d.settlementProof,project=this.id;
+  if(settlement&&(this.data.view!=='closure'||String(this.data.p?.id)!==String(project)||String(this.data.p?.settlement?.assetId)!==String(id)))return;
+  if(!settlement&&(d.externalHandover||d.externalVersion||(this.data.docs||[]).some(row=>row.file?.externalHandover&&row.file.assetId===id)))return EH.preview(this,d);if(!id)return;
   const http=require('../../../api/http'),sessionAlive=http.sessionGuard(),postId=http.currentPostId(),epoch=this.__accessEpoch||0;
-  const alive=()=>!this.__previewClosed&&sessionAlive()&&String(http.currentPostId())===String(postId)&&(this.__accessEpoch||0)===epoch;
+  const alive=()=>!this.__previewClosed&&sessionAlive()&&String(http.currentPostId())===String(postId)&&(this.__accessEpoch||0)===epoch
+    &&(!settlement||(this.id===project&&String(this.data.p?.settlement?.assetId)===String(id)));
   try{
-   const t=d.commissionId&&d.dispatchSeq&&d.slot
+   const t=settlement
+    ?await http.post('/franchise/engineering/'+encodeURIComponent(project)+'/documents/'+encodeURIComponent(id)+'/download-tickets')
+    :d.commissionId&&d.dispatchSeq&&d.slot
     ?await http.post('/franchise/commissions/'+encodeURIComponent(d.commissionId)+'/dispatches/'+encodeURIComponent(d.dispatchSeq)+'/files/'+encodeURIComponent(d.slot)+'/download-tickets')
     :await require('../../../api/franchise/engineering').assets.downloadTicket(id);
    if(!alive())return;

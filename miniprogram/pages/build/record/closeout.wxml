@@ -23,7 +23,7 @@
    </block>
    <block wx:if="{{step.key==='settlement'}}">
     <text wx:if="{{p.settlement}}" class="eng-muted">{{p.settlement.date}} · {{p.settlement.note}}</text>
-    <button wx:if="{{p.settlement.assetId}}" class="eng-link" data-asset-id="{{p.settlement.assetId}}" catchtap="previewAsset">查看结算凭据</button>
+    <button wx:if="{{p.settlement.assetId}}" class="eng-link" data-asset-id="{{p.settlement.assetId}}" data-settlement-proof="{{true}}" catchtap="previewAsset">查看结算凭据</button>
     <view class="settlement-table">
      <view><text>支出</text><text>应付</text><text>净已付</text><text>待付</text></view>
      <view><text>材料</text><text>{{settle.materialsTotalText}}</text><text>{{settle.materialsPaidText}}</text><text>{{settle.materialsRemainingText}}</text></view>

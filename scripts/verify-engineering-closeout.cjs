@@ -8,10 +8,10 @@ const flush = async () => {
   for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve));
 };
 
-async function fixture() {
+async function fixture(role = "engineer") {
   const runtime = await connect({lifecycles:true});
   const auth = require('../miniprogram/api/auth');
-  const post = {postId:'91', userId:'7', orgId:'19', orgType:'store', roleCode:'engineer',
+  const post = {postId:'91', userId:'7', orgId:'19', orgType:'store', roleCode:role,
     permissions:['franchise:engineering:query','franchise:engineering:write']};
   auth.saveLogin({accessToken:'closeout-fixture', userId:'7'});
   auth.savePosts([post]); auth.switchPost(post.postId);
@@ -22,9 +22,14 @@ async function fixture() {
     {stage:'stage:42', stageId:'42', label:'交付后保留款', expectedCents:1000, confirmedCents:0, remainingCents:100, afterDelivery:true}
   ]};
   wx.showModal = options => state.modals.push(options);
+  state.tickets = [];
   wx.request = req => {
     const route = new URL(req.url).pathname;
     const send = data => setImmediate(() => req.success({statusCode:200, data:{code:0,data}}));
+    if (req.method === 'POST' && route.endsWith('/download-tickets')) {
+      state.tickets.push(route);
+      return send({downloadUrl:'/admin-api/franchise/assets/902/content?token=fixture'});
+    }
     if (req.method === 'POST') {
       const action = route.split('/').at(-1);
       state.writes.push({action, body:req.data, key:req.header['Idempotency-Key']});
@@ -61,6 +66,28 @@ async function fixture() {
   state.screen = () => runtime.currentPage();
   return state;
 }
+
+test('财务点结算凭据只从当前项目申请查阅且不登记账目', async t => {
+  const f = await fixture('finance');
+  Object.assign(f.detail.closure,{deliveredAt:'2026-11-25', settledAt:'2026-11-26', settleAssetId:'902'});
+  const files = require('../miniprogram/utils/b-asset-download');
+  t.mock.method(files,'downloadTicketFile',async () => ({contentType:'application/pdf',tempFilePath:'receipt.pdf'}));
+  const opened = [];
+  wx.openDocument = options => opened.push(options.filePath);
+  const page = await f.open();
+  const screen = await f.screen();
+  await (await screen.$('[data-step="settlement"]')).tap();
+  await flush();
+  const proof = await screen.$('[data-settlement-proof]');
+  assert.ok(proof);
+  await proof.tap();
+  await flush();
+  assert.deepEqual(f.tickets, ['/admin-api/franchise/engineering/'+id+'/documents/902/download-tickets']);
+  assert.deepEqual(opened,['receipt.pdf']);
+  await page.previewAsset({currentTarget:{dataset:{assetId:'903',settlementProof:true}}});
+  assert.equal(f.tickets.length,1);
+  assert.deepEqual(f.writes,[]);
+});
 
 test('后段旧链接与主页入口都进入同页，并按服务器阶段展开', async () => {
   const f = await fixture();
