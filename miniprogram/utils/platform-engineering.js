@@ -115,6 +115,26 @@ function projectMaterials(summary, projectId) {
   if (outer != null && String(outer) !== String(projectId ?? '')) return [];
   return Array.isArray(summary?.plans) ? summary.plans : [];
 }
+const MATERIAL_STATES = [['pending','待到货'], ['confirm','待确认'], ['received','已到货']];
+function materialBuckets(counts = {}) {
+  return MATERIAL_STATES.map(([key,label]) => ({ key, label, count:Number(counts[key] || 0) }));
+}
+function materialState(line) {
+  if (line.cancelled || !line.supplyId) return '';
+  if (line.materialState) return line.materialState;
+  // Older summaries only identify previously recorded terms by supplier or payment lock.
+  if (line.termsMissing ? line.termsMissing.length : !line.supplier && line.termsLocked !== true) return 'confirm';
+  return Number(line.remaining) > 0 ? 'pending' : 'received';
+}
+function materialPlanBuckets(plans) {
+  const counts = {}, seen = new Set();
+  for (const plan of plans) for (const line of plan.lines) {
+    if (!line.materialState || seen.has(line.supplyId)) continue;
+    seen.add(line.supplyId);
+    counts[line.materialState] = (counts[line.materialState] || 0) + 1;
+  }
+  return materialBuckets(counts);
+}
 function plansView(summary) {
   const rows = (summary && summary.plans || []).map(planRow => {
     const lineTotal=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.totalCents||0),0);
@@ -133,13 +153,15 @@ function plansView(summary) {
     remainingText: centsText(planRow.remainingCents ?? lineRemaining),
     lines: (planRow.lines || []).map(l => ({
       id: String(l.materialId), projectId: l.projectId ?? l.project_id, name: l.name, spec: l.spec || '', unit: l.unit,
-      supplyId: l.supplyId || null, remainingQty: l.remaining, // R3 P1-4：行级供应事项与余量（arrival 选行依据）
+      remainingQty: l.remaining,
       quantity: l.quantity, received: l.received, remaining: l.remaining,
       totalCents:Number(l.totalCents ?? planRow.totalCents ?? 0),
       paidCents:Number(l.paidCents ?? planRow.paidCents ?? 0),
       remainingAmountCents:l.remainingCents ?? planRow.remainingCents,
       requiredDate: dateOf(l.requiredDate), cancelled: !!l.cancelled,
       supplyId: l.supplyId ? String(l.supplyId) : '',
+      materialState: materialState(l), termsMissing: l.termsMissing || [],
+      expectedArrivalDate: dateOf(l.expectedArrivalDate),
       supplier: l.supplier || '', paymentStatus: l.paymentStatus || '',
       payableId: l.payableId ? String(l.payableId) : '',
       receipts: l.receipts || [],
@@ -277,6 +299,7 @@ function projectView(detail) {
 module.exports = {
   api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
+  materialBuckets,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
   idemFingerprint
 };
@@ -292,10 +315,10 @@ function uploadVoucher(filePath, assetType, options) {
   return api.uploadVoucher(filePath, assetType, options);
 }
 
-async function loadProject(id) {
+async function loadProject(id, withSettlement = true) {
   const [detail, collections, materials, settle, followups] = await Promise.all([
     api.projects.get(id), api.collections.page(id), api.materials.summary(id),
-    api.closure.settleSummary(id), api.collections.followups(id).catch(() => [])
+    withSettlement ? api.closure.settleSummary(id) : {}, api.collections.followups(id).catch(() => [])
   ]);
   return { detail, collections, materials, settle, followups };
 }
@@ -372,7 +395,7 @@ function idemFingerprint(action, form) {
   if (action === 'archive') return '{}';
   const FP_LINES = {
     'material-adjust': l => ({ id: l.id, adjust: l.adjust }),
-    'material-terms': l => ({ id: l.id, supplyId: l.supplyId, supplier: l.supplier, unitPrice: l.unitPrice, freight: l.freight }),
+    'material-terms': l => ({ id: l.id, supplyId: l.supplyId, supplier: l.supplier, unitPrice: l.unitPrice, freight: l.freight, expectedArrivalDate: l.expectedArrivalDate }),
     'material-plan': l => ({ name: l.name, spec: l.spec, unit: l.unit, quantity: l.quantity })
   };
   const FP_NODES = n => ({ nodeIndex: n.nodeIndex ?? n.index, name: n.name, startDate: n.start, endDate: n.end });
@@ -501,7 +524,8 @@ async function perform(action, id, form, node, key, batchExpected) {
         const supplier = String(l.supplier || '').trim(), raw = String(l.freight == null || l.freight === '' ? '0' : l.freight).trim();
         if (!l.supplyId || !supplier || !/^\d+(\.\d{1,2})?$/.test(String(l.unitPrice).trim()) || !/^\d+(\.\d{1,2})?$/.test(raw))
           throw { code: 0, msg: '请填写实际供应方和有效采购金额（最多两位小数）' };
-        return { supplyId: String(l.supplyId), supplier, unitPrice: yuan(l, 'unitPrice', '单价'), freight: Number(raw) };
+        return { supplyId: String(l.supplyId), supplier, unitPrice: yuan(l, 'unitPrice', '单价'), freight: Number(raw),
+          promiseDate: l.expectedArrivalDate || null };
       });
       requireAlive();
       const assetId = await uploadVoucher(f.file.path, 'FIN_VOUCHER');
@@ -513,7 +537,7 @@ async function perform(action, id, form, node, key, batchExpected) {
         requireAlive();
         const suffix = '-s' + c.supplyId;
         results.push(await api.materials.terms(c.supplyId, {
-          supplier: c.supplier, unitPrice: c.unitPrice, freight: c.freight, basis
+          supplier: c.supplier, unitPrice: c.unitPrice, freight: c.freight, promiseDate: c.promiseDate, basis
         }, String(key).slice(-(80 - suffix.length)) + suffix));
         requireAlive();
       }
@@ -543,8 +567,11 @@ async function perform(action, id, form, node, key, batchExpected) {
     }
     case 'arrival-correct':
       return api.materials.arrivalCorrection(f.receiptId, Number(f.correctActual), f.correctReason, key);
-    case 'material-followup':
-      return api.materials.followup(id, f.planId, f.promiseDate || null, String(f.note || '').trim(), key);
+    case 'material-followup': {
+      const note = String(f.note || '').trim();
+      if (!note || note.length > 500) throw { code:0, msg:'请填写500字以内的催到货联系说明' };
+      return api.materials.followup(id, f.planId, f.promiseDate || null, note, key);
+    }
     // 直接项目费用四动作（M07-T07/M09-T04 + 批次#38 收尾：cancel 前端接线——此前四 API 函数无消费方）
     case 'expense-register':
       return api.materials.expenseRegister(id, {
@@ -681,8 +708,10 @@ function recordView(bundle, ctx) {
     due: r.due || (r.lines && r.lines[0] && r.lines[0].requiredDate) || '',
     url: base + 'material&planId=' + encodeURIComponent(r.id)
   }));
-  const activePlans = plans.filter(plan => !plan.cancelled && !cancelledMaterialPlan(plan));
+  const activePlans = plans.filter(plan => !plan.cancelled);
   const visiblePlans = view === 'materials' && opts.nodeId ? activePlans.filter(r=>r.nodeId===String(opts.nodeId)) : activePlans;
+  const materialHistory = plans.filter(row => (!opts.nodeId || row.nodeId === String(opts.nodeId))
+    && (row.cancelled || row.lines.some(line => line.cancelled)));
   const plan = plans.find(r => r.id === opts.planId) || null;
   const installments = data.installments.map(i => ({ ...i, url: i.stage === 'tail' && financeRole && view !== 'closure'
     ? '/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '')
@@ -694,7 +723,7 @@ function recordView(bundle, ctx) {
     form = {
       ...form,
       // R4 P1-2/R5：到货供应事项显式选定（多行待到货不再自动错指；选项=余量>0 行）
-      supplyOptions: (plan ? (plan.lines || []) : []).filter(l => l.supplyId && Number(l.remainingQty) > 0)
+      supplyOptions: (plan ? (plan.lines || []) : []).filter(l => !l.cancelled && l.supplyId && Number(l.remainingQty) > 0)
         .map(l => ({ id: String(l.supplyId), label: l.name + ' · 余 ' + l.remainingQty + l.unit })),
       supplyId: null, supplyLabel: '', // R5 P1-1：WXML 禁方法调用——label 预计算（wcc find() 编译失败教训）
       date: form.date || today, note: '', file: null, files: [],
@@ -705,7 +734,7 @@ function recordView(bundle, ctx) {
       siteId: '', siteNote: '', siteFile: null, siteReason: '',
       nodeDate: (node && node.completedAt) || today, nodeNote: '', nodeFile: null, nodeReason: '', nodeRecordId: '', nodeReplaceAssetId: '',
       delayReason:node?.delayReason||'',delayOwnerUserId:node?.delayOwnerUserId||'',delayOwnerName:node?.delayOwnerName||'',recoveryDate:node?.recoveryDate||'',recoveryAction:node?.recoveryAction||'',
-      promiseDate: ''
+      promiseDate: '', materialFollowupDate:'', materialFollowupNote:''
     };
     if (view === 'prepare') {
       form.total = d.contractTotalCents ? String(d.contractTotalCents / 100) : '';
@@ -794,12 +823,13 @@ function recordView(bundle, ctx) {
     const previousLines = form.lines || [];
     form.lines = plan.lines.filter(l=>!l.cancelled).map(l => ({ ...(previousLines.find(old => old.id === l.id) || {}), id: l.id, supplyId: l.supplyId, name: l.name, spec: l.spec || '', unit: l.unit,
       quantity: l.quantity, received: l.received, remaining: l.remaining, cancelled: !!l.cancelled,
-      locked: l.locked, termsLocked: !l.termsEditable, supplier: (previousLines.find(old => old.id === l.id) || {}).supplier || l.supplier || '', actual: '', adjust: '' }));
+      locked: l.locked, termsLocked: !l.termsEditable, supplier: (previousLines.find(old => old.id === l.id) || {}).supplier || l.supplier || '',
+      expectedArrivalDate: previousLines.find(old => old.id === l.id)?.expectedArrivalDate ?? l.expectedArrivalDate, actual: '', adjust: '' }));
     if (own && !delivery && plan.arrival !== '已验收齐全' && !plan.cancelled) {
       // R1 P1-4/R4 P1-2/R5 P1-2：确认到货恢复——供应事项显式选定（选项每次刷新；
       // 用户已选仍有效则保留，余量归零行落选后回落首项——刷新不再指回首行）
       // R5 P1-2：选项每次刷新（最新余量——落选行退出；用户已选仍有效则保留）
-      form.supplyOptions = (plan.lines || []).filter(l => l.supplyId && Number(l.remainingQty) > 0)
+      form.supplyOptions = (plan.lines || []).filter(l => !l.cancelled && l.supplyId && Number(l.remainingQty) > 0)
         .map(l => ({ id: String(l.supplyId), label: l.name + ' · 余 ' + l.remainingQty + l.unit }));
       if (form.supplyOptions.length) {
         const stillValid = form.supplyOptions.find(o => o.id === form.supplyId);
@@ -808,7 +838,7 @@ function recordView(bundle, ctx) {
         form.supplyLabel = stillValid ? stillValid.label : form.supplyOptions[0].label;
         fields = [viewField('supplyId', '确认到货的供应事项', 'supply'),
           viewField('actual', '实际到货数量', 'digit'), viewField('date', '到货日期', 'date'),
-          viewField('transaction', '收货流水号'), viewField('file', '到货凭据（jpg/png/pdf）', 'file'),
+          viewField('transaction', '收货流水号'), viewField('file', '到货凭据（JPG/PNG）', 'file'),
           viewField('note', '到货说明（选填）', 'textarea')];
         actions = [{ action: 'arrival', label: '确认本次到货' }];
       } else fields = [];
@@ -877,11 +907,7 @@ function recordView(bundle, ctx) {
         detailUrl:tailFinanceUrl || (base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId ? '&installmentId=' + encodeURIComponent(i.stageId) : ''))};
     }),
     materialSummary:fundsSummary(data.plans, data.installments, d.id),
-    materialBuckets:[
-      {key:'pending',label:'待到货',count:visiblePlans.reduce((count,plan)=>count+plan.lines.filter(line=>!line.cancelled&&Number(line.remainingQty)>0).length,0)},
-      {key:'confirm',label:'待确认',count:visiblePlans.reduce((count,plan)=>count+plan.lines.filter(line=>line.termsEditable).length,0)},
-      {key:'received',label:'已到货',count:visiblePlans.reduce((count,plan)=>count+plan.lines.filter(line=>!line.cancelled&&Number(line.remainingQty)<=0).length,0)}
-    ],
+    materialBuckets:materialPlanBuckets(visiblePlans), materialHistory,
     plans: visiblePlans, settle: data.settle,
     // R2 P1-4：现场记录透出（后端 detail.siteRecords——JSONB 文本解析；site-correct 更正入口数据源）
     siteRecords: (d.siteRecords || []).filter(r => String(r.node_id) === String((node && node.id) || '')).map(r => {
@@ -895,7 +921,7 @@ function recordView(bundle, ctx) {
         date: timestampDate(r.occurred_at), completion: !!r.completion,
         files, corrections, canCorrect: effectiveOwn && !delivery && !r.completion };
     }),
-    dunning: data.dunning, materialFollowups: data.materialFollowups, collections: p.collections,
+    dunning: data.dunning, materialFollowups: data.materialFollowups.filter(row => row.planId === plan?.id), collections: p.collections,
     // 直接项目费用清单（行内 label/操作位预计算——WXML 禁方法调用）
     expenseRows:(opts.expenses||[]).map(e=>({
       id:String(e.expenseId),name:e.name||'',

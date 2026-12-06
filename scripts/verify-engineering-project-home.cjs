@@ -141,17 +141,17 @@ test('材料三状态按有效材料行计数并保留项目内筛选与权限�
   const bundle = {detail:{id,nodes:[{id:'802',name:'主体一层',status:'IN_PROGRESS'}]},settle:{},followups:[],
     materials:{plans:[
       {materialPlanId:'20',nodeId:'802',arrival:'部分到货',lines:[
-        {materialId:'21',supplyId:'22',quantity:35,received:0,remaining:35,cancelled:false,termsLocked:false,remainingQty:35},
-        {materialId:'31',supplyId:'32',quantity:8,received:0,remaining:8,cancelled:false,termsLocked:true,remainingQty:8}
+        {materialId:'21',supplyId:'22',quantity:12,received:6,remaining:6,cancelled:false,termsLocked:false,termsMissing:['SUPPLIER','UNIT_PRICE','BASIS']},
+        {materialId:'31',supplyId:'32',quantity:8,received:0,remaining:8,cancelled:false,termsLocked:false,termsMissing:[]}
       ]},
       {materialPlanId:'40',nodeId:'802',arrival:'已验收齐全',lines:[
-        {materialId:'41',supplyId:'42',quantity:5,received:5,remaining:0,cancelled:false,termsLocked:true,remainingQty:0}
+        {materialId:'41',supplyId:'42',quantity:5,received:5,remaining:0,cancelled:false,termsLocked:true,termsMissing:[]}
       ]}
     ]},
     collections:{stages:[],records:[]}};
   const view=P.recordView(bundle,{view:'material',planId:'20',termsRole:false});
   assert.deepEqual(view.materialBuckets,[
-    {key:'pending',label:'待到货',count:2},
+    {key:'pending',label:'待到货',count:1},
     {key:'confirm',label:'待确认',count:1},
     {key:'received',label:'已到货',count:1}
   ]);
@@ -160,7 +160,10 @@ test('材料三状态按有效材料行计数并保留项目内筛选与权限�
   const materialsWithContext=P.recordView(bundle,{view:'materials',nodeId:'802',filter:'在建',tag:'现场'});
   assert.equal(materialsWithContext.links[2].url,'/pages/build/record/index?id='+id+'&view=materials&nodeId=802&filter='+encodeURIComponent('在建')+'&tag='+encodeURIComponent('现场'));
   assert.equal(materialsWithContext.links[3].url,'/pages/build/record/index?id='+id+'&view=payments&nodeId=802&filter='+encodeURIComponent('在建')+'&tag='+encodeURIComponent('现场'));
-  assert.deepEqual(materialsWithContext.materialBuckets.map(row=>row.count),[2,1,1]);
+  assert.deepEqual(materialsWithContext.materialBuckets.map(row=>row.count),[1,1,1]);
+  const line = view.plan.lines[0];
+  assert.deepEqual(line.termsMissing, ['SUPPLIER','UNIT_PRICE','BASIS']);
+  assert.equal(line.received, 6);
   const finance=P.recordView(JSON.parse(JSON.stringify(bundle)),{view:'payments',termsRole:true});
   assert.equal(finance.canTerms,false);
 });
@@ -204,6 +207,53 @@ async function fixture() {
   state.page=async (page,url)=>{page.__identity=String(http.currentPostId())+':'+baseGeneration;page.__recordScope=http.sessionGeneration()+'|'+url;await page.onShow();await flush();return page;};
   return state;
 }
+
+test('工程岗从早到货供货原单继续收货，催办写计划号，选择凭据时拒绝 PDF 和伪装图片',async()=>{
+  const f=await fixture();
+  f.materials={projectId:id,plans:[{materialPlanId:'20',nodeId:'802',arrival:'部分到货',totalCents:98000,
+    lines:[{materialId:'21',supplyId:'22',name:'钢筋',quantity:12,received:6,remaining:6,unit:'吨',termsLocked:false,
+      termsMissing:['SUPPLIER','UNIT_PRICE','BASIS'],materialState:'confirm',totalCents:98000},
+    {materialId:'31',supplyId:'32',name:'水泥',quantity:10,received:0,remaining:10,unit:'袋',termsLocked:false,
+      termsMissing:['BASIS'],materialState:'confirm'}]}]};
+  const screen=await f.open(Hub.url(id,'material',{planId:'20',materialId:'21',homeSupply:'22'}));
+  const page=getCurrentPages().at(-1);
+  assert.equal(page.data.canTerms,false);
+  assert.equal(page.data.materialFinanceVisible,false);
+  assert.ok(!f.requests.some(path=>path.endsWith('/settle-summary')));
+  assert.equal(page.data.plan.lines[0].termsMissingText,'待补 实际供应方、单价、采购凭据');
+  assert.equal(page.data.plan.lines[0].receiptText,'合格实收 6 / 12吨 · 尚缺 6吨');
+  assert.deepEqual(page.data.form.supplyOptions.map(row=>row.id),['22']);
+  assert.equal(page.data.canMaterialFollowup,true);
+  assert.equal(await screen.$('.record-money-grid'),null);
+  let pick, saved=[];
+  wx.showActionSheet=options=>options.success({tapIndex:1});
+  wx.chooseMessageFile=options=>{pick=options;};
+  wx.saveFile=options=>{saved.push(options.tempFilePath);options.success({savedFilePath:options.tempFilePath});};
+  const png=Buffer.from([137,80,78,71,13,10,26,10]).toString('base64');
+  const pdf=Buffer.from('%PDF-1.7').toString('base64');
+  wx.getFileSystemManager=()=>({readFile:({filePath,success})=>success({data:filePath.includes('real')?png:pdf}),statSync:()=>({size:8})});
+  const upload=()=>page.upload({currentTarget:{dataset:{key:'file'}}});
+  upload();
+  assert.deepEqual(pick.extension,['jpg','jpeg','png']);
+  await pick.success({tempFiles:[{name:'票据.pdf',path:'/tmp/arrival.pdf'}]});
+  assert.match(page.data.error,/JPG 或 PNG/);
+  assert.deepEqual(saved,[]);
+  upload(); await pick.success({tempFiles:[{name:'伪装.jpg',path:'/tmp/renamed.jpg'}]});
+  assert.deepEqual(saved,[]);
+  upload(); await pick.success({tempFiles:[{name:'实收.png',path:'/tmp/real.png'}]});
+  assert.equal(page.data.form.file.name,'实收.png');
+  assert.deepEqual(saved,['/tmp/real.png']);
+
+  const control=action=>({currentTarget:{dataset:{action,projectId:id,objectId:'22'}}});
+  await page.perform(control('material-followup'));
+  assert.equal(f.writes.length,0);
+  assert.match(page.data.error,/联系说明/);
+  page.setData({'form.materialFollowupNote':' 已核对剩余数量 '});
+  await page.perform(control('material-followup'));
+  assert.deepEqual(f.writes.find(row=>row.path.endsWith('/material-followups'))?.body,
+    {materialPlanId:'20',promiseDate:null,note:'已核对剩余数量'});
+  assert.deepEqual(f.writes.map(row=>row.path),['/admin-api/franchise/engineering/'+id+'/material-followups']);
+});
 
 test('工程首页仍有四入口，延期提醒直达延期原节点，查阅身份不展示写操作',async()=>{
   const f=await fixture();

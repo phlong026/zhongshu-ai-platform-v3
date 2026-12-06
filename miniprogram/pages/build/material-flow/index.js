@@ -98,8 +98,15 @@ Page({
   choosePhoto() {
     if (!this.canWrite() || this.data.saving || this.ticket) return;
     const valid = http.sessionGuard(), selected = this.data.selectedReship;
-    wx.chooseMedia({ count: 1, mediaType: ['image'], success: result => {
-      if (this.active && valid() && this.data.selectedReship === selected) this.setData({ photo: result.tempFiles[0].tempFilePath });
+    const selection = this.__reshipPhoto = {};
+    const alive = () => this.canWrite() && valid() && this.data.selectedReship === selected && this.__reshipPhoto === selection;
+    wx.chooseMedia({ count: 1, mediaType: ['image'], success: async result => {
+      const path = result.tempFiles[0]?.tempFilePath;
+      if (!path || !alive()) return;
+      try {
+        await require('./entry').validatePhoto(path);
+        if (alive() && !this.data.saving) this.setData({ photo:path, error:'' });
+      } catch (error) { if (alive()) this.setData({ error:error.message || error.msg || '无法读取到货凭据' }); }
     } });
   },
   openQuality(e) {

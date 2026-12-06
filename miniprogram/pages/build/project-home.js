@@ -75,13 +75,14 @@ function item(options, target, bundle) {
   if (['collection','payments'].includes(target) && has(options,'installmentId') && !options.installmentId)throw unavailable('installment','payments');
   if (target === 'material' && (options.materialId || options.homeSupply || options.planId)) {
     for (const plan of bundle.materials?.plans || []) {
-      if (P.cancelledMaterialPlan(plan) || !plan.materialPlanId) continue;
+      const history = options.history === '1';
+      if (!plan.materialPlanId || (!history && P.cancelledMaterialPlan(plan))) continue;
       if (options.planId && String(plan.materialPlanId) !== options.planId) continue;
       if (nodeId && String(plan.nodeId || plan.lines?.[0]?.nodeId || '') !== nodeId) continue;
-      if (!options.materialId && !options.homeSupply) return {planId:String(plan.materialPlanId)};
-      const line = (plan.lines || []).find(row => !row.cancelled && (!options.materialId || String(row.materialId) === options.materialId)
+      if (!options.materialId && !options.homeSupply) return {planId:String(plan.materialPlanId), ...(history ? {readOnly:true} : {})};
+      const line = (plan.lines || []).find(row => (history || !row.cancelled) && (!options.materialId || String(row.materialId) === options.materialId)
         && (!options.homeSupply || String(row.supplyId) === options.homeSupply));
-      if (line?.materialId) return {planId:String(plan.materialPlanId), materialId:String(line.materialId), supplyId:String(line.supplyId || '')};
+      if (line?.materialId) return {planId:String(plan.materialPlanId), materialId:String(line.materialId), supplyId:String(line.supplyId || ''), ...(history ? {readOnly:true} : {})};
     }
     throw unavailable('material','materials',nodeId||undefined);
   }
@@ -131,7 +132,7 @@ function summary(data) {
       ? {title:'查看交付记录', url:url(p.id, 'closure', {tab:closureTab})}
       : {title:'查看施工计划', url:url(p.id, 'progress')};
   }
-  const pendingMaterials=(data.plans||[]).reduce((count,plan)=>count+plan.lines.filter(line=>!line.cancelled&&Number(line.remainingQty)>0).length,0);
+  const pendingMaterials=data.materialBuckets?.find(state=>state.key==='pending')?.count || 0;
   const entries = [
     ['进度与现场', 'calendar', 'progress', current?.name || '施工节点与记录'],
     ['材料与款项', 'material', 'funds', pendingMaterials ? pendingMaterials+' 项待到货' : '材料与项目款项'],

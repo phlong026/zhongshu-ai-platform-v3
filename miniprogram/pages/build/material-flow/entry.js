@@ -1,3 +1,25 @@
+const P = require('../../../utils/platform-engineering');
+
+function materialTermsMissingText(missing) {
+  const labels = {SUPPLIER:'实际供应方',UNIT_PRICE:'单价',BASIS:'采购凭据'};
+  const names = (missing || []).map(key=>labels[key]).filter(Boolean);
+  return names.length ? '待补 ' + names.join('、') : '';
+}
+function materialReceiptText(line) {
+  const unit = line.unit || '';
+  const receipt = `合格实收 ${line.received ?? 0} / ${line.quantity ?? 0}${unit}`;
+  return Number(line.remaining) > 0 ? receipt + ` · 尚缺 ${line.remaining}${unit}` : receipt;
+}
+function materialLine(projectId, planId, line) {
+  return {
+    supplyDetailUrl: line.supplyId ? '/pages/build/record/index?view=material&id=' + encodeURIComponent(projectId)
+      + '&planId=' + encodeURIComponent(planId) + '&homeSupply=' + encodeURIComponent(line.supplyId)
+      + '&materialId=' + encodeURIComponent(line.id) : '',
+    receiptText: materialReceiptText(line),
+    termsMissingText: line.cancelled ? '' : materialTermsMissingText(line.termsMissing),
+    materialStateLabel: P.materialBuckets().find(state => state.key === line.materialState)?.label || ''
+  };
+}
 function apply(view, bundle) {
   if (!view.plan) return;
   const sources = bundle.materials?.plans?.find(plan => String(plan.materialPlanId) === view.plan.id)?.lines || [];
@@ -8,14 +30,11 @@ function apply(view, bundle) {
       && Array.isArray(source.movements) && Array.isArray(source.pendingReships);
     const reship = (source?.pendingReships || [])[0];
     return { ...line,
-      supplyDetailUrl: line.supplyId ? '/pages/build/record/index?view=material&id=' + encodeURIComponent(bundle.detail.id)
-        + '&planId=' + encodeURIComponent(view.plan.id) + '&homeSupply=' + encodeURIComponent(line.supplyId)
-        + '&materialId=' + encodeURIComponent(line.id) : '',
-      receiptText: line.cancelled ? '用料已取消' : `合格实收 ${line.received ?? 0} / ${line.quantity ?? 0}${line.unit || ''} · 尚缺 ${line.remaining ?? 0}${line.unit || ''}`,
+      ...materialLine(bundle.detail.id, view.plan.id, line),
       dueText: line.requiredDate ? '需到场 ' + line.requiredDate : '',
       financeUrl: line.payableId ? '/pages/admin/finance-desk/index?view=flows&tab=payables&homePayable=' + encodeURIComponent(line.payableId)
         + '&projectId=' + encodeURIComponent(bundle.detail.id) : '',
-      financeRoleVisible: !!line.payableId && view.finance,
+      financeRoleVisible: !!line.payableId && (view.materialFinanceVisible ?? view.finance),
       reshipText: reship ? `待补发 ${reship.expectedQuantity ?? ''}${line.unit || ''}${reship.parentReceiptId ? ' · 原收货单 ' + reship.parentReceiptId : ''}` : '',
       flowUrl: available ? '/pages/build/material-flow/index?project=' + encodeURIComponent(bundle.detail.id)
       + '&plan=' + encodeURIComponent(view.plan.id) + '&material=' + encodeURIComponent(line.id) : '' };
@@ -27,6 +46,17 @@ function apply(view, bundle) {
   }
 }
 
+async function validatePhoto(path, name) {
+  const message = '到货凭据请选择 JPG 或 PNG 图片';
+  if (name && !/\.(jpe?g|png)$/i.test(name)) throw Error(message);
+  const { readFileBase64, sniffMime } = require('../../../api/finance');
+  const { base64ToBinary } = require('../../../api/franchise/engineering');
+  const bytes = await readFileBase64(path);
+  const mime = sniffMime(base64ToBinary(bytes.slice(0, 16)));
+  if (!['image/jpeg','image/png'].includes(mime)) throw Error(message);
+  return mime === 'image/png' ? 'png' : 'jpg';
+}
+
 function expected(raw) {
   const text = String(raw ?? '').trim();
   if (!text) return undefined;
@@ -36,4 +66,4 @@ function expected(raw) {
   }
   return value;
 }
-module.exports = { apply, expected };
+module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine };
