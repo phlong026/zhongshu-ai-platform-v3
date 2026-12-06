@@ -956,7 +956,7 @@ function recordView(bundle, ctx) {
     canPay: false, finance: financeRole,
     canAdjust: own && !delivery && !!plan && !plan.cancelled && plan.lines.some(line=>!line.locked),
     canTerms: (opts.termsRole == null ? financeRole : !!opts.termsRole) && !archived && !!plan && !plan.cancelled && plan.lines.some(l => l.termsEditable),
-    own: effectiveOwn,
+    own: effectiveOwn || (view === 'expenses' && actions.some(action => action.action === 'expense-terms')),
     termsLocked: !!plan && !plan.lines.some(l => l.termsEditable),
     canCorrectNode: actions.some(action => action.action === 'node-correct'),
     canReopen: actions.some(action => action.action === 'node-reopen'),
