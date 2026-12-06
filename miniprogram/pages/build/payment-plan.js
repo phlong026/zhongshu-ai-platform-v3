@@ -103,7 +103,7 @@ function apply(data, bundle, response, options = {}) {
 }
 function payload(page, action, form) {
   if (action === 'declare') {
-    const stage = page.data.installments.find(row => row.key === form.stage);
+    const stage = page.data.installments.find(row => row.stageId === form.stageId && row.key === form.stage);
     const value = String(form.amount || '').trim(), transactionNo = String(form.transaction || '').trim();
     if (!stage?.collectible || !stage.stageId || stage.waitingForWork) throw Error('请核对当前收款节点');
     if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(value) || Number(value) <= 0 || Math.round(Number(value) * 100) > stage.remainingCents) throw Error('本次金额须大于零且不超过该期余款');
@@ -111,10 +111,10 @@ function payload(page, action, form) {
     return { stage: stage.key, stageId: stage.stageId, planVersion: stage.planVersion, amount: value, occurredAt: day(form.date), transactionNo };
   }
   if (action === 'dunning') {
-    const part = page.data.installments.find(r => r.key === form.stage);
+    const part = page.data.installments.find(r => r.stageId && r.stageId === form.stageId && r.key === form.stage);
     if (!part || !part.collectible || part.waitingForWork) throw Error('本节点暂不满足催收条件，请刷新核对');
     if (form.promiseDate && !day(form.promiseDate)) throw Error('请选择有效承诺付款日期');
-    return { stage: part.key, promiseDate: form.promiseDate || null, note: String(form.note || '').trim() };
+    return { stage: part.key, stageId: part.stageId, promiseDate: form.promiseDate || null, note: String(form.note || '').trim() };
   }
   const plan = page.data.paymentPlan;
   if (!plan || plan.contractChanged || page.data.paymentConflict || form.paymentPlanVersion !== plan.version) throw Error('付款计划已变化，请刷新后核对');

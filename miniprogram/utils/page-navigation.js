@@ -61,6 +61,7 @@ function parent(page=current()){
  if(route==='pages/workflow/explore/index'){const api=apiSession();return api&&['sales','sales-lead'].includes(api.post.roleCode)?'/pages/business/index':'/pages/design/index';}
  if(route==='pages/admin/finance-desk/index'){const D=require('./finance-desk');return ['statement','partner'].includes(v)?D.url(require('./access').context().orgType==='headquarters'?'partners':'projects'):v==='project'?D.url('projects'):homeUrl();}
  if(route==='pages/workflow/quote-export/index')return target('/pages/workflow/index','budget-result',id);
+ if(route==='pages/build/record/index')return !id||v==='overview'?'/pages/build/projects/index':target('/pages/build/record/index','overview',id);
  if(route==='pages/build/index')return v==='projects'?homeUrl():target('/pages/build/index',v==='overview'?'projects':'overview',id);
  if(route==='pages/account/announcements/detail')return '/pages/account/announcements/index';
  if(route==='pages/account/announcements/index'){

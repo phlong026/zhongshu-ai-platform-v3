@@ -1,4 +1,5 @@
 const R=require('../../../utils/engineering-records'),X=require('../../../utils/access'),O=require('../../../utils/organization'),Files=require('../../../utils/sample-files'),SI=require('../schedule-import');
+const Hub=require('../project-home');
 const Payments=require('../payment-plan');
 const MaterialFlow=require('../material-flow/entry');
 const P=require('../../../utils/platform-engineering'); // 工程域纯函数+在线编排（阶段 2）
@@ -25,10 +26,27 @@ Page({
  // M07-T02：在线 prepare 三期金额输入即校验（四项金额齐后 Σ≠总额即时报差额；无保存入口也保持口径提示可达——R2 P2）
  input(e){if(this.data.busy||(this.data.view==='start'&&this.data.startSaveState)||(this.data.view==='delay'&&Delay.held(this))||this.data.paymentUncertain||this.__expenseSave)return;baseHandlers.input.call(this,e);if(this.data.view==='prepare'&&this.data.platEng&&!this.data.paymentPlan&&['total','signAfter','baseDone','capDone'].every(k=>String(this.data.form[k]==null?'':this.data.form[k]).trim()!=='')){const err=P.threeStageSumError(this.data.form);if(err)this.setData({error:err.msg});}},
  data:{view:'overview',title:'工程项目',startSaveState:'',startCanRetry:false,p:null,form:{},fields:[],actions:[],pending:[],waiting:[],plans:[],delayOwnerIndex:0,supplyIndex:0,qualityIndex:0,purposeIndex:0,error:'',busy:false,showPlan:false,expanded:{},inspectionHistoryId:'',planEditorId:'',samplePreview:null,expenseMode:'register',expenseSaveState:'',expenseSaveLabel:'',externalHandoverUrl:'',externalHandoverVersion:0},
- onLoad(o){this.id=o.id;this.planId=o.planId||'';this.homeSupply=o.homeSupply||'';this.nodeId=o.nodeId||'';this.stage=String(o.stage||'');const view=titles[o.view]?o.view:'overview';this.setData({view:view==='collection'&&!this.stage?'payments':view});this.refresh(true);},
- onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();if(this.__identity!==identity){this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__identity=identity;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.detachExpense();currentExpenseScope(h);this.__paymentPending=null;this.__paymentRead=0;this.setData({playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id){this.restoreExpense();if(!this.showExpenseResult())this.refresh();}
+ onLoad(o={}){
+  this.entry=o;
+  this.__writeTarget=null;
+  this.installmentId=o.installmentId||'';
+  this.id=o.id||o.projectId||'';
+  if(this.id&&!/^[1-9]\d*$/.test(this.id))this.id='';
+  this.planId=o.planId||'';this.homeSupply=o.homeSupply||'';this.nodeId=o.nodeId||'';this.stage=String(o.stage||'');
+  const target=Hub.view(o);
+  const missingKind=o.view==='material'&&target==='materials'?'material':o.view==='collection'&&target==='payments'?'installment':'';
+  const notice=Object.prototype.hasOwnProperty.call(Hub.notices,o.notice)?o.notice:missingKind;
+  this.setData({view:Object.prototype.hasOwnProperty.call(titles,target)?target:'overview',missingProject:!this.id,hub:null,
+    routeNotice:Hub.notices[notice]||'',projectHomeUrl:Hub.url(this.id,'overview',{tag:o.tag,filter:o.filter})});
+ },
+ hasWorkspaceSubpage(){return this.data.view==='overview';},
+ onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();if(this.__identity!==identity||this.__recordScope!==this.recordScope()){this.__recordScope=this.recordScope();this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__identity=identity;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.detachExpense();currentExpenseScope(h);this.__paymentPending=null;this.__paymentRead=0;this.setData({hub:null,engineeringTabs:false,playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},materialsView:null,samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id){this.restoreExpense();if(!this.showExpenseResult())this.refresh();}
   },
- refresh(reset=false){if(P.online())return this.refreshOnline(reset);this.setData({p:null,error:'请先登录后端账号'});}, // 本地数据分支已下线：在线走 API，离线只留登录提示与空态
+ recordScope(){
+  const h=require('../../../api/http'),post=h.token()?require('../../../api/auth').currentApiPost():null;
+  return JSON.stringify([h.sessionGeneration(),h.currentUserId?.(),h.tenantId?.(),post?.postId,post?.userId,post?.orgId,post?.tenantId,post?.roleCode,post?.orgType,post?.permissions]);
+ },
+ refresh(reset=false){if(!this.id)return;if(P.online())return this.refreshOnline(reset);this.setData({p:null,error:'请先登录后端账号'});}, // 本地数据分支已下线：在线走 API，离线只留登录提示与空态
  jumpNodeSection(e){const selector=e.currentTarget.dataset.section==='inspection'?'.node-inspection':this.data.fields.length&&(this.data.node?.status!=='已完成'||this.data.expanded.nodeEdit)?'.record-fields':'.node-site-records',info=getApp().globalData.windowInfo||wx.getWindowInfo(),header=(info.statusBarHeight||20)+(info.windowWidth||375)*87/750+12;const q=wx.createSelectorQuery();q.select(selector).boundingClientRect();q.selectViewport().scrollOffset();q.exec(r=>{if(r[0])wx.pageScrollTo({scrollTop:Math.max(0,r[0].top+(r[1]?.scrollTop||0)-header),duration:150});});},
  togglePlan(){this.setData({showPlan:!this.data.showPlan});},
  toggleSection(e){const key=e.currentTarget.dataset.section;if(!['progress','events','arrivals','collections','declarations','dunning','followups','site','inspections','delay','expenses','adjust','terms','nodeEdit','help'].includes(key))return;this.setData({['expanded.'+key]:!this.data.expanded[key]});},
@@ -37,7 +55,7 @@ Page({
  lineInput(e){const d=e.currentTarget.dataset;this.setData({['form.lines['+d.index+'].'+d.key]:e.detail.value,error:''});},
  nodeInput(e){if(this.data.busy||this.data.paymentUncertain)return;const d=e.currentTarget.dataset,patch={['form.nodes['+d.index+'].'+d.key]:e.detail.value,error:''};if(d.key==='start'&&this.data.form.nodes[d.index]?.milestone==='start')patch['form.nodes['+d.index+'].end']=e.detail.value;this.setData(patch);},
  pickEngineer(e){const s=this.data.engineers[Number(e.detail.value)];if(s)this.setData({'form.engineerId':s.id,engineerIndex:Number(e.detail.value)});},
- pickNode(e){const nodeIndex=Number(e.detail.value),n=(this.data.materialNodes||this.data.p.plan.nodes)[nodeIndex];if(n)this.setData({'form.nodeId':n.id,nodeIndex});},
+ pickNode(e){if(this.nodeId||this.data.routeNotice)return;const nodeIndex=Number(e.detail.value),n=(this.data.materialNodes||this.data.p.plan.nodes)[nodeIndex];if(n)this.setData({'form.nodeId':n.id,nodeIndex});},
  pickTemplate(e){const i=Number(e.detail.value);if(this.data.templates[i])this.setData({templateIndex:i,selectedTemplateId:this.data.templates[i].id});},
  applyTemplate(e){try{const nodes=R.applyTemplate(this.data.p,this.data.templates[this.data.templateIndex]);this.setData({'form.nodes':nodes,error:''});wx.showToast({title:'已恢复标准节点清单，请逐项填写日期',icon:'none',duration:2500});}catch(err){this.fail(err.message);}},
  importPlan(){wx.chooseMessageFile({count:1,type:'file',extension:['xlsx'],success:r=>{try{const f=r.tempFiles[0];if(!f)return;if(Number(f.size)>SI.MAX_FILE_BYTES)return this.fail('进度表文件不能超过2MB');const res=SI.importNodes(wx.getFileSystemManager().readFileSync(f.path));this.setData({'form.nodes':res.nodes,error:''});wx.showToast({title:res.notice||'已导入'+res.nodes.length+'个节点，请核对日期',icon:'none',duration:2500});}catch(err){this.fail(err.message);}},fail:e=>{if(!/cancel/i.test(String(e&&e.errMsg||'')))this.fail('选择进度表失败，请重试');}});},
@@ -99,13 +117,16 @@ Page({
  },
  onHide(){this.__inactive=true;if(this.data.view==='start')StartRecord.hide(this,require('../../../api/http'));this.__previewClosed=true;this.__externalPreview=null;this.setData({playbackUrl:'',playingCameraId:''});},
  onUnload(){this.__disposed=true;if(this.data.view==='start')StartRecord.hide(this,require('../../../api/http'));this.__previewClosed=true;this.__externalPreview=null;this.__managerRead=null;this.__managerChoice=null;this.__managerCommand=null;this.detachExpense();},
+ previewProjectDocument(e){return require('./documents').preview(this,e);},
  closeSamplePreview(){this.setData({samplePreview:null});},
   async refreshOnline(reset){
-   if(this.data.paymentUncertain||this.__paymentPending||this.__expenseSave)return;
+   if(this.data.recoveryUrl||this.data.paymentUncertain||this.__paymentPending||this.__expenseSave)return;
    const paymentRead=this.__paymentRead=(this.__paymentRead||0)+1; // API 态：详情聚合+recordView 同构视图（fields/actions/form/各区块键）；失败只显示错误态
    const http=require('../../../api/http'),current=http.requestGuard('engineering-record:'+this.id+':'+this.data.view),id=this.id,view=this.data.view,post=http.currentPostId(),epoch=this.__accessEpoch||0;
-   const alive=()=>current()&&!this.__disposed&&!this.__inactive&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post)&&paymentRead===this.__paymentRead&&(this.__accessEpoch||0)===epoch;
+   const scope=this.recordScope();
+   const alive=()=>scope===this.recordScope()&&current()&&!this.__disposed&&!this.__inactive&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post)&&paymentRead===this.__paymentRead&&(this.__accessEpoch||0)===epoch;
    this.__externalPreview=null;
+   this.__writeTarget=null;
    if(view==='start')StartRecord.enter(this,http);
    try{
     // 费用视图并行预拉清单（失败不阻断详情渲染，清单区显示空）
@@ -113,32 +134,63 @@ Page({
       ? require('../../../api/franchise/engineering').materials.expenseList(this.id).catch(()=>null)
       : null;
     const api=require('../../../api/franchise/engineering');
-    const cameraPull=['overview','cameras'].includes(view)?api.cameras.list(id).then(rows=>({rows})).catch(e=>({rows:[],error:P.errorText(e)})):Promise.resolve({rows:[]});
+    const cameraPull=view==='cameras'?api.cameras.list(id).then(rows=>({rows})).catch(e=>({rows:[],error:P.errorText(e)})):Promise.resolve({rows:[]});
     const handlersPull=view==='delay'?api.progress.handlers(id):Promise.resolve([]);
     const [bundle,cameraData,handlers,payment]=await Promise.all([P.loadProject(this.id),cameraPull,handlersPull,Payments.read(this.id,view)]);
     const expenses=expensePull?await expensePull:null;
     if(!alive())return;
-    if(view==='material'&&this.homeSupply){
-      const plan=(bundle.materials?.plans||[]).find(p=>(p.lines||[]).some(l=>String(l.supplyId)===String(this.homeSupply)));
-      if(!plan)throw Error('原供货事项已变化或无权查看，请返回指标明细刷新');
-      this.planId=String(plan.materialPlanId);
-    }
-    const apiPost=(()=>{try{const http=require('../../../api/http');return http.token()?require('../../../api/auth').currentApiPost():null;}catch(e){return null;}})();
+    if(!bundle.detail || String(bundle.detail.id)!==String(id))throw Error('当前工程不存在或无权查看');
+    const apiPost=http.token()?require('../../../api/auth').currentApiPost():null;
     const apiRole=apiPost&&apiPost.roleCode||'';
+    const userId=apiPost?.userId||http.currentUserId?.();
+    const granted=key=>!Array.isArray(apiPost?.permissions)||apiPost.permissions.includes('franchise:engineering:'+key);
+    if(!apiPost||!granted('query'))throw Error('当前身份无权查看本工程');
+    const route={...this.entry};
+    if(this.nodeId)route.nodeId=this.nodeId;
+    if(this.stage)route.stage=this.stage;
+    if(this.installmentId)route.installmentId=this.installmentId;
+    if(this.planId)route.planId=this.planId;
+    if(this.homeSupply)route.homeSupply=this.homeSupply;
+    const selected=Hub.item(route,view,bundle);
+    if(selected.nodeId)this.nodeId=selected.nodeId;
+    this.planId=selected.planId||this.planId;this.stage=selected.stage||this.stage;
+    if(selected.installmentId)this.installmentId=selected.installmentId;
+    const routeReadOnly=!!(this.data.routeNotice||selected.readOnly);
+    const archived=bundle.detail.status==='ARCHIVED'||!!bundle.detail.closure?.archivedAt;
+    const engineering=['engineer','project-manager'].includes(apiRole);
+    const writeRole=!routeReadOnly && apiPost.orgType==='store' && engineering && !!userId && granted('write') && (!archived || view==='expenses');
     const data=P.recordView(bundle,{view:this.data.view,stage:this.stage,planId:this.planId,nodeId:this.nodeId,
-      form:this.data.form,initialized:this.initialized&&!reset,userId:apiPost?.userId,
+      form:this.data.form,initialized:this.initialized&&!reset,userId,
       cameras:cameraData.rows,cameraError:cameraData.error||'',handlers,
       today:require('../../../utils/account').localDate(),
-      writeRole:['engineer','project-manager'].includes(apiRole),
-      financeRole:O.has(apiRole,'finance'),
-      termsRole:apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||['boss','owner'].includes(apiRole)),
+      writeRole,
+      financeRole:O.has(apiRole,'finance')&&granted('collect')&&(view!=='collection'||(!archived&&!routeReadOnly&&apiPost.orgType==='store')),
+      termsRole:!routeReadOnly&&!archived&&granted('terms')&&apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||['boss','owner'].includes(apiRole)),
       expenses:expenses||undefined,expenseMode:this.data.expenseMode||'register'}); // 856 write 口径（后端另校验负责人本人）+collect 岗（批次#36）
     if(view==='material')MaterialFlow.apply(data,bundle);
     Payments.apply(data,bundle,payment,{view,reset:!this.initialized||reset});
     this.__externalProject=['EXTERNAL','CUSTOMER_DIRECT'].includes(bundle.detail?.handoverMode);
-    if(this.__externalProject){await EH.bind(bundle.detail,data,alive);if(!alive())return;}
-    else{data.externalHandoverUrl='';data.externalHandoverVersion=0;}
-    if(!this.initialized&&this.homeSupply){const selected=data.form?.supplyOptions?.find(s=>String(s.id)===String(this.homeSupply));if(selected){data.form.supplyId=selected.id;data.form.supplyLabel=selected.label;}}
+    let accepted;
+    try {
+      if(this.__externalProject){accepted=await EH.bind(bundle.detail,data,alive);if(!alive())return;}
+      else{data.externalHandoverUrl='';data.externalHandoverVersion=0;}
+      if(view==='documents'){
+        data.materialsView=await require('./documents').build(bundle.detail,data,accepted,apiPost,id);
+        if(!alive())return;
+      }
+    } catch(error) {
+      if(view==='documents' && alive()){
+        require('./documents').warn('read',id,error);
+        if(EH.revoked(error)){EH.clear(this,P.errorText(error));return;}
+      }
+      throw error;
+    }
+    if(view==='material'&&(this.entry?.materialId||this.homeSupply)){
+      // An arrival opened from a todo must never default to an unrelated supply.
+      const options=(data.form.supplyOptions||[]).filter(row=>row.id===(selected.supplyId||this.homeSupply));
+      data.form.supplyOptions=options;data.form.supplyId=options[0]?.id||'';data.form.supplyLabel=options[0]?.label||'';
+      if(!options.length){data.fields=[];data.actions=data.actions.filter(row=>row.action!=='arrival');}
+    }
     this.initialized=true;
     const ledgerRole=apiPost?.orgType==='store'&&['boss','owner','finance','finance-lead'].includes(apiRole);
     data.collections=(data.collections||[]).map(r=>({...r,canPreviewFile:ledgerRole,url:ledgerRole?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)):''}));
@@ -148,10 +200,38 @@ Page({
     data.progressPercent=rows.length?Math.round((data.paceDone||0)*100/rows.length):0;
     data.events=[...(data.events||[])].reverse();
     data.delayHistory=[...(data.delayHistory||[])].reverse();
-    const toolNames=['进度计划','项目资料','材料计划','项目款项','交付归档','项目结算'];
-    const toolIcons=['/pages/engineering/assets/calendar.png','/pages/engineering/assets/folder.png','/pages/engineering/assets/material.png','/assets/money.png','/pages/engineering/assets/inspection.png','/assets/money.png'];
-    data.projectTools=(data.links||[]).map((l,i)=>({...l,label:toolNames[i]||l.label,icon:toolIcons[i]}));
-    data.projectTools.splice(3,0,{label:'工地实景',url:data.cameraUrl,icon:'/assets/home-video-icon.png',count:(data.cameras||[]).length});
+    if(view==='delivery'&&bundle.detail.status!=='READY_DELIVER'){data.fields=[];data.actions=[];}
+    if(view==='materials'){
+      const valid=data.materialNodes.find(n=>n.id===(this.nodeId||data.form.nodeId));
+      if(!valid){data.actions=[];data.fields=[];}
+      else data.form.nodeId=valid.id;
+      data.canAddMaterial=data.actions.some(row=>row.action==='material-plan')&&!routeReadOnly;
+    }
+    if(view==='material'&&selected.materialId){
+      const lines=data.plan.lines.filter(line=>line.id===selected.materialId);
+      const receipts=new Set(lines.flatMap(line=>line.receipts.map(receipt=>String(receipt.id))));
+      data.form.lines=data.form.lines.filter(line=>line.id===selected.materialId);
+      data.arrivals=data.arrivals.filter(receipt=>receipts.has(receipt.id));
+      data.canAdjust=data.canAdjust&&lines.some(line=>!line.locked);
+      data.canTerms=data.canTerms&&lines.some(line=>line.termsEditable);
+    }
+    if(view==='collection'&&selected.installmentId){
+      data.form.stageId=selected.installmentId;
+      data.form.planVersion=data.installments.find(row=>row.stageId===selected.installmentId).planVersion;
+    }
+    if(routeReadOnly){
+      if(selected.readOnly)data.routeNotice='该历史期次没有可核对的具体编号，仅供查阅。';
+      data.fields=[];data.actions=[];
+      if(this.data.routeNotice&&!selected.nodeId){data.node=null;data.form.nodeId='';}
+    }
+    this.__writeTarget={...selected,project:id,scope,view,readOnly:routeReadOnly};
+    data.writeObject=selected.installmentId||selected.supplyId||selected.materialId||selected.planId||selected.nodeId||'';
+    if(view==='overview'){data.hub=Hub.summary(data);data.engineeringTabs=engineering;}
+    data.siteEntry=view==='node'&&this.entry?.focus==='record';
+    if(data.siteEntry){
+      data.actions=data.actions.filter(row=>row.action==='site').map(row=>({...row,label:'保存现场记录'}));
+      data.fields=data.actions.length?data.fields.map(row=>({...row,label:({date:'记录日期',note:'现场说明',file:'现场凭据'})[row.key]||row.label})):[];
+    }
     data.error='';data.busy=false;
     if(view==='start')StartRecord.reconcile(this,data,bundle.detail,http);
     if(view==='delay')Delay.apply(this,data,handlers);
@@ -160,16 +240,32 @@ Page({
     data.supplyIndex=Math.max(0,(form.supplyOptions||[]).findIndex(row=>String(row.id)===String(form.supplyId||'')));
     data.qualityIndex=form.quality==='不合格'?1:0;
     data.purposeIndex=Math.max(0,(data.purposes||[]).findIndex(row=>row.code===form.purposeCode));
-    this.setData({...data,view:this.data.view,title:titles[this.data.view],nodeId:this.nodeId,
-      platEng:true});
-   }catch(e){if(!alive())return; // 失败显示错误态（不回落本地演示数据），平台错误以 toast 保留
-    const msg=P.errorText(e&&e.data?e.data:e);
+    this.setData({...data,view:this.data.view,title:data.siteEntry?'记现场':titles[this.data.view],nodeId:this.nodeId,
+      platEng:true},()=>{
+        if(data.siteEntry&&data.fields.length&&alive())this.jumpNodeSection({currentTarget:{dataset:{section:'site'}}});
+      });
+   }catch(e){
+    if(!alive()){
+      if(!this.__disposed&&!this.__inactive&&paymentRead===this.__paymentRead&&scope!==this.recordScope()&&this.__recordScope===scope)this.onShow();
+      return;
+    }
+    this.__writeTarget=null;
+    if(e.parent&&Hub.notices[e.kind]){
+      const url=Hub.fallbackUrl(id,e,this.entry||{});
+      this.setData({p:null,hub:null,form:{},fields:[],actions:[],error:e.message,recoveryUrl:url});
+      wx.redirectTo({url,fail:()=>{if(alive())this.setData({error:e.message+' 请点击下方清单继续。'});}});
+      return;
+    }
+    const msg=P.errorText(e);
     if(view==='start')StartRecord.readFailed(this,http,e);
-    if(this.__externalProject)EH.clear(this,msg);else this.setData({p:null,node:null,delayHistory:[],handlers:[],delayUrl:'',form:{},fields:[],actions:[],paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,docs:[],fileNames:{},busy:false,error:msg});
+    this.setData({hub:null});
+    if(this.__externalProject||view==='documents')EH.clear(this,msg);else this.setData({p:null,node:null,delayHistory:[],handlers:[],delayUrl:'',form:{},fields:[],actions:[],paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,docs:[],fileNames:{},busy:false,error:msg});
     wx.showToast({title:msg,icon:'none'});
    }
   },
-  async performOnline(action,f,node){ // API 态动作映射（凭据类前置拦截随 COS 批；busy 防重+一次性幂等键）
+  async performOnline(action,f,node,control){
+   if(this.data.routeNotice||this.data.recoveryUrl||this.data.missingProject||(!this.data.p&&this.data.error))return;
+   if(!this.acceptsWrite(action,f||this.data.form,node||this.data.node,control))return;
    if(this.__expenseSave||this.data.busy||this.data.paymentUncertain||this.data.managerTransferPending)return;
    if(action==='start')return StartRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form);
    if(action==='delay')return Delay.save(this,f||this.data.form,node||this.data.node);
@@ -319,7 +415,45 @@ Page({
    if(action==='site-correct')Object.assign(f,{recordId:f.siteId,note:f.siteNote,file:f.siteFile,reason:f.siteReason,date:undefined});
    if(action==='node-correct')Object.assign(f,{date:f.nodeDate,note:f.nodeNote,file:f.nodeFile,reason:f.nodeReason});
    if(action==='node-reopen')Object.assign(f,{reason:f.nodeReason,date:undefined});
-   return this.performOnline(action,f,this.data.node);},
+   return this.performOnline(action,f,this.data.node,e.currentTarget.dataset);},
+ acceptsWrite(action,form,node,control){
+  const views={funding:[],node:['node','site','node-correct','node-reopen','site-correct'],delay:['delay'],materials:['material-plan'],
+    material:['arrival','material-adjust','material-terms','arrival-correct'],collection:['collect','declare','dunning']};
+  if(views[this.data.view]&&!views[this.data.view].includes(action))return false;
+  const required=Object.keys(views).find(view=>views[view].includes(action));
+  if(!required)return true;
+  const target=this.__writeTarget,data=this.data;
+  if(!target||target.readOnly||this.__inactive||this.__disposed||target.scope!==this.recordScope()
+    ||required!==target.view||data.view!==target.view||target.project!==this.id||String(data.p?.id)!==String(target.project))return false;
+  if(control?.projectId && String(control.projectId)!==String(target.project))return false;
+  if(control?.objectId && String(control.objectId)!==String(data.writeObject||form.nodeId))return false;
+  if(required==='material'){
+    if(!target.planId||target.planId!==data.plan?.id||target.planId!==form.planId||data.plan.cancelled)return false;
+    if(target.materialId && !form.lines.every(line=>line.id===target.materialId && String(line.supplyId||'')===target.supplyId))return false;
+    if(action==='material-adjust'||action==='material-terms'){
+      const terms=action==='material-terms';
+      if(!(terms?data.canTerms:data.canAdjust))return false;
+      const lines=new Map(data.plan.lines.map(line=>[line.id,line]));
+      return form.lines.every(line=>{
+        const original=lines.get(line.id);
+        if(!original||original.supplyId!==line.supplyId)return false;
+        if(terms)return !line.unitPrice||original.termsEditable;
+        return !String(line.adjust??'').trim()||!original.locked;
+      });
+    }
+    if(action==='arrival-correct')return data.arrivals.some(row=>row.canCorrect&&row.id===form.correctId);
+    if(target.supplyId&&form.supplyId!==target.supplyId)return false;
+    if(!data.form.supplyOptions.some(row=>row.id===form.supplyId))return false;
+  }
+  if(required==='node'||required==='delay'){
+    if(!target.nodeId||node?.id!==target.nodeId||data.node?.id!==target.nodeId)return false;
+    if(action==='site-correct')return data.siteRecords.some(row=>row.canCorrect&&row.id===form.siteId);
+  }
+  if(required==='materials'&&(!data.materialNodes.some(row=>row.id===form.nodeId)||target.nodeId&&form.nodeId!==target.nodeId))return false;
+  if(required==='collection'&&(!target.installmentId||form.stageId!==target.installmentId||form.stage!==target.stage
+    ||!data.installments.some(row=>row.stageId===target.installmentId&&row.key===target.stage)))return false;
+  return data.actions.some(row=>row.action===action);
+ },
  pickArrival(e){const r=this.data.arrivals.find(r=>r.id===e.currentTarget.dataset.id);if(r)this.setData({'form.correctId':r.id,'form.correctActual':String(r.actual),'form.correctReason':''});},
  pickArrivalQuality(e){if(!this.data.busy){const qualityIndex=Number(e.detail.value);this.setData({'form.quality':qualityIndex===1?'不合格':'合格',qualityIndex});}},
  supplyPick(e){ // R4 P1-2/R5：到货供应事项显式选定（picker index→id+label 预计算——WXML 只读字段）
@@ -338,7 +472,10 @@ Page({
  },
  pickSite(e){const r=this.data.siteRecords.find(r=>r.id===e.currentTarget.dataset.id);if(r)this.setData({'form.siteId':r.id,'form.siteNote':r.note,'form.siteFile':r.file||null,'form.siteReason':''});},
  cancelCorrection(){this.setData({'form.correctId':'','form.siteId':''});},
- go(e){const d=e.detail&&e.detail.item||e.currentTarget.dataset;if(d.url)Nav.open(d.url);},
+ go(e){
+  if(this.__recordScope!==undefined&&this.__recordScope!==this.recordScope()){this.onShow();return;}
+  const d=e.detail&&e.detail.item||e.currentTarget.dataset;if(d.url)Nav.open(d.url);
+ },
  operating(e){
   const p=this.data.p;
   if(P.online()){

@@ -1,0 +1,301 @@
+{
+  "model": "iPhone 12/13 mini",
+  "width": 375,
+  "height": 812,
+  "sdk": "3.17.4",
+  "runtime": "devtools",
+  "fixture": "http://127.0.0.1:63790",
+  "role": "engineer",
+  "projectId": "9007199254740993",
+  "home": "pages/build/record/index",
+  "fieldForm": "/pages/build/record/index?view=progress&id=9007199254740993&nodeId=802&tab=site&focus=record",
+  "entries": [
+    {
+      "label": "进度与现场",
+      "top": 306,
+      "bottom": 362
+    },
+    {
+      "label": "材料与款项",
+      "top": 306,
+      "bottom": 362
+    },
+    {
+      "label": "项目资料",
+      "top": 370,
+      "bottom": 426
+    },
+    {
+      "label": "交付与结算",
+      "top": 370,
+      "bottom": 426
+    }
+  ],
+  "barTop": 743,
+  "documents": {
+    "projectId": "9007199254740993",
+    "view": "documents",
+    "preview": "本工程原交底记录"
+  },
+  "inspection": {
+    "projectId": "9007199254740993",
+    "nodeId": "802"
+  },
+  "cancelledPlan": {
+    "projectId": "9007199254740993",
+    "view": "materials",
+    "notice": "原材料或计划已变化，请从本项目重新选择。"
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/projects",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/projects/contract-filing",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/collections",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/materials/summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/settle-summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/followups",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/payment-plan",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/collections",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/materials/summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/settle-summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/followups",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/projects",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/projects/contract-filing",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/collections",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/materials/summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/settle-summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/followups",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/payment-plan",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/collections",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/materials/summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/settle-summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/followups",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/projects",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/projects/contract-filing",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/collections",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/followups",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/settle-summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/materials/summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/projects",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/projects/contract-filing",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/collections",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/materials/summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/settle-summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/followups",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/collections",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/materials/summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/settle-summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/followups",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/collections",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/materials/summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/settle-summary",
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/9007199254740993/followups",
+      "ok": true
+    }
+  ]
+}

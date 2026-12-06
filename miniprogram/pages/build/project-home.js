@@ -1,0 +1,137 @@
+const record = '/pages/build/record/index';
+const list = '/pages/build/projects/index';
+const contextKeys = ['nodeId', 'stage', 'planId', 'homeSupply', 'materialId', 'installmentId', 'tab', 'focus', 'filter', 'tag', 'notice'];
+const materialKeys = ['materialId','homeSupply','planId'];
+const objectKeys = ['nodeId','installmentId',...materialKeys];
+const has = (table, key) => Object.prototype.hasOwnProperty.call(table, key);
+const groups = {
+  progress: {plan:'project', site:'node'},
+  funds: {materials:'materials', payments:'payments'},
+  closure: {delivery:'delivery', settlement:'settlement', archive:'archive'}
+};
+const defaults = {progress:'project', funds:'materials', closure:'delivery'};
+const aliases = {schedule:'project', site:'node', inspection:'node', projects:'overview'};
+const destinations = {prepare:'prepare', schedule:'schedule', progress:'schedule', documents:'documents',
+  payments:'payments', collection:'payments', site:'site', inspection:'inspection', materials:'materials', material:'materials', funds:'materials'};
+
+function view(options) {
+  const group = has(groups, options.view) && groups[options.view];
+  let target = group ? (has(group, options.tab) ? group[options.tab] : defaults[options.view])
+    : has(aliases, options.view) ? aliases[options.view] : options.view;
+  if (options.view === 'funds' && !options.tab && (has(options,'installmentId') || options.stage)) target = 'payments';
+  if (options.view === 'progress' && !options.tab && options.nodeId) target = 'node';
+  if (target === 'materials' && (options.materialId || options.planId || options.homeSupply)) target = 'material';
+  if (target === 'material' && !(options.materialId || options.planId || options.homeSupply)) target = 'materials';
+  if (target === 'payments' && (options.installmentId || options.stage)) target = 'collection';
+  if (target === 'collection' && !(options.installmentId || options.stage)) target = 'payments';
+  return target || 'overview';
+}
+
+function url(id, target = 'overview', context = {}) {
+  if (!id) {
+    const destination = target==='funds' && context.tab==='payments' ? 'payments' : has(destinations, target) && destinations[target];
+    const args=[destination&&'destination='+destination,context.filter&&'filter='+encodeURIComponent(context.filter),context.tag&&'tag='+encodeURIComponent(context.tag)].filter(Boolean);
+    return list + (args.length ? '?' + args.join('&') : '');
+  }
+  const query = contextKeys.filter(key => context[key] || (objectKeys.includes(key) && has(context,key) && context[key]==='')).map(key => '&' + key + '=' + encodeURIComponent(context[key])).join('');
+  return record + '?view=' + encodeURIComponent(target) + '&id=' + encodeURIComponent(id) + query;
+}
+
+const notices = {
+  noNode:'本项目暂无可查阅的施工节点，请查看施工计划。',
+  node:'原施工节点缺失、已停用或已变化，请重新选择。',
+  material:'原材料或计划已变化，请从本项目重新选择。',
+  installment:'原合同期次缺少可核对的编号或已变化，请重新选择。'
+};
+function unavailable(kind, parent, nodeId) {
+  return Object.assign(Error(notices[kind]), {kind, parent, nodeId});
+}
+function fallbackUrl(id, {parent,kind,nodeId}, entry) {
+  const {tab,filter,tag}=entry;
+  return url(id,parent,{tab,filter,tag,nodeId,notice:kind});
+}
+
+// Resolve every supplied identifier against this project's authorized response.
+function item(options, target, bundle) {
+  const P=require('../../utils/platform-engineering');
+  // 历史项目列表「验收」和「现场」只带工程号；带空值的节点参数仍代表一次明确定位。
+  if(target==='node' && !has(options,'nodeId') && options.focus!=='record'){
+    const nodes=(bundle.detail.nodes||[]).filter(node=>node.id && P.activeNode(node) && node.milestone!=='START');
+    const current=nodes.find(node=>node.status!=='DONE')||nodes[nodes.length-1];
+    if(!current)throw unavailable('noNode','project');
+    return {nodeId:String(current.id)};
+  }
+  const nodeRequired=['node','delay','funding'].includes(target);
+  const nodeScoped=nodeRequired || (['material','materials','project','start'].includes(target) && has(options,'nodeId'));
+  let nodeId='';
+  if (nodeScoped) {
+    const node=(bundle.detail.nodes||[]).find(row=>options.nodeId && String(row.id)===options.nodeId);
+    const parent=target==='funding'?'payments':['materials','material'].includes(target)?'materials':'project';
+    if(!node || !P.activeNode(node)
+      || (target==='start' && node.milestone!=='START'))throw unavailable('node',parent);
+    nodeId=String(node.id);
+  }
+  if (['material','materials'].includes(target) && materialKeys.some(key=>has(options,key) && !options[key]))throw unavailable('material','materials',nodeId||undefined);
+  if (['collection','payments'].includes(target) && has(options,'installmentId') && !options.installmentId)throw unavailable('installment','payments');
+  if (target === 'material' && (options.materialId || options.homeSupply || options.planId)) {
+    for (const plan of bundle.materials?.plans || []) {
+      if (P.cancelledMaterialPlan(plan) || !plan.materialPlanId) continue;
+      if (options.planId && String(plan.materialPlanId) !== options.planId) continue;
+      if (nodeId && String(plan.nodeId || plan.lines?.[0]?.nodeId || '') !== nodeId) continue;
+      if (!options.materialId && !options.homeSupply) return {planId:String(plan.materialPlanId)};
+      const line = (plan.lines || []).find(row => !row.cancelled && (!options.materialId || String(row.materialId) === options.materialId)
+        && (!options.homeSupply || String(row.supplyId) === options.homeSupply));
+      if (line?.materialId) return {planId:String(plan.materialPlanId), materialId:String(line.materialId), supplyId:String(line.supplyId || '')};
+    }
+    throw unavailable('material','materials',nodeId||undefined);
+  }
+  if (target === 'collection') {
+    const rows=P.stagesView(bundle.collections?.stages);
+    const matches=rows.filter(row=>(!options.installmentId||row.stageId===options.installmentId)
+      && (!options.stage||row.key===options.stage||row.stage===options.stage));
+    if(!(options.stage||options.installmentId)||matches.length!==1)throw unavailable('installment','payments');
+    const row=matches[0];
+    if(!row.key || rows.some(other=>other!==row && (other.key===row.key || row.stageId && row.stageId===other.stageId)))throw unavailable('installment','payments');
+    return {stage:row.key,installmentId:row.stageId,readOnly:!row.stageId};
+  }
+  return nodeId ? {nodeId} : {};
+}
+
+function summary(data) {
+  const {p, next} = data;
+  const nodes = data.nodeRows || [];
+  const current = nodes.find(node => node.active!==false && node.status !== '已完成');
+  const archived = p.archived || p.statusRaw === 'ARCHIVED';
+  const delivered = !!p.delivery || p.statusRaw === 'DELIVERED';
+  const closureTab = archived || p.settlement ? 'archive' : delivered ? 'settlement' : 'delivery';
+  let heading = current?.name || (nodes.length ? '施工节点已完成' : '暂无施工节点');
+  let action;
+  if (archived) {
+    heading = '工程已归档';
+    action = {title:'查看档案', url:url(p.id, 'closure', {tab:'archive'})};
+  } else if (delivered || p.statusRaw === 'READY_DELIVER') {
+    heading = p.settlement ? '已结算，待归档' : delivered ? '已交付，待结算' : '待交付';
+    if (data.own) action = {title:p.settlement ? '办理归档' : delivered ? '办理结算' : '登记交付', url:url(p.id, 'closure', {tab:closureTab})};
+  } else if (p.statusRaw === 'PENDING_START') {
+    heading = p.recordFlow?.prepared ? '开工准备已记录' : '待开工准备';
+    if (data.own) action = next;
+  } else if (p.statusRaw === 'IN_PROGRESS' && data.own && p.actualStart && current && current.milestone !== 'start') {
+    action = {title:'记现场', url:url(p.id, 'progress', {tab:'site', nodeId:current.id, focus:'record'})};
+  }
+  if (!action) {
+    action = delivered || p.statusRaw === 'READY_DELIVER'
+      ? {title:'查看交付记录', url:url(p.id, 'closure', {tab:closureTab})}
+      : {title:'查看施工计划', url:url(p.id, 'progress')};
+  }
+  const pendingMaterials=(data.plans||[]).reduce((count,plan)=>count+plan.lines.filter(line=>!line.cancelled&&Number(line.remainingQty)>0).length,0);
+  const entries = [
+    ['进度与现场', 'calendar', 'progress', current?.name || '施工节点与记录'],
+    ['材料与款项', 'material', 'funds', pendingMaterials ? pendingMaterials+' 项待到货' : '材料与项目款项'],
+    ['项目资料', 'folder', 'documents', '合同、图纸与交底'],
+    ['交付与结算', 'inspection', 'closure', heading === '待交付' || delivered || archived ? heading : '交付记录']
+  ].map(([label,icon,target,note]) => ({label,note,icon:'/pages/engineering/assets/'+icon+'.png',
+    url:url(p.id, target, target === 'closure' ? {tab:closureTab} : {})}));
+  return {heading, action, entries, archived};
+}
+
+module.exports = {url, view, item, summary, fallbackUrl, notices};

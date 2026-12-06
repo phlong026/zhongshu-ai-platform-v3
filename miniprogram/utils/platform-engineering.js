@@ -64,9 +64,13 @@ function startPlanReady(nodes) {
 }
 
 /** 节点视图（含 TOPPING 里程碑标记与日期归一；record 页 nodeRows 形状） */
+function activeNode(node) {
+  return node.active !== false && node.enabled !== false && !node.cancelled && !node.deleted
+    && ['PENDING','IN_PROGRESS','DONE'].includes(node.status);
+}
 function nodeRows(nodes) {
   return (nodes || []).map(n => ({
-    id: String(n.id), nodeIndex: n.nodeIndex, name: n.name,
+    id: String(n.id), active:activeNode(n), nodeIndex: n.nodeIndex, name: n.name,
     start: dateOf(n.startDate), end: dateOf(n.endDate),
     status: nodeStatusView(n.status), milestone: n.milestone === 'TOPPING' ? 'topping' : n.milestone === 'START' ? 'start' : '',
     baselineEnd:dateOf(n.baselineEndDate),deviationDays:n.deviationDays,delayReason:n.delayReason||'',delayOwnerUserId:String(n.delayOwnerUserId||''),delayOwnerName:n.delayOwnerUserId?n.delayOwnerName||'':'',recoveryDate:dateOf(n.recoveryDate),recoveryAction:n.recoveryAction||'',delayHistory:parseJsonList(n.delayHistory),
@@ -86,7 +90,7 @@ function stagesView(stages, urlOf) {
   return (stages || []).map(s => {
     const expected = centsText(s.expectedCents), confirmed = centsText(s.confirmedCents), remaining = centsText(s.remainingCents);
     return {
-      stage: STAGE_URL[s.stage] || String(s.stage || ''), key: String(s.stage || ''), trigger: s.trigger, waitingForWork: !!s.waitingForWork, stageId: s.stageId ? String(s.stageId) : '',
+      stage: STAGE_URL[s.stage] || String(s.stage || ''), key: String(s.stage || ''), trigger: s.trigger, waitingForWork: !!s.waitingForWork, stageId: s.stageId && (typeof s.stageId==='string' || Number.isSafeInteger(s.stageId)) ? String(s.stageId) : '', planVersion: s.planVersion,
       name: s.label || STAGE_NAME[s.stage] || s.stage,
       expected, confirmed, remaining, due: dateOf(s.due),
       expectedText: expected, confirmedText: confirmed, remainingText: remaining,
@@ -99,12 +103,15 @@ function stagesView(stages, urlOf) {
 }
 
 /** 材料计划单汇总视图（到货/付款派生态 → 蓝本中文） */
+function cancelledMaterialPlan(plan) {
+  return plan.cancelled===true || plan.arrival==='已取消';
+}
 function plansView(summary) {
   return (summary && summary.plans || []).map(planRow => ({
     id: String(planRow.materialPlanId), nodeId: String(planRow.nodeId || (planRow.lines || [])[0]?.nodeId || ''), due: '',
     // R2 P1-3：供应事项 id（行级 lines[].supplyId 聚合——arrival 提交路径 /supplies/{supplyId}/arrival）
     supplyId: (planRow.lines || []).map(l => l.supplyId).filter(Boolean)[0] || null,
-    arrival: planRow.arrival, payment: paymentText(planRow),
+    arrival: planRow.arrival, cancelled:cancelledMaterialPlan(planRow), payment: paymentText(planRow),
     known: (planRow.lines || []).filter(l => !l.cancelled).every(l => l.totalCents > 0), complete: planRow.arrival === '已验收齐全',
     total: planRow.totalCents || 0, paid: planRow.paidCents || 0,
     remaining: planRow.remainingCents || 0,
@@ -120,7 +127,7 @@ function plansView(summary) {
       payableId: l.payableId ? String(l.payableId) : '',
       receipts: l.receipts || [],
       // 对照版按仍有效的付款事实锁定，退款净额为零不解锁；缺投影时关闭编辑。
-      locked: l.termsLocked !== false,
+      locked: !!l.cancelled || l.termsLocked !== false,
       termsEditable: l.termsLocked === false && !l.cancelled && !!l.supplyId
     }))
   }));
@@ -182,7 +189,7 @@ function projectView(detail) {
     phone: detail.phone || '', area: detail.area, floors: detail.floors,
     sourceType: detail.sourceType, parentProjectId: detail.parentProjectId==null?'':String(detail.parentProjectId), drawingVersion: detail.drawingVersion || '',
     managerId: detail.managerUserId, manager: detail.managerName || (detail.managerUserId ? '已指派工程人员' : '待指派'),
-    archived: !!closure.archivedAt, delivery: closure.deliveredAt ? {
+    archived: detail.status === 'ARCHIVED' || !!closure.archivedAt, delivery: closure.deliveredAt ? {
       date: dateOf(closure.deliveredAt), recipient: closure.recipient || '', note: closure.deliverNote || '',
       // M09-T02 批次#37：签收凭据真实可读——交付/业主签收 assetId（授权查看数据源）
       fileAssetId: closure.fileAssetId || null, ownerAssetId: closure.ownerAssetId || null
@@ -211,8 +218,8 @@ function projectView(detail) {
 }
 
 module.exports = {
-  api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, nodeStatusView,
-  stagesView, plansView, settleView, errorText, projectView,
+  api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
+  stagesView, plansView, cancelledMaterialPlan, settleView, errorText, projectView,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady,
   idemFingerprint
 };
@@ -402,6 +409,7 @@ async function perform(action, id, form, node, key, batchExpected) {
       return api.collections.register(id, {
         stage: ({start:'SIGN_AFTER',base:'BASE_DONE',topping:'CAP_DONE'})[f.stage] || f.stage,
         amount: yuan(f, 'amount', '收款金额'),
+        ...(f.stageId?{stageId:f.stageId,planVersion:f.planVersion}:{}),
         transactionNo: String(f.transaction || '').trim(), occurredAt: dateStr,
         // R2 P1-2：收款凭据走 FIN_VOUCHER 通道（finance 岗在 FIN 白名单内；ENG 类通道签票即 403）
         fileAssetId: await uploadVoucher(f.file && f.file.path, 'FIN_VOUCHER')
@@ -574,10 +582,11 @@ function recordView(bundle, ctx) {
   const base = '/pages/build/record/index?id=' + encodeURIComponent(String(d.id)) + '&view=';
   const p = data.p;
   const nodes = p.plan.nodes;
+  const materialNodes = nodes.filter(n => n.active && n.milestone!=='start' && n.status!=='已完成');
   const materialNodeId = data.plans.find(r => r.id === String(opts.planId || ''))?.nodeId;
-  const node = (view === 'start' && nodes.find(n => n.milestone === 'start'))
-    || ((opts.nodeId || materialNodeId) && nodes.find(n => n.id === String(opts.nodeId || materialNodeId)))
-    || nodes.find(n => n.status !== '已完成') || nodes[nodes.length - 1] || null;
+  const node = ((opts.nodeId || materialNodeId) && nodes.find(n => n.id === String(opts.nodeId || materialNodeId)))
+    || (view === 'start' && nodes.find(n => n.milestone === 'start'))
+    || nodes.find(n => n.active && n.status !== '已完成') || nodes[nodes.length - 1] || null;
   if(opts.nodeId&&['node','delay'].includes(view)&&node?.id!==String(opts.nodeId))throw Error('原施工节点已变化，请返回刷新');
   if(node?.delayOwnerUserId&&!node.delayOwnerName)
     node.delayOwnerName=(opts.handlers||[]).find(h=>String(h.id)===node.delayOwnerUserId)?.name||node.delayOwnerUserId;
@@ -621,7 +630,7 @@ function recordView(bundle, ctx) {
         .map(l => ({ id: String(l.supplyId), label: l.name + ' · 余 ' + l.remainingQty + l.unit })),
       supplyId: null, supplyLabel: '', // R5 P1-1：WXML 禁方法调用——label 预计算（wcc find() 编译失败教训）
       date: form.date || today, note: '', file: null, files: [],
-      nodeId: (view==='materials'&&node?.milestone==='start'?nodes.find(n=>n.milestone!=='start'):node)?.id, nodes: nodes.map(n => ({ ...n })),
+      nodeId: (view==='materials' && !opts.nodeId ? materialNodes[0] : node)?.id, nodes: nodes.map(n => ({ ...n })),
       lines: [{ name: '', spec: '', quantity: '', unit: '包' }], due: form.due || today,
       stage, transaction: '', amount: '', total: '', first: '', receiver: '', recipient: '',
       adjustReason: '', correctId: '', correctActual: '', correctReason: '',
@@ -682,7 +691,7 @@ function recordView(bundle, ctx) {
     }
   } else if (view === 'node' && node && node.milestone !== 'start') {
     // R1 P1-4：节点完成/更正/重开恢复（own；完成态切换表单）
-    if (own && !archived && !delivery && p.actualStart && node.status !== '已完成' && nodes.find(n=>n.status!=='已完成')?.id===node.id) {
+    if (own && !archived && !delivery && p.actualStart && node.status !== '已完成' && nodes.find(n=>n.active && n.status!=='已完成')?.id===node.id) {
       fields = [viewField('date', '节点完成日期', 'date'), viewField('note', '节点完成情况', 'textarea'),
         viewField('file', '节点完成凭据（jpg/png/pdf）', 'file')];
       // R2 P1-4：现场记录创建恢复（多张照片，perform site→api.site.create）
@@ -715,10 +724,10 @@ function recordView(bundle, ctx) {
   } else if (view === 'material' && plan) {
     form.planId = plan.id;
     const previousLines = form.lines || [];
-    form.lines = plan.lines.map(l => ({ ...(previousLines.find(old => old.id === l.id) || {}), id: l.id, supplyId: l.supplyId, name: l.name, spec: l.spec || '', unit: l.unit,
+    form.lines = plan.lines.filter(l=>!l.cancelled).map(l => ({ ...(previousLines.find(old => old.id === l.id) || {}), id: l.id, supplyId: l.supplyId, name: l.name, spec: l.spec || '', unit: l.unit,
       quantity: l.quantity, received: l.received, remaining: l.remaining, cancelled: !!l.cancelled,
       locked: l.locked, termsLocked: !l.termsEditable, supplier: (previousLines.find(old => old.id === l.id) || {}).supplier || l.supplier || '', actual: '', adjust: '' }));
-    if (own && !delivery && plan.arrival !== '已验收齐全' && plan.arrival !== '已取消') {
+    if (own && !delivery && plan.arrival !== '已验收齐全' && !plan.cancelled) {
       // R1 P1-4/R4 P1-2/R5 P1-2：确认到货恢复——供应事项显式选定（选项每次刷新；
       // 用户已选仍有效则保留，余量归零行落选后回落首项——刷新不再指回首行）
       // R5 P1-2：选项每次刷新（最新余量——落选行退出；用户已选仍有效则保留）
@@ -766,7 +775,7 @@ function recordView(bundle, ctx) {
     }
   }
 
-  const current = nodes.find(n => n.status !== '已完成');
+  const current = nodes.find(n => n.active && n.status !== '已完成');
   const links = [['项目记录与计划', 'project'], ['项目资料', 'documents'], ['材料计划', 'materials'], ['项目收付款', 'payments'],
     ['交付与归档', delivery ? 'archive' : 'delivery'], ...(delivery ? [['项目结算', 'settlement']] : [])]
     .map(([label, v]) => ({ label, url: base + v }));
@@ -782,7 +791,7 @@ function recordView(bundle, ctx) {
   return {
     p, form, fields, actions, fileNames: {},
     // M07-T02：期次行补 collection 跳转（BASE_DONE 收款入口；stage 已是 STAGE_URL 归一值 start/base/topping）
-    installments: data.installments.map(i => ({ ...i, url: i.stage === 'tail' && financeRole ? '/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '') : base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) })),
+    installments: data.installments.map(i => ({ ...i, url: i.stage === 'tail' && financeRole ? '/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '') : base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId?'&installmentId='+encodeURIComponent(i.stageId):'') })),
     plans: view === 'materials' && opts.nodeId ? plans.filter(r=>r.nodeId===String(opts.nodeId)) : plans, settle: data.settle,
     // R2 P1-4：现场记录透出（后端 detail.siteRecords——JSONB 文本解析；site-correct 更正入口数据源）
     siteRecords: (d.siteRecords || []).filter(r => String(r.node_id) === String((node && node.id) || '')).map(r => {
@@ -816,7 +825,7 @@ function recordView(bundle, ctx) {
       ...nodes.filter(n=>n.status==='已完成').map(n=>({id:'node-'+n.id,title:n.name+'已完成',time:n.completedAt,by:actor(n.milestone==='start'?'eng-start':'eng-node-complete:'+n.id)})),
       ...(delivery?[{id:'deliver',title:'工程已交付 · '+delivery.recipient,time:delivery.date,by:actor('eng-deliver')}]:[]),
       ...(settlement?[{id:'settle',title:'项目已确认结算',time:settlement.date,by:actor('eng-settle')}]:[]),
-      ...(archived?[{id:'archive',title:'项目资料已归档',time:dateOf(d.closure.archivedAt),by:actor('eng-archive')}]:[])
+      ...(archived?[{id:'archive',title:'项目资料已归档',time:dateOf(d.closure?.archivedAt),by:actor('eng-archive')}]:[])
     ],
     nodeRows:nodes.map(n=>({...n,url:base+(n.milestone==='start'?'start':'node&nodeId='+encodeURIComponent(n.id)),delayUrl:base+'delay&nodeId='+encodeURIComponent(n.id)})),
     cameraUrl:base+'cameras',delayUrl:node?base+'delay&nodeId='+encodeURIComponent(node.id):'',
@@ -831,7 +840,7 @@ function recordView(bundle, ctx) {
     nodeMoney:node?(()=>{const rows=plans.filter(r=>r.nodeId===node.id),sum=k=>rows.reduce((n,r)=>n+Number(r[k]||0),0);return{known:rows.every(r=>r.known),plannedText:centsText(sum('total')),committedText:centsText(sum('total')),paidText:centsText(sum('paid')),remainingText:centsText(sum('remaining')),expenses:[]};})():null,
     inspections,nodeEvidenceOptions,
     nodeEvidenceIndex:Math.max(0,nodeEvidenceOptions.findIndex(option=>option.recordId===(form.nodeRecordId||'')&&option.assetId===(form.nodeReplaceAssetId||''))),
-    arrivals:(plan?.lines||[]).flatMap(l=>(l.receipts||[]).map(r=>({id:String(r.id),materialName:l.name,unit:l.unit,date:dateOf(r.occurredAt),actual:r.actualQuantity,note:r.transactionNo||'',qualityText:r.qualified?'合格实收':'实收待质检处理',file:r.fileAssetId?{assetId:String(r.fileAssetId)}:null,corrections:parseJsonList(r.corrections),canCorrect:own&&!delivery&&!!r.id}))),
+    arrivals:(plan?.lines||[]).flatMap(l=>(l.receipts||[]).map(r=>({id:String(r.id),materialName:l.name,unit:l.unit,date:dateOf(r.occurredAt),actual:r.actualQuantity,note:r.transactionNo||'',qualityText:r.qualified?'合格实收':'实收待质检处理',file:r.fileAssetId?{assetId:String(r.fileAssetId)}:null,corrections:parseJsonList(r.corrections),canCorrect:own&&!delivery&&!plan.cancelled&&!l.cancelled&&!!r.id}))),
     pending:own&&!archived?[
       ...(!delivery?nodes.filter(n=>n.status!=='已完成'&&n.deviationDays>0).map(n=>({id:'delay-'+n.id,title:n.name+'延期'+n.deviationDays+'天',status:n.delayOwnerName,url:base+'delay&nodeId='+encodeURIComponent(n.id)})):[]),
       ...(next?[{id:'next',title:next.title,url:next.url}]:[]),
@@ -841,8 +850,8 @@ function recordView(bundle, ctx) {
     ]:[],waiting:[],engineers:[],engineerIndex:0,templates:[],templateIndex:0,
     links, next,
     node: node || null, plan: plan || null,
-    materialNodes:nodes.filter(n=>n.milestone!=='start'),
-    nodeIndex: Math.max(0, (view==='materials'?nodes.filter(n=>n.milestone!=='start'):nodes).findIndex(n => n.id === (form.nodeId || (node && node.id)))),
+    materialNodes,
+    nodeIndex: Math.max(0, (view==='materials'?materialNodes:nodes).findIndex(n => n.id === (form.nodeId || (node && node.id)))),
     nodeMaterialUrl: node ? base + 'materials&nodeId=' + encodeURIComponent(node.id) : '',
     nodeFundingUrl: node ? base + 'funding&nodeId=' + encodeURIComponent(node.id) : '',
     nodeRecordUrl: node ? base + 'node&nodeId=' + encodeURIComponent(node.id) : '',
@@ -853,8 +862,8 @@ function recordView(bundle, ctx) {
     stage, stageText: p.stageText, partLabel: part?.name || (stage === 'base' ? '基础完成后期款'
       : stage === 'topping' ? '封顶后期款' : stage === 'tail' ? '交付尾款' : '签约后期款'),
     own, canPay: false, finance: financeRole,
-    canAdjust: own && !delivery && !!plan,
-    canTerms: (opts.termsRole == null ? financeRole : !!opts.termsRole) && !archived && !!plan && plan.lines.some(l => l.termsEditable),
+    canAdjust: own && !delivery && !!plan && !plan.cancelled && plan.lines.some(line=>!line.locked),
+    canTerms: (opts.termsRole == null ? financeRole : !!opts.termsRole) && !archived && !!plan && !plan.cancelled && plan.lines.some(l => l.termsEditable),
     termsLocked: !!plan && !plan.lines.some(l => l.termsEditable),
     canCorrectNode: actions.some(action => action.action === 'node-correct'),
     canReopen: actions.some(action => action.action === 'node-reopen'),

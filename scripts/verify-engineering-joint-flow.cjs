@@ -231,7 +231,7 @@ test('legacy project links preserve their destination through login and a failed
   const urls = [];
   vm.runInNewContext(fs.readFileSync('miniprogram/pages/build/index.js', 'utf8'), {
     Page: (p) => (page = { ...p, setData(patch) { Object.assign(this.data, patch); } }),
-    require: (name) => name.endsWith('/page-navigation') ? { home: () => homeCalls++ } : { online: () => online },
+    require: (name) => name === './project-home' ? require('../miniprogram/pages/build/project-home') : name.endsWith('/page-navigation') ? { home: () => homeCalls++ } : { online: () => online },
     wx: { redirectTo: (o) => { urls.push(o.url); if (failNext) { failNext = false; o.fail(); } } }
   });
   page.onLoad({ view: 'projects' });

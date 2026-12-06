@@ -18,7 +18,7 @@ function fixture(file,P){
   });
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../miniprogram',file),'utf8'),{
     Page:x=>{spec=x;},module:mod,wx,
-    require:name=>name==='./manager-transfer'?transfer.exports:name==='../payment-plan'?{read:async()=>undefined,apply:()=>{}}:name.endsWith('/workspace-scope')?()=>String(post)+':'+gen:name.endsWith('/platform-engineering')?P:name.endsWith('/api/franchise/engineering')?{cameras:{list:async()=>[],playback:(...args)=>P.playback(...args)},progress:{handlers:async()=>[]}}:name.endsWith('/api/http')?http:name.endsWith('/api/auth')?auth:name.endsWith('/organization')?org:name.endsWith('/access')?{context:()=>({}),isBoss:()=>false}:name.endsWith('/view-container')?{makeFormHandlers:()=>({})}:name.endsWith('/account')?{localDate:()=> '2026-11-15'}:name.endsWith('/sample-files')?{release:()=>true}:{},
+    require:name=>name==='../project-home'?require('../miniprogram/pages/build/project-home'):name==='./manager-transfer'?transfer.exports:name==='../payment-plan'?{read:async()=>undefined,apply:()=>{}}:name.endsWith('/workspace-scope')?()=>String(post)+':'+gen:name.endsWith('/platform-engineering')?P:name.endsWith('/api/franchise/engineering')?{cameras:{list:async()=>[],playback:(...args)=>P.playback(...args)},progress:{handlers:async()=>[]}}:name.endsWith('/api/http')?http:name.endsWith('/api/auth')?auth:name.endsWith('/organization')?org:name.endsWith('/access')?{context:()=>({}),isBoss:()=>false}:name.endsWith('/view-container')?{makeFormHandlers:()=>({})}:name.endsWith('/account')?{localDate:()=> '2026-11-15'}:name.endsWith('/sample-files')?{release:()=>true}:{},
     getApp:()=>({globalData:{}}),Date,Math,Promise
   });
   spec=spec||mod.exports;
@@ -85,7 +85,7 @@ test('role changes collapse expanded history and close the previous schedule edi
 test('progress preview follows current work, keeps every row and shows latest events first',async()=>{
   const rows=Array.from({length:13},(_,i)=>({id:String(i),status:i<8?'已完成':'待开工'}));
   const events=[{id:'handover'},{id:'start'},{id:'delivery'},{id:'archive'}];
-  const P={loadProject:async()=>({}),recordView:()=>({p:{id:'1'},nodeRows:rows,events,paceDone:8}),errorText:e=>e.message};
+  const P={loadProject:async()=>({detail:{id:'1'}}),recordView:()=>({p:{id:'1'},nodeRows:rows,events,paceDone:8}),errorText:e=>e.message};
   const f=fixture('pages/build/record/index.js',P);f.page.id='1';await f.page.refreshOnline();
   assert.equal(f.page.data.nodeRows.length,13);
   assert.equal(f.page.data.nodeRows.filter(n=>n.preview).map(n=>n.id).join(','),'8,9,10');
