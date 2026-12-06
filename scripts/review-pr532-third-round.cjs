@@ -135,6 +135,13 @@ test('保存成功一条，成功后应退出待确认态并容许下一条',asy
   assert.deepEqual(current().data.siteRecords.map(row=>row.id),['8000']);
   assert.deepEqual({state:current().data.siteSaveState, save:!!await screen.$(saveSelector)},
     {state:'',save:true});
+  assert.deepEqual({note:current().data.form.note,file:current().data.form.file,files:current().data.form.files},
+    {note:'',file:null,files:[]});
+  await submit(screen);
+  assert.equal(f.commands.length,1);
+  await draft(screen,'下一条现场');await submit(screen);
+  assert.equal(f.ledger.size,2);
+  assert.equal(f.commands[1].body.note,'下一条现场');
 });
 
 test('同身份关闭重进应自动核对或保留旧票入口，不能重新产生新单',async()=>{
@@ -166,12 +173,15 @@ test('同页未知回执真实核对按钮重发原键原载荷，且不再上�
   const retry=await screen.$(retrySelector);
   assert.ok(retry);
   assert.equal(await screen.$(saveSelector),null);
+  assert.equal(current().data.form.note,'隔离现场');
   f.mode='saved';
   await retry.tap();await flush();
   assert.deepEqual(f.commands,[start,start]);
   assert.equal(f.ledger.size,1);
   assert.deepEqual(f.uploads,['PUT']);
   assert.deepEqual(current().data.siteRecords.map(row=>row.id),['8000']);
+  assert.deepEqual({note:current().data.form.note,file:current().data.form.file,files:current().data.form.files},
+    {note:'',file:null,files:[]});
 });
 
 test('已交付且现场入口变只读，未决票不得继续提交',async()=>{

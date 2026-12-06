@@ -132,6 +132,13 @@ function reconcile(page, data, detail, http) {
   const records = Array.isArray(data.siteRecords) ? data.siteRecords : [];
   if (!ticket || ticket.authorization !== authorization(http)) return;
   ticket.pendingRead = false;
+  const authoritativeRow = authoritativeReadback(ticket, records, page.id);
+  const confirm = () => {
+    entries.delete(ticket.scope);
+    page.__siteContext = '';
+    Object.assign(data.form, { note: '', file: null, files: [] });
+    delete data.fileNames.file;
+  };
   if (ticket.state === 'saved') {
     const authoritative = ticket.recordId != null && String(ticket.recordId) !== '' ? String(ticket.recordId) : '';
     const receiptRow = authoritative ? authoritativeReceiptRow(ticket, page.id) : null;
@@ -152,29 +159,19 @@ function reconcile(page, data, detail, http) {
         canCorrect: data.own && !data.p?.delivery
       }];
     }
-    if (receiptRow || (authoritative && authoritativeReadback(ticket, records, page.id))) {
-      entries.delete(ticket.scope);
-      page.__siteContext = '';
+    if (receiptRow || authoritativeRow || !authoritative) {
+      confirm();
       return;
     }
-    if (authoritative && !authoritativeReadback(ticket, records, page.id)) {
-      ticket.state = 'unknown';
-      ticket.error = '现场记录待核对，请使用原记录重试';
-      lockView(data, ticket);
-      data.error = ticket.error;
-      return;
-    }
-    if (!authoritative) {
-      entries.delete(ticket.scope);
-      page.__siteContext = '';
-      return;
-    }
+    ticket.state = 'unknown';
+    ticket.error = '现场记录待核对，请使用原记录重试';
+    lockView(data, ticket);
+    data.error = ticket.error;
+    return;
   }
-  const authoritativeRow = authoritativeReadback(ticket, records, page.id);
   if (ticket.state === 'unknown' && (ticket.commandReceiptConfirmed
       || (authoritativeRow && ticket.readbackResolvable && ticket.receiptRefreshed))) {
-    entries.delete(ticket.scope);
-    page.__siteContext = '';
+    confirm();
     return;
   }
   ticket.page = page;
@@ -193,8 +190,7 @@ function reconcile(page, data, detail, http) {
   const uncertain = ticket.state === 'unknown';
   if (uncertain) {
     const candidate = authoritativeRow;
-    if (candidate && !candidate.id) candidate = null;
-    if (candidate) {
+    if (candidate?.id) {
       const row = { ...candidate, uncertain: true, canCorrect: false };
       const index = records.findIndex(item => String(item.id) === String(candidate.id));
       data.siteRecords = index < 0 ? [...records, row] : records.map((item, position) => position === index ? row : item);
