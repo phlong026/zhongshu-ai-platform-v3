@@ -687,7 +687,7 @@ public class EngProjectService {
                        payload::jsonb->>'nodeId' AS node, actor_user_id AS actor
                 FROM pf_command_event WHERE domain='franchise' AND org_id=? AND aggregate_type=?
                   AND aggregate_id=? AND command IN ('eng-project-from-handover','eng-prepare','eng-start',
-                      'eng-node-complete','eng-deliver','eng-settle','eng-archive')
+                      'eng-node-start','eng-node-complete','eng-deliver','eng-settle','eng-archive')
                 ORDER BY command,COALESCE(payload::jsonb->>'nodeId',''),revision DESC
                 """,post.orgId(),AGGREGATE,projectId);
         var actorIds=actors.stream().map(r->((Number)r.get("actor")).longValue()).distinct().toList();
@@ -726,6 +726,9 @@ public class EngProjectService {
         row.put("endDate", n.getEndDate());
         row.put("status", n.getStatus());
         row.put("milestone", n.getMilestone());
+        row.put("actualStartedAt", n.getActualStartedAt());
+        row.put("baselineStartDate", n.getBaselineStartDate());
+        row.put("startDeviationDays", EngProgress.startDeviationDays(n, EngProgress.today()));
         row.put("completedAt", n.getCompletedAt());
         row.put("baselineEndDate", n.getBaselineEndDate());
         row.put("deviationDays", EngProgress.deviationDays(n, EngProgress.today()));
@@ -765,6 +768,14 @@ public class EngProjectService {
         EngGuard.requireActionAllowed(closures.selectByProject(post.orgId(), projectId), action);
         EngGuard.requireOwner(project, post.userId());
         return project;
+    }
+
+    FrEngProjectDO lockOwnedProject(PostSnapshot post, long projectId, String action) {
+        EngGuard.requireOwner(requireProject(post, projectId), post.userId());
+        FrEngProjectDO locked = projects.lockOwnedByCompany(projectId, post.orgId(), post.userId());
+        if (locked == null) throw exception(ENGINEERING_FORBIDDEN);
+        EngGuard.requireActionAllowed(closures.selectByProject(post.orgId(), projectId), action);
+        return locked;
     }
 
     /** 工程聚合版本递增（CAS 空更新仅推 revision；command_event 按聚合+revision 防重须单调） */

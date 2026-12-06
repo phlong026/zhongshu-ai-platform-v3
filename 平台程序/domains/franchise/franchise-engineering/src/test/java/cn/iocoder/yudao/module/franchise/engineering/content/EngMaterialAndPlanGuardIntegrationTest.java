@@ -985,6 +985,118 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
 
 
     @Test
+    void recordsActualNodeStartThroughControllerAndCannotReplaceIt() {
+        var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "plans", planService);
+        var today = EngProgress.today();
+        var day = today.minusDays(2);
+        long startNode = jdbc.queryForObject("SELECT id FROM fr_eng_plan_node WHERE project_id=? AND milestone='START'", Long.class, projectId);
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=?,status='IN_PROGRESS' WHERE id=?", today.minusDays(5), projectId);
+        jdbc.update("UPDATE fr_eng_plan_node SET status='DONE',completed_at=? WHERE id=?", today.minusDays(5), startNode);
+        var row = (Map<?, ?>) ((List<?>) as(engineer, () -> planService.planView(engineer, projectId)).get("nodes")).get(1);
+        assertThat(row.containsKey("actualStartedAt")).isTrue();
+        assertThat(row.get("actualStartedAt")).isNull();
+        jdbc.update("UPDATE fr_eng_plan_node SET baseline_start_date=?, baseline_end_date=? WHERE id=?",
+                day.minusDays(2), today, nodeId);
+        String key = idem();
+        var body = Map.<String,Object>of("date", day.toString());
+        java.util.function.BiFunction<Long, String, Object> submit = (node, retryKey) ->
+                controller.startNode(projectId, node, body, retryKey);
+        assertError(() -> as(engineer, () -> submit.apply(startNode, idem())),
+                cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.NODE_ACTION_INVALID);
+        var outsider = fixture.post(store.orgId(), "engineer", store.engineeringTeam());
+        assertError(() -> as(outsider, () -> submit.apply(nodeId, idem())),
+                cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.ENGINEERING_FORBIDDEN);
+        for (LocalDate invalid : List.of(today.minusDays(6), today.plusDays(1))) {
+            assertError(() -> as(engineer, () -> controller.startNode(projectId, nodeId,
+                            Map.of("date", invalid.toString()), idem())),
+                    cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.ENGINEERING_INPUT_INVALID);
+        }
+        var started = as(engineer, () -> submit.apply(nodeId, key));
+        assertThat(started).isEqualTo(as(engineer, () -> submit.apply(nodeId, key)));
+        assertError(() -> as(engineer, () -> controller.startNode(projectId, nodeId,
+                        Map.of("date", day.minusDays(1).toString()), key)),
+                IDEMPOTENCY_KEY_REUSED);
+        assertThat(jdbc.queryForObject("SELECT actual_started_at FROM fr_eng_plan_node WHERE id=?", LocalDate.class, nodeId)).isEqualTo(day);
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_plan_node WHERE id=?", String.class, nodeId))
+                .isEqualTo("IN_PROGRESS");
+        assertThat(jdbc.queryForObject("SELECT actual_start_at FROM fr_eng_project WHERE id=?", LocalDate.class, projectId)).isEqualTo(today.minusDays(5));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_command_event WHERE aggregate_id=? AND command='eng-node-start'", Long.class, projectId)).isEqualTo(1);
+        assertError(() -> as(engineer, () -> submit.apply(nodeId, idem())),
+                cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.NODE_ACTION_INVALID);
+        long asset = insertAsset("ENG_SITE_PHOTO",true,store.orgId());
+        jdbc.update("UPDATE fr_eng_material SET status='CANCELLED' WHERE id=?", materialId);
+        assertError(() -> as(engineer, () -> planService.completeNode(engineer, projectId, nodeId,
+                        new EngPlanService.NodeRecordCommand(day.minusDays(1), "先于实际开始", asset, false), idem())),
+                cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.NODE_ACTION_INVALID);
+        as(engineer, () -> planService.completeNode(engineer, projectId, nodeId,
+                new EngPlanService.NodeRecordCommand(today, "按期完成", asset, false), idem()));
+        var finished = (Map<?, ?>) ((List<?>) as(engineer, () -> planService.planView(engineer, projectId)).get("nodes")).get(1);
+        assertThat(finished.get("actualStartedAt")).isEqualTo(day);
+        assertThat(finished.get("startDeviationDays")).isEqualTo(2);
+        assertThat(finished.get("deviationDays")).isEqualTo(0);
+        as(engineer, () -> projectService.changeManager(engineer, projectId,
+                new EngProjectService.ManagerCommand(outsider.userId(), "施工接管"), idem()));
+        assertError(() -> as(engineer, () -> submit.apply(nodeId, key)),
+                cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.ENGINEERING_FORBIDDEN);
+        jdbc.update("""
+                UPDATE fr_eng_closure SET delivered_at=?, recipient='业主', file_asset_id=1,
+                    settled_at=?, archived_at=now() WHERE project_id=?
+                """, today, today, projectId);
+        assertError(() -> as(outsider, () -> submit.apply(nodeId, idem())),
+                cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.ENGINEERING_FORBIDDEN);
+    }
+
+    @Test
+    void nodeMaterialGateReturnsRealShortageAtTheController() {
+        var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "plans", planService);
+        var today = EngProgress.today();
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=?,status='IN_PROGRESS' WHERE id=?", today, projectId);
+        jdbc.update("UPDATE fr_eng_plan_node SET status='DONE',completed_at=? WHERE project_id=? AND milestone='START'", today, projectId);
+        jdbc.update("UPDATE fr_eng_material SET spec='HRB400' WHERE id=?", materialId);
+        long asset = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                new EngMaterialService.ArrivalCommand(null, new BigDecimal("10"), new BigDecimal("4"), "OK", "E09-" + supplyId, asset, today, "部分合格到货", null), idem()));
+        var response = as(engineer, () -> controller.complete(projectId, nodeId,
+                Map.of("date", today.toString(), "note", "现场验收", "fileAssetId", asset), idem()));
+        assertThat(response.getCode()).isEqualTo(1115000007);
+        var gap = (Map<?, ?>) ((List<?>) response.getData().get("blockers")).get(0);
+        assertThat(gap.get("name")).isEqualTo("螺纹钢");
+        assertThat(gap.get("spec")).isEqualTo("HRB400");
+        assertThat(gap.get("unit")).isEqualTo("吨");
+        assertThat(gap.get("nodeId")).isEqualTo(Long.toString(nodeId));
+        assertThat(gap.get("materialId")).isEqualTo(Long.toString(materialId));
+        assertThat(gap.get("supplyId")).isEqualTo(Long.toString(supplyId));
+        assertThat(new BigDecimal(gap.get("requiredQuantity").toString())).isEqualByComparingTo("10");
+        assertThat(new BigDecimal(gap.get("qualifiedQuantity").toString())).isEqualByComparingTo("4");
+        assertThat(new BigDecimal(gap.get("shortfallQuantity").toString())).isEqualByComparingTo("6");
+    }
+
+    @Test
+    void deliveryReportsUnfinishedNodesAndMaterialTogetherBeforeClosing() {
+        var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngClosureController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "closures", closuresService);
+        var today = EngProgress.today();
+        long asset = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        var body = Map.<String,Object>of("date",today.toString(),"recipient","业主","fileAssetId",asset);
+        var response = as(engineer, () -> controller.deliver(projectId, body, idem()));
+        assertThat(response.getCode()).isEqualTo(1115000009);
+        var gaps = (List<?>) response.getData().get("blockers");
+        assertThat(gaps).hasSize(3);
+        assertThat(((Map<?, ?>) gaps.get(0)).get("kind")).isEqualTo("start");
+        assertThat(((Map<?, ?>) gaps.get(1)).get("nodeId")).isEqualTo(Long.toString(nodeId));
+        assertThat(((Map<?, ?>) gaps.get(2)).get("supplyId")).isEqualTo(Long.toString(supplyId));
+        assertThat(jdbc.queryForObject("SELECT delivered_at FROM fr_eng_closure WHERE project_id=?", LocalDate.class, projectId)).isNull();
+        var outsider = fixture.post(store.orgId(), "engineer", store.engineeringTeam());
+        assertError(() -> as(outsider, () -> controller.deliver(projectId, body, idem())),
+                cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.ENGINEERING_FORBIDDEN);
+    }
+
+    @Test
     void actualNodeDatesShareBoundsForInitialCompletionAndCorrection() {
         var today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
         var startDate = today.minusDays(4);

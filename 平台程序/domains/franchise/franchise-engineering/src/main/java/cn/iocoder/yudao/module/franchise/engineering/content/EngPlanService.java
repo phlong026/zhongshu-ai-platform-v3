@@ -280,9 +280,7 @@ public class EngPlanService {
         jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(?)",Object.class,
                 cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys.lockKey(
                         new cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys.PostKeyScope("franchise",post.userId()),idempotencyKey));
-        projectService.requireOwned(post,projectId,"start");
-        projectService.projects().lockById(projectId);
-        FrEngProjectDO project = projectService.requireOwned(post, projectId, "start");
+        FrEngProjectDO project = projectService.lockOwnedProject(post, projectId, "start");
         if (cmd==null) throw exception(ENGINEERING_INPUT_INVALID,"请填写实际开工记录");
         Map<String,Object> payload=new LinkedHashMap<>();
         payload.put("projectId",projectId); payload.put("input",cmd);
@@ -327,7 +325,7 @@ public class EngPlanService {
         for (FrEngPlanNodeDO n : nodes) {
             if ("START".equals(n.getMilestone())) {
                 planNodes.updateById(new FrEngPlanNodeDO().setId(n.getId()).setStatus("DONE")
-                        .setCompletedAt(startDate).setResponsibleUserId(post.userId()));
+                        .setActualStartedAt(startDate).setCompletedAt(startDate).setResponsibleUserId(post.userId()));
                 jdbcTemplate.update("INSERT INTO fr_eng_site_record(id,company_id,project_id,node_id,occurred_at,note,completion,result,review_mode,file_asset_ids,author_user_id) VALUES(?,?,?,?,?,?,TRUE,'PASS','SINGLE_PERSON_RECORD',CAST(? AS jsonb),?)",
                         cn.hutool.core.util.IdUtil.getSnowflakeNextId(),post.orgId(),projectId,n.getId(),startDate,
                         StrUtil.blankToDefault(cmd.note(),"正式开工"),JsonList.of(cmd.fileAssetId()),post.userId());
@@ -414,7 +412,7 @@ public class EngPlanService {
     public Map<String, Object> savePlan(PostSnapshot post, long projectId,
                                         List<NodeInput> inputs, String idempotencyKey) {
         lockPlanCommandKey(post, idempotencyKey);
-        FrEngProjectDO project = projectService.requireOwned(post, projectId, "plan");
+        FrEngProjectDO project = projectService.lockOwnedProject(post, projectId, "plan");
         var legacy = planPayload(inputs);
         var payload = planCommandPayload(projectId, "eng-plan-save", legacy);
         var replayed = commands.replayed(post, idempotencyKey, payload, legacy);
@@ -504,9 +502,9 @@ public class EngPlanService {
                 continue;
             }
             // Explicit nulls keep the current rows consistent with the saved snapshot when a future range is cleared.
-            jdbcTemplate.update("UPDATE fr_eng_plan_node SET name=?,start_date=?,end_date=?,baseline_end_date=COALESCE(baseline_end_date,?) WHERE id=? AND company_id=?",
+            jdbcTemplate.update("UPDATE fr_eng_plan_node SET name=?,start_date=?,end_date=?,baseline_start_date=COALESCE(baseline_start_date,?),baseline_end_date=COALESCE(baseline_end_date,?) WHERE id=? AND company_id=?",
                     "START".equals(node.getMilestone()) ? "正式开工" : StrUtil.blankToDefault(in.name(), node.getName()),
-                    in.startDate(), in.endDate(), in.endDate(), node.getId(), post.orgId());
+                    in.startDate(), in.endDate(), in.startDate(), in.endDate(), node.getId(), post.orgId());
         }
     }
 
@@ -530,7 +528,7 @@ public class EngPlanService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> reschedule(PostSnapshot post, long projectId, RescheduleCommand cmd, String idempotencyKey) {
         lockPlanCommandKey(post, idempotencyKey);
-        FrEngProjectDO project = projectService.requireOwned(post, projectId, "reschedule");
+        FrEngProjectDO project = projectService.lockOwnedProject(post, projectId, "reschedule");
         Map<String, Object> legacy = new LinkedHashMap<>();
         legacy.put("nodeIndex", cmd.nodeIndex());
         legacy.put("newStart", cmd.newStart() == null ? null : cmd.newStart().toString());
@@ -582,13 +580,55 @@ public class EngPlanService {
         return planView(post, projectId);
     }
 
-    // ===================== 节点完成 / 撤回 / 更正 =====================
+    // ===================== 节点实际开始 / 完成 / 撤回 / 更正 =====================
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> startNode(PostSnapshot post, long projectId, long nodeId,
+                                          LocalDate supplied, String idempotencyKey) {
+        String key = commands.requireIdempotencyKey(idempotencyKey);
+        lockPlanCommandKey(post, key);
+        FrEngProjectDO project = projectService.lockOwnedProject(post, projectId, "node");
+        if (supplied == null) throw exception(ENGINEERING_INPUT_INVALID, "请选择节点实际开始日期");
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("projectId", projectId);
+        payload.put("nodeId", nodeId);
+        payload.put("date", supplied.toString());
+        var replayed = commands.replayed(post, key, payload);
+        if (replayed.isPresent()) {
+            requirePlanEvent(replayed.get(), projectId, "eng-node-start");
+            return projectService.detail(post, projectId);
+        }
+
+        var nodes = planNodes.selectByProject(post.orgId(), projectId);
+        var node = EngGuard.currentNode(nodes);
+        if (project.getActualStartAt() == null || node == null || node.getId() != nodeId
+                || "START".equals(node.getMilestone()) || node.getActualStartedAt() != null) {
+            throw exception(NODE_ACTION_INVALID);
+        }
+        LocalDate actual = EngGuard.actualDate(supplied);
+        int index = nodes.indexOf(node);
+        LocalDate previousCompletion = index > 0 ? nodes.get(index - 1).getCompletedAt() : null;
+        if (actual.isBefore(project.getActualStartAt()) || (previousCompletion != null && actual.isBefore(previousCompletion))) {
+            throw exception(ENGINEERING_INPUT_INVALID, "节点开始不能早于项目实际开工或前序节点完工");
+        }
+        boolean earlierSiteRecord = Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM fr_eng_site_record
+                    WHERE company_id=? AND project_id=? AND node_id=? AND occurred_at<?)
+                """, Boolean.class, post.orgId(), projectId, nodeId, actual));
+        if (earlierSiteRecord) throw exception(ENGINEERING_INPUT_INVALID, "节点开始不能晚于已有现场记录");
+
+        planNodes.updateById(new FrEngPlanNodeDO().setId(nodeId).setActualStartedAt(actual)
+                .setStatus(FrEngPlanNodeDO.STATUS_IN_PROGRESS));
+        commands.record(post, AGGREGATE, projectId, projectService.bumpRevision(post, project),
+                "eng-node-start", payload, key);
+        return projectService.detail(post, projectId);
+    }
 
     /** 节点完成：材料门禁 007 + completion 现场记录自动落（无收款门禁，D-8） */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> completeNode(PostSnapshot post, long projectId, long nodeId,
                                             NodeRecordCommand cmd, String idempotencyKey) {
-        FrEngProjectDO project = projectService.requireOwned(post, projectId, "node");
+        FrEngProjectDO project = projectService.lockOwnedProject(post, projectId, "node");
         List<Long> assetIds = cmd.fileAssetIds() == null
                 ? (cmd.fileAssetId() == null ? List.of() : List.of(cmd.fileAssetId())) : cmd.fileAssetIds();
         if (assetIds.isEmpty() || assetIds.size() > 9 || assetIds.stream().anyMatch(java.util.Objects::isNull)
@@ -622,9 +662,8 @@ public class EngPlanService {
         // M07-T03/I04：现场/验收凭据资产域侧校验
         for (Long assetId : assetIds) requireValidAsset(post, assetId,
                 java.util.Set.of("ENG_SITE_PHOTO", "ENG_DRAWING"), "现场验收");
-        if (!materialReadyForNode(post, projectId, nodeId)) {
-            throw exception(GATE_NOT_MET); // 本节点材料尚未合格到齐
-        }
+        var blockers = materialBlockers(post, projectId, nodeId);
+        if (!blockers.isEmpty()) throw new EngGateFailure(GATE_NOT_MET, blockers);
         // 自动验收留痕（单人记录，D-9）
         jdbcTemplate.update("INSERT INTO fr_eng_site_record (id, company_id, project_id, node_id, "
                         + "occurred_at, note, completion, result, review_mode, file_asset_ids, author_user_id, create_time) "
@@ -649,37 +688,51 @@ public class EngPlanService {
         return projectService.detail(post, projectId);
     }
 
-    boolean materialReadyForNode(PostSnapshot post, long projectId, Long nodeId) {
-        List<FrEngMaterialDO> rows = materials.selectByProject(post.orgId(), projectId);
-        if (rows.isEmpty()) {
-            return true;
+    List<Map<String, Object>> materialBlockers(PostSnapshot post, long projectId, Long nodeId) {
+        var rows = materials.selectByProject(post.orgId(), projectId).stream()
+                .filter(m -> !FrEngMaterialDO.STATUS_CANCELLED.equals(m.getStatus())
+                        && (nodeId == null || nodeId.equals(m.getNodeId()))).toList();
+        if (rows.isEmpty()) return List.of();
+
+        var bySupply = new LinkedHashMap<Long, List<FrEngSupplyReceiptDO>>();
+        for (var receipt : supplyReceipts.selectByProject(post.orgId(), projectId)) {
+            bySupply.computeIfAbsent(receipt.getSupplyId(), id -> new ArrayList<>()).add(receipt);
         }
-        List<FrEngSupplyDO> supplyRows = supplies.selectByProject(post.orgId(), projectId);
-        List<FrEngSupplyReceiptDO> receiptRows = supplyReceipts.selectByProject(post.orgId(), projectId);
-        Map<Long, List<FrEngSupplyReceiptDO>> bySupply = new LinkedHashMap<>();
-        for (FrEngSupplyReceiptDO r : receiptRows) {
-            bySupply.computeIfAbsent(r.getSupplyId(), k -> new ArrayList<>()).add(r);
+        var byMaterial = new LinkedHashMap<Long, List<FrEngSupplyDO>>();
+        for (var supply : supplies.selectByProject(post.orgId(), projectId)) {
+            byMaterial.computeIfAbsent(supply.getMaterialId(), id -> new ArrayList<>()).add(supply);
         }
-        List<EngGuard.MaterialFact> facts = new ArrayList<>();
-        for (FrEngMaterialDO m : rows) {
-            List<FrEngSupplyReceiptDO> mReceipts = new ArrayList<>();
-            for (FrEngSupplyDO s : supplyRows) {
-                if (s.getMaterialId() != null && s.getMaterialId().equals(m.getId())) {
-                    mReceipts.addAll(bySupply.getOrDefault(s.getId(), List.of()));
-                }
-            }
-            facts.add(new EngGuard.MaterialFact(m.getId(),
-                    m.getNodeId() == null ? 0 : m.getNodeId(), m.getQuantity(),
-                    FrEngMaterialDO.STATUS_CANCELLED.equals(m.getStatus()), mReceipts));
+        List<Map<String, Object>> blockers = new ArrayList<>();
+        for (var material : rows) {
+            var originalSupplies = byMaterial.getOrDefault(material.getId(), List.of());
+            var receipts = originalSupplies.stream()
+                    .flatMap(s -> bySupply.getOrDefault(s.getId(), List.of()).stream()).toList();
+            var gap = EngGuard.materialGap(material.getQuantity(), receipts);
+            if (!gap.blocked()) continue;
+            var item = new LinkedHashMap<String, Object>();
+            item.put("kind", "material");
+            item.put("materialPlanId", material.getMaterialPlanId().toString());
+            item.put("materialId", material.getId().toString());
+            item.put("nodeId", java.util.Objects.toString(material.getNodeId(), null));
+            item.put("supplyId", originalSupplies.isEmpty() ? null : originalSupplies.get(0).getId().toString());
+            item.put("name", material.getName());
+            item.put("spec", material.getSpec());
+            item.put("unit", material.getUnit());
+            item.put("requiredQuantity", material.getQuantity());
+            item.put("qualifiedQuantity", gap.qualified());
+            item.put("shortfallQuantity", gap.shortfall());
+            item.put("qualityPending", gap.qualityPending());
+            blockers.add(item);
         }
-        return EngGuard.materialReady(facts, nodeId);
+        return blockers;
     }
+
 
     /** 撤回（reopenBlock 前置链 003；验收留痕降级为普通现场记录） */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> reopenNode(PostSnapshot post, long projectId, long nodeId,
                                           String reason, String idempotencyKey) {
-        FrEngProjectDO project = projectService.requireOwned(post, projectId, "node");
+        FrEngProjectDO project = projectService.lockOwnedProject(post, projectId, "node");
         // 重放输入=落账输入（评审十三 P1-3）：nodeId+reason 两处同形
         Map<String, Object> payload = Map.of("nodeId", nodeId, "reason", StrUtil.nullToEmpty(reason));
         var replayed = commands.replayed(post, idempotencyKey, payload);
@@ -736,7 +789,9 @@ public class EngPlanService {
             return "请先撤回最近完成的节点";
         }
         if (index + 1 < nodes.size()) {
-            long nextId = nodes.get(index + 1).getId();
+            FrEngPlanNodeDO next = nodes.get(index + 1);
+            if (next.getActualStartedAt() != null) return "下一节点已实际开始，不能撤回";
+            long nextId = next.getId();
             boolean nextHasRecord = siteRecords.selectByProject(post.orgId(), projectId).stream()
                     .anyMatch(r -> r.getNodeId() != null && r.getNodeId() == nextId);
             if (nextHasRecord) {
@@ -757,7 +812,7 @@ public class EngPlanService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> correctNode(PostSnapshot post, long projectId, long nodeId,
                                            NodeCorrectCommand cmd, String idempotencyKey) {
-        FrEngProjectDO project = projectService.requireOwned(post, projectId, "node");
+        FrEngProjectDO project = projectService.lockOwnedProject(post, projectId, "node");
         // 日期、可选说明及精确换图目标共同定义本次更正，重试不能沿用同键修改凭据或原因。
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("nodeId", nodeId);
@@ -862,8 +917,15 @@ public class EngPlanService {
                 throw exception(NODE_ACTION_INVALID); // 完成日期不能早于上一节点完成日期
             }
         }
+        if (node.getActualStartedAt() != null && d.isBefore(node.getActualStartedAt())) {
+            throw exception(NODE_ACTION_INVALID);
+        }
         if (index + 1 < nodes.size()) {
-            long nextId = nodes.get(index + 1).getId();
+            FrEngPlanNodeDO next = nodes.get(index + 1);
+            if (next.getActualStartedAt() != null && d.isAfter(next.getActualStartedAt())) {
+                throw exception(NODE_ACTION_INVALID);
+            }
+            long nextId = next.getId();
             LocalDate nextFirst = siteRecords.selectByProject(post.orgId(), project.getId()).stream()
                     .filter(r -> r.getNodeId() != null && r.getNodeId() == nextId)
                     .map(FrEngSiteRecordDO::getOccurredAt).filter(java.util.Objects::nonNull)

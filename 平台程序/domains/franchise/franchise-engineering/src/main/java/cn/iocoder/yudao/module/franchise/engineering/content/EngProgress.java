@@ -20,6 +20,15 @@ public final class EngProgress {
         int days = (int) ChronoUnit.DAYS.between(end, actual);
         return done ? days : Math.max(0, days);
     }
+    static Integer startDeviationDays(FrEngPlanNodeDO node, LocalDate today) {
+        LocalDate baseline = node.getBaselineStartDate();
+        if (baseline == null) return null;
+        LocalDate actual = node.getActualStartedAt();
+        if (actual != null) return (int) ChronoUnit.DAYS.between(baseline, actual);
+        if (FrEngPlanNodeDO.STATUS_DONE.equals(node.getStatus())) return null;
+        return (int) Math.max(0, ChronoUnit.DAYS.between(baseline, today));
+    }
+
     public static boolean overdue(FrEngPlanNodeDO node, LocalDate today) {
         Integer days = deviationDays(node, today);
         return !"DONE".equals(node.getStatus()) && days != null && days > 0;

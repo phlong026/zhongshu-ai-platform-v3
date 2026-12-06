@@ -432,7 +432,7 @@ public class EngCollectionService {
         return planNodes.selectByProject(post.orgId(), projectId);
     }
 
-    private static boolean canViewProjectAmounts(PostSnapshot post,FrEngProjectDO project) {
+    static boolean canViewProjectAmounts(PostSnapshot post,FrEngProjectDO project) {
         return EngProjectService.isFinanceOrAbove(post) || (java.util.Set.of("engineer","project-manager").contains(post.roleCode())
                 && (java.util.Objects.equals(project.getManagerUserId(),post.userId())
                 || java.util.Objects.equals(project.getAssignedEngineerUserId(),post.userId())));
