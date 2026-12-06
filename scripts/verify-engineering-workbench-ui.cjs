@@ -280,6 +280,8 @@ for (const role of ['boss', 'finance']) {
     const page = current();
     assert.equal(page.data.materialRows[0].projectId, rows[0].id);
     assert.equal(page.data.workspaceView, 'materials');
+    const view = await h.runtime.currentPage();
+    assert.ok(await view.$('brand-header[back="true"]'));
     assert.equal(page.switchWorkspaceTab({key: 'engineering', index: 2}), false);
     if (role === 'finance') assert.equal(page.data.canCreate, false);
     else assert.equal(page.data.readOnly, true);

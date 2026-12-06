@@ -1,5 +1,5 @@
 <view wx:if="{{materialsMounted}}" hidden="{{workspaceView!=='materials'}}" class="page engineering-desk materials-page {{workspaceView!=='materials'?'workspace-hidden':''}}">
-  <brand-header title="材料" divider="{{true}}"/>
+  <brand-header title="材料" divider="{{true}}" back="{{!workspaceEnabled}}"/>
   <view class="eng-content">
     <input class="eng-search" type="text" confirm-type="search" placeholder="搜索工程或材料" value="{{materialKeyword}}" bindconfirm="searchMaterials"/>
     <button wx:if="{{materialProjectFilter}}" class="eng-link" bindtap="clearMaterialFilter">{{materialProjectFilter}}工程 · 清除筛选</button>
