@@ -103,6 +103,14 @@ function summary(data) {
   const current = nodes.find(node => node.active!==false && node.status !== '已完成');
   const archived = p.archived || p.statusRaw === 'ARCHIVED';
   const delivered = !!p.delivery || p.statusRaw === 'DELIVERED';
+  const overdue = archived || delivered ? [] : nodes.filter(node =>
+    node.active !== false && /^-?[1-9]\d*$/.test(String(node.id)) && node.status !== '已完成' && Number(node.deviationDays) > 0);
+  const firstOverdue = overdue[0];
+  const delayReminder = firstOverdue ? {
+    text: '延期 ' + overdue.length + ' 个节点',
+    label: (data.own ? '处理延期：' : '查看延期：') + (firstOverdue.name || '施工节点'),
+    url: url(p.id, 'delay', {nodeId:firstOverdue.id})
+  } : null;
   const closureTab = archived || p.settlement ? 'archive' : delivered ? 'settlement' : 'delivery';
   let heading = current?.name || (nodes.length ? '施工节点已完成' : '暂无施工节点');
   let action;
@@ -131,7 +139,7 @@ function summary(data) {
     ['交付与结算', 'inspection', 'closure', heading === '待交付' || delivered || archived ? heading : '交付记录']
   ].map(([label,icon,target,note]) => ({label,note,icon:'/pages/engineering/assets/'+icon+'.png',
     url:url(p.id, target, target === 'closure' ? {tab:closureTab} : {})}));
-  return {heading, action, entries, archived};
+  return {heading, action, entries, archived, delayReminder};
 }
 
 module.exports = {url, view, item, summary, fallbackUrl, notices};
