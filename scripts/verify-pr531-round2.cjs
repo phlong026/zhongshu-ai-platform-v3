@@ -250,6 +250,36 @@ test('带申报的项目款项按期次和状态过滤并实际渲染',async()=>
   assert.equal(state.writes.length,0);
 });
 
+test('款项与具体期次显示同一待核实金额，并区分掩码和真实零',async()=>{
+  const state=await fixture();
+  const term={stage:'BASE_DONE',stageId:'91',label:'基础款',expectedCents:150000,confirmedCents:50000,remainingCents:100000};
+  const masked={stage:'CAP_DONE',stageId:'92',label:'封顶款'};
+  state.collections={stages:[term,masked],records:[],declarations:[
+    {id:'93',stage:'BASE_DONE',status:'PENDING',amountCents:75000},
+    {id:'94',stage:'BASE_DONE',status:'CONFIRMED',amountCents:50000},
+    {id:'95',stage:'BASE_DONE',status:'RETURNED',amountCents:20000},
+    {id:'96',stage:'BASE_DONE',status:'SUPERSEDED',amountCents:10000},
+  ]};
+  const url=Hub.url(id,'payments');
+  let page=await state.open(url);
+  assert.match(installmentCard(page,'基础款'),/待核实750\.00/);
+  assert.match(installmentCard(page,'封顶款'),/待核实—/);
+  const detail=page.data.installments[0].detailUrl;
+  page=await state.open(detail);
+  assert.equal(page.data.view,'collection');
+  assert.match(installmentCard(page,'基础款'),/待核实750\.00/);
+  assert.ok(page.data.collectionDeclarations.some(row=>row.amountText==='750.00'&&row.status==='待财务核实'));
+  assert.deepEqual(state.writes,[]);
+  state.collections.declarations.push({...state.collections.declarations[0]});
+  page=await state.open(url);
+  assert.match(installmentCard(page,'基础款'),/待核实750\.00/);
+  state.collections={stages:[term,masked],records:[],declarations:[]};
+  page=await state.open(url);
+  assert.match(installmentCard(page,'基础款'),/待核实0\.00/);
+  assert.match(installmentCard(page,'封顶款'),/待核实—/);
+  assert.equal(page.data.materialSummary.pendingText,'—');
+});
+
 test('两期待核实与材料金额在项目款项页可见且口径独立',async()=>{
   const state=await fixture();
   state.materials={projectId:id,plans:[plan(20,'802',[
