@@ -1,0 +1,247 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { connect } = require('./role-page-runtime.cjs');
+const Hub = require('../miniprogram/pages/build/project-home');
+const auth = require('../miniprogram/api/auth');
+
+const projectId = '9007199254740993', customerId = '311', contractId = '312', companyId = '313';
+const nodeId = '321', recordId = '322', planId = '323', materialId = '324', supplyId = '325', payableId = '326';
+const preDeliveryId = '331', retentionId = '332', retentionStage = 'STAGE_332';
+const contractAsset = '9007199254741011', siteAsset = '9007199254741012';
+const signatureAsset = '9007199254741013', settlementAsset = '9007199254741014';
+const projectPath = '/admin-api/franchise/engineering/' + projectId;
+const handoverPath = '/admin-api/franchise/customers/' + customerId + '/engineering-handover';
+const contractTicket = handoverPath + '/versions/2/materials/CONTRACT/assets/' + contractAsset + '/download-tickets';
+const settlementTicket = projectPath + '/documents/' + settlementAsset + '/download-tickets';
+const today = '2026-12-05';
+const current = () => getCurrentPages().at(-1);
+const flush = async () => {
+  for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve));
+};
+
+async function fixture() {
+  const runtime = await connect({ lifecycles: true });
+  const query = 'franchise:engineering:query';
+  const engineer = { postId: '341', userId: '351', orgId: companyId, orgType: 'store', roleCode: 'engineer',
+    permissions: [query, 'franchise:engineering:write'] };
+  const finance = { ...engineer, postId: '342', roleCode: 'finance', permissions: [query, 'franchise:engineering:collect'] };
+  auth.saveLogin({ accessToken: 'synthetic-fullchain-31', userId: engineer.userId });
+  auth.savePosts([engineer, finance]);
+  auth.switchPost(engineer.postId);
+
+  const node = { id: nodeId, nodeIndex: 1, name: '合成验收节点', status: 'IN_PROGRESS' };
+  const detail = { id: projectId, customerId, saleContractId: contractId, customer: '合成客户', name: '合成主工程',
+    managerUserId: engineer.userId, assignedEngineerUserId: engineer.userId,
+    actualStartAt: '2026-12-01', status: 'IN_PROGRESS', handoverMode: 'CUSTOMER_DIRECT',
+    sourceCustomerHandoverId: '361', customerHandoverVersion: 2, nodes: [node], siteRecords: [], closure: {} };
+  const stages = [
+    { stageId: preDeliveryId, stage: 'STAGE_331', label: '交付前进度款', expectedCents: 1000, confirmedCents: 800,
+      remainingCents: 200, planVersion: 4, trigger: 'ON_SIGN', afterDelivery: false },
+    { stageId: retentionId, stage: retentionStage, label: '交付后保留款', expectedCents: 2000, confirmedCents: 0,
+      remainingCents: 2000, planVersion: 4, trigger: 'DATE', due: '2026-12-10', afterDelivery: true }
+  ];
+  const paymentPlan = { contractId, version: 4, totalCents: 3000, stages: stages.map((row, index) => ({
+    id: row.stageId, key: row.stage, label: row.label, trigger: row.trigger,
+    amountCents: row.expectedCents, sequence: index + 1
+  })) };
+  const handover = { mode: 'DIRECT', projectId, customerId, packets: [{
+    version: 2, status: 'ACCEPTED', designFiles: [], quoteFiles: [],
+    businessMaterials: { sections: [{ code: 'CONTRACT', recordId: contractId,
+      files: [{ assetId: contractAsset, title: '合成施工合同.pdf' }] }] },
+    paymentPlan: { source: 'CONTRACT', companyId, customerId, contractId, contractPlanVersion: 4, revision: 1,
+      totalCents: paymentPlan.totalCents, stages: paymentPlan.stages }
+  }] };
+  const line = { materialId, supplyId, payableId, nodeId, name: '合成材料', supplier: '合成供应商', unit: '件',
+    quantity: 4, received: 2, remaining: 2, totalCents: 400, paidCents: 100, remainingCents: 300 };
+  const materials = { projectId, plans: [{ materialPlanId: planId, nodeId, arrival: '部分到货', lines: [line] }] };
+  const settle = { materialsTotalCents: 400, materialsPaidCents: 100, materialsRemainingCents: 300 };
+  const writes = [], tickets = [], opened = [], unexpectedWrites = [];
+  const uploadIds = [siteAsset, signatureAsset, settlementAsset];
+  wx.showModal = ({ success }) => success({ confirm: true });
+  wx.getFileSystemManager = () => ({
+    readFile: ({ success }) => success({ data: '/9j/4AAQ' }),
+    statSync: () => ({ size: 6 }),
+    readFileSync: () => '%PDF-1.4'
+  });
+  wx.base64ToArrayBuffer = data => Buffer.from(data, 'base64');
+  wx.downloadFile = request => {
+    const asset = new URL(request.url).pathname.split('/').at(-2);
+    setImmediate(() => request.success({ statusCode: 200, tempFilePath: '/synthetic/' + asset + '.pdf' }));
+    return { onHeadersReceived: listener => listener({ header: { 'Content-Type': 'application/pdf' } }) };
+  };
+  wx.openDocument = ({ filePath }) => opened.push(filePath);
+
+  wx.request = req => {
+    const path = new URL(req.url).pathname, method = req.method || 'GET';
+    const postId = auth.currentApiPost()?.postId;
+    const reply = (data, code = 0) => setImmediate(() => req.success({ statusCode: 200, data: { code, data, msg: '合成请求拒绝' } }));
+    if (method === 'GET') {
+      if (path === handoverPath) return reply(handover);
+      if (path === projectPath) return reply({ ...detail, canReadHandover: postId === engineer.postId });
+      if (path === projectPath + '/collections') return reply({ stages, records: [], declarations: [] });
+      if (path === projectPath + '/materials/summary') return reply(materials);
+      if (path === projectPath + '/settle-summary') return reply(settle);
+      if (path === projectPath + '/payment-plan') return reply({ paymentPlan, needsRefresh: false, contractChanged: false });
+      if (path === projectPath + '/site-records') return reply({ records: detail.siteRecords });
+      if (path === projectPath + '/plan/history') return reply([{ version: 1,
+        nodes: JSON.stringify([{ nodeIndex: 1, name: '合成计划原版', status: 'DONE' }]) }]);
+      return reply([]);
+    }
+    if (path.endsWith('/download-tickets')) {
+      tickets.push({ path, postId });
+      if (path !== contractTicket && path !== settlementTicket) return reply(null, 1099000002);
+      const asset = path.split('/').at(-2);
+      return reply({ downloadUrl: '/admin-api/franchise/assets/' + asset + '/content?token=synthetic' });
+    }
+    if (path === '/admin-api/franchise/assets/upload-tickets') {
+      const assetId = uploadIds.shift();
+      assert.ok(assetId, '每条写入只上传一份独立凭据');
+      return reply({ assetId, uploadUrl: '/admin-api/franchise/assets/' + assetId + '/content?token=synthetic' });
+    }
+    if (path.startsWith('/admin-api/franchise/assets/') && method === 'PUT' && path.endsWith('/content')) return reply({});
+    if (path.startsWith('/admin-api/franchise/assets/') && method === 'POST' && path.endsWith('/complete')) return reply({ uploadStatus: 'ACCEPTED' });
+    const body = req.data;
+    if (method !== 'POST' || !['site-records', 'deliver', 'settle', 'archive'].some(action => path === projectPath + '/' + action)) {
+      unexpectedWrites.push({ path, method });
+      return reply(null, 1099000002);
+    }
+    writes.push({ path, body });
+    if (path === projectPath + '/site-records') {
+      detail.siteRecords.push({ id: recordId, node_id: body.nodeId, occurred_at: body.occurredAt, note: body.note,
+        file_asset_ids: JSON.stringify(body.fileAssetIds), completion: false });
+      return reply({ createdId: recordId, records: { records: [{
+        id: recordId, nodeId: body.nodeId, occurredAt: body.occurredAt, note: body.note,
+        fileAssetIds: JSON.stringify(body.fileAssetIds), completion: false
+      }] } });
+    }
+    if (path === projectPath + '/deliver') {
+      detail.status = 'DELIVERED';
+      Object.assign(detail.closure, { deliveredAt: body.date, recipient: body.recipient, fileAssetId: body.fileAssetId,
+        ownerAssetId: body.ownerAssetId });
+    } else if (path === projectPath + '/settle') {
+      Object.assign(detail.closure, { settledAt: body.date, settleNote: body.note, settleAssetId: body.assetId });
+    } else {
+      detail.status = 'ARCHIVED';
+      detail.closure.archivedAt = today;
+    }
+    return reply({ status: detail.status });
+  };
+  return { runtime, detail, node, line, stages, finance, writes, tickets, opened, unexpectedWrites };
+}
+
+test('同一客户、合同和主工程沿四入口走到归档，凭据与原期次保持原作用域', async () => {
+  const f = await fixture();
+  const open = async url => { await f.runtime.callWxMethod('reLaunch', { url }); await flush(); return current(); };
+  const control = async selector => (await f.runtime.currentPage()).$(selector);
+  const tap = async selector => {
+    const button = await control(selector);
+    assert.ok(button, selector);
+    await button.tap();
+    await flush();
+    return current();
+  };
+  const follow = url => tap('[data-url="' + url + '"]');
+  const openEntry = async index => {
+    const home = await open(Hub.url(projectId));
+    const page = await follow(home.data.hub.entries[index].url);
+    assert.equal(page.data.p.id, projectId);
+    return page;
+  };
+
+  const home = await open(Hub.url(projectId));
+  assert.ok(home.data.hub, home.data.error);
+  assert.equal(home.data.paymentPlan.contractId, contractId);
+  assert.deepEqual(home.data.hub.entries.map(entry => entry.label), ['进度与现场', '材料与款项', '项目资料', '交付与结算']);
+  const documents = await openEntry(2);
+  const original = documents.data.materialsView.groups.find(group => group.key === 'contract').rows[0];
+  assert.equal(documents.data.externalHandoverUrl, '/pages/external-handover/index?customerId=' + customerId);
+  assert.equal(documents.data.materialsView.source, '业务直接移交 · V2');
+  assert.equal(documents.data.materialsView.plan.version, 4);
+  assert.equal(original.file.assetId, contractAsset);
+  await tap('[data-group="contract"][data-key="' + original.key + '"]');
+  assert.deepEqual(f.tickets.map(row => row.path), [contractTicket]);
+  assert.deepEqual(f.opened, ['/synthetic/' + contractAsset + '.pdf']);
+
+  let progress = await openEntry(0);
+  const site = await follow(progress.data.nodeRecordUrl);
+  const photo = { name: 'site.jpg', path: '/synthetic/site.jpg' };
+  site.setData({ 'form.date': today, 'form.note': '合成现场记录', 'form.file': photo, 'form.files': [photo] });
+  await tap('[data-action="site"]');
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.writes[0].path, projectPath + '/site-records');
+  assert.equal(f.writes[0].body.nodeId, nodeId);
+  assert.deepEqual(f.writes[0].body.fileAssetIds, [siteAsset]);
+  const records = page => page.data.siteRecords.map(row => [row.id, row.note]);
+  assert.deepEqual(records(current()), [[recordId, '合成现场记录']]);
+  progress = await openEntry(0);
+  const progressNode = progress.data.nodeRows.find(row => row.id === nodeId);
+  assert.ok(progressNode);
+  assert.deepEqual(records(await open(progressNode.url)), [[recordId, '合成现场记录']]);
+
+  const materials = await openEntry(1);
+  assert.equal(materials.data.plans[0].id, planId);
+  assert.deepEqual(materials.data.plans[0].lines.map(row => [row.id, row.supplyId, row.payableId]),
+    [[materialId, supplyId, payableId]]);
+  const funds = await follow(materials.data.links[3].url);
+  const originalPeriod = page => page.data.installments.find(row => row.stageId === retentionId);
+  assert.equal(funds.data.materialSummary.payableText, '¥ 4');
+  const period = await follow(originalPeriod(funds).detailUrl);
+  assert.deepEqual([period.data.p.id, period.data.stage, period.data.form.stageId, period.data.form.planVersion],
+    [projectId, retentionStage, retentionId, 4]);
+  assert.equal(originalPeriod(period).pendingCents, 0);
+  assert.equal(originalPeriod(period).remainingCents, 2000);
+
+  const blocked = await openEntry(3);
+  assert.equal(await control('.closeout-confirm'), null);
+  assert.ok(blocked.data.closure.blockers.some(row => row.key === 'installment-' + preDeliveryId));
+  const materialBlocker = blocked.data.closure.blockers.find(row => new URL(row.url, 'https://fixture.invalid').searchParams.get('homeSupply') === supplyId);
+  assert.ok(materialBlocker, '缺料提醒应直达原供货行');
+  const supply = await follow(materialBlocker.url);
+  assert.deepEqual([supply.data.p.id, supply.data.plan.id, supply.data.form.supplyId], [projectId, planId, supplyId]);
+
+  // The isolated service fixture advances the existing node, receipt and finance facts.
+  Object.assign(f.node, { status: 'DONE', completedAt: today });
+  Object.assign(f.line, { received: 4, remaining: 0 });
+  Object.assign(f.stages[0], { confirmedCents: 1000, remainingCents: 0 });
+  f.detail.status = 'READY_DELIVER';
+  const closure = await openEntry(3);
+  closure.setData({ 'form.date': today, 'form.recipient': '合成签收人', 'form.file': { path: '/synthetic/signature.jpg' } });
+  await tap('.closeout-confirm[data-action="deliver"]');
+  assert.equal(closure.data.p.delivery.ownerAssetId, signatureAsset);
+  assert.equal(closure.data.settle.materialsPaidText, '¥ 1');
+  assert.equal(originalPeriod(closure).remainingCents, 2000);
+  closure.setData({ 'form.date': today, 'form.note': '合成结算', 'form.file': { path: '/synthetic/settlement.jpg' } });
+  await tap('.closeout-confirm[data-action="settle"]');
+  assert.equal(closure.data.p.settlement.assetId, settlementAsset);
+  await tap('.closeout-confirm[data-action="archive"]');
+  assert.equal(closure.data.p.archived, true);
+  await tap('.closeout-plan-history');
+  assert.equal(closure.data.closureHistory.rows[0].nodes[0].name, '合成计划原版');
+  const archivedSite = await follow(closure.data.closeoutSiteLinks[0].url);
+  assert.deepEqual(records(archivedSite), [[recordId, '合成现场记录']]);
+  assert.deepEqual(archivedSite.data.actions, []);
+
+  for (let index = 0; index < 4; index++) {
+    const archived = await openEntry(index);
+    assert.equal(archived.data.p.archived, true);
+    assert.deepEqual(archived.data.actions, []);
+  }
+  auth.switchPost(f.finance.postId);
+  const financeArchive = await open(Hub.url(projectId, 'closure'));
+  assert.equal(financeArchive.data.p.id, projectId);
+  await tap('[data-step="settlement"]');
+  assert.equal(await control('.closeout-confirm'), null);
+  const retention = originalPeriod(financeArchive);
+  const financePeriod = await follow(retention.url);
+  assert.deepEqual([financePeriod.data.p.id, financePeriod.data.form.stageId, financePeriod.data.form.planVersion],
+    [projectId, retentionId, 4]);
+  assert.deepEqual(financePeriod.data.actions, []);
+  await f.runtime.callWxMethod('navigateBack');
+  await flush();
+  await financeArchive.previewAsset({ currentTarget: { dataset: { assetId: signatureAsset, settlementProof: true } } });
+  await tap('[data-settlement-proof]');
+  assert.deepEqual(f.tickets.slice(1), [{ path: settlementTicket, postId: f.finance.postId }]);
+  assert.deepEqual(f.opened, ['/synthetic/' + contractAsset + '.pdf', '/synthetic/' + settlementAsset + '.pdf']);
+  assert.deepEqual(f.writes.map(row => row.path), ['site-records', 'deliver', 'settle', 'archive'].map(action => projectPath + '/' + action));
+  assert.deepEqual(f.unexpectedWrites, []);
+});
