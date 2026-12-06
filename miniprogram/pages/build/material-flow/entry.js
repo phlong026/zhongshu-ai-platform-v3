@@ -8,14 +8,14 @@ function apply(view, bundle) {
       && Array.isArray(source.movements) && Array.isArray(source.pendingReships);
     const reship = (source?.pendingReships || [])[0];
     return { ...line,
-      supplyDetailUrl: '/pages/build/record/index?view=material&id=' + encodeURIComponent(bundle.detail.id)
+      supplyDetailUrl: line.supplyId ? '/pages/build/record/index?view=material&id=' + encodeURIComponent(bundle.detail.id)
         + '&planId=' + encodeURIComponent(view.plan.id) + '&homeSupply=' + encodeURIComponent(line.supplyId)
-        + '&materialId=' + encodeURIComponent(line.id),
+        + '&materialId=' + encodeURIComponent(line.id) : '',
       receiptText: line.cancelled ? '用料已取消' : `合格实收 ${line.received ?? 0} / ${line.quantity ?? 0}${line.unit || ''} · 尚缺 ${line.remaining ?? 0}${line.unit || ''}`,
       dueText: line.requiredDate ? '需到场 ' + line.requiredDate : '',
       financeUrl: line.payableId ? '/pages/admin/finance-desk/index?view=flows&tab=payables&homePayable=' + encodeURIComponent(line.payableId)
         + '&projectId=' + encodeURIComponent(bundle.detail.id) : '',
-      financeRoleVisible: !!line.payableId && view.canTerms,
+      financeRoleVisible: !!line.payableId && view.finance,
       reshipText: reship ? `待补发 ${reship.expectedQuantity ?? ''}${line.unit || ''}${reship.parentReceiptId ? ' · 原收货单 ' + reship.parentReceiptId : ''}` : '',
       flowUrl: available ? '/pages/build/material-flow/index?project=' + encodeURIComponent(bundle.detail.id)
       + '&plan=' + encodeURIComponent(view.plan.id) + '&material=' + encodeURIComponent(line.id) : '' };

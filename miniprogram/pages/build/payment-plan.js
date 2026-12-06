@@ -1,7 +1,7 @@
 const http = require('../../api/http');
 const api = require('../../api/franchise/engineering');
 const { day } = require('../../utils/finance-date');
-const { startPlanReady } = require('../../utils/platform-engineering');
+const { fundsSummary, startPlanReady } = require('../../utils/platform-engineering');
 const id = value => typeof value === 'number' && !Number.isSafeInteger(value) ? '' : /^[1-9]\d{0,18}$/.test(String(value || '')) ? String(value) : '';
 const amount = value => value != null && Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 const money = value => amount(value) == null ? '—' : (Number(value) / 100).toFixed(2);
@@ -51,6 +51,21 @@ function apply(data, bundle, response, options = {}) {
       data.actions.push({ action: 'declare', label: '提交到账凭据给财务' });
     }
     if (!part) { data.fields = []; data.actions = []; }
+  }
+  if (options.view === 'payments' && Array.isArray(bundle.collections?.declarations)) {
+    const stages = new Map(data.installments.map(row=>[row.key,row]));
+    const statuses = { PENDING: '待财务核实', RETURNED: '已退回', SUPERSEDED: '已重新提交', CONFIRMED: '已核实到账' };
+    data.paymentDeclarations = bundle.collections.declarations.map(row=>{
+      const stage=stages.get(String(row.stage));
+      return {id:id(row.id),stage:stage?.name||row.stage,amountText:money(row.amountCents),date:day(row.receivedDate),transactionNo:row.transactionNo,status:statuses[row.status]||'待核对'};
+    });
+    const pendingByStage = new Map();
+    for (const row of bundle.collections.declarations) if (row.status === 'PENDING') {
+      const key = String(row.stage), value = Number(row.amountCents || 0);
+      pendingByStage.set(key, (pendingByStage.get(key) || 0) + value);
+    }
+    data.installments = data.installments.map(row=>({...row,pendingCents:pendingByStage.get(row.key) || 0}));
+    data.materialSummary = fundsSummary(bundle.materials?.plans || [], data.installments);
   }
   if (response === undefined) return;
   const plan = parse(response), detail = bundle.detail, base = '/pages/build/record/index?id=' + encodeURIComponent(detail.id) + '&view=';

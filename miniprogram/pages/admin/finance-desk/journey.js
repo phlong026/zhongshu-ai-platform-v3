@@ -96,7 +96,9 @@ module.exports=function(page,api){
   const homeStage=String((this.options||{}).homeStage||'');
   if(/^\d+$/.test(homeStage)&&!this.__homeStageOpened&&this.__messageWorkbenchReady&&this.__financeFacts){
    this.__homeStageOpened=true;
-   const stage=(this.data.financialStages||[]).find(s=>String(s.id)===homeStage);
+   const routeProjectId=String((this.options||{}).projectId||'');
+   const stage=(this.data.financialStages||[]).find(s=>String(s.id)===homeStage
+     &&(!routeProjectId||String(s.project_id||s.projectId||'')===routeProjectId));
    if(stage&&Number(stage.amount_cents)>Number(stage.collected_cents))this.collectJourneyStage({currentTarget:{dataset:{id:homeStage}}});
    else this.setData({workbenchError:'该期款项已收齐或原单已变化，请核对最新记录'});
   }
@@ -106,10 +108,14 @@ module.exports=function(page,api){
   const homePayable=String((this.options||{}).homePayable||''),projectId=String((this.options||{}).projectId||'');
   if(!homePayable||!projectId||this.__homePayableOpened||!this.__messageWorkbenchReady||!this.__financeFacts)return;
   this.__homePayableOpened=true;
+  this.__homePayableRouteError=false;
   const payable=(this.data.journeyPayables||[]).find(r=>String(r.id)===homePayable&&String(r.projectId||r.project_id||'')===projectId);
-  if(!payable)return this.setData({workbenchError:'原应付单已变化或当前岗位不可查看，请在项目应付列表核对'});
+  if(!payable){this.__homePayableRouteError=true;return this.setData({workbenchError:'原应付单已变化或当前岗位不可查看，请在项目应付列表核对'});}
   if(payable.canPay)return this.payJourneyRow({currentTarget:{dataset:{id:homePayable}}});
-  this.setData({flowTab:'payables',workbenchError:'该应付单当前无需付款，可在列表核对最新状态'});
+  const cash=(this.__journeyCash||[]).find(r=>r.sourceKind==='payment'&&String(r.payableId)===homePayable);
+  if(cash)return this.openJourneyCash({currentTarget:{dataset:{key:cash.key}}});
+  this.__homePayableRouteError=true;
+  this.setData({flowTab:'payables',workbenchError:'该应付单当前无需付款，且当前岗位没有原单查阅权限'});
  };
  page.syncJourneyForm=function(){
   if(!this.data.journeyEnabled)return;

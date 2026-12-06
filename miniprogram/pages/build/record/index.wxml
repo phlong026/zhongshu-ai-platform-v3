@@ -99,6 +99,14 @@
      <view><text>待核实</text><text>{{materialSummary.pendingText}}</text></view>
      <view><text>剩余应收</text><text>{{materialSummary.balanceText}}</text></view>
     </view>
+    <view class="record-money-grid">
+      <view><text>材料应付</text><text>{{materialSummary.payableText}}</text></view>
+      <view><text>材料已付</text><text>{{materialSummary.paidText}}</text></view>
+      <view><text>材料待付</text><text>{{materialSummary.remainingText}}</text></view>
+    </view>
+    <view wx:if="{{paymentDeclarations&&paymentDeclarations.length}}" class="record-money-grid funds-detail">
+      <view wx:for="{{paymentDeclarations}}" wx:key="id"><text>{{item.stage}}待核实</text><text>{{item.amountText}}</text></view>
+    </view>
    </view>
    <block wx:if="{{view==='materials'}}">
     <view class="eng-section"><view class="eng-heading"><text>状态</text></view><view class="funds-tabs">

@@ -99,7 +99,7 @@ test('共用应付按原应付单汇总一次，取消计划不进入口径', ()
   const funds=P.recordView(JSON.parse(JSON.stringify(bundle)),{view:'payments'});
   assert.deepEqual(
     [funds.materialSummary.payableCents,funds.materialSummary.paidCents,funds.materialSummary.remainingAmountCents],
-    [250000,150000,100000]
+    [160000,110000,50000]
   );
   assert.deepEqual(
     [funds.materialSummary.receivedCents,funds.materialSummary.confirmedCents,funds.materialSummary.pendingCents,funds.materialSummary.remainingCents],

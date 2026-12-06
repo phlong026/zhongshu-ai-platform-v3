@@ -170,22 +170,27 @@ function settleView(view) {
   };
 }
 
-function fundsSummary(plans, installments) {
-  const activeLines = plans.filter(plan => !plan.cancelled && !cancelledMaterialPlan(plan))
-    .reduce((rows, plan) => rows.concat(plan.lines.filter(line => !line.cancelled)), []);
+function fundsSummary(plans, installments, projectId) {
+  const inProject = row => !projectId || row.projectId == null && row.project_id == null
+    || String(row.projectId ?? row.project_id ?? '') === String(projectId);
+  const activeLines = plans.filter(plan => !plan.cancelled && !cancelledMaterialPlan(plan) && inProject(plan))
+    .reduce((rows, plan) => rows.concat(plan.lines.filter(line => !line.cancelled && inProject(line))), []);
   const payableAmounts = new Map();
   for (const line of activeLines) {
     const payableId = String(line.payableId || '');
     const totalCents = Number(line.totalCents ?? 0), paidCents = Number(line.paidCents ?? 0);
     if (!payableId) continue;
-    if (!payableAmounts.has(payableId)) payableAmounts.set(payableId, {totalCents: 0, paidCents: 0});
-    const payable = payableAmounts.get(payableId);
-    payable.totalCents += totalCents;
-    payable.paidCents += paidCents;
+    const remainingCents=Number(line.remainingCents ?? line.remainingAmountCents
+      ?? Math.max(0, totalCents - paidCents));
+    const signature=[totalCents,paidCents,remainingCents].join(':');
+    if (!payableAmounts.has(payableId)) payableAmounts.set(payableId, new Map());
+    const amounts=payableAmounts.get(payableId);
+    if (!amounts.has(signature)) amounts.set(signature,{totalCents,paidCents,remainingCents});
   }
-  const payableCents = [...payableAmounts.values()].reduce((total, payable) => total + payable.totalCents, 0);
-  const paidCents = [...payableAmounts.values()].reduce((total, payable) => total + payable.paidCents, 0);
-  const remainingAmountCents = activeLines.reduce((total, line) => total + Math.max(0, Number(line.remainingAmountCents ?? 0)), 0);
+  const projectedPayables=[...payableAmounts.values()].flatMap(amounts=>[...amounts.values()]);
+  const payableCents = projectedPayables.reduce((total, payable) => total + payable.totalCents, 0);
+  const paidCents = projectedPayables.reduce((total, payable) => total + payable.paidCents, 0);
+  const remainingAmountCents = projectedPayables.reduce((total, payable) => total + Math.max(0, payable.remainingCents), 0);
   return {
     payableCents, paidCents,
     remainingAmountCents,
@@ -265,7 +270,7 @@ function projectView(detail) {
 module.exports = {
   api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, settleView, errorText, projectView,
-  uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady,
+  uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
   idemFingerprint
 };
 
@@ -668,6 +673,7 @@ function recordView(bundle, ctx) {
     due: r.due || (r.lines && r.lines[0] && r.lines[0].requiredDate) || '',
     url: base + 'material&planId=' + encodeURIComponent(r.id)
   }));
+  const visiblePlans = view === 'materials' && opts.nodeId ? plans.filter(r=>r.nodeId===String(opts.nodeId)) : plans;
   const plan = plans.find(r => r.id === opts.planId) || null;
   const installments = data.installments.map(i => ({ ...i, url: i.stage === 'tail' && financeRole && view !== 'closure'
     ? '/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '')
@@ -816,7 +822,7 @@ function recordView(bundle, ctx) {
 
   const current = nodes.find(n => n.active && n.status !== '已完成');
   const fundsContext = {nodeId: opts.nodeId || '', filter: opts.filter, tag: opts.tag};
-  const fundsQuery = ['', '&nodeId=' + encodeURIComponent(fundsContext.nodeId), fundsContext.filter && '&filter=' + encodeURIComponent(fundsContext.filter),
+  const fundsQuery = ['', fundsContext.nodeId && '&nodeId=' + encodeURIComponent(fundsContext.nodeId), fundsContext.filter && '&filter=' + encodeURIComponent(fundsContext.filter),
     fundsContext.tag && '&tag=' + encodeURIComponent(fundsContext.tag)].filter(part => part !== '').join('');
   const links = [['项目记录与计划', 'project'], ['项目资料', 'documents'], ['材料计划', 'materials'], ['项目收付款', 'payments'],
     ['交付与归档', delivery ? 'archive' : 'delivery'], ...(delivery ? [['项目结算', 'settlement']] : [])]
@@ -835,20 +841,23 @@ function recordView(bundle, ctx) {
     p, form, fields, actions, fileNames: {},
     // M07-T02：期次行补 collection 跳转（BASE_DONE 收款入口；stage 已是 STAGE_URL 归一值 start/base/topping）
     installments: data.installments.map(i => {
-      const context = view !== 'closure' && i.stage === 'tail' && financeRole
-        ? {url:'/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '')}
+      const tailFinanceUrl = view !== 'closure' && i.stage === 'tail' && financeRole && i.stageId
+        ? '/pages/admin/finance-desk/index?view=flows&homeStage=' + encodeURIComponent(i.stageId)
+          + '&projectId=' + encodeURIComponent(String(d.id)) : '';
+      const context = tailFinanceUrl
+        ? {url:tailFinanceUrl, detailUrl:tailFinanceUrl}
         : {url:base + 'collection&stage=' + encodeURIComponent(i.key || i.stage), stageId:i.stageId, stage:i.key};
       if (view === 'closure') context.url = installments.find(row => row.key === i.key)?.url || context.url;
       return {...i, ...context, netCents:Number(i.confirmedCents || 0), pendingCents:Number(i.pendingCents || 0), balanceCents:Number(i.remainingCents || 0),
-        detailUrl:base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId ? '&installmentId=' + encodeURIComponent(i.stageId) : '')};
+        detailUrl:tailFinanceUrl || (base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId ? '&installmentId=' + encodeURIComponent(i.stageId) : ''))};
     }),
-    materialSummary:fundsSummary(data.plans, data.installments),
+    materialSummary:fundsSummary(data.plans, data.installments, d.id),
     materialBuckets:[
-      {key:'pending',label:'待到货',count:plans.filter(plan=>!plan.cancelled&&!cancelledMaterialPlan(plan)).reduce((count,plan)=>count+plan.lines.filter(line=>!line.cancelled&&Number(line.remainingQty)>0).length,0)},
-      {key:'confirm',label:'待确认',count:plans.filter(plan=>!plan.cancelled&&!cancelledMaterialPlan(plan)).reduce((count,plan)=>count+plan.lines.filter(line=>line.termsEditable).length,0)},
-      {key:'received',label:'已到货',count:plans.filter(plan=>!plan.cancelled&&!cancelledMaterialPlan(plan)).reduce((count,plan)=>count+plan.lines.filter(line=>!line.cancelled&&Number(line.remainingQty)<=0).length,0)}
+      {key:'pending',label:'待到货',count:visiblePlans.reduce((count,plan)=>count+plan.lines.filter(line=>!line.cancelled&&Number(line.remainingQty)>0).length,0)},
+      {key:'confirm',label:'待确认',count:visiblePlans.reduce((count,plan)=>count+plan.lines.filter(line=>line.termsEditable).length,0)},
+      {key:'received',label:'已到货',count:visiblePlans.reduce((count,plan)=>count+plan.lines.filter(line=>!line.cancelled&&Number(line.remainingQty)<=0).length,0)}
     ],
-    plans: view === 'materials' && opts.nodeId ? plans.filter(r=>r.nodeId===String(opts.nodeId)) : plans, settle: data.settle,
+    plans: visiblePlans, settle: data.settle,
     // R2 P1-4：现场记录透出（后端 detail.siteRecords——JSONB 文本解析；site-correct 更正入口数据源）
     siteRecords: (d.siteRecords || []).filter(r => String(r.node_id) === String((node && node.id) || '')).map(r => {
       let files = [];

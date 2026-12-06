@@ -259,7 +259,9 @@ test('采购原账精确选中本项目应付，锁定已付不开放登记',()=
   lockedPage.refreshJourney();
   if(!lockedPage.data.registerForm)lockedPage.data.registerForm={};
   assert.equal(lockedPage.data.registerForm.payableId,undefined);
-  assert.equal(lockedPage.data.workbenchError,'该应付单当前无需付款，可在列表核对最新状态');
+  assert.equal(lockedPage.data.bookEntryDetail?.id,'paid');
+  assert.equal(lockedPage.data.bookEntryDetail?.amount,'500.00');
+  assert.ok(!lockedPage.data.wbForm);
 });
 test('switching an existing payment form to manual creates exactly one active form and returns to the original book tab',()=>{const {page}=harness();page.openRegister(event('payment'));page.openWorkbenchEntry(event('expense'));assert.equal(page.data.registerType,'');assert.equal(page.data.wbForm.type,'expense');assert.equal(page.data.wbForm.scope,'project:9007199254740999');page.closeFinanceEntry();assert.equal(page.data.view,'book');assert.equal(page.data.bookFlowTab,'employee');assert.equal(page.options.bookScope,'project:9007199254740999');assert.equal(page.data.wbForm,null);});
 test('receipt cancel and successful result preserve the project return destination',()=>{const {page}=harness();page.openWorkbenchEntry(event('receipt'));page.financeEntrySaved('receipt',{amount:'500',scope:page.data.bookScope,scopeLabel:'张先生乡墅',name:'首款'},{receiptId:'1234567890123456789'});assert.equal(page.data.journeyResult.key,'r-1234567890123456789');page.closeFinanceEntry();assert.equal(page.data.view,'book');assert.equal(page.data.bookScope,'project:9007199254740999');});
