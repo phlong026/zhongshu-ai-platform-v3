@@ -24,6 +24,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.IDEMPOTENCY_KEY_REUSED;
+import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.ENGINEERING_INPUT_INVALID;
+import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.NODE_ACTION_INVALID;
 import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError;
 
 /**
@@ -985,6 +987,108 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
 
 
     @Test
+    void knownNodeStartBoundsSiteAndInspectionFacts() {
+        LocalDate start = EngProgress.today().minusDays(2);
+        markProjectStarted(start.minusDays(3));
+        long asset = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        jdbc.update("UPDATE fr_eng_material SET status='CANCELLED' WHERE id=?", materialId);
+        as(engineer, () -> planService.startNode(engineer, projectId, nodeId, start, idem()));
+
+        var tooEarly = new EngSiteRecordService.SiteRecordCommand(nodeId, start.minusDays(1), "过早现场记录", List.of(asset));
+        assertError(() -> as(engineer, () -> siteRecords.create(engineer, projectId, tooEarly, idem())), ENGINEERING_INPUT_INVALID);
+        var sameDay = new EngSiteRecordService.SiteRecordCommand(nodeId, start, "当天现场记录", List.of(asset));
+        String siteKey = idem();
+        var created = as(engineer, () -> siteRecords.create(engineer, projectId, sameDay, siteKey));
+        assertThat(as(engineer, () -> siteRecords.create(engineer, projectId, sameDay, siteKey)).get("createdId"))
+                .isEqualTo(created.get("createdId"));
+
+        as(engineer, () -> planService.completeNode(engineer, projectId, nodeId,
+                new EngPlanService.NodeRecordCommand(start.plusDays(1), "验收完成", asset, false), idem()));
+        var prematureCorrection = new EngPlanService.NodeCorrectCommand(start.minusDays(1), null, null, "更正完成日期");
+        assertError(() -> as(engineer, () -> planService.correctNode(engineer, projectId, nodeId, prematureCorrection, idem())),
+                NODE_ACTION_INVALID);
+        assertThat(jdbc.queryForList("SELECT occurred_at FROM fr_eng_site_record WHERE node_id=? ORDER BY occurred_at",
+                LocalDate.class, nodeId)).containsExactly(start, start.plusDays(1));
+    }
+
+    @Test
+    void legacySiteFactsAndOriginalRequestRemainReplayable() {
+        LocalDate date = EngProgress.today().minusDays(1);
+        long asset = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        var original = new EngSiteRecordService.SiteRecordCommand(nodeId, date, "历史现场记录", List.of(asset));
+        String key = idem();
+        assertError(() -> as(engineer, () -> siteRecords.create(engineer, projectId, original, key)), ENGINEERING_INPUT_INVALID);
+        markProjectStarted(date.minusDays(1));
+        assertThat(jdbc.queryForObject("SELECT actual_started_at FROM fr_eng_plan_node WHERE id=?", LocalDate.class, nodeId)).isNull();
+        var saved = as(engineer, () -> siteRecords.create(engineer, projectId, original, key));
+        long recordId = Long.parseLong((String) saved.get("createdId"));
+        // An event created before the receipt-link migration has no exact linked record to return.
+        jdbc.update("UPDATE fr_eng_site_record SET request_event_id=NULL WHERE id=?", recordId);
+        var replayed = as(engineer, () -> siteRecords.create(engineer, projectId, original, key));
+        assertThat(replayed).doesNotContainKey("createdId");
+        var correction = new EngSiteRecordService.CorrectCommand("更正历史说明", List.of(), "校对文字");
+        as(engineer, () -> siteRecords.correct(engineer, recordId, correction, idem()));
+        assertThat(jdbc.queryForList("SELECT occurred_at FROM fr_eng_site_record WHERE node_id=?", LocalDate.class, nodeId))
+                .containsExactly(date);
+    }
+
+    @Test
+    void siteAndStartSerializeWhenStartCommitsFirst() throws Exception {
+        verifyCompetingSiteAndStart(true);
+    }
+
+    @Test
+    void siteAndStartSerializeWhenSiteCommitsFirst() throws Exception {
+        verifyCompetingSiteAndStart(false);
+    }
+
+    private void verifyCompetingSiteAndStart(boolean startFirst) throws Exception {
+        LocalDate start = EngProgress.today().minusDays(1);
+        markProjectStarted(start.minusDays(2));
+        long asset = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        var early = new EngSiteRecordService.SiteRecordCommand(nodeId, start.minusDays(1), "较早既有现场记录", List.of(asset));
+        String startKey = idem();
+        String siteKey = idem();
+        java.util.function.Supplier<Map<String, Object>> startNode =
+                () -> planService.startNode(engineer, projectId, nodeId, start, startKey);
+        java.util.function.Supplier<Map<String, Object>> createSite =
+                () -> siteRecords.create(engineer, projectId, early, siteKey);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactions);
+        var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        var waiting = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            var second = tx.execute(status -> {
+                int firstPid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                as(engineer, startFirst ? startNode : createSite);
+                var write = pool.submit(() -> tx.execute(other -> {
+                    waiting.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    return as(engineer, startFirst ? createSite : startNode);
+                }));
+                org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(8)).until(() ->
+                        waiting.get() != 0 && Boolean.TRUE.equals(jdbc.queryForObject(
+                                "SELECT ? = ANY(pg_blocking_pids(?))", Boolean.class, firstPid, waiting.get())));
+                return write;
+            });
+            assertThatThrownBy(() -> second.get(10, java.util.concurrent.TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(ServiceException.class)
+                    .satisfies(error -> assertThat(((ServiceException) error.getCause()).getCode())
+                            .isEqualTo(ENGINEERING_INPUT_INVALID.getCode()));
+            assertThat(jdbc.queryForObject("SELECT actual_started_at FROM fr_eng_plan_node WHERE id=?", LocalDate.class, nodeId))
+                    .isEqualTo(startFirst ? start : null);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_site_record WHERE node_id=?", Long.class, nodeId))
+                    .isEqualTo(startFirst ? 0L : 1L);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private void markProjectStarted(LocalDate date) {
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=?, status='IN_PROGRESS' WHERE id=?", date, projectId);
+        jdbc.update("UPDATE fr_eng_plan_node SET status='DONE', completed_at=? WHERE project_id=? AND milestone='START'",
+                date, projectId);
+    }
+
+    @Test
     void recordsActualNodeStartThroughControllerAndCannotReplaceIt() {
         var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController();
         org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
@@ -1063,6 +1167,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var response = as(engineer, () -> controller.complete(projectId, nodeId,
                 Map.of("date", today.toString(), "note", "现场验收", "fileAssetId", asset), idem()));
         assertThat(response.getCode()).isEqualTo(1115000007);
+        assertThat(response.getData()).containsEntry("code", response.getCode()).containsEntry("msg", response.getMsg());
         var gap = (Map<?, ?>) ((List<?>) response.getData().get("blockers")).get(0);
         assertThat(gap.get("name")).isEqualTo("螺纹钢");
         assertThat(gap.get("spec")).isEqualTo("HRB400");
@@ -1085,6 +1190,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var body = Map.<String,Object>of("date",today.toString(),"recipient","业主","fileAssetId",asset);
         var response = as(engineer, () -> controller.deliver(projectId, body, idem()));
         assertThat(response.getCode()).isEqualTo(1115000009);
+        assertThat(response.getData()).containsEntry("code", response.getCode()).containsEntry("msg", response.getMsg());
         var gaps = (List<?>) response.getData().get("blockers");
         assertThat(gaps).hasSize(3);
         assertThat(((Map<?, ?>) gaps.get(0)).get("kind")).isEqualTo("start");

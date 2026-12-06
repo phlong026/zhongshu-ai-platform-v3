@@ -36,6 +36,10 @@ public final class EngGuard {
         return date;
     }
 
+    static boolean isBeforeNodeStart(FrEngPlanNodeDO node, java.time.LocalDate date) {
+        return node.getActualStartedAt() != null && date.isBefore(node.getActualStartedAt());
+    }
+
     /** write 码之上的服务层 owner 校验：负责人或指定工程师本人（000） */
     public static void requireOwner(FrEngProjectDO project, long userId) {
         boolean owner = userId == project.getManagerUserId()

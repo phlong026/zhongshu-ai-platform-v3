@@ -18,7 +18,8 @@ public final class EngGateFailure extends ServiceException {
 
     public CommonResult<Map<String, Object>> result() {
         CommonResult<Map<String, Object>> result = CommonResult.error(this);
-        result.setData(Map.of("blockers", blockers));
+        // Older mini-program builds read the nested data object as the whole error.
+        result.setData(Map.of("code", result.getCode(), "msg", result.getMsg(), "blockers", blockers));
         return result;
     }
 }

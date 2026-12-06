@@ -917,7 +917,7 @@ public class EngPlanService {
                 throw exception(NODE_ACTION_INVALID); // 完成日期不能早于上一节点完成日期
             }
         }
-        if (node.getActualStartedAt() != null && d.isBefore(node.getActualStartedAt())) {
+        if (EngGuard.isBeforeNodeStart(node, d)) {
             throw exception(NODE_ACTION_INVALID);
         }
         if (index + 1 < nodes.size()) {
