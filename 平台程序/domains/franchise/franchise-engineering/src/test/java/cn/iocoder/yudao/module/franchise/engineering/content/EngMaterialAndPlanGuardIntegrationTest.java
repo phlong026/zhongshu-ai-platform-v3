@@ -1157,15 +1157,15 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController();
         org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
         org.springframework.test.util.ReflectionTestUtils.setField(controller, "plans", planService);
-        var today = EngProgress.today();
-        jdbc.update("UPDATE fr_eng_project SET actual_start_at=?,status='IN_PROGRESS' WHERE id=?", today, projectId);
-        jdbc.update("UPDATE fr_eng_plan_node SET status='DONE',completed_at=? WHERE project_id=? AND milestone='START'", today, projectId);
+        // Arrival uses the JVM date, while node completion uses the engineering business date.
+        var factDate = EngProgress.today().minusDays(1);
+        markProjectStarted(factDate);
         jdbc.update("UPDATE fr_eng_material SET spec='HRB400' WHERE id=?", materialId);
         long asset = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
         as(engineer, () -> materialsService.arrival(engineer, supplyId,
-                new EngMaterialService.ArrivalCommand(null, new BigDecimal("10"), new BigDecimal("4"), "OK", "E09-" + supplyId, asset, today, "部分合格到货", null), idem()));
+                new EngMaterialService.ArrivalCommand(null, new BigDecimal("10"), new BigDecimal("4"), "OK", "E09-" + supplyId, asset, factDate, "部分合格到货", null), idem()));
         var response = as(engineer, () -> controller.complete(projectId, nodeId,
-                Map.of("date", today.toString(), "note", "现场验收", "fileAssetId", asset), idem()));
+                Map.of("date", factDate.toString(), "note", "现场验收", "fileAssetId", asset), idem()));
         assertThat(response.getCode()).isEqualTo(1115000007);
         assertThat(response.getData()).containsEntry("code", response.getCode()).containsEntry("msg", response.getMsg());
         var gap = (Map<?, ?>) ((List<?>) response.getData().get("blockers")).get(0);
