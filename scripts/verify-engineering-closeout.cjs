@@ -17,18 +17,18 @@ async function fixture(role = "engineer") {
   auth.savePosts([post]); auth.switchPost(post.postId);
   const detail = {id, name:'林宅', status:'READY_DELIVER', managerUserId:'7', actualStartAt:'2026-11-20',
     nodes:[{id:'801', name:'竣工验收', status:'DONE', completedAt:'2026-11-25'}], closure:{}};
-  const state = {detail, writes:[], modals:[], post, auth, plans:[], stages:[
+  const state = {detail, writes:[], modals:[], post, auth, runtime, plans:[], stages:[
     {stage:'stage:41', stageId:'41', label:'主体进度款', expectedCents:1000, confirmedCents:1000, remainingCents:0, afterDelivery:false},
     {stage:'stage:42', stageId:'42', label:'交付后保留款', expectedCents:1000, confirmedCents:0, remainingCents:100, afterDelivery:true}
   ]};
   wx.showModal = options => state.modals.push(options);
-  state.tickets = [];
+  state.ticketRequests = [];
   wx.request = req => {
     const route = new URL(req.url).pathname;
     const send = data => setImmediate(() => req.success({statusCode:200, data:{code:0,data}}));
     if (req.method === 'POST' && route.endsWith('/download-tickets')) {
-      state.tickets.push(route);
-      return send({downloadUrl:'/admin-api/franchise/assets/902/content?token=fixture'});
+      state.ticketRequests.push(req);
+      return;
     }
     if (req.method === 'POST') {
       const action = route.split('/').at(-1);
@@ -51,7 +51,7 @@ async function fixture(role = "engineer") {
       }
       return send({});
     }
-    if (route.endsWith('/'+id)) return send(detail);
+    if (route.endsWith('/'+detail.id)) return send(detail);
     if (route.endsWith('/collections')) return send({stages:state.stages, records:[], declarations:[]});
     if (route.endsWith('/materials/summary')) return send({plans:state.plans});
     if (route.endsWith('/settle-summary')) return send({materialsTotalCents:1200, materialsPaidCents:800, materialsRemainingCents:400});
@@ -67,27 +67,135 @@ async function fixture(role = "engineer") {
   return state;
 }
 
-test('财务点结算凭据只从当前项目申请查阅且不登记账目', async t => {
+async function settlementFixture() {
   const f = await fixture('finance');
   Object.assign(f.detail.closure,{deliveredAt:'2026-11-25', settledAt:'2026-11-26', settleAssetId:'902'});
-  const files = require('../miniprogram/utils/b-asset-download');
-  t.mock.method(files,'downloadTicketFile',async () => ({contentType:'application/pdf',tempFilePath:'receipt.pdf'}));
-  const opened = [];
+  const downloads = [], opened = [], toasts = [];
+  wx.downloadFile = request => {
+    downloads.push(request);
+    return {onHeadersReceived(listener){listener({header:{'Content-Type':'application/pdf'}});}};
+  };
+  wx.getFileSystemManager = () => ({statSync:() => ({size:8}), readFileSync:() => '%PDF-1.4'});
   wx.openDocument = options => opened.push(options.filePath);
+  wx.previewImage = options => opened.push(...options.urls);
+  wx.showToast = options => toasts.push(options.title);
   const page = await f.open();
+  const proof = await settlementProof(f);
+  return {...f, page, proof, downloads, opened, toasts};
+}
+
+async function settlementProof(f) {
   const screen = await f.screen();
-  await (await screen.$('[data-step="settlement"]')).tap();
-  await flush();
+  if (!await screen.$('[data-settlement-proof]')) await (await screen.$('[data-step="settlement"]')).tap();
   const proof = await screen.$('[data-settlement-proof]');
   assert.ok(proof);
-  await proof.tap();
+  return proof;
+}
+
+function respondToTicket(request, failed = false) {
+  request.success({statusCode:200, data:failed
+    ? {code:403, msg:'出票失败'}
+    : {code:0, data:{downloadUrl:'/admin-api/franchise/assets/902/content?token=fixture'}}});
+}
+
+function respondToDownload(request, failed = false) {
+  if (failed) request.fail({errMsg:'下载结算凭据失败'});
+  else request.success({statusCode:200,tempFilePath:'receipt.pdf'});
+}
+
+test('财务点结算凭据只从当前项目申请查阅且不登记账目', async () => {
+  const f = await settlementFixture();
+  const preview = f.proof.tap();
+  assert.deepEqual(f.ticketRequests.map(request => new URL(request.url).pathname),
+    ['/admin-api/franchise/engineering/'+id+'/documents/902/download-tickets']);
+  respondToTicket(f.ticketRequests[0]);
   await flush();
-  assert.deepEqual(f.tickets, ['/admin-api/franchise/engineering/'+id+'/documents/902/download-tickets']);
-  assert.deepEqual(opened,['receipt.pdf']);
-  await page.previewAsset({currentTarget:{dataset:{assetId:'903',settlementProof:true}}});
-  assert.equal(f.tickets.length,1);
+  assert.equal(f.downloads.length, 1);
+  respondToDownload(f.downloads[0]);
+  await preview;
+  assert.deepEqual(f.opened, ['receipt.pdf']);
+  assert.equal(f.page.data.error, '');
+  await f.page.previewAsset({currentTarget:{dataset:{assetId:'903',settlementProof:true}}});
+  assert.equal(f.ticketRequests.length, 1);
   assert.deepEqual(f.writes,[]);
 });
+
+const away = f => f.runtime.callWxMethod('navigateTo', {url:path+'&view=archive'});
+const returnToSettlement = async f => {
+  await away(f);
+  await f.runtime.callWxMethod('navigateBack');
+  await flush();
+  assert.equal(getCurrentPages().at(-1), f.page);
+  assert.equal(f.page.data.p.settlement.assetId, '902');
+};
+
+test('离页返回后再次点击当前结算凭据可以正常打开', async () => {
+  const f = await settlementFixture();
+  await returnToSettlement(f);
+  const preview = (await settlementProof(f)).tap();
+  assert.equal(f.ticketRequests.length, 1);
+  respondToTicket(f.ticketRequests[0]);
+  await flush();
+  assert.equal(f.downloads.length, 1);
+  respondToDownload(f.downloads[0]);
+  await preview;
+  assert.deepEqual(f.opened, ['receipt.pdf']);
+});
+
+const settlementContextChanges = [
+  ['切岗', f => {
+    const nextPost = {...f.post, postId:'92', roleCode:'engineer'};
+    f.auth.savePosts([f.post, nextPost]);
+    f.auth.switchPost(nextPost.postId);
+  }],
+  ['离页且仍然隐藏', away],
+  ['离页返回同一页面', returnToSettlement],
+  ['原页面卸载', async f => {
+    assert.notEqual(await f.open(), f.page);
+  }],
+  ['切换项目且凭据编号相同', async f => {
+    f.detail.id = '9007199254740995';
+    f.page.onLoad({id:f.detail.id, view:'closure'});
+    await f.page.refresh();
+    assert.equal(f.page.data.p.id, f.detail.id);
+    assert.equal(f.page.data.p.settlement.assetId, '902');
+  }],
+  ['刷新后当前结算凭据变更', async f => {
+    f.detail.closure.settleAssetId = '903';
+    await f.page.refresh();
+    assert.equal(f.page.data.p.settlement.assetId, '903');
+  }]
+];
+
+for (const [context, changeContext] of settlementContextChanges) {
+  for (const stage of ['出票', '下载']) {
+    for (const failed of [false, true]) {
+      test(`${context}后忽略结算凭据的迟到${stage}${failed?'失败':'成功'}`, async () => {
+        const f = await settlementFixture();
+        const preview = f.proof.tap();
+        assert.equal(f.ticketRequests.length, 1);
+        const downloading = stage === '下载';
+        if (downloading) {
+          respondToTicket(f.ticketRequests[0]);
+          await flush();
+          assert.equal(f.downloads.length, 1, '切换前已开始下载');
+        }
+        await changeContext(f);
+        const activePage = getCurrentPages().at(-1);
+        const [previousError, activeError] = [f.page.data.error, activePage.data.error];
+        if (downloading) respondToDownload(f.downloads[0], failed);
+        else respondToTicket(f.ticketRequests[0], failed);
+        await flush();
+        assert.equal(f.downloads.length, downloading ? 1 : 0, '过期票据不能发起下载');
+        await preview;
+        assert.deepEqual(f.opened, []);
+        assert.equal(f.page.data.error, previousError);
+        assert.equal(activePage.data.error, activeError);
+        assert.deepEqual(f.toasts, []);
+      });
+    }
+  }
+}
 
 test('后段旧链接与主页入口都进入同页，并按服务器阶段展开', async () => {
   const f = await fixture();
