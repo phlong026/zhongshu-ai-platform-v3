@@ -669,6 +669,7 @@ function recordView(bundle, ctx) {
   const own = !!opts.writeRole && (!opts.userId || [String(d.managerUserId),String(d.assignedEngineerUserId)].includes(String(opts.userId)));
   const financeRole = !!opts.financeRole; // M07-T04 批次#36：在线收款登记（856 collect 码=finance 系）
   const delivery = p.delivery, settlement = p.settlement, archived = p.archived;
+  const effectiveOwn = archived ? false : own;
   const expenseTermsAllowed = row => !!row && row.status === 'REGISTERED' && !row.payableId
     && (!archived || row.canCompleteTerms === true);
   const toppingReached = nodes.some(n => n.milestone === 'topping' && n.status === '已完成');
@@ -758,12 +759,18 @@ function recordView(bundle, ctx) {
     }
   } else if (view === 'node' && node && node.milestone !== 'start') {
     // R1 P1-4：节点完成/更正/重开恢复（own；完成态切换表单）
-    if (own && !archived && !delivery && p.actualStart && node.status !== '已完成' && nodes.find(n=>n.active && n.status!=='已完成')?.id===node.id) {
+    if (effectiveOwn && !delivery && p.actualStart && node.status !== '已完成' && nodes.find(n=>n.active && n.status!=='已完成')?.id===node.id) {
       fields = [viewField('date', '节点完成日期', 'date'), viewField('note', '节点完成情况', 'textarea'),
         viewField('file', '节点完成凭据（jpg/png/pdf）', 'file')];
       // R2 P1-4：现场记录创建恢复（多张照片，perform site→api.site.create）
-      actions = [{ action: 'node', label: '标记节点完成' }, { action: 'site', label: '留存现场照片' }];
-    } else if (own && !archived && !delivery && node.status === '已完成') {
+      if (view === 'node' && opts.siteEntry && !archived) {
+        fields = [viewField('date', '记录日期', 'date'), viewField('note', '现场说明', 'textarea'),
+          viewField('file', '现场凭据（jpg/png）', 'file')];
+        actions = [{ action: 'site', label: '保存现场记录' }];
+      } else {
+        actions = [{ action: 'node', label: '标记节点完成' }, { action: 'site', label: '留存现场照片' }];
+      }
+    } else if (effectiveOwn && !delivery && node.status === '已完成') {
       // 完成态只使用明确保留/替换原凭据的更正表单，不能再展示无目标的通用上传控件。
       actions = [{ action: 'node-correct', label: '更正节点记录' }];
       const index = nodes.findIndex(n => n.id === node.id);
@@ -828,6 +835,7 @@ function recordView(bundle, ctx) {
       }
     }
   }
+  const siteSaveState = opts.form?.siteSaveState || '';
 
   const current = nodes.find(n => n.active && n.status !== '已完成');
   const fundsContext = {nodeId: opts.nodeId || '', filter: opts.filter, tag: opts.tag};
@@ -846,8 +854,16 @@ function recordView(bundle, ctx) {
     : !delivery ? {title:'核对工程交付',url:base+'delivery'}
     : delivery && !settlement ? { title: '确认项目结算', url: base + 'settlement' }
     : settlement && !archived ? { title: '归档项目资料', url: base + 'archive' } : null;
+  const materialGate = (() => {
+    const missing = plans.filter(planRow => planRow.nodeId === node?.id)
+      .flatMap(planRow => planRow.lines.filter(line => !line.cancelled && Number(line.remainingQty) > 0)
+        .map(line => ({ supplyId:String(line.supplyId || ''), label:line.name + ' · 尚缺 ' + line.remainingQty + line.unit,
+          url:'/pages/build/record/index?id=' + encodeURIComponent(String(d.id)) + '&view=material&planId='
+            + encodeURIComponent(planRow.id) + (line.supplyId ? '&homeSupply=' + encodeURIComponent(String(line.supplyId)) : '') })));
+    return { ready:!missing.length, missing, url:missing[0]?.url || '' };
+  })();
   return {
-    p, form, fields, actions, fileNames: {},
+    p, form, fields, actions, fileNames: {}, siteSaveState,
     // M07-T02：期次行补 collection 跳转（BASE_DONE 收款入口；stage 已是 STAGE_URL 归一值 start/base/topping）
     installments: data.installments.map(i => {
       const tailFinanceUrl = view !== 'closure' && i.stage === 'tail' && financeRole && i.stageId
@@ -877,7 +893,7 @@ function recordView(bundle, ctx) {
       }));
       return { id: String(r.id), nodeId: String(r.node_id), note: r.note || '',
         date: timestampDate(r.occurred_at), completion: !!r.completion,
-        files, corrections, canCorrect: own && !delivery && !r.completion };
+        files, corrections, canCorrect: effectiveOwn && !delivery && !r.completion };
     }),
     dunning: data.dunning, materialFollowups: data.materialFollowups, collections: p.collections,
     // 直接项目费用清单（行内 label/操作位预计算——WXML 禁方法调用）
@@ -913,6 +929,7 @@ function recordView(bundle, ctx) {
     handlers:opts.handlers||[],cameras:opts.cameras||[],cameraError:opts.cameraError||'',
     delayHistory:(node?.delayHistory||[]).map((r,i)=>({...r,id:String(i),recordedAt:timestampDate(r.recordedAt),recoveryDate:dateOf(r.recoveryDate),ownerName:r.ownerName||(opts.handlers||[]).find(h=>String(h.id)===String(r.ownerUserId))?.name||'原责任人'})),
     nodePlans:plans.filter(r=>r.nodeId===node?.id),
+    materialGate,
     nodeMoney:node?(()=>{const rows=plans.filter(r=>r.nodeId===node.id),sum=k=>rows.reduce((n,r)=>n+Number(r[k]||0),0);return{known:rows.every(r=>r.known),plannedText:centsText(sum('total')),committedText:centsText(sum('total')),paidText:centsText(sum('paid')),remainingText:centsText(sum('remaining')),expenses:[]};})():null,
     inspections,nodeEvidenceOptions,
     nodeEvidenceIndex:Math.max(0,nodeEvidenceOptions.findIndex(option=>option.recordId===(form.nodeRecordId||'')&&option.assetId===(form.nodeReplaceAssetId||''))),
@@ -936,9 +953,10 @@ function recordView(bundle, ctx) {
     paceOverdue: nodes.filter(n => n.status !== '已完成' && n.deviationDays>0).length,
     stage, stageText: p.stageText, partLabel: part?.name || (stage === 'base' ? '基础完成后期款'
       : stage === 'topping' ? '封顶后期款' : stage === 'tail' ? '交付尾款' : '签约后期款'),
-    own, canPay: false, finance: financeRole,
+    canPay: false, finance: financeRole,
     canAdjust: own && !delivery && !!plan && !plan.cancelled && plan.lines.some(line=>!line.locked),
     canTerms: (opts.termsRole == null ? financeRole : !!opts.termsRole) && !archived && !!plan && !plan.cancelled && plan.lines.some(l => l.termsEditable),
+    own: effectiveOwn || (view === 'expenses' && actions.some(action => action.action === 'expense-terms')),
     termsLocked: !!plan && !plan.lines.some(l => l.termsEditable),
     canCorrectNode: actions.some(action => action.action === 'node-correct'),
     canReopen: actions.some(action => action.action === 'node-reopen'),

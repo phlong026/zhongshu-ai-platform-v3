@@ -275,13 +275,15 @@ test('archived projects expose only original expense terms, with no construction
  assert.equal(data.actions.length,0);
  assert.deepEqual(data.expenseRows.filter(row=>row.canTerms).map(row=>row.id),[expenseId]);
  assert(data.expenseRows.every(row=>!row.canRevise&&!row.canCancel));
- const tree=render(path.join(__dirname,'../miniprogram/pages/build/record/index.wxml'),{...data,view:'expenses',expanded:{expenses:true},expenseSaveState:''});
  const flatten=n=>[n,...(n.children||[]).flatMap(flatten)];
- const buttons=(Array.isArray(tree)?tree.flatMap(flatten):flatten(tree)).filter(n=>n.tag==='button'&&n.attrs.bindtap==='expenseMode');
+ const rendered=record=>render(path.join(__dirname,'../miniprogram/pages/build/record/index.wxml'),
+  {...record,view:'expenses',expanded:{expenses:true},expenseSaveState:''}).flatMap(flatten);
+ const buttons=rendered(data).filter(n=>n.tag==='button'&&n.attrs.bindtap==='expenseMode');
  assert.deepEqual(buttons.map(n=>n.attrs['data-mode']),['terms']);
  const selected=view({expenseMode:'terms'});
  assert.deepEqual(selected.actions.map(row=>row.action),['expense-terms']);
  assert.deepEqual(selected.fields.map(row=>row.key),['supplier','basis']);
+ assert.deepEqual(rendered(selected).filter(n=>n.tag==='input').map(n=>n.attrs['data-key']),['supplier','basis']);
  for(const id of ['cancelled','late','linked','missing']) assert.equal(view({expenseMode:'terms',form:{expenseId:id}}).actions.length,0);
  for(const mode of ['register','revise','cancel']) assert.equal(view({expenseMode:mode}).actions.length,0);
  assert.equal(view({writeRole:false,expenseMode:'terms'}).actions.length,0);
