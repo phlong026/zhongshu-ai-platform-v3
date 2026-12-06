@@ -49,15 +49,40 @@ function parse(response) {
   return { contractId: id(plan.contractId), version: plan.version, totalText: money(plan.totalCents), rows,
     preparedVersion: response.preparedVersion, needsRefresh: response.needsRefresh, contractChanged: response.contractChanged };
 }
+function applyCollectionPending(data, collections, declarations) {
+  const originals = new Map((collections.stages || []).map(row => [String(row.stage), row]));
+  const pending = new Map();
+  const seen = new Set();
+  for (const row of declarations || []) {
+    const cents = amount(row.amountCents), key = String(row.stage), reference = id(row.id);
+    if (row.status !== 'PENDING' || cents == null || reference && seen.has(reference)) continue;
+    if (reference) seen.add(reference);
+    pending.set(key, (pending.get(key) || 0) + cents);
+  }
+  data.installments = data.installments.map(row => {
+    const original = originals.get(row.key);
+    const projected = amount(original?.pendingCents);
+    // The server omits amounts and returns an empty declarations list to restricted readers.
+    const readable = amount(original?.expectedCents) != null || projected != null;
+    const pendingCents = !readable ? null : declarations ? pending.get(row.key) || 0 : projected;
+    return {...row, pendingCents, pendingText:money(pendingCents)};
+  });
+}
 function apply(data, bundle, response, options = {}) {
   data.paymentPlan = null; data.paymentNotice = ''; data.paymentConflict = false; data.paymentUncertain = false;
+  const collections = bundle.collections || {};
+  const declarations = Array.isArray(collections.declarations)
+    ? collections.declarations.filter(row => declarationVisible(row, bundle)) : null;
+  if (['payments','collection','prepare'].includes(options.view) && Array.isArray(data.installments)) {
+    applyCollectionPending(data, collections, declarations);
+  }
   if (options.view === 'collection') {
     const part = data.installments.find(r => r.key === data.form.stage);
     data.partLabel = part?.name || '付款节点不存在，请返回项目刷新';
     data.dunning = data.dunning.filter(r => r.stage === part?.key);
     const statuses = { PENDING: '待财务核实', RETURNED: '已退回', SUPERSEDED: '已重新提交', CONFIRMED: '已核实到账' };
-    data.collectionDeclarations = (bundle.collections?.declarations || [])
-      .filter(row => declarationVisible(row, bundle) && row.stage === part?.key).map(row => ({
+    data.collectionDeclarations = (declarations || [])
+      .filter(row => row.stage === part?.key).map(row => ({
       id: id(row.id), amountText: money(row.amountCents), date: day(row.receivedDate), transactionNo: row.transactionNo,
       status: statuses[row.status] || '待核对', reason: row.returnReason, receiptId: id(row.receiptId)
     }));
@@ -71,24 +96,17 @@ function apply(data, bundle, response, options = {}) {
     }
     if (!part) { data.fields = []; data.actions = []; }
   }
-  if (options.view === 'payments' && Array.isArray(bundle.collections?.declarations)) {
+  if (options.view === 'payments' && declarations) {
     const stages = new Map(data.installments.map(row=>[row.key,row]));
     const statuses = { PENDING: '待财务核实', RETURNED: '已退回', SUPERSEDED: '已重新提交', CONFIRMED: '已核实到账' };
-    const declarations = bundle.collections.declarations.filter(row => declarationVisible(row, bundle));
     data.paymentDeclarations = declarations.map(row=>{
       const stage=stages.get(String(row.stage));
       return {id:id(row.id),stage:stage?.name||row.stage,amountText:money(row.amountCents),date:day(row.receivedDate),transactionNo:row.transactionNo,status:statuses[row.status]||'待核对'};
     });
-    const pendingByStage = new Map();
-    for (const row of declarations) if (row.status === 'PENDING') {
-      const key = String(row.stage), value = Number(row.amountCents || 0);
-      pendingByStage.set(key, (pendingByStage.get(key) || 0) + value);
-    }
-    data.installments = data.installments.map(row=>{
-      const pendingCents=pendingByStage.get(row.key) || 0;
-      return {...row,pendingCents,pendingText:(pendingCents / 100).toFixed(2)};
-    });
+  }
+  if (options.view === 'payments' && data.materialSummary) {
     data.materialSummary = fundsSummary(data.plans, data.installments, bundle.detail.id);
+    if (data.installments.some(row => row.pendingCents == null)) data.materialSummary.pendingText = '—';
   }
   if (response === undefined) return;
   const plan = parse(response), detail = bundle.detail, base = '/pages/build/record/index?id=' + encodeURIComponent(detail.id) + '&view=';
