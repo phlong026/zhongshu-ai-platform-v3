@@ -110,6 +110,14 @@ public class EngProjectController {
                         str(body.get("note")), longList(body.get("fileAssetIds"))), requireIdem(idem))));
     }
 
+    @GetMapping("/{id}/site-records/receipt")
+    @Operation(summary = "按原请求只读核对同一岗位的现场记录")
+    @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")
+    public CommonResult<Map<String, Object>> siteRecordReceipt(@PathVariable long id, @RequestParam long nodeId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
+        return success(siteRecords.receipt(post(), id, nodeId, requireIdem(idem)));
+    }
+
     @GetMapping("/{id}/site-records")
     @Operation(summary = "现场记录列表（含 completion 留痕与更正历史）")
     @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")

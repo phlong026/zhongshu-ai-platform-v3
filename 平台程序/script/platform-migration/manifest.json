@@ -908,6 +908,14 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261206.1315__fr_eng_site_request_receipt.sql",
+      "location": "franchise",
+      "version": "20261206.1315",
+      "source_sha256": "9f2fa8b895bcbb949d7d658611e45262dbbae18d486da46d93b49bffb1a4adee",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql",
       "location": "franchise",
       "version": "20261101.804",
@@ -5609,6 +5617,19 @@
         ],
         "limitations": "升级会使旧通用票据失效。降级作废工程票据与带工程集合摘要的通用票据，需要重新申请。",
         "execution_verified": true
+      },
+      {
+        "version": "20261206.1315",
+        "source_migration": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261206.1315__fr_eng_site_request_receipt.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration-undo/franchise/V20261206.1315__undo_fr_eng_site_request_receipt.sql",
+            "source_sha256": "a5168c7037ddf256276ed3e8cdd3ddbf16f91a2bd1b7053a403900134a0a00af"
+          }
+        ],
+        "limitations": "只有无在用原单链接时可撤销字段；已产生链接则保留兼容结构，禁止丢弃原单关联。",
+        "execution_verified": false
       }
     ]
   },

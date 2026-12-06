@@ -33,7 +33,7 @@ import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertE
  * 3. 工程凭据资产域侧校验：假 ID/跨组织/未 ACCEPTED 拒绝（validateReference），类型不符拒绝（assetTypeOf）。
  */
 @Import({EngProjectService.class, EngMaterialService.class, EngPlanService.class, EngCollectionService.class,
-        EngClosureService.class,
+        EngClosureService.class, EngSiteRecordService.class,
         EngExpenseService.class,
         cn.iocoder.yudao.module.franchise.finance.FinPaymentService.class,
         cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.class,
@@ -206,6 +206,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     private cn.iocoder.yudao.module.franchise.api.SaleContractQueryPort saleContractsPort;
     @Resource
     private JdbcTemplate jdbc;
+    @Resource private EngSiteRecordService siteRecords;
     @Resource private cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService workbenchCosts;
     @Resource private cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService accountingCosts;
 
@@ -236,6 +237,33 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         materialId = insertMaterial();
         supplyId = jdbc.queryForObject(
                 "SELECT id FROM fr_eng_supply WHERE material_id = ?", Long.class, materialId);
+    }
+
+    @Test
+    void originalSiteReceiptIsScopedAndDistinctFromSameNoteWithDifferentPhotos() {
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=CURRENT_DATE WHERE id=?", projectId);
+        var firstPhoto = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        var secondPhoto = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        var firstKey = idem();
+        var date = java.time.LocalDate.now();
+        var first = new EngSiteRecordService.SiteRecordCommand(nodeId, date, "原现场记录", java.util.List.of(firstPhoto));
+        var separate = new EngSiteRecordService.SiteRecordCommand(nodeId, date, "原现场记录", java.util.List.of(secondPhoto));
+        assertThat(as(engineer, () -> siteRecords.receipt(engineer, projectId, nodeId, firstKey)))
+                .containsEntry("state", "NO_RECEIPT");
+        var saved = as(engineer, () -> siteRecords.create(engineer, projectId, first, firstKey));
+        assertThat(as(engineer, () -> siteRecords.create(engineer, projectId, first, firstKey)).get("createdId"))
+                .isEqualTo(saved.get("createdId"));
+        var second = as(engineer, () -> siteRecords.create(engineer, projectId, separate, idem()));
+        assertThat(second.get("createdId")).isNotEqualTo(saved.get("createdId"));
+        assertThat(as(engineer, () -> siteRecords.receipt(engineer, projectId, nodeId, firstKey)))
+                .containsEntry("state", "SAVED").containsEntry("recordId", saved.get("createdId"));
+        assertThat(as(engineer, () -> siteRecords.receipt(engineer, projectId, nodeId + 1, firstKey)))
+                .containsEntry("state", "NO_RECEIPT").doesNotContainKey("recordId");
+        var colleague = fixture.post(store.orgId(), "engineer", store.engineeringTeam());
+        assertThatThrownBy(() -> as(colleague, () -> siteRecords.receipt(colleague, projectId, nodeId, firstKey)))
+                .isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_site_record WHERE project_id=? AND NOT completion",
+                Long.class, projectId)).isEqualTo(2L);
     }
 
     @Test
