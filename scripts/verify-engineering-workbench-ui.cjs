@@ -8,6 +8,11 @@ const rows = [
   { id: '9007199254740994', name: '王家乡墅', customer: '王女士', city: '晋江', status: 'PENDING_START', nodes: [] },
   { id: '9007199254740995', name: '陈家乡墅', customer: '陈先生', city: '厦门', status: 'READY_DELIVER', nodes: [] }
 ];
+const supply = (project, sequence = 1, state = 'pending') => ({
+  projectId:project.id, projectName:project.name, materialPlanId:'20', materialId:String(1000+sequence),
+  supplyId:String(2000+sequence), name:'螺纹钢 '+sequence, unit:'吨', quantity:12, received:6, remaining:6,
+  materialState:state, termsMissing:state==='confirm'?['BASIS']:[], nodeName:'主体施工', nodeStartDate:'2026-12-08'
+});
 const flush = async () => { for (let i = 0; i < 14; i++) await new Promise(resolve => setImmediate(resolve)); };
 const current = () => getCurrentPages().at(-1);
 const flat = nodes => nodes.flatMap(node => [node, ...flat(node.children)]);
@@ -22,7 +27,8 @@ async function setup(role = 'engineer', supportsFiling = true) {
   let projects = rows;
   const writes = [];
   const filingRequests = [];
-  const projectRequests = [];
+  const projectRequests = [], materialRequests = [];
+  let materials = rows.map((project, index) => supply(project, index+1));
   const toasts = [];
   let filingResult = rows[0];
   wx.showToast = options => toasts.push(options.title);
@@ -47,13 +53,26 @@ async function setup(role = 'engineer', supportsFiling = true) {
       data = projects.slice((page - 1) * pageSize, page * pageSize); projectRequests.push(options.data);
     }
     else if (/\/franchise\/engineering\/\d+$/.test(url)) data = rows.find(row => url.endsWith('/' + row.id));
-    else if (url.endsWith('/materials/summary')) data = { plans: [] };
+    else if (url.endsWith('/materials/page')) {
+      const query = options.data || {};
+      materialRequests.push(query);
+      const scoped = materials.filter(row => !query.keyword || (row.projectName+row.name).includes(query.keyword));
+      const counts = Object.fromEntries(['pending','confirm','received'].map(state=>[state,scoped.filter(row=>row.materialState===state).length]));
+      const filtered = scoped.filter(row => row.materialState===query.state);
+      data = {items:filtered.slice((query.page-1)*query.pageSize, query.page*query.pageSize), counts,
+        hasMore:query.page*query.pageSize<filtered.length, revision:JSON.stringify([counts,filtered])};
+    }
+    else if (url.endsWith('/materials/summary')) {
+      const projectId = url.split('/').at(-3);
+      const lines = materials.filter(row=>row.projectId===projectId).map(row=>({...row,termsLocked:false}));
+      data = {projectId, plans:lines.length?[{materialPlanId:'20',arrival:'部分到货',lines}]:[]};
+    }
     else if (url.includes('/collections')) data = { stages: [], records: [] };
     else if (url.includes('/settle')) data = {};
     if (options.method !== 'GET') writes.push(options.url);
     setImmediate(() => options.success({ statusCode: 200, data: { code: 0, data } }));
   };
-  return { runtime, writes, filingRequests, projectRequests, toasts, filing(value) {filingResult=value;}, projects(value) { projects = value; }, async open(url) { await runtime.callWxMethod('reLaunch', { url }); await flush(); return runtime.currentPage(); } };
+  return { runtime, writes, filingRequests, projectRequests, materialRequests, materials(value) {materials=value;}, toasts, filing(value) {filingResult=value;}, projects(value) { projects = value; }, async open(url) { await runtime.callWxMethod('reLaunch', { url }); await flush(); return runtime.currentPage(); } };
 }
 
 function workspaceBar() {
@@ -85,10 +104,10 @@ for (const role of ['engineer', 'project-manager']) {
     assert.equal(current(), home, '主导航不得重建 Page 或走中间路由');
     assert.deepEqual(navigations, []); assert.deepEqual(lifecycles, [], '局部切换不能手动重放 Page 生命周期');
     assert.equal(home.data.homeMounted, true); assert.equal(home.data.projectsMounted, true);
-    assert.equal(home.data.destination, 'materials');
+    assert.equal(home.data.workspaceView, 'materials');
     assert.equal(home.data.navigationIndex, 9);
-    assert.equal(home.data.cards.length, 3);
-    assert.equal(h.projectRequests.length - initialRequests, 1, '首次项目加载期间切材料只复用同一列表请求');
+    assert.equal(home.data.materialRows.length, 3);
+    assert.equal(h.projectRequests.length - initialRequests, 1, '材料不重复请求项目列表');
     tap(8); home.setData({keyword: '王女士', expandedProjects: true}); home.applyProjectFilters();
     tap(2); tap(9); tap(8);
     assert.equal(home.data.keyword, '王女士');
@@ -117,34 +136,207 @@ test('项目建档草稿跨首页和材料保存，材料面板不显示项目�
   assert.equal(current(), page);
   const material = await h.runtime.currentPage();
   assert.equal(await material.$('.eng-create-form'), null);
-  assert.ok(await material.$('.eng-project-open'));
+  assert.ok(await material.$('.material-supply'));
   tap(2); tap(8);
   assert.equal(page.data.creating, true); assert.equal(page.data.createForm.name, '未提交项目');
   assert.ok(await (await h.runtime.currentPage()).$('.eng-create-form'));
 });
 
-test('从材料详情返回原工作台时保留分页、筛选、展开和滚动，后台刷新完整快照后才替换', async () => {
+test('材料真实翻页并按供货事项返回原工作台，保留完整快照与滚动位置', async () => {
   const h = await setup();
-  const many = Array.from({length: 51}, (_, index) => ({...rows[0], id: String(BigInt(rows[0].id) + BigInt(index)), name: '工程项目' + index}));
-  h.projects(many);
+  const many = Array.from({length:21}, (_, index) => supply(rows[index%2], index+1));
+  h.materials(many);
   const facade = await h.open('/pages/build/projects/index?destination=materials&filter=' + encodeURIComponent('在建'));
-  const page = current(); page.toggleProjects(); await page.loadNextProjects();
-  assert.equal(page.data.cards.length, 51);
+  const page = current();
+  assert.equal(page.data.materialRows.length,20);
+  assert.deepEqual(h.materialRequests.map(row=>[row.page,row.pageSize,row.projectStatus]),[[1,20,'IN_PROGRESS']]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[21,0,0]);
+  await page.moreMaterials();
+  assert.equal(page.data.materialRows.length, 21);
+  assert.equal(page.data.materialMore,false);
+  assert.equal(new Set(page.data.materialRows.map(row=>row.supplyId)).size,21);
   page.onPageScroll({scrollTop: 760});
-  await (await facade.$('.eng-project-open')).tap(); await flush();
-  assert.equal(getCurrentPages().length, 2); assert.equal(current().data.view, 'materials');
+  await (await facade.$('.material-supply')).tap(); await flush();
+  assert.equal(getCurrentPages().length, 2);
+  assert.equal(current().data.view, 'material');
+  assert.equal(current().__materialTarget.supplyId,many[0].supplyId);
   const request = wx.request, pending = [], scrolls = [];
-  wx.request = options => options.url.endsWith('/franchise/engineering/projects') ? pending.push(options) : request(options);
+  wx.request = options => options.url.endsWith('/franchise/engineering/materials/page') ? pending.push(options) : request(options);
   wx.pageScrollTo = options => scrolls.push(options);
   await h.runtime.callWxMethod('navigateBack', {delta: 1});
-  assert.equal(current(), page); assert.equal(page.data.destination, 'materials');
-  assert.equal(page.data.filter, '在建'); assert.equal(page.data.expandedProjects, true);
-  assert.equal(page.data.cards.length, 51); assert.equal(scrolls.at(-1).scrollTop, 760);
-  pending[0].success({statusCode: 200, data: {code: 0, data: many.slice(0, 50)}}); await flush();
-  assert.equal(page.data.cards.length, 51, '不能先缩成第一页导致可见列表和滚动跳动');
-  assert.equal(pending[1].data.page, 2);
-  pending[1].success({statusCode: 200, data: {code: 0, data: many.slice(50)}}); await flush();
-  assert.equal(page.data.cards.length, 51); assert.equal(page.__projectPage, 2);
+  assert.equal(current(), page); assert.equal(page.data.workspaceView, 'materials');
+  assert.equal(page.data.materialProjectFilter, '在建');
+  assert.equal(page.data.materialRows.length, 21); assert.equal(scrolls.at(-1).scrollTop, 760);
+  const counts = {pending:21,confirm:0,received:0}, revision = JSON.stringify([counts,many]);
+  pending[0].success({statusCode:200,data:{code:0,data:{items:many.slice(0,20),counts,hasMore:true,revision}}}); await flush();
+  assert.equal(page.data.materialRows.length, 21, '不能先缩成第一页导致可见列表和滚动跳动');
+  assert.equal(pending.length, 1, '同版本保留已读页，无须重新拉取第二页');
+  assert.equal(page.data.materialRows.length, 21); assert.equal(page.data.materialPage, 2);
+});
+
+
+test('旧接口冷开及从详情返回都只展示当次首屏，保留真实汇总和原供货入口', async () => {
+  const h = await setup();
+  const many = Array.from({length:21}, (_, index) => supply(rows[0], index+1));
+  const request = wx.request, queries = [];
+  let listed = many, counts = {pending:21,confirm:2,received:3};
+  wx.request = options => {
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    queries.push(options.data);
+    return setImmediate(() => options.success({statusCode:200,data:{code:0,data:{
+      items:listed.slice(0,20),counts,hasMore:listed.length>20
+    }}}));
+  };
+  const screen = await h.open('/pages/build/projects/index?destination=materials');
+  const page = current();
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),many.slice(0,20).map(row=>row.supplyId));
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[21,2,3]);
+  assert.match(await (await screen.$('.material-first-page')).text(),/旧版.*前 20 项/);
+  assert.equal(await screen.$('.material-next'),null);
+  await page.moreMaterials();
+  assert.deepEqual(queries.map(row=>row.page),[1]);
+  await (await screen.$('.material-supply')).tap(); await flush();
+  assert.equal(current().__materialTarget.supplyId,many[0].supplyId);
+  listed = [...many.slice(1), supply(rows[0],22), supply(rows[0],23)];
+  counts = {pending:22,confirm:1,received:3};
+  await h.runtime.callWxMethod('navigateBack',{delta:1}); await flush();
+  assert.equal(current(),page);
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),listed.slice(0,20).map(row=>row.supplyId));
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[22,1,3]);
+  assert.deepEqual(queries.map(row=>[row.page,row.pageSize]),[[1,20],[1,20]]);
+});
+
+test('新版分页已读到第二页时降级到旧接口，仅替换为新的有效首屏', async () => {
+  const h = await setup();
+  const many = Array.from({length:21}, (_, index) => supply(rows[0], index+1));
+  h.materials(many);
+  const screen = await h.open('/pages/build/projects/index?destination=materials');
+  const page = current();
+  await page.moreMaterials();
+  assert.equal(page.data.materialRows.length,21);
+  const updated = [...many.slice(1),supply(rows[0],22)];
+  const request = wx.request, queries = [];
+  wx.request = options => {
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    queries.push(options.data.page);
+    return setImmediate(() => options.success({statusCode:200,data:{code:0,data:{
+      items:updated.slice(0,20),counts:{pending:21,confirm:0,received:0},hasMore:true
+    }}}));
+  };
+  await page.loadMaterials();
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),updated.slice(0,20).map(row=>row.supplyId));
+  assert.equal(page.data.materialTabs[0].count,21);
+  assert.equal(page.data.materialPage,1);
+  assert.deepEqual(queries,[1]);
+  assert.ok(await screen.$('.material-first-page'));
+  assert.equal(await screen.$('.material-next'),null);
+});
+
+test('旧接口当前首页刷新失败会清空旧条目和徽标，重试可重新查到当次材料', async () => {
+  const h = await setup();
+  const request = wx.request, calls = [];
+  let failed = false, list = [supply(rows[0])];
+  wx.request = options => {
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    calls.push(options.data.page);
+    const response = failed ? {code:503,msg:'材料首屏暂不可用'} : {code:0,data:{
+      items:list,counts:{pending:list.length,confirm:0,received:0},hasMore:false
+    }};
+    return setImmediate(() => options.success({statusCode:200,data:response}));
+  };
+  const screen = await h.open('/pages/build/projects/index?destination=materials');
+  const page = current();
+  assert.equal(page.data.materialRows.length,1);
+  assert.equal(page.data.materialTabs[0].count,1);
+  failed = true;
+  await page.loadMaterials();
+  assert.deepEqual(page.data.materialRows,[]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[0,0,0]);
+  assert.match(await (await screen.$('.eng-error')).text(),/材料首屏暂不可用/);
+  list = [supply(rows[1],2),supply(rows[2],3)];
+  failed = false;
+  await (await screen.$('button[bindtap="loadMaterials"]')).tap();
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),list.map(row=>row.supplyId));
+  assert.equal(page.data.materialTabs[0].count,2);
+  assert.deepEqual(calls,[1,1,1]);
+});
+
+for (const change of ['首项转出', '等量更替', '排序变更']) {
+  test('跨页间' + change + '后从一致版本重建当前查询', async () => {
+    const h = await setup();
+    const many = Array.from({length:21}, (_, index) => supply(rows[index%2], index+1));
+    h.materials(many);
+    await h.open('/pages/build/projects/index?destination=materials');
+    const page = current();
+    const next = change === '首项转出' ? [{...many[0], materialState:'received'}, ...many.slice(1)]
+      : change === '等量更替' ? [...many.slice(1), supply(rows[0], 22)]
+      : [...many.slice(1), {...many[0], nodeStartDate:'2026-12-30'}];
+    h.materials(next);
+    await page.moreMaterials();
+    const visible = next.filter(row => row.materialState === 'pending');
+    assert.deepEqual(page.data.materialRows.map(row=>row.supplyId), visible.map(row=>row.supplyId));
+    assert.equal(page.data.materialTabs[0].count, visible.length);
+    assert.equal(page.data.materialMore, false);
+    assert.deepEqual(h.materialRequests.map(row=>row.page), visible.length === 20 ? [1,2,1] : [1,2,1,2]);
+    assert.ok(h.materialRequests.every(row=>row.pageSize===20));
+  });
+}
+
+test('回页刷新遇到连续变动只重启一次，清空旧分栏并可手动重试', async () => {
+  const h = await setup();
+  const many = Array.from({length:21}, (_, index) => supply(rows[0], index+1));
+  h.materials(many);
+  const screen = await h.open('/pages/build/projects/index?destination=materials');
+  const page = current();
+  await page.moreMaterials();
+  await (await screen.$('.material-supply')).tap(); await flush();
+  const request = wx.request, pages = [];
+  wx.request = options => {
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    const {page: number,pageSize} = options.data;
+    pages.push(number);
+    const revised = [...many.slice(1), supply(rows[0], 21+pages.length)];
+    return setImmediate(() => options.success({statusCode:200,data:{code:0,data:{
+      items:revised.slice((number-1)*pageSize,number*pageSize),counts:{pending:21,confirm:0,received:0},
+      hasMore:number === 1,revision:String(pages.length)
+    }}}));
+  };
+  await h.runtime.callWxMethod('navigateBack',{delta:1}); await flush();
+  assert.deepEqual(pages,[1,2,1,2]);
+  assert.deepEqual(page.data.materialRows,[]);
+  assert.match(page.data.materialError,/材料.*重试/);
+  wx.request = request;
+  await page.loadMaterials();
+  assert.equal(page.data.materialRows.length,20);
+  assert.equal(page.data.materialMore,true);
+});
+
+test('新搜索立即清空旧徽标，忽略旧分页和旧岗位的迟到回包', async () => {
+  const h = await setup();
+  const many = Array.from({length:21}, (_, index) => supply(rows[0], index+1));
+  h.materials(many);
+  await h.open('/pages/build/projects/index?destination=materials');
+  const page = current(), pending = [], request = wx.request;
+  wx.request = options => options.url.endsWith('/materials/page') ? pending.push(options) : request(options);
+  const append = page.moreMaterials();
+  const search = page.searchMaterials({detail:{value:'新查询'}});
+  assert.equal(page.data.materialTabs[0].count,0);
+  pending[0].success({statusCode:200,data:{code:0,data:{items:many.slice(20),
+    counts:{pending:21,confirm:0,received:0},hasMore:false,revision:'changed'}}});
+  await append;
+  assert.equal(pending.length,2);
+  pending[1].success({statusCode:200,data:{code:1,msg:'查询失败'}});
+  await search;
+  assert.equal(page.data.materialTabs[0].count,0);
+  assert.equal(page.data.materialError,'查询失败');
+  const read = page.loadMaterials();
+  const auth = require('../miniprogram/api/auth'), original = auth.currentApiPost();
+  auth.savePosts([original,{...original,postId:'other-material-post'}]); auth.switchPost('other-material-post');
+  pending[2].success({statusCode:200,data:{code:0,data:{items:many.slice(0,20),
+    counts:{pending:21,confirm:0,received:0},hasMore:true,revision:'new'}}});
+  await read;
+  assert.deepEqual(page.data.materialRows,[]);
+  assert.equal(page.data.materialTabs[0].count,0);
 });
 
 test('同岗位项目刷新失败保留可见列表，403 失权清空缓存和建档草稿', async () => {
@@ -250,8 +442,10 @@ for (const role of ['boss', 'finance']) {
     const h = await setup(role);
     await h.open('/pages/build/projects/index?destination=materials&filter=' + encodeURIComponent('在建'));
     const page = current();
-    assert.equal(page.data.cards[0].id, rows[0].id);
-    assert.equal(page.data.destination, 'materials');
+    assert.equal(page.data.materialRows[0].projectId, rows[0].id);
+    assert.equal(page.data.workspaceView, 'materials');
+    const view = await h.runtime.currentPage();
+    assert.ok(await view.$('brand-header[back="true"]'));
     assert.equal(page.switchWorkspaceTab({key: 'engineering', index: 2}), false);
     if (role === 'finance') assert.equal(page.data.canCreate, false);
     else assert.equal(page.data.readOnly, true);
@@ -384,22 +578,22 @@ test('项目空态不显示查看入口，多项目可展开、收起并搜索�
   assert.deepEqual(h.writes, []);
 });
 
-test('材料Tab与常用入口直达材料项目选择，点击项目进入同一项目的材料详情', async () => {
+test('材料Tab与常用入口打开跨项目材料，点击供货转到原工程材料详情', async () => {
   const h = await setup();
   const organization = require('../miniprogram/utils/organization');
   const material = organization.navigation({ loggedIn: true, active: true, orgType: 'store', role: 'engineer' }).tabs.find(tab => tab.key === 'materials');
   assert.equal(material.url, '/pages/build/projects/index?destination=materials');
   let page = await h.open('/pages/build/home/index');
   await (await page.$('button[data-action="materials"]')).tap(); await flush();
-  assert.equal(current().data.destination, 'materials');
+  assert.equal(current().data.workspaceView, 'materials');
   assert.equal(current().data.navigationIndex, 9);
   page = await h.runtime.currentPage();
-  assert.equal(await (await page.$('.eng-project-open')).text(), '查看材料');
+  assert.match(await (await page.$('.material-supply')).text(), /合格实收 6/);
   assert.equal(await page.$('.eng-create-entry'), null);
-  await (await page.$('.eng-project-open')).tap(); await flush();
+  await (await page.$('.material-supply')).tap(); await flush();
   assert.equal(current().route, 'pages/build/record/index');
   assert.equal(current().id, rows[0].id);
-  assert.equal(current().data.view, 'materials');
+  assert.equal(current().data.view, 'material');
   assert.equal(current().data.error, '');
   assert.ok(current().data.p);
   assert.deepEqual(h.writes, []);
@@ -442,34 +636,74 @@ test('工作台显示对应岗位的待办标题，积分卡异常态仍可重�
   }
 });
 
-test('项目和材料分别记住真实筛选、搜索、展开与列表，不读取对方的迟到结果', async () => {
+test('项目搜索与材料三栏独立，晚返回的材料请求不能覆盖当前栏', async () => {
   const h=await setup();
+  const waiting=supply(rows[1],2,'confirm'), received={...supply(rows[2],3,'received'),received:12,remaining:0};
+  h.materials([supply(rows[0]),waiting,received]);
   await h.open('/pages/build/projects/index');
   const page=current(),tap=workspaceBar();
   page.filter({currentTarget:{dataset:{value:'待交付'}}});
   await page.search({detail:{value:'陈家'}});
   page.toggleProjects();
-  assert.deepEqual(page.data.cards.map(x=>x.id),[rows[2].id]);
+  tap(9); await flush();
+  assert.equal(page.data.materialState,'pending');
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,1,1]);
 
-  const request=wx.request, pending=[];
-  wx.request=options=>options.url.endsWith('/franchise/engineering/projects')&&options.data?.keyword==='陈家'
-    ?pending.push(options):request(options);
-  const old=page.refreshOnline();
-  tap(9);await flush();
-  assert.equal(page.data.filter,'全部');assert.equal(page.data.keyword,'');assert.equal(page.data.expandedProjects,false);
-  assert.deepEqual(page.data.cards.map(x=>x.id),rows.map(x=>x.id));
-  pending[0].success({statusCode:200,data:{code:0,data:[rows[2]]}});await old;
-  assert.deepEqual(page.data.cards.map(x=>x.id),rows.map(x=>x.id));
-  await page.search({detail:{value:'王家'}});
-  assert.deepEqual(page.data.cards.map(x=>x.id),[rows[1].id]);
+  const request = wx.request, delayed = [];
+  wx.request = options => options.url.endsWith('/materials/page') && options.data.state==='confirm'
+    ? delayed.push(options) : request(options);
+  const view = await h.runtime.currentPage();
+  const slowTab = (await view.$('button[data-state="confirm"]')).tap(); await flush();
+  await (await view.$('button[data-state="received"]')).tap(); await flush();
+  delayed[0].success({statusCode:200,data:{code:0,data:{items:[waiting],counts:{pending:1,confirm:1,received:1},hasMore:false}}});
+  await slowTab; await flush();
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),[received.supplyId]);
+  wx.request=request;
+  await (await view.$('button[data-state="confirm"]')).tap(); await flush();
+  assert.deepEqual(page.data.materialRows.map(row=>row.termsMissingText),['待补 采购凭据']);
+  assert.equal(page.data.materialRows[0].receiptText,'合格实收 6 / 12吨 · 尚缺 6吨');
 
-  wx.request=request;tap(8);await flush();
-  assert.equal(page.data.filter,'待交付');assert.equal(page.data.keyword,'陈家');assert.equal(page.data.expandedProjects,true);
-  assert.deepEqual(page.data.cards.map(x=>x.id),[rows[2].id]);
+  tap(8); await flush();
+  assert.equal(page.data.filter,'待交付');
+  assert.equal(page.data.keyword,'陈家');
+  assert.equal(page.data.expandedProjects,true);
+  assert.deepEqual(page.data.cards.map(row=>row.id),[rows[2].id]);
   tap(9);await flush();
-  assert.equal(page.data.filter,'全部');assert.equal(page.data.keyword,'王家');assert.equal(page.data.expandedProjects,false);
-  assert.deepEqual(page.data.cards.map(x=>x.id),[rows[1].id]);
-  h.projects([rows[1], {...rows[0],name:'林家新项目'}]);
-  await page.search({detail:{value:'林家'}});
-  assert.deepEqual(page.data.cards.map(x=>x.name),['林家新项目'],'restored panel still accepts fresh server results');
+  assert.equal(page.data.materialState,'confirm');
+  await page.searchMaterials({detail:{value:'林家'}});
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,0,0]);
+  assert.deepEqual(page.data.materialRows,[]);
+});
+
+test('原岗位被撤销材料查询权限，清除既有清单和在途回包', async () => {
+  const h=await setup();
+  await h.open('/pages/build/projects/index?destination=materials');
+  const page=current(), pending=[], request=wx.request;
+  assert.equal(page.data.materialRows.length,3);
+  wx.request=options=>options.url.endsWith('/materials/page')?pending.push(options):request(options);
+  const read=page.loadMaterials(); await flush();
+  const auth=require('../miniprogram/api/auth');
+  auth.savePosts([{...auth.currentApiPost(),permissions:[]}]);
+  pending[0].success({statusCode:200,data:{code:0,data:{items:[supply(rows[0])],counts:{pending:1},hasMore:false}}});
+  await read; await flush();
+  assert.deepEqual(page.data.materialRows,[]);
+  assert.match(page.data.materialError,/无权查看/);
+});
+
+test('从项目列表进入工程办理后，再切材料栏会刷新已缓存的状态', async () => {
+  const h=await setup();
+  const pending=supply(rows[0]);
+  h.materials([pending]);
+  const screen=await h.open('/pages/build/projects/index');
+  const page=current(), tap=workspaceBar();
+  tap(9); await flush();
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,0,0]);
+  tap(8); await flush();
+  await (await screen.$('.eng-project-open')).tap(); await flush();
+  h.materials([{...pending,materialState:'received',received:12,remaining:0}]);
+  await h.runtime.callWxMethod('navigateBack',{delta:1}); await flush();
+  assert.equal(current(),page);
+  tap(9); await flush();
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[0,0,1]);
+  assert.deepEqual(page.data.materialRows,[]);
 });

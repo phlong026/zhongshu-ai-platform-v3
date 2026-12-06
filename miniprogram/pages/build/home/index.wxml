@@ -19,4 +19,5 @@
   </view>
 </view>
 <include src="../projects/view.wxml"/>
+<include src="../materials/view.wxml"/>
 <custom-tab-bar active-index="{{navigationIndex}}" nested="{{true}}"/>

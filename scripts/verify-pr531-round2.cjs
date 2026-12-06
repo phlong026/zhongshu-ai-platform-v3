@@ -508,7 +508,7 @@ test('整单取消不计入待到货，缺可用节点不显示提交入口',asy
   ]},collections:{stages:[]}};
   const view=P.recordView(JSON.parse(JSON.stringify(bundle)),{view:'materials',writeRole:true,userId:'7',filter:'在建',tag:'待到货'});
   assert.deepEqual(view.plans.map(row=>row.id),['20']);
-  assert.deepEqual(view.materialBuckets.map(row=>row.count),[1,0,0]);
+  assert.deepEqual(MaterialFlow.materialPlanBuckets(view.plans).map(row=>row.count),[1,0,0]);
   assert.deepEqual(view.actions,[]);
   const flatNodes=nodes=>nodes.flatMap(row=>[row,...flatNodes(row.children||[])]);
   const markup=flatNodes(render(path.resolve('miniprogram/pages/build/record/index.wxml'),{p:{id},view:'materials',...view}))
