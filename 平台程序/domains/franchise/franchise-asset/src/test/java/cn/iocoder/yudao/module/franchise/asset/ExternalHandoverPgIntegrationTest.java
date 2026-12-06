@@ -183,11 +183,11 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         long another = manualProject(signedCustomer(), secondEngineer);
         long proof = upload(engineer, "ENG_DRAWING");
         long otherDrawing = upload(secondEngineer, "ENG_DRAWING");
-        jdbc.update("""
-                INSERT INTO fr_eng_closure(id,company_id,project_id,delivered_at,recipient,file_asset_id,
-                    settled_at,settled_by,settle_asset_id,archived_at)
-                VALUES(?,?,?,CURRENT_DATE,'测试签收人',?,CURRENT_DATE,?,?,CURRENT_TIMESTAMP)
-                """, IdWorker.getId(), engineer.orgId(), project, proof, engineer.userId(), proof);
+        assertThat(jdbc.update("""
+                UPDATE fr_eng_closure SET delivered_at=CURRENT_DATE,recipient='测试签收人',file_asset_id=?,
+                    settled_at=CURRENT_DATE,settled_by=?,settle_asset_id=?,archived_at=CURRENT_TIMESTAMP
+                WHERE company_id=? AND project_id=?
+                """, proof, engineer.userId(), proof, engineer.orgId(), project)).isEqualTo(1);
         jdbc.update("INSERT INTO fr_eng_document(id,company_id,project_id,name,file_ref,kind,version) VALUES(?,?,?,?,?,?,?)",
                 IdWorker.getId(), engineer.orgId(), project, "普通图纸", "{\"assetId\":\"" + otherDrawing + "\"}", "DRAWING", "V1");
         var ticket = as(finance, () -> assets.createProjectDownloadUrl(actor(finance), project, proof));
