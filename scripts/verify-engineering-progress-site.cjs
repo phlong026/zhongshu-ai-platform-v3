@@ -6,8 +6,14 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { runInNewContext } = require('node:vm');
 
-test('cold restart looks up the original committed photo by key and never submits it again', async () => {
+function loadSiteRecord(currentApiPost) {
   const source = readFileSync(join(__dirname, '../miniprogram/pages/build/record/site-record.js'), 'utf8');
+  const module = { exports: {} };
+  runInNewContext(source, { module, require: () => ({ currentApiPost }) });
+  return module.exports;
+}
+
+test('cold restart looks up the original committed photo by key and never submits it again', async () => {
   const storage = new Map(), records = new Map();
   let post = '11', photo = 100;
   const http = {
@@ -15,13 +21,7 @@ test('cold restart looks up the original committed photo by key and never submit
     tenantId: () => '3', sessionGeneration: () => 1, readStorage: k => storage.get(k),
     writeStorage: (k, v) => storage.set(k, v), removeStorage: k => storage.delete(k)
   };
-  const boot = () => {
-    const module = { exports: {} };
-    runInNewContext(source, { module, require: () => ({
-      currentApiPost: () => ({ orgId: '2', postId: post, roleCode: 'engineer' })
-    }) });
-    return module.exports;
-  };
+  const boot = () => loadSiteRecord(() => ({ orgId: '2', postId: post, roleCode: 'engineer' }));
   let app = boot(), reads = 0, writes = 0, sentKey;
   function screen(nodeId = '5') {
     return {
@@ -93,4 +93,144 @@ test('cold restart looks up the original committed photo by key and never submit
   assert.equal(records.size, 2);
   assert.equal(storage.size, 0);
   assert.notEqual([...records.values()][0].fileAssetIds, [...records.values()][1].fileAssetIds);
+});
+
+async function deferredColdReceipt() {
+  const key = 'eng-site-1796565361000-187';
+  const slot = 'eng-site-receipt-v1:3:2:1:11:20:5';
+  const storage = new Map([[slot, key]]);
+  let post = '11', generation = 1;
+  const http = {
+    token: () => 'fixture-only-token', currentPostId: () => post, currentUserId: () => '1',
+    tenantId: () => '3', sessionGeneration: () => generation, readStorage: name => storage.get(name),
+    removeStorage: name => storage.delete(name)
+  };
+  const app = loadSiteRecord(() => ({ orgId: '2', postId: post, roleCode: 'engineer' }));
+  const reads = [];
+  const response = Promise.withResolvers();
+  const api = { site: {
+    receipt(...args) { reads.push(args); return response.promise; },
+    create() { assert.fail('cold receipt lookup must never POST'); }
+  } };
+  async function open(nodeId = '5') {
+    const page = {
+      id: '20', nodeId, __identity: `${post}:${generation}`,
+      refreshes: 0,
+      data: { view: 'node', node: { id: nodeId } },
+      setData(data) {
+        assert.ok(!this.__disposed, 'receipt updated an unloaded page');
+        Object.assign(this.data, data);
+      },
+      async refreshOnline() {
+        this.refreshes++;
+        const data = { ...this.data, own: true, busy: false, error: '', actions: [{ action: 'site' }],
+          fields: [], form: {}, fileNames: {},
+          siteRecords: nodeId === '5' ? [{ id: '601', node_id: '5' }, { id: '600', node_id: '5' }] : [] };
+        app.enter(this, http);
+        app.reconcile(this, data, { id: '20' }, http);
+        this.setData(data);
+      }
+    };
+    await page.refreshOnline();
+    return page;
+  }
+  const original = await open();
+  assert.equal(original.data.siteCanRetry, true);
+  const lookup = app.retry(original, http, api);
+  assert.equal(original.data.busy, true);
+  assert.deepEqual(reads, [['20', '5', key]]);
+  original.__disposed = true;
+  app.hide(original, http);
+  return {
+    open, response, lookup, reads, storage, slot, key,
+    switchPost(postId) { post = postId; generation++; },
+    retry(page) { return app.retry(page, http, api); }
+  };
+}
+
+test('a saved cold receipt refreshes the reopened node and releases its save lock', async () => {
+  const f = await deferredColdReceipt();
+  const resumed = await f.open();
+  assert.equal(resumed.data.busy, true);
+  await f.retry(resumed);
+  f.response.resolve({ state: 'SAVED', recordId: '600' });
+  await f.lookup;
+  assert.equal(resumed.data.busy, false);
+  assert.equal(resumed.data.siteSaveState, '');
+  assert.equal(resumed.data.actions[0].action, 'site');
+  assert.equal(f.storage.size, 0);
+  assert.equal(resumed.refreshes, 2);
+  assert.equal(f.reads.length, 1);
+});
+
+for (const [description, settle, canSetAside] of [
+  ['no receipt yet', response => response.resolve({ state: 'NO_RECEIPT' }), true],
+  ['a network error', response => response.reject({ code: -1 }), false],
+  ['an older server returning 404', response => response.reject({ code: 404 }), true]
+]) {
+  test(`the reopened node enables recovery after ${description}`, async () => {
+    const f = await deferredColdReceipt();
+    const resumed = await f.open();
+    assert.equal(resumed.data.busy, true);
+    settle(f.response);
+    await f.lookup;
+    assert.equal(resumed.data.busy, false);
+    assert.equal(resumed.data.siteSaveState, 'unknown');
+    assert.equal(resumed.data.siteCanRetry, true);
+    assert.equal(resumed.data.siteCanSetAside, canSetAside);
+    assert.match(resumed.data.error, /暂时/);
+    assert.equal(f.storage.get(f.slot), f.key);
+    assert.equal(f.reads.length, 1);
+  });
+}
+
+test('a cold reply for another node stays with its original node until that node is reopened', async () => {
+  const f = await deferredColdReceipt();
+  const other = await f.open('6');
+  f.response.resolve({ state: 'SAVED', recordId: '600' });
+  await f.lookup;
+  assert.equal(other.data.siteSaveState, '');
+  assert.equal(other.data.actions[0].action, 'site');
+  assert.deepEqual(other.data.siteRecords, []);
+  assert.equal(other.refreshes, 1);
+  assert.equal(f.storage.get(f.slot), f.key);
+
+  const original = await f.open();
+  assert.equal(original.data.siteSaveState, '');
+  assert.equal(original.data.actions[0].action, 'site');
+  assert.equal(f.storage.size, 0);
+  assert.equal(f.reads.length, 1);
+});
+
+test('a switched post neither receives the cold reply nor clears the original post marker', async () => {
+  const f = await deferredColdReceipt();
+  f.switchPost('19');
+  const other = await f.open();
+  f.response.resolve({ state: 'SAVED', recordId: '600' });
+  await f.lookup;
+  assert.equal(other.refreshes, 1);
+  assert.equal(other.data.error, '');
+  assert.equal(other.data.siteCanRetry, false);
+  assert.equal(f.storage.get(f.slot), f.key);
+
+  f.switchPost('11');
+  const original = await f.open();
+  assert.equal(original.data.siteSaveState, 'unknown');
+  assert.equal(original.data.siteCanRetry, true);
+  assert.equal(f.reads.length, 1);
+});
+
+test('returning to the original post before completion restores retry without using the old session reply', async () => {
+  const f = await deferredColdReceipt();
+  f.switchPost('19');
+  f.switchPost('11');
+  const resumed = await f.open();
+  assert.equal(resumed.data.busy, true);
+  f.response.resolve({ state: 'SAVED', recordId: '600' });
+  await f.lookup;
+  assert.equal(resumed.data.busy, false);
+  assert.equal(resumed.data.siteCanRetry, true);
+  assert.equal(resumed.refreshes, 1);
+  assert.equal(f.storage.get(f.slot), f.key);
+  assert.equal(f.reads.length, 1);
 });

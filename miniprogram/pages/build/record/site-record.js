@@ -265,15 +265,28 @@ function retry(page, http, api) {
 }
 
 async function lookupReceipt(ticket, entries, http, api) {
-  const page = ticket.page;
+  const generation = http.sessionGeneration();
   ticket.state = 'sending';
-  page.setData({ busy: true, siteSaveState: 'sending', siteCanRetry: false, siteCanSetAside: false });
+  ticket.page.setData({ busy: true, siteSaveState: 'sending', siteCanRetry: false, siteCanSetAside: false });
+  let receipt, failed = false, errorCode;
   try {
-    const receipt = await api.site.receipt(ticket.projectId, ticket.nodeId, ticket.key);
-    if (entries.get(ticket.scope) !== ticket) return;
-    ticket.state = 'unknown';
-    if (ticket.page !== page || !visible(page, ticket, http)) return;
-    if (receipt?.state === 'SAVED' && /^\d+$/.test(String(receipt.recordId || ''))) {
+    receipt = await api.site.receipt(ticket.projectId, ticket.nodeId, ticket.key);
+  } catch (error) {
+    failed = true;
+    errorCode = Number(error?.code);
+  }
+  if (entries.get(ticket.scope) !== ticket) return;
+  ticket.state = 'unknown';
+
+  // The request owns the ticket even when the page is detached. A new session cannot use its reply.
+  const authorized = generation === http.sessionGeneration() && ticket.authorization === authorization(http);
+  if (authorized) {
+    const unavailable = '原现场记录暂时无法核对，请稍后再试';
+    if (failed) {
+      // Older server versions have no read-only endpoint; do not call create to probe.
+      ticket.checkedMissing = errorCode === 404;
+      ticket.error = unavailable;
+    } else if (receipt?.state === 'SAVED' && /^\d+$/.test(String(receipt.recordId || ''))) {
       ticket.recordId = String(receipt.recordId);
       ticket.readbackResolvable = true;
       ticket.receiptRefreshed = true;
@@ -283,19 +296,16 @@ async function lookupReceipt(ticket, entries, http, api) {
       ticket.checkedMissing = true;
       ticket.error = '暂时没查到，不代表没保存。可稍后再核对。';
     } else {
-      ticket.error = '原现场记录暂时无法核对，请稍后再试';
-    }
-    await page.refreshOnline(false);
-  } catch (error) {
-    ticket.state = 'unknown';
-    if (ticket.page === page && visible(page, ticket, http)) {
-      // Older server versions have no read-only endpoint; do not call create to probe.
-      ticket.checkedMissing = Number(error?.code) === 404;
-      page.setData({ busy: false, siteSaveState: 'unknown', siteCanRetry: true,
-        siteCanSetAside: ticket.checkedMissing && ticket.canStartAnother,
-        error: '原现场记录暂时无法核对，请稍后再试' });
+      ticket.error = unavailable;
     }
   }
+
+  const page = ticket.page;
+  if (!ticket.permitted || !visible(page, ticket, http) || !scope(page, http)
+      || String(page.id) !== ticket.projectId || String(page.nodeId || page.data.node?.id) !== ticket.nodeId) return;
+  if (authorized && !failed) return page.refreshOnline(false);
+  page.setData({ busy: false, siteSaveState: 'unknown', siteCanRetry: true,
+    siteCanSetAside: Boolean(ticket.checkedMissing && ticket.canStartAnother), error: ticket.error });
 }
 
 function setAside(page, http) {
