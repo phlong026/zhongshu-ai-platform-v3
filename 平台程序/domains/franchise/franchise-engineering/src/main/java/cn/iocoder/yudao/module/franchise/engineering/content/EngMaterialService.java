@@ -771,6 +771,7 @@ public class EngMaterialService {
         }
         long offset = (page - 1L) * pageSize;
         args.add(state);
+        args.add(state);
         args.add(pageSize);
         args.add(offset);
         var results = jdbcTemplate.queryForList("""
@@ -807,7 +808,9 @@ public class EngMaterialService {
                 ), counts AS (
                     SELECT count(*) FILTER (WHERE "materialState"='pending') AS pending,
                            count(*) FILTER (WHERE "materialState"='confirm') AS confirm,
-                           count(*) FILTER (WHERE "materialState"='received') AS received_count
+                           count(*) FILTER (WHERE "materialState"='received') AS received_count,
+                           coalesce(bit_xor(hashtextextended(to_jsonb(classified)::text, 0))
+                               FILTER (WHERE "materialState"=?), 0)::text AS revision
                     FROM classified
                 ), page AS (
                     SELECT * FROM classified WHERE "materialState"=?
@@ -817,6 +820,9 @@ public class EngMaterialService {
                 FROM counts LEFT JOIN page ON true ORDER BY page."nodeStartDate" NULLS LAST, page.sort_id
                 """, args.toArray());
         var first = results.get(0);
+        // The selected rows include their sort keys. Counts of all tabs also belong to the same snapshot.
+        String revision = first.get("revision") + ":" + first.get("pending") + ":" + first.get("confirm")
+                + ":" + first.get("received_count");
         var counts = Map.of("pending", (Long) first.get("pending"), "confirm", (Long) first.get("confirm"),
                 "received", (Long) first.get("received_count"));
         List<Map<String, Object>> items = new ArrayList<>();
@@ -824,12 +830,12 @@ public class EngMaterialService {
             if (row.get("supplyId") == null) continue;
             row.put("termsMissing", missingTerms(Boolean.TRUE.equals(row.remove("missing_supplier")),
                     Boolean.TRUE.equals(row.remove("missing_unit_price")), Boolean.TRUE.equals(row.remove("missing_basis"))));
-            for (String internal : List.of("pending", "confirm", "received_count", "sort_id", "company_id", "project_id")) {
+            for (String internal : List.of("pending", "confirm", "received_count", "revision", "sort_id", "company_id", "project_id")) {
                 row.remove(internal);
             }
             items.add(row);
         }
-        return Map.of("items", items, "counts", counts, "hasMore", counts.get(state) > offset + items.size());
+        return Map.of("items", items, "counts", counts, "revision", revision, "hasMore", counts.get(state) > offset + items.size());
     }
 
     private static List<String> missingTerms(boolean supplier, boolean unitPrice, boolean basis) {
@@ -889,9 +895,6 @@ public class EngMaterialService {
             BigDecimal remaining = m.getQuantity().subtract(received).max(BigDecimal.ZERO);
             boolean cancelled = FrEngMaterialDO.STATUS_CANCELLED.equals(m.getStatus())
                     || (s != null && FrEngSupplyDO.STATUS_CANCELLED.equals(s.getStatus()));
-            List<String> missing = missingTerms(s == null || StrUtil.isBlank(s.getSupplier()),
-                    s == null || s.getUnitPriceCents() == null || s.getUnitPriceCents() <= 0,
-                    s == null || StrUtil.isBlank(s.getBasis()));
             Map<String, Object> line = new LinkedHashMap<>();
             line.put("materialId", m.getId());
             line.put("nodeId", String.valueOf(m.getNodeId()));
@@ -904,11 +907,14 @@ public class EngMaterialService {
             line.put("termsLocked",s!=null && s.getPayableId()!=null && !Boolean.FALSE.equals(lockedByPayable.get(s.getPayableId())));
             line.put("received", received);
             line.put("remaining", cancelled ? BigDecimal.ZERO : remaining);
-            line.put("termsMissing", missing);
-            line.put("materialState", cancelled || s == null ? null
-                    : !missing.isEmpty() ? "confirm" : remaining.signum() > 0 ? "pending" : "received");
-            line.put("expectedArrivalDate", s == null ? null : s.getPromiseDate());
             if (full) {
+                List<String> missing = missingTerms(s == null || StrUtil.isBlank(s.getSupplier()),
+                        s == null || s.getUnitPriceCents() == null || s.getUnitPriceCents() <= 0,
+                        s == null || StrUtil.isBlank(s.getBasis()));
+                line.put("termsMissing", missing);
+                line.put("materialState", cancelled || s == null ? null
+                        : !missing.isEmpty() ? "confirm" : remaining.signum() > 0 ? "pending" : "received");
+                line.put("expectedArrivalDate", s == null ? null : s.getPromiseDate());
                 var history = byMaterial.getOrDefault(m.getId(), List.of());
                 BigDecimal allocated = BigDecimal.ZERO;
                 BigDecimal consumed = BigDecimal.ZERO;

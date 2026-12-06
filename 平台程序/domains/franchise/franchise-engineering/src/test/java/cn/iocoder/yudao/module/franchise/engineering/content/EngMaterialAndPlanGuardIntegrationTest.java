@@ -341,6 +341,83 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(history.toString()).contains("取消供货", "cancelled=true");
     }
 
+    @Test
+    void materialPageRevisionDetectsMembershipAndSortChangesAcrossPages() {
+        jdbc.update("UPDATE fr_eng_supply SET supplier='供应商', unit_price_cents=1000, basis='原凭据' WHERE id=?", supplyId);
+        jdbc.update("UPDATE fr_eng_plan_node SET start_date=DATE '2026-12-01' WHERE id=?", nodeId);
+        long tail = 0;
+        for (int index = 0; index < 20; index++) {
+            tail = insertSupplyRow(projectId, null, LocalDate.of(2026, 12, 2).plusDays(index), "分页材料 " + index);
+        }
+        var first = pendingPage(1);
+        var next = pendingPage(2);
+        assertThat(first).containsEntry("counts", Map.of("pending", 21L, "confirm", 0L, "received", 0L))
+                .containsEntry("hasMore", true);
+        assertThat(first.get("revision")).isInstanceOf(String.class).asString().isNotBlank();
+        assertThat(next.get("revision")).isEqualTo(first.get("revision"));
+        assertThat(pageItems(engineer, "pending", 2, 20)).extracting(row -> row.get("supplyId"))
+                .containsExactly(String.valueOf(tail));
+
+        jdbc.update("UPDATE fr_eng_supply SET status='CANCELLED' WHERE id=?", supplyId);
+        var afterExit = pendingPage(2);
+        assertThat(afterExit).containsEntry("counts", Map.of("pending", 20L, "confirm", 0L, "received", 0L))
+                .containsEntry("hasMore", false).containsEntry("items", List.of());
+        assertThat(afterExit.get("revision")).isNotEqualTo(first.get("revision"));
+
+        long replacement = insertSupplyRow(projectId, null, LocalDate.of(2026, 12, 31), "新材料");
+        var beforeReplace = pendingPage(1);
+        jdbc.update("UPDATE fr_eng_supply SET status='CANCELLED' WHERE id=?", tail);
+        insertSupplyRow(projectId, null, LocalDate.of(2026, 12, 28), "等量替换材料");
+        var afterReplace = pendingPage(2);
+        assertThat(afterReplace.get("counts")).isEqualTo(beforeReplace.get("counts"));
+        assertThat(afterReplace.get("revision")).isNotEqualTo(beforeReplace.get("revision"));
+        assertThat(pageItems(engineer, "pending", 2, 20)).extracting(row -> row.get("supplyId"))
+                .containsExactly(String.valueOf(replacement));
+
+        jdbc.update("UPDATE fr_eng_plan_node SET start_date=DATE '2026-12-01' WHERE id=(SELECT m.node_id "
+                + "FROM fr_eng_material m JOIN fr_eng_supply s ON s.material_id=m.id WHERE s.id=?)", replacement);
+        var afterReorder = pendingPage(1);
+        assertThat(afterReorder.get("counts")).isEqualTo(afterReplace.get("counts"));
+        assertThat(afterReorder.get("revision")).isNotEqualTo(afterReplace.get("revision"));
+        assertThat(pageItems(engineer, "pending", 1, 20).get(0)).containsEntry("supplyId", String.valueOf(replacement));
+    }
+
+    private Map<String, Object> pendingPage(int page) {
+        return as(engineer, () -> materialsService.materialPage(engineer, "pending", page, 20, null, null));
+    }
+
+    @Test
+    void materialSummaryKeepsProjectProjectionScopedAfterReassignment() {
+        var coworker = fixture.post(store.orgId(), "engineer", store.engineeringTeam());
+        var assigned = fixture.post(store.orgId(), "engineer", store.engineeringTeam());
+        var finance = fixture.post(store.orgId(), "finance", null);
+        var foreign = fixture.post(fixture.store().orgId(), "finance", null);
+        LocalDate expected = LocalDate.of(2026, 12, 20);
+        as(finance, () -> materialsService.terms(finance, supplyId, new EngMaterialService.TermsCommand(
+                "供应商", BigDecimal.TEN, BigDecimal.ZERO, null, expected, "采购凭据"), idem()));
+        jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=? WHERE id=?", assigned.userId(), projectId);
+
+        assertThat(summaryLine(coworker)).containsKeys("received", "remaining", "termsLocked")
+                .doesNotContainKeys("termsMissing", "materialState", "expectedArrivalDate", "supplyId", "totalCents");
+        for (var actor : List.of(engineer, assigned)) {
+            assertThat(summaryLine(actor)).containsEntry("materialState", "pending")
+                    .containsEntry("expectedArrivalDate", expected).containsEntry("termsMissing", List.of())
+                    .doesNotContainKeys("payableId", "supplier", "totalCents", "paidCents", "remainingCents");
+        }
+        assertThat(summaryLine(finance)).containsEntry("expectedArrivalDate", expected)
+                .containsKeys("termsMissing", "materialState", "payableId", "supplier", "totalCents", "paidCents");
+        assertThatThrownBy(() -> summaryLine(foreign)).isInstanceOf(ServiceException.class);
+
+        jdbc.update("UPDATE fr_eng_project SET manager_user_id=?, assigned_engineer_user_id=NULL WHERE id=?",
+                coworker.userId(), projectId);
+        for (var former : List.of(engineer, assigned)) {
+            assertThat(summaryLine(former)).containsKeys("received", "remaining", "termsLocked")
+                    .doesNotContainKeys("termsMissing", "materialState", "expectedArrivalDate", "supplyId", "totalCents");
+            assertThat(pageItems(former, "pending", 1, 20)).isEmpty();
+        }
+        assertThat(summaryLine(coworker)).containsEntry("materialState", "pending");
+    }
+
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> pageItems(PostSnapshot actor, String state, int page, int size) {
         return (List<Map<String, Object>>) as(actor,
@@ -2623,9 +2700,14 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
     @Resource private cn.iocoder.yudao.module.franchise.engineering.dal.FrEngSupplyMapper supplyMapper;
 
+    private Map<String, Object> summaryLine() {
+        return summaryLine(engineer);
+    }
+
     @SuppressWarnings("unchecked")
-    private java.util.Map<String,Object> summaryLine() {
-        var plans=(java.util.List<java.util.Map<String,Object>>)materialsService.summary(engineer,projectId,null).get("plans");
+    private Map<String, Object> summaryLine(PostSnapshot actor) {
+        var plans = (List<Map<String,Object>>) as(actor,
+                () -> materialsService.summary(actor, projectId, null)).get("plans");
         return ((java.util.List<java.util.Map<String,Object>>)plans.get(0).get("lines")).get(0);
     }
 
