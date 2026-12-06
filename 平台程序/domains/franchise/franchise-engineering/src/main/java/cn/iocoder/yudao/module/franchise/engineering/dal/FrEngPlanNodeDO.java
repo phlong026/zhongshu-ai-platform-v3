@@ -29,6 +29,8 @@ public class FrEngPlanNodeDO {
     private Integer nodeIndex;
     private String name;
     private LocalDate startDate;
+    private LocalDate baselineStartDate;
+    private LocalDate actualStartedAt;
     private LocalDate endDate;
     private LocalDate baselineEndDate;
     private String delayReason;

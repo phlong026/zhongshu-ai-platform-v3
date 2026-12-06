@@ -429,6 +429,15 @@ class EngProgressCameraIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("UPDATE fr_eng_plan_node SET status='DONE',completed_at=? WHERE id=?",businessDate,node(2));
         assertThat(todos.list(engineer)).noneMatch(t->t.key().equals("fr-eng:delay:"+node(2)));
         assertThat(jdbc.queryForObject("SELECT delay_reason FROM fr_eng_plan_node WHERE id=?",String.class,node(2))).isEqualTo("连续降雨");
+        var review = new EngProgressService.DelayCommand("记录完工后的归因", engineer.userId(), null, "复盘排水安排");
+        String reviewKey = key();
+        progress.save(engineer,projectId,node(2),review,reviewKey);
+        progress.save(engineer,projectId,node(2),review,reviewKey);
+        assertThat(jdbc.queryForObject("SELECT completed_at FROM fr_eng_plan_node WHERE id=?",LocalDate.class,node(2)))
+                .isEqualTo(businessDate);
+        assertThat(jdbc.queryForObject("SELECT jsonb_array_length(delay_history) FROM fr_eng_plan_node WHERE id=?",Integer.class,node(2)))
+                .isEqualTo(2);
+        assertThat(todos.list(engineer)).noneMatch(t->t.key().equals("fr-eng:delay:"+node(2)));
     }
     @Test void revokedPersonnelCannotReceiveDelayWorkAndRecordedResponsibilitySurvives() {
         var assigned=fixture.post(engineer.orgId(),"engineer",engineer.teamId());

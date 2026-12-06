@@ -916,6 +916,14 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261206.1510__fr_eng_node_start_facts.sql",
+      "location": "franchise",
+      "version": "20261206.1510",
+      "source_sha256": "14ec964f7ddfbe1f521e2b406ef87718d8ff9b5a9140a951bb0db26b0dd25b97",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql",
       "location": "franchise",
       "version": "20261101.804",
@@ -2617,7 +2625,8 @@
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
-        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261102.814__fr_eng_core.sql"
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261102.814__fr_eng_core.sql",
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261206.1510__fr_eng_node_start_facts.sql"
       ],
       "runtime_verified": false
     },
@@ -5630,6 +5639,19 @@
         ],
         "limitations": "只有无在用原单链接时可撤销字段；已产生链接则保留兼容结构，禁止丢弃原单关联。",
         "execution_verified": false
+      },
+      {
+        "version": "20261206.1510",
+        "source_migration": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261206.1510__fr_eng_node_start_facts.sql",
+        "status": "ISOLATED_POSTGRES_TEMP_TABLE_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration-undo/franchise/V20261206.1510__undo_fr_eng_node_start_facts.sql",
+            "source_sha256": "90d46514739bc20906e2173bc08ed634c79d2620c049dc2334a527a672b2b618"
+          }
+        ],
+        "limitations": "已登记普通施工节点实际开始后保留兼容结构；撤销 SQL 仅允许尚无新开始事实的环境。",
+        "execution_verified": true
       }
     ]
   },

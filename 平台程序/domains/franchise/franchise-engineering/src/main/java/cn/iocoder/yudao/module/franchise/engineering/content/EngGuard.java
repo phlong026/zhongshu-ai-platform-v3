@@ -36,6 +36,10 @@ public final class EngGuard {
         return date;
     }
 
+    static boolean isBeforeNodeStart(FrEngPlanNodeDO node, java.time.LocalDate date) {
+        return node.getActualStartedAt() != null && date.isBefore(node.getActualStartedAt());
+    }
+
     /** write 码之上的服务层 owner 校验：负责人或指定工程师本人（000） */
     public static void requireOwner(FrEngProjectDO project, long userId) {
         boolean owner = userId == project.getManagerUserId()
@@ -100,13 +104,23 @@ public final class EngGuard {
             if (nodeId != null && fact.nodeId() != nodeId) {
                 continue;
             }
-            BigDecimal good = goodQuantity(fact.receipts());
-            boolean unresolved = fact.receipts().stream().anyMatch(r -> !qualityPassed(r));
-            if (unresolved || good.add(EPSILON).compareTo(fact.quantity()) < 0) {
+            if (materialGap(fact.quantity(), fact.receipts()).blocked()) {
                 return false;
             }
         }
         return true;
+    }
+
+    static MaterialGap materialGap(BigDecimal required, List<FrEngSupplyReceiptDO> receipts) {
+        BigDecimal qualified = goodQuantity(receipts);
+        return new MaterialGap(qualified, required.subtract(qualified).max(BigDecimal.ZERO),
+                receipts.stream().anyMatch(receipt -> !qualityPassed(receipt)));
+    }
+
+    record MaterialGap(BigDecimal qualified, BigDecimal shortfall, boolean qualityPending) {
+        boolean blocked() {
+            return qualityPending || shortfall.compareTo(EPSILON) > 0;
+        }
     }
 
     private static final BigDecimal EPSILON = new BigDecimal("0.0001");

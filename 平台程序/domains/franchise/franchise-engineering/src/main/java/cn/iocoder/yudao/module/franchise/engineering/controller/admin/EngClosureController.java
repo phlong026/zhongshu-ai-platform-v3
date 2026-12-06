@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.franchise.engineering.controller.admin;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.franchise.engineering.EngineeringPermissions;
 import cn.iocoder.yudao.module.franchise.engineering.content.EngClosureService;
+import cn.iocoder.yudao.module.franchise.engineering.content.EngGateFailure;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import io.swagger.v3.oas.annotations.Operation;
@@ -38,10 +39,14 @@ public class EngClosureController {
     @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
     public CommonResult<Map<String, Object>> deliver(@PathVariable long id, @RequestBody Map<String, Object> body,
                                                      @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
-        return success(closures.deliver(post(), id, new EngClosureService.DeliverCommand(
-                localDate(body.get("date")), str(body.get("recipient")),
-                longOrNull(body.get("ownerAssetId")), longOrNull(body.get("fileAssetId")), str(body.get("note"))),
-                requireIdem(idem)));
+        try {
+            return success(closures.deliver(post(), id, new EngClosureService.DeliverCommand(
+                    localDate(body.get("date")), str(body.get("recipient")),
+                    longOrNull(body.get("ownerAssetId")), longOrNull(body.get("fileAssetId")), str(body.get("note"))),
+                    requireIdem(idem)));
+        } catch (EngGateFailure failure) {
+            return failure.result();
+        }
     }
 
     @PostMapping("/{id}/settle")
