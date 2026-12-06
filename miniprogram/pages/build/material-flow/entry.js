@@ -1,5 +1,38 @@
 const P = require('../../../utils/platform-engineering');
 
+const MATERIAL_STATES = [['pending','待到货'], ['confirm','待确认'], ['received','已到货']];
+
+function materialBuckets(counts = {}) {
+  return MATERIAL_STATES.map(([key,label]) => ({ key, label, count:Number(counts[key] || 0) }));
+}
+
+function materialState(line) {
+  if (line.cancelled || !line.supplyId) return '';
+  if (line.materialState) return line.materialState;
+  // Older summaries only identify previously recorded terms by supplier or payment lock.
+  if (line.termsMissing ? line.termsMissing.length : !line.supplier && line.termsLocked !== true) return 'confirm';
+  return Number(line.remaining) > 0 ? 'pending' : 'received';
+}
+
+function materialPlanBuckets(plans) {
+  const counts = {}, seen = new Set();
+  for (const plan of plans) {
+    for (const line of plan.lines) {
+      const state = materialState(line);
+      if (!state || seen.has(line.supplyId)) continue;
+      seen.add(line.supplyId);
+      counts[state] = (counts[state] || 0) + 1;
+    }
+  }
+  return materialBuckets(counts);
+}
+
+async function followup(projectId, form, key) {
+  const note = String(form.note || '').trim();
+  if (!note || note.length > 500) throw { code:0, msg:'请填写500字以内的催到货联系说明' };
+  return P.api.materials.followup(projectId, form.planId, form.promiseDate || null, note, key);
+}
+
 function materialTermsMissingText(missing) {
   const labels = {SUPPLIER:'实际供应方',UNIT_PRICE:'单价',BASIS:'采购凭据'};
   const names = (missing || []).map(key=>labels[key]).filter(Boolean);
@@ -11,13 +44,14 @@ function materialReceiptText(line) {
   return Number(line.remaining) > 0 ? receipt + ` · 尚缺 ${line.remaining}${unit}` : receipt;
 }
 function materialLine(projectId, planId, line) {
+  const state = materialState(line);
   return {
     supplyDetailUrl: line.supplyId ? '/pages/build/record/index?view=material&id=' + encodeURIComponent(projectId)
       + '&planId=' + encodeURIComponent(planId) + '&homeSupply=' + encodeURIComponent(line.supplyId)
       + '&materialId=' + encodeURIComponent(line.id) : '',
     receiptText: materialReceiptText(line),
     termsMissingText: line.cancelled ? '' : materialTermsMissingText(line.termsMissing),
-    materialStateLabel: P.materialBuckets().find(state => state.key === line.materialState)?.label || ''
+    materialStateLabel: MATERIAL_STATES.find(([key]) => key === state)?.[1] || ''
   };
 }
 function apply(view, bundle) {
@@ -66,4 +100,4 @@ function expected(raw) {
   }
   return value;
 }
-module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine };
+module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine, materialBuckets, materialPlanBuckets, followup };

@@ -60,7 +60,7 @@ async function setup(role = 'engineer', supportsFiling = true) {
       const counts = Object.fromEntries(['pending','confirm','received'].map(state=>[state,scoped.filter(row=>row.materialState===state).length]));
       const filtered = scoped.filter(row => row.materialState===query.state);
       data = {items:filtered.slice((query.page-1)*query.pageSize, query.page*query.pageSize), counts,
-        hasMore:query.page*query.pageSize<filtered.length};
+        hasMore:query.page*query.pageSize<filtered.length, revision:JSON.stringify([counts,filtered])};
     }
     else if (url.endsWith('/materials/summary')) {
       const projectId = url.split('/').at(-3);
@@ -167,12 +167,90 @@ test('材料真实翻页并按供货事项返回原工作台，保留完整快�
   assert.equal(current(), page); assert.equal(page.data.workspaceView, 'materials');
   assert.equal(page.data.materialProjectFilter, '在建');
   assert.equal(page.data.materialRows.length, 21); assert.equal(scrolls.at(-1).scrollTop, 760);
-  const counts = {pending:21,confirm:0,received:0};
-  pending[0].success({statusCode:200,data:{code:0,data:{items:many.slice(0,20),counts,hasMore:true}}}); await flush();
+  const counts = {pending:21,confirm:0,received:0}, revision = JSON.stringify([counts,many]);
+  pending[0].success({statusCode:200,data:{code:0,data:{items:many.slice(0,20),counts,hasMore:true,revision}}}); await flush();
   assert.equal(page.data.materialRows.length, 21, '不能先缩成第一页导致可见列表和滚动跳动');
-  assert.equal(pending[1].data.page, 2);
-  pending[1].success({statusCode:200,data:{code:0,data:{items:many.slice(20),counts,hasMore:false}}}); await flush();
+  assert.equal(pending.length, 1, '同版本保留已读页，无须重新拉取第二页');
   assert.equal(page.data.materialRows.length, 21); assert.equal(page.data.materialPage, 2);
+});
+
+
+for (const change of ['首项转出', '等量更替', '排序变更']) {
+  test('跨页间' + change + '后从一致版本重建当前查询', async () => {
+    const h = await setup();
+    const many = Array.from({length:21}, (_, index) => supply(rows[index%2], index+1));
+    h.materials(many);
+    await h.open('/pages/build/projects/index?destination=materials');
+    const page = current();
+    const next = change === '首项转出' ? [{...many[0], materialState:'received'}, ...many.slice(1)]
+      : change === '等量更替' ? [...many.slice(1), supply(rows[0], 22)]
+      : [...many.slice(1), {...many[0], nodeStartDate:'2026-12-30'}];
+    h.materials(next);
+    await page.moreMaterials();
+    const visible = next.filter(row => row.materialState === 'pending');
+    assert.deepEqual(page.data.materialRows.map(row=>row.supplyId), visible.map(row=>row.supplyId));
+    assert.equal(page.data.materialTabs[0].count, visible.length);
+    assert.equal(page.data.materialMore, false);
+    assert.deepEqual(h.materialRequests.map(row=>row.page), visible.length === 20 ? [1,2,1] : [1,2,1,2]);
+    assert.ok(h.materialRequests.every(row=>row.pageSize===20));
+  });
+}
+
+test('回页刷新遇到连续变动只重启一次，清空旧分栏并可手动重试', async () => {
+  const h = await setup();
+  const many = Array.from({length:21}, (_, index) => supply(rows[0], index+1));
+  h.materials(many);
+  const screen = await h.open('/pages/build/projects/index?destination=materials');
+  const page = current();
+  await page.moreMaterials();
+  await (await screen.$('.material-supply')).tap(); await flush();
+  const request = wx.request, pages = [];
+  wx.request = options => {
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    const {page: number,pageSize} = options.data;
+    pages.push(number);
+    const revised = [...many.slice(1), supply(rows[0], 21+pages.length)];
+    return setImmediate(() => options.success({statusCode:200,data:{code:0,data:{
+      items:revised.slice((number-1)*pageSize,number*pageSize),counts:{pending:21,confirm:0,received:0},
+      hasMore:number === 1,revision:String(pages.length)
+    }}}));
+  };
+  await h.runtime.callWxMethod('navigateBack',{delta:1}); await flush();
+  assert.deepEqual(pages,[1,2,1,2]);
+  assert.deepEqual(page.data.materialRows,[]);
+  assert.match(page.data.materialError,/材料.*重试/);
+  wx.request = request;
+  await page.loadMaterials();
+  assert.equal(page.data.materialRows.length,20);
+  assert.equal(page.data.materialMore,true);
+});
+
+test('新搜索立即清空旧徽标，忽略旧分页和旧岗位的迟到回包', async () => {
+  const h = await setup();
+  const many = Array.from({length:21}, (_, index) => supply(rows[0], index+1));
+  h.materials(many);
+  await h.open('/pages/build/projects/index?destination=materials');
+  const page = current(), pending = [], request = wx.request;
+  wx.request = options => options.url.endsWith('/materials/page') ? pending.push(options) : request(options);
+  const append = page.moreMaterials();
+  const search = page.searchMaterials({detail:{value:'新查询'}});
+  assert.equal(page.data.materialTabs[0].count,0);
+  pending[0].success({statusCode:200,data:{code:0,data:{items:many.slice(20),
+    counts:{pending:21,confirm:0,received:0},hasMore:false,revision:'changed'}}});
+  await append;
+  assert.equal(pending.length,2);
+  pending[1].success({statusCode:200,data:{code:1,msg:'查询失败'}});
+  await search;
+  assert.equal(page.data.materialTabs[0].count,0);
+  assert.equal(page.data.materialError,'查询失败');
+  const read = page.loadMaterials();
+  const auth = require('../miniprogram/api/auth'), original = auth.currentApiPost();
+  auth.savePosts([original,{...original,postId:'other-material-post'}]); auth.switchPost('other-material-post');
+  pending[2].success({statusCode:200,data:{code:0,data:{items:many.slice(0,20),
+    counts:{pending:21,confirm:0,received:0},hasMore:true,revision:'new'}}});
+  await read;
+  assert.deepEqual(page.data.materialRows,[]);
+  assert.equal(page.data.materialTabs[0].count,0);
 });
 
 test('同岗位项目刷新失败保留可见列表，403 失权清空缓存和建档草稿', async () => {

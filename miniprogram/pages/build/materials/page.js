@@ -1,25 +1,27 @@
 const http = require('../../../api/http');
 const auth = require('../../../api/auth');
 const P = require('../../../utils/platform-engineering');
-const { materialReceiptText, materialTermsMissingText } = require('../material-flow/entry');
+const { materialReceiptText, materialTermsMissingText, materialBuckets:tabs } = require('../material-flow/entry');
 const Hub = require('../project-home');
 const scope = require('../workspace-scope');
 const { routeValue } = require('../../../utils/view-container');
 
 const pageSize = 20;
+const refreshLimit = 2;
+const empty = { materialRows:[], materialPage:0, materialMore:false };
 const projectStatuses = {'在建':'IN_PROGRESS', '待开工':'PENDING_START', '待交付':'READY_DELIVER',
   '已交付':'DELIVERED', '已归档':'ARCHIVED', '待接收':'PENDING_ACCEPT'};
 const canRead = () => {
   const post = http.token() && auth.currentApiPost();
   return post && (!Array.isArray(post.permissions) || post.permissions.includes('franchise:engineering:query'));
 };
-const tabs = counts => P.materialBuckets(counts);
 
 module.exports = {
   data: { materialState:'pending', materialTabs:tabs(), materialRows:[], materialPage:0,
     materialMore:false, materialLoading:false, materialError:'', materialKeyword:'', materialProjectFilter:'' },
   clearMaterials() {
     this.stopMaterialRead();
+    this.__materialRevision = '';
     this.setData({ ...module.exports.data });
   },
   denyMaterials() {
@@ -57,7 +59,8 @@ module.exports = {
   },
   resetMaterialRows() {
     this.stopMaterialRead();
-    this.setData({ materialRows:[], materialPage:0, materialMore:false, materialError:'' });
+    this.__materialRevision = '';
+    this.setData({ ...empty, materialTabs:tabs(), materialError:'' });
   },
   showMaterialPanel() {
     if (!canRead() || (!this.data.materialLoading && (!this.data.materialPage || this.__materialsNeedRefresh))) return this.loadMaterials();
@@ -68,6 +71,7 @@ module.exports = {
   async loadMaterials(append = false) {
     append = append === true;
     if (this.data.workspaceView !== 'materials') return;
+    this.syncWorkspaceScope();
     if (!canRead()) return this.denyMaterials();
     const request = {};
     this.__materialRequest = request;
@@ -75,41 +79,63 @@ module.exports = {
     const alive = () => this.__materialRequest === request && this.__workspaceVisible
       && this.data.workspaceView === 'materials' && sessionAlive() && scope() === identity && canRead();
     const { materialPage, materialState, materialKeyword, materialProjectFilter } = this.data;
-    const rows = append ? this.data.materialRows.slice() : [];
-    const seen = new Set(rows.map(row => row.supplyId));
-    const first = append ? materialPage + 1 : 1;
-    const last = append ? first : Math.max(1, materialPage);
+    const currentRevision = materialPage ? this.__materialRevision : '';
+    let first = append ? materialPage + 1 : 1;
+    let last = append ? first : Math.min(Math.max(1, materialPage), refreshLimit);
     this.setData({ materialLoading:true, materialError:'' });
     try {
-      let counts, more, loaded;
-      for (let page = first; page <= last; page++) {
-        const result = await http.get('/franchise/engineering/materials/page', { state:materialState, page, pageSize,
-          projectStatus:projectStatuses[materialProjectFilter], keyword:materialKeyword });
-        if (!alive()) {
-          if (this.__materialRequest === request && this.__workspaceVisible) {
-            if (canRead()) this.syncWorkspaceScope();
-            else this.denyMaterials();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const rows = first > 1 ? this.data.materialRows.slice() : [];
+        const seen = new Set(rows.map(row => row.supplyId));
+        let revision = first > 1 ? currentRevision : '';
+        for (let page = first; page <= last; page++) {
+          const result = await http.get('/franchise/engineering/materials/page', { state:materialState, page, pageSize,
+            projectStatus:projectStatuses[materialProjectFilter], keyword:materialKeyword });
+          if (!alive()) {
+            if (this.__materialRequest === request && this.__workspaceVisible) {
+              if (canRead()) this.syncWorkspaceScope();
+              else this.denyMaterials();
+            }
+            return;
           }
-          return;
+          if (!Array.isArray(result?.items) || !result.counts) throw Error('未收到材料状态清单');
+          const nextRevision = typeof result.revision === 'string' ? result.revision : '';
+          if (!nextRevision && (page > 1 || result.hasMore)) throw Error('材料清单缺少分页版本，请重试');
+          if (page > 1 && nextRevision !== revision) break;
+          if (!attempt && page === 1 && currentRevision) {
+            if (nextRevision === currentRevision) {
+              this.__materialsNeedRefresh = false;
+              return;
+            }
+            this.__materialRevision = '';
+            this.setData({ ...empty, materialTabs:tabs() });
+          }
+          revision = nextRevision;
+          for (const item of result.items) {
+            const supplyId = String(item.supplyId);
+            if (seen.has(supplyId)) continue;
+            seen.add(supplyId);
+            rows.push({ ...item, supplyId, receiptText:materialReceiptText(item),
+              termsMissingText:materialTermsMissingText(item.termsMissing),
+              nodeStartDate:P.dateOf(item.nodeStartDate), expectedArrivalDate:P.dateOf(item.expectedArrivalDate),
+              url:Hub.url(String(item.projectId), 'material', { planId:String(item.materialPlanId),
+                homeSupply:supplyId, materialId:String(item.materialId) }) });
+          }
+          const more = result.hasMore === true;
+          if (page === last || !more) {
+            this.__materialsNeedRefresh = false;
+            this.__materialRevision = revision;
+            this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page, materialMore:more });
+            return;
+          }
         }
-        if (!Array.isArray(result?.items) || !result.counts) throw Error('未收到材料状态清单');
-        counts = result.counts;
-        loaded = page;
-        more = result.hasMore === true;
-        for (const item of result.items) {
-          const supplyId = String(item.supplyId);
-          if (seen.has(supplyId)) continue;
-          seen.add(supplyId);
-          rows.push({ ...item, supplyId, receiptText:materialReceiptText(item),
-            termsMissingText:materialTermsMissingText(item.termsMissing),
-            nodeStartDate:P.dateOf(item.nodeStartDate), expectedArrivalDate:P.dateOf(item.expectedArrivalDate),
-            url:Hub.url(String(item.projectId), 'material', { planId:String(item.materialPlanId),
-              homeSupply:supplyId, materialId:String(item.materialId) }) });
-        }
-        if (!more) break;
+        // Discard every page of the interrupted read before the single bounded restart.
+        this.__materialRevision = '';
+        this.setData({ ...empty, materialTabs:tabs() });
+        first = 1;
+        last = refreshLimit;
       }
-      this.__materialsNeedRefresh = false;
-      this.setData({ materialRows:rows, materialTabs:tabs(counts), materialPage:loaded, materialMore:more });
+      throw Error('材料清单正在变化，请重试');
     } catch (error) {
       if (this.__materialRequest !== request || !this.__workspaceVisible) return;
       if (scope() !== identity) return this.syncWorkspaceScope();
@@ -122,6 +148,7 @@ module.exports = {
     }
   },
   openMaterial(e) {
+    this.syncWorkspaceScope();
     if (!canRead()) return this.loadMaterials();
     const row = this.data.materialRows.find(item => item.supplyId === e.currentTarget.dataset.id);
     if (row) require('../../../utils/page-navigation').open(row.url);

@@ -242,6 +242,7 @@ Page({
       expenses:expenses||undefined,expenseMode:this.data.expenseMode||'register'}); // 856 write 口径（后端另校验负责人本人）+collect 岗（批次#36）
     const ledgerRole=apiPost?.orgType==='store'&&['boss','owner','finance','finance-lead'].includes(apiRole);
     data.materialFinanceVisible=ledgerRole;
+    if(view==='materials'||view==='material')data.materialBuckets=MaterialFlow.materialPlanBuckets(data.plans);
     if(view==='material'){
       MaterialFlow.apply(data,bundle);
       data.canMaterialFollowup=data.own&&!data.p.delivery&&!data.plan?.cancelled
@@ -392,7 +393,9 @@ Page({
    }
    try{
     const batch=action==='arrival'?MaterialFlow.expected(f0.batchExpected):undefined;
-    const result=await P.perform(action,String(this.id),f0,node||this.data.node,cached.key,batch);
+    const result=action==='material-followup'
+     ? await MaterialFlow.followup(String(id),f0,cached.key)
+     : await P.perform(action,String(id),f0,node||this.data.node,cached.key,batch);
     if(!alive())return;
     delete this.__idemKeys[idemId]; // 成功后释放；失败保留，同目标同内容重试复用同键（指纹匹配时）
     wx.showToast({title:result&&result.stageStatus==='PENDING_CONFIRMATION'?'已提交，待财务核实':'已在线保存',icon:result&&result.stageStatus==='PENDING_CONFIRMATION'?'none':'success'});

@@ -9,6 +9,8 @@ const kinds = [
 ];
 const kindNames = Object.fromEntries(kinds.map(k => [k.code, k.name]));
 const qualityOptions = ['合格', '不合格'];
+const hasWrite = post => !!post?.postId && String(post.postId) === String(http.currentPostId())
+  && Array.isArray(post.permissions) && post.permissions.includes('franchise:engineering:write');
 function id(value) {
   if (typeof value === 'number' && !Number.isSafeInteger(value)) return '';
   const str = String(value ?? '');
@@ -54,7 +56,7 @@ Page({
           || thousandths(line.availableQuantity) < 0 || thousandths(line.consumedQuantity) < 0) {
         throw Error('当前岗位无法读取这份材料原单');
       }
-      const editable = post.orgType === 'store' && ['engineer','project-manager'].includes(post.roleCode)
+      const editable = hasWrite(auth.currentApiPost()) && post.orgType === 'store' && ['engineer','project-manager'].includes(post.roleCode)
         && [id(project.managerUserId), id(project.assignedEngineerUserId)].includes(id(post.userId))
         && !!id(post.userId) && !line.cancelled && ['PENDING_START','IN_PROGRESS','READY_DELIVER'].includes(project.status);
       const receivers = [{ id: '', name: '未指定' }];
@@ -78,7 +80,11 @@ Page({
     } catch (e) { if (alive()) this.setData({ loading: false, error: e.message || '读取材料原单失败' }); }
   },
   canWrite() {
-    return this.active && this.data.editable && this.scopeValid?.() && this.cacheKey === pendingKey(auth.currentApiPost() || {}, this);
+    const post = auth.currentApiPost();
+    if (!this.active || !this.data.editable) return false;
+    const allowed = this.scopeValid?.() && hasWrite(post) && this.cacheKey === pendingKey(post, this);
+    if (!allowed) this.setData({editable:false});
+    return allowed;
   },
   input(e) {
     const key = e.currentTarget.dataset.key;
@@ -133,13 +139,14 @@ Page({
     this.setData({ saving: true, error: '' });
     try {
       const fileAssetId = await api.uploadVoucher(photo, 'ENG_SITE_PHOTO');
-      if (!this.active || !valid() || this.data.selectedReship !== selectedReship) return;
+      if (!this.canWrite() || !valid() || this.data.selectedReship !== selectedReship) return;
       await this.storeAndSend('reship', { parentReceiptId: selectedReship, actual: String(arrivalQuantity).trim(),
         transactionNo: transaction.trim(), quality: qualityIndex === 1 ? 'REJECTED' : 'OK', fileAssetId, occurredAt: arrivalDate, note: arrivalNote.trim() });
     } catch (e) { if (this.active && valid()) this.setData({ error: e.message || e.msg || '上传现场照片失败' }); }
     finally { if (valid() && !this.closed) this.setData({ saving: false }); }
   },
   storeAndSend(action, body) {
+    if (!this.canWrite()) return;
     const ticket = { key: 'material-' + Date.now() + '-' + Math.random().toString(36).slice(2), action,
       material: this.material, supply: id(this.data.line.supplyId), body };
     try { wx.setStorageSync(this.cacheKey, ticket); } catch (_) { return this.setData({ error: '未能保存本次原请求，请重试' }); }
@@ -148,6 +155,7 @@ Page({
   },
   retry() { if (this.canWrite() && !this.data.saving && this.ticket) return this.send(this.ticket); },
   async send(ticket) {
+    if (!this.canWrite()) return;
     const valid = http.sessionGuard(), key = this.cacheKey;
     const clear = () => { if (wx.getStorageSync(key)?.key === ticket.key) wx.removeStorageSync(key); };
     this.setData({ saving: true, error: '' });

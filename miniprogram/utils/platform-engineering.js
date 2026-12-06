@@ -115,26 +115,6 @@ function projectMaterials(summary, projectId) {
   if (outer != null && String(outer) !== String(projectId ?? '')) return [];
   return Array.isArray(summary?.plans) ? summary.plans : [];
 }
-const MATERIAL_STATES = [['pending','待到货'], ['confirm','待确认'], ['received','已到货']];
-function materialBuckets(counts = {}) {
-  return MATERIAL_STATES.map(([key,label]) => ({ key, label, count:Number(counts[key] || 0) }));
-}
-function materialState(line) {
-  if (line.cancelled || !line.supplyId) return '';
-  if (line.materialState) return line.materialState;
-  // Older summaries only identify previously recorded terms by supplier or payment lock.
-  if (line.termsMissing ? line.termsMissing.length : !line.supplier && line.termsLocked !== true) return 'confirm';
-  return Number(line.remaining) > 0 ? 'pending' : 'received';
-}
-function materialPlanBuckets(plans) {
-  const counts = {}, seen = new Set();
-  for (const plan of plans) for (const line of plan.lines) {
-    if (!line.materialState || seen.has(line.supplyId)) continue;
-    seen.add(line.supplyId);
-    counts[line.materialState] = (counts[line.materialState] || 0) + 1;
-  }
-  return materialBuckets(counts);
-}
 function plansView(summary) {
   const rows = (summary && summary.plans || []).map(planRow => {
     const lineTotal=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.totalCents||0),0);
@@ -160,7 +140,7 @@ function plansView(summary) {
       remainingAmountCents:l.remainingCents ?? planRow.remainingCents,
       requiredDate: dateOf(l.requiredDate), cancelled: !!l.cancelled,
       supplyId: l.supplyId ? String(l.supplyId) : '',
-      materialState: materialState(l), termsMissing: l.termsMissing || [],
+      materialState: l.materialState, termsMissing: l.termsMissing, termsLocked: l.termsLocked,
       expectedArrivalDate: dateOf(l.expectedArrivalDate),
       supplier: l.supplier || '', paymentStatus: l.paymentStatus || '',
       payableId: l.payableId ? String(l.payableId) : '',
@@ -299,7 +279,6 @@ function projectView(detail) {
 module.exports = {
   api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
-  materialBuckets,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
   idemFingerprint
 };
@@ -567,11 +546,6 @@ async function perform(action, id, form, node, key, batchExpected) {
     }
     case 'arrival-correct':
       return api.materials.arrivalCorrection(f.receiptId, Number(f.correctActual), f.correctReason, key);
-    case 'material-followup': {
-      const note = String(f.note || '').trim();
-      if (!note || note.length > 500) throw { code:0, msg:'请填写500字以内的催到货联系说明' };
-      return api.materials.followup(id, f.planId, f.promiseDate || null, note, key);
-    }
     // 直接项目费用四动作（M07-T07/M09-T04 + 批次#38 收尾：cancel 前端接线——此前四 API 函数无消费方）
     case 'expense-register':
       return api.materials.expenseRegister(id, {
@@ -907,7 +881,7 @@ function recordView(bundle, ctx) {
         detailUrl:tailFinanceUrl || (base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId ? '&installmentId=' + encodeURIComponent(i.stageId) : ''))};
     }),
     materialSummary:fundsSummary(data.plans, data.installments, d.id),
-    materialBuckets:materialPlanBuckets(visiblePlans), materialHistory,
+    materialHistory,
     plans: visiblePlans, settle: data.settle,
     // R2 P1-4：现场记录透出（后端 detail.siteRecords——JSONB 文本解析；site-correct 更正入口数据源）
     siteRecords: (d.siteRecords || []).filter(r => String(r.node_id) === String((node && node.id) || '')).map(r => {

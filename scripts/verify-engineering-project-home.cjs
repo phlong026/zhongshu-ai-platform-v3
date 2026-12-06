@@ -63,7 +63,7 @@ test('材料供货详情展示三状态、合格实收、采购与财务原账�
   const view = P.recordView(bundle,{view:'material',planId:'20',writeRole:true,userId:'7'});
   MaterialFlow.apply(view,bundle);
   const line = view.plan.lines[0];
-  assert.deepEqual(view.materialBuckets,[{key:'pending',label:'待到货',count:1},{key:'confirm',label:'待确认',count:0},{key:'received',label:'已到货',count:0}]);
+  assert.deepEqual(MaterialFlow.materialPlanBuckets(view.plans),[{key:'pending',label:'待到货',count:1},{key:'confirm',label:'待确认',count:0},{key:'received',label:'已到货',count:0}]);
   assert.equal(line.receiptText,'合格实收 6 / 35m³ · 尚缺 29m³');
   assert.equal(line.supplyDetailUrl,'/pages/build/record/index?view=material&id='+id+'&planId=20&homeSupply=22&materialId=21');
   assert.equal(line.financeUrl,'/pages/admin/finance-desk/index?view=flows&tab=payables&homePayable=500&projectId='+id);
@@ -126,8 +126,8 @@ test('整单取消计划不开放到货、供货、款项或原账，仅 planId 
   assert.equal(view.fields.length,0);
   assert.deepEqual(view.actions,[]);
   assert.equal(view.canTerms,false);
-  assert.equal(view.materialBuckets.find(bucket=>bucket.key==='pending').count,0);
-  assert.equal(view.materialBuckets.find(bucket=>bucket.key==='confirm').count,0);
+  assert.equal(MaterialFlow.materialPlanBuckets(view.plans).find(bucket=>bucket.key==='pending').count,0);
+  assert.equal(MaterialFlow.materialPlanBuckets(view.plans).find(bucket=>bucket.key==='confirm').count,0);
   const funds = P.recordView(JSON.parse(JSON.stringify(bundle)),{view:'payments',termsRole:true});
   assert.equal(funds.materialSummary.payableCents,0);
   assert.equal(funds.materialSummary.paidCents,0);
@@ -150,7 +150,7 @@ test('材料三状态按有效材料行计数并保留项目内筛选与权限�
     ]},
     collections:{stages:[],records:[]}};
   const view=P.recordView(bundle,{view:'material',planId:'20',termsRole:false});
-  assert.deepEqual(view.materialBuckets,[
+  assert.deepEqual(MaterialFlow.materialPlanBuckets(view.plans),[
     {key:'pending',label:'待到货',count:1},
     {key:'confirm',label:'待确认',count:1},
     {key:'received',label:'已到货',count:1}
@@ -160,7 +160,7 @@ test('材料三状态按有效材料行计数并保留项目内筛选与权限�
   const materialsWithContext=P.recordView(bundle,{view:'materials',nodeId:'802',filter:'在建',tag:'现场'});
   assert.equal(materialsWithContext.links[2].url,'/pages/build/record/index?id='+id+'&view=materials&nodeId=802&filter='+encodeURIComponent('在建')+'&tag='+encodeURIComponent('现场'));
   assert.equal(materialsWithContext.links[3].url,'/pages/build/record/index?id='+id+'&view=payments&nodeId=802&filter='+encodeURIComponent('在建')+'&tag='+encodeURIComponent('现场'));
-  assert.deepEqual(materialsWithContext.materialBuckets.map(row=>row.count),[1,1,1]);
+  assert.deepEqual(MaterialFlow.materialPlanBuckets(materialsWithContext.plans).map(row=>row.count),[1,1,1]);
   const line = view.plan.lines[0];
   assert.deepEqual(line.termsMissing, ['SUPPLIER','UNIT_PRICE','BASIS']);
   assert.equal(line.received, 6);

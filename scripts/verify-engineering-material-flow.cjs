@@ -9,9 +9,10 @@ const project = '901', plan = '902', material = '90071992547409931', supply = '9
 const prefix = '/franchise/engineering/';
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const texts = nodes => nodes.map(n => (n.text || '') + texts(n.children || [])).join('');
-async function open(role = 'engineer') {
+const query = 'franchise:engineering:query', write = 'franchise:engineering:write';
+async function open(role = 'engineer', permissions = [query,write], status = 'IN_PROGRESS') {
   const runtime = await connect({ lifecycles: true });
-  const calls = [], post = { postId: '42', userId: '71', tenantId: '1', orgId: '31', orgType: 'store', roleCode: role };
+  const calls = [], post = { postId: '42', userId: '71', tenantId: '1', orgId: '31', orgType: 'store', roleCode: role, permissions };
   auth.saveLogin({ accessToken: 'TEST-ONLY-flow', userId: '71' }); auth.savePosts([post]); auth.switchPost('42');
   const row = { materialId: material, supplyId: supply, name: '水泥', unit: '吨', received: 2.5, availableQuantity: 1.25,
     consumedQuantity: 1, movements: [{ id: '801', kind: 'RETURN', quantity: 0.25, settlementStatus: 'PENDING_SETTLE',
@@ -24,7 +25,7 @@ async function open(role = 'engineer') {
     const write = request.method === 'POST';
     let data;
     if (write) { calls.push({ url, body: request.data, key: request.header['Idempotency-Key'] }); data = {}; }
-    else if (url === prefix + project) data = { id: project, status: 'IN_PROGRESS', managerUserId: '71' };
+    else if (url === prefix + project) data = { id: project, status, managerUserId: '71' };
     else if (url.endsWith('/materials/summary')) data = { projectId: project, plans: [{ materialPlanId: plan, lines: [row] }] };
     else if (url.endsWith('/handlers')) data = [{ id: '71', name: '现场负责人' }];
     else if (url === '/platform/posts/mine') data = [post];
@@ -94,4 +95,34 @@ test('退料仅登记原材料去向，补发实收绑定待补原行及凭据',
     assert.equal(s.calls[1].url,prefix+'supplies/'+supply+'/arrival'); assert.equal(s.calls[1].body.parentReceiptId,batch);
     assert.equal(s.calls[1].body.fileAssetId,'905');assert.equal(Number(s.calls[1].body.actual),0.5);
   } finally {eng.uploadVoucher=old;}
+});
+
+test('仅 QUERY 或已归档的项目负责人可读原单，写入口不可见或执行', async () => {
+  for (const [permissions,status] of [[[query],'IN_PROGRESS'],[[query,write],'ARCHIVED']]) {
+    const s = await open('engineer',permissions,status), p = s.page;
+    assert.match(s.text(), /待补发到场/);
+    assert.doesNotMatch(s.text(), /保存材料去向|登记这批补发实收/);
+    p.pickReship({currentTarget:{dataset:{id:batch}}});
+    input(p,'quantity','0.25'); input(p,'note','测试领用');
+    await p.submitMovement(); await p.submitReship(); await p.retry();
+    assert.equal(p.data.selectedReship,'');
+    assert.equal(s.calls.length,0);
+  }
+});
+
+test('同任职撤销 WRITE 后中止在途凭据提交且不建立原请求', async () => {
+  const s = await open(), p = s.page, original = eng.uploadVoucher;
+  p.pickReship({currentTarget:{dataset:{id:batch}}});
+  input(p,'arrivalQuantity','0.500'); input(p,'transaction','隔离补发流水');
+  p.setData({photo:'/fixture.jpg'});
+  let resolve;
+  eng.uploadVoucher = () => new Promise(done => { resolve = done; });
+  try {
+    const save = p.submitReship();
+    auth.savePosts([{...s.post,permissions:[query]}]);
+    resolve('905'); await save;
+    assert.equal(p.canWrite(),false);
+    assert.equal(s.calls.length,0);
+    assert.equal(p.ticket,null);
+  } finally { eng.uploadVoucher = original; }
 });
