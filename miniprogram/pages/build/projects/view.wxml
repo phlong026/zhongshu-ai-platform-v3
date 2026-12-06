@@ -1,4 +1,4 @@
-<view wx:if="{{projectsMounted}}" hidden="{{workspaceView==='home'}}" class="page engineering-desk projects-page {{workspaceView==='home'?'workspace-hidden':''}}">
+<view wx:if="{{projectsMounted}}" hidden="{{workspaceView!=='projects'}}" class="page engineering-desk projects-page {{workspaceView!=='projects'?'workspace-hidden':''}}">
   <brand-header wx:if="{{readOnly}}" title="{{destination==='materials'?'材料':'项目'}}" back="{{true}}" divider="{{true}}"/>
   <brand-header wx:else title="{{destination==='materials'?'材料':'项目'}}" divider="{{true}}"/>
   <view class="eng-content">
@@ -10,7 +10,7 @@
         <text class="eng-project-title">{{selectedLabel?'选择项目':'我的项目'}}</text>
         <button wx:if="{{mode!=='tasks'&&!creating&&canCreate&&!destination}}" class="eng-outline eng-create-entry" bindtap="openCreate">＋ 按合同建档</button>
       </view>
-      <view wx:if="{{creating&&!destination&&mode!=='tasks'}}" class="eng-section eng-create-form">
+      <view wx:if="{{workspaceView==='projects'&&creating&&!destination&&mode!=='tasks'}}" class="eng-section eng-create-form">
         <view class="eng-heading"><text>按已签合同建档</text><button class="eng-link" bindtap="cancelCreate">取消</button></view>
         <view class="record-field"><text>项目名称</text><input placeholder="填写项目名称；已有档案沿用原名称" value="{{createForm.name}}" data-key="name" bindinput="createInput"/></view>
         <view class="record-field"><text>客户称呼</text><input placeholder="填写客户姓名" value="{{createForm.customer}}" data-key="customer" bindinput="createInput"/></view>

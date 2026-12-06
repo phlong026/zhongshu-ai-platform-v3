@@ -99,6 +99,11 @@ Page({
  togglePlanNode(e){const id=String(e.currentTarget.dataset.id);this.setData({planEditorId:this.data.planEditorId===id?'':id});},
  toggle(e){const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:!this.data.form[key]});},
  lineInput(e){const d=e.currentTarget.dataset;this.setData({['form.lines['+d.index+'].'+d.key]:e.detail.value,error:''});},
+  clearMaterialDate(e){
+   if(this.data.busy)return;
+   const index=e.currentTarget.dataset.index;
+   this.setData(index==null?{'form.materialFollowupDate':''}:{['form.lines['+index+'].expectedArrivalDate']:''});
+  },
  nodeInput(e){if(this.data.busy||this.data.paymentUncertain)return;const d=e.currentTarget.dataset,patch={['form.nodes['+d.index+'].'+d.key]:e.detail.value,error:''};if(d.key==='start'&&this.data.form.nodes[d.index]?.milestone==='start')patch['form.nodes['+d.index+'].end']=e.detail.value;this.setData(patch);},
  pickEngineer(e){const s=this.data.engineers[Number(e.detail.value)];if(s)this.setData({'form.engineerId':s.id,engineerIndex:Number(e.detail.value)});},
  pickNode(e){if(this.nodeId||this.data.routeNotice)return;const nodeIndex=Number(e.detail.value),n=(this.data.materialNodes||this.data.p.plan.nodes)[nodeIndex];if(n)this.setData({'form.nodeId':n.id,nodeIndex});},
@@ -116,16 +121,26 @@ Page({
   upload(e){
    if(this.data.view==='start'&&this.data.startSaveState)return;
    const generation=this.__fileSelectionGeneration=(this.__fileSelectionGeneration||0)+1,current=this.fileSelectionGuard(),alive=()=>current()&&generation===this.__fileSelectionGeneration;
-   const key=e.currentTarget.dataset.key||'file',multi=this.data.view==='node'&&key==='file',demo=!Files.release()&&X.context().demo,itemList=['拍照或从相册选择','选择聊天文件'];
+   const key=e.currentTarget.dataset.key||'file',multi=this.data.view==='node'&&key==='file',arrival=this.data.view==='material'&&key==='file',
+    demo=!arrival&&!Files.release()&&X.context().demo,itemList=['拍照或从相册选择','选择聊天文件'];
+   const saveArrival=async (path,name)=>{
+    try{const extension=await MaterialFlow.validatePhoto(path,name);name=name||'现场照片.'+extension;}
+    catch(error){if(alive())this.fail(error.message||error.msg||'无法读取到货凭据');return;}
+    if(!alive())return;
+    wx.saveFile({tempFilePath:path,success:res=>{if(alive())this.setFile(key,{name,path:res.savedFilePath});},
+     fail:()=>{if(alive())this.fail('凭据保存失败，请重新选择');}});
+   };
   if(demo)itemList.push('使用参考凭据');
   wx.showActionSheet({itemList,success:r=>{
    if(!alive())return;
    if(r.tapIndex===2)return this.useSampleFile({currentTarget:{dataset:{sampleKey:key}}});
    if(r.tapIndex===0)return wx.chooseMedia({count:multi?9:1,mediaType:['image'],sourceType:['album','camera'],success:r=>{
-    if(!alive())return;const files=r.tempFiles.map((f,i)=>({name:'现场照片-'+(i+1)+'.jpg',path:f.tempFilePath}));let saved=0;
+    if(!alive())return;
+    if(arrival){const path=r.tempFiles[0]?.tempFilePath;if(path)return saveArrival(path);return;}
+    const files=r.tempFiles.map((f,i)=>({name:'现场照片-'+(i+1)+'.jpg',path:f.tempFilePath}));let saved=0;
     files.forEach(f=>wx.saveFile({tempFilePath:f.path,success:res=>{if(!alive())return;f.path=res.savedFilePath;if(++saved===files.length)this.setPhotos(key,files,multi);},fail:()=>{if(alive())this.fail('照片保存失败，请重新选择');}}));
    }});
-   wx.chooseMessageFile({count:1,type:'all',success:r=>{if(!alive())return;const f=r.tempFiles[0];if(!f)return;wx.saveFile({tempFilePath:f.path,success:r=>{if(alive())this.setFile(key,{name:f.name,path:r.savedFilePath});},fail:()=>{if(alive())this.fail('凭据保存失败，请重新选择');}});}});
+   wx.chooseMessageFile({count:1,type:arrival?'file':'all',...(arrival?{extension:['jpg','jpeg','png']}:{}),success:r=>{if(!alive())return;const f=r.tempFiles[0];if(!f)return;if(arrival)return saveArrival(f.path,f.name);wx.saveFile({tempFilePath:f.path,success:r=>{if(alive())this.setFile(key,{name:f.name,path:r.savedFilePath});},fail:()=>{if(alive())this.fail('凭据保存失败，请重新选择');}});}});
   }});
  },
  useSampleFile(e){try{const key=e.currentTarget.dataset.sampleKey||e.currentTarget.dataset.key||'file',p=this.data.p,form=this.data.form,node=this.data.node,plan=this.data.plan,purpose={termsFile:'实际采购凭据',nodeFile:'节点验收更正凭据',siteFile:'现场记录更正凭据'}[key]||({prepare:'双方已签工程合同',start:'实际开工凭据',collection:'实际收款凭据',material:'实际到货凭据',node:'现场及验收凭据',delivery:'业主签收凭据',settlement:'结算确认凭据'}[this.data.view]||titles[this.data.view]+'办理凭据'),details=['工程阶段：'+titles[this.data.view],node?'施工节点：'+node.name+'（'+node.id+'）':'',form.date?'记录日期：'+form.date:'',form.total?'合同总额：'+form.total+'元':'',form.first?'开工款：'+form.first+'元':'',form.amount?'本次金额：'+form.amount+'元':'',form.transaction?'流水编号：'+form.transaction:'',form.receiver?'实际收款方：'+form.receiver:'',form.recipient?'签收人：'+form.recipient:'',plan?'材料计划：'+plan.id+' · '+plan.lines.map(line=>line.name).join('、'):'',form.note?'记录说明：'+form.note:''].filter(Boolean),sourceParty=form.receiver||form.recipient||X.context().name,confirmationParty=this.data.view==='delivery'?form.recipient:'',flowVersion=p.recordFlow?.version||1,version=['prepare','start','collection'].includes(this.data.view)?'工程合同V'+(p.recordFlow?.contract?.version||flowVersion):plan?'材料计划 '+plan.id:node?'施工计划V'+(p.plan?.version||flowVersion)+' · 节点'+node.id:p.drawingVersion||'工程资料V'+flowVersion;this.setFile(key,Files.reference({scope:'project',name:purpose+'参考凭据.pdf',customer:p.customer,customerId:p.sourceCustomerId,project:p.name,projectId:p.projectId||p.id,version,sourceParty,confirmationParty,purpose,details}));}catch(error){this.fail(error.message);}},
@@ -193,7 +208,7 @@ Page({
     const api=require('../../../api/franchise/engineering');
     const cameraPull=view==='cameras'?api.cameras.list(id).then(rows=>({rows})).catch(e=>({rows:[],error:P.errorText(e)})):Promise.resolve({rows:[]});
     const handlersPull=view==='delay'?api.progress.handlers(id):Promise.resolve([]);
-    const [bundle,cameraData,handlers,payment]=await Promise.all([P.loadProject(this.id),cameraPull,handlersPull,Payments.read(this.id,view)]);
+    const [bundle,cameraData,handlers,payment]=await Promise.all([P.loadProject(this.id,!['material','materials'].includes(view)),cameraPull,handlersPull,Payments.read(this.id,view)]);
     const expenses=expensePull?await expensePull:null;
     if(!alive())return;
     if(!bundle.detail || String(bundle.detail.id)!==String(id))throw Error('当前工程不存在或无权查看');
@@ -225,7 +240,14 @@ Page({
       financeRole:O.has(apiRole,'finance')&&granted('collect')&&(view!=='collection'||(!archived&&!routeReadOnly&&apiPost.orgType==='store')),
       termsRole:!routeReadOnly&&!archived&&granted('terms')&&apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||['boss','owner'].includes(apiRole)),
       expenses:expenses||undefined,expenseMode:this.data.expenseMode||'register'}); // 856 write 口径（后端另校验负责人本人）+collect 岗（批次#36）
-    if(view==='material')MaterialFlow.apply(data,bundle);
+    const ledgerRole=apiPost?.orgType==='store'&&['boss','owner','finance','finance-lead'].includes(apiRole);
+    data.materialFinanceVisible=ledgerRole;
+    if(view==='materials'||view==='material')data.materialBuckets=MaterialFlow.materialPlanBuckets(data.plans);
+    if(view==='material'){
+      MaterialFlow.apply(data,bundle);
+      data.canMaterialFollowup=data.own&&!data.p.delivery&&!data.plan?.cancelled
+        &&data.plan?.lines.some(line=>!line.cancelled&&Number(line.remainingQty)>0);
+    }
     Payments.apply(data,bundle,payment,{view,reset:!this.initialized||reset});
     this.__externalProject=['EXTERNAL','CUSTOMER_DIRECT'].includes(bundle.detail?.handoverMode);
     let accepted;
@@ -251,7 +273,6 @@ Page({
       if(!options.length){data.fields=[];data.actions=data.actions.filter(row=>row.action!=='arrival');}
     }
     this.initialized=true;
-    const ledgerRole=apiPost?.orgType==='store'&&['boss','owner','finance','finance-lead'].includes(apiRole);
     data.collections=(data.collections||[]).map(r=>({...r,canPreviewFile:ledgerRole,url:ledgerRole?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)):''}));
     // 展示层只控制密度；完整记录、表单和命令仍使用原始数据。
     const rows=data.nodeRows||[],firstOpen=rows.findIndex(n=>n.status!=='已完成'),from=firstOpen<0?Math.max(0,rows.length-3):Math.min(firstOpen,Math.max(0,rows.length-3));
@@ -265,6 +286,9 @@ Page({
       data.closureLedger=ledgerRole;
     }
     if(view==='materials'){
+      data.plans=data.plans.map(plan=>({...plan,lines:plan.lines.filter(line=>!line.cancelled).map(line=>({
+        ...line,...MaterialFlow.materialLine(id,plan.id,line)
+      }))}));
       const valid=data.materialNodes.find(n=>n.id===(this.nodeId||data.form.nodeId));
       if(!valid&&(this.nodeId||data.materialNodes.length)){data.actions=[];data.fields=[];}
       else if(valid)data.form.nodeId=valid.id;
@@ -285,13 +309,17 @@ Page({
       data.form.planVersion=data.installments.find(row=>row.stageId===selected.installmentId).planVersion;
     }
     if(routeReadOnly){
-      if(selected.readOnly)data.routeNotice='该历史期次没有可核对的具体编号，仅供查阅。';
+      if(selected.readOnly)data.routeNotice=view==='material'?'材料计划历史，仅供查阅。':'该历史期次没有可核对的具体编号，仅供查阅。';
+      data.canMaterialFollowup=false;
       data.fields=[];data.actions=[];
       if(this.data.routeNotice&&!selected.nodeId){data.node=null;data.form.nodeId='';}
     }
     this.__writeTarget={...selected,project:id,scope,view,readOnly:routeReadOnly};
     data.writeObject=String(selected.installmentId||selected.supplyId||selected.materialId||selected.planId||selected.nodeId||'');
-    if(view==='overview'){data.hub=Hub.summary(data);data.engineeringTabs=engineering;}
+    if(view==='overview'){
+      data.materialBuckets=data.plans?.length?MaterialFlow.materialPlanBuckets(data.plans):[];
+      data.hub=Hub.summary(data);data.engineeringTabs=engineering;
+    }
     data.siteEntry=view==='node'&&this.entry?.focus==='record';
     if(data.siteEntry){
       data.actions=data.actions.filter(row=>row.action==='site').map(row=>({...row,label:'保存现场记录'}));
@@ -355,7 +383,7 @@ Page({
    // 键复用判定加命令指纹（R4 P1-2）：同目标同内容=失败重试复用同键（后端幂等回放原命令）；
    // 同目标改内容=新命令新键（响应丢失后改填新费用再提交不得复用旧键——防回放旧命令吞掉新登记）
    const IDEM={'expense-terms':'expenseId','expense-revise':'expenseId','expense-cancel':'expenseId',
-    'arrival':'supplyId','material-terms':'supplyId','arrival-correct':'correctId','site-correct':'siteId',
+    'arrival':'supplyId','material-terms':'supplyId','material-followup':'planId','arrival-correct':'correctId','site-correct':'siteId',
     'delay':'nodeId','camera-save':'cameraId','node-start':'nodeId','node':'nodeId','site':'nodeId','node-correct':'nodeId','node-reopen':'nodeId','material-plan':'nodeId',
     'collect':'stage','dunning':'stage'};
    const f0=f||this.data.form,tk=IDEM[action],tv=tk?String(f0[tk]||''):'';
@@ -371,7 +399,9 @@ Page({
    }
    try{
     const batch=action==='arrival'?MaterialFlow.expected(f0.batchExpected):undefined;
-    const result=await P.perform(action,String(this.id),f0,node||this.data.node,cached.key,batch);
+    const result=action==='material-followup'
+     ? await MaterialFlow.followup(String(id),f0,cached.key)
+     : await P.perform(action,String(id),f0,node||this.data.node,cached.key,batch);
     if(!alive())return;
     delete this.__idemKeys[idemId]; // 成功后释放；失败保留，同目标同内容重试复用同键（指纹匹配时）
     wx.showToast({title:result&&result.stageStatus==='PENDING_CONFIRMATION'?'已提交，待财务核实':'已在线保存',icon:result&&result.stageStatus==='PENDING_CONFIRMATION'?'none':'success'});
@@ -497,6 +527,7 @@ Page({
   const action=e.currentTarget.dataset.action,f={...this.data.form};
    if(['node-start','node','site','node-correct','node-reopen'].includes(action))f.nodeId=this.data.node&&this.data.node.id;
    if(action==='material-terms')f.file=f.termsFile;
+   if(action==='material-followup')return this.performOnline(action,{planId:f.planId,note:f.materialFollowupNote,promiseDate:f.materialFollowupDate},this.data.node,e.currentTarget.dataset);
    if(action==='material-adjust')Object.assign(f,{reason:f.adjustReason,date:undefined});
    if(action==='arrival-correct')Object.assign(f,{receiptId:f.correctId,actual:f.correctActual,reason:f.correctReason,date:undefined});
    if(action==='site-correct')Object.assign(f,{recordId:f.siteId,note:f.siteNote,file:f.siteFile,reason:f.siteReason,date:undefined});
@@ -505,7 +536,7 @@ Page({
    return this.performOnline(action,f,this.data.node,e.currentTarget.dataset);},
  acceptsWrite(action,form,node,control){
   const views={funding:[],node:['node-start','node','site','node-correct','node-reopen','site-correct'],delay:['delay'],materials:['material-plan'],
-    material:['arrival','material-adjust','material-terms','arrival-correct'],collection:['collect','declare','dunning'],
+    material:['arrival','material-adjust','material-terms','material-followup','arrival-correct'],collection:['collect','declare','dunning'],
     closure:['deliver','settle','archive']};
   if(views[this.data.view]&&!views[this.data.view].includes(action))return false;
   const required=Object.keys(views).find(view=>views[view].includes(action));
@@ -518,6 +549,7 @@ Page({
   if(required==='closure'&&action!==data.closure?.action)return false;
   if(required==='material'){
     if(!target.planId||target.planId!==data.plan?.id||target.planId!==form.planId||data.plan.cancelled)return false;
+    if(action==='material-followup')return data.canMaterialFollowup;
     if(target.materialId && !form.lines.every(line=>line.id===target.materialId && String(line.supplyId||'')===target.supplyId))return false;
     if(action==='material-adjust'||action==='material-terms'){
       const terms=action==='material-terms';
