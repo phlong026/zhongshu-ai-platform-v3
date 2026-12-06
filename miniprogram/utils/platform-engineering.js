@@ -673,7 +673,8 @@ function recordView(bundle, ctx) {
     due: r.due || (r.lines && r.lines[0] && r.lines[0].requiredDate) || '',
     url: base + 'material&planId=' + encodeURIComponent(r.id)
   }));
-  const visiblePlans = view === 'materials' && opts.nodeId ? plans.filter(r=>r.nodeId===String(opts.nodeId)) : plans;
+  const activePlans = plans.filter(plan => !plan.cancelled && !cancelledMaterialPlan(plan));
+  const visiblePlans = view === 'materials' && opts.nodeId ? activePlans.filter(r=>r.nodeId===String(opts.nodeId)) : activePlans;
   const plan = plans.find(r => r.id === opts.planId) || null;
   const installments = data.installments.map(i => ({ ...i, url: i.stage === 'tail' && financeRole && view !== 'closure'
     ? '/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '')
@@ -772,6 +773,7 @@ function recordView(bundle, ctx) {
     if (own && !delivery && (!opts.nodeId || (node && node.status !== '已完成'))) {
       fields = [viewField('due', '需到场日期', 'date'), viewField('note', '材料说明（选填）', 'textarea')];
       actions = [{ action: 'material-plan', label: '提交材料计划' }];
+      if (!materialNodes.length && !opts.nodeId) actions = [];
     }
   } else if (view === 'material' && plan) {
     form.planId = plan.id;

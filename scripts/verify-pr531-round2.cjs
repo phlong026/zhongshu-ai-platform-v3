@@ -137,7 +137,26 @@ test('已付原账用实际原单只读打开，不依赖采购金额编辑权',
   assert.equal(finance.data.registerForm?.payableId,undefined);
   const screen=await snap({runtime:state.runtime});
   assert.ok(screen.renderedText.includes('已付清目标材料'),'已付原单明细应实际渲染');
+  assert.equal(screen.data.bookEntryDetail?.id,'991');
+  assert.equal(screen.controls.some(row=>/登记退款|撤销付款登记|补充说明或凭据/.test(row.text)),false,'已付原账详情不得出现退款、撤销或补凭据');
   assert.equal(state.writes.length,0);
+  const normalRaw=await state.open('/pages/admin/finance-desk/index?view=flows&tab=ledger');
+  normalRaw.setData({flowScope:'all',selectedMonth:'2026-11',journeyPeriod:'2026-11'});
+  const normalFlow=await state.runtime.currentPage();
+  normalRaw.options={...normalRaw.options,homePayable:'',projectId:''};
+  await normalRaw.refreshJourney();
+  await flush();
+  const normalScreen=await snap({runtime:state.runtime});
+  assert.ok(normalScreen.controls.some(row=>row.text.includes('已付清目标材料')),'常规流水入口保留原付款');
+  const normalCash=await normalFlow.$('[bindtap="openJourneyCash"]');
+  assert.ok(normalCash,'常规流水保留可点击付款行');
+  await normalCash.tap();
+  await flush();
+  const normalDetail=await snap({runtime:state.runtime});
+  assert.ok(normalDetail.controls.some(row=>row.text.includes('补充说明或凭据')),'常规流水保留补充入口');
+  normalRaw.closeBookEntry();
+  await state.open(url);
+  await state.waitForFinance();
   await state.open(url);
   assert.ok((await snap({runtime:state.runtime})).controls.some(row=>row.text.includes('财务原账')),'全锁定仍保留查阅入口');
   const mismatchUrl=paidUrl.replace('&projectId='+id,'&projectId=99');
@@ -180,6 +199,46 @@ test('交付尾款从项目款项点击进入原财务期次上下文',async()=>
   for(let i=0;i<20&&!finance.data.wbForm;i++)await flush();
   assert.equal(finance.data.wbForm?.stageId,'951');
   assert.equal(finance.data.wbForm?.scope,'project:'+id);
+  assert.equal(state.writes.length,0);
+});
+
+test('带申报的项目款项按期次和状态过滤并实际渲染',async()=>{
+  const state=await fixture();
+  state.materials={projectId:id,plans:[
+    plan(20,'802',[line(21,{payableId:'500',totalCents:5000,paidCents:2000,remainingCents:3000})]),
+    plan(30,'802',[line(31,{payableId:'501',totalCents:8000,paidCents:0,remainingCents:8000,cancelled:true})]),
+    {...plan(40,'802',[line(41,{payableId:'502',totalCents:7000,paidCents:1000,remainingCents:6000})]),cancelled:true}
+  ]};
+  state.collections={stages:[
+    {stageId:'30',stage:'stage:30',label:'开工前款',expectedCents:10000,confirmedCents:2000,remainingCents:8000},
+    {stageId:'31',stage:'stage:31',label:'封顶款',expectedCents:20000,confirmedCents:10000,remainingCents:10000}
+  ],records:[],declarations:[
+    {id:'91',stage:'stage:30',status:'PENDING',amountCents:3000,projectId:id},
+    {id:'92',stage:'stage:31',status:'PENDING',amountCents:5000,projectId:id},
+    {id:'93',stage:'stage:30',status:'CONFIRMED',amountCents:2000,projectId:id},
+    {id:'94',stage:'stage:31',status:'RETURNED',amountCents:700,projectId:id},
+    {id:'95',stage:'stage:30',status:'PENDING',amountCents:900,projectId:'other'},
+    {id:'96',stage:'stage:30',status:'PENDING',amountCents:1100,projectId:id,materialPlanId:'30',materialId:'31'},
+    {id:'97',stage:'stage:30',status:'PENDING',amountCents:1300,projectId:id,materialPlanId:'40'},
+    {id:'98',stage:'stage:30',status:'PENDING',amountCents:1500,projectId:id,materialId:'21',lineCancelled:true}
+  ]};
+  const page=await state.open(Hub.url(id,'payments'));
+  const data=page.data;
+  assert.deepEqual(data.installments.map(row=>row.pendingCents),[3000,5000]);
+  assert.equal(data.materialSummary.pendingCents,8000);
+  assert.deepEqual(data.materialSummary.payableCents,5000);
+  assert.deepEqual(data.paymentDeclarations.map(row=>row.id),['91','92','93','94']);
+  assert.deepEqual(data.paymentDeclarations.map(row=>row.status),['待财务核实','待财务核实','已核实到账','已退回']);
+  const screen=await snap({runtime:state.runtime});
+  assert.ok(screen.renderedText.includes('30.00'));
+  assert.ok(screen.renderedText.includes('50.00'));
+  assert.ok(screen.renderedText.includes('¥ 80'));
+  assert.ok(screen.renderedText.includes('已核实到账'));
+  assert.ok(screen.renderedText.includes('已退回'));
+  assert.equal(screen.renderedText.includes('9.00'),false,'外项目申报不应渲染');
+  assert.equal(screen.renderedText.includes('11.00'),false,'整单取消申报不应渲染');
+  assert.equal(screen.renderedText.includes('13.00'),false,'取消计划申报不应渲染');
+  assert.equal(screen.renderedText.includes('15.00'),false,'取消行申报不应渲染');
   assert.equal(state.writes.length,0);
 });
 
@@ -254,7 +313,7 @@ test('项目款项与材料互相保留筛选，无节点不加空 ID',async()=>
   const materials=getCurrentPages().at(-1);
   assert.equal(materials.data.view,'materials');
   assert.equal(materials.data.routeNotice,'');
-  assert.equal(materials.data.canAddMaterial,true);
+  assert.equal(materials.data.canAddMaterial,false);
   await tapUrl(state,materials.data.links[3].url);
   const returned=getCurrentPages().at(-1);
   assert.equal(returned.data.view,'payments');
@@ -280,4 +339,19 @@ test('供货详情只渲染选中有效行，缺编号隐藏入口',async()=>{
   const missingPage=await state.open(url);
   assert.equal(missingPage.data.plan.lines[2].supplyDetailUrl,'');
   assert.equal(await state.runtime.currentPage().then(page=>page.$('[data-url="'+missingPage.data.plan.lines[2].supplyDetailUrl+'"]')),null);
+});
+
+test('整单取消不计入待到货，缺可用节点不显示提交入口',async()=>{
+  const bundle={detail:{...project,nodes:[]},materials:{projectId:id,plans:[
+    plan(20,'',[{...line(21,{supplyId:'121',termsLocked:true}),remainingQty:2}]),
+    {...plan(30,'',[line(31,{supplyId:'131',remainingQty:2})]),cancelled:true}
+  ]},collections:{stages:[]}};
+  const view=P.recordView(JSON.parse(JSON.stringify(bundle)),{view:'materials',writeRole:true,userId:'7',filter:'在建',tag:'待到货'});
+  assert.deepEqual(view.plans.map(row=>row.id),['20']);
+  assert.deepEqual(view.materialBuckets.map(row=>row.count),[1,0,0]);
+  assert.deepEqual(view.actions,[]);
+  const flatNodes=nodes=>nodes.flatMap(row=>[row,...flatNodes(row.children||[])]);
+  const markup=flatNodes(render(path.resolve('miniprogram/pages/build/record/index.wxml'),{p:{id},view:'materials',...view}))
+    .filter(node=>node.attrs?.bindtap==='perform').map(node=>node.text||'');
+  assert.equal(markup.some(text=>text.includes('提交材料计划')),false,'无可用节点不得显示提交入口');
 });

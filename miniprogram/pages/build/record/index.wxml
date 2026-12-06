@@ -105,7 +105,7 @@
       <view><text>材料待付</text><text>{{materialSummary.remainingText}}</text></view>
     </view>
     <view wx:if="{{paymentDeclarations&&paymentDeclarations.length}}" class="record-money-grid funds-detail">
-      <view wx:for="{{paymentDeclarations}}" wx:key="id"><text>{{item.stage}}待核实</text><text>{{item.amountText}}</text></view>
+      <view wx:for="{{paymentDeclarations}}" wx:key="id"><text>{{item.stage}} · {{item.status}}</text><text>{{item.amountText}}</text></view>
     </view>
    </view>
    <block wx:if="{{view==='materials'}}">
