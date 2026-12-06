@@ -26,7 +26,8 @@ public class EngineeringDocumentAccess implements EngineeringDocumentAccessPort 
 
     @Override public Reference requireProjectFile(PostSnapshot post, long projectId, long assetId) {
         var files = jdbc.query("""
-                SELECT p.manager_user_id,p.assigned_engineer_user_id,p.contract_asset_id AS project_asset,c.customer_id,c.id AS contract_id,
+                SELECT p.manager_user_id,p.assigned_engineer_user_id,p.contract_asset_id AS project_asset,
+                    c.customer_id,c.id AS contract_id,closure.settled_by AS settlement_uploader,
                     (p.parent_project_id IS NULL AND p.source_customer_handover_id IS NULL AND
                      (p.source_commission_id IS NULL OR EXISTS (
                         SELECT 1 FROM fr_commission legacy JOIN fr_commission_handover h ON h.company_id=legacy.company_id
@@ -36,16 +37,21 @@ public class EngineeringDocumentAccess implements EngineeringDocumentAccessPort 
                     AS signed_source
                 FROM fr_eng_project p LEFT JOIN fr_sale_contract c ON c.company_id=p.company_id
                   AND c.customer_id=p.customer_id AND c.id=p.sale_contract_id AND c.asset_id=? AND c.status='SIGNED' AND NOT c.deleted
+                LEFT JOIN fr_eng_closure closure ON closure.company_id=p.company_id AND closure.project_id=p.id
+                  AND closure.settled_at IS NOT NULL AND closure.settle_asset_id=?
                 WHERE p.company_id=? AND p.id=?
                 """, (rs, i) -> {
             requireReader(post, rs.getLong("manager_user_id"), rs.getObject("assigned_engineer_user_id", Long.class));
             Long contract = rs.getObject("contract_id", Long.class);
             if (contract != null && !rs.getBoolean("signed_source")) throw exception(RESOURCE_FORBIDDEN);
-            return new Reference(rs.getObject("customer_id",Long.class), contract, java.util.Objects.equals(rs.getObject("project_asset",Long.class),assetId));
-        }, assetId, post.orgId(), projectId);
+            return new Reference(rs.getObject("customer_id",Long.class), contract,
+                    java.util.Objects.equals(rs.getObject("project_asset",Long.class),assetId),
+                    rs.getObject("settlement_uploader", Long.class));
+        }, assetId, assetId, post.orgId(), projectId);
         if (files.size() != 1) throw exception(RESOURCE_FORBIDDEN);
         var reference = files.get(0);
-        if (reference.contractId() == null && !reference.projectContract() && !Boolean.TRUE.equals(jdbc.queryForObject(
+        if (reference.contractId() == null && !reference.projectContract() && reference.settlementUploader() == null
+                && !Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM (" + DOCUMENTS + ") refs WHERE project_id=?)",
                 Boolean.class, post.orgId(), Long.toString(assetId), post.orgId(), assetId, projectId)))
             throw exception(RESOURCE_FORBIDDEN);

@@ -360,7 +360,15 @@ public class LocalAssetService implements AssetAccessPort {
             contractScopes.requireFrozenReference(posts.require(), reference.customerId(), reference.contractId(), assetId);
         } else {
             // An explicitly filed attachment retains its customer ACL even when its engineering role differs from sales.
-            if (!reference.projectContract() || !"CONTRACT_ATTACHMENT".equals(asset.type())) requireChannel(actor, asset.type());
+            // An authorized finance reader may open this exact project settlement proof, not the drawing channel.
+            String role = posts.require().roleCode();
+            boolean settlementFinance = reference.settlementUploader() != null
+                    && reference.settlementUploader() == asset.user()
+                    && "ENG_DRAWING".equals(asset.type())
+                    && ("finance".equals(role) || "finance-lead".equals(role));
+            if (!settlementFinance && (!reference.projectContract() || !"CONTRACT_ATTACHMENT".equals(asset.type()))) {
+                requireChannel(actor, asset.type());
+            }
             requireContractAssetVisibility(asset);
         }
         return new ProjectFile(asset, reference.contractId());
