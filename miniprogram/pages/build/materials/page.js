@@ -60,7 +60,7 @@ module.exports = {
     this.setData({ materialRows:[], materialPage:0, materialMore:false, materialError:'' });
   },
   showMaterialPanel() {
-    if (!canRead() || (!this.data.materialPage && !this.data.materialLoading)) return this.loadMaterials();
+    if (!canRead() || (!this.data.materialLoading && (!this.data.materialPage || this.__materialsNeedRefresh))) return this.loadMaterials();
   },
   moreMaterials() {
     if (this.data.materialMore && !this.data.materialLoading) return this.loadMaterials(true);
@@ -108,6 +108,7 @@ module.exports = {
         }
         if (!more) break;
       }
+      this.__materialsNeedRefresh = false;
       this.setData({ materialRows:rows, materialTabs:tabs(counts), materialPage:loaded, materialMore:more });
     } catch (error) {
       if (this.__materialRequest !== request || !this.__workspaceVisible) return;

@@ -50,7 +50,7 @@ module.exports=initial=>({
   else{this.__projectsVisited=true;this.showProjectList();}
   this.restoreWorkspaceScroll();
  },
- onHide(){this.__workspaceVisible=false;this.__homeVisited=false;this.__projectsVisited=false;this.invalidateHome();this.hideProjectList();this.stopMaterialRead();},
+ onHide(){this.__workspaceVisible=false;this.__homeVisited=false;this.__projectsVisited=false;this.__materialsNeedRefresh=true;this.invalidateHome();this.hideProjectList();this.stopMaterialRead();},
  onUnload(){this.__workspaceVisible=false;this.invalidateHome();this.disposeProjectList();this.stopMaterialRead();this.__ptLoadGen=(this.__ptLoadGen||0)+1;},
  workspaceKey(){return this.data.workspaceView;},
  onPageScroll(e){this.__workspaceScroll=this.__workspaceScroll||{};this.__workspaceScroll[this.workspaceKey()]=e.scrollTop||0;},

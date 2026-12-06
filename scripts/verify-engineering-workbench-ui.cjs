@@ -525,3 +525,21 @@ test('原岗位被撤销材料查询权限，清除既有清单和在途回包',
   assert.deepEqual(page.data.materialRows,[]);
   assert.match(page.data.materialError,/无权查看/);
 });
+
+test('从项目列表进入工程办理后，再切材料栏会刷新已缓存的状态', async () => {
+  const h=await setup();
+  const pending=supply(rows[0]);
+  h.materials([pending]);
+  const screen=await h.open('/pages/build/projects/index');
+  const page=current(), tap=workspaceBar();
+  tap(9); await flush();
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,0,0]);
+  tap(8); await flush();
+  await (await screen.$('.eng-project-open')).tap(); await flush();
+  h.materials([{...pending,materialState:'received',received:12,remaining:0}]);
+  await h.runtime.callWxMethod('navigateBack',{delta:1}); await flush();
+  assert.equal(current(),page);
+  tap(9); await flush();
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[0,0,1]);
+  assert.deepEqual(page.data.materialRows,[]);
+});
