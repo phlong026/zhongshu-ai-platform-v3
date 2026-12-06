@@ -1,0 +1,164 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {connect} = require('./role-page-runtime.cjs');
+
+const id = '9007199254740993';
+const path = '/pages/build/record/index?id=' + id;
+const flush = async () => {
+  for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve));
+};
+
+async function fixture() {
+  const runtime = await connect({lifecycles:true});
+  const auth = require('../miniprogram/api/auth');
+  const post = {postId:'91', userId:'7', orgId:'19', orgType:'store', roleCode:'engineer',
+    permissions:['franchise:engineering:query','franchise:engineering:write']};
+  auth.saveLogin({accessToken:'closeout-fixture', userId:'7'});
+  auth.savePosts([post]); auth.switchPost(post.postId);
+  const detail = {id, name:'林宅', status:'READY_DELIVER', managerUserId:'7', actualStartAt:'2026-11-20',
+    nodes:[{id:'801', name:'竣工验收', status:'DONE', completedAt:'2026-11-25'}], closure:{}};
+  const state = {detail, writes:[], modals:[], post, auth, plans:[], stages:[
+    {stage:'stage:41', stageId:'41', label:'主体进度款', expectedCents:1000, confirmedCents:1000, remainingCents:0, afterDelivery:false},
+    {stage:'stage:42', stageId:'42', label:'交付后保留款', expectedCents:1000, confirmedCents:0, remainingCents:100, afterDelivery:true}
+  ]};
+  wx.showModal = options => state.modals.push(options);
+  wx.request = req => {
+    const route = new URL(req.url).pathname;
+    const send = data => setImmediate(() => req.success({statusCode:200, data:{code:0,data}}));
+    if (req.method === 'POST') {
+      const action = route.split('/').at(-1);
+      state.writes.push({action, body:req.data, key:req.header['Idempotency-Key']});
+      if (state.timeout) return setImmediate(() => req.fail({errMsg:'request:fail timeout'}));
+      if (state.rejectGate) {
+        state.stages[0].confirmedCents = 800;
+        state.stages[0].remainingCents = 200;
+        return setImmediate(() => req.success({statusCode:200,data:{code:1115000007,msg:'资金或材料门禁未满足'}}));
+      }
+      if (action === 'deliver') {
+        detail.status = 'DELIVERED';
+        Object.assign(detail.closure, {deliveredAt:req.data.date, recipient:req.data.recipient,
+          fileAssetId:req.data.fileAssetId, ownerAssetId:req.data.ownerAssetId, deliverNote:req.data.note});
+      } else if (action === 'settle') {
+        Object.assign(detail.closure, {settledAt:req.data.date, settleNote:req.data.note, settleAssetId:req.data.assetId});
+      } else if (action === 'archive') {
+        detail.status = 'ARCHIVED';
+        detail.closure.archivedAt = '2026-11-26';
+      }
+      return send({});
+    }
+    if (route.endsWith('/'+id)) return send(detail);
+    if (route.endsWith('/collections')) return send({stages:state.stages, records:[], declarations:[]});
+    if (route.endsWith('/materials/summary')) return send({plans:state.plans});
+    if (route.endsWith('/settle-summary')) return send({materialsTotalCents:1200, materialsPaidCents:800, materialsRemainingCents:400});
+    return send([]);
+  };
+  state.open = async (view = 'closure') => {
+    await runtime.callWxMethod('reLaunch',{url:path+'&view='+view});
+    await flush();
+    return getCurrentPages().at(-1);
+  };
+  state.screen = () => runtime.currentPage();
+  return state;
+}
+
+test('后段旧链接与主页入口都进入同页，并按服务器阶段展开', async () => {
+  const f = await fixture();
+  for (const view of ['closure&tab=archive', 'settlement', 'archive', 'delivery']) {
+    const page = await f.open(view);
+    assert.equal(page.data.view, 'closure');
+    assert.equal(page.data.closureOpen, 'delivery');
+    assert.deepEqual(page.data.closure.steps.map(step => step.key), ['delivery','settlement','archive']);
+    assert.deepEqual(page.data.actions.map(row => row.action), ['deliver']);
+  }
+  f.detail.closure.deliveredAt = '2026-11-26';
+  const page = await f.open('delivery');
+  assert.equal(page.data.closureOpen, 'settlement');
+  assert.deepEqual(page.data.actions.map(row => row.action), ['settle']);
+});
+
+test('开工、节点、材料和净实收缺项定位到当前工程，欠款不能由另一期超收抵销', async () => {
+  const f = await fixture();
+  f.detail.actualStartAt = null;
+  f.detail.nodes[0].status = 'IN_PROGRESS';
+  f.plans = [{materialPlanId:'51', nodeId:'801', lines:[{materialId:'52', supplyId:'53', name:'钢筋', remaining:4}]}];
+  f.stages[0].confirmedCents = 750;
+  f.stages[0].remainingCents = 250;
+  f.stages.push({stage:'stage:43', stageId:'43', label:'上期已超收', expectedCents:500, confirmedCents:1000, remainingCents:0, afterDelivery:false});
+  const page = await f.open('closure&tab=archive');
+  const links = page.data.closure.blockers.map(row => row.url);
+  assert.equal(links.length, 4);
+  assert.ok(links.every(url => new URL(url,'https://local.invalid').searchParams.get('id') === id));
+  assert.match(links[0], /view=start/);
+  assert.match(links[1], /nodeId=801/);
+  assert.match(links[2], /homeSupply=53/);
+  assert.match(links[3], /installmentId=41/);
+  assert.equal(page.data.closureOpen, 'delivery');
+  await page.performOnline('deliver', {date:'2026-11-26',recipient:'业主',file:{path:'a.png'}});
+  await page.performOnline('settle', {note:'越序'});
+  await page.performOnline('archive', {});
+  assert.deepEqual(f.writes, []);
+});
+
+test('同页逐步确认、上传两种凭据、超时同键重试并在归档后保留只读入口', async t => {
+  const f = await fixture();
+  const api = require('../miniprogram/api/franchise/engineering');
+  t.mock.method(api, 'uploadVoucher', async file => file === '签收.png' ? '901' : '902');
+  const page = await f.open();
+  const confirm = async () => {
+    const button = await (await f.screen()).$('.closeout-confirm');
+    assert.ok(button);
+    await button.tap();
+    await button.tap();
+    assert.equal(f.modals.length, 1);
+    f.modals.shift().success({confirm:true});
+    await flush();
+  };
+  page.setData({'form.date':'2026-11-26','form.recipient':'业主','form.file':{path:'签收.png'},'form.note':'钥匙已移交'});
+  f.timeout = true;
+  await confirm();
+  assert.equal(page.data.closureOpen, 'delivery');
+  f.timeout = false;
+  await confirm();
+  assert.ok(f.writes[0].key);
+  assert.equal(f.writes[0].key, f.writes[1].key);
+  assert.deepEqual(f.writes[1].body, {date:'2026-11-26',recipient:'业主',fileAssetId:'901',ownerAssetId:'901',note:'钥匙已移交'});
+  assert.equal(page.data.closureOpen, 'settlement');
+  assert.equal(page.data.form.note, '');
+  page.setData({'form.date':'2026-11-26','form.note':'核对原账','form.file':{path:'结算.png'}});
+  await confirm();
+  assert.equal(f.writes[2].body.assetId, '902');
+  assert.equal(page.data.p.settlement.assetId, '902');
+  assert.equal(page.data.closureOpen, 'archive');
+  await confirm();
+  assert.equal(getCurrentPages().at(-1), page);
+  assert.deepEqual(f.writes.map(write => write.action), ['deliver','deliver','settle','archive']);
+  assert.equal(page.data.p.archived, true);
+  assert.equal(page.data.p.delivery.ownerAssetId, '901');
+  assert.equal(await (await f.screen()).$('.closeout-confirm'), null);
+  assert.ok(await (await f.screen()).$('.closeout-documents'));
+});
+
+test('签收信息不足时不写入，后端拒绝交付后刷新缺款且停留原阶段', async t => {
+  const f = await fixture();
+  const api = require('../miniprogram/api/franchise/engineering');
+  const upload = t.mock.method(api, 'uploadVoucher', async () => '901');
+  const page = await f.open();
+  page.setData({'form.date':'2026-11-24','form.recipient':'业主','form.file':{path:'签收.png'}});
+  const press = async () => (await (await f.screen()).$('.closeout-confirm')).tap();
+  await press();
+  assert.match(page.data.error, /不能早于最后施工完成日期/);
+  page.setData({'form.date':'2026-11-26','form.file':null});
+  await press();
+  assert.match(page.data.error, /请选择业主签收凭据/);
+  assert.equal(f.modals.length, 0);
+  assert.equal(upload.mock.callCount(), 0);
+  page.setData({'form.file':{path:'签收.png'}});
+  f.rejectGate = true;
+  await press();
+  f.modals.shift().success({confirm:true});
+  await flush();
+  assert.equal(f.writes.length, 1);
+  assert.equal(page.data.closureOpen, 'delivery');
+  assert.match(page.data.closure.blockers[0].url, /installmentId=41/);
+  assert.equal(await (await f.screen()).$('.closeout-confirm'), null);
+});

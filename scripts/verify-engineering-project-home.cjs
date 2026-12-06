@@ -10,7 +10,7 @@ test('四入口使用同一工程并保留不透明事项 ID；未知标签回�
   assert.equal(Hub.view({view:'funds', tab:'payments', installmentId:id}), 'collection');
   assert.equal(Hub.view({view:'funds', materialId:id}), 'material');
   assert.equal(Hub.view({view:'funds', tab:'unknown'}), 'materials');
-  assert.equal(Hub.view({view:'closure', tab:'archive'}), 'archive');
+  assert.equal(Hub.view({view:'closure', tab:'archive'}), 'closure');
   assert.equal(Hub.view({view:'collection'}), 'payments');
   assert.equal(Hub.view({view:'material'}), 'materials');
   assert.equal(Hub.url('','funds',{tab:'payments',filter:'在建',installmentId:'30'}),'/pages/build/projects/index?destination=payments&filter='+encodeURIComponent('在建'));

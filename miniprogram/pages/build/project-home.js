@@ -6,11 +6,11 @@ const objectKeys = ['nodeId','installmentId',...materialKeys];
 const has = (table, key) => Object.prototype.hasOwnProperty.call(table, key);
 const groups = {
   progress: {plan:'project', site:'node'},
-  funds: {materials:'materials', payments:'payments'},
-  closure: {delivery:'delivery', settlement:'settlement', archive:'archive'}
+  funds: {materials:'materials', payments:'payments'}
 };
-const defaults = {progress:'project', funds:'materials', closure:'delivery'};
-const aliases = {schedule:'project', site:'node', inspection:'node', projects:'overview'};
+const defaults = {progress:'project', funds:'materials'};
+const aliases = {schedule:'project', site:'node', inspection:'node', projects:'overview',
+  delivery:'closure', settlement:'closure', archive:'closure'};
 const destinations = {prepare:'prepare', schedule:'schedule', progress:'schedule', documents:'documents',
   payments:'payments', collection:'payments', site:'site', inspection:'inspection', materials:'materials', material:'materials', funds:'materials'};
 

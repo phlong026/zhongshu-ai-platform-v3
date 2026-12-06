@@ -31,3 +31,9 @@
 .hub-caption text {display:block}
 .hub-caption text:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:24rpx;font-weight:400;color:var(--zs-text-3)}
 .hub-arrow {width:14rpx;height:24rpx;flex:none}
+.closeout-step .record-disclosure{padding:0}
+.closeout-step .record-disclosure[disabled]{color:#756e65;background:transparent}
+.closeout-step .record-fields{margin:12rpx 0;padding:0;border:0;box-shadow:none}
+.closeout-step .closeout-confirm{width:100%;min-height:88rpx;margin-top:20rpx}
+.closeout-installment{display:grid;grid-template-columns:.9fr 1fr 1fr 1fr;gap:10rpx;width:100%;padding:14rpx 0;border-bottom:1rpx solid var(--zs-line);text-align:left}
+.record-site-history{margin-top:12rpx}

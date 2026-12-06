@@ -8,6 +8,7 @@ const Nav=require('../../../utils/page-navigation');
 const ManagerTransfer=require('./manager-transfer');
 const Delay=require('./delay');
 const StartRecord=require('./start-record');
+const Closeout=require('./closeout');
 const {makeFormHandlers}=require('../../../utils/view-container');
 const baseHandlers=makeFormHandlers();
 // Reopening this page in the same login and post must not turn an uncertain cost into a new command.
@@ -18,7 +19,7 @@ function currentExpenseScope(http) {
  return expenseScope;
 }
 const expenseLabel=form=>String(form.expenseName||'费用')+' · '+String(form.expenseAmount||'')+'元';
-const titles={cameras:'工地实景',delay:'进度偏差处理',overview:'工程项目',prepare:'开工准备',start:'正式开工记录',collection:'工程收款',project:'项目与施工计划',materials:'材料计划',material:'材料计划详情',node:'施工节点记录',funding:'节点资金计划',payments:'项目款项',expenses:'项目费用',documents:'项目资料',delivery:'工程交付',settlement:'项目结算',archive:'交付档案'};
+const titles={cameras:'工地实景',delay:'进度偏差处理',overview:'工程项目',prepare:'开工准备',start:'正式开工记录',collection:'工程收款',project:'项目与施工计划',materials:'材料计划',material:'材料计划详情',node:'施工节点记录',funding:'节点资金计划',payments:'项目款项',expenses:'项目费用',documents:'项目资料',closure:'交付、结算与归档'};
 const field=(key,label,type='text')=>({key,label,type});
 Page({
  ...baseHandlers,
@@ -40,7 +41,7 @@ Page({
     routeNotice:Hub.notices[notice]||'',projectHomeUrl:Hub.url(this.id,'overview',{tag:o.tag,filter:o.filter})});
  },
  hasWorkspaceSubpage(){return this.data.view==='overview';},
- onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();if(this.__identity!==identity||this.__recordScope!==this.recordScope()){this.__recordScope=this.recordScope();this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__identity=identity;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.detachExpense();currentExpenseScope(h);this.__paymentPending=null;this.__paymentRead=0;this.setData({hub:null,engineeringTabs:false,playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},materialsView:null,samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id){this.restoreExpense();if(!this.showExpenseResult())this.refresh();}
+ onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();if(this.__identity!==identity||this.__recordScope!==this.recordScope()){this.__recordScope=this.recordScope();this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__identity=identity;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.detachExpense();currentExpenseScope(h);this.__paymentPending=null;this.__paymentRead=0;this.setData({hub:null,closure:null,closureOpen:'',engineeringTabs:false,playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},materialsView:null,samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id){this.restoreExpense();if(!this.showExpenseResult())this.refresh();}
   },
  recordScope(){
   const h=require('../../../api/http'),post=h.token()?require('../../../api/auth').currentApiPost():null;
@@ -49,6 +50,31 @@ Page({
  refresh(reset=false){if(!this.id)return;if(P.online())return this.refreshOnline(reset);this.setData({p:null,error:'请先登录后端账号'});}, // 本地数据分支已下线：在线走 API，离线只留登录提示与空态
  jumpNodeSection(e){const selector=e.currentTarget.dataset.section==='inspection'?'.node-inspection':this.data.fields.length&&(this.data.node?.status!=='已完成'||this.data.expanded.nodeEdit)?'.record-fields':'.node-site-records',info=getApp().globalData.windowInfo||wx.getWindowInfo(),header=(info.statusBarHeight||20)+(info.windowWidth||375)*87/750+12;const q=wx.createSelectorQuery();q.select(selector).boundingClientRect();q.selectViewport().scrollOffset();q.exec(r=>{if(r[0])wx.pageScrollTo({scrollTop:Math.max(0,r[0].top+(r[1]?.scrollTop||0)-header),duration:150});});},
  togglePlan(){this.setData({showPlan:!this.data.showPlan});},
+ toggleCloseout(e){
+  const key=e.currentTarget.dataset.step;
+  if(this.data.busy||this.__closeoutConfirm||!this.data.closure?.steps.some(step=>step.key===key&&!step.locked))return;
+  this.setData({closureOpen:this.data.closureOpen===key?'':key});
+ },
+ confirmCloseout(e){
+  const control=e.currentTarget.dataset, action=control.action, form={...this.data.form};
+  if(this.data.closureOpen!==this.data.closure?.stage||this.data.busy||this.__closeoutConfirm
+    ||!this.acceptsWrite(action,form,null,control))return;
+  const error=Closeout.validate(action,form,this.data.p,require('../../../utils/account').localDate());
+  if(error)return this.fail(error);
+  const target=this.__writeTarget;
+  this.__closeoutConfirm=true;
+  wx.showModal({
+   title:this.data.actions[0].label,
+   content:action==='archive'?'确认后按档案查阅项目资料和办理记录。':'请核对本次记录后确认。',
+   success:({confirm})=>{
+    this.__closeoutConfirm=false;
+    if(confirm&&this.__writeTarget===target&&P.idemFingerprint(action,form)===P.idemFingerprint(action,this.data.form)){
+     return this.performOnline(action,form,null,control);
+    }
+   },
+   fail:()=>{this.__closeoutConfirm=false;}
+  });
+ },
  toggleSection(e){const key=e.currentTarget.dataset.section;if(!['progress','events','arrivals','collections','declarations','dunning','followups','site','inspections','delay','expenses','adjust','terms','nodeEdit','help'].includes(key))return;this.setData({['expanded.'+key]:!this.data.expanded[key]});},
  togglePlanNode(e){const id=String(e.currentTarget.dataset.id);this.setData({planEditorId:this.data.planEditorId===id?'':id});},
  toggle(e){const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:!this.data.form[key]});},
@@ -200,7 +226,10 @@ Page({
     data.progressPercent=rows.length?Math.round((data.paceDone||0)*100/rows.length):0;
     data.events=[...(data.events||[])].reverse();
     data.delayHistory=[...(data.delayHistory||[])].reverse();
-    if(view==='delivery'&&bundle.detail.status!=='READY_DELIVER'){data.fields=[];data.actions=[];}
+    if(view==='closure'){
+      Closeout.apply(data,bundle.detail,this.data,reset,require('../../../utils/account').localDate());
+      data.closureLedger=ledgerRole;
+    }
     if(view==='materials'){
       const valid=data.materialNodes.find(n=>n.id===(this.nodeId||data.form.nodeId));
       if(!valid){data.actions=[];data.fields=[];}
@@ -267,6 +296,10 @@ Page({
    if(this.data.routeNotice||this.data.recoveryUrl||this.data.missingProject||(!this.data.p&&this.data.error))return;
    if(!this.acceptsWrite(action,f||this.data.form,node||this.data.node,control))return;
    if(this.__expenseSave||this.data.busy||this.data.paymentUncertain||this.data.managerTransferPending)return;
+   if(this.data.view==='closure'){
+    const error=Closeout.validate(action,f||this.data.form,this.data.p,require('../../../utils/account').localDate());
+    if(error)return this.fail(error);
+   }
    if(action==='start')return StartRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form);
    if(action==='delay')return Delay.save(this,f||this.data.form,node||this.data.node);
    if(action==='expense-register')return this.saveExpense(f||this.data.form);
@@ -302,7 +335,9 @@ Page({
     wx.showToast({title:result&&result.stageStatus==='PENDING_CONFIRMATION'?'已提交，待财务核实':'已在线保存',icon:result&&result.stageStatus==='PENDING_CONFIRMATION'?'none':'success'});
     if(action==='camera-save')this.setData({cameraFormOpen:false,playbackUrl:'',playingCameraId:''});
     await this.refreshOnline(true);
-   }catch(e){if(!alive())return;const msg=P.errorText(e&&e.data?e.data.data||e.data:e);
+   }catch(e){if(!alive())return;const cause=e?.data?.data||e?.data||e;const msg=P.errorText(cause);
+    if(view==='closure'&&[1115000007,1115000009].includes(Number(cause?.code)))await this.refreshOnline(false);
+    if(!alive())return;
     this.setData({error:msg});wx.showToast({title:msg,icon:'none'});}
    finally{if(alive())this.setData({busy:false});}
   },
@@ -418,7 +453,8 @@ Page({
    return this.performOnline(action,f,this.data.node,e.currentTarget.dataset);},
  acceptsWrite(action,form,node,control){
   const views={funding:[],node:['node','site','node-correct','node-reopen','site-correct'],delay:['delay'],materials:['material-plan'],
-    material:['arrival','material-adjust','material-terms','arrival-correct'],collection:['collect','declare','dunning']};
+    material:['arrival','material-adjust','material-terms','arrival-correct'],collection:['collect','declare','dunning'],
+    closure:['deliver','settle','archive']};
   if(views[this.data.view]&&!views[this.data.view].includes(action))return false;
   const required=Object.keys(views).find(view=>views[view].includes(action));
   if(!required)return true;
@@ -427,6 +463,7 @@ Page({
     ||required!==target.view||data.view!==target.view||target.project!==this.id||String(data.p?.id)!==String(target.project))return false;
   if(control?.projectId && String(control.projectId)!==String(target.project))return false;
   if(control?.objectId && String(control.objectId)!==String(data.writeObject||form.nodeId))return false;
+  if(required==='closure'&&action!==data.closure?.action)return false;
   if(required==='material'){
     if(!target.planId||target.planId!==data.plan?.id||target.planId!==form.planId||data.plan.cancelled)return false;
     if(target.materialId && !form.lines.every(line=>line.id===target.materialId && String(line.supplyId||'')===target.supplyId))return false;

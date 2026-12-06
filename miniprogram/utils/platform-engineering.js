@@ -11,7 +11,7 @@ const epochMsOf = require('./epoch-ms').epochMsOf;
  * 凭据类动作集合（M07-T04 批次#36：uploadVoucher 已接基-1 票据真传——ticket→bytes→complete），
  * 保留集合作为「哪些动作带凭据」的口径清单；真实 COS 渠道验收随批次 #40（E4）。
  */
-const VOUCHER_ACTIONS = ['prepare', 'start', 'node', 'site', 'node-correct', 'site-correct', 'collect', 'arrival', 'deliver', 'material-terms'];
+const VOUCHER_ACTIONS = ['prepare', 'start', 'node', 'site', 'node-correct', 'site-correct', 'collect', 'arrival', 'deliver', 'settle', 'material-terms'];
 
 /** LocalDate 双形状归一：'2026-11-20' | [2026,11,20] → '2026-11-20'（null 透传） */
 function dateOf(v) {
@@ -93,6 +93,7 @@ function stagesView(stages, urlOf) {
       stage: STAGE_URL[s.stage] || String(s.stage || ''), key: String(s.stage || ''), trigger: s.trigger, waitingForWork: !!s.waitingForWork, stageId: s.stageId && (typeof s.stageId==='string' || Number.isSafeInteger(s.stageId)) ? String(s.stageId) : '', planVersion: s.planVersion,
       name: s.label || STAGE_NAME[s.stage] || s.stage,
       expected, confirmed, remaining, due: dateOf(s.due),
+      afterDelivery: s.afterDelivery ?? (s.trigger === 'ON_FINISH'),
       expectedText: expected, confirmedText: confirmed, remainingText: remaining,
       settled: (s.confirmedCents || 0) >= (s.expectedCents || 0) && (s.expectedCents || 0) > 0,
       collectible: Number(s.expectedCents) > 0 && Number(s.remainingCents) > 0,
@@ -194,7 +195,7 @@ function projectView(detail) {
       // M09-T02 批次#37：签收凭据真实可读——交付/业主签收 assetId（授权查看数据源）
       fileAssetId: closure.fileAssetId || null, ownerAssetId: closure.ownerAssetId || null
     } : null,
-    settlement: closure.settledAt ? { date: dateOf(closure.settledAt), note: closure.settleNote || '' } : null,
+    settlement: closure.settledAt ? { date: dateOf(closure.settledAt), note: closure.settleNote || '', assetId: closure.settleAssetId || null } : null,
     contractTotal: detail.contractTotalCents != null ? detail.contractTotalCents / 100 : 0,
     recordFlow: {
       version: 1,
@@ -310,6 +311,9 @@ function threeStageSumError(f) {
  * 纯函数导出供 verify-idem-fingerprint.cjs 行为级验证（响应丢失→刷新回流变化→同内容重试指纹必须稳定）。
  */
 function idemFingerprint(action, form) {
+  if (action === 'deliver') return JSON.stringify([form?.date, form?.recipient, form?.note, form?.file?.path]);
+  if (action === 'settle') return JSON.stringify([form?.date, form?.note, form?.file?.path]);
+  if (action === 'archive') return '{}';
   const FP_LINES = {
     'material-adjust': l => ({ id: l.id, adjust: l.adjust }),
     'material-terms': l => ({ id: l.id, supplyId: l.supplyId, supplier: l.supplier, unitPrice: l.unitPrice, freight: l.freight }),
@@ -510,8 +514,10 @@ async function perform(action, id, form, node, key, batchExpected) {
         fileAssetId: deliverAssetId, note: f.note || ''
       }, key);
     }
-    case 'settle':
-      return api.closure.settle(id, { date: dateStr, note: f.note }, key);
+    case 'settle': {
+      const assetId = f.file?.path ? await uploadVoucher(f.file.path, 'ENG_DRAWING') : null;
+      return api.closure.settle(id, { date: dateStr, note: f.note, assetId }, key);
+    }
     case 'archive':
       return api.closure.archive(id, key);
     case 'project':
@@ -619,6 +625,9 @@ function recordView(bundle, ctx) {
     url: base + 'material&planId=' + encodeURIComponent(r.id)
   }));
   const plan = plans.find(r => r.id === opts.planId) || null;
+  const installments = data.installments.map(i => ({ ...i, url: i.stage === 'tail' && financeRole && view !== 'closure'
+    ? '/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '')
+    : base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId ? '&installmentId=' + encodeURIComponent(i.stageId) : '') }));
 
   // 表单沿用页面字段名；未初始化时给全量缺省（file 类键在线不可上传，占位 null）
   let form = { ...(opts.form || {}) };
@@ -707,13 +716,6 @@ function recordView(bundle, ctx) {
         actions.push({ action: 'node-reopen', label: '撤回节点完成' });
       }
     }
-  } else if (view === 'delivery') {
-    // R1 P1-4：工程交付恢复（own；门禁=全节点+材料齐+全累计收款，后端裁决）
-    if (own && !archived && !p.delivery) {
-      fields = [viewField('date', '交付日期', 'date'), viewField('recipient', '交付接收人'),
-        viewField('file', '交付凭据（jpg/png/pdf，业主签收同文件）', 'file'), viewField('note', '交付说明（选填）', 'textarea')];
-      actions = [{ action: 'deliver', label: '登记工程交付' }];
-    }
   } else if (view === 'project') {
     if (own && !delivery && !archived) actions = [{ action: 'plan', label: '保存施工计划' }];
   } else if (view === 'materials') {
@@ -745,13 +747,6 @@ function recordView(bundle, ctx) {
         actions = [{ action: 'arrival', label: '确认本次到货' }];
       } else fields = [];
     } else fields = [];
-  } else if (view === 'settlement') {
-    if (own && delivery && !settlement) {
-      fields = [viewField('date', '结算确认日期', 'date'), viewField('note', '结算说明（收付款与成本核对情况）', 'textarea')];
-      actions = [{ action: 'settle', label: '确认项目结算' }];
-    }
-  } else if (view === 'archive') {
-    if (own && delivery && settlement && !archived) actions = [{ action: 'archive', label: '归档项目资料' }];
   } else if (view === 'expenses') {
     // 直接项目费用四动作（登记即计成本/挂应付/修订/取消）——费用清单由 record 页预拉（opts.expenses）
     form.purposeCode = form.purposeCode || 'LABOR';
@@ -789,16 +784,16 @@ function recordView(bundle, ctx) {
     : delivery && !settlement ? { title: '确认项目结算', url: base + 'settlement' }
     : settlement && !archived ? { title: '归档项目资料', url: base + 'archive' } : null;
   return {
-    p, form, fields, actions, fileNames: {},
-    // M07-T02：期次行补 collection 跳转（BASE_DONE 收款入口；stage 已是 STAGE_URL 归一值 start/base/topping）
-    installments: data.installments.map(i => ({ ...i, url: i.stage === 'tail' && financeRole ? '/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '') : base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId?'&installmentId='+encodeURIComponent(i.stageId):'') })),
+    p, form, fields, actions, fileNames: {}, installments,
     plans: view === 'materials' && opts.nodeId ? plans.filter(r=>r.nodeId===String(opts.nodeId)) : plans, settle: data.settle,
     // R2 P1-4：现场记录透出（后端 detail.siteRecords——JSONB 文本解析；site-correct 更正入口数据源）
     siteRecords: (d.siteRecords || []).filter(r => String(r.node_id) === String((node && node.id) || '')).map(r => {
       let files = [];
       try { files = JSON.parse(r.file_asset_ids || '[]').map(a => ({ assetId: a })); } catch (e) { files = []; }
-      let corrections = [];
-      try { corrections = JSON.parse(r.corrections || '[]'); } catch (e2) { corrections = []; }
+      const corrections = parseJsonList(r.corrections).map((correction, index) => ({
+        id:String(index), date:dateOf(correction.occurredAt), note:correction.note || '',
+        reason:correction.reason || '', files:parseJsonList(correction.fileAssetIds).map(assetId => ({assetId:String(assetId)}))
+      }));
       return { id: String(r.id), nodeId: String(r.node_id), note: r.note || '',
         date: timestampDate(r.occurred_at), completion: !!r.completion,
         files, corrections, canCorrect: own && !delivery && !r.completion };
@@ -856,7 +851,6 @@ function recordView(bundle, ctx) {
     nodeFundingUrl: node ? base + 'funding&nodeId=' + encodeURIComponent(node.id) : '',
     nodeRecordUrl: node ? base + 'node&nodeId=' + encodeURIComponent(node.id) : '',
     nodeUrl: current ? base + (current.milestone==='start'?'start':'node&nodeId='+encodeURIComponent(current.id)) : base + (delivery ? 'archive' : 'delivery'),
-    settlementUrl: base + 'settlement',
     paceDone: nodes.filter(n => n.status === '已完成').length, paceTotal: nodes.length,
     paceOverdue: nodes.filter(n => n.status !== '已完成' && n.deviationDays>0).length,
     stage, stageText: p.stageText, partLabel: part?.name || (stage === 'base' ? '基础完成后期款'
