@@ -75,6 +75,10 @@ function nodeRows(nodes) {
     status: nodeStatusView(n.status), milestone: n.milestone === 'TOPPING' ? 'topping' : n.milestone === 'START' ? 'start' : '',
     baselineEnd:dateOf(n.baselineEndDate),deviationDays:n.deviationDays,delayReason:n.delayReason||'',delayOwnerUserId:String(n.delayOwnerUserId||''),delayOwnerName:n.delayOwnerUserId?n.delayOwnerName||'':'',recoveryDate:dateOf(n.recoveryDate),recoveryAction:n.recoveryAction||'',delayHistory:parseJsonList(n.delayHistory),
     pace:n.deviationDays==null?'':n.deviationDays>0?(n.status==='DONE'?'延期完成 ':'延期 ')+n.deviationDays+'天':n.status==='DONE'?(n.deviationDays<0?'提前 '+Math.abs(n.deviationDays)+'天':'按期完成'):'按计划',
+    actualStartedAt: dateOf(n.actualStartedAt), baselineStart: dateOf(n.baselineStartDate),
+    startPace: n.startDeviationDays == null ? '' : n.startDeviationDays > 0
+      ? (n.actualStartedAt ? '晚开 ' : '开始已延后 ') + n.startDeviationDays + ' 天'
+      : n.actualStartedAt ? (n.startDeviationDays < 0 ? '提前 ' + Math.abs(n.startDeviationDays) + ' 天开工' : '按期开始') : '',
     completedAt: dateOf(n.completedAt), corrections: n.corrections, reopenHistory: n.reopenHistory
   }));
 }
@@ -369,6 +373,7 @@ function threeStageSumError(f) {
  * 纯函数导出供 verify-idem-fingerprint.cjs 行为级验证（响应丢失→刷新回流变化→同内容重试指纹必须稳定）。
  */
 function idemFingerprint(action, form) {
+  if (action === 'node-start') return JSON.stringify([form?.nodeStartDate]);
   if (action === 'deliver') return JSON.stringify([form?.date, form?.recipient, form?.note, form?.file?.path]);
   if (action === 'settle') return JSON.stringify([form?.date, form?.note, form?.file?.path]);
   if (action === 'archive') return '{}';
@@ -431,6 +436,9 @@ async function perform(action, id, form, node, key, batchExpected) {
     case 'start':
       return api.plan.start(id, { date: dateStr, note: f.note || '',
         fileAssetId: await uploadVoucher(f.file && f.file.path, 'ENG_DRAWING') }, key);
+    case 'node-start':
+      if (!f.nodeStartDate) throw new Error('请选择节点实际开始日期');
+      return api.plan.startNode(id, node.id, f.nodeStartDate, key);
     case 'node': {
       const files = f.files && f.files.length ? f.files : f.file ? [f.file] : [];
       if (!files.length || files.length > 9) throw new Error('请选择1至9份现场验收凭据');
@@ -706,6 +714,7 @@ function recordView(bundle, ctx) {
       stage, transaction: '', amount: '', total: '', first: '', receiver: '', recipient: '',
       adjustReason: '', correctId: '', correctActual: '', correctReason: '',
       siteId: '', siteNote: '', siteFile: null, siteReason: '',
+      nodeStartDate: today,
       nodeDate: (node && node.completedAt) || today, nodeNote: '', nodeFile: null, nodeReason: '', nodeRecordId: '', nodeReplaceAssetId: '',
       delayReason:node?.delayReason||'',delayOwnerUserId:node?.delayOwnerUserId||'',delayOwnerName:node?.delayOwnerName||'',recoveryDate:node?.recoveryDate||'',recoveryAction:node?.recoveryAction||'',
       promiseDate: '', materialFollowupDate:'', materialFollowupNote:''
@@ -756,8 +765,10 @@ function recordView(bundle, ctx) {
       actions = [{ action: 'start', label: '记录实际开工' }];
     }
   } else if (view === 'delay' && node) {
-    if(own && !archived && !delivery && node.status!=='已完成' && node.deviationDays>0){
-      fields=[viewField('delayReason','延期原因','textarea'),viewField('delayOwnerUserId','处理责任人','handler'),viewField('recoveryDate','预计完成日期','date'),viewField('recoveryAction','处理措施','textarea')];
+    if(own && !archived && !delivery && node.deviationDays>0){
+      fields=[viewField('delayReason','延期原因','textarea'),viewField('delayOwnerUserId','处理责任人','handler')];
+      if (node.status!=='已完成') fields.push(viewField('recoveryDate','预计完成日期','date'));
+      fields.push(viewField('recoveryAction',node.status==='已完成'?'处理措施及复盘说明':'处理措施','textarea'));
       actions=[{action:'delay',label:'保存处理记录'}];
     }
   } else if (view === 'node' && node && node.milestone !== 'start') {
@@ -772,6 +783,7 @@ function recordView(bundle, ctx) {
         actions = [{ action: 'site', label: '保存现场记录' }];
       } else {
         actions = [{ action: 'node', label: '标记节点完成' }, { action: 'site', label: '留存现场照片' }];
+        if (!node.actualStartedAt) actions.push({action:'node-start',label:'登记实际开始'});
       }
     } else if (effectiveOwn && !delivery && node.status === '已完成') {
       // 完成态只使用明确保留/替换原凭据的更正表单，不能再展示无目标的通用上传控件。
@@ -779,7 +791,7 @@ function recordView(bundle, ctx) {
       const index = nodes.findIndex(n => n.id === node.id);
       const nextId = nodes[index + 1]?.id;
       if (!nodes.slice(index + 1).some(n => n.status === '已完成')
-        && !(d.siteRecords || []).some(r => String(r.node_id) === nextId)
+        && !nodes[index + 1]?.actualStartedAt && !(d.siteRecords || []).some(r => String(r.node_id) === nextId)
         && !(node.milestone === 'topping' && (bundle.collections?.records || []).some(c => c.stage === 'CAP_DONE'))) {
         actions.push({ action: 'node-reopen', label: '撤回节点完成' });
       }

@@ -49,6 +49,8 @@ const plan = {
   /** 版本快照列表 */
   history: (id) => http.get('/franchise/engineering/' + id + '/plan/history'),
   /** 节点完成（材料门禁 007+completion 记录自动落；无收款门禁） */
+  startNode: (id, nodeId, date, key) =>
+    http.post('/franchise/engineering/' + id + '/nodes/' + nodeId + '/start', {date}, idem(key, 'node-start')),
   complete: (id, nodeId, data, key) =>
     http.post('/franchise/engineering/' + id + '/nodes/' + nodeId + '/complete', data, idem(key, 'node')),
   /** 撤回（最近完成+下节点无记录+未收封顶款 003） */
@@ -108,6 +110,8 @@ const site = {
   /** 普通现场记录（note+多图资产；前置已开工） */
   create: (id, nodeId, note, fileAssetIds, occurredAt, key) =>
     http.post('/franchise/engineering/' + id + '/site-records', { nodeId, note, fileAssetIds, occurredAt }, idem(key, 'site')),
+  receipt: (id, nodeId, key) =>
+    http.request('GET', '/franchise/engineering/' + id + '/site-records/receipt', { nodeId }, idem(key, 'site')),
   /** 现场记录更正（原值入 corrections；completion 记录走节点更正） */
   correct: (recordId, note, fileAssetIds, reason, key) =>
     http.post('/franchise/engineering/site-records/' + recordId + '/correct', { note, fileAssetIds, reason }, idem(key, 'scorr')),

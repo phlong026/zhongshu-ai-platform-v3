@@ -35,12 +35,12 @@ async function save(page, form, node) {
   let command = commands.get(scope);
   if (command?.sending) return;
   if (!command) {
-    if (!form.recoveryDate || !(page.data.handlers || []).some(h => String(h.id) === form.delayOwnerUserId)) {
+    if ((node.status !== '已完成' && !form.recoveryDate) || !(page.data.handlers || []).some(h => String(h.id) === form.delayOwnerUserId)) {
       page.setData({error:'请选择处理责任人及预计完成日期'}); return;
     }
     command = {
       key:'eng-delay-' + node.id + '-' + Date.now() + '-' + Math.floor(Math.random()*1e8), current:http.sessionGuard(),
-      form:{delayOwnerUserId:form.delayOwnerUserId,delayOwnerName:form.delayOwnerName,recoveryDate:form.recoveryDate,
+      form:{delayOwnerUserId:form.delayOwnerUserId,delayOwnerName:form.delayOwnerName,recoveryDate:node.status==='已完成'?null:form.recoveryDate,
         delayReason:form.delayReason,recoveryAction:form.recoveryAction}
     };
     commands.set(scope, command);
