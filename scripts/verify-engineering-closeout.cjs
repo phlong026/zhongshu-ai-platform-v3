@@ -100,6 +100,14 @@ test('开工、节点、材料和净实收缺项定位到当前工程，欠款�
   assert.deepEqual(f.writes, []);
 });
 
+test('后端已待交付时，历史停用节点不阻断工程交付', async () => {
+  const f = await fixture();
+  f.detail.nodes.push({id:'802',name:'历史节点',status:'PENDING',active:false});
+  const page = await f.open();
+  assert.deepEqual(page.data.closure.blockers, []);
+  assert.deepEqual(page.data.actions.map(row=>row.action), ['deliver']);
+});
+
 test('同页逐步确认、上传两种凭据、超时同键重试并在归档后保留只读入口', async t => {
   const f = await fixture();
   const api = require('../miniprogram/api/franchise/engineering');

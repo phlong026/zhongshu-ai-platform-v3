@@ -14,9 +14,8 @@ function view(project, plans, installments, base, own) {
       blockers.push({key:'start', text:'尚未记录实际开工', url:base+'start'});
     }
     for (const node of project.plan.nodes) {
-      if (node.status === '已完成' || (node.milestone === 'start' && !project.actualStart)) continue;
-      blockers.push({key:'node-'+node.id, text:node.name+'尚未完成', url:base+
-        (node.active ? 'node&nodeId='+encodeURIComponent(node.id) : 'project')});
+      if (!node.active || node.status === '已完成' || (node.milestone === 'start' && !project.actualStart)) continue;
+      blockers.push({key:'node-'+node.id, text:node.name+'尚未完成', url:base+'node&nodeId='+encodeURIComponent(node.id)});
     }
     for (const plan of plans.filter(row => !row.cancelled)) {
       for (const line of plan.lines.filter(row => !row.cancelled &&
@@ -49,7 +48,7 @@ function validate(action, form, project, today) {
   if (!form.date) return '请选择交付日期';
   if (form.date > today) return '交付日期不能晚于今天';
   const earliest = project.plan.nodes.reduce((date, node) =>
-    node.completedAt > date ? node.completedAt : date, project.actualStart.date);
+    node.active && node.completedAt > date ? node.completedAt : date, project.actualStart.date);
   if (form.date < earliest) return '交付日期不能早于最后施工完成日期';
   if (!String(form.recipient || '').trim()) return '请填写业主或授权签收人';
   if (!form.file?.path) return '请选择业主签收凭据';
