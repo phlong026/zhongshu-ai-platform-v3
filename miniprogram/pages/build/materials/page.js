@@ -22,6 +22,10 @@ module.exports = {
     this.stopMaterialRead();
     this.setData({ ...module.exports.data });
   },
+  denyMaterials() {
+    this.clearMaterials();
+    this.setData({ materialError:'当前岗位无权查看工程材料' });
+  },
   stopMaterialRead() {
     this.__materialRequest = null;
     this.setData({ materialLoading:false });
@@ -64,11 +68,7 @@ module.exports = {
   async loadMaterials(append = false) {
     append = append === true;
     if (this.data.workspaceView !== 'materials') return;
-    if (!canRead()) {
-      this.clearMaterials();
-      this.setData({ materialError:'当前岗位无权查看工程材料' });
-      return;
-    }
+    if (!canRead()) return this.denyMaterials();
     const request = {};
     this.__materialRequest = request;
     const identity = scope(), sessionAlive = http.sessionGuard();
@@ -86,7 +86,10 @@ module.exports = {
         const result = await http.get('/franchise/engineering/materials/page', { state:materialState, page, pageSize,
           projectStatus:projectStatuses[materialProjectFilter], keyword:materialKeyword });
         if (!alive()) {
-          if (this.__materialRequest === request && this.__workspaceVisible) this.syncWorkspaceScope();
+          if (this.__materialRequest === request && this.__workspaceVisible) {
+            if (canRead()) this.syncWorkspaceScope();
+            else this.denyMaterials();
+          }
           return;
         }
         if (!Array.isArray(result?.items) || !result.counts) throw Error('未收到材料状态清单');

@@ -510,3 +510,18 @@ test('项目搜索与材料三栏独立，晚返回的材料请求不能覆盖�
   assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,0,0]);
   assert.deepEqual(page.data.materialRows,[]);
 });
+
+test('原岗位被撤销材料查询权限，清除既有清单和在途回包', async () => {
+  const h=await setup();
+  await h.open('/pages/build/projects/index?destination=materials');
+  const page=current(), pending=[], request=wx.request;
+  assert.equal(page.data.materialRows.length,3);
+  wx.request=options=>options.url.endsWith('/materials/page')?pending.push(options):request(options);
+  const read=page.loadMaterials(); await flush();
+  const auth=require('../miniprogram/api/auth');
+  auth.savePosts([{...auth.currentApiPost(),permissions:[]}]);
+  pending[0].success({statusCode:200,data:{code:0,data:{items:[supply(rows[0])],counts:{pending:1},hasMore:false}}});
+  await read; await flush();
+  assert.deepEqual(page.data.materialRows,[]);
+  assert.match(page.data.materialError,/无权查看/);
+});
