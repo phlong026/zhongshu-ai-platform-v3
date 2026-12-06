@@ -73,7 +73,6 @@ function apply(data, bundle, response, options = {}) {
   }
   if (options.view === 'payments' && Array.isArray(bundle.collections?.declarations)) {
     const stages = new Map(data.installments.map(row=>[row.key,row]));
-    const materials = projectMaterials(bundle.materials, bundle.detail.id);
     const statuses = { PENDING: '待财务核实', RETURNED: '已退回', SUPERSEDED: '已重新提交', CONFIRMED: '已核实到账' };
     const declarations = bundle.collections.declarations.filter(row => declarationVisible(row, bundle));
     data.paymentDeclarations = declarations.map(row=>{
@@ -89,7 +88,7 @@ function apply(data, bundle, response, options = {}) {
       const pendingCents=pendingByStage.get(row.key) || 0;
       return {...row,pendingCents,pendingText:(pendingCents / 100).toFixed(2)};
     });
-    data.materialSummary = fundsSummary(materials, data.installments, bundle.detail.id);
+    data.materialSummary = fundsSummary(data.plans, data.installments, bundle.detail.id);
   }
   if (response === undefined) return;
   const plan = parse(response), detail = bundle.detail, base = '/pages/build/record/index?id=' + encodeURIComponent(detail.id) + '&view=';

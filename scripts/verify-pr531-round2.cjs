@@ -353,6 +353,26 @@ test('无申报数组时仍展示服务端期次已给出的待核实金额',asy
   assert.equal(state.writes.length,0);
 });
 
+test('有申报数组时保留计划金额回退并继续过滤外工程和取消明细',async()=>{
+  const state=await fixture();
+  state.materials={projectId:id,plans:[
+    plan(20,'802',[
+      line(21,{payableId:'own-plan'}),
+      line(22,{projectId:'other',payableId:'external-line'}),
+      line(23,{cancelled:true,payableId:'cancelled-line'})
+    ],{totalCents:10000,paidCents:3000,remainingCents:7000}),
+    plan(24,'802',[line(25,{payableId:'own-line',totalCents:5000,paidCents:1000})])
+  ]};
+  state.collections={stages:[],declarations:[]};
+  let page=await state.open(Hub.url(id,'payments'));
+  const totals=({payableCents,paidCents,remainingAmountCents})=>[payableCents,paidCents,remainingAmountCents];
+  assert.deepEqual(totals(page.data.materialSummary),[15000,4000,11000]);
+  state.collections={stages:[]};
+  page=await state.open(Hub.url(id,'payments'));
+  assert.deepEqual(totals(page.data.materialSummary),[15000,4000,11000]);
+  assert.equal(state.writes.length,0);
+});
+
 test('外层匹配的同工程材料进入材料页和共用应付汇总',async()=>{
   const state=await fixture();
   const shared={name:'共用材料',unit:'件',quantity:1,received:1,remaining:0,remainingQty:0,payableId:'500',termsLocked:true};

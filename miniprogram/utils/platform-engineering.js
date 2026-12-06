@@ -137,7 +137,7 @@ function plansView(summary) {
       quantity: l.quantity, received: l.received, remaining: l.remaining,
       totalCents:Number(l.totalCents ?? planRow.totalCents ?? 0),
       paidCents:Number(l.paidCents ?? planRow.paidCents ?? 0),
-      remainingAmountCents:Number(l.remainingCents ?? planRow.remainingCents ?? 0),
+      remainingAmountCents:l.remainingCents ?? planRow.remainingCents,
       requiredDate: dateOf(l.requiredDate), cancelled: !!l.cancelled,
       supplyId: l.supplyId ? String(l.supplyId) : '',
       supplier: l.supplier || '', paymentStatus: l.paymentStatus || '',
