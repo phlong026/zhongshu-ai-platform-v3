@@ -178,6 +178,31 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(as(projectManager, () -> assets.readDownload(actor(projectManager), original, token(managerTicket.downloadUrl()))).bytes()).isEqualTo(PDF);
     }
 
+    @Test void financeSettlementTicketOnlyOpensTheRecordedProjectProof() throws Exception {
+        long project = manualProject(signedCustomer(), engineer);
+        long another = manualProject(signedCustomer(), secondEngineer);
+        long proof = upload(engineer, "ENG_DRAWING");
+        long otherDrawing = upload(secondEngineer, "ENG_DRAWING");
+        assertThat(jdbc.update("""
+                UPDATE fr_eng_closure SET delivered_at=CURRENT_DATE,recipient='测试签收人',file_asset_id=?,
+                    settled_at=CURRENT_DATE,settled_by=?,settle_asset_id=?,archived_at=CURRENT_TIMESTAMP
+                WHERE company_id=? AND project_id=?
+                """, proof, engineer.userId(), proof, engineer.orgId(), project)).isEqualTo(1);
+        jdbc.update("INSERT INTO fr_eng_document(id,company_id,project_id,name,file_ref,kind,version) VALUES(?,?,?,?,?,?,?)",
+                IdWorker.getId(), engineer.orgId(), project, "普通图纸", "{\"assetId\":\"" + otherDrawing + "\"}", "DRAWING", "V1");
+        var ticket = as(finance, () -> assets.createProjectDownloadUrl(actor(finance), project, proof));
+        assertThat(as(finance, () -> assets.readDownload(actor(finance), proof, token(ticket.downloadUrl()))).bytes()).isEqualTo(PDF);
+        assertError(1099000002, () -> as(finance, () -> assets.createDownloadUrl(actor(finance), proof)));
+        assertError(1099000002, () -> as(finance, () -> assets.createProjectDownloadUrl(actor(finance), project, otherDrawing)));
+        assertError(1099000002, () -> as(finance, () -> assets.createProjectDownloadUrl(actor(finance), another, proof)));
+        assertError(1099000002, () -> as(other, () -> assets.createProjectDownloadUrl(actor(other), project, proof)));
+        assertError(1099000002, () -> as(secondEngineer, () -> assets.createProjectDownloadUrl(actor(secondEngineer), project, proof)));
+        var old = as(finance, () -> assets.createProjectDownloadUrl(actor(finance), project, proof));
+        jdbc.update("UPDATE fr_eng_closure SET settle_asset_id=? WHERE project_id=?", otherDrawing, project);
+        assertError(1099000002, () -> as(finance, () -> assets.readDownload(actor(finance), proof, token(old.downloadUrl()))));
+        assertError(1099000002, () -> as(finance, () -> assets.createProjectDownloadUrl(actor(finance), project, otherDrawing)));
+    }
+
     @Test void ordinaryDrawingTicketsRespectAssignedProjectAndHistoricalReference() throws Exception {
         long first = manualProject(signedCustomer(), engineer), second = manualProject(signedCustomer(), secondEngineer);
         long drawing = upload(engineer, "ENG_DRAWING");
