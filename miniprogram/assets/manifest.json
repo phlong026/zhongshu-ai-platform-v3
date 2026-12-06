@@ -294,7 +294,7 @@
     "transparent": true
   },
   {
-    "asset": "chart.png",
+    "asset": "../pages/admin/assets/chart.png",
     "source": "management",
     "crop": [
       565,

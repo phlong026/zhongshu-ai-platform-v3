@@ -240,6 +240,29 @@ test('home task opens original payment and returns to home; completed task never
 test('cash listing matches company totals and excludes employee advances and personal refunds',()=>{const rows=J.cashRows(facts,books,stages,'finance');assert.equal(rows.length,3);assert.equal(rows.reduce((n,r)=>n+(r.sign==='+'?1:-1)*r.amount_cents,0),85000);assert.equal(PF.metrics(facts.receipts,facts.payments,facts.refunds,'2026-11').net,'850.00');assert.equal(rows.find(r=>r.type==='PAYMENT').name,'材料采购');assert.equal(rows.find(r=>r.type==='RECEIPT').projectName,'张先生乡墅');});
 test('cash search, month and direction preserve record identity',()=>{const rows=J.cashRows(facts,books,stages,'finance');assert.equal(J.filterCash(rows,{month:'2026-10'}).length,0);assert.equal(J.filterCash(rows,{month:'2026-11',keyword:'材料商',direction:'out'})[0].id,'p');assert.equal(J.filterCash(rows,{scope:'project:9007199254740999'}).length,3);});
 test('engineering uses company payment and snowflake identifiers survive selection',()=>{const q=J.payableRows(facts,books,stages)[0];assert.equal(q.allowEmployee,false);assert.equal(q.remainingCents,35000);assert.equal(q.scope,'project:9007199254740999');const {page}=harness();page.openRegister(event('payment'));page.selectJourneyPayable(q);assert.equal(page.data.registerForm.payableId,'q');assert.equal(page.data.registerForm.amount,'350.00');assert.equal(page.data.registerForm.fundingType,'COMPANY');});
+test('采购原账精确选中本项目应付，锁定已付不开放登记',()=>{
+  const {page}=harness();
+  page.options={...page.options,view:'flows',tab:'payables',homePayable:'q',projectId:'9007199254740999'};
+  page.__messageWorkbenchReady=true;
+  page.__financeFacts={...facts,payables:[facts.payables[0],{...facts.payables[0],id:'wrong',projectId:'9007199254740998',totalCents:70000,recipient:'错误项目'},facts.payables[1]]};
+  page.refreshJourney();
+  page.openRegister(event('payment'));
+  page.selectJourneyPayable(page.data.journeyPayables.find(row=>row.id==='q'));
+  assert.equal(page.data.registerForm.payableId,'q');
+  assert.equal(page.data.registerForm.amount,'350.00');
+  assert.equal(page.data.journeyReturnLabel,'返回项目账本');
+
+  const lockedPage=harness().page;
+  lockedPage.options={...lockedPage.options,view:'flows',tab:'payables',homePayable:'locked',projectId:'9007199254740999'};
+  lockedPage.__messageWorkbenchReady=true;
+  lockedPage.__financeFacts={receipts:[],payments:[{id:'paid',payableId:'locked',status:'已核实',amountCents:50000,payDate:'2026-11-17',fundingType:'COMPANY'}],refunds:[],payables:[{id:'locked',projectId:'9007199254740999',totalCents:50000,stage:'engineering',status:'进行中'}]};
+  lockedPage.refreshJourney();
+  if(!lockedPage.data.registerForm)lockedPage.data.registerForm={};
+  assert.equal(lockedPage.data.registerForm.payableId,undefined);
+  assert.equal(lockedPage.data.bookEntryDetail?.id,'paid');
+  assert.equal(lockedPage.data.bookEntryDetail?.amount,'500.00');
+  assert.ok(!lockedPage.data.wbForm);
+});
 test('switching an existing payment form to manual creates exactly one active form and returns to the original book tab',()=>{const {page}=harness();page.openRegister(event('payment'));page.openWorkbenchEntry(event('expense'));assert.equal(page.data.registerType,'');assert.equal(page.data.wbForm.type,'expense');assert.equal(page.data.wbForm.scope,'project:9007199254740999');page.closeFinanceEntry();assert.equal(page.data.view,'book');assert.equal(page.data.bookFlowTab,'employee');assert.equal(page.options.bookScope,'project:9007199254740999');assert.equal(page.data.wbForm,null);});
 test('receipt cancel and successful result preserve the project return destination',()=>{const {page}=harness();page.openWorkbenchEntry(event('receipt'));page.financeEntrySaved('receipt',{amount:'500',scope:page.data.bookScope,scopeLabel:'张先生乡墅',name:'首款'},{receiptId:'1234567890123456789'});assert.equal(page.data.journeyResult.key,'r-1234567890123456789');page.closeFinanceEntry();assert.equal(page.data.view,'book');assert.equal(page.data.bookScope,'project:9007199254740999');});
 test('home and reimbursement entry returns do not inherit an earlier form origin',()=>{const {page}=harness();page.data.view='desk';page.data.title='财务工作台';page.openRegister(event('reimbursement'));assert.equal(page.data.view,'reimbursements');assert.equal(page.__entryOrigin,null);page.reimburseEmployee(event('',{id:'reim'}));assert.equal(page.data.registerForm.reimbursement,true);assert.equal(page.data.registerForm.amount,'1400.00');assert.equal(page.data.registerForm.allowEmployee,false);page.closeFinanceEntry();assert.equal(page.data.view,'reimbursements');});
@@ -268,6 +291,22 @@ test('应付列表按原单权限显示操作，按钮保留单据长 ID',()=>{
    assert.equal(buttons.some(n=>n.attrs.bindtap==='openPayableAdjustment'),rows[i].canAdjust);
    assert.equal(buttons.some(n=>n.attrs.bindtap==='paySourceRow'),rows[i].canPay);
   }
+});
+
+test('采购原账入口只渲染本项目目标应付的可读或可办理入口',()=>{
+ const {render}=require('./role-page-runtime.cjs');
+ const resolve=require('node:path').resolve;
+ const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children)]);
+ const rows=[
+  {id:'9007199254741001',projectId:'9007199254741000',name:'本项目已付材料',canPay:false,paidCents:50000,totalCents:50000,remainingCents:0},
+  {id:'9007199254741002',projectId:'9007199254741000',name:'本项目待付材料',canPay:true,paidCents:0,totalCents:50000,remainingCents:50000}
+ ];
+ const data={ready:true,view:'flows',flowTab:'payables',journeyEnabled:false,registerType:'',wbForm:null,designReceiptForm:null,platformApiMode:true,platformFinance:{status:'ready'},rows};
+ const nodes=flatten(render(resolve('miniprogram/pages/admin/finance-desk/index.wxml'),data));
+ const cards=nodes.filter(n=>String(n.attrs?.class||'').split(' ').includes('fin-flow-row'));
+ assert.equal(cards.length,2);
+ assert.equal(flatten(cards[0].children).some(n=>n.attrs?.bindtap==='paySourceRow'),false);
+ assert.equal(flatten(cards[1].children).some(n=>n.attrs?.bindtap==='paySourceRow'),true);
 });
 
 test('late commission eligibility cannot register an edited, cancelled or switched entry',async()=>{

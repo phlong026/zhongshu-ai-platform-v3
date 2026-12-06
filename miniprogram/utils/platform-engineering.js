@@ -89,10 +89,13 @@ function stagesView(stages, urlOf) {
   const STAGE_URL = { SIGN_AFTER: 'start', BASE_DONE: 'base', CAP_DONE: 'topping', START: 'start', TOPPING: 'topping', tail:'tail' };
   return (stages || []).map(s => {
     const expected = centsText(s.expectedCents), confirmed = centsText(s.confirmedCents), remaining = centsText(s.remainingCents);
+    const pendingCents = Number(s.pendingCents || 0);
     return {
       stage: STAGE_URL[s.stage] || String(s.stage || ''), key: String(s.stage || ''), trigger: s.trigger, waitingForWork: !!s.waitingForWork, stageId: s.stageId && (typeof s.stageId==='string' || Number.isSafeInteger(s.stageId)) ? String(s.stageId) : '', planVersion: s.planVersion,
       name: s.label || STAGE_NAME[s.stage] || s.stage,
       expected, confirmed, remaining, due: dateOf(s.due),
+      expectedCents:Number(s.expectedCents || 0), confirmedCents:Number(s.confirmedCents || 0),
+      pendingCents, pendingText: (pendingCents / 100).toFixed(2), remainingCents:Number(s.remainingCents || 0),
       afterDelivery: s.afterDelivery ?? (s.trigger === 'ON_FINISH'),
       expectedText: expected, confirmedText: confirmed, remainingText: remaining,
       settled: (s.confirmedCents || 0) >= (s.expectedCents || 0) && (s.expectedCents || 0) > 0,
@@ -107,31 +110,47 @@ function stagesView(stages, urlOf) {
 function cancelledMaterialPlan(plan) {
   return plan.cancelled===true || plan.arrival==='已取消';
 }
+function projectMaterials(summary, projectId) {
+  const outer = summary?.projectId ?? summary?.project_id;
+  if (outer != null && String(outer) !== String(projectId ?? '')) return [];
+  return Array.isArray(summary?.plans) ? summary.plans : [];
+}
 function plansView(summary) {
-  return (summary && summary.plans || []).map(planRow => ({
-    id: String(planRow.materialPlanId), nodeId: String(planRow.nodeId || (planRow.lines || [])[0]?.nodeId || ''), due: '',
+  const rows = (summary && summary.plans || []).map(planRow => {
+    const lineTotal=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.totalCents||0),0);
+    const linePaid=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.paidCents||0),0);
+    const lineRemaining=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.remainingCents||0),0);
+    return {
+    id: String(planRow.materialPlanId), projectId: planRow.projectId ?? planRow.project_id,
+    nodeId: String(planRow.nodeId || (planRow.lines || [])[0]?.nodeId || ''), due: '',
     // R2 P1-3：供应事项 id（行级 lines[].supplyId 聚合——arrival 提交路径 /supplies/{supplyId}/arrival）
     supplyId: (planRow.lines || []).map(l => l.supplyId).filter(Boolean)[0] || null,
     arrival: planRow.arrival, cancelled:cancelledMaterialPlan(planRow), payment: paymentText(planRow),
     known: (planRow.lines || []).filter(l => !l.cancelled).every(l => l.totalCents > 0), complete: planRow.arrival === '已验收齐全',
-    total: planRow.totalCents || 0, paid: planRow.paidCents || 0,
-    remaining: planRow.remainingCents || 0,
-    totalText: centsText(planRow.totalCents), paidText: centsText(planRow.paidCents),
-    remainingText: centsText(planRow.remainingCents),
+    total: planRow.totalCents ?? lineTotal, paid: planRow.paidCents ?? linePaid,
+    remaining: planRow.remainingCents ?? lineRemaining,
+    totalText: centsText(planRow.totalCents ?? lineTotal), paidText: centsText(planRow.paidCents ?? linePaid),
+    remainingText: centsText(planRow.remainingCents ?? lineRemaining),
     lines: (planRow.lines || []).map(l => ({
-      id: String(l.materialId), name: l.name, spec: l.spec || '', unit: l.unit,
+      id: String(l.materialId), projectId: l.projectId ?? l.project_id, name: l.name, spec: l.spec || '', unit: l.unit,
       supplyId: l.supplyId || null, remainingQty: l.remaining, // R3 P1-4：行级供应事项与余量（arrival 选行依据）
       quantity: l.quantity, received: l.received, remaining: l.remaining,
+      totalCents:Number(l.totalCents ?? planRow.totalCents ?? 0),
+      paidCents:Number(l.paidCents ?? planRow.paidCents ?? 0),
+      remainingAmountCents:l.remainingCents ?? planRow.remainingCents,
       requiredDate: dateOf(l.requiredDate), cancelled: !!l.cancelled,
       supplyId: l.supplyId ? String(l.supplyId) : '',
       supplier: l.supplier || '', paymentStatus: l.paymentStatus || '',
       payableId: l.payableId ? String(l.payableId) : '',
       receipts: l.receipts || [],
+      pendingReshipCount: Array.isArray(l.pendingReships) ? l.pendingReships.length : null,
       // 对照版按仍有效的付款事实锁定，退款净额为零不解锁；缺投影时关闭编辑。
       locked: !!l.cancelled || l.termsLocked !== false,
       termsEditable: l.termsLocked === false && !l.cancelled && !!l.supplyId
     }))
-  }));
+    };
+  });
+  return rows;
 }
 function paymentText(planRow) {
   if (planRow.totalCents == null || planRow.totalCents === 0) return '待记录采购金额';
@@ -155,6 +174,43 @@ function settleView(view) {
     expensesTotalText: centsText(view.expensesTotalCents), expensesPaidText: centsText(view.expensesPaidCents),
     expensesRemainingText: centsText(view.expensesRemainingCents),
     expensesNote: view.expensesNote || '', installments: stagesView(view.collectionStages)
+  };
+}
+
+function fundsSummary(plans, installments, projectId) {
+  const inProject = row => !projectId || row.projectId == null && row.project_id == null
+    || String(row.projectId ?? row.project_id ?? '') === String(projectId);
+  const activeLines = plans.filter(plan => !plan.cancelled && !cancelledMaterialPlan(plan) && inProject(plan))
+    .reduce((rows, plan) => rows.concat(plan.lines.filter(line => !line.cancelled && inProject(line))), []);
+  const payableAmounts = new Map();
+  for (const line of activeLines) {
+    const payableId = String(line.payableId || '');
+    const totalCents = Number(line.totalCents ?? 0), paidCents = Number(line.paidCents ?? 0);
+    if (!payableId) continue;
+    const remainingCents=Number(line.remainingCents ?? line.remainingAmountCents
+      ?? Math.max(0, totalCents - paidCents));
+    const signature=[totalCents,paidCents,remainingCents].join(':');
+    if (!payableAmounts.has(payableId)) payableAmounts.set(payableId, new Map());
+    const amounts=payableAmounts.get(payableId);
+    if (!amounts.has(signature)) amounts.set(signature,{totalCents,paidCents,remainingCents});
+  }
+  const projectedPayables=[...payableAmounts.values()].flatMap(amounts=>[...amounts.values()]);
+  const payableCents = projectedPayables.reduce((total, payable) => total + payable.totalCents, 0);
+  const paidCents = projectedPayables.reduce((total, payable) => total + payable.paidCents, 0);
+  const remainingAmountCents = projectedPayables.reduce((total, payable) => total + Math.max(0, payable.remainingCents), 0);
+  return {
+    payableCents, paidCents,
+    remainingAmountCents,
+    payableText: centsText(payableCents),
+    paidText: centsText(paidCents),
+    remainingText: centsText(remainingAmountCents),
+    receivedCents: installments.reduce((total, row) => total + Number(row.expectedCents || 0), 0),
+    confirmedCents: installments.reduce((total, row) => total + Number(row.confirmedCents || 0), 0),
+    pendingCents: installments.reduce((total, row) => total + Number(row.pendingCents || 0), 0),
+    remainingCents: installments.reduce((total, row) => total + Number(row.remainingCents || 0), 0),
+    netText: centsText(installments.reduce((total, row) => total + Number(row.confirmedCents || 0), 0)),
+    pendingText: centsText(installments.reduce((total, row) => total + Number(row.pendingCents || 0), 0)),
+    balanceText: centsText(installments.reduce((total, row) => total + Number(row.remainingCents || 0), 0))
   };
 }
 
@@ -220,8 +276,8 @@ function projectView(detail) {
 
 module.exports = {
   api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
-  stagesView, plansView, cancelledMaterialPlan, settleView, errorText, projectView,
-  uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady,
+  stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
+  uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
   idemFingerprint
 };
 
@@ -258,7 +314,7 @@ function pageData(bundle) {
   }));
   return {
     p, installments,
-    plans: plansView(bundle.materials),
+    plans: plansView({...bundle.materials, plans: projectMaterials(bundle.materials, d.id)}),
     settle: settleView(bundle.settle || {}),
     dunning: (bundle.followups || []).filter(f => f.kind === 'COLLECTION').map(f => ({
       id: String(f.id == null ? '' : f.id), stage: String(f.stage || ''), label: installments.find(i=>i.key===f.stage)?.name || f.stage || '',
@@ -624,6 +680,8 @@ function recordView(bundle, ctx) {
     due: r.due || (r.lines && r.lines[0] && r.lines[0].requiredDate) || '',
     url: base + 'material&planId=' + encodeURIComponent(r.id)
   }));
+  const activePlans = plans.filter(plan => !plan.cancelled && !cancelledMaterialPlan(plan));
+  const visiblePlans = view === 'materials' && opts.nodeId ? activePlans.filter(r=>r.nodeId===String(opts.nodeId)) : activePlans;
   const plan = plans.find(r => r.id === opts.planId) || null;
   const installments = data.installments.map(i => ({ ...i, url: i.stage === 'tail' && financeRole && view !== 'closure'
     ? '/pages/admin/finance-desk/index?view=flows' + (i.stageId ? '&homeStage=' + encodeURIComponent(i.stageId) : '')
@@ -722,6 +780,7 @@ function recordView(bundle, ctx) {
     if (own && !delivery && (!opts.nodeId || (node && node.status !== '已完成'))) {
       fields = [viewField('due', '需到场日期', 'date'), viewField('note', '材料说明（选填）', 'textarea')];
       actions = [{ action: 'material-plan', label: '提交材料计划' }];
+      if (!materialNodes.length && !opts.nodeId) actions = [];
     }
   } else if (view === 'material' && plan) {
     form.planId = plan.id;
@@ -771,9 +830,13 @@ function recordView(bundle, ctx) {
   }
 
   const current = nodes.find(n => n.active && n.status !== '已完成');
+  const fundsContext = {nodeId: opts.nodeId || '', filter: opts.filter, tag: opts.tag};
+  const fundsQuery = ['', fundsContext.nodeId && '&nodeId=' + encodeURIComponent(fundsContext.nodeId), fundsContext.filter && '&filter=' + encodeURIComponent(fundsContext.filter),
+    fundsContext.tag && '&tag=' + encodeURIComponent(fundsContext.tag)].filter(part => part !== '').join('');
   const links = [['项目记录与计划', 'project'], ['项目资料', 'documents'], ['材料计划', 'materials'], ['项目收付款', 'payments'],
     ['交付与归档', delivery ? 'archive' : 'delivery'], ...(delivery ? [['项目结算', 'settlement']] : [])]
-    .map(([label, v]) => ({ label, url: base + v }));
+    .map(([label, v]) => ({ label, url: ['materials', 'payments'].includes(v)
+      ? base + v + fundsQuery : base + v }));
   const next = archived ? null
     : !d.preparedAt ? { title: '填写开工准备与施工计划', url: base + 'prepare' }
     : !p.actualStart && !startPlanReady(nodes) ? {title:'填写计划开工日期',url:base+'project'}
@@ -784,8 +847,26 @@ function recordView(bundle, ctx) {
     : delivery && !settlement ? { title: '确认项目结算', url: base + 'settlement' }
     : settlement && !archived ? { title: '归档项目资料', url: base + 'archive' } : null;
   return {
-    p, form, fields, actions, fileNames: {}, installments,
-    plans: view === 'materials' && opts.nodeId ? plans.filter(r=>r.nodeId===String(opts.nodeId)) : plans, settle: data.settle,
+    p, form, fields, actions, fileNames: {},
+    // M07-T02：期次行补 collection 跳转（BASE_DONE 收款入口；stage 已是 STAGE_URL 归一值 start/base/topping）
+    installments: data.installments.map(i => {
+      const tailFinanceUrl = view !== 'closure' && i.stage === 'tail' && financeRole && i.stageId
+        ? '/pages/admin/finance-desk/index?view=flows&homeStage=' + encodeURIComponent(i.stageId)
+          + '&projectId=' + encodeURIComponent(String(d.id)) : '';
+      const context = tailFinanceUrl
+        ? {url:tailFinanceUrl, detailUrl:tailFinanceUrl}
+        : {url:base + 'collection&stage=' + encodeURIComponent(i.key || i.stage), stageId:i.stageId, stage:i.key};
+      if (view === 'closure') context.url = installments.find(row => row.key === i.key)?.url || context.url;
+      return {...i, ...context, netCents:Number(i.confirmedCents || 0), pendingCents:Number(i.pendingCents || 0), balanceCents:Number(i.remainingCents || 0),
+        detailUrl:tailFinanceUrl || (base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId ? '&installmentId=' + encodeURIComponent(i.stageId) : ''))};
+    }),
+    materialSummary:fundsSummary(data.plans, data.installments, d.id),
+    materialBuckets:[
+      {key:'pending',label:'待到货',count:visiblePlans.reduce((count,plan)=>count+plan.lines.filter(line=>!line.cancelled&&Number(line.remainingQty)>0).length,0)},
+      {key:'confirm',label:'待确认',count:visiblePlans.reduce((count,plan)=>count+plan.lines.filter(line=>line.termsEditable).length,0)},
+      {key:'received',label:'已到货',count:visiblePlans.reduce((count,plan)=>count+plan.lines.filter(line=>!line.cancelled&&Number(line.remainingQty)<=0).length,0)}
+    ],
+    plans: visiblePlans, settle: data.settle,
     // R2 P1-4：现场记录透出（后端 detail.siteRecords——JSONB 文本解析；site-correct 更正入口数据源）
     siteRecords: (d.siteRecords || []).filter(r => String(r.node_id) === String((node && node.id) || '')).map(r => {
       let files = [];

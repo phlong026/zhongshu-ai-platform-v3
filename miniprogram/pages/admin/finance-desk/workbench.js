@@ -13,7 +13,7 @@ module.exports = function (page, api) {
     if(['book','linkbook'].includes(this.data.wbForm?.type)&&this.data.wbForm.sourceLoading&&this.__bookSourceEpoch!==this.__financeReadEpoch)this.searchBookSources();
     this.__messageWorkbenchReady=false;
     const alive = this.financeReadGuard?this.financeReadGuard('fin-workbench'):http.requestGuard('fin-workbench');
-    this.setData({ workbenchError: '', bookEmployeeFactsLoading:true });
+    this.setData({ workbenchError: this.__homePayableRouteError ? this.data.workbenchError : '', bookEmployeeFactsLoading:true });
     try {
       const [books, reimbursements, staff, declarations, stages, receipts,commission] = await Promise.all([http.get(base + '/books'), http.get(base + '/reimbursements'), http.get(base + '/staff'),http.get('/franchise/sales/collection-declarations'),http.get('/franchise/sales/financial-stages'),api.receipts(),http.get('/franchise/performance/commission/rows').catch(()=>null)]);
       if (!alive() || this.__disposed) return;

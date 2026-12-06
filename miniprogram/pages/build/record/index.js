@@ -34,6 +34,7 @@ Page({
   this.id=o.id||o.projectId||'';
   if(this.id&&!/^[1-9]\d*$/.test(this.id))this.id='';
   this.planId=o.planId||'';this.homeSupply=o.homeSupply||'';this.nodeId=o.nodeId||'';this.stage=String(o.stage||'');
+  this.filter=o.filter||'';this.tag=o.tag||'';
   const target=Hub.view(o);
   const missingKind=o.view==='material'&&target==='materials'?'material':o.view==='collection'&&target==='payments'?'installment':'';
   const notice=Object.prototype.hasOwnProperty.call(Hub.notices,o.notice)?o.notice:missingKind;
@@ -204,6 +205,7 @@ Page({
     const engineering=['engineer','project-manager'].includes(apiRole);
     const writeRole=!routeReadOnly && apiPost.orgType==='store' && engineering && !!userId && granted('write') && (!archived || view==='expenses');
     const data=P.recordView(bundle,{view:this.data.view,stage:this.stage,planId:this.planId,nodeId:this.nodeId,
+      filter:this.filter,tag:this.tag,
       form:this.data.form,initialized:this.initialized&&!reset,userId,
       cameras:cameraData.rows,cameraError:cameraData.error||'',handlers,
       today:require('../../../utils/account').localDate(),
@@ -230,6 +232,7 @@ Page({
       throw error;
     }
     if(view==='material'&&(this.entry?.materialId||this.homeSupply)){
+      this.__materialTarget={planId:this.planId,materialId:this.entry?.materialId||selected.materialId,supplyId:this.homeSupply||selected.supplyId};
       // An arrival opened from a todo must never default to an unrelated supply.
       const options=(data.form.supplyOptions||[]).filter(row=>row.id===(selected.supplyId||this.homeSupply));
       data.form.supplyOptions=options;data.form.supplyId=options[0]?.id||'';data.form.supplyLabel=options[0]?.label||'';
@@ -250,14 +253,16 @@ Page({
     }
     if(view==='materials'){
       const valid=data.materialNodes.find(n=>n.id===(this.nodeId||data.form.nodeId));
-      if(!valid){data.actions=[];data.fields=[];}
-      else data.form.nodeId=valid.id;
+      if(!valid&&(this.nodeId||data.materialNodes.length)){data.actions=[];data.fields=[];}
+      else if(valid)data.form.nodeId=valid.id;
       data.canAddMaterial=data.actions.some(row=>row.action==='material-plan')&&!routeReadOnly;
     }
     if(view==='material'&&selected.materialId){
-      const lines=data.plan.lines.filter(line=>line.id===selected.materialId);
+      const explicit=selected.materialId||this.__materialTarget?.materialId||selected.materialId;
+      const lines=data.plan.lines.filter(line=>line.id===explicit);
       const receipts=new Set(lines.flatMap(line=>line.receipts.map(receipt=>String(receipt.id))));
-      data.form.lines=data.form.lines.filter(line=>line.id===selected.materialId);
+      data.form.lines=data.form.lines.filter(line=>line.id===explicit);
+      data.plan.lines=lines;
       data.arrivals=data.arrivals.filter(receipt=>receipts.has(receipt.id));
       data.canAdjust=data.canAdjust&&lines.some(line=>!line.locked);
       data.canTerms=data.canTerms&&lines.some(line=>line.termsEditable);

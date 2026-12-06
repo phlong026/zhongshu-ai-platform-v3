@@ -45,7 +45,7 @@ Page({
  },
  syncFinanceIdentity(financeIdentity){
   if(this.__financeIdentity===financeIdentity)return false;
-  this.__financeReadEpoch=(this.__financeReadEpoch||0)+1;this.clearFinanceSnapshot();this.__financeIdentity=financeIdentity;this.__messageSourceOpened=false;this.__homeStageOpened=false;this.__designReceipt=null;this.__financeLoadedIdentity='';this.__workbenchLoadedIdentity='';
+  this.__financeReadEpoch=(this.__financeReadEpoch||0)+1;this.clearFinanceSnapshot();this.__financeIdentity=financeIdentity;this.__messageSourceOpened=false;this.__homeStageOpened=false;this.__homePayableOpened=false;this.__homePayableRouteError=false;this.__designReceipt=null;this.__financeLoadedIdentity='';this.__workbenchLoadedIdentity='';
   // 身份变化使旧锁owner与登记代次同时失效；旧Promise只能清自己的token，不能覆盖新岗位状态。
   this.__financeBusyOwner=null;this.bankConfirmIdem=null;this.bankConfirmIdemCtx=null;this.__reconcileRequest=null;this.__monthClosingSeq=(this.__monthClosingSeq||0)+1;this.setData({monthClosing:null});
   this.__declarationPending=null;this.__declarationFormAlive=null;this.__collectionReturnRequests=null;this.setData({declarationForm:null,declarationPending:false});
