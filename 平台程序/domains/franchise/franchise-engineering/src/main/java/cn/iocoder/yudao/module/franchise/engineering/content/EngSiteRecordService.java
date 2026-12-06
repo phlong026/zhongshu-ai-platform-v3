@@ -8,6 +8,8 @@ import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngSiteRecordDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngSiteRecordMapper;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.platform.command.dal.CommandEventDO;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,6 +18,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.*;
@@ -28,6 +32,7 @@ import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngin
 public class EngSiteRecordService {
 
     public static final String AGGREGATE = "fr-eng-project";
+    private static final String SITE_COMMAND = "eng-site-record";
 
     private final EngProjectService projectService;
     private final FrEngPlanNodeMapper planNodes;
@@ -61,7 +66,9 @@ public class EngSiteRecordService {
         Map<String, Object> payload = Map.of("nodeId", cmd.nodeId(), "note", StrUtil.nullToEmpty(cmd.note()));
         var replayed = commands.replayed(post, idempotencyKey, payload);
         if (replayed.isPresent()) {
-            return Map.of("records", list(post, projectId));
+            CommandEventDO event = replayed.get();
+            requireReceiptScope(post, projectId, event);
+            return createdResult(post, projectId, linkedRecord(post, projectId, cmd.nodeId(), event.getId()).orElse(null));
         }
         if (project.getActualStartAt() == null || StrUtil.isBlank(cmd.note())
                 || cmd.fileAssetIds() == null || cmd.fileAssetIds().isEmpty()) {
@@ -82,16 +89,63 @@ public class EngSiteRecordService {
             throw exception(ENGINEERING_INPUT_INVALID, "请选择本项目的施工节点");
         }
         // R2 P1-6：10 列对 10 值表达式（HEAD 既有错位——FALSE 落 note 位、绑定数不符必执行失败）
+        long recordId = cn.hutool.core.util.IdUtil.getSnowflakeNextId();
         jdbcTemplate.update("INSERT INTO fr_eng_site_record (id, company_id, project_id, node_id, "
                         + "occurred_at, note, completion, file_asset_ids, author_user_id, create_time) "
                         + "VALUES (?,?,?,?,?,?,FALSE,CAST(? AS jsonb),?,now())",
-                cn.hutool.core.util.IdUtil.getSnowflakeNextId(), post.orgId(), projectId, cmd.nodeId(),
+                recordId, post.orgId(), projectId, cmd.nodeId(),
                 date, StrUtil.trim(cmd.note()),
                 EngPlanService.JsonList.of(cmd.fileAssetIds().toArray()), post.userId());
-        commands.record(post, AGGREGATE, projectId,
-                projectService.bumpRevision(post, projectService.requireProject(post, projectId)),
-                "eng-site-record", payload, idempotencyKey);
-        return Map.of("records", list(post, projectId));
+        long revision = projectService.bumpRevision(post, projectService.requireProject(post, projectId));
+        commands.record(post, AGGREGATE, projectId, revision, SITE_COMMAND, payload, idempotencyKey);
+        commands.previous(post, idempotencyKey, SITE_COMMAND, projectId).ifPresent(event -> {
+            requireReceiptScope(post, projectId, event);
+            // A competing write that reached the same event must not commit a second record,
+            // even if the other binary does not yet write the new receipt link.
+            if (!Objects.equals(event.getRevision(), revision)) {
+                throw exception(cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.STATE_VERSION_CONFLICT);
+            }
+            try {
+                jdbcTemplate.update("UPDATE fr_eng_site_record SET request_event_id=? WHERE id=? AND company_id=?",
+                        event.getId(), recordId, post.orgId());
+            } catch (org.springframework.dao.DuplicateKeyException duplicateReceipt) {
+                throw exception(cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.STATE_VERSION_CONFLICT);
+            }
+        });
+        return createdResult(post, projectId, recordId);
+    }
+
+    /** Read only: NO_RECEIPT is not an acknowledgement that an in-flight attempt failed. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> receipt(PostSnapshot post, long projectId, long nodeId, String idempotencyKey) {
+        EngGuard.requireOwner(projectService.requireProject(post, projectId), post.userId());
+        var previous = commands.previous(post, idempotencyKey, SITE_COMMAND, projectId);
+        if (previous.isEmpty()) return Map.of("state", "NO_RECEIPT");
+        requireReceiptScope(post, projectId, previous.get());
+        return linkedRecord(post, projectId, nodeId, previous.get().getId())
+                .<Map<String, Object>>map(id -> Map.of("state", "SAVED", "recordId", Long.toString(id)))
+                .orElseGet(() -> Map.of("state", "NO_RECEIPT"));
+    }
+
+    private void requireReceiptScope(PostSnapshot post, long projectId, CommandEventDO event) {
+        if (!SITE_COMMAND.equals(event.getCommand()) || !AGGREGATE.equals(event.getAggregateType())
+                || !Objects.equals(event.getAggregateId(), projectId) || !Objects.equals(event.getOrgId(), post.orgId())
+                || !Objects.equals(event.getActorUserId(), post.userId()) || !Objects.equals(event.getActorPostId(), post.postId())) {
+            throw exception(ENGINEERING_INPUT_INVALID, "现场记录不存在或无权核对");
+        }
+    }
+
+    private Optional<Long> linkedRecord(PostSnapshot post, long projectId, long nodeId, long eventId) {
+        return jdbcTemplate.queryForList("SELECT id FROM fr_eng_site_record WHERE request_event_id=? "
+                + "AND company_id=? AND project_id=? AND node_id=? AND author_user_id=? AND completion=FALSE",
+                Long.class, eventId, post.orgId(), projectId, nodeId, post.userId()).stream().findFirst();
+    }
+
+    private Map<String, Object> createdResult(PostSnapshot post, long projectId, Long recordId) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("records", list(post, projectId));
+        if (recordId != null) out.put("createdId", Long.toString(recordId));
+        return out;
     }
 
     @Transactional(rollbackFor = Exception.class)
