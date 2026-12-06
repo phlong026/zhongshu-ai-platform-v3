@@ -165,9 +165,7 @@ function reconcile(page, data, detail, http) {
     }
     ticket.state = 'unknown';
     ticket.error = '现场记录待核对，请使用原记录重试';
-    lockView(data, ticket);
-    data.error = ticket.error;
-    return;
+    ticket.receiptRefreshed = true;
   }
   if (ticket.state === 'unknown' && (ticket.commandReceiptConfirmed
       || (authoritativeRow && ticket.readbackResolvable && ticket.receiptRefreshed))) {

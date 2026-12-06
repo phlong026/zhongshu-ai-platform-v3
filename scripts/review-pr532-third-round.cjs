@@ -996,3 +996,46 @@ test('仅编号成功回执未确认时重进继续原请求',async()=>{
   assert.deepEqual({showedRetry:!!retry,showedSave:!!save,commands:f.commands,rows:f.ledger.size},
     {showedRetry:true,showedSave:false,commands:[original,original],rows:1});
 });
+
+test('离页后收到仅编号成功回执，原岗位重进可立即核对原请求',async()=>{
+  const f=await fixture();
+  f.mode='deferred';f.hideReadback=true;
+  let screen=await f.open();
+  await draft(screen,'离页前的现场记录');
+  const saving=(await screen.$(saveSelector)).tap();await flush();
+  const original=f.commands[0];
+  assert.ok(original);
+  await f.open(Hub.url(f.id,'overview'));
+  f.hold.shift()();await saving;await flush();
+  auth.switchPost(f.reader.postId);
+  screen=await f.open();
+  assert.equal(await screen.$(retrySelector),null);
+  auth.switchPost(f.post.postId);
+  screen=await f.open();
+  assert.equal(current().data.siteSaveState,'unknown');
+  assert.equal(await screen.$(saveSelector),null);
+  const retry=await screen.$(retrySelector);
+  assert.ok(retry);
+  f.mode='backend';f.hideReadback=false;
+  await retry.tap();await flush();
+  assert.deepEqual(f.commands,[original,original]);
+  assert.equal(f.ledger.size,1);
+  assert.equal(current().data.siteSaveState,'');
+});
+
+test('离页后收到仅编号成功回执，后续读到原记录可直接结清',async()=>{
+  const f=await fixture();
+  f.mode='deferred';f.hideReadback=true;
+  const screen=await f.open();
+  await draft(screen);
+  const saving=(await screen.$(saveSelector)).tap();await flush();
+  await f.open(Hub.url(f.id,'overview'));
+  f.hold.shift()();await saving;await flush();
+  await f.open();
+  assert.equal(current().data.siteSaveState,'unknown');
+  f.hideReadback=false;
+  await current().refreshOnline(false);await flush();
+  assert.equal(current().data.siteSaveState,'');
+  assert.deepEqual(current().data.siteRecords.map(row=>row.id),['8000']);
+  assert.equal(f.commands.length,1);
+});
