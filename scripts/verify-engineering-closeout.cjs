@@ -50,6 +50,7 @@ async function fixture() {
     if (route.endsWith('/collections')) return send({stages:state.stages, records:[], declarations:[]});
     if (route.endsWith('/materials/summary')) return send({plans:state.plans});
     if (route.endsWith('/settle-summary')) return send({materialsTotalCents:1200, materialsPaidCents:800, materialsRemainingCents:400});
+    if (route.endsWith('/plan/history')) return send([{version:2,nodes:'[{"nodeIndex":1,"name":"原竣工验收","startDate":"2026-11-23","endDate":"2026-11-25","status":"DONE"}]'}]);
     return send([]);
   };
   state.open = async (view = 'closure') => {
@@ -136,6 +137,9 @@ test('同页逐步确认、上传两种凭据、超时同键重试并在归档�
   assert.equal(page.data.p.delivery.ownerAssetId, '901');
   assert.equal(await (await f.screen()).$('.closeout-confirm'), null);
   assert.ok(await (await f.screen()).$('.closeout-documents'));
+  await (await (await f.screen()).$('.closeout-plan-history')).tap();
+  await flush();
+  assert.deepEqual(page.data.closureHistory.rows.map(row=>[row.version,row.nodes[0].name]), [[2,'原竣工验收']]);
 });
 
 test('签收信息不足时不写入，后端拒绝交付后刷新缺款且停留原阶段', async t => {

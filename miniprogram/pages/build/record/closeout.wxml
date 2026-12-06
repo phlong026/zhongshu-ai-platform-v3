@@ -49,6 +49,18 @@
     <button class="eng-row closeout-documents" data-url="{{closure.documentsUrl}}" bindtap="go">项目资料及历史版本 ›</button>
     <button class="eng-row" data-url="{{closure.historyUrl}}" bindtap="go">施工节点与验收记录 ›</button>
     <button wx:for="{{closeoutSiteLinks}}" wx:key="id" class="eng-row" data-url="{{item.url}}" bindtap="go">{{item.name}} · 现场与更正 ›</button>
+    <block wx:if="{{p.archived}}">
+     <button class="eng-row closeout-plan-history" bindtap="readCloseoutHistory" disabled="{{closureHistory.loading}}"
+       loading="{{closureHistory.loading}}">{{closureHistory.rows&&closureHistory.open?'收起施工计划历史':'查看施工计划历史版本'}}</button>
+     <block wx:if="{{closureHistory.open}}">
+      <text wx:if="{{closureHistory.error}}" class="eng-error">{{closureHistory.error}}</text>
+      <text wx:if="{{closureHistory.rows&&!closureHistory.rows.length}}" class="eng-muted">暂无施工计划历史版本</text>
+      <view wx:for="{{closureHistory.rows}}" wx:key="version" wx:for-item="version" class="record-field">
+       <text class="eng-name">施工计划 V{{version.version}}</text>
+       <text wx:for="{{version.nodes}}" wx:key="nodeIndex" class="eng-muted">{{item.name}} · {{item.startDate||'未排期'}}{{item.endDate&&item.endDate!==item.startDate?' 至 '+item.endDate:''}}</text>
+      </view>
+     </block>
+    </block>
    </block>
    <block wx:if="{{closure.stage===step.key&&actions.length}}">
     <template wx:if="{{fields.length}}" is="record-fields" data="{{layout:view,fields:fields,form:form,fileNames:fileNames,busy:busy}}"/>

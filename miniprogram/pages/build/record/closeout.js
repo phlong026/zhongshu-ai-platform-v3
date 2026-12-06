@@ -82,4 +82,11 @@ function apply(data, detail, previous, reset, today) {
     node.active && node.milestone!=='start' && recordedNodes.has(node.id)) : [];
 }
 
-module.exports = {apply, validate};
+function history(rows) {
+  return rows.map(row=>({
+    version:row.version,
+    nodes:typeof row.nodes==='string' ? JSON.parse(row.nodes) : row.nodes
+  })).sort((a,b)=>b.version-a.version);
+}
+
+module.exports = {apply, validate, history};

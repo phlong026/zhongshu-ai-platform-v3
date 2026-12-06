@@ -41,7 +41,7 @@ Page({
     routeNotice:Hub.notices[notice]||'',projectHomeUrl:Hub.url(this.id,'overview',{tag:o.tag,filter:o.filter})});
  },
  hasWorkspaceSubpage(){return this.data.view==='overview';},
- onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();if(this.__identity!==identity||this.__recordScope!==this.recordScope()){this.__recordScope=this.recordScope();this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__identity=identity;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.detachExpense();currentExpenseScope(h);this.__paymentPending=null;this.__paymentRead=0;this.setData({hub:null,closure:null,closureOpen:'',engineeringTabs:false,playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},materialsView:null,samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id){this.restoreExpense();if(!this.showExpenseResult())this.refresh();}
+ onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();if(this.__identity!==identity||this.__recordScope!==this.recordScope()){this.__recordScope=this.recordScope();this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__identity=identity;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.detachExpense();currentExpenseScope(h);this.__paymentPending=null;this.__paymentRead=0;this.setData({hub:null,closure:null,closureHistory:null,closureOpen:'',engineeringTabs:false,playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},materialsView:null,samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id){this.restoreExpense();if(!this.showExpenseResult())this.refresh();}
   },
  recordScope(){
   const h=require('../../../api/http'),post=h.token()?require('../../../api/auth').currentApiPost():null;
@@ -54,6 +54,24 @@ Page({
   const key=e.currentTarget.dataset.step;
   if(this.data.busy||this.__closeoutConfirm||!this.data.closure?.steps.some(step=>step.key===key&&!step.locked))return;
   this.setData({closureOpen:this.data.closureOpen===key?'':key});
+ },
+ async readCloseoutHistory(){
+  const history=this.data.closureHistory;
+  if(this.data.view!=='closure'||!this.data.p?.archived||this.__inactive||this.__disposed||history?.loading)return;
+  if(history?.rows){
+   this.setData({'closureHistory.open':!history.open});
+   return;
+  }
+  const scope=this.recordScope(),id=this.id,epoch=this.__accessEpoch;
+  if(scope!==this.__recordScope||String(this.data.p.id)!==String(id))return;
+  const alive=()=>!this.__disposed&&this.id===id&&this.recordScope()===scope&&this.__accessEpoch===epoch;
+  this.setData({closureHistory:{loading:true,open:true,error:'',rows:null}});
+  try{
+   const rows=await require('../../../api/franchise/engineering').plan.history(id);
+   if(alive())this.setData({closureHistory:{loading:false,open:true,error:'',rows:Closeout.history(rows)}});
+  }catch(error){
+   if(alive())this.setData({closureHistory:{loading:false,open:true,error:P.errorText(error),rows:null}});
+  }
  },
  confirmCloseout(e){
   const control=e.currentTarget.dataset, action=control.action, form={...this.data.form};
