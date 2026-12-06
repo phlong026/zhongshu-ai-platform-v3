@@ -24,6 +24,14 @@ const flat = nodes => nodes.flatMap(node=>[node,...flat(node.children||[])]);
 const rendered = data => flat(render(
   path.resolve('miniprogram/pages/build/record/index.wxml'), {p:{id},view:'payments',...data}
 )).map(node=>node.text||'').join('\n');
+const pageRendered = page => flat(render(page.file,page.data));
+const nodeText = node => (node.text || '') + (node.children || []).map(nodeText).join('');
+const installmentCard = (page,name) => {
+  const cards=pageRendered(page).filter(node=>String(node.attrs?.class||'').split(/\s+/).includes('eng-row')
+    && nodeText(node).includes(name));
+  assert.equal(cards.length,1,name+' 期次卡片应唯一');
+  return nodeText(cards[0]);
+};
 const tapUrl = async (state,url) => {
   const page=await state.runtime.currentPage();
   const button=await page.$('[data-url="'+url+'"]');
@@ -265,6 +273,83 @@ test('两期待核实与材料金额在项目款项页可见且口径独立',asy
   assert.ok(text.includes('50.00'),'第二期 50 元应渲染');
   assert.ok(text.includes('¥ 80'),'客户待核实汇总 80 元应渲染');
   assert.ok(text.includes('材料应付'),'采购款应与客户款分区展示');
+  assert.equal(state.writes.length,0);
+  assert.match(installmentCard(page,'开工前款'),/待核实30\.00/);
+  assert.match(installmentCard(page,'封顶款'),/待核实50\.00/);
+});
+
+test('材料响应外层不匹配时不并入外部应付，有申报仍显示期次待核实',async()=>{
+  const state=await fixture();
+  state.materials={projectId:'other',plans:[
+    plan(20,'802',[line(21,{payableId:'external-payable',totalCents:90000,paidCents:40000,remainingCents:50000})])
+  ]};
+  state.collections={stages:[
+    {stageId:'30',stage:'stage:30',label:'开工前款',expectedCents:10000,confirmedCents:2000,remainingCents:8000},
+    {stageId:'31',stage:'stage:31',label:'封顶款',expectedCents:20000,confirmedCents:10000,remainingCents:10000}
+  ],records:[],declarations:[
+    {id:'91',stage:'stage:30',status:'PENDING',amountCents:3000,projectId:id},
+    {id:'92',stage:'stage:31',status:'PENDING',amountCents:5000,projectId:id},
+    {id:'93',stage:'stage:30',status:'CONFIRMED',amountCents:2000,projectId:id},
+    {id:'94',stage:'stage:31',status:'RETURNED',amountCents:700,projectId:id}
+  ]};
+  const page=await state.open(Hub.url(id,'payments'));
+  assert.equal(page.data.view,'payments');
+  assert.deepEqual(page.data.plans,[]);
+  assert.deepEqual([page.data.materialSummary.payableCents,page.data.materialSummary.paidCents,page.data.materialSummary.remainingAmountCents],[0,0,0]);
+  assert.deepEqual(page.data.installments.map(row=>row.pendingCents),[3000,5000]);
+  assert.equal(page.data.materialSummary.pendingCents,8000);
+  assert.deepEqual(page.data.paymentDeclarations.map(row=>row.status),['待财务核实','待财务核实','已核实到账','已退回']);
+  const screen=await snap({runtime:state.runtime});
+  assert.ok(screen.renderedText.includes('¥ 80'),'客户待核实汇总应保留');
+  assert.equal(screen.renderedText.includes('¥ 900'),false,'外部应付不应渲染');
+  assert.equal(screen.renderedText.includes('¥ 400'),false,'外部已付不应渲染');
+  assert.equal(screen.renderedText.includes('¥ 500'),false,'外部待付不应渲染');
+  assert.match(installmentCard(page,'开工前款'),/待核实30\.00/);
+  assert.match(installmentCard(page,'封顶款'),/待核实50\.00/);
+  assert.ok(screen.renderedText.includes('已核实到账'),'确认申报状态应渲染');
+  assert.ok(screen.renderedText.includes('已退回'),'退回申报状态应渲染');
+  assert.equal(state.writes.length,0);
+});
+
+test('材料响应外层不匹配且无申报时款项页外部应付为零',async()=>{
+  const state=await fixture();
+  state.materials={projectId:'other',plans:[
+    plan(20,'802',[line(21,{payableId:'external-payable',totalCents:90000,paidCents:40000,remainingCents:50000})])
+  ]};
+  state.collections={stages:[]};
+  const page=await state.open(Hub.url(id,'payments'));
+  assert.deepEqual(page.data.plans,[]);
+  assert.deepEqual([page.data.materialSummary.payableCents,page.data.materialSummary.paidCents,page.data.materialSummary.remainingAmountCents],[0,0,0]);
+  const screen=await snap({runtime:state.runtime});
+  assert.equal(screen.renderedText.includes('材料21'),false,'外部材料不应渲染');
+  assert.equal(screen.renderedText.includes('¥ 900'),false,'外部应付不应渲染');
+  assert.equal(screen.renderedText.includes('¥ 400'),false,'外部已付不应渲染');
+  assert.equal(screen.renderedText.includes('¥ 500'),false,'外部待付不应渲染');
+  assert.equal(state.writes.length,0);
+});
+
+test('外层匹配的同工程材料进入材料页和共用应付汇总',async()=>{
+  const state=await fixture();
+  const shared={name:'共用材料',unit:'件',quantity:1,received:1,remaining:0,remainingQty:0,payableId:'500',termsLocked:true};
+  state.materials={projectId:String(id),plans:[
+    plan(20,'802',[{...shared,materialId:'21',supplyId:'22',totalCents:90000,paidCents:40000,remainingCents:50000}]),
+    plan(30,'802',[{...shared,materialId:'31',supplyId:'32',totalCents:90000,paidCents:40000,remainingCents:50000}]),
+    plan(40,'802',[line(41,{payableId:'600',totalCents:70000,paidCents:70000,remainingCents:0})])
+  ]};
+  state.collections={stages:[]};
+  const page=await state.open(Hub.url(id,'payments'));
+  assert.deepEqual(page.data.plans.map(row=>row.id),['20','30','40']);
+  assert.deepEqual([page.data.materialSummary.payableCents,page.data.materialSummary.paidCents,page.data.materialSummary.remainingAmountCents],[160000,110000,50000]);
+  const paymentsText=(await snap({runtime:state.runtime})).renderedText;
+  assert.ok(paymentsText.includes('¥ 1,600'),'应付 1,600 元应渲染');
+  assert.ok(paymentsText.includes('¥ 1,100'),'已付 1,100 元应渲染');
+  assert.ok(paymentsText.includes('¥ 500'),'待付 500 元应渲染');
+  await tapUrl(state,page.data.links[2].url);
+  const materials=getCurrentPages().at(-1);
+  assert.equal(materials.data.view,'materials');
+  assert.deepEqual(materials.data.plans.map(row=>row.id),['20','30','40']);
+  const materialsText=(await snap({runtime:state.runtime})).renderedText;
+  assert.ok(materialsText.includes('材料计划'),'同工程材料页应渲染');
   assert.equal(state.writes.length,0);
 });
 

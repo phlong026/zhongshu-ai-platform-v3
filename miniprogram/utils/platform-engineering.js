@@ -109,6 +109,11 @@ function stagesView(stages, urlOf) {
 function cancelledMaterialPlan(plan) {
   return plan.cancelled===true || plan.arrival==='已取消';
 }
+function projectMaterials(summary, projectId) {
+  const outer = summary?.projectId ?? summary?.project_id;
+  if (outer != null && String(outer) !== String(projectId ?? '')) return [];
+  return Array.isArray(summary?.plans) ? summary.plans : [];
+}
 function plansView(summary) {
   const rows = (summary && summary.plans || []).map(planRow => {
     const lineTotal=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.totalCents||0),0);
@@ -269,7 +274,7 @@ function projectView(detail) {
 
 module.exports = {
   api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
-  stagesView, plansView, cancelledMaterialPlan, settleView, errorText, projectView,
+  stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
   idemFingerprint
 };
@@ -307,7 +312,7 @@ function pageData(bundle) {
   }));
   return {
     p, installments,
-    plans: plansView(bundle.materials),
+    plans: plansView({...bundle.materials, plans: projectMaterials(bundle.materials, d.id)}),
     settle: settleView(bundle.settle || {}),
     dunning: (bundle.followups || []).filter(f => f.kind === 'COLLECTION').map(f => ({
       id: String(f.id == null ? '' : f.id), stage: String(f.stage || ''), label: installments.find(i=>i.key===f.stage)?.name || f.stage || '',

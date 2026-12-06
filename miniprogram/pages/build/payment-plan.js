@@ -1,7 +1,7 @@
 const http = require('../../api/http');
 const api = require('../../api/franchise/engineering');
 const { day } = require('../../utils/finance-date');
-const { cancelledMaterialPlan, fundsSummary, startPlanReady } = require('../../utils/platform-engineering');
+const { cancelledMaterialPlan, fundsSummary, projectMaterials, startPlanReady } = require('../../utils/platform-engineering');
 const id = value => typeof value === 'number' && !Number.isSafeInteger(value) ? '' : /^[1-9]\d{0,18}$/.test(String(value || '')) ? String(value) : '';
 const amount = value => value != null && Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 const money = value => amount(value) == null ? '—' : (Number(value) / 100).toFixed(2);
@@ -13,7 +13,7 @@ function declarationVisible(row, bundle) {
   if (row.cancelled === true || row.planCancelled === true || row.lineCancelled === true) return false;
   const projectId = row.projectId ?? row.project_id;
   if (projectId != null && String(projectId) !== String(bundle.detail.id)) return false;
-  const plans = bundle.materials?.plans || [];
+  const plans = projectMaterials(bundle.materials, bundle.detail.id);
   const planId = row.materialPlanId ?? row.material_plan_id ?? row.planId ?? row.plan_id;
   if (planId != null) {
     const plan = plans.find(item => String(item.materialPlanId) === String(planId));
@@ -73,6 +73,7 @@ function apply(data, bundle, response, options = {}) {
   }
   if (options.view === 'payments' && Array.isArray(bundle.collections?.declarations)) {
     const stages = new Map(data.installments.map(row=>[row.key,row]));
+    const materials = projectMaterials(bundle.materials, bundle.detail.id);
     const statuses = { PENDING: '待财务核实', RETURNED: '已退回', SUPERSEDED: '已重新提交', CONFIRMED: '已核实到账' };
     const declarations = bundle.collections.declarations.filter(row => declarationVisible(row, bundle));
     data.paymentDeclarations = declarations.map(row=>{
@@ -84,8 +85,11 @@ function apply(data, bundle, response, options = {}) {
       const key = String(row.stage), value = Number(row.amountCents || 0);
       pendingByStage.set(key, (pendingByStage.get(key) || 0) + value);
     }
-    data.installments = data.installments.map(row=>({...row,pendingCents:pendingByStage.get(row.key) || 0}));
-    data.materialSummary = fundsSummary(bundle.materials?.plans || [], data.installments, bundle.detail.id);
+    data.installments = data.installments.map(row=>{
+      const pendingCents=pendingByStage.get(row.key) || 0;
+      return {...row,pendingCents,pendingText:(pendingCents / 100).toFixed(2)};
+    });
+    data.materialSummary = fundsSummary(materials, data.installments, bundle.detail.id);
   }
   if (response === undefined) return;
   const plan = parse(response), detail = bundle.detail, base = '/pages/build/record/index?id=' + encodeURIComponent(detail.id) + '&view=';
