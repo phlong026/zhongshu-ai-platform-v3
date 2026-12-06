@@ -89,12 +89,13 @@ function stagesView(stages, urlOf) {
   const STAGE_URL = { SIGN_AFTER: 'start', BASE_DONE: 'base', CAP_DONE: 'topping', START: 'start', TOPPING: 'topping', tail:'tail' };
   return (stages || []).map(s => {
     const expected = centsText(s.expectedCents), confirmed = centsText(s.confirmedCents), remaining = centsText(s.remainingCents);
+    const pendingCents = Number(s.pendingCents || 0);
     return {
       stage: STAGE_URL[s.stage] || String(s.stage || ''), key: String(s.stage || ''), trigger: s.trigger, waitingForWork: !!s.waitingForWork, stageId: s.stageId && (typeof s.stageId==='string' || Number.isSafeInteger(s.stageId)) ? String(s.stageId) : '', planVersion: s.planVersion,
       name: s.label || STAGE_NAME[s.stage] || s.stage,
       expected, confirmed, remaining, due: dateOf(s.due),
       expectedCents:Number(s.expectedCents || 0), confirmedCents:Number(s.confirmedCents || 0),
-      pendingCents:Number(s.pendingCents || 0), remainingCents:Number(s.remainingCents || 0),
+      pendingCents, pendingText: (pendingCents / 100).toFixed(2), remainingCents:Number(s.remainingCents || 0),
       afterDelivery: s.afterDelivery ?? (s.trigger === 'ON_FINISH'),
       expectedText: expected, confirmedText: confirmed, remainingText: remaining,
       settled: (s.confirmedCents || 0) >= (s.expectedCents || 0) && (s.expectedCents || 0) > 0,

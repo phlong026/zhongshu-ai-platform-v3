@@ -344,6 +344,15 @@ test('无申报数组时仍按材料计划和行的工程归属汇总原应付',
   assert.equal(state.writes.length,0);
 });
 
+test('无申报数组时仍展示服务端期次已给出的待核实金额',async()=>{
+  const state=await fixture();
+  state.collections={stages:[{stage:'START',stageId:'804',label:'开工前款',
+    expectedCents:10000,confirmedCents:0,remainingCents:10000,pendingCents:5000}]};
+  const page=await state.open(Hub.url(id,'payments'));
+  assert.match(installmentCard(page,'开工前款'),/待核实50\.00/);
+  assert.equal(state.writes.length,0);
+});
+
 test('外层匹配的同工程材料进入材料页和共用应付汇总',async()=>{
   const state=await fixture();
   const shared={name:'共用材料',unit:'件',quantity:1,received:1,remaining:0,remainingQty:0,payableId:'500',termsLocked:true};
