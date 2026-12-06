@@ -17,7 +17,7 @@ async function fixture(role = "engineer") {
   auth.savePosts([post]); auth.switchPost(post.postId);
   const detail = {id, name:'林宅', status:'READY_DELIVER', managerUserId:'7', actualStartAt:'2026-11-20',
     nodes:[{id:'801', name:'竣工验收', status:'DONE', completedAt:'2026-11-25'}], closure:{}};
-  const state = {detail, writes:[], modals:[], post, auth, runtime, plans:[], stages:[
+  const state = {detail, writes:[], modals:[], detailReads:0, post, auth, runtime, plans:[], stages:[
     {stage:'stage:41', stageId:'41', label:'主体进度款', expectedCents:1000, confirmedCents:1000, remainingCents:0, afterDelivery:false},
     {stage:'stage:42', stageId:'42', label:'交付后保留款', expectedCents:1000, confirmedCents:0, remainingCents:100, afterDelivery:true}
   ]};
@@ -37,7 +37,8 @@ async function fixture(role = "engineer") {
       if (state.rejectGate) {
         state.stages[0].confirmedCents = 800;
         state.stages[0].remainingCents = 200;
-        return setImmediate(() => req.success({statusCode:200,data:{code:1115000007,msg:'资金或材料门禁未满足'}}));
+        return setImmediate(() => req.success({statusCode:200,data:state.gateEnvelope ||
+          {code:1115000007,msg:'资金或材料门禁未满足'}}));
       }
       if (action === 'deliver') {
         detail.status = 'DELIVERED';
@@ -51,7 +52,10 @@ async function fixture(role = "engineer") {
       }
       return send({});
     }
-    if (route.endsWith('/'+detail.id)) return send(detail);
+    if (route.endsWith('/'+detail.id)) {
+      state.detailReads++;
+      return send(detail);
+    }
     if (route.endsWith('/collections')) return send({stages:state.stages, records:[], declarations:[]});
     if (route.endsWith('/materials/summary')) return send({plans:state.plans});
     if (route.endsWith('/settle-summary')) return send({materialsTotalCents:1200, materialsPaidCents:800, materialsRemainingCents:400});
@@ -308,4 +312,28 @@ test('签收信息不足时不写入，后端拒绝交付后刷新缺款且停�
   assert.equal(page.data.closureOpen, 'delivery');
   assert.match(page.data.closure.blockers[0].url, /installmentId=41/);
   assert.equal(await (await f.screen()).$('.closeout-confirm'), null);
+});
+
+
+test('结构化交付错误兼容原提示和详情重读，并保留原供货事项', async t => {
+  const f = await fixture();
+  const api = require('../miniprogram/api/franchise/engineering');
+  t.mock.method(api, 'uploadVoucher', async () => '901');
+  const code = 1115000007;
+  const msg = '门禁未满足（资金或材料条件未收齐）';
+  const blockers = [{kind:'material',materialPlanId:'72',materialId:'73',supplyId:'74',
+    name:'钢筋',spec:'HRB400',unit:'吨',requiredQuantity:10,qualifiedQuantity:4,shortfallQuantity:6}];
+  f.gateEnvelope = {code,msg,data:{code,msg,blockers}};
+  f.rejectGate = true;
+  const page = await f.open();
+  const readsBefore = f.detailReads;
+  page.setData({'form.date':'2026-11-26','form.recipient':'业主','form.file':{path:'签收.png'}});
+  await (await (await f.screen()).$('.closeout-confirm')).tap();
+  f.modals.shift().success({confirm:true});
+  await flush();
+  assert.equal(f.detailReads, readsBefore + 1);
+  assert.equal(page.data.error, '请先处理交付缺项');
+  assert.equal(page.data.closureOpen, 'delivery');
+  assert.match(page.data.closure.blockers[0].text, /钢筋.*HRB400.*差量 6 吨/);
+  assert.match(page.data.closure.blockers[0].url, /planId=72.*homeSupply=74.*materialId=73/);
 });

@@ -13,9 +13,10 @@ function installmentText(gap) {
 }
 
 function serverBlockers(error, project) {
-  const response = error?.data?.code ? error.data : error;
-  if (![1115000007,1115000009].includes(Number(response?.code)) || !Array.isArray(response?.data?.blockers)) return [];
-  return response.data.blockers.flatMap(gap => {
+  const data = error?.data?.data ?? error?.data;
+  const code = Number(error?.code ?? error?.data?.code);
+  if (![1115000007,1115000009].includes(code) || !Array.isArray(data?.blockers)) return [];
+  return data.blockers.flatMap(gap => {
     switch (gap?.kind) {
       case 'start': return [{key:'start',text:'尚未记录实际开工',url:Hub.url(project,'start')}];
       case 'node': return [{key:'node-'+gap.nodeId,text:gap.name+'尚未完成',url:Hub.url(project,gap.milestone==='START'?'start':'node',{nodeId:gap.nodeId})}];
