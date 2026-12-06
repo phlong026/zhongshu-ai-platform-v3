@@ -3,6 +3,10 @@
     <view class="record-title-row"><text class="eng-name">{{p.name}}</text><text class="eng-tag">{{stageText}}</text></view>
     <text class="eng-muted">{{p.city}}{{p.area?' · '+p.area+'㎡':''}}{{p.floors?' · '+p.floors+' 层':''}}{{p.manager?' · '+p.manager:''}}</text>
     <view class="hub-current"><text>{{hub.heading}}</text><text>{{paceDone}} / {{paceTotal}} 个节点</text></view>
+    <view wx:if="{{hub.delayReminder}}" class="summary-alert">
+      <text>{{hub.delayReminder.text}}</text>
+      <button class="eng-link hub-delay-link" data-url="{{hub.delayReminder.url}}" bindtap="go">{{hub.delayReminder.label}}</button>
+    </view>
     <text wx:if="{{p.actualStart}}" class="eng-muted">实际开工 {{p.actualStart.date}}</text>
     <button wx:if="{{hub.action}}" class="{{hub.archived?'eng-outline':'eng-primary'}} hub-action" data-url="{{hub.action.url}}" bindtap="go">{{hub.action.title}}</button>
   </view>

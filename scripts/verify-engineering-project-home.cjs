@@ -62,6 +62,32 @@ async function fixture() {
   return state;
 }
 
+test('工程首页仍有四入口，延期提醒直达延期原节点，查阅身份不展示写操作',async()=>{
+  const f=await fixture();
+  f.detail={...project,nodes:[
+    ...project.nodes.map(node=>String(node.id)==='802'?{...node,deviationDays:0}:node),
+    {id:'803',name:'屋面',status:'PENDING',deviationDays:4},
+    {id:'804',name:'已停用',status:'PENDING',deviationDays:9,active:false}
+  ]};
+  let screen=await f.open(Hub.url(id));
+  const data=getCurrentPages().at(-1).data;
+  assert.equal(data.hub.entries.length,4);
+  assert.equal(data.hub.delayReminder.text,'延期 1 个节点');
+  assert.equal(data.hub.delayReminder.label,'处理延期：屋面');
+  await (await screen.$('.hub-delay-link')).tap();await flush();
+  assert.equal(getCurrentPages().at(-1).data.view,'delay');
+  assert.equal(getCurrentPages().at(-1).data.node.id,'803');
+  f.auth.savePosts([{...f.post,permissions:['franchise:engineering:query']}]);
+  screen=await f.open(Hub.url(id));
+  assert.equal(getCurrentPages().at(-1).data.hub.delayReminder.label,'查看延期：屋面');
+  await (await screen.$('.hub-delay-link')).tap();await flush();
+  assert.deepEqual(getCurrentPages().at(-1).data.actions,[]);
+  assert.equal(f.writes.length,0);
+  f.detail={...project,status:'DELIVERED',closure:{deliveredAt:'2026-12-05'},nodes:f.detail.nodes};
+  screen=await f.open(Hub.url(id));
+  assert.equal(await screen.$('.hub-delay-link'),null);
+});
+
 test('从项目列表一次进入主页，再点击记现场直接到原节点表单',async()=>{
   const f=await fixture(), list=await f.open('/pages/build/projects/index');
   await (await list.$('.eng-project-open')).tap();await flush();
