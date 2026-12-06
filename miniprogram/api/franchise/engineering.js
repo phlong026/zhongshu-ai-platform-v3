@@ -49,6 +49,8 @@ const plan = {
   /** 版本快照列表 */
   history: (id) => http.get('/franchise/engineering/' + id + '/plan/history'),
   /** 节点完成（材料门禁 007+completion 记录自动落；无收款门禁） */
+  startNode: (id, nodeId, date, key) =>
+    http.post('/franchise/engineering/' + id + '/nodes/' + nodeId + '/start', {date}, idem(key, 'node-start')),
   complete: (id, nodeId, data, key) =>
     http.post('/franchise/engineering/' + id + '/nodes/' + nodeId + '/complete', data, idem(key, 'node')),
   /** 撤回（最近完成+下节点无记录+未收封顶款 003） */

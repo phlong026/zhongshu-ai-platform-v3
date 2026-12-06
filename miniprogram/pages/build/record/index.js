@@ -259,6 +259,7 @@ Page({
     data.progressPercent=rows.length?Math.round((data.paceDone||0)*100/rows.length):0;
     data.events=[...(data.events||[])].reverse();
     data.delayHistory=[...(data.delayHistory||[])].reverse();
+    data.nodeGateBlockers=[];
     if(view==='closure'){
       Closeout.apply(data,bundle.detail,this.data,reset,require('../../../utils/account').localDate());
       data.closureLedger=ledgerRole;
@@ -305,6 +306,7 @@ Page({
     data.supplyIndex=Math.max(0,(form.supplyOptions||[]).findIndex(row=>String(row.id)===String(form.supplyId||'')));
     data.qualityIndex=form.quality==='不合格'?1:0;
     data.purposeIndex=Math.max(0,(data.purposes||[]).findIndex(row=>row.code===form.purposeCode));
+    data.canStartNode=view==='node'&&data.actions.some(row=>row.action==='node-start');
     this.setData({...data,view:this.data.view,title:data.siteEntry?'记现场':titles[this.data.view],nodeId:this.nodeId,
       platEng:true},()=>{
         if(data.siteEntry&&data.fields.length&&alive())this.jumpNodeSection({currentTarget:{dataset:{section:'site'}}});
@@ -347,14 +349,14 @@ Page({
    this.__paymentRead=(this.__paymentRead||0)+1;
    const http=require('../../../api/http'),current=http.sessionGuard(),id=this.id,view=this.data.view,post=http.currentPostId(),epoch=this.__accessEpoch||0;
    const alive=()=>current()&&!this.__disposed&&!this.__inactive&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post)&&(this.__accessEpoch||0)===epoch;
-   this.setData({busy:true,error:''});
+   this.setData({busy:true,error:'',nodeGateBlockers:[]});
    // 幂等键复合（Codex R1 P1-2/R2 P1/R3 P1/R4 P1）：按 action 显式选目标字段——节点系（含 material-plan）
    // 绑表单 nodeId、期次系绑 stage、对象系绑各自 ID；未列动作（交付/结算/归档等）一律项目级，不回落活动节点。
    // 键复用判定加命令指纹（R4 P1-2）：同目标同内容=失败重试复用同键（后端幂等回放原命令）；
    // 同目标改内容=新命令新键（响应丢失后改填新费用再提交不得复用旧键——防回放旧命令吞掉新登记）
    const IDEM={'expense-terms':'expenseId','expense-revise':'expenseId','expense-cancel':'expenseId',
     'arrival':'supplyId','material-terms':'supplyId','arrival-correct':'correctId','site-correct':'siteId',
-    'delay':'nodeId','camera-save':'cameraId','node':'nodeId','site':'nodeId','node-correct':'nodeId','node-reopen':'nodeId','material-plan':'nodeId',
+    'delay':'nodeId','camera-save':'cameraId','node-start':'nodeId','node':'nodeId','site':'nodeId','node-correct':'nodeId','node-reopen':'nodeId','material-plan':'nodeId',
     'collect':'stage','dunning':'stage'};
    const f0=f||this.data.form,tk=IDEM[action],tv=tk?String(f0[tk]||''):'';
    const idemId=action+(tv?'-'+tk+tv:'');
@@ -375,10 +377,18 @@ Page({
     wx.showToast({title:result&&result.stageStatus==='PENDING_CONFIRMATION'?'已提交，待财务核实':'已在线保存',icon:result&&result.stageStatus==='PENDING_CONFIRMATION'?'none':'success'});
     if(action==='camera-save')this.setData({cameraFormOpen:false,playbackUrl:'',playingCameraId:''});
     await this.refreshOnline(true);
-   }catch(e){if(!alive())return;const cause=e?.data?.data||e?.data||e;const msg=P.errorText(cause);
-    if(view==='closure'&&[1115000007,1115000009].includes(Number(cause?.code)))await this.refreshOnline(false);
+   }catch(e){if(!alive())return;
+    const blockers=Closeout.serverBlockers(e,id);
+    const cause=e?.data?.data||e?.data||e;
+    const msg=blockers.length ? (action==='deliver'?'请先处理交付缺项':'请先处理节点材料缺项') : P.errorText(cause);
+    if(view==='closure'&&[1115000007,1115000009].includes(Number(e?.code ?? e?.data?.code ?? cause?.code)))await this.refreshOnline(false);
     if(!alive())return;
-    this.setData({error:msg});wx.showToast({title:msg,icon:'none'});}
+    const patch={error:msg};
+    if(action==='deliver'&&blockers.length&&this.data.own&&this.data.closure?.stage==='delivery'&&String(this.data.p?.id)===String(id)) {
+     patch['closure.blockers']=blockers;
+    }
+    if(action==='node'&&this.data.own)patch.nodeGateBlockers=blockers;
+    this.setData(patch);wx.showToast({title:msg,icon:'none'});}
    finally{if(alive())this.setData({busy:false});}
   },
   attachExpense(ticket){
@@ -485,7 +495,7 @@ Page({
   reloadPayment(){if(!this.data.busy&&!this.data.paymentUncertain)return this.refreshOnline(false);},
   perform(e){if(this.__expenseSave||this.data.busy||this.data.paymentUncertain||this.data.paymentConflict||this.data.managerTransferPending)return; // 本地 R.run 分支已下线：无条件在线；离线态 fields/actions 为空天然禁用
   const action=e.currentTarget.dataset.action,f={...this.data.form};
-   if(['node','site','node-correct','node-reopen'].includes(action))f.nodeId=this.data.node&&this.data.node.id;
+   if(['node-start','node','site','node-correct','node-reopen'].includes(action))f.nodeId=this.data.node&&this.data.node.id;
    if(action==='material-terms')f.file=f.termsFile;
    if(action==='material-adjust')Object.assign(f,{reason:f.adjustReason,date:undefined});
    if(action==='arrival-correct')Object.assign(f,{receiptId:f.correctId,actual:f.correctActual,reason:f.correctReason,date:undefined});
@@ -494,7 +504,7 @@ Page({
    if(action==='node-reopen')Object.assign(f,{reason:f.nodeReason,date:undefined});
    return this.performOnline(action,f,this.data.node,e.currentTarget.dataset);},
  acceptsWrite(action,form,node,control){
-  const views={funding:[],node:['node','site','node-correct','node-reopen','site-correct'],delay:['delay'],materials:['material-plan'],
+  const views={funding:[],node:['node-start','node','site','node-correct','node-reopen','site-correct'],delay:['delay'],materials:['material-plan'],
     material:['arrival','material-adjust','material-terms','arrival-correct'],collection:['collect','declare','dunning'],
     closure:['deliver','settle','archive']};
   if(views[this.data.view]&&!views[this.data.view].includes(action))return false;
@@ -526,6 +536,7 @@ Page({
   }
   if(required==='node'||required==='delay'){
     if(!target.nodeId||node?.id!==target.nodeId||data.node?.id!==target.nodeId)return false;
+    if(action==='node-start'&&form.nodeId!==target.nodeId)return false;
     if(action==='site-correct')return data.siteRecords.some(row=>row.canCorrect&&row.id===form.siteId);
   }
   if(required==='materials'&&(!data.materialNodes.some(row=>row.id===form.nodeId)||target.nodeId&&form.nodeId!==target.nodeId))return false;
