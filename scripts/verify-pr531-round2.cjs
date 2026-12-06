@@ -328,6 +328,22 @@ test('材料响应外层不匹配且无申报时款项页外部应付为零',asy
   assert.equal(state.writes.length,0);
 });
 
+test('无申报数组时仍按材料计划和行的工程归属汇总原应付',async()=>{
+  const state=await fixture();
+  state.materials={projectId:id,plans:[
+    plan(20,'802',[line(21,{payableId:'external-plan',totalCents:90000,paidCents:40000,remainingCents:50000})],{project_id:'other'}),
+    plan(22,'802',[
+      line(23,{projectId:'other',payableId:'external-line',totalCents:30000,paidCents:10000,remainingCents:20000}),
+      line(24,{project_id:id,payableId:'own-payable',totalCents:12000,paidCents:5000,remainingCents:7000})
+    ])
+  ]};
+  state.collections={stages:[]};
+  const page=await state.open(Hub.url(id,'payments'));
+  const {payableCents,paidCents,remainingAmountCents}=page.data.materialSummary;
+  assert.deepEqual([payableCents,paidCents,remainingAmountCents],[12000,5000,7000]);
+  assert.equal(state.writes.length,0);
+});
+
 test('外层匹配的同工程材料进入材料页和共用应付汇总',async()=>{
   const state=await fixture();
   const shared={name:'共用材料',unit:'件',quantity:1,received:1,remaining:0,remainingQty:0,payableId:'500',termsLocked:true};

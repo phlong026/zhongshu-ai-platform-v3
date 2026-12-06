@@ -120,7 +120,8 @@ function plansView(summary) {
     const linePaid=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.paidCents||0),0);
     const lineRemaining=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.remainingCents||0),0);
     return {
-    id: String(planRow.materialPlanId), nodeId: String(planRow.nodeId || (planRow.lines || [])[0]?.nodeId || ''), due: '',
+    id: String(planRow.materialPlanId), projectId: planRow.projectId ?? planRow.project_id,
+    nodeId: String(planRow.nodeId || (planRow.lines || [])[0]?.nodeId || ''), due: '',
     // R2 P1-3：供应事项 id（行级 lines[].supplyId 聚合——arrival 提交路径 /supplies/{supplyId}/arrival）
     supplyId: (planRow.lines || []).map(l => l.supplyId).filter(Boolean)[0] || null,
     arrival: planRow.arrival, cancelled:cancelledMaterialPlan(planRow), payment: paymentText(planRow),
@@ -130,7 +131,7 @@ function plansView(summary) {
     totalText: centsText(planRow.totalCents ?? lineTotal), paidText: centsText(planRow.paidCents ?? linePaid),
     remainingText: centsText(planRow.remainingCents ?? lineRemaining),
     lines: (planRow.lines || []).map(l => ({
-      id: String(l.materialId), name: l.name, spec: l.spec || '', unit: l.unit,
+      id: String(l.materialId), projectId: l.projectId ?? l.project_id, name: l.name, spec: l.spec || '', unit: l.unit,
       supplyId: l.supplyId || null, remainingQty: l.remaining, // R3 P1-4：行级供应事项与余量（arrival 选行依据）
       quantity: l.quantity, received: l.received, remaining: l.remaining,
       totalCents:Number(l.totalCents ?? planRow.totalCents ?? 0),
