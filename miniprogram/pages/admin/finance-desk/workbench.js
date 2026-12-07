@@ -229,6 +229,10 @@ module.exports = function (page, api) {
     const keep = this.wbKey === key && this.data.wbForm?.type === body.type;
     this.wbKey = key;
     this.__expenseReview = { signature: review.signature(body), key };
+    if (this.data.view === 'desk') {
+      this.rememberEntryOrigin?.();
+      this.setData({ view: 'flows', flowTab: 'ledger' });
+    }
     this.setData({ wbForm: keep ? this.data.wbForm : review.form(body, original),
       expenseReview: { sources, reason: '' }, wbError: '' });
   };

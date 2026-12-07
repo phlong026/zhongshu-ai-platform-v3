@@ -41,6 +41,7 @@ module.exports = function(kind) {
       this.ownerCustomers = null; this.ownerCommissions = null; this.ownerProjects = null;
       this.ownerBusinessStatus = 'loading'; this.ownerProjectsStatus = 'loading';
       this.ownerBusinessError = ''; this.ownerProjectsError = ''; this.ownerProfileError = ''; this.ownerAccessError = '';
+      this.ownerProjectsLastSuccess = '';
       this.platSummary = null; this.platSummaryKey = ''; this.platSummaryPost = ''; this.platProfileName = '';
       this.platDegraded = false; this.platOperatingDegraded = false;
       const todoGeneration = this.__ptLoadGen || 0;
@@ -64,7 +65,7 @@ module.exports = function(kind) {
     updateOwnerFeedback() {
       this.setData({homeRefreshing:!!(this.__ownerHomeFlight || this.__ownerSummaryFlight || this.__ownerProfileFlight),
         homeRefreshError:!!(this.ownerBusinessError || this.ownerProjectsError || this.ownerProfileError || this.platDegraded || this.platOperatingDegraded),
-        homeAccessError:this.ownerAccessError || '', ownerProjectsError:this.ownerProjectsError || ''});
+        homeAccessError:this.ownerAccessError || '', ownerProjectsError:this.ownerProjectsError || '', ownerProjectsLastSuccess:this.ownerProjectsLastSuccess || ''});
     },
     invalidateOwnerAccess(error) {
       this.resetOwnerScope(apiScope());
@@ -96,6 +97,7 @@ module.exports = function(kind) {
         if (stale()) return;
         if (!Array.isArray(result?.rows)) throw new Error('重点项目返回无效');
         this.ownerProjectsStatus = 'ready'; this.ownerProjects = result.rows;
+        this.ownerProjectsLastSuccess = new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
         this.refreshPlatView();
       }).catch(failed).finally(() => this.finishOwnerRead('__ownerHomeFlight', flight));
       this.refreshPlatView();

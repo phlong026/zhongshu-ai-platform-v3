@@ -574,6 +574,23 @@ test('manual expenses expose initial attribution or audited correction while ups
  page.data.wbForm=null;page.assignPayableBook(tap(originals[3].id));assert.equal(page.data.wbForm.isCorrection,true);assert.equal(page.data.wbForm.originalScopeLabel,'前期账92');
 });
 
+test('资金待补归属入口打开可补的原手工应付，保持上游原单的归属限制', () => {
+ for (const sourceType of ['manual','engineering']) {
+  const h=harness(),id='9223372036854775807';
+  h.page.options={view:'flows',fromCashLedger:'1',assign:'1',messageType:'fin_payable',messageObject:id};
+  h.page.__financeFacts={...facts,payables:[{id,sourceType,status:'进行中',totalCents:1000,recipient:'原收款方'}]};
+  h.page.__messageWorkbenchReady=true;
+  h.page.setData({platformFinance:{status:'ready'}});
+  h.page.refreshJourney();h.page.openMessageSource();
+  if(sourceType==='manual'){
+   assert.equal(h.page.data.wbForm.type,'assignbook');assert.equal(h.page.data.wbForm.payableId,id);
+   assert.equal(h.page.data.wbForm.expectedScope,':');
+  }else{
+   assert.ok(!h.page.data.wbForm);assert.match(h.page.data.workbenchError,/上游原单/);
+  }
+ }
+});
+
 
 test('工程申报和旧后台都不把占位银行当成财务选择',async()=>{
  for(const marker of [true,undefined]){
