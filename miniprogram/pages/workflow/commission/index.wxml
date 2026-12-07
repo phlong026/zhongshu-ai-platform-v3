@@ -9,6 +9,7 @@
    <include src="./simulated-payment.wxml"/>
    <view wx:if="{{rows.length}}" class="commission-card"><block wx:for="{{rows}}" wx:key="index"><view wx:if="{{index>1||view==='policy'||view==='pricing'}}" class="commission-row"><text class="commission-muted commission-key">{{item.label}}</text><button wx:if="{{item.file}}" class="commission-file" data-index="{{index}}" bindtap="preview">{{item.value}}</button><text wx:else class="commission-value">{{item.value}}</text></view></block></view>
    <include src="./order-sheet.wxml"/>
+   <view wx:if="{{handoverNotice}}" class="commission-error" role="alert">{{handoverNotice}}</view>
    <view wx:if="{{fields.length}}" class="commission-card">
     <view wx:for="{{fields}}" wx:key="key" class="commission-field">
      <text wx:if="{{item.kind!=='check'}}" class="commission-label">{{item.label}}</text>

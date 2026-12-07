@@ -10,6 +10,9 @@ const Brief=require('./design-brief');
 const { makeFormHandlers } = require('../../../utils/view-container');
 
 const paymentView = order => order?{...order,amountText:order.amountCents==null?'':Money.money(order.amountCents),timeText:require('../../../utils/platform-messages').formatTime(order.paidAt)}:null;
+const handoverVersion = c => JSON.stringify([
+  c.commissionId, c.id, c.dispatch?.version, c.handoverVersion, c.handover?.id, c.handover?.status, c.status
+]);
 // 写命令幂等键：cm-{动作}-{16位随机hex}（对齐 pages/workflow/index.js 的 __cmdKeys 先例，域前缀区分）
 const commandKey = action => {
   let hex = '';
@@ -19,9 +22,12 @@ const commandKey = action => {
 
 Page({
   ...makeFormHandlers(),
-  data: {"exporting":false,"orderSheet":null,"hasOrderSheet":false,"designBrief":{},"briefSummary":"","orderCustomer":{},"designBriefEnabled":false,"title":"设计委托","view":"progress","customer":null,"fields":[],"form":{},"rows":[],"error":"","busy":false,"primary":"","canReturn":false,"budgetBasis":null,"pricingQuote":null,"isComplete":false,"platformStatus":"loading","preview":null,"retiredEntry":false,"managerIndex":0},
+  data: {"exporting":false,"orderSheet":null,"hasOrderSheet":false,"designBrief":{},"briefSummary":"","orderCustomer":{},"designBriefEnabled":false,"title":"设计委托","view":"progress","customer":null,"fields":[],"form":{},"rows":[],"error":"","handoverNotice":"","busy":false,"primary":"","canReturn":false,"budgetBasis":null,"pricingQuote":null,"isComplete":false,"platformStatus":"loading","preview":null,"retiredEntry":false,"managerIndex":0},
   onLoad(options = {}) {
     this.__settlementCommand = null;
+    this.__handoverTarget = null;
+    this.__handoverRead = null;
+    this.__fileSelection = null;
     this.disposed = false; this.options = options || {}; this.customerId = options.customerId || ''; this.id = options.commissionId || options.id || '';
     if (!this.customerId && options.view === 'submit' && !options.commissionId) { this.customerId = this.id; this.id = ''; }
     this.__byCustomer = !!this.customerId;
@@ -34,14 +40,26 @@ Page({
     this.view = view; this.initialized = false; // 加载统一由 onShow→refresh 触发，避免冷启动重复请求
   },
   async onShow() {
-    // The native chooser can return before onShow. Do not snapshot an older form mid-upload.
-    if (this.__fileUpload) await this.__fileUpload;
     if (this.disposed || require('./external-entry')(this)) return;
-    const request = this.__fileShowRefresh = this.refresh(false);
-    try { return await request; }
-    finally { if (this.__fileShowRefresh === request) this.__fileShowRefresh = null; }
+    return this.view === 'handover' ? this.refreshHandover() : this.refresh(false);
   },
-  onUnload() { this.disposed = true; },
+  async refreshHandover() {
+    const scope = JSON.stringify([this.options.customerId || this.id, this.post()?.postId, http.sessionGeneration()]);
+    if (this.__handoverRead?.scope === scope) return this.__handoverRead.promise;
+    const read = this.__handoverRead = { scope };
+    try {
+      read.promise = this.refresh(false);
+      return await read.promise;
+    } finally {
+      if (this.__handoverRead === read) this.__handoverRead = null;
+    }
+  },
+  onUnload() { this.disposed = true; this.__fileSelection = null; this.__handoverRead = null; },
+  discardFileSelection(selection = this.__fileSelection) {
+    if (!selection || this.__fileSelection !== selection) return;
+    this.__fileSelection = null;
+    if (selection.uploading && !this.disposed) this.setData({ busy: false });
+  },
   /** 在线岗位：无 token 或无后端岗位时页面整体进入登录引导错误态 */
   post() { try { return http.token() ? auth.currentApiPost() : null; } catch (e) { return null; } },
   actor() { const post = this.__post; return post ? require('../../../utils/organization').apiContext(post) : null; },
@@ -49,11 +67,13 @@ Page({
   dropCmdKey(action) { if (this.__cmdKeys) delete this.__cmdKeys[action]; },
   failState(message) {
     this.__settlementCommand = null;
+    this.__handoverTarget = null;
+    this.discardFileSelection();
     this.dropCmdKey('historical-settlement');
     this.setData({settlementNote:'',settlementPending:false,busy:false});
     this.action = ''; this.nextView = ''; this.initialized = false;
     this.setData({ orderSheet:null,hasOrderSheet:false,exporting:false,designBriefEnabled:false,designBrief:{},briefSummary:'',orderCustomer:{},paymentOrder:null,managerOptions: [],managerIndex:0 });
-    this.setData({ platformStatus: 'degraded', error: message, needsLogin:!this.post(), customer: null, rows: [], form: {}, fields: [], preview: null, primary: '', canReturn: false, isComplete: false, budgetBasis: null, pricingQuote: null });
+    this.setData({ platformStatus: 'degraded', error: message, handoverNotice: '', needsLogin:!this.post(), customer: null, rows: [], form: {}, fields: [], preview: null, primary: '', canReturn: false, isComplete: false, budgetBasis: null, pricingQuote: null });
   },
   refresh(reset = false) {
     const post = this.post();
@@ -61,8 +81,10 @@ Page({
     const identity = String(post.postId) + ':' + http.sessionGeneration();
     if (this.__identity && this.__identity !== identity) {
       this.__settlementCommand = null;
+      this.__handoverTarget = null;
+      this.discardFileSelection();
       this.setData({settlementNote:'',settlementPending:false});
-      this.action = ''; this.nextView = ''; this.initialized = false; this.__context = null; this.__cmdKeys = {}; this.setData({ form: {}, fields: [], rows: [], busy: false, primary: '', canReturn: false, managerOptions: [],managerIndex:0 });
+      this.action = ''; this.nextView = ''; this.initialized = false; this.__context = null; this.__cmdKeys = {}; this.setData({ form: {}, fields: [], rows: [], busy: false, primary: '', canReturn: false, managerOptions: [],managerIndex:0,handoverNotice:'' });
     }
     this.__identity = identity;
     this.__post = post;
@@ -192,6 +214,12 @@ Page({
       }
     } catch (err) {
       if (!alive() || this.disposed) return;
+      if (this.view === 'handover') {
+        if (err?.postInvalid || [401,403,404,1111000000,1111000001,1112000000].includes(Number(err?.code))) {
+          return this.failState(Presentation.errorMessage(err));
+        }
+        this.discardFileSelection();
+      }
       return this.setData({ platformStatus: 'degraded', error: Presentation.errorMessage(err) });
     }
     if (!alive() || this.disposed) return;
@@ -202,6 +230,9 @@ Page({
     }
     const c = Presentation.normalize(res || {});
     if(this.__context){c.name=c.name||this.__context.customerName||'';c.city=c.city||this.__context.city||'';}
+    if (this.view === 'handover' && c.commissionId && c.commissionId !== String(this.id)) {
+      return this.failState('委托响应与当前原单不符，请重新进入');
+    }
     this.customerId = c.id || this.customerId;
     this.__commission = c;
     const view = this.view;
@@ -210,32 +241,47 @@ Page({
     const can = !this.historyOnly && !!action && Presentation.canDo(c, view);
     const canReturn = !this.historyOnly && view === 'receive' && c.allowedActions.includes('packet-return');
     const basis = c.request && c.request.basis;
-    let form = (reset || !this.initialized) ? Presentation.formInit(c, view) : this.data.form;
-    this.initialized = true;
+    const handover = view === 'handover';
+    const target = handover ? handoverVersion(c) : null;
+    const changed = handover && this.__handoverTarget && this.__handoverTarget !== target;
+    const wasWritable = handover && this.action === 'packet-submit';
+    const revoked = handover && !can && wasWritable;
+    if (changed || revoked || reset) {
+      this.discardFileSelection();
+      this.dropCmdKey('packet-submit');
+    }
+    const keepDraft = !reset && this.initialized && (!handover || can && wasWritable && !changed);
     const fields = Presentation.fieldsFor(c, view, can, canReturn);
     const rows = Presentation.rowsFor(c, n).filter(row=>!(Brief.snapshot(c.request)&&row.label==='设计需求'));
     let managerError = '';
-    if (view === 'handover' && can) {
+    if (handover && can) {
       this.setData({managerOptions:[],managerIndex:0});
       try {
         const staff = await API.commissions.receivers(this.id);
         if (!alive() || this.disposed) return;
         this.__receivers = staff.filter(p => p.active !== false && ['engineer', 'project-manager'].includes(p.roleCode) && String(p.userId) !== String(this.__post.userId));
         this.setData({ managerOptions: this.__receivers.map(p => ({ id: String(p.userId), label: p.name || String(p.userId) })) });
-        const selected = this.data.managerOptions.find(p => p.id === String(form.managerUserId || ''));
-        form = { ...form, managerUserId: selected ? selected.id : '', managerName: selected ? selected.label : '' };
       } catch (e) {
         if (!alive() || this.disposed) return;
         managerError = '工程接收人加载失败：' + Presentation.errorMessage(e);
-        form = { ...form, managerUserId: '', managerName: '' };
       }
     }
+    let form = keepDraft ? this.data.form : Presentation.formInit(c, view);
+    if (handover && can) {
+      const selected = this.data.managerOptions.find(p => p.id === String(form.managerUserId || ''));
+      form = { ...form, managerUserId: selected?.id || '', managerName: selected?.label || '' };
+    }
+    const handoverNotice = changed ? '下发成果或移交包已更新，请核对当前记录后重新选择凭据'
+      : handover && keepDraft ? this.data.handoverNotice : '';
+    this.__handoverTarget = target;
+    this.initialized = true;
     const labels = { handover: c.handover ? '补充后移交给工程' : '移交给工程', receive: '确认接收' };
     this.action = can ? action : '';
     this.nextView = !this.historyOnly && !can && n.actionable && n.view !== view && Presentation.actionFor(n.view) ? n.view : '';
     this.setData({
       title: ({ progress: '委托与交付', handover: '成果与移交', receive: '业务资料接收' })[view] || '委托与交付',
-      view, platformStatus: 'ready', error: managerError,
+      view, platformStatus: 'ready', error: managerError || (revoked && !changed ? '当前委托不可添加附件，请核对后重试' : ''),
+      handoverNotice,
       customer: c.id || c.name ? { id: c.id, projectId: c.projectId, name: c.name, city: c.city, revision: c.revision } : null,
       form, fields, rows,
       managerIndex: Math.max(0, (this.data.managerOptions || []).findIndex(row => row.id === String(form.managerUserId || ''))),
@@ -268,49 +314,47 @@ Page({
   chooseManager(e) { const managerIndex=Number(e.detail.value),p=(this.data.managerOptions||[])[managerIndex];if(p)this.setData({'form.managerUserId':p.id,'form.managerName':p.label,managerIndex}); },
   chooseFile(e) {
     const key = e.currentTarget.dataset.key;
-    const canChoose = () => this.data.platformStatus === 'ready'
+    const canChoose = () => this.__handoverTarget && this.data.platformStatus === 'ready' && this.action === 'packet-submit'
       && this.data.fields.some(field => field.key === key && field.kind === 'file' && !field.locked);
     if (this.data.busy || !canChoose()) return;
-    const session = http.sessionGuard(), view = this.view, id = this.id;
-    const selection = this.__fileSelection = {};
-    const alive = () => session() && !this.disposed && this.view === view && this.id === id && this.__fileSelection === selection;
+    const session = http.sessionGuard(), id = this.id, target = this.__handoverTarget, postId = String(this.__post.postId);
+    const selection = this.__fileSelection = { picked: false, uploading: false };
+    const alive = () => session() && !this.disposed && this.view === 'handover' && this.id === id
+      && String(this.post()?.postId) === postId && this.__handoverTarget === target && this.__fileSelection === selection;
     const upload = async file => {
-      if (!file?.path || !alive()) return;
-      // The native chooser can also return during onShow. Retain only this same selection until rechecked.
-      let checked;
-      while (this.__fileShowRefresh && this.__fileShowRefresh !== checked) {
-        checked = this.__fileShowRefresh;
-        try { await checked; }
-        catch (_) {
-          if (alive()) this.setData({ error: '未能核对当前委托，请刷新后重新选择附件' });
+      if (!alive() || selection.picked) return;
+      selection.picked = true;
+      try {
+        if (!file?.path) return;
+        // Picker success can precede onShow. Read the business version before requesting any upload ticket.
+        await this.refreshHandover();
+        if (!alive()) return;
+        if (!canChoose()) {
+          if (!this.data.error) this.setData({ error: '当前委托不可添加附件，请核对后重试' });
           return;
         }
-        if (!alive()) return;
+        if (this.data.busy) return;
+        selection.uploading = true;
+        this.setData({ busy: true, error: '' });
+        const uploaded = await require('../../../utils/commission-assets').upload(file, 'CONTRACT_ATTACHMENT', alive);
+        // Another onShow can discover a changed dispatch or packet while confirmation is pending.
+        while (this.__handoverRead && alive()) await this.__handoverRead.promise;
+        if (alive() && canChoose()) this.setData({ ['form.' + key]: uploaded, error: '', handoverNotice: '' });
+      } catch (err) {
+        if (alive()) this.setData({ error: Presentation.errorMessage(err) });
+      } finally {
+        this.discardFileSelection(selection);
       }
-      if (!canChoose()) {
-        if (!this.data.error) this.setData({ error: '当前委托不可添加附件，请核对后重试' });
-        return;
-      }
-      if (this.data.busy) return;
-      this.setData({ busy: true, error: '' });
-      const request = this.__fileUpload = (async () => {
-        try {
-          const uploaded = await require('../../../utils/commission-assets').upload(file, 'CONTRACT_ATTACHMENT', alive);
-          if (alive()) this.setData({ ['form.' + key]: uploaded, busy: false, error: '' });
-        } catch (err) {
-          if (alive()) this.setData({ busy: false, error: Presentation.errorMessage(err) });
-        }
-      })();
-      try { await request; }
-      finally { if (this.__fileUpload === request) this.__fileUpload = null; }
     };
     const fail = message => err => {
-      if (alive() && !/cancel/i.test(err?.errMsg || '')) this.setData({ error: message });
+      if (!alive() || selection.picked) return;
+      if (!/cancel/i.test(err?.errMsg || '')) this.setData({ error: message });
+      this.discardFileSelection(selection);
     };
     wx.showActionSheet({
       itemList: ['从相册选图片', '拍照', '从微信聊天选文件'],
       success: ({ tapIndex }) => {
-        if (!alive() || !canChoose() || this.data.busy) return;
+        if (!alive() || !canChoose() || this.data.busy) return this.discardFileSelection(selection);
         if (tapIndex === 2) return wx.chooseMessageFile({
           count: 1, type: 'file', extension: ['pdf', 'jpg', 'jpeg', 'png'],
           success: result => upload(result.tempFiles?.[0]),
@@ -320,21 +364,29 @@ Page({
           count: 1, mediaType: ['image'], sourceType: [tapIndex === 0 ? 'album' : 'camera'],
           success: result => {
             const photo = result.tempFiles?.[0];
-            if (photo) return upload({ path: photo.tempFilePath, size: photo.size, imageOnly: true });
+            return upload(photo && { path: photo.tempFilePath, size: photo.size, imageOnly: true });
           },
           fail: fail(tapIndex === 0 ? '照片选择失败，请检查相册权限后重试' : '拍照失败，请检查相机权限后重试')
         });
+        this.discardFileSelection(selection);
       },
       fail: fail('未能打开附件选取，请重试')
     });
   },
   async preview(e) {
-    const f = this.data.form[e.currentTarget.dataset.key] || (this.data.rows[Number(e.currentTarget.dataset.index)] || {}).file;
+    const {key,index} = e.currentTarget.dataset;
+    const f = this.data.form[key] || this.data.rows[Number(index)]?.file;
     if (!f) return;
+    const session = http.sessionGuard(), view = this.view, id = this.id, target = this.__handoverTarget;
+    const alive = () => session() && !this.disposed && this.view === view && this.id === id
+      && (view !== 'handover' || this.__handoverTarget === target && this.data.platformStatus === 'ready'
+        && (!key || this.data.form[key]?.assetId === f.assetId));
+    if (!alive()) return;
     if (f.text) return this.setData({ preview: { name: f.name, text: f.text } });
-    if (f.path) return wx.openDocument({ filePath: f.path, showMenu: true, fail: () => this.setData({ error: '此格式无法直接预览，请核对原文件后继续' }) });
+    if (f.path) return wx.openDocument({ filePath: f.path, showMenu: true, fail: () => {
+      if (alive()) this.setData({ error: '此格式无法直接预览，请核对原文件后继续' });
+    } });
     if (f.slot || f.assetId) {
-      const session = http.sessionGuard(), alive = () => session() && !this.disposed;
       try {
         const ticket = f.slot ? await API.commissions.downloadTicket(this.id, f.dispatchSeq, f.slot) : await http.post('/franchise/assets/' + f.assetId + '/download-tickets');
         if (!alive()) return;
@@ -371,7 +423,7 @@ Page({
   },
   async submit() {
     if (this.historyOnly) return;
-    if (this.data.busy) return;
+    if (this.data.busy || this.data.platformStatus !== 'ready') return;
     if (this.nextView) return Nav.open(Presentation.url(this.id, this.nextView));
     this.setData({ busy: true, error: '' });
     const session = http.sessionGuard(), alive = () => session() && !this.disposed;
