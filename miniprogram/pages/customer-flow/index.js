@@ -438,11 +438,12 @@ Page({
   chooseQuote(event) {
     if (!this.editable() || this.journeyLocked() || this.selectedCode !== 'QUOTATION') return;
     const quote = this.data.quoteOptions[Number(event.detail.value)];
-    const {fields, attachments, clearQuoteFile, quoteFileSlotUsed} = this.data.form;
+    const {fields, attachments, clearQuoteFile, quoteFileSlotUsed, occurredOn} = this.data.form;
     if (!quote || quote.id === fields.quoteId) return;
     const apply = () => {
       const form = clone(this.data.form);
       if (fields.quoteFileAssetId) form.clearQuoteFile = true;
+      form.occurredOn = '';
       Object.assign(form.fields, { quoteFileAssetId:'', quoteFileName:'', quoteId: quote.id, amountCents: quote.amount, versionLabel: quote.version,
         scope: '', communicated: false, result: '' });
       this.change(form);
@@ -454,6 +455,7 @@ Page({
     }
     if (fields.scope) changes.push('清空已填写的报价范围');
     if (fields.communicated || fields.result) changes.push('重置沟通日期、结果和已说明状态');
+    else if (occurredOn) changes.push('清空已填写的沟通日期');
     if (!fields.quoteId && !fields.amountCents && !fields.versionLabel && !changes.length) return apply();
     const title = fields.quoteId ? '更换正式报价' : '关联本客户正式报价';
     const price = fields.amountCents || fields.versionLabel ? '本步的金额和版本将更新为' : '将带入';
@@ -462,17 +464,19 @@ Page({
   },
   removeQuote() {
     if (!this.editable() || this.journeyLocked() || this.selectedCode !== 'QUOTATION' || !this.data.form.fields.quoteId) return;
-    const {fields, attachments} = this.data.form;
+    const {fields, attachments, occurredOn} = this.data.form;
     const changes = ['解除原单关联并清空金额和版本'];
     if (fields.quoteFileAssetId) changes.push('移除本步当前的报价文件');
     if (attachments.length) changes.push('移除本步当前的沟通凭据');
     if (fields.scope) changes.push('清空报价范围');
     if (fields.communicated || fields.result) changes.push('重置沟通日期、结果和已说明状态');
+    else if (occurredOn) changes.push('清空已填写的沟通日期');
     this.confirmQuoteChange({
       title: '改用外部报价', content: changes.join('，') + '。', confirmText: '确认改用'
     }, () => {
       const form = clone(this.data.form);
       if (fields.quoteFileAssetId) form.clearQuoteFile = true;
+      form.occurredOn = '';
       Object.assign(form.fields, { quoteFileAssetId:'', quoteFileName:'', quoteId: '', amountCents: '', versionLabel: '', scope: '', communicated: false, result: '' });
       form.attachments = [];
       this.change(form);
