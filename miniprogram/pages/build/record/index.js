@@ -123,6 +123,9 @@ Page({
    const generation=this.__fileSelectionGeneration=(this.__fileSelectionGeneration||0)+1,current=this.fileSelectionGuard(),alive=()=>current()&&generation===this.__fileSelectionGeneration;
    const key=e.currentTarget.dataset.key||'file',multi=this.data.view==='node'&&key==='file',arrival=this.data.view==='material'&&key==='file',
     demo=!arrival&&!Files.release()&&X.context().demo,itemList=['拍照或从相册选择','选择聊天文件'];
+   const selectionFailure=message=>error=>{
+    if(alive()&&!/cancel/i.test(error?.errMsg||''))this.fail(message);
+   };
    const saveArrival=async (path,name)=>{
     try{const extension=await MaterialFlow.validatePhoto(path,name);name=name||'现场照片.'+extension;}
     catch(error){if(alive())this.fail(error.message||error.msg||'无法读取到货凭据');return;}
@@ -139,13 +142,14 @@ Page({
     if(arrival){const path=r.tempFiles[0]?.tempFilePath;if(path)return saveArrival(path);return;}
     const files=r.tempFiles.map((f,i)=>({name:'现场照片-'+(i+1)+'.jpg',path:f.tempFilePath}));let saved=0;
     files.forEach(f=>wx.saveFile({tempFilePath:f.path,success:res=>{if(!alive())return;f.path=res.savedFilePath;if(++saved===files.length)this.setPhotos(key,files,multi);},fail:()=>{if(alive())this.fail('照片保存失败，请重新选择');}}));
-   }});
-   wx.chooseMessageFile({count:1,type:arrival?'file':'all',...(arrival?{extension:['jpg','jpeg','png']}:{}),success:r=>{if(!alive())return;const f=r.tempFiles[0];if(!f)return;if(arrival)return saveArrival(f.path,f.name);wx.saveFile({tempFilePath:f.path,success:r=>{if(alive())this.setFile(key,{name:f.name,path:r.savedFilePath});},fail:()=>{if(alive())this.fail('凭据保存失败，请重新选择');}});}});
-  }});
+   },fail:selectionFailure('照片选择失败，请检查相册或相机权限后重试')});
+   wx.chooseMessageFile({count:1,type:arrival?'file':'all',...(arrival?{extension:['jpg','jpeg','png']}:{}),success:r=>{if(!alive())return;const f=r.tempFiles[0];if(!f)return;if(arrival)return saveArrival(f.path,f.name);wx.saveFile({tempFilePath:f.path,success:r=>{if(alive())this.setFile(key,{name:f.name,path:r.savedFilePath});},fail:()=>{if(alive())this.fail('凭据保存失败，请重新选择');}});},
+    fail:selectionFailure('聊天文件选择失败，请从微信聊天重新选择')});
+  },fail:selectionFailure('未能打开凭据选取，请重试')});
  },
  useSampleFile(e){try{const key=e.currentTarget.dataset.sampleKey||e.currentTarget.dataset.key||'file',p=this.data.p,form=this.data.form,node=this.data.node,plan=this.data.plan,purpose={termsFile:'实际采购凭据',nodeFile:'节点验收更正凭据',siteFile:'现场记录更正凭据'}[key]||({prepare:'双方已签工程合同',start:'实际开工凭据',collection:'实际收款凭据',material:'实际到货凭据',node:'现场及验收凭据',delivery:'业主签收凭据',settlement:'结算确认凭据'}[this.data.view]||titles[this.data.view]+'办理凭据'),details=['工程阶段：'+titles[this.data.view],node?'施工节点：'+node.name+'（'+node.id+'）':'',form.date?'记录日期：'+form.date:'',form.total?'合同总额：'+form.total+'元':'',form.first?'开工款：'+form.first+'元':'',form.amount?'本次金额：'+form.amount+'元':'',form.transaction?'流水编号：'+form.transaction:'',form.receiver?'实际收款方：'+form.receiver:'',form.recipient?'签收人：'+form.recipient:'',plan?'材料计划：'+plan.id+' · '+plan.lines.map(line=>line.name).join('、'):'',form.note?'记录说明：'+form.note:''].filter(Boolean),sourceParty=form.receiver||form.recipient||X.context().name,confirmationParty=this.data.view==='delivery'?form.recipient:'',flowVersion=p.recordFlow?.version||1,version=['prepare','start','collection'].includes(this.data.view)?'工程合同V'+(p.recordFlow?.contract?.version||flowVersion):plan?'材料计划 '+plan.id:node?'施工计划V'+(p.plan?.version||flowVersion)+' · 节点'+node.id:p.drawingVersion||'工程资料V'+flowVersion;this.setFile(key,Files.reference({scope:'project',name:purpose+'参考凭据.pdf',customer:p.customer,customerId:p.sourceCustomerId,project:p.name,projectId:p.projectId||p.id,version,sourceParty,confirmationParty,purpose,details}));}catch(error){this.fail(error.message);}},
- setFile(key,file){if(this.data.view==='start'&&this.data.startSaveState)return;if(this.data.view==='node'&&key==='file')return this.appendNodeEvidence([file]);this.setData({['form.'+key]:file,['fileNames.'+key]:Files.displayFile(file).name});},
- setPhotos(key,files,multi){if(!files.length)return;if(multi)return this.appendNodeEvidence(files);this.setData({['form.'+key]:files[0],['fileNames.'+key]:Files.displayFile(files[0]).name});},
+ setFile(key,file){if(this.data.view==='start'&&this.data.startSaveState)return;if(this.data.view==='node'&&key==='file')return this.appendNodeEvidence([file]);this.setData({['form.'+key]:file,['fileNames.'+key]:Files.displayFile(file).name,error:''});},
+ setPhotos(key,files,multi){if(!files.length)return;if(multi)return this.appendNodeEvidence(files);this.setFile(key,files[0]);},
  appendNodeEvidence(files){
    if(this.data.view!=='node'||this.data.busy)return;
    const next=[...(this.data.form.files||[])];

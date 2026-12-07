@@ -105,7 +105,7 @@ Page({
     if (!this.canWrite() || this.data.saving || this.ticket) return;
     const valid = http.sessionGuard(), selected = this.data.selectedReship;
     const selection = this.__reshipPhoto = {};
-    const alive = () => this.canWrite() && valid() && this.data.selectedReship === selected && this.__reshipPhoto === selection;
+    const alive = () => valid() && this.data.selectedReship === selected && this.__reshipPhoto === selection && this.canWrite();
     wx.chooseMedia({ count: 1, mediaType: ['image'], success: async result => {
       const path = result.tempFiles[0]?.tempFilePath;
       if (!path || !alive()) return;
@@ -113,6 +113,12 @@ Page({
         await require('./entry').validatePhoto(path);
         if (alive() && !this.data.saving) this.setData({ photo:path, error:'' });
       } catch (error) { if (alive()) this.setData({ error:error.message || error.msg || '无法读取到货凭据' }); }
+    }, fail: error => {
+      if (!/cancel/i.test(error?.errMsg || '') && alive() && !this.data.saving) {
+        const message = '照片选择失败，请检查相册或相机权限后重试';
+        this.setData({ error: message });
+        wx.showToast({ title: message, icon: 'none' });
+      }
     } });
   },
   openQuality(e) {

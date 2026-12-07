@@ -17,7 +17,7 @@
     "check:business-migration": "node scripts/verify-content-pages.cjs && node --test scripts/verify-business-module-migration.cjs scripts/verify-studio-optimization.cjs scripts/verify-design-home-catalog.cjs scripts/verify-design-catalog.cjs scripts/verify-live-content-p1.cjs scripts/verify-live-design-p1.cjs scripts/verify-design-source-parity.cjs",
     "check:dependencies": "node --test scripts/verify-dependency-compatibility.cjs scripts/verify-schedule-import.cjs scripts/verify-legacy-admin-boundary.cjs && node scripts/verify-platform-loader.cjs",
     "check:finance-project-readonly": "node --test scripts/verify-finance-project-readonly.cjs",
-    "check:engineering-ledger-entry": "node --test scripts/verify-engineering-project-ledger-entry.cjs && node scripts/verify-idem-fingerprint.cjs",
+    "check:engineering-ledger-entry": "node --test scripts/verify-engineering-project-ledger-entry.cjs scripts/verify-engineering-file-picker.cjs && node scripts/verify-idem-fingerprint.cjs",
     "check:company-points": "node --test scripts/verify-company-points.cjs scripts/verify-profile-services.cjs && npm run check:store-map",
     "check:store-map": "node --test scripts/verify-store-map-v2.cjs",
     "check:profile-training": "node --test scripts/verify-profile-training-tasks.cjs scripts/verify-training-access.cjs",
