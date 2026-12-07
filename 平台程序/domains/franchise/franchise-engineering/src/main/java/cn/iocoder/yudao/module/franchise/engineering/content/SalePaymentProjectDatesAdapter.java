@@ -1,0 +1,59 @@
+package cn.iocoder.yudao.module.franchise.engineering.content;
+
+import cn.iocoder.yudao.module.franchise.api.SalePaymentProjectDatesPort;
+import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
+import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngPlanNodeMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+@Component
+public class SalePaymentProjectDatesAdapter implements SalePaymentProjectDatesPort {
+
+    private final JdbcTemplate jdbc;
+    private final FrEngPlanNodeMapper planNodes;
+
+    public SalePaymentProjectDatesAdapter(JdbcTemplate jdbc, FrEngPlanNodeMapper planNodes) {
+        this.jdbc = jdbc;
+        this.planNodes = planNodes;
+    }
+
+    @Override
+    public Map<Long, LocalDate> dueDates(long companyId, long contractId, List<Term> terms) {
+        // Prefer the frozen link. Where legacy handovers have no contract link, use the existing active contract
+        // lookup within the same company and customer. Multiple projects at the same priority are ambiguous.
+        var projects = jdbc.query("""
+                SELECT p.id, p.sale_contract_id IS NOT NULL AS linked
+                FROM fr_eng_project p
+                JOIN fr_sale_contract c ON c.company_id=p.company_id AND c.id=?
+                WHERE p.company_id=? AND c.status='SIGNED' AND NOT c.deleted
+                  AND p.parent_project_id IS NULL AND p.source_type<>'INCREMENT'
+                  AND (p.sale_contract_id=c.id AND (p.customer_id=c.customer_id OR p.customer_id IS NULL)
+                    OR p.sale_contract_id IS NULL AND p.source_type='HANDOVER' AND p.customer_id=c.customer_id
+                       AND c.id=""" + UnifiedStageAccountPort.PROJECT_CONTRACT + """
+                  )
+                ORDER BY linked DESC, p.id
+                LIMIT 2
+                """, (rs, index) -> new ProjectMatch(rs.getLong("id"), rs.getBoolean("linked")), contractId, companyId);
+        if (projects.isEmpty() || projects.size() == 2 && projects.get(0).linked() == projects.get(1).linked()) {
+            return Map.of();
+        }
+
+        var nodes = planNodes.selectByProject(companyId, projects.get(0).id());
+        Map<Long, LocalDate> result = new HashMap<>();
+        for (var term : terms) {
+            LocalDate due = EngPaymentDates.dueForSales(term, nodes);
+            if (due != null) {
+                result.put(term.stageId(), due);
+            }
+        }
+        return result;
+    }
+
+    private record ProjectMatch(long id, boolean linked) {
+    }
+}

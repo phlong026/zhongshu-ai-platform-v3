@@ -4,6 +4,7 @@ import cn.iocoder.yudao.module.franchise.sales.dal.SaleContractDO;
 import cn.iocoder.yudao.module.franchise.sales.dal.SaleContractMapper;
 import cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageMapper;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import cn.iocoder.yudao.module.platform.workflow.TodoItem;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,11 +33,11 @@ class SalesTodoProviderCoOwnerTest {
                 .setTotalCents(680000L).setStatus(SaleContractDO.STATUS_WAIT_SIGN)
                 .setCreateTime(OffsetDateTime.parse("2026-12-01T09:00:00Z"));
         when(contracts.selectList(ArgumentMatchers.<Wrapper<SaleContractDO>>any())).thenReturn(List.of(contract));
-        when(stages.selectOwingByOrg(900L)).thenReturn(List.of());
         when(jdbc.queryForList(ArgumentMatchers.anyString(), ArgumentMatchers.<Object[]>any()))
                 .thenReturn(List.of(Map.of("id", 77L, "name", "共同客户")));
 
-        SalesTodoProvider provider = new SalesTodoProvider(contracts, stages, jdbc);
+        SalesTodoProvider provider = new SalesTodoProvider(contracts, stages, jdbc,
+                mock(SystemDirectory.class), Optional.empty());
         PostSnapshot primary = new PostSnapshot(101L, 1001L, 900L, "store", "boss", null, false, Set.of());
         PostSnapshot coOwner = new PostSnapshot(102L, 1002L, 900L, "store", "boss", null, false, Set.of());
 

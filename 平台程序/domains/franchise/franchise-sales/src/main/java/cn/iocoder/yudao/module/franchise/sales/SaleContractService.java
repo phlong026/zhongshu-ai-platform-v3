@@ -923,7 +923,11 @@ public class SaleContractService {
     }
 
     static String displayLabel(SalePaymentStageDO stage) {
-        return stage.getLabel() == null || stage.getLabel().isBlank() ? stageLabel(stage.getStage()) : stage.getLabel();
+        return displayLabel(stage.getStage(), stage.getLabel());
+    }
+
+    public static String displayLabel(String stage, String label) {
+        return label == null || label.isBlank() ? stageLabel(stage) : label;
     }
 
     private long fingerprintOf(CollectCommand cmd) {

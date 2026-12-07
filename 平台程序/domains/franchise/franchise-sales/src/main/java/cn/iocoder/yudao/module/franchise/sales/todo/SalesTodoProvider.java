@@ -1,37 +1,65 @@
 package cn.iocoder.yudao.module.franchise.sales.todo;
 
-import cn.iocoder.yudao.module.franchise.sales.dal.*;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.franchise.api.SalePaymentProjectDatesPort;
 import cn.iocoder.yudao.module.franchise.org.FranchiseRoles;
+import cn.iocoder.yudao.module.franchise.sales.SaleContractService;
+import cn.iocoder.yudao.module.franchise.sales.SalesPermissions;
+import cn.iocoder.yudao.module.franchise.sales.dal.SaleContractDO;
+import cn.iocoder.yudao.module.franchise.sales.dal.SaleContractMapper;
+import cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageMapper;
+import cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageMapper.TodoCandidate;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import cn.iocoder.yudao.module.platform.workflow.TodoItem;
 import cn.iocoder.yudao.module.platform.workflow.TodoProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.module.franchise.sales.dal.SaleContractDO.STATUS_WAIT_SIGN;
 
 /**
- * 交易流待办投影（B9 任务，fr-sale: 前缀）：
- * contract-sign=write 岗（sales/sales-lead/boss）；stage-pending=collect 岗；
- * appPath 按岗位返回可访问路径（finance 系→finance-desk；sales 系/boss→交易流合同页，不放宽财务权限）。
- * 回款逾期提醒不建（蓝本无回款到期日，D25）。
+ * 合同待签与当日销售回款。财务到账核实由 CollectionDeclarationTodoProvider 提供。
  */
 @Component
 public class SalesTodoProvider implements TodoProvider {
 
     public static final String DOMAIN = "fr-sale";
-    private static final String FLOWS_PAGE = "/pages/admin/finance-desk/index?view=flows";
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
 
     private final SaleContractMapper contracts;
     private final SalePaymentStageMapper stages;
-    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final JdbcTemplate jdbc;
+    private final SystemDirectory directory;
+    private final Optional<SalePaymentProjectDatesPort> projectDates;
+    private final Clock clock;
 
-    public SalesTodoProvider(SaleContractMapper contracts, SalePaymentStageMapper stages, org.springframework.jdbc.core.JdbcTemplate jdbc) {
+    @Autowired
+    public SalesTodoProvider(SaleContractMapper contracts, SalePaymentStageMapper stages, JdbcTemplate jdbc,
+                             SystemDirectory directory, Optional<SalePaymentProjectDatesPort> projectDates) {
+        this(contracts, stages, jdbc, directory, projectDates, Clock.systemUTC());
+    }
+
+    SalesTodoProvider(SaleContractMapper contracts, SalePaymentStageMapper stages, JdbcTemplate jdbc,
+                      SystemDirectory directory, Optional<SalePaymentProjectDatesPort> projectDates, Clock clock) {
         this.contracts = contracts;
         this.stages = stages;
         this.jdbc = jdbc;
+        this.directory = directory;
+        this.projectDates = projectDates;
+        this.clock = clock;
     }
 
     @Override
@@ -41,51 +69,67 @@ public class SalesTodoProvider implements TodoProvider {
 
     @Override
     public List<TodoItem> list(PostSnapshot post) {
-        List<TodoItem> items = new ArrayList<>();
-        boolean isWritePost = FranchiseRoles.has(post, FranchiseRoles.SALES) || FranchiseRoles.isBoss(post);
-        boolean isCollectPost = isWritePost
-                || FranchiseRoles.FINANCE.equals(post.roleCode()) || FranchiseRoles.FINANCE_LEAD.equals(post.roleCode());
-        java.util.Map<Long,String> names = new java.util.HashMap<>();
-        if (isWritePost) jdbc.queryForList("SELECT id,name FROM fr_customer WHERE company_id=?", post.orgId())
-                .forEach(row -> names.put(((Number)row.get("id")).longValue(), String.valueOf(row.get("name"))));
-        if (isWritePost) {
-            contracts.selectList(new cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX<SaleContractDO>()
-                            .eq(SaleContractDO::getCompanyId, post.orgId())
-                            .eq(SaleContractDO::getStatus, STATUS_WAIT_SIGN))
-                    .forEach(c -> items.add(new TodoItem(DOMAIN, DOMAIN + ":contract-sign:" + c.getId(),
-                            "合同待签 · " + names.getOrDefault(c.getCustomerId(), "客户资料待补充"), "待签订", c.getTotalCents(), true, null,
-                            "/pages/workflow/index?view=contract&id=" + c.getCustomerId(), c.getCreateTime())));
+        if (!FranchiseRoles.has(post, FranchiseRoles.SALES) && !FranchiseRoles.isBoss(post)) {
+            return List.of();
         }
-        // 财务办理到账核实由 CollectionDeclarationTodoProvider 提供，未发生收款的合同阶段保留在应收查询。
-        if (isCollectPost && !java.util.Set.of(FranchiseRoles.FINANCE, FranchiseRoles.FINANCE_LEAD).contains(post.roleCode())) {
-            boolean financePost = FranchiseRoles.FINANCE.equals(post.roleCode())
-                    || FranchiseRoles.FINANCE_LEAD.equals(post.roleCode());
-            stages.selectOwingByOrg(post.orgId()).stream()
-                    .filter(s -> contracts.selectById(s.getContractId()) != null
-                            && cn.iocoder.yudao.module.franchise.sales.dal.SaleContractDO.STATUS_SIGNED
-                                    .equals(contracts.selectById(s.getContractId()).getStatus()))
-                    .forEach(s -> {
-                        String appPath = financePost
-                                ? FLOWS_PAGE
-                                : "/pages/workflow/index?view=contract&id=" + s.getCustomerId();
-                        items.add(new TodoItem(DOMAIN, DOMAIN + ":stage-pending:" + s.getId(),
-                                "回款待收 · " + (s.getLabel()==null || s.getLabel().isBlank()?stageLabel(s.getStage()):s.getLabel())
-                                        + " · " + names.getOrDefault(s.getCustomerId(), "客户资料待补充"),
-                                "待收款", s.getAmountCents(), true, null, appPath, s.getCreateTime()));
-                    });
+        List<TodoItem> items = new ArrayList<>();
+        Map<Long, String> names = new HashMap<>();
+        jdbc.queryForList("SELECT id,name FROM fr_customer WHERE company_id=?", post.orgId())
+                .forEach(row -> names.put(((Number) row.get("id")).longValue(), String.valueOf(row.get("name"))));
+        contracts.selectList(new LambdaQueryWrapperX<SaleContractDO>()
+                        .eq(SaleContractDO::getCompanyId, post.orgId())
+                        .eq(SaleContractDO::getStatus, STATUS_WAIT_SIGN))
+                .forEach(c -> items.add(new TodoItem(DOMAIN, DOMAIN + ":contract-sign:" + c.getId(),
+                        "合同待签 · " + names.getOrDefault(c.getCustomerId(), "客户资料待补充"),
+                        "待签订", c.getTotalCents(), true, null, contractPath(c.getCustomerId()), c.getCreateTime())));
+        if (FranchiseRoles.atStore(post) && directory.roleHasPermission(post.roleCode(), SalesPermissions.COLLECT)) {
+            items.addAll(todayPayments(post.orgId(), LocalDate.now(clock.withZone(BUSINESS_ZONE))));
         }
         return items;
     }
-    /** M06-T04 三期显示文案 */
-    private static String stageLabel(String stage) {
-        return switch (stage) {
-            case "SIGN_AFTER" -> "签约后";
-            case "BASE_DONE" -> "基础完成后";
-            case "CAP_DONE" -> "封顶后";
-            case "first" -> "首款";
-            case "tail" -> "尾款";
-            default -> stage;
+
+    private List<TodoItem> todayPayments(long companyId, LocalDate today) {
+        var byContract = stages.selectOwingForTodo(companyId).stream().collect(
+                Collectors.groupingBy(TodoCandidate::contractId, LinkedHashMap::new, Collectors.toList()));
+        List<TodoItem> items = new ArrayList<>();
+        byContract.forEach((contractId, candidates) -> {
+            var terms = candidates.stream().filter(SalesTodoProvider::usesProjectDate)
+                    .map(s -> new SalePaymentProjectDatesPort.Term(s.id(), s.stage(), s.triggerType(), s.triggerNodeIndex()))
+                    .toList();
+            Map<Long, LocalDate> engineeringDates = terms.isEmpty() ? Map.of()
+                    : projectDates.map(port -> port.dueDates(companyId, contractId, terms)).orElseGet(Map::of);
+            // Mapper order is contract sequence, then stage ID. Elect a stage only after testing its own due date.
+            candidates.stream().filter(s -> today.equals(dueDate(s, engineeringDates)))
+                    .findFirst().ifPresent(s -> items.add(new TodoItem(DOMAIN, DOMAIN + ":stage-pending:" + s.id(),
+                            "回款待收 · " + SaleContractService.displayLabel(s.stage(), s.label()) + " · " + s.customerName(),
+                            "待收款", s.remainingCents(), true, null, contractPath(s.customerId()), s.createTime())));
+        });
+        return items;
+    }
+
+    private static boolean usesProjectDate(TodoCandidate stage) {
+        return switch (stage.triggerType()) {
+            case "BEFORE_START" -> !legacySigningStage(stage);
+            case "NODE_COMPLETED", "ON_FINISH", "LEGACY_BASE_DONE", "LEGACY_TOPPING" -> true;
+            default -> false;
         };
+    }
+
+    private static LocalDate dueDate(TodoCandidate stage, Map<Long, LocalDate> engineeringDates) {
+        return switch (stage.triggerType()) {
+            case "ON_SIGN" -> stage.signedDate();
+            case "BEFORE_START" -> legacySigningStage(stage) ? stage.signedDate() : engineeringDates.get(stage.id());
+            case "DATE", "MANUAL" -> stage.dueDate();
+            default -> engineeringDates.get(stage.id());
+        };
+    }
+
+    private static boolean legacySigningStage(TodoCandidate stage) {
+        return "LEGACY".equals(stage.paymentPlanMode()) && ("SIGN_AFTER".equals(stage.stage()) || "first".equals(stage.stage()));
+    }
+
+    private static String contractPath(long customerId) {
+        return "/pages/workflow/index?view=contract&id=" + customerId;
     }
 
 }
