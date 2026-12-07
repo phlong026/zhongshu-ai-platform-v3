@@ -55,7 +55,11 @@ test('缺件时先选择工程对接人；按缺项补录回原页后保留人�
   const entryWxml = fs.readFileSync(path.join(root, 'miniprogram/pages/external-handover/index.wxml'), 'utf8');
   assert.match(entryWxml, /is="direct-handover"[^>]*data="[^"]*\bdirectReceiverOptions\b/, '原生模板须接收包含“请选择”的候选名单');
   assert.match(entryWxml, /is="direct-handover"[^>]*data="[^"]*\breceiverError\b/, '原生模板须接收名单的加载错误');
-  assert.ok(h.controls().find(n=>n.attrs?.bindchange==='directPickReceiver'));
+  const picker=h.controls().find(n=>n.attrs?.bindchange==='directPickReceiver');
+  const receiverRow=picker?.children.find(node=>node.attrs?.class?.split(' ').includes('direct-receiver'));
+  assert.ok(receiverRow, '原生 picker 必须直接包含整行，避免全行伪元素拦截点按');
+  assert.ok(receiverRow.children.some(node=>node.tag==='text' && node.children.some(child=>child.text?.includes('工程对接人'))));
+  assert.ok(receiverRow.children.some(node=>node.attrs?.class?.includes('zs-select-trigger') && node.children.some(child=>child.text?.includes('请选择'))));
   assert.match(h.page.data.direct.designFiles[0].sourceLabel,/03 户型选择 · 设计二稿/);
   const rendered=h.controls().map(n=>n.text||'').join(' ');
   assert.ok(rendered.indexOf('工程对接人')<rendered.indexOf('待补资料'));
