@@ -43,13 +43,13 @@ function harness(options = {}) {
   const mocks = {
     '../../../api/http': http, '../../../api/auth': { currentApiPost: () => post },
     '../../../utils/contract-upload': { run: (...args) => h.upload(...args) },
-    '../../contract-documents/api': { download: (...args) => { h.tickets.push(args); return h.ticket(...args); } },
     '../../../utils/b-asset-download': { downloadTicketFile: options => h.download(options) },
     '../../../utils/customer-journey-return': { returnToHandover: id => h.navigations.push({handover:id}) },
     '../../../utils/api-scope': () => JSON.stringify([generation, post?.postId, post?.orgId]),
     '../../../utils/page-navigation': { open: url => h.navigations.push({ url }), back: options => h.navigations.push({ back: options }) },
     '../../../utils/platform-crm': { commandKey: prefix => prefix + '-' + ++key }, './api': api
   };
+  api.downloadEvidence = (...args) => { h.tickets.push(args); return h.ticket(...args); };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), { Page: value => definition = value,
     require: name => name in mocks ? mocks[name] : real(name), console,
     getCurrentPages: () => options.stack || [],

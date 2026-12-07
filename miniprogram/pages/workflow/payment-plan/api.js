@@ -10,6 +10,7 @@ module.exports = {
   versions: id => http.get(path(id) + '/versions'),
   save: (id, body, key) => http.post(path(id), body, { 'Idempotency-Key': key }),
   sign: (id, body, key) => sales.contracts.sign(id, body, key),
+  downloadEvidence: (id, assetId) => sales.contracts.downloadEvidence(id, assetId),
   create: (body, key) => sales.contracts.create(body, key),
   prepare: async customerId => {
     const [contracts, requirements, quotes, draft] = await Promise.all([

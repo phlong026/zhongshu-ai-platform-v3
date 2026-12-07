@@ -313,7 +313,7 @@ Page({
           .catch(() => { throw Error('本机原件已无法读取，请重新选择合同文件'); });
       } else if (request.contractId && this.data.context?.contractId === request.contractId
           && this.data.context.customerId === request.customerId && this.data.context.assetId === assetId) {
-        const ticket = await require('../../contract-documents/api').download(request.contractId, assetId);
+        const ticket = await api.downloadEvidence(request.contractId, assetId);
         if (!alive()) return;
         const file = await require('../../../utils/b-asset-download').downloadTicketFile({ http, downloadUrl: ticket.downloadUrl, alive, label: '合同文件' });
         path = file.tempFilePath; mimeType = file.contentType;

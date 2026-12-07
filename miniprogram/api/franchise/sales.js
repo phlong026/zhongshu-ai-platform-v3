@@ -34,6 +34,8 @@ const contracts = {
   list: (customerId) => http.get('/franchise/sales/contracts', { customerId }),
   /** 签订 {signedDate?, assetId?, revision} → {status:'SIGNED'} */
   sign: (contractId, data, key) => http.post('/franchise/sales/contracts/' + contractId + '/sign', data, idem(key, 'sign')),
+  downloadEvidence: (contractId, assetId) => http.post('/franchise/sales/contracts/' + encodeURIComponent(contractId)
+    + '/assets/' + encodeURIComponent(assetId) + '/download-tickets'),
   /** 作废（PENDING 计划软删，PAID 不动）{reason?, revision} */
   void: (contractId, data, key) => http.post('/franchise/sales/contracts/' + contractId + '/void', data, idem(key, 'void'))
 };
