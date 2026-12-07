@@ -60,9 +60,35 @@ Page({
     wx.onKeyboardHeightChange?.(this._keyboardListener);
     // 从客户工作区的“暂缓 / 标记流失 / 恢复”进入：流程读回来后自动打开对应弹层。
     this.__entryStatus = ['lost', 'paused', 'resume'].includes(options.status) ? options.status : ''; this._drafts = {}; this._localFiles = {}; },
-  onShow() { this._visible = true; return this.load(); },
-  onHide() { this._visible = false; this._slotPicker = null; this._previewRequest = null; this._correctionRead = null; this._handoverRequest = null; this._request = null; this._historyRequest = null; this._quoteRequest = null; },
-  onUnload() { wx.offKeyboardHeightChange?.(this._keyboardListener); this.__statusCommand = null; this._disposed = true; this.onHide(); this._drafts = {}; this._pendingFile = null; this._localFiles = {}; },
+  onShow() {
+    this._visible = true;
+    const picker = this._slotPicker;
+    const request = this.load();
+    if (!picker?.waitForReturn) return request;
+    const resume = picker.resume = {};
+    return request.then(fresh => {
+      if (this._slotPicker !== picker || picker.resume !== resume || !this._visible) return;
+      if (!fresh) {
+        this._slotPicker = null;
+        if (!this.data.error) this.setData({ error: '未能核对当前步骤，请刷新后重新选择文件' });
+        return;
+      }
+      picker.waitForReturn = false;
+      return this.finishSlotPicker(picker);
+    });
+  },
+  onHide() {
+    this._visible = false;
+    const picker = this._slotPicker;
+    if (picker) {
+      // Opening native file pickers may hide this page without a Mini Program route change.
+      if (this.slotPickerMoved(picker)) this._slotPicker = null;
+      else { picker.waitForReturn = true; picker.resume = null; }
+    }
+    this._previewRequest = null; this._correctionRead = null; this._handoverRequest = null;
+    this._request = null; this._historyRequest = null; this._quoteRequest = null;
+  },
+  onUnload() { wx.offKeyboardHeightChange?.(this._keyboardListener); this.__statusCommand = null; this._disposed = true; this._slotPicker = null; this.onHide(); this._drafts = {}; this._pendingFile = null; this._localFiles = {}; },
   clear(error = '') {
     this._correctionRead = null; this._visitEntry = null; this._handoverRequest = null; this._initialHandoverLanding = false;
     this.__statusCommand = null;
@@ -96,6 +122,7 @@ Page({
       this.applyWorkflow(result, { replace: options.replace === true });
       if (this.__entryStatus) { const kind = this.__entryStatus; this.__entryStatus = ''; this.openStatus({ currentTarget: { dataset: { kind } } }); }
       if (showHistory) { this.setData({ showHistory: true }); this.loadHistory(true); }
+      return true;
     } catch (error) {
       if (!this.current(request)) return;
       if (accessRevoked(error)) this.clear(model.errorText(error));
@@ -633,24 +660,41 @@ Page({
     const slot = model.SLOTS[event.currentTarget.dataset.slot];
     if (!this.canPickSlot(slot)) return;
     if (this.data.quoteDialog === 'upload') this.closeQuoteDialog();
-    const picker = this._slotPicker = { scope: this._scope, customerId: this.customerId, revision: this._formRevision };
-    const take = () => {
-      if (this._slotPicker !== picker) return false;
-      this._slotPicker = null;
-      return this.alive(picker.scope) && this.canPickSlot(slot) && this.customerId === picker.customerId
-        && this._formRevision === picker.revision && this.data.workflow.revision === picker.revision;
+    const picker = this._slotPicker = {
+      scope:this._scope, customerId:this.customerId, revision:this._formRevision, slot, photo,
+      page:this.slotPickerPage()
+    };
+    const receive = result => {
+      if (this._slotPicker !== picker || picker.result) return;
+      if (this.slotPickerMoved(picker) || !this.alive(picker.scope) || this.customerId !== picker.customerId || this.selectedCode !== slot.code) {
+        this._slotPicker = null;
+        return;
+      }
+      if (!result.file && !result.error) { this._slotPicker = null; return; }
+      picker.result = result;
+      return this.finishSlotPicker(picker);
     };
     const options = { count: 1,
-      success: response => {
-        if (take() && response.tempFiles?.[0]) return this.startUpload(response.tempFiles[0], slot);
-      },
-      fail: error => {
-        if (take() && !/cancel/i.test(error?.errMsg || '')) {
-          this.setData({ error: photo ? '相册选图失败，请重新选择' : '微信会话选文件失败，请重新选择' });
-        }
-      } };
+      success: response => receive({ file: response.tempFiles?.[0] }),
+      fail: error => receive({ error: !/cancel/i.test(error?.errMsg || '') }) };
     if (photo) return wx.chooseMedia({ ...options, mediaType: ['image'], sourceType: ['album'] });
     return wx.chooseMessageFile({ ...options, type: 'file', extension: ['pdf', 'jpg', 'jpeg', 'png'] });
+  },
+  slotPickerPage() { return typeof getCurrentPages === 'function' ? getCurrentPages().slice(-1)[0] : null; },
+  slotPickerMoved(picker) {
+    const page = this.slotPickerPage();
+    return picker.page && page && page !== picker.page;
+  },
+  finishSlotPicker(picker) {
+    if (this._slotPicker !== picker || !picker.result || !this._visible || picker.waitForReturn) return;
+    this._slotPicker = null;
+    if (this.slotPickerMoved(picker) || !this.alive(picker.scope) || this.customerId !== picker.customerId || this.selectedCode !== picker.slot.code) return;
+    if (!this.canPickSlot(picker.slot) || this._formRevision !== picker.revision || this.data.workflow.revision !== picker.revision) {
+      if (!this.data.error) this.setData({ error: '当前步骤已变化，请核对后重新选择文件' });
+      return;
+    }
+    if (picker.result.file) return this.startUpload(picker.result.file, picker.slot);
+    this.setData({ error: picker.photo ? '相册选图失败，请重新选择' : '微信会话选文件失败，请重新选择' });
   },
   startUpload(file, slot = null) {
     if (!this.editable() || this._pendingFile) return;
