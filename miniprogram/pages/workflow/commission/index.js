@@ -33,7 +33,14 @@ Page({
     if (this.historyOnly) view = 'progress';
     this.view = view; this.initialized = false; // 加载统一由 onShow→refresh 触发，避免冷启动重复请求
   },
-  onShow() { if (require('./external-entry')(this)) return; return this.refresh(false); },
+  async onShow() {
+    // The native chooser can return before onShow. Do not snapshot an older form mid-upload.
+    if (this.__fileUpload) await this.__fileUpload;
+    if (this.disposed || require('./external-entry')(this)) return;
+    const request = this.__fileShowRefresh = this.refresh(false);
+    try { return await request; }
+    finally { if (this.__fileShowRefresh === request) this.__fileShowRefresh = null; }
+  },
   onUnload() { this.disposed = true; },
   /** 在线岗位：无 token 或无后端岗位时页面整体进入登录引导错误态 */
   post() { try { return http.token() ? auth.currentApiPost() : null; } catch (e) { return null; } },
@@ -268,14 +275,34 @@ Page({
     const selection = this.__fileSelection = {};
     const alive = () => session() && !this.disposed && this.view === view && this.id === id && this.__fileSelection === selection;
     const upload = async file => {
-      if (!file?.path || !alive() || !canChoose() || this.data.busy) return;
-      this.setData({ busy: true, error: '' });
-      try {
-        const uploaded = await require('../../../utils/commission-assets').upload(file, 'CONTRACT_ATTACHMENT', alive);
-        if (alive()) this.setData({ ['form.' + key]: uploaded, busy: false, error: '' });
-      } catch (err) {
-        if (alive()) this.setData({ busy: false, error: Presentation.errorMessage(err) });
+      if (!file?.path || !alive()) return;
+      // The native chooser can also return during onShow. Retain only this same selection until rechecked.
+      let checked;
+      while (this.__fileShowRefresh && this.__fileShowRefresh !== checked) {
+        checked = this.__fileShowRefresh;
+        try { await checked; }
+        catch (_) {
+          if (alive()) this.setData({ error: '未能核对当前委托，请刷新后重新选择附件' });
+          return;
+        }
+        if (!alive()) return;
       }
+      if (!canChoose()) {
+        if (!this.data.error) this.setData({ error: '当前委托不可添加附件，请核对后重试' });
+        return;
+      }
+      if (this.data.busy) return;
+      this.setData({ busy: true, error: '' });
+      const request = this.__fileUpload = (async () => {
+        try {
+          const uploaded = await require('../../../utils/commission-assets').upload(file, 'CONTRACT_ATTACHMENT', alive);
+          if (alive()) this.setData({ ['form.' + key]: uploaded, busy: false, error: '' });
+        } catch (err) {
+          if (alive()) this.setData({ busy: false, error: Presentation.errorMessage(err) });
+        }
+      })();
+      try { await request; }
+      finally { if (this.__fileUpload === request) this.__fileUpload = null; }
     };
     const fail = message => err => {
       if (alive() && !/cancel/i.test(err?.errMsg || '')) this.setData({ error: message });

@@ -128,6 +128,84 @@ test('总部下发的仍可移交旧委托只给客户确认凭据提供实际�
   assert.equal(h.page.data.form.reviewFile.slot,'REVIEW');
 });
 
+function deferredFileStep() {
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  return {waiting, release};
+}
+
+async function returningFileFixture(upload) {
+  const id = '90071992547409972', native = {};
+  const h = fixture('sales', true, {
+    wx: { showActionSheet: value => native.sheet = value, chooseMedia: value => native.camera = value },
+    modules: { '../../../utils/commission-assets': { upload } }
+  });
+  const detail = {
+    commission: {id, customerId:'92', workflowMode:'LEGACY',status:'DISPATCHED',dispatchSeq:1,submissionVersion:1},
+    submissions:[{version:1}], progress:[],
+    dispatches:[{dispatchSeq:1,submissionVersion:1,resultAssetId:'801',drawingAssetId:'802',reviewAssetId:'803'}],
+    allowedActions:['packet-submit']
+  };
+  const receivers = [{userId:'93',roleCode:'engineer',name:'隔离工程'}];
+  h.reply(url => url.endsWith('/handover-receivers') ? receivers : detail);
+  await h.open({view:'handover',commissionId:id});
+  h.page.chooseFile({currentTarget:{dataset:{key:'confirmationFile'}}});
+  native.sheet.success({tapIndex:1});
+  assert.ok(native.camera);
+  return {h, detail, receivers, select: () => native.camera.success({tempFiles:[{tempFilePath:'/isolated-camera.jpg',size:20}]})};
+}
+
+test('相机返回时先刷新，同一原单确认后仅上传一次',async()=>{
+  let uploads=0;
+  const {h,detail,receivers,select}=await returningFileFixture(async file=>{
+    uploads++;
+    assert.equal(file.path,'/isolated-camera.jpg');
+    return {assetId:'901',name:'隔离确认照片.jpg'};
+  });
+  const read=deferredFileStep();
+  h.reply(url=>url.endsWith('/handover-receivers')?receivers:read.waiting);
+  const refreshing=h.page.onShow(), selected=select();
+  assert.equal(h.page.data.platformStatus,'loading');
+  assert.equal(uploads,0);
+  read.release(detail);
+  await Promise.all([refreshing,selected]);
+  assert.equal(uploads,1);
+  assert.equal(h.page.data.form.confirmationFile.assetId,'901');
+});
+
+test('照片先返回后刷新，不用刷新前的表单覆盖已验收附件',async()=>{
+  const upload=deferredFileStep(), receiversRead=deferredFileStep();
+  const {h,detail,select}=await returningFileFixture(()=>upload.waiting);
+  const before=h.calls.length;
+  h.reply(url=>url.endsWith('/handover-receivers')?receiversRead.waiting:detail);
+  const selected=select(), refreshing=h.page.onShow();
+  await new Promise(resolve=>setImmediate(resolve));
+  const readsDuringUpload=h.calls.length-before;
+  upload.release({assetId:'902',name:'隔离确认照片.jpg'});
+  await selected;
+  receiversRead.release([{userId:'93',roleCode:'engineer',name:'隔离工程'}]);
+  await refreshing;
+  assert.equal(readsDuringUpload,0);
+  assert.equal(h.page.data.form.confirmationFile.assetId,'902');
+});
+
+test('等原单刷新期间失去办理权限、换岗或离开，旧照片不会上传',async()=>{
+  for(const reason of ['permission','identity','leave']){
+    let uploads=0;
+    const {h,detail,select}=await returningFileFixture(async()=>{uploads++;});
+    const read=deferredFileStep();
+    h.reply(()=>read.waiting);
+    const refreshing=h.page.onShow(), selected=select();
+    if(reason==='identity')h.login();
+    if(reason==='leave')h.page.onUnload();
+    read.release({...detail,allowedActions:[]});
+    await Promise.all([refreshing,selected]);
+    assert.equal(uploads,0,reason);
+    assert.equal(h.page.data.form.confirmationFile?.assetId,undefined,reason);
+    if(reason==='permission')assert.match(h.page.data.error,/不能添加|不可添加/);
+  }
+});
+
 for(const role of ['sales','sales-lead','boss'])test(role+' customer links open quotation while existing commission links keep their records',async()=>{
   for(const options of [{view:'submit',customerId:'90071992547409971'}, {view:'submit',id:'90071992547409971'}, {view:'submit',commissionId:'90071992547409972'}]){
     const h=fixture(role);await h.open(options);
