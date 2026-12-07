@@ -7,7 +7,7 @@ const area = path.join(__dirname,'../miniprogram/pages/customer-flow');
 const original = (assetId,stepCode,source,title,allowedSlots) => ({assetId,stepCode,source,title,allowedSlots,versionLabel:'V1'});
 const design = original('900719925474099999','HOUSE_SELECTION','SCHEME_FILE','乡墅方案.pdf',['designFile']);
 const survey = original('320','MEASUREMENT','MEASUREMENT_FILE','实测附件.pdf',['designFile','quoteFile']);
-const quote = original('321','QUOTATION','SUPPLEMENT','正式预算.pdf',['designFile','quoteFile']);
+const quote = original('321','QUOTATION','QUOTE_FILE','正式预算.pdf',['quoteFile']);
 const event = dataset => ({currentTarget:{dataset}});
 
 function setup(items=[design,survey,quote]) {
@@ -73,7 +73,9 @@ test('已有原件按页读取，续页失败后可重试并保留已加载的�
   h.read=async()=>{throw Error('暂时无法读取');};
   await p.moreQuoteOriginals();
   assert.match(p.data.quoteOriginalError,/暂时无法读取/);
-  assert.equal(p.data.quoteOriginalCounts.designFile,1);
+  h.open('designFile');
+  assert.equal(p.data.quoteOriginalItems[0].assetId,design.assetId);
+  h.open('quoteFile');
   h.read=read;
   await p.moreQuoteOriginals();
   assert.equal(p.data.quoteOriginalHasMore,false);
@@ -84,9 +86,10 @@ test('已有原件按页读取，续页失败后可重试并保留已加载的�
 test('已有附件的角色、同一原件两用、外部定制凭据和伪造文件编号均受限制',async()=>{
   const h=setup([survey,design,
     original('27','HOUSE_SELECTION','EXTERNAL_CUSTOM','方向沟通.jpg',['designFile']),
-    original('28','MEASUREMENT','SCHEME_FILE','错误来源.pdf',['designFile'])]),p=h.page;
+    original('28','MEASUREMENT','SCHEME_FILE','错误来源.pdf',['designFile']),
+    original('29','QUOTATION','SUPPLEMENT','附加资料.pdf',['designFile','quoteFile'])]),p=h.page;
   await p.loadQuoteOriginals();h.open('designFile');
-  for (const id of ['27','28','999']) h.assign(id);
+  for (const id of ['27','28','29','999']) h.assign(id);
   assert.equal(h.savedForms.length,0);
   h.assign(survey.assetId);h.open('quoteFile');h.assign(survey.assetId);
   assert.equal(h.savedForms.length,1);assert.match(p.data.quoteOriginalMessage,/不同原件/);
@@ -102,10 +105,26 @@ test('旧服务和只读历史不请求候选，重新填写可选择；切客�
   p.data.step.canWrite=true;p.data.step.status='COMPLETED';p.data.correcting=true;
   let release;h.read=()=>new Promise(resolve=>release=resolve);
   const old=p.loadQuoteOriginals();p.customerId='43';release({customerId:'42',items:[survey]});await old;
-  assert.equal(p.data.quoteOriginalItems.length,0);assert.equal(p.data.quoteOriginalCounts.designFile,0);
+  assert.equal(p.data.quoteOriginalItems.length,0);
   p.customerId='42';delete h.read;await p.loadQuoteOriginals();h.open('quoteFile');
   let allow;h.download=()=>new Promise(resolve=>allow=resolve);
   const viewing=p.previewQuoteOriginal(event({id:survey.assetId}));await new Promise(resolve=>setImmediate(resolve));
   p._scope='other-user';allow({tempFilePath:'/inactive.pdf',contentType:'application/pdf'});await viewing;
   assert.equal(h.previews.length,0);h.assign(survey.assetId);assert.equal(h.savedForms.length,0);
+});
+
+test('点击已有文件才读取，失败可原地重试，成功的空列表有单独提示',async()=>{
+  const h=setup([]),p=h.page;
+  h.read=async()=>{throw Error('系统异常（编号 test-1234）');};
+  assert.equal(h.urls.length,0);
+  await h.open('designFile');
+  assert.equal(h.urls.length,1);
+  assert.ok(h.controls().some(n=>n.text?.includes('已有文件读取失败')));
+  assert.ok(!h.controls().some(n=>n.text?.includes('暂无可选原件')));
+  const retry=h.controls().find(n=>n.attrs?.bindtap==='loadQuoteOriginals');
+  delete h.read;
+  await p[retry.attrs.bindtap]();
+  assert.equal(h.urls.length,2);
+  assert.equal(p.data.quoteOriginalError,'');
+  assert.ok(h.controls().some(n=>n.text?.includes('暂无可选原件')));
 });
