@@ -84,7 +84,7 @@ public class CustomerWorkflowService {
         return reads.recordsAuthorized(CustomerWorkflowReadService.tenant(), customer.getCompanyId(), customerId, pageNo, pageSize);
     }
 
-    @Transactional(readOnly=true)
+    // Asset authorization resolves the organization account in its own locking transaction.
     public QuotationFileCandidates quotationFileCandidates(PostSnapshot post,long customerId,int pageNo,int pageSize) {
         var customer=customers.requireWritable(post,customerId);
         long tenant=CustomerWorkflowReadService.tenant();

@@ -6,8 +6,8 @@ public interface ObjectStoragePort {
     /** 客户端直传地址（真实 COS 为预签名 PUT URL；本地适配器返回内部标记地址） */
     String presignUploadUrl(String objectKey, long ttlSeconds);
 
-    /** 对象是否存在且大小一致 */
-    boolean existsWithSize(String objectKey, long expectedSize);
+    /** 比较已存在对象的大小。对象不存在时抛出 NOT_FOUND。 */
+    boolean hasSize(String objectKey, long expectedSize);
 
     /** 读取对象内容（校验/消毒用；调用方负责关闭流） */
     java.io.InputStream getObject(String objectKey);

@@ -13,6 +13,7 @@ import cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort;
 import cn.iocoder.yudao.module.franchise.asset.AssetContentScanner;
 import cn.iocoder.yudao.module.franchise.asset.LocalAssetService;
 import cn.iocoder.yudao.module.franchise.asset.ObjectStoragePort;
+import cn.iocoder.yudao.module.franchise.asset.ObjectStorageException;
 import cn.iocoder.yudao.module.franchise.crm.workflow.CustomerWorkflowAssetPolicy;
 import cn.iocoder.yudao.module.franchise.crm.workflow.CustomerWorkflowReadService;
 import cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService;
@@ -73,7 +74,11 @@ class HeadquartersExternalEntrustIntegrationTest extends PlatformPgIntegrationTe
         final Map<String,byte[]> values=new ConcurrentHashMap<>();
         Runnable beforeRead;
         public String presignUploadUrl(String key,long ttl) { return "local://"+key; }
-        public boolean existsWithSize(String key,long size) { return values.containsKey(key)&&values.get(key).length==size; }
+        public boolean hasSize(String key, long size) {
+            byte[] bytes = values.get(key);
+            if (bytes == null) throw new ObjectStorageException(ObjectStorageException.Reason.NOT_FOUND, key, "head");
+            return bytes.length == size;
+        }
         public InputStream getObject(String key) { if(beforeRead!=null)beforeRead.run();return new ByteArrayInputStream(values.get(key)); }
         public void putObject(String key,Path file) { try {values.put(key,Files.readAllBytes(file));}catch(Exception failure){throw new IllegalStateException(failure);} }
         public String presignDownloadUrl(String key,long ttl) { throw new AssertionError("HQ must not issue a transferable external URL"); }

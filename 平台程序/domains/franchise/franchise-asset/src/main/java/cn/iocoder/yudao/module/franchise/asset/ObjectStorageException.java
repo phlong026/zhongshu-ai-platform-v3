@@ -5,7 +5,7 @@ public class ObjectStorageException extends IllegalStateException {
 
     /** 失败根因分类（T13-11：区分 404/权限拒绝/超时，不将所有错误当不存在）。 */
     public enum Reason {
-        /** 对象确不存在（S3 404 / NoSuchKey）——existsWithSize 对此返回 false，getObject 对此抛出。 */
+        /** 对象确不存在（S3 404 / NoSuchKey）。 */
         NOT_FOUND,
         /** 权限拒绝（S3 403 / AccessDenied）——服务端凭据无权访问，属配置/权限问题，绝非「不存在」。 */
         ACCESS_DENIED,

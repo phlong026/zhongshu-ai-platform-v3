@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.franchise.asset;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
 import cn.iocoder.yudao.module.franchise.api.EngineeringPort;
@@ -50,6 +51,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.io.ByteArrayInputStream;
@@ -110,7 +112,12 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
         @Bean cn.iocoder.yudao.module.franchise.api.AssetEvidenceQueryPort workflowEvidence(JdbcTemplate jdbc) {
             return new AssetEvidenceQueryAdapter(jdbc);
         }
-        @Bean StoreServiceAccountPort accounts() { return org -> org + 1_000_000L; }
+        @Bean StoreServiceAccountPort accounts(JdbcTemplate jdbc, PlatformTransactionManager transactions) {
+            var transaction = new TransactionTemplate(transactions);
+            // The production account resolver takes row locks in a REQUIRED transaction.
+            return org -> transaction.execute(status ->
+                    jdbc.queryForObject("SELECT id FROM system_dept WHERE id=? FOR SHARE", Long.class, org) + 1_000_000L);
+        }
         @Bean MemoryStorage storage() { return new MemoryStorage(); }
         @Bean LocalAssetService assets(DataSource data, PlatformTransactionManager transactions, MemoryStorage storage,
                                        CurrentPost posts, StoreServiceAccountPort accounts, CustomerWorkflowAssetPolicy policy) {
@@ -122,7 +129,11 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
         final Map<String, byte[]> values = new ConcurrentHashMap<>();
         volatile Runnable beforeRead;
         public String presignUploadUrl(String key, long ttl) { return "local://" + key; }
-        public boolean existsWithSize(String key, long size) { return values.containsKey(key) && values.get(key).length == size; }
+        public boolean hasSize(String key, long size) {
+            byte[] bytes = values.get(key);
+            if (bytes == null) throw new ObjectStorageException(ObjectStorageException.Reason.NOT_FOUND, key, "head");
+            return bytes.length == size;
+        }
         public java.io.InputStream getObject(String key) {
             Runnable callback = beforeRead; beforeRead = null; if (callback != null) callback.run();
             return new ByteArrayInputStream(java.util.Objects.requireNonNull(values.get(key)));
@@ -145,6 +156,32 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
         TenantContextHolder.setTenantId(tenant); currentPost.use(sales); storage.beforeRead = null;
     }
     @AfterEach void clearTenant() { storage.beforeRead = null; TenantContextHolder.clear(); }
+
+    @Test void quotationCandidatesAllowAccountLocksWhenAnOriginalExists() throws Exception {
+        long id = customer();
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+                new CustomerWorkflowController(workflow, currentPost)).build();
+        String path = "/franchise/customers/" + id + "/workflow/quotation-file-candidates";
+        var empty = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
+                .andReturn().getResponse();
+        assertThat(empty.getStatus()).isEqualTo(200);
+        var emptyItems = JsonUtils.parseTree(empty.getContentAsString()).at("/data/items");
+        assertThat(emptyItems.isArray()).isTrue();
+        assertThat(emptyItems).isEmpty();
+
+        String assetId = Long.toString(upload(PDF, "application/pdf"));
+        supplements.append(sales, id, "MEASUREMENT", new CustomerWorkflowSupplementService.Input("可复用原件",
+                List.of(new CustomerWorkflowModel.Attachment(assetId, "测量原件.pdf"))), "quotation-candidate");
+
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
+                .andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        var body = JsonUtils.parseTree(response.getContentAsString());
+        assertThat(body.path("code").asInt(-1)).isZero();
+        assertThat(body.at("/data/items/0/assetId").asText()).isEqualTo(assetId);
+        assertThat(body.at("/data/items/0/source").asText()).isEqualTo("SUPPLEMENT");
+        assertThat(body.at("/data/hasMore").asBoolean(true)).isFalse();
+    }
 
     @Test void optionalMaterialsHaveTheirOwnHttpCollectionForEveryStep() throws Exception {
         long id=customer();

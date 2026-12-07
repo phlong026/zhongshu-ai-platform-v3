@@ -255,11 +255,12 @@ public class LocalAssetService implements AssetAccessPort {
         boolean normalize = image || media;
         long outputLimit = normalize ? MAX_BYTES.get(original.type()) : 0;
         boolean heif = Set.of("image/heic", "image/heif", "image/avif").contains(original.mime());
+        boolean checkingUpload = true;
         try (var reservation=spool.reserve(original.size()+outputLimit*(heif ? 2 : 1)+(media ? 4L << 20 : 0));
              var raw=reservation.file(); var sanitized=normalize ? reservation.file() : null) {
             String rejection = null;
             AssetUploadFile.Integrity verified = null;
-            if (!storage.existsWithSize(original.uploadKey(), original.size())) rejection = "SIZE_MISMATCH";
+            if (!storage.hasSize(original.uploadKey(), original.size())) rejection = "SIZE_MISMATCH";
             if (rejection == null) {
                 try (var input = storage.getObject(original.uploadKey())) {
                     verified = raw.copy(input, original.size());
@@ -267,6 +268,7 @@ public class LocalAssetService implements AssetAccessPort {
                 if (verified.size() != original.size()) rejection = "SIZE_MISMATCH";
                 else if (!original.sha().equals(verified.sha())) rejection = "SHA256_MISMATCH";
             }
+            checkingUpload = false;
             if (rejection == null) rejection = media
                     ? mediaNormalizer.normalize(original.mime(), raw.path, sanitized.path, outputLimit, scanner)
                     : scanner.scan(original.mime(), raw.path, image ? sanitized.path : null, outputLimit);
@@ -299,10 +301,25 @@ public class LocalAssetService implements AssetAccessPort {
             if (rejection != null) log.warn("B asset rejected tenant={} org={} asset={} reason={}", tenant, actor.orgId(), id, finalReason);
             return new AssetCompleted(id, finalStatus, finalReason);
         } catch (IOException | RuntimeException e) {
+            boolean missing = checkingUpload && e instanceof ObjectStorageException storageError
+                    && storageError.reason() == ObjectStorageException.Reason.NOT_FOUND;
             log.warn("B asset validation failed tenant={} org={} asset={} error={}", tenant, actor.orgId(), id, e.getClass().getSimpleName());
-            db("release-validation", id, () -> jdbc.update("UPDATE fr_asset SET upload_status='PENDING',validation_token=NULL,"
-                            + "update_time=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=? AND org_id=? AND upload_status='VALIDATING'"
-                            + " AND validation_token=?", id, tenant, actor.orgId(), validation));
+            db("release-validation", id, () -> tx.execute(status -> {
+                int released = jdbc.update("""
+                        UPDATE fr_asset SET upload_status='PENDING',validation_token=NULL,update_time=CURRENT_TIMESTAMP
+                        WHERE id=? AND tenant_id=? AND org_id=? AND upload_status='VALIDATING' AND validation_token=?
+                        """, id, tenant, actor.orgId(), validation);
+                if (released == 1 && missing) {
+                    // Undo only this validation's first claim so an absent PUT cannot extend the signed ticket's expiry.
+                    jdbc.update("""
+                            UPDATE fr_asset_upload_ticket SET consumed_at=NULL
+                            WHERE asset_id=? AND tenant_id=? AND org_id=? AND upload_mode='DIRECT'
+                              AND consumed_at=(SELECT validation_started_at FROM fr_asset WHERE id=?)
+                            """, id, tenant, actor.orgId(), id);
+                }
+                return released;
+            }));
+            if (missing) throw invalid("资产尚未上传完成，请重试");
             throw invalid(e instanceof IOException && e.getMessage() != null && e.getMessage().startsWith("媒体")
                     ? e.getMessage() : "资产校验暂未完成，请重试");
         }
