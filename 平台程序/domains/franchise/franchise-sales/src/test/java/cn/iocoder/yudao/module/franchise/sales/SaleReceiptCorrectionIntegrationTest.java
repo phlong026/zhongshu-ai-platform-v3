@@ -26,6 +26,7 @@ class SaleReceiptCorrectionIntegrationTest extends FranchisePgIntegrationTest {
     @Resource SaleContractService contracts;
     @Resource SaleReceiptCorrectionService corrections;
     @Resource JdbcTemplate jdbc;
+    @Resource cn.iocoder.yudao.module.platform.org.StaffPostService staffPosts;
     private PostSnapshot finance,sales;
     private long company;
 
@@ -82,6 +83,7 @@ class SaleReceiptCorrectionIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test void aRealCrossMonthCorrectionMovesOnlyTheEffectiveCashAndKeepsTheRecordedBeforeDate() {
+        jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_project(id bigint primary key,company_id bigint,customer_id bigint,source_commission_id bigint,sale_contract_id bigint)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection(id bigint,company_id bigint,project_id bigint,stage text,amount_cents bigint,receipt_id bigint)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection_term(company_id bigint,project_id bigint,stage text)");
         var stages=stageIds(contract());
@@ -103,6 +105,51 @@ class SaleReceiptCorrectionIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(detail).containsEntry("receivedDate",newDate.toString());
         var history=(List<Map<String,Object>>)detail.get("history");
         assertThat((Map<String,Object>)history.get(0).get("before")).containsEntry("receivedDate",oldDate.toString());
+    }
+
+    @Test void regularAndJointOwnersCanOpenTheSameCompanySignedPlanThroughAnActivePostOnly() throws Exception {
+        var signed=contract();
+        var boss=fixture.post(company,"boss",null);
+        var owner=fixture.post(company,"owner",null);
+        var foreign=fixture.post(fixture.store().orgId(),"owner",null);
+        var controller=new cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController(
+                null,null,contracts,null,null,null,new cn.iocoder.yudao.module.platform.authz.RequestCurrentPost(staffPosts),null);
+        var http=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        String uri="/franchise/sales/contracts/"+signed.getId()+"/payment-plan";
+        var exchanges=new java.util.ArrayList<Map<String,Object>>();
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        try {
+            for (var reader:List.of(boss,owner)) {
+                signedIn(reader);
+                var response=http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(uri)
+                        .header("X-Post-Id",reader.postId())).andReturn().getResponse();
+                var body=mapper.readTree(response.getContentAsByteArray());
+                assertThat(response.getStatus()).isEqualTo(200);
+                assertThat(body.path("data").path("contract").path("status").asText()).isEqualTo("SIGNED");
+                assertThat(body.path("data").path("canEdit").asBoolean()).isFalse();
+                assertThat(body.path("data").path("stages").size()).isEqualTo(2);
+                exchanges.add(Map.of("method","GET","path",uri,"role",reader.roleCode(),"status",response.getStatus(),"body",body));
+            }
+            signedIn(foreign);
+            assertThatThrownBy(()->http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(uri)
+                    .header("X-Post-Id",foreign.postId()))).hasRootCauseInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+            signedIn(owner);
+            assertThatThrownBy(()->http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(uri)
+                    .header("X-Post-Id",boss.postId()))).hasRootCauseInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+            assertThatThrownBy(()->as(owner,()->contracts.replacePaymentPlan(owner,signed.getId(),null,key())))
+                    .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+        String path=System.getProperty("ledger.fixture.planPath");
+        if (path!=null) java.nio.file.Files.writeString(java.nio.file.Path.of(path),mapper.writerWithDefaultPrettyPrinter()
+                .writeValueAsString(Map.of("backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),"http",exchanges)));
+    }
+
+    private void signedIn(PostSnapshot post) {
+        var user=new cn.iocoder.yudao.framework.security.core.LoginUser().setId(post.userId()).setUserType(2).setTenantId(company);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(user,null,List.of()));
     }
 
     @Test void receiptCorrectionCannotMoveCollectionPastTheEarliestEffectiveRefund() {

@@ -215,7 +215,7 @@ public class SaleContractService {
     @Transactional(rollbackFor = Exception.class)
     public SaleContractDO replacePaymentPlan(PostSnapshot post, long contractId, PaymentPlanCommand cmd, String key) {
         keyGuard(post, key);
-        requirePlanContract(post,contractId);
+        requirePlanContract(post,contractId,false);
         SaleContractDO contract = lockContract(post, contractId);
         var input = baseInput("contract-payment-plan", contract.getCustomerId(), cmd, contractId, cmd.revision());
         if (commands.replayed(post, key, input).isPresent()) return contracts.selectById(contractId);
@@ -300,7 +300,7 @@ public class SaleContractService {
     }
 
     public java.util.List<Map<String,Object>> paymentPlanHistory(PostSnapshot post, long contractId) {
-        requirePlanContract(post,contractId);
+        requirePlanContract(post,contractId,true);
         var rows = jdbcTemplate.queryForList("""
             SELECT version,contract_revision,total_cents,stages::text AS stages,reason,actor_user_id,created_at
             FROM fr_sale_payment_plan_version WHERE contract_id=? AND company_id=? ORDER BY version DESC
@@ -312,19 +312,21 @@ public class SaleContractService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String,Object> paymentPlanDetail(PostSnapshot post,long contractId) {
-        requirePlanContract(post,contractId);
+        requirePlanContract(post,contractId,true);
         var contract=lockContract(post,contractId);
         var result=new LinkedHashMap<String,Object>();
         result.put("contract",contract);
         // Use the same lock as collection commands so terms and confirmed cash are consistent.
         result.put("stages",stageSummary(post,contractId));
         result.put("customerName",customerName(contract));
-        result.put("canEdit",STATUS_WAIT_SIGN.equals(contract.getStatus()));
+        result.put("canEdit",STATUS_WAIT_SIGN.equals(contract.getStatus()) && !"owner".equals(post.roleCode()));
         return result;
     }
 
-    private SaleContractDO requirePlanContract(PostSnapshot post,long contractId) {
-        if (!"store".equals(post.orgType()) || !java.util.Set.of("boss","sales","sales-lead","finance","finance-lead").contains(post.roleCode())) {
+    private SaleContractDO requirePlanContract(PostSnapshot post,long contractId,boolean readOnly) {
+        boolean allowed=java.util.Set.of("boss","sales","sales-lead","finance","finance-lead").contains(post.roleCode())
+                || (readOnly && "owner".equals(post.roleCode()));
+        if (!"store".equals(post.orgType()) || !allowed) {
             throw exception(REFERENCE_INVALID);
         }
         var contract=contracts.selectById(contractId);
@@ -682,7 +684,7 @@ public class SaleContractService {
     @Transactional(rollbackFor = Exception.class)
     public void changeAmounts(PostSnapshot post,long contractId,ContractChange cmd,String key) {
         keyGuard(post,key);
-        requirePlanContract(post,contractId);
+        requirePlanContract(post,contractId,false);
         var contract=lockContract(post,contractId);
         var previous=commands.previous(post,key,"sale-contract-change",contractId);
         if (previous.isPresent()) {

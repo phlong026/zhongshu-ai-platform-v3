@@ -383,6 +383,7 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
    var candidates=workbench.expenseCandidates(post,command);
    assertThat(candidates).singleElement().satisfies(row->assertThat(row).containsEntry("type","PAYABLE"));
    String retry=first instanceof Long?"same-expense-second":"same-expense-first";
+   currentPost.use(post);
    var http=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
        new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(workbench,currentPost)).build();
    String path="/franchise/finance/workbench/entries";
@@ -413,6 +414,27 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   } finally {
    pool.shutdownNow();
   }
+ }
+ @Test void expenseReviewFindsTheScopedPurchaseAndAnUnlinkedConfirmedEngineeringExpense() {
+  long project=assignmentProject("疑似重复原工程");
+  long material=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),supply=material+1,expense=material+2;
+  jdbc.update("INSERT INTO fr_eng_material(id,company_id,name) VALUES(?,?,'砂石')",material,post.orgId());
+  jdbc.update("""
+      INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,supplier,quantity,unit_price_cents,freight_cents,status)
+      VALUES(?,?,?,?,'匿名供应商',2,4000,1000,'READY_FINANCE')
+      """,supply,post.orgId(),project,material);
+  jdbc.update("""
+      INSERT INTO fr_eng_expense(id,company_id,project_id,name,purpose,amount_cents,author_user_id)
+      VALUES(?,?,?,'施工人工','LABOR',5000,?)
+      """,expense,post.orgId(),project,post.userId());
+  var materialDraft=new FinWorkbenchService.EntryCommand("project:"+project,"expense","砂石","材料",9000,LocalDate.now(),"匿名供应商","银行",null,null);
+  var expenseDraft=new FinWorkbenchService.EntryCommand("project:"+project,"payable","施工人工","人工",5000,LocalDate.now(),"匿名工班",null,null,null);
+  assertThat(workbench.expenseCandidates(post,materialDraft)).singleElement().satisfies(row->
+      assertThat(row).containsEntry("type","SUPPLY").containsEntry("id",Long.toString(supply)).containsEntry("payableId",null));
+  assertThat(workbench.expenseCandidates(post,expenseDraft)).singleElement().satisfies(row->
+      assertThat(row).containsEntry("type","ENGINEERING_EXPENSE").containsEntry("id",Long.toString(expense)).containsEntry("payableId",null));
+  assertThatThrownBy(()->workbench.register(post,"blocked-original-supply",materialDraft)).isInstanceOf(FinWorkbenchService.DuplicateExpenseReview.class);
+  assertThatThrownBy(()->workbench.register(post,"blocked-original-expense",expenseDraft)).isInstanceOf(FinWorkbenchService.DuplicateExpenseReview.class);
  }
  @Test void manualEntryResultWaitsForCommitAndStaysWithItsOriginalPost() throws Exception {
   var anotherPost=new PostSnapshot(post.postId()+1,post.userId(),post.orgId(),post.orgType(),post.roleCode(),post.teamId(),post.lead(),post.managedTeamIds());

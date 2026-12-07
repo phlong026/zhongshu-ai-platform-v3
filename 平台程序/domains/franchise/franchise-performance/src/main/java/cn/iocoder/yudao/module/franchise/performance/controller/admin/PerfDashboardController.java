@@ -48,4 +48,11 @@ public class PerfDashboardController {
             @RequestParam(defaultValue="1") int pageNo,@RequestParam(defaultValue="30") int pageSize) {
         return success(channels.journey(currentPost.require(),period,pageNo,pageSize));
     }
+
+    @GetMapping("/dashboard/channel-journey/record")
+    @PreAuthorize("@post.has('" + PerformancePermissions.OPERATE + "') and @post.has('franchise:customer:query')")
+    public CommonResult<Map<String,Object>> channelRecord(@RequestParam String period,
+            @RequestParam String sourceType,@RequestParam long sourceId) {
+        return success(channels.record(currentPost.require(),period,sourceType,sourceId));
+    }
 }

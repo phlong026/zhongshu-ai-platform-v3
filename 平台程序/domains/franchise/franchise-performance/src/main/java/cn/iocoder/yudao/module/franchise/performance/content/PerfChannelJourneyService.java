@@ -77,13 +77,17 @@ public class PerfChannelJourneyService {
             AND date <= (SELECT today FROM cfg)
         )
         """;
+    private static final String EVENT_FIELDS = """
+        SELECT type,source_type AS "sourceType",source_id::text AS "sourceId",date::text,title,
+          lead_id::text AS "leadId",customer_id::text AS "customerId",contract_id::text AS "contractId",
+          receipt_id::text AS "receiptId",channel,lead_date::text AS "leadDate",
+          link_state AS "linkState",cross_month AS "crossMonth",net_cents::text AS "netReceiptCents"
+        FROM month_events
+        """;
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> journey(PostSnapshot post,String period,int pageNo,int pageSize) {
-        if (!"store".equals(post.orgType()) || !Set.of("boss","owner","finance","finance-lead").contains(post.roleCode())) {
-            throw exception(PERFORMANCE_FORBIDDEN);
-        }
-        if (!PerfMetrics.validPeriod(period)) throw exception(PERF_PERIOD_INVALID);
+        authorize(post,period);
         if (pageNo<1 || pageSize<1 || pageSize>100) throw exception(PERF_INPUT_INVALID,"页码或条数无效");
         LocalDate first=YearMonth.parse(period).atDay(1);
         LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
@@ -98,13 +102,46 @@ public class PerfChannelJourneyService {
             FROM month_events GROUP BY channel ORDER BY channel NULLS LAST
             """,post.orgId(),first,next,today);
         long total=jdbc.queryForObject(JOURNEY+"SELECT count(*) FROM month_events",Long.class,post.orgId(),first,next,today);
-        var rows=jdbc.queryForList(JOURNEY+"""
-            SELECT type,source_type AS "sourceType",source_id::text AS "sourceId",date::text,title,
-              lead_id::text AS "leadId",customer_id::text AS "customerId",contract_id::text AS "contractId",
-              receipt_id::text AS "receiptId",channel,lead_date::text AS "leadDate",
-              link_state AS "linkState",cross_month AS "crossMonth",net_cents::text AS "netReceiptCents"
-            FROM month_events ORDER BY date DESC,type,source_type,source_id DESC LIMIT ? OFFSET ?
-            """,post.orgId(),first,next,today,pageSize,(long)(pageNo-1)*pageSize);
+        var rows=jdbc.queryForList(JOURNEY+EVENT_FIELDS+" ORDER BY date DESC,type,source_type,source_id DESC LIMIT ? OFFSET ?",
+                post.orgId(),first,next,today,pageSize,(long)(pageNo-1)*pageSize);
         return Map.of("period",period,"asOf",today.toString(),"groups",groups,"list",rows,"total",total);
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> record(PostSnapshot post,String period,String sourceType,long sourceId) {
+        authorize(post,period);
+        if (!Set.of("boss","owner").contains(post.roleCode())) throw exception(PERFORMANCE_FORBIDDEN);
+        if (sourceId<=0 || sourceType==null || !Set.of("lead","introduction","visit").contains(sourceType)) {
+            throw exception(PERF_INPUT_INVALID,"无效渠道原单");
+        }
+        LocalDate first=YearMonth.parse(period).atDay(1);
+        LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var events=jdbc.queryForList(JOURNEY+EVENT_FIELDS+" WHERE source_type=? AND source_id=?",
+                post.orgId(),first,first.plusMonths(1),today,sourceType,sourceId);
+        if (events.size()!=1) throw exception(PERF_INPUT_INVALID,"该原单不在当前月份及任职范围内");
+        String evidence=switch(sourceType) {
+            case "lead" -> """
+                SELECT source,status,conversion,note FROM fr_lead WHERE company_id=? AND id=?
+                """;
+            case "introduction" -> """
+                SELECT step_code AS kind,status,note,occurred_on::text AS "occurredOn"
+                FROM fr_customer_workflow_step WHERE company_id=? AND workflow_id=? AND step_code='INTRODUCTION'
+                """;
+            case "visit" -> """
+                SELECT contact_kind AS kind,note,occurred_on::text AS "occurredOn"
+                FROM fr_customer_follow WHERE company_id=? AND id=? AND contact_kind='VISIT'
+                """;
+            default -> throw new IllegalStateException("Unknown channel source");
+        };
+        var facts=jdbc.queryForList(evidence,post.orgId(),sourceId);
+        if (facts.size()!=1) throw exception(PERF_INPUT_INVALID,"原单资料待核实");
+        return Map.of("row",events.get(0),"fact",facts.get(0));
+    }
+
+    private static void authorize(PostSnapshot post,String period) {
+        if (!"store".equals(post.orgType()) || !Set.of("boss","owner","finance","finance-lead").contains(post.roleCode())) {
+            throw exception(PERFORMANCE_FORBIDDEN);
+        }
+        if (!PerfMetrics.validPeriod(period)) throw exception(PERF_PERIOD_INVALID);
     }
 }

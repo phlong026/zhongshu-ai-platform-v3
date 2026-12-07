@@ -215,10 +215,20 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     }
     @Transactional
     public long register(PostSnapshot post,String key,EntryCommand cmd) {
+        return register(post,key,cmd,true);
+    }
+
+    // The payroll service has locked and verified its own original record and expected payout count.
+    long registerPayrollPayment(PostSnapshot post,String key,EntryCommand cmd) {
+        if (!"company".equals(cmd.scope()) || !"expense".equals(cmd.type())) throw exception(REFERENCE_INVALID_FIN);
+        return register(post,key,cmd,false);
+    }
+
+    private long register(PostSnapshot post,String key,EntryCommand cmd,boolean reviewManualExpense) {
         key=commands.requireIdempotencyKey(key);lock(post,key);
         var replay=commands.replayed(post,key,cmd);if(replay.isPresent())return replay.get().getAggregateId();
-        Scope scope=writeScope(post.orgId(),cmd.scope());
         validateEntry(cmd);
+        Scope scope=writeScope(post.orgId(),cmd.scope());
         String inner="wb-"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(key);
         long id;
         if("receipt".equals(cmd.type())) {
@@ -226,12 +236,14 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             jdbc.update("UPDATE fr_fin_receipt SET book_id=?,category=?,account_name=?,counterparty=? WHERE id=? AND company_id=?",scope.bookId(),cmd.category(),cmd.accountName(),cmd.counterparty(),id,post.orgId());
         } else if("expense".equals(cmd.type()) || "payable".equals(cmd.type())) {
             // Different request keys can describe the same expense; the second writer must see the first commit.
-            String candidateScope=scope.projectId()!=null ? "project:"+scope.projectId() : cmd.scope();
-            jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,
-                    post.orgId()+":fin-wb-expense:"+candidateScope);
-            var candidates=expenseCandidates(post.orgId(),scope,cmd);
-            if(!candidates.isEmpty() && (cmd.independentReason()==null || cmd.independentReason().isBlank())) {
-                throw new DuplicateExpenseReview(candidates);
+            if (reviewManualExpense) {
+                String candidateScope=scope.projectId()!=null ? "project:"+scope.projectId() : cmd.scope();
+                jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,
+                        post.orgId()+":fin-wb-expense:"+candidateScope);
+                var candidates=expenseCandidates(post.orgId(),scope,cmd);
+                if(!candidates.isEmpty() && (cmd.independentReason()==null || cmd.independentReason().isBlank())) {
+                    throw new DuplicateExpenseReview(candidates);
+                }
             }
             long payable=payments.registerPayable(post,inner+"-q",new FinPaymentService.PayableCommand(post.orgId(),scope.projectId(),cmd.name(),cmd.amountCents(),cmd.counterparty(),cmd.name()));
             jdbc.update("UPDATE fr_fin_payable SET book_id=?,category=?,business_date=?,source_type='manual' WHERE id=? AND company_id=?",scope.bookId(),cmd.category(),cmd.date(),payable,post.orgId());
@@ -258,20 +270,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         BusinessDateGuard.requireValid(cmd.date());
     }
 
-    private List<Map<String,Object>> expenseCandidates(long org,Scope scope,EntryCommand cmd) {
-        return jdbc.queryForList("""
-            WITH input AS (
-              SELECT ?::bigint org,?::bigint project,?::bigint book,?::bigint amount,?::date occurred,
-                     lower(trim(?)) title,lower(trim(?)) counterparty,?::boolean is_payment,?::text txn
-            ), payables AS (
-              SELECT q.* FROM fr_fin_payable q CROSS JOIN input i
-              LEFT JOIN fr_fin_book b ON b.company_id=q.company_id AND b.id=q.book_id
-              WHERE q.company_id=i.org AND NOT q.deleted AND q.status<>'已作废'
-                AND q.source_type IS DISTINCT FROM 'reimbursement'
-                AND (CASE WHEN i.project IS NOT NULL THEN COALESCE(b.project_id,q.project_id)=i.project
-                          WHEN i.book IS NOT NULL THEN q.book_id=i.book
-                          ELSE q.project_id IS NULL AND q.book_id IS NULL END)
-            ), upstream AS (
+    private static final String PROJECT_EXPENSE_CANDIDATES = """
               SELECT 'ENGINEERING_EXPENSE' type,e.id,e.project_id,e.payable_id,e.name label,
                      (e.create_time AT TIME ZONE 'Asia/Shanghai')::date date,e.amount_cents
               FROM fr_eng_expense e CROSS JOIN input i
@@ -288,6 +287,27 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
               WHERE s.company_id=i.org AND s.project_id=i.project AND s.status<>'CANCELLED'
                 AND lower(trim(m.name))=i.title AND lower(trim(s.supplier))=i.counterparty
                 AND (round(s.quantity*s.unit_price_cents)+s.freight_cents=i.amount OR (i.is_payment AND q.total_cents>=i.amount))
+            """;
+
+    private List<Map<String,Object>> expenseCandidates(long org,Scope scope,EntryCommand cmd) {
+        String upstream=scope.projectId()==null ? """
+            SELECT NULL::text type,NULL::bigint id,NULL::bigint project_id,NULL::bigint payable_id,
+                   NULL::text label,NULL::date date,NULL::bigint amount_cents WHERE false
+            """ : PROJECT_EXPENSE_CANDIDATES;
+        return jdbc.queryForList("""
+            WITH input AS (
+              SELECT ?::bigint org,?::bigint project,?::bigint book,?::bigint amount,?::date occurred,
+                     lower(trim(?)) title,lower(trim(?)) counterparty,?::boolean is_payment,?::text txn
+            ), payables AS (
+              SELECT q.* FROM fr_fin_payable q CROSS JOIN input i
+              LEFT JOIN fr_fin_book b ON b.company_id=q.company_id AND b.id=q.book_id
+              WHERE q.company_id=i.org AND NOT q.deleted AND q.status<>'已作废'
+                AND q.source_type IS DISTINCT FROM 'reimbursement'
+                AND (CASE WHEN i.project IS NOT NULL THEN COALESCE(b.project_id,q.project_id)=i.project
+                          WHEN i.book IS NOT NULL THEN q.book_id=i.book
+                          ELSE q.project_id IS NULL AND q.book_id IS NULL END)
+            ), upstream AS (
+            """+upstream+"""
             ), candidates AS (
               SELECT * FROM upstream
               UNION ALL

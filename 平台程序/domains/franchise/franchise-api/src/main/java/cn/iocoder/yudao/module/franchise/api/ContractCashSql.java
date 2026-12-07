@@ -7,7 +7,8 @@ public final class ContractCashSql {
     public static final String ATTRIBUTION = """
         contract_receipt_claims AS (
           SELECT r.id receipt_id, r.company_id, s.contract_id, s.id stage_id,
-                 c.customer_id, e.id engineering_collection_id, e.project_id engineering_project_id,
+                 CASE WHEN s.id IS NOT NULL THEN c.customer_id ELSE e.customer_id END customer_id,
+                 e.id engineering_collection_id, e.project_id engineering_project_id,
                  CASE WHEN s.id IS NOT NULL THEN LEAST(r.amount_cents, COALESCE(x.amount_cents,0))
                       WHEN e.id IS NOT NULL THEN LEAST(r.amount_cents, e.amount_cents)
                       ELSE 0 END contract_cents
@@ -17,9 +18,10 @@ public final class ContractCashSql {
             AND c.signed_date IS NOT NULL
           LEFT JOIN fr_sale_payment_stage s ON s.company_id=c.company_id AND s.contract_id=c.id AND s.id=x.stage_id
           LEFT JOIN LATERAL (
-            SELECT min(e.id) id, min(e.project_id) project_id, min(e.amount_cents) amount_cents
+            SELECT min(e.id) id, min(e.project_id) project_id, min(p.customer_id) customer_id, min(e.amount_cents) amount_cents
             FROM fr_eng_collection e JOIN fr_eng_collection_term t
               ON t.company_id=e.company_id AND t.project_id=e.project_id AND t.stage=e.stage
+            JOIN fr_eng_project p ON p.company_id=e.company_id AND p.id=e.project_id
             WHERE e.company_id=r.company_id AND e.receipt_id=r.id
             HAVING count(*)=1
           ) e ON true

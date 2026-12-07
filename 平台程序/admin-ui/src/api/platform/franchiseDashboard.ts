@@ -223,3 +223,19 @@ export const getChannelJourney = (period: string, pageNo: number) =>
     url: '/franchise/performance/dashboard/channel-journey',
     params: { period, pageNo, pageSize: 30 }
   })
+
+export const getChannelRecord = (period: string, sourceType: string, sourceId: string) =>
+  request.get<{
+    row: ChannelEvent
+    fact: {
+      note?: string
+      occurredOn?: string
+      source?: string
+      status?: string
+      conversion?: string
+    }
+  }>({
+    url: '/franchise/performance/dashboard/channel-journey/record',
+    params: { period, sourceType, sourceId },
+    silentError: true
+  })
