@@ -9,8 +9,7 @@ const sources = {
   MEASUREMENT_FILE: ['MEASUREMENT'],
   WORKFLOW_FILE: ['QUOTATION'],
   DESIGN_FILE: ['QUOTATION', 'designFile'],
-  QUOTE_FILE: ['QUOTATION', 'quoteFile'],
-  SUPPLEMENT: []
+  QUOTE_FILE: ['QUOTATION', 'quoteFile']
 };
 
 function choices(response) {
@@ -70,11 +69,14 @@ async function preview(page, request, item, visible) {
 }
 
 const actions = {
-  loadQuoteOriginals() {
-    if (!permitted(this) && !this._quoteOriginalRequest) return;
+  clearQuoteOriginals() {
     this._quoteOriginalRequest = null;
-    this.setData({quoteOriginalCounts:{designFile:0,quoteFile:0},quoteOriginalItems:[],quoteOriginalError:'',quoteOriginalMessage:'',quoteOriginalLoading:false,quoteOriginalHasMore:false});
+    this.setData({quoteOriginalItems:[],quoteOriginalError:'',quoteOriginalMessage:'',quoteOriginalLoading:false,quoteOriginalHasMore:false});
+  },
+
+  loadQuoteOriginals() {
     if (!permitted(this)) return;
+    this.clearQuoteOriginals();
     const request = this._quoteOriginalRequest = {
       customerId:this.customerId, scope:this._scope, revision:this.data.workflow.revision, items:[], pageNo:0
     };
@@ -97,8 +99,7 @@ const actions = {
       const known = new Set(request.items.map(item=>item.assetId));
       request.items = request.items.concat(choices(response).filter(item=>!known.has(item.assetId)));
       request.pageNo = pageNo;
-      const count = slot => request.items.filter(item => item.allowedSlots.includes(slot)).length;
-      this.setData({quoteOriginalLoading:false,quoteOriginalHasMore:response.hasMore===true,quoteOriginalCounts:{designFile:count('designFile'),quoteFile:count('quoteFile')},
+      this.setData({quoteOriginalLoading:false,quoteOriginalHasMore:response.hasMore===true,
         quoteOriginalItems:visibleChoices(this,request,this.data.quoteOriginalSlot)});
     } catch (error) {
       if (current(this,request)) this.setData({quoteOriginalLoading:false,quoteOriginalError:model.errorText(error)});
@@ -107,9 +108,12 @@ const actions = {
 
   openQuoteOriginals(event) {
     const slot = event.currentTarget.dataset.slot, request = this._quoteOriginalRequest;
-    if (this.data.showHistory || !roles.includes(slot) || !current(this,request) || !this.editable() || this.journeyLocked()) return;
-    this.setData({quoteDialog:'originals',quoteOriginalSlot:slot,quoteOriginalItems:visibleChoices(this,request,slot),quoteOriginalMessage:''});
-    if (this.data.quoteOriginalError && !request.pageNo) return this.loadQuoteOriginals();
+    if (this.data.showHistory || !roles.includes(slot) || !permitted(this) || !this.editable() || this.journeyLocked()
+        || this.data.form.fields[model.SLOTS[slot].asset]) return;
+    this._slotPicker = null;
+    const cached = current(this,request);
+    this.setData({quoteDialog:'originals',quoteOriginalSlot:slot,quoteOriginalItems:cached ? visibleChoices(this,request,slot) : [],quoteOriginalMessage:''});
+    if (!cached) return this.loadQuoteOriginals();
   },
 
   assignQuoteOriginal(event) {

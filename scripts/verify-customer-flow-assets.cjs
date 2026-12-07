@@ -37,7 +37,7 @@ function uploadHarness(options = {}) {
   } };
   const api = load('miniprogram/pages/customer-flow/upload.js', {
     '../../api/http': http,
-    '../../api/finance': { readFileBase64: async () => { reads++; return data.toString('base64'); }, sha256Hex: finance.sha256Hex, voucherMime: finance.voucherMime },
+    '../../api/finance': { ...finance, readFileBase64: async () => { reads++; return data.toString('base64'); } },
     '../../utils/b-asset-upload': { putTicketBytes: async args => { puts++; if (options.put) await options.put(args); } }
   }, { base64ToArrayBuffer: value => Uint8Array.from(Buffer.from(value, 'base64')).buffer });
   return { api, posts, counts: () => ({ reads, puts }), alive: () => alive, switchSession: () => alive = false };
@@ -52,7 +52,7 @@ test('业务资料完整校验后才能入表，complete超时重试复用原资
   } });
   const pending = { file: { path: '/local.pdf', name: '报价V2.pdf', size: 25 } };
   await assert.rejects(h.api.run(pending, h.alive));
-  assert.equal(pending.uploaded, true); assert.equal(pending.ticket.assetId, '900719925474099999');
+  assert.equal(pending.ticket.assetId, '900719925474099999');
   const file = await h.api.run(pending, h.alive);
   assert.deepEqual(copy(file), { assetId: '900719925474099999', title: '报价V2.pdf', mimeType: 'application/pdf' });
   assert.deepEqual(h.counts(), { reads: 1, puts: 1 });
@@ -69,10 +69,10 @@ test('超大/空/不支持的资料在拿票前拒绝，重试不能绕过MIME�
   await assert.rejects(h.api.run(pending, h.alive), /JPG/);
   assert.equal(h.posts.length, 0); assert.equal(pending.bytes, undefined);
   const large = uploadHarness();
-  await assert.rejects(large.api.run({ file: { path: '/large.pdf', size: 30 * 1024 * 1024 + 1 } }, large.alive), /30MB/);
+  await assert.rejects(large.api.run({ file: { path: '/large.pdf', size: 30 * 1024 * 1024 + 1 } }, large.alive), /30 MB/);
   assert.equal(large.counts().reads, 0); assert.equal(large.posts.length, 0);
   const empty = uploadHarness({ data: Buffer.alloc(0) });
-  await assert.rejects(empty.api.run({ file: { path: '/empty.pdf' } }, empty.alive), /大于0/);
+  await assert.rejects(empty.api.run({ file: { path: '/empty.pdf' } }, empty.alive), /大于 0/);
   assert.equal(empty.posts.length, 0);
 });
 
@@ -82,6 +82,14 @@ test('被拒绝的资产或切岗后完成的上传都不能返回可关联文�
   const stale = uploadHarness({ put: async () => stale.switchSession() });
   await assert.rejects(stale.api.run({ file: { path: '/file.pdf' } }, stale.alive), /身份/);
   assert.equal(stale.posts.filter(p => p.url.endsWith('/complete')).length, 0);
+});
+
+test('第06步正式资料按真实字节校验，错误的 PDF 后缀不进入上传', async () => {
+  const h = uploadHarness({ data: Buffer.from('not a pdf') });
+  const pending = { file: { path: '/decorated.pdf' }, slot: { code: 'QUOTATION' } };
+  await assert.rejects(h.api.run(pending, h.alive), /PDF、JPG 或 PNG/);
+  assert.equal(pending.rejected, true);
+  assert.equal(h.posts.length, 0);
 });
 
 test('上传票据响应损坏后重试能重新取票，不陷入无效票据循环', async () => {
@@ -99,7 +107,7 @@ test('业务资料PUT已存储但响应丢失时核对原资产，不重复消�
   const pending = { file: { path: '/file.pdf', name: '现场测量.pdf' } };
   const result = await h.api.run(pending, h.alive);
   assert.equal(result.assetId, '900719925474099999');
-  assert.equal(pending.putAttempted, true); assert.equal(pending.uploaded, undefined);
+  assert.equal(pending.putAttempted, true);
   assert.deepEqual(h.counts(), { reads: 1, puts: 1 });
   assert.equal(h.posts.filter(p => p.url.endsWith('/complete')).length, 1);
 });

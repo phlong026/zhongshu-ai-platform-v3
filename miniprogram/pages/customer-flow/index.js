@@ -61,12 +61,12 @@ Page({
     // 从客户工作区的“暂缓 / 标记流失 / 恢复”进入：流程读回来后自动打开对应弹层。
     this.__entryStatus = ['lost', 'paused', 'resume'].includes(options.status) ? options.status : ''; this._drafts = {}; this._localFiles = {}; },
   onShow() { this._visible = true; return this.load(); },
-  onHide() { this._visible = false; this._correctionRead = null; this._handoverRequest = null; this._request = null; this._historyRequest = null; this._quoteRequest = null; },
+  onHide() { this._visible = false; this._slotPicker = null; this._previewRequest = null; this._correctionRead = null; this._handoverRequest = null; this._request = null; this._historyRequest = null; this._quoteRequest = null; },
   onUnload() { wx.offKeyboardHeightChange?.(this._keyboardListener); this.__statusCommand = null; this._disposed = true; this.onHide(); this._drafts = {}; this._pendingFile = null; this._localFiles = {}; },
   clear(error = '') {
     this._correctionRead = null; this._visitEntry = null; this._handoverRequest = null; this._initialHandoverLanding = false;
     this.__statusCommand = null;
-    this._request = null; this._historyRequest = null; this._quoteRequest = null; this._previewRequest = null; this._pending = null; this._pendingFile = null; this._drafts = {}; this._localFiles = {};
+    this._request = null; this._historyRequest = null; this._quoteRequest = null; this._previewRequest = null; this._slotPicker = null; this._pending = null; this._pendingFile = null; this._drafts = {}; this._localFiles = {};
     this.setData({ quoteDialog:'',designSources:[],quoteMaterials:null, fullValue:'', workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, handoverCard: null, handoverLoading: false, handoverError: '', loading: false, refreshing: false,
       visitSites: [], visitTimes: [], visitFeedback: [], visitSiteMore: false, visitSiteLoading: false, visitSiteError: '',
       busy: false, dirty: false, conflict: false, uncertain: false, uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false, uploadName: '',
@@ -132,13 +132,20 @@ Page({
     if (!draft) visitEntry.defaultDate(step, form);
     const noteChoices=model.choices(code,'note')||[], fields=model.fieldRows(code,form);
     this._formRevision = draft ? draft.revision : this.data.workflow.revision;
-    if (switched || replace || this.data.correcting !== correcting) this.setData({quoteDialog:''});
+    if (switched || replace || this.data.correcting !== correcting) {
+      this._slotPicker = null;
+      this._previewRequest = null;
+      this.setData({quoteDialog:''});
+    }
     this.setData({ missingTarget:'', completionIssues:model.completionIssues(code,form,this.data.workflow), noteChoices, pickerIndexes:pickerIndexes(code,form), expanded:expandedFields(fields,noteChoices,form.note), correcting, correctionReason: draft?.correctionReason || '', correctionLoading: !!draft?.needsOriginal, legacySkipped,
       step: { ...step, completeLabel: destination, canReadEngineering: this.canReadEngineering() }, form, fields, readyToFinish: model.readyToFinish(code, form, this.data.workflow), facts: model.facts(step, this.data.workflow), dirty: !!draft,
       invitation: code === 'INVITATION' ? model.invitationView(step, this.data.workflow, Date.now(), step.canWrite ? form : null) : null,
       fullValue:'', conflict: !!draft && draft.revision !== this.data.workflow.revision, showHistory: false, activeRecord: null,
       quoteOptions: [], quotesLoading: false, quotesError: '', error: '' });
-    this.loadQuoteOriginals();
+    if (this._quoteOriginalRequest) {
+      this.clearQuoteOriginals();
+      if (this.data.quoteDialog === 'originals') this.loadQuoteOriginals();
+    }
     if (code === 'QUOTATION' && step.canWrite) this.loadQuotes();
     this.setData({quoteMaterials: code==='QUOTATION'?model.quotationMaterials(form,this.data.workflow):null, designSources: code === 'QUOTATION' ? model.reusableDesign(this.data.workflow) : []});
     if (['CONTRACT', 'START'].includes(code)) this.loadHandover();
@@ -610,22 +617,40 @@ Page({
       success: response => { if (this.alive(savedScope) && code === this.selectedCode && response.tempFiles?.[0]) this.startUpload(response.tempFiles[0]); },
       fail: error => { if (this.alive(savedScope) && !/cancel/i.test(error.errMsg || '')) this.setData({ error: '照片选择失败，请重试' }); } });
   },
-  // 专用资料槽位（05 设计合同、06 设计和报价文件）：同一条上传链路，成功后写入步骤 fields 而不是通用附件列表。
-  chooseSlotFile(event) {
-    const slot = model.SLOTS[event.currentTarget.dataset.slot];
-    if (!slot || slot.code !== this.selectedCode || !this.editable() || this.data.form.fields[slot.asset]) return;
-    const savedScope = this._scope, code = this.selectedCode;
-    wx.chooseMessageFile({ count: 1, type: 'file', extension: ['pdf', 'jpg', 'jpeg', 'png'],
-      success: response => { if (this.alive(savedScope) && code === this.selectedCode && response.tempFiles?.[0]) this.startUpload(response.tempFiles[0], slot); },
-      fail: error => { if (this.alive(savedScope) && !/cancel/i.test(error.errMsg || '')) this.setData({ error: '文件选择失败，请重试' }); } });
+  openQuoteUpload(event) {
+    const key = event.currentTarget.dataset.slot, slot = model.SLOTS[key];
+    if (slot?.code !== 'QUOTATION' || !this.canPickSlot(slot)) return;
+    this._slotPicker = null;
+    this.setData({ quoteDialog: 'upload', quoteUploadSlot: key, error: '' });
   },
-  chooseSlotPhoto(event) {
+  canPickSlot(slot) {
+    return slot && slot.code === this.selectedCode && this._visible && !this.data.showHistory
+      && this.editable() && !this.journeyLocked() && !this._pendingFile && !this.data.form.fields[slot.asset];
+  },
+  chooseSlotFile(event) { return this.pickSlotFile(event, false); },
+  chooseSlotPhoto(event) { return this.pickSlotFile(event, true); },
+  pickSlotFile(event, photo) {
     const slot = model.SLOTS[event.currentTarget.dataset.slot];
-    if (!slot || slot.code !== this.selectedCode || !this.editable() || this.data.form.fields[slot.asset]) return;
-    const savedScope = this._scope, code = this.selectedCode;
-    wx.chooseMedia({ count: 1, mediaType: ['image'], sourceType: ['album', 'camera'],
-      success: response => { if (this.alive(savedScope) && code === this.selectedCode && response.tempFiles?.[0]) this.startUpload(response.tempFiles[0], slot); },
-      fail: error => { if (this.alive(savedScope) && !/cancel/i.test(error.errMsg || '')) this.setData({ error: '照片选择失败，请重试' }); } });
+    if (!this.canPickSlot(slot)) return;
+    if (this.data.quoteDialog === 'upload') this.closeQuoteDialog();
+    const picker = this._slotPicker = { scope: this._scope, customerId: this.customerId, revision: this._formRevision };
+    const take = () => {
+      if (this._slotPicker !== picker) return false;
+      this._slotPicker = null;
+      return this.alive(picker.scope) && this.canPickSlot(slot) && this.customerId === picker.customerId
+        && this._formRevision === picker.revision && this.data.workflow.revision === picker.revision;
+    };
+    const options = { count: 1,
+      success: response => {
+        if (take() && response.tempFiles?.[0]) return this.startUpload(response.tempFiles[0], slot);
+      },
+      fail: error => {
+        if (take() && !/cancel/i.test(error?.errMsg || '')) {
+          this.setData({ error: photo ? '相册选图失败，请重新选择' : '微信会话选文件失败，请重新选择' });
+        }
+      } };
+    if (photo) return wx.chooseMedia({ ...options, mediaType: ['image'], sourceType: ['album'] });
+    return wx.chooseMessageFile({ ...options, type: 'file', extension: ['pdf', 'jpg', 'jpeg', 'png'] });
   },
   startUpload(file, slot = null) {
     if (!this.editable() || this._pendingFile) return;
@@ -634,8 +659,8 @@ Page({
   },
   async retryUpload() {
     const pending = this._pendingFile;
-    if (!pending || !this.alive(pending.scope) || pending.code !== this.selectedCode || this.data.uploading) return;
-    this.setData({ uploading: true, uploadFailed: false, uploadRestartAllowed: false, uploadName: pending.file.name || '现场照片', error: '' });
+    if (!pending || pending.rejected || pending.restartRequired || !this.alive(pending.scope) || pending.code !== this.selectedCode || this.data.uploading) return;
+    this.setData({ uploading: true, uploadFailed: false, uploadRestartAllowed: false, uploadName: pending.file.name || pending.slot?.fallback || '现场照片', error: '' });
     const alive = () => this.alive(pending.scope) && this._pendingFile === pending && this.selectedCode === pending.code;
     try {
       const file = await require('./upload').run(pending, alive);
@@ -645,11 +670,12 @@ Page({
       if (pending.slot) {
         form.fields[pending.slot.asset] = file.assetId;
         form.fields[pending.slot.name] = String(file.title || pending.slot.fallback).slice(0, 200);
+        if (pending.slot === model.SLOTS.quoteFile) form.clearQuoteFile = false;
       } else if (!form.attachments.some(item => item.assetId === file.assetId)) form.attachments.push(file);
       this._pendingFile = null;
       this.setData({ uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false, uploadName: '' });
       this.change(form);
-    } catch (error) { if (alive()) this.setData({ uploading: false, uploadFailed: true, uploadRetryable: !pending.rejected, uploadRestartAllowed: !!pending.restartRequired, error: model.errorText(error) }); }
+    } catch (error) { if (alive()) this.setData({ uploading: false, uploadFailed: true, uploadRetryable: !pending.rejected && !pending.restartRequired, uploadRestartAllowed: !!pending.restartRequired, error: model.errorText(error) }); }
   },
   restartUpload() {
     const pending = this._pendingFile;
@@ -657,7 +683,7 @@ Page({
     this._pendingFile = { file: pending.file, bytes: pending.bytes, mimeType: pending.mimeType, scope: pending.scope, code: pending.code, slot: pending.slot };
     return this.retryUpload();
   },
-  discardUpload() { if (!this.data.uploading) { this._pendingFile = null; this.setData({ uploadFailed: false, uploadRestartAllowed: false, uploadName: '', error: '' }); } },
+  discardUpload() { if (!this.data.uploading) { this._slotPicker = null; this._pendingFile = null; this.setData({ uploadFailed: false, uploadRestartAllowed: false, uploadName: '', error: '' }); } },
   removeFile(event) {
     if (!this.editable()) return;
     const form = clone(this.data.form), target = event.currentTarget.dataset;
