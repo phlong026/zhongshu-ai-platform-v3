@@ -140,9 +140,11 @@ public class HomeMetricsService {
                     ORDER BY n.node_index,n.id LIMIT 1)) due) t
                 WHERE d.amount>0 AND t.due<=(SELECT today FROM cfg) GROUP BY p.id,p.name,p.customer_id
                 """);
-            add(m,"projectDueReview","待确认项目归属","元",false,
-                    "有待收余额但尚无同公司合同与工程的可核对原单关系，暂不计入项目到期待收。",
-                    "SELECT * FROM debts WHERE source_type='receivable' AND project_id IS NULL AND amount>0");
+            if (role.equals("owner")) {
+                add(m,"projectDueReview","待确认项目归属","元",false,
+                        "有待收余额但尚无同公司合同与工程的可核对原单关系，暂不计入项目到期待收。",
+                        "SELECT * FROM debts WHERE source_type='receivable' AND project_id IS NULL AND amount>0");
+            }
             add(m,"attention","需关注工程","个",false,"在办项目按逾期节点、未销项整改及材料质量异常去重，明细列出实际原因。","""
                 SELECT p.id::text id,p.name title,reason.subtitle,(p.create_time AT TIME ZONE 'Asia/Shanghai')::date date,
                        0::bigint amount,'project' source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id

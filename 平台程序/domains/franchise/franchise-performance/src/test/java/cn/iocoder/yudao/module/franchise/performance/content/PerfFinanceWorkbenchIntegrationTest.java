@@ -310,10 +310,11 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
- void homeUsesTheOriginalReceiptEffectiveProjectContractAndShanghaiDate() {
-  createHomeTables();
+ void homeUsesTheOriginalReceiptEffectiveProjectContractAndShanghaiDate() throws Exception {
+  createHomeCommissionTables();
   jdbc.execute("SET LOCAL TIME ZONE 'UTC'");
-  var boss=fixture.post(fixture.store().orgId(),"boss",null);
+  var store=fixture.store();
+  var boss=fixture.post(store.orgId(),"boss",null);
   long org=boss.orgId(); var home=new HomeMetricsService(jdbc);
   jdbc.update("INSERT INTO fr_customer VALUES(1,?,'客户','', '2026-10-31 16:00:01+00')",org);
   jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(10,?,1,'SIGNED','2026-10-30'),(20,?,1,'SIGNED','2026-10-31')",org,org);
@@ -336,6 +337,13 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var unlinked=(List<Map<String,Object>>)home.detail(boss,"owner","2026-11","projectDueReview",1).get("rows");
   assertThat(unlinked).singleElement().satisfies(row->assertThat(row).containsEntry("source_id","20")
       .containsEntry("amount",340L).containsEntry("project_id",null));
+  var owner=fixture.post(store.orgId(),"owner",null);
+  assertThat(home.detail(owner,"owner","2026-11","projectDueReview",1)).containsEntry("centsExact","340");
+  for (var reader:List.of(boss,owner)) {
+   assertThat(home.financialRecord(reader,"owner","2026-11","projectDueReview","receivable",32))
+       .containsEntry("amount",340L).containsEntry("original_cents",500L);
+  }
+  assertEngineeringHomeOmitsCompanyContractReview(home,store.orgId(),store.engineeringTeam());
   var customers=(List<Map<String,Object>>)home.detail(boss,"owner","2026-11","newCustomers",1).get("rows");
   assertThat(customers).extracting(r->r.get("date")).containsExactly("2026-11-01");
   var cashNet=home.detail(boss,"owner","2026-11","net",1);
@@ -344,6 +352,30 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var trend=(List<Map<String,Object>>)operating.get("trend");
   assertThat(trend).filteredOn(row -> "2026-11".equals(row.get("period")))
       .extracting(row -> row.get("netCents")).containsExactly(530L);
+ }
+
+ private void assertEngineeringHomeOmitsCompanyContractReview(HomeMetricsService home,long companyId,long teamId) throws Exception {
+  jdbc.execute("ALTER TABLE fr_eng_project ADD customer_name text, ADD create_time timestamptz DEFAULT now(), ADD status text, ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint");
+  jdbc.execute("ALTER TABLE fr_eng_plan_node ADD name text");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_closure(project_id bigint,company_id bigint,delivered_at date)");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_supply(id bigint,company_id bigint,project_id bigint,supplier text,promise_date date,quantity numeric)");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,kind text,actual_quantity numeric,quality text,quality_resolution jsonb,occurred_at date)");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date)");
+  currentPost.use(fixture.post(companyId,"engineer",teamId));
+  var controller=new cn.iocoder.yudao.module.franchise.performance.controller.admin.HomeMetricsController(currentPost,home);
+  var http=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+  String params="?role=engineering&period=2026-11";
+  var root=http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/franchise/home"+params))
+      .andReturn().getResponse();
+  assertThat(root.getStatus()).isEqualTo(200);
+  var metrics=new com.fasterxml.jackson.databind.ObjectMapper().readTree(root.getContentAsByteArray()).path("data").path("metrics");
+  assertThat(metrics.has("projectDue")).isTrue();
+  assertThat(metrics.has("projectDueReview")).isFalse();
+  String key="/franchise/home/metrics/projectDueReview";
+  assertThatThrownBy(()->http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(key+params)))
+      .hasRootCauseInstanceOf(ServiceException.class);
+  assertThatThrownBy(()->http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+      key+"/record"+params+"&type=receivable&id=32"))).hasRootCauseInstanceOf(ServiceException.class);
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
