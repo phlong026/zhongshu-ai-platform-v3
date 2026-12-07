@@ -260,22 +260,45 @@ Page({
   },
   chooseManager(e) { const managerIndex=Number(e.detail.value),p=(this.data.managerOptions||[])[managerIndex];if(p)this.setData({'form.managerUserId':p.id,'form.managerName':p.label,managerIndex}); },
   chooseFile(e) {
-    if (this.data.busy) return;
     const key = e.currentTarget.dataset.key;
-    const session = http.sessionGuard(), view = this.view, alive = () => session() && !this.disposed && this.view === view;
-    wx.chooseMessageFile({
-      count: 1, type: 'file',
-      success: async r => {
-        if (!alive()) return;
-        try {
-          this.setData({ busy: true, error: '' });
-          const f = r.tempFiles[0];
-          const uploaded = await require('../../../utils/commission-assets').upload(f, 'CONTRACT_ATTACHMENT', alive);
-          if (!alive()) return;
-          this.setData({ ['form.' + key]: uploaded, busy: false, error: '' });
-        } catch (err) { if (alive()) this.setData({ busy: false, error: err.message }); }
+    const canChoose = () => this.data.platformStatus === 'ready'
+      && this.data.fields.some(field => field.key === key && field.kind === 'file' && !field.locked);
+    if (this.data.busy || !canChoose()) return;
+    const session = http.sessionGuard(), view = this.view, id = this.id;
+    const selection = this.__fileSelection = {};
+    const alive = () => session() && !this.disposed && this.view === view && this.id === id && this.__fileSelection === selection;
+    const upload = async file => {
+      if (!file?.path || !alive() || !canChoose() || this.data.busy) return;
+      this.setData({ busy: true, error: '' });
+      try {
+        const uploaded = await require('../../../utils/commission-assets').upload(file, 'CONTRACT_ATTACHMENT', alive);
+        if (alive()) this.setData({ ['form.' + key]: uploaded, busy: false, error: '' });
+      } catch (err) {
+        if (alive()) this.setData({ busy: false, error: Presentation.errorMessage(err) });
+      }
+    };
+    const fail = message => err => {
+      if (alive() && !/cancel/i.test(err?.errMsg || '')) this.setData({ error: message });
+    };
+    wx.showActionSheet({
+      itemList: ['从相册选图片', '拍照', '从微信聊天选文件'],
+      success: ({ tapIndex }) => {
+        if (!alive() || !canChoose() || this.data.busy) return;
+        if (tapIndex === 2) return wx.chooseMessageFile({
+          count: 1, type: 'file', extension: ['pdf', 'jpg', 'jpeg', 'png'],
+          success: result => upload(result.tempFiles?.[0]),
+          fail: fail('聊天文件选择失败，请从微信聊天重新选择')
+        });
+        if (tapIndex === 0 || tapIndex === 1) return wx.chooseMedia({
+          count: 1, mediaType: ['image'], sourceType: [tapIndex === 0 ? 'album' : 'camera'],
+          success: result => {
+            const photo = result.tempFiles?.[0];
+            if (photo) return upload({ path: photo.tempFilePath, size: photo.size, imageOnly: true });
+          },
+          fail: fail(tapIndex === 0 ? '照片选择失败，请检查相册权限后重试' : '拍照失败，请检查相机权限后重试')
+        });
       },
-      fail: err => { if (alive() && !/cancel/i.test(err.errMsg || '')) this.setData({ error: '文件选择失败，请重新选择' }); }
+      fail: fail('未能打开附件选取，请重试')
     });
   },
   async preview(e) {
@@ -291,7 +314,7 @@ Page({
         const file = await require('../../../utils/b-asset-download').downloadTicketFile({ http, downloadUrl: ticket.downloadUrl, alive, label: '委托附件' });
         if (!alive()) return;
         if (/^image\//.test(file.contentType || f.mimeType || '')) return wx.previewImage({ urls: [file.tempFilePath] });
-        return wx.openDocument({ filePath: file.tempFilePath, showMenu: true, fail: () => this.setData({ error: '此格式无法直接预览，请核对原文件' }) });
+        return wx.openDocument({ filePath: file.tempFilePath, ...(/application\/pdf/i.test(file.contentType || f.mimeType || '') ? { fileType: 'pdf' } : {}), showMenu: true, fail: () => { if (alive()) this.setData({ error: '此格式无法直接预览，请核对原文件' }); } });
       } catch (err) { if (alive()) this.setData({ error: Presentation.errorMessage(err) }); return; }
     }
     this.setData({ error: '该附件暂无可预览的文件' });

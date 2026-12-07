@@ -8,7 +8,7 @@ const { render } = require('./role-page-runtime.cjs');
 const pageFile = path.resolve(__dirname, '../miniprogram/pages/workflow/commission/index.js');
 const real = createRequire(pageFile);
 
-function fixture(role = 'sales', loggedIn = true) {
+function fixture(role = 'sales', loggedIn = true, io = {}) {
   let page, generation = 1;
   const calls = [], routes = [], guards = {};
   const post = { postId:'91', userId:'92', orgId:'93', orgType:role.startsWith('hq-')?'headquarters':'store', roleCode:role };
@@ -18,7 +18,7 @@ function fixture(role = 'sales', loggedIn = true) {
     sessionGuard:()=>{const current=generation;return()=>loggedIn&&generation===current;},
     requestGuard:key=>{const request=guards[key]={},current=generation;return()=>loggedIn&&generation===current&&guards[key]===request;},
     get:async(url,query)=>{calls.push({method:'GET',url,query});return response(url);},
-    post:async(url,body,headers)=>{calls.push({method:'POST',url,body,headers});return {};}
+    post:async(url,body,headers)=>{calls.push({method:'POST',url,body,headers});return io.post ? io.post(url,body) : {};}
   };
   let response = () => ({customerId:'90071992547409971',customerName:'历史客户',commissionId:null,commission:null});
   function load(file, requireFn, globals={}) {
@@ -29,8 +29,8 @@ function fixture(role = 'sales', loggedIn = true) {
   const api=load(path.resolve(__dirname,'../miniprogram/api/franchise/commission.js'),()=>http);
   const redirect=load(path.join(path.dirname(pageFile),'external-entry.js'),()=>navigation);
   load(pageFile,id=>id.endsWith('/api/http')?http:id.endsWith('/api/auth')?{currentApiPost:()=>post}
-    :id.endsWith('/api/franchise/commission')?api:id.endsWith('/page-navigation')?navigation:id==='./external-entry'?redirect:real(id),
-    {Page:value=>page=value,wx:{showToast(){},pageScrollTo(){}}});
+    :id.endsWith('/api/franchise/commission')?api:id.endsWith('/page-navigation')?navigation:id==='./external-entry'?redirect:io.modules?.[id]||real(id),
+    {Page:value=>page=value,wx:{showToast(){},pageScrollTo(){},...io.wx}});
   page={...page,data:structuredClone(page.data),setData(patch){
     for(const [key,value] of Object.entries(patch)){
       const parts=key.split('.');let target=this.data;
@@ -43,6 +43,90 @@ function fixture(role = 'sales', loggedIn = true) {
   return {page,calls,routes,nodes,text:()=>text(nodes()),reply:fn=>response=fn,login(){loggedIn=true;generation++;},
     async open(options){page.onLoad(options);await page.onShow();}};
 }
+
+test('总部下发的仍可移交旧委托只给客户确认凭据提供实际文件入口，相册、拍照和聊天文件验收后回显', async () => {
+  const id = '90071992547409972', sources = {}, puts = [], previews = [];
+  const png = Buffer.from('89504e470d0a1a0a', 'hex'), jpg = Buffer.from('ffd8ffe0', 'hex'), pdf = Buffer.from('%PDF-1.4');
+  const files = { '/album': png, '/camera': jpg, '/chat.pdf': pdf, '/bad-photo': pdf };
+  const finance = require('../miniprogram/api/finance');
+  const type = { '301':'image/png', '302':'image/jpeg', '303':'application/pdf' };
+  let selected = 300, completed = 'ACCEPTED';
+  const io = {
+    modules: {
+      '../../../utils/b-asset-download': { downloadTicketFile: async ({downloadUrl}) => ({
+        tempFilePath: downloadUrl, contentType: type[downloadUrl]
+      }) }
+    },
+    wx: {
+      showActionSheet: value => sources.sheet = value,
+      chooseMedia: value => sources.media = value,
+      chooseMessageFile: value => sources.chat = value,
+      previewImage: value => previews.push(value),
+      openDocument: value => previews.push(value)
+    },
+    post: (url, body) => url.endsWith('/upload-tickets') ? { assetId: String(++selected), uploadUrl: 'ticket/' + body.mimeType }
+      : url.endsWith('/complete') ? { uploadStatus: completed } : { downloadUrl: url.split('/').at(-2) }
+  };
+  const assetModule = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../miniprogram/utils/commission-assets.js'), 'utf8'), {
+    module: assetModule, wx: { base64ToArrayBuffer: value => Uint8Array.from(Buffer.from(value,'base64')).buffer },
+    require: name => name === '../api/http' ? { post: async (...args) => io.post(...args) }
+      : name === '../api/finance' ? { ...finance, readFileBase64: async file => files[file].toString('base64') }
+        : { putTicketBytes: async value => puts.push(value) }
+  });
+  io.modules['../../../utils/commission-assets'] = assetModule.exports;
+  const h = fixture('sales', true, io);
+  const detail = { commission: { id, customerId: '92', customerName: '隔离委托', workflowMode: 'LEGACY',
+    status: 'DISPATCHED', dispatchSeq: 1, submissionVersion: 1 }, submissions: [{version:1}],
+    progress: [], dispatches: [{dispatchSeq:1, submissionVersion:1, drawingVersion:'QA-V1', resultAssetId:'801', drawingAssetId:'802', reviewAssetId:'803'}],
+    allowedActions: ['packet-submit'] };
+  h.reply(url => url.endsWith('/handover-receivers') ? [{userId:'93',roleCode:'engineer',name:'隔离工程'}] : detail);
+  await h.open({view:'handover',commissionId:id});
+  assert.equal(h.page.action,'packet-submit');
+  const flatten = nodes => nodes.flatMap(node => [node,...flatten(node.children || [])]);
+  const picker = () => {
+    const controls = flatten(h.nodes()).filter(node => node.attrs?.bindtap === 'chooseFile');
+    assert.equal(controls.length,1);
+    const key = controls[0].attrs['data-key'];
+    assert.equal(key,'confirmationFile');
+    h.page.chooseFile({currentTarget:{dataset:{key}}});
+    return sources.sheet;
+  };
+  const sheet = picker();
+  assert.deepEqual(Array.from(sheet.itemList), ['从相册选图片','拍照','从微信聊天选文件']);
+  for (const [index, path, mime] of [[0,'/album','image/png'],[1,'/camera','image/jpeg'],[2,'/chat.pdf','application/pdf']]) {
+    picker().success({tapIndex:index});
+    if (index === 2) {
+      assert.deepEqual(Array.from(sources.chat.extension),['pdf','jpg','jpeg','png']);
+      await sources.chat.success({tempFiles:[{path,name:'隔离原件.pdf'}]});
+    } else {
+      assert.deepEqual(Array.from(sources.media.sourceType),[index === 0 ? 'album' : 'camera']);
+      await sources.media.success({tempFiles:[{tempFilePath:path}]});
+    }
+    assert.equal(h.page.data.form.confirmationFile.mimeType,mime);
+    assert.equal(puts.at(-1).mimeType,mime);
+    assert.match(h.text(),/点击预览/);
+    await h.page.preview({currentTarget:{dataset:{key:'confirmationFile'}}});
+    if (index === 2) assert.equal(previews.at(-1).fileType,'pdf');
+    else assert.equal(previews.at(-1).urls[0],h.page.data.form.confirmationFile.assetId);
+  }
+  const accepted = h.page.data.form.confirmationFile;
+  picker().success({tapIndex:0});
+  await sources.media.success({tempFiles:[{tempFilePath:'/bad-photo'}]});
+  assert.match(h.page.data.error,/JPG 或 PNG/);
+  assert.equal(h.page.data.form.confirmationFile,accepted);
+  completed = 'REJECTED';
+  picker().success({tapIndex:1});
+  await sources.media.success({tempFiles:[{tempFilePath:'/camera'}]});
+  assert.match(h.page.data.error,/校验未通过/);
+  assert.equal(h.page.data.form.confirmationFile,accepted);
+  picker().success({tapIndex:1});
+  sources.media.fail({errMsg:'chooseMedia:fail cancel'});
+  assert.equal(h.page.data.form.confirmationFile,accepted);
+  assert.equal(h.page.data.form.resultFile.slot,'RESULT');
+  assert.equal(h.page.data.form.drawingFile.slot,'DRAWING');
+  assert.equal(h.page.data.form.reviewFile.slot,'REVIEW');
+});
 
 for(const role of ['sales','sales-lead','boss'])test(role+' customer links open quotation while existing commission links keep their records',async()=>{
   for(const options of [{view:'submit',customerId:'90071992547409971'}, {view:'submit',id:'90071992547409971'}, {view:'submit',commissionId:'90071992547409972'}]){
