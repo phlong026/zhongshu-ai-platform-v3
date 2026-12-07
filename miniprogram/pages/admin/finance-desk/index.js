@@ -71,7 +71,7 @@ Page({
   }
   if(this.data.view==='profile'&&activePost&&['finance','finance-lead'].includes(activePost.roleCode))return this.showFinanceProfile();
   const boss=activePost&&['boss','owner'].includes(activePost.roleCode);
-  const financeAudit=this.options.readOnly==='1'&&['finance','finance-lead'].includes(activePost?.roleCode);
+  const financeAudit=this.options?.readOnly==='1'&&['finance','finance-lead'].includes(activePost?.roleCode);
   if(boss||financeAudit||this.__readOnlyLedgerIdentity){
    if(!this.__readOnlyLedgerIdentity)this.__readOnlyLedgerIdentity=this.__ledgerRouteIdentity;
    const allowed=(boss||financeAudit)&&activePost.orgType==='store'&&this.data.view==='project'&&/^[1-9]\d*$/.test(this.id)&&this.__readOnlyLedgerIdentity===financeIdentity;
@@ -114,7 +114,7 @@ Page({
  canLoadProjectLedger(){
   const post=auth.currentApiPost(),identity=apiScope();
   if(!httpApi.token()||!post||this.__disposed||this.data.view!=='project'||!/^[1-9]\d*$/.test(this.id)||identity!==this.__financeIdentity)return false;
-  if(this.__readOnlyLedgerIdentity)return identity===this.__readOnlyLedgerIdentity&&post.orgType==='store'&&(['boss','owner'].includes(post.roleCode)||this.options.readOnly==='1'&&['finance','finance-lead'].includes(post.roleCode));
+  if(this.__readOnlyLedgerIdentity)return identity===this.__readOnlyLedgerIdentity&&post.orgType==='store'&&(['boss','owner'].includes(post.roleCode)||this.options?.readOnly==='1'&&['finance','finance-lead'].includes(post.roleCode));
   return ['finance','finance-lead'].includes(post.roleCode);
  },
  syncPlatformTasks(){ // M+：API 态待办渲染——tasks 视图行与工作台预览均来自平台待办，不读本地任务表
