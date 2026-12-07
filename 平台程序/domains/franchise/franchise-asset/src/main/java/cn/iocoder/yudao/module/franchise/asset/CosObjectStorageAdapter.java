@@ -106,13 +106,11 @@ public class CosObjectStorageAdapter implements ObjectStoragePort {
     }
 
     /**
-     * 对象是否存在且大小一致：以 {@code headObject}（不下载对象体）读取 {@code Content-Length} 比对。
-     * <b>错误判别（T13-11 核心）</b>：仅 404/NoSuchKey 返回 {@code false}（确属不存在）；403 权限拒绝、
-     * 超时/网络异常、其它服务异常一律抛 {@link ObjectStorageException}，<b>绝不把权限或超时错误当作「不存在」</b>
-     * （否则会把服务端凭据权限问题或瞬态故障误判为用户未上传，令 completeUpload 错误地以 SIZE_MISMATCH 拒绝合法资产）。
+     * 以 {@code headObject} 读取已存在对象的 {@code Content-Length}。
+     * 对象不存在、权限拒绝和网络错误分别由 {@link ObjectStorageException} 的原因码表示。
      */
     @Override
-    public boolean existsWithSize(String objectKey, long expectedSize) {
+    public boolean hasSize(String objectKey, long expectedSize) {
         requireKey(objectKey);
         try {
             HeadObjectResponse resp = s3.headObject(
@@ -120,24 +118,19 @@ public class CosObjectStorageAdapter implements ObjectStoragePort {
             Long len = resp.contentLength();
             return len != null && len == expectedSize;
         } catch (S3Exception e) {
-            // HEAD 404 无响应体，SDK 可能抛 NoSuchKeyException 或 statusCode=404 的 S3Exception，两者都判「不存在」。
-            if (isNotFound(e)) {
-                return false;
-            }
-            throw classify("existsWithSize", objectKey, e);
+            throw classify("HEAD", objectKey, e);
         } catch (ApiCallTimeoutException | ApiCallAttemptTimeoutException e) {
-            log.warn("[existsWithSize] COS HEAD 调用超时 key={}", objectKey);
+            log.warn("[hasSize] COS HEAD 调用超时 key={}", objectKey);
             throw new ObjectStorageException(ObjectStorageException.Reason.TIMEOUT, objectKey, "HEAD 调用超时");
         } catch (SdkClientException e) {
-            log.warn("[existsWithSize] COS HEAD 网络/客户端异常 key={}（{}）", objectKey, e.getClass().getSimpleName());
+            log.warn("[hasSize] COS HEAD 网络/客户端异常 key={}（{}）", objectKey, e.getClass().getSimpleName());
             throw new ObjectStorageException(ObjectStorageException.Reason.TIMEOUT, objectKey, "HEAD 网络/客户端异常");
         }
     }
 
     /**
      * 读取对象内容（校验/消毒用）：返回流式 {@link InputStream}，调用方负责关闭。
-     * 404/403/超时分别经 {@link ObjectStorageException} 分类抛出（404 亦抛出——调用方若需「不存在即 false」语义
-     * 应先经 {@link #existsWithSize}；getObject 的 404 属「本应存在却读不到」的异常路径，如实暴露而非静默）。
+     * 404、403 和超时分别经 {@link ObjectStorageException} 分类抛出。
      *
      * <p><b>响应体读取守卫（codex round-1 P2 修复）</b>：SDK 的 {@code apiCallTimeout} 只界定「获取响应头」的调用，
      * <b>不约束响应体的流式读取</b>（AWS 明确 {@link ResponseInputStream} 仅受 socket timeout 界定）；若直接返回裸流，

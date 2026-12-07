@@ -386,6 +386,18 @@ class LocalAssetServiceTest {
     }
 
     @Test
+    void directCompletionBeforePutKeepsOriginalTicketRetryableWithoutExtendingExpiry() throws Exception {
+        long id = service.createUploadTicket(ACTOR, "FIN_VOUCHER", "application/pdf", PDF.length, sha(PDF)).assetId();
+        jdbc.update("UPDATE fr_asset_upload_ticket SET upload_mode='DIRECT' WHERE asset_id=?", id);
+        assertThatThrownBy(() -> service.completeUpload(ACTOR, id)).hasMessageContaining("尚未上传完成");
+        assertThat(jdbc.queryForObject("SELECT upload_status FROM fr_asset WHERE id=?", String.class, id)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_asset_upload_ticket WHERE asset_id=? AND consumed_at IS NULL",
+                Integer.class, id)).isEqualTo(1);
+        storage.putObject(jdbc.queryForObject("SELECT upload_key FROM fr_asset WHERE id=?", String.class, id), PDF);
+        assertThat(service.completeUpload(ACTOR, id).uploadStatus()).isEqualTo("ACCEPTED");
+    }
+
+    @Test
     void directUploadValidationCanRecoverAfterTicketExpiryOnceClaimed() throws Exception {
         var ticket = service.createUploadTicket(ACTOR, "FIN_VOUCHER", "application/pdf", PDF.length, sha(PDF));
         long id = ticket.assetId();
@@ -606,9 +618,11 @@ class LocalAssetServiceTest {
         Runnable onGet;
         public String presignUploadUrl(String key, long ttl) { return "local://" + key; }
         public String presignDownloadUrl(String key, long ttl) { return (externalDownloads ? "https://storage.invalid/" : "local://") + key; }
-        public boolean existsWithSize(String key, long size) {
+        public boolean hasSize(String key, long size) {
             if (fail) throw new IllegalStateException("storage unavailable");
-            return values.containsKey(key) && values.get(key).length == size;
+            byte[] bytes = values.get(key);
+            if (bytes == null) throw new ObjectStorageException(ObjectStorageException.Reason.NOT_FOUND, key, "head");
+            return bytes.length == size;
         }
         public InputStream getObject(String key) { if (onGet != null) onGet.run(); return new ByteArrayInputStream(values.get(key)); }
         public void putObject(String key, java.nio.file.Path file) {

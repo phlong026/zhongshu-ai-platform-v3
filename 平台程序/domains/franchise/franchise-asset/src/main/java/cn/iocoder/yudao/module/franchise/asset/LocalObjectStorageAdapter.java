@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 
 /** B 独立开发存储目录；所有字节入口仍须经过组织鉴权及持久票据。 */
@@ -34,9 +35,14 @@ public class LocalObjectStorageAdapter implements ObjectStoragePort {
     @Override public String presignDownloadUrl(String key, long ttl) { resolve(key); return "local://" + key; }
 
     @Override
-    public boolean existsWithSize(String key, long expected) {
-        try { Path path = resolve(key); return Files.exists(path) && Files.size(path) == expected; }
-        catch (IOException e) { throw failure("head", key, e); }
+    public boolean hasSize(String key, long expected) {
+        try {
+            return Files.size(resolve(key)) == expected;
+        } catch (NoSuchFileException e) {
+            throw new ObjectStorageException(ObjectStorageException.Reason.NOT_FOUND, key, "head");
+        } catch (IOException e) {
+            throw failure("head", key, e);
+        }
     }
 
     @Override

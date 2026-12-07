@@ -84,7 +84,7 @@ public class CustomerWorkflowService {
         return reads.recordsAuthorized(CustomerWorkflowReadService.tenant(), customer.getCompanyId(), customerId, pageNo, pageSize);
     }
 
-    @Transactional(readOnly=true)
+    // Asset authorization resolves the organization account in its own locking transaction.
     public QuotationFileCandidates quotationFileCandidates(PostSnapshot post,long customerId,int pageNo,int pageSize) {
         var customer=customers.requireWritable(post,customerId);
         long tenant=CustomerWorkflowReadService.tenant();
@@ -170,9 +170,16 @@ public class CustomerWorkflowService {
             // Once this step uses a dedicated slot, clearing it must not promote communication evidence.
             fields.put(CustomerWorkflowRules.QUOTE_FILE_SLOT_USED, true);
         }
-        if (step==Step.QUOTATION && (fields.get("designFileAssetId")!=null || fields.get("quoteFileAssetId")!=null)) {
+        boolean legacyQuoteFiles = step == Step.QUOTATION && !input.attachments().isEmpty()
+                && CustomerWorkflowRules.usesLegacyQuoteAttachments(fields);
+        if (step==Step.QUOTATION && (legacyQuoteFiles || fields.get("designFileAssetId")!=null || fields.get("quoteFileAssetId")!=null)) {
             var catalog=CustomerQuotationFileCatalog.read(jdbc,workflow.tenantId(),workflow.companyId(),customerId);
             catalog.classify(previous==null?Map.of():previous.fields(),fields);
+            if (legacyQuoteFiles) {
+                var existingFiles = previous != null && CustomerWorkflowRules.usesLegacyQuoteAttachments(previousFields)
+                        ? previous.attachments() : List.<Attachment>of();
+                catalog.rejectNewSupplementalQuoteAttachments(existingFiles, input.attachments());
+            }
         }
         CustomerWorkflowDocumentVersions.apply(jdbc, workflow, step, previous, fields, input.attachments());
         if (step == Step.MEASUREMENT) {

@@ -102,7 +102,11 @@ class SaleContractEvidencePgIntegrationTest extends FranchisePgIntegrationTest {
         final Map<String, byte[]> values = new ConcurrentHashMap<>();
         volatile Runnable beforeRead;
         public String presignUploadUrl(String key, long ttl) { return "local://" + key; }
-        public boolean existsWithSize(String key, long size) { return values.containsKey(key) && values.get(key).length == size; }
+        public boolean hasSize(String key, long size) {
+            byte[] bytes = values.get(key);
+            if (bytes == null) throw new ObjectStorageException(ObjectStorageException.Reason.NOT_FOUND, key, "head");
+            return bytes.length == size;
+        }
         public java.io.InputStream getObject(String key) {
             Runnable callback = beforeRead; beforeRead = null; if (callback != null) callback.run();
             return new ByteArrayInputStream(java.util.Objects.requireNonNull(values.get(key)));

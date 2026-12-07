@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.franchise.asset;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
 import cn.iocoder.yudao.module.franchise.api.EngineeringPort;
@@ -50,6 +51,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.io.ByteArrayInputStream;
@@ -110,7 +112,12 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
         @Bean cn.iocoder.yudao.module.franchise.api.AssetEvidenceQueryPort workflowEvidence(JdbcTemplate jdbc) {
             return new AssetEvidenceQueryAdapter(jdbc);
         }
-        @Bean StoreServiceAccountPort accounts() { return org -> org + 1_000_000L; }
+        @Bean StoreServiceAccountPort accounts(JdbcTemplate jdbc, PlatformTransactionManager transactions) {
+            var transaction = new TransactionTemplate(transactions);
+            // The production account resolver takes row locks in a REQUIRED transaction.
+            return org -> transaction.execute(status ->
+                    jdbc.queryForObject("SELECT id FROM system_dept WHERE id=? FOR SHARE", Long.class, org) + 1_000_000L);
+        }
         @Bean MemoryStorage storage() { return new MemoryStorage(); }
         @Bean LocalAssetService assets(DataSource data, PlatformTransactionManager transactions, MemoryStorage storage,
                                        CurrentPost posts, StoreServiceAccountPort accounts, CustomerWorkflowAssetPolicy policy) {
@@ -122,7 +129,11 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
         final Map<String, byte[]> values = new ConcurrentHashMap<>();
         volatile Runnable beforeRead;
         public String presignUploadUrl(String key, long ttl) { return "local://" + key; }
-        public boolean existsWithSize(String key, long size) { return values.containsKey(key) && values.get(key).length == size; }
+        public boolean hasSize(String key, long size) {
+            byte[] bytes = values.get(key);
+            if (bytes == null) throw new ObjectStorageException(ObjectStorageException.Reason.NOT_FOUND, key, "head");
+            return bytes.length == size;
+        }
         public java.io.InputStream getObject(String key) {
             Runnable callback = beforeRead; beforeRead = null; if (callback != null) callback.run();
             return new ByteArrayInputStream(java.util.Objects.requireNonNull(values.get(key)));
@@ -145,6 +156,77 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
         TenantContextHolder.setTenantId(tenant); currentPost.use(sales); storage.beforeRead = null;
     }
     @AfterEach void clearTenant() { storage.beforeRead = null; TenantContextHolder.clear(); }
+
+    @Test void quotationCandidatesAllowAccountLocksWhenAnOriginalExists() throws Exception {
+        long id = customer();
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+                new CustomerWorkflowController(workflow, currentPost)).build();
+        String path = "/franchise/customers/" + id + "/workflow/quotation-file-candidates";
+        var empty = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
+                .andReturn().getResponse();
+        assertThat(empty.getStatus()).isEqualTo(200);
+        var emptyItems = JsonUtils.parseTree(empty.getContentAsString()).at("/data/items");
+        assertThat(emptyItems.isArray()).isTrue();
+        assertThat(emptyItems).isEmpty();
+
+        String assetId = Long.toString(upload(PDF, "application/pdf"));
+        workflow.save(sales, id, "MEASUREMENT", new CustomerWorkflowModel.SaveCommand(0,
+                LocalDate.now(ZoneId.of("Asia/Shanghai")), "可复用原件", Map.of(),
+                List.of(new CustomerWorkflowModel.Attachment(assetId, "测量原件.pdf"))), "quotation-candidate");
+
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
+                .andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        var body = JsonUtils.parseTree(response.getContentAsString());
+        assertThat(body.path("code").asInt(-1)).isZero();
+        assertThat(body.at("/data/items/0/assetId").asText()).isEqualTo(assetId);
+        assertThat(body.at("/data/items/0/source").asText()).isEqualTo("MEASUREMENT_FILE");
+        assertThat(body.at("/data/hasMore").asBoolean(true)).isFalse();
+    }
+
+    @Test void supplementsCannotBecomeFormalFilesButSavedFormalBindingsRemainReadable() throws Exception {
+        long id = customer();
+        String supplement = Long.toString(upload(PDF, "application/pdf"));
+        String startSupplement = Long.toString(upload(PDF, "application/pdf"));
+        var additional = new CustomerWorkflowModel.Attachment(supplement, "沟通补充.pdf");
+        supplements.append(sales, id, "QUOTATION", new CustomerWorkflowSupplementService.Input("", List.of(additional)),
+                "quotation-supplement");
+        supplements.append(sales, id, "START", new CustomerWorkflowSupplementService.Input("", List.of(
+                new CustomerWorkflowModel.Attachment(startSupplement, "开工补充.pdf"))), "start-supplement");
+        assertThat(workflow.quotationFileCandidates(sales, id, 1, 10).items()).isEmpty();
+        var day = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        for (var slot : List.of("designFile", "quoteFile")) {
+            var input = new CustomerWorkflowModel.SaveCommand(0, day, "", Map.of(
+                    slot + "AssetId", supplement, slot + "Name", "补充.pdf"), List.of());
+            assertThatThrownBy(() -> workflow.save(sales, id, "QUOTATION", input, "supplement-" + slot))
+                    .isInstanceOf(ServiceException.class).hasMessageContaining("补充资料");
+        }
+        var legacy = quote(0, Long.parseLong(supplement));
+        assertThatThrownBy(() -> workflow.save(sales, id, "QUOTATION", legacy, "supplement-legacy"))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("补充资料");
+        var start = new CustomerWorkflowModel.SaveCommand(0, day, "",
+                Map.of("quoteFileAssetId", startSupplement, "quoteFileName", "开工补充.pdf"), List.of());
+        assertThatThrownBy(() -> workflow.save(sales, id, "QUOTATION", start, "start-as-quotation"))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("补充资料");
+
+        String design = Long.toString(upload(png(), "image/png"));
+        long quote = upload(PDF, "application/pdf");
+        var formal = Map.<String,Object>of("designFileAssetId", design, "designFileName", "方案.png",
+                "quoteFileAssetId", Long.toString(quote), "quoteFileName", "正式报价.pdf");
+        var saved = workflow.save(sales, id, "QUOTATION",
+                new CustomerWorkflowModel.SaveCommand(0, day, "", formal, List.of()), "formal-files");
+        supplements.append(sales, id, "QUOTATION", new CustomerWorkflowSupplementService.Input("", List.of(
+                new CustomerWorkflowModel.Attachment(Long.toString(quote), "同一文件的历史补充.pdf"))), "formal-now-supplement");
+        assertThat(workflow.quotationFileCandidates(sales, id, 1, 10).items())
+                .extracting(CustomerWorkflowModel.QuotationFileCandidate::assetId).containsExactly(design);
+        var edited = workflow.save(sales, id, "QUOTATION",
+                new CustomerWorkflowModel.SaveCommand(saved.revision(), day, "仅更新沟通", formal, List.of()), "keep-formal-binding");
+        var quotation = edited.steps().stream().filter(step -> step.code().equals("QUOTATION")).findFirst().orElseThrow();
+        assertThat(quotation.fields()).containsEntry("designFileAssetId", design)
+                .containsEntry("quoteFileAssetId", Long.toString(quote));
+        var ticket = workflow.download(sales, id, "QUOTATION", quote);
+        assertThat(assets.readDownload(actor(sales), quote, token(ticket.downloadUrl())).bytes()).isEqualTo(PDF);
+    }
 
     @Test void optionalMaterialsHaveTheirOwnHttpCollectionForEveryStep() throws Exception {
         long id=customer();
