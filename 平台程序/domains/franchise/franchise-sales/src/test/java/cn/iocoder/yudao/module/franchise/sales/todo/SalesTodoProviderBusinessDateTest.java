@@ -55,6 +55,6 @@ class SalesTodoProviderBusinessDateTest {
 
     private static TodoCandidate candidate(long stageId, LocalDate dueDate) {
         return new TodoCandidate(stageId, 4, 5, "合成回款夹具", "STAGE_1", "首期", "DATE",
-                null, dueDate, null, "CUSTOM", 10_000, null);
+                null, dueDate, null, 10_000, null);
     }
 }

@@ -25,7 +25,7 @@ public interface SalePaymentStageMapper extends BaseMapperX<SalePaymentStageDO> 
     @Select("""
             SELECT s.id, c.id AS contract_id, c.customer_id, customer.name AS customer_name,
                    s.stage, s.label, s.trigger_type, s.trigger_node_index, s.due_date, c.signed_date,
-                   c.payment_plan_mode, s.amount_cents - COALESCE(net.collected, 0) AS remaining_cents, s.create_time
+                   s.amount_cents - COALESCE(net.collected, 0) AS remaining_cents, s.create_time
             FROM fr_sale_payment_stage s
             JOIN fr_sale_contract c ON c.id=s.contract_id AND c.company_id=s.company_id AND c.customer_id=s.customer_id
             JOIN fr_customer customer ON customer.id=c.customer_id AND customer.company_id=c.company_id
@@ -41,7 +41,7 @@ public interface SalePaymentStageMapper extends BaseMapperX<SalePaymentStageDO> 
 
     record TodoCandidate(long id, long contractId, long customerId, String customerName, String stage, String label,
                          String triggerType, Integer triggerNodeIndex, LocalDate dueDate, LocalDate signedDate,
-                         String paymentPlanMode, long remainingCents, OffsetDateTime createTime) {
+                         long remainingCents, OffsetDateTime createTime) {
     }
 
     default SalePaymentStageDO lockById(Long id) {

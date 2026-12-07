@@ -29,6 +29,8 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.module.franchise.sales.dal.SaleContractDO.STATUS_WAIT_SIGN;
+import static cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageDO.STAGE_FIRST;
+import static cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageDO.STAGE_SIGN_AFTER;
 
 /**
  * 合同待签与当日销售回款。财务到账核实由 CollectionDeclarationTodoProvider 提供。
@@ -108,24 +110,27 @@ public class SalesTodoProvider implements TodoProvider {
     }
 
     private static boolean usesProjectDate(TodoCandidate stage) {
-        return switch (stage.triggerType()) {
-            case "BEFORE_START" -> !legacySigningStage(stage);
-            case "NODE_COMPLETED", "ON_FINISH", "LEGACY_BASE_DONE", "LEGACY_TOPPING" -> true;
+        return switch (effectiveTrigger(stage)) {
+            case "BEFORE_START", "NODE_COMPLETED", "ON_FINISH", "LEGACY_BASE_DONE", "LEGACY_TOPPING" -> true;
             default -> false;
         };
     }
 
     private static LocalDate dueDate(TodoCandidate stage, Map<Long, LocalDate> engineeringDates) {
-        return switch (stage.triggerType()) {
+        return switch (effectiveTrigger(stage)) {
             case "ON_SIGN" -> stage.signedDate();
-            case "BEFORE_START" -> legacySigningStage(stage) ? stage.signedDate() : engineeringDates.get(stage.id());
             case "DATE", "MANUAL" -> stage.dueDate();
             default -> engineeringDates.get(stage.id());
         };
     }
 
-    private static boolean legacySigningStage(TodoCandidate stage) {
-        return "LEGACY".equals(stage.paymentPlanMode()) && ("SIGN_AFTER".equals(stage.stage()) || "first".equals(stage.stage()));
+    private static String effectiveTrigger(TodoCandidate stage) {
+        // Signing terms are backfilled as BEFORE_START. A pre-sign save retains the stage key even in CUSTOM mode.
+        if ("BEFORE_START".equals(stage.triggerType())
+                && (STAGE_SIGN_AFTER.equals(stage.stage()) || STAGE_FIRST.equals(stage.stage()))) {
+            return "ON_SIGN";
+        }
+        return stage.triggerType();
     }
 
     private static String contractPath(long customerId) {

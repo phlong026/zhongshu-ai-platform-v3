@@ -574,6 +574,44 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void reSavingTheLegacyContractPlanBeforeSigningPreservesTheFirstSalesTodo() throws Exception {
+        long customer = customer(sales);
+        completeManualSix(customer, upload(sales, "BUSINESS_DOCUMENT"), upload(sales, "BUSINESS_DOCUMENT"));
+        var draft = as(sales, () -> contracts.create(sales,
+                new SaleContractService.ContractCommand(customer, 100_000, 40_000, 30_000, 30_000, null, null, null), key()));
+        long contract = draft.getId();
+        var original = as(sales, () -> saleStages.selectByContract(contract));
+        var terms = original.stream().map(stage -> new PaymentPlanRules.Input(stage.getId(), stage.getLabel(),
+                stage.getAmountCents(), stage.getRatioBps(), stage.getDueDate(), stage.getTriggerType(),
+                stage.getTriggerNodeIndex())).toList();
+        var saved = as(sales, () -> contracts.replacePaymentPlan(sales, contract,
+                new SaleContractService.PaymentPlanCommand(100_000, terms, 1L, "签前原样核对"), key()));
+        assertThat(saved.getPaymentPlanMode()).isEqualTo("CUSTOM");
+        var retained = as(sales, () -> saleStages.selectByContract(contract));
+        assertThat(retained).extracting(SalePaymentStageDO::getId)
+                .containsExactlyElementsOf(original.stream().map(SalePaymentStageDO::getId).toList());
+        assertThat(retained.get(0).getStage()).isEqualTo("SIGN_AFTER");
+        assertThat(retained.get(0).getTriggerType()).isEqualTo("BEFORE_START");
+
+        long scan = upload(sales, "CONTRACT_ATTACHMENT");
+        as(sales, () -> contracts.sign(sales, contract, new SaleContractService.SignCommand(today(), scan),
+                saved.getRevision(), key()));
+        assertThat(count("fr_eng_project", "customer_id", customer)).isZero();
+        var http = MockMvcBuilders.standaloneSetup(todoApi).build();
+        long first = retained.get(0).getId();
+        assertPayment(http, first, 40_000);
+
+        var preview = as(sales, () -> direct.get(sales, customer));
+        var sent = as(sales, () -> direct.submit(sales, customer, new DirectCustomerHandoverModel.Submit(
+                preview.revision(), preview.businessMaterials().versionToken(), Long.toString(engineer.userId()), ""), key()));
+        var received = as(engineer, () -> direct.decide(engineer, customer,
+                new DirectCustomerHandoverModel.Decision(sent.revision(), 1, true, "接收合成项目资料"), key(), true));
+        assertThat(received.projectId()).isNotBlank();
+        assertPayment(http, first, 40_000);
+        System.out.println("Original legacy plan re-saved as CUSTOM: SIGN_AFTER/BEFORE_START=40000 before and after handover");
+    }
+
+    @Test
     void todaySalesTodoFollowsSignedLegacyHandoverAndActualEngineering() throws Exception {
         long customer = customer(sales);
         completeManualSix(customer, upload(sales, "BUSINESS_DOCUMENT"), upload(sales, "BUSINESS_DOCUMENT"));
