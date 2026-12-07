@@ -20,6 +20,7 @@ function viewState(context, tab='current', version=0) {
 module.exports={
   clearDirect(error='') {
     this._directCommand=null;this._directRead=null;this._directPreview=null;this._directMaterialVersion=null;
+    this._directSupersededMaterials=null;
     if (error && supplementDraft?.customerId===this.directId) supplementDraft=null;
     this.setData({...emptyForm(),ready:false,loading:false,direct:null,directRecord:null,directVersionIndex:0,directGroups:[],
       directReceivers:[],directReceiverOptions:[],receiverError:'',directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
@@ -37,6 +38,12 @@ module.exports={
     try {
       const value=await api.directGet(this.directId);if (!active()) return;
       const context=direct.detail(value,this.directId,post);
+      const materialVersion=context.businessMaterials?.versionToken;
+      const samePreparation=context.canPrepare && previous?.canPrepare;
+      const sameRevision=samePreparation && context.revision===previous.revision;
+      // The materials token has no ordering. Remember snapshots replaced within the same handover revision.
+      const staleMaterials=sameRevision && this._directSupersededMaterials?.has(materialVersion);
+      if(previous && (context.revision<previous.revision || staleMaterials)) throw Error('未获取到最新移交资料，请重新读取');
       let receivers=[],receiverError='';
       if (context.canPrepare) {
         try {receivers=direct.receivers(await api.directReceivers(this.directId),id(post.userId));}
@@ -45,8 +52,9 @@ module.exports={
       }
       const draft=(!options.replace && context.canPrepare && (this._resumeDirect||this._supplementing))?supplementDraft:null;
       this._supplementing=false;this._resumeDirect=false;supplementDraft=null;
-      const keep=!options.replace && this.data.dirty && previous &&
-        (context.canPrepare&&previous.canPrepare || context.canDecide&&previous.canDecide);
+      const sameAction=samePreparation || context.canDecide && previous?.canDecide;
+      const keep=!options.replace && this.data.dirty && sameAction;
+      const keepNote=!!samePreparation && this.data.dirty;
       const previousReceiver=context.canPrepare && previous?.canPrepare ? this.data.directReceiverId : '';
       const selected = draft?.receiverId || previousReceiver
         || (context.status==='RETURNED' ? context.current?.managerUserId : '');
@@ -54,11 +62,17 @@ module.exports={
       // Only suggest the sole receiver on first selection. Refreshing must not replace a known recipient.
       if (!selected && receiverIndex<0 && receivers.length===1 && !context.canReplaceReceiver) receiverIndex=0;
       const receiverUnavailable=!!selected && receiverIndex<0 && !receiverError;
-      const conflict=draft ? draft.revision!==context.revision : !!keep &&
-        (this._directRevision!==context.revision || this._directMaterialVersion!==context.businessMaterials?.versionToken);
-      if(!conflict){this._directRevision=context.revision;this._directMaterialVersion=context.businessMaterials?.versionToken;}
+      const changed=draft ? draft.revision!==context.revision : !!keep &&
+        (this._directRevision!==context.revision || this._directMaterialVersion!==materialVersion);
+      // A background refresh, or a retry without a usable directory, cannot finish the review.
+      const conflict=(!options.replace || !!receiverError) && (changed || !!(sameAction && this.data.conflict));
+      if(!conflict){this._directRevision=context.revision;this._directMaterialVersion=materialVersion;}
+      if(!sameRevision)this._directSupersededMaterials=null;
+      else if(previous.businessMaterials.versionToken!==materialVersion)
+        (this._directSupersededMaterials??=new Set()).add(previous.businessMaterials.versionToken);
       const tab=this.data.directTab==='history' && context.packets.length?'history':this.data.directTab==='materials'?'materials':'current';
-      this.setData({...(keep?{}:{...emptyForm(),directNote:context.status==='RETURNED'||context.canReplaceReceiver?context.current?.note||'':''}),
+      const note=keepNote?this.data.directNote:context.status==='RETURNED'||context.canReplaceReceiver?context.current?.note||'':'';
+      this.setData({...(keep?{}:{...emptyForm(),directNote:note,dirty:keepNote}),
         ...(draft?{dirty:draft.dirty,directNote:draft.note}:{}),
         ready:true,loading:false,direct:context,directReceivers:receivers,directReceiverOptions:['请选择',...receivers.map(person=>person.name)],
         directReceiverId:receivers[receiverIndex]?.userId || selected || '',
@@ -179,6 +193,7 @@ module.exports={
       const fresh=direct.detail(response,this.directId,auth.currentApiPost());
       if(fresh.revision<=cmd.body.revision)throw Error('移交回执待核对');
       this._directCommand=null;this._directRevision=fresh.revision;
+      this._directSupersededMaterials=null;
       this.setData({...emptyForm(),ready:true,busy:false,direct:fresh,...viewState(fresh)});
       wx.showToast({title:{submit:'已移交工程',return:'已退回补充',receive:'工程已接收'}[cmd.action],icon:'none'});
     }catch(error){
@@ -190,10 +205,13 @@ module.exports={
     }
   },
   directReload() {
+    if(this.data.loading)return;
     if(!this.data.conflict)return this.loadDirect();
     if(!this.data.dirty)return this.loadDirect({replace:true});
-    wx.showModal({title:'重新读取移交资料',content:'重新读取后会替换当前填写。',success:r=>{
-      if(r.confirm)this.loadDirect({replace:true});
+    const savedScope=this._scope;
+    const content=this.data.direct?.canPrepare?'将保留交底说明，请核对最新资料和工程对接人后再提交。':'重新读取后会替换当前填写。';
+    wx.showModal({title:'核对最新资料',content,success:r=>{
+      if(r.confirm&&this.alive(savedScope)&&this.data.conflict&&!this.data.loading)this.loadDirect({replace:true});
     }});
   },
   leaveDirect() {

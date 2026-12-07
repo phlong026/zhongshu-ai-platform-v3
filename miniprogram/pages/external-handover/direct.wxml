@@ -27,7 +27,7 @@
         <view wx:if="{{error||(!loading&&receiverError)||conflict}}" class="direct-alert" role="alert">
           <text>{{error||(!loading&&receiverError)||(conflict?'资料已更新，请重新核对':'')}}</text>
           <button wx:if="{{uncertain}}" class="entrust-link" bindtap="directRetry" disabled="{{busy}}">核对回执</button>
-          <button wx:elif="{{conflict||ready}}" class="entrust-link" bindtap="directReload" disabled="{{busy}}">重新读取</button>
+          <button wx:elif="{{conflict||ready}}" class="entrust-link" bindtap="directReload" disabled="{{busy||loading}}">{{conflict?'核对最新资料':'重新读取'}}</button>
         </view>
         <view wx:if="{{!ready}}" class="entrust-card"><text>{{loading?'正在读取移交资料…':'当前移交无法显示'}}</text><button wx:if="{{!loading}}" class="entrust-link" bindtap="load">重新加载</button></view>
         <block wx:elif="{{directTab==='current'}}">
@@ -37,6 +37,8 @@
               <view class="direct-fact direct-receiver zs-select-row"><text><text class="handover-required">★</text>工程对接人</text>
                 <text wx:if="{{loading}}">正在读取对接人名单…</text>
                 <text wx:elif="{{receiverError}}">对接人名单加载失败</text>
+                <text wx:elif="{{conflict}}" class="entrust-muted">核对最新资料后可选</text>
+                <text wx:elif="{{busy||uncertain}}" class="entrust-muted">{{directReceiverIndex>=0?directReceivers[directReceiverIndex].name:'正在核对移交'}}</text>
                 <picker wx:elif="{{directReceivers.length>1 || (directReceivers.length===1 && directReceiverIndex<0)}}" range="{{directReceiverOptions}}" data-placeholder="1" value="{{directReceiverIndex+1}}" bindchange="directPickReceiver" disabled="{{busy||loading||uncertain||conflict}}">
                   <view class="direct-choice zs-select-trigger">{{directReceiverIndex>=0?directReceivers[directReceiverIndex].name:'请选择'}} </view>
                 </picker>
