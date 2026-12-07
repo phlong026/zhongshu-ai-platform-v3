@@ -1313,6 +1313,36 @@ test('专用资料拍照后按上传识别的类型预览，无需先保存或�
   assert.equal(h.callsFor('download').length, 0);
 });
 
+test('第06步取消后可重选，跨步返回和前一次选择的回调不能覆盖新资料', async () => {
+  const uploaded = [];
+  const h = harness({ step: 'QUOTATION', upload: async pending => {
+    uploaded.push(pending.file.path || pending.file.tempFilePath);
+    return { assetId: '800', title: '设计文件.png', mimeType: 'image/png' };
+  } });
+  await h.open();
+  const p = h.page, slot = { currentTarget: { dataset: { slot: 'designFile' } } };
+  const photo = { tempFiles: [{ tempFilePath: '/new.png' }] };
+  p.openQuoteUpload(slot);
+  p.chooseSlotFile(slot);
+  const cancelled = h.filePicker;
+  cancelled.fail({ errMsg: 'chooseMessageFile:fail cancel' });
+  assert.equal(p.data.error, '');
+  p.openQuoteUpload(slot);
+  p.chooseSlotPhoto(slot);
+  const expired = h.mediaPicker;
+  p.select('MEASUREMENT');
+  p.select('QUOTATION');
+  expired.success(photo);
+  p.openQuoteUpload(slot);
+  p.chooseSlotPhoto(slot);
+  assert.deepEqual(copy(h.mediaPicker.sourceType), ['album']);
+  cancelled.success({ tempFiles: [{ path: '/old.pdf' }] });
+  await h.mediaPicker.success(photo);
+  assert.deepEqual(uploaded, ['/new.png']);
+  assert.equal(p.data.form.fields.designFileAssetId, '800');
+  assert.deepEqual(p.data.form.attachments, []);
+});
+
 test('历史测量设计合同可回看，现行报价原件在报价主页面办理', async () => {
   const { render } = require('./role-page-runtime.cjs');
   const template = path.join(root, 'miniprogram/pages/customer-flow/index.wxml'), flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
@@ -1322,7 +1352,7 @@ test('历史测量设计合同可回看，现行报价原件在报价主页面�
   assert.equal(nodes.some(node => node.attrs && node.attrs['data-slot'] === 'designFile'), false, '测量步骤不渲染设计文件槽位');
   h.page.select('QUOTATION');
   nodes = flatten(render(template, h.page.data));
-  assert.ok(nodes.some(node => node.attrs && node.attrs.bindtap === 'chooseSlotFile' && node.attrs['data-slot'] === 'designFile'));
+  assert.ok(nodes.some(node => node.attrs && node.attrs.bindtap === 'openQuoteUpload' && node.attrs['data-slot'] === 'designFile'));
   h.page.setData({ form: { ...h.page.data.form, fields: { ...h.page.data.form.fields, designFileAssetId: '801', designFileName: '设计文件.pdf' } } });
   nodes = flatten(render(template, h.page.data));
   assert.ok(nodes.some(node => node.attrs && node.attrs.bindtap === 'removeSlotFile' && node.attrs['data-slot'] === 'designFile'), '已登记后出现移除按钮');
@@ -1551,8 +1581,8 @@ test('从06报价实际入口选用既有测量原件，保存后再次打开保
   const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
   const controls=()=>flat(render(template,h.page.data));
   const entry=controls().find(n=>n.attrs?.bindtap==='openQuoteOriginals'&&n.attrs['data-slot']==='quoteFile');
-  assert.ok(entry);assert.ok(!controls().some(n=>n.attrs?.bindtap==='openQuoteOriginals'&&n.attrs['data-slot']==='designFile'));
-  h.page[entry.attrs.bindtap]({currentTarget:{dataset:{slot:entry.attrs['data-slot']}}});
+  assert.ok(entry);assert.ok(controls().some(n=>n.attrs?.bindtap==='openQuoteOriginals'&&n.attrs['data-slot']==='designFile'));
+  await h.page[entry.attrs.bindtap]({currentTarget:{dataset:{slot:entry.attrs['data-slot']}}});
   const select=controls().find(n=>n.attrs?.bindtap==='assignQuoteOriginal'&&n.attrs['data-id']===id);assert.ok(select);
   h.page[select.attrs.bindtap]({currentTarget:{dataset:{id:select.attrs['data-id']}}});
   await h.page.submit({currentTarget:{dataset:{action:'save'}}});
@@ -1739,9 +1769,12 @@ test('第06步外部报价使用独立原件槽，PDF单独可完成，历史附
     fields:{amountCents:'600000',scope:'主体',versionLabel:'V2',communicated:true,result:'已发给客户'},attachments:[]});
   await h.open();
   assert.equal(p.data.readyToFinish,false);
-  const slot=renderPage(p).find(n=>n.attrs?.bindtap==='chooseSlotFile' && n.attrs?.['data-slot']==='quoteFile');
+  const slot=renderPage(p).find(n=>n.attrs?.bindtap==='openQuoteUpload' && n.attrs?.['data-slot']==='quoteFile');
   assert.ok(slot,'未关联系统报价也应显示专用上传');
-  p.chooseSlotFile({currentTarget:{dataset:{slot:slot.attrs['data-slot']}}});
+  const pick = {currentTarget:{dataset:{slot:slot.attrs['data-slot']}}};
+  p.openQuoteUpload(pick);
+  assert.ok(renderPage(p).some(n=>n.attrs?.bindtap==='chooseSlotPhoto' && n.attrs?.['data-slot']==='quoteFile'));
+  p.chooseSlotFile(pick);
   h.filePicker.success({tempFiles:[{name:'外部报价.pdf',path:'/local/external.pdf'}]});
   for(let i=0;i<10&&!p.data.form.fields.quoteFileAssetId;i++) await tick();
   assert.equal(p.data.readyToFinish,true);
