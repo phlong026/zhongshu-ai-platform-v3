@@ -5,7 +5,15 @@
  */
 const http = require('../http');
 const regions = {
-  children: parentCode => http.get('/franchise/crm/regions', parentCode ? { parentCode } : undefined)
+  async children(parentCode) {
+    const options = await http.get('/franchise/crm/regions', parentCode ? { parentCode } : undefined);
+    // 区划接口返回 Option 数组（可为空），调用方只缓存通过契约校验的数据。
+    if (!Array.isArray(options) || options.some(option =>
+      typeof option?.code !== 'string' || !option.code || typeof option.name !== 'string' || !option.name)) {
+      throw new Error('地址选项返回格式异常，请重试');
+    }
+    return options;
+  }
 };
 
 const leads = {
