@@ -54,6 +54,7 @@ test('缺件时先选择工程对接人；按缺项补录回原页后保留人�
   assert.equal(h.page.data.directReceiverIndex,-1);
   const entryWxml = fs.readFileSync(path.join(root, 'miniprogram/pages/external-handover/index.wxml'), 'utf8');
   assert.match(entryWxml, /is="direct-handover"[^>]*data="[^"]*\bdirectReceiverOptions\b/, '原生模板须接收包含“请选择”的候选名单');
+  assert.match(entryWxml, /is="direct-handover"[^>]*data="[^"]*\breceiverError\b/, '原生模板须接收名单的加载错误');
   assert.ok(h.controls().find(n=>n.attrs?.bindchange==='directPickReceiver'));
   assert.match(h.page.data.direct.designFiles[0].sourceLabel,/03 户型选择 · 设计二稿/);
   const rendered=h.controls().map(n=>n.text||'').join(' ');
@@ -122,6 +123,75 @@ test('名单在提交时才变化，业务员能重新读取并保留原交底',
   assert.equal(h.page.data.directReceiverIndex,-1);
   assert.equal(h.page.data.directNote,'需要保留的现场交底');
   assert.match(h.page.data.error,/重新选择/);
+  assert.equal(h.callsFor('directAction').length,1);
+});
+test('直接移交区分名单加载、失败、撤权与空名单，重读按编号恢复所选对接人',async()=>{
+  const people=[{userId:'8',name:'测试甲'},{userId:'9',name:'测试乙'}];
+  const networkError={code:-1,message:'网络暂时不可用'};
+  let readReceivers=async()=>{throw networkError;};
+  const h=harness({route:{customerId:'42'},api:{directGet:async()=>directState(),directReceivers:()=>readReceivers(),
+    directAction:async(_id,_action,body)=>{
+      const current={...directState(),version:1,status:'PENDING',managerUserId:body.managerUserId,managerName:'测试乙'};
+      return {...directState(),revision:1,status:'PENDING',canSubmit:false,currentPacket:current,packets:[current]};
+    }}});
+  const text=()=>h.controls().map(node=>node.text||'').join(' ');
+  const control=handler=>h.controls().find(node=>node.attrs?.bindchange===handler||node.attrs?.bindtap===handler);
+  const pick=value=>h.page.directPickReceiver({currentTarget:{dataset:{placeholder:control('directPickReceiver').attrs['data-placeholder']}},detail:{value}});
+  await h.open();
+  assert.match(text(),/网络暂时不可用/);
+  assert.doesNotMatch(text(),/暂无可选对接人/);
+  assert.match(text(),/对接人名单加载失败/);
+  assert.ok(control('directReload'));
+  assert.equal(control('directPickReceiver'),undefined);
+  assert.equal(control('directSubmit').attrs.disabled,true);
+
+  readReceivers=async()=>[];
+  await h.page.directReload();
+  assert.match(text(),/暂无可选对接人/);
+  assert.doesNotMatch(text(),/网络暂时不可用|对接人名单加载失败/);
+  assert.equal(control('directSubmit').attrs.disabled,true);
+
+  readReceivers=async()=>people;
+  h.page.onUnload();h.mount({customerId:'42'});await h.open();
+  assert.deepEqual(control('directPickReceiver').attrs.range,['请选择','测试甲','测试乙']);
+  assert.equal(control('directPickReceiver').attrs.disabled,false);
+  assert.equal(control('directSubmit').attrs.disabled,true);
+  pick('1');assert.equal(h.page.data.directReceiverId,'8');
+  assert.match(text(),/测试甲/);
+  pick('2');assert.equal(h.page.data.directReceiverId,'9');
+  assert.match(text(),/测试乙/);
+
+  let rejectRefresh;
+  readReceivers=()=>new Promise((_,reject)=>{rejectRefresh=reject;});
+  h.page.onHide();const refresh=h.open();await tick();
+  assert.match(text(),/正在读取对接人名单/);
+  assert.equal(control('directPickReceiver'),undefined);
+  assert.equal(control('directSubmit').attrs.disabled,true);
+  rejectRefresh(networkError);await refresh;
+  h.page.directInput({detail:{value:'保留交底'}});
+  assert.match(text(),/网络暂时不可用/);
+  assert.doesNotMatch(text(),/暂无可选对接人/);
+  assert.equal(h.page.data.directReceiverId,'9');
+  await h.page.directSubmit(action('submit'));
+  assert.equal(h.callsFor('directAction').length,0);
+
+  readReceivers=async()=>[...people].reverse();
+  await h.page.directReload();
+  assert.equal(control('directPickReceiver').attrs.value,1);
+  assert.match(text(),/测试乙/);
+  assert.equal(control('directSubmit').attrs.disabled,false);
+  await h.page.directSubmit(action('submit'));
+  assert.equal(h.callsFor('directAction')[0].args[2].managerUserId,'9');
+  assert.equal(h.callsFor('directAction')[0].args[2].note,'保留交底');
+  assert.equal(h.page.data.direct.current.managerUserId,'9');
+
+  readReceivers=async()=>{throw {code:403,message:'当前身份无权读取名单'};};
+  await h.open();
+  assert.match(text(),/当前身份无权读取名单/);
+  assert.doesNotMatch(text(),/暂无可选对接人|对接人名单加载失败|测试乙/);
+  assert.deepEqual(h.page.data.directReceivers,[]);
+  assert.equal(control('directPickReceiver'),undefined);
+  await h.page.directSubmit(action('submit'));
   assert.equal(h.callsFor('directAction').length,1);
 });
 test('待接收的原工程人员离岗后由业务显式改派，保留交底并使用当前资料版本',async()=>{

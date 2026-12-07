@@ -22,7 +22,7 @@ module.exports={
     this._directCommand=null;this._directRead=null;this._directPreview=null;this._directMaterialVersion=null;
     if (error && supplementDraft?.customerId===this.directId) supplementDraft=null;
     this.setData({...emptyForm(),ready:false,loading:false,direct:null,directRecord:null,directVersionIndex:0,directGroups:[],
-      directReceivers:[],directReceiverOptions:[],directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
+      directReceivers:[],directReceiverOptions:[],receiverError:'',directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
   },
   async loadDirect(options={}) {
     if (!this._visible||this._disposed) return;
@@ -62,7 +62,7 @@ module.exports={
         ...(draft?{dirty:draft.dirty,directNote:draft.note}:{}),
         ready:true,loading:false,direct:context,directReceivers:receivers,directReceiverOptions:['请选择',...receivers.map(person=>person.name)],
         directReceiverId:receivers[receiverIndex]?.userId || selected || '',
-        directReceiverIndex:receiverIndex,conflict,error:receiverError || (receiverUnavailable?'原工程对接人已不在可选名单，请重新选择':''),
+        directReceiverIndex:receiverIndex,receiverError,conflict,error:receiverUnavailable?'原工程对接人已不在可选名单，请重新选择':'',
         ...viewState(context,tab,this.data.directVersion)});
     } catch(error) {
       if(!active())return;

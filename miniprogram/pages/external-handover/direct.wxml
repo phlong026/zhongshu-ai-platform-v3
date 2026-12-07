@@ -24,8 +24,8 @@
     </view>
     <scroll-view class="entrust-viewport" scroll-y enhanced show-scrollbar="{{false}}" scroll-into-view="direct-start-{{directTab}}-{{directVersion}}">
       <view class="direct-body" id="direct-start-{{directTab}}-{{directVersion}}">
-        <view wx:if="{{error||conflict}}" class="direct-alert" role="alert">
-          <text>{{error||(conflict?'资料已更新，请重新核对':'')}}</text>
+        <view wx:if="{{error||(!loading&&receiverError)||conflict}}" class="direct-alert" role="alert">
+          <text>{{error||(!loading&&receiverError)||(conflict?'资料已更新，请重新核对':'')}}</text>
           <button wx:if="{{uncertain}}" class="entrust-link" bindtap="directRetry" disabled="{{busy}}">核对回执</button>
           <button wx:elif="{{conflict||ready}}" class="entrust-link" bindtap="directReload" disabled="{{busy}}">重新读取</button>
         </view>
@@ -35,7 +35,9 @@
             <block wx:if="{{direct.canPrepare}}">
               <text wx:if="{{direct.canReplaceReceiver}}" class="entrust-muted">{{direct.current.managerName}}已无法接收，请重新选择工程对接人。</text>
               <view class="direct-fact direct-receiver zs-select-row"><text><text class="handover-required">★</text>工程对接人</text>
-                <picker wx:if="{{directReceivers.length>1 || (directReceivers.length===1 && directReceiverIndex<0)}}" range="{{directReceiverOptions}}" data-placeholder="1" value="{{directReceiverIndex+1}}" bindchange="directPickReceiver" disabled="{{busy||loading||uncertain||conflict}}">
+                <text wx:if="{{loading}}">正在读取对接人名单…</text>
+                <text wx:elif="{{receiverError}}">对接人名单加载失败</text>
+                <picker wx:elif="{{directReceivers.length>1 || (directReceivers.length===1 && directReceiverIndex<0)}}" range="{{directReceiverOptions}}" data-placeholder="1" value="{{directReceiverIndex+1}}" bindchange="directPickReceiver" disabled="{{busy||loading||uncertain||conflict}}">
                   <view class="direct-choice zs-select-trigger">{{directReceiverIndex>=0?directReceivers[directReceiverIndex].name:'请选择'}} </view>
                 </picker>
                 <text wx:else>{{directReceivers.length?directReceivers[0].name:'暂无可选对接人'}}</text>
