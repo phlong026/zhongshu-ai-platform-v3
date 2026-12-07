@@ -174,9 +174,9 @@ public class FinCashOverviewService {
         Object[] args = window.args(post.orgId());
         var result = new LinkedHashMap<String,Object>();
         result.put("period",period);
-        result.put("periodStart",window.start());
-        result.put("periodEndExclusive",window.end());
-        result.put("asOf",window.today());
+        result.put("periodStart",window.start().toString());
+        result.put("periodEndExclusive",window.end().toString());
+        result.put("asOf",window.today().toString());
         result.put("generatedAt",Instant.now().toString());
         result.put("month",jdbc.queryForMap(CASH+"SELECT "+SUMS+" FROM cash WHERE "+MONTH,args));
         result.put("throughMonthEnd",jdbc.queryForMap(CASH+"SELECT "+SUMS+" FROM cash WHERE date < (SELECT period_end FROM cfg)"

@@ -1,6 +1,8 @@
 package cn.iocoder.yudao.module.franchise.finance;
 
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinCashOverviewController;
+import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinProjectAccountingController;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
@@ -10,12 +12,19 @@ import jakarta.annotation.Resource;
 import org.junit.jupiter.api.*;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDate;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Import({FinCashOverviewService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
     FinPaymentService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
@@ -68,7 +77,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("INSERT INTO fr_eng_closure(id,company_id,project_id,settled_at) VALUES(?,?,?,?)",IdWorker.getId(),finance.orgId(),project,LocalDate.now());
     }
 
-    @Test void pairedNovemberCashKeepsReceiptsCostsObligationsAndCompanyCashOnTheirOwnBasis() {
+    @Test void pairedNovemberCashKeepsReceiptsCostsObligationsAndCompanyCashOnTheirOwnBasis() throws Exception {
         LocalDate date=LocalDate.parse("2026-11-12");
         long org=finance.orgId(),stage=IdWorker.getId(), laterStage=IdWorker.getId();
         jdbc.update("UPDATE fr_sale_contract SET signed_date=?,total_cents=10000000 WHERE id=?",date,contract);
@@ -112,6 +121,18 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                         .containsEntry("allocationKind","PRELIMINARY_DEPOSIT").containsEntry("date",date.toString()))
                 .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(payment)).containsEntry("payableId",Long.toString(payable)))
                 .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(refund)).containsEntry("receiptId",Long.toString(receipt)));
+        var boss=fixture.post(org,"boss",null);
+        directory(boss);
+        actor(boss);
+        MockMvc http=MockMvcBuilders.standaloneSetup(new FinCashOverviewController(cash,currentPost),
+                new FinProjectAccountingController(accounting,currentPost)).build();
+        var exchange=new ArrayList<Map<String,Object>>();
+        String base="/franchise/finance/workbench";
+        capture(http,exchange,"november-base",base+"/cash-overview?period=2026-11","$.data.month.netCashCents","1000000");
+        capture(http,exchange,"november-base",base+"/cash-entries?period=2026-11&groupKey=project:"+project+"&pageNo=1&pageSize=30","$.data.total",4);
+        capture(http,exchange,"november-base",base+"/cash-record?period=2026-11&type=RECEIPT&id="+deposit,"$.data.row.allocationKind","PRELIMINARY_DEPOSIT");
+        capture(http,exchange,"november-base",base+"/projects/"+project+"/accounting","$.data.payableOutstandingCents","400000");
+        actor(finance);
 
         workbench.register(finance,"paired-other",new FinWorkbenchService.EntryCommand(
                 "project:"+project,"receipt","独立项目收款","其他",10000,date,"匿名业主","公司账户",null,null));
@@ -131,6 +152,26 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat((Map<String,Object>)cash.overview(finance,"2026-12").get("month"))
                 .containsEntry("contractNetReceiptsCents","-20000");
         assertThatThrownBy(()->cash.record(finance,"2026-12","RECEIPT",receipt,false)).isInstanceOf(RuntimeException.class);
+        actor(boss);
+        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-overview?period=2026-11","$.data.throughToday.contractNetReceiptsCents","3480000");
+        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=unassigned&pageNo=17&pageSize=30","$.data.total",510);
+        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-overview?period=2026-12","$.data.month.contractNetReceiptsCents","-20000");
+        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-12&groupKey=ALL&pageNo=1&pageSize=30","$.data.list[0].receiptId",Long.toString(receipt));
+        String path=System.getProperty("ledger.fixture.path");
+        if (path!=null) {
+            var evidence=Map.of("backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),
+                    "transport","Spring MockMvc controllers, real isolated PostgreSQL", "role","boss",
+                    "projectId",Long.toString(project),"receiptId",Long.toString(receipt),"http",exchange);
+            Files.writeString(Path.of(path),new com.fasterxml.jackson.databind.ObjectMapper()
+                    .writerWithDefaultPrettyPrinter().writeValueAsString(evidence));
+        }
+    }
+
+    private void capture(MockMvc http,List<Map<String,Object>> exchange,String phase,String url,String assertion,Object expected) throws Exception {
+        var response=http.perform(get(url)).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath(assertion).value(expected)).andReturn().getResponse();
+        exchange.add(Map.of("phase",phase,"method","GET","path",url,"status",response.getStatus(),
+                "body",new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsByteArray())));
     }
 
     @Test void preliminaryCostsAndReimbursementAreCountedOnceAndCashIsNotProfit() {

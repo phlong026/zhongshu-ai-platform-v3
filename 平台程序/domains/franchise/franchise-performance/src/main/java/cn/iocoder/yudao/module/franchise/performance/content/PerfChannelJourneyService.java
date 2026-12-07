@@ -105,6 +105,6 @@ public class PerfChannelJourneyService {
               link_state AS "linkState",cross_month AS "crossMonth",net_cents::text AS "netReceiptCents"
             FROM month_events ORDER BY date DESC,type,source_type,source_id DESC LIMIT ? OFFSET ?
             """,post.orgId(),first,next,today,pageSize,(long)(pageNo-1)*pageSize);
-        return Map.of("period",period,"asOf",today,"groups",groups,"list",rows,"total",total);
+        return Map.of("period",period,"asOf",today.toString(),"groups",groups,"list",rows,"total",total);
     }
 }

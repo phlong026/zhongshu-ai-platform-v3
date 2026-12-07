@@ -344,6 +344,45 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
+ void channelJourneyUsesOneOriginLeadAndTheDatesOfItsRealBusinessEvents() {
+  createHomeTables();
+  var boss=fixture.post(fixture.store().orgId(),"boss",null);
+  long org=boss.orgId();
+  jdbc.execute("ALTER TABLE fr_customer ADD origin_lead_id bigint");
+  jdbc.execute("CREATE TEMP TABLE fr_lead(id bigint,company_id bigint,name text,source text,status text,customer_id bigint,create_time timestamptz)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,tenant_id bigint,customer_id bigint)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_step(workflow_id bigint,company_id bigint,tenant_id bigint,step_code text,occurred_on date)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_follow(id bigint,company_id bigint,customer_id bigint,contact_kind text,occurred_on date)");
+  jdbc.update("INSERT INTO fr_customer VALUES (1,?,'匿名客户','','2026-10-26 10:00+08',101)",org);
+  jdbc.update("""
+      INSERT INTO fr_lead VALUES
+      (101,?,'首条来源','朋友介绍','CONVERTED',1,'2026-10-26 10:00+08'),
+      (102,?,'重复链接','内容平台','CONVERTED',1,'2026-11-03 10:00+08'),
+      (103,?,'未关联','门店','LINK_REQUIRED',NULL,'2026-11-02 10:00+08'),
+      (104,?,'隔离线索','异公司','CONVERTED',1,'2026-11-02 10:00+08')
+      """,org,org,org,org+10000);
+  jdbc.update("INSERT INTO fr_customer_workflow VALUES(10,?,1,1)",org);
+  jdbc.update("INSERT INTO fr_customer_workflow_step VALUES(10,?,1,'INTRODUCTION','2026-11-04')",org);
+  jdbc.update("INSERT INTO fr_customer_follow VALUES(11,?,1,'VISIT','2026-11-04')",org);
+  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(20,?,1,'SIGNED','2026-11-05')",org);
+  jdbc.update("INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,customer_id,amount_cents) VALUES(21,?,20,1,100000)",org);
+  jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,20,21,41,40000)",org);
+  jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,name) VALUES(41,?,40000,'已登记','2026-11-06','合同实收')",org);
+  jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES(51,?,41,5000,'已核实','2026-12-02','client')",org);
+  var service=new PerfChannelJourneyService(jdbc);
+  var november=service.journey(boss,"2026-11",1,30);
+  assertThat(november).containsEntry("total",5L);
+  assertThat((List<Map<String,Object>>)november.get("list")).filteredOn(row->!row.get("type").equals("LEAD"))
+      .hasSize(3).allSatisfy(row->assertThat(row).containsEntry("leadId","101").containsEntry("channel","朋友介绍")
+          .containsEntry("crossMonth",true));
+  assertThat((List<Map<String,Object>>)november.get("list")).filteredOn(row->row.get("type").equals("LEAD"))
+      .extracting(row->row.get("linkState")).containsExactly("DUPLICATE","UNLINKED");
+  assertThat((List<Map<String,Object>>)service.journey(boss,"2026-12",1,30).get("list")).singleElement()
+      .satisfies(row->assertThat(row).containsEntry("type","REFUND").containsEntry("netReceiptCents","-5000")
+          .containsEntry("receiptId","41").containsEntry("leadId","101"));
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
  void ownerReceivableIncludesLegacyEngineeringTermsAndSwitchesToSignedContractWithoutDoubleCounting() {
   createHomeTables();
   var boss=fixture.post(fixture.store().orgId(),"boss",null);
