@@ -527,6 +527,7 @@ test('05测量没有设计委托或设计合同入口，06默认展示设计和�
     await h.open();const nodes=controls(h), labels=nodes.map(node=>node.text||'').join('');
     for(const label of ['设计文件','报价文件','金额','版本','报价范围','沟通日期','下次跟进','沟通结果','已向客户说明','办理说明','快速测算']) assert.ok(labels.includes(label),label);
     assert.equal(labels.includes('关联本客户正式报价'), !readonly);
+    assert.equal(labels.includes('查看系统报价'), readonly);
     assert.ok(!nodes.some(node=>node.attrs?.bindchange==='pickPanel'));
     assert.ok(nodes.some(node=>node.tag==='step-supplements'));
     assert.ok(nodes.some(node=>node.attrs?.bindtap==='previewFile'&&node.attrs?.['data-source']==='HOUSE_SELECTION'&&node.attrs?.['data-id']==='1234'));

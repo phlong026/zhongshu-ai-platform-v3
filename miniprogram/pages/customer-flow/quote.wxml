@@ -112,7 +112,7 @@
     </view>
   </view>
   <view class="q-tools">
-    <button wx:if="{{step.canWrite||form.fields.quoteId}}" class="q-action" data-dialog="systemQuote" bindtap="showQuoteDialog">{{step.canWrite?'关联本客户正式报价':'查看已关联报价'}}</button>
+    <button class="q-action" data-dialog="systemQuote" bindtap="showQuoteDialog">{{step.canWrite?'关联本客户正式报价':form.fields.quoteId?'查看已关联报价':'查看系统报价'}}</button>
     <button class="q-action" bindtap="openBudget">快速测算</button>
     
   </view>
