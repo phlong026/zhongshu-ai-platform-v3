@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.sales;
 
+import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.sales.dal.SaleContractDO;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
@@ -78,6 +79,30 @@ class SaleReceiptCorrectionIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(as(finance,()->contracts.stageCollected(finance,stages.get(0)))).isZero();
         assertThat(as(finance,()->contracts.stageCollected(finance,stages.get(1)))).isEqualTo(20000);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_refund WHERE receipt_id=?",Long.class,receipt)).isEqualTo(1);
+    }
+
+    @Test void aRealCrossMonthCorrectionMovesOnlyTheEffectiveCashAndKeepsTheRecordedBeforeDate() {
+        jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection(id bigint,company_id bigint,project_id bigint,stage text,amount_cents bigint,receipt_id bigint)");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection_term(company_id bigint,project_id bigint,stage text)");
+        var stages=stageIds(contract());
+        var newDate=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).withDayOfMonth(1);
+        var oldDate=newDate.minusDays(1);
+        var original=new SaleContractService.CollectCommand(40000,"bank",key(),oldDate);
+        long receipt=((Number)as(finance,()->contracts.collect(finance,stages.get(0),original,key())).get("receiptId")).longValue();
+        String amounts="WITH cfg AS (SELECT ?::bigint org), "+ContractCashSql.ATTRIBUTION+"""
+            SELECT COALESCE(sum(c.contract_cents),0) FROM contract_receipt_claims c JOIN fr_fin_receipt r
+              ON r.company_id=c.company_id AND r.id=c.receipt_id
+            WHERE r.received_date>=? AND r.received_date<?
+            """;
+        assertThat(jdbc.queryForObject(amounts,Long.class,company,oldDate.withDayOfMonth(1),newDate)).isEqualTo(40000);
+        var correction=new SaleReceiptCorrectionService.Correction(1,30000L,newDate,stages.get(1),"核实跨月银行回单");
+        as(finance,()->corrections.correct(finance,receipt,correction,key()));
+        assertThat(jdbc.queryForObject(amounts,Long.class,company,oldDate.withDayOfMonth(1),newDate)).isZero();
+        assertThat(jdbc.queryForObject(amounts,Long.class,company,newDate,newDate.plusMonths(1))).isEqualTo(30000);
+        var detail=as(finance,()->corrections.detail(finance,receipt));
+        assertThat(detail).containsEntry("receivedDate",newDate.toString());
+        var history=(List<Map<String,Object>>)detail.get("history");
+        assertThat((Map<String,Object>)history.get(0).get("before")).containsEntry("receivedDate",oldDate.toString());
     }
 
     @Test void receiptCorrectionCannotMoveCollectionPastTheEarliestEffectiveRefund() {

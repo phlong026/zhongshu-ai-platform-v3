@@ -129,6 +129,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         var exchange=new ArrayList<Map<String,Object>>();
         String base="/franchise/finance/workbench";
         capture(http,exchange,"november-base",base+"/cash-overview?period=2026-11","$.data.month.netCashCents","1000000");
+        capture(http,exchange,"november-base",base+"/cash-entries?period=2026-11&groupKey=ALL&pageNo=1&pageSize=30","$.data.total",5);
         capture(http,exchange,"november-base",base+"/cash-entries?period=2026-11&groupKey=project:"+project+"&pageNo=1&pageSize=30","$.data.total",4);
         capture(http,exchange,"november-base",base+"/cash-record?period=2026-11&type=RECEIPT&id="+deposit,"$.data.row.allocationKind","PRELIMINARY_DEPOSIT");
         capture(http,exchange,"november-base",base+"/projects/"+project+"/accounting","$.data.payableOutstandingCents","400000");
@@ -154,7 +155,14 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThatThrownBy(()->cash.record(finance,"2026-12","RECEIPT",receipt,false)).isInstanceOf(RuntimeException.class);
         actor(boss);
         capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-overview?period=2026-11","$.data.throughToday.contractNetReceiptsCents","3480000");
-        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=unassigned&pageNo=17&pageSize=30","$.data.total",510);
+        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=ALL&pageNo=1&pageSize=30","$.data.total",516);
+        if (System.getProperty("ledger.fixture.path")!=null) {
+            for (int page=1; page<=17;page++) {
+                capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=unassigned&pageNo="+page+"&pageSize=30","$.data.total",510);
+            }
+        } else {
+            capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=unassigned&pageNo=17&pageSize=30","$.data.total",510);
+        }
         capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-overview?period=2026-12","$.data.month.contractNetReceiptsCents","-20000");
         capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-12&groupKey=ALL&pageNo=1&pageSize=30","$.data.list[0].receiptId",Long.toString(receipt));
         String path=System.getProperty("ledger.fixture.path");

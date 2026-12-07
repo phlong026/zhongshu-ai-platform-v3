@@ -383,6 +383,27 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
    var candidates=workbench.expenseCandidates(post,command);
    assertThat(candidates).singleElement().satisfies(row->assertThat(row).containsEntry("type","PAYABLE"));
    String retry=first instanceof Long?"same-expense-second":"same-expense-first";
+   var http=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+       new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(workbench,currentPost)).build();
+   String path="/franchise/finance/workbench/entries";
+   String data="""
+       {"scope":"company","type":"expense","name":"现场办公样品","category":"办公用品","amountCents":1200,
+        "date":"%s","counterparty":"匿名商家","accountName":"现金","fundingType":"COMPANY"}
+       """.formatted(command.date());
+   var body=http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
+       .header("Idempotency-Key",retry).contentType("application/json").content(data)).andReturn().getResponse();
+   var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+   var result=mapper.readTree(body.getContentAsByteArray());
+   assertThat(body.getStatus()).isEqualTo(200);
+   assertThat(result.path("code").asInt()).isEqualTo(DUPLICATE_EXPENSE_REVIEW.getCode());
+   assertThat(result.path("data").path("state").asText()).isEqualTo("DUPLICATE_EXPENSE_REVIEW");
+   assertThat(result.path("data").path("candidates").get(0).path("type").asText()).isEqualTo("PAYABLE");
+   String fixturePath=System.getProperty("ledger.fixture.duplicatePath");
+   if(fixturePath!=null) {
+    java.nio.file.Files.writeString(java.nio.file.Path.of(fixturePath),mapper.writerWithDefaultPrettyPrinter().writeValueAsString(
+        Map.of("backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),"method","POST","path",path,
+            "role","finance","status",body.getStatus(),"request",mapper.readTree(data),"body",result)));
+   }
    var independent=new FinWorkbenchService.EntryCommand(command.scope(),command.type(),command.name(),command.category(),
        command.amountCents(),command.date(),command.counterparty(),command.accountName(),null,null,"COMPANY",null,null,"两趟独立购买");
    long id=workbench.register(post,retry,independent);

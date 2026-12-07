@@ -344,7 +344,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
- void channelJourneyUsesOneOriginLeadAndTheDatesOfItsRealBusinessEvents() {
+ void channelJourneyUsesOneOriginLeadAndTheDatesOfItsRealBusinessEvents() throws Exception {
   createHomeTables();
   var boss=fixture.post(fixture.store().orgId(),"boss",null);
   long org=boss.orgId();
@@ -380,6 +380,24 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat((List<Map<String,Object>>)service.journey(boss,"2026-12",1,30).get("list")).singleElement()
       .satisfies(row->assertThat(row).containsEntry("type","REFUND").containsEntry("netReceiptCents","-5000")
           .containsEntry("receiptId","41").containsEntry("leadId","101"));
+  currentPost.use(boss);
+  var controller=new cn.iocoder.yudao.module.franchise.performance.controller.admin.PerfDashboardController();
+  org.springframework.test.util.ReflectionTestUtils.setField(controller,"currentPost",currentPost);
+  org.springframework.test.util.ReflectionTestUtils.setField(controller,"channels",service);
+  var http=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+  var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+  var exchanges=new java.util.ArrayList<Map<String,Object>>();
+  for(String period:List.of("2026-11","2026-12")) {
+   String path="/franchise/performance/dashboard/channel-journey?period="+period+"&pageNo=1&pageSize=30";
+   var response=http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path)).andReturn().getResponse();
+   var body=mapper.readTree(response.getContentAsByteArray());
+   assertThat(response.getStatus()).isEqualTo(200);
+   assertThat(body.path("data").path("total").asInt()).isEqualTo("2026-11".equals(period)?5:1);
+   exchanges.add(Map.of("method","GET","path",path,"status",response.getStatus(),"body",body));
+  }
+  String path=System.getProperty("ledger.fixture.channelPath");
+  if(path!=null) java.nio.file.Files.writeString(java.nio.file.Path.of(path),mapper.writerWithDefaultPrettyPrinter()
+      .writeValueAsString(Map.of("backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),"role","boss","http",exchanges)));
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
