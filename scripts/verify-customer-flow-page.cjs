@@ -120,6 +120,8 @@ function harness(options = {}) {
     '../../utils/b-asset-download': { downloadTicketFile: async () => ({ tempFilePath: '/download.pdf', contentType: 'application/pdf' }) }
   };
   const wx = { showToast: value => toasts.push(value), showModal: value => h.modal = value, showActionSheet: value => { h.actionSheet = value; },
+    onBeforeAppRoute: listener => { h.beforeRoute = listener; },
+    offBeforeAppRoute: listener => { if (h.beforeRoute === listener) h.beforeRoute = null; },
     navigateTo: value => navigations.push(value), chooseMessageFile: value => h.filePicker = value,
     chooseMedia: value => h.mediaPicker = value, previewImage: value => h.preview = value, openDocument: value => h.preview = value };
   // 状态弹层模块由 Node 直接加载，不在页面 vm 里；让它看到同一份 wx 桩（小程序运行时 wx 是全局）。
@@ -1850,6 +1852,35 @@ test('第06步返回选件时换页、离开、换岗、步骤版本已动或重
     await tick();
     assert.deepEqual(uploads,[],reason);
     assert.equal(p.data.form?.fields?.quoteFileAssetId||'', '',reason);
+  }
+});
+
+test('第06步离开客户时栈顶尚未切换，回到原页也不能复用迟到的选择结果', async () => {
+  for (const arrivesHidden of [true, false]) {
+    const uploads = [];
+    const h = harness({ step: 'QUOTATION', upload: async pending => { uploads.push(pending); } });
+    const p = h.page;
+    h.pageStack = [p];
+    await h.open();
+    p.chooseSlotFile({ currentTarget: { dataset: { slot: 'quoteFile' } } });
+    const callback = h.filePicker.success;
+    const result = { tempFiles: [{ path: '/isolated-quote.pdf' }] };
+
+    h.beforeRoute({ openType: 'navigateTo' });
+    p.onHide();
+    assert.equal(h.pageStack.at(-1), p, '离开时栈顶仍是原客户');
+    h.pageStack.push({ customerId: '43' });
+    if (arrivesHidden) await callback(result);
+    h.beforeRoute({ openType: 'navigateBack' });
+    h.pageStack.pop();
+    await p.onShow();
+    if (!arrivesHidden) await callback(result);
+
+    assert.deepEqual(uploads, []);
+    assert.equal(p.data.form.fields.quoteFileAssetId, '');
+    assert.equal(h.requests.filter(request => request.method !== 'GET').length, 0);
+    p.onUnload();
+    assert.equal(h.beforeRoute, null);
   }
 });
 

@@ -58,6 +58,9 @@ Page({
     }
     this._keyboardListener = event => this.setData({keyboardVisible:event.height > 0});
     wx.onKeyboardHeightChange?.(this._keyboardListener);
+    // 小程序内路由开始时废弃选件，原生选择器临时隐藏页面时可继续等待结果。
+    this._slotPickerRoute = () => { this._slotPicker = null; };
+    wx.onBeforeAppRoute?.(this._slotPickerRoute);
     // 从客户工作区的“暂缓 / 标记流失 / 恢复”进入：流程读回来后自动打开对应弹层。
     this.__entryStatus = ['lost', 'paused', 'resume'].includes(options.status) ? options.status : ''; this._drafts = {}; this._localFiles = {}; },
   onShow() {
@@ -81,14 +84,18 @@ Page({
     this._visible = false;
     const picker = this._slotPicker;
     if (picker) {
-      // Opening native file pickers may hide this page without a Mini Program route change.
-      if (this.slotPickerMoved(picker)) this._slotPicker = null;
-      else { picker.waitForReturn = true; picker.resume = null; }
+      picker.waitForReturn = true;
+      picker.resume = null;
     }
     this._previewRequest = null; this._correctionRead = null; this._handoverRequest = null;
     this._request = null; this._historyRequest = null; this._quoteRequest = null;
   },
-  onUnload() { wx.offKeyboardHeightChange?.(this._keyboardListener); this.__statusCommand = null; this._disposed = true; this._slotPicker = null; this.onHide(); this._drafts = {}; this._pendingFile = null; this._localFiles = {}; },
+  onUnload() {
+    wx.offKeyboardHeightChange?.(this._keyboardListener);
+    if (this._slotPickerRoute) wx.offBeforeAppRoute?.(this._slotPickerRoute);
+    this.__statusCommand = null; this._disposed = true; this._slotPicker = null;
+    this.onHide(); this._drafts = {}; this._pendingFile = null; this._localFiles = {};
+  },
   clear(error = '') {
     this._correctionRead = null; this._visitEntry = null; this._handoverRequest = null; this._initialHandoverLanding = false;
     this.__statusCommand = null;
