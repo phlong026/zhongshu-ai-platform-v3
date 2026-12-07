@@ -27,8 +27,8 @@
       <text data-value="{{workflow.engineeringHint}}" bindtap="openValue" wx:if="{{workflow.engineeringHint}}" class="journey-note">{{workflow.engineeringHint}}</text>
     </view>
     <view class="flow-section-heading journey-stage-heading"><view><text>{{step.number}}　{{step.name}}</text><text class="flow-stage-badge">{{step.code==='CONTRACT'?(step.finished?'已签约':'待签约'):step.code==='START'?(step.finished?'已开工':'待开工'):step.status==='TODO'?'未办理':step.statusLabel}}</text></view><button class="flow-link" bindtap="toggleHistory" disabled="{{busy}}">{{showHistory?'返回本步':'记录'}}</button></view>
-    <view wx:if="{{error||uncertain}}" class="flow-error" data-value="{{error}}" bindlongpress="openValue" aria-live="polite">
-      <text>{{error||'保存结果尚未确认，请重试核对'}}</text>
+    <view wx:if="{{error||uncertain||(step.code==='QUOTATION'&&uploadFailed)}}" class="flow-error" data-value="{{error}}" bindlongpress="openValue" aria-live="polite">
+      <text>{{error||(uncertain?'保存结果尚未确认，请重试核对':uploadRestartAllowed?'文件尚未上传，请重新上传':uploadRetryable?'上传结果尚未确认，请重试核对':'文件未通过验收，请取消后重新选择')}}</text>
       <button wx:if="{{uncertain}}" class="flow-link" bindtap="runPending" loading="{{busy}}" disabled="{{busy}}">重试核对</button>
       <view wx:elif="{{step.code==='QUOTATION'&&uploadFailed}}" class="flow-inline-actions">
         <button wx:if="{{uploadRetryable}}" class="flow-link" bindtap="retryUpload">重试核对</button>

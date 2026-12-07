@@ -1853,6 +1853,53 @@ test('第06步返回选件时换页、离开、换岗、步骤版本已动或重
   }
 });
 
+test('第06步上传中断切回后，三种恢复入口仍可继续处理原报价文件',async()=>{
+  const {render}=require('./role-page-runtime.cjs');
+  const flatten=nodes=>nodes.flatMap(node=>[node,...flatten(node.children||[])]);
+  const template=path.join(root,'miniprogram/pages/customer-flow/index.wxml');
+  const slot={currentTarget:{dataset:{slot:'quoteFile'}}};
+  for(const [mode,actions] of [
+    ['uncertain',['retryUpload','discardUpload']],
+    ['missing',['restartUpload','discardUpload']],
+    ['rejected',['discardUpload']]
+  ]){
+    const calls=[];
+    const h=harness({step:'QUOTATION',upload:async pending=>{
+      calls.push({prior:pending.ticket?.assetId||'',path:pending.file.path});
+      if(calls.length===1){
+        pending.ticket={assetId:'801'};
+        if(mode==='missing')pending.restartRequired=true;
+        if(mode==='rejected')pending.rejected=true;
+        throw Error('隔离上传失败');
+      }
+      return {assetId:pending.ticket?.assetId||'802',title:'隔离报价.pdf',mimeType:'application/pdf'};
+    }}),p=h.page;
+    h.state.supportsDirectEngineeringHandover=true;
+    await h.open();
+    p.chooseSlotFile(slot);
+    await h.filePicker.success({tempFiles:[{name:'隔离报价.pdf',path:'/isolated.pdf'}]});
+    const controls=()=>flatten(render(template,p.data)).map(node=>node.attrs?.bindtap)
+      .filter(name=>['retryUpload','restartUpload','discardUpload'].includes(name));
+    assert.deepEqual(controls(),actions,mode+'失败时');
+    p.onHide();
+    await h.open();
+    assert.equal(p.data.error,'','成功重读会清除通用错误文字');
+    assert.deepEqual(controls(),actions,mode+'返回后');
+    if(mode==='rejected'){
+      p[controls()[0]]();
+      assert.equal(calls.length,1);
+      assert.equal(p.data.uploadFailed,false);
+      p.openQuoteUpload(slot);
+      assert.equal(p.data.quoteDialog,'upload');
+    }else{
+      await p[controls()[0]]();
+      assert.equal(calls[1].prior,mode==='uncertain'?'801':'');
+      assert.equal(calls[1].path,'/isolated.pdf');
+      assert.equal(p.data.form.fields.quoteFileAssetId,mode==='uncertain'?'801':'802');
+    }
+  }
+});
+
 test('移除外部正式报价后截图仅作沟通凭据，保存重开仍阻止第06步完成', async () => {
   const today=require('../miniprogram/utils/finance-date').day(Date.now());
   const h=harness({step:'QUOTATION'}), p=h.page;
