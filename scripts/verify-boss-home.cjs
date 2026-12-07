@@ -544,16 +544,16 @@ if (process.env.LEDGER_PAIR_PLAN_FIXTURE) test('重放固定后端老板合同�
   }
 });
 
-if(process.env.LEDGER_PAIR_CHANNEL_FIXTURE)test('重放固定后端渠道和三类原单到老板业务正常入口',async t=>{
+if(process.env.LEDGER_PAIR_CHANNEL_FIXTURE)for(const role of ['boss','owner'])test(role+' 重放固定后端渠道和三类原单到业务正常入口',async t=>{
   const bytes=require('node:fs').readFileSync(process.env.LEDGER_PAIR_CHANNEL_FIXTURE), fixture=JSON.parse(bytes);
   assert.equal(fixture.backendSha,process.env.LEDGER_PAIR_BACKEND_SHA||fixture.backendSha);
   t.diagnostic('Backend '+fixture.backendSha+', channel SHA-256 '+require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
-  const h=await setup({},'department','boss');
+  const h=await setup({},'department',role);
   h.intercept((url,request)=>{
     if(!url.startsWith('/franchise/performance/dashboard/channel-journey'))return false;
     const hit=fixture.http.find(item=>{
       const target=new URL(item.path,'https://fixture.invalid');
-      return target.pathname===url&&[...target.searchParams].every(([key,value])=>value===String(request.data[key]));
+      return (!item.role||item.role===role)&&target.pathname===url&&[...target.searchParams].every(([key,value])=>value===String(request.data[key]));
     });
     assert.ok(hit,'uncaptured route '+url);
     request.success({statusCode:hit.status,data:typeof hit.body==='string'?JSON.parse(hit.body):hit.body});

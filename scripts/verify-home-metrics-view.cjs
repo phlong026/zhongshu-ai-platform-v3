@@ -279,6 +279,7 @@ for(const surface of ['index','record'])for(const change of ['hide','post','comp
 test('financial original still uses the existing scoped original-record endpoint',async()=>{
  const f=budgetFixture('record',{role:'business',period:'2026-11',metric:'customerNet',type:'receipt',id:'999'}),reading=f.page.onShow();
  assert.equal(f.pending[0].url,'/franchise/home/metrics/customerNet/record');
- f.pending[0].resolve({id:'999',title:'合同收款',status:'VERIFIED',original_cents:123400,amount:120000,date:'2026-11-01'});await reading;
+ f.pending[0].resolve({id:'999',title:'合同收款',status:'VERIFIED',original_cents:123400,amount_cents:'9223372036854775807',date:'2026-11-01'});await reading;
  assert.equal(f.page.data.budget,null);assert.equal(f.page.data.row.original,'1,234');assert.match(viewText(viewNodes('record',f.page.data)),/合同收款/);
+ assert.equal(f.page.data.row.metricAmount,'92,233,720,368,547,758.07');
 });
