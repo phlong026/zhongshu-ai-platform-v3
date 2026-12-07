@@ -10,6 +10,7 @@ const statusSheet = require('./status-sheet');
 const today = () => require('../../utils/finance-date').day(Date.now());
 const scope = () => http.token() ? JSON.stringify([apiScope(), auth.currentApiPost()?.brandId || '']) : '';
 const clone = value => JSON.parse(JSON.stringify(value));
+let customerFlowLoads = 0;
 function quoteSourceChanged(previous, next) {
   if (previous.fields.quoteId || next.fields.quoteId) {
     return previous.fields.quoteId !== next.fields.quoteId || !!previous.fields.quoteFileAssetId && previous.fields.quoteFileAssetId !== next.fields.quoteFileAssetId;
@@ -47,7 +48,9 @@ Page({
     uploadName: '', correcting: false, correctionReason: '', correctionLoading: false, legacySkipped: false, journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
     quoteOptions: [], quotesLoading: false, quotesError: '', pickerIndexes: {note:0,scope:0,result:0,linkedResult:0,quote:0}, expanded: {}, skipMode: false, skipReason: '', skipReasonIndex:0,
     skipReasons: ['客户暂不需要带看', '客户已自行参观', '暂无法安排', '其他'], statusSheet: null, lostReasons: statusSheet.LOST_REASONS, todayStr: '' },
-  onLoad(options = {}) { this.customerId = model.id(options.customerId); this.selectedCode = model.definition(options.step)?.code || '';
+  onLoad(options = {}) {
+    customerFlowLoads += 1;
+    this.customerId = model.id(options.customerId); this.selectedCode = model.definition(options.step)?.code || '';
     if (this.customerId && ['HOUSE_SELECTION','MEASUREMENT','QUOTATION'].includes(this.selectedCode)) {
       const target = options.fromHandover === this.customerId ? 'handover'
         : options.fromCustomer === this.customerId ? 'customer' : '';
@@ -70,6 +73,7 @@ Page({
     const picker = this._slotPicker;
     const request = this.load();
     if (!picker?.waitForReturn) return request;
+    if (this.slotPickerMoved(picker)) { this._slotPicker = null; return request; }
     const resume = picker.resume = {};
     return request.then(fresh => {
       if (this._slotPicker !== picker || picker.resume !== resume || !this._visible) return;
@@ -88,7 +92,13 @@ Page({
     if (picker) {
       picker.waitForReturn = true;
       picker.resume = null;
-      if (!this._slotPickerRoute) picker.reselectOnReturn = true;
+      if (!this._slotPickerRoute) {
+        picker.confirmOnReturn = true;
+        // 等页面栈更新后再看去向，客户跟进实例的加载代次另行覆盖快速往返。
+        Promise.resolve().then(() => {
+          if (this._slotPicker === picker && this.slotPickerMoved(picker)) this._slotPicker = null;
+        });
+      }
     }
     this._previewRequest = null; this._correctionRead = null; this._handoverRequest = null;
     this._request = null; this._historyRequest = null; this._quoteRequest = null;
@@ -672,7 +682,7 @@ Page({
     if (this.data.quoteDialog === 'upload') this.closeQuoteDialog();
     const picker = this._slotPicker = {
       scope:this._scope, customerId:this.customerId, revision:this._formRevision, slot, photo,
-      page:this.slotPickerPage()
+      page:this.slotPickerPage(), legacyLoad:this._slotPickerRoute ? undefined : customerFlowLoads
     };
     const receive = result => {
       if (this._slotPicker !== picker || picker.result) return;
@@ -681,8 +691,7 @@ Page({
         return;
       }
       if (!result.file && !result.error) { this._slotPicker = null; return; }
-      // 旧基础库无法证明隐藏后没有换页，仅保留提示，不保留文件。
-      picker.result = picker.reselectOnReturn ? { reselect: true } : result;
+      picker.result = result;
       return this.finishSlotPicker(picker);
     };
     const options = { count: 1,
@@ -694,19 +703,41 @@ Page({
   slotPickerPage() { return typeof getCurrentPages === 'function' ? getCurrentPages().slice(-1)[0] : null; },
   slotPickerMoved(picker) {
     const page = this.slotPickerPage();
-    return picker.page && page && page !== picker.page;
+    return (picker.legacyLoad !== undefined && picker.legacyLoad !== customerFlowLoads)
+      || (picker.page && page && page !== picker.page);
   },
-  finishSlotPicker(picker) {
+  finishSlotPicker(picker, confirmed = false) {
     if (this._slotPicker !== picker || !picker.result || !this._visible || picker.waitForReturn) return;
-    this._slotPicker = null;
-    if (this.slotPickerMoved(picker) || !this.alive(picker.scope) || this.customerId !== picker.customerId || this.selectedCode !== picker.slot.code) return;
+    if (this.slotPickerMoved(picker) || !this.alive(picker.scope) || this.customerId !== picker.customerId || this.selectedCode !== picker.slot.code) {
+      this._slotPicker = null;
+      return;
+    }
     if (!this.canPickSlot(picker.slot) || this._formRevision !== picker.revision || this.data.workflow.revision !== picker.revision) {
+      this._slotPicker = null;
       if (!this.data.error) this.setData({ error: '当前步骤已变化，请核对后重新选择文件' });
       return;
     }
-    if (picker.result.reselect) return this.setData({ error:'无法确认选件来自当前客户，请重新选择文件' });
+    if (picker.result.file && picker.confirmOnReturn && !confirmed) return this.confirmSlotPicker(picker);
+    this._slotPicker = null;
     if (picker.result.file) return this.startUpload(picker.result.file, picker.slot);
     this.setData({ error: picker.photo ? '相册选图失败，请重新选择' : '微信会话选文件失败，请重新选择' });
+  },
+  confirmSlotPicker(picker) {
+    if (picker.confirming) return;
+    picker.confirming = true;
+    const customer = this.data.workflow.customerName || `客户 ${picker.customerId}`;
+    const file = picker.result.file.name || '所选文件';
+    wx.showModal({ title:'确认上传文件', content:`将「${file}」上传到「${customer}」的${picker.slot.fallback}？`, confirmText:'确认上传',
+      success: choice => {
+        if (this._slotPicker !== picker) return;
+        if (choice.confirm && this._visible && !picker.waitForReturn) return this.finishSlotPicker(picker,true);
+        this._slotPicker = null;
+      },
+      fail: () => {
+        if (this._slotPicker !== picker) return;
+        this._slotPicker = null;
+        if (this._visible) this.setData({ error:'无法确认文件，请重新选择' });
+      } });
   },
   startUpload(file, slot = null) {
     if (!this.editable() || this._pendingFile) return;

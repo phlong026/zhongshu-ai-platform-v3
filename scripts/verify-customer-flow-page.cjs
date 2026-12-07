@@ -133,15 +133,19 @@ function harness(options = {}) {
     Page: value => definition = value, require: name => { if (!(name in requires)) throw Error(name); return requires[name]; }, wx, console, getCurrentPages: () => h.pageStack || []
   });
   // 与真实 setData 一致：支持 'statusSheet.reasonCode' 这类路径键。
-  const page = h.page = { ...definition, data: copy(definition.data), setData(patch,done) {
-    for (const [key, value] of Object.entries(patch)) {
-      const parts = key.split('.'); let target = this.data;
-      while (parts.length > 1) { const part = parts.shift(); target = target[part] || (target[part] = {}); }
-      target[parts[0]] = copy(value);
-    }
-    done?.();
-  } };
-  page.onLoad({ customerId: options.customerId || '42', step: options.step || '', status: options.status || '', ...options.entry });
+  h.createPage = query => {
+    const page = { ...definition, data: copy(definition.data), setData(patch,done) {
+      for (const [key, value] of Object.entries(patch)) {
+        const parts = key.split('.'); let target = this.data;
+        while (parts.length > 1) { const part = parts.shift(); target = target[part] || (target[part] = {}); }
+        target[parts[0]] = copy(value);
+      }
+      done?.();
+    } };
+    page.onLoad(query);
+    return page;
+  };
+  const page = h.page = h.createPage({ customerId: options.customerId || '42', step: options.step || '', status: options.status || '', ...options.entry });
   h.switchSession = () => { session += 1; post = { postId: String(7 + session), roleCode: 'sales', brandId: '4' }; };
   h.open = () => page.onShow();
   h.callsFor = name => calls.filter(call => call.name === name);
@@ -1898,7 +1902,7 @@ test('第06步缺少成对路由监听时，返回原客户也不接收隐藏之
       const deliver = () => h.filePicker.success({ tempFiles:[{ path:'/old.pdf' }] });
       assert.equal(h.beforeRoute, undefined, '缺少解绑时不能留下全局监听');
       p.onHide();
-      h.pageStack.push({ customerId:'43' });
+      h.pageStack.push(h.createPage({ customerId:'43', step:'QUOTATION' }));
       if (timing === 'away') await deliver();
       h.pageStack.pop();
       const read = deferred();
@@ -1912,8 +1916,66 @@ test('第06步缺少成对路由监听时，返回原客户也不接收隐藏之
       assert.deepEqual(uploads, []);
       assert.equal(p.data.form.fields.quoteFileAssetId, '');
       assert.equal(h.requests.filter(request => request.method !== 'GET').length, 0);
-      if (timing !== 'away') assert.match(p.data.error, /当前客户.*重新选择/);
+      assert.equal(h.modal, undefined, '已知跨客户回调不能进入确认');
     }
+  }
+});
+
+test('第06步旧基础库同客户返回后可确认相册和会话文件，发票前标明客户与栏位', async () => {
+  for (const routeMethods of ['none', 'on-only', 'off-only']) {
+    for (const photo of [true, false]) {
+      const uploads = [];
+      const h = harness({ step:'QUOTATION', routeMethods, upload:async pending => {
+        uploads.push(pending.file.path);
+        return { assetId:'99', title:'合成文件', mimeType:photo ? 'image/png' : 'application/pdf' };
+      } });
+      const p = h.page, slot = photo ? 'designFile' : 'quoteFile';
+      h.pageStack = [p];
+      await h.open();
+      p[photo ? 'chooseSlotPhoto' : 'chooseSlotFile']({ currentTarget:{ dataset:{ slot } } });
+      const select = photo ? h.mediaPicker : h.filePicker;
+      p.onHide();
+      await p.onShow();
+      const file = { path:photo ? '/sample.png' : '/sample.pdf', name:photo ? 'sample.png' : 'sample.pdf' };
+      await select.success({ tempFiles:[file] });
+      await select.success({ tempFiles:[file] });
+      assert.deepEqual(uploads, []);
+      assert.ok(h.modal.content.includes('本店客户'));
+      assert.ok(h.modal.content.includes(model.SLOTS[slot].fallback));
+      assert.ok(h.modal.content.includes(file.name));
+      await h.modal.success({ confirm:true });
+      await h.modal.success({ confirm:true });
+      assert.deepEqual(uploads, [file.path]);
+      assert.equal(p.data.form.fields[slot+'AssetId'], '99');
+    }
+  }
+});
+
+test('第06步旧基础库取消确认或确认时客户、岗位、版本已变化都不上传', async () => {
+  for (const change of ['cancel','customer','role','revision']) {
+    const uploads = [];
+    const h = harness({ step:'QUOTATION', routeMethods:'none', upload:async pending => { uploads.push(pending); } });
+    const p = h.page;
+    h.pageStack = [p];
+    await h.open();
+    p.chooseSlotFile({ currentTarget:{ dataset:{ slot:'quoteFile' } } });
+    p.onHide();
+    await p.onShow();
+    await h.filePicker.success({ tempFiles:[{ path:'/old.pdf' }] });
+    const confirmation = h.modal;
+    if (change === 'customer') {
+      p.onHide();
+      h.pageStack.push(h.createPage({ customerId:'43', step:'QUOTATION' }));
+      h.pageStack.pop();
+      await p.onShow();
+    } else if (change === 'role') h.switchSession();
+    else if (change === 'revision') {
+      h.state.revision += 1;
+      await p.load();
+    }
+    await confirmation.success({ confirm:change !== 'cancel' });
+    assert.deepEqual(uploads, [], change);
+    assert.equal(p.data.form.fields.quoteFileAssetId, '', change);
   }
 });
 
