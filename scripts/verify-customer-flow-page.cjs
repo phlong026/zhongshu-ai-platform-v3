@@ -404,6 +404,44 @@ test('关联正式报价前可核对替换影响，取消和重复选择保留�
   assert.equal(h.callsFor('save').length,0);
 });
 
+test('第06步只填写沟通日期时，换报价须确认且不会沿用旧日期', async () => {
+  const date = '2026-11-20';
+  const options = [
+    {id:'9001', customerId:'42', companyId:'9', totalCents:85000, budgetVersion:2},
+    {id:'9002', customerId:'42', companyId:'9', totalCents:95000, budgetVersion:3}
+  ];
+  for (const [beforeId, afterId, apply] of [
+    ['', '9001', p => p.chooseQuote({detail:{value:0}})],
+    ['9001', '9002', p => p.chooseQuote({detail:{value:1}})],
+    ['9001', '', p => p.removeQuote()]
+  ]) {
+    const h = harness({step:'QUOTATION', api:{listQuotes:async()=>options}});
+    Object.assign(h.state.steps[5], {status:'DRAFT', occurredOn:date,
+      fields:{quoteId:beforeId, communicated:false, result:'', designFileAssetId:'801'}});
+    await h.open(); await tick();
+    const p = h.page;
+    p.showQuoteDialog({currentTarget:{dataset:{dialog:'systemQuote'}}});
+    if (beforeId) {
+      const originalModal = h.modal;
+      p.chooseQuote({detail:{value:0}});
+      assert.equal(h.modal, originalModal, '重复选择同一原单不用重新确认');
+      assert.equal(p.data.form.occurredOn, date);
+    }
+    apply(p);
+    assert.equal(p.data.form.fields.quoteId,beforeId,'确认前不更改关联');
+    assert.match(h.modal?.content || '', /清空已填写的沟通日期/);
+    h.modal.success({confirm:false});
+    assert.equal(p.data.form.occurredOn,date);
+    assert.equal(p.data.form.fields.quoteId,beforeId);
+    apply(p);
+    h.modal.success({confirm:true});
+    assert.equal(p.data.form.occurredOn,'');
+    assert.equal(p.data.form.fields.quoteId,afterId);
+    assert.equal(p.data.form.fields.designFileAssetId,'801');
+    assert.equal(h.callsFor('save').length,0);
+  }
+});
+
 function exportHarness() {
   const quoteId = '900719925474099991', customerId = '42', rootPath = path.join(root, 'miniprogram/pages/workflow/quote-export');
   const snapshot = { quoteId, customerId, version: quoteId, quoteVersionLabel: 'V3 · 门店价目', name: '客户姓名',
