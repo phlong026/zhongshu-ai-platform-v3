@@ -170,7 +170,8 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(emptyItems).isEmpty();
 
         String assetId = Long.toString(upload(PDF, "application/pdf"));
-        supplements.append(sales, id, "MEASUREMENT", new CustomerWorkflowSupplementService.Input("可复用原件",
+        workflow.save(sales, id, "MEASUREMENT", new CustomerWorkflowModel.SaveCommand(0,
+                LocalDate.now(ZoneId.of("Asia/Shanghai")), "可复用原件", Map.of(),
                 List.of(new CustomerWorkflowModel.Attachment(assetId, "测量原件.pdf"))), "quotation-candidate");
 
         var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
@@ -179,8 +180,52 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
         var body = JsonUtils.parseTree(response.getContentAsString());
         assertThat(body.path("code").asInt(-1)).isZero();
         assertThat(body.at("/data/items/0/assetId").asText()).isEqualTo(assetId);
-        assertThat(body.at("/data/items/0/source").asText()).isEqualTo("SUPPLEMENT");
+        assertThat(body.at("/data/items/0/source").asText()).isEqualTo("MEASUREMENT_FILE");
         assertThat(body.at("/data/hasMore").asBoolean(true)).isFalse();
+    }
+
+    @Test void supplementsCannotBecomeFormalFilesButSavedFormalBindingsRemainReadable() throws Exception {
+        long id = customer();
+        String supplement = Long.toString(upload(PDF, "application/pdf"));
+        String startSupplement = Long.toString(upload(PDF, "application/pdf"));
+        var additional = new CustomerWorkflowModel.Attachment(supplement, "沟通补充.pdf");
+        supplements.append(sales, id, "QUOTATION", new CustomerWorkflowSupplementService.Input("", List.of(additional)),
+                "quotation-supplement");
+        supplements.append(sales, id, "START", new CustomerWorkflowSupplementService.Input("", List.of(
+                new CustomerWorkflowModel.Attachment(startSupplement, "开工补充.pdf"))), "start-supplement");
+        assertThat(workflow.quotationFileCandidates(sales, id, 1, 10).items()).isEmpty();
+        var day = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        for (var slot : List.of("designFile", "quoteFile")) {
+            var input = new CustomerWorkflowModel.SaveCommand(0, day, "", Map.of(
+                    slot + "AssetId", supplement, slot + "Name", "补充.pdf"), List.of());
+            assertThatThrownBy(() -> workflow.save(sales, id, "QUOTATION", input, "supplement-" + slot))
+                    .isInstanceOf(ServiceException.class).hasMessageContaining("补充资料");
+        }
+        var legacy = quote(0, Long.parseLong(supplement));
+        assertThatThrownBy(() -> workflow.save(sales, id, "QUOTATION", legacy, "supplement-legacy"))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("补充资料");
+        var start = new CustomerWorkflowModel.SaveCommand(0, day, "",
+                Map.of("quoteFileAssetId", startSupplement, "quoteFileName", "开工补充.pdf"), List.of());
+        assertThatThrownBy(() -> workflow.save(sales, id, "QUOTATION", start, "start-as-quotation"))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("补充资料");
+
+        String design = Long.toString(upload(png(), "image/png"));
+        long quote = upload(PDF, "application/pdf");
+        var formal = Map.<String,Object>of("designFileAssetId", design, "designFileName", "方案.png",
+                "quoteFileAssetId", Long.toString(quote), "quoteFileName", "正式报价.pdf");
+        var saved = workflow.save(sales, id, "QUOTATION",
+                new CustomerWorkflowModel.SaveCommand(0, day, "", formal, List.of()), "formal-files");
+        supplements.append(sales, id, "QUOTATION", new CustomerWorkflowSupplementService.Input("", List.of(
+                new CustomerWorkflowModel.Attachment(Long.toString(quote), "同一文件的历史补充.pdf"))), "formal-now-supplement");
+        assertThat(workflow.quotationFileCandidates(sales, id, 1, 10).items())
+                .extracting(CustomerWorkflowModel.QuotationFileCandidate::assetId).containsExactly(design);
+        var edited = workflow.save(sales, id, "QUOTATION",
+                new CustomerWorkflowModel.SaveCommand(saved.revision(), day, "仅更新沟通", formal, List.of()), "keep-formal-binding");
+        var quotation = edited.steps().stream().filter(step -> step.code().equals("QUOTATION")).findFirst().orElseThrow();
+        assertThat(quotation.fields()).containsEntry("designFileAssetId", design)
+                .containsEntry("quoteFileAssetId", Long.toString(quote));
+        var ticket = workflow.download(sales, id, "QUOTATION", quote);
+        assertThat(assets.readDownload(actor(sales), quote, token(ticket.downloadUrl())).bytes()).isEqualTo(PDF);
     }
 
     @Test void optionalMaterialsHaveTheirOwnHttpCollectionForEveryStep() throws Exception {

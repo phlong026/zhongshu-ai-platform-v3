@@ -13,6 +13,7 @@ final class CustomerQuotationFileCatalog {
     private static final TypeReference<Map<String,Object>> FIELDS=new TypeReference<>() {};
     private final Map<String,QuotationFileCandidate> choices=new LinkedHashMap<>();
     private final Set<String> restricted=new HashSet<>();
+    private final Set<String> supplemental=new HashSet<>();
     private final Set<String> conflicting=new HashSet<>();
     private final Set<String> unconfirmed=new HashSet<>();
 
@@ -26,7 +27,7 @@ final class CustomerQuotationFileCatalog {
                     AND e.step_code IN ('HOUSE_SELECTION','MEASUREMENT','QUOTATION')
                 UNION ALL
                 SELECT step_code,'SUPPLEMENT',id,'{}'::jsonb,attachments,created_at
-                FROM fr_customer_step_supplement WHERE tenant_id=? AND company_id=? AND customer_id=? AND step_code<>'START'
+                FROM fr_customer_step_supplement WHERE tenant_id=? AND company_id=? AND customer_id=?
                 ORDER BY created_at DESC,id DESC
                 """,rs -> {
             String step=rs.getString("step_code"),action=rs.getString("action"),record=rs.getString("id");
@@ -34,7 +35,7 @@ final class CustomerQuotationFileCatalog {
             var files=JsonUtils.parseArray(rs.getString("attachments"),Attachment.class);
             String version=Objects.toString(fields.get("versionLabel"),"");
             if ("SUPPLEMENT".equals(action)) {
-                catalog.addAll(files,step,"SUPPLEMENT",version,record,EITHER);
+                files.forEach(file -> catalog.supplemental.add(file.assetId()));
             } else if ("HOUSE_SELECTION".equals(step)) {
                 if ("EXTERNAL_CUSTOM".equals(fields.get("selectionMode"))) {
                     files.forEach(file->catalog.restricted.add(file.assetId()));
@@ -80,7 +81,17 @@ final class CustomerQuotationFileCatalog {
         if(prev!=null && Collections.disjoint(prev.allowedSlots(),next.allowedSlots())) conflicting.add(next.assetId());
     }
     List<QuotationFileCandidate> candidates() {
-        return choices.values().stream().filter(f->!restricted.contains(f.assetId())&&!conflicting.contains(f.assetId())).toList();
+        return choices.values().stream()
+                .filter(f -> !supplemental.contains(f.assetId()) && !restricted.contains(f.assetId()) && !conflicting.contains(f.assetId()))
+                .toList();
+    }
+    void rejectNewSupplementalQuoteAttachments(List<Attachment> previous, List<Attachment> submitted) {
+        var existing = new HashSet<String>();
+        previous.forEach(file -> existing.add(file.assetId()));
+        for (var file : submitted) {
+            if (supplemental.contains(file.assetId()) && !existing.contains(file.assetId()))
+                throw CustomerWorkflowRules.invalid("补充资料不能用作正式报价文件");
+        }
     }
     void classify(Map<String,Object> previous,Map<String,Object> fields) {
         var design=fields.get("designFileAssetId");
@@ -95,6 +106,7 @@ final class CustomerQuotationFileCatalog {
                 continue; // preserve existing assignments when updating another field
             }
             String file=id.toString();
+            if (supplemental.contains(file)) throw CustomerWorkflowRules.invalid("补充资料不能用作正式设计或报价文件");
             var known=choices.get(file);
             if(restricted.contains(file)||conflicting.contains(file)||(known==null && unconfirmed.contains(file))
                     || (known!=null&&!known.allowedSlots().contains(slot)))
