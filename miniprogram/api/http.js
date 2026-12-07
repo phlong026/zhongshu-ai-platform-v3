@@ -355,7 +355,8 @@ function request(method, path, data, extraHeader, opts) {
         reject(rejectWithRequestId({
           code: body && body.code !== undefined ? body.code : res.statusCode,
           message: (body && body.msg) || ('请求失败（HTTP ' + res.statusCode + '）'),
-          data: body && body.data
+          data: body && body.data,
+          ...(opts?.includeHttpStatus ? {statusCode:res.statusCode} : {})
         }, res, res.statusCode >= 500 || (!!body && Number(body.code) === 500)));
       },
       fail(err) {
@@ -459,7 +460,7 @@ module.exports = {
   notifySessionExpired,
   request,
   upload,
-  get: (path, params) => request('GET', path, params),
+  get: (path, params, opts) => request('GET', path, params, undefined, opts),
   post: (path, data, extraHeader, opts) => request('POST', path, data, extraHeader, opts),
   put: (path, data, extraHeader) => request('PUT', path, data, extraHeader),
   del: (path, data, extraHeader) => request('DELETE', path, data, extraHeader)

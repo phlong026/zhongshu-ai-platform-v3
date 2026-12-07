@@ -1,29 +1,35 @@
 <view wx:if="{{materialsMounted}}" hidden="{{workspaceView!=='materials'}}" class="page engineering-desk materials-page {{workspaceView!=='materials'?'workspace-hidden':''}}">
   <brand-header title="材料" divider="{{true}}" back="{{!workspaceEnabled}}"/>
   <view class="eng-content">
-    <input class="eng-search" type="text" confirm-type="search" placeholder="搜索工程或材料" value="{{materialKeyword}}" bindconfirm="searchMaterials"/>
-    <button wx:if="{{materialProjectFilter}}" class="eng-link" bindtap="clearMaterialFilter">{{materialProjectFilter}}工程 · 清除筛选</button>
-    <view class="eng-section material-states">
-      <button wx:for="{{materialTabs}}" wx:key="key" class="eng-outline {{materialState===item.key?'material-state-active':''}}" data-state="{{item.key}}" bindtap="selectMaterialState">{{item.label}} {{item.count}}</button>
+    <view wx:if="{{materialPageUnavailable}}" class="eng-empty">
+      <text>跨项目材料清单暂不可用，可从项目内继续查看材料。</text>
+      <button class="eng-outline material-project-fallback" bindtap="openProjectsForMaterials">去项目</button>
     </view>
-    <text wx:if="{{materialState==='pending'}}" class="eng-muted">按节点计划开工日排序。预计到货仅供工程安排参考。</text>
-    <button wx:for="{{materialRows}}" wx:key="supplyId" class="eng-section eng-row material-supply" data-id="{{item.supplyId}}" bindtap="openMaterial">
-      <view class="eng-grow">
-        <text class="eng-name">{{item.name}} {{item.spec}}</text>
-        <text class="eng-muted">{{item.projectName}} · {{item.nodeName||'施工节点'}} · {{item.nodeStartDate?'计划开工 '+item.nodeStartDate:'未排期'}}</text>
-        <text class="eng-muted">{{item.receiptText}}</text>
-        <text wx:if="{{item.termsMissingText}}" class="eng-muted">{{item.termsMissingText}}</text>
-        <text wx:if="{{item.expectedArrivalDate}}" class="eng-muted">预计到货 {{item.expectedArrivalDate}}</text>
+    <block wx:else>
+      <input class="eng-search" type="text" confirm-type="search" placeholder="搜索工程或材料" value="{{materialKeyword}}" bindconfirm="searchMaterials"/>
+      <button wx:if="{{materialProjectFilter}}" class="eng-link" bindtap="clearMaterialFilter">{{materialProjectFilter}}工程 · 清除筛选</button>
+      <view class="eng-section material-states">
+        <button wx:for="{{materialTabs}}" wx:key="key" class="eng-outline {{materialState===item.key?'material-state-active':''}}" data-state="{{item.key}}" bindtap="selectMaterialState">{{item.label}} {{item.count}}</button>
       </view>
-      <text class="eng-link">查看 ›</text>
-    </button>
-    <view wx:if="{{materialError}}" class="eng-empty"><text class="eng-error">{{materialError}}</text><button class="eng-outline" bindtap="loadMaterials">重试</button></view>
-    <view wx:elif="{{materialLoading}}" class="eng-empty"><text>正在加载材料…</text></view>
-    <view wx:elif="{{!materialRows.length}}" class="eng-empty"><text>当前状态暂无材料</text></view>
-    <view wx:elif="{{materialFirstPageOnly}}" class="eng-empty material-first-page">
-      <text>旧版材料接口仅显示前 20 项，可搜索缩小范围。</text>
-      <button class="eng-outline" bindtap="loadMaterials">刷新</button>
-    </view>
-    <button wx:elif="{{materialMore}}" class="eng-outline material-next" bindtap="moreMaterials">加载更多</button>
+      <text wx:if="{{materialState==='pending'}}" class="eng-muted">按节点计划开工日排序。预计到货仅供工程安排参考。</text>
+      <button wx:for="{{materialRows}}" wx:key="supplyId" class="eng-section eng-row material-supply" data-id="{{item.supplyId}}" bindtap="openMaterial">
+        <view class="eng-grow">
+          <text class="eng-name">{{item.name}} {{item.spec}}</text>
+          <text class="eng-muted">{{item.projectName}} · {{item.nodeName||'施工节点'}} · {{item.nodeStartDate?'计划开工 '+item.nodeStartDate:'未排期'}}</text>
+          <text class="eng-muted">{{item.receiptText}}</text>
+          <text wx:if="{{item.termsMissingText}}" class="eng-muted">{{item.termsMissingText}}</text>
+          <text wx:if="{{item.expectedArrivalDate}}" class="eng-muted">预计到货 {{item.expectedArrivalDate}}</text>
+        </view>
+        <text class="eng-link">查看 ›</text>
+      </button>
+      <view wx:if="{{materialError}}" class="eng-empty"><text class="eng-error">{{materialError}}</text><button class="eng-outline" bindtap="loadMaterials">重试</button></view>
+      <view wx:elif="{{materialLoading}}" class="eng-empty"><text>正在加载材料…</text></view>
+      <view wx:elif="{{!materialRows.length}}" class="eng-empty"><text>当前状态暂无材料</text></view>
+      <view wx:elif="{{materialFirstPageOnly}}" class="eng-empty material-first-page">
+        <text>旧版材料接口仅显示前 20 项，可搜索缩小范围。</text>
+        <button class="eng-outline" bindtap="loadMaterials">刷新</button>
+      </view>
+      <button wx:elif="{{materialMore}}" class="eng-outline material-next" bindtap="moreMaterials">加载更多</button>
+    </block>
   </view>
 </view>
