@@ -175,6 +175,53 @@ test('材料真实翻页并按供货事项返回原工作台，保留完整快�
 });
 
 
+test('旧后端没有跨项目材料接口时不显示假零量，沿当前项目打开原材料计划', async () => {
+  const h = await setup();
+  const request = wx.request, listCalls = [], summaries = [];
+  wx.request = options => {
+    if (options.url.endsWith('/materials/summary')) summaries.push(options.url);
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    listCalls.push(options.method);
+    // A proxy or old server may include its own code in a real HTTP 404 response.
+    return setImmediate(() => options.success({statusCode:404,data:{code:500,msg:'No mapping'}}));
+  };
+  const screen = await h.open('/pages/build/projects/index?destination=materials');
+  const page = current();
+  const fallback = await screen.$('.material-project-fallback');
+  assert.ok(fallback);
+  assert.equal(await screen.$('.material-states'),null);
+  assert.equal(await screen.$('button[bindtap="loadMaterials"]'),null);
+  assert.equal(await screen.$('.material-supply'),null);
+  await fallback.tap(); await flush();
+  assert.equal(current(),page);
+  assert.equal(page.data.workspaceView,'projects');
+  const project = await h.runtime.currentPage();
+  await (await project.$('button[data-id="'+rows[0].id+'"][data-view="materials"]')).tap(); await flush();
+  assert.equal(current().id,rows[0].id);
+  assert.equal(current().data.view,'materials');
+  assert.ok(summaries.some(url=>url.endsWith('/'+rows[0].id+'/materials/summary')));
+  assert.ok(summaries.every(url=>url.endsWith('/'+rows[0].id+'/materials/summary')));
+  assert.deepEqual(listCalls,['GET']);
+  assert.deepEqual(h.writes,[]);
+});
+
+for (const [name,response] of [
+  ['岗位拒绝',{statusCode:403,data:{code:403,msg:'当前岗位无权限'}}],
+  ['普通业务错误',{statusCode:200,data:{code:404,msg:'当前材料暂不可读'}}],
+  ['服务器故障',{statusCode:503,data:{code:503,msg:'服务暂时不可用'}}]
+]) {
+  test(name+'不误识别为旧后端无接口', async () => {
+    const h = await setup();
+    const request = wx.request;
+    wx.request = options => options.url.endsWith('/materials/page')
+      ? setImmediate(() => options.success(response)) : request(options);
+    const screen = await h.open('/pages/build/projects/index?destination=materials');
+    assert.equal(await screen.$('.material-project-fallback'),null);
+    assert.match(await (await screen.$('.eng-error')).text(),new RegExp(response.data.msg));
+    assert.ok(await screen.$('button[bindtap="loadMaterials"]'));
+  });
+}
+
 test('旧接口冷开及从详情返回都只展示当次首屏，保留真实汇总和原供货入口', async () => {
   const h = await setup();
   const many = Array.from({length:21}, (_, index) => supply(rows[0], index+1));

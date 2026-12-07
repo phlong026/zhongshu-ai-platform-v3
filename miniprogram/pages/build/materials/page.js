@@ -8,7 +8,7 @@ const { routeValue } = require('../../../utils/view-container');
 
 const pageSize = 20;
 const refreshLimit = 2;
-const empty = { materialRows:[], materialPage:0, materialMore:false, materialFirstPageOnly:false };
+const empty = { materialRows:[], materialPage:0, materialMore:false, materialFirstPageOnly:false, materialPageUnavailable:false };
 const projectStatuses = {'在建':'IN_PROGRESS', '待开工':'PENDING_START', '待交付':'READY_DELIVER',
   '已交付':'DELIVERED', '已归档':'ARCHIVED', '待接收':'PENDING_ACCEPT'};
 const canRead = () => {
@@ -82,7 +82,7 @@ module.exports = {
     const currentRevision = materialPage ? this.__materialRevision : '';
     let first = append ? materialPage + 1 : 1;
     let last = append ? first : Math.min(Math.max(1, materialPage), refreshLimit);
-    this.setData({ materialLoading:true, materialError:'' });
+    this.setData({ materialLoading:true, materialError:'', materialPageUnavailable:false });
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         const rows = first > 1 ? this.data.materialRows.slice() : [];
@@ -90,7 +90,7 @@ module.exports = {
         let revision = first > 1 ? currentRevision : '';
         for (let page = first; page <= last; page++) {
           const result = await http.get('/franchise/engineering/materials/page', { state:materialState, page, pageSize,
-            projectStatus:projectStatuses[materialProjectFilter], keyword:materialKeyword });
+            projectStatus:projectStatuses[materialProjectFilter], keyword:materialKeyword }, {includeHttpStatus:true});
           if (!alive()) {
             if (this.__materialRequest === request && this.__workspaceVisible) {
               if (canRead()) this.syncWorkspaceScope();
@@ -142,10 +142,22 @@ module.exports = {
       if (scope() !== identity) return this.syncWorkspaceScope();
       if (!canRead() || error?.postInvalid || [401,403,1103000002].includes(Number(error?.code ?? error?.statusCode))) {
         this.clearMaterials();
+      } else if (error?.statusCode === 404 && sessionAlive() && this.data.workspaceView === 'materials') {
+        this.resetMaterialRows();
+        this.setData({materialPageUnavailable:true});
+        return;
       } else if (!append) this.resetMaterialRows();
       this.setData({ materialError:P.errorText(error) });
     } finally {
       if (this.__materialRequest === request) this.stopMaterialRead();
+    }
+  },
+  openProjectsForMaterials() {
+    this.syncWorkspaceScope();
+    if (!this.__workspaceVisible || this.data.workspaceView !== 'materials'
+      || !this.data.materialPageUnavailable || !canRead()) return;
+    if (!this.switchWorkspaceTab({key:'projects'})) {
+      require('../../../utils/page-navigation').open('/pages/build/projects/index?view=projects');
     }
   },
   openMaterial(e) {
