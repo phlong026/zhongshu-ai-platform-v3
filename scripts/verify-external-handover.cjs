@@ -186,13 +186,89 @@ test('直接移交区分名单加载、失败、撤权与空名单，重读按�
   assert.equal(h.page.data.direct.current.managerUserId,'9');
 
   readReceivers=async()=>{throw {code:403,message:'当前身份无权读取名单'};};
-  await h.open();
+  h.page.onUnload();h.mount({customerId:'42'});await h.open();
   assert.match(text(),/当前身份无权读取名单/);
   assert.doesNotMatch(text(),/暂无可选对接人|对接人名单加载失败|测试乙/);
   assert.deepEqual(h.page.data.directReceivers,[]);
   assert.equal(control('directPickReceiver'),undefined);
   await h.page.directSubmit(action('submit'));
   assert.equal(h.callsFor('directAction').length,1);
+});
+test('直接移交资料冲突锁住选人，核对最新版后保留交底并移交给第二名',async()=>{
+  const initial=directState();
+  const updated={...initial,businessMaterials:{...initial.businessMaterials,versionToken:'business-v2'}};
+  const people=[{userId:'8',name:'测试甲'},{userId:'9',name:'测试乙'}];
+  let read=async()=>initial, receivers=async()=>people;
+  const h=harness({route:{customerId:'42'},api:{directGet:()=>read(),directReceivers:()=>receivers(),
+    directAction:async(_id,_action,body)=>{
+      const current={...updated,version:1,status:'PENDING',managerUserId:body.managerUserId,managerName:'测试乙',note:body.note};
+      return {...updated,revision:1,status:'PENDING',canSubmit:false,currentPacket:current,packets:[current]};
+    }}});
+  const button=handler=>h.controls().find(node=>node.attrs?.bindtap===handler);
+  const picker=()=>h.controls().find(node=>node.attrs?.bindchange==='directPickReceiver');
+  const text=()=>h.controls().map(node=>node.text||'').join(' ');
+  const reload=()=>h.page[button('directReload').attrs.bindtap]();
+  const confirm=async()=>{await reload();h.modal.success({confirm:true});await tick();};
+  await h.open();
+  assert.equal(picker().attrs.disabled,false);
+  h.page.directInput({detail:{value:'保留这份交底说明'}});
+
+  let readComplete;
+  read=()=>new Promise(resolve=>{readComplete=resolve;});
+  h.page.onHide();const reopening=h.open();await tick();
+  assert.equal(h.page.data.directReceivers.length,2);
+  assert.match(text(),/正在读取对接人名单/);
+  assert.equal(picker(),undefined);
+  assert.equal(button('directSubmit').attrs.disabled,true);
+  readComplete(updated);await reopening;
+  assert.equal(h.page.data.conflict,true);
+  assert.equal(picker(),undefined);
+  assert.match(text(),/核对最新资料后可选/);
+  assert.doesNotMatch(text(),/请选择/);
+  await reload();h.modal.success({confirm:false});
+  assert.equal(h.page.data.conflict,true);
+
+  read=async()=>initial;
+  await confirm();
+  assert.equal(h.page.data.direct.businessMaterials.versionToken,'business-v2');
+  assert.equal(picker(),undefined);
+  assert.equal(button('directSubmit').attrs.disabled,true);
+
+  read=async()=>updated;
+  receivers=async()=>{throw {code:-1,message:'网络暂时不可用'};};
+  await confirm();
+  assert.match(text(),/对接人名单加载失败/);
+  assert.equal(h.page.data.conflict,true);
+  assert.equal(h.page.data.directNote,'保留这份交底说明');
+  assert.equal(picker(),undefined);
+  await h.page.directSubmit(action('submit'));
+  assert.equal(h.callsFor('directAction').length,0);
+
+  receivers=async()=>people;
+  read=()=>new Promise(resolve=>{readComplete=resolve;});
+  h.page.onHide();const superseded=h.open();await tick();
+  read=async()=>updated;
+  h.page.onHide();await h.open();
+  assert.equal(h.page.data.conflict,true,'普通重进不代替对最新版的明确核对');
+  await confirm();
+  readComplete(initial);await superseded;
+  assert.equal(h.page.data.conflict,false);
+  assert.equal(h.page.data.directNote,'保留这份交底说明');
+  assert.equal(picker().attrs.disabled,false);
+  assert.equal(button('directSubmit').attrs.disabled,true);
+  h.page[picker().attrs.bindchange]({currentTarget:{dataset:{placeholder:picker().attrs['data-placeholder']}},detail:{value:'2'}});
+  assert.match(text(),/测试乙/);
+  await h.page[button('directSubmit').attrs.bindtap](action('submit'));
+  assert.deepEqual(h.callsFor('directAction')[0].args[2],{
+    revision:0,checkedMaterialsVersion:'business-v2',managerUserId:'9',note:'保留这份交底说明'});
+  assert.equal(h.page.data.direct.current.managerUserId,'9');
+
+  read=async()=>{throw {code:403,message:'当前身份无权查看移交'};};
+  await h.open();
+  assert.match(text(),/当前身份无权查看移交/);
+  assert.equal(picker(),undefined);
+  assert.equal(button('directSubmit'),undefined);
+  assert.deepEqual(h.page.data.directReceivers,[]);
 });
 test('待接收的原工程人员离岗后由业务显式改派，保留交底并使用当前资料版本',async()=>{
   const ready=directState();
