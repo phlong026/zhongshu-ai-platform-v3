@@ -108,7 +108,7 @@ function directProject(h) {
   }]};
 }
 test('工程待接收及已建档项目直接打开本客户移交，原件使用已接收版本的下载权限',async()=>{
-  const route=require('../miniprogram/pages/home-metrics/source-url');
+  const route=require('../miniprogram/utils/home-source-url');
   assert.equal(route({source_type:'customer_handover',source_id:'91',customer_id:'77'},'engineering'),'/pages/external-handover/index?customerId=77');
   assert.equal(route({source_type:'customer_handover',source_id:'91'},'engineering'),'');
   const h=harness();directProject(h);await h.open();

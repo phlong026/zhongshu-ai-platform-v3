@@ -69,6 +69,7 @@
         "profile/index",
         "detail/index",
         "finance-desk/index",
+        "cash-ledger/index",
         "accounting/index",
         "payroll/index",
         "operations/index",

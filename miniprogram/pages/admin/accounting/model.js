@@ -15,8 +15,8 @@ const version = value => Number.isSafeInteger(Number(value)) && Number(value) >=
 const hash = value => /^[0-9a-f]{64}$/.test(String(value || ''));
 const definitions = [
   ['contractRevenueCents', '已签合同金额'], ['confirmedCostCents', '已确认项目费用'],
-  ['netReceivedCents', '客户净收款'], ['companyNetPaidCents', '公司净付款'],
-  ['receivableCents', '合同待收款'], ['payableOutstandingCents', '项目待付款']
+  ['netReceivedCents', '项目净收款'], ['companyNetPaidCents', '公司净付款'],
+  ['receivableCents', '正式合同待收'], ['payableOutstandingCents', '正式应付待付']
 ];
 function amounts(row) {
   if (!row || row.basisCode !== 'CONTRACT_CONFIRMED_COST_V1') throw Error('核算口径尚未确认，请重新加载');

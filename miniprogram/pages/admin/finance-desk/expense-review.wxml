@@ -1,0 +1,12 @@
+<template name="expenseReview">
+ <view wx:if="{{expenseReview}}" class="journey-source">
+  <text class="journey-source-name">已有可能相关的原单</text>
+  <text class="journey-note">先核对原采购、工程费用或应付。若确定是另一笔费用，请填写可以区分两笔支出的依据。</text>
+  <view wx:for="{{expenseReview.sources}}" wx:key="key" class="journey-field">
+   <text>{{item.type}} · {{item.label}}</text><text class="journey-note">{{item.date||'日期待核'}} · ¥{{item.amount}} · {{item.id}}</text>
+   <button wx:if="{{item.payableUrl}}" class="fin-text" data-key="{{item.key}}" data-action="payable" bindtap="openExpenseCandidate" disabled="{{wbBusy||paymentPending}}">查看或办理原应付 ›</button>
+   <button wx:if="{{item.sourceUrl}}" class="fin-text" data-key="{{item.key}}" bindtap="openExpenseCandidate" disabled="{{wbBusy||paymentPending}}">查看工程原单 ›</button>
+  </view>
+  <input class="journey-input" maxlength="200" value="{{expenseReview.reason}}" placeholder="确认是独立费用，填写核对依据" bindinput="expenseReason" disabled="{{wbBusy||paymentPending}}"/>
+ </view>
+</template>

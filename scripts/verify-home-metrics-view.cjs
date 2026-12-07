@@ -23,14 +23,14 @@ function model(){const module={exports:{}};vm.runInNewContext(fs.readFileSync('m
 test('金额以分计算，万元显示不丢原始明细金额，负净额保留负号',()=>{const h=model();assert.equal(h.money(18420000).value,'18.42');assert.equal(h.money(-9380000).value,'-9.38');assert.equal(h.money(12345,false).value,'123.45');assert.equal(h.money(null).value,'0');assert.equal(h.metric('net',null,'finance').value,'—');});
 test('退款和待报销按金额展示，工程到期未收按项目数展示',()=>{const h=model(),r={total:2,cents:240000};assert.equal(h.metric('reimbursements',r,'finance').value,'2,400');assert.equal(h.metric('projectDue',r,'engineering').value,'2');});
 test('日期支持后端毫秒与LocalDate数组，不出现NaN逾期天数',()=>{const h=model(),r={total:1,cents:0};for(const first_date of [Date.parse('2026-11-15T00:00:00+08:00'),[2026,11,15],'2026-11-15'])assert.equal(h.metric('overdueNodes',{...r,first_date},'engineering').caption,'最长3天');});
-test('岗位、月份、指标保留到详情URL；源单路由保留不透明大ID',()=>{const h=model(),id='9223372036854775807';assert.equal(h.detailUrl('business','signed','2026-10'),'/pages/home-metrics/index?role=business&metric=signed&period=2026-10');assert.ok(require('../miniprogram/pages/home-metrics/source-url')({source_type:'node',source_id:id,project_id:'12'},'engineering').includes('nodeId='+id));assert.ok(require('../miniprogram/pages/home-metrics/source-url')({source_type:'payment',source_id:id},'finance').includes('messageObject='+id));assert.ok(require('../miniprogram/pages/home-metrics/source-url')({source_type:'declaration',source_id:id},'finance').includes('messageType=sale_collection_declaration'));});
+test('岗位、月份、指标保留到详情URL；源单路由保留不透明大ID',()=>{const h=model(),id='9223372036854775807';assert.equal(h.detailUrl('business','signed','2026-10'),'/pages/home-metrics/index?role=business&metric=signed&period=2026-10');assert.ok(require('../miniprogram/utils/home-source-url')({source_type:'node',source_id:id,project_id:'12'},'engineering').includes('nodeId='+id));assert.ok(require('../miniprogram/utils/home-source-url')({source_type:'payment',source_id:id},'finance').includes('messageObject='+id));assert.ok(require('../miniprogram/utils/home-source-url')({source_type:'declaration',source_id:id},'finance').includes('messageType=sale_collection_declaration'));});
 test('首页换月与换岗的迟到响应不能覆盖当前指标',async()=>{const h=model(),pending=[],http={sessionGeneration:()=>1,token:()=>true},auth={currentApiPost:()=>({postId:'p1'})};let definition;vm.runInNewContext(fs.readFileSync('miniprogram/components/home-overview/index.js','utf8'),{Component:d=>definition=d,require:p=>p.includes('home-metrics')?{...h,load:()=>new Promise((resolve,reject)=>pending.push({resolve,reject}))}:p.endsWith('/http')?http:auth});const page={properties:{role:'business'},data:{month:'2026-11'},__attached:true,setData(p){Object.assign(this.data,p);}};Object.assign(page,definition.methods);const first=page.load();page.data.month='2026-10';const second=page.load();pending[1].resolve({metrics:{signed:{total:1,cents:12000000}}});await second;pending[0].resolve({metrics:{signed:{total:99,cents:99000000}}});await first;assert.equal(page.data.board.metrics.signed.value,'12');const third=page.load();auth.currentApiPost=()=>({postId:'p2'});pending[2].resolve({metrics:{signed:{total:1,cents:88000000}}});await third;assert.equal(page.data.board.metrics.signed.value,'—');});
 
-test('材料和待接收入口定位原供货事项与接收办理',()=>{const h=model();assert.equal(require('../miniprogram/pages/home-metrics/source-url')({source_type:'material',source_id:'23',project_id:'12'},'engineering'),'/pages/build/record/index?id=12&view=material&homeSupply=23');assert.ok(require('../miniprogram/pages/home-metrics/source-url')({source_type:'handover',source_id:'45',customer_id:'6'},'engineering').endsWith('view=receive'));});
+test('材料和待接收入口定位原供货事项与接收办理',()=>{const h=model();assert.equal(require('../miniprogram/utils/home-source-url')({source_type:'material',source_id:'23',project_id:'12'},'engineering'),'/pages/build/record/index?id=12&view=material&homeSupply=23');assert.ok(require('../miniprogram/utils/home-source-url')({source_type:'handover',source_id:'45',customer_id:'6'},'engineering').endsWith('view=receive'));});
 test('旧工作台入口选中客户后打开设计与报价文件',()=>{let mod={exports:{}},urls=[];vm.runInNewContext(fs.readFileSync('miniprogram/utils/sales-customers-page.js','utf8'),{module:mod,require:()=>({}),wx:{navigateTo:o=>urls.push(o.url)}});const p=mod.exports();p.setData=function(v){Object.assign(this.data,v);};p.data.customers=[{id:'7'}];p.data.canRegister=true;const e={currentTarget:{dataset:{id:'7'}}};p.onLoad({intent:'entrust'});p.open(e);assert.equal(urls.pop(),'/pages/customer-flow/index?customerId=7&step=QUOTATION');p.onLoad({});p.open(e);assert.equal(urls.pop(),'/pages/workflow/index?view=customer&id=7');});
 
 test('home opens start registration and the original tail installment',()=>{
- const route=require('../miniprogram/pages/home-metrics/source-url');
+ const route=require('../miniprogram/utils/home-source-url');
  const start=route({project_id:'7',source_type:'node',milestone:'START',source_id:'200'},'engineering','nextNodes','2026-11','engineer');
  assert.match(start,/id=7&view=start$/);
  const legacyStart={project_id:'7',source_type:'project-receivable',stage_code:'START',stage_id:'79'};
@@ -140,7 +140,7 @@ function budgetFixture(name='record',options={type:'budget',customerId:'101',id:
  const state={session:1,userId:'u1',tenantId:'t1',post:{postId:'p1',orgId:'o1',roleCode:'sales',orgType:'store'}},calls=[],pending=[],urls=[],toasts=[],guards=new Map();
  const http={token:()=>true,sessionGeneration:()=>state.session,currentUserId:()=>state.userId,tenantId:()=>state.tenantId,currentPostId:()=>state.post?.postId,
   requestGuard(domain){const sequence=(guards.get(domain)||0)+1,session=state.session;guards.set(domain,sequence);return()=>guards.get(domain)===sequence&&session===state.session;},
-  get(url,params){calls.push({method:'GET',url,params});if(url==='/franchise/home/metrics/budgets')return Promise.resolve({rows:[],total:0,cents:0,pageSize:20});return new Promise((resolve,reject)=>pending.push({url,resolve,reject}));},
+  get(url,params){calls.push({method:'GET',url,params});if(url==='/franchise/home/metrics/budgets')return Promise.resolve({rows:state.budgetRows||[],total:state.budgetRows?.length||0,cents:0,pageSize:20});return new Promise((resolve,reject)=>pending.push({url,resolve,reject}));},
   post(url,body,headers){calls.push({method:'POST',url,body,headers});return Promise.resolve({});}
  };
  const auth={currentApiPost:()=>state.post};
@@ -151,7 +151,7 @@ function budgetFixture(name='record',options={type:'budget',customerId:'101',id:
  let definition;
  vm.runInNewContext(fs.readFileSync('miniprogram/pages/home-metrics/'+name+'.js','utf8'),{Page:d=>definition=d,
   wx:{showToast:o=>toasts.push(o.title)},require:p=>{
-   if(p==='./source-url')return require('../miniprogram/pages/home-metrics/source-url');
+   if(p==='../../utils/home-source-url')return require('../miniprogram/utils/home-source-url');
    if(p.endsWith('/home-metrics'))return home;
    if(p.endsWith('/http'))return http;
    if(p.endsWith('/auth'))return auth;
@@ -172,13 +172,14 @@ function budgetDetail(){
  const original={id:'9223372036854775806',customerId:'101',kind:'BUDGET',version:1,title:'原版参考预算',width:'10',depth:'12',floors:2,area:'240',totalCents:1234567,payload:JSON.stringify({itemizedBudget}),createTime:[2026,10,1]};
  return {customer:{id:'101',name:'张先生',salesStage:'QUOTED'},schemes:[original,{...original,id:'9223372036854775807',version:2,title:'新版预算',totalCents:9999999}]};
 }
-const budgetRow=(id='9223372036854775806')=>({key:'budget:'+id,source_type:'budget',source_id:id,customer_id:'101',title:'张先生'});
+const budgetRow=(id='9223372036854775806')=>({id,key:'budget:'+id,source_type:'budget',source_id:id,customer_id:'101',title:'张先生'});
+const loadBudgetRow=async(fixture,row=budgetRow())=>{fixture.state.budgetRows=[row];await fixture.page.load();};
 const viewNodes=(name,data)=>require('./role-page-runtime.cjs').render(require('path').resolve('miniprogram/pages/home-metrics/'+name+'.wxml'),data);
 const viewText=nodes=>nodes.map(n=>(n.text||'')+viewText(n.children)).join('');
 const viewControls=nodes=>nodes.flatMap(n=>[...(n.attrs?.bindtap?[n.attrs.bindtap]:[]),...viewControls(n.children)]);
 
 test('budget source carries its exact opaque ID and version through modal and read-only original page',async()=>{
- const index=budgetFixture('index');index.page.data.rows=[budgetRow()];
+ const index=budgetFixture('index');await loadBudgetRow(index);
  const opened=index.page.open({currentTarget:{dataset:{key:budgetRow().key}}});
  assert.equal(index.pending[0].url,'/franchise/customers/101');index.pending[0].resolve(budgetDetail());await opened;
  assert.equal(index.page.data.selected.budget.version,1);assert.equal(index.page.data.selected.writable,false);
@@ -247,9 +248,10 @@ for(const condition of ['reference-only','formal-only','both','signed'])test('bu
 
 test('only latest unconfirmed budget offers reference confirmation; original read remains available to boss and history',async()=>{
  for(const condition of ['latest','history','confirmed','boss']){
-  const f=budgetFixture('index'),detail=budgetDetail(),row=budgetRow(condition==='history'?'9223372036854775806':'9223372036854775807');f.page.data.rows=[row];
+  const f=budgetFixture('index'),detail=budgetDetail(),row=budgetRow(condition==='history'?'9223372036854775806':'9223372036854775807');
   if(condition==='confirmed')detail.schemes[1].confirmedAt=[2026,11,1];
   if(condition==='boss')f.state.post.roleCode='boss';
+  await loadBudgetRow(f,row);
   const reading=f.page.open({currentTarget:{dataset:{key:row.key}}});f.pending[0].resolve(detail);await reading;
   const nodes=viewNodes('index',f.page.data),controls=viewControls(nodes);
   assert(controls.includes('openBudget'));assert.equal(controls.includes('confirmBudget'),condition==='latest');
@@ -264,7 +266,7 @@ test('only latest unconfirmed budget offers reference confirmation; original rea
 });
 
 for(const surface of ['index','record'])for(const change of ['hide','post','company','session'])test(surface+' ignores late budget reads after '+change,async()=>{
- const f=budgetFixture(surface);f.page.data.rows=[budgetRow()];
+ const f=budgetFixture(surface);if(surface==='index')await loadBudgetRow(f);
  const reading=surface==='record'?f.page.onShow():f.page.open({currentTarget:{dataset:{key:budgetRow().key}}});
  if(change==='hide')f.page.onHide();
  if(change==='post')f.state.post.postId='p2';

@@ -9,17 +9,22 @@ function money(cents,compact=true){
  return {value:(n/100).toLocaleString('en-US',{maximumFractionDigits:2}),unit:'元'};
 }
 function metric(key,raw,role){
- const isMoney=moneyKeys.includes(key),known=raw&&Number.isSafeInteger(Number(raw.total))&&Number.isSafeInteger(Number(raw.cents));
+ const isMoney=moneyKeys.includes(key),known=raw&&raw.total!=null&&raw.total!==''&&raw.cents!=null&&raw.cents!==''&&Number.isSafeInteger(Number(raw.total))&&Number.isSafeInteger(Number(raw.cents));
  const out={key,label:labels[key],value:'—',unit:isMoney?'元':({newCustomers:'人',visits:'人',publications:'条',designs:'单',commissions:'单',followups:'人',materials:'单',opportunities:'项',budgets:'项',handover:'项',rectifications:'项',verify:'笔',incomplete:'笔'}[key]||'个'),known:!!known,caption:''};
- if(role==='owner'&&key==='customerNet')out.label='本月客户净回款';
+ if(role==='owner'&&key==='customerNet')out.label='所选月合同 / 工程净回款';
+ if(role==='owner'&&key==='net')out.label='所选月公司净现金';
+ if(role==='owner'&&key==='commissions')out.label='所选月发起设计委托';
+ if(role==='owner'&&key==='designs')out.label='当前有效委托办理中';
+ if(role==='owner'&&key==='delivered')out.label='所选月已交付';
  if(role==='owner'&&key==='newCustomers')out.label='新增客户';
  if(role==='owner'&&key==='building')out.label='当前在建';
  if(!known)return out;
  Object.assign(out,isMoney?money(Number(raw.cents)):{value:String(raw.total),unit:out.unit});
  if(key==='signed')out.caption=raw.total+' 单合同';
  if(key==='customerNet')out.caption='财务已核实';
+ if(key==='commissions')out.caption='首次登记或提交';
  if(key==='overdueNodes'&&Number(raw.total)>0&&raw.first_date){const date=typeof raw.first_date==='number'?new Date(raw.first_date+8*3600000).toISOString().slice(0,10):Array.isArray(raw.first_date)?raw.first_date.map((n,i)=>i?String(n).padStart(2,'0'):n).join('-'):String(raw.first_date).slice(0,10);const days=Math.floor((Date.parse(require('./account').localDate())-Date.parse(date))/86400000);if(Number.isFinite(days))out.caption='最长'+Math.max(0,days)+'天';}
- if(key==='projectDue')out.caption='待收 '+money(Number(raw.cents)).value+money(Number(raw.cents)).unit;
+ if(key==='projectDue')out.caption='工程推算及约定待收 '+money(Number(raw.cents)).value+money(Number(raw.cents)).unit;
  out.overdueCount=Number(raw.overdue_count||0);
  out.amountText=money(Number(raw.cents),false).value;
  return out;

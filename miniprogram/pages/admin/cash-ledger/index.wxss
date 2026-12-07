@@ -1,0 +1,9 @@
+@import "../owner.wxss";
+
+.cash-status{margin-bottom:18rpx}
+.cash-amounts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16rpx}
+.cash-amount{min-width:0;background:#f7f3ed;padding:12rpx 16rpx;border-radius:12rpx;overflow-wrap:anywhere}
+.cash-group,.cash-record{padding:20rpx 0;border-top:1rpx solid #ebe5dc}
+.cash-record-detail{padding:14rpx 8rpx 0}
+.cash-actions{display:flex;flex-wrap:wrap;gap:0 20rpx}
+.cash-more{width:100%;margin-top:16rpx}

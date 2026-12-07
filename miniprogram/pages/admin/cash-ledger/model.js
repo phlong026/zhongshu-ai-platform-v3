@@ -1,0 +1,77 @@
+const { id, money } = require('../accounting/model');
+const { day } = require('../../../utils/finance-date');
+const sourceUrl = require('../../../utils/home-source-url');
+
+const fields = [
+  ['netCashCents', '净现金流'], ['netReceiptsCents', '净收款'], ['netPaymentsCents', '净付款'],
+  ['contractNetReceiptsCents', '合同 / 工程净回款'], ['projectOtherNetReceiptsCents', '项目其他净收款'],
+  ['unclaimedNetReceiptsCents', '待认领净收款']
+];
+const groupNames = { PROJECT: '项目', PRELIMINARY: '前期账', COMPANY: '公司日常', UNASSIGNED: '待补归属' };
+const classes = { CONTRACT: '合同 / 工程回款', PROJECT_OTHER: '项目其他收款', OTHER: '其他收付', UNCLAIMED: '待认领' };
+const types = {
+  RECEIPT: ['收款', 'received', 'receipt'], PAYMENT: ['付款', 'paid', 'payment'],
+  REFUND: ['客户退款', 'clientRefund', 'refund'], EXPENSE_REFUND: ['支出退回', 'expenseRefund', 'refund']
+};
+const allocation = { PRELIMINARY_DEPOSIT: '前期定金已抵合同期款', DIRECT_CONTRACT: '合同期款', ENGINEERING: '工程收款原单' };
+const validMonth = value => typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+const amount = value => {
+  const text = money(value);
+  return text === '—' ? '—' : '¥' + text;
+};
+const values = data => fields.map(([key, label]) => ({ key, label, value: amount(data?.[key]) }));
+
+function time(value) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value) && !/(Z|[+-]\d{2}:?\d{2})$/.test(value)) {
+    return value.slice(0, 16).replace('T', ' ');
+  }
+  const stamp = typeof value === 'number' ? value : Date.parse(value);
+  return Number.isFinite(stamp) ? new Date(stamp + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '';
+}
+
+function overview(data, period) {
+  if (data?.period !== period || !Array.isArray(data.groups) || !data.month) throw Error('资金汇总响应不完整，请重新加载');
+  const groups = data.groups.map(group => {
+    const kind = groupNames[group.groupType] || '归属待核';
+    return { key: group.groupKey, label: group.label || group.category || kind, kind, projectId: id(group.projectId), metrics: values(group) };
+  });
+  return {
+    month: values(data.month), throughMonthEnd: data.throughMonthEnd ? values(data.throughMonthEnd) : null,
+    throughToday: data.throughToday ? values(data.throughToday) : null, groups,
+    asOf: day(data.asOf), generatedAt: time(data.generatedAt),
+    missingSources: Array.isArray(data.missingSources) ? data.missingSources.filter(value => typeof value === 'string' && value.trim()) : []
+  };
+}
+
+function entry(row, period, roleCode) {
+  const recordId = id(row.id), projectId = id(row.projectId), contractId = id(row.contractId), stageId = id(row.stageId);
+  const payableId = id(row.payableId), bookId = id(row.bookId), sourceId = id(row.sourceId);
+  const [title, metric, type] = types[row.type] || ['账目记录'];
+  const role = ['boss', 'owner'].includes(roleCode) ? 'owner' : 'finance';
+  const originalUrl = recordId && type ? sourceUrl({source_type: type, source_id: recordId}, role, metric, period, roleCode) : '';
+  const receiptId = id(row.receiptId), paymentId = id(row.paymentId);
+  const refundOrigin = ['REFUND', 'EXPENSE_REFUND'].includes(row.type) ? receiptId || paymentId : '';
+  return {
+    key: row.type + ':' + recordId, id: recordId, type: row.type, title, category: classes[row.cashClass] || '用途待核',
+    date: day(row.date), amount: amount(row.amountCents), cash: amount(row.netCashCents),
+    groupKey: row.groupKey, unassigned: !row.groupKey || row.cashClass === 'UNCLAIMED',
+    projectId, contractId, stageId, payableId, bookId, sourceId, refundOrigin,
+    refundOriginLabel: receiptId ? '原收款单' : '原付款单',
+    voucherId: id(row.voucherFileId), originalUrl, allocationText: allocation[row.allocationKind] || '',
+    revisionVersion: Number.isSafeInteger(Number(row.receiptRevisionVersion)) && Number(row.receiptRevisionVersion) > 0 ? String(row.receiptRevisionVersion) : '',
+    collectionUrl: projectId && row.sourceType === 'engineering_collection' && sourceId
+      ? '/pages/build/record/index?id=' + projectId + '&view=payments&receiptId=' + sourceId : '',
+    contractUrl: contractId ? '/pages/workflow/payment-plan/index?contractId=' + contractId : ''
+  };
+}
+
+function revisions(result, idOfReceipt) {
+  if (id(result?.row?.id) !== idOfReceipt || result.row.type !== 'RECEIPT' || !Array.isArray(result.receiptRevisions)) {
+    throw Error('原收款修订响应不匹配，请重新加载');
+  }
+  return result.receiptRevisions.map(row => ({ version: String(row.version), changedAt: time(row.changedAt),
+    beforeDate: day(row.beforeDate), afterDate: day(row.afterDate), beforeAmount: amount(row.beforeAmountCents),
+    afterAmount: amount(row.afterAmountCents), beforeStage: id(row.beforeStageId), afterStage: id(row.afterStageId) }));
+}
+
+module.exports = { validMonth, time, overview, entry, revisions };

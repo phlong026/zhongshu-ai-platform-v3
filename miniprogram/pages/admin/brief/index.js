@@ -7,11 +7,13 @@
  *   同月数据修订后再次归档 → version+1 且 supersedes 指向上一版本；签名未变 → 002（不生成新版本）；
  * - 快照列表：GET /franchise/performance/operating/snapshots?period=（version/supersedes/asOf/note）。
  *
- * 数据整形全在 utils/platform-operating-brief.js（纯函数），本页只负责取数与交互。
+ * 数据整形在同包的 model.js，本页负责取数与交互。
  */
 const PP = require('../../../utils/platform-performance');
-const Brief = require('../../../utils/platform-operating-brief');
+const Brief = require('./model');
 const http = require('../../../api/http');
+const apiScope = require('../../../utils/api-scope');
+const denied = error => error?.postInvalid || [error?.code, error?.statusCode, error?.status].some(code => [401, 403, 1103000002].includes(Number(code)));
 
 Page({
   data: {
@@ -20,6 +22,8 @@ Page({
     period: '',
     periodLabel: '',
     brief: null,
+    refreshing: false,
+    lastSuccess: '',
     archiveBusy: false,
     archiveNotice: '',
     archiveError: ''
@@ -31,70 +35,58 @@ Page({
   },
 
   onShow() {
+    this._hidden = false;
     // P2-2：无在途归档时统一解除 busy（换岗/会话变化后回到页面不残留 loading）
     if (!this._archivePending && this.data.archiveBusy) this.setData({ archiveBusy: false });
-    this.load();
+    return this.load();
   },
+  onHide() { this._hidden = true; this._load = null; },
+  onUnload() { this.onHide(); },
 
   /** P2-1：异步回调上下文校验（月份 + 岗位 + 会话代次三者同时一致才允许写 UI） */
   stillHere(context) {
-    if (!context) return false;
+    if (!context || this._hidden || context.scope !== apiScope()) return false;
     if (this.data.period !== context.period) return false;
     if (context.session !== http.sessionGeneration()) return false;
     return context.postKey === String((PP.apiPost() || {}).postId || '');
   },
 
   retry() {
-    this.load();
+    return this.load();
+  },
+  cashLedger() {
+    if (PP.online() && !this._hidden) require('../../../utils/page-navigation').open('/pages/admin/cash-ledger/index?period=' + encodeURIComponent(this.data.period));
   },
 
-  load() {
+  async load() {
     if (!PP.online()) {
-      this.setData({ ready: false, error: '请先登录后端账号', brief: null });
+      this._operating = null;
+      this.setData({ ready: false, refreshing: false, lastSuccess: '', error: '请先登录后端账号', brief: null });
       return;
     }
-    const period = this.data.period;
-    const post = PP.apiPost();
-    const postKey = String((post && post.postId) || '');
-    const gen = http.requestGuard('owner-brief');
-    const alive = () => gen() && postKey === String((PP.apiPost() || {}).postId || '');
-    this.setData({ error: '' });
-    // 快照失败不拖累 analytics（独立降级，快照卡展示重试提示）
-    const snapshots = PP.api.operating.snapshots(period)
-      .then(result => ({ status: 'ready', rows: (result && result.snapshots) || [] }))
-      .catch(() => ({ status: 'error', rows: [] }));
-    const analytics = PP.api.operating.analytics(period).catch(err => {
-      if (err && err.code === 401) throw err; // 会话失效交 http 层统一引导
-      return null;
-    });
-    Promise.all([analytics, snapshots])
-      .then(([operating, snapshotResult]) => {
-        if (!alive()) return; // 换月/换岗/退出：迟到响应丢弃
-        this.setData({
-          ready: true,
-          brief: Brief.briefView({
-            period,
-            currentPeriod: PP.currentPeriod(),
-            operating,
-            snapshots: snapshotResult.rows,
-            snapshotsStatus: snapshotResult.status
-          })
-        });
-      })
-      .catch(err => {
-        if (!alive()) return;
-        this.setData({
-          ready: true,
-          error: err && err.code === 401 ? '登录已过期，请重新登录' : '',
-          brief: Brief.briefView({
-            period,
-            currentPeriod: PP.currentPeriod(),
-            operating: null,
-            snapshots: [],
-            snapshotsStatus: 'error'
-          })
-        });
-      });
+    const period = this.data.period, scope = apiScope(), request = this._load = {};
+    const identity = JSON.stringify([scope, period]);
+    if (this._identity !== identity) {
+      this._identity = identity;
+      this._operating = null;
+      this.setData({ ready: false, brief: null, lastSuccess: '' });
+    }
+    this.setData({ error: '', refreshing: true });
+    const [analytics, snapshots] = await Promise.allSettled([PP.api.operating.analytics(period), PP.api.operating.snapshots(period)]);
+    if (this._hidden || this._load !== request || period !== this.data.period) return;
+    if (scope !== apiScope() || [analytics, snapshots].some(result => denied(result.reason))) {
+      this._operating = null;
+      this.setData({ ready: false, refreshing: false, brief: null, lastSuccess: '', error: '当前身份无法查看经营简报' });
+      return;
+    }
+    const updated = analytics.status === 'fulfilled' && Array.isArray(analytics.value?.trend);
+    if (updated) this._operating = analytics.value;
+    const snapshotsReady = snapshots.status === 'fulfilled' && Array.isArray(snapshots.value?.snapshots);
+    this.setData({ ready: true, refreshing: false,
+      ...(updated ? { lastSuccess: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') } : {}),
+      error: !updated && this._operating ? '经营简报更新失败，显示上次数据' : '',
+      brief: Brief.briefView({ period, currentPeriod: PP.currentPeriod(), operating: this._operating,
+        snapshots: snapshotsReady ? snapshots.value.snapshots : [], snapshotsStatus: snapshotsReady ? 'ready' : 'error' }) });
   },
 
   month(e) {
@@ -122,7 +114,7 @@ Page({
   /** 归档快照：二次确认 + 可选备注（后端只允许过去月；当月按钮已禁用） */
   archive() {
     const brief = this.data.brief;
-    if (!brief || brief.archive.disabled || this.data.archiveBusy) return;
+    if (!brief || brief.archive.disabled || this.data.archiveBusy || this.data.refreshing || this.data.error) return;
     if (!PP.online()) return this.setData({ archiveError: '请先登录后端账号' });
     const period = this.data.period;
     wx.showModal({
@@ -146,7 +138,7 @@ Page({
         const context = {
           period,
           postKey: String((PP.apiPost() || {}).postId || ''),
-          session: http.sessionGeneration()
+          session: http.sessionGeneration(), scope: apiScope()
         };
         PP.api.operating.snapshot(period, note, this._snapshotKey)
           .then(() => {

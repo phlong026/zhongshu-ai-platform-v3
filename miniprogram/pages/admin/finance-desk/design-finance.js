@@ -1,4 +1,3 @@
-const BookView=require('../../../utils/finance-workbench-view');
 const {day:financeDay}=require('../../../utils/finance-date');
 const http = require('../../../api/http');
 const Money = require('../../../utils/money');
@@ -10,13 +9,17 @@ const ledgerLabels = { PAYABLE: '费用', CONFIRMED_ENGINEERING_COST: '已确认
   ADVANCE: '员工垫付', RECEIPT: '收款', REFUND: '客户退款', EXPENSE_REFUND: '支出退回公司',
   EMPLOYEE_REFUND: '垫付退回员工', RECEIVABLE: '合同应收', PENDING_RECEIPT: '待核实收款' };
 const ledgerNames = { FULL: '设计费', FIRST: '设计首款', TAIL: '设计尾款', engineering: '材料采购', engineering_expense: '工程费用' };
-function projectLedgerRow(row, index) {
-  const originalExpenseId = row.type === 'CONFIRMED_ENGINEERING_COST' ? LedgerValue.id(row.originalExpenseId) : '';
-  const id = LedgerValue.id(row.recordId || originalExpenseId || row.id), details = row.details || {};
+function projectLedgerRow(row, index, projectId) {
+  const originalExpenseId = LedgerValue.id(row.originalExpenseId);
+  const id = LedgerValue.id(row.recordId) || (row.type === 'CONFIRMED_ENGINEERING_COST' ? originalExpenseId : '') || LedgerValue.id(row.id);
+  const details = row.details || {};
   const label = ledgerLabels[row.type] || '账目记录', amount = LedgerValue.money(row.amountCents), date = financeDay(row.occurredOn);
   const income = ['RECEIPT', 'EXPENSE_REFUND'].includes(row.type);
   const sign = income ? '+' : ['PAYMENT', 'REFUND', 'ADVANCE'].includes(row.type) ? '−' : '';
-  return { ...row, id, originalExpenseId, key: row.type + ':' + (id || 'unresolved-' + index), label, typeLabel: label,
+  const expenseSource = originalExpenseId ? '/pages/build/record/index?id=' + projectId + '&view=expenses&expenseId=' + originalExpenseId : '';
+  const engineeringAmounts = [['工程原费用', details.engineeringAmountCents], ['有效应付', details.effectivePayableAmountCents],
+    ['调整差异', details.revisionDifferenceCents]].filter(([, value]) => value != null).map(([label, value]) => ({ label, amount: LedgerValue.money(value) }));
+  return { ...row, id, originalExpenseId, expenseSource, engineeringAmounts, key: row.type + ':' + (id || 'unresolved-' + index), label, typeLabel: label,
     name: ledgerNames[details.name] || details.name || label, amount, amountText: amount, date, dateText: date,
     tone: row.type === 'EMPLOYEE_REFUND' ? '' : income ? 'income' : 'expense', sign, counterparty: details.counterparty || '',
     account_name: details.accountName || '', transaction_no: details.transactionNo || '',
@@ -163,6 +166,7 @@ function attach(page, api) {
   };
   page.loadProjectLedger = async function (append = false) {
     if (this.canLoadProjectLedger && !this.canLoadProjectLedger()) return;
+    if (append && this.data.ledgerProjectLoading) return;
     if (!this.id) return this.setData({ ledgerProjectError: '缺少工程项目编号' });
     const id = String(this.id), alive = http.requestGuard('project-ledger');
     const pageNo = append ? (this.projectLedgerPage || 1) + 1 : 1;
@@ -173,22 +177,27 @@ function attach(page, api) {
       if (!alive() || this.__disposed || String(this.id) !== id || (this.canLoadProjectLedger && !this.canLoadProjectLedger())) return;
       this.projectLedgerPage = pageNo;
       const s=result.summary;
-      const entries = result.entries.list.map((row, index) => projectLedgerRow(row, (pageNo - 1) * 20 + index));
+      const entries = result.entries.list.map((row, index) => projectLedgerRow(row, (pageNo - 1) * 20 + index, id));
       const metrics = [
-        {key:'received',label:'累计收款',value:BookView.money(s.receivedCents)},
-        {key:'paid',label:'累计付款',value:BookView.money(s.paidCents)}
+        {key:'received',label:'累计收款',value:LedgerValue.money(s.receivedCents)},
+        {key:'paid',label:'累计公司付款',value:LedgerValue.money(s.paidCents)}
       ];
       if (s.refundedCents > 0 || s.expenseRefundedCents > 0) {
-        metrics.push({key:'refunded',label:'收款退款',value:BookView.money(s.refundedCents)},
-          {key:'returned',label:'支出退回',value:BookView.money(s.expenseRefundedCents)});
+        metrics.push({key:'refunded',label:'收款退款',value:LedgerValue.money(s.refundedCents)},
+          {key:'returned',label:'支出退回',value:LedgerValue.money(s.expenseRefundedCents)});
       }
-      metrics.push({key:'contract',label:'合同金额',value:BookView.money(s.receivableCents)},
-        {key:'cost',label:'项目费用',value:BookView.money(s.payableCents)});
+      metrics.push({key:'contract',label:'合同期次约定',value:LedgerValue.money(s.receivableCents)},
+        {key:'cost',label:'已确认项目费用',value:LedgerValue.money(s.payableCents)});
+      const cash = [s.receivedCents, s.expenseRefundedCents, s.paidCents, s.refundedCents];
+      const [received, returned, paid, refunded] = cash.map(Number);
+      const net = cash.every(value => LedgerValue.money(value) !== '—') && [received, returned, paid, refunded].every(Number.isSafeInteger)
+        && Number.isSafeInteger(received + returned) && Number.isSafeInteger(paid + refunded) ? received + returned - (paid + refunded) : null;
       this.setData({
         ledgerProjectLoading:false, projectBookName:result.projectName||'项目账本',
-        projectBookNet:BookView.money(Number(s.receivedCents)+Number(s.expenseRefundedCents)-Number(s.paidCents)-Number(s.refundedCents)),
+        projectBookNet:LedgerValue.money(net),
         projectLedgerSummary:metrics, projectLedgerEntries:append?(this.data.projectLedgerEntries||[]).concat(entries):entries,
-        projectLedgerTotal:result.entries.total
+        projectLedgerTotal:result.entries.total,
+        projectAccountingUrl:'/pages/admin/accounting/index?projectId='+encodeURIComponent(id)
       });
     } catch (e) { if (alive() && !this.__disposed && (!this.canLoadProjectLedger || this.canLoadProjectLedger())) this.setData({ ledgerProjectLoading: false, ledgerProjectError: e.message || e.msg || '项目账加载失败' }); }
   };
@@ -197,6 +206,11 @@ function attach(page, api) {
     if (!this.data.projectLedgerReadOnly || this.__financeHidden || this.data.ledgerProjectError || !this.canLoadProjectLedger?.()) return;
     const row = (this.data.projectLedgerEntries || []).find(entry => entry.key === event.currentTarget.dataset.key);
     if (row?.id) this.setData({ bookEntryDetail: row });
+  };
+  page.openProjectLedgerSource = function (event) {
+    if (!this.data.projectLedgerReadOnly || this.__financeHidden || this.data.ledgerProjectError || !this.canLoadProjectLedger?.()) return;
+    const url = event.currentTarget.dataset.action === 'accounting' ? this.data.projectAccountingUrl : this.data.bookEntryDetail?.expenseSource;
+    if (url) require('../../../utils/page-navigation').open(url);
   };
   // Boss pages attach only these read actions; finance workbench installs its own handlers later.
   page.closeBookEntry = function () { this.setData({ bookEntryDetail: null }); };

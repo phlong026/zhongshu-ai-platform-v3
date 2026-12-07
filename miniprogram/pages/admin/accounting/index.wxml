@@ -1,13 +1,13 @@
 <view class="accounting-page">
-  <business-header title="项目核算"/>
+  <business-header title="当前项目核算"/>
   <view wx:if="{{!ready}}" class="accounting-empty"><text>{{loading?'正在读取项目原账…':error||'项目核算暂不可用'}}</text><button wx:if="{{!loading}}" class="accounting-secondary" bindtap="load">重新加载</button><button wx:if="{{!loading}}" class="accounting-link" bindtap="login">登录／切换身份</button></view>
   <view wx:else class="accounting-body">
     <view class="accounting-heading"><view><text class="accounting-name">{{row.projectName}}</text><text class="accounting-state {{row.state==='STALE'?'accounting-warning':''}}">{{row.stateText}}</text></view><button class="accounting-link" bindtap="ledger">查看原账 ›</button></view>
     <view class="accounting-card">
       <text class="accounting-caption">按已确认项目费用计算的毛利</text><view class="accounting-profit">¥ {{row.profitText}}</view>
       <text class="accounting-muted">合同金额 − 已确认项目费用</text>
-      <view class="accounting-cash"><text>现金结余</text><text>¥ {{row.cashText}}</text></view>
-      <text class="accounting-muted">客户净收款 − 公司净付款。现金结余不表示项目利润。</text>
+      <view class="accounting-cash"><text>累计项目净现金</text><text>¥ {{row.cashText}}</text></view>
+      <text class="accounting-muted">当前累计项目净收款减公司净付款。</text>
       <view class="accounting-metrics"><view wx:for="{{row.metrics}}" wx:key="key"><text>{{item.label}}</text><text>¥ {{item.value}}</text></view></view>
     </view>
     <view class="accounting-note"><text>{{row.notice}}</text><text class="accounting-muted">{{row.basis}}</text></view>

@@ -31,6 +31,70 @@ function harness(){const dir=path.resolve('miniprogram/pages/admin/finance-desk'
  const page={data:{view:'book',title:'项目账本',flowTab:'ledger',journeyEnabled:true,bookScope:'project:9007199254740999',bookName:'张先生乡墅',bookFlowTab:'employee',workbenchBooks:books,financialStages:stages,collectionDeclarations:[],reimbursementRows:[{id:'reim',payable_id:'reim',project_id:'9007199254740999',payer_name:'业务甲',stage:'设计费报销',remaining:140000,eligible_cents:240000,reimbursed_cents:100000,pay_date:'2026-11-17'}],platformRegister:{payables:[],refundable:[],expenseRefundable:[]}},options:{view:'book',bookScope:'project:9007199254740999'},__financeFacts:facts,setData(patch){for(const[k,v]of Object.entries(patch)){let d=this.data;const bits=k.replace(/\[(\d+)\]/g,'.$1').split('.');for(const f of bits.slice(0,-1))d=d[f]||(d[f]={});d[bits.at(-1)]=v}},loadPlatformFinance(){},refresh(){},syncPlatformTasks(){},loadDesignFees(){},paySourceRow(){},openBookEntry(){}};
  attach('platform-actions')(page,api,PF);attach('workbench')(page,api);page.installWorkbenchActions();page.loadWorkbench=()=>{};attach('journey')(page,api);page.refreshJourney();return {page,calls,http,api,wx,auth};}
 const event=(type,extra={})=>({currentTarget:{dataset:{type,...extra}}});
+
+const candidateExpense = {type:'ENGINEERING_EXPENSE', id:'9223372036854775806', projectId:'9007199254740999',
+ payableId:'9223372036854775807', label:'原工程运输', date:'2026-11-17', amountCents:'600000'};
+function expenseHarness() {
+  delete require.cache[require.resolve('../miniprogram/pages/admin/finance-desk/payment-recovery')];
+  const h = harness(), storage = new Map();
+  h.wx.getStorageSync = key => storage.get(key);
+  h.wx.setStorageSync = (key, value) => storage.set(key, structuredClone(value));
+  h.wx.removeStorageSync = key => storage.delete(key);
+  h.page.openWorkbenchEntry(event('expense'));
+  h.page.setData({ 'wbForm.name': '工地运输', 'wbForm.counterparty': '运输供应商', 'wbForm.amount': '6000',
+    'wbForm.date': '2026-11-17', 'wbForm.accountName': '公司账户' });
+  return { ...h, storage };
+}
+
+test('财务通用补记先识别原工程费用和已挂应付，明确核对后才提交独立费用', async () => {
+  const h = expenseHarness(), requests = [];
+  h.http.post = async (url, body, headers) => {
+    requests.push({ url, body, headers });
+    return url.endsWith('/candidates') ? { candidates: [candidateExpense] } : { id:'9223372036854775805' };
+  };
+  await h.page.submitJourneyEntry();
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].url, /workbench\/entries\/candidates$/);
+  const [row] = h.page.data.expenseReview.sources;
+  assert.match(row.payableUrl, /homePayable=9223372036854775807&projectId=9007199254740999$/);
+  assert.match(row.sourceUrl, /view=expenses&expenseId=9223372036854775806$/);
+  const { render } = require('./role-page-runtime.cjs');
+  const flat = nodes => nodes.flatMap(node => [node, ...flat(node.children)]);
+  const controls = flat(render(path.resolve('miniprogram/pages/admin/finance-desk/journey-forms.wxml'), h.page.data));
+  assert(controls.some(node => node.attrs?.bindtap === 'openExpenseCandidate' && node.attrs['data-action'] === 'payable'));
+  assert(controls.some(node => node.attrs?.bindinput === 'expenseReason'));
+  await h.page.submitJourneyEntry();
+  assert.equal(requests.length, 1);
+  h.page.expenseReason({ detail: { value: '同日另一辆车，实际运输批次不同' } });
+  await h.page.submitJourneyEntry();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.independentReason, '同日另一辆车，实际运输批次不同');
+  assert.equal(requests[1].headers['Idempotency-Key'], 'sticky-key');
+  assert.equal(h.storage.size, 0);
+});
+
+test('预查后新出现的疑似重复保留原键，后续弱网用同一冻结确认重试', async () => {
+  const h = expenseHarness(), writes = [], lookups = [];
+  h.http.get = async (url, args) => {lookups.push({ url, args });return { state:'NOT_REGISTERED' };};
+  h.http.post = async (url, body, headers) => {
+    if (url.endsWith('/candidates')) return { candidates: [] };
+    writes.push({ url, body, headers });
+    if (writes.length === 1) throw {code:1102000051, data:{state:'DUPLICATE_EXPENSE_REVIEW', candidates:[candidateExpense]}};
+    if (writes.length === 2) throw {code:-1, message:'响应丢失'};
+    return { id:'9223372036854775805' };
+  };
+  await h.page.submitJourneyEntry();
+  assert.equal(h.page.data.paymentPending, false);
+  assert.equal(h.page.data.expenseReview.sources[0].id, candidateExpense.id);
+  assert.equal(lookups[0].args.key, 'sticky-key');
+  h.page.expenseReason({ detail: { value: '相同金额的独立支出，原单对应另一地点' } });
+  await h.page.submitJourneyEntry();
+  assert.equal(h.page.data.paymentPending, true);
+  await h.page.retryPendingPayment();
+  assert.deepEqual(writes[2], writes[1]);
+  assert.equal(writes[0].headers['Idempotency-Key'], writes[2].headers['Idempotency-Key']);
+  assert.equal(h.storage.size, 0);
+});
 function correctionHarness(storage=new Map()) {
  delete require.cache[require.resolve('../miniprogram/pages/admin/finance-desk/payment-recovery')];
  const h=harness(),id='9007199254742999',first='9007199254743001',second='9007199254743002';

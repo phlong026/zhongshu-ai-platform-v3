@@ -1,24 +1,41 @@
-const sourceUrl=require('./source-url');
+const sourceUrl=require('../../utils/home-source-url');
 const Home=require('../../utils/home-metrics'),http=require('../../api/http'),auth=require('../../api/auth');
 const nav=require('../../utils/page-navigation');
 const apiScope=require('../../utils/api-scope');
+const validMonth=value=>/^\d{4}-(0[1-9]|1[0-2])$/.test(value||'');
+const empty={rows:[],total:0,more:false,selected:null,note:'',saving:false,metric:null,noteText:'',lastSuccess:'',stale:false,ready:false};
+const denied=error=>error?.postInvalid||[error?.code,error?.statusCode,error?.status].some(code=>[401,403,1103000002].includes(Number(code)));
 Page({
- data:{title:'业务明细',period:'',monthly:false,rows:[],total:0,loading:false,error:'',more:false,selected:null,note:'',saving:false},
- onLoad(o={}){this.role=o.role;this.key=o.metric;this.setData({canRegisterVisit:this.role==='business'&&['sales','sales-lead'].includes((auth.currentApiPost()||{}).roleCode),key:this.key,title:Home.labels[this.key]||'业务明细',period:/^\d{4}-(0[1-9]|1[0-2])$/.test(o.period||'')?o.period:Home.currentPeriod()});},
+ data:{title:'业务明细',period:'',monthly:false,loading:false,error:'',...empty},
+ onLoad(o={}){this.role=o.role;this.key=o.metric;this.setData({canRegisterVisit:this.role==='business'&&['sales','sales-lead'].includes((auth.currentApiPost()||{}).roleCode),key:this.key,title:Home.metric(this.key,null,this.role).label||'业务明细',period:validMonth(o.period)?o.period:Home.currentPeriod()});},
  onShow(){this.__disposed=false;this.load();},onHide(){this.__generation=(this.__generation||0)+1;},onUnload(){this.__disposed=true;this.__generation=(this.__generation||0)+1;},
  onPullDownRefresh(){this.load().finally(()=>wx.stopPullDownRefresh());},
- async load(append=false){if(append&&this.data.loading)return;const post=auth.currentApiPost(),session=http.sessionGeneration(),generation=this.__generation=(this.__generation||0)+1,page=append?(this.__page||1)+1:1;
-  const identity=session+':'+(post&&post.postId);if(this.__identity!==identity){this.__identity=identity;this.setData({rows:[],selected:null,note:'',saving:false,total:0});}
-  const alive=()=>!this.__disposed&&generation===this.__generation&&session===http.sessionGeneration()&&String((auth.currentApiPost()||{}).postId)===String((post||{}).postId);
-  this.setData({loading:true,error:'',...(!append?{rows:[],more:false}:{})});
-  try{const result=await Home.details(this.role,this.data.period,this.key,page);if(!alive())return;
-   const fresh=result.rows.map(r=>({...r,key:r.source_type+':'+r.id,amountText:Home.money(Number(r.amount),false).value,url:sourceUrl(r,this.role,this.key,this.data.period,post&&post.roleCode),action:r.source_type==='budget'?'核对预算':this.role==='owner'||(this.role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'}));
+ async load(append=false){
+  if(append&&(this.data.loading||!this.data.more))return;
+  const post=auth.currentApiPost(),scope=apiScope(),period=this.data.period,generation=this.__generation=(this.__generation||0)+1;
+  const identity=JSON.stringify([scope,period]);
+  if(this.__identity!==identity){this.__identity=identity;this.__page=0;this.setData(empty);}
+  if(!scope||!post){this.setData({...empty,loading:false,error:'请登录后查看业务明细'});return;}
+  const page=append?this.__page+1:1;
+  const alive=()=>{
+   if(this.__disposed||generation!==this.__generation||period!==this.data.period)return false;
+   if(scope===apiScope())return true;
+   this.setData({...empty,loading:false,error:'工作身份已变化，请重新加载'});
+   return false;
+  };
+  this.setData({loading:true,error:''});
+  try{
+   const result=await Home.details(this.role,period,this.key,page);if(!alive())return;
+   if(!Array.isArray(result?.rows)||result.period&&result.period!==period||result.page&&Number(result.page)!==page)throw Error('明细响应与当前月份或页码不符');
+   const fresh=result.rows.map(r=>({...r,key:r.source_type+':'+r.id,amountText:r.amount==null?'':Home.money(r.amount,false).value,
+    url:sourceUrl(r,this.role,this.key,period,post.roleCode),action:r.source_type==='budget'?'核对预算':this.role==='owner'||(this.role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'}));
    const rows=append?[...this.data.rows,...fresh]:fresh;this.__page=page;
-   this.setData({rows,total:Number(result.total),monthly:result.monthly,noteText:result.note,metric:Home.metric(this.key,result,this.role),loading:false,more:page*result.pageSize<Number(result.total)});
-  }catch(e){if(alive())this.setData({loading:false,error:e.message||e.msg||'明细加载失败，请重试'});}
+   const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
+   this.setData({rows,total:Number(result.total),monthly:result.monthly,noteText:result.note,metric:Home.metric(this.key,result,this.role),loading:false,more:page*result.pageSize<Number(result.total),lastSuccess,ready:true,stale:false});
+  }catch(e){if(alive()){this.__failedAppend=append;this.setData({loading:false,...(denied(e)?empty:{stale:this.data.ready&&!append}),error:e.message||e.msg||'明细加载失败，请重试'});}}
  },
- more(){this.load(true);},retry(){this.load();},month(e){this.setData({period:e.detail.value});this.load();},
- async open(e){const row=this.data.rows.find(r=>r.key===e.currentTarget.dataset.key);if(!row)return;
+ more(){return this.load(true);},retry(){return this.load(this.__failedAppend);},month(e){if(!validMonth(e.detail.value)||e.detail.value===this.data.period)return;this.setData({period:e.detail.value});return this.load();},
+ async open(e){const row=this.data.rows.find(r=>r.key===e.currentTarget.dataset.key);if(!row||this.__identity!==JSON.stringify([apiScope(),this.data.period]))return;
   if(row.source_type!=='budget'){if(row.url)nav.open(row.url);return;}
   const guard=http.requestGuard('home-budget'),scope=apiScope(),generation=this.__generation;
   const alive=()=>guard()&&!this.__disposed&&scope===apiScope()&&generation===this.__generation;

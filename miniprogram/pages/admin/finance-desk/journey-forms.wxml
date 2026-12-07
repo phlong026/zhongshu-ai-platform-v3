@@ -1,5 +1,6 @@
 <import src="./receipt-revision.wxml"/>
 <import src="./workbench.wxml"/>
+<import src="./expense-review.wxml"/>
 <wxs src="./picker.wxs" module="fp"/>
 <view wx:if="{{wbForm&&(wbForm.type==='receipt'||wbForm.type==='expense'||wbForm.type==='payable')}}" class="fin-card journey-form">
  <view wx:if="{{wbForm.payrollRecordId}}" class="journey-source"><text class="journey-source-name">{{wbForm.counterparty}} · {{wbForm.payrollFamily}}</text><text>{{wbForm.name}} · 公司日常账</text><text>已关联实付 ¥{{wbForm.payrollPaid}} · 未发 ¥{{wbForm.payrollRemaining}}</text><text class="journey-note">填写本次实际付出的金额。历史付款已记账的，请核对财务原单。</text></view>
@@ -21,8 +22,9 @@
  <view wx:if="{{wbForm.type!=='payable'}}" id="jf-account" class="journey-field"><view class="journey-row"><text class="journey-label">{{wbForm.type==='receipt'?'收款账户':'付款账户'}}<text class="journey-required"> *</text></text><picker range="{{journeyAccounts}}" value="{{fp.index(journeyAccounts,wbForm.accountName)}}" data-field="account" bindchange="journeyPick" disabled="{{wbBusy||paymentPending||!journeyAccounts.length}}"><view class="journey-link zs-select-trigger">选常用账户</view></picker></view><input cursor-spacing="24" class="journey-input" data-field="accountName" value="{{wbForm.accountName}}" bindinput="wbInput" placeholder="选择常用账户或直接填写" disabled="{{wbBusy||paymentPending}}"/><text wx:if="{{journeyErrorField==='account'}}" class="journey-error">{{wbError}}</text></view>
  <view class="journey-field"><text class="journey-label">流水号<text class="journey-muted">（选填）</text></text><input cursor-spacing="24" class="journey-input" data-field="transactionNo" value="{{wbForm.transactionNo}}" bindinput="wbInput" placeholder="银行或支付平台的交易流水号" disabled="{{wbBusy||paymentPending}}"/></view>
  <button class="journey-voucher" bindtap="wbVoucher" disabled="{{wbBusy||paymentPending}}">{{wbForm.voucherName||'添加凭据（选填）'}} ›</button>
+ <template wx:if="{{wbForm.type==='expense'||wbForm.type==='payable'}}" is="expenseReview" data="{{expenseReview,wbBusy,paymentPending}}"/>
  <text wx:if="{{wbError&&!journeyErrorField}}" class="journey-error">{{wbError}}</text>
- <button class="fin-primary" bindtap="submitJourneyEntry" loading="{{wbBusy||registerBusy}}" disabled="{{wbBusy||registerBusy||paymentPending}}">{{wbForm.type==='receipt'?'确认登记收款':wbForm.type==='payable'?'保存待付费用':'登记付款'}}</button>
+ <button class="fin-primary" bindtap="submitJourneyEntry" loading="{{wbBusy||registerBusy}}" disabled="{{wbBusy||registerBusy||paymentPending}}">{{expenseReview?'确认登记独立费用':wbForm.type==='receipt'?'确认登记收款':wbForm.payrollRecordId?'登记付款':'核对并登记'}}</button>
 </view>
 <template wx:elif="{{registerType==='revision'}}" is="receiptRevision" data="{{compactHeader:true,revisionForm:revisionForm,revisionBusy:revisionBusy,revisionHistory:revisionHistory,registerError:registerError,registerBusy:registerBusy,paymentPending:paymentPending}}"/>
 <view wx:elif="{{registerType==='payment'||registerType==='refund'||registerType==='expense-refund'}}" class="fin-card journey-form">

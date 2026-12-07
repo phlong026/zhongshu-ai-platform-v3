@@ -215,11 +215,39 @@ module.exports = function (page, api) {
     if (type === 'reimbursement') { this.setData({ view: 'reimbursements', title: '报销办理' }); return this.loadWorkbench(); }
     this.wbKey = api.idemKey(type); this.wbGeneration = (this.wbGeneration || 0) + 1;
     this._registerSeq=(this._registerSeq||0)+1;this.registerIdem=null;
+    this.clearExpenseReview();
     this.setData({ registerType:'',registerForm:{},registerError:'',bookEntryDetail:null, wbForm: { type, scope: this.data.view === 'book' ? (this.data.bookScope || '') : '',scopeLabel:this.data.view==='book'?this.data.bookName:'', date: date(), category: type === 'receipt' ? '其他收款' : '其他费用', accountName: '' }, wbError: '' });
   };
-  page.wbInput = function (e) { if(this.data.wbBusy||this.data.paymentPending)return;const field=e.currentTarget.dataset.field;this.setData({ ['wbForm.' + field]: field==='fundingType'?['COMPANY','EMPLOYEE'][Number(e.detail.value)]:e.detail.value }); };
+  page.clearExpenseReview = function () {
+    this.__expenseReview = null;
+    if (this.data.expenseReview) this.setData({ expenseReview: null });
+  };
+  page.wbInput = function (e) { if(this.data.wbBusy||this.data.paymentPending)return;const field=e.currentTarget.dataset.field;this.clearExpenseReview();this.setData({ ['wbForm.' + field]: field==='fundingType'?['COMPANY','EMPLOYEE'][Number(e.detail.value)]:e.detail.value }); };
+  page.showExpenseReview = function (body, key, original, rows) {
+    const review = require('./expense-review');
+    const sources = review.candidates(rows);
+    const keep = this.wbKey === key && this.data.wbForm?.type === body.type;
+    this.wbKey = key;
+    this.__expenseReview = { signature: review.signature(body), key };
+    this.setData({ wbForm: keep ? this.data.wbForm : review.form(body, original),
+      expenseReview: { sources, reason: '' }, wbError: '' });
+  };
+  page.expenseReason = function (event) {
+    if (this.data.expenseReview && !this.data.wbBusy && !this.data.paymentPending) {
+      this.setData({ 'expenseReview.reason': event.detail.value, wbError: '' });
+    }
+  };
+  page.openExpenseCandidate = function (event) {
+    if (this.data.wbBusy || this.data.paymentPending || !this.data.wbForm || this.__financeHidden || !this.__expenseReview
+      || (this.__financeIdentity && this.__financeIdentity !== require('../../../utils/api-scope')())) return;
+    const { key, action } = event.currentTarget.dataset;
+    const row = this.data.expenseReview?.sources.find(source => source.key === key);
+    const url = action === 'payable' ? row?.payableUrl : row?.sourceUrl;
+    if (url) require('../../../utils/page-navigation').open(url);
+  };
   page.wbPick = function (e) {
     if(this.data.wbBusy||this.data.paymentPending)return;const field = e.currentTarget.dataset.field;
+    this.clearExpenseReview();
     if(field==='receiptId'){
       if(this.data.allocationReceiptsLoading)return;
       const row=(this.data.allocationReceipts||[])[Number(e.detail.value)];
@@ -231,7 +259,7 @@ module.exports = function (page, api) {
     const row = (rows || [])[Number(e.detail.value)]; if (!row) return;
     this.setData({ ['wbForm.' + field]: field === 'scope' ? row.scope : row.id, ['wbForm.' + field + 'Label']: row.name });
   };
-  page.cancelWorkbench = function () { if (this.data.wbBusy||this.data.paymentPending) return; this.wbGeneration = (this.wbGeneration || 0) + 1; this.setData({ wbForm: null, wbError: '' }); };
+  page.cancelWorkbench = function () { if (this.data.wbBusy||this.data.paymentPending) return; this.wbGeneration = (this.wbGeneration || 0) + 1; this.clearExpenseReview(); this.setData({ wbForm: null, wbError: '' }); };
   page.wbVoucher = function () {
     if (this.data.wbBusy || this.data.paymentPending || !this.data.wbForm) return;
     const session = http.sessionGuard(), generation = this.wbGeneration;
@@ -290,14 +318,31 @@ module.exports = function (page, api) {
         }
       }else if (f.type !== 'book') {
         const amountCents = Money.toCents(f.amount);
-        if (!amountCents || (!f.scope&&!f.stageId) || !f.date || f.date > date() || (f.type!=='payable'&&!f.accountName.trim())) throw Error('请填写归属、金额、实际日期及收付账户');
+        if (!amountCents || (!f.scope&&!f.stageId) || !f.date || f.date > date() || (f.type!=='payable'&&!String(f.accountName||'').trim())) throw Error('请填写归属、金额、实际日期及收付账户');
         if (f.type !== 'receipt' && !(f.counterparty || '').trim()) throw Error('请填写实际收款方');
         body = { scope: f.scope, type: f.type, name: f.name.trim(), amountCents, category: f.category, date: f.date,
           fundingType:f.fundingType||'COMPANY',payerUserId:f.payerUserId,payerName:f.payerUserIdLabel,counterparty: f.counterparty, accountName: f.accountName, transactionNo: f.transactionNo || undefined };
         endpoint = '/entries';
       }
       this.setData({ wbBusy: true, wbError: '' });
-      if (f.voucherPath) {
+      if (endpoint === '/entries' && !f.payrollRecordId && ['expense', 'payable'].includes(f.type) && (this.data.journeyEnabled || this.data.expenseReview)) {
+        const review = require('./expense-review'), signature = review.signature(body);
+        const sameReview = this.__expenseReview?.signature === signature && this.__expenseReview.key === this.wbKey;
+        if (sameReview && this.data.expenseReview) {
+          const reason = String(this.data.expenseReview.reason || '').trim();
+          if (!reason) throw Error('请先核对候选原单；确为独立费用时请填写依据');
+          body.independentReason = reason;
+        } else {
+          this.__expenseReview = null;
+          this.setData({ expenseReview: null });
+          const result = await http.post(base + '/entries/candidates', body);
+          if (!alive()) return;
+          if (review.candidates(result?.candidates).length) {
+            return this.showExpenseReview(body, this.wbKey, f, result.candidates);
+          }
+        }
+      }
+      if (f.voucherPath || f.voucherFileId) {
         body.voucherFileId=f.voucherFileId||await api.uploadVoucher(f.voucherPath, f.voucherName);
         if(alive())this.setData({'wbForm.voucherFileId':body.voucherFileId});
       }

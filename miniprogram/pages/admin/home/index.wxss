@@ -42,3 +42,5 @@
 @import "../../../styles/role-home.wxss";
 /* home-overview 组件原裸标签 button 规则在本页的全局效果下沉至此（组件已改用 class），保持现有外观。 */
 button { padding: 0; margin: 0; background: transparent; line-height: 1.4; border-radius: 0; color: inherit; font-size: 26rpx; text-align: left; font-weight: 400; }
+.home-project-illustration{position:relative;flex:0 0 auto}
+.home-project-row .home-project-illustration>text{position:absolute;bottom:6rpx;left:6rpx;padding:0 8rpx;border-radius:6rpx;background:rgba(0,0,0,.68);color:#fff;font-size:22rpx;line-height:32rpx}
