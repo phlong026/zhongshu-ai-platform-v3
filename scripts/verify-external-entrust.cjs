@@ -273,6 +273,61 @@ test('legacy conversion is explicit, reason required, preserves commission/histo
   const blocked = harness({ kind: 'legacy' }); blocked.state.canConvert = false; blocked.state.allowedActions = []; await blocked.open(); blocked.page.startEdit(actionEvent('convert')); assert.equal(blocked.page.data.editing, '');
 });
 
+test('工作台的总部旧委托可继续已下发或退回的原单移交，查看历史仍走只读', async () => {
+  const sourceUrl = require('../miniprogram/utils/home-source-url');
+  const workbench = new URL(sourceUrl({source_type:'commission',source_id:'91',customer_id:'42'},'business'), 'https://test.invalid');
+  const options = Object.fromEntries(workbench.searchParams);
+  let redirected;
+  const legacyEntry = load('miniprogram/pages/workflow/commission/external-entry.js', {
+    '../../../utils/page-navigation': { open: url => redirected = url }
+  });
+  assert.equal(legacyEntry({id:options.commissionId,customerId:options.customerId,view:options.view,
+    post:()=>({orgType:'store',roleCode:'sales'})}),true);
+  const route = Object.fromEntries(new URL(redirected,'https://test.invalid').searchParams);
+  for (const status of ['DISPATCHED','HANDOVER_RETURNED']) {
+    const h = harness({kind:'legacy',route,api:{resolve:async()=>({
+      commission:{id:'91',customerId:'42',workflowMode:'LEGACY',status},allowedActions:['packet-submit']
+    })}});
+    Object.assign(h.state,{status,canConvert:false,allowedActions:[]});
+    await h.open();
+    for (const tab of ['request','result']) {
+      h.page.changeTab(tabEvent(tab));
+      const button=h.controls().find(node=>node.attrs?.bindtap==='openLegacyHandover');
+      assert.ok(button);
+      h.page[button.attrs.bindtap]();
+      assert.equal(h.navigations.at(-1).url,'/pages/workflow/commission/index?view=handover&commissionId=91');
+      assert.ok(!h.controls().some(node=>node.attrs?.bindtap==='openHandover'));
+    }
+    h.page.openLegacy();
+    assert.equal(h.navigations.at(-1).url,'/pages/workflow/commission/index?view=progress&history=1&commissionId=91');
+    assert.equal(h.callsFor('resolve').length,1);
+  }
+});
+
+test('原委托移交入口需要同一客户、可办状态和服务端明确允许，外部委托不受影响', async () => {
+  const original={id:'91',customerId:'42',workflowMode:'LEGACY',status:'DISPATCHED'};
+  for (const [role,commission,actions,status] of [
+    ['sales',original,[],'DISPATCHED'],
+    ['boss',original,['packet-submit'],'DISPATCHED'],
+    ['engineer',original,['packet-submit'],'DISPATCHED'],
+    ['sales',{...original,customerId:'44'},['packet-submit'],'DISPATCHED'],
+    ['sales',{...original,workflowMode:'EXTERNAL'},['packet-submit'],'DISPATCHED'],
+    ['sales',{...original,status:'ACCEPTED'},['packet-submit'],'ACCEPTED']
+  ]) {
+    const h=harness({role,kind:'legacy',api:{resolve:async()=>({commission,allowedActions:actions})}});
+    Object.assign(h.state,{status,canConvert:false,allowedActions:[]});
+    await h.open();
+    assert.ok(!h.controls().some(node=>node.attrs?.bindtap==='openLegacyHandover'));
+    h.page.openLegacyHandover();
+    assert.equal(h.navigations.length,0);
+  }
+  const h=harness({kind:'legacy',api:{resolve:async()=>{throw Error('网络中断');}}});
+  h.state.status='HANDOVER_RETURNED';
+  await h.open();
+  assert.match(h.page.data.context.legacyHandoverError,/重新加载/);
+  assert.ok(!h.controls().some(node=>node.attrs?.bindtap==='openLegacyHandover'));
+});
+
 test('result requires three accepted asset slots, actual delivery and drawing version; correction requires note', async () => {
   const h = harness({ kind: 'pending' }); await h.open(); h.page.startEdit(actionEvent('results')); await h.page.submit(); assert.equal(h.callsFor('results').length, 0);
   await h.fillResults(); await h.page.submit(); const body = h.callsFor('results')[0].args[1];

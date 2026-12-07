@@ -81,14 +81,30 @@ Page({
     const current = () => this._visible && this._read === request && this.alive(request.scope);
     this.setData({ loading: true, error: '' });
     try {
+      let previous;
       if (!this.customerId) {
-        const previous = await api.resolve(this._routeCommissionId); if (!current()) return;
+        previous = await api.resolve(this._routeCommissionId); if (!current()) return;
         if (model.id(previous?.commission?.id) !== this._routeCommissionId || !model.id(previous?.commission?.customerId)) throw Error('委托所属客户未确认');
         this.customerId = model.id(previous.commission.customerId);
       }
       const result = await api.get(this.customerId); if (!current()) return;
       const context = model.detail(result, this.customerId, model.id(post.orgId), post);
       if (this._routeCommissionId && context.commissionId !== this._routeCommissionId) throw Error('委托所属客户不匹配');
+      if (context.mode === 'LEGACY' && post.orgType === 'store' && model.canWrite(post)
+          && ['DISPATCHED','HANDOVER_RETURNED'].includes(context.status)) {
+        try {
+          if (!previous) previous = await api.resolve(context.commissionId);
+          if (!current()) return;
+          const original = previous?.commission;
+          context.canLegacyHandover = model.id(original?.id) === context.commissionId
+            && model.id(original?.customerId) === context.customerId
+            && original.workflowMode === 'LEGACY' && original.status === context.status
+            && Array.isArray(previous.allowedActions) && previous.allowedActions.includes('packet-submit');
+        } catch (error) {
+          if (!current()) return;
+          context.legacyHandoverError = '无法核对原委托办理状态，请重新加载';
+        }
+      }
       if (this._suspended && context.revision < this._suspended.revision) throw Error('尚未取得最新委托，请重新加载');
       if (this._suspended) return this.restore(context);
       if (this.data.context && context.revision < this.data.context.revision) return this.setData({ loading: false });
@@ -246,9 +262,14 @@ Page({
       ? 'contractId=' + encodeURIComponent(context.currentPlan.contractId) : 'customerId=' + encodeURIComponent(this.customerId) + '&draft=1'));
   },
   openLegacy() { if (this.data.context?.commissionId) this.leaveTo('/pages/workflow/commission/index?view=progress&history=1&commissionId=' + encodeURIComponent(this.data.context.commissionId)); },
+  openLegacyHandover() {
+    const context = this.data.context;
+    if (this._visible && this.alive() && !this.data.loading && !this.data.editing && context?.canLegacyHandover)
+      this.leaveTo('/pages/workflow/commission/index?view=handover&commissionId=' + encodeURIComponent(context.commissionId));
+  },
   openHandover() {
     const context = this.data.context;
-    if (context?.commissionId && (context.canHandover || ['HANDOVER_SUBMITTED', 'HANDOVER_RETURNED', 'ACCEPTED'].includes(context.status)))
+    if (context?.mode === 'EXTERNAL' && context.commissionId && (context.canHandover || ['HANDOVER_SUBMITTED', 'HANDOVER_RETURNED', 'ACCEPTED'].includes(context.status)))
       this.leaveTo('/pages/external-handover/index?commissionId=' + encodeURIComponent(context.commissionId));
   },
   chooseIdentity() { navigation.open('/pages/account/index?view=' + (http.token() ? 'identity' : 'login')); },
