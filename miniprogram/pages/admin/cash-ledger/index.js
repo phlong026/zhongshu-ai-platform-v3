@@ -8,8 +8,8 @@ const model = require('./model');
 
 const base = '/franchise/finance/workbench';
 const pageSize = 30;
-const emptyRecord = { revisions: null, revisionError: '', revisionLoading: false };
-const emptyEntries = { ...emptyRecord, rows: [], total: 0, rowsReady: false, more: false, rowError: '', rowsLoading: false, selected: null };
+const emptyRecord = { revisions: null, revisionError: '', revisionLoading: false, recordVerified: false };
+const emptyEntries = { ...emptyRecord, rows: [], total: 0, rowsReady: false, more: false, rowError: '', rowsLoading: false, rowsLastSuccess: '', selected: null };
 const empty = { ...emptyEntries, overview: null, overviewLoading: false, overviewError: '', lastSuccess: '', groupKey: 'ALL' };
 const denied = error => error?.postInvalid || [error?.code, error?.status, error?.statusCode].some(code => [401, 403, 1103000002].includes(Number(code)));
 const access = () => {
@@ -20,17 +20,20 @@ const access = () => {
 const errorText = (error, fallback) => error?.msg || error?.message || fallback;
 
 Page({
-  data: { period: '', accessError: '', ...empty },
+  data: { period: '', latestPeriod: '', accessError: '', ...empty },
   onLoad(options = {}) {
-    this.options = { period: model.validMonth(options.period) ? options.period : currentPeriod() };
-    this.setData(this.options);
+    const latestPeriod = currentPeriod();
+    this.options = { period: model.validMonth(options.period) && options.period <= latestPeriod ? options.period : latestPeriod };
+    this.setData({ ...this.options, latestPeriod });
   },
   onShow() {
     this.visible = true;
     const scope = access();
     if (!scope) return this.clear('请使用本公司老板或财务岗位查看月度资金');
     if (scope !== this.scope) { this.clear(); this.scope = scope; }
-    if (!this.data.rowsReady || !this.data.overview) return this.reload();
+    const refresh = this.refreshOnResume;
+    this.refreshOnResume = false;
+    if (refresh || !this.data.rowsReady || !this.data.overview) return this.reload();
   },
   onHide() {
     this.visible = false;
@@ -95,7 +98,7 @@ Page({
       const rows = append ? this.data.rows.concat(fresh) : fresh;
       this.pageNo = pageNo;
       if (!append) this.recordRequest = null;
-      this.setData({ rows, total, more: pageNo * pageSize < total, rowsReady: true, rowsLoading: false,
+      this.setData({ rows, total, more: pageNo * pageSize < total, rowsReady: true, rowsLoading: false, rowsLastSuccess: model.time(Date.now()),
         ...(!append ? { selected: null, ...emptyRecord } : {}) });
     } catch (error) {
       if (!this.current('entriesRequest', request)) return;
@@ -106,7 +109,7 @@ Page({
   },
   month(event) {
     const period = event.detail.value;
-    if (!model.validMonth(period) || period === this.data.period || !this.active()) return;
+    if (!model.validMonth(period) || period > this.data.latestPeriod || period === this.data.period || !this.active()) return;
     this.options = { period };
     this.pageNo = 0;
     this.recordRequest = null;
@@ -115,7 +118,8 @@ Page({
   },
   group(event) {
     const groupKey = event.currentTarget.dataset.key;
-    if (!this.active() || groupKey === this.data.groupKey || (groupKey !== 'ALL' && !this.data.overview?.groups.some(group => group.key === groupKey))) return;
+    if (!this.active() || groupKey === this.data.groupKey) return;
+    if (groupKey === 'UNDATED' ? !this.data.overview?.undated : groupKey !== 'ALL' && !this.data.overview?.groups.some(group => group.key === groupKey)) return;
     this.pageNo = 0;
     this.recordRequest = null;
     this.setData({ ...emptyEntries, groupKey });
@@ -134,13 +138,18 @@ Page({
   },
   async loadRevisions() {
     const row = this.data.selected;
-    if (!row?.revisionVersion || !this.active() || this.data.revisionLoading) return;
+    if (!row || !this.active() || this.data.revisionLoading) return;
     const request = this.recordRequest = {};
     this.setData({ revisionLoading: true, revisionError: '' });
     try {
-      const result = await http.get(base + '/cash-record', { period: this.data.period, type: row.type, id: row.id });
+      const result = await http.get(base + '/cash-record', { period: this.data.period, type: row.type, id: row.id,
+        ...(this.data.groupKey === 'UNDATED' ? { undated: true } : {}) });
       if (!this.current('recordRequest', request)) return;
-      this.setData({ revisions: model.revisions(result, row.id), revisionLoading: false });
+      const revisions = model.revisions(result, row);
+      const current = model.entry(result.row, this.data.period, auth.currentApiPost().roleCode);
+      const index = this.data.rows.findIndex(item => item.key === row.key);
+      if (index < 0) return this.setData({ revisionLoading: false });
+      this.setData({ [`rows[${index}]`]: current, selected: current, revisions, revisionLoading: false, recordVerified: true });
     } catch (error) {
       if (!this.current('recordRequest', request)) return;
       if (denied(error)) return this.clear('当前岗位无法查看同月原单');
@@ -157,8 +166,10 @@ Page({
   },
   openSource(event) {
     if (!this.active() || !this.data.selected) return;
-    const { originalUrl, collectionUrl, contractUrl } = this.data.selected;
-    const url = { originalUrl, collectionUrl, contractUrl }[event.currentTarget.dataset.action];
+    const { originalUrl, collectionUrl, contractUrl, assignmentUrl } = this.data.selected;
+    const action = event.currentTarget.dataset.action;
+    const url = { originalUrl, collectionUrl, contractUrl, assignmentUrl }[action];
+    if (action === 'assignmentUrl' && url) this.refreshOnResume = true;
     if (url) nav.open(url);
   },
   async voucher() {

@@ -41,6 +41,11 @@ module.exports=function(page,api){
   }
   if(type==='fin_payable'){
    this.__messageSourceOpened=true;
+   if(o.fromCashLedger==='1'&&o.assign==='1'){
+    const original=(this.data.journeyPayables||[]).find(row=>row.id===id&&row.canAssign);
+    if(original)return this.assignPayableBook(event);
+    return this.setData({workbenchError:'这笔费用的归属需按上游原单核对，当前没有手工归属入口'});
+   }
    const employee=(this.data.journeyReimbursements||[]).find(r=>String(r.id)===id);
    if(employee&&employee.remaining!==0)return employee.remaining<0?this.recoverEmployee(event):this.reimburseEmployee(event);
    const payable=(this.data.journeyPayables||[]).find(r=>String(r.id)===id);
@@ -167,7 +172,7 @@ module.exports=function(page,api){
   this.setData({...(origin||{}),journeyResult:null,journeyDeclaration:null,declarationForm:null,bookEntryDetail:null,journeyErrorField:''});
   if(this.options?.from==='commission')return require('../../../utils/page-navigation').back({skipLocal:true,fallback:'/pages/admin/commission/index'});
   if(this.options?.payrollRecord)return require('../../../utils/page-navigation').back({skipLocal:true,fallback:'/pages/admin/payroll/index'});
-  if(this.options?.fromExpenseReview==='1')return require('../../../utils/page-navigation').back({skipLocal:true});
+  if(this.options?.fromExpenseReview==='1'||this.options?.fromCashLedger==='1')return require('../../../utils/page-navigation').back({skipLocal:true});
   this.refresh();if(this.data.view==='desk')this.syncPlatformTasks();wx.pageScrollTo({scrollTop:scroll,duration:0});
  };
  page.changeReceiptMode=function(e){const mode=e.currentTarget.dataset.mode;if(this.data.wbBusy||this.data.paymentPending)return;const f=this.data.wbForm||{},keep=mode==='other'?!String(f.scope||'').startsWith('contract:'):String(f.scope||'').startsWith('project:')||String(f.scope||'').startsWith('contract:');this.setData({'wbForm.receiptMode':mode,'wbForm.stageId':'','wbForm.stageLabel':'','wbForm.name':'','wbForm.scope':keep?f.scope:'','wbForm.scopeLabel':keep?f.scopeLabel:'',wbError:'',journeyErrorField:''});this.syncJourneyForm();};

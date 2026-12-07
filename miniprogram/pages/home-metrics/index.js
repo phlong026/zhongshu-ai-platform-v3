@@ -27,7 +27,7 @@ Page({
   try{
    const result=await Home.details(this.role,period,this.key,page);if(!alive())return;
    if(!Array.isArray(result?.rows)||result.period&&result.period!==period||result.page&&Number(result.page)!==page)throw Error('明细响应与当前月份或页码不符');
-   const fresh=result.rows.map(r=>({...r,key:r.source_type+':'+r.id,amountText:r.amount==null?'':Home.money(r.amount,false).value,
+   const fresh=result.rows.map(r=>({...r,key:r.source_type+':'+r.id,amountText:(r.amount_cents??r.amount)==null?'':Home.money(r.amount_cents??r.amount,false).value,
     url:sourceUrl(r,this.role,this.key,period,post.roleCode),action:r.source_type==='budget'?'核对预算':this.role==='owner'||(this.role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'}));
    const rows=append?[...this.data.rows,...fresh]:fresh;this.__page=page;
    const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');

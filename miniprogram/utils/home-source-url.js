@@ -4,7 +4,7 @@ function sourceUrl(row,role,key,period,roleCode){
  case 'customer':return '/pages/workflow/index?view=customer&id='+customer;
  case 'budget':return '/pages/home-metrics/record?type=budget&customerId='+customer+'&id='+id+'&version='+encodeURIComponent(row.version||'');
  case 'receivable':if(role==='owner')return '/pages/home-metrics/record?role=owner&metric='+key+'&period='+period+'&type=receivable&id='+encodeURIComponent(row.id);
- case 'contract':if(roleCode==='owner'&&row.source_type==='contract')return '/pages/home-metrics/record?role='+role+'&metric='+key+'&period='+period+'&type=contract&id='+id;
+ case 'contract':if(role==='owner')return id?'/pages/workflow/payment-plan/read?contractId='+id:'';
   return role==='finance'?'/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+encodeURIComponent(row.id):'/pages/workflow/index?view=contract&id='+customer+'&contractId='+id;
  case 'commission':return '/pages/workflow/commission/index?commissionId='+id+'&customerId='+customer+'&view=progress';
  case 'customer_handover':return customer?'/pages/external-handover/index?customerId='+customer:'';

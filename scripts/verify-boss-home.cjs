@@ -281,6 +281,171 @@ test('同月资金分页越过 500 条，换月和撤权不保留旧资金，网
   const revoked = page.loadEntries(); cashSend(entries(), null, 403); await revoked;
   assert.equal(page.data.overview, null); assert.equal(page.data.lastSuccess, ''); assert.match(page.data.accessError, /无法查看/);
 });
+
+test('老板业务 Tab 用渠道服务的关联、重复与跨月原单，显示实际净额及所选月', async () => {
+  const h = await setup({}, 'department', 'owner');
+  const routes = [];
+  let failure = 0;
+  const base = '/franchise/performance/dashboard/channel-journey';
+  h.intercept((url, request) => {
+    if (url !== base) return false;
+    routes.push(request.data);
+    const { period } = request.data;
+    cashSend(request, { period, asOf: '2026-12-07', total: 3,
+      groups: [{ channel: '视频号', leads: 2, visits: 0, contracts: 0, contractNetReceiptsCents: '-20000', unlinked: 1, duplicates: 1, crossMonth: 1 }],
+      list: [
+        { type: 'LEAD', sourceType: 'lead', sourceId: ledgerReceipt, channel: '视频号', leadId: ledgerReceipt, title: '后续线索', linkState: 'DUPLICATE', date: period + '-03' },
+        { type: 'LEAD', sourceType: 'lead', sourceId: ledgerProject, title: '待关联线索', linkState: 'UNLINKED', date: period + '-02' },
+        { type: 'REFUND', sourceType: 'refund', sourceId: '9223372036854775807', receiptId: ledgerReceipt,
+          channel: '视频号', leadId: '9223372036854775805', title: '跨月退款', linkState: 'LINKED', crossMonth: true,
+          leadDate: '2026-10-20', date: period + '-01', netReceiptCents: '-20000' }
+      ] }, failure);
+    return true;
+  });
+  const departmentUI = await h.runtime.currentPage();
+  h.page.month({ detail: { value: '2026-11' } }); await flush();
+  await (await departmentUI.$('button[bindtap="openChannels"]')).tap(); await flush();
+  const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
+  assert.equal(ui.path, 'pages/admin/department/channel');
+  assert.deepEqual(routes[0], { period: '2026-11', pageNo: 1, pageSize: 30 });
+  assert.match(await (await ui.$('view.channel-group')).text(), /2 · 接待 0 · 签约 0/);
+  assert.deepEqual(page.data.rows.map(row => row.status), ['重复线索关系', '待补关联', '已关联来源']);
+  assert.equal(page.data.rows[2].cash, '-200.00'); assert.equal(page.data.rows[2].crossMonth, true);
+  assert.match(page.data.rows[2].url, /period=2026-11&type=refund&id=9223372036854775807$/);
+  assert.equal(page.data.rows[1].url, '');
+  failure = 500; await page.load();
+  assert.equal(page.data.stale, true); assert.equal(page.data.rows.length, 3);
+  failure = 403; await page.load();
+  assert.equal(page.data.rows.length, 0); assert.equal(page.data.lastSuccess, '');
+});
+
+for (const role of ['boss', 'owner']) test(role + ' uses the separate read-only contract page, with exact stage and access denial', async () => {
+  const h = await setup({}, 'home', role), requests = [], body = cashReceipt();
+  const contractPath = '/franchise/sales/contracts/' + body.contractId + '/payment-plan';
+  let failure = 0;
+  h.intercept((url, request) => {
+    if (url === ledgerBase + '/cash-overview') cashSend(request, cashOverview('2026-11'));
+    else if (url === ledgerBase + '/cash-entries') cashSend(request, { total: 1, list: [body] });
+    else if (url === contractPath) {
+      requests.push(request);
+      cashSend(request, { contract: { id: body.contractId, companyId: '31',
+        customerId: '101', totalCents: 10000000, status: 'SIGNED', revision: 1, paymentPlanVersion: 1, signedDate: '2026-11-01' },
+        stages: [{ stageId: body.stageId, label: '正式首期', amountCents: 10000000, trigger: 'ON_SIGN' }], canEdit: true }, failure);
+    } else return false;
+    return true;
+  });
+  h.auth.savePosts([{ ...h.post, orgId: '31' }]);
+  await h.runtime.callWxMethod('navigateTo', { url: '/pages/admin/cash-ledger/index?period=2026-11' }); await flush();
+  const ledger = await h.runtime.currentPage();
+  await (await ledger.$('button[bindtap="select"]')).tap();
+  await (await ledger.$('button[data-action="contractUrl"]')).tap(); await flush();
+  const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
+  assert.equal(ui.path, 'pages/workflow/payment-plan/read');
+  assert.match(await (await ui.$('view.plan-stage')).text(), /正式首期.*原单对应期次/s);
+  assert.equal(await ui.$('button[bindtap="startEdit"]'), null);
+  assert.equal(page.submit, undefined);
+  assert.deepEqual(requests.map(request => request.method), ['GET']);
+  failure = 403; await page.load(); assert.equal(page.data.record, null);
+  assert.match(page.data.error, /失败|权限/);
+  await h.runtime.callWxMethod('navigateBack', {});
+  assert.equal(getCurrentPages().at(-1).data.selected.id, ledgerReceipt);
+});
+
+test('未日期现金用独立组读取，缺凭据与真实零和公司资料依赖分别显示', async () => {
+  const h = await setup(), calls = [];
+  const original = { ...cashReceipt(), date: null, projectId: null, groupKey: 'unassigned', cashClass: 'UNCLAIMED',
+    missingEvidence: true, voucherFileId: null, title: '历史未归属收款' };
+  h.intercept((url, request) => {
+    if (!url.startsWith(ledgerBase + '/cash-')) return false;
+    calls.push(request.data);
+    if (url.endsWith('/cash-overview')) cashSend(request, { ...cashOverview('2026-11'),
+      undated: { ...monetary('0','0','4000000','4000000','0','4000000'), recordCount: 1 },
+      missingSources: { bankBalance: '账户期初与对账期末待补', companyProfit: '全公司会计成本待补' } });
+    else if (url.endsWith('/cash-entries')) cashSend(request, request.data.groupKey === 'UNDATED' ? { total: 1, list: [original] } : { total: 0, list: [] });
+    else cashSend(request, { row: original, receiptRevisions: [] });
+    return true;
+  });
+  await h.runtime.callWxMethod('navigateTo', { url: '/pages/admin/cash-ledger/index?period=2026-11' }); await flush();
+  const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
+  assert.equal(page.data.overview.bankBalance, '—'); assert.equal(page.data.overview.bankSource, '账户期初与对账期末待补');
+  assert.equal(page.data.overview.undated.metrics.find(item => item.key === 'netPaymentsCents').value, '¥0.00');
+  await (await ui.$('button[data-key="UNDATED"]')).tap();
+  await (await ui.$('button[bindtap="select"]')).tap();
+  assert.match(await (await ui.$('view.cash-record-detail')).text(), /交易号或凭据待补齐/);
+  assert.equal(await ui.$('button[bindtap="voucher"]'), null);
+  await (await ui.$('button[bindtap="loadRevisions"]')).tap();
+  assert.deepEqual(calls.at(-1), { period: '2026-11', type: 'RECEIPT', id: ledgerReceipt, undated: true });
+  assert.equal(page.data.recordVerified, true);
+});
+
+if (process.env.LEDGER_PAIR_HTTP_FIXTURE) test('重放固定 Java MockMvc 业务响应到老板资金、归属、原定金和当前核算', async t => {
+  const fs = require('node:fs'), { createHash } = require('node:crypto');
+  const bytes = fs.readFileSync(process.env.LEDGER_PAIR_HTTP_FIXTURE), fixture = JSON.parse(bytes);
+  assert.match(fixture.backendSha, /^[a-f0-9]{40}$/);
+  assert.equal(fixture.backendSha, process.env.LEDGER_PAIR_BACKEND_SHA || fixture.backendSha);
+  t.diagnostic('Backend ' + fixture.backendSha + ', fixture SHA-256 ' + createHash('sha256').update(bytes).digest('hex'));
+  const parsed = fixture.http.map(entry => ({ ...entry, url: new URL(entry.path, 'https://fixture.invalid'), envelope: typeof entry.body === 'string' ? JSON.parse(entry.body) : entry.body }));
+  const phaseBase = 'november-base', phaseLater = 'later-refund-and-unclaimed';
+  const h = await setup(), matched = new Set();
+  let phase = phaseBase;
+  const find = (name, predicate = () => true) => parsed.find(entry => entry.phase === phase && entry.url.pathname.endsWith(name) && predicate(entry.url.searchParams));
+  h.intercept((url, request) => {
+    if (!url.startsWith(ledgerBase + '/')) return false;
+    const query = request.data || {};
+    const hit = parsed.find(entry => entry.phase === phase && entry.method === request.method && entry.url.pathname === url
+      && [...entry.url.searchParams].every(([key, value]) => String(query[key]) === value)
+      && Object.keys(query).length === [...entry.url.searchParams].length);
+    if (hit) {
+      matched.add(hit.path);
+      request.success({statusCode: hit.status, data: hit.envelope});
+    } else if (url.endsWith('/snapshots')) {
+      cashSend(request, { total: 0, list: [], pageNo: 1, pageSize: 20 });
+    } else cashSend(request, null, 503);
+    return true;
+  });
+  const projectKey = 'project:' + fixture.projectId;
+  await h.runtime.callWxMethod('navigateTo', { url: '/pages/admin/cash-ledger/index?period=2026-11' }); await flush();
+  const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
+  assert.equal(page.data.overview.month[0].value, '¥10,000.00');
+  assert.equal(page.data.overview.month.find(item => item.key==='contractNetReceiptsCents').value, '¥35,000.00');
+  assert.equal(page.data.overview.groups.find(group => group.key === projectKey).metrics[0].value, '¥15,000.00');
+  await (await ui.$('button[bindtap="group"][data-key="' + projectKey + '"]')).tap();
+  const allocation = page.data.rows.find(row => row.allocationText.includes('前期定金'));
+  assert.ok(allocation?.id);
+  await (await ui.$('button[bindtap="select"][data-key="'+allocation.key+'"]')).tap();
+  await (await ui.$('button[bindtap="loadRevisions"]')).tap();
+  assert.equal(page.data.recordVerified, true);
+  assert.match(await (await ui.$('view.cash-record-detail')).text(), /前期定金已抵合同期款/);
+  const accountControl = await ui.$('button[bindtap="openProject"][data-action="accounting"][data-key="' + projectKey + '"]');
+  await accountControl.tap(); await flush();
+  const accounting = getCurrentPages().at(-1);
+  assert.equal(accounting.route, 'pages/admin/accounting/index');
+  assert.equal(accounting.data.row.profitText, '70,000.00'); assert.equal(accounting.data.row.costText, '30,000.00');
+  assert.equal(accounting.data.row.outstandingText, '4,000.00');
+  assert.equal(accounting.data.row.metrics.find(item => item.key === 'receivableCents').value, '65,000.00');
+  await h.runtime.callWxMethod('navigateBack', {});
+  phase = phaseLater;
+  await page.loadOverview();
+  const extra = page.data.overview.month;
+  assert.equal(extra.find(item=>item.key==='projectOtherNetReceiptsCents').value, '¥100.00');
+  assert.equal(extra.find(item=>item.key==='contractNetReceiptsCents').value, '¥35,000.00');
+  assert.equal(extra.find(item=>item.key==='unclaimedNetReceiptsCents').value, '¥5.10');
+  assert.equal(page.data.overview.throughToday[0].value, '¥9,905.10');
+  const hasFirst = find('/cash-entries', params => params.get('groupKey') === 'unassigned' && params.get('pageNo') === '1');
+  if (hasFirst) {
+    await (await ui.$('button[bindtap="group"][data-key="unassigned"]')).tap();
+    while (page.data.more && !page.data.rowError) await page.more();
+    assert.equal(page.data.rows.length, 510);
+  } else {
+    t.diagnostic('Only the last unassigned page was recorded. Sequential loading is verified in the 541-row Page/WXML simulation.');
+    const last = find('/cash-entries', params => params.get('groupKey') === 'unassigned' && params.get('pageNo') === '17');
+    assert.equal(last.envelope.data.total, 510);
+  }
+  await page.month({ detail: { value: '2026-12' } });
+  assert.equal(page.data.overview.month[0].value, '¥-200.00');
+  assert.equal(page.data.rows[0].refundOrigin, fixture.receiptId);
+  assert(matched.has('/franchise/finance/workbench/cash-overview?period=2026-12'));
+});
 test('老板和经营者首页只取实际消费的数据，指标及换月由现有概览组件读取', async () => {
   for(const role of ['boss','owner']) {
     const h=await setup({business:true,summary:true},'home',role), overview=homeOverview(h);

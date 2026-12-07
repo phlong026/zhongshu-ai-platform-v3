@@ -25,7 +25,7 @@
  <block wx:elif="{{view==='desk'&&ready}}"><template is="financeHome" data="{{desk:deskHome,platformFinance:platformFinance,platformTodos:platformTodos,financeRefreshing:financeRefreshing}}"/></block>
  <block wx:else>
  <brand-header id="finance-page-header" wx:if="{{journeyDeclaration||journeyEnabled&&(wbForm||registerType||journeyResult||designReceiptForm)}}" action account-font title="{{journeyResult?'登记结果':journeyDeclaration?'核实业主到账':designReceiptForm?'核实设计款到账':wbForm?journeyEntryTitles[wbForm.type]:registerType==='payment'&&registerForm.reimbursement?'办理报销':journeyEntryTitles[registerType]}}" return-label="{{journeyReturnLabel||'返回上一页'}}" busy="{{wbBusy||registerBusy||revisionBusy||designReceiptBusy||busy||declarationPending}}" bind:return="returnFinanceEntry"/>
- <brand-header wx:elif="{{projectLedgerReadOnly||expenseReviewReturn}}" back hide-home title="{{title}}"/>
+ <brand-header wx:elif="{{projectLedgerReadOnly||sourceReturn}}" back hide-home title="{{title}}"/>
  <brand-header id="finance-page-header" wx:else branded fixed divider account-font title="{{title||'财务工作台'}}"/>
  <view class="fin-content">
  <block wx:if="{{ready}}">

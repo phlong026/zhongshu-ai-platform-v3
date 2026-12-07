@@ -199,7 +199,13 @@ function attach(page, api) {
         projectLedgerTotal:result.entries.total,
         projectAccountingUrl:'/pages/admin/accounting/index?projectId='+encodeURIComponent(id)
       });
-    } catch (e) { if (alive() && !this.__disposed && (!this.canLoadProjectLedger || this.canLoadProjectLedger())) this.setData({ ledgerProjectLoading: false, ledgerProjectError: e.message || e.msg || '项目账加载失败' }); }
+    } catch (e) {
+      if (!alive() || this.__disposed || (this.canLoadProjectLedger && !this.canLoadProjectLedger())) return;
+      const revoked = e.postInvalid || [401, 403, 404, 1102000018, 1103000002].includes(Number(e.code));
+      this.setData({ ledgerProjectLoading: false, ledgerProjectError: e.message || e.msg || '项目账加载失败',
+        ...(revoked ? { projectBookName: '', projectBookNet: '—', projectLedgerEntries: [], projectLedgerSummary: [],
+          projectLedgerTotal: 0, projectAccountingUrl: '', bookEntryDetail: null } : {}) });
+    }
   };
   page.moreProjectLedger = function () { if ((this.data.projectLedgerEntries || []).length < this.data.projectLedgerTotal) this.loadProjectLedger(true); };
   page.openProjectLedgerEntry = function (event) {

@@ -60,7 +60,7 @@ Page({
   require('../../../utils/finance-keyboard').start(this);
   const activePost=auth.currentApiPost();this.setData({hq:!!activePost&&activePost.orgType==='headquarters',company:activePost&&activePost.orgName||''});
   const financeIdentity=apiScope();this.syncFinanceIdentity(financeIdentity);
-  this.setData({ expenseReviewReturn: this.options?.fromExpenseReview === '1' });
+  this.setData({ sourceReturn: this.options?.fromExpenseReview === '1' || this.options?.fromCashLedger === '1' });
   if(this.data.view==='design-fees'){
    const commission=String(this.options.commissionId??''),version=String(this.options.submissionVersion??'');
    const allowed=this.canViewOriginalDesignFees();

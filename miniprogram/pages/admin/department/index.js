@@ -68,6 +68,7 @@ Page({
   },
   month(e){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(e.detail.value)||e.detail.value===this.data.period)return;this.setData({period:e.detail.value});return this.reload();},
   metric(e){nav.open(Home.detailUrl('owner',e.currentTarget.dataset.key,this.data.period));},
+  openChannels(){if(this.data.area==='business'&&this.__scope===scopeOf(this)&&http.token())nav.open('/pages/admin/department/channel?period='+encodeURIComponent(this.data.period));},
   toggleTeam(){this.setData({teamOpen:true,selected:null});},
   showMember(e){const m=this.data.members.find(v=>v.id===e.currentTarget.dataset.id);if(!m)return;this.setData({selected:m,filters:kinds[this.data.area],kind:kinds[this.data.area][0][0]});this.memberRows(false);},
   selectKind(e){this.setData({kind:e.currentTarget.dataset.kind});this.memberRows(false);},

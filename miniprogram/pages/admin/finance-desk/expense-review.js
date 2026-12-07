@@ -2,7 +2,6 @@ const { id, money } = require('../accounting/model');
 const { day } = require('../../../utils/finance-date');
 
 const types = { SUPPLY: '采购原单', ENGINEERING_EXPENSE: '工程费用原单', PAYABLE: '应付原单' };
-const requiresReview = body => ['expense', 'payable'].includes(body?.type);
 const duplicate = error => Number(error?.code) === 1102000051 && error.data?.state === 'DUPLICATE_EXPENSE_REVIEW';
 function signature({ voucherFileId, independentReason, ...draft }) {
   return JSON.stringify(draft);
@@ -29,4 +28,4 @@ function form(body, original) {
     payerUserIdLabel: body.payerName || '', voucherName: body.voucherFileId ? '已保存原凭据' : '' };
 }
 
-module.exports = { requiresReview, duplicate, candidates, signature, form };
+module.exports = { duplicate, candidates, signature, form };

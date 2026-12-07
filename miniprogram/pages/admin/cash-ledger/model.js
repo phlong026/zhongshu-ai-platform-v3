@@ -33,13 +33,19 @@ function overview(data, period) {
   if (data?.period !== period || !Array.isArray(data.groups) || !data.month) throw Error('资金汇总响应不完整，请重新加载');
   const groups = data.groups.map(group => {
     const kind = groupNames[group.groupType] || '归属待核';
-    return { key: group.groupKey, label: group.label || group.category || kind, kind, projectId: id(group.projectId), metrics: values(group) };
+    return { key: group.groupKey, label: group.label || group.category || kind, kind, type: group.groupType,
+      projectId: id(group.projectId), bookId: id(group.bookId), metrics: values(group) };
   });
+  const asOf = day(data.asOf);
   return {
     month: values(data.month), throughMonthEnd: data.throughMonthEnd ? values(data.throughMonthEnd) : null,
     throughToday: data.throughToday ? values(data.throughToday) : null, groups,
-    asOf: day(data.asOf), generatedAt: time(data.generatedAt),
-    missingSources: Array.isArray(data.missingSources) ? data.missingSources.filter(value => typeof value === 'string' && value.trim()) : []
+    groupTypes: Object.fromEntries(groups.map(group => [group.key, group.type])),
+    undated: data.undated ? { metrics: values(data.undated), count: data.undated.recordCount } : null,
+    asOf, monthOpen: asOf.slice(0, 7) === period, generatedAt: time(data.generatedAt),
+    bankBalance: amount(data.bankBalanceCents), companyProfit: amount(data.companyProfitCents),
+    bankSource: data.missingSources?.bankBalance || '待补银行账户及对账数据',
+    profitSource: data.missingSources?.companyProfit || '待补完整收入、成本、费用与会计口径'
   };
 }
 
@@ -48,25 +54,29 @@ function entry(row, period, roleCode) {
   const payableId = id(row.payableId), bookId = id(row.bookId), sourceId = id(row.sourceId);
   const [title, metric, type] = types[row.type] || ['账目记录'];
   const role = ['boss', 'owner'].includes(roleCode) ? 'owner' : 'finance';
-  const originalUrl = recordId && type ? sourceUrl({source_type: type, source_id: recordId}, role, metric, period, roleCode) : '';
+  const date = day(row.date);
+  const originalUrl = recordId && type && date ? sourceUrl({source_type: type, source_id: recordId}, role, metric, period, roleCode) : '';
   const receiptId = id(row.receiptId), paymentId = id(row.paymentId);
   const refundOrigin = ['REFUND', 'EXPENSE_REFUND'].includes(row.type) ? receiptId || paymentId : '';
   return {
-    key: row.type + ':' + recordId, id: recordId, type: row.type, title, category: classes[row.cashClass] || '用途待核',
-    date: day(row.date), amount: amount(row.amountCents), cash: amount(row.netCashCents),
+    key: row.type + ':' + recordId, id: recordId, type: row.type, title, name: row.title || '',
+    category: classes[row.cashClass] || '用途待核', expenseCategory: row.category || '', missingEvidence: row.missingEvidence === true,
+    date, amount: amount(row.amountCents), cash: amount(row.netCashCents),
     groupKey: row.groupKey, unassigned: !row.groupKey || row.cashClass === 'UNCLAIMED',
     projectId, contractId, stageId, payableId, bookId, sourceId, refundOrigin,
     refundOriginLabel: receiptId ? '原收款单' : '原付款单',
     voucherId: id(row.voucherFileId), originalUrl, allocationText: allocation[row.allocationKind] || '',
+    assignmentUrl: role === 'finance' && payableId && row.groupKey === 'unassigned'
+      ? '/pages/admin/finance-desk/index?view=flows&tab=payables&fromCashLedger=1&assign=1&messageType=fin_payable&messageObject=' + payableId : '',
     revisionVersion: Number.isSafeInteger(Number(row.receiptRevisionVersion)) && Number(row.receiptRevisionVersion) > 0 ? String(row.receiptRevisionVersion) : '',
     collectionUrl: projectId && row.sourceType === 'engineering_collection' && sourceId
       ? '/pages/build/record/index?id=' + projectId + '&view=payments&receiptId=' + sourceId : '',
-    contractUrl: contractId ? '/pages/workflow/payment-plan/index?contractId=' + contractId : ''
+    contractUrl: contractId ? '/pages/workflow/payment-plan/read?contractId=' + contractId + (stageId ? '&stageId=' + stageId : '') : ''
   };
 }
 
-function revisions(result, idOfReceipt) {
-  if (id(result?.row?.id) !== idOfReceipt || result.row.type !== 'RECEIPT' || !Array.isArray(result.receiptRevisions)) {
+function revisions(result, original) {
+  if (id(result?.row?.id) !== original.id || result.row.type !== original.type || !Array.isArray(result.receiptRevisions)) {
     throw Error('原收款修订响应不匹配，请重新加载');
   }
   return result.receiptRevisions.map(row => ({ version: String(row.version), changedAt: time(row.changedAt),

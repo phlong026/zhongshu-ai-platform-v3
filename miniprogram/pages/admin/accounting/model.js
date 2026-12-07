@@ -15,6 +15,7 @@ const version = value => Number.isSafeInteger(Number(value)) && Number(value) >=
 const hash = value => /^[0-9a-f]{64}$/.test(String(value || ''));
 const definitions = [
   ['contractRevenueCents', '已签合同金额'], ['confirmedCostCents', '已确认项目费用'],
+  ['contractNetReceiptsCents', '合同 / 工程净回款'],
   ['netReceivedCents', '项目净收款'], ['companyNetPaidCents', '公司净付款'],
   ['receivableCents', '正式合同待收'], ['payableOutstandingCents', '正式应付待付']
 ];
