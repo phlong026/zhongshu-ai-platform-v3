@@ -6,10 +6,13 @@
       <button class="flow-link" bindtap="closeQuoteDialog">返回报价</button>
     </view>
     <block wx:if="{{quoteDialog==='upload'}}">
-      <text class="flow-muted">每份不超过 30 MB，支持 PDF、JPG、PNG。外部文件从微信会话中选择。</text>
-      <view class="flow-inline-actions">
+      <view class="quote-sheet-hint flow-muted">每份不超过 30 MB，支持 PDF、JPG、JPEG、PNG。</view>
+      <view class="flow-muted">手机里的 PDF 可先发到文件传输助手，再从微信选。</view>
+      <view wx:if="{{quotePickerError}}" class="flow-error" aria-live="polite">{{quotePickerError}}</view>
+      <view class="quote-upload-sources">
+        <button class="flow-secondary" data-slot="{{quoteUploadSlot}}" bindtap="chooseSlotCamera">拍照</button>
         <button class="flow-secondary" data-slot="{{quoteUploadSlot}}" bindtap="chooseSlotPhoto">从相册选图片</button>
-        <button class="flow-secondary" data-slot="{{quoteUploadSlot}}" bindtap="chooseSlotFile">从微信会话选文件</button>
+        <button class="flow-secondary" data-slot="{{quoteUploadSlot}}" bindtap="chooseSlotFile">从微信选文件</button>
       </view>
     </block>
     <block wx:elif="{{quoteDialog==='originals'}}">
@@ -39,19 +42,21 @@
           <button class="flow-link" bindtap="openLinkedQuote">查看原单</button>
         </view>
         <block wx:if="{{step.canWrite}}">
-          <text wx:if="{{quotesLoading}}" class="flow-muted">正在读取本客户的报价</text>
+          <view class="quote-sheet-hint flow-muted">关联本客户已办理的正式报价，带入原单、金额和版本。</view>
+          <view class="flow-muted">快速测算用于估价。外部 PDF 请在「报价文件」上传。</view>
+          <view wx:if="{{quotesLoading}}" class="quote-sheet-hint flow-muted">正在读取本客户的正式报价</view>
           <view wx:elif="{{quotesError}}" class="flow-inline-actions">
             <text class="flow-muted">报价列表读取失败</text>
             <button class="flow-link" bindtap="loadQuotes">重试</button>
           </view>
           <view wx:elif="{{quoteOptions.length}}" class="flow-field">
-            <picker class="zs-select-control" range="{{quoteOptions}}" range-key="label" value="{{pickerIndexes.quote}}" bindchange="chooseQuote" disabled="{{busy||uploading||uncertain||conflict}}">
-              <view class="flow-input flow-select zs-select-trigger">{{form.fields.quoteId?'更换正式报价':'选择正式报价'}}
+            <picker class="zs-select-control" range="{{quoteOptions}}" range-key="label" value="{{pickerIndexes.quote}}" bindchange="chooseQuote" disabled="{{busy||uploading||uploadFailed||uncertain||conflict}}">
+              <view class="flow-input flow-select zs-select-trigger">{{form.fields.quoteId?'更换正式报价':'选择本客户正式报价'}}
               </view>
             </picker>
           </view>
-          <text wx:elif="{{!form.fields.quoteId}}" class="flow-muted">暂无可关联的系统报价</text>
-          <button wx:if="{{form.fields.quoteId}}" class="flow-link" bindtap="removeQuote" disabled="{{busy||uploading||uncertain||conflict}}">改用外部报价</button>
+          <view wx:else class="quote-sheet-hint flow-muted">本客户暂无可关联的正式报价</view>
+          <button wx:if="{{form.fields.quoteId}}" class="flow-link" bindtap="removeQuote" disabled="{{busy||uploading||uploadFailed||uncertain||conflict}}">改用外部报价</button>
         </block>
       </block>
     </block>

@@ -11,6 +11,17 @@ const today = () => require('../../utils/finance-date').day(Date.now());
 const scope = () => http.token() ? JSON.stringify([apiScope(), auth.currentApiPost()?.brandId || '']) : '';
 const clone = value => JSON.parse(JSON.stringify(value));
 let customerFlowLoads = 0;
+const SLOT_PICKER_FAILURES = {
+  camera: ['拍照失败，请重试', '无法使用相机，请检查微信的相机权限后重试'],
+  album: ['从相册选图片失败，请重试', '无法读取相册，请检查微信的相册权限后重试'],
+  wechat: ['从微信选文件失败，请重试', '无法从微信选文件，请授权后重试']
+};
+function slotPickerError(source, error) {
+  const message = String(error?.errMsg || '');
+  if (/cancel/i.test(message)) return '';
+  const [failed, denied] = SLOT_PICKER_FAILURES[source];
+  return /auth(?:orize)?[ _-]*(?:deny|denied)|permission|privacy|access denied/i.test(message) ? denied : failed;
+}
 function quoteSourceChanged(previous, next) {
   if (previous.fields.quoteId || next.fields.quoteId) {
     return previous.fields.quoteId !== next.fields.quoteId || !!previous.fields.quoteFileAssetId && previous.fields.quoteFileAssetId !== next.fields.quoteFileAssetId;
@@ -425,22 +436,57 @@ Page({
     return this.openRelated('/pages/external-handover/index?customerId=' + encodeURIComponent(this.customerId));
   },
   chooseQuote(event) {
-    if (!this.editable() || this.selectedCode !== 'QUOTATION') return;
+    if (!this.editable() || this.journeyLocked() || this.selectedCode !== 'QUOTATION') return;
     const quote = this.data.quoteOptions[Number(event.detail.value)];
-    if (!quote || quote.id === this.data.form.fields.quoteId) return;
-    const form = clone(this.data.form);
-    if (form.fields.quoteFileAssetId) form.clearQuoteFile = true;
-    Object.assign(form.fields, { quoteFileAssetId:'', quoteFileName:'', quoteId: quote.id, amountCents: quote.amount, versionLabel: quote.version,
-      scope: '', communicated: false, result: '' });
-    this.change(form);
+    const {fields, attachments, clearQuoteFile, quoteFileSlotUsed} = this.data.form;
+    if (!quote || quote.id === fields.quoteId) return;
+    const apply = () => {
+      const form = clone(this.data.form);
+      if (fields.quoteFileAssetId) form.clearQuoteFile = true;
+      Object.assign(form.fields, { quoteFileAssetId:'', quoteFileName:'', quoteId: quote.id, amountCents: quote.amount, versionLabel: quote.version,
+        scope: '', communicated: false, result: '' });
+      this.change(form);
+    };
+    const changes = [];
+    if (fields.quoteFileAssetId) changes.push('移除本步当前的报价文件');
+    else if (!fields.quoteId && !clearQuoteFile && !quoteFileSlotUsed && attachments.length) {
+      changes.push('旧版报价附件将作为沟通凭据保留');
+    }
+    if (fields.scope) changes.push('清空已填写的报价范围');
+    if (fields.communicated || fields.result) changes.push('重置沟通日期、结果和已说明状态');
+    if (!fields.quoteId && !fields.amountCents && !fields.versionLabel && !changes.length) return apply();
+    const title = fields.quoteId ? '更换正式报价' : '关联本客户正式报价';
+    const price = fields.amountCents || fields.versionLabel ? '本步的金额和版本将更新为' : '将带入';
+    const content = price + `「${quote.version}，¥${quote.amount}」。` + (changes.length ? changes.join('，') + '。' : '');
+    this.confirmQuoteChange({title, content, confirmText: fields.quoteId ? '确认更换' : '确认关联'}, apply);
   },
   removeQuote() {
-    if (!this.editable() || this.selectedCode !== 'QUOTATION' || !this.data.form.fields.quoteId) return;
-    const form = clone(this.data.form);
-    if (form.fields.quoteFileAssetId) form.clearQuoteFile = true;
-    Object.assign(form.fields, { quoteFileAssetId:'', quoteFileName:'', quoteId: '', amountCents: '', versionLabel: '', scope: '', communicated: false, result: '' });
-    form.attachments = []; // A linked quote's supporting files do not identify the new external quotation.
-    this.change(form);
+    if (!this.editable() || this.journeyLocked() || this.selectedCode !== 'QUOTATION' || !this.data.form.fields.quoteId) return;
+    const {fields, attachments} = this.data.form;
+    const changes = ['解除原单关联并清空金额和版本'];
+    if (fields.quoteFileAssetId) changes.push('移除本步当前的报价文件');
+    if (attachments.length) changes.push('移除本步当前的沟通凭据');
+    if (fields.scope) changes.push('清空报价范围');
+    if (fields.communicated || fields.result) changes.push('重置沟通日期、结果和已说明状态');
+    this.confirmQuoteChange({
+      title: '改用外部报价', content: changes.join('，') + '。', confirmText: '确认改用'
+    }, () => {
+      const form = clone(this.data.form);
+      if (fields.quoteFileAssetId) form.clearQuoteFile = true;
+      Object.assign(form.fields, { quoteFileAssetId:'', quoteFileName:'', quoteId: '', amountCents: '', versionLabel: '', scope: '', communicated: false, result: '' });
+      form.attachments = [];
+      this.change(form);
+    });
+  },
+  confirmQuoteChange(options, apply) {
+    const { form, quoteDialog } = this.data;
+    const savedScope = this._scope;
+    wx.showModal({ ...options, success: ({confirm}) => {
+      if (!confirm || !this._visible || !this.alive(savedScope) || this.selectedCode !== 'QUOTATION'
+        || this.data.form !== form || this.data.quoteDialog !== quoteDialog || this.data.showHistory
+        || !this.editable() || this.journeyLocked()) return;
+      apply();
+    } });
   },
   quoteCommunicated(event) {
     if (!this.editable() || this.selectedCode !== 'QUOTATION' || !this.data.form.fields.quoteId) return;
@@ -668,20 +714,22 @@ Page({
     const key = event.currentTarget.dataset.slot, slot = model.SLOTS[key];
     if (slot?.code !== 'QUOTATION' || !this.canPickSlot(slot)) return;
     this._slotPicker = null;
-    this.setData({ quoteDialog: 'upload', quoteUploadSlot: key, error: '' });
+    this.setData({ quoteDialog: 'upload', quoteUploadSlot: key, quotePickerError: '', error: '' });
   },
   canPickSlot(slot) {
     return slot && slot.code === this.selectedCode && this._visible && !this.data.showHistory
       && this.editable() && !this.journeyLocked() && !this._pendingFile && !this.data.form.fields[slot.asset];
   },
-  chooseSlotFile(event) { return this.pickSlotFile(event, false); },
-  chooseSlotPhoto(event) { return this.pickSlotFile(event, true); },
-  pickSlotFile(event, photo) {
-    const slot = model.SLOTS[event.currentTarget.dataset.slot];
+  chooseSlotFile(event) { return this.pickSlotFile(event, 'wechat'); },
+  chooseSlotPhoto(event) { return this.pickSlotFile(event, 'album'); },
+  chooseSlotCamera(event) { return this.pickSlotFile(event, 'camera'); },
+  pickSlotFile(event, source) {
+    const slotKey = event.currentTarget.dataset.slot, slot = model.SLOTS[slotKey];
     if (!this.canPickSlot(slot)) return;
-    if (this.data.quoteDialog === 'upload') this.closeQuoteDialog();
+    const fromUploadSheet = this.data.quoteDialog === 'upload';
+    if (fromUploadSheet) this.closeQuoteDialog();
     const picker = this._slotPicker = {
-      scope:this._scope, customerId:this.customerId, revision:this._formRevision, slot, photo,
+      scope:this._scope, customerId:this.customerId, revision:this._formRevision, slot, slotKey, fromUploadSheet,
       page:this.slotPickerPage(), legacyLoad:this._slotPickerRoute ? undefined : customerFlowLoads
     };
     const receive = result => {
@@ -696,8 +744,8 @@ Page({
     };
     const options = { count: 1,
       success: response => receive({ file: response.tempFiles?.[0] }),
-      fail: error => receive({ error: !/cancel/i.test(error?.errMsg || '') }) };
-    if (photo) return wx.chooseMedia({ ...options, mediaType: ['image'], sourceType: ['album'] });
+      fail: error => receive({ error: slotPickerError(source, error) }) };
+    if (source !== 'wechat') return wx.chooseMedia({ ...options, mediaType: ['image'], sourceType: [source] });
     return wx.chooseMessageFile({ ...options, type: 'file', extension: ['pdf', 'jpg', 'jpeg', 'png'] });
   },
   slotPickerPage() { return typeof getCurrentPages === 'function' ? getCurrentPages().slice(-1)[0] : null; },
@@ -720,7 +768,9 @@ Page({
     if (picker.result.file && picker.confirmOnReturn && !confirmed) return this.confirmSlotPicker(picker);
     this._slotPicker = null;
     if (picker.result.file) return this.startUpload(picker.result.file, picker.slot);
-    this.setData({ error: picker.photo ? '相册选图失败，请重新选择' : '微信会话选文件失败，请重新选择' });
+    if (picker.fromUploadSheet && !this.data.quoteDialog) {
+      this.setData({ quoteDialog: 'upload', quoteUploadSlot: picker.slotKey, quotePickerError: picker.result.error });
+    } else this.setData({ error: picker.result.error });
   },
   confirmSlotPicker(picker) {
     if (picker.confirming) return;

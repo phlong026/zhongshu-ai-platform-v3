@@ -192,6 +192,8 @@
 .flow-full-value {display:block}
 .record-detail-body {max-height:60vh}
 .file-list-body {max-height:48vh}
+.quote-sheet-hint {margin-top:14rpx}
+.quote-upload-sources {display:grid;gap:12rpx;margin-top:20rpx}
 .flow-card .flow-input-row {min-width:0}
 .q-card .q-value {white-space:normal;overflow-wrap:anywhere}
 .q-card .q-row>picker {text-align:right}
