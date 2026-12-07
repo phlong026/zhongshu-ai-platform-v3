@@ -350,33 +350,33 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  void channelJourneyUsesOneOriginLeadAndTheDatesOfItsRealBusinessEvents() throws Exception {
   createHomeTables();
   var boss=fixture.post(fixture.store().orgId(),"boss",null);
-  long org=boss.orgId();
+  long companyId=boss.orgId();
   jdbc.execute("ALTER TABLE fr_customer ADD origin_lead_id bigint");
   jdbc.execute("CREATE TEMP TABLE fr_lead(id bigint,company_id bigint,name text,source text,status text,customer_id bigint,create_time timestamptz,conversion text,note text)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,tenant_id bigint,customer_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_step(workflow_id bigint,company_id bigint,tenant_id bigint,step_code text,occurred_on date,status text DEFAULT 'COMPLETED',note text DEFAULT '店面接待')");
   jdbc.execute("CREATE TEMP TABLE fr_customer_follow(id bigint,company_id bigint,customer_id bigint,contact_kind text,occurred_on date,note text DEFAULT '历史接待')");
-  jdbc.update("INSERT INTO fr_customer VALUES (1,?,'匿名客户','','2026-10-26 10:00+08',101)",org);
+  jdbc.update("INSERT INTO fr_customer VALUES (1,?,'匿名客户','','2026-10-26 10:00+08',101)",companyId);
   jdbc.update("""
       INSERT INTO fr_lead VALUES
       (101,?,'首条来源','朋友介绍','CONVERTED',1,'2026-10-26 10:00+08'),
       (102,?,'重复链接','内容平台','CONVERTED',1,'2026-11-03 10:00+08'),
       (103,?,'未关联','门店','LINK_REQUIRED',NULL,'2026-11-02 10:00+08'),
       (104,?,'隔离线索','异公司','CONVERTED',1,'2026-11-02 10:00+08')
-      """,org,org,org,org+10000);
-  jdbc.update("INSERT INTO fr_customer_workflow VALUES(10,?,1,1)",org);
-  jdbc.update("INSERT INTO fr_customer_workflow_step VALUES(10,?,1,'INTRODUCTION','2026-11-04')",org);
-  jdbc.update("INSERT INTO fr_customer_follow VALUES(11,?,1,'VISIT','2026-11-04'),(12,?,1,'VISIT','2026-11-07')",org,org);
-  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(20,?,1,'SIGNED','2026-11-05')",org);
-  jdbc.update("INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,customer_id,amount_cents) VALUES(21,?,20,1,100000)",org);
-  jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,20,21,41,40000)",org);
-  jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,name) VALUES(41,?,40000,'已登记','2026-11-06','合同实收')",org);
-  jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES(51,?,41,5000,'已核实','2026-12-02','client')",org);
-  jdbc.update("INSERT INTO fr_eng_project VALUES(80,?,NULL,1,'旧工程')",org);
-  jdbc.update("INSERT INTO fr_eng_collection_term(company_id,project_id,stage,amount_cents) VALUES(? ,80,'START',25000)",org);
-  jdbc.update("INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at) VALUES(?,80,'START',12000,42,'2026-11-12')",org);
-  jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,name,source_type) VALUES(42,?,12000,'已登记','2026-11-12','旧工程实收','engineering')",org);
-  jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES(52,?,42,1000,'已核实','2026-12-03','client')",org);
+      """,companyId,companyId,companyId,companyId+10000);
+  jdbc.update("INSERT INTO fr_customer_workflow VALUES(10,?,1,1)",companyId);
+  jdbc.update("INSERT INTO fr_customer_workflow_step VALUES(10,?,1,'INTRODUCTION','2026-11-04')",companyId);
+  jdbc.update("INSERT INTO fr_customer_follow VALUES(11,?,1,'VISIT','2026-11-04'),(12,?,1,'VISIT','2026-11-07')",companyId,companyId);
+  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(20,?,1,'SIGNED','2026-11-05')",companyId);
+  jdbc.update("INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,customer_id,amount_cents) VALUES(21,?,20,1,100000)",companyId);
+  jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,20,21,41,40000)",companyId);
+  jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,name) VALUES(41,?,40000,'已登记','2026-11-06','合同实收')",companyId);
+  jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES(51,?,41,5000,'已核实','2026-12-02','client')",companyId);
+  jdbc.update("INSERT INTO fr_eng_project VALUES(80,?,NULL,1,'旧工程')",companyId);
+  jdbc.update("INSERT INTO fr_eng_collection_term(company_id,project_id,stage,amount_cents) VALUES(? ,80,'START',25000)",companyId);
+  jdbc.update("INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at) VALUES(?,80,'START',12000,42,'2026-11-12')",companyId);
+  jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,name,source_type) VALUES(42,?,12000,'已登记','2026-11-12','旧工程实收','engineering')",companyId);
+  jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES(52,?,42,1000,'已核实','2026-12-03','client')",companyId);
   var service=new PerfChannelJourneyService(jdbc);
   var november=service.journey(boss,"2026-11",1,30);
   assertThat(november).containsEntry("total",7L);
@@ -403,7 +403,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
    assertThat(body.path("data").path("total").asInt()).isEqualTo("2026-11".equals(period)?7:2);
    exchanges.add(Map.of("method","GET","path",path,"status",response.getStatus(),"body",body));
   }
-  for(var reader:List.of(boss,fixture.post(org,"owner",null))) {
+  for(var reader:List.of(boss,fixture.post(companyId,"owner",null))) {
    currentPost.use(reader);
    for(String original:List.of("introduction:10","visit:12","lead:102")) {
     var key=original.split(":");
