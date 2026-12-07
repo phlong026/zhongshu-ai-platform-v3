@@ -11,7 +11,7 @@ const real = createRequire(pageFile);
 function fixture(role = 'sales', loggedIn = true, io = {}) {
   let page, generation = 1;
   const calls = [], routes = [], guards = {};
-  const post = { postId:'91', userId:'92', orgId:'93', orgType:role.startsWith('hq-')?'headquarters':'store', roleCode:role };
+  let post = { postId:'91', userId:'92', orgId:'93', orgType:role.startsWith('hq-')?'headquarters':'store', roleCode:role };
   const navigation = { open:(url,options)=>routes.push({url,options}), home:()=>routes.push({home:true}) };
   const http = {
     token:()=>loggedIn?'session':'', sessionGeneration:()=>generation,
@@ -41,6 +41,7 @@ function fixture(role = 'sales', loggedIn = true, io = {}) {
   const nodes=()=>render(pageFile.replace(/\.js$/,'.wxml'),page.data);
   const text=nodes=>nodes.map(node=>(node.text||'')+text(node.children||[])).join('');
   return {page,calls,routes,nodes,text:()=>text(nodes()),reply:fn=>response=fn,login(){loggedIn=true;generation++;},
+    switchPost(){ post = {...post,postId:'94',userId:'95'}; generation++; },
     async open(options){page.onLoad(options);await page.onShow();}};
 }
 
@@ -48,7 +49,6 @@ test('总部下发的仍可移交旧委托只给客户确认凭据提供实际�
   const id = '90071992547409972', sources = {}, puts = [], previews = [];
   const png = Buffer.from('89504e470d0a1a0a', 'hex'), jpg = Buffer.from('ffd8ffe0', 'hex'), pdf = Buffer.from('%PDF-1.4');
   const files = { '/album': png, '/camera': jpg, '/chat.pdf': pdf, '/bad-photo': pdf };
-  const finance = require('../miniprogram/api/finance');
   const type = { '301':'image/png', '302':'image/jpeg', '303':'application/pdf' };
   let selected = 300, completed = 'ACCEPTED';
   const io = {
@@ -67,14 +67,10 @@ test('总部下发的仍可移交旧委托只给客户确认凭据提供实际�
     post: (url, body) => url.endsWith('/upload-tickets') ? { assetId: String(++selected), uploadUrl: 'ticket/' + body.mimeType }
       : url.endsWith('/complete') ? { uploadStatus: completed } : { downloadUrl: url.split('/').at(-2) }
   };
-  const assetModule = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../miniprogram/utils/commission-assets.js'), 'utf8'), {
-    module: assetModule, wx: { base64ToArrayBuffer: value => Uint8Array.from(Buffer.from(value,'base64')).buffer },
-    require: name => name === '../api/http' ? { post: async (...args) => io.post(...args) }
-      : name === '../api/finance' ? { ...finance, readFileBase64: async file => files[file].toString('base64') }
-        : { putTicketBytes: async value => puts.push(value) }
+  io.modules['../../../utils/commission-assets'] = assetUploader({
+    read: async file => files[file].toString('base64'), post: io.post,
+    put: async value => puts.push(value)
   });
-  io.modules['../../../utils/commission-assets'] = assetModule.exports;
   const h = fixture('sales', true, io);
   const detail = { commission: { id, customerId: '92', customerName: '隔离委托', workflowMode: 'LEGACY',
     status: 'DISPATCHED', dispatchSeq: 1, submissionVersion: 1 }, submissions: [{version:1}],
@@ -128,31 +124,58 @@ test('总部下发的仍可移交旧委托只给客户确认凭据提供实际�
   assert.equal(h.page.data.form.reviewFile.slot,'REVIEW');
 });
 
+function assetUploader({read,post,put}) {
+  const module = { exports: {} };
+  const finance = require('../miniprogram/api/finance');
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../miniprogram/utils/commission-assets.js'), 'utf8'), {
+    module, wx: { base64ToArrayBuffer: value => Uint8Array.from(Buffer.from(value,'base64')).buffer },
+    require: name => name === '../api/http' ? { post }
+      : name === '../api/finance' ? { ...finance, readFileBase64: read } : { putTicketBytes: put }
+  });
+  return module.exports;
+}
+
 function deferredFileStep() {
   let release;
   const waiting = new Promise(resolve => { release = resolve; });
   return {waiting, release};
 }
 
-async function returningFileFixture(upload) {
+function fixturePacket(version, status = 'RETURNED') {
+  return {id:String(500+version),commissionId:'90071992547409972',version,dispatchSeq:1,status,
+    confirmationDate:'2026-11-25',confirmationFile:JSON.stringify({assetId:String(600+version),name:'原单已登记凭据.jpg'}),
+    managerUserId:'93',note:'原单交底 '+version};
+}
+
+async function returningFileFixture(upload, packet) {
   const id = '90071992547409972', native = {};
   const h = fixture('sales', true, {
     wx: { showActionSheet: value => native.sheet = value, chooseMedia: value => native.camera = value },
     modules: { '../../../utils/commission-assets': { upload } }
   });
   const detail = {
-    commission: {id, customerId:'92', workflowMode:'LEGACY',status:'DISPATCHED',dispatchSeq:1,submissionVersion:1},
+    commission: {id, customerId:'92', workflowMode:'LEGACY',status:packet?'HANDOVER_RETURNED':'DISPATCHED',
+      dispatchSeq:1,submissionVersion:1,handoverVersion:packet?.version ?? null},
     submissions:[{version:1}], progress:[],
-    dispatches:[{dispatchSeq:1,submissionVersion:1,resultAssetId:'801',drawingAssetId:'802',reviewAssetId:'803'}],
+    dispatches:[{dispatchSeq:1,submissionVersion:1,drawingVersion:'QA-V1',resultAssetId:'801',drawingAssetId:'802',reviewAssetId:'803'}],
+    handovers:packet?[packet]:[],
     allowedActions:['packet-submit']
   };
   const receivers = [{userId:'93',roleCode:'engineer',name:'隔离工程'}];
   h.reply(url => url.endsWith('/handover-receivers') ? receivers : detail);
   await h.open({view:'handover',commissionId:id});
-  h.page.chooseFile({currentTarget:{dataset:{key:'confirmationFile'}}});
-  native.sheet.success({tapIndex:1});
-  assert.ok(native.camera);
-  return {h, detail, receivers, select: () => native.camera.success({tempFiles:[{tempFilePath:'/isolated-camera.jpg',size:20}]})};
+  const pick = () => {
+    const flatten = nodes => nodes.flatMap(node => [node,...flatten(node.children || [])]);
+    const button = flatten(h.nodes()).find(node => node.attrs?.bindtap === 'chooseFile');
+    assert.equal(button?.attrs['data-key'],'confirmationFile');
+    h.page[button.attrs.bindtap]({currentTarget:{dataset:{key:button.attrs['data-key']}}});
+    native.sheet.success({tapIndex:1});
+    const camera = native.camera;
+    assert.ok(camera);
+    return {select: () => camera.success({tempFiles:[{tempFilePath:'/isolated-camera.jpg',size:20}]}),
+      cancel: () => camera.fail({errMsg:'chooseMedia:fail cancel'})};
+  };
+  return {h, detail, receivers, pick, ...pick()};
 }
 
 test('相机返回时先刷新，同一原单确认后仅上传一次',async()=>{
@@ -173,20 +196,31 @@ test('相机返回时先刷新，同一原单确认后仅上传一次',async()=>
   assert.equal(h.page.data.form.confirmationFile.assetId,'901');
 });
 
-test('照片先返回后刷新，不用刷新前的表单覆盖已验收附件',async()=>{
-  const upload=deferredFileStep(), receiversRead=deferredFileStep();
-  const {h,detail,select}=await returningFileFixture(()=>upload.waiting);
-  const before=h.calls.length;
+test('照片先返回仍等待原单核对，同版本的在途验收不覆盖已有草稿',async()=>{
+  const upload=deferredFileStep(), uploadStarted=deferredFileStep(), receiversRead=deferredFileStep();
+  const {h,detail,receivers,select}=await returningFileFixture(()=>{
+    uploadStarted.release();return upload.waiting;
+  });
+  h.page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'同版本未保存的交底'}});
+  h.page.chooseManager({detail:{value:'0'}});
+  h.page.check({currentTarget:{dataset:{key:'received'}},detail:{value:['yes']}});
+  const selected=select();
+  await uploadStarted.waiting;
   h.reply(url=>url.endsWith('/handover-receivers')?receiversRead.waiting:detail);
-  const selected=select(), refreshing=h.page.onShow();
+  const refreshing=h.page.onShow();
   await new Promise(resolve=>setImmediate(resolve));
-  const readsDuringUpload=h.calls.length-before;
   upload.release({assetId:'902',name:'隔离确认照片.jpg'});
-  await selected;
-  receiversRead.release([{userId:'93',roleCode:'engineer',name:'隔离工程'}]);
-  await refreshing;
-  assert.equal(readsDuringUpload,0);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.page.data.form.confirmationFile,null);
+  receiversRead.release(receivers);
+  await Promise.all([refreshing,selected]);
   assert.equal(h.page.data.form.confirmationFile.assetId,'902');
+  assert.equal(h.page.data.form.note,'同版本未保存的交底');
+  assert.equal(h.page.data.form.managerUserId,'93');
+  assert.equal(h.page.data.form.received,true);
+  await h.page.onShow();
+  assert.equal(h.page.data.form.confirmationFile.assetId,'902');
+  assert.equal(h.page.data.form.note,'同版本未保存的交底');
 });
 
 test('等原单刷新期间失去办理权限、换岗或离开，旧照片不会上传',async()=>{
@@ -196,7 +230,7 @@ test('等原单刷新期间失去办理权限、换岗或离开，旧照片不�
     const read=deferredFileStep();
     h.reply(()=>read.waiting);
     const refreshing=h.page.onShow(), selected=select();
-    if(reason==='identity')h.login();
+    if(reason==='identity')h.switchPost();
     if(reason==='leave')h.page.onUnload();
     read.release({...detail,allowedActions:[]});
     await Promise.all([refreshing,selected]);
@@ -204,6 +238,226 @@ test('等原单刷新期间失去办理权限、换岗或离开，旧照片不�
     assert.equal(h.page.data.form.confirmationFile?.assetId,undefined,reason);
     if(reason==='permission')assert.match(h.page.data.error,/不能添加|不可添加/);
   }
+});
+
+const newerDispatch = detail => ({
+  ...detail, commission:{...detail.commission,dispatchSeq:2,submissionVersion:2},
+  submissions:[...detail.submissions,{version:2}],
+  dispatches:[...detail.dispatches,{dispatchSeq:2,submissionVersion:2,drawingVersion:'QA-V2',resultAssetId:'811',drawingAssetId:'812',reviewAssetId:'813'}]
+});
+const newerPacket = (detail, packet, status = 'HANDOVER_RETURNED') => ({
+  ...detail, commission:{...detail.commission,handoverVersion:packet.version,status},
+  handovers:[...detail.handovers,packet],
+  allowedActions:status === 'HANDOVER_RETURNED' ? ['packet-submit'] : []
+});
+
+for (const change of ['下发版本','同下发版本的移交包']) {
+  for (const order of ['选取先到','刷新先发出','刷新已完成']) {
+    test(`${change}变更，${order}时作废旧附件，按当前原单重选和提交`, async () => {
+      const packet = change === '下发版本' ? undefined : fixturePacket(1);
+      let uploads = 0;
+      const {h,detail,receivers,pick,select} = await returningFileFixture(async () => {
+        return {assetId:String(900 + ++uploads),name:'本次选件.jpg'};
+      }, packet);
+      await select();
+      assert.equal(h.page.data.form.confirmationFile.assetId,'901');
+      h.page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'旧草稿交底'}});
+      h.page.check({currentTarget:{dataset:{key:'received'}},detail:{value:['yes']}});
+      h.page.check({currentTarget:{dataset:{key:'confirmed'}},detail:{value:['yes']}});
+      const stale = pick(), read = deferredFileStep();
+      const latest = packet ? newerPacket(detail,fixturePacket(2)) : newerDispatch(detail);
+      h.reply(url => url.endsWith('/handover-receivers') ? receivers : read.waiting);
+      const early = order === '选取先到' ? stale.select() : null;
+      const refreshing = h.page.onShow();
+      const during = order === '刷新先发出' ? stale.select() : null;
+      assert.equal(uploads,1);
+      read.release(latest);
+      await Promise.all([early,during,refreshing]);
+      if (!early && !during) await stale.select();
+      assert.equal(uploads,1);
+      assert.match(h.text(),/核对当前记录后重新选择凭据/);
+      const current = h.page.data.form;
+      const seq = packet ? 1 : 2;
+      assert.equal(current.dispatchVersion,seq);
+      assert.equal(current.drawingVersion,'QA-V'+seq);
+      assert.equal(current.resultFile.dispatchSeq,seq);
+      assert.equal(current.drawingFile.dispatchSeq,seq);
+      assert.equal(current.reviewFile.dispatchSeq,seq);
+      assert.equal(current.confirmationFile?.assetId,packet?'602':undefined);
+      assert.equal(current.note,packet?'原单交底 2':'');
+      assert.equal(current.received,false);
+      assert.equal(current.confirmed,false);
+      await pick().select();
+      assert.equal(uploads,2);
+      assert.equal(h.page.data.form.confirmationFile.assetId,'902');
+      assert.doesNotMatch(h.text(),/核对当前记录后重新选择凭据/);
+      h.page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'本次交底'}});
+      h.page.chooseManager({detail:{value:'0'}});
+      h.page.check({currentTarget:{dataset:{key:'received'}},detail:{value:['yes']}});
+      h.page.check({currentTarget:{dataset:{key:'confirmed'}},detail:{value:['yes']}});
+      assert.match(h.text(),/移交给工程/);
+      await h.page.submit();
+      const command = h.calls.find(call => call.method === 'POST' && call.url.endsWith('/commands/packet-submit'));
+      assert.equal(command?.body.dispatchSeq,seq);
+      assert.equal(command?.body.confirmationAssetId,'902');
+    });
+  }
+}
+
+test('同一成果先提交后退回，当前包身份进入表单且不能沿用原选件', async () => {
+  let uploads = 0;
+  const {h,detail,receivers,select} = await returningFileFixture(async()=>{uploads++;});
+  h.reply(url => url.endsWith('/handover-receivers') ? receivers : newerPacket(detail,fixturePacket(1)));
+  await h.page.onShow();
+  await select();
+  assert.equal(uploads,0);
+  assert.equal(h.page.data.form.dispatchVersion,1);
+  assert.equal(h.page.__commission.handover.id,'501');
+  assert.equal(h.page.data.form.confirmationFile.assetId,'601');
+  assert.match(h.text(),/移交包已更新/);
+});
+
+test('退回包重提进入待接收后，旧回调失效且不显示办理控件', async () => {
+  let uploads = 0;
+  const {h,detail,select} = await returningFileFixture(async()=>{uploads++;},fixturePacket(1));
+  h.reply(() => newerPacket(detail,fixturePacket(2,'PENDING'),'HANDOVER_SUBMITTED'));
+  await h.page.onShow();
+  await select();
+  assert.equal(uploads,0);
+  assert.equal(h.page.data.primary,'');
+  assert.equal(h.page.data.form.confirmationFile.assetId,'602');
+  assert.doesNotMatch(h.text(),/选择实际文件/);
+});
+
+test('当前移交包由委托头的 handoverVersion 定位', async () => {
+  const {h,detail,receivers} = await returningFileFixture(async()=>{},fixturePacket(1));
+  h.reply(url => url.endsWith('/handover-receivers') ? receivers : {
+    ...detail,handovers:[fixturePacket(1),fixturePacket(2,'PENDING')]
+  });
+  await h.page.onShow();
+  assert.equal(h.page.__commission.handover.id,'501');
+  assert.equal(h.page.data.form.confirmationFile.assetId,'601');
+});
+
+for (const change of ['下发版本','移交包']) {
+  test(`${change}在读取选件后变化，旧选件拿不到上传票据`, async () => {
+    const bytes = deferredFileStep(), started = deferredFileStep();
+    const packet = change === '移交包' ? fixturePacket(1) : undefined;
+    let tickets = 0;
+    const uploader = assetUploader({
+      read: () => { started.release(); return bytes.waiting; },
+      put: async () => assert.fail('旧选件不应传输'),
+      post: async () => { tickets++; }
+    });
+    const {h,detail,receivers,select} = await returningFileFixture(uploader.upload,packet);
+    const selected = select();
+    await started.waiting;
+    h.reply(url => url.endsWith('/handover-receivers') ? receivers
+      : packet ? newerPacket(detail,fixturePacket(2)) : newerDispatch(detail));
+    await h.page.onShow();
+    bytes.release(Buffer.from('ffd8ffe0','hex').toString('base64'));
+    await selected;
+    assert.equal(tickets,0);
+    assert.equal(h.page.data.form.confirmationFile?.assetId,packet?'602':undefined);
+    assert.match(h.text(),/核对当前记录/);
+  });
+  for (const order of ['先收到验收响应','先核实版本变化']) {
+    test(`${change}变更且验收在途，${order}都不会把旧资产写入新表单`, async () => {
+      const confirm = deferredFileStep(), started = deferredFileStep();
+      const calls = [];
+      const uploader = assetUploader({
+        read: async () => Buffer.from('ffd8ffe0','hex').toString('base64'),
+        put: async () => calls.push('PUT'),
+        post: async url => {
+          calls.push(url);
+          if (url.endsWith('/upload-tickets')) return {assetId:'901',uploadUrl:'https://isolated.invalid/put'};
+          started.release();
+          return confirm.waiting;
+        }
+      });
+      const packet = change === '移交包' ? fixturePacket(1) : undefined;
+      const {h,detail,receivers,select} = await returningFileFixture(uploader.upload,packet);
+      const selected = select();
+      await started.waiting;
+      const read = deferredFileStep();
+      h.reply(url => url.endsWith('/handover-receivers') ? receivers : read.waiting);
+      const refreshing = h.page.onShow();
+      if (order === '先收到验收响应') {
+        confirm.release({uploadStatus:'ACCEPTED'});
+        await new Promise(resolve => setImmediate(resolve));
+        assert.notEqual(h.page.data.form.confirmationFile?.assetId,'901');
+      }
+      read.release(packet ? newerPacket(detail,fixturePacket(2)) : newerDispatch(detail));
+      await refreshing;
+      if (order === '先核实版本变化') confirm.release({uploadStatus:'ACCEPTED'});
+      await selected;
+      assert.equal(h.page.data.form.confirmationFile?.assetId,packet?'602':undefined);
+      assert.equal(h.page.data.busy,false);
+      assert.match(h.text(),/核对当前记录/);
+      assert.deepEqual(calls,['/franchise/assets/upload-tickets','PUT','/franchise/assets/901/complete']);
+    });
+  }
+}
+
+test('取消和核对请求失败不消费旧选件，保留同版本已验收附件和草稿', async () => {
+  let uploads = 0;
+  const {h,detail,receivers,pick,select} = await returningFileFixture(async()=>{
+    uploads++;
+    return {assetId:String(900 + uploads),name:'验收完成.jpg'};
+  });
+  await select();
+  h.page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'保留交底'}});
+  const cancelled = pick(), before = h.calls.length;
+  cancelled.cancel();
+  await cancelled.select();
+  assert.equal(h.calls.length,before);
+  assert.equal(h.page.data.error,'');
+  const stale = pick();
+  h.reply(async () => { throw Error('隔离网络中断'); });
+  await stale.select();
+  assert.equal(h.page.data.platformStatus,'degraded');
+  assert.match(h.page.data.error,/隔离网络中断/);
+  assert.equal(h.page.data.form.confirmationFile.assetId,'901');
+  assert.equal(h.page.data.form.note,'保留交底');
+  h.reply(url => url.endsWith('/handover-receivers') ? receivers : detail);
+  await h.page.onShow();
+  await stale.select();
+  assert.equal(uploads,1);
+  await pick().select();
+  assert.equal(uploads,2);
+});
+
+test('重进另一委托，旧相机回调不能启动上传或覆盖新单草稿', async () => {
+  let uploads = 0;
+  const {h,detail,receivers,select} = await returningFileFixture(async()=>{uploads++;});
+  const otherId='90071992547409973';
+  h.reply(url=>url.endsWith('/handover-receivers')?receivers:{
+    ...detail,commission:{...detail.commission,id:otherId,customerId:'99'}
+  });
+  await h.open({view:'handover',commissionId:otherId});
+  h.page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'另一原单交底'}});
+  await select();
+  assert.equal(uploads,0);
+  assert.equal(h.page.data.form.confirmationFile,null);
+  assert.equal(h.page.data.form.note,'另一原单交底');
+});
+
+test('原单接口明确撤权后清空此前已验收的草稿和在途旧选件', async () => {
+  let uploads = 0;
+  const {h,pick,select} = await returningFileFixture(async()=>{
+    uploads++;
+    return {assetId:'901',name:'验收完成.jpg'};
+  });
+  await select();
+  const pending = pick();
+  h.reply(async () => { throw {code:1111000000,msg:'委托不存在或无权访问'}; });
+  await h.page.onShow();
+  await pending.select();
+  assert.equal(uploads,1);
+  assert.equal(h.page.data.platformStatus,'degraded');
+  assert.equal(h.page.data.form.confirmationFile,undefined);
+  assert.equal(h.page.data.fields.length,0);
+  assert.match(h.page.data.error,/无权访问/);
 });
 
 for(const role of ['sales','sales-lead','boss'])test(role+' customer links open quotation while existing commission links keep their records',async()=>{

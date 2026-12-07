@@ -81,7 +81,8 @@ function normalize(dto = {}) {
       drawingFile: d.drawingAssetId ? { name: '本版施工图', slot: 'DRAWING', dispatchSeq: d.dispatchSeq } : null,
       reviewFile: d.reviewAssetId ? { name: '专业审核依据', slot: 'REVIEW', dispatchSeq: d.dispatchSeq } : null });
     const handovers = (dto.handovers || []).map(h => ({ ...h, confirmationDate: calendarDate(h.confirmationDate) })).sort((a, b) => Number(a.version) - Number(b.version));
-    const handover = handovers.slice(-1)[0];
+    const handover = head.handoverVersion === undefined ? handovers.slice(-1)[0]
+      : handovers.find(h => String(h.version) === String(head.handoverVersion));
     const completion = progress.filter(p => p.kind === 'COMPLETE').slice(-1)[0];
     const delivery = progress.filter(p => p.kind === 'DISPATCH').slice(-1)[0];
     let confirmation = null;
@@ -122,6 +123,7 @@ function normalize(dto = {}) {
     dispatchHistory: dto.dispatchHistory || [],
     packet: dto.packet || null,
     handover: dto.handover || null,
+    handoverVersion: dto.handoverVersion ?? dto.handover?.version ?? dto.packet?.version ?? null,
     handoverHistory: dto.handoverHistory || [],
     returns: (dto.returns || []).filter(r => r && r.status === 'pending'),
     acceptance: dto.acceptance || null,
