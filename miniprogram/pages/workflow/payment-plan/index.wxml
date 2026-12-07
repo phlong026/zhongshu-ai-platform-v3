@@ -34,7 +34,9 @@
             <button class="plan-secondary" data-source="photo" bindtap="chooseOriginal" disabled="{{busy||uploading||uncertain||conflict}}">拍照／相册</button>
             <button wx:if="{{uploadFailed}}" class="plan-link" bindtap="uploadOriginal">重试上传</button>
           </view>
+          <button wx:if="{{editing&&signatureAsset&&!uploading&&!uploadFailed}}" class="plan-link" bindtap="previewOriginal" disabled="{{busy||uncertain||conflict||refreshing}}">预览合同原件　›</button>
           <button wx:elif="{{context.status==='SIGNED'}}" class="plan-link" bindtap="openEvidence">{{signatureAsset?'查看合同原件':canSign?'补录合同原件':'查看签约资料'}}　›</button>
+          <text wx:if="{{originalPreviewError}}" class="plan-validation" role="alert">{{originalPreviewError}}</text>
         </view>
       </view>
       <block wx:if="{{!signing||panel==='payment'}}">
