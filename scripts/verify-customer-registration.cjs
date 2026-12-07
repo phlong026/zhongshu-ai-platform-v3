@@ -190,7 +190,7 @@ test('registration retries invalid region data and saves and rereads the same is
   const customerId='77';
   const village={code:'420115001001',name:'宁安社区居委会'};
   const catalog={...regions,420115001:[village]};
-  let rootReads=0, villageReads=0, saved;
+  let rootReads=0, cityReads=0, villageReads=0, saved;
   const paths=[];
   const server=createServer(async (request,response)=>{
     const url=new URL(request.url,'http://127.0.0.1');
@@ -199,6 +199,7 @@ test('registration retries invalid region data and saves and rereads the same is
     if(request.method==='GET'&&url.pathname==='/franchise/crm/regions'){
       const parent=url.searchParams.get('parentCode')||'';
       if(!parent&&++rootReads===1)body.data={list:[],total:0};
+      else if(parent==='42'&&++cityReads===1)body.data=catalog['44'];
       else if(parent==='420115001'&&++villageReads===1)body.data=[null];
       else body.data=catalog[parent]||[];
     }else if(request.method==='POST'&&url.pathname==='/franchise/leads'&&!saved){
@@ -282,7 +283,15 @@ test('registration retries invalid region data and saves and rereads the same is
   };
   await choose(0,'1');
   assert.equal(component.data.rows[1].options[0].name,'广州市');
-  await choose(0,'0');await choose(1,'0');await choose(2,'0');await choose(3,'0');
+  await choose(0,'0');
+  assert.equal(page.data.form.regionCode,'42');
+  assert.equal(component.data.error,'地址选项返回格式异常，请重试');
+  assert.deepEqual(component.data.rows[1].options,[]);
+  component.retry();await pending;
+  assert.equal(cityReads,2,'Retry must fetch the wrong-parent response again');
+  assert.equal(component.data.error,'');
+  assert.equal(component.data.rows[1].options[0].name,'武汉市');
+  await choose(1,'0');await choose(2,'0');await choose(3,'0');
   assert.equal(component.data.error,'地址选项返回格式异常，请重试');
   assert.equal(component.data.manualVillage,false);
   assert.equal(page.data.form.regionCode,'420115001');
