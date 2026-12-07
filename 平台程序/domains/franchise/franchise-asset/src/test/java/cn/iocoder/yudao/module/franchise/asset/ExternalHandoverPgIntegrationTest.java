@@ -21,16 +21,23 @@ import cn.iocoder.yudao.module.franchise.crm.workflow.CustomerWorkflowModel.Atta
 import cn.iocoder.yudao.module.franchise.engineering.*;
 import cn.iocoder.yudao.module.franchise.engineering.content.*;
 import cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes;
+import cn.iocoder.yudao.module.franchise.finance.FinRefundService;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.sales.*;
 import cn.iocoder.yudao.module.franchise.sales.dal.SaleContractDO;
 import cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageDO;
+import cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController;
+import cn.iocoder.yudao.module.franchise.sales.todo.SalesTodoProvider;
 import cn.iocoder.yudao.module.franchise.test.FakeSystemDirectory;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.workflow.ApprovalServiceImpl;
+import cn.iocoder.yudao.module.platform.workflow.TodoServiceImpl;
+import cn.iocoder.yudao.module.platform.workflow.controller.admin.PlatformTodoController;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.*;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -39,6 +46,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.io.ByteArrayInputStream;
@@ -52,6 +61,8 @@ import java.util.concurrent.*;
 import java.util.function.Supplier;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Actual PostgreSQL business services with a supplied content-provider result, storage and external identity fixtures. */
 @Import({cn.iocoder.yudao.module.franchise.engineering.content.EngineeringDocumentAccess.class, ExternalCommissionService.class, ExternalCommissionDocumentReferences.class, DirectCustomerHandoverService.class,
@@ -71,6 +82,8 @@ import static org.mockito.Mockito.*;
         cn.iocoder.yudao.module.franchise.finance.FinReceiptService.class,
         cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.class,
         cn.iocoder.yudao.module.franchise.finance.FinPaymentService.class,
+        FinRefundService.class, SalesTodoProvider.class, CollectionDeclarationTodoProvider.class,
+        SalePaymentProjectDatesAdapter.class, TodoServiceImpl.class, PlatformTodoController.class,
         FranchiseCommands.class, CommandLogImpl.class, ApprovalServiceImpl.class,
         SaleContractEvidencePgIntegrationTest.Config.class, ExternalHandoverPgIntegrationTest.Config.class})
 @TestPropertySource(properties = "platform.test.extra-flyway-locations=,classpath:db/migration/franchise,classpath:db/migration/franchise-asset")
@@ -117,6 +130,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource EngProjectService projects;
     @Resource EngCollectionService collections;
     @Resource cn.iocoder.yudao.module.franchise.finance.FinReceiptService financeReceipts;
+    @Resource FinRefundService financeRefunds;
+    @Resource PlatformTodoController todoApi;
     @Resource cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService financeBooks;
     @Resource SalesAccess salesAccess;
     @Resource cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageMapper saleStages;
@@ -556,6 +571,203 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(count("fr_commission","customer_id",customer)).isZero();
         assertThat(count("fr_eng_project","customer_id",customer)).isOne();
         assertThatThrownBy(()->as(finance,()->direct.get(finance,customer))).isInstanceOf(ServiceException.class);
+    }
+
+    @Test
+    void reSavingTheLegacyContractPlanBeforeSigningPreservesTheFirstSalesTodo() throws Exception {
+        long customer = customer(sales);
+        completeManualSix(customer, upload(sales, "BUSINESS_DOCUMENT"), upload(sales, "BUSINESS_DOCUMENT"));
+        var draft = as(sales, () -> contracts.create(sales,
+                new SaleContractService.ContractCommand(customer, 100_000, 40_000, 30_000, 30_000, null, null, null), key()));
+        long contract = draft.getId();
+        var original = as(sales, () -> saleStages.selectByContract(contract));
+        var saved = as(sales, () -> contracts.replacePaymentPlan(sales, contract,
+                new SaleContractService.PaymentPlanCommand(100_000, paymentInputs(original), 1L, "签前原样核对"), key()));
+        assertThat(saved.getPaymentPlanMode()).isEqualTo("CUSTOM");
+        var retained = as(sales, () -> saleStages.selectByContract(contract));
+        assertThat(retained).extracting(SalePaymentStageDO::getId)
+                .containsExactlyElementsOf(original.stream().map(SalePaymentStageDO::getId).toList());
+        assertThat(retained.get(0).getStage()).isEqualTo("SIGN_AFTER");
+        assertThat(retained.get(0).getTriggerType()).isEqualTo("BEFORE_START");
+
+        long scan = upload(sales, "CONTRACT_ATTACHMENT");
+        as(sales, () -> contracts.sign(sales, contract, new SaleContractService.SignCommand(today(), scan),
+                saved.getRevision(), key()));
+        assertThat(count("fr_eng_project", "customer_id", customer)).isZero();
+        var http = MockMvcBuilders.standaloneSetup(todoApi).build();
+        long first = retained.get(0).getId();
+        assertPayment(http, first, 40_000);
+
+        var preview = as(sales, () -> direct.get(sales, customer));
+        var sent = as(sales, () -> direct.submit(sales, customer, new DirectCustomerHandoverModel.Submit(
+                preview.revision(), preview.businessMaterials().versionToken(), Long.toString(engineer.userId()), ""), key()));
+        var received = as(engineer, () -> direct.decide(engineer, customer,
+                new DirectCustomerHandoverModel.Decision(sent.revision(), 1, true, "接收合成项目资料"), key(), true));
+        assertThat(received.projectId()).isNotBlank();
+        assertPayment(http, first, 40_000);
+        System.out.println("Original legacy plan re-saved as CUSTOM: SIGN_AFTER/BEFORE_START=40000 before and after handover");
+    }
+
+    @Test
+    void explicitlyReconfiguredLegacyStageUsesThePlannedStartDate() throws Exception {
+        long customer = customer(sales);
+        completeManualSix(customer, upload(sales, "BUSINESS_DOCUMENT"), upload(sales, "BUSINESS_DOCUMENT"));
+        var draft = as(sales, () -> contracts.create(sales,
+                new SaleContractService.ContractCommand(customer, 100_000, 40_000, 30_000, 30_000, null, null, null), key()));
+        long contract = draft.getId();
+        var original = as(sales, () -> saleStages.selectByContract(contract));
+        long first = original.get(0).getId();
+        var dated = new ArrayList<>(paymentInputs(original));
+        dated.set(0, new PaymentPlanRules.Input(first, "指定日首期", 40_000L, null, today().plusDays(30), "DATE", null));
+        var savedDate = as(sales, () -> contracts.replacePaymentPlan(sales, contract,
+                new SaleContractService.PaymentPlanCommand(100_000, dated, draft.getRevision(), "首期改为指定日"), key()));
+        assertThat(as(sales, () -> saleStages.selectByContract(contract)).get(0).getTriggerType()).isEqualTo("DATE");
+
+        var beforeStart = new ArrayList<>(dated);
+        beforeStart.set(0, new PaymentPlanRules.Input(first, "开工前收款", 40_000L, null, null, "BEFORE_START", null));
+        var updated = as(sales, () -> contracts.replacePaymentPlan(sales, contract,
+                new SaleContractService.PaymentPlanCommand(100_000, beforeStart, savedDate.getRevision(), "首期改为开工前"), key()));
+        var retained = as(sales, () -> saleStages.selectByContract(contract)).get(0);
+        assertThat(retained.getId()).isEqualTo(first);
+        assertThat(retained.getStage()).isEqualTo("SIGN_AFTER");
+        assertThat(retained.getTriggerType()).isEqualTo("BEFORE_START");
+
+        long scan = upload(sales, "CONTRACT_ATTACHMENT");
+        as(sales, () -> contracts.sign(sales, contract,
+                new SaleContractService.SignCommand(today(), scan), updated.getRevision(), key()));
+        assertThat(count("fr_eng_project", "customer_id", customer)).isZero();
+        var http = MockMvcBuilders.standaloneSetup(todoApi).build();
+        var beforeHandover = httpData(http, sales, "/platform/todos");
+        System.out.printf("Explicit DATE then BEFORE_START, signed today without project: actionableCount=%s%n",
+                beforeHandover.path("actionableCount"));
+        assertThat(beforeHandover.path("items")).isEmpty();
+
+        var preview = as(sales, () -> direct.get(sales, customer));
+        var sent = as(sales, () -> direct.submit(sales, customer, new DirectCustomerHandoverModel.Submit(
+                preview.revision(), preview.businessMaterials().versionToken(), Long.toString(engineer.userId()), ""), key()));
+        var received = as(engineer, () -> direct.decide(engineer, customer,
+                new DirectCustomerHandoverModel.Decision(sent.revision(), 1, true, "接收合成工程"), key(), true));
+        long project = Long.parseLong(received.projectId());
+        assertThat(httpData(http, sales, "/platform/todos").path("items")).isEmpty();
+        prepare(project, engineer, updated.getPaymentPlanVersion());
+        assertThat(jdbc.queryForObject("""
+                SELECT start_date FROM fr_eng_plan_node WHERE company_id=? AND project_id=? AND milestone='START'
+                """, LocalDate.class, sales.orgId(), project)).isEqualTo(today());
+        assertPayment(http, first, 40_000);
+        System.out.println("Explicit BEFORE_START becomes actionable at 40000 cents after planning START for today");
+
+        var collected = as(finance, () -> contracts.collect(finance, first,
+                new SaleContractService.CollectCommand(40_000, "cash", null, today(), null, "合成账户"), key()));
+        long receipt = ((Number) collected.get("receiptId")).longValue();
+        long startProof = upload(engineer, "ENG_SITE_PHOTO");
+        as(engineer, () -> plans.start(engineer, project,
+                new EngPlanService.NodeRecordCommand(today(), "正式开工合成验收", startProof, true), key()));
+        assertThat(jdbc.queryForObject("SELECT actual_start_at FROM fr_eng_project WHERE id=?",
+                LocalDate.class, project)).isEqualTo(today());
+        as(finance, () -> financeRefunds.register(finance, key(),
+                new FinRefundService.RegisterCommand(receipt, 2_500, "开工日补收核验", today(), null, null, null)));
+        assertPayment(http, first, 2_500);
+        System.out.println("Actual start today with verified refund: explicit BEFORE_START remainder=2500");
+    }
+
+    private static List<PaymentPlanRules.Input> paymentInputs(List<SalePaymentStageDO> stages) {
+        return stages.stream().map(stage -> new PaymentPlanRules.Input(stage.getId(), stage.getLabel(),
+                stage.getAmountCents(), stage.getRatioBps(), stage.getDueDate(), stage.getTriggerType(),
+                stage.getTriggerNodeIndex())).toList();
+    }
+
+    @Test
+    void todaySalesTodoFollowsSignedLegacyHandoverAndActualEngineering() throws Exception {
+        long customer = customer(sales);
+        completeManualSix(customer, upload(sales, "BUSINESS_DOCUMENT"), upload(sales, "BUSINESS_DOCUMENT"));
+        var salesApi = new SalesController(null, null, contracts, null, salesAccess, null, currentPost, saleStages);
+        var http = MockMvcBuilders.standaloneSetup(todoApi, salesApi).build();
+        var draft = as(sales, () -> contracts.create(sales,
+                new SaleContractService.ContractCommand(customer, 100_000, 40_000, 30_000, 30_000, null, null, null), key()));
+        long contract = draft.getId();
+        var stages = as(sales, () -> saleStages.selectByContract(contract));
+        assertThat(stages).extracting(SalePaymentStageDO::getStage).containsExactly("SIGN_AFTER", "BASE_DONE", "CAP_DONE");
+        assertThat(httpData(http, sales, "/platform/todos").path("items")).singleElement()
+                .satisfies(row -> assertThat(row.path("key").asText()).isEqualTo("fr-sale:contract-sign:" + contract));
+
+        long scan = upload(sales, "CONTRACT_ATTACHMENT");
+        var signed = as(sales, () -> contracts.sign(sales, contract,
+                new SaleContractService.SignCommand(today(), scan), 1L, key()));
+        assertThat(signed.getSignedDate()).isEqualTo(today());
+        long first = stages.get(0).getId();
+        assertPayment(http, first, 40_000);
+        var preview = as(sales, () -> direct.get(sales, customer));
+        var sent = as(sales, () -> direct.submit(sales, customer, new DirectCustomerHandoverModel.Submit(
+                preview.revision(), preview.businessMaterials().versionToken(), Long.toString(engineer.userId()), ""), key()));
+        assertThat(sent.status()).isEqualTo("PENDING");
+        var accepted = as(engineer, () -> direct.decide(engineer, customer,
+                new DirectCustomerHandoverModel.Decision(sent.revision(), 1, true, "核对合成移交资料"), key(), true));
+        long project = Long.parseLong(accepted.projectId());
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?", Long.class, project))
+                .isEqualTo(contract);
+        assertPayment(http, first, 40_000);
+
+        var advance = as(sales, () -> contracts.collect(sales, first,
+                new SaleContractService.CollectCommand(15_000, "cash", null, today(), null, "合成账户"), key()));
+        long declaration = ((Number) advance.get("declarationId")).longValue();
+        assertThat(httpData(http, finance, "/platform/todos").path("items")).singleElement()
+                .satisfies(row -> assertThat(row.path("key").asText()).isEqualTo("fr-sale-finance:" + declaration));
+        assertPayment(http, first, 40_000);
+        var partial = as(finance, () -> contracts.confirmDeclaration(finance, declaration,
+                new SaleContractService.DeclarationConfirmation("合成账户", "cash"), key()));
+        assertThat(partial).containsEntry("collectedCents", 15_000L);
+        assertPayment(http, first, 25_000);
+
+        var last = as(finance, () -> contracts.collect(finance, first,
+                new SaleContractService.CollectCommand(25_000, "cash", null, today(), null, "合成账户"), key()));
+        assertThat(httpData(http, sales, "/platform/todos").path("items")).isEmpty();
+        prepare(project, engineer);
+        long startProof = upload(engineer, "ENG_SITE_PHOTO");
+        as(engineer, () -> plans.start(engineer, project,
+                new EngPlanService.NodeRecordCommand(today(), "正式开工合成验收", startProof, true), key()));
+        assertThat(httpData(http, sales, "/platform/todos").path("items")).isEmpty();
+        long baseNode = jdbc.queryForObject("""
+                SELECT id FROM fr_eng_plan_node WHERE project_id=? AND status='IN_PROGRESS' ORDER BY node_index LIMIT 1
+                """, Long.class, project);
+        long baseProof = upload(engineer, "ENG_SITE_PHOTO");
+        as(engineer, () -> plans.completeNode(engineer, project, baseNode,
+                new EngPlanService.NodeRecordCommand(today(), "基础节点合成验收", baseProof, true), key()));
+        assertPayment(http, stages.get(1).getId(), 30_000);
+
+        long receipt = ((Number) last.get("receiptId")).longValue();
+        as(finance, () -> financeRefunds.register(finance, key(),
+                new FinRefundService.RegisterCommand(receipt, 2_500, "合成退款核实", today(), null, null, null)));
+        assertPayment(http, first, 2_500);
+        var summary = httpData(http, sales, "/franchise/sales/contracts/" + contract + "/stage-summary");
+        assertThat(summary).hasSize(3);
+        assertThat(summary.get(0).path("balanceCents").asLong()).isEqualTo(2_500);
+        assertThat(summary.get(0).path("refundedCents").asLong()).isEqualTo(2_500);
+        System.out.println("Signed/accepted legacy handover: first=40000, partial=25000, settled=0, "
+                + "actual foundation=30000, refunded first=2500, contract stage-summary=3");
+    }
+
+    private void assertPayment(MockMvc http, long stage, long amount) throws Exception {
+        assertThat(httpData(http, sales, "/platform/todos").path("items")).singleElement().satisfies(row -> {
+            assertThat(row.path("key").asText()).isEqualTo("fr-sale:stage-pending:" + stage);
+            assertThat(row.path("amountCents").asLong()).isEqualTo(amount);
+            assertThat(row.path("actionable").asBoolean()).isTrue();
+        });
+    }
+
+    private JsonNode httpData(MockMvc http, PostSnapshot post, String path) throws Exception {
+        currentPost.use(post);
+        try {
+            var exchange = http.perform(get(path)).andExpect(status().isOk()).andReturn();
+            var body = new ObjectMapper().readTree(exchange.getResponse().getContentAsByteArray());
+            assertThat(body.path("code").asInt()).isZero();
+            var data = body.path("data");
+            if (path.equals("/platform/todos")) {
+                assertThat(data.path("failedDomains")).isEmpty();
+            }
+            return data;
+        } finally {
+            currentPost.clear();
+        }
     }
 
     @Test void salesCanReplaceOnlyAnIneligiblePendingDirectReceiverAndKeepsTheOldVersion() throws Exception {
@@ -1880,9 +2092,12 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     private static Decision decision(View view) { return new Decision(view.revision(),view.currentPacket().version(),"核查齐全，接收工程资料",true); }
     private View receive(View pending,PostSnapshot actor,String key) { return as(actor,()->handover.receive(actor,Long.parseLong(pending.commissionId()),decision(pending),key)); }
     private void prepare(long project,PostSnapshot actor) {
+        prepare(project, actor, 1);
+    }
+    private void prepare(long project, PostSnapshot actor, int planVersion) {
         List<EngPlanService.NodeInput> nodes=jdbc.query("SELECT node_index,name FROM fr_eng_plan_node WHERE project_id=? ORDER BY node_index",
                 (rs,n)->new EngPlanService.NodeInput(rs.getInt("node_index"),rs.getString("name"),today().plusDays(n),today().plusDays(n)),project);
-        as(actor,()->plans.prepare(actor,project,new EngPlanService.PrepareCommand(null,null,null,null,null,"核对正式合同付款计划","施工班组",nodes,1),key()));
+        as(actor,()->plans.prepare(actor,project,new EngPlanService.PrepareCommand(null,null,null,null,null,"核对正式合同付款计划","施工班组",nodes,planVersion),key()));
     }
     private void collectBeforeStart(long contract) {
         long stage=jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND trigger_type='BEFORE_START'",Long.class,contract);
