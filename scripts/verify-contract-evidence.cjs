@@ -210,7 +210,8 @@ test('注销、对象撤权或跨公司响应清除客户、草稿、文件与�
 
 test('证据API严格使用签约、补证和合同当前资产下载路径', async () => {
   const calls = [], http = Object.fromEntries(['get', 'post'].map(method => [method, async (...args) => calls.push({ method, args: copy(args) })]));
-  const api = load('miniprogram/pages/contract-documents/api.js', { '../../api/http': http });
+  const sales = load('miniprogram/api/franchise/sales.js', { '../http': http });
+  const api = load('miniprogram/pages/contract-documents/api.js', { '../../api/http': http, '../../api/franchise/sales': sales });
   await api.get('91'); await api.sign('91', { revision: 3, signedDate: '2026-11-24', assetId: '88' }, 'sign-key');
   await api.evidence('91', { revision: 4, reason: '补证' }, 'evidence-key'); await api.download('91', '900719925474099999');
   assert.equal(calls[0].args[0], '/franchise/sales/contracts/91/payment-plan');

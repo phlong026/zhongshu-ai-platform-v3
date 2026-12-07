@@ -19,7 +19,7 @@ function plan(patch = {}) {
 function harness(options = {}) {
   let definition, generation = 1, token = 'token', key = 0;
   let post = { postId: '7', orgId: '9', orgType: 'store', roleCode: options.role || 'finance', permissions: options.permissions };
-  const h = { state: plan(options.state), calls: [], navigations: [], toasts: [], overrides: options.api || {} };
+  const h = { state: plan(options.state), calls: [], navigations: [], toasts: [], previews: [], tickets: [], overrides: options.api || {} };
   const api = Object.fromEntries(['get', 'prepare', 'workflow', 'save', 'create', 'versions', 'draft', 'saveDraft', 'sign'].map(name => [name, async (...args) => {
     h.calls.push({ name, args: copy(args) });
     if (h.overrides[name]) return h.overrides[name](...args);
@@ -43,15 +43,21 @@ function harness(options = {}) {
   const mocks = {
     '../../../api/http': http, '../../../api/auth': { currentApiPost: () => post },
     '../../../utils/contract-upload': { run: (...args) => h.upload(...args) },
+    '../../../utils/b-asset-download': { downloadTicketFile: options => h.download(options) },
     '../../../utils/customer-journey-return': { returnToHandover: id => h.navigations.push({handover:id}) },
     '../../../utils/api-scope': () => JSON.stringify([generation, post?.postId, post?.orgId]),
     '../../../utils/page-navigation': { open: url => h.navigations.push({ url }), back: options => h.navigations.push({ back: options }) },
     '../../../utils/platform-crm': { commandKey: prefix => prefix + '-' + ++key }, './api': api
   };
+  api.downloadEvidence = (...args) => { h.tickets.push(args); return h.ticket(...args); };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), { Page: value => definition = value,
     require: name => name in mocks ? mocks[name] : real(name), console,
     getCurrentPages: () => options.stack || [],
-    wx: { showToast: value => h.toasts.push(value), showModal: value => h.modal = value, chooseMessageFile: value => h.selectedFile = value }
+    wx: { showToast: value => h.toasts.push(value), showModal: value => h.modal = value,
+      chooseMessageFile: value => h.selectedFile = value, chooseMedia: value => h.selectedPhoto = value,
+      getFileSystemManager: () => ({ access: value => h.access ? h.access(value) : value.success() }),
+      previewImage: value => h.previews.push({ type: 'image', value }),
+      openDocument: value => h.previews.push({ type: 'document', value }) }
   }, { filename: file });
   const page = h.page = { ...definition, data: copy(definition.data), setData(patch) { Object.assign(this.data, copy(patch)); } };
   page.onLoad(options.route || (options.create ? { customerId: '42' } : { contractId: '91' }));
@@ -481,6 +487,137 @@ test('草案API使用独立GET/PUT与原幂等键，不发送合同命令', asyn
 });
 
 const signingRoute = { mode: 'sign', customerId: '42' };
+const previewButton = h => h.nodes().find(node => node.attrs?.bindtap === 'previewOriginal');
+const preview = h => {
+  const button = previewButton(h);
+  assert.ok(button);
+  return h.page[button.attrs.bindtap]();
+};
+async function pickOriginal(h, source, path) {
+  assert.ok(h.nodes().some(node => node.attrs?.bindtap === 'chooseOriginal' && node.attrs['data-source'] === source));
+  h.page.chooseOriginal(tap({ source }));
+  if (source === 'photo') return h.selectedPhoto.success({tempFiles:[{tempFilePath:path}]});
+  return h.selectedFile.success({tempFiles:[{path, name:path.split('/').at(-1)}]});
+}
+
+test('07 只预览当前已验收的本机照片或 PDF，取消保留同一原件，替换成功后实际签约用新资产', async () => {
+  const h = harness({ role: 'sales', route: { ...signingRoute, contractId: '91' }, api: { sign: async (id,body) => signed(body) } });
+  const uploaded = deferred();
+  h.upload = () => uploaded.promise;
+  await h.open();
+  assert.equal(previewButton(h), undefined);
+  const selecting = pickOriginal(h,'photo','/temp/first.png');
+  assert.equal(previewButton(h), undefined);
+  uploaded.resolve({assetId:'201',fileName:'照片',mimeType:'image/png'});
+  await selecting;
+  await preview(h);
+  assert.equal(h.previews.at(-1).value.urls[0],'/temp/first.png');
+  h.page.chooseOriginal(tap({source:'file'}));
+  h.selectedFile.fail({errMsg:'chooseMessageFile:fail cancel'});
+  await preview(h);
+  assert.equal(h.previews.at(-1).value.urls[0],'/temp/first.png');
+  h.upload = async () => ({assetId:'202',fileName:'合同.pdf',mimeType:'application/pdf'});
+  await pickOriginal(h,'file','/temp/second.pdf');
+  await preview(h);
+  assert.equal(h.previews.at(-1).value.filePath,'/temp/second.pdf');
+  assert.equal(h.previews.at(-1).value.fileType,'pdf');
+  assert.deepEqual(h.tickets,[]);
+  h.page.setSignatureDate({detail:{value:'2026-11-20'}});
+  await h.page.submitSignature();
+  assert.equal(h.callsFor('sign')[0].args[1].assetId,'202');
+  assert.deepEqual(h.navigations,[{handover:'42'}]);
+});
+
+test('07 预览挂起后切换面板或替换会废弃回调，新上传失败时不回到旧原件', async () => {
+  const h = harness({ role: 'sales', route: { ...signingRoute, contractId: '91' } });
+  h.upload = async () => ({assetId:'201',fileName:'照片',mimeType:'image/png'});
+  await h.open();
+  await pickOriginal(h,'photo','/temp/first.png');
+  let access;
+  h.access = value => access = value;
+  const oldView = preview(h);
+  h.page.switchPanel(tap({panel:'payment'}));
+  h.page.switchPanel(tap({panel:'signature'}));
+  access.success();
+  await oldView;
+  assert.deepEqual(h.previews,[]);
+  const oldFile = preview(h);
+  const replacement = deferred();
+  h.upload = () => replacement.promise;
+  const replacing = pickOriginal(h,'file','/temp/second.pdf');
+  access.success();
+  await oldFile;
+  assert.deepEqual(h.previews,[]);
+  h.page.switchPanel(tap({panel:'payment'}));
+  replacement.reject(Error('上传网络失败'));
+  await replacing;
+  h.page.switchPanel(tap({panel:'signature'}));
+  assert.equal(h.page.data.signatureAsset,'');
+  assert.equal(h.page.data.uploadFailed,true);
+  assert.equal(previewButton(h),undefined);
+  await h.page.submitSignature();
+  assert.equal(h.callsFor('sign').length,0);
+  assert.equal(h.page.data.signatureAsset,'');
+  h.upload = async () => ({assetId:'202',fileName:'合同.pdf',mimeType:'application/pdf'});
+  await h.page.uploadOriginal();
+  h.access = value => value.fail({errMsg:'access:fail no such file'});
+  await preview(h);
+  assert.match(h.page.data.originalPreviewError,/重新选择合同文件/);
+  assert.deepEqual(h.previews,[]);
+  assert.deepEqual(h.tickets,[]);
+});
+
+test('07 本机上传回执在切岗后失效，切换时待处理预览也不打开', async () => {
+  const h = harness({ role: 'sales', route: { ...signingRoute, contractId: '91' } });
+  const upload = deferred();
+  h.upload = () => upload.promise;
+  await h.open();
+  const pending = pickOriginal(h,'file','/temp/second.pdf');
+  h.switchSession();
+  await h.open();
+  upload.resolve({assetId:'202',fileName:'旧身份合同.pdf',mimeType:'application/pdf'});
+  await pending;
+  assert.equal(h.page.data.signatureAsset,'');
+  assert.equal(previewButton(h),undefined);
+  h.upload = async () => ({assetId:'203',fileName:'新身份合同.pdf',mimeType:'application/pdf'});
+  await pickOriginal(h,'file','/temp/current.pdf');
+  let access;
+  h.access = value => access = value;
+  const opening = preview(h);
+  h.page.onHide();
+  access.success();
+  await opening;
+  assert.deepEqual(h.previews,[]);
+});
+
+test('07 服务端当前原件只走合同专用票据，失效、请求失败或客户换岗期间无预览', async () => {
+  const h = harness({role:'sales',route:{...signingRoute,contractId:'91'}});
+  h.state.contract.assetId = '301';
+  await h.open();
+  h.ticket = async () => { throw { code: 1099000002, msg: '旧引用无效' }; };
+  await preview(h);
+  assert.match(h.page.data.originalPreviewError,/已失效/);
+  h.ticket = async () => ({downloadUrl:'test/current'});
+  h.download = async () => { throw Error('下载失败'); };
+  await preview(h);
+  assert.match(h.page.data.originalPreviewError,/下载失败/);
+  assert.deepEqual(h.previews,[]);
+  h.download = async () => ({tempFilePath:'/current.png',contentType:'image/png'});
+  await preview(h);
+  assert.equal(h.previews.at(-1).value.urls[0],'/current.png');
+  const download = deferred();
+  h.download = () => download.promise;
+  const opening = preview(h);
+  await tick();
+  h.switchSession();
+  h.state.contract.customerId = '43';
+  await h.open();
+  download.resolve({tempFilePath:'/old.png',contentType:'image/png'});
+  await opening;
+  assert.equal(h.previews.length,1);
+  assert.equal(h.page.data.ready,false);
+  assert.ok(h.tickets.every(([contractId,assetId])=>contractId==='91' && assetId==='301'));
+});
 const signed = body => ({ contractId: '91', revision: body.revision + 1, status: 'SIGNED',
   signedDate: body.signedDate, assetId: body.assetId });
 function attachSignature(h) {
