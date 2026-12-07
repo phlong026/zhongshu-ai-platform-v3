@@ -41,6 +41,7 @@ async function run(pending, alive) {
     check();
     if (Number(error?.code) === 1071000001 && /尚未上传完成/.test(String(error.msg || error.message || ''))) {
       pending.restartRequired = true;
+      if (/^request:fail/i.test(pending.putError?.message || '')) throw Error('文件传输中断，请重新上传');
       throw pending.putError || error;
     }
     throw error;

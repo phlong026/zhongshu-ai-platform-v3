@@ -116,11 +116,7 @@
     <button class="q-action" bindtap="openBudget">快速测算</button>
     
   </view>
-  <view wx:if="{{correcting||form.fields.quoteId||((form.fields.quoteFileAssetId||form.clearQuoteFile||form.quoteFileSlotUsed)&&form.attachments.length)||uploadFailed}}" class="q-tools">
-    
-    <button wx:if="{{form.fields.quoteId||((form.fields.quoteFileAssetId||form.clearQuoteFile||form.quoteFileSlotUsed)&&form.attachments.length)}}" class="q-action" data-dialog="evidence" bindtap="showQuoteDialog">沟通凭据（{{form.attachments.length}}）</button>
-    <button wx:if="{{uploadFailed&&uploadRetryable}}" class="q-action" bindtap="retryUpload">重试核对</button>
-    <button wx:if="{{uploadRestartAllowed}}" class="q-action" bindtap="restartUpload">重新上传</button>
-    <button wx:if="{{uploadFailed}}" class="q-action" bindtap="discardUpload">取消上传</button>
+  <view wx:if="{{form.fields.quoteId||((form.fields.quoteFileAssetId||form.clearQuoteFile||form.quoteFileSlotUsed)&&form.attachments.length)}}" class="q-tools">
+    <button class="q-action" data-dialog="evidence" bindtap="showQuoteDialog">沟通凭据（{{form.attachments.length}}）</button>
   </view>
 </view>
