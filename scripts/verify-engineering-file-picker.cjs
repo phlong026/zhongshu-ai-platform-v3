@@ -10,8 +10,9 @@ function harness(route) {
   const real = createRequire(source);
   const pickers = {};
   const notices = [];
-  const checked = [];
+  const checked = [], saved = [];
   let definition, generation = 1;
+  let qualified = false;
   const post = { postId: '7', orgId: '9', userId: '11', tenantId: '1', orgType: 'store', roleCode: 'engineer',
     permissions: ['franchise:engineering:write'] };
   const wx = {
@@ -28,12 +29,18 @@ function harness(route) {
       return () => generation === current;
     } },
     '../../../api/auth': { currentApiPost: () => post },
+    '../../../utils/api-scope': () => String(generation),
     '../../../utils/sample-files': { release: () => true, displayFile: file => file },
     '../../../api/franchise/engineering': {
       projects: { get: async () => ({ id: '1', managerUserId: '11', status: 'IN_PROGRESS' }) },
-      materials: { summary: async () => ({ projectId: '1', plans: [{ materialPlanId: '2', lines: [
-        { materialId: '3', supplyId: '4', availableQuantity: 0, consumedQuantity: 0, movements: [], receipts: [], pendingReships: [{ id: '5' }] }
-      ] }] }) }
+      uploadVoucher: async (path, type) => { saved.push([path,type]); return '100'; },
+      materials: {
+        summary: async () => ({ projectId: '1', plans: [{ materialPlanId: '2', lines: [
+          { materialId: '3', supplyId: '4', availableQuantity: 0, consumedQuantity: 0, movements: [],
+            receipts: [{id:'6',quality:'REJECTED',qualified}], pendingReships: [{ id: '5' }] }
+        ] }] }),
+        async arrival(supply, body) { saved.push([supply,body]); qualified = true; }
+      }
     }
   };
   dependencies[route.includes('/record/') ? '../material-flow/entry' : './entry'] = {
@@ -53,7 +60,7 @@ function harness(route) {
     }
   } };
   const wxml = fs.readFileSync(source.replace(/\.js$/, '.wxml'), 'utf8');
-  return { page, pickers, notices, checked, switchSession: () => generation++,
+  return { page, pickers, notices, checked, saved, switchSession: () => generation++,
     tap(handler, dataset = {}) {
       assert.ok(wxml.includes('bindtap="' + handler + '"'));
       return page[handler]({ currentTarget: { dataset } });
@@ -112,4 +119,29 @@ test('补发原单的照片控件保留原图，取消不提示，失败指引�
   await pick().success({ tempFiles: [{ tempFilePath: '/new.png' }] });
   assert.equal(h.page.data.photo, '/new.png');
   assert.equal(h.page.data.error, '');
+});
+
+test('质检复验照片失败有提示，取消保留前图，重选后按原收货单保存并回读', async () => {
+  const h = harness('pages/build/issues/index');
+  h.page.onLoad({project:'1',supply:'4',receipt:'6'});
+  await h.page.load();
+  assert.equal(h.page.data.editable,true);
+  const pick = () => { h.tap('photo'); return h.pickers.media; };
+  assert.deepEqual(Array.from(pick().mediaType),['image']);
+  pick().success({tempFiles:[{tempFilePath:'/first.png'}]});
+  pick().fail({errMsg:'chooseMedia:fail cancel'});
+  assert.deepEqual(h.notices,[]);
+  pick().fail({errMsg:'chooseMedia:fail auth deny'});
+  assert.match(h.notices.at(-1),/相册或相机权限/);
+  assert.equal(h.page.data.photo,'/first.png');
+  pick().success({tempFiles:[{tempFilePath:'/retry.png'}]});
+  assert.equal(h.page.data.error,'');
+  h.page.input({currentTarget:{dataset:{field:'note'}},detail:{value:'隔离复验'}});
+  await h.tap('save',{action:'quality'});
+  assert.equal(h.page.data.selected.status,'已验收');
+  assert.equal(h.page.data.editable,false);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.saved)), [
+    ['/retry.png','ENG_SITE_PHOTO'],
+    ['4',{qualityResolution:{receiptId:'6',note:'隔离复验',fileAssetId:'100'}}]
+  ]);
 });
