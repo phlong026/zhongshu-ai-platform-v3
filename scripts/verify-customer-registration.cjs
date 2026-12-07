@@ -186,10 +186,26 @@ test('missing village data allows explicit manual entry, while fetch errors rema
   assert.equal(failure.component.data.rows[0].loading,false);
 });
 
+test('address save resolves only complete matching codes and preserves manual villages and typed detail',async()=>{
+  const {component}=componentHarness(async parent=>parent==='420115001'?[]:regions[parent]||[]);
+  const manual={...address,town:'纸坊镇旧称',village:'手填村名',regionCode:'420115001'};
+  await component.load(manual);
+  assert.equal(component.data.manualVillage,true);
+  assert.deepEqual({...component.valueForSave(manual)},{...manual,town:'纸坊街道'});
+  const incomplete={...manual,regionCode:'420115'};
+  assert.equal(component.valueForSave(incomplete),incomplete);
+  const retired={...manual,regionCode:'420115001999'};
+  assert.equal(component.valueForSave(retired),retired);
+});
+
 test('registration retries invalid region data and saves and rereads the same isolated customer via CRM HTTP',async t=>{
   const customerId='77';
   const village={code:'420115001001',name:'宁安社区居委会'};
   const catalog={...regions,420115001:[village]};
+  const renamedVillage='宁安社区';
+  let resumeVillageRead;
+  const pendingVillageRead=new Promise(resolve=>{resumeVillageRead=resolve;});
+  let pauseVillageRead=false;
   let rootReads=0, cityReads=0, villageReads=0, saved;
   const paths=[];
   const server=createServer(async (request,response)=>{
@@ -201,7 +217,10 @@ test('registration retries invalid region data and saves and rereads the same is
       if(!parent&&++rootReads===1)body.data={list:[],total:0};
       else if(parent==='42'&&++cityReads===1)body.data=catalog['44'];
       else if(parent==='420115001'&&++villageReads===1)body.data=[null];
-      else body.data=catalog[parent]||[];
+      else{
+        if(parent==='420115001'&&pauseVillageRead)await pendingVillageRead;
+        body.data=catalog[parent]||[];
+      }
     }else if(request.method==='POST'&&url.pathname==='/franchise/leads'&&!saved){
       let requestBody='';
       for await(const chunk of request)requestBody+=chunk;
@@ -209,6 +228,16 @@ test('registration retries invalid region data and saves and rereads the same is
       body.data={result:'CREATED',customerId};
     }else if(request.method==='GET'&&url.pathname==='/franchise/customers/'+customerId&&saved){
       body.data={customer:saved,follows:[],schemes:[]};
+    }else if(request.method==='PUT'&&url.pathname==='/franchise/customers/'+customerId&&saved){
+      let requestBody='';
+      for await(const chunk of request)requestBody+=chunk;
+      const data=JSON.parse(requestBody);
+      if(data.regionCode!==village.code||data.village!==renamedVillage){
+        body={code:400,msg:'地址层级不匹配，请重新选择',data:null};
+      }else{
+        saved={...saved,...data,revision:saved.revision+1};
+        body.data={customer:saved,follows:[],schemes:[]};
+      }
     }else{
       response.statusCode=404;
       body={code:404,msg:'未定义的隔离测试路径',data:null};
@@ -315,6 +344,32 @@ test('registration retries invalid region data and saves and rereads the same is
     ['POST','/franchise/leads'],['GET','/franchise/customers/'+customerId]
   ]);
   t.diagnostic('回环服务同一脱敏客户 #77：来源「朋友介绍」，区域码 420115001001，登记后详情和编辑重读均通过。');
+
+  catalog['420115001']=[{...village,name:renamedVillage}];
+  const editAddress=componentHarness(api.regions.children).component;
+  page.id=customerId;
+  page.selectComponent=()=>editAddress;
+  pauseVillageRead=true;
+  const resolvedEditAddress=editAddress.load(page.data.form);
+  page.setData({'form.name':'隔离登记测试（改名）','form.addressDetail':'加载期间编辑的详细地址'});
+  try{
+    await page.saveModal();
+    assert.match(page.data.error,/建房地址正在核对/);
+    assert.equal(paths.filter(([method])=>method==='PUT').length,0);
+  }finally{
+    resumeVillageRead();
+    await resolvedEditAddress;
+  }
+  assert.equal(editAddress.data.rows[4].selected,renamedVillage);
+  assert.equal(page.data.form.village,village.name,'Opening and resolving a form does not persist a rename');
+  assert.equal(paths.filter(([method])=>method==='PUT').length,0);
+  await page.saveModal();
+  const updated=await api.customers.get(customerId);
+  assert.equal(updated.customer.name,'隔离登记测试（改名）');
+  assert.equal(updated.customer.source,'朋友介绍');
+  assert.deepEqual(CRM.addressPayload(updated.customer),{...address,village:renamedVillage,addressDetail:'加载期间编辑的详细地址'});
+  assert.equal(paths.filter(([method])=>method==='PUT').length,1);
+  t.diagnostic('回环客户 #77：同码村更名，加载期间不写入，主动保存后姓名、现村名与加载期间编辑的详细地址均已读回。');
 });
 
 function followupHarness(customerView = {}) {
