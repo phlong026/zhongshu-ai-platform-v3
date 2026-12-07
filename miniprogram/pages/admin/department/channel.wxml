@@ -26,6 +26,12 @@
           <text wx:if="{{item.leadDate}}" class="owner-muted">来源线索登记日 {{item.leadDate}}</text>
           <text wx:if="{{item.receiptId}}" class="owner-muted" selectable>关联收款单 {{item.receiptId}}</text>
           <text wx:if="{{item.cash}}" class="owner-amount">¥{{item.cash}}</text>
+          <button wx:if="{{item.hasOriginal}}" class="owner-link" data-key="{{item.key}}" bindtap="loadOriginal">核对{{item.type}}原单 ›</button>
+          <view wx:if="{{selected===item.key}}">
+            <text wx:if="{{sourceLoading}}" class="owner-muted">正在核对原单…</text>
+            <text wx:if="{{sourceError}}" class="owner-muted">{{sourceError}}</text>
+            <view wx:if="{{sourceInfo}}"><text class="owner-muted">{{sourceInfo.day||'日期待核'}} · {{sourceInfo.status}}</text><text class="owner-muted">{{sourceInfo.note||'暂无原单备注'}}</text></view>
+          </view>
           <button wx:if="{{item.url}}" class="owner-link" data-key="{{item.key}}" bindtap="openOriginal">{{item.action}} ›</button>
         </view>
         <button wx:if="{{more&&!loading&&!error}}" class="owner-outline channel-more" bindtap="more">加载更多</button>

@@ -19,5 +19,5 @@
 ## 验收方式
 
 - 本机 Node Page/WXML 验证真实页面注册、按钮绑定、角色隔离、留存缓存、所选月份、分页、原单与返回。其中超过 500 行的连续访问有 541 行模拟覆盖。
-- 共用业务响应由后端 Spring MockMvc 走实际控制器及隔离 PostgreSQL 录制。小程序按同一阶段与请求参数读录制响应，运行 `node --test scripts/verify-boss-home.cjs`。环境变量 `LEDGER_PAIR_HTTP_FIXTURE` 指向编排导出的匿名 JSON，`LEDGER_PAIR_BACKEND_SHA` 约束录制后端提交。测试打印后端 SHA 与录制 SHA-256。
+- 共用业务响应由后端 Spring MockMvc 走实际控制器及隔离 PostgreSQL 录制。小程序按同一阶段与请求参数读录制响应，运行 `node --test scripts/verify-boss-home.cjs scripts/verify-finance-journey.cjs`。环境变量 `LEDGER_PAIR_HTTP_FIXTURE`、`LEDGER_PAIR_PLAN_FIXTURE`、`LEDGER_PAIR_CHANNEL_FIXTURE` 和 `LEDGER_PAIR_DUPLICATE_FIXTURE` 分别指向匿名现金、合同、渠道和重复业务错误的 JSON。`LEDGER_PAIR_BACKEND_SHA` 约束本轮录制后端提交。测试打印后端 SHA 与录制 SHA-256。按角色分开的合同原件访问和回执授权由后端隔离测试执行，客户端重放读取正式合同、期次与附件的字符串编号。
 - 标准检查为 `npm run check`、`npm run check:role-homes` 和 `npm run check:packages`。真机、发布和生产数据验证需要独立授权与配套环境。

@@ -378,6 +378,51 @@ test('未日期现金用独立组读取，缺凭据与真实零和公司资料�
   assert.equal(page.data.recordVerified, true);
 });
 
+test('老板资金关注按所选月份请求三个当前未结指标并打开各自原单', async () => {
+  const h=await setup(), overview=homeOverview(h), calls=[];
+  const keys=['projectDueReview','undatedReceipt','undatedPayable'];
+  const exact='9223372036854775807', stage='9223372036854775805';
+  let boardFails=false, detailFails=false;
+  h.intercept((url,request)=>{
+    if(!url.startsWith('/franchise/home'))return false;
+    if(url==='/franchise/home/team/focus')return false;
+    calls.push({url,data:request.data});
+    const {period}=request.data;
+    if(url==='/franchise/home') {
+      const metrics=Object.fromEntries(keys.map(key=>[key,{total:1,centsExact:exact}]));
+      cashSend(request,{period,role:'owner',metrics},boardFails?500:0);
+    } else if(url.endsWith('/record')) {
+      cashSend(request,{id:request.data.id,title:'授权原单',status:'OPEN',original_cents:1200,amount:1200,date:null});
+    } else {
+      const key=url.split('/').at(-1), expense=key==='undatedPayable';
+      cashSend(request,{period,page:1,pageSize:30,total:1,centsExact:'1200',monthly:false,rows:[{
+        id:expense?exact:stage,source_id:exact,stage_id:expense?null:stage,source_type:expense?'payable':'receivable',title:'本公司原单',
+        amount_cents:'1200',date:null,date_source:'UNDATED'}]},detailFails?503:0);
+    }
+    return true;
+  });
+  await overview.attach();
+  overview.component.changeMonth({detail:{value:'2026-11'}});await flush();
+  const template=path.resolve('miniprogram/components/home-overview/index.wxml');
+  for(const key of keys){
+    const card=flatten(render(template,{...overview.component.data,role:'owner'})).find(node=>node.attrs?.['data-key']===key);
+    assert.ok(card);assert.equal(overview.component.data.board.metrics[key].value,'92,233,720,368,547,758.07');
+    overview.component[card.attrs.bindtap]({currentTarget:{dataset:{key}}});await flush();
+    const ui=await h.runtime.currentPage(), detail=getCurrentPages().at(-1);
+    assert.equal(detail.data.period,'2026-11');
+    assert.match(await (await ui.$('view.record')).text(),/未约定财务到期日/);
+    detailFails=true;await detail.load();assert.equal(detail.data.stale,true);
+    detailFails=false;
+    await (await ui.$('button[bindtap="open"]')).tap();await flush();
+    assert.deepEqual(calls.at(-1),{url:'/franchise/home/metrics/'+key+'/record',data:{role:'owner',period:'2026-11',
+      type:key==='undatedPayable'?'payable':'receivable',id:key==='undatedPayable'?exact:stage}});
+    await h.runtime.callWxMethod('navigateBack',{});await h.runtime.callWxMethod('navigateBack',{});
+  }
+  boardFails=true;await overview.component.load();assert.ok(overview.component.data.lastSuccess);
+  overview.component.changeMonth({detail:{value:'2026-12'}});await flush();
+  assert.equal(overview.component.data.lastSuccess,'');assert.equal(overview.component.data.board.metrics.undatedReceipt.value,'—');
+});
+
 if (process.env.LEDGER_PAIR_HTTP_FIXTURE) test('重放固定 Java MockMvc 业务响应到老板资金、归属、原定金和当前核算', async t => {
   const fs = require('node:fs'), { createHash } = require('node:crypto');
   const bytes = fs.readFileSync(process.env.LEDGER_PAIR_HTTP_FIXTURE), fixture = JSON.parse(bytes);
@@ -396,16 +441,24 @@ if (process.env.LEDGER_PAIR_HTTP_FIXTURE) test('重放固定 Java MockMvc 业务
       && [...entry.url.searchParams].every(([key, value]) => String(query[key]) === value)
       && Object.keys(query).length === [...entry.url.searchParams].length);
     if (hit) {
-      matched.add(hit.path);
+      matched.add(hit.phase + ' ' + hit.path);
       request.success({statusCode: hit.status, data: hit.envelope});
     } else if (url.endsWith('/snapshots')) {
       cashSend(request, { total: 0, list: [], pageNo: 1, pageSize: 20 });
     } else cashSend(request, null, 503);
     return true;
   });
-  const projectKey = 'project:' + fixture.projectId;
-  await h.runtime.callWxMethod('navigateTo', { url: '/pages/admin/cash-ledger/index?period=2026-11' }); await flush();
+  const projectKey = 'project:' + fixture.projectId, overview = homeOverview(h);
+  await overview.attach();
+  overview.component.changeMonth({ detail: { value: '2026-11' } });
+  overview.component.switchTab({ currentTarget: { dataset: { tab: 'ledger' } } });
+  const template = path.resolve('miniprogram/components/home-overview/index.wxml');
+  const cashLink = flatten(render(template, { ...overview.component.data, role: 'owner' })).find(node => node.attrs?.bindtap === 'openCashLedger');
+  assert.ok(cashLink);
+  overview.component[cashLink.attrs.bindtap](); await flush();
   const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
+  assert.equal(ui.path, 'pages/admin/cash-ledger/index');
+  if (find('/cash-entries', params => params.get('groupKey') === 'ALL')) assert.equal(page.data.total, 5);
   assert.equal(page.data.overview.month[0].value, '¥10,000.00');
   assert.equal(page.data.overview.month.find(item => item.key==='contractNetReceiptsCents').value, '¥35,000.00');
   assert.equal(page.data.overview.groups.find(group => group.key === projectKey).metrics[0].value, '¥15,000.00');
@@ -433,9 +486,15 @@ if (process.env.LEDGER_PAIR_HTTP_FIXTURE) test('重放固定 Java MockMvc 业务
   assert.equal(page.data.overview.throughToday[0].value, '¥9,905.10');
   const hasFirst = find('/cash-entries', params => params.get('groupKey') === 'unassigned' && params.get('pageNo') === '1');
   if (hasFirst) {
+    await (await ui.$('button[bindtap="group"][data-key="ALL"]')).tap();
+    assert.equal(page.data.total, 516);
     await (await ui.$('button[bindtap="group"][data-key="unassigned"]')).tap();
-    while (page.data.more && !page.data.rowError) await page.more();
+    while (page.data.more && !page.data.rowError) await (await ui.$('button[bindtap="more"]')).tap();
+    assert.equal(page.pageNo, 17);
+    assert.equal(page.data.total, 510);
     assert.equal(page.data.rows.length, 510);
+    assert.equal(new Set(page.data.rows.map(row => row.key)).size, 510);
+    assert.equal(page.data.overview.month[0].value, '¥10,105.10');
   } else {
     t.diagnostic('Only the last unassigned page was recorded. Sequential loading is verified in the 541-row Page/WXML simulation.');
     const last = find('/cash-entries', params => params.get('groupKey') === 'unassigned' && params.get('pageNo') === '17');
@@ -444,7 +503,76 @@ if (process.env.LEDGER_PAIR_HTTP_FIXTURE) test('重放固定 Java MockMvc 业务
   await page.month({ detail: { value: '2026-12' } });
   assert.equal(page.data.overview.month[0].value, '¥-200.00');
   assert.equal(page.data.rows[0].refundOrigin, fixture.receiptId);
-  assert(matched.has('/franchise/finance/workbench/cash-overview?period=2026-12'));
+  assert(matched.has(phaseLater + ' /franchise/finance/workbench/cash-overview?period=2026-12'));
+  if (hasFirst) {
+    assert.equal(matched.size, parsed.length);
+    t.diagnostic(matched.size + ' captured HTTP exchanges, 17 unassigned pages and 510 distinct cash originals.');
+  }
+});
+
+if (process.env.LEDGER_PAIR_PLAN_FIXTURE) test('重放固定后端老板合同响应并核验长编号边界', async t => {
+  const bytes=require('node:fs').readFileSync(process.env.LEDGER_PAIR_PLAN_FIXTURE), fixture=JSON.parse(bytes);
+  assert.equal(fixture.backendSha,process.env.LEDGER_PAIR_BACKEND_SHA||fixture.backendSha);
+  t.diagnostic('Backend '+fixture.backendSha+', contract SHA-256 '+require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
+  for (const role of ['boss','owner']) {
+    const entry=fixture.http.find(row=>row.role===role&&row.method==='GET');
+    assert.equal(entry.status,200);
+    const envelope=typeof entry.body==='string'?JSON.parse(entry.body):entry.body;
+    assert.equal(envelope.code,0);
+    const contractId=entry.path.match(/\/contracts\/(\d+)\/payment-plan$/)[1], contract=envelope.data.contract;
+    const h=await setup({},'home',role);
+    h.auth.savePosts([{...h.post,orgId:String(contract.companyId)}]);
+    h.intercept((url,request)=>{
+      if(url!==entry.path)return false;
+      request.success({statusCode:entry.status,data:envelope});return true;
+    });
+    await h.runtime.callWxMethod('navigateTo',{url:'/pages/workflow/payment-plan/read?contractId='+contractId});await flush();
+    const page=getCurrentPages().at(-1), ui=await h.runtime.currentPage();
+    assert.equal(ui.path,'pages/workflow/payment-plan/read');
+    assert.equal(await ui.$('[bindtap="startEdit"]'),null);
+    const ids=[contract.id,contract.customerId,contract.assetId,...envelope.data.stages.map(row=>row.stageId??row.id)];
+    if(ids.some(id=>typeof id==='number'&&!Number.isSafeInteger(id))) {
+      assert.equal(page.data.record,null);
+      assert.match(page.data.error,/响应不匹配/);
+      t.diagnostic(role+': captured controller authorized GET; recorder encoded unsafe IDs as numbers and the client rejected them.');
+    } else {
+      assert.equal(page.data.record.id,contractId);
+      assert.ok(page.data.record.rows.length);
+      assert.equal(page.data.record.assetId,contract.assetId||'');
+      assert.deepEqual(page.data.record.rows.map(row=>row.stageId),envelope.data.stages.map(row=>row.stageId??row.id));
+    }
+  }
+});
+
+if(process.env.LEDGER_PAIR_CHANNEL_FIXTURE)test('重放固定后端渠道和三类原单到老板业务正常入口',async t=>{
+  const bytes=require('node:fs').readFileSync(process.env.LEDGER_PAIR_CHANNEL_FIXTURE), fixture=JSON.parse(bytes);
+  assert.equal(fixture.backendSha,process.env.LEDGER_PAIR_BACKEND_SHA||fixture.backendSha);
+  t.diagnostic('Backend '+fixture.backendSha+', channel SHA-256 '+require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
+  const h=await setup({},'department','boss');
+  h.intercept((url,request)=>{
+    if(!url.startsWith('/franchise/performance/dashboard/channel-journey'))return false;
+    const hit=fixture.http.find(item=>{
+      const target=new URL(item.path,'https://fixture.invalid');
+      return target.pathname===url&&[...target.searchParams].every(([key,value])=>value===String(request.data[key]));
+    });
+    assert.ok(hit,'uncaptured route '+url);
+    request.success({statusCode:hit.status,data:typeof hit.body==='string'?JSON.parse(hit.body):hit.body});
+    return true;
+  });
+  await h.page.month({detail:{value:'2026-11'}});
+  const department=await h.runtime.currentPage();
+  await (await department.$('button[bindtap="openChannels"]')).tap();await flush();
+  const page=getCurrentPages().at(-1),ui=await h.runtime.currentPage();
+  assert.equal(page.data.total,7);
+  assert.ok(page.data.rows.some(row=>row.status==='重复线索关系'));
+  assert.ok(page.data.rows.some(row=>row.status==='待补关联'));
+  for(const key of ['lead:102','visit:12','introduction:10']){
+    await (await ui.$('button[bindtap="loadOriginal"][data-key="'+key+'"]')).tap();
+    assert.equal(page.data.selected,key);assert.ok(page.data.sourceInfo);assert.equal(page.data.sourceError,'');
+  }
+  await page.month({detail:{value:'2026-12'}});
+  assert.equal(page.data.total,2);
+  assert.ok(page.data.rows.every(row=>row.crossMonth&&row.receiptId&&row.cash.startsWith('-')));
 });
 test('老板和经营者首页只取实际消费的数据，指标及换月由现有概览组件读取', async () => {
   for(const role of ['boss','owner']) {
