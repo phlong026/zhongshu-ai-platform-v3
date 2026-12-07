@@ -1,0 +1,79 @@
+<template name="amounts">
+  <view class="cash-amounts">
+    <view wx:for="{{metrics}}" wx:key="key" class="cash-amount">
+      <text class="owner-muted">{{item.label}}</text><text>{{item.value}}</text>
+    </view>
+  </view>
+</template>
+<view class="owner-page">
+  <owner-header title="月度资金及归属" back/>
+  <view class="owner-content">
+    <view class="owner-period"><text class="owner-muted">金额单位　元</text><picker mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker></view>
+    <view wx:if="{{accessError}}" class="owner-error"><text>{{accessError}}</text><button class="owner-link" bindtap="reload">重新加载</button></view>
+    <block wx:else>
+      <view wx:if="{{overviewError}}" class="owner-error" aria-live="polite"><text>{{overview?'更新失败，以下为上次数据。':'资金汇总暂无法读取。'}}{{overviewError}}</text><button class="owner-link" bindtap="loadOverview">重试汇总</button></view>
+      <text wx:if="{{overviewLoading}}" class="owner-muted">正在更新资金汇总…</text>
+      <text wx:if="{{lastSuccess}}" class="owner-muted cash-status">汇总最后成功 {{lastSuccess}}（北京时间）</text>
+      <block wx:if="{{overview}}">
+        <view class="owner-card"><view class="owner-heading"><text>所选月实际发生</text><text class="owner-muted">{{period}}</text></view><template is="amounts" data="{{metrics:overview.month}}"/></view>
+        <view class="owner-card"><view class="owner-heading"><text>截至所选月末 · 累计现金</text></view><text wx:if="{{overview.monthOpen}}" class="owner-muted">所选月进行中，实际收付累计至 {{overview.asOf}}</text><template wx:if="{{overview.throughMonthEnd}}" is="amounts" data="{{metrics:overview.throughMonthEnd}}"/><text wx:else class="owner-muted">月末累计暂不可用</text></view>
+        <view class="owner-card"><view class="owner-heading"><text>当前 · 累计现金</text><text class="owner-muted">{{overview.asOf}}</text></view><template wx:if="{{overview.throughToday}}" is="amounts" data="{{metrics:overview.throughToday}}"/><text wx:else class="owner-muted">当前累计暂不可用</text></view>
+        <view class="owner-card"><view class="owner-heading"><text>银行余额与公司利润</text></view><text class="owner-muted">银行余额 {{overview.bankBalance}} · {{overview.bankSource}}</text><text class="owner-muted">公司利润 {{overview.companyProfit}} · {{overview.profitSource}}</text></view>
+        <view class="owner-card">
+          <view class="owner-heading"><text>所选月资金归属</text><button class="owner-link" data-key="ALL" bindtap="group">全部明细 ›</button></view>
+          <view wx:for="{{overview.groups}}" wx:key="key" class="cash-group">
+            <view class="owner-heading"><text>{{item.label}}</text><text class="owner-muted">{{item.kind}}</text></view>
+            <template is="amounts" data="{{metrics:item.metrics}}"/>
+            <view class="cash-actions">
+              <button class="owner-link" data-key="{{item.key}}" bindtap="group">{{groupKey===item.key?'已选同月明细':'查看同月明细'}} ›</button>
+              <button wx:if="{{item.projectId}}" class="owner-link" data-key="{{item.key}}" bindtap="openProject">工程项目 ›</button>
+              <button wx:if="{{item.projectId}}" class="owner-link" data-key="{{item.key}}" data-action="ledger" bindtap="openProject">项目原账 ›</button>
+              <button wx:if="{{item.projectId}}" class="owner-link" data-key="{{item.key}}" data-action="accounting" bindtap="openProject">当前项目核算 ›</button>
+            </view>
+          </view>
+          <view wx:if="{{!overview.groups.length}}" class="owner-empty">所选月无有效收付记录</view>
+        </view>
+        <view wx:if="{{overview.undated}}" class="owner-card"><view class="owner-heading"><text>实际日期待补</text><text class="owner-muted">{{overview.undated.count}} 条</text></view><template is="amounts" data="{{metrics:overview.undated.metrics}}"/><button class="owner-link" data-key="UNDATED" bindtap="group">查看无日期原单 ›</button></view>
+      </block>
+      <view class="owner-card" id="cash-entries">
+        <view class="owner-heading"><text>{{groupKey==='ALL'?'全部同月明细':groupKey==='UNDATED'?'实际日期待补明细':'所选归属明细'}}</text><text wx:if="{{rowsReady}}" class="owner-muted">{{total}} 条</text></view>
+        <view wx:if="{{rowError}}" class="owner-error"><text>{{rowError}}</text><text wx:if="{{rowsLastSuccess}}" class="owner-muted">最近成功读取 {{rowsLastSuccess}}</text><button class="owner-link" bindtap="retryRows">重试明细</button></view>
+        <view wx:for="{{rows}}" wx:key="key" class="cash-record">
+          <button class="owner-row" data-key="{{item.key}}" bindtap="select"><view class="owner-grow"><text class="owner-name">{{item.name||item.title}}</text><text class="owner-muted">{{item.title}} · {{item.category}} · {{item.date||'实际日期待核'}}</text></view><text>{{item.amount}} ›</text></button>
+          <view wx:if="{{selected.key===item.key}}" class="cash-record-detail">
+            <text class="owner-muted">原单 {{item.id}} · {{item.date?'计入净现金':'待补日期金额'}} {{item.cash}}</text>
+            <text wx:if="{{item.unassigned||overview.groupTypes[item.groupKey]==='UNASSIGNED'}}" class="owner-muted">用途或归属待核对</text>
+            <text wx:if="{{item.expenseCategory}}" class="owner-muted">登记分类 {{item.expenseCategory}}</text>
+            <text wx:if="{{item.missingEvidence}}" class="owner-muted">交易号或凭据待补齐</text>
+            <text wx:if="{{item.projectId}}" class="owner-muted">项目 {{item.projectId}}</text>
+            <text wx:if="{{item.bookId}}" class="owner-muted">前期账 {{item.bookId}}</text>
+            <text wx:if="{{item.contractId}}" class="owner-muted">合同 {{item.contractId}}{{item.stageId?' · 期次 '+item.stageId:''}}</text>
+            <text wx:if="{{item.allocationText}}" class="owner-muted">{{item.allocationText}} · 按原单实际日期计入</text>
+            <text wx:if="{{item.refundOrigin}}" class="owner-muted">{{item.refundOriginLabel}} {{item.refundOrigin}}</text>
+            <text wx:if="{{item.payableId}}" class="owner-muted">应付原单 {{item.payableId}}</text>
+            <view class="cash-actions">
+              <button wx:if="{{item.originalUrl}}" class="owner-link" data-action="originalUrl" bindtap="openSource">财务原单 ›</button>
+              <button wx:if="{{item.contractUrl}}" class="owner-link" data-action="contractUrl" bindtap="openSource">合同约定 ›</button>
+              <button wx:if="{{item.assignmentUrl}}" class="owner-link" data-action="assignmentUrl" bindtap="openSource">核对费用归属 ›</button>
+              <button wx:if="{{item.collectionUrl}}" class="owner-link" data-action="collectionUrl" bindtap="openSource">工程收款原单 ›</button>
+              <button wx:if="{{item.voucherId}}" class="owner-link" bindtap="voucher">查看凭据 ›</button>
+              <button class="owner-link" bindtap="loadRevisions" disabled="{{revisionLoading}}">{{revisionLoading?'正在核对原单…':item.revisionVersion?'查看收款修订 V'+item.revisionVersion+' ›':'核对原单 ›'}}</button>
+            </view>
+            <text wx:if="{{revisionError}}" class="owner-error">{{revisionError}}</text>
+            <text wx:if="{{recordVerified}}" class="owner-muted">已核对授权原单 {{item.id}}</text>
+            <view wx:for="{{revisions}}" wx:for-item="revision" wx:key="version" class="cash-record-detail">
+              <text class="owner-name">修订 V{{revision.version}} {{revision.changedAt}}</text>
+              <text class="owner-muted">实际日期 {{revision.beforeDate||'未记录'}} → {{revision.afterDate||'未记录'}}</text>
+              <text class="owner-muted">金额 {{revision.beforeAmount}} → {{revision.afterAmount}}</text>
+              <text class="owner-muted">期次 {{revision.beforeStage||'未记录'}} → {{revision.afterStage||'未记录'}}</text>
+            </view>
+            <text wx:if="{{item.revisionVersion&&revisions&&!revisions.length&&!revisionLoading}}" class="owner-muted">当前无可读取的修订历史</text>
+          </view>
+        </view>
+        <text wx:if="{{rowsLoading}}" class="owner-muted">正在读取同月明细…</text>
+        <view wx:elif="{{rowsReady&&!rows.length&&!rowError}}" class="owner-empty">{{groupKey==='UNDATED'?'当前无日期待补记录':'所选月无有效记录'}}</view>
+        <button wx:if="{{more&&!rowsLoading&&!rowError}}" class="owner-outline cash-more" bindtap="more">加载更多</button>
+      </view>
+    </block>
+  </view>
+</view>

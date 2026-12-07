@@ -63,7 +63,7 @@ test('分字符串精确展示，不能把现金结余作为项目毛利或缺�
 test('真实页面展示现金、毛利和口径，并有原账与确认记录入口', async () => {
   const env = await setup(), page = await env.open(), text = env.text(page);
   assert.equal(page.data.ready, true); assert.match(text, /30,000\.00/); assert.match(text, /20,000\.00/);
-  assert.match(text, /现金结余不表示项目利润/); assert.match(text, /核算确认记录/);
+  assert.match(text, /累计项目净现金/); assert.match(text, /当前累计项目净收款减公司净付款/); assert.match(text, /核算确认记录/);
   assert.equal(env.requests.find(row => row.route === base).request.header['X-Post-Id'], '42');
   assert.equal(env.requests.find(row => row.route === base).request.header['tenant-id'], '1');
 });
@@ -74,7 +74,7 @@ test('项目待付款使用后端金额，历史版本独立保留，旧版本�
   const page = await env.open(), text = env.text(page);
   assert.equal(page.data.row.metrics.find(row => row.key === 'payableOutstandingCents')?.value, '12,345.00');
   assert.deepEqual(page.data.history.map(row => row.outstandingText), ['5.01', '—']);
-  assert.match(text, /项目待付款/);
+  assert.match(text, /正式应付待付/);
   assert.match(text, /12,345\.00/);
   assert.match(text, /5\.01/);
   assert.match(text, /当时待付款[^¥]*¥\s*—/);

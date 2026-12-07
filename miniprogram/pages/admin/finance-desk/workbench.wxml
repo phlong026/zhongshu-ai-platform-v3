@@ -1,5 +1,6 @@
 <import src="./project-books.wxml"/>
 <wxs src="./picker.wxs" module="fp"/>
+<import src="./expense-review.wxml"/>
 <template name="workbench">
  <view wx:if="{{!wbForm&&!registerType&&collectionDeclarations.length&&(view==='flows'||view==='reimbursements')}}" class="fin-card"><text class="fin-title">业主到账待核实</text><view wx:for="{{collectionDeclarations}}" wx:key="id" class="fin-flow-row"><text>合同 {{item.contract_id}} · {{item.stage}}</text><text class="fin-amount">¥{{item.amount}}</text><text class="fin-muted">{{item.received_date}} · {{item.transaction_no}}</text><button class="fin-outline" disabled="{{wbBusy}}" data-id="{{item.id}}" bindtap="openJourneyDeclaration">核实实际到账</button><button class="fin-text" data-id="{{item.id}}" bindtap="returnCollectionDeclaration">退回补充</button></view></view>
  <view wx:if="{{view==='flows'&&!wbForm&&!registerType&&financialStages.length}}" class="fin-card"><text class="fin-title">合同应收及尾款</text><view wx:for="{{financialStages}}" wx:key="id" class="fin-flow-row"><text>{{item.label}}</text><button class="fin-text" data-id="{{item.contract_id}}" bindtap="openContractChange">登记已确认的合同变更</button><button class="fin-text" data-id="{{item.id}}" bindtap="openReceiptAllocation">抵扣已有定金／预收款</button></view></view>
@@ -49,6 +50,6 @@
    <view class="fin-form-row"><text>流水号（选填）</text><input cursor-spacing="24" class="fin-input" data-field="transactionNo" value="{{wbForm.transactionNo}}" bindinput="wbInput" disabled="{{wbBusy||paymentPending}}"/></view>
    <button class="fin-text" bindtap="wbVoucher" disabled="{{wbBusy||paymentPending}}">{{wbForm.voucherName||'添加凭据'}}</button>
   </block>
-  <button wx:if="{{wbForm.type==='supplement'}}" class="fin-text" bindtap="wbVoucher" disabled="{{wbBusy||paymentPending}}">{{wbForm.voucherName||'选择补充凭据'}}</button><text wx:if="{{wbError}}" class="fin-error">{{wbError}}</text><button class="fin-primary" bindtap="submitWorkbench" loading="{{wbBusy}}" disabled="{{wbBusy||paymentPending}}">{{wbForm.type==='payment'||wbForm.type==='expense'?'登记付款':'保存登记'}}</button>
+  <button wx:if="{{wbForm.type==='supplement'}}" class="fin-text" bindtap="wbVoucher" disabled="{{wbBusy||paymentPending}}">{{wbForm.voucherName||'选择补充凭据'}}</button><template is="expenseReview" data="{{expenseReview,wbBusy,paymentPending}}"/><text wx:if="{{wbError}}" class="fin-error">{{wbError}}</text><button class="fin-primary" bindtap="submitWorkbench" loading="{{wbBusy}}" disabled="{{wbBusy||paymentPending}}">{{expenseReview?'确认登记独立费用':wbForm.type==='payment'||wbForm.type==='expense'?'登记付款':'保存登记'}}</button>
  </view>
 </template>

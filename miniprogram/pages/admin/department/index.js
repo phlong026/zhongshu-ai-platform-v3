@@ -4,14 +4,14 @@ const Home=require('../../../utils/home-metrics');
 const nav=require('../../../utils/page-navigation');
 const sections={
   business:['signed','customerNet','newCustomers','visits','budgets','handover'],
-  engineering:['building','delivered','overdueNodes','rectifications','materials']
+  engineering:['building','delivered','overdueNodes','rectifications','materials','attention']
 };
-const labels={signed:'本月签约',customerNet:'客户净回款',newCustomers:'新增客户',building:'在建工程',rectifications:'待整改复验'};
+const labels={signed:'所选月签约',customerNet:'合同净回款',newCustomers:'所选月新增',building:'当前在建',delivered:'所选月交付',rectifications:'待整改复验'};
 const kinds={business:[['customers','名下客户'],['followups','待跟进'],['visitCustomers','本月接待客户']],engineering:[['projects','主责在建'],['pending','待处理事项']]};
 const stateNames={PENDING_START:'待开工',IN_PROGRESS:'在建',READY_DELIVER:'待交付'};
-const emptyView=()=>({viewReady:false,nickname:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
+const emptyView=()=>({viewReady:false,lastSuccess:'',nickname:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
 const scopeOf=page=>{const p=auth.currentApiPost()||{};return JSON.stringify([http.sessionGeneration(),http.currentUserId(),http.tenantId(),p.tenantId,p.orgId,p.postId,p.roleCode,p.orgType,page.data.period]);};
-const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(c=>[401,403].includes(Number(c)));
+const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(c=>[401,403,1103000002].includes(Number(c)));
 Page({
   data:{area:'business',period:'',members:[],focus:[],large:[],small:[],more:false,expanded:false,selected:null,records:[],error:'',busy:false,refreshing:false},
   onLoad(o){this.setData({area:o.area==='engineering'?'engineering':'business',period:Home.currentPeriod()});},
@@ -19,7 +19,7 @@ Page({
   onHide(){this.__resumeMember=!!this.data.selected;this.version=(this.version||0)+1;this.__flight=null;this.setData({focusBusy:false,memberBusy:false});},onUnload(){this.onHide();},
   clearView(error){this.__views={};this.__readyArea='';this.__memberReady='';this.__resumeMember=false;this.__flight=null;this.version=(this.version||0)+1;this.memberRequest=(this.memberRequest||0)+1;this.setData({...emptyView(),busy:false,refreshing:false,error});},
   currentView(version,scope){if(version!==this.version)return false;if(scope===scopeOf(this)&&http.token())return true;this.clearView('身份已变化，请重新加载');return false;},
-  rememberView(){if(this.__readyArea!==this.data.area)return;const saved={focusPage:this.focusPage};for(const key of ['viewReady','nickname','large','small','members','focus','focusTotal','focusMore'])saved[key]=this.data[key];this.__views[this.data.area]=saved;},
+  rememberView(){if(this.__readyArea!==this.data.area)return;const saved={focusPage:this.focusPage};for(const key of ['viewReady','lastSuccess','nickname','large','small','members','focus','focusTotal','focusMore'])saved[key]=this.data[key];this.__views[this.data.area]=saved;},
   switchWorkspaceTab(tab){
     const area=tab.key==='owner-business'?'business':tab.key==='owner-engineering'?'engineering':'';
     const post=auth.currentApiPost();
@@ -48,7 +48,8 @@ Page({
       while(focus.more&&page<lastFocusPage){focus=await Home.teamFocus(area,period,++page);if(!current())return;rows=rows.concat(focus.rows);}
       const metrics=sections[area].map(key=>{const metric=Home.metric(key,home.metrics[key],'owner');return {...metric,label:labels[key]||metric.label,unit:['budgets','handover'].includes(key)?'单':metric.unit};});
       this.focusPage=page;this.__readyArea=area;
-      this.setData({viewReady:true,large:metrics.slice(0,2),small:metrics.slice(2),members,focus:this.decorate(rows),focusTotal:first.total,focusMore:focus.more,busy:false,refreshing:false});this.rememberView();
+      const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
+      this.setData({viewReady:true,lastSuccess,large:metrics.slice(0,2),small:metrics.slice(2),members,focus:this.decorate(rows),focusTotal:first.total,focusMore:focus.more,busy:false,refreshing:false});this.rememberView();
       const selected=this.data.selected&&members.find(row=>String(row.id)===String(this.data.selected.id));
       if(this.data.selected&&!selected)this.closeMember();
       else if(selected){this.setData({selected});if(this.__resumeMember&&!this.data.memberBusy)this.memberRows(false);}
@@ -65,8 +66,9 @@ Page({
       return {...row,note:stateNames[row.note]||row.note,stage:next>=0?nodes[next].name:'',stages};
     });
   },
-  month(e){this.setData({period:e.detail.value});this.reload();},
+  month(e){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(e.detail.value)||e.detail.value===this.data.period)return;this.setData({period:e.detail.value});return this.reload();},
   metric(e){nav.open(Home.detailUrl('owner',e.currentTarget.dataset.key,this.data.period));},
+  openChannels(){if(this.data.area==='business'&&this.__scope===scopeOf(this)&&http.token())nav.open('/pages/admin/department/channel?period='+encodeURIComponent(this.data.period));},
   toggleTeam(){this.setData({teamOpen:true,selected:null});},
   showMember(e){const m=this.data.members.find(v=>v.id===e.currentTarget.dataset.id);if(!m)return;this.setData({selected:m,filters:kinds[this.data.area],kind:kinds[this.data.area][0][0]});this.memberRows(false);},
   selectKind(e){this.setData({kind:e.currentTarget.dataset.kind});this.memberRows(false);},

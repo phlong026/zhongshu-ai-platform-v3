@@ -2,6 +2,7 @@ const http=require('../../api/http');
 const Home=require('../../utils/home-metrics');
 const apiScope=require('../../utils/api-scope');
 const {day}=require('../../utils/finance-date');
+const financialAmount=value=>value==null||value===''?'—':Home.money(value,false).value;
 const amount=value=>value!=null&&value!==''&&Number.isSafeInteger(Number(value))&&Number(value)>=0?'¥'+Home.money(Number(value),false).value:'未记录';
 function budgetRecord(detail,customerId,id,version){
   const scheme=(detail?.schemes||[]).find(s=>String(s.id)===id);
@@ -38,7 +39,7 @@ Page({
         return;
       }
       const row=await http.get('/franchise/home/metrics/'+encodeURIComponent(metric)+'/record',{role,period,type,id});
-      if(alive())this.setData({row:{...row,status:({SIGNED:'已签署',SIGN_AFTER:'签约后收款',BASE_DONE:'基础完成款',CAP_DONE:'封顶款'})[row.status]||row.status,original:Home.money(Number(row.original_cents),false).value,metricAmount:Home.money(Number(row.amount),false).value},title:({contract:'施工合同原单',receivable:'合同应收期次',receipt:'收款原单',payment:'付款原单',refund:'退款原单',payable:'应付原单',reimbursement:'报销原单'})[type]});
+      if(alive())this.setData({row:{...row,status:({SIGNED:'已签署',SIGN_AFTER:'签约后收款',BASE_DONE:'基础完成款',CAP_DONE:'封顶款'})[row.status]||row.status,original:financialAmount(row.original_cents),metricAmount:financialAmount(row.amount_cents??row.amount)},title:({contract:'施工合同原单',receivable:'合同应收期次',receipt:'收款原单',payment:'付款原单',refund:'退款原单',payable:'应付原单',reimbursement:'报销原单'})[type]});
     }catch(e){if(alive())this.setData({error:e.msg||e.message||'原单加载失败'});}
   }
 });

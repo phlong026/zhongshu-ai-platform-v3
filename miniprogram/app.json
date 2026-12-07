@@ -18,6 +18,7 @@
       "name": "business-workflow",
       "pages": [
         "payment-plan/index",
+        "payment-plan/read",
         "commission/index",
         "quote-export/index",
         "explore/index",
@@ -62,6 +63,7 @@
         "home/index",
         "finance/index",
         "department/index",
+        "department/channel",
         "performance/index",
         "tasks/index",
         "tasks/cycle",
@@ -69,6 +71,7 @@
         "profile/index",
         "detail/index",
         "finance-desk/index",
+        "cash-ledger/index",
         "accounting/index",
         "payroll/index",
         "operations/index",

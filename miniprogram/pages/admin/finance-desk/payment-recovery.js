@@ -46,7 +46,7 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
     page.registerIdem = null;
     page.setData({ registerType: '', registerForm: {}, registerBusy: false, paymentPending: false,
       paymentRetry: false, registerError: '', paymentNotice: kind(entry).label + '已登记，单号 ' + id });
-    if (workbenchForm(entry)) page.setData({ wbForm: null, wbError: '' });
+    if (workbenchForm(entry)) page.setData({ wbForm: null, wbError: '', expenseReview: null });
     if (entry.type === 'receipt-correction') page.setData({ revisionForm: null, revisionBusy: false });
     page.financeEntrySaved?.(workbench(entry) ? entry.body.type : stageCollection(entry) ? 'receipt' : payroll(entry) ? 'expense' : entry.type || 'payment', entry.form, result);
     page.loadPlatformFinance(true);
@@ -60,6 +60,11 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
     if (!current(key, entry)) return;
     remove(key);
     page.registerIdem = null;
+    if (entry.reviewCandidates && page.showExpenseReview) {
+      page.setData({ registerBusy: false, paymentPending: false, paymentRetry: false, registerError: '', paymentNotice: '' });
+      try { return page.showExpenseReview(entry.body, entry.idem, entry.form, entry.reviewCandidates); }
+      catch (error) { return page.setData({ wbError: error.message }); }
+    }
     page.setData({ ...(workbenchForm(entry) ? { wbError: entry.rejection } : {}), registerBusy: false, paymentPending: false, paymentRetry: false,
       registerError: entry.rejection, paymentNotice: entry.rejection });
   };
@@ -79,8 +84,11 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
       const code = Number(err.code);
       if ((code >= 1000000000 && code < 2000000000) || code === 400 || code === 422 || payroll(entry) && code === 409) {
         entry.rejection = PF.errorMessage(err);
+        if (workbench(entry) && code === 1102000051 && require('./expense-review').duplicate(err)) {
+          entry.reviewCandidates = err.data.candidates;
+        }
         wx.setStorageSync?.(key, { type: entry.type, body: entry.body, idem: entry.idem,
-          form: entry.form, rejection: entry.rejection });
+          form: entry.form, rejection: entry.rejection, reviewCandidates: entry.reviewCandidates });
       }
     }).finally(() => {
       entry.flight = null;

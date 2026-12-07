@@ -202,8 +202,9 @@ Page({
    if(view==='node')SiteRecord.enter(this,http);
    try{
     // 费用视图并行预拉清单（失败不阻断详情渲染，清单区显示空）
+    const expenseId=view==='expenses'&&String(this.entry?.expenseId||''), receiptId=view==='payments'&&String(this.entry?.receiptId||'');
     const expensePull=this.data.view==='expenses'
-      ? require('../../../api/franchise/engineering').materials.expenseList(this.id).catch(()=>null)
+      ? require('../../../api/franchise/engineering').materials.expenseList(this.id).catch(error=>{if(expenseId)throw error;return null;})
       : null;
     const api=require('../../../api/franchise/engineering');
     const cameraPull=view==='cameras'?api.cameras.list(id).then(rows=>({rows})).catch(e=>({rows:[],error:P.errorText(e)})):Promise.resolve({rows:[]});
@@ -227,7 +228,7 @@ Page({
     if(selected.nodeId)this.nodeId=selected.nodeId;
     this.planId=selected.planId||this.planId;this.stage=selected.stage||this.stage;
     if(selected.installmentId)this.installmentId=selected.installmentId;
-    const routeReadOnly=!!(this.data.routeNotice||selected.readOnly);
+    const routeReadOnly=!!(this.data.routeNotice||selected.readOnly||expenseId||receiptId);
     const archived=bundle.detail.status==='ARCHIVED'||!!bundle.detail.closure?.archivedAt;
     const engineering=['engineer','project-manager'].includes(apiRole);
     const writeRole=!routeReadOnly && apiPost.orgType==='store' && engineering && !!userId && granted('write') && (!archived || view==='expenses');
@@ -274,6 +275,14 @@ Page({
     }
     this.initialized=true;
     data.collections=(data.collections||[]).map(r=>({...r,canPreviewFile:ledgerRole,url:ledgerRole?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)):''}));
+    if(expenseId){
+      data.expenseRows=data.expenseRows.filter(row=>row.id===expenseId);
+      data.routeNotice=data.expenseRows.length?'工程费用原单 '+expenseId:'原工程费用无法核对，请返回上一页';
+    }
+    if(receiptId){
+      data.collections=data.collections.filter(row=>row.id===receiptId);
+      data.routeNotice=data.collections.length?'工程收款原单 '+receiptId:'原工程收款无法核对，请返回上一页';
+    }
     // 展示层只控制密度；完整记录、表单和命令仍使用原始数据。
     const rows=data.nodeRows||[],firstOpen=rows.findIndex(n=>n.status!=='已完成'),from=firstOpen<0?Math.max(0,rows.length-3):Math.min(firstOpen,Math.max(0,rows.length-3));
     data.nodeRows=rows.map((n,i)=>({...n,preview:i>=from&&i<from+3}));

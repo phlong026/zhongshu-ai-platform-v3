@@ -5,8 +5,11 @@
   <view class="section overview">
     <view class="head"><text>{{area==='business'?'业务概览':'工程概览'}}</text><picker mode="date" fields="month" value="{{period}}" bindchange="month" aria-label="选择统计月份"><view class="month zs-select-trigger zs-select-compact">{{period}}</view></picker></view>
     <view class="department-status" aria-live="polite"><button wx:if="{{error}}" class="link" bindtap="reload">{{error}} · 重试</button><text wx:else class="muted">{{busy||refreshing?'正在更新业务记录…':''}}</text></view>
+    <text wx:if="{{lastSuccess}}" class="muted">{{error?'显示上次数据 · ':''}}最后成功 {{lastSuccess}}</text>
+    <button wx:if="{{area==='business'}}" class="link" bindtap="openChannels">渠道线索与原单 ›</button>
     <view class="hero"><button wx:for="{{large}}" wx:key="key" id="k-{{item.key}}" data-key="{{item.key}}" bindtap="metric"><image class="hero-icon" src="./art/{{item.key}}.png" mode="aspectFit"/><view class="hero-copy"><view class="label">{{item.label}}<image class="arrow" src="/assets/creation-chevron.png"/></view><view class="big {{item.value.length>6?'long':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view></view></button></view>
-    <view class="tiles"><button wx:for="{{small}}" wx:key="key" id="k-{{item.key}}" data-key="{{item.key}}" bindtap="metric"><image class="tile-icon" src="./art/{{item.key}}.png" mode="aspectFit"/><view class="label">{{item.label}}<image class="arrow" src="/assets/creation-chevron.png"/></view><view class="value">{{item.value}}<text class="unit">{{item.unit}}</text></view></button></view>
+    <text wx:if="{{area==='engineering'&&small.length}}" class="muted">当前工程事项</text>
+    <view class="tiles"><button wx:for="{{small}}" wx:key="key" id="k-{{item.key}}" data-key="{{item.key}}" bindtap="metric"><image class="tile-icon" src="./art/{{item.key==='attention'?'overdueNodes':item.key}}.png" mode="aspectFit"/><view class="label">{{item.label}}<image class="arrow" src="/assets/creation-chevron.png"/></view><view class="value">{{item.value}}<text class="unit">{{item.unit}}</text></view></button></view>
   </view>
   <block wx:if="{{viewReady}}">
     <view class="section team"><view class="head"><text>{{area==='business'?'团队业务':'工程分工'}}</text><button class="link" bindtap="toggleTeam">共 {{members.length}} 人 ›</button></view>

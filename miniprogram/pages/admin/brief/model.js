@@ -198,13 +198,13 @@ function snapshotSection(input) {
 /** 指标卡六项（与 Web /fr/dashboard 同字段，金额按元展示） */
 function metricCards(operating, period) {
   const trend = Array.isArray(operating.trend) ? operating.trend : [];
-  const current = trend.find(row => String(row.period) === String(period)) || { incomeCents: 0, paidCents: 0, netCents: 0 };
+  const current = trend.find(row => String(row.period) === String(period)) || {};
   const totals = operating.totals || {};
   return [
-    { key: 'net', label: '当月净流入', value: centsText(current.netCents), sub: '实收 − 支出' },
-    { key: 'receivable', label: '应收余额', value: centsText(totals.receivableCents), sub: '工程分期未收' },
-    { key: 'payable', label: '应付余额', value: centsText(totals.payableOutstandingCents), sub: '未付应付' },
-    { key: 'collection', label: '回款率', value: percentText(totals.collectionRate), sub: '已收 ÷ 应收' },
+    { key: 'net', label: '所选月公司净现金', value: centsText(current.netCents), sub: '实际收付和退款' },
+    { key: 'receivable', label: '期末待收余额', value: centsText(totals.receivableCents), sub: '合同及旧工程约定未收' },
+    { key: 'payable', label: '期末应付余额', value: centsText(totals.payableOutstandingCents), sub: '未付应付' },
+    { key: 'collection', label: '期末合同回款率', value: percentText(totals.collectionRate), sub: '期次净实收 ÷ 期次约定总额' },
     { key: 'coverage', label: '资金覆盖', value: ratioText(totals.coverage), sub: '近6月净流入 ÷ 未付应付' },
     { key: 'net6', label: '近 6 月净流入', value: centsText(totals.net6MonthsCents), sub: '趋势合计' }
   ];

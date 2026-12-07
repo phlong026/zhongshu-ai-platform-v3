@@ -1,0 +1,21 @@
+<view class="plan-page">
+  <business-header title="合同与付款约定"/>
+  <view wx:if="{{!record}}" class="plan-empty"><text>{{loading?'正在核对合同原单…':error}}</text><button wx:if="{{!loading}}" class="plan-secondary" bindtap="load">重新加载</button></view>
+  <view wx:else class="plan-body">
+    <view class="plan-card plan-summary">
+      <view class="plan-heading"><text>{{record.name||'已签施工合同'}}</text><text class="plan-badge">只读原单</text></view>
+      <view class="plan-total">¥ {{record.total}}</view>
+      <text class="plan-muted" selectable>合同 {{record.id}} · {{record.date||'签约日期待核'}}</text>
+      <text wx:if="{{record.version}}" class="plan-muted">付款计划 V{{record.version}}</text>
+      <button wx:if="{{record.assetId}}" class="plan-link" bindtap="openFile">查看合同原件 ›</button><text wx:else class="plan-muted">合同原件待补</text>
+      <text wx:if="{{fileError}}" class="plan-error">{{fileError}}</text>
+    </view>
+    <text wx:if="{{record.stageMissing}}" class="plan-error">所选期次在当前合同版本中待核对</text>
+    <view wx:for="{{record.rows}}" wx:key="key" class="plan-card plan-stage">
+      <view class="plan-heading"><text>{{item.label}}</text><text>¥ {{item.amount}}</text></view>
+      <text class="plan-muted" selectable>期次 {{item.stageId}}{{item.stageId===stageId?' · 原单对应期次':''}}</text>
+      <text class="plan-muted">合同约定 {{item.triggerLabel}}{{item.dueDate?' · '+item.dueDate:' · 无固定日期'}}</text>
+    </view>
+    <text wx:if="{{!record.rows.length}}" class="plan-empty">当前无可读取的付款期次</text>
+  </view>
+</view>
