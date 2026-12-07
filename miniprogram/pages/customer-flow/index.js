@@ -59,8 +59,10 @@ Page({
     this._keyboardListener = event => this.setData({keyboardVisible:event.height > 0});
     wx.onKeyboardHeightChange?.(this._keyboardListener);
     // 小程序内路由开始时废弃选件，原生选择器临时隐藏页面时可继续等待结果。
-    this._slotPickerRoute = () => { this._slotPicker = null; };
-    wx.onBeforeAppRoute?.(this._slotPickerRoute);
+    if (typeof wx.onBeforeAppRoute === 'function' && typeof wx.offBeforeAppRoute === 'function') {
+      this._slotPickerRoute = () => { this._slotPicker = null; };
+      wx.onBeforeAppRoute(this._slotPickerRoute);
+    }
     // 从客户工作区的“暂缓 / 标记流失 / 恢复”进入：流程读回来后自动打开对应弹层。
     this.__entryStatus = ['lost', 'paused', 'resume'].includes(options.status) ? options.status : ''; this._drafts = {}; this._localFiles = {}; },
   onShow() {
@@ -86,6 +88,7 @@ Page({
     if (picker) {
       picker.waitForReturn = true;
       picker.resume = null;
+      if (!this._slotPickerRoute) picker.reselectOnReturn = true;
     }
     this._previewRequest = null; this._correctionRead = null; this._handoverRequest = null;
     this._request = null; this._historyRequest = null; this._quoteRequest = null;
@@ -678,7 +681,8 @@ Page({
         return;
       }
       if (!result.file && !result.error) { this._slotPicker = null; return; }
-      picker.result = result;
+      // 旧基础库无法证明隐藏后没有换页，仅保留提示，不保留文件。
+      picker.result = picker.reselectOnReturn ? { reselect: true } : result;
       return this.finishSlotPicker(picker);
     };
     const options = { count: 1,
@@ -700,6 +704,7 @@ Page({
       if (!this.data.error) this.setData({ error: '当前步骤已变化，请核对后重新选择文件' });
       return;
     }
+    if (picker.result.reselect) return this.setData({ error:'无法确认选件来自当前客户，请重新选择文件' });
     if (picker.result.file) return this.startUpload(picker.result.file, picker.slot);
     this.setData({ error: picker.photo ? '相册选图失败，请重新选择' : '微信会话选文件失败，请重新选择' });
   },

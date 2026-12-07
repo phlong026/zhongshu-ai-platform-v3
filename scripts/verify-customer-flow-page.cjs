@@ -124,6 +124,8 @@ function harness(options = {}) {
     offBeforeAppRoute: listener => { if (h.beforeRoute === listener) h.beforeRoute = null; },
     navigateTo: value => navigations.push(value), chooseMessageFile: value => h.filePicker = value,
     chooseMedia: value => h.mediaPicker = value, previewImage: value => h.preview = value, openDocument: value => h.preview = value };
+  if (options.routeMethods === 'none' || options.routeMethods === 'off-only') delete wx.onBeforeAppRoute;
+  if (options.routeMethods === 'none' || options.routeMethods === 'on-only') delete wx.offBeforeAppRoute;
   // 状态弹层模块由 Node 直接加载，不在页面 vm 里；让它看到同一份 wx 桩（小程序运行时 wx 是全局）。
   global.wx = wx;
   requires['./quote-originals'] = loadApi('miniprogram/pages/customer-flow/quote-originals.js', requires, {wx});
@@ -1881,6 +1883,65 @@ test('第06步离开客户时栈顶尚未切换，回到原页也不能复用迟
     assert.equal(h.requests.filter(request => request.method !== 'GET').length, 0);
     p.onUnload();
     assert.equal(h.beforeRoute, null);
+  }
+});
+
+test('第06步缺少成对路由监听时，返回原客户也不接收隐藏之前的选件', async () => {
+  for (const routeMethods of ['none', 'on-only', 'off-only']) {
+    for (const timing of ['away', 'refreshing', 'refreshed']) {
+      const uploads = [];
+      const h = harness({ step:'QUOTATION', routeMethods, upload:async pending => { uploads.push(pending); } });
+      const p = h.page;
+      h.pageStack = [p];
+      await h.open();
+      p.chooseSlotFile({ currentTarget:{ dataset:{ slot:'quoteFile' } } });
+      const deliver = () => h.filePicker.success({ tempFiles:[{ path:'/old.pdf' }] });
+      assert.equal(h.beforeRoute, undefined, '缺少解绑时不能留下全局监听');
+      p.onHide();
+      h.pageStack.push({ customerId:'43' });
+      if (timing === 'away') await deliver();
+      h.pageStack.pop();
+      const read = deferred();
+      h.overrides.get = () => read.promise;
+      const show = p.onShow();
+      if (timing === 'refreshing') await deliver();
+      assert.deepEqual(uploads, []);
+      read.resolve(copy(h.state));
+      await show;
+      if (timing === 'refreshed') await deliver();
+      assert.deepEqual(uploads, []);
+      assert.equal(p.data.form.fields.quoteFileAssetId, '');
+      assert.equal(h.requests.filter(request => request.method !== 'GET').length, 0);
+      if (timing !== 'away') assert.match(p.data.error, /当前客户.*重新选择/);
+    }
+  }
+});
+
+test('第06步兼容旧基础库同页相册、聊天文件和隐藏期间取消', async () => {
+  for (const photo of [true, false]) {
+    const uploads = [];
+    const h = harness({ step:'QUOTATION', routeMethods:'none', upload:async pending => {
+      uploads.push(pending.file.path);
+      return { assetId:'99', title:'合成文件', mimeType:photo ? 'image/png' : 'application/pdf' };
+    } });
+    const p = h.page, slot = photo ? 'designFile' : 'quoteFile';
+    h.pageStack = [p];
+    await h.open();
+    const pick = () => {
+      p[photo ? 'chooseSlotPhoto' : 'chooseSlotFile']({ currentTarget:{ dataset:{ slot } } });
+      return photo ? h.mediaPicker : h.filePicker;
+    };
+    const cancelled = pick();
+    p.onHide();
+    await p.onShow();
+    cancelled.fail({ errMsg:'choose:fail cancel' });
+    assert.equal(p.data.error, '');
+    const current = pick();
+    const selected = { tempFiles:[{ path:photo ? '/sample.png' : '/sample.pdf' }] };
+    await current.success(selected);
+    await current.success(selected);
+    assert.deepEqual(uploads, [selected.tempFiles[0].path]);
+    assert.equal(p.data.form.fields[slot+'AssetId'], '99');
   }
 });
 
