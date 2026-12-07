@@ -115,7 +115,29 @@ Page({
   const sessionAlive=http.sessionGuard(),generation=this.__profileGeneration||0,alive=()=>sessionAlive()&&generation===(this.__profileGeneration||0);
   wx.saveFile({tempFilePath:temp,success:f=>{if(!alive())return;try{A.mutate(s=>{s.profile.avatar=f.savedFilePath;});this.refresh();wx.showToast({title:'头像已保存到本机（登录后可同步到账号）',icon:'none'});}catch(e){this.fail('头像保存失败，请重试');}},fail:()=>{if(alive())this.fail('头像保存失败，请重新选择');}});
  },
- photo(e){const key=e.currentTarget.dataset.key||'photos',limit=key==='screenshots'?3:6;if((this.data.form[key]||[]).length>=limit)return this.fail('已达到图片数量上限');wx.chooseMedia({count:limit-(this.data.form[key]||[]).length,mediaType:['image'],success:r=>{Promise.all(r.tempFiles.map(f=>new Promise((resolve,reject)=>wx.saveFile({tempFilePath:f.tempFilePath,success:x=>resolve(x.savedFilePath),fail:reject})))).then(paths=>{this.setData({['form.'+key]:(this.data.form[key]||[]).concat(paths),error:''});if(this.data.view==='request')this.draft();}).catch(()=>this.fail('图片保存失败，请重新选择'));}});},
+ photo(e){
+  const key=e.currentTarget.dataset.key||'photos',limit=key==='screenshots'?3:6;
+  const count=limit-(this.data.form[key]||[]).length;
+  if(count<=0)return this.fail('已达到图片数量上限');
+  const view=this.data.view,actor=this.paymentActorKey,valid=http.sessionGuard();
+  const selections=this.__photoSelections||(this.__photoSelections={});
+  const selection=selections[key]={};
+  const current=()=>valid()&&this.__photoSelections===selections&&selections[key]===selection
+    &&view===this.data.view&&actor===this.paymentActorKey;
+  wx.chooseMedia({count,mediaType:['image'],success:async result=>{
+   if(!current()||!result.tempFiles?.length)return;
+   try{
+    const paths=await Promise.all(result.tempFiles.map(file=>new Promise((resolve,reject)=>{
+     wx.saveFile({tempFilePath:file.tempFilePath,success:res=>resolve(res.savedFilePath),fail:reject});
+    })));
+    if(!current())return;
+    this.setData({['form.'+key]:(this.data.form[key]||[]).concat(paths).slice(0,limit),error:''});
+    if(view==='request')this.draft();
+   }catch(error){if(current())this.fail('图片保存失败，请重新选择');}
+  },fail:error=>{
+   if(current()&&!/cancel/i.test(error?.errMsg||''))this.fail('照片选择失败，请检查相册或相机权限后重试');
+  }});
+ },
  removePhoto(e){const {key,index}=e.currentTarget.dataset;this.setData({['form.'+key]:this.data.form[key].filter((x,i)=>i!==Number(index))});if(this.data.view==='request')this.draft();},
  async saveProfile(){if(this.data.busy)return;const check=require('../../utils/platform-profile').normalizeNickname(this.data.form.name);if(!check.ok)return this.fail(check.error);
   const sessionAlive=http.sessionGuard(),generation=this.__profileGeneration||0,alive=()=>sessionAlive()&&generation===(this.__profileGeneration||0);
@@ -511,7 +533,7 @@ Page({
   return openApiHome(post);
  },
  onHide(){if(['profile','identity'].includes(this.data.view)&&(this.data.profileLoading||this.data.busy)&&http.token()){this.__profileNeedsRefresh=true;this.setData({profileLoading:false});}if(this.data.view==='messages'){this.__messagesGen=(this.__messagesGen||0)+1;require('./platform-messages-page').invalidateAction(this);}this.__policySeq=(this.__policySeq||0)+1;this.loginPolicyPromise=null;this.__profileGeneration=(this.__profileGeneration||0)+1;if(this.data.view==='profile')this.setData({busy:false});if(this.data.view==='login')this.cancelLoginFlow({clearSensitive:true});if(this.data.view==='api-members'){this.memberPageHidden=true;this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.resetHandoverPreview();this.resetHandoverSearch();this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({apiMembersBusy:false,staffAccountDelivery:null,apiStaffRows:[],memberRosterStatus:''});}},
- onUnload(){this.memberPageClosed=true;this.handoverActionSeq=(this.handoverActionSeq||0)+1;this.handoverDeferredOutcome=null;this.memberPageHidden=true;this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.resetHandoverPreview();this.resetHandoverSearch();if(this.data.view==='messages')require('./platform-messages-page').invalidateAction(this,false);this.__messagesGen=(this.__messagesGen||0)+1;this.__messagesFlight=null;this.__policySeq=(this.__policySeq||0)+1;this.loginPolicyPromise=null;this.__profileGeneration=(this.__profileGeneration||0)+1;this.cancelLoginFlow({clearSensitive:true});this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({apiMembersBusy:false,staffAccountDelivery:null});},
+ onUnload(){this.__photoSelections=null;this.memberPageClosed=true;this.handoverActionSeq=(this.handoverActionSeq||0)+1;this.handoverDeferredOutcome=null;this.memberPageHidden=true;this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.resetHandoverPreview();this.resetHandoverSearch();if(this.data.view==='messages')require('./platform-messages-page').invalidateAction(this,false);this.__messagesGen=(this.__messagesGen||0)+1;this.__messagesFlight=null;this.__policySeq=(this.__policySeq||0)+1;this.loginPolicyPromise=null;this.__profileGeneration=(this.__profileGeneration||0)+1;this.cancelLoginFlow({clearSensitive:true});this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({apiMembersBusy:false,staffAccountDelivery:null});},
  logout(){this.setData({modal:{type:'logout',title:'退出登录',text:'退出后保留本机已有记录，可重新登录查看。'}});},
  confirmModal(){const m=this.data.modal;if(!m)return;if(m.type==='logout'){try{A.mutate(s=>{A.logout(s);});wx.switchTab({url:'/pages/profile/index'});}catch(e){this.fail('退出失败，请重试');}return;}if(m.type==='lesson')return this.completeLesson();if(m.type==='demo'||m.type==='cancel'||m.type==='cancel-resolution')return this.perform(m.action);this.closeModal();},closeModal(){this.setData({modal:null,error:''});},
  notice(e){const key=e.currentTarget.dataset.key,texts={companies:'已加入公司：'+this.data.state.companies.map(x=>x.name).join('、')+'。',contact:'如需联系服务方，请在“帮助与反馈”提交问题。',faq:'常见问题：在“公司与工作身份”切换已授权角色；订单中的确认和接收由门店负责人办理。',quote:'该订单尚无正式报价记录，服务内容、费用和周期应在沟通后单独确认。',delete:'如需注销账号，请联系所在公司管理员或客服办理。',policy:'本页内容由运营主体发布，以正式公示版本为准。'};this.setData({modal:{type:'notice',title:{contact:'联系服务方',faq:'常见问题',quote:'服务报价',delete:'注销账号',policy:'个人信息使用说明'}[key]||'提示',text:texts[key]||'该服务尚未接入。'}});},backHome(){wx.switchTab({url:'/pages/profile/index'});},noop(){}

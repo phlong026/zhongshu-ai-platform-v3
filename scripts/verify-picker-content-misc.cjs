@@ -2,6 +2,9 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
+const vm=require('node:vm');
+const { createRequire }=require('node:module');
+const { render }=require('./role-page-runtime.cjs');
 const root=path.join(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8');
 function picker(source,needle) {
@@ -35,6 +38,79 @@ test('已下线的取消核实、admin 聚合表单和职责分工不伪造成�
   assert.match(admin,/旧聚合页已下线/);
   assert.doesNotMatch(admin,/\bpick\s*\(/);
   assert.match(owner,/assignmentChange\(\)[\s\S]*职责分工暂未接入平台，请到「成员与权限」办理岗位指派/);
+});
+
+test('兼容需求表单的两个照片按钮在取消及失败时保留草稿，重选后可保存并读回',async()=>{
+  const store=new Map(),notices=[],navigations=[];
+  let chooser;
+  const wx={
+    chooseMedia:options=>chooser=options,
+    saveFile:options=>options.success({savedFilePath:'/saved'+options.tempFilePath}),
+    getStorageSync:key=>store.get(key),
+    setStorageSync:(key,value)=>store.set(key,structuredClone(value)),
+    showToast:options=>notices.push(options.title),
+    redirectTo:options=>navigations.push(options.url)
+  };
+  const http={sessionGuard:()=>()=>true,token:()=>''};
+  function load(file,modules,globals={}){
+    const absolute=path.join(root,file),real=createRequire(absolute),module={exports:{}};
+    vm.runInNewContext(read(file),{module,wx,require:name=>modules[name]||real(name),...globals},{filename:absolute});
+    return module.exports;
+  }
+  const account=load('miniprogram/utils/account.js',{'../api/http':http,'./access':{
+    context:s=>({active:s.session.loggedIn,role:s.session.role}),rawBook:()=>null
+  }});
+  const state=account.load();
+  state.session={...state.session,loggedIn:true,companyId:'synthetic-store',userId:'synthetic-agent',role:'sales'};
+  state.companies=[{id:state.session.companyId,store:'隔离门店'}];
+  account.save(state);
+  let definition;
+  load('miniprogram/pages/account/index.js',{'../../api/http':http,'../../utils/account':account,
+    '../../utils/view-container':load('miniprogram/utils/view-container.js',{})},{
+    Page:value=>definition=value,getApp:()=>({globalData:{windowInfo:{statusBarHeight:20}}})
+  });
+  const page={...definition,data:structuredClone(definition.data),refresh(){},setData(patch){
+    for(const [key,value] of Object.entries(patch)){
+      const [parent,child]=key.split('.');
+      if(child)this.data[parent][child]=value;
+      else this.data[parent]=value;
+    }
+  }};
+  page.onLoad({view:'request'});
+  assert.equal(page.data.view,'services','正式路径保持现行展示页口径');
+  page.setData({view:'request',service:account.services[0],company:state.companies[0],form:{
+    service:'store',address:'隔离地址',contact:'隔离经办',phone:'10000000000',photos:[],sizePhotos:[]
+  }});
+  const flat=nodes=>nodes.flatMap(node=>[node,...flat(node.children||[])]);
+  const control=(binding,key)=>flat(render(path.join(root,'miniprogram/pages/account/index.wxml'),page.data))
+    .find(node=>node.attrs?.bindtap===binding&&(!key||node.attrs['data-key']===key));
+  for(const key of ['photos','sizePhotos']){
+    const pick=()=>{
+      const button=control('photo',key);
+      assert.ok(button);
+      page[button.attrs.bindtap]({currentTarget:{dataset:{key:button.attrs['data-key']}}});
+      assert.deepEqual(Array.from(chooser.mediaType),['image']);
+      return chooser;
+    };
+    await pick().success({tempFiles:[{tempFilePath:'/first-'+key+'.png'}]});
+    const prior=JSON.stringify(page.data.form[key]);
+    const before=notices.length;
+    pick().fail({errMsg:'chooseMedia:fail cancel'});
+    assert.equal(notices.length,before);
+    pick().fail({errMsg:'chooseMedia:fail auth deny'});
+    assert.match(notices.at(-1),/检查相册或相机权限/);
+    assert.equal(JSON.stringify(page.data.form[key]),prior);
+    await pick().success({tempFiles:[{tempFilePath:'/second-'+key+'.png'}]});
+    assert.equal(page.data.error,'');
+    assert.equal(account.load().drafts[account.draftKey(state,'store')][key].length,2);
+  }
+  const submit=control('submitRequest');
+  assert.ok(submit);
+  page[submit.attrs.bindtap]();
+  const order=account.load().orders[0];
+  assert.equal(order.request.photos[1],'/saved/second-photos.png');
+  assert.equal(order.request.sizePhotos[1],'/saved/second-sizePhotos.png');
+  assert.ok(navigations.at(-1).endsWith(encodeURIComponent(order.id)));
 });
 
 test('绩效任务的真实 picker 全部绑定当前值',()=>{
