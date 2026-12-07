@@ -328,12 +328,11 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,20,32,41,200)",org);
   for(String role:List.of("owner","business")){
    var net=home.detail(boss,role,"2026-11","customerNet",1);
-   assertThat(((Number)net.get("cents")).longValue()).isEqualTo(380L);
-   assertThat((List<Map<String,Object>>)net.get("rows")).extracting(row -> row.get("id")).containsExactlyInAnyOrder("41","43","51","53");
+   assertThat(((Number)net.get("cents")).longValue()).isEqualTo(160L);
+   assertThat((List<Map<String,Object>>)net.get("rows")).extracting(row -> row.get("id")).containsExactlyInAnyOrder("41","51");
   }
   var dues=(List<Map<String,Object>>)home.detail(boss,"owner","2026-11","projectDue",1).get("rows");
-  assertThat(dues).extracting(r->r.get("stage_code"),r->r.get("amount")).containsExactlyInAnyOrder(
-     tuple("tail",340L),tuple("CAP_DONE",850L));
+  assertThat(dues).extracting(r->r.get("stage_code"),r->r.get("amount")).containsExactly(tuple("CAP_DONE",850L));
   var customers=(List<Map<String,Object>>)home.detail(boss,"owner","2026-11","newCustomers",1).get("rows");
   assertThat(customers).extracting(r->r.get("date")).containsExactly("2026-11-01");
   var cashNet=home.detail(boss,"owner","2026-11","net",1);
@@ -757,6 +756,6 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TEMP TABLE fr_sale_stage_before_change(company_id bigint,stage_id bigint,contract_revision bigint,effective_on date,amount_cents bigint,due_date date,deleted boolean)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_project(id bigint,company_id bigint,sale_contract_id bigint,customer_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_collection_term(company_id bigint,project_id bigint,stage text,amount_cents bigint,create_time timestamptz)");
-  jdbc.execute("CREATE TEMP TABLE fr_eng_collection(company_id bigint,project_id bigint,stage text,amount_cents bigint,receipt_id bigint,occurred_at date)");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_collection(company_id bigint,project_id bigint,stage text,amount_cents bigint,receipt_id bigint,occurred_at date,id bigint GENERATED ALWAYS AS IDENTITY)");
  }
 }

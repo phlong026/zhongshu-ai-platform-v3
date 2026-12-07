@@ -118,3 +118,108 @@ export const getOperatingSnapshots = (period: string): Promise<OperatingSnapshot
 /** 月末对账记录列表（只读）。 */
 export const getOperatingReconciliations = (): Promise<OperatingReconciliation[]> =>
   request.get({ url: '/franchise/performance/operating/reconciliations' })
+
+export interface CashTotals {
+  contractNetReceiptsCents: string
+  projectOtherNetReceiptsCents: string
+  unclaimedNetReceiptsCents: string
+  netReceiptsCents: string
+  netPaymentsCents: string
+  netCashCents: string
+  recordCount: number
+}
+
+export interface CashGroup extends CashTotals {
+  groupKey: string
+  groupType: 'PROJECT' | 'PRELIMINARY' | 'COMPANY' | 'UNASSIGNED'
+  label: string
+  projectId: string | null
+}
+
+export interface CashOverview {
+  period: string
+  asOf: string
+  generatedAt: string
+  month: CashTotals
+  throughMonthEnd: CashTotals
+  throughToday: CashTotals
+  undated: CashTotals
+  groups: CashGroup[]
+  missingSources: { companyProfit: string; bankBalance: string }
+}
+
+export interface CashEntry {
+  id: string
+  type: 'RECEIPT' | 'PAYMENT' | 'REFUND' | 'EXPENSE_REFUND'
+  date: string | null
+  title: string
+  cashClass: 'CONTRACT' | 'PROJECT_OTHER' | 'OTHER' | 'UNCLAIMED'
+  amountCents: string
+  netCashCents: string
+  projectId: string | null
+  contractId: string | null
+  stageId: string | null
+  payableId: string | null
+  receiptId: string | null
+  paymentId: string | null
+  sourceRef: string | null
+  voucherFileId: string | null
+  missingEvidence: boolean
+  allocationKind: string | null
+  receiptRevisionVersion: number | null
+}
+
+export interface ReceiptRevision {
+  version: number
+  changedAt: string
+  beforeDate: string | null
+  afterDate: string | null
+  beforeAmountCents: string
+  afterAmountCents: string
+}
+
+export interface ChannelEvent {
+  type: string
+  sourceType: string
+  sourceId: string
+  date: string
+  title: string
+  leadId: string | null
+  customerId: string | null
+  contractId: string | null
+  receiptId: string | null
+  channel: string | null
+  leadDate: string | null
+  linkState: 'LINKED' | 'UNLINKED' | 'DUPLICATE' | 'INVALID'
+  crossMonth: boolean
+  netReceiptCents: string
+}
+
+export const getCashOverview = (period: string) =>
+  request.get<CashOverview>({
+    url: '/franchise/finance/workbench/cash-overview',
+    params: { period }
+  })
+
+export const getCashEntries = (period: string, groupKey: string, pageNo: number) =>
+  request.get<{ list: CashEntry[]; total: number }>({
+    url: '/franchise/finance/workbench/cash-entries',
+    params: { period, groupKey, pageNo, pageSize: 30 }
+  })
+
+export const getCashRecord = (
+  period: string,
+  type: CashEntry['type'],
+  id: string,
+  undated: boolean
+) =>
+  request.get<{ row: CashEntry; receiptRevisions: ReceiptRevision[] }>({
+    url: '/franchise/finance/workbench/cash-record',
+    params: { period, type, id, undated }
+  })
+
+export const getChannelJourney = (period: string, pageNo: number) =>
+  request.get<{ list: ChannelEvent[]; total: number }>({
+    url: '/franchise/performance/dashboard/channel-journey',
+    params: { period, pageNo, pageSize: 30 }
+  })

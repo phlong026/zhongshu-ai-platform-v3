@@ -14,7 +14,12 @@ public class FinProjectLedgerService {
     private final JdbcTemplate jdbc;
     public FinProjectLedgerService(JdbcTemplate jdbc) { this.jdbc=jdbc; }
     public record Details(String name,String category,String counterparty,String accountName,
-                          String transactionNo,String voucherFileId,String note) {}
+                          String transactionNo,String voucherFileId,String note,String engineeringAmountCents,
+                          String effectivePayableAmountCents,String revisionDifferenceCents) {
+        public Details(String name,String category,String counterparty,String accountName,String transactionNo,String voucherFileId,String note) {
+            this(name,category,counterparty,accountName,transactionNo,voucherFileId,note,null,null,null);
+        }
+    }
     public record Row(long id,String type,LocalDate occurredOn,long amountCents,String sourceRef,String status,
                       String originalExpenseId,String recordId,Details details) {}
     public record Summary(long receivableCents,long receivedCents,long refundedCents,long paidCents,long expenseRefundedCents,long payableCents) {}
@@ -67,14 +72,17 @@ public class FinProjectLedgerService {
           UNION ALL SELECT f.id,CASE WHEN f.refund_direction='expense' AND f.funding_type='EMPLOYEE' THEN 'EMPLOYEE_REFUND' WHEN f.refund_direction='expense' THEN 'EXPENSE_REFUND' ELSE 'REFUND' END,f.date,f.amount_cents,
             CASE WHEN f.refund_direction='expense' THEN (SELECT ledger_source_ref FROM payments WHERE id=f.payment_id)
               ELSE (SELECT source_ref FROM receipts WHERE id=f.receipt_id) END,f.status
-            FROM fr_fin_refund f WHERE f.status='已核实' AND NOT f.deleted AND f.company_id=? AND
+            FROM fr_fin_refund f WHERE f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.company_id=? AND
               (f.payment_id IN(SELECT id FROM payments) OR f.receipt_id IN(SELECT id FROM receipts WHERE status='已登记'))
         )
         """;
     // Read each original by its ledger type and existing scoped set; IDs from different tables are not interchangeable.
     private static final String DETAILS = """
-        SELECT l.*,l.id::text AS record_id,
-          COALESCE(r.name,e.name,q.stage,f.reason) AS name,COALESCE(r.category,e.purpose,q.category) AS category,
+        SELECT l.*,l.id::text AS record_id,COALESCE(e.id,linked.id)::text AS original_expense_id,
+          COALESCE(r.name,e.name,linked.name,q.stage,f.reason) AS name,COALESCE(r.category,e.purpose,q.category) AS category,
+          COALESCE(e.amount_cents,linked.amount_cents)::text AS engineering_amount_cents,
+          CASE WHEN linked.id IS NOT NULL AND q.status<>'已作废' THEN q.total_cents::text END AS effective_payable_amount_cents,
+          CASE WHEN linked.id IS NOT NULL AND q.status<>'已作废' THEN (linked.amount_cents-q.total_cents)::text END AS revision_difference_cents,
           COALESCE(r.counterparty,q.recipient,original_receipt.counterparty) AS counterparty,
           COALESCE(m.account_name,r.account_name) AS account_name,
           COALESCE(m.transaction_no,r.transaction_no,f.transaction_no) AS transaction_no,
@@ -95,6 +103,11 @@ public class FinProjectLedgerService {
         LEFT JOIN payments original_payment ON original_payment.id=f.payment_id
         LEFT JOIN receipts original_receipt ON original_receipt.id=f.receipt_id
         LEFT JOIN payables q ON q.id=CASE WHEN l.type='PAYABLE' THEN l.id ELSE COALESCE(m.payable_id,original_payment.payable_id) END
+        LEFT JOIN LATERAL (
+          SELECT e.* FROM fr_eng_expense e JOIN project p ON p.company_id=e.company_id AND p.id=e.project_id
+          WHERE l.type='PAYABLE' AND e.payable_id=q.id AND e.status='REGISTERED'
+          ORDER BY (q.source_ref=concat('engineering-expense:',e.project_id,':',e.id)) DESC NULLS LAST,e.id LIMIT 1
+        ) linked ON true
         ORDER BY l.occurred_on DESC NULLS LAST,l.id DESC,l.type DESC LIMIT ? OFFSET ?
         """;
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -113,9 +126,11 @@ public class FinProjectLedgerService {
         long total=jdbc.queryForObject(SCOPE+"SELECT count(*) FROM ledger",Long.class,project,org,org);
         var rows=jdbc.query(SCOPE+DETAILS,
                 (rs,n)->new Row(rs.getLong("id"),rs.getString("type"),rs.getObject("occurred_on",LocalDate.class),rs.getLong("amount_cents"),rs.getString("source_ref"),rs.getString("status"),
-                        "CONFIRMED_ENGINEERING_COST".equals(rs.getString("type")) ? rs.getString("id") : null,rs.getString("record_id"),
+                        rs.getString("original_expense_id"),rs.getString("record_id"),
                         new Details(rs.getString("name"),rs.getString("category"),rs.getString("counterparty"),rs.getString("account_name"),
-                                rs.getString("transaction_no"),rs.getString("voucher_file_id"),rs.getString("note"))),project,org,org,pageSize,(long)(pageNo-1)*pageSize);
+                                rs.getString("transaction_no"),rs.getString("voucher_file_id"),rs.getString("note"),
+                                rs.getString("engineering_amount_cents"),rs.getString("effective_payable_amount_cents"),
+                                rs.getString("revision_difference_cents"))),project,org,org,pageSize,(long)(pageNo-1)*pageSize);
         return new Ledger(summary,new PageResult<>(rows,total),projectNames.get(0));
     }
 }
