@@ -73,6 +73,93 @@ test('财务通用补记先识别原工程费用和已挂应付，明确核对�
   assert.equal(h.storage.size, 0);
 });
 
+test('旧后端确实没有预查接口时，财务确认后原登记照常使用同一个键', async () => {
+  for (const type of ['expense','payable']) {
+    const h=expenseHarness(), requests=[];
+    h.page.setData({'wbForm.type':type});
+    let confirm;
+    h.wx.showModal=options=>{confirm=options;};
+    h.http.post=async(url,body,headers,opts)=>{
+      requests.push({url,body,headers,opts});
+      if(url.endsWith('/candidates'))throw {statusCode:404,code:500,message:'No mapping'};
+      return {id:'9223372036854775805'};
+    };
+    const pending=h.page.submitJourneyEntry();await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(requests.length,1);
+    assert.equal(requests[0].opts?.includeHttpStatus,true);
+    assert.match(confirm?.content||'',/采购.*工程费用.*应付/);
+    assert.equal(h.storage.size,0,'确认前不能保存或发送登记');
+    confirm.success({confirm:true});
+    await pending;
+    assert.equal(requests.length,2);
+    assert.match(requests[1].url,/workbench\/entries$/);
+    assert.deepEqual(requests[1].body,JSON.parse(JSON.stringify(requests[0].body)));
+    assert.equal(requests[1].headers['Idempotency-Key'],'sticky-key');
+    assert.equal(h.storage.size,0);
+  }
+});
+
+test('旧版预查提示取消、切岗位后迟到确认，都不登记且保留原草稿',async()=>{
+  for (const stale of [false,true]) {
+    const h=expenseHarness(), requests=[];
+    let modal, authorized=true;
+    h.http.sessionGuard=()=>()=>authorized;
+    h.wx.showModal=options=>{modal=options;};
+    h.http.post=async url=>{requests.push(url);throw {statusCode:404,code:404};};
+    const pending=h.page.submitJourneyEntry();await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(modal);
+    if(stale)authorized=false;
+    modal.success({confirm:stale});
+    await pending;
+    assert.equal(requests.length,1);
+    assert.equal(h.storage.size,0);
+    assert.equal(h.page.data.wbForm.name,'工地运输');
+  }
+});
+
+test('权限拒绝、普通业务找不到以及断网不允许按旧后端继续登记',async()=>{
+  for(const error of [{statusCode:403,code:403},{statusCode:200,code:404},{statusCode:503,code:503},{code:-1}]){
+    const h=expenseHarness(), requests=[];
+    let modal=0;
+    h.wx.showModal=()=>modal++;
+    h.http.post=async url=>{requests.push(url);throw {...error,message:'当前无法完成核对'};};
+    await h.page.submitJourneyEntry();
+    assert.equal(modal,0);
+    assert.equal(requests.length,1);
+    assert.match(h.page.data.wbError,/当前无法完成核对/);
+  }
+});
+
+test('预查返回无效数据不等于确认没有重复',async()=>{
+  const h=expenseHarness(), requests=[];
+  let modal=0;
+  h.wx.showModal=()=>modal++;
+  h.http.post=async url=>{requests.push(url);return {};};
+  await h.page.submitJourneyEntry();
+  assert.equal(modal,0);
+  assert.equal(requests.length,1);
+  assert.match(h.page.data.wbError,/核对结果无效/);
+});
+
+test('即使旧版预查入口不可用，最终登记返回重复提示时仍要按原键核对原单',async()=>{
+  const h=expenseHarness(), writes=[];
+  h.wx.showModal=options=>options.success({confirm:true});
+  h.http.get=async()=>({state:'NOT_REGISTERED'});
+  h.http.post=async(url,body,headers)=>{
+    if(url.endsWith('/candidates'))throw {statusCode:404,code:404};
+    writes.push({body,headers});
+    if(writes.length===1)throw {code:1102000051,data:{state:'DUPLICATE_EXPENSE_REVIEW',candidates:[candidateExpense]}};
+    return {id:'9223372036854775805'};
+  };
+  await h.page.submitJourneyEntry();
+  assert.equal(h.page.data.expenseReview.sources[0].id,candidateExpense.id);
+  h.page.expenseReason({detail:{value:'已按原单核对，独立另一笔'}});
+  await h.page.submitJourneyEntry();
+  assert.equal(writes.length,2);
+  assert.equal(writes[0].headers['Idempotency-Key'],writes[1].headers['Idempotency-Key']);
+  assert.equal(writes[1].body.independentReason,'已按原单核对，独立另一笔');
+});
+
 test('预查后新出现的疑似重复保留原键，后续弱网用同一冻结确认重试', async () => {
   const h = expenseHarness(), writes = [], lookups = [];
   h.http.get = async (url, args) => {lookups.push({ url, args });return { state:'NOT_REGISTERED' };};

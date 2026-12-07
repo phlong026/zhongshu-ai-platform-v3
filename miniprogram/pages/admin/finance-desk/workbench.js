@@ -339,9 +339,28 @@ module.exports = function (page, api) {
         } else {
           this.__expenseReview = null;
           this.setData({ expenseReview: null });
-          const result = await http.post(base + '/entries/candidates', body);
-          if (!alive()) return;
-          if (review.candidates(result?.candidates).length) {
+          const requestKey = this.wbKey;
+          const current = () => alive() && !this.__financeHidden && this.wbKey === requestKey;
+          let result, previewUnavailable=false;
+          try {
+            result = await http.post(base + '/entries/candidates', body, undefined, { includeHttpStatus:true });
+          } catch (error) {
+            // An older backend may not offer the preview. The registration endpoint still decides whether to accept the original request.
+            if (error?.statusCode !== 404 || error.postInvalid || [401,403].includes(Number(error.code))) throw error;
+            if (!current()) return;
+            const confirmed = await new Promise(resolve => wx.showModal({
+              title:'无法自动核对原单',
+              content:'请先确认这笔费用未在采购、工程费用或应付中登记。',
+              confirmText:'继续登记',
+              cancelText:'返回核对',
+              success:result => resolve(result.confirm === true),
+              fail:() => resolve(false)
+            }));
+            if (!confirmed || !current()) return;
+            previewUnavailable=true;
+          }
+          if (!current()) return;
+          if (!previewUnavailable && review.candidates(result?.candidates).length) {
             return this.showExpenseReview(body, this.wbKey, f, result.candidates);
           }
         }
