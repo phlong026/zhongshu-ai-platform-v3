@@ -212,7 +212,10 @@ Page({
  },
  platformSubmitEdit(){
   if(this.__customerWrite)return this.runCustomerWrite(this.__customerWrite);
-  const f=this.data.form,c=this.data.customer,fail=msg=>this.setData({error:msg,busy:false});
+  const c=this.data.customer,fail=msg=>this.setData({error:msg,busy:false});
+  const addressField=this.selectComponent?.('#customer-address');
+  const f=addressField?addressField.valueForSave(this.data.form):this.data.form;
+  if(!f)return fail('建房地址正在核对，请稍后再保存');
   const name=String(f.name||'').trim();
   if(!name||name.length>64)return fail('请填写客户姓名（64字以内）');
   if(!PF.within(f.wechat,64)||!PF.within(f.summary,500))return fail('填写内容超过长度限制');

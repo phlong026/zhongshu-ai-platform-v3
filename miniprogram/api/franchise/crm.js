@@ -4,8 +4,20 @@
  * 序列化事实：nextVisitDate / nextFollowOn=[年,月,日]；createTime/lastFollowAt=毫秒；Long 超出 ±(2^53-1) 为字符串（ID 一律不透明值）。
  */
 const http = require('../http');
+const REGION_CHILD_CODE_LENGTH = { 0: 2, 2: 4, 4: 6, 6: 9, 9: 12 };
 const regions = {
-  children: parentCode => http.get('/franchise/crm/regions', parentCode ? { parentCode } : undefined)
+  async children(parentCode) {
+    const parent = String(parentCode || '');
+    const options = await http.get('/franchise/crm/regions', parent ? { parentCode: parent } : undefined);
+    const codeLength = REGION_CHILD_CODE_LENGTH[parent.length];
+    // 区划接口返回 Option 数组（可为空），调用方只缓存通过契约校验的数据。
+    if (!Array.isArray(options) || options.some(option =>
+      typeof option?.code !== 'string' || option.code.length !== codeLength || /\D/.test(option.code) ||
+      !option.code.startsWith(parent) || typeof option.name !== 'string' || !option.name.trim())) {
+      throw new Error('地址选项返回格式异常，请重试');
+    }
+    return options;
+  }
 };
 
 const leads = {

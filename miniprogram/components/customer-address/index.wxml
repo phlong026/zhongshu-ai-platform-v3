@@ -1,10 +1,10 @@
 <view class="address-fields">
-  <view wx:for="{{rows}}" wx:key="key" class="address-row zs-select-row">
-    <text class="address-label"><text wx:if="{{required&&!(manualVillage&&item.key==='village')}}" class="reg-required">★</text>{{item.label}}</text>
-    <picker class="address-picker" range="{{item.options}}" range-key="name" value="{{item.index}}" disabled="{{disabled||item.disabled||item.loading}}" data-level="{{index}}" bindchange="choose">
+  <picker wx:for="{{rows}}" wx:key="key" class="address-picker" range="{{item.options}}" range-key="name" value="{{item.index}}" disabled="{{disabled||item.disabled||item.loading}}" data-level="{{index}}" bindchange="choose">
+    <view class="address-row">
+      <text class="address-label"><text wx:if="{{required&&!(manualVillage&&item.key==='village')}}" class="reg-required">★</text>{{item.label}}</text>
       <view class="address-control zs-select-trigger {{disabled||item.disabled||item.loading?'zs-select-disabled':''}} {{!item.selected?'address-placeholder':''}}"><text class="address-value">{{item.loading?'加载中…':item.selected||item.placeholder}}</text></view>
-    </picker>
-  </view>
+    </view>
+  </picker>
   <view wx:if="{{manualVillage}}" class="address-row">
     <text class="address-label"><text wx:if="{{required}}" class="reg-required">★</text>村／社区名称</text>
     <input class="address-manual" value="{{value.village}}" placeholder="请填写实际村／社区" maxlength="64" disabled="{{disabled}}" adjust-position="{{false}}" cursor-spacing="24" bindfocus="focus" bindblur="blur" bindinput="manual"/>

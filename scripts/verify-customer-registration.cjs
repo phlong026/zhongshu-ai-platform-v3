@@ -3,10 +3,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createServer } = require('node:http');
 const CRM = require('../miniprogram/utils/platform-crm');
+const { render } = require('./role-page-runtime.cjs');
 const root = path.resolve(__dirname, '..');
 const copy = value => JSON.parse(JSON.stringify(value));
 const address = {province:'湖北省',city:'武汉市',district:'江夏区',town:'纸坊街道',village:'某社区',regionCode:'420115001001',addressDetail:'一组12号'};
+const workflowTemplate = path.join(root,'miniprogram/pages/workflow/index.wxml');
+const addressTemplate = path.join(root,'miniprogram/components/customer-address/index.wxml');
+const flatten = nodes => nodes.flatMap(node=>[node,...flatten(node.children)]);
+const textOf = node => (node.text||'')+node.children.map(textOf).join('');
+const sourcePicker = page => flatten(render(workflowTemplate,page.data)).find(node=>node.tag==='picker'&&node.attrs['data-key']==='source');
 
 test('跟进工作区显示已存设计与报价原件；文件入口共用06且精确定位槽位，保留当前客户回程',()=>{
  const files=require('../miniprogram/utils/customer-quote-files');
@@ -18,10 +25,8 @@ test('跟进工作区显示已存设计与报价原件；文件入口共用06且
  assert.deepEqual(files.documentSummary(view),{designFile:'设计V2.pdf',quoteFile:'正式报价V2.pdf'});
  quote.fields={quoteId:'5'};assert.equal(files.documentSummary(view).quoteFile,'待上传');
  const urls=[],{page}=pageHarness({},urls);page.id='39';page.data.customer={id:'39'};
- const {render}=require('./role-page-runtime.cjs');
  const visibleTools=data=>{
-  const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
-  return flatten(render(path.join(root,'miniprogram/pages/workflow/index.wxml'),{
+  return flatten(render(workflowTemplate,{
    ...page.data,view:'customer',activeCustomerTab:1,customerFiles:files.documentSummary(view),...data
   })).filter(n=>n.attrs?.bindtap==='openDesignTool').map(n=>n.attrs['data-tool']);
  };
@@ -45,6 +50,7 @@ function instance(definition) {
 }
 function pageHarness(http = {}, navigations = [], orgStaff = async()=>[]) {
   let definition,windowHeight=800,listener,unsubscribed=false;
+  const post={postId:'sales',roleCode:'sales'};
   vm.runInNewContext(fs.readFileSync(path.join(root,'miniprogram/pages/workflow/index.js'),'utf8'),{
     Page(value){definition=value;},Date,Math,Promise,
     wx:{getWindowInfo:()=>({windowHeight}),onKeyboardHeightChange(fn){listener=fn;},offKeyboardHeightChange(fn){unsubscribed=fn===listener;},hideKeyboard(){},showToast(){}},
@@ -53,6 +59,7 @@ function pageHarness(http = {}, navigations = [], orgStaff = async()=>[]) {
       if(id.endsWith('/view-container'))return {routeValue:value=>value,fail(){}};
       if(id==='./views')return {titles:{}};
       if(id.endsWith('/http'))return http;
+      if(id.endsWith('/api/auth'))return {currentApiPost:()=>post};
       if(id.endsWith('/api/org'))return {orgStaff};
       if(id.endsWith('/organization'))return {roles:{sales:'销售'}};
       if(id.endsWith('/page-navigation'))return {open(url){navigations.push(url);}};
@@ -63,7 +70,7 @@ function pageHarness(http = {}, navigations = [], orgStaff = async()=>[]) {
   });
   const page=instance(definition),requests=[];
   page.__http={sessionGeneration:()=>1};page.__postKey='sales';page.__pageSession=1;
-  page.platformSession=()=>({postId:'sales',roleCode:'sales'});
+  page.platformSession=()=>post;
   page.__crmApi={leads:{capture(payload){requests.push(payload);return Promise.resolve({result:'CREATED',customerId:'77'});}}};
   page.openView=(view,replace,id)=>{page.destination={view,id};};
   return {page,requests,setWindowHeight(value){windowHeight=value;},emitKeyboard(height){listener({height});},unsubscribed:()=>unsubscribed};
@@ -103,12 +110,29 @@ test('busy registration cannot be dismissed or replaced',()=>{
   page.closeModal();page.openModal('edit');assert.equal(page.data.modal,'register');
 });
 
+test('registration source uses the native picker as the whole row and obeys write locking',()=>{
+  const {page}=pageHarness();
+  page.openModal('register');
+  const picker=sourcePicker(page);
+  assert.ok(picker);
+  assert.doesNotMatch(picker.parent.attrs.class||'',/\bzs-select-row\b/);
+  const row=picker.children.find(node=>node.attrs?.class?.split(' ').includes('input-row'));
+  assert.ok(row,'The native picker must contain the full row');
+  assert.ok(row.children.some(node=>node.tag==='text'&&textOf(node).includes('来源')));
+  assert.ok(row.children.some(node=>node.attrs?.class?.includes('zs-select-trigger')&&textOf(node)==='请选择客户来源'));
+  assert.equal(Boolean(picker.attrs.disabled),false);
+  page.setData({busy:true});
+  assert.equal(Boolean(sourcePicker(page).attrs.disabled),true);
+  page.setData({busy:false,customerRetry:'confirm'});
+  assert.equal(Boolean(sourcePicker(page).attrs.disabled),true);
+});
+
 function componentHarness(resolver) {
   let definition,generation=1;
   vm.runInNewContext(fs.readFileSync(path.join(root,'miniprogram/components/customer-address/index.js'),'utf8'),{
     Component(value){definition=value;},
     require(id){if(id.endsWith('/crm'))return {regions:{children:resolver}};if(id.endsWith('/http'))return {sessionGeneration:()=>generation};throw Error(id);}
-  });
+  },{filename:'miniprogram/components/customer-address/index.js'});
   const component=instance({...definition.methods,data:{...definition.data,value:{},disabled:false}}),events=[];
   component.triggerEvent=(name,detail)=>{events.push({name,detail});if(name==='change')component.data.value=detail.value;};
   component._ready=true;component._cache={};
@@ -160,6 +184,192 @@ test('missing village data allows explicit manual entry, while fetch errors rema
   const failure=componentHarness(async()=>{throw Error('网络异常');});
   await failure.component.load({});assert.equal(failure.component.data.error,'网络异常');
   assert.equal(failure.component.data.rows[0].loading,false);
+});
+
+test('address save resolves only complete matching codes and preserves manual villages and typed detail',async()=>{
+  const {component}=componentHarness(async parent=>parent==='420115001'?[]:regions[parent]||[]);
+  const manual={...address,town:'纸坊镇旧称',village:'手填村名',regionCode:'420115001'};
+  await component.load(manual);
+  assert.equal(component.data.manualVillage,true);
+  assert.deepEqual({...component.valueForSave(manual)},{...manual,town:'纸坊街道'});
+  const incomplete={...manual,regionCode:'420115'};
+  assert.equal(component.valueForSave(incomplete),incomplete);
+  const retired={...manual,regionCode:'420115001999'};
+  assert.equal(component.valueForSave(retired),retired);
+});
+
+test('registration retries invalid region data and saves and rereads the same isolated customer via CRM HTTP',async t=>{
+  const customerId='77';
+  const village={code:'420115001001',name:'宁安社区居委会'};
+  const catalog={...regions,420115001:[village]};
+  const renamedVillage='宁安社区';
+  let resumeVillageRead;
+  const pendingVillageRead=new Promise(resolve=>{resumeVillageRead=resolve;});
+  let pauseVillageRead=false;
+  let rootReads=0, cityReads=0, villageReads=0, saved;
+  const paths=[];
+  const server=createServer(async (request,response)=>{
+    const url=new URL(request.url,'http://127.0.0.1');
+    paths.push([request.method,url.pathname]);
+    let body={code:0,msg:'',data:null};
+    if(request.method==='GET'&&url.pathname==='/franchise/crm/regions'){
+      const parent=url.searchParams.get('parentCode')||'';
+      if(!parent&&++rootReads===1)body.data={list:[],total:0};
+      else if(parent==='42'&&++cityReads===1)body.data=catalog['44'];
+      else if(parent==='420115001'&&++villageReads===1)body.data=[null];
+      else{
+        if(parent==='420115001'&&pauseVillageRead)await pendingVillageRead;
+        body.data=catalog[parent]||[];
+      }
+    }else if(request.method==='POST'&&url.pathname==='/franchise/leads'&&!saved){
+      let requestBody='';
+      for await(const chunk of request)requestBody+=chunk;
+      saved={...JSON.parse(requestBody),id:customerId,revision:1};
+      body.data={result:'CREATED',customerId};
+    }else if(request.method==='GET'&&url.pathname==='/franchise/customers/'+customerId&&saved){
+      body.data={customer:saved,follows:[],schemes:[]};
+    }else if(request.method==='PUT'&&url.pathname==='/franchise/customers/'+customerId&&saved){
+      let requestBody='';
+      for await(const chunk of request)requestBody+=chunk;
+      const data=JSON.parse(requestBody);
+      if(data.regionCode!==village.code||data.village!==renamedVillage){
+        body={code:400,msg:'地址层级不匹配，请重新选择',data:null};
+      }else{
+        saved={...saved,...data,revision:saved.revision+1};
+        body.data={customer:saved,follows:[],schemes:[]};
+      }
+    }else{
+      response.statusCode=404;
+      body={code:404,msg:'未定义的隔离测试路径',data:null};
+    }
+    response.setHeader('Content-Type','application/json');
+    response.end(JSON.stringify(body));
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base='http://127.0.0.1:'+server.address().port;
+  const previousWx=global.wx;
+  t.after(()=>{global.wx=previousWx;});
+  const navigations=[];
+  const storage={'zs-api-base':base,'zs-api-token-v1':'isolated-test','zs-api-post-v1':'sales'};
+  global.wx={
+    getDeviceInfo:()=>({platform:'devtools'}),
+    getStorageSync:key=>storage[key],
+    navigateTo:({url})=>navigations.push(url),
+    request(options){
+      const url=new URL(options.url);
+      assert.equal(url.origin,base);
+      for(const [key,value] of Object.entries(options.method==='GET'?options.data||{}:{}))url.searchParams.set(key,value);
+      fetch(url,{method:options.method,body:options.method==='GET'?undefined:JSON.stringify(options.data)})
+        .then(async response=>options.success({statusCode:response.status,data:await response.json()}))
+        .catch(error=>options.fail({errMsg:error.message}));
+    }
+  };
+  const http=require('../miniprogram/api/http');
+  const api=require('../miniprogram/api/franchise/crm');
+  const {createDashboard}=require('../miniprogram/utils/dashboard');
+  createDashboard(1).openAction({currentTarget:{dataset:{action:'customer'}}});
+  assert.deepEqual(navigations,['/pages/workflow/index?view=customers&modal=register']);
+  const entry=Object.fromEntries(new URL(navigations[0],base).searchParams);
+  const {page}=pageHarness(http);
+  page.__crmApi=api;
+  page.onLoad(entry);
+  assert.equal(sourcePicker(page).attrs.value,0);
+  const pickSource=value=>{
+    const picker=sourcePicker(page);
+    page[picker.attrs.bindchange]({currentTarget:{dataset:{key:picker.attrs['data-key'],options:picker.attrs['data-options']}},detail:{value}});
+  };
+  pickSource('0');
+  assert.equal(page.data.form.source,'视频号咨询');
+  assert.match(textOf(sourcePicker(page)),/视频号咨询/);
+  page.closeModal();
+  page.onLoad(entry);
+  assert.equal(page.data.form.source,'');
+  pickSource('2');
+  assert.equal(sourcePicker(page).attrs.value,2);
+  assert.equal(page.data.form.source,'朋友介绍');
+  assert.match(textOf(sourcePicker(page)),/朋友介绍/);
+  const {component}=componentHarness(api.regions.children);
+  let pending;
+  const load=component.load.bind(component);
+  component.load=value=>pending=load(value);
+  component.triggerEvent=(name,detail)=>{page.customerAddressChanged({detail});component.data.value=page.data.form;};
+  component.data.value=page.data.form;
+  await component.load(component.data.value);
+  assert.equal(component.data.error,'地址选项返回格式异常，请重试');
+  assert.deepEqual(component.data.rows[0].options,[]);
+  component.retry();await pending;
+  assert.equal(rootReads,2,'Retry must fetch the invalid range again');
+  assert.equal(component.data.error,'');
+  const choose=async(level,value)=>{
+    const controls=flatten(render(addressTemplate,component.data));
+    const picker=controls.find(node=>node.tag==='picker'&&node.attrs['data-level']===level);
+    assert.equal(picker.attrs.disabled,false);
+    assert.equal(picker.attrs['range-key'],'name');
+    assert.ok(picker.children.some(node=>node.attrs?.class==='address-row'));
+    component[picker.attrs.bindchange]({currentTarget:{dataset:{level}},detail:{value}});
+    await pending;
+  };
+  await choose(0,'1');
+  assert.equal(component.data.rows[1].options[0].name,'广州市');
+  await choose(0,'0');
+  assert.equal(page.data.form.regionCode,'42');
+  assert.equal(component.data.error,'地址选项返回格式异常，请重试');
+  assert.deepEqual(component.data.rows[1].options,[]);
+  component.retry();await pending;
+  assert.equal(cityReads,2,'Retry must fetch the wrong-parent response again');
+  assert.equal(component.data.error,'');
+  assert.equal(component.data.rows[1].options[0].name,'武汉市');
+  await choose(1,'0');await choose(2,'0');await choose(3,'0');
+  assert.equal(component.data.error,'地址选项返回格式异常，请重试');
+  assert.equal(component.data.manualVillage,false);
+  assert.equal(page.data.form.regionCode,'420115001');
+  component.retry();await pending;
+  assert.equal(villageReads,2);
+  assert.equal(component.data.error,'');
+  await choose(4,'0');
+  page.setData({'form.name':'隔离登记测试','form.phone':'13800000000','form.summary':'测试建房需求','form.addressDetail':address.addressDetail});
+  await page.saveModal();
+  assert.equal(page.destination.id,customerId);
+  const detail=await api.customers.get(customerId);
+  page.applyDetail(detail);
+  page.openModal('edit');
+  assert.equal(sourcePicker(page),undefined);
+  assert.equal(page.data.form.source,'朋友介绍');
+  assert.deepEqual(CRM.addressPayload(page.data.form),{...address,village:village.name});
+  const reopened=componentHarness(api.regions.children).component;
+  await reopened.load(page.data.form);
+  assert.deepEqual(reopened.data.rows.map(row=>row.selected),[address.province,address.city,address.district,address.town,village.name]);
+  assert.deepEqual(paths.filter(([method,route])=>method==='POST'||route.startsWith('/franchise/customers/')),[
+    ['POST','/franchise/leads'],['GET','/franchise/customers/'+customerId]
+  ]);
+  t.diagnostic('回环服务同一脱敏客户 #77：来源「朋友介绍」，区域码 420115001001，登记后详情和编辑重读均通过。');
+
+  catalog['420115001']=[{...village,name:renamedVillage}];
+  const editAddress=componentHarness(api.regions.children).component;
+  page.id=customerId;
+  page.selectComponent=()=>editAddress;
+  pauseVillageRead=true;
+  const resolvedEditAddress=editAddress.load(page.data.form);
+  page.setData({'form.name':'隔离登记测试（改名）','form.addressDetail':'加载期间编辑的详细地址'});
+  try{
+    await page.saveModal();
+    assert.match(page.data.error,/建房地址正在核对/);
+    assert.equal(paths.filter(([method])=>method==='PUT').length,0);
+  }finally{
+    resumeVillageRead();
+    await resolvedEditAddress;
+  }
+  assert.equal(editAddress.data.rows[4].selected,renamedVillage);
+  assert.equal(page.data.form.village,village.name,'Opening and resolving a form does not persist a rename');
+  assert.equal(paths.filter(([method])=>method==='PUT').length,0);
+  await page.saveModal();
+  const updated=await api.customers.get(customerId);
+  assert.equal(updated.customer.name,'隔离登记测试（改名）');
+  assert.equal(updated.customer.source,'朋友介绍');
+  assert.deepEqual(CRM.addressPayload(updated.customer),{...address,village:renamedVillage,addressDetail:'加载期间编辑的详细地址'});
+  assert.equal(paths.filter(([method])=>method==='PUT').length,1);
+  t.diagnostic('回环客户 #77：同码村更名，加载期间不写入，主动保存后姓名、现村名与加载期间编辑的详细地址均已读回。');
 });
 
 function followupHarness(customerView = {}) {

@@ -62,6 +62,16 @@ Component({
       const value={...this.data.value,village:event.detail.value};
       this._signature=signature(value);this.triggerEvent('change',{value});
     },
+    valueForSave(value){
+      const code=String(value.regionCode||'');
+      if(!/^(?:\d{9}|\d{12})$/.test(code))return value;
+      const {rows,manualVillage}=this.data;
+      if(!rows.length||rows.some(row=>row.loading))return null;
+      const resolved=code.length===9&&manualVillage?rows.slice(0,-1):rows;
+      if(resolved.some(row=>String(row.options[row.index]?.code||'')!==code.slice(0,row.length)))return value;
+      // 只同步同一码下已经回显的名称，保留用户编辑的详细地址及手填村名。
+      return {...value,...Object.fromEntries(resolved.map(row=>[row.key,row.selected]))};
+    },
     focus(){this.triggerEvent('fieldfocus',{manual:true});},
     blur(){this.triggerEvent('fieldblur');},
     measureManualField(callback){this.createSelectorQuery().select('.address-manual').boundingClientRect(callback).exec();},
