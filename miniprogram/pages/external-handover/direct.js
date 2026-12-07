@@ -20,6 +20,7 @@ function viewState(context, tab='current', version=0) {
 module.exports={
   clearDirect(error='') {
     this._directCommand=null;this._directRead=null;this._directPreview=null;this._directMaterialVersion=null;
+    this._directSupersededMaterials=null;
     if (error && supplementDraft?.customerId===this.directId) supplementDraft=null;
     this.setData({...emptyForm(),ready:false,loading:false,direct:null,directRecord:null,directVersionIndex:0,directGroups:[],
       directReceivers:[],directReceiverOptions:[],receiverError:'',directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
@@ -38,9 +39,10 @@ module.exports={
       const value=await api.directGet(this.directId);if (!active()) return;
       const context=direct.detail(value,this.directId,post);
       const materialVersion=context.businessMaterials?.versionToken;
-      // READY can keep the same revision while its materials change. Do not accept a response that reverts to the superseded snapshot.
-      const staleMaterials=previous?.canPrepare && context.canPrepare && context.revision===this._directRevision
-        && previous.businessMaterials?.versionToken!==this._directMaterialVersion && materialVersion===this._directMaterialVersion;
+      const samePreparation=context.canPrepare && previous?.canPrepare;
+      const sameRevision=samePreparation && context.revision===previous.revision;
+      // The materials token has no ordering. Remember snapshots replaced within the same handover revision.
+      const staleMaterials=sameRevision && this._directSupersededMaterials?.has(materialVersion);
       if(previous && (context.revision<previous.revision || staleMaterials)) throw Error('未获取到最新移交资料，请重新读取');
       let receivers=[],receiverError='';
       if (context.canPrepare) {
@@ -50,7 +52,6 @@ module.exports={
       }
       const draft=(!options.replace && context.canPrepare && (this._resumeDirect||this._supplementing))?supplementDraft:null;
       this._supplementing=false;this._resumeDirect=false;supplementDraft=null;
-      const samePreparation=context.canPrepare && previous?.canPrepare;
       const sameAction=samePreparation || context.canDecide && previous?.canDecide;
       const keep=!options.replace && this.data.dirty && sameAction;
       const keepNote=!!samePreparation && this.data.dirty;
@@ -66,6 +67,9 @@ module.exports={
       // A background refresh, or a retry without a usable directory, cannot finish the review.
       const conflict=(!options.replace || !!receiverError) && (changed || !!(sameAction && this.data.conflict));
       if(!conflict){this._directRevision=context.revision;this._directMaterialVersion=materialVersion;}
+      if(!sameRevision)this._directSupersededMaterials=null;
+      else if(previous.businessMaterials.versionToken!==materialVersion)
+        (this._directSupersededMaterials??=new Set()).add(previous.businessMaterials.versionToken);
       const tab=this.data.directTab==='history' && context.packets.length?'history':this.data.directTab==='materials'?'materials':'current';
       const note=keepNote?this.data.directNote:context.status==='RETURNED'||context.canReplaceReceiver?context.current?.note||'':'';
       this.setData({...(keep?{}:{...emptyForm(),directNote:note,dirty:keepNote}),
@@ -189,6 +193,7 @@ module.exports={
       const fresh=direct.detail(response,this.directId,auth.currentApiPost());
       if(fresh.revision<=cmd.body.revision)throw Error('移交回执待核对');
       this._directCommand=null;this._directRevision=fresh.revision;
+      this._directSupersededMaterials=null;
       this.setData({...emptyForm(),ready:true,busy:false,direct:fresh,...viewState(fresh)});
       wx.showToast({title:{submit:'已移交工程',return:'已退回补充',receive:'工程已接收'}[cmd.action],icon:'none'});
     }catch(error){

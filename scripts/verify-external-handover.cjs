@@ -196,7 +196,8 @@ test('直接移交区分名单加载、失败、撤权与空名单，重读按�
 });
 test('直接移交资料冲突锁住选人，核对最新版后保留交底并移交给第二名',async()=>{
   const initial=directState();
-  const updated={...initial,businessMaterials:{...initial.businessMaterials,versionToken:'business-v2'}};
+  const intermediate={...initial,businessMaterials:{...initial.businessMaterials,versionToken:'business-v2'}};
+  const updated={...initial,businessMaterials:{...initial.businessMaterials,versionToken:'business-v3'}};
   const people=[{userId:'8',name:'测试甲'},{userId:'9',name:'测试乙'}];
   let read=async()=>initial, receivers=async()=>people;
   const h=harness({route:{customerId:'42'},api:{directGet:()=>read(),directReceivers:()=>receivers(),
@@ -220,7 +221,7 @@ test('直接移交资料冲突锁住选人，核对最新版后保留交底并�
   assert.match(text(),/正在读取对接人名单/);
   assert.equal(picker(),undefined);
   assert.equal(button('directSubmit').attrs.disabled,true);
-  readComplete(updated);await reopening;
+  readComplete(intermediate);await reopening;
   assert.equal(h.page.data.conflict,true);
   assert.equal(picker(),undefined);
   assert.match(text(),/核对最新资料后可选/);
@@ -228,9 +229,22 @@ test('直接移交资料冲突锁住选人，核对最新版后保留交底并�
   await reload();h.modal.success({confirm:false});
   assert.equal(h.page.data.conflict,true);
 
+  read=async()=>updated;
+  h.page.onHide();await h.open();
+  assert.equal(h.page.data.conflict,true);
+  assert.equal(h.page.data.direct.businessMaterials.versionToken,'business-v3');
+  read=async()=>intermediate;
+  await confirm();
+  assert.match(text(),/未获取到最新移交资料/);
+  assert.equal(h.page.data.direct.businessMaterials.versionToken,'business-v3');
+  assert.equal(h.page.data.conflict,true);
+  assert.equal(h.page.data.directNote,'保留这份交底说明');
+  assert.equal(picker(),undefined);
+  assert.equal(button('directSubmit').attrs.disabled,true);
+
   read=async()=>initial;
   await confirm();
-  assert.equal(h.page.data.direct.businessMaterials.versionToken,'business-v2');
+  assert.equal(h.page.data.direct.businessMaterials.versionToken,'business-v3');
   assert.equal(picker(),undefined);
   assert.equal(button('directSubmit').attrs.disabled,true);
 
@@ -260,7 +274,7 @@ test('直接移交资料冲突锁住选人，核对最新版后保留交底并�
   assert.match(text(),/测试乙/);
   await h.page[button('directSubmit').attrs.bindtap](action('submit'));
   assert.deepEqual(h.callsFor('directAction')[0].args[2],{
-    revision:0,checkedMaterialsVersion:'business-v2',managerUserId:'9',note:'保留这份交底说明'});
+    revision:0,checkedMaterialsVersion:'business-v3',managerUserId:'9',note:'保留这份交底说明'});
   assert.equal(h.page.data.direct.current.managerUserId,'9');
 
   read=async()=>{throw {code:403,message:'当前身份无权查看移交'};};
@@ -269,6 +283,12 @@ test('直接移交资料冲突锁住选人，核对最新版后保留交底并�
   assert.equal(picker(),undefined);
   assert.equal(button('directSubmit'),undefined);
   assert.deepEqual(h.page.data.directReceivers,[]);
+
+  read=async()=>initial;
+  h.switchSession();await h.open();
+  assert.equal(h.page.data.direct.businessMaterials.versionToken,'business-v1');
+  assert.equal(h.page.data.directNote,'');
+  assert.equal(picker().attrs.disabled,false);
 });
 test('待接收的原工程人员离岗后由业务显式改派，保留交底并使用当前资料版本',async()=>{
   const ready=directState();
