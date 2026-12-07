@@ -51,6 +51,7 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_payment_stage(id bigint primary key,company_id bigint,contract_id bigint,stage text,amount_cents bigint,status text,deleted boolean default false)");
   jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection(company_id bigint,project_id bigint,receipt_id bigint)");
   jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_supply(id bigint primary key,company_id bigint,project_id bigint,payable_id bigint,material_id bigint)");
+  FinExpenseSourceFixture.install(jdbc);
   jdbc.execute("""
       CREATE TABLE IF NOT EXISTS fr_eng_expense(
         id bigint PRIMARY KEY,company_id bigint NOT NULL,project_id bigint NOT NULL,name varchar(100) NOT NULL,
@@ -207,7 +208,7 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  @Test void actualEngineeringLinkRejectsEvenAnIncorrectManualUnassignedLabel(){
   long original=assignmentProject("原费用工程"),target=assignmentProject("错误目标");
   for(String table:List.of("fr_eng_expense","fr_eng_supply")){
-   long q=workbench.register(post,"old-manual-"+table,new FinWorkbenchService.EntryCommand("company","payable","原工程费用","其他",10000,LocalDate.now(),"原方",null,null,null));
+   long q=workbench.register(post,"old-manual-"+table,new FinWorkbenchService.EntryCommand("company","payable","原工程费用 "+table,"其他",10000,LocalDate.now(),"原方",null,null,null));
    if(table.equals("fr_eng_expense"))jdbc.update("INSERT INTO fr_eng_expense(id,company_id,project_id,payable_id,name,purpose,amount_cents,author_user_id) VALUES(?,?,?,?,'原工程费用','OTHER',10000,?)",com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),post.orgId(),original,q,post.userId());
    else jdbc.update("INSERT INTO fr_eng_supply(id,company_id,project_id,payable_id) VALUES(?,?,?,?)",com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),post.orgId(),original,q);
    assertError(()->workbench.assignPayable(post,q,"wrong-source-"+table,new FinWorkbenchService.Assignment("project:"+target,"标签不足以证明手工来源")),FIN_SOURCE_FORBIDDEN);
@@ -330,7 +331,7 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
    assertThat(((Number)summary.get("committed_cents")).longValue()).isEqualTo(43000);
    assertThat(((Number)summary.get("paid_cents")).longValue()).isZero();
    assertThat(((Number)summary.get("outstanding_cents")).longValue()).isEqualTo(19000);
-   assertThat((List<?>)ledger.get("entries")).hasSize(2);
+   assertThat((List<?>)ledger.get("entries")).hasSize(4);
   }
   var originalLedger=new FinProjectLedgerService(jdbc);
   var projectLedger=originalLedger.page(post.orgId(),project,1,20);
@@ -346,18 +347,101 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
        assertThat(r.sourceRef()).isNull();
        assertThat(r.status()).isEqualTo("已确认");
       });
+  assertThat(projectLedger.entries().getList()).filteredOn(r->r.recordId().equals(Long.toString(payable)))
+      .singleElement().satisfies(r->{
+       assertThat(r.originalExpenseId()).isNotNull();
+       assertThat(r.details().engineeringAmountCents()).isEqualTo("15000");
+       assertThat(r.details().effectivePayableAmountCents()).isEqualTo("16000");
+       assertThat(r.details().revisionDifferenceCents()).isEqualTo("-1000");
+      });
   assertThatThrownBy(()->originalLedger.page(post.orgId()+10000,project,1,20)).isInstanceOf(RuntimeException.class);
   assertThat(originalLedger.costAmounts(post.orgId(),project)).containsOnly(Map.entry(payable,16000L),Map.entry(manual,3000L));
   assertThat(((Number)((Map<?,?>)workbench.ledger(post.orgId(),"company").get("summary")).get("committed_cents")).longValue()).isEqualTo(7000);
   assertThat(((Number)((Map<?,?>)workbench.ledger(post.orgId(),"project:"+otherProject).get("summary")).get("committed_cents")).longValue()).isEqualTo(8000);
   assertThatThrownBy(()->workbench.ledger(post.orgId()+10000,"project:"+project)).isInstanceOf(RuntimeException.class);
  }
+ @Test void differentExpenseKeysCheckOneOriginalAndAllowAnAuditedIndependentExpense() throws Exception {
+  var command=new FinWorkbenchService.EntryCommand("company","expense","现场办公样品","办公用品",1200,
+      LocalDate.now(),"匿名商家","现金",null,null);
+  var start=new CyclicBarrier(2);
+  var pool=Executors.newFixedThreadPool(2);
+  try {
+   var results=new ArrayList<Future<Object>>();
+   for(String key:List.of("same-expense-first","same-expense-second")) {
+    results.add(pool.submit(()->{
+     currentPost.use(post);
+     start.await(10,TimeUnit.SECONDS);
+     try { return workbench.register(post,key,command); }
+     catch(FinWorkbenchService.DuplicateExpenseReview review) { return review.candidates(); }
+     finally { currentPost.clear(); }
+    }));
+   }
+   var first=results.get(0).get(15,TimeUnit.SECONDS);
+   var second=results.get(1).get(15,TimeUnit.SECONDS);
+   assertThat(List.of(first,second).stream().filter(Long.class::isInstance)).hasSize(1);
+   assertThat(List.of(first,second).stream().filter(List.class::isInstance)).hasSize(1);
+   var candidates=workbench.expenseCandidates(post,command);
+   assertThat(candidates).singleElement().satisfies(row->assertThat(row).containsEntry("type","PAYABLE"));
+   String retry=first instanceof Long?"same-expense-second":"same-expense-first";
+   currentPost.use(post);
+   var http=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+       new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(workbench,currentPost)).build();
+   String path="/franchise/finance/workbench/entries";
+   String data="""
+       {"scope":"company","type":"expense","name":"现场办公样品","category":"办公用品","amountCents":1200,
+        "date":"%s","counterparty":"匿名商家","accountName":"现金","fundingType":"COMPANY"}
+       """.formatted(command.date());
+   var body=http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
+       .header("Idempotency-Key",retry).contentType("application/json").content(data)).andReturn().getResponse();
+   var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+   var result=mapper.readTree(body.getContentAsByteArray());
+   assertThat(body.getStatus()).isEqualTo(200);
+   assertThat(result.path("code").asInt()).isEqualTo(DUPLICATE_EXPENSE_REVIEW.getCode());
+   assertThat(result.path("data").path("state").asText()).isEqualTo("DUPLICATE_EXPENSE_REVIEW");
+   assertThat(result.path("data").path("candidates").get(0).path("type").asText()).isEqualTo("PAYABLE");
+   String fixturePath=System.getProperty("ledger.fixture.duplicatePath");
+   if(fixturePath!=null) {
+    java.nio.file.Files.writeString(java.nio.file.Path.of(fixturePath),mapper.writerWithDefaultPrettyPrinter().writeValueAsString(
+        Map.of("backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),"method","POST","path",path,
+            "role","finance","status",body.getStatus(),"request",mapper.readTree(data),"body",result)));
+   }
+   var independent=new FinWorkbenchService.EntryCommand(command.scope(),command.type(),command.name(),command.category(),
+       command.amountCents(),command.date(),command.counterparty(),command.accountName(),null,null,"COMPANY",null,null,"两趟独立购买");
+   long id=workbench.register(post,retry,independent);
+   assertThat(workbench.register(post,retry,independent)).isEqualTo(id);
+   assertThat(workbench.registrationResult(post,retry)).containsEntry("id",Long.toString(id));
+   assertThat(workbench.expenseCandidates(post,command)).hasSize(2);
+  } finally {
+   pool.shutdownNow();
+  }
+ }
+ @Test void expenseReviewFindsTheScopedPurchaseAndAnUnlinkedConfirmedEngineeringExpense() {
+  long project=assignmentProject("疑似重复原工程");
+  long material=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),supply=material+1,expense=material+2;
+  jdbc.update("INSERT INTO fr_eng_material(id,company_id,name) VALUES(?,?,'砂石')",material,post.orgId());
+  jdbc.update("""
+      INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,supplier,quantity,unit_price_cents,freight_cents,status)
+      VALUES(?,?,?,?,'匿名供应商',2,4000,1000,'READY_FINANCE')
+      """,supply,post.orgId(),project,material);
+  jdbc.update("""
+      INSERT INTO fr_eng_expense(id,company_id,project_id,name,purpose,amount_cents,author_user_id)
+      VALUES(?,?,?,'施工人工','LABOR',5000,?)
+      """,expense,post.orgId(),project,post.userId());
+  var materialDraft=new FinWorkbenchService.EntryCommand("project:"+project,"expense","砂石","材料",9000,LocalDate.now(),"匿名供应商","银行",null,null);
+  var expenseDraft=new FinWorkbenchService.EntryCommand("project:"+project,"payable","施工人工","人工",5000,LocalDate.now(),"匿名工班",null,null,null);
+  assertThat(workbench.expenseCandidates(post,materialDraft)).singleElement().satisfies(row->
+      assertThat(row).containsEntry("type","SUPPLY").containsEntry("id",Long.toString(supply)).containsEntry("payableId",null));
+  assertThat(workbench.expenseCandidates(post,expenseDraft)).singleElement().satisfies(row->
+      assertThat(row).containsEntry("type","ENGINEERING_EXPENSE").containsEntry("id",Long.toString(expense)).containsEntry("payableId",null));
+  assertThatThrownBy(()->workbench.register(post,"blocked-original-supply",materialDraft)).isInstanceOf(FinWorkbenchService.DuplicateExpenseReview.class);
+  assertThatThrownBy(()->workbench.register(post,"blocked-original-expense",expenseDraft)).isInstanceOf(FinWorkbenchService.DuplicateExpenseReview.class);
+ }
  @Test void manualEntryResultWaitsForCommitAndStaysWithItsOriginalPost() throws Exception {
   var anotherPost=new PostSnapshot(post.postId()+1,post.userId(),post.orgId(),post.orgType(),post.roleCode(),post.teamId(),post.lead(),post.managedTeamIds());
   for(String type:List.of("receipt","expense","payable")){
    String key="result-"+type;
    assertThat(workbench.registrationResult(post,key)).containsEntry("state","NOT_REGISTERED");
-   var cmd=new FinWorkbenchService.EntryCommand("company",type,"原手工收付","其他",10000,LocalDate.now(),"往来方","公司银行",null,null);
+   var cmd=new FinWorkbenchService.EntryCommand("company",type,"原手工收付 "+type,"其他",10000,LocalDate.now(),"往来方","公司银行",null,null);
    long id=workbench.register(post,key,cmd);
    assertThat(workbench.registrationResult(post,key)).containsEntry("id",Long.toString(id));
    assertThat(workbench.registrationResult(anotherPost,key)).containsEntry("state","NOT_REGISTERED");

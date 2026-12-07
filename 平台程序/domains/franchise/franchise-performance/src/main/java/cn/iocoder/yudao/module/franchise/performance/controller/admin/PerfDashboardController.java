@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.franchise.performance.controller.admin;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.franchise.performance.PerformancePermissions;
 import cn.iocoder.yudao.module.franchise.performance.content.PerfDashboardService;
+import cn.iocoder.yudao.module.franchise.performance.content.PerfChannelJourneyService;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,6 +31,8 @@ public class PerfDashboardController {
     private CurrentPost currentPost;
     @Resource
     private PerfDashboardService dashboard;
+    @Resource
+    private PerfChannelJourneyService channels;
 
     @GetMapping("/dashboard")
     @Operation(summary = "经营看板跨域指标（?period=YYYY-MM；新增客户/线索/承接工程/服务委托数）")
@@ -37,5 +40,19 @@ public class PerfDashboardController {
     public CommonResult<Map<String, Object>> dashboard(@RequestParam String period) {
         PostSnapshot post = currentPost.require();
         return success(dashboard.dashboard(post, period));
+    }
+
+    @GetMapping("/dashboard/channel-journey")
+    @PreAuthorize("@post.has('" + PerformancePermissions.OPERATE + "')")
+    public CommonResult<Map<String,Object>> channelJourney(@RequestParam String period,
+            @RequestParam(defaultValue="1") int pageNo,@RequestParam(defaultValue="30") int pageSize) {
+        return success(channels.journey(currentPost.require(),period,pageNo,pageSize));
+    }
+
+    @GetMapping("/dashboard/channel-journey/record")
+    @PreAuthorize("@post.has('" + PerformancePermissions.OPERATE + "') and @post.has('franchise:customer:query')")
+    public CommonResult<Map<String,Object>> channelRecord(@RequestParam String period,
+            @RequestParam String sourceType,@RequestParam long sourceId) {
+        return success(channels.record(currentPost.require(),period,sourceType,sourceId));
     }
 }

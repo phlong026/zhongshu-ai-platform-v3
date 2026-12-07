@@ -34,7 +34,20 @@ public class FinWorkbenchController {
     @PostMapping("/payables/{id}/assign") @PreAuthorize("@post.has('franchise:fin:register')")
     public CommonResult<?> assign(@PathVariable long id,@RequestHeader("Idempotency-Key") String key,@RequestBody FinWorkbenchService.Assignment cmd){service.assignPayable(current.require(),id,key,cmd);return success(true);}
     @PostMapping("/entries") @PreAuthorize("@post.has('franchise:fin:register')")
-    public CommonResult<?> register(@RequestHeader("Idempotency-Key") String key,@RequestBody FinWorkbenchService.EntryCommand cmd){return success(Map.of("id",String.valueOf(service.register(current.require(),key,cmd))));}
+    public CommonResult<?> register(@RequestHeader("Idempotency-Key") String key,@RequestBody FinWorkbenchService.EntryCommand cmd){
+        try {
+            return success(Map.of("id",String.valueOf(service.register(current.require(),key,cmd))));
+        } catch (FinWorkbenchService.DuplicateExpenseReview review) {
+            CommonResult<Map<String,Object>> result=CommonResult.error(
+                    cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.DUPLICATE_EXPENSE_REVIEW);
+            result.setData(Map.of("state","DUPLICATE_EXPENSE_REVIEW","candidates",review.candidates()));
+            return result;
+        }
+    }
+    @PostMapping("/entries/candidates") @PreAuthorize("@post.has('franchise:fin:register')")
+    public CommonResult<?> expenseCandidates(@RequestBody FinWorkbenchService.EntryCommand cmd){
+        return success(Map.of("candidates",service.expenseCandidates(current.require(),cmd)));
+    }
     @GetMapping("/entries/registration-result") @PreAuthorize("@post.has('franchise:fin:register')")
     public CommonResult<?> registrationResult(@RequestParam("key") String key){return success(service.registrationResult(current.require(),key));}
 }

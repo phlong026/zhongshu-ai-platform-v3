@@ -356,6 +356,55 @@ class SaleContractEvidencePgIntegrationTest extends FranchisePgIntegrationTest {
         assertThatThrownBy(() -> as(sales, () -> contracts.evidenceDownload(sales, contract.getId(), file))).isInstanceOf(ServiceException.class);
     }
 
+    @Test void ownersReadExactContractStageAndAssetIdsAndOnlyTheBoundScannedOriginal() throws Exception {
+        long customer=customer(sales);
+        var contract=draft(sales,customer);
+        long file=upload(sales,"CONTRACT_ATTACHMENT"), unrelated=upload(sales,"CONTRACT_ATTACHMENT");
+        sign(contract,today(),file,revision(contract.getId()),key());
+        assertThat(contract.getId()).isGreaterThan(9007199254740991L);
+        assertThat(file).isGreaterThan(9007199254740991L);
+        var builder=org.springframework.http.converter.json.Jackson2ObjectMapperBuilder.json()
+                .featuresToDisable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        new cn.iocoder.yudao.framework.jackson.config.YudaoJacksonAutoConfiguration()
+                .ldtEpochMillisCustomizer().customize(builder);
+        com.fasterxml.jackson.databind.ObjectMapper mapper=builder.build();
+        var controller=new cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController(
+                null,null,contracts,null,null,null,currentPost,null);
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(mapper))
+                .build();
+        String base="/franchise/sales/contracts/"+contract.getId();
+        var proof=new java.util.ArrayList<Map<String,Object>>();
+        for (var actor:List.of(boss,fixture.post(sales.orgId(),"owner",null))) {
+            currentPost.use(actor);
+            TenantContextHolder.setTenantId(tenant);
+            var report=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(base+"/payment-plan"))
+                    .andReturn().getResponse();
+            var body=mapper.readTree(report.getContentAsByteArray());
+            var data=body.path("data");
+            assertThat(report.getStatus()).isEqualTo(200);
+            assertThat(data.path("contract").path("id").textValue()).isEqualTo(contract.getId().toString());
+            assertThat(data.path("contract").path("assetId").textValue()).isEqualTo(Long.toString(file));
+            var stageIds=jdbc.queryForList("SELECT id::text FROM fr_sale_payment_stage WHERE contract_id=? AND NOT deleted ORDER BY sequence,id",
+                    String.class,contract.getId());
+            assertThat(data.path("stages")).extracting(stage->stage.path("stageId").textValue()).containsExactlyElementsOf(stageIds);
+            assertThat(data.path("canEdit").asBoolean()).isFalse();
+            String download=base+"/assets/"+file+"/download-tickets";
+            var issued=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(download)).andReturn().getResponse();
+            var ticket=mapper.readTree(issued.getContentAsByteArray()).path("data").path("downloadUrl").asText();
+            assertThat(issued.getStatus()).isEqualTo(200);
+            assertThat(assets.readDownload(actor(actor),file,token(ticket)).bytes()).isEqualTo(PDF);
+            assertThatThrownBy(()->contracts.evidenceDownload(actor,contract.getId(),unrelated)).isInstanceOf(ServiceException.class);
+            proof.add(Map.of("role",actor.roleCode(),"method","GET","path",base+"/payment-plan","status",report.getStatus(),
+                    "body",body,"verifiedBoundOriginal",true,"unboundOriginalRejected",true));
+        }
+        assertThatThrownBy(()->as(other,()->contracts.evidenceDownload(other,contract.getId(),file))).isInstanceOf(ServiceException.class);
+        String path=System.getProperty("ledger.fixture.planJacksonPath");
+        if (path!=null) Files.writeString(java.nio.file.Path.of(path),mapper.writerWithDefaultPrettyPrinter().writeValueAsString(
+                Map.of("backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),
+                    "transport","Spring MockMvc with application Jackson customizer","http",proof,"crossCompanyOriginalRejected",true)));
+    }
+
     @Test void sharedInvalidAssetIdCannotMakeAnotherCompanyCompleteInABulkProjection() throws Exception {
         long ownCustomer = customer(sales), otherCustomer = customer(other), file = upload(sales, "CONTRACT_ATTACHMENT");
         var own = draft(sales, ownCustomer); var foreign = draft(other, otherCustomer);

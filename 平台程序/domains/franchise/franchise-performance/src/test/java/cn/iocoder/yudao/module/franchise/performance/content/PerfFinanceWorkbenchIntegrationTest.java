@@ -310,10 +310,11 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
- void homeUsesTheOriginalReceiptEffectiveProjectContractAndShanghaiDate() {
-  createHomeTables();
+ void homeUsesTheOriginalReceiptEffectiveProjectContractAndShanghaiDate() throws Exception {
+  createHomeCommissionTables();
   jdbc.execute("SET LOCAL TIME ZONE 'UTC'");
-  var boss=fixture.post(fixture.store().orgId(),"boss",null);
+  var store=fixture.store();
+  var boss=fixture.post(store.orgId(),"boss",null);
   long org=boss.orgId(); var home=new HomeMetricsService(jdbc);
   jdbc.update("INSERT INTO fr_customer VALUES(1,?,'客户','', '2026-10-31 16:00:01+00')",org);
   jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(10,?,1,'SIGNED','2026-10-30'),(20,?,1,'SIGNED','2026-10-31')",org,org);
@@ -328,12 +329,21 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,20,32,41,200)",org);
   for(String role:List.of("owner","business")){
    var net=home.detail(boss,role,"2026-11","customerNet",1);
-   assertThat(((Number)net.get("cents")).longValue()).isEqualTo(380L);
-   assertThat((List<Map<String,Object>>)net.get("rows")).extracting(row -> row.get("id")).containsExactlyInAnyOrder("41","43","51","53");
+   assertThat(((Number)net.get("cents")).longValue()).isEqualTo(160L);
+   assertThat((List<Map<String,Object>>)net.get("rows")).extracting(row -> row.get("id")).containsExactlyInAnyOrder("41","51");
   }
   var dues=(List<Map<String,Object>>)home.detail(boss,"owner","2026-11","projectDue",1).get("rows");
-  assertThat(dues).extracting(r->r.get("stage_code"),r->r.get("amount")).containsExactlyInAnyOrder(
-     tuple("tail",340L),tuple("CAP_DONE",850L));
+  assertThat(dues).extracting(r->r.get("stage_code"),r->r.get("amount")).containsExactly(tuple("CAP_DONE",850L));
+  var unlinked=(List<Map<String,Object>>)home.detail(boss,"owner","2026-11","projectDueReview",1).get("rows");
+  assertThat(unlinked).singleElement().satisfies(row->assertThat(row).containsEntry("source_id","20")
+      .containsEntry("amount",340L).containsEntry("project_id",null));
+  var owner=fixture.post(store.orgId(),"owner",null);
+  assertThat(home.detail(owner,"owner","2026-11","projectDueReview",1)).containsEntry("centsExact","340");
+  for (var reader:List.of(boss,owner)) {
+   assertThat(home.financialRecord(reader,"owner","2026-11","projectDueReview","receivable",32))
+       .containsEntry("amount",340L).containsEntry("original_cents",500L);
+  }
+  assertEngineeringHomeOmitsCompanyContractReview(home,store.orgId(),store.engineeringTeam());
   var customers=(List<Map<String,Object>>)home.detail(boss,"owner","2026-11","newCustomers",1).get("rows");
   assertThat(customers).extracting(r->r.get("date")).containsExactly("2026-11-01");
   var cashNet=home.detail(boss,"owner","2026-11","net",1);
@@ -342,6 +352,106 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var trend=(List<Map<String,Object>>)operating.get("trend");
   assertThat(trend).filteredOn(row -> "2026-11".equals(row.get("period")))
       .extracting(row -> row.get("netCents")).containsExactly(530L);
+ }
+
+ private void assertEngineeringHomeOmitsCompanyContractReview(HomeMetricsService home,long companyId,long teamId) throws Exception {
+  jdbc.execute("ALTER TABLE fr_eng_project ADD customer_name text, ADD create_time timestamptz DEFAULT now(), ADD status text, ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint");
+  jdbc.execute("ALTER TABLE fr_eng_plan_node ADD name text");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_closure(project_id bigint,company_id bigint,delivered_at date)");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_supply(id bigint,company_id bigint,project_id bigint,supplier text,promise_date date,quantity numeric)");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,kind text,actual_quantity numeric,quality text,quality_resolution jsonb,occurred_at date)");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date)");
+  currentPost.use(fixture.post(companyId,"engineer",teamId));
+  var controller=new cn.iocoder.yudao.module.franchise.performance.controller.admin.HomeMetricsController(currentPost,home);
+  var http=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+  String params="?role=engineering&period=2026-11";
+  var root=http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/franchise/home"+params))
+      .andReturn().getResponse();
+  assertThat(root.getStatus()).isEqualTo(200);
+  var metrics=new com.fasterxml.jackson.databind.ObjectMapper().readTree(root.getContentAsByteArray()).path("data").path("metrics");
+  assertThat(metrics.has("projectDue")).isTrue();
+  assertThat(metrics.has("projectDueReview")).isFalse();
+  String key="/franchise/home/metrics/projectDueReview";
+  assertThatThrownBy(()->http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(key+params)))
+      .hasRootCauseInstanceOf(ServiceException.class);
+  assertThatThrownBy(()->http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+      key+"/record"+params+"&type=receivable&id=32"))).hasRootCauseInstanceOf(ServiceException.class);
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void channelJourneyUsesOneOriginLeadAndTheDatesOfItsRealBusinessEvents() throws Exception {
+  createHomeTables();
+  var boss=fixture.post(fixture.store().orgId(),"boss",null);
+  long companyId=boss.orgId();
+  jdbc.execute("ALTER TABLE fr_customer ADD origin_lead_id bigint");
+  jdbc.execute("CREATE TEMP TABLE fr_lead(id bigint,company_id bigint,name text,source text,status text,customer_id bigint,create_time timestamptz,conversion text,note text)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,tenant_id bigint,customer_id bigint)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_step(workflow_id bigint,company_id bigint,tenant_id bigint,step_code text,occurred_on date,status text DEFAULT 'COMPLETED',note text DEFAULT '店面接待')");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_follow(id bigint,company_id bigint,customer_id bigint,contact_kind text,occurred_on date,note text DEFAULT '历史接待')");
+  jdbc.update("INSERT INTO fr_customer VALUES (1,?,'匿名客户','','2026-10-26 10:00+08',101)",companyId);
+  jdbc.update("""
+      INSERT INTO fr_lead VALUES
+      (101,?,'首条来源','朋友介绍','CONVERTED',1,'2026-10-26 10:00+08'),
+      (102,?,'重复链接','内容平台','CONVERTED',1,'2026-11-03 10:00+08'),
+      (103,?,'未关联','门店','LINK_REQUIRED',NULL,'2026-11-02 10:00+08'),
+      (104,?,'隔离线索','异公司','CONVERTED',1,'2026-11-02 10:00+08')
+      """,companyId,companyId,companyId,companyId+10000);
+  jdbc.update("INSERT INTO fr_customer_workflow VALUES(10,?,1,1)",companyId);
+  jdbc.update("INSERT INTO fr_customer_workflow_step VALUES(10,?,1,'INTRODUCTION','2026-11-04')",companyId);
+  jdbc.update("INSERT INTO fr_customer_follow VALUES(11,?,1,'VISIT','2026-11-04'),(12,?,1,'VISIT','2026-11-07')",companyId,companyId);
+  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(20,?,1,'SIGNED','2026-11-05')",companyId);
+  jdbc.update("INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,customer_id,amount_cents) VALUES(21,?,20,1,100000)",companyId);
+  jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,20,21,41,40000)",companyId);
+  jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,name) VALUES(41,?,40000,'已登记','2026-11-06','合同实收')",companyId);
+  jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES(51,?,41,5000,'已核实','2026-12-02','client')",companyId);
+  jdbc.update("INSERT INTO fr_eng_project VALUES(80,?,NULL,1,'旧工程')",companyId);
+  jdbc.update("INSERT INTO fr_eng_collection_term(company_id,project_id,stage,amount_cents) VALUES(? ,80,'START',25000)",companyId);
+  jdbc.update("INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at) VALUES(?,80,'START',12000,42,'2026-11-12')",companyId);
+  jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,name,source_type) VALUES(42,?,12000,'已登记','2026-11-12','旧工程实收','engineering')",companyId);
+  jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES(52,?,42,1000,'已核实','2026-12-03','client')",companyId);
+  var service=new PerfChannelJourneyService(jdbc);
+  var november=service.journey(boss,"2026-11",1,30);
+  assertThat(november).containsEntry("total",7L);
+  assertThat((List<Map<String,Object>>)november.get("list")).filteredOn(row->!row.get("type").equals("LEAD"))
+      .hasSize(5).allSatisfy(row->assertThat(row).containsEntry("leadId","101").containsEntry("channel","朋友介绍")
+          .containsEntry("crossMonth",true));
+  assertThat((List<Map<String,Object>>)november.get("list")).filteredOn(row->row.get("type").equals("LEAD"))
+      .extracting(row->row.get("linkState")).containsExactly("DUPLICATE","UNLINKED");
+  assertThat((List<Map<String,Object>>)service.journey(boss,"2026-12",1,30).get("list"))
+      .hasSize(2).allSatisfy(row->assertThat(row).containsEntry("type","REFUND").containsEntry("leadId","101"))
+      .extracting(row->row.get("receiptId"),row->row.get("netReceiptCents")).containsExactly(tuple("42","-1000"),tuple("41","-5000"));
+  currentPost.use(boss);
+  var controller=new cn.iocoder.yudao.module.franchise.performance.controller.admin.PerfDashboardController();
+  org.springframework.test.util.ReflectionTestUtils.setField(controller,"currentPost",currentPost);
+  org.springframework.test.util.ReflectionTestUtils.setField(controller,"channels",service);
+  var http=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+  var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+  var exchanges=new java.util.ArrayList<Map<String,Object>>();
+  for(String period:List.of("2026-11","2026-12")) {
+   String path="/franchise/performance/dashboard/channel-journey?period="+period+"&pageNo=1&pageSize=30";
+   var response=http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path)).andReturn().getResponse();
+   var body=mapper.readTree(response.getContentAsByteArray());
+   assertThat(response.getStatus()).isEqualTo(200);
+   assertThat(body.path("data").path("total").asInt()).isEqualTo("2026-11".equals(period)?7:2);
+   exchanges.add(Map.of("method","GET","path",path,"status",response.getStatus(),"body",body));
+  }
+  for(var reader:List.of(boss,fixture.post(companyId,"owner",null))) {
+   currentPost.use(reader);
+   for(String original:List.of("introduction:10","visit:12","lead:102")) {
+    var key=original.split(":");
+    String uri="/franchise/performance/dashboard/channel-journey/record?period=2026-11&sourceType="+key[0]+"&sourceId="+key[1];
+    var response=http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(uri)).andReturn().getResponse();
+    var body=mapper.readTree(response.getContentAsByteArray());
+    assertThat(response.getStatus()).isEqualTo(200);
+    assertThat(body.path("data").path("row").path("sourceId").asText()).isEqualTo(key[1]);
+    assertThat(body.path("data").path("fact").isObject()).isTrue();
+    exchanges.add(Map.of("method","GET","path",uri,"role",reader.roleCode(),"status",response.getStatus(),"body",body));
+   }
+  }
+  assertThatThrownBy(()->service.record(boss,"2026-11","visit",11)).isInstanceOf(RuntimeException.class);
+  String path=System.getProperty("ledger.fixture.channelPath");
+  if(path!=null) java.nio.file.Files.writeString(java.nio.file.Path.of(path),mapper.writerWithDefaultPrettyPrinter()
+      .writeValueAsString(Map.of("backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),"role","boss","http",exchanges)));
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
@@ -376,6 +486,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
             (303,?,203,200000,'2026-12-20',1003,'SIGN_AFTER',true)
       """,org,org);
   jdbc.update("INSERT INTO fr_sale_stage_receipt(company_id,contract_id,stage_id,receipt_id,amount_cents) VALUES(?,201,301,42,30000)",org);
+  jdbc.update("INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at) VALUES(?,102,'START',30000,42,'2026-11-21')",org);
   jdbc.update("""
       INSERT INTO pf_command_event(domain,aggregate_type,aggregate_id,org_id,revision,command,occurred_at)
       VALUES('franchise','fr-sale-contract',203,?,1,'sale-contract-sign','2026-11-03 10:00:00+08'),
@@ -393,6 +504,10 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(rows).anySatisfy(row -> assertThat(row)
       .containsEntry("source_type","receivable").containsEntry("stage_id","301")
       .containsEntry("project_id","102"));
+  jdbc.update("UPDATE fr_sale_payment_stage SET due_date='2026-12-01' WHERE id=301");
+  assertThat((List<Map<String,Object>>)home.detail(boss,"owner","2026-11","projectDue",1).get("rows"))
+      .anySatisfy(row->assertThat(row).containsEntry("project_id","102").containsEntry("date_source","FINANCE_REGISTERED")
+          .containsEntry("amount",90000L));
   var operating=new PerfOperatingService(null,null,null,jdbc).analytics(boss,"2026-11");
   assertThat(((Number)((Map<?,?>)operating.get("totals")).get("receivableCents")).longValue()).isEqualTo(162000L);
  }
@@ -740,6 +855,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD customer_id bigint, ADD stage text");
   jdbc.execute("ALTER TABLE fr_fin_receipt ADD customer_id bigint, ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint");
   jdbc.execute("ALTER TABLE fr_fin_payable ADD project_id bigint, ADD customer_id bigint, ADD stage text, ADD deleted boolean DEFAULT false");
+  jdbc.execute("ALTER TABLE fr_fin_payable ADD status text DEFAULT '进行中'");
   jdbc.execute("ALTER TABLE fr_fin_payment ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint");
   jdbc.execute("ALTER TABLE fr_fin_refund ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint, ADD reason text");
  }
@@ -757,6 +873,6 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TEMP TABLE fr_sale_stage_before_change(company_id bigint,stage_id bigint,contract_revision bigint,effective_on date,amount_cents bigint,due_date date,deleted boolean)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_project(id bigint,company_id bigint,sale_contract_id bigint,customer_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_collection_term(company_id bigint,project_id bigint,stage text,amount_cents bigint,create_time timestamptz)");
-  jdbc.execute("CREATE TEMP TABLE fr_eng_collection(company_id bigint,project_id bigint,stage text,amount_cents bigint,receipt_id bigint,occurred_at date)");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_collection(company_id bigint,project_id bigint,stage text,amount_cents bigint,receipt_id bigint,occurred_at date,id bigint GENERATED ALWAYS AS IDENTITY)");
  }
 }

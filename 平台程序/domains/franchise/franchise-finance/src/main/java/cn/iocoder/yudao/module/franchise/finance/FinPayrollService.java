@@ -170,7 +170,7 @@ public class FinPayrollService implements PayrollReadPort {
         var entry=new FinWorkbenchService.EntryCommand("company","expense",row.get("month")+" 绩效薪酬","绩效薪酬",cmd.amountCents(),
             cmd.date(),employee,cmd.accountName().trim(),cmd.transactionNo(),cmd.voucherFileId());
         // 原单与归属在同一事务提交。外层回执负责重试，专用内部键不会领用既有普通支出。
-        long payment=workbench.register(post,"payroll-wb-"+UUID.randomUUID(),entry);
+        long payment=workbench.registerPayrollPayment(post,"payroll-wb-"+UUID.randomUUID(),entry);
         int linked=jdbc.update("""
             UPDATE fr_fin_payable q SET payroll_record_id=? FROM fr_fin_payment p
             WHERE p.id=? AND p.company_id=? AND q.company_id=p.company_id AND q.id=p.payable_id

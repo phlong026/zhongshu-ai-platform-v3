@@ -22,6 +22,14 @@
           }}</span
         ></div
       >
+      <section v-if="ledger.accounting" class="project-accounting">
+        <strong>当前项目核算 · {{ ledger.accounting.asOf }}</strong>
+        <div>
+          合同额 ¥{{ cashYuan(ledger.accounting.contractRevenueCents) }} · 合同净回款 ¥{{ cashYuan(ledger.accounting.contractNetReceiptsCents) }}
+          · 剩余待收 ¥{{ cashYuan(ledger.accounting.receivableCents) }} · 正式待付 ¥{{ cashYuan(ledger.accounting.payableOutstandingCents) }}
+        </div>
+        <div>确认成本 ¥{{ cashYuan(ledger.accounting.confirmedCostCents) }} · 合同毛利 ¥{{ cashYuan(ledger.accounting.grossProfitCents) }}</div>
+      </section>
       <el-table :data="ledger.entries" max-height="360"
         ><el-table-column prop="date" label="实际日期" /><el-table-column label="性质"
           ><template #default="{ row }">{{
@@ -32,7 +40,12 @@
           label="分类"
         /><el-table-column label="金额（元）"
           ><template #default="{ row }">{{ yuan(row.amount_cents) }}</template></el-table-column
-        ></el-table
+        ><el-table-column label="费用依据" min-width="180">
+          <template #default="{ row }">
+            <el-button v-if="row.original_expense_id" link type="primary" @click="openExpense(row)">工程费用原单</el-button>
+            <span v-if="row.revision_difference_cents != null">差额 ¥{{ cashYuan(row.revision_difference_cents) }}</span>
+          </template>
+        </el-table-column></el-table
       >
       <el-alert
         v-if="ledger.truncated"
@@ -59,11 +72,25 @@
     <p
       >个人垫付与公司现金分别展示；往来余额小于0表示员工应归还公司。登记及报销沿小程序原事项办理。</p
     >
+    <el-dialog v-model="expenseOpen" title="工程费用原单">
+      <el-alert v-if="expenseError" :title="expenseError" type="warning" :closable="false" />
+      <div v-if="expenseRow">
+        <p>{{ expenseRow.name }} · {{ expenseRow.original_expense_id }}</p>
+        <p>工程登记额 ¥{{ cashYuan(expenseRow.engineering_amount_cents) }}</p>
+        <p v-if="expenseRow.payable_id">
+          原应付 {{ expenseRow.payable_id }} · 有效应付 ¥{{ cashYuan(expenseRow.effective_payable_amount_cents) }}
+        </p>
+        <p v-else>工程已确认，尚未挂应付</p>
+        <p v-if="expenseRow.note">{{ expenseRow.note }}</p>
+      </div>
+    </el-dialog>
   </div>
 </template>
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import request from '@/config/axios'
+import { cashYuan } from '../dashboard/cashFormat'
 interface Book {
   scope: string
   name: string
@@ -72,9 +99,13 @@ interface Ledger {
   summary: Record<string, number>
   entries: Record<string, unknown>[]
   truncated: boolean
+  accounting?: Record<string, string | null>
 }
+const route = useRoute()
+const routedScope = () => typeof route.query.scope === 'string' && /^project:\d+$/.test(route.query.scope)
+  ? route.query.scope : 'company'
 const books = ref<Book[]>([]),
-  scope = ref('company'),
+  scope = ref(routedScope()),
   ledger = ref<Ledger>(),
   reimbursements = ref<Record<string, unknown>[]>([]),
   error = ref('')
@@ -84,12 +115,24 @@ const labels: Record<string, string> = {
   ADVANCE: '员工垫付',
   PAYABLE: '应付依据',
   REFUND: '客户退款',
-  EXPENSE_REFUND: '支出退回'
+  EXPENSE_REFUND: '支出退回',
+  CONFIRMED_ENGINEERING_COST: '工程确认成本'
+}
+const expenseOpen = ref(false)
+const expenseError = ref('')
+const expenseRow = ref<Record<string, string | null>>()
+function openExpense(row: Record<string, string | null>) {
+  expenseError.value = ''
+  expenseRow.value = row
+  expenseOpen.value = true
 }
 const yuan = (v: unknown) => (Number(v || 0) / 100).toFixed(2)
 let generation = 0
 async function loadLedger() {
   const seq = ++generation
+  ledger.value = undefined
+  expenseOpen.value = false
+  error.value = ''
   try {
     const result = await request.get({
       url: '/franchise/finance/workbench/ledger',
@@ -115,4 +158,8 @@ async function load() {
   }
 }
 onMounted(load)
+watch(() => route.query.scope, () => {
+  scope.value = routedScope()
+  void loadLedger()
+})
 </script>

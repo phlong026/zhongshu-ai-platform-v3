@@ -1,6 +1,8 @@
 package cn.iocoder.yudao.module.franchise.finance;
 
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinCashOverviewController;
+import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinProjectAccountingController;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
@@ -10,18 +12,26 @@ import jakarta.annotation.Resource;
 import org.junit.jupiter.api.*;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDate;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Import({FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
+@Import({FinCashOverviewService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
     FinPaymentService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
     FinRefundThreeDirectionIntegrationTest.Config.class})
 class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
     @Resource FinProjectAccountingService accounting;
+    @Resource FinCashOverviewService cash;
     @Resource FinWorkbenchService workbench;
     @Resource FinPaymentService payments;
     @Resource FinRefundService refunds;
@@ -45,6 +55,11 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_stage_receipt(id bigint,company_id bigint,contract_id bigint,receipt_id bigint,stage_id bigint)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_closure(id bigint primary key,company_id bigint,project_id bigint,settled_at date)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection(company_id bigint,project_id bigint,receipt_id bigint)");
+        jdbc.execute("ALTER TABLE fr_eng_collection ADD COLUMN IF NOT EXISTS id bigint, ADD COLUMN IF NOT EXISTS stage text, ADD COLUMN IF NOT EXISTS amount_cents bigint");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection_term(company_id bigint,project_id bigint,stage text)");
+        jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS customer_id bigint");
+        jdbc.execute("ALTER TABLE fr_sale_stage_receipt ADD COLUMN IF NOT EXISTS amount_cents bigint");
+        FinExpenseSourceFixture.install(jdbc);
         jdbc.execute("""
             CREATE TABLE IF NOT EXISTS fr_eng_expense(
               id bigint PRIMARY KEY,company_id bigint NOT NULL,project_id bigint NOT NULL,name varchar(100) NOT NULL,
@@ -60,6 +75,111 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,status,source_commission_id,sale_contract_id) VALUES(?,?,'项目核算','SETTLED',?,?)",project,finance.orgId(),commission,contract);
         jdbc.update("UPDATE fr_eng_project SET customer_id=? WHERE id=?",bookCustomer,project);
         jdbc.update("INSERT INTO fr_eng_closure(id,company_id,project_id,settled_at) VALUES(?,?,?,?)",IdWorker.getId(),finance.orgId(),project,LocalDate.now());
+    }
+
+    @Test void pairedNovemberCashKeepsReceiptsCostsObligationsAndCompanyCashOnTheirOwnBasis() throws Exception {
+        LocalDate date=LocalDate.parse("2026-11-12");
+        long org=finance.orgId(),stage=IdWorker.getId(), laterStage=IdWorker.getId();
+        jdbc.update("UPDATE fr_sale_contract SET signed_date=?,total_cents=10000000 WHERE id=?",date,contract);
+        jdbc.update("""
+            INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,stage,amount_cents,status)
+            VALUES(?,?,?,'SIGN_AFTER',4000000,'OPEN'),(?,?,?,'CAP_DONE',6000000,'OPEN')
+            """,stage,org,contract,laterStage,org,contract);
+        long deposit=workbench.register(finance,"paired-deposit",new FinWorkbenchService.EntryCommand(
+                "project:"+project,"receipt","原定金","客户收款",1500000,date,"匿名业主","公司账户",null,null));
+        long receipt=workbench.register(finance,"paired-receipt",new FinWorkbenchService.EntryCommand(
+                "project:"+project,"receipt","首期分笔款","客户收款",2500000,date.plusDays(1),"匿名业主","公司账户",null,null));
+        jdbc.update("UPDATE fr_fin_receipt SET source_ref=? WHERE id=?","sale-allocation:"+contract+":"+stage+":"+deposit,deposit);
+        jdbc.update("""
+            INSERT INTO fr_sale_stage_receipt(id,company_id,contract_id,stage_id,receipt_id,amount_cents)
+            VALUES(?,?,?,?,?,1500000),(?,?,?,?,?,2500000)
+            """,IdWorker.getId(),org,contract,stage,deposit,IdWorker.getId(),org,contract,stage,receipt);
+        long refund=refunds.register(finance,"paired-refund",new FinRefundService.RegisterCommand(
+                receipt,500000,"客户退款",date.plusDays(2),null,null,null));
+        long payable=workbench.register(finance,"paired-payable",new FinWorkbenchService.EntryCommand(
+                "project:"+project,"payable","材料应付","材料",2400000,date,"匿名供应商",null,null,null));
+        long payment=payments.register(finance,"paired-payment",new FinPaymentService.PaymentCommand(
+                payable,2000000,date,null,null));
+        jdbc.update("""
+            INSERT INTO fr_eng_expense(id,company_id,project_id,name,purpose,amount_cents,author_user_id)
+            VALUES(?,?,?,'已确认原费用','LABOR',600000,?)
+            """,IdWorker.getId(),org,project,finance.userId());
+        workbench.register(finance,"paired-office",new FinWorkbenchService.EntryCommand(
+                "company","expense","办公","办公",500000,date,"匿名办公供应商","公司账户",null,null));
+        var overview=cash.overview(finance,"2026-11");
+        assertThat((Map<String,Object>)overview.get("month")).containsEntry("contractNetReceiptsCents","3500000")
+                .containsEntry("netCashCents","1000000");
+        assertThat((List<Map<String,Object>>)overview.get("groups")).anySatisfy(group->assertThat(group)
+                .containsEntry("groupKey","project:"+project).containsEntry("netCashCents","1500000"));
+        assertThat(overview).containsEntry("companyProfitCents",null).containsEntry("bankBalanceCents",null);
+        assertThat(accounting.get(finance,project)).containsEntry("contractRevenueCents","10000000")
+                .containsEntry("contractNetReceiptsCents","3500000").containsEntry("receivableCents","6500000")
+                .containsEntry("confirmedCostCents","3000000").containsEntry("grossProfitCents","7000000")
+                .containsEntry("cashNetCents","1500000").containsEntry("payableOutstandingCents","400000");
+        assertThat(cash.entries(finance,"2026-11","project:"+project,1,30).getList())
+                .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(deposit))
+                        .containsEntry("allocationKind","PRELIMINARY_DEPOSIT").containsEntry("date",date.toString()))
+                .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(payment)).containsEntry("payableId",Long.toString(payable)))
+                .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(refund)).containsEntry("receiptId",Long.toString(receipt)));
+        var boss=fixture.post(org,"boss",null);
+        directory(boss);
+        actor(boss);
+        MockMvc http=MockMvcBuilders.standaloneSetup(new FinCashOverviewController(cash,currentPost),
+                new FinProjectAccountingController(accounting,currentPost)).build();
+        var exchange=new ArrayList<Map<String,Object>>();
+        String base="/franchise/finance/workbench";
+        capture(http,exchange,"november-base",base+"/cash-overview?period=2026-11","$.data.month.netCashCents","1000000");
+        capture(http,exchange,"november-base",base+"/cash-entries?period=2026-11&groupKey=ALL&pageNo=1&pageSize=30","$.data.total",5);
+        capture(http,exchange,"november-base",base+"/cash-entries?period=2026-11&groupKey=project:"+project+"&pageNo=1&pageSize=30","$.data.total",4);
+        capture(http,exchange,"november-base",base+"/cash-record?period=2026-11&type=RECEIPT&id="+deposit,"$.data.row.allocationKind","PRELIMINARY_DEPOSIT");
+        capture(http,exchange,"november-base",base+"/projects/"+project+"/accounting","$.data.payableOutstandingCents","400000");
+        actor(finance);
+
+        workbench.register(finance,"paired-other",new FinWorkbenchService.EntryCommand(
+                "project:"+project,"receipt","独立项目收款","其他",10000,date,"匿名业主","公司账户",null,null));
+        refunds.register(finance,"paired-december",new FinRefundService.RegisterCommand(
+                receipt,20000,"跨月客户退款",LocalDate.parse("2026-12-02"),null,null,null));
+        jdbc.update("""
+            INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,registrar_user_id,received_date)
+            SELECT 990000000000000000+g,?,'manual','未关联历史',1,?,'2026-11-25' FROM generate_series(1,510) g
+            """,org,finance.userId());
+        overview=cash.overview(finance,"2026-11");
+        assertThat((Map<String,Object>)overview.get("month")).containsEntry("contractNetReceiptsCents","3500000")
+                .containsEntry("projectOtherNetReceiptsCents","10000").containsEntry("unclaimedNetReceiptsCents","510");
+        assertThat((Map<String,Object>)overview.get("throughMonthEnd")).containsEntry("contractNetReceiptsCents","3500000");
+        assertThat((Map<String,Object>)overview.get("throughToday")).containsEntry("contractNetReceiptsCents","3480000");
+        assertThat(cash.entries(finance,"2026-11","unassigned",17,30).getTotal()).isEqualTo(510);
+        assertThat(cash.entries(finance,"2026-11","unassigned",17,30).getList()).hasSize(30);
+        assertThat((Map<String,Object>)cash.overview(finance,"2026-12").get("month"))
+                .containsEntry("contractNetReceiptsCents","-20000");
+        assertThatThrownBy(()->cash.record(finance,"2026-12","RECEIPT",receipt,false)).isInstanceOf(RuntimeException.class);
+        actor(boss);
+        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-overview?period=2026-11","$.data.throughToday.contractNetReceiptsCents","3480000");
+        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=ALL&pageNo=1&pageSize=30","$.data.total",516);
+        if (System.getProperty("ledger.fixture.path")!=null) {
+            for (int page=1; page<=17;page++) {
+                capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=unassigned&pageNo="+page+"&pageSize=30","$.data.total",510);
+            }
+        } else {
+            capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=unassigned&pageNo=17&pageSize=30","$.data.total",510);
+        }
+        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-overview?period=2026-12","$.data.month.contractNetReceiptsCents","-20000");
+        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-12&groupKey=ALL&pageNo=1&pageSize=30","$.data.list[0].receiptId",Long.toString(receipt));
+        String path=System.getProperty("ledger.fixture.path");
+        if (path!=null) {
+            var evidence=Map.of("backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),
+                    "transport","Spring MockMvc controllers, real isolated PostgreSQL", "role","boss",
+                    "projectId",Long.toString(project),"receiptId",Long.toString(receipt),"http",exchange);
+            Files.writeString(Path.of(path),new com.fasterxml.jackson.databind.ObjectMapper()
+                    .writerWithDefaultPrettyPrinter().writeValueAsString(evidence));
+        }
+    }
+
+    private void capture(MockMvc http,List<Map<String,Object>> exchange,String phase,String url,String assertion,Object expected) throws Exception {
+        var response=http.perform(get(url)).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath(assertion).value(expected)).andReturn().getResponse();
+        exchange.add(Map.of("phase",phase,"method","GET","path",url,"status",response.getStatus(),
+                "body",new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsByteArray())));
     }
 
     @Test void preliminaryCostsAndReimbursementAreCountedOnceAndCashIsNotProfit() {
@@ -112,7 +232,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         long s1=IdWorker.getId(),s2=IdWorker.getId();
         jdbc.update("INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,stage,amount_cents,status) VALUES(?,?,?,'STAGE_CUSTOM_A',40000,'PENDING'),(?,?,?,'STAGE_CUSTOM_B',60000,'PENDING')",s1,finance.orgId(),contract,s2,finance.orgId(),contract);
         long receipt=workbench.register(finance,"stage-receipt",entry("project:"+project,"receipt",25000,"COMPANY"));
-        jdbc.update("INSERT INTO fr_sale_stage_receipt(id,company_id,contract_id,stage_id,receipt_id) VALUES(?,?,?,?,?)",IdWorker.getId(),finance.orgId(),contract,s1,receipt);
+        jdbc.update("INSERT INTO fr_sale_stage_receipt(id,company_id,contract_id,stage_id,receipt_id,amount_cents) VALUES(?,?,?,?,?,25000)",IdWorker.getId(),finance.orgId(),contract,s1,receipt);
         refunds.register(finance,"partial-return",new FinRefundService.RegisterCommand(receipt,5000,"部分退款",LocalDate.now(),null,null,null));
         assertThat(accounting.get(finance,project)).containsEntry("confirmedCostCents","10000").containsEntry("receivableCents","80000")
             .containsEntry("payableOutstandingCents","10000");

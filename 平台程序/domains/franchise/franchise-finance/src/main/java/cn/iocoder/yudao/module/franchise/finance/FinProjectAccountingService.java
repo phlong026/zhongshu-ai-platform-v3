@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.franchise.finance;
 import cn.hutool.crypto.digest.DigestUtil;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
+import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
@@ -12,6 +13,8 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -30,6 +33,8 @@ public class FinProjectAccountingService {
 
     /** 每次只用一个 SQL 快照计算金额、来源摘要和最新确认，不能用明细前 500 行估算。 */
     private static final String ACCOUNTING_SQL="""
+        , cfg AS (SELECT company_id org FROM chosen),
+        """+ContractCashSql.ATTRIBUTION+"""
         , project_contract AS (
           SELECT c.* FROM fr_sale_contract c JOIN chosen p ON p.sale_contract_id=c.id AND p.company_id=c.company_id
         ), project_closure AS (
@@ -37,6 +42,12 @@ public class FinProjectAccountingService {
         ), project_stages AS (
           SELECT s.* FROM fr_sale_payment_stage s JOIN project_contract c ON c.id=s.contract_id AND c.company_id=s.company_id
           WHERE NOT s.deleted AND c.status='SIGNED' AND NOT c.deleted
+        ), stage_cash AS (
+          SELECT a.stage_id, a.receipt_id, a.contract_cents - COALESCE((
+            SELECT sum(fa.contract_cents) FROM fs f JOIN contract_refund_claims fa
+              ON fa.company_id=f.company_id AND fa.refund_id=f.id WHERE f.receipt_id=a.receipt_id
+          ),0) AS collected
+          FROM contract_receipt_claims a JOIN project_stages s ON s.id=a.stage_id AND s.company_id=a.company_id
         ), latest AS (
           SELECT a.* FROM fr_fin_project_accounting a JOIN chosen p ON p.id=a.project_id AND p.company_id=a.company_id
           ORDER BY a.version DESC LIMIT 1
@@ -51,9 +62,15 @@ public class FinProjectAccountingService {
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='client') AS client_refunded_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM ms WHERE funding_type='COMPANY') AS paid_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY') AS expense_refunded_cents,
-          (SELECT COALESCE(sum(GREATEST(0,s.amount_cents-COALESCE((SELECT sum(r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fs f WHERE f.receipt_id=r.id),0))
-            FROM fr_sale_stage_receipt x JOIN rs r ON r.id=x.receipt_id AND r.company_id=x.company_id WHERE x.stage_id=s.id AND x.company_id=s.company_id),0))),0)
+          (SELECT COALESCE(sum(GREATEST(0,s.amount_cents-COALESCE((SELECT sum(a.collected) FROM stage_cash a WHERE a.stage_id=s.id),0))),0)
             FROM project_stages s) AS receivable_cents,
+          (SELECT COALESCE(sum(a.contract_cents),0) FROM rs r JOIN contract_receipt_claims a
+             ON a.company_id=r.company_id AND a.receipt_id=r.id
+             WHERE a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id))
+          - (SELECT COALESCE(sum(fa.contract_cents),0) FROM fs f JOIN contract_refund_claims fa
+               ON fa.company_id=f.company_id AND fa.refund_id=f.id JOIN contract_receipt_claims a
+               ON a.company_id=f.company_id AND a.receipt_id=f.receipt_id
+               WHERE a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)) AS contract_net_receipts,
           (jsonb_build_object(
             'basis','CONTRACT_CONFIRMED_COST_V1','project',to_jsonb(p),
             'contract',(SELECT to_jsonb(c) FROM project_contract c),
@@ -82,6 +99,7 @@ public class FinProjectAccountingService {
         if(rows.size()!=1)throw exception(ORG_MISMATCH);
         var row=rows.get(0);var result=new LinkedHashMap<String,Object>();
         result.put("projectId",row.get("project_id"));result.put("projectName",row.get("project_name"));
+        result.put("asOf",LocalDate.now(ZoneId.of("Asia/Shanghai")).toString());
         result.put("basisCode","CONTRACT_CONFIRMED_COST_V1");
         result.put("basisLabel","合同金额减已确认项目费用；员工垫付与报销只计一次费用，不含未归属费用和公司公共费用分摊");
         result.put("contractId",row.get("contract_id"));
@@ -92,6 +110,7 @@ public class FinProjectAccountingService {
         // 金额统一输出十进制分字符串，避免累计金额和长编号在 JavaScript 中丢失精度。
         result.put("contractRevenueCents",revenue==null?null:revenue.toString());
         result.put("confirmedCostCents",Long.toString(cost));
+        result.put("contractNetReceiptsCents",Long.toString(amount(row.get("contract_net_receipts"))));
         result.put("netReceivedCents",Long.toString(netReceived));result.put("companyNetPaidCents",Long.toString(netPaid));
         result.put("cashNetCents",Long.toString(Math.subtractExact(netReceived,netPaid)));
         result.put("grossProfitCents",revenue==null?null:Long.toString(Math.subtractExact(revenue,cost)));

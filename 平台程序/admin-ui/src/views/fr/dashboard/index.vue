@@ -38,6 +38,9 @@
         class="mb-12px"
       />
       <LegacyCommissionVoucher v-if="identity.currentPost?.roleCode === 'boss'" :key="String(identity.currentPost.postId)" />
+      <OwnerCash v-if="canReadCash" :key="'cash-' + identity.currentPost?.postId" :period="month" :refresh="refreshSequence" />
+      <OwnerActivity v-if="canReadCash" :key="'activity-' + identity.currentPost?.postId" :period="month" :refresh="refreshSequence"
+        :owner="isOwner" />
       <!-- 财务概览卡（analytics.totals） -->
       <div class="zs-stat-cards dash-cards">
         <div class="zs-stat-card">
@@ -48,13 +51,13 @@
         </div>
         <div class="zs-stat-card">
           <div>
-            <div class="zs-stat-label">应收余额（元）</div>
+            <div class="zs-stat-label">所选月末应收余额（元）</div>
             <div class="zs-stat-value">{{ centsToYuan(totals?.receivableCents) }}</div>
           </div>
         </div>
         <div class="zs-stat-card">
           <div>
-            <div class="zs-stat-label">应付余额（元）</div>
+            <div class="zs-stat-label">所选月末应付估算（元）</div>
             <div class="zs-stat-value">{{ centsToYuan(totals?.payableOutstandingCents) }}</div>
           </div>
         </div>
@@ -89,7 +92,7 @@
         </div>
         <div class="zs-table-card chart-card">
           <div class="section-head">
-            <span class="section-title">收支构成（元；含负值，负项反向显示）</span>
+            <span class="section-title">截至所选月末累计收支构成（元）</span>
           </div>
           <Echart v-if="compositionOption" :options="compositionOption" :height="320" />
           <el-empty v-else description="暂无构成数据" :image-size="60" />
@@ -131,7 +134,7 @@
           </div>
           <div class="metric-cell">
             <div class="metric-label">
-              服务委托数
+              服务委托发起数
               <el-tooltip
                 content="仅统计经平台服务能力发起的委托（operation=CREATE_PROJECT），设计端消费者自建委托不计；含全部状态，故为发起数非成功数"
                 placement="top"
@@ -151,8 +154,9 @@
         <div class="section-head">
           <span class="section-title">部门实绩与任务完成</span>
           <span class="hint">
-            任务完成 {{ summary?.taskStats.completed ?? 0 }} /
-            {{ summary?.taskStats.total ?? 0 }} （{{ percentText(completion) }}）
+            <template v-if="summary">任务完成 {{ summary.taskStats.completed }} /
+              {{ summary.taskStats.total }} （{{ percentText(completion) }}）</template>
+            <template v-else>任务统计待加载</template>
           </span>
         </div>
         <el-progress
@@ -161,7 +165,7 @@
           :stroke-width="10"
           class="mb-12px"
         />
-        <el-table :data="deptRows" size="small" empty-text="所选月份暂无部门实绩">
+        <el-table :data="deptRows" size="small" :empty-text="summary ? '所选月份暂无部门实绩' : '部门实绩待加载'">
           <el-table-column prop="label" label="部门" width="120" />
           <el-table-column prop="metric" label="指标" min-width="160" />
           <el-table-column prop="value" label="数值" width="160" align="right" />
@@ -232,10 +236,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { usePlatformIdentityStore } from '@/store/modules/platformIdentity'
 import LegacyCommissionVoucher from './LegacyCommissionVoucher.vue'
+import OwnerCash from './OwnerCash.vue'
+import OwnerActivity from './OwnerActivity.vue'
 import Echart from '@/components/Echart/src/Echart.vue'
 import {
   getDashboard,
@@ -291,8 +297,12 @@ const AGING_LABELS: Record<string, string> = {
 
 const identity = usePlatformIdentityStore()
 const canView = computed(() => identity.can('franchise:performance:operate'))
+const isOwner = computed(() => ['boss', 'owner'].includes(identity.currentPost?.roleCode ?? ''))
+const canReadCash = computed(() => identity.can('franchise:fin:query') &&
+  ['boss', 'owner', 'finance', 'finance-lead'].includes(identity.currentPost?.roleCode ?? ''))
 
 const month = ref(currentMonth())
+const refreshSequence = ref(0)
 const loading = ref(false)
 const loadWarning = ref('')
 const metrics = ref<DashboardMetrics | null>(null)
@@ -306,8 +316,9 @@ const activeTab = ref('snapshots')
 let loadGeneration = 0
 
 async function load() {
-  if (!canView.value) return
   const generation = ++loadGeneration
+  refreshSequence.value++
+  if (!canView.value) return
   const period = month.value
   loading.value = true
   loadWarning.value = ''
@@ -351,8 +362,7 @@ async function load() {
 }
 
 function currentMonth(): string {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit' }).format(new Date())
 }
 
 const totals = computed(() => analytics.value?.totals ?? null)
@@ -422,6 +432,7 @@ const deptRows = computed<DeptRow[]>(() => {
 })
 
 function agingRows(buckets: Record<string, number> | null | undefined) {
+  if (!buckets) return []
   const merged = mergeStatusBuckets(AGING_ORDER, buckets)
   return AGING_ORDER.map((key) => ({
     label: AGING_LABELS[key] || key,
@@ -432,7 +443,10 @@ function agingRows(buckets: Record<string, number> | null | undefined) {
 const receivableAgingRows = computed(() => agingRows(analytics.value?.receivableAging))
 const payableAgingRows = computed(() => agingRows(analytics.value?.payableAging))
 
-onMounted(load)
+watch(() => identity.currentPost?.postId, () => {
+  reconciliations.value = []
+  void load()
+}, { immediate: true })
 </script>
 
 <style scoped lang="scss">
