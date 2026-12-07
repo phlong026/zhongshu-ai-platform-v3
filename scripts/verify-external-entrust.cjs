@@ -285,7 +285,7 @@ test('工作台的总部旧委托可继续已下发或退回的原单移交，�
     post:()=>({orgType:'store',roleCode:'sales'})}),true);
   const route = Object.fromEntries(new URL(redirected,'https://test.invalid').searchParams);
   for (const status of ['DISPATCHED','HANDOVER_RETURNED']) {
-    const h = harness({kind:'legacy',route,api:{resolve:async()=>({
+    const h = harness({kind:'legacy',route,permissions:[],api:{resolve:async()=>({
       commission:{id:'91',customerId:'42',workflowMode:'LEGACY',status},allowedActions:['packet-submit']
     })}});
     Object.assign(h.state,{status,canConvert:false,allowedActions:[]});

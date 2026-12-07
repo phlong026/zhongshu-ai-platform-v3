@@ -90,7 +90,8 @@ Page({
       const result = await api.get(this.customerId); if (!current()) return;
       const context = model.detail(result, this.customerId, model.id(post.orgId), post);
       if (this._routeCommissionId && context.commissionId !== this._routeCommissionId) throw Error('委托所属客户不匹配');
-      if (context.mode === 'LEGACY' && post.orgType === 'store' && model.canWrite(post)
+      // 门店任职列表可省略权限点，原单详情的 packet-submit 才是此入口的办理依据。
+      if (context.mode === 'LEGACY' && post.orgType === 'store' && ['sales','sales-lead'].includes(post.roleCode)
           && ['DISPATCHED','HANDOVER_RETURNED'].includes(context.status)) {
         try {
           if (!previous) previous = await api.resolve(context.commissionId);
