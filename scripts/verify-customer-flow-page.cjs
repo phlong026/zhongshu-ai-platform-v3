@@ -340,6 +340,8 @@ test('更换报价原单清除旧沟通日期和结果，历史查看仍打开�
   Object.assign(h.state.steps[5], { fields: original, status: 'DRAFT', occurredOn: '2026-11-01' });
   await h.open(); await tick();
   h.page.chooseQuote({ detail: { value: 0 } });
+  assert.match(h.modal.content, /重置沟通日期、结果和已说明状态/);
+  h.modal.success({confirm:true});
   assert.deepEqual([h.page.data.form.fields.communicated, h.page.data.form.fields.result, h.page.data.form.occurredOn], [false, '', '']);
   h.page.quoteCommunicated({ currentTarget: { dataset: { result: '已向客户讲解' } } });
   assert.equal(h.page.data.form.occurredOn, require('../miniprogram/utils/finance-date').day(Date.now()));
@@ -356,6 +358,50 @@ test('更换报价原单清除旧沟通日期和结果，历史查看仍打开�
   h.page.closeRecord();
   h.page.openLinkedQuote();
   assert.equal(h.navigations.at(-1).url, '/pages/workflow/quote-export/index?quote-id=' + nextId + '&source=customer-flow&customerId=42');
+});
+
+test('关联正式报价前可核对替换影响，取消和重复选择保留表单', async () => {
+  const quote = { id:'9001', customerId:'42', companyId:'9', totalCents:85000, budgetVersion:2 };
+  const h = harness({step:'QUOTATION', api:{listQuotes:async()=>[quote]}});
+  Object.assign(h.state.steps[5], {
+    status:'DRAFT', occurredOn:'2026-11-01',
+    fields:{amountCents:'73000', versionLabel:'外部 V1', scope:'主体施工', communicated:true,
+      result:'已发给客户', designFileAssetId:'801', quoteFileAssetId:'802'},
+    attachments:[{assetId:'803',title:'沟通记录.pdf'}]
+  });
+  await h.open();
+  await tick();
+  const p = h.page;
+  p.showQuoteDialog({currentTarget:{dataset:{dialog:'systemQuote'}}});
+  const pick = {detail:{value:0}};
+  const before = copy(p.data.form);
+  p.chooseQuote(pick);
+  for (const impact of ['V2，¥850.00','移除本步当前的报价文件','清空已填写的报价范围','重置沟通日期、结果和已说明状态']) {
+    assert.ok(h.modal.content.includes(impact), impact);
+  }
+  h.modal.success({confirm:false});
+  assert.deepEqual(copy(p.data.form),before);
+  p.chooseQuote(pick);
+  const stale = h.modal;
+  p.closeQuoteDialog();
+  stale.success({confirm:true});
+  assert.deepEqual(copy(p.data.form),before);
+  p.showQuoteDialog({currentTarget:{dataset:{dialog:'systemQuote'}}});
+  p.chooseQuote(pick);
+  h.modal.success({confirm:true});
+  assert.deepEqual(copy(p.data.form.fields),{
+    ...before.fields,quoteId:'9001',amountCents:'850.00',versionLabel:'V2',scope:'',
+    communicated:false,result:'',quoteFileAssetId:'',quoteFileName:''
+  });
+  assert.deepEqual(copy(p.data.form.attachments),before.attachments);
+  assert.equal(p.data.form.occurredOn,'');
+  assert.equal(p.data.form.clearQuoteFile,true);
+  const linked = copy(p.data.form);
+  p.chooseQuote(pick);
+  p.removeQuote();
+  h.modal.success({confirm:false});
+  assert.deepEqual(copy(p.data.form),linked);
+  assert.equal(h.callsFor('save').length,0);
 });
 
 function exportHarness() {
@@ -458,6 +504,8 @@ test('外部正式报价改版或替换文件须重新登记沟通，原单选�
   assert.equal(h.page.data.form.fields.communicated, true);
   assert.equal(h.page.data.form.occurredOn, oldDate);
   h.page.removeQuote();
+  assert.match(h.modal.content, /移除本步当前的沟通凭据/);
+  h.modal.success({confirm:true});
   assert.deepEqual(h.page.data.form.attachments, []);
   assert.equal(h.page.data.form.fields.communicated, false);
   Object.assign(step, { fields: external, occurredOn: oldDate, attachments: [] });
@@ -477,7 +525,9 @@ test('05测量没有设计委托或设计合同入口，06默认展示设计和�
     const h=harness({step:'QUOTATION'});h.state.canWrite=!readonly;
     h.state.steps[2]={...h.state.steps[2],status:'COMPLETED',fields:{confirmed:true},attachments:[{assetId:'1234',title:'方案 A.pdf'}]};
     await h.open();const nodes=controls(h), labels=nodes.map(node=>node.text||'').join('');
-    for(const label of ['设计文件','报价文件','金额','版本','报价范围','沟通日期','下次跟进','沟通结果','已向客户说明','办理说明','系统报价','快速测算']) assert.ok(labels.includes(label),label);
+    for(const label of ['设计文件','报价文件','金额','版本','报价范围','沟通日期','下次跟进','沟通结果','已向客户说明','办理说明','快速测算']) assert.ok(labels.includes(label),label);
+    assert.equal(labels.includes('关联本客户正式报价'), !readonly);
+    assert.equal(labels.includes('查看系统报价'), readonly);
     assert.ok(!nodes.some(node=>node.attrs?.bindchange==='pickPanel'));
     assert.ok(nodes.some(node=>node.tag==='step-supplements'));
     assert.ok(nodes.some(node=>node.attrs?.bindtap==='previewFile'&&node.attrs?.['data-source']==='HOUSE_SELECTION'&&node.attrs?.['data-id']==='1234'));
@@ -1286,6 +1336,7 @@ test('06报价设计文件独立于报价原单：换原单与改外部报价都
   assert.equal(h.page.data.form.fields.quoteId, '9001');
   assert.equal(h.page.data.form.fields.designFileAssetId, '800', '关联正式报价不清设计文件');
   h.page.removeQuote();
+  h.modal.success({confirm:true});
   assert.equal(h.page.data.form.fields.designFileAssetId, '800', '改用外部报价保留设计文件');
   assert.equal(h.page.data.form.attachments.length, 0);
   await h.page.startUpload({ path: '/local/design2.pdf', name: '别墅设计方案V2.pdf' }, model.SLOTS.designFile);
@@ -1349,6 +1400,47 @@ test('第06步取消后可重选，跨步返回和前一次选择的回调不能
   assert.deepEqual(uploaded, ['/new.png']);
   assert.equal(p.data.form.fields.designFileAssetId, '800');
   assert.deepEqual(p.data.form.attachments, []);
+});
+
+test('第06步两个正式栏分别调用拍照、相册和微信选文件，取消静默且失败可在原栏重试', async () => {
+  const sources = [
+    ['chooseSlotCamera','chooseMedia','camera','拍照失败，请重试','微信的相机权限'],
+    ['chooseSlotPhoto','chooseMedia','album','从相册选图片失败，请重试','微信的相册权限'],
+    ['chooseSlotFile','chooseMessageFile','','从微信选文件失败，请重试','请授权后重试']
+  ];
+  for (const slot of ['designFile','quoteFile']) {
+    for (const [choose, api, source, failed, denied] of sources) {
+      const uploads = [];
+      const h = harness({step:'QUOTATION', upload:async pending => {
+        uploads.push(pending.slot.asset);
+        return {assetId:'890',title:'资料',mimeType:source?'image/jpeg':'application/pdf'};
+      }});
+      const p = h.page, event = {currentTarget:{dataset:{slot}}};
+      await h.open();
+      p.openQuoteUpload(event);
+      p[choose](event);
+      const picker = () => source ? h.mediaPicker : h.filePicker;
+      if (source) assert.deepEqual(copy(picker().sourceType),[source]);
+      else assert.deepEqual(copy(picker().extension),['pdf','jpg','jpeg','png']);
+      picker().fail({errMsg:api+':fail cancel'});
+      assert.equal(p.data.error,'');
+      assert.equal(p.data.quoteDialog,'');
+      p.openQuoteUpload(event);
+      p[choose](event);
+      picker().fail({errMsg:api+':fail unavailable'});
+      assert.equal(p.data.quoteDialog,'upload');
+      assert.equal(p.data.quoteUploadSlot,slot);
+      assert.equal(p.data.quotePickerError,failed);
+      p[choose](event);
+      picker().fail({errMsg:api+':fail auth deny'});
+      assert.ok(p.data.quotePickerError.includes(denied));
+      assert.deepEqual(uploads,[]);
+      p[choose](event);
+      await picker().success({tempFiles:[{path:'/isolated-file'}]});
+      assert.equal(p.data.form.fields[slot+'AssetId'],'890');
+      assert.deepEqual(uploads,[slot+'AssetId']);
+    }
+  }
 });
 
 test('历史测量设计合同可回看，现行报价原件在报价主页面办理', async () => {
@@ -1588,14 +1680,50 @@ test('从06报价实际入口选用既有测量原件，保存后再次打开保
   const {render}=require('./role-page-runtime.cjs'), template=path.join(root,'miniprogram/pages/customer-flow/index.wxml');
   const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
   const controls=()=>flat(render(template,h.page.data));
-  const entry=controls().find(n=>n.attrs?.bindtap==='openQuoteOriginals'&&n.attrs['data-slot']==='quoteFile');
-  assert.ok(entry);assert.ok(controls().some(n=>n.attrs?.bindtap==='openQuoteOriginals'&&n.attrs['data-slot']==='designFile'));
-  await h.page[entry.attrs.bindtap]({currentTarget:{dataset:{slot:entry.attrs['data-slot']}}});
+  const open = async node => {
+    assert.ok(node);
+    await h.page[node.attrs.bindtap]({currentTarget:{dataset:{slot:node.attrs['data-slot']}}});
+  };
+  const button=(handler,slot)=>controls().find(n=>n.attrs?.bindtap===handler&&n.attrs['data-slot']===slot);
+  assert.ok(!controls().some(n=>n.attrs?.bindtap==='openQuoteOriginals'));
+  for (const slot of ['designFile','quoteFile']) {
+    const row=controls().find(n=>n.attrs?.id==='flow-field-'+slot);
+    assert.match(row.attrs.class, /q-row q-file-row/);
+    const upload=flat(row.children).find(n=>n.attrs?.bindtap==='openQuoteUpload');
+    assert.equal(upload.attrs.class,'q-action');
+    await open(upload);
+    const existing=button('openQuoteOriginals',slot);
+    assert.equal(existing.attrs.class,'flow-secondary');
+    await open(existing);
+    assert.equal(h.page.data.quoteOriginalSlot,slot);
+    assert.equal(h.page.data.quoteOriginalItems.length,slot==='designFile'?0:1);
+    if (slot==='designFile') {
+      await open(button('openQuoteUpload',slot));
+      assert.equal(h.page.data.quoteDialog,'upload');
+      h.page.closeQuoteDialog();
+    }
+  }
   const select=controls().find(n=>n.attrs?.bindtap==='assignQuoteOriginal'&&n.attrs['data-id']===id);assert.ok(select);
   h.page[select.attrs.bindtap]({currentTarget:{dataset:{id:select.attrs['data-id']}}});
   await h.page.submit({currentTarget:{dataset:{action:'save'}}});
   assert.equal(h.callsFor('save')[0].args[2].fields.quoteFileAssetId,id);
   assert.equal(h.page.data.form.fields.quoteFileName,title);
+});
+
+test('已有文件入口遵守能力开关和只读状态', async () => {
+  const h=harness({step:'QUOTATION'});
+  h.state.supportsDirectEngineeringHandover=true;
+  const {render}=require('./role-page-runtime.cjs');
+  const flatten=nodes=>nodes.flatMap(node=>[node,...flatten(node.children||[])]);
+  const controls=()=>flatten(render(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),h.page.data));
+  await h.open();
+  h.page.openQuoteUpload({currentTarget:{dataset:{slot:'quoteFile'}}});
+  assert.ok(controls().some(node=>node.attrs?.bindtap==='chooseSlotFile'));
+  assert.ok(!controls().some(node=>node.attrs?.bindtap==='openQuoteOriginals'));
+  h.state.supportsQuotationFileCandidates=true;
+  h.state.canWrite=false;
+  await h.page.load({replace:true});
+  assert.ok(!controls().some(node=>['openQuoteUpload','openQuoteOriginals'].includes(node.attrs?.bindtap)));
 });
 test('重新填写直接打开原表单，跨步返回保留编辑与原因，取消不更改原件和进度',async()=>{
   const h=completedMeasurement();await h.open();
