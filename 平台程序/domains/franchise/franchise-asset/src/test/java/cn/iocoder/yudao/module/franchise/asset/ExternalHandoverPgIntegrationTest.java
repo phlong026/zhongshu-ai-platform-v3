@@ -581,11 +581,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 new SaleContractService.ContractCommand(customer, 100_000, 40_000, 30_000, 30_000, null, null, null), key()));
         long contract = draft.getId();
         var original = as(sales, () -> saleStages.selectByContract(contract));
-        var terms = original.stream().map(stage -> new PaymentPlanRules.Input(stage.getId(), stage.getLabel(),
-                stage.getAmountCents(), stage.getRatioBps(), stage.getDueDate(), stage.getTriggerType(),
-                stage.getTriggerNodeIndex())).toList();
         var saved = as(sales, () -> contracts.replacePaymentPlan(sales, contract,
-                new SaleContractService.PaymentPlanCommand(100_000, terms, 1L, "签前原样核对"), key()));
+                new SaleContractService.PaymentPlanCommand(100_000, paymentInputs(original), 1L, "签前原样核对"), key()));
         assertThat(saved.getPaymentPlanMode()).isEqualTo("CUSTOM");
         var retained = as(sales, () -> saleStages.selectByContract(contract));
         assertThat(retained).extracting(SalePaymentStageDO::getId)
@@ -609,6 +606,74 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(received.projectId()).isNotBlank();
         assertPayment(http, first, 40_000);
         System.out.println("Original legacy plan re-saved as CUSTOM: SIGN_AFTER/BEFORE_START=40000 before and after handover");
+    }
+
+    @Test
+    void explicitlyReconfiguredLegacyStageUsesThePlannedStartDate() throws Exception {
+        long customer = customer(sales);
+        completeManualSix(customer, upload(sales, "BUSINESS_DOCUMENT"), upload(sales, "BUSINESS_DOCUMENT"));
+        var draft = as(sales, () -> contracts.create(sales,
+                new SaleContractService.ContractCommand(customer, 100_000, 40_000, 30_000, 30_000, null, null, null), key()));
+        long contract = draft.getId();
+        var original = as(sales, () -> saleStages.selectByContract(contract));
+        long first = original.get(0).getId();
+        var dated = new ArrayList<>(paymentInputs(original));
+        dated.set(0, new PaymentPlanRules.Input(first, "指定日首期", 40_000L, null, today().plusDays(30), "DATE", null));
+        var savedDate = as(sales, () -> contracts.replacePaymentPlan(sales, contract,
+                new SaleContractService.PaymentPlanCommand(100_000, dated, draft.getRevision(), "首期改为指定日"), key()));
+        assertThat(as(sales, () -> saleStages.selectByContract(contract)).get(0).getTriggerType()).isEqualTo("DATE");
+
+        var beforeStart = new ArrayList<>(dated);
+        beforeStart.set(0, new PaymentPlanRules.Input(first, "开工前收款", 40_000L, null, null, "BEFORE_START", null));
+        var updated = as(sales, () -> contracts.replacePaymentPlan(sales, contract,
+                new SaleContractService.PaymentPlanCommand(100_000, beforeStart, savedDate.getRevision(), "首期改为开工前"), key()));
+        var retained = as(sales, () -> saleStages.selectByContract(contract)).get(0);
+        assertThat(retained.getId()).isEqualTo(first);
+        assertThat(retained.getStage()).isEqualTo("SIGN_AFTER");
+        assertThat(retained.getTriggerType()).isEqualTo("BEFORE_START");
+
+        long scan = upload(sales, "CONTRACT_ATTACHMENT");
+        as(sales, () -> contracts.sign(sales, contract,
+                new SaleContractService.SignCommand(today(), scan), updated.getRevision(), key()));
+        assertThat(count("fr_eng_project", "customer_id", customer)).isZero();
+        var http = MockMvcBuilders.standaloneSetup(todoApi).build();
+        var beforeHandover = httpData(http, sales, "/platform/todos");
+        System.out.printf("Explicit DATE then BEFORE_START, signed today without project: actionableCount=%s%n",
+                beforeHandover.path("actionableCount"));
+        assertThat(beforeHandover.path("items")).isEmpty();
+
+        var preview = as(sales, () -> direct.get(sales, customer));
+        var sent = as(sales, () -> direct.submit(sales, customer, new DirectCustomerHandoverModel.Submit(
+                preview.revision(), preview.businessMaterials().versionToken(), Long.toString(engineer.userId()), ""), key()));
+        var received = as(engineer, () -> direct.decide(engineer, customer,
+                new DirectCustomerHandoverModel.Decision(sent.revision(), 1, true, "接收合成工程"), key(), true));
+        long project = Long.parseLong(received.projectId());
+        assertThat(httpData(http, sales, "/platform/todos").path("items")).isEmpty();
+        prepare(project, engineer, updated.getPaymentPlanVersion());
+        assertThat(jdbc.queryForObject("""
+                SELECT start_date FROM fr_eng_plan_node WHERE company_id=? AND project_id=? AND milestone='START'
+                """, LocalDate.class, sales.orgId(), project)).isEqualTo(today());
+        assertPayment(http, first, 40_000);
+        System.out.println("Explicit BEFORE_START becomes actionable at 40000 cents after planning START for today");
+
+        var collected = as(finance, () -> contracts.collect(finance, first,
+                new SaleContractService.CollectCommand(40_000, "cash", null, today(), null, "合成账户"), key()));
+        long receipt = ((Number) collected.get("receiptId")).longValue();
+        long startProof = upload(engineer, "ENG_SITE_PHOTO");
+        as(engineer, () -> plans.start(engineer, project,
+                new EngPlanService.NodeRecordCommand(today(), "正式开工合成验收", startProof, true), key()));
+        assertThat(jdbc.queryForObject("SELECT actual_start_at FROM fr_eng_project WHERE id=?",
+                LocalDate.class, project)).isEqualTo(today());
+        as(finance, () -> financeRefunds.register(finance, key(),
+                new FinRefundService.RegisterCommand(receipt, 2_500, "开工日补收核验", today(), null, null, null)));
+        assertPayment(http, first, 2_500);
+        System.out.println("Actual start today with verified refund: explicit BEFORE_START remainder=2500");
+    }
+
+    private static List<PaymentPlanRules.Input> paymentInputs(List<SalePaymentStageDO> stages) {
+        return stages.stream().map(stage -> new PaymentPlanRules.Input(stage.getId(), stage.getLabel(),
+                stage.getAmountCents(), stage.getRatioBps(), stage.getDueDate(), stage.getTriggerType(),
+                stage.getTriggerNodeIndex())).toList();
     }
 
     @Test
@@ -2027,9 +2092,12 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     private static Decision decision(View view) { return new Decision(view.revision(),view.currentPacket().version(),"核查齐全，接收工程资料",true); }
     private View receive(View pending,PostSnapshot actor,String key) { return as(actor,()->handover.receive(actor,Long.parseLong(pending.commissionId()),decision(pending),key)); }
     private void prepare(long project,PostSnapshot actor) {
+        prepare(project, actor, 1);
+    }
+    private void prepare(long project, PostSnapshot actor, int planVersion) {
         List<EngPlanService.NodeInput> nodes=jdbc.query("SELECT node_index,name FROM fr_eng_plan_node WHERE project_id=? ORDER BY node_index",
                 (rs,n)->new EngPlanService.NodeInput(rs.getInt("node_index"),rs.getString("name"),today().plusDays(n),today().plusDays(n)),project);
-        as(actor,()->plans.prepare(actor,project,new EngPlanService.PrepareCommand(null,null,null,null,null,"核对正式合同付款计划","施工班组",nodes,1),key()));
+        as(actor,()->plans.prepare(actor,project,new EngPlanService.PrepareCommand(null,null,null,null,null,"核对正式合同付款计划","施工班组",nodes,planVersion),key()));
     }
     private void collectBeforeStart(long contract) {
         long stage=jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND trigger_type='BEFORE_START'",Long.class,contract);

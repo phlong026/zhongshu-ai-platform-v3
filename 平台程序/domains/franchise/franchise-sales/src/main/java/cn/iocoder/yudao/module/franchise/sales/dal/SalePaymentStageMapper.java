@@ -22,9 +22,21 @@ public interface SalePaymentStageMapper extends BaseMapperX<SalePaymentStageDO> 
     }
 
     // SETTLED can owe money again after a confirmed refund; read the live balance in the same statement.
+    // Every version must prove the same original term before interpreting a migrated BEFORE_START as signing.
     @Select("""
             SELECT s.id, c.id AS contract_id, c.customer_id, customer.name AS customer_name,
-                   s.stage, s.label, s.trigger_type, s.trigger_node_index, s.due_date, c.signed_date,
+                   s.stage, s.label,
+                   CASE WHEN s.trigger_type='BEFORE_START' AND s.stage IN ('SIGN_AFTER','first')
+                             AND s.plan_version=c.payment_plan_version
+                             AND (
+                                 SELECT COUNT(*) FROM fr_sale_payment_plan_version v
+                                 WHERE v.company_id=s.company_id AND v.contract_id=s.contract_id
+                                   AND v.version BETWEEN 1 AND s.plan_version
+                                   AND v.stages @> jsonb_build_array(jsonb_build_object(
+                                       'id', s.id, 'stage', s.stage, 'trigger_type', 'BEFORE_START'))
+                             )=s.plan_version
+                        THEN 'ON_SIGN' ELSE s.trigger_type END AS trigger_type,
+                   s.trigger_node_index, s.due_date, c.signed_date,
                    s.amount_cents - COALESCE(net.collected, 0) AS remaining_cents, s.create_time
             FROM fr_sale_payment_stage s
             JOIN fr_sale_contract c ON c.id=s.contract_id AND c.company_id=s.company_id AND c.customer_id=s.customer_id

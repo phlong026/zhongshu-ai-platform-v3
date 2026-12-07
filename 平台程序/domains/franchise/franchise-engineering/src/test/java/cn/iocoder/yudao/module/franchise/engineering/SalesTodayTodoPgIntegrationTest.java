@@ -168,6 +168,7 @@ class SalesTodayTodoPgIntegrationTest extends FranchisePgIntegrationTest {
         long foundation = stage(contract, org, "BASE_DONE", 2, "LEGACY_BASE_DONE", null, null, 10_000);
         long topping = stage(contract, org, "CAP_DONE", 3, "LEGACY_TOPPING", null, null, 10_000);
         jdbc.update("UPDATE fr_sale_contract SET payment_plan_mode='LEGACY' WHERE id=?", contract);
+        snapshotOriginalPlan(contract);
         long project = project(contract);
         jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?", project);
         long start = node(project, 0, "START", today, today, "PENDING", null);
@@ -183,6 +184,20 @@ class SalesTodayTodoPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(paymentKeys(todos(sales))).containsExactly(paymentKey(topping));
         long otherProject = project(contract);
         jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?", otherProject);
+        assertThat(paymentKeys(todos(sales))).isEmpty();
+    }
+
+    @Test
+    void legacyStageKeyWithoutCompletePlanHistoryDoesNotInferASigningDate() throws Exception {
+        long org = sales.orgId();
+        long contract = contract(sales, "SIGNED", today);
+        long first = stage(contract, org, "SIGN_AFTER", 1, "BEFORE_START", null, null, 10_000);
+        jdbc.update("UPDATE fr_sale_contract SET payment_plan_mode='LEGACY' WHERE id=?", contract);
+        assertThat(paymentKeys(todos(sales))).isEmpty();
+        snapshotOriginalPlan(contract);
+        assertThat(paymentKeys(todos(sales))).containsExactly(paymentKey(first));
+        jdbc.update("UPDATE fr_sale_contract SET payment_plan_mode='CUSTOM', payment_plan_version=2 WHERE id=?", contract);
+        jdbc.update("UPDATE fr_sale_payment_stage SET plan_version=2 WHERE id=?", first);
         assertThat(paymentKeys(todos(sales))).isEmpty();
     }
 
@@ -271,6 +286,18 @@ class SalesTodayTodoPgIntegrationTest extends FranchisePgIntegrationTest {
                 FROM fr_sale_contract WHERE id=?
                 """, id, "合成工程" + id, contract);
         return id;
+    }
+
+    private void snapshotOriginalPlan(long contract) {
+        jdbc.update("""
+                INSERT INTO fr_sale_payment_plan_version(contract_id, company_id, version, contract_revision,
+                                                         total_cents, stages, reason, actor_user_id)
+                SELECT c.id, c.company_id, 1, c.revision, c.total_cents,
+                       (SELECT jsonb_agg(to_jsonb(s)) FROM fr_sale_payment_stage s
+                        WHERE s.contract_id=c.id AND s.company_id=c.company_id),
+                       '合成历史快照', c.author_user_id
+                FROM fr_sale_contract c WHERE c.id=?
+                """, contract);
     }
 
     private long node(long project, int index, String milestone, LocalDate start, LocalDate end, String status,
