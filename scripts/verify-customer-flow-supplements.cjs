@@ -22,6 +22,7 @@ function harness(step = 'CONTRACT') {
     async download(id,code,asset) { h.calls.push(['download',id,code,asset]); return { downloadUrl: '/original' }; }
   };
   const wx = { showActionSheet:options=>{h.sheet=options;}, chooseMedia: options => {h.picker=options;}, chooseMessageFile: options => {h.picker=options;},
+    getFileSystemManager:()=>({access:options=>h.access?h.access(options):options.success()}),
     showToast: () => {}, previewImage: options => h.previews.push(options), openDocument: options => h.previews.push(options) };
   const modules = {
     '../api': api, '../model': model, '../../../utils/api-scope': () => h.post ? 'orgA/post'+h.post : '',
@@ -40,15 +41,17 @@ function harness(step = 'CONTRACT') {
     c.show=()=>definition.pageLifetimes.show.call(c); c.hide=()=>definition.pageLifetimes.hide.call(c);
     c.detach=()=>definition.lifetimes.detached.call(c);
     c.switchStep=code=>{c.data.stepCode=code;return definition.observers['customerId, stepCode'].call(c);};
+    c.switchCustomer=id=>{c.data.customerId=id;return definition.observers['customerId, stepCode'].call(c);};
     c.start=()=>definition.lifetimes.attached.call(c);
     return c;
   };
   h.c=h.mount(step); h.input=value=>h.c.inputNote({detail:{value}});
   h.call=name=>h.calls.filter(r=>r[0]===name);
   h.nodes=()=>{const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);return flat(render(path.join(pageRoot,'supplements/index.wxml'),h.c.data));};
-  h.tap=handler=>{
-    const node=h.nodes().find(n=>n.attrs?.bindtap===handler);
-    assert.ok(node,handler);assert.ok(!node.attrs.disabled,handler);return h.c[node.attrs.bindtap]();
+  h.tap=(handler,asset)=>{
+    const node=h.nodes().find(n=>n.attrs?.bindtap===handler&&(!asset||n.attrs['data-asset']===asset));
+    assert.ok(node,handler);assert.ok(!node.attrs.disabled,handler);
+    return h.c[node.attrs.bindtap]({currentTarget:{dataset:{asset:node.attrs['data-asset'],id:node.attrs['data-id']}}});
   };
   h.choose=index=>{
     if(!h.c.data.expanded)h.tap('toggleExpanded');
@@ -79,6 +82,75 @@ test('客户、步骤或身份未就绪时给出原因，身份恢复后展开�
   h.input('到店补充说明');
   await h.tap('saveSupplement');
   assert.equal(h.c.data.rows[0].note, '到店补充说明');
+});
+
+test('当前已验收的图片和 PDF 可保存前分别预览，保存与回读仍只传资产和标题',async()=>{
+  const h=harness('INTRODUCTION'),c=h.c,photo=ASSET,pdf='202';
+  await c.start();
+  h.upload=async job=>job.file.tempFilePath ? {assetId:photo,title:'现场照片',mimeType:'image/png'}
+    : {assetId:pdf,title:'凭据.pdf',mimeType:'application/pdf'};
+  h.choose(1);
+  await h.picker.success({tempFiles:[{tempFilePath:'/photo.png'}]});
+  h.choose(2);
+  h.picker.fail({errMsg:'chooseMessageFile:fail cancel'});
+  assert.equal(c.data.writeError,'');
+  h.choose(2);
+  h.picker.fail({errMsg:'chooseMessageFile:fail system error'});
+  assert.match(c.data.writeError,/请重试/);
+  h.choose(2);
+  assert.deepEqual(Array.from(h.picker.extension),['pdf','jpg','jpeg','png']);
+  await h.picker.success({tempFiles:[{path:'/sample.pdf',name:'凭据.pdf'}]});
+  await h.tap('openDraftAttachment',photo);
+  await h.tap('openDraftAttachment',pdf);
+  assert.equal(h.previews[0].urls[0],'/photo.png');
+  assert.equal(h.previews[1].filePath,'/sample.pdf');
+  assert.equal(h.previews[1].fileType,'pdf');
+  assert.equal(h.call('download').length,0);
+  await h.tap('saveSupplement');
+  assert.deepEqual(h.call('add')[0][3],{note:'',attachments:[{assetId:photo,title:'现场照片'},{assetId:pdf,title:'凭据.pdf'}]});
+  assert.ok(!h.nodes().some(n=>n.attrs?.bindtap==='openDraftAttachment'));
+  await h.tap('openAttachment',pdf);
+  assert.deepEqual(h.call('download')[0].slice(1),[CUSTOMER,'INTRODUCTION',pdf]);
+});
+
+test('切客户、切步、移除或收起后，未完成的草稿预览回调不会打开旧文件',async()=>{
+  for(const change of ['customer','step','remove','collapse','role']){
+    const h=harness('MEASUREMENT'),c=h.c;
+    await c.start();
+    h.choose(2);
+    await h.picker.success({tempFiles:[{path:'/sample.pdf',name:'凭据.pdf'}]});
+    let access;
+    h.access=options=>access=options;
+    const opening=h.tap('openDraftAttachment',ASSET);
+    if(change==='customer')await c.switchCustomer('24');
+    if(change==='step')await c.switchStep('QUOTATION');
+    if(change==='remove')h.tap('removeAttachment',ASSET);
+    if(change==='collapse'){h.tap('toggleExpanded');h.tap('toggleExpanded');}
+    if(change==='role'){h.post='99';await c.refresh();}
+    access.success();
+    await opening;
+    assert.deepEqual(h.previews,[],change);
+    assert.equal(h.call('download').length,0);
+  }
+});
+
+test('验收失败没有预览，验收成功后的本机文件过期则提示重新选择',async()=>{
+  const h=harness(),c=h.c,accept=later();
+  await c.start();
+  h.upload=()=>accept.promise;
+  h.choose(2);
+  const uploading=h.picker.success({tempFiles:[{path:'/sample.pdf',name:'凭据.pdf'}]});
+  const hasPreview=()=>h.nodes().some(n=>n.attrs?.bindtap==='openDraftAttachment');
+  assert.equal(hasPreview(),false);
+  accept.reject(Error('资产尚未验收'));
+  await uploading;
+  assert.equal(hasPreview(),false);
+  h.upload=async()=>({assetId:ASSET,title:'凭据.pdf',mimeType:'application/pdf'});
+  await h.tap('retryUpload');
+  h.access=options=>options.fail({errMsg:'access:fail no such file'});
+  await h.tap('openDraftAttachment',ASSET);
+  assert.match(c.data.previewError,/重新选择附件/);
+  assert.deepEqual(h.previews,[]);
 });
 
 test('明确只读和未返回写权限显示不同原因，均不开放写入', async () => {

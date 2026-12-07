@@ -43,6 +43,7 @@ Component({
   methods: {
     toggleExpanded() {
       const expanded = !this.data.expanded;
+      if (!expanded) this._preview = null;
       this.setData({expanded});
       if (expanded && this.data.loadError) return this.refresh();
     },
@@ -66,7 +67,7 @@ Component({
       return this._context;
     },
     draft(context) {
-      if (!this._drafts.has(context.code)) this._drafts.set(context.code,{note:'',files:[],queue:[],uploading:false});
+      if (!this._drafts.has(context.code)) this._drafts.set(context.code,{note:'',files:[],localFiles:new Map(),queue:[],uploading:false});
       return this._drafts.get(context.code);
     },
     projectDraft(context) {
@@ -141,6 +142,7 @@ Component({
       if (count <= 0 || draft.queue.length) return;
 
       const choice = this._choice = {context};
+      this._preview = null;
       this.setData({picking:true,writeError:''});
       const current = () => this._choice === choice && this.same(context)
         && this._drafts?.get(context.code) === draft && !commands.has(context.key);
@@ -193,7 +195,10 @@ Component({
           job.error='';renderActive();
           const file=await require('../upload').run(job,current);
           if (!current()) return;
-          if (!draft.files.some(f=>f.assetId===file.assetId)) draft.files.push({assetId:file.assetId,title:String(file.title||'附件').slice(0,200)});
+          if (!draft.files.some(f=>f.assetId===file.assetId)) {
+            draft.files.push({assetId:file.assetId,title:String(file.title||'附件').slice(0,200)});
+            draft.localFiles.set(file.assetId,{path:job.file.path||job.file.tempFilePath,mimeType:file.mimeType});
+          }
           draft.queue.shift();
         }
       } catch (error) {
@@ -210,7 +215,10 @@ Component({
     },
     removeAttachment(e) {
       const context=this._context;if (!this.mayEdit(context)) return;
-      const draft=this.draft(context);draft.files=draft.files.filter(f=>f.assetId!==String(e.currentTarget.dataset.asset));
+      const draft=this.draft(context), asset=String(e.currentTarget.dataset.asset);
+      draft.files=draft.files.filter(f=>f.assetId!==asset);
+      draft.localFiles.delete(asset);
+      this.setData({previewError:''});
       this.projectDraft(context);
     },
     saveSupplement() {
@@ -223,13 +231,15 @@ Component({
         cmd={key:commandKey('workflow-supplement'),identity:context.identity,body:{note,attachments},draft};
         commands.set(context.key,cmd);
       }
+      this._preview=null;
+      this.setData({previewError:''});
       if (!cmd.request) {
         cmd.request=api.addSupplement(context.customer,context.code,cmd.body,cmd.key)
           .then(value=>({row:savedRow(value,context.customer,context.code)}),error=>({error}))
           .catch(error=>({error}))
           .then(out=>{
             cmd.request=null;
-            if (!out.error) { cmd.draft.note=''; cmd.draft.files=[]; }
+            if (!out.error) { cmd.draft.note=''; cmd.draft.files=[]; cmd.draft.localFiles.clear(); }
             if (commands.get(context.key)===cmd && (!out.error || !uncertain(out.error))) commands.delete(context.key);
             return out;
           });
@@ -255,6 +265,26 @@ Component({
         wx.showToast({title:'附加资料已保存',icon:'success'});await this.refresh();
       });
       return watcher.done;
+    },
+    async openDraftAttachment(e) {
+      const context=this._context;
+      if (!this.mayEdit(context) || !this.data.expanded || this._choice) return;
+      const asset=String(e.currentTarget.dataset.asset),draft=this.draft(context);
+      const file=draft.localFiles.get(asset);
+      if (!file?.path || !draft.files.some(row=>row.assetId===asset)) return;
+      const request=this._preview={};
+      const alive=()=>this._preview===request&&this.mayEdit(context)&&this.data.expanded
+        &&this._drafts?.get(context.code)===draft&&draft.localFiles.get(asset)===file;
+      this.setData({previewError:''});
+      try {
+        await new Promise((resolve,reject)=>wx.getFileSystemManager().access({path:file.path,success:resolve,fail:reject}));
+        if (!alive()) return;
+        const fail=()=>{if(alive())this.setData({previewError:'附件未能打开，请重试'});};
+        if (/^image\//i.test(file.mimeType||'')) wx.previewImage({urls:[file.path],fail});
+        else wx.openDocument({filePath:file.path,fileType:'pdf',showMenu:true,fail});
+      } catch (error) {
+        if (alive()) this.setData({previewError:'本机原件已无法读取，请重新选择附件'});
+      }
     },
     async openAttachment(e) {
       const context=this._context;if (!this.visible(context)) return;
