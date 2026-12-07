@@ -102,12 +102,20 @@ Page({
   pickDate(e){if(!this.pending)this.setData({dueDate:e.detail.value});},
   input(e){if(!this.pending)this.setData({[e.currentTarget.dataset.field]:e.detail.value});},
   photo(){
-    if(this.pending)return;
+    if(this.pending||this.data.saving)return;
     const valid=this.loadedSession,scope=formScope(this.options);
     if(!valid?.()||!this.data.editable)return;
+    const choice=this.photoChoice={};
+    const current=()=>!this.closed&&valid()&&this.data.editable&&this.loadedSession?.()&&
+      formScope(this.options)===scope&&!this.pending&&!this.data.saving&&this.photoChoice===choice;
     wx.chooseMedia({count:1,mediaType:['image'],success:r=>{
-      if(!this.closed&&valid()&&this.data.editable&&this.loadedSession?.()&&
-          formScope(this.options)===scope&&!this.pending)this.setData({photo:r.tempFiles[0].tempFilePath});
+      const path=r.tempFiles?.[0]?.tempFilePath;
+      if(path&&current())this.setData({photo:path,error:''});
+    },fail:error=>{
+      if(/cancel/i.test(error?.errMsg||'')||!current())return;
+      const message='照片选择失败，请检查相册或相机权限后重试';
+      this.setData({error:message});
+      wx.showToast({title:message,icon:'none'});
     }});
   },
   async save(e){
