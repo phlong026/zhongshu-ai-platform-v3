@@ -3,7 +3,8 @@
     <view class="flow-title-row">
       <text wx:if="{{quoteDialog==='upload'}}">{{quoteUploadSlot==='designFile'?'上传设计文件':'上传报价文件'}}</text>
       <text wx:else>{{quoteDialog==='originals'?(quoteOriginalSlot==='designFile'?'选择正式设计文件':'选择正式报价文件'):quoteDialog==='files'?'报价文件':quoteDialog==='systemQuote'?'系统报价':'沟通凭据'}}</text>
-      <button class="flow-link" bindtap="closeQuoteDialog">返回报价</button>
+      <button wx:if="{{quoteDialog==='originals'}}" class="flow-link" data-slot="{{quoteOriginalSlot}}" bindtap="openQuoteUpload">返回文件来源</button>
+      <button wx:else class="flow-link" bindtap="closeQuoteDialog">返回报价</button>
     </view>
     <block wx:if="{{quoteDialog==='upload'}}">
       <view class="quote-sheet-hint flow-muted">每份不超过 30 MB，支持 PDF、JPG、JPEG、PNG。</view>
@@ -13,6 +14,7 @@
         <button class="flow-secondary" data-slot="{{quoteUploadSlot}}" bindtap="chooseSlotCamera">拍照</button>
         <button class="flow-secondary" data-slot="{{quoteUploadSlot}}" bindtap="chooseSlotPhoto">从相册选图片</button>
         <button class="flow-secondary" data-slot="{{quoteUploadSlot}}" bindtap="chooseSlotFile">从微信选文件</button>
+        <button wx:if="{{workflow.supportsQuotationFileCandidates&&step.canWrite}}" class="flow-secondary" data-slot="{{quoteUploadSlot}}" bindtap="openQuoteOriginals" disabled="{{busy||uploading||uploadFailed||uncertain||conflict}}">选已有文件</button>
       </view>
     </block>
     <block wx:elif="{{quoteDialog==='originals'}}">

@@ -1680,14 +1680,50 @@ test('从06报价实际入口选用既有测量原件，保存后再次打开保
   const {render}=require('./role-page-runtime.cjs'), template=path.join(root,'miniprogram/pages/customer-flow/index.wxml');
   const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
   const controls=()=>flat(render(template,h.page.data));
-  const entry=controls().find(n=>n.attrs?.bindtap==='openQuoteOriginals'&&n.attrs['data-slot']==='quoteFile');
-  assert.ok(entry);assert.ok(controls().some(n=>n.attrs?.bindtap==='openQuoteOriginals'&&n.attrs['data-slot']==='designFile'));
-  await h.page[entry.attrs.bindtap]({currentTarget:{dataset:{slot:entry.attrs['data-slot']}}});
+  const open = async node => {
+    assert.ok(node);
+    await h.page[node.attrs.bindtap]({currentTarget:{dataset:{slot:node.attrs['data-slot']}}});
+  };
+  const button=(handler,slot)=>controls().find(n=>n.attrs?.bindtap===handler&&n.attrs['data-slot']===slot);
+  assert.ok(!controls().some(n=>n.attrs?.bindtap==='openQuoteOriginals'));
+  for (const slot of ['designFile','quoteFile']) {
+    const row=controls().find(n=>n.attrs?.id==='flow-field-'+slot);
+    assert.match(row.attrs.class, /q-row q-file-row/);
+    const upload=flat(row.children).find(n=>n.attrs?.bindtap==='openQuoteUpload');
+    assert.equal(upload.attrs.class,'q-action');
+    await open(upload);
+    const existing=button('openQuoteOriginals',slot);
+    assert.equal(existing.attrs.class,'flow-secondary');
+    await open(existing);
+    assert.equal(h.page.data.quoteOriginalSlot,slot);
+    assert.equal(h.page.data.quoteOriginalItems.length,slot==='designFile'?0:1);
+    if (slot==='designFile') {
+      await open(button('openQuoteUpload',slot));
+      assert.equal(h.page.data.quoteDialog,'upload');
+      h.page.closeQuoteDialog();
+    }
+  }
   const select=controls().find(n=>n.attrs?.bindtap==='assignQuoteOriginal'&&n.attrs['data-id']===id);assert.ok(select);
   h.page[select.attrs.bindtap]({currentTarget:{dataset:{id:select.attrs['data-id']}}});
   await h.page.submit({currentTarget:{dataset:{action:'save'}}});
   assert.equal(h.callsFor('save')[0].args[2].fields.quoteFileAssetId,id);
   assert.equal(h.page.data.form.fields.quoteFileName,title);
+});
+
+test('已有文件入口遵守能力开关和只读状态', async () => {
+  const h=harness({step:'QUOTATION'});
+  h.state.supportsDirectEngineeringHandover=true;
+  const {render}=require('./role-page-runtime.cjs');
+  const flatten=nodes=>nodes.flatMap(node=>[node,...flatten(node.children||[])]);
+  const controls=()=>flatten(render(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),h.page.data));
+  await h.open();
+  h.page.openQuoteUpload({currentTarget:{dataset:{slot:'quoteFile'}}});
+  assert.ok(controls().some(node=>node.attrs?.bindtap==='chooseSlotFile'));
+  assert.ok(!controls().some(node=>node.attrs?.bindtap==='openQuoteOriginals'));
+  h.state.supportsQuotationFileCandidates=true;
+  h.state.canWrite=false;
+  await h.page.load({replace:true});
+  assert.ok(!controls().some(node=>['openQuoteUpload','openQuoteOriginals'].includes(node.attrs?.bindtap)));
 });
 test('重新填写直接打开原表单，跨步返回保留编辑与原因，取消不更改原件和进度',async()=>{
   const h=completedMeasurement();await h.open();

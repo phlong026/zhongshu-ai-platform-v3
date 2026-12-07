@@ -179,6 +179,10 @@
 }
 
 .q-needed {flex:none;font-size:22rpx;color:#8e5a36}
+.q-file-row {display:grid;grid-template-columns:auto minmax(0,1fr) auto}
+.q-file-summary,.q-file-actions {display:flex;align-items:center;justify-content:flex-end;gap:10rpx;min-width:0}
+.q-file-summary>.q-file,.q-file-summary>picker {flex:1;width:0;min-width:0}
+.q-file-actions>.q-action {white-space:nowrap}
 
 /* Main records use natural document height, with the action bar outside the scroll container. */
 .flow-body {height:auto;min-height:100%;padding-bottom:18rpx}
