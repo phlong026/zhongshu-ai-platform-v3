@@ -308,6 +308,71 @@ const appJson = JSON.parse(fs.readFileSync(path.join(root, 'miniprogram/app.json
 const tabBarPages = (appJson.tabBar && appJson.tabBar.list ? appJson.tabBar.list : []).map(t => t.pagePath);
 assert.deepEqual(nav.TAB_PAGES.slice().sort(), tabBarPages.slice().sort(), 'platform-nav TAB_PAGES 与 app.json tabBar.list 一致');
 ok('nav-sync');
+// 跨页验收：同名同额不能替代工作台给出的准确回款期次。
+{
+  const nextStage = '900719925474099393';
+  const rawPath = '/pages/workflow/index?view=contract&id=900';
+  const row = PT.rowOf({ key: 'fr-sale:stage-pending:' + nextStage, title: '回款待收 · 工程款',
+    actionable: true, amountCents: 10000, appPath: rawPath });
+  const expected = rawPath + '&todoStageId=' + nextStage;
+  assert.equal(row.path, expected, '打开待办时带上准确的字符串期次');
+  assert.equal(PT.rowOf({ key: 'fr-sale:contract-sign:800', title: '待签', actionable: true, appPath: rawPath }).path, rawPath);
+  assert.equal(PT.rowOf({ key: 'fr-sale:stage-pending:' + nextStage, title: '其他入口', actionable: true,
+    appPath: '/pages/admin/finance-desk/index?view=flows' }).path, '/pages/admin/finance-desk/index?view=flows');
+  const {createRequire} = require('node:module'), vm = require('node:vm');
+  const {render} = require('./role-page-runtime.cjs');
+  const filename = path.join(root, 'miniprogram/pages/workflow/index.js');
+  const template = filename.replace(/\.js$/, '.wxml');
+  const realRequire = createRequire(filename);
+  let definition;
+  const post = {postId:'7',orgId:'9',orgType:'store',roleCode:'sales'};
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+    Page: d => definition = d, wx: {},
+    require: n => n === '../../api/http' ? {token:()=> 'session',sessionGeneration:()=>1}
+      : n === '../../api/auth' ? {currentApiPost:()=>post} : realRequire(n)
+  }, {filename});
+  let calls = 0, balance = 10000, otherBalance = 10000, contractStatus = 'SIGNED', includeTarget = true;
+  const stages = () => [
+    {stageId:'801', label:'工程款', amountCents:10000, balanceCents:otherBalance},
+    ...(includeTarget ? [{stageId:nextStage,label:'工程款',amountCents:10000,balanceCents:balance}] : [])
+  ];
+  const harness = async url => {
+    const p = {...definition, data: JSON.parse(JSON.stringify(definition.data)), setData(patch) {Object.assign(this.data, patch);},
+      loadTradeCustomerContext() {this.setData({customer:{name:'合成客户'}});},
+      fetchLatestRequirement: async ()=> null,
+      __crmSales: { contracts:{list:async id => {
+        assert.equal(id,'900'); return [{contract:{id:'800',status:contractStatus}, stages:stages()}];
+      }}, quotes:{list:async()=>[]}, stages:{collect(){calls++;throw Error('本测试不提交收款');}}}
+    };
+    p.onLoad(Object.fromEntries(new URL('https://isolated.test'+url).searchParams)); p.onShow(); await flush(); return p;
+  };
+  const flatten = nodes => nodes.flatMap(n => [n,...flatten(n.children||[])]);
+  const buttons = page => flatten(render(template,page.data)).filter(n => n.attrs?.bindtap==='platCollect').map(n => n.attrs['data-stage-id']);
+  const open = (page,id) => page.platCollect({currentTarget:{dataset:{stageId:id}}});
+  let opened;
+  const previousNav = global.wx.navigateTo;
+  global.wx.navigateTo = result => { opened = result.url; };
+  nav.open(row.path);
+  global.wx.navigateTo = previousNav;
+  assert.equal(opened, expected);
+  const focused = await harness(opened);
+  assert.deepEqual(buttons(focused), [nextStage]);
+  assert.notEqual(focused.data.modal,'collect','看见目标不自动打开登记表单');
+  open(focused,'801'); assert.notEqual(focused.data.modal,'collect');
+  open(focused,nextStage); assert.equal(focused.data.collectStageId,nextStage);
+  balance = 0; focused.loadPlatformContract(); await flush();
+  assert.deepEqual(buttons(focused), []);
+  assert.match(focused.data.todoCollectionError,/返回待办刷新/);
+  focused.platCollectSubmit(); assert.equal(calls,0);
+  const usual = await harness(rawPath); assert.deepEqual(buttons(usual), ['801']);
+  balance = 10000; assert.deepEqual(buttons(await harness(rawPath)), ['801',nextStage]);
+  contractStatus = 'VOIDED'; assert.deepEqual(buttons(await harness(row.path)), []);
+  contractStatus = 'SIGNED'; includeTarget = false;
+  const missing = await harness(row.path); assert.deepEqual(buttons(missing), []);
+  assert.match(missing.data.todoCollectionError,/返回待办刷新/);
+  ok('准确回款期次和失效不改选');
+}
+
 })().catch(e => { console.error(e); process.exit(1); });
 
 function mockPage() {
