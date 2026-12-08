@@ -134,7 +134,7 @@ test('同一原单待整改变待复验，原草稿仅供参考，不能作为�
 });
 
 test('项目经理可退回再提交，提交失败显示原因并保留说明，已销项及仅查询岗位无办理控件',async()=>{
-  const h=setup({legacy:true,role:'project-manager',permissions:['franchise:engineering:write']});
+  const h=setup({legacy:true,role:'project-manager',permissions:[]});
   h.setIssueState('REVIEW'); await h.page.load();
   assert.match(h.screen(),/复验通过并销项/); assert.match(h.screen(),/分派或调整/);
   h.setSaveError({code:503,message:'合成保存失败'});
@@ -148,7 +148,21 @@ test('项目经理可退回再提交，提交失败显示原因并保留说明�
   h.page.setData({note:'符合要求'}); await h.page.save(event({action:'pass'}));
   assert.equal(h.page.data.selected.state,'CLOSED'); assert.equal(h.page.data.editable,false);
   assert.doesNotMatch(h.screen(),/分派或调整/);
-  const read=setup({legacy:true,permissions:['franchise:engineering:query']});
+  const read=setup({legacy:true,role:'boss',permissions:[]});
   read.setIssueState('REVIEW'); await read.page.load();
   assert.match(read.screen(),/当前岗位无权办理/); assert.doesNotMatch(read.screen(),/退回整改/);
+});
+
+test('岗位仅有地图能力时不误判工程权限，后端拒绝仍不能销项',async()=>{
+  const h=setup({legacy:true,permissions:[]});
+  h.setIssueState('REVIEW');
+  await h.page.load();
+  assert.ok(h.requests.includes(h.base+'/handlers'));
+  assert.match(h.screen(),/复验通过并销项/);
+  h.setHandlerError({code:403,message:'没有该操作权限'});
+  await h.page.load();
+  assert.equal(h.page.data.editable,false);
+  assert.doesNotMatch(h.screen(),/复验通过并销项/);
+  await h.page.save(event({action:'pass'}));
+  assert.equal(h.calls.length,0);
 });

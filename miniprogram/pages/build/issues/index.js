@@ -44,8 +44,9 @@ Page({
         http.get(issue?this.path+'/'+encodeURIComponent(issue):this.path)]);
       if(!alive())return;
       const post=auth.currentApiPost()||{};
-      const granted=!Array.isArray(post.permissions)||post.permissions.includes('franchise:engineering:write');
-      const editable=granted&&['engineer','project-manager'].includes(post.roleCode)&&[p.managerUserId,p.assignedEngineerUserId].some(id=>id&&String(id)===String(post.userId));
+      // posts/mine returns map capabilities, not engineering write permissions.
+      // The server still authorizes the handler lookup and every write.
+      const editable=['engineer','project-manager'].includes(post.roleCode)&&[p.managerUserId,p.assignedEngineerUserId].some(id=>id&&String(id)===String(post.userId));
       if(supply){
         const line=rows.plans.flatMap(plan=>plan.lines).find(l=>String(l.supplyId)===supply);
         const r=line&&line.receipts.find(row=>String(row.id)===receipt);
