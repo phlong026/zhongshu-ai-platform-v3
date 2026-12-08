@@ -49,6 +49,7 @@ const token = 'local-start-flow-fixture';
 const keys = ['zs-api-token-v1', 'zs-api-post-v1', 'zs-api-posts-v1', 'zs-api-base'];
 const requests = [];
 const port = Number(process.env.MINI_START_FLOW_API_PORT || 19600);
+let step = '连接独立小程序副本';
 
 async function main() {
   const server = http.createServer((req, res) => {
@@ -77,8 +78,9 @@ async function main() {
       wx.setStorageSync('zs-api-posts-v1',[actor]);
     },{actor,token});
     installed=true;
+    const lostReply = error => /timeout waiting for automator response|not on top of page stack/.test(error.message);
     async function find(selector, view) {
-      for(let deadline=Date.now()+12000;Date.now()<deadline;) {
+      for(let deadline=Date.now()+18000;Date.now()<deadline;) {
         try {
           const page=await app.currentPage();
           if (!view || await page.data('view')===view) {
@@ -86,13 +88,21 @@ async function main() {
             if(element) return element;
           }
         } catch(error) {
-          if(!error.message.includes('not on top of page stack')) throw error;
+          if(!lostReply(error)) throw error;
         }
         await wait(150);
       }
       throw Error('未出现 '+selector+'，目标页面 '+(view||'移交'));
     }
     const shot = async name => { await wait(350); await app.screenshot({path:path.join(output,name+'.png')}); };
+    async function tap(element) {
+      try { await element.tap(); }
+      catch(error) {
+        if (!lostReply(error)) throw error;
+        // Navigation can replace the previous page before the DevTools reply. The caller verifies the destination.
+      }
+    }
+    step = '读取移交原件与业务资料';
     await setPost(sales);
     await app.reLaunch('/pages/external-handover/index?customerId='+customerId);
     await find('.direct-page [data-action="submit"]');
@@ -103,26 +113,29 @@ async function main() {
     assert.equal(draft.quoteFiles[0].assetId,quote.assetId);
     if(phase==='after') assert.equal((await handover.$$('.direct-source-badge')).length,2);
     await shot('handover');
-    await (await find('[data-tab="materials"]')).tap();
+    await (await find('[data-tab="materials"]')).trigger('tap');
     await find('[data-source="group"]');
 
     await setPost(post);
+    step = '从工程项目列表打开项目主页';
     await app.reLaunch('/pages/build/projects/index');
-    await (await find('.eng-project-open')).tap();
-    const cta=await find('.hub-action','overview');
+    await tap(await find('.eng-project-open'));
+    step = '读取工程主页四入口';
+    await find('.hub-action','overview');
     const home=await app.currentPage();
     const hub=await home.data('hub');
     assert.equal(hub.entries.length,4);
     if(phase==='after') assert.equal(hub.action.title,'办理开工');
     await shot('project');
-    await cta.tap();
+    step = '从项目首页打开开工准备和日期行';
+    await tap(await find('.hub-action','overview'));
     await find('.record-actions [data-action="prepare"]','prepare');
     await shot('preparation');
     if(phase==='before') {
       const links=await (await app.currentPage()).$$('.eng-link');
       const toggle=(await Promise.all(links.map(async link=>[await link.text(),link]))).find(([label])=>label==='查看或调整');
-      await toggle[1].tap();
-      await (await find('.schedule-summary')).tap();
+      await toggle[1].trigger('tap');
+      await (await find('.schedule-summary')).trigger('tap');
     }
     const picker=await find('.schedule-editor picker[data-key="start"]','prepare');
     const preparation=await app.currentPage();
@@ -136,15 +149,17 @@ async function main() {
       const selectors={progress:'.eng-section',funds:'.funds-tabs',documents:'.eng-section',closure:'.eng-section'};
       for(const entry of hub.entries) {
         const target=new URL(entry.url,'http://localhost').searchParams.get('view');
+        step = '原项目入口 '+entry.label;
         await app.reLaunch(record+'overview');
-        await (await find('.hub-entry[data-url*="view='+target+'"]')).tap();
+        await tap(await find('.hub-entry[data-url*="view='+target+'"]'));
         const view={progress:'project',funds:'materials'}[target]||target;
         await find(selectors[target],view);
         assert.equal((await (await app.currentPage()).data('p')).id,projectId);
       }
       await setPost(readonly);
+      step = '查阅岗开工要求和禁用日期';
       await app.reLaunch(record+'overview');
-      await (await find('.hub-action','overview')).tap();
+      await tap(await find('.hub-action','overview'));
       await find('.start-readiness','start');
       assert.deepEqual(await (await app.currentPage()).data('actions'),[]);
       await app.reLaunch(record+'prepare');
@@ -156,8 +171,9 @@ async function main() {
       nodes[0].startDate=nodes[0].endDate='2026-12-12';
       response.preparedVersion=1; response.needsRefresh=false;
       balance.confirmedCents=balance.expectedCents; balance.remainingCents=0;
+      step = '已准备的项目直达正式开工';
       await app.reLaunch(record+'overview');
-      await (await find('.hub-action','overview')).tap();
+      await tap(await find('.hub-action','overview'));
       await find('.record-actions [data-action="start"]','start');
       await shot('formal-start');
     }
@@ -172,4 +188,4 @@ async function main() {
   }
 }
 
-main().catch(error=>{ console.error(error); process.exitCode=1; });
+main().catch(error=>{ console.error(step,error); process.exitCode=1; });

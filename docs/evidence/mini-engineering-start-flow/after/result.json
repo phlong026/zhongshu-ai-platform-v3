@@ -1,0 +1,460 @@
+{
+  "phase": "after",
+  "projectId": "990060",
+  "stageId": "2127605582055719060",
+  "windowWidth": 375,
+  "windowHeight": 812,
+  "SDKVersion": "3.17.4",
+  "requests": [
+    {
+      "method": "GET",
+      "route": "/platform/auth/login-policy",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/customers/990058/engineering-handover",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/customers/990058/engineering-handover/receivers",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/projects",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/projects/contract-filing",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/collections",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/materials/summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/followups",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/settle-summary",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "route": "/franchise/engineering/990060/payment-plan",
+      "allowed": true
+    }
+  ]
+}
