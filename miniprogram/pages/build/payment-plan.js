@@ -28,8 +28,14 @@ function declarationVisible(row, bundle) {
   return true;
 }
 function read(projectId, view) {
-  return ['overview', 'prepare', 'start'].includes(view)
-    ? http.get('/franchise/engineering/' + encodeURIComponent(projectId) + '/payment-plan') : Promise.resolve(undefined);
+  if (!['overview', 'prepare', 'start'].includes(view)) return Promise.resolve(undefined);
+  const request = http.get('/franchise/engineering/' + encodeURIComponent(projectId) + '/payment-plan');
+  if (view === 'prepare') return request;
+  return request.catch(error => {
+    if (error?.postInvalid || Number(error?.code) === 401) throw error;
+    const forbidden = [403,1115000000].includes(Number(error?.code)) || errorText(error) === '无权查看该工程付款计划';
+    return {readError: true, forbidden};
+  });
 }
 function parse(response) {
   if (!response || !Object.prototype.hasOwnProperty.call(response, 'paymentPlan') || typeof response.needsRefresh !== 'boolean'
@@ -70,6 +76,7 @@ function applyCollectionPending(data, collections, declarations) {
 }
 function apply(data, bundle, response, options = {}) {
   data.paymentPlan = null; data.paymentNotice = ''; data.paymentConflict = false; data.paymentUncertain = false;
+  data.startPayment = '暂无法核实开工前款项，请核对原合同及财务记录。';
   const collections = bundle.collections || {};
   const declarations = Array.isArray(collections.declarations)
     ? collections.declarations.filter(row => declarationVisible(row, bundle)) : null;
@@ -109,10 +116,23 @@ function apply(data, bundle, response, options = {}) {
     if (data.installments.some(row => row.pendingCents == null)) data.materialSummary.pendingText = '—';
   }
   if (response === undefined) return;
-  const plan = parse(response), detail = bundle.detail, base = '/pages/build/record/index?id=' + encodeURIComponent(detail.id) + '&view=';
+  let plan;
+  try {
+    if (!response?.readError) plan = parse(response);
+  } catch (error) {
+    if (!['start','overview'].includes(options.view)) throw error;
+    response = {readError:true};
+  }
+  if (response?.readError) {
+    if (response.forbidden) data.startPayment = '当前岗位无权查看开工前款项。';
+    if (options.view === 'start') { data.fields = []; data.actions = []; }
+    return;
+  }
+  const detail = bundle.detail, base = '/pages/build/record/index?id=' + encodeURIComponent(detail.id) + '&view=';
   data.paymentPlan = plan;
   if (response.contractChanged) {
     data.paymentNotice = '已关联的合同已变更或作废，请先核对合同。'; data.paymentConflict = true;
+    data.startPayment = '未满足 · 已关联合同变更或作废，请核对原合同。';
     if (['prepare', 'start'].includes(options.view)) { data.fields = []; data.actions = []; }
     if (!data.p.actualStart) data.next = { title: '核对工程关联的合同', url: base + 'prepare' };
   } else if (plan) {
@@ -120,6 +140,19 @@ function apply(data, bundle, response, options = {}) {
     const matches = row => balances.find(b => String(b.stage) === row.key);
     const mixed = plan.rows.some(r => { const b = matches(r); return !b || b.planVersion != null && Number(b.planVersion) !== plan.version || b.expectedCents != null && Number(b.expectedCents) !== Number(r.amountCents); });
     const unpaid = early.find(r => amount(matches(r)?.confirmedCents) == null || Number(matches(r).confirmedCents) < Number(r.amountCents));
+    const sameVersion = detail.preparedAt && String(response.preparedVersion) === String(plan.version) && !response.needsRefresh;
+    const projected = sameVersion && !mixed && early.every(row => {
+      const balance = matches(row);
+      return id(balance?.stageId) === row.id && Number(balance.planVersion) === plan.version
+        && amount(balance.expectedCents) === amount(row.amountCents) && amount(balance.confirmedCents) != null;
+    });
+    if (detail.preparedAt && response.needsRefresh) {
+      data.startPayment = '未满足 · 付款计划已更新，请重新确认开工准备。';
+    } else if (projected) {
+      const missing = early.filter(row => amount(matches(row).confirmedCents) < amount(row.amountCents));
+      data.startPayment = missing.length ? '未满足 · 待财务核实收齐 ' + missing.map(row=>row.label).join('、')
+        : early.length ? '当前版本的开工前各期款项已核实收齐。' : '当前确认版本无签约时或开工前付款期次。';
+    }
     const ready = !!detail.preparedAt && !response.needsRefresh && !mixed && !unpaid && startPlanReady(data.p.plan.nodes);
     data.paymentConflict = mixed;
     data.paymentNotice = mixed ? '付款约定与收款汇总正在更新，请重新加载。'
@@ -144,7 +177,8 @@ function apply(data, bundle, response, options = {}) {
     if (!data.p.actualStart && !data.p.archived) {
       data.next = !detail.preparedAt || response.needsRefresh || mixed ? { title: '确认合同付款计划与开工准备', url: base + 'prepare' }
         : !startPlanReady(data.p.plan.nodes) ? { title: '填写计划开工日期', url: base + 'project' }
-        : unpaid ? { title: '跟进' + unpaid.label, url: base + 'collection&stage=' + encodeURIComponent(unpaid.key) }
+        : unpaid && projected ? { title: '跟进' + unpaid.label, url: base + 'collection&stage=' + encodeURIComponent(unpaid.key) }
+        : unpaid ? { title: '查看正式开工要求', url: base + 'start' }
         : { title: '记录实际开工', url: base + 'start' };
     }
   } else {

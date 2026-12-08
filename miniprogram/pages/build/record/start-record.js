@@ -1,3 +1,5 @@
+const { startPlanReady } = require('../../../utils/platform-engineering');
+
 const sections = [
   { key: 'startSite', label: '四通一平现场情况' },
   { key: 'startOwner', label: '业主确认情况' },
@@ -44,6 +46,26 @@ function apply(data, detail) {
   const actor = detail.timelineActors?.['eng-start'] || String(row?.author_user_id || '');
   actual.actor = actor.replace(/^经办人 (\d+)$/, '$1');
   actual.assetIds = proofIds(row?.file_asset_ids);
+}
+
+function readiness(data, detail) {
+  const base = '/pages/build/record/index?id=' + encodeURIComponent(detail.id) + '&view=';
+  const nodes = data.p.plan.nodes;
+  const planned = startPlanReady(nodes);
+  const starts = nodes.filter(node => node.milestone === 'start');
+  const prepareUrl = base + 'prepare';
+  const planUrl = base + 'project';
+  return {
+    url: base + 'start',
+    prepare: detail.preparedAt ? '已保存' : '未满足 · 尚未保存',
+    schedule: !Array.isArray(detail.nodes) || starts.length !== 1 ? '暂无法核实 · 请核对施工计划中的正式开工节点'
+      : planned ? starts[0].start : starts[0].start || starts[0].end ? '未满足 · 正式开工节点需使用同一计划日期' : '未满足 · 尚未排期',
+    payment: data.startPayment,
+    next: !data.own ? null : !detail.preparedAt ? {url: prepareUrl, label: '填写开工准备'}
+      : !planned ? {url: planUrl, label: '查看施工计划'}
+      : data.next?.url === prepareUrl ? {url: prepareUrl, label: '核对开工准备'}
+      : !data.actions.some(action=>action.action==='start') ? {url: base + 'payments', label: '查看项目款项'} : null
+  };
 }
 
 // A session can open more than one record page for the same project.
@@ -198,4 +220,4 @@ async function send(ticket, entries, http, api) {
   }
 }
 
-module.exports = { enter, reconcile, readFailed, begin, retry, hide };
+module.exports = { enter, reconcile, readiness, readFailed, begin, retry, hide };

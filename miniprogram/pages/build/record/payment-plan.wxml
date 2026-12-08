@@ -6,4 +6,4 @@
     <text class="eng-muted">{{item.condition}}{{item.ratioText?' · '+item.ratioText:''}}{{item.dueDate?' · '+item.dueDate:''}}</text>
   </view>
 </view>
-<view wx:if="{{paymentNotice}}" class="eng-section"><text class="eng-muted">{{paymentNotice}}</text></view>
+<view wx:if="{{paymentNotice&&!(view==='start'&&startReadiness)}}" class="eng-section"><text class="eng-muted">{{paymentNotice}}</text></view>

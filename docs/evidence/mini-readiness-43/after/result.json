@@ -1,0 +1,22 @@
+{
+  "phase": "after",
+  "windowWidth": 375,
+  "windowHeight": 812,
+  "passSize": {
+    "width": 323.20001220703125,
+    "height": 44
+  },
+  "returnSize": {
+    "width": 323.20001220703125,
+    "height": 44
+  },
+  "picker": {
+    "left": 34.79999923706055,
+    "top": 340.20001220703125,
+    "width": 305.6000061035156,
+    "height": 44
+  },
+  "disabled": "false",
+  "writes": 1,
+  "readOnly": true
+}

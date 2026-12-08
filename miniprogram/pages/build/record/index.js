@@ -104,7 +104,16 @@ Page({
    const index=e.currentTarget.dataset.index;
    this.setData(index==null?{'form.materialFollowupDate':''}:{['form.lines['+index+'].expectedArrivalDate']:''});
   },
- nodeInput(e){if(this.data.busy||this.data.paymentUncertain)return;const d=e.currentTarget.dataset,patch={['form.nodes['+d.index+'].'+d.key]:e.detail.value,error:''};if(d.key==='start'&&this.data.form.nodes[d.index]?.milestone==='start')patch['form.nodes['+d.index+'].end']=e.detail.value;this.setData(patch);},
+ nodeInput(e){
+   const {busy,paymentUncertain,own,p,form}=this.data;
+   const {index,key}=e.currentTarget.dataset;
+   const node=form.nodes?.[index];
+   if(busy||paymentUncertain||!own||p?.delivery||p?.archived||!node||node.status==='已完成')return;
+   const prefix='form.nodes['+index+'].';
+   const patch={[prefix+key]:e.detail.value,error:''};
+   if(key==='start'&&node.milestone==='start')patch[prefix+'end']=e.detail.value;
+   this.setData(patch);
+ },
  pickEngineer(e){const s=this.data.engineers[Number(e.detail.value)];if(s)this.setData({'form.engineerId':s.id,engineerIndex:Number(e.detail.value)});},
  pickNode(e){if(this.nodeId||this.data.routeNotice)return;const nodeIndex=Number(e.detail.value),n=(this.data.materialNodes||this.data.p.plan.nodes)[nodeIndex];if(n)this.setData({'form.nodeId':n.id,nodeIndex});},
  pickTemplate(e){const i=Number(e.detail.value);if(this.data.templates[i])this.setData({templateIndex:i,selectedTemplateId:this.data.templates[i].id});},
@@ -255,6 +264,10 @@ Page({
         &&data.plan?.lines.some(line=>!line.cancelled&&Number(line.remainingQty)>0);
     }
     Payments.apply(data,bundle,payment,{view,reset:!this.initialized||reset});
+    if(view==='start'||view==='overview'){
+      data.startReadiness=data.p.statusRaw==='PENDING_START'&&!data.p.actualStart
+        ? StartRecord.readiness(data,bundle.detail) : null;
+    }
     this.__externalProject=['EXTERNAL','CUSTOMER_DIRECT'].includes(bundle.detail?.handoverMode);
     let accepted;
     try {

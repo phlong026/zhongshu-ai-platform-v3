@@ -113,6 +113,31 @@ test('按各个开工前节点净实收判断门槛，其他节点超收不能�
   data = h.view(); assert.equal(data.actions.length, 0); assert.match(data.startBlocked, /开工材料款/);
 });
 
+test('待开工说明区分缺项、无权和暂无法核实，按同一确认版本显示正式期次', async () => {
+  const h = harness('start');
+  h.bundle.detail.status = 'PENDING_START';
+  const open = async () => { await h.open(); return h.page.data.startReadiness; };
+  assert.match((await open()).payment, /未满足.*开工材料款/);
+  h.bundle.collections.stages[1].confirmedCents = 3000;
+  assert.match((await open()).payment, /各期款项已核实收齐/);
+  delete h.bundle.collections.stages[1].confirmedCents;
+  assert.match((await open()).payment, /暂无法核实/);
+  assert.deepEqual(clone(h.page.data.actions), []);
+  h.bundle.detail.preparedAt = null; h.bundle.detail.nodes[0].startDate = null; h.bundle.detail.nodes[0].endDate = null;
+  let screen = await open();
+  assert.match(screen.prepare,/尚未保存/); assert.match(screen.schedule,/尚未排期/);
+  assert.equal(screen.next.label,'填写开工准备');
+  h.switchSession('finance'); h.page.__identity='8:2';
+  screen = await open();
+  assert.equal(screen.next,null);
+  assert.ok(h.nodes().some(node=>node.text?.includes('当前岗位无权办理')));
+  const opaque = harness('start',{get:()=>Promise.reject({code:403,message:'拒绝'})});
+  opaque.bundle.detail.status = 'PENDING_START';
+  await opaque.open();
+  assert.match(opaque.page.data.startReadiness.payment,/无权查看/);
+  assert.equal(opaque.page.data.actions.length,0);
+});
+
 test('必要准备和开工计划就绪即可开工，远期日期可留空，旧 START 零号节点原样提交', async () => {
   for (const startIndex of [0, 1]) {
     const h = harness('prepare');

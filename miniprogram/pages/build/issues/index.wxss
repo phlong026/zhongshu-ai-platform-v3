@@ -1,2 +1,28 @@
-page{background:#f7f5f1;color:#26211c}.body{padding:24rpx}.card{background:white;padding:26rpx;border-radius:24rpx}.heading,.title,text{display:block}.heading{font-size:36rpx;font-weight:700}.title{font-size:30rpx;font-weight:650;margin:20rpx 0 10rpx}text{font-size:26rpx;line-height:1.55}.row{background:#fff;border-bottom:1rpx solid #e4ded8;text-align:left}button{color:#885027;background:#f8f2eb;font-size:27rpx;margin:16rpx 0 0}button::after{border:0}input,textarea{width:100%;box-sizing:border-box;background:#faf8f5;padding:16rpx;font-size:28rpx;margin:12rpx 0;height:auto}textarea{min-height:150rpx}.error{color:#a23718}
-.history{border-left:3rpx solid #dfd5c9;padding:4rpx 16rpx;margin:14rpx 0}.picker{background:#faf8f5;border-radius:8rpx;padding:18rpx;margin:12rpx 0;font-size:28rpx}
+page { background: var(--zs-bg); color: var(--zs-ink); }
+.body { padding: var(--zs-space-card) var(--zs-space-page) calc(32rpx + env(safe-area-inset-bottom)); }
+.card { background: var(--zs-card); padding: var(--zs-space-card); border-radius: var(--zs-radius); margin-bottom: var(--zs-space-section); }
+text { display: block; font-size: var(--zs-font-body); line-height: 1.5; overflow-wrap: anywhere; }
+.heading { font-size: var(--zs-font-title); font-weight: 700; }
+.section-title { font-size: var(--zs-font-title); font-weight: 650; margin-bottom: 16rpx; }
+.issue-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10rpx 16rpx; margin: 16rpx 0 8rpx; }
+.issue-title { flex: 1; min-width: 0; font-size: var(--zs-font-title); font-weight: 650; }
+.issue-status { flex: none; border-radius: 20rpx; padding: 2rpx 14rpx; color: var(--zs-brand); background: var(--zs-champagne-soft); font-weight: 600; }
+.status-REVIEW { color: var(--zs-warning); background: var(--zs-warning-bg); }
+.status-CLOSED { color: var(--zs-success); background: var(--zs-success-bg); }
+.issue-meta, .issue-status { font-size: var(--zs-font-meta); }
+.issue-meta { color: var(--zs-text-2); }
+.issue-value { font-weight: 600; }
+.issue-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14rpx; padding: 18rpx; margin-top: 18rpx; border-radius: 12rpx; background: var(--zs-bg); }
+.history { border-left: 3rpx solid var(--zs-line); padding: 4rpx 16rpx; margin: 18rpx 0 0; }
+.history + .history { padding-top: 16rpx; border-top: 1rpx solid var(--zs-line); }
+.issue-note { margin: 8rpx 0; white-space: pre-wrap; }
+button { box-sizing: border-box; width: 100%; min-height: 44px; margin: 14rpx 0 0; padding: 16rpx 20rpx; border: 1rpx solid var(--zs-line); border-radius: var(--zs-control-radius); color: var(--zs-brand); background: var(--zs-card); font-size: var(--zs-font-emphasis); font-weight: 600; line-height: 1.4; white-space: normal; }
+button::after { border: 0; }
+button[disabled] { opacity: .55; }
+.issue-primary { color: var(--zs-card); background: var(--zs-brand); border-color: var(--zs-brand); }
+.issue-return { color: var(--zs-danger); border-color: var(--zs-danger); }
+.issue-secondary { background: var(--zs-bg); }
+.row { text-align: left; }
+input, textarea, .picker { box-sizing: border-box; width: 100%; min-height: var(--zs-control-height); height: auto; padding: 16rpx; margin: 12rpx 0; border: 1rpx solid var(--zs-line); border-radius: 12rpx; background: var(--zs-bg); font-size: var(--zs-font-body); }
+textarea { min-height: 150rpx; }
+.error { color: var(--zs-danger); margin: 10rpx 0; }
