@@ -174,7 +174,7 @@ Page({
   },
   openProject() {
     const context = this.data.context;
-    if (this.alive() && context?.canOpenProject && context.projectId && context.currentPacket?.status === 'ACCEPTED' && !this.data.busy && !this.data.uncertain)
+    if (this._visible && this.alive() && context?.canOpenProject && context.commissionId === this.commissionId && !this.data.busy && !this.data.uncertain)
       navigation.open('/pages/build/record/index?id=' + encodeURIComponent(context.projectId) + '&view=overview');
   },
   chooseIdentity() { navigation.open('/pages/account/index?view=' + (http.token() ? 'identity' : 'login')); },

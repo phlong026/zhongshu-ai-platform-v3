@@ -9,8 +9,6 @@ const slots = [
 ];
 const statusLabels = { EXTERNAL_PENDING: '等待外部成果', EXTERNAL_READY: '待移交工程', HANDOVER_SUBMITTED: '待工程接收', HANDOVER_RETURNED: '退回补充', ACCEPTED: '工程已接收' };
 const packetLabels = { PENDING: '待接收', RETURNED: '已退回', ACCEPTED: '已接收' };
-const role = (post, roles, permission) => roles.includes(post?.roleCode)
-  && (!Array.isArray(post.permissions) || post.permissions.includes(permission));
 // posts/mine 的 permissions 只列地图能力。移交操作还须由当前客户或移交单的服务端回执授权。
 const canSubmit = post => post?.orgType === 'store' && ['sales', 'sales-lead'].includes(post.roleCode);
 const canDecide = post => post?.orgType === 'store' && ['engineer', 'project-manager'].includes(post.roleCode);
@@ -52,11 +50,13 @@ function detail(value, commissionId, companyId, post) {
   if (new Set(packets.map(item => item.version)).size !== packets.length) throw Error('移交历史版本重复');
   const currentPacket = value.currentPacket == null ? null : packet(value.currentPacket, customerId, companyId);
   if (currentPacket && !packets.some(item => item.version === currentPacket.version && JSON.stringify(item) === JSON.stringify(currentPacket))) throw Error('当前移交与历史版本不匹配');
+  const projectId = id(value.projectId);
   const writer = canSubmit(post), decider = canDecide(post) && currentPacket?.managerUserId === id(post.userId)
     && currentPacket?.status === 'PENDING' && value.status === 'HANDOVER_SUBMITTED';
   return { commissionId, customerId, customerName: String(value.customerName || ''), revision: value.revision,
-    status: value.status, statusLabel: statusLabels[value.status] || '待核对状态', resultVersion: value.resultVersion, projectId: id(value.projectId),
-    canOpenProject: !!id(value.projectId) && role(post, ['engineer', 'project-manager', 'boss', 'owner', 'finance', 'finance-lead'], 'franchise:engineering:query'),
+    status: value.status, statusLabel: statusLabels[value.status] || '待核对状态', resultVersion: value.resultVersion, projectId,
+    canOpenProject: !!projectId && value.status === 'ACCEPTED' && currentPacket?.status === 'ACCEPTED'
+      && ['engineer', 'project-manager', 'boss', 'owner', 'finance', 'finance-lead'].includes(post?.roleCode),
     canSubmit: writer && value.canSubmit === true && positive(value.resultVersion) && ['EXTERNAL_READY', 'HANDOVER_RETURNED'].includes(value.status) && value.allowedActions.includes('external-packet-submit'),
     canReceive: decider && value.canDecide === true && value.allowedActions.includes('external-packet-receive'),
     canReturn: decider && value.canDecide === true && value.allowedActions.includes('external-packet-return'),
