@@ -88,6 +88,8 @@ module.exports = {
       return false;
     };
     const { materialPage, materialState, materialKeyword, materialProjectFilter } = this.data;
+    const projectStatus = Object.prototype.hasOwnProperty.call(projectStatuses, materialProjectFilter)
+      ? projectStatuses[materialProjectFilter] : '';
     const currentRevision = materialPage ? this.__materialRevision : '';
     let first = append ? materialPage + 1 : 1;
     let last = append ? first : Math.min(Math.max(1, materialPage), refreshLimit);
@@ -99,7 +101,7 @@ module.exports = {
         let revision = first > 1 ? currentRevision : '';
         for (let page = first; page <= last; page++) {
           const result = await http.get('/franchise/engineering/materials/page', { state:materialState, page, pageSize,
-            projectStatus:projectStatuses[materialProjectFilter], keyword:materialKeyword }, {includeHttpStatus:true});
+            ...(projectStatus ? {projectStatus} : {}), keyword:materialKeyword }, {includeHttpStatus:true});
           if (!alive()) return;
           if (!Array.isArray(result?.items) || !validCounts(result.counts)) throw Error('未收到材料状态清单');
           const nextRevision = typeof result.revision === 'string' ? result.revision : '';

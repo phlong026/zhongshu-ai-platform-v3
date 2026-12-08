@@ -174,6 +174,20 @@ test('材料真实翻页并按供货事项返回原工作台，保留完整快�
   assert.equal(page.data.materialRows.length, 21); assert.equal(page.data.materialPage, 2);
 });
 
+test('工程和材料列表省略未选筛选，保留显式筛选和页码', async () => {
+  const h = await setup();
+  await h.open('/pages/build/home/index');
+  assert.equal(Object.hasOwn(h.projectRequests[0],'status'),false,'原生 wx.request 会把显式 undefined 发成字符串');
+  await h.open('/pages/build/projects/index');
+  assert.deepEqual(h.projectRequests.at(-1),{page:1,pageSize:50});
+  await current().search({detail:{value:'合成关键词'}});
+  assert.deepEqual(h.projectRequests.at(-1),{page:1,pageSize:50,keyword:'合成关键词'});
+  await h.open('/pages/build/projects/index?destination=materials');
+  assert.deepEqual(h.materialRequests.at(-1),{state:'pending',page:1,pageSize:20,keyword:''});
+  await h.open('/pages/build/projects/index?destination=materials&filter='+encodeURIComponent('在建'));
+  assert.equal(h.materialRequests.at(-1).projectStatus,'IN_PROGRESS');
+});
+
 
 test('旧后端没有跨项目材料接口时不显示假零量，沿当前项目打开原材料计划', async () => {
   const h = await setup();
