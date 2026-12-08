@@ -8,7 +8,7 @@
 .wechat-actions{margin-top:40rpx}
 .login-card .solid.wechat-login-btn{display:flex;align-items:center;justify-content:center;gap:12rpx;background:#07c160!important;color:#fff!important}
 .wechat-login-icon{width:44rpx;height:44rpx;flex-shrink:0}
-.account-search{margin-top:18rpx}.login-account-note{display:block;margin:10rpx 0 4rpx;font-size:var(--zs-font-caption);line-height:1.5;color:#8f7965}.change-password-title{display:block;margin:24rpx 0 12rpx;font-weight:600;color:#824019}.remember-account{margin-top:20rpx}
+.account-search{margin-top:18rpx}.change-password-title{display:block;margin:24rpx 0 12rpx;font-weight:600;color:#824019}.remember-account{margin-top:20rpx}
 .profile-hero .hint{margin-top:8rpx}
 .demo-entry-row{display:flex;justify-content:center;padding-top:8rpx}
 .demo-entry{background:transparent;font-size:var(--zs-font-caption);color:#9b7b5e;padding:10rpx 0}

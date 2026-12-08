@@ -113,6 +113,94 @@ test('按各个开工前节点净实收判断门槛，其他节点超收不能�
   data = h.view(); assert.equal(data.actions.length, 0); assert.match(data.startBlocked, /开工材料款/);
 });
 
+test('正式开工的款项说明、办理表单和首页入口同时核实版本、期次身份和净实收', async () => {
+  const h = harness('start');
+  h.bundle.detail.status = 'PENDING_START';
+  const stage = h.bundle.collections.stages[1];
+  const original = {...stage, confirmedCents:3000};
+  // Review fixture: this same-key, fully paid row belongs to another installment.
+  stage.confirmedCents = 3000;
+  stage.stageId = '99999';
+  await h.open();
+  assert.match(h.page.data.startReadiness.payment,/暂无法核实/);
+  assert.equal(h.page.data.actions.length,0);
+  assert.equal(h.page.data.fields.length,0);
+  assert.match(h.page.data.startReadiness.next.url,/view=payments$/);
+  assert.equal(h.view('overview').next.title,'核对开工前款项');
+  h.page.data.form.file = {path:'wxfile://synthetic.pdf'};
+  await h.page.perform(tap('start'));
+  assert.ok(!h.calls.some(([type])=>type==='upload'||type==='start'));
+
+  for (const patch of [{stageId:null},{planVersion:null},{planVersion:2},{expectedCents:null},
+    {confirmedCents:null},{confirmedCents:''},{confirmedCents:undefined}]) {
+    Object.assign(stage,original,patch);
+    const data = h.view();
+    assert.match(data.startPayment,/暂无法核实/);
+    assert.equal(data.actions.length,0);
+    assert.doesNotMatch(h.view('overview').next.title,/记录实际开工|跟进/);
+  }
+  Object.assign(stage,original);
+  h.payment.preparedVersion = 2;
+  assert.match(h.view().startPayment,/暂无法核实/);
+  assert.equal(h.view().actions.length,0);
+  assert.equal(h.view('overview').next.title,'核对开工前款项');
+  h.payment.preparedVersion = 3;
+  h.bundle.collections.stages.push({...stage,stageId:'99999'});
+  assert.match(h.view().startPayment,/暂无法核实/);
+  assert.equal(h.view().actions.length,0);
+  h.bundle.collections.stages.pop();
+
+  stage.confirmedCents = 2999;
+  assert.match(h.view().startPayment,/未满足.*开工材料款/);
+  assert.equal(h.view().actions.length,0);
+  assert.match(h.view('overview').next.url,/view=collection&stage=STAGE_900719925474099992/);
+  stage.confirmedCents = 3000;
+  await h.open();
+  assert.match(h.page.data.startReadiness.payment,/各期款项已核实收齐/);
+  assert.deepEqual(clone(h.page.data.actions.map(a=>a.action)),['start']);
+  assert.equal(h.view('overview').next.title,'记录实际开工');
+});
+
+test('无关联合同的历史项目仍可查旧账，只读岗位无开工控件', async () => {
+  const h = harness('start');
+  h.bundle.detail.status = 'PENDING_START';
+  h.payment.paymentPlan = null;
+  h.bundle.collections.stages = [{stage:'SIGN_AFTER',expectedCents:4000,confirmedCents:4000,remainingCents:0,settled:true}];
+  h.switchSession('finance');
+  h.page.__identity = '8:2';
+  await h.open();
+  assert.match(h.page.data.startReadiness.payment,/暂无法核实/);
+  assert.equal(h.page.data.startReadiness.next,null);
+  assert.equal(h.page.data.actions.length,0);
+  assert.equal(h.page.data.fields.length,0);
+  assert.equal(h.view('payments',{writeRole:false}).installments[0].key,'SIGN_AFTER');
+});
+
+test('待开工说明区分缺项、无权和暂无法核实，按同一确认版本显示正式期次', async () => {
+  const h = harness('start');
+  h.bundle.detail.status = 'PENDING_START';
+  const open = async () => { await h.open(); return h.page.data.startReadiness; };
+  assert.match((await open()).payment, /未满足.*开工材料款/);
+  h.bundle.collections.stages[1].confirmedCents = 3000;
+  assert.match((await open()).payment, /各期款项已核实收齐/);
+  delete h.bundle.collections.stages[1].confirmedCents;
+  assert.match((await open()).payment, /暂无法核实/);
+  assert.deepEqual(clone(h.page.data.actions), []);
+  h.bundle.detail.preparedAt = null; h.bundle.detail.nodes[0].startDate = null; h.bundle.detail.nodes[0].endDate = null;
+  let screen = await open();
+  assert.match(screen.prepare,/尚未保存/); assert.match(screen.schedule,/尚未排期/);
+  assert.equal(screen.next.label,'填写开工准备');
+  h.switchSession('finance'); h.page.__identity='8:2';
+  screen = await open();
+  assert.equal(screen.next,null);
+  assert.ok(h.nodes().some(node=>node.text?.includes('当前岗位无权办理')));
+  const opaque = harness('start',{get:()=>Promise.reject({code:403,message:'拒绝'})});
+  opaque.bundle.detail.status = 'PENDING_START';
+  await opaque.open();
+  assert.match(opaque.page.data.startReadiness.payment,/无权查看/);
+  assert.equal(opaque.page.data.actions.length,0);
+});
+
 test('必要准备和开工计划就绪即可开工，远期日期可留空，旧 START 零号节点原样提交', async () => {
   for (const startIndex of [0, 1]) {
     const h = harness('prepare');

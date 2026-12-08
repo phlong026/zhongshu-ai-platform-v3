@@ -9,10 +9,10 @@ const project = '9007199254741001', manager = '9007199254741002', engineer = '90
 const snapshot = value => JSON.parse(JSON.stringify(value));
 const event = data => ({currentTarget:{dataset:data}});
 const pick = value => ({detail:{value}});
-function setup({role='engineer',legacy=false,quality=false,hold=false,suspended=false}={}) {
+function setup({role='engineer',legacy=false,quality=false,hold=false,suspended=false,permissions}={}) {
   const calls=[],requests=[];
-  const current={orgId:'4',userId:manager,roleCode:role};
-  let session=1, definition, active=legacy, release, failProject=null, failHandlers=null;
+  const current={orgId:'4',userId:manager,roleCode:role,permissions};
+  let session=1, definition, active=legacy, release, failProject=null, failHandlers=null, failSave=null;
   const row={id:issue,title:'楼梯整改',state:'OPEN',note:'原情况',ownerUserId:null,dueDate:null};
   const history=legacy?[{id:'1',action:'create',note:'首次转录',actorUserId:manager,actorName:'张工',occurredAt:'2026-11-01 09:05:00',ownerUserId:null,dueDate:null}]:[];
   const base='/franchise/engineering/'+project+'/rectifications';
@@ -25,8 +25,9 @@ function setup({role='engineer',legacy=false,quality=false,hold=false,suspended=
   const http={token:()=>true,sessionGeneration:()=>session,currentUserId:()=>current.userId,tenantId:()=>1,currentPostId:()=>String(session),
     get:async url=>{requests.push(url);if(url===base)return active?[snapshot(row)]:[];if(url===base+'/'+issue)return {...snapshot(row),history:snapshot(history)};
       if(url===base+'/handlers'){if(failHandlers)throw failHandlers;return [{id:manager,name:'张工'},...(suspended?[]:[{id:engineer,name:'李工'}]),{id:'51',name:'外项目'}];}throw Error(url);},
-    post:async(url,cmd,headers)=>{calls.push({url,cmd:snapshot(cmd),headers});if(hold)await new Promise(ok=>{release=ok;});active=true;
-      if(cmd.ownerUserId){row.ownerUserId=cmd.ownerUserId;row.dueDate=cmd.dueDate;} if(cmd.action==='submit')row.state='REVIEW'; if(cmd.action==='pass')row.state='CLOSED';
+    post:async(url,cmd,headers)=>{calls.push({url,cmd:snapshot(cmd),headers});if(hold)await new Promise(ok=>{release=ok;});if(failSave)throw failSave;active=true;
+      if(cmd.ownerUserId){row.ownerUserId=cmd.ownerUserId;row.dueDate=cmd.dueDate;}
+      row.state={submit:'REVIEW',pass:'CLOSED',return:'OPEN'}[cmd.action]||row.state;
       history.push({id:String(history.length+10),action:cmd.action,note:cmd.note,actorName:'张工',actorUserId:manager,ownerUserId:row.ownerUserId,dueDate:row.dueDate,occurredAt:'2026-11-26 14:00:00'});return issue;}};
   const auth={currentApiPost:()=>current},scope={exports:null};
   vm.runInNewContext(fs.readFileSync(path.resolve('miniprogram/utils/api-scope.js'),'utf8'),
@@ -38,7 +39,7 @@ function setup({role='engineer',legacy=false,quality=false,hold=false,suspended=
   const textOf=node=>(node.text||'')+(node.children||[]).map(textOf).join('');
   const screen=()=>render(route+'.wxml',page.data).map(textOf).join('');
   return {page,calls,requests,screen,base,switchPost:()=>session++,release:()=>release(),
-    setProjectError:e=>failProject=e,setHandlerError:e=>failHandlers=e,setIssueState:state=>row.state=state};
+    setProjectError:e=>failProject=e,setHandlerError:e=>failHandlers=e,setIssueState:state=>row.state=state,setSaveError:e=>failSave=e};
 }
 
 test('新单需明确选择本项目负责人和期限，状态操作使用原单，逐次历史可读',async()=>{
@@ -130,4 +131,24 @@ test('同一原单待整改变待复验，原草稿仅供参考，不能作为�
   page.setData({note:'已复测，确认通过'});await page.save(event({action:'pass'}));
   assert.equal(calls.length,1);assert.deepEqual(calls[0].cmd,{action:'pass',issueId:issue,note:'已复测，确认通过'});
   assert.equal(page.data.previousDraftNote,'');
+});
+
+test('项目经理可退回再提交，提交失败显示原因并保留说明，已销项及仅查询岗位无办理控件',async()=>{
+  const h=setup({legacy:true,role:'project-manager',permissions:['franchise:engineering:write']});
+  h.setIssueState('REVIEW'); await h.page.load();
+  assert.match(h.screen(),/复验通过并销项/); assert.match(h.screen(),/分派或调整/);
+  h.setSaveError({code:503,message:'合成保存失败'});
+  h.page.setData({note:'补齐现场复验说明'});
+  await h.page.save(event({action:'return'}));
+  assert.match(h.screen(),/合成保存失败/); assert.equal(h.page.data.note,'补齐现场复验说明');
+  h.setSaveError(null); await h.page.save(event({action:'return'}));
+  assert.equal(h.calls[0].headers['Idempotency-Key'],h.calls[1].headers['Idempotency-Key']);
+  assert.equal(h.page.data.selected.state,'OPEN'); assert.match(h.screen(),/提交复验/);
+  h.page.setData({note:'已重新核查'}); await h.page.save(event({action:'submit'}));
+  h.page.setData({note:'符合要求'}); await h.page.save(event({action:'pass'}));
+  assert.equal(h.page.data.selected.state,'CLOSED'); assert.equal(h.page.data.editable,false);
+  assert.doesNotMatch(h.screen(),/分派或调整/);
+  const read=setup({legacy:true,permissions:['franchise:engineering:query']});
+  read.setIssueState('REVIEW'); await read.page.load();
+  assert.match(read.screen(),/当前岗位无权办理/); assert.doesNotMatch(read.screen(),/退回整改/);
 });

@@ -11,7 +11,7 @@ const wxml = read('miniprogram/pages/account/index.wxml');
 assert(!wxml.includes('手机号登录'), '登录页已移除手机号登录');
 assert(!wxml.includes('data-handler="sendCaptcha"'), '登录页已移除短信验证码入口');
 assert(wxml.includes('请输入管理员提供的完整账号'), '账号输入要求完整账号');
-assert(wxml.includes('完整个人账号，不是姓名或简称'), '登录页持续显示正式个人账号输入指引');
+assert(!wxml.includes('login-account-note') && !wxml.includes('完整个人账号，不是姓名或简称'), '登录页移除账号栏下的常驻解释和占位');
 assert(!/findAccounts|selectAccount|accountMatches/.test(wxml), '登录页面不检索或展示匿名账号候选');
 assert(wxml.includes("'accountLogin'"), '账号密码登录入口已接线');
 assert(wxml.includes('data-handler="clearDefaultAccount"'), '默认账号可以清除');

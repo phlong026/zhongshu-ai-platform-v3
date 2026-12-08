@@ -3,7 +3,8 @@ const api = require('../../api/franchise/engineering');
 const { day } = require('../../utils/finance-date');
 const { cancelledMaterialPlan, fundsSummary, projectMaterials, startPlanReady } = require('../../utils/platform-engineering');
 const id = value => typeof value === 'number' && !Number.isSafeInteger(value) ? '' : /^[1-9]\d{0,18}$/.test(String(value || '')) ? String(value) : '';
-const amount = value => value != null && Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : null;
+const amount = value => (typeof value === 'number' || typeof value === 'string' && /^\d+$/.test(value))
+  && Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 const money = value => amount(value) == null ? '—' : (Number(value) / 100).toFixed(2);
 const label = { ON_SIGN: '签约时', BEFORE_START: '开工前', NODE_COMPLETED: '工程节点完成', ON_FINISH: '工程完工', DATE: '指定日期', MANUAL: '手动确认', LEGACY_BASE_DONE: '基础完工（原约定）', LEGACY_TOPPING: '主体封顶（原约定）' };
 const field = (key, name, type = 'text') => ({ key, label: name, type, ...(type === 'textarea' ? { maxLength: 1000 } : {}) });
@@ -28,8 +29,14 @@ function declarationVisible(row, bundle) {
   return true;
 }
 function read(projectId, view) {
-  return ['overview', 'prepare', 'start'].includes(view)
-    ? http.get('/franchise/engineering/' + encodeURIComponent(projectId) + '/payment-plan') : Promise.resolve(undefined);
+  if (!['overview', 'prepare', 'start'].includes(view)) return Promise.resolve(undefined);
+  const request = http.get('/franchise/engineering/' + encodeURIComponent(projectId) + '/payment-plan');
+  if (view === 'prepare') return request;
+  return request.catch(error => {
+    if (error?.postInvalid || Number(error?.code) === 401) throw error;
+    const forbidden = [403,1115000000].includes(Number(error?.code)) || errorText(error) === '无权查看该工程付款计划';
+    return {readError: true, forbidden};
+  });
 }
 function parse(response) {
   if (!response || !Object.prototype.hasOwnProperty.call(response, 'paymentPlan') || typeof response.needsRefresh !== 'boolean'
@@ -70,6 +77,7 @@ function applyCollectionPending(data, collections, declarations) {
 }
 function apply(data, bundle, response, options = {}) {
   data.paymentPlan = null; data.paymentNotice = ''; data.paymentConflict = false; data.paymentUncertain = false;
+  data.startPayment = '暂无法核实开工前款项，请核对原合同及财务记录。';
   const collections = bundle.collections || {};
   const declarations = Array.isArray(collections.declarations)
     ? collections.declarations.filter(row => declarationVisible(row, bundle)) : null;
@@ -109,22 +117,52 @@ function apply(data, bundle, response, options = {}) {
     if (data.installments.some(row => row.pendingCents == null)) data.materialSummary.pendingText = '—';
   }
   if (response === undefined) return;
-  const plan = parse(response), detail = bundle.detail, base = '/pages/build/record/index?id=' + encodeURIComponent(detail.id) + '&view=';
+  let plan;
+  try {
+    if (!response?.readError) plan = parse(response);
+  } catch (error) {
+    if (!['start','overview'].includes(options.view)) throw error;
+    response = {readError:true};
+  }
+  if (response?.readError) {
+    if (response.forbidden) data.startPayment = '当前岗位无权查看开工前款项。';
+    if (options.view === 'start') { data.fields = []; data.actions = []; }
+    return;
+  }
+  const detail = bundle.detail, base = '/pages/build/record/index?id=' + encodeURIComponent(detail.id) + '&view=';
   data.paymentPlan = plan;
   if (response.contractChanged) {
     data.paymentNotice = '已关联的合同已变更或作废，请先核对合同。'; data.paymentConflict = true;
+    data.startPayment = '未满足 · 已关联合同变更或作废，请核对原合同。';
     if (['prepare', 'start'].includes(options.view)) { data.fields = []; data.actions = []; }
     if (!data.p.actualStart) data.next = { title: '核对工程关联的合同', url: base + 'prepare' };
   } else if (plan) {
-    const balances = bundle.collections?.stages || [], early = plan.rows.filter(r => ['ON_SIGN', 'BEFORE_START'].includes(r.trigger) || !r.trigger && ['SIGN_AFTER', 'START'].includes(r.key));
+    const balances = bundle.collections?.stages || [];
+    const early = plan.rows.filter(r => ['ON_SIGN', 'BEFORE_START'].includes(r.trigger) || !r.trigger && ['SIGN_AFTER', 'START'].includes(r.key));
     const matches = row => balances.find(b => String(b.stage) === row.key);
     const mixed = plan.rows.some(r => { const b = matches(r); return !b || b.planVersion != null && Number(b.planVersion) !== plan.version || b.expectedCents != null && Number(b.expectedCents) !== Number(r.amountCents); });
-    const unpaid = early.find(r => amount(matches(r)?.confirmedCents) == null || Number(matches(r).confirmedCents) < Number(r.amountCents));
-    const ready = !!detail.preparedAt && !response.needsRefresh && !mixed && !unpaid && startPlanReady(data.p.plan.nodes);
+    const confirmed = early.map(row => {
+      const candidates = balances.filter(balance => String(balance.stage) === row.key || id(balance.stageId) === row.id);
+      const [balance] = candidates;
+      if (candidates.length !== 1 || String(balance.stage) !== row.key || id(balance.stageId) !== row.id
+          || amount(balance.planVersion) !== plan.version || amount(balance.expectedCents) !== amount(row.amountCents)) return null;
+      return amount(balance.confirmedCents);
+    });
+    const verified = !!detail.preparedAt && amount(plan.preparedVersion) === plan.version && !plan.needsRefresh && !mixed
+      && confirmed.every(cents => cents != null);
+    const unpaid = verified ? early.filter((row, index) => confirmed[index] < amount(row.amountCents)) : [];
+    const paid = verified && !unpaid.length;
+    if (detail.preparedAt && response.needsRefresh) {
+      data.startPayment = '未满足 · 付款计划已更新，请重新确认开工准备。';
+    } else if (verified) {
+      data.startPayment = unpaid.length ? '未满足 · 待财务核实收齐 ' + unpaid.map(row=>row.label).join('、')
+        : early.length ? '当前版本的开工前各期款项已核实收齐。' : '当前确认版本无签约时或开工前付款期次。';
+    }
+    const scheduled = startPlanReady(data.p.plan.nodes);
     data.paymentConflict = mixed;
     data.paymentNotice = mixed ? '付款约定与收款汇总正在更新，请重新加载。'
       : !data.p.actualStart && response.needsRefresh && detail.preparedAt ? '付款计划已有变更，请重新确认开工准备。'
-      : unpaid ? '开工前待确认：' + unpaid.label : '';
+      : unpaid.length ? '开工前待确认：' + unpaid[0].label : '';
     if (options.view === 'prepare') {
       if (options.reset) { data.form.note = detail.preparedNote || ''; data.form.workers = detail.preparedWorkers || ''; }
       for (const key of ['total', 'first', 'signAfter', 'baseDone', 'capDone', 'file']) delete data.form[key];
@@ -136,16 +174,17 @@ function apply(data, bundle, response, options = {}) {
     }
     if (options.view === 'start') {
       data.fields = []; data.actions = [];
-      if (data.own && !data.p.archived && !data.p.actualStart && ready) {
+      if (data.own && !data.p.archived && !data.p.actualStart && scheduled && paid) {
         data.fields = [field('date', '实际开工日期', 'date'), field('note', '现场情况', 'textarea'), field('file', '开工凭据（jpg/png/pdf）', 'file')];
         data.actions = [{ action: 'start', label: '记录实际开工' }];
       }
     }
     if (!data.p.actualStart && !data.p.archived) {
       data.next = !detail.preparedAt || response.needsRefresh || mixed ? { title: '确认合同付款计划与开工准备', url: base + 'prepare' }
-        : !startPlanReady(data.p.plan.nodes) ? { title: '填写计划开工日期', url: base + 'project' }
-        : unpaid ? { title: '跟进' + unpaid.label, url: base + 'collection&stage=' + encodeURIComponent(unpaid.key) }
-        : { title: '记录实际开工', url: base + 'start' };
+        : !scheduled ? { title: '填写计划开工日期', url: base + 'project' }
+        : paid ? { title: '记录实际开工', url: base + 'start' }
+        : unpaid.length ? { title: '跟进' + unpaid[0].label, url: base + 'collection&stage=' + encodeURIComponent(unpaid[0].key) + '&installmentId=' + encodeURIComponent(unpaid[0].id) }
+        : { title: '核对开工前款项', url: base + 'payments' };
     }
   } else {
     delete data.form.paymentPlanVersion;
