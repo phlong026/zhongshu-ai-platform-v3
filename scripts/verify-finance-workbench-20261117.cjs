@@ -38,6 +38,7 @@ test('收支四个标签共享同一读取批次，切回流水保留原月份�
  const h=refreshHarness();
  h.state.post.orgType='store';
  h.state.hold=true;
+ h.page.refreshJourney=()=>{};
  h.page.onShow();
  h.page.setData({keyword:'合成运费',journeyDirection:'out',flowScope:'all'});
  h.page.loadPlatformFinance();
