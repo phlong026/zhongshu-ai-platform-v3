@@ -17,6 +17,8 @@ Page({
     uploading: false, uploadFailed: false, uploadRetryable: false, uploadRestartAllowed: false, uploadName: '', confirmationTitle: '', error: '' },
   onLoad(options = {}) {
     this.commissionId = model.id(options.commissionId);
+    this._legacyCustomerId = model.id(options.handoverCustomerId);
+    if (options.handoverCustomerId && !this._legacyCustomerId) this.commissionId = '';
     this.directId = this.commissionId ? '' : model.id(options.customerId);
     this._resumeDirect = !!this.directId && model.id(options.resumeHandover) === this.directId;
     this.setData({ today: day(Date.now()), directMode: !!this.directId });

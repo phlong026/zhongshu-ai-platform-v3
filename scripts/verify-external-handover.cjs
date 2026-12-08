@@ -24,13 +24,16 @@ test('签约后的客户入口遇到旧移交单时打开该原单并核对客�
   const value={...directState(),legacyCommissionId:'91',businessMaterials:null,canSubmit:false};
   const h=harness({route:{customerId:'42'},kind:'pending',api:{directGet:async()=>value}});
   await h.open();
-  assert.equal(h.page.data.directMode,false);
-  assert.equal(h.page.data.context.commissionId,'91');
-  assert.equal(h.page.data.context.currentPacket.version,1);
-  assert.equal(h.page.data.context.canSubmit,false);
-  assert.deepEqual(h.calls.map(call=>call.name),['directGet','get']);
-  const wrong=harness({route:{customerId:'42'},kind:'pending',api:{
-    directGet:async()=>value,get:async()=>({...state('pending'),customerId:'43'})
+  const legacy=h.navigations[0];
+  assert.deepEqual(copy(legacy),{url:'/pages/workflow/commission/index?view=handover&id=91&handoverCustomerId=42',options:{replace:true}});
+  assert.equal(h.page.data.ready,false);
+  assert.deepEqual(h.calls.map(call=>call.name),['directGet']);
+  const external=harness({route:{commissionId:'91',handoverCustomerId:'42'},kind:'pending'});
+  await external.open();
+  assert.equal(external.page.data.context.currentPacket.version,1);
+  assert.equal(external.page.data.context.canSubmit,false);
+  const wrong=harness({route:{commissionId:'91',handoverCustomerId:'42'},kind:'pending',api:{
+    get:async()=>({...state('pending'),customerId:'43'})
   }});
   await wrong.open();
   assert.equal(wrong.page.data.ready,false);
@@ -856,6 +859,44 @@ test('legacy handover/receive deep links redirect EXTERNAL after authorized GET 
     const page = { ...definition, id: '91', view, data: {}, setData(value) { Object.assign(this.data, value); }, failState: value => { page.cleared = value; } };
     await page.refreshCommission(() => true, false); assert.deepEqual(read, ['91']); assert.deepEqual(copy(opened), [['/pages/external-handover/index?commissionId=91', { replace: true }]]);
     assert.ok(page.cleared);
+  }
+});
+
+test('已有原单按授权委托类型打开，内部原单留在旧页，外部原单带客户核对', async()=>{
+  const presentation=require('../miniprogram/pages/workflow/commission/presentation');
+  const cases=[
+    {mode:'INTERNAL',customerId:'42',id:'91'},
+    {mode:'EXTERNAL',customerId:'42',id:'91'},
+    {mode:'EXTERNAL',customerId:'43',id:'91'},
+    {mode:'INTERNAL',customerId:'42',id:'92'}
+  ];
+  for (const fixture of cases) {
+    let definition;
+    const opened=[], calls=[];
+    const dto={commission:{id:fixture.id,customerId:fixture.customerId,workflowMode:fixture.mode,status:'ACCEPTED',handoverVersion:1},
+      submissions:[],handovers:[{id:'81',version:1,status:'ACCEPTED',dispatchSeq:1}],allowedActions:[]};
+    load('miniprogram/pages/workflow/commission/index.js',{
+      '../../../utils/view-container':{makeFormHandlers:()=>({})},
+      '../../../utils/page-navigation':{open:(...args)=>opened.push(args)},
+      '../../../api/franchise/commission':{commissions:{get:async id=>{calls.push(id);return dto;}}},
+      './presentation':presentation
+    },{Page:value=>definition=value});
+    const page={...definition,id:'91',view:'handover',options:{handoverCustomerId:'42'},
+      data:{},setData(value){Object.assign(this.data,value);},failState(value){this.error=value;},prepareBrief(){},refreshOrderSheet(){}};
+    await page.refreshCommission(()=>true,false);
+    assert.deepEqual(calls,['91']);
+    if(fixture.id!=='91'||fixture.customerId!=='42') {
+      assert.match(page.error,/不匹配/);
+      assert.equal(opened.length,0);
+    } else if(fixture.mode==='EXTERNAL') {
+      assert.deepEqual(copy(opened),[['/pages/external-handover/index?commissionId=91&handoverCustomerId=42',{replace:true}]]);
+    } else {
+      assert.equal(page.data.platformStatus,'ready');
+      assert.equal(page.data.customer.id,'42');
+      assert.equal(page.__commission.handover.id,'81');
+      assert.equal(page.action,'');
+      assert.equal(opened.length,0);
+    }
   }
 });
 
