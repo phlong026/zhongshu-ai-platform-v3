@@ -13,6 +13,7 @@ function directState() {
     designFiles:[{stepCode:'HOUSE_SELECTION',title:'三层设计.pdf',assetId:'900719925474099999'}],
     quoteFiles:[{stepCode:'QUOTATION',title:'正式报价.pdf',assetId:'111'}],currentPacket:null,packets:[]};
 }
+const noEntrust = customerId => ({customerId,commissionId:null,mode:'EXTERNAL',status:'NOT_REGISTERED',revision:0});
 function originalButton(h, source, assetId, groupKey) {
   const node=h.controls().find(n => n.tag==='button' && n.attrs.bindtap==='directPreview'
     && n.attrs['data-source']===source && n.attrs['data-asset-id']===assetId
@@ -39,6 +40,110 @@ test('签约后的客户入口遇到旧移交单时打开该原单并核对客�
   assert.equal(wrong.page.data.ready,false);
   assert.match(wrong.page.data.error,/客户不匹配/);
   assert.equal(wrong.callsFor('submit').length,0);
+});
+test('退回外委的客户入口与原委托入口打开同一 V1，保留退回原因和可用动作',async()=>{
+  const entrust={...source(),status:'HANDOVER_RETURNED',revision:3};
+  const customer=harness({route:{customerId:'42'},api:{
+    directGet:async()=>({...directState(),legacyCommissionId:null}),source:async()=>entrust,
+    directReceivers:async()=>[]
+  }});
+  const original=harness({route:{commissionId:'91',handoverCustomerId:'42'},kind:'returned',api:{source:async()=>entrust}});
+  await customer.open();
+  await original.open();
+  assert.equal(original.page.data.context.currentPacket.version,1);
+  assert.equal(original.page.data.context.currentPacket.decisionNote,'请补充边界确认');
+  assert.equal(original.page.data.context.canSubmit,true);
+  assert.deepEqual(copy(customer.navigations),[{
+    url:'/pages/workflow/commission/index?view=handover&id=91&handoverCustomerId=42',options:{replace:true}
+  }]);
+  assert.equal(customer.page.data.ready,false);
+  assert.equal(customer.callsFor('directReceivers').length,0);
+  await customer.page.directSubmit(action('submit'));
+  assert.equal(customer.callsFor('directAction').length,0);
+  const readonly=harness({route:{commissionId:'91',handoverCustomerId:'42'},kind:'returned',api:{
+    get:async()=>({...state('returned'),canSubmit:false,allowedActions:[]})
+  }});
+  await readonly.open();
+  assert.equal(readonly.page.data.context.currentPacket.decisionNote,'请补充边界确认');
+  assert.equal(readonly.page.data.context.canSubmit,false);
+  assert.equal(readonly.callsFor('source').length,0);
+});
+test('无直提旧包时只使用客户权威绑定，区分待接、已接收和历史内委',async()=>{
+  for(const [mode,status] of [['EXTERNAL','HANDOVER_SUBMITTED'],['EXTERNAL','ACCEPTED'],['LEGACY','HANDOVER_RETURNED']]) {
+    const h=harness({route:{customerId:'42'},api:{
+      directGet:async()=>directState(), source:async()=>({customerId:'42',companyId:'9',commissionId:'91',mode,status})
+    }});
+    await h.open();
+    assert.equal(h.navigations[0]?.url,'/pages/workflow/commission/index?view=handover&id=91&handoverCustomerId=42',status);
+    assert.equal(h.page.data.direct,null);
+    assert.equal(h.callsFor('directReceivers').length,0);
+  }
+});
+test('客户或公司错配、历史歧义与无查看权均无原件、原单跳转或提交',async()=>{
+  const original={customerId:'42',companyId:'9',commissionId:'91',mode:'EXTERNAL',status:'HANDOVER_RETURNED'};
+  const ambiguous=[
+    {...original,customerId:'43'},{...original,companyId:'10'},{...original,commissionId:['91','92']},
+    [{...original},{...original,commissionId:'92'}],{...original,status:'UNKNOWN'},
+    {...original,mode:'LEGACY',status:'DISPATCHED'},
+    {...noEntrust('42'),commissionId:undefined},{...noEntrust('42'),currentRequest:{version:1}}
+  ];
+  for (const result of [...ambiguous,null]) {
+    const h=harness({route:{customerId:'42'},api:{directGet:async()=>directState(),source:async()=>{
+      if(result===null) throw {code:403,msg:'无查看权'};
+      return result;
+    }}});
+    await h.open();
+    assert.match(h.page.data.error,/核对/);
+    assert.equal(h.page.data.ready,false);
+    assert.equal(h.navigations.length,0);
+    assert.equal(h.callsFor('directReceivers').length,0);
+    assert.equal(h.controls().some(node=>['directSubmit','directPreview'].includes(node.attrs?.bindtap)),false);
+  }
+  const unauthorized=harness({role:'engineer',route:{commissionId:'91',handoverCustomerId:'42'},api:{get:async()=>{throw {code:403,msg:'无查看权'};}}});
+  await unauthorized.open();
+  assert.equal(unauthorized.page.data.ready,false);
+  assert.equal(unauthorized.callsFor('source').length,0);
+  assert.equal(unauthorized.controls().some(node=>['submit','previewFile'].includes(node.attrs?.bindtap)),false);
+});
+test('首次直提前重新确认绑定，发现退回原单后保留原入口；查验故障可重读',async()=>{
+  let entrust=noEntrust('42'), failure=false;
+  const h=harness({route:{customerId:'42'},api:{
+    directGet:async()=>directState(),directReceivers:async()=>[{userId:'8',name:'测试接收人'}],
+    source:async()=>{if(failure) throw {code:503,msg:'原委托读取失败'};return entrust;}
+  }});
+  await h.open();
+  assert.equal(h.page.data.direct.canSubmit,true);
+  failure=true;
+  await h.page.directSubmit(action('submit'));
+  assert.match(h.page.data.error,/原委托读取失败/);
+  assert.equal(h.page.data.conflict,true);
+  assert.equal(h.callsFor('directAction').length,0);
+  failure=false;
+  await h.page.directReload();
+  assert.equal(h.page.data.conflict,false);
+  entrust={...source(),status:'HANDOVER_RETURNED'};
+  await h.page.directSubmit(action('submit'));
+  assert.equal(h.navigations[0]?.url,'/pages/workflow/commission/index?view=handover&id=91&handoverCustomerId=42');
+  assert.equal(h.callsFor('directAction').length,0);
+});
+test('读原委托时切岗或离开，迟到的旧授权不会跳转或提交',async()=>{
+  for(const checkAtSubmit of [false,true]){
+    const waiting=deferred();
+    let calls=0;
+    const h=harness({route:{customerId:'42'},api:{
+      directGet:async()=>directState(),directReceivers:async()=>[{userId:'8',name:'测试接收人'}],
+      source:()=>checkAtSubmit && calls++===0 ? Promise.resolve(noEntrust('42')) : waiting.promise
+    }});
+    if(checkAtSubmit)await h.open();
+    const pending=checkAtSubmit?h.page.directSubmit(action('submit')):h.open();
+    await tick();
+    h.page.onHide();
+    h.switchSession({roleCode:'finance'});
+    waiting.resolve({...source(),status:'HANDOVER_RETURNED'});
+    await pending;
+    assert.equal(h.navigations.length,0);
+    assert.equal(h.callsFor('directAction').length,0);
+  }
 });
 test('只标识已核对的 03/06 业务原件，按原归档位置申请预览',async()=>{
   const value=directState();
@@ -479,6 +584,7 @@ test('按客户复用设计和报价原件；未知回执用同一幂等键重�
   assert.ok(!flat(tree).some(n=>['choosePhoto','chooseFile'].includes(n.attrs?.bindtap)));
   h.page.directPickReceiver({detail:{value:0}});await h.page.directSubmit(action('submit'));assert.ok(h.page.data.uncertain);
   await h.page.directRetry();const calls=h.callsFor('directAction');assert.deepEqual(calls[0].args,calls[1].args);
+  assert.equal(h.callsFor('source').length,2);
   assert.deepEqual(calls[1].args[2],{revision:0,checkedMaterialsVersion:'business-v1',managerUserId:'8',note:''});
   const engineer=harness({role:'engineer',route:{customerId:'42'},permissions:[],api});await engineer.open();assert.ok(engineer.page.data.direct.canDecide);
   await engineer.page.directPreview(originalButton(engineer,'quoteFiles','111'));
@@ -601,7 +707,8 @@ function harness(options = {}) {
   const h = { state: state(options.kind), source: source(), calls: [], toasts: [], navigations: [], previews: [], overrides: options.api || {} };
   const api = Object.fromEntries(['get', 'source', 'receivers', 'submit', 'return', 'receive', 'download', 'businessDownload', 'workflowDownload', 'sourceDownload','directGet','directReceivers','directAction','directDownload'].map(name => [name, async (...args) => {
     h.calls.push({ name, args: copy(args) }); if (h.overrides[name]) return h.overrides[name](...args);
-    if (name === 'get') return copy(h.state); if (name === 'source') return copy(h.source);
+    if (name === 'get') return copy(h.state);
+    if (name === 'source') return h.page.directId ? noEntrust(h.page.directId) : copy(h.source);
     if (name === 'receivers') return [{ userId: '7', name: '自己', roleCode: 'engineer' }, { userId: '8', name: '工程师', roleCode: 'engineer' }, { userId: '9', name: '项目经理', roleCode: 'project-manager' }, { userId: '10', name: '财务', roleCode: 'finance' }, { userId: '11', roleCode: 'engineer', active: false }];
     if (['download','sourceDownload','businessDownload','workflowDownload'].includes(name)) return { downloadUrl: 'https://store.test/authorized-file', expiresAt: 1891234567 };
     const body = copy(args[1]); h.state.revision += 1;

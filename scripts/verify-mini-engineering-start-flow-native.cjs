@@ -11,7 +11,8 @@ assert.ok(['before', 'after'].includes(phase) && directory, 'Usage: node scripts
 const output = path.resolve(directory);
 const projectId = '990060', customerId = '990058', stageId = '2127605582055719060';
 const engineering = '/franchise/engineering/', projectPath = engineering + projectId;
-const handoverPath = '/franchise/customers/' + customerId + '/engineering-handover';
+const customerPath = '/franchise/customers/' + customerId;
+const handoverPath = customerPath + '/engineering-handover', entrustPath = customerPath + '/external-entrust';
 const record = '/pages/build/record/index?id=' + projectId + '&view=';
 const post = { userId: '60', postId: '160', orgId: '260', tenantId: '1', roleCode: 'engineer', orgType: 'store',
   permissions: phase==='before'?['franchise:engineering:query','franchise:engineering:write']:[] };
@@ -41,6 +42,7 @@ const packet = { mode:'DIRECT', customerId, customerName:'合成客户 58', stat
 const routes = {
   '/platform/auth/login-policy': { agreementVersion:'fixture-60', privacyVersion:'fixture-60' },
   [handoverPath]: packet, [handoverPath+'/receivers']:[{userId:post.userId,name:project.managerName}],
+  [entrustPath]:{customerId,commissionId:null,mode:'EXTERNAL',status:'NOT_REGISTERED',revision:0},
   [engineering+'projects']:[project], [engineering+'projects/contract-filing']:true, [projectPath]:project,
   [projectPath+'/payment-plan']:response, [projectPath+'/collections']:{stages:[balance],records:[],declarations:[]},
   [projectPath+'/materials/summary']:{projectId,plans:[]}, [projectPath+'/settle-summary']:{}, [projectPath+'/followups']:[]
@@ -57,7 +59,7 @@ async function main() {
     const actor = req.headers['x-post-id'];
     const allowed = req.method==='GET' && Object.hasOwn(routes,route) &&
       (route!==engineering+'projects/contract-filing'||actor===post.postId) &&
-      (route.startsWith(handoverPath) ? actor===sales.postId : !route.startsWith(engineering) || [post.postId,readonly.postId].includes(actor));
+      (route.startsWith(customerPath+'/') ? actor===sales.postId : !route.startsWith(engineering) || [post.postId,readonly.postId].includes(actor));
     requests.push({method:req.method,route,allowed});
     res.setHeader('content-type','application/json');
     res.end(JSON.stringify(allowed ? {code:0,data:routes[route]} : {code:403,msg:'隔离夹具未开放此操作'}));

@@ -24,7 +24,7 @@ Page({
     this.setData({ today: day(Date.now()), directMode: !!this.directId });
   },
   onShow() { this._visible = true; this.setData({ today: day(Date.now()) }); return this.load(); },
-  onHide() { this._visible = false; this._read = null; this._preview = null; },
+  onHide() { this._visible = false; this._read = null; this._preview = null; this._directRead = null; this._directPreview = null; },
   onUnload() { this._disposed = true; this.onHide(); this.clear(); },
   alive(savedScope = this._scope) {
     const post = auth.currentApiPost();

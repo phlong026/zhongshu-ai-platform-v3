@@ -25,6 +25,20 @@ module.exports={
     this.setData({...emptyForm(),ready:false,loading:false,direct:null,directRecord:null,directVersionIndex:0,directGroups:[],
       directReceivers:[],directReceiverOptions:[],receiverError:'',directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
   },
+  async lookupOriginalHandover(post) {
+    try {
+      return direct.originalCommission(await api.source(this.directId),this.directId,id(post.orgId));
+    } catch(error) {
+      if (denied(error) && !error.postInvalid && Number(error.code)!==401)
+        throw {code:error.code,msg:'当前岗位无法核对原移交，请从有权查看的客户委托入口核对'};
+      throw error;
+    }
+  },
+  openOriginalHandover(commissionId) {
+    this.clearDirect('正在打开已有移交记录');
+    return nav.open('/pages/workflow/commission/index?view=handover&id='+encodeURIComponent(commissionId)
+      +'&handoverCustomerId='+encodeURIComponent(this.directId),{replace:true});
+  },
   async loadDirect(options={}) {
     if (!this._visible||this._disposed) return;
     const post=auth.currentApiPost(), savedScope=scope();
@@ -38,10 +52,12 @@ module.exports={
     try {
       const value=await api.directGet(this.directId);if (!active()) return;
       const context=direct.detail(value,this.directId,post);
-      if (context.legacyCommissionId) {
-        this.clearDirect('正在打开已有移交记录');
-        return nav.open('/pages/workflow/commission/index?view=handover&id='+encodeURIComponent(context.legacyCommissionId)
-          +'&handoverCustomerId='+encodeURIComponent(this.directId),{replace:true});
+      if (context.legacyCommissionId) return this.openOriginalHandover(context.legacyCommissionId);
+      if (context.status==='READY') {
+        if (context.current || context.packets.length) throw Error('原移交版本待核对，请重新读取');
+        const original=await this.lookupOriginalHandover(post);
+        if(!active())return;
+        if(original)return this.openOriginalHandover(original);
       }
       const materialVersion=context.businessMaterials?.versionToken;
       const samePreparation=context.canPrepare && previous?.canPrepare;
@@ -170,7 +186,7 @@ module.exports={
     if(this.directWritable()&&this.data.direct.canDecide)
       this.setData({directConfirmed:!this.data.directConfirmed,dirty:true,error:''});
   },
-  directSubmit(event) {
+  async directSubmit(event) {
     const context=this.data.direct,action=event.currentTarget.dataset.action;
     if(!this.directWritable()||this._directCommand||!context)return;
     const note=this.data.directNote.trim();
@@ -184,6 +200,21 @@ module.exports={
       if(action==='receive'&&!this.data.directConfirmed)return this.setData({error:'请先核对本版移交资料'});
       body={revision:this._directRevision,handoverVersion:context.current.version,confirmed:action==='receive',reason:note};
     } else return;
+    if (action==='submit' && context.status==='READY') {
+      const savedScope=this._scope, token=this._directRead={};
+      const active=()=>this._visible && this.alive(savedScope) && this._directRead===token;
+      this.setData({loading:true,error:''});
+      try {
+        const original=await this.lookupOriginalHandover(auth.currentApiPost());
+        if(!active())return;
+        if(original)return this.openOriginalHandover(original);
+        this.setData({loading:false});
+      } catch(error) {
+        if(!active())return;
+        if(denied(error))return this.clearDirect(message(error));
+        return this.setData({loading:false,conflict:true,error:message(error)});
+      }
+    }
     this._directCommand={scope:this._scope,customerId:this.directId,action,body,key:commandKey('customer-handover')};
     return this.directRetry();
   },

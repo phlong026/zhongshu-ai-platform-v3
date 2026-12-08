@@ -93,6 +93,18 @@ function detail(raw, customerId, post) {
     canOpenProject:!!model.id(raw.projectId)&&['engineer','project-manager','boss','owner'].includes(post.roleCode),
     missing,missingItems:missingDetails,current,packets};
 }
+function originalCommission(value, customerId, companyId) {
+  const matches = !!customerId && model.id(value?.customerId)===customerId
+    && (value.companyId==null || model.id(value.companyId)===companyId);
+  // The authorized customer endpoint returns a single commission binding or an explicit absence.
+  if (matches && value.mode==='EXTERNAL' && value.status==='NOT_REGISTERED' && value.commissionId===null
+    && value.revision===0 && value.currentRequest==null && value.currentResult==null) return '';
+  const commissionId=model.id(value?.commissionId);
+  const handover=['HANDOVER_SUBMITTED','HANDOVER_RETURNED','ACCEPTED'].includes(value?.status);
+  const external=value?.mode==='EXTERNAL' && ['EXTERNAL_PENDING','EXTERNAL_READY'].includes(value.status);
+  if (matches && commissionId && ((['EXTERNAL','LEGACY'].includes(value.mode) && handover) || external)) return commissionId;
+  throw Error('原移交关联待核对，请从客户委托入口核对原单后重试');
+}
 function receivers(rows, userId) {
   if (!Array.isArray(rows)) throw Error('接收人列表暂不可用');
   const seen = new Set();
@@ -103,4 +115,4 @@ function receivers(rows, userId) {
     return [{userId:id,name:String(row.name||'工程接收人')}];
   });
 }
-module.exports={detail,receivers};
+module.exports={detail,originalCommission,receivers};
