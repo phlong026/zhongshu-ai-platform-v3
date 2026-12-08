@@ -5,3 +5,24 @@
 
 .finance>.summary-card:first-child,.finance .refunds{background:transparent}
 .overview-status{height:0;min-height:0;display:flex;align-items:center;margin:0 4rpx;gap:12rpx;font-size:24rpx;color:#8f8980;box-sizing:border-box;overflow:hidden}.overview-status.active{height:56rpx;min-height:28px;margin-bottom:8rpx}.status-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.overview-status .status-button{flex-shrink:0;font-size:24rpx;color:#8b522b;text-decoration:underline}
+
+.engineering .summary-card,.finance .summary-card{padding-top:12rpx;padding-bottom:12rpx;margin-bottom:16rpx}
+.engineering .overview-heading,.finance .overview-heading{margin-bottom:4rpx}
+.engineering .overview-heading picker,.finance .overview-heading picker{display:flex;align-items:center;min-height:68rpx}
+.engineering .metric,.finance .metric{min-height:88rpx;padding-top:4rpx;padding-bottom:4rpx}
+.engineering .metric-grid .metric+.metric::before,.finance .metric-grid .metric+.metric::before{top:8rpx;bottom:8rpx}
+.engineering .metric-number,.finance .metric-number{flex-wrap:wrap;gap:0 8rpx;margin-top:2rpx}
+.engineering .metric-value,.finance .metric-value{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.engineering .primary-grid,.finance .cash-grid,.finance .balance-grid{padding-top:4rpx;padding-bottom:4rpx}
+.engineering .large .metric-value,.finance .hero .metric-value{font-size:64rpx}
+.engineering .large .metric-value.compact,.finance .hero .metric-value.compact{font-size:48rpx}
+.engineering-alerts{margin-top:0;padding-top:0}
+.engineering-alerts .alert-button{min-height:88rpx;padding-top:8rpx;padding-bottom:8rpx}
+.engineering-alerts .alert-button:nth-child(even)::before{top:16rpx;bottom:16rpx}
+.engineering-alerts .alert-copy>.alert-label{white-space:normal}
+.finance .cash .metric-value,.finance .balance .metric-value{font-size:48rpx}
+.finance .cash .metric-value.compact,.finance .balance .metric-value.compact{font-size:38rpx}
+.finance .metric-caption{margin-top:4rpx}
+.finance .refunds{padding-top:0;flex-wrap:wrap;column-gap:8rpx;row-gap:0}
+.finance .refund-button{min-height:68rpx;white-space:normal;overflow-wrap:anywhere}
+.finance .caption-footer{padding-top:8rpx}

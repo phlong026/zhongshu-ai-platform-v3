@@ -3,16 +3,16 @@ const Home=require('../../utils/home-metrics'),http=require('../../api/http'),au
 const nav=require('../../utils/page-navigation');
 const apiScope=require('../../utils/api-scope');
 const validMonth=value=>/^\d{4}-(0[1-9]|1[0-2])$/.test(value||'');
-const empty={rows:[],total:0,more:false,selected:null,note:'',saving:false,metric:null,noteText:'',lastSuccess:'',stale:false,ready:false};
+const empty={rows:[],more:false,selected:null,note:'',saving:false,metric:null,noteText:'',showDefinition:false,lastSuccess:'',stale:false,ready:false};
 const denied=error=>error?.postInvalid||[error?.code,error?.statusCode,error?.status].some(code=>[401,403,1103000002].includes(Number(code)));
 const dateSources={UNDATED:'未约定财务到期日',FINANCE_REGISTERED:'财务登记到期日',ENGINEERING_ESTIMATE:'工程节点估算到期日'};
 Page({
  data:{title:'业务明细',period:'',monthly:false,loading:false,error:'',...empty},
  onLoad(o={}){this.role=o.role;this.key=o.metric;this.setData({canRegisterVisit:this.role==='business'&&['sales','sales-lead'].includes((auth.currentApiPost()||{}).roleCode),key:this.key,title:Home.metric(this.key,null,this.role).label||'业务明细',period:validMonth(o.period)?o.period:Home.currentPeriod()});},
- onShow(){this.__disposed=false;this.load();},onHide(){this.__generation=(this.__generation||0)+1;},onUnload(){this.__disposed=true;this.__generation=(this.__generation||0)+1;},
+ onShow(){this.__disposed=false;this.load();},onHide(){this.__generation=(this.__generation||0)+1;this.closeDefinition();},onUnload(){this.__disposed=true;this.__generation=(this.__generation||0)+1;},
  onPullDownRefresh(){this.load().finally(()=>wx.stopPullDownRefresh());},
  async load(append=false){
-  if(append&&(this.data.loading||!this.data.more))return;
+  if(append&&(this.data.loading||!this.data.more||this.data.stale))return;
   const post=auth.currentApiPost(),scope=apiScope(),period=this.data.period,generation=this.__generation=(this.__generation||0)+1;
   const identity=JSON.stringify([scope,period]);
   if(this.__identity!==identity){this.__identity=identity;this.__page=0;this.setData(empty);}
@@ -33,9 +33,15 @@ Page({
     url:sourceUrl(r,this.role,this.key,period,post.roleCode),action:r.source_type==='budget'?'核对预算':this.role==='owner'||(this.role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'}));
    const rows=append?[...this.data.rows,...fresh]:fresh;this.__page=page;
    const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
-   this.setData({rows,total:Number(result.total),monthly:result.monthly,noteText:result.note,metric:Home.metric(this.key,result,this.role),loading:false,more:page*result.pageSize<Number(result.total),lastSuccess,ready:true,stale:false});
-  }catch(e){if(alive()){this.__failedAppend=append;this.setData({loading:false,...(denied(e)?empty:{stale:this.data.ready&&!append}),error:e.message||e.msg||'明细加载失败，请重试'});}}
+   this.setData({rows,monthly:result.monthly,noteText:typeof result.note==='string'?result.note.trim():'',metric:Home.metric(this.key,result,this.role),loading:false,more:page*result.pageSize<Number(result.total),lastSuccess,ready:true,stale:false});
+  }catch(e){if(alive()){
+   const forbidden=denied(e);
+   this.__failedAppend=append&&!forbidden;
+   this.setData({loading:false,...(forbidden?empty:{stale:this.data.ready&&!append}),error:e.message||e.msg||'明细加载失败，请重试'});
+  }}
  },
+ openDefinition(){if(this.data.noteText&&this.__identity===JSON.stringify([apiScope(),this.data.period]))this.setData({showDefinition:true});},
+ closeDefinition(){if(this.data.showDefinition)this.setData({showDefinition:false});},
  more(){return this.load(true);},retry(){return this.load(this.__failedAppend);},month(e){if(!validMonth(e.detail.value)||e.detail.value===this.data.period)return;this.setData({period:e.detail.value});return this.load();},
  async open(e){const row=this.data.rows.find(r=>r.key===e.currentTarget.dataset.key);if(!row||this.__identity!==JSON.stringify([apiScope(),this.data.period]))return;
   if(row.source_type!=='budget'){if(row.url)nav.open(row.url);return;}

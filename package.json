@@ -154,6 +154,7 @@
     "check:external-entrust": "node --test scripts/verify-external-entrust.cjs scripts/verify-external-entrust-upload.cjs",
     "check:project-accounting": "node --test scripts/verify-project-accounting.cjs",
     "check:external-handover": "node --test scripts/verify-external-handover.cjs scripts/verify-external-handover-upload.cjs scripts/verify-external-handover-engineering.cjs",
+    "check:mini-engineering-start-flow:native": "node scripts/verify-mini-engineering-start-flow-native.cjs",
     "check:payroll": "node --test scripts/verify-payroll-ports.cjs"
   },
   "devDependencies": {

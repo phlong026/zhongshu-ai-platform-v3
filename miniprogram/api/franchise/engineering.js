@@ -17,12 +17,12 @@ const projects = {
   create: (data, key) => http.post('/franchise/engineering/projects/contract-filing', data, idem(key, 'create')),
   /** 列表（?status=；工程岗仅本人，财务线全量） */
   pageChunk(status,keyword,page,pageSize) {
-    return http.get('/franchise/engineering/projects',{status:status||undefined,keyword:keyword||undefined,page,pageSize});
+    return http.get('/franchise/engineering/projects',{page,pageSize,...(status ? {status} : {}),...(keyword ? {keyword} : {})});
   },
   async page(status) {
     const alive=http.sessionGuard(), rows=[], seen=new Set(), pageSize=100;
     for(let page=1; ; page++) {
-      const batch=await http.get('/franchise/engineering/projects',{status:status||undefined,page,pageSize});
+      const batch=await projects.pageChunk(status,'',page,pageSize);
       if(!alive()) throw new Error('工作身份已切换');
       const fresh=batch.filter(row=>!seen.has(String(row.id)));
       for(const row of fresh){seen.add(String(row.id));rows.push(row);}

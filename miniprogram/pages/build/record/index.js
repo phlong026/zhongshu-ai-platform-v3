@@ -40,6 +40,7 @@ Page({
   const missingKind=o.view==='material'&&target==='materials'?'material':o.view==='collection'&&target==='payments'?'installment':'';
   const notice=Object.prototype.hasOwnProperty.call(Hub.notices,o.notice)?o.notice:missingKind;
   this.setData({view:Object.prototype.hasOwnProperty.call(titles,target)?target:'overview',missingProject:!this.id,hub:null,
+    showPlan:target==='prepare',
     routeNotice:Hub.notices[notice]||'',projectHomeUrl:Hub.url(this.id,'overview',{tag:o.tag,filter:o.filter})});
  },
  hasWorkspaceSubpage(){return this.data.view==='overview';},
@@ -211,6 +212,7 @@ Page({
    const alive=()=>scope===this.recordScope()&&current()&&!this.__disposed&&!this.__inactive&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post)&&paymentRead===this.__paymentRead&&(this.__accessEpoch||0)===epoch;
    this.__externalPreview=null;
    this.__writeTarget=null;
+   if(this.data.own&&['prepare','project','start'].includes(view))this.setData({own:false,fields:[],actions:[]});
    if(view==='start')StartRecord.enter(this,http);
    if(view==='node')SiteRecord.enter(this,http);
    try{
@@ -245,7 +247,21 @@ Page({
     const routeReadOnly=!!(this.data.routeNotice||selected.readOnly||expenseId||receiptId);
     const archived=bundle.detail.status==='ARCHIVED'||!!bundle.detail.closure?.archivedAt;
     const engineering=['engineer','project-manager'].includes(apiRole);
-    const writeRole=!routeReadOnly && apiPost?.orgType==='store' && engineering && !!userId && granted('write') && (!archived || view==='expenses');
+    const writeCandidate=!routeReadOnly && apiPost?.orgType==='store' && engineering && !!userId && (!archived || view==='expenses');
+    let writeRole=writeCandidate&&granted('write');
+    if(['prepare','project','start'].includes(view)||view==='overview'&&bundle.detail.status==='PENDING_START'){
+      const {status,closure,companyId,managerUserId,assignedEngineerUserId}=bundle.detail;
+      const inCompany=!!post&&!!apiPost?.orgId&&(companyId==null||String(companyId)===String(apiPost.orgId));
+      const assigned=!!apiPost?.userId&&[managerUserId,assignedEngineerUserId].some(owner=>String(owner)===String(apiPost.userId));
+      const phase=view==='overview'||(status!=='DELIVERED'&&!closure?.deliveredAt
+        &&(status==='PENDING_START'||view==='project'&&['IN_PROGRESS','READY_DELIVER'].includes(status)));
+      // posts/mine only projects map permissions. This GET uses the same WRITE check as prepare, plan and start.
+      writeRole=writeCandidate&&inCompany&&assigned&&phase&&await api.projects.supportsContractFiling().then(result=>result===true,error=>{
+        if(error?.postInvalid||Number(error?.code)===401)throw error;
+        return false;
+      });
+      if(!alive())return;
+    }
     const data=P.recordView(bundle,{view:this.data.view,stage:this.stage,planId:this.planId,nodeId:this.nodeId,
       filter:this.filter,tag:this.tag,
       form:this.data.form,initialized:this.initialized&&!reset,userId,
@@ -290,6 +306,11 @@ Page({
       const options=(data.form.supplyOptions||[]).filter(row=>row.id===(selected.supplyId||this.homeSupply));
       data.form.supplyOptions=options;data.form.supplyId=options[0]?.id||'';data.form.supplyLabel=options[0]?.label||'';
       if(!options.length){data.fields=[];data.actions=data.actions.filter(row=>row.action!=='arrival');}
+    }
+    if(view==='prepare'){
+      const starts=data.form.nodes.filter(node=>node.active!==false&&node.milestone==='start');
+      if(!this.initialized&&starts.length===1)data.planEditorId=starts[0].id;
+      data.prepareFunds=Payments.prepareFunds(data,bundle.collections?.stages);
     }
     this.initialized=true;
     data.collections=(data.collections||[]).map(r=>({...r,canPreviewFile:ledgerRole,url:ledgerRole?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)):''}));
@@ -345,7 +366,7 @@ Page({
     data.writeObject=String(selected.installmentId||selected.supplyId||selected.materialId||selected.planId||selected.nodeId||'');
     if(view==='overview'){
       data.materialBuckets=data.plans?.length?MaterialFlow.materialPlanBuckets(data.plans):[];
-      data.hub=Hub.summary(data);data.engineeringTabs=engineering;
+      data.hub=Hub.summary(data,payment);data.engineeringTabs=engineering;
     }
     data.siteEntry=view==='node'&&this.entry?.focus==='record';
     if(data.siteEntry){
@@ -561,7 +582,7 @@ Page({
    if(action==='node-reopen')Object.assign(f,{reason:f.nodeReason,date:undefined});
    return this.performOnline(action,f,this.data.node,e.currentTarget.dataset);},
  acceptsWrite(action,form,node,control){
-  const views={funding:[],node:['node-start','node','site','node-correct','node-reopen','site-correct'],delay:['delay'],materials:['material-plan'],
+  const views={prepare:['prepare'],project:['plan'],start:['start'],funding:[],node:['node-start','node','site','node-correct','node-reopen','site-correct'],delay:['delay'],materials:['material-plan'],
     material:['arrival','material-adjust','material-terms','material-followup','arrival-correct'],collection:['collect','declare','dunning'],
     closure:['deliver','settle','archive']};
   if(views[this.data.view]&&!views[this.data.view].includes(action))return false;

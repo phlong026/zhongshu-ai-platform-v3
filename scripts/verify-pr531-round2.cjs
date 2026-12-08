@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
 const { readFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
 const path = require('node:path');
 
 const repo = createRequire(path.join(process.cwd(), 'package.json'));
@@ -15,7 +16,7 @@ const project = {id, name:'林宅', status:'IN_PROGRESS', managerUserId:'7', pre
   nodes:[{id:'802', name:'主体一层', status:'IN_PROGRESS'}]};
 const flush = async () => {for (let i=0;i<8;i++) await new Promise(resolve=>setImmediate(resolve));};
 const snap = async page => {
-  const file='/tmp/pr531-round2-snapshot.json';
+  const file=path.join(tmpdir(),'pr531-round2-snapshot.json');
   await page.runtime.screenshot({path:file});
   return JSON.parse(readFileSync(file,'utf8'));
 };

@@ -136,7 +136,7 @@ test('overview status collapses when idle and reserves height only while loading
 });
 
 // Real detail/record handlers, CRM adapter, identity scope and WXML; only I/O is simulated.
-function budgetFixture(name='record',options={type:'budget',customerId:'101',id:'9223372036854775806',version:'1'}){
+function budgetFixture(name='record',options){
  const state={session:1,userId:'u1',tenantId:'t1',post:{postId:'p1',orgId:'o1',roleCode:'sales',orgType:'store'}},calls=[],pending=[],urls=[],toasts=[],guards=new Map();
  const http={token:()=>true,sessionGeneration:()=>state.session,currentUserId:()=>state.userId,tenantId:()=>state.tenantId,currentPostId:()=>state.post?.postId,
   requestGuard(domain){const sequence=(guards.get(domain)||0)+1,session=state.session;guards.set(domain,sequence);return()=>guards.get(domain)===sequence&&session===state.session;},
@@ -163,7 +163,7 @@ function budgetFixture(name='record',options={type:'budget',customerId:'101',id:
   }
  });
  const page={...definition,data:JSON.parse(JSON.stringify(definition.data)),setData(p){Object.assign(this.data,p);}};
- page.onLoad(name==='record'?options:{role:'business',metric:'budgets',period:'2026-11'});
+ page.onLoad(options||(name==='record'?{type:'budget',customerId:'101',id:'9223372036854775806',version:'1'}:{role:'business',metric:'budgets',period:'2026-11'}));
  return {page,state,calls,pending,urls,toasts};
 }
 function budgetDetail(){
@@ -177,6 +177,42 @@ const loadBudgetRow=async(fixture,row=budgetRow())=>{fixture.state.budgetRows=[r
 const viewNodes=(name,data)=>require('./role-page-runtime.cjs').render(require('path').resolve('miniprogram/pages/home-metrics/'+name+'.wxml'),data);
 const viewText=nodes=>nodes.map(n=>(n.text||'')+viewText(n.children)).join('');
 const viewControls=nodes=>nodes.flatMap(n=>[...(n.attrs?.bindtap?[n.attrs.bindtap]:[]),...viewControls(n.children)]);
+
+test('共享指标把口径收进提示，保持月份、当前空态、金额和原单操作',async()=>{
+ const note='合成统计说明：包含符合条件的原单与冲减。';
+ for(const [role,key,monthly] of [['engineering','overdueNodes',false],['finance','net',true],['finance','received',true],['finance','receivable',false],['owner','paid',true],['business','customerNet',true]]){
+  const f=budgetFixture('index',{role,metric:key,period:'2026-10'});
+  const rows=key==='overdueNodes'?[]:[{id:'71',source_id:'71',source_type:'receipt',title:'合成事项甲',amount_cents:'123456789123456789'}];
+  const loading=f.page.load();f.pending[0].resolve({rows,total:rows.length,period:'2026-10',monthly,page:1,pageSize:20,cents:'123456789123456789',note});await loading;
+  const view=()=>viewNodes('index',f.page.data),closed=viewText(view());
+  assert.match(closed,monthly?/2026-10/:/当前/);
+  assert.doesNotMatch(closed,/合成统计说明|条对应明细|最后成功/);
+  if(rows.length){assert.match(closed,/¥1,234,567,891,234,567.89/);assert.ok(viewControls(view()).includes('open'));}
+  else assert.match(closed,/当前暂无此类未结事项/);
+  f.page.openDefinition();assert.match(viewText(view()),/合成统计说明/);
+  f.page.closeDefinition();assert.doesNotMatch(viewText(view()),/合成统计说明/);
+ }
+});
+
+test('指标首载失败、快照回退、重试、换月及权限失效保留各自提示',async()=>{
+ const f=budgetFixture('index',{role:'finance',metric:'net',period:'2026-10'}),page=f.page;
+ const view=()=>viewText(viewNodes('index',page.data));
+ const settle=async(work,value,failed=false)=>{const call=f.pending.at(-1);(failed?call.reject:call.resolve)(value);await work;};
+ const data={rows:[{id:'72',title:'合成收款乙',source_type:'receipt'}],total:2,cents:9500,monthly:true,period:'2026-10',page:1,pageSize:1,note:'合成月份口径'};
+ const error=Error('合成连接失败');
+ await settle(page.load(),error,true);assert.match(view(),/合成连接失败/);assert.doesNotMatch(view(),/最后成功|暂无/);
+ await settle(page.retry(),data);assert.match(view(),/合成收款乙/);assert.doesNotMatch(view(),/最后成功/);
+ await settle(page.more(),error,true);assert.match(view(),/最后成功/);assert.doesNotMatch(view(),/显示上次数据/);
+ await settle(page.retry(),{...data,rows:[{id:'73',title:'合成收款丙',source_type:'receipt'}],page:2});assert.match(view(),/合成收款乙/);assert.match(view(),/合成收款丙/);
+ await settle(page.load(),error,true);assert.match(view(),/显示上次数据 · 最后成功/);assert.match(view(),/合成收款乙/);
+ page.openDefinition();assert.match(view(),/合成月份口径/);
+ await settle(page.retry(),{code:403,message:'合成身份无权'},true);
+ assert.match(view(),/合成身份无权/);assert.doesNotMatch(view(),/合成月份口径|合成收款乙|最后成功/);
+ await settle(page.retry(),data);page.openDefinition();
+ await settle(page.month({detail:{value:'2026-11'}}),{...data,period:'2026-11',rows:[],total:0,note:''});
+ assert.match(view(),/2026-11/);assert.match(view(),/该月份暂无对应业务记录/);
+ assert.doesNotMatch(view(),/合成月份口径|最后成功|统计口径/);
+});
 
 test('budget source carries its exact opaque ID and version through modal and read-only original page',async()=>{
  const index=budgetFixture('index');await loadBudgetRow(index);
