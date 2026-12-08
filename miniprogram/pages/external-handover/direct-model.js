@@ -41,8 +41,12 @@ function sourceFiles(items, materials, role) {
       (file.originSource==='SCHEME_FILE' || file.stepCode==='HOUSE_SELECTION' && !file.originSource);
     const fromQuote=file.originStepCode==='QUOTATION' && (file.originSource==='WORKFLOW_FILE' ||
       file.originSource===(role==='design'?'DESIGN_FILE':'QUOTE_FILE'));
-    const reusedBusiness=(fromScheme||fromQuote) && !!materials?.sections.some(section=>
-      section.code===origin && section.status==='已完成' && section.files.some(original=>original.assetId===assetId));
+    const sameQuoteVersion=role==='quote' && file.stepCode==='QUOTATION' && file.originStepCode==='QUOTATION' && !file.originSource
+      && !!file.versionLabel && file.originVersionLabel===file.versionLabel;
+    const reusedBusiness=!!materials?.sections.some(section=>
+      section.code===origin && section.status==='已完成' && section.files.some(original=>original.assetId===assetId)
+      && (fromScheme||fromQuote||sameQuoteVersion&&!!section.recordId
+        && section.entries.some(entry=>entry.label==='报价版本'&&entry.value===file.versionLabel)));
     return {assetId, stepCode:file.stepCode, title:String(file.title||'原件'),
       sourceLabel:originStep?[originStep,kind,originVersion].filter(Boolean).join(' · '):'',
       reusedBusiness,

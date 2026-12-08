@@ -197,6 +197,10 @@ async function fixture() {
       if(state.noReceipt)return setImmediate(()=>req.fail({errMsg:'request:fail timeout'}));
       return send(0,{id});
     }
+    if(path.endsWith('/projects/contract-filing')){
+      const allowed=auth.currentApiPost()?.permissions.includes('franchise:engineering:write');
+      return allowed?send(0,true):send(403,null,'无工程写授权');
+    }
     const other=state.otherProjects?.find(project=>path.endsWith('/'+project.id));
     if(other)return send(0,other);
     if(path.endsWith('/payment-plan')&&state.paymentError)return send(state.paymentError,undefined,'无权查看该工程付款计划');
@@ -408,7 +412,7 @@ test('待开工 CTA 保留权限及原入口，开工准备金额核对期次和
   assert.equal(f.writes.length,0);
 });
 
-test('工程岗地图权限为空时，从工作台的我的项目打开同一工程，只显示查阅入口',async()=>{
+test('后台拒绝写授权时，从工作台的我的项目仍能查阅同一工程',async()=>{
   const f=await fixture();
   f.auth.savePosts([{...f.post,permissions:[]}]);
   const screen=await f.open('/pages/build/home/index');

@@ -17,7 +17,7 @@ function fixture() {
   ];
   return { payment: { paymentPlan: { contractId: '900719925474099999', revision: 4, version: 3, totalCents: 10000, assetId: '123', stages },
     preparedVersion: 3, needsRefresh: false, contractChanged: false },
-    bundle: { detail: { id: '100', managerUserId: '11', managerName: '项目负责人', status: 'READY_START', preparedAt: '2026-11-24', preparedNote: '已核对现场', preparedWorkers: '本公司班组',
+    bundle: { detail: { id: '100', managerUserId: '11', managerName: '项目负责人', status: 'PENDING_START', preparedAt: '2026-11-24', preparedNote: '已核对现场', preparedWorkers: '本公司班组',
       nodes: [{ id: '101', nodeIndex: 1, milestone: 'START', name: '开工', status: 'PENDING', startDate: '2026-11-25', endDate: '2026-11-25' },
         { id: '102', nodeIndex: 2, name: '基础工程', status: 'PENDING', startDate: '2026-11-26', endDate: '2026-12-05' }] },
       collections: { stages: stages.map((r,i) => ({ stage: r.key, stageId: r.id, label: r.label, trigger: r.trigger, planVersion: 3, expectedCents: r.amountCents,
@@ -39,13 +39,20 @@ function harness(view = 'prepare', overrides = {}) {
     requestGuard: key => { const i = reads[key] = (reads[key] || 0) + 1, g = generation; return () => reads[key] === i && generation === g; },
     get: async url => { calls.push(['get', url]); return overrides.get ? overrides.get(url) : clone(h.payment); }
   };
-  const api = { projects: { get: async () => overrides.project ? overrides.project() : clone(h.bundle.detail) }, materials: { summary: async () => clone(h.bundle.materials) },
+  const api = { projects: {
+    get: async () => overrides.project ? overrides.project() : clone(h.bundle.detail),
+    supportsContractFiling: async () => {
+      calls.push(['write-grant', postId]);
+      return overrides.writeGrant ? overrides.writeGrant() : true;
+    }
+  }, materials: { summary: async () => clone(h.bundle.materials) },
     closure: { settleSummary: async () => clone(h.bundle.settle) }, cameras: { list: async () => [] },
     collections: { page: async () => clone(h.bundle.collections), followups: async () => clone(h.bundle.followups),
       dunning: async (...args) => { calls.push(['dunning', ...clone(args)]); return overrides.dunning ? overrides.dunning(...args) : { id: '201' }; },
       register: async (...args) => { calls.push(['collect', ...clone(args)]); return overrides.collect ? overrides.collect(...args) : { id: '301' }; }
     }, plan: {
       prepare: async (...args) => { calls.push(['prepare', ...clone(args)]); return overrides.prepare ? overrides.prepare(...args) : { id: '100' }; },
+      save: async (...args) => { calls.push(['plan', ...clone(args)]); return { id: '100' }; },
       start: async (...args) => { calls.push(['start', ...clone(args)]); return overrides.start ? overrides.start(...args) : { id: '100' }; }
     },
     uploadVoucher: async (...args) => { calls.push(['upload', ...args]); return overrides.upload ? overrides.upload(...args) : '900719925474099995'; }
@@ -72,11 +79,83 @@ function harness(view = 'prepare', overrides = {}) {
   };
   h.page = page; h.P = P; h.Payments = Payments; h.http = http;
   h.open = () => page.refreshOnline(true);
+  h.updatePost = change => { post = { ...post, ...change }; };
   h.switchSession = (role = 'finance') => { generation++; postId = '8'; post = { ...post, postId, roleCode: role, userId: '22' }; };
   h.view = (v = view, opts = {}) => { const data = P.recordView(h.bundle, { view: v, stage: page.stage, writeRole: true, userId: '11', today: '2026-11-25', ...opts }); Payments.apply(data, h.bundle, h.payment, { view: v, reset: true }); return data; };
   h.nodes = () => flatten(render(pageFile.replace(/\.js$/, '.wxml'), page.data));
   return h;
 }
+
+test('开工原路由按后台工程写授权办理，地图空权限不影响合法负责人', async()=>{
+  for(const [view, action] of [['overview',null],['prepare','prepare'],['project','plan'],['start','start']]) {
+    const h=harness(view);
+    h.updatePost({roleCode:'project-manager',permissions:[]});
+    const beforeStart=h.bundle.collections.stages[1];
+    beforeStart.confirmedCents=beforeStart.expectedCents;beforeStart.remainingCents=0;
+    if(view==='overview') {
+      h.bundle.detail.preparedAt=null; h.payment.preparedVersion=null; h.payment.needsRefresh=true;
+    }
+    await h.open();
+    assert.equal(h.page.data.own,true,view);
+    assert.deepEqual(h.calls.filter(c=>c[0]==='write-grant'),[['write-grant','7']]);
+    if(view==='overview') {
+      assert.equal(h.page.data.hub.action.title,'办理开工');
+      assert.match(h.page.data.hub.action.url,/view=prepare/);
+      continue;
+    }
+    assert.ok(h.page.data.actions.some(row=>row.action===action),view);
+    assert.equal(h.page.acceptsWrite(action,h.page.data.form,h.page.data.node,{projectId:'100'}),true);
+    if(view==='project') {
+      h.page.nodeInput({currentTarget:{dataset:{index:0,key:'start'}},detail:{value:'2026-11-27'}});
+      await h.page.perform(tap('plan'));
+      assert.deepEqual(h.calls.find(row=>row[0]==='plan')[2].slice(0,1).map(row=>[row.startDate,row.endDate]),[['2026-11-27','2026-11-27']]);
+    }
+  }
+});
+
+test('无后台写授权、岗位范围不符或原权利已收回时阻断保存',async()=>{
+  const checks=[
+    {grant:false}, {grant:'true'}, {grant:undefined}, {denied:true},
+    {post:{orgId:'other'},detail:{companyId:'9'}},
+    {post:{roleCode:'finance'}}, {post:{orgId:''}}, {detail:{managerUserId:'22'}},
+    {detail:{status:'DELIVERED'}}, {detail:{closure:{deliveredAt:'2026-12-08'}}}
+  ];
+  for(const check of checks) {
+    const h=harness('prepare',{writeGrant:async()=>{
+      if(check.denied)throw {code:403,msg:'无当前工程写授权'};
+      return Object.hasOwn(check,'grant')?check.grant:true;
+    }});
+    h.updatePost({permissions:['franchise:engineering:write'],...check.post});
+    Object.assign(h.bundle.detail,check.detail);
+    await h.open();
+    assert.equal(h.page.data.own,false,JSON.stringify(check));
+    assert.equal(h.page.data.actions.length,0);
+    assert.equal(h.page.acceptsWrite('prepare',h.page.data.form,h.page.data.node,{projectId:'100'}),false);
+    assert.equal(h.calls.some(row=>['prepare','plan','start'].includes(row[0])),false);
+  }
+  let pending;
+  const started=deferred();
+  const h=harness('prepare',{writeGrant:async()=>{
+    if(!pending)return true;
+    started.resolve();
+    return pending.promise;
+  }});
+  h.updatePost({roleCode:'project-manager',permissions:[]});
+  await h.open();
+  assert.equal(h.page.data.own,true);
+  pending=deferred();
+  const refresh=h.open();
+  await started.promise;
+  assert.equal(h.page.acceptsWrite('prepare',h.page.data.form,h.page.data.node,{projectId:'100'}),false);
+  assert.equal(h.page.data.actions.length,0);
+  h.switchSession('engineer');
+  await h.open();
+  assert.equal(h.page.data.own,false);
+  pending.resolve(true);
+  await refresh;
+  assert.equal(h.page.data.own,false);
+  assert.equal(h.page.data.actions.length,0);
+});
 
 test('正式付款计划保留长编号、全部自定义节点和比例，错序/重复/不安全编号不渲染', () => {
   const h = harness(), plan = h.Payments.parse(h.payment);
@@ -475,6 +554,10 @@ test('写前迟到GET不能覆盖成功保存或新版计划；切岗迟到写�
   const h = harness(); await h.open(); const old = deferred(); h.overrides.get = () => old.promise;
   const loading = h.page.refreshOnline(); h.overrides.get = undefined;
   await h.page.perform(tap('prepare'));
+  assert.equal(h.calls.some(row=>row[0]==='prepare'),false);
+  await h.page.refreshOnline();
+  await h.page.perform(tap('prepare'));
+  assert.equal(h.calls.filter(row=>row[0]==='prepare').length,1);
   old.resolve({ paymentPlan: null, needsRefresh: false, contractChanged: false, preparedVersion: null }); await loading;
   assert.equal(h.page.data.paymentPlan.version, 3);
   const waiting = deferred(); h.overrides.prepare = () => waiting.promise;

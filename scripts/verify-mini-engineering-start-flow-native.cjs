@@ -14,7 +14,7 @@ const engineering = '/franchise/engineering/', projectPath = engineering + proje
 const handoverPath = '/franchise/customers/' + customerId + '/engineering-handover';
 const record = '/pages/build/record/index?id=' + projectId + '&view=';
 const post = { userId: '60', postId: '160', orgId: '260', tenantId: '1', roleCode: 'engineer', orgType: 'store',
-  permissions: ['franchise:engineering:query', 'franchise:engineering:write'] };
+  permissions: phase==='before'?['franchise:engineering:query','franchise:engineering:write']:[] };
 const sales = { ...post, userId: '58', postId: '158', roleCode: 'sales', permissions: ['franchise:customer:write'] };
 const readonly = { ...post, postId: '161', permissions: ['franchise:engineering:query'] };
 const nodes = ['正式开工','主材确认','基础工程','1层主体','2层主体','主体封顶','屋面工程','外墙施工','门窗安装','水电施工','装饰施工','竣工验收']
@@ -41,7 +41,7 @@ const packet = { mode:'DIRECT', customerId, customerName:'合成客户 58', stat
 const routes = {
   '/platform/auth/login-policy': { agreementVersion:'fixture-60', privacyVersion:'fixture-60' },
   [handoverPath]: packet, [handoverPath+'/receivers']:[{userId:post.userId,name:project.managerName}],
-  [engineering+'projects']:[project], [engineering+'projects/contract-filing']:false, [projectPath]:project,
+  [engineering+'projects']:[project], [engineering+'projects/contract-filing']:true, [projectPath]:project,
   [projectPath+'/payment-plan']:response, [projectPath+'/collections']:{stages:[balance],records:[],declarations:[]},
   [projectPath+'/materials/summary']:{projectId,plans:[]}, [projectPath+'/settle-summary']:{}, [projectPath+'/followups']:[]
 };
@@ -56,6 +56,7 @@ async function main() {
     const route = new URL(req.url, 'http://localhost').pathname;
     const actor = req.headers['x-post-id'];
     const allowed = req.method==='GET' && Object.hasOwn(routes,route) &&
+      (route!==engineering+'projects/contract-filing'||actor===post.postId) &&
       (route.startsWith(handoverPath) ? actor===sales.postId : !route.startsWith(engineering) || [post.postId,readonly.postId].includes(actor));
     requests.push({method:req.method,route,allowed});
     res.setHeader('content-type','application/json');

@@ -84,6 +84,36 @@ test('只标识已核对的 03/06 业务原件，按原归档位置申请预览'
   assert.equal(h.page.data.direct,null);
   assert.equal(h.controls().filter(node=>node.attrs?.bindtap==='directPreview').length,0);
 });
+test('06 同源原件缺显式 originSource 时按授权同版目录标识，历史按自己冻结的材料核对',async()=>{
+  const value=directState();
+  const [quote]=value.quoteFiles;
+  Object.assign(quote,{originStepCode:'QUOTATION',originSource:'',versionLabel:'V1',originVersionLabel:'V1'});
+  const section={code:'QUOTATION',recordId:'46',status:'COMPLETED',entries:[{label:'报价版本',value:'V1'}],files:[quote]};
+  value.businessMaterials.sections=[section];
+  const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api:{
+    directGet:async()=>copy(value),directReceivers:async()=>[{userId:'8',name:'王工'}]
+  }});
+  await h.open();
+  assert.equal(h.page.data.direct.quoteFiles[0].reusedBusiness,true);
+  await h.page.directPreview(originalButton(h,'quoteFiles',quote.assetId));
+  assert.deepEqual(h.callsFor('workflowDownload')[0].args,['42','QUOTATION',quote.assetId]);
+  assert.equal(h.previews.length,1);
+  const frozen={...copy(value),status:'RETURNED',version:1,managerUserId:'8'};
+  value.revision=2;
+  value.status='RETURNED';value.currentPacket=frozen;value.packets=[frozen];
+  value.businessMaterials.versionToken='new-version';
+  section.entries[0].value='V2';
+  await h.open();
+  assert.equal(h.page.data.direct.quoteFiles[0].reusedBusiness,false);
+  h.page.directTabChange(fileEvent({tab:'history'}));
+  assert.equal(h.page.data.directRecord.quoteFiles[0].reusedBusiness,true);
+  await h.page.directPreview(originalButton(h,'quoteFiles',quote.assetId));
+  assert.deepEqual(h.callsFor('directDownload')[0].args,['42',1,'QUOTATION',quote.assetId]);
+  value.customerId='47';
+  await h.open();
+  assert.match(h.page.data.error,/客户移交数据不匹配/);
+  assert.equal(h.callsFor('directDownload').length,1);
+});
 test('退回后缺件展示当前待补清单，仍可补报价和签约；历史保留当时原件',async()=>{
   const original=directState(), archived={...original,version:1,status:'RETURNED',managerUserId:'8',managerName:'王工',decisionNote:'补报价'};
   for (const status of ['READY','RETURNED']) {

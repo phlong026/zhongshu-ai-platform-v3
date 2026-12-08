@@ -212,6 +212,7 @@ Page({
    const alive=()=>scope===this.recordScope()&&current()&&!this.__disposed&&!this.__inactive&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post)&&paymentRead===this.__paymentRead&&(this.__accessEpoch||0)===epoch;
    this.__externalPreview=null;
    this.__writeTarget=null;
+   if(this.data.own&&['prepare','project','start'].includes(view))this.setData({own:false,fields:[],actions:[]});
    if(view==='start')StartRecord.enter(this,http);
    if(view==='node')SiteRecord.enter(this,http);
    try{
@@ -246,7 +247,21 @@ Page({
     const routeReadOnly=!!(this.data.routeNotice||selected.readOnly||expenseId||receiptId);
     const archived=bundle.detail.status==='ARCHIVED'||!!bundle.detail.closure?.archivedAt;
     const engineering=['engineer','project-manager'].includes(apiRole);
-    const writeRole=!routeReadOnly && apiPost?.orgType==='store' && engineering && !!userId && granted('write') && (!archived || view==='expenses');
+    const writeCandidate=!routeReadOnly && apiPost?.orgType==='store' && engineering && !!userId && (!archived || view==='expenses');
+    let writeRole=writeCandidate&&granted('write');
+    if(['prepare','project','start'].includes(view)||view==='overview'&&bundle.detail.status==='PENDING_START'){
+      const {status,closure,companyId,managerUserId,assignedEngineerUserId}=bundle.detail;
+      const inCompany=!!post&&!!apiPost?.orgId&&(companyId==null||String(companyId)===String(apiPost.orgId));
+      const assigned=!!apiPost?.userId&&[managerUserId,assignedEngineerUserId].some(owner=>String(owner)===String(apiPost.userId));
+      const phase=view==='overview'||(status!=='DELIVERED'&&!closure?.deliveredAt
+        &&(status==='PENDING_START'||view==='project'&&['IN_PROGRESS','READY_DELIVER'].includes(status)));
+      // posts/mine only projects map permissions. This GET uses the same WRITE check as prepare, plan and start.
+      writeRole=writeCandidate&&inCompany&&assigned&&phase&&await api.projects.supportsContractFiling().then(result=>result===true,error=>{
+        if(error?.postInvalid||Number(error?.code)===401)throw error;
+        return false;
+      });
+      if(!alive())return;
+    }
     const data=P.recordView(bundle,{view:this.data.view,stage:this.stage,planId:this.planId,nodeId:this.nodeId,
       filter:this.filter,tag:this.tag,
       form:this.data.form,initialized:this.initialized&&!reset,userId,
@@ -567,7 +582,7 @@ Page({
    if(action==='node-reopen')Object.assign(f,{reason:f.nodeReason,date:undefined});
    return this.performOnline(action,f,this.data.node,e.currentTarget.dataset);},
  acceptsWrite(action,form,node,control){
-  const views={funding:[],node:['node-start','node','site','node-correct','node-reopen','site-correct'],delay:['delay'],materials:['material-plan'],
+  const views={prepare:['prepare'],project:['plan'],start:['start'],funding:[],node:['node-start','node','site','node-correct','node-reopen','site-correct'],delay:['delay'],materials:['material-plan'],
     material:['arrival','material-adjust','material-terms','material-followup','arrival-correct'],collection:['collect','declare','dunning'],
     closure:['deliver','settle','archive']};
   if(views[this.data.view]&&!views[this.data.view].includes(action))return false;

@@ -20,3 +20,9 @@
 原生截图运行于 375 × 812 CSS px、基础库 3.17.4 的独立微信开发者工具副本，读取回环合成接口。[改前请求记录](before/result.json) · [改后请求记录](after/result.json)
 
 复跑命令为 `npm run check:mini-engineering-start-flow:native -- before <目录>` 和 `npm run check:mini-engineering-start-flow:native -- after <目录>`。两次使用独立项目副本，将副本的 `API_BASE` 指向与 `MINI_START_FLOW_API_PORT` 对应的回环地址，并通过 `MINI_START_FLOW_WS` 指定自动化端口。
+
+## 独立复评补验
+
+- 在复评候选 `853397c1a339cb0b1d7563bf325dd2e36f803518` 复现门店工程负责人的误只读。待开工主页、准备、施工计划和正式开工改为用现有 `GET /franchise/engineering/projects/contract-filing` 核验工程写授权。固定 Java 上，该读入口和三项写命令使用同一个 `franchise:engineering:write` 判断。项目详情仍由服务端按当前岗位公司授权，页面还核对负责人或指派人、项目阶段和会话。
+- 在同一候选复现 06 同源报价原件漏标。缺少显式来源类型时，需匹配已完成的授权 06 记录、同一原件编号和报价版本。历史移交仅与该版冻结目录核对。
+- 原生截图为上文的固定截图候选。复评修订补有授权正反例、会话与迟到回执、日期同日起止、06 原件和存量内外移交原单的非 GUI 回归。真实签约回执的数组日期比较属于原签约页遗留，全流程复测通过重进同一客户继续。
