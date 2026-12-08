@@ -127,10 +127,11 @@ function summary(data, payment) {
     const planned = hasStart && require('../../utils/platform-engineering').startPlanReady(starts);
     const versionKnown = payment && !payment.readError && typeof payment.contractChanged === 'boolean'
       && (payment.paymentPlan === null || data.paymentPlan);
-    const prepareCurrent = p.recordFlow?.prepared && versionKnown && !payment.contractChanged
-      && (!data.paymentPlan || !payment.needsRefresh && String(payment.preparedVersion) === String(data.paymentPlan.version));
-    heading = prepareCurrent ? '开工准备已记录' : '待开工准备';
-    const target = data.own && (!prepareCurrent || !planned || data.paymentConflict) ? 'prepare' : 'start';
+    const saved = !!p.recordFlow?.prepared;
+    const needsReconfirm = saved && versionKnown && (payment.contractChanged || !!data.paymentPlan
+      && (payment.needsRefresh || String(payment.preparedVersion) !== String(data.paymentPlan.version)));
+    heading = !saved ? '待开工准备' : needsReconfirm ? '开工准备待重新确认' : '开工准备已记录';
+    const target = data.own && (!saved || !planned || needsReconfirm) ? 'prepare' : 'start';
     action = {title:data.own?'办理开工':'查看开工要求', url:url(p.id,target)};
     start = {
       date: planned ? '计划开工 ' + starts[0].start : hasStart && !starts[0].start && !starts[0].end

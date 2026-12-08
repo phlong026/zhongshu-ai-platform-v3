@@ -69,7 +69,7 @@ test('退回外委的客户入口与原委托入口打开同一 V1，保留退�
   assert.equal(readonly.callsFor('source').length,0);
 });
 test('无直提旧包时只使用客户权威绑定，区分待接、已接收和历史内委',async()=>{
-  for(const [mode,status] of [['EXTERNAL','HANDOVER_SUBMITTED'],['EXTERNAL','ACCEPTED'],['LEGACY','HANDOVER_RETURNED']]) {
+  for(const [mode,status] of [['EXTERNAL','HANDOVER_SUBMITTED'],['EXTERNAL','ACCEPTED'],['LEGACY','HANDOVER_RETURNED'],['LEGACY','DISPATCHED']]) {
     const h=harness({route:{customerId:'42'},api:{
       directGet:async()=>directState(), source:async()=>({customerId:'42',companyId:'9',commissionId:'91',mode,status})
     }});
@@ -84,7 +84,8 @@ test('客户或公司错配、历史歧义与无查看权均无原件、原单�
   const ambiguous=[
     {...original,customerId:'43'},{...original,companyId:'10'},{...original,commissionId:['91','92']},
     [{...original},{...original,commissionId:'92'}],{...original,status:'UNKNOWN'},
-    {...original,mode:'LEGACY',status:'DISPATCHED'},
+    {...original,mode:'LEGACY',status:'DESIGNING'},
+    {...original,mode:'LEGACY',status:'DISPATCHED',customerId:'43'},{...original,mode:'LEGACY',status:'DISPATCHED',companyId:'10'},
     {...noEntrust('42'),commissionId:undefined},{...noEntrust('42'),currentRequest:{version:1}}
   ];
   for (const result of [...ambiguous,null]) {
@@ -1003,6 +1004,7 @@ test('已有原单按授权委托类型打开，内部原单留在旧页，外�
   const presentation=require('../miniprogram/pages/workflow/commission/presentation');
   const cases=[
     {mode:'INTERNAL',customerId:'42',id:'91'},
+    {mode:'INTERNAL',customerId:'42',id:'91',status:'DISPATCHED',action:true},
     {mode:'EXTERNAL',customerId:'42',id:'91'},
     {mode:'EXTERNAL',customerId:'43',id:'91'},
     {mode:'INTERNAL',customerId:'42',id:'92'}
@@ -1010,8 +1012,8 @@ test('已有原单按授权委托类型打开，内部原单留在旧页，外�
   for (const fixture of cases) {
     let definition;
     const opened=[], calls=[];
-    const dto={commission:{id:fixture.id,customerId:fixture.customerId,workflowMode:fixture.mode,status:'ACCEPTED',handoverVersion:1},
-      submissions:[],handovers:[{id:'81',version:1,status:'ACCEPTED',dispatchSeq:1}],allowedActions:[]};
+    const dto={commission:{id:fixture.id,customerId:fixture.customerId,workflowMode:fixture.mode,status:fixture.status||'ACCEPTED',handoverVersion:fixture.action?0:1},
+      submissions:[],handovers:fixture.action?[]:[{id:'81',version:1,status:'ACCEPTED',dispatchSeq:1}],allowedActions:fixture.action?['packet-submit']:[]};
     load('miniprogram/pages/workflow/commission/index.js',{
       '../../../utils/view-container':{makeFormHandlers:()=>({})},
       '../../../utils/page-navigation':{open:(...args)=>opened.push(args)},
@@ -1030,8 +1032,13 @@ test('已有原单按授权委托类型打开，内部原单留在旧页，外�
     } else {
       assert.equal(page.data.platformStatus,'ready');
       assert.equal(page.data.customer.id,'42');
-      assert.equal(page.__commission.handover.id,'81');
-      assert.equal(page.action,'');
+      if(fixture.action) {
+        assert.equal(page.action,'packet-submit');
+        assert.equal(page.__commission.handover,null);
+      } else {
+        assert.equal(page.__commission.handover.id,'81');
+        assert.equal(page.action,'');
+      }
       assert.equal(opened.length,0);
     }
   }

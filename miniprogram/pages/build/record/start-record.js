@@ -61,8 +61,10 @@ function readiness(data, detail) {
     schedule: !Array.isArray(detail.nodes) || starts.length !== 1 ? '暂无法核实 · 请核对施工计划中的正式开工节点'
       : planned ? starts[0].start : starts[0].start || starts[0].end ? '未满足 · 正式开工节点需使用同一计划日期' : '未满足 · 尚未排期',
     payment: data.startPayment,
+    retryPayment: data.startPaymentLookup==='retry',
     next: !data.own ? null : !detail.preparedAt ? {url: prepareUrl, label: '填写开工准备'}
       : !planned ? {url: planUrl, label: '查看施工计划'}
+      : data.startPaymentLookup ? null
       : data.next?.url === prepareUrl ? {url: prepareUrl, label: '核对开工准备'}
       : !data.actions.some(action=>action.action==='start') ? {url: base + 'payments', label: '查看项目款项'} : null
   };
