@@ -1131,6 +1131,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 new cn.iocoder.yudao.module.franchise.crm.controller.admin.CrmRegionController(),
                 new cn.iocoder.yudao.module.franchise.crm.controller.admin.LeadController(leads,currentPost),
                 new cn.iocoder.yudao.module.franchise.crm.controller.admin.CustomerController(customers,currentPost,FakeSystemDirectory.INSTANCE),steps,
+                new cn.iocoder.yudao.module.franchise.commission.controller.admin.ExternalCommissionController(external,currentPost),
                 new cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController(requirements,quotes,contracts,null,salesAccess,null,currentPost,saleStages),
                 new cn.iocoder.yudao.module.franchise.sales.controller.admin.CustomerPaymentPlanDraftController(currentPost,drafts),
                 new cn.iocoder.yudao.module.franchise.asset.controller.admin.HandoverMaterialFileController(fileAccess,assets));
