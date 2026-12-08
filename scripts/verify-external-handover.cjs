@@ -71,6 +71,11 @@ test('只标识已核对的 03/06 业务原件，按原归档位置申请预览'
   value.businessMaterials.sections[1].files=[uploaded];
   await h.open();
   assert.equal(h.controls().filter(node=>node.text==='沿用业务资料').length,0);
+  Object.assign(quote,{originSource:'WORKFLOW_FILE',originVersionLabel:'',versionLabel:'报价 V3'});
+  value.businessMaterials.sections[1].files.push(quote);
+  await h.open();
+  assert.equal(h.page.data.direct.quoteFiles[0].sourceLabel,'06 别墅报价 · 历史附件');
+  assert.equal(h.page.data.direct.quoteFiles[0].filingLabel,'06 别墅报价 · 报价 V3');
   deny=true;
   await h.open();
   assert.equal(h.page.data.direct,null);

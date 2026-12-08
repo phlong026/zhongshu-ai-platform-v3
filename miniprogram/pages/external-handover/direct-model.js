@@ -35,7 +35,7 @@ function sourceFiles(items, materials, role) {
     const origin=file.originStepCode || file.stepCode;
     const originStep=Object.hasOwn(stepLabels,origin)?stepLabels[origin]:'';
     const kind=Object.hasOwn(originalLabels,file.originSource)?originalLabels[file.originSource]:'';
-    const originVersion=file.originVersionLabel || (origin===file.stepCode?file.versionLabel:'');
+    const originVersion=file.originVersionLabel || (!file.originSource&&origin===file.stepCode?file.versionLabel:'');
     const separate=origin!==file.stepCode || (!!file.versionLabel && originVersion!==file.versionLabel);
     const fromScheme=role==='design' && origin==='HOUSE_SELECTION' &&
       (file.originSource==='SCHEME_FILE' || file.stepCode==='HOUSE_SELECTION' && !file.originSource);
