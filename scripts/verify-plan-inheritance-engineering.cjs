@@ -676,3 +676,53 @@ test('财务从具体期次登记时，控件、上传和收款正文均核对�
   assert.equal(calls.length,1);assert.equal(calls[0][1],'100');assert.equal(calls[0][2].stageId,target.stageId);
   assert.equal(calls[0][2].stage,target.stage);assert.equal(calls[0][2].planVersion,target.planVersion);
 });
+
+test('开工准备款项卡优先未结开工期次，不用封顶或交付尾款补位', async()=>{
+  const h=harness('prepare');
+  await h.open();
+  const current=h.page.data.prepareFunds;
+  assert.equal(current.stageId,h.payment.paymentPlan.stages[1].id);
+  assert.match(current.label,/开工材料款/);
+  assert.equal(current.balance,'¥ 30');
+  assert.match(current.url,new RegExp('installmentId='+current.stageId+'$'));
+  h.bundle.collections.stages[1].stageId='900';
+  await h.open();
+  assert.equal(h.page.data.prepareFunds.stageId,'');
+  assert.equal(h.page.data.prepareFunds.balance,'—');
+  h.payment.paymentPlan.stages=h.payment.paymentPlan.stages.slice(2);
+  h.payment.paymentPlan.totalCents=3000;
+  h.bundle.collections.stages=h.bundle.collections.stages.slice(2);
+  await h.open();
+  assert.match(h.page.data.prepareFunds.notice,/未约定开工前款项/);
+  assert.equal(h.page.data.prepareFunds.stageId,'');
+  assert.equal(h.page.data.prepareFunds.url,undefined);
+});
+
+test('已保存准备遇到读款失败仍保留原事实；临时失败原地核实，403 不指向催收', async()=>{
+  for(const code of [503,403]){
+    let failed=true;
+    const overview=harness('overview',{get:async()=>{if(failed)throw {code,msg:'合成付款读取失败'};return clone(overview.payment);}});
+    await overview.open();
+    assert.equal(overview.page.data.hub.heading,'开工准备已记录');
+    assert.match(overview.page.data.hub.action.url,/view=start/);
+    failed=false;overview.payment.needsRefresh=true;
+    await overview.open();
+    assert.equal(overview.page.data.hub.heading,'开工准备待重新确认');
+    assert.match(overview.page.data.hub.action.url,/view=prepare/);
+    failed=true;
+    const start=harness('start',{get:async()=>{if(failed)throw {code,msg:'合成付款读取失败'};return clone(start.payment);}});
+    const term=start.bundle.collections.stages[1];term.confirmedCents=term.expectedCents;term.remainingCents=0;
+    await start.open();
+    assert.equal(start.page.data.startReadiness.prepare,'已保存');
+    assert.equal(start.page.data.startReadiness.next,null);
+    assert.equal(start.page.data.startReadiness.retryPayment,code===503);
+    assert.equal(start.nodes().some(node=>node.attrs?.bindtap==='reloadPayment'),code===503);
+    assert.equal(start.page.data.actions.length,0);
+    if(code===503){
+      start.page.setData({'form.note':'本次原现场说明'});
+      failed=false;await start.page.reloadPayment();
+      assert.equal(start.page.data.form.note,'本次原现场说明');
+      assert.ok(start.page.data.actions.some(row=>row.action==='start'));
+    } else assert.match(start.page.data.startReadiness.payment,/无权查看/);
+  }
+});

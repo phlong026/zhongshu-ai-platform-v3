@@ -102,7 +102,8 @@ function originalCommission(value, customerId, companyId) {
   const commissionId=model.id(value?.commissionId);
   const handover=['HANDOVER_SUBMITTED','HANDOVER_RETURNED','ACCEPTED'].includes(value?.status);
   const external=value?.mode==='EXTERNAL' && ['EXTERNAL_PENDING','EXTERNAL_READY'].includes(value.status);
-  if (matches && commissionId && ((['EXTERNAL','LEGACY'].includes(value.mode) && handover) || external)) return commissionId;
+  const dispatchedLegacy=value?.mode==='LEGACY' && value.status==='DISPATCHED';
+  if (matches && commissionId && ((['EXTERNAL','LEGACY'].includes(value.mode) && handover) || external || dispatchedLegacy)) return commissionId;
   throw Error('原移交关联待核对，请从客户委托入口核对原单后重试');
 }
 function receivers(rows, userId) {

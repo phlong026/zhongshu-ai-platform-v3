@@ -26,6 +26,7 @@
    <include src="project-home.wxml"/>
    <view wx:if="{{view!=='overview'&&view!=='prepare'}}" class="eng-section record-project-header"><view class="record-title-row"><text class="eng-name">{{p.name}}</text><text class="eng-tag">{{stageText}}</text></view><text class="eng-muted">{{p.manager}}{{p.city?' · '+p.city:''}}{{p.area?' · '+p.area+'㎡':''}}{{p.floors?' · '+p.floors+'层':''}}</text></view>
    <view wx:if="{{view==='prepare'&&prepareFunds}}" class="eng-section prepare-funds">
+    <text wx:if="{{prepareFunds.label}}" class="eng-name">{{prepareFunds.label}}</text>
     <view class="record-money-grid">
      <view><text>应收</text><text>{{prepareFunds.expected}}</text></view>
      <view><text>净实收</text><text>{{prepareFunds.net}}</text></view>
@@ -35,7 +36,7 @@
      <view><text>待核实</text><text>{{prepareFunds.pending}}</text></view>
      <view><text>期次编号</text><text>{{prepareFunds.stageId||'—'}}</text></view>
     </view>
-    <button wx:if="{{prepareFunds.url}}" class="eng-link" data-url="{{prepareFunds.url}}" bindtap="go">{{prepareFunds.label}}</button>
+    <button wx:if="{{prepareFunds.url}}" class="eng-link" data-url="{{prepareFunds.url}}" bindtap="go">查看本期原单</button>
     <text wx:if="{{prepareFunds.notice}}" class="eng-muted">{{prepareFunds.notice}}</text>
    </view>
    <view wx:if="{{p.sourceType==='INCREMENT'&&p.parentProjectId}}" class="eng-section"><text class="eng-muted">本增项的历史资料保留在此记录，合同收款及开工请在原工程办理。</text><button class="eng-link" data-url="/pages/build/record/index?id={{p.parentProjectId}}&amp;view=overview" bindtap="go">打开原工程</button></view>
@@ -47,7 +48,8 @@
     <view class="start-requirement"><text>开工前款项</text><text class="eng-muted">{{startReadiness.payment}}</text></view>
     <text class="eng-muted">远期施工节点可后补。正式开工时填已发生的日期，并上传一份本公司已验收的开工照片或工程图纸。提交时由系统核验。</text>
     <text wx:if="{{!own}}" class="eng-muted start-readonly">当前岗位无权办理，请联系本项目负责人或指派工程人员。</text>
-    <button wx:elif="{{startReadiness.next&&!startSaveState}}" class="eng-link start-guide-link" data-url="{{startReadiness.next.url}}" bindtap="go">{{startReadiness.next.label}}</button>
+    <button wx:if="{{startReadiness.retryPayment&&!startSaveState}}" class="eng-link start-guide-link" bindtap="reloadPayment">重新核实开工条件</button>
+    <button wx:if="{{own&&startReadiness.next&&!startSaveState}}" class="eng-link start-guide-link" data-url="{{startReadiness.next.url}}" bindtap="go">{{startReadiness.next.label}}</button>
    </view>
    <view wx:if="{{(view==='node'||view==='delay'||view==='start'&&!startReadiness)&&node}}" class="eng-section progress-card">
     <text wx:if="{{view==='delay'}}" class="eng-name">{{node.name}}</text><view class="eng-heading"><text>进度偏差</text><text class="progress-pace {{node.deviationDays>0?'progress-late':''}}">{{node.pace||'待排期'}}</text></view>

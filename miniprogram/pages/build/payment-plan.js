@@ -83,13 +83,21 @@ function applyCollectionPending(data, collections, declarations) {
 }
 function prepareFunds(data, collectionStages) {
   const plan = data.paymentPlan;
-  const stage = plan?.rows.find(beforeStart) || plan?.rows[0];
   const values = { expected: '—', net: '—', balance: '—', pending: '—', stageId: '', label: '', notice: '款项待核对' };
-  if (!stage || plan.contractChanged) return values;
-  const row = stageBalance(collectionStages || [], stage, plan.version);
-  if (!row || amount(row.expectedCents) != null && amount(row.expectedCents) !== amount(stage.amountCents)) return values;
+  if (!plan || plan.contractChanged) return values;
+  const early = plan.rows.filter(beforeStart);
+  if (!early.length) return {...values, notice: '合同未约定开工前款项'};
+  const matched = early.map(stage => {
+    const row = stageBalance(collectionStages || [], stage, plan.version);
+    const cents = [row?.expectedCents, row?.confirmedCents, row?.remainingCents].map(amount);
+    return cents.includes(null) || cents[0] !== amount(stage.amountCents)
+      || cents[2] !== Math.max(0, cents[0] - cents[1]) ? null : {stage, cents};
+  });
+  // Prefer the first verifiable outstanding installment. Don't show a settled row when another is unknown.
+  const selected = matched.find(entry => entry?.cents[2] > 0) || (matched.every(Boolean) ? matched[0] : null);
+  if (!selected) return values;
+  const {stage, cents} = selected;
   const installment = data.installments.find(item => item.key === stage.key && item.stageId === stage.id);
-  const cents = [row.expectedCents, row.confirmedCents, row.remainingCents].map(amount);
   const pending = amount(installment?.pendingCents);
   return {
     expected: centsText(cents[0]), net: centsText(cents[1]), balance: centsText(cents[2]), pending: money(pending),
@@ -102,6 +110,7 @@ function apply(data, bundle, response, options = {}) {
   data.paymentPlan = null; data.paymentNotice = ''; data.paymentConflict = false; data.paymentUncertain = false;
   data.startPayment = '暂无法核实开工前款项，请核对原合同及财务记录。';
   data.startPaymentState = '';
+  data.startPaymentLookup = '';
   const collections = bundle.collections || {};
   const declarations = Array.isArray(collections.declarations)
     ? collections.declarations.filter(row => declarationVisible(row, bundle)) : null;
@@ -149,7 +158,8 @@ function apply(data, bundle, response, options = {}) {
     response = {readError:true};
   }
   if (response?.readError) {
-    if (response.forbidden) data.startPayment = '当前岗位无权查看开工前款项。';
+    data.startPaymentLookup = response.forbidden ? 'denied' : 'retry';
+    data.startPayment = response.forbidden ? '当前岗位无权查看开工前款项。' : '暂无法核实开工前款项，请重新核实开工条件。';
     if (options.view === 'start' || options.view === 'prepare') { data.fields = []; data.actions = []; }
     if (options.view === 'prepare') {
       data.paymentNotice = response.forbidden ? '当前岗位仅可查看施工计划，款项待有权人员核对。' : '付款计划待核对，请重新加载后继续办理。';
