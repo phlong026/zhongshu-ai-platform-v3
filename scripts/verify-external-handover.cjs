@@ -37,6 +37,45 @@ test('签约后的客户入口遇到旧移交单时打开该原单并核对客�
   assert.match(wrong.page.data.error,/客户不匹配/);
   assert.equal(wrong.callsFor('submit').length,0);
 });
+test('只标识已核对的 03/06 业务原件，按原归档位置申请预览',async()=>{
+  const value=directState();
+  const [scheme]=value.designFiles, [quote]=value.quoteFiles;
+  const uploaded={stepCode:'QUOTATION',originStepCode:'QUOTATION',assetId:'112',title:'另行上传.pdf'};
+  const unknown={...uploaded,originStepCode:'OTHER',assetId:'113',title:'原来源待核对.pdf'};
+  Object.assign(quote,{originStepCode:'QUOTATION',originSource:'QUOTE_FILE',originVersionLabel:'报价 V2'});
+  value.quoteFiles.push(uploaded,unknown);
+  value.businessMaterials.sections=[
+    {code:'HOUSE_SELECTION',status:'COMPLETED',files:[scheme],entries:[]},
+    {code:'QUOTATION',status:'COMPLETED',files:value.quoteFiles,entries:[]}
+  ];
+  let deny=false;
+  const h=harness({route:{customerId:'42'},permissions:['franchise:customer:write'],api:{
+    directGet:async()=>{if(deny)throw {code:403,msg:'当前岗位无权查看'};return copy(value);},
+    directReceivers:async()=>[{userId:'8',name:'王工'}]
+  }});
+  await h.open();
+  assert.equal(h.page.data.direct.designFiles[0].reusedBusiness,true);
+  assert.deepEqual(h.page.data.direct.quoteFiles.map(file=>file.reusedBusiness),[true,false,false]);
+  const texts=h.controls().map(node=>node.text||'');
+  assert.equal(texts.filter(text=>text==='沿用业务资料').length,2);
+  assert.ok(texts.includes('来源 03 户型选择'));
+  assert.ok(texts.includes('来源 06 别墅报价 · 报价文件 · 报价 V2'));
+  assert.ok(texts.includes('来源待核对'));
+  assert.ok(!texts.includes('沿用签约资料'));
+  await h.page.directPreview(originalButton(h,'designFiles',scheme.assetId));
+  await h.page.directPreview(originalButton(h,'quoteFiles',quote.assetId));
+  assert.deepEqual(h.callsFor('workflowDownload').map(call=>call.args),[
+    ['42','HOUSE_SELECTION',scheme.assetId],['42','QUOTATION',quote.assetId]
+  ]);
+  value.businessMaterials.sections[0].status='DRAFT';
+  value.businessMaterials.sections[1].files=[uploaded];
+  await h.open();
+  assert.equal(h.controls().filter(node=>node.text==='沿用业务资料').length,0);
+  deny=true;
+  await h.open();
+  assert.equal(h.page.data.direct,null);
+  assert.equal(h.controls().filter(node=>node.attrs?.bindtap==='directPreview').length,0);
+});
 test('退回后缺件展示当前待补清单，仍可补报价和签约；历史保留当时原件',async()=>{
   const original=directState(), archived={...original,version:1,status:'RETURNED',managerUserId:'8',managerName:'王工',decisionNote:'补报价'};
   for (const status of ['READY','RETURNED']) {

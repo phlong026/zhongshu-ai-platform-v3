@@ -27,24 +27,33 @@ function missingItems(raw) {
     return {key:index,code,step:code==='DESIGN_FILE'?'QUOTATION':rule?.steps[0]||'',label:rule?.label||'待补资料',message:String(message)};
   });
 }
-function sourceFiles(items) {
+function sourceFiles(items, materials, role) {
   if (!Array.isArray(items)) throw Error('工程移交缺少文件清单');
   return items.map(file => {
     const assetId = model.id(file.assetId);
     if (!assetId || !['HOUSE_SELECTION','QUOTATION'].includes(file.stepCode)) throw Error('移交文件来源不匹配');
-    const origin=Object.hasOwn(stepLabels,file.originStepCode)?file.originStepCode:file.stepCode;
+    const origin=file.originStepCode || file.stepCode;
+    const originStep=Object.hasOwn(stepLabels,origin)?stepLabels[origin]:'';
     const kind=Object.hasOwn(originalLabels,file.originSource)?originalLabels[file.originSource]:'';
     const originVersion=file.originVersionLabel || (origin===file.stepCode?file.versionLabel:'');
     const separate=origin!==file.stepCode || (!!file.versionLabel && originVersion!==file.versionLabel);
+    const fromScheme=role==='design' && origin==='HOUSE_SELECTION' &&
+      (file.originSource==='SCHEME_FILE' || file.stepCode==='HOUSE_SELECTION' && !file.originSource);
+    const fromQuote=file.originStepCode==='QUOTATION' && (file.originSource==='WORKFLOW_FILE' ||
+      file.originSource===(role==='design'?'DESIGN_FILE':'QUOTE_FILE'));
+    const reusedBusiness=(fromScheme||fromQuote) && !!materials?.sections.some(section=>
+      section.code===origin && section.status==='已完成' && section.files.some(original=>original.assetId===assetId));
     return {assetId, stepCode:file.stepCode, title:String(file.title||'原件'),
-      sourceLabel:[stepLabels[origin],kind,originVersion].filter(Boolean).join(' · '),
+      sourceLabel:originStep?[originStep,kind,originVersion].filter(Boolean).join(' · '):'',
+      reusedBusiness,
       filingLabel:separate?[stepLabels[file.stepCode],file.versionLabel].filter(Boolean).join(' · '):''};
   });
 }
 function contents(raw, customerId, companyId) {
+  const businessMaterials=model.materials(raw.businessMaterials);
   return {
-    businessMaterials:model.materials(raw.businessMaterials),
-    designFiles:sourceFiles(raw.designFiles), quoteFiles:sourceFiles(raw.quoteFiles),
+    businessMaterials,
+    designFiles:sourceFiles(raw.designFiles,businessMaterials,'design'), quoteFiles:sourceFiles(raw.quoteFiles,businessMaterials,'quote'),
     paymentPlan:model.plan(raw.paymentPlan,customerId,companyId)
   };
 }

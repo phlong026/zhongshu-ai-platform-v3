@@ -1,11 +1,16 @@
 <import src="./parts.wxml"/>
 <template name="direct-files">
   <view class="direct-files">
-    <text class="direct-label direct-file-label">{{label}}</text>
+    <view class="direct-files-heading">
+      <text class="direct-label direct-file-label">{{label}}</text>
+      <text wx:if="{{files.length===1&&files[0].reusedBusiness}}" class="entrust-badge direct-source-badge">沿用业务资料</text>
+    </view>
     <view wx:for="{{files}}" wx:key="assetId">
       <text wx:if="{{metadataOnly}}" class="direct-file-name">{{item.title}}</text>
       <button wx:else class="entrust-link direct-file-link" data-source="{{source}}" data-group-key="{{groupKey}}" data-asset-id="{{item.assetId}}" bindtap="directPreview" disabled="{{busy}}">{{item.title}} ›</button>
+      <text wx:if="{{files.length>1&&item.reusedBusiness}}" class="entrust-badge direct-source-badge">沿用业务资料</text>
       <text wx:if="{{item.sourceLabel}}" class="entrust-muted direct-source">来源 {{item.sourceLabel}}</text>
+      <text wx:elif="{{item.filingLabel}}" class="entrust-muted direct-source">来源待核对</text>
       <text wx:if="{{item.filingLabel}}" class="entrust-muted direct-source">归档 {{item.filingLabel}}</text>
     </view>
     <text wx:if="{{!files.length}}" class="entrust-muted">{{emptyLabel || '待补充'}}</text>

@@ -27,7 +27,8 @@ const response = { paymentPlan: { contractId: '960', version: 1, totalCents: sta
 const balance = { stage: stage.key, stageId, planVersion: 1, trigger: stage.trigger, label: stage.label,
   expectedCents: stage.amountCents, confirmedCents: 0, remainingCents: stage.amountCents };
 const design = { stepCode:'HOUSE_SELECTION', title:'合成设计.pdf', assetId:'6001' };
-const quote = { stepCode:'QUOTATION', title:'合成报价.pdf', assetId:'6002' };
+const quote = { stepCode:'QUOTATION', title:'合成报价.pdf', assetId:'6002',
+  originStepCode:'QUOTATION', originSource:'QUOTE_FILE' };
 const packet = { mode:'DIRECT', customerId, customerName:'合成客户 58', status:'READY', revision:0, canSubmit:true, canDecide:false,
   missing:[], currentPacket:null, packets:[], designFiles:[design], quoteFiles:[quote],
   businessMaterials:{versionToken:'fixture-60',sections:[
@@ -100,6 +101,7 @@ async function main() {
     assert.equal(draft.paymentPlan.version,1);
     assert.equal(draft.designFiles[0].assetId,design.assetId);
     assert.equal(draft.quoteFiles[0].assetId,quote.assetId);
+    if(phase==='after') assert.equal((await handover.$$('.direct-source-badge')).length,2);
     await shot('handover');
     await (await find('[data-tab="materials"]')).tap();
     await find('[data-source="group"]');
