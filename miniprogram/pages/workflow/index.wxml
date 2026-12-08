@@ -121,6 +121,17 @@
     <view class="page-actions"><button wx:if="{{saleWrite}}" class="btn bottom-inline" disabled="{{requirementsStatus!=='ready'||busy}}" bindtap="submit">登记需求</button></view>
    </block>
    <block wx:elif="{{view==='contract'}}">
+     <view wx:if="{{todoCollectionFocus}}" class="card">
+      <view class="heading">待办回款</view>
+      <block wx:if="{{todoCollection}}">
+       <view class="soft"><view class="kv"><text>{{todoCollection.stageText}}</text><text>{{todoCollection.statusText}}</text></view>
+        <view class="kv"><text>剩余待收</text><text>¥ {{todoCollection.balanceText}}</text></view></view>
+       <button wx:if="{{canCollect}}" class="btn bottom-inline" disabled="{{busy}}" data-stage-id="{{todoCollection.id}}" bindtap="platCollect">办理这笔回款</button>
+      </block>
+      <view wx:elif="{{todoCollectionError}}" class="soft"><text>{{todoCollectionError}}</text><button class="link" bindtap="retryPlatform">重新核对</button></view>
+      <text wx:else class="muted">正在核对这笔回款…</text>
+     </view>
+     <block wx:else>
     <view wx:if="{{saleWrite}}" class="card page-actions"><button class="outline btn" bindtap="openPaymentDraft">付款草案</button></view>
     <text class="muted role-note">当前身份：{{role}}</text>
     <view class="card"><view class="heading">报价记录</view><view wx:if="{{quotesError}}" class="soft"><text class="muted">{{quotesError}}</text><button class="link" bindtap="customerTab" data-index="0">重试</button></view><view wx:elif="{{!salesQuotes.length}}" class="soft"><text class="muted">暂无报价，可根据外部报价填写合同</text></view><view wx:for="{{salesQuotes}}" wx:key="id" class="soft follow-record"><view class="flex"><text class="row-title">{{item.priceVersion}}</text><text class="amount">¥ {{item.totalText}}</text></view><text class="muted">{{item.date}}</text><button class="link" data-quote-id="{{item.id}}" bindtap="exportPlatformQuote">导出</button><button wx:if="{{saleWrite&&requirementsStatus==='ready'&&!contractsHasActive}}" class="link" disabled="{{busy}}" data-quote-id="{{item.id}}" bindtap="useContractQuote">用这份报价</button></view></view>
@@ -137,6 +148,7 @@
     <view wx:if="{{saleWrite&&requirementsStatus==='ready'&&!contractsHasActive}}" class="page-actions"><button class="outline btn bottom-inline" bindtap="openContractForm">新建合同</button></view>
     <text wx:if="{{contractError}}" class="error">{{contractError}}</text>
    </block>
+    </block>
    <block wx:elif="{{view==='delivery'}}">
     <view class="card"><text class="muted">本页只读保留旧交付记录，施工进度与交付请查看原工程。</text><button wx:if="{{customer}}" class="outline btn" bindtap="openCustomerFlow">查看客户当前流程</button></view>
     <text class="muted role-note">当前身份：{{role}}</text>

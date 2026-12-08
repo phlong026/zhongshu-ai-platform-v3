@@ -4,6 +4,7 @@ const PF=require('../../utils/platform-crm'),http=require('../../api/http');
 const V=require('./views');
 // 与 utils/platform-design 的 DESIGN_ROLES 保持一致，仅用于控制客户跟进页的设计入口展示。
 const DESIGN_ROLES=['sales','sales-lead','hq-design-admin'];
+const todoCollectionChanged='这笔回款已收清或有变动，请返回待办刷新。';
 Page({
  data:{"view":"customers","title":"我的客户","customer":null,"contentSources":[],"form":{},"sections":[],"modal":"","keyword":"","filter":"全部","filters":["全部","待跟进","跟进中","已到店"],"filteredCustomers":[],"activeCustomerTab":0,"showAllProgressRecords":false,"foundationOptions":["独立基础","条形基础","桩基础"],"structureOptions":["框架结构","砖混结构"],"roofOptions":["坡屋顶","平屋顶"],"sourceOptions":["视频号咨询","抖音咨询","朋友介绍","到店咨询","其他"],"platformMode":true,"platformStatus":"","platformError":"","requirementsStatus":"","requirementsError":"","customerTabs":["概况","跟进","项目进度"],"showSizeBlock":false,"todayStr":"","requirementStyles":["现代简约","新中式"],"error":"","busy":false,"selectingCustomer":false,"flow":null,"rail":[],"nextFollowText":"","nextFollowLate":false,"canChange":false,"timeline":[],"timelineTotal":0,"timelineMore":false,"timelineError":""},
  onLoad(options={}){this.initFormKeyboard();this.options=options;this.__post=null;this.__postKey='';this.__cmdKeys={};
@@ -44,7 +45,10 @@ Page({
   let view=requested?(requested==='arrival'?'customer':requested):'customer';
   if(view==='budget-result')view='budget';// 结果为页面内态；深链直达回参数页
   if(view!=='customers'&&!this.id)view='customers';
-  this.setData({platformMode:true,view,title:V.titles[view]||'客户工作区',transferMode:0,customer:null,sections:[],form:{},modal:'',error:'',busy:false,blocked:null,customerTabs:['概况','跟进'],activeCustomerTab:view==='customer'&&String(options.tab)==='1'?1:0,todayStr:PF.today(),role:Job.roles[post.roleCode]||post.roleCode,isBossView:['boss','owner'].includes(post.roleCode),saleWrite:PF.can(post,'saleWrite'),canDesign:DESIGN_ROLES.includes(post.roleCode)});
+  const todoStage=view==='contract'?routeValue(options.todoStageId):'';
+  this.todoStage=todoStage;
+  this.setData({todoCollectionFocus:!!todoStage,todoCollection:null,todoCollectionError:'',
+   platformMode:true,view,title:todoStage?'待办回款':V.titles[view]||'客户工作区',transferMode:0,customer:null,sections:[],form:{},modal:'',error:'',busy:false,blocked:null,customerTabs:['概况','跟进'],activeCustomerTab:view==='customer'&&String(options.tab)==='1'?1:0,todayStr:PF.today(),role:Job.roles[post.roleCode]||post.roleCode,isBossView:['boss','owner'].includes(post.roleCode),saleWrite:PF.can(post,'saleWrite'),canDesign:DESIGN_ROLES.includes(post.roleCode)});
   // 加载统一由 onShow→refresh 触发（onLoad→onShow 连续生命周期，避免重复请求）
   if(options.modal&&view==='customers')this.openModal(options.modal);
  },
@@ -411,20 +415,32 @@ Page({
   const PFc=this.__pf;
   const gen=this.__loadGen=(this.__loadGen||0)+1,sessionGen=this.__http.sessionGeneration(),postKey=this.__postKey;
   const saleWrite=this.platformTradeFrame();
-  this.setData({view:'contract',title:'签订合同',salesContracts:null,contractsError:'',salesQuotes:null,quotesError:'',canRegister:false,canFollow:false,canCollect:PF.can(this.__post,'collect')});// 新建与调整付款计划由独立页面保留填写。
+  const todoStage=this.todoStage, canCollect=PF.can(this.__post,'collect');
+  this.setData({view:'contract',title:todoStage?'待办回款':'签订合同',salesContracts:null,contractsError:'',salesQuotes:null,quotesError:'',canRegister:false,canFollow:false,canCollect,
+   todoCollection:null,todoCollectionError:''});// 新建与调整付款计划由独立页面保留填写。
   this.loadTradeCustomerContext(gen,sessionGen,postKey);
-  if(!saleWrite)return this.blockTradeLoad();
+  if(!saleWrite||todoStage&&!canCollect){
+   if(todoStage)this.setData({todoCollectionError:'当前岗位不能办理这笔回款，请返回待办刷新。'});
+   return this.blockTradeLoad();
+  }
   const api=this.platformSalesApi();
   api.contracts.list(this.id).then(rows=>{
    if(this.stale(gen,sessionGen,postKey))return;
    const cards=(rows||[]).map(r=>PF.contractRow(r));
    const visible=this.homeContract?cards.filter(c=>String(c.id)===this.homeContract):cards;
+   if(todoStage){
+    const matches=/^[1-9][0-9]{0,18}$/.test(todoStage)?visible.filter(c=>c.status==='SIGNED')
+     .flatMap(c=>c.stages.filter(stage=>stage.id===todoStage&&stage.owing)):[];
+    const todoCollection=matches.length===1?matches[0]:null;
+    return this.setData({salesContracts:[],todoCollection,todoCollectionError:todoCollection?'':todoCollectionChanged});
+   }
    this.setData({salesContracts:visible,contractsError:this.homeContract&&!visible.length?'对应合同已变更，请返回刷新指标明细':'',contractsHasActive:cards.some(c=>c.status!=='VOIDED')});// WXML 不支持方法调用，标志位在 JS 算
   }).catch(err=>{
    if(this.handle401(err,sessionGen))return;
    if(this.stale(gen,sessionGen,postKey))return;
-   this.setData({contractsError:PFc.errorMessageSales(err)});
+   this.setData(todoStage?{todoCollectionError:'暂时无法核对这笔回款，请重试。'}:{contractsError:PFc.errorMessageSales(err)});
   });
+  if(todoStage)return;
   api.quotes.list(this.id).then(rows=>{
    if(this.stale(gen,sessionGen,postKey))return;
    this.setData({salesQuotes:(rows||[]).map(q=>PF.quoteRow(q)),customerNameText:this.data.customerNameText||((rows||[])[0]&&rows[0].customerName)||this.data.customerNameText});
@@ -488,9 +504,10 @@ Page({
   if(!this.data.canCollect)return this.fail('当前岗位不能办理回款');
   const stageId=e.currentTarget.dataset.stageId;
   if(!stageId)return this.fail('期款标识缺失，请刷新后重试');
+  if(this.todoStage&&(!this.data.customer||this.data.todoCollection?.id!==String(stageId)))return;
   // M06-T02：带期上下文（期名+剩余可收额），分笔金额默认预填剩余额。
   // R1：合同页渲染源=salesContracts（progressContracts 是另一视图）——两处都查，取首个命中
-  const ctx=(this.data.salesContracts||[]).concat(this.data.progressContracts||[])
+  const ctx=(this.todoStage?this.data.todoCollection:null)||(this.data.salesContracts||[]).concat(this.data.progressContracts||[])
    .flatMap(c=>c.stages||[]).find(st=>String(st.id)===String(stageId))||{};
   const returned=(this.data.salesContracts||[]).flatMap(c=>c.declarations||[])
    .find(d=>d.id===String(e.currentTarget.dataset.declarationId)&&d.stageId===String(stageId)&&d.status==='RETURNED');
@@ -504,6 +521,9 @@ Page({
   if(this.data.busy)return;
   const form=this.data.collectForm||{},stageId=this.data.collectStageId;
   const fail=msg=>this.setData({error:msg});
+  if(this.todoStage&&(!this.data.canCollect||!this.data.customer||!stageId||this.data.todoCollection?.id!==String(stageId))){
+   return this.setData({modal:'',error:'',todoCollectionError:this.data.todoCollectionError||todoCollectionChanged});
+  }
   const err=PF.collectError(form);
   if(err)return fail(err);
   const key=this.platformCommandFor('collect',stageId);

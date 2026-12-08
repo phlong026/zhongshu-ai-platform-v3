@@ -115,7 +115,12 @@ function rowOf(item) {
   if (typeof item.key !== 'string' || !item.key) return null;
   if (typeof item.title !== 'string') return null;
   if (typeof item.actionable !== 'boolean') return null;
-  const path = typeof item.appPath === 'string' ? item.appPath : '';
+  let path = typeof item.appPath === 'string' ? item.appPath : '';
+  // Reuse the server's stable stage ID even when the contract link is from an older backend.
+  const salesStage = /^fr-sale:stage-pending:([1-9][0-9]{0,18})$/.exec(item.key);
+  if (salesStage && /^\/pages\/workflow\/index\?view=contract&id=[1-9][0-9]{0,18}$/.test(path)) {
+    path += '&todoStageId=' + salesStage[1];
+  }
   const typeLabel = typeLabelOf(item.key, item.actionable);
   return {
     key: item.key,
