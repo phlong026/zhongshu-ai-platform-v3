@@ -1,5 +1,6 @@
 
 @import '../../../styles/project-books.wxss';
+@import './book-layout.wxss';
 @import '../../../styles/finance-desk.wxss';
 @import '../../../styles/profile.wxss';
 
