@@ -575,11 +575,16 @@ test('first submit shows frozen request plan and three files, then adds confirma
 });
 
 test('engineering receiver reads only frozen packet, requires confirmation to receive and opens actual project after success', async () => {
-  const h = harness({ kind: 'pending', role: 'engineer', permissions: ['franchise:engineering:query'] }); await h.open(); assert.equal(h.callsFor('source').length + h.callsFor('receivers').length, 0);
+  const h = harness({ kind: 'pending', role: 'engineer', permissions: [] }); await h.open(); assert.equal(h.callsFor('source').length + h.callsFor('receivers').length, 0);
+  assert.equal(h.controls().some(node => node.attrs?.bindtap === 'openProject'), false);
   await h.page.submit(action('receive')); assert.equal(h.callsFor('receive').length, 0); assert.match(h.page.data.error, /确认/);
   h.page.toggleConfirmed(); h.page.input(event('reason', '资料核对完成')); await h.page.submit(action('receive'));
   assert.deepEqual(h.callsFor('receive')[0].args[1], { revision: 3, handoverVersion: 1, reason: '资料核对完成', confirmed: true });
-  assert.equal(h.page.data.context.status, 'ACCEPTED'); h.page.openProject(); assert.equal(h.navigations.at(-1).url, '/pages/build/record/index?id=55&view=overview');
+  assert.equal(h.page.data.context.status, 'ACCEPTED');
+  const receiptButton = h.controls().find(node => node.tag === 'button' && node.attrs.bindtap === 'openProject');
+  assert.ok(receiptButton);
+  h.page[receiptButton.attrs.bindtap]();
+  assert.equal(h.navigations.at(-1).url, '/pages/build/record/index?id=55&view=overview');
   assert.equal(h.calls.some(call => /start|complete/.test(call.name)), false);
 });
 
@@ -603,15 +608,92 @@ test('boss, finance and headquarters remain readonly; server flags alone do not 
   assert.equal(readOnly.callsFor('receivers').length, 0);
 });
 
-test('sales read accepted handover and project ID without entering engineering domain; authorized engineering/finance may open it', async () => {
+test('accepted handover opens engineering for eligible posts with empty map permissions', async () => {
   for (const role of ['sales', 'sales-lead']) {
     const h = harness({ role, kind: 'accepted' }); await h.open(); assert.equal(h.page.data.context.projectId, '55'); h.page.openProject();
     assert.equal(h.navigations.length, 0); assert.equal(h.controls().some(node => node.attrs?.bindtap === 'openProject'), false);
   }
-  for (const role of ['engineer', 'finance', 'boss']) {
-    const allowed = harness({ role, kind: 'accepted', permissions: ['franchise:engineering:query'] }); await allowed.open(); allowed.page.openProject(); assert.equal(allowed.navigations.length, 1);
+  for (const role of ['engineer', 'project-manager', 'finance', 'finance-lead', 'boss', 'owner']) {
+    const h = harness({ role, kind: 'accepted', permissions: [] }); await h.open();
+    assert.ok(h.controls().some(node => node.attrs?.bindtap === 'openProject'),role);
+    h.page.openProject(); assert.equal(h.navigations.length, 1,role);
+    h.switchSession(); h.page.openProject(); assert.equal(h.navigations.length, 1,role);
   }
-  const missing = harness({ role: 'engineer', kind: 'accepted', permissions: ['franchise:commission:receive'] }); await missing.open(); missing.page.openProject(); assert.equal(missing.navigations.length, 0);
+});
+
+test('incomplete, invalid or denied handover receipts cannot open an engineering project', async () => {
+  for (const change of [state => state.projectId = null, state => state.projectId = 'bad-id', state => state.status = 'HANDOVER_SUBMITTED',
+    state => state.commissionId = '99', state => state.currentPacket = null]) {
+    const h = harness({ role:'engineer', kind:'accepted', permissions:[] });
+    change(h.state);
+    await h.open(); h.page.openProject();
+    assert.equal(h.controls().some(node => node.attrs?.bindtap === 'openProject'), false);
+    assert.equal(h.navigations.length, 0);
+  }
+  const h = harness({ role:'engineer', kind:'accepted', permissions:[] });
+  await h.open();
+  h.overrides.get = async () => { throw {code:403,msg:'没有该操作权限'}; };
+  await h.page.load(); h.page.openProject();
+  assert.equal(h.page.data.context, null);
+  assert.equal(h.controls().some(node => node.attrs?.bindtap === 'openProject'), false);
+  assert.equal(h.navigations.length, 0);
+});
+
+test('a malformed refresh disables an earlier accepted receipt entry until a valid receipt returns', async () => {
+  for (const [change,error] of [
+    [receipt => receipt.commissionId = '99', /响应不匹配/],
+    [receipt => receipt.projectId = 'bad-id', /响应不匹配/],
+    [receipt => receipt.currentPacket.note = '不同于历史包', /当前移交与历史版本不匹配/]
+  ]) {
+    const h = harness({role:'engineer',kind:'accepted'});
+    const valid = copy(h.state);
+    const button = () => h.controls().find(node => node.attrs?.bindtap === 'openProject');
+    await h.open();
+    const staleHandler = button().attrs.bindtap;
+    change(h.state); await h.page.load();
+    assert.match(h.page.data.error,error);
+    assert.equal(button(),undefined);
+    const readCount = h.calls.length;
+    h.page[staleHandler]();
+    assert.equal(h.navigations.length,0);
+    assert.equal(h.calls.length,readCount);
+
+    h.state = valid; await h.page.load();
+    assert.equal(h.page.data.error,'');
+    h.page[button().attrs.bindtap]();
+    assert.equal(h.navigations[0].url,'/pages/build/record/index?id=55&view=overview');
+  }
+});
+
+test('late malformed receipts cannot disable a newer session and logout stops its old button', async () => {
+  const h = harness({role:'engineer',kind:'accepted'});
+  const late = deferred();
+  await h.open();
+  h.overrides.get = () => late.promise;
+  const request = h.page.load();
+  h.switchSession();
+  delete h.overrides.get;
+  await h.open();
+  late.resolve({...h.state,commissionId:'99'}); await request;
+  assert.equal(h.page.data.error,'');
+  assert.ok(h.controls().some(node => node.attrs?.bindtap === 'openProject'));
+  h.logout(); h.page.openProject();
+  assert.equal(h.navigations.length,0);
+  await h.open();
+  assert.equal(h.page.data.context,null);
+  assert.equal(h.controls().some(node => node.attrs?.bindtap === 'openProject'),false);
+});
+
+test('a failed network read preserves the accepted receipt and a valid retry clears the error', async () => {
+  const h = harness({role:'engineer',kind:'accepted'});
+  await h.open();
+  h.overrides.get = async () => {throw {code:503,msg:'网络异常'};};
+  await h.page.load();
+  assert.equal(h.page.data.error,'网络异常');
+  assert.ok(h.controls().some(node => node.attrs?.bindtap === 'openProject'));
+  delete h.overrides.get; await h.page.load();
+  assert.equal(h.page.data.error,'');
+  assert.ok(h.controls().some(node => node.attrs?.bindtap === 'openProject'));
 });
 
 test('cross-response request or result changes refuse to mix source and handover versions', async () => {
