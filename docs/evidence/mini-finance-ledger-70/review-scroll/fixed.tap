@@ -1,0 +1,58 @@
+TAP version 13
+# Subtest: 流水和业主收款各自恢复长列表位置
+ok 1 - 流水和业主收款各自恢复长列表位置
+  ---
+  duration_ms: 9.0406
+  type: 'test'
+  ...
+# Subtest: 收支四签首次落在标签区，短列表钳位并保留合法的页首和页尾
+ok 2 - 收支四签首次落在标签区，短列表钳位并保留合法的页首和页尾
+  ---
+  duration_ms: 4.6299
+  type: 'test'
+  ...
+# Subtest: 收支切签离页保留同岗位置，月、筛选、范围和换岗按各自上下文恢复
+ok 3 - 收支切签离页保留同岗位置，月、筛选、范围和换岗按各自上下文恢复
+  ---
+  duration_ms: 8.9826
+  type: 'test'
+  ...
+# Subtest: 收支切签拒绝迟到的测量、视图回调和滚动事件
+ok 4 - 收支切签拒绝迟到的测量、视图回调和滚动事件
+  ---
+  duration_ms: 4.2737
+  type: 'test'
+  ...
+# Subtest: 收支切签跨页面生命周期只继续当前恢复，首页和账本保有原边界
+ok 5 - 收支切签跨页面生命周期只继续当前恢复，首页和账本保有原边界
+  ---
+  duration_ms: 4.7535
+  type: 'test'
+  ...
+# Subtest: 收支四个标签共享同一读取批次，切回流水保留原月份、范围和筛选
+ok 6 - 收支四个标签共享同一读取批次，切回流水保留原月份、范围和筛选
+  ---
+  duration_ms: 3.0413
+  type: 'test'
+  ...
+# Subtest: 离页失效的对账读取在回切时重启，健康请求和缓存继续复用
+ok 7 - 离页失效的对账读取在回切时重启，健康请求和缓存继续复用
+  ---
+  duration_ms: 3.5323
+  type: 'test'
+  ...
+# Subtest: ordinary finance and reconciliation failures retain the last figures and retry without a loading replacement
+ok 8 - ordinary finance and reconciliation failures retain the last figures and retry without a loading replacement
+  ---
+  duration_ms: 20.1882
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 120.8603

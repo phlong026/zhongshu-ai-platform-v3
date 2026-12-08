@@ -1,0 +1,32 @@
+TAP version 13
+# Subtest: 流水和业主收款各自恢复长列表位置
+not ok 1 - 流水和业主收款各自恢复长列表位置
+  ---
+  duration_ms: 8.2628
+  type: 'test'
+  location: 'scripts/verify-finance-workbench-20261117.cjs:75:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    回流水必须恢复它自己的 160 px
+
+    418.4 !== 160
+
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 160
+  actual: 418.4
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (scripts/verify-finance-workbench-20261117.cjs:79:9)
+    async Test.run (node:internal/test_runner/test:1389:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 53.4916
