@@ -344,7 +344,7 @@ test('工程详情先返回无权时清除普通工程资料与正在展示的�
 });
 
 test('同组织换岗时立即清除资料，迟到的原岗读取和原入口均不能恢复内容', async () => {
-  const h=harness(), oldRead=deferred(), newRead=deferred();
+  const h=harness(), oldRead=deferred();
   historicalProject(h);
   h.page.onShow();
   await tick();
@@ -353,13 +353,13 @@ test('同组织换岗时立即清除资料，迟到的原岗读取和原入口�
   h.overrides.loadProject=()=>oldRead.promise;
   const pending=h.page.previewProjectDocument(historyClick);
   h.switchPost({postId:'10',roleCode:'sales',permissions:[]});
-  h.overrides.loadProject=()=>newRead.promise;
+  h.overrides.loadProject=async()=>{throw {code:403,msg:'没有该操作权限'};};
   h.page.onShow();
   assert.equal(h.page.data.materialsView,null);
   assert.equal(h.page.data.samplePreview,null);
   await h.page.previewProjectDocument(historyClick);
   oldRead.resolve(copy(h.bundle)); await pending;
-  newRead.resolve(copy(h.bundle)); await tick();
+  await tick();
   assert.equal(h.page.data.materialsView,null);
   assert.equal(h.page.data.samplePreview,null);
   assert.equal(h.page.data.p,null);

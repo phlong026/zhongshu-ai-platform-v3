@@ -189,7 +189,7 @@ async function fixture() {
     if(path.endsWith('/assets/asset-1/complete'))return send(0,{uploadStatus:'ACCEPTED'});
     if(req.url==='https://upload.verify.test/site')return send(0,{});
     if(path==='/admin-api/franchise/engineering/'+id){
-      if(state.hold){state.pending.push(()=>send(0,project));return;}
+      if(state.hold){state.pending.push((code=0,msg)=>send(code,project,msg));return;}
       return send(state.code||0,state.detail,state.message);
     }
     if(req.method && req.method!=='GET'){
@@ -345,21 +345,76 @@ test('五个阶段复用四入口，归档查原单且受限岗位只显示查�
   }
 });
 
+test('工程岗地图权限为空时，从工作台的我的项目打开同一工程，只显示查阅入口',async()=>{
+  const f=await fixture();
+  f.auth.savePosts([{...f.post,permissions:[]}]);
+  const screen=await f.open('/pages/build/home/index');
+  await (await screen.$('[data-action="projects"][bindtap="openEngineering"]')).tap();await flush();
+  await (await screen.$('.eng-project-open')).tap();await flush();
+  const home=getCurrentPages().at(-1);
+  assert.equal(home.data.p.id,id);
+  assert.equal(home.data.error,'');
+  assert.equal(home.data.hub.action.title,'查看施工计划');
+  assert.equal(home.data.hub.entries.length,4);
+  for(const posts of [[],[f.post]]){
+    f.auth.switchPost('93');
+    f.auth.savePosts(posts);
+    await f.open(Hub.url(id,'progress',{tab:'site',nodeId:'802',focus:'record'}));
+    const record=getCurrentPages().at(-1);
+    assert.equal(record.data.p.id,id);
+    assert.deepEqual(record.data.actions,[]);
+  }
+  assert.deepEqual(f.writes,[]);
+});
+
 test('同组织换岗隔离加载和迟到响应，支持失败重试、失权直链和缺失 ID',async()=>{
   const f=await fixture();
   f.hold=true;let page=await f.open(Hub.url(id));
   assert.match(await (await page.$('.eng-empty')).text(),/加载中/);
   const old=f.pending.splice(0), instance=getCurrentPages().at(-1);
-  f.auth.savePosts([f.post,{...f.post,postId:'92',permissions:[]}]);f.auth.switchPost('92');
+  f.auth.savePosts([f.post,{...f.post,postId:'92',roleCode:'sales',permissions:[]}]);f.auth.switchPost('92');
+  f.code=403;f.message='没有该操作权限';
   f.hold=false;instance.onShow();await flush();old.forEach(reply=>reply());await flush();
-  assert.equal(instance.data.p,null);assert.equal(instance.data.hub,null);assert.match(instance.data.error,/无权/);
+  assert.equal(instance.data.p,null);assert.equal(instance.data.hub,null);assert.equal(instance.data.error,f.message);
   f.auth.switchPost('91');f.code=503;f.message='工程暂不可用';instance.onShow();await flush();
   assert.match(instance.data.error,/暂不可用/);
   f.code=0;await (await page.$('[bindtap="reloadProject"]')).tap();await flush();assert.equal(instance.data.p.id,id);
-  f.code=1115000000;await instance.refreshOnline();assert.equal(instance.data.p,null);assert.equal(instance.data.hub,null);
-  f.code=0;f.detail=null;await instance.refreshOnline();assert.match(instance.data.error,/工程不存在/);
+  f.code=1115000001;f.message='工程不存在或无权查看';
+  await instance.refreshOnline();assert.equal(instance.data.p,null);assert.equal(instance.data.hub,null);assert.equal(instance.data.error,f.message);
+  f.code=0;f.detail={...project,id:'99'};await instance.refreshOnline();assert.equal(instance.data.p,null);
+  assert.equal(instance.data.error,'当前工程不存在或无权查看');
   const before=f.requests.length;page=await f.open('/pages/build/record/index?view=overview');
   assert.match(await (await page.$('.eng-empty')).text(),/未指定工程/);assert.equal(f.requests.length,before);
+});
+
+test('可见详情遇到后台换岗时丢弃成功的迟到回执，退出后旧 401 不清除重登会话',async()=>{
+  const f=await fixture();
+  await f.open(Hub.url(id));
+  const page=getCurrentPages().at(-1);
+  assert.equal(page.data.p.id,id);
+  f.hold=true;
+  const reading=page.refreshOnline();
+  const [release]=f.pending.splice(0);
+  f.auth.savePosts([f.post,{...f.post,postId:'92',roleCode:'sales',permissions:[]}]);f.auth.switchPost('92');
+  f.hold=false;f.code=403;f.message='没有该操作权限';
+  release();await reading;await flush();
+  assert.equal(page.data.p,null);
+  assert.equal(page.data.error,f.message);
+
+  f.auth.switchPost(f.post.postId);f.code=0;f.hold=true;
+  page.onShow();
+  const [old401]=f.pending.splice(0);
+  page.onHide();f.auth.logout();page.onShow();
+  assert.equal(page.data.p,null);
+  assert.equal(page.data.error,'请先登录后端账号');
+  f.auth.saveLogin({accessToken:'new-engineering-session',userId:f.post.userId});
+  f.auth.savePosts([{...f.post,permissions:[]}]);f.auth.switchPost(f.post.postId);
+  f.hold=false;
+  const reopened=await f.open(Hub.url(id));
+  old401(401,'会话无效');await flush();
+  assert.equal(require('../miniprogram/api/http').token(),'new-engineering-session');
+  assert.equal(await reopened.$('.eng-error'),null);
+  assert.equal(getCurrentPages().at(-1).data.p.id,id);
 });
 
 const event=(action,objectId,projectId=id)=>({currentTarget:{dataset:{action,projectId,objectId}}});
@@ -441,7 +496,7 @@ test('失效或缺失事项回同项目列表、保留筛选；刷新与显式�
     await (await screen.$('[data-url="'+page.data.projectHomeUrl+'"]')).tap();await flush();
     assert.equal(current().data.view,'overview');assert.equal(current().data.p.id,id);
   }
-  f.auth.savePosts([{...f.post,permissions:[]}]);
+  f.code=403;f.message='当前身份无权查看本工程';
   const denied=await f.open(Hub.url(id,'funding',{nodeId:'999'}));
   assert.equal(current().data.p,null);assert.equal(current().data.view,'funding');
   assert.match(current().data.error,/无权/);assert.equal(await denied.$('[bindtap="perform"]'),null);

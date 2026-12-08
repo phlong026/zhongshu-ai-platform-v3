@@ -217,11 +217,12 @@ Page({
     const expenses=expensePull?await expensePull:null;
     if(!alive())return;
     if(!bundle.detail || String(bundle.detail.id)!==String(id))throw Error('当前工程不存在或无权查看');
-    const apiPost=http.token()?require('../../../api/auth').currentApiPost():null;
+    // 读取由后端按请求岗位授权。缓存岗位只用于已有操作入口。
+    const cachedPost=http.token()?require('../../../api/auth').currentApiPost():null;
+    const apiPost=!post||String(cachedPost?.postId)===String(post)?cachedPost:null;
     const apiRole=apiPost&&apiPost.roleCode||'';
     const userId=apiPost?.userId||http.currentUserId?.();
     const granted=key=>!Array.isArray(apiPost?.permissions)||apiPost.permissions.includes('franchise:engineering:'+key);
-    if(!apiPost||!granted('query'))throw Error('当前身份无权查看本工程');
     const route={...this.entry};
     if(this.nodeId)route.nodeId=this.nodeId;
     if(this.stage)route.stage=this.stage;
@@ -235,7 +236,7 @@ Page({
     const routeReadOnly=!!(this.data.routeNotice||selected.readOnly||expenseId||receiptId);
     const archived=bundle.detail.status==='ARCHIVED'||!!bundle.detail.closure?.archivedAt;
     const engineering=['engineer','project-manager'].includes(apiRole);
-    const writeRole=!routeReadOnly && apiPost.orgType==='store' && engineering && !!userId && granted('write') && (!archived || view==='expenses');
+    const writeRole=!routeReadOnly && apiPost?.orgType==='store' && engineering && !!userId && granted('write') && (!archived || view==='expenses');
     const data=P.recordView(bundle,{view:this.data.view,stage:this.stage,planId:this.planId,nodeId:this.nodeId,
       filter:this.filter,tag:this.tag,
       form:this.data.form,initialized:this.initialized&&!reset,userId,
@@ -354,10 +355,7 @@ Page({
       });
     if(refreshSiteReceipt&&alive())return this.refreshOnline(false);
    }catch(e){
-    if(!alive()){
-      if(!this.__disposed&&!this.__inactive&&paymentRead===this.__paymentRead&&scope!==this.recordScope()&&this.__recordScope===scope)this.onShow();
-      return;
-    }
+    if(!alive())return;
     this.__writeTarget=null;
     if(e.parent&&Hub.notices[e.kind]){
       const url=Hub.fallbackUrl(id,e,this.entry||{});
@@ -371,6 +369,8 @@ Page({
     this.setData({hub:null});
     if(this.__externalProject||view==='documents')EH.clear(this,msg);else this.setData({p:null,node:null,delayHistory:[],handlers:[],delayUrl:'',form:{},fields:[],actions:[],paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,docs:[],fileNames:{},busy:false,error:msg});
     wx.showToast({title:msg,icon:'none'});
+   }finally{
+    if(!this.__disposed&&!this.__inactive&&paymentRead===this.__paymentRead&&scope!==this.recordScope()&&this.__recordScope===scope)this.onShow();
    }
   },
   async performOnline(action,f,node,control){
