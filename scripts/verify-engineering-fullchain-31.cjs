@@ -83,6 +83,7 @@ async function fixture() {
     const postId = auth.currentApiPost()?.postId;
     const reply = (data, code = 0) => setImmediate(() => req.success({ statusCode: 200, data: { code, data, msg: '合成请求拒绝' } }));
     if (method === 'GET') {
+      if (path.endsWith('/engineering/projects/contract-filing')) return reply(postId === engineer.postId);
       if (path === handoverPath) return reply(handover);
       if (path === projectPath) return reply({ ...detail, canReadHandover: postId === engineer.postId });
       if (path === projectPath + '/collections') return reply({ stages, records: [], declarations: [] });

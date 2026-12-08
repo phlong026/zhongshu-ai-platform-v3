@@ -181,9 +181,9 @@ Page({
   if(!settlement&&(d.externalHandover||d.externalVersion||(this.data.docs||[]).some(row=>row.file?.externalHandover&&row.file.assetId===id)))return EH.preview(this,d);if(!id)return;
   const http=require('../../../api/http'),sessionAlive=http.sessionGuard(),postId=http.currentPostId(),epoch=this.__accessEpoch||0;
   // 返回同页会重置 __previewClosed，旧结算请求仍须失效。
-  const settlementEpoch=this.__settlementPreviewEpoch;
+  const settlementEpoch=this.__closeoutVisibilityEpoch;
   const alive=()=>!this.__previewClosed&&sessionAlive()&&String(http.currentPostId())===String(postId)&&(this.__accessEpoch||0)===epoch
-    &&(!settlement||(this.__settlementPreviewEpoch===settlementEpoch&&this.id===project&&String(this.data.p?.settlement?.assetId)===String(id)));
+    &&(!settlement||(this.__closeoutVisibilityEpoch===settlementEpoch&&this.id===project&&String(this.data.p?.settlement?.assetId)===String(id)));
   try{
    const t=settlement
     ?await http.post('/franchise/engineering/'+encodeURIComponent(project)+'/documents/'+encodeURIComponent(id)+'/download-tickets')
@@ -198,7 +198,7 @@ Page({
   }catch(err){if(alive())this.fail((err&&err.msg)||(err&&err.message)||'授权查看失败，请重试');}
  },
  onHide(){
-  this.__settlementPreviewEpoch=(this.__settlementPreviewEpoch||0)+1;
+  this.__closeoutVisibilityEpoch=(this.__closeoutVisibilityEpoch||0)+1;
   this.__inactive=true;const http=require('../../../api/http');if(this.data.view==='start')StartRecord.hide(this,http);if(this.data.view==='node')SiteRecord.hide(this,http);this.__previewClosed=true;this.__externalPreview=null;this.setData({playbackUrl:'',playingCameraId:''});
  },
  onUnload(){this.__disposed=true;const http=require('../../../api/http');if(this.data.view==='start')StartRecord.hide(this,http);if(this.data.view==='node')SiteRecord.hide(this,http);this.__previewClosed=true;this.__externalPreview=null;this.__managerRead=null;this.__managerChoice=null;this.__managerCommand=null;this.detachExpense();},
@@ -212,7 +212,7 @@ Page({
    const alive=()=>scope===this.recordScope()&&current()&&!this.__disposed&&!this.__inactive&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post)&&paymentRead===this.__paymentRead&&(this.__accessEpoch||0)===epoch;
    this.__externalPreview=null;
    this.__writeTarget=null;
-   if(this.data.own&&['prepare','project','start'].includes(view))this.setData({own:false,fields:[],actions:[]});
+   if(this.data.own&&['prepare','project','start','closure'].includes(view))this.setData({own:false,fields:[],actions:[]});
    if(view==='start')StartRecord.enter(this,http);
    if(view==='node')SiteRecord.enter(this,http);
    try{
@@ -245,17 +245,19 @@ Page({
     this.planId=selected.planId||this.planId;this.stage=selected.stage||this.stage;
     if(selected.installmentId)this.installmentId=selected.installmentId;
     const routeReadOnly=!!(this.data.routeNotice||selected.readOnly||expenseId||receiptId);
-    const archived=bundle.detail.status==='ARCHIVED'||!!bundle.detail.closure?.archivedAt;
+    const {status,closure,companyId,managerUserId,assignedEngineerUserId}=bundle.detail;
+    const archived=status==='ARCHIVED'||!!closure?.archivedAt;
     const engineering=['engineer','project-manager'].includes(apiRole);
     const writeCandidate=!routeReadOnly && apiPost?.orgType==='store' && engineering && !!userId && (!archived || view==='expenses');
     let writeRole=writeCandidate&&granted('write');
-    if(['prepare','project','start'].includes(view)||view==='overview'&&bundle.detail.status==='PENDING_START'){
-      const {status,closure,companyId,managerUserId,assignedEngineerUserId}=bundle.detail;
+    const closeout=view==='closure'||view==='overview'&&(status==='READY_DELIVER'||status==='DELIVERED'||!!closure?.deliveredAt);
+    if(closeout||['prepare','project','start'].includes(view)||view==='overview'&&status==='PENDING_START'){
       const inCompany=!!post&&!!apiPost?.orgId&&(companyId==null||String(companyId)===String(apiPost.orgId));
       const assigned=!!apiPost?.userId&&[managerUserId,assignedEngineerUserId].some(owner=>String(owner)===String(apiPost.userId));
-      const phase=view==='overview'||(status!=='DELIVERED'&&!closure?.deliveredAt
+      const phase=closeout||view==='overview'||(status!=='DELIVERED'&&!closure?.deliveredAt
         &&(status==='PENDING_START'||view==='project'&&['IN_PROGRESS','READY_DELIVER'].includes(status)));
-      // posts/mine only projects map permissions. This GET uses the same WRITE check as prepare, plan and start.
+      // The capability GET shares the server WRITE check with prepare, plan, start and closeout.
+      // The detail read already checks tenant and company. The assignee check is still required.
       writeRole=writeCandidate&&inCompany&&assigned&&phase&&await api.projects.supportsContractFiling().then(result=>result===true,error=>{
         if(error?.postInvalid||Number(error?.code)===401)throw error;
         return false;
@@ -423,7 +425,9 @@ Page({
    if(action==='declare'||action==='dunning'||action==='prepare'&&this.data.paymentPlan)return Payments.submit(this,action,f||this.data.form);
    this.__paymentRead=(this.__paymentRead||0)+1;
    const http=require('../../../api/http'),current=http.sessionGuard(),id=this.id,view=this.data.view,post=http.currentPostId(),epoch=this.__accessEpoch||0;
-   const alive=()=>current()&&!this.__disposed&&!this.__inactive&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post)&&(this.__accessEpoch||0)===epoch;
+   const closeoutScope=view==='closure'&&this.recordScope(),visibility=this.__closeoutVisibilityEpoch;
+   const alive=()=>current()&&!this.__disposed&&!this.__inactive&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post)&&(this.__accessEpoch||0)===epoch
+     &&(!closeoutScope||closeoutScope===this.recordScope()&&visibility===this.__closeoutVisibilityEpoch);
    this.setData({busy:true,error:'',nodeGateBlockers:[]});
    // 幂等键复合（Codex R1 P1-2/R2 P1/R3 P1/R4 P1）：按 action 显式选目标字段——节点系（含 material-plan）
    // 绑表单 nodeId、期次系绑 stage、对象系绑各自 ID；未列动作（交付/结算/归档等）一律项目级，不回落活动节点。
