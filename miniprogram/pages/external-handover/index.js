@@ -59,6 +59,8 @@ Page({
     try {
       const result = await api.get(this.commissionId); if (!current()) return;
       checkingReceipt = true;
+      if (this._legacyCustomerId && model.id(result?.customerId) !== this._legacyCustomerId)
+        throw { code: 1099000002, msg: '原移交与当前客户不匹配' };
       const context = model.detail(result, this.commissionId, model.id(post.orgId), post);
       checkingReceipt = false;
       if (this.data.context && context.revision < this.data.context.revision) return this.setData({ loading: false });

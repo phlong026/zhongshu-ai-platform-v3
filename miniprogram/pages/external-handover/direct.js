@@ -38,6 +38,14 @@ module.exports={
     try {
       const value=await api.directGet(this.directId);if (!active()) return;
       const context=direct.detail(value,this.directId,post);
+      if (context.legacyCommissionId) {
+        this._legacyCustomerId=this.directId;
+        this.commissionId=context.legacyCommissionId;
+        this.directId='';
+        this.clearDirect();
+        this.setData({directMode:false});
+        return this.load();
+      }
       const materialVersion=context.businessMaterials?.versionToken;
       const samePreparation=context.canPrepare && previous?.canPrepare;
       const sameRevision=samePreparation && context.revision===previous.revision;

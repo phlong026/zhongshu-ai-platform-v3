@@ -20,6 +20,23 @@ function originalButton(h, source, assetId, groupKey) {
   assert.ok(node, '应直接显示原件按钮 '+[source,groupKey,assetId].filter(Boolean).join('/'));
   return fileEvent({source:node.attrs['data-source'],assetId:node.attrs['data-asset-id'],groupKey:node.attrs['data-group-key']});
 }
+test('签约后的客户入口遇到旧移交单时打开该原单并核对客户',async()=>{
+  const value={...directState(),legacyCommissionId:'91',businessMaterials:null,canSubmit:false};
+  const h=harness({route:{customerId:'42'},kind:'pending',api:{directGet:async()=>value}});
+  await h.open();
+  assert.equal(h.page.data.directMode,false);
+  assert.equal(h.page.data.context.commissionId,'91');
+  assert.equal(h.page.data.context.currentPacket.version,1);
+  assert.equal(h.page.data.context.canSubmit,false);
+  assert.deepEqual(h.calls.map(call=>call.name),['directGet','get']);
+  const wrong=harness({route:{customerId:'42'},kind:'pending',api:{
+    directGet:async()=>value,get:async()=>({...state('pending'),customerId:'43'})
+  }});
+  await wrong.open();
+  assert.equal(wrong.page.data.ready,false);
+  assert.match(wrong.page.data.error,/客户不匹配/);
+  assert.equal(wrong.callsFor('submit').length,0);
+});
 test('退回后缺件展示当前待补清单，仍可补报价和签约；历史保留当时原件',async()=>{
   const original=directState(), archived={...original,version:1,status:'RETURNED',managerUserId:'8',managerName:'王工',decisionNote:'补报价'};
   for (const status of ['READY','RETURNED']) {
@@ -58,11 +75,11 @@ test('缺件时先选择工程对接人；按缺项补录回原页后保留人�
   const picker=h.controls().find(n=>n.attrs?.bindchange==='directPickReceiver');
   const receiverRow=picker?.children.find(node=>node.attrs?.class?.split(' ').includes('direct-receiver'));
   assert.ok(receiverRow, '原生 picker 必须直接包含整行，避免全行伪元素拦截点按');
-  assert.ok(receiverRow.children.some(node=>node.tag==='text' && node.children.some(child=>child.text?.includes('工程对接人'))));
+  assert.ok(receiverRow.children.some(node=>node.tag==='text' && node.children.some(child=>child.text?.includes('工程接收人'))));
   assert.ok(receiverRow.children.some(node=>node.attrs?.class?.includes('zs-select-trigger') && node.children.some(child=>child.text?.includes('请选择'))));
   assert.match(h.page.data.direct.designFiles[0].sourceLabel,/03 户型选择 · 设计二稿/);
   const rendered=h.controls().map(n=>n.text||'').join(' ');
-  assert.ok(rendered.indexOf('工程对接人')<rendered.indexOf('待补资料'));
+  assert.ok(rendered.indexOf('工程接收人')<rendered.indexOf('待补资料'));
   h.page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:1}}); assert.equal(h.page.data.directReceiverId,'8');
   h.page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:2}}); h.page.directInput({detail:{value:'施工前核对边界'}});
   for(const [index,item] of items.entries()){

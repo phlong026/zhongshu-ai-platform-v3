@@ -199,7 +199,8 @@ async function fixture() {
     }
     const other=state.otherProjects?.find(project=>path.endsWith('/'+project.id));
     if(other)return send(0,other);
-    const data=path.endsWith('/projects')?[state.detail]:path.endsWith('/payment-plan')?{paymentPlan:null,needsRefresh:false,contractChanged:false}:
+    if(path.endsWith('/payment-plan')&&state.paymentError)return send(state.paymentError,undefined,'无权查看该工程付款计划');
+    const data=path.endsWith('/projects')?[state.detail]:path.endsWith('/payment-plan')?(state.payment||{paymentPlan:null,needsRefresh:false,contractChanged:false}):
       path.endsWith('/materials/summary')?(state.materials||{plans:[]}):path.endsWith('/collections')?(state.collections||{stages:[],records:[]}):path.endsWith('/settle-summary')?{}:[];
     send(0,data);
   };
@@ -324,7 +325,7 @@ test('从项目列表一次进入主页，再点击记现场直接到原节点�
 test('五个阶段复用四入口，归档查原单且受限岗位只显示查阅动作',async()=>{
   const f=await fixture();
   for(const [status,action,closure] of [
-    ['PENDING_START','填写开工准备与施工计划',{}], ['IN_PROGRESS','记现场',{}], ['READY_DELIVER','登记交付',{}],
+    ['PENDING_START','办理开工',{}], ['IN_PROGRESS','记现场',{}], ['READY_DELIVER','登记交付',{}],
     ['DELIVERED','办理结算',{deliveredAt:'2026-12-04'}], ['ARCHIVED','查看档案',{}]]){
     f.detail={...project,status,closure,...(status==='PENDING_START'?{actualStartAt:null,preparedAt:null}:{})};
     await f.open(Hub.url(id));
@@ -343,6 +344,68 @@ test('五个阶段复用四入口，归档查原单且受限岗位只显示查�
     await f.open(Hub.url(id,'progress',{tab:'site',nodeId:'802',focus:'record'}));
     assert.deepEqual(getCurrentPages().at(-1).data.actions,[]);
   }
+});
+
+test('待开工 CTA 保留权限及原入口，开工准备金额核对期次和版本',async()=>{
+  const f=await fixture();
+  const startDate='2026-12-12', stageId='900719925474099311', stage='INSTALLMENT';
+  f.detail={...project,status:'PENDING_START',preparedAt:null,actualStartAt:null,nodes:[
+    {id:'801',name:'正式开工',status:'PENDING',milestone:'START'},
+    {id:'802',name:'主材确认',status:'PENDING'}
+  ]};
+  f.payment={paymentPlan:{contractId:'51',version:2,totalCents:11286000,stages:[
+    {id:stageId,key:stage,trigger:'BEFORE_START',label:'开工前',amountCents:11286000}
+  ]},preparedVersion:null,needsRefresh:true,contractChanged:false};
+  const balance={stageId,stage,planVersion:2,expectedCents:11286000,confirmedCents:0,remainingCents:11286000,pendingCents:0};
+  f.collections={stages:[balance],records:[{id:'700',stage,amountCents:11286000}]};
+  await f.open(Hub.url(id));
+  let data=getCurrentPages().at(-1).data;
+  assert.equal(data.hub.action.url,Hub.url(id,'prepare'));
+  assert.equal(data.hub.start.scheduleUrl,Hub.url(id,'progress'));
+  assert.equal(data.hub.start.date,'计划开工日待设置');
+  assert.equal(data.paceDone,0);
+  await f.open(data.hub.action.url);
+  data=getCurrentPages().at(-1).data;
+  assert.equal(data.showPlan,true);
+  assert.equal(data.planEditorId,'801');
+  assert.equal(data.form.nodes.length,2);
+  assert.deepEqual([data.prepareFunds.expected,data.prepareFunds.net,data.prepareFunds.balance,data.prepareFunds.pending,data.prepareFunds.stageId],
+    ['¥ 112,860','¥ 0','¥ 112,860','0.00',stageId]);
+  assert.equal(data.actions[0].action,'prepare');
+  assert.match(data.prepareFunds.url,new RegExp('installmentId='+stageId+'$'));
+  f.detail={...f.detail,preparedAt:'2026-12-08',nodes:[{...f.detail.nodes[0],startDate,endDate:startDate},f.detail.nodes[1]]};
+  f.payment={...f.payment,preparedVersion:2,needsRefresh:false};
+  await f.open(Hub.url(id));
+  data=getCurrentPages().at(-1).data;
+  assert.equal(data.hub.action.url,Hub.url(id,'start'));
+  assert.equal(data.hub.start.date,'计划开工 '+startDate);
+  assert.equal(data.hub.start.payment,'开工款待收齐');
+  await f.open(data.hub.action.url);
+  assert.equal(getCurrentPages().at(-1).data.actions.length,0,'历史收款记录不能开启实际开工写入');
+  f.auth.savePosts([{...f.post,permissions:['franchise:engineering:query']}]);
+  f.collections.stages=[{stageId,stage,planVersion:2}];
+  await f.open(Hub.url(id));
+  data=getCurrentPages().at(-1).data;
+  assert.equal(data.hub.action.title,'查看开工要求');
+  await f.open(Hub.url(id,'prepare'));
+  data=getCurrentPages().at(-1).data;
+  assert.deepEqual([data.prepareFunds.expected,data.prepareFunds.net,data.prepareFunds.balance,data.prepareFunds.pending],['—','—','—','—']);
+  assert.match(data.prepareFunds.notice,/待核对/);
+  assert.deepEqual(data.actions,[]);
+  f.collections.stages=[{...balance,planVersion:1}];
+  await f.open(Hub.url(id,'prepare'));
+  assert.equal(getCurrentPages().at(-1).data.prepareFunds.stageId,'');
+  f.payment={paymentPlan:null,needsRefresh:false,contractChanged:false};
+  await f.open(Hub.url(id,'prepare'));
+  assert.equal(getCurrentPages().at(-1).data.prepareFunds.notice,'款项待核对');
+  f.paymentError=403;
+  await f.open(Hub.url(id,'prepare'));
+  data=getCurrentPages().at(-1).data;
+  assert.equal(data.p.id,id);
+  assert.equal(data.form.nodes.length,2);
+  assert.deepEqual(data.actions,[]);
+  assert.match(data.paymentNotice,/仅可查看施工计划/);
+  assert.equal(f.writes.length,0);
 });
 
 test('工程岗地图权限为空时，从工作台的我的项目打开同一工程，只显示查阅入口',async()=>{

@@ -58,7 +58,8 @@ function packet(row, customerId, companyId) {
 }
 function detail(raw, customerId, post) {
   if (!raw || raw.mode!=='DIRECT' || model.id(raw.customerId)!==customerId || !labels[raw.status] ||
-      !Number.isSafeInteger(raw.revision)||raw.revision<0||!Array.isArray(raw.packets)) throw Error('客户移交数据不匹配，请重新打开');
+      !Number.isSafeInteger(raw.revision)||raw.revision<0||!Array.isArray(raw.packets) ||
+      raw.legacyCommissionId!=null&&!model.id(raw.legacyCommissionId)) throw Error('客户移交数据不匹配，请重新打开');
   const companyId = model.id(post.orgId), packets=raw.packets.map(row=>packet(row,customerId,companyId));
   if (new Set(packets.map(row=>row.version)).size!==packets.length) throw Error('移交版本重复');
   const current = raw.currentPacket ? packet(raw.currentPacket,customerId,companyId) : null;
@@ -74,7 +75,8 @@ function detail(raw, customerId, post) {
   const currentFiles = current && !canPrepare ? current : contents(raw,customerId,companyId);
   const missing=Array.isArray(raw.missing)?raw.missing.map(String):[];
   return {...currentFiles, customerId, customerName:String(raw.customerName||'当前客户'),revision:raw.revision,
-    projectId:model.id(raw.projectId), status:raw.status,statusLabel:labels[raw.status],canPrepare,canSubmit,canReplaceReceiver,canDecide:!!canDecide,
+    legacyCommissionId:model.id(raw.legacyCommissionId), projectId:model.id(raw.projectId), status:raw.status,
+    statusLabel:raw.status==='READY'&&canSubmit?'待提交':labels[raw.status],canPrepare,canSubmit,canReplaceReceiver,canDecide:!!canDecide,
     canOpenProject:!!model.id(raw.projectId)&&['engineer','project-manager','boss','owner'].includes(post.roleCode),
     missing,missingItems:missingDetails,current,packets};
 }

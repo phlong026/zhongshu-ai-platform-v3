@@ -49,6 +49,7 @@ page{background:#faf8f4;color:#352f29}.entrust-page{min-height:100vh}.entrust-bo
 .direct-choice {color:#82522e}
 .direct-copy,.direct-label,.direct-file-name,.direct-page .direct-file-link {display:block;white-space:pre-wrap;overflow-wrap:anywhere}
 .direct-label {font-size:25rpx;line-height:38rpx;color:#75675c}
+.direct-file-label {font-size:28rpx;color:#392c23;font-weight:600}
 .direct-page .direct-file-link {width:100%;margin:0;padding:8rpx 0;text-align:left;line-height:40rpx}
 .direct-file-link::after {border:0}
 .direct-note {width:100%;min-height:76rpx;box-sizing:border-box;margin:8rpx 0;padding:8rpx 12rpx}

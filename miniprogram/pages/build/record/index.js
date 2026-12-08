@@ -40,6 +40,7 @@ Page({
   const missingKind=o.view==='material'&&target==='materials'?'material':o.view==='collection'&&target==='payments'?'installment':'';
   const notice=Object.prototype.hasOwnProperty.call(Hub.notices,o.notice)?o.notice:missingKind;
   this.setData({view:Object.prototype.hasOwnProperty.call(titles,target)?target:'overview',missingProject:!this.id,hub:null,
+    showPlan:target==='prepare',
     routeNotice:Hub.notices[notice]||'',projectHomeUrl:Hub.url(this.id,'overview',{tag:o.tag,filter:o.filter})});
  },
  hasWorkspaceSubpage(){return this.data.view==='overview';},
@@ -291,6 +292,11 @@ Page({
       data.form.supplyOptions=options;data.form.supplyId=options[0]?.id||'';data.form.supplyLabel=options[0]?.label||'';
       if(!options.length){data.fields=[];data.actions=data.actions.filter(row=>row.action!=='arrival');}
     }
+    if(view==='prepare'){
+      const starts=data.form.nodes.filter(node=>node.active!==false&&node.milestone==='start');
+      if(!this.initialized&&starts.length===1)data.planEditorId=starts[0].id;
+      data.prepareFunds=Payments.prepareFunds(data,bundle.collections?.stages);
+    }
     this.initialized=true;
     data.collections=(data.collections||[]).map(r=>({...r,canPreviewFile:ledgerRole,url:ledgerRole?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)):''}));
     if(expenseId){
@@ -345,7 +351,7 @@ Page({
     data.writeObject=String(selected.installmentId||selected.supplyId||selected.materialId||selected.planId||selected.nodeId||'');
     if(view==='overview'){
       data.materialBuckets=data.plans?.length?MaterialFlow.materialPlanBuckets(data.plans):[];
-      data.hub=Hub.summary(data);data.engineeringTabs=engineering;
+      data.hub=Hub.summary(data,payment);data.engineeringTabs=engineering;
     }
     data.siteEntry=view==='node'&&this.entry?.focus==='record';
     if(data.siteEntry){
