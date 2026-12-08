@@ -1,0 +1,67 @@
+{
+  "phase": "followup",
+  "month": "2026-11",
+  "projectChoice": {
+    "width": 286.8000183105469,
+    "pickerBottom": 206.8000030517578,
+    "hintTop": 217.60000610351562
+  },
+  "linkReceipt": {
+    "method": "POST",
+    "route": "/admin-api/franchise/finance/workbench/books/:id/project/:id",
+    "code": 0,
+    "accepted": true
+  },
+  "viewport": {
+    "windowWidth": 390,
+    "windowHeight": 844,
+    "pixelRatio": 3,
+    "statusBarHeight": 47
+  },
+  "overview": {
+    "width": 362.3999938964844,
+    "height": 186.40000915527344
+  },
+  "flow": [
+    {
+      "tab": "ledger",
+      "header": 92,
+      "scroll": 28,
+      "keyword": "合成",
+      "direction": "out",
+      "period": "2026-11"
+    },
+    {
+      "tab": "receivables",
+      "header": 92,
+      "scroll": 13.600000381469727,
+      "keyword": "合成",
+      "direction": "out",
+      "period": "2026-11"
+    },
+    {
+      "tab": "payables",
+      "header": 92,
+      "scroll": 13.600000381469727,
+      "keyword": "合成",
+      "direction": "out",
+      "period": "2026-11"
+    },
+    {
+      "tab": "reconcile",
+      "header": 92,
+      "scroll": 28,
+      "keyword": "合成",
+      "direction": "out",
+      "period": "2026-11"
+    },
+    {
+      "tab": "ledger",
+      "header": 92,
+      "scroll": 28,
+      "keyword": "合成",
+      "direction": "out",
+      "period": "2026-11"
+    }
+  ]
+}
