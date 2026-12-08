@@ -12,7 +12,7 @@ async function fixture(role = "engineer") {
   const runtime = await connect({lifecycles:true});
   const auth = require('../miniprogram/api/auth');
   const post = {postId:'91', userId:'7', orgId:'19', orgType:'store', roleCode:role,
-    permissions:['franchise:engineering:query','franchise:engineering:write']};
+    permissions:[]};
   auth.saveLogin({accessToken:'closeout-fixture', userId:'7'});
   auth.savePosts([post]); auth.switchPost(post.postId);
   const detail = {id, name:'林宅', status:'READY_DELIVER', managerUserId:'7', actualStartAt:'2026-11-20',
@@ -30,9 +30,17 @@ async function fixture(role = "engineer") {
       state.ticketRequests.push(req);
       return;
     }
+    if (route.endsWith('/projects/contract-filing')) {
+      state.capabilityReads = (state.capabilityReads || 0) + 1;
+      if (state.holdCapability) return void (state.releaseCapability = () => send(true));
+      if (state.denyCapability) return setImmediate(() => req.success({statusCode:200,data:{code:403,msg:'无写权限'}}));
+      return send(true);
+    }
     if (req.method === 'POST') {
       const action = route.split('/').at(-1);
       state.writes.push({action, body:req.data, key:req.header['Idempotency-Key']});
+      if (state.holdWrite) return void (state.releaseWrite = () => send({}));
+      if (state.rejectWrite) return setImmediate(() => req.success({statusCode:200,data:state.rejectWrite}));
       if (state.timeout) return setImmediate(() => req.fail({errMsg:'request:fail timeout'}));
       if (state.rejectGate) {
         state.stages[0].confirmedCents = 800;
@@ -214,6 +222,106 @@ test('后段旧链接与主页入口都进入同页，并按服务器阶段展�
   const page = await f.open('delivery');
   assert.equal(page.data.closureOpen, 'settlement');
   assert.deepEqual(page.data.actions.map(row => row.action), ['settle']);
+});
+
+test('地图权限为空的同一负责岗点按结算，缺说明和服务端拒绝时停在原页，成功后重进并归档', async () => {
+  const f = await fixture('project-manager');
+  f.detail.status = 'DELIVERED';
+  f.detail.managerUserId = '8';
+  f.detail.assignedEngineerUserId = f.post.userId;
+  f.detail.closure.deliveredAt = '2026-11-25';
+  f.stages[1].confirmedCents = f.stages[1].expectedCents;
+  f.stages[1].remainingCents = 0;
+  const toasts = [];
+  wx.showToast = ({title}) => toasts.push(title);
+  assert.equal((await f.open('overview')).data.hub.action.title, '办理结算');
+  let page = await f.open();
+  const press = async () => (await (await f.screen()).$('.closeout-confirm')).tap();
+  const confirm = async () => {
+    await press();
+    f.modals.shift().success({confirm:true});
+    await flush();
+  };
+  assert.equal(page.data.own, true);
+  await press();
+  assert.equal(page.data.error, '请填写结算确认说明');
+  assert.deepEqual(f.writes, []);
+  page.setData({'form.note':'已复核净实收'});
+  f.rejectWrite = {code:1115000009,msg:'请在交付后确认项目结算'};
+  await confirm();
+  assert.match(page.data.error, /尾段顺序不正确/);
+  assert.equal(page.data.closureOpen, 'settlement');
+  assert.equal(page.data.p.settlement, null);
+  assert.equal(page.data.form.note, '已复核净实收');
+  f.rejectWrite = null;
+  await confirm();
+  assert.equal(toasts.at(-1), '已在线保存');
+  assert.equal(f.writes[0].key, f.writes[1].key);
+  assert.equal(page.data.closureOpen, 'archive');
+  page = await f.open('closure&tab=archive');
+  assert.equal(page.data.p.settlement.note, '已复核净实收');
+  await confirm();
+  page = await f.open('closure&tab=archive');
+  assert.equal(page.data.p.archived, true);
+  assert.equal(page.data.own, false);
+  assert.equal(await (await f.screen()).$('.closeout-confirm'), null);
+  assert.deepEqual(f.writes.map(write => write.action), ['settle','settle','archive']);
+});
+
+test('即使工程读回成功，岗位写授权拒绝、同店非负责人和组织不匹配也都保持只读', async () => {
+  const f = await fixture();
+  f.detail.status = 'DELIVERED';
+  f.detail.closure.deliveredAt = '2026-11-25';
+  f.post.permissions = ['franchise:engineering:write'];
+  f.auth.savePosts([f.post]);
+  f.denyCapability = true;
+  for (const detail of [{}, {managerUserId:'8'}, {managerUserId:'7',companyId:'20'}]) {
+    Object.assign(f.detail,detail);
+    const page = await f.open();
+    assert.equal(page.data.p.delivery.date,'2026-11-25');
+    assert.equal(page.data.own,false);
+    assert.equal(await (await f.screen()).$('.closeout-confirm'),null);
+    await page.performOnline('settle',{note:'越权'});
+    f.denyCapability = false;
+  }
+  assert.equal(f.capabilityReads,1);
+  assert.deepEqual(f.writes,[]);
+});
+
+test('切岗或离开并返回后，旧岗位写资格和旧结算回执不更新可见页面', async () => {
+  const f = await fixture();
+  f.detail.status = 'DELIVERED';
+  f.detail.closure.deliveredAt = '2026-11-25';
+  f.holdCapability = true;
+  let page = await f.open();
+  assert.equal(typeof f.releaseCapability,'function');
+  const finance = {...f.post,postId:'92',roleCode:'finance'};
+  f.auth.savePosts([f.post,finance]);
+  f.auth.switchPost(finance.postId);
+  f.releaseCapability();
+  await flush();
+  assert.equal(page.data.own,false);
+  assert.equal(await (await f.screen()).$('.closeout-confirm'),null);
+
+  f.auth.switchPost(f.post.postId);
+  f.holdCapability = false;
+  page = await f.open();
+  page.setData({'form.note':'合成说明'});
+  f.holdWrite = true;
+  const toasts = [];
+  wx.showToast = ({title}) => toasts.push(title);
+  await (await (await f.screen()).$('.closeout-confirm')).tap();
+  f.modals.shift().success({confirm:true});
+  assert.equal(typeof f.releaseWrite,'function');
+  await away(f);
+  await f.runtime.callWxMethod('navigateBack');
+  await flush();
+  assert.equal(getCurrentPages().at(-1),page);
+  f.releaseWrite();
+  await flush();
+  assert.deepEqual(toasts,[]);
+  assert.equal(page.data.busy,false);
+  assert.equal(page.data.closureOpen,'settlement');
 });
 
 test('开工、节点、材料和净实收缺项定位到当前工程，欠款不能由另一期超收抵销', async () => {
