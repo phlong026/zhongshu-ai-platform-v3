@@ -14,6 +14,32 @@ test('book search and scope filters keep company/project/early books distinct',(
  const books=[{scope:'company',name:'公司日常账',status:'公司日常'},{scope:'project:1',name:'张先生乡墅',status:'PENDING_START'},{scope:'book:2',name:'李先生前期',status:'前期账本'}];
  assert.equal(V.books(books,'张','all')[0].statusText,'待开工');assert.equal(V.books(books,'张','company').length,0);assert.equal(V.books(books,'','book').length,1);
 });
+test('现金、费用和员工结算根据各自原单分类，已接续的前期账不再列为前期',()=>{
+ const entries=V.bookRows([
+  {type:'RECEIPT',id:'71',amount_cents:8100},
+  {type:'PAYABLE',id:'72',amount_cents:2700,status:'进行中',category:'运输'},
+  {type:'PAYMENT',id:'73',payable_id:'72',amount_cents:1100,funding_type:'COMPANY'},
+  {type:'CONFIRMED_ENGINEERING_COST',id:'74',amount_cents:2500,status:'已确认'},
+  {type:'PAYABLE',id:'75',amount_cents:3300,status:'已作废'},
+  {type:'ADVANCE',id:'76',payable_id:'72',amount_cents:1600,funding_type:'EMPLOYEE'},
+  {type:'PAYABLE',id:'77',amount_cents:1600,source_type:'reimbursement',source_ref:'76'},
+  {type:'PAYMENT',id:'78',payable_id:'77',amount_cents:700,source_type:'reimbursement',funding_type:'COMPANY'},
+  {type:'EXPENSE_REFUND',id:'79',amount_cents:200,funding_type:'EMPLOYEE'}
+ ]);
+ const cash=V.filteredRows(entries,'cash'),cost=V.filteredRows(entries,'cost'),employee=V.filteredRows(entries,'employee');
+ assert.deepEqual(cash.map(row=>row.id),['71','73','78']);
+ assert.deepEqual(cost.map(row=>row.id),['72','74']);
+ assert.equal(cash.find(row=>row.id==='73').payable_id,cost[0].id);
+ assert.equal(employee.find(row=>row.id==='77').source_ref,employee.find(row=>row.type==='ADVANCE').id);
+ assert.equal(cash.find(row=>row.id==='78').payable_id,employee.find(row=>row.id==='77').id);
+ const rows=V.books([
+  {scope:'project:82',name:'合成工程',book_id:'81'},
+  {scope:'book:81',name:'合成原前期账',project_id:'82'},
+  {scope:'book:83',name:'合成待接续账'},
+  {scope:'company',name:'公司日常账'}
+ ]);
+ assert.deepEqual(rows.map(row=>row.scope),['project:82','book:83','company']);
+});
 
 test('original design fee route reads only exact version and cannot consume a late response after a post change', async () => {
   const vm=require('node:vm'), fs=require('node:fs');

@@ -4,7 +4,7 @@
 <import src="./finance-home.wxml"/>
 <import src="../../profile/profile.wxml"/>
 <wxs src="./picker.wxs" module="fp"/>
-<view class="fin-page">
+<view class="fin-page" style="--finance-tabs-top:calc({{financeStatusBar||20}}px + 87rpx)">
  <view wx:if="{{paymentNotice}}" class="journey-source"><text>{{paymentNotice}}</text><button wx:if="{{paymentPending}}" disabled="{{!paymentRetry}}" bindtap="retryPendingPayment">核验原单并重试</button></view>
 
  <block wx:if="{{view==='design-fees'}}">
@@ -31,8 +31,8 @@
  <block wx:if="{{ready}}">
  <template wx:if="{{refundVoidable&&!registerType&&!wbForm&&!bookEntryDetail&&!journeyResult&&!journeyDeclaration&&!designReceiptForm}}" is="refundCorrectionQueue" data="{{items:platformFinance.refundCorrections}}"/>
  <block wx:if="{{(journeyEnabled||journeyDeclaration)&&!designReceiptForm}}"><include src="./journey.wxml"/></block><block wx:else>
-  <template wx:if="{{platformApiMode&&!projectLedgerReadOnly}}" is="workbench" data="{{view,registerType,bookScope,canLinkBook,bookLoading,bookError,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookName,bookNet,bookCost,bookAccounting,bookAccountingUrl,bookFlowTab,bookEntryDetail,bookCollectionUrl,bookMaterialsUrl,bookExpensesUrl,workbenchError,reimbursementRows,wbForm,wbBusy,paymentPending,wbError,expenseReview,workbenchBooks,collectionDeclarations,financialStages,allocationReceipts,allocationReceiptsLoading,allocationReceiptsError,allocationReceiptHint,workbenchStaff}}"/>
-  <template wx:if="{{platformApiMode&&view==='projects'&&!wbForm}}" is="projectBooks" data="{{keyword,bookListTab,financeProjects,financeProjectLoading,financeProjectError}}"/>
+  <template wx:if="{{platformApiMode&&!projectLedgerReadOnly}}" is="workbench" data="{{view,registerType,bookScope,canLinkBook,bookLoading,bookError,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookEmployeeDetailsMissing,bookEmployeeFactsLoading,bookName,bookNet,bookCost,bookAccounting,bookAccountingUrl,bookFlowTab,bookEntryDetail,bookCollectionUrl,bookMaterialsUrl,bookExpensesUrl,workbenchError,reimbursementRows,wbForm,wbBusy,paymentPending,wbError,expenseReview,workbenchBooks,collectionDeclarations,financialStages,allocationReceipts,allocationReceiptsLoading,allocationReceiptsError,allocationReceiptHint,workbenchStaff}}"/>
+  <template wx:if="{{platformApiMode&&view==='projects'&&!wbForm}}" is="projectBooks" data="{{keyword,bookListTab,financeProjects,financeProjectLoading,financeProjectReady,financeProjectError}}"/>
   <view wx:if="{{platformApiMode&&view==='flows'&&!registerType&&!wbForm&&!designReceiptForm}}" class="fin-card">
    <view class="fin-heading"><text class="fin-title">设计费 · 门店付款 / 平台核收</text><button class="fin-text" bindtap="loadDesignFees">{{designFeeStatus==='loading'?'更新中…':designFeeError?'更新失败，重试':'刷新'}}</button></view>
    <text class="fin-muted">按原委托版本和期次登记线下实付，不发起转账。</text>

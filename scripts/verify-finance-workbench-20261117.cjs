@@ -34,6 +34,34 @@ test('same-query finance refresh keeps the full visible ledger and reconciliatio
  const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children)]);assert(flat(rendered).filter(n=>n.attrs&&n.attrs.class==='fin-flow-row').length>=200);
  h.release(start);await tick();assert.equal(h.page.data.platformLedger.length,200);assert.equal(h.page.data.ledgerPage,2);
 });
+test('收支四个标签共享同一读取批次，切回流水保留原月份、范围和筛选',async()=>{
+ const h=refreshHarness();
+ h.state.post.orgType='store';
+ h.state.hold=true;
+ h.page.onShow();
+ h.page.setData({keyword:'合成运费',journeyDirection:'out',flowScope:'all'});
+ h.page.loadPlatformFinance();
+ const start=h.requests.length;
+ const closing=[];
+ h.page.loadMonthClosing=()=>{
+   closing.push(h.page.data.selectedMonth);
+   h.page.setData({monthClosing:{status:'loading',period:h.page.data.selectedMonth}});
+ };
+ for(const tab of ['receivables','payables','reconcile','ledger','reconcile','ledger']){
+   h.page.segment({currentTarget:{dataset:{tab}}});
+   assert.equal(h.page.data.flowTab,tab);
+ }
+ assert.equal(h.page.data.keyword,'合成运费');
+ assert.equal(h.page.data.journeyDirection,'out');
+ assert.equal(h.page.data.flowScope,'all');
+ assert.equal(h.page.data.selectedMonth,'2026-11');
+ assert.deepEqual(closing,['2026-11']);
+ h.page.loadPlatformFinance();
+ assert.equal(h.requests.length,start);
+ h.release(0);await tick();
+ assert.equal(h.page.data.flowTab,'ledger');
+ assert.equal(h.page.data.platformFinance.month,'2026-11');
+});
 test('ordinary finance and reconciliation failures retain the last figures and retry without a loading replacement',async()=>{
  const h=refreshHarness();h.page.onShow();await tick();const amount=h.page.data.platformFinance.metrics.received,net=h.page.data.reconciliation.netText;
  h.state.hold=true;const start=h.requests.length;h.page.loadPlatformFinance();

@@ -42,9 +42,11 @@ module.exports=function(page,api){
   if(type==='fin_payable'){
    this.__messageSourceOpened=true;
    if(o.fromCashLedger==='1'&&o.assign==='1'){
-    const original=(this.data.journeyPayables||[]).find(row=>row.id===id&&row.canAssign);
+    const original=(this.data.journeyPayables||[]).find(row=>row.id===id&&row.canAssign&&
+     !(row.projectId||row.project_id||row.bookId||row.book_id));
     if(original)return this.assignPayableBook(event);
-    return this.setData({workbenchError:'这笔费用的归属需按上游原单核对，当前没有手工归属入口'});
+    const message='当前原单没有补归属操作。请核对最新归属，工程费用和采购请从上游原单办理。';
+    return this.setData({cashAssignmentNotice:message,workbenchError:message});
    }
    const employee=(this.data.journeyReimbursements||[]).find(r=>String(r.id)===id);
    if(employee&&employee.remaining!==0)return employee.remaining<0?this.recoverEmployee(event):this.reimburseEmployee(event);
@@ -236,7 +238,7 @@ module.exports=function(page,api){
   this.setData({journeyDeclaration:null,journeyResult:{title:labels[type],amount:V.money(PF.toCents(form.amount)),name:form.name||form.payableIdLabel||form.receiptIdLabel||form.paymentIdLabel||'',scope:form.scope||'',scopeLabel:form.scopeLabel||'公司收支流水',id:id?String(id):'',key:(type==='receipt'||type==='recovery'?'r-':type==='payment'||type==='expense'?'p-':'f-')+id,employee:form.fundingType==='EMPLOYEE'}});
  };
  page.viewJourneyResult=function(){const r=this.data.journeyResult;if(!r)return;const row=(this.__journeyCash||[]).find(x=>x.key===r.key);if(row){this.setData({bookEntryDetail:row});return;}if(r.scope&&!r.scope.startsWith('contract:')){this.options={...this.options,bookScope:r.scope};this.__entryOrigin=null;this.setData({journeyResult:null,view:'book',bookScope:r.scope,title:'项目账本'});return this.loadBookLedger();}this.setData({journeyResult:null,view:'flows',flowTab:'ledger',title:'收支流水'});this.refreshJourney();};
- page.showBookCalculation=function(){wx.showModal({title:'账目口径',content:'收支结余＝公司累计收款＋支出退回－累计付款－客户退款。项目费用包括已登记的待付费用和员工垫付；报销只结清员工往来，不重复计入项目费用。',showCancel:false});};
+ page.showBookCalculation=function(){wx.showModal({title:'账目口径',content:'现金结余＝累计收款＋退回公司支出－累计付款－客户退款。费用取有效应付及已确认、尚未挂应付的工程费用。实际报销计入公司付款，员工往来单列。',showCancel:false});};
  const submit=page.submitRegister,submitEntry=page.submitWorkbench;
  page.journeyInvalid=function(field,message,manual){this.setData({journeyErrorField:field,[manual?'wbError':'registerError']:message});wx.pageScrollTo({selector:'#jf-'+field,duration:200});};
  page.submitJourneyRegister=async function(){

@@ -6,7 +6,7 @@
   </view>
 </template>
 <view class="owner-page">
-  <owner-header title="月度资金及归属" back/>
+  <owner-header title="月度资金及待补归属" back/>
   <view class="owner-content">
     <view class="owner-period"><text class="owner-muted">金额单位　元</text><picker mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker></view>
     <view wx:if="{{accessError}}" class="owner-error"><text>{{accessError}}</text><button class="owner-link" bindtap="reload">重新加载</button></view>
@@ -22,7 +22,8 @@
         <view class="owner-card">
           <view class="owner-heading"><text>所选月资金归属</text><button class="owner-link" data-key="ALL" bindtap="group">全部明细 ›</button></view>
           <view wx:for="{{overview.groups}}" wx:key="key" class="cash-group">
-            <view class="owner-heading"><text>{{item.label}}</text><text class="owner-muted">{{item.kind}}</text></view>
+            <view class="owner-heading"><text>{{item.label}}</text><text wx:if="{{item.label!==item.kind}}" class="owner-muted">{{item.kind}}</text></view>
+            <text wx:if="{{item.type==='UNASSIGNED'}}" class="owner-muted">按明细核对归属。财务可从原应付补充手工费用归属，工程应付按工程原单办理。</text>
             <template is="amounts" data="{{metrics:item.metrics}}"/>
             <view class="cash-actions">
               <button class="owner-link" data-key="{{item.key}}" bindtap="group">{{groupKey===item.key?'已选同月明细':'查看同月明细'}} ›</button>
@@ -54,7 +55,7 @@
             <view class="cash-actions">
               <button wx:if="{{item.originalUrl}}" class="owner-link" data-action="originalUrl" bindtap="openSource">财务原单 ›</button>
               <button wx:if="{{item.contractUrl}}" class="owner-link" data-action="contractUrl" bindtap="openSource">合同约定 ›</button>
-              <button wx:if="{{item.assignmentUrl}}" class="owner-link" data-action="assignmentUrl" bindtap="openSource">核对费用归属 ›</button>
+              <button wx:if="{{item.assignmentUrl}}" class="owner-link" data-action="assignmentUrl" bindtap="openSource">核对原应付归属 ›</button>
               <button wx:if="{{item.collectionUrl}}" class="owner-link" data-action="collectionUrl" bindtap="openSource">工程收款原单 ›</button>
               <button wx:if="{{item.voucherId}}" class="owner-link" bindtap="voucher">查看凭据 ›</button>
               <button class="owner-link" bindtap="loadRevisions" disabled="{{revisionLoading}}">{{revisionLoading?'正在核对原单…':item.revisionVersion?'查看收款修订 V'+item.revisionVersion+' ›':'核对原单 ›'}}</button>

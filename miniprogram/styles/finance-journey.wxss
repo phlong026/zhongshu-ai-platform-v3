@@ -9,3 +9,4 @@
 .journey input.journey-amount-input{height:94rpx;line-height:94rpx}
 .journey-row.journey-amount-end{justify-content:flex-end}
 .journey-row .journey-source-reference{min-width:0;max-width:70%;text-align:right;overflow-wrap:anywhere;word-break:break-all}
+.journey .journey-flow-period{justify-content:space-between;min-height:56rpx;margin:4rpx 0 0}

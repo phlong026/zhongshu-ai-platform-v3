@@ -66,8 +66,9 @@ function entry(row, period, roleCode) {
     projectId, contractId, stageId, payableId, bookId, sourceId, refundOrigin,
     refundOriginLabel: receiptId ? '原收款单' : '原付款单',
     voucherId: id(row.voucherFileId), originalUrl, allocationText: allocation[row.allocationKind] || '',
-    assignmentUrl: role === 'finance' && payableId && row.groupKey === 'unassigned'
-      ? '/pages/admin/finance-desk/index?view=flows&tab=payables&fromCashLedger=1&assign=1&messageType=fin_payable&messageObject=' + payableId : '',
+    assignmentUrl: ['finance', 'finance-lead'].includes(roleCode) && payableId && row.groupKey === 'unassigned'
+      && ['PAYMENT', 'EXPENSE_REFUND'].includes(row.type) && !row.sourceRef
+      ? '/pages/admin/finance-desk/index?view=flows&tab=payables&fromCashLedger=1&assign=1&messageType=fin_payable&messageObject=' + payableId + '&month=' + period : '',
     revisionVersion: Number.isSafeInteger(Number(row.receiptRevisionVersion)) && Number(row.receiptRevisionVersion) > 0 ? String(row.receiptRevisionVersion) : '',
     collectionUrl: projectId && row.sourceType === 'engineering_collection' && sourceId
       ? '/pages/build/record/index?id=' + projectId + '&view=payments&receiptId=' + sourceId : '',

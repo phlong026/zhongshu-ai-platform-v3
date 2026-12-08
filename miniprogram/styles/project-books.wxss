@@ -31,3 +31,28 @@
 .fin-page .book-transactions{padding-top:0}
 
 .fin-page .book-entry-actions.book-entry-actions-standalone{margin-bottom:18rpx}
+
+.fin-page .book-tabs-sticky{position:sticky;top:var(--finance-tabs-top);z-index:8;background:var(--zs-bg);margin-bottom:0}
+.fin-page .book-transactions.book-tab-body{overflow:visible}
+.fin-page .book-transactions>.book-tabs-sticky{background:var(--zs-card)}
+.book-tab-body{min-height:calc(100vh - var(--finance-tabs-top) - 276rpx - env(safe-area-inset-bottom))}
+.book-tab-note{display:block;padding:8rpx 0;color:var(--zs-text-3);font-size:var(--zs-font-meta);line-height:36rpx}
+.book-detail-heading.book-title-row{margin:0 0 12rpx;gap:12rpx}
+.book-title-row .book-page-title{font-size:var(--zs-font-title);line-height:44rpx}
+.book-overview.book-overview-compact{padding:12rpx var(--zs-space-card) 0}
+.book-overview-compact .book-balance{font-size:var(--zs-font-metric);line-height:1.15;padding:0 0 12rpx}
+.book-overview-compact .book-balance-label,.book-overview-compact .book-metric-label{font-size:var(--zs-font-meta);line-height:36rpx}
+.book-overview-compact .book-metrics{column-gap:16rpx;padding:0}
+.book-overview-compact .book-metric{padding:8rpx 0}
+.book-overview-compact .book-metric-value{margin-top:0;font-size:var(--zs-font-body);line-height:40rpx}
+.book-overview-compact .book-cost-total{padding:8rpx 0;font-size:var(--zs-font-meta);line-height:36rpx}
+.book-source{margin-bottom:12rpx}
+.book-source>text{display:block}
+.book-source .fin-title{margin-bottom:4rpx}
+.book-source .book-source-search{margin:12rpx 0;height:72rpx}
+.book-source-selected{color:var(--zs-brand);font-size:var(--zs-font-meta);line-height:36rpx}
+.book-source-results{border:1rpx solid var(--zs-line);border-radius:12rpx}
+.fin-page .book-source-option{display:flex;align-items:center;justify-content:space-between;gap:12rpx;width:100%;height:72rpx;padding:0 16rpx;border-bottom:1rpx solid var(--zs-line);font-size:var(--zs-font-body)}
+.book-source-option>text:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.book-source-option>text+text{flex-shrink:0;font-size:var(--zs-font-meta)}
+.fin-page .book-source-option.selected{color:var(--zs-brand);background:var(--zs-champagne-soft)}
