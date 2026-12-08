@@ -43,4 +43,24 @@
 - 公司日常账列表保留一行名称。局部样式迁移后，公司账总览仍为 186.4 CSS px，四签栏位五次测量均为 92 CSS px，关键词、流向和月份保留，回流水恢复 28 px。[公司日常账调整前](after/12-company.png) · [调整后](followup/12-company.png) · [总览](followup/09-company-summary.png) · [最终流水画面](followup/08-ledger.png)
 - 2026-12-08 19:42:44 +08:00 关闭补验项目与服务。20770 和 20771 均无监听，IDE 43110 保留。与截至 `b351aa6c243543ac38abc0ecce6a4a66aae25336` 的主线试合并通过包体检查，主包余量 131,620 字节。[补验测量与回执](followup/observations.json) · [脱敏请求](followup/requests.json)
 
+## 独立评审返修
+
+同一份独立复现脚本对照了主线 `f8ac20313540c910061e295c6838257aceda92a7`、原送审头 `f06d00869ee5a0a4ec0d22197b92a70bac5233d4` 和修复版。CI 固定 Java `49ec4ff6c47d66dc3dde83c6e63bc05724d31818`。
+
+| 版本 | 切到流水并离页，原对账回执返回 | 回到对账 |
+| --- | --- | --- |
+| 主线 | 旧读取失效，仍有加载显示 | 第 2 次读取同月，进入 `ready` |
+| 原候选 | 旧读取失效，仍有加载显示 | 请求数为 1，无在途请求，停在 `loading`。手动重试才恢复 |
+| 修复版 | 旧读取失效，仍有加载显示 | 第 2 次读取同月，自动进入 `ready` |
+
+切签时将尚在加载态的对账交给原读取方法。该方法复用同岗位、同月的健康在途请求，以请求和岗位守卫拦住迟到回执。已加载快照仍可复用。回归覆盖旧回执在隐藏时返回或在新回执后返回、重复切签、岗位与月份隔离、失败重试、筛选与滚动位置，以及账本切签。[独立复现脚本](review89/repro-reconcile-after-hide.cjs) · [主线](review89/baseline-rerun.json) · [原候选](review89/candidate-rerun.json) · [修复版](review89/fixed-rerun.json)
+
+从仓库根目录运行脚本，修复版无需点重试即可通过。
+
+```powershell
+node docs/evidence/mini-finance-ledger-70/review89/repro-reconcile-after-hide.cjs (Get-Location).Path fixed
+```
+
+定点原生复验可让隔离夹具延迟同月第一条对账响应，先在流水设定月份、关键词和流向，再打开对账、切回流水并离页。令旧响应在隐藏期间返回，重进后点对账，核对自动发出第 2 次读取并展示新回执。可再延迟旧响应至新回执之后，并核对回流水时关键词、流向和原滚动位置。返修本轮完成了非桌面复验，原生截图仍使用上述原始测量的提交。
+
 来源与接续契约见 [Java #403](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/403) 和 [小程序 #404](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/404)。本轮后端基线见 [Backend CI](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/runs/47945898967)。

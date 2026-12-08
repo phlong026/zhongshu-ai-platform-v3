@@ -1,0 +1,41 @@
+{
+  "mode": "fixed",
+  "first": {
+    "label": "first tab click before delayed response",
+    "flowTab": "reconcile",
+    "status": "loading",
+    "requests": [
+      "2026-11"
+    ],
+    "activeFlight": true
+  },
+  "returned": {
+    "label": "return to ledger after old request invalidated",
+    "flowTab": "ledger",
+    "status": "loading",
+    "requests": [
+      "2026-11"
+    ],
+    "activeFlight": false
+  },
+  "reopened": {
+    "label": "second tab click",
+    "flowTab": "reconcile",
+    "status": "ready",
+    "requests": [
+      "2026-11",
+      "2026-11"
+    ],
+    "activeFlight": false
+  },
+  "final": {
+    "label": "after explicit retry if needed",
+    "flowTab": "reconcile",
+    "status": "ready",
+    "requests": [
+      "2026-11",
+      "2026-11"
+    ],
+    "activeFlight": false
+  }
+}

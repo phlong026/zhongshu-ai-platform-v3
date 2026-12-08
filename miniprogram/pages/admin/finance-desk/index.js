@@ -227,7 +227,8 @@ Page({
   if(tab===this.data.flowTab||!['ledger','receivables','payables','reconcile'].includes(tab))return;
   if(this.data.journeyEnabled){
    this.setData({flowTab:tab});
-   if(tab==='reconcile'&&!this.data.monthClosing)return this.loadMonthClosing();
+   const closing=this.data.monthClosing;
+   if(tab==='reconcile'&&(!closing||closing.status==='loading'))return this.loadMonthClosing();
    return;
   }
   this.setData({flowTab:tab,flowScope:'period',keyword:'',category:'全部类别',statusFilter:'全部状态',filter:'all',due:''});this.refresh();
