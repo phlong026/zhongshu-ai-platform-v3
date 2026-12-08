@@ -9,7 +9,7 @@
       <input class="eng-search" type="text" confirm-type="search" placeholder="搜索工程或材料" value="{{materialKeyword}}" bindconfirm="searchMaterials"/>
       <button wx:if="{{materialProjectFilter}}" class="eng-link" bindtap="clearMaterialFilter">{{materialProjectFilter}}工程 · 清除筛选</button>
       <view class="eng-section material-states">
-        <button wx:for="{{materialTabs}}" wx:key="key" class="eng-outline {{materialState===item.key?'material-state-active':''}}" data-state="{{item.key}}" bindtap="selectMaterialState">{{item.label}} {{item.count}}</button>
+        <button wx:for="{{materialTabs}}" wx:key="key" class="eng-outline {{materialState===item.key?'material-state-active':''}}" data-state="{{item.key}}" bindtap="selectMaterialState">{{item.label}}{{materialPage?' '+item.count:''}}</button>
       </view>
       <text wx:if="{{materialState==='pending'}}" class="eng-muted">按节点计划开工日排序。预计到货仅供工程安排参考。</text>
       <button wx:for="{{materialRows}}" wx:key="supplyId" class="eng-section eng-row material-supply" data-id="{{item.supplyId}}" bindtap="openMaterial">
@@ -22,9 +22,9 @@
         </view>
         <text class="eng-link">查看 ›</text>
       </button>
-      <view wx:if="{{materialError}}" class="eng-empty"><text class="eng-error">{{materialError}}</text><button class="eng-outline" bindtap="loadMaterials">重试</button></view>
+      <view wx:if="{{materialError}}" class="eng-empty"><text class="eng-error">{{materialError}}</text><button class="eng-outline" bindtap="retryMaterials">重试</button></view>
       <view wx:elif="{{materialLoading}}" class="eng-empty"><text>正在加载材料…</text></view>
-      <view wx:elif="{{!materialRows.length}}" class="eng-empty"><text>当前状态暂无材料</text></view>
+      <view wx:elif="{{materialPage&&!materialRows.length}}" class="eng-empty"><text>当前状态暂无材料</text></view>
       <view wx:elif="{{materialFirstPageOnly}}" class="eng-empty material-first-page">
         <text>旧版材料接口仅显示前 20 项，可搜索缩小范围。</text>
         <button class="eng-outline" bindtap="loadMaterials">刷新</button>
