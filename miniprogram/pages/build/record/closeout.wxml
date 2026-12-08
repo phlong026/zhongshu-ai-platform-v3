@@ -1,3 +1,4 @@
+<import src="./record-fields.wxml"/>
 <block wx:if="{{view==='closure'}}">
  <view wx:for="{{closure.steps}}" wx:key="key" wx:for-item="step" class="eng-section closeout-step">
   <button class="record-disclosure closeout-stage" data-step="{{step.key}}" bindtap="toggleCloseout"

@@ -57,8 +57,10 @@ assert.strictEqual(format.index(['现代简约', '新中式'], '新中式'), 1);
 assert.strictEqual(format.index(['现代简约', '新中式'], '已下线风格'), 0);
 
 const recordWxml = read('miniprogram/pages/build/record/index.wxml');
+const recordFieldsWxml = read('miniprogram/pages/build/record/record-fields.wxml');
 for (const value of ['delayOwnerIndex', 'supplyIndex', 'qualityIndex', 'purposeIndex', 'managerTransferIndex']) {
-  assert(recordWxml.includes(`value="{{${value}}}"`), `工程记录选择器缺少 ${value}`);
+  const binding = `value="{{${value}}}"`;
+  assert(recordWxml.includes(binding) || recordFieldsWxml.includes(binding), `工程记录选择器缺少 ${value}`);
 }
 assert(/mode="date"\s+value="{{form\.nodeStartDate}}"\s+data-key="nodeStartDate"/.test(recordWxml),
   '节点实际开始须绑定独立日期，避免覆盖节点完成日期');

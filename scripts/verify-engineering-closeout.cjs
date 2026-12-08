@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {connect} = require('./role-page-runtime.cjs');
+const {join} = require('node:path');
+const {connect, render} = require('./role-page-runtime.cjs');
 
 const id = '9007199254740993';
 const path = '/pages/build/record/index?id=' + id;
@@ -236,6 +237,11 @@ test('地图权限为空的同一负责岗点按结算，缺说明和服务端�
   wx.showToast = ({title}) => toasts.push(title);
   assert.equal((await f.open('overview')).data.hub.action.title, '办理结算');
   let page = await f.open();
+  // An included WXML file must import the templates it calls.
+  const form = render(join(__dirname,'../miniprogram/pages/build/record/closeout.wxml'),page.data);
+  const markup = JSON.stringify(form,(key,value)=>key==='parent'?undefined:value);
+  assert.match(markup, /"tag":"picker","attrs":\{"mode":"date"/);
+  assert.match(markup, /"tag":"textarea","attrs":\{[^}]*"data-key":"note"/);
   const press = async () => (await (await f.screen()).$('.closeout-confirm')).tap();
   const confirm = async () => {
     await press();
