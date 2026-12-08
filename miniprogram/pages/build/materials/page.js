@@ -1,5 +1,4 @@
 const http = require('../../../api/http');
-const auth = require('../../../api/auth');
 const P = require('../../../utils/platform-engineering');
 const { materialReceiptText, materialTermsMissingText, materialBuckets:tabs } = require('../material-flow/entry');
 const Hub = require('../project-home');
@@ -11,10 +10,14 @@ const refreshLimit = 2;
 const empty = { materialRows:[], materialPage:0, materialMore:false, materialFirstPageOnly:false, materialPageUnavailable:false };
 const projectStatuses = {'在建':'IN_PROGRESS', '待开工':'PENDING_START', '待交付':'READY_DELIVER',
   '已交付':'DELIVERED', '已归档':'ARCHIVED', '待接收':'PENDING_ACCEPT'};
-const canRead = () => {
-  const post = http.token() && auth.currentApiPost();
-  return post && (!Array.isArray(post.permissions) || post.permissions.includes('franchise:engineering:query'));
-};
+const loginRequired = '请先登录后查看工程材料';
+const readDenied = error => error?.postInvalid || [error?.code, error?.statusCode]
+  .some(code => [401, 403, 1103000002].includes(Number(code)));
+const validCounts = counts => tabs().every(({key}) => {
+  const value = counts?.[key];
+  return (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value)))
+    && Number.isSafeInteger(Number(value)) && Number(value) >= 0;
+});
 
 module.exports = {
   data: { ...empty, materialState:'pending', materialTabs:tabs(),
@@ -23,10 +26,6 @@ module.exports = {
     this.stopMaterialRead();
     this.__materialRevision = '';
     this.setData({ ...module.exports.data });
-  },
-  denyMaterials() {
-    this.clearMaterials();
-    this.setData({ materialError:'当前岗位无权查看工程材料' });
   },
   stopMaterialRead() {
     this.__materialRequest = null;
@@ -63,7 +62,7 @@ module.exports = {
     this.setData({ ...empty, materialTabs:tabs(), materialError:'' });
   },
   showMaterialPanel() {
-    if (!canRead() || (!this.data.materialLoading && (!this.data.materialPage || this.__materialsNeedRefresh))) return this.loadMaterials();
+    if (!this.data.materialLoading && (!this.data.materialPage || this.__materialsNeedRefresh)) return this.loadMaterials();
   },
   moreMaterials() {
     if (this.data.materialMore && !this.data.materialLoading) return this.loadMaterials(true);
@@ -72,12 +71,22 @@ module.exports = {
     append = append === true;
     if (this.data.workspaceView !== 'materials') return;
     this.syncWorkspaceScope();
-    if (!canRead()) return this.denyMaterials();
+    if (!http.token()) {
+      this.clearMaterials();
+      this.setData({ materialError:loginRequired });
+      return;
+    }
+    // posts/mine projects map capabilities. The material endpoint authorizes its own reads.
     const request = {};
     this.__materialRequest = request;
-    const identity = scope(), sessionAlive = http.sessionGuard();
-    const alive = () => this.__materialRequest === request && this.__workspaceVisible
-      && this.data.workspaceView === 'materials' && sessionAlive() && scope() === identity && canRead();
+    const identity = scope();
+    const alive = () => {
+      if (this.__materialRequest !== request || !this.__workspaceVisible || this.data.workspaceView !== 'materials') return false;
+      if (scope() === identity && http.token()) return true;
+      this.syncWorkspaceScope();
+      this.setData({materialError:http.token() ? '工作身份已变化，请重新加载材料' : loginRequired});
+      return false;
+    };
     const { materialPage, materialState, materialKeyword, materialProjectFilter } = this.data;
     const currentRevision = materialPage ? this.__materialRevision : '';
     let first = append ? materialPage + 1 : 1;
@@ -91,14 +100,8 @@ module.exports = {
         for (let page = first; page <= last; page++) {
           const result = await http.get('/franchise/engineering/materials/page', { state:materialState, page, pageSize,
             projectStatus:projectStatuses[materialProjectFilter], keyword:materialKeyword }, {includeHttpStatus:true});
-          if (!alive()) {
-            if (this.__materialRequest === request && this.__workspaceVisible) {
-              if (canRead()) this.syncWorkspaceScope();
-              else this.denyMaterials();
-            }
-            return;
-          }
-          if (!Array.isArray(result?.items) || !result.counts) throw Error('未收到材料状态清单');
+          if (!alive()) return;
+          if (!Array.isArray(result?.items) || !validCounts(result.counts)) throw Error('未收到材料状态清单');
           const nextRevision = typeof result.revision === 'string' ? result.revision : '';
           if (page > 1 && (!nextRevision || nextRevision !== revision)) break;
           if (!attempt && page === 1 && currentRevision) {
@@ -138,11 +141,10 @@ module.exports = {
       }
       throw Error('材料清单正在变化，请重试');
     } catch (error) {
-      if (this.__materialRequest !== request || !this.__workspaceVisible) return;
-      if (scope() !== identity) return this.syncWorkspaceScope();
-      if (!canRead() || error?.postInvalid || [401,403,1103000002].includes(Number(error?.code ?? error?.statusCode))) {
+      if (!alive()) return;
+      if (readDenied(error)) {
         this.clearMaterials();
-      } else if (error?.statusCode === 404 && sessionAlive() && this.data.workspaceView === 'materials') {
+      } else if (error?.statusCode === 404) {
         this.resetMaterialRows();
         this.setData({materialPageUnavailable:true});
         return;
@@ -155,14 +157,15 @@ module.exports = {
   openProjectsForMaterials() {
     this.syncWorkspaceScope();
     if (!this.__workspaceVisible || this.data.workspaceView !== 'materials'
-      || !this.data.materialPageUnavailable || !canRead()) return;
+      || !this.data.materialPageUnavailable || !http.token()) return;
     if (!this.switchWorkspaceTab({key:'projects'})) {
       require('../../../utils/page-navigation').open('/pages/build/projects/index?view=projects');
     }
   },
   openMaterial(e) {
     this.syncWorkspaceScope();
-    if (!canRead()) return this.loadMaterials();
+    if (!this.__workspaceVisible || this.data.workspaceView !== 'materials') return;
+    if (!http.token()) return this.loadMaterials();
     const row = this.data.materialRows.find(item => item.supplyId === e.currentTarget.dataset.id);
     if (row) require('../../../utils/page-navigation').open(row.url);
   }

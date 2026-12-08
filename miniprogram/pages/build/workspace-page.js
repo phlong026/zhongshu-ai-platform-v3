@@ -64,7 +64,10 @@ module.exports=initial=>({
  switchWorkspaceTab(tab){
   this.syncWorkspaceScope();
   if(!engineering()||!['engineering','projects','materials'].includes(tab.key))return false;
-  if(tab.key!=='materials')this.stopMaterialRead();
+  if(tab.key!=='materials'){
+   if(this.data.workspaceView==='materials')this.__materialsNeedRefresh=true;
+   this.stopMaterialRead();
+  }
   if(tab.key==='engineering'){
    this.setData({workspaceView:'home',view:'home',homeMounted:true,navigationIndex:2});
    if(!this.__homeVisited){this.__homeVisited=true;this.showHome();}
