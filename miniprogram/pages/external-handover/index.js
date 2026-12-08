@@ -54,10 +54,13 @@ Page({
     if (this.data.busy || this.data.uploading || this.data.uncertain) return;
     const request = this._read = { scope: currentScope };
     const current = () => this._visible && this._read === request && this.alive(request.scope);
+    let checkingReceipt = false;
     this._preview = null; this.setData({ loading: true, error: '' });
     try {
       const result = await api.get(this.commissionId); if (!current()) return;
+      checkingReceipt = true;
       const context = model.detail(result, this.commissionId, model.id(post.orgId), post);
+      checkingReceipt = false;
       if (this.data.context && context.revision < this.data.context.revision) return this.setData({ loading: false });
       let source = null, receivers = [], receiverError = '';
       if (context.canSubmit) {
@@ -78,7 +81,9 @@ Page({
       if (!current()) return;
       if (revoked(error)) return this.clear(message(error));
       if (Number(error?.code) === 1099000002) return this.clear(message(error));
-      this.setData({ loading: false, conflict: !!this.data.ready, error: message(error) });
+      const previous = this.data.context;
+      const projectEntry = checkingReceipt && previous?.canOpenProject ? { context: { ...previous, canOpenProject: false } } : {};
+      this.setData({ ...projectEntry, loading: false, conflict: !!this.data.ready, error: message(error) });
     }
   },
   editable() {

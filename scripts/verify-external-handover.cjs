@@ -639,6 +639,63 @@ test('incomplete, invalid or denied handover receipts cannot open an engineering
   assert.equal(h.navigations.length, 0);
 });
 
+test('a malformed refresh disables an earlier accepted receipt entry until a valid receipt returns', async () => {
+  for (const [change,error] of [
+    [receipt => receipt.commissionId = '99', /响应不匹配/],
+    [receipt => receipt.projectId = 'bad-id', /响应不匹配/],
+    [receipt => receipt.currentPacket.note = '不同于历史包', /当前移交与历史版本不匹配/]
+  ]) {
+    const h = harness({role:'engineer',kind:'accepted'});
+    const valid = copy(h.state);
+    const button = () => h.controls().find(node => node.attrs?.bindtap === 'openProject');
+    await h.open();
+    const staleHandler = button().attrs.bindtap;
+    change(h.state); await h.page.load();
+    assert.match(h.page.data.error,error);
+    assert.equal(button(),undefined);
+    const readCount = h.calls.length;
+    h.page[staleHandler]();
+    assert.equal(h.navigations.length,0);
+    assert.equal(h.calls.length,readCount);
+
+    h.state = valid; await h.page.load();
+    assert.equal(h.page.data.error,'');
+    h.page[button().attrs.bindtap]();
+    assert.equal(h.navigations[0].url,'/pages/build/record/index?id=55&view=overview');
+  }
+});
+
+test('late malformed receipts cannot disable a newer session and logout stops its old button', async () => {
+  const h = harness({role:'engineer',kind:'accepted'});
+  const late = deferred();
+  await h.open();
+  h.overrides.get = () => late.promise;
+  const request = h.page.load();
+  h.switchSession();
+  delete h.overrides.get;
+  await h.open();
+  late.resolve({...h.state,commissionId:'99'}); await request;
+  assert.equal(h.page.data.error,'');
+  assert.ok(h.controls().some(node => node.attrs?.bindtap === 'openProject'));
+  h.logout(); h.page.openProject();
+  assert.equal(h.navigations.length,0);
+  await h.open();
+  assert.equal(h.page.data.context,null);
+  assert.equal(h.controls().some(node => node.attrs?.bindtap === 'openProject'),false);
+});
+
+test('a failed network read preserves the accepted receipt and a valid retry clears the error', async () => {
+  const h = harness({role:'engineer',kind:'accepted'});
+  await h.open();
+  h.overrides.get = async () => {throw {code:503,msg:'网络异常'};};
+  await h.page.load();
+  assert.equal(h.page.data.error,'网络异常');
+  assert.ok(h.controls().some(node => node.attrs?.bindtap === 'openProject'));
+  delete h.overrides.get; await h.page.load();
+  assert.equal(h.page.data.error,'');
+  assert.ok(h.controls().some(node => node.attrs?.bindtap === 'openProject'));
+});
+
 test('cross-response request or result changes refuse to mix source and handover versions', async () => {
   for (const change of [value => value.currentResult.version++, value => value.currentResult.data.requestVersion++, value => value.customerId = '43', value => value.commissionId = '92', value => value.currentRequest.paymentPlan.companyId = '10']) {
     const h = harness(); change(h.source); await h.open(); assert.equal(h.page.data.ready, false); assert.equal(h.page.data.source, null); await h.page.submit(action('submit')); assert.equal(h.callsFor('submit').length, 0);
