@@ -6,7 +6,6 @@ const http = require('../../../api/http');
 const auth = require('../../../api/auth');
 const API = require('../../../api/franchise/commission');
 const Presentation = require('./presentation');
-const { id } = require('../../../utils/handover-payment-plan');
 const Brief=require('./design-brief');
 const { makeFormHandlers } = require('../../../utils/view-container');
 
@@ -226,9 +225,11 @@ Page({
     if (!alive() || this.disposed) return;
     const head = res?.commission || res;
     const handoverCustomerId = this.options?.handoverCustomerId;
-    if (handoverCustomerId && (id(head?.customerId) !== handoverCustomerId
-      || id(res?.commissionId || head?.id) !== String(this.id))) {
-      return this.failState('原移交与当前客户或委托不匹配');
+    if (handoverCustomerId) {
+      const { id } = require('../../../utils/handover-payment-plan');
+      if (id(head?.customerId) !== handoverCustomerId || id(res?.commissionId || head?.id) !== String(this.id)) {
+        return this.failState('原移交与当前客户或委托不匹配');
+      }
     }
     if (!this.historyOnly && head?.workflowMode === 'EXTERNAL' && ['handover', 'receive', 'progress'].includes(this.view)) {
       this.failState('正在打开外部成果移交');
