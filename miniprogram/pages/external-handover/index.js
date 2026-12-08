@@ -17,12 +17,14 @@ Page({
     uploading: false, uploadFailed: false, uploadRetryable: false, uploadRestartAllowed: false, uploadName: '', confirmationTitle: '', error: '' },
   onLoad(options = {}) {
     this.commissionId = model.id(options.commissionId);
+    this._legacyCustomerId = model.id(options.handoverCustomerId);
+    if (options.handoverCustomerId && !this._legacyCustomerId) this.commissionId = '';
     this.directId = this.commissionId ? '' : model.id(options.customerId);
     this._resumeDirect = !!this.directId && model.id(options.resumeHandover) === this.directId;
     this.setData({ today: day(Date.now()), directMode: !!this.directId });
   },
   onShow() { this._visible = true; this.setData({ today: day(Date.now()) }); return this.load(); },
-  onHide() { this._visible = false; this._read = null; this._preview = null; },
+  onHide() { this._visible = false; this._read = null; this._preview = null; this._directRead = null; this._directPreview = null; },
   onUnload() { this._disposed = true; this.onHide(); this.clear(); },
   alive(savedScope = this._scope) {
     const post = auth.currentApiPost();
@@ -59,6 +61,8 @@ Page({
     try {
       const result = await api.get(this.commissionId); if (!current()) return;
       checkingReceipt = true;
+      if (this._legacyCustomerId && model.id(result?.customerId) !== this._legacyCustomerId)
+        throw { code: 1099000002, msg: '原移交与当前客户不匹配' };
       const context = model.detail(result, this.commissionId, model.id(post.orgId), post);
       checkingReceipt = false;
       if (this.data.context && context.revision < this.data.context.revision) return this.setData({ loading: false });

@@ -24,6 +24,12 @@
 .hub-current {display:flex;align-items:center;justify-content:space-between;gap:16rpx;margin-top:24rpx;padding-top:20rpx;border-top:1rpx solid var(--zs-line);font-weight:600}
 .hub-current text:last-child {flex-shrink:0;font-size:26rpx;color:var(--zs-brand)}
 .project-home .hub-action {width:100%;margin-top:22rpx}
+.hub-start-tasks {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10rpx;padding:14rpx 0;background:var(--zs-bg);border-radius:12rpx;color:var(--zs-brand);font-size:26rpx;line-height:36rpx;text-align:center}
+.hub-start-tasks>text,.hub-start-tasks>.hub-payment-task {display:flex;align-items:center;justify-content:center;padding:0 10rpx;overflow-wrap:anywhere;font-size:inherit;line-height:inherit}
+.hub-start-tasks text+text,.hub-start-tasks text+.hub-payment-task {border-left:1rpx solid var(--zs-line)}
+.hub-plan-link {display:block;width:100%;min-height:44px;text-decoration:underline}
+.prepare-funds .record-money-grid:first-child {margin-top:0}
+.prepare-funds .funds-detail {grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}
 .hub-entries {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16rpx}
 .record-page .hub-entry {display:flex;align-items:center;gap:12rpx;min-height:138rpx;padding:16rpx;text-align:left;background:var(--zs-card);border:1rpx solid var(--zs-line);border-radius:var(--zs-radius)}
 .hub-icon {width:42rpx;height:42rpx;flex:none}

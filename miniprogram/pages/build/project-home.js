@@ -98,8 +98,8 @@ function item(options, target, bundle) {
   return nodeId ? {nodeId} : {};
 }
 
-function summary(data) {
-  const {p, next} = data;
+function summary(data, payment) {
+  const {p} = data;
   const nodes = data.nodeRows || [];
   const current = nodes.find(node => node.active!==false && node.status !== '已完成');
   const archived = p.archived || p.statusRaw === 'ARCHIVED';
@@ -114,18 +114,34 @@ function summary(data) {
   } : null;
   const closureTab = archived || p.settlement ? 'archive' : delivered ? 'settlement' : 'delivery';
   let heading = current?.name || (nodes.length ? '施工节点已完成' : '暂无施工节点');
-  let action;
+  let action, start;
   if (archived) {
     heading = '工程已归档';
     action = {title:'查看档案', url:url(p.id, 'closure', {tab:'archive'})};
   } else if (delivered || p.statusRaw === 'READY_DELIVER') {
     heading = p.settlement ? '已结算，待归档' : delivered ? '已交付，待结算' : '待交付';
     if (data.own) action = {title:p.settlement ? '办理归档' : delivered ? '办理结算' : '登记交付', url:url(p.id, 'closure', {tab:closureTab})};
-  } else if (p.statusRaw === 'PENDING_START') {
-    heading = p.recordFlow?.prepared ? '开工准备已记录' : '待开工准备';
-    if (data.own) action = next;
+  } else if (p.statusRaw === 'PENDING_START' && !p.actualStart && p.sourceType !== 'INCREMENT') {
+    const starts = p.plan?.nodes.filter(node => node.milestone === 'start') || [];
+    const hasStart = starts.length === 1 && starts[0].active !== false;
+    const planned = hasStart && require('../../utils/platform-engineering').startPlanReady(starts);
+    const versionKnown = payment && !payment.readError && typeof payment.contractChanged === 'boolean'
+      && (payment.paymentPlan === null || data.paymentPlan);
+    const prepareCurrent = p.recordFlow?.prepared && versionKnown && !payment.contractChanged
+      && (!data.paymentPlan || !payment.needsRefresh && String(payment.preparedVersion) === String(data.paymentPlan.version));
+    heading = prepareCurrent ? '开工准备已记录' : '待开工准备';
+    const target = data.own && (!prepareCurrent || !planned || data.paymentConflict) ? 'prepare' : 'start';
+    action = {title:data.own?'办理开工':'查看开工要求', url:url(p.id,target)};
+    start = {
+      date: planned ? '计划开工 ' + starts[0].start : hasStart && !starts[0].start && !starts[0].end
+        ? '计划开工日待设置' : '计划开工日待核对',
+      payment: data.startPaymentState || '开工款待核对',
+      scheduleUrl: url(p.id,'progress')
+    };
   } else if (p.statusRaw === 'IN_PROGRESS' && data.own && p.actualStart && current && current.milestone !== 'start') {
     action = {title:'记现场', url:url(p.id, 'progress', {tab:'site', nodeId:current.id, focus:'record'})};
+  } else if (!['PENDING_START','IN_PROGRESS'].includes(p.statusRaw)) {
+    heading = '工程状态待核对';
   }
   if (!action) {
     action = delivered || p.statusRaw === 'READY_DELIVER'
@@ -140,7 +156,7 @@ function summary(data) {
     ['交付与结算', 'inspection', 'closure', heading === '待交付' || delivered || archived ? heading : '交付记录']
   ].map(([label,icon,target,note]) => ({label,note,icon:'/pages/engineering/assets/'+icon+'.png',
     url:url(p.id, target, target === 'closure' ? {tab:closureTab} : {})}));
-  return {heading, action, entries, archived, delayReminder};
+  return {heading, action, entries, archived, delayReminder, start};
 }
 
 module.exports = {url, view, item, summary, fallbackUrl, notices};

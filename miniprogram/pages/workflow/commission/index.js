@@ -223,9 +223,18 @@ Page({
       return this.setData({ platformStatus: 'degraded', error: Presentation.errorMessage(err) });
     }
     if (!alive() || this.disposed) return;
-    if (!this.historyOnly && (res?.commission || res)?.workflowMode === 'EXTERNAL' && ['handover', 'receive', 'progress'].includes(this.view)) {
+    const head = res?.commission || res;
+    const handoverCustomerId = this.options?.handoverCustomerId;
+    if (handoverCustomerId) {
+      const { id } = require('../../../utils/handover-payment-plan');
+      if (id(head?.customerId) !== handoverCustomerId || id(res?.commissionId || head?.id) !== String(this.id)) {
+        return this.failState('原移交与当前客户或委托不匹配');
+      }
+    }
+    if (!this.historyOnly && head?.workflowMode === 'EXTERNAL' && ['handover', 'receive', 'progress'].includes(this.view)) {
       this.failState('正在打开外部成果移交');
-      Nav.open('/pages/external-handover/index?commissionId=' + encodeURIComponent(this.id), { replace: true });
+      Nav.open('/pages/external-handover/index?commissionId=' + encodeURIComponent(this.id)
+        + (handoverCustomerId ? '&handoverCustomerId=' + encodeURIComponent(handoverCustomerId) : ''), { replace: true });
       return;
     }
     const c = Presentation.normalize(res || {});

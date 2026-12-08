@@ -64,7 +64,10 @@ module.exports={
    this.setData({allowed:true,readOnly,...(this.data.workspaceEnabled?{}:{navigationIndex}),incoming:[],tasks:[],taskCount:0,error:'',loading:false,platEng:true});
    this.applyProjectFilters();
    const mayCreate=!!navCtx&&(['boss','owner'].includes(navCtx.role)||Job.has(navCtx.role,'engineer'));
-   const supported=mayCreate && await P.api.projects.supportsContractFiling().catch(e=>{if(denied(e))throw e;return false;});
+   const supported=mayCreate && await P.api.projects.supportsContractFiling().catch(e=>{
+    if(e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,1103000002].includes(Number(code))))throw e;
+    return false;
+   });
    if(alive())this.setData({canCreate:supported===true});
   }catch(e){
    if(!h.token()&&this.__workspaceScope===identity&&loadGen===this.__projectLoadGen&&!this.__disposed){this.syncWorkspaceScope();return;}
