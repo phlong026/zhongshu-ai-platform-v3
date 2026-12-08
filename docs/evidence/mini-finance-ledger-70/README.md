@@ -1,6 +1,6 @@
 # 开发事项 70 · 财务账本验收
 
-本机逐张读取了图 8 至 13 的页面结构、状态和入口。证据使用独立合成数据。基线小程序提交为 `c2f00d304e30acfd9c52aeb5f64bad748ad21e00`，配对 Java 为 `0339dc025908e52cca4f733ab5b2482c0b30e40a`。小程序候选完整 SHA 见 PR。
+本机逐张读取了图 8 至 13 的页面结构、状态和入口。证据使用独立合成数据。原生对照基线小程序为 `c2f00d304e30acfd9c52aeb5f64bad748ad21e00`，候选为 `d0f1f4c0efe0c48272da536ccb3b8732517ab553`，配对 Java 为 `0339dc025908e52cca4f733ab5b2482c0b30e40a`。
 
 | 图 | 页面和首次错误 | 修复与已验证证据 |
 | --- | --- | --- |
@@ -17,6 +17,22 @@
 - 同一组新增断言在基线复现了切签丢关键词、工程确认成本串入现金，在候选通过。账本、报销、查找来源和月度资金另覆盖慢响应、读取失败、重试、归属状态变化及权限失效。
 - Java 在隔离 PostgreSQL 上通过工作台 38 项、项目核算和月度资金 13 项、月结对账 4 项。无失败、错误或跳过。Java HTTP 录制由小程序测试回放，同轮 105 项通过，包含 26 个录制请求和 510 条独立待认领现金原单。现金实际发生按原日期归月，前期归属接续与后续退款沿原单，月末累计与当前累计独立。
 - 图 9 是布局调整，空和无权在账本读取边界验证。图 10 三类明细是同一账务的不同视角，费用依据与现金收付各有口径。图 11 的自动接续、图 13 的授权写入由隔离 Java 测试验证。图 12 的「全部」是筛选，适用账本查询权限。
-- 原生前后截图和实际滚动坐标待共享微信开发者工具交接。当前编译和页面处理器回归已完成，草稿 PR 等原生复验后提审。本轮使用本地合成 HTTP 和隔离数据库，不涉及开发版上传、真机预览或发布。
+- 微信开发者工具模拟窗口为 390 × 844 CSS px，使用同一环回 HTTP 夹具。2026-12-08 18:32:37 +08:00 停止夹具并关闭本组两个项目，20770 与 20771 均无监听，保留 IDE 43110。开发版上传、真机预览和发布不在本次验收范围。
+
+## 原生合成画面
+
+| 图 | 基线 | 候选 |
+| --- | --- | --- |
+| 8 | [流水](before/08-ledger.png) · [业主收款](before/08-receivables.png) · [待付事项](before/08-payables.png) · [对账](before/08-reconcile.png) | [流水](after/08-ledger.png) · [业主收款](after/08-receivables.png) · [待付事项](after/08-payables.png) · [对账](after/08-reconcile.png) |
+| 9 | [公司日常账总览](before/09-company-summary.png) | [公司日常账总览](after/09-company-summary.png) |
+| 10 | [流水](before/10-cash.png) · [费用](before/10-cost.png) · [员工往来](before/10-employee.png) | [流水](after/10-cash.png) · [费用](after/10-cost.png) · [员工往来](after/10-employee.png) · [付款与应付原单](after/10-payable-origin.png) |
+| 11 | [新建账本](before/11-form.png) | [新建账本](after/11-form.png) · [无匹配](after/11-empty.png) · [读取失败](after/11-failed.png) · [滚动结果](after/11-scroll-results.png) · [已选及账本名](after/11-selected.png) |
+| 12 | [全部](before/12-all.png) · [前期客户](before/12-preliminary.png) | [全部](after/12-all.png) · [前期客户](after/12-preliminary.png) · [接续后为空](after/12-connected-empty.png) · [读取失败](after/12-read-failure.png) |
+| 13 | [首页入口](before/13-home.png) · [同月原单](before/13-original.png) | [首页入口](after/13-home.png) · [同月原单](after/13-original.png) · [补归属](after/13-assignment.png) · [同月回读](after/13-readback.png) · [无权岗位](after/13-denied.png) |
+
+- 流水初始滚动 28 px，关键词及流出过滤已应用。基线首次切换业主收款时滚到 0，关键词清空。依次进入流水、业主收款、待付事项、对账、流水，标签栏顶端由 128 / 137 / 137 / 156 / 156 px 变为 92 / 92 / 92 / 92 / 92 px。较短视图受页面高度限制，回到流水恢复 28 px。对账响应晚于换签，最后显示流水，保留关键词、流向与账期。
+- 公司日常账指标卡由 290 px 压缩至 186.4 px。工程账本在 36 px 滚动位置切换三签，标签栏均为 516.8 px。一个已确认但未挂应付的工程费用从现金列表移到费用列表。账本累计现金 179.71 元、费用 129.00 元、待付款 37.00 元。
+- 原生查找匹配项后滑动结果并选择客户。一次模拟保存失败后，重试的请求正文和幂等键相同。多工程必须明确选择，完成后前期列表移除已接续的账本。归档截图时发现多工程提示挤窄选择器，已将提示移到选择器下方，等待短时原生复核。
+- 2026-11 手工费用补归属提交返回业务码 0 和 `true`，随即返回同月待补归属明细，读回 1 条原工程记录。归属更新前后净现金均为 140.00 元，工程原应付条目没有补归属入口。脱敏记录见 [基线测量](before/observations.json)、[候选测量和最后有效回执](after/observations.json)、[基线请求](before/requests.json) 和 [候选请求](after/requests.json)。
 
 来源与接续契约见 [Java #403](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/403) 和 [小程序 #404](https://github.com/phlong026/zhongshu-ai-platform-v3/pull/404)。本轮后端基线见 [Backend CI](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/runs/47945898967)。

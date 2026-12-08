@@ -1,0 +1,499 @@
+[
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/books",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/reimbursements",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/staff",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/sales/collection-declarations",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/sales/financial-stages",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/performance/commission/rows",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/platform/profile/mine",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/payments",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/refunds",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/bank-flows",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/payables",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/reconciliation",
+    "month": "2026-11",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/design-fees",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/platform/todos",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/performance/operating/reconciliation",
+    "period": "2026-11",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/books",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/reimbursements",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/staff",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/sales/collection-declarations",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/sales/financial-stages",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/performance/commission/rows",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/platform/profile/mine",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/payments",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/refunds",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/bank-flows",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/payables",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/reconciliation",
+    "month": "2026-12",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/design-fees",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/ledger",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/books",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/platform/todos",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/books",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/reimbursements",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/staff",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/sales/collection-declarations",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/sales/financial-stages",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/performance/commission/rows",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/platform/profile/mine",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/payments",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/refunds",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/bank-flows",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/payables",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/reconciliation",
+    "month": "2026-12",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/design-fees",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/ledger",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/books",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/platform/todos",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/books",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/reimbursements",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/staff",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/sales/collection-declarations",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/sales/financial-stages",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/performance/commission/rows",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/platform/profile/mine",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/payments",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/refunds",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/bank-flows",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/payables",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/reconciliation",
+    "month": "2026-12",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/design-fees",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/books",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/platform/todos",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/books",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/book-sources",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/books",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/reimbursements",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/staff",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/sales/collection-declarations",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/sales/financial-stages",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/performance/commission/rows",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/home",
+    "period": "2026-11",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/platform/profile/mine",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/payments",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/refunds",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/bank-flows",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/payables",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/receipts",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/reconciliation",
+    "month": "2026-11",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/design-fees",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/platform/todos",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/cash-overview",
+    "period": "2026-11",
+    "code": 0
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/cash-entries",
+    "period": "2026-11",
+    "code": 0,
+    "total": 5
+  },
+  {
+    "method": "GET",
+    "route": "/admin-api/franchise/finance/workbench/cash-entries",
+    "period": "2026-11",
+    "code": 0,
+    "total": 2
+  }
+]

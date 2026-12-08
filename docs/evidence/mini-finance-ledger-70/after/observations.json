@@ -1,0 +1,188 @@
+{
+  "phase": "after",
+  "month": "2026-11",
+  "flow": [
+    {
+      "tab": "ledger",
+      "header": 92,
+      "scroll": 28,
+      "keyword": "合成",
+      "direction": "out",
+      "period": "2026-11"
+    },
+    {
+      "tab": "receivables",
+      "header": 92,
+      "scroll": 13.600000381469727,
+      "keyword": "合成",
+      "direction": "out",
+      "period": "2026-11"
+    },
+    {
+      "tab": "payables",
+      "header": 92,
+      "scroll": 13.600000381469727,
+      "keyword": "合成",
+      "direction": "out",
+      "period": "2026-11"
+    },
+    {
+      "tab": "reconcile",
+      "header": 92,
+      "scroll": 16,
+      "keyword": "合成",
+      "direction": "out",
+      "period": "2026-11"
+    },
+    {
+      "tab": "ledger",
+      "header": 92,
+      "scroll": 28,
+      "keyword": "合成",
+      "direction": "out",
+      "period": "2026-11"
+    }
+  ],
+  "overview": {
+    "width": 362.3999938964844,
+    "height": 186.40000915527344
+  },
+  "bookBasis": {
+    "net": "179.71",
+    "cost": "129.00",
+    "summary": [
+      {
+        "key": "received",
+        "label": "累计收款",
+        "value": "218.71"
+      },
+      {
+        "key": "paid",
+        "label": "累计付款",
+        "value": "39.00"
+      },
+      {
+        "key": "receivable",
+        "label": "待收款",
+        "value": "0.00"
+      },
+      {
+        "key": "payable",
+        "label": "待付款",
+        "value": "37.00"
+      }
+    ]
+  },
+  "cost": [
+    "PAYABLE",
+    "CONFIRMED_ENGINEERING_COST"
+  ],
+  "cash": [
+    "RECEIPT",
+    "PAYMENT",
+    "PAYMENT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT",
+    "RECEIPT"
+  ],
+  "bookTabPositions": {
+    "cost": {
+      "header": 516.7999877929688,
+      "scroll": 36,
+      "keyword": "",
+      "period": ""
+    },
+    "employee": {
+      "header": 516.7999877929688,
+      "scroll": 36,
+      "keyword": "",
+      "period": ""
+    },
+    "cash": {
+      "header": 516.7999877929688,
+      "scroll": 36,
+      "keyword": "",
+      "period": ""
+    }
+  },
+  "monthly": {
+    "groupKeys": [
+      "project:id",
+      "unassigned"
+    ],
+    "month": [
+      {
+        "key": "netCashCents",
+        "label": "净现金流",
+        "value": "¥140.00"
+      },
+      {
+        "key": "netReceiptsCents",
+        "label": "净收款",
+        "value": "¥217.00"
+      },
+      {
+        "key": "netPaymentsCents",
+        "label": "净付款",
+        "value": "¥77.00"
+      },
+      {
+        "key": "contractNetReceiptsCents",
+        "label": "合同 / 工程净回款",
+        "value": "¥0.00"
+      },
+      {
+        "key": "projectOtherNetReceiptsCents",
+        "label": "项目其他净收款",
+        "value": "¥217.00"
+      },
+      {
+        "key": "unclaimedNetReceiptsCents",
+        "label": "待认领净收款",
+        "value": "¥0.00"
+      }
+    ],
+    "rowsReady": true,
+    "overviewError": "",
+    "accessError": ""
+  },
+  "assignment": {
+    "unchangedMonthCash": true,
+    "period": "2026-11",
+    "group": "unassigned",
+    "receipt": {
+      "method": "POST",
+      "route": "/admin-api/franchise/finance/workbench/payables/:id/assign",
+      "code": 0,
+      "accepted": true
+    },
+    "reread": {
+      "method": "GET",
+      "route": "/admin-api/franchise/finance/workbench/cash-entries",
+      "period": "2026-11",
+      "code": 0,
+      "total": 1
+    }
+  },
+  "viewport": {
+    "windowWidth": 390,
+    "windowHeight": 844,
+    "pixelRatio": 3,
+    "statusBarHeight": 47
+  }
+}
