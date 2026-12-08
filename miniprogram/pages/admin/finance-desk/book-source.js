@@ -38,11 +38,16 @@ async function load(page, http) {
     const result = await http.get(base + '/book-sources', form.sourceCustomerLocked
       ? { customerId: form.customerId } : { keyword: String(form.sourceKeyword || '').trim() });
     if (!alive()) return;
-    const options = (result.items || []).map(row => ({ ...row, id: id(row.id), commission_id: id(row.commission_id), label: row.name + (row.phone ? ' · ' + row.phone : '') }));
-    const current = page.data.wbForm, selected = options.find(row => row.id === current.customerId);
+    if (!Array.isArray(result?.items)) throw Error('来源客户响应不完整，请重试');
+    const options = result.items.map(row => ({
+      ...row, id: id(row.id), commission_id: id(row.commission_id),
+      key: id(row.id) + ':' + id(row.commission_id), label: row.name + (row.phone ? ' · ' + row.phone : '')
+    })).filter(row => row.id);
+    const current = page.data.wbForm, selected = options.find(row => row.id === current.customerId &&
+      (!current.commissionId || row.commission_id === current.commissionId));
     if (current.sourceCustomerLocked && !selected) throw Error('原来源客户暂不可用，请核对客户档案后重试');
     const next = { ...current, sourceOptions: options, sourceHasMore: !!result.hasMore, sourceLoading: false,
-      ...(selected ? { customerLabel: selected.label, availableCommissionId: selected.commission_id } : {}) };
+      ...(current.sourceCustomerLocked && selected ? { customerLabel: selected.label, availableCommissionId: selected.commission_id } : {}) };
     page.setData({ wbForm: { ...next, ...projectChoices(page, next) } });
   } catch (error) {
     if (alive()) page.setData({ 'wbForm.sourceLoading': false, 'wbForm.sourceFailed': true, wbError: error.message || error.msg || '来源客户加载失败，请重试' });
@@ -51,16 +56,18 @@ async function load(page, http) {
 
 function pick(page, event) {
   const form = page.data.wbForm;
-  if (!form || page.data.wbBusy || form.sourceLoading) return;
+  if (!form || page.data.wbBusy || page.data.paymentPending || form.sourceLoading || form.sourceFailed) return;
   const commission = event.currentTarget.dataset.field === 'commissionId';
   if (commission && form.sourceCommissionLocked || !commission && form.sourceCustomerLocked) return;
   let next;
   if (commission) {
     next = { ...form, commissionId: Number(event.detail.value) === 1 ? id(form.availableCommissionId) : '', scope: '', scopeLabel: '' };
   } else {
-    const customer = (form.sourceOptions || [])[Number(event.detail.value)];
+    const key = event.currentTarget.dataset.key;
+    const customer = key ? (form.sourceOptions || []).find(row => row.key === key)
+      : (form.sourceOptions || [])[Number(event.detail.value)];
     if (!customer) return;
-    next = { ...form, customerId: customer.id, customerLabel: customer.label, availableCommissionId: customer.commission_id,
+    next = { ...form, customerId: customer.id, customerLabel: customer.label, sourceKey: customer.key, availableCommissionId: customer.commission_id,
       commissionId: '', scope: '', scopeLabel: '' };
   }
   page.setData({ wbForm: { ...next, ...projectChoices(page, next) }, wbError: '' });

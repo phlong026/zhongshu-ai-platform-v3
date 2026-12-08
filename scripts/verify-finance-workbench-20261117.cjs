@@ -6,7 +6,7 @@ const PF = require('../miniprogram/utils/platform-finance');
 const path = require('node:path');
 const {render} = require('./role-page-runtime.cjs');
 const tick = () => new Promise(resolve=>setImmediate(resolve));
-function refreshHarness(count=2){
+function refreshHarness(count=2, wxOverrides={}){
  let spec;const requests=[],patches=[],sequences={};
  const state={hold:false,session:1,token:'token-1',userId:'user-1',tenant:'tenant-1',post:{userId:'user-1',tenantId:'tenant-1',postId:'post-1',orgId:'org-1',roleCode:'finance',orgType:'headquarters'},receipts:Array.from({length:count},(_,i)=>({id:String(i+1),name:'收款'+(i+1),status:'已登记',receivedDate:'2026-11-10',amountCents:10000}))};
  const http={token:()=>state.token,currentUserId:()=>state.userId,tenantId:()=>state.tenant,currentPostId:()=>state.post.postId,sessionGeneration:()=>state.session,
@@ -16,14 +16,153 @@ function refreshHarness(count=2){
  const call=(kind,args)=>{const value=kind==='reconciliation'?{month:args[0],grossReceiptsCents:state.receipts.length*10000,netReceivedCents:state.receipts.length*10000}:kind==='receipts'&&!args[0]?structuredClone(state.receipts):[];
   const request={kind,args,value};requests.push(request);return state.hold?new Promise((resolve,reject)=>Object.assign(request,{resolve,reject})):Promise.resolve(value);};
  const api=Object.fromEntries(['receipts','payments','refunds','bankFlows','payables','reconciliation'].map(kind=>[kind,(...args)=>call(kind,args)]));
- const req=n=>n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?scopeModule.exports:n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/accounting/model')?require('../miniprogram/pages/admin/accounting/model'):n.endsWith('/finance-date')?require('../miniprogram/utils/finance-date'):n.endsWith('/account')?{localDate:()=> '2026-11-27'}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>'/finance'}:n.endsWith('/view-container')?{routeValue:v=>v||''}:n.endsWith('/platform-todos-page')?{init(){},refresh(){}}:n.endsWith('/profile/profile-page')?()=>({onHide(){},onUnload(){}}):n.endsWith('/finance-keyboard')?{start(){},stop(){}}:{};
- vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>spec=p,require:req,Date,Promise,console,wx:{pageScrollTo(){},showToast(){}}});
+ const req=n=>n.endsWith('/api/franchise/performance')?{operating:{reconciliation:month=>state.closing(month)}}:
+  n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?scopeModule.exports:n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/accounting/model')?require('../miniprogram/pages/admin/accounting/model'):n.endsWith('/finance-date')?require('../miniprogram/utils/finance-date'):n.endsWith('/account')?{localDate:()=> '2026-11-27'}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>'/finance'}:n.endsWith('/view-container')?{routeValue:v=>v||''}:n.endsWith('/platform-todos-page')?{init(){},refresh(){}}:n.endsWith('/profile/profile-page')?()=>({onHide(){},onUnload(){}}):n.endsWith('/finance-keyboard')?{start(){},stop(){}}:{};
+ vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>spec=p,require:req,Date,Promise,console,wx:{pageScrollTo({complete}={}){complete?.();},showToast(){},...wxOverrides}});
  const page={...spec,__designFinance:true,__platformActions:true,__workbench:true,__journey:true,data:structuredClone(spec.data),
   setData(patch,done){patches.push(structuredClone(patch));for(const[k,v]of Object.entries(patch)){const keys=k.replace(/\[(\d+)\]/g,'.$1').split('.');let d=this.data;for(const key of keys.slice(0,-1))d=d[key]||(d[key]={});d[keys.at(-1)]=v;}if(done)done();},
   resumePayment(){},installWorkbenchActions(){},loadWorkbench(){},loadDesignFees(){},loadFinanceSourceRows(){},loadFinanceProjects(){},loadBookLedger(){}};
  page.onLoad({view:'flows',tab:'ledger',month:'2026-11'});
  return {page,state,requests,patches,http,api,req,scope:scopeModule.exports,release(start=0){for(const r of requests.slice(start))if(r.resolve)r.resolve(r.value);}};
 }
+function flowViewport(){
+ let view, offset=0;
+ const limits={ledger:800,receivables:418.4,payables:13.6,reconcile:720};
+ const viewport={deferReads:false,deferRenders:false,deferCompletions:false,reads:[],renders:[],completions:[],commands:[]};
+ const measure=()=>({scrollTop:offset});
+ const scroll=top=>{
+  offset=Math.max(0,Math.min(top,limits[view.page.data.flowTab]));
+  view.page.onPageScroll({scrollTop:offset});
+ };
+ const wx={
+  createSelectorQuery(){
+   const selectors=[];
+   const query={
+    select(selector){selectors.push(selector);return query;},
+    selectViewport(){selectors.push('viewport');return query;},
+    scrollOffset(){return query;},boundingClientRect(){return query;},
+    exec(done){
+     const result=selectors.map(selector=>selector==='viewport'?measure():{
+      top:selector==='.journey'?102-offset:Math.max(92,102-offset)
+     });
+     if(viewport.deferReads)viewport.reads.push(()=>done(result));
+     else return done(result);
+    }
+   };
+   return query;
+  },
+  pageScrollTo({scrollTop,complete}){
+   viewport.commands.push({tab:view.page.data.flowTab,top:scrollTop});
+   scroll(scrollTop);
+   if(complete&&viewport.deferCompletions)viewport.completions.push(complete);
+   else complete?.();
+  }
+ };
+ view=refreshHarness(205,wx);
+ view.state.post.orgType='store';
+ view.state.closing=async period=>({period,current:{sourceSignature:'合成',legacy:true,netCents:700}});
+ view.page.refreshJourney=()=>{};
+ const setData=view.page.setData.bind(view.page);
+ view.page.setData=(patch,done)=>{
+  if(done&&viewport.deferRenders&&Object.hasOwn(patch,'flowTab')){
+   setData(patch);viewport.renders.push(done);
+  }else setData(patch,done);
+ };
+ return {...view,measure,scroll,viewport,limits,
+  click(tab){return view.page.segment({currentTarget:{dataset:{tab}}});}
+ };
+}
+test('流水和业主收款各自恢复长列表位置',async()=>{
+ const {page,scroll,click,measure}=flowViewport();
+ page.onShow();await tick();
+ scroll(160);click('receivables');scroll(420);click('ledger');
+ assert.equal(measure().scrollTop,160,'回流水必须恢复它自己的 160 px');
+ click('receivables');assert.equal(measure().scrollTop,418.4);
+ click('ledger');assert.equal(measure().scrollTop,160);
+});
+test('收支四签首次落在标签区，短列表钳位并保留合法的页首和页尾',async()=>{
+ const {page,scroll,click,measure,viewport,limits}=flowViewport();
+ page.onShow();await tick();
+ scroll(800);click('receivables');assert.equal(measure().scrollTop,10);
+ scroll(418.4);click('payables');assert.equal(measure().scrollTop,10);
+ scroll(50);assert.equal(measure().scrollTop,13.6);
+ click('reconcile');assert.equal(measure().scrollTop,10);
+ scroll(515);click('ledger');assert.equal(measure().scrollTop,800);
+ assert.equal(page.data.ledgerPage,1,'程序恢复到页尾不追加分页');
+ page.loadMoreLedger();assert.equal(page.data.ledgerPage,2,'保留现有加载更多入口');
+ limits.ledger=600;
+ click('receivables');assert.equal(measure().scrollTop,418.4);
+ click('payables');assert.equal(measure().scrollTop,13.6);
+ click('reconcile');assert.equal(measure().scrollTop,515);
+ click('ledger');assert.equal(measure().scrollTop,600);assert.equal(page.__navigationScrollTop,600);
+ scroll(0);click('payables');click('ledger');assert.equal(measure().scrollTop,0);
+ const calls=viewport.commands.length;click('ledger');assert.equal(viewport.commands.length,calls);
+ assert.equal(page.data.ledgerPage,2);
+});
+test('收支切签离页保留同岗位置，月、筛选、范围和换岗按各自上下文恢复',async()=>{
+ const {page,state,scroll,click,measure}=flowViewport();
+ page.onShow();await tick();
+ scroll(160);click('receivables');scroll(370);
+ page.onHide();page.onShow();await tick();
+ assert.equal(measure().scrollTop,370);
+ click('ledger');assert.equal(measure().scrollTop,160);
+ click('receivables');
+ page.search({detail:{value:'合成筛选'}});
+ page.setData({journeyDirection:'out'});
+ click('ledger');assert.equal(measure().scrollTop,10);scroll(320);
+ click('receivables');assert.equal(measure().scrollTop,370);
+ click('ledger');assert.equal(measure().scrollTop,320);
+ click('receivables');page.setData({flowScope:'all'});
+ click('ledger');assert.equal(measure().scrollTop,10);scroll(210);
+ click('reconcile');scroll(155);click('ledger');assert.equal(measure().scrollTop,210);
+ click('receivables');await page.financeMonth({detail:{value:'2026-10'}});
+ click('reconcile');assert.equal(measure().scrollTop,10,'对账新月份从标签区开始');
+ click('ledger');assert.equal(measure().scrollTop,210,'全部月份流水的范围未变');
+ page.onHide();state.post={...state.post,postId:'post-2',roleCode:'finance-lead'};page.onShow();await tick();
+ assert.equal(measure().scrollTop,0);
+ click('receivables');assert.equal(measure().scrollTop,0,'新岗位无旧列表位置');
+ assert.equal(page.data.selectedMonth,'2026-10');
+ page.onUnload();click('ledger');assert.equal(page.data.flowTab,'receivables');
+});
+test('收支切签拒绝迟到的测量、视图回调和滚动事件',async()=>{
+ const {page,scroll,click,measure,viewport}=flowViewport();
+ page.onShow();await tick();scroll(160);
+ viewport.deferReads=true;
+ click('receivables');click('reconcile');
+ assert.equal(viewport.reads.length,1);
+ click('ledger');viewport.reads.shift()();assert.equal(page.data.flowTab,'ledger');
+ click('receivables');page.search({detail:{value:'合成筛选'}});
+ viewport.reads.shift()();assert.equal(page.data.flowTab,'ledger');
+ viewport.deferReads=false;viewport.deferRenders=true;
+ click('receivables');click('ledger');
+ const [oldRender,newRender]=viewport.renders.splice(0);
+ newRender();oldRender();
+ assert.deepEqual(viewport.commands,[{tab:'ledger',top:160}]);
+ page.onPageScroll({scrollTop:420}); // 上一签的事件晚于新签恢复回执
+ viewport.deferRenders=false;viewport.deferCompletions=true;
+ click('receivables');assert.equal(measure().scrollTop,10);
+ click('reconcile');
+ const [oldComplete,newComplete]=viewport.completions.splice(0);
+ newComplete();oldComplete();
+ assert.equal(page.data.flowTab,'reconcile');assert.equal(page.__navigationScrollTop,10);
+ viewport.deferCompletions=false;click('ledger');assert.equal(measure().scrollTop,160);
+});
+test('收支切签跨页面生命周期只继续当前恢复，首页和账本保有原边界',async()=>{
+ const {page,scroll,click,measure,viewport}=flowViewport();
+ page.onShow();await tick();scroll(160);click('receivables');scroll(375);click('ledger');
+ viewport.deferRenders=true;
+ click('receivables');const preHide=viewport.renders.shift();
+ page.onHide();preHide();assert.equal(measure().scrollTop,160);
+ page.onShow();await tick();assert.equal(measure().scrollTop,375);
+ click('ledger');const preHome=viewport.renders.shift();
+ page.switchWorkspaceTab({key:'finance-home'});
+ assert.equal(page.data.view,'desk');assert.equal(measure().scrollTop,0);
+ page.switchWorkspaceTab({key:'finance-books'});
+ assert.equal(page.data.view,'projects');assert.equal(measure().scrollTop,0);
+ click('ledger');preHome();
+ assert.equal(page.data.view,'flows');assert.equal(measure().scrollTop,0);
+ assert.equal(viewport.commands.at(-1).top,0);
+});
 test('same-query finance refresh keeps the full visible ledger and reconciliation while coalescing duplicate shows',async()=>{
  const h=refreshHarness(205);h.page.onShow();await tick();h.page.loadMoreLedger();assert.equal(h.page.data.platformLedger.length,200);
  const before=JSON.stringify([h.page.data.platformFinance,h.page.data.reconciliation,h.page.data.platformLedger,h.page.data.deskHome.metrics]);
@@ -33,6 +172,76 @@ test('same-query finance refresh keeps the full visible ledger and reconciliatio
  const rendered=render(path.resolve('miniprogram/pages/admin/finance-desk/index.wxml'),h.page.data);
  const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children)]);assert(flat(rendered).filter(n=>n.attrs&&n.attrs.class==='fin-flow-row').length>=200);
  h.release(start);await tick();assert.equal(h.page.data.platformLedger.length,200);assert.equal(h.page.data.ledgerPage,2);
+});
+test('收支四个标签共享同一读取批次，切回流水保留原月份、范围和筛选',async()=>{
+ const h=refreshHarness();
+ h.state.post.orgType='store';
+ h.state.hold=true;
+ h.page.refreshJourney=()=>{};
+ h.page.onShow();
+ h.page.setData({keyword:'合成运费',journeyDirection:'out',flowScope:'all'});
+ h.page.loadPlatformFinance();
+ const start=h.requests.length;
+ const closing=[];
+ h.page.loadMonthClosing=()=>{
+   closing.push(h.page.data.selectedMonth);
+   h.page.setData({monthClosing:{status:'ready',period:h.page.data.selectedMonth}});
+ };
+ for(const tab of ['receivables','payables','reconcile','ledger','reconcile','ledger']){
+   h.page.segment({currentTarget:{dataset:{tab}}});
+   assert.equal(h.page.data.flowTab,tab);
+ }
+ assert.equal(h.page.data.keyword,'合成运费');
+ assert.equal(h.page.data.journeyDirection,'out');
+ assert.equal(h.page.data.flowScope,'all');
+ assert.equal(h.page.data.selectedMonth,'2026-11');
+ assert.deepEqual(closing,['2026-11']);
+ h.page.loadPlatformFinance();
+ assert.equal(h.requests.length,start);
+ h.release(0);await tick();
+ assert.equal(h.page.data.flowTab,'ledger');
+ assert.equal(h.page.data.platformFinance.month,'2026-11');
+});
+test('离页失效的对账读取在回切时重启，健康请求和缓存继续复用', async () => {
+ for (const late of ['while hidden', 'after new reply']) {
+  const {page,state}=refreshHarness();
+  state.post.orgType='store';
+  page.refreshJourney=()=>{};
+  const reads=[];
+  state.closing=period=>new Promise(resolve=>reads.push({period,resolve}));
+  const click=tab=>page.segment({currentTarget:{dataset:{tab}}});
+  const result=signature=>({period:'2026-11',current:{sourceSignature:signature,legacy:true,netCents:700}});
+
+  page.onLoad({view:'flows',tab:'ledger',month:'2026-11',scope:'current'});
+  page.onShow();await tick();
+  page.setData({keyword:'合成运费',journeyDirection:'out'});
+  page.onPageScroll({scrollTop:28});
+  const initial=click('reconcile');await tick();
+  click('ledger');
+  click('reconcile');
+  assert.equal(page.__monthClosingFlight.promise,initial);
+  await tick();assert.equal(reads.length,1);
+  click('ledger');page.onHide();
+  assert.equal(page.__monthClosingFlight,null);
+  if (late==='while hidden') { reads[0].resolve(result('旧回执'));await initial; }
+
+  page.onShow();await tick();
+  const restarted=click('reconcile');await tick();
+  assert.deepEqual(reads.map(read=>read.period),['2026-11','2026-11'],late);
+  assert.equal(page.data.monthClosing.status,'loading');
+  reads[1].resolve(result('新回执'));await restarted;
+  if (late==='after new reply') { reads[0].resolve(result('旧回执'));await initial; }
+
+  for (const tab of ['ledger','receivables','payables','reconcile','ledger']) click(tab);
+  assert.equal(reads.length,2);
+  assert.equal(page.data.monthClosing.status,'ready');
+  assert.equal(page.data.monthClosing.current.sourceSignature,'新回执');
+  assert.equal(page.data.selectedMonth,'2026-11');
+  assert.equal(page.data.keyword,'合成运费');
+  assert.equal(page.data.journeyDirection,'out');
+  assert.equal(page.data.flowScope,'current');
+  assert.equal(page.__navigationScrollTop,28);
+ }
 });
 test('ordinary finance and reconciliation failures retain the last figures and retry without a loading replacement',async()=>{
  const h=refreshHarness();h.page.onShow();await tick();const amount=h.page.data.platformFinance.metrics.received,net=h.page.data.reconciliation.netText;
