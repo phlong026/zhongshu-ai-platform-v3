@@ -174,6 +174,120 @@ test('材料真实翻页并按供货事项返回原工作台，保留完整快�
   assert.equal(page.data.materialRows.length, 21); assert.equal(page.data.materialPage, 2);
 });
 
+test('材料加载第二页失败后重试第二页，去重并继续第三页', async () => {
+  const h = await setup();
+  const project = {...rows[0],name:'合成分页工程'};
+  const many = Array.from({length:41}, (_,index)=>({...supply(project,index+1),name:'合成分页材料 '+(index+1)}));
+  const history = [supply(project,42,'confirm'),supply(project,43,'received')];
+  h.materials([...many,...history]);
+  const calls = [], request = wx.request;
+  let secondPage;
+  wx.request = options => {
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    calls.push([options.data.page,options.data.projectStatus]);
+    if (options.data.page !== 2) return request(options);
+    if (calls.length===2) return setImmediate(()=>options.success({statusCode:503,data:{code:503,msg:'合成分页暂不可用'}}));
+    secondPage = options;
+  };
+
+  const screen = await h.open('/pages/build/projects/index?destination=materials&filter='+encodeURIComponent('在建'));
+  const page = current();
+  await (await screen.$('.material-next')).tap();
+  assert.equal(page.data.materialError,'合成分页暂不可用');
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),many.slice(0,20).map(row=>row.supplyId));
+  assert.equal(page.data.materialPage,1);
+  assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[41,1,1]);
+
+  const retry = await screen.$('.eng-empty button');
+  const inFlight = retry.tap(); await flush();
+  assert.deepEqual(calls.map(([number])=>number),[1,2,2],'加载更多失败后的原生重试按钮应请求第 2 页');
+  await retry.tap();
+  assert.equal(calls.length,3);
+  const counts = {pending:41,confirm:1,received:1};
+  secondPage.success({statusCode:200,data:{code:0,data:{items:[many[19],...many.slice(20,40)],counts,
+    revision:JSON.stringify([counts,many]),hasMore:true}}});
+  await inFlight;
+
+  assert.equal(page.data.materialPage,2);
+  assert.equal(page.data.materialError,'');
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),many.slice(0,40).map(row=>row.supplyId));
+  await (await screen.$('.material-next')).tap();
+  assert.equal(page.data.materialPage,3);
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),many.map(row=>row.supplyId));
+  assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[41,1,1]);
+  assert.deepEqual(calls,[[1,'IN_PROGRESS'],[2,'IN_PROGRESS'],[2,'IN_PROGRESS'],[3,'IN_PROGRESS']]);
+  assert.equal(await screen.$('.material-next'),null);
+});
+
+test('初次读取材料第一页遇到 503 时重试第一页', async () => {
+  const h = await setup();
+  const requests = [], request = wx.request;
+  wx.request = options => {
+    if (!options.url.endsWith('/materials/page')) return request(options);
+    requests.push(options.data.page);
+    if (requests.length===1) return setImmediate(()=>options.success({statusCode:503,data:{code:503,msg:'合成首页暂不可用'}}));
+    return request(options);
+  };
+  const screen = await h.open('/pages/build/projects/index?destination=materials');
+  assert.equal(current().data.materialPage,0);
+  await (await screen.$('.eng-empty button')).tap();
+  assert.deepEqual(requests,[1,1]);
+  assert.equal(current().data.materialPage,1);
+  assert.equal(current().data.materialError,'');
+});
+
+for (const change of ['筛选','任职']) {
+  test(`详情返回保留第二页重试位置，${change}变化丢弃迟到的重试响应`, async () => {
+    const h = await setup();
+    const project = {id:'71501',name:'合成续页工程',status:'IN_PROGRESS',nodes:[]};
+    const many = Array.from({length:21}, (_,index)=>({...supply(project,index+1),name:'合成续页材料 '+(index+1)}));
+    h.materials(many);
+    const calls = [], request = wx.request;
+    let delayed;
+    wx.request = options => {
+      if (options.url.endsWith('/engineering/'+project.id)) {
+        return setImmediate(()=>options.success({statusCode:200,data:{code:0,data:project}}));
+      }
+      if (!options.url.endsWith('/materials/page')) return request(options);
+      calls.push(options.data.page);
+      if (options.data.page !== 2) return request(options);
+      if (calls.length===2) return setImmediate(()=>options.success({statusCode:503,data:{code:503,msg:'合成续页失败'}}));
+      delayed = options;
+    };
+    const screen = await h.open('/pages/build/projects/index?destination=materials');
+    const page = current();
+    await (await screen.$('.material-next')).tap();
+    await (await screen.$('.material-supply')).tap(); await flush();
+    assert.equal(current().data.view,'material');
+    assert.equal(current().data.p.id,project.id);
+    await h.runtime.callWxMethod('navigateBack',{delta:1}); await flush();
+    assert.equal(current(),page);
+    assert.equal(page.data.materialRows.length,20);
+    assert.equal(page.data.materialError,'合成续页失败');
+    const stale = (await screen.$('.eng-empty button')).tap(); await flush();
+    assert.deepEqual(calls,[1,2,1,2]);
+
+    if (change==='筛选') {
+      await (await screen.$('.eng-search')).trigger('confirm',{value:'合成无匹配'});
+    } else {
+      const auth = require('../miniprogram/api/auth');
+      const currentPost = auth.currentApiPost();
+      const next = {...currentPost,postId:'synthetic-material-retry-post',orgId:'synthetic-material-org'};
+      auth.savePosts([currentPost,next]); auth.switchPost(next.postId);
+      h.materials([]);
+      page.onShow(); await flush();
+    }
+
+    delayed.success({statusCode:200,data:{code:0,data:{items:many.slice(20),counts:{pending:21,confirm:0,received:0},hasMore:false,revision:'旧查询版本'}}});
+    await stale;
+    assert.deepEqual(calls,[1,2,1,2,1]);
+    assert.deepEqual(page.data.materialRows,[]);
+    assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[0,0,0]);
+    assert.equal(page.data.materialPage,1);
+    assert.equal(page.data.materialError,'');
+  });
+}
+
 test('工程和材料列表省略未选筛选，保留显式筛选和页码', async () => {
   const h = await setup();
   await h.open('/pages/build/home/index');
@@ -205,6 +319,7 @@ test('旧后端没有跨项目材料接口时不显示假零量，沿当前项�
   assert.ok(fallback);
   assert.equal(await screen.$('.material-states'),null);
   assert.equal(await screen.$('button[bindtap="loadMaterials"]'),null);
+  assert.equal(await screen.$('button[bindtap="retryMaterials"]'),null);
   assert.equal(await screen.$('.material-supply'),null);
   await fallback.tap(); await flush();
   assert.equal(current(),page);
@@ -232,7 +347,7 @@ for (const [name,response] of [
     const screen = await h.open('/pages/build/projects/index?destination=materials');
     assert.equal(await screen.$('.material-project-fallback'),null);
     assert.match(await (await screen.$('.eng-error')).text(),new RegExp(response.data.msg));
-    assert.ok(await screen.$('button[bindtap="loadMaterials"]'));
+    assert.ok(await screen.$('button[bindtap="retryMaterials"]'));
   });
 }
 
@@ -316,7 +431,7 @@ test('旧接口当前首页刷新失败会清空旧条目和徽标，重试可�
   assert.match(await (await screen.$('.eng-error')).text(),/材料首屏暂不可用/);
   list = [supply(rows[1],2),supply(rows[2],3)];
   failed = false;
-  await (await screen.$('button[bindtap="loadMaterials"]')).tap();
+  await (await screen.$('button[bindtap="retryMaterials"]')).tap();
   assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),list.map(row=>row.supplyId));
   assert.equal(page.data.materialTabs[0].count,2);
   assert.deepEqual(calls,[1,1,1]);
@@ -848,7 +963,7 @@ test('材料返回成功零量才展示空态和数字，缺少清单或任一�
     assert.equal(await (await screen.$('button[data-state="pending"]')).text(),'待到货');
   }
   wx.request = request;
-  await (await screen.$('button[bindtap="loadMaterials"]')).tap();
+  await (await screen.$('button[bindtap="retryMaterials"]')).tap();
   assert.equal(await (await screen.$('.eng-empty')).text(),'当前状态暂无材料');
 });
 

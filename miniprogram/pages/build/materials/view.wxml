@@ -22,7 +22,7 @@
         </view>
         <text class="eng-link">查看 ›</text>
       </button>
-      <view wx:if="{{materialError}}" class="eng-empty"><text class="eng-error">{{materialError}}</text><button class="eng-outline" bindtap="loadMaterials">重试</button></view>
+      <view wx:if="{{materialError}}" class="eng-empty"><text class="eng-error">{{materialError}}</text><button class="eng-outline" bindtap="retryMaterials">重试</button></view>
       <view wx:elif="{{materialLoading}}" class="eng-empty"><text>正在加载材料…</text></view>
       <view wx:elif="{{materialPage&&!materialRows.length}}" class="eng-empty"><text>当前状态暂无材料</text></view>
       <view wx:elif="{{materialFirstPageOnly}}" class="eng-empty material-first-page">

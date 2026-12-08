@@ -7,7 +7,8 @@ const { routeValue } = require('../../../utils/view-container');
 
 const pageSize = 20;
 const refreshLimit = 2;
-const empty = { materialRows:[], materialPage:0, materialMore:false, materialFirstPageOnly:false, materialPageUnavailable:false };
+const empty = { materialRows:[], materialPage:0, materialMore:false, materialFirstPageOnly:false,
+  materialPageUnavailable:false, materialAppendError:'' };
 const projectStatuses = {'在建':'IN_PROGRESS', '待开工':'PENDING_START', '待交付':'READY_DELIVER',
   '已交付':'DELIVERED', '已归档':'ARCHIVED', '待接收':'PENDING_ACCEPT'};
 const loginRequired = '请先登录后查看工程材料';
@@ -67,10 +68,14 @@ module.exports = {
   moreMaterials() {
     if (this.data.materialMore && !this.data.materialLoading) return this.loadMaterials(true);
   },
-  async loadMaterials(append = false) {
-    append = append === true;
-    if (this.data.workspaceView !== 'materials') return;
+  retryMaterials() {
     this.syncWorkspaceScope();
+    if (!this.data.materialLoading) return this.loadMaterials(!!this.data.materialAppendError);
+  },
+  async loadMaterials(append = false) {
+    if (!this.__workspaceVisible || this.data.workspaceView !== 'materials') return;
+    this.syncWorkspaceScope();
+    append = append === true && this.data.materialMore;
     if (!http.token()) {
       this.clearMaterials();
       this.setData({ materialError:loginRequired });
@@ -109,6 +114,8 @@ module.exports = {
           if (!attempt && page === 1 && currentRevision) {
             if (nextRevision === currentRevision) {
               this.__materialsNeedRefresh = false;
+              // The same snapshot still has the same failed continuation after returning from a detail.
+              if (this.data.materialAppendError) this.setData({materialError:this.data.materialAppendError});
               return;
             }
             this.__materialRevision = '';
@@ -131,7 +138,7 @@ module.exports = {
             this.__materialsNeedRefresh = false;
             this.__materialRevision = revision;
             this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page,
-              materialMore:more, materialFirstPageOnly:hasMore && !revision });
+              materialMore:more, materialFirstPageOnly:hasMore && !revision, materialAppendError:'' });
             return;
           }
         }
@@ -144,14 +151,17 @@ module.exports = {
       throw Error('材料清单正在变化，请重试');
     } catch (error) {
       if (!alive()) return;
+      const message = P.errorText(error);
       if (readDenied(error)) {
         this.clearMaterials();
       } else if (error?.statusCode === 404) {
         this.resetMaterialRows();
         this.setData({materialPageUnavailable:true});
         return;
-      } else if (!append) this.resetMaterialRows();
-      this.setData({ materialError:P.errorText(error) });
+      } else if (append && this.data.materialPage) {
+        this.setData({materialAppendError:message});
+      } else this.resetMaterialRows();
+      this.setData({ materialError:message });
     } finally {
       if (this.__materialRequest === request) this.stopMaterialRead();
     }
