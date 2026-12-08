@@ -56,6 +56,3 @@
 .book-source-option>text:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .book-source-option>text+text{flex-shrink:0;font-size:var(--zs-font-meta)}
 .fin-page .book-source-option.selected{color:var(--zs-brand);background:var(--zs-champagne-soft)}
-.book-project-choice>text{flex-shrink:0}
-.book-project-choice>picker{flex:1;min-width:0}
-.book-project-hint{display:block;margin-top:8rpx}
