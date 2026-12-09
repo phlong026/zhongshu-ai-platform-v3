@@ -369,11 +369,11 @@ Page({
       data.form.supplyOptions=options;data.form.supplyId=options[0]?.id||'';data.form.supplyLabel=options[0]?.label||'';
       if(!options.length){data.fields=[];data.actions=data.actions.filter(row=>row.action!=='arrival');}
     }
-    if(view==='prepare'){
+    if(!this.initialized&&(view==='prepare'||view==='project'&&this.entry?.focus==='start-plan')){
       const starts=data.form.nodes.filter(node=>node.active!==false&&node.milestone==='start');
-      if(!this.initialized&&starts.length===1)data.planEditorId=starts[0].id;
-      data.prepareFunds=Payments.prepareFunds(data,bundle.collections?.stages);
+      if(starts.length===1)data.planEditorId=starts[0].id;
     }
+    if(view==='prepare')data.prepareFunds=Payments.prepareFunds(data.paymentPlan,bundle.collections?.stages);
     this.initialized=true;
     data.collections=(data.collections||[]).map(r=>({...r,canPreviewFile:ledgerRole,url:ledgerRole?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)):''}));
     if(expenseId){

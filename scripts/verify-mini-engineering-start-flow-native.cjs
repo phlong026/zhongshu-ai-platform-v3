@@ -128,7 +128,7 @@ async function main() {
     const home=await app.currentPage();
     const hub=await home.data('hub');
     assert.equal(hub.entries.length,4);
-    if(phase==='after') assert.equal(hub.action.title,'办理开工');
+    if(phase==='after') assert.equal(hub.action.title,'去完善开工准备');
     await shot('project');
     step = '从项目首页打开开工准备和日期行';
     await tap(await find('.hub-action','overview'));
@@ -143,7 +143,10 @@ async function main() {
     const picker=await find('.schedule-editor picker[data-key="start"]','prepare');
     const preparation=await app.currentPage();
     assert.equal((await preparation.data('form')).nodes.length,nodes.length);
-    if(phase==='after') assert.equal((await preparation.data('prepareFunds')).stageId,stageId);
+    if(phase==='after') {
+      assert.deepEqual(await preparation.data('prepareFunds'),{expected:'¥ 112,860',net:'¥ 0',balance:'¥ 112,860'});
+      assert.equal(await preparation.$('.schedule-hint'),null);
+    }
     await picker.trigger('change',{value:'2026-12-12'});
     await preparation.waitFor(async()=> (await preparation.data('form')).nodes[0].start==='2026-12-12');
     assert.equal((await preparation.data('form')).nodes[0].end,'2026-12-12');

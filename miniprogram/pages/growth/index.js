@@ -20,7 +20,7 @@ function cohort(row){
   return {consultations:count(row.consultations),linkedCustomers:count(row.linkedCustomers),
     signedCustomers:count(row.signedCustomers),netPaidCustomers:count(row.netPaidCustomers)};
 }
-Page({...makeFormHandlers(),data:{view:'home',title:'内容与客资',contents:[],leads:[],form:{source:'直接来访'},error:'',primary:'',id:'',staff:[],published:[],directSourceChosen:false,pendingLeads:[]},
+Page({...makeFormHandlers(),data:{view:'home',title:'内容与客资',contents:[],leads:[],form:{source:'直接来访'},error:'',primary:'',id:'',staff:[],published:[],directSourceChosen:false,pendingLeads:[],linkedReceipt:false},
 onLoad(o){
 this.__captureUnloaded=false;this.id=o.id||'';
 const view=['content','capture','lead'].includes(o.view)?o.view:'home';
@@ -32,7 +32,7 @@ refresh(){const post=currentPost();if(!(post&&post.orgType==='store'&&['sales',.
 this.__growthIdentity='';this.__captureSeq=(this.__captureSeq||0)+1;this.__captureKey='';this.__linkedCustomerRetry=null;
 this.resetPendingState(true);
 this.setData({canManage:false,canCapture:false,form:{},contents:[],leads:[],lead:null,content:null,existingCustomer:null,
-  published:[],publishedNames:[DIRECT_SOURCE],publishedIndex:0,directSourceChosen:false,growthStats:null});
+  published:[],publishedNames:[DIRECT_SOURCE],publishedIndex:0,directSourceChosen:false,growthStats:null,linkedReceipt:false});
 return wx.redirectTo({url:'/pages/account/index?view=access&content='+encodeURIComponent('加盟商内容与线索')});
 }const a={active:true,orgType:'store',role:post.roleCode,staffId:'',name:post.name||''};const s=G.load(),v=this.data.view,c=s.contents.find(c=>c.id===this.id),l=s.leads.find(l=>l.id===this.id);let primary='',action='';if(v==='content'&&c){if(Job.has(a.role,'sales')&&c.authorId===a.staffId&&c.status!=='演示已发布'){primary='回填发布链接';action='publish';}}if(v==='capture'){if(!Job.has(a.role,'sales'))return wx.redirectTo({url:'/pages/account/index?view=access'});primary='登记客资';action='capture';}if(v==='lead'&&l){if(l.status==='跟进中'&&l.ownerId===a.staffId){primary='保存跟进';action='follow';}}
 const identity=http.sessionGeneration()+':'+post.postId;
@@ -42,7 +42,7 @@ if(this.__growthIdentity!==identity){
   const publicationId=this.__growthIdentity?'':this.__publicationEntry;
   this.__growthIdentity=identity;this.__publicationEntry='';
   this.setData({form:{source:'直接来访',contentId:publicationId},published:[],publishedNames:[DIRECT_SOURCE],
-    publishedIndex:0,directSourceChosen:false,publicationError:'',pendingLeads:[],growthStats:null,error:''});
+    publishedIndex:0,directSourceChosen:false,publicationError:'',pendingLeads:[],growthStats:null,error:'',linkedReceipt:false});
 }
 const existing=l&&G.existingCustomer(l);this.setData({existingCustomer:existing?{id:existing.id,name:existing.name,owner:existing.owner}:null,title:v==='content'?'内容与发布':v==='capture'?'登记客资':v==='lead'?'客资跟进':'内容与客资',actorRole:a.role,canHandleLead:!!l&&Job.has(a.role,'sales')&&l.ownerId===a.staffId,canEditContent:!!c&&Job.has(a.role,'sales')&&c.authorId===a.staffId,canCapture:Job.has(a.role,'sales'),canManage:MANAGERS.includes(a.role),contents:s.contents.map(displayContent),leads:s.leads,content:displayContent(c)||null,lead:l||null,missing:['content','lead'].includes(v)&&!(c||l),primary,action});if(http.token()){this.syncGrowth();if(this.data.canManage)this.loadPendingLeads();}},
 syncGrowth(){
@@ -75,7 +75,7 @@ pick(e){const key=e.currentTarget.dataset.key,n=Number(e.detail.value);if(key===
 perform(e){const action=e?.currentTarget?.dataset?.action||this.data.action,f=this.data.form;if(action==='capture'&&http.token())return this.captureOnline(f);try{if(action==='capture'){const res=G.capture(f);wx.showToast({title:res.customer.linked?'已关联原客户，来源已保留':'客资已登记为本人客户',icon:'none'});this.setData({view:'home',form:{source:'直接来访'}});return wx.navigateTo({url:'/pages/workflow/index?view=customer&id='+encodeURIComponent(res.customer.id)});}else if(action==='publish'){return this.editContent();}else if(action==='link-existing'){const c=G.linkExisting(this.id,this.data.lead.revision);return wx.navigateTo({url:'/pages/workflow/index?view=customer&id='+encodeURIComponent(c.id)});}else if(action==='convert'){const c=G.convert(this.id,f,this.data.lead.revision);return wx.navigateTo({url:'/pages/workflow/index?view=customer&id='+encodeURIComponent(c.id)});}else{G.change(this.id,action,f,this.data.lead.revision);}this.setData({'form.note':'',error:''});this.refresh();}catch(e){if(action==='convert'&&/已有该客户/.test(e.message))this.setData({requestExistingLink:true});this.fail(e.message);}},
 /** 在线登记客资：走 /franchise/leads capture；选中的来源为平台发布时 source=内容发布:{publicationId} */
 captureOnline(f){
-if(this.__linkedCustomerRetry)return this.retryLinkedCustomer();
+if(this.__linkedCustomerRetry||this.__captureUnloaded)return;
 const name=String(f.name||'').trim(),phone=String(f.phone||'').trim(),need=String(f.need||'').trim();
 if(!name)return this.fail('请填写称呼、有效手机号及咨询需求');
 if(!/^1\d{10}$/.test(phone))return this.fail('请填写称呼、有效手机号及咨询需求');
@@ -107,6 +107,7 @@ if(result==='CREATED'&&customerId){
 }
 if(result==='LINKED'&&customerId){
   this.__linkedCustomerRetry={customerId,sessionGeneration:context.sessionGeneration,postId:context.postId};
+  this.setData({linkedReceipt:true,error:''});
   return this.inspectLinkedCustomer(context,customerId);
 }
 this.__captureKey='';
@@ -124,13 +125,23 @@ return!this.__captureUnloaded&&context.seq===this.__captureSeq&&context.sessionG
 },
 retryLinkedCustomer(){
 const pending=this.__linkedCustomerRetry,post=currentPost();
-if(!pending||!post||pending.sessionGeneration!==http.sessionGeneration()||pending.postId!==String(post.postId)){
-  this.__linkedCustomerRetry=null;this.__captureKey='';this.setData({form:{source:'直接来访'}});
+if(!pending||this.__captureUnloaded)return;
+if(!post||pending.sessionGeneration!==http.sessionGeneration()||pending.postId!==String(post.postId)){
+  this.__linkedCustomerRetry=null;this.__captureKey='';this.setData({form:{source:'直接来访'},linkedReceipt:false,publishedIndex:0,directSourceChosen:false,publicationError:''});
   return this.fail('工作身份已变化，请重新登记');
 }
 const context=this.captureContext();
 if(!context)return this.fail('当前岗位已变化，请重新进入登记页');
 return this.inspectLinkedCustomer(context,pending.customerId);
+},
+startNextCapture(){
+const pending=this.__linkedCustomerRetry;
+if(!pending||this.__captureUnloaded)return;
+if(!this.captureAlive({...pending,seq:this.__captureSeq}))return this.refresh();
+this.__captureSeq=(this.__captureSeq||0)+1; // 忽略上一位客户迟到的详情
+this.__linkedCustomerRetry=null;this.__captureKey='';
+this.setData({form:{source:'直接来访'},linkedReceipt:false,publishedIndex:0,directSourceChosen:false,
+  publicationError:this.data.growthStats===null?this.data.publicationError:'',error:''});
 },
 inspectLinkedCustomer(context,customerId){
 const alive=()=>this.captureAlive(context);
@@ -138,15 +149,15 @@ return crm.customers.get(customerId).then(()=>{
   if(!alive())return;
   this.__linkedCustomerRetry=null;this.__captureKey='';
   wx.showToast({title:'已关联原客户，来源已保留',icon:'none'});
-  this.setData({view:'home',form:{source:'直接来访'},error:''});
+  this.setData({view:'home',form:{source:'直接来访'},linkedReceipt:false,error:''});
   wx.navigateTo({url:'/pages/workflow/index?view=customer&id='+encodeURIComponent(customerId)});
 }).catch(error=>{
   if(!alive())return;
   if(error&&(error.code===1110000000||error.code===403)){
-    this.__linkedCustomerRetry=null;this.__captureKey='';this.setData({view:'home',form:{source:'直接来访'}});
+    this.__linkedCustomerRetry=null;this.__captureKey='';this.setData({view:'home',form:{source:'直接来访'},linkedReceipt:false});
     return this.fail('该客户由同事负责，已关联到其名下，请联系负责人查看');
   }
-  this.fail('客资已关联，查看客户失败，请点击登记客资重试查看');
+  this.fail('暂时无法查看客户详情，可以重试查看或登记下一位');
 });
 },
 editContent(){const c=this.data.content;if(c)wx.navigateTo({url:'/pages/studio/index?view=publish&work='+encodeURIComponent(c.workId)});},

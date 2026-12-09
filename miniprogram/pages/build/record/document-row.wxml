@@ -1,0 +1,16 @@
+<template name="project-document-row">
+  <button class="eng-row project-docs-file" disabled="{{!doc.available}}" data-group="{{groupKey}}" data-key="{{doc.key}}" bindtap="previewProjectDocument">
+    <image class="project-docs-icon" src="{{doc.image ? '/assets/studio-image.png' : '/assets/icons/profile-file-text.svg'}}" mode="aspectFit"/>
+    <view class="eng-grow">
+      <text>{{doc.name}}</text>
+      <view wx:if="{{doc.meta || doc.date || doc.ordinal}}" class="eng-muted">
+        <text wx:if="{{doc.meta}}">{{doc.meta}}</text><text wx:if="{{doc.date}}" class="project-docs-file-date">{{doc.meta ? ' · ' : ''}}{{doc.date}}</text><text wx:if="{{doc.ordinal}}">{{doc.meta || doc.date ? ' · ' : ''}}附件 {{doc.ordinal}}</text>
+      </view>
+    </view>
+    <text wx:if="{{!doc.available}}" class="eng-muted">未关联原件</text>
+    <view wx:else class="project-docs-action">
+      <text wx:if="{{groupKey==='contract'}}">查看原件</text>
+      <image class="project-docs-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+    </view>
+  </button>
+</template>

@@ -691,13 +691,26 @@ test('工程概览指标进入对应月份的工程明细，最近项目随数�
   require('node:vm').runInNewContext(require('node:fs').readFileSync(file, 'utf8'), {
     Component: value => { overview = value; }, require: require('node:module').createRequire(file)
   });
-  const metrics = ['overdueNodes', 'materials', 'rectifications', 'projectDue'];
+  const metrics = ['overdueNodes', 'materials', 'projectDue'];
   const board = require('../miniprogram/utils/home-metrics').view('engineering', {
-    metrics: Object.fromEntries(metrics.map(key => [key, {total: 1, cents: 0}]))
+    metrics: {
+      overdueNodes: {total: 0, cents: 0},
+      materials: {total: 0, cents: 0},
+      rectifications: {total: 1, cents: 0},
+      projectDue: {total: 1, cents: 15000000}
+    }
   });
+  const overviewFile = file.replace(/\.js$/, '.wxml');
+  const data = {role: 'engineering', month: '2026-10', board};
+  const alerts = rendered('components/home-overview/index.wxml', data)
+    .filter(node => node.attrs?.class?.split(' ').includes('alert-button'));
+  assert.deepEqual(alerts.map(node => node.attrs['data-key']), metrics);
+  assert.ok(alerts[2].attrs.class.includes('alert-project-due'));
+  assert.match(content(alerts[2]), /到期款未收.*工程推算及约定待收 15万.*1个/s);
+  assert.ok(flat(alerts[2].children).some(node => node.attrs?.src === '/assets/contract.png'));
   for (const key of metrics) {
     const page = await h.runtime.mountFixture({
-      file: file.replace(/\.js$/, '.wxml'), data: {role: 'engineering', month: '2026-10', board},
+      file: overviewFile, data,
       methods: {properties: {role: 'engineering'}, metric: overview.methods.metric}
     });
     await (await page.$('button[data-key="' + key + '"]')).tap(); await flush();
