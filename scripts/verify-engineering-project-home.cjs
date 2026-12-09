@@ -194,6 +194,7 @@ async function fixture() {
     }
     if(req.method && req.method!=='GET'){
       state.writes.push({path,body:req.data});
+      if(state.completeNode&&path.endsWith('/complete'))return send(0,state.completeNode(req.data));
       if(state.noReceipt)return setImmediate(()=>req.fail({errMsg:'request:fail timeout'}));
       return send(0,{id});
     }
@@ -763,7 +764,7 @@ test('项目列表验收及只带项目的旧现场进入本工程节点，显�
   assert.ok(await (await f.runtime.currentPage()).$(button('node','802')));
   for(const view of ['site','inspection']){
     const screen=await f.open('/pages/build/index?id='+id+'&view='+view);
-    assert.equal(current().data.node.id,'802');assert.ok(await screen.$(button('site','802')));
+    assert.equal(current().data.node.id,'802');assert.ok(await screen.$(button(view==='inspection'?'node':'site','802')));
     await current().perform(event('site','888'));assert.equal(f.writes.length,0);
   }
   const old=current();
@@ -773,7 +774,7 @@ test('项目列表验收及只带项目的旧现场进入本工程节点，显�
   assert.equal(await (await f.runtime.currentPage()).$('[bindtap="perform"]'),null);
   for(const view of ['site','inspection']){
     let screen=await f.open('/pages/build/index?id='+id+'&view='+view+'&nodeId=803');
-    assert.equal(current().data.node.id,'803');assert.ok(await screen.$(button('site','803')));
+    assert.equal(current().data.node.id,'803');assert.ok(await screen.$(button(view==='inspection'?'node':'site','803')));
     for(const nodeId of ['802','901','']){
       screen=await f.open('/pages/build/index?id='+id+'&view='+view+'&nodeId='+nodeId);
       assert.equal(current().data.p.id,id);assert.equal(current().data.view,'project');
@@ -853,4 +854,43 @@ test('材料与款项直达返回保留工程，工程和财务权限不混用',
   const engineerPage=getCurrentPages().at(-1);
   engineerPage.onShow();await flush();
   assert.equal(engineerPage.data.finance,false);assert.equal(engineerPage.data.canTerms,false);
+});
+
+test('验收从节点概况进入登记页，提交后留在原记录并可进入下一节点',async()=>{
+  const f=await fixture();
+  const active={...project.nodes[1],id:'802',name:'基础工程',status:'IN_PROGRESS'};
+  const next={id:'803',name:'1层主体',status:'PENDING'};
+  f.detail={...project,nodes:[project.nodes[0],active,next],siteRecords:[]};
+  f.completeNode=body=>{
+    Object.assign(active,{status:'DONE',completedAt:body.date});
+    next.status='IN_PROGRESS';
+    f.detail.siteRecords.push({id:'6501',node_id:active.id,completion:true,result:'PASS',
+      occurred_at:body.date,note:body.note,author_name:'工程负责人',file_asset_ids:JSON.stringify(body.fileAssetIds)});
+    return f.detail;
+  };
+  let screen=await f.open(Hub.url(id,'node',{nodeId:active.id}));
+  assert.equal(current().data.title,'施工节点记录');
+  assert.equal(await screen.$(button('node',active.id)),null);
+  await (await screen.$('[data-section="inspection"]')).tap();await flush();
+  screen=await f.runtime.currentPage();
+  assert.equal(current().data.title,'登记验收');
+  const submit=await screen.$(button('node',active.id));
+  assert.ok(submit);
+  await submit.tap();
+  assert.equal(f.writes.length,0);
+  const sample={name:'现场照片.jpg',path:'/synthetic/site.jpg'};
+  current().setData({'form.date':'2026-11-18','form.note':'基础现场核验通过','form.files':[sample]});
+  await submit.tap();await flush();
+  screen=await f.runtime.currentPage();
+  assert.equal(f.writes.length,1);
+  assert.match(f.writes[0].path,/\/nodes\/802\/complete$/);
+  assert.equal(current().data.title,'验收记录');
+  assert.equal(current().data.node.id,active.id);
+  assert.match(await (await screen.$('.node-inspection')).text(),/基础现场核验通过/);
+  assert.equal(await screen.$(button('node',active.id)),null);
+  const nextButton=await screen.$('[data-url="'+current().data.nextNodeUrl+'"]');
+  assert.equal(await nextButton.text(),'查看下一施工节点');
+  await nextButton.tap();await flush();
+  assert.equal(current().data.node.id,next.id);
+  assert.equal(current().data.node.status,'施工中');
 });

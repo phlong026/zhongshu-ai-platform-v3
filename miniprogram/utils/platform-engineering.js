@@ -667,7 +667,7 @@ function recordView(bundle, ctx) {
   if(node?.delayOwnerUserId&&!node.delayOwnerName)
     node.delayOwnerName=(opts.handlers||[]).find(h=>String(h.id)===node.delayOwnerUserId)?.name||node.delayOwnerUserId;
   const inspections = (d.siteRecords || []).filter(r => r.completion && String(r.node_id) === node?.id).map(r => ({
-    id: String(r.id), date: timestampDate(r.occurred_at), result: r.note || '已完成',
+    id: String(r.id), date: timestampDate(r.occurred_at), result: r.note || '已完成', passed: r.result==='PASS',
     person: r.operator_name || r.author_name || (r.author_user_id ? '经办人 ' + r.author_user_id : '经办人未留存'),
     file: { assetId: parseJsonList(r.file_asset_ids)[0] }, files: parseJsonList(r.file_asset_ids).map(assetId => ({ assetId: String(assetId) })),
     corrections: parseJsonList(r.corrections).map((c, index) => ({
