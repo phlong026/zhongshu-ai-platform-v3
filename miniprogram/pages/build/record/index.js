@@ -748,8 +748,12 @@ Page({
   Nav.open('/pages/admin/finance-desk/index?view=flows&tab=payables&homePayable='
     +encodeURIComponent(row.payableId)+'&projectId='+encodeURIComponent(String(this.id)));
  },
- expenseMode(e){if(this.__expenseSave||!this.data.own)return; // 费用四模式切换（register 默认/terms 挂应付/revise 修订/cancel 取消——行内选定目标后重建 fields）
-  const d=e.currentTarget.dataset,mode=d.mode||'register',row=(this.data.expenseRows||[]).find(r=>r.id===d.id);
+ expenseMode(e){
+  if(this.__expenseSave||this.data.busy||this.data.view!=='expenses')return;
+  const {id,mode='register'}=e.currentTarget.dataset;
+  const row=(this.data.expenseRows||[]).find(item=>item.id===id);
+  const permission={terms:'canTerms',revise:'canRevise',cancel:'canCancel'}[mode];
+  if(mode==='register' ? !this.data.own && this.data.expenseMode==='register' : !permission||!row?.[permission]) return;
   this.setData({expenseMode:mode,error:'','form.expenseId':row?row.id:'','form.expenseName':row?row.name:'',
    'form.supplier':'','form.basis':'','form.newAmount':'','form.note':'','form.cancelReason':''});
   this.refreshOnline(false); // 不重置 form（保留目标 expenseId），仅按新 mode 重建 fields/actions

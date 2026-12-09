@@ -282,7 +282,17 @@ test('archived projects expose only original expense terms, with no construction
   {...record,view:'expenses',expanded:{expenses:true},expenseSaveState:''}).flatMap(flatten);
  const buttons=rendered(data).filter(n=>n.tag==='button'&&n.attrs.bindtap==='expenseMode');
  assert.deepEqual(buttons.map(n=>n.attrs['data-mode']),['terms']);
- const selected=view({expenseMode:'terms'});
+ const {page}=fixture('pages/build/record/index.js', P);
+ page.data={...data,view:'expenses',expenseMode:'register'};
+ let refreshed=false;
+ page.refreshOnline=reset=>{assert.equal(reset,false);refreshed=true;};
+ page.expenseMode({currentTarget:{dataset:{mode:'terms',id:'late'}}});
+ assert.equal(page.data.expenseMode,'register');
+ page.expenseMode({currentTarget:{dataset:{mode:'terms',id:expenseId}}});
+ assert.equal(page.data.expenseMode,'terms');
+ assert.equal(page.data['form.expenseId'],expenseId);
+ assert.equal(refreshed,true);
+ const selected=view({expenseMode:page.data.expenseMode});
  assert.deepEqual(selected.actions.map(row=>row.action),['expense-terms']);
  assert.deepEqual(selected.fields.map(row=>row.key),['supplier','basis']);
  assert.deepEqual(rendered(selected).filter(n=>n.tag==='input').map(n=>n.attrs['data-key']),['supplier','basis']);
