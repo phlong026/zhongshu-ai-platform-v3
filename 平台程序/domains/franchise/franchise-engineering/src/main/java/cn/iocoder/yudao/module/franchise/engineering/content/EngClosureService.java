@@ -293,11 +293,8 @@ public class EngClosureService {
 
     public Map<String, Object> settleSummary(PostSnapshot post, long projectId) {
         FrEngProjectDO project = projectService.requireProject(post, projectId);
-        // 金额脱敏（AC12/D-13）：工程岗非负责人不得读取收付款金额（评审十三 P1-1）
-        boolean full = EngProjectService.isFinanceOrAbove(post)
-                || post.userId() == project.getManagerUserId()
-                || (project.getAssignedEngineerUserId() != null
-                        && post.userId() == project.getAssignedEngineerUserId());
+        // The settlement projection mixes all costs, payments and margin; managers read individually granted sections in the ledger.
+        boolean full = EngProjectService.isFinanceOrAbove(post);
         var supplyRows = supplies.selectByProject(post.orgId(), projectId);
         Map<Long, Long> paidByPayable = ledger.paidCentsByPayableIds(post,
                 supplyRows.stream()

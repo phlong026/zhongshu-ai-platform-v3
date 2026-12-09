@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.franchise.finance;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinCashOverviewController;
 import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinProjectAccountingController;
+import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinProjectLedgerController;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
@@ -23,14 +24,16 @@ import java.util.*;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Import({FinCashOverviewService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
+@Import({FinCashOverviewService.class,FinProjectLedgerService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
     FinPaymentService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
     FinRefundThreeDirectionIntegrationTest.Config.class})
 class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
     @Resource FinProjectAccountingService accounting;
+    @Resource FinProjectLedgerService projectLedger;
     @Resource FinCashOverviewService cash;
     @Resource FinWorkbenchService workbench;
     @Resource FinPaymentService payments;
@@ -48,6 +51,8 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         directory(finance);actor(finance);
         // 财务模块单独运行的真实 PG 契约夹具；业务全量启动时由各领域迁移创建这些表。
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_project(id bigint primary key,company_id bigint,name text,status text,source_commission_id bigint,sale_contract_id bigint)");
+        jdbc.execute("ALTER TABLE fr_eng_project ADD COLUMN IF NOT EXISTS manager_user_id bigint, "
+                + "ADD COLUMN IF NOT EXISTS ledger_viewer_user_id bigint, ADD COLUMN IF NOT EXISTS ledger_visibility integer NOT NULL DEFAULT 0");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_contract(id bigint primary key,company_id bigint,status text,deleted boolean default false,signed_date date)");
         jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS total_cents bigint");
         jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS revision bigint DEFAULT 1");
@@ -182,6 +187,76 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 "body",new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsByteArray())));
     }
 
+    @Test void managerGrantsAreProjectScopedReadOnlyAndKeepOnePayableAndPaymentChain() throws Exception {
+        var company = fixture.store();
+        var manager = fixture.post(finance.orgId(), "project-manager", null);
+        var replacement = fixture.post(finance.orgId(), "engineer", null);
+        var boss = fixture.post(finance.orgId(), "boss", null);
+        var foreignBoss = fixture.post(company.orgId(), "boss", null);
+        jdbc.update("UPDATE fr_eng_project SET manager_user_id=? WHERE id=?", manager.userId(), project);
+        long payable = workbench.register(finance, "one-payable", entry("project:" + project, "payable", 30000, "COMPANY"));
+        payments.register(finance, "part-1", new FinPaymentService.PaymentCommand(payable, 10000, LocalDate.now(), "private-reference", null));
+        payments.register(finance, "part-2", new FinPaymentService.PaymentCommand(payable, 5000, LocalDate.now(), null, null));
+        String hash = accounting.readAuthorized(finance.orgId(), project).get("sourceHash").toString();
+
+        MockMvc http = MockMvcBuilders.standaloneSetup(new FinProjectLedgerController(currentPost, projectLedger, accounting)).build();
+        String url = "/franchise/finance/projects/" + project + "/ledger";
+        List<Map<String,Object>> exchange = new ArrayList<>();
+        actor(manager);
+        capture(http, exchange, "default", url + "/manager", "$.data.entries.total", 0);
+        var initial = projectLedger.managerPage(manager, project, 1, 20, accounting);
+        assertThat(initial.entries().getTotal()).isZero();
+        assertThat(initial.summary().confirmedCostCents()).isNull();
+        assertThat(initial.summary().grossProfitCents()).isNull();
+        assertThatThrownBy(() -> projectLedger.saveManagerAccess(finance, project, manager.userId(), List.of("cost")))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+        assertThatThrownBy(() -> projectLedger.saveManagerAccess(foreignBoss, project, manager.userId(), List.of("cost")))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+
+        actor(boss);
+        http.perform(put(url + "/manager-access").contentType("application/json").content(
+                    new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(
+                        Map.of("managerUserId", Long.toString(manager.userId()), "sections", List.of("payments", "cost")))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.managerUserId").value(Long.toString(manager.userId())));
+        actor(manager);
+        capture(http, exchange, "granted", url + "/manager", "$.data.summary.confirmedCostCents", "30000");
+
+        var visible = projectLedger.managerPage(manager, project, 1, 20, accounting);
+        assertThat(visible.sections()).containsExactly("payments", "cost");
+        assertThat(visible.summary().confirmedCostCents()).isEqualTo("30000");
+        assertThat(visible.summary().grossProfitCents()).isNull();
+        assertThat(visible.entries().getTotal()).isEqualTo(3);
+        assertThat(visible.entries().getList()).allSatisfy(row -> {
+            assertThat(row.details().voucherFileId()).isNull();
+            assertThat(row.details().transactionNo()).isNull();
+            assertThat(row.details().accountName()).isNull();
+        });
+        assertThat(projectLedger.pageInSection(finance.orgId(), project, 1, 20, "payables").entries().getList())
+                .singleElement().satisfies(row -> {
+                    assertThat(row.id()).isEqualTo(payable);
+                    assertThat(row.details().payablePaidCents()).isEqualTo("15000");
+                    assertThat(row.details().payableRemainingCents()).isEqualTo("15000");
+                });
+        assertThat(accounting.readAuthorized(finance.orgId(), project)).containsEntry("sourceHash", hash);
+
+        projectLedger.saveManagerAccess(boss, project, manager.userId(), List.of());
+        capture(http, exchange, "revoked", url + "/manager", "$.data.entries.total", 0);
+        projectLedger.saveManagerAccess(boss, project, manager.userId(), List.of("payments"));
+        String fixturePath = System.getProperty("project.ledger.fixture.path");
+        if (fixturePath != null) {
+            Files.writeString(Path.of(fixturePath), new com.fasterxml.jackson.databind.ObjectMapper()
+                    .writeValueAsString(Map.of("backendSha", System.getProperty("project.ledger.fixture.backendSha", "working-tree"),
+                            "projectId", Long.toString(project), "http", exchange)));
+        }
+
+        jdbc.update("UPDATE fr_eng_project SET manager_user_id=? WHERE id=?", replacement.userId(), project);
+        assertThatThrownBy(() -> projectLedger.managerPage(manager, project, 1, 20, accounting))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+        assertThat(projectLedger.managerPage(replacement, project, 1, 20, accounting).sections()).isEmpty();
+        assertThatThrownBy(() -> projectLedger.saveManagerAccess(boss, project, manager.userId(), List.of("cost")))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+    }
+
     @Test void preliminaryCostsAndReimbursementAreCountedOnceAndCashIsNotProfit() {
         long book=workbench.createBook(finance,"pre-book",new FinWorkbenchService.BookCommand("客户前期费用",bookCustomer,null));
         workbench.register(finance,"survey",entry("book:"+book,"expense",10000,"COMPANY"));
@@ -204,6 +279,34 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         @SuppressWarnings("unchecked") var readOnly=(Map<String,Object>)workbench.ledger(finance.orgId(),"project:"+project).get("accounting");
         assertThat(readOnly).containsEntry("canConfirm",false).containsEntry("confirmedCostCents","30000")
             .containsEntry("payableOutstandingCents","0");
+    }
+
+    @Test void payableRowsMatchAccountingAfterOverpaymentAndEmployeeReturn() {
+        String scope = "project:" + project;
+        long payable = workbench.register(finance, "supplier-payable", entry(scope, "payable", 10000, "COMPANY"));
+        payments.register(finance, "supplier-payment",
+                new FinPaymentService.PaymentCommand(payable, 15000, LocalDate.now(), "supplier-payment", null));
+        workbench.adjustPayable(finance, payable, "increase", new FinWorkbenchService.PayableAdjustment(20000, "补录已确认应付", null));
+
+        long advance = workbench.register(finance, "staff-advance", new FinWorkbenchService.EntryCommand(
+                scope, "expense", "员工垫付运输", "运输", 10000, LocalDate.now(), "运输商", "员工个人账户",
+                null, null, "EMPLOYEE", finance.userId(), "经办人"));
+        long debt = Long.parseLong((String) workbench.reimbursements(finance.orgId()).get(0).get("payable_id"));
+        refunds.registerExpense(finance, "staff-return",
+                new FinRefundService.ExpenseRefundCommand(advance, 4000, "供应商退回员工", LocalDate.now(), null, null, null, "EMPLOYEE"));
+        payments.register(finance, "reimburse",
+                new FinPaymentService.PaymentCommand(debt, 6000, LocalDate.now(), null, null));
+
+        var details = new HashMap<Long,FinProjectLedgerService.Details>();
+        projectLedger.pageInSection(finance.orgId(), project, 1, 20, "payables").entries().getList()
+                .forEach(row -> details.put(row.id(), row.details()));
+        assertThat(details.get(payable).payablePaidCents()).isEqualTo("10000");
+        assertThat(details.get(payable).payableRemainingCents()).isEqualTo("10000");
+        assertThat(details.get(debt).payablePaidCents()).isEqualTo("6000");
+        assertThat(details.get(debt).payableRemainingCents()).isEqualTo("0");
+        // Include the supplier obligation reopened by the return to the employee.
+        assertThat(details.values().stream().mapToLong(row -> Long.parseLong(row.payableRemainingCents())).sum())
+                .isEqualTo(Long.parseLong(accounting.get(finance, project).get("payableOutstandingCents").toString()));
     }
 
     @Test void refundsChangeCashAndCostChangesRequireChangingTheOriginalObligation() {

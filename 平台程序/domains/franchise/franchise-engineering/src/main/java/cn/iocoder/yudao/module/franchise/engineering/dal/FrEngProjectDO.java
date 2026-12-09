@@ -46,6 +46,8 @@ public class FrEngProjectDO {
     private Long parentProjectId;
     /** 负责人（移交带入/换负责人动作维护；记录流办理=本人，D-14 owner） */
     private Long managerUserId;
+    private Long ledgerViewerUserId;
+    private Integer ledgerVisibility;
     private Long assignedEngineerUserId;
     private String city;
     private BigDecimal area;

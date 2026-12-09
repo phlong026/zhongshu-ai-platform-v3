@@ -97,6 +97,8 @@ public class EngineeringDepartureHandoverPort implements DepartureHandoverPort {
             params.addValue("ids", projects.stream().map(Project::id).toList());
             return jdbc.update("""
                     UPDATE fr_eng_project SET
+                      ledger_viewer_user_id = CASE WHEN manager_user_id = :from THEN NULL ELSE ledger_viewer_user_id END,
+                      ledger_visibility = CASE WHEN manager_user_id = :from THEN 0 ELSE ledger_visibility END,
                       manager_user_id = CASE WHEN manager_user_id = :from THEN :to ELSE manager_user_id END,
                       assigned_engineer_user_id = CASE WHEN assigned_engineer_user_id = :from
                                                        THEN :to ELSE assigned_engineer_user_id END,

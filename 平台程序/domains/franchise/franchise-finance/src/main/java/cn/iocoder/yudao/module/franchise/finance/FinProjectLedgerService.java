@@ -6,6 +6,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.franchise.org.ProjectLedgerVisibility;
+import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.ORG_MISMATCH;
 
@@ -15,7 +21,14 @@ public class FinProjectLedgerService {
     public FinProjectLedgerService(JdbcTemplate jdbc) { this.jdbc=jdbc; }
     public record Details(String name,String category,String counterparty,String accountName,
                           String transactionNo,String voucherFileId,String note,String engineeringAmountCents,
-                          String effectivePayableAmountCents,String revisionDifferenceCents) {
+                          String effectivePayableAmountCents,String revisionDifferenceCents,
+                          String payablePaidCents,String payableRemainingCents) {
+        public Details(String name,String category,String counterparty,String accountName,String transactionNo,
+                       String voucherFileId,String note,String engineeringAmountCents,
+                       String effectivePayableAmountCents,String revisionDifferenceCents) {
+            this(name,category,counterparty,accountName,transactionNo,voucherFileId,note,engineeringAmountCents,
+                    effectivePayableAmountCents,revisionDifferenceCents,null,null);
+        }
         public Details(String name,String category,String counterparty,String accountName,String transactionNo,String voucherFileId,String note) {
             this(name,category,counterparty,accountName,transactionNo,voucherFileId,note,null,null,null);
         }
@@ -74,8 +87,13 @@ public class FinProjectLedgerService {
               ELSE (SELECT source_ref FROM receipts WHERE id=f.receipt_id) END,f.status
             FROM fr_fin_refund f WHERE f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.company_id=? AND
               (f.payment_id IN(SELECT id FROM payments) OR f.receipt_id IN(SELECT id FROM receipts WHERE status='已登记'))
-        )
-        """;
+        ), qs AS (SELECT * FROM payables),
+        ms AS (SELECT * FROM payments),
+        rs AS (SELECT * FROM receipts WHERE status='已登记'),
+        fs AS (SELECT f.* FROM fr_fin_refund f JOIN project p ON f.company_id=p.company_id
+          WHERE f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
+            AND f.payment_id IN(SELECT id FROM ms)),
+        """ + FinWorkbenchService.PAYABLE_AMOUNTS;
     // Read each original by its ledger type and existing scoped set; IDs from different tables are not interchangeable.
     private static final String DETAILS = """
         SELECT l.*,l.id::text AS record_id,COALESCE(e.id,linked.id)::text AS original_expense_id,
@@ -83,6 +101,7 @@ public class FinProjectLedgerService {
           COALESCE(e.amount_cents,linked.amount_cents)::text AS engineering_amount_cents,
           CASE WHEN linked.id IS NOT NULL AND q.status<>'已作废' THEN q.total_cents::text END AS effective_payable_amount_cents,
           CASE WHEN linked.id IS NOT NULL AND q.status<>'已作废' THEN (linked.amount_cents-q.total_cents)::text END AS revision_difference_cents,
+          ps.paid_cents::text AS payable_paid_cents, ps.remaining_cents::text AS payable_remaining_cents,
           COALESCE(r.counterparty,q.recipient,original_receipt.counterparty) AS counterparty,
           COALESCE(m.account_name,r.account_name) AS account_name,
           COALESCE(m.transaction_no,r.transaction_no,f.transaction_no) AS transaction_no,
@@ -103,15 +122,31 @@ public class FinProjectLedgerService {
         LEFT JOIN payments original_payment ON original_payment.id=f.payment_id
         LEFT JOIN receipts original_receipt ON original_receipt.id=f.receipt_id
         LEFT JOIN payables q ON q.id=CASE WHEN l.type='PAYABLE' THEN l.id ELSE COALESCE(m.payable_id,original_payment.payable_id) END
+        LEFT JOIN payable_amounts ps ON l.type='PAYABLE' AND ps.id=l.id
         LEFT JOIN LATERAL (
           SELECT e.* FROM fr_eng_expense e JOIN project p ON p.company_id=e.company_id AND p.id=e.project_id
           WHERE l.type='PAYABLE' AND e.payable_id=q.id AND e.status='REGISTERED'
           ORDER BY (q.source_ref=concat('engineering-expense:',e.project_id,':',e.id)) DESC NULLS LAST,e.id LIMIT 1
         ) linked ON true
-        ORDER BY l.occurred_on DESC NULLS LAST,l.id DESC,l.type DESC LIMIT ? OFFSET ?
         """;
+    private static final String ORDER = " ORDER BY l.occurred_on DESC NULLS LAST,l.id DESC,l.type DESC LIMIT ? OFFSET ?";
+    private static final String PAYMENT_ROWS = " WHERE l.type IN ('PAYABLE','PAYMENT','EXPENSE_REFUND')";
+    private static final String TRANSACTION_ROWS = " WHERE l.type IN ('PAYMENT','EXPENSE_REFUND')";
+    private static final String PAYABLE_ROWS = " WHERE l.type='PAYABLE'";
+
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Ledger page(long org,long project,int pageNo,int pageSize) {
+        return pageInSection(org, project, pageNo, pageSize, "");
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Ledger pageInSection(long org, long project, int pageNo, int pageSize, String section) {
+        String filter = switch (section) {
+            case "" -> "";
+            case "payables" -> PAYABLE_ROWS;
+            case "payments" -> TRANSACTION_ROWS;
+            default -> throw new ServiceException(400, "未知的账目分类");
+        };
         var projectNames=jdbc.queryForList("SELECT name FROM fr_eng_project WHERE id=? AND company_id=?",String.class,project,org);
         if(projectNames.isEmpty()) throw exception(ORG_MISMATCH);
         Summary summary=jdbc.queryForObject(SCOPE+"""
@@ -123,14 +158,91 @@ public class FinProjectLedgerService {
               COALESCE(sum(amount_cents) FILTER(WHERE type='PAYABLE' AND status<>'已作废' AND id NOT IN(SELECT id FROM payables WHERE source_type='reimbursement')),0)
                 + COALESCE(sum(amount_cents) FILTER(WHERE type='CONFIRMED_ENGINEERING_COST'),0) FROM ledger
             """,(rs,n)->new Summary(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getLong(5),rs.getLong(6)),project,org,org);
-        long total=jdbc.queryForObject(SCOPE+"SELECT count(*) FROM ledger",Long.class,project,org,org);
-        var rows=jdbc.query(SCOPE+DETAILS,
-                (rs,n)->new Row(rs.getLong("id"),rs.getString("type"),rs.getObject("occurred_on",LocalDate.class),rs.getLong("amount_cents"),rs.getString("source_ref"),rs.getString("status"),
-                        rs.getString("original_expense_id"),rs.getString("record_id"),
-                        new Details(rs.getString("name"),rs.getString("category"),rs.getString("counterparty"),rs.getString("account_name"),
+        return new Ledger(summary, rows(org, project, pageNo, pageSize, filter, false), projectNames.get(0));
+    }
+
+    private PageResult<Row> rows(long org, long project, int pageNo, int pageSize, String filter, boolean limited) {
+        long total=jdbc.queryForObject(SCOPE+"SELECT count(*) FROM ledger l"+filter,Long.class,project,org,org);
+        var rows=jdbc.query(SCOPE+DETAILS+filter+ORDER,
+                (rs,n)->new Row(rs.getLong("id"),rs.getString("type"),rs.getObject("occurred_on",LocalDate.class),rs.getLong("amount_cents"),limited ? null : rs.getString("source_ref"),rs.getString("status"),
+                        limited ? null : rs.getString("original_expense_id"),rs.getString("record_id"),
+                        limited ? new Details(rs.getString("name"), rs.getString("category"), null, null, null, null, null,
+                                null, null, null, rs.getString("payable_paid_cents"), rs.getString("payable_remaining_cents"))
+                                : new Details(rs.getString("name"),rs.getString("category"),rs.getString("counterparty"),rs.getString("account_name"),
                                 rs.getString("transaction_no"),rs.getString("voucher_file_id"),rs.getString("note"),
                                 rs.getString("engineering_amount_cents"),rs.getString("effective_payable_amount_cents"),
-                                rs.getString("revision_difference_cents"))),project,org,org,pageSize,(long)(pageNo-1)*pageSize);
-        return new Ledger(summary,new PageResult<>(rows,total),projectNames.get(0));
+                                rs.getString("revision_difference_cents"),
+                                rs.getString("payable_paid_cents"),rs.getString("payable_remaining_cents"))),project,org,org,pageSize,(long)(pageNo-1)*pageSize);
+        return new PageResult<>(rows,total);
+    }
+
+    public record ManagerSummary(String receivedCents, String receivableCents, String payableOutstandingCents,
+                                 String confirmedCostCents, String grossProfitCents) {}
+    public record ManagerLedger(ManagerSummary summary, PageResult<Row> entries, String projectName, List<String> sections) {}
+    public record ManagerAccess(String managerUserId, List<String> sections) {}
+    private record ProjectScope(String name, Long manager, Long viewer, int mask) {
+        int activeMask() {
+            return manager != null && manager.equals(viewer) ? mask : 0;
+        }
+    }
+
+    private ProjectScope projectScope(long company, long project) {
+        return jdbc.query("""
+                SELECT name,manager_user_id,ledger_viewer_user_id,ledger_visibility FROM fr_eng_project
+                WHERE id=? AND company_id=?
+                """, (rs, n) -> new ProjectScope(rs.getString(1), rs.getObject(2, Long.class),
+                        rs.getObject(3, Long.class), rs.getInt(4)), project, company)
+                .stream().findFirst().orElseThrow(() -> exception(ORG_MISMATCH));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ManagerLedger managerPage(PostSnapshot post, long project, int page, int size,
+                                     FinProjectAccountingService accounting) {
+        ProjectScope scope = projectScope(post.orgId(), project);
+        if (!ProjectLedgerVisibility.isCurrentManager(post, scope.manager()))
+            throw new ServiceException(403, "仅项目负责人可查看本项目账本");
+        int mask = scope.activeMask();
+        var facts = accounting.readAuthorized(post.orgId(), project);
+        boolean payments = ProjectLedgerVisibility.PAYMENTS.contains(mask);
+        var summary = new ManagerSummary(text(facts, "contractNetReceiptsCents"),
+                facts.get("contractId") == null ? null : text(facts, "receivableCents"),
+                payments ? text(facts, "payableOutstandingCents") : null,
+                ProjectLedgerVisibility.COST.contains(mask) ? text(facts, "confirmedCostCents") : null,
+                ProjectLedgerVisibility.PROFIT.contains(mask) ? text(facts, "grossProfitCents") : null);
+        PageResult<Row> entries = payments ? rows(post.orgId(), project, page, size, PAYMENT_ROWS, true)
+                : new PageResult<>(List.of(), 0L);
+        return new ManagerLedger(summary, entries, scope.name(), ProjectLedgerVisibility.sections(mask));
+    }
+
+    private static String text(Map<String, Object> facts, String key) {
+        return Objects.toString(facts.get(key), null);
+    }
+
+    public ManagerAccess managerAccess(PostSnapshot post, long project) {
+        requireCompanyOwner(post);
+        ProjectScope scope = projectScope(post.orgId(), project);
+        return new ManagerAccess(Objects.toString(scope.manager(), ""), ProjectLedgerVisibility.sections(scope.activeMask()));
+    }
+
+    @Transactional
+    public ManagerAccess saveManagerAccess(PostSnapshot post, long project, long manager, List<String> sections) {
+        requireCompanyOwner(post);
+        int mask;
+        try {
+            mask = ProjectLedgerVisibility.mask(sections);
+        } catch (IllegalArgumentException e) {
+            throw new ServiceException(400, e.getMessage());
+        }
+        int updated = jdbc.update("""
+                UPDATE fr_eng_project SET ledger_viewer_user_id=manager_user_id,ledger_visibility=?
+                WHERE id=? AND company_id=? AND manager_user_id=?
+                """, mask, project, post.orgId(), manager);
+        if (updated != 1) throw new ServiceException(409, "项目负责人或项目归属已变化，请刷新后重试");
+        return new ManagerAccess(Long.toString(manager), ProjectLedgerVisibility.sections(mask));
+    }
+
+    private static void requireCompanyOwner(PostSnapshot post) {
+        if (!"store".equals(post.orgType()) || !List.of("boss", "owner").contains(post.roleCode()))
+            throw new ServiceException(403, "仅本公司老板可管理项目账本查看权限");
     }
 }

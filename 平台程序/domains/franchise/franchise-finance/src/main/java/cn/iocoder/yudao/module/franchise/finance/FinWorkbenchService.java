@@ -417,22 +417,34 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
           UNION ALL SELECT q.id,'PAYABLE',q.business_date,q.total_cents,COALESCE(q.stage,q.recipient),q.category,q.source_ref,q.status FROM qs q WHERE NOT q.deleted
           UNION ALL SELECT e.id,'CONFIRMED_ENGINEERING_COST',(e.create_time AT TIME ZONE 'Asia/Shanghai')::date,e.amount_cents,e.name,e.purpose,NULL,'已确认'
              FROM engineering_expenses e WHERE e.status='REGISTERED' AND e.payable_id IS NULL),
-        payable_balance AS (
-          SELECT
-            (SELECT COALESCE(sum(GREATEST(0,q.total_cents-COALESCE((
-               SELECT sum(LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0),
-                                m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fs f WHERE f.payment_id=m.id),0)))
-               FROM ms m WHERE m.payable_id=q.id),0))),0)
-             FROM qs q WHERE NOT q.deleted AND q.source_type IS DISTINCT FROM 'reimbursement' AND q.status<>'已作废')
-            + (SELECT COALESCE(sum(GREATEST(0,m.amount_cents
-                 - COALESCE((SELECT sum(f.amount_cents) FROM fs f WHERE f.payment_id=m.id AND f.funding_type='EMPLOYEE'),0)
-                 - COALESCE((SELECT sum(p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fs f WHERE f.payment_id=p.id),0))
-                             FROM ms p WHERE p.payable_id=q.id),0)
-                 + COALESCE((SELECT sum(r.amount_cents) FROM rs r WHERE r.source_ref='employee-recovery:'||q.id),0))),0)
-               FROM qs q JOIN fr_fin_payment m ON m.id::text=q.source_ref AND m.company_id=q.company_id
-               WHERE NOT q.deleted AND q.source_type='reimbursement' AND q.status<>'已作废'
-                 AND m.status='已核实' AND m.funding_type='EMPLOYEE') AS cents)
+        """ + PAYABLE_AMOUNTS + """
+        , payable_balance AS (SELECT COALESCE(sum(remaining_cents),0) AS cents FROM payable_amounts)
         """; }
+
+    // Shared by the workbench totals and the individual project ledger rows.
+    static final String PAYABLE_AMOUNTS = """
+        payable_amounts AS (
+          SELECT q.id, paid.cents AS paid_cents, GREATEST(0,
+            CASE WHEN q.source_type='reimbursement' THEN advance.amount_cents
+              - COALESCE((SELECT sum(f.amount_cents) FROM fs f
+                 WHERE f.payment_id=advance.id AND f.funding_type='EMPLOYEE'),0)
+              + COALESCE((SELECT sum(r.amount_cents) FROM rs r WHERE r.source_ref='employee-recovery:'||q.id),0)
+              ELSE q.total_cents END - paid.cents) AS remaining_cents
+          FROM qs q
+          LEFT JOIN fr_fin_payment advance ON q.source_type='reimbursement'
+            AND advance.id::text=q.source_ref AND advance.company_id=q.company_id
+            AND advance.status='已核实' AND advance.funding_type='EMPLOYEE'
+          CROSS JOIN LATERAL (
+            SELECT COALESCE(sum(CASE WHEN q.source_type='reimbursement' THEN m.amount_cents-returns.cents
+              ELSE LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0),m.amount_cents-returns.cents) END),0) AS cents
+            FROM ms m CROSS JOIN LATERAL (
+              SELECT COALESCE(sum(f.amount_cents),0) AS cents FROM fs f WHERE f.payment_id=m.id
+            ) returns WHERE m.payable_id=q.id
+          ) paid
+          WHERE NOT q.deleted AND q.status<>'已作废'
+            AND (q.source_type IS DISTINCT FROM 'reimbursement' OR advance.id IS NOT NULL))
+        """;
+
     static Object[] args(long org,Scope s,boolean company) {
         return new Object[]{org,s.projectId(),org,s.bookId(),s.projectId(),s.projectId(),company,org,s.bookId(),s.projectId(),s.projectId(),company,org};
     }
