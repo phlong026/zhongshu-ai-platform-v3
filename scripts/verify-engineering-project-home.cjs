@@ -946,3 +946,57 @@ test('验收从节点概况进入登记页，提交后留在原记录并可进�
   assert.equal(current().data.node.id,next.id);
   assert.equal(current().data.node.status,'施工中');
 });
+
+test('开工草稿跨同页标签和原期次往返保留，合同、权限和保存仍使用最新回包',async()=>{
+  const f=await fixture();
+  const stageId='904', stage='INSTALLMENT', day='2027-03-20';
+  f.detail={...project,status:'PENDING_START',preparedAt:null,actualStartAt:null,nodes:[
+    {id:'801',nodeIndex:0,name:'正式开工',status:'PENDING',milestone:'START'},
+    {id:'802',nodeIndex:1,name:'主材确认',status:'PENDING'}
+  ]};
+  const plan=version=>({paymentPlan:{contractId:'51',version,totalCents:10000,stages:[
+    {id:stageId,key:stage,trigger:'BEFORE_START',label:'开工前',amountCents:10000}
+  ]},preparedVersion:null,needsRefresh:true,contractChanged:false});
+  const balance=planVersion=>({stageId,stage,planVersion,expectedCents:10000,confirmedCents:0,remainingCents:10000,pendingCents:0});
+  f.payment=plan(4);f.collections={stages:[balance(4)],records:[]};
+  await f.open(Hub.url(id,'opening'));
+  const page=getCurrentPages().at(-1);
+  const current=()=>f.runtime.currentPage();
+  const tap=async selector=>{const shown=await current(), element=await shown.$(selector);assert.ok(element,selector);await element.tap();await flush();};
+  const enter=(key,value)=>page.input({currentTarget:{dataset:{key}},detail:{value}});
+  await (await (await current()).$('textarea[data-key="note"]')).input('检查完成');
+  enter('workers','班组甲');
+  page.nodeInput({currentTarget:{dataset:{index:0,key:'start'}},detail:{value:day}});
+  const assertDraft=()=>{
+    assert.equal(page.data.form.note,'检查完成');
+    assert.equal(page.data.form.workers,'班组甲');
+    assert.equal(page.data.form.nodes[0].start,day);
+    assert.equal(page.data.form.nodes[0].end,day);
+  };
+  await tap('[bindtap="switchOpening"][data-view="start"]');
+  assert.equal(page.data.view,'start');
+  await tap('[bindtap="switchOpening"][data-view="prepare"]');
+  assertDraft();
+  await tap('[bindtap="openOpeningInstallment"]');
+  assert.equal(page.data.view,'collection');
+  assert.equal(page.installmentId,stageId);
+  f.payment=plan(5);f.collections={stages:[balance(5)],records:[]};
+  await tap('[bindtap="switchOpening"][data-view="prepare"]');
+  assertDraft();
+  assert.equal(page.data.paymentPlan.version,5);
+  assert.equal(f.writes.length,0);
+  await tap('button[data-action="prepare"]');
+  assert.equal(f.writes.length,1,JSON.stringify([page.data.error,page.data.form,page.data.actions]));
+  assert.equal(f.writes[0].body.paymentPlanVersion,5);
+  assert.equal(page.data.view,'start');
+  await tap('[bindtap="switchOpening"][data-view="prepare"]');
+  assert.equal(page.data.form.note,'');
+  enter('note','不能带到别的岗位');
+  await tap('[bindtap="switchOpening"][data-view="start"]');
+  f.auth.savePosts([{...f.post,permissions:['franchise:engineering:query']}]);
+  await page.onShow();await flush();
+  await tap('[bindtap="switchOpening"][data-view="prepare"]');
+  assert.equal(page.data.form.note,'');
+  assert.deepEqual(page.data.actions,[]);
+  assert.equal(f.writes.length,1);
+});
