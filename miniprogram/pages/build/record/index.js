@@ -313,7 +313,7 @@ Page({
       const starts=data.form.nodes.filter(node=>node.active!==false&&node.milestone==='start');
       if(starts.length===1)data.planEditorId=starts[0].id;
     }
-    if(view==='prepare')data.prepareFunds=Payments.prepareFunds(data,bundle.collections?.stages);
+    if(view==='prepare')data.prepareFunds=Payments.prepareFunds(data.paymentPlan,bundle.collections?.stages);
     this.initialized=true;
     data.collections=(data.collections||[]).map(r=>({...r,canPreviewFile:ledgerRole,url:ledgerRole?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)):''}));
     if(expenseId){

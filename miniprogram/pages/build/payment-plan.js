@@ -81,30 +81,20 @@ function applyCollectionPending(data, collections, declarations) {
     return {...row, pendingCents, pendingText:money(pendingCents)};
   });
 }
-function prepareFunds(data, collectionStages) {
-  const plan = data.paymentPlan;
-  const values = { expected: '—', net: '—', balance: '—', pending: '—', stageId: '', label: '', notice: '款项待核对' };
-  if (!plan || plan.contractChanged) return values;
-  const early = plan.rows.filter(beforeStart);
-  if (!early.length) return {...values, notice: '合同未约定开工前款项'};
-  const matched = early.map(stage => {
+function prepareFunds(plan, collectionStages) {
+  const unavailable = { expected: '—', net: '—', balance: '—' };
+  if (!plan || plan.contractChanged) return unavailable;
+  const matched = plan.rows.filter(beforeStart).map(stage => {
     const row = stageBalance(collectionStages || [], stage, plan.version);
     const cents = [row?.expectedCents, row?.confirmedCents, row?.remainingCents].map(amount);
     return cents.includes(null) || cents[0] !== amount(stage.amountCents)
-      || cents[2] !== Math.max(0, cents[0] - cents[1]) ? null : {stage, cents};
+      || cents[2] !== Math.max(0, cents[0] - cents[1]) ? null : cents;
   });
   // Prefer the first verifiable outstanding installment. Don't show a settled row when another is unknown.
-  const selected = matched.find(entry => entry?.cents[2] > 0) || (matched.every(Boolean) ? matched[0] : null);
-  if (!selected) return values;
-  const {stage, cents} = selected;
-  const installment = data.installments.find(item => item.key === stage.key && item.stageId === stage.id);
-  const pending = amount(installment?.pendingCents);
-  return {
-    expected: centsText(cents[0]), net: centsText(cents[1]), balance: centsText(cents[2]), pending: money(pending),
-    stageId: stage.id, label: stage.label + ' · V' + plan.version,
-    notice: cents.includes(null) || pending == null ? '款项待核对' : '',
-    url: installment?.detailUrl
-  };
+  const selected = matched.find(cents => cents?.[2] > 0) || (matched.every(Boolean) ? matched[0] : null);
+  if (!selected) return unavailable;
+  const [expected, net, balance] = selected.map(centsText);
+  return { expected, net, balance };
 }
 function apply(data, bundle, response, options = {}) {
   data.paymentPlan = null; data.paymentNotice = ''; data.paymentConflict = false; data.paymentUncertain = false;

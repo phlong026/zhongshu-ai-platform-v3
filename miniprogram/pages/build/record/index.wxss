@@ -58,21 +58,17 @@
 .hub-progress {color:var(--zs-brand)}
 .hub-arrow {width:12rpx;height:20rpx;flex:none}
 
-.prepare-funds-header {margin-bottom:10rpx}
-.prepare-funds-link {display:flex;align-items:center;gap:8rpx;flex:none;white-space:nowrap}
-.prepare-funds-primary.record-money-grid,.prepare-funds-secondary.record-money-grid {
-  grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);
+.prepare-funds-primary {padding-bottom:16rpx;border-bottom:1rpx solid var(--zs-line)}
+.prepare-funds-label {display:block;color:var(--zs-text-3);font-size:var(--zs-font-body);line-height:40rpx}
+.prepare-funds-amount {
+  display:block;color:var(--zs-brand-press);font-size:var(--zs-font-display);
+  font-weight:700;line-height:76rpx;overflow-wrap:anywhere;
 }
-.prepare-funds-primary {padding:18rpx 20rpx;background:var(--zs-champagne-soft);border-radius:14rpx}
-.prepare-funds-primary>view+view {padding-left:20rpx;border-left:1rpx solid var(--zs-line)}
-.prepare-funds-primary.record-money-grid text:last-child {
-  color:var(--zs-brand-press);font-size:var(--zs-font-heading);font-weight:700;line-height:52rpx;
+.prepare-funds-secondary.record-money-grid {
+  grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin:16rpx 0 0;
 }
-.prepare-funds-id {
-  display:flex;gap:16rpx;margin-top:16rpx;color:var(--zs-text-3);font-size:var(--zs-font-meta);line-height:36rpx;
-}
-.prepare-funds-id>text:first-child {flex:none}
-.prepare-funds-id>text:last-child {min-width:0;overflow-wrap:anywhere}
+.prepare-funds-secondary>view+view {padding-left:24rpx;border-left:1rpx solid var(--zs-line)}
+.prepare-funds-secondary.record-money-grid text:last-child {font-size:var(--zs-font-title);line-height:46rpx}
 
 .closeout-step .record-disclosure{padding:0}
 .closeout-step .record-disclosure[disabled]{color:#756e65;background:transparent}

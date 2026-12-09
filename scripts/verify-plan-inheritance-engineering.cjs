@@ -680,22 +680,16 @@ test('财务从具体期次登记时，控件、上传和收款正文均核对�
 test('开工准备款项卡优先未结开工期次，不用封顶或交付尾款补位', async()=>{
   const h=harness('prepare');
   await h.open();
-  const current=h.page.data.prepareFunds;
-  assert.equal(current.stageId,h.payment.paymentPlan.stages[1].id);
-  assert.match(current.label,/开工材料款/);
-  assert.equal(current.balance,'¥ 30');
-  assert.match(current.url,new RegExp('installmentId='+current.stageId+'$'));
+  const unavailable={expected:'—',net:'—',balance:'—'};
+  assert.deepEqual(clone(h.page.data.prepareFunds),{expected:'¥ 30',net:'¥ 0',balance:'¥ 30'});
   h.bundle.collections.stages[1].stageId='900';
   await h.open();
-  assert.equal(h.page.data.prepareFunds.stageId,'');
-  assert.equal(h.page.data.prepareFunds.balance,'—');
+  assert.deepEqual(clone(h.page.data.prepareFunds),unavailable);
   h.payment.paymentPlan.stages=h.payment.paymentPlan.stages.slice(2);
   h.payment.paymentPlan.totalCents=3000;
   h.bundle.collections.stages=h.bundle.collections.stages.slice(2);
   await h.open();
-  assert.match(h.page.data.prepareFunds.notice,/未约定开工前款项/);
-  assert.equal(h.page.data.prepareFunds.stageId,'');
-  assert.equal(h.page.data.prepareFunds.url,undefined);
+  assert.deepEqual(clone(h.page.data.prepareFunds),unavailable);
 });
 
 test('已保存准备遇到读款失败仍保留原事实；临时失败原地核实，403 不指向催收', async()=>{
