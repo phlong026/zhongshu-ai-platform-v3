@@ -626,7 +626,7 @@ function listCards(rows) {
 const viewField = (key, label, type) => ({ key, label: ({
   '已签工程合同总额（元）':'合同总额（元）','签约后（元，大于 0）':'签约后款（元）',
   '基础完成后（元，≥0，未约定填 0）':'基础完成款（元）','封顶后（元，≥0，未约定填 0）':'封顶款（元）',
-  '现场、班组和开工准备记录':'开工准备情况','收款流水或凭据编号':'收款凭据编号',
+  '收款流水或凭据编号':'收款凭据编号',
   '催收情况说明（选填）':'催收备注（选填）','确认到货的供应事项':'到货材料',
   '结算说明（收付款与成本核对情况）':'结算核对记录',
   '交付凭据（jpg/png/pdf，业主签收同文件）':'交付凭据（含业主签收）'
@@ -752,7 +752,7 @@ function recordView(bundle, ctx) {
       viewField('baseDone', '基础完成后（元，≥0，未约定填 0）', 'digit'),
       viewField('capDone', '封顶后（元，≥0，未约定填 0）', 'digit'),
       viewField('file', '双方已签合同', 'file'),
-      viewField('note', '现场、班组和开工准备记录', 'textarea')
+      viewField('note', '开工准备记录', 'textarea')
     ];
     // M07-T04 批次#36：凭据门禁已摘——恢复在线提交入口（状态门禁与本地分支一致：own+未归档+未开工；后端拒绝开工后修改）
     if (own && !archived && !p.actualStart) actions = [{ action: 'prepare', label: '提交开工准备' }]; // R1 P2-7：适配字段名（projectView 映射为 actualStart 对象）

@@ -303,13 +303,13 @@ test('工程概览材料入口仅统计原单有权读取的待到货供货，�
   assert.equal(getCurrentPages().at(-1).data.materialBuckets[0].count,1);
 
   screen = await show([cancelled]);
-  assert.match(await (await entry(screen)).text(),/材料与项目款项/);
+  assert.match(await (await entry(screen)).text(),/材料、到货与收款/);
   assert.doesNotMatch(await (await entry(screen)).text(),/项待到货/);
 
   f.detail = {...project,managerUserId:'97'};
   const {supplyId,termsMissing,materialState,...limited} = pending;
   screen = await show([limited]);
-  assert.match(await (await entry(screen)).text(),/材料与项目款项/);
+  assert.match(await (await entry(screen)).text(),/材料、到货与收款/);
   assert.doesNotMatch(await (await entry(screen)).text(),/项待到货/);
 });
 
@@ -319,7 +319,7 @@ test('从项目列表一次进入主页，再点击记现场直接到原节点�
   const home=getCurrentPages().at(-1);
   assert.equal(home.id,id);assert.equal(home.data.hub.heading,'主体一层');
   assert.equal(home.data.paceDone,1);assert.equal(home.data.paceTotal,2);
-  assert.deepEqual(home.data.hub.entries.map(e=>e.label),['进度与现场','材料与款项','项目资料','交付与结算']);
+  assert.deepEqual(home.data.hub.entries.map(e=>e.label),['施工进度与现场','项目材料与款项','项目资料','交付与结算']);
   await (await (await f.runtime.currentPage()).$('.hub-action')).tap();await flush();
   const form=getCurrentPages().at(-1);
   assert.equal(form.id,id);assert.equal(form.data.node.id,'802');assert.deepEqual(form.data.actions.map(a=>a.action),['site']);
@@ -329,7 +329,7 @@ test('从项目列表一次进入主页，再点击记现场直接到原节点�
 test('五个阶段复用四入口，归档查原单且受限岗位只显示查阅动作',async()=>{
   const f=await fixture();
   for(const [status,action,closure] of [
-    ['PENDING_START','办理开工',{}], ['IN_PROGRESS','记现场',{}], ['READY_DELIVER','登记交付',{}],
+    ['PENDING_START','去完善开工准备',{}], ['IN_PROGRESS','记现场',{}], ['READY_DELIVER','登记交付',{}],
     ['DELIVERED','办理结算',{deliveredAt:'2026-12-04'}], ['ARCHIVED','查看档案',{}]]){
     f.detail={...project,status,closure,...(status==='PENDING_START'?{actualStartAt:null,preparedAt:null}:{})};
     await f.open(Hub.url(id));
@@ -365,27 +365,42 @@ test('待开工 CTA 保留权限及原入口，开工准备金额核对期次和
   await f.open(Hub.url(id));
   let data=getCurrentPages().at(-1).data;
   assert.equal(data.hub.action.url,Hub.url(id,'prepare'));
-  assert.equal(data.hub.start.scheduleUrl,Hub.url(id,'progress'));
-  assert.equal(data.hub.start.date,'计划开工日待设置');
+  assert.equal(data.hub.start.scheduleUrl,Hub.url(id,'progress',{focus:'start-plan'}));
+  assert.equal(data.hub.start.paymentUrl,Hub.url(id,'funds',{tab:'payments'}));
+  assert.equal(data.hub.start.date,'待设置');
+  const home = await f.runtime.currentPage();
+  assert.match(await (await home.$('.hub-progress')).text(), /已完成 0 \/ 2 个节点/);
+  await (await home.$('.hub-task')).tap();
+  await flush();
+  assert.equal(getCurrentPages().at(-1).data.view,'project');
+  assert.equal(getCurrentPages().at(-1).data.planEditorId,'801');
+  assert.ok(await (await f.runtime.currentPage()).$('.schedule-hint'));
+  await f.open(data.hub.start.paymentUrl);
+  assert.equal(getCurrentPages().at(-1).data.view,'payments');
   assert.equal(data.paceDone,0);
-  await f.open(data.hub.action.url);
+  const preparation = await f.open(data.hub.action.url);
   data=getCurrentPages().at(-1).data;
   assert.equal(data.showPlan,true);
   assert.equal(data.planEditorId,'801');
   assert.equal(data.form.nodes.length,2);
-  assert.deepEqual([data.prepareFunds.expected,data.prepareFunds.net,data.prepareFunds.balance,data.prepareFunds.pending,data.prepareFunds.stageId],
-    ['¥ 112,860','¥ 0','¥ 112,860','0.00',stageId]);
+  assert.deepEqual(data.prepareFunds,{expected:'¥ 112,860',net:'¥ 0',balance:'¥ 112,860'});
+  const summaryText = await (await preparation.$('.prepare-funds')).text();
+  assert.equal(summaryText.replace(/\s+/g,''),'本期还需收¥112,860应收¥112,860实收¥0');
+  assert.equal(await preparation.$('.schedule-hint'),null);
   assert.equal(data.actions[0].action,'prepare');
-  assert.match(data.prepareFunds.url,new RegExp('installmentId='+stageId+'$'));
   f.detail={...f.detail,preparedAt:'2026-12-08',nodes:[{...f.detail.nodes[0],startDate,endDate:startDate},f.detail.nodes[1]]};
   f.payment={...f.payment,preparedVersion:2,needsRefresh:false};
   await f.open(Hub.url(id));
   data=getCurrentPages().at(-1).data;
   assert.equal(data.hub.action.url,Hub.url(id,'start'));
-  assert.equal(data.hub.start.date,'计划开工 '+startDate);
-  assert.equal(data.hub.start.payment,'开工款待收齐');
+  assert.equal(data.hub.start.date,startDate);
+  assert.equal(data.hub.start.payment,'待收齐');
+  assert.equal(data.hub.action.title,'查看开工要求');
   await f.open(data.hub.action.url);
   assert.equal(getCurrentPages().at(-1).data.actions.length,0,'历史收款记录不能开启实际开工写入');
+  f.collections.stages=[{...balance,confirmedCents:balance.expectedCents,remainingCents:0}];
+  await f.open(Hub.url(id));
+  assert.equal(getCurrentPages().at(-1).data.hub.action.title,'登记正式开工');
   f.auth.savePosts([{...f.post,permissions:['franchise:engineering:query']}]);
   f.collections.stages=[{stageId,stage,planVersion:2}];
   await f.open(Hub.url(id));
@@ -393,15 +408,14 @@ test('待开工 CTA 保留权限及原入口，开工准备金额核对期次和
   assert.equal(data.hub.action.title,'查看开工要求');
   await f.open(Hub.url(id,'prepare'));
   data=getCurrentPages().at(-1).data;
-  assert.deepEqual([data.prepareFunds.expected,data.prepareFunds.net,data.prepareFunds.balance,data.prepareFunds.pending],['—','—','—','—']);
-  assert.match(data.prepareFunds.notice,/待核对/);
+  assert.deepEqual(data.prepareFunds,{expected:'—',net:'—',balance:'—'});
   assert.deepEqual(data.actions,[]);
   f.collections.stages=[{...balance,planVersion:1}];
   await f.open(Hub.url(id,'prepare'));
-  assert.equal(getCurrentPages().at(-1).data.prepareFunds.stageId,'');
+  assert.deepEqual(getCurrentPages().at(-1).data.prepareFunds,{expected:'—',net:'—',balance:'—'});
   f.payment={paymentPlan:null,needsRefresh:false,contractChanged:false};
   await f.open(Hub.url(id,'prepare'));
-  assert.equal(getCurrentPages().at(-1).data.prepareFunds.notice,'款项待核对');
+  assert.deepEqual(getCurrentPages().at(-1).data.prepareFunds,{expected:'—',net:'—',balance:'—'});
   f.paymentError=403;
   await f.open(Hub.url(id,'prepare'));
   data=getCurrentPages().at(-1).data;
