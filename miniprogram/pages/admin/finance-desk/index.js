@@ -67,6 +67,12 @@ Page({
   require('../../../utils/finance-keyboard').start(this);
   const activePost=auth.currentApiPost();this.setData({hq:!!activePost&&activePost.orgType==='headquarters',company:activePost&&activePost.orgName||'',financeStatusBar:wx.getWindowInfo?.()?.statusBarHeight||20});
   const financeIdentity=apiScope();this.syncFinanceIdentity(financeIdentity);
+  clearInterval(this.__bookRefreshTimer);
+  this.__bookRefreshTimer=setInterval(()=>{
+   if(this.data.view!=='book'||this.syncFinanceIdentity(apiScope()))return;
+   if(this.canRefreshVisibleBook())return this.loadBookLedger(true);
+  },6000);
+  this.__bookRefreshTimer?.unref?.();
   this.setData({ sourceReturn: this.options?.fromExpenseReview === '1' || this.options?.fromCashLedger === '1' });
   if(this.data.view==='design-fees'){
    const commission=String(this.options.commissionId??''),version=String(this.options.submissionVersion??'');
@@ -109,11 +115,18 @@ Page({
   if(change?.offset!==undefined&&this.isCurrentFlowTabChange(change))this.setData({},()=>this.restoreFlowTabScroll(change));
   },
  onHide(){
+  clearInterval(this.__bookRefreshTimer);
   const change=this.__flowTabChange;
   this.__flowTabChange=change?.offset!==undefined&&this.isCurrentFlowTabChange(change)?{...change}:null;
   this.__financeReadEpoch=(this.__financeReadEpoch||0)+1;this.__monthClosingFlight=null;this.__financeFlight=null;this.setData({financeRefreshing:false});require('../../profile/profile-page')(4).onHide.call(this);this.__financeHidden=true;this.__registerValidation=null;this._registerSeq=(this._registerSeq||0)+1;if(this.data.registerBusy&&!this.data.paymentPending)this.setData({registerBusy:false});require('../../../utils/finance-keyboard').stop(this);
  },
- onUnload(){this.__flowOffsets=null;this.__flowTabChange=null;this.__financeReadEpoch=(this.__financeReadEpoch||0)+1;this.__monthClosingFlight=null;this.__financeFlight=null;this.setData({financeRefreshing:false});require('../../profile/profile-page')(4).onUnload.call(this);this.__disposed=true;require('../../../utils/finance-keyboard').stop(this);},
+ onUnload(){clearInterval(this.__bookRefreshTimer);this.__flowOffsets=null;this.__flowTabChange=null;this.__financeReadEpoch=(this.__financeReadEpoch||0)+1;this.__monthClosingFlight=null;this.__financeFlight=null;this.setData({financeRefreshing:false});require('../../profile/profile-page')(4).onUnload.call(this);this.__disposed=true;require('../../../utils/finance-keyboard').stop(this);},
+ canRefreshVisibleBook(){
+  const d=this.data;
+  return !this.__disposed&&!this.__financeHidden&&d.view==='book'&&d.platformApiMode&&!!httpApi.token()
+   &&d.bookResult&&d.bookScope===this.options?.bookScope&&!d.bookLoading&&!d.bookEntryDetail
+   &&!d.wbForm&&!d.registerType&&!d.busy&&!d.paymentPending;
+ },
  showFinanceProfile(){
   this.setData({view:'profile',ready:true,title:'我的',platformApiMode:true,error:''});
   require('../../profile/profile-page')(4).onShow.call(this);
@@ -169,7 +182,7 @@ Page({
    return guard();
   };
  },
- financeReadError(error,patch){if(financeDenied(error))this.invalidateFinanceAccess(error);else this.setData(patch);},
+ financeReadError(error,patch){if(financeDenied(error))this.invalidateFinanceAccess(error);else if(patch)this.setData(patch);},
  invalidateFinanceAccess(error){
   const period=this.data.selectedMonth,message=PF.errorMessage(error);this.syncFinanceIdentity('');
   this.setData({ready:true,platformApiMode:true,bookError:message,financeProjectError:message,platformFinance:{status:'degraded',message},reconciliation:{status:'degraded',message},monthClosing:{status:'degraded',period,currentRows:[],confirmedRows:[],message}});

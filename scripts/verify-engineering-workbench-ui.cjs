@@ -88,6 +88,35 @@ function workspaceBar() {
   return index => bar.switchTab({currentTarget: {dataset: {index}}});
 }
 
+test('工程列表停留时同步后台分派，离开页面或正在建档时暂停读取', async t => {
+  t.mock.timers.enable({apis:['setInterval']});
+  const h=await setup('project-manager');
+  await h.open('/pages/build/projects/index');
+  const page=current(),initial=h.projectRequests.length;
+  assert.equal(page.data.cards.length,3);
+  h.projects(rows.slice(1));
+  t.mock.timers.tick(6000);
+  await flush();
+  assert.equal(h.projectRequests.length,initial+1);
+  assert.deepEqual(page.data.cards.map(row=>row.id),rows.slice(1).map(row=>row.id));
+  assert.equal(page.data.projectRequestPending,false);
+  await page.openCreate();
+  h.projects([]);
+  t.mock.timers.tick(6000);
+  await flush();
+  assert.equal(h.projectRequests.length,initial+1);
+  assert.equal(page.data.creating,true);
+  page.cancelCreate();
+  t.mock.timers.tick(6000);
+  await flush();
+  assert.equal(h.projectRequests.length,initial+2);
+  assert.deepEqual(page.data.cards,[]);
+  page.onHide();
+  t.mock.timers.tick(6000);
+  await flush();
+  assert.equal(h.projectRequests.length,initial+2);
+});
+
 for (const role of ['engineer', 'project-manager']) {
   test(role + ' 的首页、项目、材料连续点击保留同一页面和已加载面板', async () => {
     const h = await setup(role);

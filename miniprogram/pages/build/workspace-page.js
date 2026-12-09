@@ -48,10 +48,17 @@ module.exports=initial=>({
   if(this.data.workspaceView==='home'){this.__homeVisited=true;this.showHome();}
   else if(this.data.workspaceView==='materials')this.loadMaterials();
   else{this.__projectsVisited=true;this.showProjectList();}
+  clearInterval(this.__projectRefreshTimer);
+  this.__projectRefreshTimer=setInterval(()=>{
+   if(!this.__workspaceVisible||this.data.workspaceView!=='projects')return;
+   this.syncWorkspaceScope();
+   if(http.token()&&this.canRefreshVisibleProjects())return this.refreshOnline(false,true);
+  },6000);
+  this.__projectRefreshTimer?.unref?.();
   this.restoreWorkspaceScroll();
  },
- onHide(){this.__workspaceVisible=false;this.__homeVisited=false;this.__projectsVisited=false;this.__materialsNeedRefresh=true;this.invalidateHome();this.hideProjectList();this.stopMaterialRead();},
- onUnload(){this.__workspaceVisible=false;this.invalidateHome();this.disposeProjectList();this.stopMaterialRead();this.__ptLoadGen=(this.__ptLoadGen||0)+1;},
+ onHide(){this.__workspaceVisible=false;clearInterval(this.__projectRefreshTimer);this.__homeVisited=false;this.__projectsVisited=false;this.__materialsNeedRefresh=true;this.invalidateHome();this.hideProjectList();this.stopMaterialRead();},
+ onUnload(){this.__workspaceVisible=false;clearInterval(this.__projectRefreshTimer);this.invalidateHome();this.disposeProjectList();this.stopMaterialRead();this.__ptLoadGen=(this.__ptLoadGen||0)+1;},
  workspaceKey(){return this.data.workspaceView;},
  onPageScroll(e){this.__workspaceScroll=this.__workspaceScroll||{};this.__workspaceScroll[this.workspaceKey()]=e.scrollTop||0;},
  restoreWorkspaceScroll(){

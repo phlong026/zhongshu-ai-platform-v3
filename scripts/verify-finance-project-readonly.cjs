@@ -6,7 +6,7 @@ function harness(role='boss',orgType='store',id='9007199254740999',view='project
  const api=new Proxy({projectLedger:async(...args)=>{calls.push(['projectLedger',...args]);return{summary:{receivedCents:48000000},entries:{list:[],total:0}};}},{get:(o,k)=>o[k]||(()=>{calls.push([k]);return Promise.resolve(k==='reconciliation'?{}:[]);})});
  const req=n=>n==='../accounting/model'?require('../miniprogram/pages/admin/accounting/model'):n.endsWith('/api-scope')?()=>JSON.stringify([gen,postId,post.roleCode,post.orgType]):n.endsWith('/api/http')?http:n.endsWith('/api/auth')?{currentApiPost:()=>post}:n.endsWith('/api/finance')?api:n.endsWith('/finance-keyboard')?{start(){},stop(){}}:n.endsWith('/platform-todos-page')?{init(){},refresh(){calls.push(['todos']);}}:n.endsWith('/view-container')?{routeValue:v=>v||''}:n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/finance-date')?require('../miniprogram/utils/finance-date'):n.endsWith('/platform-finance')?{...require('../miniprogram/utils/platform-finance'),metrics:()=>({}),shortcuts:()=>[],ledgerRows:()=>({rows:[]})}:n.endsWith('/access')?{context:()=>({})}:n.endsWith('/finance-desk')?{url:()=>''}:n==='./journey'?()=>{}:n==='./workbench'?p=>{p.loadWorkbench=()=>{};p.loadBookLedger=()=>{calls.push(['bookLedger']);};p.installWorkbenchActions=()=>{};}:n==='./platform-actions'?p=>{p.resumePayment=()=>{};p.openRegister=()=>calls.push(['openRegister']);}:n==='./design-finance'?attach:{};
  let attach;const mod={exports:{}};vm.runInNewContext(fs.readFileSync(path.join(dir,'design-finance.js'),'utf8'),{module:mod,require:req,wx:{showToast(){}}});attach=mod.exports;
- vm.runInNewContext(fs.readFileSync(path.join(dir,'index.js'),'utf8'),{Page:p=>spec=p,require:req,wx:{showToast(){}}});
+ vm.runInNewContext(fs.readFileSync(path.join(dir,'index.js'),'utf8'),{Page:p=>spec=p,require:req,wx:{showToast(){}},setInterval,clearInterval});
  const page={...spec,data:{...spec.data},setData(p,cb){Object.assign(this.data,p);if(cb)cb();}};page.onLoad({view,id});
  return{page,calls,api,async show(){page.onShow();await new Promise(r=>setImmediate(r));},switchPost(r='finance',org='store'){post={roleCode:r,orgType:org};postId='p2';gen++;}};
 }
@@ -49,10 +49,10 @@ function ledgerFixture() {
  ];
  return { projectName: '甲工程', summary: { receivedCents: 100000, paidCents: 86000, refundedCents: 0, expenseRefundedCents: 0, receivableCents: 100000, payableCents: 86000 }, entries: { total: rows.length, list: rows.map(row => ({ id: Number(recordId), recordId, amountCents: 1000, occurredOn: '2026-11-28', sourceRef: 'private-source-ref', ...row })) } };
 }
-async function realLedger(role = 'boss', response = ledgerFixture(), id = projectId) {
+async function realLedger(role = 'boss', response = ledgerFixture(), id = projectId, handler = () => undefined) {
  const currentLedgerRoute = '/franchise/finance/projects/' + id + '/ledger';
  const runtime = await connect({ lifecycles: true });
- const env = { runtime, requests: [], downloads: [], opened: [], handler: () => undefined };
+ const env = { runtime, requests: [], downloads: [], opened: [], handler };
  const post = { postId: '42', userId: '701', tenantId: '1', orgId: '31', roleCode: role, orgType: 'store', orgName: '甲公司' };
  realAuth.saveLogin({ accessToken: 'ledger-token', userId: '701' }); realAuth.savePosts([post]); realAuth.switchPost('42');
  const respond = (request, data) => request.success({ statusCode: 200, data: { code: 0, data } });
@@ -75,6 +75,41 @@ async function realLedger(role = 'boss', response = ledgerFixture(), id = projec
  env.text = () => nodesText(render(path.join(dir, 'index.wxml'), env.page.data));
  return env;
 }
+
+test('财务项目账本留在当前页同步收据，保留筛选并暂停表单及后台刷新', async t => {
+ t.mock.timers.enable({apis:['setInterval']});
+ const scope='project:'+projectId,ledger='/franchise/finance/workbench/ledger';
+ let received=0;
+ const env=await realLedger('finance-lead',undefined,projectId,(route,request)=>{
+  if(route!==ledger)return false;
+  assert.equal(request.data.scope,scope);
+  const summary={received_cents:received,paid_cents:0,refunded_cents:0,expense_refunded_cents:0,committed_cents:0,
+   receivable_cents:1000-received,outstanding_cents:0};
+  const entries=received?[{id:recordId,type:'RECEIPT',amount_cents:received,date:'2026-12-09',name:'测试收款'}]:[];
+  setImmediate(()=>request.success({statusCode:200,data:{code:0,data:{summary,entries,book:{name:'甲工程'},reimbursementIds:[]}}}));
+  return true;
+ });
+ const count=()=>env.requests.filter(row=>row.route===ledger).length;
+ assert.equal(env.page.data.bookNet,'0.00');
+ const initial=count();
+ received=250;
+ t.mock.timers.tick(6000);
+ await flush();
+ assert.equal(count(),initial+1);
+ assert.equal(env.page.data.bookNet,'2.50');
+ assert.equal(env.page.data.bookEntries[0].id,recordId);
+ assert.equal(env.page.data.bookLoading,false);
+ const draft={type:'receipt',amount:'9.00'};
+ env.page.setData({wbForm:draft});
+ t.mock.timers.tick(6000);
+ await flush();
+ assert.equal(count(),initial+1);
+ assert.deepEqual(env.page.data.wbForm,draft);
+ env.page.onHide();
+ t.mock.timers.tick(6000);
+ await flush();
+ assert.equal(count(),initial+1);
+});
 
 test('真实老板及经营者项目账按原单类型打开详情与凭据，所有财务写入口均不出现', async () => {
  for (const role of ['boss', 'owner']) {
