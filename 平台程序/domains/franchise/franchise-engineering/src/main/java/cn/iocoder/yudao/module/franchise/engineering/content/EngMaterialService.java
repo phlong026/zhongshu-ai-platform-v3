@@ -491,7 +491,7 @@ public class EngMaterialService {
             // 补发回填同样受计划量累计上限约束（评审十三 P3-3：此前经「更正+补发」链路可超计划）。
             // scale-3 定点数精确比较，不加容差——补发恰可补齐计划缺口（received+actual == quantity）必须放行
             FrEngMaterialDO reshipMaterial = materials.selectById(supply.getMaterialId());
-            if (reshipMaterial != null && EngGuard.goodQuantity(supplyReceipts.selectBySupply(post.orgId(), supply.getId()))
+            if (reshipMaterial != null && qualifiedMaterialQuantity(post, supply)
                     .add(actual).compareTo(reshipMaterial.getQuantity()) > 0) {
                 throw exception(MATERIAL_INVALID, "补发回填后累计到货超过计划数量，请先更正原记录");
             }
@@ -528,6 +528,10 @@ public class EngMaterialService {
         return receipt;
     }
 
+    private BigDecimal qualifiedMaterialQuantity(PostSnapshot post, FrEngSupplyDO supply) {
+        return EngGuard.goodQuantity(supplyReceipts.selectByMaterial(post.orgId(), supply.getProjectId(), supply.getMaterialId()));
+    }
+
     private void resolveQuality(PostSnapshot post, FrEngSupplyDO supply, FrEngSupplyReceiptDO receipt,
                                 Map<String, Object> resolution) {
         if (EngGuard.qualityPassed(receipt)) throw exception(ENGINEERING_INPUT_INVALID, "该批次已处置");
@@ -535,7 +539,7 @@ public class EngMaterialService {
         if (material == null || FrEngMaterialDO.STATUS_CANCELLED.equals(material.getStatus())) {
             throw exception(ENGINEERING_INPUT_INVALID, "材料已取消，不能确认复验");
         }
-        var qualified = EngGuard.goodQuantity(supplyReceipts.selectBySupply(post.orgId(), supply.getId()));
+        var qualified = qualifiedMaterialQuantity(post, supply);
         if (qualified.add(EngGuard.requireQuantity(receipt.getActualQuantity())).compareTo(material.getQuantity()) > 0) {
             throw exception0(MATERIAL_INVALID.getCode(), "复验后合格实收超过计划数量，请核对原收货记录和需用量");
         }
@@ -567,7 +571,7 @@ public class EngMaterialService {
             throw exception(ENGINEERING_INPUT_INVALID, "请选择有效质量结论");
         }
         // 行锁（FOR UPDATE）串行化累计上限读-判-写（评审十三 P2-1：并发到货可越过计划量）
-        BigDecimal received = EngGuard.goodQuantity(supplyReceipts.selectBySupply(post.orgId(), supply.getId()));
+        BigDecimal received = qualifiedMaterialQuantity(post, supply);
         BigDecimal expected = cmd.expected() != null ? cmd.expected()
                 : material.getQuantity().subtract(received).max(BigDecimal.ZERO);
         if (received.add(actual).compareTo(material.getQuantity().add(new BigDecimal("0.0001"))) > 0) {

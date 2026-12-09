@@ -2016,6 +2016,29 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void qualityResolutionCountsOtherSupplyRowsOfTheSameMaterial() {
+        jdbc.update("UPDATE fr_eng_material SET quantity=10 WHERE id=?", materialId);
+        long another = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,quantity)
+                VALUES (?,?,?,?,10)
+                """, another, store.orgId(), projectId, materialId);
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        String txn = "rejected-sibling-" + supplyId;
+        as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                new EngMaterialService.ArrivalCommand(null, new BigDecimal("4"), new BigDecimal("4"),
+                        "REJECTED", txn, proof, null, "", null), idem()));
+        long receipt = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND transaction_no=?",
+                Long.class, supplyId, txn);
+        as(engineer, () -> materialsService.arrival(engineer, another,
+                new EngMaterialService.ArrivalCommand(null, BigDecimal.TEN, BigDecimal.TEN,
+                        "OK", "accepted-sibling-" + another, proof, null, "", null), idem()));
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                qualityCommand(receipt, "复验原批", proof), idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("超过计划数量");
+    }
+
+    @Test
     void archiveRequiresEverySiteRectificationToBeClosed() {
         var completed = completedInspection();
         long issue = IDS.incrementAndGet();
