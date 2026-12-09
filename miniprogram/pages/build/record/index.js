@@ -435,7 +435,7 @@ Page({
     const writeCandidate=!routeReadOnly && apiPost?.orgType==='store' && engineering && !!userId && (!archived || view==='expenses');
     let writeRole=writeCandidate&&granted('write');
     const closeout=view==='closure'||view==='overview'&&(status==='READY_DELIVER'||status==='DELIVERED'||!!closure?.deliveredAt);
-    const construction=['node','materials'].includes(view);
+    const construction=['node','materials','material'].includes(view);
     if(closeout||['prepare','project','start'].includes(view)||view==='overview'&&status==='PENDING_START'||construction&&!writeRole){
       const inCompany=!!post&&!!apiPost?.orgId&&(companyId==null||String(companyId)===String(apiPost.orgId));
       const assigned=!!apiPost?.userId&&[managerUserId,assignedEngineerUserId].some(owner=>String(owner)===String(apiPost.userId));
