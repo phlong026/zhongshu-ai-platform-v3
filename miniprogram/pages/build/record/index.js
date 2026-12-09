@@ -126,8 +126,9 @@ Page({
    return dates&&node.active!==false&&node.status!=='已完成'?{...node,...dates}:node;
   });
  },
+ clearOpeningPrepareDraft(){this.__openingPrepareDraft=null;},
  afterPreparationSaved(){
-  this.__openingPrepareDraft=null;
+  this.clearOpeningPrepareDraft();
   if(this.data.opening&&this.data.view==='prepare')return this.showOpening('start');
   return this.refreshOnline(true);
  },

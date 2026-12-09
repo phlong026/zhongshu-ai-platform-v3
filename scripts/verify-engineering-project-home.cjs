@@ -1000,3 +1000,47 @@ test('开工草稿跨同页标签和原期次往返保留，合同、权限和�
   assert.deepEqual(page.data.actions,[]);
   assert.equal(f.writes.length,1);
 });
+
+test('开工准备在切后台时收到成功回执，返回只显示服务端最新内容',async()=>{
+  const f=await fixture();
+  const stageId='904';
+  f.detail={...project,status:'PENDING_START',preparedAt:null,actualStartAt:null,nodes:[
+    {id:'801',nodeIndex:0,name:'正式开工',status:'PENDING',milestone:'START'}
+  ]};
+  f.payment={paymentPlan:{contractId:'51',version:5,totalCents:10000,stages:[
+    {id:stageId,key:'INSTALLMENT',trigger:'BEFORE_START',label:'开工前',amountCents:10000}
+  ]},preparedVersion:null,needsRefresh:true,contractChanged:false};
+  f.collections={stages:[{stageId,stage:'INSTALLMENT',planVersion:5,expectedCents:10000,
+    confirmedCents:0,remainingCents:10000,pendingCents:0}],records:[]};
+  const screen=await f.open(Hub.url(id,'opening'));
+  const page=getCurrentPages().at(-1), request=wx.request;
+  let pending, writes=0;
+  wx.request=options=>{
+    if(options.method==='POST'&&new URL(options.url).pathname.endsWith('/prepare')){
+      writes+=1;pending=options;return;
+    }
+    return request(options);
+  };
+  await (await screen.$('textarea[data-key="note"]')).input('保存时的准备稿');
+  const submitted=(await screen.$('button[data-action="prepare"]')).tap();await flush();
+  assert.ok(pending);
+  assert.equal(pending.data.note,'保存时的准备稿');
+  page.onHide();
+  f.detail={...f.detail,preparedAt:'2026-12-09',preparedNote:'服务器已更新的准备说明'};
+  f.payment={...f.payment,preparedVersion:5,needsRefresh:false};
+  pending.success({statusCode:200,data:{code:0,data:{id}}});
+  await submitted;await flush();
+  assert.equal(writes,1);
+  assert.equal(page.data.view,'prepare','后台成功回执无需切换视图');
+  await page.onShow();await flush();
+  assert.equal(page.data.form.note,'服务器已更新的准备说明');
+  const tap=async view=>{
+    const current=await f.runtime.currentPage();
+    await (await current.$('[bindtap="switchOpening"][data-view="'+view+'"]')).tap();
+    await flush();
+  };
+  await tap('start');
+  await tap('prepare');
+  assert.equal(page.data.form.note,'服务器已更新的准备说明');
+  assert.equal(writes,1);
+});

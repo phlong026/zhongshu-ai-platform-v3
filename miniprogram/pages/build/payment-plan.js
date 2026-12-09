@@ -302,6 +302,7 @@ async function retry(page) {
     }
     if (!command.alive() || page.__paymentPending !== command) return;
     if (command.action === 'prepare' && id(result?.id) !== command.projectId) throw Error('保存结果尚未确认，请重试核对');
+    if (command.action === 'prepare') page.clearOpeningPrepareDraft?.();
     page.__paymentPending = null;
     page.setData({ busy: false, paymentUncertain: false, paymentConflict: false });
     wx.showToast({ title: command.action === 'declare' ? '已提交财务核实' : command.action === 'prepare' ? '开工准备已保存' : '催收已登记', icon: 'none' });
