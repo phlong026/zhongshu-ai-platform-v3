@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const XLSX = require('xlsx');
 const scheduleImport = require('../miniprogram/pages/build/schedule-import');
-const { importNodes, MAX, MAX_FILE_BYTES, MAX_EXPANDED_BYTES, MAX_ZIP_ENTRIES } = scheduleImport;
+const { importNodes, importProjectDates, exportProjectTemplate, MAX, MAX_FILE_BYTES, MAX_EXPANDED_BYTES, MAX_ZIP_ENTRIES } = scheduleImport;
 
 const root = path.resolve(__dirname, '..');
 
@@ -52,6 +52,14 @@ test('带偏移的 Uint8Array 仍按视图边界解析', () => {
   const result = importNodes(wrapped.subarray(9, 9 + workbook.length));
   assert.equal(result.nodes.length, 1);
   assert.equal(result.nodes[0].milestone, 'topping');
+});
+
+test('支持微信文件系统从另一运行上下文返回的 ArrayBuffer', () => {
+  const bytes = workbookBuffer([['节点名称','开始日期','结束日期'],['封顶验收','2026-12-09','2026-12-09']]);
+  const otherRealm = vm.runInNewContext('Uint8Array.from(bytes).buffer', { bytes });
+  assert.equal(otherRealm instanceof ArrayBuffer, false);
+  const result = importProjectDates(otherRealm, [{ id: '20', name: '封顶验收' }]);
+  assert.equal(result.nodes[0].start, '2026-12-09');
 });
 
 test('无表头数据从第一行读取', () => {
@@ -192,6 +200,52 @@ test('数字日期拒绝，避免把工期误当 Excel 序列日期', () => {
   ])), /第2行“开始日期”是数字/);
 });
 
+test('本项目 Excel 模板可填日期后回导，保留节点身份、未填写的日期与已完成节点', () => {
+  const nodes = [
+    { id: '9007199254740993', name: '正式开工', milestone: 'start', start: '', end: '' },
+    { id: '2', name: '屋面施工', start: '2026-12-29', end: '2026-12-30' },
+    { id: '3', name: '屋面施工', start: '', end: '' },
+    { id: '4', name: '基础工程', start: '2026-12-01', end: '2026-12-05', status: '已完成' }
+  ];
+  const book = XLSX.read(exportProjectTemplate(nodes), { type: 'array' });
+  const sheet = book.Sheets[book.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+  assert.deepEqual(rows, [
+    ['节点名称', '开始日期', '结束日期', '节点编号'],
+    ['正式开工', '', '', '9007199254740993'],
+    ['屋面施工', '', '', '2'],
+    ['屋面施工', '', '', '3']
+  ]);
+  rows[1][1] = '2026-12-09';
+  rows[3][1] = '2026-12-22';
+  rows[3][2] = '2026-12-24';
+  const result = importProjectDates(workbookBuffer(rows), nodes);
+  assert.equal(result.count, 2);
+  assert.deepEqual(result.nodes, [
+    { ...nodes[0], start: '2026-12-09', end: '2026-12-09' },
+    nodes[1],
+    { ...nodes[2], start: '2026-12-22', end: '2026-12-24' },
+    nodes[3]
+  ]);
+});
+
+test('三列已填计划可直接导入，日期错误、跨项目编号、重复行与已完成节点变更会被拒绝', () => {
+  const nodes = [
+    { id: '10', name: '正式开工', milestone: 'start', start: '', end: '' },
+    { id: '20', name: '封顶验收', start: '', end: '' },
+    { id: '30', name: '基础工程', start: '2026-12-01', end: '2026-12-05', status: '已完成' }
+  ];
+  const valid = ['封顶验收', '2026-12-22', '2026-12-23'];
+  const parse = (...rows) => importProjectDates(workbookBuffer([['节点名称','开始日期','结束日期','节点编号'], ...rows]), nodes);
+  assert.equal(parse(valid).nodes[1].end, '2026-12-23');
+  assert.throws(() => parse([...valid, '21']), /无法唯一匹配/);
+  assert.throws(() => parse(valid, valid), /重复填写/);
+  assert.throws(() => parse(['封顶验收','2026-02-30','2026-12-23']), /无法识别为日期/);
+  assert.throws(() => parse(['正式开工','2026-12-09','2026-12-10']), /应填写同一天/);
+  assert.throws(() => parse(['基础工程','2026-12-01','2026-12-06']), /已完成/);
+  assert.equal(nodes[1].end, '');
+});
+
 function loadRecordPage({ tempFiles, chooseError } = {}) {
   const source = fs.readFileSync(path.join(root, 'miniprogram/pages/build/record/index.js'), 'utf8');
   let definition;
@@ -233,6 +287,7 @@ function loadRecordPage({ tempFiles, chooseError } = {}) {
   }, { filename: 'record/index.js' });
   const page = {
     data: { form: {} },
+    fileSelectionGuard: () => () => true,
     setData() {},
     fail(message) { calls.failures.push(message); }
   };

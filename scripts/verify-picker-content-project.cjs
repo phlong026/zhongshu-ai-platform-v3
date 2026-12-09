@@ -64,6 +64,8 @@ for (const value of ['delayOwnerIndex', 'supplyIndex', 'qualityIndex', 'purposeI
 }
 assert(/mode="date"\s+value="{{form\.nodeStartDate}}"\s+data-key="nodeStartDate"/.test(recordWxml),
   '节点实际开始须绑定独立日期，避免覆盖节点完成日期');
+assert(/mode="date"\s+value="{{form\.nodes\[planStartIndex\]\.start}}"\s+data-index="{{planStartIndex}}"\s+data-key="start"\s+bindchange="nodeInput"/.test(recordWxml),
+  '计划首页的日期选择器须绑定原开工节点');
 assert(/mode="date"\s+value="{{item\.expectedArrivalDate}}"[^>]*data-key="expectedArrivalDate"\s+bindchange="lineInput"/.test(recordWxml),
   '采购预计到货日须更新当前材料行');
 assert(/mode="date"\s+value="{{form\.materialFollowupDate}}"\s+data-key="materialFollowupDate"\s+bindchange="input"/.test(recordWxml),

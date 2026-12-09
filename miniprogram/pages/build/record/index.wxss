@@ -1,4 +1,5 @@
 @import "../../../styles/engineering.wxss";
+@import "./documents.wxss";
 
 .materials-page .record-project-header,
 .materials-page .material-empty-card{
@@ -146,25 +147,58 @@
 /* Short summaries first; full records and editors open on demand. */
 .record-title-row{display:flex;align-items:center;justify-content:space-between;gap:16rpx;width:100%;min-width:0}.record-title-row .eng-name{flex:1;min-width:0;overflow-wrap:anywhere}.record-title-row .eng-tag{margin:0;flex-shrink:0}.record-project-header>.eng-muted{margin-top:10rpx}.record-page .eng-muted{font-size:26rpx;line-height:38rpx;color:#756e65}.record-money-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12rpx;margin:16rpx 0 4rpx}.record-money-grid>view{min-width:0}.record-money-grid text{display:block;font-size:28rpx;line-height:40rpx;overflow-wrap:anywhere}.record-money-grid text:first-child{font-size:24rpx;color:#756e65}.record-money-grid text:last-child{font-weight:600}.funds-tabs{display:flex;gap:10rpx;margin-bottom:10rpx}.funds-tabs .state-tab{flex:1;min-width:0;min-height:76rpx;padding:12rpx;font-size:26rpx;line-height:34rpx;text-align:center;background:#f1eee8;border-radius:36rpx;color:#6f665a}.funds-tabs .state-tab.selected{background:var(--zs-brand);color:#fff}.funds-tabs .state-tab[disabled]{opacity:.55}.record-money-grid.funds-detail{grid-template-columns:repeat(2,minmax(0,1fr))}.record-more{display:flex;align-items:center;justify-content:center;gap:12rpx;min-height:88rpx;width:100%;color:var(--zs-brand);font-size:26rpx;border-top:1rpx solid var(--zs-line);margin-top:8rpx;padding:12rpx 0}.disclosure-arrow{width:12rpx;height:20rpx;flex-shrink:0;transform:rotate(90deg)}.disclosure-arrow.is-open{transform:rotate(-90deg)}.record-disclosure{display:flex;align-items:center;justify-content:space-between;gap:16rpx;width:100%;text-align:left;min-height:88rpx;font-size:30rpx}.record-disclosure>text:last-child{color:var(--zs-brand);font-size:26rpx}.schedule-node{padding:0}.schedule-summary{display:flex;align-items:center;gap:14rpx;text-align:left;width:100%;min-height:126rpx;padding:16rpx 0}.schedule-summary .eng-tag{margin:0}.schedule-editor{padding:16rpx;background:var(--zs-bg);border-radius:14rpx;margin-bottom:18rpx}.settlement-table{margin-top:20rpx;font-size:26rpx;line-height:40rpx}.settlement-table>view{display:grid;grid-template-columns:.65fr 1fr 1fr 1fr;gap:10rpx;padding:14rpx 0;border-bottom:1rpx solid var(--zs-line)}.settlement-table>view:first-child{color:#756e65}.settlement-table text{overflow-wrap:anywhere;min-width:0}.record-page{padding-bottom:calc(32rpx + env(safe-area-inset-bottom))}.record-page.has-actions{padding-bottom:calc(176rpx + env(safe-area-inset-bottom))}.record-actions{position:fixed;left:0;right:0;bottom:0;z-index:20;margin:0;padding:16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));background:var(--zs-card);border-top:1rpx solid var(--zs-line)}.record-page .record-actions .primary-action{min-height:88rpx;padding:14rpx;font-size:30rpx}.record-field:last-child{border-bottom:0}.record-disclosure+block{margin-top:10rpx}
 @media(max-width:360px){.record-money-grid{gap:8rpx}.record-money-grid text{font-size:26rpx}.settlement-table{font-size:24rpx}}
-.fields-prepare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20rpx}.fields-prepare .record-field{min-width:0}.fields-prepare .field-file,.fields-prepare .field-note{grid-column:1/-1}.fields-prepare .record-field>text{font-size:28rpx}.fields-prepare .record-field input{font-size:30rpx}
+.fields-prepare {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20rpx}
+.fields-prepare .record-field {min-width:0}
+.fields-prepare .field-file,.fields-prepare .field-workers,.fields-prepare .field-note {grid-column:1/-1}
+.fields-prepare .field-workers,.fields-prepare .field-note {padding:10rpx 0;border-bottom:0}
+.fields-prepare .record-field>text {font-size:var(--zs-font-body)}
+.fields-prepare .record-field input {font-size:30rpx}
+.fields-prepare .field-note textarea {min-height:180rpx}
+.prepare-saved-note {margin-bottom:16rpx}
+.prepare-links {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16rpx}
+.record-page .prepare-links .eng-outline {
+  width:100%;min-height:44px;padding:12rpx;text-align:center;white-space:normal;
+  border-color:#d6c3af!important;background:transparent;
+}
 
 .record-page.project-home {padding-bottom:calc(140rpx + env(safe-area-inset-bottom))}
-.hub-current {display:flex;align-items:center;justify-content:space-between;gap:16rpx;margin-top:24rpx;padding-top:20rpx;border-top:1rpx solid var(--zs-line);font-weight:600}
-.hub-current text:last-child {flex-shrink:0;font-size:26rpx;color:var(--zs-brand)}
-.project-home .hub-action {width:100%;margin-top:22rpx}
-.hub-start-tasks {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10rpx;padding:14rpx 0;background:var(--zs-bg);border-radius:12rpx;color:var(--zs-brand);font-size:26rpx;line-height:36rpx;text-align:center}
-.hub-start-tasks>text,.hub-start-tasks>.hub-payment-task {display:flex;align-items:center;justify-content:center;padding:0 10rpx;overflow-wrap:anywhere;font-size:inherit;line-height:inherit}
-.hub-start-tasks text+text,.hub-start-tasks text+.hub-payment-task {border-left:1rpx solid var(--zs-line)}
-.hub-plan-link {display:block;width:100%;min-height:44px;text-decoration:underline}
-.prepare-funds .record-money-grid:first-child {margin-top:0}
-.prepare-funds .funds-detail {grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}
+.record-project-header>.hub-manager {margin-top:4rpx}
+.hub-current {margin-top:24rpx;padding-top:20rpx;border-top:1rpx solid var(--zs-line);font-weight:600}
+.project-home .hub-action {width:100%;margin-top:16rpx}
+.hub-start .eng-heading {margin-bottom:8rpx}
+.record-page .hub-task {
+  display:flex;align-items:center;gap:12rpx;width:100%;min-height:44px;padding:12rpx 0;
+  border-top:1rpx solid var(--zs-line);text-align:left;white-space:normal;line-height:36rpx;
+}
+.hub-task+.hub-task {border-bottom:1rpx solid var(--zs-line)}
+.hub-task-label {flex:1;min-width:0;color:var(--zs-ink);font-weight:600}
+.hub-task-status {max-width:55%;color:var(--zs-brand);font-size:var(--zs-font-meta);text-align:right;overflow-wrap:anywhere}
+.hub-start>.eng-muted {margin-top:12rpx}
+.hub-modules-heading {margin:0 4rpx 12rpx}
 .hub-entries {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16rpx}
-.record-page .hub-entry {display:flex;align-items:center;gap:12rpx;min-height:138rpx;padding:16rpx;text-align:left;background:var(--zs-card);border:1rpx solid var(--zs-line);border-radius:var(--zs-radius)}
-.hub-icon {width:42rpx;height:42rpx;flex:none}
-.hub-caption {flex:1;min-width:0;font-size:28rpx;font-weight:600;line-height:38rpx}
+.record-page .hub-entry {
+  display:flex;align-items:center;gap:10rpx;min-height:116rpx;padding:16rpx 12rpx;text-align:left;
+  background:var(--zs-card);border:1rpx solid var(--zs-line);border-radius:var(--zs-radius);
+}
+.hub-icon {width:40rpx;height:40rpx;flex:none}
+.hub-caption {flex:1;min-width:0;font-size:var(--zs-font-body);font-weight:600;line-height:36rpx;white-space:normal}
 .hub-caption text {display:block}
-.hub-caption text:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:24rpx;font-weight:400;color:var(--zs-text-3)}
-.hub-arrow {width:14rpx;height:24rpx;flex:none}
+.hub-entry-note,.hub-progress {font-size:var(--zs-font-caption);font-weight:400;line-height:32rpx;color:var(--zs-text-3)}
+.hub-progress {color:var(--zs-brand)}
+.hub-arrow {width:12rpx;height:20rpx;flex:none}
+
+.prepare-funds-primary {padding-bottom:16rpx;border-bottom:1rpx solid var(--zs-line)}
+.prepare-funds-label {display:block;color:var(--zs-text-3);font-size:var(--zs-font-body);line-height:40rpx}
+.prepare-funds-amount {
+  display:block;color:var(--zs-brand-press);font-size:var(--zs-font-display);
+  font-weight:700;line-height:76rpx;overflow-wrap:anywhere;
+}
+.prepare-funds-secondary.record-money-grid {
+  grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin:16rpx 0 0;
+}
+.prepare-funds-secondary>view+view {padding-left:24rpx;border-left:1rpx solid var(--zs-line)}
+.prepare-funds-secondary.record-money-grid text:last-child {font-size:var(--zs-font-title);line-height:46rpx}
+
 .closeout-step .record-disclosure{padding:0}
 .closeout-step .record-disclosure[disabled]{color:#756e65;background:transparent}
 .closeout-step .record-fields{margin:12rpx 0;padding:0;border:0;box-shadow:none}
@@ -199,3 +233,37 @@
 .schedule-date-row > text { pointer-events: none; }
 .schedule-date-row > text:first-child { flex: 1; color: var(--zs-ink); }
 .schedule-date[disabled] .schedule-date-row { color: var(--zs-text-2); background: transparent; }
+.schedule-date-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14rpx}
+.schedule-date-pair .schedule-date+.schedule-date {margin-top:0}
+.schedule-date-pair .schedule-date-row {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8rpx;row-gap:2rpx;
+}
+.schedule-date-pair .schedule-date-row>text:first-child {
+  grid-column:1/-1;font-size:var(--zs-font-meta);line-height:34rpx;
+}
+
+.plan-start-date { margin-bottom: 20rpx; }
+.plan-start-date .schedule-date-row {
+  gap: 16rpx;
+  min-height: 88rpx;
+  padding: 12rpx 20rpx;
+  border-color: var(--zs-brand);
+}
+.plan-start-date .schedule-date-row > image { width: 34rpx; height: 34rpx; flex: none; pointer-events: none; }
+.plan-start-date .plan-start-label { flex: 1; color: var(--zs-ink); }
+.plan-start-date .schedule-date-row > text:last-child { font-weight: 400; }
+.plan-start-date .schedule-date-row::after { transform: rotate(-45deg); }
+.plan-excel { padding-bottom: 20rpx; border-bottom: 1rpx solid var(--zs-line); }
+.plan-excel-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14rpx; margin-bottom: 12rpx; }
+.plan-excel-actions > button { width: 100%; padding: 10rpx 4rpx; font-size: var(--zs-font-body); }
+.plan-excel-actions > .plan-template-export:not([disabled]) { background: var(--zs-warning-bg); border-color: transparent; }
+.plan-node-heading { margin: 18rpx 0 0; padding-bottom: 14rpx; border-bottom: 1rpx solid var(--zs-line); }
+.project-schedule-node .schedule-summary { min-height: 96rpx; padding: 10rpx 0; }
+.project-schedule-node .plan-row-arrow { transform: none; }
+.plan-node-record { min-height: 44px; }
+.plan-more { border-top: 0; margin-top: 0; }
+.plan-site > .eng-heading { margin-bottom: 0; }
+.plan-site > .plan-site-entry { gap: 16rpx; min-height: 88rpx; padding: 10rpx 0; text-align: left; }
+.plan-site > .plan-site-entry:last-child { border-bottom: 0; }
+.plan-site-icon { width: 34rpx; height: 34rpx; flex: none; }
+.plan-site-arrow { width: 12rpx; height: 20rpx; flex: none; }

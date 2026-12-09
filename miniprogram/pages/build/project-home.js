@@ -132,12 +132,15 @@ function summary(data, payment) {
       && (payment.needsRefresh || String(payment.preparedVersion) !== String(data.paymentPlan.version)));
     heading = !saved ? '待开工准备' : needsReconfirm ? '开工准备待重新确认' : '开工准备已记录';
     const target = data.own && (!saved || !planned || needsReconfirm) ? 'prepare' : 'start';
-    action = {title:data.own?'办理开工':'查看开工要求', url:url(p.id,target)};
+    const title = target === 'prepare' ? '去完善开工准备'
+      : data.own && data.startPaymentReady ? '登记正式开工' : '查看开工要求';
+    action = {title, url:url(p.id,target)};
     start = {
-      date: planned ? '计划开工 ' + starts[0].start : hasStart && !starts[0].start && !starts[0].end
-        ? '计划开工日待设置' : '计划开工日待核对',
-      payment: data.startPaymentState || '开工款待核对',
-      scheduleUrl: url(p.id,'progress')
+      date: planned ? starts[0].start : hasStart && !starts[0].start && !starts[0].end ? '待设置' : '待核对',
+      payment: data.startPaymentState || '待核对',
+      scheduleUrl: url(p.id,'progress',{focus:'start-plan'}),
+      paymentUrl: data.startPaymentLookup ? url(p.id,'start') : url(p.id,'funds',{tab:'payments'}),
+      needsReconfirm
     };
   } else if (p.statusRaw === 'IN_PROGRESS' && data.own && p.actualStart && current && current.milestone !== 'start') {
     action = {title:'记现场', url:url(p.id, 'progress', {tab:'site', nodeId:current.id, focus:'record'})};
@@ -151,11 +154,11 @@ function summary(data, payment) {
   }
   const pendingMaterials=data.materialBuckets?.find(state=>state.key==='pending')?.count || 0;
   const entries = [
-    ['进度与现场', 'calendar', 'progress', current?.name || '施工节点与记录'],
-    ['材料与款项', 'material', 'funds', pendingMaterials ? pendingMaterials+' 项待到货' : '材料与项目款项'],
-    ['项目资料', 'folder', 'documents', '合同、图纸与交底'],
-    ['交付与结算', 'inspection', 'closure', heading === '待交付' || delivered || archived ? heading : '交付记录']
-  ].map(([label,icon,target,note]) => ({label,note,icon:'/pages/engineering/assets/'+icon+'.png',
+    ['施工进度与现场', 'calendar', 'progress', '施工计划、现场记录'],
+    ['项目材料与款项', 'material', 'funds', pendingMaterials ? pendingMaterials+' 项待到货' : '材料、到货与收款'],
+    ['项目资料', 'folder', 'documents', '合同、图纸与移交'],
+    ['交付与结算', 'inspection', 'closure', heading === '待交付' || delivered || archived ? heading : '交付、结算与归档']
+  ].map(([label,icon,target,note]) => ({key:target,label,note,icon:'/pages/engineering/assets/'+icon+'.png',
     url:url(p.id, target, target === 'closure' ? {tab:closureTab} : {})}));
   return {heading, action, entries, archived, delayReminder, start};
 }

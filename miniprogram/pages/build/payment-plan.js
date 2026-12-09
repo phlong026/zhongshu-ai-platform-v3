@@ -81,35 +81,26 @@ function applyCollectionPending(data, collections, declarations) {
     return {...row, pendingCents, pendingText:money(pendingCents)};
   });
 }
-function prepareFunds(data, collectionStages) {
-  const plan = data.paymentPlan;
-  const values = { expected: '—', net: '—', balance: '—', pending: '—', stageId: '', label: '', notice: '款项待核对' };
-  if (!plan || plan.contractChanged) return values;
-  const early = plan.rows.filter(beforeStart);
-  if (!early.length) return {...values, notice: '合同未约定开工前款项'};
-  const matched = early.map(stage => {
+function prepareFunds(plan, collectionStages) {
+  const unavailable = { expected: '—', net: '—', balance: '—' };
+  if (!plan || plan.contractChanged) return unavailable;
+  const matched = plan.rows.filter(beforeStart).map(stage => {
     const row = stageBalance(collectionStages || [], stage, plan.version);
     const cents = [row?.expectedCents, row?.confirmedCents, row?.remainingCents].map(amount);
     return cents.includes(null) || cents[0] !== amount(stage.amountCents)
-      || cents[2] !== Math.max(0, cents[0] - cents[1]) ? null : {stage, cents};
+      || cents[2] !== Math.max(0, cents[0] - cents[1]) ? null : cents;
   });
   // Prefer the first verifiable outstanding installment. Don't show a settled row when another is unknown.
-  const selected = matched.find(entry => entry?.cents[2] > 0) || (matched.every(Boolean) ? matched[0] : null);
-  if (!selected) return values;
-  const {stage, cents} = selected;
-  const installment = data.installments.find(item => item.key === stage.key && item.stageId === stage.id);
-  const pending = amount(installment?.pendingCents);
-  return {
-    expected: centsText(cents[0]), net: centsText(cents[1]), balance: centsText(cents[2]), pending: money(pending),
-    stageId: stage.id, label: stage.label + ' · V' + plan.version,
-    notice: cents.includes(null) || pending == null ? '款项待核对' : '',
-    url: installment?.detailUrl
-  };
+  const selected = matched.find(cents => cents?.[2] > 0) || (matched.every(Boolean) ? matched[0] : null);
+  if (!selected) return unavailable;
+  const [expected, net, balance] = selected.map(centsText);
+  return { expected, net, balance };
 }
 function apply(data, bundle, response, options = {}) {
   data.paymentPlan = null; data.paymentNotice = ''; data.paymentConflict = false; data.paymentUncertain = false;
   data.startPayment = '暂无法核实开工前款项，请核对原合同及财务记录。';
   data.startPaymentState = '';
+  data.startPaymentReady = false;
   data.startPaymentLookup = '';
   const collections = bundle.collections || {};
   const declarations = Array.isArray(collections.declarations)
@@ -187,10 +178,11 @@ function apply(data, bundle, response, options = {}) {
       && confirmed.every(cents => cents != null);
     const unpaid = verified ? early.filter((row, index) => confirmed[index] < amount(row.amountCents)) : [];
     const paid = verified && !unpaid.length;
+    data.startPaymentReady = paid;
     if (detail.preparedAt && response.needsRefresh) {
       data.startPayment = '未满足 · 付款计划已更新，请重新确认开工准备。';
     } else if (verified) {
-      data.startPaymentState = unpaid.length ? '开工款待收齐' : early.length ? '开工款已核实收齐' : '无开工前约定款';
+      data.startPaymentState = unpaid.length ? '待收齐' : early.length ? '已核实收齐' : '无开工前约定款';
       data.startPayment = unpaid.length ? '未满足 · 待财务核实收齐 ' + unpaid.map(row=>row.label).join('、')
         : early.length ? '当前版本的开工前各期款项已核实收齐。' : '当前确认版本无签约时或开工前付款期次。';
     }
@@ -204,7 +196,7 @@ function apply(data, bundle, response, options = {}) {
       for (const key of ['total', 'first', 'signAfter', 'baseDone', 'capDone', 'file']) delete data.form[key];
       data.form.paymentPlanVersion = plan.version;
       if (data.actions.some(a => a.action === 'prepare') && !mixed) {
-        data.fields = [field('workers', '施工班组（选填）'), field('note', '现场、班组和开工准备记录', 'textarea')];
+        data.fields = [field('workers', '施工班组（选填）'), field('note', '开工准备记录', 'textarea')];
         data.actions = [{ action: 'prepare', label: '确认继承 V' + plan.version + ' 并保存准备' }];
       } else { data.fields = []; data.actions = []; }
     }

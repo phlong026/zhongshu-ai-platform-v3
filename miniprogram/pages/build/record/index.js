@@ -24,6 +24,16 @@ const materialAreaOptions=['基础','地下室','主体一层','主体二层','�
 const materialUnits=['包','袋','件','个','块','片','根','张','卷','套','箱','桶','米','平方米','立方米','千克','吨','升','自定义单位'];
 const titles={cameras:'工地实景',delay:'进度偏差处理',overview:'工程项目',prepare:'开工准备',start:'正式开工记录',collection:'工程收款',project:'项目与施工计划',materials:'材料计划',material:'材料计划详情',node:'施工节点记录',funding:'节点资金计划',payments:'项目款项',expenses:'项目费用',documents:'项目资料',closure:'交付、结算与归档'};
 const field=(key,label,type='text')=>({key,label,type});
+function planSummary(nodes){
+ const active=nodes.map((node,index)=>({node,index})).filter(row=>row.node.active!==false);
+ const starts=active.filter(row=>row.node.milestone==='start');
+ const planStartIndex=starts.length===1?starts[0].index:-1;
+ const other=active.filter(row=>row.index!==planStartIndex);
+ return {
+  planStartIndex,planTotal:active.length,planPreviewLast:other[2]?.index??nodes.length-1,
+  planHasMore:other.length>3,planScheduled:active.filter(({node})=>node.start&&node.end).length
+ };
+}
 Page({
  ...baseHandlers,
  ...ManagerTransfer.handlers,
@@ -98,7 +108,7 @@ Page({
    fail:()=>{this.__closeoutConfirm=false;}
   });
  },
- toggleSection(e){const key=e.currentTarget.dataset.section;if(!['progress','events','arrivals','collections','declarations','dunning','followups','site','inspections','delay','expenses','adjust','terms','nodeEdit','help','materialAreas'].includes(key))return;this.setData({['expanded.'+key]:!this.data.expanded[key]});},
+ toggleSection(e){const key=e.currentTarget.dataset.section;if(!['plan','progress','events','arrivals','collections','declarations','dunning','followups','site','inspections','delay','expenses','adjust','terms','nodeEdit','help','materialAreas'].includes(key))return;this.setData({['expanded.'+key]:!this.data.expanded[key]});},
  togglePlanNode(e){const id=String(e.currentTarget.dataset.id);this.setData({planEditorId:this.data.planEditorId===id?'':id});},
  toggle(e){const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:!this.data.form[key]});},
  lineInput(e){const d=e.currentTarget.dataset;this.setData({['form.lines['+d.index+'].'+d.key]:e.detail.value,error:''});},
@@ -115,6 +125,12 @@ Page({
    const prefix='form.nodes['+index+'].';
    const patch={[prefix+key]:e.detail.value,error:''};
    if(key==='start'&&node.milestone==='start')patch[prefix+'end']=e.detail.value;
+   if(this.data.view==='project'){
+    const nodes=form.nodes.slice();
+    nodes[index]={...node,[key]:e.detail.value};
+    if(key==='start'&&node.milestone==='start')nodes[index].end=e.detail.value;
+    patch.planScheduled=planSummary(nodes).planScheduled;
+   }
    this.setData(patch);
  },
  pickEngineer(e){const s=this.data.engineers[Number(e.detail.value)];if(s)this.setData({'form.engineerId':s.id,engineerIndex:Number(e.detail.value)});},
@@ -140,7 +156,51 @@ Page({
   },
  pickTemplate(e){const i=Number(e.detail.value);if(this.data.templates[i])this.setData({templateIndex:i,selectedTemplateId:this.data.templates[i].id});},
  applyTemplate(e){try{const nodes=R.applyTemplate(this.data.p,this.data.templates[this.data.templateIndex]);this.setData({'form.nodes':nodes,error:''});wx.showToast({title:'已恢复标准节点清单，请逐项填写日期',icon:'none',duration:2500});}catch(err){this.fail(err.message);}},
- importPlan(){wx.chooseMessageFile({count:1,type:'file',extension:['xlsx'],success:r=>{try{const f=r.tempFiles[0];if(!f)return;if(Number(f.size)>SI.MAX_FILE_BYTES)return this.fail('进度表文件不能超过2MB');const res=SI.importNodes(wx.getFileSystemManager().readFileSync(f.path));this.setData({'form.nodes':res.nodes,error:''});wx.showToast({title:res.notice||'已导入'+res.nodes.length+'个节点，请核对日期',icon:'none',duration:2500});}catch(err){this.fail(err.message);}},fail:e=>{if(!/cancel/i.test(String(e&&e.errMsg||'')))this.fail('选择进度表失败，请重试');}});},
+ importPlan(){
+  const project=this.data.view==='project',current=this.fileSelectionGuard();
+  const canImport=()=>current()&&!this.data.busy&&(!project||this.data.planEditable);
+  if(!canImport())return;
+  if(typeof wx.chooseMessageFile!=='function')return this.fail('请在手机微信中选择 Excel 文件');
+  const selection=this.__fileSelectionGeneration=(this.__fileSelectionGeneration||0)+1;
+  const alive=()=>canImport()&&selection===this.__fileSelectionGeneration;
+  wx.chooseMessageFile({
+   count:1,type:'file',extension:['xlsx'],
+   success:({tempFiles})=>{
+    const file=tempFiles?.[0];
+    if(!alive()||!file)return;
+    if(Number(file.size)>SI.MAX_FILE_BYTES)return this.fail('进度表文件不能超过2MB');
+    try{
+     const bytes=wx.getFileSystemManager().readFileSync(file.path);
+     const result=project?SI.importProjectDates(bytes,this.data.form.nodes):SI.importNodes(bytes);
+     const patch={'form.nodes':result.nodes,error:''};
+     if(project)Object.assign(patch,planSummary(result.nodes),{'expanded.plan':true});
+     this.setData(patch);
+     wx.showToast({title:result.notice||'已导入'+(result.count??result.nodes.length)+'个节点，请核对日期',icon:'none',duration:2500});
+    }catch(error){this.fail(error.message||'读取进度表失败，请重试');}
+   },
+   fail:error=>{if(alive()&&!/cancel/i.test(String(error?.errMsg||'')))this.fail('选择进度表失败，请重试');}
+  });
+ },
+ exportPlan(){
+  if(this.data.view!=='project'||!this.data.planEditable||this.data.busy)return;
+  const alive=this.fileSelectionGuard();
+  if(!alive())return;
+  const canOpen=typeof wx.openDocument==='function',canShare=typeof wx.shareFileMessage==='function';
+  if(!canOpen&&!canShare)return this.fail('请在手机微信中导出 Excel 模板');
+  try{
+   const filePath=wx.env.USER_DATA_PATH+'/施工计划模板.xlsx';
+   wx.getFileSystemManager().writeFileSync(filePath,SI.exportProjectTemplate(this.data.form.nodes));
+   const share=()=>{
+    if(!alive())return;
+    if(!canShare)return this.fail('无法打开 Excel 模板，请重试');
+    wx.shareFileMessage({filePath,fileName:'施工计划模板.xlsx',fail:error=>{
+     if(alive()&&!/cancel/i.test(String(error?.errMsg||'')))this.fail('无法分享 Excel 模板，请重试');
+    }});
+   };
+   if(canOpen)wx.openDocument({filePath,fileType:'xlsx',showMenu:true,fail:share});
+   else share();
+  }catch(error){this.fail(error.message||'导出 Excel 模板失败，请重试');}
+ },
  addLine(){this.setData({'form.lines':this.data.form.lines.concat({name:'',spec:'',quantity:'',unit:'包'})});},
  fileSelectionGuard(){const http=require('../../../api/http'),current=http.sessionGuard(),post=http.currentPostId(),id=this.id,view=this.data.view;return()=>current()&&!this.__disposed&&!(view==='start'&&this.data.startSaveState)&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post);},
   selectNodeReplacement(e){
@@ -330,11 +390,11 @@ Page({
       data.form.supplyOptions=options;data.form.supplyId=options[0]?.id||'';data.form.supplyLabel=options[0]?.label||'';
       if(!options.length){data.fields=[];data.actions=data.actions.filter(row=>row.action!=='arrival');}
     }
-    if(view==='prepare'){
+    if(!this.initialized&&(view==='prepare'||view==='project'&&this.entry?.focus==='start-plan')){
       const starts=data.form.nodes.filter(node=>node.active!==false&&node.milestone==='start');
-      if(!this.initialized&&starts.length===1)data.planEditorId=starts[0].id;
-      data.prepareFunds=Payments.prepareFunds(data,bundle.collections?.stages);
+      if(starts.length===1)data.planEditorId=starts[0].id;
     }
+    if(view==='prepare')data.prepareFunds=Payments.prepareFunds(data.paymentPlan,bundle.collections?.stages);
     this.initialized=true;
     data.collections=(data.collections||[]).map(r=>({...r,canPreviewFile:ledgerRole,url:ledgerRole?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)):''}));
     if(expenseId){
@@ -387,6 +447,10 @@ Page({
       data.canMaterialFollowup=false;
       data.fields=[];data.actions=[];
       if(this.data.routeNotice&&!selected.nodeId){data.node=null;data.form.nodeId='';}
+    }
+    if(view==='project'){
+      Object.assign(data,planSummary(data.form.nodes));
+      data.planEditable=data.actions.some(action=>action.action==='plan');
     }
     this.__writeTarget={...selected,project:id,scope,view,readOnly:routeReadOnly};
     data.writeObject=String(selected.installmentId||selected.supplyId||selected.materialId||selected.planId||selected.nodeId||'');
