@@ -87,15 +87,13 @@ public class FinProjectLedgerService {
               ELSE (SELECT source_ref FROM receipts WHERE id=f.receipt_id) END,f.status
             FROM fr_fin_refund f WHERE f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.company_id=? AND
               (f.payment_id IN(SELECT id FROM payments) OR f.receipt_id IN(SELECT id FROM receipts WHERE status='已登记'))
-        ), payable_settlement AS (
-          SELECT m.payable_id, sum(m.amount_cents) - COALESCE(sum((
-            SELECT sum(f.amount_cents) FROM fr_fin_refund f
-            WHERE f.company_id=m.company_id AND f.refund_direction='expense' AND f.payment_id=m.id
-              AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
-          )),0) AS net_paid
-          FROM payments m GROUP BY m.payable_id
-        )
-        """;
+        ), qs AS (SELECT * FROM payables),
+        ms AS (SELECT * FROM payments),
+        rs AS (SELECT * FROM receipts WHERE status='已登记'),
+        fs AS (SELECT f.* FROM fr_fin_refund f JOIN project p ON f.company_id=p.company_id
+          WHERE f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
+            AND f.payment_id IN(SELECT id FROM ms)),
+        """ + FinWorkbenchService.PAYABLE_AMOUNTS;
     // Read each original by its ledger type and existing scoped set; IDs from different tables are not interchangeable.
     private static final String DETAILS = """
         SELECT l.*,l.id::text AS record_id,COALESCE(e.id,linked.id)::text AS original_expense_id,
@@ -103,9 +101,7 @@ public class FinProjectLedgerService {
           COALESCE(e.amount_cents,linked.amount_cents)::text AS engineering_amount_cents,
           CASE WHEN linked.id IS NOT NULL AND q.status<>'已作废' THEN q.total_cents::text END AS effective_payable_amount_cents,
           CASE WHEN linked.id IS NOT NULL AND q.status<>'已作废' THEN (linked.amount_cents-q.total_cents)::text END AS revision_difference_cents,
-          CASE WHEN l.type='PAYABLE' THEN COALESCE(ps.net_paid,0)::text END AS payable_paid_cents,
-          CASE WHEN l.type='PAYABLE' AND q.status<>'已作废'
-            THEN GREATEST(0,q.total_cents-COALESCE(ps.net_paid,0))::text END AS payable_remaining_cents,
+          ps.paid_cents::text AS payable_paid_cents, ps.remaining_cents::text AS payable_remaining_cents,
           COALESCE(r.counterparty,q.recipient,original_receipt.counterparty) AS counterparty,
           COALESCE(m.account_name,r.account_name) AS account_name,
           COALESCE(m.transaction_no,r.transaction_no,f.transaction_no) AS transaction_no,
@@ -126,7 +122,7 @@ public class FinProjectLedgerService {
         LEFT JOIN payments original_payment ON original_payment.id=f.payment_id
         LEFT JOIN receipts original_receipt ON original_receipt.id=f.receipt_id
         LEFT JOIN payables q ON q.id=CASE WHEN l.type='PAYABLE' THEN l.id ELSE COALESCE(m.payable_id,original_payment.payable_id) END
-        LEFT JOIN payable_settlement ps ON l.type='PAYABLE' AND ps.payable_id=l.id
+        LEFT JOIN payable_amounts ps ON l.type='PAYABLE' AND ps.id=l.id
         LEFT JOIN LATERAL (
           SELECT e.* FROM fr_eng_expense e JOIN project p ON p.company_id=e.company_id AND p.id=e.project_id
           WHERE l.type='PAYABLE' AND e.payable_id=q.id AND e.status='REGISTERED'

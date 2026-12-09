@@ -281,6 +281,34 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
             .containsEntry("payableOutstandingCents","0");
     }
 
+    @Test void payableRowsMatchAccountingAfterOverpaymentAndEmployeeReturn() {
+        String scope = "project:" + project;
+        long payable = workbench.register(finance, "supplier-payable", entry(scope, "payable", 10000, "COMPANY"));
+        payments.register(finance, "supplier-payment",
+                new FinPaymentService.PaymentCommand(payable, 15000, LocalDate.now(), "supplier-payment", null));
+        workbench.adjustPayable(finance, payable, "increase", new FinWorkbenchService.PayableAdjustment(20000, "补录已确认应付", null));
+
+        long advance = workbench.register(finance, "staff-advance", new FinWorkbenchService.EntryCommand(
+                scope, "expense", "员工垫付运输", "运输", 10000, LocalDate.now(), "运输商", "员工个人账户",
+                null, null, "EMPLOYEE", finance.userId(), "经办人"));
+        long debt = Long.parseLong((String) workbench.reimbursements(finance.orgId()).get(0).get("payable_id"));
+        refunds.registerExpense(finance, "staff-return",
+                new FinRefundService.ExpenseRefundCommand(advance, 4000, "供应商退回员工", LocalDate.now(), null, null, null, "EMPLOYEE"));
+        payments.register(finance, "reimburse",
+                new FinPaymentService.PaymentCommand(debt, 6000, LocalDate.now(), null, null));
+
+        var details = new HashMap<Long,FinProjectLedgerService.Details>();
+        projectLedger.pageInSection(finance.orgId(), project, 1, 20, "payables").entries().getList()
+                .forEach(row -> details.put(row.id(), row.details()));
+        assertThat(details.get(payable).payablePaidCents()).isEqualTo("10000");
+        assertThat(details.get(payable).payableRemainingCents()).isEqualTo("10000");
+        assertThat(details.get(debt).payablePaidCents()).isEqualTo("6000");
+        assertThat(details.get(debt).payableRemainingCents()).isEqualTo("0");
+        // Include the supplier obligation reopened by the return to the employee.
+        assertThat(details.values().stream().mapToLong(row -> Long.parseLong(row.payableRemainingCents())).sum())
+                .isEqualTo(Long.parseLong(accounting.get(finance, project).get("payableOutstandingCents").toString()));
+    }
+
     @Test void refundsChangeCashAndCostChangesRequireChangingTheOriginalObligation() {
         long payment=workbench.register(finance,"paid",entry("project:"+project,"expense",30000,"COMPANY"));
         long receipt=workbench.register(finance,"received",entry("project:"+project,"receipt",80000,"COMPANY"));
