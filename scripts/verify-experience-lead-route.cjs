@@ -55,7 +55,7 @@ function requirePage(name) {
       return () => generation===sessionGeneration&&postId===currentPost.postId;
     }
   };
-  if (name === '../../utils/view-container') return { makeFormHandlers: () => ({}) };
+  if (name === '../../utils/view-container') return require('../miniprogram/utils/view-container');
   if (name === '../../api/auth') return { currentApiPost: () => currentPost };
   throw new Error('Unexpected module: ' + name);
 }
@@ -264,13 +264,73 @@ async function submit(response, readError, requestError) {
   assert.equal(captureKeys.length, 1);
   assert.match(instance.data.error, /重试查看/);
   customerReadImpl = async id => ({ id });
-  instance.captureOnline(instance.data.form);
+  instance.captureOnline(instance.data.form); // 旧登记按钮即使迟到也不能读或写。
+  assert.equal(customerReads.length, 1);
+  instance.retryLinkedCustomer();
   await settle();
   assert.equal(captureKeys.length, 1, '重试查看不得重发 capture');
   assert.equal(instance.__captureKey, '');
   assert.equal(instance.data.form.source, '直接来访');
   assert.equal(instance.data.form.name, undefined);
   assert.deepEqual(navigations, ['/pages/workflow/index?view=customer&id=customer-after-retry']);
+
+  // The actual capture entry, input handlers and source picker; only network is stubbed.
+  const published = [{ id: '101', title: '测试作品甲' }, { id: '202', title: '测试作品乙' }];
+  summaryImpl = async () => ({ perPublication: published });
+  const sent = [];
+  captureImpl = async (body, key) => {
+    sent.push({ body, key });
+    return sent.length === 1
+      ? { result: 'LINKED', customerId: 'customer-a' }
+      : { result: 'CREATED', customerId: 'customer-b' };
+  };
+  const lateReadA = deferred();
+  let readsA = 0;
+  customerReadImpl = async id => {
+    assert.equal(id, 'customer-a');
+    if (++readsA === 1) throw { code: -1, message: '详情超时' };
+    return lateReadA.promise;
+  };
+  navigations.length = 0;
+  instance = page();
+  instance.refresh = definition.refresh;
+  instance.onLoad({ view: 'capture' });
+  instance.onShow();
+  await settle();
+  const fillCapture = (name, phone, choice) => {
+    for (const [key, value] of Object.entries({ name, phone, need: '合成咨询' })) {
+      instance.input({ currentTarget: { dataset: { key } }, detail: { value } });
+    }
+    instance.pick({ currentTarget: { dataset: { key: 'contentId' } }, detail: { value: choice } });
+  };
+  fillCapture('测试甲', '13812345678', 1);
+  instance.perform();
+  await settle();
+  assert.equal(instance.data.linkedReceipt, true, '原客户已关联但读取超时，应显示回执而非可编辑表单');
+  const template = fs.readFileSync(path.join(root, 'miniprogram/pages/growth/index.wxml'), 'utf8');
+  assert.match(template, /wx:if="{{linkedReceipt}}"[\s\S]*?客资已关联[\s\S]*?<block wx:else>[\s\S]*?bindinput="input"/);
+  assert.match(template, /bindtap="retryLinkedCustomer">重试查看原客户<\/button>/);
+  assert.match(template, /bindtap="startNextCapture">登记下一位<\/button>/);
+
+  instance.retryLinkedCustomer();
+  assert.equal(readsA, 2);
+  instance.startNextCapture();
+  assert.equal(instance.data.linkedReceipt, false);
+  assert.equal(instance.data.form.name, undefined);
+  assert.equal(instance.data.publishedIndex, 0);
+  fillCapture('测试乙', '13912345678', 2);
+  lateReadA.resolve({ id: 'customer-a' });
+  await settle();
+  assert.equal(instance.data.form.name, '测试乙');
+  assert.deepEqual(navigations, [], '上一位客户迟到的回包不得跳页');
+  instance.perform();
+  await settle();
+  assert.deepEqual(sent.map(x => [x.body.name, x.body.source]), [['测试甲', '内容发布:101'], ['测试乙', '内容发布:202']]);
+  assert.notEqual(sent[0].key, sent[1].key);
+  assert.deepEqual(navigations, ['/pages/workflow/index?view=customer&id=customer-b']);
+  captureImpl = null;
+  customerReadImpl = null;
+  summaryImpl = async () => ({ perPublication: [] });
 
   instance = page();
   instance.data.view = 'capture';
@@ -400,7 +460,7 @@ async function submit(response, readError, requestError) {
   console.log('PASS LINK_REQUIRED 保留负责人查重归属处理');
   console.log('PASS 失败重试复用幂等键，非法手机号不发请求');
   console.log('PASS 切岗、会话变更和页面卸载后丢弃迟到回调');
-  console.log('PASS LINKED 临时查看失败保留表单，重试不重发 capture');
+  console.log('PASS LINKED 弱网回执区分查看原客户与登记下一位，旧回包不清新表');
   console.log('PASS capture 空内容展示值统一为 null');
 })().catch(error => {
   console.error(error.stack);
