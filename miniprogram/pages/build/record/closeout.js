@@ -12,12 +12,18 @@ function installmentText(gap) {
     : gap.name+' · 应收 '+centsText(gap.expectedCents)+' · 净实收 '+centsText(gap.netReceivedCents)+' · 差额 '+centsText(gap.shortfallCents);
 }
 
+function rectificationBlocker(gap, project) {
+  return {key:'rectification-'+gap.issueId, text:gap.name+' · '+(gap.state==='REVIEW'?'待复验':'待整改'),
+    url:'/pages/build/issues/index?project='+encodeURIComponent(project)+'&issue='+encodeURIComponent(gap.issueId)};
+}
+
 function serverBlockers(error, project) {
   const data = error?.data?.data ?? error?.data;
   const code = Number(error?.code ?? error?.data?.code);
-  if (![1115000007,1115000009].includes(code) || !Array.isArray(data?.blockers)) return [];
+  if (![1115000007,1115000009,1115000012].includes(code) || !Array.isArray(data?.blockers)) return [];
   return data.blockers.flatMap(gap => {
     switch (gap?.kind) {
+      case 'rectification': return [rectificationBlocker(gap,project)];
       case 'start': return [{key:'start',text:'尚未记录实际开工',url:Hub.url(project,'start')}];
       case 'node': return [{key:'node-'+gap.nodeId,text:gap.name+'尚未完成',url:Hub.url(project,gap.milestone==='START'?'start':'node',{nodeId:gap.nodeId})}];
       case 'material': return [{key:'material-'+gap.materialId,text:materialText(gap),url:Hub.url(project,'material',{
@@ -32,11 +38,11 @@ function serverBlockers(error, project) {
 
 const stages = [
   {key:'delivery', title:'工程交付', action:'deliver', done:'已交付', waiting:'待交付'},
-  {key:'settlement', title:'项目结算', action:'settle', done:'已结算', waiting:'待结算'},
+  {key:'settlement', title:'工程结算登记', action:'settle', done:'已登记', waiting:'待登记'},
   {key:'archive', title:'项目归档', action:'archive', done:'已归档', waiting:'待归档'}
 ];
 
-function view(project, plans, installments, base, own) {
+function view(project, plans, installments, base, own, openRectifications) {
   const complete = [!!project.delivery, !!project.settlement, project.archived];
   const index = project.archived ? 2 : complete[0] && complete[1] ? 2 : complete[0] ? 1 : 0;
   const stage = stages[index];
@@ -51,12 +57,12 @@ function view(project, plans, installments, base, own) {
     }
     for (const plan of plans.filter(row => !row.cancelled)) {
       for (const line of plan.lines.filter(row => !row.cancelled &&
-        (Number(row.remainingQty)>0.0001 || row.receipts.some(receipt=>receipt.qualified===false)))) {
+        (Number(row.remainingQty)>0.0001 || row.qualityPending))) {
         const url = line.supplyId ? plan.url+'&homeSupply='+encodeURIComponent(line.supplyId)
           : plan.url+'&materialId='+encodeURIComponent(line.id);
         blockers.push({key:'material-'+line.id, text:materialText({...line,requiredQuantity:line.quantity,
           qualifiedQuantity:line.received,shortfallQuantity:line.remainingQty,
-          qualityPending:line.receipts.some(receipt=>receipt.qualified===false)}), url});
+          qualityPending:line.qualityPending}), url});
       }
     }
     for (const installment of installments.filter(row => !row.afterDelivery && row.collectible)) {
@@ -64,10 +70,11 @@ function view(project, plans, installments, base, own) {
         text:installmentText({...installment,netReceivedCents:installment.confirmedCents,shortfallCents:installment.remainingCents}), url:installment.url});
     }
   }
-  const canAct = own && !project.archived && !blockers.length &&
+  const archiveBlockers = (openRectifications || []).map(row=>rectificationBlocker(row,project.id));
+  const canAct = own && !project.archived && !blockers.length && (index!==2 || !archiveBlockers.length) &&
     (index>0 || project.statusRaw==='READY_DELIVER');
   return {
-    stage:stage.key, action:canAct ? stage.action : '', blockers,
+    stage:stage.key, action:canAct ? stage.action : '', blockers, archiveBlockers,
     deliveryPending:own && index===0 && !project.archived && !canAct && !blockers.length,
     steps:stages.map((row, i) => ({key:row.key, title:row.title, locked:i>index,
       status:complete[i] ? row.done : i>index ? '待'+stages[i-1].title+'完成' : row.waiting})),
@@ -88,10 +95,26 @@ function validate(action, form, project, today) {
   return '';
 }
 
-function apply(data, detail, previous, reset, today) {
+function financeStatus(installments, settlement, paymentUrl) {
+  const readable = installments.length && installments.every(row=>row.remaining!=='—');
+  const receivable = installments.filter(row=>row.collectible);
+  const payables = [settlement?.materialsRemainingCents,settlement?.expensesRemainingCents];
+  const notes = [];
+  if (settlement?.materialsNote || settlement?.expenseReviewRows?.length) notes.push('有费用或材料原单待财务核对');
+  return {
+    receipts: receivable.length ? receivable.length+' 期待财务确认收齐' : readable ? '当前期次无待收余额' : '请财务核对',
+    payable: payables.some(value=>Number(value)>0) ? '仍有待付款项'
+      : payables.every(value=>value!=null) ? '当前费用无待付余额' : '请财务核对',
+    note:notes.join(''),
+    url:receivable.length===1 ? receivable[0].url : paymentUrl
+  };
+}
+
+function apply(data, detail, previous, reset, today, settlement) {
   const project = data.p;
   const base = '/pages/build/record/index?id='+encodeURIComponent(project.id)+'&view=';
-  const closure = view(project, data.plans, data.installments, base, data.own);
+  const closure = view(project, data.plans, data.installments, base, data.own, detail.closure?.openRectifications);
+  data.closureFinance = financeStatus(data.installments,settlement,base+'payments');
   const sameStage = !reset && previous.closure?.stage === closure.stage;
   const field = (key,label,type='text') => ({key,label,type});
   data.closure = closure;
@@ -99,7 +122,7 @@ function apply(data, detail, previous, reset, today) {
   if (sameStage) data.fileNames = previous.fileNames;
   else Object.assign(data.form, {date:today, note:'', recipient:'', file:null});
   if (closure.action) {
-    const label = {deliver:'确认工程交付',settle:'确认项目结算',archive:'确认项目归档'}[closure.action];
+    const label = {deliver:'确认工程交付',settle:'保存工程结算记录',archive:'确认项目归档'}[closure.action];
     data.actions = [{action:closure.action,label}];
     if (closure.action === 'deliver') {
       data.fields = [field('date','交付日期','date'),field('recipient','业主或授权签收人'),

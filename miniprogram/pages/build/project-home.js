@@ -15,6 +15,7 @@ const destinations = {prepare:'prepare', schedule:'schedule', progress:'schedule
   payments:'payments', collection:'payments', site:'site', inspection:'inspection', materials:'materials', material:'materials', funds:'materials'};
 
 function view(options) {
+  if(options.view==='opening')return options.focus==='start'?'start':'prepare';
   const group = has(groups, options.view) && groups[options.view];
   let target = group ? (has(group, options.tab) ? group[options.tab] : defaults[options.view])
     : has(aliases, options.view) ? aliases[options.view] : options.view;
@@ -119,8 +120,8 @@ function summary(data, payment) {
     heading = '工程已归档';
     action = {title:'查看档案', url:url(p.id, 'closure', {tab:'archive'})};
   } else if (delivered || p.statusRaw === 'READY_DELIVER') {
-    heading = p.settlement ? '已结算，待归档' : delivered ? '已交付，待结算' : '待交付';
-    if (data.own) action = {title:p.settlement ? '办理归档' : delivered ? '办理结算' : '登记交付', url:url(p.id, 'closure', {tab:closureTab})};
+    heading = p.settlement ? '工程结算已登记，待归档' : delivered ? '已交付，待登记工程结算' : '待交付';
+    if (data.own) action = {title:p.settlement ? '办理归档' : delivered ? '登记工程结算' : '登记交付', url:url(p.id, 'closure', {tab:closureTab})};
   } else if (p.statusRaw === 'PENDING_START' && !p.actualStart && p.sourceType !== 'INCREMENT') {
     const starts = p.plan?.nodes.filter(node => node.milestone === 'start') || [];
     const hasStart = starts.length === 1 && starts[0].active !== false;
@@ -134,12 +135,12 @@ function summary(data, payment) {
     const target = data.own && (!saved || !planned || needsReconfirm) ? 'prepare' : 'start';
     const title = target === 'prepare' ? '去完善开工准备'
       : data.own && data.startPaymentReady ? '登记正式开工' : '查看开工要求';
-    action = {title, url:url(p.id,target)};
+    action = {title, url:url(p.id,'opening',{focus:target==='start'?'start':''})};
     start = {
       date: planned ? starts[0].start : hasStart && !starts[0].start && !starts[0].end ? '待设置' : '待核对',
       payment: data.startPaymentState || '待核对',
-      scheduleUrl: url(p.id,'progress',{focus:'start-plan'}),
-      paymentUrl: data.startPaymentLookup ? url(p.id,'start') : url(p.id,'funds',{tab:'payments'}),
+      scheduleUrl: url(p.id,'opening'),
+      paymentUrl: url(p.id,'opening',{focus:'start'}),
       needsReconfirm
     };
   } else if (p.statusRaw === 'IN_PROGRESS' && data.own && p.actualStart && current && current.milestone !== 'start') {

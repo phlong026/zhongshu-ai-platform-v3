@@ -150,6 +150,7 @@ function plansView(summary) {
       supplier: l.supplier || '', paymentStatus: l.paymentStatus || '',
       payableId: l.payableId ? String(l.payableId) : '',
       receipts: l.receipts || [],
+      qualityPending: l.qualityPending ?? (l.receipts || []).some(row=>row.qualified===false),
       pendingReshipCount: Array.isArray(l.pendingReships) ? l.pendingReships.length : null,
       // 对照版按仍有效的付款事实锁定，退款净额为零不解锁；缺投影时关闭编辑。
       locked: !!l.cancelled || l.termsLocked !== false,

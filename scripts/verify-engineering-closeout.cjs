@@ -235,7 +235,7 @@ test('地图权限为空的同一负责岗点按结算，缺说明和服务端�
   f.stages[1].remainingCents = 0;
   const toasts = [];
   wx.showToast = ({title}) => toasts.push(title);
-  assert.equal((await f.open('overview')).data.hub.action.title, '办理结算');
+  assert.equal((await f.open('overview')).data.hub.action.title, '登记工程结算');
   let page = await f.open();
   // An included WXML file must import the templates it calls.
   const form = render(join(__dirname,'../miniprogram/pages/build/record/closeout.wxml'),page.data);

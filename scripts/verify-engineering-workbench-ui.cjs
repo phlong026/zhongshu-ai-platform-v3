@@ -35,6 +35,7 @@ async function setup(role = 'engineer', supportsFiling = true) {
   wx.request = options => {
     const url = new URL(options.url).pathname.replace('/admin-api', '');
     let data = [];
+    if(url.endsWith('/contract-filing/candidates'))return setImmediate(()=>options.success({statusCode:404,data:{}}));
     if (url === '/franchise/engineering/projects/contract-filing') {
       if (!supportsFiling) return setImmediate(() => options.success({ statusCode: 404, data: {} }));
       if (options.method === 'GET') data = true;
@@ -666,7 +667,7 @@ test('合同核对复用原工程时沿用返回的大 ID，不把复用提示�
  await (await page.$('.eng-create-entry')).tap();
  current().setData({'createForm.name':'林家乡墅','createForm.customer':'林先生','createForm.city':'泉州','createForm.phone':'13900008158'});
  await current().submitCreateOnline();await flush();
- assert.equal(current().route,'pages/build/record/index');assert.equal(current().id,rows[0].id);assert.equal(current().data.view,'prepare');
+ assert.equal(current().route,'pages/build/record/index');assert.equal(current().id,rows[0].id);assert.equal(current().data.view,'overview');
  assert(h.toasts.includes('已打开原工程'));assert(!h.toasts.includes('项目已创建'));
  assert.equal(h.filingRequests.length,1);assert.ok(h.writes.every(url=>url.endsWith('/projects/contract-filing')));
 });
