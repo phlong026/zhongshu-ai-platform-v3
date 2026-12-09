@@ -12,8 +12,9 @@ module.exports={
  data:{ allowed:false,canCreate:false,readOnly:true,hasMoreProjects:false,allCount:0,taskCount:0,moreSelected:false,platEng:false,projectRequestPending:false,navigationIndex:8,filter:'全部',keyword:'',destination:'',selectedLabel:'',mode:'',cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],error:'',loading:true,filters:['全部','在建','待交付'],creating:false,createForm:createForm(),filingRows:[],filingSelected:null,filingMode:'',filingKeyword:'',busy:false},
  applyProjectEntry(o={}){const labels={prepare:'开工准备',schedule:'施工计划',documents:'项目资料',payments:'项目款项',site:'现场记录',inspection:'节点验收',materials:'材料'};const destination=labels[o.destination]?o.destination:'';this.setData({filter:routeValue(o.filter)||(destination==='prepare'?'待开工':'全部'),destination,selectedLabel:labels[destination]||'',navigationIndex:destination==='materials'?9:8,mode:o.mode==='tasks'?'tasks':''});},
  showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__platRows=[];this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
+  if(this.data.creating&&this.data.filingMode==='loading'&&!this.__filingRequest)return this.searchFiling();
   },
- hideProjectList(){this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.setData({projectRequestPending:false});},
+ hideProjectList(){this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.__filingRequest=null;this.setData({projectRequestPending:false});},
  disposeProjectList(){this.__disposed=true;this.hideProjectList();},
  refresh(){this.refreshOnline();}, // 本地快照分支已删除：无条件在线拉取，失败显示错误态
  search(e){this.setData({keyword:e.detail.value,expandedProjects:false});this.applyProjectFilters();return this.refreshOnline();},clear(){this.setData({keyword:'',expandedProjects:false});this.applyProjectFilters();return this.refreshOnline();},

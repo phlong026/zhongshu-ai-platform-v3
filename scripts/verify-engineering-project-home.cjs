@@ -426,6 +426,21 @@ test('待开工 CTA 保留权限及原入口，开工准备金额核对期次和
   assert.equal(f.writes.length,0);
 });
 
+test('开工页可在当前页查阅缺少期次 ID 的历史款项原单',async()=>{
+  const f=await fixture();
+  f.detail={...project,status:'PENDING_START',preparedAt:null,actualStartAt:null};
+  f.collections={stages:[{stage:'SIGN_AFTER',expectedCents:10000,confirmedCents:0,remainingCents:10000}],records:[]};
+  const screen=await f.open(Hub.url(id,'opening'));
+  const page=getCurrentPages().at(-1),depth=getCurrentPages().length;
+  await (await screen.$('[bindtap="openOpeningInstallment"]')).tap();
+  await flush();
+  assert.equal(getCurrentPages().length,depth);
+  assert.equal(page.data.view,'collection');
+  assert.equal(page.data.form.stage,'SIGN_AFTER');
+  assert.deepEqual(page.data.actions,[]);
+  assert.equal(f.writes.length,0);
+});
+
 test('后台拒绝写授权时，从工作台的我的项目仍能查阅同一工程',async()=>{
   const f=await fixture();
   f.auth.savePosts([{...f.post,permissions:[]}]);

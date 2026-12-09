@@ -639,6 +639,27 @@ test('旧后端可浏览工程列表，缺少合同建档能力时不展示入�
   assert.deepEqual(h.writes, []);
 });
 
+test('合同查询在页面隐藏时失效，回来后沿用搜索词重新查询', async () => {
+  const h = await setup();
+  await h.open('/pages/build/projects/index');
+  const page = current(), request = wx.request, pending = [];
+  wx.request = options => options.url.endsWith('/contract-filing/candidates')
+    ? pending.push(options) : request(options);
+  const initial = page.openCreate();
+  page.setData({filingKeyword:'林宅'});
+  page.onHide();
+  pending[0].success({statusCode:200,data:{code:0,data:[{contractId:'old'}]}});
+  await initial;
+  assert.deepEqual(page.data.filingRows,[]);
+  page.onShow();
+  assert.equal(pending.length,2);
+  assert.equal(pending[1].data.keyword,'林宅');
+  pending[1].success({statusCode:200,data:{code:0,data:[{contractId:'current'}]}});
+  await flush();
+  assert.equal(page.data.filingMode,'select');
+  assert.deepEqual(page.data.filingRows,[{contractId:'current'}]);
+});
+
 test('合同未匹配保留原表单；不能通过独立或增项开关绕过正式合同', async () => {
   const h = await setup();
   const page = await h.open('/pages/build/projects/index');

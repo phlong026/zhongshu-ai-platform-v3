@@ -85,7 +85,7 @@ Page({
   if(!this.data.opening||this.data.busy||this.data.paymentUncertain||this.__paymentPending||this.data.startSaveState)return;
   const key=e.currentTarget.dataset.key;
   const original=this.data.openingFunds?.find(row=>row.key===key&&row.url);
-  const period=original&&this.data.installments.find(row=>row.key===key&&row.stageId&&row.url===original.url);
+  const period=original&&this.data.installments.find(row=>row.key===key&&row.url===original.url);
   if(period)return this.showOpening('collection',period);
  },
  showOpening(view,period){
