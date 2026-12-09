@@ -20,7 +20,11 @@ import cn.iocoder.yudao.module.franchise.crm.workflow.*;
 import cn.iocoder.yudao.module.franchise.crm.workflow.CustomerWorkflowModel.Attachment;
 import cn.iocoder.yudao.module.franchise.engineering.*;
 import cn.iocoder.yudao.module.franchise.engineering.content.*;
+import cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngMaterialController;
 import cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes;
+import cn.iocoder.yudao.module.franchise.finance.EngineeringLedgerQueryAdapter;
+import cn.iocoder.yudao.module.franchise.finance.EngineeringPayableAdapter;
+import cn.iocoder.yudao.module.franchise.finance.FinProjectLedgerService;
 import cn.iocoder.yudao.module.franchise.finance.FinRefundService;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.sales.*;
@@ -77,12 +81,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         SalesAccess.class, SalesOrgScope.class, SaleContractService.class, SaleRequirementService.class, SaleQuoteService.class,
         SaleContractQueryAdapter.class, SaleWorkflowFactsAdapter.class, ContractDocumentAccessPolicy.class,
         UnifiedStageAccountAdapter.class, CustomerPaymentPlanDraftService.class,
-        EngProjectService.class, EngPlanService.class, EngineeringPortImpl.class,
+        EngProjectService.class, EngPlanService.class, EngMaterialService.class, EngineeringPortImpl.class,
         EngineeringProjectContextAdapter.class, EngineeringOrgScope.class, EngWorkflowFactsAdapter.class, EngCollectionService.class,
         cn.iocoder.yudao.module.franchise.finance.FinReceiptService.class,
         cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.class,
         cn.iocoder.yudao.module.franchise.finance.FinPaymentService.class,
-        FinRefundService.class, SalesTodoProvider.class, CollectionDeclarationTodoProvider.class,
+        FinRefundService.class, FinProjectLedgerService.class, EngineeringLedgerQueryAdapter.class,
+        EngineeringPayableAdapter.class, SalesTodoProvider.class, CollectionDeclarationTodoProvider.class,
         SalePaymentProjectDatesAdapter.class, TodoServiceImpl.class, PlatformTodoController.class,
         FranchiseCommands.class, CommandLogImpl.class, ApprovalServiceImpl.class,
         SaleContractEvidencePgIntegrationTest.Config.class, ExternalHandoverPgIntegrationTest.Config.class})
@@ -136,6 +141,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource SalesAccess salesAccess;
     @Resource cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageMapper saleStages;
     @Resource EngPlanService plans;
+    @Resource EngMaterialService materialPlans;
     @Resource LocalAssetService assets;
     @Resource FranchiseCommands commands;
     @Resource DesignFeeSettlementPort settlement;
@@ -1095,6 +1101,21 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(accepted.currentPacket().files()).extracting(File::assetId).containsExactlyInAnyOrder(
                 (String)input.get("resultAssetId"),(String)input.get("drawingAssetId"),
                 (String)input.get("reviewAssetId"),(String)input.get("confirmationAssetId"));
+        var materialClient = java.nio.file.Path.of(client).toAbsolutePath().resolveSibling("paired-material-plan.cjs");
+        if (java.nio.file.Files.isRegularFile(materialClient)) {
+            Long materialNode = jdbc.queryForObject("""
+                    SELECT id FROM fr_eng_plan_node
+                    WHERE project_id=? AND milestone IS DISTINCT FROM 'START' AND status='PENDING'
+                    ORDER BY node_index LIMIT 1
+                    """, Long.class, project);
+            var materialApi = new EngMaterialController();
+            org.springframework.test.util.ReflectionTestUtils.setField(materialApi, "materials", materialPlans);
+            org.springframework.test.util.ReflectionTestUtils.setField(materialApi, "currentPost", currentPost);
+            var materialCheck = runMini(materialClient.toString(), Map.of("projectId", Long.toString(project),
+                    "nodeId", materialNode.toString(), "today", today().toString()), materialApi);
+            assertThat(materialCheck.path("materialPlanId").asText()).isNotBlank();
+            assertThat(count("fr_eng_material", "project_id", project)).isEqualTo(2);
+        }
         assertProgress(customer,7); // Receiving files alone must not invent an actual start.
         prepare(project,engineer); collectBeforeStart(contract.getId());
         long proof=upload(engineer,"ENG_DRAWING");
