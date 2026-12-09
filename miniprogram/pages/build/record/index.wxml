@@ -2,9 +2,9 @@
 <import src="./documents.wxml"/>
 <wxs src="../../../utils/tone.wxs" module="st"/>
 <template name="record-more"><button wx:if="{{total>3}}" class="record-more" data-section="{{section}}" bindtap="toggleSection" aria-label="{{open?'收起':'展开全部'}}{{label}}">{{open?'收起':'查看全部 · 另 '+(total-3)+'条'}}<image class="disclosure-arrow {{open?'is-open':''}}" src="/assets/creation-chevron-muted.png"/></button></template>
-<view class="page engineering-desk record-page {{view==='overview'?'project-home':''}} {{view!=='closure'&&actions.length?'has-actions':''}}">
+<view class="page engineering-desk record-page {{view==='overview'?'project-home':''}} {{view==='materials'?'materials-page':''}} {{view!=='closure'&&actions.length&&(view!=='materials'||canAddMaterial&&expanded.materialPlan)?'has-actions':''}}">
 
- <brand-header id="brand-header" title="{{title}}" divider="{{true}}"/>
+ <brand-header id="brand-header" title="{{title}}" divider="{{view!=='materials'}}"/>
  <view class="eng-content">
   <view wx:if="{{missingProject}}" class="eng-empty">未指定工程<button class="eng-link" data-url="/pages/build/projects/index" bindtap="go">选择项目</button></view>
   <view wx:elif="{{!p&&!error}}" class="eng-empty">工程加载中…</view>
@@ -25,7 +25,11 @@
   <block wx:if="{{p}}">
    <view wx:if="{{routeNotice}}" class="eng-section"><text class="eng-muted">{{routeNotice}}</text><button class="eng-link" data-url="{{projectHomeUrl}}" bindtap="go">返回项目主页</button></view>
    <include src="project-home.wxml"/>
-   <view wx:if="{{view!=='overview'&&view!=='prepare'}}" class="eng-section record-project-header"><view class="record-title-row"><text class="eng-name">{{p.name}}</text><text class="eng-tag">{{stageText}}</text></view><text class="eng-muted">{{p.manager}}{{p.city?' · '+p.city:''}}{{p.area?' · '+p.area+'㎡':''}}{{p.floors?' · '+p.floors+'层':''}}</text></view>
+    <view wx:if="{{view!=='overview'&&view!=='prepare'}}" class="eng-section record-project-header">
+     <view class="record-title-row"><text class="eng-name">{{p.name}}</text><text class="eng-tag">{{stageText}}</text></view>
+     <text wx:if="{{view==='materials'&&materialProjectMeta}}" class="eng-muted">{{materialProjectMeta}}</text>
+     <text wx:elif="{{view!=='materials'}}" class="eng-muted">{{p.manager}}{{p.city?' · '+p.city:''}}{{p.area?' · '+p.area+'㎡':''}}{{p.floors?' · '+p.floors+'层':''}}</text>
+    </view>
    <view wx:if="{{view==='prepare'&&prepareFunds}}" class="eng-section prepare-funds">
     <view class="prepare-funds-primary">
      <text class="prepare-funds-label">本期还需收</text>
@@ -194,9 +198,9 @@
     </view>
    </block>
    <include src="./closeout.wxml"/>
-   <view wx:if="{{view==='materials'||view==='payments'}}" class="eng-section funds-tabs">
-    <button class="state-tab {{view==='materials'?'selected':''}}" data-url="{{links[2].url}}" bindtap="go">材料</button>
-    <button class="state-tab {{view==='payments'?'selected':''}}" data-url="{{links[3].url}}" bindtap="go">项目款项</button>
+    <view wx:if="{{view==='payments'}}" class="eng-section funds-tabs">
+     <button class="state-tab" data-url="{{links[2].url}}" bindtap="go">材料</button>
+     <button class="state-tab selected" data-url="{{links[3].url}}" bindtap="go">项目款项</button>
    </view>
    <view wx:if="{{view==='payments'&&materialSummary}}" class="eng-section">
     <view class="eng-heading"><text>合同收款</text></view>
@@ -215,14 +219,67 @@
     </view>
    </view>
    <block wx:if="{{view==='materials'}}">
-    <view class="eng-section"><view class="eng-heading"><text>状态</text></view><view class="funds-tabs">
-     <text wx:for="{{materialBuckets}}" wx:key="key" class="state-tab">{{item.label}} {{item.count}}</text>
-    </view></view>
-    <view class="eng-section">
-      <view class="eng-heading"><text>材料计划</text></view>
+     <block wx:if="{{canAddMaterial&&expanded.materialPlan}}">
+      <view class="eng-section">
+       <view class="eng-heading">
+        <text>新增材料计划</text>
+        <button class="eng-link" bindtap="toggleMaterialPlan" disabled="{{busy}}">返回清单</button>
+       </view>
+       <picker range="{{materialNodes}}" range-key="name" value="{{nodeIndex}}" disabled="{{!!nodeId||busy}}" bindchange="pickNode">
+        <view class="record-field material-node-field zs-select-trigger">
+         <text>施工节点</text><text>{{materialNodes[nodeIndex].name}}</text>
+        </view>
+       </picker>
+       <view wx:if="{{supportsMaterialUsageAreas}}" class="material-areas">
+        <button class="record-disclosure" data-section="materialAreas" bindtap="toggleSection">
+         <text>使用部位（选填）</text><text>{{expanded.materialAreas?'收起':'选择或自定义'}}</text>
+        </button>
+        <block wx:if="{{expanded.materialAreas}}">
+         <checkbox-group class="material-area-options" bindchange="pickMaterialAreas">
+          <label wx:for="{{materialAreaOptions}}" wx:key="*this" class="material-area-option">
+           <checkbox value="{{item}}" checked="{{form.usageAreaChecked[item]}}" disabled="{{busy}}" color="#89512a"/>
+           <text>{{item}}</text>
+          </label>
+         </checkbox-group>
+         <view class="record-field">
+          <text>自定义部位</text>
+          <input placeholder="例如东侧挡土墙" maxlength="32" value="{{form.customUsageArea}}" data-key="customUsageArea" bindinput="input" disabled="{{busy}}"/>
+         </view>
+        </block>
+        <view wx:elif="{{form.usageAreas.length||form.customUsageArea}}" class="material-area-summary">
+         <text wx:for="{{form.usageAreas}}" wx:key="*this">{{item}}</text>
+         <text wx:if="{{form.customUsageArea}}">{{form.customUsageArea}}</text>
+        </view>
+       </view>
+       <view wx:for="{{form.lines}}" wx:key="index" class="record-node">
+        <input placeholder="材料名称" value="{{item.name}}" data-index="{{index}}" data-key="name" bindinput="lineInput" disabled="{{busy}}"/>
+        <input placeholder="规格（选填）" value="{{item.spec}}" data-index="{{index}}" data-key="spec" bindinput="lineInput" disabled="{{busy}}"/>
+        <view class="record-grid">
+         <input type="digit" placeholder="需用数量" value="{{item.quantity}}" data-index="{{index}}" data-key="quantity" bindinput="lineInput" disabled="{{busy}}"/>
+         <view class="material-unit-field">
+          <picker range="{{materialUnits}}" value="{{item.unitIndex||0}}" data-index="{{index}}" bindchange="pickMaterialUnit" disabled="{{busy}}">
+           <view class="material-unit-select zs-select-trigger">单位 · {{item.customUnit?'自定义':(item.unit||'请选择')}}</view>
+          </picker>
+          <input wx:if="{{item.customUnit}}" placeholder="输入单位，如托盘" maxlength="16" value="{{item.unit}}" data-index="{{index}}" data-key="unit" bindinput="lineInput" disabled="{{busy}}"/>
+         </view>
+        </view>
+       </view>
+       <button class="eng-outline record-add-line" bindtap="addLine" disabled="{{busy}}">添加一种材料</button>
+      </view>
+      <template is="record-fields" data="{{layout:view,fields:fields,form:form}}"/>
+     </block>
+     <block wx:else>
+      <view wx:if="{{plans.length}}" class="eng-section">
+       <view class="eng-heading">
+        <text>计划清单</text>
+        <button wx:if="{{canAddMaterial}}" class="eng-link" bindtap="toggleMaterialPlan">新增材料计划</button>
+       </view>
+       <view class="material-stats">
+        <text wx:for="{{materialBuckets}}" wx:key="key">{{item.key==='confirm'?'待补采购资料':item.label}} {{item.count}}</text>
+       </view>
       <block wx:for="{{plans}}" wx:key="id" wx:for-item="materialPlan">
         <button class="eng-row" data-url="{{materialPlan.url}}" bindtap="go">
-          <view class="eng-grow"><text class="eng-name">材料计划{{materialPlan.due?' · '+materialPlan.due:''}}</text></view><text class="eng-link">查看计划 ›</text>
+           <view class="eng-grow"><text class="eng-name">材料计划{{materialPlan.due?' · '+materialPlan.due:''}}</text><text wx:if="{{materialPlan.usageAreasText}}" class="eng-muted">使用部位 {{materialPlan.usageAreasText}}</text></view><text class="eng-link">查看计划 ›</text>
         </button>
         <button wx:for="{{materialPlan.lines}}" wx:key="id" class="eng-row" data-url="{{item.supplyDetailUrl||materialPlan.url}}" bindtap="go">
           <view class="eng-grow">
@@ -230,19 +287,38 @@
             <text class="eng-muted">{{item.receiptText}}</text>
             <text wx:if="{{item.termsMissingText}}" class="eng-muted">{{item.termsMissingText}}</text>
           </view>
-          <text wx:if="{{item.materialStateLabel}}" class="eng-tag">{{item.materialStateLabel}}</text>
+           <text wx:if="{{item.materialStateLabel}}" class="eng-tag">{{item.materialStateLabel==='待确认'?'待补采购资料':item.materialStateLabel}}</text>
         </button>
       </block>
-      <text wx:if="{{!plans.length}}" class="eng-muted">暂无材料计划</text>
-    </view>
-    <view wx:if="{{materialHistory.length}}" class="eng-section">
+      </view>
+      <view wx:else class="eng-section material-empty-card">
+       <view class="material-empty-icon"><image src="/assets/icons/profile-file-text.svg" mode="aspectFit" aria-hidden="{{true}}"/></view>
+       <text class="material-empty-title">暂无材料计划</text>
+       <block wx:if="{{canAddMaterial}}">
+        <text class="eng-muted material-empty-note">选择施工节点，填写材料、数量和需到场日期。</text>
+        <button class="eng-primary material-add-button" bindtap="toggleMaterialPlan">
+         <image src="/assets/creation-plus.png" mode="aspectFit" aria-hidden="{{true}}"/>
+         <text>新增材料计划</text>
+        </button>
+       </block>
+       <text wx:elif="{{p.archived||p.delivery}}" class="eng-muted material-empty-note">项目已{{p.archived?'归档':'交付'}}，材料计划仅供查阅。</text>
+       <block wx:elif="{{own&&!routeNotice}}">
+        <text class="eng-muted material-empty-note">请先在施工计划中选择可用的未完成节点。</text>
+        <button class="eng-link material-empty-link" data-url="{{links[0].url}}" bindtap="go">查看施工计划</button>
+       </block>
+       <text wx:elif="{{!routeNotice}}" class="eng-muted material-empty-note">请联系本项目负责人或指定工程师提交。</text>
+      </view>
+      <view wx:if="{{materialHistory.length}}" class="eng-section">
       <view class="eng-heading"><text>取消历史</text></view>
       <button wx:for="{{materialHistory}}" wx:key="id" class="eng-row" data-url="{{item.url+'&history=1'}}" bindtap="go"><view class="eng-grow"><text>材料计划 · {{item.due||'未填写需到场日期'}}</text></view><text class="eng-link">查看历史 ›</text></button>
-    </view>
-    <view wx:if="{{canAddMaterial}}" class="eng-section"><view class="eng-heading"><text>提交材料计划</text></view><picker range="{{materialNodes}}" range-key="name" value="{{nodeIndex}}" disabled="{{!!nodeId}}" bindchange="pickNode"><view class="record-field zs-select-trigger">使用节点：{{materialNodes[nodeIndex].name}}</view></picker><view wx:for="{{form.lines}}" wx:key="index" class="record-node"><input placeholder="材料名称" value="{{item.name}}" data-index="{{index}}" data-key="name" bindinput="lineInput"/><input placeholder="规格（选填）" value="{{item.spec}}" data-index="{{index}}" data-key="spec" bindinput="lineInput"/><view class="record-grid"><input type="digit" placeholder="需用数量" value="{{item.quantity}}" data-index="{{index}}" data-key="quantity" bindinput="lineInput"/><input placeholder="单位" value="{{item.unit}}" data-index="{{index}}" data-key="unit" bindinput="lineInput"/></view></view><button class="eng-outline record-add-line" bindtap="addLine">添加一种材料</button></view>
+      </view>
+      <button class="eng-link material-payment-link" data-url="{{links[3].url}}" bindtap="go">
+       <text>查看项目款项</text><image class="eng-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit" aria-hidden="{{true}}"/>
+      </button>
+     </block>
    </block>
    <block wx:if="{{view==='material'&&plan}}">
-    <view class="eng-section"><view class="eng-heading"><text>到货{{materialFinanceVisible?'与付款':''}}</text></view><text class="eng-muted">施工节点：{{node.name}}</text><text class="eng-name">{{plan.arrival}}{{materialFinanceVisible?' · '+plan.payment:''}}</text><view wx:if="{{materialFinanceVisible}}" class="record-money-grid"><view><text>应付</text><text>{{plan.totalText}}</text></view><view><text>已付</text><text>{{plan.paidText}}</text></view><view><text>待付</text><text>{{plan.remainingText}}</text></view></view><view wx:for="{{plan.lines}}" wx:key="id" class="eng-row"><view class="eng-grow"><text class="eng-name">{{item.name}} {{item.spec}}</text><text class="eng-muted">{{item.receiptText}}</text><text wx:if="{{item.dueText}}" class="eng-muted">{{item.dueText}}</text><text wx:if="{{item.materialStateLabel}}" class="eng-muted">{{item.materialStateLabel}}</text><text wx:if="{{item.termsMissingText}}" class="eng-muted">{{item.termsMissingText}}</text><text wx:if="{{item.expectedArrivalDate}}" class="eng-muted">预计到货 {{item.expectedArrivalDate}} · 供工程安排参考</text><text wx:if="{{materialFinanceVisible}}" class="eng-muted">{{item.supplier}} · {{item.paymentStatus}}</text><text wx:if="{{item.reshipText}}" class="eng-muted">{{item.reshipText}}</text><text wx:if="{{item.cancelled}}" class="eng-muted">{{item.payableId?'用料已取消；原应付请财务核对':'用料已取消'}}</text></view><button wx:if="{{item.financeRoleVisible&&item.financeUrl}}" class="eng-link" data-url="{{item.financeUrl}}" bindtap="go">财务原账 ›</button><button wx:if="{{!item.cancelled&&item.supplyDetailUrl}}" class="eng-link" data-url="{{item.supplyDetailUrl}}" bindtap="go">供货详情 ›</button><button wx:if="{{!item.cancelled&&item.flowUrl}}" class="eng-link" data-url="{{item.flowUrl}}" bindtap="go">材料流转与补发 ›</button><button wx:if="{{(canPay||item.canSupplement)&&item.payUrl}}" class="eng-outline" data-url="{{item.payUrl}}" bindtap="go">{{item.canSupplement?'补充原事项':'登记付款'}}</button></view></view>
+    <view class="eng-section"><view class="eng-heading"><text>到货{{materialFinanceVisible?'与付款':''}}</text></view><text class="eng-muted">施工节点：{{node.name}}</text><text wx:if="{{plan.usageAreasText}}" class="eng-muted">使用部位 {{plan.usageAreasText}}</text><text class="eng-name">{{plan.arrival}}{{materialFinanceVisible?' · '+plan.payment:''}}</text><view wx:if="{{materialFinanceVisible}}" class="record-money-grid"><view><text>应付</text><text>{{plan.totalText}}</text></view><view><text>已付</text><text>{{plan.paidText}}</text></view><view><text>待付</text><text>{{plan.remainingText}}</text></view></view><view wx:for="{{plan.lines}}" wx:key="id" class="eng-row"><view class="eng-grow"><text class="eng-name">{{item.name}} {{item.spec}}</text><text class="eng-muted">{{item.receiptText}}</text><text wx:if="{{item.dueText}}" class="eng-muted">{{item.dueText}}</text><text wx:if="{{item.materialStateLabel}}" class="eng-muted">{{item.materialStateLabel}}</text><text wx:if="{{item.termsMissingText}}" class="eng-muted">{{item.termsMissingText}}</text><text wx:if="{{item.expectedArrivalDate}}" class="eng-muted">预计到货 {{item.expectedArrivalDate}} · 供工程安排参考</text><text wx:if="{{materialFinanceVisible}}" class="eng-muted">{{item.supplier}} · {{item.paymentStatus}}</text><text wx:if="{{item.reshipText}}" class="eng-muted">{{item.reshipText}}</text><text wx:if="{{item.cancelled}}" class="eng-muted">{{item.payableId?'用料已取消；原应付请财务核对':'用料已取消'}}</text></view><button wx:if="{{item.financeRoleVisible&&item.financeUrl}}" class="eng-link" data-url="{{item.financeUrl}}" bindtap="go">财务原账 ›</button><button wx:if="{{!item.cancelled&&item.supplyDetailUrl}}" class="eng-link" data-url="{{item.supplyDetailUrl}}" bindtap="go">供货详情 ›</button><button wx:if="{{!item.cancelled&&item.flowUrl}}" class="eng-link" data-url="{{item.flowUrl}}" bindtap="go">材料流转与补发 ›</button><button wx:if="{{(canPay||item.canSupplement)&&item.payUrl}}" class="eng-outline" data-url="{{item.payUrl}}" bindtap="go">{{item.canSupplement?'补充原事项':'登记付款'}}</button></view></view>
     <view wx:if="{{canAdjust}}" class="eng-section material-adjust"><button class="record-disclosure" data-section="adjust" bindtap="toggleSection"><text>调整需用数量</text><text>{{expanded.adjust?'收起':'调整'}}</text></button><block wx:if="{{expanded.adjust}}"><text class="eng-muted">填 0 取消用料，不撤销应付。不得少于已到货数量。</text><view wx:for="{{form.lines}}" wx:key="id" class="record-field"><text>{{item.name}} · 需用 {{item.quantity}}{{item.unit}} · 已到 {{item.received}}{{item.unit}}</text><text wx:if="{{item.locked}}" class="eng-muted">已有付款，不能由工程调整</text><input wx:else type="digit" placeholder="调整后的需用数量，不改留空" value="{{item.adjust}}" data-index="{{index}}" data-key="adjust" bindinput="lineInput"/></view><view class="record-field"><text>调整原因</text><input value="{{form.adjustReason}}" data-key="adjustReason" bindinput="input"/></view><button class="eng-outline eng-submit" data-action="material-adjust" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" disabled="{{busy}}">保存数量调整</button></block></view><view wx:if="{{materialFollowups.length}}" class="eng-section"><view class="eng-heading"><text>催到货记录</text></view><view wx:for="{{materialFollowups}}" wx:key="id" wx:if="{{expanded.followups||index<3}}" class="record-field"><text>{{item.date}} · {{item.promiseDate?'预计到货 '+item.promiseDate:'已催办，未记录预计到货日'}}</text><text wx:if="{{item.note}}" class="eng-muted">{{item.note}}</text></view><template is="record-more" data="{{total:materialFollowups.length,open:expanded.followups,section:'followups',label:'记录'}}"/></view><view wx:if="{{arrivals.length}}" class="eng-section"><view class="eng-heading"><text>到货记录</text></view><view wx:for="{{arrivals}}" wx:key="id" wx:if="{{expanded.arrivals||index<3}}" class="record-field"><text>{{item.date}} · {{item.materialName}} · {{item.qualityText}} {{item.actual}}{{item.unit}}</text><text class="eng-muted">{{item.note}}</text><text wx:if="{{item.corrections.length}}" class="eng-muted">已更正，原记 {{item.corrections[0].from}}{{item.unit}}</text><button wx:if="{{item.file}}" class="eng-link" data-file="{{item.file}}" bindtap="preview">查看到货凭据</button><button wx:if="{{item.canCorrect}}" class="eng-link" data-id="{{item.id}}" bindtap="pickArrival">更正数量</button></view><template is="record-more" data="{{total:arrivals.length,open:expanded.arrivals,section:'arrivals',label:'记录'}}"/></view><view wx:if="{{view==='material'&&form.correctId}}" class="eng-section"><view class="eng-heading"><text>更正到货数量</text><button class="eng-link" bindtap="cancelCorrection">取消</button></view><view class="record-field"><text>更正后的实到数量</text><input type="digit" value="{{form.correctActual}}" data-key="correctActual" bindinput="input"/></view><view class="record-field"><text>更正原因</text><input value="{{form.correctReason}}" data-key="correctReason" bindinput="input"/></view><button class="eng-outline eng-submit" data-action="arrival-correct" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" disabled="{{busy}}">保存更正</button></view>    <view wx:if="{{canTerms}}" class="eng-section">
      <view class="eng-heading"><text>采购金额（财务记录）</text></view>
      <text class="eng-muted">已付款项不可修改。</text>
@@ -292,7 +368,7 @@
    <template wx:if="{{view==='documents'}}" is="project-documents" data="{{materialsView:materialsView, externalHandoverUrl:externalHandoverUrl, externalHandoverVersion:externalHandoverVersion}}"/>
    <view wx:if="{{view==='payments'}}" class="eng-section"><view class="eng-heading"><text>付款与成本</text></view><button class="eng-row" data-url="/pages/build/record/index?id={{p.id}}&view=expenses" bindtap="go">项目费用</button><button class="eng-row" data-view="payables" bindtap="operating">{{own?'材料付款进度':'材料及费用付款记录'}}</button><button class="eng-row" data-view="costs" bindtap="operating">项目成本</button></view>
    <view wx:if="{{view==='expenses'}}" class="eng-section"><view class="eng-heading"><text>项目费用清单</text><button wx:if="{{!expenseSaveState&&expenseMode!=='register'}}" class="eng-link" data-mode="register" bindtap="expenseMode">{{p.archived?'返回费用清单':'返回登记'}}</button></view><view wx:for="{{expenseRows}}" wx:key="id" wx:if="{{expanded.expenses||index<3}}" class="record-field"><view class="eng-grow"><text>{{item.name}} · {{item.purposeText}} · {{item.amountText}}元</text><text class="eng-muted">{{item.statusText}}</text></view><view wx:if="{{!expenseSaveState}}"><button wx:if="{{item.canTerms}}" class="eng-link" data-mode="terms" data-id="{{item.id}}" bindtap="expenseMode">挂应付</button><button wx:if="{{item.canRevise}}" class="eng-link" data-mode="revise" data-id="{{item.id}}" bindtap="expenseMode">修订</button><button wx:if="{{item.canCancel}}" class="eng-link" data-mode="cancel" data-id="{{item.id}}" bindtap="expenseMode">取消</button></view></view><template is="record-more" data="{{total:expenseRows.length,open:expanded.expenses,section:'expenses',label:'记录'}}"/><text wx:if="{{!expenseRows.length}}" class="eng-muted">暂无项目费用</text><text wx:if="{{expenseMode!=='register'&&expenseTarget}}" class="eng-name">当前操作：{{expenseTarget}}</text></view>
-   <template wx:if="{{fields.length&&!expenseSaveState&&(own||(view==='collection'&&actions.length))&&view!=='prepare'&&view!=='node'&&view!=='closure'}}" is="record-fields" data="{{layout:view,fields:fields,form:form,fileNames:fileNames,demo:demo,purposes:purposes,purposeLabel:purposeLabel,handlers:handlers,delayOwnerIndex:delayOwnerIndex,supplyIndex:supplyIndex,qualityIndex:qualityIndex,purposeIndex:purposeIndex}}"/>
+    <template wx:if="{{fields.length&&!expenseSaveState&&(own||(view==='collection'&&actions.length))&&view!=='prepare'&&view!=='node'&&view!=='closure'&&view!=='materials'}}" is="record-fields" data="{{layout:view,fields:fields,form:form,fileNames:fileNames,demo:demo,purposes:purposes,purposeLabel:purposeLabel,handlers:handlers,delayOwnerIndex:delayOwnerIndex,supplyIndex:supplyIndex,qualityIndex:qualityIndex,purposeIndex:purposeIndex}}"/>
    <view wx:if="{{view==='delay'&&delayHistory.length}}" class="eng-section"><view class="eng-heading"><text>处理记录</text></view><block wx:for="{{delayHistory}}" wx:key="id"><view wx:if="{{expanded.delay||index<3}}" class="record-field"><text>{{item.recordedAt}} · {{item.ownerName}}</text><text class="eng-muted">{{item.reason}}</text><text class="eng-muted">{{item.action}}{{item.recoveryDate?' · 预计完成 '+item.recoveryDate:''}}</text></view></block><template is="record-more" data="{{total:delayHistory.length,open:expanded.delay,section:'delay',label:'记录'}}"/></view>
 
    <button wx:if="{{platEng&&view==='node'}}" class="eng-outline" data-url="/pages/build/issues/index?project={{p.id}}&node={{node.id}}" bindtap="go">现场整改与复验 ›</button>
@@ -313,7 +389,7 @@
       <button wx:if="{{!managerTransferPending}}" class="eng-link" bindtap="closeManagerTransfer" disabled="{{busy}}">收起</button>
     </view>
   </view>
-  <view wx:if="{{view!=='closure'&&actions.length&&!expenseSaveState&&(view!=='node'||node.status!=='已完成')}}" class="page-actions record-actions"><block wx:for="{{actions}}" wx:key="action"><button wx:if="{{item.action!=='node-start'}}" class="{{index===0?'eng-primary':'eng-outline'}} primary-action" data-action="{{item.action}}" data-project-id="{{p.id}}" data-object-id="{{view==='materials'?form.nodeId:writeObject}}" bindtap="perform" loading="{{busy}}" disabled="{{busy||paymentUncertain||paymentConflict||managerTransferPending}}">{{item.label}}</button></block></view>
+   <view wx:if="{{view!=='closure'&&actions.length&&!expenseSaveState&&(view!=='node'||node.status!=='已完成')&&(view!=='materials'||canAddMaterial&&expanded.materialPlan)}}" class="page-actions record-actions"><block wx:for="{{actions}}" wx:key="action"><button wx:if="{{item.action!=='node-start'}}" class="{{index===0?'eng-primary':'eng-outline'}} primary-action" data-action="{{item.action}}" data-project-id="{{p.id}}" data-object-id="{{view==='materials'?form.nodeId:writeObject}}" bindtap="perform" loading="{{busy}}" disabled="{{busy||paymentUncertain||paymentConflict||managerTransferPending}}">{{item.label}}</button></block></view>
  </view>
 </view>
 <custom-tab-bar id="project-bar" wx:if="{{view==='overview'&&engineeringTabs}}" active-index="{{8}}" nested="{{true}}"/>

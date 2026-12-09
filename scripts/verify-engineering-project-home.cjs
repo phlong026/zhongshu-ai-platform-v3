@@ -513,6 +513,7 @@ test('从旧节点资金入口打开原节点材料计划，控件和提交保�
   await (await screen.$('[data-url="'+current().data.nodeMaterialUrl+'"]')).tap();await flush();
   const page=current();screen=await f.runtime.currentPage();
   assert.equal(page.data.form.nodeId,'803');assert.equal(page.data.node.id,'803');
+  await (await screen.$('.material-add-button')).tap();
   const save=await screen.$(button('material-plan','803'));assert.ok(save);
   await page.perform(event('material-plan','802'));
   await page.perform(event('material-plan','803','123'));

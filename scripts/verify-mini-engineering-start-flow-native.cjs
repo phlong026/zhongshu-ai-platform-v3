@@ -152,7 +152,7 @@ async function main() {
     assert.equal((await preparation.data('form')).nodes[0].end,'2026-12-12');
 
     if(phase==='after') {
-      const selectors={progress:'.eng-section',funds:'.funds-tabs',documents:'.eng-section',closure:'.eng-section'};
+      const selectors={progress:'.eng-section',funds:'.material-payment-link',documents:'.eng-section',closure:'.eng-section'};
       for(const entry of hub.entries) {
         const target=new URL(entry.url,'http://localhost').searchParams.get('view');
         step = '原项目入口 '+entry.label;

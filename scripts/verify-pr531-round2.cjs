@@ -481,6 +481,72 @@ test('项目款项与材料互相保留筛选，无节点不加空 ID',async()=>
   assert.equal(returned.data.links[2].url,materialUrl);
 });
 
+test('待开工工程从材料空状态提报多部位及两种单位，并在原单重新查看',async()=>{
+  const state=await fixture({postId:'91',userId:'7',orgId:'19',orgType:'store',roleCode:'engineer',
+    permissions:['franchise:engineering:query','franchise:engineering:write']});
+  state.detail={...state.detail,status:'PENDING_START',actualStartAt:null};
+  state.materials={projectId:id,supportsUsageAreas:true,plans:[]};
+  const page=await state.open(Hub.url(id,'materials'));
+  const screen=await state.runtime.currentPage();
+  assert.equal(await screen.$('.material-stats'),null);
+  assert.equal(await screen.$('[data-action="material-plan"]'),null);
+  await (await screen.$('.material-add-button')).tap();
+  assert.ok(await screen.$('[data-action="material-plan"]'));
+  page.lineInput({currentTarget:{dataset:{index:0,key:'name'}},detail:{value:'水泥'}});
+  await (await screen.$('button[bindtap="toggleMaterialPlan"]')).tap();
+  assert.ok(await screen.$('.material-add-button'));
+  await (await screen.$('.material-add-button')).tap();
+  assert.equal(page.data.form.lines[0].name,'水泥');
+  page.lineInput({currentTarget:{dataset:{index:0,key:'quantity'}},detail:{value:'20'}});
+  page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'按批次送货'}});
+  await (await screen.$('[data-section="materialAreas"]')).tap();
+  assert.match(pageRendered(page).map(nodeText).join(''),/主体一层.*屋面.*外墙/s);
+  assert.ok(await screen.$('input[data-key="customUsageArea"]'));
+  page.pickMaterialAreas({detail:{value:['屋面','外墙']}});
+  page.input({currentTarget:{dataset:{key:'customUsageArea'}},detail:{value:' 东侧挡土墙 '}});
+  const pickUnit=(index,unit)=>page.pickMaterialUnit({
+    currentTarget:{dataset:{index}},detail:{value:String(page.data.materialUnits.indexOf(unit))}
+  });
+  pickUnit(0,'袋');
+  page.addLine();
+  page.lineInput({currentTarget:{dataset:{index:1,key:'name'}},detail:{value:'饰面砖'}});
+  page.lineInput({currentTarget:{dataset:{index:1,key:'quantity'}},detail:{value:'2'}});
+  pickUnit(1,'自定义单位');
+  assert.ok(await screen.$('input[data-index="1"][data-key="unit"]'));
+  page.lineInput({currentTarget:{dataset:{index:1,key:'unit'}},detail:{value:'托盘'}});
+  const usageAreas=['屋面','外墙','东侧挡土墙'];
+  state.materials={projectId:id,supportsUsageAreas:true,plans:[plan(20,'802',[
+    line(21,{name:'水泥',unit:'袋'}),line(22,{name:'饰面砖',unit:'托盘'})
+  ],{usageAreas})]};
+  await (await screen.$('[data-action="material-plan"]')).tap();
+  await flush();
+  assert.equal(state.writes.length,1);
+  assert.equal(state.writes[0].path,'/franchise/engineering/'+id+'/materials');
+  assert.equal(state.writes[0].body.note,'按批次送货');
+  assert.equal(state.writes[0].body.nodeId,'802');
+  assert.deepEqual(state.writes[0].body.usageAreas,usageAreas);
+  assert.deepEqual(state.writes[0].body.lines.map(row=>row.unit),['袋','托盘']);
+  assert.match(pageRendered(page).map(nodeText).join(''),/计划清单.*水泥/s);
+  assert.match(pageRendered(page).map(nodeText).join(''),/使用部位 屋面、外墙、东侧挡土墙/);
+  assert.equal(await screen.$('[data-action="material-plan"]'),null);
+  const original=await state.open(Hub.url(id,'material',{planId:'20'}));
+  assert.match(pageRendered(original).map(nodeText).join(''),/使用部位 屋面、外墙、东侧挡土墙/);
+});
+
+test('材料空状态按工程任职和施工节点提供可执行的下一步',async()=>{
+  const post={postId:'91',userId:'7',orgId:'19',orgType:'store',roleCode:'engineer',
+    permissions:['franchise:engineering:query','franchise:engineering:write']};
+  const state=await fixture(post);
+  state.detail={...state.detail,nodes:[]};
+  const withoutNodes=await state.open(Hub.url(id,'materials'));
+  assert.match(pageRendered(withoutNodes).map(nodeText).join(''),/查看施工计划/);
+  assert.equal(await (await state.runtime.currentPage()).$('.material-add-button'),null);
+  const readonly=await fixture({...post,permissions:['franchise:engineering:query']});
+  const withoutWrite=await readonly.open(Hub.url(id,'materials'));
+  assert.match(pageRendered(withoutWrite).map(nodeText).join(''),/请联系本项目负责人或指定工程师提交/);
+  assert.equal(await (await readonly.runtime.currentPage()).$('.material-add-button'),null);
+});
+
 test('供货详情只渲染选中有效行，缺编号隐藏入口',async()=>{
   const state=await fixture({postId:'91',userId:'7',orgId:'19',orgType:'store',roleCode:'engineer',
     permissions:['franchise:engineering:query','franchise:engineering:write']});

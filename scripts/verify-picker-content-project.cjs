@@ -43,7 +43,7 @@ const pickerTags = scopedWxml.flatMap(filesIn).flatMap(file =>
   [...read(file).matchAll(/<picker\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map(match => ({ file, tag: match[0] }))
 );
 
-assert.strictEqual(pickerTags.length, 43, '项目办理范围内的 picker 数量变化后须重新核对');
+assert.strictEqual(pickerTags.length, 44, '项目办理范围内的 picker 数量变化后须重新核对');
 for (const { file, tag } of pickerTags) {
   if (!/mode="date"/.test(tag)) {
     assert(/\bvalue=/.test(tag), `${file} 的选项 picker 必须绑定真实当前索引：${tag}`);
@@ -70,6 +70,8 @@ assert(/mode="date"\s+value="{{item\.expectedArrivalDate}}"[^>]*data-key="expect
   '采购预计到货日须更新当前材料行');
 assert(/mode="date"\s+value="{{form\.materialFollowupDate}}"\s+data-key="materialFollowupDate"\s+bindchange="input"/.test(recordWxml),
   '催到货日期须绑定计划单催办日期');
+assert(/range="{{materialUnits}}"\s+value="{{item\.unitIndex\|\|0}}"\s+data-index="{{index}}"\s+bindchange="pickMaterialUnit"/.test(recordWxml),
+  '材料单位须绑定每一行的选项索引');
 const recordJs = read('miniprogram/pages/build/record/index.js');
 for (const value of ['delayOwnerIndex', 'supplyIndex', 'qualityIndex', 'purposeIndex']) {
   assert(recordJs.includes(value), `工程记录未同步 ${value}`);
