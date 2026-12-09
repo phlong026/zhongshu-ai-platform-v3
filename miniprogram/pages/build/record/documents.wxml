@@ -1,39 +1,57 @@
-<view wx:if="{{materialsView.source}}" class="eng-section">
-  <text class="eng-name">{{materialsView.source}}</text>
-  <button wx:if="{{externalHandoverUrl}}" class="eng-link" data-url="{{externalHandoverUrl}}" bindtap="go">查看移交记录与历史版本</button>
+<import src="./document-row.wxml"/>
+<template name="project-documents">
+<view wx:if="{{materialsView.source || externalHandoverUrl}}" class="eng-section project-docs-card project-docs-handover">
+  <view class="eng-grow">
+    <view class="eng-heading"><text>工程移交</text></view>
+    <text wx:if="{{materialsView.source}}" class="eng-muted">{{materialsView.source}}{{externalHandoverVersion ? ' · 当前版本 V' + externalHandoverVersion : ''}}</text>
+  </view>
+  <button wx:if="{{externalHandoverUrl}}" class="eng-link project-docs-action" data-url="{{externalHandoverUrl}}" bindtap="go">
+    移交记录与历史版本<image class="project-docs-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+  </button>
 </view>
-<view wx:for="{{materialsView.groups}}" wx:key="key" wx:for-item="group" class="eng-section">
+<view wx:for="{{materialsView.groups}}" wx:key="key" wx:for-item="group" class="eng-section project-docs-card">
   <view class="eng-heading"><text>{{group.title}}</text></view>
   <view wx:if="{{materialsView.fileNotice.group===group.key}}">
     <text class="eng-muted">{{materialsView.fileNotice.message}}</text>
     <button wx:if="{{materialsView.fileNotice.retryKey}}" class="eng-link" data-group="{{group.key}}" data-key="{{materialsView.fileNotice.retryKey}}" bindtap="previewProjectDocument">重试原件</button>
     <button wx:else class="eng-link" bindtap="reloadProject">刷新资料</button>
   </view>
+  <block wx:for="{{group.rows}}" wx:key="key" wx:for-item="doc">
+    <template is="project-document-row" data="{{doc:doc, groupKey:group.key}}"/>
+  </block>
   <block wx:if="{{group.key==='contract'}}">
     <text wx:if="{{materialsView.notice}}" class="eng-muted">{{materialsView.notice}}</text>
     <button wx:if="{{materialsView.retryPlan}}" class="eng-link" bindtap="reloadProject">重试付款计划</button>
-    <view wx:if="{{materialsView.plan}}">
-      <text class="eng-name">付款计划 V{{materialsView.plan.version}}</text>
-      <view wx:for="{{materialsView.plan.rows}}" wx:key="sequence" wx:for-item="stage" class="eng-row">
-        <view class="eng-grow"><text>{{stage.label}}</text><text class="eng-muted">{{stage.condition}} {{stage.dueDate}}</text></view><text>¥{{stage.amountText}}</text>
+    <view wx:if="{{materialsView.plan}}" class="project-docs-plan {{group.rows.length ? 'project-docs-plan-divided' : ''}}">
+      <view class="project-docs-plan-title">
+        <text class="eng-name">付款计划</text>
+        <text class="eng-muted">计划版本 V{{materialsView.plan.version}}</text>
+      </view>
+      <view class="project-docs-stage project-docs-stage-head">
+        <text>期次</text><text>付款条件</text><text>到期日</text><text class="project-docs-amount">金额</text>
+      </view>
+      <view wx:for="{{materialsView.plan.rows}}" wx:key="sequence" wx:for-item="stage" class="project-docs-stage project-docs-stage-line">
+        <text>{{stage.label}}</text>
+        <view><text>{{stage.condition}}</text><text wx:if="{{stage.nodeLabel}}" class="project-docs-node">{{stage.nodeLabel}}</text></view>
+        <text class="project-docs-date">{{stage.dueDate || '—'}}</text>
+        <text class="project-docs-amount">¥{{stage.amountText}}</text>
+      </view>
+      <view class="project-docs-total">
+        <text>计划合计</text><text class="project-docs-amount">¥{{materialsView.plan.totalText}}</text>
       </view>
     </view>
   </block>
-  <button wx:for="{{group.rows}}" wx:key="key" wx:for-item="doc" class="eng-row" disabled="{{!doc.available}}" data-group="{{group.key}}" data-key="{{doc.key}}" bindtap="previewProjectDocument">
-    <view class="eng-grow"><text>{{doc.name}}</text><text class="eng-muted">{{doc.meta}}</text></view>
-    <text>{{doc.available?'查看':'未关联原件'}}</text>
-  </button>
-  <text wx:if="{{!group.rows.length&&!(group.key==='contract'&&(materialsView.plan||materialsView.notice))}}" class="eng-muted">暂无资料</text>
+  <text wx:if="{{group.empty}}" class="eng-muted project-docs-empty">暂无资料</text>
 </view>
-<view wx:if="{{materialsView.legacy.length||materialsView.fileNotice.group==='legacy'}}" class="eng-section">
+<view wx:if="{{materialsView.legacy.length||materialsView.fileNotice.group==='legacy'}}" class="eng-section project-docs-card">
   <view class="eng-heading"><text>历史资料</text></view>
   <view wx:if="{{materialsView.fileNotice.group==='legacy'}}">
     <text class="eng-muted">{{materialsView.fileNotice.message}}</text>
     <button wx:if="{{materialsView.fileNotice.retryKey}}" class="eng-link" data-group="legacy" data-key="{{materialsView.fileNotice.retryKey}}" bindtap="previewProjectDocument">重试原件</button>
     <button wx:else class="eng-link" bindtap="reloadProject">刷新资料</button>
   </view>
-  <button wx:for="{{materialsView.legacy}}" wx:key="key" class="eng-row" disabled="{{!item.available}}" data-group="legacy" data-key="{{item.key}}" bindtap="previewProjectDocument">
-    <view class="eng-grow"><text>{{item.name}}</text><text wx:if="{{item.meta}}" class="eng-muted">{{item.meta}}</text></view>
-    <text>{{item.available?'查看':'未关联原件'}}</text>
-  </button>
+  <block wx:for="{{materialsView.legacy}}" wx:key="key" wx:for-item="doc">
+    <template is="project-document-row" data="{{doc:doc, groupKey:'legacy'}}"/>
+  </block>
 </view>
+</template>

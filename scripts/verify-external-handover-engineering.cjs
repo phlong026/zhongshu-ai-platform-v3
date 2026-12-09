@@ -158,7 +158,7 @@ test('设计委托工程按已接收版本展示签约原件和付款快照，�
   h.state.submissionTerms={plan:{...acceptedTerms(),contractPlanVersion:9}};
   await h.open();
   const {groups,source,plan}=h.page.data.materialsView;
-  assert.equal(source,'设计委托移交 · V2');
+  assert.equal(source,'设计委托移交');
   assert.deepEqual(groups.map(group=>group.title),['合同与付款计划','设计图纸','测量与交底','其他资料']);
   assert.equal(plan.version,3);
   assert.match(groups[1].rows.find(row=>row.file.slot==='DRAWING').meta,/施工图 V3/);
@@ -179,13 +179,48 @@ test('直接移交保留正式设计及报价来源，历史工程资料保留�
   h.bundle.detail.documents.push({kind:'CUSTOMER_HANDOVER',fileRef:'709',name:'现场测量原件'});
   await h.open();
   const view=h.page.data.materialsView;
-  assert.equal(view.source,'业务直接移交 · V2');
+  assert.equal(view.source,'业务直接移交');
   assert.equal(view.groups[1].rows[0].file.assetId,'900719925474099999');
   assert.match(view.groups[1].rows[0].meta,/已确认方案 V6/);
-  assert.equal(view.groups[2].rows[0].meta.includes('2026-11-12'),true);
+  assert.equal(view.groups[2].rows[0].date,'2026-11-12');
   assert.equal(view.groups[3].rows[0].file.assetId,'102');
   assert.equal(view.legacy[0].meta,'原卷 2019');
   assert.equal(view.legacy[0].file.text,'原工程的笔记');
+});
+
+test('项目资料按实际来源区分同名附件，并按原期次显示金额和日期', async () => {
+  const h = harness();
+  directProject(h);
+  Object.assign(h.bundle.detail, { saleContractId:'800', contractAssetId:'700' });
+  const accepted = h.state.packets[0];
+  const photo = assetId => ({ assetId, title:'现场照片' });
+  accepted.businessMaterials = { sections:[
+    { code:'MEASUREMENT', title:'现场测量', occurredOn:'2026-12-07', files:[photo('710')] },
+    { code:'INTRODUCTION', title:'店面讲解', occurredOn:'2026-12-07', files:[photo('711')] },
+    { code:'SUPPLEMENT', title:'邀约进店 · 附加资料', occurredOn:'2026-12-07', files:[photo('712'), photo('713')] },
+    contractSection()
+  ] };
+  accepted.paymentPlan = { ...acceptedTerms(), totalCents:50000000, stages:[
+    { sequence:1, trigger:'BEFORE_START', dueDate:'2026-12-08', amountCents:15000000 },
+    { sequence:2, trigger:'NODE_COMPLETED', nodeIndex:2, dueDate:'2027-12-09', amountCents:20000000 },
+    { sequence:3, trigger:'NODE_COMPLETED', nodeIndex:3, dueDate:'2026-12-10', amountCents:15000000 }
+  ] };
+  await h.open();
+  const { groups, plan } = h.page.data.materialsView;
+  assert.deepEqual(groups[0].rows.map(row => row.file.assetId), ['701', '700']);
+  const photos = groups.flatMap(group => group.rows).filter(row => row.name === '现场照片');
+  assert.deepEqual(photos.map(row => [row.file.assetId, row.meta, row.date, row.ordinal]), [
+    ['710', '现场测量 · 移交版本 V2', '2026-12-07', undefined],
+    ['711', '店面讲解 · 移交版本 V2', '2026-12-07', undefined],
+    ['712', '邀约进店 · 附加资料 · 移交版本 V2', '2026-12-07', 1],
+    ['713', '邀约进店 · 附加资料 · 移交版本 V2', '2026-12-07', 2]
+  ]);
+  assert.ok(groups.every(group => !group.empty));
+  assert.deepEqual(plan.rows.map(row => row.dueDate), ['2026-12-08', '2027-12-09', '2026-12-10']);
+  assert.equal(plan.rows[1].condition, '工程节点完成');
+  assert.equal(plan.rows[1].nodeLabel, '节点 2');
+  assert.equal(plan.rows[1].amountText, '200,000.00');
+  assert.equal(plan.totalText, '500,000.00');
 });
 
 test('查档沿工程保存的合同编号读取原计划，合同已变更时只提示核对', async () => {

@@ -1,0 +1,72 @@
+.project-docs-card {
+  border: 1rpx solid var(--zs-line);
+  padding: 16rpx 20rpx;
+  margin-bottom: 14rpx;
+}
+.project-docs-card .eng-heading { margin-bottom: 4rpx; }
+.project-docs-handover {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+.project-docs-handover .project-docs-action { min-height: 88rpx; }
+.project-docs-file {
+  min-height: 88rpx;
+  padding: 12rpx 0;
+  font-size: var(--zs-font-body);
+  line-height: 36rpx;
+}
+.project-docs-file .eng-grow { overflow-wrap: anywhere; }
+.record-page .project-docs-file { border-bottom: 0; }
+.record-page .project-docs-file + .project-docs-file { border-top: 1rpx solid var(--zs-line); }
+.project-docs-file-date { display: inline-block; white-space: nowrap; }
+.project-docs-icon { width: 36rpx; height: 36rpx; flex: none; }
+.project-docs-arrow { width: 14rpx; height: 22rpx; flex: none; }
+.project-docs-action {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8rpx;
+  color: var(--zs-brand);
+  font-size: var(--zs-font-meta);
+}
+.project-docs-plan { margin-top: 12rpx; }
+.project-docs-plan-divided {
+  border-top: 1rpx solid var(--zs-line);
+  padding-top: 12rpx;
+}
+.project-docs-plan-title {
+  display: flex;
+  align-items: baseline;
+  gap: 18rpx;
+  margin-bottom: 8rpx;
+}
+.project-docs-stage {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.65fr) minmax(6em, 1.4fr) minmax(0, 1.6fr);
+  align-items: center;
+  gap: 8rpx;
+  padding: 10rpx;
+  font-size: var(--zs-font-meta);
+  line-height: 34rpx;
+  overflow-wrap: anywhere;
+}
+.project-docs-stage-head, .project-docs-total {
+  border-radius: 8rpx;
+  background: var(--zs-bg);
+}
+.project-docs-stage-head { color: var(--zs-text-3); padding-top: 6rpx; padding-bottom: 6rpx; }
+.project-docs-stage-line + .project-docs-stage-line { border-top: 1rpx solid var(--zs-line); }
+.project-docs-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.project-docs-node { display: block; }
+.project-docs-amount { text-align: right; font-variant-numeric: tabular-nums; }
+.project-docs-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12rpx;
+  margin-top: 4rpx;
+  padding: 6rpx 10rpx;
+  font-size: var(--zs-font-body);
+  font-weight: 600;
+}

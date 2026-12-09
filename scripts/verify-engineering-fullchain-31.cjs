@@ -190,7 +190,8 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   const documents = await openEntry(2);
   const original = documents.data.materialsView.groups.find(group => group.key === 'contract').rows[0];
   assert.equal(documents.data.externalHandoverUrl, '/pages/external-handover/index?customerId=' + customerId);
-  assert.equal(documents.data.materialsView.source, '业务直接移交 · V2');
+  assert.equal(documents.data.materialsView.source, '业务直接移交');
+  assert.equal(documents.data.externalHandoverVersion, 2);
   assert.equal(documents.data.materialsView.plan.version, 4);
   assert.equal(original.file.assetId, contractAsset);
   await tap('[data-group="contract"][data-key="' + original.key + '"]');
