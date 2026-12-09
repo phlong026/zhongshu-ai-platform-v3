@@ -66,13 +66,19 @@ module.exports={
  createInput(e){const d=e.currentTarget.dataset;this.setData({['createForm.'+d.key]:e.detail.value,error:''});},
  pickCreateFloors(e){this.setData({'createForm.floors':['1','2','3','4','5'][Number(e.detail.value)]});},
  submitCreate(){if(!P.online()){wx.showToast({title:'请先登录后端账号',icon:'none'});return;}return this.submitCreateOnline();},
- async refreshOnline(next=false){ // API 态：工程列表在线（工程岗仅本人/财务线全量）；失败显示错误态，不回落本地演示数据
+ canRefreshVisibleProjects(){
+  const d=this.data;
+  return this.__workspaceVisible&&d.workspaceView==='projects'&&d.mode!=='tasks'&&d.allowed&&!d.loading
+    &&!d.creating&&!d.busy;
+ },
+ async refreshOnline(next=false,quiet=false){ // API 态：工程列表在线（工程岗仅本人/财务线全量）；失败显示错误态，不回落本地演示数据
   this.syncWorkspaceScope?.();
-  if(next&&this.__projectFlight)return;
+  if(quiet&&(!this.canRefreshVisibleProjects()||this.__projectFlight)||next&&this.__projectFlight&&!this.__projectFlight.quiet)return;
   const h=require('../../../api/http'),current=h.requestGuard('engineering-projects'),identity=scope();
   const loadGen=this.__projectLoadGen=(this.__projectLoadGen||0)+1;
-  const alive=()=>current()&&loadGen===this.__projectLoadGen&&!this.__disposed&&!this.__inactive&&scope()===identity;
-  const flight={scope:identity};this.__projectFlight=flight;this.setData({projectRequestPending:true});
+  const alive=()=>current()&&loadGen===this.__projectLoadGen&&!this.__disposed&&!this.__inactive&&scope()===identity
+    &&(!quiet||this.canRefreshVisibleProjects());
+  const flight={scope:identity,quiet};this.__projectFlight=flight;if(!quiet)this.setData({projectRequestPending:true});
   try{
    const keyword=this.data.keyword.trim(),status=statuses[this.data.filter],query=JSON.stringify([status||'',keyword]);
    const sameQuery=this.__projectQuery===query,append=next&&sameQuery;
@@ -90,6 +96,7 @@ module.exports={
    }
    this.__platRows=rows;this.__projectPage=loadedPage;this.__projectQuery=query;
    this.setData({hasMoreProjects});
+   if(quiet){this.applyProjectFilters();return;}
    const a=Access.context();
    // 页头只读导航字段：后端任职 → apiContext → navigation（utils/workbench-nav 同款用法）
    const post=(()=>{try{return P.online()?require('../../../api/auth').currentApiPost():null;}catch(e){return null;}})();
@@ -110,6 +117,7 @@ module.exports={
    if(!alive())return;
    const msg=P.errorText(e&&e.data?e.data:e);
    const unauthorized=denied(e);
+   if(quiet&&!unauthorized)return;
    if(!unauthorized&&(next||this.data.allowed)){this.setData({error:msg,loading:false});return;}
    if(unauthorized){this.clearWorkspaceAccess();this.setData({error:msg});return;}
    this.__platRows=[];
@@ -117,7 +125,7 @@ module.exports={
    this.setData({error:msg,cards:[],visibleCards:[],incoming:[],tasks:[],allCount:0,hasMoreProjects:false,taskCount:0,loading:false});
    wx.showToast({title:msg,icon:'none'});
   }finally{
-   if(this.__projectFlight===flight){this.__projectFlight=null;if(!this.__disposed&&scope()===identity)this.setData({projectRequestPending:false});}
+   if(this.__projectFlight===flight){this.__projectFlight=null;if(!quiet&&!this.__disposed&&scope()===identity)this.setData({projectRequestPending:false});}
   }
  },
  async submitCreateOnline(){ // API 态新建（查重 1_115_000_008 → 文案提示）

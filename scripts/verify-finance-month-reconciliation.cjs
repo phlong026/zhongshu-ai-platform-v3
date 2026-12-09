@@ -26,7 +26,7 @@ function harness({strictDate=false}={}){
   if(request.endsWith('/franchise/performance'))return {operating:{reconciliation:period=>{calls.reads.push(period);return state.read(period);},reconcile:(...args)=>{calls.writes.push(args);return state.write(...args);}}};
   if(request.endsWith('/view-container'))return {routeValue:value=>value||''};
   return {};
- },wx:{showToast:options=>calls.toasts.push(options.title)},console,Date:strictDate?class extends Date{static parse(value){return /\.\d{4,}/.test(value)?NaN:Date.parse(value);}}:Date,Promise});
+ },wx:{showToast:options=>calls.toasts.push(options.title)},console,Date:strictDate?class extends Date{static parse(value){return /\.\d{4,}/.test(value)?NaN:Date.parse(value);}}:Date,Promise,setInterval,clearInterval});
  page.data={...page.data,view:'flows',flowTab:'reconcile',selectedMonth:'2026-11',platformApiMode:true};
  page.setData=patch=>{for(const[key,value]of Object.entries(patch)){const keys=key.split('.');let target=page.data;for(const part of keys.slice(0,-1))target=target[part]||(target[part]={});target[keys.at(-1)]=value;}};
  page.syncFinanceIdentity(scope());
