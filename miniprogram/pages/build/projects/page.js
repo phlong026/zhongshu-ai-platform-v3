@@ -23,7 +23,7 @@ module.exports={
  loadNextProjects(){if(this.data.hasMoreProjects)return this.refreshOnline(true);},
  toggleProjects(){this.setData({expandedProjects:!this.data.expandedProjects});this.applyProjectFilters();},
  open(e){const d=e.currentTarget.dataset;if(d.url){navigate({url:d.url});return;}const p=this.data.cards.find(p=>p.id===d.id);if(!p)return this.refresh();
-  const view=({prepare:'prepare',schedule:'project',documents:'documents',payments:'payments',site:'node',inspection:'node',node:'node',materials:'materials'})[d.view||this.data.destination]||'overview';
+  const view=({prepare:'prepare',schedule:'project',documents:'documents',payments:'payments',site:'site',inspection:'inspection',node:'inspection',materials:'materials'})[d.view||this.data.destination]||'overview';
   navigate({url:'/pages/build/record/index?id='+encodeURIComponent(String(p.id))+'&view='+view});},
  openCreate(){if(!this.data.canCreate)return;this.setData({creating:true,error:'',createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''}});},
  cancelCreate(){this.setData({creating:false,error:''});},

@@ -44,7 +44,7 @@
       <text>{{item.name}}{{item.afterDelivery?'（交付后）':''}}</text><text>{{item.expected}}</text><text>{{item.confirmed}}</text><text>{{item.remaining}}</text>
      </button>
     </view>
-    <button wx:if="{{closureLedger}}" class="eng-link" data-view="costs" bindtap="operating">查看原项目账</button>
+    <button wx:if="{{closureLedger}}" class="eng-link" bindtap="openProjectLedger">查看项目账本</button>
    </block>
    <block wx:if="{{step.key==='archive'}}">
     <button class="eng-row closeout-documents" data-url="{{closure.documentsUrl}}" bindtap="go">项目资料及历史版本 ›</button>

@@ -667,7 +667,7 @@ function recordView(bundle, ctx) {
   if(node?.delayOwnerUserId&&!node.delayOwnerName)
     node.delayOwnerName=(opts.handlers||[]).find(h=>String(h.id)===node.delayOwnerUserId)?.name||node.delayOwnerUserId;
   const inspections = (d.siteRecords || []).filter(r => r.completion && String(r.node_id) === node?.id).map(r => ({
-    id: String(r.id), date: timestampDate(r.occurred_at), result: r.note || '已完成',
+    id: String(r.id), date: timestampDate(r.occurred_at), result: r.note || '已完成', passed: r.result==='PASS',
     person: r.operator_name || r.author_name || (r.author_user_id ? '经办人 ' + r.author_user_id : '经办人未留存'),
     file: { assetId: parseJsonList(r.file_asset_ids)[0] }, files: parseJsonList(r.file_asset_ids).map(assetId => ({ assetId: String(assetId) })),
     corrections: parseJsonList(r.corrections).map((c, index) => ({
@@ -681,6 +681,7 @@ function recordView(bundle, ctx) {
       label: (inspections.length > 1 ? '验收记录' + (recordIndex + 1) + ' · ' : '') + '替换凭据' + (index + 1)
     })))];
   const own = !!opts.writeRole && (!opts.userId || [String(d.managerUserId),String(d.assignedEngineerUserId)].includes(String(opts.userId)));
+  const expenseWrite = !!opts.expenseWrite;
   const financeRole = !!opts.financeRole; // M07-T04 批次#36：在线收款登记（856 collect 码=finance 系）
   const delivery = p.delivery, settlement = p.settlement, archived = p.archived;
   const effectiveOwn = archived ? false : own;
@@ -840,7 +841,7 @@ function recordView(bundle, ctx) {
     form.purposeCode = form.purposeCode || 'LABOR';
     const mode = opts.expenseMode || 'register';
     const target = (opts.expenses || []).find(row => String(row.expenseId) === String(form.expenseId || ''));
-    if (own && (mode === 'terms' ? expenseTermsAllowed(target) : !archived)) {
+    if (expenseWrite && (mode === 'terms' ? expenseTermsAllowed(target) : !archived)) {
       if (mode === 'terms') {
         fields = [viewField('supplier', '收款方（供应商）'), viewField('basis', '费用凭据（名称或编号）')];
         actions = [{ action: 'expense-terms', label: '挂接应付' }];
@@ -919,10 +920,11 @@ function recordView(bundle, ctx) {
       id:String(e.expenseId),name:e.name||'',
       purposeText:({LABOR:'劳务',TRAVEL:'差旅',OTHER:'其它'})[e.purpose]||e.purpose||'',
       amountText:e.amountCents==null?'—':(e.amountCents/100).toFixed(2),
-      statusText:e.status==='CANCELLED'?'已取消':(e.payableId?'已挂应付':'已登记'),
-      canTerms:own&&expenseTermsAllowed(e),
-      canRevise:own&&!archived&&e.status!=='CANCELLED',
-      canCancel:own&&!archived&&e.status!=='CANCELLED'&&!e.payableId
+      statusText:e.status==='CANCELLED'?'已取消':(e.hasPayable||e.payableId?'已挂应付':'未挂应付'),
+      occurredOn:e.occurredOn||'', payableId:e.payableId||'',
+      canTerms:expenseWrite&&expenseTermsAllowed(e),
+      canRevise:expenseWrite&&!archived&&e.status!=='CANCELLED',
+      canCancel:expenseWrite&&!archived&&e.status!=='CANCELLED'&&!e.payableId
     })),
     expenseMode:opts.expenseMode||'register',
     expenseTarget:form.expenseName||'',
@@ -974,7 +976,7 @@ function recordView(bundle, ctx) {
     canPay: false, finance: financeRole,
     canAdjust: own && !delivery && !!plan && !plan.cancelled && plan.lines.some(line=>!line.locked),
     canTerms: (opts.termsRole == null ? financeRole : !!opts.termsRole) && !archived && !!plan && !plan.cancelled && plan.lines.some(l => l.termsEditable),
-    own: effectiveOwn || (view === 'expenses' && actions.some(action => action.action === 'expense-terms')),
+    own: view === 'expenses' ? expenseWrite && !archived || actions.some(action => action.action === 'expense-terms') : effectiveOwn,
     termsLocked: !!plan && !plan.lines.some(l => l.termsEditable),
     canCorrectNode: actions.some(action => action.action === 'node-correct'),
     canReopen: actions.some(action => action.action === 'node-reopen'),

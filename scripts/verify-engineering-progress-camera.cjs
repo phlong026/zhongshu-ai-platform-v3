@@ -44,7 +44,7 @@ test('links for removed nodes keep the original node identifier and show both pl
  const labels=nodes=>nodes.map(n=>(n.text||'')+labels(n.children||[])).join('');
  const screen=()=>{
   const d=P.recordView(b,{view:'node',nodeId:'102'});
-  return labels(require('./role-page-runtime.cjs').render(path.resolve('miniprogram/pages/build/record/index.wxml'),{...d,view:'node',expanded:{}}));
+  return labels(require('./role-page-runtime.cjs').render(path.resolve('miniprogram/pages/build/record/index.wxml'),{...d,view:'node',nodeScreen:'summary',expanded:{nodeProgress:true}}));
  };
  assert.match(screen(),/原计划完成 2026-11-15/);assert.match(screen(),/当前排期 2026-11-22/);
  delete b.detail.nodes[1].baselineEndDate;
