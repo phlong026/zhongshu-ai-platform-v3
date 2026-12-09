@@ -7,7 +7,7 @@ Page({
  openDestination(){
   const o=this.entry||{};
   const project=o.id||o.projectId;
-  const view=project&&!['material','collection'].includes(o.view)?Hub.view(o):o.view;
+  const view=project&&!['material','collection','site','inspection'].includes(o.view)?Hub.view(o):o.view;
   const target=Hub.url(project,view,o);
   const url=P.online()?target:'/pages/account/index?view=login&return='+encodeURIComponent(target);
   this.setData({failed:false});

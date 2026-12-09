@@ -127,3 +127,21 @@ test('工程收款期次能展开并收起第四笔原到账申报，不影响�
  assert.equal(receipts().length,4);
  assert.equal(declarations().length,3);
 });
+
+test('施工节点与旧资金链接只向财务岗位展示材料待付，项目负责人通过账本查看授权内容',()=>{
+ const {render}=require('./role-page-runtime.cjs'),file=path.join(root,'pages/build/record/index.wxml');
+ const data={p:{id:'p'},node:{id:'n',name:'基础'},nodePlans:[],inspections:[],actions:[],expanded:{},constructionRecords:[],nodeScreen:'summary',
+  nodeFundingUrl:'/pages/build/record/index?id=p&view=funding&nodeId=n',
+  nodeMoney:{known:true,remainingText:'¥ 246.80',committedText:'¥ 246.80',paidText:'¥ 0',expenses:[]},
+  projectLedgerUrl:'/pages/admin/finance-desk/index?view=project&id=p'};
+ const textOf=n=>[n.text||'',...(n.children||[]).flatMap(textOf)];
+ for(const view of ['node','funding']){
+  const visible=materialFinanceVisible=>{
+   const tree=render(file,{...data,view,materialFinanceVisible});
+   return (Array.isArray(tree)?tree.flatMap(textOf):textOf(tree)).join(' ');
+  };
+  assert.match(visible(true),/246\.80/);
+  assert.match(visible(false),/项目账本/);
+  assert.doesNotMatch(visible(false),/246\.80/);
+ }
+});

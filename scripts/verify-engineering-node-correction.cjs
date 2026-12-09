@@ -45,7 +45,7 @@ function pageHarness(P) {
       : name.endsWith('/http') ? http : {},
   });
   const page = { ...definition, id: '100', data: { ...definition.data, ...P.recordView(bundle(), { view: 'node', nodeId: '101', writeRole: true }),
-    view: 'node', fileNames: {}, expanded: {}, error: '', busy: false }, setData };
+    view: 'node', nodeScreen: 'inspection', fileNames: {}, expanded: {}, error: '', busy: false }, setData };
   return { page, native };
 }
 
@@ -131,12 +131,12 @@ test('server history keeps all old photos and renders usable preview actions wit
   assert.equal(view.inspections[0].corrections[0].note, '原验收说明');
   const flat = rows => rows.flatMap(row => [row, ...flat(row.children || [])]);
   const nodes = flat(render(path.resolve('miniprogram/pages/build/record/index.wxml'), {
-    ...view, view: 'node', expanded: { inspections: true }, inspectionHistoryId: recordId
+    ...view, view: 'node', nodeScreen: 'inspection', expanded: { inspections: true }, inspectionHistoryId: recordId
   }));
   const previews = nodes.filter(row => row.tag === 'button' && row.attrs?.bindtap === 'preview');
   assert.equal(previews.filter(row => row.attrs?.class === 'eng-link correction-evidence').length, 3);
   assert.ok(previews.some(row => row.attrs?.['data-file']?.assetId === ids[1]));
-  assert.ok(previews.some(row => row.attrs?.['data-file']?.assetId === '9007199254740999'));
+  assert.ok(nodes.some(row => row.attrs?.bindtap === 'previewAsset' && row.attrs?.['data-asset-id'] === '9007199254740999'));
 });
 
 test('editing only the correction note keeps existing photos and distinguishes retry intents', async () => {
@@ -187,7 +187,7 @@ test('node completion keeps photos and a chat PDF in either selection order and 
   for (const order of [[0,1],[1,0]]) {
     const { P, api, uploads } = harness(), { page, native } = pageHarness(P);
     const b=bundle(); b.detail.nodes[0].status='IN_PROGRESS';
-    page.data={...page.data,...P.recordView(b,{view:'node',nodeId:'101',writeRole:true}),fileNames:{},form:{date:'2026-11-18',note:'验收通过'}};
+    page.data={...page.data,...P.recordView(b,{view:'node',nodeId:'101',writeRole:true}),canSubmitInspection:true,fileNames:{},form:{date:'2026-11-18',note:'验收通过'}};
     let choice;
     native.showActionSheet = options => options.success({ tapIndex: choice });
     native.chooseMedia = options => options.success({tempFiles:[{tempFilePath:'a.jpg'},{tempFilePath:'b.jpg'}]});
@@ -218,7 +218,7 @@ test('node completion keeps photos and a chat PDF in either selection order and 
 
 test('node evidence selection never discards the existing nine files or changes a single-file correction', () => {
   const {P}=harness(),{page}=pageHarness(P);
-  const photos=Array.from({length:9},(_,i)=>({name:i+'.jpg',path:i+'.jpg'}));
+  const photos=Array.from({length:9},(_,i)=>({name:i+'.jpg',path:i+'.jpg',isImage:true}));
   page.setPhotos('file',photos,true);
   page.setFile('file',{name:'extra.pdf',path:'extra.pdf'});
   assert.deepEqual(bodyOf(page.data.form.files),photos);

@@ -174,7 +174,7 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
     await tap('button.record-more[data-section="site"]');
     const section = await control('.node-site-records');
     const visibleText = await section.text();
-    assert.ok(visibleText.includes(today + ' · ' + siteNote), entry + '显示原记录日期和正文');
+    assert.ok(visibleText.includes(today) && visibleText.includes(siteNote), entry + '显示原记录日期和正文');
     const edit = await control('.node-site-records button[data-id="' + recordId + '"]');
     if (archived) assert.equal(edit, null, entry + '隐藏原记录更正入口');
     else assert.equal(await edit?.text(), '更正', entry + '更正按钮指向原记录');
@@ -199,7 +199,8 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   assert.deepEqual(f.opened, ['/synthetic/' + contractAsset + '.pdf']);
 
   let progress = await openEntry(0);
-  const site = await tapRouteButton('plan-site-entry', progress.data.nodeRecordUrl, '现场记录');
+  await tapRouteButton('plan-site-entry', progress.data.nodeRecordUrl + '&focus=site', '现场记录');
+  const site = await tapRouteButton('eng-primary', progress.data.nodeRecordUrl + '&focus=record', '新增施工记录');
   const photo = { name: 'site.jpg', path: '/synthetic/site.jpg' };
   site.setData({ 'form.date': today, 'form.note': siteNote, 'form.file': photo, 'form.files': [photo] });
   await tap('[data-action="site"]');
@@ -213,7 +214,8 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   assert.ok(progressNode);
   if (progress.data.planHasMore) await tap('button.record-more[data-section="plan"]');
   await tap('button.schedule-summary[data-id="' + progressNode.id + '"]');
-  await assertSiteRecord(await tapRouteButton('plan-node-record', progressNode.url, '查看现场记录'), '节点排期');
+  await tapRouteButton('plan-node-record', progressNode.url, '查看施工节点');
+  await assertSiteRecord(await tap('[data-section="site"]'), '节点排期');
 
   const materials = await openEntry(1);
   assert.equal(materials.data.plans[0].id, planId);
@@ -254,7 +256,8 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   assert.equal(closure.data.p.archived, true);
   await tap('.closeout-plan-history');
   assert.equal(closure.data.closureHistory.rows[0].nodes[0].name, '合成计划原版');
-  const archivedSite = await follow(closure.data.closeoutSiteLinks[0].url);
+  await follow(closure.data.closeoutSiteLinks[0].url);
+  const archivedSite = await tap('[data-section="site"]');
   await assertSiteRecord(archivedSite, '项目归档', true);
   assert.deepEqual(archivedSite.data.actions, []);
 

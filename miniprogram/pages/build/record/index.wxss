@@ -1,5 +1,6 @@
 @import "../../../styles/engineering.wxss";
 @import "./documents.wxss";
+@import "./node-record.wxss";
 
 .materials-page .record-project-header,
 .materials-page .material-empty-card{
