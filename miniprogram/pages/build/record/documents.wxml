@@ -2,7 +2,7 @@
 <template name="project-documents">
 <view wx:if="{{materialsView.source || externalHandoverUrl}}" class="eng-section project-docs-card project-docs-handover">
   <view class="eng-grow">
-    <view class="eng-heading"><text>工程移交</text></view>
+    <view class="eng-heading"><text>{{materialsView.handoverTitle}}</text></view>
     <text wx:if="{{materialsView.source}}" class="eng-muted">{{materialsView.source}}{{externalHandoverVersion ? ' · 当前版本 V' + externalHandoverVersion : ''}}</text>
   </view>
   <button wx:if="{{externalHandoverUrl}}" class="eng-link project-docs-action" data-url="{{externalHandoverUrl}}" bindtap="go">

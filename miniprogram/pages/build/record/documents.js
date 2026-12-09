@@ -32,6 +32,7 @@ async function build(detail, data, accepted, post, projectId) {
   ];
   const byGroup = Object.fromEntries(groups.map(group => [group.key, group.rows]));
   const direct = detail.handoverMode === 'CUSTOMER_DIRECT';
+  const handoverTitle = direct ? '业务移交' : '工程移交';
   const source = accepted ? (direct ? '业务直接移交' : '设计委托移交') :
     detail.handoverMode === 'LEGACY' ? '设计委托移交' : '';
   const legacy = [], seen = new Set();
@@ -158,7 +159,7 @@ async function build(detail, data, accepted, post, projectId) {
   for (const group of groups) {
     group.empty = group.rows.length === 0 && (group.key !== 'contract' || (!plan && !notice));
   }
-  return { projectId: id(projectId), groups, legacy:historicalRows, source, plan, notice, retryPlan };
+  return { projectId: id(projectId), groups, legacy:historicalRows, handoverTitle, source, plan, notice, retryPlan };
 }
 
 function rowAt(view, group, key) {

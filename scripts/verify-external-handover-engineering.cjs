@@ -159,6 +159,7 @@ test('设计委托工程按已接收版本展示签约原件和付款快照，�
   await h.open();
   const {groups,source,plan}=h.page.data.materialsView;
   assert.equal(source,'设计委托移交');
+  assert.equal(h.page.data.materialsView.handoverTitle,'工程移交');
   assert.deepEqual(groups.map(group=>group.title),['合同与付款计划','设计图纸','测量与交底','其他资料']);
   assert.equal(plan.version,3);
   assert.match(groups[1].rows.find(row=>row.file.slot==='DRAWING').meta,/施工图 V3/);
@@ -180,6 +181,7 @@ test('直接移交保留正式设计及报价来源，历史工程资料保留�
   await h.open();
   const view=h.page.data.materialsView;
   assert.equal(view.source,'业务直接移交');
+  assert.equal(view.handoverTitle,'业务移交');
   assert.equal(view.groups[1].rows[0].file.assetId,'900719925474099999');
   assert.match(view.groups[1].rows[0].meta,/已确认方案 V6/);
   assert.equal(view.groups[2].rows[0].date,'2026-11-12');
