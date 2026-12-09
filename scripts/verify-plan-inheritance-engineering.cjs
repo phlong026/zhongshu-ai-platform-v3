@@ -99,7 +99,7 @@ test('开工原路由按后台工程写授权办理，地图空权限不影响�
     assert.equal(h.page.data.own,true,view);
     assert.deepEqual(h.calls.filter(c=>c[0]==='write-grant'),[['write-grant','7']]);
     if(view==='overview') {
-      assert.equal(h.page.data.hub.action.title,'办理开工');
+      assert.equal(h.page.data.hub.action.title,'去完善开工准备');
       assert.match(h.page.data.hub.action.url,/view=prepare/);
       continue;
     }

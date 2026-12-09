@@ -110,6 +110,7 @@ function apply(data, bundle, response, options = {}) {
   data.paymentPlan = null; data.paymentNotice = ''; data.paymentConflict = false; data.paymentUncertain = false;
   data.startPayment = '暂无法核实开工前款项，请核对原合同及财务记录。';
   data.startPaymentState = '';
+  data.startPaymentReady = false;
   data.startPaymentLookup = '';
   const collections = bundle.collections || {};
   const declarations = Array.isArray(collections.declarations)
@@ -187,10 +188,11 @@ function apply(data, bundle, response, options = {}) {
       && confirmed.every(cents => cents != null);
     const unpaid = verified ? early.filter((row, index) => confirmed[index] < amount(row.amountCents)) : [];
     const paid = verified && !unpaid.length;
+    data.startPaymentReady = paid;
     if (detail.preparedAt && response.needsRefresh) {
       data.startPayment = '未满足 · 付款计划已更新，请重新确认开工准备。';
     } else if (verified) {
-      data.startPaymentState = unpaid.length ? '开工款待收齐' : early.length ? '开工款已核实收齐' : '无开工前约定款';
+      data.startPaymentState = unpaid.length ? '待收齐' : early.length ? '已核实收齐' : '无开工前约定款';
       data.startPayment = unpaid.length ? '未满足 · 待财务核实收齐 ' + unpaid.map(row=>row.label).join('、')
         : early.length ? '当前版本的开工前各期款项已核实收齐。' : '当前确认版本无签约时或开工前付款期次。';
     }
@@ -204,7 +206,7 @@ function apply(data, bundle, response, options = {}) {
       for (const key of ['total', 'first', 'signAfter', 'baseDone', 'capDone', 'file']) delete data.form[key];
       data.form.paymentPlanVersion = plan.version;
       if (data.actions.some(a => a.action === 'prepare') && !mixed) {
-        data.fields = [field('workers', '施工班组（选填）'), field('note', '现场、班组和开工准备记录', 'textarea')];
+        data.fields = [field('workers', '施工班组（选填）'), field('note', '开工准备记录', 'textarea')];
         data.actions = [{ action: 'prepare', label: '确认继承 V' + plan.version + ' 并保存准备' }];
       } else { data.fields = []; data.actions = []; }
     }

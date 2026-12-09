@@ -186,7 +186,7 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   const home = await open(Hub.url(projectId));
   assert.ok(home.data.hub, home.data.error);
   assert.equal(home.data.paymentPlan.contractId, contractId);
-  assert.deepEqual(home.data.hub.entries.map(entry => entry.label), ['进度与现场', '材料与款项', '项目资料', '交付与结算']);
+  assert.deepEqual(home.data.hub.entries.map(entry => entry.label), ['施工进度与现场', '项目材料与款项', '项目资料', '交付与结算']);
   const documents = await openEntry(2);
   const original = documents.data.materialsView.groups.find(group => group.key === 'contract').rows[0];
   assert.equal(documents.data.externalHandoverUrl, '/pages/external-handover/index?customerId=' + customerId);

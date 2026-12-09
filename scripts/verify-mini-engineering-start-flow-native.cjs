@@ -128,7 +128,7 @@ async function main() {
     const home=await app.currentPage();
     const hub=await home.data('hub');
     assert.equal(hub.entries.length,4);
-    if(phase==='after') assert.equal(hub.action.title,'办理开工');
+    if(phase==='after') assert.equal(hub.action.title,'去完善开工准备');
     await shot('project');
     step = '从项目首页打开开工准备和日期行';
     await tap(await find('.hub-action','overview'));

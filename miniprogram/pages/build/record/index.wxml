@@ -26,17 +26,21 @@
    <include src="project-home.wxml"/>
    <view wx:if="{{view!=='overview'&&view!=='prepare'}}" class="eng-section record-project-header"><view class="record-title-row"><text class="eng-name">{{p.name}}</text><text class="eng-tag">{{stageText}}</text></view><text class="eng-muted">{{p.manager}}{{p.city?' · '+p.city:''}}{{p.area?' · '+p.area+'㎡':''}}{{p.floors?' · '+p.floors+'层':''}}</text></view>
    <view wx:if="{{view==='prepare'&&prepareFunds}}" class="eng-section prepare-funds">
-    <text wx:if="{{prepareFunds.label}}" class="eng-name">{{prepareFunds.label}}</text>
-    <view class="record-money-grid">
-     <view><text>应收</text><text>{{prepareFunds.expected}}</text></view>
+    <view class="eng-heading prepare-funds-header">
+     <text>{{prepareFunds.label||'开工款'}}</text>
+     <button wx:if="{{prepareFunds.url}}" class="eng-link prepare-funds-link" data-url="{{prepareFunds.url}}" bindtap="go">
+      <text>查看本期原单</text><image class="hub-arrow" src="/assets/creation-chevron-muted.png"/>
+     </button>
+    </view>
+    <view class="record-money-grid prepare-funds-primary">
      <view><text>净实收</text><text>{{prepareFunds.net}}</text></view>
      <view><text>余额</text><text>{{prepareFunds.balance}}</text></view>
     </view>
-    <view class="record-money-grid funds-detail">
+    <view class="record-money-grid prepare-funds-secondary">
+     <view><text>应收</text><text>{{prepareFunds.expected}}</text></view>
      <view><text>待核实</text><text>{{prepareFunds.pending}}</text></view>
-     <view><text>期次编号</text><text>{{prepareFunds.stageId||'—'}}</text></view>
     </view>
-    <button wx:if="{{prepareFunds.url}}" class="eng-link" data-url="{{prepareFunds.url}}" bindtap="go">查看本期原单</button>
+    <view wx:if="{{prepareFunds.stageId}}" class="prepare-funds-id"><text>期次编号</text><text>{{prepareFunds.stageId}}</text></view>
     <text wx:if="{{prepareFunds.notice}}" class="eng-muted">{{prepareFunds.notice}}</text>
    </view>
    <view wx:if="{{p.sourceType==='INCREMENT'&&p.parentProjectId}}" class="eng-section"><text class="eng-muted">本增项的历史资料保留在此记录，合同收款及开工请在原工程办理。</text><button class="eng-link" data-url="/pages/build/record/index?id={{p.parentProjectId}}&amp;view=overview" bindtap="go">打开原工程</button></view>
@@ -134,27 +138,29 @@
       <image class="disclosure-arrow {{planEditorId===item.id?'is-open':''}}" src="/assets/creation-chevron-muted.png"/>
      </button>
      <view wx:if="{{planEditorId===item.id}}" class="schedule-editor">
-      <input wx:if="{{item.milestone!=='start'&&own&&!p.delivery&&!p.archived&&item.status!=='已完成'}}" value="{{item.name}}" disabled="{{busy||paymentUncertain}}" data-index="{{index}}" data-key="name" bindinput="nodeInput"/>
-      <picker class="schedule-date" mode="date" value="{{item.start}}" disabled="{{!own||p.delivery||p.archived||item.status==='已完成'||busy||paymentUncertain}}" data-index="{{index}}" data-key="start" bindchange="nodeInput">
-       <view class="schedule-date-row zs-select-trigger">
-        <text>{{item.milestone==='start'?'计划开工':'开始日期'}}</text><text>{{item.start||(own&&!p.delivery&&!p.archived&&item.status!=='已完成'?'选择日期':'未排期')}}</text>
-       </view>
-      </picker>
-      <picker wx:if="{{item.milestone!=='start'}}" class="schedule-date" mode="date" value="{{item.end}}" disabled="{{!own||p.delivery||p.archived||item.status==='已完成'||busy||paymentUncertain}}" data-index="{{index}}" data-key="end" bindchange="nodeInput">
-       <view class="schedule-date-row zs-select-trigger">
-        <text>结束日期</text><text>{{item.end||(own&&!p.delivery&&!p.archived&&item.status!=='已完成'?'选择日期':'未排期')}}</text>
-       </view>
-      </picker>
+      <input wx:if="{{view==='project'&&item.milestone!=='start'&&own&&!p.delivery&&!p.archived&&item.status!=='已完成'}}" value="{{item.name}}" disabled="{{busy||paymentUncertain}}" data-index="{{index}}" data-key="name" bindinput="nodeInput"/>
+      <view class="schedule-dates {{view==='prepare'&&item.milestone!=='start'?'schedule-date-pair':''}}">
+       <picker class="schedule-date" mode="date" value="{{item.start}}" disabled="{{!own||p.delivery||p.archived||item.status==='已完成'||busy||paymentUncertain}}" data-index="{{index}}" data-key="start" bindchange="nodeInput">
+        <view class="schedule-date-row zs-select-trigger">
+         <text>{{item.milestone==='start'?'计划开工':'开始日期'}}</text><text>{{item.start||(own&&!p.delivery&&!p.archived&&item.status!=='已完成'?'选择日期':'未排期')}}</text>
+        </view>
+       </picker>
+       <picker wx:if="{{item.milestone!=='start'}}" class="schedule-date" mode="date" value="{{item.end}}" disabled="{{!own||p.delivery||p.archived||item.status==='已完成'||busy||paymentUncertain}}" data-index="{{index}}" data-key="end" bindchange="nodeInput">
+        <view class="schedule-date-row zs-select-trigger">
+         <text>结束日期</text><text>{{item.end||(own&&!p.delivery&&!p.archived&&item.status!=='已完成'?'选择日期':'未排期')}}</text>
+        </view>
+       </picker>
+      </view>
      </view>
     </view>
    </block></view>
    <block wx:if="{{view==='prepare'}}">
     <include src="payment-plan.wxml"/>
    <template wx:if="{{view==='prepare'&&fields.length&&own}}" is="record-fields" data="{{layout:view,fields:fields,form:form,fileNames:fileNames,demo:demo,purposes:purposes,purposeLabel:purposeLabel,handlers:handlers,delayOwnerIndex:delayOwnerIndex,supplyIndex:supplyIndex,qualityIndex:qualityIndex,purposeIndex:purposeIndex}}"/>
-    <view class="eng-section">
-     <text wx:if="{{p.actualStart&&p.recordFlow.prepared.note}}" class="eng-muted">{{p.recordFlow.prepared.note}}</text>
-     <button class="eng-link" data-url="{{externalHandoverUrl||links[1].url}}" bindtap="go">查看移交资料{{externalHandoverVersion?' V'+externalHandoverVersion:''}}</button>
-     <button class="eng-link" data-url="{{links[3].url}}" bindtap="go">查看项目款项</button>
+    <text wx:if="{{p.actualStart&&p.recordFlow.prepared.note}}" class="eng-muted prepare-saved-note">{{p.recordFlow.prepared.note}}</text>
+    <view class="prepare-links">
+     <button class="eng-outline" data-url="{{externalHandoverUrl||links[1].url}}" bindtap="go">查看移交资料{{externalHandoverVersion?' V'+externalHandoverVersion:''}}</button>
+     <button class="eng-outline" data-url="{{links[3].url}}" bindtap="go">查看项目款项</button>
     </view>
    </block>
    <include src="./closeout.wxml"/>
