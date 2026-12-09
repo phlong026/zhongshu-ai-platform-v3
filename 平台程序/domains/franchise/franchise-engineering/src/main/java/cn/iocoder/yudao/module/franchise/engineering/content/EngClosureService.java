@@ -280,6 +280,9 @@ public class EngClosureService {
         if (closure.getSettledAt() == null) {
             throw exception(CLOSURE_ORDER_INVALID); // 请先确认项目结算，再归档项目资料
         }
+        // Rectification writes take the same project lock before changing state.
+        var openRectifications = projectService.openRectifications(post, projectId);
+        if (!openRectifications.isEmpty()) throw new EngGateFailure(RECTIFICATION_NOT_CLOSED, openRectifications);
         closures.updateById(new FrEngClosureDO().setId(closure.getId())
                 .setArchivedAt(java.time.OffsetDateTime.now()).setArchivedBy(post.userId()));
         projectService.recalcStatus(post, project);

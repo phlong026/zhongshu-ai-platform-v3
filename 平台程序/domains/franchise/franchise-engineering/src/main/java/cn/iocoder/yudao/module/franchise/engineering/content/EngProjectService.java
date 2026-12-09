@@ -81,7 +81,12 @@ public class EngProjectService {
     }
 
     public record CreateCommand(String name, String customer, String city, String phone,
-                                BigDecimal area, Integer floors, Long parentProjectId, boolean independent) {
+                                BigDecimal area, Integer floors, Long parentProjectId, boolean independent, Long contractId) {
+        public CreateCommand(String name, String customer, String city, String phone, BigDecimal area,
+                             Integer floors, Long parentProjectId, boolean independent) {
+            this(name, customer, city, phone, area, floors, parentProjectId, independent, null);
+        }
+
         public CreateCommand(String name, String customer, String city, String phone, BigDecimal area,
                              Integer floors, Long parentProjectId) {
             this(name,customer,city,phone,area,floors,parentProjectId,false);
@@ -92,6 +97,33 @@ public class EngProjectService {
     }
 
     // ===================== 建档 =====================
+
+    public List<Map<String, Object>> filingCandidates(PostSnapshot post, String keyword) {
+        String search = StrUtil.maxLength(StrUtil.trimToEmpty(keyword), 80);
+        return jdbcTemplate.queryForList("""
+                SELECT s.id::text AS "contractId", c.name AS customer, c.city,
+                       s.signed_date::text AS "signedDate", e.id::text AS "projectId", e.name AS "projectName"
+                FROM fr_sale_contract s
+                JOIN fr_customer c ON c.company_id=s.company_id AND c.id=s.customer_id
+                LEFT JOIN fr_eng_project e ON e.company_id=s.company_id AND e.sale_contract_id=s.id
+                WHERE s.company_id=? AND s.status='SIGNED' AND NOT s.deleted
+                  AND (e.id IS NULL OR e.manager_user_id=? OR e.assigned_engineer_user_id=?)
+                  AND position(lower(?) in lower(concat_ws(' ', c.name, c.city, s.id::text, e.name)))>0
+                ORDER BY s.signed_date DESC NULLS LAST, s.id DESC LIMIT 30
+                """, post.orgId(), post.userId(), post.userId(), search);
+    }
+
+    private record FilingCustomer(long id, String name, String phone, String city) {}
+
+    private FilingCustomer filingCustomer(PostSnapshot post, long contractId) {
+        return jdbcTemplate.query("""
+                SELECT c.id,c.name,c.phone,c.city
+                FROM fr_sale_contract s JOIN fr_customer c ON c.company_id=s.company_id AND c.id=s.customer_id
+                WHERE s.company_id=? AND s.id=? AND s.status='SIGNED' AND NOT s.deleted
+                """, (rs, i) -> new FilingCustomer(rs.getLong("id"), rs.getString("name"), rs.getString("phone"), rs.getString("city")),
+                post.orgId(), contractId).stream().findFirst()
+                .orElseThrow(() -> exception(ENGINEERING_INPUT_INVALID, "所选合同已变化，请重新查询已签合同"));
+    }
 
     /** 正式合同建档；旧独立/增项请求仅允许重放已成功的原命令。 */
     @Transactional(rollbackFor = Exception.class)
@@ -104,32 +136,49 @@ public class EngProjectService {
             if (cmd.parentProjectId() != null) EngGuard.requireOwner(requireProject(post, cmd.parentProjectId()), post.userId());
             throw exception(ENGINEERING_INPUT_INVALID, "独立建档和独立增项暂无单独收款依据；请在原工程办理增项，新主工程须先签订正式施工合同");
         }
+        var filing = cmd.contractId() == null ? null : filingCustomer(post, cmd.contractId());
+        if (filing != null) {
+            Long original = contractProject(post.orgId(), cmd.contractId());
+            if (original != null) {
+                var project = projects.lockById(original);
+                EngGuard.requireOwner(project, post.userId());
+                if (!cmd.contractId().equals(project.getSaleContractId())) {
+                    throw exception(ENGINEERING_INPUT_INVALID, "原工程合同已变化，请重新查询");
+                }
+                commands.record(post, AGGREGATE, original, com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),
+                        "eng-project-reuse", normalizeCreate(cmd), idempotencyKey);
+                continueFinanceBook(post, original);
+                return filingResult(post, original, true);
+            }
+        }
+        String customer = StrUtil.trim(filing == null ? cmd.customer() : filing.name());
+        String city = StrUtil.blankToDefault(StrUtil.trim(cmd.city()), filing == null ? null : StrUtil.trim(filing.city()));
         String name = StrUtil.trim(cmd.name());
-        String customer = StrUtil.trim(cmd.customer());
-        String city = StrUtil.trim(cmd.city());
+        if (filing != null && StrUtil.isBlank(name)) name = customer + " · " + city + "乡墅";
         if (StrUtil.isBlank(name) || name.length() > 128 || StrUtil.isBlank(customer) || StrUtil.isBlank(city)) {
             throw exception(ENGINEERING_INPUT_INVALID, "请填写项目名称、客户称呼和所在城市");
         }
-        String phone = StrUtil.trimToEmpty(cmd.phone());
+        String phone = StrUtil.trimToEmpty(filing == null ? cmd.phone() : filing.phone());
         if (!phone.isBlank() && !phone.matches("^1\\d{10}$")) {
             throw exception(ENGINEERING_INPUT_INVALID, "请输入11位手机号");
         }
         Integer floors = cmd.floors() == null ? null
                 : Math.max(1, Math.min(5, cmd.floors()));
+        Long selectedCustomer = filing == null ? null : filing.id();
         var existing = projects.findActiveByName(post.orgId(), name);
         if (existing != null) {
-            return linkExistingProject(post, projects.lockById(existing.getId()), customer, phone, cmd, idempotencyKey);
+            return linkExistingProject(post, projects.lockById(existing.getId()), customer, phone, selectedCustomer, cmd, idempotencyKey);
         }
         // Locate the original main project before taking its contract lock (same order as prepare/start).
         // A different proposed name must not duplicate a contract or rename/transfer the original project.
-        var linked = jdbcTemplate.queryForList("""
+        var linked = filing == null ? jdbcTemplate.queryForList("""
                 SELECT e.id FROM fr_eng_project e
                 JOIN fr_sale_contract s ON s.company_id=e.company_id AND s.id=e.sale_contract_id AND s.status='SIGNED' AND NOT s.deleted
                 JOIN fr_customer c ON c.company_id=s.company_id AND c.id=s.customer_id
                 WHERE e.company_id=? AND c.name=? AND c.phone=? ORDER BY e.id LIMIT 1
-                """, Long.class, post.orgId(), customer, phone);
+                """, Long.class, post.orgId(), customer, phone) : List.<Long>of();
         if (!linked.isEmpty()) {
-            return linkExistingProject(post, projects.lockById(linked.get(0)), customer, phone, cmd, idempotencyKey);
+            return linkExistingProject(post, projects.lockById(linked.get(0)), customer, phone, null, cmd, idempotencyKey);
         }
         FrEngProjectDO project = new FrEngProjectDO()
                 .setCompanyId(post.orgId())
@@ -139,7 +188,7 @@ public class EngProjectService {
                 .setCity(city).setArea(cmd.area()).setFloors(floors).setName(name)
                 .setStatus(FrEngProjectDO.STATUS_PENDING_START)
                 .setRevision(1L).setAuthorUserId(post.userId());
-        linkSignedContract(post.orgId(), project, customer, phone);
+        linkSignedContract(post.orgId(), project, customer, phone, selectedCustomer, cmd.contractId());
         projects.insert(project);
         initTemplatePlan(post, project);
         continueFinanceBook(post,project.getId());
@@ -157,7 +206,7 @@ public class EngProjectService {
 
     /** 原档案只按 V993 已批准的唯一匹配及资金/约定边界补关联，不重建计划或改合同。 */
     private Map<String, Object> linkExistingProject(PostSnapshot post, FrEngProjectDO project, String customer,
-                                                    String phone, CreateCommand cmd, String key) {
+                                                    String phone, Long selectedCustomer, CreateCommand cmd, String key) {
         if (project == null || project.getCompanyId() != post.orgId() || FrEngProjectDO.STATUS_ARCHIVED.equals(project.getStatus())) {
             throw exception(ENGINEERING_INPUT_INVALID, "原工程不存在或已归档，请核对原档案，不能重复承接应收");
         }
@@ -170,7 +219,7 @@ public class EngProjectService {
             throw exception(ENGINEERING_INPUT_INVALID, "同名档案不是该客户的主工程，请从原工程核对，不新建增项收款项目");
         }
         var target = new FrEngProjectDO().setId(project.getId()).setCustomerId(project.getCustomerId()).setSaleContractId(project.getSaleContractId());
-        linkSignedContract(post.orgId(), target, customer, phone);
+        linkSignedContract(post.orgId(), target, customer, phone, selectedCustomer, cmd.contractId());
         if (backfill && project.getManagerUserId() != post.userId()) throw exception(ENGINEERING_FORBIDDEN);
         if (backfill && !verifiedHistoricalLink(post.orgId(), project.getId(), target.getCustomerId(), target.getSaleContractId())) {
             throw exception(ENGINEERING_INPUT_INVALID, "原工程存在待核对的来源、收款或付款约定，请先核对原档案；不会新建工程或修改已签合同");
@@ -222,11 +271,13 @@ public class EngProjectService {
     }
 
     /** 主工程只接收同门店、姓名和完整手机号均匹配的唯一已签合同。 */
-    private void linkSignedContract(long org, FrEngProjectDO project, String customer, String phone) {
+    private void linkSignedContract(long org, FrEngProjectDO project, String customer, String phone,
+                                    Long selectedCustomer, Long selectedContractId) {
         // The contract lock serializes filings. Do not invert the signing trigger's contract/customer lock order.
-        var matches = jdbcTemplate.query("""
+        var matches = selectedCustomer == null ? jdbcTemplate.query("""
                 SELECT c.id,c.name FROM fr_customer c WHERE c.company_id=? AND c.phone=?
-                """, (rs, i) -> new ProjectCustomer(rs.getLong("id"), rs.getString("name")), org, phone);
+                """, (rs, i) -> new ProjectCustomer(rs.getLong("id"), rs.getString("name")), org, phone)
+                : List.of(new ProjectCustomer(selectedCustomer, customer));
         if (matches.isEmpty()) {
             boolean signedName = Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
                     SELECT EXISTS(SELECT 1 FROM fr_customer c JOIN fr_sale_contract s
@@ -252,6 +303,9 @@ public class EngProjectService {
             throw exception(ENGINEERING_INPUT_INVALID, "请先由业务核对该客户唯一有效的已签正式施工合同");
         }
         long contractId = contracts.get(0);
+        if (selectedContractId != null && selectedContractId != contractId) {
+            throw exception(ENGINEERING_INPUT_INVALID, "所选合同已变化，请重新查询已签合同");
+        }
         if (project.getSaleContractId() != null && project.getSaleContractId() != contractId) {
             throw exception(ENGINEERING_INPUT_INVALID, "原工程合同关联不一致，请先核对原档案");
         }
@@ -283,6 +337,7 @@ public class EngProjectService {
         m.put("floors", cmd.floors());
         m.put("parentProjectId", cmd.parentProjectId());
         if (cmd.independent()) m.put("independent", true);
+        if (cmd.contractId() != null) m.put("contractId", cmd.contractId());
         return m;
     }
 
@@ -714,9 +769,22 @@ public class EngProjectService {
             c.put("settleNote", closure.getSettleNote());
             c.put("settleAssetId", closure.getSettleAssetId());
             c.put("archivedAt", closure.getArchivedAt());
+            if (closure.getDeliveredAt() != null && closure.getArchivedAt() == null
+                    && (own || java.util.Set.of("boss", "owner").contains(post.roleCode()))) {
+                c.put("openRectifications", openRectifications(post, projectId));
+            }
             view.put("closure", c);
         }
         return view;
+    }
+
+    List<Map<String, Object>> openRectifications(PostSnapshot post, long projectId) {
+        return jdbcTemplate.queryForList("""
+                SELECT 'rectification' AS kind, id::text AS "issueId", title AS name, state
+                FROM fr_eng_rectification
+                WHERE company_id = ? AND project_id = ? AND state IN ('OPEN', 'REVIEW')
+                ORDER BY due_date NULLS LAST, id
+                """, post.orgId(), projectId);
     }
 
     static Map<String, Object> nodeView(FrEngPlanNodeDO n) {

@@ -20,7 +20,12 @@ import cn.iocoder.yudao.module.franchise.crm.workflow.*;
 import cn.iocoder.yudao.module.franchise.crm.workflow.CustomerWorkflowModel.Attachment;
 import cn.iocoder.yudao.module.franchise.engineering.*;
 import cn.iocoder.yudao.module.franchise.engineering.content.*;
+import cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngClosureController;
+import cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngCollectionController;
 import cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngMaterialController;
+import cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController;
+import cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngProjectController;
+import cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngRectificationController;
 import cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes;
 import cn.iocoder.yudao.module.franchise.finance.EngineeringLedgerQueryAdapter;
 import cn.iocoder.yudao.module.franchise.finance.EngineeringPayableAdapter;
@@ -83,6 +88,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         UnifiedStageAccountAdapter.class, CustomerPaymentPlanDraftService.class,
         EngProjectService.class, EngPlanService.class, EngMaterialService.class, EngineeringPortImpl.class,
         EngineeringProjectContextAdapter.class, EngineeringOrgScope.class, EngWorkflowFactsAdapter.class, EngCollectionService.class,
+        EngClosureService.class, EngRectificationService.class, EngSiteRecordService.class, EngFollowupService.class,
         cn.iocoder.yudao.module.franchise.finance.FinReceiptService.class,
         cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.class,
         cn.iocoder.yudao.module.franchise.finance.FinPaymentService.class,
@@ -142,6 +148,10 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageMapper saleStages;
     @Resource EngPlanService plans;
     @Resource EngMaterialService materialPlans;
+    @Resource EngClosureService engClosure;
+    @Resource EngRectificationService engRectification;
+    @Resource EngSiteRecordService engSiteRecords;
+    @Resource EngFollowupService engFollowups;
     @Resource LocalAssetService assets;
     @Resource FranchiseCommands commands;
     @Resource DesignFeeSettlementPort settlement;
@@ -1177,6 +1187,44 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 "05现场测量 06别墅报价 07合同签约 移交退回并重新接收 08实际开工；8/8，原设计与报价均核验字节，委托数0，工程=%d%n",customer,project);
     }
 
+    @Test void pairedEngineeringJourneyUsesOneProjectFromFilingToArchive() throws Exception {
+        String entry=System.getProperty("franchise.external-handover.client");
+        Assumptions.assumeTrue(entry!=null && !entry.isBlank(),"Run with the paired mini program");
+        var client=java.nio.file.Path.of(entry).toAbsolutePath().resolveSibling("paired-engineering-journey.cjs");
+        Assumptions.assumeTrue(java.nio.file.Files.isRegularFile(client),"Client precedes the engineering journey");
+        long customer=customer(sales);
+        var contract=signed(customer);
+        var input=Map.<String,Object>of(
+                "contractId",contract.getId().toString(), "engineer",miniActor(engineer), "finance",miniActor(finance),
+                "today",today().toString(), "drawing",Long.toString(upload(engineer,"ENG_DRAWING")),
+                "photo",Long.toString(upload(engineer,"ENG_SITE_PHOTO")));
+        var projectApi = engineeringController(new EngProjectController(), "projects", projects);
+        org.springframework.test.util.ReflectionTestUtils.setField(projectApi,"siteRecords",engSiteRecords);
+        var collectionApi = engineeringController(new EngCollectionController(), "collections", collections);
+        org.springframework.test.util.ReflectionTestUtils.setField(collectionApi,"followups",engFollowups);
+        var result=runMini(client.toString(),input,projectApi,collectionApi,
+                engineeringController(new EngPlanController(),"plans",plans),
+                engineeringController(new EngMaterialController(),"materials",materialPlans),
+                engineeringController(new EngClosureController(),"closures",engClosure),
+                new EngRectificationController(engRectification,currentPost),
+                new SalesController(null,null,contracts,null,salesAccess,null,currentPost,saleStages));
+        long project=Long.parseLong(result.path("projectId").asText());
+        assertThat(count("fr_eng_project","sale_contract_id",contract.getId())).isOne();
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_project WHERE id=? AND sale_contract_id=?",
+                String.class,project,contract.getId())).isEqualTo("ARCHIVED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_rectification WHERE project_id=? AND state='CLOSED'",
+                Integer.class,project)).isOne();
+        assertThat(count("fr_sale_stage_receipt","contract_id",contract.getId())).isEqualTo(2);
+        System.out.printf("ENGINEERING_JOURNEY_PAIR project=%d contract=%d nodes=%d checks=filing,opening,site,materials,quality,inspection,delivery,settlement,rectification,archive,retention%n",
+                project,contract.getId(),result.path("nodes").asInt());
+    }
+
+    private <T> T engineeringController(T controller,String field,Object service) {
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"currentPost",currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,field,service);
+        return controller;
+    }
+
     @Test void pairedNativeInstallmentsUseTheSamePrepaidReceiptDeclarationAndFinanceConfirmation() throws Exception {
         String entry=System.getProperty("franchise.external-handover.client");
         Assumptions.assumeTrue(entry!=null && !entry.isBlank(),"Run with the paired mini program");
@@ -1656,7 +1704,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                     replies.write(response); replies.newLine(); replies.flush();
                 }
                 assertThat(completed).as("client must report its checked result within three minutes (%s requests handled)",handled).isNotNull();
-                assertThat(process.waitFor(10,TimeUnit.SECONDS)).isTrue(); assertThat(process.exitValue()).isZero();
+                assertThat(process.waitFor(10,TimeUnit.SECONDS)).isTrue();
+                assertThat(process.exitValue()).as(completed.path("failure").asText("paired mini process")).isZero();
             } finally {
                 // Kill before closing BufferedReader: close would otherwise wait on a blocked readLine lock.
                 process.destroyForcibly(); io.shutdownNow();
