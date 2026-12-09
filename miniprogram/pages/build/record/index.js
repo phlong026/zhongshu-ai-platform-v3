@@ -435,12 +435,13 @@ Page({
     const writeCandidate=!routeReadOnly && apiPost?.orgType==='store' && engineering && !!userId && (!archived || view==='expenses');
     let writeRole=writeCandidate&&granted('write');
     const closeout=view==='closure'||view==='overview'&&(status==='READY_DELIVER'||status==='DELIVERED'||!!closure?.deliveredAt);
-    if(closeout||['prepare','project','start'].includes(view)||view==='overview'&&status==='PENDING_START'){
+    const construction=['node','materials'].includes(view);
+    if(closeout||['prepare','project','start'].includes(view)||view==='overview'&&status==='PENDING_START'||construction&&!writeRole){
       const inCompany=!!post&&!!apiPost?.orgId&&(companyId==null||String(companyId)===String(apiPost.orgId));
       const assigned=!!apiPost?.userId&&[managerUserId,assignedEngineerUserId].some(owner=>String(owner)===String(apiPost.userId));
       const phase=closeout||view==='overview'||(status!=='DELIVERED'&&!closure?.deliveredAt
-        &&(status==='PENDING_START'||view==='project'&&['IN_PROGRESS','READY_DELIVER'].includes(status)));
-      // The capability GET shares the server WRITE check with prepare, plan, start and closeout.
+        &&(status==='PENDING_START'||(view==='project'||construction)&&['IN_PROGRESS','READY_DELIVER'].includes(status)));
+      // The capability GET uses the same server WRITE check as site records and material plans.
       // The detail read already checks tenant and company. The assignee check is still required.
       writeRole=writeCandidate&&inCompany&&assigned&&phase&&await api.projects.supportsContractFiling().then(result=>result===true,error=>{
         if(error?.postInvalid||Number(error?.code)===401)throw error;
