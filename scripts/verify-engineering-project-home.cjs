@@ -331,7 +331,7 @@ test('五个阶段复用四入口，归档查原单且受限岗位只显示查�
   const f=await fixture();
   for(const [status,action,closure] of [
     ['PENDING_START','去完善开工准备',{}], ['IN_PROGRESS','记现场',{}], ['READY_DELIVER','登记交付',{}],
-    ['DELIVERED','办理结算',{deliveredAt:'2026-12-04'}], ['ARCHIVED','查看档案',{}]]){
+    ['DELIVERED','登记工程结算',{deliveredAt:'2026-12-04'}], ['ARCHIVED','查看档案',{}]]){
     f.detail={...project,status,closure,...(status==='PENDING_START'?{actualStartAt:null,preparedAt:null}:{})};
     await f.open(Hub.url(id));
     const home=getCurrentPages().at(-1).data;
@@ -365,19 +365,19 @@ test('待开工 CTA 保留权限及原入口，开工准备金额核对期次和
   f.collections={stages:[balance],records:[{id:'700',stage,amountCents:11286000}]};
   await f.open(Hub.url(id));
   let data=getCurrentPages().at(-1).data;
-  assert.equal(data.hub.action.url,Hub.url(id,'prepare'));
-  assert.equal(data.hub.start.scheduleUrl,Hub.url(id,'progress',{focus:'start-plan'}));
-  assert.equal(data.hub.start.paymentUrl,Hub.url(id,'funds',{tab:'payments'}));
+  assert.equal(data.hub.action.url,Hub.url(id,'opening'));
+  assert.equal(data.hub.start.scheduleUrl,Hub.url(id,'opening'));
+  assert.equal(data.hub.start.paymentUrl,Hub.url(id,'opening',{focus:'start'}));
   assert.equal(data.hub.start.date,'待设置');
   const home = await f.runtime.currentPage();
   assert.match(await (await home.$('.hub-progress')).text(), /已完成 0 \/ 2 个节点/);
   await (await home.$('.hub-task')).tap();
   await flush();
-  assert.equal(getCurrentPages().at(-1).data.view,'project');
+  assert.equal(getCurrentPages().at(-1).data.view,'prepare');
   assert.equal(getCurrentPages().at(-1).data.planEditorId,'801');
-  assert.ok(await (await f.runtime.currentPage()).$('.schedule-hint'));
+  assert.ok(await (await f.runtime.currentPage()).$('[bindtap="switchOpening"][data-view="start"]'));
   await f.open(data.hub.start.paymentUrl);
-  assert.equal(getCurrentPages().at(-1).data.view,'payments');
+  assert.equal(getCurrentPages().at(-1).data.view,'start');
   assert.equal(data.paceDone,0);
   const preparation = await f.open(data.hub.action.url);
   data=getCurrentPages().at(-1).data;
@@ -385,15 +385,14 @@ test('待开工 CTA 保留权限及原入口，开工准备金额核对期次和
   assert.equal(data.planEditorId,'801');
   assert.equal(data.form.nodes.length,2);
   assert.deepEqual(data.prepareFunds,{expected:'¥ 112,860',net:'¥ 0',balance:'¥ 112,860'});
-  const summaryText = await (await preparation.$('.prepare-funds')).text();
-  assert.equal(summaryText.replace(/\s+/g,''),'本期还需收¥112,860应收¥112,860实收¥0');
+  assert.deepEqual(getCurrentPages().at(-1).data.openingFunds.map(row=>row.name),['开工前']);
   assert.equal(await preparation.$('.schedule-hint'),null);
   assert.equal(data.actions[0].action,'prepare');
   f.detail={...f.detail,preparedAt:'2026-12-08',nodes:[{...f.detail.nodes[0],startDate,endDate:startDate},f.detail.nodes[1]]};
   f.payment={...f.payment,preparedVersion:2,needsRefresh:false};
   await f.open(Hub.url(id));
   data=getCurrentPages().at(-1).data;
-  assert.equal(data.hub.action.url,Hub.url(id,'start'));
+  assert.equal(data.hub.action.url,Hub.url(id,'opening',{focus:'start'}));
   assert.equal(data.hub.start.date,startDate);
   assert.equal(data.hub.start.payment,'待收齐');
   assert.equal(data.hub.action.title,'查看开工要求');
@@ -424,6 +423,21 @@ test('待开工 CTA 保留权限及原入口，开工准备金额核对期次和
   assert.equal(data.form.nodes.length,2);
   assert.deepEqual(data.actions,[]);
   assert.match(data.paymentNotice,/仅可查看施工计划/);
+  assert.equal(f.writes.length,0);
+});
+
+test('开工页可在当前页查阅缺少期次 ID 的历史款项原单',async()=>{
+  const f=await fixture();
+  f.detail={...project,status:'PENDING_START',preparedAt:null,actualStartAt:null};
+  f.collections={stages:[{stage:'SIGN_AFTER',expectedCents:10000,confirmedCents:0,remainingCents:10000}],records:[]};
+  const screen=await f.open(Hub.url(id,'opening'));
+  const page=getCurrentPages().at(-1),depth=getCurrentPages().length;
+  await (await screen.$('[bindtap="openOpeningInstallment"]')).tap();
+  await flush();
+  assert.equal(getCurrentPages().length,depth);
+  assert.equal(page.data.view,'collection');
+  assert.equal(page.data.form.stage,'SIGN_AFTER');
+  assert.deepEqual(page.data.actions,[]);
   assert.equal(f.writes.length,0);
 });
 

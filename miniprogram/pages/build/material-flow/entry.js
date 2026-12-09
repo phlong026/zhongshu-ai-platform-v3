@@ -8,10 +8,10 @@ function materialBuckets(counts = {}) {
 
 function materialState(line) {
   if (line.cancelled || !line.supplyId) return '';
-  if (line.materialState) return line.materialState;
+  if (line.materialState) return line.qualityPending && line.materialState==='received' ? 'confirm' : line.materialState;
   // Older summaries only identify previously recorded terms by supplier or payment lock.
   if (line.termsMissing ? line.termsMissing.length : !line.supplier && line.termsLocked !== true) return 'confirm';
-  return Number(line.remaining) > 0 ? 'pending' : 'received';
+  return Number(line.remaining ?? line.remainingQty) > 0 ? 'pending' : line.qualityPending ? 'confirm' : 'received';
 }
 
 function materialPlanBuckets(plans) {
@@ -40,8 +40,9 @@ function materialTermsMissingText(missing) {
 }
 function materialReceiptText(line) {
   const unit = line.unit || '';
+  const status = line.qualityPending ? ' · 待质检处置' : '';
   const receipt = `合格实收 ${line.received ?? 0} / ${line.quantity ?? 0}${unit}`;
-  return Number(line.remaining) > 0 ? receipt + ` · 尚缺 ${line.remaining}${unit}` : receipt;
+  return Number(line.remaining) > 0 ? receipt + ` · 尚缺 ${line.remaining}${unit}` + status : receipt + status;
 }
 function materialLine(projectId, planId, line) {
   const state = materialState(line);
@@ -51,7 +52,7 @@ function materialLine(projectId, planId, line) {
       + '&materialId=' + encodeURIComponent(line.id) : '',
     receiptText: materialReceiptText(line),
     termsMissingText: line.cancelled ? '' : materialTermsMissingText(line.termsMissing),
-    materialStateLabel: MATERIAL_STATES.find(([key]) => key === state)?.[1] || ''
+    materialStateLabel: line.qualityPending ? '待质检处置' : MATERIAL_STATES.find(([key]) => key === state)?.[1] || ''
   };
 }
 function apply(view, bundle) {

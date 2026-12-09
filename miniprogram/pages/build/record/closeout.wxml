@@ -1,5 +1,13 @@
 <import src="./record-fields.wxml"/>
 <block wx:if="{{view==='closure'}}">
+ <view wx:if="{{p.delivery}}" class="eng-section">
+  <view class="eng-heading"><text>财务收付</text></view>
+  <text class="eng-muted">收款 · {{closureFinance.receipts}}</text>
+  <text class="eng-muted">付款 · {{closureFinance.payable}}</text>
+  <text wx:if="{{closureFinance.note}}" class="eng-note">{{closureFinance.note}}</text>
+  <button class="eng-link" data-url="{{closureFinance.url}}" bindtap="go">查看原合同款项 ›</button>
+  <button wx:if="{{closureLedger}}" class="eng-link" bindtap="openProjectLedger">查看项目账本 ›</button>
+ </view>
  <view wx:for="{{closure.steps}}" wx:key="key" wx:for-item="step" class="eng-section closeout-step">
   <button class="record-disclosure closeout-stage" data-step="{{step.key}}" bindtap="toggleCloseout"
     disabled="{{step.locked||busy}}" aria-expanded="{{closureOpen===step.key}}">
@@ -23,6 +31,7 @@
     <button wx:if="{{closure.deliveryPending}}" class="eng-link" data-url="{{closure.historyUrl}}" bindtap="go">查看施工计划</button>
    </block>
    <block wx:if="{{step.key==='settlement'}}">
+    <text class="eng-muted">工程结算登记用于留存确认说明及凭据。款项由财务按原单办理，交付后尾款仍按合同跟进。</text>
     <text wx:if="{{p.settlement}}" class="eng-muted">{{p.settlement.date}} · {{p.settlement.note}}</text>
     <button wx:if="{{p.settlement.assetId}}" class="eng-link" data-asset-id="{{p.settlement.assetId}}" data-settlement-proof="{{true}}" catchtap="previewAsset">查看结算凭据</button>
     <view class="settlement-table">
@@ -44,9 +53,14 @@
       <text>{{item.name}}{{item.afterDelivery?'（交付后）':''}}</text><text>{{item.expected}}</text><text>{{item.confirmed}}</text><text>{{item.remaining}}</text>
      </button>
     </view>
-    <button wx:if="{{closureLedger}}" class="eng-link" bindtap="openProjectLedger">查看项目账本</button>
    </block>
    <block wx:if="{{step.key==='archive'}}">
+    <view wx:if="{{closure.archiveBlockers.length}}">
+     <text class="eng-name">归档前须销项</text>
+     <button wx:for="{{closure.archiveBlockers}}" wx:key="key" class="eng-row" data-url="{{item.url}}" bindtap="go">
+      <text class="eng-grow">{{item.text}}</text><text>打开原整改单 ›</text>
+     </button>
+    </view>
     <button class="eng-row closeout-documents" data-url="{{closure.documentsUrl}}" bindtap="go">项目资料及历史版本 ›</button>
     <button class="eng-row" data-url="{{closure.historyUrl}}" bindtap="go">施工节点与验收记录 ›</button>
     <button wx:for="{{closeoutSiteLinks}}" wx:key="id" class="eng-row" data-url="{{item.url}}" bindtap="go">{{item.name}} · 现场与更正 ›</button>

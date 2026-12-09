@@ -35,6 +35,7 @@ async function setup(role = 'engineer', supportsFiling = true) {
   wx.request = options => {
     const url = new URL(options.url).pathname.replace('/admin-api', '');
     let data = [];
+    if(url.endsWith('/contract-filing/candidates'))return setImmediate(()=>options.success({statusCode:404,data:{}}));
     if (url === '/franchise/engineering/projects/contract-filing') {
       if (!supportsFiling) return setImmediate(() => options.success({ statusCode: 404, data: {} }));
       if (options.method === 'GET') data = true;
@@ -638,6 +639,27 @@ test('旧后端可浏览工程列表，缺少合同建档能力时不展示入�
   assert.deepEqual(h.writes, []);
 });
 
+test('合同查询在页面隐藏时失效，回来后沿用搜索词重新查询', async () => {
+  const h = await setup();
+  await h.open('/pages/build/projects/index');
+  const page = current(), request = wx.request, pending = [];
+  wx.request = options => options.url.endsWith('/contract-filing/candidates')
+    ? pending.push(options) : request(options);
+  const initial = page.openCreate();
+  page.setData({filingKeyword:'林宅'});
+  page.onHide();
+  pending[0].success({statusCode:200,data:{code:0,data:[{contractId:'old'}]}});
+  await initial;
+  assert.deepEqual(page.data.filingRows,[]);
+  page.onShow();
+  assert.equal(pending.length,2);
+  assert.equal(pending[1].data.keyword,'林宅');
+  pending[1].success({statusCode:200,data:{code:0,data:[{contractId:'current'}]}});
+  await flush();
+  assert.equal(page.data.filingMode,'select');
+  assert.deepEqual(page.data.filingRows,[{contractId:'current'}]);
+});
+
 test('合同未匹配保留原表单；不能通过独立或增项开关绕过正式合同', async () => {
   const h = await setup();
   const page = await h.open('/pages/build/projects/index');
@@ -666,7 +688,7 @@ test('合同核对复用原工程时沿用返回的大 ID，不把复用提示�
  await (await page.$('.eng-create-entry')).tap();
  current().setData({'createForm.name':'林家乡墅','createForm.customer':'林先生','createForm.city':'泉州','createForm.phone':'13900008158'});
  await current().submitCreateOnline();await flush();
- assert.equal(current().route,'pages/build/record/index');assert.equal(current().id,rows[0].id);assert.equal(current().data.view,'prepare');
+ assert.equal(current().route,'pages/build/record/index');assert.equal(current().id,rows[0].id);assert.equal(current().data.view,'overview');
  assert(h.toasts.includes('已打开原工程'));assert(!h.toasts.includes('项目已创建'));
  assert.equal(h.filingRequests.length,1);assert.ok(h.writes.every(url=>url.endsWith('/projects/contract-filing')));
 });
