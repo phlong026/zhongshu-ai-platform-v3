@@ -268,3 +268,5 @@
 .plan-site > .plan-site-entry:last-child { border-bottom: 0; }
 .plan-site-icon { width: 34rpx; height: 34rpx; flex: none; }
 .plan-site-arrow { width: 12rpx; height: 20rpx; flex: none; }
+
+.plan-date-error { margin: 12rpx 0 0; }
