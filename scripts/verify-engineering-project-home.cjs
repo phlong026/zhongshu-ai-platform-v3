@@ -199,7 +199,7 @@ async function fixture() {
       return send(0,{id});
     }
     if(path.endsWith('/projects/contract-filing')){
-      const allowed=auth.currentApiPost()?.permissions.includes('franchise:engineering:write');
+      const allowed=state.serverCanWrite??auth.currentApiPost()?.permissions.includes('franchise:engineering:write');
       return allowed?send(0,true):send(403,null,'无工程写授权');
     }
     const other=state.otherProjects?.find(project=>path.endsWith('/'+project.id));
@@ -213,6 +213,29 @@ async function fixture() {
   state.page=async (page,url)=>{page.__identity=String(http.currentPostId())+':'+baseGeneration;page.__recordScope=http.sessionGeneration()+'|'+url;await page.onShow();await flush();return page;};
   return state;
 }
+
+test('现场记录和材料计划以服务端写权限恢复负责人入口，同岗未分派仍只能查阅',async()=>{
+  const f=await fixture();
+  f.auth.savePosts([{...f.post,roleCode:'project-manager',permissions:[]}]);
+  f.serverCanWrite=true;
+  const site=Hub.url(id,'progress',{tab:'site',nodeId:'802',focus:'record'});
+  const materials=Hub.url(id,'materials');
+  let screen=await f.open(site);
+  assert.ok(await screen.$('textarea[data-key="note"]'));
+  assert.ok(await screen.$('button[data-action="site"]'));
+  screen=await f.open(materials);
+  assert.ok(await screen.$('button[bindtap="toggleMaterialPlan"]'));
+
+  f.serverCanWrite=false;
+  assert.equal(await (await f.open(site)).$('button[data-action="site"]'),null);
+  assert.equal(await (await f.open(materials)).$('button[bindtap="toggleMaterialPlan"]'),null);
+
+  f.serverCanWrite=true;
+  f.detail={...f.detail,managerUserId:'99',assignedEngineerUserId:'99'};
+  assert.equal(await (await f.open(site)).$('button[data-action="site"]'),null);
+  assert.equal(await (await f.open(materials)).$('button[bindtap="toggleMaterialPlan"]'),null);
+  assert.equal(f.writes.length,0);
+});
 
 test('工程岗从早到货供货原单继续收货，催办写计划号，选择凭据时拒绝 PDF 和伪装图片',async()=>{
   const f=await fixture();
