@@ -843,8 +843,9 @@ public class EngMaterialService {
                     SELECT s.*, coalesce(r.quantity, 0) AS received,
                            greatest(s.quantity - coalesce(r.quantity, 0), 0) AS remaining,
                            coalesce(r.quality_pending, false) AS "qualityPending",
-                           CASE WHEN missing_supplier OR missing_unit_price OR missing_basis OR r.quality_pending THEN 'confirm'
-                                WHEN coalesce(r.quantity, 0) < s.quantity THEN 'pending' ELSE 'received' END AS "materialState"
+                           CASE WHEN missing_supplier OR missing_unit_price OR missing_basis THEN 'confirm'
+                                WHEN coalesce(r.quantity, 0) < s.quantity THEN 'pending'
+                                WHEN r.quality_pending THEN 'confirm' ELSE 'received' END AS "materialState"
                     FROM scoped s LEFT JOIN receipt_totals r ON r.supply_id=s.sort_id
                 ), counts AS (
                     SELECT count(*) FILTER (WHERE "materialState"='pending') AS pending,
@@ -959,7 +960,7 @@ public class EngMaterialService {
                         s == null || StrUtil.isBlank(s.getBasis()));
                 line.put("termsMissing", missing);
                 line.put("materialState", cancelled || s == null ? null
-                        : !missing.isEmpty() || qualityPending ? "confirm" : remaining.signum() > 0 ? "pending" : "received");
+                        : !missing.isEmpty() ? "confirm" : remaining.signum() > 0 ? "pending" : qualityPending ? "confirm" : "received");
                 line.put("expectedArrivalDate", s == null ? null : s.getPromiseDate());
                 var history = byMaterial.getOrDefault(m.getId(), List.of());
                 BigDecimal allocated = BigDecimal.ZERO;
