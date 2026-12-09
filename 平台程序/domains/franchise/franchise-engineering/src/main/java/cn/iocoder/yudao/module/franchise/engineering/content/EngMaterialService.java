@@ -18,6 +18,7 @@ import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngSupplyReceiptDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngSupplyReceiptMapper;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -82,7 +83,10 @@ public class EngMaterialService {
     public record PlanLine(String name, String spec, String unit, BigDecimal quantity) {
     }
 
-    public record PlanCommand(long nodeId, LocalDate due, List<PlanLine> lines, String note) {
+    public record PlanCommand(long nodeId, LocalDate due, List<PlanLine> lines, String note, List<String> usageAreas) {
+        public PlanCommand(long nodeId, LocalDate due, List<PlanLine> lines, String note) {
+            this(nodeId, due, lines, note, List.of());
+        }
     }
 
     public record AdjustCommand(BigDecimal quantity, String reason) {
@@ -121,6 +125,7 @@ public class EngMaterialService {
         if (lines.isEmpty()) {
             throw exception(ENGINEERING_INPUT_INVALID, "请填写材料清单");
         }
+        List<String> usageAreas = normalizeUsageAreas(cmd.usageAreas());
         var previous = commands.previous(post, idempotencyKey, "eng-material-plan", projectId);
         if (previous.isPresent()) {
             var event = previous.get();
@@ -129,8 +134,9 @@ public class EngMaterialService {
             long planId;
             if (recorded.has("materialPlanId")) {
                 planId = recorded.get("materialPlanId").asLong();
-                commands.replayed(post, idempotencyKey, planSubmission(planId, projectId, cmd, lines));
+                commands.replayed(post, idempotencyKey, planSubmission(planId, projectId, cmd, lines, usageAreas));
             } else {
+                if (!usageAreas.isEmpty()) throw exception(IDEMPOTENCY_KEY_REUSED);
                 commands.replayed(post, idempotencyKey, legacyPlanPayload(cmd));
                 planId = verifiedLegacyPlan(post.orgId(), projectId, cmd, lines);
             }
@@ -143,11 +149,12 @@ public class EngMaterialService {
             throw exception(ENGINEERING_INPUT_INVALID, "请选择未完成的施工节点");
         }
         long planId = cn.hutool.core.util.IdUtil.getSnowflakeNextId();
+        String usageAreasJson = usageAreas.isEmpty() ? null : JsonUtils.toJsonString(usageAreas);
         for (PlanLine line : lines) {
             FrEngMaterialDO material = new FrEngMaterialDO().setCompanyId(post.orgId())
                     .setProjectId(projectId).setMaterialPlanId(planId).setNodeId(cmd.nodeId())
                     .setName(line.name()).setSpec(line.spec()).setUnit(line.unit()).setQuantity(line.quantity())
-                    .setRequiredDate(cmd.due()).setStatus(FrEngMaterialDO.STATUS_SUBMITTED);
+                    .setRequiredDate(cmd.due()).setUsageAreas(usageAreasJson).setStatus(FrEngMaterialDO.STATUS_SUBMITTED);
             materials.insert(material);
             supplies.insert(new FrEngSupplyDO().setCompanyId(post.orgId()).setProjectId(projectId)
                     .setMaterialId(material.getId()).setQuantity(line.quantity())
@@ -156,7 +163,7 @@ public class EngMaterialService {
         }
         commands.record(post, AGGREGATE, projectId,
                 projectService.bumpRevision(post, project),
-                "eng-material-plan", planSubmission(planId, projectId, cmd, lines), idempotencyKey);
+                "eng-material-plan", planSubmission(planId, projectId, cmd, lines, usageAreas), idempotencyKey);
         return submittedPlan(post, projectId, planId);
     }
 
@@ -167,17 +174,33 @@ public class EngMaterialService {
     }
 
     private static PlanLine normalizedPlanLine(PlanLine line) {
-        if (StrUtil.isBlank(line.unit())) throw exception(ENGINEERING_INPUT_INVALID, "请填写材料单位");
+        String unit = StrUtil.trimToEmpty(line.unit());
+        if (unit.isEmpty()) throw exception(ENGINEERING_INPUT_INVALID, "请填写材料单位");
+        if (unit.codePointCount(0, unit.length()) > 16) {
+            throw exception(ENGINEERING_INPUT_INVALID, "材料单位最多填写16个字符");
+        }
         return new PlanLine(StrUtil.trim(line.name()), StrUtil.nullToEmpty(line.spec()),
-                StrUtil.trim(line.unit()), EngGuard.requireQuantity(line.quantity()));
+                unit, EngGuard.requireQuantity(line.quantity()));
+    }
+
+    private static List<String> normalizeUsageAreas(List<String> usageAreas) {
+        if (usageAreas == null) return List.of();
+        if (usageAreas.size() > 32) throw exception(ENGINEERING_INPUT_INVALID, "使用部位最多填写32项");
+        List<String> areas = usageAreas.stream().map(StrUtil::trimToEmpty).filter(StrUtil::isNotBlank).distinct().toList();
+        if (areas.stream().anyMatch(area -> area.codePointCount(0, area.length()) > 32)) {
+            throw exception(ENGINEERING_INPUT_INVALID, "每个使用部位最多填写32个字符");
+        }
+        return areas;
     }
 
     private record PlanSubmission(long materialPlanId, long projectId, long nodeId, String due,
-                                  List<PlanLine> lines, String note) {}
+                                  List<PlanLine> lines, String note,
+                                  @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> usageAreas) {}
 
-    private static PlanSubmission planSubmission(long planId, long projectId, PlanCommand cmd, List<PlanLine> lines) {
+    private static PlanSubmission planSubmission(long planId, long projectId, PlanCommand cmd, List<PlanLine> lines,
+                                                 List<String> usageAreas) {
         return new PlanSubmission(planId, projectId, cmd.nodeId(), cmd.due().toString(), lines,
-                StrUtil.trimToEmpty(cmd.note()));
+                StrUtil.trimToEmpty(cmd.note()), usageAreas);
     }
 
     private long verifiedLegacyPlan(long orgId, long projectId, PlanCommand cmd, List<PlanLine> lines) {
@@ -886,9 +909,11 @@ public class EngMaterialService {
         }
         List<Map<String, Object>> plans = new ArrayList<>();
         Map<Long, List<Map<String, Object>>> planGroups = new LinkedHashMap<>();
+        Map<Long, List<String>> usageAreasByPlan = new LinkedHashMap<>();
         Map<Long, FrEngSupplyDO> supplyByMaterial = new LinkedHashMap<>();
         supplyRows.forEach(supply -> supplyByMaterial.putIfAbsent(supply.getMaterialId(), supply));
         for (FrEngMaterialDO m : rows) {
+            usageAreasByPlan.computeIfAbsent(m.getMaterialPlanId(), id -> JsonUtils.parseArray(m.getUsageAreas(), String.class));
             FrEngSupplyDO s = supplyByMaterial.get(m.getId());
             List<FrEngSupplyReceiptDO> receipts = s == null ? List.of() : bySupply.getOrDefault(s.getId(), List.of());
             BigDecimal received = EngGuard.goodQuantity(receipts);
@@ -981,6 +1006,7 @@ public class EngMaterialService {
                     ? "部分到货" : "待到货";
             Map<String, Object> plan = new LinkedHashMap<>();
             plan.put("materialPlanId", group.getKey());
+            plan.put("usageAreas", usageAreasByPlan.get(group.getKey()));
             plan.put("lines", lines);
             plan.put("arrival", arrival);
             if (finance) {
@@ -996,6 +1022,7 @@ public class EngMaterialService {
         }
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("projectId", projectId);
+        view.put("supportsUsageAreas", true);
         view.put("plans", plans);
         return view;
     }

@@ -555,6 +555,32 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void usageAreasAndCustomUnitsSurvivePlanReadsAndRetries() {
+        var due = LocalDate.now().plusDays(3);
+        var lines = List.of(
+                new EngMaterialService.PlanLine("腻子", "", "袋", BigDecimal.TEN),
+                new EngMaterialService.PlanLine("饰面砖", "", " 托盘 ", BigDecimal.ONE));
+        String key = idem();
+        var command = new EngMaterialService.PlanCommand(nodeId, due, lines, "",
+                List.of("屋面", " 外墙 ", "东侧挡土墙", "屋面", ""));
+        var saved = as(engineer, () -> materialsService.submitPlan(engineer, projectId, command, key));
+        long planId = ((Number) saved.get("materialPlanId")).longValue();
+        var fresh = as(engineer, () -> materialsService.summary(engineer, projectId, planId));
+        assertThat(fresh).containsEntry("supportsUsageAreas", true);
+        var plan = (Map<?, ?>) ((List<?>) fresh.get("plans")).get(0);
+        assertThat(plan.get("usageAreas")).isEqualTo(List.of("屋面", "外墙", "东侧挡土墙"));
+        var readLines = (List<?>) plan.get("lines");
+        assertThat(readLines.stream().map(line -> (String) ((Map<?, ?>) line).get("unit")).toList())
+                .containsExactlyInAnyOrder("袋", "托盘");
+        var retry = new EngMaterialService.PlanCommand(nodeId, due, lines, "", List.of("屋面", "外墙", "东侧挡土墙"));
+        assertThat(as(engineer, () -> materialsService.submitPlan(engineer, projectId, retry, key))).isEqualTo(saved);
+        assertPlanKeyConflict(new EngMaterialService.PlanCommand(nodeId, due, lines, "", List.of("屋面")), key);
+        assertError(() -> as(engineer, () -> materialsService.submitPlan(engineer, projectId,
+                new EngMaterialService.PlanCommand(nodeId, due, lines, "", List.of("墙".repeat(33))), idem())),
+                ENGINEERING_INPUT_INVALID);
+    }
+
+    @Test
     void legacyPlanRetryVerifiesTheOriginalBatchBeforeReturningIt() {
         var due = java.time.LocalDate.now().plusDays(4);
         var line = new EngMaterialService.PlanLine("外墙砖", "灰色", "箱", BigDecimal.TEN);

@@ -19,7 +19,9 @@ import java.util.List;
 import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngProjectController.*;
+import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.ENGINEERING_INPUT_INVALID;
 
 /** 材料链：计划（计划单分组）→ 调整 → terms（独立码）→ 到货/质检/补发/更正 → 去向 → 催办 → 汇总。 */
 @Tag(name = "加盟 - 工程全周期（材料）")
@@ -46,7 +48,8 @@ public class EngMaterialController {
                                                         @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
         List<EngMaterialService.PlanLine> lines = planLines(body.get("lines"));
         return success(materials.submitPlan(post(), id, new EngMaterialService.PlanCommand(
-                longOrNull(body.get("nodeId")), localDate(body.get("due")), lines, str(body.get("note"))),
+                longOrNull(body.get("nodeId")), localDate(body.get("due")), lines, str(body.get("note")),
+                usageAreas(body.get("usageAreas"))),
                 requireIdem(idem)));
     }
 
@@ -143,5 +146,13 @@ public class EngMaterialController {
             return new EngMaterialService.PlanLine(str(m.get("name")), str(m.get("spec")),
                     str(m.get("unit")), decimal(m.get("quantity")));
         }).toList();
+    }
+
+    private static List<String> usageAreas(Object raw) {
+        if (raw == null) return List.of();
+        if (!(raw instanceof List<?> areas) || areas.stream().anyMatch(area -> !(area instanceof String))) {
+            throw exception(ENGINEERING_INPUT_INVALID, "请填写有效的使用部位");
+        }
+        return areas.stream().map(String.class::cast).toList();
     }
 }

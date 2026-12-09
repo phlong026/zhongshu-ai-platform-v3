@@ -32,6 +32,8 @@ public class FrEngMaterialDO {
     private String unit;
     private BigDecimal quantity;
     private LocalDate requiredDate;
+    /** 同一计划单共享的使用部位 JSON 字符串，历史计划未填写时为空。 */
+    private String usageAreas;
     private String status;
     private OffsetDateTime createTime;
 

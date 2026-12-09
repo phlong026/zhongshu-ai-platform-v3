@@ -924,6 +924,14 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261209.1511__fr_eng_material_usage_areas.sql",
+      "location": "franchise",
+      "version": "20261209.1511",
+      "source_sha256": "beb834d4b896e1ece2e9b11fdbfdb2708cf3addd58656aad89578c5bd644c011",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql",
       "location": "franchise",
       "version": "20261101.804",
@@ -2605,7 +2613,8 @@
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
-        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261102.815__fr_eng_material.sql"
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261102.815__fr_eng_material.sql",
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261209.1511__fr_eng_material_usage_areas.sql"
       ],
       "runtime_verified": false
     },
@@ -5651,6 +5660,19 @@
           }
         ],
         "limitations": "已登记普通施工节点实际开始后保留兼容结构；撤销 SQL 仅允许尚无新开始事实的环境。",
+        "execution_verified": true
+      },
+      {
+        "version": "20261209.1511",
+        "source_migration": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261209.1511__fr_eng_material_usage_areas.sql",
+        "status": "ISOLATED_POSTGRES_TEMP_TABLE_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration-undo/franchise/V20261209.1511__undo_fr_eng_material_usage_areas.sql",
+            "source_sha256": "31285cbab4dea9a1bc73beaaba106d47a567570dbb8b59d9780b71ee48e7a34f"
+          }
+        ],
+        "limitations": "录入使用部位后保留兼容字段，撤销脚本拒绝删除已使用的字段。",
         "execution_verified": true
       }
     ]
