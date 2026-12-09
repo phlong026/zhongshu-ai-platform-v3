@@ -8,11 +8,10 @@ function materialBuckets(counts = {}) {
 
 function materialState(line) {
   if (line.cancelled || !line.supplyId) return '';
-  if (line.qualityPending) return 'confirm';
-  if (line.materialState) return line.materialState;
+  if (line.materialState) return line.qualityPending && line.materialState==='received' ? 'confirm' : line.materialState;
   // Older summaries only identify previously recorded terms by supplier or payment lock.
   if (line.termsMissing ? line.termsMissing.length : !line.supplier && line.termsLocked !== true) return 'confirm';
-  return Number(line.remaining) > 0 ? 'pending' : 'received';
+  return Number(line.remaining ?? line.remainingQty) > 0 ? 'pending' : line.qualityPending ? 'confirm' : 'received';
 }
 
 function materialPlanBuckets(plans) {
