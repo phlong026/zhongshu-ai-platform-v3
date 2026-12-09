@@ -3,13 +3,17 @@
 // 因为开工准备保存必须有封顶里程碑。
 const XLSX=require('./vendor/xlsx.mini.min');
 const MAX=20,MAX_FILE_BYTES=2*1024*1024,MAX_EXPANDED_BYTES=8*1024*1024,MAX_ZIP_ENTRIES=128,MAX_COMPRESSION_RATIO=200;
+const TEMPLATE_HEADERS=['节点名称','开始日期','结束日期','节点编号'];
 const pad=n=>(n<10?'0':'')+n,addDay=(base,n)=>{const x=new Date(base+'T12:00:00');x.setDate(x.getDate()+n);return new Date(x.getTime()-x.getTimezoneOffset()*60000).toISOString().slice(0,10);};
 // 日期只认两种可靠来源：单元格是日期格式（解析为Date），或文本"2026-11-1/2026年11月1日"等；
 // 纯数字拒绝，避免把"30天"这类工期误判成1900年的序列日期
 function asDate(value,row,name){
  if(value instanceof Date&&value.getFullYear()>1990)return value.getFullYear()+'-'+pad(value.getMonth()+1)+'-'+pad(value.getDate());
  const s=String(value==null?'':value).trim(),m=s.match(/^(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})日?$/);
- if(m)return m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]);
+ if(m){
+  const text=m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]),date=new Date(text+'T00:00:00Z');
+  if(!Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===text)return text;
+ }
  if(/^\d+(\.\d+)?$/.test(s))throw Error('第'+row+'行“'+name+'”是数字，请把日期列设为日期格式，或改填 2026-11-01 这样的文本日期');
  throw Error('第'+row+'行“'+name+'”无法识别为日期：'+(s||'（空）'));
 }
@@ -40,14 +44,18 @@ function inspectArchive(bytes){
  }
  if(offset>directoryOffset+directorySize)throw Error('文件无法解析，请确认为 .xlsx 格式的进度计划表');
 }
-function importNodes(buffer){
- if(buffer instanceof ArrayBuffer)buffer=new Uint8Array(buffer);
+function readRows(buffer,max){
+ if(Object.prototype.toString.call(buffer)==='[object ArrayBuffer]')buffer=new Uint8Array(buffer);
  if(!(buffer instanceof Uint8Array))throw Error('文件无法解析，请确认为 .xlsx 格式的进度计划表');
  inspectArchive(buffer);
- let rows,ws;try{const wb=XLSX.read(buffer,{type:'array',cellDates:true,sheets:0,sheetRows:MAX+2});ws=wb.Sheets[wb.SheetNames[0]];rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''}).filter(r=>r.some(c=>String(c==null?'':c).trim()));}
+ let rows,ws;try{const wb=XLSX.read(buffer,{type:'array',cellDates:true,sheets:0,sheetRows:max+2});ws=wb.Sheets[wb.SheetNames[0]];rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''}).filter(r=>r.some(c=>String(c==null?'':c).trim()));}
  catch(e){throw Error('文件无法解析，请确认为 .xlsx 格式的进度计划表');}
- if(ws['!fullref'])throw Error('首张工作表在读取窗口后仍有内容，请删除空白间隔并确保数据不超过20行');
+ if(ws['!fullref'])throw Error('首张工作表在读取窗口后仍有内容，请删除空白间隔并确保数据不超过'+max+'行');
  if(!rows.length)throw Error('表格没有内容，请按“节点名称、开始日期、结束日期”三列填写');
+ return rows;
+}
+function importNodes(buffer){
+ const rows=readRows(buffer,MAX);
  const looksHeader=r=>/节点|名称|日期|开始|结束/.test(String(r[0]==null?'':r[0])+String(r[1]==null?'':r[1])+String(r[2]==null?'':r[2]));
  const header=looksHeader(rows[0]),list=header?rows.slice(1):rows,firstRow=header?2:1;
  if(!list.length)throw Error('没有找到数据行，首行请填表头或直接从节点名称开始');
@@ -56,4 +64,43 @@ function importNodes(buffer){
  let notice='';if(!nodes.some(n=>n.milestone==='topping')){const last=nodes[nodes.length-1];nodes.push({id:'n'+(nodes.length+1),name:'封顶验收',start:addDay(last.end,1),end:addDay(last.end,1),status:'待开工',milestone:'topping'});notice='已自动补充封顶验收节点，请核对其日期';}
  return {nodes,notice};
 }
-module.exports={importNodes,MAX,MAX_FILE_BYTES,MAX_EXPANDED_BYTES,MAX_ZIP_ENTRIES};
+
+function exportProjectTemplate(nodes){
+ const rows=[TEMPLATE_HEADERS,...nodes.filter(node=>node.active!==false&&node.status!=='已完成')
+  .map(node=>[node.name,null,null,String(node.id)])];
+ if(rows.length===1)throw Error('本项目暂无可排期节点');
+ const sheet=XLSX.utils.aoa_to_sheet(rows);
+ sheet['!cols']=[{wch:26},{wch:16},{wch:16},{wch:24}];
+ const book=XLSX.utils.book_new();
+ XLSX.utils.book_append_sheet(book,sheet,'施工计划');
+ return XLSX.write(book,{bookType:'xlsx',type:'array'});
+}
+
+function importProjectDates(buffer,nodes){
+ const max=Math.max(MAX,nodes.length),rows=readRows(buffer,max);
+ const header=String(rows[0][0]).trim()===TEMPLATE_HEADERS[0], data=header?rows.slice(1):rows;
+ if(data.length>max)throw Error('数据最多'+max+'行，请精简后重新导入');
+ const active=nodes.filter(node=>node.active!==false),updates=new Map();
+ const hasIds=header&&String(rows[0][3]).trim()===TEMPLATE_HEADERS[3];
+ for(const [index,row] of data.entries()){
+  const rowNo=index+(header?2:1),name=String(row[0]).trim(),id=hasIds?String(row[3]??'').trim():'';
+  const startValue=row[1]??'',endValue=row[2]??'';
+  if(String(startValue).trim()===''&&String(endValue).trim()==='')continue;
+  if(!name)throw Error('第'+rowNo+'行缺少节点名称');
+  const matches=active.filter(node=>String(node.name).trim()===name&&(!id||String(node.id)===id));
+  if(matches.length!==1)throw Error('第'+rowNo+'行“'+name+'”无法唯一匹配，请核对节点名称或使用本项目导出的模板');
+  const node=matches[0],key=String(node.id);
+  if(updates.has(key))throw Error('第'+rowNo+'行“'+name+'”重复填写');
+  const start=asDate(startValue,rowNo,'开始日期');
+  const end=node.milestone==='start'&&String(endValue).trim()===''?start:asDate(endValue,rowNo,'结束日期');
+  if(end<start)throw Error('第'+rowNo+'行“'+name+'”结束日期早于开始日期');
+  if(node.milestone==='start'&&end!==start)throw Error('第'+rowNo+'行“'+name+'”应填写同一天');
+  if(node.status==='已完成'&&(node.start!==start||node.end!==end))throw Error('第'+rowNo+'行“'+name+'”已完成，不能修改日期');
+  updates.set(key,{start,end});
+ }
+ const changed=active.filter(node=>node.status!=='已完成'&&updates.has(String(node.id)));
+ if(!changed.length)throw Error('没有可导入的排期，请填写项目节点的日期');
+ return {nodes:nodes.map(node=>node.status==='已完成'?node:{...node,...updates.get(String(node.id))}),count:changed.length};
+}
+
+module.exports={importNodes,importProjectDates,exportProjectTemplate,MAX,MAX_FILE_BYTES,MAX_EXPANDED_BYTES,MAX_ZIP_ENTRIES};

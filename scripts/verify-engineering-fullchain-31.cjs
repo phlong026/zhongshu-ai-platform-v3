@@ -198,7 +198,7 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   assert.deepEqual(f.opened, ['/synthetic/' + contractAsset + '.pdf']);
 
   let progress = await openEntry(0);
-  const site = await tapRouteButton('eng-link', progress.data.nodeRecordUrl, '查看现场记录');
+  const site = await tapRouteButton('plan-site-entry', progress.data.nodeRecordUrl, '现场记录');
   const photo = { name: 'site.jpg', path: '/synthetic/site.jpg' };
   site.setData({ 'form.date': today, 'form.note': siteNote, 'form.file': photo, 'form.files': [photo] });
   await tap('[data-action="site"]');
@@ -210,8 +210,9 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   progress = await openEntry(0);
   const progressNode = progress.data.nodeRows.find(row => row.id === nodeId);
   assert.ok(progressNode);
-  await tap('button.record-more[data-section="progress"]');
-  await assertSiteRecord(await tapRouteButton('progress-node-row', progressNode.url, progressNode.name), '施工节点列表');
+  if (progress.data.planHasMore) await tap('button.record-more[data-section="plan"]');
+  await tap('button.schedule-summary[data-id="' + progressNode.id + '"]');
+  await assertSiteRecord(await tapRouteButton('plan-node-record', progressNode.url, '查看现场记录'), '节点排期');
 
   const materials = await openEntry(1);
   assert.equal(materials.data.plans[0].id, planId);
