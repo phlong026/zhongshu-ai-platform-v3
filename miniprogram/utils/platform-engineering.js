@@ -127,6 +127,7 @@ function plansView(summary) {
     return {
     id: String(planRow.materialPlanId), projectId: planRow.projectId ?? planRow.project_id,
     nodeId: String(planRow.nodeId || (planRow.lines || [])[0]?.nodeId || ''), due: '',
+    usageAreasText: Array.isArray(planRow.usageAreas) ? planRow.usageAreas.join('、') : '',
     // R2 P1-3：供应事项 id（行级 lines[].supplyId 聚合——arrival 提交路径 /supplies/{supplyId}/arrival）
     supplyId: (planRow.lines || []).map(l => l.supplyId).filter(Boolean)[0] || null,
     arrival: planRow.arrival, cancelled:cancelledMaterialPlan(planRow), payment: paymentText(planRow),
@@ -373,14 +374,14 @@ function threeStageSumError(f) {
  * 纯函数导出供 verify-idem-fingerprint.cjs 行为级验证（响应丢失→刷新回流变化→同内容重试指纹必须稳定）。
  */
 function idemFingerprint(action, form) {
+  if (action === 'material-plan') return JSON.stringify(materialPlanPayload(form || {}));
   if (action === 'node-start') return JSON.stringify([form?.nodeStartDate]);
   if (action === 'deliver') return JSON.stringify([form?.date, form?.recipient, form?.note, form?.file?.path]);
   if (action === 'settle') return JSON.stringify([form?.date, form?.note, form?.file?.path]);
   if (action === 'archive') return '{}';
   const FP_LINES = {
     'material-adjust': l => ({ id: l.id, adjust: l.adjust }),
-    'material-terms': l => ({ id: l.id, supplyId: l.supplyId, supplier: l.supplier, unitPrice: l.unitPrice, freight: l.freight, expectedArrivalDate: l.expectedArrivalDate }),
-    'material-plan': l => ({ name: l.name, spec: l.spec, unit: l.unit, quantity: l.quantity })
+    'material-terms': l => ({ id: l.id, supplyId: l.supplyId, supplier: l.supplier, unitPrice: l.unitPrice, freight: l.freight, expectedArrivalDate: l.expectedArrivalDate })
   };
   const FP_NODES = n => ({ nodeIndex: n.nodeIndex ?? n.index, name: n.name, startDate: n.start, endDate: n.end });
   return JSON.stringify(form || {}, (k, v) => {
@@ -388,14 +389,23 @@ function idemFingerprint(action, form) {
     if (k === 'lines') {
       const project = FP_LINES[action];
       if (!project) return undefined; // 其余 action 的 lines 为服务端回流行（余量统计）——不入指纹
-      // R7 P2：与提交端同一有效行过滤（material-plan 提交时丢弃空名称行）——提交后响应丢失、
-      // 用户补点空行未填再重试，请求正文不变，指纹须同样稳定
-      return { rows: (v || []).map(project).filter(r => (r.name != null && String(r.name).trim() !== '') || r.id != null || r.adjust != null) };
+       return { rows: (v || []).map(project).filter(r => r.id != null || r.adjust != null) };
     }
     // 计划表仅 plan 动作入指纹（内部键改名 ns——避免 replacer 对返回值内同名键递归命中自身死循环）
     if (k === 'nodes') return action === 'plan' ? { ns: (v || []).map(FP_NODES) } : undefined;
     return v;
   });
+}
+
+function materialPlanPayload(form, node) {
+  const lines = (form.lines || []).filter(line => String(line.name || '').trim());
+  const usageAreas = [...new Set([...(form.usageAreas || []), form.customUsageArea]
+    .map(area => String(area || '').trim()).filter(Boolean))];
+  return {
+    nodeId: form.nodeId || node?.id, due: form.due, note: String(form.note || '').trim(),
+    lines: lines.map(line => ({ name: line.name, spec: line.spec || '', unit: String(line.unit || '').trim(), quantity: Number(line.quantity) })),
+    ...(usageAreas.length ? { usageAreas } : {})
+  };
 }
 
 /**
@@ -488,13 +498,8 @@ async function perform(action, id, form, node, key, batchExpected) {
       if (!f.stage) throw new Error('请选择付款节点');
       return api.collections.dunning(id, ({start:'SIGN_AFTER',base:'BASE_DONE',topping:'CAP_DONE'})[f.stage] || f.stage,
         f.promiseDate || null, String(f.note || '').trim(), key);
-    case 'material-plan': {
-      const lines = (f.lines || []).filter(l => String(l.name || '').trim());
-      return api.materials.submit(id, {
-        nodeId: f.nodeId || (node && node.id), due: f.due, note: String(f.note || '').trim(),
-        lines: lines.map(l => ({ name: l.name, spec: l.spec || '', unit: l.unit, quantity: Number(l.quantity) }))
-      }, key);
-    }
+    case 'material-plan':
+      return api.materials.submit(id, materialPlanPayload(f, node), key);
     case 'material-terms': {
       const sessionAlive = http.sessionGuard(), postId = String(http.currentPostId());
       const credential = http.token(), tenantId = String(http.tenantId());
@@ -711,6 +716,7 @@ function recordView(bundle, ctx) {
       date: form.date || today, note: '', file: null, files: [],
       nodeId: (view==='materials' && !opts.nodeId ? materialNodes[0] : node)?.id, nodes: nodes.map(n => ({ ...n })),
       lines: [{ name: '', spec: '', quantity: '', unit: '包' }], due: form.due || today,
+      ...(view==='materials'?{usageAreas:[],usageAreaChecked:{},customUsageArea:''}:{}),
       stage, transaction: '', amount: '', total: '', first: '', receiver: '', recipient: '',
       adjustReason: '', correctId: '', correctActual: '', correctReason: '',
       siteId: '', siteNote: '', siteFile: null, siteReason: '',
