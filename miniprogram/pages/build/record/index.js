@@ -117,6 +117,10 @@ Page({
  },
  pickEngineer(e){const s=this.data.engineers[Number(e.detail.value)];if(s)this.setData({'form.engineerId':s.id,engineerIndex:Number(e.detail.value)});},
  pickNode(e){if(this.nodeId||this.data.routeNotice)return;const nodeIndex=Number(e.detail.value),n=(this.data.materialNodes||this.data.p.plan.nodes)[nodeIndex];if(n)this.setData({'form.nodeId':n.id,nodeIndex});},
+  toggleMaterialPlan(){
+   if(this.data.view!=='materials'||!this.data.canAddMaterial||this.data.busy)return;
+   this.setData({'expanded.materialPlan':!this.data.expanded.materialPlan,error:''});
+  },
  pickTemplate(e){const i=Number(e.detail.value);if(this.data.templates[i])this.setData({templateIndex:i,selectedTemplateId:this.data.templates[i].id});},
  applyTemplate(e){try{const nodes=R.applyTemplate(this.data.p,this.data.templates[this.data.templateIndex]);this.setData({'form.nodes':nodes,error:''});wx.showToast({title:'已恢复标准节点清单，请逐项填写日期',icon:'none',duration:2500});}catch(err){this.fail(err.message);}},
  importPlan(){wx.chooseMessageFile({count:1,type:'file',extension:['xlsx'],success:r=>{try{const f=r.tempFiles[0];if(!f)return;if(Number(f.size)>SI.MAX_FILE_BYTES)return this.fail('进度表文件不能超过2MB');const res=SI.importNodes(wx.getFileSystemManager().readFileSync(f.path));this.setData({'form.nodes':res.nodes,error:''});wx.showToast({title:res.notice||'已导入'+res.nodes.length+'个节点，请核对日期',icon:'none',duration:2500});}catch(err){this.fail(err.message);}},fail:e=>{if(!/cancel/i.test(String(e&&e.errMsg||'')))this.fail('选择进度表失败，请重试');}});},
@@ -336,6 +340,8 @@ Page({
       data.closureLedger=ledgerRole;
     }
     if(view==='materials'){
+       const {city,area,floors}=data.p;
+       data.materialProjectMeta=[city,area&&area+'㎡',floors&&floors+'层'].filter(Boolean).join(' · ');
       data.plans=data.plans.map(plan=>({...plan,lines:plan.lines.filter(line=>!line.cancelled).map(line=>({
         ...line,...MaterialFlow.materialLine(id,plan.id,line)
       }))}));
@@ -457,6 +463,7 @@ Page({
     delete this.__idemKeys[idemId]; // 成功后释放；失败保留，同目标同内容重试复用同键（指纹匹配时）
     wx.showToast({title:result&&result.stageStatus==='PENDING_CONFIRMATION'?'已提交，待财务核实':'已在线保存',icon:result&&result.stageStatus==='PENDING_CONFIRMATION'?'none':'success'});
     if(action==='camera-save')this.setData({cameraFormOpen:false,playbackUrl:'',playingCameraId:''});
+    if(action==='material-plan')this.setData({'expanded.materialPlan':false});
     await this.refreshOnline(true);
    }catch(e){if(!alive())return;
     const blockers=Closeout.serverBlockers(e,id);

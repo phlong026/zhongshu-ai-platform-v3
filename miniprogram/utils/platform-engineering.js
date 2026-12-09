@@ -491,7 +491,7 @@ async function perform(action, id, form, node, key, batchExpected) {
     case 'material-plan': {
       const lines = (f.lines || []).filter(l => String(l.name || '').trim());
       return api.materials.submit(id, {
-        nodeId: f.nodeId || (node && node.id), due: f.due,
+        nodeId: f.nodeId || (node && node.id), due: f.due, note: String(f.note || '').trim(),
         lines: lines.map(l => ({ name: l.name, spec: l.spec || '', unit: l.unit, quantity: Number(l.quantity) }))
       }, key);
     }
@@ -799,10 +799,10 @@ function recordView(bundle, ctx) {
   } else if (view === 'project') {
     if (own && !delivery && !archived) actions = [{ action: 'plan', label: '保存施工计划' }];
   } else if (view === 'materials') {
-    if (own && !delivery && (!opts.nodeId || (node && node.status !== '已完成'))) {
+    const hasEligibleNode = opts.nodeId ? materialNodes.some(n => n.id === String(opts.nodeId)) : materialNodes.length > 0;
+    if (effectiveOwn && !delivery && hasEligibleNode) {
       fields = [viewField('due', '需到场日期', 'date'), viewField('note', '材料说明（选填）', 'textarea')];
       actions = [{ action: 'material-plan', label: '提交材料计划' }];
-      if (!materialNodes.length && !opts.nodeId) actions = [];
     }
   } else if (view === 'material' && plan) {
     form.planId = plan.id;
