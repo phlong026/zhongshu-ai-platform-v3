@@ -300,13 +300,13 @@ Page({
     // 费用视图并行预拉清单（失败不阻断详情渲染，清单区显示空）
     const expenseId=view==='expenses'&&String(this.entry?.expenseId||''), receiptId=view==='payments'&&String(this.entry?.receiptId||'');
     const expensePull=this.data.view==='expenses'
-      ? require('../../../api/franchise/engineering').materials.expenseList(this.id).catch(error=>{if(expenseId)throw error;return null;})
+      ? require('../../../api/franchise/engineering').materials.expenseList(this.id)
       : null;
     const api=require('../../../api/franchise/engineering');
     const cameraPull=view==='cameras'?api.cameras.list(id).then(rows=>({rows})).catch(e=>({rows:[],error:P.errorText(e)})):Promise.resolve({rows:[]});
     const handlersPull=view==='delay'?api.progress.handlers(id):Promise.resolve([]);
-    const [bundle,cameraData,handlers,payment]=await Promise.all([P.loadProject(this.id,!['material','materials'].includes(view)),cameraPull,handlersPull,Payments.read(this.id,view)]);
-    const expenses=expensePull?await expensePull:null;
+    const [bundle,cameraData,handlers,payment,expenses]=await Promise.all([
+      P.loadProject(this.id,!['material','materials'].includes(view)),cameraPull,handlersPull,Payments.read(this.id,view),expensePull]);
     if(!alive())return;
     if(!bundle.detail || String(bundle.detail.id)!==String(id))throw Error('当前工程不存在或无权查看');
     // 读取由后端按请求岗位授权。缓存岗位只用于已有操作入口。
@@ -351,11 +351,22 @@ Page({
       cameras:cameraData.rows,cameraError:cameraData.error||'',handlers,
       today:require('../../../utils/account').localDate(),
       writeRole,
+      expenseWrite:!routeReadOnly&&apiPost?.orgType==='store'&&['finance','finance-lead'].includes(apiRole)
+        &&(!Array.isArray(apiPost.permissions)||apiPost.permissions.includes('franchise:fin:register')),
       financeRole:O.has(apiRole,'finance')&&granted('collect')&&(view!=='collection'||(!archived&&!routeReadOnly&&apiPost.orgType==='store')),
       termsRole:!routeReadOnly&&!archived&&granted('terms')&&apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||['boss','owner'].includes(apiRole)),
       expenses:expenses||undefined,expenseMode:this.data.expenseMode||'register'}); // 856 write 口径（后端另校验负责人本人）+collect 岗（批次#36）
+    if(Array.isArray(expenses)&&!expenseId){
+      const active=expenses.filter(row=>row.status==='REGISTERED');
+      const money=require('../../../utils/money').money;
+      const total=rows=>money(rows.reduce((sum,row)=>sum+Number(row.amountCents),0));
+      data.expenseSummary={registered:total(active),unlinked:total(active.filter(row=>!row.hasPayable&&!row.payableId))};
+    }else data.expenseSummary=null;
     const ledgerRole=apiPost?.orgType==='store'&&['boss','owner','finance','finance-lead'].includes(apiRole);
     data.materialFinanceVisible=ledgerRole;
+    data.projectLedgerUrl=(ledgerRole||apiPost?.orgType==='store'&&engineering&&!!userId&&String(managerUserId)===String(userId))
+      ? '/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)) : '';
+    data.expenseFinanceUrl=['finance','finance-lead'].includes(apiRole) ? data.projectLedgerUrl+'&readOnly=1&section=payables&fromLedger=1' : '';
     if(view==='materials'||view==='material')data.materialBuckets=MaterialFlow.materialPlanBuckets(data.plans);
     if(view==='material'){
       MaterialFlow.apply(data,bundle);
@@ -680,7 +691,7 @@ Page({
  acceptsWrite(action,form,node,control){
   const views={prepare:['prepare'],project:['plan'],start:['start'],funding:[],node:['node-start','node','site','node-correct','node-reopen','site-correct'],delay:['delay'],materials:['material-plan'],
     material:['arrival','material-adjust','material-terms','material-followup','arrival-correct'],collection:['collect','declare','dunning'],
-    closure:['deliver','settle','archive']};
+    closure:['deliver','settle','archive'],expenses:['expense-register','expense-terms','expense-revise','expense-cancel']};
   if(views[this.data.view]&&!views[this.data.view].includes(action))return false;
   const required=Object.keys(views).find(view=>views[view].includes(action));
   if(!required)return true;
@@ -729,8 +740,20 @@ Page({
   const i=Number(e.detail.value),p=(this.data.purposes||[])[i];
   if(p)this.setData({'form.purposeCode':p.code,purposeLabel:p.label,purposeIndex:i});
  },
- expenseMode(e){if(this.__expenseSave)return; // 费用四模式切换（register 默认/terms 挂应付/revise 修订/cancel 取消——行内选定目标后重建 fields）
-  const d=e.currentTarget.dataset,mode=d.mode||'register',row=(this.data.expenseRows||[]).find(r=>r.id===d.id);
+ expensePayable(e){
+  if(this.__expenseSave||this.data.busy||this.data.view!=='expenses'||!this.data.expenseFinanceUrl
+      ||this.__recordScope!==this.recordScope())return;
+  const row=this.data.expenseRows.find(item=>item.id===String(e.currentTarget.dataset.id));
+  if(!row?.payableId)return;
+  Nav.open('/pages/admin/finance-desk/index?view=flows&tab=payables&homePayable='
+    +encodeURIComponent(row.payableId)+'&projectId='+encodeURIComponent(String(this.id)));
+ },
+ expenseMode(e){
+  if(this.__expenseSave||this.data.busy||this.data.view!=='expenses')return;
+  const {id,mode='register'}=e.currentTarget.dataset;
+  const row=(this.data.expenseRows||[]).find(item=>item.id===id);
+  const permission={terms:'canTerms',revise:'canRevise',cancel:'canCancel'}[mode];
+  if(mode==='register' ? !this.data.own && this.data.expenseMode==='register' : !permission||!row?.[permission]) return;
   this.setData({expenseMode:mode,error:'','form.expenseId':row?row.id:'','form.expenseName':row?row.name:'',
    'form.supplier':'','form.basis':'','form.newAmount':'','form.note':'','form.cancelReason':''});
   this.refreshOnline(false); // 不重置 form（保留目标 expenseId），仅按新 mode 重建 fields/actions
@@ -741,20 +764,13 @@ Page({
   if(this.__recordScope!==undefined&&this.__recordScope!==this.recordScope()){this.onShow();return;}
   const d=e.detail&&e.detail.item||e.currentTarget.dataset;if(d.url)Nav.open(d.url);
  },
- operating(e){
-  const p=this.data.p;
-  if(P.online()){
-   const http=require('../../../api/http'),alive=http.sessionGuard(),postId=String(http.currentPostId()),post=require('../../../api/auth').currentApiPost();
-   const identity=postId+':'+http.sessionGeneration();
-   if(!alive()||this.__disposed||this.__inactive||this.__identity!==identity||!p||String(p.id)!==String(this.id)||String(p.projectId)!==String(this.id))
-    return this.fail('项目或身份已更新，请刷新后重新进入项目账');
-   // .3 原付款入口保留工程归属；B 使用已有项目账，不进入丢失项目上下文的老板首页。
-   if(post?.orgType==='store'&&['boss','owner','finance','finance-lead'].includes(post.roleCode))
-    return Nav.open('/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)));
-   if(['engineer','engineer-lead'].includes(post?.roleCode))
-    return Nav.open('/pages/build/record/index?id='+encodeURIComponent(String(this.id))+'&view='+(e.currentTarget.dataset.view==='payables'?'materials':'settlement'));
-  }
-  Nav.open('/pages/admin/home/index?view=operating&id='+encodeURIComponent(p.projectId)+((this.data.view==='funding'||this.data.view==='node')&&this.data.node?'&nodeId='+encodeURIComponent(this.data.node.id):''));
+ openProjectLedger(){
+  const http=require('../../../api/http'), post=require('../../../api/auth').currentApiPost();
+  const identity=String(http.currentPostId())+':'+http.sessionGeneration(), project=this.data.p;
+  if(this.__disposed||this.__inactive||this.__identity!==identity||!project
+     ||String(project.id)!==String(this.id)||String(project.projectId)!==String(this.id))
+   return this.fail('项目或身份已更新，请刷新后重新进入项目账本');
+  if(post?.orgType==='store'&&this.data.projectLedgerUrl)Nav.open(this.data.projectLedgerUrl);
  },
  pickDelayOwner(e){if(this.data.busy||(this.data.view==='delay'&&Delay.held(this)))return;const delayOwnerIndex=Number(e.detail.value),p=(this.data.handlers||[])[delayOwnerIndex];if(p)this.setData({'form.delayOwnerUserId':String(p.id),'form.delayOwnerName':p.name,delayOwnerIndex});},
  editCamera(e){if(!this.data.canManageCameras)return;const c=this.data.cameras.find(c=>String(c.id)===String(e.currentTarget.dataset.id));this.setData({cameraFormOpen:true,playbackUrl:'',playingCameraId:'','form.cameraId':c?.id||'','form.cameraName':c?.name||'','form.cameraLocation':c?.location||'','form.cameraUrl':'','form.cameraEnabled':c?c.enabled:true});},

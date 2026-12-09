@@ -5,7 +5,14 @@ const Finance = require('../../../utils/platform-finance');
 const LedgerValue = require('../accounting/model');
 const today = () => require('../../../utils/account').localDate();
 const yuan = cents => ((Number(cents) || 0) / 100).toFixed(2);
-const ledgerLabels = { PAYABLE: '费用', CONFIRMED_ENGINEERING_COST: '已确认工程费用（未挂应付）', PAYMENT: '付款',
+const projectLedgerPath = id => '/franchise/finance/projects/' + encodeURIComponent(id) + '/ledger';
+const managerSections = [
+  { value: 'expenses', label: '项目费用' },
+  { value: 'payments', label: '应付与付款' },
+  { value: 'cost', label: '项目成本' },
+  { value: 'profit', label: '项目毛利' }
+];
+const ledgerLabels = { PAYABLE: '应付', CONFIRMED_ENGINEERING_COST: '已确认工程费用（未挂应付）', PAYMENT: '付款',
   ADVANCE: '员工垫付', RECEIPT: '收款', REFUND: '客户退款', EXPENSE_REFUND: '支出退回公司',
   EMPLOYEE_REFUND: '垫付退回员工', RECEIVABLE: '合同应收', PENDING_RECEIPT: '待核实收款' };
 const ledgerNames = { FULL: '设计费', FIRST: '设计首款', TAIL: '设计尾款', engineering: '材料采购', engineering_expense: '工程费用' };
@@ -21,6 +28,8 @@ function projectLedgerRow(row, index, projectId) {
     ['调整差异', details.revisionDifferenceCents]].filter(([, value]) => value != null).map(([label, value]) => ({ label, amount: LedgerValue.money(value) }));
   return { ...row, id, originalExpenseId, expenseSource, engineeringAmounts, key: row.type + ':' + (id || 'unresolved-' + index), label, typeLabel: label,
     name: ledgerNames[details.name] || details.name || label, amount, amountText: amount, date, dateText: date,
+    payablePaidText: details.payablePaidCents == null ? '' : LedgerValue.money(details.payablePaidCents),
+    payableRemainingText: details.payableRemainingCents == null ? '' : LedgerValue.money(details.payableRemainingCents),
     tone: row.type === 'EMPLOYEE_REFUND' ? '' : income ? 'income' : 'expense', sign, counterparty: details.counterparty || '',
     account_name: details.accountName || '', transaction_no: details.transactionNo || '',
     voucher_file_id: LedgerValue.id(details.voucherFileId), note: details.note || '',
@@ -168,16 +177,35 @@ function attach(page, api) {
     if (this.canLoadProjectLedger && !this.canLoadProjectLedger()) return;
     if (append && this.data.ledgerProjectLoading) return;
     if (!this.id) return this.setData({ ledgerProjectError: '缺少工程项目编号' });
-    const id = String(this.id), alive = http.requestGuard('project-ledger');
+    const id = String(this.id), alive = http.requestGuard('project-ledger'), manager = this.data.projectLedgerManager;
     const pageNo = append ? (this.projectLedgerPage || 1) + 1 : 1;
-    this.setData({ ledgerProjectError: '', ledgerProjectLoading: true, ...(!append ? { bookEntryDetail: null } : {}) });
-    this.setData({ id });
+    this.setData({id, ledgerProjectError:'', ledgerProjectLoading:true, ...(!append ? {bookEntryDetail:null} : {}),
+      ...(!append && manager ? {projectLedgerSummary:[], projectLedgerEntries:[], projectLedgerTotal:0,
+        projectManagerSections:[], projectManagerCanViewExpenses:false, projectManagerCanViewPayments:false} : {})});
     try {
-      const result = await api.projectLedger(id, pageNo, 20);
-      if (!alive() || this.__disposed || String(this.id) !== id || (this.canLoadProjectLedger && !this.canLoadProjectLedger())) return;
+      const section = manager ? '' : this.data.projectLedgerSection;
+      const result = manager
+        ? await http.get(projectLedgerPath(id) + '/manager', {pageNo, pageSize:20})
+        : section ? await http.get(projectLedgerPath(id), {pageNo, pageSize:20, section})
+        : await api.projectLedger(id, pageNo, 20);
+      if (!alive() || this.__disposed || this.__financeHidden || String(this.id) !== id || (this.canLoadProjectLedger && !this.canLoadProjectLedger())) return;
       this.projectLedgerPage = pageNo;
       const s=result.summary;
       const entries = result.entries.list.map((row, index) => projectLedgerRow(row, (pageNo - 1) * 20 + index, id));
+      if (manager) {
+        const sections = result.sections || [];
+        const metrics = [['received', '净实收', s.receivedCents], ['due', '剩余应收', s.receivableCents],
+          ['payments', '剩余待付', s.payableOutstandingCents], ['cost', '已确认项目成本', s.confirmedCostCents],
+          ['profit', '当前测算毛利', s.grossProfitCents]].filter(([key]) =>
+          key === 'received' || key === 'due' || sections.includes(key)).map(([key, label, value]) =>
+          ({key, label, value: LedgerValue.money(value)}));
+        this.setData({ledgerProjectLoading:false, projectBookName:result.projectName, projectLedgerSummary:metrics,
+          projectManagerSections:sections, projectManagerCanViewExpenses:sections.includes('expenses'),
+          projectManagerCanViewPayments:sections.includes('payments'), projectBookNet:'—', projectAccountingUrl:'',
+          projectLedgerEntries:append&&sections.includes('payments') ? this.data.projectLedgerEntries.concat(entries) : entries,
+          projectLedgerTotal:result.entries.total});
+        return;
+      }
       const metrics = [
         {key:'received',label:'累计收款',value:LedgerValue.money(s.receivedCents)},
         {key:'paid',label:'累计公司付款',value:LedgerValue.money(s.paidCents)}
@@ -204,8 +232,67 @@ function attach(page, api) {
       const revoked = e.postInvalid || [401, 403, 404, 1102000018, 1103000002].includes(Number(e.code));
       this.setData({ ledgerProjectLoading: false, ledgerProjectError: e.message || e.msg || '项目账加载失败',
         ...(revoked ? { projectBookName: '', projectBookNet: '—', projectLedgerEntries: [], projectLedgerSummary: [],
-          projectLedgerTotal: 0, projectAccountingUrl: '', bookEntryDetail: null } : {}) });
+          projectLedgerTotal: 0, projectAccountingUrl: '', projectManagerSections:[], projectManagerCanViewExpenses:false, projectManagerCanViewPayments:false, projectLedgerAccess:null, bookEntryDetail: null } : {}) });
     }
+  };
+  page.projectLedgerTab = function (event) {
+    if (this.data.projectLedgerManager || !this.canLoadProjectLedger?.()) return;
+    const section = event.currentTarget.dataset.section || '';
+    if (section === this.data.projectLedgerSection || !['','payables','payments'].includes(section)) return;
+    this.setData({projectLedgerSection:section, projectLedgerEntries:[], projectLedgerTotal:0, bookEntryDetail:null});
+    this.loadProjectLedger();
+  };
+  page.openLedgerBusiness = function (event) {
+    if (this.__financeHidden || this.data.ledgerProjectError || !this.canLoadProjectLedger?.()) return;
+    const view = event.currentTarget.dataset.view;
+    if (!['payments', 'materials', 'expenses'].includes(view)) return;
+    if (view === 'expenses' && this.data.projectLedgerManager && !this.data.projectManagerSections?.includes('expenses')) return;
+    require('../../../utils/page-navigation').open('/pages/build/record/index?id=' + encodeURIComponent(String(this.id)) + '&view=' + view);
+  };
+  page.openLedgerPayable = function () {
+    const entry = this.data.bookEntryDetail;
+    if (!this.data.projectLedgerFinance || this.__financeHidden || this.data.ledgerProjectError || !this.canLoadProjectLedger?.()
+        || entry?.type !== 'PAYABLE' || !entry.id) return;
+    require('../../../utils/page-navigation').open('/pages/admin/finance-desk/index?view=flows&tab=payables&homePayable='
+      + encodeURIComponent(entry.id) + '&projectId=' + encodeURIComponent(String(this.id)));
+  };
+  page.openManagerAccess = async function () {
+    if (!this.data.projectLedgerOwner || !this.canLoadProjectLedger?.() || this.data.projectAccessBusy) return;
+    const id = String(this.id), alive = http.requestGuard('project-ledger-access');
+    this.setData({projectAccessBusy:true, projectAccessError:''});
+    try {
+      const access = await http.get(projectLedgerPath(id) + '/manager-access');
+      if (!alive() || this.__financeHidden || !this.canLoadProjectLedger?.()) return;
+      if (!access.managerUserId) throw Error('请先为本项目指定负责人');
+      this.setData({projectLedgerAccess:{...access, options:managerSections.map(option =>
+        ({...option, checked:access.sections.includes(option.value)}))}});
+    } catch (e) {
+      if (alive() && this.canLoadProjectLedger?.()) this.setData({projectAccessError:e.message || '权限读取失败'});
+    } finally {
+      if (alive() && this.canLoadProjectLedger?.()) this.setData({projectAccessBusy:false});
+    }
+  };
+  page.changeManagerAccess = function (event) {
+    if (this.data.projectLedgerAccess && !this.data.projectAccessBusy) this.setData({'projectLedgerAccess.sections':event.detail.value});
+  };
+  page.saveManagerAccess = async function () {
+    const access = this.data.projectLedgerAccess, id = String(this.id);
+    if (!access || !this.data.projectLedgerOwner || !this.canLoadProjectLedger?.() || this.data.projectAccessBusy) return;
+    const alive = http.requestGuard('project-ledger-access');
+    this.setData({projectAccessBusy:true, projectAccessError:''});
+    try {
+      await http.put(projectLedgerPath(id) + '/manager-access', {managerUserId:access.managerUserId, sections:access.sections});
+      if (!alive() || this.__financeHidden || !this.canLoadProjectLedger?.()) return;
+      this.setData({projectLedgerAccess:null});
+      wx.showToast({title:'查看权限已保存', icon:'success'});
+    } catch (e) {
+      if (alive() && this.canLoadProjectLedger?.()) this.setData({projectAccessError:e.message || '权限保存失败'});
+    } finally {
+      if (alive() && this.canLoadProjectLedger?.()) this.setData({projectAccessBusy:false});
+    }
+  };
+  page.cancelManagerAccess = function () {
+    if (!this.data.projectAccessBusy) this.setData({projectLedgerAccess:null, projectAccessError:''});
   };
   page.moreProjectLedger = function () { if ((this.data.projectLedgerEntries || []).length < this.data.projectLedgerTotal) this.loadProjectLedger(true); };
   page.openProjectLedgerEntry = function (event) {
@@ -214,7 +301,7 @@ function attach(page, api) {
     if (row?.id) this.setData({ bookEntryDetail: row });
   };
   page.openProjectLedgerSource = function (event) {
-    if (!this.data.projectLedgerReadOnly || this.__financeHidden || this.data.ledgerProjectError || !this.canLoadProjectLedger?.()) return;
+    if (!this.data.projectLedgerReadOnly || this.data.projectLedgerManager || this.__financeHidden || this.data.ledgerProjectError || !this.canLoadProjectLedger?.()) return;
     const url = event.currentTarget.dataset.action === 'accounting' ? this.data.projectAccountingUrl : this.data.bookEntryDetail?.expenseSource;
     if (url) require('../../../utils/page-navigation').open(url);
   };
@@ -222,7 +309,7 @@ function attach(page, api) {
   page.closeBookEntry = function () { this.setData({ bookEntryDetail: null }); };
   page.openBookVoucher = async function () {
     const entry = this.data.bookEntryDetail;
-    const alive = () => this.data.projectLedgerReadOnly && !this.__financeHidden && !this.data.ledgerProjectError
+    const alive = () => this.data.projectLedgerReadOnly && !this.data.projectLedgerManager && !this.__financeHidden && !this.data.ledgerProjectError
       && this.canLoadProjectLedger?.() && this.data.bookEntryDetail === entry
       && (this.data.projectLedgerEntries || []).some(row => row.key === entry?.key && row.voucher_file_id === entry.voucher_file_id);
     if (!entry?.voucher_file_id || !alive()) return;
