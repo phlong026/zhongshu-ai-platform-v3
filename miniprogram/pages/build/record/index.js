@@ -24,6 +24,13 @@ const materialAreaOptions=['基础','地下室','主体一层','主体二层','�
 const materialUnits=['包','袋','件','个','块','片','根','张','卷','套','箱','桶','米','平方米','立方米','千克','吨','升','自定义单位'];
 const titles={cameras:'工地实景',delay:'进度偏差处理',overview:'工程项目',prepare:'开工准备',start:'正式开工记录',collection:'工程收款',project:'项目与施工计划',materials:'材料计划',material:'材料计划详情',node:'施工节点记录',funding:'节点资金计划',payments:'项目款项',expenses:'项目费用',documents:'项目资料',closure:'交付、结算与归档'};
 const field=(key,label,type='text')=>({key,label,type});
+function planDateError(node){
+ if(node.status==='已完成'||(!node.start&&!node.end))return '';
+ if(!node.start||!node.end)return '请补齐开始日期和结束日期';
+ if(node.end<node.start)return '结束日期 '+node.end+' 早于开始日期 '+node.start;
+ if(node.milestone==='start'&&node.start!==node.end)return '计划开工的开始和结束日期须为同一天';
+ return '';
+}
 function planSummary(nodes){
  const active=nodes.map((node,index)=>({node,index})).filter(row=>row.node.active!==false);
  const starts=active.filter(row=>row.node.milestone==='start');
@@ -31,7 +38,7 @@ function planSummary(nodes){
  const other=active.filter(row=>row.index!==planStartIndex);
  return {
   planStartIndex,planTotal:active.length,planPreviewLast:other[2]?.index??nodes.length-1,
-  planHasMore:other.length>3,planScheduled:active.filter(({node})=>node.start&&node.end).length
+  planHasMore:other.length>3,planScheduled:active.filter(({node})=>node.start&&node.end&&!planDateError(node)).length
  };
 }
 Page({
@@ -130,6 +137,10 @@ Page({
     nodes[index]={...node,[key]:e.detail.value};
     if(key==='start'&&node.milestone==='start')nodes[index].end=e.detail.value;
     patch.planScheduled=planSummary(nodes).planScheduled;
+    if(key==='start'||key==='end'){
+     const message=planDateError(nodes[index]);
+     patch.planDateIssue=message?{id:node.id,message}:null;
+    }
    }
    this.setData(patch);
  },
@@ -173,7 +184,7 @@ Page({
      const bytes=wx.getFileSystemManager().readFileSync(file.path);
      const result=project?SI.importProjectDates(bytes,this.data.form.nodes):SI.importNodes(bytes);
      const patch={'form.nodes':result.nodes,error:''};
-     if(project)Object.assign(patch,planSummary(result.nodes),{'expanded.plan':true});
+     if(project)Object.assign(patch,planSummary(result.nodes),{'expanded.plan':true,planDateIssue:null});
      this.setData(patch);
      wx.showToast({title:result.notice||'已导入'+(result.count??result.nodes.length)+'个节点，请核对日期',icon:'none',duration:2500});
     }catch(error){this.fail(error.message||'读取进度表失败，请重试');}
@@ -451,6 +462,7 @@ Page({
     if(view==='project'){
       Object.assign(data,planSummary(data.form.nodes));
       data.planEditable=data.actions.some(action=>action.action==='plan');
+      data.planDateIssue=null;
     }
     this.__writeTarget={...selected,project:id,scope,view,readOnly:routeReadOnly};
     data.writeObject=String(selected.installmentId||selected.supplyId||selected.materialId||selected.planId||selected.nodeId||'');
@@ -504,6 +516,23 @@ Page({
    if(this.data.view==='closure'){
     const error=Closeout.validate(action,f||this.data.form,this.data.p,require('../../../utils/account').localDate());
     if(error)return this.fail(error);
+   }
+   if(action==='plan'){
+    const nodes=(f||this.data.form).nodes||[];
+    const invalid=nodes.find(row=>row.active!==false&&planDateError(row));
+    if(invalid){
+     const message=planDateError(invalid);
+     const start=invalid.milestone==='start';
+     this.setData({
+      planDateIssue:{id:invalid.id,message},
+      planEditorId:start?'':invalid.id,
+      'expanded.plan':true,
+      error:'「'+invalid.name+'」'+message
+     },()=>wx.pageScrollTo?.({
+      selector:start?'#plan-start-date':'#plan-node-'+invalid.id,offsetTop:-120,duration:200
+     }));
+     return;
+    }
    }
    if(action==='start')return StartRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form);
   const originalWriteScope=typeof SiteRecord.writeScope==="function"&&SiteRecord.writeScope(this,require('../../../api/http'),node||this.data.node);

@@ -854,3 +854,41 @@ test('材料与款项直达返回保留工程，工程和财务权限不混用',
   engineerPage.onShow();await flush();
   assert.equal(engineerPage.data.finance,false);assert.equal(engineerPage.data.canTerms,false);
 });
+
+test('排期保存定位倒置日期，修正后可保留并行和待排期节点',async()=>{
+  const f=await fixture();
+  f.detail={...project,nodes:[
+    {id:'801',nodeIndex:1,name:'正式开工',milestone:'START',status:'PENDING',startDate:'2026-12-09',endDate:'2026-12-09'},
+    {id:'802',nodeIndex:2,name:'基础工程',status:'PENDING',startDate:'2026-12-09',endDate:'2026-12-27'},
+    {id:'803',nodeIndex:3,name:'外墙包柱、内外粉',status:'PENDING',startDate:'2027-03-06',endDate:'2027-03-23'},
+    {id:'804',nodeIndex:4,name:'封顶验收',milestone:'TOPPING',status:'PENDING',startDate:'2027-03-01',endDate:'2027-03-01'},
+    {id:'805',nodeIndex:5,name:'门窗安装',status:'PENDING',startDate:'2027-03-17',endDate:'2027-03-12'},
+    {id:'806',nodeIndex:6,name:'竣工验收',status:'PENDING'}
+  ]};
+  const screen=await f.open(Hub.url(id,'project'));
+  const page=current(),save=await screen.$('button[data-action="plan"]');
+  assert.ok(save);
+  assert.equal(page.data.planScheduled,4);
+  assert.equal(await screen.$('[id="plan-node-805"]'),null);
+  await save.tap();
+  assert.equal(f.writes.length,0);
+  assert.equal(page.data.planEditorId,'805');
+  assert.equal(page.data.expanded.plan,true);
+  const row=await screen.$('[id="plan-node-805"]');
+  assert.ok(row);
+  assert.match(await row.text(),/结束日期 2027-03-12 早于开始日期 2027-03-17/);
+  assert.match(page.data.error,/「门窗安装」/);
+  const index=page.data.form.nodes.findIndex(node=>node.id==='805');
+  assert.equal(page.data.form.nodes[index].start,'2027-03-17');
+  assert.equal(page.data.form.nodes[index].end,'2027-03-12');
+  page.nodeInput({currentTarget:{dataset:{index,key:'end'}},detail:{value:'2027-03-20'}});
+  assert.equal(page.data.planDateIssue,null);
+  assert.equal(page.data.planScheduled,5);
+  await save.tap();await flush();
+  assert.equal(f.writes.length,1);
+  assert.match(f.writes[0].path,/\/plan$/);
+  const {nodes}=f.writes[0].body;
+  assert.equal(nodes.find(node=>node.name==='门窗安装').endDate,'2027-03-20');
+  assert.equal(nodes.find(node=>node.name==='外墙包柱、内外粉').endDate,'2027-03-23');
+  assert.equal(nodes.find(node=>node.name==='竣工验收').endDate,'');
+});
