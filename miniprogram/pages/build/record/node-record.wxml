@@ -69,9 +69,14 @@
     <view class="eng-grow"><text>材料计划</text><text class="eng-muted">{{nodePlans.length?'共 '+nodePlans.length+' 份':'暂无材料计划'}}</text></view>
     <image class="eng-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
    </button>
-   <button class="eng-row" data-url="{{nodeFundingUrl}}" bindtap="go">
+   <button wx:if="{{materialFinanceVisible}}" class="eng-row" data-url="{{nodeFundingUrl}}" bindtap="go">
     <image class="node-icon" src="/pages/engineering/assets/tasks.png" mode="aspectFit"/>
     <view class="eng-grow"><text>资金计划</text><text class="eng-muted">材料待付 {{nodeMoney.remainingText}}{{!nodeMoney.known?' · 含未定价材料':''}}</text></view>
+    <image class="eng-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+   </button>
+   <button wx:elif="{{projectLedgerUrl}}" class="eng-row" bindtap="openProjectLedger">
+    <image class="node-icon" src="/pages/engineering/assets/tasks.png" mode="aspectFit"/>
+    <text class="eng-grow">项目账本</text>
     <image class="eng-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
    </button>
   </view>
