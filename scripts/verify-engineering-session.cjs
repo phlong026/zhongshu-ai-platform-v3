@@ -121,6 +121,8 @@ function expenseSaveFixture(perform){
  const p=f.page;let reloads=0;
  p.id='original-project';p.data.view='expenses';p.refresh=()=>{};
  p.onShow();p.refreshOnline=async reset=>{assert.equal(reset,true);reloads++;};
+ p.data.p={id:p.id};p.data.actions=[{action:'expense-register'}];
+ p.__writeTarget={scope:p.recordScope(),view:'expenses',project:p.id,readOnly:false};
  p.data.form={expenseName:'卸货费',expenseAmount:'200',purposeCode:'OTHER',note:'今天。'};
  p.setData=function(patch){for(const [key,value] of Object.entries(patch)){
   if(key.startsWith('form.'))this.data.form[key.slice(5)]=value;else this.data[key]=value;
@@ -269,7 +271,7 @@ test('archived projects expose only original expense terms, with no construction
   {expenseId:'cancelled',name:'已取消',status:'CANCELLED',payableId:'',canCompleteTerms:false},
   {expenseId:'late',name:'异常晚建',status:'REGISTERED',payableId:'',canCompleteTerms:false},
   {expenseId:'linked',name:'原应付已存在',status:'REGISTERED',payableId:'old-payable',canCompleteTerms:false}];
- const opts={view:'expenses',userId:'engineer',writeRole:true,expenses,initialized:true,form:{expenseId},expenseMode:'register'};
+ const opts={view:'expenses',userId:'finance',expenseWrite:true,expenses,initialized:true,form:{expenseId},expenseMode:'register'};
  const view=options=>P.recordView(bundle,{...opts,...options});
  const data=view();
  assert.equal(data.actions.length,0);
@@ -286,8 +288,8 @@ test('archived projects expose only original expense terms, with no construction
  assert.deepEqual(rendered(selected).filter(n=>n.tag==='input').map(n=>n.attrs['data-key']),['supplier','basis']);
  for(const id of ['cancelled','late','linked','missing']) assert.equal(view({expenseMode:'terms',form:{expenseId:id}}).actions.length,0);
  for(const mode of ['register','revise','cancel']) assert.equal(view({expenseMode:mode}).actions.length,0);
- assert.equal(view({writeRole:false,expenseMode:'terms'}).actions.length,0);
- assert.equal(view({userId:'other-engineer',expenseMode:'terms'}).actions.length,0);
+ assert.equal(view({expenseWrite:false,expenseMode:'terms'}).actions.length,0);
+ assert.equal(view({userId:'engineer',writeRole:true,expenseWrite:false,expenseMode:'terms'}).actions.length,0);
  assert.equal(view({expenses:expenses.map(row=>({...row,canCompleteTerms:undefined})),expenseMode:'terms'}).actions.length,0,'an older backend must not advertise the new archived operation');
 });
 
@@ -300,7 +302,7 @@ test('original expense terms use the existing exact expense and preserve active-
   assert.deepEqual(calls,[['9007199254740993',{supplier:'原收款方',basis:'原凭据'},'same-key']]);
  }finally{P.api.materials.expenseTerms=original;}
  const bundle={detail:{id:'original-project',managerUserId:'engineer',status:'IN_PROGRESS',nodes:[],closure:{}},collections:{stages:[]},materials:{plans:[]},settle:{},followups:[]};
- const options={view:'expenses',userId:'engineer',writeRole:true,initialized:true,form:{expenseId:'old'},expenses:[{expenseId:'old',status:'REGISTERED',payableId:''}]};
+ const options={view:'expenses',userId:'finance',expenseWrite:true,initialized:true,form:{expenseId:'old'},expenses:[{expenseId:'old',status:'REGISTERED',payableId:''}]};
  for(const mode of ['register','terms','revise','cancel'])assert.deepEqual(P.recordView(bundle,{...options,expenseMode:mode}).actions.map(row=>row.action),['expense-'+mode]);
 });
 

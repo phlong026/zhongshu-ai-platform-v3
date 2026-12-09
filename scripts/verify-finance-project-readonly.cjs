@@ -18,8 +18,8 @@ test('late ledger response from the previous identity never refills a cleared pa
 test('finance and lead retain full finance and project loading',async()=>{for(const role of ['finance','finance-lead']){const h=harness(role);await h.show();assert.equal(h.page.data.projectLedgerReadOnly,false);for(const kind of ['receipts','payments','refunds','designFees','bookLedger','todos'])assert.ok(h.calls.some(c=>c[0]===kind),kind);assert.equal(typeof h.page.openRegister,'function');}});
 test('project write actions are guarded by the read-only parent, and no raw source references appear in ledger rows',()=>{
  const xml=fs.readFileSync(path.join(dir,'project-books.wxml'),'utf8');
- assert.ok(xml.includes('wx:if="{{!projectLedgerReadOnly&&!ledgerProjectError}}"'));
- for(const view of ['collection','materials','expenses'])assert.ok(xml.includes('&view='+view));
+ assert.ok(xml.includes('bookEntryReadOnly:true'));
+ for(const view of ['payments','materials','expenses'])assert.ok(xml.includes('data-view="'+view+'" bindtap="openLedgerBusiness"'));
  assert.ok(!xml.includes('item.sourceRef'));assert.ok(!xml.includes('item.source_ref'));
 });
 
@@ -49,7 +49,8 @@ function ledgerFixture() {
  ];
  return { projectName: '甲工程', summary: { receivedCents: 100000, paidCents: 86000, refundedCents: 0, expenseRefundedCents: 0, receivableCents: 100000, payableCents: 86000 }, entries: { total: rows.length, list: rows.map(row => ({ id: Number(recordId), recordId, amountCents: 1000, occurredOn: '2026-11-28', sourceRef: 'private-source-ref', ...row })) } };
 }
-async function realLedger(role = 'boss', response = ledgerFixture()) {
+async function realLedger(role = 'boss', response = ledgerFixture(), id = projectId) {
+ const currentLedgerRoute = '/franchise/finance/projects/' + id + '/ledger';
  const runtime = await connect({ lifecycles: true });
  const env = { runtime, requests: [], downloads: [], opened: [], handler: () => undefined };
  const post = { postId: '42', userId: '701', tenantId: '1', orgId: '31', roleCode: role, orgType: 'store', orgName: '甲公司' };
@@ -58,7 +59,7 @@ async function realLedger(role = 'boss', response = ledgerFixture()) {
  wx.request = request => {
   const route = new URL(request.url).pathname.replace('/admin-api', ''); env.requests.push({ route, request });
   if (env.handler(route, request)) return {};
-  const data = route === ledgerRoute ? response : route.endsWith('/download-tickets')
+  const data = route === currentLedgerRoute || route === currentLedgerRoute + '/manager' ? response : route.endsWith('/download-tickets')
    ? { downloadUrl: '/admin-api/franchise/assets/' + voucherId + '/content?token=test-ticket' }
    : route === '/platform/posts/mine' ? [post] : [];
   setImmediate(() => respond(request, data)); return {};
@@ -69,7 +70,7 @@ async function realLedger(role = 'boss', response = ledgerFixture()) {
  wx.previewImage = options => env.opened.push(options);
  env.respond = respond;
  env.switchPost = () => { realAuth.savePosts([post, { ...post, postId: '43', orgId: '32' }]); realAuth.switchPost('43'); };
- await runtime.callWxMethod('navigateTo', { url: '/pages/admin/finance-desk/index?view=project&id=' + projectId }); await flush();
+ await runtime.callWxMethod('navigateTo', { url: '/pages/admin/finance-desk/index?view=project&id=' + id }); await flush();
  env.page = getCurrentPages().at(-1); env.ui = await runtime.currentPage();
  env.text = () => nodesText(render(path.join(dir, 'index.wxml'), env.page.data));
  return env;
@@ -148,4 +149,60 @@ test('退给员工的款保持中性，只有公司收到的钱显示入账方�
  await (await env.ui.$('button[data-key="EMPLOYEE_REFUND:' + recordId + '"]')).tap();
  assert.equal(env.page.data.bookEntryDetail.id, recordId);
  assert.equal(env.page.data.bookEntryDetail.voucher_file_id, voucherId);
+});
+
+test('项目负责人使用账本的受限接口，授权撤回后同步清空付款和成本', async () => {
+ const authorized = { projectName: '甲工程', sections: ['payments','cost','expenses'],
+  summary: {receivedCents: '100000', receivableCents: '80000', payableOutstandingCents: '20000', confirmedCostCents: '30000'},
+  entries: {total: 1, list: [{type:'PAYABLE', recordId, amountCents: 30000, details:{name:'基础劳务', payablePaidCents:'10000', payableRemainingCents:'20000'}}]} };
+ const env = await realLedger('project-manager', authorized);
+ assert.deepEqual(env.requests.filter(row=>row.route.includes('/ledger')).map(row=>row.route), [ledgerRoute + '/manager']);
+ assert.ok(env.text().includes('基础劳务'));
+ assert.ok(env.text().includes('项目费用'));
+ assert.ok(env.text().includes('已确认项目成本'));
+ assert.ok(!env.text().includes('累计项目净现金'));
+ assert.ok(!env.text().includes('负责人查看权限'));
+ assert.equal(env.page.openRegister, undefined);
+ env.handler = (route, request) => {
+  if (route !== ledgerRoute + '/manager') return false;
+  env.respond(request, {projectName:'甲工程', sections:[], summary:{receivedCents:'100000',receivableCents:'80000'},entries:{total:0,list:[]}});
+  return true;
+ };
+ await env.page.loadProjectLedger();
+ assert.ok(!env.text().includes('基础劳务'));
+ assert.ok(!env.text().includes('项目费用'));
+ assert.ok(!env.text().includes('已确认项目成本'));
+ assert.ok(env.text().includes('工程收款'));
+});
+
+const pairedLedgerFixture = process.env.PROJECT_LEDGER_PAIR_FIXTURE;
+test('同一批真实后端账本响应在小程序中正确体现项目授权和撤回', {skip: !pairedLedgerFixture}, async () => {
+ const fixture = JSON.parse(fs.readFileSync(pairedLedgerFixture, 'utf8'));
+ assert.match(fixture.backendSha,/^[a-f0-9]{40}$/);
+ const [initial, granted, revoked] = fixture.http;
+ assert.deepEqual([initial.phase, granted.phase, revoked.phase], ['default','granted','revoked']);
+ const env = await realLedger('project-manager', initial.body.data, fixture.projectId);
+ const assertRestricted = () => {
+  assert.ok(env.text().includes('工程收款'));
+  assert.ok(!env.text().includes('已确认项目成本'));
+  assert.ok(!env.text().includes('应付与付款'));
+  assert.ok(!env.text().includes('登记费用'));
+ };
+ assertRestricted();
+ for (const response of [granted, revoked]) {
+  env.handler = (route, request) => {
+   if (route !== response.path) return false;
+   env.respond(request,response.body.data);
+   return true;
+  };
+  await env.page.loadProjectLedger();
+  if (response.phase === 'granted') {
+   assert.ok(env.text().includes('已确认项目成本'));
+   assert.ok(env.text().includes('应付与付款'));
+   assert.ok(env.text().includes('待付 ¥150.00'));
+   assert.ok(!env.text().includes('private-reference'));
+   assert.equal(env.page.openRegister,undefined);
+  } else assertRestricted();
+ }
+ console.log('Paired backend '+fixture.backendSha);
 });
