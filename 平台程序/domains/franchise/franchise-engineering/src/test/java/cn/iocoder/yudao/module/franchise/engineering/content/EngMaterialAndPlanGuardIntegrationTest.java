@@ -1992,6 +1992,52 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 String.class, receipt)).isEqualTo("补件验收合格");
     }
 
+    @Test
+    void qualityResolutionCannotDoubleCountAnAlreadyFilledMaterialPlan() {
+        jdbc.update("UPDATE fr_eng_material SET quantity=10 WHERE id=?", materialId);
+        jdbc.update("UPDATE fr_eng_supply SET quantity=10 WHERE id=?", supplyId);
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        String txn = "rejected-full-" + supplyId;
+        as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                new EngMaterialService.ArrivalCommand(null, new BigDecimal("4"), new BigDecimal("4"),
+                        "REJECTED", txn, proof, null, "", null), idem()));
+        long receipt = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND transaction_no=?",
+                Long.class, supplyId, txn);
+        as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                new EngMaterialService.ArrivalCommand(null, BigDecimal.TEN, BigDecimal.TEN,
+                        "OK", "accepted-full-" + supplyId, proof, null, "", null), idem()));
+        var row = onlyMaterialSummaryLine();
+        assertThat(row).containsEntry("qualityPending", true);
+        assertThat((BigDecimal) row.get("received")).isEqualByComparingTo("10");
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                qualityCommand(receipt, "换货复验", proof), idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("超过计划数量");
+        assertThat((BigDecimal) onlyMaterialSummaryLine().get("received")).isEqualByComparingTo("10");
+    }
+
+    @Test
+    void archiveRequiresEverySiteRectificationToBeClosed() {
+        var completed = completedInspection();
+        long issue = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_rectification(id,company_id,project_id,title,state,created_by)
+                VALUES (?,?,?,?,'OPEN',?)
+                """, issue, store.orgId(), projectId, "现场整改", engineer.userId());
+        as(engineer, () -> closuresService.deliver(engineer, projectId,
+                new EngClosureService.DeliverCommand(completed.date(), "业主", null, completed.photos().get(0), ""), idem()));
+        as(engineer, () -> closuresService.settle(engineer, projectId,
+                new EngClosureService.SettleCommand(completed.date(), "工程结算记录", null), idem()));
+        String archiveKey = idem();
+        for (String state : List.of("OPEN", "REVIEW")) {
+            jdbc.update("UPDATE fr_eng_rectification SET state=? WHERE id=?", state, issue);
+            assertThatThrownBy(() -> as(engineer, () -> closuresService.archive(engineer, projectId, archiveKey)))
+                    .isInstanceOf(EngGateFailure.class);
+        }
+        jdbc.update("UPDATE fr_eng_rectification SET state='CLOSED' WHERE id=?", issue);
+        assertThat(as(engineer, () -> closuresService.archive(engineer, projectId, archiveKey)))
+                .containsEntry("status", "ARCHIVED");
+    }
+
     private EngMaterialService.ArrivalCommand qualityCommand(long receipt, String note, long asset) {
         return new EngMaterialService.ArrivalCommand(null, null, null, null, null, null, null, null,
                 java.util.Map.of("receiptId", receipt, "fileAssetId", asset, "note", note));

@@ -51,6 +51,13 @@ public class EngProjectController {
         return success(true);
     }
 
+    @GetMapping("/projects/contract-filing/candidates")
+    @Operation(summary = "搜索可办理的已签施工合同")
+    @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
+    public CommonResult<List<Map<String, Object>>> filingCandidates(@RequestParam(defaultValue = "") String keyword) {
+        return success(projects.filingCandidates(post(), keyword));
+    }
+
     @PostMapping({"/projects", "/projects/contract-filing"})
     @Operation(summary = "按正式合同新建或核对原工程档案")
     @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
@@ -60,7 +67,7 @@ public class EngProjectController {
         var cmd = new EngProjectService.CreateCommand(
                 str(body.get("name")), str(body.get("customer")), str(body.get("city")), str(body.get("phone")),
                 decimal(body.get("area")), integer(body.get("floors")), longOrNull(body.get("parentProjectId")),
-                Boolean.TRUE.equals(body.get("independent")));
+                Boolean.TRUE.equals(body.get("independent")), longOrNull(body.get("contractId")));
         return success(projects.create(post, cmd, requireIdem(idem)));
     }
 

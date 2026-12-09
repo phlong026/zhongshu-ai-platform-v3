@@ -63,7 +63,11 @@ public class EngClosureController {
     @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
     public CommonResult<Map<String, Object>> archive(@PathVariable long id,
                                                      @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
-        return success(closures.archive(post(), id, requireIdem(idem)));
+        try {
+            return success(closures.archive(post(), id, requireIdem(idem)));
+        } catch (EngGateFailure failure) {
+            return failure.result();
+        }
     }
 
     @GetMapping("/{id}/settle-summary")

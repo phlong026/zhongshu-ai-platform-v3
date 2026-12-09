@@ -156,7 +156,10 @@ jobs:
           else
             echo "此历史组合缺少合同分期两端用例，未计为分期核验通过。" >> "$GITHUB_STEP_SUMMARY"
           fi
-          # Keep both methods in one invocation: the final pair summary verifies the same class report.
+          if [[ -s "$RUNNER_TEMP/mini/scripts/paired-engineering-journey.cjs" ]] && grep -Fq 'void pairedEngineeringJourneyUsesOneProjectFromFilingToArchive(' "$source"; then
+            tests="$tests+pairedEngineeringJourneyUsesOneProjectFromFilingToArchive"
+          fi
+          # Keep the paired methods in one invocation for the class report.
           mvn -B -ntp -f 平台程序/pom.xml -pl domains/franchise/franchise-asset -am test \
             -Dtest="$tests" \
             -Dsurefire.failIfNoSpecifiedTests=false \
