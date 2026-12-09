@@ -932,6 +932,14 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261209.1512__project_ledger_visibility.sql",
+      "location": "franchise",
+      "version": "20261209.1512",
+      "source_sha256": "5be69d2a29453bb6b71e47ff60a9876b9719fb02b2aa6e28ceef57d7a49ab76e",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql",
       "location": "franchise",
       "version": "20261101.804",
@@ -2655,7 +2663,8 @@
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
-        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261102.814__fr_eng_core.sql"
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261102.814__fr_eng_core.sql",
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261209.1512__project_ledger_visibility.sql"
       ],
       "runtime_verified": false
     },
@@ -5673,6 +5682,19 @@
           }
         ],
         "limitations": "录入使用部位后保留兼容字段，撤销脚本拒绝删除已使用的字段。",
+        "execution_verified": true
+      },
+      {
+        "version": "20261209.1512",
+        "source_migration": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261209.1512__project_ledger_visibility.sql",
+        "status": "ISOLATED_POSTGRES_TEMP_TABLE_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration-undo/franchise/V20261209.1512__undo_project_ledger_visibility.sql",
+            "source_sha256": "f70ba3c546bfdcbeedbdea537be88ddc7f6bddc9993eeaab5c1cbb8f29171e1c"
+          }
+        ],
+        "limitations": "已有项目账本授权时拒绝删除授权配置列。",
         "execution_verified": true
       }
     ]

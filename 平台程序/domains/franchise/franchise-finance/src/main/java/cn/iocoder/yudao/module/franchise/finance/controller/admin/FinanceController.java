@@ -554,9 +554,12 @@ public class FinanceController {
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
     public CommonResult<cn.iocoder.yudao.module.franchise.finance.FinProjectLedgerService.Ledger> projectLedger(
             @PathVariable("projectId") long id,@RequestParam(value="pageNo",defaultValue="1") int pageNo,
-            @RequestParam(value="pageSize",defaultValue="10") int pageSize) {
+            @RequestParam(value="pageSize",defaultValue="10") int pageSize,
+            @RequestParam(value="section",defaultValue="") String section) {
         pageParam(pageNo,pageSize);
-        return success(projectLedger.page(currentPost.require().orgId(),id,pageNo,pageSize));
+        long company = currentPost.require().orgId();
+        return success(section.isEmpty() ? projectLedger.page(company,id,pageNo,pageSize)
+                : projectLedger.pageInSection(company,id,pageNo,pageSize,section));
     }
 
     @GetMapping("/project-accounts/{projectId}")

@@ -72,7 +72,7 @@ public class FinProjectAccountingService {
                ON a.company_id=f.company_id AND a.receipt_id=f.receipt_id
                WHERE a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)) AS contract_net_receipts,
           (jsonb_build_object(
-            'basis','CONTRACT_CONFIRMED_COST_V1','project',to_jsonb(p),
+            'basis','CONTRACT_CONFIRMED_COST_V1','project',to_jsonb(p)-'ledger_viewer_user_id'-'ledger_visibility',
             'contract',(SELECT to_jsonb(c) FROM project_contract c),
             'closure',(SELECT to_jsonb(c) FROM project_closure c),
             'books',(SELECT COALESCE(jsonb_agg(to_jsonb(b) ORDER BY b.id),'[]') FROM fr_fin_book b WHERE b.company_id=p.company_id AND b.project_id=p.id),

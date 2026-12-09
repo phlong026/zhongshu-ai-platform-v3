@@ -215,6 +215,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
 
     private Store store;
     private PostSnapshot engineer;
+    private PostSnapshot ledgerFinance;
     private long projectId;
     private long materialId;
     private long supplyId;
@@ -232,6 +233,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         Config.COLLECT_CALLS.clear();
         store = fixture.store();
         engineer = fixture.post(store.orgId(), "engineer", store.engineeringTeam());
+        ledgerFinance = fixture.post(store.orgId(), "finance", null);
         projectId = insertProject();
         // 统一账关联前提：工程档案挂客户（customer_id NULL 时统一门禁读数恒 0）
         jdbc.update("UPDATE fr_eng_project SET customer_id = ? WHERE id = ?",
@@ -471,24 +473,24 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     void originalExpenseHasOneCostAcrossEngineeringFinanceAndAccountingThroughoutPayment() {
         var finance=fixture.post(store.orgId(),"finance",null);
         var boss=fixture.post(store.orgId(),"boss",null);
-        var expense=as(engineer,()->expensesService.register(engineer,projectId,
+        var expense=as(ledgerFinance,()->expensesService.register(ledgerFinance,projectId,
                 new EngExpenseService.RegisterCommand("现场劳务确认","LABOR",new BigDecimal("1000"),"原费用"),idem()));
         long expenseId=Long.parseLong((String)expense.get("expenseId"));
         assertExpenseCostViews(finance,boss,100000,0);
         assertThat(ledgerPort.projectCostAmounts(engineer,projectId)).isEmpty();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE project_id=?",Long.class,projectId)).isZero();
 
-        as(engineer,()->expensesService.revise(engineer,expenseId,new BigDecimal("800"),"未付款前核减",idem()));
+        as(ledgerFinance,()->expensesService.revise(ledgerFinance,expenseId,new BigDecimal("800"),"未付款前核减",idem()));
         assertExpenseCostViews(finance,boss,80000,0);
-        var cancelled=as(engineer,()->expensesService.register(engineer,projectId,
+        var cancelled=as(ledgerFinance,()->expensesService.register(ledgerFinance,projectId,
                 new EngExpenseService.RegisterCommand("误录差旅","TRAVEL",new BigDecimal("200"),""),idem()));
         assertExpenseCostViews(finance,boss,100000,0);
-        as(engineer,()->{expensesService.cancel(engineer,Long.parseLong((String)cancelled.get("expenseId")),"原单重复",idem());return true;});
+        as(ledgerFinance,()->{expensesService.cancel(ledgerFinance,Long.parseLong((String)cancelled.get("expenseId")),"原单重复",idem());return true;});
         assertExpenseCostViews(finance,boss,80000,0);
 
         var terms=new EngExpenseService.TermsCommand("劳务队","原费用付款凭据");String termsKey=idem();
-        long payable=Long.parseLong((String)as(engineer,()->expensesService.terms(engineer,expenseId,terms,termsKey)).get("payableId"));
-        assertThat(as(engineer,()->expensesService.terms(engineer,expenseId,terms,termsKey)).get("payableId")).isEqualTo(Long.toString(payable));
+        long payable=Long.parseLong((String)as(ledgerFinance,()->expensesService.terms(ledgerFinance,expenseId,terms,termsKey)).get("payableId"));
+        assertThat(as(ledgerFinance,()->expensesService.terms(ledgerFinance,expenseId,terms,termsKey)).get("payableId")).isEqualTo(Long.toString(payable));
         assertExpenseCostViews(finance,boss,80000,0);
         assertThat(ledgerPort.projectCostAmounts(engineer,projectId)).containsOnly(java.util.Map.entry(payable,80000L));
         long payment=as(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,30000,java.time.LocalDate.now(),null,null)));
@@ -500,7 +502,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertExpenseCostViews(finance,boss,80000,25000);
 
         String sourceHash=(String)accountingCosts.readAuthorized(store.orgId(),projectId).get("sourceHash");
-        as(engineer,()->expensesService.revise(engineer,expenseId,new BigDecimal("700"),"已付款后待原应付核对",idem()));
+        as(ledgerFinance,()->expensesService.revise(ledgerFinance,expenseId,new BigDecimal("700"),"已付款后待原应付核对",idem()));
         assertExpenseCostViews(finance,boss,80000,25000);
         assertThat(accountingCosts.readAuthorized(store.orgId(),projectId).get("sourceHash")).isNotEqualTo(sourceHash);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE project_id=?",Long.class,projectId)).isEqualTo(1);
@@ -508,7 +510,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     private void assertExpenseCostViews(PostSnapshot finance,PostSnapshot boss,long cost,long netPaid) {
-        for(var post:java.util.List.of(engineer,finance,boss)) {
+        for(var post:java.util.List.of(finance,boss)) {
             assertThat(as(post,()->closuresService.settleSummary(post,projectId)))
                     .containsEntry("expensesTotalCents",cost).containsEntry("expensesPaidCents",netPaid);
         }
@@ -950,14 +952,14 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 INSERT INTO fr_fin_payment(id,payable_id,company_id,project_id,amount_cents,operator_user_id)
                 VALUES(?,?,?,?,460000,?)
                 """, IDS.incrementAndGet(),payable,engineer.orgId(),projectId,engineer.userId());
-        var financeOnly = as(engineer, () -> closuresService.settleSummary(engineer,projectId));
+        var financeOnly = as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance,projectId));
         assertThat(financeOnly).containsEntry("expensesTotalCents",600000L)
                 .containsEntry("expensesPaidCents",460000L).containsEntry("expensesRemainingCents",140000L);
         jdbc.update("""
                 INSERT INTO fr_eng_expense(id,company_id,project_id,name,purpose,amount_cents,payable_id,author_user_id)
                 VALUES(?,?,?,'施工图深化','OTHER',600000,?,?)
                 """,IDS.incrementAndGet(),engineer.orgId(),projectId,payable,engineer.userId());
-        assertThat(as(engineer, () -> closuresService.settleSummary(engineer,projectId)))
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance,projectId)))
                 .containsAllEntriesOf(financeOnly);
     }
 
@@ -2408,7 +2410,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         long payableId = jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?", Long.class, supplyId);
         as(engineer, () -> materialsService.adjust(engineer, materialId,
                 new EngMaterialService.AdjustCommand(BigDecimal.ZERO, "取消材料需用"), idem()));
-        var summary = as(engineer, () -> closuresService.settleSummary(engineer, projectId));
+        var summary = as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId));
         assertThat(summary).containsEntry("materialsTotalCents", 10000L)
                 .containsEntry("materialsPaidCents", 0L).containsEntry("materialsRemainingCents", 10000L)
                 .containsEntry("expensesTotalCents", 0L);
@@ -2424,14 +2426,14 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 payableId, 4000, LocalDate.now(), null, null);
         long paymentId = as(finance, () -> paymentService.register(finance, paymentKey, payment));
         assertThat(as(finance, () -> paymentService.register(finance, paymentKey, payment))).isEqualTo(paymentId);
-        assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("materialsTotalCents", 10000L).containsEntry("materialsPaidCents", 4000L)
                 .containsEntry("materialsRemainingCents", 6000L).containsEntry("expensesTotalCents", 0L);
         asVoid(finance, () -> refundService.registerExpense(finance, idem(), new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
                 paymentId, 4000, "原采购取消后实际退回", LocalDate.now(), null, null, null)));
         financeWorkbench.adjustPayable(finance, payableId, idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableAdjustment(0, "原采购已核对取消", null));
-        assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("materialsTotalCents", 0L).containsEntry("materialsPaidCents", 0L)
                 .containsEntry("materialsRemainingCents", 0L).containsEntry("materialsNote", "")
                 .containsEntry("expensesTotalCents", 0L);
@@ -2459,13 +2461,13 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         financeWorkbench.adjustPayable(finance,first,idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableAdjustment(0,"甲合同解除待退款",null));
 
-        var summary=as(engineer, () -> closuresService.settleSummary(engineer,projectId));
+        var summary=as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance,projectId));
         assertThat(summary).containsEntry("materialsTotalCents",10000L)
                 .containsEntry("materialsPaidCents",10000L).containsEntry("materialsRemainingCents",10000L);
         assertThat(summary.get("materialsNote").toString()).contains("超过原应付","退款");
         asVoid(finance,()->refundService.registerExpense(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
                 payment,10000,"甲付款已原路退回",LocalDate.now(),null,null,null)));
-        assertThat(as(engineer, () -> closuresService.settleSummary(engineer,projectId)))
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance,projectId)))
                 .containsEntry("materialsPaidCents",0L).containsEntry("materialsRemainingCents",10000L)
                 .containsEntry("materialsNote","");
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,second)).isEqualTo(10000L);
@@ -2477,7 +2479,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 new EngMaterialService.TermsCommand("原供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "原采购依据"), idem()));
         long payableId = jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?", Long.class, supplyId);
         jdbc.update("UPDATE fr_fin_payable SET deleted=TRUE WHERE id=?", payableId);
-        assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("materialsTotalCents", 0L).containsEntry("materialsRemainingCents", 0L)
                 .containsEntry("expensesTotalCents", 0L);
     }
@@ -2627,20 +2629,20 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
 
     @Test
     void expenseOverpaymentCannotOffsetAnotherOriginalExpenseDebt() {
-        var firstExpense = as(engineer, () -> expensesService.register(engineer, projectId,
+        var firstExpense = as(ledgerFinance, () -> expensesService.register(ledgerFinance, projectId,
                 new EngExpenseService.RegisterCommand("甲劳务", "LABOR", new BigDecimal("100"), "原费用甲"), idem()));
-        var firstTerms = as(engineer, () -> expensesService.terms(engineer,
+        var firstTerms = as(ledgerFinance, () -> expensesService.terms(ledgerFinance,
                 Long.parseLong((String) firstExpense.get("expenseId")),
                 new EngExpenseService.TermsCommand("甲班组", "原结算甲"), idem()));
         long first = Long.parseLong((String) firstTerms.get("payableId"));
-        var secondExpense = as(engineer, () -> expensesService.register(engineer, projectId,
+        var secondExpense = as(ledgerFinance, () -> expensesService.register(ledgerFinance, projectId,
                 new EngExpenseService.RegisterCommand("乙劳务", "LABOR", new BigDecimal("100"), "原费用乙"), idem()));
-        var secondTerms = as(engineer, () -> expensesService.terms(engineer,
+        var secondTerms = as(ledgerFinance, () -> expensesService.terms(ledgerFinance,
                 Long.parseLong((String) secondExpense.get("expenseId")),
                 new EngExpenseService.TermsCommand("乙班组", "原结算乙"), idem()));
         long second = Long.parseLong((String) secondTerms.get("payableId"));
         // 已确认但未挂应付的费用也须保留在待付，不能因改成逐原单合计而遗漏。
-        as(engineer, () -> expensesService.register(engineer, projectId,
+        as(ledgerFinance, () -> expensesService.register(ledgerFinance, projectId,
                 new EngExpenseService.RegisterCommand("未挂应付费用", "OTHER", new BigDecimal("50"), ""), idem()));
         var finance = fixture.post(store.orgId(), "finance", null);
         long payment = as(finance, () -> paymentService.register(finance, idem(),
@@ -2650,13 +2652,13 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 new cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableAdjustment(
                         0, "甲费用核减，原付款待退回", null));
 
-        assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("expensesTotalCents", 15000L).containsEntry("expensesPaidCents", 10000L)
                 .containsEntry("expensesRemainingCents", 15000L);
         asVoid(finance, () -> refundService.registerExpense(finance, idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
                         payment, 10000, "甲原付款已退回", LocalDate.now(), null, null, null)));
-        assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("expensesTotalCents", 15000L).containsEntry("expensesPaidCents", 0L)
                 .containsEntry("expensesRemainingCents", 15000L);
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, second))
@@ -2667,7 +2669,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
 
     @Test
     void archivedOriginalExpenseCanCompleteTermsAndPayOnceWithoutReopeningConstruction() {
-        var expense = as(engineer, () -> expensesService.register(engineer, projectId,
+        var expense = as(ledgerFinance, () -> expensesService.register(ledgerFinance, projectId,
                 new EngExpenseService.RegisterCommand("归档前劳务", "LABOR", new BigDecimal("1000"), "原费用"), idem()));
         long expenseId = Long.parseLong((String) expense.get("expenseId"));
         archiveExpenseProject();
@@ -2677,12 +2679,12 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var original = jdbc.queryForMap("SELECT name,purpose,amount_cents,status,note,create_time FROM fr_eng_expense WHERE id=?", expenseId);
         String key = idem();
         var terms = new EngExpenseService.TermsCommand("原劳务班组", "原费用结算凭据");
-        var saved = as(engineer, () -> expensesService.terms(engineer, expenseId, terms, key));
-        assertThat(as(engineer, () -> expensesService.terms(engineer, expenseId, terms, key))).isEqualTo(saved);
+        var saved = as(ledgerFinance, () -> expensesService.terms(ledgerFinance, expenseId, terms, key));
+        assertThat(as(ledgerFinance, () -> expensesService.terms(ledgerFinance, expenseId, terms, key))).isEqualTo(saved);
         long payableId = Long.parseLong((String) saved.get("payableId"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE project_id=?", Integer.class, projectId)).isOne();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_command_event WHERE aggregate_id=? AND command='eng-expense-terms'", Integer.class, projectId)).isOne();
-        assertThat(as(engineer, () -> expensesService.listByProject(engineer, projectId)).get(0))
+        assertThat(as(ledgerFinance, () -> expensesService.listByProject(ledgerFinance, projectId)).get(0))
                 .containsEntry("canCompleteTerms", false);
         var finance = fixture.post(store.orgId(), "finance", null);
         var firstPayment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
@@ -2692,15 +2694,15 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(as(finance, () -> paymentService.register(finance, paymentKey, firstPayment))).isEqualTo(paid);
         asVoid(finance, () -> paymentService.register(finance, idem(), new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
                 payableId, 60000, java.time.LocalDate.now(), null, null)));
-        assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("expensesTotalCents", 100000L).containsEntry("expensesPaidCents", 100000L)
                 .containsEntry("expensesRemainingCents", 0L);
-        assertThatThrownBy(() -> as(engineer, () -> expensesService.register(engineer, projectId,
+        assertThatThrownBy(() -> as(ledgerFinance, () -> expensesService.register(ledgerFinance, projectId,
                 new EngExpenseService.RegisterCommand("归档后新费用", "OTHER", BigDecimal.TEN, ""), idem())))
                 .isInstanceOf(ServiceException.class);
-        assertThatThrownBy(() -> as(engineer, () -> expensesService.revise(engineer, expenseId, BigDecimal.TEN, "修改施工成本", idem())))
+        assertThatThrownBy(() -> as(ledgerFinance, () -> expensesService.revise(ledgerFinance, expenseId, BigDecimal.TEN, "修改施工成本", idem())))
                 .isInstanceOf(ServiceException.class);
-        assertThatThrownBy(() -> as(engineer, () -> { expensesService.cancel(engineer, expenseId, "取消施工成本", idem()); return null; }))
+        assertThatThrownBy(() -> as(ledgerFinance, () -> { expensesService.cancel(ledgerFinance, expenseId, "取消施工成本", idem()); return null; }))
                 .isInstanceOf(ServiceException.class);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_expense WHERE project_id=?", Integer.class, projectId)).isOne();
         assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_project WHERE id=?", String.class, projectId)).isEqualTo("ARCHIVED");
@@ -2714,16 +2716,16 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     void archivedTermsRejectCancelledLateAndUnauthorizedExpenseRows() {
         var ids = new java.util.ArrayList<Long>();
         for (String name : java.util.List.of("归档前原单", "已取消原单", "异常晚建单")) {
-            var row = as(engineer, () -> expensesService.register(engineer, projectId,
+            var row = as(ledgerFinance, () -> expensesService.register(ledgerFinance, projectId,
                     new EngExpenseService.RegisterCommand(name, "OTHER", BigDecimal.TEN, ""), idem()));
             ids.add(Long.parseLong((String) row.get("expenseId")));
         }
-        as(engineer, () -> { expensesService.cancel(engineer, ids.get(1), "误录", idem()); return null; });
+        as(ledgerFinance, () -> { expensesService.cancel(ledgerFinance, ids.get(1), "误录", idem()); return null; });
         archiveExpenseProject();
         jdbc.update("UPDATE fr_eng_expense SET create_time=(SELECT archived_at+interval '1 second' FROM fr_eng_closure WHERE project_id=?) WHERE id=?", projectId, ids.get(2));
         var terms = new EngExpenseService.TermsCommand("收款方", "原凭据");
         for (long invalid : ids.subList(1, 3)) {
-            assertThatThrownBy(() -> as(engineer, () -> expensesService.terms(engineer, invalid, terms, idem())))
+            assertThatThrownBy(() -> as(ledgerFinance, () -> expensesService.terms(ledgerFinance, invalid, terms, idem())))
                     .isInstanceOf(ServiceException.class);
         }
         var colleague = fixture.post(store.orgId(), "engineer", store.engineeringTeam());
@@ -2733,11 +2735,11 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
             assertThatThrownBy(() -> as(unauthorized, () -> expensesService.terms(unauthorized, ids.get(0), terms, idem())))
                     .isInstanceOf(ServiceException.class);
         }
-        var rows = as(engineer, () -> expensesService.listByProject(engineer, projectId));
+        var rows = as(ledgerFinance, () -> expensesService.listByProject(ledgerFinance, projectId));
         assertThat(rows.stream().filter(row -> Boolean.TRUE.equals(row.get("canCompleteTerms"))).map(row -> row.get("expenseId")).toList())
                 .containsExactly(Long.toString(ids.get(0)));
-        assertThat(as(colleague, () -> expensesService.listByProject(colleague, projectId)))
-                .allMatch(row -> !row.containsKey("canCompleteTerms"));
+        assertThatThrownBy(() -> as(colleague, () -> expensesService.listByProject(colleague, projectId)))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("无权查看");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE project_id=?", Integer.class, projectId)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_expense WHERE project_id=? AND payable_id IS NOT NULL", Integer.class, projectId)).isZero();
     }
@@ -2749,16 +2751,16 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
 
     @Test
     void revisingAnUnpaidExpenseSynchronizesItsExactPayableAndProjectSettlement() {
-        var expense = as(engineer, () -> expensesService.register(engineer, projectId,
+        var expense = as(ledgerFinance, () -> expensesService.register(ledgerFinance, projectId,
                 new EngExpenseService.RegisterCommand("劳务", "LABOR", new BigDecimal("1000"), ""), idem()));
         long expenseId = Long.parseLong((String) expense.get("expenseId"));
-        var withPayable = as(engineer, () -> expensesService.terms(engineer, expenseId,
+        var withPayable = as(ledgerFinance, () -> expensesService.terms(ledgerFinance, expenseId,
                 new EngExpenseService.TermsCommand("收款人", "原凭据"), idem()));
         long payableId = Long.parseLong((String) withPayable.get("payableId"));
         String key = "e".repeat(80);
         for (int i=0;i<2;i++) {
             String retryKey = i == 0 ? key : " " + key + " ";
-            var edited=as(engineer, () -> expensesService.revise(engineer, expenseId, new BigDecimal("800"), "核减", retryKey));
+            var edited=as(ledgerFinance, () -> expensesService.revise(ledgerFinance, expenseId, new BigDecimal("800"), "核减", retryKey));
             assertThat(edited.get("payableId")).isEqualTo(Long.toString(payableId));
             assertThat(((Number) edited.get("amountCents")).longValue()).isEqualTo(80000);
         }
@@ -2766,14 +2768,14 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT agreement_ref FROM fr_fin_payable WHERE id=?",String.class,payableId)).isEqualTo("原凭据");
         assertThat(jdbc.queryForObject("SELECT recipient FROM fr_fin_payable WHERE id=?",String.class,payableId)).isEqualTo("收款人");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE project_id=?",Long.class,projectId)).isEqualTo(1);
-        assertThat(((Number) as(engineer,()->closuresService.settleSummary(engineer,projectId)).get("expensesTotalCents"))
+        assertThat(((Number) as(ledgerFinance,()->closuresService.settleSummary(ledgerFinance,projectId)).get("expensesTotalCents"))
                 .longValue()).isEqualTo(80000);
         var finance=fixture.post(store.orgId(),"finance",null);
         long paymentId = as(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
                 payableId,100000,java.time.LocalDate.now(),null,null)));
         // 实际付出多于已修应付时保留实付证据，仅超出部分进入待关联。
         assertThat(jdbc.queryForObject("SELECT pending_link_cents FROM fr_fin_payment WHERE id=?",Long.class,paymentId)).isEqualTo(20000);
-        as(engineer, () -> expensesService.revise(engineer, expenseId, new BigDecimal("700"), "已付款后核减", idem()));
+        as(ledgerFinance, () -> expensesService.revise(ledgerFinance, expenseId, new BigDecimal("700"), "已付款后核减", idem()));
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payableId)).isEqualTo(80000);
         assertThat(jdbc.queryForObject("SELECT sum(amount_cents) FROM fr_fin_payment WHERE payable_id=? AND status='已核实'",
                 Long.class,payableId)).isEqualTo(100000);
@@ -2789,19 +2791,19 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
 
     @Test
     void settlementSeparatelyShowsPaidExpenseRevisionWithoutChangingTheLedger() {
-        var expense = as(engineer, () -> expensesService.register(engineer, projectId,
+        var expense = as(ledgerFinance, () -> expensesService.register(ledgerFinance, projectId,
                 new EngExpenseService.RegisterCommand("劳务核减", "LABOR", new BigDecimal("1000"), ""), idem()));
         String expenseId = (String) expense.get("expenseId");
-        var withPayable = as(engineer, () -> expensesService.terms(engineer, Long.parseLong(expenseId),
+        var withPayable = as(ledgerFinance, () -> expensesService.terms(ledgerFinance, Long.parseLong(expenseId),
                 new EngExpenseService.TermsCommand("收款人", "原凭据"), idem()));
         long payable = Long.parseLong((String) withPayable.get("payableId"));
         var finance = fixture.post(store.orgId(), "finance", null);
         long payment = as(finance, () -> paymentService.register(finance, idem(),
                 new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
                         payable, 100000, java.time.LocalDate.now(), null, null)));
-        assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .doesNotContainKey("expenseReviewRows");
-        as(engineer, () -> expensesService.revise(engineer, Long.parseLong(expenseId),
+        as(ledgerFinance, () -> expensesService.revise(ledgerFinance, Long.parseLong(expenseId),
                 new BigDecimal("800"), "现场确认减项", idem()));
 
         var expected = java.util.Map.<String, Object>of("expenseId", expenseId, "name", "劳务核减",
@@ -2825,7 +2827,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var returned = new java.util.HashMap<>(expected);
         returned.put("netPaidCents", 80000L);
         returned.put("netAboveRevisedCents", 0L);
-        assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("expensesTotalCents", 100000L)
                 .containsEntry("expensesPaidCents", 80000L)
                 .containsEntry("expenseReviewRows", java.util.List.of(returned));

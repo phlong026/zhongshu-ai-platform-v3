@@ -549,6 +549,8 @@ public class EngProjectService {
         long revision = project.getRevision();
         Revisions.requireUpdated(projects.updateByRevision(projectId, revision, u -> u
                 .set(FrEngProjectDO::getManagerUserId, cmd.engineerUserId())
+                .set(FrEngProjectDO::getLedgerViewerUserId, null)
+                .set(FrEngProjectDO::getLedgerVisibility, 0)
                 .set(FrEngProjectDO::getAssignedEngineerUserId, cmd.engineerUserId())));
         commands.record(post, AGGREGATE, projectId, revision + 1, "eng-project-manager",
                 payload, idempotencyKey);

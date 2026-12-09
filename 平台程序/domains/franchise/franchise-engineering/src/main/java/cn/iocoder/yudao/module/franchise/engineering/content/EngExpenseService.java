@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngClosureMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngProjectDO;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.franchise.org.ProjectLedgerVisibility;
 import cn.iocoder.yudao.module.platform.workflow.ApprovalServiceImpl;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -64,7 +65,7 @@ public class EngExpenseService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> register(PostSnapshot post, long projectId, RegisterCommand cmd,
                                         String idempotencyKey) {
-        FrEngProjectDO project = projectService.requireOwned(post, projectId, "expenses");
+        FrEngProjectDO project = requireFinanceProject(post, projectId, "expenses");
         var input = Map.of("projectId", projectId, "name", cmd.name() == null ? "" : cmd.name(),
                 "purpose", cmd.purpose() == null ? "" : cmd.purpose(),
                 "amount", cmd.amount() == null ? "" : cmd.amount().toPlainString());
@@ -101,7 +102,7 @@ public class EngExpenseService {
                 || !FrEngExpenseDO.STATUS_REGISTERED.equals(expense.getStatus())) {
             throw exception(ENGINEERING_INPUT_INVALID, "费用不存在或已取消");
         }
-        FrEngProjectDO project = projectService.requireOwned(post, expense.getProjectId(), "expense-terms");
+        FrEngProjectDO project = requireFinanceProject(post, expense.getProjectId(), "expense-terms");
         if (!canCompleteTerms(expense, closures.selectByProject(post.orgId(), expense.getProjectId()))) {
             throw exception(ENGINEERING_INPUT_INVALID, "仅可补齐归档前已登记原费用的付款资料");
         }
@@ -139,7 +140,7 @@ public class EngExpenseService {
         if (expense == null || expense.getCompanyId() != post.orgId()) {
             throw exception(ENGINEERING_INPUT_INVALID, "费用不存在");
         }
-        projectService.requireOwned(post, expense.getProjectId(), "expenses");
+        requireFinanceProject(post, expense.getProjectId(), "expenses");
         var replayed = commands.replayed(post, idempotencyKey,
                 Map.of("expenseId", expenseId, "reason", reason == null ? "" : reason));
         if (replayed.isPresent()) {
@@ -173,7 +174,7 @@ public class EngExpenseService {
                 || FrEngExpenseDO.STATUS_CANCELLED.equals(expense.getStatus())) {
             throw exception(ENGINEERING_INPUT_INVALID, "费用不存在或已取消");
         }
-        projectService.requireOwned(post, expense.getProjectId(), "expenses");
+        requireFinanceProject(post, expense.getProjectId(), "expenses");
         long newCents = EngGuard.requirePositiveCents(newAmount);
         var canonical = Map.of("expenseId", expenseId, "newAmountCents", newCents,
                 "note", note == null ? "" : note);
@@ -213,11 +214,14 @@ public class EngExpenseService {
      */
     public List<Map<String, Object>> listByProject(PostSnapshot post, long projectId) {
         FrEngProjectDO project = projectService.requireProject(post, projectId);
-        boolean own = post.userId() == project.getManagerUserId()
-                || (project.getAssignedEngineerUserId() != null
-                        && post.userId() == project.getAssignedEngineerUserId());
-        boolean full = EngProjectService.isFinanceOrAbove(post) || own;
-        FrEngClosureDO closure = own ? closures.selectByProject(post.orgId(), projectId) : null;
+        boolean finance = ProjectLedgerVisibility.isStoreFinance(post);
+        boolean granted = ProjectLedgerVisibility.isCurrentManager(post, project.getManagerUserId())
+                && java.util.Objects.equals(project.getLedgerViewerUserId(), post.userId())
+                && project.getLedgerVisibility() != null
+                && ProjectLedgerVisibility.EXPENSES.contains(project.getLedgerVisibility());
+        if (!EngProjectService.isFinanceOrAbove(post) && !granted)
+            throw new cn.iocoder.yudao.framework.common.exception.ServiceException(403, "当前岗位无权查看本项目费用");
+        FrEngClosureDO closure = finance ? closures.selectByProject(post.orgId(), projectId) : null;
         return expenses.selectByProject(post.orgId(), projectId).stream()
                 .map(e -> {
                     Map<String, Object> row = new LinkedHashMap<>();
@@ -225,13 +229,23 @@ public class EngExpenseService {
                     row.put("name", e.getName());
                     row.put("purpose", e.getPurpose());
                     row.put("status", e.getStatus());
-                    if (full) {
-                        row.put("amountCents", e.getAmountCents());
+                    row.put("amountCents", e.getAmountCents());
+                    row.put("hasPayable", e.getPayableId() != null);
+                    row.put("occurredOn", e.getCreateTime() == null ? null : e.getCreateTime().toLocalDate());
+                    if (EngProjectService.isFinanceOrAbove(post)) {
                         row.put("payableId", e.getPayableId() == null ? "" : String.valueOf(e.getPayableId()));
-                        row.put("canCompleteTerms", own && e.getPayableId() == null && canCompleteTerms(e, closure));
+                        row.put("canCompleteTerms", finance && e.getPayableId() == null && canCompleteTerms(e, closure));
                     }
                     return row;
                 }).toList();
+    }
+
+    private FrEngProjectDO requireFinanceProject(PostSnapshot post, long projectId, String action) {
+        if (!ProjectLedgerVisibility.isStoreFinance(post))
+            throw new cn.iocoder.yudao.framework.common.exception.ServiceException(403, "仅本公司财务可办理项目费用");
+        FrEngProjectDO project = projectService.requireProject(post, projectId);
+        EngGuard.requireActionAllowed(closures.selectByProject(post.orgId(), projectId), action);
+        return project;
     }
 
     private static boolean canCompleteTerms(FrEngExpenseDO expense, FrEngClosureDO closure) {
