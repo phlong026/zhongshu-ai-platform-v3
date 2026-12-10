@@ -33,6 +33,7 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  @Resource FinCostAllocationService allocations;
  @Resource FinFundMovementService funds;
  @Resource FinPaymentService payments;
+ @Resource cn.iocoder.yudao.module.franchise.finance.dal.FinPaymentMapper paymentMapper;
  @Resource FinRefundService refunds;
  @Resource JdbcTemplate jdbc;
  @Resource StaffPostService staffPosts;
@@ -242,6 +243,31 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(companyAmount("outstanding_cents")).isZero();
   currentPost.use(post);
   assertError(()->fund("late-return",returned),REFERENCE_INVALID_FIN);
+ }
+
+ @Test void legacyExtraPaymentIsTraceableAndMustBeHandledBeforeReversingItsMovement() {
+  var day=LocalDate.now();var lead=fixture.post(post.orgId(),"finance-lead",null);
+  long id=fund("historical-transfer",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
+      null,100000,day,null,"甲账户","乙账户",null,null,null,null));
+  long primary=Long.parseLong((String)funds.detail(post.orgId(),id).get("paymentId"));
+  long payable=jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,primary);
+  assertError(()->payments.register(post,"additional",new FinPaymentService.PaymentCommand(payable,3300,day,null,null)),FIN_SOURCE_FORBIDDEN);
+  long other=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
+  jdbc.update("""
+      INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,pending_link_cents,link_status,pay_date,operator_user_id)
+      VALUES(?,?,?,3300,3300,'PENDING_LINK',?,?)
+      """,other,post.orgId(),payable,day,post.userId());
+  var list=paymentMapper.selectByCompany(post.orgId(),"已核实");
+  assertThat(list).anyMatch(p->p.getId()==primary && Boolean.TRUE.equals(p.getFundMovementLeg()))
+      .anyMatch(p->p.getId()==other && Boolean.FALSE.equals(p.getFundMovementLeg()));
+  assertThat(companyAmount("paid_cents")).isEqualTo(3300);
+  var reason=new FinFundMovementService.Reversal("误录");currentPost.use(lead);
+  assertThatThrownBy(()->funds.reverse(lead,"reverse-historical",id,reason)).hasMessageContaining(""+other);
+  assertThat(funds.detail(post.orgId(),id).get("voidedAt")).isNull();
+  assertError(()->payments.void_(lead,primary,"单边撤销"),FIN_SOURCE_FORBIDDEN);
+  payments.void_(lead,other,"核对后确认这笔追加付款误录");
+  assertThat(funds.reverse(lead,"reverse-historical",id,reason).get("voidedAt")).isNotNull();
+  assertThat(companyAmount("paid_cents")).isZero();
  }
 
  @Test void returnAndOriginalReversalCannotBothCommit() throws Exception {

@@ -564,6 +564,8 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
               COALESCE(m.account_name,r.account_name) account_name,COALESCE(m.transaction_no,r.transaction_no,f.transaction_no) transaction_no,
               COALESCE(m.voucher_file_id,r.voucher_file_id,f.voucher_file_id,af.voucher_file_id)::text voucher_file_id,
               af.service_reference AS after_sale_reference,
+              CASE WHEN e.type IN ('PAYMENT','ADVANCE') THEN EXISTS (SELECT 1 FROM fr_fin_fund_movement t
+                WHERE t.company_id=m.company_id AND t.payment_id=m.id) END AS fund_movement_leg,
               COALESCE(m.funding_type,f.funding_type,'COMPANY') funding_type,
               original.id::text AS original_expense_id,original.amount_cents::text AS engineering_amount_cents,
               (SELECT amount_cents FROM scoped_costs WHERE id=q.id AND e.type='PAYABLE') AS retained_cost_cents,

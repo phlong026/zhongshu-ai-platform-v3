@@ -12,10 +12,10 @@ import java.util.List;
 @Mapper
 public interface FinPaymentMapper extends BaseMapperX<FinPaymentDO> {
     default List<FinPaymentDO> selectByCompany(Long companyId, String status) {
-        return selectList(new LambdaQueryWrapperX<FinPaymentDO>()
-                .eq(FinPaymentDO::getCompanyId, companyId)
-                .eqIfPresent(FinPaymentDO::getStatus, status)
-                .orderByDesc(FinPaymentDO::getCreateTime).orderByDesc(FinPaymentDO::getId));
+        return selectList(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<FinPaymentDO>()
+                .select("fr_fin_payment.*","EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=fr_fin_payment.company_id AND t.payment_id=fr_fin_payment.id) AS fund_movement_leg")
+                .eq("company_id",companyId).eq(status!=null && !status.isEmpty(),"status",status)
+                .orderByDesc("create_time","id"));
     }
 
     default List<FinPaymentDO> selectActiveByPayable(Long payableId) {

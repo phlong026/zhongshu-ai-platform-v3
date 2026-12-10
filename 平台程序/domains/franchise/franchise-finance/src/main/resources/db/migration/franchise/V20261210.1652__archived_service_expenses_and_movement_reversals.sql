@@ -18,7 +18,7 @@ ALTER TABLE fr_fin_fund_movement
     );
 
 CREATE INDEX idx_fr_fin_transfer_receipt ON fr_fin_fund_movement(company_id, receipt_id) WHERE kind='TRANSFER';
-CREATE INDEX idx_fr_fin_transfer_payment ON fr_fin_fund_movement(company_id, payment_id) WHERE kind='TRANSFER';
+CREATE INDEX idx_fr_fin_movement_payment ON fr_fin_fund_movement(company_id, payment_id) WHERE payment_id IS NOT NULL;
 
 ALTER TABLE fr_fin_payable DROP CONSTRAINT fr_fin_payable_status_check;
 ALTER TABLE fr_fin_payable ADD CONSTRAINT fr_fin_payable_status_check CHECK (

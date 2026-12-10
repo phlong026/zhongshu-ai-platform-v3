@@ -20,6 +20,9 @@ public class FinPaymentDO {
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     private Long payableId;
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean fundMovementLeg;
     private Long projectId;
     private Long companyId;
     private String fundingType;

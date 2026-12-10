@@ -951,7 +951,7 @@
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql",
       "location": "franchise",
       "version": "20261210.1652",
-      "source_sha256": "10fb8e7901e7f9d84b066ae78ee273fdd9897f9e0b2ad815f7939135d027d6ed",
+      "source_sha256": "aeac8ffa968fac5e6116a4b07e0d2b26f4302daa06482cf33da35ee954e6c621",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
     },

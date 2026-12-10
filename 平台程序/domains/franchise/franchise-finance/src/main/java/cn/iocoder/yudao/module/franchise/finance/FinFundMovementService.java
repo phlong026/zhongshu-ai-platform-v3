@@ -194,6 +194,11 @@ public class FinFundMovementService {
                     WHERE q.company_id=? AND q.source_ref=? AND p.id=? AND NOT q.deleted AND NOT p.deleted FOR UPDATE OF q,p
                     """,Long.class,company,ref,payment);
             if (payables.size()!=1 || activeRefund(company,null,payment)) throw conflict("付款已有变更，请核对关联记录");
+            var otherPayments=jdbc.queryForList("""
+                    SELECT id FROM fr_fin_payment WHERE company_id=? AND payable_id=? AND id<>? AND status='已核实' AND NOT deleted
+                    ORDER BY id LIMIT 1
+                    """,Long.class,company,payables.get(0),payment);
+            if (!otherPayments.isEmpty()) throw conflict("另有已核实付款 "+otherPayments.get(0)+"，请先核对该笔付款");
             int paid=jdbc.update("""
                     UPDATE fr_fin_payment SET status='已作废',void_reason=?,void_by_user_id=?,voided_at=now(),update_time=now()
                     WHERE company_id=? AND id=? AND status='已核实'
