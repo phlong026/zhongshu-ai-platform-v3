@@ -216,6 +216,20 @@ function attach(page, api) {
           key:row.key, name:section === 'costs' ? LedgerValue.costCategory(row.name) : row.name,
           dateText:financeDay(row.date), amountText:LedgerValue.money(row.amountCents)
         }));
+        const version = String(breakdown?.revision || '');
+        const pageState = { id, section, version, total:breakdown?.total, metrics:JSON.stringify(metrics) };
+        const previous = this.managerLedgerPageState;
+        if (append && breakdown) {
+          const before = new Set((this.data.projectLedgerEntries || []).map(row => row.key));
+          const different = !previous || previous.id !== id || previous.section !== section
+            || previous.version !== version || previous.total !== pageState.total || previous.metrics !== pageState.metrics;
+          if (different || entries.some(row => before.has(row.key))) {
+            // Keep the currently displayed snapshot until the same section is fully re-read.
+            await this.loadProjectLedger();
+            return;
+          }
+        }
+        this.managerLedgerPageState = breakdown ? pageState : null;
         this.setData({ledgerProjectLoading:false, projectBookName:result.projectName, projectLedgerSummary:metrics,
           projectManagerSections:sections, projectManagerCanViewExpenses:sections.includes('expenses'),
           projectManagerCanViewPayments:sections.includes('payments'), projectManagerCanViewCosts:sections.includes('cost'),
@@ -252,6 +266,7 @@ function attach(page, api) {
     } catch (e) {
       if (!alive() || this.__disposed || (this.canLoadProjectLedger && !this.canLoadProjectLedger())) return;
       const revoked = e.postInvalid || [401, 403, 404, 1102000018, 1103000002].includes(Number(e.code));
+      if (manager) this.managerLedgerPageState = null;
       this.setData({ ledgerProjectLoading: false, ledgerProjectError: e.message || e.msg || '项目账加载失败',
         ...(manager || revoked ? { projectBookName: '', projectBookNet: '—', projectLedgerEntries: [], projectLedgerSummary: [],
           projectLedgerTotal: 0, projectAccountingUrl: '', projectManagerSections:[], projectManagerCanViewExpenses:false,
