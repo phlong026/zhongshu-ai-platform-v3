@@ -241,6 +241,31 @@ class EngProgressCameraIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(projects.detail(engineer,id)).containsEntry("managerUserId",engineer.userId());
     }
 
+    @Test void automaticNamesForDistinctSameNameCustomersKeepSeparateContracts() {
+        var first = signedCustomer("同名测试客户", "13900008221");
+        var second = signedCustomer("同名测试客户", "13900008222");
+        var firstCommand = new EngProjectService.CreateCommand(null, null, "武汉", null, null, 2, null, false, first[1]);
+        var secondCommand = new EngProjectService.CreateCommand(null, null, "武汉", null, null, 2, null, false, second[1]);
+        var original = projects.create(engineer, firstCommand, key());
+        assertThat(original).containsEntry("name", "同名测试客户 · 武汉乡墅")
+                .containsEntry("customerId", first[0]).containsEntry("saleContractId", first[1]);
+        var manualCollision = new EngProjectService.CreateCommand((String) original.get("name"), null, "武汉",
+                null, null, 2, null, false, second[1]);
+        assertThatThrownBy(() -> projects.create(engineer, manualCollision, key())).hasMessageContaining("客户关联不一致");
+        String request = key();
+        var distinct = projects.create(engineer, secondCommand, request);
+        assertThat(distinct).containsEntry("customerId", second[0]).containsEntry("saleContractId", second[1])
+                .containsEntry("reused", false);
+        assertThat(distinct.get("id")).isNotEqualTo(original.get("id"));
+        assertThat((String) distinct.get("name")).startsWith("同名测试客户 · 武汉乡墅 · ");
+        assertThat(projects.create(engineer, secondCommand, request)).containsEntry("id", distinct.get("id"));
+        assertThat(projects.create(engineer, secondCommand, key())).containsEntry("id", distinct.get("id")).containsEntry("reused", true);
+        assertThat(projects.detail(engineer, ((Number) original.get("id")).longValue())).containsEntry("name", original.get("name"))
+                .containsEntry("customerId", first[0]).containsEntry("saleContractId", first[1]);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE company_id=? AND sale_contract_id IN (?,?)",
+                Long.class, engineer.orgId(), first[1], second[1])).isEqualTo(2L);
+    }
+
     @Test void renamedCustomerKeepsTheSameLinkedProjectWithoutReassigningAnotherCustomer() {
         var detail=projects.detail(engineer,projectId);
         long customer=((Number)detail.get("customerId")).longValue(),contract=((Number)detail.get("saleContractId")).longValue();

@@ -154,7 +154,8 @@ public class EngProjectService {
         String customer = StrUtil.trim(filing == null ? cmd.customer() : filing.name());
         String city = StrUtil.blankToDefault(StrUtil.trim(cmd.city()), filing == null ? null : StrUtil.trim(filing.city()));
         String name = StrUtil.trim(cmd.name());
-        if (filing != null && StrUtil.isBlank(name)) name = customer + " · " + city + "乡墅";
+        boolean generatedName = filing != null && StrUtil.isBlank(name);
+        if (generatedName) name = customer + " · " + city + "乡墅";
         if (StrUtil.isBlank(name) || name.length() > 128 || StrUtil.isBlank(customer) || StrUtil.isBlank(city)) {
             throw exception(ENGINEERING_INPUT_INVALID, "请填写项目名称、客户称呼和所在城市");
         }
@@ -165,7 +166,22 @@ public class EngProjectService {
         Integer floors = cmd.floors() == null ? null
                 : Math.max(1, Math.min(5, cmd.floors()));
         Long selectedCustomer = filing == null ? null : filing.id();
+        if (generatedName) {
+            // Serialise simultaneous automatic filings with the same default in this store.
+            // Take this lock before touching any project or contract row.
+            jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(?,0))) s",
+                    Integer.class, "eng-project-default-name:" + post.orgId() + ":" + name);
+        }
         var existing = projects.findActiveByName(post.orgId(), name);
+        if (generatedName && existing != null && existing.getCustomerId() != null && existing.getSaleContractId() != null
+                && !selectedCustomer.equals(existing.getCustomerId()) && !cmd.contractId().equals(existing.getSaleContractId())) {
+            // The base name belongs to a different, already identified project. Never repurpose it.
+            String suffix = " · " + Long.toUnsignedString(cmd.contractId(), 36);
+            int end = Math.min(name.length(), 128 - suffix.length());
+            if (end < name.length() && Character.isHighSurrogate(name.charAt(end - 1))) end--;
+            name = name.substring(0, end) + suffix;
+            existing = projects.findActiveByName(post.orgId(), name);
+        }
         if (existing != null) {
             return linkExistingProject(post, projects.lockById(existing.getId()), customer, phone, selectedCustomer, cmd, idempotencyKey);
         }
