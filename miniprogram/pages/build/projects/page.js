@@ -73,10 +73,15 @@ module.exports={
  createInput(e){const d=e.currentTarget.dataset;this.setData({['createForm.'+d.key]:e.detail.value,error:''});},
  pickCreateFloors(e){this.setData({'createForm.floors':['1','2','3','4','5'][Number(e.detail.value)]});},
  submitCreate(){if(!P.online()){wx.showToast({title:'请先登录后端账号',icon:'none'});return;}return this.submitCreateOnline();},
- async checkContractFiling(navCtx){
+ async checkContractFiling(navCtx, retainTransientError=false){
   if(!navCtx||(!['boss','owner'].includes(navCtx.role)&&!Job.has(navCtx.role,'engineer')))return false;
   const supported=await P.api.projects.supportsContractFiling().catch(e=>{
-   if(e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,1103000002].includes(Number(code))))throw e;
+   const codes=[e?.code,e?.statusCode,e?.status].map(Number);
+   if(e?.postInvalid||codes.some(code=>[401,1103000002].includes(code)))throw e;
+   const rejected=codes.some(code=>[403,404].includes(code));
+   if(retainTransientError&&!rejected&&(e?.retryable||codes.some(code=>code===-1||code===429||code>=500&&code<600))){
+    throw new Error('暂时无法校验建档权限，请重试');
+   }
    return false;
   });
   return supported===true;
@@ -121,7 +126,7 @@ module.exports={
    const navigationIndex=((navCtx&&Job.roles[navCtx.role]?Job.navigation(navCtx):Job.navigation(a)).tabs.find(tab=>tab.key===tabKey)?.index)??8;
    this.setData({allowed:true,readOnly,...(this.data.workspaceEnabled?{}:{navigationIndex}),incoming:[],tasks:[],taskCount:0,error:'',loading:false,platEng:true});
    this.applyProjectFilters();
-   const canCreate=await this.checkContractFiling(navCtx);
+   const canCreate=await this.checkContractFiling(navCtx,this.data.mode==='filing'&&!this.data.creating);
    if(!alive())return;
    this.setData({canCreate});
    if(this.data.mode==='filing'&&!this.data.creating){
