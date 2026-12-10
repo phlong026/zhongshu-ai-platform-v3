@@ -91,9 +91,10 @@
     <button class="ledger-line" data-tab="employee" bindtap="changeBookFlowTab"><text>待付款</text><view class="ledger-queue-value"><text>¥{{bookSummary[3].value}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
     <button class="ledger-line" bindtap="openSplitPreview"><text>费用分摊</text><view class="ledger-queue-value"><text>试算</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
    </view>
-   <view wx:if="{{bookAccountingUrl&&bookFlowTab==='cost'}}" class="fin-card ledger-form-card">
-    <button class="ledger-line" data-url="{{bookExpensesUrl+'&unlinked=1'}}" bindtap="go"><text>未挂应付</text><text>{{bookAccounting.unlinkedText&&bookAccounting.unlinkedText!=='—'?'¥'+bookAccounting.unlinkedText:'—'}}　›</text></button>
-    <button wx:if="{{bookCanRegisterExpense}}" class="ledger-line" data-url="{{bookExpensesUrl+'&focus=expense-register'}}" bindtap="go"><text>登记工程费用</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
+   <view wx:if="{{bookAccountingUrl&&(bookFlowTab==='cost'||bookAccounting.unlinkedText&&bookAccounting.unlinkedText!=='—'&&bookAccounting.unlinkedText!=='0.00')}}" class="fin-card ledger-form-card">
+    <button class="ledger-line" data-url="{{bookExpensesUrl+'&unlinked=1'}}" bindtap="go"><text>未挂应付</text><view class="ledger-queue-value"><text>{{bookAccounting.unlinkedText&&bookAccounting.unlinkedText!=='—'?'¥'+bookAccounting.unlinkedText:'—'}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
+    <button class="ledger-line" data-url="{{bookPayablesUrl}}" bindtap="go"><text>剩余待付</text><view class="ledger-queue-value"><text>{{bookAccounting.outstandingText&&bookAccounting.outstandingText!=='—'?'¥'+bookAccounting.outstandingText:'—'}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
+    <button wx:if="{{bookCanRegisterExpense}}" class="ledger-line" data-url="{{bookExpensesUrl+'&focus=expense-register'}}" bindtap="go"><text>登记费用</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
    </view>
    <view class="fin-card book-transactions ledger-transactions">
     <view class="book-tabs">
