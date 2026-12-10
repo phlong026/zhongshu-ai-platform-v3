@@ -1,5 +1,6 @@
 
 @import "../owner.wxss";
+.home-project-actions{display:flex;align-items:center;gap:24rpx}
 .home-page .owner-hello{margin-bottom:24rpx}
 .home-page .owner-card{border:1rpx solid #eee7de}
 .home-page .owner-heading{margin-bottom:16rpx}

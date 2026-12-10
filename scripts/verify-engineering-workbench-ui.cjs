@@ -49,6 +49,8 @@ async function setup(role = 'engineer', supportsFiling = true) {
     }
     if (url === '/platform/profile/mine') data = { nickname: '工程同事' };
     else if (url === '/platform/todos') data = { items: [], failedDomains: [], actionableCount: 0 };
+    else if (url === '/franchise/home') data = { metrics: {} };
+    else if (url === '/franchise/home/team/focus') data = { rows: [], total: 0, more: false };
     else if (url === '/franchise/engineering/projects') {
       const {page = 1, pageSize = 50} = options.data || {};
       data = projects.slice((page - 1) * pageSize, page * pageSize); projectRequests.push(options.data);
@@ -933,6 +935,25 @@ test('老板工程总览的四卡跳转与统计口径一致', async () => {
     assert.equal(current().data.filter, filter);
   }
 });
+
+for (const role of ['boss', 'owner']) {
+  test(role + ' 的工程总览按服务端授权提供原合同建档', async () => {
+    const h = await setup(role);
+    const routes = ['/pages/admin/department/index?area=engineering', '/pages/admin/home/index'];
+    for (const route of routes) {
+      const overview = await h.open(route);
+      await (await overview.$('.eng-create-entry')).tap();
+      await flush();
+      assert.ok(await (await h.runtime.currentPage()).$('.eng-create-form'));
+    }
+    const business = await h.open('/pages/admin/department/index?area=business');
+    assert.equal(await business.$('.eng-create-entry'), null);
+    const blocked = await setup(role, false);
+    for (const route of routes) {
+      assert.equal(await (await blocked.open(route)).$('.eng-create-entry'), null);
+    }
+  });
+}
 
 test('工作台显示对应岗位的待办标题，积分卡异常态仍可重试', () => {
   const files = ['pages/build/home/index.wxml', 'pages/engineering/index.wxml', 'pages/business/index.wxml', 'pages/admin/home/index.wxml'];
