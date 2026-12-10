@@ -317,3 +317,61 @@ test('文件选择失败区分用户取消与真实错误', () => {
   failed.definition.importPlan.call(failed.page);
   assert.deepEqual(failed.calls.failures, ['选择进度表失败，请重试']);
 });
+
+test('有无缓存的公式和错误值都指到原日期格，不静默部分导入', () => {
+  const vendor = require('../miniprogram/pages/build/vendor/xlsx.mini.min');
+  const nodes = [{ id: '1', name: '正式开工', milestone: 'start' }, { id: '2', name: '门窗安装' }];
+  for (const [address, cell, message] of [
+    ['B4', { t: 'n', f: 'DATE(2027,3,21)' }, /B4 日期含公式/],
+    ['C4', { t: 'n', f: 'DATE(2027,3,24)', v: 46466, z: 'yyyy-mm-dd' }, /C4 日期含公式/],
+    ['C4', { t: 'e', v: 15 }, /C4 日期是错误值/]
+  ]) {
+    const w = vendor.utils.aoa_to_sheet([
+      ['节点名称','开始日期','结束日期','节点编号'],
+      ['正式开工','2027-03-17',null,'1'], [], ['门窗安装',null,null,'2']
+    ]);
+    w[address] = cell;
+    const book = vendor.utils.book_new();
+    vendor.utils.book_append_sheet(book, w, '施工计划');
+    const bytes = vendor.write(book, { bookType: 'xlsx', type: 'array' });
+    assert.throws(() => importProjectDates(bytes, nodes), message);
+    assert.throws(() => importNodes(bytes), message);
+    assert.equal(nodes[0].start, undefined);
+    assert.equal(nodes[1].end, undefined);
+  }
+});
+
+test('空白间隔不改变实际报错行，真正留空的节点不改排期', () => {
+  const nodes = [
+    { id: '1', name: '正式开工', milestone: 'start' },
+    { id: '2', name: '门窗安装', start: '2027-03-01', end: '2027-03-02' }
+  ];
+  const head = ['节点名称','开始日期','结束日期','节点编号'];
+  const starter = ['正式开工','2027-03-17','2027-03-17','1'];
+  const reverse = ['门窗安装','2027-03-17','2027-03-12','2'];
+  const bad = workbookBuffer([head, starter, [], reverse]);
+  assert.throws(() => importProjectDates(bad, nodes), /第4行“门窗安装”/);
+  assert.throws(() => importNodes(bad), /第4行“门窗安装”/);
+  assert.throws(() => importProjectDates(workbookBuffer([[], head, reverse]), nodes), /第3行“门窗安装”/);
+  const good = importProjectDates(workbookBuffer([head, starter, [], ['门窗安装',null,null,'2']]), nodes);
+  assert.equal(good.count, 1);
+  assert.deepEqual(good.nodes[1], nodes[1]);
+});
+
+test('1900 和 1904 日期制的等价日期常量都按原值导入', () => {
+  const vendor = require('../miniprogram/pages/build/vendor/xlsx.mini.min');
+  for (const date1904 of [false,true]) {
+    const serial = 46463 - (date1904 ? 1462 : 0);
+    const w = vendor.utils.aoa_to_sheet([
+      ['节点名称','开始日期','结束日期'], [], ['门窗安装',serial,serial+3]
+    ]);
+    w.B3.z = w.C3.z = 'yyyy-mm-dd';
+    const book = vendor.utils.book_new();
+    book.Workbook = { WBProps: { date1904 } };
+    vendor.utils.book_append_sheet(book, w, '施工计划');
+    const bytes = vendor.write(book, { bookType: 'xlsx', type: 'array' });
+    const result = importProjectDates(bytes, [{ id: '2', name: '门窗安装' }]);
+    assert.equal(result.nodes[0].start, '2027-03-17');
+    assert.equal(result.nodes[0].end, '2027-03-20');
+  }
+});
