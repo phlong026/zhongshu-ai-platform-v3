@@ -120,7 +120,7 @@ public class EngProjectController {
     @GetMapping("/{id}/site-records/receipt")
     @Operation(summary = "按原请求只读核对同一岗位的现场记录")
     @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")
-    public CommonResult<Map<String, Object>> siteRecordReceipt(@PathVariable long id, @RequestParam long nodeId,
+    public CommonResult<Map<String, Object>> siteRecordReceipt(@PathVariable long id, @RequestParam(required = false) Long nodeId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
         return success(siteRecords.receipt(post(), id, nodeId, requireIdem(idem)));
     }

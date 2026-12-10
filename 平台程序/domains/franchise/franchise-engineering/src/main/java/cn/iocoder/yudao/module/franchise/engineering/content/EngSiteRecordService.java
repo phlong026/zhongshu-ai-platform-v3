@@ -53,7 +53,7 @@ public class EngSiteRecordService {
         this.planService = planService;
     }
 
-    public record SiteRecordCommand(long nodeId, LocalDate occurredAt, String note, List<Long> fileAssetIds) {
+    public record SiteRecordCommand(Long nodeId, LocalDate occurredAt, String note, List<Long> fileAssetIds) {
     }
 
     public record CorrectCommand(String note, List<Long> fileAssetIds, String reason) {
@@ -64,7 +64,8 @@ public class EngSiteRecordService {
         // Lock the same project row as node start before checking either side of the date chain.
         FrEngProjectDO project = projectService.lockOwnedProject(post, projectId, "site");
         // 重放输入=落账输入（评审十三 P1-3）：nodeId+note 两处同形
-        Map<String, Object> payload = Map.of("nodeId", cmd.nodeId(), "note", StrUtil.nullToEmpty(cmd.note()));
+        Map<String, Object> payload = Map.of("nodeId", cmd.nodeId() == null ? "" : cmd.nodeId(),
+                "note", StrUtil.nullToEmpty(cmd.note()));
         var replayed = commands.replayed(post, idempotencyKey, payload);
         if (replayed.isPresent()) {
             CommandEventDO event = replayed.get();
@@ -72,8 +73,8 @@ public class EngSiteRecordService {
             return createdResult(post, projectId, linkedRecord(post, projectId, cmd.nodeId(), event.getId()).orElse(null));
         }
         if (project.getActualStartAt() == null || StrUtil.isBlank(cmd.note())
-                || cmd.fileAssetIds() == null || cmd.fileAssetIds().isEmpty()) {
-            throw exception(ENGINEERING_INPUT_INVALID, "请在原施工节点填写现场记录并留存照片");
+                || cmd.fileAssetIds() == null || cmd.fileAssetIds().isEmpty() || cmd.fileAssetIds().size() > 9) {
+            throw exception(ENGINEERING_INPUT_INVALID, "请在实际开工后填写现场记录并添加 1 至 9 张照片");
         }
         // M07-T04 批次#36：现场照片逐张域侧校验（假 ID/跨组织/未 ACCEPTED/类型不符全拒）
         for (Long assetId : cmd.fileAssetIds()) {
@@ -84,11 +85,17 @@ public class EngSiteRecordService {
         if (date.isAfter(LocalDate.now())) {
             throw exception(ENGINEERING_INPUT_INVALID, "现场记录日期不能晚于今天");
         }
-        FrEngPlanNodeDO node = planNodes.selectByProject(post.orgId(), projectId).stream()
-                .filter(n -> n.getId() == cmd.nodeId()).findFirst()
-                .orElseThrow(() -> exception(ENGINEERING_INPUT_INVALID, "请选择本项目的施工节点"));
-        if (EngGuard.isBeforeNodeStart(node, date)) {
-            throw exception(ENGINEERING_INPUT_INVALID, "现场记录日期不能早于节点实际开始日期");
+        if (cmd.nodeId() == null) {
+            if (date.isBefore(project.getActualStartAt())) {
+                throw exception(ENGINEERING_INPUT_INVALID, "现场记录日期不能早于工程实际开工日期");
+            }
+        } else {
+            FrEngPlanNodeDO node = planNodes.selectByProject(post.orgId(), projectId).stream()
+                    .filter(n -> cmd.nodeId().equals(n.getId())).findFirst()
+                    .orElseThrow(() -> exception(ENGINEERING_INPUT_INVALID, "请选择本项目的施工节点"));
+            if (EngGuard.isBeforeNodeStart(node, date)) {
+                throw exception(ENGINEERING_INPUT_INVALID, "现场记录日期不能早于节点实际开始日期");
+            }
         }
         // R2 P1-6：10 列对 10 值表达式（HEAD 既有错位——FALSE 落 note 位、绑定数不符必执行失败）
         long recordId = cn.hutool.core.util.IdUtil.getSnowflakeNextId();
@@ -119,7 +126,7 @@ public class EngSiteRecordService {
 
     /** Read only: NO_RECEIPT is not an acknowledgement that an in-flight attempt failed. */
     @Transactional(readOnly = true)
-    public Map<String, Object> receipt(PostSnapshot post, long projectId, long nodeId, String idempotencyKey) {
+    public Map<String, Object> receipt(PostSnapshot post, long projectId, Long nodeId, String idempotencyKey) {
         EngGuard.requireOwner(projectService.requireProject(post, projectId), post.userId());
         var previous = commands.previous(post, idempotencyKey, SITE_COMMAND, projectId);
         if (previous.isEmpty()) return Map.of("state", "NO_RECEIPT");
@@ -137,10 +144,11 @@ public class EngSiteRecordService {
         }
     }
 
-    private Optional<Long> linkedRecord(PostSnapshot post, long projectId, long nodeId, long eventId) {
+    private Optional<Long> linkedRecord(PostSnapshot post, long projectId, Long nodeId, long eventId) {
         return jdbcTemplate.queryForList("SELECT id FROM fr_eng_site_record WHERE request_event_id=? "
-                + "AND company_id=? AND project_id=? AND node_id=? AND author_user_id=? AND completion=FALSE",
-                Long.class, eventId, post.orgId(), projectId, nodeId, post.userId()).stream().findFirst();
+                + "AND company_id=? AND project_id=? AND author_user_id=? AND completion=FALSE "
+                + "AND (CAST(? AS BIGINT) IS NULL OR node_id=?)",
+                Long.class, eventId, post.orgId(), projectId, post.userId(), nodeId, nodeId).stream().findFirst();
     }
 
     private Map<String, Object> createdResult(PostSnapshot post, long projectId, Long recordId) {
