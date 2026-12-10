@@ -10,19 +10,12 @@
 
  <block wx:if="{{nodeScreen==='summary'}}">
   <view class="eng-section node-panel">
-   <text class="eng-muted">当前节点</text>
    <view class="node-line node-summary-name">
     <text>{{node.name}}</text>
     <text class="eng-tag {{node.status==='已完成'?'node-done':''}}">{{node.status}}</text>
    </view>
-   <view class="node-columns">
-    <view>
-     <text class="eng-muted">计划时间</text>
-     <text>{{node.start||'待排期'}}</text>
-     <text wx:if="{{node.end&&node.end!==node.start}}" class="node-plan-end">至 {{node.end}}</text>
-    </view>
-    <view><text class="eng-muted">实际开始</text><text>{{node.actualStartedAt||'暂无记录'}}</text></view>
-   </view>
+   <text class="eng-muted node-plan-dates">{{node.start?'计划 '+node.start:node.end?'计划截至 '+node.end:'待排期'}}{{node.start&&node.end&&node.end!==node.start?' 至 '+node.end:''}}</text>
+   <text wx:if="{{node.actualStartedAt}}" class="eng-muted">实际开始 {{node.actualStartedAt}}</text>
    <view wx:if="{{canStartNode}}" class="record-field">
     <picker mode="date" value="{{form.nodeStartDate}}" data-key="nodeStartDate" bindchange="input" disabled="{{busy}}">
      <view class="zs-select-trigger">实际开始日期 {{form.nodeStartDate||'请选择'}}</view>

@@ -178,6 +178,20 @@ Page({
  },
  toggleSection(e){const key=e.currentTarget.dataset.section;if(!['plan','progress','events','arrivals','collections','declarations','dunning','followups','site','inspections','nodeProgress','delay','expenses','adjust','terms','nodeEdit','help','materialAreas'].includes(key))return;this.setData({['expanded.'+key]:!this.data.expanded[key]});},
  togglePlanNode(e){const id=String(e.currentTarget.dataset.id);this.setData({planEditorId:this.data.planEditorId===id?'':id});},
+ renamePlanNode(e){
+  const {index}=e.currentTarget.dataset;
+  const {view,form,planEditable,busy,paymentUncertain}=this.data;
+  const node=form.nodes?.[index];
+  if(view!=='project'||!planEditable||busy||paymentUncertain||!node||node.milestone==='start'||node.status==='已完成')return;
+  const epoch=this.__accessEpoch;
+  wx.showModal({title:'修改节点名称',editable:true,content:node.name,placeholderText:'输入节点名称',
+   success:({confirm,content})=>{
+    const value=content?.trim();
+    if(!confirm||!value||this.__disposed||this.__accessEpoch!==epoch||this.data.view!=='project'||this.data.form.nodes?.[index]?.id!==node.id)return;
+    this.nodeInput({currentTarget:{dataset:{index,key:'name'}},detail:{value}});
+   }
+  });
+ },
  toggle(e){const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:!this.data.form[key]});},
  lineInput(e){const d=e.currentTarget.dataset;this.setData({['form.lines['+d.index+'].'+d.key]:e.detail.value,error:''});},
   clearMaterialDate(e){

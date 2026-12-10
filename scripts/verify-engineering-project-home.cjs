@@ -670,14 +670,14 @@ const event=(action,objectId,projectId=id)=>({currentTarget:{dataset:{action,pro
 const current=()=>getCurrentPages().at(-1);
 const button=(action,objectId)=>'[data-action="'+action+'"][data-project-id="'+id+'"][data-object-id="'+objectId+'"]';
 
-test('排期保存定位倒置日期，修正后可保留并行和待排期节点',async()=>{
+test('排期保存定位倒置日期，修正和改名后可保留并行和待排期节点',async t=>{
   const f=await fixture();
   f.detail={...project,nodes:[
     {id:'801',nodeIndex:1,name:'正式开工',milestone:'START',status:'PENDING',startDate:'2026-12-09',endDate:'2026-12-09'},
     {id:'802',nodeIndex:2,name:'基础工程',status:'PENDING',startDate:'2026-12-09',endDate:'2026-12-27'},
     {id:'803',nodeIndex:3,name:'外墙包柱、内外粉',status:'PENDING',startDate:'2027-03-06',endDate:'2027-03-23'},
     {id:'804',nodeIndex:4,name:'封顶验收',milestone:'TOPPING',status:'PENDING',startDate:'2027-03-01',endDate:'2027-03-01'},
-    {id:'805',nodeIndex:5,name:'门窗安装',status:'PENDING',startDate:'2027-03-17',endDate:'2027-03-12'},
+    {id:'805',nodeIndex:5,name:'门窗安装',status:'PENDING',startDate:'2027-03-17',endDate:'2027-03-12',deviationDays:0},
     {id:'806',nodeIndex:6,name:'竣工验收',status:'PENDING'}
   ]};
   const screen=await f.open(Hub.url(id,'project'));
@@ -696,14 +696,23 @@ test('排期保存定位倒置日期，修正后可保留并行和待排期节�
   const index=page.data.form.nodes.findIndex(node=>node.id==='805');
   assert.equal(page.data.form.nodes[index].start,'2027-03-17');
   assert.equal(page.data.form.nodes[index].end,'2027-03-12');
-  page.nodeInput({currentTarget:{dataset:{index,key:'end'}},detail:{value:'2027-03-20'}});
+  const editor='[id="plan-node-805"] .schedule-editor';
+  assert.equal(await screen.$(editor+' input[data-key="name"]'),null);
+  assert.doesNotMatch(await row.text(),/按计划/);
+  assert.ok(await screen.$(editor+' .schedule-date-pair picker[data-key="start"]'));
+  await (await screen.$(editor+' .schedule-date-pair picker[data-key="end"]')).trigger('change',{value:'2027-03-20'});
+  t.mock.method(wx,'showModal',({content,success})=>{
+    assert.equal(content,'门窗安装');
+    success({confirm:true,content:' 门窗施工 '});
+  });
+  await (await screen.$(editor+' [bindtap="renamePlanNode"]')).tap();
   assert.equal(page.data.planDateIssue,null);
   assert.equal(page.data.planScheduled,5);
   await save.tap();await flush();
   assert.equal(f.writes.length,1);
   assert.match(f.writes[0].path,/\/plan$/);
   const {nodes}=f.writes[0].body;
-  assert.equal(nodes.find(node=>node.name==='门窗安装').endDate,'2027-03-20');
+  assert.equal(nodes.find(node=>node.name==='门窗施工').endDate,'2027-03-20');
   assert.equal(nodes.find(node=>node.name==='外墙包柱、内外粉').endDate,'2027-03-23');
   assert.equal(nodes.find(node=>node.name==='竣工验收').endDate,'');
 });
