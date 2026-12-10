@@ -74,7 +74,6 @@ function entries(a) {
     if (O.headquartersReader(a)) return [];
     if (require('../../utils/access').isBoss(a)) return [];
     if (a.role === 'sales-lead') return [{ text:'客户与责任转交', url:'/pages/customers/index', icon:'/assets/icons/profile-users.svg' }];
-    if (a.role === 'project-manager') return [{ text:'工程项目', url:'/pages/build/projects/index', icon:'/assets/account-shop.jpg' }];
   }
   if (require('../../utils/access').isBoss(a)) return [{ text: '我的团队', url: '/pages/admin/detail/index?view=team' }];
   if (a.role === 'hq-design-admin' && a.orgType === 'headquarters') return [{ text: '历史设计计价规则', url: '/pages/workflow/commission/index?view=pricing' }];

@@ -53,19 +53,11 @@
  height:32rpx;
  filter:brightness(0) invert(1);
 }
-.material-empty-link,
-.material-payment-link{
- min-height:88rpx;
-}
 .material-empty-link{
+ min-height:88rpx;
  justify-content:center;
  width:100%;
  margin-top:12rpx;
-}
-.material-payment-link{
- justify-content:flex-end;
- width:100%;
- padding:0 4rpx 0 20rpx;
 }
 .material-stats{
  display:flex;
