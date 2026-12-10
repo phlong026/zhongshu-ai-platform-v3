@@ -3,7 +3,7 @@
 <wxs src="./picker.wxs" module="fp"/>
 <view class="journey">
  <block wx:if="{{journeyResult}}">
-  <view class="fin-card journey-result"><icon type="success" size="42" color="#8c542e"/><text class="journey-title">{{journeyResult.title}}</text><text class="journey-result-amount">¥{{journeyResult.amount}}</text><text>{{journeyResult.name}}</text><text class="journey-muted">已记录至 {{journeyResult.scopeLabel}}</text><text wx:if="{{journeyResult.employee}}" class="journey-muted">员工垫付已记账，待报销</text><button wx:if="{{journeyResult.continuePayment}}" class="fin-primary" bindtap="continueLedgerPayment" loading="{{ledgerContinuing}}" disabled="{{ledgerContinuing}}">继续登记本次付款</button><button wx:else class="fin-primary" bindtap="viewJourneyResult">{{journeyResult.employee?'查看账本':'查看本笔记录'}}</button><button class="fin-outline" bindtap="closeFinanceEntry">{{journeyReturnLabel||'返回上一页'}}</button></view>
+  <view class="fin-card journey-result"><icon type="success" size="42" color="#8c542e"/><text class="journey-title">{{journeyResult.title}}</text><text class="journey-result-amount">¥{{journeyResult.amount}}</text><text>{{journeyResult.name}}</text><text class="journey-muted">已记录至 {{journeyResult.scopeLabel}}</text><text wx:if="{{journeyResult.employee}}" class="journey-muted">员工垫付已记账，待报销</text><button class="fin-primary" bindtap="viewJourneyResult">{{journeyResult.employee?'查看账本':'查看本笔记录'}}</button><button class="fin-outline" bindtap="closeFinanceEntry">{{journeyReturnLabel||'返回上一页'}}</button></view>
  </block>
  <block wx:elif="{{journeyDeclaration}}">
   <view class="fin-card journey-form">
@@ -15,12 +15,13 @@
    <text class="journey-note">核实到账后，申报同步为已收款。</text><text wx:if="{{workbenchError}}" class="journey-error">{{workbenchError}}</text><button class="fin-primary" data-id="{{journeyDeclaration.id}}" bindtap="confirmCollectionDeclaration" loading="{{wbBusy}}" disabled="{{wbBusy}}">{{declarationPending&&!wbBusy?'按原资料重试核实':'确认实际到账'}}</button><button class="fin-text" data-id="{{journeyDeclaration.id}}" bindtap="returnCollectionDeclaration" disabled="{{wbBusy||declarationPending}}">退回补充资料</button>
   </view>
  </block>
+ <block wx:elif="{{ledgerFundsForm}}"><include src="./ledger-funds.wxml"/></block>
  <block wx:elif="{{ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation'}}"><include src="./ledger-forms.wxml"/></block>
  <block wx:elif="{{registerType||wbForm}}"><include src="./journey-forms.wxml"/></block>
  <block wx:else>
   <template wx:if="{{view==='projects'}}" is="projectBooks" data="{{keyword,bookListTab,financeProjects,financeProjectLoading,financeProjectReady,financeProjectError,financeListedCount,financeProjectTotal}}"/>
   <button wx:if="{{view==='book'}}" class="journey-back" bindtap="back"><image src="/assets/creation-back.png"/>返回账本</button>
-  <template wx:if="{{view==='book'}}" is="projectBook" data="{{journeyEnabled,wbForm,bookName,bookNet,bookCost,bookAccounting,bookCanRegisterExpense,bookAccountingUrl,bookScope,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookEmployeeDetailsMissing,bookEmployeeFactsLoading,bookFlowTab,canLinkBook,bookLoading,bookError,bookCollectionUrl,bookExpensesUrl,bookPayablesUrl,bookMaterialsUrl,bookStatus,bookMonth,bookMonthLabel,companyLedger,bookDepositStage,bookPendingPayables}}"/>
+  <template wx:if="{{view==='book'}}" is="projectBook" data="{{journeyEnabled,wbForm,bookName,bookNet,bookCost,bookAccounting,bookCanRegisterExpense,bookAccountingUrl,bookScope,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookEmployeeDetailsMissing,bookEmployeeFactsLoading,bookFlowTab,canLinkBook,bookLoading,bookError,bookCollectionUrl,bookExpensesUrl,bookPayablesUrl,bookMaterialsUrl,bookStatus,bookMonth,bookMonthLabel,companyLedger,bookDepositStage,bookPendingPayables,ledgerFundRows,ledgerFundReceivable,ledgerFundError}}"/>
   <block wx:if="{{view==='reimbursements'}}">
    <view class="journey-page-heading"><text class="journey-title">员工报销</text><text class="journey-muted">{{journeyReimbursements.length}}笔</text></view>
    <text wx:if="{{workbenchError}}" class="journey-error">{{workbenchError}}</text>

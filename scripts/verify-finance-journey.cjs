@@ -828,3 +828,34 @@ test('跨工地费用试算守住原单金额，不能填入超额分摊', () =>
   assert.equal(splitState({ ...draft, rows:[{ ...projects[0],value:'6000.01' }] }).valid, false);
   assert.equal(splitState({ ...draft, mode:'percent', rows:[{ ...projects[0],value:'100.01' }] }).valid, false);
 });
+test('分摊比例以分为单位四舍五入，三份尾差合计仍等于原单', () => {
+  const { splitState } = require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+  const result=splitState({source:{amount_cents:100}, mode:'percent',projects:[],
+    rows:[{value:'33.33'},{value:'33.33'},{value:'33.34'}]});
+  assert.deepEqual(result.portions,[33,33,34]);
+  assert.equal(result.assigned,'1.00');
+  assert.equal(result.retained,'0.00');
+});
+
+test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.LEDGER_BUSINESS_PAIR}, () => {
+  const data=JSON.parse(fs.readFileSync(process.env.LEDGER_BUSINESS_PAIR,'utf8'));
+  assert.match(data.backendSha,/^[0-9a-f]{40}$/);
+  assert.equal(data.backendSha,process.env.LEDGER_BUSINESS_BACKEND_SHA);
+  const { monthPatch, ledgerRows }=require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+  const company=monthPatch('company',ledgerRows(data.company.entries),'cash',data.month,false,data.company.monthSummary);
+  assert.equal(data.company.ledgerBusinessVersion,1);
+  assert.deepEqual(company.companyLedger.metrics.map(row=>row.value),['¥550.00','¥7,250.00','−¥6,700.00']);
+  assert.equal(company.companyLedger.cost,'0.00');
+  const companyCost=ledgerRows(data.company.entries).find(row=>row.name==='共用吊车费'&&row.type==='PAYABLE');
+  assert.equal(companyCost.retainedText,'0.00');
+  const primary=ledgerRows(data.project.entries);
+  assert.equal(V.filteredRows(primary,'cost').find(row=>row.label==='分入费用').amount,'4,000.00');
+  assert.equal(V.filteredRows(ledgerRows(data.otherProject.entries),'cost').find(row=>row.label==='分入费用').amount,'2,000.00');
+  assert.equal(Number(data.project.summary.outstanding_cents),700000);
+  assert.equal(Number(data.project.summary.paid_cents),500000);
+  assert.equal(Number(data.project.summary.committed_cents),1600000);
+  assert.equal(data.allocation.shares.reduce((sum,row)=>sum+Number(row.amountCents),0),600000);
+  assert.equal(Number(data.funds.openItems.find(row=>row.kind==='DEPOSIT_OUT').remainingCents),70000);
+  assert.equal(data.funds.entries.filter(row=>row.kind==='TRANSFER').length,1);
+  console.log('Paired backend '+data.backendSha);
+});

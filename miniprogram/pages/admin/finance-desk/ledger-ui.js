@@ -10,6 +10,17 @@ const statuses = [{ id: 'paid', label: '已付清' }, { id: 'due', label: '先�
 const event = type => ({ currentTarget: { dataset: { type } } });
 const displayMoney = cents => cents < 0 ? '−¥' + money(-cents) : '¥' + money(cents);
 
+function ledgerRows(entries) {
+  const rows = (entries || []).map(row => row.type === 'ALLOCATED_COST' ? { ...row, type: 'CONFIRMED_ENGINEERING_COST' } : row);
+  return require('../../../utils/finance-workbench-view').bookRows(rows).map((row, index) => {
+    const original = entries[index];
+    if (original.type === 'ALLOCATED_COST') return { ...row, label: '分入费用', sourceLabel: row.category || '分摊', payable_id: original.source_ref };
+    if (original.retained_cost_cents != null && Number(original.retained_cost_cents) !== Number(original.amount_cents))
+      return { ...row, retainedText: money(original.retained_cost_cents) };
+    return row;
+  });
+}
+
 function monthView(rows, month, truncated) {
   const entries = (rows || []).filter(row => String(row.date || '').startsWith(month + '-'));
   const sum = matches => entries.reduce((total, row) => matches(row) ? total + Number(row.amount_cents || 0) : total, 0);
@@ -28,26 +39,48 @@ function monthView(rows, month, truncated) {
   };
 }
 
-function monthPatch(scope, rows, tab, month, truncated) {
+function monthPatch(scope, rows, tab, month, truncated, server) {
   if (scope !== 'company') return { companyLedger: null };
   const period = /^\d{4}-(0[1-9]|1[0-2])$/.test(month || '') ? month : require('../../../utils/account').localDate().slice(0, 7);
   const companyLedger = monthView(rows, period, truncated);
+  if (server) {
+    const incoming = Number(server.incomingCents), outgoing = Number(server.outgoingCents), cost = Number(server.costCents);
+    if ([incoming, outgoing, cost].every(Number.isSafeInteger)) {
+      companyLedger.cost = money(cost);
+      [incoming, outgoing, incoming - outgoing].forEach((amount, index) => { companyLedger.metrics[index].value = displayMoney(amount); });
+      companyLedger.incomplete = Boolean(truncated);
+    }
+  }
   return { bookMonth: period, bookMonthLabel: period.replace('-', '年') + '月',
     companyLedger, bookEntries: filteredRows(companyLedger.entries, tab) };
+}
+
+function allocatePercent(total, weights) {
+  // Split integer cents and assign the remainder by descending fractional share.
+  const quotient = Math.floor(total / 10000), residue = total % 10000;
+  const parts = weights.map((weight, index) => ({
+    index, cents: weight * quotient + Math.floor(weight * residue / 10000), remainder: weight * residue % 10000
+  }));
+  const rounding = Math.round(parts.reduce((sum, part) => sum + part.remainder, 0) / 10000);
+  parts.slice().sort((left, right) => right.remainder - left.remainder || left.index - right.index)
+    .slice(0, rounding).forEach(part => { part.cents += 1; });
+  return parts.map(part => part.cents);
 }
 
 function splitState(draft) {
   const total = Number(draft.source?.amount_cents || 0);
   const weights = draft.rows.map(row => toCents(row.value) || 0);
   const weight = weights.reduce((sum, value) => sum + value, 0);
-  const assigned = draft.mode === 'amount' ? weight : Math.round(total * weight / 10000);
+  const portions = draft.mode === 'amount' ? weights : allocatePercent(total, weights);
+  const assigned = portions.reduce((sum, cents) => sum + cents, 0);
   return { ...draft, available: draft.projects.filter(p => !draft.rows.some(row => row.scope === p.scope)),
-    assigned: money(assigned), retained: money(total - assigned),
-    valid: total > 0 && weights.length > 0 && weights.every(Boolean) && assigned <= total &&
+    portions, assigned: money(assigned), retained: money(total - assigned),
+    valid: total > 0 && weights.length > 0 && portions.every(cents => cents > 0) && assigned <= total &&
       (draft.mode === 'amount' || weight <= 10000) };
 }
 
-module.exports = function attachLedgerUi(page) {
+module.exports = function attachLedgerUi(page, api) {
+  require('./ledger-funds')(page, api);
   const sync = page.syncJourneyForm;
   page.syncJourneyForm = function () {
     sync.call(this);
@@ -100,7 +133,7 @@ module.exports = function attachLedgerUi(page) {
     const status = e.currentTarget.dataset.value;
     if (!statuses.some(row => row.id === status)) return;
     this.clearExpenseReview();
-    this.setData({ ledgerSpendStatus: status, 'wbForm.type': status === 'paid' ? 'expense' : 'payable',
+    this.setData({ ledgerSpendStatus: status, 'wbForm.type': status === 'due' ? 'payable' : 'expense',
       ...(status === 'partial' ? {} : { 'wbForm.initialPayment': '' }),
       ...(status === 'paid' ? {} : { 'wbForm.fundingType': 'COMPANY' }), wbError: '' });
     this.syncJourneyForm();
@@ -111,8 +144,14 @@ module.exports = function attachLedgerUi(page) {
   page.ledgerOptionalInput = function (e) { return this.data.wbForm ? this.wbInput(e) : this.registerInput(e); };
   page.returnLedgerSubpage = function () {
     if (this.data.wbBusy || this.data.registerBusy || this.data.paymentPending) return;
+    if (this.data.ledgerFundsForm) return this.closeFinanceEntry();
     if (this.data.ledgerCategoryOpen) return this.setData({ ledgerCategoryOpen: false });
-    if (this.data.ledgerSplit) return this.setData({ ledgerSplit: null });
+    if (this.data.ledgerSplit?.saving || this.data.ledgerSplit?.locked) return;
+    if (this.data.ledgerSplit) {
+      this.__splitRequest = null;
+      this.__splitRead = null;
+      return this.setData({ ledgerSplit: null });
+    }
     return this.returnFinanceEntry();
   };
   page.toggleLedgerPaymentDetails = function () { this.setData({ ledgerPaymentDetails: !this.data.ledgerPaymentDetails }); };
@@ -121,41 +160,14 @@ module.exports = function attachLedgerUi(page) {
     if (this.data.wbBusy || this.data.registerBusy || this.data.paymentPending) return;
     const f = this.data.wbForm;
     if (this.data.ledgerSpendStatus === 'partial') {
+      if (this.data.bookResult?.ledgerBusinessVersion !== 1)
+        return this.journeyInvalid('partial', '当前后端版本尚未支持一次登记部分付款', true);
       const paid = toCents(f.initialPayment);
       const total = toCents(f.amount);
       if (!paid || !total || paid >= total) return this.journeyInvalid('partial', '本次实付须大于零且小于发生金额', true);
       if (!String(f.accountName || '').trim()) return this.journeyInvalid('account', '请选择或填写付款账户', true);
     }
     return this.submitJourneyEntry();
-  };
-
-  page.continueLedgerPayment = async function () {
-    const draft = this.data.journeyResult?.continuePayment;
-    if (!draft || this.data.registerBusy || this.data.wbBusy || this.data.paymentPending || this.data.ledgerContinuing) return;
-    const alive = http.sessionGuard();
-    this.setData({ ledgerContinuing: true });
-    try {
-      let payable = (this.data.journeyPayables || []).find(row => row.id === draft.id && row.scope === draft.scope && row.canPay);
-      if (!payable) {
-        await Promise.all([this.loadWorkbench(), this.loadPlatformFinance(true)]);
-        if (!alive() || this.data.journeyResult?.continuePayment?.id !== draft.id) return;
-        payable = (this.data.journeyPayables || []).find(row => row.id === draft.id && row.scope === draft.scope && row.canPay);
-      }
-      if (!payable || toCents(draft.amount) > payable.remainingCents) {
-        wx.showToast({ title: '待付款余额已变化，请刷新原单', icon: 'none' });
-        return;
-      }
-      this.setData({ ledgerSpending: true, ledgerPaymentDetails: false });
-      this.payJourneyRow({ currentTarget: { dataset: { id: payable.id } } });
-      this.setData({
-        'registerForm.amount': draft.amount, 'registerForm.payDate': draft.date, 'registerForm.accountName': draft.accountName,
-        'registerForm.transactionNo': draft.transactionNo || '',
-        'registerForm.voucherPath': draft.voucherPath || '', 'registerForm.voucherName': draft.voucherName || '',
-      });
-      this.syncJourneyForm();
-    } finally {
-      if (alive() && !this.__disposed) this.setData({ ledgerContinuing: false });
-    }
   };
 
   page.viewLedgerDeposit = function () {
@@ -166,7 +178,10 @@ module.exports = function attachLedgerUi(page) {
     wx.showModal({ title: row.name || '原收款', content: '原单号 ' + row.id + '\n实收日期 ' + (row.receivedDate || '待核'), showCancel: false });
   };
   page.changeLedgerMonth = function (e) {
-    this.setData(monthPatch(this.data.bookScope, this.data.bookEntryRows, this.data.bookFlowTab, e.detail.value, this.data.bookResult?.truncated));
+    const month=e.detail.value;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > require('../../../utils/account').localDate().slice(0,7)) return;
+    this.setData({ bookMonth: month, bookMonthLabel: month.replace('-', '年') + '月', bookEntries: [], companyLedger: null });
+    return this.loadBookLedger();
   };
 
   page.openLedgerCategory = function () {
@@ -191,45 +206,103 @@ module.exports = function attachLedgerUi(page) {
     this.setData({ 'wbForm.category': category, ledgerCategoryOpen: false,
       ...(['材料', '人工班组'].includes(category) ? { 'wbForm.fundingType': 'COMPANY' } : {}) });
   };
-  page.explainLedgerTransfer = function () {
-    wx.showModal({ title: '资金往来', content: '该类目需要往来余额接口，当前登记表单支持经营费用。', showCancel: false });
-  };
 
   page.openSplitPreview = function () {
     const projects = (this.data.workbenchBooks || []).filter(row => row.scope.startsWith('project:') && row.status !== 'ARCHIVED');
-    const sources = filteredRows(this.data.companyLedger?.entries, 'cost').filter(row => row.type === 'PAYABLE')
+    const sources = filteredRows(this.data.companyLedger?.entries, 'cost')
+      .filter(row => row.type === 'PAYABLE' && row.source_type === 'manual' && !row.source_ref && row.amount_cents > 0)
       .map(row => ({ ...row, label: row.name + ' · ¥' + row.amount }));
-    this.setData({ ledgerSplit: splitState({ projects, sources, rows: [], mode: 'amount', source: sources.length === 1 ? sources[0] : null }) });
+    this.__splitRequest = null;
+    this.setData({ ledgerSplit: splitState({ projects, sources, rows: [], mode: 'amount', reason: '',
+      capable: this.data.bookResult?.ledgerBusinessVersion === 1, source: null }) });
+    if (sources.length === 1) this.chooseSplitSource({ detail: { value: 0 } });
     wx.pageScrollTo({ scrollTop: 0, duration: 0 });
   };
-  page.chooseSplitSource = function (e) {
+
+  page.chooseSplitSource = async function (e) {
     const draft = this.data.ledgerSplit;
-    if (!draft) return;
-    this.setData({ ledgerSplit: splitState({ ...draft, source: draft.sources[Number(e.detail.value)], rows: [] }) });
+    if (!draft || draft.saving || this.__splitRequest) return;
+    const source = draft.sources[Number(e.detail.value)];
+    if (!source) return;
+    const token = this.__splitRead = {}, guard = http.sessionGuard();
+    const alive = () => guard() && this.__splitRead === token && this.data.ledgerSplit?.source?.id === source.id && !this.__disposed;
+    this.setData({ ledgerSplit: splitState({ ...draft, source, rows: [], reason: '', version: null, error: '', loading: draft.capable }) });
+    if (!draft.capable) return;
+    try {
+      const result = await http.get('/franchise/finance/workbench/payables/' + encodeURIComponent(source.id) + '/allocations');
+      if (!alive()) return;
+      const amount = Number(result.source.total_cents);
+      const rows = result.shares.map(share => ({ scope: 'project:' + share.projectId, name: share.name, value: (Number(share.amountCents) / 100).toFixed(2) }));
+      this.setData({ ledgerSplit: splitState({ ...this.data.ledgerSplit, rows, priorShares: rows.length, version: Number(result.version),
+        mode: 'amount', source: { ...source, amount_cents: amount, amount: money(amount) }, history: result.history, loading: false }) });
+    } catch (error) {
+      if (alive()) this.setData({ 'ledgerSplit.loading': false, 'ledgerSplit.error': error.message || '无法读取分摊原单，重新选择后重试' });
+    }
   };
+
+  page.editSplitReason = function (e) {
+    if (!this.__splitRequest) this.setData({ 'ledgerSplit.reason': e.detail.value });
+  };
+
   page.changeSplitMode = function (e) {
     const draft = this.data.ledgerSplit;
+    if (!draft || draft.loading || draft.saving || this.__splitRequest) return;
     const mode = e.currentTarget.dataset.mode;
     if (mode !== draft.mode) this.setData({ ledgerSplit: splitState({ ...draft, mode, rows: draft.rows.map(row => ({ ...row, value: '' })) }) });
   };
   page.addSplitProject = function (e) {
     const draft = this.data.ledgerSplit;
+    if (!draft || draft.loading || draft.saving || this.__splitRequest) return;
     const project = draft.available[Number(e.detail.value)];
     if (project) this.setData({ ledgerSplit: splitState({ ...draft, rows: [...draft.rows, { scope: project.scope, name: project.name, value: '' }] }) });
   };
   page.editSplitValue = function (e) {
     const draft = this.data.ledgerSplit;
+    if (!draft || draft.loading || draft.saving || this.__splitRequest) return;
     const { field, index } = e.currentTarget.dataset;
     const key = field === 'basis' ? 'basis' : 'value';
     this.setData({ ledgerSplit: splitState({ ...draft, rows: draft.rows.map((row, i) => i === Number(index) ? { ...row, [key]: e.detail.value } : row) }) });
   };
   page.removeSplitProject = function (e) {
     const draft = this.data.ledgerSplit;
+    if (!draft || draft.loading || draft.saving || this.__splitRequest) return;
     this.setData({ ledgerSplit: splitState({ ...draft, rows: draft.rows.filter((row, i) => i !== Number(e.currentTarget.dataset.index)) }) });
   };
-  page.showSplitPreview = function () {
+  page.showSplitPreview = async function () {
     const draft = this.data.ledgerSplit;
-    if (draft?.valid) wx.showModal({ title: '费用分摊试算', content: '项目分入 ¥' + draft.assigned + '，公司留存 ¥' + draft.retained, showCancel: false });
+    if (!draft || draft.loading || draft.saving || !(draft.valid || !draft.rows.length && draft.priorShares > 0)) return;
+    if (!draft.capable) {
+      wx.showModal({ title: '费用分摊试算', content: '项目分入 ¥' + draft.assigned + '，公司留存 ¥' + draft.retained, showCancel: false });
+      return;
+    }
+    const reason = draft.reason.trim();
+    if (!Number.isSafeInteger(draft.version) || !reason) {
+      return this.setData({ 'ledgerSplit.error': '请核对原单并填写分摊依据' });
+    }
+    const payload = {
+      expectedVersion: draft.version, expectedSourceCents: Number(draft.source.amount_cents), reason,
+      shares: draft.rows.map((row, index) => ({ projectId: row.scope.slice(8), amountCents: draft.portions[index] }))
+    };
+    const request = this.__splitRequest ||= { key: api.idemKey('cost-allocation'), payload };
+    const guard = http.sessionGuard();
+    const alive = () => guard() && this.__splitRequest === request && this.data.ledgerSplit?.source?.id === draft.source.id && !this.__disposed;
+    this.setData({ 'ledgerSplit.saving': true, 'ledgerSplit.error': '' });
+    try {
+      await http.post('/franchise/finance/workbench/payables/' + encodeURIComponent(draft.source.id) + '/allocations',
+        request.payload, { 'Idempotency-Key': request.key });
+      if (!alive()) return;
+      this.__splitRequest = null;
+      this.setData({ ledgerSplit: null });
+      this.loadBookLedger();
+      wx.showToast({ title: '分摊已登记' });
+    } catch (error) {
+      if (!alive()) return;
+      const code = Number(error.code);
+      const rejected = code >= 1000000000 && code < 2000000000 || [400,401,403,409,422].includes(code);
+      if (rejected) this.__splitRequest = null;
+      this.setData({ 'ledgerSplit.saving': false, 'ledgerSplit.locked': !rejected,
+        'ledgerSplit.error': rejected ? error.message || '分摊未保存，请重新核对原单' : '结果待确认。再次提交将核验同一次分摊。' });
+    }
   };
   page.pickLedgerDeposit = function (e) { this.wbPick(e); this.syncJourneyForm(); };
 };
@@ -238,3 +311,4 @@ module.exports.splitState = splitState;
 
 
 module.exports.monthPatch = monthPatch;
+module.exports.ledgerRows = ledgerRows;

@@ -24,12 +24,12 @@
  <block wx:elif="{{view==='profile'&&ready}}"><template is="profile" data="{{loggedIn,name,identityOrganization,identityRole,learningAvailable,learningLoading,learningError,courseId,profileLoading,profileError,avatar,unread,announcementTitle,progress,courseImage,courseTitle,entries,showStoreServices,showAdminMap,showStoreMap,ownerProfile,managementEntries,nested:true}}"/></block>
  <block wx:elif="{{view==='desk'&&ready}}"><template is="financeHome" data="{{desk:deskHome,platformFinance:platformFinance,platformTodos:platformTodos,financeRefreshing:financeRefreshing}}"/></block>
  <block wx:else>
- <brand-header wx:if="{{journeyEnabled&&(ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" branded fixed divider account-font title="{{ledgerSplit?'费用分摊':ledgerCategoryOpen?'选择类目':wbForm.type==='allocation'?'前期账接续':'记支出'}}"/>
+ <brand-header wx:if="{{journeyEnabled&&(ledgerFundsForm||ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" branded fixed divider account-font title="{{ledgerFundsForm?ledgerFundsForm.title:ledgerSplit?'费用分摊':ledgerCategoryOpen?'选择类目':wbForm.type==='allocation'?'前期账接续':'记支出'}}"/>
  <brand-header id="finance-page-header" wx:elif="{{journeyDeclaration||journeyEnabled&&(wbForm||registerType||journeyResult||designReceiptForm)}}" action account-font title="{{journeyResult?'登记结果':journeyDeclaration?'核实业主到账':designReceiptForm?'核实设计款到账':wbForm?journeyEntryTitles[wbForm.type]:registerType==='payment'&&registerForm.reimbursement?'办理报销':journeyEntryTitles[registerType]}}" return-label="{{journeyReturnLabel||'返回上一页'}}" busy="{{wbBusy||registerBusy||revisionBusy||designReceiptBusy||busy||declarationPending}}" bind:return="returnFinanceEntry"/>
  <brand-header wx:elif="{{projectLedgerReadOnly||sourceReturn}}" back hide-home title="{{title}}"/>
  <brand-header id="finance-page-header" wx:else branded fixed divider account-font title="{{title||'财务工作台'}}"/>
  <view class="fin-content">
- <button wx:if="{{journeyEnabled&&(ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" class="ledger-form-back" bindtap="returnLedgerSubpage" disabled="{{wbBusy||registerBusy||paymentPending}}">
+ <button wx:if="{{journeyEnabled&&(ledgerFundsForm||ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" class="ledger-form-back" bindtap="returnLedgerSubpage" disabled="{{wbBusy||registerBusy||paymentPending}}">
   <image src="/assets/creation-back.png" mode="aspectFit"/>{{ledgerSplit?'公司日常账':ledgerCategoryOpen?'返回记支出':wbForm.type==='allocation'?journeyReturnLabel:'返回账本'}}
  </button>
  <block wx:if="{{ready}}">
@@ -162,5 +162,5 @@
  <view wx:else class="fin-card"><text class="fin-error">{{error||'正在读取本组织财务数据'}}</text><button class="fin-primary" bindtap="home">返回本人工作台</button></view>
  </view>
  </block>
- <workspace-nav wx:if="{{!financeKeyboardOpen&&!(journeyEnabled&&(ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation'))}}" id="finance-desk-nav" active-index="{{view==='profile'?4:view==='desk'||view==='tasks'?16:17}}" nested/>
+ <workspace-nav wx:if="{{!financeKeyboardOpen&&!(journeyEnabled&&(ledgerFundsForm||ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation'))}}" id="finance-desk-nav" active-index="{{view==='profile'?4:view==='desk'||view==='tasks'?16:17}}" nested/>
 </view>

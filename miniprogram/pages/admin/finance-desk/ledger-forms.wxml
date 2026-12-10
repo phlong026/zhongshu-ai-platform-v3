@@ -16,7 +16,7 @@
   <view class="ledger-heading-row"><text class="ledger-section-title">资金往来</text></view>
   <text class="ledger-support">单独跟踪收付和余额</text>
   <view class="ledger-pills">
-   <button wx:for="{{ledgerTransfers}}" wx:key="*this" data-value="{{item}}" bindtap="explainLedgerTransfer">{{item}}</button>
+   <button wx:for="{{ledgerTransfers}}" wx:key="*this" data-value="{{item}}" bindtap="openLedgerFund">{{item}}</button>
   </view>
  </view>
  <text wx:if="{{!ledgerCategories.length&&!ledgerTransfers.length}}" class="ledger-support">没有匹配的类目</text>
@@ -25,7 +25,7 @@
 <view wx:elif="{{ledgerSplit}}" class="ledger-ui ledger-subpage ledger-split {{financeKeyboardOpen?'ledger-editing':''}}">
  <view class="fin-card ledger-form-card">
   <view class="ledger-heading-row"><text class="ledger-section-title">{{ledgerSplit.source.name||'选择费用原单'}}</text></view>
-  <picker range="{{ledgerSplit.sources}}" range-key="label" value="{{fp.index(ledgerSplit.sources,ledgerSplit.source.id,'id')}}" disabled="{{!ledgerSplit.sources.length}}" bindchange="chooseSplitSource">
+  <picker range="{{ledgerSplit.sources}}" range-key="label" value="{{fp.index(ledgerSplit.sources,ledgerSplit.source.id,'id')}}" disabled="{{!ledgerSplit.sources.length||ledgerSplit.saving||ledgerSplit.locked}}" bindchange="chooseSplitSource">
    <view class="ledger-line zs-select-trigger"><text>{{ledgerSplit.source.date||(ledgerSplit.sources.length?'请选择费用原单':'当前月份没有费用原单')}}</text></view>
   </picker>
   <view class="ledger-line"><text>可分摊金额</text><text class="ledger-section-title">{{ledgerSplit.source?'¥'+ledgerSplit.source.amount:'—'}}</text></view>
@@ -37,11 +37,11 @@
  <view class="fin-card ledger-form-card">
   <view class="ledger-heading-row">
    <text class="ledger-section-title">受益项目</text>
-   <picker range="{{ledgerSplit.available}}" range-key="name" value="{{0}}" disabled="{{!ledgerSplit.available.length}}" bindchange="addSplitProject"><view class="fin-text zs-select-trigger">＋ 添加项目</view></picker>
+   <picker range="{{ledgerSplit.available}}" range-key="name" value="{{0}}" disabled="{{!ledgerSplit.available.length||ledgerSplit.loading||ledgerSplit.saving||ledgerSplit.locked}}" bindchange="addSplitProject"><view class="fin-text zs-select-trigger">＋ 添加项目</view></picker>
   </view>
   <view wx:for="{{ledgerSplit.rows}}" wx:key="scope" class="ledger-line">
-   <view class="ledger-split-project"><text>{{item.name}}</text><input class="ledger-basis" placeholder="分摊依据（选填）" maxlength="40" value="{{item.basis}}" data-index="{{index}}" data-field="basis" bindinput="editSplitValue"/></view>
-   <input class="ledger-inline-input" type="digit" maxlength="13" placeholder="{{ledgerSplit.mode==='amount'?'填金额（元）':'填比例（%）'}}" value="{{item.value}}" data-index="{{index}}" bindinput="editSplitValue"/>
+   <view class="ledger-split-project"><text>{{item.name}}</text><input class="ledger-basis" placeholder="分摊依据（选填）" maxlength="40" disabled="{{ledgerSplit.saving||ledgerSplit.locked}}" value="{{item.basis}}" data-index="{{index}}" data-field="basis" bindinput="editSplitValue"/></view>
+   <input class="ledger-inline-input" type="digit" maxlength="13" disabled="{{ledgerSplit.saving||ledgerSplit.locked}}" placeholder="{{ledgerSplit.mode==='amount'?'填金额（元）':'填比例（%）'}}" value="{{item.value}}" data-index="{{index}}" bindinput="editSplitValue"/>
    <button class="fin-text" data-index="{{index}}" bindtap="removeSplitProject">移除</button>
   </view>
  </view>
@@ -49,8 +49,13 @@
   <view class="ledger-line"><text>分摊合计</text><text>¥{{ledgerSplit.assigned}}</text></view>
   <view class="ledger-line"><text>公司留存</text><text>¥{{ledgerSplit.retained}}</text></view>
  </view>
- <text class="ledger-support">分摊试算。保存项目成本需配套分摊接口。</text>
- <view class="ledger-submit"><button class="fin-primary" disabled="{{!ledgerSplit.valid}}" bindtap="showSplitPreview">查看分摊结果</button></view>
+ <view wx:if="{{ledgerSplit.capable}}" class="fin-card ledger-form-card">
+  <view class="ledger-line"><text>分摊依据</text><input value="{{ledgerSplit.reason}}" bindinput="editSplitReason" maxlength="300" placeholder="例如两处工地使用台班" disabled="{{ledgerSplit.saving||ledgerSplit.locked}}"/></view>
+  <text wx:if="{{ledgerSplit.version}}" class="ledger-support">当前分摊版本 {{ledgerSplit.version}}</text>
+ </view>
+ <text wx:else class="ledger-support">当前服务版本支持分摊试算。</text>
+ <text wx:if="{{ledgerSplit.error}}" class="journey-error">{{ledgerSplit.error}}</text>
+ <view class="ledger-submit"><button class="fin-primary" loading="{{ledgerSplit.saving}}" disabled="{{ledgerSplit.loading||ledgerSplit.saving||!ledgerSplit.valid&&!(ledgerSplit.priorShares&&!ledgerSplit.rows.length)}}" bindtap="showSplitPreview">{{ledgerSplit.capable?(ledgerSplit.locked?'核验并重试':ledgerSplit.rows.length?'确认分摊':'撤回分摊'):'查看分摊结果'}}</button></view>
 </view>
 <view wx:elif="{{ledgerSpending}}" class="ledger-ui ledger-subpage {{financeKeyboardOpen?'ledger-editing':''}}">
  <view class="book-tabs ledger-tabs">
@@ -106,7 +111,7 @@
  <template wx:if="{{wbForm}}" is="expenseReview" data="{{expenseReview,wbBusy,paymentPending}}"/>
  <text wx:if="{{wbError||registerError}}" class="journey-error">{{wbError||registerError}}</text>
  <view class="ledger-submit">
-  <button wx:if="{{wbForm}}" class="fin-primary" bindtap="submitLedgerExpense" loading="{{wbBusy||registerBusy}}" disabled="{{wbBusy||registerBusy||paymentPending}}">{{ledgerSpendStatus==='partial'?'登记应付并继续付款':ledgerSpendStatus==='due'?'确认登记欠款':'确认登记'}}</button>
+  <button wx:if="{{wbForm}}" class="fin-primary" bindtap="submitLedgerExpense" loading="{{wbBusy||registerBusy}}" disabled="{{wbBusy||registerBusy||paymentPending}}">{{ledgerSpendStatus==='due'?'确认登记欠款':'确认登记'}}</button>
   <button wx:else class="fin-primary" bindtap="submitJourneyRegister" loading="{{registerBusy}}" disabled="{{!journeyPayment||registerBusy||paymentPending}}">确认登记付款</button>
  </view>
 </view>

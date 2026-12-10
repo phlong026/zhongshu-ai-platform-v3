@@ -19,7 +19,7 @@ const pickers = wxmlFiles(desk).flatMap(file => {
     .map(match => ({ file: path.relative(root, file), tag: match[0] }));
 });
 
-assert.strictEqual(pickers.length, 57, 'finance-desk picker 数量变化后须重新复核');
+assert.strictEqual(pickers.length, 58, 'finance-desk picker 数量变化后须重新复核');
 for (const { file, tag } of pickers) {
   assert(/\bvalue=/.test(tag), `${file} 的业务 picker 未绑定当前值：${tag}`);
 }
