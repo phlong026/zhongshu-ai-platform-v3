@@ -1294,3 +1294,83 @@ test('网络正常时返回记录再打开仍保留未提交草稿',async()=>{
   assert.equal(page.data.form.files.length,1);
   assert.equal(f.writes.length,0);
 });
+
+function syntheticMaterialWriter(f) {
+ const regular=wx.request, submissions=[], plans=new Map();
+ let loseNext=false;
+ wx.request=req=>{
+  const path=new URL(req.url).pathname;
+  if(path!=='/admin-api/franchise/engineering/'+id+'/materials'||req.method!=='POST')return regular(req);
+  const key=req.header['Idempotency-Key'],body=structuredClone(req.data);
+  submissions.push({key,body});
+  let row=plans.get(key);
+  if(row)assert.deepEqual(body,row.body,'replay must use the original uploaded asset IDs and body');
+  else {
+   row={body,materialPlanId:String(20+plans.size)};
+   plans.set(key,row);
+   f.materials.plans.push({materialPlanId:row.materialPlanId,nodeId:body.nodeId,note:body.note,
+    photoAssetIds:body.photoAssetIds,lines:body.lines.map((line,i)=>({...line,materialId:String(100+i) }))});
+  }
+  if(loseNext){loseNext=false;return setImmediate(()=>req.fail({errMsg:'request:fail timeout'}));}
+  setImmediate(()=>req.success({statusCode:200,data:{code:0,data:row.materialPlanId}}));
+ };
+ return {submissions,plans,dropNext(){loseNext=true;}};
+}
+async function submitFixtureMaterial(page,note) {
+ page.setData({'expanded.materialPlan':true,'form.nodeId':'802','form.due':'2026-12-12',
+  'form.lines':[{name:'瓦片',unit:'片',quantity:'2'}],'form.note':note,
+  'form.files':[{name:'图片.jpg',path:'/tmp/material-receipt-photo.jpg'}]});
+ await page.perform(event('material-plan','802'));
+ await flush();
+}
+test('材料计划回执丢失后跨页重试复用原键和上传凭据；确认后可另建计划',async()=>{
+ const f=await fixture();
+ f.materials={supportsPlanPhotos:true,plans:[]};
+ const server=syntheticMaterialWriter(f),url=Hub.url(id,'materials');
+ await f.open(url);server.dropNext();
+ await submitFixtureMaterial(current(),'原单备注');
+ assert.equal(server.plans.size,1);
+ assert.equal(current().data.materialPlanPending,'unknown');
+ await f.open(url);const page=current();
+ const receipt=await (await f.runtime.currentPage()).$('button[bindtap="retryMaterialPlan"]');
+ assert.ok(receipt);
+ await receipt.tap();await flush();
+ assert.equal(server.submissions.length,2);
+ assert.equal(server.plans.size,1);
+ assert.deepEqual(server.submissions[0],server.submissions[1]);
+ assert.deepEqual(server.submissions[0].body.photoAssetIds,['asset-1']);
+ assert.equal(server.submissions[0].body.note,'原单备注');
+ assert.equal(f.requests.filter(x=>x.endsWith('/upload-tickets')).length,1);
+ assert.match(page.data.materialPlanReceiptUrl,/planId=20/);
+ await submitFixtureMaterial(page,'明确新计划');
+ assert.equal(server.plans.size,2);
+ assert.notEqual(server.submissions[2].key,server.submissions[0].key);
+});
+
+test('材料计划待核对不跨工程、岗位或403恢复',async()=>{
+ for(const changed of ['project','post','403']){
+  const f=await fixture(),url=Hub.url(id,'materials');
+  f.materials={supportsPlanPhotos:true,plans:[]};
+  const server=syntheticMaterialWriter(f);
+  await f.open(url);
+  server.dropNext();
+  await submitFixtureMaterial(current(),'不跨范围的合成材料备注');
+  if(changed==='project'){
+   const nextId='9007199254741111';
+   f.otherProjects=[{...f.detail,id:nextId}];
+   await f.open(Hub.url(nextId,'materials'));
+  }else if(changed==='post'){
+   const next={...f.post,postId:'102'};
+   f.auth.savePosts([f.post,next]);f.auth.switchPost(next.postId);
+   await f.open(url);
+  }else{
+   f.code=403;f.message='模拟撤回工程授权';
+   await f.open(url);
+   f.code=0;f.message='';
+   await f.open(url);
+  }
+  assert.ok(!current().data.materialPlanPending);
+  assert.equal(await (await f.runtime.currentPage()).$('button[bindtap="retryMaterialPlan"]'),null);
+  assert.equal(server.submissions.length,1);
+ }
+});

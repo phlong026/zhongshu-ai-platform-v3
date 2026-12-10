@@ -207,6 +207,12 @@
     </view>
    </view>
    <block wx:if="{{view==='materials'}}">
+     <view wx:if="{{materialPlanPending}}" class="eng-section">
+      <text class="eng-muted">{{materialPlanPending==='other-node'?'已有材料计划等待核对，请回到原施工节点查看。':materialPlanPending==='sending'?'正在核对上次提交。':'上次材料计划保存结果未确认，请先核对原计划，不用重新填写。'}}</text>
+      <button wx:if="{{materialPlanPending==='unknown'}}" class="eng-outline" bindtap="retryMaterialPlan" disabled="{{busy}}">核对或重试原计划</button>
+      <button wx:if="{{materialPlanPending==='sending'&&!busy}}" class="eng-outline" bindtap="reloadProject">刷新提交状态</button>
+     </view>
+     <button wx:if="{{materialPlanReceiptUrl}}" class="eng-link" data-url="{{materialPlanReceiptUrl}}" bindtap="go">查看刚核对的材料计划 ›</button>
      <block wx:if="{{canAddMaterial&&expanded.materialPlan}}">
       <view class="eng-section">
        <view class="eng-heading">
@@ -270,7 +276,7 @@
       <view wx:if="{{plans.length}}" class="eng-section">
        <view class="eng-heading">
         <text>计划清单</text>
-        <button wx:if="{{canAddMaterial}}" class="eng-link" bindtap="toggleMaterialPlan">新增材料计划</button>
+        <button wx:if="{{canAddMaterial&&!materialPlanPending}}" class="eng-link" bindtap="toggleMaterialPlan">新增材料计划</button>
        </view>
        <view class="material-stats">
         <text wx:for="{{materialBuckets}}" wx:key="key">{{item.label}} {{item.count}}</text>
@@ -292,7 +298,7 @@
       <view wx:else class="eng-section material-empty-card">
        <view class="material-empty-icon"><image src="/assets/icons/profile-file-text.svg" mode="aspectFit" aria-hidden="{{true}}"/></view>
        <text class="material-empty-title">暂无材料计划</text>
-       <block wx:if="{{canAddMaterial}}">
+       <block wx:if="{{canAddMaterial&&!materialPlanPending}}">
         <text class="eng-muted material-empty-note">选择施工节点，填写材料、数量和需到场日期。</text>
         <button class="eng-primary material-add-button" bindtap="toggleMaterialPlan">
          <image src="/assets/creation-plus.png" mode="aspectFit" aria-hidden="{{true}}"/>
