@@ -51,6 +51,7 @@ public class FinReconciliationService {
         long gross = receiptMapper.selectList(new LambdaQueryWrapperX<FinReceiptDO>()
                         .eq(FinReceiptDO::getCompanyId, companyId)
                         .eq(FinReceiptDO::getStatus, FinReceiptService.STATUS_REGISTERED)
+                        .notExists("SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id={0} AND t.kind='TRANSFER' AND t.receipt_id=fr_fin_receipt.id",companyId)
                         .ge(FinReceiptDO::getReceivedDate, start).lt(FinReceiptDO::getReceivedDate, end))
                 .stream().mapToLong(FinReconciliationService::cents).sum();
 

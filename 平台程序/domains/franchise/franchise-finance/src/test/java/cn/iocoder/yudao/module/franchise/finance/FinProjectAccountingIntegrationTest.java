@@ -28,7 +28,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Import({FinCashOverviewService.class,FinProjectLedgerService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
+@Import({FinReconciliationService.class,FinFundMovementService.class,FinCashOverviewService.class,FinProjectLedgerService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
     FinPaymentService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
     FinRefundThreeDirectionIntegrationTest.Config.class})
 class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
@@ -58,6 +58,10 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
     @Resource FinProjectLedgerService projectLedger;
     @Resource FinCashOverviewService cash;
     @Resource FinWorkbenchService workbench;
+    @Resource FinFundMovementService funds;
+    @Resource FinReconciliationService reconciliation;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean cn.iocoder.yudao.module.franchise.api.AssetAccessPort assets;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort serviceAccounts;
     @Resource FinPaymentService payments;
     @Resource FinRefundService refunds;
     @Resource JdbcTemplate jdbc;
@@ -470,6 +474,58 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         var old=new FinProjectLedgerService(jdbc).page(finance.orgId(),project,1,20).summary();
         assertThat(old.receivableCents()).isEqualTo(100000);assertThat(old.payableCents()).isEqualTo(10000);
         assertThat(new FinProjectLedgerService(jdbc).costAmounts(finance.orgId(),project)).containsOnly(Map.entry(active,10000L));
+    }
+
+    @Test void monthlyCashOverviewKeepsExternalLoansAndLeavesBothTransferLegsAtTheirOriginal() {
+        var day=LocalDate.now();String month=java.time.YearMonth.from(day).toString();
+        var transfer=funds.register(finance,"wire",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
+                null,1000000,day,null,"公司甲","公司乙",null,null,null,null));
+        funds.register(finance,"loan",new FinFundMovementService.Entry(FinFundMovementService.Kind.LOAN_IN,
+                null,12000,day,"股东",null,"公司甲",null,null,null,null));
+        assertThat((Map<String,Object>)cash.overview(finance,month).get("month")).containsEntry("netReceiptsCents","12000")
+                .containsEntry("netPaymentsCents","0").containsEntry("recordCount",1L);
+        assertThat(cash.entries(finance,month,"ALL",1,30).getTotal()).isEqualTo(1L);
+        assertThat(reconciliation.monthReconciliation(finance.orgId(),month).grossReceiptsCents()).isEqualTo(12000L);
+        var original=funds.detail(finance.orgId(),Long.parseLong(transfer.get("id")));
+        assertThat(original.get("receiptId")).isNotNull();assertThat(original.get("paymentId")).isNotNull();
+    }
+
+    @Test void afterSaleExpenseBelongsToTheArchivedProjectAndRequiresAnotherAccountingConfirmation() {
+        String scope="project:"+project;
+        var date=LocalDate.now().minusDays(1);
+        long voucher=IdWorker.getId(), account=IdWorker.getId();
+        var assetActor=new cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor(finance.orgId(),account,finance.userId(),finance.postId());
+        org.mockito.Mockito.when(serviceAccounts.requireServiceAccount(finance.orgId())).thenReturn(account);
+        org.mockito.Mockito.when(assets.validateReference(assetActor,voucher,Set.of("FIN_VOUCHER"))).thenReturn(true);
+        var repair=new FinWorkbenchService.EntryCommand(scope,"expense","屋面返修","售后返修",12000,date,
+                "防水班组","公司账户",null,voucher,"COMPANY",null,null,null,null,"WX-17 屋面渗水");
+        assertThatThrownBy(()->workbench.register(finance,"before-archive",repair)).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+        jdbc.update("UPDATE fr_eng_project SET status='ARCHIVED' WHERE id=?",project);
+        var confirmation=command(accounting.get(finance,project));
+        var original=accounting.confirm(finance,project,"original-settlement",confirmation);
+        var firstSnapshot=(Map<String,Object>)original.get("snapshot");
+        assertThat(firstSnapshot).containsEntry("confirmedCostCents","0");
+        long paid=workbench.register(finance,"after-sale",repair);
+        assertThat(workbench.register(finance,"after-sale",repair)).isEqualTo(paid);
+        var ledger=workbench.ledger(finance.orgId(),scope);
+        assertThat((List<Map<String,Object>>)ledger.get("entries")).anySatisfy(row->{
+            assertThat(row).containsEntry("id",Long.toString(paid)).containsEntry("after_sale_reference","WX-17 屋面渗水").containsEntry("voucher_file_id",""+voucher);
+            assertThat(row.get("date").toString()).isEqualTo(date.toString());
+        });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_after_sale_expense WHERE company_id=? AND project_id=? AND operator_user_id=?",
+                Long.class,finance.orgId(),project,finance.userId())).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_project WHERE id=?",String.class,project)).isEqualTo("ARCHIVED");
+        assertThat(accounting.get(finance,project)).containsEntry("state","STALE").containsEntry("confirmedCostCents","12000").containsEntry("cashNetCents","-12000");
+        var second=accounting.confirm(finance,project,"review-service",command(accounting.get(finance,project)));
+        assertThat(second).containsEntry("version",2L);
+        assertThat(accounting.confirm(finance,project,"original-settlement",confirmation)).isEqualTo(original);
+        var unpaid=new FinWorkbenchService.EntryCommand(scope,"payable","售后窗框修理","售后返修",3600,date,
+                "门窗班组",null,null,voucher,"COMPANY",null,null,null,null,"WX-18 窗框松动");
+        long payable=workbench.register(finance,"unpaid-service",unpaid);
+        assertThat((List<Map<String,Object>>)workbench.ledger(finance.orgId(),scope).get("entries")).anySatisfy(row->
+                assertThat(row).containsEntry("id",""+payable).containsEntry("type","PAYABLE")
+                    .containsEntry("voucher_file_id",""+voucher).containsEntry("after_sale_reference","WX-18 窗框松动"));
+        assertThat(accounting.get(finance,project)).containsEntry("cashNetCents","-12000").containsEntry("payableOutstandingCents","3600");
     }
 
     @Test void confirmationIsImmutableIdempotentAndNewFinancialFactsRequireAnotherVersion() {

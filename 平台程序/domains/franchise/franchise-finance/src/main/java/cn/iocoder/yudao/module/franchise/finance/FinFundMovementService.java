@@ -62,17 +62,26 @@ public class FinFundMovementService {
                         String fromAccount, String toAccount, String outgoingReference, String incomingReference,
                         Long voucherFileId, String note) {}
 
-    private static final String MOVEMENT = """
-            SELECT id::text,kind,origin_id::text AS "originId",business_date AS "businessDate",counterparty,
-                   amount_cents AS "amountCents",from_account AS "fromAccount",to_account AS "toAccount",
-                   receipt_id::text AS "receiptId",payment_id::text AS "paymentId",note
-            FROM fr_fin_fund_movement
+    private static final String MOVEMENT_FIELDS = """
+            t.id::text AS id,t.kind,t.origin_id::text AS "originId",t.business_date AS "businessDate",t.counterparty,
+            t.amount_cents AS "amountCents",t.from_account AS "fromAccount",t.to_account AS "toAccount",
+            t.receipt_id::text AS "receiptId",t.payment_id::text AS "paymentId",t.note,
+            t.void_reason AS "voidReason",t.voided_at AS "voidedAt",t.void_user_id::text AS "voidUserId"
             """;
+    private static final String MOVEMENT = "SELECT " + MOVEMENT_FIELDS + " FROM fr_fin_fund_movement t ";
 
     public Map<String, Object> detail(long company, long id) {
-        var rows = jdbc.queryForList(MOVEMENT + " WHERE company_id=? AND id=?", company, id);
+        var rows = jdbc.queryForList("SELECT " + MOVEMENT_FIELDS + """
+                ,p.transaction_no AS "outgoingReference",r.transaction_no AS "incomingReference"
+                FROM fr_fin_fund_movement t
+                LEFT JOIN fr_fin_payment p ON p.company_id=t.company_id AND p.id=t.payment_id
+                LEFT JOIN fr_fin_receipt r ON r.company_id=t.company_id AND r.id=t.receipt_id
+                WHERE t.company_id=? AND t.id=?
+                """,company,id);
         if (rows.isEmpty()) throw exception(FIN_SOURCE_FORBIDDEN);
-        return rows.get(0);
+        Map<String,Object> row=rows.get(0);
+        row.put("reversalSupported",true);
+        return row;
     }
 
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
@@ -88,9 +97,9 @@ public class FinFundMovementService {
               (o.amount_cents-COALESCE(s.cents,0)) AS "remainingCents"
             FROM fr_fin_fund_movement o LEFT JOIN (
               SELECT origin_id,sum(amount_cents) cents FROM fr_fin_fund_movement
-              WHERE company_id=? AND origin_id IS NOT NULL GROUP BY origin_id
+              WHERE company_id=? AND origin_id IS NOT NULL AND voided_at IS NULL GROUP BY origin_id
             ) s ON s.origin_id=o.id
-            WHERE o.company_id=? AND o.kind IN (""" + RECOVERABLES + """
+            WHERE o.company_id=? AND o.voided_at IS NULL AND o.kind IN (""" + RECOVERABLES + """
               ) AND o.amount_cents>COALESCE(s.cents,0)
             ORDER BY o.business_date DESC,o.id DESC
             """, company, company);
@@ -153,6 +162,79 @@ public class FinFundMovementService {
         return Map.of("id", Long.toString(id));
     }
 
+    public record Reversal(String reason) {}
+
+    @Transactional
+    public Map<String, Object> reverse(PostSnapshot post, String key, long id, Reversal cmd) {
+        if (!"store".equals(post.orgType()) || !"finance-lead".equals(post.roleCode())) throw exception(FIN_SOURCE_FORBIDDEN);
+        if (cmd == null || cmd.reason()==null || cmd.reason().isBlank() || cmd.reason().trim().length()>200)
+            throw exception(REFERENCE_INVALID_FIN);
+        long company=post.orgId();
+        String reason=cmd.reason().trim();
+        key=commands.requireIdempotencyKey(key);
+        lock(company,key);
+        var input=Map.of("movementId",id,"reason",reason);
+        if (commands.replayed(post,key,input).isPresent()) return detail(company,id);
+
+        // 归还、撤销归还、撤销借支共用原单行锁，锁内重新核对余额和状态。
+        var roots=jdbc.queryForList("SELECT COALESCE(origin_id,id) FROM fr_fin_fund_movement WHERE company_id=? AND id=?",
+                Long.class,company,id);
+        if (roots.isEmpty()) throw exception(FIN_SOURCE_FORBIDDEN);
+        jdbc.queryForObject("SELECT id FROM fr_fin_fund_movement WHERE company_id=? AND id=? FOR UPDATE",Long.class,company,roots.get(0));
+        var row=jdbc.queryForMap(MOVEMENT+" WHERE company_id=? AND id=? FOR UPDATE",company,id);
+        if (row.get("voidedAt")!=null) throw conflict("往来单已撤销，请重新读取原单");
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM fr_fin_fund_movement WHERE company_id=? AND origin_id=? AND voided_at IS NULL)
+                """,Boolean.class,company,id))) throw conflict("原单已有归还或偿还，请先核对并处理关联记录");
+        String ref=PREFIX+id;
+        if (row.get("paymentId")!=null) {
+            long payment=Long.parseLong((String)row.get("paymentId"));
+            var payables=jdbc.queryForList("""
+                    SELECT q.id FROM fr_fin_payable q JOIN fr_fin_payment p ON p.company_id=q.company_id AND p.payable_id=q.id
+                    WHERE q.company_id=? AND q.source_ref=? AND p.id=? AND NOT q.deleted AND NOT p.deleted FOR UPDATE OF q,p
+                    """,Long.class,company,ref,payment);
+            if (payables.size()!=1 || activeRefund(company,null,payment)) throw conflict("付款已有变更，请核对关联记录");
+            var otherPayments=jdbc.queryForList("""
+                    SELECT id FROM fr_fin_payment WHERE company_id=? AND payable_id=? AND id<>? AND status='已核实' AND NOT deleted
+                    ORDER BY id LIMIT 1
+                    """,Long.class,company,payables.get(0),payment);
+            if (!otherPayments.isEmpty()) throw conflict("另有已核实付款 "+otherPayments.get(0)+"，请先核对该笔付款");
+            int paid=jdbc.update("""
+                    UPDATE fr_fin_payment SET status='已作废',void_reason=?,void_by_user_id=?,voided_at=now(),update_time=now()
+                    WHERE company_id=? AND id=? AND status='已核实'
+                    """,reason,post.userId(),company,payment);
+            if (paid!=1) throw conflict("付款状态已变化，请重新读取原单");
+            jdbc.update("UPDATE fr_fin_payable SET status='已作废',update_time=now() WHERE company_id=? AND id=?",company,payables.get(0));
+        }
+        if (row.get("receiptId")!=null) {
+            long receipt=Long.parseLong((String)row.get("receiptId"));
+            var receipts=jdbc.queryForList("""
+                    SELECT id FROM fr_fin_receipt WHERE company_id=? AND id=? AND source_ref=? AND status='已登记'
+                      AND NOT deleted FOR UPDATE
+                    """,Long.class,company,receipt,ref);
+            if (receipts.isEmpty() || activeRefund(company,receipt,null)) throw conflict("收款已有变更，请核对关联记录");
+            jdbc.update("""
+                    UPDATE fr_fin_receipt SET status='已撤销',void_reason=?,void_by_user_id=?,revision_version=revision_version+1,update_time=now()
+                    WHERE company_id=? AND id=?
+                    """,reason,post.userId(),company,receipt);
+        }
+        jdbc.update("UPDATE fr_fin_fund_movement SET void_reason=?,void_user_id=?,voided_at=now() WHERE company_id=? AND id=?",
+                reason,post.userId(),company,id);
+        commands.record(post,"fin-fund-movement",id,2,"fin-fund-movement-reverse",input,key);
+        return detail(company,id);
+    }
+
+    private boolean activeRefund(long company, Long receipt, Long payment) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM fr_fin_refund WHERE company_id=? AND (receipt_id=? OR payment_id=?)
+                    AND status='已核实' AND replaced_by_id IS NULL AND NOT deleted)
+                """, Boolean.class, company, receipt, payment));
+    }
+
+    private static cn.iocoder.yudao.framework.common.exception.ServiceException conflict(String message) {
+        return new cn.iocoder.yudao.framework.common.exception.ServiceException(409,message);
+    }
+
     @Transactional
     public Map<String, String> registrationResult(PostSnapshot post, String key) {
         key=commands.requireIdempotencyKey(key);
@@ -175,12 +257,12 @@ public class FinFundMovementService {
         // 先锁原单，再读已归还金额；并发归还不能超过同一原单余额。
         List<Map<String, Object>> matches = jdbc.queryForList("""
             SELECT counterparty,amount_cents,business_date FROM fr_fin_fund_movement
-            WHERE company_id=? AND id=? AND kind=? FOR UPDATE
+            WHERE company_id=? AND id=? AND kind=? AND voided_at IS NULL FOR UPDATE
             """, company, cmd.originId(), original.name());
         if (matches.isEmpty()) throw exception(REFERENCE_INVALID_FIN);
         var row = matches.get(0);
         long settled = jdbc.queryForObject("""
-            SELECT COALESCE(sum(amount_cents),0) FROM fr_fin_fund_movement WHERE company_id=? AND origin_id=?
+            SELECT COALESCE(sum(amount_cents),0) FROM fr_fin_fund_movement WHERE company_id=? AND origin_id=? AND voided_at IS NULL
             """, Long.class, company, cmd.originId());
         long total = ((Number) row.get("amount_cents")).longValue();
         if (cmd.amountCents() > total - settled || cmd.date().isBefore(LocalDate.parse(row.get("business_date").toString())))

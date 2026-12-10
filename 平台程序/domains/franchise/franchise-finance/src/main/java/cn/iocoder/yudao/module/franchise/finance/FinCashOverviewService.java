@@ -100,11 +100,13 @@ public class FinCashOverviewService {
             r.voucher_file_id,r.transaction_no,r.source_type,r.source_ref,r.amount_cents,r.amount_cents receipt_net,0::bigint payment_net,
             COALESCE(r.contract_cents,0) contract_net
           FROM receipt_context r WHERE r.status='已登记'
+            AND NOT EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=r.company_id AND t.kind='TRANSFER' AND t.receipt_id=r.id)
           UNION ALL
           SELECT m.id,m.pay_date,'PAYMENT',COALESCE(m.stage,m.recipient,'已核实付款'),m.category,m.routed_project,m.routed_book,m.book_name,
             NULL,NULL,NULL,m.payable_id,NULL,m.id,m.voucher_file_id,m.transaction_no,m.source_type,m.source_ref,
             m.amount_cents,0,m.amount_cents,0
           FROM payment_context m WHERE m.status='已核实' AND m.funding_type='COMPANY'
+            AND NOT EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=m.company_id AND t.kind='TRANSFER' AND t.payment_id=m.id)
           UNION ALL
           SELECT f.id,f.date,CASE WHEN f.refund_direction='client' THEN 'REFUND' ELSE 'EXPENSE_REFUND' END,f.reason,
             COALESCE(r.category,m.category),COALESCE(r.routed_project,m.routed_project),COALESCE(r.routed_book,m.routed_book),

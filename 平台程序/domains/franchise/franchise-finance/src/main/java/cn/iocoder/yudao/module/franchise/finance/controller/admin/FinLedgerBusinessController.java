@@ -54,6 +54,13 @@ public class FinLedgerBusinessController {
         return success(funds.detail(current.require().orgId(), id));
     }
 
+    @PostMapping("/fund-movements/{id}/reverse")
+    @PreAuthorize("@post.has('franchise:fin:payment-void')")
+    public CommonResult<?> reverseFund(@PathVariable long id, @RequestHeader("Idempotency-Key") String key,
+                                       @RequestBody FinFundMovementService.Reversal command) {
+        return success(funds.reverse(current.require(),key,id,command));
+    }
+
     @GetMapping("/fund-movements/registration-result")
     @PreAuthorize("@post.has('franchise:fin:register')")
     public CommonResult<?> fundRegistration(@RequestParam String key) {

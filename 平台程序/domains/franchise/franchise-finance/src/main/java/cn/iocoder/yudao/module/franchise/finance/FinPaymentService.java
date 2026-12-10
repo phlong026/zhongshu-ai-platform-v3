@@ -179,6 +179,7 @@ public class FinPaymentService {
             throw exception(PAYABLE_NOT_FOUND);
         }
         if ("已作废".equals(payable.getStatus())) throw exception(PAYABLE_VOIDED);
+        if (FinFundMovementService.isMovementSource(payable.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
         if ("performance".equals(payable.getStage()) && payable.getAgreementRef() != null
                 && payable.getAgreementRef().startsWith("perf-commission:")) {
             var review = commissionReviews.getIfAvailable();
@@ -282,7 +283,15 @@ public class FinPaymentService {
             throw exception(ORG_MISMATCH);
         }
         var original = payableMapper.selectById(payment.getPayableId());
-        if (original != null && FinFundMovementService.isMovementSource(original.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
+        if (original != null && FinFundMovementService.isMovementSource(original.getSourceRef())) {
+            // 早期接口允许在往来应付上追加付款。仅确认属于同一应付的非原单付款可单独核销。
+            boolean additional=Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM fr_fin_fund_movement t JOIN fr_fin_payment p
+                      ON p.company_id=t.company_id AND p.id=t.payment_id
+                      WHERE t.company_id=? AND p.payable_id=? AND t.payment_id<>? AND 'fund-movement:'||t.id::text=?)
+                    """,Boolean.class,post.orgId(),original.getId(),paymentId,original.getSourceRef()));
+            if (!additional) throw exception(FIN_SOURCE_FORBIDDEN);
+        }
         if ("已作废".equals(payment.getStatus())) {
             return; // 幂等
         }
