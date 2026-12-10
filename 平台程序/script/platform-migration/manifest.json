@@ -940,6 +940,14 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql",
+      "location": "franchise",
+      "version": "20261210.1651",
+      "source_sha256": "0a08eccc0065380d114d14540d4bc2c77b3d8f5225ffab6ae76ccc4811066a76",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql",
       "location": "franchise",
       "version": "20261101.804",
@@ -4076,6 +4084,26 @@
       "selector": "company_id 对组织；按客户、委托、工程及原凭据闭合账本，资金事实仍在原收付表。",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261117.943__finance_workbench.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_cost_allocation",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留原应付、分摊版本、份额中的项目及经办人关系。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_fund_movement",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留原往来与归还关系、原收付款及经办人。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql"
       ],
       "runtime_verified": false
     },

@@ -369,12 +369,12 @@ public class EngClosureService {
             view.put("materialsNote", materialOverpaid ? "有材料实际付款超过原应付，请财务核对原单及退款；其他待付按原单计算。"
                     : cancelledMaterialDebt ? "已取消材料仍有原应付或实际付款，请财务核对原付款事项。" : "");
             // M09-T04：直接费用真实汇总——Σ已确认费用（成本口径）；已付=经应付清偿的现金（付款不重计成本）；
-            // 退回减已付现金不改已确认费用；无公共费用分摊
+            // 分入的公司费用增加项目成本，现金与待付款继续归原应付。
             var financeCosts = new java.util.HashMap<>(ledger.projectCostAmounts(post, projectId));
             supplyRows.stream().map(FrEngSupplyDO::getPayableId).filter(java.util.Objects::nonNull)
                     .forEach(financeCosts::remove);
             var expenseAmounts = new java.util.HashMap<Long, Long>();
-            long expensesTotal = 0;
+            long expensesTotal = ledger.allocatedCostCents(post, projectId);
             long expensesRemaining = 0;
             boolean hasRevisedExpense = false;
             for (FrEngExpenseDO expense : expenses.selectByProject(post.orgId(), projectId)) {

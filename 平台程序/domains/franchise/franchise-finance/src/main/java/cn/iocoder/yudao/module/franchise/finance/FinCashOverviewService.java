@@ -69,7 +69,14 @@ public class FinCashOverviewService {
           WHERE r.company_id=(SELECT org FROM cfg) AND NOT r.deleted
         ),
         payment_context AS (
-          SELECT m.*, q.book_id, q.category, q.stage, q.recipient, q.source_ref, q.source_type,
+          SELECT m.*, q.book_id,
+                 COALESCE(NULLIF(trim(q.category),''), CASE WHEN q.source_type='manual'
+                   AND q.book_id IS NULL AND q.project_id IS NULL AND 'company'=(
+                     SELECT e.payload::jsonb#>>'{assignment,scope}' FROM pf_command_event e
+                     WHERE e.domain='franchise' AND e.org_id=q.company_id AND e.aggregate_type='fin-payable'
+                       AND e.aggregate_id=q.id AND e.command='fin-payable-assign' ORDER BY e.revision DESC LIMIT 1
+                   ) THEN '其他费用' END) category,
+                 q.stage, q.recipient, q.source_ref, q.source_type,
                  b.name book_name, b.id routed_book,
                  COALESCE(b.project_id,q.project_id,m.project_id,design.project_id) routed_project
           FROM fr_fin_payment m

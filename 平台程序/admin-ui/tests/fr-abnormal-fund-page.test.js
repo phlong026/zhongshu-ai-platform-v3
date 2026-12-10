@@ -66,6 +66,7 @@ function loadPage(roleCode, apiStub) {
       if (name === '@/api/platform/franchisePerformance') {
         return { exportPerfCommissionCsv: async () => ({ size: 1 }) }
       }
+      if (name === './ProjectWorkbench.vue') return { name: 'ProjectWorkbench' }
       if (name === './perfExportModel') return perfModel
       throw new Error(`Unexpected import: ${name}`)
     }

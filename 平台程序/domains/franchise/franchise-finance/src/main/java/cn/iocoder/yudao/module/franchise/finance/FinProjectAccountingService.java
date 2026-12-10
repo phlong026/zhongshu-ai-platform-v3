@@ -63,8 +63,8 @@ public class FinProjectAccountingService {
           JOIN chosen p ON a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)
         ), cost_categories AS (
           SELECT category,sum(amount_cents) AS amount FROM (
-            SELECT COALESCE(NULLIF(category,''),'其他') AS category,total_cents AS amount_cents
-            FROM qs WHERE NOT deleted AND source_type IS DISTINCT FROM 'reimbursement' AND status<>'已作废'
+            SELECT COALESCE(NULLIF(category,''),'其他') AS category,amount_cents FROM scoped_costs
+            UNION ALL SELECT '分入费用',amount_cents FROM project_allocations
             UNION ALL SELECT COALESCE(NULLIF(purpose,''),'其他'),amount_cents
             FROM engineering_expenses WHERE status='REGISTERED' AND payable_id IS NULL
           ) costs GROUP BY category
@@ -105,6 +105,9 @@ public class FinProjectAccountingService {
             'refunds',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(f) ORDER BY f.id)::text,'[]')) FROM fs f)
           ) || CASE WHEN EXISTS(SELECT 1 FROM engineering_expenses)
               THEN jsonb_build_object('engineeringExpenses',(SELECT md5(jsonb_agg(to_jsonb(e) ORDER BY e.id)::text) FROM engineering_expenses e))
+              ELSE '{}'::jsonb END
+            || CASE WHEN EXISTS(SELECT 1 FROM project_allocations)
+              THEN jsonb_build_object('costAllocations',(SELECT md5(jsonb_agg(to_jsonb(a) ORDER BY a.payable_id)::text) FROM project_allocations a))
               ELSE '{}'::jsonb END)::text AS source_basis,
           (SELECT jsonb_build_object('id',a.id::text,'version',a.version,'sourceHash',a.source_hash,
             'snapshot',a.snapshot,'note',a.note,'confirmedBy',a.confirmed_by::text,'confirmedPostId',a.confirmed_post_id::text,
@@ -122,7 +125,7 @@ public class FinProjectAccountingService {
         result.put("projectId",row.get("project_id"));result.put("projectName",row.get("project_name"));
         result.put("asOf",LocalDate.now(ZoneId.of("Asia/Shanghai")).toString());
         result.put("basisCode","CONTRACT_CONFIRMED_COST_V1");
-        result.put("basisLabel","合同金额减已确认项目费用；员工垫付与报销只计一次费用，不含未归属费用和公司公共费用分摊");
+        result.put("basisLabel","合同金额减已确认项目费用；员工垫付与报销只计一次费用，已计入分入的项目费用，不含未归属费用");
         result.put("contractId",row.get("contract_id"));
         Long revenue=row.get("contract_revenue_cents")==null?null:amount(row.get("contract_revenue_cents"));
         long cost=amount(row.get("confirmed_cost_cents"));

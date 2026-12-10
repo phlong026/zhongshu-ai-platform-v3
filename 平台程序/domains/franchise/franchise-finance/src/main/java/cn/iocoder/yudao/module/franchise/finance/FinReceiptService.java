@@ -86,7 +86,7 @@ public class FinReceiptService {
             return replayed.get().getAggregateId(); // 幂等重放：返回首次登记的收款
         }
         String sourceType = cmd.sourceType() == null ? "manual" : cmd.sourceType();
-        if (!FinPermissions.MANUAL_SOURCE_TYPES.contains(sourceType)) {
+        if (!FinPermissions.MANUAL_SOURCE_TYPES.contains(sourceType) || FinFundMovementService.isMovementSource(cmd.sourceRef())) {
             throw exception(FIN_SOURCE_FORBIDDEN);
         }
         long companyId;
@@ -222,6 +222,7 @@ public class FinReceiptService {
         if (receipt.getCompanyId() != post.orgId()) {
             throw exception(ORG_MISMATCH);
         }
+        if (FinFundMovementService.isMovementSource(receipt.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
         if (baseRevisionVersion == null || !baseRevisionVersion.equals(receipt.getRevisionVersion())) { // Integer 引用比较越界即恒真（同评审基线 #12 类）
             throw exception(RECEIPT_REVISION_STALE);
         }

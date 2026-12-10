@@ -15,6 +15,9 @@ public interface EngineeringLedgerQueryPort {
     /** 项目归属的财务成本原单，以应付编号去重，报销冲销往来单单列。 */
     default Map<Long,Long> projectCostAmounts(PostSnapshot post, long projectId) { return Map.of(); }
 
+    /** 公司费用分入项目的成本，原应付及付款仍属于公司。 */
+    default long allocatedCostCents(PostSnapshot post, long projectId) { return 0; }
+
     /** 单个应付的有效付款减有效支出退回净额（分）；应付不存在返回 0，不用于条款锁定 */
     long paidCents(PostSnapshot post, long payableId);
 
