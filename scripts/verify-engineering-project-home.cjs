@@ -311,6 +311,32 @@ test('工程首页仍有四入口，延期提醒直达延期原节点，查阅�
   assert.equal(await screen.$('.hub-delay-link'),null);
 });
 
+test('工程主页进度排除停用节点，全部完成后隐藏当前节点标题', async () => {
+  const f = await fixture();
+  const inactive = {id:'803',name:'历史节点',status:'PENDING',active:false,deviationDays:4};
+  f.detail = {...project,nodes:[project.nodes[0],inactive]};
+  const screen = await f.open(Hub.url(id));
+  assert.deepEqual(current().data.hub.progress,{done:1,total:1,percent:100});
+  assert.equal(await (await screen.$('.hub-progress-count')).text(),'已完成 1 / 1 个节点');
+  assert.equal(await (await screen.$('.hub-heading')).text(),'施工节点已完成');
+  assert.equal(await screen.$('.hub-context'),null);
+  assert.equal(await screen.$('.hub-delay-link'),null);
+});
+
+test('工程主页明确区分同名的延期节点与当前节点', async () => {
+  const f = await fixture();
+  const active = {...project.nodes[1],deviationDays:0};
+  const overdue = {...active,id:'803',status:'PENDING',deviationDays:4};
+  f.detail = {...project,nodes:[project.nodes[0],active,overdue]};
+  const screen = await f.open(Hub.url(id));
+  assert.equal(await (await screen.$('.hub-heading')).text(),active.name);
+  assert.equal(await (await screen.$('.hub-delay-node')).text(),active.name+'（第 3 个节点）');
+  await (await screen.$('.hub-delay-link')).tap();
+  await flush();
+  assert.equal(current().data.view,'delay');
+  assert.equal(current().data.node.id,overdue.id);
+});
+
 test('项目材料入口打开原清单，待到货分类排除取消和有限投影', async () => {
   const f = await fixture();
   const pending = {materialId:'21',supplyId:'22',name:'横梁',quantity:12,received:6,remaining:6,

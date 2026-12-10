@@ -101,17 +101,24 @@ function item(options, target, bundle) {
 
 function summary(data, payment) {
   const {p} = data;
-  const nodes = data.nodeRows || [];
-  const current = nodes.find(node => node.active!==false && node.status !== '已完成');
+  const nodes = (data.nodeRows || []).filter(node => node.active !== false);
+  const current = nodes.find(node => node.status !== '已完成');
+  const total = nodes.length;
+  const done = nodes.filter(node => node.status === '已完成').length;
+  const progress = {done, total, percent:total ? Math.round(done*100/total) : 0};
   const archived = p.archived || p.statusRaw === 'ARCHIVED';
   const delivered = !!p.delivery || p.statusRaw === 'DELIVERED';
+  const showCurrent = !archived && !delivered && p.statusRaw === 'IN_PROGRESS' && !!current;
   const overdue = archived || delivered ? [] : nodes.filter(node =>
-    node.active !== false && /^-?[1-9]\d*$/.test(String(node.id)) && node.status !== '已完成' && Number(node.deviationDays) > 0);
+    /^-?[1-9]\d*$/.test(String(node.id)) && node.status !== '已完成' && Number(node.deviationDays) > 0);
   const firstOverdue = overdue[0];
+  const delayName = firstOverdue?.name || '施工节点';
+  const repeatedDelayName = firstOverdue && nodes.some(node => node !== firstOverdue && node.name === firstOverdue.name);
   const delayReminder = firstOverdue ? {
     text: '延期 ' + overdue.length + ' 个节点',
     label: data.own ? '处理延期' : '查看延期',
-    nodeName: firstOverdue.name || '施工节点',
+    nodeName: repeatedDelayName ? delayName+'（第 '+(nodes.indexOf(firstOverdue)+1)+' 个节点）' : delayName,
+    showNode: !showCurrent || firstOverdue.id !== current.id,
     url: url(p.id, 'delay', {nodeId:firstOverdue.id})
   } : null;
   const closureTab = archived || p.settlement ? 'archive' : delivered ? 'settlement' : 'delivery';
@@ -160,7 +167,7 @@ function summary(data, payment) {
     ...(data.projectLedgerUrl ? [{key:'ledger', label:'项目账本', icon:'/pages/build/assets/ledger.png'}] : []),
     {key:'closure', label:'交付与结算', icon:'/pages/engineering/assets/inspection.png', url:url(p.id, 'closure', {tab:closureTab})}
   ];
-  return {heading, action, progressUrl:url(p.id, 'progress'), entries, archived, delayReminder, start};
+  return {heading, action, showCurrent, progress, progressUrl:url(p.id, 'progress'), entries, archived, delayReminder, start};
 }
 
 module.exports = {url, view, item, summary, fallbackUrl, notices};

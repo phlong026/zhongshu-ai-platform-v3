@@ -20,7 +20,7 @@
       </button>
     </block>
     <block wx:else>
-      <text wx:if="{{p.statusRaw==='IN_PROGRESS'&&paceDone<paceTotal}}" class="hub-context">当前节点</text>
+      <text wx:if="{{hub.showCurrent}}" class="hub-context">当前节点</text>
       <text class="hub-heading">{{hub.heading}}</text>
       <text wx:if="{{p.actualStart}}" class="eng-muted hub-start-date">实际开工 {{p.actualStart.date}}</text>
     </block>
@@ -33,7 +33,7 @@
       <image class="hub-icon" src="/pages/build/assets/delay-warning.png" mode="aspectFit" aria-hidden="{{true}}"/>
       <view class="hub-caption">
         <text>{{hub.delayReminder.text}}</text>
-        <text wx:if="{{hub.delayReminder.nodeName!==hub.heading}}" class="hub-delay-node">{{hub.delayReminder.nodeName}}</text>
+        <text wx:if="{{hub.delayReminder.showNode}}" class="hub-delay-node">{{hub.delayReminder.nodeName}}</text>
       </view>
       <text class="hub-delay-action">{{hub.delayReminder.label}}</text>
       <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit" aria-hidden="{{true}}"/>
@@ -44,11 +44,11 @@
       <image class="hub-icon" src="/pages/engineering/assets/calendar.png" mode="aspectFit" aria-hidden="{{true}}"/>
       <view class="hub-caption">
         <text>施工进度与现场</text>
-        <text class="hub-progress-count">已完成 {{paceDone}} / {{paceTotal}} 个节点</text>
+        <text class="hub-progress-count">已完成 {{hub.progress.done}} / {{hub.progress.total}} 个节点</text>
       </view>
       <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit" aria-hidden="{{true}}"/>
     </view>
-    <view class="eng-progress hub-progress-track" aria-hidden="{{true}}"><view style="width:{{progressPercent}}%"></view></view>
+    <view class="eng-progress hub-progress-track" aria-hidden="{{true}}"><view style="width:{{hub.progress.percent}}%"></view></view>
   </button>
   <view class="hub-entries {{hub.entries.length===3?'hub-entries-compact':''}}">
     <button wx:for="{{hub.entries}}" wx:key="key" class="hub-entry"
