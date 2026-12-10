@@ -2,7 +2,6 @@ package cn.iocoder.yudao.module.franchise.finance;
 
 import cn.hutool.crypto.digest.DigestUtil;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
-import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
@@ -153,8 +152,10 @@ public class FinProjectAccountingService {
 
     public record BreakdownLine(String key, String name, String date, String amountCents) {}
 
+    public record ManagerBreakdown(List<BreakdownLine> list, long total, String revision) {}
+
     // Called after the ledger verifies the manager and the section grant, within the same read snapshot.
-    PageResult<BreakdownLine> managerBreakdown(long companyId, long projectId, int pageNo, int pageSize, String section) {
+    ManagerBreakdown managerBreakdown(long companyId, long projectId, int pageNo, int pageSize, String section) {
         String rows = switch (section) {
             case "receipts" -> """
                 SELECT 'receipt:'||id AS key,COALESCE(NULLIF(name,''),'合同收款') AS name,received_date AS date,amount,0 AS sequence
@@ -184,7 +185,12 @@ public class FinProjectAccountingService {
         };
         String scope = FinWorkbenchService.cte() + ACCOUNTING_SCOPE + ", breakdown AS (" + rows + ") ";
         Object[] args = FinWorkbenchService.args(companyId,new FinWorkbenchService.Scope(projectId,null),false);
-        Long total = jdbc.queryForObject(scope + "SELECT count(*) FROM breakdown", Long.class, args);
+        // Pin the visible rows, not just their count; a correction may change ordering without adding a row.
+        var snapshot = jdbc.queryForMap(scope + """
+                SELECT count(*) AS total, md5(COALESCE(jsonb_agg(
+                    jsonb_build_array(key,name,date,amount,sequence) ORDER BY key COLLATE "C")::text,'[]')) AS revision
+                FROM breakdown
+                """, args);
         Object[] pageArgs = Arrays.copyOf(args, args.length + 2);
         pageArgs[args.length] = pageSize;
         pageArgs[args.length + 1] = (long)(pageNo - 1) * pageSize;
@@ -192,7 +198,7 @@ public class FinProjectAccountingService {
                 SELECT key,name,date,amount::text FROM breakdown
                 ORDER BY date DESC NULLS LAST,sequence NULLS LAST,key LIMIT ? OFFSET ?
                 """, (rs,n) -> new BreakdownLine(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4)), pageArgs);
-        return new PageResult<>(lines,total);
+        return new ManagerBreakdown(lines, ((Number)snapshot.get("total")).longValue(), (String)snapshot.get("revision"));
     }
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
