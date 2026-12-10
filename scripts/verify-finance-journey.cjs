@@ -1011,3 +1011,112 @@ test('分摊原单同月翻页遇到新增或同笔数更正时重新读取，�
   assert.equal(page.data.ledgerSplit.hasMoreSources,false);
  }
 });
+
+
+test('分摊原单金额变化须明确复核；保留手输草稿，不覆盖他人新版本', async t => {
+ const http=require('../miniprogram/api/http');
+ const oldWx=global.wx;global.wx={pageScrollTo(){},showToast(){}};
+ t.after(()=>{global.wx=oldWx;});
+ let amount, version, revision, rows, conflicts, posts, reads;
+ t.mock.method(http,'sessionGuard',()=>()=>true);
+ t.mock.method(http,'get',async (url,query)=>{
+  if(url.endsWith('/allocation-sources')){
+   assert.equal(query.month,'2026-11');
+   const offset=(query.pageNo-1)*30;
+   return {revision,list:rows.slice(offset,offset+30),hasMore:rows.length>offset+30};
+  }
+  assert.match(url,/payables\/31\/allocations$/);
+  reads++;
+  return {source:{id:'31',total_cents:amount},version,history:[],shares:[{projectId:'8',status:'ACTIVE',
+    name:'在建工程',amountCents:120000,basis:'原依据'}]};
+ });
+ t.mock.method(http,'post',async (url,payload)=>{
+  assert.match(url,/payables\/31\/allocations$/);posts.push(payload);
+  if(conflicts)throw {code:1099000001,message:'数据版本已过期，请刷新后重试'};
+  return {version:8};
+ });
+ for(const scenario of ['amount','version','save-conflict','percent']){
+  amount=600000;version=7;revision='first';conflicts=false;posts=[];reads=0;
+  rows=Array.from({length:31},(_,i)=>({id:String(31-i),name:'费用 '+(31-i),date:'2026-11-12',amount_cents:amount}));
+  const {page}=harness();page.loadBookLedger=()=>{};
+  page.setData({bookMonth:'2026-11',bookResult:{ledgerBusinessVersion:1,allocationSourcesPaged:true},companyLedger:{entries:[]}});
+  await page.openSplitPreview();
+  await page.chooseSplitSource({detail:{value:0}});
+  if(scenario==='percent')page.changeSplitMode(event('',{mode:'percent'}));
+  page.editSplitValue({currentTarget:{dataset:{index:0,field:'value'}},detail:{value:scenario==='percent'?'25':'1250'}});
+  page.editSplitValue({currentTarget:{dataset:{index:0,field:'basis'}},detail:{value:'新依据'}});
+  page.editSplitReason({detail:{value:'未提交的说明'}});
+  const before=structuredClone(page.data.ledgerSplit);
+  amount=800000;revision='second';rows[0]={...rows[0],amount_cents:amount};
+  if(scenario==='version')version=8;
+  if(scenario==='save-conflict'){
+   conflicts=true;await page.showSplitPreview();conflicts=false;
+   assert.equal(posts.length,1);
+  }else await page.loadSplitSources();
+  assert.equal(page.data.ledgerSplit.sourceReview.state,'needed');
+  const beforeCount=posts.length;await page.showSplitPreview();assert.equal(posts.length,beforeCount);
+  await page.chooseSplitSource({detail:{value:0}});
+  assert.equal(reads,2);
+  assert.deepEqual(page.data.ledgerSplit.rows,before.rows);
+  assert.equal(page.data.ledgerSplit.reason,before.reason);
+  assert.equal(page.data.ledgerSplit.source.amount_cents,600000);
+  assert.equal(page.data.ledgerSplit.assigned,before.assigned);
+  await page.showSplitPreview();assert.equal(posts.length,beforeCount);
+  page.confirmSplitSourceAmount();
+  assert.equal(posts.length,beforeCount);
+  if(scenario==='version'){
+   assert.equal(page.data.ledgerSplit.sourceReview.state,'version');
+   assert.equal(page.data.ledgerSplit.version,7);
+   await page.showSplitPreview();assert.equal(posts.length,0);
+  }else{
+   assert.equal(page.data.ledgerSplit.source.amount_cents,800000);
+   await page.showSplitPreview();
+   assert.equal(posts.length,beforeCount+1);
+   assert.equal(posts.at(-1).expectedSourceCents,800000);
+   assert.equal(posts.at(-1).expectedVersion,7);
+   assert.equal(posts.at(-1).shares[0].amountCents,scenario==='percent'?200000:125000);
+   assert.equal(posts.at(-1).shares[0].basis,'新依据');
+   assert.equal(posts.at(-1).reason,'未提交的说明');
+  }
+ }
+});
+
+test('原单首次读取期间翻页发现调价，仍可在原页复核并保留草稿', async t => {
+  const http = require('../miniprogram/api/http');
+  const originalWx = global.wx;
+  global.wx = { pageScrollTo() {} };
+  t.after(() => { global.wx = originalWx; });
+  t.mock.method(http, 'sessionGuard', () => () => true);
+
+  let latestAmount = 600000;
+  let finishFirstRead;
+  const firstRead = new Promise(resolve => { finishFirstRead = resolve; });
+  let detailReads = 0;
+  t.mock.method(http, 'get', async (url, query) => {
+    if (url.endsWith('/allocation-sources')) {
+      const source = { id: '31', name: '吊车费', date: '2026-11-12', amount_cents: latestAmount };
+      return { revision: String(latestAmount), list: query.pageNo === 1 ? [source] : [], hasMore: query.pageNo === 1 };
+    }
+    assert.ok(url.endsWith('/payables/31/allocations'));
+    const amount = latestAmount;
+    if (++detailReads === 1) await firstRead;
+    return { source: { id: '31', total_cents: amount }, version: 7, shares: [], history: [] };
+  });
+
+  const { page } = harness();
+  page.setData({ bookMonth: '2026-11', bookResult: { allocationSourcesPaged: true } });
+  await page.openSplitPreview();
+  const opening = page.chooseSplitSource({ detail: { value: 0 } });
+  page.editSplitReason({ detail: { value: '按台班分摊' } });
+  latestAmount = 800000;
+  await page.loadSplitSources();
+  finishFirstRead();
+  await opening;
+  assert.equal(page.data.ledgerSplit.loading, false);
+  assert.equal(page.data.ledgerSplit.version, 7);
+  await page.recheckSplitSource();
+  assert.equal(page.data.ledgerSplit.sourceReview.state, 'confirm');
+  page.confirmSplitSourceAmount();
+  assert.equal(page.data.ledgerSplit.source.amount_cents, 800000);
+  assert.equal(page.data.ledgerSplit.reason, '按台班分摊');
+});

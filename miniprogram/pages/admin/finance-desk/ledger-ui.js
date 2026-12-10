@@ -226,7 +226,7 @@ module.exports = function attachLedgerUi(page, api) {
 
   page.loadSplitSources = async function () {
     const draft = this.data.ledgerSplit;
-    if (!draft?.hasMoreSources || draft.sourcesLoading || draft.saving || this.__splitRequest) return;
+    if (!draft?.hasMoreSources || draft.sourcesLoading || draft.saving || this.__splitRequest || draft.sourceReview?.state === 'reading') return;
     const token = this.__splitSources = {}, guard = http.sessionGuard();
     const alive = () => guard() && this.__splitSources === token && this.data.ledgerSplit?.month === draft.month && !this.__disposed;
     this.setData({ 'ledgerSplit.sourcesLoading': true, 'ledgerSplit.sourceError': '' });
@@ -249,6 +249,13 @@ module.exports = function attachLedgerUi(page, api) {
         const amount = money(row.amount_cents);
         sources.set(row.id, { ...row, amount, label: row.name + ' · ¥' + amount + ' · ' + row.date + ' · ' + row.id });
       }
+      const picked = this.data.ledgerSplit.source;
+      const latest = picked && sources.get(picked.id);
+      const review = this.data.ledgerSplit.sourceReview;
+      if (latest && Number(latest.amount_cents) !== Number(picked.amount_cents)
+          && review?.state !== 'version' && (!review || Number(latest.amount_cents) !== review.amount)) {
+        this.setData({ 'ledgerSplit.sourceReview': { state: 'needed', amount: Number(latest.amount_cents), text: latest.amount } });
+      }
       this.setData({ 'ledgerSplit.sources': [...sources.values()], 'ledgerSplit.sourcePage': pageNo,
         'ledgerSplit.sourceRevision': result.revision || '', 'ledgerSplit.hasMoreSources': result.hasMore, 'ledgerSplit.sourcesLoading': false });
       if (!changed && pageNo === 1 && !this.data.ledgerSplit.source && sources.size === 1 && !result.hasMore)
@@ -263,9 +270,10 @@ module.exports = function attachLedgerUi(page, api) {
     if (!draft || draft.saving || this.__splitRequest) return;
     const source = draft.sources[Number(e.detail.value)];
     if (!source) return;
+    if (draft.capable && source.id === draft.source?.id && Number.isSafeInteger(draft.version)) return this.recheckSplitSource();
     const token = this.__splitRead = {}, guard = http.sessionGuard();
     const alive = () => guard() && this.__splitRead === token && this.data.ledgerSplit?.source?.id === source.id && !this.__disposed;
-    this.setData({ ledgerSplit: splitState({ ...draft, source, rows: [], reason: '', priorShares: 0, version: null, error: '', loading: draft.capable }) });
+    this.setData({ ledgerSplit: splitState({ ...draft, source, rows: [], reason: '', priorShares: 0, version: null, sourceReview: null, error: '', loading: draft.capable }) });
     if (!draft.capable) return;
     try {
       const result = await http.get('/franchise/finance/workbench/payables/' + encodeURIComponent(source.id) + '/allocations');
@@ -277,6 +285,36 @@ module.exports = function attachLedgerUi(page, api) {
     } catch (error) {
       if (alive()) this.setData({ 'ledgerSplit.loading': false, 'ledgerSplit.error': error.message || '无法读取分摊原单，重新选择后重试' });
     }
+  };
+
+  page.recheckSplitSource = async function () {
+    const draft = this.data.ledgerSplit;
+    if (!draft?.source || !draft.capable || draft.loading || draft.saving || this.__splitRequest
+        || draft.sourcesLoading || draft.sourceReview?.state === 'reading' || !Number.isSafeInteger(draft.version)) return;
+    const token = this.__splitRead = {}, guard = http.sessionGuard(), id = draft.source.id;
+    const alive = () => guard() && this.__splitRead === token && this.data.ledgerSplit?.source?.id === id
+      && this.data.ledgerSplit?.month === draft.month && !this.__disposed;
+    this.setData({ 'ledgerSplit.sourceReview': { ...draft.sourceReview, state: 'reading' }, 'ledgerSplit.error': '' });
+    try {
+      const result = await http.get('/franchise/finance/workbench/payables/' + encodeURIComponent(id) + '/allocations');
+      if (!alive()) return;
+      const amount = Number(result.source?.total_cents), version = Number(result.version);
+      const returnedId = result.source?.id;
+      if (returnedId != null && String(returnedId) !== String(id) || !Number.isSafeInteger(amount) || amount <= 0
+          || !Number.isSafeInteger(version) || version < 0) throw Error('费用原单核对失败，请重新读取');
+      const state = version !== draft.version ? 'version' : amount !== Number(draft.source.amount_cents) ? 'confirm' : '';
+      this.setData({ 'ledgerSplit.sourceReview': state ? { state, amount, text: money(amount), version } : null });
+    } catch (error) {
+      if (alive()) this.setData({ 'ledgerSplit.sourceReview': { ...draft.sourceReview, state: 'needed' },
+        'ledgerSplit.error': error.message || '费用原单核对失败，请重试' });
+    }
+  };
+  page.confirmSplitSourceAmount = function () {
+    const draft = this.data.ledgerSplit, review = draft?.sourceReview;
+    if (!draft?.source || !draft.capable || draft.saving || draft.sourcesLoading || this.__splitRequest || review?.state !== 'confirm'
+        || review.version !== draft.version) return;
+    this.setData({ ledgerSplit: splitState({ ...draft, sourceReview: null, error: '',
+      source: { ...draft.source, amount_cents: review.amount, amount: review.text } }) });
   };
 
   page.editSplitReason = function (e) {
@@ -312,7 +350,7 @@ module.exports = function attachLedgerUi(page, api) {
   };
   page.showSplitPreview = async function () {
     const draft = this.data.ledgerSplit;
-    if (!draft || draft.loading || draft.saving || !(draft.valid || !draft.rows.length && draft.priorShares > 0)) return;
+    if (!draft || draft.loading || draft.saving || draft.sourcesLoading || draft.sourceReview || !(draft.valid || !draft.rows.length && draft.priorShares > 0)) return;
     if (!draft.capable) {
       wx.showModal({ title: '费用分摊试算', content: '项目分入 ¥' + draft.assigned + '，公司留存 ¥' + draft.retained, showCancel: false });
       return;
@@ -344,6 +382,7 @@ module.exports = function attachLedgerUi(page, api) {
       const rejected = code >= 1000000000 && code < 2000000000 || [400,401,403,409,422].includes(code);
       if (rejected) this.__splitRequest = null;
       this.setData({ 'ledgerSplit.saving': false, 'ledgerSplit.locked': !rejected,
+        ...(code === 409 || code === 1099000001 ? { 'ledgerSplit.sourceReview': { state: 'needed' } } : {}),
         'ledgerSplit.error': rejected ? error.message || '分摊未保存，请重新核对原单' : '结果待确认。再次提交将核验同一次分摊。' });
     }
   };
