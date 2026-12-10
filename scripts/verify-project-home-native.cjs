@@ -94,7 +94,7 @@ async function main() {
     await app.screenshot({path:path.join(out,'project-home.png')});
     phase='打开原节点现场表单';
     await (await wait('.hub-action')).tap();
-    await wait('.record-fields');
+    await wait('.site-form textarea[data-key="note"]','node');
     const form=await (await app.currentPage()).data();
     assert.equal(form.p.id,id);assert.equal(form.node.id,'802');assert.equal(form.actions[0].action,'site');
     await sleep(300);
