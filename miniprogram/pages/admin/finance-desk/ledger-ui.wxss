@@ -1,0 +1,149 @@
+.ledger-ui {
+ --ledger-ink: #24211e;
+ --ledger-muted: #665f58;
+ --ledger-brand: #895029;
+ --ledger-line: #e9e0d6;
+ --ledger-soft: #faf5ee;
+ color: var(--ledger-ink);
+}
+.ledger-ui .fin-card { border-color: var(--ledger-line); border-radius: 16rpx; background: #fff; margin-bottom: 20rpx; }
+.ledger-ui .book-page-title { font-size: 36rpx; font-weight: 650; line-height: 48rpx; }
+.ledger-list .book-search { height: 82rpx; margin: 20rpx 0 16rpx; border-radius: 50rpx; }
+.ledger-ui .book-tabs { margin-bottom: 0; }
+.ledger-ui .book-tab { min-height: 78rpx; color: var(--ledger-muted); }
+.ledger-ui .book-tab.selected { color: var(--ledger-brand); }
+.ledger-list .book-tab-body { padding-top: 26rpx; }
+.ledger-list .book-list-item { min-height: 130rpx; padding: 24rpx 20rpx; border-radius: 0; margin: 0; gap: 22rpx; text-align: left; }
+.ledger-list .ledger-company-shortcut { margin-bottom: 22rpx; border-radius: 16rpx; min-height: 140rpx; }
+.ledger-list .ledger-grouped-books { padding: 0; overflow: hidden; }
+.ledger-grouped-books .book-list-item + .book-list-item { border-top: 1rpx solid var(--ledger-line); }
+.ledger-list .book-list-name { font-size: 29rpx; line-height: 42rpx; }
+.ledger-list .book-list-meta,.ledger-list .book-list-state { color: var(--ledger-muted); font-size: 24rpx; }
+.ledger-list .book-list-icon { width: 50rpx; height: 50rpx; }
+.ledger-title-row { margin-bottom: 18rpx; }
+.ledger-heading,.ledger-heading-row { display:flex; align-items:center; gap:16rpx; min-width:0; }
+.ledger-heading-row { justify-content:space-between; min-height:62rpx; padding-bottom:10rpx; }
+.ledger-badge,.ledger-month { display:inline-flex; align-items:center; flex-shrink:0; padding: 5rpx 14rpx; border:1rpx solid #d3cac0; border-radius: 12rpx; font-size:24rpx; line-height:34rpx; color:var(--ledger-muted); }
+.ledger-month,.ledger-badge-warm { color:var(--ledger-brand); border-color:#bb8059; }
+.ledger-month image { margin-left:9rpx; transform:rotate(90deg); }
+.ledger-detail .ledger-overview { padding: 20rpx 24rpx 10rpx; }
+.ledger-total-label { display:block; font-size:27rpx; line-height:42rpx; color:var(--ledger-muted); }
+.ledger-total { display:block; margin: 5rpx 0 16rpx; color:var(--ledger-brand); font-size:49rpx; font-weight:700; line-height:62rpx; font-variant-numeric:tabular-nums; }
+.ledger-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.ledger-company-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.ledger-metric { padding: 11rpx 0; border-top:1rpx solid var(--ledger-line); min-width: 0; }
+.ledger-metric text { display:block; color:var(--ledger-muted); font-size:24rpx; line-height:36rpx; }
+.ledger-metric text + text { color:var(--ledger-ink); font-weight:650; font-size:30rpx; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.ledger-company-metrics .ledger-metric text + text { font-size:27rpx; }
+.ledger-detail .ledger-main-actions { margin: 0 0 15rpx; gap: 18rpx; }
+.ledger-ui .fin-primary,.ledger-ui .fin-outline { min-height:64rpx; border-radius:12rpx; line-height:38rpx; padding:12rpx 14rpx; font-size:28rpx; box-sizing:border-box; }
+.ledger-ui .fin-primary { background:var(--ledger-brand); color:#fff; }
+.ledger-ui .fin-outline { border-color:var(--ledger-brand); color:var(--ledger-brand); }
+.ledger-shortcuts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin:2rpx 0 18rpx; }
+.ledger-shortcuts button { font-size:24rpx; color:var(--ledger-muted); min-height:54rpx; border-radius:0; }
+.ledger-shortcuts button + button { border-left:1rpx solid var(--ledger-line); }
+.ledger-detail .ledger-accounting { display:block; width:100%; text-align:left; padding:16rpx 24rpx 6rpx; }
+.ledger-line { display:flex; align-items:center; justify-content:space-between; gap:14rpx; width:100%; min-height:64rpx; padding:8rpx 0; box-sizing:border-box; font-size:27rpx; line-height:40rpx; text-align:left; }
+.ledger-line + .ledger-line,.ledger-accounting .ledger-line { border-top:1rpx solid var(--ledger-line); }
+.ledger-line > text:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+.ledger-accounting .ledger-line > text:first-child,.ledger-sub { color:var(--ledger-muted); }
+.ledger-detail .ledger-queue { padding: 0 24rpx; }
+.ledger-detail .ledger-transactions { padding:0 22rpx; }
+.ledger-detail .ledger-transactions .book-transaction { min-height:86rpx; padding:13rpx 0; }
+.ledger-detail .ledger-transactions .book-transaction-amount { color:var(--ledger-ink); }
+.ledger-transactions .book-transaction-meta { font-size:23rpx; }
+.ledger-subpage { padding-bottom:26rpx; min-height:calc(100vh - var(--finance-tabs-top) - 48rpx); box-sizing:border-box; display:flex; flex-direction:column; }
+.ledger-subpage .ledger-tabs { margin-bottom:20rpx; }
+.ledger-current { display:block; margin:6rpx 0 18rpx; font-size:28rpx; line-height:42rpx; }
+.ledger-form-card { padding: 8rpx 22rpx; }
+.ledger-form-card .ledger-line { min-height:72rpx; }
+.ledger-form-card .ledger-line > input,.ledger-form-card .ledger-number input,.ledger-form-card .ledger-inline-input { text-align:right; flex:1; min-width:0; font-size:28rpx; }
+.ledger-form-card .ledger-line > picker { flex:1; text-align:right; min-width:0; }
+.ledger-form-card .ledger-required { font-weight:600; }
+.ledger-choice { display:flex; justify-content:flex-end; gap:8rpx; flex-wrap:wrap; }
+.ledger-choice button,.ledger-pills button { border:1rpx solid #d9cec3; border-radius:12rpx; min-height:52rpx; padding:4rpx 10rpx; font-size:23rpx; line-height:34rpx; }
+.ledger-choice .selected { color:#fff; background:var(--ledger-brand); border-color:var(--ledger-brand); }
+.ledger-emphasis { padding:10rpx 12rpx; color:var(--ledger-brand); background:var(--ledger-soft); border-radius:10rpx; font-weight:650; }
+.ledger-number { display:flex; align-items:center; flex:1; max-width:55%; gap:7rpx; justify-content:flex-end; font-weight:650; }
+.ledger-voucher { width:100%; min-height:68rpx; color:var(--ledger-muted); border:1rpx solid var(--ledger-line); border-radius:12rpx; font-size:25rpx; margin:10rpx 0; }
+.ledger-submit { margin-top:auto; padding-top:14rpx; }
+.ledger-submit button { width:100%; min-height:78rpx!important; }
+.ledger-pills { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14rpx; padding:15rpx 0; }
+.ledger-pills button { min-height:70rpx; font-size:25rpx; padding:4rpx; }
+.ledger-pills .selected { color:var(--ledger-brand); border-color:var(--ledger-brand); background:var(--ledger-soft); font-weight:600; }
+.ledger-section-title { font-size:32rpx; font-weight:650; line-height:47rpx; }
+.ledger-section-title,.ledger-category-search { margin-bottom:14rpx; }
+.ledger-category-search { min-height:70rpx; }
+.ledger-dual { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12rpx; margin-bottom:18rpx; }
+.ledger-support { font-size:24rpx; line-height:36rpx; color:var(--ledger-muted); display:block; margin-bottom:12rpx; }
+.ledger-split .ledger-line .ledger-inline-input { max-width:44%; padding:10rpx 12rpx; border-radius:10rpx; border:1rpx solid var(--ledger-line); }
+.ledger-empty { padding:20rpx 0; }
+
+
+.fin-page .ledger-form-back { display:flex; align-items:center; gap:12rpx; min-height:66rpx; color:#895029; font-size:28rpx; margin:0 0 18rpx; text-align:left; }
+.ledger-form-back image { width:26rpx; height:26rpx; }
+
+.fin-page .ledger-list .ledger-grouped-books .book-list-item { border:0; border-radius:0; }
+.fin-page .ledger-list .ledger-grouped-books .book-list-item + .book-list-item { border-top:1rpx solid var(--ledger-line); }
+.ledger-subpage { min-height:0; padding-bottom:112rpx; }
+.ledger-subpage .ledger-submit {
+ position:fixed;
+ z-index:9;
+ left:0;
+ right:0;
+ bottom:0;
+ padding:12rpx 26rpx calc(16rpx + env(safe-area-inset-bottom));
+ background:#faf8f5;
+ box-sizing:border-box;
+}
+.ledger-subpage.ledger-editing { padding-bottom:22rpx; }
+.ledger-subpage.ledger-editing .ledger-submit { position:static; background:transparent; padding:0; }
+.ledger-subpage .ledger-voucher,.ledger-subpage .ledger-pills > button,.ledger-subpage .ledger-choice > button {
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ text-align:center;
+}
+.ledger-subpage .ledger-voucher { justify-content:flex-start; gap:15rpx; padding:10rpx 15rpx; }
+.ledger-voucher image { width:34rpx; height:34rpx; }
+.ledger-number-bordered { border:1rpx solid var(--ledger-line); border-radius:12rpx; padding:6rpx 12rpx; }
+.ledger-pills .selected { font-weight:650; }
+.ledger-form-card .ledger-heading-row { border-bottom:1rpx solid var(--ledger-line); }
+.ledger-form-card .ledger-heading-row + .ledger-line,.ledger-form-card .ledger-heading-row + picker .ledger-line { border-top:0; }
+.ledger-split-project { flex:1; min-width:0; }
+.ledger-basis { margin-top:4rpx; font-size:23rpx; color:var(--ledger-muted); }
+.ledger-queue-value { display:flex; align-items:center; gap:12rpx; color:var(--ledger-ink); }
+
+.fin-page .ledger-ui .ledger-line > picker .zs-select-trigger {
+ display:flex;
+ justify-content:flex-end;
+ width:100%;
+ min-height:56rpx;
+}
+.fin-page .ledger-ui .ledger-month.zs-select-trigger { width:auto; padding-right:30rpx; }
+
+.fin-page .ledger-ui .fin-primary,
+.fin-page .ledger-ui .fin-outline {
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ text-align:center;
+ font-weight:600;
+}
+.fin-page .ledger-ui .ledger-main-actions > button,
+.fin-page .ledger-ui .ledger-dual > button {
+ min-height:68rpx;
+}
+.fin-page .ledger-ui .ledger-submit > button {
+ min-height:80rpx;
+}
+.fin-page .ledger-ui .ledger-shortcuts button {
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ text-align:center;
+}
+.fin-page .ledger-ui .fin-primary[disabled] {
+ background:#e8dcd1;
+ color:#625247;
+}

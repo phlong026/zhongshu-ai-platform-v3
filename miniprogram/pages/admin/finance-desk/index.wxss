@@ -20,12 +20,17 @@
 .fin-home-intro{align-items:center;padding-bottom:12rpx}.fin-home-greeting{margin-bottom:0}.fin-home-intro>view{min-width:0;flex:1}.fin-home-intro month-select{flex-shrink:0}
 
 @import '../../../styles/finance-journey.wxss';
+@import './ledger-ui.wxss';
 .fin-home .fin-home-shortcuts,.fin-home .fin-home-progress{background:transparent;padding:0}.fin-home .fin-shortcuts{background:#fff;padding:14rpx;border-radius:24rpx;gap:14rpx}.fin-home .fin-shortcut{background:#f8f5f0;border-radius:14rpx;padding:10rpx 4rpx;font-size:24rpx;gap:6rpx;min-height:94rpx}.fin-home .fin-shortcut image{width:40rpx;height:40rpx}.fin-home .fin-link-row{background:#fff;padding:22rpx;border-radius:22rpx;margin-bottom:12rpx}.fin-home .fin-name{font-size:28rpx;font-weight:650}.fin-home .fin-muted{font-size:24rpx}.fin-home .fin-home-empty{background:#fff;border-radius:24rpx;padding:28rpx;min-height:110rpx}.fin-home .fin-home-empty image{display:none}.fin-home .fin-home-empty text{font-size:25rpx;color:#92877a}
 .fin-source-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8rpx 16rpx;margin-top:10rpx}
 .fin-source-actions button{margin:0;min-height:64rpx}
 @import "../../../styles/role-home.wxss";
 
 .fin-home .fin-shortcut{background:transparent}
+.fin-home .finance-cash-entry{width:100%;display:flex;align-items:center;gap:12rpx;border-top:1rpx solid #e8e4de;min-height:70rpx;padding:12rpx 4rpx;margin-top:4rpx;font-size:28rpx;font-weight:650}
+.finance-cash-badge{margin-left:auto;padding:6rpx 14rpx;border-radius:24rpx;background:#f6f0e8;color:#8b522b;font-size:23rpx;font-weight:500;white-space:nowrap}
+.finance-cash-arrow{margin-left:auto;width:14rpx;height:24rpx;flex:none}
+.finance-cash-badge+.finance-cash-arrow{margin-left:0}
 
 .fin-refresh-status{height:32rpx;line-height:32rpx;font-size:24rpx;color:#92877a;overflow:hidden;white-space:nowrap}.fin-refresh-hint{flex-shrink:0;max-width:250rpx;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* home-overview 组件原裸标签 button 规则在本页的全局效果下沉至此（组件已改用 class），保持现有外观。 */

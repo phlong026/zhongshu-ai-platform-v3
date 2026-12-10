@@ -10,7 +10,12 @@ const base = '/franchise/finance/workbench';
 const pageSize = 30;
 const emptyRecord = { revisions: null, revisionError: '', revisionLoading: false, recordVerified: false };
 const emptyEntries = { ...emptyRecord, rows: [], total: 0, rowsReady: false, more: false, rowError: '', rowsLoading: false, rowsLastSuccess: '', selected: null };
-const empty = { ...emptyEntries, overview: null, overviewLoading: false, overviewError: '', lastSuccess: '', groupKey: 'ALL' };
+const empty = {
+  ...emptyEntries, overview: null, overviewLoading: false, overviewError: '', lastSuccess: '',
+  groupKey: 'ALL', selectedGroup: null, view: 'summary', expandedType: '', cumulative: false,
+  pendingEntry: null, pendingError: false
+};
+const financeRole = () => ['finance', 'finance-lead'].includes(auth.currentApiPost()?.roleCode);
 const denied = error => error?.postInvalid || [error?.code, error?.status, error?.statusCode].some(code => [401, 403, 1103000002].includes(Number(code)));
 const access = () => {
   const post = auth.currentApiPost();
@@ -20,33 +25,34 @@ const access = () => {
 const errorText = (error, fallback) => error?.msg || error?.message || fallback;
 
 Page({
-  data: { period: '', latestPeriod: '', accessError: '', ...empty },
+  data: { period: '', periodLabel: '', latestPeriod: '', accessError: '', canOpenLedger: false, ...empty },
   onLoad(options = {}) {
     const latestPeriod = currentPeriod();
     this.options = { period: model.validMonth(options.period) && options.period <= latestPeriod ? options.period : latestPeriod };
-    this.setData({ ...this.options, latestPeriod });
+    this.setData({ ...this.options, periodLabel: model.monthLabel(this.options.period), latestPeriod });
   },
   onShow() {
     this.visible = true;
     const scope = access();
     if (!scope) return this.clear('请使用本公司老板或财务岗位查看月度资金');
     if (scope !== this.scope) { this.clear(); this.scope = scope; }
+    this.setData({ canOpenLedger: financeRole() });
     const refresh = this.refreshOnResume;
     this.refreshOnResume = false;
     if (refresh || !this.data.rowsReady || !this.data.overview) return this.reload();
   },
   onHide() {
     this.visible = false;
-    this.overviewRequest = this.entriesRequest = this.recordRequest = null;
+    this.overviewRequest = this.entriesRequest = this.recordRequest = this.pendingRequest = null;
     this.setData({ overviewLoading: false, rowsLoading: false, revisionLoading: false });
   },
   onUnload() { this.onHide(); },
   onPullDownRefresh() { return this.reload().finally(() => wx.stopPullDownRefresh()); },
   clear(error = '') {
     this.scope = '';
-    this.overviewRequest = this.entriesRequest = this.recordRequest = null;
+    this.overviewRequest = this.entriesRequest = this.recordRequest = this.pendingRequest = null;
     this.pageNo = 0;
-    this.setData({ ...empty, accessError: error });
+    this.setData({ ...empty, accessError: error, canOpenLedger: false });
   },
   active() {
     if (!this.visible) return false;
@@ -70,10 +76,31 @@ Page({
       if (!this.current('overviewRequest', request)) return;
       const overview = model.overview(data, period);
       this.setData({ overview, overviewLoading: false, lastSuccess: overview.generatedAt || model.time(Date.now()) });
+      this.loadPending();
     } catch (error) {
       if (!this.current('overviewRequest', request)) return;
       if (denied(error)) return this.clear('当前岗位无法查看月度资金');
       this.setData({ overviewLoading: false, overviewError: errorText(error, '资金汇总加载失败') });
+    }
+  },
+  async loadPending() {
+    if (!this.active()) return;
+    const request = this.pendingRequest = {}, { overview, period } = this.data;
+    this.setData({ pendingEntry: null, pendingError: false });
+    if (!overview?.unassignedCount) return;
+    try {
+      const response = await http.get(base + '/cash-entries', { period, groupKey: 'unassigned', pageNo: 1, pageSize: 1 });
+      if (!this.current('pendingRequest', request)) return;
+      const row = response?.list?.[0];
+      if (!row || row.groupKey !== 'unassigned') return;
+      const entry = model.entry(row, period, auth.currentApiPost().roleCode);
+      if (!entry.id || entry.date.slice(0, 7) !== period) return;
+      const isPayment = ['PAYMENT', 'EXPENSE_REFUND'].includes(entry.type);
+      this.setData({ pendingEntry: { ...entry, postedTo: isPayment ? '已计入本月净付款' : '已计入本月净收款' } });
+    } catch (error) {
+      if (!this.current('pendingRequest', request)) return;
+      if (denied(error)) return this.clear('当前岗位无法查看同月明细');
+      this.setData({ pendingError: true });
     }
   },
   async loadEntries(append = false) {
@@ -112,18 +139,40 @@ Page({
     if (!model.validMonth(period) || period > this.data.latestPeriod || period === this.data.period || !this.active()) return;
     this.options = { period };
     this.pageNo = 0;
-    this.recordRequest = null;
-    this.setData({ ...empty, period });
+    this.recordRequest = this.pendingRequest = null;
+    this.setData({ ...empty, period, periodLabel: model.monthLabel(period) });
     return this.reload();
   },
+  toggleCumulative() {
+    if (this.active()) this.setData({ cumulative: !this.data.cumulative });
+  },
+  showSummary() {
+    if (this.active()) this.setData({ view: 'summary' });
+  },
+  openLedger() {
+    if (this.active() && financeRole()) nav.open('/pages/admin/finance-desk/index?view=flows&tab=ledger&month=' + this.data.period);
+  },
+  toggleBucket(event) {
+    if (!this.active()) return;
+    const bucket = this.data.overview?.buckets.find(item => item.key === event.currentTarget.dataset.key);
+    if (!bucket?.members.length) return;
+    if (bucket.members.length === 1) return this.showEntries(bucket.members[0].key);
+    this.setData({ expandedType: this.data.expandedType === bucket.key ? '' : bucket.key });
+  },
   group(event) {
-    const groupKey = event.currentTarget.dataset.key;
-    if (!this.active() || groupKey === this.data.groupKey) return;
-    if (groupKey === 'UNDATED' ? !this.data.overview?.undated : groupKey !== 'ALL' && !this.data.overview?.groups.some(group => group.key === groupKey)) return;
+    return this.showEntries(event.currentTarget.dataset.key, true);
+  },
+  showEntries(groupKey, scroll = false) {
+    if (!this.active()) return;
+    const selectedGroup = this.data.overview?.groups.find(group => group.key === groupKey) || null;
+    if (groupKey === 'UNDATED' ? !this.data.overview?.undated : groupKey !== 'ALL' && !selectedGroup) return;
+    if (scroll) wx.pageScrollTo({ selector: '#cash-tabs', duration: 150 });
+    if (groupKey === this.data.groupKey && (this.data.rowsReady || this.data.rowsLoading)) {
+      return this.setData({ view: 'entries' });
+    }
     this.pageNo = 0;
     this.recordRequest = null;
-    this.setData({ ...emptyEntries, groupKey });
-    wx.pageScrollTo({ selector: '#cash-entries', duration: 150 });
+    this.setData({ ...emptyEntries, groupKey, selectedGroup, view: 'entries' });
     return this.loadEntries();
   },
   more() { return this.loadEntries(true); },
@@ -165,9 +214,11 @@ Page({
     nav.open(path + project);
   },
   openSource(event) {
-    if (!this.active() || !this.data.selected) return;
-    const { originalUrl, collectionUrl, contractUrl, assignmentUrl } = this.data.selected;
-    const action = event.currentTarget.dataset.action;
+    if (!this.active()) return;
+    const { action, preview } = event.currentTarget.dataset;
+    const row = preview ? this.data.pendingEntry : this.data.selected;
+    if (!row) return;
+    const { originalUrl, collectionUrl, contractUrl, assignmentUrl } = row;
     const url = { originalUrl, collectionUrl, contractUrl, assignmentUrl }[action];
     if (action === 'assignmentUrl' && url) this.refreshOnResume = true;
     if (url) nav.open(url);
