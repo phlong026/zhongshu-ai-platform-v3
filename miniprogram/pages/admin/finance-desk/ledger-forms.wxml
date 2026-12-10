@@ -31,6 +31,13 @@
   <text wx:if="{{ledgerSplit.sourceError}}" class="journey-error">{{ledgerSplit.sourceError}}</text>
   <button wx:if="{{ledgerSplit.hasMoreSources}}" class="fin-text" loading="{{ledgerSplit.sourcesLoading}}" disabled="{{ledgerSplit.sourcesLoading||ledgerSplit.saving||ledgerSplit.locked}}" bindtap="loadSplitSources">{{ledgerSplit.sourceError?'重新读取原单':'查看更多费用原单'}}</button>
   <view class="ledger-line"><text>可分摊金额</text><text class="ledger-section-title">{{ledgerSplit.source?'¥'+ledgerSplit.source.amount:'—'}}</text></view>
+  <block wx:if="{{ledgerSplit.capable&&ledgerSplit.source}}">
+   <text wx:if="{{ledgerSplit.sourceReview.text}}" class="journey-error">草稿原金额 ¥{{ledgerSplit.source.amount}}；最新显示 ¥{{ledgerSplit.sourceReview.text}}。</text>
+   <text wx:if="{{ledgerSplit.sourceReview.state==='version'}}" class="journey-error">同一原单的分摊版本已更新。已保留手输内容，不能覆盖最新分摊；请核对后重新办理。</text>
+   <text wx:elif="{{ledgerSplit.sourceReview.state==='needed'}}" class="journey-error">原单需要核对，确认前不能提交分摊。</text>
+   <button class="fin-text" loading="{{ledgerSplit.sourceReview.state==='reading'}}" disabled="{{ledgerSplit.loading||ledgerSplit.saving||ledgerSplit.locked||ledgerSplit.sourcesLoading||ledgerSplit.sourceReview.state==='reading'}}" bindtap="recheckSplitSource">复核同一原单</button>
+   <button wx:if="{{ledgerSplit.sourceReview.state==='confirm'}}" class="fin-outline" disabled="{{ledgerSplit.saving||ledgerSplit.locked||ledgerSplit.sourcesLoading}}" bindtap="confirmSplitSourceAmount">{{ledgerSplit.mode==='percent'?'采用新金额并重新试算':'采用新金额并保留草稿'}}</button>
+  </block>
  </view>
  <view class="ledger-dual">
   <button class="{{ledgerSplit.mode==='amount'?'fin-primary':'fin-outline'}}" data-mode="amount" bindtap="changeSplitMode">按金额</button>
@@ -57,7 +64,7 @@
  </view>
  <text wx:else class="ledger-support">当前服务版本支持分摊试算。</text>
  <text wx:if="{{ledgerSplit.error}}" class="journey-error">{{ledgerSplit.error}}</text>
- <view class="ledger-submit"><button class="fin-primary" loading="{{ledgerSplit.saving}}" disabled="{{ledgerSplit.loading||ledgerSplit.saving||!ledgerSplit.valid&&!(ledgerSplit.priorShares&&!ledgerSplit.rows.length)}}" bindtap="showSplitPreview">{{ledgerSplit.capable?(ledgerSplit.locked?'核验并重试':ledgerSplit.rows.length?'确认分摊':'撤回分摊'):'查看分摊结果'}}</button></view>
+ <view class="ledger-submit"><button class="fin-primary" loading="{{ledgerSplit.saving}}" disabled="{{ledgerSplit.loading||ledgerSplit.saving||ledgerSplit.sourcesLoading||ledgerSplit.sourceReview||!ledgerSplit.valid&&!(ledgerSplit.priorShares&&!ledgerSplit.rows.length)}}" bindtap="showSplitPreview">{{ledgerSplit.capable?(ledgerSplit.locked?'核验并重试':ledgerSplit.rows.length?'确认分摊':'撤回分摊'):'查看分摊结果'}}</button></view>
 </view>
 <view wx:elif="{{ledgerSpending}}" class="ledger-ui ledger-subpage {{financeKeyboardOpen?'ledger-editing':''}}">
  <view class="book-tabs ledger-tabs">
