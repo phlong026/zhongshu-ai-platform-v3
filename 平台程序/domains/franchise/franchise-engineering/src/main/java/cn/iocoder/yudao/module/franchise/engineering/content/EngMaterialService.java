@@ -19,6 +19,7 @@ import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngSupplyReceiptMappe
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +31,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception0;
@@ -83,7 +85,12 @@ public class EngMaterialService {
     public record PlanLine(String name, String spec, String unit, BigDecimal quantity) {
     }
 
-    public record PlanCommand(long nodeId, LocalDate due, List<PlanLine> lines, String note, List<String> usageAreas) {
+    public record PlanCommand(long nodeId, LocalDate due, List<PlanLine> lines, String note, List<String> usageAreas,
+                              List<Long> photoAssetIds) {
+        public PlanCommand(long nodeId, LocalDate due, List<PlanLine> lines, String note, List<String> usageAreas) {
+            this(nodeId, due, lines, note, usageAreas, List.of());
+        }
+
         public PlanCommand(long nodeId, LocalDate due, List<PlanLine> lines, String note) {
             this(nodeId, due, lines, note, List.of());
         }
@@ -126,6 +133,11 @@ public class EngMaterialService {
             throw exception(ENGINEERING_INPUT_INVALID, "请填写材料清单");
         }
         List<String> usageAreas = normalizeUsageAreas(cmd.usageAreas());
+        List<Long> photos = cmd.photoAssetIds() == null ? List.of() : cmd.photoAssetIds();
+        if (photos.size() > 9 || photos.stream().anyMatch(photo -> photo == null || photo <= 0)
+                || photos.stream().distinct().count() != photos.size()) {
+            throw exception(ENGINEERING_INPUT_INVALID, "请选择不重复的材料图片，最多9张");
+        }
         var previous = commands.previous(post, idempotencyKey, "eng-material-plan", projectId);
         if (previous.isPresent()) {
             var event = previous.get();
@@ -134,9 +146,9 @@ public class EngMaterialService {
             long planId;
             if (recorded.has("materialPlanId")) {
                 planId = recorded.get("materialPlanId").asLong();
-                commands.replayed(post, idempotencyKey, planSubmission(planId, projectId, cmd, lines, usageAreas));
+                commands.replayed(post, idempotencyKey, planSubmission(planId, projectId, cmd, lines, usageAreas, photos));
             } else {
-                if (!usageAreas.isEmpty()) throw exception(IDEMPOTENCY_KEY_REUSED);
+                if (!usageAreas.isEmpty() || !photos.isEmpty()) throw exception(IDEMPOTENCY_KEY_REUSED);
                 commands.replayed(post, idempotencyKey, legacyPlanPayload(cmd));
                 planId = verifiedLegacyPlan(post.orgId(), projectId, cmd, lines);
             }
@@ -148,6 +160,7 @@ public class EngMaterialService {
         if ("START".equals(node.getMilestone()) || FrEngPlanNodeDO.STATUS_DONE.equals(node.getStatus())) {
             throw exception(ENGINEERING_INPUT_INVALID, "请选择未完成的施工节点");
         }
+        for (Long photo : photos) planService.requireValidAsset(post, photo, Set.of("ENG_SITE_PHOTO"), "材料图片");
         long planId = cn.hutool.core.util.IdUtil.getSnowflakeNextId();
         String usageAreasJson = usageAreas.isEmpty() ? null : JsonUtils.toJsonString(usageAreas);
         for (PlanLine line : lines) {
@@ -163,7 +176,7 @@ public class EngMaterialService {
         }
         commands.record(post, AGGREGATE, projectId,
                 projectService.bumpRevision(post, project),
-                "eng-material-plan", planSubmission(planId, projectId, cmd, lines, usageAreas), idempotencyKey);
+                "eng-material-plan", planSubmission(planId, projectId, cmd, lines, usageAreas, photos), idempotencyKey);
         return submittedPlan(post, projectId, planId);
     }
 
@@ -195,12 +208,13 @@ public class EngMaterialService {
 
     private record PlanSubmission(long materialPlanId, long projectId, long nodeId, String due,
                                   List<PlanLine> lines, String note,
-                                  @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> usageAreas) {}
+                                  @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> usageAreas,
+                                  @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> photoAssetIds) {}
 
     private static PlanSubmission planSubmission(long planId, long projectId, PlanCommand cmd, List<PlanLine> lines,
-                                                 List<String> usageAreas) {
+                                                 List<String> usageAreas, List<Long> photos) {
         return new PlanSubmission(planId, projectId, cmd.nodeId(), cmd.due().toString(), lines,
-                StrUtil.trimToEmpty(cmd.note()), usageAreas);
+                StrUtil.trimToEmpty(cmd.note()), usageAreas, photos.stream().map(String::valueOf).toList());
     }
 
     private long verifiedLegacyPlan(long orgId, long projectId, PlanCommand cmd, List<PlanLine> lines) {
@@ -914,6 +928,8 @@ public class EngMaterialService {
         boolean full = finance
                 || post.userId() == project.getManagerUserId()
                 || (project.getAssignedEngineerUserId() != null && post.userId() == project.getAssignedEngineerUserId());
+        Map<Long, JsonNode> planDetails = full && !rows.isEmpty()
+                ? planDetails(post, projectId, materialPlanId) : Map.of();
 
         Map<Long, List<FrEngSupplyReceiptDO>> bySupply = new LinkedHashMap<>();
         for (FrEngSupplyReceiptDO r : receiptRows) {
@@ -1030,6 +1046,14 @@ public class EngMaterialService {
             Map<String, Object> plan = new LinkedHashMap<>();
             plan.put("materialPlanId", group.getKey());
             plan.put("usageAreas", usageAreasByPlan.get(group.getKey()));
+            JsonNode details = planDetails.get(group.getKey());
+            if (details != null) {
+                String note = details.path("note").asText();
+                if (StrUtil.isNotBlank(note)) plan.put("note", note);
+                List<String> photoIds = new ArrayList<>();
+                details.path("photoAssetIds").forEach(photo -> photoIds.add(photo.asText()));
+                if (!photoIds.isEmpty()) plan.put("photoAssetIds", photoIds);
+            }
             plan.put("lines", lines);
             plan.put("arrival", arrival);
             if (finance) {
@@ -1046,8 +1070,26 @@ public class EngMaterialService {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("projectId", projectId);
         view.put("supportsUsageAreas", true);
+        view.put("supportsPlanPhotos", true);
         view.put("plans", plans);
         return view;
+    }
+
+    private Map<Long, JsonNode> planDetails(PostSnapshot post, long projectId, Long materialPlanId) {
+        Map<Long, JsonNode> result = new LinkedHashMap<>();
+        jdbcTemplate.query("""
+                SELECT payload FROM pf_command_event
+                WHERE domain='franchise' AND org_id=? AND aggregate_type=? AND aggregate_id=?
+                  AND command='eng-material-plan' AND payload::jsonb->>'materialPlanId' IS NOT NULL
+                  AND (CAST(? AS text) IS NULL OR payload::jsonb->>'materialPlanId'=?)
+                """,
+                rs -> {
+                    JsonNode snapshot = JsonUtils.parseTree(rs.getString("payload"));
+                    result.put(snapshot.path("materialPlanId").asLong(), snapshot);
+                }, post.orgId(), AGGREGATE, projectId,
+                materialPlanId == null ? null : materialPlanId.toString(),
+                materialPlanId == null ? null : materialPlanId.toString());
+        return result;
     }
 
     private static Map<String, Object> movementView(FrEngMaterialMovementDO movement) {

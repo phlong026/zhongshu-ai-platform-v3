@@ -583,6 +583,35 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void materialPlanPhotosAndNoteAreReadBackAndProtectedByTheOriginalCommand() {
+        var due = LocalDate.now().plusDays(3);
+        var lines = List.of(new EngMaterialService.PlanLine("测试材料", "", "件", BigDecimal.ONE));
+        long photo = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        long wrongType = insertAsset("ENG_DRAWING", true, store.orgId());
+        long otherStore = insertAsset("ENG_SITE_PHOTO", true, fixture.store().orgId());
+        long rejected = insertAsset("ENG_SITE_PHOTO", false, store.orgId());
+        for (long invalid : List.of(wrongType, otherStore, rejected)) {
+            var invalidPlan = new EngMaterialService.PlanCommand(nodeId, due, lines, "图片验收",
+                    List.of(), List.of(invalid));
+            assertError(() -> as(engineer, () -> materialsService.submitPlan(engineer, projectId, invalidPlan, idem())),
+                    ENGINEERING_INPUT_INVALID);
+        }
+        var command = new EngMaterialService.PlanCommand(nodeId, due, lines, "材料照片说明", List.of(), List.of(photo));
+        String key = idem();
+        var saved = as(engineer, () -> materialsService.submitPlan(engineer, projectId, command, key));
+        long planId = ((Number) saved.get("materialPlanId")).longValue();
+        var fresh = as(engineer, () -> materialsService.summary(engineer, projectId, planId));
+        assertThat(fresh).containsEntry("supportsPlanPhotos", true);
+        var plan = (Map<?, ?>) ((List<?>) fresh.get("plans")).get(0);
+        assertThat(plan.get("note")).isEqualTo("材料照片说明");
+        assertThat(plan.get("photoAssetIds")).isEqualTo(List.of(String.valueOf(photo)));
+        var list = as(engineer, () -> materialsService.summary(engineer, projectId, null));
+        assertThat((List<?>) list.get("plans")).isEqualTo(fresh.get("plans"));
+        assertThat(as(engineer, () -> materialsService.submitPlan(engineer, projectId, command, key))).isEqualTo(saved);
+        assertPlanKeyConflict(new EngMaterialService.PlanCommand(nodeId, due, lines, "材料照片说明"), key);
+    }
+
+    @Test
     void legacyPlanRetryVerifiesTheOriginalBatchBeforeReturningIt() {
         var due = java.time.LocalDate.now().plusDays(4);
         var line = new EngMaterialService.PlanLine("外墙砖", "灰色", "箱", BigDecimal.TEN);
