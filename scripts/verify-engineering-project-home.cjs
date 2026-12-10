@@ -392,11 +392,65 @@ test('施工记录原页展开日期、事项、照片及节点，项目账本�
   assert.ok(await screen.$('picker[data-key="date"]'));
   assert.ok(await screen.$('textarea[data-key="note"]'));
   assert.ok(await screen.$('button[bindtap="upload"][data-key="file"]'));
-  assert.match(await (await screen.$('.node-context')).text(),/关联施工节点 · 主体一层/);
+  assert.match(await (await screen.$('.site-form')).text(),/关联施工节点主体一层/);
   await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();
   await flush();
   assert.equal(current(),page);
   assert.equal(page.data.siteEntry,false);
+});
+
+test('现场记录原位显示照片，独立折叠同日条目并允许不选节点保存',async()=>{
+  const f=await fixture();
+  f.detail={...project,siteNodeOptional:true,siteRecords:[
+    {id:'7001',node_id:'802',occurred_at:'2026-12-01',note:'复核轴线。',file_asset_ids:'["7101"]'},
+    {id:'7002',node_id:null,occurred_at:'2026-12-01',note:'材料堆放区已确认。',file_asset_ids:'["7102"]'},
+    {id:'7003',node_id:'802',occurred_at:'2026-12-01',note:'验收',completion:true,file_asset_ids:'["7103"]'}
+  ]};
+  const screen=await f.open(Hub.url(id,'node',{nodeId:'802',focus:'site'}));
+  const first='[data-id="7001"][bindtap="toggleSiteRecord"]';
+  const second='[data-id="7002"][bindtap="toggleSiteRecord"]';
+  assert.equal(await screen.$('.site-record-body'),null);
+  assert.equal(current().data.error,'');
+  assert.deepEqual(current().data.constructionRecords.map(row=>row.id),['7001','7002']);
+  const projectRow=await screen.$(second);
+  assert.ok(projectRow,'A project-level record can be accessed as its own row');
+  assert.match(await projectRow.text(),/项目记录/);
+  await (await screen.$(first)).tap();
+  await (await screen.$(second)).tap();
+  await (await screen.$(first)).tap();
+  assert.equal(await screen.$('[data-record-id="7001"]'),null);
+  assert.ok(await screen.$('[data-record-id="7002"]'));
+
+  await (await screen.$('[bindtap="toggleSiteEntry"]')).tap();
+  await flush();
+  assert.equal(current().data.form.siteNodeId,'802');
+  await (await screen.$('[bindchange="pickSiteNode"]')).trigger('change',{value:'0'});
+  assert.equal(current().data.form.siteNodeId,'');
+  wx.showActionSheet=({success})=>success({tapIndex:0});
+  wx.chooseMedia=({success})=>success({tempFiles:[{tempFilePath:'/test/line.jpg'},{tempFilePath:'/test/level.jpg'}]});
+  await (await screen.$('.node-evidence-add')).tap();
+  assert.deepEqual(current().data.form.files.map(photo=>photo.path),['/test/line.jpg','/test/level.jpg']);
+  assert.ok(await screen.$('[bindtap="openSitePhoto"][data-index="0"] image'));
+  await (await screen.$('[bindtap="openSitePhoto"][data-index="1"]')).tap();
+  assert.equal(current().data.sitePhotoIndex,1);
+  wx.showModal=({success})=>success({confirm:true});
+  await (await screen.$('[bindtap="deleteSitePhoto"]')).tap();
+  assert.equal(current().data.sitePhotoIndex,0);
+  assert.deepEqual(current().data.form.files.map(photo=>photo.path),['/test/line.jpg']);
+  await (await screen.$('[bindtap="closeSitePhoto"]')).tap();
+  await (await screen.$('textarea[data-key="note"]')).input('项目临时道路已清理。');
+  await (await screen.$('[bindtap="toggleSiteEntry"]')).tap();
+  await flush();
+  await (await screen.$('[bindtap="toggleSiteEntry"]')).tap();
+  await flush();
+  assert.equal(current().data.form.siteNodeId,'');
+  assert.deepEqual(current().data.form.files.map(photo=>photo.path),['/test/line.jpg']);
+  await (await screen.$('button[data-action="site"]')).tap();
+  await flush();
+  assert.equal(f.writes.length,1);
+  assert.equal(f.writes[0].body.nodeId,null);
+  assert.equal(f.writes[0].body.fileAssetIds.length,1);
+  assert.ok(await screen.$('[data-record-id="7002"]'));
 });
 
 test('材料计划原页选择节点和照片，保存并按原计划读取说明及图片',async()=>{
