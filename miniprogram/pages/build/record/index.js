@@ -11,6 +11,7 @@ const StartRecord=require('./start-record');
 const SiteRecord=require('./site-record');
 const Closeout=require('./closeout');
 const {makeFormHandlers}=require('../../../utils/view-container');
+const {localDate}=require('../../../utils/account');
 const baseHandlers=makeFormHandlers();
 // Reopening this page in the same login and post must not turn an uncertain cost into a new command.
 let expenseScope;
@@ -550,13 +551,19 @@ Page({
       filter:this.filter,tag:this.tag,
       form:this.data.form,initialized:this.initialized&&!reset,userId,
       cameras:cameraData.rows,cameraError:cameraData.error||'',handlers,
-      today:require('../../../utils/account').localDate(),
+      today:localDate(),
       writeRole,
       expenseWrite:!routeReadOnly&&apiPost?.orgType==='store'&&['finance','finance-lead'].includes(apiRole)
         &&(!Array.isArray(apiPost.permissions)||apiPost.permissions.includes('franchise:fin:register')),
       financeRole:O.has(apiRole,'finance')&&granted('collect')&&(view!=='collection'||(!archived&&!routeReadOnly&&apiPost.orgType==='store')),
       termsRole:!routeReadOnly&&!archived&&granted('terms')&&apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||['boss','owner'].includes(apiRole)),
       expenses:expenses||undefined,expenseMode:this.data.expenseMode||'register'}); // 856 write 口径（后端另校验负责人本人）+collect 岗（批次#36）
+    const preparedAt=String(bundle.detail.preparedAt);
+    if((view==='project'||view==='closure')&&/^\d{10}(?:\d{3})?$/.test(preparedAt)){
+      const preparedEvent=data.events.find(row=>row.id==='prepare');
+      const milliseconds=Number(preparedAt)*(preparedAt.length===10?1000:1);
+      preparedEvent.time=localDate(milliseconds);
+    }
     if(Array.isArray(expenses)&&!expenseId){
       const active=expenses.filter(row=>row.status==='REGISTERED');
       const money=require('../../../utils/money').money;
@@ -724,7 +731,7 @@ Page({
       const nodeNames=new Map(data.p.plan.nodes.map(row=>[row.id,row.name]));
       data.constructionRecords=data.siteRecords.filter(row=>!row.completion
         &&(data.nodeScreen==='site'||row.nodeId===data.node?.id)).map(row=>({
-          ...row, nodeLabel:nodeNames.get(row.nodeId)||(row.nodeId?'原施工节点':'项目记录'),
+          ...row, nodeLabel:nodeNames.get(row.nodeId)||(row.nodeId?'原施工节点':'未关联节点'),
           summary:row.note?.trim().replace(/\s+/g,' ')||'现场照片记录'
         })).sort((left,right)=>right.date.localeCompare(left.date));
       if(data.siteEntry){
