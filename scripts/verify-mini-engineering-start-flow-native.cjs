@@ -153,11 +153,13 @@ async function main() {
 
     if(phase==='after') {
       const selectors={progress:'.eng-section',funds:'.material-payment-link',documents:'.eng-section',closure:'.eng-section'};
-      for(const entry of hub.entries) {
+      const entries=[{key:'progress',label:'施工进度与现场',url:hub.progressUrl},...hub.entries.filter(entry=>entry.url)];
+      for(const entry of entries) {
         const target=new URL(entry.url,'http://localhost').searchParams.get('view');
         step = '原项目入口 '+entry.label;
         await app.reLaunch(record+'overview');
-        await tap(await find('.hub-entry[data-url*="view='+target+'"]'));
+        const entryClass=entry.key==='progress'?'hub-progress-card':'hub-entry';
+        await tap(await find('.'+entryClass+'[data-url*="view='+target+'"]'));
         const view={progress:'project',funds:'materials'}[target]||target;
         await find(selectors[target],view);
         assert.equal((await (await app.currentPage()).data('p')).id,projectId);

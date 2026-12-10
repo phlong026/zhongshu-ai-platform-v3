@@ -889,7 +889,8 @@ test('门店任职的地图权限投影为空，材料底栏和项目入口沿�
   const hub = await h.runtime.currentPage();
   assert.equal(current().data.view,'overview',JSON.stringify({route:hub.path,error:current().data.error}));
   assert.ok(current().data.hub,current().data.error);
-  await (await hub.$('button[data-url="'+current().data.hub.entries[1].url+'"]')).tap(); await flush();
+  const materialEntry=current().data.hub.entries.find(entry=>entry.key==='funds');
+  await (await hub.$('button[data-url="'+materialEntry.url+'"]')).tap(); await flush();
   assert.equal(current().data.view,'materials');
   const materials = await h.runtime.currentPage();
   const lineUrl = current().data.plans[0].lines[0].supplyDetailUrl;
