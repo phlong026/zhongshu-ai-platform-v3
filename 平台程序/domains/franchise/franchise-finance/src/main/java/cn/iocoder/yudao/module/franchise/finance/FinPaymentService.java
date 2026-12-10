@@ -281,6 +281,8 @@ public class FinPaymentService {
         if (payment.getCompanyId() != post.orgId()) {
             throw exception(ORG_MISMATCH);
         }
+        var original = payableMapper.selectById(payment.getPayableId());
+        if (original != null && FinFundMovementService.isMovementSource(original.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
         if ("已作废".equals(payment.getStatus())) {
             return; // 幂等
         }

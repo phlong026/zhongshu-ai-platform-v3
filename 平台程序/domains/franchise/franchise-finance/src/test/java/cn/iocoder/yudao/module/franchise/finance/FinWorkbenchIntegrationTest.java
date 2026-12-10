@@ -26,9 +26,12 @@ import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertE
 import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.*;
 
 @Import({FinWorkbenchService.class,FinReceiptService.class,FinPaymentService.class,FinRefundService.class,
- FranchiseCommands.class,CommandLogImpl.class,FinRefundThreeDirectionIntegrationTest.Config.class})
+ FranchiseCommands.class,CommandLogImpl.class,FinRefundThreeDirectionIntegrationTest.Config.class,
+ FinCostAllocationService.class,FinFundMovementService.class})
 class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  @Resource FinWorkbenchService workbench;
+ @Resource FinCostAllocationService allocations;
+ @Resource FinFundMovementService funds;
  @Resource FinPaymentService payments;
  @Resource FinRefundService refunds;
  @Resource JdbcTemplate jdbc;
@@ -62,6 +65,168 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   // BE-T13：fr_fin_* 注册 OrgScope 后，mapper 走的服务调用（payments/refunds）需挂当前工作身份；
   // 离职交接用例内部会按岗位切换覆盖此默认值。
   currentPost.use(post);
+ }
+
+ @Test void sharedCompanyExpensePreservesCashAndCountsEachProjectShareOnce(){
+  long expense=workbench.register(post,"crane-cost",new FinWorkbenchService.EntryCommand(
+      "company","payable","共用吊车费","机械租赁",600000,LocalDate.now(),"吊车班组",null,null,null));
+  long payment=payments.register(post,"crane-payment",new FinPaymentService.PaymentCommand(
+      expense,600000,LocalDate.now(),null,null,"COMPANY",null,null,"公司账户"));
+  assertThat(payment).isPositive();
+  long a=sourceProject(bookCustomer,null,90101L), b=sourceProject(bookCustomer,null,90102L);
+  long otherCompany=fixture.store().orgId(), foreign=sourceProject(bookCustomer,null,90103L);
+  jdbc.update("UPDATE fr_eng_project SET company_id=? WHERE id=?",otherCompany,foreign);
+  var split=List.of(new FinCostAllocationService.Share(a,400000),new FinCostAllocationService.Share(b,200000));
+  var cmd=new FinCostAllocationService.Save(0,600000,"台班 2 比 1",split);
+  assertError(()->allocations.save(post,"foreign-crane",expense,new FinCostAllocationService.Save(
+      0,600000,"错误门店",List.of(new FinCostAllocationService.Share(foreign,100)))),ORG_MISMATCH);
+  assertError(()->allocations.save(post,"over-crane",expense,new FinCostAllocationService.Save(
+      0,600000,"超额",List.of(new FinCostAllocationService.Share(a,600001)))),REFERENCE_INVALID_FIN);
+  var saved=allocations.save(post,"split-crane",expense,cmd);
+  assertThat(allocations.save(post,"split-crane",expense,cmd)).isEqualTo(saved);
+  assertThat(ledgerAmount(a,"paid_cents")).isZero();
+  assertThat(ledgerAmount(a,"committed_cents")).isEqualTo(400000);
+  assertThat(ledgerAmount(b,"committed_cents")).isEqualTo(200000);
+  assertThat(companyAmount("committed_cents")).isZero();
+  assertThat(companyAmount("paid_cents")).isEqualTo(600000);
+  assertThat(workbench.ledger(post.orgId(),"project:"+a).get("entries").toString()).contains("ALLOCATED_COST","共用吊车费");
+  assertError(()->workbench.adjustPayable(post,expense,"shrink-crane",
+      new FinWorkbenchService.PayableAdjustment(500000,"调减",null)),FIN_SOURCE_FORBIDDEN);
+  allocations.save(post,"clear-crane",expense,new FinCostAllocationService.Save(1,600000,"改回公司承担",List.of()));
+  assertThat(ledgerAmount(a,"committed_cents")).isZero();
+  assertThat(companyAmount("committed_cents")).isEqualTo(600000);
+ }
+
+ @Test void depositAdvanceShareholderLoanAndTransferTrackBalancesWithoutExpenses(){
+  long deposit=fund("deposit-out",new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_OUT,
+      null,100000,LocalDate.now(),"房东","公司A",null,"deposit-ref",null,null,null));
+  var back=new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_BACK,
+      deposit,30000,LocalDate.now(),null,null,"公司A",null,"deposit-back-ref",null,null);
+  assertThat(fund("deposit-back",back)).isEqualTo(fund("deposit-back",back));
+  assertThat(funds.registrationResult(post,"deposit-back")).containsKey("id");
+  assertError(()->fund("deposit-over",new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_BACK,
+      deposit,70001,LocalDate.now(),null,null,"公司A",null,null,null,null)),REFERENCE_INVALID_FIN);
+  long advance=fund("staff-out",new FinFundMovementService.Entry(FinFundMovementService.Kind.EMPLOYEE_OUT,
+      null,20000,LocalDate.now(),"员工甲","公司A",null,null,null,null,null));
+  fund("staff-back",new FinFundMovementService.Entry(FinFundMovementService.Kind.EMPLOYEE_BACK,
+      advance,20000,LocalDate.now(),null,null,"公司A",null,null,null,null));
+  long loan=fund("loan-in",new FinFundMovementService.Entry(FinFundMovementService.Kind.LOAN_IN,
+      null,50000,LocalDate.now(),"股东甲",null,"公司A",null,null,null,null));
+  fund("loan-back",new FinFundMovementService.Entry(FinFundMovementService.Kind.LOAN_BACK,
+      loan,10000,LocalDate.now(),null,"公司A",null,null,null,null,null));
+  fund("transfer",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
+      null,25000,LocalDate.now(),null,"公司A","公司B","transfer-out","transfer-in",null,null));
+  assertError(()->fund("duplicate-wire",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
+      null,25000,LocalDate.now(),null,"公司A","公司B","another-out","transfer-in",null,null)),TXN_NO_OCCUPIED);
+  assertThat(companyAmount("received_cents")).isEqualTo(125000);
+  assertThat(companyAmount("paid_cents")).isEqualTo(155000);
+  assertThat(companyAmount("committed_cents")).isZero();
+  assertThat(companyAmount("outstanding_cents")).isZero();
+  String month=java.time.YearMonth.from(LocalDate.now()).toString();
+  var monthLedger=workbench.ledger(post.orgId(),"company",month);
+  assertThat(monthLedger.get("monthSummary").toString()).contains("incomingCents=125000","outgoingCents=155000","costCents=0");
+  var listed=funds.list(post.orgId(),month);
+  assertThat(listed.get("openItems").toString()).contains("remainingCents=70000","remainingCents=40000");
+  assertThat(listed.get("openItems").toString()).doesNotContain("员工甲");
+  assertThat(funds.list(fixture.store().orgId(),month)).containsEntry("entries",List.of());
+ }
+
+ @Test void oneManualEntryCreatesPartialPaymentAndRollsBackBothRecordsOnFailure(){
+  var date=LocalDate.now();
+  long p=workbench.register(post,"material-split-payment",new FinWorkbenchService.EntryCommand(
+      "company","expense","无原单钢材","材料",1200000,date,"兴业钢材","公司A","one-wire",null,"COMPANY",null,null,null,500000L));
+  assertThat(companyAmount("paid_cents")).isEqualTo(500000);
+  assertThat(companyAmount("committed_cents")).isEqualTo(1200000);
+  assertThat(companyAmount("outstanding_cents")).isEqualTo(700000);
+  assertThat(p).isPositive();
+  assertError(()->workbench.register(post,"material-split-failed",new FinWorkbenchService.EntryCommand(
+      "company","expense","另一批材料","材料",800000,date,"另一供应商","公司A","one-wire",null,"COMPANY",null,null,null,400000L)),TXN_NO_OCCUPIED);
+  assertThat(companyAmount("committed_cents")).isEqualTo(1200000);
+  assertThat(companyAmount("outstanding_cents")).isEqualTo(700000);
+ }
+
+
+ @Test void twoConcurrentDepositReturnsCannotExceedOriginalBalance() throws Exception {
+  var date=LocalDate.now();
+  long id=fund("concurrent-deposit",new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_OUT,
+      null,10000,date,"房东","现金",null,null,null,null,null));
+  var command=new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_BACK,
+      id,6000,date,null,null,"现金",null,null,null,null);
+  var accepted=new java.util.concurrent.atomic.AtomicInteger();
+  var rejected=new java.util.concurrent.atomic.AtomicInteger();
+  Runnable restore=()->{
+   currentPost.use(post);
+   try { fund("deposit-return-"+Thread.currentThread().getId(),command); accepted.incrementAndGet(); }
+   catch (cn.iocoder.yudao.framework.common.exception.ServiceException error) {
+    assertThat(error.getCode()).isEqualTo(REFERENCE_INVALID_FIN.getCode());
+    rejected.incrementAndGet();
+   }
+  };
+  concurrently(restore,restore);
+  assertThat(accepted.get()).isEqualTo(1);
+  assertThat(rejected.get()).isEqualTo(1);
+  assertThat(companyAmount("received_cents")).isEqualTo(6000);
+ }
+
+ @Test void pairedLedgerBusinessResponses() throws Exception {
+  LocalDate date=LocalDate.now();
+  String month=java.time.YearMonth.from(date).toString();
+  long a=sourceProject(bookCustomer,null,91101L), b=sourceProject(bookCustomer,null,91102L);
+  long q=workbench.register(post,"paired-crane",new FinWorkbenchService.EntryCommand(
+      "company","payable","共用吊车费","机械租赁",600000,date,"吊车班组",null,null,null));
+  payments.register(post,"paired-crane-paid",new FinPaymentService.PaymentCommand(q,600000,date,null,null,"COMPANY",null,null,"公司A"));
+  allocations.save(post,"paired-crane-split",q,new FinCostAllocationService.Save(0,600000,"台班 2 比 1",
+      List.of(new FinCostAllocationService.Share(a,400000),new FinCostAllocationService.Share(b,200000))));
+  workbench.register(post,"paired-steel",new FinWorkbenchService.EntryCommand(
+      "project:"+a,"expense","钢材货款","材料",1200000,date,"兴业钢材","公司A",null,null,"COMPANY",null,null,null,500000L));
+  long deposit=fund("paired-deposit",new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_OUT,
+      null,100000,date,"房东","公司A",null,null,null,null,null));
+  fund("paired-deposit-back",new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_BACK,
+      deposit,30000,date,null,null,"公司A",null,null,null,null));
+  fund("paired-transfer",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
+      null,25000,date,null,"公司A","公司B",null,null,null,null));
+
+  var current = org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.authz.CurrentPost.class);
+  org.mockito.Mockito.when(current.require()).thenReturn(post);
+  var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+      new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(workbench,current),
+      new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinLedgerBusinessController(allocations,funds,current)).build();
+  var responses=new java.util.LinkedHashMap<String,Object>();
+  responses.put("backendSha",System.getProperty("ledger.pair.backend",""));
+  responses.put("month",month);
+  responses.put("company",pairedGet(mvc,"/ledger",Map.of("scope","company","month",month)));
+  responses.put("project",pairedGet(mvc,"/ledger",Map.of("scope","project:"+a)));
+  responses.put("otherProject",pairedGet(mvc,"/ledger",Map.of("scope","project:"+b)));
+  responses.put("allocation",pairedGet(mvc,"/payables/"+q+"/allocations",Map.of()));
+  responses.put("funds",pairedGet(mvc,"/fund-movements",Map.of("month",month)));
+  String output=System.getProperty("ledger.pair.file","");
+  if(!output.isBlank())java.nio.file.Files.writeString(java.nio.file.Path.of(output),
+      cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(responses));
+ }
+
+ private static Object pairedGet(org.springframework.test.web.servlet.MockMvc mvc,String path,Map<String,String> params) throws Exception {
+  var request=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/franchise/finance/workbench"+path);
+  params.forEach((key,value)->request.param(key,value));
+  var response=mvc.perform(request)
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value(0))
+      .andReturn().getResponse();
+  return new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsByteArray()).get("data");
+ }
+ private long fund(String key,FinFundMovementService.Entry entry){
+  return Long.parseLong(funds.register(post,key,entry).get("id"));
+ }
+
+ private long ledgerAmount(long project,String key){
+  return scopedAmount("project:"+project,key);
+ }
+
+ private long companyAmount(String key){
+  return scopedAmount("company",key);
+ }
+
+ private long scopedAmount(String scope,String key){
+  return ((Number)((Map<?,?>)workbench.ledger(post.orgId(),scope).get("summary")).get(key)).longValue();
  }
  private FinWorkbenchService.BookCommand bookCommand(String name){return new FinWorkbenchService.BookCommand(name,bookCustomer,null);}
  private void linkBook(long book,long project,String key){

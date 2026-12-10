@@ -1,0 +1,193 @@
+package cn.iocoder.yudao.module.franchise.finance;
+
+import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
+import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
+import java.util.List;
+import java.util.Map;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.*;
+
+/** 拆出往来余额，同时复用正式资金流水和凭证。 */
+@Service
+public class FinFundMovementService {
+    static final String PREFIX = "fund-movement:";
+    static final String RECOVERABLES = "'DEPOSIT_OUT','EMPLOYEE_OUT','LOAN_IN'";
+    private final JdbcTemplate jdbc;
+    private final FinReceiptService receipts;
+    private final FinPaymentService payments;
+    private final FranchiseCommands commands;
+
+    public FinFundMovementService(JdbcTemplate jdbc, FinReceiptService receipts,
+                                  FinPaymentService payments, FranchiseCommands commands) {
+        this.jdbc = jdbc;
+        this.receipts = receipts;
+        this.payments = payments;
+        this.commands = commands;
+    }
+
+    public enum Kind {
+        DEPOSIT_OUT("可退押金"), DEPOSIT_BACK("押金收回"),
+        EMPLOYEE_OUT("员工借支"), EMPLOYEE_BACK("借支归还"),
+        LOAN_IN("股东借款"), LOAN_BACK("偿还股东借款"),
+        TRANSFER("账户互转");
+
+        final String label;
+
+        Kind(String label) { this.label = label; }
+
+        Kind origin() {
+            return switch (this) {
+                case DEPOSIT_BACK -> DEPOSIT_OUT;
+                case EMPLOYEE_BACK -> EMPLOYEE_OUT;
+                case LOAN_BACK -> LOAN_IN;
+                default -> null;
+            };
+        }
+
+        boolean incoming() { return this == DEPOSIT_BACK || this == EMPLOYEE_BACK || this == LOAN_IN || this == TRANSFER; }
+        boolean outgoing() { return !incoming() || this == TRANSFER; }
+    }
+
+    public record Entry(Kind kind, Long originId, long amountCents, LocalDate date, String counterparty,
+                        String fromAccount, String toAccount, String outgoingReference, String incomingReference,
+                        Long voucherFileId, String note) {}
+
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public Map<String, Object> list(long company, String month) {
+        YearMonth period;
+        try {
+            period = YearMonth.parse(month == null ? "" : month);
+        } catch (DateTimeParseException e) {
+            throw exception(RECONCILIATION_MONTH_INVALID);
+        }
+        var originals = jdbc.queryForList("""
+            SELECT o.id::text,o.kind,o.business_date AS "businessDate",o.counterparty,o.amount_cents AS "amountCents",
+              (o.amount_cents-COALESCE(s.cents,0)) AS "remainingCents"
+            FROM fr_fin_fund_movement o LEFT JOIN (
+              SELECT origin_id,sum(amount_cents) cents FROM fr_fin_fund_movement
+              WHERE company_id=? AND origin_id IS NOT NULL GROUP BY origin_id
+            ) s ON s.origin_id=o.id
+            WHERE o.company_id=? AND o.kind IN (""" + RECOVERABLES + """
+              ) AND o.amount_cents>COALESCE(s.cents,0)
+            ORDER BY o.business_date DESC,o.id DESC
+            """, company, company);
+        var history = jdbc.queryForList("""
+            SELECT id::text,kind,origin_id::text AS "originId",business_date AS "businessDate",counterparty,
+                   amount_cents AS "amountCents",from_account AS "fromAccount",to_account AS "toAccount",
+                   receipt_id::text AS "receiptId",payment_id::text AS "paymentId",note
+            FROM fr_fin_fund_movement WHERE company_id=? AND business_date>=? AND business_date<?
+            ORDER BY business_date DESC,id DESC LIMIT 501
+            """, company, period.atDay(1), period.plusMonths(1).atDay(1));
+        return Map.of("openItems", originals, "entries", history.size()>500 ? history.subList(0,500) : history,
+                "truncated", history.size()>500);
+    }
+
+    @Transactional
+    public Map<String, String> register(PostSnapshot post, String key, Entry cmd) {
+        long company = post.orgId();
+        key = commands.requireIdempotencyKey(key);
+        lock(company,key);
+        if (cmd == null || cmd.kind() == null || cmd.amountCents() <= 0 || cmd.amountCents() > 1_000_000_000_000L
+                || cmd.note() != null && cmd.note().length() > 300) throw exception(REFERENCE_INVALID_FIN);
+        var replay = commands.replayed(post, key, cmd);
+        if (replay.isPresent()) return Map.of("id", Long.toString(replay.get().getAggregateId()));
+
+        BusinessDateGuard.requireValid(cmd.date());
+        Kind kind = cmd.kind();
+        if (kind == Kind.TRANSFER && cmd.originId() != null) throw exception(REFERENCE_INVALID_FIN);
+        String from = kind.outgoing() ? required(cmd.fromAccount()) : null;
+        String to = kind.incoming() ? required(cmd.toAccount()) : null;
+        if (kind == Kind.TRANSFER && (from.equalsIgnoreCase(to)
+                || sameReference(cmd.outgoingReference(), cmd.incomingReference()))) throw exception(REFERENCE_INVALID_FIN);
+        String party = kind == Kind.TRANSFER ? "本公司账户" : counterparty(company, cmd);
+        long id = IdWorker.getId();
+        String ref = PREFIX+id;
+        String inner = "fund-"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(key);
+        Long paid = null;
+        Long received = null;
+        if (kind.outgoing()) {
+            long payable = payments.registerPayable(post, inner+"-q", new FinPaymentService.PayableCommand(
+                    company, null, kind.label, cmd.amountCents(), party, kind.label));
+            paid = payments.register(post, inner+"-p", new FinPaymentService.PaymentCommand(payable, cmd.amountCents(),
+                    cmd.date(), cmd.outgoingReference(), cmd.voucherFileId(), "COMPANY", null, null, from));
+            jdbc.update("""
+                UPDATE fr_fin_payable SET category=?,business_date=?,source_type='manual',source_ref=?
+                WHERE company_id=? AND id=?
+                """, kind.label, cmd.date(), ref, company, payable);
+        }
+        if (kind.incoming()) {
+            received = receipts.register(post, inner+"-r", new FinReceiptService.RegisterCommand("manual", null,
+                    kind.label, cmd.amountCents(), cmd.date(), "other", cmd.incomingReference(), cmd.voucherFileId(),
+                    null, null, null, null));
+            jdbc.update("UPDATE fr_fin_receipt SET category=?,account_name=?,counterparty=?,source_ref=? WHERE company_id=? AND id=?",
+                    kind.label, to, party, ref, company, received);
+        }
+
+        jdbc.update("""
+            INSERT INTO fr_fin_fund_movement(id,company_id,kind,origin_id,business_date,amount_cents,counterparty,
+              from_account,to_account,receipt_id,payment_id,operator_user_id,note)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, id, company, kind.name(), cmd.originId(), cmd.date(), cmd.amountCents(), party, from, to,
+                received, paid, post.userId(), cmd.note());
+        commands.record(post, "fin-fund-movement", id, 1, "fin-fund-movement-register", cmd, key);
+        return Map.of("id", Long.toString(id));
+    }
+
+    @Transactional
+    public Map<String, String> registrationResult(PostSnapshot post, String key) {
+        key=commands.requireIdempotencyKey(key);
+        lock(post.orgId(),key);
+        var ids=jdbc.queryForList("""
+            SELECT aggregate_id FROM pf_command_event WHERE domain='franchise' AND aggregate_type='fin-fund-movement'
+              AND command='fin-fund-movement-register' AND org_id=? AND actor_user_id=? AND actor_post_id=? AND idempotency_key=?
+            """, Long.class, post.orgId(), post.userId(), post.postId(), "franchise:"+post.userId()+":"+key);
+        return ids.isEmpty()?Map.of("state","NOT_REGISTERED"):Map.of("id",Long.toString(ids.get(0)));
+    }
+
+    private void lock(long company, String key) {
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class,company+":fin-wb:"+key);
+    }
+
+    private String counterparty(long company, Entry cmd) {
+        Kind original = cmd.kind().origin();
+        if ((original == null) != (cmd.originId() == null)) throw exception(REFERENCE_INVALID_FIN);
+        if (original == null) return required(cmd.counterparty());
+        // 先锁原单，再读已归还金额；并发归还不能超过同一原单余额。
+        List<Map<String, Object>> matches = jdbc.queryForList("""
+            SELECT counterparty,amount_cents,business_date FROM fr_fin_fund_movement
+            WHERE company_id=? AND id=? AND kind=? FOR UPDATE
+            """, company, cmd.originId(), original.name());
+        if (matches.isEmpty()) throw exception(REFERENCE_INVALID_FIN);
+        var row = matches.get(0);
+        long settled = jdbc.queryForObject("""
+            SELECT COALESCE(sum(amount_cents),0) FROM fr_fin_fund_movement WHERE company_id=? AND origin_id=?
+            """, Long.class, company, cmd.originId());
+        long total = ((Number) row.get("amount_cents")).longValue();
+        if (cmd.amountCents() > total - settled || cmd.date().isBefore(LocalDate.parse(row.get("business_date").toString())))
+            throw exception(REFERENCE_INVALID_FIN);
+        return (String) row.get("counterparty");
+    }
+
+    static boolean isMovementSource(Object sourceRef) {
+        return sourceRef instanceof String text && text.startsWith(PREFIX);
+    }
+
+    private static boolean sameReference(String left, String right) {
+        return left != null && right != null && !left.isBlank() && left.trim().equals(right.trim());
+    }
+
+    private static String required(String text) {
+        if (text == null || text.isBlank() || text.trim().length() > 100) throw exception(REFERENCE_INVALID_FIN);
+        return text.trim();
+    }
+}

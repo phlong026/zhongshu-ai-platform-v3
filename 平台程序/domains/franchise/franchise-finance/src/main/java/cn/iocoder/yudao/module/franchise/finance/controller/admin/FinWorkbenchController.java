@@ -20,7 +20,7 @@ public class FinWorkbenchController {
     @PostMapping("/books/{id}/project/{project}") @PreAuthorize("@post.has('franchise:fin:register')")
     public CommonResult<?> link(@PathVariable long id,@PathVariable long project,@RequestHeader("Idempotency-Key") String key,@RequestBody(required=false) FinWorkbenchService.BookSource source){service.linkProject(current.require(),id,project,key,source);return success(true);}
     @GetMapping("/ledger") @PreAuthorize("@post.has('franchise:fin:query')")
-    public CommonResult<?> ledger(@RequestParam String scope){return success(service.ledger(current.require().orgId(),scope));}
+    public CommonResult<?> ledger(@RequestParam String scope,@RequestParam(required=false) String month){return success(month==null?service.ledger(current.require().orgId(),scope):service.ledger(current.require().orgId(),scope,month));}
     @GetMapping("/reimbursements") @PreAuthorize("@post.has('franchise:fin:query')")
     public CommonResult<?> reimbursements(){return success(service.reimbursements(current.require().orgId()));}
     @PostMapping("/reimbursements/{id}/recover") @PreAuthorize("@post.has('franchise:fin:register')")
