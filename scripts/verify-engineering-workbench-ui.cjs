@@ -1151,3 +1151,59 @@ test('从项目列表进入工程办理后，再切材料栏会刷新已缓存�
   assert.deepEqual(page.data.materialTabs.map(row=>row.count),[0,0,1]);
   assert.deepEqual(page.data.materialRows,[]);
 });
+
+for (const failure of [503, -1]) test(
+  '建档入口已亮，二次查权临时失败可留在原页重试：'+failure,
+  async () => {
+    const h = await setup('project-manager');
+    const originalRequest = wx.request;
+    let checks = 0, candidates = 0;
+    wx.request = options => {
+      const url = new URL(options.url).pathname;
+      if (options.method === 'GET' && url.endsWith('/contract-filing/candidates')) candidates++;
+      if (options.method === 'GET' && url.endsWith('/projects/contract-filing') && ++checks === 2) {
+        return setImmediate(() => failure < 0
+          ? options.fail({errMsg:'request:fail timeout'})
+          : options.success({statusCode:failure,data:{msg:'服务暂时不可用'}}));
+      }
+      return originalRequest(options);
+    };
+    const home = await h.open('/pages/build/home/index');
+    const entry = await home.$('.eng-create-entry');
+    assert.ok(entry);
+    await entry.tap(); await flush();
+    let page = await h.runtime.currentPage();
+    assert.equal(current().data.mode,'filing');
+    assert.equal(current().data.canCreate,false);
+    assert.match(current().data.error,/暂时无法校验建档权限/);
+    assert.equal(await page.$('.eng-create-form'),null);
+    assert.equal(candidates,0);
+    await (await page.$('.eng-filing-retry')).tap(); await flush();
+    page = await h.runtime.currentPage();
+    assert.ok(await page.$('.eng-create-form'));
+    assert.equal(await page.$('.eng-filing-retry'),null);
+    assert.equal(checks,3);
+    assert.equal(candidates,1);
+    assert.deepEqual(h.writes,[]);
+  });
+
+test('建档二次校验明确拒绝时不开放表单或临时重试入口', async () => {
+  const h = await setup('project-manager');
+  const originalRequest = wx.request;
+  let checks = 0;
+  wx.request = options => {
+    const url = new URL(options.url).pathname;
+    if (options.method === 'GET' && url.endsWith('/projects/contract-filing') && ++checks === 2) {
+      return setImmediate(() => options.success({statusCode:403,data:{code:403,msg:'岗位无权办理'}}));
+    }
+    return originalRequest(options);
+  };
+  const home = await h.open('/pages/build/home/index');
+  await (await home.$('.eng-create-entry')).tap(); await flush();
+  const page = await h.runtime.currentPage();
+  assert.equal(current().data.mode,'');
+  assert.match(current().data.error,/当前工作身份无法按合同建档/);
+  assert.equal(await page.$('.eng-create-form'),null);
+  assert.equal(await page.$('.eng-filing-retry'),null);
+  assert.deepEqual(h.writes,[]);
+});

@@ -34,7 +34,13 @@
         </block>
         <button wx:if="{{filingSelected||filingMode==='legacy'}}" class="eng-primary eng-submit" bindtap="submitCreate" loading="{{busy}}" disabled="{{busy}}">{{filingSelected.projectId?'打开原工程':'建档并继续开工准备'}}</button>
       </view>
-      <view wx:elif="{{mode==='filing'}}" class="eng-empty">正在打开合同建档…</view>
+      <view wx:elif="{{mode==='filing'}}" class="eng-empty">
+        <block wx:if="{{error&&!projectRequestPending}}">
+          <button class="eng-outline eng-filing-retry" bindtap="refresh">重试</button>
+          <button class="eng-link" bindtap="cancelCreate">取消</button>
+        </block>
+        <text wx:else>正在打开合同建档…</text>
+      </view>
       <block wx:else>
         <view class="eng-search"><image src="/pages/engineering/assets/search.png"/><input class="eng-search-input" placeholder="搜索项目、客户或地址" value="{{keyword}}" bindinput="search" aria-label="搜索授权项目"/><button class="eng-search-clear" wx:if="{{keyword}}" bindtap="clear">清空</button></view>
         <view wx:if="{{mode==='tasks'}}" class="eng-mode-row"><text class="eng-task-heading">全部待办 <text class="eng-tasks-count">{{tasks.length}}项</text></text><button wx:if="{{allCount}}" class="eng-link" bindtap="showProjects">查看项目</button></view>
