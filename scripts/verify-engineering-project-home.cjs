@@ -1356,3 +1356,51 @@ test('网络正常时返回记录再打开仍保留未提交草稿',async()=>{
   assert.equal(page.data.form.files.length,1);
   assert.equal(f.writes.length,0);
 });
+
+test('返回小程序时临时网错后恢复未提交的施工日期、事项与照片',async()=>{
+  const f=await fixture();
+  await f.open(Hub.url(id,'node',{nodeId:'802',focus:'record'}));
+  const page=current(), files=[{name:'构造照片.jpg',path:'/tmp/project-home-synthetic-resume.jpg'}];
+  assert.equal(page.data.siteEntry,true);
+  page.setData({'form.date':'2026-12-08','form.note':'构造施工草稿','form.files':files});
+  page.onHide();f.code=503;f.message='模拟临时读失败';
+  page.onShow();await flush();
+  assert.match(page.data.error,/模拟临时读失败/);
+  assert.deepEqual(page.data.form,{});
+  assert.deepEqual(page.data.actions,[]);
+  f.code=0;f.message='';
+  await page.reloadProject();await flush();
+  assert.equal(page.data.siteEntry,true);
+  assert.deepEqual([page.data.form.date,page.data.form.note,page.data.form.files],[ '2026-12-08','构造施工草稿',files]);
+  assert.equal(f.writes.length,0);
+});
+
+test('返回小程序的施工草稿不跨读权限撤回、换岗或换工程恢复',async()=>{
+  for(const changed of ['revoked','post','project']){
+    const f=await fixture();
+    await f.open(Hub.url(id,'node',{nodeId:'802',focus:'record'}));
+    const page=current(), note='不应恢复的构造草稿';
+    assert.equal(page.data.siteEntry,true);
+    page.setData({'form.date':'2026-12-08','form.note':note,'form.files':[{name:'构造照片.jpg',path:'/tmp/project-home-synthetic-scope.jpg'}]});
+    page.onHide();f.code=503;f.message='模拟临时读失败';
+    page.onShow();await flush();
+    if(changed==='revoked'){
+      f.code=403;f.message='模拟权限撤回';
+      await page.reloadProject();await flush();
+      assert.match(page.data.error,/模拟权限撤回/);
+    }else if(changed==='post'){
+      const next={...f.post,postId:'93'};
+      f.auth.savePosts([f.post,next]);f.auth.switchPost(next.postId);
+    }else{
+      const nextId='9007199254741010';
+      f.otherProjects=[{...f.detail,id:nextId}];
+      page.id=nextId;
+    }
+    f.code=0;f.message='';
+    page.onShow();await flush();
+    assert.equal(page.data.siteEntry,true);
+    assert.notEqual(page.data.form.note,note);
+    assert.equal(page.data.form.files?.length||0,0);
+    assert.equal(f.writes.length,0);
+  }
+});
