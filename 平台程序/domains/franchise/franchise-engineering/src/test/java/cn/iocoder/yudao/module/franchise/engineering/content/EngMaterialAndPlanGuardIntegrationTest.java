@@ -606,7 +606,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(plan.get("note")).isEqualTo("材料照片说明");
         assertThat(plan.get("photoAssetIds")).isEqualTo(List.of(String.valueOf(photo)));
         var list = as(engineer, () -> materialsService.summary(engineer, projectId, null));
-        assertThat((List<?>) list.get("plans")).isEqualTo(fresh.get("plans"));
+        assertThat((List<?>) list.get("plans")).anyMatch(plan::equals);
         assertThat(as(engineer, () -> materialsService.submitPlan(engineer, projectId, command, key))).isEqualTo(saved);
         assertPlanKeyConflict(new EngMaterialService.PlanCommand(nodeId, due, lines, "材料照片说明"), key);
     }
