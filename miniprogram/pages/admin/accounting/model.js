@@ -11,6 +11,8 @@ function money(value) {
   const negative = raw.startsWith('-'), digits = raw.replace(/^-/, '').replace(/^0+(?=\d)/, '').padStart(3, '0');
   return (negative && /[1-9]/.test(digits) ? '-' : '') + digits.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + digits.slice(-2);
 }
+const costCategories = { LABOR: '劳务', TRAVEL: '差旅', OTHER: '其他' };
+const costCategory = category => costCategories[category] || category;
 const version = value => Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : -1;
 const hash = value => /^[0-9a-f]{64}$/.test(String(value || ''));
 const definitions = [
@@ -28,7 +30,9 @@ function amounts(row) {
   const outstandingText = money(row.payableOutstandingCents);
   if (row.payableOutstandingCents !== undefined && (outstandingText === '—' || outstandingText.startsWith('-'))) throw Error('项目待付款金额无效，请重新加载');
   return { cashText: money(row.cashNetCents), profitText: money(row.grossProfitCents), costText: money(row.confirmedCostCents),
-    outstandingText, metrics: definitions.map(([key, label]) => ({ key, label, value: money(row[key]) })), basis: String(row.basisLabel || '') };
+    outstandingText, unlinkedText:money(row.unlinkedExpenseCents),
+    costRows:Object.entries(row.costCategories || {}).map(([key, value]) => ({key, label:costCategory(key), value:money(value)})),
+    metrics: definitions.map(([key, label]) => ({ key, label, value: money(row[key]) })), basis: String(row.basisLabel || '') };
 }
 function snapshot(row, projectId) {
   if (!row || !id(row.id) || version(row.version) < 1 || !hash(row.sourceHash) || id(row.snapshot?.projectId) !== projectId
@@ -55,4 +59,4 @@ function history(response, projectId, pageNo) {
     throw Error('核算历史分页响应无效');
   return { rows: response.list.map(row => snapshot(row, projectId)), total: Number(response.total) };
 }
-module.exports = { id, money, view, snapshot, history };
+module.exports = { id, money, costCategory, view, snapshot, history };

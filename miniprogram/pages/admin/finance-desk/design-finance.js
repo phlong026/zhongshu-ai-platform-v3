@@ -12,6 +12,12 @@ const managerSections = [
   { value: 'cost', label: '项目成本' },
   { value: 'profit', label: '项目毛利' }
 ];
+const managerLedgerHeadings = {
+  receipts: '合同收款明细', receivables: '剩余应收期次', payments: '公司付款明细',
+  payables: '剩余应付款项', costs: '项目成本分类'
+};
+const managerLedgerGrants = { payments: 'payments', payables: 'payments', costs: 'cost' };
+const ledgerCategories = { LABOR: '人工', TRAVEL: '差旅', OTHER: '其他' };
 const ledgerLabels = { PAYABLE: '应付', CONFIRMED_ENGINEERING_COST: '已确认工程费用（未挂应付）', PAYMENT: '付款',
   ADVANCE: '员工垫付', RECEIPT: '收款', REFUND: '客户退款', EXPENSE_REFUND: '支出退回公司',
   EMPLOYEE_REFUND: '垫付退回员工', RECEIVABLE: '合同应收', PENDING_RECEIPT: '待核实收款' };
@@ -33,7 +39,7 @@ function projectLedgerRow(row, index, projectId) {
     tone: row.type === 'EMPLOYEE_REFUND' ? '' : income ? 'income' : 'expense', sign, counterparty: details.counterparty || '',
     account_name: details.accountName || '', transaction_no: details.transactionNo || '',
     voucher_file_id: LedgerValue.id(details.voucherFileId), note: details.note || '',
-    sourceLabel: ({ LABOR: '人工', TRAVEL: '差旅', OTHER: '其他' })[details.category] || details.category || label,
+    sourceLabel: ledgerCategories[details.category] || details.category || label,
     statusText: ({ PENDING: '待收款', OPEN: '待收款', PARTIAL: '部分到账', SETTLED: '已收齐' })[row.status] || row.status };
 }
 
@@ -179,33 +185,62 @@ function attach(page, api) {
     if (!this.id) return this.setData({ ledgerProjectError: '缺少工程项目编号' });
     const id = String(this.id), alive = http.requestGuard('project-ledger'), manager = this.data.projectLedgerManager;
     const pageNo = append ? (this.projectLedgerPage || 1) + 1 : 1;
-    this.setData({id, ledgerProjectError:'', ledgerProjectLoading:true, ...(!append ? {bookEntryDetail:null} : {}),
-      ...(!append && manager ? {projectLedgerSummary:[], projectLedgerEntries:[], projectLedgerTotal:0,
-        projectManagerSections:[], projectManagerCanViewExpenses:false, projectManagerCanViewPayments:false} : {})});
+    const section = manager ? this.data.managerLedgerSection || 'receipts' : this.data.projectLedgerSection;
+    this.setData({id, ledgerProjectError:'', ledgerProjectLoading:true, ...(!append ? {bookEntryDetail:null} : {})});
     try {
-      const section = manager ? '' : this.data.projectLedgerSection;
-      const result = manager
-        ? await http.get(projectLedgerPath(id) + '/manager', {pageNo, pageSize:20})
-        : section ? await http.get(projectLedgerPath(id), {pageNo, pageSize:20, section})
-        : await api.projectLedger(id, pageNo, 20);
+      const ledger = manager
+        ? http.get(projectLedgerPath(id) + '/manager', {pageNo, pageSize:20, section})
+        : section ? http.get(projectLedgerPath(id), {pageNo, pageSize:20, section})
+        : api.projectLedger(id, pageNo, 20);
+      const accounting = this.data.projectLedgerOwner && !section && !append
+        ? http.get('/franchise/finance/workbench/projects/' + encodeURIComponent(id) + '/accounting')
+          .then(row => LedgerValue.view(row,id)).catch(() => null)
+        : null;
+      const [result, ownerAccounting] = await Promise.all([ledger, accounting]);
       if (!alive() || this.__disposed || this.__financeHidden || String(this.id) !== id || (this.canLoadProjectLedger && !this.canLoadProjectLedger())) return;
       this.projectLedgerPage = pageNo;
       const s=result.summary;
-      const entries = result.entries.list.map((row, index) => projectLedgerRow(row, (pageNo - 1) * 20 + index, id));
       if (manager) {
         const sections = result.sections || [];
-        const metrics = [['received', '净实收', s.receivedCents], ['due', '剩余应收', s.receivableCents],
-          ['payments', '剩余待付', s.payableOutstandingCents], ['cost', '已确认项目成本', s.confirmedCostCents],
-          ['profit', '当前测算毛利', s.grossProfitCents]].filter(([key]) =>
-          key === 'received' || key === 'due' || sections.includes(key)).map(([key, label, value]) =>
-          ({key, label, value: LedgerValue.money(value)}));
+        const metrics = [
+          ['receipts', '净实收', s.receivedCents], ['receivables', '剩余应收', s.receivableCents],
+          ['payments', '公司净付款', s.companyNetPaidCents], ['payables', '剩余待付', s.payableOutstandingCents],
+          ['costs', '已确认项目成本', s.confirmedCostCents], ['profit', '当前测算毛利', s.grossProfitCents]
+        ].filter(([key]) => key === 'profit' ? sections.includes('profit')
+          : !managerLedgerGrants[key] || sections.includes(managerLedgerGrants[key]))
+          .map(([key, label, value]) => ({key, label, value:LedgerValue.money(value)}));
+        const grant = managerLedgerGrants[section];
+        const revoked = grant && !sections.includes(grant);
+        const breakdown = revoked ? null : result.breakdown;
+        const entries = (breakdown?.list || []).map(row => ({
+          key:row.key, name:section === 'costs' ? LedgerValue.costCategory(row.name) : row.name,
+          dateText:financeDay(row.date), amountText:LedgerValue.money(row.amountCents)
+        }));
+        const version = String(breakdown?.revision || '');
+        const pageState = { id, section, version, total:breakdown?.total, metrics:JSON.stringify(metrics) };
+        const previous = this.managerLedgerPageState;
+        if (append && breakdown) {
+          const before = new Set((this.data.projectLedgerEntries || []).map(row => row.key));
+          const different = !previous || previous.id !== id || previous.section !== section
+            || previous.version !== version || previous.total !== pageState.total || previous.metrics !== pageState.metrics;
+          if (different || entries.some(row => before.has(row.key))) {
+            // Keep the currently displayed snapshot until the same section is fully re-read.
+            await this.loadProjectLedger();
+            return;
+          }
+        }
+        this.managerLedgerPageState = breakdown ? pageState : null;
         this.setData({ledgerProjectLoading:false, projectBookName:result.projectName, projectLedgerSummary:metrics,
           projectManagerSections:sections, projectManagerCanViewExpenses:sections.includes('expenses'),
-          projectManagerCanViewPayments:sections.includes('payments'), projectBookNet:'—', projectAccountingUrl:'',
-          projectLedgerEntries:append&&sections.includes('payments') ? this.data.projectLedgerEntries.concat(entries) : entries,
-          projectLedgerTotal:result.entries.total});
+          projectManagerCanViewPayments:sections.includes('payments'), projectManagerCanViewCosts:sections.includes('cost'),
+          managerLedgerSection:revoked ? 'receipts' : section, managerLedgerHeading:managerLedgerHeadings[section],
+          managerLedgerUnavailable:!breakdown, projectBookNet:'—', projectAccountingUrl:'',
+          projectLedgerEntries:append && breakdown ? this.data.projectLedgerEntries.concat(entries) : entries,
+          projectLedgerTotal:breakdown?.total || 0});
+        if (revoked) return this.loadProjectLedger();
         return;
       }
+      const entries = result.entries.list.map((row, index) => projectLedgerRow(row, (pageNo - 1) * 20 + index, id));
       const metrics = [
         {key:'received',label:'累计收款',value:LedgerValue.money(s.receivedCents)},
         {key:'paid',label:'累计公司付款',value:LedgerValue.money(s.paidCents)}
@@ -223,6 +258,7 @@ function attach(page, api) {
       this.setData({
         ledgerProjectLoading:false, projectBookName:result.projectName||'项目账本',
         projectBookNet:LedgerValue.money(net),
+        ...(!section && !append ? {projectOwnerAccounting:ownerAccounting} : {}),
         projectLedgerSummary:metrics, projectLedgerEntries:append?(this.data.projectLedgerEntries||[]).concat(entries):entries,
         projectLedgerTotal:result.entries.total,
         projectAccountingUrl:'/pages/admin/accounting/index?projectId='+encodeURIComponent(id)
@@ -230,9 +266,12 @@ function attach(page, api) {
     } catch (e) {
       if (!alive() || this.__disposed || (this.canLoadProjectLedger && !this.canLoadProjectLedger())) return;
       const revoked = e.postInvalid || [401, 403, 404, 1102000018, 1103000002].includes(Number(e.code));
+      if (manager) this.managerLedgerPageState = null;
       this.setData({ ledgerProjectLoading: false, ledgerProjectError: e.message || e.msg || '项目账加载失败',
-        ...(revoked ? { projectBookName: '', projectBookNet: '—', projectLedgerEntries: [], projectLedgerSummary: [],
-          projectLedgerTotal: 0, projectAccountingUrl: '', projectManagerSections:[], projectManagerCanViewExpenses:false, projectManagerCanViewPayments:false, projectLedgerAccess:null, bookEntryDetail: null } : {}) });
+        ...(manager || revoked ? { projectBookName: '', projectBookNet: '—', projectLedgerEntries: [], projectLedgerSummary: [],
+          projectLedgerTotal: 0, projectAccountingUrl: '', projectManagerSections:[], projectManagerCanViewExpenses:false,
+          projectManagerCanViewPayments:false, projectManagerCanViewCosts:false, projectOwnerAccounting:null,
+          projectLedgerAccess:null, bookEntryDetail: null } : {}) });
     }
   };
   page.projectLedgerTab = function (event) {
@@ -242,10 +281,27 @@ function attach(page, api) {
     this.setData({projectLedgerSection:section, projectLedgerEntries:[], projectLedgerTotal:0, bookEntryDetail:null});
     this.loadProjectLedger();
   };
+  page.openManagerLedgerSection = function (event) {
+    if (!this.data.projectLedgerManager || this.__financeHidden || !this.canLoadProjectLedger?.()) return;
+    const section = event.currentTarget.dataset.section;
+    const metric = this.data.projectLedgerSummary?.find(item => item.key === section);
+    if (!metric) return;
+    if (section === 'profit') {
+      wx.showModal({ title:metric.label, content:'¥' + metric.value + '\n已签合同金额减已确认项目成本', showCancel:false });
+      return;
+    }
+    if (section !== this.data.managerLedgerSection || this.data.managerLedgerUnavailable) {
+      this.setData({managerLedgerSection:section, managerLedgerHeading:managerLedgerHeadings[section],
+        managerLedgerUnavailable:false, projectLedgerEntries:[], projectLedgerTotal:0});
+      this.loadProjectLedger();
+    }
+    wx.pageScrollTo?.({selector:'#manager-ledger-details'});
+  };
+  page.retryManagerLedger = function () { this.loadProjectLedger(); };
   page.openLedgerBusiness = function (event) {
     if (this.__financeHidden || this.data.ledgerProjectError || !this.canLoadProjectLedger?.()) return;
     const view = event.currentTarget.dataset.view;
-    if (!['payments', 'materials', 'expenses'].includes(view)) return;
+    if (!['payments', 'expenses'].includes(view)) return;
     if (view === 'expenses' && this.data.projectLedgerManager && !this.data.projectManagerSections?.includes('expenses')) return;
     require('../../../utils/page-navigation').open('/pages/build/record/index?id=' + encodeURIComponent(String(this.id)) + '&view=' + view);
   };

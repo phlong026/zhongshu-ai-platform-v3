@@ -19,7 +19,8 @@ test('finance and lead retain full finance and project loading',async()=>{for(co
 test('project write actions are guarded by the read-only parent, and no raw source references appear in ledger rows',()=>{
  const xml=fs.readFileSync(path.join(dir,'project-books.wxml'),'utf8');
  assert.ok(xml.includes('bookEntryReadOnly:true'));
- for(const view of ['payments','materials','expenses'])assert.ok(xml.includes('data-view="'+view+'" bindtap="openLedgerBusiness"'));
+ for(const view of ['payments','expenses'])assert.ok(xml.includes('data-view="'+view+'" bindtap="openLedgerBusiness"'));
+ assert.ok(!xml.includes('>材料进度<'));
  assert.ok(!xml.includes('item.sourceRef'));assert.ok(!xml.includes('item.source_ref'));
 });
 
@@ -186,58 +187,148 @@ test('退给员工的款保持中性，只有公司收到的钱显示入账方�
  assert.equal(env.page.data.bookEntryDetail.voucher_file_id, voucherId);
 });
 
-test('项目负责人使用账本的受限接口，授权撤回后同步清空付款和成本', async () => {
- const authorized = { projectName: '甲工程', sections: ['payments','cost','expenses'],
-  summary: {receivedCents: '100000', receivableCents: '80000', payableOutstandingCents: '20000', confirmedCostCents: '30000'},
-  entries: {total: 1, list: [{type:'PAYABLE', recordId, amountCents: 30000, details:{name:'基础劳务', payablePaidCents:'10000', payableRemainingCents:'20000'}}]} };
- const env = await realLedger('project-manager', authorized);
- assert.deepEqual(env.requests.filter(row=>row.route.includes('/ledger')).map(row=>row.route), [ledgerRoute + '/manager']);
- assert.ok(env.text().includes('基础劳务'));
- assert.ok(env.text().includes('项目费用'));
+test('项目负责人的账本金额可切换明细，撤权后清空对应款项', async () => {
+ const breakdown = (name, amountCents) => ({total:1, list:[{key:name, name, amountCents}]});
+ const summaries = {receivedCents:'100000', receivableCents:'80000', companyNetPaidCents:'10000',
+  payableOutstandingCents:'20000', confirmedCostCents:'30000'};
+ const authorized = {projectName:'甲工程', sections:['payments','cost','expenses'], summary:summaries, entries:{total:0,list:[]}};
+ const lines = {receipts:breakdown('首期到账','100000'),receivables:breakdown('待收尾款','80000'),
+  payments:breakdown('基础劳务实付','10000'),payables:breakdown('基础劳务待付','20000'),costs:breakdown('LABOR','30000')};
+ const env = await realLedger('project-manager', {...authorized, breakdown:lines.receipts});
+ const route = ledgerRoute + '/manager';
+ const sections = () => env.requests.filter(row=>row.route.includes('/ledger')).map(row=>[row.route,row.request.data.section]);
+ assert.deepEqual(sections(), [[route,'receipts']]);
+ assert.ok(env.text().includes('首期到账'));
+ assert.ok(env.text().includes('公司净付款'));
  assert.ok(env.text().includes('已确认项目成本'));
- assert.ok(!env.text().includes('累计项目净现金'));
+ assert.ok(!env.text().includes('材料进度'));
  assert.ok(!env.text().includes('负责人查看权限'));
  assert.equal(env.page.openRegister, undefined);
- env.handler = (route, request) => {
-  if (route !== ledgerRoute + '/manager') return false;
-  env.respond(request, {projectName:'甲工程', sections:[], summary:{receivedCents:'100000',receivableCents:'80000'},entries:{total:0,list:[]}});
+ let granted = true;
+ env.handler = (path, request) => {
+  if (path !== route) return false;
+  const section = request.data?.section;
+  env.respond(request, granted ? {...authorized,breakdown:lines[section]}
+   : {...authorized, sections:[], breakdown:section==='receipts'?lines.receipts:null});
   return true;
  };
+ for (const [section, name] of [['receivables','待收尾款'],['payments','基础劳务实付'],
+   ['payables','基础劳务待付'],['costs','劳务']]) {
+  await (await env.ui.$('.manager-ledger-metric[data-section="'+section+'"]')).tap();
+  await flush();
+  assert.equal(sections().at(-1)[1],section);
+  assert.ok(env.text().includes(name));
+  assert.ok(!env.text().includes('首期到账'));
+ }
+ assert.ok(await env.ui.$('[data-view="expenses"]'));
+ granted = false;
  await env.page.loadProjectLedger();
- assert.ok(!env.text().includes('基础劳务'));
+ assert.ok(!env.text().includes('公司净付款'));
  assert.ok(!env.text().includes('项目费用'));
  assert.ok(!env.text().includes('已确认项目成本'));
- assert.ok(env.text().includes('工程收款'));
+ assert.ok(env.text().includes('首期到账'));
+});
+
+test('负责人翻页遇到新增款或同笔数更正时，重读当前分类，不拼两份明细', async () => {
+ const route=ledgerRoute+'/manager';
+ const row=(i, amount=100)=>({key:'receipt:'+i,name:'收款 '+i,date:'2026-11-'+String(i).padStart(2,'0'),amountCents:String(amount)});
+ let lines=Array.from({length:21},(_,i)=>row(21-i)), revision='a'.repeat(32);
+ const pages=[];
+ const env=await realLedger('project-manager', null, projectId, (path, request)=>{
+  if (path!==route) return false;
+  const {pageNo,pageSize,section}=request.data;
+  pages.push([pageNo,section]);
+  const offset=(pageNo-1)*pageSize;
+  setImmediate(()=>request.success({statusCode:200,data:{code:0,data:{projectName:'同一测试工程',sections:[],
+   summary:{receivedCents:String(lines.reduce((total,item)=>total+Number(item.amountCents),0))},
+   breakdown:{revision,total:lines.length,list:lines.slice(offset,offset+pageSize)}}}}));
+  return true;
+ });
+ const entries=()=>env.page.data.projectLedgerEntries;
+ const total=()=>env.page.data.projectLedgerSummary.find(item=>item.key==='receipts').value;
+ const more=async()=>{env.page.moreProjectLedger();await flush();};
+ await more();
+ assert.equal(new Set(entries().map(r=>r.key)).size,21);
+ assert.deepEqual(pages.splice(0),[[1,'receipts'],[2,'receipts']]);
+ await env.page.loadProjectLedger();
+ lines=[row(22,200),...lines];revision='b'.repeat(32);
+ await more();
+ assert.deepEqual(pages.splice(0),[[1,'receipts'],[2,'receipts'],[1,'receipts']]);
+ assert.equal(entries()[0].key,'receipt:22');
+ assert.equal(entries().length,20);
+ assert.equal(total(),'23.00');
+ await more();
+ assert.equal(new Set(entries().map(r=>r.key)).size,22);
+ assert.equal(entries().reduce((sum,item)=>sum+Number(item.amountText),0),23);
+ await env.page.loadProjectLedger();
+ pages.splice(0);
+ // Same total, same amounts and same keys: only the date in the first page was corrected.
+ lines=lines.map(item=>item.key==='receipt:22'?{...item,date:'2026-11-23'}:item);
+ revision='c'.repeat(32);
+ await more();
+ assert.deepEqual(pages,[[2,'receipts'],[1,'receipts']]);
+ assert.equal(entries()[0].dateText,'2026-11-23');
+ assert.equal(total(),'23.00');
 });
 
 const pairedLedgerFixture = process.env.PROJECT_LEDGER_PAIR_FIXTURE;
-test('同一批真实后端账本响应在小程序中正确体现项目授权和撤回', {skip: !pairedLedgerFixture}, async () => {
+test('真实后端款项明细在小程序保持同一项目、金额口径与授权范围', {skip: !pairedLedgerFixture}, async () => {
  const fixture = JSON.parse(fs.readFileSync(pairedLedgerFixture, 'utf8'));
  assert.match(fixture.backendSha,/^[a-f0-9]{40}$/);
  const [initial, granted, revoked] = fixture.http;
  assert.deepEqual([initial.phase, granted.phase, revoked.phase], ['default','granted','revoked']);
- const env = await realLedger('project-manager', initial.body.data, fixture.projectId);
- const assertRestricted = () => {
-  assert.ok(env.text().includes('工程收款'));
-  assert.ok(!env.text().includes('已确认项目成本'));
-  assert.ok(!env.text().includes('应付与付款'));
-  assert.ok(!env.text().includes('登记费用'));
+ const bySection = Object.fromEntries(fixture.breakdown.map(exchange=>[exchange.phase,exchange.body.data]));
+ const route = '/franchise/finance/projects/' + fixture.projectId + '/ledger/manager';
+ const env = await realLedger('project-manager', bySection.receipts, fixture.projectId);
+ assert.ok(env.text().includes('客户退款'));
+ assert.ok(env.text().includes('350.00'));
+ assert.equal(await env.ui.$('.manager-ledger-metric[data-section="payments"]'),null);
+ let isGranted = true;
+ env.handler = (path, request) => {
+  if (path !== route) return false;
+  const section = request.data?.section;
+  const selected = bySection[section];
+  env.respond(request, isGranted ? {...selected, sections:granted.body.data.sections, summary:granted.body.data.summary}
+   : section==='receipts'?bySection.receipts:bySection.revoked);
+  return true;
  };
- assertRestricted();
- for (const response of [granted, revoked]) {
-  env.handler = (route, request) => {
-   if (route !== response.path) return false;
-   env.respond(request,response.body.data);
-   return true;
-  };
-  await env.page.loadProjectLedger();
-  if (response.phase === 'granted') {
-   assert.ok(env.text().includes('已确认项目成本'));
-   assert.ok(env.text().includes('应付与付款'));
-   assert.ok(env.text().includes('待付 ¥150.00'));
-   assert.ok(!env.text().includes('private-reference'));
-   assert.equal(env.page.openRegister,undefined);
-  } else assertRestricted();
+ await (await env.ui.$('.manager-ledger-metric[data-section="receivables"]')).tap();
+ await flush();
+ assert.ok(env.text().includes('开工首款'));
+ assert.ok(env.text().includes('650.00'));
+ await env.page.loadProjectLedger();
+ for (const [section, amount] of [['payments','150.00'],['payables','150.00'],['costs','300.00']]) {
+  await (await env.ui.$('.manager-ledger-metric[data-section="'+section+'"]')).tap();
+  await flush();
+  assert.ok(env.text().includes(amount));
+  assert.equal(env.requests.at(-1).request.data.section,section);
  }
+ assert.ok(!env.text().includes('private-reference'));
+ isGranted = false;
+ await env.page.loadProjectLedger();
+ assert.ok(!env.text().includes('已确认项目成本'));
+ assert.ok(!env.text().includes('公司净付款'));
+ assert.ok(env.text().includes('客户退款'));
+ assert.equal(env.page.openRegister,undefined);
  console.log('Paired backend '+fixture.backendSha);
+});
+
+test('同一工程的老板看成本毛利，财务看未挂应付和剩余待付', async () => {
+ const fixture = {projectId,projectName:'甲工程',basisCode:'CONTRACT_CONFIRMED_COST_V1',
+  state:'UNCONFIRMED',sourceHash:'a'.repeat(64),version:0,ready:false,canConfirm:false,contractId:'99',
+  contractRevenueCents:'73000',grossProfitCents:'43000',confirmedCostCents:'30000',unlinkedExpenseCents:'18000',
+  netReceivedCents:'0',companyNetPaidCents:'0',cashNetCents:'0',receivableCents:'73000',payableOutstandingCents:'41000'};
+ const answer = (request,data) => {request.success({statusCode:200,data:{code:0,data}});return true;};
+ const boss = await realLedger('boss', undefined, projectId, (route,request) =>
+  route.endsWith('/accounting') && answer(request,fixture));
+ assert.match(boss.text(),/已确认项目成本\s*¥\s*300\.00\s*当前测算毛利\s*¥\s*430\.00/);
+ for (const label of ['工程收款','项目费用','应付与付款','项目成本','负责人查看权限']) assert.ok(boss.text().includes(label));
+ assert.ok(!boss.text().includes('登记费用'));
+ const finance = await realLedger('finance', undefined, projectId, (route,request) =>
+  route.endsWith('/workbench/ledger') && answer(request,{
+   summary:{received_cents:0,paid_cents:0,refunded_cents:0,expense_refunded_cents:0,committed_cents:30000},
+   entries:[],book:{name:'甲工程'},accounting:fixture,reimbursementIds:[]}));
+ assert.match(finance.text(),/未挂应付\s*¥\s*180\.00\s*剩余待付\s*¥\s*410\.00/);
+ for (const label of ['工程收款','项目费用','应付与付款','项目成本','登记费用']) assert.ok(finance.text().includes(label));
+ assert.ok(!finance.text().includes('负责人查看权限'));
 });

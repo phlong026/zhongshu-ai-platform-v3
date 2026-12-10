@@ -500,6 +500,7 @@ test('材料计划原页选择节点和照片，保存并按原计划读取说�
   f.detail={...project,nodes:[...project.nodes,{id:'803',name:'屋面',status:'PENDING'}]};
   f.materials={supportsPlanPhotos:true,plans:[]};
   const screen=await f.open(Hub.url(id,'funds'));
+  assert.equal(await screen.$('.material-payment-link'),null);
   await (await screen.$('.material-add-button')).tap();
   const page=current();
   page.pickNode({detail:{value:1}});

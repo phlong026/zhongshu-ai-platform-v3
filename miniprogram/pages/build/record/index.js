@@ -552,7 +552,13 @@ Page({
       const active=expenses.filter(row=>row.status==='REGISTERED');
       const money=require('../../../utils/money').money;
       const total=rows=>money(rows.reduce((sum,row)=>sum+Number(row.amountCents),0));
-      data.expenseSummary={registered:total(active),unlinked:total(active.filter(row=>!row.hasPayable&&!row.payableId))};
+      const unlinked=active.filter(row=>!row.hasPayable&&!row.payableId);
+      data.expenseSummary={registered:total(active),unlinked:total(unlinked)};
+      data.unlinkedExpensesOnly=this.entry?.unlinked==='1';
+      if(data.unlinkedExpensesOnly){
+        const ids=new Set(unlinked.map(row=>String(row.expenseId)));
+        data.expenseRows=data.expenseRows.filter(row=>ids.has(row.id));
+      }
     }else data.expenseSummary=null;
     const ledgerRole=apiPost?.orgType==='store'&&['boss','owner','finance','finance-lead'].includes(apiRole);
     data.materialFinanceVisible=ledgerRole;
@@ -732,8 +738,14 @@ Page({
       if(data.nodeScreen==='site')title='施工记录';
       if(data.nodeScreen==='inspection')title=data.node?.milestone==='start'?'开工记录':(data.canSubmitInspection?'登记验收':'验收记录');
     }
+    const focusExpense=view==='expenses'&&this.entry?.focus==='expense-register'&&data.fields.length&&!this.__focusedExpenseForm;
     this.setData({...data,title,nodeId:this.nodeId,platEng:true},()=>{
-      if(view==='node'&&alive())this.loadNodeThumbnails(data,alive);
+      if(!alive())return;
+      if(view==='node')this.loadNodeThumbnails(data,alive);
+      if(focusExpense){
+        this.__focusedExpenseForm=true;
+        wx.pageScrollTo?.({selector:'.fields-expenses',duration:0});
+      }
     });
     if(refreshSiteReceipt&&alive())return this.refreshOnline(false);
    }catch(e){
