@@ -23,3 +23,8 @@
 .book-source-option>text+text{flex-shrink:0;font-size:var(--zs-font-meta)}
 .fin-page .book-source-option.selected{color:var(--zs-brand);background:var(--zs-champagne-soft)}
 .journey .journey-flow-period{justify-content:space-between;min-height:56rpx;margin:4rpx 0 0}
+
+.book-metric.manager-ledger-metric{display:block;width:100%;text-align:left}
+.manager-ledger-metric.selected .book-metric-value,.fin-page .manager-ledger-actions>button.selected{color:var(--zs-brand);font-weight:600}
+.project-ledger-links .book-transaction{justify-content:space-between;min-height:72rpx;padding:12rpx 0}
+.project-ledger-register{width:100%;margin-bottom:18rpx}

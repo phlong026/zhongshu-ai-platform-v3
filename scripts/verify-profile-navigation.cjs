@@ -208,6 +208,7 @@ for (const [role, label] of roles) {
     settleNavigation();
     assert.equal(navigation.length, 0, 'native profile must not redirect into a legacy role shell');
     assert.equal(page.data.role, label);
+    if (role === 'project-manager') assert.ok(!page.data.entries.some(item => item.url === '/pages/build/projects/index'));
     assert.equal(account.load().profile.apiUserId, '701', '缓存归属来自当前登录用户');
     assert.equal(page.data.name, '缓存姓名');
     assert.equal(page.data.loggedIn, true);

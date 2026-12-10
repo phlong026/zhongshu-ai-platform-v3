@@ -51,8 +51,8 @@ test('three completion photos are all submitted and remain available in a fresh 
  assert.equal(JSON.stringify(saved.inspections[0].files.map(f=>f.assetId)),JSON.stringify(ids));
  assert.equal(JSON.stringify(saved.siteRecords[0].files.map(f=>f.assetId)),JSON.stringify(ids));
  const {render}=require('./role-page-runtime.cjs');const flat=rows=>rows.flatMap(r=>[r,...flat(r.children||[])]);
- const nodes=flat(render(path.resolve('miniprogram/pages/build/record/index.wxml'),{...saved,view:'node',expanded:{inspections:true}}));
- assert.equal(nodes.filter(r=>r.tag==='button'&&r.attrs?.bindtap==='preview'&&ids.includes(r.attrs['data-file']?.assetId)).length,3);
+ const nodes=flat(render(path.resolve('miniprogram/pages/build/record/index.wxml'),{...saved,view:'node',nodeScreen:'inspection',expanded:{inspections:true}}));
+ assert.equal(nodes.filter(r=>r.tag==='button'&&r.attrs?.bindtap==='previewAsset'&&ids.includes(r.attrs['data-asset-id'])).length,3);
 });
 test('completion bounds and any upload failure prevent a partially saved node',async()=>{
  const {P,api,calls}=harness();let uploads=0;
@@ -193,8 +193,8 @@ test('completed lifecycle locks plan editing and exposes list progress from actu
   );
 });
 test('record page has one site-history section and no implementation/release copy', () => {
-  const w = fs.readFileSync('miniprogram/pages/build/record/index.wxml', 'utf8');
-  assert.equal((w.match(/class="eng-section node-site-records"/g) || []).length, 1);
+  const w = fs.readFileSync('miniprogram/pages/build/record/node-record.wxml', 'utf8');
+  assert.equal((w.match(/class="node-site-records"/g) || []).length, 1);
   assert.doesNotMatch(w, /COS|后续批次|在线保存已开放/);
 });
 test('zero or fully collected installments never offer a new collection or dunning action', () => {
@@ -242,7 +242,7 @@ test('legacy project links preserve their destination through login and a failed
     '/pages/build/projects/index',
     '/pages/build/projects/index?destination=materials',
     '/pages/build/record/index?view=project&id=123',
-    '/pages/build/record/index?view=node&id=123&nodeId=456'
+    '/pages/build/record/index?view=inspection&id=123&nodeId=456'
   ]);
   online = false;
   failNext = true;

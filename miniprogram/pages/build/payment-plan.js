@@ -96,6 +96,22 @@ function prepareFunds(plan, collectionStages) {
   const [expected, net, balance] = selected.map(centsText);
   return { expected, net, balance };
 }
+function openingFunds(plan, stages, installments) {
+  if (plan?.contractChanged) return [];
+  const opening = plan ? plan.rows.filter(beforeStart) : installments.filter(beforeStart);
+  return opening.map(stage=>{
+    const projected = installments.find(row=>row.key===stage.key && (!plan || row.stageId===stage.id));
+    const balance = plan && stageBalance(stages || [],stage,plan.version);
+    const verified = !plan || !!balance && amount(balance.expectedCents)===amount(stage.amountCents)
+      && amount(balance.confirmedCents)!=null && amount(balance.remainingCents)!=null;
+    return {name:stage.label || stage.name, key:stage.key,
+      expected:verified ? projected?.expected || '—' : '—',
+      confirmed:verified ? projected?.confirmed || '—' : '—',
+      remaining:verified ? projected?.remaining || '—' : '—',
+      url:verified && projected?.collectible ? projected.url : ''};
+  });
+}
+
 function apply(data, bundle, response, options = {}) {
   data.paymentPlan = null; data.paymentNotice = ''; data.paymentConflict = false; data.paymentUncertain = false;
   data.startPayment = '暂无法核实开工前款项，请核对原合同及财务记录。';
@@ -286,10 +302,14 @@ async function retry(page) {
     }
     if (!command.alive() || page.__paymentPending !== command) return;
     if (command.action === 'prepare' && id(result?.id) !== command.projectId) throw Error('保存结果尚未确认，请重试核对');
+    if (command.action === 'prepare') page.clearOpeningPrepareDraft?.();
     page.__paymentPending = null;
     page.setData({ busy: false, paymentUncertain: false, paymentConflict: false });
     wx.showToast({ title: command.action === 'declare' ? '已提交财务核实' : command.action === 'prepare' ? '开工准备已保存' : '催收已登记', icon: 'none' });
-    if (!page.__inactive) return page.refreshOnline(true);
+    if (!page.__inactive) {
+      if (command.action==='prepare' && page.afterPreparationSaved) return page.afterPreparationSaved();
+      return page.refreshOnline(true);
+    }
     page.initialized = false;
   } catch (error) {
     if (!command.alive() || page.__paymentPending !== command) return;
@@ -305,4 +325,4 @@ async function retry(page) {
       error: uncertain ? '保存结果尚未确认，请用原请求重试核对。' : errorText(error) });
   }
 }
-module.exports = { read, parse, apply, prepareFunds, payload, submit, retry };
+module.exports = { read, parse, apply, prepareFunds, openingFunds, payload, submit, retry };

@@ -281,7 +281,7 @@ test('款项与具体期次显示同一待核实金额，并区分掩码和真�
   assert.equal(page.data.materialSummary.pendingText,'—');
 });
 
-test('两期待核实与材料金额在项目款项页可见且口径独立',async()=>{
+test('两期待核实留在项目款项页，材料应付由项目账本展示',async()=>{
   const state=await fixture();
   state.materials={projectId:id,plans:[plan(20,'802',[
     line(21,{payableId:'500',totalCents:5000,paidCents:2000,remainingCents:3000})
@@ -303,7 +303,7 @@ test('两期待核实与材料金额在项目款项页可见且口径独立',asy
   assert.ok(text.includes('30.00'),'第一期 30 元应渲染');
   assert.ok(text.includes('50.00'),'第二期 50 元应渲染');
   assert.ok(text.includes('¥ 80'),'客户待核实汇总 80 元应渲染');
-  assert.ok(text.includes('材料应付'),'采购款应与客户款分区展示');
+  assert.ok(!text.includes('材料应付'),'项目款项只显示客户收款数据');
   assert.equal(state.writes.length,0);
   assert.match(installmentCard(page,'开工前款'),/待核实30\.00/);
   assert.match(installmentCard(page,'封顶款'),/待核实50\.00/);
@@ -417,9 +417,7 @@ test('外层匹配的同工程材料进入材料页和共用应付汇总',async(
   assert.deepEqual(page.data.plans.map(row=>row.id),['20','30','40']);
   assert.deepEqual([page.data.materialSummary.payableCents,page.data.materialSummary.paidCents,page.data.materialSummary.remainingAmountCents],[160000,110000,50000]);
   const paymentsText=(await snap({runtime:state.runtime})).renderedText;
-  assert.ok(paymentsText.includes('¥ 1,600'),'应付 1,600 元应渲染');
-  assert.ok(paymentsText.includes('¥ 1,100'),'已付 1,100 元应渲染');
-  assert.ok(paymentsText.includes('¥ 500'),'待付 500 元应渲染');
+  for(const amount of ['¥ 1,600','¥ 1,100','¥ 500']) assert.ok(!paymentsText.includes(amount));
   await tapUrl(state,page.data.links[2].url);
   const materials=getCurrentPages().at(-1);
   assert.equal(materials.data.view,'materials');
@@ -429,7 +427,7 @@ test('外层匹配的同工程材料进入材料页和共用应付汇总',async(
   assert.equal(state.writes.length,0);
 });
 
-test('共用应付按原单去重并渲染应付、已付、待付',()=>{
+test('共用应付按原单去重，与项目款项显示隔离',()=>{
   const shared={name:'共用材料',unit:'件',quantity:1,received:1,remaining:0,remainingQty:0,
     payableId:'500',termsLocked:true};
   const plans=[
@@ -441,9 +439,8 @@ test('共用应付按原单去重并渲染应付、已付、待付',()=>{
     materials:{projectId:id,plans},collections:{stages:[]}},{view:'payments'});
   assert.deepEqual([view.materialSummary.payableCents,view.materialSummary.paidCents,view.materialSummary.remainingAmountCents],
     [160000,110000,50000]);
-  assert.equal(rendered(view).includes('¥ 1,600'),true,'应付 1,600 元应渲染');
-  assert.equal(rendered(view).includes('¥ 1,100'),true,'已付 1,100 元应渲染');
-  assert.equal(rendered(view).includes('¥ 500'),true,'待付 500 元应渲染');
+  const text=rendered(view);
+  for(const amount of ['¥ 1,600','¥ 1,100','¥ 500']) assert.ok(!text.includes(amount));
 });
 
 test('共用应付的不同投影分摊累计，跨项目投影不并入',()=>{
@@ -459,7 +456,7 @@ test('共用应付的不同投影分摊累计，跨项目投影不并入',()=>{
   assert.deepEqual([summary.payableCents,summary.paidCents,summary.remainingAmountCents],[100000,20000,80000]);
 });
 
-test('项目款项与材料互相保留筛选，无节点不加空 ID',async()=>{
+test('从项目款项进入材料并返回时保留筛选，无节点不加空 ID',async()=>{
   const state=await fixture({postId:'91',userId:'7',orgId:'19',orgType:'store',roleCode:'engineer',
     permissions:['franchise:engineering:query','franchise:engineering:write']});
   state.detail={...state.detail,nodes:[]};
@@ -475,7 +472,10 @@ test('项目款项与材料互相保留筛选，无节点不加空 ID',async()=>
   assert.equal(materials.data.view,'materials');
   assert.equal(materials.data.routeNotice,'');
   assert.equal(materials.data.canAddMaterial,false);
-  await tapUrl(state,materials.data.links[3].url);
+  const screen=await state.runtime.currentPage();
+  assert.equal(await screen.$('.material-payment-link'),null);
+  await state.runtime.callWxMethod('navigateBack',{delta:1});
+  await flush();
   const returned=getCurrentPages().at(-1);
   assert.equal(returned.data.view,'payments');
   assert.equal(returned.data.links[2].url,materialUrl);

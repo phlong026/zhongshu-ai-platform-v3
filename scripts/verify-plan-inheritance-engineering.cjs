@@ -100,7 +100,7 @@ test('开工原路由按后台工程写授权办理，地图空权限不影响�
     assert.deepEqual(h.calls.filter(c=>c[0]==='write-grant'),[['write-grant','7']]);
     if(view==='overview') {
       assert.equal(h.page.data.hub.action.title,'去完善开工准备');
-      assert.match(h.page.data.hub.action.url,/view=prepare/);
+      assert.match(h.page.data.hub.action.url,/view=opening/);
       continue;
     }
     assert.ok(h.page.data.actions.some(row=>row.action===action),view);
@@ -698,11 +698,11 @@ test('已保存准备遇到读款失败仍保留原事实；临时失败原地�
     const overview=harness('overview',{get:async()=>{if(failed)throw {code,msg:'合成付款读取失败'};return clone(overview.payment);}});
     await overview.open();
     assert.equal(overview.page.data.hub.heading,'开工准备已记录');
-    assert.match(overview.page.data.hub.action.url,/view=start/);
+    assert.match(overview.page.data.hub.action.url,/view=opening.*focus=start/);
     failed=false;overview.payment.needsRefresh=true;
     await overview.open();
     assert.equal(overview.page.data.hub.heading,'开工准备待重新确认');
-    assert.match(overview.page.data.hub.action.url,/view=prepare/);
+    assert.match(overview.page.data.hub.action.url,/view=opening/);
     failed=true;
     const start=harness('start',{get:async()=>{if(failed)throw {code,msg:'合成付款读取失败'};return clone(start.payment);}});
     const term=start.bundle.collections.stages[1];term.confirmedCents=term.expectedCents;term.remainingCents=0;

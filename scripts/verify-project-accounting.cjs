@@ -91,7 +91,7 @@ test('门店财务可确认，老板和业主只读，总部和业务岗位不�
   }
 });
 
-test('老板和业主从核算查看原账，进入同项目只读账本并只读取项目接口', async () => {
+test('老板和业主从核算查看原账，进入同项目账本读取原账和核算汇总', async () => {
   const ledger = '/franchise/finance/projects/' + project + '/ledger';
   for (const role of ['boss', 'owner']) {
     const env = await setup(role);
@@ -104,7 +104,7 @@ test('老板和业主从核算查看原账，进入同项目只读账本并只�
     assert.equal(target.id, project); assert.equal(target.data.view, 'project');
     assert.equal(target.data.ready, true); assert.equal(target.data.projectLedgerReadOnly, true);
     assert.equal(target.openRegister, undefined);
-    assert.deepEqual(env.requests.slice(start).map(row => row.route), [ledger]);
+    assert.deepEqual(env.requests.slice(start).map(row => row.route), [ledger, base]);
   }
 });
 
@@ -216,7 +216,7 @@ test('现有项目账本接入核算入口，切到公司账时清除项目核�
   assert.equal(page.data.bookAccounting.profitText, '30,000.00'); assert.equal(page.data.bookAccountingUrl, pagePath + '?projectId=' + project);
   const file = path.join(root, 'pages/admin/finance-desk/index.wxml');
   const rendered = allText(render(file, { ...page.data, view: 'book', platformApiMode: true, ready: true }));
-  assert.match(rendered, /核算与确认记录/);
+  assert.match(rendered, /项目成本/);
   env.handler = route => route.endsWith('/ledger') ? { summary: {}, entries: [], scope: 'company' } : route.endsWith('/books') ? [] : undefined;
   page.options.bookScope = 'company'; await page.loadBookLedger(); assert.equal(page.data.bookAccounting, null); assert.equal(page.data.bookAccountingUrl, '');
 });

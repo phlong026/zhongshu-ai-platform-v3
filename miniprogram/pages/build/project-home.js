@@ -15,6 +15,7 @@ const destinations = {prepare:'prepare', schedule:'schedule', progress:'schedule
   payments:'payments', collection:'payments', site:'site', inspection:'inspection', materials:'materials', material:'materials', funds:'materials'};
 
 function view(options) {
+  if(options.view==='opening')return options.focus==='start'?'start':'prepare';
   const group = has(groups, options.view) && groups[options.view];
   let target = group ? (has(group, options.tab) ? group[options.tab] : defaults[options.view])
     : has(aliases, options.view) ? aliases[options.view] : options.view;
@@ -100,16 +101,24 @@ function item(options, target, bundle) {
 
 function summary(data, payment) {
   const {p} = data;
-  const nodes = data.nodeRows || [];
-  const current = nodes.find(node => node.active!==false && node.status !== '已完成');
+  const nodes = (data.nodeRows || []).filter(node => node.active !== false);
+  const current = nodes.find(node => node.status !== '已完成');
+  const total = nodes.length;
+  const done = nodes.filter(node => node.status === '已完成').length;
+  const progress = {done, total, percent:total ? done*100/total : 0};
   const archived = p.archived || p.statusRaw === 'ARCHIVED';
   const delivered = !!p.delivery || p.statusRaw === 'DELIVERED';
+  const showCurrent = !archived && !delivered && p.statusRaw === 'IN_PROGRESS' && !!current;
   const overdue = archived || delivered ? [] : nodes.filter(node =>
-    node.active !== false && /^-?[1-9]\d*$/.test(String(node.id)) && node.status !== '已完成' && Number(node.deviationDays) > 0);
+    /^-?[1-9]\d*$/.test(String(node.id)) && node.status !== '已完成' && Number(node.deviationDays) > 0);
   const firstOverdue = overdue[0];
+  const delayName = firstOverdue?.name || '施工节点';
+  const repeatedDelayName = firstOverdue && nodes.some(node => node !== firstOverdue && node.name === firstOverdue.name);
   const delayReminder = firstOverdue ? {
     text: '延期 ' + overdue.length + ' 个节点',
-    label: (data.own ? '处理延期：' : '查看延期：') + (firstOverdue.name || '施工节点'),
+    label: data.own ? '处理延期' : '查看延期',
+    nodeName: repeatedDelayName ? delayName+'（第 '+(nodes.indexOf(firstOverdue)+1)+' 个节点）' : delayName,
+    showNode: overdue.length > 1 || !showCurrent || firstOverdue.id !== current.id,
     url: url(p.id, 'delay', {nodeId:firstOverdue.id})
   } : null;
   const closureTab = archived || p.settlement ? 'archive' : delivered ? 'settlement' : 'delivery';
@@ -119,8 +128,8 @@ function summary(data, payment) {
     heading = '工程已归档';
     action = {title:'查看档案', url:url(p.id, 'closure', {tab:'archive'})};
   } else if (delivered || p.statusRaw === 'READY_DELIVER') {
-    heading = p.settlement ? '已结算，待归档' : delivered ? '已交付，待结算' : '待交付';
-    if (data.own) action = {title:p.settlement ? '办理归档' : delivered ? '办理结算' : '登记交付', url:url(p.id, 'closure', {tab:closureTab})};
+    heading = p.settlement ? '工程结算已登记，待归档' : delivered ? '已交付，待登记工程结算' : '待交付';
+    if (data.own) action = {title:p.settlement ? '办理归档' : delivered ? '登记工程结算' : '登记交付', url:url(p.id, 'closure', {tab:closureTab})};
   } else if (p.statusRaw === 'PENDING_START' && !p.actualStart && p.sourceType !== 'INCREMENT') {
     const starts = p.plan?.nodes.filter(node => node.milestone === 'start') || [];
     const hasStart = starts.length === 1 && starts[0].active !== false;
@@ -134,12 +143,12 @@ function summary(data, payment) {
     const target = data.own && (!saved || !planned || needsReconfirm) ? 'prepare' : 'start';
     const title = target === 'prepare' ? '去完善开工准备'
       : data.own && data.startPaymentReady ? '登记正式开工' : '查看开工要求';
-    action = {title, url:url(p.id,target)};
+    action = {title, url:url(p.id,'opening',{focus:target==='start'?'start':''})};
     start = {
       date: planned ? starts[0].start : hasStart && !starts[0].start && !starts[0].end ? '待设置' : '待核对',
       payment: data.startPaymentState || '待核对',
-      scheduleUrl: url(p.id,'progress',{focus:'start-plan'}),
-      paymentUrl: data.startPaymentLookup ? url(p.id,'start') : url(p.id,'funds',{tab:'payments'}),
+      scheduleUrl: url(p.id,'opening'),
+      paymentUrl: url(p.id,'opening',{focus:'start'}),
       needsReconfirm
     };
   } else if (p.statusRaw === 'IN_PROGRESS' && data.own && p.actualStart && current && current.milestone !== 'start') {
@@ -152,15 +161,13 @@ function summary(data, payment) {
       ? {title:'查看交付记录', url:url(p.id, 'closure', {tab:closureTab})}
       : {title:'查看施工计划', url:url(p.id, 'progress')};
   }
-  const pendingMaterials=data.materialBuckets?.find(state=>state.key==='pending')?.count || 0;
   const entries = [
-    ['施工进度与现场', 'calendar', 'progress', '施工计划、现场记录'],
-    ['项目材料与款项', 'material', 'funds', pendingMaterials ? pendingMaterials+' 项待到货' : '材料、到货与收款'],
-    ['项目资料', 'folder', 'documents', '合同、图纸与移交'],
-    ['交付与结算', 'inspection', 'closure', heading === '待交付' || delivered || archived ? heading : '交付、结算与归档']
-  ].map(([label,icon,target,note]) => ({key:target,label,note,icon:'/pages/engineering/assets/'+icon+'.png',
-    url:url(p.id, target, target === 'closure' ? {tab:closureTab} : {})}));
-  return {heading, action, entries, archived, delayReminder, start};
+    {key:'documents', label:'项目资料', icon:'/pages/engineering/assets/folder.png', url:url(p.id, 'documents')},
+    {key:'funds', label:'项目材料', icon:'/pages/engineering/assets/material.png', url:url(p.id, 'funds')},
+    ...(data.projectLedgerUrl ? [{key:'ledger', label:'项目账本', icon:'/pages/build/assets/ledger.png'}] : []),
+    {key:'closure', label:'交付与结算', icon:'/pages/engineering/assets/inspection.png', url:url(p.id, 'closure', {tab:closureTab})}
+  ];
+  return {heading, action, showCurrent, progress, progressUrl:url(p.id, 'progress'), entries, archived, delayReminder, start};
 }
 
 module.exports = {url, view, item, summary, fallbackUrl, notices};

@@ -162,7 +162,7 @@ assert.deepEqual(bossProfile.data.entries, []);
 
 for (const [role, expected] of [
   ['sales-lead', [{ text: '客户与责任转交', url: '/pages/customers/index' }]],
-  ['project-manager', [{ text: '工程项目', url: '/pages/build/projects/index' }]]
+  ['project-manager', []]
 ]) {
   reset(post(role, { lead: true }));
   const profile = pageOf(definitions.profile);

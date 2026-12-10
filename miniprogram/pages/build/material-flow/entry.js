@@ -8,10 +8,10 @@ function materialBuckets(counts = {}) {
 
 function materialState(line) {
   if (line.cancelled || !line.supplyId) return '';
-  if (line.materialState) return line.materialState;
+  if (line.materialState) return line.qualityPending && line.materialState==='received' ? 'confirm' : line.materialState;
   // Older summaries only identify previously recorded terms by supplier or payment lock.
   if (line.termsMissing ? line.termsMissing.length : !line.supplier && line.termsLocked !== true) return 'confirm';
-  return Number(line.remaining) > 0 ? 'pending' : 'received';
+  return Number(line.remaining ?? line.remainingQty) > 0 ? 'pending' : line.qualityPending ? 'confirm' : 'received';
 }
 
 function materialPlanBuckets(plans) {
@@ -33,6 +33,21 @@ async function followup(projectId, form, key) {
   return P.api.materials.followup(projectId, form.planId, form.promiseDate || null, note, key);
 }
 
+async function submitPlan(projectId, form, node, key, alive) {
+  const body = P.materialPlanPayload(form, node);
+  if (!body.nodeId || !body.due || !body.lines.length) throw Error('请选择施工节点和需到场日期，并填写材料清单');
+  if (body.lines.some(line => !line.unit || !Number.isFinite(line.quantity) || line.quantity <= 0)) {
+    throw Error('请填写材料单位和大于 0 的需用数量');
+  }
+  const photos = new Set();
+  for (const photo of form.files || []) {
+    photos.add(String(await P.uploadVoucher(photo.path, 'ENG_SITE_PHOTO')));
+    if (!alive()) return;
+  }
+  if (photos.size) body.photoAssetIds = [...photos];
+  return P.api.materials.submit(projectId, body, key);
+}
+
 function materialTermsMissingText(missing) {
   const labels = {SUPPLIER:'实际供应方',UNIT_PRICE:'单价',BASIS:'采购凭据'};
   const names = (missing || []).map(key=>labels[key]).filter(Boolean);
@@ -40,8 +55,9 @@ function materialTermsMissingText(missing) {
 }
 function materialReceiptText(line) {
   const unit = line.unit || '';
+  const status = line.qualityPending ? ' · 待质检处置' : '';
   const receipt = `合格实收 ${line.received ?? 0} / ${line.quantity ?? 0}${unit}`;
-  return Number(line.remaining) > 0 ? receipt + ` · 尚缺 ${line.remaining}${unit}` : receipt;
+  return Number(line.remaining) > 0 ? receipt + ` · 尚缺 ${line.remaining}${unit}` + status : receipt + status;
 }
 function materialLine(projectId, planId, line) {
   const state = materialState(line);
@@ -51,14 +67,16 @@ function materialLine(projectId, planId, line) {
       + '&materialId=' + encodeURIComponent(line.id) : '',
     receiptText: materialReceiptText(line),
     termsMissingText: line.cancelled ? '' : materialTermsMissingText(line.termsMissing),
-    materialStateLabel: MATERIAL_STATES.find(([key]) => key === state)?.[1] || ''
+    materialStateLabel: line.qualityPending ? '待质检处置' : MATERIAL_STATES.find(([key]) => key === state)?.[1] || ''
   };
 }
 function apply(view, bundle) {
   if (!view.plan) return;
-  const sources = bundle.materials?.plans?.find(plan => String(plan.materialPlanId) === view.plan.id)?.lines || [];
+  const original = bundle.materials?.plans?.find(plan => String(plan.materialPlanId) === view.plan.id);
+  const sources = original?.lines || [];
   const indexed = new Map(sources.map(line => [String(line.materialId), line]));
-  view.plan = { ...view.plan, lines: view.plan.lines.map(line => {
+  view.plan = { ...view.plan, note: original?.note || '', photoAssetIds: (original?.photoAssetIds || []).map(String),
+    lines: view.plan.lines.map(line => {
     const source = indexed.get(line.id);
     const available = source?.availableQuantity != null && source.consumedQuantity != null
       && Array.isArray(source.movements) && Array.isArray(source.pendingReships);
@@ -100,4 +118,4 @@ function expected(raw) {
   }
   return value;
 }
-module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine, materialBuckets, materialPlanBuckets, followup };
+module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine, materialBuckets, materialPlanBuckets, followup, submitPlan };

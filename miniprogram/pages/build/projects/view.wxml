@@ -6,21 +6,35 @@
     <view wx:if="{{loading&&!allowed}}" class="eng-empty">项目加载中…</view>
     <view wx:elif="{{!allowed}}" class="eng-empty"><button class="eng-outline" bindtap="refresh">重新加载</button></view>
     <block wx:else>
-      <view class="eng-project-toolbar">
-        <text class="eng-project-title">{{selectedLabel?'选择项目':'我的项目'}}</text>
-        <button wx:if="{{mode!=='tasks'&&!creating&&canCreate&&!destination}}" class="eng-outline eng-create-entry" bindtap="openCreate">＋ 按合同建档</button>
-      </view>
+      <text wx:if="{{selectedLabel}}" class="eng-project-title">选择项目</text>
       <view wx:if="{{workspaceView==='projects'&&creating&&!destination&&mode!=='tasks'}}" class="eng-section eng-create-form">
         <view class="eng-heading"><text>按已签合同建档</text><button class="eng-link" bindtap="cancelCreate">取消</button></view>
-        <view class="record-field"><text>项目名称</text><input placeholder="填写项目名称；已有档案沿用原名称" value="{{createForm.name}}" data-key="name" bindinput="createInput"/></view>
-        <view class="record-field"><text>客户称呼</text><input placeholder="填写客户姓名" value="{{createForm.customer}}" data-key="customer" bindinput="createInput"/></view>
-        <view class="record-field"><text>所在城市</text><input placeholder="填写所在城市" value="{{createForm.city}}" data-key="city" bindinput="createInput"/></view>
-        <view class="record-field"><text>客户手机号</text><input type="number" placeholder="已签约客户请填建档手机号" value="{{createForm.phone}}" data-key="phone" bindinput="createInput"/></view>
-        <picker range="{{['1','2','3','4','5']}}" value="{{createForm.floors-1}}" bindchange="pickCreateFloors"><view class="record-field zs-select-trigger">建筑层数：{{createForm.floors}} 层</view></picker>
-        <view class="record-field"><text>建筑面积㎡（选填）</text><input type="digit" placeholder="填写建筑面积" value="{{createForm.area}}" data-key="area" bindinput="createInput"/></view>
-        <text class="eng-muted">已有档案请沿用原名称及客户资料核对；未签正式施工合同请先由业务办理。增项在原工程继续办理，不单独建立收款项目。</text>
-        <button class="eng-primary eng-submit" bindtap="submitCreate" loading="{{busy}}" disabled="{{busy}}">核对合同并继续</button>
+        <block wx:if="{{filingMode!=='legacy'&&!filingSelected}}">
+          <view class="record-field">
+            <input placeholder="搜索客户、城市或合同编号" aria-label="搜索已签合同" maxlength="80" value="{{filingKeyword}}" bindinput="filingKeyword" confirm-type="search" bindconfirm="searchFiling"/>
+            <button class="eng-outline" bindtap="searchFiling" loading="{{filingMode==='loading'}}" disabled="{{filingMode==='loading'||busy}}">查询合同</button>
+          </view>
+          <text wx:if="{{filingMode==='select'&&!filingRows.length}}" class="eng-muted">未找到可办理的已签合同。请核对搜索内容或联系业务确认签约。</text>
+          <button wx:for="{{filingRows}}" wx:key="contractId" class="eng-row" data-id="{{item.contractId}}" bindtap="pickFilingContract">
+            <view class="eng-grow"><text class="eng-name">{{item.customer}} {{item.city}}</text><text class="eng-muted">{{item.signedDate}} · 合同 {{item.contractId}}</text><text wx:if="{{item.projectId}}">已有工程 · {{item.projectName}}</text></view><text>选择 ›</text>
+          </button>
+        </block>
+        <view wx:if="{{filingSelected}}" class="record-field">
+          <text>{{filingSelected.customer}} · {{filingSelected.signedDate}} · 合同 {{filingSelected.contractId}}</text>
+          <text wx:if="{{filingSelected.projectId}}">已有工程 · {{filingSelected.projectName}}</text>
+          <button class="eng-link" bindtap="searchFiling" disabled="{{busy}}">重选合同</button>
+        </view>
+        <block wx:if="{{filingMode==='legacy'||filingSelected&&!filingSelected.projectId}}">
+          <view class="record-field"><text>项目名称{{filingSelected?'（选填）':''}}</text><input placeholder="{{filingSelected?'留空则按客户和城市生成':'填写项目名称'}}" value="{{createForm.name}}" data-key="name" bindinput="createInput" disabled="{{busy}}"/></view>
+          <view wx:if="{{filingMode==='legacy'}}" class="record-field"><text>客户称呼</text><input value="{{createForm.customer}}" data-key="customer" bindinput="createInput" disabled="{{busy}}"/></view>
+          <view class="record-field"><text>所在城市</text><input value="{{createForm.city}}" data-key="city" bindinput="createInput" disabled="{{busy}}"/></view>
+          <view wx:if="{{filingMode==='legacy'}}" class="record-field"><text>客户手机号</text><input type="number" placeholder="合同客户建档手机号" value="{{createForm.phone}}" data-key="phone" bindinput="createInput" disabled="{{busy}}"/></view>
+          <picker range="{{['1','2','3','4','5']}}" value="{{createForm.floors-1}}" bindchange="pickCreateFloors" disabled="{{busy}}"><view class="record-field zs-select-trigger">建筑层数：{{createForm.floors}} 层</view></picker>
+          <view class="record-field"><text>建筑面积㎡（选填）</text><input type="digit" value="{{createForm.area}}" data-key="area" bindinput="createInput" disabled="{{busy}}"/></view>
+        </block>
+        <button wx:if="{{filingSelected||filingMode==='legacy'}}" class="eng-primary eng-submit" bindtap="submitCreate" loading="{{busy}}" disabled="{{busy}}">{{filingSelected.projectId?'打开原工程':'建档并继续开工准备'}}</button>
       </view>
+      <view wx:elif="{{mode==='filing'}}" class="eng-empty">正在打开合同建档…</view>
       <block wx:else>
         <view class="eng-search"><image src="/pages/engineering/assets/search.png"/><input class="eng-search-input" placeholder="搜索项目、客户或地址" value="{{keyword}}" bindinput="search" aria-label="搜索授权项目"/><button class="eng-search-clear" wx:if="{{keyword}}" bindtap="clear">清空</button></view>
         <view wx:if="{{mode==='tasks'}}" class="eng-mode-row"><text class="eng-task-heading">全部待办 <text class="eng-tasks-count">{{tasks.length}}项</text></text><button wx:if="{{allCount}}" class="eng-link" bindtap="showProjects">查看项目</button></view>

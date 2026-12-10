@@ -150,6 +150,7 @@ function plansView(summary) {
       supplier: l.supplier || '', paymentStatus: l.paymentStatus || '',
       payableId: l.payableId ? String(l.payableId) : '',
       receipts: l.receipts || [],
+      qualityPending: l.qualityPending ?? (l.receipts || []).some(row=>row.qualified===false),
       pendingReshipCount: Array.isArray(l.pendingReships) ? l.pendingReships.length : null,
       // 对照版按仍有效的付款事实锁定，退款净额为零不解锁；缺投影时关闭编辑。
       locked: !!l.cancelled || l.termsLocked !== false,
@@ -285,7 +286,7 @@ module.exports = {
   api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
-  idemFingerprint
+  idemFingerprint, materialPlanPayload
 };
 
 // ===================== 在线编排（record/projects/home 页 API 态；wx 依赖仅限上传 helper） =====================
@@ -409,7 +410,7 @@ function materialPlanPayload(form, node) {
 }
 
 /**
- * 在线动作映射（record 页 perform 的 API 态；form 沿用页面现有字段名）。
+ * 工程记录操作映射。
  * key 为调用方一次性 Idempotency-Key（重试同一动作复用）；返回 Promise；错误抛 {code,msg} 由页面 errorText 展示。
  */
 async function perform(action, id, form, node, key, batchExpected) {
@@ -667,7 +668,7 @@ function recordView(bundle, ctx) {
   if(node?.delayOwnerUserId&&!node.delayOwnerName)
     node.delayOwnerName=(opts.handlers||[]).find(h=>String(h.id)===node.delayOwnerUserId)?.name||node.delayOwnerUserId;
   const inspections = (d.siteRecords || []).filter(r => r.completion && String(r.node_id) === node?.id).map(r => ({
-    id: String(r.id), date: timestampDate(r.occurred_at), result: r.note || '已完成',
+    id: String(r.id), date: timestampDate(r.occurred_at), result: r.note || '已完成', passed: r.result==='PASS',
     person: r.operator_name || r.author_name || (r.author_user_id ? '经办人 ' + r.author_user_id : '经办人未留存'),
     file: { assetId: parseJsonList(r.file_asset_ids)[0] }, files: parseJsonList(r.file_asset_ids).map(assetId => ({ assetId: String(assetId) })),
     corrections: parseJsonList(r.corrections).map((c, index) => ({
@@ -681,6 +682,7 @@ function recordView(bundle, ctx) {
       label: (inspections.length > 1 ? '验收记录' + (recordIndex + 1) + ' · ' : '') + '替换凭据' + (index + 1)
     })))];
   const own = !!opts.writeRole && (!opts.userId || [String(d.managerUserId),String(d.assignedEngineerUserId)].includes(String(opts.userId)));
+  const expenseWrite = !!opts.expenseWrite;
   const financeRole = !!opts.financeRole; // M07-T04 批次#36：在线收款登记（856 collect 码=finance 系）
   const delivery = p.delivery, settlement = p.settlement, archived = p.archived;
   const effectiveOwn = archived ? false : own;
@@ -840,7 +842,7 @@ function recordView(bundle, ctx) {
     form.purposeCode = form.purposeCode || 'LABOR';
     const mode = opts.expenseMode || 'register';
     const target = (opts.expenses || []).find(row => String(row.expenseId) === String(form.expenseId || ''));
-    if (own && (mode === 'terms' ? expenseTermsAllowed(target) : !archived)) {
+    if (expenseWrite && (mode === 'terms' ? expenseTermsAllowed(target) : !archived)) {
       if (mode === 'terms') {
         fields = [viewField('supplier', '收款方（供应商）'), viewField('basis', '费用凭据（名称或编号）')];
         actions = [{ action: 'expense-terms', label: '挂接应付' }];
@@ -902,14 +904,14 @@ function recordView(bundle, ctx) {
     materialHistory,
     plans: visiblePlans, settle: data.settle,
     // R2 P1-4：现场记录透出（后端 detail.siteRecords——JSONB 文本解析；site-correct 更正入口数据源）
-    siteRecords: (d.siteRecords || []).filter(r => String(r.node_id) === String((node && node.id) || '')).map(r => {
-      let files = [];
-      try { files = JSON.parse(r.file_asset_ids || '[]').map(a => ({ assetId: a })); } catch (e) { files = []; }
+    siteRecords: (d.siteRecords || []).filter(r => (view === 'node' && d.siteNodeOptional && !r.completion)
+      || String(r.node_id) === String((node && node.id) || '')).map(r => {
+      const files = parseJsonList(r.file_asset_ids).map(assetId => ({ assetId }));
       const corrections = parseJsonList(r.corrections).map((correction, index) => ({
         id:String(index), date:dateOf(correction.occurredAt), note:correction.note || '',
         reason:correction.reason || '', files:parseJsonList(correction.fileAssetIds).map(assetId => ({assetId:String(assetId)}))
       }));
-      return { id: String(r.id), nodeId: String(r.node_id), note: r.note || '',
+      return { id: String(r.id), nodeId: String(r.node_id ?? ''), note: r.note || '',
         date: timestampDate(r.occurred_at), completion: !!r.completion,
         files, corrections, canCorrect: effectiveOwn && !delivery && !r.completion };
     }),
@@ -919,10 +921,11 @@ function recordView(bundle, ctx) {
       id:String(e.expenseId),name:e.name||'',
       purposeText:({LABOR:'劳务',TRAVEL:'差旅',OTHER:'其它'})[e.purpose]||e.purpose||'',
       amountText:e.amountCents==null?'—':(e.amountCents/100).toFixed(2),
-      statusText:e.status==='CANCELLED'?'已取消':(e.payableId?'已挂应付':'已登记'),
-      canTerms:own&&expenseTermsAllowed(e),
-      canRevise:own&&!archived&&e.status!=='CANCELLED',
-      canCancel:own&&!archived&&e.status!=='CANCELLED'&&!e.payableId
+      statusText:e.status==='CANCELLED'?'已取消':(e.hasPayable||e.payableId?'已挂应付':'未挂应付'),
+      occurredOn:e.occurredOn||'', payableId:e.payableId||'',
+      canTerms:expenseWrite&&expenseTermsAllowed(e),
+      canRevise:expenseWrite&&!archived&&e.status!=='CANCELLED',
+      canCancel:expenseWrite&&!archived&&e.status!=='CANCELLED'&&!e.payableId
     })),
     expenseMode:opts.expenseMode||'register',
     expenseTarget:form.expenseName||'',
@@ -974,7 +977,7 @@ function recordView(bundle, ctx) {
     canPay: false, finance: financeRole,
     canAdjust: own && !delivery && !!plan && !plan.cancelled && plan.lines.some(line=>!line.locked),
     canTerms: (opts.termsRole == null ? financeRole : !!opts.termsRole) && !archived && !!plan && !plan.cancelled && plan.lines.some(l => l.termsEditable),
-    own: effectiveOwn || (view === 'expenses' && actions.some(action => action.action === 'expense-terms')),
+    own: view === 'expenses' ? expenseWrite && !archived || actions.some(action => action.action === 'expense-terms') : effectiveOwn,
     termsLocked: !!plan && !plan.lines.some(l => l.termsEditable),
     canCorrectNode: actions.some(action => action.action === 'node-correct'),
     canReopen: actions.some(action => action.action === 'node-reopen'),

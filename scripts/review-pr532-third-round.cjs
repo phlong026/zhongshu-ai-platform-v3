@@ -501,7 +501,7 @@ test('普通现场与节点页回看同一服务端记录和凭据',async()=>{
   await draft(screen);await submit(screen);
   const rows=[...f.ledger.values()];
   for(let i=1;i<=3;i++) f.ledger.set('seed-'+i,{...rows[0],id:String(8000-i),note:'旧记录 '+i,file_asset_ids:'[]'});
-  for(const url of [Hub.url(f.id,'node',{nodeId:'802'}),f.url]) {
+  for(const url of [Hub.url(f.id,'node',{nodeId:'802',focus:'site'}),f.url]) {
     screen=await f.open(url);
     assert.deepEqual(current().data.siteRecords.map(row=>row.id),[rows[0].id,'7999','7998','7997']);
     await (await screen.$('button.record-more[data-section="site"]')).tap();

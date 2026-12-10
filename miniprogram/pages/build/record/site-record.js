@@ -39,7 +39,7 @@ function findTicket(entries, page, http) {
   const currentAuthorization = authorization(http);
   const nodeId = page.data.node?.id || page.nodeId || '';
   return [...entries.values()].find(ticket => ticket.authorization === currentAuthorization
-    && String(ticket.projectId) === String(page.id) && String(ticket.nodeId) === String(nodeId)
+    && String(ticket.projectId) === String(page.id) && String(ticket.routeNodeId ?? ticket.nodeId) === String(nodeId)
     && (!ticket.page || ticket.page === page));
 }
 
@@ -63,7 +63,7 @@ function authoritativeReadback(ticket, records, projectId) {
   if (ticket.recordId == null || String(ticket.recordId) === '' || String(ticket.projectId) !== String(projectId)) return null;
   const row = records.find(item => String(item.id) === String(ticket.recordId));
   const nodeId = String(row?.nodeId ?? row?.node_id ?? '');
-  return row && nodeId === String(ticket.nodeId) && !row.completion ? row : null;
+  return row && (ticket.anyNode || nodeId === ticket.nodeId) && !row.completion ? row : null;
 }
 
 function authoritativeReceiptRow(ticket, projectId) {
@@ -118,7 +118,7 @@ function visible(page, ticket, http) {
 
 function receiptPageVisible(page, ticket, http) {
   return visible(page, ticket, http) && scope(page, http) && String(page.id) === ticket.projectId
-    && String(page.nodeId || page.data.node?.id) === ticket.nodeId;
+    && String(page.nodeId || page.data.node?.id) === (ticket.routeNodeId ?? ticket.nodeId);
 }
 
 function hide(page, http) {
@@ -156,7 +156,7 @@ function reconcile(page, data, detail, http) {
     const currentScope = scope(page, http);
     if (key && currentScope) {
       ticket = { page, scope: currentScope, authorization: authorization(http), cold: true, slot, key,
-        projectId: String(page.id), nodeId: String(data.node.id), state: 'unknown',
+        projectId: String(page.id), nodeId: String(data.node.id), anyNode: !!data.siteNodeOptional, state: 'unknown',
         error: '上次现场记录还没核对，请先查看原记录' };
       entries.set(currentScope, ticket);
       page.__siteContext = currentScope;
@@ -186,7 +186,7 @@ function reconcile(page, data, detail, http) {
       try { corrections = JSON.parse(receiptRow.corrections ?? '[]'); }
       catch (_) { corrections = Array.isArray(receiptRow.corrections) ? receiptRow.corrections : []; }
       data.siteRecords = [...records, {
-        id: authoritative, node_id: ticket.nodeId,
+        id: authoritative, nodeId: ticket.nodeId,
         note: receiptRow.note || '',
         date: String(receiptRow.occurredAt ?? receiptRow.occurred_at ?? '').slice(0, 10),
         completion: false,
@@ -233,7 +233,7 @@ function reconcile(page, data, detail, http) {
   }
   // A list started before SAVED can miss the exact record even after the receipt has arrived.
   const refreshReceipt = ticket.receiptRefreshGeneration === http.sessionGeneration() && ticket.permitted
-    && String(data.node?.id) === ticket.nodeId && receiptPageVisible(page, ticket, http);
+    && String(data.node?.id) === (ticket.routeNodeId ?? ticket.nodeId) && receiptPageVisible(page, ticket, http);
   if (refreshReceipt) delete ticket.receiptRefreshGeneration;
   lockView(data, ticket, refreshReceipt);
   if (!refreshReceipt && ticket.state === 'unknown') data.error = ticket.error || '现场回执待核对，请使用原记录重试';
@@ -251,12 +251,16 @@ function begin(page, http, api, form, node, writeScope) {
   const key = writeScope || page.__siteContext || scope(page, http), entries = store(http);
   if (!key || page.__disposed || page.__inactive || entries.has(key) || !page.data.own ||
       !page.data.actions.some(action => action.action === 'site')) return;
+  if (!form.date || !String(form.note || '').trim()) return page.fail('请填写记录日期和记录事项');
   try { files(form); } catch (error) { return page.fail(error.message); }
+  const routeNodeId = String(node?.id || page.data.node.id);
   const ticket = {
-    scope: key, projectId: String(page.id), nodeId: String(node?.id || page.data.node.id),
-    slot: receiptSlot(http, page.id, node?.id || page.data.node.id),
+    scope: key, projectId: String(page.id), routeNodeId,
+    nodeId: page.data.siteNodeOptional ? String(form.siteNodeId || '') : routeNodeId,
+    slot: receiptSlot(http, page.id, routeNodeId),
     authorization: authorization(http), page, key: 'eng-site-' + Date.now() + '-' + Math.floor(Math.random() * 1e8),
-    draft: { date: form.date || '', note: form.note || '', file: form.file ? { ...form.file } : null,
+    draft: { date: form.date || '', note: form.note || '', siteNodeId: form.siteNodeId,
+      file: form.file ? { ...form.file } : null,
       files: form.files ? form.files.map(row => ({ ...row })) : [] },
     fields: (page.data.fields || []).map(row => ({ ...row })),
     actions: (page.data.actions || []).map(row => ({ ...row })),
@@ -281,7 +285,7 @@ async function lookupReceipt(ticket, entries, http, api) {
   ticket.page.setData({ busy: true, siteSaveState: 'checking', siteCanRetry: false, siteCanSetAside: false, error: '' });
   let receipt, failed = false, errorCode;
   try {
-    receipt = await api.site.receipt(ticket.projectId, ticket.nodeId, ticket.key);
+    receipt = await api.site.receipt(ticket.projectId, ticket.anyNode ? null : ticket.nodeId, ticket.key);
   } catch (error) {
     failed = true;
     errorCode = Number(error?.code);
@@ -360,7 +364,7 @@ async function send(ticket, entries, http, api) {
     if (ticket.slot && http.writeStorage && readReceiptSlot(http, ticket.slot) !== ticket.key) {
       http.writeStorage(ticket.slot, ticket.key);
     }
-    const receipt = await api.site.create(ticket.projectId, ticket.body.nodeId, ticket.body.note,
+    const receipt = await api.site.create(ticket.projectId, ticket.body.nodeId || null, ticket.body.note,
       ticket.body.fileAssetIds, ticket.body.occurredAt, ticket.key);
     const receiptUncertain = receipt?.uncertain === true || receipt?.data?.uncertain === true;
     const receiptRows = Array.isArray(receipt?.records) ? receipt.records
@@ -444,7 +448,7 @@ async function send(ticket, entries, http, api) {
           const authoritative = String(ticket.recordId || '');
           page.setData({ busy: false, siteSaveState: 'saved', siteCanRetry: false,
             siteRecords: authoritative && !records.some(row => String(row.id) === authoritative) ? [...records, {
-              id: authoritative, node_id: ticket.nodeId, note: ticket.body?.note || '',
+              id: authoritative, nodeId: ticket.nodeId, note: ticket.body?.note || '',
               date: ticket.body?.occurredAt || '', completion: false,
               files: (ticket.body?.fileAssetIds || []).map(assetId => ({ assetId })), corrections: [],
               canCorrect: page.data.own && !page.data.p?.delivery
