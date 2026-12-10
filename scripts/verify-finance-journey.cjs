@@ -938,6 +938,7 @@ test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.L
   assert.equal(data.allocation.shares.reduce((sum,row)=>sum+Number(row.amountCents),0),600000);
   assert.equal(Number(data.funds.openItems.find(row=>row.kind==='DEPOSIT_OUT').remainingCents),70000);
   assert.equal(data.funds.entries.filter(row=>row.kind==='TRANSFER').length,1);
+  t.mock.method(require('../miniprogram/api/auth'),'currentApiPost',()=>({orgType:'store',roleCode:'finance-lead'}));
   if (data.company.allocationSourcesPaged) {
     const { page } = harness(), http = require('../miniprogram/api/http');
     t.mock.method(http, 'sessionGuard', () => () => true);
@@ -959,6 +960,7 @@ test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.L
     assert(page.data.ledgerSplit.rows.some(row => row.basis === '甲工地两天'));
     page.financeEntrySaved('fund-movement',{amount:'250',scope:'company'},{id:data.movement.id});
     await page.viewJourneyResult();
+    assert.ok(page.data.journeyResult.detail,page.data.journeyResult.error);
     assert.equal(page.data.journeyResult.detail.paymentId, data.movement.paymentId);
     assert.equal(page.data.journeyResult.detail.receiptId, data.movement.receiptId);
     assert.equal(page.data.journeyResult.detail.kind, 'TRANSFER');
@@ -968,7 +970,6 @@ test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.L
     assert.equal(repair.after_sale_reference,'WX-17 屋面渗水');assert.equal(repair.amount,'120.00');
     assert.equal(data.archivedBooks.find(b=>b.scope===data.archivedProject.scope).status,'ARCHIVED');
     const {page}=harness(), http=require('../miniprogram/api/http');
-    t.mock.method(require('../miniprogram/api/auth'),'currentApiPost',()=>({orgType:'store',roleCode:'finance-lead'}));
     t.mock.method(http,'sessionGuard',()=>()=>true);
     t.mock.method(http,'get',async url=>{
       assert.ok(url.endsWith('/'+data.movement.id));return data.reversedMovement;

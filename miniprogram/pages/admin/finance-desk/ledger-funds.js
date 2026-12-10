@@ -13,8 +13,9 @@ const labels = {
 };
 
 function canReverse(row) {
+  if (row?.reversalSupported !== true || row.voidedAt) return false;
   const post = require('../../../api/auth').currentApiPost();
-  return row?.reversalSupported === true && !row.voidedAt && post?.orgType === 'store' && post.roleCode === 'finance-lead'
+  return post?.orgType === 'store' && post.roleCode === 'finance-lead'
     && (!Array.isArray(post.permissions) || post.permissions.includes('franchise:fin:payment-void'));
 }
 
