@@ -171,7 +171,7 @@ module.exports=function(page,api){
   cancelRegister.call(this);cancelWorkbench.call(this);
   const origin=this.__entryOrigin,scroll=this.__entryScroll||0;if(this.__entryOptions)this.options={...this.__entryOptions};this.__entryOrigin=null;this.__entryOptions=null;
   this.__declarationFormAlive=null;
-  this.setData({...(origin||{}),journeyResult:null,journeyDeclaration:null,declarationForm:null,bookEntryDetail:null,journeyErrorField:''});
+  this.setData({...(origin||{}),ledgerSpending:false,ledgerCategoryOpen:false,ledgerSplit:null,journeyResult:null,journeyDeclaration:null,declarationForm:null,bookEntryDetail:null,journeyErrorField:''});
   if(this.options?.from==='commission')return require('../../../utils/page-navigation').back({skipLocal:true,fallback:'/pages/admin/commission/index'});
   if(this.options?.payrollRecord)return require('../../../utils/page-navigation').back({skipLocal:true,fallback:'/pages/admin/payroll/index'});
   if(this.options?.fromExpenseReview==='1'||this.options?.fromCashLedger==='1')return require('../../../utils/page-navigation').back({skipLocal:true});
@@ -233,6 +233,12 @@ module.exports=function(page,api){
  page.financeEntrySaved=function(type,form,result){
   if(!this.data.journeyEnabled)return;
   const id=typeof result==='object'&&result?(result.receiptId||result.paymentId||result.refundId||result.id):result;
+  if (type==='payable' && form.initialPayment && id) {
+   this.setData({journeyResult:{title:'应付已登记',amount:V.money(PF.toCents(form.amount)),name:form.name,scopeLabel:form.scopeLabel,
+     continuePayment:{id:String(id),scope:form.scope,amount:form.initialPayment,date:form.date,accountName:form.accountName,
+       transactionNo:form.transactionNo,voucherPath:form.voucherPath,voucherName:form.voucherName}}});
+   return;
+  }
   const labels={receipt:'收款已登记',payment:form.reimbursement?'报销已登记':'付款登记完成',expense:'付款登记完成',refund:'退款登记完成','expense-refund':'退款登记完成',recovery:'归还已登记'};
   if(!labels[type]){this.__entryOrigin=null;this.__entryOptions=null;return;}
   this.setData({journeyDeclaration:null,journeyResult:{title:labels[type],amount:V.money(PF.toCents(form.amount)),name:form.name||form.payableIdLabel||form.receiptIdLabel||form.paymentIdLabel||'',scope:form.scope||'',scopeLabel:form.scopeLabel||'公司收支流水',id:id?String(id):'',key:(type==='receipt'||type==='recovery'?'r-':type==='payment'||type==='expense'?'p-':'f-')+id,employee:form.fundingType==='EMPLOYEE'}});
@@ -278,6 +284,7 @@ module.exports=function(page,api){
  for(const name of ['createFinanceBook','linkFinanceBook','openReceiptAllocation','openFinanceSupplement','recoverEmployee','assignPayableBook','openPayableAdjustment','openRevision']){
   const original=page[name];page[name]=function(e){if(this.data.declarationPending)return;if(this.data.journeyEnabled){if(this.data.wbBusy||this.data.registerBusy||this.data.busy)return;this.rememberEntryOrigin();this.setData({journeyResult:null,journeyDeclaration:null,registerType:'',wbForm:null,bookEntryDetail:null});}const result=original.call(this,e);if(this.data.journeyEnabled){this.syncJourneyForm();wx.pageScrollTo({scrollTop:0,duration:0});}return result;};
  }
+ require('./ledger-ui')(page);
  page.cancelRegister=function(){return this.data.journeyEnabled?this.closeFinanceEntry():cancelRegister.call(this);};
  page.cancelWorkbench=function(){return this.data.journeyEnabled?this.closeFinanceEntry():cancelWorkbench.call(this);};
 };

@@ -1,44 +1,112 @@
 <template name="projectBooks">
- <view class="book-list-heading"><text class="book-page-title">我的账本</text><button class="fin-text" bindtap="createFinanceBook">新建账本</button></view>
- <view class="fin-search book-search"><image src="/assets/search.png" mode="aspectFit"/><input cursor-spacing="24" value="{{keyword}}" bindinput="search" placeholder="搜索项目或账本" maxlength="80"/><button wx:if="{{keyword}}" class="fin-text" bindtap="clear">清空</button></view>
- <view class="book-tabs book-tabs-sticky"><button class="book-tab {{!bookListTab||bookListTab==='all'?'selected':''}}" data-tab="all" bindtap="changeBookListTab"><text class="book-tab-label">全部</text></button><button class="book-tab {{bookListTab==='project'?'selected':''}}" data-tab="project" bindtap="changeBookListTab"><text class="book-tab-label">项目</text></button><button class="book-tab {{bookListTab==='book'?'selected':''}}" data-tab="book" bindtap="changeBookListTab"><text class="book-tab-label">前期客户</text></button><button class="book-tab {{bookListTab==='company'?'selected':''}}" data-tab="company" bindtap="changeBookListTab"><text class="book-tab-label">公司日常</text></button></view>
- <view class="book-tab-body">
- <view class="fin-refresh-status" bindtap="loadFinanceProjects">{{financeProjectLoading?'更新中…':financeProjectError?'更新失败，点此重试':''}}</view>
- <button wx:for="{{financeProjects}}" wx:key="id" class="fin-card book-list-item" data-url="{{item.url}}" bindtap="go"><image class="book-list-icon" src="{{item.kind==='项目账本'?'/assets/house.png':'/assets/book.png'}}" mode="aspectFit"/><view class="book-list-main"><text class="book-list-name">{{item.name}}</text><text wx:if="{{item.name!==item.kind}}" class="book-list-meta">{{item.kind}}</text></view><text wx:if="{{item.statusText}}" class="book-list-state">{{item.statusText}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png"/></button>
- <view wx:if="{{financeProjectReady&&!financeProjects.length&&!financeProjectLoading&&!financeProjectError}}" class="fin-card book-empty">
-  <image src="/assets/book.png" mode="aspectFit"/>
-  <text>{{keyword?'没有匹配的账本':bookListTab==='book'?'暂无待接续的前期客户账本':bookListTab==='project'?'暂无项目账本':bookListTab==='company'?'暂无公司日常账':'暂无账本'}}</text>
-  <button wx:if="{{!keyword&&(!bookListTab||bookListTab==='all'||bookListTab==='book')}}" class="fin-text" bindtap="createFinanceBook">新建账本</button>
- </view>
+ <view class="ledger-ui ledger-list">
+  <view class="book-list-heading">
+   <text class="book-page-title">我的账本</text>
+   <button class="fin-text" bindtap="createFinanceBook">建前期账</button>
+  </view>
+  <view class="fin-search book-search">
+   <image src="/assets/search.png" mode="aspectFit"/>
+   <input cursor-spacing="24" value="{{keyword}}" bindinput="search" placeholder="搜索业主、项目或地点" maxlength="80"/>
+   <button wx:if="{{keyword}}" class="fin-text" bindtap="clear">清空</button>
+  </view>
+  <view class="book-tabs book-tabs-sticky">
+   <button class="book-tab {{!bookListTab||bookListTab==='all'?'selected':''}}" data-tab="all" bindtap="changeBookListTab"><text class="book-tab-label">全部</text></button>
+   <button class="book-tab {{bookListTab==='project'?'selected':''}}" data-tab="project" bindtap="changeBookListTab"><text class="book-tab-label">项目账</text></button>
+   <button class="book-tab {{bookListTab==='book'?'selected':''}}" data-tab="book" bindtap="changeBookListTab"><text class="book-tab-label">前期账</text></button>
+  </view>
+  <view class="book-tab-body">
+   <view wx:if="{{financeProjectLoading||financeProjectError}}" class="fin-refresh-status" bindtap="loadFinanceProjects">{{financeProjectLoading?'更新中…':'更新失败，点此重试'}}</view>
+   <block wx:for="{{financeProjects}}" wx:key="id">
+    <button wx:if="{{item.scope==='company'}}" class="fin-card book-list-item ledger-company-shortcut" data-url="{{item.url}}" bindtap="go">
+     <image class="book-list-icon" src="/assets/book.png" mode="aspectFit"/>
+     <view class="book-list-main"><text class="book-list-name">{{item.name}}</text><text class="book-list-meta">房租、工资与门店开销</text></view>
+     <image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+    </button>
+   </block>
+   <view wx:if="{{financeListedCount}}" class="fin-card ledger-grouped-books">
+    <block wx:for="{{financeProjects}}" wx:key="id">
+     <button wx:if="{{item.scope!=='company'}}" class="book-list-item" data-url="{{item.url}}" bindtap="go">
+      <image class="book-list-icon" src="/assets/house.png" mode="aspectFit"/>
+      <view class="book-list-main"><text class="book-list-name">{{item.name}}</text><text class="book-list-meta">{{item.kind==='项目账本'?'项目账':'前期账'}}</text></view>
+      <text wx:if="{{item.statusText}}" class="book-list-state">{{item.statusText}}</text>
+      <image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+     </button>
+    </block>
+   </view>
+   <view wx:if="{{financeProjectReady&&financeProjectTotal===0&&!financeProjectLoading&&!financeProjectError}}" class="fin-card book-empty">
+    <image src="/assets/book.png" mode="aspectFit"/>
+    <text>{{keyword?'没有匹配的账本':bookListTab==='book'?'暂无前期账':bookListTab==='project'?'暂无项目账':'暂无账本'}}</text>
+    <button wx:if="{{!keyword&&bookListTab==='book'}}" class="fin-text" bindtap="createFinanceBook">建前期账</button>
+   </view>
+  </view>
  </view>
 </template>
 <template name="projectBook">
- <view wx:if="{{!wbForm}}">
-  <view class="book-detail-heading book-title-row"><text class="book-page-title">{{bookName||'项目账本'}}</text><button wx:if="{{canLinkBook}}" class="fin-text" bindtap="linkFinanceBook">关联工程</button></view>
-  <view wx:if="{{!bookResult||bookLoading||bookError}}" class="fin-refresh-status" bindtap="loadBookLedger">{{bookLoading?'更新中…':bookError?'更新失败，点此重试':''}}</view>
+ <view wx:if="{{!wbForm}}" class="ledger-ui ledger-detail">
+  <view class="book-detail-heading ledger-title-row">
+   <view class="ledger-heading"><text class="book-page-title">{{bookName||'项目账本'}}</text><text wx:if="{{bookStatus}}" class="ledger-badge">{{bookStatus}}</text></view>
+   <picker wx:if="{{bookScope==='company'&&bookMonth}}" mode="date" fields="month" value="{{bookMonth}}" bindchange="changeLedgerMonth">
+    <view class="ledger-month zs-select-trigger">{{bookMonthLabel}}</view>
+   </picker>
+   <button wx:elif="{{canLinkBook}}" class="fin-text" bindtap="linkFinanceBook">关联工程</button>
+  </view>
+  <view wx:if="{{bookLoading||bookError}}" class="fin-refresh-status" bindtap="loadBookLedger">{{bookLoading?'更新中…':'更新失败，点此重试'}}</view>
   <block wx:if="{{bookResult}}">
-   <view wx:if="{{bookAccountingUrl}}" class="fin-card book-overview">
-    <view class="book-metrics">
-     <button class="book-metric manager-ledger-metric" data-url="{{bookExpensesUrl+'&unlinked=1'}}" bindtap="go">
-      <text class="book-metric-label">未挂应付</text><text class="book-metric-value">{{bookAccounting.unlinkedText==='—'||!bookAccounting?'—':'¥ '+bookAccounting.unlinkedText}}</text>
-     </button>
-     <button class="book-metric manager-ledger-metric" data-url="{{bookPayablesUrl}}" bindtap="go">
-      <text class="book-metric-label">剩余待付</text><text class="book-metric-value">{{bookAccounting.outstandingText==='—'||!bookAccounting?'—':'¥ '+bookAccounting.outstandingText}}</text>
-     </button>
+   <view class="fin-card ledger-overview">
+    <block wx:if="{{bookScope==='company'&&companyLedger}}">
+     <text class="ledger-total-label">本月日常费用</text>
+     <text class="ledger-total">¥{{companyLedger.cost}}</text>
+     <view class="ledger-metrics ledger-company-metrics">
+      <view wx:for="{{companyLedger.metrics}}" wx:key="label" class="ledger-metric"><text>{{item.label}}</text><text>{{item.value}}</text></view>
+     </view>
+     <text wx:if="{{companyLedger.incomplete}}" class="fin-muted">当前月份明细未读全</text>
+    </block>
+    <block wx:else>
+     <text class="ledger-total-label">{{bookAccountingUrl?'项目累计净收付':'账本累计净收付'}}</text>
+     <text class="ledger-total">¥{{bookNet}}</text>
+     <view class="ledger-metrics">
+      <view class="ledger-metric" wx:for="{{bookSummary}}" wx:key="key">
+       <text>{{item.key==='received'?'累计实收':item.key==='paid'?'累计实付':item.key==='receivable'?'合同待收':'项目待付'}}</text>
+       <text>¥{{item.value}}</text>
+      </view>
+     </view>
+    </block>
+   </view>
+   <view class="book-entry-actions ledger-main-actions">
+    <button wx:if="{{journeyEnabled}}" class="fin-primary" bindtap="openLedgerSpending">记支出</button><button wx:else class="fin-primary" data-type="payment" bindtap="openRegister">登记付款</button>
+    <button class="fin-outline" data-type="receipt" bindtap="openWorkbenchEntry">记收款</button>
+   </view>
+   <view wx:if="{{bookAccountingUrl}}" class="ledger-shortcuts">
+    <button data-url="{{bookCollectionUrl}}" bindtap="go">合同回款</button>
+    <button data-url="{{bookMaterialsUrl}}" bindtap="go">材料采购</button>
+    <button data-url="{{bookExpensesUrl}}" bindtap="go">项目费用</button>
+    <button data-url="{{bookPayablesUrl}}" bindtap="go">应付与付款</button>
+   </view>
+   <button wx:if="{{bookAccountingUrl}}" class="fin-card ledger-accounting" data-url="{{bookAccountingUrl}}" bindtap="go">
+    <view class="ledger-heading-row"><text class="book-page-title">项目核算</text><text class="ledger-badge ledger-badge-warm">{{bookAccounting.state==='CURRENT'?'已确认':'成本待核实'}}</text></view>
+    <view class="ledger-line"><text>有效合同额</text><text>{{bookAccounting.contractText}}</text></view>
+    <view class="ledger-line"><text>已确认成本</text><text>{{bookAccounting.costText&&bookAccounting.costText!=='—'?'¥'+bookAccounting.costText:'—'}}</text></view>
+   </button>
+   <view wx:if="{{journeyEnabled&&bookScope==='company'}}" class="fin-card ledger-queue">
+    <button class="ledger-line" data-tab="employee" bindtap="changeBookFlowTab"><text>待付款</text><view class="ledger-queue-value"><text>¥{{bookSummary[3].value}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
+    <button class="ledger-line" bindtap="openSplitPreview"><text>费用分摊</text><view class="ledger-queue-value"><text>试算</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
+   </view>
+   <view wx:if="{{bookAccountingUrl&&bookFlowTab==='cost'}}" class="fin-card ledger-form-card">
+    <button class="ledger-line" data-url="{{bookExpensesUrl+'&unlinked=1'}}" bindtap="go"><text>未挂应付</text><text>{{bookAccounting.unlinkedText&&bookAccounting.unlinkedText!=='—'?'¥'+bookAccounting.unlinkedText:'—'}}　›</text></button>
+    <button wx:if="{{bookCanRegisterExpense}}" class="ledger-line" data-url="{{bookExpensesUrl+'&focus=expense-register'}}" bindtap="go"><text>登记工程费用</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
+   </view>
+   <view class="fin-card book-transactions ledger-transactions">
+    <view class="book-tabs">
+     <button class="book-tab {{bookFlowTab==='cash'?'selected':''}}" data-tab="cash" bindtap="changeBookFlowTab"><text class="book-tab-label">收支流水</text></button>
+     <button class="book-tab {{bookFlowTab==='cost'?'selected':''}}" data-tab="cost" bindtap="changeBookFlowTab"><text class="book-tab-label">{{bookScope==='company'?'费用明细':'成本明细'}}</text></button>
+     <button class="book-tab {{bookFlowTab==='employee'?'selected':''}}" data-tab="employee" bindtap="changeBookFlowTab"><text class="book-tab-label">往来待结</text></button>
     </view>
-   </view>
-   <view wx:else class="fin-card book-overview book-overview-compact"><view class="book-balance-heading"><text class="book-balance-label">现金结余</text><button class="fin-text" bindtap="showBookCalculation">口径</button></view><view class="book-balance"><text class="book-currency">¥</text><text>{{bookNet}}</text></view><view class="book-metrics"><view wx:for="{{bookSummary}}" wx:key="key" class="book-metric"><text class="book-metric-label">{{item.label}}</text><text class="book-metric-value"><text class="book-currency">¥</text>{{item.value}}</text></view></view><view class="book-cost-total"><text>{{bookScope==='company'?'日常费用':'项目费用'}}</text><text>¥ {{bookCost}}</text></view></view>
-   <view wx:if="{{bookAccountingUrl}}" class="fin-card project-ledger-links">
-    <button class="book-transaction" data-url="{{bookCollectionUrl}}" bindtap="go">工程收款<image class="book-chevron" src="/assets/creation-chevron-muted.png"/></button>
-    <button class="book-transaction" data-url="{{bookExpensesUrl}}" bindtap="go">项目费用<image class="book-chevron" src="/assets/creation-chevron-muted.png"/></button>
-    <button class="book-transaction" data-url="{{bookPayablesUrl}}" bindtap="go">应付与付款<image class="book-chevron" src="/assets/creation-chevron-muted.png"/></button>
-    <button class="book-transaction" data-url="{{bookAccountingUrl}}" bindtap="go">项目成本<image class="book-chevron" src="/assets/creation-chevron-muted.png"/></button>
-   </view>
-   <button wx:if="{{bookAccountingUrl&&bookCanRegisterExpense}}" class="fin-primary project-ledger-register" data-url="{{bookExpensesUrl+'&focus=expense-register'}}" bindtap="go">登记费用</button>
-   <view class="book-entry-actions {{bookScope==='company'||canLinkBook?'book-entry-actions-standalone':''}}"><button class="fin-primary" data-type="receipt" bindtap="openWorkbenchEntry">登记收款</button><button class="fin-outline" data-type="payment" bindtap="openRegister">登记付款</button></view>
-   <view class="fin-card book-transactions book-tab-body"><view class="book-tabs book-tabs-sticky"><button class="book-tab {{bookFlowTab==='cash'?'selected':''}}" data-tab="cash" bindtap="changeBookFlowTab"><text class="book-tab-label">收支流水</text></button><button class="book-tab {{bookFlowTab==='cost'?'selected':''}}" data-tab="cost" bindtap="changeBookFlowTab"><text class="book-tab-label">费用明细</text></button><button class="book-tab {{bookFlowTab==='employee'?'selected':''}}" data-tab="employee" bindtap="changeBookFlowTab"><text class="book-tab-label">员工往来</text></button></view>
-    <text class="book-tab-note">{{bookFlowTab==='cost'?'按费用分类查看应付依据及已确认工程费用。':bookFlowTab==='employee'?'核对员工垫付、报销、退回及待结金额。':'核对实际收付与退款原单。'}}</text>
-    <button wx:if="{{bookFlowTab!=='employee'}}" wx:for="{{bookEntries}}" wx:key="key" class="book-transaction" data-key="{{item.key}}" bindtap="openBookEntry"><view class="book-transaction-main"><text class="book-transaction-name">{{item.name}}</text><text wx:if="{{bookFlowTab==='cost'}}" class="book-transaction-meta">{{item.sourceLabel}} · {{item.label}}</text><text class="book-transaction-meta">{{item.date||(item.type==='PAYABLE'?'':'日期待核')}}<text wx:if="{{item.counterparty}}">{{item.date?' · ':''}}{{item.counterparty}}</text></text></view><view class="book-transaction-right"><text class="book-transaction-amount {{item.tone}}">{{item.sign}}{{item.amount}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png"/></view></button>
+    <block wx:if="{{bookFlowTab==='employee'}}">
+     <button wx:if="{{bookAccountingUrl}}" class="ledger-line" data-url="{{bookPayablesUrl}}" bindtap="go"><text>供应商及班组待付</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
+     <button wx:if="{{bookDepositStage}}" class="ledger-line" data-id="{{bookDepositStage}}" bindtap="openReceiptAllocation"><text>抵扣前期定金</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
+     <button wx:for="{{bookPendingPayables}}" wx:key="id" class="ledger-line" data-id="{{item.id}}" bindtap="payJourneyRow"><text>{{item.name}}</text><text>¥{{item.remainingText}}　›</text></button>
+    </block>
+    <button wx:if="{{bookFlowTab!=='employee'}}" wx:for="{{bookEntries}}" wx:key="key" class="book-transaction" data-key="{{item.key}}" bindtap="openBookEntry"><view class="book-transaction-main"><text class="book-transaction-name">{{item.name}}</text><text wx:if="{{bookFlowTab==='cost'}}" class="book-transaction-meta">{{item.sourceLabel}} · {{item.label}}</text><text class="book-transaction-meta">{{item.date||(item.type==='PAYABLE'?'':'日期待核')}}<text wx:if="{{item.counterparty}}">{{item.date?' · ':''}}{{item.counterparty}}</text></text></view><view class="book-transaction-right"><text class="book-transaction-amount {{item.tone}}">{{item.sign}}¥{{item.amount}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png"/></view></button>
     <view wx:if="{{bookFlowTab==='employee'&&bookEmployeeDetailsMissing&&!bookResult.employeeScopeIncomplete}}" class="book-empty"><text>{{bookEmployeeFactsLoading?'正在读取员工往来…':'员工往来明细暂未读全。'}}</text><button wx:if="{{!bookEmployeeFactsLoading}}" class="fin-text" bindtap="retryBookEmployees" disabled="{{bookLoading}}">重试</button></view>
     <view wx:if="{{bookFlowTab==='employee'&&bookResult.employeeScopeIncomplete}}" class="book-empty"><text>员工往来完整范围暂不可用，已隐藏不完整数据。</text><button class="fin-text" bindtap="loadBookLedger" disabled="{{bookLoading}}">重试</button></view>
     <view wx:if="{{bookFlowTab==='employee'}}" wx:for="{{bookEmployeeRows}}" wx:key="id" class="book-employee-row"><view class="fin-heading"><text class="book-transaction-name">{{item.payer_name}}</text><text class="book-employee-state">{{item.remaining>0?'待报销':item.remaining<0?'待归还':'已结清'}}</text></view><text class="book-transaction-meta">{{item.stage}} · {{item.pay_date}}</text><view class="book-employee-total"><text>{{item.remaining<0?'员工应归还':'待报销'}}</text><text>¥ {{item.remainingText}}</text></view><text class="book-transaction-meta">应报销 ¥{{item.eligibleText}} · 已报销 ¥{{item.paidText}}</text><text wx:if="{{item.recovered_cents>0}}" class="book-transaction-meta">已归还 ¥{{item.recoveredText}}</text><button wx:if="{{item.remaining>0}}" class="fin-outline" data-id="{{item.id}}" bindtap="reimburseEmployee">办理报销</button><button wx:if="{{item.remaining<0}}" class="fin-outline" data-id="{{item.id}}" bindtap="recoverEmployee">登记归还</button><button wx:if="{{journeyEnabled}}" class="fin-text" data-id="{{item.id}}" bindtap="openEmployeeAdvance">垫付明细</button></view>

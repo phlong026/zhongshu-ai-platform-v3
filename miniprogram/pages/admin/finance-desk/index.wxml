@@ -24,15 +24,19 @@
  <block wx:elif="{{view==='profile'&&ready}}"><template is="profile" data="{{loggedIn,name,identityOrganization,identityRole,learningAvailable,learningLoading,learningError,courseId,profileLoading,profileError,avatar,unread,announcementTitle,progress,courseImage,courseTitle,entries,showStoreServices,showAdminMap,showStoreMap,ownerProfile,managementEntries,nested:true}}"/></block>
  <block wx:elif="{{view==='desk'&&ready}}"><template is="financeHome" data="{{desk:deskHome,platformFinance:platformFinance,platformTodos:platformTodos,financeRefreshing:financeRefreshing}}"/></block>
  <block wx:else>
- <brand-header id="finance-page-header" wx:if="{{journeyDeclaration||journeyEnabled&&(wbForm||registerType||journeyResult||designReceiptForm)}}" action account-font title="{{journeyResult?'登记结果':journeyDeclaration?'核实业主到账':designReceiptForm?'核实设计款到账':wbForm?journeyEntryTitles[wbForm.type]:registerType==='payment'&&registerForm.reimbursement?'办理报销':journeyEntryTitles[registerType]}}" return-label="{{journeyReturnLabel||'返回上一页'}}" busy="{{wbBusy||registerBusy||revisionBusy||designReceiptBusy||busy||declarationPending}}" bind:return="returnFinanceEntry"/>
+ <brand-header wx:if="{{journeyEnabled&&(ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" branded fixed divider account-font title="{{ledgerSplit?'费用分摊':ledgerCategoryOpen?'选择类目':wbForm.type==='allocation'?'前期账接续':'记支出'}}"/>
+ <brand-header id="finance-page-header" wx:elif="{{journeyDeclaration||journeyEnabled&&(wbForm||registerType||journeyResult||designReceiptForm)}}" action account-font title="{{journeyResult?'登记结果':journeyDeclaration?'核实业主到账':designReceiptForm?'核实设计款到账':wbForm?journeyEntryTitles[wbForm.type]:registerType==='payment'&&registerForm.reimbursement?'办理报销':journeyEntryTitles[registerType]}}" return-label="{{journeyReturnLabel||'返回上一页'}}" busy="{{wbBusy||registerBusy||revisionBusy||designReceiptBusy||busy||declarationPending}}" bind:return="returnFinanceEntry"/>
  <brand-header wx:elif="{{projectLedgerReadOnly||sourceReturn}}" back hide-home title="{{title}}"/>
  <brand-header id="finance-page-header" wx:else branded fixed divider account-font title="{{title||'财务工作台'}}"/>
  <view class="fin-content">
+ <button wx:if="{{journeyEnabled&&(ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" class="ledger-form-back" bindtap="returnLedgerSubpage" disabled="{{wbBusy||registerBusy||paymentPending}}">
+  <image src="/assets/creation-back.png" mode="aspectFit"/>{{ledgerSplit?'公司日常账':ledgerCategoryOpen?'返回记支出':wbForm.type==='allocation'?journeyReturnLabel:'返回账本'}}
+ </button>
  <block wx:if="{{ready}}">
  <template wx:if="{{refundVoidable&&!registerType&&!wbForm&&!bookEntryDetail&&!journeyResult&&!journeyDeclaration&&!designReceiptForm}}" is="refundCorrectionQueue" data="{{items:platformFinance.refundCorrections}}"/>
  <block wx:if="{{(journeyEnabled||journeyDeclaration)&&!designReceiptForm}}"><include src="./journey.wxml"/></block><block wx:else>
-  <template wx:if="{{platformApiMode&&!projectLedgerReadOnly}}" is="workbench" data="{{view,registerType,bookScope,canLinkBook,bookLoading,bookError,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookEmployeeDetailsMissing,bookEmployeeFactsLoading,bookName,bookNet,bookCost,bookAccounting,bookCanRegisterExpense,bookAccountingUrl,bookFlowTab,bookEntryDetail,bookCollectionUrl,bookExpensesUrl,bookPayablesUrl,workbenchError,reimbursementRows,wbForm,wbBusy,paymentPending,wbError,expenseReview,workbenchBooks,collectionDeclarations,financialStages,allocationReceipts,allocationReceiptsLoading,allocationReceiptsError,allocationReceiptHint,workbenchStaff}}"/>
-  <template wx:if="{{platformApiMode&&view==='projects'&&!wbForm}}" is="projectBooks" data="{{keyword,bookListTab,financeProjects,financeProjectLoading,financeProjectReady,financeProjectError}}"/>
+  <template wx:if="{{platformApiMode&&!projectLedgerReadOnly}}" is="workbench" data="{{view,registerType,bookScope,canLinkBook,bookLoading,bookError,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookEmployeeDetailsMissing,bookEmployeeFactsLoading,bookName,bookNet,bookCost,bookAccounting,bookCanRegisterExpense,bookAccountingUrl,bookFlowTab,bookEntryDetail,bookCollectionUrl,bookExpensesUrl,bookPayablesUrl,bookMaterialsUrl,bookStatus,workbenchError,reimbursementRows,wbForm,wbBusy,paymentPending,wbError,expenseReview,workbenchBooks,collectionDeclarations,financialStages,allocationReceipts,allocationReceiptsLoading,allocationReceiptsError,allocationReceiptHint,workbenchStaff}}"/>
+  <template wx:if="{{platformApiMode&&view==='projects'&&!wbForm}}" is="projectBooks" data="{{keyword,bookListTab,financeProjects,financeProjectLoading,financeProjectReady,financeProjectError,financeListedCount,financeProjectTotal}}"/>
   <view wx:if="{{platformApiMode&&view==='flows'&&!registerType&&!wbForm&&!designReceiptForm}}" class="fin-card">
    <view class="fin-heading"><text class="fin-title">设计费 · 门店付款 / 平台核收</text><button class="fin-text" bindtap="loadDesignFees">{{designFeeStatus==='loading'?'更新中…':designFeeError?'更新失败，重试':'刷新'}}</button></view>
    <text class="fin-muted">按原委托版本和期次登记线下实付，不发起转账。</text>
@@ -158,5 +162,5 @@
  <view wx:else class="fin-card"><text class="fin-error">{{error||'正在读取本组织财务数据'}}</text><button class="fin-primary" bindtap="home">返回本人工作台</button></view>
  </view>
  </block>
- <workspace-nav wx:if="{{!financeKeyboardOpen}}" id="finance-desk-nav" active-index="{{view==='profile'?4:view==='desk'||view==='tasks'?16:17}}" nested/>
+ <workspace-nav wx:if="{{!financeKeyboardOpen&&!(journeyEnabled&&(ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation'))}}" id="finance-desk-nav" active-index="{{view==='profile'?4:view==='desk'||view==='tasks'?16:17}}" nested/>
 </view>

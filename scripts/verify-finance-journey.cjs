@@ -800,3 +800,31 @@ test('付款撤销与登记、更正的忙状态双向互斥，打开和确认�
   assert.equal(second.writes.length,0,field);assert.equal(second.page.data[field],true,field);
  }
 });
+
+test('公司账月份筛选以账本原单计算并标示不完整金额', () => {
+  const { monthPatch } = require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+  const rows = [
+    { id:'1', type:'PAYABLE', date:'2026-12-01', amount_cents:300000, status:'进行中' },
+    { id:'2', type:'PAYMENT', date:'2026-12-04', amount_cents:100000 },
+    { id:'3', type:'PAYMENT', date:'2026-11-30', amount_cents:200000 },
+  ];
+  const current = monthPatch('company', rows, 'cash', '2026-12', false);
+  assert.deepEqual(current.bookEntries.map(row=>row.id), ['2']);
+  assert.equal(current.companyLedger.cost, '3,000.00');
+  assert.deepEqual(current.companyLedger.metrics.map(row=>row.value), ['¥0.00', '¥1,000.00', '−¥1,000.00']);
+  assert.equal(monthPatch('company', rows, 'cash', '2026-12', true).companyLedger.cost, '—');
+});
+
+test('跨工地费用试算守住原单金额，不能填入超额分摊', () => {
+  const { splitState } = require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+  const projects = [{ scope:'project:1', name:'甲' }, { scope:'project:2', name:'乙' }];
+  const draft = { source:{ amount_cents:600000 }, projects, mode:'amount',
+    rows:[{ ...projects[0], value:'4000' }, { ...projects[1], value:'2000' }] };
+  const result = splitState(draft);
+  assert.equal(result.valid, true);
+  assert.equal(result.assigned, '6,000.00');
+  assert.equal(result.retained, '0.00');
+  assert.deepEqual(result.available, []);
+  assert.equal(splitState({ ...draft, rows:[{ ...projects[0],value:'6000.01' }] }).valid, false);
+  assert.equal(splitState({ ...draft, mode:'percent', rows:[{ ...projects[0],value:'100.01' }] }).valid, false);
+});

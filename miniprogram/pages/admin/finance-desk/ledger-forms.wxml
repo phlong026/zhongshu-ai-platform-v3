@@ -1,0 +1,136 @@
+<import src="./expense-review.wxml"/>
+<wxs src="./picker.wxs" module="fp"/>
+<view wx:if="{{ledgerCategoryOpen}}" class="ledger-ui ledger-subpage {{financeKeyboardOpen?'ledger-editing':''}}">
+ <text class="ledger-current">当前账本　{{wbForm.scopeLabel}}</text>
+ <view class="fin-search ledger-category-search">
+  <image src="/assets/search.png" mode="aspectFit"/>
+  <input placeholder="搜索类目" maxlength="30" value="{{ledgerCategoryQuery}}" bindinput="searchLedgerCategory"/>
+ </view>
+ <view wx:if="{{ledgerCategories.length}}" class="fin-card ledger-form-card">
+  <view class="ledger-heading-row"><text class="ledger-section-title">{{wbForm.scope==='company'?'经营费用':'项目费用'}}</text></view>
+  <view class="ledger-pills">
+   <button wx:for="{{ledgerCategories}}" wx:key="*this" class="{{ledgerCategoryDraft===item?'selected':''}}" data-value="{{item}}" bindtap="chooseLedgerCategory">{{item}}</button>
+  </view>
+ </view>
+ <view wx:if="{{ledgerTransfers.length}}" class="fin-card ledger-form-card">
+  <view class="ledger-heading-row"><text class="ledger-section-title">资金往来</text></view>
+  <text class="ledger-support">单独跟踪收付和余额</text>
+  <view class="ledger-pills">
+   <button wx:for="{{ledgerTransfers}}" wx:key="*this" data-value="{{item}}" bindtap="explainLedgerTransfer">{{item}}</button>
+  </view>
+ </view>
+ <text wx:if="{{!ledgerCategories.length&&!ledgerTransfers.length}}" class="ledger-support">没有匹配的类目</text>
+ <view class="ledger-submit"><button class="fin-primary" disabled="{{!ledgerCategoryDraft}}" bindtap="saveLedgerCategory">确认选择</button></view>
+</view>
+<view wx:elif="{{ledgerSplit}}" class="ledger-ui ledger-subpage ledger-split {{financeKeyboardOpen?'ledger-editing':''}}">
+ <view class="fin-card ledger-form-card">
+  <view class="ledger-heading-row"><text class="ledger-section-title">{{ledgerSplit.source.name||'选择费用原单'}}</text></view>
+  <picker range="{{ledgerSplit.sources}}" range-key="label" value="{{fp.index(ledgerSplit.sources,ledgerSplit.source.id,'id')}}" disabled="{{!ledgerSplit.sources.length}}" bindchange="chooseSplitSource">
+   <view class="ledger-line zs-select-trigger"><text>{{ledgerSplit.source.date||(ledgerSplit.sources.length?'请选择费用原单':'当前月份没有费用原单')}}</text></view>
+  </picker>
+  <view class="ledger-line"><text>可分摊金额</text><text class="ledger-section-title">{{ledgerSplit.source?'¥'+ledgerSplit.source.amount:'—'}}</text></view>
+ </view>
+ <view class="ledger-dual">
+  <button class="{{ledgerSplit.mode==='amount'?'fin-primary':'fin-outline'}}" data-mode="amount" bindtap="changeSplitMode">按金额</button>
+  <button class="{{ledgerSplit.mode==='percent'?'fin-primary':'fin-outline'}}" data-mode="percent" bindtap="changeSplitMode">按比例</button>
+ </view>
+ <view class="fin-card ledger-form-card">
+  <view class="ledger-heading-row">
+   <text class="ledger-section-title">受益项目</text>
+   <picker range="{{ledgerSplit.available}}" range-key="name" value="{{0}}" disabled="{{!ledgerSplit.available.length}}" bindchange="addSplitProject"><view class="fin-text zs-select-trigger">＋ 添加项目</view></picker>
+  </view>
+  <view wx:for="{{ledgerSplit.rows}}" wx:key="scope" class="ledger-line">
+   <view class="ledger-split-project"><text>{{item.name}}</text><input class="ledger-basis" placeholder="分摊依据（选填）" maxlength="40" value="{{item.basis}}" data-index="{{index}}" data-field="basis" bindinput="editSplitValue"/></view>
+   <input class="ledger-inline-input" type="digit" maxlength="13" placeholder="{{ledgerSplit.mode==='amount'?'填金额（元）':'填比例（%）'}}" value="{{item.value}}" data-index="{{index}}" bindinput="editSplitValue"/>
+   <button class="fin-text" data-index="{{index}}" bindtap="removeSplitProject">移除</button>
+  </view>
+ </view>
+ <view class="fin-card ledger-form-card">
+  <view class="ledger-line"><text>分摊合计</text><text>¥{{ledgerSplit.assigned}}</text></view>
+  <view class="ledger-line"><text>公司留存</text><text>¥{{ledgerSplit.retained}}</text></view>
+ </view>
+ <text class="ledger-support">分摊试算。保存项目成本需配套分摊接口。</text>
+ <view class="ledger-submit"><button class="fin-primary" disabled="{{!ledgerSplit.valid}}" bindtap="showSplitPreview">查看分摊结果</button></view>
+</view>
+<view wx:elif="{{ledgerSpending}}" class="ledger-ui ledger-subpage {{financeKeyboardOpen?'ledger-editing':''}}">
+ <view class="book-tabs ledger-tabs">
+  <button class="book-tab {{wbForm?'selected':''}}" data-tab="direct" bindtap="changeLedgerSpending" disabled="{{wbBusy||registerBusy||paymentPending}}"><text class="book-tab-label">直接记一笔</text></button>
+  <button class="book-tab {{registerType?'selected':''}}" data-tab="existing" bindtap="changeLedgerSpending" disabled="{{wbBusy||registerBusy||paymentPending}}"><text class="book-tab-label">付已有单</text></button>
+ </view>
+ <text class="ledger-current">当前账本　{{bookName}}</text>
+ <view wx:if="{{wbForm}}" class="fin-card ledger-form-card">
+  <view id="jf-name" class="ledger-line"><text>付款事项</text><input value="{{wbForm.name}}" data-field="name" bindinput="wbInput" maxlength="120" placeholder="填写事项" disabled="{{paymentPending||wbBusy}}"/></view>
+  <view id="jf-counterparty" class="ledger-line"><text>收款方</text><input value="{{wbForm.counterparty}}" data-field="counterparty" bindinput="wbInput" maxlength="120" placeholder="填写收款方" disabled="{{paymentPending||wbBusy}}"/></view>
+  <button class="ledger-line" bindtap="openLedgerCategory" disabled="{{paymentPending||wbBusy}}"><text>费用类目</text><text>{{wbForm.category}}　›</text></button>
+  <view id="jf-amount" class="ledger-line"><text>发生金额</text><view class="ledger-number"><input type="digit" value="{{wbForm.amount}}" aria-label="发生金额（元）" data-field="amount" bindinput="ledgerExpenseInput" placeholder="0.00" disabled="{{paymentPending||wbBusy}}"/></view></view>
+  <view class="ledger-line"><text>付款情况</text><view class="ledger-choice">
+   <button wx:for="{{ledgerStatuses}}" wx:key="id" class="{{ledgerSpendStatus===item.id?'selected':''}}" data-value="{{item.id}}" bindtap="selectLedgerSpendStatus" disabled="{{paymentPending||wbBusy}}">{{item.label}}</button>
+  </view></view>
+  <block wx:if="{{ledgerSpendStatus==='partial'}}">
+   <view id="jf-partial" class="ledger-line"><text>本次实付</text><view class="ledger-number"><input type="digit" value="{{wbForm.initialPayment}}" aria-label="本次实付（元）" data-field="initialPayment" bindinput="ledgerExpenseInput" placeholder="0.00" disabled="{{paymentPending||wbBusy}}"/></view></view>
+   <view class="ledger-line ledger-emphasis"><text>剩余待付</text><text>{{ledgerRemaining}}</text></view>
+  </block>
+  <view wx:if="{{ledgerSpendStatus!=='due'}}" id="jf-account" class="ledger-line"><text>付款账户</text>
+   <picker range="{{journeyAccounts}}" value="{{fp.index(journeyAccounts,wbForm.accountName)}}" data-field="account" bindchange="journeyPick" disabled="{{paymentPending||wbBusy}}"><view class="zs-select-trigger">{{wbForm.accountName||'选择账户'}}</view></picker>
+  </view>
+  <view id="jf-date" class="ledger-line"><text>{{ledgerSpendStatus==='due'?'发生日期':'实际日期'}}</text><picker mode="date" value="{{wbForm.date}}" data-field="date" bindchange="wbInput" disabled="{{paymentPending||wbBusy}}"><view class="zs-select-trigger">{{wbForm.date}}</view></picker></view>
+  <button class="ledger-voucher" bindtap="wbVoucher" disabled="{{paymentPending||wbBusy}}"><image src="/assets/creation-upload.png" mode="aspectFit"/><text>{{wbForm.voucherName||'添加凭据（选填）'}}</text></button>
+  <include src="./ledger-payment-more.wxml"/>
+ </view>
+ <block wx:else>
+  <view class="fin-card ledger-form-card">
+   <view class="ledger-line ledger-required">待付款事项</view>
+   <picker id="jf-source" range="{{journeyPaymentOptions}}" range-key="label" value="{{fp.index(journeyPaymentOptions,registerForm.payableId,'id')}}" bindchange="journeyChoosePayable" disabled="{{!journeyPaymentOptions.length||registerBusy||paymentPending}}">
+    <view class="ledger-line zs-select-trigger"><text>{{registerForm.payableIdLabel||(journeyPaymentOptions.length?'选择待付款事项':'暂无待付款事项')}}</text></view>
+   </picker>
+   <block wx:if="{{journeyPayment}}">
+    <view class="ledger-line"><text>收款方</text><text>{{journeyPayment.counterparty||'—'}}</text></view>
+    <view class="ledger-metrics ledger-company-metrics">
+     <view class="ledger-metric"><text>应付总额</text><text>¥{{journeyPayment.totalText}}</text></view>
+     <view class="ledger-metric"><text>已付</text><text>¥{{journeyPayment.paidText}}</text></view>
+     <view class="ledger-metric"><text>未付</text><text>¥{{journeyPayment.remainingText}}</text></view>
+    </view>
+   </block>
+  </view>
+  <view wx:if="{{journeyPayment}}" class="fin-card ledger-form-card">
+   <view id="jf-amount" class="ledger-line"><text>本次付款</text><view class="ledger-number ledger-number-bordered"><input type="digit" value="{{registerForm.amount}}" aria-label="本次付款（元）" data-field="amount" bindinput="ledgerPaymentInput" disabled="{{registerBusy||paymentPending}}"/></view></view>
+   <view class="ledger-line ledger-emphasis"><text>本次付款后待付</text><text>{{ledgerRemaining}}</text></view>
+   <view id="jf-account" class="ledger-line"><text>付款账户</text>
+    <picker range="{{journeyAccounts}}" value="{{fp.index(journeyAccounts,registerForm.accountName)}}" data-field="account" bindchange="journeyPick" disabled="{{registerBusy||paymentPending}}"><view class="zs-select-trigger">{{registerForm.accountName||'选择账户'}}</view></picker>
+   </view>
+   <view id="jf-date" class="ledger-line"><text>实际日期</text><picker mode="date" value="{{registerForm.payDate}}" data-field="payDate" bindchange="registerInput" disabled="{{registerBusy||paymentPending}}"><view class="zs-select-trigger">{{registerForm.payDate}}</view></picker></view>
+   <button class="ledger-voucher" data-field="voucher" bindtap="registerUpload" disabled="{{registerBusy||paymentPending}}"><image src="/assets/creation-upload.png" mode="aspectFit"/><text>{{registerForm.voucherName||'添加凭据（选填）'}}</text></button>
+   <include src="./ledger-payment-more.wxml"/>
+  </view>
+ </block>
+ <template wx:if="{{wbForm}}" is="expenseReview" data="{{expenseReview,wbBusy,paymentPending}}"/>
+ <text wx:if="{{wbError||registerError}}" class="journey-error">{{wbError||registerError}}</text>
+ <view class="ledger-submit">
+  <button wx:if="{{wbForm}}" class="fin-primary" bindtap="submitLedgerExpense" loading="{{wbBusy||registerBusy}}" disabled="{{wbBusy||registerBusy||paymentPending}}">{{ledgerSpendStatus==='partial'?'登记应付并继续付款':ledgerSpendStatus==='due'?'确认登记欠款':'确认登记'}}</button>
+  <button wx:else class="fin-primary" bindtap="submitJourneyRegister" loading="{{registerBusy}}" disabled="{{!journeyPayment||registerBusy||paymentPending}}">确认登记付款</button>
+ </view>
+</view>
+<view wx:elif="{{wbForm.type==='allocation'}}" class="ledger-ui ledger-subpage">
+ <view class="ledger-heading-row"><text class="ledger-section-title">{{ledgerDeposit.project||wbForm.stageLabel}}</text><text wx:if="{{ledgerDeposit.project}}" class="ledger-badge">已关联工程</text></view>
+ <view class="fin-card ledger-form-card">
+  <view class="ledger-heading-row"><text class="ledger-section-title">原收款</text></view>
+  <picker wx:if="{{allocationReceipts.length}}" range="{{allocationReceipts}}" range-key="label" value="{{fp.index(allocationReceipts,wbForm.receiptId,'id')}}" data-field="receiptId" bindchange="pickLedgerDeposit" disabled="{{wbBusy||paymentPending}}">
+   <view class="ledger-line zs-select-trigger"><text>{{ledgerDeposit.name||'选择原收款'}}</text></view>
+  </picker>
+  <text wx:else class="ledger-support">{{allocationReceiptsLoading?'正在核对原收款…':allocationReceiptsError||allocationReceiptHint||'暂无可抵扣的原收款'}}</text>
+  <button wx:if="{{allocationReceiptsError}}" class="fin-text" bindtap="loadAllocationCandidates">重试</button>
+  <text wx:if="{{ledgerDeposit.name}}" class="ledger-total">{{ledgerDeposit.amount}}</text>
+  <view wx:if="{{ledgerDeposit.date}}" class="ledger-line"><text>实收日期　{{ledgerDeposit.date}}</text><button class="fin-text" bindtap="viewLedgerDeposit">查看原收款 ›</button></view>
+ </view>
+ <view class="fin-card ledger-form-card">
+  <view class="ledger-heading-row"><text class="ledger-section-title">抵扣{{wbForm.stageLabel}}</text></view>
+  <view wx:if="{{ledgerDeposit.project}}" class="ledger-line"><text>关联工程</text><text>{{ledgerDeposit.project}}</text></view>
+  <view class="ledger-line"><text>抵扣期次</text><text>{{wbForm.stageLabel}}</text></view>
+  <view class="ledger-line"><text>当前待收</text><text>¥{{wbForm.stageRemainingText}}</text></view>
+  <view class="ledger-line"><text>本次抵扣</text><text>{{ledgerDeposit.amount||'—'}}</text></view>
+  <view class="ledger-line ledger-emphasis"><text>抵扣后待收</text><text>{{ledgerDeposit.remaining||'—'}}</text></view>
+ </view>
+ <text class="ledger-support">沿用原收款记录。</text>
+ <text wx:if="{{wbError}}" class="journey-error">{{wbError}}</text>
+ <view class="ledger-submit"><button class="fin-primary" bindtap="submitWorkbench" loading="{{wbBusy}}" disabled="{{!wbForm.receiptId||wbBusy||paymentPending}}">确认抵扣</button></view>
+</view>
