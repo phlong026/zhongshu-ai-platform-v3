@@ -228,7 +228,8 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   assert.equal(materials.data.plans[0].id, planId);
   assert.deepEqual(materials.data.plans[0].lines.map(row => [row.id, row.supplyId, row.payableId]),
     [[materialId, supplyId, payableId]]);
-  const funds = await follow(materials.data.links[3].url);
+  assert.equal(await control('.material-payment-link'),null);
+  const funds = await open(materials.data.links[3].url);
   const originalPeriod = page => page.data.installments.find(row => row.stageId === retentionId);
   assert.equal(funds.data.materialSummary.payableText, '¥ 4');
   const period = await follow(originalPeriod(funds).detailUrl);

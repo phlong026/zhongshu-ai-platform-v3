@@ -152,7 +152,7 @@ async function main() {
     assert.equal((await preparation.data('form')).nodes[0].end,'2026-12-12');
 
     if(phase==='after') {
-      const selectors={progress:'.eng-section',funds:'.material-payment-link',documents:'.eng-section',closure:'.eng-section'};
+      const selectors={progress:'.eng-section',funds:'.material-empty-card,.material-stats',documents:'.eng-section',closure:'.eng-section'};
       const entries=[{key:'progress',label:'施工进度与现场',url:hub.progressUrl},...hub.entries.filter(entry=>entry.url)];
       for(const entry of entries) {
         const target=new URL(entry.url,'http://localhost').searchParams.get('view');
