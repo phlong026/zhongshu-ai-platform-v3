@@ -1,5 +1,25 @@
 const P = require('../../../utils/platform-engineering');
 
+// In-memory only: do not persist notes or uploaded assets. Hold the exact command, not a content fingerprint.
+let materialScope={identity:'',pending:new Map()};
+function materialTickets(identity){
+ if(materialScope.identity!==identity)materialScope={identity,pending:new Map()};
+ return materialScope.pending;
+}
+function materialTicketKey(project,node){return String(project)+':'+String(node);}
+function projectMaterialTickets(scope,project){
+ return [...materialTickets(scope).values()].filter(ticket=>ticket.project===String(project));
+}
+function clearMaterialTickets(scope,project){
+ const tickets=materialTickets(scope);
+ for(const ticket of projectMaterialTickets(scope,project))tickets.delete(materialTicketKey(project,ticket.body.nodeId));
+}
+function materialTemporary(error){
+ const codes=[Number(error?.statusCode),Number(error?.code)];
+ return !error?.postInvalid&&!codes.some(code=>[401,403,404].includes(code))
+   &&(codes.some(code=>code===-1||code===429||code>=500&&code<600)||!!error?.retryable);
+}
+
 const MATERIAL_STATES = [['pending','待到货'], ['confirm','待确认'], ['received','已到货']];
 
 function materialBuckets(counts = {}) {
@@ -33,7 +53,7 @@ async function followup(projectId, form, key) {
   return P.api.materials.followup(projectId, form.planId, form.promiseDate || null, note, key);
 }
 
-async function submitPlan(projectId, form, node, key, alive) {
+async function submitPlan(projectId, form, node, key, alive, send = P.api.materials.submit) {
   const body = P.materialPlanPayload(form, node);
   if (!body.nodeId || !body.due || !body.lines.length) throw Error('请选择施工节点和需到场日期，并填写材料清单');
   if (body.lines.some(line => !line.unit || !Number.isFinite(line.quantity) || line.quantity <= 0)) {
@@ -45,7 +65,7 @@ async function submitPlan(projectId, form, node, key, alive) {
     if (!alive()) return;
   }
   if (photos.size) body.photoAssetIds = [...photos];
-  return P.api.materials.submit(projectId, body, key);
+  return send(projectId, body, key);
 }
 
 function materialTermsMissingText(missing) {
@@ -118,4 +138,4 @@ function expected(raw) {
   }
   return value;
 }
-module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine, materialBuckets, materialPlanBuckets, followup, submitPlan };
+module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine, materialBuckets, materialPlanBuckets, followup, submitPlan, materialTickets, materialTicketKey, projectMaterialTickets, clearMaterialTickets, materialTemporary };
