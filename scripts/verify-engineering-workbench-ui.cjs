@@ -849,6 +849,10 @@ test('门店任职的地图权限投影为空，材料底栏和项目入口沿�
   const original = wx.request, reads = [];
   wx.request = options => {
     const url = new URL(options.url).pathname.replace('/admin-api','');
+    if (url === '/franchise/engineering/projects/contract-filing') {
+      reads.push([url,options.method,options.header['X-Post-Id']]);
+      return setImmediate(() => options.success({statusCode:200,data:{code:403,msg:'无工程写授权'}}));
+    }
     let data;
     if (url === '/franchise/engineering/projects') data = [project];
     else if (url === '/franchise/engineering/'+project.id) data = project;
@@ -900,6 +904,7 @@ test('门店任职的地图权限投影为空，材料底栏和项目入口沿�
   assert.deepEqual(current().data.materialTabs.map(row=>row.count),[1,0,0]);
   await (await (await h.runtime.currentPage()).$('.material-supply')).tap();
   await assertOriginal();
+  assert.ok(reads.some(([url])=>url.endsWith('/projects/contract-filing')),'工程岗位只有读取授权时必须由服务端明确拒绝写权限');
   assert.ok(reads.every(([,method,postId])=>method==='GET'&&postId===post.postId));
   assert.deepEqual(h.writes,[]);
 });

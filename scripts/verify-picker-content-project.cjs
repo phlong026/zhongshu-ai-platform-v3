@@ -43,7 +43,7 @@ const pickerTags = scopedWxml.flatMap(filesIn).flatMap(file =>
   [...read(file).matchAll(/<picker\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map(match => ({ file, tag: match[0] }))
 );
 
-assert.strictEqual(pickerTags.length, 45, '项目办理范围内的 picker 数量变化后须重新核对');
+assert.strictEqual(pickerTags.length, 47, '项目办理范围内的 picker 数量变化后须重新核对');
 for (const { file, tag } of pickerTags) {
   if (!/mode="date"/.test(tag)) {
     assert(/\bvalue=/.test(tag), `${file} 的选项 picker 必须绑定真实当前索引：${tag}`);
@@ -63,6 +63,8 @@ for (const value of ['delayOwnerIndex', 'supplyIndex', 'qualityIndex', 'purposeI
   assert(recordWxml.includes(binding) || recordFieldsWxml.includes(binding), `工程记录选择器缺少 ${value}`);
 }
 const nodeWxml = read('miniprogram/pages/build/record/node-record.wxml');
+assert(/range="{{siteNodeOptions}}"\s+range-key="label"\s+value="{{siteNodeIndex}}"\s+bindchange="pickSiteNode"/.test(nodeWxml),
+  '现场记录关联节点须绑定当前选项');
 assert(/mode="date"\s+value="{{form\.date}}"\s+data-key="date"\s+bindchange="input"/.test(nodeWxml),
   '登记验收使用独立实际完成日期');
 assert(/mode="date"\s+value="{{form\.nodeStartDate}}"\s+data-key="nodeStartDate"/.test(nodeWxml),

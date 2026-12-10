@@ -36,7 +36,7 @@ async function fixture() {
     name: '合成前置节点 ' + id, status: 'DONE', completedAt: '2026-12-04' }));
   const priorRecords = ['327', '328', '329'].map(id => ({ id, node_id: nodeId, note: '合成历史记录 ' + id,
     occurred_at: Date.parse('2026-12-04T08:00:00+08:00'), file_asset_ids: '[]', completion: false }));
-  const node = { id: nodeId, nodeIndex: 4, name: '合成验收节点', status: 'IN_PROGRESS' };
+  const node = { id: nodeId, nodeIndex: 4, name: '合成验收节点', status: 'IN_PROGRESS', startDate: '2026-12-04', endDate: '2026-12-08' };
   const detail = { id: projectId, customerId, saleContractId: contractId, customer: '合成客户', name: '合成主工程',
     managerUserId: engineer.userId, assignedEngineerUserId: engineer.userId,
     actualStartAt: '2026-12-01', status: 'IN_PROGRESS', handoverMode: 'CUSTOMER_DIRECT',
@@ -173,10 +173,11 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
     assert.deepEqual([page.data.p.id, page.data.node.id], [projectId, nodeId], entry);
     assert.ok(await control('.node-site-records'), entry + '显示现场记录区');
     await tap('button.record-more[data-section="site"]');
+    await tap('button.site-record-summary[data-id="' + recordId + '"]');
     const section = await control('.node-site-records');
     const visibleText = await section.text();
     assert.ok(visibleText.includes(today) && visibleText.includes(siteNote), entry + '显示原记录日期和正文');
-    const edit = await control('.node-site-records button[data-id="' + recordId + '"]');
+    const edit = await control('.node-site-records button[bindtap="pickSite"][data-id="' + recordId + '"]');
     if (archived) assert.equal(edit, null, entry + '隐藏原记录更正入口');
     else assert.equal(await edit?.text(), '更正', entry + '更正按钮指向原记录');
     const original = page.data.siteRecords.filter(row => row.note === siteNote);
@@ -216,7 +217,11 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   assert.ok(progressNode);
   if (progress.data.planHasMore) await tap('button.record-more[data-section="plan"]');
   await tap('button.schedule-summary[data-id="' + progressNode.id + '"]');
-  await tapRouteButton('plan-node-record', progressNode.url, '查看施工节点');
+  const nodeRecord = await tapRouteButton('plan-node-record', progressNode.url, '查看节点记录');
+  assert.equal(nodeRecord.data.node.id, nodeId);
+  assert.equal(await (await control('.node-plan-dates')).text(), '计划 2026-12-04 至 2026-12-08');
+  assert.ok(await control('button[data-section="inspection"][data-url="' + nodeRecord.data.nodeRecordUrl + '&focus=inspection"]'));
+  assert.ok(await control('.node-rectify[data-url="/pages/build/issues/index?project=' + projectId + '&node=' + nodeId + '"]'));
   await assertSiteRecord(await tap('[data-section="site"]'), '节点排期');
 
   const materials = await openEntry('funds');
@@ -280,9 +285,10 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   assert.deepEqual(financePeriod.data.actions, []);
   await f.runtime.callWxMethod('navigateBack');
   await flush();
+  const ticketCount = f.tickets.length;
   await financeArchive.previewAsset({ currentTarget: { dataset: { assetId: signatureAsset, settlementProof: true } } });
   await tap('[data-settlement-proof]');
-  assert.deepEqual(f.tickets.slice(1), [{ path: settlementTicket, postId: f.finance.postId }]);
+  assert.deepEqual(f.tickets.slice(ticketCount), [{ path: settlementTicket, postId: f.finance.postId }]);
   assert.deepEqual(f.opened, ['/synthetic/' + contractAsset + '.pdf', '/synthetic/' + settlementAsset + '.pdf']);
   assert.deepEqual(f.writes.map(row => row.path), ['site-records', 'deliver', 'settle', 'archive'].map(action => projectPath + '/' + action));
   assert.deepEqual(f.unexpectedWrites, []);

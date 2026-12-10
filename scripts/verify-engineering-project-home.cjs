@@ -237,6 +237,32 @@ test('现场记录和材料计划以服务端写权限恢复负责人入口，�
   assert.equal(f.writes.length,0);
 });
 
+test('材料详情沿用服务端工程写授权，既可收货催办也不开放采购金额',async()=>{
+  const f=await fixture();
+  f.materials={projectId:id,plans:[{materialPlanId:'20',nodeId:'802',arrival:'部分到货',
+    lines:[{materialId:'21',supplyId:'22',name:'钢筋',quantity:12,received:6,remaining:6,unit:'吨',termsLocked:false}]}]};
+  const list=Hub.url(id,'materials');
+  const detail=Hub.url(id,'material',{planId:'20',materialId:'21',homeSupply:'22'});
+  f.auth.savePosts([{...f.post,roleCode:'project-manager',permissions:[]}]);
+  const controls=async()=>{
+    await f.open(detail);
+    const data=getCurrentPages().at(-1).data;
+    assert.equal(data.plan.id,'20');
+    return [data.canMaterialFollowup,data.actions.some(x=>x.action==='arrival'),data.canTerms];
+  };
+
+  f.serverCanWrite=true;
+  assert.ok(await (await f.open(list)).$('button[bindtap="toggleMaterialPlan"]'));
+  assert.deepEqual(await controls(),[true,true,false]);
+
+  f.serverCanWrite=false;
+  assert.deepEqual(await controls(),[false,false,false]);
+  f.serverCanWrite=true;
+  f.detail={...f.detail,managerUserId:'99',assignedEngineerUserId:'99'};
+  assert.deepEqual(await controls(),[false,false,false]);
+  assert.equal(f.writes.length,0);
+});
+
 test('工程岗从早到货供货原单继续收货，催办写计划号，选择凭据时拒绝 PDF 和伪装图片',async()=>{
   const f=await fixture();
   f.materials={projectId:id,plans:[{materialPlanId:'20',nodeId:'802',arrival:'部分到货',totalCents:98000,
@@ -408,11 +434,65 @@ test('施工记录原页展开日期、事项、照片及节点，项目账本�
   assert.ok(await screen.$('picker[data-key="date"]'));
   assert.ok(await screen.$('textarea[data-key="note"]'));
   assert.ok(await screen.$('button[bindtap="upload"][data-key="file"]'));
-  assert.match(await (await screen.$('.node-context')).text(),/关联施工节点 · 主体一层/);
+  assert.match(await (await screen.$('.site-form')).text(),/关联施工节点主体一层/);
   await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();
   await flush();
   assert.equal(current(),page);
   assert.equal(page.data.siteEntry,false);
+});
+
+test('现场记录原位显示照片，独立折叠同日条目并允许不选节点保存',async()=>{
+  const f=await fixture();
+  f.detail={...project,siteNodeOptional:true,siteRecords:[
+    {id:'7001',node_id:'802',occurred_at:'2026-12-01',note:'复核轴线。',file_asset_ids:'["7101"]'},
+    {id:'7002',node_id:null,occurred_at:'2026-12-01',note:'材料堆放区已确认。',file_asset_ids:'["7102"]'},
+    {id:'7003',node_id:'802',occurred_at:'2026-12-01',note:'验收',completion:true,file_asset_ids:'["7103"]'}
+  ]};
+  const screen=await f.open(Hub.url(id,'node',{nodeId:'802',focus:'site'}));
+  const first='[data-id="7001"][bindtap="toggleSiteRecord"]';
+  const second='[data-id="7002"][bindtap="toggleSiteRecord"]';
+  assert.equal(await screen.$('.site-record-body'),null);
+  assert.equal(current().data.error,'');
+  assert.deepEqual(current().data.constructionRecords.map(row=>row.id),['7001','7002']);
+  const projectRow=await screen.$(second);
+  assert.ok(projectRow,'A project-level record can be accessed as its own row');
+  assert.match(await projectRow.text(),/项目记录/);
+  await (await screen.$(first)).tap();
+  await (await screen.$(second)).tap();
+  await (await screen.$(first)).tap();
+  assert.equal(await screen.$('[data-record-id="7001"]'),null);
+  assert.ok(await screen.$('[data-record-id="7002"]'));
+
+  await (await screen.$('[bindtap="toggleSiteEntry"]')).tap();
+  await flush();
+  assert.equal(current().data.form.siteNodeId,'802');
+  await (await screen.$('[bindchange="pickSiteNode"]')).trigger('change',{value:'0'});
+  assert.equal(current().data.form.siteNodeId,'');
+  wx.showActionSheet=({success})=>success({tapIndex:0});
+  wx.chooseMedia=({success})=>success({tempFiles:[{tempFilePath:'/test/line.jpg'},{tempFilePath:'/test/level.jpg'}]});
+  await (await screen.$('.node-evidence-add')).tap();
+  assert.deepEqual(current().data.form.files.map(photo=>photo.path),['/test/line.jpg','/test/level.jpg']);
+  assert.ok(await screen.$('[bindtap="openSitePhoto"][data-index="0"] image'));
+  await (await screen.$('[bindtap="openSitePhoto"][data-index="1"]')).tap();
+  assert.equal(current().data.sitePhotoIndex,1);
+  wx.showModal=({success})=>success({confirm:true});
+  await (await screen.$('[bindtap="deleteSitePhoto"]')).tap();
+  assert.equal(current().data.sitePhotoIndex,0);
+  assert.deepEqual(current().data.form.files.map(photo=>photo.path),['/test/line.jpg']);
+  await (await screen.$('[bindtap="closeSitePhoto"]')).tap();
+  await (await screen.$('textarea[data-key="note"]')).input('项目临时道路已清理。');
+  await (await screen.$('[bindtap="toggleSiteEntry"]')).tap();
+  await flush();
+  await (await screen.$('[bindtap="toggleSiteEntry"]')).tap();
+  await flush();
+  assert.equal(current().data.form.siteNodeId,'');
+  assert.deepEqual(current().data.form.files.map(photo=>photo.path),['/test/line.jpg']);
+  await (await screen.$('button[data-action="site"]')).tap();
+  await flush();
+  assert.equal(f.writes.length,1);
+  assert.equal(f.writes[0].body.nodeId,null);
+  assert.equal(f.writes[0].body.fileAssetIds.length,1);
+  assert.ok(await screen.$('[data-record-id="7002"]'));
 });
 
 test('材料计划原页选择节点和照片，保存并按原计划读取说明及图片',async()=>{
@@ -632,14 +712,14 @@ const event=(action,objectId,projectId=id)=>({currentTarget:{dataset:{action,pro
 const current=()=>getCurrentPages().at(-1);
 const button=(action,objectId)=>'[data-action="'+action+'"][data-project-id="'+id+'"][data-object-id="'+objectId+'"]';
 
-test('排期保存定位倒置日期，修正后可保留并行和待排期节点',async()=>{
+test('排期保存定位倒置日期，修正和改名后可保留并行和待排期节点',async t=>{
   const f=await fixture();
   f.detail={...project,nodes:[
     {id:'801',nodeIndex:1,name:'正式开工',milestone:'START',status:'PENDING',startDate:'2026-12-09',endDate:'2026-12-09'},
     {id:'802',nodeIndex:2,name:'基础工程',status:'PENDING',startDate:'2026-12-09',endDate:'2026-12-27'},
     {id:'803',nodeIndex:3,name:'外墙包柱、内外粉',status:'PENDING',startDate:'2027-03-06',endDate:'2027-03-23'},
     {id:'804',nodeIndex:4,name:'封顶验收',milestone:'TOPPING',status:'PENDING',startDate:'2027-03-01',endDate:'2027-03-01'},
-    {id:'805',nodeIndex:5,name:'门窗安装',status:'PENDING',startDate:'2027-03-17',endDate:'2027-03-12'},
+    {id:'805',nodeIndex:5,name:'门窗安装',status:'PENDING',startDate:'2027-03-17',endDate:'2027-03-12',deviationDays:0},
     {id:'806',nodeIndex:6,name:'竣工验收',status:'PENDING'}
   ]};
   const screen=await f.open(Hub.url(id,'project'));
@@ -658,14 +738,23 @@ test('排期保存定位倒置日期，修正后可保留并行和待排期节�
   const index=page.data.form.nodes.findIndex(node=>node.id==='805');
   assert.equal(page.data.form.nodes[index].start,'2027-03-17');
   assert.equal(page.data.form.nodes[index].end,'2027-03-12');
-  page.nodeInput({currentTarget:{dataset:{index,key:'end'}},detail:{value:'2027-03-20'}});
+  const editor='[id="plan-node-805"] .schedule-editor';
+  assert.equal(await screen.$(editor+' input[data-key="name"]'),null);
+  assert.doesNotMatch(await row.text(),/按计划/);
+  assert.ok(await screen.$(editor+' .schedule-date-pair picker[data-key="start"]'));
+  await (await screen.$(editor+' .schedule-date-pair picker[data-key="end"]')).trigger('change',{value:'2027-03-20'});
+  t.mock.method(wx,'showModal',({content,success})=>{
+    assert.equal(content,'门窗安装');
+    success({confirm:true,content:' 门窗施工 '});
+  });
+  await (await screen.$(editor+' [bindtap="renamePlanNode"]')).tap();
   assert.equal(page.data.planDateIssue,null);
   assert.equal(page.data.planScheduled,5);
   await save.tap();await flush();
   assert.equal(f.writes.length,1);
   assert.match(f.writes[0].path,/\/plan$/);
   const {nodes}=f.writes[0].body;
-  assert.equal(nodes.find(node=>node.name==='门窗安装').endDate,'2027-03-20');
+  assert.equal(nodes.find(node=>node.name==='门窗施工').endDate,'2027-03-20');
   assert.equal(nodes.find(node=>node.name==='外墙包柱、内外粉').endDate,'2027-03-23');
   assert.equal(nodes.find(node=>node.name==='竣工验收').endDate,'');
 });
@@ -1158,4 +1247,49 @@ test('开工准备在切后台时收到成功回执，返回只显示服务端�
   await tap('prepare');
   assert.equal(page.data.form.note,'服务器已更新的准备说明');
   assert.equal(writes,1);
+});
+
+test('返回施工记录时临时断网不应丢失同页尚未提交的记录草稿',async()=>{
+  const f=await fixture();
+  const screen=await f.open(Hub.url(id,'node',{nodeId:'802',focus:'record'}));
+  const page=current();
+  assert.equal(page.data.siteEntry,true);
+  page.setData({'form.date':'2026-12-08','form.note':'模拟现场情况','form.files':[{name:'构造照片.jpg',path:'/tmp/synthetic.jpg'}]});
+  f.code=503;f.message='模拟临时读失败';
+  const back=await screen.$('button[bindtap="toggleSiteEntry"]');
+  assert.ok(back);
+  await back.tap();await flush();
+  assert.match(page.data.error,/模拟临时读失败/);
+  f.code=0;f.message='';
+  await page.refreshOnline(false);await flush();
+  await page.toggleSiteEntry();await flush();
+  assert.equal(page.data.siteEntry,true);
+  assert.deepEqual([page.data.form.date,page.data.form.note,page.data.form.files?.map(x=>x.name)],['2026-12-08','模拟现场情况',['构造照片.jpg']]);
+  assert.equal(f.writes.length,0);
+});
+
+test('施工记录读权限撤回时不保留未提交内容与办理动作',async()=>{
+  const f=await fixture();
+  const screen=await f.open(Hub.url(id,'node',{nodeId:'802',focus:'record'}));
+  const page=current();
+  assert.equal(page.data.siteEntry,true);
+  page.setData({'form.date':'2026-12-08','form.note':'模拟授权内容','form.files':[{name:'构造照片.jpg',path:'/tmp/synthetic.jpg'}]});
+  f.code=403;f.message='模拟当前岗位无权查看';
+  await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();await flush();
+  assert.deepEqual(page.data.form,{});
+  assert.deepEqual(page.data.actions,[]);
+  assert.equal(f.writes.length,0);
+});
+
+test('网络正常时返回记录再打开仍保留未提交草稿',async()=>{
+  const f=await fixture();
+  const screen=await f.open(Hub.url(id,'node',{nodeId:'802',focus:'record'}));
+  const page=current();
+  page.setData({'form.note':'正常网络同页暂存','form.files':[{name:'构造照片.jpg',path:'/tmp/synthetic-normal.jpg'}]});
+  await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();await flush();
+  await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();await flush();
+  assert.equal(page.data.siteEntry,true);
+  assert.equal(page.data.form.note,'正常网络同页暂存');
+  assert.equal(page.data.form.files.length,1);
+  assert.equal(f.writes.length,0);
 });

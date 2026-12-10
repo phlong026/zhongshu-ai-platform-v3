@@ -281,7 +281,8 @@
 .plan-node-heading { margin: 18rpx 0 0; padding-bottom: 14rpx; border-bottom: 1rpx solid var(--zs-line); }
 .project-schedule-node .schedule-summary { min-height: 96rpx; padding: 10rpx 0; }
 .project-schedule-node .plan-row-arrow { transform: none; }
-.plan-node-record { min-height: 44px; }
+.plan-node-actions { display: flex; justify-content: space-between; gap: 12rpx; }
+.plan-node-actions > button { min-height: 44px; }
 .plan-more { border-top: 0; margin-top: 0; }
 .plan-site > .eng-heading { margin-bottom: 0; }
 .plan-site > .plan-site-entry { gap: 16rpx; min-height: 88rpx; padding: 10rpx 0; text-align: left; }

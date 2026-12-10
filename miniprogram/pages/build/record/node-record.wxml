@@ -1,6 +1,6 @@
 <import src="./record-fields.wxml"/>
 <block wx:if="{{view==='node'&&node}}">
- <view wx:if="{{!siteEntry}}" class="eng-section node-panel node-context">
+ <view wx:if="{{nodeScreen!=='site'}}" class="eng-section node-panel node-context">
   <view class="node-line">
    <text class="node-context-name">{{nodeScreen==='summary'?p.name:node.name}}</text>
    <text wx:if="{{nodeScreen!=='summary'}}" class="eng-tag {{node.status==='已完成'?'node-done':''}}">{{node.status}}</text>
@@ -10,19 +10,12 @@
 
  <block wx:if="{{nodeScreen==='summary'}}">
   <view class="eng-section node-panel">
-   <text class="eng-muted">当前节点</text>
    <view class="node-line node-summary-name">
     <text>{{node.name}}</text>
     <text class="eng-tag {{node.status==='已完成'?'node-done':''}}">{{node.status}}</text>
    </view>
-   <view class="node-columns">
-    <view>
-     <text class="eng-muted">计划时间</text>
-     <text>{{node.start||'待排期'}}</text>
-     <text wx:if="{{node.end&&node.end!==node.start}}" class="node-plan-end">至 {{node.end}}</text>
-    </view>
-    <view><text class="eng-muted">实际开始</text><text>{{node.actualStartedAt||'暂无记录'}}</text></view>
-   </view>
+   <text class="eng-muted node-plan-dates">{{node.start?'计划 '+node.start:node.end?'计划截至 '+node.end:'待排期'}}{{node.start&&node.end&&node.end!==node.start?' 至 '+node.end:''}}</text>
+   <text wx:if="{{node.actualStartedAt}}" class="eng-muted">实际开始 {{node.actualStartedAt}}</text>
    <view wx:if="{{canStartNode}}" class="record-field">
     <picker mode="date" value="{{form.nodeStartDate}}" data-key="nodeStartDate" bindchange="input" disabled="{{busy}}">
      <view class="zs-select-trigger">实际开始日期 {{form.nodeStartDate||'请选择'}}</view>
@@ -88,45 +81,109 @@
 
  <block wx:elif="{{nodeScreen==='site'}}">
   <block wx:if="{{siteEntry&&fields.length}}">
-   <view class="eng-section node-panel node-context">
+   <view class="eng-section node-panel site-form">
     <view class="eng-heading"><text>新增施工记录</text><button class="eng-link" bindtap="toggleSiteEntry" disabled="{{busy||siteSaveState}}">返回记录</button></view>
-    <text class="eng-muted">关联施工节点 · {{node.name}}</text>
+    <picker class="site-date-picker" mode="date" value="{{form.date}}" data-key="date" bindchange="input" disabled="{{busy}}">
+     <view class="site-form-row zs-select-trigger">
+      <text>记录日期</text><text class="site-form-value">{{form.date||'请选择日期'}}</text>
+     </view>
+    </picker>
+    <picker class="site-node-picker" wx:if="{{siteNodeOptional}}" range="{{siteNodeOptions}}" range-key="label" value="{{siteNodeIndex}}" bindchange="pickSiteNode" disabled="{{busy}}">
+     <view class="site-form-row zs-select-trigger">
+      <text>关联施工节点</text><text class="eng-muted">选填</text>
+      <text class="site-form-value">{{siteNodeOptions[siteNodeIndex].label}}</text>
+     </view>
+    </picker>
+    <view wx:else class="site-form-row"><text>关联施工节点</text><text class="site-form-value">{{node.name}}</text></view>
+    <view class="record-field site-form-note">
+     <text>记录事项</text>
+     <textarea data-key="note" value="{{form.note}}" bindinput="input" maxlength="140" disabled="{{busy}}" placeholder="填写现场施工情况" aria-label="记录事项"/>
+    </view>
    </view>
-   <template is="record-fields" data="{{layout:'node',fields:fields,form:form,fileNames:fileNames,demo:demo}}"/>
+   <view class="eng-section node-panel site-photo-form">
+    <view class="node-line"><text class="node-label">现场照片 <text class="eng-muted">必填</text></text><text class="eng-muted">{{form.files.length||0}}/9</text></view>
+    <view class="node-evidence-grid site-photo-grid">
+     <view wx:for="{{form.files}}" wx:key="path" class="node-evidence">
+      <button class="node-evidence-preview" data-index="{{index}}" bindtap="openSitePhoto" aria-label="查看第{{index+1}}张照片">
+       <image class="node-evidence-img" src="{{item.path}}" mode="aspectFill"/>
+      </button>
+      <button class="node-evidence-remove" data-index="{{index}}" bindtap="removeNodeEvidence" disabled="{{busy}}" aria-label="删除第{{index+1}}张照片"><icon type="clear" size="18" color="#ffffff"/></button>
+     </view>
+     <button wx:if="{{form.files.length<9}}" class="node-evidence node-evidence-add" data-key="file" bindtap="upload" disabled="{{busy}}">
+      <image class="node-icon" src="/assets/creation-plus.png" mode="aspectFit"/><text>添加照片</text>
+     </button>
+    </view>
+    <text class="eng-muted">{{form.files.length?'点照片看大图':'支持拍照或从相册选择'}}</text>
+   </view>
    <view class="page-actions record-actions node-actions">
-    <button class="eng-primary primary-action" data-action="site" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" loading="{{busy}}" disabled="{{busy}}">保存现场记录</button>
+    <button class="eng-primary primary-action" data-action="site" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" loading="{{busy}}" disabled="{{busy||!form.date||!form.note||!form.files.length}}">保存现场记录</button>
    </view>
   </block>
   <view class="node-site-records">
    <view class="node-line node-section-title"><text>现场记录</text><text class="eng-muted">共 {{constructionRecords.length}} 条</text></view>
-   <view wx:for="{{constructionRecords}}" wx:key="id" wx:if="{{expanded.site||index<3}}" class="eng-section node-panel">
-    <view class="node-line node-record-line">
-     <text>{{item.date}}</text>
-     <button wx:if="{{item.canCorrect}}" class="eng-link" data-id="{{item.id}}" bindtap="pickSite">更正</button>
-    </view>
-    <text wx:if="{{item.note}}" class="node-note">{{item.note}}</text>
-    <view wx:if="{{item.files.length}}" class="node-photos">
-     <block wx:for="{{item.files}}" wx:for-item="asset" wx:key="assetId">
-      <button wx:if="{{nodeThumbnails[asset.assetId]}}" class="node-thumb" data-asset-id="{{asset.assetId}}" bindtap="previewAsset" aria-label="查看现场照片">
-       <image src="{{nodeThumbnails[asset.assetId]}}" mode="aspectFill"/>
-      </button>
-      <button wx:else class="eng-link" data-asset-id="{{asset.assetId}}" bindtap="previewAsset">查看现场凭据{{index?'（'+(index+1)+'）':''}}</button>
-     </block>
-    </view>
-    <view wx:if="{{item.corrections.length}}" class="record-site-history">
-     <text class="eng-muted">现场记录更正</text>
-     <view wx:for="{{item.corrections}}" wx:for-item="revision" wx:key="id" class="record-field">
-      <text>{{revision.date}} · {{revision.note}}</text><text wx:if="{{revision.reason}}" class="eng-muted">{{revision.reason}}</text>
-      <button wx:for="{{revision.files}}" wx:for-item="asset" wx:key="assetId" class="eng-link" data-asset-id="{{asset.assetId}}" bindtap="previewAsset">查看历史凭据</button>
+   <block wx:for="{{constructionRecords}}" wx:for-item="record" wx:key="id">
+    <view wx:if="{{expanded.site||index<3}}" class="eng-section node-panel site-record-item">
+     <button class="site-record-summary" data-id="{{record.id}}" bindtap="toggleSiteRecord" aria-expanded="{{!!siteExpanded[record.id]}}">
+      <view class="site-record-meta">
+       <text class="site-record-date">{{record.date}}</text>
+       <text class="eng-muted site-record-node">{{record.nodeLabel}}</text>
+       <text class="eng-muted">{{record.files.length}} 张</text>
+       <image class="disclosure-arrow {{siteExpanded[record.id]?'is-open':''}}" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+      </view>
+      <text class="site-record-note">{{record.summary}}</text>
+     </button>
+     <view wx:if="{{siteExpanded[record.id]}}" class="site-record-body">
+      <text wx:if="{{record.note}}" class="node-note">{{record.note}}</text>
+      <view wx:if="{{record.files.length}}" class="site-record-photos">
+       <button wx:for="{{record.files}}" wx:for-item="asset" wx:key="assetId" class="site-record-photo" data-record-id="{{record.id}}" data-asset-id="{{asset.assetId}}" bindtap="previewAsset" aria-label="查看第{{index+1}}张现场照片">
+        <image wx:if="{{nodeThumbnails[asset.assetId]}}" src="{{nodeThumbnails[asset.assetId]}}" mode="aspectFill"/>
+        <text wx:else class="eng-muted">查看照片 {{index+1}}</text>
+       </button>
+      </view>
+      <view wx:if="{{record.corrections.length}}" class="record-site-history">
+       <text class="eng-muted">现场记录更正</text>
+       <view wx:for="{{record.corrections}}" wx:for-item="correction" wx:key="id" class="record-field">
+        <text>{{correction.date}} · {{correction.note}}</text><text wx:if="{{correction.reason}}" class="eng-muted">{{correction.reason}}</text>
+        <button wx:for="{{correction.files}}" wx:for-item="asset" wx:key="assetId" class="eng-link" data-asset-id="{{asset.assetId}}" bindtap="previewAsset">查看历史凭据</button>
+       </view>
+      </view>
+      <view wx:if="{{record.canCorrect&&!siteSaveState}}" class="site-record-actions">
+       <button class="eng-link" data-id="{{record.id}}" bindtap="pickSite" disabled="{{busy}}">更正</button>
+      </view>
+      <view wx:if="{{form.siteId===record.id}}" class="record-field site-record-correction">
+       <view class="eng-heading"><text>更正现场记录</text><button class="eng-link" bindtap="cancelCorrection">取消</button></view>
+       <view class="record-field"><text>现场情况</text><textarea value="{{form.siteNote}}" data-key="siteNote" bindinput="input" auto-height="{{true}}"/></view>
+       <view class="record-field"><text>现场照片（选填）</text><button class="eng-outline" data-key="siteFile" bindtap="upload">{{fileNames.siteFile||'选择替换照片'}}</button><button wx:if="{{demo}}" class="eng-outline" data-sample-key="siteFile" bindtap="useSampleFile">使用本项目参考凭据</button><button wx:if="{{form.siteFile}}" class="eng-link" data-file="{{form.siteFile}}" bindtap="preview">预览现场凭据</button></view>
+       <view class="record-field"><text>更正原因</text><input value="{{form.siteReason}}" data-key="siteReason" bindinput="input"/></view>
+       <button class="eng-outline eng-submit" data-action="site-correct" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" disabled="{{busy||siteSaveState}}">保存更正</button>
+      </view>
      </view>
     </view>
-   </view>
-   <view wx:if="{{!constructionRecords.length}}" class="eng-empty node-panel">暂无施工记录</view>
+   </block>
+   <view wx:if="{{!constructionRecords.length}}" class="eng-empty node-panel">{{siteEntry?'保存后显示在这里':'暂无施工记录'}}</view>
    <template is="record-more" data="{{total:constructionRecords.length,open:expanded.site,section:'site',label:'记录'}}"/>
   </view>
-  <view wx:if="{{form.siteId}}" class="eng-section"><view class="eng-heading"><text>更正现场记录</text><button class="eng-link" bindtap="cancelCorrection">取消</button></view><view class="record-field"><text>现场情况</text><textarea value="{{form.siteNote}}" data-key="siteNote" bindinput="input" auto-height="{{true}}"/></view><view class="record-field"><text>现场凭据（不换可不选）</text><button class="eng-outline" data-key="siteFile" bindtap="upload">{{fileNames.siteFile||'选择凭据'}}</button><button wx:if="{{demo}}" class="eng-outline" data-sample-key="siteFile" bindtap="useSampleFile">使用本项目参考凭据</button><button wx:if="{{form.siteFile}}" class="eng-link" data-file="{{form.siteFile}}" bindtap="preview">预览现场凭据</button></view><view class="record-field"><text>更正原因</text><input value="{{form.siteReason}}" data-key="siteReason" bindinput="input"/></view><button class="eng-outline eng-submit" data-action="site-correct" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" disabled="{{busy}}">保存更正</button></view>
   <view wx:if="{{!siteEntry&&canAddSite}}" class="page-actions record-actions node-actions">
-   <button class="eng-primary" bindtap="toggleSiteEntry">新增施工记录</button>
+   <button class="eng-primary" bindtap="toggleSiteEntry" disabled="{{busy||siteSaveState}}">新增施工记录</button>
+  </view>
+  <view wx:if="{{siteEntry&&sitePhotoIndex!==null}}" class="site-photo-viewer" role="dialog" aria-label="现场照片预览">
+   <view class="site-photo-viewer-head">
+    <button class="site-photo-close" bindtap="closeSitePhoto" aria-label="关闭预览"><icon type="clear" size="24" color="#ffffff"/></button>
+    <text>{{sitePhotoIndex+1}} / {{form.files.length}}</text>
+   </view>
+   <swiper class="site-photo-swiper" current="{{sitePhotoIndex}}" bindchange="slideSitePhoto" disable-touch="{{sitePhotoZoomed}}">
+    <swiper-item wx:for="{{form.files}}" wx:key="path">
+     <movable-area class="site-photo-zoom" scale-area>
+      <movable-view class="site-photo-zoom" direction="{{sitePhotoZoomed?'all':'none'}}" scale scale-min="1" scale-max="4" bindscale="scaleSitePhoto" data-index="{{index}}">
+       <image src="{{item.path}}" mode="aspectFit"/>
+      </movable-view>
+     </movable-area>
+    </swiper-item>
+   </swiper>
+   <view class="site-photo-viewer-footer">
+    <text>左右滑动 · 双指缩放</text>
+    <button class="site-photo-delete" bindtap="deleteSitePhoto">删除此照片</button>
+   </view>
   </view>
  </block>
 

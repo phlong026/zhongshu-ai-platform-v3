@@ -139,8 +139,7 @@
       <image class="disclosure-arrow {{view==='project'&&planEditorId!==item.id?'plan-row-arrow':''}} {{planEditorId===item.id?'is-open':''}}" src="/assets/creation-chevron-muted.png"/>
      </button>
      <view wx:if="{{planEditorId===item.id}}" class="schedule-editor">
-      <input wx:if="{{view==='project'&&item.milestone!=='start'&&own&&!p.delivery&&!p.archived&&item.status!=='已完成'}}" value="{{item.name}}" disabled="{{busy||paymentUncertain}}" data-index="{{index}}" data-key="name" bindinput="nodeInput"/>
-      <view class="schedule-dates {{view==='prepare'&&item.milestone!=='start'?'schedule-date-pair':''}}">
+      <view class="schedule-dates {{item.milestone!=='start'?'schedule-date-pair':''}}">
        <picker class="schedule-date" mode="date" value="{{item.start}}" disabled="{{!own||p.delivery||p.archived||item.status==='已完成'||busy||paymentUncertain}}" data-index="{{index}}" data-key="start" bindchange="nodeInput">
         <view class="schedule-date-row zs-select-trigger">
          <text>{{item.milestone==='start'?'计划开工':'开始日期'}}</text><text>{{item.start||(own&&!p.delivery&&!p.archived&&item.status!=='已完成'?'选择日期':'未排期')}}</text>
@@ -155,8 +154,11 @@
       <text wx:if="{{planDateIssue&&planDateIssue.id===item.id}}" class="eng-error plan-date-error">{{planDateIssue.message}}</text>
       <block wx:if="{{view==='project'}}">
        <text wx:if="{{nodeRows[index].actualStartedAt}}" class="eng-muted">实际开始 {{nodeRows[index].actualStartedAt}}{{nodeRows[index].startPace?' · '+nodeRows[index].startPace:''}}</text>
-       <text wx:if="{{nodeRows[index].pace}}" class="progress-pace {{nodeRows[index].deviationDays>0?'progress-late':''}}">{{nodeRows[index].pace}}</text>
-       <button class="eng-link plan-node-record" data-url="{{nodeRows[index].url}}" bindtap="go">查看施工节点</button>
+       <text wx:if="{{nodeRows[index].pace&&(nodeRows[index].deviationDays>0||item.status==='已完成')}}" class="progress-pace {{nodeRows[index].deviationDays>0?'progress-late':''}}">{{nodeRows[index].pace}}</text>
+       <view class="plan-node-actions">
+        <button class="eng-link plan-node-record" data-url="{{nodeRows[index].url}}" bindtap="go">查看节点记录</button>
+        <button wx:if="{{planEditable&&item.milestone!=='start'&&item.status!=='已完成'}}" class="eng-link" data-index="{{index}}" bindtap="renamePlanNode" disabled="{{busy||paymentUncertain}}">改名</button>
+       </view>
       </block>
      </view>
     </view>
