@@ -18,13 +18,14 @@ function yuan(cents) {
   return (cents / 100).toFixed(2);
 }
 
-/** API 财务工作台快捷入口：登记类直接打开真实 API 表单，流水入口只切平台台账。 */
+/** 财务工作台快捷入口。 */
 function shortcuts(headquarters) {
   const ledger = { label: '收支流水', icon: '/assets/book.png', url: '/pages/admin/finance-desk/index?view=flows&tab=ledger' };
   const entry = (label, type) => ({ label, type, icon: '/assets/money.png', url: '' });
   return headquarters
     ? [entry('确认到账', 'receipt'), entry('登记退款', 'refund'), ledger]
-    : [entry('收款登记', 'receipt'), entry('付款登记', 'payment'), entry('报销办理', 'reimbursement'), ledger];
+    : [entry('收款登记', 'receipt'), entry('付款登记', 'payment'), entry('报销办理', 'reimbursement'),
+      { label: '薪酬核算', icon: '/pages/admin/assets/payroll-calculator.jpg', url: '/pages/admin/payroll/index' }];
 }
 
 /** 登记金额：元字符串 → 分（严格十进制，拒绝逗号/超两位小数/科学计数法/非正数/超上限；非法 → null） */
@@ -200,6 +201,9 @@ const PAYMENT_VOID_ROLE = 'finance-lead';
 const VOID_REASON_MAX = 200;
 
 /** 台账行是否显示「撤销」：角色位 + 行来源=付款 + 状态=已核实 */
+function isFundMovement(row) {
+ return String(row?.sourceRef || row?.source_ref || '').startsWith('fund-movement:');
+}
 function canVoidPayment(roleCode, sourceKind, status) {
   return roleCode === PAYMENT_VOID_ROLE && sourceKind === 'payment' && status === '已核实';
 }
@@ -221,6 +225,6 @@ function voidNoticeText(row) {
 
 module.exports = {
   pageMode, yuan, toCents, ledgerRows, metrics, payableProgress, canAssignPayable, shortcuts, filterSealedEntries, errorMessage,
-  PAYMENT_VOID_ROLE, VOID_REASON_MAX, canVoidPayment, voidReasonError, voidNoticeText,
+  PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, canVoidPayment, voidReasonError, voidNoticeText,
   SEALED
 };

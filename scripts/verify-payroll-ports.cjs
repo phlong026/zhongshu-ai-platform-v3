@@ -324,11 +324,17 @@ test('总部公司撤权后重新进入即清空历史，不能继续用普通�
 
 test('既有财务和老板页面提供真实薪酬入口，总部财务不混入门店写页面', async () => {
   const env = await setup();
+  const { shortcuts } = require('../miniprogram/utils/platform-finance');
   const financeFile = path.join(root, 'pages/admin/finance-desk/index.wxml');
   const data = { view: 'desk', ready: true, platformApiMode: true, financeRefreshing: false, platformFinance: {}, platformTodos: {},
-    deskHome: { hq: false, name: '财务', period, title: '财务工作台', metrics: [], shortcuts: [], tasks: [], focus: [] } };
-  const rendered = render(financeFile, data); assert.match(allText(rendered), /薪酬核算/);
-  data.deskHome.hq = true; assert.doesNotMatch(allText(render(financeFile, data)), /业务与工程 · 规则版本及人工核算记录/);
+    deskHome: { hq: false, name: '财务', period, title: '财务工作台', metrics: [], shortcuts: shortcuts(false), tasks: [], focus: [] } };
+  const rendered = render(financeFile, data);
+  assert.match(allText(rendered), /常用办理.*收款登记.*付款登记.*报销办理.*薪酬核算/s);
+  assert.doesNotMatch(allText(rendered), /收支流水/);
+  assert.equal(data.deskHome.shortcuts[3].url, pagePath);
+  Object.assign(data.deskHome, { hq: true, shortcuts: shortcuts(true) });
+  assert.match(allText(render(financeFile, data)), /收支流水/);
+  assert.doesNotMatch(allText(render(financeFile, data)), /薪酬核算/);
   const boss = render(path.join(root, 'pages/admin/finance/index.wxml'), { ready: true, desk: { period, periods: [], business: { available: false } } });
   assert.match(allText(boss), /薪酬核算记录/);
   assert.equal(env.requests.length, 0);

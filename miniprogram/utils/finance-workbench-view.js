@@ -32,7 +32,7 @@ function books(rows, keyword='', tab='all') {
   return (rows || []).filter(row => {
     const type = row.scope === 'company' ? 'company' : row.scope.split(':')[0];
     return ['company', 'project', 'book'].includes(type) && (type !== 'book' || !row.project_id) &&
-      (tab === 'all' || type === tab) && (!term || row.name.toLowerCase().includes(term));
+      (tab === 'all' || type === tab) && (!term || (row.name+' '+(row.location||row.address||'')).toLowerCase().includes(term));
   }).map(row => {
     const kind = row.scope === 'company' ? '公司日常账' : row.scope.startsWith('book:') ? '前期客户款项' : '项目账本';
     return { ...row, id: row.scope, statusText: row.scope.startsWith('project:') ? status[row.status] || row.status : '',

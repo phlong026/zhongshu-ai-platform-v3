@@ -1,5 +1,6 @@
 const { id, money } = require('../accounting/model');
 const { day } = require('../../../utils/finance-date');
+const { money: compactMoney } = require('../../../utils/home-metrics');
 const sourceUrl = require('../../../utils/home-source-url');
 
 const fields = [
@@ -7,7 +8,7 @@ const fields = [
   ['contractNetReceiptsCents', '合同 / 工程净回款'], ['projectOtherNetReceiptsCents', '项目其他净收款'],
   ['unclaimedNetReceiptsCents', '待认领净收款']
 ];
-const groupNames = { PROJECT: '项目', PRELIMINARY: '前期账', COMPANY: '公司日常', UNASSIGNED: '待补归属' };
+const groupNames = { PROJECT: '工程项目', PRELIMINARY: '前期账本', COMPANY: '公司费用', UNASSIGNED: '待补归属' };
 const classes = { CONTRACT: '合同 / 工程回款', PROJECT_OTHER: '项目其他收款', OTHER: '其他收付', UNCLAIMED: '待认领' };
 const types = {
   RECEIPT: ['收款', 'received', 'receipt'], PAYMENT: ['付款', 'paid', 'payment'],
@@ -20,6 +21,16 @@ const amount = value => {
   return text === '—' ? '—' : '¥' + text;
 };
 const values = data => fields.map(([key, label]) => ({ key, label, value: amount(data?.[key]) }));
+const monthValue = value => value == null || value === '' ? { value: '—', unit: '' } : compactMoney(value);
+const monthLabel = period => period.slice(0, 4) + '年' + Number(period.slice(5, 7)) + '月';
+
+function bucketTotal(groups) {
+  const net = groups.map(group => group.netCents);
+  if (net.some(cents => !/^-?\d+$/.test(String(cents ?? '')))) return '—';
+  const total = net.reduce((sum, cents) => sum + BigInt(cents), BigInt(0));
+  const { value, unit } = monthValue(total.toString());
+  return (total > 0 ? '+' : '') + value + unit;
+}
 
 function time(value) {
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value) && !/(Z|[+-]\d{2}:?\d{2})$/.test(value)) {
@@ -34,12 +45,22 @@ function overview(data, period) {
   const groups = data.groups.map(group => {
     const kind = groupNames[group.groupType] || '归属待核';
     return { key: group.groupKey, label: group.label || group.category || kind, kind, type: group.groupType,
-      projectId: id(group.projectId), bookId: id(group.bookId), metrics: values(group) };
+      projectId: id(group.projectId), bookId: id(group.bookId), metrics: values(group), netCents: group.netCashCents };
   });
+  const buckets = Object.entries(groupNames).map(([key, label]) => {
+    const members = groups.filter(group => group.type === key);
+    return { key, label, members, hasMembers: members.length > 0, net: bucketTotal(members) };
+  });
+  const unassigned = data.groups.find(group => group.groupKey === 'unassigned');
+  const unassignedCount = Number(unassigned?.recordCount);
   const asOf = day(data.asOf);
   return {
     month: values(data.month), throughMonthEnd: data.throughMonthEnd ? values(data.throughMonthEnd) : null,
     throughToday: data.throughToday ? values(data.throughToday) : null, groups,
+    buckets, hasGroups: groups.length > 0,
+    unassignedCount: Number.isSafeInteger(unassignedCount) && unassignedCount >= 0 ? unassignedCount : 0,
+    monthNet: monthValue(data.month.netCashCents), monthReceipts: monthValue(data.month.netReceiptsCents),
+    monthPayments: monthValue(data.month.netPaymentsCents),
     groupTypes: Object.fromEntries(groups.map(group => [group.key, group.type])),
     undated: data.undated ? { metrics: values(data.undated), count: data.undated.recordCount } : null,
     asOf, monthOpen: asOf.slice(0, 7) === period, generatedAt: time(data.generatedAt),
@@ -85,4 +106,4 @@ function revisions(result, original) {
     afterAmount: amount(row.afterAmountCents), beforeStage: id(row.beforeStageId), afterStage: id(row.afterStageId) }));
 }
 
-module.exports = { validMonth, time, overview, entry, revisions };
+module.exports = { validMonth, monthLabel, time, overview, entry, revisions };
