@@ -1080,3 +1080,43 @@ test('分摊原单金额变化须明确复核；保留手输草稿，不覆盖�
   }
  }
 });
+
+test('原单首次读取期间翻页发现调价，仍可在原页复核并保留草稿', async t => {
+  const http = require('../miniprogram/api/http');
+  const originalWx = global.wx;
+  global.wx = { pageScrollTo() {} };
+  t.after(() => { global.wx = originalWx; });
+  t.mock.method(http, 'sessionGuard', () => () => true);
+
+  let latestAmount = 600000;
+  let finishFirstRead;
+  const firstRead = new Promise(resolve => { finishFirstRead = resolve; });
+  let detailReads = 0;
+  t.mock.method(http, 'get', async (url, query) => {
+    if (url.endsWith('/allocation-sources')) {
+      const source = { id: '31', name: '吊车费', date: '2026-11-12', amount_cents: latestAmount };
+      return { revision: String(latestAmount), list: query.pageNo === 1 ? [source] : [], hasMore: query.pageNo === 1 };
+    }
+    assert.ok(url.endsWith('/payables/31/allocations'));
+    const amount = latestAmount;
+    if (++detailReads === 1) await firstRead;
+    return { source: { id: '31', total_cents: amount }, version: 7, shares: [], history: [] };
+  });
+
+  const { page } = harness();
+  page.setData({ bookMonth: '2026-11', bookResult: { allocationSourcesPaged: true } });
+  await page.openSplitPreview();
+  const opening = page.chooseSplitSource({ detail: { value: 0 } });
+  page.editSplitReason({ detail: { value: '按台班分摊' } });
+  latestAmount = 800000;
+  await page.loadSplitSources();
+  finishFirstRead();
+  await opening;
+  assert.equal(page.data.ledgerSplit.loading, false);
+  assert.equal(page.data.ledgerSplit.version, 7);
+  await page.recheckSplitSource();
+  assert.equal(page.data.ledgerSplit.sourceReview.state, 'confirm');
+  page.confirmSplitSourceAmount();
+  assert.equal(page.data.ledgerSplit.source.amount_cents, 800000);
+  assert.equal(page.data.ledgerSplit.reason, '按台班分摊');
+});

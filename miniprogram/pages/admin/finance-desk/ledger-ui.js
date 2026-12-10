@@ -254,7 +254,6 @@ module.exports = function attachLedgerUi(page, api) {
       const review = this.data.ledgerSplit.sourceReview;
       if (latest && Number(latest.amount_cents) !== Number(picked.amount_cents)
           && review?.state !== 'version' && (!review || Number(latest.amount_cents) !== review.amount)) {
-        this.__splitRead = null;
         this.setData({ 'ledgerSplit.sourceReview': { state: 'needed', amount: Number(latest.amount_cents), text: latest.amount } });
       }
       this.setData({ 'ledgerSplit.sources': [...sources.values()], 'ledgerSplit.sourcePage': pageNo,
