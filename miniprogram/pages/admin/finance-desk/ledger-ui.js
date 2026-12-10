@@ -231,17 +231,28 @@ module.exports = function attachLedgerUi(page, api) {
     const alive = () => guard() && this.__splitSources === token && this.data.ledgerSplit?.month === draft.month && !this.__disposed;
     this.setData({ 'ledgerSplit.sourcesLoading': true, 'ledgerSplit.sourceError': '' });
     try {
-      const pageNo = draft.sourcePage + 1;
-      const result = await http.get('/franchise/finance/workbench/allocation-sources', { month: draft.month, pageNo, pageSize: 30 });
+      let pageNo = draft.sourcePage + 1;
+      const load = pageNo => http.get('/franchise/finance/workbench/allocation-sources', { month: draft.month, pageNo, pageSize: 30 });
+      let result = await load(pageNo);
       if (!alive()) return;
-      const sources = new Map(draft.sources.map(item => [item.id, item]));
+      const priorIds = new Set(draft.sources.map(row => row.id));
+      const changed = pageNo > 1 && ((result.revision || '') !== (draft.sourceRevision || '')
+        || result.list.some(row => priorIds.has(row.id)));
+      if (changed) {
+        // Only refresh the source picker; the chosen original and unsaved allocation stay intact.
+        pageNo = 1;
+        result = await load(pageNo);
+        if (!alive()) return;
+      }
+      const sources = new Map((changed ? [] : draft.sources).map(item => [item.id, item]));
       for (const row of result.list) {
         const amount = money(row.amount_cents);
         sources.set(row.id, { ...row, amount, label: row.name + ' · ¥' + amount + ' · ' + row.date + ' · ' + row.id });
       }
       this.setData({ 'ledgerSplit.sources': [...sources.values()], 'ledgerSplit.sourcePage': pageNo,
-        'ledgerSplit.hasMoreSources': result.hasMore, 'ledgerSplit.sourcesLoading': false });
-      if (pageNo === 1 && sources.size === 1 && !result.hasMore) await this.chooseSplitSource({ detail: { value: 0 } });
+        'ledgerSplit.sourceRevision': result.revision || '', 'ledgerSplit.hasMoreSources': result.hasMore, 'ledgerSplit.sourcesLoading': false });
+      if (!changed && pageNo === 1 && !this.data.ledgerSplit.source && sources.size === 1 && !result.hasMore)
+        await this.chooseSplitSource({ detail: { value: 0 } });
     } catch (error) {
       if (alive()) this.setData({ 'ledgerSplit.sourcesLoading': false, 'ledgerSplit.sourceError': error.message || '费用原单读取失败' });
     }
