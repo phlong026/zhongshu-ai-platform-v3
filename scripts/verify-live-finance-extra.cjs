@@ -22,7 +22,7 @@ function setPath(target, key, value) {
   cursor[parts.at(-1)] = value;
 }
 
-function loadFinanceDesk({ profile = { nickname: '王财务' }, orgName = '武汉旗舰店' } = {}) {
+function loadFinanceDesk({ profile = { nickname: '王财务' }, orgName = '武汉旗舰店', cashEntries = () => ({ total: 0 }) } = {}) {
   const source = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/admin/finance-desk/index.js'), 'utf8');
   const PF = loadPlatformFinance();
   const calls = [];
@@ -38,7 +38,11 @@ function loadFinanceDesk({ profile = { nickname: '王财务' }, orgName = '武�
   const http = {
     token: () => 'token',
     requestGuard: () => () => true,
-    get: url => { calls.push(url); return profile instanceof Error ? Promise.reject(profile) : Promise.resolve(profile); }
+    get: (url, params) => {
+      calls.push(url);
+      if (url.endsWith('/cash-entries')) return Promise.resolve(cashEntries(params));
+      return profile instanceof Error ? Promise.reject(profile) : Promise.resolve(profile);
+    }
   };
   const sandbox = {
     Page(definition) { page = definition; },
@@ -121,7 +125,22 @@ test('empty API desk keeps real registration shortcuts and loads the profile nic
   await flush();
   assert.deepEqual(page.data.platformFinance.metrics, { received: '0.00', paid: '0.00', refunded: '0.00',expenseReturned:'0.00',net:'0.00' });
   assert.equal(page.data.deskHome.name, '王财务');
-  assert.deepEqual(calls, ['/platform/profile/mine']);
+  assert.deepEqual(calls, ['/franchise/finance/workbench/cash-entries', '/platform/profile/mine']);
+});
+
+test('门店财务首页切月后只显示所选月的待补归属笔数', async () => {
+  const requests = [];
+  const { page } = loadFinanceDesk({ cashEntries: params => new Promise(resolve => requests.push({ params, resolve })) });
+  page.data.selectedMonth = '2026-11';
+  await page.loadPlatformFinance();
+  await page.financeMonth({ detail: { value: '2026-12' } });
+  assert.deepEqual({ ...requests[0].params }, { period:'2026-11', groupKey:'unassigned', pageNo:1, pageSize:1 });
+  assert.equal(requests[1].params.period, '2026-12');
+  requests[1].resolve({ total: 2 });
+  await flush();
+  requests[0].resolve({ total: 19 });
+  await flush();
+  assert.equal(page.data.deskHome.cashPendingCount, 2);
 });
 
 test('profile failure keeps a finance greeting without using the company as a person', async () => {

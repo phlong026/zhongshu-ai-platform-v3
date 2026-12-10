@@ -26,6 +26,10 @@
 @import "../../../styles/role-home.wxss";
 
 .fin-home .fin-shortcut{background:transparent}
+.fin-home .finance-cash-entry{width:100%;display:flex;align-items:center;gap:12rpx;border-top:1rpx solid #e8e4de;min-height:70rpx;padding:12rpx 4rpx;margin-top:4rpx;font-size:28rpx;font-weight:650}
+.finance-cash-badge{margin-left:auto;padding:6rpx 14rpx;border-radius:24rpx;background:#f6f0e8;color:#8b522b;font-size:23rpx;font-weight:500;white-space:nowrap}
+.finance-cash-arrow{margin-left:auto;width:14rpx;height:24rpx;flex:none}
+.finance-cash-badge+.finance-cash-arrow{margin-left:0}
 
 .fin-refresh-status{height:32rpx;line-height:32rpx;font-size:24rpx;color:#92877a;overflow:hidden;white-space:nowrap}.fin-refresh-hint{flex-shrink:0;max-width:250rpx;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* home-overview 组件原裸标签 button 规则在本页的全局效果下沉至此（组件已改用 class），保持现有外观。 */

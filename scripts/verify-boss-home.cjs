@@ -230,8 +230,10 @@ test('老板首页账本到同月资金，项目、原定金与同月修订用�
   assert.equal(live.data.overview.month[0].value, '¥10,000.00');
   assert.equal(live.data.overview.groups[0].metrics[0].value, '¥15,000.00');
   assert.equal(live.data.overview.throughToday[0].value, '¥8,000.00');
+  const bucket = await page.$('button[bindtap="toggleBucket"][data-key="PROJECT"]');
+  assert.match(await bucket.text(), /工程项目.*\+1.5万/s);
+  await bucket.tap();
   assert.match(await (await page.$('view.cash-group')).text(), /35,000\.00/);
-  await (await page.$('button[bindtap="group"][data-key="' + ledgerGroup + '"]')).tap();
   assert.deepEqual(cashRequests.at(-1).request.data, { period: '2026-11', groupKey: ledgerGroup, pageNo: 1, pageSize: 30 });
   await (await page.$('button[bindtap="select"]')).tap();
   assert.match(await (await page.$('view.cash-record-detail')).text(), /前期定金已抵合同期款/);
@@ -338,6 +340,7 @@ for (const role of ['boss', 'owner']) test(role + ' uses the separate read-only 
   h.auth.savePosts([{ ...h.post, orgId: '31' }]);
   await h.runtime.callWxMethod('navigateTo', { url: '/pages/admin/cash-ledger/index?period=2026-11' }); await flush();
   const ledger = await h.runtime.currentPage();
+  await (await ledger.$('button.cash-tab[data-key="ALL"]')).tap();
   await (await ledger.$('button[bindtap="select"]')).tap();
   await (await ledger.$('button[data-action="contractUrl"]')).tap(); await flush();
   const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
@@ -377,6 +380,40 @@ test('未日期现金用独立组读取，缺凭据与真实零和公司资料�
   await (await ui.$('button[bindtap="loadRevisions"]')).tap();
   assert.deepEqual(calls.at(-1), { period: '2026-11', type: 'RECEIPT', id: ledgerReceipt, undated: true });
   assert.equal(page.data.recordVerified, true);
+});
+
+test('财务归集的类别合计和待补预览分开读取，原应付入口保留所选月和完整编号', async () => {
+  const h = await setup({}, 'home', 'finance-lead'), calls = [];
+  const payableId = '9223372036854775806';
+  const unassigned = { groupKey: 'unassigned', groupType: 'UNASSIGNED', recordCount: 2,
+    ...monetary('0', '0', '0', '0', '500000', '-500000') };
+  h.intercept((url, request) => {
+    if (!url.startsWith(ledgerBase + '/cash-')) return false;
+    calls.push(request.data);
+    if (url.endsWith('/cash-overview')) {
+      const data = cashOverview(request.data.period);
+      cashSend(request, { ...data, groups: [...data.groups,
+        { ...data.groups[0], groupKey: 'project:8', projectId: '8', netCashCents: '10000' }, unassigned] });
+    } else {
+      const row = { id: ledgerReceipt, date: '2026-11-08', title: '临时运输费', type: 'PAYMENT', groupKey: 'unassigned',
+        cashClass: 'OTHER', amountCents: '320000', netCashCents: '-320000', payableId };
+      cashSend(request, { total: 2, list: [row] });
+    }
+    return true;
+  });
+  await h.runtime.callWxMethod('navigateTo', { url: '/pages/admin/cash-ledger/index?period=2026-11' });
+  await flush();
+  const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
+  assert.equal(page.data.overview.unassignedCount, 2);
+  assert.equal(page.data.overview.buckets.find(bucket => bucket.key === 'PROJECT').net, '+1.51万');
+  assert.ok(calls.some(call => call.groupKey === 'unassigned' && call.pageSize === 1));
+  assert.match(await (await ui.$('view.cash-preview')).text(), /临时运输费.*已计入本月净付款/s);
+  assert.match(page.data.pendingEntry.assignmentUrl, new RegExp('messageObject=' + payableId + '&month=2026-11$'));
+  await (await ui.$('button[bindtap="toggleBucket"][data-key="PROJECT"]')).tap();
+  assert.ok(await ui.$('button.cash-member[data-key="project:8"]'));
+  await (await ui.$('button[bindtap="group"][data-key="unassigned"]')).tap();
+  assert.deepEqual(calls.at(-1), { period: '2026-11', groupKey: 'unassigned', pageNo: 1, pageSize: 30 });
+  assert.ok(await ui.$('button[bindtap="openLedger"]'));
 });
 
 test('老板资金关注按所选月份请求三个当前未结指标并打开各自原单', async () => {

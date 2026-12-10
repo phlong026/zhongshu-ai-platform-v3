@@ -151,7 +151,7 @@ Page({
   const view=this.data.view;
   if(view!=='tasks'&&view!=='desk')return;
   const st=this.data.platformTodos||{rows:[]};
-  const rows=(st.rows||[]).map(r=>({key:r.key,name:r.title,clickable:r.clickable,amount:String(r.amount||'').replace(/\B(?=(\d{3})+(?!\d))/g,','),status:r.actionHint||'',label:r.clickable?'去办理':'查看',url:r.path||'',icon:'/assets/management-receipt.jpg',...(this.presentFinanceTask?this.presentFinanceTask(r):null)}));
+  const rows=(st.rows||[]).map(r=>({key:r.key,name:r.title,clickable:r.clickable,amount:String(r.amount||'').replace(/\B(?=(\d{3})+(?!\d))/g,','),status:r.actionHint||'',label:r.clickable?'去办理':'查看',actionLabel:r.key?.startsWith('fr-sale-finance:')?'去核实':undefined,url:r.path||'',icon:'/assets/management-receipt.jpg',...(this.presentFinanceTask?this.presentFinanceTask(r):null)}));
   if(view==='tasks')return this.setData({ready:true,error:'',title:views.tasks,rows,tasks:rows,allCount:rows.length,taskCount:rows.length,platformNotice:st.status==='degraded'||st.status==='partial-empty'?(st.message||'待办暂时无法加载，请下拉重试'):''});
   this.setData({'deskHome.tasks':rows,'deskHome.previewTasks':rows.slice(0,3),'deskHome.taskCount':rows.length,'deskHome.metrics[3].value':rows.length});
  },
@@ -160,6 +160,7 @@ Page({
   if(view==='book'){this.setData({...clean(),ready:true,title:views.book});return this.loadBookLedger();}
   if(view==='reimbursements'||view==='progress'){this.setData({...clean(),ready:true,title:views[view]});return this.loadWorkbench();}
 
+  if(view==='desk')this.loadCashPendingCount(this.data.deskHome?.period);
   if(view==='tasks')return this.syncPlatformTasks();
   if(view==='project'){this.setData({...clean(),ready:true,title:views.project,platformNotice:''});this.loadProjectLedger();return;}
   if(view==='projects'){this.setData({...clean(),ready:true,title:views.projects,platformNotice:''});this.loadFinanceProjects();return;}
@@ -205,6 +206,7 @@ Page({
   ...clean(),ready:true,title:views[view]||views.desk,platformNotice:{projects:'项目收支暂无平台视图，请前往「收支 · 对账」查看',project:'项目账目暂无平台视图，请前往「收支 · 对账」查看',partners:'加盟商往来即将上线',partner:'加盟商往来即将上线',statement:'设计款到账进度即将上线'}[view]||(view==='flows'&&!['ledger','reconcile'].includes(this.data.flowTab)?'该列表暂无平台数据，登记与台账请使用「流水」与登记入口':''),deskHome:{allowed:true,hq,lead:post.lead===true,name:post.nickname||post.userName||'财务同事',title:'财务工作台',company:post.orgName||'',date:'',sample:false,period:month,periodText:month,metrics:platformMetricCards(emptyMetrics),tasks:[],previewTasks:this.data.deskHome&&this.data.deskHome.previewTasks||[],taskCount:this.data.deskHome&&this.data.deskHome.taskCount||0,tasksUrl:D.url('tasks'),shortcuts:PF.shortcuts(hq),focus:this.data.deskHome&&this.data.deskHome.focus||[],focusUrl:D.url(hq?'partners':'progress')}});
   else this.setData({financeRefreshing:true,...(this.data.platformFinance?.message?{'platformFinance.message':''}:{}),...(this.data.reconciliation?.message?{'reconciliation.message':''}:{})});
   this.syncPlatformTasks();
+  if(view==='desk')this.loadCashPendingCount(month);
   const guard=httpApi.requestGuard('platformFinance');
   const pgAlive=()=>{
    if(this.__disposed||this.__financeHidden||this.__financeFlight!==flight)return false;
@@ -222,6 +224,18 @@ Page({
   const reconciliationRead=financeApi.reconciliation(month).then(rec=>{if(!pgAlive())return;const fx=c=>displayFinanceMoney(c);this.setData({reconciliation:{status:'ready',month:rec.month,grossText:fx(rec.grossReceiptsCents),refundsText:fx(rec.clientRefundsCents),netText:fx(rec.netReceivedCents),abnormalCents:rec.abnormalPendingCents||0,abnormalText:fx(rec.abnormalPendingCents),abnormalCount:rec.abnormalPendingCount||0,datePendingText:fx(rec.abnormalDatePendingCents),datePendingCount:rec.abnormalDatePendingCount||0}});}).catch(error=>fail(error,'reconciliation'));
   const closingRead=this.data.flowTab==='reconcile'?this.loadMonthClosing(month):null;
   return flight.promise=Promise.all([profileRead,ledgerRead,reconciliationRead,closingRead]).finally(()=>{if(this.__financeFlight===flight){this.__financeFlight=null;this.setData({financeRefreshing:false});}});
+ },
+ async loadCashPendingCount(period){
+  if(!period||auth.currentApiPost()?.orgType!=='store')return;
+  const current=this.financeReadGuard('finance-cash-pending');
+  const alive=()=>current()&&this.data.view==='desk'&&this.data.deskHome?.period===period;
+  try{
+   const data=await httpApi.get('/franchise/finance/workbench/cash-entries',{period,groupKey:'unassigned',pageNo:1,pageSize:1});
+   const count=Number(data?.total);
+   if(alive())this.setData({'deskHome.cashPendingCount':data?.total!=null&&Number.isSafeInteger(count)&&count>=0?count:null});
+  }catch{
+   if(alive())this.setData({'deskHome.cashPendingCount':null});
+  }
  },
  refreshFinanceTasks(){PTPage.refresh(this,true);},
  retryPlatformFinance(){if(this.data.workbenchError&&this.loadWorkbench)this.loadWorkbench();return this.loadPlatformFinance(true);},
