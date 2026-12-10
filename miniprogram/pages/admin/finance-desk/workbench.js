@@ -119,10 +119,12 @@ module.exports = function (page, api) {
     this.setData({...patch,financeProjects:rows,financeProjectTotal:rows.length,financeListedCount:rows.filter(row=>row.scope!=='company').length});
   };
   page.changeBookListTab=function(e){this.filterFinanceBooks({bookListTab:e.currentTarget.dataset.tab});};
-  page.loadBookLedger = async function (quiet=false) {
+  page.loadBookLedger = async function (request) {
+    const quiet = request === true;
+    if (request?.type === 'tap' && this.data.bookLoading) return;
     if(quiet&&(this.__bookBackgroundRead||!this.canRefreshVisibleBook()))return;
     const scope=this.options.bookScope,alive=this.financeReadGuard?this.financeReadGuard('finance-book-ledger'):http.requestGuard('finance-book-ledger');
-    if(scope!==this.data.bookScope)this.setData({bookResult:null,bookEntryRows:[],bookEntryDetail:null,bookEntries:[],bookSummary:[],bookEmployeeRows:[],bookName:'',bookNet:'—',bookCost:'—',bookAccounting:null,bookAccountingUrl:'',bookCollectionUrl:'',bookExpensesUrl:'',bookPayablesUrl:''});
+    if(scope!==this.data.bookScope)this.setData({bookResult:null,bookEntryRows:[],bookEntryDetail:null,bookEntries:[],bookSummary:[],bookEmployeeRows:[],bookName:'',bookNet:'—',bookCost:'—',bookAccounting:null,bookStatus:'',bookAfterSaleScope:'',ledgerFundRows:[],ledgerFundHistory:[],ledgerFundLookup:'',ledgerFundLookupError:'',ledgerFundTruncated:false,ledgerFundError:'',bookAccountingUrl:'',bookCollectionUrl:'',bookExpensesUrl:'',bookPayablesUrl:''});
     if(!quiet)this.setData({bookLoading:true,bookError:'',bookScope:scope,canLinkBook:String(scope||'').startsWith('book:')});
     if(quiet)this.__bookBackgroundRead=true;
     try{
@@ -133,14 +135,17 @@ module.exports = function (page, api) {
       const projectId = String(scope).startsWith('project:') ? Accounting.id(String(scope).slice(8)) : Accounting.id(book?.project_id);
       const accounting = result.accounting && projectId ? Accounting.view(result.accounting,projectId) : null;
       const post = auth.currentApiPost();
-      const bookCanRegisterExpense = !!projectId && book?.status !== 'ARCHIVED' && post?.orgType === 'store'
+      const projectStatus = books.find(row => row.scope === 'project:'+projectId)?.status || book?.status;
+      const canWriteProject = !!projectId && post?.orgType === 'store'
         && ['finance','finance-lead'].includes(post.roleCode)
         && (!Array.isArray(post.permissions) || post.permissions.includes('franchise:fin:register'));
+      const bookCanRegisterExpense = canWriteProject && projectStatus !== 'ARCHIVED';
+      const bookAfterSaleScope = canWriteProject && projectStatus === 'ARCHIVED' && result.archivedAfterSaleEnabled === true ? 'project:'+projectId : '';
       const tab=this.data.bookFlowTab||'cash';
       this.setData({bookLoading:false,bookError:'',bookResult:{...result,employeeScopeIncomplete:!Array.isArray(result.reimbursementIds)},
         ...(!quiet?{workbenchBooks:books,bookEntryDetail:null}:{}),bookName:book?book.name:'项目账本',bookEntryRows:entryRows,canLinkBook:String(scope).startsWith('book:')&&!projectId,
         bookFlowTab:tab,bookEntries:BookView.filteredRows(entryRows,tab),...BookView.employees(result,this.data.reimbursementRows),bookSummary:BookView.summary(s),
-        bookAccounting:accounting&&{...accounting,contractText:result.accounting.contractRevenueCents==null?'—':'¥'+Accounting.money(result.accounting.contractRevenueCents)},bookCanRegisterExpense,bookStatus:BookView.status[book?.status]||'',bookMaterialsUrl:projectId?'/pages/build/record/index?id='+encodeURIComponent(projectId)+'&view=materials':'',
+        bookAccounting:accounting&&{...accounting,contractText:result.accounting.contractRevenueCents==null?'—':'¥'+Accounting.money(result.accounting.contractRevenueCents)},bookCanRegisterExpense,bookAfterSaleScope,bookStatus:BookView.status[projectStatus]||'',bookMaterialsUrl:projectId?'/pages/build/record/index?id='+encodeURIComponent(projectId)+'&view=materials':'',
         ...(this.data.journeyEnabled?require('./ledger-ui').monthPatch(scope,entryRows,tab,month,result.truncated,result.monthSummary):{}),bookAccountingUrl:projectId?'/pages/admin/accounting/index?projectId='+encodeURIComponent(projectId):'',
         bookNet:BookView.money(Number(s.received_cents)+Number(s.expense_refunded_cents)-Number(s.paid_cents)-Number(s.refunded_cents)),bookCost:BookView.money(s.committed_cents),bookCollectionUrl:projectId?'/pages/build/record/index?id='+encodeURIComponent(projectId)+'&view=payments':'',bookPayablesUrl:projectId?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(projectId)+'&readOnly=1&section=payables&fromLedger=1':'',bookExpensesUrl:projectId?'/pages/build/record/index?id='+encodeURIComponent(projectId)+'&view=expenses':''});
       this.syncJourneyForm?.();
@@ -317,6 +322,7 @@ module.exports = function (page, api) {
         if(!Accounting.id(f.customerId))throw Error('请选择前期账本的来源客户');
         body={...body,customerId:f.customerId,commissionId:f.commissionId||undefined};
       }
+      if (f.archivedAfterSale && !String(f.afterSaleReference||'').trim()) throw Error('请填写原售后事项或工单号');
       if (!body.name) throw Error(f.type === 'book' ? '请填写账本名称' : '请填写名称或事项说明');
       if(['contractchange','payablechange','linkbook','assignbook','recovery','supplement','allocation'].includes(f.type)){
         if(f.type==='contractchange'){
@@ -345,6 +351,7 @@ module.exports = function (page, api) {
         if (!amountCents || (!f.scope&&!f.stageId) || !f.date || f.date > date() || (f.type!=='payable'&&!String(f.accountName||'').trim())) throw Error('请填写归属、金额、实际日期及收付账户');
         if (f.type !== 'receipt' && !(f.counterparty || '').trim()) throw Error('请填写实际收款方');
         body = { scope: f.scope, type: f.type, name: f.name.trim(), amountCents, category: f.category, date: f.date,
+          ...(f.archivedAfterSale ? {afterSaleReference:f.afterSaleReference.trim()} : {}),
           fundingType:f.fundingType||'COMPANY',payerUserId:f.fundingType==='EMPLOYEE'?f.payerUserId:undefined,
           payerName:f.fundingType==='EMPLOYEE'?f.payerUserIdLabel:undefined,counterparty: f.counterparty, accountName: f.accountName, transactionNo: f.transactionNo || undefined };
         if (f.initialPayment && this.data.ledgerSpendStatus==='partial') {

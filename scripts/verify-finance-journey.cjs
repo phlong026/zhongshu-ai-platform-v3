@@ -801,6 +801,87 @@ test('付款撤销与登记、更正的忙状态双向互斥，打开和确认�
  }
 });
 
+test('首页与收支页只汇总对外流水，账本仍保留调拨两端及同名普通收款', () => {
+  const date='2026-11-17',transfer={sourceRef:'fund-movement:51',category:'账户互转'};
+  const received={receivedDate:date,status:'已登记'},paid={payDate:date,status:'已核实',fundingType:'COMPANY'};
+  const rows={
+    receipts:[{...received,...transfer,id:'1',amountCents:1000000},{...received,id:'2',category:'账户互转',amountCents:2000},
+      {...received,id:'3',sourceRef:'fund-movement:52',category:'股东借款',amountCents:3000}],
+    payables:[{...transfer,id:'6',totalCents:1000000},{id:'7',totalCents:1200,sourceRef:'fund-movement:53',category:'可退押金'}],
+    payments:[{...paid,id:'4',payableId:'6',amountCents:1000000},{...paid,id:'5',payableId:'7',amountCents:1200}],refunds:[]
+  };
+  const {received:income,paid:out,net}=PF.metrics(rows.receipts,rows.payments,[],date.slice(0,7),rows.payables);
+  assert.deepEqual([income,out,net],['50.00','12.00','38.00']);
+  const {page}=harness();page.__financeFacts=rows;page.refreshJourney();
+  assert.equal(page.data.journeyCashTotal,5);
+  assert.deepEqual(Object.values(page.data.journeyTotals),['50.00','12.00','38.00']);
+  const {monthPatch,ledgerRows}=require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+  const entries=ledgerRows(['RECEIPT','PAYMENT'].map((type,i)=>({id:String(i+1),type,date,amount_cents:1000000,category:transfer.category,source_ref:transfer.sourceRef})));
+  const ledger=monthPatch('company',entries,'cash','2026-11',false,{incomingCents:'1000000',outgoingCents:'1000000',costCents:'0'});
+  assert.deepEqual(ledger.companyLedger.metrics.map(row=>row.value),['¥0.00','¥0.00','¥0.00']);
+  assert.equal(ledger.bookEntries.length,2);
+});
+
+test('授权财务从归档账本提交带实际日期、售后事项和凭据的费用', async t => {
+  const h=expenseHarness(),{page}=h, scope=page.options.bookScope;
+  t.mock.method(require('../miniprogram/api/auth'),'currentApiPost',()=>({orgType:'store',roleCode:'finance',permissions:['franchise:fin:register']}));
+  const summary={received_cents:0,paid_cents:0,refunded_cents:0,expense_refunded_cents:0,committed_cents:0};
+  h.http.get=async url=>url.endsWith('/books')?[{scope,name:'已归档乡墅',status:'ARCHIVED'}]:
+      {summary,entries:[],reimbursementIds:[],ledgerBusinessVersion:1,archivedAfterSaleEnabled:true};
+  await page.loadBookLedger();
+  assert.equal(page.data.bookAfterSaleScope,scope);
+  page.openLedgerSpending();
+  assert.equal(page.data.wbForm.archivedAfterSale,true);
+  page.openLedgerCategory();
+  assert.equal(page.data.wbForm.category,'售后返修');assert.ok(!page.data.ledgerCategoryOpen);
+  page.setData({'wbForm.name':'屋面返修','wbForm.amount':'120','wbForm.counterparty':'防水班组',
+    'wbForm.accountName':'公司账户','wbForm.date':'2026-11-12','wbForm.voucherFileId':'9876'});
+  const sent=[];h.http.post=async (url,body)=>{
+    sent.push({url,body});return url.endsWith('/candidates')?{candidates:[]}:{id:'612'};
+  };
+  await page.submitLedgerExpense();assert.equal(sent.length,0);assert.match(page.data.wbError,/原售后事项/);
+  page.wbInput({currentTarget:{dataset:{field:'afterSaleReference'}},detail:{value:'WX-17 屋面渗水'}});
+  await page.submitLedgerExpense();
+  assert.equal(sent.length,2);
+  const body=sent.at(-1).body;
+  assert.deepEqual([body.scope,body.category,body.date,body.afterSaleReference,body.voucherFileId],[scope,'售后返修','2026-11-12','WX-17 屋面渗水','9876']);
+});
+
+test('旧后端与只读岗位无归档登记入口', async () => {
+  const {page,http,auth}=harness();
+  const summary={received_cents:0,paid_cents:0,refunded_cents:0,expense_refunded_cents:0,committed_cents:0};
+  let capable=false,roleCode='finance';
+  auth.currentApiPost=()=>({orgType:'store',roleCode});
+  http.get=async url=>url.endsWith('/books')?[{scope:page.options.bookScope,status:'ARCHIVED'}]:{summary,entries:[],archivedAfterSaleEnabled:capable};
+  await page.loadBookLedger();assert.equal(page.data.bookAfterSaleScope,'');
+  capable=true;roleCode='owner';await page.loadBookLedger();assert.equal(page.data.bookAfterSaleScope,'');
+});
+
+test('按原单查资金往来，负责人撤销丢回执复用原原因和键', async t => {
+  const {page,api}=harness(),http=require('../miniprogram/api/http'),auth=require('../miniprogram/api/auth');
+  const row={id:'9223372036854775805',kind:'TRANSFER',paymentId:'7',receiptId:'8',amountCents:'1000000',reversalSupported:true};
+  let role='finance';t.mock.method(auth,'currentApiPost',()=>({orgType:'store',roleCode:role}));
+  t.mock.method(http,'sessionGuard',()=>()=>true);
+  t.mock.method(http,'get',async url=>{assert.ok(url.endsWith('/'+row.id));return {...row};});
+  const writes=[];
+  t.mock.method(http,'post',async (url,body,headers)=>{
+    writes.push({url,body,headers});if(writes.length===1)throw Error('回执丢失');
+    return {...row,voidedAt:'2026-11-18',voidReason:body.reason};
+  });
+  let keys=0;api.idemKey=()=> 'reverse-'+(++keys);
+  page.loadBookLedger=()=>{};page.setData({bookScope:'company',ledgerFundLookup:row.id});
+  await page.findFundMovement(event(''));assert.equal(page.data.journeyResult.detail.canReverse,false);
+  await page.reverseFundMovement();assert.equal(writes.length,0);
+  role='finance-lead';await page.findFundMovement(event(''));
+  page.editFundReverseReason({detail:{value:'错记转出账户'}});await page.reverseFundMovement();
+  assert.match(page.data.journeyResult.error,/结果待确认/);
+  page.editFundReverseReason({detail:{value:'另一操作'}});await page.reverseFundMovement();
+  assert.deepEqual(writes[0],writes[1]);assert.equal(writes[1].body.reason,'错记转出账户');
+  assert.ok(writes[1].url.endsWith('/'+row.id+'/reverse'));assert.equal(keys,1);
+  assert.equal(page.data.journeyResult.detail.canReverse,false);
+  assert.deepEqual([page.data.journeyResult.detail.paymentId,page.data.journeyResult.detail.receiptId],['7','8']);
+});
+
 test('公司账月份筛选以账本原单计算并标示不完整金额', () => {
   const { monthPatch } = require('../miniprogram/pages/admin/finance-desk/ledger-ui');
   const rows = [
@@ -844,7 +925,7 @@ test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.L
   const { monthPatch, ledgerRows }=require('../miniprogram/pages/admin/finance-desk/ledger-ui');
   const company=monthPatch('company',ledgerRows(data.company.entries),'cash',data.month,false,data.company.monthSummary);
   assert.equal(data.company.ledgerBusinessVersion,1);
-  assert.deepEqual(company.companyLedger.metrics.map(row=>row.value),['¥550.00','¥7,250.00','−¥6,700.00']);
+  assert.deepEqual(company.companyLedger.metrics.map(row=>row.value),['¥300.00','¥7,000.00','−¥6,700.00']);
   assert.equal(company.companyLedger.cost,'0.00');
   const companyCost=ledgerRows(data.company.entries).find(row=>row.name==='共用吊车费'&&row.type==='PAYABLE');
   assert.equal(companyCost.retainedText,'0.00');
@@ -881,6 +962,22 @@ test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.L
     assert.equal(page.data.journeyResult.detail.paymentId, data.movement.paymentId);
     assert.equal(page.data.journeyResult.detail.receiptId, data.movement.receiptId);
     assert.equal(page.data.journeyResult.detail.kind, 'TRANSFER');
+  }
+  if (data.company.monthSummary?.externalTransfersExcluded) {
+    const repair = ledgerRows(data.archivedProject.entries).find(row=>row.id===data.repair.id);
+    assert.equal(repair.after_sale_reference,'WX-17 屋面渗水');assert.equal(repair.amount,'120.00');
+    assert.equal(data.archivedBooks.find(b=>b.scope===data.archivedProject.scope).status,'ARCHIVED');
+    const {page}=harness(), http=require('../miniprogram/api/http');
+    t.mock.method(require('../miniprogram/api/auth'),'currentApiPost',()=>({orgType:'store',roleCode:'finance-lead'}));
+    t.mock.method(http,'sessionGuard',()=>()=>true);
+    t.mock.method(http,'get',async url=>{
+      assert.ok(url.endsWith('/'+data.movement.id));return data.reversedMovement;
+    });
+    page.setData({bookScope:'company',ledgerFundLookup:data.movement.id});
+    await page.findFundMovement(event(''));
+    const row=page.data.journeyResult.detail;
+    assert.equal(row.voidReason,'付款账户录错');assert.equal(row.canReverse,false);
+    assert.equal(row.receiptId,data.movement.receiptId);assert.equal(row.paymentId,data.movement.paymentId);
   }
   console.log('Paired backend '+data.backendSha);
 });

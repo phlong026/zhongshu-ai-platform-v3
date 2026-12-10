@@ -1,5 +1,5 @@
 const { money, filteredRows } = require('../../../utils/finance-workbench-view');
-const { toCents } = require('../../../utils/platform-finance');
+const { toCents, isInternalTransfer } = require('../../../utils/platform-finance');
 const http = require('../../../api/http');
 
 const companyCategories = ['房租物业', '水电网络', '工资社保', '办公用品', '差旅车辆', '营销推广', '业务招待', '财税服务', '手续费', '其他费用'];
@@ -24,8 +24,8 @@ function ledgerRows(entries) {
 function monthView(rows, month, truncated) {
   const entries = (rows || []).filter(row => String(row.date || '').startsWith(month + '-'));
   const sum = matches => entries.reduce((total, row) => matches(row) ? total + Number(row.amount_cents || 0) : total, 0);
-  const incoming = sum(row => row.type === 'RECEIPT') + sum(row => row.type === 'EXPENSE_REFUND' && !row.isEmployee);
-  const outgoing = sum(row => row.type === 'PAYMENT' && !row.isEmployee) + sum(row => row.type === 'REFUND');
+  const incoming = sum(row => row.type === 'RECEIPT' && !isInternalTransfer(row)) + sum(row => row.type === 'EXPENSE_REFUND' && !row.isEmployee);
+  const outgoing = sum(row => row.type === 'PAYMENT' && !row.isEmployee && !isInternalTransfer(row)) + sum(row => row.type === 'REFUND');
   const incomplete = Boolean(truncated || (rows || []).some(row => !row.date));
   return {
     entries,
@@ -47,7 +47,9 @@ function monthPatch(scope, rows, tab, month, truncated, server) {
     const incoming = Number(server.incomingCents), outgoing = Number(server.outgoingCents), cost = Number(server.costCents);
     if ([incoming, outgoing, cost].every(Number.isSafeInteger)) {
       companyLedger.cost = money(cost);
-      [incoming, outgoing, incoming - outgoing].forEach((amount, index) => { companyLedger.metrics[index].value = displayMoney(amount); });
+      if (server.externalTransfersExcluded === true) {
+        [incoming, outgoing, incoming - outgoing].forEach((amount, index) => { companyLedger.metrics[index].value = displayMoney(amount); });
+      }
       companyLedger.incomplete = Boolean(truncated);
     }
   }
@@ -112,15 +114,20 @@ module.exports = function attachLedgerUi(page, api) {
     if (this.data.wbBusy || this.data.registerBusy || this.data.paymentPending || this.data.busy) return;
     if (!this.data.journeyEnabled) return this.openRegister(event('payment'));
     const post = require('../../../api/auth').currentApiPost();
-    if (this.data.bookStatus === '已归档' || Array.isArray(post?.permissions) && !post.permissions.includes('franchise:fin:register')) {
+    if ((this.data.bookStatus === '已归档' && !this.data.bookAfterSaleScope)
+        || (Array.isArray(post?.permissions) && !post.permissions.includes('franchise:fin:register'))) {
       return wx.showToast({ title: '当前账本暂不能登记支出', icon: 'none' });
     }
     this.setData({ ledgerSpending: true, ledgerSpendStatus: 'paid', ledgerStatuses: statuses, ledgerPaymentDetails: false });
-    return this.openWorkbenchEntry(event('expense'));
+    this.openWorkbenchEntry(event('expense'));
+    if (this.data.bookAfterSaleScope && this.data.wbForm) this.setData({
+      'wbForm.archivedAfterSale':true, 'wbForm.afterSaleReference':'', 'wbForm.category':'售后返修', 'wbForm.scope':this.data.bookAfterSaleScope
+    });
   };
 
   page.changeLedgerSpending = function (e) {
     if (this.data.wbBusy || this.data.registerBusy || this.data.paymentPending) return;
+    if (this.data.wbForm?.archivedAfterSale) return;
     const direct = e.currentTarget.dataset.tab === 'direct';
     if (direct === Boolean(this.data.wbForm)) return;
     this.setData({ ledgerSpendStatus: 'paid', ledgerPaymentDetails: false, registerType: '', registerForm: {}, wbForm: null, wbError: '', registerError: '' });
@@ -182,12 +189,12 @@ module.exports = function attachLedgerUi(page, api) {
   page.changeLedgerMonth = function (e) {
     const month=e.detail.value;
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > require('../../../utils/account').localDate().slice(0,7)) return;
-    this.setData({ bookMonth: month, bookMonthLabel: month.replace('-', '年') + '月', bookEntries: [], companyLedger: null });
+    this.setData({ bookMonth: month, bookMonthLabel: month.replace('-', '年') + '月', bookEntries: [], companyLedger: null, ledgerFundHistory:[], ledgerFundTruncated:false, ledgerFundError:'' });
     return this.loadBookLedger();
   };
 
   page.openLedgerCategory = function () {
-    if (!this.data.wbForm || this.data.wbBusy || this.data.paymentPending) return;
+    if (!this.data.wbForm || this.data.wbForm.archivedAfterSale || this.data.wbBusy || this.data.paymentPending) return;
     const f = this.data.wbForm;
     this.setData({ ledgerCategoryOpen: true, ledgerCategoryDraft: f.category, ledgerCategoryScope: f.scope });
     this.searchLedgerCategory({ detail: { value: '' } });

@@ -88,7 +88,7 @@ module.exports=function(page,api){
   this.__journeyCash=cash;
   const month=this.data.flowScope==='all'?'':this.data.selectedMonth||this.data.platformFinance?.month||today().slice(0,7);
   const filtered=J.filterCash(cash,{month,keyword:this.data.keyword||'',direction:this.data.journeyDirection||'all'});
-  const period=J.filterCash(cash,{month});
+  const period=J.filterCash(cash,{month}).filter(row=>!row.internalTransfer);
   const incoming=period.filter(r=>r.sign==='+').reduce((n,r)=>n+Number(r.amount_cents),0),outgoing=period.filter(r=>r.sign!=='+').reduce((n,r)=>n+Number(r.amount_cents),0);
   const reimbursements=(this.data.reimbursementRows||[]).map(r=>({...r,...J.context(r,books,stages),eligibleText:V.money(r.eligible_cents),paidText:V.money(r.reimbursed_cents),remainingText:V.money(Math.abs(r.remaining)),recoveredText:V.money(r.recovered_cents),state:r.remaining>0?'待报销':r.remaining<0?'待归还':'已结清'}));
   const declarations=(this.data.collectionDeclarations||[]).map(r=>({...r,...J.context({project_id:r.project_id,sourceRef:'sale:'+r.contract_id},books,stages),name:(r.customer_name||'业主')+' · '+contractStageName(r,stages),amountText:V.money(r.amount_cents),date:day(r.received_date)}));

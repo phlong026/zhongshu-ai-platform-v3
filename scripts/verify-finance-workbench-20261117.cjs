@@ -423,6 +423,29 @@ test('F09C review retry after denial cannot revive an older workbench authorizat
  assert.equal(h.page.data.workbenchBooks.length,0,'restoring the identity string revived a request from before the denial');
  assert.notEqual(h.page.__messageWorkbenchReady,true);
 });
+for (const scope of ['book:11','company']) test('首次打开账本遇到 503，点击重试读回原账本和账期 '+scope, async () => {
+ const h=refreshHarness();
+ h.page.data.view='book';h.page.options.bookScope=scope;h.page.data.bookMonth='2026-11';
+ h.page.onShow();await tick();attachReviewWorkbench(h);
+ const books=[{scope,name:'当前账本'}];let reads=0;
+ h.http.get=async (url,params)=>{
+  if (!url.endsWith('/ledger')) return structuredClone(books);
+  assert.equal(params.scope,scope);assert.equal(params.month,scope==='company'?'2026-11':undefined);
+  if (++reads===1) throw {statusCode:503,message:'服务暂不可用'};
+  return structuredClone(reviewBookResult);
+ };
+ await h.page.loadBookLedger();
+ assert.equal(h.page.data.bookResult,null);
+ assert.equal(h.page.data.bookError,'服务暂不可用');
+ const nodes=render(path.resolve('miniprogram/pages/admin/finance-desk/index.wxml'),h.page.data);
+ const flatten=items=>items.flatMap(node=>[node,...flatten(node.children)]);
+ const control=flatten(nodes).find(node=>node.attrs?.class==='fin-refresh-status');
+ assert.ok(control);
+ await h.page[control.attrs.bindtap]({type:'tap',currentTarget:{dataset:{}}});
+ assert.equal(reads,2);assert.equal(h.page.data.bookName,books[0].name);
+ assert.equal(h.page.data.bookError,'');
+});
+
 test('the book retry after an explicit denial performs a fresh authorized read on its first tap',async()=>{
  const h=refreshHarness();h.page.data.view='book';h.page.options.bookScope='book:11';h.page.onShow();await tick();attachReviewWorkbench(h);
  h.http.get=async url=>url.endsWith('/ledger')?structuredClone(reviewBookResult):structuredClone(reviewBooks);await h.page.loadBookLedger();
