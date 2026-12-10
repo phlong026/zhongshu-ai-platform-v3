@@ -27,6 +27,7 @@ function cashRows(facts,books,stages,role){
   const q=source||{},key=({receipt:'r-',payment:'p-',refund:'f-'})[sourceKind]+raw.id;
   const refundDir=sourceKind==='refund'?(raw.refundDirection==='expense'?'expense':'client'):'';
   const returned=(facts.refunds||[]).filter(f=>f.status==='已核实'&&String(sourceKind==='receipt'?f.receiptId:f.paymentId)===String(raw.id)&&(sourceKind==='receipt'?f.refundDirection!=='expense':f.refundDirection==='expense')).reduce((n,f)=>n+Number(f.amountCents),0);
+  const movement = sourceKind==='payment' && typeof raw.fundMovementLeg==='boolean' ? raw.fundMovementLeg : isFundMovement(q);
   const receiptRefund=sourceKind==='receipt'&&returned>0
    ? (returned===Number(raw.amountCents)?'全额已退':'已退')+' ¥'+V.money(returned) : '';
   rows.push({...raw,...context(q,books,stages),id:String(raw.id),key,type,sourceKind,label:type==='RECEIPT'?'收款':type==='PAYMENT'?'付款':refundDir==='expense'?'支出退回':'客户退款',
@@ -34,8 +35,8 @@ function cashRows(facts,books,stages,role){
    counterparty:q.recipient||q.counterparty||'',source_type:q.sourceType,
    sourceLabel:q.category||(q.stage?stageName(q.stage):q.sourceType==='business'?'合同回款':type==='RECEIPT'?'其他收款':refundDir==='client'?'客户退款':'其他费用'),
    account_name:raw.accountName||'',transaction_no:raw.transactionNo||'',voucher_file_id:raw.voucherFileId,statusText:receiptRefund||'已登记',funding_type:raw.fundingType||'COMPANY',
-   fundMovement:isFundMovement(q),internalTransfer:PF.isInternalTransfer(q),canRefund:!isFundMovement(q)&&['receipt','payment'].includes(sourceKind)&&Number(raw.amountCents)>returned,refundableCents:Math.max(0,Number(raw.amountCents)-returned),
-   canRevise:!isFundMovement(q)&&sourceKind==='receipt'&&['finance','finance-lead'].includes(role)&&['manual','business'].includes(q.sourceType),canVoid:!isFundMovement(q)&&PF.canVoidPayment(role,sourceKind,raw.status),canCorrect:sourceKind==='refund'&&role==='finance-lead',category:type==='RECEIPT'?'收款':type==='PAYMENT'?'付款':refundDir==='expense'?'支出退回':'退款'});
+   fundMovement:movement,internalTransfer:sourceKind!=='refund' && movement && q.category==='账户互转',canRefund:!isFundMovement(q)&&['receipt','payment'].includes(sourceKind)&&Number(raw.amountCents)>returned,refundableCents:Math.max(0,Number(raw.amountCents)-returned),
+   canRevise:!isFundMovement(q)&&sourceKind==='receipt'&&['finance','finance-lead'].includes(role)&&['manual','business'].includes(q.sourceType),canVoid:!movement&&PF.canVoidPayment(role,sourceKind,raw.status),canCorrect:sourceKind==='refund'&&role==='finance-lead',category:type==='RECEIPT'?'收款':type==='PAYMENT'?'付款':refundDir==='expense'?'支出退回':'退款'});
  };
  for(const r of facts.receipts||[])if(r.status==='已登记')add(r,'RECEIPT','receipt',r.receivedDate,'+',r.name||'收款',r);
  for(const p of facts.payments||[])if(p.status==='已核实'&&p.fundingType!=='EMPLOYEE'){

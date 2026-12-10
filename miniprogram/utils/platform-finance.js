@@ -78,7 +78,7 @@ function metrics(receipts, payments, refunds, month, payables = []) {
   const inMonth = (r, field) => !!month && financeDay(r[field]).slice(0, 7) === month; // month 空串护栏（Codex R1 边界）
   const received = (receipts || []).filter(r => r.status === '已登记' && !isInternalTransfer(r) && inMonth(r, 'receivedDate'))
     .reduce((a, r) => a + (r.amountCents || 0), 0);
-  const paid = (payments || []).filter(p => p.status === '已核实' && p.fundingType !== 'EMPLOYEE' && !isInternalTransfer(p) && !transfers.has(String(p.payableId)) && inMonth(p, 'payDate'))
+  const paid = (payments || []).filter(p => p.status === '已核实' && p.fundingType !== 'EMPLOYEE' && !isInternalTransfer(p) && (p.fundMovementLeg === false || !transfers.has(String(p.payableId))) && inMonth(p, 'payDate'))
     .reduce((a, p) => a + (p.amountCents || 0), 0);
   const refunded = (refunds || []).filter(r => r.status === '已核实' && r.refundDirection !== 'expense' && inMonth(r, 'date'))
     .reduce((a, r) => a + (r.amountCents || 0), 0);
@@ -203,7 +203,8 @@ const VOID_REASON_MAX = 200;
 
 /** 台账行是否显示「撤销」：角色位 + 行来源=付款 + 状态=已核实 */
 function isFundMovement(row) {
- return String(row?.sourceRef || row?.source_ref || '').startsWith('fund-movement:');
+ const primary = row?.fundMovementLeg ?? row?.fund_movement_leg;
+ return typeof primary === 'boolean' ? primary : String(row?.sourceRef || row?.source_ref || '').startsWith('fund-movement:');
 }
 function isInternalTransfer(row) {
   return isFundMovement(row) && row.category === '账户互转';

@@ -822,6 +822,17 @@ test('首页与收支页只汇总对外流水，账本仍保留调拨两端及�
   assert.equal(ledger.bookEntries.length,2);
 });
 
+test('历史追加付款单独计入公司现金，财务负责人可核实误录，互转原付款受保护',() => {
+  const day='2026-11-12', q={id:'10',sourceRef:'fund-movement:1',category:'账户互转',totalCents:1000000};
+  const p={payableId:q.id,status:'已核实',fundingType:'COMPANY',payDate:day};
+  const payments=[{...p,id:'11',amountCents:1000000,fundMovementLeg:true},{...p,id:'12',amountCents:3300,fundMovementLeg:false}];
+  const rows=J.cashRows({payables:[q],payments},[],[],'finance-lead');
+  assert.equal(PF.metrics([],payments,[],'2026-11',[q]).paid,'33.00');
+  assert.equal(rows.find(r=>r.id==='11').canVoid,false);
+  const extra=rows.find(r=>r.id==='12');assert.equal(extra.internalTransfer,false);assert.equal(extra.canVoid,true);
+  assert.equal(PF.isFundMovement({source_ref:q.sourceRef,fund_movement_leg:false}),false);
+});
+
 test('授权财务从归档账本提交带实际日期、售后事项和凭据的费用', async t => {
   const h=expenseHarness(),{page}=h, scope=page.options.bookScope;
   t.mock.method(require('../miniprogram/api/auth'),'currentApiPost',()=>({orgType:'store',roleCode:'finance',permissions:['franchise:fin:register']}));
