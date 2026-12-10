@@ -1,0 +1,11 @@
+<button class="fin-text" bindtap="toggleLedgerPaymentDetails" disabled="{{paymentPending||wbBusy||registerBusy}}">{{ledgerPaymentDetails?'收起补充信息':'补充付款信息'}}</button>
+<block wx:if="{{ledgerPaymentDetails}}">
+ <view class="ledger-line"><text>账户名称</text><input value="{{wbForm?wbForm.accountName:registerForm.accountName}}" data-field="accountName" bindinput="ledgerOptionalInput" placeholder="直接填写账户" disabled="{{paymentPending||wbBusy||registerBusy}}"/></view>
+ <view class="ledger-line"><text>流水号</text><input value="{{wbForm?wbForm.transactionNo:registerForm.transactionNo}}" data-field="transactionNo" bindinput="ledgerOptionalInput" placeholder="选填" disabled="{{paymentPending||wbBusy||registerBusy}}"/></view>
+ <view wx:if="{{wbForm.type==='expense'&&wbForm.category!=='材料'&&wbForm.category!=='人工'&&wbForm.category!=='人工班组'}}" class="ledger-line">
+  <text>由谁支付</text><picker range="{{['公司支付','员工已垫付']}}" value="{{wbForm.fundingType==='EMPLOYEE'?1:0}}" data-field="fundingType" bindchange="wbInput" disabled="{{paymentPending||wbBusy}}"><view class="zs-select-trigger">{{wbForm.fundingType==='EMPLOYEE'?'员工已垫付':'公司支付'}}</view></picker>
+ </view>
+ <view wx:if="{{wbForm.type==='expense'&&wbForm.fundingType==='EMPLOYEE'}}" class="ledger-line">
+  <text>垫付员工</text><picker range="{{workbenchStaff}}" range-key="name" value="{{fp.index(workbenchStaff,wbForm.payerUserId,'id')}}" data-field="payerUserId" bindchange="wbPick" disabled="{{paymentPending||wbBusy||!workbenchStaff.length}}"><view class="zs-select-trigger">{{wbForm.payerUserIdLabel||'选择员工'}}</view></picker>
+ </view>
+</block>

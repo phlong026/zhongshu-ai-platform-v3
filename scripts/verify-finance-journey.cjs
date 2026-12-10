@@ -800,3 +800,83 @@ test('付款撤销与登记、更正的忙状态双向互斥，打开和确认�
   assert.equal(second.writes.length,0,field);assert.equal(second.page.data[field],true,field);
  }
 });
+
+test('公司账月份筛选以账本原单计算并标示不完整金额', () => {
+  const { monthPatch } = require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+  const rows = [
+    { id:'1', type:'PAYABLE', date:'2026-12-01', amount_cents:300000, status:'进行中' },
+    { id:'2', type:'PAYMENT', date:'2026-12-04', amount_cents:100000 },
+    { id:'3', type:'PAYMENT', date:'2026-11-30', amount_cents:200000 },
+  ];
+  const current = monthPatch('company', rows, 'cash', '2026-12', false);
+  assert.deepEqual(current.bookEntries.map(row=>row.id), ['2']);
+  assert.equal(current.companyLedger.cost, '3,000.00');
+  assert.deepEqual(current.companyLedger.metrics.map(row=>row.value), ['¥0.00', '¥1,000.00', '−¥1,000.00']);
+  assert.equal(monthPatch('company', rows, 'cash', '2026-12', true).companyLedger.cost, '—');
+});
+
+test('跨工地费用试算守住原单金额，不能填入超额分摊', () => {
+  const { splitState } = require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+  const projects = [{ scope:'project:1', name:'甲' }, { scope:'project:2', name:'乙' }];
+  const draft = { source:{ amount_cents:600000 }, projects, mode:'amount',
+    rows:[{ ...projects[0], value:'4000' }, { ...projects[1], value:'2000' }] };
+  const result = splitState(draft);
+  assert.equal(result.valid, true);
+  assert.equal(result.assigned, '6,000.00');
+  assert.equal(result.retained, '0.00');
+  assert.deepEqual(result.available, []);
+  assert.equal(splitState({ ...draft, rows:[{ ...projects[0],value:'6000.01' }] }).valid, false);
+  assert.equal(splitState({ ...draft, mode:'percent', rows:[{ ...projects[0],value:'100.01' }] }).valid, false);
+});
+test('分摊比例以分为单位四舍五入，三份尾差合计仍等于原单', () => {
+  const { splitState } = require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+  const result=splitState({source:{amount_cents:100}, mode:'percent',projects:[],
+    rows:[{value:'33.33'},{value:'33.33'},{value:'33.34'}]});
+  assert.deepEqual(result.portions,[33,33,34]);
+  assert.equal(result.assigned,'1.00');
+  assert.equal(result.retained,'0.00');
+});
+
+test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.LEDGER_BUSINESS_PAIR}, () => {
+  const data=JSON.parse(fs.readFileSync(process.env.LEDGER_BUSINESS_PAIR,'utf8'));
+  assert.match(data.backendSha,/^[0-9a-f]{40}$/);
+  assert.equal(data.backendSha,process.env.LEDGER_BUSINESS_BACKEND_SHA);
+  const { monthPatch, ledgerRows }=require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+  const company=monthPatch('company',ledgerRows(data.company.entries),'cash',data.month,false,data.company.monthSummary);
+  assert.equal(data.company.ledgerBusinessVersion,1);
+  assert.deepEqual(company.companyLedger.metrics.map(row=>row.value),['¥550.00','¥7,250.00','−¥6,700.00']);
+  assert.equal(company.companyLedger.cost,'0.00');
+  const companyCost=ledgerRows(data.company.entries).find(row=>row.name==='共用吊车费'&&row.type==='PAYABLE');
+  assert.equal(companyCost.retainedText,'0.00');
+  const primary=ledgerRows(data.project.entries);
+  assert.equal(V.filteredRows(primary,'cost').find(row=>row.label==='分入费用').amount,'4,000.00');
+  assert.equal(V.filteredRows(ledgerRows(data.otherProject.entries),'cost').find(row=>row.label==='分入费用').amount,'2,000.00');
+  assert.equal(Number(data.project.summary.outstanding_cents),700000);
+  assert.equal(Number(data.project.summary.paid_cents),500000);
+  assert.equal(Number(data.project.summary.committed_cents),1600000);
+  assert.equal(data.allocation.shares.reduce((sum,row)=>sum+Number(row.amountCents),0),600000);
+  assert.equal(Number(data.funds.openItems.find(row=>row.kind==='DEPOSIT_OUT').remainingCents),70000);
+  assert.equal(data.funds.entries.filter(row=>row.kind==='TRANSFER').length,1);
+  console.log('Paired backend '+data.backendSha);
+});
+
+test('原生支出表单只在配对后端声明支持时发送首付金额，并保留原应付总额', async () => {
+  const h=expenseHarness();
+  const sent=[];
+  h.http.post=async (url,body)=>{
+    if (url.endsWith('/entries/candidates')) return {candidates:[]};
+    if (url.endsWith('/entries')) { sent.push({...body}); return {id:'12345'}; }
+    throw Error(url);
+  };
+  h.page.setData({ledgerSpendStatus:'partial','wbForm.initialPayment':'500'});
+  await h.page.submitLedgerExpense();
+  assert.equal(sent.length,0);
+  assert.match(h.page.data.wbError,/后端版本/);
+  h.page.setData({bookResult:{ledgerBusinessVersion:1}});
+  await h.page.submitLedgerExpense();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].type,'expense');
+  assert.equal(sent[0].amountCents,600000);
+  assert.equal(sent[0].initialPaymentCents,50000);
+  assert.equal(h.page.data.journeyResult.amount,'500.00');
+});

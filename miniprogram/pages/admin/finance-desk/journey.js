@@ -171,7 +171,7 @@ module.exports=function(page,api){
   cancelRegister.call(this);cancelWorkbench.call(this);
   const origin=this.__entryOrigin,scroll=this.__entryScroll||0;if(this.__entryOptions)this.options={...this.__entryOptions};this.__entryOrigin=null;this.__entryOptions=null;
   this.__declarationFormAlive=null;
-  this.setData({...(origin||{}),journeyResult:null,journeyDeclaration:null,declarationForm:null,bookEntryDetail:null,journeyErrorField:''});
+  this.setData({...(origin||{}),ledgerSpending:false,ledgerCategoryOpen:false,ledgerSplit:null,ledgerFundsForm:null,journeyResult:null,journeyDeclaration:null,declarationForm:null,bookEntryDetail:null,journeyErrorField:''});
   if(this.options?.from==='commission')return require('../../../utils/page-navigation').back({skipLocal:true,fallback:'/pages/admin/commission/index'});
   if(this.options?.payrollRecord)return require('../../../utils/page-navigation').back({skipLocal:true,fallback:'/pages/admin/payroll/index'});
   if(this.options?.fromExpenseReview==='1'||this.options?.fromCashLedger==='1')return require('../../../utils/page-navigation').back({skipLocal:true});
@@ -214,9 +214,9 @@ module.exports=function(page,api){
  page.paySourceRow=function(e){return this.data.journeyEnabled?this.payJourneyRow(e):paySource.call(this,e);};
  page.journeyChooseRefund=function(e){const r=this.data.journeyRefundOptions[Number(e.detail.value)];if(!r)return;const field=this.data.registerType==='expense-refund'?'paymentId':'receiptId';this.setData({['registerForm.'+field]:String(r.id),['registerForm.'+field+'Label']:r.sourceName});this.syncJourneyForm();};
  page.changeCashDirection=function(e){this.setData({journeyDirection:e.currentTarget.dataset.direction});this.refreshJourney();};
- page.openJourneyCash=async function(e,readOnly=false){const r=(this.__journeyCash||[]).find(r=>r.key===e.currentTarget.dataset.key);if(!r)return;this.setData({bookEntryDetail:r,homeBookEntryReadOnly:!!readOnly});if(r.scope.startsWith('contract:'))return;const alive=http.requestGuard('journey-entry-detail');try{const result=await http.get('/franchise/finance/workbench/ledger',{scope:r.scope});if(!alive()||this.__disposed||this.data.bookEntryDetail?.key!==r.key)return;const detail=(result.entries||[]).find(x=>String(x.id)===r.id&&x.type===r.type);if(detail)this.setData({bookEntryDetail:{...r,note:detail.note,voucher_file_id:detail.voucher_file_id||r.voucher_file_id}});}catch(e){if(alive()&&this.data.bookEntryDetail?.key===r.key)wx.showToast({title:'补充资料暂未加载，可稍后重试',icon:'none'});}};
+ page.openJourneyCash=async function(e,readOnly=false){const r=(this.__journeyCash||[]).find(r=>r.key===e.currentTarget.dataset.key);if(!r)return;this.setData({bookEntryDetail:r,homeBookEntryReadOnly:!!readOnly});if(r.scope.startsWith('contract:'))return;const alive=http.requestGuard('journey-entry-detail');try{const result=await http.get('/franchise/finance/workbench/ledger',{scope:r.scope});if(!alive()||this.__disposed||this.data.bookEntryDetail?.key!==r.key)return;const detail=(result.entries||[]).find(x=>String(x.id)===r.id&&x.type===r.type);if(detail)this.setData({bookEntryDetail:{...r,note:detail.note,voucher_file_id:detail.voucher_file_id||r.voucher_file_id,fundMovement:String(detail.source_ref||'').startsWith('fund-movement:')}});}catch(e){if(alive()&&this.data.bookEntryDetail?.key===r.key)wx.showToast({title:'补充资料暂未加载，可稍后重试',icon:'none'});}};
  const bookEntry=page.openBookEntry;
- page.openBookEntry=function(e){bookEntry.call(this,e);const r=this.data.bookEntryDetail;if(!r||!this.data.journeyEnabled)return;const cash=(this.__journeyCash||[]).find(c=>c.id===String(r.id)&&c.type===r.type);this.setData({bookEntryDetail:{...r,...cash,scope:this.data.bookScope,projectName:this.data.bookName}});};
+ page.openBookEntry=function(e){bookEntry.call(this,e);const r=this.data.bookEntryDetail;if(!r||!this.data.journeyEnabled)return;const cash=(this.__journeyCash||[]).find(c=>c.id===String(r.id)&&c.type===r.type);this.setData({bookEntryDetail:{...r,...cash,scope:this.data.bookScope,projectName:this.data.bookName,fundMovement:String(r.source_ref||'').startsWith('fund-movement:')}});};
  page.refundBookEntry=function(){const r=this.data.bookEntryDetail;if(!r)return;const type=r.type==='RECEIPT'?'refund':'expense-refund',id=String(r.id);this.openRegister(event(type));this.setData({['registerForm.'+(type==='refund'?'receiptId':'paymentId')]:id,['registerForm.'+(type==='refund'?'receiptIdLabel':'paymentIdLabel')]:r.name,'registerForm.scope':r.scope||this.data.bookScope,'registerForm.scopeLabel':r.projectName||this.data.bookName});this.syncJourneyForm();};
  page.openJourneyDeclaration=function(e){
   if(this.data.wbBusy||this.data.registerBusy||this.data.busy||this.data.declarationPending)return;
@@ -233,9 +233,9 @@ module.exports=function(page,api){
  page.financeEntrySaved=function(type,form,result){
   if(!this.data.journeyEnabled)return;
   const id=typeof result==='object'&&result?(result.receiptId||result.paymentId||result.refundId||result.id):result;
-  const labels={receipt:'收款已登记',payment:form.reimbursement?'报销已登记':'付款登记完成',expense:'付款登记完成',refund:'退款登记完成','expense-refund':'退款登记完成',recovery:'归还已登记'};
+  const labels={'fund-movement':'资金往来已登记',payable:'应付已登记',receipt:'收款已登记',payment:form.reimbursement?'报销已登记':'付款登记完成',expense:'付款登记完成',refund:'退款登记完成','expense-refund':'退款登记完成',recovery:'归还已登记'};
   if(!labels[type]){this.__entryOrigin=null;this.__entryOptions=null;return;}
-  this.setData({journeyDeclaration:null,journeyResult:{title:labels[type],amount:V.money(PF.toCents(form.amount)),name:form.name||form.payableIdLabel||form.receiptIdLabel||form.paymentIdLabel||'',scope:form.scope||'',scopeLabel:form.scopeLabel||'公司收支流水',id:id?String(id):'',key:(type==='receipt'||type==='recovery'?'r-':type==='payment'||type==='expense'?'p-':'f-')+id,employee:form.fundingType==='EMPLOYEE'}});
+  this.setData({journeyDeclaration:null,journeyResult:{title:labels[type],amount:V.money(PF.toCents(form.initialPayment||form.amount)),name:form.name||form.payableIdLabel||form.receiptIdLabel||form.paymentIdLabel||'',scope:form.scope||'',scopeLabel:form.scopeLabel||'公司收支流水',id:id?String(id):'',key:(type==='receipt'||type==='recovery'?'r-':type==='payment'||type==='expense'?'p-':'f-')+id,employee:form.fundingType==='EMPLOYEE'}});
  };
  page.viewJourneyResult=function(){const r=this.data.journeyResult;if(!r)return;const row=(this.__journeyCash||[]).find(x=>x.key===r.key);if(row){this.setData({bookEntryDetail:row});return;}if(r.scope&&!r.scope.startsWith('contract:')){this.options={...this.options,bookScope:r.scope};this.__entryOrigin=null;this.setData({journeyResult:null,view:'book',bookScope:r.scope,title:'项目账本'});return this.loadBookLedger();}this.setData({journeyResult:null,view:'flows',flowTab:'ledger',title:'收支流水'});this.refreshJourney();};
  page.showBookCalculation=function(){wx.showModal({title:'账目口径',content:'现金结余＝累计收款＋退回公司支出－累计付款－客户退款。费用取有效应付及已确认、尚未挂应付的工程费用。实际报销计入公司付款，员工往来单列。',showCancel:false});};
@@ -278,6 +278,7 @@ module.exports=function(page,api){
  for(const name of ['createFinanceBook','linkFinanceBook','openReceiptAllocation','openFinanceSupplement','recoverEmployee','assignPayableBook','openPayableAdjustment','openRevision']){
   const original=page[name];page[name]=function(e){if(this.data.declarationPending)return;if(this.data.journeyEnabled){if(this.data.wbBusy||this.data.registerBusy||this.data.busy)return;this.rememberEntryOrigin();this.setData({journeyResult:null,journeyDeclaration:null,registerType:'',wbForm:null,bookEntryDetail:null});}const result=original.call(this,e);if(this.data.journeyEnabled){this.syncJourneyForm();wx.pageScrollTo({scrollTop:0,duration:0});}return result;};
  }
+ require('./ledger-ui')(page, api);
  page.cancelRegister=function(){return this.data.journeyEnabled?this.closeFinanceEntry():cancelRegister.call(this);};
  page.cancelWorkbench=function(){return this.data.journeyEnabled?this.closeFinanceEntry():cancelWorkbench.call(this);};
 };

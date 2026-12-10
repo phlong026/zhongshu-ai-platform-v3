@@ -116,7 +116,7 @@ module.exports = function (page, api) {
   };
   page.filterFinanceBooks=function(patch={}){
     const rows=BookView.books(this.__financeProjectBooks,patch.keyword??this.data.keyword,patch.bookListTab??this.data.bookListTab);
-    this.setData({...patch,financeProjects:rows,financeProjectTotal:rows.length});
+    this.setData({...patch,financeProjects:rows,financeProjectTotal:rows.length,financeListedCount:rows.filter(row=>row.scope!=='company').length});
   };
   page.changeBookListTab=function(e){this.filterFinanceBooks({bookListTab:e.currentTarget.dataset.tab});};
   page.loadBookLedger = async function (quiet=false) {
@@ -126,12 +126,13 @@ module.exports = function (page, api) {
     if(!quiet)this.setData({bookLoading:true,bookError:'',bookScope:scope,canLinkBook:String(scope||'').startsWith('book:')});
     if(quiet)this.__bookBackgroundRead=true;
     try{
-      const [result,books]=await Promise.all([http.get(base+'/ledger',{scope}),quiet?this.data.workbenchBooks||[]:http.get(base+'/books')]);
+      const month = scope==='company' ? (this.data.bookMonth || date().slice(0,7)) : '';
+      const [result,books]=await Promise.all([http.get(base+'/ledger',month?{scope,month}:{scope}),quiet?this.data.workbenchBooks||[]:http.get(base+'/books')]);
       if(!alive()||this.__disposed||scope!==this.options.bookScope||quiet&&!this.canRefreshVisibleBook())return;
-      const s=result.summary,entryRows=BookView.bookRows(result.entries),book=result.book||books.find(b=>b.scope===scope);
+      const s=result.summary,entryRows=this.data.journeyEnabled ? require('./ledger-ui').ledgerRows(result.entries) : BookView.bookRows(result.entries),book=result.book||books.find(b=>b.scope===scope);
       const projectId = String(scope).startsWith('project:') ? Accounting.id(String(scope).slice(8)) : Accounting.id(book?.project_id);
       const accounting = result.accounting && projectId ? Accounting.view(result.accounting,projectId) : null;
-      const post = require('../../../api/auth').currentApiPost();
+      const post = auth.currentApiPost();
       const bookCanRegisterExpense = !!projectId && book?.status !== 'ARCHIVED' && post?.orgType === 'store'
         && ['finance','finance-lead'].includes(post.roleCode)
         && (!Array.isArray(post.permissions) || post.permissions.includes('franchise:fin:register'));
@@ -139,8 +140,11 @@ module.exports = function (page, api) {
       this.setData({bookLoading:false,bookError:'',bookResult:{...result,employeeScopeIncomplete:!Array.isArray(result.reimbursementIds)},
         ...(!quiet?{workbenchBooks:books,bookEntryDetail:null}:{}),bookName:book?book.name:'项目账本',bookEntryRows:entryRows,canLinkBook:String(scope).startsWith('book:')&&!projectId,
         bookFlowTab:tab,bookEntries:BookView.filteredRows(entryRows,tab),...BookView.employees(result,this.data.reimbursementRows),bookSummary:BookView.summary(s),
-        bookAccounting:accounting,bookCanRegisterExpense,bookAccountingUrl:projectId?'/pages/admin/accounting/index?projectId='+encodeURIComponent(projectId):'',
+        bookAccounting:accounting&&{...accounting,contractText:result.accounting.contractRevenueCents==null?'—':'¥'+Accounting.money(result.accounting.contractRevenueCents)},bookCanRegisterExpense,bookStatus:BookView.status[book?.status]||'',bookMaterialsUrl:projectId?'/pages/build/record/index?id='+encodeURIComponent(projectId)+'&view=materials':'',
+        ...(this.data.journeyEnabled?require('./ledger-ui').monthPatch(scope,entryRows,tab,month,result.truncated,result.monthSummary):{}),bookAccountingUrl:projectId?'/pages/admin/accounting/index?projectId='+encodeURIComponent(projectId):'',
         bookNet:BookView.money(Number(s.received_cents)+Number(s.expense_refunded_cents)-Number(s.paid_cents)-Number(s.refunded_cents)),bookCost:BookView.money(s.committed_cents),bookCollectionUrl:projectId?'/pages/build/record/index?id='+encodeURIComponent(projectId)+'&view=payments':'',bookPayablesUrl:projectId?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(projectId)+'&readOnly=1&section=payables&fromLedger=1':'',bookExpensesUrl:projectId?'/pages/build/record/index?id='+encodeURIComponent(projectId)+'&view=expenses':''});
+      this.syncJourneyForm?.();
+      if (scope==='company' && !quiet) this.loadLedgerFunds?.();
     }catch(e){
       if(!alive()||this.__disposed||scope!==this.options.bookScope)return;
       const patch=quiet?null:{bookLoading:false,bookError:e.message||'账本加载失败'};
@@ -155,7 +159,7 @@ module.exports = function (page, api) {
   };
   page.changeBookFlowTab=function(e){
     const bookFlowTab=e.currentTarget.dataset.tab;
-    this.setData({bookFlowTab,bookEntries:BookView.filteredRows(this.data.bookEntryRows,bookFlowTab)});
+    this.setData({bookFlowTab,bookEntries:BookView.filteredRows(this.data.journeyEnabled&&this.data.bookScope==='company'&&this.data.companyLedger?this.data.companyLedger.entries:this.data.bookEntryRows,bookFlowTab)});
   };
   page.openBookEntry=function(e){const key=e.currentTarget.dataset.key;const entry=(this.data.bookEntryRows||[]).find(r=>r.key===key);if(entry)this.setData({bookEntryDetail:entry});};
   page.closeBookEntry=function(){this.setData({bookEntryDetail:null});};
@@ -335,6 +339,12 @@ module.exports = function (page, api) {
         if (f.type !== 'receipt' && !(f.counterparty || '').trim()) throw Error('请填写实际收款方');
         body = { scope: f.scope, type: f.type, name: f.name.trim(), amountCents, category: f.category, date: f.date,
           fundingType:f.fundingType||'COMPANY',payerUserId:f.payerUserId,payerName:f.payerUserIdLabel,counterparty: f.counterparty, accountName: f.accountName, transactionNo: f.transactionNo || undefined };
+        if (f.initialPayment && this.data.ledgerSpendStatus==='partial') {
+          if (this.data.bookResult?.ledgerBusinessVersion !== 1) throw Error('当前后端版本尚未支持一次登记部分付款');
+          const initial = Money.toCents(f.initialPayment);
+          if (!initial || initial >= amountCents || f.type!=='expense') throw Error('首付款须大于零且小于发生金额');
+          body.initialPaymentCents = initial;
+        }
         endpoint = '/entries';
       }
       this.setData({ wbBusy: true, wbError: '' });
