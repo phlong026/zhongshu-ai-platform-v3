@@ -105,7 +105,7 @@ function summary(data, payment) {
   const current = nodes.find(node => node.status !== '已完成');
   const total = nodes.length;
   const done = nodes.filter(node => node.status === '已完成').length;
-  const progress = {done, total, percent:total ? Math.round(done*100/total) : 0};
+  const progress = {done, total, percent:total ? done*100/total : 0};
   const archived = p.archived || p.statusRaw === 'ARCHIVED';
   const delivered = !!p.delivery || p.statusRaw === 'DELIVERED';
   const showCurrent = !archived && !delivered && p.statusRaw === 'IN_PROGRESS' && !!current;
@@ -118,7 +118,7 @@ function summary(data, payment) {
     text: '延期 ' + overdue.length + ' 个节点',
     label: data.own ? '处理延期' : '查看延期',
     nodeName: repeatedDelayName ? delayName+'（第 '+(nodes.indexOf(firstOverdue)+1)+' 个节点）' : delayName,
-    showNode: !showCurrent || firstOverdue.id !== current.id,
+    showNode: overdue.length > 1 || !showCurrent || firstOverdue.id !== current.id,
     url: url(p.id, 'delay', {nodeId:firstOverdue.id})
   } : null;
   const closureTab = archived || p.settlement ? 'archive' : delivered ? 'settlement' : 'delivery';

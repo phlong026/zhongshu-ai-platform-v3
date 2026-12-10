@@ -337,6 +337,19 @@ test('工程主页明确区分同名的延期节点与当前节点', async () =>
   assert.equal(current().data.node.id,overdue.id);
 });
 
+test('多个节点延期时仍显示实际打开的当前节点', async () => {
+  const f = await fixture();
+  const active = {...project.nodes[1],deviationDays:2};
+  const overdue = {id:'803',name:'屋面',status:'PENDING',deviationDays:1};
+  f.detail = {...project,nodes:[project.nodes[0],active,overdue]};
+  const screen = await f.open(Hub.url(id));
+  assert.equal(current().data.hub.delayReminder.text,'延期 2 个节点');
+  assert.equal(await (await screen.$('.hub-delay-node')).text(),active.name);
+  await (await screen.$('.hub-delay-link')).tap();
+  await flush();
+  assert.equal(current().data.node.id,active.id);
+});
+
 test('项目材料入口打开原清单，待到货分类排除取消和有限投影', async () => {
   const f = await fixture();
   const pending = {materialId:'21',supplyId:'22',name:'横梁',quantity:12,received:6,remaining:6,
