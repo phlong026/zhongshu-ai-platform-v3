@@ -14,9 +14,18 @@
    <view wx:if="{{journeyResult.detail.originId}}" class="book-info-row"><text>原往来单号</text><text selectable>{{journeyResult.detail.originId}}</text></view>
    <view wx:if="{{journeyResult.detail.paymentId}}" class="book-info-row"><text>付款单号</text><text selectable>{{journeyResult.detail.paymentId}}</text></view>
    <view wx:if="{{journeyResult.detail.receiptId}}" class="book-info-row"><text>收款单号</text><text selectable>{{journeyResult.detail.receiptId}}</text></view>
+   <view wx:if="{{journeyResult.detail.outgoingReference}}" class="book-info-row"><text>付款流水号</text><text selectable>{{journeyResult.detail.outgoingReference}}</text></view>
+   <view wx:if="{{journeyResult.detail.incomingReference}}" class="book-info-row"><text>收款流水号</text><text selectable>{{journeyResult.detail.incomingReference}}</text></view>
    <view wx:if="{{journeyResult.detail.note}}" class="book-info-row"><text>备注</text><text>{{journeyResult.detail.note}}</text></view>
+   <block wx:if="{{journeyResult.detail.voidedAt}}"><text class="journey-muted">已撤销 · {{journeyResult.detail.voidReason}}</text></block>
+   <block wx:elif="{{journeyResult.detail.canReverse}}">
+    <input placeholder="填写原单录错的原因" maxlength="200" value="{{journeyResult.reversalReason}}" bindinput="editFundReverseReason" disabled="{{journeyResult.loading||journeyResult.reversalKey}}"/>
+    <button class="fin-outline" bindtap="reverseFundMovement" disabled="{{journeyResult.loading}}" loading="{{journeyResult.loading}}">{{journeyResult.reversalKey?'核对本次撤销':'撤销整笔往来'}}</button>
+   </block>
+   <text wx:if="{{journeyResult.error}}" class="journey-error">{{journeyResult.error}}</text>
    <button class="fin-outline" bindtap="closeFinanceEntry">{{journeyReturnLabel||'返回上一页'}}</button>
   </view>
+  <view wx:elif="{{journeyResult.lookup}}" class="fin-card journey-form"><text>往来原单 {{journeyResult.id}}</text><text wx:if="{{journeyResult.loading}}">正在读取…</text><button wx:if="{{journeyResult.error}}" class="fin-text" bindtap="viewFundReceipt">{{journeyResult.error}}，重试</button><button class="fin-outline" bindtap="closeFinanceEntry">返回账本</button></view>
   <view wx:else class="fin-card journey-result"><icon type="success" size="42" color="#8c542e"/><text class="journey-title">{{journeyResult.title}}</text><text class="journey-result-amount">¥{{journeyResult.amount}}</text><text>{{journeyResult.name}}</text><text class="journey-muted">已记录至 {{journeyResult.scopeLabel}}</text><text wx:if="{{journeyResult.employee}}" class="journey-muted">员工垫付已记账，待报销</text><text wx:if="{{journeyResult.error}}" class="journey-error">{{journeyResult.error}}</text><button class="fin-primary" disabled="{{journeyResult.loading}}" loading="{{journeyResult.loading}}" bindtap="viewJourneyResult">{{journeyResult.employee?'查看账本':'查看本笔记录'}}</button><button class="fin-outline" bindtap="closeFinanceEntry">{{journeyReturnLabel||'返回上一页'}}</button></view>
  </block>
  <block wx:elif="{{journeyDeclaration}}">
@@ -35,7 +44,7 @@
  <block wx:else>
   <template wx:if="{{view==='projects'}}" is="projectBooks" data="{{keyword,bookListTab,financeProjects,financeProjectLoading,financeProjectReady,financeProjectError,financeListedCount,financeProjectTotal}}"/>
   <button wx:if="{{view==='book'}}" class="journey-back" bindtap="back"><image src="/assets/creation-back.png"/>返回账本</button>
-  <template wx:if="{{view==='book'}}" is="projectBook" data="{{journeyEnabled,wbForm,bookName,bookNet,bookCost,bookAccounting,bookCanRegisterExpense,bookAccountingUrl,bookScope,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookEmployeeDetailsMissing,bookEmployeeFactsLoading,bookFlowTab,canLinkBook,bookLoading,bookError,bookCollectionUrl,bookExpensesUrl,bookPayablesUrl,bookMaterialsUrl,bookStatus,bookMonth,bookMonthLabel,companyLedger,bookDepositStage,bookPendingPayables,ledgerFundRows,ledgerFundReceivable,ledgerFundError}}"/>
+  <template wx:if="{{view==='book'}}" is="projectBook" data="{{journeyEnabled,wbForm,bookName,bookNet,bookCost,bookAccounting,bookCanRegisterExpense,bookAfterSaleScope,bookAccountingUrl,bookScope,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookEmployeeDetailsMissing,bookEmployeeFactsLoading,bookFlowTab,canLinkBook,bookLoading,bookError,bookCollectionUrl,bookExpensesUrl,bookPayablesUrl,bookMaterialsUrl,bookStatus,bookMonth,bookMonthLabel,companyLedger,bookDepositStage,bookPendingPayables,ledgerFundRows,ledgerFundHistory,ledgerFundLookup,ledgerFundLookupError,ledgerFundTruncated,ledgerFundReceivable,ledgerFundError}}"/>
   <block wx:if="{{view==='reimbursements'}}">
    <view class="journey-page-heading"><text class="journey-title">员工报销</text><text class="journey-muted">{{journeyReimbursements.length}}笔</text></view>
    <text wx:if="{{workbenchError}}" class="journey-error">{{workbenchError}}</text>

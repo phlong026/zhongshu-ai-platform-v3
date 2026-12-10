@@ -67,15 +67,16 @@
  <view class="ledger-submit"><button class="fin-primary" loading="{{ledgerSplit.saving}}" disabled="{{ledgerSplit.loading||ledgerSplit.saving||ledgerSplit.sourcesLoading||ledgerSplit.sourceReview||!ledgerSplit.valid&&!(ledgerSplit.priorShares&&!ledgerSplit.rows.length)}}" bindtap="showSplitPreview">{{ledgerSplit.capable?(ledgerSplit.locked?'核验并重试':ledgerSplit.rows.length?'确认分摊':'撤回分摊'):'查看分摊结果'}}</button></view>
 </view>
 <view wx:elif="{{ledgerSpending}}" class="ledger-ui ledger-subpage {{financeKeyboardOpen?'ledger-editing':''}}">
- <view class="book-tabs ledger-tabs">
+ <view wx:if="{{!wbForm.archivedAfterSale}}" class="book-tabs ledger-tabs">
   <button class="book-tab {{wbForm?'selected':''}}" data-tab="direct" bindtap="changeLedgerSpending" disabled="{{wbBusy||registerBusy||paymentPending}}"><text class="book-tab-label">直接记一笔</text></button>
   <button class="book-tab {{registerType?'selected':''}}" data-tab="existing" bindtap="changeLedgerSpending" disabled="{{wbBusy||registerBusy||paymentPending}}"><text class="book-tab-label">付已有单</text></button>
  </view>
  <text class="ledger-current">当前账本　{{bookName}}</text>
  <view wx:if="{{wbForm}}" class="fin-card ledger-form-card">
+  <view wx:if="{{wbForm.archivedAfterSale}}" class="ledger-line"><text>原售后事项</text><input value="{{wbForm.afterSaleReference}}" data-field="afterSaleReference" bindinput="wbInput" maxlength="200" placeholder="填写原工单号或维修事项" disabled="{{paymentPending||wbBusy}}"/></view>
   <view id="jf-name" class="ledger-line"><text>付款事项</text><input value="{{wbForm.name}}" data-field="name" bindinput="wbInput" maxlength="120" placeholder="填写事项" disabled="{{paymentPending||wbBusy}}"/></view>
   <view id="jf-counterparty" class="ledger-line"><text>收款方</text><input value="{{wbForm.counterparty}}" data-field="counterparty" bindinput="wbInput" maxlength="120" placeholder="填写收款方" disabled="{{paymentPending||wbBusy}}"/></view>
-  <button class="ledger-line" bindtap="openLedgerCategory" disabled="{{paymentPending||wbBusy}}"><text>费用类目</text><text>{{wbForm.category}}　›</text></button>
+  <button class="ledger-line" bindtap="openLedgerCategory" disabled="{{paymentPending||wbBusy||wbForm.archivedAfterSale}}"><text>费用类目</text><text>{{wbForm.category}}　›</text></button>
   <view id="jf-amount" class="ledger-line"><text>发生金额</text><view class="ledger-number"><input type="digit" value="{{wbForm.amount}}" aria-label="发生金额（元）" data-field="amount" bindinput="ledgerExpenseInput" placeholder="0.00" disabled="{{paymentPending||wbBusy}}"/></view></view>
   <view class="ledger-line"><text>付款情况</text><view class="ledger-choice">
    <button wx:for="{{ledgerStatuses}}" wx:key="id" class="{{ledgerSpendStatus===item.id?'selected':''}}" data-value="{{item.id}}" bindtap="selectLedgerSpendStatus" disabled="{{paymentPending||wbBusy}}">{{item.label}}</button>

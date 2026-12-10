@@ -73,11 +73,12 @@ function ledgerRows(receipts, payments, refunds, month) {
 /** 指标三卡（本月口径；作废不参与）。M08-T05/R04：空业务日期不回退 createTime——
  * 单列待归月，不进已核实月度净额（与 ledgerRows 的 monthOf 语义一致）。
  * M08-T08：refunded 只计 client 方向——expense 支出退回是付款回流，不属于对客退款统计。 */
-function metrics(receipts, payments, refunds, month) {
+function metrics(receipts, payments, refunds, month, payables = []) {
+  const transfers = new Set((payables || []).filter(isInternalTransfer).map(row => String(row.id)));
   const inMonth = (r, field) => !!month && financeDay(r[field]).slice(0, 7) === month; // month 空串护栏（Codex R1 边界）
-  const received = (receipts || []).filter(r => r.status === '已登记' && inMonth(r, 'receivedDate'))
+  const received = (receipts || []).filter(r => r.status === '已登记' && !isInternalTransfer(r) && inMonth(r, 'receivedDate'))
     .reduce((a, r) => a + (r.amountCents || 0), 0);
-  const paid = (payments || []).filter(p => p.status === '已核实' && p.fundingType !== 'EMPLOYEE' && inMonth(p, 'payDate'))
+  const paid = (payments || []).filter(p => p.status === '已核实' && p.fundingType !== 'EMPLOYEE' && !isInternalTransfer(p) && (p.fundMovementLeg === false || !transfers.has(String(p.payableId))) && inMonth(p, 'payDate'))
     .reduce((a, p) => a + (p.amountCents || 0), 0);
   const refunded = (refunds || []).filter(r => r.status === '已核实' && r.refundDirection !== 'expense' && inMonth(r, 'date'))
     .reduce((a, r) => a + (r.amountCents || 0), 0);
@@ -202,7 +203,11 @@ const VOID_REASON_MAX = 200;
 
 /** 台账行是否显示「撤销」：角色位 + 行来源=付款 + 状态=已核实 */
 function isFundMovement(row) {
- return String(row?.sourceRef || row?.source_ref || '').startsWith('fund-movement:');
+ const primary = row?.fundMovementLeg ?? row?.fund_movement_leg;
+ return typeof primary === 'boolean' ? primary : String(row?.sourceRef || row?.source_ref || '').startsWith('fund-movement:');
+}
+function isInternalTransfer(row) {
+  return isFundMovement(row) && row.category === '账户互转';
 }
 function canVoidPayment(roleCode, sourceKind, status) {
   return roleCode === PAYMENT_VOID_ROLE && sourceKind === 'payment' && status === '已核实';
@@ -225,6 +230,6 @@ function voidNoticeText(row) {
 
 module.exports = {
   pageMode, yuan, toCents, ledgerRows, metrics, payableProgress, canAssignPayable, shortcuts, filterSealedEntries, errorMessage,
-  PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, canVoidPayment, voidReasonError, voidNoticeText,
+  PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, isInternalTransfer, canVoidPayment, voidReasonError, voidNoticeText,
   SEALED
 };

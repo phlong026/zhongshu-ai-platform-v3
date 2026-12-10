@@ -12,7 +12,61 @@ const labels = {
   LOAN_IN: '登记股东借款', LOAN_BACK: '登记偿还股东借款', TRANSFER: '登记账户互转'
 };
 
+function canReverse(row) {
+  if (row?.reversalSupported !== true || row.voidedAt) return false;
+  const post = require('../../../api/auth').currentApiPost();
+  return post?.orgType === 'store' && post.roleCode === 'finance-lead'
+    && (!Array.isArray(post.permissions) || post.permissions.includes('franchise:fin:payment-void'));
+}
+
+function movementDetail(row) {
+  return { ...row, label: labels[row.kind], amount: money(row.amountCents), canReverse: canReverse(row) };
+}
+
 module.exports = function attachFundMovement(page, api) {
+  page.findFundMovement = function (event) {
+    const id = String(event.currentTarget.dataset.id || this.data.ledgerFundLookup || '').trim();
+    if (this.data.bookScope !== 'company' || !/^[1-9]\d{0,18}$/.test(id)) {
+      return this.setData({ ledgerFundLookupError: '请填写有效的往来单号' });
+    }
+    this.rememberEntryOrigin?.();
+    this.setData({ journeyResult: { type: 'fund-movement', id, lookup: true }, ledgerFundLookupError: '' });
+    return this.viewFundReceipt();
+  };
+  page.editFundLookup = function (event) {
+    this.setData({ ledgerFundLookup: event.detail.value, ledgerFundLookupError: '' });
+  };
+  page.editFundReverseReason = function (event) {
+    const result = this.data.journeyResult;
+    if (result?.detail?.canReverse && !result.reversalKey) this.setData({ 'journeyResult.reversalReason': event.detail.value });
+  };
+  page.reverseFundMovement = async function () {
+    const result = this.data.journeyResult;
+    if (result?.type !== 'fund-movement' || result.loading || !canReverse(result.detail)) return;
+    const reason = String(result.reversalReason || '').trim();
+    if (!reason || reason.length > 200) return this.setData({ 'journeyResult.error': '请填写 200 字以内的撤销原因' });
+    const key = result.reversalKey || api.idemKey('fund-reverse');
+    const guard = http.sessionGuard();
+    const alive = () => guard() && !this.__disposed && this.data.journeyResult?.id === result.id
+      && this.data.journeyResult.reversalKey === key;
+    this.setData({ 'journeyResult.loading': true, 'journeyResult.reversalKey': key, 'journeyResult.error': '' });
+    try {
+      const saved = await http.post(API + '/fund-movements/' + encodeURIComponent(result.id) + '/reverse',
+        { reason }, { 'Idempotency-Key': key }, { includeHttpStatus: true });
+      if (!alive()) return;
+      if (String(saved.id) !== result.id || !saved.voidedAt) throw Error('回执不完整，请核对原单');
+      this.setData({ 'journeyResult.detail': movementDetail(saved), 'journeyResult.loading': false, 'journeyResult.reversalKey': '' });
+      if (this.data.view === 'book' && !this.__financeHidden) await this.loadBookLedger();
+    } catch (error) {
+      if (!alive()) return;
+      const code = Number(error.code);
+      const rejected = [400,404,409,422].includes(Number(error.statusCode)) || [400,404,409,422].includes(code)
+        || (code >= 1000000000 && code < 2000000000);
+      const patch = { 'journeyResult.loading': false, 'journeyResult.reversalKey': rejected ? '' : key,
+        'journeyResult.error': rejected ? error.message || '本笔往来暂不能撤销' : '结果待确认，请重试核对同一次撤销' };
+      if (this.financeReadError) this.financeReadError(error, patch); else this.setData(patch);
+    }
+  };
   page.viewFundReceipt = async function () {
     const result = this.data.journeyResult;
     if (!result?.id || result.type !== 'fund-movement' || result.loading) return;
@@ -24,9 +78,12 @@ module.exports = function attachFundMovement(page, api) {
       const row = await http.get(API + '/fund-movements/' + encodeURIComponent(result.id));
       if (!alive()) return;
       if (String(row.id) !== result.id) throw Error('往来单号不符，请重试');
-      this.setData({ 'journeyResult.detail': { ...row, label: labels[row.kind], amount: money(row.amountCents) } });
+      this.setData({ 'journeyResult.detail': movementDetail(row) });
     } catch (error) {
-      if (alive()) this.setData({ 'journeyResult.error': error.message || '无法读取本笔往来，请重试' });
+      if (alive()) {
+        const patch = {'journeyResult.error':error.message || '无法读取本笔往来，请重试'};
+        if (this.financeReadError) this.financeReadError(error,patch); else this.setData(patch);
+      }
     } finally {
       if (alive()) this.setData({ 'journeyResult.loading': false });
     }
@@ -42,10 +99,13 @@ module.exports = function attachFundMovement(page, api) {
       const rows = data.openItems.map(row => ({ ...row, label: labels[row.kind].replace('登记', ''),
         remainingText: money(row.remainingCents), action: labels[closing[row.kind]] }));
       const total = rows.reduce((n, row) => row.kind === 'DEPOSIT_OUT' || row.kind === 'EMPLOYEE_OUT' ? n + Number(row.remainingCents) : n, 0);
-      this.setData({ ledgerFundRows: rows, ledgerFundReceivable: money(total), ledgerFundError: '' });
+      this.setData({ ledgerFundRows: rows, ledgerFundReceivable: money(total), ledgerFundError: '',
+        ledgerFundHistory:(data.entries||[]).map(row=>({id:row.id,label:labels[row.kind].replace('登记',''),amount:money(row.amountCents),date:row.businessDate,voided:!!row.voidedAt})),
+        ledgerFundTruncated:!!data.truncated });
     } catch (error) {
       if (alive() && this.data.bookScope === bookScope && this.data.bookMonth === bookMonth) {
-        this.setData({ ledgerFundRows: [], ledgerFundReceivable: '', ledgerFundError: error.message || '资金往来读取失败' });
+        const patch = {ledgerFundRows:[],ledgerFundHistory:[],ledgerFundTruncated:false,ledgerFundReceivable:'',ledgerFundError:error.message || '资金往来读取失败'};
+        if (this.financeReadError) this.financeReadError(error,patch); else this.setData(patch);
       }
     }
   };
