@@ -872,7 +872,11 @@ Page({
     const result=action==='material-followup'
      ? await MaterialFlow.followup(String(id),f0,cached.key)
      : action==='material-plan' ? await MaterialFlow.submitPlan(String(id),f0,node||this.data.node,cached.key,alive,
-        (project,body,key)=>this.sendMaterialTicket({project,body,key,scope:this.recordScope()},alive))
+        (project,body,key)=>{
+         // 从首次发送起，待核对票据持有原键，跨页重试也通过这张票据。
+         if(this.__idemKeys[idemId]===cached)delete this.__idemKeys[idemId];
+         return this.sendMaterialTicket({project,body,key,scope:this.recordScope()},alive);
+        })
      : await P.perform(action,String(id),f0,node||this.data.node,cached.key,batch);
     if(!alive())return;
     delete this.__idemKeys[idemId]; // 成功后释放；失败保留，同目标同内容重试复用同键（指纹匹配时）

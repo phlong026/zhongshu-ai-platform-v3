@@ -1433,10 +1433,10 @@ function syntheticMaterialWriter(f) {
  };
  return {submissions,plans,dropNext(response=true){loseNext=response;},denyNext(response){failNext=response;}};
 }
-async function submitFixtureMaterial(page,note,nodeId='802') {
+async function submitFixtureMaterial(page,note,nodeId='802',files=[{name:'图片.jpg',path:'/tmp/material-receipt-photo.jpg'}]) {
  page.setData({'expanded.materialPlan':true,'form.nodeId':nodeId,'form.due':'2026-12-12',
   'form.lines':[{name:'瓦片',unit:'片',quantity:'2'}],'form.note':note,
-  'form.files':[{name:'图片.jpg',path:'/tmp/material-receipt-photo.jpg'}]});
+  'form.files':files});
  await page.perform(event('material-plan',nodeId));
  await flush();
 }
@@ -1462,6 +1462,48 @@ test('材料计划回执丢失后跨页重试复用原键和上传凭据；确�
  await submitFixtureMaterial(page,'明确新计划');
  assert.equal(server.plans.size,2);
  assert.notEqual(server.submissions[2].key,server.submissions[0].key);
+});
+
+test('材料计划丢回执后在原页核对只找回原单', async () => {
+ const f = await fixture();
+ f.materials = { supportsPlanPhotos:true, plans:[] };
+ const server = syntheticMaterialWriter(f);
+ const screen = await f.open(Hub.url(id,'materials'));
+ const page = current();
+ server.dropNext();
+ await submitFixtureMaterial(page,'同一批瓦片','802',[]);
+ const originalId = f.materials.plans[0].materialPlanId;
+ assert.equal(page.data.materialPlanPending,'unknown');
+ const retry = await screen.$('button[bindtap="retryMaterialPlan"]');
+ await retry.tap();
+ await flush();
+ assert.equal(server.submissions.length,2);
+ assert.ok(server.submissions[0].key);
+ assert.deepEqual(server.submissions[1],server.submissions[0]);
+ assert.equal(server.plans.size,1);
+ assert.equal(page.data.materialPlanPending,'');
+ assert.equal(new URLSearchParams(page.data.materialPlanReceiptUrl.split('?')[1]).get('planId'),originalId);
+});
+
+test('原页核对后再建内容相同且无照片的材料计划会生成新单', async () => {
+ const f = await fixture();
+ f.materials = { supportsPlanPhotos:true, plans:[] };
+ const server = syntheticMaterialWriter(f);
+ const screen = await f.open(Hub.url(id,'materials'));
+ const page = current();
+ server.dropNext();
+ await submitFixtureMaterial(page,'同一批瓦片','802',[]);
+ await (await screen.$('button[bindtap="retryMaterialPlan"]')).tap();
+ await flush();
+ await (await screen.$('button[bindtap="toggleMaterialPlan"]')).tap();
+ await submitFixtureMaterial(page,'同一批瓦片','802',[]);
+ const [original,retry,second] = server.submissions;
+ assert.deepEqual(second.body,original.body);
+ assert.deepEqual(second.body.photoAssetIds || [],[]);
+ assert.equal(retry.key,original.key);
+ assert.notEqual(second.key,original.key);
+ assert.equal(server.plans.size,2);
+ assert.equal(new Set(page.data.plans.map(plan=>plan.id)).size,2);
 });
 
 test('材料计划待核对不跨工程、岗位或403恢复',async()=>{
