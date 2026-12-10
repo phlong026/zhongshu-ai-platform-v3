@@ -185,7 +185,7 @@ function attach(page, api) {
     if (!this.id) return this.setData({ ledgerProjectError: '缺少工程项目编号' });
     const id = String(this.id), alive = http.requestGuard('project-ledger'), manager = this.data.projectLedgerManager;
     const pageNo = append ? (this.projectLedgerPage || 1) + 1 : 1;
-    const section = manager ? this.data.managerLedgerSection || 'receipts' : this.data.projectLedgerSection;
+    const section = manager ? this.data.managerLedgerSection || 'receipts' : this.data.projectLedgerSection || '';
     this.setData({id, ledgerProjectError:'', ledgerProjectLoading:true, ...(!append ? {bookEntryDetail:null} : {})});
     try {
       const ledger = manager
@@ -255,11 +255,26 @@ function attach(page, api) {
       const [received, returned, paid, refunded] = cash.map(Number);
       const net = cash.every(value => LedgerValue.money(value) !== '—') && [received, returned, paid, refunded].every(Number.isSafeInteger)
         && Number.isSafeInteger(received + returned) && Number.isSafeInteger(paid + refunded) ? received + returned - (paid + refunded) : null;
+      const version = String(result.revision || '');
+      const pageState = { id, section, version, total:result.entries.total, metrics:JSON.stringify(metrics) };
+      const previous = this.ordinaryLedgerPageState;
+      const before = append ? this.data.projectLedgerEntries || [] : [];
+      if (append) {
+        const different = !previous || previous.id !== id || previous.section !== section
+          || previous.version !== version || previous.total !== pageState.total || previous.metrics !== pageState.metrics;
+        const seen = new Set(before.map(row => row.key));
+        if (different || entries.some(row => seen.has(row.key))) {
+          // The offset moved. Reload the same category without showing a mixed snapshot.
+          await this.loadProjectLedger();
+          return;
+        }
+      }
+      this.ordinaryLedgerPageState = pageState;
       this.setData({
         ledgerProjectLoading:false, projectBookName:result.projectName||'项目账本',
         projectBookNet:LedgerValue.money(net),
         ...(!section && !append ? {projectOwnerAccounting:ownerAccounting} : {}),
-        projectLedgerSummary:metrics, projectLedgerEntries:append?(this.data.projectLedgerEntries||[]).concat(entries):entries,
+        projectLedgerSummary:metrics, projectLedgerEntries:append ? before.concat(entries) : entries,
         projectLedgerTotal:result.entries.total,
         projectAccountingUrl:'/pages/admin/accounting/index?projectId='+encodeURIComponent(id)
       });
@@ -267,6 +282,7 @@ function attach(page, api) {
       if (!alive() || this.__disposed || (this.canLoadProjectLedger && !this.canLoadProjectLedger())) return;
       const revoked = e.postInvalid || [401, 403, 404, 1102000018, 1103000002].includes(Number(e.code));
       if (manager) this.managerLedgerPageState = null;
+      if (revoked) this.ordinaryLedgerPageState = null;
       this.setData({ ledgerProjectLoading: false, ledgerProjectError: e.message || e.msg || '项目账加载失败',
         ...(manager || revoked ? { projectBookName: '', projectBookNet: '—', projectLedgerEntries: [], projectLedgerSummary: [],
           projectLedgerTotal: 0, projectAccountingUrl: '', projectManagerSections:[], projectManagerCanViewExpenses:false,
