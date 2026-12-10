@@ -110,7 +110,8 @@ function summary(data, payment) {
   const firstOverdue = overdue[0];
   const delayReminder = firstOverdue ? {
     text: '延期 ' + overdue.length + ' 个节点',
-    label: (data.own ? '处理延期：' : '查看延期：') + (firstOverdue.name || '施工节点'),
+    label: data.own ? '处理延期' : '查看延期',
+    nodeName: firstOverdue.name || '施工节点',
     url: url(p.id, 'delay', {nodeId:firstOverdue.id})
   } : null;
   const closureTab = archived || p.settlement ? 'archive' : delivered ? 'settlement' : 'delivery';
@@ -153,15 +154,13 @@ function summary(data, payment) {
       ? {title:'查看交付记录', url:url(p.id, 'closure', {tab:closureTab})}
       : {title:'查看施工计划', url:url(p.id, 'progress')};
   }
-  const pendingMaterials=data.materialBuckets?.find(state=>state.key==='pending')?.count || 0;
   const entries = [
-    ['施工进度与现场', 'calendar', 'progress', '施工计划、现场记录'],
-    ['项目材料与款项', 'material', 'funds', pendingMaterials ? pendingMaterials+' 项待到货' : '材料、到货与收款'],
-    ['项目资料', 'folder', 'documents', '合同、图纸与移交'],
-    ['交付与结算', 'inspection', 'closure', heading === '待交付' || delivered || archived ? heading : '交付、结算与归档']
-  ].map(([label,icon,target,note]) => ({key:target,label,note,icon:'/pages/engineering/assets/'+icon+'.png',
-    url:url(p.id, target, target === 'closure' ? {tab:closureTab} : {})}));
-  return {heading, action, entries, archived, delayReminder, start};
+    {key:'documents', label:'项目资料', icon:'/pages/engineering/assets/folder.png', url:url(p.id, 'documents')},
+    {key:'funds', label:'项目材料', icon:'/pages/engineering/assets/material.png', url:url(p.id, 'funds')},
+    ...(data.projectLedgerUrl ? [{key:'ledger', label:'项目账本', icon:'/pages/build/assets/ledger.png'}] : []),
+    {key:'closure', label:'交付与结算', icon:'/pages/engineering/assets/inspection.png', url:url(p.id, 'closure', {tab:closureTab})}
+  ];
+  return {heading, action, progressUrl:url(p.id, 'progress'), entries, archived, delayReminder, start};
 }
 
 module.exports = {url, view, item, summary, fallbackUrl, notices};

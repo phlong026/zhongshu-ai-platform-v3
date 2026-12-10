@@ -295,13 +295,14 @@ test('工程首页仍有四入口，延期提醒直达延期原节点，查阅�
   const data=getCurrentPages().at(-1).data;
   assert.equal(data.hub.entries.length,4);
   assert.equal(data.hub.delayReminder.text,'延期 1 个节点');
-  assert.equal(data.hub.delayReminder.label,'处理延期：屋面');
+  assert.equal(data.hub.delayReminder.label,'处理延期');
+  assert.equal(await (await screen.$('.hub-delay-node')).text(),'屋面');
   await (await screen.$('.hub-delay-link')).tap();await flush();
   assert.equal(getCurrentPages().at(-1).data.view,'delay');
   assert.equal(getCurrentPages().at(-1).data.node.id,'803');
   f.auth.savePosts([{...f.post,permissions:['franchise:engineering:query']}]);
   screen=await f.open(Hub.url(id));
-  assert.equal(getCurrentPages().at(-1).data.hub.delayReminder.label,'查看延期：屋面');
+  assert.equal(getCurrentPages().at(-1).data.hub.delayReminder.label,'查看延期');
   await (await screen.$('.hub-delay-link')).tap();await flush();
   assert.deepEqual(getCurrentPages().at(-1).data.actions,[]);
   assert.equal(f.writes.length,0);
@@ -310,7 +311,7 @@ test('工程首页仍有四入口，延期提醒直达延期原节点，查阅�
   assert.equal(await screen.$('.hub-delay-link'),null);
 });
 
-test('工程概览材料入口仅统计原单有权读取的待到货供货，排除取消和有限投影', async () => {
+test('项目材料入口打开原清单，待到货分类排除取消和有限投影', async () => {
   const f = await fixture();
   const pending = {materialId:'21',supplyId:'22',name:'横梁',quantity:12,received:6,remaining:6,
     termsMissing:[],materialState:'pending',termsLocked:true};
@@ -318,23 +319,22 @@ test('工程概览材料入口仅统计原单有权读取的待到货供货，�
   const plan = {materialPlanId:'20',nodeId:'802',arrival:'部分到货'};
   const show = async lines => {
     f.materials = {projectId:id,plans:[{...plan,lines}]};
-    return f.open(Hub.url(id));
+    const screen = await f.open(Hub.url(id));
+    const entry = await screen.$('[data-url="' + Hub.url(id,'funds') + '"]');
+    assert.equal((await entry.text()).trim(),'项目材料');
+    await entry.tap();
+    await flush();
+    const {view,p,materialBuckets} = current().data;
+    assert.equal(view,'materials');
+    assert.equal(p.id,id);
+    return materialBuckets.find(bucket=>bucket.key==='pending').count;
   };
-  const entry = screen => screen.$('[data-url="' + Hub.url(id,'funds') + '"]');
   f.auth.savePosts([{...f.post,permissions:['franchise:engineering:query']}]);
-  let screen = await show([pending,cancelled]);
-  assert.match(await (await entry(screen)).text(),/材料与款项.*1 项待到货/);
-  assert.equal(getCurrentPages().at(-1).data.materialBuckets[0].count,1);
-
-  screen = await show([cancelled]);
-  assert.match(await (await entry(screen)).text(),/材料、到货与收款/);
-  assert.doesNotMatch(await (await entry(screen)).text(),/项待到货/);
-
+  assert.equal(await show([pending,cancelled]),1);
+  assert.equal(await show([cancelled]),0);
   f.detail = {...project,managerUserId:'97'};
   const {supplyId,termsMissing,materialState,...limited} = pending;
-  screen = await show([limited]);
-  assert.match(await (await entry(screen)).text(),/材料、到货与收款/);
-  assert.doesNotMatch(await (await entry(screen)).text(),/项待到货/);
+  assert.equal(await show([limited]),0);
 });
 
 test('从项目列表一次进入主页，再点击记现场直接到原节点表单',async()=>{
@@ -343,21 +343,24 @@ test('从项目列表一次进入主页，再点击记现场直接到原节点�
   const home=getCurrentPages().at(-1);
   assert.equal(home.id,id);assert.equal(home.data.hub.heading,'主体一层');
   assert.equal(home.data.paceDone,1);assert.equal(home.data.paceTotal,2);
-  assert.deepEqual(home.data.hub.entries.map(e=>e.label),['施工进度与现场','项目材料与款项','项目资料','交付与结算']);
-  await (await (await f.runtime.currentPage()).$('.hub-action')).tap();await flush();
+  const screen=await f.runtime.currentPage();
+  assert.deepEqual(home.data.hub.entries.map(entry=>entry.label),['项目资料','项目材料','项目账本','交付与结算']);
+  assert.match(await (await screen.$('.hub-progress-card')).text(),/施工进度与现场\s*已完成 1 \/ 2 个节点/);
+  assert.equal(home.data.progressPercent,50);
+  await (await screen.$('.hub-action')).tap();await flush();
   const form=getCurrentPages().at(-1);
   assert.equal(form.id,id);assert.equal(form.data.node.id,'802');assert.deepEqual(form.data.actions.map(a=>a.action),['site']);
   assert.equal(form.data.fields.find(row=>row.key==='note').label,'记录事项');
 });
 
-test('施工记录原页展开日期、事项、照片及节点，项目账本归入材料与款项',async()=>{
+test('施工记录原页展开日期、事项、照片及节点，项目账本独立显示',async()=>{
   const f=await fixture();
   f.auth.savePosts([{...f.post,permissions:[]}]);
   f.serverCanWrite=true;
   const home=await f.open(Hub.url(id));
   assert.equal(current().data.hub.action.title,'记现场');
-  const finance=await home.$('.hub-module .hub-ledger');
-  assert.ok(finance);
+  const finance=await home.$('.hub-entry[bindtap="openProjectLedger"]');
+  assert.equal((await finance.text()).trim(),'项目账本');
   const screen=await f.open(Hub.url(id,'node',{nodeId:'802',focus:'site'}));
   const page=current();
   await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();
@@ -443,7 +446,7 @@ test('待开工 CTA 保留权限及原入口，开工准备金额核对期次和
   assert.equal(data.hub.start.paymentUrl,Hub.url(id,'opening',{focus:'start'}));
   assert.equal(data.hub.start.date,'待设置');
   const home = await f.runtime.currentPage();
-  assert.match(await (await home.$('.hub-progress')).text(), /已完成 0 \/ 2 个节点/);
+  assert.match(await (await home.$('.hub-progress-count')).text(), /已完成 0 \/ 2 个节点/);
   await (await home.$('.hub-task')).tap();
   await flush();
   assert.equal(getCurrentPages().at(-1).data.view,'prepare');

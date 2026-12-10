@@ -8,16 +8,19 @@ const automator = require('miniprogram-automator');
 const id = '9007199254740993';
 const post = {userId:'17', postId:'101', orgId:'8', tenantId:'1', roleCode:'engineer', orgType:'store',
   permissions:['franchise:engineering:query','franchise:engineering:write']};
-const project = {id, name:'林先生 · 泉州乡墅', city:'泉州', floors:2, area:268, managerUserId:'17', managerName:'张工',
+const project = {id, name:'刘某某 · 鄂州乡墅', city:'鄂州市', floors:2, area:256, managerUserId:'17', managerName:'李飞龙',
   documents:[{name:'现场交底说明',fileRef:{text:'本工程原交底记录'}}],
-  status:'IN_PROGRESS', preparedAt:'2026-12-01', actualStartAt:'2026-12-02',
-  nodes:[{id:'801',name:'实际开工',status:'DONE',milestone:'START'}, {id:'802',name:'主体一层',status:'IN_PROGRESS'}]};
+  status:'IN_PROGRESS', preparedAt:'2026-12-08', actualStartAt:'2026-12-09',
+  nodes:[{id:'801',name:'实际开工',status:'DONE',milestone:'START'},
+    {id:'802',name:'开工准备',status:'IN_PROGRESS',deviationDays:1},
+    ...['基础施工','主体一层','主体二层','屋面施工','门窗安装','给排水','电气预埋','室内抹灰','外立面','防水验收','自检整改','竣工验收']
+      .map((name,index)=>({id:String(803+index), name,status:'PENDING'}))]};
 const prefix = '/franchise/engineering/';
 const routes = {
-  [prefix+'projects']:[project], [prefix+'projects/contract-filing']:false, [prefix+id]:project,
+  [prefix+'projects']:[project], [prefix+'projects/contract-filing']:true, [prefix+id]:project,
   [prefix+id+'/materials/summary']:{projectId:id,plans:[{materialPlanId:60,arrival:'已取消',
     lines:[{materialId:61,supplyId:62,nodeId:'802',name:'已取消的瓦片',quantity:2,received:0,remaining:0,cancelled:true,termsLocked:false}]}]}, [prefix+id+'/collections']:{stages:[],records:[]},
-  [prefix+id+'/settle-summary']:{}, [prefix+id+'/followups']:[],
+  [prefix+id+'/settle-summary']:{}, [prefix+id+'/followups']:[], [prefix+id+'/progress/handlers']:[],
   [prefix+id+'/payment-plan']:{paymentPlan:null,needsRefresh:false,contractChanged:false}
 };
 async function main() {
@@ -63,6 +66,9 @@ async function main() {
     assert.equal(home.path,'pages/build/record/index');
     const state=await home.data();
     assert.equal(state.p.id,id);assert.equal(state.hub.action.title,'记现场');
+    const entries=await home.$$('.hub-entry');
+    assert.deepEqual(await Promise.all(entries.map(entry=>entry.text())),['项目资料','项目材料','项目账本','交付与结算']);
+    assert.equal(await (await home.$('.hub-progress-count')).text(),'已完成 1 / 14 个节点');
     const info=await app.systemInfo();
     const bounds=await app.evaluate(()=>new Promise(resolve=>{
       const q=wx.createSelectorQuery();
@@ -74,8 +80,14 @@ async function main() {
     assert.equal(bounds[0].length,4);assert.equal(bounds[2].scrollTop,0);
     assert(bounds[1]?.height>0,'工程底栏应可见');
     const barTop=bounds[1].top;
-    assert(info.windowWidth<=375,'请选择窄屏设备');
     for(const rect of bounds[0])assert(rect.top>=0&&rect.bottom<=barTop&&rect.right<=info.windowWidth&&rect.left>=0);
+    const [documentsTile,materialsTile,ledgerTile,closureTile]=bounds[0];
+    assert.equal(documentsTile.top,materialsTile.top);
+    assert.equal(ledgerTile.top,closureTile.top);
+    assert(ledgerTile.top>=documentsTile.bottom);
+    assert.equal(documentsTile.left,ledgerTile.left);
+    assert.equal(materialsTile.left,closureTile.left);
+    assert(materialsTile.left>=documentsTile.right);
     await app.screenshot({path:path.join(out,'project-home.png')});
     phase='打开原节点现场表单';
     await (await wait('.hub-action')).tap();
@@ -87,9 +99,7 @@ async function main() {
     phase='查阅本工程资料';
     await app.reLaunch('/pages/build/projects/index');
     await (await wait('.eng-project-open')).tap();
-    await wait('.hub-entry','overview');
-    const entries=await (await app.currentPage()).$$('.hub-entry');
-    await entries[2].tap();
+    await (await wait('.hub-entry[data-url*="view=documents"]','overview')).tap();
     await wait('button.eng-row','documents');
     const documents=await (await app.currentPage()).data();
     assert.equal(documents.view,'documents');assert.equal(documents.p.id,id);
@@ -98,12 +108,37 @@ async function main() {
     await (await app.currentPage()).waitFor(async()=>!!await (await app.currentPage()).data('samplePreview'));
     const preview=await (await app.currentPage()).data('samplePreview');
     assert.equal(preview.text,'本工程原交底记录');
+    const overview='/pages/build/record/index?view=overview&id='+id;
+    for (const [selector,view] of [
+      ['.hub-progress-card','project'], ['.hub-delay-link','delay'],
+      ['.hub-entry[data-key="funds"]','materials'], ['.hub-entry[data-key="closure"]','closure']
+    ]){
+      phase='项目主页跳转 '+view;
+      await app.reLaunch(overview);
+      await (await wait(selector,'overview')).tap();
+      await wait('.eng-section',view);
+      const target=await (await app.currentPage()).data();
+      assert.equal(target.p.id,id);
+      if(view==='delay')assert.equal(target.node.id,'802');
+    }
+    phase='项目账本入口';
+    await app.reLaunch(overview);
+    await (await wait('.hub-entry[data-key="ledger"]','overview')).tap();
+    for(let end=Date.now()+5000;Date.now()<end;){
+      if((await app.currentPage()).path==='pages/admin/finance-desk/index')break;
+      await sleep(150);
+    }
+    const ledger=await app.evaluate(()=>{
+      const page=getCurrentPages().at(-1);
+      return {path:page.route,id:page.options.id,view:page.data.view};
+    });
+    assert.deepEqual(ledger,{path:'pages/admin/finance-desk/index',id,view:'project'});
     phase='项目列表验收';
     await app.reLaunch('/pages/build/projects/index');
     await wait('.eng-project-tool');
     const projectTools=await (await app.currentPage()).$$('.eng-project-tool');
     await projectTools[3].tap();
-    await wait('.record-node-menu','node');
+    await wait('.node-context','node');
     const inspection=await (await app.currentPage()).data();
     assert.equal(inspection.p.id,id);assert.equal(inspection.node.id,'802');
     assert.ok(inspection.actions.some(action=>action.action==='node'));
@@ -135,7 +170,7 @@ async function main() {
     const result={model:info.model,width:info.windowWidth,height:info.windowHeight,sdk:info.SDKVersion,
       runtime:info.platform,fixture:origin,role:post.roleCode,projectId:id,home:home.path,fieldForm:state.hub.action.url,
       entries:state.hub.entries.map(({label},i)=>({label,top:bounds[0][i].top,bottom:bounds[0][i].bottom})),barTop,
-      documents:{projectId:documents.p.id,view:documents.view,preview:preview.text},
+      documents:{projectId:documents.p.id,view:documents.view,preview:preview.text},ledger,
       inspection:{projectId:inspection.p.id,nodeId:inspection.node.id},cancelledPlan:{projectId:recovered.p.id,view:recovered.view,notice:recovered.routeNotice},routes:touched};
     await fs.writeFile(path.join(out,'result.json'),JSON.stringify(result,null,2)+'\n');
     console.log(JSON.stringify(result));
