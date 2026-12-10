@@ -39,7 +39,8 @@ function findTicket(entries, page, http) {
   const currentAuthorization = authorization(http);
   const nodeId = page.data.node?.id || page.nodeId || '';
   return [...entries.values()].find(ticket => ticket.authorization === currentAuthorization
-    && String(ticket.projectId) === String(page.id) && String(ticket.routeNodeId ?? ticket.nodeId) === String(nodeId)
+    && String(ticket.projectId) === String(page.id)
+    && (ticket.projectWide || String(ticket.routeNodeId ?? ticket.nodeId) === String(nodeId))
     && (!ticket.page || ticket.page === page));
 }
 
@@ -48,6 +49,10 @@ function receiptSlot(http, projectId, nodeId) {
   const post = http.token() ? require('../../../api/auth').currentApiPost() : null;
   const ids = [http.tenantId?.(), post?.orgId, http.currentUserId?.(), http.currentPostId(), projectId, nodeId];
   return ids.every(id => /^\d+$/.test(String(id || ''))) ? 'eng-site-receipt-v1:' + ids.join(':') : '';
+}
+
+function projectReceiptSlot(http, projectId) {
+  return receiptSlot(http, projectId, '0');
 }
 
 function readReceiptSlot(http, slot) {
@@ -118,7 +123,7 @@ function visible(page, ticket, http) {
 
 function receiptPageVisible(page, ticket, http) {
   return visible(page, ticket, http) && scope(page, http) && String(page.id) === ticket.projectId
-    && String(page.nodeId || page.data.node?.id) === (ticket.routeNodeId ?? ticket.nodeId);
+    && (ticket.projectWide || String(page.nodeId || page.data.node?.id) === (ticket.routeNodeId ?? ticket.nodeId));
 }
 
 function hide(page, http) {
@@ -152,11 +157,16 @@ function reconcile(page, data, detail, http) {
     }
   }
   if (!ticket && data.own && data.node?.id) {
-    const slot = receiptSlot(http, page.id, data.node.id), key = readReceiptSlot(http, slot);
+    const originalNodeSlot = receiptSlot(http, page.id, data.node.id);
+    const projectSlot = projectReceiptSlot(http, page.id);
+    const projectKey = readReceiptSlot(http, projectSlot);
+    const slot = projectKey ? projectSlot : originalNodeSlot;
+    const key = projectKey || readReceiptSlot(http, originalNodeSlot);
     const currentScope = scope(page, http);
     if (key && currentScope) {
       ticket = { page, scope: currentScope, authorization: authorization(http), cold: true, slot, key,
-        projectId: String(page.id), nodeId: String(data.node.id), anyNode: !!data.siteNodeOptional, state: 'unknown',
+        projectId: String(page.id), nodeId: projectKey ? '' : String(data.node.id),
+        routeNodeId: String(data.node.id), projectWide: !!projectKey, anyNode: !projectKey && !!data.siteNodeOptional, state: 'unknown',
         error: '上次现场记录还没核对，请先查看原记录' };
       entries.set(currentScope, ticket);
       page.__siteContext = currentScope;
@@ -233,7 +243,8 @@ function reconcile(page, data, detail, http) {
   }
   // A list started before SAVED can miss the exact record even after the receipt has arrived.
   const refreshReceipt = ticket.receiptRefreshGeneration === http.sessionGeneration() && ticket.permitted
-    && String(data.node?.id) === (ticket.routeNodeId ?? ticket.nodeId) && receiptPageVisible(page, ticket, http);
+    && (ticket.projectWide || String(data.node?.id) === (ticket.routeNodeId ?? ticket.nodeId))
+    && receiptPageVisible(page, ticket, http);
   if (refreshReceipt) delete ticket.receiptRefreshGeneration;
   lockView(data, ticket, refreshReceipt);
   if (!refreshReceipt && ticket.state === 'unknown') data.error = ticket.error || '现场回执待核对，请使用原记录重试';
@@ -254,10 +265,17 @@ function begin(page, http, api, form, node, writeScope) {
   if (!form.date || !String(form.note || '').trim()) return page.fail('请填写记录日期和记录事项');
   try { files(form); } catch (error) { return page.fail(error.message); }
   const routeNodeId = String(node?.id || page.data.node.id);
+  const projectWide = page.data.siteNodeOptional && !form.siteNodeId;
+  const projectSlot = projectReceiptSlot(http, page.id);
+  const currentAuthorization = authorization(http);
+  if (readReceiptSlot(http, projectSlot) || [...entries.values()].some(ticket =>
+    ticket.projectWide && ticket.authorization === currentAuthorization && ticket.projectId === String(page.id))) {
+    return page.fail('有一条项目现场记录尚待核对，请先查看原记录');
+  }
   const ticket = {
-    scope: key, projectId: String(page.id), routeNodeId,
+    scope: key, projectId: String(page.id), routeNodeId, projectWide,
     nodeId: page.data.siteNodeOptional ? String(form.siteNodeId || '') : routeNodeId,
-    slot: receiptSlot(http, page.id, routeNodeId),
+    slot: projectWide ? projectSlot : receiptSlot(http, page.id, routeNodeId),
     authorization: authorization(http), page, key: 'eng-site-' + Date.now() + '-' + Math.floor(Math.random() * 1e8),
     draft: { date: form.date || '', note: form.note || '', siteNodeId: form.siteNodeId,
       file: form.file ? { ...form.file } : null,
@@ -285,7 +303,7 @@ async function lookupReceipt(ticket, entries, http, api) {
   ticket.page.setData({ busy: true, siteSaveState: 'checking', siteCanRetry: false, siteCanSetAside: false, error: '' });
   let receipt, failed = false, errorCode;
   try {
-    receipt = await api.site.receipt(ticket.projectId, ticket.anyNode ? null : ticket.nodeId, ticket.key);
+    receipt = await api.site.receipt(ticket.projectId, ticket.projectWide || ticket.anyNode ? null : ticket.nodeId, ticket.key);
   } catch (error) {
     failed = true;
     errorCode = Number(error?.code);

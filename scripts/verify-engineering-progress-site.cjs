@@ -234,3 +234,92 @@ test('returning to the original post before completion restores retry without us
   assert.equal(f.storage.get(f.slot), f.key);
   assert.equal(f.reads.length, 1);
 });
+
+for (const restart of [false, true]) test(
+  '不关联节点的现场记录在同工程换到下一节点后能核对原回执（'+(restart?'重启':'同会话')+'）',
+  async () => {
+    const storage = new Map();
+    let post = '11', writes = 0, reads = 0, sentKey, showOriginal = false;
+    const http = {
+      token: () => 'fixture-only-token', currentPostId: () => post, currentUserId: () => '1',
+      tenantId: () => '3', sessionGeneration: () => 1, readStorage: k => storage.get(k),
+      writeStorage: (k, v) => storage.set(k, v), removeStorage: k => storage.delete(k)
+    };
+    const boot = () => loadSiteRecord(() => ({orgId: '2', postId: post, roleCode: 'engineer'}));
+    let app = boot();
+    function screen(nodeId, id = '20', own = true) {
+      return {
+        id, nodeId, __identity: post + ':1',
+        data: {view: 'node', node: {id: nodeId}, own, siteNodeOptional: true, actions: [{action:'site'}],
+          fields: [], form: {}, fileNames: {}},
+        setData(data) { Object.assign(this.data, data); },
+        fail(message) { throw Error(message); },
+        async refreshOnline() {
+          const rows = showOriginal ? [
+            {id:'35', nodeId:'', note:'项目现场原记录', completion:false},
+            {id:'36', nodeId:'6', note:'另一条节点记录', completion:false}
+          ] : [];
+          const data = {...this.data, actions:own ? [{action:'site'}] : [], siteRecords: rows};
+          app.reconcile(this, data, {id}, http);
+          this.setData(data);
+        }
+      };
+    }
+    const form = {siteNodeId:'', note:'项目现场原记录', date:'2026-12-10',
+      file:{name:'fixture.png', path:'fixture.png'}};
+    const api = {
+      uploadVoucher: async () => '77',
+      site: {
+        async create(id, node, note, assets, date, key) {
+          assert.equal(id, '20');
+          assert.equal(node, null);
+          assert.equal(note, form.note);
+          writes++;
+          if (sentKey) assert.equal(key, sentKey);
+          sentKey = key;
+          throw {code:503};
+        },
+        async receipt(id, node, key) {
+          assert.equal(id, '20');
+          assert.equal(node, null);
+          assert.equal(key, sentKey);
+          reads++;
+          showOriginal = true;
+          return {state:'SAVED',recordId:'35'};
+        }
+      }
+    };
+    const previous = screen('5');
+    app.enter(previous,http);
+    await app.begin(previous,http,api,form,previous.data.node);
+    assert.deepEqual([...storage.values()],[sentKey]);
+    app.hide(previous,http);
+    if (restart) app = boot();
+    post = '19';
+    const otherPost = screen('6');
+    app.enter(otherPost,http);
+    await otherPost.refreshOnline();
+    assert.equal(otherPost.data.siteCanRetry,false);
+    post = '11';
+    const otherProject = screen('6','21');
+    app.enter(otherProject,http);
+    await otherProject.refreshOnline();
+    assert.equal(otherProject.data.siteCanRetry,false);
+    const reopened = screen('6');
+    app.enter(reopened,http);
+    await reopened.refreshOnline();
+    assert.equal(reopened.data.siteCanRetry,true);
+    assert.equal(reopened.data.actions.length,0);
+    if (restart) {
+      await app.retry(reopened,http,api);
+      assert.equal(reads,1);
+      assert.equal(writes,1);
+      assert.equal(reopened.data.siteRecords.find(row=>row.id==='35').nodeId,'');
+      assert.equal(storage.size,0);
+    } else {
+      // 原会话有完整原请求，手动试同一幂等键；绝不生成第二个键。
+      await app.retry(reopened,http,api);
+      assert.equal(writes,2);
+      assert.deepEqual([...storage.values()],[sentKey]);
+    }
+  });
