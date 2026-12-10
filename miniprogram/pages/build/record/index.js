@@ -460,7 +460,7 @@ Page({
     const writeCandidate=!routeReadOnly && apiPost?.orgType==='store' && engineering && !!userId && (!archived || view==='expenses');
     let writeRole=writeCandidate&&granted('write');
     const closeout=view==='closure'||view==='overview'&&(status==='READY_DELIVER'||status==='DELIVERED'||!!closure?.deliveredAt);
-    const construction=['node','materials'].includes(view);
+    const construction=['node','materials','material'].includes(view);
     const openingOrConstructionHome=view==='overview'&&['PENDING_START','IN_PROGRESS'].includes(status);
     if(closeout||['prepare','project','start'].includes(view)||openingOrConstructionHome||construction&&!writeRole){
       const inCompany=!!post&&!!apiPost?.orgId&&(companyId==null||String(companyId)===String(apiPost.orgId));
