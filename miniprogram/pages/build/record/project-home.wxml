@@ -28,16 +28,20 @@
     <text wx:if="{{hub.start.needsReconfirm}}" class="eng-muted">{{hub.heading}}</text>
     <button class="{{own?'eng-primary':'eng-outline'}} hub-action" data-url="{{hub.action.url}}" bindtap="go">{{hub.action.title}}</button>
   </view>
-  <view wx:if="{{projectLedgerUrl}}" class="eng-section"><button class="eng-row" bindtap="openProjectLedger">项目账本 ›</button></view>
-  <view class="eng-heading hub-modules-heading"><text>项目模块</text></view>
   <view class="hub-entries">
-    <button wx:for="{{hub.entries}}" wx:key="key" class="hub-entry" data-url="{{item.url}}" bindtap="go">
-      <image class="hub-icon" src="{{item.icon}}" mode="aspectFit"/>
-      <view class="hub-caption">
-        <text>{{item.label}}</text><text class="hub-entry-note">{{item.note}}</text>
+    <view wx:for="{{hub.entries}}" wx:key="key" class="hub-module">
+      <button class="hub-entry" data-url="{{item.url}}" bindtap="go">
+        <image class="hub-icon" src="{{item.icon}}" mode="aspectFit"/>
+        <view class="hub-caption">
+          <text>{{item.label}}</text><text class="hub-entry-note">{{item.note}}</text>
+        </view>
         <text wx:if="{{item.key==='progress'}}" class="hub-progress">已完成 {{paceDone}} / {{paceTotal}} 个节点</text>
-      </view>
-      <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
-    </button>
+        <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+      </button>
+      <button wx:if="{{item.key==='funds'&&projectLedgerUrl}}" class="hub-ledger" bindtap="openProjectLedger">
+        <view class="hub-caption"><text>项目账本</text><text class="hub-entry-note">收支明细与流水</text></view>
+        <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+      </button>
+    </view>
   </view>
 </block>

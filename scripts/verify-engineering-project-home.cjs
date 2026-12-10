@@ -347,7 +347,57 @@ test('从项目列表一次进入主页，再点击记现场直接到原节点�
   await (await (await f.runtime.currentPage()).$('.hub-action')).tap();await flush();
   const form=getCurrentPages().at(-1);
   assert.equal(form.id,id);assert.equal(form.data.node.id,'802');assert.deepEqual(form.data.actions.map(a=>a.action),['site']);
-  assert.equal(form.data.fields.find(row=>row.key==='note').label,'现场说明');
+  assert.equal(form.data.fields.find(row=>row.key==='note').label,'记录事项');
+});
+
+test('施工记录原页展开日期、事项、照片及节点，项目账本归入材料与款项',async()=>{
+  const f=await fixture();
+  f.auth.savePosts([{...f.post,permissions:[]}]);
+  f.serverCanWrite=true;
+  const home=await f.open(Hub.url(id));
+  assert.equal(current().data.hub.action.title,'记现场');
+  const finance=await home.$('.hub-module .hub-ledger');
+  assert.ok(finance);
+  const screen=await f.open(Hub.url(id,'node',{nodeId:'802',focus:'site'}));
+  const page=current();
+  await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();
+  await flush();
+  assert.equal(current(),page);
+  assert.ok(await screen.$('picker[data-key="date"]'));
+  assert.ok(await screen.$('textarea[data-key="note"]'));
+  assert.ok(await screen.$('button[bindtap="upload"][data-key="file"]'));
+  assert.match(await (await screen.$('.node-context')).text(),/关联施工节点 · 主体一层/);
+  await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();
+  await flush();
+  assert.equal(current(),page);
+  assert.equal(page.data.siteEntry,false);
+});
+
+test('材料计划原页选择节点和照片，保存并按原计划读取说明及图片',async()=>{
+  const f=await fixture();
+  f.detail={...project,nodes:[...project.nodes,{id:'803',name:'屋面',status:'PENDING'}]};
+  f.materials={supportsPlanPhotos:true,plans:[]};
+  const screen=await f.open(Hub.url(id,'funds'));
+  await (await screen.$('.material-add-button')).tap();
+  const page=current();
+  page.pickNode({detail:{value:1}});
+  page.setData({'form.lines':[ {name:'瓦片',unit:'片',quantity:'2'} ],'form.note':'只用于测试'});
+  wx.showActionSheet=({success})=>success({tapIndex:0});
+  wx.chooseMedia=({success})=>success({tempFiles:[{tempFilePath:'/tmp/material.jpg'}]});
+  await (await screen.$('.material-plan-photos button[data-key="file"]')).tap();
+  await flush();
+  assert.equal(page.data.form.files.length,1);
+  await (await screen.$(button('material-plan','803'))).tap();
+  await flush();
+  const [saved]=f.writes;
+  assert.equal(saved.body.nodeId,'803');
+  assert.equal(saved.body.note,'只用于测试');
+  assert.deepEqual(saved.body.photoAssetIds,['asset-1']);
+  f.materials.plans=[{materialPlanId:'20',nodeId:'803',note:saved.body.note,photoAssetIds:['700000000000000001'],
+    lines:[{materialId:'21',name:'瓦片',unit:'片',quantity:2}]}];
+  const detail=await f.open(Hub.url(id,'material',{planId:'20'}));
+  assert.match(await (await detail.$('.material-plan-evidence')).text(),/只用于测试/);
+  assert.ok(await detail.$('button[data-asset-id="700000000000000001"]'));
 });
 
 test('五个阶段复用四入口，归档查原单且受限岗位只显示查阅动作',async()=>{

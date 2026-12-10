@@ -175,12 +175,14 @@
 .hub-task-label {flex:1;min-width:0;color:var(--zs-ink);font-weight:600}
 .hub-task-status {max-width:55%;color:var(--zs-brand);font-size:var(--zs-font-meta);text-align:right;overflow-wrap:anywhere}
 .hub-start>.eng-muted {margin-top:12rpx}
-.hub-modules-heading {margin:0 4rpx 12rpx}
-.hub-entries {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16rpx}
-.record-page .hub-entry {
-  display:flex;align-items:center;gap:10rpx;min-height:116rpx;padding:16rpx 12rpx;text-align:left;
+.hub-entries {display:grid;gap:12rpx}
+.hub-module {
   background:var(--zs-card);border:1rpx solid var(--zs-line);border-radius:var(--zs-radius);
 }
+.record-page .hub-entry,.record-page .hub-ledger {
+  display:flex;align-items:center;gap:14rpx;width:100%;min-height:44px;padding:12rpx 20rpx;text-align:left;
+}
+.record-page .hub-ledger {border-top:1rpx solid var(--zs-line);padding-left:74rpx}
 .hub-icon {width:40rpx;height:40rpx;flex:none}
 .hub-caption {flex:1;min-width:0;font-size:var(--zs-font-body);font-weight:600;line-height:36rpx;white-space:normal}
 .hub-caption text {display:block}

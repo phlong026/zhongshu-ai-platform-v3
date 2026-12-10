@@ -286,7 +286,7 @@ module.exports = {
   api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
-  idemFingerprint
+  idemFingerprint, materialPlanPayload
 };
 
 // ===================== 在线编排（record/projects/home 页 API 态；wx 依赖仅限上传 helper） =====================
@@ -410,7 +410,7 @@ function materialPlanPayload(form, node) {
 }
 
 /**
- * 在线动作映射（record 页 perform 的 API 态；form 沿用页面现有字段名）。
+ * 工程记录操作映射。
  * key 为调用方一次性 Idempotency-Key（重试同一动作复用）；返回 Promise；错误抛 {code,msg} 由页面 errorText 展示。
  */
 async function perform(action, id, form, node, key, batchExpected) {

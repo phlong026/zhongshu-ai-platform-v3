@@ -199,8 +199,9 @@ test('同一客户、合同和主工程沿四入口走到归档，凭据与原�
   assert.deepEqual(f.opened, ['/synthetic/' + contractAsset + '.pdf']);
 
   let progress = await openEntry(0);
-  await tapRouteButton('plan-site-entry', progress.data.nodeRecordUrl + '&focus=site', '现场记录');
-  const site = await tapRouteButton('eng-primary', progress.data.nodeRecordUrl + '&focus=record', '新增施工记录');
+  const history = await tapRouteButton('plan-site-entry', progress.data.nodeRecordUrl + '&focus=site', '现场记录');
+  const site = await tap('button.eng-primary[bindtap="toggleSiteEntry"]');
+  assert.equal(site, history, '新增施工记录在现场记录原页打开');
   const photo = { name: 'site.jpg', path: '/synthetic/site.jpg' };
   site.setData({ 'form.date': today, 'form.note': siteNote, 'form.file': photo, 'form.files': [photo] });
   await tap('[data-action="site"]');
