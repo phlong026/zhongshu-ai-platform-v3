@@ -1,7 +1,10 @@
 package cn.iocoder.yudao.module.franchise.asset;
 
+import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
+import cn.iocoder.yudao.framework.security.core.LoginUser;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.api.*;
 import cn.iocoder.yudao.module.franchise.commission.*;
@@ -41,6 +44,9 @@ import cn.iocoder.yudao.module.franchise.test.FakeSystemDirectory;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.platform.org.controller.admin.StaffProfileController;
+import cn.iocoder.yudao.module.platform.org.profile.StaffProfileService;
+import cn.iocoder.yudao.module.platform.org.profile.StaffProfileStore.UserProfile;
 import cn.iocoder.yudao.module.platform.workflow.ApprovalServiceImpl;
 import cn.iocoder.yudao.module.platform.workflow.TodoServiceImpl;
 import cn.iocoder.yudao.module.platform.workflow.controller.admin.PlatformTodoController;
@@ -54,6 +60,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -1202,7 +1209,12 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         org.springframework.test.util.ReflectionTestUtils.setField(projectApi,"siteRecords",engSiteRecords);
         var collectionApi = engineeringController(new EngCollectionController(), "collections", collections);
         org.springframework.test.util.ReflectionTestUtils.setField(collectionApi,"followups",engFollowups);
-        var result=runMini(client.toString(),input,projectApi,collectionApi,
+        var profiles = new StaffProfileController();
+        var profileService = mock(StaffProfileService.class);
+        when(profileService.profile(engineer.userId()))
+                .thenReturn(new UserProfile(engineer.userId(), "配对验收工程人员", null, null));
+        org.springframework.test.util.ReflectionTestUtils.setField(profiles,"staffProfileService",profileService);
+        var result=runMini(client.toString(),input,projectApi,collectionApi,profiles,todoApi,
                 engineeringController(new EngPlanController(),"plans",plans),
                 engineeringController(new EngMaterialController(),"materials",materialPlans),
                 engineeringController(new EngClosureController(),"closures",engClosure),
@@ -1692,6 +1704,13 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                     try {
                         var http=org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                                 .request(org.springframework.http.HttpMethod.valueOf(method),path);
+                        if ("GET".equals(method) && "/platform/profile/mine".equals(path)) {
+                            var login = new LoginUser().setId(currentPost.require().userId()).setUserType(UserTypeEnum.ADMIN.getValue());
+                            http.with(servletRequest -> {
+                                SecurityFrameworkUtils.setLoginUser(login, servletRequest);
+                                return servletRequest;
+                            });
+                        }
                         if(request.hasNonNull("body")) http.contentType("application/json").content(request.get("body").toString());
                         if(request.hasNonNull("key")) http.header("Idempotency-Key",request.get("key").asText());
                         var result=mvc.perform(http).andReturn();
@@ -1700,7 +1719,10 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                     } catch(jakarta.servlet.ServletException error) {
                         if(!(error.getCause() instanceof ServiceException failure)) throw error;
                         response=json.writeValueAsString(Map.of("code",failure.getCode(),"msg",failure.getMessage()));
-                    } finally { currentPost.clear(); }
+                    } finally {
+                        currentPost.clear();
+                        SecurityContextHolder.clearContext();
+                    }
                     replies.write(response); replies.newLine(); replies.flush();
                 }
                 assertThat(completed).as("client must report its checked result within three minutes (%s requests handled)",handled).isNotNull();

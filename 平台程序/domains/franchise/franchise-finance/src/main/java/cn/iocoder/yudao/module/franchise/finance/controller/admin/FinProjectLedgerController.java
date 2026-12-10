@@ -45,8 +45,9 @@ public class FinProjectLedgerController {
     public CommonResult<FinProjectLedgerService.ManagerLedger> managerLedger(
             @PathVariable("projectId") @Positive long projectId,
             @RequestParam(value = "pageNo", defaultValue = "1") @Positive int pageNo,
-            @RequestParam(value = "pageSize", defaultValue = "20") @Min(1) @Max(100) int pageSize) {
-        return success(ledger.managerPage(currentPost.require(), projectId, pageNo, pageSize, accounting));
+            @RequestParam(value = "pageSize", defaultValue = "20") @Min(1) @Max(100) int pageSize,
+            @RequestParam(value = "section", defaultValue = "") String section) {
+        return success(ledger.managerPage(currentPost.require(), projectId, pageNo, pageSize, section, accounting));
     }
 
     @GetMapping("/manager-access")

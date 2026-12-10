@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.finance;
 
 import cn.hutool.crypto.digest.DigestUtil;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
@@ -32,7 +33,7 @@ public class FinProjectAccountingService {
     public record Confirm(String sourceHash,long expectedVersion,boolean costsComplete,String note) {}
 
     /** 每次只用一个 SQL 快照计算金额、来源摘要和最新确认，不能用明细前 500 行估算。 */
-    private static final String ACCOUNTING_SQL="""
+    private static final String ACCOUNTING_SCOPE = """
         , cfg AS (SELECT company_id org FROM chosen),
         """+ContractCashSql.ATTRIBUTION+"""
         , project_contract AS (
@@ -48,7 +49,31 @@ public class FinProjectAccountingService {
               ON fa.company_id=f.company_id AND fa.refund_id=f.id WHERE f.receipt_id=a.receipt_id
           ),0) AS collected
           FROM contract_receipt_claims a JOIN project_stages s ON s.id=a.stage_id AND s.company_id=a.company_id
-        ), latest AS (
+        ), stage_remaining AS (
+          SELECT s.id,
+            GREATEST(0,s.amount_cents-COALESCE((SELECT sum(a.collected) FROM stage_cash a WHERE a.stage_id=s.id),0)) AS amount
+          FROM project_stages s
+        ), contract_receipts AS (
+          SELECT r.id,r.name,r.received_date,a.contract_cents AS amount
+          FROM rs r JOIN contract_receipt_claims a ON a.company_id=r.company_id AND a.receipt_id=r.id
+          JOIN chosen p ON a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)
+        ), contract_refunds AS (
+          SELECT f.id,f.date,fa.contract_cents AS amount
+          FROM fs f JOIN contract_refund_claims fa ON fa.company_id=f.company_id AND fa.refund_id=f.id
+          JOIN contract_receipt_claims a ON a.company_id=f.company_id AND a.receipt_id=f.receipt_id
+          JOIN chosen p ON a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)
+        ), cost_categories AS (
+          SELECT category,sum(amount_cents) AS amount FROM (
+            SELECT COALESCE(NULLIF(category,''),'其他') AS category,total_cents AS amount_cents
+            FROM qs WHERE NOT deleted AND source_type IS DISTINCT FROM 'reimbursement' AND status<>'已作废'
+            UNION ALL SELECT COALESCE(NULLIF(purpose,''),'其他'),amount_cents
+            FROM engineering_expenses WHERE status='REGISTERED' AND payable_id IS NULL
+          ) costs GROUP BY category
+        )
+        """;
+
+    private static final String ACCOUNTING_SQL = ACCOUNTING_SCOPE + """
+        , latest AS (
           SELECT a.* FROM fr_fin_project_accounting a JOIN chosen p ON p.id=a.project_id AND p.company_id=a.company_id
           ORDER BY a.version DESC LIMIT 1
         )
@@ -57,20 +82,17 @@ public class FinProjectAccountingService {
           (SELECT total_cents FROM project_contract WHERE status='SIGNED' AND NOT deleted) AS contract_revenue_cents,
           EXISTS(SELECT 1 FROM project_closure WHERE settled_at IS NOT NULL) AS engineering_settled,
           (SELECT cents FROM confirmed_cost) AS confirmed_cost_cents,
+          (SELECT COALESCE(sum(amount_cents),0) FROM engineering_expenses
+            WHERE status='REGISTERED' AND payable_id IS NULL) AS unlinked_expense_cents,
+          (SELECT COALESCE(jsonb_object_agg(category,amount::text),'{}'::jsonb)::text FROM cost_categories) AS cost_categories,
           (SELECT cents FROM payable_balance) AS outstanding_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM rs) AS received_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='client') AS client_refunded_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM ms WHERE funding_type='COMPANY') AS paid_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY') AS expense_refunded_cents,
-          (SELECT COALESCE(sum(GREATEST(0,s.amount_cents-COALESCE((SELECT sum(a.collected) FROM stage_cash a WHERE a.stage_id=s.id),0))),0)
-            FROM project_stages s) AS receivable_cents,
-          (SELECT COALESCE(sum(a.contract_cents),0) FROM rs r JOIN contract_receipt_claims a
-             ON a.company_id=r.company_id AND a.receipt_id=r.id
-             WHERE a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id))
-          - (SELECT COALESCE(sum(fa.contract_cents),0) FROM fs f JOIN contract_refund_claims fa
-               ON fa.company_id=f.company_id AND fa.refund_id=f.id JOIN contract_receipt_claims a
-               ON a.company_id=f.company_id AND a.receipt_id=f.receipt_id
-               WHERE a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)) AS contract_net_receipts,
+          (SELECT COALESCE(sum(amount),0) FROM stage_remaining) AS receivable_cents,
+          (SELECT COALESCE(sum(amount),0) FROM contract_receipts)
+            - (SELECT COALESCE(sum(amount),0) FROM contract_refunds) AS contract_net_receipts,
           (jsonb_build_object(
             'basis','CONTRACT_CONFIRMED_COST_V1','project',to_jsonb(p)-'ledger_viewer_user_id'-'ledger_visibility',
             'contract',(SELECT to_jsonb(c) FROM project_contract c),
@@ -110,6 +132,8 @@ public class FinProjectAccountingService {
         // 金额统一输出十进制分字符串，避免累计金额和长编号在 JavaScript 中丢失精度。
         result.put("contractRevenueCents",revenue==null?null:revenue.toString());
         result.put("confirmedCostCents",Long.toString(cost));
+        result.put("unlinkedExpenseCents",Long.toString(amount(row.get("unlinked_expense_cents"))));
+        result.put("costCategories",parse(String.valueOf(row.get("cost_categories"))));
         result.put("contractNetReceiptsCents",Long.toString(amount(row.get("contract_net_receipts"))));
         result.put("netReceivedCents",Long.toString(netReceived));result.put("companyNetPaidCents",Long.toString(netPaid));
         result.put("cashNetCents",Long.toString(Math.subtractExact(netReceived,netPaid)));
@@ -125,6 +149,50 @@ public class FinProjectAccountingService {
         result.put("ready",revenue!=null && Boolean.TRUE.equals(row.get("engineering_settled")));
         result.put("canConfirm",false); // 总部账本直接复用此投影时始终只读。
         return result;
+    }
+
+    public record BreakdownLine(String key, String name, String date, String amountCents) {}
+
+    // Called after the ledger verifies the manager and the section grant, within the same read snapshot.
+    PageResult<BreakdownLine> managerBreakdown(long companyId, long projectId, int pageNo, int pageSize, String section) {
+        String rows = switch (section) {
+            case "receipts" -> """
+                SELECT 'receipt:'||id AS key,COALESCE(NULLIF(name,''),'合同收款') AS name,received_date AS date,amount,0 AS sequence
+                FROM contract_receipts WHERE amount<>0
+                UNION ALL SELECT 'refund:'||id,'客户退款',date,-amount,0 FROM contract_refunds WHERE amount<>0
+                """;
+            case "receivables" -> """
+                SELECT 'stage:'||s.id AS key,COALESCE(NULLIF(s.label,''),s.stage) AS name,NULL::date AS date,r.amount,s.sequence
+                FROM stage_remaining r JOIN project_stages s ON s.id=r.id WHERE r.amount>0
+                """;
+            case "payments" -> """
+                SELECT 'payment:'||id AS key,COALESCE(NULLIF(stage,''),'公司付款') AS name,pay_date AS date,amount_cents AS amount,0 AS sequence
+                FROM ms WHERE funding_type='COMPANY'
+                UNION ALL SELECT 'refund:'||id,'支出退回公司',date,-amount_cents,0
+                FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY'
+                """;
+            case "payables" -> """
+                SELECT 'payable:'||q.id AS key,COALESCE(NULLIF(q.stage,''),'应付款') AS name,
+                  q.business_date AS date,a.remaining_cents AS amount,0 AS sequence
+                FROM payable_amounts a JOIN qs q ON a.id=q.id WHERE a.remaining_cents>0
+                """;
+            case "costs" -> """
+                SELECT 'cost:'||category AS key,category AS name,NULL::date AS date,amount,0 AS sequence
+                FROM cost_categories
+                """;
+            default -> throw new ServiceException(400,"未知的账目分类");
+        };
+        String scope = FinWorkbenchService.cte() + ACCOUNTING_SCOPE + ", breakdown AS (" + rows + ") ";
+        Object[] args = FinWorkbenchService.args(companyId,new FinWorkbenchService.Scope(projectId,null),false);
+        Long total = jdbc.queryForObject(scope + "SELECT count(*) FROM breakdown", Long.class, args);
+        Object[] pageArgs = Arrays.copyOf(args, args.length + 2);
+        pageArgs[args.length] = pageSize;
+        pageArgs[args.length + 1] = (long)(pageNo - 1) * pageSize;
+        var lines = jdbc.query(scope + """
+                SELECT key,name,date,amount::text FROM breakdown
+                ORDER BY date DESC NULLS LAST,sequence NULLS LAST,key LIMIT ? OFFSET ?
+                """, (rs,n) -> new BreakdownLine(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4)), pageArgs);
+        return new PageResult<>(lines,total);
     }
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
