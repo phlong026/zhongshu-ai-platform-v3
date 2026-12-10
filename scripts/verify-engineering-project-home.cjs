@@ -195,6 +195,7 @@ async function fixture() {
     if(req.method && req.method!=='GET'){
       state.writes.push({path,body:req.data});
       if(state.completeNode&&path.endsWith('/complete'))return send(0,state.completeNode(req.data));
+      if(state.createSite&&path.endsWith('/site-records'))return send(0,state.createSite(req.data));
       if(state.noReceipt)return setImmediate(()=>req.fail({errMsg:'request:fail timeout'}));
       return send(0,{id});
     }
@@ -456,7 +457,7 @@ test('现场记录原位显示照片，独立折叠同日条目并允许不选�
   assert.deepEqual(current().data.constructionRecords.map(row=>row.id),['7001','7002']);
   const projectRow=await screen.$(second);
   assert.ok(projectRow,'A project-level record can be accessed as its own row');
-  assert.match(await projectRow.text(),/项目记录/);
+  assert.match(await projectRow.text(),/未关联节点/);
   await (await screen.$(first)).tap();
   await (await screen.$(second)).tap();
   await (await screen.$(first)).tap();
@@ -493,6 +494,67 @@ test('现场记录原位显示照片，独立折叠同日条目并允许不选�
   assert.equal(f.writes[0].body.nodeId,null);
   assert.equal(f.writes[0].body.fileAssetIds.length,1);
   assert.ok(await screen.$('[data-record-id="7002"]'));
+});
+
+test('计划与节点的施工记录入口读取同一条原记录，项目记录继续共用原清单',async()=>{
+  const f=await fixture();
+  f.detail={...project,managerName:'张工',preparedAt:1796805878,siteNodeOptional:true,
+    nodes:[...project.nodes,{id:'803',name:'屋面',status:'PENDING'}],
+    siteRecords:[{id:'9001',node_id:'802',completion:true,note:'验收记录',occurred_at:'2026-12-08'}]};
+  const projectUrl=Hub.url(id,'project');
+  const plan=await f.open(projectUrl);
+  assert.match(await (await plan.$('.project-manager-row')).text(),/工程负责人\s*张工\s*转交工程/);
+  assert.equal(await plan.$('.schedule-hint'),null);
+  assert.ok(await plan.$('.record-event-row'));
+  const projectEvents=current().data.events;
+  assert.equal(projectEvents.find(row=>row.id==='prepare').time,'2026-12-09');
+  const planEntry=await plan.$('.plan-site-entry');
+  assert.equal((await planEntry.text()).trim(),'施工记录');
+  await planEntry.tap();
+  await flush();
+  assert.equal(current().data.title,'施工记录');
+  const site=await f.runtime.currentPage();
+  await (await site.$('button[bindtap="toggleSiteEntry"]')).tap();
+  await flush();
+  const roof=current().data.siteNodeOptions.findIndex(row=>row.id==='803');
+  await (await site.$('[bindchange="pickSiteNode"]')).trigger('change',{value:String(roof)});
+  const note='屋面现场复核';
+  f.createSite=({nodeId,note,occurredAt,fileAssetIds})=>{
+    const record={id:'7004',node_id:nodeId,note,occurred_at:occurredAt,file_asset_ids:JSON.stringify(fileAssetIds)};
+    f.detail.siteRecords.push(record);
+    return {id:record.id};
+  };
+  current().setData({'form.date':'2026-12-09','form.note':note,
+    'form.files':[{name:'屋面.jpg',path:'/test/roof.jpg'}]});
+  await (await site.$('button[data-action="site"]')).tap();
+  await flush();
+  assert.equal(f.writes.length,1);
+  assert.equal(f.writes[0].body.nodeId,'803');
+  const sourceRecord=current().data.constructionRecords[0];
+  assert.deepEqual([sourceRecord.id,sourceRecord.nodeId,sourceRecord.note],['7004','803',note]);
+  const savedRow='[data-id="7004"][bindtap="toggleSiteRecord"]';
+  for(const capability of [true,false]){
+    f.detail.siteNodeOptional=capability;
+    const plan=await f.open(capability ? projectUrl : Hub.url(id,'project',{nodeId:'803'}));
+    await (await plan.$('.plan-site-entry')).tap();
+    await flush();
+    const fromPlan=await f.runtime.currentPage();
+    assert.ok(await fromPlan.$(savedRow));
+    assert.deepEqual(current().data.constructionRecords,[sourceRecord]);
+
+    const node=await f.open(Hub.url(id,'node',{nodeId:'803'}));
+    const nodeEntry=await node.$('button[data-section="site"]');
+    assert.match((await nodeEntry.text()).trim(),/^施工记录/);
+    await nodeEntry.tap();
+    await flush();
+    const fromNode=await f.runtime.currentPage();
+    assert.ok(await fromNode.$(savedRow));
+    assert.deepEqual(current().data.constructionRecords,[sourceRecord]);
+  }
+  assert.equal(f.writes.length,1);
+  const closure=await f.open(Hub.url(id,'closure'));
+  assert.ok(await closure.$('.record-event-row'));
+  assert.deepEqual(current().data.events,projectEvents);
 });
 
 test('材料计划原页选择节点和照片，保存并按原计划读取说明及图片',async()=>{
