@@ -470,6 +470,34 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void projectSiteRecordCanBeSavedAndRecoveredWithoutANode() {
+        LocalDate date = LocalDate.now();
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=? WHERE id=?", date, projectId);
+        long photo = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        String key = idem();
+        var tooEarly = new EngSiteRecordService.SiteRecordCommand(null, date.minusDays(1), "开工前", List.of(photo));
+        assertError(() -> as(engineer, () -> siteRecords.create(engineer, projectId, tooEarly, idem())),
+                ENGINEERING_INPUT_INVALID);
+        var wrongNode = new EngSiteRecordService.SiteRecordCommand(Long.MAX_VALUE, date, "无关节点", List.of(photo));
+        assertError(() -> as(engineer, () -> siteRecords.create(engineer, projectId, wrongNode, idem())),
+                ENGINEERING_INPUT_INVALID);
+
+        var command = new EngSiteRecordService.SiteRecordCommand(null, date, "工程现场记录", List.of(photo));
+        var saved = as(engineer, () -> siteRecords.create(engineer, projectId, command, key));
+        assertThat(as(engineer, () -> siteRecords.create(engineer, projectId, command, key)).get("createdId"))
+                .isEqualTo(saved.get("createdId"));
+        assertThat(as(engineer, () -> siteRecords.receipt(engineer, projectId, null, key)))
+                .containsEntry("state", "SAVED").containsEntry("recordId", saved.get("createdId"));
+        assertThat(as(engineer, () -> siteRecords.receipt(engineer, projectId, nodeId, key)))
+                .containsEntry("state", "NO_RECEIPT");
+        assertThat(jdbc.queryForMap("SELECT node_id, note FROM fr_eng_site_record WHERE id=? AND project_id=?",
+                Long.parseLong((String) saved.get("createdId")), projectId))
+                .containsEntry("node_id", null).containsEntry("note", "工程现场记录");
+        assertThat(as(engineer, () -> siteRecords.list(engineer, projectId)))
+                .anySatisfy(row -> assertThat(row).containsEntry("nodeId", null).containsEntry("note", "工程现场记录"));
+    }
+
+    @Test
     void originalExpenseHasOneCostAcrossEngineeringFinanceAndAccountingThroughoutPayment() {
         var finance=fixture.post(store.orgId(),"finance",null);
         var boss=fixture.post(store.orgId(),"boss",null);

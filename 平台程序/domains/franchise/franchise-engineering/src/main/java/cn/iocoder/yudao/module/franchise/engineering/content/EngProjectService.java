@@ -733,6 +733,7 @@ public class EngProjectService {
             return row;
         }).toList());
         // R2 P1-4：现场记录透出（批次#36 在线 site/site-correct 链数据源；corrections/file_asset_ids 原样 JSONB 文本）
+        view.put("siteNodeOptional", true);
         view.put("siteRecords", jdbcTemplate.queryForList(
                 "SELECT id, node_id, occurred_at, note, completion, author_user_id::text, "
                         + "file_asset_ids::text AS file_asset_ids, corrections::text AS corrections "
