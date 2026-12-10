@@ -85,6 +85,8 @@ jobs:
           python3 -I .pair-executor/平台程序/script/release-rehearsal/select_pair.py select
           mkdir -p "$RUNNER_TEMP/paired-executor-tools"
           cp .pair-executor/平台程序/script/release-rehearsal/select_pair.py .pair-executor/平台程序/script/release-rehearsal/freeze_pair.py "$RUNNER_TEMP/paired-executor-tools/"
+          cp .pair-executor/.github/maven-ci-settings.xml "$RUNNER_TEMP/paired-executor-tools/"
+          printf 'MAVEN_ARGS=%s\n' "-ntp --global-settings $RUNNER_TEMP/paired-executor-tools/maven-ci-settings.xml" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ steps.selection.outputs.backend_ref }}
