@@ -500,7 +500,10 @@ if (process.env.LEDGER_PAIR_HTTP_FIXTURE) test('重放固定 Java MockMvc 业务
   assert.equal(page.data.overview.month[0].value, '¥10,000.00');
   assert.equal(page.data.overview.month.find(item => item.key==='contractNetReceiptsCents').value, '¥35,000.00');
   assert.equal(page.data.overview.groups.find(group => group.key === projectKey).metrics[0].value, '¥15,000.00');
-  await (await ui.$('button[bindtap="group"][data-key="' + projectKey + '"]')).tap();
+  await (await ui.$('button[bindtap="toggleBucket"][data-key="PROJECT"]')).tap();
+  if (page.data.view === 'summary') {
+    await (await ui.$('button[bindtap="group"][data-key="' + projectKey + '"]')).tap();
+  }
   const allocation = page.data.rows.find(row => row.allocationText.includes('前期定金'));
   assert.ok(allocation?.id);
   await (await ui.$('button[bindtap="select"][data-key="'+allocation.key+'"]')).tap();
@@ -522,6 +525,11 @@ if (process.env.LEDGER_PAIR_HTTP_FIXTURE) test('重放固定 Java MockMvc 业务
   assert.equal(extra.find(item=>item.key==='contractNetReceiptsCents').value, '¥35,000.00');
   assert.equal(extra.find(item=>item.key==='unclaimedNetReceiptsCents').value, '¥5.10');
   assert.equal(page.data.overview.throughToday[0].value, '¥9,905.10');
+  const preview = find('/cash-entries', params => params.get('groupKey') === 'unassigned' && params.get('pageSize') === '1');
+  if (preview) {
+    await flush();
+    assert.equal(page.data.pendingEntry.id, String(preview.envelope.data.list[0].id));
+  }
   const hasFirst = find('/cash-entries', params => params.get('groupKey') === 'unassigned' && params.get('pageNo') === '1');
   if (hasFirst) {
     await (await ui.$('button[bindtap="group"][data-key="ALL"]')).tap();

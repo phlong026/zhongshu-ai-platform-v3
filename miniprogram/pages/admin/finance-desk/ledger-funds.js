@@ -13,6 +13,25 @@ const labels = {
 };
 
 module.exports = function attachFundMovement(page, api) {
+  page.viewFundReceipt = async function () {
+    const result = this.data.journeyResult;
+    if (!result?.id || result.type !== 'fund-movement' || result.loading) return;
+    const guard = http.sessionGuard(), token = this.__fundReceipt = {};
+    const alive = () => guard() && !this.__disposed && this.__fundReceipt === token &&
+      this.data.journeyResult?.type === 'fund-movement' && this.data.journeyResult.id === result.id;
+    this.setData({ 'journeyResult.loading': true, 'journeyResult.error': '' });
+    try {
+      const row = await http.get(API + '/fund-movements/' + encodeURIComponent(result.id));
+      if (!alive()) return;
+      if (String(row.id) !== result.id) throw Error('往来单号不符，请重试');
+      this.setData({ 'journeyResult.detail': { ...row, label: labels[row.kind], amount: money(row.amountCents) } });
+    } catch (error) {
+      if (alive()) this.setData({ 'journeyResult.error': error.message || '无法读取本笔往来，请重试' });
+    } finally {
+      if (alive()) this.setData({ 'journeyResult.loading': false });
+    }
+  };
+
   page.loadLedgerFunds = async function () {
     const { bookScope, bookMonth, bookResult } = this.data;
     if (bookScope !== 'company' || bookResult?.ledgerBusinessVersion !== 1) return;

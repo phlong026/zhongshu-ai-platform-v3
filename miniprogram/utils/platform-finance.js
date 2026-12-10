@@ -201,6 +201,9 @@ const PAYMENT_VOID_ROLE = 'finance-lead';
 const VOID_REASON_MAX = 200;
 
 /** 台账行是否显示「撤销」：角色位 + 行来源=付款 + 状态=已核实 */
+function isFundMovement(row) {
+ return String(row?.sourceRef || row?.source_ref || '').startsWith('fund-movement:');
+}
 function canVoidPayment(roleCode, sourceKind, status) {
   return roleCode === PAYMENT_VOID_ROLE && sourceKind === 'payment' && status === '已核实';
 }
@@ -222,6 +225,6 @@ function voidNoticeText(row) {
 
 module.exports = {
   pageMode, yuan, toCents, ledgerRows, metrics, payableProgress, canAssignPayable, shortcuts, filterSealedEntries, errorMessage,
-  PAYMENT_VOID_ROLE, VOID_REASON_MAX, canVoidPayment, voidReasonError, voidNoticeText,
+  PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, canVoidPayment, voidReasonError, voidNoticeText,
   SEALED
 };

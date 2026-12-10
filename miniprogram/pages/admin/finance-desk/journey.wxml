@@ -3,7 +3,21 @@
 <wxs src="./picker.wxs" module="fp"/>
 <view class="journey">
  <block wx:if="{{journeyResult}}">
-  <view class="fin-card journey-result"><icon type="success" size="42" color="#8c542e"/><text class="journey-title">{{journeyResult.title}}</text><text class="journey-result-amount">¥{{journeyResult.amount}}</text><text>{{journeyResult.name}}</text><text class="journey-muted">已记录至 {{journeyResult.scopeLabel}}</text><text wx:if="{{journeyResult.employee}}" class="journey-muted">员工垫付已记账，待报销</text><button class="fin-primary" bindtap="viewJourneyResult">{{journeyResult.employee?'查看账本':'查看本笔记录'}}</button><button class="fin-outline" bindtap="closeFinanceEntry">{{journeyReturnLabel||'返回上一页'}}</button></view>
+  <view wx:if="{{journeyResult.detail}}" class="fin-card journey-form">
+   <text class="journey-title">{{journeyResult.detail.label}}</text>
+   <text class="journey-result-amount">¥{{journeyResult.detail.amount}}</text>
+   <view class="book-info-row"><text>往来单号</text><text selectable>{{journeyResult.detail.id}}</text></view>
+   <view class="book-info-row"><text>实际日期</text><text>{{journeyResult.detail.businessDate}}</text></view>
+   <view class="book-info-row"><text>往来对象</text><text>{{journeyResult.detail.counterparty}}</text></view>
+   <view wx:if="{{journeyResult.detail.fromAccount}}" class="book-info-row"><text>付款账户</text><text>{{journeyResult.detail.fromAccount}}</text></view>
+   <view wx:if="{{journeyResult.detail.toAccount}}" class="book-info-row"><text>收款账户</text><text>{{journeyResult.detail.toAccount}}</text></view>
+   <view wx:if="{{journeyResult.detail.originId}}" class="book-info-row"><text>原往来单号</text><text selectable>{{journeyResult.detail.originId}}</text></view>
+   <view wx:if="{{journeyResult.detail.paymentId}}" class="book-info-row"><text>付款单号</text><text selectable>{{journeyResult.detail.paymentId}}</text></view>
+   <view wx:if="{{journeyResult.detail.receiptId}}" class="book-info-row"><text>收款单号</text><text selectable>{{journeyResult.detail.receiptId}}</text></view>
+   <view wx:if="{{journeyResult.detail.note}}" class="book-info-row"><text>备注</text><text>{{journeyResult.detail.note}}</text></view>
+   <button class="fin-outline" bindtap="closeFinanceEntry">{{journeyReturnLabel||'返回上一页'}}</button>
+  </view>
+  <view wx:else class="fin-card journey-result"><icon type="success" size="42" color="#8c542e"/><text class="journey-title">{{journeyResult.title}}</text><text class="journey-result-amount">¥{{journeyResult.amount}}</text><text>{{journeyResult.name}}</text><text class="journey-muted">已记录至 {{journeyResult.scopeLabel}}</text><text wx:if="{{journeyResult.employee}}" class="journey-muted">员工垫付已记账，待报销</text><text wx:if="{{journeyResult.error}}" class="journey-error">{{journeyResult.error}}</text><button class="fin-primary" disabled="{{journeyResult.loading}}" loading="{{journeyResult.loading}}" bindtap="viewJourneyResult">{{journeyResult.employee?'查看账本':'查看本笔记录'}}</button><button class="fin-outline" bindtap="closeFinanceEntry">{{journeyReturnLabel||'返回上一页'}}</button></view>
  </block>
  <block wx:elif="{{journeyDeclaration}}">
   <view class="fin-card journey-form">

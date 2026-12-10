@@ -74,7 +74,7 @@ function splitState(draft) {
   const portions = draft.mode === 'amount' ? weights : allocatePercent(total, weights);
   const assigned = portions.reduce((sum, cents) => sum + cents, 0);
   return { ...draft, available: draft.projects.filter(p => !draft.rows.some(row => row.scope === p.scope)),
-    portions, assigned: money(assigned), retained: money(total - assigned),
+    hasArchived: draft.rows.some(row => row.archived), portions, assigned: money(assigned), retained: money(total - assigned),
     valid: total > 0 && weights.length > 0 && portions.every(cents => cents > 0) && assigned <= total &&
       (draft.mode === 'amount' || weight <= 10000) };
 }
@@ -135,7 +135,7 @@ module.exports = function attachLedgerUi(page, api) {
     this.clearExpenseReview();
     this.setData({ ledgerSpendStatus: status, 'wbForm.type': status === 'due' ? 'payable' : 'expense',
       ...(status === 'partial' ? {} : { 'wbForm.initialPayment': '' }),
-      ...(status === 'paid' ? {} : { 'wbForm.fundingType': 'COMPANY' }), wbError: '' });
+      ...(status === 'paid' ? {} : { 'wbForm.fundingType': 'COMPANY', 'wbForm.payerUserId': '', 'wbForm.payerUserIdLabel': '' }), wbError: '' });
     this.syncJourneyForm();
   };
 
@@ -150,6 +150,7 @@ module.exports = function attachLedgerUi(page, api) {
     if (this.data.ledgerSplit) {
       this.__splitRequest = null;
       this.__splitRead = null;
+      this.__splitSources = null;
       return this.setData({ ledgerSplit: null });
     }
     return this.returnFinanceEntry();
@@ -162,6 +163,7 @@ module.exports = function attachLedgerUi(page, api) {
     if (this.data.ledgerSpendStatus === 'partial') {
       if (this.data.bookResult?.ledgerBusinessVersion !== 1)
         return this.journeyInvalid('partial', '当前后端版本尚未支持一次登记部分付款', true);
+      if (f.fundingType === 'EMPLOYEE') return this.journeyInvalid('partial', '部分付款由公司支付，请核对付款方', true);
       const paid = toCents(f.initialPayment);
       const total = toCents(f.amount);
       if (!paid || !total || paid >= total) return this.journeyInvalid('partial', '本次实付须大于零且小于发生金额', true);
@@ -209,14 +211,40 @@ module.exports = function attachLedgerUi(page, api) {
 
   page.openSplitPreview = function () {
     const projects = (this.data.workbenchBooks || []).filter(row => row.scope.startsWith('project:') && row.status !== 'ARCHIVED');
-    const sources = filteredRows(this.data.companyLedger?.entries, 'cost')
+    const paged = this.data.bookResult?.allocationSourcesPaged === true;
+    const sources = paged ? [] : filteredRows(this.data.companyLedger?.entries, 'cost')
       .filter(row => row.type === 'PAYABLE' && row.source_type === 'manual' && !row.source_ref && row.amount_cents > 0)
       .map(row => ({ ...row, label: row.name + ' · ¥' + row.amount }));
     this.__splitRequest = null;
+    this.__splitSources = null;
     this.setData({ ledgerSplit: splitState({ projects, sources, rows: [], mode: 'amount', reason: '',
-      capable: this.data.bookResult?.ledgerBusinessVersion === 1, source: null }) });
-    if (sources.length === 1) this.chooseSplitSource({ detail: { value: 0 } });
+      capable: paged, source: null, sourcePage: 0, hasMoreSources: paged, month: this.data.bookMonth }) });
     wx.pageScrollTo({ scrollTop: 0, duration: 0 });
+    if (paged) return this.loadSplitSources();
+    if (sources.length === 1) return this.chooseSplitSource({ detail: { value: 0 } });
+  };
+
+  page.loadSplitSources = async function () {
+    const draft = this.data.ledgerSplit;
+    if (!draft?.hasMoreSources || draft.sourcesLoading || draft.saving || this.__splitRequest) return;
+    const token = this.__splitSources = {}, guard = http.sessionGuard();
+    const alive = () => guard() && this.__splitSources === token && this.data.ledgerSplit?.month === draft.month && !this.__disposed;
+    this.setData({ 'ledgerSplit.sourcesLoading': true, 'ledgerSplit.sourceError': '' });
+    try {
+      const pageNo = draft.sourcePage + 1;
+      const result = await http.get('/franchise/finance/workbench/allocation-sources', { month: draft.month, pageNo, pageSize: 30 });
+      if (!alive()) return;
+      const sources = new Map(draft.sources.map(item => [item.id, item]));
+      for (const row of result.list) {
+        const amount = money(row.amount_cents);
+        sources.set(row.id, { ...row, amount, label: row.name + ' · ¥' + amount + ' · ' + row.date + ' · ' + row.id });
+      }
+      this.setData({ 'ledgerSplit.sources': [...sources.values()], 'ledgerSplit.sourcePage': pageNo,
+        'ledgerSplit.hasMoreSources': result.hasMore, 'ledgerSplit.sourcesLoading': false });
+      if (pageNo === 1 && sources.size === 1 && !result.hasMore) await this.chooseSplitSource({ detail: { value: 0 } });
+    } catch (error) {
+      if (alive()) this.setData({ 'ledgerSplit.sourcesLoading': false, 'ledgerSplit.sourceError': error.message || '费用原单读取失败' });
+    }
   };
 
   page.chooseSplitSource = async function (e) {
@@ -226,13 +254,13 @@ module.exports = function attachLedgerUi(page, api) {
     if (!source) return;
     const token = this.__splitRead = {}, guard = http.sessionGuard();
     const alive = () => guard() && this.__splitRead === token && this.data.ledgerSplit?.source?.id === source.id && !this.__disposed;
-    this.setData({ ledgerSplit: splitState({ ...draft, source, rows: [], reason: '', version: null, error: '', loading: draft.capable }) });
+    this.setData({ ledgerSplit: splitState({ ...draft, source, rows: [], reason: '', priorShares: 0, version: null, error: '', loading: draft.capable }) });
     if (!draft.capable) return;
     try {
       const result = await http.get('/franchise/finance/workbench/payables/' + encodeURIComponent(source.id) + '/allocations');
       if (!alive()) return;
       const amount = Number(result.source.total_cents);
-      const rows = result.shares.map(share => ({ scope: 'project:' + share.projectId, name: share.name, value: (Number(share.amountCents) / 100).toFixed(2) }));
+      const rows = result.shares.map(share => ({ scope: 'project:' + share.projectId, name: share.name, archived: share.status === 'ARCHIVED', basis: share.basis || '', value: (Number(share.amountCents) / 100).toFixed(2) }));
       this.setData({ ledgerSplit: splitState({ ...this.data.ledgerSplit, rows, priorShares: rows.length, version: Number(result.version),
         mode: 'amount', source: { ...source, amount_cents: amount, amount: money(amount) }, history: result.history, loading: false }) });
     } catch (error) {
@@ -248,6 +276,7 @@ module.exports = function attachLedgerUi(page, api) {
     const draft = this.data.ledgerSplit;
     if (!draft || draft.loading || draft.saving || this.__splitRequest) return;
     const mode = e.currentTarget.dataset.mode;
+    if (draft.rows.some(row => row.archived)) return;
     if (mode !== draft.mode) this.setData({ ledgerSplit: splitState({ ...draft, mode, rows: draft.rows.map(row => ({ ...row, value: '' })) }) });
   };
   page.addSplitProject = function (e) {
@@ -260,12 +289,14 @@ module.exports = function attachLedgerUi(page, api) {
     const draft = this.data.ledgerSplit;
     if (!draft || draft.loading || draft.saving || this.__splitRequest) return;
     const { field, index } = e.currentTarget.dataset;
+    if (draft.rows[Number(index)]?.archived) return;
     const key = field === 'basis' ? 'basis' : 'value';
     this.setData({ ledgerSplit: splitState({ ...draft, rows: draft.rows.map((row, i) => i === Number(index) ? { ...row, [key]: e.detail.value } : row) }) });
   };
   page.removeSplitProject = function (e) {
     const draft = this.data.ledgerSplit;
     if (!draft || draft.loading || draft.saving || this.__splitRequest) return;
+    if (draft.rows[Number(e.currentTarget.dataset.index)]?.archived) return;
     this.setData({ ledgerSplit: splitState({ ...draft, rows: draft.rows.filter((row, i) => i !== Number(e.currentTarget.dataset.index)) }) });
   };
   page.showSplitPreview = async function () {
@@ -281,7 +312,8 @@ module.exports = function attachLedgerUi(page, api) {
     }
     const payload = {
       expectedVersion: draft.version, expectedSourceCents: Number(draft.source.amount_cents), reason,
-      shares: draft.rows.map((row, index) => ({ projectId: row.scope.slice(8), amountCents: draft.portions[index] }))
+      shares: draft.rows.map((row, index) => ({ projectId: row.scope.slice(8), amountCents: draft.portions[index],
+        ...(row.basis?.trim() ? { basis: row.basis.trim() } : {}) }))
     };
     const request = this.__splitRequest ||= { key: api.idemKey('cost-allocation'), payload };
     const guard = http.sessionGuard();

@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm'),{createRequire}=require('module'),path=require('path');
-const J=require('../miniprogram/utils/finance-journey-view'),V=require('../miniprogram/utils/finance-workbench-view'),PF=require('../miniprogram/utils/platform-finance');
+const J=require('../miniprogram/pages/admin/finance-desk/finance-journey-view'),V=require('../miniprogram/utils/finance-workbench-view'),PF=require('../miniprogram/utils/platform-finance');
 test('contract receipts and their refunds show their source as contract collections',()=>{
  const source={id:'raw',sourceType:'business',status:'已登记',amountCents:5000};
  const refund={id:'ret',receiptId:source.id,status:'已核实',refundDirection:'client',amountCents:5000};
@@ -837,7 +837,7 @@ test('分摊比例以分为单位四舍五入，三份尾差合计仍等于原�
   assert.equal(result.retained,'0.00');
 });
 
-test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.LEDGER_BUSINESS_PAIR}, () => {
+test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.LEDGER_BUSINESS_PAIR}, async t => {
   const data=JSON.parse(fs.readFileSync(process.env.LEDGER_BUSINESS_PAIR,'utf8'));
   assert.match(data.backendSha,/^[0-9a-f]{40}$/);
   assert.equal(data.backendSha,process.env.LEDGER_BUSINESS_BACKEND_SHA);
@@ -857,7 +857,94 @@ test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.L
   assert.equal(data.allocation.shares.reduce((sum,row)=>sum+Number(row.amountCents),0),600000);
   assert.equal(Number(data.funds.openItems.find(row=>row.kind==='DEPOSIT_OUT').remainingCents),70000);
   assert.equal(data.funds.entries.filter(row=>row.kind==='TRANSFER').length,1);
+  if (data.company.allocationSourcesPaged) {
+    const { page } = harness(), http = require('../miniprogram/api/http');
+    t.mock.method(http, 'sessionGuard', () => () => true);
+    t.mock.method(http, 'get', async (url, query) => {
+      if (url.endsWith('/allocation-sources')) {
+        assert.deepEqual(query, { month: data.month, pageNo: 1, pageSize: 30 });
+        return data.sources;
+      }
+      if (url.endsWith('/payables/'+data.allocation.source.id+'/allocations')) return data.allocation;
+      if (url.endsWith('/fund-movements/'+data.movement.id)) return data.movement;
+      throw Error(url);
+    });
+    const oldWx = global.wx;
+    global.wx = { pageScrollTo(){} };
+    t.after(() => { global.wx = oldWx; });
+    page.setData({ bookScope:'company', bookMonth:data.month, bookResult:data.company, companyLedger:{entries:[]} });
+    await page.openSplitPreview();
+    assert.equal(page.data.ledgerSplit.source.id, data.allocation.source.id);
+    assert(page.data.ledgerSplit.rows.some(row => row.basis === '甲工地两天'));
+    page.financeEntrySaved('fund-movement',{amount:'250',scope:'company'},{id:data.movement.id});
+    await page.viewJourneyResult();
+    assert.equal(page.data.journeyResult.detail.paymentId, data.movement.paymentId);
+    assert.equal(page.data.journeyResult.detail.receiptId, data.movement.receiptId);
+    assert.equal(page.data.journeyResult.detail.kind, 'TRANSFER');
+  }
   console.log('Paired backend '+data.backendSha);
+});
+
+test('部分付款切回公司，员工全额垫付仍可选择', async () => {
+  const h=expenseHarness(), sent=[];
+  h.page.setData({bookResult:{ledgerBusinessVersion:1},'wbForm.category':'差旅车辆'});
+  const payer={currentTarget:{dataset:{field:'fundingType'}},detail:{value:1}};
+  h.page.wbInput(payer);
+  assert.equal(h.page.data.wbForm.fundingType,'EMPLOYEE');
+  h.page.selectLedgerSpendStatus(event('',{value:'partial'}));
+  h.page.wbInput(payer);
+  assert.equal(h.page.data.wbForm.fundingType,'COMPANY');
+  h.page.setData({'wbForm.initialPayment':'500'});
+  h.http.post=async (url,body)=>{
+    if (url.endsWith('/candidates')) return {candidates:[]};
+    sent.push(body);return {id:'42'};
+  };
+  await h.page.submitLedgerExpense();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].fundingType,'COMPANY');
+  assert.equal(sent[0].initialPaymentCents,50000);
+});
+
+test('互转的两端排除普通退款，员工垫付仍可退回', () => {
+  const transfer='fund-movement:9007199254740999';
+  const rows=J.cashRows({
+    receipts:[{id:'1',sourceRef:transfer,status:'已登记',amountCents:1000}],
+    payables:[{id:'9',sourceRef:transfer}],payments:[{id:'2',payableId:'9',fundingType:'COMPANY',status:'已核实',amountCents:1000}]
+  },[],[],'finance');
+  assert(rows.every(row=>row.fundMovement&&!row.canRefund));
+  const original=id=>({id,refundableCents:1000});
+  assert.equal(J.refundOptions([original('1')],rows,'receipt').length,0);
+  assert.deepEqual(J.refundOptions([original('2'),original('employee')],rows,'payment').map(row=>row.id),['employee']);
+});
+
+test('分摊通过独立分页选取月初原单，保留项目依据和归档份额', async t => {
+  const {page}=harness(), http=require('../miniprogram/api/http');
+  const oldWx=global.wx;global.wx={pageScrollTo(){},showToast(){}};
+  t.after(()=>{global.wx=oldWx;});
+  t.mock.method(http,'sessionGuard',()=>()=>true);
+  t.mock.method(http,'get',async (url,query)=>{
+    if (url.endsWith('/allocation-sources')) {
+      assert.equal(query.month,'2026-11');
+      return {list:[{id:query.pageNo===1?'99':'11',name:'吊车费',date:'2026-11-01',amount_cents:600000}],hasMore:query.pageNo===1};
+    }
+    assert.match(url,/payables\/11\/allocations$/);
+    return {source:{total_cents:600000},version:1,history:[],shares:[
+      {projectId:'7',status:'ARCHIVED',name:'已归档工程',amountCents:200000,basis:'原依据'},
+      {projectId:'8',status:'ACTIVE',name:'在建工程',amountCents:100000,basis:'原台班'}]};
+  });
+  let saved;
+  t.mock.method(http,'post',async (url,body)=>{saved=body;return {version:2};});
+  page.loadBookLedger=()=>{};
+  page.setData({bookMonth:'2026-11',bookResult:{ledgerBusinessVersion:1,allocationSourcesPaged:true},companyLedger:{entries:[]}});
+  await page.openSplitPreview();
+  await page.loadSplitSources();
+  assert.deepEqual(page.data.ledgerSplit.sources.map(item=>item.id),['99','11']);
+  await page.chooseSplitSource({detail:{value:1}});
+  page.removeSplitProject(event('',{index:0}));
+  page.editSplitValue({currentTarget:{dataset:{index:1,field:'basis'}},detail:{value:'实际两天'}});
+  page.editSplitReason({detail:{value:'台班核对'}});
+  await page.showSplitPreview();
+  assert.deepEqual(saved.shares,[{projectId:'7',amountCents:200000,basis:'原依据'},{projectId:'8',amountCents:100000,basis:'实际两天'}]);
 });
 
 test('原生支出表单只在配对后端声明支持时发送首付金额，并保留原应付总额', async () => {

@@ -19,7 +19,7 @@ module.exports = function (page, api) {
       if (!alive() || this.__disposed) return;
       const rows = reimbursements.map(r => ({ ...r, pay_date:financeDay(r.pay_date), id: r.payable_id, remaining: Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0),
         absoluteAmount:yuan(Math.abs(Number(r.eligible_cents)-Number(r.reimbursed_cents)+Number(r.recovered_cents||0))),amount: yuan(Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0)), paidText: yuan(r.reimbursed_cents) }));
-      this.setData({ allocationReceipts:this.data.wbForm?.type==='allocation'?(this.data.allocationReceipts||[]):[],financialStages: stages.map(r=>({...r,stageLabel:r.label||require("../../../utils/finance-journey-view").stageName(r.stage),label: (r.customer_name||"合同收款")+" · "+(r.label||require("../../../utils/finance-journey-view").stageName(r.stage))+" · 待收 ¥"+BookView.money(Math.max(0,Number(r.amount_cents)-Number(r.collected_cents)))})),workbenchBooks: books, reimbursementRows: rows, workbenchReady:true, bookEmployeeFactsLoading:false, ...BookView.employees(this.data.bookResult,rows), workbenchStaff: staff, collectionDeclarations: declarations.map(r=>({...r,amount:yuan(r.amount_cents)})),
+      this.setData({ allocationReceipts:this.data.wbForm?.type==='allocation'?(this.data.allocationReceipts||[]):[],financialStages: stages.map(r=>({...r,stageLabel:r.label||require("./finance-journey-view").stageName(r.stage),label: (r.customer_name||"合同收款")+" · "+(r.label||require("./finance-journey-view").stageName(r.stage))+" · 待收 ¥"+BookView.money(Math.max(0,Number(r.amount_cents)-Number(r.collected_cents)))})),workbenchBooks: books, reimbursementRows: rows, workbenchReady:true, bookEmployeeFactsLoading:false, ...BookView.employees(this.data.bookResult,rows), workbenchStaff: staff, collectionDeclarations: declarations.map(r=>({...r,amount:yuan(r.amount_cents)})),
         'deskHome.focus': rows.filter(r => r.remaining !== 0).map(r => ({ id: r.id, name: r.payer_name + ' · '+r.stage,
           amount: '¥' + BookView.money(r.remaining), status: r.remaining < 0 ? '员工应归还公司' : Number(r.reimbursed_cents) > 0 ? '部分报销' : '待报销', url: '/pages/admin/finance-desk/index?view=reimbursements' })) });
       this.__commissionStages=commission===null?null:commission.flatMap(r=>r.stages||[]);
@@ -235,7 +235,7 @@ module.exports = function (page, api) {
     this.__expenseReview = null;
     if (this.data.expenseReview) this.setData({ expenseReview: null });
   };
-  page.wbInput = function (e) { if(this.data.wbBusy||this.data.paymentPending)return;const field=e.currentTarget.dataset.field;this.clearExpenseReview();this.setData({ ['wbForm.' + field]: field==='fundingType'?['COMPANY','EMPLOYEE'][Number(e.detail.value)]:e.detail.value }); };
+  page.wbInput = function (e) { if(this.data.wbBusy||this.data.paymentPending)return;const field=e.currentTarget.dataset.field;if(field==='fundingType'&&this.data.ledgerSpendStatus==='partial')return;this.clearExpenseReview();this.setData({ ['wbForm.' + field]: field==='fundingType'?['COMPANY','EMPLOYEE'][Number(e.detail.value)]:e.detail.value }); };
   page.showExpenseReview = function (body, key, original, rows) {
     const review = require('./expense-review');
     const sources = review.candidates(rows);
@@ -341,6 +341,7 @@ module.exports = function (page, api) {
           fundingType:f.fundingType||'COMPANY',payerUserId:f.payerUserId,payerName:f.payerUserIdLabel,counterparty: f.counterparty, accountName: f.accountName, transactionNo: f.transactionNo || undefined };
         if (f.initialPayment && this.data.ledgerSpendStatus==='partial') {
           if (this.data.bookResult?.ledgerBusinessVersion !== 1) throw Error('当前后端版本尚未支持一次登记部分付款');
+          if (f.fundingType==='EMPLOYEE') throw Error('部分付款由公司支付，请核对付款方');
           const initial = Money.toCents(f.initialPayment);
           if (!initial || initial >= amountCents || f.type!=='expense') throw Error('首付款须大于零且小于发生金额');
           body.initialPaymentCents = initial;
