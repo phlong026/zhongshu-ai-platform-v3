@@ -267,7 +267,7 @@
 .plan-start-date .schedule-date-row > text:last-child { font-weight: 400; }
 .plan-start-date .schedule-date-row::after { transform: rotate(-45deg); }
 .plan-excel { padding-bottom: 20rpx; border-bottom: 1rpx solid var(--zs-line); }
-.plan-excel-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14rpx; margin-bottom: 12rpx; }
+.plan-excel-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14rpx; }
 .plan-excel-actions > button { width: 100%; padding: 10rpx 4rpx; font-size: var(--zs-font-body); }
 .plan-excel-actions > .plan-template-export:not([disabled]) { background: var(--zs-warning-bg); border-color: transparent; }
 .plan-node-heading { margin: 18rpx 0 0; padding-bottom: 14rpx; border-bottom: 1rpx solid var(--zs-line); }
@@ -277,8 +277,11 @@
 .plan-node-actions > button { min-height: 44px; }
 .plan-more { border-top: 0; margin-top: 0; }
 .plan-site > .eng-heading { margin-bottom: 0; }
-.plan-site > .plan-site-entry { gap: 16rpx; min-height: 88rpx; padding: 10rpx 0; text-align: left; }
-.plan-site > .plan-site-entry:last-child { border-bottom: 0; }
+.plan-site-entries { display: flex; margin-top: 12rpx; border: 1rpx solid var(--zs-line); border-radius: 14rpx; }
+.plan-site-entries > .plan-site-entry { flex: 1; min-width: 0; gap: 12rpx; min-height: 88rpx; padding: 10rpx 16rpx; border: 0; }
+.plan-site-entry + .plan-site-entry { border-left: 1rpx solid var(--zs-line); }
+.project-manager-row { display: flex; align-items: center; gap: 14rpx; min-height: 88rpx; margin-top: 12rpx; border-top: 1rpx solid var(--zs-line); }
+.project-manager-row > .eng-link { display: flex; align-items: center; gap: 12rpx; min-height: 88rpx; flex-shrink: 0; }
 .plan-site-icon { width: 34rpx; height: 34rpx; flex: none; }
 .plan-site-arrow { width: 12rpx; height: 20rpx; flex: none; }
 
