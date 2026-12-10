@@ -119,6 +119,7 @@ function loadPage(roleCode, perfApi) {
       if (name === '@/api/platform/franchisePerformance') return perfApi
       if (name === './abnormalModel') return abnormalModel
       if (name === './bankModel') return bankModel
+      if (name === './ProjectWorkbench.vue') return { name: 'ProjectWorkbench' }
       if (name === './perfExportModel') return perfModel
       throw new Error(`Unexpected import: ${name}`)
     }

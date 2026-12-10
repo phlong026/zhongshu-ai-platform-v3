@@ -1,6 +1,9 @@
 package cn.iocoder.yudao.module.franchise.engineering.content;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.franchise.finance.FinCostAllocationService;
+import cn.iocoder.yudao.module.franchise.finance.FinProjectLedgerService;
+import cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.test.FranchiseFixture.Store;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
@@ -35,6 +38,7 @@ import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertE
  * 3. 工程凭据资产域侧校验：假 ID/跨组织/未 ACCEPTED 拒绝（validateReference），类型不符拒绝（assetTypeOf）。
  */
 @Import({EngProjectService.class, EngMaterialService.class, EngPlanService.class, EngCollectionService.class,
+        FinCostAllocationService.class,
         EngClosureService.class, EngSiteRecordService.class,
         EngExpenseService.class, EngFollowupService.class,
         cn.iocoder.yudao.module.franchise.finance.FinPaymentService.class,
@@ -212,6 +216,35 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     @Resource private EngSiteRecordService siteRecords;
     @Resource private cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService workbenchCosts;
     @Resource private cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService accountingCosts;
+
+    @Resource private FinCostAllocationService allocations;
+
+    @Test void allocatedCompanyCostMatchesProjectBooksAndSettlementWithoutTransferringCashOrDebt() {
+        currentPost.use(ledgerFinance);
+        long org = ledgerFinance.orgId();
+        long payment = workbenchCosts.register(ledgerFinance, idem(), new FinWorkbenchService.EntryCommand(
+                "company", "expense", "共同吊车", "机械租赁", 600000, LocalDate.now(), "车队", "公司银行", null, null));
+        long source = jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE company_id=? AND id=?", Long.class, org, payment);
+        allocations.save(ledgerFinance, idem(), source, new FinCostAllocationService.Save(
+                0, 600000, "实际台班", List.of(new FinCostAllocationService.Share(projectId, 400000, "甲项目两天"))));
+        var book = (Map<?, ?>) workbenchCosts.ledger(org,"project:"+projectId).get("summary");
+        assertThat(((Number) book.get("committed_cents")).longValue()).isEqualTo(400000L);
+        assertThat(((Number) book.get("paid_cents")).longValue()).isEqualTo(0L);
+        assertThat(((Number) book.get("outstanding_cents")).longValue()).isEqualTo(0L);
+        assertThat(accountingCosts.readAuthorized(org,projectId).get("confirmedCostCents")).isEqualTo("400000");
+        var ledger = new FinProjectLedgerService(jdbc);
+        var original = ledger.page(org,projectId,1,20);
+        assertThat(original.summary().payableCents()).isEqualTo(400000);
+        assertThat(original.entries().getList()).anySatisfy(row -> {
+            assertThat(row.type()).isEqualTo("ALLOCATED_COST");
+            assertThat(row.sourceRef()).isEqualTo(Long.toString(source));
+            assertThat(row.details().note()).isEqualTo("甲项目两天");
+        });
+        assertThat(ledger.pageInSection(org,projectId,1,20,"payables").entries().getList()).isEmpty();
+        assertThat(ledger.pageInSection(org,projectId,1,20,"payments").entries().getList()).isEmpty();
+        assertThat(closuresService.settleSummary(ledgerFinance,projectId)).containsEntry("expensesTotalCents",400000L)
+                .containsEntry("expensesPaidCents",0L).containsEntry("expensesRemainingCents",0L);
+    }
 
     private Store store;
     private PostSnapshot engineer;

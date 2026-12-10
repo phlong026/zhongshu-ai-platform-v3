@@ -38,6 +38,11 @@ public class EngineeringLedgerQueryAdapter implements EngineeringLedgerQueryPort
     }
 
     @Override
+    public long allocatedCostCents(PostSnapshot post, long projectId) {
+        return projectLedger.allocatedCostCents(post.orgId(), projectId);
+    }
+
+    @Override
     public long paidCents(PostSnapshot post, long payableId) {
         return paidCentsByPayableIds(post,List.of(payableId)).getOrDefault(payableId,0L);
     }

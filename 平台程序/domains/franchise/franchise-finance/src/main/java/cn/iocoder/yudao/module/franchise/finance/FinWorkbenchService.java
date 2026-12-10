@@ -36,7 +36,12 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     public record PayableAdjustment(long totalCents,String reason,LocalDate dueDate) {}
     public record EntryCommand(String scope,String type,String name,String category,long amountCents,
         LocalDate date,String counterparty,String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,
-        @JsonInclude(JsonInclude.Include.NON_NULL) String independentReason) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) String independentReason,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Long initialPaymentCents) {
+        public EntryCommand(String scope,String type,String name,String category,long amountCents,LocalDate date,String counterparty,
+                            String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,String independentReason) {
+            this(scope,type,name,category,amountCents,date,counterparty,accountName,transactionNo,voucherFileId,fundingType,payerUserId,payerName,independentReason,null);
+        }
         public EntryCommand(String scope,String type,String name,String category,long amountCents,LocalDate date,String counterparty,
                             String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName) {
             this(scope,type,name,category,amountCents,date,counterparty,accountName,transactionNo,voucherFileId,fundingType,payerUserId,payerName,null);
@@ -247,7 +252,8 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             }
             long payable=payments.registerPayable(post,inner+"-q",new FinPaymentService.PayableCommand(post.orgId(),scope.projectId(),cmd.name(),cmd.amountCents(),cmd.counterparty(),cmd.name()));
             jdbc.update("UPDATE fr_fin_payable SET book_id=?,category=?,business_date=?,source_type='manual' WHERE id=? AND company_id=?",scope.bookId(),cmd.category(),cmd.date(),payable,post.orgId());
-            id="payable".equals(cmd.type())?payable:payments.register(post,inner+"-p",new FinPaymentService.PaymentCommand(payable,cmd.amountCents(),cmd.date(),cmd.transactionNo(),cmd.voucherFileId(),cmd.fundingType(),cmd.payerUserId(),cmd.payerName(),cmd.accountName()));
+            id="payable".equals(cmd.type())?payable:payments.register(post,inner+"-p",new FinPaymentService.PaymentCommand(payable,
+                    cmd.initialPaymentCents()==null?cmd.amountCents():cmd.initialPaymentCents(),cmd.date(),cmd.transactionNo(),cmd.voucherFileId(),cmd.fundingType(),cmd.payerUserId(),cmd.payerName(),cmd.accountName()));
         } else throw exception(FIN_SOURCE_FORBIDDEN);
         commands.record(post,"fin-workbench-entry",id,1,"fin-workbench-register",cmd,key);return id;
     }
@@ -267,6 +273,9 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
                 || (cmd.independentReason()!=null && cmd.independentReason().trim().length()>500)) {
             throw exception(REFERENCE_INVALID_FIN);
         }
+        if (cmd.initialPaymentCents()!=null && (!"expense".equals(cmd.type()) || cmd.initialPaymentCents()<=0
+                || cmd.initialPaymentCents()>=cmd.amountCents() || "EMPLOYEE".equals(cmd.fundingType())))
+            throw exception(REFERENCE_INVALID_FIN);
         BusinessDateGuard.requireValid(cmd.date());
     }
 
@@ -339,6 +348,8 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         if(rows.isEmpty())throw exception(ORG_MISMATCH);
         var q=rows.get(0);
         if(Set.of("design","reimbursement").contains(String.valueOf(q.get("source_type"))) || cmd.totalCents()<0 || cmd.reason()==null || cmd.reason().isBlank())throw exception(FIN_SOURCE_FORBIDDEN);
+        if (FinFundMovementService.isMovementSource(q.get("source_ref"))
+                || cmd.totalCents() < FinCostAllocationService.assigned(jdbc, post.orgId(), id)) throw exception(FIN_SOURCE_FORBIDDEN);
         jdbc.update("UPDATE fr_fin_payable SET total_cents=?,due_date=? WHERE id=?",cmd.totalCents(),cmd.dueDate(),id);
         long revision=jdbc.queryForObject("SELECT COALESCE(max(revision),0)+1 FROM pf_command_event WHERE domain='franchise' AND aggregate_type='fin-payable' AND aggregate_id=?",Long.class,id);
         commands.record(post,"fin-payable",id,revision,"fin-payable-adjust",input,key);
@@ -369,6 +380,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         if(engineering || !"manual".equals(source.get("source_type"))
                 || sourceRef!=null && !String.valueOf(sourceRef).isBlank()
                 || "已作废".equals(source.get("status")))throw exception(FIN_SOURCE_FORBIDDEN);
+        if (FinCostAllocationService.assigned(jdbc, post.orgId(), id)>0) throw exception(FIN_SOURCE_FORBIDDEN);
         // Verify exactly what was displayed when the form opened, while the original payable is locked.
         String actualScope=Objects.toString(source.get("project_id"),"")+":"+Objects.toString(source.get("book_id"),"");
         // Older clients can still assign a genuinely unassigned expense, but cannot overwrite an existing scope.
@@ -392,15 +404,31 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     }
     /** 三种范围共享原单集合。原费用确认即计成本，挂应付后由原应付承接；现金明细继续取实际收付原单。 */
     static String cte() { return """
-        WITH chosen AS (SELECT id,company_id,source_commission_id,sale_contract_id FROM fr_eng_project WHERE company_id=? AND id=?),
+        WITH scope_input AS (SELECT ?::bigint company_id,?::bigint project_id),
+        chosen AS (SELECT p.id,p.company_id,p.source_commission_id,p.sale_contract_id FROM fr_eng_project p
+          JOIN scope_input i ON i.company_id=p.company_id AND i.project_id=p.id),
         qs AS (SELECT q.* FROM fr_fin_payable q WHERE q.company_id=? AND (
           q.book_id IN(SELECT id FROM fr_fin_book WHERE company_id=q.company_id AND (id=? OR project_id=?))
           OR q.project_id=? OR (q.project_id IS NULL AND q.book_id IS NULL AND q.source_type='design' AND split_part(q.source_ref,':',1) IN(SELECT source_commission_id::text FROM chosen))
           OR (q.project_id IS NULL AND q.book_id IS NULL AND q.source_type='reimbursement' AND EXISTS(SELECT 1 FROM fr_fin_payment a JOIN fr_fin_payable b ON b.id=a.payable_id AND b.company_id=a.company_id WHERE a.id::text=q.source_ref AND a.company_id=q.company_id AND b.source_type='design' AND split_part(b.source_ref,':',1) IN(SELECT source_commission_id::text FROM chosen)))
           OR (? AND q.project_id IS NULL AND q.book_id IS NULL AND (q.source_type='manual' OR (q.source_type='reimbursement' AND EXISTS(SELECT 1 FROM fr_fin_payment a JOIN fr_fin_payable b ON b.id=a.payable_id AND b.company_id=a.company_id WHERE a.id::text=q.source_ref AND a.company_id=q.company_id AND b.project_id IS NULL AND b.book_id IS NULL AND b.source_type='manual')))))),
         engineering_expenses AS (SELECT e.* FROM fr_eng_expense e JOIN chosen p ON p.company_id=e.company_id AND p.id=e.project_id),
+        active_allocations AS (
+        """ + FinCostAllocationService.SHARES.formatted("(SELECT company_id FROM scope_input)") + """
+        ),
+        project_allocations AS (
+        """ + FinCostAllocationService.PROJECT_SHARES + """
+        ),
+        scoped_costs AS (
+          SELECT q.id,q.business_date,q.category,q.total_cents - COALESCE((
+               SELECT sum(a.amount_cents) FROM active_allocations a WHERE a.payable_id=q.id AND a.company_id=q.company_id
+             ),0) AS amount_cents
+          FROM qs q WHERE NOT q.deleted AND q.source_type IS DISTINCT FROM 'reimbursement' AND q.status<>'已作废'
+            AND COALESCE(q.source_ref,'') NOT LIKE 'fund-movement:%'
+        ),
         confirmed_cost AS (
-          SELECT (SELECT COALESCE(sum(total_cents),0) FROM qs WHERE NOT deleted AND source_type IS DISTINCT FROM 'reimbursement' AND status<>'已作废')
+          SELECT (SELECT COALESCE(sum(amount_cents),0) FROM scoped_costs)
+            + (SELECT COALESCE(sum(amount_cents),0) FROM project_allocations)
             + (SELECT COALESCE(sum(amount_cents),0) FROM engineering_expenses WHERE status='REGISTERED' AND payable_id IS NULL) AS cents),
         rs AS (SELECT r.* FROM fr_fin_receipt r WHERE r.company_id=? AND NOT r.deleted AND r.status='已登记' AND (
           r.book_id IN(SELECT id FROM fr_fin_book WHERE company_id=r.company_id AND (id=? OR project_id=?)) OR r.project_id=?
@@ -414,7 +442,9 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
           SELECT r.id,'RECEIPT' AS type,r.received_date AS date,r.amount_cents,r.name,r.category,r.source_ref,r.status FROM rs r
           UNION ALL SELECT m.id,CASE WHEN m.funding_type='EMPLOYEE' THEN 'ADVANCE' ELSE 'PAYMENT' END,m.pay_date,m.amount_cents,COALESCE(m.stage,m.recipient),m.category,m.source_ref,m.status FROM ms m
           UNION ALL SELECT f.id,CASE WHEN f.refund_direction='expense' THEN 'EXPENSE_REFUND' ELSE 'REFUND' END,f.date,f.amount_cents,f.reason,NULL,NULL,f.status FROM fs f
-          UNION ALL SELECT q.id,'PAYABLE',q.business_date,q.total_cents,COALESCE(q.stage,q.recipient),q.category,q.source_ref,q.status FROM qs q WHERE NOT q.deleted
+          UNION ALL SELECT q.id,'PAYABLE',q.business_date,q.total_cents,COALESCE(q.stage,q.recipient),q.category,q.source_ref,q.status FROM qs q WHERE NOT q.deleted AND COALESCE(q.source_ref,'') NOT LIKE 'fund-movement:%'
+          UNION ALL SELECT a.id,'ALLOCATED_COST',a.business_date,a.amount_cents,a.stage,a.category,
+                           a.payable_id::text,'已确认' FROM project_allocations a
           UNION ALL SELECT e.id,'CONFIRMED_ENGINEERING_COST',(e.create_time AT TIME ZONE 'Asia/Shanghai')::date,e.amount_cents,e.name,e.purpose,NULL,'已确认'
              FROM engineering_expenses e WHERE e.status='REGISTERED' AND e.payable_id IS NULL),
         """ + PAYABLE_AMOUNTS + """
@@ -445,12 +475,35 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             AND (q.source_type IS DISTINCT FROM 'reimbursement' OR advance.id IS NOT NULL))
         """;
 
+    private static Object[] withPeriod(Object[] args,java.time.YearMonth month) {
+        Object[] out=Arrays.copyOf(args,args.length+2);
+        out[args.length]=month.atDay(1);
+        out[args.length+1]=month.plusMonths(1).atDay(1);
+        return out;
+    }
+
     static Object[] args(long org,Scope s,boolean company) {
         return new Object[]{org,s.projectId(),org,s.bookId(),s.projectId(),s.projectId(),company,org,s.bookId(),s.projectId(),s.projectId(),company,org};
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> ledger(long org,String value) {
-        Scope s=scope(org,value);Object[] args=args(org,s,"company".equals(value));
+        return ledger(org,value,null);
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> ledger(long org,String value,String month) {
+        Scope s=scope(org,value);
+        boolean company="company".equals(value);
+        Object[] args=args(org,s,company);
+        java.time.YearMonth period = null;
+        if (company && month!=null) {
+            try {
+                period=java.time.YearMonth.parse(month);
+                BusinessDateGuard.requireValid(period.atDay(1));
+            } catch (java.time.DateTimeException invalid) {
+                throw exception(RECONCILIATION_MONTH_INVALID);
+            }
+        }
         var summary=jdbc.queryForMap(cte()+"""
             SELECT (SELECT COALESCE(sum(amount_cents),0) FROM rs) AS received_cents,
               (SELECT COALESCE(sum(amount_cents),0) FROM ms WHERE funding_type='COMPANY') AS paid_cents,
@@ -459,14 +512,30 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
               (SELECT cents FROM confirmed_cost) AS committed_cents,
               (SELECT cents FROM payable_balance) AS outstanding_cents
             """,args);
+        Map<String,Object> monthSummary = null;
+        if (period!=null) monthSummary=jdbc.queryForMap(cte()+"""
+            , period AS (SELECT ?::date AS start_day,?::date AS end_day)
+            SELECT
+              ((SELECT COALESCE(sum(amount_cents),0) FROM rs,period WHERE received_date>=start_day AND received_date<end_day)
+               + (SELECT COALESCE(sum(amount_cents),0) FROM fs,period WHERE date>=start_day AND date<end_day
+                  AND refund_direction='expense' AND funding_type='COMPANY'))::text AS "incomingCents",
+              ((SELECT COALESCE(sum(amount_cents),0) FROM ms,period WHERE pay_date>=start_day AND pay_date<end_day
+                  AND funding_type='COMPANY')
+               + (SELECT COALESCE(sum(amount_cents),0) FROM fs,period WHERE date>=start_day AND date<end_day
+                  AND refund_direction='client'))::text AS "outgoingCents",
+              (SELECT COALESCE(sum(amount_cents),0)::text FROM scoped_costs,period
+                WHERE business_date>=start_day AND business_date<end_day) AS "costCents"
+            """, withPeriod(args,period));
+        String entryPeriod = period==null ? "" : " WHERE e.date>=?::date AND e.date<?::date ";
         // 多取一条作为截断哨兵：恰好500笔时不应误报仍有未展示记录。
         var entries=jdbc.queryForList(cte()+"""
             SELECT e.id::text,e.type,e.date,e.amount_cents,e.name,e.category,e.source_ref,e.status,q.id::text AS payable_id,
-              COALESCE(q.source_type,r.source_type) source_type,COALESCE(q.recipient,r.counterparty) counterparty,
+              CASE WHEN e.type='ALLOCATED_COST' THEN 'allocation' ELSE COALESCE(q.source_type,r.source_type) END source_type,COALESCE(q.recipient,r.counterparty) counterparty,
               COALESCE(m.account_name,r.account_name) account_name,COALESCE(m.transaction_no,r.transaction_no,f.transaction_no) transaction_no,
               COALESCE(m.voucher_file_id,r.voucher_file_id,f.voucher_file_id)::text voucher_file_id,
               COALESCE(m.funding_type,f.funding_type,'COMPANY') funding_type,
               original.id::text AS original_expense_id,original.amount_cents::text AS engineering_amount_cents,
+              (SELECT amount_cents FROM scoped_costs WHERE id=q.id AND e.type='PAYABLE') AS retained_cost_cents,
               CASE WHEN original.id IS NOT NULL AND q.status<>'已作废' THEN q.total_cents::text END AS effective_payable_amount_cents,
               CASE WHEN original.id IS NOT NULL AND q.status<>'已作废' THEN (original.amount_cents-q.total_cents)::text END AS revision_difference_cents,
               COALESCE((SELECT c.payload::jsonb#>>'{supplement,note}' FROM pf_command_event c
@@ -484,8 +553,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
                 ((e.type='CONFIRMED_ENGINEERING_COST' AND c.id=e.id) OR (e.type='PAYABLE' AND c.payable_id=q.id))
               ORDER BY (q.source_ref=concat('engineering-expense:',c.project_id,':',c.id)) DESC NULLS LAST,c.id LIMIT 1
             ) original ON true
-            ORDER BY e.date DESC NULLS LAST,e.id DESC LIMIT 501
-            """,args);
+            """+entryPeriod+" ORDER BY e.date DESC NULLS LAST,e.id DESC LIMIT 501", period==null?args:withPeriod(args,period));
         boolean truncated=entries.size()>500;
         if(truncated) entries=new ArrayList<>(entries.subList(0,500));
         // 历史工程应付曾共用 engineering 阶段，按原材料/费用事项补齐显示名称。
@@ -515,6 +583,9 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         summary.put("receivable_cents",receivable);
         var result=new LinkedHashMap<String,Object>();
         result.put("summary",summary);result.put("entries",entries);result.put("scope",value);result.put("truncated",truncated);
+        if (monthSummary!=null) result.put("monthSummary",monthSummary);
+        result.put("ledgerBusinessVersion",1);
+        result.put("allocationSourcesPaged",true);
         if(s.bookId()!=null)result.put("book",jdbc.queryForMap("SELECT id::text,name,customer_id::text,commission_id::text,project_id::text FROM fr_fin_book WHERE company_id=? AND id=?",org,s.bookId()));
         // Employee balances use the complete scoped obligations, independently of the recent cash-entry window.
         result.put("reimbursementIds",jdbc.queryForList(cte()+"""
