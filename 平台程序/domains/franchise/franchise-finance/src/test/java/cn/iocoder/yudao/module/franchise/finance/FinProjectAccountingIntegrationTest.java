@@ -213,6 +213,46 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(projectLedger.managerPage(manager, project, 2, 1, "payments", accounting).breakdown()).isNull();
     }
 
+    @Test void ordinaryPaginationRevisionTracksScopedRowsDatesAndLivePayableBalances() {
+        String scope = "project:" + project;
+        LocalDate firstDay = LocalDate.of(2026, 11, 1);
+        long firstReceipt = workbench.register(finance, "ordinary-first", entry(scope, "receipt", 100, "COMPANY"));
+        long secondReceipt = workbench.register(finance, "ordinary-second", entry(scope, "receipt", 100, "COMPANY"));
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", firstDay, firstReceipt);
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", firstDay.plusDays(1), secondReceipt);
+
+        var initial = projectLedger.page(finance.orgId(), project, 1, 1);
+        var stable = projectLedger.page(finance.orgId(), project, 2, 1);
+        assertThat(initial.revision()).matches("[a-f0-9]{32}").isEqualTo(stable.revision());
+        assertThat(initial.entries().getList()).extracting(FinProjectLedgerService.Row::id).containsExactly(secondReceipt);
+        long thirdReceipt = workbench.register(finance, "ordinary-third", entry(scope, "receipt", 200, "COMPANY"));
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", firstDay.plusDays(2), thirdReceipt);
+        var shifted = projectLedger.page(finance.orgId(), project, 2, 1);
+        assertThat(shifted.entries().getList()).extracting(FinProjectLedgerService.Row::id).containsExactly(secondReceipt);
+        assertThat(shifted.revision()).isNotEqualTo(initial.revision());
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", firstDay.plusDays(3), thirdReceipt);
+        var corrected = projectLedger.page(finance.orgId(), project, 2, 1);
+        assertThat(corrected.summary()).isEqualTo(shifted.summary());
+        assertThat(corrected.entries()).isEqualTo(shifted.entries());
+        assertThat(corrected.revision()).isNotEqualTo(shifted.revision());
+
+        long payable = workbench.register(finance, "ordinary-payable", entry(scope, "payable", 10000, "COMPANY"));
+        var pending = projectLedger.pageInSection(finance.orgId(), project, 1, 1, "payables");
+        // Changes to a receipt do not alter the scoped payable list revision.
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", firstDay, thirdReceipt);
+        assertThat(projectLedger.pageInSection(finance.orgId(), project, 1, 1, "payables").revision())
+                .isEqualTo(pending.revision());
+        payments.register(finance, "ordinary-partial",
+                new FinPaymentService.PaymentCommand(payable, 4000, firstDay, null, null));
+        var partPaid = projectLedger.pageInSection(finance.orgId(), project, 1, 1, "payables");
+        assertThat(partPaid.entries().getTotal()).isEqualTo(pending.entries().getTotal());
+        assertThat(partPaid.entries().getList()).singleElement().satisfies(row -> {
+            assertThat(row.recordId()).isEqualTo(Long.toString(payable));
+            assertThat(row.details().payableRemainingCents()).isEqualTo("6000");
+        });
+        assertThat(partPaid.revision()).isNotEqualTo(pending.revision());
+    }
+
     @Test void managerGrantsAreProjectScopedReadOnlyAndKeepOnePayableAndPaymentChain() throws Exception {
         var company = fixture.store();
         var manager = fixture.post(finance.orgId(), "project-manager", null);

@@ -36,7 +36,12 @@ public class FinProjectLedgerService {
     public record Row(long id,String type,LocalDate occurredOn,long amountCents,String sourceRef,String status,
                       String originalExpenseId,String recordId,Details details) {}
     public record Summary(long receivableCents,long receivedCents,long refundedCents,long paidCents,long expenseRefundedCents,long payableCents) {}
-    public record Ledger(Summary summary,PageResult<Row> entries,String projectName) {}
+    public record Ledger(Summary summary,PageResult<Row> entries,String projectName,String revision) {
+        public Ledger(Summary summary,PageResult<Row> entries,String projectName) {
+            this(summary,entries,projectName,null);
+        }
+    }
+    private record LedgerRevision(long total,String revision) {}
     public record Project(long projectId,String name,String status,Long sourceCommissionId) {}
     public PageResult<Project> projects(long org,int pageNo,int pageSize,String keyword) {
         String term=keyword==null || keyword.isBlank()?null:keyword.trim();
@@ -158,11 +163,23 @@ public class FinProjectLedgerService {
               COALESCE(sum(amount_cents) FILTER(WHERE type='PAYABLE' AND status<>'已作废' AND id NOT IN(SELECT id FROM payables WHERE source_type='reimbursement')),0)
                 + COALESCE(sum(amount_cents) FILTER(WHERE type='CONFIRMED_ENGINEERING_COST'),0) FROM ledger
             """,(rs,n)->new Summary(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getLong(5),rs.getLong(6)),project,org,org);
-        return new Ledger(summary, rows(org, project, pageNo, pageSize, filter, false), projectNames.get(0));
+        // Hash only scoped pagination facts and live payable balances, not private row details.
+        // Stable type/ID ordering makes the revision independent of the requested page and page size.
+        var revision=jdbc.queryForObject(SCOPE+"""
+            SELECT count(*),md5(COALESCE(string_agg(md5(jsonb_build_array(l.type,l.id,l.occurred_on,l.amount_cents,
+              l.status,ps.paid_cents,ps.remaining_cents)::text),'' ORDER BY l.type,l.id),''))
+            FROM ledger l LEFT JOIN payable_amounts ps ON l.type='PAYABLE' AND ps.id=l.id
+            """+filter,(rs,n)->new LedgerRevision(rs.getLong(1),rs.getString(2)),project,org,org);
+        return new Ledger(summary, rows(org, project, pageNo, pageSize, filter, false, revision.total()),
+                projectNames.get(0), revision.revision());
     }
 
     private PageResult<Row> rows(long org, long project, int pageNo, int pageSize, String filter, boolean limited) {
         long total=jdbc.queryForObject(SCOPE+"SELECT count(*) FROM ledger l"+filter,Long.class,project,org,org);
+        return rows(org, project, pageNo, pageSize, filter, limited, total);
+    }
+
+    private PageResult<Row> rows(long org, long project, int pageNo, int pageSize, String filter, boolean limited, long total) {
         var rows=jdbc.query(SCOPE+DETAILS+filter+ORDER,
                 (rs,n)->new Row(rs.getLong("id"),rs.getString("type"),rs.getObject("occurred_on",LocalDate.class),rs.getLong("amount_cents"),limited ? null : rs.getString("source_ref"),rs.getString("status"),
                         limited ? null : rs.getString("original_expense_id"),rs.getString("record_id"),
