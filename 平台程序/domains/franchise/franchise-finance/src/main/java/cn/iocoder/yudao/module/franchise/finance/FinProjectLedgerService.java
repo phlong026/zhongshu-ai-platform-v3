@@ -179,7 +179,7 @@ public class FinProjectLedgerService {
     public record ManagerSummary(String receivedCents, String receivableCents, String payableOutstandingCents,
                                  String confirmedCostCents, String grossProfitCents, String companyNetPaidCents) {}
     public record ManagerLedger(ManagerSummary summary, PageResult<Row> entries, String projectName, List<String> sections,
-                                PageResult<FinProjectAccountingService.BreakdownLine> breakdown) {}
+                                FinProjectAccountingService.ManagerBreakdown breakdown) {}
     public record ManagerAccess(String managerUserId, List<String> sections) {}
     private record ProjectScope(String name, Long manager, Long viewer, int mask) {
         int activeMask() {

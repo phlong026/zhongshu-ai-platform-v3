@@ -188,6 +188,31 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 "body",new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsByteArray())));
     }
 
+    @Test void managerPaginationRevisionChangesOnNewPaymentAndSameCountDateCorrection() {
+        var manager = fixture.post(finance.orgId(), "project-manager", null);
+        var boss = fixture.post(finance.orgId(), "boss", null);
+        jdbc.update("UPDATE fr_eng_project SET manager_user_id=? WHERE id=?", manager.userId(), project);
+        projectLedger.saveManagerAccess(boss, project, manager.userId(), List.of("payments"));
+        long payable = workbench.register(finance, "revision-payable", entry("project:" + project, "payable", 30000, "COMPANY"));
+        LocalDate firstDay = LocalDate.of(2026, 11, 1);
+        payments.register(finance, "revision-pay-1", new FinPaymentService.PaymentCommand(payable, 100, firstDay, null, null));
+        payments.register(finance, "revision-pay-2", new FinPaymentService.PaymentCommand(payable, 100, firstDay.plusDays(1), null, null));
+        var first = projectLedger.managerPage(manager, project, 1, 1, "payments", accounting).breakdown();
+        long third = payments.register(finance, "revision-pay-3",
+                new FinPaymentService.PaymentCommand(payable, 200, firstDay.plusDays(2), null, null));
+        var shifted = projectLedger.managerPage(manager, project, 2, 1, "payments", accounting).breakdown();
+        assertThat(shifted.list()).isEqualTo(first.list());
+        assertThat(shifted.total()).isEqualTo(3);
+        assertThat(shifted.revision()).isNotEqualTo(first.revision());
+        jdbc.update("UPDATE fr_fin_payment SET pay_date=? WHERE id=?", firstDay.plusDays(3), third);
+        var corrected = projectLedger.managerPage(manager, project, 2, 1, "payments", accounting).breakdown();
+        assertThat(corrected.total()).isEqualTo(shifted.total());
+        assertThat(corrected.list()).isEqualTo(shifted.list());
+        assertThat(corrected.revision()).isNotEqualTo(shifted.revision());
+        projectLedger.saveManagerAccess(boss, project, manager.userId(), List.of());
+        assertThat(projectLedger.managerPage(manager, project, 2, 1, "payments", accounting).breakdown()).isNull();
+    }
+
     @Test void managerGrantsAreProjectScopedReadOnlyAndKeepOnePayableAndPaymentChain() throws Exception {
         var company = fixture.store();
         var manager = fixture.post(finance.orgId(), "project-manager", null);
@@ -228,7 +253,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(initial.summary().companyNetPaidCents()).isNull();
         assertThat(projectLedger.managerPage(manager, project, 1, 20, "payments", accounting).breakdown()).isNull();
         assertThat(projectLedger.managerPage(manager, project, 1, 20, "costs", accounting).breakdown()).isNull();
-        var receiptRows = projectLedger.managerPage(manager, project, 1, 20, "receipts", accounting).breakdown().getList();
+        var receiptRows = projectLedger.managerPage(manager, project, 1, 20, "receipts", accounting).breakdown().list();
         assertThat(receiptRows).extracting(FinProjectAccountingService.BreakdownLine::amountCents)
                 .containsExactlyInAnyOrder("40000", "-5000");
         assertThat(initial.summary().receivedCents()).isEqualTo("35000");
@@ -248,8 +273,10 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         capture(http, breakdown, "payables", url + "/manager?section=payables", "$.data.breakdown.list[0].amountCents", "15000");
         capture(http, breakdown, "costs", url + "/manager?section=costs", "$.data.breakdown.list[0].amountCents", "30000");
         var second = projectLedger.managerPage(manager, project, 2, 1, "payments", accounting).breakdown();
-        assertThat(second.getTotal()).isEqualTo(2);
-        assertThat(second.getList()).hasSize(1);
+        assertThat(second.total()).isEqualTo(2);
+        assertThat(second.list()).hasSize(1);
+        var first = projectLedger.managerPage(manager, project, 1, 1, "payments", accounting).breakdown();
+        assertThat(first.revision()).matches("[a-f0-9]{32}").isEqualTo(second.revision());
 
         var visible = projectLedger.managerPage(manager, project, 1, 20, "", accounting);
         assertThat(visible.sections()).containsExactly("payments", "cost");
