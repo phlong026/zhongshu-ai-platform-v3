@@ -4,7 +4,7 @@
 <import src="./finance-home.wxml"/>
 <import src="../../profile/profile.wxml"/>
 <wxs src="./picker.wxs" module="fp"/>
-<view class="fin-page" style="--finance-tabs-top:calc({{financeStatusBar||20}}px + 87rpx)">
+<view class="{{view==='profile'&&ready?'':'fin-page'}}" style="--finance-tabs-top:calc({{financeStatusBar||20}}px + 87rpx)">
  <view wx:if="{{paymentNotice}}" class="journey-source"><text>{{paymentNotice}}</text><button wx:if="{{paymentPending}}" disabled="{{!paymentRetry}}" bindtap="retryPendingPayment">核验原单并重试</button></view>
 
  <block wx:if="{{view==='design-fees'}}">
