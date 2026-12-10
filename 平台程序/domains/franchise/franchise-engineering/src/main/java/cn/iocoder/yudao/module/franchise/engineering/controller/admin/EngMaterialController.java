@@ -49,7 +49,7 @@ public class EngMaterialController {
         List<EngMaterialService.PlanLine> lines = planLines(body.get("lines"));
         return success(materials.submitPlan(post(), id, new EngMaterialService.PlanCommand(
                 longOrNull(body.get("nodeId")), localDate(body.get("due")), lines, str(body.get("note")),
-                usageAreas(body.get("usageAreas"))),
+                usageAreas(body.get("usageAreas")), photoAssetIds(body.get("photoAssetIds"))),
                 requireIdem(idem)));
     }
 
@@ -154,5 +154,17 @@ public class EngMaterialController {
             throw exception(ENGINEERING_INPUT_INVALID, "请填写有效的使用部位");
         }
         return areas.stream().map(String.class::cast).toList();
+    }
+
+    private static List<Long> photoAssetIds(Object raw) {
+        if (raw == null) return List.of();
+        if (!(raw instanceof List<?> photos) || photos.size() > 9) {
+            throw exception(ENGINEERING_INPUT_INVALID, "材料图片最多上传9张");
+        }
+        try {
+            return photos.stream().map(EngProjectController::longOrNull).toList();
+        } catch (IllegalArgumentException | ArithmeticException invalid) {
+            throw exception(ENGINEERING_INPUT_INVALID, "请选择有效的材料图片");
+        }
     }
 }
