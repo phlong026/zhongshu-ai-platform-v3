@@ -137,6 +137,8 @@ module.exports = function attach(page, financeApi, PF) {
       if (!form.receiptId) return fail('请选择关联收款');
       const reg = this.data.platformRegister || {};
       const src = (reg.refundable || []).find(r => String(r.id) === String(form.receiptId));
+      const receipt = this.__financeFacts?.receipts?.find(row => String(row.id) === String(form.receiptId));
+      if (PF.isFundMovement(receipt)) return fail('请从资金往来原单办理');
       if (src && amount > src.refundableCents) return fail('超过剩余可退金额，请刷新余额');
       // M08-T08 批次#34：更正链重登携 replacesId（CAS 替代原记录；雪花串传输）
       body = { receiptId: String(form.receiptId), amountCents: amount, reason: (form.reason || '').trim(),
@@ -148,6 +150,9 @@ module.exports = function attach(page, financeApi, PF) {
       if (!form.paymentId) return fail('请选择关联付款单');
       const reg = this.data.platformRegister || {};
       const src = (reg.expenseRefundable || []).find(r => String(r.id) === String(form.paymentId));
+      const payment = this.__financeFacts?.payments?.find(row => String(row.id) === String(form.paymentId));
+      const payable = payment && this.__financeFacts?.payables?.find(row => String(row.id) === String(payment.payableId));
+      if (PF.isFundMovement(payable)) return fail('请从资金往来原单办理');
       if (src && amount > src.refundableCents) return fail('超过该付款单剩余可退回金额，请刷新余额');
       // R2 P1：日期兜底真实今日（picker 预填后仍防清空提交）；更正链携 replacesId
       body = { fundingType:form.refundFundingType, paymentId: String(form.paymentId), amountCents: amount, reason: (form.reason || '').trim(),

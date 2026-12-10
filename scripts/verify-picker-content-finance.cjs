@@ -19,12 +19,12 @@ const pickers = wxmlFiles(desk).flatMap(file => {
     .map(match => ({ file: path.relative(root, file), tag: match[0] }));
 });
 
-assert.strictEqual(pickers.length, 46, 'finance-desk picker 数量变化后须重新复核');
+assert.strictEqual(pickers.length, 58, 'finance-desk picker 数量变化后须重新复核');
 for (const { file, tag } of pickers) {
   assert(/\bvalue=/.test(tag), `${file} 的业务 picker 未绑定当前值：${tag}`);
 }
 
-for (const file of ['index.wxml', 'workbench.wxml', 'journey.wxml', 'journey-forms.wxml', 'receipt-revision.wxml']) {
+for (const file of ['index.wxml', 'workbench.wxml', 'journey.wxml', 'journey-forms.wxml', 'ledger-forms.wxml', 'receipt-revision.wxml']) {
   assert(read(`miniprogram/pages/admin/finance-desk/${file}`).includes('module="fp"'), `${file} 未接入统一索引助手`);
 }
 
