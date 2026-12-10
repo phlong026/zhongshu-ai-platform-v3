@@ -47,9 +47,6 @@
  min-width: 0;
  overflow-wrap: anywhere;
 }
-.node-plan-end {
- display: block;
-}
 .node-columns > view + view {
  border-left: 1rpx solid var(--zs-line);
  padding-left: 24rpx;
@@ -61,7 +58,6 @@
  text-align: left;
  font-weight: 600;
 }
-.node-columns + .node-disclosure,
 .node-panel .record-field + .node-disclosure {
  border-top: 1rpx solid var(--zs-line);
  padding-top: 12rpx;

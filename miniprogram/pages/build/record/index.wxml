@@ -156,7 +156,7 @@
        <text wx:if="{{nodeRows[index].actualStartedAt}}" class="eng-muted">实际开始 {{nodeRows[index].actualStartedAt}}{{nodeRows[index].startPace?' · '+nodeRows[index].startPace:''}}</text>
        <text wx:if="{{nodeRows[index].pace&&(nodeRows[index].deviationDays>0||item.status==='已完成')}}" class="progress-pace {{nodeRows[index].deviationDays>0?'progress-late':''}}">{{nodeRows[index].pace}}</text>
        <view class="plan-node-actions">
-        <button class="eng-link plan-node-record" data-url="{{nodeRows[index].url}}" bindtap="go">查看施工节点</button>
+        <button class="eng-link plan-node-record" data-url="{{nodeRows[index].url}}" bindtap="go">查看节点记录</button>
         <button wx:if="{{planEditable&&item.milestone!=='start'&&item.status!=='已完成'}}" class="eng-link" data-index="{{index}}" bindtap="renamePlanNode" disabled="{{busy||paymentUncertain}}">改名</button>
        </view>
       </block>
