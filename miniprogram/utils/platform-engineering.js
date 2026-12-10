@@ -904,14 +904,14 @@ function recordView(bundle, ctx) {
     materialHistory,
     plans: visiblePlans, settle: data.settle,
     // R2 P1-4：现场记录透出（后端 detail.siteRecords——JSONB 文本解析；site-correct 更正入口数据源）
-    siteRecords: (d.siteRecords || []).filter(r => String(r.node_id) === String((node && node.id) || '')).map(r => {
-      let files = [];
-      try { files = JSON.parse(r.file_asset_ids || '[]').map(a => ({ assetId: a })); } catch (e) { files = []; }
+    siteRecords: (d.siteRecords || []).filter(r => (view === 'node' && d.siteNodeOptional && !r.completion)
+      || String(r.node_id) === String((node && node.id) || '')).map(r => {
+      const files = parseJsonList(r.file_asset_ids).map(assetId => ({ assetId }));
       const corrections = parseJsonList(r.corrections).map((correction, index) => ({
         id:String(index), date:dateOf(correction.occurredAt), note:correction.note || '',
         reason:correction.reason || '', files:parseJsonList(correction.fileAssetIds).map(assetId => ({assetId:String(assetId)}))
       }));
-      return { id: String(r.id), nodeId: String(r.node_id), note: r.note || '',
+      return { id: String(r.id), nodeId: String(r.node_id ?? ''), note: r.note || '',
         date: timestampDate(r.occurred_at), completion: !!r.completion,
         files, corrections, canCorrect: effectiveOwn && !delivery && !r.completion };
     }),
