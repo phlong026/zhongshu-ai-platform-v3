@@ -237,6 +237,32 @@ test('现场记录和材料计划以服务端写权限恢复负责人入口，�
   assert.equal(f.writes.length,0);
 });
 
+test('材料详情沿用服务端工程写授权，既可收货催办也不开放采购金额',async()=>{
+  const f=await fixture();
+  f.materials={projectId:id,plans:[{materialPlanId:'20',nodeId:'802',arrival:'部分到货',
+    lines:[{materialId:'21',supplyId:'22',name:'钢筋',quantity:12,received:6,remaining:6,unit:'吨',termsLocked:false}]}]};
+  const list=Hub.url(id,'materials');
+  const detail=Hub.url(id,'material',{planId:'20',materialId:'21',homeSupply:'22'});
+  f.auth.savePosts([{...f.post,roleCode:'project-manager',permissions:[]}]);
+  const controls=async()=>{
+    await f.open(detail);
+    const data=getCurrentPages().at(-1).data;
+    assert.equal(data.plan.id,'20');
+    return [data.canMaterialFollowup,data.actions.some(x=>x.action==='arrival'),data.canTerms];
+  };
+
+  f.serverCanWrite=true;
+  assert.ok(await (await f.open(list)).$('button[bindtap="toggleMaterialPlan"]'));
+  assert.deepEqual(await controls(),[true,true,false]);
+
+  f.serverCanWrite=false;
+  assert.deepEqual(await controls(),[false,false,false]);
+  f.serverCanWrite=true;
+  f.detail={...f.detail,managerUserId:'99',assignedEngineerUserId:'99'};
+  assert.deepEqual(await controls(),[false,false,false]);
+  assert.equal(f.writes.length,0);
+});
+
 test('工程岗从早到货供货原单继续收货，催办写计划号，选择凭据时拒绝 PDF 和伪装图片',async()=>{
   const f=await fixture();
   f.materials={projectId:id,plans:[{materialPlanId:'20',nodeId:'802',arrival:'部分到货',totalCents:98000,
