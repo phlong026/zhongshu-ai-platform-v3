@@ -229,6 +229,48 @@ test('项目负责人的账本金额可切换明细，撤权后清空对应款�
  assert.ok(env.text().includes('首期到账'));
 });
 
+test('负责人翻页遇到新增款或同笔数更正时，重读当前分类，不拼两份明细', async () => {
+ const route=ledgerRoute+'/manager';
+ const row=(i, amount=100)=>({key:'receipt:'+i,name:'收款 '+i,date:'2026-11-'+String(i).padStart(2,'0'),amountCents:String(amount)});
+ let lines=Array.from({length:21},(_,i)=>row(21-i)), revision='a'.repeat(32);
+ const pages=[];
+ const env=await realLedger('project-manager', null, projectId, (path, request)=>{
+  if (path!==route) return false;
+  const {pageNo,pageSize,section}=request.data;
+  pages.push([pageNo,section]);
+  const offset=(pageNo-1)*pageSize;
+  setImmediate(()=>request.success({statusCode:200,data:{code:0,data:{projectName:'同一测试工程',sections:[],
+   summary:{receivedCents:String(lines.reduce((total,item)=>total+Number(item.amountCents),0))},
+   breakdown:{revision,total:lines.length,list:lines.slice(offset,offset+pageSize)}}}}));
+  return true;
+ });
+ const entries=()=>env.page.data.projectLedgerEntries;
+ const total=()=>env.page.data.projectLedgerSummary.find(item=>item.key==='receipts').value;
+ const more=async()=>{env.page.moreProjectLedger();await flush();};
+ await more();
+ assert.equal(new Set(entries().map(r=>r.key)).size,21);
+ assert.deepEqual(pages.splice(0),[[1,'receipts'],[2,'receipts']]);
+ await env.page.loadProjectLedger();
+ lines=[row(22,200),...lines];revision='b'.repeat(32);
+ await more();
+ assert.deepEqual(pages.splice(0),[[1,'receipts'],[2,'receipts'],[1,'receipts']]);
+ assert.equal(entries()[0].key,'receipt:22');
+ assert.equal(entries().length,20);
+ assert.equal(total(),'23.00');
+ await more();
+ assert.equal(new Set(entries().map(r=>r.key)).size,22);
+ assert.equal(entries().reduce((sum,item)=>sum+Number(item.amountText),0),23);
+ await env.page.loadProjectLedger();
+ pages.splice(0);
+ // Same total, same amounts and same keys: only the date in the first page was corrected.
+ lines=lines.map(item=>item.key==='receipt:22'?{...item,date:'2026-11-23'}:item);
+ revision='c'.repeat(32);
+ await more();
+ assert.deepEqual(pages,[[2,'receipts'],[1,'receipts']]);
+ assert.equal(entries()[0].dateText,'2026-11-23');
+ assert.equal(total(),'23.00');
+});
+
 const pairedLedgerFixture = process.env.PROJECT_LEDGER_PAIR_FIXTURE;
 test('真实后端款项明细在小程序保持同一项目、金额口径与授权范围', {skip: !pairedLedgerFixture}, async () => {
  const fixture = JSON.parse(fs.readFileSync(pairedLedgerFixture, 'utf8'));
