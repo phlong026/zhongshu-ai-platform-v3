@@ -97,6 +97,46 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(companyAmount("committed_cents")).isEqualTo(600000);
  }
 
+ @Test void archivedSharesAreImmutableWhileActiveSharesCanChange() {
+  long project=sourceProject(bookCustomer,null,90201L), other=sourceProject(bookCustomer,null,90202L);
+  long source=workbench.register(post,"shared",new FinWorkbenchService.EntryCommand(
+      "company","payable","共用吊车","机械租赁",600000,LocalDate.now(),"车队",null,null,null));
+  var fixed=new FinCostAllocationService.Share(project,400000,"两天");
+  var active=new FinCostAllocationService.Share(other,100000);
+  var first=new FinCostAllocationService.Save(0,600000,"首次",List.of(fixed));
+  var saved=allocations.save(post,"first-share",source,first);
+  jdbc.update("UPDATE fr_eng_project SET status='ARCHIVED' WHERE id=?",project);
+  assertThat(allocations.save(post,"first-share",source,first)).isEqualTo(saved);
+  allocations.save(post,"add-active",source,new FinCostAllocationService.Save(1,600000,"增加工地",List.of(fixed,active)));
+  for (var change:List.of(List.<FinCostAllocationService.Share>of(),List.of(active),
+          List.of(new FinCostAllocationService.Share(project,300000,"两天")),
+          List.of(new FinCostAllocationService.Share(project,400000,"修改依据")))) {
+   assertError(()->allocations.save(post,"change-archive",source,new FinCostAllocationService.Save(
+       2,600000,"调整",change)),FIN_SOURCE_FORBIDDEN);
+  }
+  assertThat(ledgerAmount(project,"committed_cents")).isEqualTo(400000);
+  assertThat(allocations.read(post.orgId(),source).get("shares").toString()).contains("basis=两天","ARCHIVED");
+ }
+
+ @Test void allocationSourcesPageIndependentlyOfMixedCashLedger() {
+  var date=LocalDate.now();
+  String month=java.time.YearMonth.from(date).toString();
+  long first=workbench.register(post,"early-crane",new FinWorkbenchService.EntryCommand(
+      "company","payable","月初吊车","机械租赁",600000,date.withDayOfMonth(1),"车队",null,null,null));
+  workbench.register(post,"later-crane",new FinWorkbenchService.EntryCommand(
+      "company","payable","后续费用","其他费用",10000,date,"另一车队",null,null,null));
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,registrar_user_id,received_date,category)
+      SELECT ?::bigint+n,?,'manual','后续收款',100,?,?,'其他收款' FROM generate_series(1,501) n
+      """,com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),post.orgId(),post.userId(),date);
+  assertThat(workbench.ledger(post.orgId(),"company",month)).containsEntry("truncated",true);
+  assertThat(allocations.candidates(post.orgId(),month,1,1)).containsEntry("hasMore",true);
+  var last=allocations.candidates(post.orgId(),month,2,1);
+  assertThat(last).containsEntry("hasMore",false);
+  assertThat(last.get("list").toString()).contains("id="+first);
+  assertThat(allocations.candidates(fixture.store().orgId(),month,1,30).get("list")).isEqualTo(List.of());
+ }
+
  @Test void depositAdvanceShareholderLoanAndTransferTrackBalancesWithoutExpenses(){
   long deposit=fund("deposit-out",new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_OUT,
       null,100000,LocalDate.now(),"房东","公司A",null,"deposit-ref",null,null,null));
@@ -114,8 +154,15 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       null,50000,LocalDate.now(),"股东甲",null,"公司A",null,null,null,null));
   fund("loan-back",new FinFundMovementService.Entry(FinFundMovementService.Kind.LOAN_BACK,
       loan,10000,LocalDate.now(),null,"公司A",null,null,null,null,null));
-  fund("transfer",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
+  long transfer=fund("transfer",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
       null,25000,LocalDate.now(),null,"公司A","公司B","transfer-out","transfer-in",null,null));
+  var transferDetail=funds.detail(post.orgId(),transfer);
+  assertThat(transferDetail).containsEntry("kind","TRANSFER").containsEntry("toAccount","公司B");
+  assertThat(transferDetail.get("receiptId")).isNotNull();
+  assertThat(transferDetail.get("paymentId")).isNotNull();
+  jdbc.update("UPDATE fr_fin_fund_movement SET business_date=? WHERE id=?",LocalDate.now().minusMonths(1),advance);
+  assertThat(funds.detail(post.orgId(),advance)).containsEntry("kind","EMPLOYEE_OUT").containsEntry("id",Long.toString(advance));
+  assertError(()->funds.detail(fixture.store().orgId(),transfer),FIN_SOURCE_FORBIDDEN);
   assertError(()->fund("duplicate-wire",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
       null,25000,LocalDate.now(),null,"公司A","公司B","another-out","transfer-in",null,null)),TXN_NO_OCCUPIED);
   assertThat(companyAmount("received_cents")).isEqualTo(125000);
@@ -176,14 +223,14 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       "company","payable","共用吊车费","机械租赁",600000,date,"吊车班组",null,null,null));
   payments.register(post,"paired-crane-paid",new FinPaymentService.PaymentCommand(q,600000,date,null,null,"COMPANY",null,null,"公司A"));
   allocations.save(post,"paired-crane-split",q,new FinCostAllocationService.Save(0,600000,"台班 2 比 1",
-      List.of(new FinCostAllocationService.Share(a,400000),new FinCostAllocationService.Share(b,200000))));
+      List.of(new FinCostAllocationService.Share(a,400000,"甲工地两天"),new FinCostAllocationService.Share(b,200000))));
   workbench.register(post,"paired-steel",new FinWorkbenchService.EntryCommand(
       "project:"+a,"expense","钢材货款","材料",1200000,date,"兴业钢材","公司A",null,null,"COMPANY",null,null,null,500000L));
   long deposit=fund("paired-deposit",new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_OUT,
       null,100000,date,"房东","公司A",null,null,null,null,null));
   fund("paired-deposit-back",new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_BACK,
       deposit,30000,date,null,null,"公司A",null,null,null,null));
-  fund("paired-transfer",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
+  long transfer=fund("paired-transfer",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
       null,25000,date,null,"公司A","公司B",null,null,null,null));
 
   var current = org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.authz.CurrentPost.class);
@@ -198,6 +245,8 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   responses.put("project",pairedGet(mvc,"/ledger",Map.of("scope","project:"+a)));
   responses.put("otherProject",pairedGet(mvc,"/ledger",Map.of("scope","project:"+b)));
   responses.put("allocation",pairedGet(mvc,"/payables/"+q+"/allocations",Map.of()));
+  responses.put("sources",pairedGet(mvc,"/allocation-sources",Map.of("month",month,"pageNo","1","pageSize","30")));
+  responses.put("movement",pairedGet(mvc,"/fund-movements/"+transfer,Map.of()));
   responses.put("funds",pairedGet(mvc,"/fund-movements",Map.of("month",month)));
   String output=System.getProperty("ledger.pair.file","");
   if(!output.isBlank())java.nio.file.Files.writeString(java.nio.file.Path.of(output),

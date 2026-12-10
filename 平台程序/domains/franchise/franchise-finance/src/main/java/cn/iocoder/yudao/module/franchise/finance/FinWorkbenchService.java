@@ -417,10 +417,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         """ + FinCostAllocationService.SHARES.formatted("(SELECT company_id FROM scope_input)") + """
         ),
         project_allocations AS (
-          SELECT a.*,q.business_date,q.stage,q.category
-          FROM active_allocations a JOIN chosen p ON p.company_id=a.company_id AND p.id=a.project_id
-          JOIN fr_fin_payable q ON q.id=a.payable_id AND q.company_id=a.company_id
-          WHERE NOT q.deleted AND q.status<>'已作废' AND q.project_id IS NULL AND q.book_id IS NULL
+        """ + FinCostAllocationService.PROJECT_SHARES + """
         ),
         scoped_costs AS (
           SELECT q.id,q.business_date,q.category,q.total_cents - COALESCE((
@@ -588,6 +585,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         result.put("summary",summary);result.put("entries",entries);result.put("scope",value);result.put("truncated",truncated);
         if (monthSummary!=null) result.put("monthSummary",monthSummary);
         result.put("ledgerBusinessVersion",1);
+        result.put("allocationSourcesPaged",true);
         if(s.bookId()!=null)result.put("book",jdbc.queryForMap("SELECT id::text,name,customer_id::text,commission_id::text,project_id::text FROM fr_fin_book WHERE company_id=? AND id=?",org,s.bookId()));
         // Employee balances use the complete scoped obligations, independently of the recent cash-entry window.
         result.put("reimbursementIds",jdbc.queryForList(cte()+"""

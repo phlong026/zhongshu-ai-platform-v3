@@ -60,7 +60,19 @@ public class FinProjectLedgerService {
                 (org.springframework.jdbc.core.RowCallbackHandler) rs -> costs.put(rs.getLong(1), rs.getLong(2)), projectId, org);
         return costs;
     }
-    private static final String SCOPE=PROJECT + """
+    private static final String ALLOCATIONS = """
+        chosen AS (SELECT id,company_id FROM project),
+        active_allocations AS (
+        """ + FinCostAllocationService.SHARES.formatted("(SELECT company_id FROM project)") + """
+        ), project_allocations AS (
+        """ + FinCostAllocationService.PROJECT_SHARES + ")";
+
+    public long allocatedCostCents(long org, long project) {
+        return jdbc.queryForObject(PROJECT + ALLOCATIONS + " SELECT COALESCE(sum(amount_cents),0) FROM project_allocations",
+                Long.class, project, org);
+    }
+
+    private static final String SCOPE=PROJECT + ALLOCATIONS + ", " + """
         expected_stages AS (SELECT s.id,s.company_id,s.contract_id,s.stage,s.amount_cents,s.status,c.signed_date
           FROM project x JOIN fr_sale_contract c ON c.id=x.sale_contract_id AND c.company_id=x.company_id AND c.status='SIGNED' AND NOT c.deleted
           JOIN fr_sale_payment_stage s ON s.contract_id=c.id AND s.company_id=c.company_id
@@ -77,6 +89,7 @@ public class FinProjectLedgerService {
             OR EXISTS(SELECT 1 FROM fr_eng_collection c WHERE c.company_id=x.company_id AND c.project_id=x.id AND c.receipt_id=r.id))),
         ledger AS (
           SELECT id,'PAYABLE'::text type,create_time::date occurred_on,total_cents amount_cents,source_ref,status FROM payables
+          UNION ALL SELECT id,'ALLOCATED_COST',business_date,amount_cents,payable_id::text,'已确认' FROM project_allocations
           UNION ALL SELECT id,'CONFIRMED_ENGINEERING_COST',(create_time AT TIME ZONE 'Asia/Shanghai')::date,amount_cents,NULL,'已确认' FROM unlinked_expenses
           UNION ALL SELECT id,CASE WHEN funding_type='EMPLOYEE' THEN 'ADVANCE' ELSE 'PAYMENT' END,pay_date,amount_cents,ledger_source_ref,status FROM payments
           UNION ALL SELECT id,'RECEIVABLE',signed_date,amount_cents,'contract:'||contract_id||':'||stage,status FROM expected_stages
@@ -97,7 +110,7 @@ public class FinProjectLedgerService {
     // Read each original by its ledger type and existing scoped set; IDs from different tables are not interchangeable.
     private static final String DETAILS = """
         SELECT l.*,l.id::text AS record_id,COALESCE(e.id,linked.id)::text AS original_expense_id,
-          COALESCE(r.name,e.name,linked.name,q.stage,f.reason) AS name,COALESCE(r.category,e.purpose,q.category) AS category,
+          COALESCE(r.name,e.name,linked.name,q.stage,f.reason,a.stage) AS name,COALESCE(r.category,e.purpose,q.category,a.category) AS category,
           COALESCE(e.amount_cents,linked.amount_cents)::text AS engineering_amount_cents,
           CASE WHEN linked.id IS NOT NULL AND q.status<>'已作废' THEN q.total_cents::text END AS effective_payable_amount_cents,
           CASE WHEN linked.id IS NOT NULL AND q.status<>'已作废' THEN (linked.amount_cents-q.total_cents)::text END AS revision_difference_cents,
@@ -112,8 +125,9 @@ public class FinProjectLedgerService {
                 WHEN l.type IN('PAYMENT','ADVANCE') THEN 'payment'
                 WHEN l.type IN('REFUND','EXPENSE_REFUND','EMPLOYEE_REFUND') THEN 'refund' END
               AND NULLIF(trim(c.payload::jsonb#>>'{supplement,note}'),'') IS NOT NULL
-            ORDER BY c.revision DESC LIMIT 1),e.note) AS note
+            ORDER BY c.revision DESC LIMIT 1),e.note,a.basis,a.reason) AS note
         FROM ledger l
+        LEFT JOIN project_allocations a ON l.type='ALLOCATED_COST' AND a.id=l.id
         LEFT JOIN payments m ON l.type IN('PAYMENT','ADVANCE') AND m.id=l.id
         LEFT JOIN receipts r ON l.type IN('RECEIPT','PENDING_RECEIPT') AND r.id=l.id
         LEFT JOIN unlinked_expenses e ON l.type='CONFIRMED_ENGINEERING_COST' AND e.id=l.id
@@ -156,7 +170,7 @@ public class FinProjectLedgerService {
               COALESCE(sum(amount_cents) FILTER(WHERE type='PAYMENT'),0),
               COALESCE(sum(amount_cents) FILTER(WHERE type='EXPENSE_REFUND'),0),
               COALESCE(sum(amount_cents) FILTER(WHERE type='PAYABLE' AND status<>'已作废' AND id NOT IN(SELECT id FROM payables WHERE source_type='reimbursement')),0)
-                + COALESCE(sum(amount_cents) FILTER(WHERE type='CONFIRMED_ENGINEERING_COST'),0) FROM ledger
+                + COALESCE(sum(amount_cents) FILTER(WHERE type IN ('CONFIRMED_ENGINEERING_COST','ALLOCATED_COST')),0) FROM ledger
             """,(rs,n)->new Summary(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getLong(5),rs.getLong(6)),project,org,org);
         return new Ledger(summary, rows(org, project, pageNo, pageSize, filter, false), projectNames.get(0));
     }

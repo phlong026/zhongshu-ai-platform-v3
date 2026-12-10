@@ -22,6 +22,13 @@ public class FinLedgerBusinessController {
         this.current = current;
     }
 
+    @GetMapping("/allocation-sources")
+    @PreAuthorize("@post.has('franchise:fin:query')")
+    public CommonResult<?> allocationSources(@RequestParam String month, @RequestParam(defaultValue="1") int pageNo,
+                                             @RequestParam(defaultValue="30") int pageSize) {
+        return success(allocations.candidates(current.require().orgId(), month, pageNo, pageSize));
+    }
+
     @GetMapping("/payables/{id}/allocations")
     @PreAuthorize("@post.has('franchise:fin:query')")
     public CommonResult<?> allocation(@PathVariable long id) {
@@ -39,6 +46,12 @@ public class FinLedgerBusinessController {
     @PreAuthorize("@post.has('franchise:fin:query')")
     public CommonResult<?> funds(@RequestParam String month) {
         return success(funds.list(current.require().orgId(), month));
+    }
+
+    @GetMapping("/fund-movements/{id}")
+    @PreAuthorize("@post.has('franchise:fin:query')")
+    public CommonResult<?> fund(@PathVariable long id) {
+        return success(funds.detail(current.require().orgId(), id));
     }
 
     @GetMapping("/fund-movements/registration-result")

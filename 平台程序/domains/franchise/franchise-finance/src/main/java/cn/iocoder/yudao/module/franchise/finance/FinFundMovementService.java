@@ -62,6 +62,19 @@ public class FinFundMovementService {
                         String fromAccount, String toAccount, String outgoingReference, String incomingReference,
                         Long voucherFileId, String note) {}
 
+    private static final String MOVEMENT = """
+            SELECT id::text,kind,origin_id::text AS "originId",business_date AS "businessDate",counterparty,
+                   amount_cents AS "amountCents",from_account AS "fromAccount",to_account AS "toAccount",
+                   receipt_id::text AS "receiptId",payment_id::text AS "paymentId",note
+            FROM fr_fin_fund_movement
+            """;
+
+    public Map<String, Object> detail(long company, long id) {
+        var rows = jdbc.queryForList(MOVEMENT + " WHERE company_id=? AND id=?", company, id);
+        if (rows.isEmpty()) throw exception(FIN_SOURCE_FORBIDDEN);
+        return rows.get(0);
+    }
+
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public Map<String, Object> list(long company, String month) {
         YearMonth period;
@@ -81,11 +94,8 @@ public class FinFundMovementService {
               ) AND o.amount_cents>COALESCE(s.cents,0)
             ORDER BY o.business_date DESC,o.id DESC
             """, company, company);
-        var history = jdbc.queryForList("""
-            SELECT id::text,kind,origin_id::text AS "originId",business_date AS "businessDate",counterparty,
-                   amount_cents AS "amountCents",from_account AS "fromAccount",to_account AS "toAccount",
-                   receipt_id::text AS "receiptId",payment_id::text AS "paymentId",note
-            FROM fr_fin_fund_movement WHERE company_id=? AND business_date>=? AND business_date<?
+        var history = jdbc.queryForList(MOVEMENT + """
+            WHERE company_id=? AND business_date>=? AND business_date<?
             ORDER BY business_date DESC,id DESC LIMIT 501
             """, company, period.atDay(1), period.plusMonths(1).atDay(1));
         return Map.of("openItems", originals, "entries", history.size()>500 ? history.subList(0,500) : history,
