@@ -188,7 +188,7 @@
 }
 .hub-delay-link .hub-icon {width:36rpx;height:36rpx}
 .hub-delay-action {flex:none;font-size:var(--zs-font-meta);font-weight:600}
-.hub-delay-node {font-size:var(--zs-font-caption);font-weight:400}
+.hub-delay-node {font-size:var(--zs-font-caption);font-weight:400;overflow-wrap:anywhere}
 .hub-progress-card,.hub-entries {border:1rpx solid var(--zs-line);border-radius:var(--zs-radius);overflow:hidden}
 .record-page .hub-progress-card {
   display:block;width:100%;margin-bottom:var(--zs-space-section);padding:20rpx 26rpx 24rpx;

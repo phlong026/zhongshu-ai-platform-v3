@@ -21,7 +21,9 @@ const routes = {
   [prefix+id+'/materials/summary']:{projectId:id,plans:[{materialPlanId:60,arrival:'已取消',
     lines:[{materialId:61,supplyId:62,nodeId:'802',name:'已取消的瓦片',quantity:2,received:0,remaining:0,cancelled:true,termsLocked:false}]}]}, [prefix+id+'/collections']:{stages:[],records:[]},
   [prefix+id+'/settle-summary']:{}, [prefix+id+'/followups']:[], [prefix+id+'/progress/handlers']:[],
-  [prefix+id+'/payment-plan']:{paymentPlan:null,needsRefresh:false,contractChanged:false}
+  [prefix+id+'/payment-plan']:{paymentPlan:null,needsRefresh:false,contractChanged:false},
+  ['/franchise/finance/projects/'+id+'/ledger/manager']:{projectName:project.name, sections:[],
+    summary:{receivedCents:12345,receivableCents:67890},entries:{list:[],total:0}}
 };
 async function main() {
   const out = path.resolve(process.argv[2] || '/tmp/engineering-project-home-native');
@@ -70,6 +72,7 @@ async function main() {
     assert.deepEqual(await Promise.all(entries.map(entry=>entry.text())),['项目资料','项目材料','项目账本','交付与结算']);
     assert.equal(await (await home.$('.hub-progress-count')).text(),'已完成 1 / 14 个节点');
     const info=await app.systemInfo();
+    assert(info.windowWidth<=375,'请选择宽度不超过 375 的窄屏设备');
     const bounds=await app.evaluate(()=>new Promise(resolve=>{
       const q=wx.createSelectorQuery();
       q.selectAll('.hub-entry').boundingClientRect();
@@ -133,6 +136,10 @@ async function main() {
       return {path:page.route,id:page.options.id,view:page.data.view};
     });
     assert.deepEqual(ledger,{path:'pages/admin/finance-desk/index',id,view:'project'});
+    const metrics=await wait('.book-metrics','project');
+    assert.match(await metrics.text(),/净实收\s*¥\s*123\.45/);
+    assert.match(await metrics.text(),/剩余应收\s*¥\s*678\.90/);
+    assert.equal(await (await app.currentPage()).data('ledgerProjectError'),'');
     phase='项目列表验收';
     await app.reLaunch('/pages/build/projects/index');
     await wait('.eng-project-tool');
