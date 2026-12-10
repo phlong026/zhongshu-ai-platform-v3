@@ -26,6 +26,7 @@ function departmentFixture() {
     if(id.endsWith('/http'))return http;
     if(id.endsWith('/auth'))return {currentApiPost:()=>state.post};
     if(id.endsWith('/home-metrics'))return {...Home,load:()=>request('home',page.data.area),teamFocus:area=>request('focus',area)};
+    if(id==='../contract-filing')return {available:async()=>false};
     if(id.endsWith('/page-navigation'))return {open:url=>navigation.push({url})};
     if(id.endsWith('/workbench-nav'))return ()=>({tabs:tabs()});
     if(id.endsWith('/workspace-navigation')){const module={exports:{}};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/utils/workspace-navigation.js'),'utf8'),{module,require:dependencies,wx,getApp:()=>app,getCurrentPages:()=>[page]});return module.exports;}

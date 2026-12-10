@@ -6,10 +6,7 @@
     <view wx:if="{{loading&&!allowed}}" class="eng-empty">项目加载中…</view>
     <view wx:elif="{{!allowed}}" class="eng-empty"><button class="eng-outline" bindtap="refresh">重新加载</button></view>
     <block wx:else>
-      <view class="eng-project-toolbar">
-        <text class="eng-project-title">{{selectedLabel?'选择项目':'我的项目'}}</text>
-        <button wx:if="{{mode!=='tasks'&&!creating&&canCreate&&!destination}}" class="eng-outline eng-create-entry" bindtap="openCreate">＋ 按合同建档</button>
-      </view>
+      <text wx:if="{{selectedLabel}}" class="eng-project-title">选择项目</text>
       <view wx:if="{{workspaceView==='projects'&&creating&&!destination&&mode!=='tasks'}}" class="eng-section eng-create-form">
         <view class="eng-heading"><text>按已签合同建档</text><button class="eng-link" bindtap="cancelCreate">取消</button></view>
         <block wx:if="{{filingMode!=='legacy'&&!filingSelected}}">
@@ -37,6 +34,7 @@
         </block>
         <button wx:if="{{filingSelected||filingMode==='legacy'}}" class="eng-primary eng-submit" bindtap="submitCreate" loading="{{busy}}" disabled="{{busy}}">{{filingSelected.projectId?'打开原工程':'建档并继续开工准备'}}</button>
       </view>
+      <view wx:elif="{{mode==='filing'}}" class="eng-empty">正在打开合同建档…</view>
       <block wx:else>
         <view class="eng-search"><image src="/pages/engineering/assets/search.png"/><input class="eng-search-input" placeholder="搜索项目、客户或地址" value="{{keyword}}" bindinput="search" aria-label="搜索授权项目"/><button class="eng-search-clear" wx:if="{{keyword}}" bindtap="clear">清空</button></view>
         <view wx:if="{{mode==='tasks'}}" class="eng-mode-row"><text class="eng-task-heading">全部待办 <text class="eng-tasks-count">{{tasks.length}}项</text></text><button wx:if="{{allCount}}" class="eng-link" bindtap="showProjects">查看项目</button></view>

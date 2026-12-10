@@ -10,7 +10,12 @@ const scope=require('../workspace-scope');
 const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,403,1103000002].includes(Number(code)));
 module.exports={
  data:{ allowed:false,canCreate:false,readOnly:true,hasMoreProjects:false,allCount:0,taskCount:0,moreSelected:false,platEng:false,projectRequestPending:false,navigationIndex:8,filter:'全部',keyword:'',destination:'',selectedLabel:'',mode:'',cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],error:'',loading:true,filters:['全部','在建','待交付'],creating:false,createForm:createForm(),filingRows:[],filingSelected:null,filingMode:'',filingKeyword:'',busy:false},
- applyProjectEntry(o={}){const labels={prepare:'开工准备',schedule:'施工计划',documents:'项目资料',payments:'项目款项',site:'现场记录',inspection:'节点验收',materials:'材料'};const destination=labels[o.destination]?o.destination:'';this.setData({filter:routeValue(o.filter)||(destination==='prepare'?'待开工':'全部'),destination,selectedLabel:labels[destination]||'',navigationIndex:destination==='materials'?9:8,mode:o.mode==='tasks'?'tasks':''});},
+ applyProjectEntry(o={}){
+  const labels={prepare:'开工准备',schedule:'施工计划',documents:'项目资料',payments:'项目款项',site:'现场记录',inspection:'节点验收',materials:'材料'};
+  const destination=labels[o.destination]?o.destination:'';
+  const mode=o.mode==='tasks'||(o.mode==='filing'&&!destination)?o.mode:'';
+  this.setData({filter:routeValue(o.filter)||(destination==='prepare'?'待开工':'全部'),destination,selectedLabel:labels[destination]||'',navigationIndex:destination==='materials'?9:8,mode});
+ },
  showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__platRows=[];this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
   if(this.data.creating&&this.data.filingMode==='loading'&&!this.__filingRequest)return this.searchFiling();
   },
@@ -35,7 +40,9 @@ module.exports={
  },
  cancelCreate(){
   if(this.data.busy)return;
-  this.__filingRequest=null;this.setData({creating:false,error:'',filingRows:[],filingSelected:null});
+  const fromWorkbench=this.data.mode==='filing';
+  this.__filingRequest=null;this.setData({mode:'',creating:false,error:'',filingRows:[],filingSelected:null});
+  if(fromWorkbench&&getCurrentPages().length>1)wx.navigateBack({delta:1});
  },
  filingKeyword(e){this.setData({filingKeyword:e.detail.value});},
  async searchFiling(){
@@ -66,9 +73,17 @@ module.exports={
  createInput(e){const d=e.currentTarget.dataset;this.setData({['createForm.'+d.key]:e.detail.value,error:''});},
  pickCreateFloors(e){this.setData({'createForm.floors':['1','2','3','4','5'][Number(e.detail.value)]});},
  submitCreate(){if(!P.online()){wx.showToast({title:'请先登录后端账号',icon:'none'});return;}return this.submitCreateOnline();},
+ async checkContractFiling(navCtx){
+  if(!navCtx||(!['boss','owner'].includes(navCtx.role)&&!Job.has(navCtx.role,'engineer')))return false;
+  const supported=await P.api.projects.supportsContractFiling().catch(e=>{
+   if(e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,1103000002].includes(Number(code))))throw e;
+   return false;
+  });
+  return supported===true;
+ },
  canRefreshVisibleProjects(){
   const d=this.data;
-  return this.__workspaceVisible&&d.workspaceView==='projects'&&d.mode!=='tasks'&&d.allowed&&!d.loading
+  return this.__workspaceVisible&&d.workspaceView==='projects'&&!d.mode&&d.allowed&&!d.loading
     &&!d.creating&&!d.busy;
  },
  async refreshOnline(next=false,quiet=false){ // API 态：工程列表在线（工程岗仅本人/财务线全量）；失败显示错误态，不回落本地演示数据
@@ -106,12 +121,13 @@ module.exports={
    const navigationIndex=((navCtx&&Job.roles[navCtx.role]?Job.navigation(navCtx):Job.navigation(a)).tabs.find(tab=>tab.key===tabKey)?.index)??8;
    this.setData({allowed:true,readOnly,...(this.data.workspaceEnabled?{}:{navigationIndex}),incoming:[],tasks:[],taskCount:0,error:'',loading:false,platEng:true});
    this.applyProjectFilters();
-   const mayCreate=!!navCtx&&(['boss','owner'].includes(navCtx.role)||Job.has(navCtx.role,'engineer'));
-   const supported=mayCreate && await P.api.projects.supportsContractFiling().catch(e=>{
-    if(e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,1103000002].includes(Number(code))))throw e;
-    return false;
-   });
-   if(alive())this.setData({canCreate:supported===true});
+   const canCreate=await this.checkContractFiling(navCtx);
+   if(!alive())return;
+   this.setData({canCreate});
+   if(this.data.mode==='filing'&&!this.data.creating){
+    if(canCreate)return this.openCreate();
+    this.setData({mode:'',error:'当前工作身份无法按合同建档'});
+   }
   }catch(e){
    if(!h.token()&&this.__workspaceScope===identity&&loadGen===this.__projectLoadGen&&!this.__disposed){this.syncWorkspaceScope();return;}
    if(!alive())return;
@@ -153,7 +169,7 @@ module.exports={
     throw Error('原工程合同关联已变化，请重新查询');
    }
    this.__filingCommand=null;
-   this.setData({creating:false,busy:false,filingRows:[],filingSelected:null});
+   this.setData({mode:'',creating:false,busy:false,filingRows:[],filingSelected:null});
    if(!this.__inactive)wx.showToast({title:created.reused||selected?.projectId?'已打开原工程':'项目已创建',icon:'success'});
    // A completed background submission must not pull the user away from another workspace tab.
    if(!this.__inactive&&this.data.workspaceView==='projects'&&!this.data.destination)navigate({url:Hub.url(String(created.id),created.status&&created.status!=='PENDING_START'?'overview':'opening',
