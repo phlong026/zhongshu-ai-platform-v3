@@ -1117,3 +1117,48 @@ test('开工准备在切后台时收到成功回执，返回只显示服务端�
   assert.equal(page.data.form.note,'服务器已更新的准备说明');
   assert.equal(writes,1);
 });
+
+test('返回施工记录时临时断网不应丢失同页尚未提交的记录草稿',async()=>{
+  const f=await fixture();
+  const screen=await f.open(Hub.url(id,'node',{nodeId:'802',focus:'record'}));
+  const page=current();
+  assert.equal(page.data.siteEntry,true);
+  page.setData({'form.date':'2026-12-08','form.note':'模拟现场情况','form.files':[{name:'构造照片.jpg',path:'/tmp/synthetic.jpg'}]});
+  f.code=503;f.message='模拟临时读失败';
+  const back=await screen.$('button[bindtap="toggleSiteEntry"]');
+  assert.ok(back);
+  await back.tap();await flush();
+  assert.match(page.data.error,/模拟临时读失败/);
+  f.code=0;f.message='';
+  await page.refreshOnline(false);await flush();
+  await page.toggleSiteEntry();await flush();
+  assert.equal(page.data.siteEntry,true);
+  assert.deepEqual([page.data.form.date,page.data.form.note,page.data.form.files?.map(x=>x.name)],['2026-12-08','模拟现场情况',['构造照片.jpg']]);
+  assert.equal(f.writes.length,0);
+});
+
+test('施工记录读权限撤回时不保留未提交内容与办理动作',async()=>{
+  const f=await fixture();
+  const screen=await f.open(Hub.url(id,'node',{nodeId:'802',focus:'record'}));
+  const page=current();
+  assert.equal(page.data.siteEntry,true);
+  page.setData({'form.date':'2026-12-08','form.note':'模拟授权内容','form.files':[{name:'构造照片.jpg',path:'/tmp/synthetic.jpg'}]});
+  f.code=403;f.message='模拟当前岗位无权查看';
+  await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();await flush();
+  assert.deepEqual(page.data.form,{});
+  assert.deepEqual(page.data.actions,[]);
+  assert.equal(f.writes.length,0);
+});
+
+test('网络正常时返回记录再打开仍保留未提交草稿',async()=>{
+  const f=await fixture();
+  const screen=await f.open(Hub.url(id,'node',{nodeId:'802',focus:'record'}));
+  const page=current();
+  page.setData({'form.note':'正常网络同页暂存','form.files':[{name:'构造照片.jpg',path:'/tmp/synthetic-normal.jpg'}]});
+  await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();await flush();
+  await (await screen.$('button[bindtap="toggleSiteEntry"]')).tap();await flush();
+  assert.equal(page.data.siteEntry,true);
+  assert.equal(page.data.form.note,'正常网络同页暂存');
+  assert.equal(page.data.form.files.length,1);
+  assert.equal(f.writes.length,0);
+});
