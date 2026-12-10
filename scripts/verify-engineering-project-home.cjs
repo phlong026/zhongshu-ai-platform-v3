@@ -385,7 +385,7 @@ test('从项目列表一次进入主页，再点击记现场直接到原节点�
   const screen=await f.runtime.currentPage();
   assert.deepEqual(home.data.hub.entries.map(entry=>entry.label),['项目资料','项目材料','项目账本','交付与结算']);
   assert.match(await (await screen.$('.hub-progress-card')).text(),/施工进度与现场\s*已完成 1 \/ 2 个节点/);
-  assert.equal(home.data.progressPercent,50);
+  assert.ok(await screen.$('.hub-progress-track view[style="width:50%"]'));
   await (await screen.$('.hub-action')).tap();await flush();
   const form=getCurrentPages().at(-1);
   assert.equal(form.id,id);assert.equal(form.data.node.id,'802');assert.deepEqual(form.data.actions.map(a=>a.action),['site']);
