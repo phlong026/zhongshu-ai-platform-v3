@@ -57,6 +57,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS total_cents bigint");
         jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS revision bigint DEFAULT 1");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_payment_stage(id bigint primary key,company_id bigint,contract_id bigint,stage text,amount_cents bigint,status text,deleted boolean default false)");
+        jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD COLUMN IF NOT EXISTS label text, ADD COLUMN IF NOT EXISTS sequence integer");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_stage_receipt(id bigint,company_id bigint,contract_id bigint,receipt_id bigint,stage_id bigint)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_closure(id bigint primary key,company_id bigint,project_id bigint,settled_at date)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection(company_id bigint,project_id bigint,receipt_id bigint)");
@@ -197,17 +198,40 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         long payable = workbench.register(finance, "one-payable", entry("project:" + project, "payable", 30000, "COMPANY"));
         payments.register(finance, "part-1", new FinPaymentService.PaymentCommand(payable, 10000, LocalDate.now(), "private-reference", null));
         payments.register(finance, "part-2", new FinPaymentService.PaymentCommand(payable, 5000, LocalDate.now(), null, null));
+        long stage = IdWorker.getId();
+        jdbc.update("""
+            INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,stage,amount_cents,status,label,sequence)
+            VALUES(?,?,?,'SIGN_AFTER',100000,'OPEN','开工首款',1)
+            """, stage, finance.orgId(), contract);
+        long receipt = workbench.register(finance, "first-collection", entry("project:" + project, "receipt", 40000, "COMPANY"));
+        jdbc.update("""
+            INSERT INTO fr_sale_stage_receipt(id,company_id,contract_id,stage_id,receipt_id,amount_cents)
+            VALUES(?,?,?,?,?,40000)
+            """, IdWorker.getId(), finance.orgId(), contract, stage, receipt);
+        workbench.register(finance, "unclaimed-receipt", entry("project:" + project, "receipt", 9000, "COMPANY"));
+        refunds.register(finance, "manager-client-return",
+                new FinRefundService.RegisterCommand(receipt,5000,"客户退款",LocalDate.now(),null,null,null));
         String hash = accounting.readAuthorized(finance.orgId(), project).get("sourceHash").toString();
 
         MockMvc http = MockMvcBuilders.standaloneSetup(new FinProjectLedgerController(currentPost, projectLedger, accounting)).build();
         String url = "/franchise/finance/projects/" + project + "/ledger";
         List<Map<String,Object>> exchange = new ArrayList<>();
+        List<Map<String,Object>> breakdown = new ArrayList<>();
         actor(manager);
+        capture(http, breakdown, "receipts", url + "/manager?section=receipts", "$.data.breakdown.total", 2);
+        capture(http, breakdown, "receivables", url + "/manager?section=receivables", "$.data.breakdown.list[0].amountCents", "65000");
         capture(http, exchange, "default", url + "/manager", "$.data.entries.total", 0);
-        var initial = projectLedger.managerPage(manager, project, 1, 20, accounting);
+        var initial = projectLedger.managerPage(manager, project, 1, 20, "", accounting);
         assertThat(initial.entries().getTotal()).isZero();
         assertThat(initial.summary().confirmedCostCents()).isNull();
         assertThat(initial.summary().grossProfitCents()).isNull();
+        assertThat(initial.summary().companyNetPaidCents()).isNull();
+        assertThat(projectLedger.managerPage(manager, project, 1, 20, "payments", accounting).breakdown()).isNull();
+        assertThat(projectLedger.managerPage(manager, project, 1, 20, "costs", accounting).breakdown()).isNull();
+        var receiptRows = projectLedger.managerPage(manager, project, 1, 20, "receipts", accounting).breakdown().getList();
+        assertThat(receiptRows).extracting(FinProjectAccountingService.BreakdownLine::amountCents)
+                .containsExactlyInAnyOrder("40000", "-5000");
+        assertThat(initial.summary().receivedCents()).isEqualTo("35000");
         assertThatThrownBy(() -> projectLedger.saveManagerAccess(finance, project, manager.userId(), List.of("cost")))
                 .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
         assertThatThrownBy(() -> projectLedger.saveManagerAccess(foreignBoss, project, manager.userId(), List.of("cost")))
@@ -220,11 +244,18 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.managerUserId").value(Long.toString(manager.userId())));
         actor(manager);
         capture(http, exchange, "granted", url + "/manager", "$.data.summary.confirmedCostCents", "30000");
+        capture(http, breakdown, "payments", url + "/manager?section=payments", "$.data.breakdown.total", 2);
+        capture(http, breakdown, "payables", url + "/manager?section=payables", "$.data.breakdown.list[0].amountCents", "15000");
+        capture(http, breakdown, "costs", url + "/manager?section=costs", "$.data.breakdown.list[0].amountCents", "30000");
+        var second = projectLedger.managerPage(manager, project, 2, 1, "payments", accounting).breakdown();
+        assertThat(second.getTotal()).isEqualTo(2);
+        assertThat(second.getList()).hasSize(1);
 
-        var visible = projectLedger.managerPage(manager, project, 1, 20, accounting);
+        var visible = projectLedger.managerPage(manager, project, 1, 20, "", accounting);
         assertThat(visible.sections()).containsExactly("payments", "cost");
         assertThat(visible.summary().confirmedCostCents()).isEqualTo("30000");
         assertThat(visible.summary().grossProfitCents()).isNull();
+        assertThat(visible.summary().companyNetPaidCents()).isEqualTo("15000");
         assertThat(visible.entries().getTotal()).isEqualTo(3);
         assertThat(visible.entries().getList()).allSatisfy(row -> {
             assertThat(row.details().voucherFileId()).isNull();
@@ -241,18 +272,20 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
 
         projectLedger.saveManagerAccess(boss, project, manager.userId(), List.of());
         capture(http, exchange, "revoked", url + "/manager", "$.data.entries.total", 0);
+        assertThat(projectLedger.managerPage(manager, project, 1, 20, "payables", accounting).breakdown()).isNull();
+        capture(http, breakdown, "revoked", url + "/manager?section=costs", "$.data.entries.total", 0);
         projectLedger.saveManagerAccess(boss, project, manager.userId(), List.of("payments"));
         String fixturePath = System.getProperty("project.ledger.fixture.path");
         if (fixturePath != null) {
             Files.writeString(Path.of(fixturePath), new com.fasterxml.jackson.databind.ObjectMapper()
                     .writeValueAsString(Map.of("backendSha", System.getProperty("project.ledger.fixture.backendSha", "working-tree"),
-                            "projectId", Long.toString(project), "http", exchange)));
+                            "projectId", Long.toString(project), "http", exchange, "breakdown", breakdown)));
         }
 
         jdbc.update("UPDATE fr_eng_project SET manager_user_id=? WHERE id=?", replacement.userId(), project);
-        assertThatThrownBy(() -> projectLedger.managerPage(manager, project, 1, 20, accounting))
+        assertThatThrownBy(() -> projectLedger.managerPage(manager, project, 1, 20, "", accounting))
                 .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
-        assertThat(projectLedger.managerPage(replacement, project, 1, 20, accounting).sections()).isEmpty();
+        assertThat(projectLedger.managerPage(replacement, project, 1, 20, "", accounting).sections()).isEmpty();
         assertThatThrownBy(() -> projectLedger.saveManagerAccess(boss, project, manager.userId(), List.of("cost")))
                 .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
     }

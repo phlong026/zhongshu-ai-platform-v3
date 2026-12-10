@@ -177,8 +177,9 @@ public class FinProjectLedgerService {
     }
 
     public record ManagerSummary(String receivedCents, String receivableCents, String payableOutstandingCents,
-                                 String confirmedCostCents, String grossProfitCents) {}
-    public record ManagerLedger(ManagerSummary summary, PageResult<Row> entries, String projectName, List<String> sections) {}
+                                 String confirmedCostCents, String grossProfitCents, String companyNetPaidCents) {}
+    public record ManagerLedger(ManagerSummary summary, PageResult<Row> entries, String projectName, List<String> sections,
+                                PageResult<FinProjectAccountingService.BreakdownLine> breakdown) {}
     public record ManagerAccess(String managerUserId, List<String> sections) {}
     private record ProjectScope(String name, Long manager, Long viewer, int mask) {
         int activeMask() {
@@ -196,7 +197,7 @@ public class FinProjectLedgerService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ManagerLedger managerPage(PostSnapshot post, long project, int page, int size,
+    public ManagerLedger managerPage(PostSnapshot post, long project, int page, int size, String section,
                                      FinProjectAccountingService accounting) {
         ProjectScope scope = projectScope(post.orgId(), project);
         if (!ProjectLedgerVisibility.isCurrentManager(post, scope.manager()))
@@ -204,14 +205,24 @@ public class FinProjectLedgerService {
         int mask = scope.activeMask();
         var facts = accounting.readAuthorized(post.orgId(), project);
         boolean payments = ProjectLedgerVisibility.PAYMENTS.contains(mask);
+        boolean costs = ProjectLedgerVisibility.COST.contains(mask);
         var summary = new ManagerSummary(text(facts, "contractNetReceiptsCents"),
                 facts.get("contractId") == null ? null : text(facts, "receivableCents"),
                 payments ? text(facts, "payableOutstandingCents") : null,
-                ProjectLedgerVisibility.COST.contains(mask) ? text(facts, "confirmedCostCents") : null,
-                ProjectLedgerVisibility.PROFIT.contains(mask) ? text(facts, "grossProfitCents") : null);
-        PageResult<Row> entries = payments ? rows(post.orgId(), project, page, size, PAYMENT_ROWS, true)
+                costs ? text(facts, "confirmedCostCents") : null,
+                ProjectLedgerVisibility.PROFIT.contains(mask) ? text(facts, "grossProfitCents") : null,
+                payments ? text(facts, "companyNetPaidCents") : null);
+        boolean canReadBreakdown = switch (section) {
+            case "" -> false;
+            case "receipts", "receivables" -> true;
+            case "payments", "payables" -> payments;
+            case "costs" -> costs;
+            default -> throw new ServiceException(400,"未知的账目分类");
+        };
+        PageResult<Row> entries = section.isEmpty() && payments ? rows(post.orgId(), project, page, size, PAYMENT_ROWS, true)
                 : new PageResult<>(List.of(), 0L);
-        return new ManagerLedger(summary, entries, scope.name(), ProjectLedgerVisibility.sections(mask));
+        var breakdown = canReadBreakdown ? accounting.managerBreakdown(post.orgId(), project, page, size, section) : null;
+        return new ManagerLedger(summary, entries, scope.name(), ProjectLedgerVisibility.sections(mask), breakdown);
     }
 
     private static String text(Map<String, Object> facts, String key) {
