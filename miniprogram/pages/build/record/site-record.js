@@ -251,6 +251,7 @@ function begin(page, http, api, form, node, writeScope) {
   const key = writeScope || page.__siteContext || scope(page, http), entries = store(http);
   if (!key || page.__disposed || page.__inactive || entries.has(key) || !page.data.own ||
       !page.data.actions.some(action => action.action === 'site')) return;
+  if (!form.date || !String(form.note || '').trim()) return page.fail('请填写记录日期和记录事项');
   try { files(form); } catch (error) { return page.fail(error.message); }
   const ticket = {
     scope: key, projectId: String(page.id), nodeId: String(node?.id || page.data.node.id),

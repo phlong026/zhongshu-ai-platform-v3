@@ -1,5 +1,6 @@
+<import src="./record-fields.wxml"/>
 <block wx:if="{{view==='node'&&node}}">
- <view class="eng-section node-panel node-context">
+ <view wx:if="{{!siteEntry}}" class="eng-section node-panel node-context">
   <view class="node-line">
    <text class="node-context-name">{{nodeScreen==='summary'?p.name:node.name}}</text>
    <text wx:if="{{nodeScreen!=='summary'}}" class="eng-tag {{node.status==='已完成'?'node-done':''}}">{{node.status}}</text>
@@ -87,6 +88,10 @@
 
  <block wx:elif="{{nodeScreen==='site'}}">
   <block wx:if="{{siteEntry&&fields.length}}">
+   <view class="eng-section node-panel node-context">
+    <view class="eng-heading"><text>新增施工记录</text><button class="eng-link" bindtap="toggleSiteEntry" disabled="{{busy||siteSaveState}}">返回记录</button></view>
+    <text class="eng-muted">关联施工节点 · {{node.name}}</text>
+   </view>
    <template is="record-fields" data="{{layout:'node',fields:fields,form:form,fileNames:fileNames,demo:demo}}"/>
    <view class="page-actions record-actions node-actions">
     <button class="eng-primary primary-action" data-action="site" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" loading="{{busy}}" disabled="{{busy}}">保存现场记录</button>
@@ -121,7 +126,7 @@
   </view>
   <view wx:if="{{form.siteId}}" class="eng-section"><view class="eng-heading"><text>更正现场记录</text><button class="eng-link" bindtap="cancelCorrection">取消</button></view><view class="record-field"><text>现场情况</text><textarea value="{{form.siteNote}}" data-key="siteNote" bindinput="input" auto-height="{{true}}"/></view><view class="record-field"><text>现场凭据（不换可不选）</text><button class="eng-outline" data-key="siteFile" bindtap="upload">{{fileNames.siteFile||'选择凭据'}}</button><button wx:if="{{demo}}" class="eng-outline" data-sample-key="siteFile" bindtap="useSampleFile">使用本项目参考凭据</button><button wx:if="{{form.siteFile}}" class="eng-link" data-file="{{form.siteFile}}" bindtap="preview">预览现场凭据</button></view><view class="record-field"><text>更正原因</text><input value="{{form.siteReason}}" data-key="siteReason" bindinput="input"/></view><button class="eng-outline eng-submit" data-action="site-correct" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" disabled="{{busy}}">保存更正</button></view>
   <view wx:if="{{!siteEntry&&canAddSite}}" class="page-actions record-actions node-actions">
-   <button class="eng-primary" data-url="{{nodeRecordUrl+'&focus=record'}}" bindtap="go">新增施工记录</button>
+   <button class="eng-primary" bindtap="toggleSiteEntry">新增施工记录</button>
   </view>
  </block>
 
