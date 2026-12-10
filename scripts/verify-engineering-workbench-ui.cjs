@@ -49,6 +49,8 @@ async function setup(role = 'engineer', supportsFiling = true) {
     }
     if (url === '/platform/profile/mine') data = { nickname: '工程同事' };
     else if (url === '/platform/todos') data = { items: [], failedDomains: [], actionableCount: 0 };
+    else if (url === '/franchise/home') data = { metrics: {} };
+    else if (url === '/franchise/home/team/focus') data = { rows: [], total: 0, more: false };
     else if (url === '/franchise/engineering/projects') {
       const {page = 1, pageSize = 50} = options.data || {};
       data = projects.slice((page - 1) * pageSize, page * pageSize); projectRequests.push(options.data);
@@ -86,6 +88,13 @@ function workspaceBar() {
     setData(patch) { Object.assign(this.data, patch); } };
   bar.refresh();
   return index => bar.switchTab({currentTarget: {dataset: {index}}});
+}
+
+async function openFiling(h) {
+  const home = await h.open('/pages/build/home/index');
+  await (await home.$('.eng-create-entry')).tap();
+  await flush();
+  return h.runtime.currentPage();
 }
 
 test('工程列表停留时同步后台分派，离开页面或正在建档时暂停读取', async t => {
@@ -666,6 +675,11 @@ test('旧后端可浏览工程列表，缺少合同建档能力时不展示入�
   await current().openCreate();
   await current().submitCreateOnline();
   assert.deepEqual(h.writes, []);
+  const home = await h.open('/pages/build/home/index');
+  assert.equal(await home.$('.eng-create-entry'), null);
+  const direct = await h.open('/pages/build/projects/index?mode=filing');
+  assert.equal(await direct.$('.eng-create-form'), null);
+  assert.match(current().data.error, /无法按合同建档/);
 });
 
 test('合同查询在页面隐藏时失效，回来后沿用搜索词重新查询', async () => {
@@ -691,8 +705,7 @@ test('合同查询在页面隐藏时失效，回来后沿用搜索词重新查�
 
 test('合同未匹配保留原表单；不能通过独立或增项开关绕过正式合同', async () => {
   const h = await setup();
-  const page = await h.open('/pages/build/projects/index');
-  await (await page.$('.eng-create-entry')).tap();
+  const page = await openFiling(h);
   const form = current();
   form.setData({'createForm.name':'陈家乡墅','createForm.customer':'陈先生','createForm.city':'武汉','createForm.phone':'13900008157'});
   await form.submitCreateOnline();
@@ -712,9 +725,9 @@ test('合同未匹配保留原表单；不能通过独立或增项开关绕过�
 });
 
 test('合同核对复用原工程时沿用返回的大 ID，不把复用提示成新项目或重建付款计划',async()=>{
- const h=await setup(),page=await h.open('/pages/build/projects/index');
+ const h=await setup();
  h.filing({...rows[0],reused:true});
- await (await page.$('.eng-create-entry')).tap();
+ await openFiling(h);
  current().setData({'createForm.name':'林家乡墅','createForm.customer':'林先生','createForm.city':'泉州','createForm.phone':'13900008158'});
  await current().submitCreateOnline();await flush();
  assert.equal(current().route,'pages/build/record/index');assert.equal(current().id,rows[0].id);assert.equal(current().data.view,'overview');
@@ -791,9 +804,11 @@ test('微信原生传入的编码筛选参数会解码后匹配项目', async ()
   assert.doesNotThrow(()=>current().onLoad({filter:'%E0%A4%A'}));
 });
 
-test('项目空态不显示查看入口，多项目可展开、收起并搜索客户和城市，新增入口位于顶部', async () => {
+test('项目页直接展示搜索和列表，按合同建档从工程工作台打开并可取消返回', async () => {
   const h = await setup();
   let page = await h.open('/pages/build/projects/index');
+  assert.equal(await page.$('.eng-project-title'), null);
+  assert.equal(await page.$('.eng-create-entry'), null);
   assert.equal(current().data.visibleCards.length, 1);
   await (await page.$('.eng-project-more button')).tap();
   assert.equal(current().data.visibleCards.length, 3);
@@ -805,16 +820,19 @@ test('项目空态不显示查看入口，多项目可展开、收起并搜索�
   assert.equal(current().data.cards[0].id, rows[1].id);
   await (await page.$('.eng-search-input')).input('厦门');
   assert.equal(current().data.cards[0].id, rows[2].id);
-  await (await page.$('.eng-create-entry')).tap();
-  assert.ok(await page.$('.eng-create-form'));
-  assert.equal(await page.$('picker[range-key="name"]'),null,'不再新建没有独立应收依据的增项空壳');
-  assert.equal(await page.$('.eng-project-open'), null);
   h.projects([]);
   page = await h.open('/pages/build/projects/index');
   assert.equal(await page.$('.eng-project-open'), null);
   assert.equal(await page.$('.eng-project-more'), null);
   assert.equal(await page.$('button[bindtap="showProjects"]'), null);
-  assert.ok(await page.$('.eng-create-entry'));
+  assert.equal(await page.$('.eng-create-entry'), null);
+  page = await openFiling(h);
+  assert.ok(await page.$('.eng-create-form'));
+  assert.equal(await page.$('picker[range-key="name"]'),null,'不再新建没有独立应收依据的增项空壳');
+  assert.equal(await page.$('.eng-project-open'), null);
+  await (await page.$('[bindtap="cancelCreate"]')).tap();
+  await flush();
+  assert.equal(current().data.workspaceView, 'home');
   assert.deepEqual(h.writes, []);
 });
 
@@ -889,7 +907,8 @@ test('门店任职的地图权限投影为空，材料底栏和项目入口沿�
   const hub = await h.runtime.currentPage();
   assert.equal(current().data.view,'overview',JSON.stringify({route:hub.path,error:current().data.error}));
   assert.ok(current().data.hub,current().data.error);
-  await (await hub.$('button[data-url="'+current().data.hub.entries[1].url+'"]')).tap(); await flush();
+  const materialEntry=current().data.hub.entries.find(entry=>entry.key==='funds');
+  await (await hub.$('button[data-url="'+materialEntry.url+'"]')).tap(); await flush();
   assert.equal(current().data.view,'materials');
   const materials = await h.runtime.currentPage();
   const lineUrl = current().data.plans[0].lines[0].supplyDetailUrl;
@@ -917,6 +936,25 @@ test('老板工程总览的四卡跳转与统计口径一致', async () => {
     assert.equal(current().data.filter, filter);
   }
 });
+
+for (const role of ['boss', 'owner']) {
+  test(role + ' 的工程总览按服务端授权提供原合同建档', async () => {
+    const h = await setup(role);
+    const routes = ['/pages/admin/department/index?area=engineering', '/pages/admin/home/index'];
+    for (const route of routes) {
+      const overview = await h.open(route);
+      await (await overview.$('.eng-create-entry')).tap();
+      await flush();
+      assert.ok(await (await h.runtime.currentPage()).$('.eng-create-form'));
+    }
+    const business = await h.open('/pages/admin/department/index?area=business');
+    assert.equal(await business.$('.eng-create-entry'), null);
+    const blocked = await setup(role, false);
+    for (const route of routes) {
+      assert.equal(await (await blocked.open(route)).$('.eng-create-entry'), null);
+    }
+  });
+}
 
 test('工作台显示对应岗位的待办标题，积分卡异常态仍可重试', () => {
   const files = ['pages/build/home/index.wxml', 'pages/engineering/index.wxml', 'pages/business/index.wxml', 'pages/admin/home/index.wxml'];

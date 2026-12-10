@@ -68,7 +68,7 @@ async function main() {
   const closeoutAction = action => '.closeout-confirm[data-action="'+action+'"]';
 
   phase = '按原合同建档并进入开工页';
-  await runtime.callWxMethod('reLaunch',{url:'/pages/build/projects/index'});
+  await runtime.callWxMethod('reLaunch',{url:'/pages/build/home/index'});
   await tap('.eng-create-entry');
   phase = '选择原合同';
   await tap('[data-id="'+fixture.contractId+'"]');

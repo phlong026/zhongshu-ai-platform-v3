@@ -2,6 +2,7 @@ const navigate=options=>require('../../../utils/page-navigation').open(options.u
 const P=require('../../../utils/platform-engineering');
 const auth=require('../../../api/auth');
 const http=require('../../../api/http');
+const Job=require('../../../utils/organization');
 const PTPage=require('../../../utils/platform-todos-page');
 const scope=require('../workspace-scope');
 const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,403,1103000002].includes(Number(code)));
@@ -29,7 +30,7 @@ loadOnline(){
   http.get('/platform/profile/mine').then(profile=>{if(current()&&profile&&profile.nickname){this.homeProfileName=profile.nickname;this.setData({'eng.name':profile.nickname});}}).catch(e=>{
     if(current()&&denied(e)){this.clearWorkspaceAccess();this.setData({eng:emptyDesk(),homeError:e.message||e.msg||'当前工作身份无法查看'});}
   });
-  return P.api.projects.page().then(rows=>{
+  return P.api.projects.page().then(async rows=>{
     if(!current())return;
     const cards=P.listCards(rows);
     const recent=cards[0]||null;
@@ -41,6 +42,8 @@ loadOnline(){
         date:recent.actualStart||recent.date||'',progress:recent.progress>=0?recent.progress:null,
         progressKnown:recent.progress>=0,url:recent.url,overdue:0}:null
     }});
+    const canCreate=await this.checkContractFiling(Job.apiContext(auth.currentApiPost()));
+    if(current()&&this.data.workspaceView==='home')this.setData({canCreate});
   }).catch(e=>{
     if(!http.token()&&this.__workspaceScope===identity&&loadGen===this.loadGen&&!this.__disposed){this.syncWorkspaceScope();return;}
     if(!current())return;
@@ -50,5 +53,9 @@ loadOnline(){
   });
 },
 retryLoad(){this.loadOnline();},retryPlatformTodos(){PTPage.retry(this);},openPlatformTodo(e){PTPage.open(this,e);},
+openContractFiling(){
+  this.syncWorkspaceScope();
+  if(this.data.workspaceView==='home'&&this.data.canCreate)return navigate({url:'/pages/build/projects/index?mode=filing'});
+},
 openStat(e){const filter=e.detail&&e.detail.filter;if(!['全部','在建','待开工','待交付'].includes(filter))return;const url='/pages/build/projects/index'+(filter==='全部'?'':'?filter='+encodeURIComponent(filter));return this.openWorkspaceUrl(url)||navigate({url});},
  openEngineering(e){const d=e.currentTarget.dataset,urls={projects:'/pages/build/projects/index',prepare:'/pages/build/projects/index?destination=prepare',schedule:'/pages/build/projects/index?destination=schedule',materials:'/pages/build/projects/index?destination=materials',store:'/pages/account/index?view=selection',todos:'/pages/build/projects/index?mode=tasks'};const url=d.url||urls[d.action]||(d.filter?'/pages/build/projects/index?filter='+encodeURIComponent(d.filter):'');if(url&&!this.openWorkspaceUrl(url))navigate({url});}};

@@ -1,47 +1,61 @@
 <block wx:if="{{view==='overview'&&hub}}">
-  <view class="eng-section record-project-header">
+  <view class="hub-identity">
     <view class="record-title-row"><text class="eng-name">{{p.name}}</text><text class="eng-tag">{{stageText}}</text></view>
     <text wx:if="{{p.city||p.area||p.floors}}" class="eng-muted">{{p.city}}{{p.area?(p.city?' · ':'')+p.area+'㎡':''}}{{p.floors?(p.city||p.area?' · ':'')+p.floors+' 层':''}}</text>
-    <text wx:if="{{p.manager}}" class="eng-muted hub-manager">项目负责人 {{p.manager}}</text>
-    <block wx:if="{{!hub.start}}">
-      <view class="hub-current"><text>{{hub.heading}}</text></view>
-      <text wx:if="{{p.actualStart}}" class="eng-muted">实际开工 {{p.actualStart.date}}</text>
-      <button wx:if="{{hub.action}}" class="{{hub.archived?'eng-outline':'eng-primary'}} hub-action" data-url="{{hub.action.url}}" bindtap="go">{{hub.action.title}}</button>
+    <text wx:if="{{p.manager}}" class="eng-muted">项目负责人 {{p.manager}}</text>
+  </view>
+  <view class="eng-section hub-current">
+    <block wx:if="{{hub.start}}">
+      <text class="hub-context">开工待办</text>
+      <text class="hub-heading">{{hub.heading}}</text>
+      <button class="hub-task" data-url="{{hub.start.scheduleUrl}}" bindtap="go">
+        <text class="hub-task-label">计划开工日</text>
+        <text class="hub-task-status">{{hub.start.date}}</text>
+        <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit" aria-hidden="{{true}}"/>
+      </button>
+      <button class="hub-task" data-url="{{hub.start.paymentUrl}}" bindtap="go">
+        <text class="hub-task-label">开工款</text>
+        <text class="hub-task-status">{{hub.start.payment}}</text>
+        <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit" aria-hidden="{{true}}"/>
+      </button>
     </block>
-    <view wx:if="{{hub.delayReminder}}" class="summary-alert">
-      <text>{{hub.delayReminder.text}}</text>
-      <button class="eng-link hub-delay-link" data-url="{{hub.delayReminder.url}}" bindtap="go">{{hub.delayReminder.label}}</button>
-    </view>
-  </view>
-  <view wx:if="{{hub.start}}" class="eng-section hub-start">
-    <view class="eng-heading"><text>开工待办</text></view>
-    <button class="hub-task" data-url="{{hub.start.scheduleUrl}}" bindtap="go">
-      <text class="hub-task-label">计划开工日</text>
-      <text class="hub-task-status">{{hub.start.date}}</text>
-      <image class="hub-arrow" src="/assets/creation-chevron-muted.png"/>
+    <block wx:else>
+      <text wx:if="{{hub.showCurrent}}" class="hub-context">当前节点</text>
+      <text class="hub-heading">{{hub.heading}}</text>
+      <text wx:if="{{p.actualStart}}" class="eng-muted hub-start-date">实际开工 {{p.actualStart.date}}</text>
+    </block>
+    <button wx:if="{{hub.action}}" class="{{hub.archived||hub.start&&!own?'eng-outline':'eng-primary'}} hub-action" data-url="{{hub.action.url}}" bindtap="go">
+      <image wx:if="{{hub.action.title==='记现场'}}" class="hub-action-icon" src="/pages/build/assets/site-camera.png" mode="aspectFit" aria-hidden="{{true}}"/>
+      <text>{{hub.action.title}}</text>
     </button>
-    <button class="hub-task" data-url="{{hub.start.paymentUrl}}" bindtap="go">
-      <text class="hub-task-label">开工款</text>
-      <text class="hub-task-status">{{hub.start.payment}}</text>
-      <image class="hub-arrow" src="/assets/creation-chevron-muted.png"/>
+    <button wx:if="{{hub.delayReminder}}" class="hub-delay-link" data-url="{{hub.delayReminder.url}}" bindtap="go"
+      aria-label="{{hub.delayReminder.text+'，'+hub.delayReminder.label+'：'+hub.delayReminder.nodeName}}">
+      <image class="hub-icon" src="/pages/build/assets/delay-warning.png" mode="aspectFit" aria-hidden="{{true}}"/>
+      <view class="hub-caption">
+        <text>{{hub.delayReminder.text}}</text>
+        <text wx:if="{{hub.delayReminder.showNode}}" class="hub-delay-node">{{hub.delayReminder.nodeName}}</text>
+      </view>
+      <text class="hub-delay-action">{{hub.delayReminder.label}}</text>
+      <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit" aria-hidden="{{true}}"/>
     </button>
-    <text wx:if="{{hub.start.needsReconfirm}}" class="eng-muted">{{hub.heading}}</text>
-    <button class="{{own?'eng-primary':'eng-outline'}} hub-action" data-url="{{hub.action.url}}" bindtap="go">{{hub.action.title}}</button>
   </view>
-  <view class="hub-entries">
-    <view wx:for="{{hub.entries}}" wx:key="key" class="hub-module">
-      <button class="hub-entry" data-url="{{item.url}}" bindtap="go">
-        <image class="hub-icon" src="{{item.icon}}" mode="aspectFit"/>
-        <view class="hub-caption">
-          <text>{{item.label}}</text><text class="hub-entry-note">{{item.note}}</text>
-        </view>
-        <text wx:if="{{item.key==='progress'}}" class="hub-progress">已完成 {{paceDone}} / {{paceTotal}} 个节点</text>
-        <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
-      </button>
-      <button wx:if="{{item.key==='funds'&&projectLedgerUrl}}" class="hub-ledger" bindtap="openProjectLedger">
-        <view class="hub-caption"><text>项目账本</text><text class="hub-entry-note">收支明细与流水</text></view>
-        <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
-      </button>
+  <button class="hub-progress-card" data-url="{{hub.progressUrl}}" bindtap="go">
+    <view class="hub-progress-row">
+      <image class="hub-icon" src="/pages/engineering/assets/calendar.png" mode="aspectFit" aria-hidden="{{true}}"/>
+      <view class="hub-caption">
+        <text>施工进度与现场</text>
+        <text class="hub-progress-count">已完成 {{hub.progress.done}} / {{hub.progress.total}} 个节点</text>
+      </view>
+      <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit" aria-hidden="{{true}}"/>
     </view>
+    <view class="eng-progress hub-progress-track" aria-hidden="{{true}}"><view style="width:{{hub.progress.percent}}%"></view></view>
+  </button>
+  <view class="hub-entries {{hub.entries.length===3?'hub-entries-compact':''}}">
+    <button wx:for="{{hub.entries}}" wx:key="key" class="hub-entry"
+      data-key="{{item.key}}" data-url="{{item.url}}" bindtap="{{item.key==='ledger'?'openProjectLedger':'go'}}">
+      <image class="hub-icon" src="{{item.icon}}" mode="aspectFit" aria-hidden="{{true}}"/>
+      <text class="hub-caption">{{item.label}}</text>
+      <image class="hub-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit" aria-hidden="{{true}}"/>
+    </button>
   </view>
 </block>

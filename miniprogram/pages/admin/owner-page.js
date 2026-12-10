@@ -4,6 +4,7 @@ const OwnerHome = require('../../utils/platform-owner-home');
 const Home = require('../../utils/home-metrics');
 const http = require('../../api/http');
 const apiScope = require('../../utils/api-scope');
+const Filing = require('./contract-filing');
 const { routeValue } = require('../../utils/view-container');
 const denied = error => error && (error.postInvalid || [error.code, error.status, error.statusCode].some(value => [401, 403, 1103000002].includes(Number(value))));
 // 切生产收口：owner-model/owner-home/owner-business/owner-performance/owner-settings/model（本地账簿链）引用已下线
@@ -23,6 +24,7 @@ module.exports = function(kind) {
     retryPlatformTodos(){ require('../../utils/platform-todos-page').refresh(this, true, require('../../utils/owner-todo-view').load); },
     retryHome(){ this.ownerAccessError = ''; this.refresh(true); this.loadOwnerProfile(true); },
     openHomeProjects(e){ if (this.ownerProjectsError) return this.retryHome(); return this.go(e); },
+    openContractFiling(){ if (this.data.canCreate && this.ownerHomeScope === apiScope()) require('../../utils/page-navigation').open(Filing.url); },
     openPlatformTodo(e){ require('../../utils/platform-todos-page').open(this, e); },
     openOwnerTodoList(e) {
       wx.navigateTo({ url:'/pages/admin/todos/index'+(e.detail?.decisions ? '?decisions=1' : '') });
@@ -46,7 +48,7 @@ module.exports = function(kind) {
       this.platDegraded = false; this.platOperatingDegraded = false;
       const todoGeneration = this.__ptLoadGen || 0;
       require('../../utils/platform-todos-page').init(this); this.__ptLoadGen = todoGeneration + 1;
-      this.setData({desk:null, rows:[], record:null, operating:null, homeFinanceTab:'operating', expandedBusiness:'', expandedEngineering:'', expandedPerson:''});
+      this.setData({desk:null, rows:[], record:null, operating:null, canCreate:false, homeFinanceTab:'operating', expandedBusiness:'', expandedEngineering:'', expandedPerson:''});
       this.updateOwnerFeedback();
     },
     syncOwnerScope() {
@@ -83,6 +85,7 @@ module.exports = function(kind) {
       if (!force && this.__ownerHomeFlight) return this.__ownerHomeFlight.promise;
       const flight = this.__ownerHomeFlight = {scope};
       const stale = () => !this.ownerReadCurrent('__ownerHomeFlight', flight);
+      this.setData({canCreate:false});
       if (this.ownerProjectsStatus !== 'ready') this.ownerProjectsStatus = 'loading';
       this.ownerBusinessError = ''; this.ownerProjectsError = ''; this.ownerAccessError = '';
       const failed = error => {
@@ -93,13 +96,17 @@ module.exports = function(kind) {
         this.refreshPlatView();
       };
       // 重点项目是当前在办工程，沿用工程页排序，不随首页经营指标换月。
-      flight.promise = Home.teamFocus('engineering', Home.currentPeriod()).then(result => {
+      const projects = Home.teamFocus('engineering', Home.currentPeriod()).then(result => {
         if (stale()) return;
         if (!Array.isArray(result?.rows)) throw new Error('重点项目返回无效');
         this.ownerProjectsStatus = 'ready'; this.ownerProjects = result.rows;
         this.ownerProjectsLastSuccess = new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
         this.refreshPlatView();
-      }).catch(failed).finally(() => this.finishOwnerRead('__ownerHomeFlight', flight));
+      }).catch(failed);
+      const filing = Filing.available().then(canCreate => {
+        if (!stale()) this.setData({canCreate});
+      }).catch(failed);
+      flight.promise = Promise.all([projects, filing]).finally(() => this.finishOwnerRead('__ownerHomeFlight', flight));
       this.refreshPlatView();
       return flight.promise;
     },

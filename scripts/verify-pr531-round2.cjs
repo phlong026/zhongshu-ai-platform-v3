@@ -456,7 +456,7 @@ test('共用应付的不同投影分摊累计，跨项目投影不并入',()=>{
   assert.deepEqual([summary.payableCents,summary.paidCents,summary.remainingAmountCents],[100000,20000,80000]);
 });
 
-test('项目款项与材料互相保留筛选，无节点不加空 ID',async()=>{
+test('从项目款项进入材料并返回时保留筛选，无节点不加空 ID',async()=>{
   const state=await fixture({postId:'91',userId:'7',orgId:'19',orgType:'store',roleCode:'engineer',
     permissions:['franchise:engineering:query','franchise:engineering:write']});
   state.detail={...state.detail,nodes:[]};
@@ -472,7 +472,10 @@ test('项目款项与材料互相保留筛选，无节点不加空 ID',async()=>
   assert.equal(materials.data.view,'materials');
   assert.equal(materials.data.routeNotice,'');
   assert.equal(materials.data.canAddMaterial,false);
-  await tapUrl(state,materials.data.links[3].url);
+  const screen=await state.runtime.currentPage();
+  assert.equal(await screen.$('.material-payment-link'),null);
+  await state.runtime.callWxMethod('navigateBack',{delta:1});
+  await flush();
   const returned=getCurrentPages().at(-1);
   assert.equal(returned.data.view,'payments');
   assert.equal(returned.data.links[2].url,materialUrl);
