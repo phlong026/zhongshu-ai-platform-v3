@@ -216,7 +216,10 @@ test('现有项目账本接入核算入口，切到公司账时清除项目核�
   assert.equal(page.data.bookAccounting.profitText, '30,000.00'); assert.equal(page.data.bookAccountingUrl, pagePath + '?projectId=' + project);
   const file = path.join(root, 'pages/admin/finance-desk/index.wxml');
   const rendered = allText(render(file, { ...page.data, view: 'book', platformApiMode: true, ready: true }));
-  assert.match(rendered, /项目成本/);
+  assert.match(rendered, /项目核算/);
+  assert.match(rendered, /成本待核实/);
+  assert.match(rendered, /已确认成本\s*¥70,000\.00/);
+  assert.doesNotMatch(rendered, /¥\s*30,000\.00/);
   env.handler = route => route.endsWith('/ledger') ? { summary: {}, entries: [], scope: 'company' } : route.endsWith('/books') ? [] : undefined;
   page.options.bookScope = 'company'; await page.loadBookLedger(); assert.equal(page.data.bookAccounting, null); assert.equal(page.data.bookAccountingUrl, '');
 });
