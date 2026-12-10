@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const path = require('node:path');
+const { render } = require('./role-page-runtime.cjs');
 
 const storage = new Map();
 const definitions = new Map();
@@ -217,6 +218,18 @@ for (const [role, label] of roles) {
     assert.ok(requests.some(request => request.url.endsWith('/platform/profile/mine')));
   });
 }
+
+test('财务我的复用个人页样式，工作台视图仍应用财务样式', () => {
+  const template = path.join(__dirname, '../miniprogram/pages/admin/finance-desk/index.wxml');
+  const profile = render(template, { view: 'profile', ready: true, loggedIn: true }).find(node => node.tag === 'view');
+  const profileView = profile.children.find(node => node.tag === 'block');
+  assert.ok(profileView.children.some(node => node.attrs?.class?.includes('profile-page')));
+  assert.doesNotMatch(profile.attrs.class, /\bfin-page\b/);
+
+  const desk = render(template, { view: 'desk', ready: true, desk: { tasks: [], shortcuts: [], focus: [] } })
+    .find(node => node.tag === 'view');
+  assert.match(desk.attrs.class, /\bfin-page\b/);
+});
 
 for (const role of ['boss', 'owner', 'sales', null]) {
   for (const route of ['/pages/admin/profile/index', '/pages/account/sales/index']) {

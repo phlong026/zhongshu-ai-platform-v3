@@ -397,6 +397,6 @@ test('同一工程的老板看成本毛利，财务看未挂应付和剩余待�
    summary:{received_cents:0,paid_cents:0,refunded_cents:0,expense_refunded_cents:0,committed_cents:30000},
    entries:[],book:{name:'甲工程'},accounting:fixture,reimbursementIds:[]}));
  assert.match(finance.text(),/未挂应付\s*¥\s*180\.00\s*剩余待付\s*¥\s*410\.00/);
- for (const label of ['工程收款','项目费用','应付与付款','项目成本','登记费用']) assert.ok(finance.text().includes(label));
+ for (const label of ['合同回款','项目费用','应付与付款','项目核算','登记费用']) assert.ok(finance.text().includes(label));
  assert.ok(!finance.text().includes('负责人查看权限'));
 });

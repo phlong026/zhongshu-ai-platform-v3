@@ -18,7 +18,7 @@ const managerLedgerHeadings = {
 };
 const managerLedgerGrants = { payments: 'payments', payables: 'payments', costs: 'cost' };
 const ledgerCategories = { LABOR: '人工', TRAVEL: '差旅', OTHER: '其他' };
-const ledgerLabels = { PAYABLE: '应付', CONFIRMED_ENGINEERING_COST: '已确认工程费用（未挂应付）', PAYMENT: '付款',
+const ledgerLabels = { PAYABLE: '应付', ALLOCATED_COST: '分入费用', CONFIRMED_ENGINEERING_COST: '已确认工程费用（未挂应付）', PAYMENT: '付款',
   ADVANCE: '员工垫付', RECEIPT: '收款', REFUND: '客户退款', EXPENSE_REFUND: '支出退回公司',
   EMPLOYEE_REFUND: '垫付退回员工', RECEIVABLE: '合同应收', PENDING_RECEIPT: '待核实收款' };
 const ledgerNames = { FULL: '设计费', FIRST: '设计首款', TAIL: '设计尾款', engineering: '材料采购', engineering_expense: '工程费用' };

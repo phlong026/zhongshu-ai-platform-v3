@@ -1,6 +1,6 @@
-const V=require('./finance-workbench-view');
-const {day}=require('./finance-date');
-const PF=require('./platform-finance');
+const V=require('../../../utils/finance-workbench-view');
+const {day}=require('../../../utils/finance-date');
+const PF=require('../../../utils/platform-finance');
 const stageName=s=>({SIGN_AFTER:'签约款',BASE_DONE:'基础完成款',CAP_DONE:'封顶款',tail:'交付尾款',performance:'项目回款提成',FULL:'设计费',FIRST:'设计首款',TAIL:'设计尾款',engineering:'材料采购',engineering_expense:'工程费用'}[s]||s||'其他费用');
 const scopeOf=r=>r.projectId||r.project_id?'project:'+String(r.projectId||r.project_id):r.bookId||r.book_id?'book:'+String(r.bookId||r.book_id):'company';
 function context(row,books,stages=[]){
@@ -17,6 +17,7 @@ function payableRows(facts,books,stages){return PF.payableProgress(facts.payable
  label:(q.name||stageName(q.stage))+' · '+(q.recipient||'')+' · 待付 ¥'+V.money(q.remainingCents),
  canAdjust:!['design','reimbursement'].includes(q.sourceType),allowEmployee:q.sourceType==='design',date:day(q.businessDate||q.dueDate)
 }));}
+const { isFundMovement } = PF;
 function cashRows(facts,books,stages,role){
  const qs=new Map((facts.payables||[]).map(q=>[String(q.id),q]));
  const rs=new Map((facts.receipts||[]).map(r=>[String(r.id),r]));
@@ -33,8 +34,8 @@ function cashRows(facts,books,stages,role){
    counterparty:q.recipient||q.counterparty||'',source_type:q.sourceType,
    sourceLabel:q.category||(q.stage?stageName(q.stage):q.sourceType==='business'?'合同回款':type==='RECEIPT'?'其他收款':refundDir==='client'?'客户退款':'其他费用'),
    account_name:raw.accountName||'',transaction_no:raw.transactionNo||'',voucher_file_id:raw.voucherFileId,statusText:receiptRefund||'已登记',funding_type:raw.fundingType||'COMPANY',
-   canRefund:['receipt','payment'].includes(sourceKind)&&Number(raw.amountCents)>returned,refundableCents:Math.max(0,Number(raw.amountCents)-returned),
-   canRevise:sourceKind==='receipt'&&['finance','finance-lead'].includes(role)&&['manual','business'].includes(q.sourceType),canVoid:PF.canVoidPayment(role,sourceKind,raw.status),canCorrect:sourceKind==='refund'&&role==='finance-lead',category:type==='RECEIPT'?'收款':type==='PAYMENT'?'付款':refundDir==='expense'?'支出退回':'退款'});
+   fundMovement:isFundMovement(q),canRefund:!isFundMovement(q)&&['receipt','payment'].includes(sourceKind)&&Number(raw.amountCents)>returned,refundableCents:Math.max(0,Number(raw.amountCents)-returned),
+   canRevise:!isFundMovement(q)&&sourceKind==='receipt'&&['finance','finance-lead'].includes(role)&&['manual','business'].includes(q.sourceType),canVoid:!isFundMovement(q)&&PF.canVoidPayment(role,sourceKind,raw.status),canCorrect:sourceKind==='refund'&&role==='finance-lead',category:type==='RECEIPT'?'收款':type==='PAYMENT'?'付款':refundDir==='expense'?'支出退回':'退款'});
  };
  for(const r of facts.receipts||[])if(r.status==='已登记')add(r,'RECEIPT','receipt',r.receivedDate,'+',r.name||'收款',r);
  for(const p of facts.payments||[])if(p.status==='已核实'&&p.fundingType!=='EMPLOYEE'){
@@ -51,7 +52,7 @@ function filterCash(rows,{month='',keyword='',direction='all',scope=''}={}){cons
 function refundOptions(sources,cashRows,sourceKind) {
  const byId=new Map(cashRows.filter(row=>row.sourceKind===sourceKind).map(row=>[row.id,row]));
  const labels=new Map(),suffixes=new Map();
- const options=sources.filter(source=>source.refundableCents>0).map(source=>{
+ const options=sources.filter(source=>source.refundableCents>0&&!isFundMovement(source)&&!byId.get(String(source.id))?.fundMovement).map(source=>{
   const row=byId.get(String(source.id));
   const label=row?[row.projectName,row.name,'可退 ¥'+V.money(source.refundableCents)].join(' · '):source.label;
   const transaction=String(row?.transaction_no||source.transactionNo||'').trim();
@@ -70,4 +71,4 @@ function refundOptions(sources,cashRows,sourceKind) {
   return {...source,label,referenceLabel:transaction?'原流水号':'原单号',reference:transaction||String(source.id)};
  });
 }
-module.exports={stageName,scopeOf,context,payableRows,cashRows,filterCash,refundOptions};
+module.exports={isFundMovement,stageName,scopeOf,context,payableRows,cashRows,filterCash,refundOptions};

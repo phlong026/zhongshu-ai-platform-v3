@@ -3,6 +3,7 @@ const pending = new Map();
 const kinds = {
   payment: { label: '付款', source: 'payableId', result: 'paymentId', call: 'registerPayment', path: 'payments' },
   'payroll-payment': { label: '薪酬付款', source: 'payrollRecordId', result: 'id' },
+  'fund-movement': { label: '资金往来', source: 'kind', result: 'id', path: 'workbench/fund-movements' },
   'workbench-entry': { label: '收支', result: 'id', path: 'workbench/entries' },
   'stage-collection': { label: '合同收款', source: 'stageId', result: 'receiptId' },
   'receipt-correction': { label: '收款更正', source: 'receiptId', result: 'receiptId', call: 'correctContractReceipt' },
@@ -11,6 +12,7 @@ const kinds = {
 };
 const kind = entry => kinds[entry.type || 'payment']; // Existing saved payments have no type.
 const payroll = entry => entry.type === 'payroll-payment';
+const fund = entry => entry.type === 'fund-movement';
 const workbench = entry => entry.type === 'workbench-entry';
 const stageCollection = entry => entry.type === 'stage-collection';
 const workbenchForm = entry => payroll(entry) || workbench(entry) || stageCollection(entry);
@@ -46,6 +48,7 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
     page.registerIdem = null;
     page.setData({ registerType: '', registerForm: {}, registerBusy: false, paymentPending: false,
       paymentRetry: false, registerError: '', paymentNotice: kind(entry).label + '已登记，单号 ' + id });
+    if (fund(entry)) page.setData({ ledgerFundsForm: null });
     if (workbenchForm(entry)) page.setData({ wbForm: null, wbError: '', expenseReview: null });
     if (entry.type === 'receipt-correction') page.setData({ revisionForm: null, revisionBusy: false });
     page.financeEntrySaved?.(workbench(entry) ? entry.body.type : stageCollection(entry) ? 'receipt' : payroll(entry) ? 'expense' : entry.type || 'payment', entry.form, result);
@@ -53,7 +56,7 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
     page.loadWorkbench?.();
     page.loadDesignFees?.();
     page.refreshFinanceTasks?.();
-    if ((workbench(entry) || stageCollection(entry) || entry.type === 'receipt-correction') && page.data.view === 'book') page.loadBookLedger?.();
+    if ((fund(entry) || workbench(entry) || stageCollection(entry) || entry.type === 'receipt-correction') && page.data.view === 'book') page.loadBookLedger?.();
     return true;
   };
   const reject = (key, entry) => {
@@ -73,7 +76,7 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
     entry.notice = kind(entry).label + '请求已发送，正在确认登记结果';
     const { payrollRecordId, stageId, ...payment } = entry.body;
     const dispatch = payroll(entry) || stageCollection(entry) ? http.post(path(entry), payment, { 'Idempotency-Key': entry.idem })
-      : workbench(entry) ? http.post(path(entry), entry.body, { 'Idempotency-Key': entry.idem }) : api[kind(entry).call](entry.body, entry.idem);
+      : workbench(entry) || fund(entry) ? http.post(path(entry), entry.body, { 'Idempotency-Key': entry.idem }) : api[kind(entry).call](entry.body, entry.idem);
     entry.flight = dispatch.then(result => {
       entry.result = result;
     }, err => {
@@ -145,9 +148,9 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
   page.dispatchPreparedPayment = (body, idem, form, type = 'payment') => {
     const key = scope();
     if (pending.has(key) || wx.getStorageSync?.(key)?.idem) return page.resumePayment();
-    const { amount, name, payableIdLabel, receiptIdLabel, paymentIdLabel, reimbursement, fundingType, scope: book, scopeLabel } = form;
+    const { amount, name, payableIdLabel, receiptIdLabel, paymentIdLabel, reimbursement, fundingType, initialPayment, scope: book, scopeLabel } = form;
     const saved = { type, body: JSON.parse(JSON.stringify(body)), idem,
-      form: { amount, name, payableIdLabel, receiptIdLabel, paymentIdLabel, reimbursement, fundingType, scope: book, scopeLabel } };
+      form: { amount, name, payableIdLabel, receiptIdLabel, paymentIdLabel, reimbursement, fundingType, initialPayment, scope: book, scopeLabel } };
     wx.setStorageSync?.(key, saved);
     const entry = { ...saved, page };
     pending.set(key, entry);

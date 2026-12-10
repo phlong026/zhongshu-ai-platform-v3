@@ -3,6 +3,7 @@ Component({
     rows: { type: Array, value: [] },
     scope: { type: String, value: '' },
     ownerMode:{type:Boolean,value:false},
+    financeMode:{type:Boolean,value:false},
     appearance:{type:String,value:''},title:{type:String,value:'今日待办'}
   },
   data: { visibleRows: [], expanded: false, total: 0, remaining: 0 },
