@@ -131,11 +131,22 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       SELECT ?::bigint+n,?,'manual','后续收款',100,?,?,'其他收款' FROM generate_series(1,501) n
       """,com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),post.orgId(),post.userId(),date);
   assertThat(workbench.ledger(post.orgId(),"company",month)).containsEntry("truncated",true);
-  assertThat(allocations.candidates(post.orgId(),month,1,1)).containsEntry("hasMore",true);
+  var page1=allocations.candidates(post.orgId(),month,1,1);
+  assertThat(page1).containsEntry("hasMore",true);
   var last=allocations.candidates(post.orgId(),month,2,1);
-  assertThat(last).containsEntry("hasMore",false);
+  assertThat(last).containsEntry("hasMore",false).containsEntry("revision",page1.get("revision"));
   assertThat(last.get("list").toString()).contains("id="+first);
   assertThat(allocations.candidates(fixture.store().orgId(),month,1,30).get("list")).isEqualTo(List.of());
+  workbench.register(post,"new-crane",new FinWorkbenchService.EntryCommand(
+      "company","payable","新费用","其他费用",20000,date,"新车队",null,null,null));
+  var added=allocations.candidates(post.orgId(),month,1,1);
+  assertThat(added.get("revision")).isNotEqualTo(page1.get("revision"));
+  var addedLast=allocations.candidates(post.orgId(),month,3,1);
+  jdbc.update("UPDATE fr_fin_payable SET stage=? WHERE company_id=? AND id=?", "月初吊车名称更正",post.orgId(),first);
+  var edited=allocations.candidates(post.orgId(),month,1,1);
+  assertThat(edited.get("list")).isEqualTo(added.get("list"));
+  assertThat(edited.get("revision")).isNotEqualTo(added.get("revision"));
+  assertThat(allocations.candidates(post.orgId(),month,3,1).get("list")).isNotEqualTo(addedLast.get("list"));
  }
 
  @Test void depositAdvanceShareholderLoanAndTransferTrackBalancesWithoutExpenses(){
