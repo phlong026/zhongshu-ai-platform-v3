@@ -6,6 +6,7 @@ import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DateTimeException;
@@ -53,7 +54,8 @@ public class FinCostAllocationService {
     }
     public record Save(long expectedVersion, long expectedSourceCents, String reason, List<Share> shares) {}
 
-    /** 按原单日期和编号倒序翻页，穿过同日的多张费用单也不重复。 */
+    /** 按原单日期和编号倒序翻页；来源与版本使用同一读快照。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> candidates(long company, String month, int pageNo, int pageSize) {
         if (pageNo < 1 || pageSize < 1 || pageSize > 100) throw exception(REFERENCE_INVALID_FIN);
         YearMonth period;
@@ -63,13 +65,20 @@ public class FinCostAllocationService {
         } catch (DateTimeException e) {
             throw exception(RECONCILIATION_MONTH_INVALID);
         }
+        var first = period.atDay(1);
+        var next = period.plusMonths(1).atDay(1);
+        String dated = ELIGIBLE_SOURCE + " AND total_cents>0 AND business_date>=? AND business_date<?\n";
+        String revision = jdbc.queryForObject("""
+            SELECT md5(COALESCE(string_agg(md5(jsonb_build_array(id,stage,business_date,total_cents)::text),
+                                            '' ORDER BY id),''))
+            """ + dated, String.class, company, first, next);
         var rows = jdbc.queryForList("""
             SELECT id::text, stage AS name, business_date AS date, total_cents AS amount_cents
-            """ + ELIGIBLE_SOURCE + """
-              AND total_cents>0 AND business_date>=? AND business_date<?
-            ORDER BY business_date DESC, fr_fin_payable.id DESC LIMIT ? OFFSET ?
-            """, company, period.atDay(1), period.plusMonths(1).atDay(1), pageSize+1, (long)(pageNo-1)*pageSize);
-        return Map.of("list", rows.subList(0, Math.min(rows.size(), pageSize)), "hasMore", rows.size()>pageSize);
+            """ + dated + """
+             ORDER BY business_date DESC, fr_fin_payable.id DESC LIMIT ? OFFSET ?
+            """, company, first, next, pageSize+1, (long)(pageNo-1)*pageSize);
+        return Map.of("list", rows.subList(0, Math.min(rows.size(), pageSize)), "hasMore", rows.size()>pageSize,
+                "revision", revision);
     }
 
     @Transactional(readOnly = true)
