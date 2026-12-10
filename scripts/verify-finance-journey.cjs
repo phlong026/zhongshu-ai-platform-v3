@@ -859,3 +859,24 @@ test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.L
   assert.equal(data.funds.entries.filter(row=>row.kind==='TRANSFER').length,1);
   console.log('Paired backend '+data.backendSha);
 });
+
+test('原生支出表单只在配对后端声明支持时发送首付金额，并保留原应付总额', async () => {
+  const h=expenseHarness();
+  const sent=[];
+  h.http.post=async (url,body)=>{
+    if (url.endsWith('/entries/candidates')) return {candidates:[]};
+    if (url.endsWith('/entries')) { sent.push({...body}); return {id:'12345'}; }
+    throw Error(url);
+  };
+  h.page.setData({ledgerSpendStatus:'partial','wbForm.initialPayment':'500'});
+  await h.page.submitLedgerExpense();
+  assert.equal(sent.length,0);
+  assert.match(h.page.data.wbError,/后端版本/);
+  h.page.setData({bookResult:{ledgerBusinessVersion:1}});
+  await h.page.submitLedgerExpense();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].type,'expense');
+  assert.equal(sent[0].amountCents,600000);
+  assert.equal(sent[0].initialPaymentCents,50000);
+  assert.equal(h.page.data.journeyResult.amount,'500.00');
+});
