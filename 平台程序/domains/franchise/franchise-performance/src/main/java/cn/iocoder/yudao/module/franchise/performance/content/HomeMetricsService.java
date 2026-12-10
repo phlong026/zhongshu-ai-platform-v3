@@ -79,7 +79,7 @@ public class HomeMetricsService {
         String select=customersOnly
                 ? "SELECT id,title,subtitle,date,contract_amount AS amount,source_type,source_id,customer_id,project_id"
                 : "SELECT *";
-        String q=select+" FROM cash WHERE kind='"+kind+"' AND "+month("date");
+        String q=select+" FROM external_cash WHERE kind='"+kind+"' AND "+month("date");
         if(customersOnly) q+=" AND contract_amount<>0 AND customer_id IN (SELECT id::text FROM customers)";
         return q;
     }
@@ -165,7 +165,7 @@ public class HomeMetricsService {
             add(m,"paid","已登记付款","元",true,"公司资金已核实付款；员工垫付不计，报销实际付出计一次。",cash("PAYMENT",false));
             add(m,"clientRefund","客户退款","元",true,"本月有效的已核实客户退款。", "SELECT id,title,subtitle,date,-amount amount,source_type,source_id,customer_id,project_id FROM ("+cash("REFUND",false)+") f");
             add(m,"expenseRefund","支出退回","元",true,"本月已核实退回公司账户的支出款。",cash("EXPENSE_REFUND",false));
-            add(m,"net","收支净额","元",true,"已登记收款 + 支出退回 − 已登记付款 − 客户退款；不是利润或银行余额。","SELECT id,title,subtitle,date,CASE WHEN kind='PAYMENT' THEN -amount ELSE amount END amount,source_type,source_id,customer_id,project_id FROM cash WHERE "+month("date"));
+            add(m,"net","收支净额","元",true,"已登记收款 + 支出退回 − 已登记付款 − 客户退款；不是利润或银行余额。","SELECT id,title,subtitle,date,CASE WHEN kind='PAYMENT' THEN -amount ELSE amount END amount,source_type,source_id,customer_id,project_id FROM external_cash WHERE "+month("date"));
             add(m,"receivable","待收余额","元",false,"有效施工合同分期及未迁移项目工程约定，减财务确认净实收；旧工程无到期日时只计入待收余额，不计入到期待收。","SELECT * FROM debts WHERE amount>0");
             add(m,"dueReceipt","到期待收","元",false,"约定到期日不晚于今天的施工合同待收款，包含逾期款。","SELECT * FROM debts WHERE amount>0 AND date<=(SELECT today FROM cfg)");
             add(m,"undatedReceipt","待收无到期日","元",false,"未登记财务到期日的待收期次，包含有工程节点提示的款项。","SELECT * FROM debts WHERE amount>0 AND date IS NULL");
@@ -267,6 +267,11 @@ public class HomeMetricsService {
           FROM valid_refunds f LEFT JOIN contract_refund_claims fa ON fa.company_id=f.company_id AND fa.refund_id=f.id
           LEFT JOIN contract_receipt_claims a ON a.company_id=f.company_id AND a.receipt_id=f.receipt_id
           LEFT JOIN receipts r ON r.id=f.receipt_id AND r.company_id=f.company_id LEFT JOIN fr_fin_payment m ON m.id=f.payment_id AND m.company_id=f.company_id LEFT JOIN fr_fin_payable q ON q.id=m.payable_id AND q.company_id=m.company_id LEFT JOIN fr_eng_project p ON p.id=r.project_id AND p.company_id=r.company_id WHERE f.refund_direction='client' OR f.funding_type='COMPANY'
+        ),
+        external_cash AS (
+          SELECT c.* FROM cash c WHERE NOT EXISTS (
+            SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=(SELECT org FROM cfg) AND t.kind='TRANSFER'
+              AND ((c.kind='RECEIPT' AND t.receipt_id=c.source_id::bigint) OR (c.kind='PAYMENT' AND t.payment_id=c.source_id::bigint)))
         ),
         debts AS (
           SELECT s.stage stage_code,s.id::text id,s.id::text stage_id,c.name title,CASE s.stage WHEN 'SIGN_AFTER' THEN '签约后收款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款' WHEN 'tail' THEN '交付尾款' ELSE s.stage END subtitle,s.due_date date,

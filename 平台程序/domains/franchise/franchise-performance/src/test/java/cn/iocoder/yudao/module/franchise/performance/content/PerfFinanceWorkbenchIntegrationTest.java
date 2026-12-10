@@ -67,6 +67,36 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
+ void homeFinancialCardsUseExternalCashAndLeaveMissingTransferVouchersInTheirWorkQueue() {
+  createHomeCommissionTables();
+  var actor=fixture.post(fixture.store().orgId(),"finance",null);long org=actor.orgId();
+  jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date) VALUES (11,?,1000000,'已登记','2026-11-01'),(12,?,3200,'已登记','2026-11-02')",org,org);
+  jdbc.update("INSERT INTO fr_fin_payment(id,company_id,amount_cents,status,pay_date,funding_type) VALUES (13,?,1000000,'已核实','2026-11-01','COMPANY')",org);
+  jdbc.update("INSERT INTO fr_fin_fund_movement VALUES (?,'TRANSFER',11,13)",org);
+  var home=new HomeMetricsService(jdbc);
+  assertThat(((Number)home.detail(actor,"finance","2026-11","received",1).get("cents")).longValue()).isEqualTo(3200L);
+  assertThat(((Number)home.detail(actor,"finance","2026-11","paid",1).get("cents")).longValue()).isZero();
+  assertThat(((List<?>)home.detail(actor,"finance","2026-11","net",1).get("rows"))).hasSize(1);
+  assertThat(((List<?>)home.detail(actor,"finance","2026-11","incomplete",1).get("rows"))).hasSize(3);
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void externalCashOmitsOnlyTheTransferAndPreservesThePreviouslyConfirmedMonth() {
+  createCashTables();
+  var actor=fixture.post(fixture.store().orgId(),"finance",null);long org=actor.orgId();
+  jdbc.update("INSERT INTO fr_fin_receipt VALUES (1,?,1000000,'已登记','2026-11-01'),(2,?,3200,'已登记','2026-11-02')",org,org);
+  jdbc.update("INSERT INTO fr_fin_payment VALUES (3,?,1000000,'已核实','2026-11-01','COMPANY'),(4,?,12000,'已核实','2026-11-02','COMPANY')",org,org);
+  var before=(Map<String,Object>)operating.monthReconciliation(actor,"2026-11").get("current");
+  operating.reconcile(actor,"2026-11",(String)before.get("sourceSignature"),"previously-confirmed");
+  jdbc.update("INSERT INTO fr_fin_fund_movement VALUES (?,'TRANSFER',1,3),(?,'DEPOSIT_BACK',2,NULL),(?,'DEPOSIT_OUT',NULL,4)",org,org,org);
+  var after=operating.monthReconciliation(actor,"2026-11");
+  assertThat(after).containsEntry("needsReview",true);
+  assertThat((Map<String,Object>)after.get("confirmed")).containsEntry("incomeCents",1003200L).containsEntry("paidCents",1012000L);
+  assertThat((Map<String,Object>)after.get("current")).containsEntry("grossReceiptsCents",3200L).containsEntry("grossReceiptsCount",1)
+      .containsEntry("companyPaidCents",12000L).containsEntry("companyPaidCount",1).containsEntry("netCents",-8800L);
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
  void employeeRecoveryIsASubsetOfCashReceiptsAndKeepsLegacyConfirmation() {
   createCashTables();
   var actor=fixture.post(fixture.store().orgId(),"finance",null);
@@ -141,6 +171,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
 
  private void createCashTables(){
   // Only cross-domain cash facts are temporary; confirmation and idempotency use migrated production tables.
+  jdbc.execute("CREATE TEMP TABLE fr_fin_fund_movement(company_id bigint, kind text, receipt_id bigint, payment_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_receipt(id bigint,company_id bigint,amount_cents bigint,status text,received_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_payment(id bigint,company_id bigint,amount_cents bigint,status text,pay_date date,funding_type text)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_refund(id bigint,company_id bigint,amount_cents bigint,status text,date date,replaced_by_id bigint,refund_direction text,funding_type text)");
@@ -862,6 +893,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
 
  private void createTables(){
   // Transaction-local temporary contract tables prevent older fixtures in the shared database from changing this test.
+  jdbc.execute("CREATE TEMP TABLE fr_fin_fund_movement(company_id bigint, kind text, receipt_id bigint, payment_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_receipt(id bigint,company_id bigint,amount_cents bigint,status text,received_date date,source_type text,source_ref text,name text,registrar_user_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_payment(id bigint,company_id bigint,payable_id bigint,amount_cents bigint,pending_link_cents bigint,status text,pay_date date,funding_type text,operator_user_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_refund(id bigint,company_id bigint,receipt_id bigint,payment_id bigint,amount_cents bigint,status text,date date,replaced_by_id bigint,refund_direction text,funding_type text)");

@@ -161,6 +161,9 @@ public class PerfOperatingService {
         return ((Number) values.get(key)).longValue();
     }
 
+    private static final String EXTERNAL_RECEIPT = "NOT EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=r.company_id AND t.kind='TRANSFER' AND t.receipt_id=r.id)";
+    private static final String EXTERNAL_PAYMENT = "NOT EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=m.company_id AND t.kind='TRANSFER' AND t.payment_id=m.id)";
+
     private Map<String, Object> currentReconciliation(long companyId, String period) {
         // One statement sees a coherent set of source rows. Counts and amounts use the same facts.
         List<Map<String, Object>> rows = jdbc.queryForList("""
@@ -168,11 +171,11 @@ public class PerfOperatingService {
                 EXISTS (SELECT 1 FROM pf_command_event e WHERE e.domain='franchise' AND e.org_id=r.company_id
                     AND e.aggregate_type='fin-employee-recovery' AND e.aggregate_id=r.id
                     AND e.revision=1 AND e.command='fin-employee-recovery') AS employee_recovery
-            FROM fr_fin_receipt r WHERE r.company_id=? AND r.status='已登记'
+            FROM fr_fin_receipt r WHERE %s AND r.company_id=? AND r.status='已登记'
                 AND r.received_date>=?::date AND r.received_date<?::date
             UNION ALL
             SELECT 'payment',id::text,amount_cents,funding_type,pay_date::text,false
-            FROM fr_fin_payment WHERE company_id=? AND status='已核实' AND funding_type IN ('COMPANY','EMPLOYEE')
+            FROM fr_fin_payment m WHERE %s AND company_id=? AND status='已核实' AND funding_type IN ('COMPANY','EMPLOYEE')
                 AND pay_date>=?::date AND pay_date<?::date
             UNION ALL
             SELECT refund_direction,id::text,amount_cents,funding_type,date::text,false
@@ -180,7 +183,7 @@ public class PerfOperatingService {
                 AND (refund_direction='client' OR funding_type IN ('COMPANY','EMPLOYEE'))
                 AND date>=?::date AND date<?::date
             ORDER BY kind,id
-            """, companyId, period + "-01", nextMonth(period), companyId, period + "-01", nextMonth(period),
+            """.formatted(EXTERNAL_RECEIPT, EXTERNAL_PAYMENT), companyId, period + "-01", nextMonth(period), companyId, period + "-01", nextMonth(period),
                 companyId, period + "-01", nextMonth(period));
         Map<String, Object> out = new LinkedHashMap<>();
         for (String name : List.of("grossReceipts", "employeeRecovery", "clientRefunds", "companyPaid", "companyReturned", "employeeAdvance", "employeeReturned")) {
@@ -284,11 +287,11 @@ public class PerfOperatingService {
         List<Map<String, Object>> trend = new ArrayList<>();
         for (int i = 5; i >= 0; i--) {
             String p = shift(period, -i);
-            long income = monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_receipt "
-                    + "WHERE company_id=? AND status='已登记' AND received_date >= ?::date AND received_date < ?::date", p);
+            long income = monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_receipt r WHERE " + EXTERNAL_RECEIPT + " AND "
+                    + "company_id=? AND status='已登记' AND received_date >= ?::date AND received_date < ?::date", p);
             // M08-T08/R1 P1：趋势支出同 reconcile 口径——client 退款流出计入，expense 退回回流冲减
-            long paid = monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_payment "
-                    + "WHERE company_id=? AND status='已核实' AND funding_type='COMPANY' AND pay_date >= ?::date AND pay_date < ?::date", p)
+            long paid = monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_payment m WHERE " + EXTERNAL_PAYMENT + " AND "
+                    + "company_id=? AND status='已核实' AND funding_type='COMPANY' AND pay_date >= ?::date AND pay_date < ?::date", p)
                     + monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_refund "
                     + "WHERE company_id=? AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'client' "
                     + "AND date >= ?::date AND date < ?::date", p)
@@ -307,12 +310,12 @@ public class PerfOperatingService {
         // M10-T04：构成/截面补 period 月末截止（11 月收付不污染 10 月快照）
         String asOfDate = java.time.LocalDate.parse(nextMonth(period)).minusDays(1).toString();
         report.put("incomeComposition", jdbc.queryForList(
-                "SELECT source_type AS kind, COALESCE(SUM(amount_cents),0) AS cents FROM fr_fin_receipt "
-                        + "WHERE company_id=? AND status='已登记' AND received_date <= ?::date "
+                "SELECT source_type AS kind, COALESCE(SUM(amount_cents),0) AS cents FROM fr_fin_receipt r WHERE " + EXTERNAL_RECEIPT + " AND "
+                        + "company_id=? AND status='已登记' AND received_date <= ?::date "
                         + "GROUP BY source_type ORDER BY cents DESC", org, asOfDate));
         report.put("paidComposition", jdbc.queryForList(
-                "SELECT 'payment' AS kind, COALESCE(SUM(amount_cents),0) AS cents FROM fr_fin_payment "
-                        + "WHERE company_id=? AND status='已核实' AND funding_type='COMPANY' AND pay_date <= ?::date UNION ALL "
+                "SELECT 'payment' AS kind, COALESCE(SUM(amount_cents),0) AS cents FROM fr_fin_payment m WHERE " + EXTERNAL_PAYMENT + " AND "
+                        + "company_id=? AND status='已核实' AND funding_type='COMPANY' AND pay_date <= ?::date UNION ALL "
                         + "SELECT 'refund', COALESCE(SUM(amount_cents),0) FROM fr_fin_refund "
                         + "WHERE company_id=? AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'client' "
                         + "AND date <= ?::date UNION ALL "

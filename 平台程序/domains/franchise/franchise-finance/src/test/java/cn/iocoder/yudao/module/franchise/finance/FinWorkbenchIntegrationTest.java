@@ -177,17 +177,92 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertError(()->funds.detail(fixture.store().orgId(),transfer),FIN_SOURCE_FORBIDDEN);
   assertError(()->fund("duplicate-wire",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,
       null,25000,LocalDate.now(),null,"公司A","公司B","another-out","transfer-in",null,null)),TXN_NO_OCCUPIED);
-  assertThat(companyAmount("received_cents")).isEqualTo(125000);
-  assertThat(companyAmount("paid_cents")).isEqualTo(155000);
+  assertThat(companyAmount("received_cents")).isEqualTo(100000);
+  assertThat(companyAmount("paid_cents")).isEqualTo(130000);
   assertThat(companyAmount("committed_cents")).isZero();
   assertThat(companyAmount("outstanding_cents")).isZero();
   String month=java.time.YearMonth.from(LocalDate.now()).toString();
   var monthLedger=workbench.ledger(post.orgId(),"company",month);
-  assertThat(monthLedger.get("monthSummary").toString()).contains("incomingCents=125000","outgoingCents=155000","costCents=0");
+  assertThat(monthLedger.get("monthSummary").toString()).contains("incomingCents=100000","outgoingCents=130000","costCents=0");
   var listed=funds.list(post.orgId(),month);
   assertThat(listed.get("openItems").toString()).contains("remainingCents=70000","remainingCents=40000");
   assertThat(listed.get("openItems").toString()).doesNotContain("员工甲");
   assertThat(funds.list(fixture.store().orgId(),month)).containsEntry("entries",List.of());
+ }
+
+ @Test void leadReversesBothTransferLegsOnceAndKeepsTheOriginal() {
+  var lead=fixture.post(post.orgId(),"finance-lead",null);
+  var day=LocalDate.now();
+  long id=fund("wire",new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,null,1000000,day,null,
+      "甲账户","乙账户","wire-a","wire-b",null,null));
+  var original=funds.detail(post.orgId(),id);
+  var reason=new FinFundMovementService.Reversal("实际从另一账户转出");
+  assertError(()->funds.reverse(post,"unauthorized",id,reason),FIN_SOURCE_FORBIDDEN);
+  var other=fixture.post(fixture.store().orgId(),"finance-lead",null);
+  assertError(()->funds.reverse(other,"other-company",id,reason),FIN_SOURCE_FORBIDDEN);
+  currentPost.use(lead);
+  long payment=Long.parseLong((String)original.get("paymentId")),receipt=Long.parseLong((String)original.get("receiptId"));
+  assertThat(companyAmount("received_cents")).isZero();
+  assertThat(companyAmount("paid_cents")).isZero();
+  var raw=(List<Map<String,Object>>)workbench.ledger(post.orgId(),"company").get("entries");
+  assertThat(raw).anyMatch(r->String.valueOf(r.get("id")).equals(""+payment)).anyMatch(r->String.valueOf(r.get("id")).equals(""+receipt));
+  // A conflict on the second leg must also roll back the first update.
+  jdbc.update("UPDATE fr_fin_receipt SET source_ref='another-reference' WHERE id=?",receipt);
+  assertThatThrownBy(()->funds.reverse(lead,"reverse-wire",id,reason)).hasMessageContaining("收款已有变更");
+  assertThat(jdbc.queryForObject("SELECT status FROM fr_fin_payment WHERE id=?",String.class,payment)).isEqualTo("已核实");
+  jdbc.update("UPDATE fr_fin_receipt SET source_ref=? WHERE id=?",FinFundMovementService.PREFIX+id,receipt);
+  var result=funds.reverse(lead,"reverse-wire",id,reason);
+  assertThat(result).containsEntry("receiptId",""+receipt).containsEntry("paymentId",""+payment)
+      .containsEntry("amountCents",1000000L).containsEntry("outgoingReference","wire-a").containsEntry("incomingReference","wire-b")
+      .containsEntry("voidReason",reason.reason()).containsEntry("voidUserId",""+lead.userId());
+  assertThat(result.get("voidedAt")).isNotNull();
+  assertThat(funds.reverse(lead,"reverse-wire",id,reason)).isEqualTo(result);
+  assertThatThrownBy(()->funds.reverse(lead,"different-key",id,reason)).hasMessageContaining("已撤销");
+  assertThatThrownBy(()->funds.reverse(lead,"reverse-wire",id,new FinFundMovementService.Reversal("另一原因"))).isInstanceOf(RuntimeException.class);
+  assertThat(jdbc.queryForObject("SELECT status FROM fr_fin_payment WHERE id=?",String.class,payment)).isEqualTo("已作废");
+  assertThat(jdbc.queryForObject("SELECT status FROM fr_fin_receipt WHERE id=?",String.class,receipt)).isEqualTo("已撤销");
+  assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_command_event WHERE aggregate_id=? AND command='fin-fund-movement-reverse'",Long.class,id)).isEqualTo(1L);
+ }
+
+ @Test void reversingAReturnRestoresTheBalanceBeforeItsOriginalCanBeReversed() {
+  var day=LocalDate.now();var lead=fixture.post(post.orgId(),"finance-lead",null);
+  long original=fund("deposit",new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_OUT,null,12000,day,"房东","账户甲",null,null,null,null,null));
+  var returned=new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_BACK,original,3200,day,null,null,"账户甲",null,null,null,null);
+  long child=fund("returned",returned);
+  String month=java.time.YearMonth.from(day).toString();
+  assertThat(funds.list(post.orgId(),month).get("openItems").toString()).contains("remainingCents=8800");
+  var reason=new FinFundMovementService.Reversal("原单误录");currentPost.use(lead);
+  assertThatThrownBy(()->funds.reverse(lead,"reverse-deposit",original,reason)).hasMessageContaining("已有归还");
+  funds.reverse(lead,"reverse-return",child,reason);
+  assertThat(funds.list(post.orgId(),month).get("openItems").toString()).contains("remainingCents=12000");
+  assertThat(companyAmount("received_cents")).isZero();
+  funds.reverse(lead,"reverse-deposit",original,reason);
+  assertThat(funds.list(post.orgId(),month)).containsEntry("openItems",List.of());
+  assertThat(companyAmount("paid_cents")).isZero();
+  assertThat(companyAmount("outstanding_cents")).isZero();
+  currentPost.use(post);
+  assertError(()->fund("late-return",returned),REFERENCE_INVALID_FIN);
+ }
+
+ @Test void returnAndOriginalReversalCannotBothCommit() throws Exception {
+  var day=LocalDate.now();var lead=fixture.post(post.orgId(),"finance-lead",null);
+  long original=fund("race-deposit",new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_OUT,
+      null,12000,day,"房东","公司甲",null,null,null,null,null));
+  var returned=new FinFundMovementService.Entry(FinFundMovementService.Kind.DEPOSIT_BACK,original,3200,day,null,null,"公司甲",null,null,null,null);
+  var accepted=new java.util.concurrent.atomic.AtomicInteger();
+  concurrently(()->{
+   currentPost.use(lead);
+   try {funds.reverse(lead,"race-void",original,new FinFundMovementService.Reversal("误录"));accepted.incrementAndGet();}
+   catch(cn.iocoder.yudao.framework.common.exception.ServiceException error){assertThat(error.getMessage()).contains("已有归还");}
+  },()->{
+   currentPost.use(post);
+   try {fund("race-return",returned);accepted.incrementAndGet();}
+   catch(cn.iocoder.yudao.framework.common.exception.ServiceException error){assertThat(error.getCode()).isEqualTo(REFERENCE_INVALID_FIN.getCode());}
+  });
+  assertThat(accepted.get()).isEqualTo(1);
+  boolean reversed=funds.detail(post.orgId(),original).get("voidedAt")!=null;
+  assertThat(companyAmount("received_cents")).isEqualTo(reversed?0:3200);
+  assertThat(companyAmount("paid_cents")).isEqualTo(reversed?0:12000);
  }
 
  @Test void oneManualEntryCreatesPartialPaymentAndRollsBackBothRecordsOnFailure(){
@@ -260,6 +335,17 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   responses.put("sources",pairedGet(mvc,"/allocation-sources",Map.of("month",month,"pageNo","1","pageSize","30")));
   responses.put("movement",pairedGet(mvc,"/fund-movements/"+transfer,Map.of()));
   responses.put("funds",pairedGet(mvc,"/fund-movements",Map.of("month",month)));
+  jdbc.update("UPDATE fr_eng_project SET status='ARCHIVED' WHERE id=?",b);
+  responses.put("archivedBooks",pairedGet(mvc,"/books",Map.of()));
+  var repair=Map.of("scope","project:"+b,"type","expense","name","屋面返修","category","售后返修","amountCents",12000,
+      "date",date.toString(),"counterparty","防水班组","accountName","公司A","afterSaleReference","WX-17 屋面渗水");
+  responses.put("repair",pairedPost(mvc,"/entries","paired-after-sale",repair));
+  responses.put("archivedProject",pairedGet(mvc,"/ledger",Map.of("scope","project:"+b)));
+  var lead=fixture.post(post.orgId(),"finance-lead",null);
+  currentPost.use(lead);org.mockito.Mockito.when(current.require()).thenReturn(lead);
+  var reverse=Map.of("reason","付款账户录错");
+  responses.put("reversedMovement",pairedPost(mvc,"/fund-movements/"+transfer+"/reverse","paired-reverse",reverse));
+  assertThat(pairedPost(mvc,"/fund-movements/"+transfer+"/reverse","paired-reverse",reverse)).isEqualTo(responses.get("reversedMovement"));
   String output=System.getProperty("ledger.pair.file","");
   if(!output.isBlank())java.nio.file.Files.writeString(java.nio.file.Path.of(output),
       cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(responses));
@@ -268,6 +354,15 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  private static Object pairedGet(org.springframework.test.web.servlet.MockMvc mvc,String path,Map<String,String> params) throws Exception {
   var request=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/franchise/finance/workbench"+path);
   params.forEach((key,value)->request.param(key,value));
+  return pairedData(mvc,request);
+ }
+ private static Object pairedPost(org.springframework.test.web.servlet.MockMvc mvc,String path,String key,Map<String,?> body) throws Exception {
+  var request=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/franchise/finance/workbench"+path)
+      .header("Idempotency-Key",key).contentType("application/json")
+      .content(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(body));
+  return pairedData(mvc,request);
+ }
+ private static Object pairedData(org.springframework.test.web.servlet.MockMvc mvc,org.springframework.test.web.servlet.RequestBuilder request) throws Exception {
   var response=mvc.perform(request)
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value(0))

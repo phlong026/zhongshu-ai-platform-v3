@@ -37,7 +37,13 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     public record EntryCommand(String scope,String type,String name,String category,long amountCents,
         LocalDate date,String counterparty,String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,
         @JsonInclude(JsonInclude.Include.NON_NULL) String independentReason,
-        @JsonInclude(JsonInclude.Include.NON_NULL) Long initialPaymentCents) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) Long initialPaymentCents,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String afterSaleReference) {
+        public EntryCommand(String scope,String type,String name,String category,long amountCents,LocalDate date,String counterparty,
+                            String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,
+                            String independentReason,Long initialPaymentCents) {
+            this(scope,type,name,category,amountCents,date,counterparty,accountName,transactionNo,voucherFileId,fundingType,payerUserId,payerName,independentReason,initialPaymentCents,null);
+        }
         public EntryCommand(String scope,String type,String name,String category,long amountCents,LocalDate date,String counterparty,
                             String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,String independentReason) {
             this(scope,type,name,category,amountCents,date,counterparty,accountName,transactionNo,voucherFileId,fundingType,payerUserId,payerName,independentReason,null);
@@ -234,6 +240,12 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         var replay=commands.replayed(post,key,cmd);if(replay.isPresent())return replay.get().getAggregateId();
         validateEntry(cmd);
         Scope scope=writeScope(post.orgId(),cmd.scope());
+        if (cmd.afterSaleReference()!=null) {
+            if (scope.projectId()==null || !cmd.scope().equals("project:"+scope.projectId()) ||
+                    jdbc.queryForList("SELECT id FROM fr_eng_project WHERE company_id=? AND id=? AND status='ARCHIVED' FOR SHARE",
+                            post.orgId(), scope.projectId()).isEmpty()) throw exception(FIN_SOURCE_FORBIDDEN);
+            if ("payable".equals(cmd.type())) receipts.requireVoucherAsset(post,cmd.voucherFileId());
+        }
         String inner="wb-"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(key);
         long id;
         if("receipt".equals(cmd.type())) {
@@ -252,6 +264,13 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             }
             long payable=payments.registerPayable(post,inner+"-q",new FinPaymentService.PayableCommand(post.orgId(),scope.projectId(),cmd.name(),cmd.amountCents(),cmd.counterparty(),cmd.name()));
             jdbc.update("UPDATE fr_fin_payable SET book_id=?,category=?,business_date=?,source_type='manual' WHERE id=? AND company_id=?",scope.bookId(),cmd.category(),cmd.date(),payable,post.orgId());
+            if (cmd.afterSaleReference()!=null) {
+                jdbc.update("""
+                        INSERT INTO fr_fin_after_sale_expense(payable_id,company_id,project_id,service_reference,voucher_file_id,operator_user_id)
+                        VALUES(?,?,?,?,?,?)
+                        """,payable,post.orgId(),scope.projectId(),cmd.afterSaleReference().trim(),cmd.voucherFileId(),post.userId());
+                jdbc.update("UPDATE fr_fin_payable SET source_ref=? WHERE company_id=? AND id=?","after-sale:"+payable,post.orgId(),payable);
+            }
             id="payable".equals(cmd.type())?payable:payments.register(post,inner+"-p",new FinPaymentService.PaymentCommand(payable,
                     cmd.initialPaymentCents()==null?cmd.amountCents():cmd.initialPaymentCents(),cmd.date(),cmd.transactionNo(),cmd.voucherFileId(),cmd.fundingType(),cmd.payerUserId(),cmd.payerName(),cmd.accountName()));
         } else throw exception(FIN_SOURCE_FORBIDDEN);
@@ -275,6 +294,9 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         }
         if (cmd.initialPaymentCents()!=null && (!"expense".equals(cmd.type()) || cmd.initialPaymentCents()<=0
                 || cmd.initialPaymentCents()>=cmd.amountCents() || "EMPLOYEE".equals(cmd.fundingType())))
+            throw exception(REFERENCE_INVALID_FIN);
+        if (cmd.afterSaleReference()!=null && ("receipt".equals(cmd.type()) || !"售后返修".equals(cmd.category())
+                || cmd.afterSaleReference().isBlank() || cmd.afterSaleReference().trim().length()>200))
             throw exception(REFERENCE_INVALID_FIN);
         BusinessDateGuard.requireValid(cmd.date());
     }
@@ -475,6 +497,13 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             AND (q.source_type IS DISTINCT FROM 'reimbursement' OR advance.id IS NOT NULL))
         """;
 
+    private static final String EXTERNAL_CASH = """
+        , external_receipts AS (SELECT r.* FROM rs r WHERE NOT EXISTS
+            (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=r.company_id AND t.kind='TRANSFER' AND t.receipt_id=r.id)),
+          external_payments AS (SELECT m.* FROM ms m WHERE NOT EXISTS
+            (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=m.company_id AND t.kind='TRANSFER' AND t.payment_id=m.id))
+        """;
+
     private static Object[] withPeriod(Object[] args,java.time.YearMonth month) {
         Object[] out=Arrays.copyOf(args,args.length+2);
         out[args.length]=month.atDay(1);
@@ -504,27 +533,28 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
                 throw exception(RECONCILIATION_MONTH_INVALID);
             }
         }
-        var summary=jdbc.queryForMap(cte()+"""
-            SELECT (SELECT COALESCE(sum(amount_cents),0) FROM rs) AS received_cents,
-              (SELECT COALESCE(sum(amount_cents),0) FROM ms WHERE funding_type='COMPANY') AS paid_cents,
+        var summary=jdbc.queryForMap(cte()+EXTERNAL_CASH+"""
+            SELECT (SELECT COALESCE(sum(amount_cents),0) FROM external_receipts) AS received_cents,
+              (SELECT COALESCE(sum(amount_cents),0) FROM external_payments WHERE funding_type='COMPANY') AS paid_cents,
               (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='client') AS refunded_cents,
               (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY') AS expense_refunded_cents,
               (SELECT cents FROM confirmed_cost) AS committed_cents,
               (SELECT cents FROM payable_balance) AS outstanding_cents
             """,args);
         Map<String,Object> monthSummary = null;
-        if (period!=null) monthSummary=jdbc.queryForMap(cte()+"""
+        if (period!=null) monthSummary=jdbc.queryForMap(cte()+EXTERNAL_CASH+"""
             , period AS (SELECT ?::date AS start_day,?::date AS end_day)
             SELECT
-              ((SELECT COALESCE(sum(amount_cents),0) FROM rs,period WHERE received_date>=start_day AND received_date<end_day)
+              ((SELECT COALESCE(sum(amount_cents),0) FROM external_receipts,period WHERE received_date>=start_day AND received_date<end_day)
                + (SELECT COALESCE(sum(amount_cents),0) FROM fs,period WHERE date>=start_day AND date<end_day
                   AND refund_direction='expense' AND funding_type='COMPANY'))::text AS "incomingCents",
-              ((SELECT COALESCE(sum(amount_cents),0) FROM ms,period WHERE pay_date>=start_day AND pay_date<end_day
+              ((SELECT COALESCE(sum(amount_cents),0) FROM external_payments,period WHERE pay_date>=start_day AND pay_date<end_day
                   AND funding_type='COMPANY')
                + (SELECT COALESCE(sum(amount_cents),0) FROM fs,period WHERE date>=start_day AND date<end_day
                   AND refund_direction='client'))::text AS "outgoingCents",
               (SELECT COALESCE(sum(amount_cents),0)::text FROM scoped_costs,period
-                WHERE business_date>=start_day AND business_date<end_day) AS "costCents"
+                WHERE business_date>=start_day AND business_date<end_day) AS "costCents",
+              true AS "externalTransfersExcluded"
             """, withPeriod(args,period));
         String entryPeriod = period==null ? "" : " WHERE e.date>=?::date AND e.date<?::date ";
         // 多取一条作为截断哨兵：恰好500笔时不应误报仍有未展示记录。
@@ -532,7 +562,8 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             SELECT e.id::text,e.type,e.date,e.amount_cents,e.name,e.category,e.source_ref,e.status,q.id::text AS payable_id,
               CASE WHEN e.type='ALLOCATED_COST' THEN 'allocation' ELSE COALESCE(q.source_type,r.source_type) END source_type,COALESCE(q.recipient,r.counterparty) counterparty,
               COALESCE(m.account_name,r.account_name) account_name,COALESCE(m.transaction_no,r.transaction_no,f.transaction_no) transaction_no,
-              COALESCE(m.voucher_file_id,r.voucher_file_id,f.voucher_file_id)::text voucher_file_id,
+              COALESCE(m.voucher_file_id,r.voucher_file_id,f.voucher_file_id,af.voucher_file_id)::text voucher_file_id,
+              af.service_reference AS after_sale_reference,
               COALESCE(m.funding_type,f.funding_type,'COMPANY') funding_type,
               original.id::text AS original_expense_id,original.amount_cents::text AS engineering_amount_cents,
               (SELECT amount_cents FROM scoped_costs WHERE id=q.id AND e.type='PAYABLE') AS retained_cost_cents,
@@ -546,6 +577,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
                 ORDER BY c.revision DESC LIMIT 1), original.note) note
             FROM entries e LEFT JOIN ms m ON e.type IN ('PAYMENT','ADVANCE') AND m.id=e.id
             LEFT JOIN qs q ON q.id=CASE WHEN e.type='PAYABLE' THEN e.id ELSE m.payable_id END
+            LEFT JOIN fr_fin_after_sale_expense af ON af.company_id=q.company_id AND af.payable_id=q.id
             LEFT JOIN rs r ON e.type='RECEIPT' AND r.id=e.id
             LEFT JOIN fs f ON e.type IN ('REFUND','EXPENSE_REFUND') AND f.id=e.id
             LEFT JOIN LATERAL (
@@ -586,6 +618,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         if (monthSummary!=null) result.put("monthSummary",monthSummary);
         result.put("ledgerBusinessVersion",1);
         result.put("allocationSourcesPaged",true);
+        result.put("archivedAfterSaleEnabled",true);
         if(s.bookId()!=null)result.put("book",jdbc.queryForMap("SELECT id::text,name,customer_id::text,commission_id::text,project_id::text FROM fr_fin_book WHERE company_id=? AND id=?",org,s.bookId()));
         // Employee balances use the complete scoped obligations, independently of the recent cash-entry window.
         result.put("reimbursementIds",jdbc.queryForList(cte()+"""
