@@ -104,23 +104,6 @@ public class FinCostAllocationService {
                 Long.class, company, payable);
         if (version != cmd.expectedVersion() || sourceCents != cmd.expectedSourceCents()) throw exception(STATE_VERSION_CONFLICT);
 
-        long assigned = 0;
-        Map<Long, Share> proposed = new TreeMap<>();
-        var stored = new ArrayList<Map<String, Object>>();
-        for (Share share : cmd.shares()) {
-            if (share == null || share.projectId() == null || share.amountCents() <= 0
-                    || share.amountCents() > sourceCents - assigned || proposed.containsKey(share.projectId())
-                    || share.basis() != null && share.basis().length() > 40)
-                throw exception(REFERENCE_INVALID_FIN);
-            String basis = share.basis() == null || share.basis().isBlank() ? null : share.basis().trim();
-            proposed.put(share.projectId(), new Share(share.projectId(), share.amountCents(), basis));
-            var row = new LinkedHashMap<String, Object>();
-            row.put("project_id", Long.toString(share.projectId()));
-            row.put("amount_cents", share.amountCents());
-            if (basis != null) row.put("basis", basis);
-            stored.add(row);
-            assigned += share.amountCents();
-        }
         var previous = new HashMap<Long, Share>();
         jdbc.query("""
             SELECT line.* FROM fr_fin_cost_allocation a
@@ -130,6 +113,27 @@ public class FinCostAllocationService {
                 long project = rs.getLong("project_id");
                 previous.put(project, new Share(project, rs.getLong("amount_cents"), rs.getString("basis")));
             }, company, payable, version);
+
+        long assigned = 0;
+        Map<Long, Share> proposed = new TreeMap<>();
+        var stored = new ArrayList<Map<String, Object>>();
+        for (Share share : cmd.shares()) {
+            if (share == null || share.projectId() == null || share.amountCents() <= 0
+                    || share.amountCents() > sourceCents - assigned || proposed.containsKey(share.projectId())
+                    || share.basis() != null && share.basis().length() > 40)
+                throw exception(REFERENCE_INVALID_FIN);
+            // 旧端省略依据时沿用现有值；新端传空字符串可清除在建项目的依据。
+            Share existing = previous.get(share.projectId());
+            String basis = share.basis() == null && existing != null ? existing.basis() : share.basis();
+            basis = basis == null || basis.isBlank() ? null : basis.trim();
+            proposed.put(share.projectId(), new Share(share.projectId(), share.amountCents(), basis));
+            var row = new LinkedHashMap<String, Object>();
+            row.put("project_id", Long.toString(share.projectId()));
+            row.put("amount_cents", share.amountCents());
+            if (basis != null) row.put("basis", basis);
+            stored.add(row);
+            assigned += share.amountCents();
+        }
         var affected = new TreeSet<>(previous.keySet());
         affected.addAll(proposed.keySet());
         for (long project : affected) {

@@ -107,10 +107,11 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var saved=allocations.save(post,"first-share",source,first);
   jdbc.update("UPDATE fr_eng_project SET status='ARCHIVED' WHERE id=?",project);
   assertThat(allocations.save(post,"first-share",source,first)).isEqualTo(saved);
-  allocations.save(post,"add-active",source,new FinCostAllocationService.Save(1,600000,"增加工地",List.of(fixed,active)));
+  allocations.save(post,"add-active",source,new FinCostAllocationService.Save(1,600000,"增加工地",List.of(new FinCostAllocationService.Share(project,400000),active)));
   for (var change:List.of(List.<FinCostAllocationService.Share>of(),List.of(active),
           List.of(new FinCostAllocationService.Share(project,300000,"两天")),
-          List.of(new FinCostAllocationService.Share(project,400000,"修改依据")))) {
+          List.of(new FinCostAllocationService.Share(project,400000,"修改依据")),
+          List.of(new FinCostAllocationService.Share(project,400000,"")))) {
    assertError(()->allocations.save(post,"change-archive",source,new FinCostAllocationService.Save(
        2,600000,"调整",change)),FIN_SOURCE_FORBIDDEN);
   }
