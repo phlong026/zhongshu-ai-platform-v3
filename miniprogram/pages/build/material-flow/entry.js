@@ -6,6 +6,14 @@ function materialTickets(identity){
  if(materialScope.identity!==identity)materialScope={identity,pending:new Map()};
  return materialScope.pending;
 }
+function materialTicketKey(project,node){return String(project)+':'+String(node);}
+function projectMaterialTickets(scope,project){
+ return [...materialTickets(scope).values()].filter(ticket=>ticket.project===String(project));
+}
+function clearMaterialTickets(scope,project){
+ const tickets=materialTickets(scope);
+ for(const ticket of projectMaterialTickets(scope,project))tickets.delete(materialTicketKey(project,ticket.body.nodeId));
+}
 function materialTemporary(error){
  const codes=[Number(error?.statusCode),Number(error?.code)];
  return !error?.postInvalid&&!codes.some(code=>[401,403,404].includes(code))
@@ -130,4 +138,4 @@ function expected(raw) {
   }
   return value;
 }
-module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine, materialBuckets, materialPlanBuckets, followup, submitPlan, materialTickets, materialTemporary };
+module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine, materialBuckets, materialPlanBuckets, followup, submitPlan, materialTickets, materialTicketKey, projectMaterialTickets, clearMaterialTickets, materialTemporary };

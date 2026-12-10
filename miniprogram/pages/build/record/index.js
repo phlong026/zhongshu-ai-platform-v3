@@ -11,6 +11,7 @@ const StartRecord=require('./start-record');
 const SiteRecord=require('./site-record');
 const Closeout=require('./closeout');
 const {makeFormHandlers}=require('../../../utils/view-container');
+const {localDate}=require('../../../utils/account');
 const baseHandlers=makeFormHandlers();
 // Reopening this page in the same login and post must not turn an uncertain cost into a new command.
 let expenseScope;
@@ -74,7 +75,7 @@ Page({
     routeNotice:Hub.notices[notice]||'',projectHomeUrl:Hub.url(this.id,'overview',{tag:o.tag,filter:o.filter})});
  },
  hasWorkspaceSubpage(){return this.data.view==='overview';},
- onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();MaterialFlow.materialTickets(this.recordScope());if(this.__identity!==identity||this.__recordScope!==this.recordScope()){this.__recordScope=this.recordScope();this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__openingPrepareDraft=null;this.__toggledSiteDraft=null;this.__identity=identity;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.detachExpense();currentExpenseScope(h);this.__paymentPending=null;this.__paymentRead=0;this.setData({hub:null,closure:null,closureHistory:null,closureOpen:'',engineeringTabs:false,playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},siteExpanded:{},sitePhotoIndex:null,sitePhotoZoomed:false,inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,siteSaveState:'',siteCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,materialPlanPending:'',materialPlanReceiptUrl:'',paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},materialsView:null,samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id){this.restoreExpense();if(!this.showExpenseResult())this.refresh();}
+ onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();MaterialFlow.materialTickets(this.recordScope());if(this.__identity!==identity||this.__recordScope!==this.recordScope()){this.__recordScope=this.recordScope();this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__openingPrepareDraft=null;this.__toggledSiteDraft=null;this.__identity=identity;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.detachExpense();currentExpenseScope(h);this.__paymentPending=null;this.__paymentRead=0;this.setData({hub:null,closure:null,closureHistory:null,closureOpen:'',engineeringTabs:false,playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},siteExpanded:{},sitePhotoIndex:null,sitePhotoZoomed:false,inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,siteSaveState:'',siteCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,materialPlanPending:'',materialPlanPendingNodeId:'',materialPlanPendingNodeName:'',materialPlanReview:[],canStartMaterialPlan:false,materialPlanReceiptUrl:'',paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},materialsView:null,samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id){this.restoreExpense();if(!this.showExpenseResult())this.refresh();}
   },
  recordScope(){
   const h=require('../../../api/http'),post=h.token()?require('../../../api/auth').currentApiPost():null;
@@ -282,7 +283,13 @@ Page({
   toggleMaterialPlan(){
    if(this.data.view!=='materials'||!this.data.canAddMaterial||this.data.busy)return;
    if(this.__recordScope!==this.recordScope())return this.onShow();
-   if(MaterialFlow.materialTickets(this.recordScope()).has(String(this.id)))return this.showMaterialPending();
+   if(!this.data.expanded.materialPlan&&!this.data.canStartMaterialPlan)return this.showMaterialPending();
+   const candidates=this.data.materialNodes||[];
+   const tickets=MaterialFlow.materialTickets(this.recordScope());
+   const next=candidates.findIndex(node=>(!this.nodeId||this.nodeId===node.id)&&!tickets.has(MaterialFlow.materialTicketKey(this.id,node.id)));
+   if(!this.data.expanded.materialPlan&&next>=0&&tickets.has(MaterialFlow.materialTicketKey(this.id,this.data.form.nodeId))){
+    this.setData({'form.nodeId':candidates[next].id,nodeIndex:next});
+   }
    this.__materialPlanReceipt=null;
    this.setData({materialPlanReceiptUrl:''});
    this.__fileSelectionGeneration=(this.__fileSelectionGeneration||0)+1;
@@ -544,13 +551,19 @@ Page({
       filter:this.filter,tag:this.tag,
       form:this.data.form,initialized:this.initialized&&!reset,userId,
       cameras:cameraData.rows,cameraError:cameraData.error||'',handlers,
-      today:require('../../../utils/account').localDate(),
+      today:localDate(),
       writeRole,
       expenseWrite:!routeReadOnly&&apiPost?.orgType==='store'&&['finance','finance-lead'].includes(apiRole)
         &&(!Array.isArray(apiPost.permissions)||apiPost.permissions.includes('franchise:fin:register')),
       financeRole:O.has(apiRole,'finance')&&granted('collect')&&(view!=='collection'||(!archived&&!routeReadOnly&&apiPost.orgType==='store')),
       termsRole:!routeReadOnly&&!archived&&granted('terms')&&apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||['boss','owner'].includes(apiRole)),
       expenses:expenses||undefined,expenseMode:this.data.expenseMode||'register'}); // 856 write 口径（后端另校验负责人本人）+collect 岗（批次#36）
+    const preparedAt=String(bundle.detail.preparedAt);
+    if((view==='project'||view==='closure')&&/^\d{10}(?:\d{3})?$/.test(preparedAt)){
+      const preparedEvent=data.events.find(row=>row.id==='prepare');
+      const milliseconds=Number(preparedAt)*(preparedAt.length===10?1000:1);
+      preparedEvent.time=localDate(milliseconds);
+    }
     if(Array.isArray(expenses)&&!expenseId){
       const active=expenses.filter(row=>row.status==='REGISTERED');
       const money=require('../../../utils/money').money;
@@ -642,19 +655,7 @@ Page({
       if(!valid&&(this.nodeId||data.materialNodes.length)){data.actions=[];data.fields=[];}
       else if(valid)data.form.nodeId=valid.id;
       data.canAddMaterial=data.actions.some(row=>row.action==='material-plan')&&!routeReadOnly;
-      const tickets=MaterialFlow.materialTickets(scope),ticket=tickets.get(String(id));
-      if(ticket&&!data.own&&!routeReadOnly)tickets.delete(String(id));
-      const sameNode=!this.nodeId||this.nodeId===ticket?.body.nodeId;
-      data.materialPlanPending=ticket&&tickets.has(String(id))&&data.canAddMaterial
-        ? sameNode ? ticket.state : 'other-node' : '';
-      if(data.materialPlanPending){
-        data.expanded={...data.expanded,materialPlan:false};
-      }
-      if(data.materialPlanPending==='saved'){
-        this.__materialPlanReceipt={scope,project:String(id),planId:ticket.planId};
-        data.materialPlanPending='';
-        tickets.delete(String(id));
-      }
+      Object.assign(data,this.materialPendingView(data,id,scope,routeReadOnly));
       const receipt=this.__materialPlanReceipt;
       if(!data.canAddMaterial||receipt?.scope!==scope||receipt?.project!==String(id))this.__materialPlanReceipt=null;
       data.materialPlanReceiptUrl=this.__materialPlanReceipt?.planId
@@ -735,7 +736,7 @@ Page({
       const nodeNames=new Map(data.p.plan.nodes.map(row=>[row.id,row.name]));
       data.constructionRecords=data.siteRecords.filter(row=>!row.completion
         &&(data.nodeScreen==='site'||row.nodeId===data.node?.id)).map(row=>({
-          ...row, nodeLabel:nodeNames.get(row.nodeId)||(row.nodeId?'原施工节点':'项目记录'),
+          ...row, nodeLabel:nodeNames.get(row.nodeId)||(row.nodeId?'原施工节点':'未关联节点'),
           summary:row.note?.trim().replace(/\s+/g,' ')||'现场照片记录'
         })).sort((left,right)=>right.date.localeCompare(left.date));
       if(data.siteEntry){
@@ -780,10 +781,10 @@ Page({
     const msg=P.errorText(e);
     if(view==='materials'){
       if(!MaterialFlow.materialTemporary(e)){
-        MaterialFlow.materialTickets(scope).delete(String(id));
+        MaterialFlow.clearMaterialTickets(scope,id);
         this.__materialPlanReceipt=null;
       }
-      this.setData({materialPlanPending:'',materialPlanReceiptUrl:''});
+      this.setData({materialPlanPending:'',materialPlanReview:[],canStartMaterialPlan:false,materialPlanReceiptUrl:''});
     }
     if(view==='start')StartRecord.readFailed(this,http,e);
     if(view==='node')SiteRecord.readFailed(this,http,e);
@@ -826,7 +827,11 @@ Page({
   if(action==='site')return SiteRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form,node||this.data.node,originalWriteScope);
    if(action==='delay')return Delay.save(this,f||this.data.form,node||this.data.node);
    if(action==='expense-register')return this.saveExpense(f||this.data.form);
-   if(action==='material-plan'&&MaterialFlow.materialTickets(this.recordScope()).has(String(this.id)))return this.showMaterialPending();
+   if(action==='material-plan'&&MaterialFlow.materialTickets(this.recordScope())
+       .has(MaterialFlow.materialTicketKey(this.id,(f||this.data.form).nodeId))){
+    this.showMaterialPending();
+    return this.fail('该施工节点有一份未确认的材料计划，请先核对原提交。');
+   }
    if(action==='declare'||action==='dunning'||action==='prepare'&&this.data.paymentPlan)return Payments.submit(this,action,f||this.data.form);
    this.__paymentRead=(this.__paymentRead||0)+1;
    const http=require('../../../api/http'),current=http.sessionGuard(),id=this.id,view=this.data.view,post=http.currentPostId(),epoch=this.__accessEpoch||0;
@@ -886,20 +891,50 @@ Page({
     this.setData(patch);wx.showToast({title:msg,icon:'none'});}
    finally{if(alive())this.setData({busy:false});}
   },
+  materialPendingView(data,project,scope,routeReadOnly){
+   const tickets=MaterialFlow.materialTickets(scope);
+   let pending=MaterialFlow.projectMaterialTickets(scope,project);
+   if(!data.own&&!routeReadOnly){
+    MaterialFlow.clearMaterialTickets(scope,project);
+    pending=[];
+   }
+   if(routeReadOnly||!data.own)return {materialPlanPending:'',materialPlanPendingNodeId:'',materialPlanPendingNodeName:'',materialPlanReview:[],canStartMaterialPlan:false};
+   const viewNodes=new Set((data.materialNodes||[]).filter(node=>!this.nodeId||this.nodeId===node.id).map(node=>node.id));
+   for(const ticket of pending.filter(ticket=>ticket.state==='saved'&&(!this.nodeId||this.nodeId===ticket.body.nodeId))){
+    this.__materialPlanReceipt={scope,project:String(project),planId:ticket.planId};
+    tickets.delete(MaterialFlow.materialTicketKey(project,ticket.body.nodeId));
+   }
+   pending=pending.filter(ticket=>ticket.state!=='saved');
+   const retry=data.canAddMaterial&&pending.find(ticket=>viewNodes.has(ticket.body.nodeId));
+   const unavailable=pending.filter(ticket=>(!this.nodeId||this.nodeId===ticket.body.nodeId)
+      &&!(data.materialNodes||[]).some(node=>node.id===ticket.body.nodeId));
+   const materialPlanReview=unavailable.map(ticket=>({
+    id:ticket.body.nodeId,
+    name:data.p?.plan?.nodes?.find(node=>node.id===ticket.body.nodeId)?.name||'原施工节点',
+    plans:(data.plans||[]).filter(plan=>plan.nodeId===ticket.body.nodeId)
+      .map(plan=>({id:plan.id,due:plan.due,names:plan.lines.map(line=>line.name).join('、')}))
+   }));
+   return {materialPlanPending:retry?retry.state:'',materialPlanPendingNodeId:retry?.body?.nodeId||'',
+    materialPlanPendingNodeName:data.materialNodes?.find(node=>node.id===retry?.body?.nodeId)?.name||'',materialPlanReview,
+    canStartMaterialPlan:data.canAddMaterial&&[...viewNodes].some(node=>!tickets.has(MaterialFlow.materialTicketKey(project,node)))};
+  },
   showMaterialPending(){
-   const ticket=MaterialFlow.materialTickets(this.recordScope()).get(String(this.id));
-   if(!ticket||!this.data.canAddMaterial)return;
-   this.setData({materialPlanPending:!this.nodeId||this.nodeId===ticket.body.nodeId?ticket.state:'other-node',
-    'expanded.materialPlan':false});
+   const scope=this.recordScope();
+   const state=this.materialPendingView(this.data,this.id,scope,!!this.__writeTarget?.readOnly);
+   if(MaterialFlow.materialTickets(scope).has(MaterialFlow.materialTicketKey(this.id,this.data.form?.nodeId))){
+    state['expanded.materialPlan']=false;
+   }
+   this.setData(state);
   },
   async sendMaterialTicket(ticket,alive){
    const tickets=MaterialFlow.materialTickets(ticket.scope), api=require('../../../api/franchise/engineering');
    ticket.state='sending';
-   tickets.set(ticket.project,ticket);
+   const slot=MaterialFlow.materialTicketKey(ticket.project,ticket.body.nodeId);
+   tickets.set(slot,ticket);
    try{
     const result=await api.materials.submit(ticket.project,ticket.body,ticket.key);
-    if(tickets.get(ticket.project)===ticket){
-     if(alive())tickets.delete(ticket.project);
+    if(tickets.get(slot)===ticket){
+     if(alive())tickets.delete(slot);
      else{
       ticket.state='saved';
       ticket.planId=String(result?.materialPlanId??result??'');
@@ -908,20 +943,26 @@ Page({
     }
     return result;
    }catch(error){
-    if(tickets.get(ticket.project)===ticket){
+    if(tickets.get(slot)===ticket){
      if(MaterialFlow.materialTemporary(error)){
       ticket.state='unknown';
       if(alive())this.showMaterialPending();
-     }else tickets.delete(ticket.project);
+     }else tickets.delete(slot);
     }
     throw error;
    }
   },
-  async retryMaterialPlan(){
-   const scope=this.recordScope(),project=String(this.id), tickets=MaterialFlow.materialTickets(scope),ticket=tickets.get(project);
+  async retryMaterialPlan(event){
+   const scope=this.recordScope(),project=String(this.id),tickets=MaterialFlow.materialTickets(scope);
+   const node=event?.currentTarget?.dataset?.nodeId||this.data.materialPlanPendingNodeId;
+   const ticket=tickets.get(MaterialFlow.materialTicketKey(project,node));
    const alive=()=>!this.__inactive&&!this.__disposed&&scope===this.recordScope()
     &&String(this.id)===project&&this.data.view==='materials';
-   if(!ticket||!alive()||!this.acceptsWrite('material-plan',ticket.body,this.data.node))return;
+   if(!ticket||!alive())return;
+   if(!this.acceptsWrite('material-plan',ticket.body,this.data.node)){
+    this.showMaterialPending();
+    return this.fail('原节点当前不能重试，请刷新并在原节点清单核对。');
+   }
    if(ticket.state!=='unknown'||this.data.busy)return;
    this.setData({busy:true,error:'',materialPlanPending:'sending'});
    try{
@@ -934,7 +975,8 @@ Page({
     await this.refreshOnline(true);
    }catch(error){
     if(!alive())return;
-    this.setData({materialPlanPending:tickets.has(project)?'unknown':'',materialPlanReceiptUrl:''});
+    this.showMaterialPending();
+    this.setData({materialPlanReceiptUrl:''});
     this.fail(P.errorText(error));
     if(error?.postInvalid||[error?.code,error?.statusCode].some(code=>[401,403,404].includes(Number(code))))await this.refreshOnline(false);
    }finally{if(alive())this.setData({busy:false});}
