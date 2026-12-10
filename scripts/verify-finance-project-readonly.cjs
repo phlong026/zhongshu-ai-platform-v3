@@ -50,7 +50,7 @@ function ledgerFixture() {
  ];
  return { projectName: '甲工程', summary: { receivedCents: 100000, paidCents: 86000, refundedCents: 0, expenseRefundedCents: 0, receivableCents: 100000, payableCents: 86000 }, entries: { total: rows.length, list: rows.map(row => ({ id: Number(recordId), recordId, amountCents: 1000, occurredOn: '2026-11-28', sourceRef: 'private-source-ref', ...row })) } };
 }
-async function realLedger(role = 'boss', response = ledgerFixture(), id = projectId, handler = () => undefined) {
+async function realLedger(role = 'boss', response = ledgerFixture(), id = projectId, handler = () => undefined, routeOptions = '') {
  const currentLedgerRoute = '/franchise/finance/projects/' + id + '/ledger';
  const runtime = await connect({ lifecycles: true });
  const env = { runtime, requests: [], downloads: [], opened: [], handler };
@@ -71,7 +71,7 @@ async function realLedger(role = 'boss', response = ledgerFixture(), id = projec
  wx.previewImage = options => env.opened.push(options);
  env.respond = respond;
  env.switchPost = () => { realAuth.savePosts([post, { ...post, postId: '43', orgId: '32' }]); realAuth.switchPost('43'); };
- await runtime.callWxMethod('navigateTo', { url: '/pages/admin/finance-desk/index?view=project&id=' + id }); await flush();
+ await runtime.callWxMethod('navigateTo', { url: '/pages/admin/finance-desk/index?view=project&id=' + id + routeOptions }); await flush();
  env.page = getCurrentPages().at(-1); env.ui = await runtime.currentPage();
  env.text = () => nodesText(render(path.join(dir, 'index.wxml'), env.page.data));
  return env;
@@ -270,6 +270,74 @@ test('负责人翻页遇到新增款或同笔数更正时，重读当前分类�
  assert.equal(entries()[0].dateText,'2026-11-23');
  assert.equal(total(),'23.00');
 });
+
+for (const [role, section, type] of [['boss', '', 'RECEIPT'], ['finance', 'payables', 'PAYABLE']]) {
+ test(role+' 普通账本翻页不会混入另一版的原单', async () => {
+  const row = (i, amountCents = 100) => ({
+   recordId: String(9007199254740999n + BigInt(i)), type, amountCents, occurredOn:'2026-11-'+String(i).padStart(2,'0'),
+   status:type==='PAYABLE'?'未付款':'已登记', details:{name:'原单 '+i,payableRemainingCents:type==='PAYABLE'?String(amountCents):null}
+  });
+  let rows = Array.from({length:21},(_,i)=>row(21-i)), revision='a'.repeat(32), denied=false;
+  const pages=[];
+  const env = await realLedger(role, undefined, projectId, (route, request) => {
+   if (route !== ledgerRoute) return false;
+   const {pageNo,pageSize,section:actual=''} = request.data;
+   assert.equal(actual,section);
+   pages.push(pageNo);
+   if (denied) {
+    setImmediate(()=>request.success({statusCode:200,data:{code:403,msg:'无权限'}}));
+    return true;
+   }
+   const amount=rows.reduce((n,i)=>n+i.amountCents,0);
+   const base={projectName:'测试项目', summary:{receivedCents:type==='RECEIPT'?amount:0,paidCents:0,
+    refundedCents:0,expenseRefundedCents:0,receivableCents:0,payableCents:type==='PAYABLE'?amount:0},
+    entries:{total:rows.length,list:rows.slice((pageNo-1)*pageSize,pageNo*pageSize)}};
+   setImmediate(()=>request.success({statusCode:200,data:{code:0,data:revision ? {...base,revision} : base}}));
+   return true;
+  }, section ? '&readOnly=1&fromLedger=1&section='+section : '');
+  const entries=()=>env.page.data.projectLedgerEntries;
+  const more=async()=>{env.page.moreProjectLedger();await flush();};
+  await more();
+  assert.equal(new Set(entries().map(i=>i.key)).size,21);
+  assert.deepEqual(pages.splice(0),[1,2]);
+
+  await env.page.loadProjectLedger();
+  rows=[row(22,200),...rows];revision='b'.repeat(32);
+  await more();
+  assert.deepEqual(pages.splice(0),[1,2,1]);
+  assert.equal(entries()[0].id,row(22).recordId);
+  assert.equal(entries().length,20);
+  await more();
+  assert.equal(new Set(entries().map(i=>i.key)).size,22);
+  assert.equal(entries().reduce((sum,i)=>sum+Number(i.amountText),0),23);
+  if (section) {
+   env.page.openProjectLedgerEntry({currentTarget:{dataset:{key:type+':'+row(22).recordId}}});
+   assert.equal(String(env.page.data.bookEntryDetail.id),row(22).recordId);
+  }
+
+  await env.page.loadProjectLedger();
+  pages.splice(0);
+  rows=rows.map((item,i)=>i===0?{...item,occurredOn:'2026-11-23'}:item);
+  revision='c'.repeat(32);
+  await more();
+  assert.deepEqual(pages.splice(0),[2,1]); // totals and page-2 IDs are unchanged, but page 1 was corrected.
+  assert.equal(entries()[0].dateText,'2026-11-23');
+
+  revision=null; // The old server has no revision; reject a detected offset shift nonetheless.
+  await env.page.loadProjectLedger();
+  rows=[{...row(23,100),occurredOn:'2026-11-24'},...rows];
+  pages.splice(0);
+  await more();
+  assert.deepEqual(pages.splice(0),[2,1]);
+  assert.equal(entries()[0].id,row(23).recordId);
+
+  denied=true;
+  await more();
+  assert.equal(entries().length,0);
+  assert.equal(env.page.data.bookEntryDetail,null);
+  assert.equal(env.page.ordinaryLedgerPageState,null);
+ });
+}
 
 const pairedLedgerFixture = process.env.PROJECT_LEDGER_PAIR_FIXTURE;
 test('真实后端款项明细在小程序保持同一项目、金额口径与授权范围', {skip: !pairedLedgerFixture}, async () => {
