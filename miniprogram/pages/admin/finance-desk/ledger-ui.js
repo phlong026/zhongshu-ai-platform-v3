@@ -313,7 +313,7 @@ module.exports = function attachLedgerUi(page, api) {
     const payload = {
       expectedVersion: draft.version, expectedSourceCents: Number(draft.source.amount_cents), reason,
       shares: draft.rows.map((row, index) => ({ projectId: row.scope.slice(8), amountCents: draft.portions[index],
-        ...(row.basis?.trim() ? { basis: row.basis.trim() } : {}) }))
+        basis: (row.basis || '').trim() }))
     };
     const request = this.__splitRequest ||= { key: api.idemKey('cost-allocation'), payload };
     const guard = http.sessionGuard();

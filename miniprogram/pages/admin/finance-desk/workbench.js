@@ -235,7 +235,14 @@ module.exports = function (page, api) {
     this.__expenseReview = null;
     if (this.data.expenseReview) this.setData({ expenseReview: null });
   };
-  page.wbInput = function (e) { if(this.data.wbBusy||this.data.paymentPending)return;const field=e.currentTarget.dataset.field;if(field==='fundingType'&&this.data.ledgerSpendStatus==='partial')return;this.clearExpenseReview();this.setData({ ['wbForm.' + field]: field==='fundingType'?['COMPANY','EMPLOYEE'][Number(e.detail.value)]:e.detail.value }); };
+  page.wbInput = function (e) {
+    if (this.data.wbBusy || this.data.paymentPending) return;
+    const field = e.currentTarget.dataset.field;
+    if (field === 'fundingType' && this.data.ledgerSpending && this.data.ledgerSpendStatus === 'partial') return;
+    this.clearExpenseReview();
+    const value = field === 'fundingType' ? ['COMPANY', 'EMPLOYEE'][Number(e.detail.value)] : e.detail.value;
+    this.setData({ ['wbForm.' + field]: value });
+  };
   page.showExpenseReview = function (body, key, original, rows) {
     const review = require('./expense-review');
     const sources = review.candidates(rows);
@@ -338,7 +345,8 @@ module.exports = function (page, api) {
         if (!amountCents || (!f.scope&&!f.stageId) || !f.date || f.date > date() || (f.type!=='payable'&&!String(f.accountName||'').trim())) throw Error('请填写归属、金额、实际日期及收付账户');
         if (f.type !== 'receipt' && !(f.counterparty || '').trim()) throw Error('请填写实际收款方');
         body = { scope: f.scope, type: f.type, name: f.name.trim(), amountCents, category: f.category, date: f.date,
-          fundingType:f.fundingType||'COMPANY',payerUserId:f.payerUserId,payerName:f.payerUserIdLabel,counterparty: f.counterparty, accountName: f.accountName, transactionNo: f.transactionNo || undefined };
+          fundingType:f.fundingType||'COMPANY',payerUserId:f.fundingType==='EMPLOYEE'?f.payerUserId:undefined,
+          payerName:f.fundingType==='EMPLOYEE'?f.payerUserIdLabel:undefined,counterparty: f.counterparty, accountName: f.accountName, transactionNo: f.transactionNo || undefined };
         if (f.initialPayment && this.data.ledgerSpendStatus==='partial') {
           if (this.data.bookResult?.ledgerBusinessVersion !== 1) throw Error('当前后端版本尚未支持一次登记部分付款');
           if (f.fundingType==='EMPLOYEE') throw Error('部分付款由公司支付，请核对付款方');

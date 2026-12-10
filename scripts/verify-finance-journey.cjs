@@ -887,7 +887,7 @@ test('回放 PostgreSQL 真实账本接口的配对数据', {skip:!process.env.L
 
 test('部分付款切回公司，员工全额垫付仍可选择', async () => {
   const h=expenseHarness(), sent=[];
-  h.page.setData({bookResult:{ledgerBusinessVersion:1},'wbForm.category':'差旅车辆'});
+  h.page.setData({ledgerSpending:true,bookResult:{ledgerBusinessVersion:1},'wbForm.category':'差旅车辆'});
   const payer={currentTarget:{dataset:{field:'fundingType'}},detail:{value:1}};
   h.page.wbInput(payer);
   assert.equal(h.page.data.wbForm.fundingType,'EMPLOYEE');
