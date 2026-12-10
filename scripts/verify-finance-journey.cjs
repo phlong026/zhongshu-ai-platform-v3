@@ -967,3 +967,47 @@ test('原生支出表单只在配对后端声明支持时发送首付金额，�
   assert.equal(sent[0].initialPaymentCents,50000);
   assert.equal(h.page.data.journeyResult.amount,'500.00');
 });
+
+test('分摊原单同月翻页遇到新增或同笔数更正时重新读取，不丢所选原单和未提交分摊', async t => {
+ const http=require('../miniprogram/api/http');
+ const oldWx=global.wx;global.wx={pageScrollTo(){},showToast(){}};
+ t.after(()=>{global.wx=oldWx;});
+ const calls=[];
+ let revision='first',rows=[];
+ t.mock.method(http,'sessionGuard',()=>()=>true);
+ t.mock.method(http,'get',async (url,query)=>{
+  if(url.endsWith('/allocation-sources')){
+   assert.equal(query.month,'2026-11');
+   calls.push(query.pageNo);
+   const offset=(query.pageNo-1)*30;
+   return {revision,list:rows.slice(offset,offset+30),hasMore:rows.length>offset+30};
+  }
+  assert.match(url,/payables\/31\/allocations$/);
+  return {source:{total_cents:600000},version:1,history:[],shares:[{projectId:'8',status:'ACTIVE',
+   name:'在建工程',amountCents:100000,basis:'原台班'}]};
+ });
+ const row=id=>({id:String(id),name:'费用 '+id,date:'2026-11-12',amount_cents:600000});
+ for(const mutation of ['insert','same-count']){
+  const {page}=harness();
+  rows=Array.from({length:31},(_,i)=>row(31-i)); revision='first'; calls.length=0;
+  page.setData({bookMonth:'2026-11',bookResult:{ledgerBusinessVersion:1,allocationSourcesPaged:true},companyLedger:{entries:[]}});
+  await page.openSplitPreview();
+  await page.chooseSplitSource({detail:{value:0}});
+  page.editSplitReason({detail:{value:'未提交说明'}});
+  page.editSplitValue({currentTarget:{dataset:{index:0,field:'basis'}},detail:{value:'未提交依据'}});
+  const draft=structuredClone(page.data.ledgerSplit);
+  rows=mutation==='insert'?[row(32),...rows]:rows.map((item,i)=>i?item:{...item,name:'更正名称，不改原单编号'});
+  revision='changed';
+  await page.loadSplitSources();
+  assert.deepEqual(calls,[1,2,1]);
+  assert.equal(page.data.ledgerSplit.sourcePage,1);
+  assert.equal(page.data.ledgerSplit.sources[0].name,mutation==='insert'?'费用 32':'更正名称，不改原单编号');
+  assert.deepEqual(page.data.ledgerSplit.source,draft.source);
+  assert.deepEqual(page.data.ledgerSplit.rows,draft.rows);
+  assert.equal(page.data.ledgerSplit.reason,draft.reason);
+  await page.loadSplitSources();
+  assert.deepEqual(calls,[1,2,1,2]);
+  assert.equal(new Set(page.data.ledgerSplit.sources.map(item=>item.id)).size,mutation==='insert'?32:31);
+  assert.equal(page.data.ledgerSplit.hasMoreSources,false);
+ }
+});
