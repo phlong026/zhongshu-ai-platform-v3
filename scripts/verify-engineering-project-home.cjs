@@ -1297,10 +1297,14 @@ test('网络正常时返回记录再打开仍保留未提交草稿',async()=>{
 
 function syntheticMaterialWriter(f) {
  const regular=wx.request, submissions=[], plans=new Map();
- let loseNext=false;
+ let loseNext=false, failNext=null;
  wx.request=req=>{
   const path=new URL(req.url).pathname;
   if(path!=='/admin-api/franchise/engineering/'+id+'/materials'||req.method!=='POST')return regular(req);
+  if(failNext){
+   const response=failNext;failNext=null;
+   return setImmediate(()=>req.success(response));
+  }
   const key=req.header['Idempotency-Key'],body=structuredClone(req.data);
   submissions.push({key,body});
   let row=plans.get(key);
@@ -1311,10 +1315,13 @@ function syntheticMaterialWriter(f) {
    f.materials.plans.push({materialPlanId:row.materialPlanId,nodeId:body.nodeId,note:body.note,
     photoAssetIds:body.photoAssetIds,lines:body.lines.map((line,i)=>({...line,materialId:String(100+i) }))});
   }
-  if(loseNext){loseNext=false;return setImmediate(()=>req.fail({errMsg:'request:fail timeout'}));}
-  setImmediate(()=>req.success({statusCode:200,data:{code:0,data:row.materialPlanId}}));
+  if(loseNext){
+   const failure=loseNext;loseNext=false;
+   return setImmediate(()=>failure===true?req.fail({errMsg:'request:fail timeout'}):req.success(failure));
+  }
+  setImmediate(()=>req.success({statusCode:200,data:{code:0,data:{materialPlanId:row.materialPlanId}}}));
  };
- return {submissions,plans,dropNext(){loseNext=true;}};
+ return {submissions,plans,dropNext(response=true){loseNext=response;},denyNext(response){failNext=response;}};
 }
 async function submitFixtureMaterial(page,note) {
  page.setData({'expanded.materialPlan':true,'form.nodeId':'802','form.due':'2026-12-12',
@@ -1372,5 +1379,28 @@ test('材料计划待核对不跨工程、岗位或403恢复',async()=>{
   assert.ok(!current().data.materialPlanPending);
   assert.equal(await (await f.runtime.currentPage()).$('button[bindtap="retryMaterialPlan"]'),null);
   assert.equal(server.submissions.length,1);
+ }
+});
+
+test('材料计划 HTTP 503 带其他业务码仍待核对；拒绝按 HTTP 或业务码都清票据',async()=>{
+ for(const [statusCode,code] of [[403,1170000000],[503,403]]){
+  const f=await fixture(),url=Hub.url(id,'materials');
+  f.materials={supportsPlanPhotos:true,plans:[]};
+  const server=syntheticMaterialWriter(f);
+  await f.open(url);
+  server.dropNext({statusCode:503,data:{code:1170000000,msg:'代理返回的其他业务码'}});
+  await submitFixtureMaterial(current(),'已提交、代理返回503');
+  assert.equal(server.plans.size,1);
+  assert.equal(current().data.materialPlanPending,'unknown');
+  await f.open(url);
+  const page=current();
+  assert.equal(page.data.materialPlanPending,'unknown');
+  server.denyNext({statusCode,data:{code,msg:'明确没有权限'}});
+  await page.retryMaterialPlan();await flush();
+  assert.equal(page.data.materialPlanPending,'');
+  await f.open(url);
+  assert.ok(!current().data.materialPlanPending);
+  assert.equal(server.submissions.length,1);
+  assert.equal(server.plans.size,1);
  }
 });

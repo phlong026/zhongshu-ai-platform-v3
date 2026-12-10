@@ -936,7 +936,7 @@ Page({
     if(!alive())return;
     this.setData({materialPlanPending:tickets.has(project)?'unknown':'',materialPlanReceiptUrl:''});
     this.fail(P.errorText(error));
-    if(error?.postInvalid||[401,403,404].includes(Number(error?.code)))await this.refreshOnline(false);
+    if(error?.postInvalid||[error?.code,error?.statusCode].some(code=>[401,403,404].includes(Number(code))))await this.refreshOnline(false);
    }finally{if(alive())this.setData({busy:false});}
   },
   attachExpense(ticket){

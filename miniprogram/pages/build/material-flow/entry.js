@@ -7,8 +7,9 @@ function materialTickets(identity){
  return materialScope.pending;
 }
 function materialTemporary(error){
- const code=Number(error?.statusCode??error?.code);
- return !error?.postInvalid&&![401,403,404].includes(code)&&(code===-1||code===429||code>=500&&code<600||!!error?.retryable);
+ const codes=[Number(error?.statusCode),Number(error?.code)];
+ return !error?.postInvalid&&!codes.some(code=>[401,403,404].includes(code))
+   &&(codes.some(code=>code===-1||code===429||code>=500&&code<600)||!!error?.retryable);
 }
 
 const MATERIAL_STATES = [['pending','待到货'], ['confirm','待确认'], ['received','已到货']];

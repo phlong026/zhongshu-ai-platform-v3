@@ -72,7 +72,7 @@ const cameras = {
 };
 const materials = {
   /** 材料计划登记（每次提交一个计划单分组 → materialPlanId） */
-  submit: (id, data, key) => http.post('/franchise/engineering/' + id + '/materials', data, idem(key, 'mplan')),
+  submit: (id, data, key) => http.post('/franchise/engineering/' + id + '/materials', data, idem(key, 'mplan'), {includeHttpStatus:true}),
   /** 需用数量调整（0=取消；边界 1_115_000_004） */
   adjust: (materialId, quantity, reason, key) =>
     http.put('/franchise/engineering/materials/' + materialId, { quantity, reason }, idem(key, 'madj')),
