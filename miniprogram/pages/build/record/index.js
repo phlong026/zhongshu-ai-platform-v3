@@ -485,7 +485,16 @@ Page({
    this.__writeTarget=null;
    if(this.data.own&&['prepare','project','start','closure'].includes(view))this.setData({own:false,fields:[],actions:[]});
    if(view==='start')StartRecord.enter(this,http);
-   if(view==='node')SiteRecord.enter(this,http);
+   if(view==='node'){
+     if(!this.__toggledSiteDraft&&this.__recordScope===scope&&this.nodeFocus==='record'&&this.data.siteEntry
+         &&this.data.own&&this.data.node?.id&&!this.data.busy&&!this.data.siteSaveState&&!this.data.siteCanRetry){
+       // SiteRecord.enter may clear the form before the project read finishes.
+       // Only the matching, reauthorized view can restore this page-local draft.
+       const {date,note,file,files,siteNodeId}=this.data.form;
+       this.__toggledSiteDraft={scope,project:id,node:this.data.node.id,form:{date,note,file,files,siteNodeId}};
+     }
+     SiteRecord.enter(this,http);
+   }
    try{
     // 费用视图并行预拉清单（失败不阻断详情渲染，清单区显示空）
     const expenseId=view==='expenses'&&String(this.entry?.expenseId||''), receiptId=view==='payments'&&String(this.entry?.receiptId||'');
