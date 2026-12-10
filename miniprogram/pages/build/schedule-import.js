@@ -48,19 +48,35 @@ function readRows(buffer,max){
  if(Object.prototype.toString.call(buffer)==='[object ArrayBuffer]')buffer=new Uint8Array(buffer);
  if(!(buffer instanceof Uint8Array))throw Error('文件无法解析，请确认为 .xlsx 格式的进度计划表');
  inspectArchive(buffer);
- let rows,ws;try{const wb=XLSX.read(buffer,{type:'array',cellDates:true,sheets:0,sheetRows:max+2});ws=wb.Sheets[wb.SheetNames[0]];rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''}).filter(r=>r.some(c=>String(c==null?'':c).trim()));}
+ let rows,ws,first;try{
+  const wb=XLSX.read(buffer,{type:'array',cellDates:true,cellFormula:true,sheetStubs:true,sheets:0,sheetRows:max+2});
+  ws=wb.Sheets[wb.SheetNames[0]];
+  const range=ws['!ref']?XLSX.utils.decode_range(ws['!ref']):null;
+  first=range?.s.r??0;
+  if(range)range.s.c=0;
+  rows=range?XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:'',blankrows:true,range}):[];
+ }
  catch(e){throw Error('文件无法解析，请确认为 .xlsx 格式的进度计划表');}
  if(ws['!fullref'])throw Error('首张工作表在读取窗口后仍有内容，请删除空白间隔并确保数据不超过'+max+'行');
+ rows=rows.map((row,index)=>{
+  const rowNo=first+index+1;
+  for(const col of ['B','C']){
+   const addr=col+rowNo,cell=ws[addr];
+   if(cell?.f||cell?.F)throw Error(addr+' 日期含公式，请把核对后的日期值粘贴到导入副本');
+   if(cell?.t==='e')throw Error(addr+' 日期是错误值，请在导入副本中填写核对后的日期');
+  }
+  return {row,rowNo};
+ }).filter(({row})=>row.some(c=>String(c==null?'':c).trim()));
  if(!rows.length)throw Error('表格没有内容，请按“节点名称、开始日期、结束日期”三列填写');
  return rows;
 }
 function importNodes(buffer){
  const rows=readRows(buffer,MAX);
  const looksHeader=r=>/节点|名称|日期|开始|结束/.test(String(r[0]==null?'':r[0])+String(r[1]==null?'':r[1])+String(r[2]==null?'':r[2]));
- const header=looksHeader(rows[0]),list=header?rows.slice(1):rows,firstRow=header?2:1;
+ const header=looksHeader(rows[0].row),list=header?rows.slice(1):rows;
  if(!list.length)throw Error('没有找到数据行，首行请填表头或直接从节点名称开始');
  if(list.length>MAX)throw Error('数据最多'+MAX+'行，当前'+list.length+'行，请精简后重新导入');
- const nodes=[];for(const[i,row]of list.entries()){const rowNo=firstRow+i,name=String(row[0]==null?'':row[0]).trim();if(!name)throw Error('第'+rowNo+'行缺少节点名称');const start=asDate(row[1],rowNo,'开始日期'),end=asDate(row[2],rowNo,'结束日期');if(end<start)throw Error('第'+rowNo+'行“'+name+'”结束日期早于开始日期');nodes.push({id:'n'+(i+1),name,start,end,status:'待开工',milestone:name.includes('封顶')?'topping':''});}
+ const nodes=[];for(const[i,{row,rowNo}]of list.entries()){const name=String(row[0]==null?'':row[0]).trim();if(!name)throw Error('第'+rowNo+'行缺少节点名称');const start=asDate(row[1],rowNo,'开始日期'),end=asDate(row[2],rowNo,'结束日期');if(end<start)throw Error('第'+rowNo+'行“'+name+'”结束日期早于开始日期');nodes.push({id:'n'+(i+1),name,start,end,status:'待开工',milestone:name.includes('封顶')?'topping':''});}
  let notice='';if(!nodes.some(n=>n.milestone==='topping')){const last=nodes[nodes.length-1];nodes.push({id:'n'+(nodes.length+1),name:'封顶验收',start:addDay(last.end,1),end:addDay(last.end,1),status:'待开工',milestone:'topping'});notice='已自动补充封顶验收节点，请核对其日期';}
  return {nodes,notice};
 }
@@ -78,12 +94,12 @@ function exportProjectTemplate(nodes){
 
 function importProjectDates(buffer,nodes){
  const max=Math.max(MAX,nodes.length),rows=readRows(buffer,max);
- const header=String(rows[0][0]).trim()===TEMPLATE_HEADERS[0], data=header?rows.slice(1):rows;
+ const header=String(rows[0].row[0]).trim()===TEMPLATE_HEADERS[0], data=header?rows.slice(1):rows;
  if(data.length>max)throw Error('数据最多'+max+'行，请精简后重新导入');
  const active=nodes.filter(node=>node.active!==false),updates=new Map();
- const hasIds=header&&String(rows[0][3]).trim()===TEMPLATE_HEADERS[3];
- for(const [index,row] of data.entries()){
-  const rowNo=index+(header?2:1),name=String(row[0]).trim(),id=hasIds?String(row[3]??'').trim():'';
+ const hasIds=header&&String(rows[0].row[3]).trim()===TEMPLATE_HEADERS[3];
+ for(const {row,rowNo} of data){
+  const name=String(row[0]).trim(),id=hasIds?String(row[3]??'').trim():'';
   const startValue=row[1]??'',endValue=row[2]??'';
   if(String(startValue).trim()===''&&String(endValue).trim()==='')continue;
   if(!name)throw Error('第'+rowNo+'行缺少节点名称');
