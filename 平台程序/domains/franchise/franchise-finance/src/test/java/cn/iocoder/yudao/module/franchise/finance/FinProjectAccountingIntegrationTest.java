@@ -32,6 +32,28 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     FinPaymentService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
     FinRefundThreeDirectionIntegrationTest.Config.class})
 class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
+    @Test void explicitCompanyAssignmentResolvesAnUncategorisedHistoricalPayment() {
+        var date = LocalDate.now();
+        var month = java.time.YearMonth.from(date).toString();
+        long id = workbench.register(finance,"audit-old-payable",new FinWorkbenchService.EntryCommand(
+            "company","payable","历史运费","其他费用",18000,date,"车队",null,null,null));
+        jdbc.update("UPDATE fr_fin_payable SET category=NULL WHERE id=?",id);
+        payments.register(finance,"audit-old-payment",new FinPaymentService.PaymentCommand(
+            id,18000,date,null,null,"COMPANY",null,null,"现金"));
+        long before = cash.entries(finance,month,"unassigned",1,30).getTotal();
+        workbench.assignPayable(finance,id,"audit-assign-company",new FinWorkbenchService.Assignment("company","门店日常开支",":"));
+        long after = cash.entries(finance,month,"unassigned",1,30).getTotal();
+        long count = jdbc.queryForObject("SELECT count(*) FROM pf_command_event WHERE aggregate_id=? AND command='fin-payable-assign'",Long.class,id);
+
+        assertThat(before).isEqualTo(1);
+        assertThat(after).isZero();
+        var classified=cash.entries(finance,month,"company:其他费用",1,30);
+        assertThat(classified.getTotal()).isEqualTo(1);
+        assertThat(classified.getList().get(0)).containsEntry("payableId",Long.toString(id));
+        assertThat(jdbc.queryForObject("SELECT sum(amount_cents) FROM fr_fin_payment WHERE payable_id=?",Long.class,id)).isEqualTo(18000L);
+        assertThat(count).isEqualTo(1);
+    }
+
     @Resource FinProjectAccountingService accounting;
     @Resource FinProjectLedgerService projectLedger;
     @Resource FinCashOverviewService cash;
@@ -162,6 +184,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         actor(boss);
         capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-overview?period=2026-11","$.data.throughToday.contractNetReceiptsCents","3480000");
         capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=ALL&pageNo=1&pageSize=30","$.data.total",516);
+        capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=unassigned&pageNo=1&pageSize=1","$.data.total",510);
         if (System.getProperty("ledger.fixture.path")!=null) {
             for (int page=1; page<=17;page++) {
                 capture(http,exchange,"later-refund-and-unclaimed",base+"/cash-entries?period=2026-11&groupKey=unassigned&pageNo="+page+"&pageSize=30","$.data.total",510);

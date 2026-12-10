@@ -116,6 +116,7 @@ const labels: Record<string, string> = {
   PAYABLE: '应付依据',
   REFUND: '客户退款',
   EXPENSE_REFUND: '支出退回',
+  ALLOCATED_COST: '分入费用',
   CONFIRMED_ENGINEERING_COST: '工程确认成本'
 }
 const expenseOpen = ref(false)
