@@ -142,19 +142,21 @@ async function main() {
     const inspection=await (await app.currentPage()).data();
     assert.equal(inspection.p.id,id);assert.equal(inspection.node.id,'802');
     assert.ok(inspection.actions.some(action=>action.action==='node'));
-    phase='取消计划退回项目材料清单';
+    phase='已取消计划只读历史';
     await app.reLaunch('/pages/build/projects/index');
     await wait('.eng-project-tool');
     const materialTools=await (await app.currentPage()).$$('.eng-project-tool');
     await materialTools[1].tap();
     await wait('button.eng-row','materials');
-    // redirectTo replaces the tapped detail before DevTools can acknowledge the gesture.
-    // Observe the resulting native page after a lost acknowledgement; never tap again.
-    try {
-      await (await wait('button.eng-row')).tap();
-    } catch(error) {
-      if(!error.message.includes('timeout waiting for automator response')&&!error.message.includes('not on top of page stack'))throw error;
-    }
+    await (await wait('.eng-row[data-url*="history=1"]')).tap();
+    await wait('.eng-section','material');
+    const history=await (await app.currentPage()).data();
+    assert.equal(history.plan.id,'60');
+    assert.equal(history.plan.cancelled,true);
+    assert.match(history.routeNotice,/历史，仅供查阅/);
+    assert.deepEqual(history.actions,[]);
+    phase='不带历史参数的旧链接退回项目材料清单';
+    await app.reLaunch('/pages/build/record/index?view=material&id='+id+'&planId=60');
     const deadline=Date.now()+15000;
     let recovered;
     while(Date.now()<deadline){
