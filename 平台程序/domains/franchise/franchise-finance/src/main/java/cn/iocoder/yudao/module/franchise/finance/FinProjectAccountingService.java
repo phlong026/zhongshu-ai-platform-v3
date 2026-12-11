@@ -42,6 +42,25 @@ public class FinProjectAccountingService {
         ), project_stages AS (
           SELECT s.* FROM fr_sale_payment_stage s JOIN project_contract c ON c.id=s.contract_id AND c.company_id=s.company_id
           WHERE NOT s.deleted AND c.status='SIGNED' AND NOT c.deleted
+        ), payroll_latest AS (
+          SELECT DISTINCT ON (r.user_id,r.job_family,r.month)
+            r.id,r.company_id,r.user_id,r.job_family,r.month,r.version,r.snapshot
+          FROM fr_fin_payroll_record r JOIN chosen p ON p.company_id=r.company_id
+          ORDER BY r.user_id,r.job_family,r.month,r.version DESC,r.id DESC
+        ), payroll_commission_lines AS (
+          SELECT r.id AS payroll_record_id,r.company_id,r.user_id,r.job_family,r.month,r.version,
+            CASE WHEN line->>'projectId' ~ '^[1-9][0-9]{0,18}$' THEN (line->>'projectId')::bigint END AS project_id,
+            CASE WHEN line->>'amountCents' ~ '^[1-9][0-9]{0,18}$' THEN (line->>'amountCents')::bigint END AS amount_cents,
+            COALESCE(line->>'basis','') AS basis
+          FROM payroll_latest r
+          CROSS JOIN LATERAL jsonb_array_elements(
+            CASE WHEN jsonb_typeof(r.snapshot->'commissions')='array'
+              THEN r.snapshot->'commissions' ELSE '[]'::jsonb END
+          ) line
+        ), project_commissions AS (
+          SELECT l.* FROM payroll_commission_lines l
+          JOIN chosen p ON p.company_id=l.company_id AND p.id=l.project_id
+          WHERE l.amount_cents>0
         ), stage_cash AS (
           SELECT a.stage_id, a.receipt_id, a.contract_cents - COALESCE((
             SELECT sum(fa.contract_cents) FROM fs f JOIN contract_refund_claims fa
@@ -92,6 +111,7 @@ public class FinProjectAccountingService {
           (SELECT total_cents FROM project_contract WHERE status='SIGNED' AND NOT deleted) AS contract_revenue_cents,
           EXISTS(SELECT 1 FROM project_closure WHERE settled_at IS NOT NULL) AS engineering_settled,
           (SELECT cents FROM confirmed_cost) AS confirmed_cost_cents,
+          (SELECT COALESCE(sum(amount_cents),0) FROM project_commissions) AS project_commission_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM engineering_expenses
             WHERE status='REGISTERED' AND payable_id IS NULL) AS unlinked_expense_cents,
           (SELECT COALESCE(jsonb_object_agg(category,amount::text),'{}'::jsonb)::text FROM cost_categories) AS cost_categories,
@@ -113,7 +133,10 @@ public class FinProjectAccountingService {
             'payables',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(q) ORDER BY q.id)::text,'[]')) FROM qs q),
             'receipts',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id)::text,'[]')) FROM rs r),
             'payments',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(m) ORDER BY m.id)::text,'[]')) FROM ms m),
-            'refunds',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(f) ORDER BY f.id)::text,'[]')) FROM fs f)
+            'refunds',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(f) ORDER BY f.id)::text,'[]')) FROM fs f),
+            'projectCommissions',(SELECT md5(COALESCE(jsonb_agg(
+              jsonb_build_array(payroll_record_id,version,user_id,job_family,month,amount_cents,basis)
+              ORDER BY payroll_record_id,amount_cents,basis)::text,'[]')) FROM project_commissions)
           ) || CASE WHEN EXISTS(SELECT 1 FROM engineering_expenses)
               THEN jsonb_build_object('engineeringExpenses',(SELECT md5(jsonb_agg(to_jsonb(e) ORDER BY e.id)::text) FROM engineering_expenses e))
               ELSE '{}'::jsonb END
@@ -153,15 +176,19 @@ public class FinProjectAccountingService {
         result.put("projectId",row.get("project_id"));result.put("projectName",row.get("project_name"));
         result.put("asOf",LocalDate.now(ZoneId.of("Asia/Shanghai")).toString());
         result.put("basisCode","CONTRACT_CONFIRMED_COST_V1");
-        result.put("basisLabel","合同金额减已确认项目费用；员工垫付与报销只计一次费用，已计入分入的项目费用，不含未归属费用");
+        result.put("basisLabel","工程毛利=合同金额减已确认工程费用；项目贡献利润=工程毛利减已确认项目提成。员工垫付与报销只计一次费用，售后应付沿用项目原账归集。");
         result.put("contractId",row.get("contract_id"));
         Long revenue=row.get("contract_revenue_cents")==null?null:amount(row.get("contract_revenue_cents"));
         long cost=amount(row.get("confirmed_cost_cents"));
+        long projectCommission=amount(row.get("project_commission_cents"));
         long netReceived=Math.subtractExact(amount(row.get("received_cents")),amount(row.get("client_refunded_cents")));
         long netPaid=Math.subtractExact(amount(row.get("paid_cents")),amount(row.get("expense_refunded_cents")));
         // 金额统一输出十进制分字符串，避免累计金额和长编号在 JavaScript 中丢失精度。
         result.put("contractRevenueCents",revenue==null?null:revenue.toString());
         result.put("confirmedCostCents",Long.toString(cost));
+        result.put("projectCommissionCents",Long.toString(projectCommission));
+        result.put("projectContributionProfitCents",revenue==null?null:
+                Long.toString(Math.subtractExact(Math.subtractExact(revenue,cost),projectCommission)));
         result.put("unlinkedExpenseCents",Long.toString(amount(row.get("unlinked_expense_cents"))));
         result.put("costCategories",parse(String.valueOf(row.get("cost_categories"))));
         result.put("contractNetReceiptsCents",Long.toString(amount(row.get("contract_net_receipts"))));
