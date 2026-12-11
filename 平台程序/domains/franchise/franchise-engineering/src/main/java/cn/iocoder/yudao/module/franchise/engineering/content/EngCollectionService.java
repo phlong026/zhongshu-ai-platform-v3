@@ -283,7 +283,7 @@ public class EngCollectionService {
             stage = stageRaw;
         } else throw exception(ENGINEERING_INPUT_INVALID,"收款节点不合法，请刷新合同付款计划");
 
-        String method = StrUtil.blankToDefault(cmd.method(), "bank").trim();
+        String method = cmd.method() == null ? "" : cmd.method().trim();
         if (!java.util.Set.of("bank", "cash", "other").contains(method)) {
             throw exception(ENGINEERING_INPUT_INVALID, "请选择有效的收款方式");
         }
@@ -302,6 +302,8 @@ public class EngCollectionService {
         legacyPayload.put("stage", cmd.stage());
         legacyPayload.put("amount", cmd.amount() == null ? null : cmd.amount().toPlainString());
         legacyPayload.put("transactionNo", cmd.transactionNo());
+        // Only bank transfers may use the pre-method command fingerprint during upgrade replay.
+        if (!"bank".equals(method)) legacyPayload.put("method", method);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("projectId", projectId);
@@ -326,6 +328,8 @@ public class EngCollectionService {
             }
             var original = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseTree(event.getPayload());
             if (original.has("dateProvided") || !original.has("projectId")) return null;
+            if (original.has("method") && !method.equals(original.path("method").asText())) return null;
+            if (!original.has("method") && !"bank".equals(method)) return null;
             Map<String, Object> recordedPayload = new LinkedHashMap<>(payload);
             recordedPayload.remove("dateProvided");
             if (cmd.occurredAt() == null) {
