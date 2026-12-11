@@ -232,7 +232,7 @@ public class FinPaymentService {
         if(source!=null) designLocks.source(source.getSourceType(),source.getSourceRef());
         // Engineering quantity adjustment locks project -> supply. Payment uses the same order
         // before locking the payable, so a pending finance re-approval cannot race a payment.
-        if (source != null && "engineering".equals(source.getStage())
+        if (source != null && "engineering".equalsIgnoreCase(source.getStage())
                 && source.getSourceRef() != null && source.getSourceRef().startsWith("engineering-payable:")) {
             if (source.getProjectId() == null || jdbc.queryForList(
                     "SELECT id FROM fr_eng_project WHERE id=? AND company_id=? FOR UPDATE",
