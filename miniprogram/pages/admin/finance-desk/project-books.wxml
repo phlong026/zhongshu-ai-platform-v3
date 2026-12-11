@@ -87,6 +87,10 @@
     <view class="ledger-heading-row"><text class="book-page-title">项目核算</text><text class="ledger-badge ledger-badge-warm">{{bookAccounting.state==='CURRENT'?'已确认':'成本待核实'}}</text></view>
     <view class="ledger-line"><text>有效合同额</text><text>{{bookAccounting.contractText}}</text></view>
     <view class="ledger-line"><text>已确认成本</text><text>{{bookAccounting.costText&&bookAccounting.costText!=='—'?'¥'+bookAccounting.costText:'—'}}</text></view>
+    <view class="ledger-line"><text>工程毛利</text><text>{{bookAccounting.profitText&&bookAccounting.profitText!=='—'?'¥'+bookAccounting.profitText:'—'}}</text></view>
+    <view class="ledger-line"><text>项目提成</text><text>{{bookAccounting.projectCommissionText&&bookAccounting.projectCommissionText!=='—'?'¥'+bookAccounting.projectCommissionText:'¥0.00'}}</text></view>
+    <view class="ledger-line"><text>项目贡献利润</text><text>{{bookAccounting.contributionProfitText&&bookAccounting.contributionProfitText!=='—'?'¥'+bookAccounting.contributionProfitText:'—'}}</text></view>
+    <view wx:for="{{bookAccounting.commissionRows}}" wx:key="key" class="ledger-line"><text>{{item.userName}} · {{item.month}} · {{item.jobFamilyLabel}}</text><text>¥{{item.amountText}}</text></view>
    </button>
    <view wx:if="{{journeyEnabled&&bookScope==='company'}}" class="fin-card ledger-queue">
     <button class="ledger-line" data-tab="employee" bindtap="changeBookFlowTab"><text>待付款</text><view class="ledger-queue-value"><text>¥{{bookSummary[3].value}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
