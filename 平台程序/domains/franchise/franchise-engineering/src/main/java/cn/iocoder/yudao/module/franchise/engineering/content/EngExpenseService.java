@@ -168,9 +168,9 @@ public class EngExpenseService {
     }
 
     /**
-     * M09-T04/R1 P2-5：确认费用变更（金额修订）——独立于现金退回的成本调整路径
-     * （费用 100 已付款、确认减项至 80：成本调为 80，已付现金不减——「退多付款不减正确费用」）。
-     * 无有效付款时同步原应付金额；已有付款时不重写财务应付或付款。
+     * 确认工程费用金额修订，保留工程原费用变更审计。
+     * 未付款时同步原应付；已有付款时不覆盖财务应付、付款或退款，项目账本保留原应付成本并展示工程原费用与有效应付的差额，
+     * 由财务通过原应付调整/退款/冲销完成资金侧核对后，项目核算才采用调整后的财务事实。
      */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> revise(PostSnapshot post, long expenseId, BigDecimal newAmount,
