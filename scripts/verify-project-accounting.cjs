@@ -237,3 +237,18 @@ test('总部只读账本展示同口径且拒绝带写权限或项目不匹配�
   assert.throws(() => hq.ledger({ summary: {}, entries: [], accounting: fixture() }, 'project:' + project), /不匹配/);
   assert.throws(() => hq.ledger({ summary: {}, entries: [], accounting: row }, 'project:99'), /不匹配/);
 });
+
+test('核算历史翻页期间新增版本，清除旧页后从最新版本重读',async()=>{
+ const env=await setup();
+ env.rows=Array.from({length:21},(_,i)=>snapshot(env.current,21-i));
+ env.handler=(route,request)=>route===base+'/snapshots'?{
+   list:env.rows.slice((request.data.pageNo-1)*20,request.data.pageNo*20),
+   total:env.rows.length,revision:env.rows[0].version,pageNo:request.data.pageNo
+ }:undefined;
+ const page=await env.open();assert.equal(page.data.history[0].version,21);
+ env.rows.unshift(snapshot(env.current,22));
+ await page.moreHistory();
+ assert.equal(page.data.history.length,20);assert.equal(page.data.history[0].version,22);
+ await page.moreHistory();
+ assert.equal(new Set(page.data.history.map(row=>row.id)).size,22);assert.equal(page.data.historyMore,false);
+});

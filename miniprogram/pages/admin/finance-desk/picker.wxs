@@ -7,4 +7,8 @@ function index(rows, selected, key) {
  return 0;
 }
 
-module.exports = { index: index };
+function label(rows, selected) {
+ var row = rows && rows[index(rows, selected, 'id')];
+ return row && row.id + '' === selected + '' ? row.label : '';
+}
+module.exports = { index: index, label: label };

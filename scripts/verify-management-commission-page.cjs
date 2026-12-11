@@ -66,3 +66,26 @@ assert.equal(controls(nodes,'commission-release').length,0);
  }
  console.log('PASS 提成页面：未设置规则不伪造阶段，四岗位权限、金额呈现及返回来源验证');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+(async()=>{
+ let definition, fail;
+ const writes=[];
+ const projects=['甲','乙'].map((name,i)=>({project:name,projectId:String(i+1),totalText:'—',stages:[]}));
+ const perf={online:()=>true,apiPost:()=>({roleCode:'boss',orgId:'31'}),loadCommission:async()=>projects,
+  loadMembers:async()=>[{id:'sales-1',name:'业务甲',roleCode:'sales'}],perform:async(type,form)=>writes.push({type,form})};
+ require('node:vm').runInNewContext(source,{Page:d=>definition=d,require:p=>p.includes('api/http')?{sessionGuard:()=>()=>true,currentPostId:()=>'post-1'}:
+  p.includes('platform-performance')?perf:p.includes('clone')?structuredClone:{},wx:{showToast(){}}});
+ const page={...definition,data:structuredClone(definition.data),setData(patch){Object.assign(this.data,patch);}};
+ page.onLoad({});await page.refreshOnline();
+ Object.assign(page.data.commissionForm,{assignee:'sales-1',amount:'900',signAfter:'300',baseDone:'300',capDone:'300',checked:true,note:'旧项目',file:{assetId:'91'}});
+ perf.loadCommission=()=>new Promise((_resolve,reject)=>{fail=reject;});
+ const select=value=>page.commissionProject({detail:{value}});
+ const save=()=>page.commissionAction({currentTarget:{dataset:{action:'commission-policy'}}});
+ select(1);await save();
+ assert.equal(page.data.commissionPolicyReady,false);assert.equal(page.data.commissionForm.checked,false);assert.equal(writes.length,0);
+ fail({code:503});perf.errorText=e=>String(e.code);await new Promise(resolve=>setImmediate(resolve));
+ await save();assert.equal(writes.length,0);
+ perf.loadCommission=async()=>projects;page.selectedProjectId='2';await page.refreshOnline();
+ Object.assign(page.data.commissionForm,{assignee:'sales-1',amount:'600',signAfter:'200',baseDone:'200',capDone:'200',checked:true,note:'乙项目',file:{assetId:'92'}});
+ await save();assert.equal(writes.length,1);assert.equal(writes[0].form.projectId,'2');assert.equal(writes[0].form.evidenceRef,'92');
+})().catch(e=>{console.error(e);process.exitCode=1;});

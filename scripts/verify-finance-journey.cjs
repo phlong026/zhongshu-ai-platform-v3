@@ -1229,3 +1229,65 @@ test('原单首次读取期间翻页发现调价，仍可在原页复核并保�
   assert.equal(page.data.ledgerSplit.source.amount_cents, 800000);
   assert.equal(page.data.ledgerSplit.reason, '按台班分摊');
 });
+
+test('换退款原单清除凭据和旧请求键，同一原单保留输入，早于实际收款不提交', async()=>{
+ const {page,api}=harness('2026-12-10');
+ page.data.platformRegister.refundable=['11','12'].map(id=>({id,date:'2026-12-02',label:id,amountCents:5000,refundableCents:5000}));
+ page.openRegister(event('refund'));page.syncJourneyForm();
+ const choose=value=>page.journeyChooseRefund({detail:{value}});
+ choose(0);page.registerIdem='route-11';
+ page.setData({'registerForm.voucherPath':'/test/a.jpg','registerForm.voucherName':'a.jpg'});
+ choose(0);
+ assert.equal(page.data.registerForm.voucherPath,'/test/a.jpg');assert.equal(page.registerIdem,'route-11');
+ choose(1);
+ assert.equal(page.data.registerForm.receiptId,'12');assert.equal(page.data.registerForm.voucherPath,'');assert.equal(page.registerIdem,null);
+ let writes=0;api.registerRefund=async()=>{writes++;return {id:'22'};};
+ page.setData({'registerForm.amount':'20','registerForm.reason':'模拟退款','registerForm.date':'2026-12-01'});
+ await page.submitJourneyRegister();
+ assert.equal(writes,0);assert.match(page.data.registerError,/不能早于原收款日期/);
+});
+
+test('普通收款修订冲突的迟到读取不会覆盖新原单',async()=>{
+ const {page,api}=harness();
+ page.data.platformLedger=[{id:'r-11',category:'收款',amountText:'¥100.00',revisionVersion:1},{id:'r-12',category:'收款',amountText:'¥600.00',revisionVersion:1}];
+ let finish,started=false;
+ api.reviseReceipt=async()=>{throw {code:1102000003};};
+ api.receipts=()=>{started=true;return new Promise(resolve=>{finish=resolve;});};
+ api.revisions=async id=>[{baseRevisionVersion:1,originalAmountCents:100,newAmountCents:200,note:'历史 '+id}];
+ await page.openRevision(event('',{id:'r-11'}));
+ page.setData({'revisionForm.amount':'125','revisionForm.note':'旧单'});
+ const submitting=page.submitRevision();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(started,true);
+ page.cancelRegister();
+ await page.openRevision(event('',{id:'r-12'}));
+ finish([{id:'11',revisionVersion:6,amountCents:12500}]);await submitting;
+ assert.equal(page.data.revisionForm.receiptId,'12');
+ assert.equal(page.data.revisionForm.baseRevisionVersion,1);
+ assert.equal(page.data.revisionForm.originAmount,'¥600.00');
+ assert.equal(page.data.revisionHistory.rows[0].note,'历史 12');
+});
+
+test('待付款与报销办理复用后端确认的员工剩余余额',()=>{
+ const {page}=harness();
+ page.__financeFacts={...facts,payables:[{id:'reim',sourceType:'reimbursement',sourceRef:'personal',status:'已结清',totalCents:10000}],
+   payments:[{id:'personal',amountCents:10000,status:'已核实',payableId:'origin',fundingType:'EMPLOYEE'},{id:'reimbursed',amountCents:10000,status:'已核实',payableId:'reim',fundingType:'COMPANY'}],refunds:[]};
+ page.data.reimbursementRows=[{id:'reim',eligible_cents:10000,reimbursed_cents:10000,recovered_cents:5000,remaining:5000}];
+ page.refreshJourney();
+ assert.equal(page.data.journeyPayables[0].remainingCents,5000);
+ assert.equal(page.data.journeyPayables[0].canPay,true);
+ assert.equal(page.data.journeyReimbursements[0].remaining,5000);
+});
+
+test('归档售后补记按费用发生日和实付日提交，旧后端不发混账期写入',async()=>{
+ const {page,http}=expenseHarness('2026-12-10'), sent=[];
+ page.data.ledgerSpendStatus='partial';
+ page.setData({'wbForm.archivedAfterSale':true,'wbForm.afterSaleReference':'WX-17','wbForm.category':'售后返修',
+   'wbForm.date':'2026-11-28','wbForm.separatePaymentDate':true,'wbForm.paymentDate':'2026-12-02',
+   'wbForm.amount':'1200','wbForm.initialPayment':'500'});
+ http.post=async(url,body)=>{sent.push({url,body});return url.endsWith('candidates')?{candidates:[]}:{id:'81'};};
+ await page.submitJourneyEntry();assert.equal(sent.length,0);assert.match(page.data.wbError,/不能分别登记/);
+ page.data.bookResult={ledgerBusinessVersion:1,archivedAfterSalePaymentDateEnabled:true};
+ await page.submitJourneyEntry();
+ assert.deepEqual(sent.map(({body})=>[body.date,body.paymentDate,body.initialPaymentCents]),
+   [['2026-11-28','2026-12-02',50000],['2026-11-28','2026-12-02',50000]]);
+});

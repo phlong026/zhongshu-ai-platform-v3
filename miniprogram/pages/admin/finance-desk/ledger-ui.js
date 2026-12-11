@@ -125,6 +125,12 @@ module.exports = function attachLedgerUi(page, api) {
     });
   };
 
+  page.toggleAfterSalePaymentDate = function () {
+    if (!this.data.wbForm?.archivedAfterSale || this.data.wbBusy || this.data.paymentPending) return;
+    this.clearExpenseReview();
+    this.setData({ 'wbForm.separatePaymentDate':!this.data.wbForm.separatePaymentDate,'wbForm.paymentDate':'',wbError:'' });
+  };
+
   page.changeLedgerSpending = function (e) {
     if (this.data.wbBusy || this.data.registerBusy || this.data.paymentPending) return;
     if (this.data.wbForm?.archivedAfterSale) return;
@@ -265,6 +271,7 @@ module.exports = function attachLedgerUi(page, api) {
       }
       this.setData({ 'ledgerSplit.sources': [...sources.values()], 'ledgerSplit.sourcePage': pageNo,
         'ledgerSplit.sourceRevision': result.revision || '', 'ledgerSplit.hasMoreSources': result.hasMore, 'ledgerSplit.sourcesLoading': false });
+      if (changed && picked && !latest && !review) return this.recheckSplitSource();
       if (!changed && pageNo === 1 && !this.data.ledgerSplit.source && sources.size === 1 && !result.hasMore)
         await this.chooseSplitSource({ detail: { value: 0 } });
     } catch (error) {
@@ -312,8 +319,10 @@ module.exports = function attachLedgerUi(page, api) {
       const state = version !== draft.version ? 'version' : amount !== Number(draft.source.amount_cents) ? 'confirm' : '';
       this.setData({ 'ledgerSplit.sourceReview': state ? { state, amount, text: money(amount), version } : null });
     } catch (error) {
-      if (alive()) this.setData({ 'ledgerSplit.sourceReview': { ...draft.sourceReview, state: 'needed' },
-        'ledgerSplit.error': error.message || '费用原单核对失败，请重试' });
+      if (alive()) this.setData({
+        'ledgerSplit.sourceReview': { ...draft.sourceReview, state:Number(error.code)===1102000022?'unavailable':'needed' },
+        'ledgerSplit.error': error.message || '费用原单核对失败，请重试'
+      });
     }
   };
   page.confirmSplitSourceAmount = function () {
@@ -389,7 +398,8 @@ module.exports = function attachLedgerUi(page, api) {
       const rejected = code >= 1000000000 && code < 2000000000 || [400,401,403,409,422].includes(code);
       if (rejected) this.__splitRequest = null;
       this.setData({ 'ledgerSplit.saving': false, 'ledgerSplit.locked': !rejected,
-        ...(code === 409 || code === 1099000001 ? { 'ledgerSplit.sourceReview': { state: 'needed' } } : {}),
+        ...(code === 1102000022 ? { 'ledgerSplit.sourceReview':{ state:'unavailable' } }
+          : code === 409 || code === 1099000001 ? { 'ledgerSplit.sourceReview':{ state:'needed' } } : {}),
         'ledgerSplit.error': rejected ? error.message || '分摊未保存，请重新核对原单' : '结果待确认。再次提交将核验同一次分摊。' });
     }
   };

@@ -208,7 +208,7 @@ test('老板首页账本到同月资金，项目、原定金与同月修订用�
   const h = await setup(), overview = homeOverview(h);
   await overview.attach();
   overview.component.changeMonth({ detail: { value: '2026-11' } });
-  const body = cashReceipt(), cashRequests = [];
+  const body = {...cashReceipt(),engineeringCollectionId:'905'}, cashRequests = [];
   h.intercept((url, request) => {
     if (!url.startsWith(ledgerBase + '/cash-')) return false;
     cashRequests.push({ url, request });
@@ -241,6 +241,8 @@ test('老板首页账本到同月资金，项目、原定金与同月修订用�
   assert.deepEqual(cashRequests.at(-1).request.data, { period: '2026-11', type: 'RECEIPT', id: ledgerReceipt });
   assert.match(await (await page.$('view.cash-record-detail')).text(), /2026-10-31 → 2026-11-01/);
   assert.match(live.data.selected.originalUrl, new RegExp('period=2026-11&type=receipt&id=' + ledgerReceipt));
+  assert.match(live.data.selected.contractUrl,/contractId=/);
+  assert.match(live.data.selected.collectionUrl,/view=payments&receiptId=905$/);
   await (await page.$('button[data-action="accounting"]')).tap();
   assert.equal((await h.runtime.currentPage()).path, 'pages/admin/accounting/index');
   await h.runtime.callWxMethod('navigateBack', {});
@@ -874,4 +876,31 @@ test('owner archive confirmation forces a new summary batch instead of joining i
  h.intercept(()=>false);writes[0].success({statusCode:200,data:{code:0,data:{}}});await flush();
  for(const url of ['/franchise/performance/tasks/summary','/franchise/performance/goals','/franchise/performance/operating/analytics'])assert.equal(h.calls.slice(start).filter(c=>c.url===url).length,1,url);
  const latest=JSON.stringify(h.page.platSummary);for(const o of old)o.success({statusCode:200,data:{code:0,data:{departments:{private:'pre-archive'}}}});await flush();assert.equal(JSON.stringify(h.page.platSummary),latest);
+});
+
+test('同月资金等总数替换后重读汇总和当前分组，不混接新旧明细页',async()=>{
+ const h=await setup(), requests=[];
+ let revision='initial', ids=Array.from({length:31},(_,i)=>String(1000-i));
+ h.intercept((url,request)=>{
+  if(!url.startsWith(ledgerBase+'/cash-'))return false;
+  requests.push({url,data:request.data});
+  if(url.endsWith('/cash-overview')) cashSend(request,{...cashOverview('2026-11'),revision});
+  else {
+   const start=(request.data.pageNo-1)*request.data.pageSize;
+   cashSend(request,{revision,total:ids.length,list:ids.slice(start,start+request.data.pageSize).map(id=>({...cashReceipt(),id}))});
+  }
+  return true;
+ });
+ await h.runtime.callWxMethod('navigateTo',{url:'/pages/admin/cash-ledger/index?period=2026-11'});await flush();
+ const page=getCurrentPages().at(-1);
+ await page.showEntries(ledgerGroup);
+ assert.equal(page.data.rows[0].id,'1000');
+ revision='replacement';ids=['1001',...ids.slice(0,-1)];
+ await page.more();
+ assert.equal(page.data.groupKey,ledgerGroup);
+ assert.equal(page.data.overview.revision,revision);
+ assert.equal(page.data.rows[0].id,'1001');assert.equal(page.data.rows.length,30);
+ assert.equal(requests.filter(row=>row.url.endsWith('/cash-overview')).length,2);
+ await page.more();
+ assert.equal(new Set(page.data.rows.map(row=>row.id)).size,31);assert.equal(page.data.more,false);
 });

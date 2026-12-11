@@ -11,12 +11,21 @@ function context(row,books,stages=[]){
  const book=books.find(b=>b.scope===scope);
  return {scope,projectName:book?book.name:stage?stage.customer_name+' · 合同款':scope.startsWith('contract:')?'客户合同款':scope==='company'?'公司日常账':'待补充归属'};
 }
-function payableRows(facts,books,stages){return PF.payableProgress(facts.payables||[],facts.payments||[],facts.refunds||[]).map(q=>({
+function payableRows(facts,books,stages,reimbursements=[]){
+ const byId=new Map(reimbursements.map(row=>[String(row.id),row]));
+ return PF.payableProgress(facts.payables||[],facts.payments||[],facts.refunds||[]).map(q=>{
+  const original=q.sourceType==='reimbursement'?byId.get(String(q.id)):null;
+  const authoritative=original&&Number.isSafeInteger(Number(original.remaining));
+  const remaining=authoritative?Math.max(0,Number(original.remaining)):q.remainingCents;
+  return {
  ...q,id:String(q.id),...context(q,books,stages),name:q.name||stageName(q.stage),counterparty:q.recipient||'收款方待补充',
- totalText:V.money(q.totalCents),paidText:V.money(q.paidCents),remainingText:V.money(q.remainingCents),
- label:(q.name||stageName(q.stage))+' · '+(q.recipient||'')+' · 待付 ¥'+V.money(q.remainingCents),
- canAdjust:!['design','reimbursement'].includes(q.sourceType),allowEmployee:q.sourceType==='design',date:day(q.businessDate||q.dueDate)
-}));}
+   totalText:V.money(q.totalCents),paidText:V.money(q.paidCents),remainingCents:remaining,remainingText:V.money(remaining),
+   label:(q.name||stageName(q.stage))+' · '+(q.recipient||'')+' · 待付 ¥'+V.money(remaining),
+   canPay:authoritative?q.status!=='已作废'&&remaining>0:q.canPay,
+   canAdjust:!['design','reimbursement'].includes(q.sourceType),allowEmployee:q.sourceType==='design',date:day(q.businessDate||q.dueDate)
+  };
+ });
+}
 const { isFundMovement } = PF;
 function cashRows(facts,books,stages,role){
  const qs=new Map((facts.payables||[]).map(q=>[String(q.id),q]));

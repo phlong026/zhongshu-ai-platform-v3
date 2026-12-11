@@ -63,7 +63,7 @@ function overview(data, period) {
     monthPayments: monthValue(data.month.netPaymentsCents),
     groupTypes: Object.fromEntries(groups.map(group => [group.key, group.type])),
     undated: data.undated ? { metrics: values(data.undated), count: data.undated.recordCount } : null,
-    asOf, monthOpen: asOf.slice(0, 7) === period, generatedAt: time(data.generatedAt),
+    revision:String(data.revision || ''), asOf, monthOpen: asOf.slice(0, 7) === period, generatedAt: time(data.generatedAt),
     bankBalance: amount(data.bankBalanceCents), companyProfit: amount(data.companyProfitCents),
     bankSource: data.missingSources?.bankBalance || '待补银行账户及对账数据',
     profitSource: data.missingSources?.companyProfit || '待补完整收入、成本、费用与会计口径'
@@ -78,6 +78,7 @@ function entry(row, period, roleCode) {
   const date = day(row.date);
   const originalUrl = recordId && type && date ? sourceUrl({source_type: type, source_id: recordId}, role, metric, period, roleCode) : '';
   const receiptId = id(row.receiptId), paymentId = id(row.paymentId);
+  const engineeringCollectionId = id(row.engineeringCollectionId) || (row.sourceType === 'engineering_collection' ? sourceId : '');
   const refundOrigin = ['REFUND', 'EXPENSE_REFUND'].includes(row.type) ? receiptId || paymentId : '';
   return {
     key: row.type + ':' + recordId, id: recordId, type: row.type, title, name: row.title || '',
@@ -91,8 +92,8 @@ function entry(row, period, roleCode) {
       && ['PAYMENT', 'EXPENSE_REFUND'].includes(row.type) && !row.sourceRef
       ? '/pages/admin/finance-desk/index?view=flows&tab=payables&fromCashLedger=1&assign=1&messageType=fin_payable&messageObject=' + payableId + '&month=' + period : '',
     revisionVersion: Number.isSafeInteger(Number(row.receiptRevisionVersion)) && Number(row.receiptRevisionVersion) > 0 ? String(row.receiptRevisionVersion) : '',
-    collectionUrl: projectId && row.sourceType === 'engineering_collection' && sourceId
-      ? '/pages/build/record/index?id=' + projectId + '&view=payments&receiptId=' + sourceId : '',
+    collectionUrl: projectId && engineeringCollectionId
+      ? '/pages/build/record/index?id=' + projectId + '&view=payments&receiptId=' + engineeringCollectionId : '',
     contractUrl: contractId ? '/pages/workflow/payment-plan/read?contractId=' + contractId + (stageId ? '&stageId=' + stageId : '') : ''
   };
 }

@@ -58,8 +58,17 @@ Page({
     try {
       const response = await http.get(base(this.projectId) + '/snapshots', { pageNo, pageSize: 20 });
       if (this._historyRead !== request || !this.alive(saved)) return;
-      const result = model.history(response, this.projectId, pageNo), rows = [...this.data.history, ...result.rows];
-      this._pageNo = pageNo; this.setData({ history: rows, historyMore: rows.length < result.total, historyLoading: false });
+      const result = model.history(response, this.projectId, pageNo), revision = String(response.revision ?? '');
+      if (pageNo > 1 && (revision !== this._historyRevision || result.total !== this._historyTotal ||
+          result.rows.some(row => this.data.history.some(previous => previous.id === row.id)))) {
+        this._pageNo = 0;
+        this.setData({ history:[], historyMore:true, historyLoading:false });
+        return this.moreHistory();
+      }
+      const rows = [...this.data.history, ...result.rows];
+      this._historyRevision = revision;
+      this._historyTotal = result.total;
+      this._pageNo = pageNo; this.setData({ history:rows, historyMore:rows.length < result.total, historyLoading:false });
     } catch (error) {
       if (this._historyRead !== request || !this.alive(saved)) return;
       if (revoked(error)) this.clear(text(error));

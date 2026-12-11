@@ -83,7 +83,7 @@ module.exports=function(page,api){
  page.refreshJourney=function(){
   if(!this.data.journeyEnabled)return;
   const books=this.data.workbenchBooks||[],stages=(this.data.financialStages||[]).map(s=>({...s,project_id:s.project_id||books.find(b=>String(b.sale_contract_id)===String(s.contract_id))?.project_id})),facts=this.__financeFacts;
-  const payables=facts?J.payableRows(facts,books,stages).map(q=>{if(q.sourceType!=='performance'&&q.stage!=='performance'&&!String(q.agreementRef||'').startsWith('perf-commission:'))return q;const stage=(this.__commissionStages||[]).find(s=>String(s.payableId)===q.id),hold=!stage||stage.reviewDue||!stage.eligible;return {...q,sourceType:'performance',name:stage?.label||'项目回款提成',label:(stage?.label||'项目回款提成')+' · '+q.counterparty+' · 待付 ¥'+q.remainingText,canPay:q.canPay&&!hold,canAdjust:false,commissionHold:hold&&q.remainingCents>0,holdReason:hold&&q.remainingCents>0?(!stage?'提成状态未能核实，请刷新重试':stage.reviewDue?'回款已变化，请由老板核对提成':'阶段回款尚未达到付款条件'):''};}):[];
+  const payables=facts?J.payableRows(facts,books,stages,this.data.reimbursementRows).map(q=>{if(q.sourceType!=='performance'&&q.stage!=='performance'&&!String(q.agreementRef||'').startsWith('perf-commission:'))return q;const stage=(this.__commissionStages||[]).find(s=>String(s.payableId)===q.id),hold=!stage||stage.reviewDue||!stage.eligible;return {...q,sourceType:'performance',name:stage?.label||'项目回款提成',label:(stage?.label||'项目回款提成')+' · '+q.counterparty+' · 待付 ¥'+q.remainingText,canPay:q.canPay&&!hold,canAdjust:false,commissionHold:hold&&q.remainingCents>0,holdReason:hold&&q.remainingCents>0?(!stage?'提成状态未能核实，请刷新重试':stage.reviewDue?'回款已变化，请由老板核对提成':'阶段回款尚未达到付款条件'):''};}):[];
   const cash=facts?J.cashRows(facts,books,stages,auth.currentApiPost()?.roleCode):[];
   this.__journeyCash=cash;
   const month=this.data.flowScope==='all'?'':this.data.selectedMonth||this.data.platformFinance?.month||today().slice(0,7);
@@ -212,7 +212,7 @@ module.exports=function(page,api){
   try{const result=await http.get('/franchise/finance/workbench/ledger',{scope:employee.scope});if(!alive()||this.__disposed||this.data.bookEntryDetail?.key!==detail.key)return;const original=(result.entries||[]).find(r=>r.type==='ADVANCE'&&String(r.id)===String(payment.id));if(original)this.setData({bookEntryDetail:{...detail,...V.bookRows([original])[0]}});}catch(error){if(alive()&&this.data.bookEntryDetail?.key===detail.key)wx.showToast({title:'补充资料暂未加载，可稍后重试',icon:'none'});}
  };
  page.paySourceRow=function(e){return this.data.journeyEnabled?this.payJourneyRow(e):paySource.call(this,e);};
- page.journeyChooseRefund=function(e){const r=this.data.journeyRefundOptions[Number(e.detail.value)];if(!r)return;const field=this.data.registerType==='expense-refund'?'paymentId':'receiptId';this.setData({['registerForm.'+field]:String(r.id),['registerForm.'+field+'Label']:r.sourceName});this.syncJourneyForm();};
+ page.journeyChooseRefund=function(e){const r=this.data.journeyRefundOptions[Number(e.detail.value)];if(!r)return;const field=this.data.registerType==='expense-refund'?'paymentId':'receiptId';this.selectRefundSource(field,r.id,r.sourceName);this.syncJourneyForm();};
  page.changeCashDirection=function(e){this.setData({journeyDirection:e.currentTarget.dataset.direction});this.refreshJourney();};
  page.openJourneyCash=async function(e,readOnly=false){const r=(this.__journeyCash||[]).find(r=>r.key===e.currentTarget.dataset.key);if(!r)return;this.setData({bookEntryDetail:r,homeBookEntryReadOnly:!!readOnly});if(r.scope.startsWith('contract:'))return;const alive=http.requestGuard('journey-entry-detail');try{const result=await http.get('/franchise/finance/workbench/ledger',{scope:r.scope});if(!alive()||this.__disposed||this.data.bookEntryDetail?.key!==r.key)return;const detail=(result.entries||[]).find(x=>String(x.id)===r.id&&x.type===r.type);if(detail)this.setData({bookEntryDetail:{...r,note:detail.note,voucher_file_id:detail.voucher_file_id||r.voucher_file_id,fundMovement:r.fundMovement||J.isFundMovement(detail)}});}catch(e){if(alive()&&this.data.bookEntryDetail?.key===r.key)wx.showToast({title:'补充资料暂未加载，可稍后重试',icon:'none'});}};
  const bookEntry=page.openBookEntry;
@@ -258,6 +258,8 @@ module.exports=function(page,api){
    try{const rows=await http.get('/franchise/performance/commission/rows'),stage=rows.flatMap(r=>r.stages||[]).find(s=>String(s.payableId)===String(f.payableId));if(!alive())return;if(!stage||stage.reviewDue||!stage.eligible)return this.journeyInvalid('source','回款或提成状态已变化，请返回由老板核对');}catch(e){if(alive())return this.journeyInvalid('source','提成状态未能核实，请重试');return;}
   }
   const date=type==='payment'?f.payDate:f.date;if(!date||date>today())return this.journeyInvalid('date','请选择实际发生日期，不能晚于今天');
+  if(type!=='payment'&&this.data.journeyRefund?.date&&date<this.data.journeyRefund.date)
+   return this.journeyInvalid('date',type==='expense-refund'?'退回日期不能早于原付款日期':'退款日期不能早于原收款日期');
   if(type!=='payment'&&!String(f.reason||'').trim())return this.journeyInvalid('reason','请填写退回原因');
   this.setData({journeyErrorField:'',registerError:''});return submit.call(this,{type,form:f});
  };

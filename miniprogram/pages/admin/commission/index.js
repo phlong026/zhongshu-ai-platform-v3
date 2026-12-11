@@ -6,7 +6,7 @@ const P = require('../../../utils/platform-performance'); // 阶段 3 API 态（
 
 const clone = require('../../../utils/clone');
 const blankForm = () => ({ amount:'', signAfter:'',baseDone:'',capDone:'',assignee:'', note:'', file:null, checked:false, expectedVersion:0 });
-const clean = () => ({ ready:false, error:'', busy:false, actor:{}, canEditPolicy:false, commissionRows:[], commissionProjects:[], commissionProjectIndex:0, commissionStaff:[], commissionStaffIndex:0, commissionForm:blankForm() });
+const clean = () => ({ ready:false, commissionPolicyReady:false, error:'', busy:false, actor:{}, canEditPolicy:false, commissionRows:[], commissionProjects:[], commissionProjectIndex:0, commissionStaff:[], commissionStaffIndex:0, commissionForm:blankForm() });
 
 Page({
   data:clean(),
@@ -26,6 +26,9 @@ Page({
   },
   async refreshOnline() { // API 态：身份=API 岗位（Codex P1-2）；项目=工程域∪已有规则（P1-5）；选人=org 真源（P1-3）
     const post = P.apiPost(), session=http.sessionGuard(), requested=http.currentPostId();
+    this.__policyScope = null;
+    this.__pick = null;
+    this.setData({ commissionPolicyReady:false, 'commissionForm.checked':false, evidenceUploading:false });
     const generation=this.__refresh=(this.__refresh||0)+1;
     const alive=()=>session()&&!this.__disposed&&http.currentPostId()===requested&&generation===this.__refresh;
     if (!post) return this.setData({ ...clean(), error: '请先登录后端账号', ready: true });
@@ -43,14 +46,15 @@ Page({
       const staff = members.length ? members : [];
       const staffIndex = Math.max(0, staff.findIndex(x => x.id === selected?.assigneeUserId));
       const finance = ['finance', 'finance-lead'].includes(post.roleCode), actualBoss = post.roleCode === 'boss';
+      this.__policyScope = selected && actualBoss ? { projectId:selected.projectId, session, post:requested } : null;
       this.setData({
-        ready: true, error: '', actor: { role: post.roleCode, companyId: post.orgId, demo: false },
+        ready: true, commissionPolicyReady:!!this.__policyScope, error: '', actor: { role: post.roleCode, companyId: post.orgId, demo: false },
         canEditPolicy: actualBoss, commissionRows: view, commissionProjects: projects,
         commissionProjectIndex: Math.max(0, projects.findIndex(x => x.id === this.selectedProjectId)),
         commissionStaff: staff, commissionStaffIndex: staffIndex,
         commissionForm: { ...blankForm(), amount: selected && selected.totalText !== '—'
           ? selected.totalText.replace(/[¥,]/g, '') : '',
-          signAfter:selected?.stages.find(s=>s.stage==='start')?.amountText.replace(/[¥,\s]/g,'')||'',baseDone:selected?.stages.find(s=>s.stage==='base')?.amountText.replace(/[¥,\s]/g,'')||'',capDone:selected?.stages.find(s=>s.stage==='topping')?.amountText.replace(/[¥,\s]/g,'')||'',assignee: selected ? selected.assigneeUserId : (staff[staffIndex] ? staff[staffIndex].id : '') },
+          signAfter:selected?.stages.find(s=>s.stage==='start')?.amountText.replace(/[¥,\s]/g,'')||'',baseDone:selected?.stages.find(s=>s.stage==='base')?.amountText.replace(/[¥,\s]/g,'')||'',capDone:selected?.stages.find(s=>s.stage==='topping')?.amountText.replace(/[¥,\s]/g,'')||'',assignee: selected?.assigneeUserId ? (staff[staffIndex]?.id===selected.assigneeUserId ? selected.assigneeUserId : '') : (staff[staffIndex]?.id || '') },
         platPerf: true
       });
       if (this.reviewRequest) {
@@ -67,8 +71,9 @@ Page({
   },
   commissionProject(event) {
     const index = Number(event.detail.value), project = this.data.commissionProjects[index];
-    if (!project) return;
+    if (!project || this.data.busy || project.id === this.selectedProjectId) return;
     this.selectedProjectId = project.id;
+    this.setData({ commissionProjectIndex:index, commissionForm:blankForm(), commissionReview:null, error:'' });
     this.refresh();
   },
   commissionStaff(event) {
@@ -80,6 +85,7 @@ Page({
   commissionToggle() { this.setData({ 'commissionForm.checked':!this.data.commissionForm.checked, error:'' }); },
   onUnload(){this.__disposed=true;},
   async commissionUpload() {
+    if (!this.data.commissionReview && !this.data.commissionPolicyReady) return;
     const session=http.sessionGuard(), post=http.currentPostId(), project=this.selectedProjectId;
     const review=this.data.commissionReview, pick=this.__pick={};
     const target=review?'commissionReview.file':'commissionForm.file';
@@ -126,14 +132,20 @@ Page({
     const data = event.currentTarget.dataset, action = data.action;
     if (action === 'commission-reconcile' && !data.confirmed) return this.openCommissionReview(data.id, data.stage);
     const id = data.id || this.selectedProjectId;
+    if (action === 'commission-policy') {
+      const scope = this.__policyScope;
+      if (!scope || !scope.session() || scope.post !== http.currentPostId() ||
+          scope.projectId !== String(id) || scope.projectId !== this.selectedProjectId) return;
+    }
     const form = clone(action==='commission-reconcile'?this.data.commissionReview:this.data.commissionForm);
     if (data.stage) form.stage = data.stage;
     if (data.version !== undefined) form.expectedVersion = Number(data.version);
     if (P.online() && ['commission-policy', 'commission-release', 'commission-reconcile'].includes(action)) {
       try {
         this.setData({ busy: true, error: '' });
-        const person = this.data.commissionStaff[this.data.commissionStaffIndex] || {};
         if (action === 'commission-policy') {
+          const person = this.data.commissionStaff.find(row => row.id === form.assignee);
+          if (!person) throw {msg:'请选择当前在岗的提成归属人'};
           const fields=['amount','signAfter','baseDone','capDone'];
           if(fields.some(k=>!/^\d+(\.\d{1,2})?$/.test(String(form[k]).trim())))throw {msg:'请填写总额及三期金额，未约定期填0'};
           const cents=k=>Math.round(Number(form[k])*100);
