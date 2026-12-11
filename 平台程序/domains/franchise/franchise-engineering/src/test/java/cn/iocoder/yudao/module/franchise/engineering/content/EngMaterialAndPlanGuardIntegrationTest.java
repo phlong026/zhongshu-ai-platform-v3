@@ -587,8 +587,8 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
-    void materialAdjustmentWaitsForProjectLockBeforeRecheckingAndUpdating() throws Exception {
-        as(engineer, () -> materialsService.terms(engineer, supplyId,
+    void materialAdjustmentWaitsForProjectLockBeforeRecheckingAndDefersPayableToFinance() throws Exception {
+        as(ledgerFinance, () -> materialsService.terms(ledgerFinance, supplyId,
                 new EngMaterialService.TermsCommand("并发供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "并发采购依据"), idem()));
         long payableId = jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?",Long.class,supplyId);
         var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
@@ -623,14 +623,22 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
             assertThat(adjust.get(5,java.util.concurrent.TimeUnit.SECONDS)).isNull();
             assertThat(jdbc.queryForObject("SELECT quantity FROM fr_eng_material WHERE id=?",BigDecimal.class,materialId))
                     .isEqualByComparingTo("8.000");
+            assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?",String.class,supplyId))
+                    .isEqualTo("PENDING_TERMS");
+            assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payableId))
+                    .isEqualTo(10000L);
+            as(ledgerFinance, () -> materialsService.terms(ledgerFinance, supplyId,
+                    new EngMaterialService.TermsCommand("并发供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "并发采购依据"), idem()));
+            assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?",String.class,supplyId))
+                    .isEqualTo("READY_FINANCE");
             assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payableId))
                     .isEqualTo(8000L);
         } finally {release.countDown();pool.shutdownNow();}
     }
 
     @Test
-    void materialQuantityAdjustmentUpdatesUnpaidPayableAndRestoresSupplyState() {
-        as(engineer, () -> materialsService.terms(engineer, supplyId,
+    void materialQuantityAdjustmentRequiresFinanceReapprovalAndRestoresSupplyState() {
+        as(ledgerFinance, () -> materialsService.terms(ledgerFinance, supplyId,
                 new EngMaterialService.TermsCommand("原供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "原采购依据"), idem()));
         long payableId = jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?", Long.class, supplyId);
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
@@ -642,6 +650,18 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 .isEqualByComparingTo("8.000");
         assertThat(jdbc.queryForObject("SELECT quantity FROM fr_eng_supply WHERE id=?", BigDecimal.class, supplyId))
                 .isEqualByComparingTo("8.000");
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?", String.class, supplyId))
+                .isEqualTo("PENDING_TERMS");
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
+                .isEqualTo(10000L);
+        var blockedPayment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
+                payableId, 1000, LocalDate.now(), null, null);
+        assertThatThrownBy(() -> as(ledgerFinance,
+                () -> paymentService.register(ledgerFinance, idem(), blockedPayment)))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+
+        as(ledgerFinance, () -> materialsService.terms(ledgerFinance, supplyId,
+                new EngMaterialService.TermsCommand("原供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "复核后的采购依据"), idem()));
         assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?", String.class, supplyId))
                 .isEqualTo("READY_FINANCE");
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
@@ -661,6 +681,12 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_material WHERE id=?", String.class, materialId))
                 .isEqualTo("SUBMITTED");
         assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?", String.class, supplyId))
+                .isEqualTo("PENDING_TERMS");
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
+                .isEqualTo(8000L);
+        as(ledgerFinance, () -> materialsService.terms(ledgerFinance, supplyId,
+                new EngMaterialService.TermsCommand("原供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "重新启用后复核"), idem()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?", String.class, supplyId))
                 .isEqualTo("READY_FINANCE");
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
                 .isEqualTo(6000L);
@@ -671,7 +697,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 materialId)).containsEntry("from_quantity", new BigDecimal("0.000"))
                 .containsEntry("to_quantity", new BigDecimal("6.000"))
                 .containsEntry("payable_before_cents", 8000L)
-                .containsEntry("payable_after_cents", 6000L);
+                .containsEntry("payable_after_cents", 8000L);
     }
 
     @Test
