@@ -940,26 +940,18 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
-      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql",
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261211.1513__engineering_cash_collection_method.sql",
       "location": "franchise",
-      "version": "20261210.1651",
-      "source_sha256": "0a08eccc0065380d114d14540d4bc2c77b3d8f5225ffab6ae76ccc4811066a76",
+      "version": "20261211.1513",
+      "source_sha256": "c354813b2ef76c2bdcd6130a782e2c9571021f3fe93b4f41ef16e74745ab4474",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
     },
     {
-      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql",
+      "path": "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261211.1514__engineering_material_adjustment_audit.sql",
       "location": "franchise",
-      "version": "20261210.1652",
-      "source_sha256": "aeac8ffa968fac5e6116a4b07e0d2b26f4302daa06482cf33da35ee954e6c621",
-      "flyway_checksum": null,
-      "applied_in_source": "NOT_VERIFIED"
-    },
-    {
-      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql",
-      "location": "franchise",
-      "version": "20261211.1653",
-      "source_sha256": "14bbe67c6e8ace0a0990fe3b0a8127139f51ba90e655ac8f5c53360a45feedf7",
+      "version": "20261211.1514",
+      "source_sha256": "9e61850e8bc3464d89020a1d69f5d6259db46c4891dddaa872b7cd452cf77dd1",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
     },
@@ -1170,6 +1162,30 @@
         "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
         "sha256": "f173da75aa973b4e723aadf5f79f4cfa39b366686febf138f13d33364d0b2f43"
       }
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql",
+      "location": "franchise",
+      "version": "20261210.1651",
+      "source_sha256": "0a08eccc0065380d114d14540d4bc2c77b3d8f5225ffab6ae76ccc4811066a76",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql",
+      "location": "franchise",
+      "version": "20261210.1652",
+      "source_sha256": "aeac8ffa968fac5e6116a4b07e0d2b26f4302daa06482cf33da35ee954e6c621",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql",
+      "location": "franchise",
+      "version": "20261211.1653",
+      "source_sha256": "14bbe67c6e8ace0a0990fe3b0a8127139f51ba90e655ac8f5c53360a45feedf7",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     },
     {
       "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261022.851__fr_system_roles_menus.sql",
@@ -2317,6 +2333,26 @@
       "runtime_verified": false
     },
     {
+      "name": "design_billing_binding",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 origin/org_id/ref_type/ref_id/subject 与 B 业务及原 operation 闭合；历史计费路由不得因 AI 设计入口退役而丢失或重绑。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.912__design_billing_binding.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "design_prompt_receipt",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "无直接 org_id；经已核准 B job_id/attempt_no 与 operation/billing binding 证明归属，保留 call_id/hash/outcome，无法证明的行保留源端待核。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.913__design_prompt_receipt.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "dispatcher_lease",
       "owner": "B",
       "strategy": "rebuild",
@@ -2387,6 +2423,36 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_commission_dispatch_manifest",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "无 company_id。用 commission_id、submission_version、design_org_id 回连委托；按原版本闭合成果文件。",
+      "source_migrations": [
+        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261115.982__commission_dispatch_manifest.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_commission_external_result",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按委托原号、request_version、company 和客户闭合；核验成果归属、文件哈希及版本。",
+      "source_migrations": [
+        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261125.1060__external_commission.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_commission_external_version",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按原委托、公司、客户及版本，核被取代审批引用和已冻结付款计划。",
+      "source_migrations": [
+        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261125.1060__external_commission.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_commission_handover",
       "owner": "B",
       "strategy": "filtered-copy",
@@ -2403,6 +2469,16 @@
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261022.803__fr_commission.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_commission_simulated_order",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "通过 commission_id/submission_version 与 B 公司及设计组织闭合；仅模拟订单历史，不能映射为真实收款或应付款。",
+      "source_migrations": [
+        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261116.942__commission_simulated_payment.sql"
       ],
       "runtime_verified": false
     },
@@ -2427,12 +2503,43 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_content_clone_default",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id、persona_id 与 clone_id、AVATAR/VOICE 类型一致；依赖 clone 归属已核实。",
+      "source_migrations": [
+        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261116.926__content_clone_defaults.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_content_course_progress",
       "owner": "B",
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261102.813__fr_content_persona_video.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_content_cover_request",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 tenant/company/author/post 和原请求键闭合；保留不确定提交、归档令牌及 cover_asset 引用，不能重发生成请求来重建历史。",
+      "source_migrations": [
+        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261124.1025__content_cover_requests.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_content_digital_clone",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "company_id IN B_ORG，并核 persona/author/post/source_asset 或 source_upload 及 operation_id；保留外部任务、授权、归档和计费在途事实，外部资源所有权另核。",
+      "source_migrations": [
+        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261115.917__fr_content_digital_clones.sql",
+        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261123.1023__content_clone_archive.sql"
       ],
       "runtime_verified": false
     },
@@ -2447,12 +2554,42 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_content_hifly_upload",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "通过 B company/persona/author 与引用它的数字分身闭合；provider_file_id、有效期和实际外部归属需逐项核实，客户端 UPLOADED 不等于供应商已接收。",
+      "source_migrations": [
+        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261116.924__fr_content_hifly_direct_upload.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_content_material",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 tenant、company、asset_id 及 parent_asset_id 追溯合法对象；保留作者、可见性和删除状态。",
+      "source_migrations": [
+        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261118.963__content_material_library.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_content_persona",
       "owner": "B",
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261102.813__fr_content_persona_video.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_content_persona_draft",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id、user_id、draft_key；保留草稿与已发布人物的版本，保留旧空值。",
+      "source_migrations": [
+        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261117.945__content_persona_drafts.sql"
       ],
       "runtime_verified": false
     },
@@ -2477,6 +2614,16 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_content_publisher_account",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id、owner_user_id、platform/identifier，对应历史发布账号；保留禁用状态。",
+      "source_migrations": [
+        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261124.1023__content_publisher_accounts.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_content_script",
       "owner": "B",
       "strategy": "filtered-copy",
@@ -2493,6 +2640,16 @@
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261102.812__fr_content_core.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_content_task_hidden",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id、author_user_id、task_id 对原作者与任务；个人可见性不影响任务本身。",
+      "source_migrations": [
+        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261123.1022__content_task_personal_dismiss.sql"
       ],
       "runtime_verified": false
     },
@@ -2519,6 +2676,16 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_customer_engineering_handover",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "仅保留同租户、同门店客户的真实工程移交及其冻结版本。",
+      "source_migrations": [
+        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261202.1313__direct_customer_engineering_handover.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_customer_follow",
       "owner": "B",
       "strategy": "filtered-copy",
@@ -2526,6 +2693,26 @@
       "source_migrations": [
         "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261022.802__fr_crm.sql",
         "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261119.981__customer_follow_progress.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_customer_payment_plan_draft",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id、customer_id、revision 与作者；保留草案及原百分比和金额。",
+      "source_migrations": [
+        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1052__customer_payment_plan_draft.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_customer_payment_plan_draft_version",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按同客户和 revision 保留历史草案。",
+      "source_migrations": [
+        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1052__customer_payment_plan_draft.sql"
       ],
       "runtime_verified": false
     },
@@ -2540,12 +2727,65 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_customer_step_supplement",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 B 租户及门店选择，通过 (customer_id, company_id) 闭合已选客户。保留原办理用户与任职、步骤、时间和每个附件的业务资产引用。先核对原表外键、历史人员和文件映射，再导入。",
+      "source_migrations": [
+        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1102__customer_step_supplements.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_customer_workflow",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 tenant/company、customer_id 闭合八步流程；保留模板和修订。",
+      "source_migrations": [
+        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261125.1040__customer_eight_step_workflow.sql",
+        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1104__customer_followup_single_source.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_customer_workflow_event",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "同一 workflow/步骤及版本，保留操作者与更正前后历史附件。",
+      "source_migrations": [
+        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261125.1040__customer_eight_step_workflow.sql",
+        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1104__customer_followup_single_source.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_customer_workflow_step",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "同租户同公司 workflow_id/step_code，核字段和附件 JSON 对应已接收的资产。",
+      "source_migrations": [
+        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261125.1040__customer_eight_step_workflow.sql",
+        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1104__customer_followup_single_source.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_design_billing",
       "owner": "B",
       "strategy": "transform",
       "selector": "新 B 模型；旧源缺字段不能直接 COPY。零资金条件可初始化；非零/资产/命令需逐对象映射",
       "source_migrations": [
         "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261111.945__design_wallet_pricing.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_design_case_favorite",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "tenant_id、org_id、employee_user_id 对本组织员工。保留 A 发布库 external_case_id 的引用及授权，A 原图留在 A。",
+      "source_migrations": [
+        "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261114.915__local_public_case_favorites.sql"
       ],
       "runtime_verified": false
     },
@@ -2570,12 +2810,42 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_design_pricing_policy",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "以 design_org_id 对审定设计组织，保留跨门店引用、定价版本、维护人及收款对象。",
+      "source_migrations": [
+        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261115.981__commission_fee_modes_pricing.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_design_reference_mirror",
+      "owner": "B",
+      "strategy": "rebuild",
+      "selector": "B仅存跨应用参考图映射和同步租约，不复制A业务数据",
+      "source_migrations": [
+        "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261115.970__reference_asset_mirror.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_design_remote_command",
       "owner": "B",
       "strategy": "transform",
       "selector": "新 B 模型；旧源缺字段不能直接 COPY。零资金条件可初始化；非零/资产/命令需逐对象映射",
       "source_migrations": [
         "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261111.925__remote_design_commands.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_eng_camera",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 company_id 和同公司的 project_id 继承工程；保留摄像头归属，播放地址与外部访问授权另核，不跨公司复制。",
+      "source_migrations": [
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.950__fr_eng_progress_camera.sql"
       ],
       "runtime_verified": false
     },
@@ -2595,7 +2865,8 @@
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
-        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261102.816__fr_eng_finance.sql"
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261102.816__fr_eng_finance.sql",
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261211.1513__engineering_cash_collection_method.sql"
       ],
       "runtime_verified": false
     },
@@ -2651,6 +2922,16 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_eng_material_adjustment",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id IN B_ORG；保留材料调整前后数量、原应付金额变化、调整原因及操作人审计关系",
+      "source_migrations": [
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261211.1514__engineering_material_adjustment_audit.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_eng_material_movement",
       "owner": "B",
       "strategy": "filtered-copy",
@@ -2689,6 +2970,26 @@
       "source_migrations": [
         "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261102.814__fr_eng_core.sql",
         "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261209.1512__project_ledger_visibility.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_eng_rectification",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id、工程、节点与发起人同范围，保留原整改状态。",
+      "source_migrations": [
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.974__site_rectification.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_eng_rectification_event",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "无 company_id。按 issue_id 继承整改所属工程和组织，核经办人。",
+      "source_migrations": [
+        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.974__site_rectification.sql"
       ],
       "runtime_verified": false
     },
@@ -2733,6 +3034,16 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_fin_after_sale_expense",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留归档原项目、应付、原售后事项、凭据和经办人关系。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_fin_bank_confirm",
       "owner": "B",
       "strategy": "filtered-copy",
@@ -2753,12 +3064,44 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_fin_book",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id 对组织；按客户、委托、工程及原凭据闭合账本，资金事实仍在原收付表。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261117.943__finance_workbench.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_cost_allocation",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留原应付、分摊版本、份额中的项目及经办人关系。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_fin_file",
       "owner": "B",
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_fund_movement",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留原往来与归还关系、原收付款及经办人。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql",
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql",
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
       ],
       "runtime_verified": false
     },
@@ -2784,12 +3127,52 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_fin_payable_terms",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留原应付、版本、生效日和凭据。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_fin_payment",
       "owner": "B",
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_payroll_record",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "公司、user_id、月份及可空 rule_id；保持原人工快照，与真实支付凭据分别对账。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1048__fr_payroll_ports.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_payroll_rule",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按公司、岗位组、有效月份和人工规则版本；保留已存规则与经办人。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1048__fr_payroll_ports.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_project_accounting",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id、project_id、version 及确认人，原样保留 source_hash 和确认快照。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1047__fr_project_accounting.sql"
       ],
       "runtime_verified": false
     },
@@ -2820,6 +3203,16 @@
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_transfer_correction",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留原转账、提报、复核及凭据。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
       ],
       "runtime_verified": false
     },
@@ -2925,6 +3318,26 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_platform_service_usage_event",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "保留同租户、同组织的服务事实；仅复制已证明归属的真实事件，不根据收藏反推浏览历史。",
+      "source_migrations": [
+        "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261129.1300__fr_platform_service_usage_event.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_sale_collection_declaration",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id 及 stage_id 对分期；申请人、凭证和已核实 receipt_id 对原单，保留申报状态。",
+      "source_migrations": [
+        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261117.944__sale_finance_confirmation.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_sale_contract",
       "owner": "B",
       "strategy": "filtered-copy",
@@ -2935,12 +3348,32 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_sale_contract_evidence_event",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id、contract_id 及前后 revision，逐个核 before/after_evidence 文件与操作者。",
+      "source_migrations": [
+        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1044__contract_evidence_history.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_sale_delivery",
       "owner": "B",
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261102.808__fr_sales.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_sale_payment_plan_version",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按公司、合同及付款版本核历史阶段 ID 和原收退单；保留已有阶段事实。",
+      "source_migrations": [
+        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1050__flexible_payment_plan.sql"
       ],
       "runtime_verified": false
     },
@@ -2971,6 +3404,16 @@
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261102.808__fr_sales.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_sale_stage_before_change",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id、stage_id、contract_revision/effective_on 对原合同；保留变更前金额。",
+      "source_migrations": [
+        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261118.966__sale_stage_as_of.sql"
       ],
       "runtime_verified": false
     },
@@ -3115,12 +3558,152 @@
       "runtime_verified": false
     },
     {
+      "name": "org_member_permission",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按组织和成员闭合已有业务科目权限。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.911__org_point_pool.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "org_member_quota",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "org_id 与 B_ORG、user_id 与同组织在任或历史成员一致；保留月度额度。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.911__org_point_pool.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "org_point_account",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "通过 org_id IN B_ORG 核准独立公司积分账户；非零余额和在途预留必须与 ledger/operation 对账，禁止按零余额路径初始化覆盖。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.911__org_point_pool.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "org_point_hq_adjustment",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "org_id 继承 B 积分账户；保留 maker/checker、原请求与执行结果，SUBMITTED 在途调整另核，不重放调点。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.917__org_point_headquarters_admin.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "org_point_hq_price_request",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "核总部 tenant_id/actor_id 与已核准 B price_id/subject；保留 request_key/hash 和首次价格版本，不重发价格发布。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.918__org_point_hq_price_idempotency.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "org_point_ledger",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "org_id 继承已核准 B 账户，完整保留 RESERVE/SETTLE/RELEASE、operation_id、biz_key 及价格快照；追加流水不删除、不改写。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.911__org_point_pool.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "org_point_pool_backfill",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 tenant/org、actor、请求键与 existed 保留零余额开户审计；登记历史无须重新建账。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261125.1100__org_point_pool_backfill.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "org_point_price_audit",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "通过已核准的 B subject/price_id 继承；保留 actor、原因及追加审计，不以当前 ACTIVE 价格替换历史。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.917__org_point_headquarters_admin.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "org_point_simulated_purchase",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 tenant_id/org_id 核准 B 模拟购买历史；test_points/receipt 不计入正式 org_point_account 余额。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261118.990__isolated_simulated_package.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "org_point_simulation_review",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "通过 source_ledger_id 继承已核准 B 流水；保留财务复核人、证据及 approved_transfer，未获复核不能转正式积分。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261118.990__isolated_simulated_package.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "org_point_subject_price",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "B 公司池全局科目价格，不能用 org_id 过滤；按总部确认的 subject/version 及历史账单引用核准完整版本链，保留退役价格。",
+      "source_migrations": [
+        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.914__org_point_subject_price.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "outbox_event",
       "owner": "SHARED",
       "strategy": "subset-review",
       "selector": "按 biz_type/biz_id/payload 或 job_type/filter/field_scope 证明 owner；A 继续执行，未明不迁",
       "source_migrations": [
         "yudao-module-infra/src/main/resources/db/migration/platform/V20260905.003__p1c_platform_tables.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_announcement",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 tenant_id 核准 B 公司公告；保留 ALL/BRANDS 可见范围、草稿/发布/撤回、revision 和品牌闭包，不使用 A 广播消息替代。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261125.1031__platform_announcements.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_announcement_audit",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "同租户 announcement_id 继承，保留发布、撤回、快照、版本及原岗位。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261125.1031__platform_announcements.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_announcement_brand",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "由同租户已审定的公告和品牌两个外键闭合其交集。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261125.1031__platform_announcements.sql"
       ],
       "runtime_verified": false
     },
@@ -3135,12 +3718,74 @@
       "runtime_verified": false
     },
     {
+      "name": "pf_business_message_activation",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "实例级单例，无 org_id；按 B 旧实例实际启用水位核准 activated_at，不重置为当前时间或重发历史通知。",
+      "source_migrations": [
+        "platform/platform-workflow/src/main/resources/db/migration/pf/V20261116.941__business_message_delivery.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "pf_command_event",
       "owner": "B",
       "strategy": "filtered-copy",
       "selector": "org_id IN B_ORG；保留 actor/user/post 与业务聚合引用",
       "source_migrations": [
         "platform/platform-command/src/main/resources/db/migration/pf/V20261022.701__pf_command_event.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_franchise_account",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "tenant_id、org_id、user_id 与同组织既有账号闭合；保留 account_id、已停用/删除和账号类型差异。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql",
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1303__allow_staff_to_hold_franchise_owner_login.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_franchise_account_alias",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "通过同 tenant_id 的 account_id 继承；别名唯一性与目标已有登录名核对。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_franchise_directory",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 tenant_id/brand_id 核准 B 名录，保留 source_key、FRANCHISE/COVERAGE、未开账号记录及覆盖区域；account_id/org_id 为空不能直接遗漏。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261124.991__franchise_directory.sql",
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261127.1210__franchise_whole_area_coverage.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_franchise_directory_region",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "由同 tenant_id 的已审定 record_id 继承；保留一条名录对应多个地区的覆盖事实，核 region_code。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261124.991__franchise_directory.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_franchise_org_brand",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "关联双方均按同租户核准，完整保留一加盟商多品牌关系及原组织编号。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1302__franchise_additional_brands.sql"
       ],
       "runtime_verified": false
     },
@@ -3175,12 +3820,72 @@
       "runtime_verified": false
     },
     {
+      "name": "pf_map_brand",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 tenant_id 与经审定的 B 品牌集合核准，保持品牌 ID 及目录/门店/公告引用；总部未关联门店的品牌单列核实。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261118.988__franchise_store_map.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_map_region",
+      "owner": "B",
+      "strategy": "rebuild",
+      "selector": "地区 code、城市、省和坐标按 Git 固定源重建并核版本；人工修改单列核实。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261118.988__franchise_store_map.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "pf_message",
       "owner": "B",
       "strategy": "filtered-copy",
       "selector": "org_id IN B_ORG；保留 actor/user/post 与业务聚合引用",
       "source_migrations": [
         "platform/platform-workflow/src/main/resources/db/migration/pf/V20261101.705__pf_message.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_message_center_activation",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "实例级启用水位，无 tenant/org；需和 B 消息投递 checkpoint、在途事件一并核准，禁止自动按源表全选。",
+      "source_migrations": [
+        "platform/platform-workflow/src/main/resources/db/migration/pf/V20261117.946__message_center_context.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_message_delivery_checkpoint",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "由已核准 B command/event 与消息 dedupe_key 证明 event_id 归属；保留已投递水位，不能全删后重建导致重复通知。",
+      "source_migrations": [
+        "platform/platform-workflow/src/main/resources/db/migration/pf/V20261117.946__message_center_context.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_message_read_snapshot",
+      "owner": "B",
+      "strategy": "rebuild",
+      "selector": "含 expires_at，为批量已读操作短期快照；持久读态来自 pf_message，目标页面重新生成可操作快照。",
+      "source_migrations": [
+        "platform/platform-workflow/src/main/resources/db/migration/pf/V20261118.964__message_read_snapshots.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_ops_action_audit",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 org/tenant、操作者及 request_key/hash 保留操作及前后快照。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.730__platform_operations.sql"
       ],
       "runtime_verified": false
     },
@@ -3201,6 +3906,36 @@
       "selector": "按tenant_id及B配置对象归属逐条审定；保留actor、版本与before/after原始审计。不能仅以tenant=0或表前缀整表复制；新部署无历史时只建结构，不伪造历史。",
       "source_migrations": [
         "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261111.960__platform_operations_admin.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_org_admin_audit",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "org_id 对 B_ORG、tenant 与 actor 对 B_ADMIN；保留开户、停用、恢复等原始审计。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.711__pf_org_admin_audit.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_org_capability_policy",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "同租户组织和原授权科目、版本闭合；新组织无记录时沿默认关闭规则。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.730__platform_operations.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_org_profile",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "tenant_id、org_id 归入审定组织，updated_by 追溯原操作者；联络和内部地址维持原权限。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.730__platform_operations.sql"
       ],
       "runtime_verified": false
     },
@@ -3347,6 +4082,16 @@
       "runtime_verified": false
     },
     {
+      "name": "pf_staff_password_policy",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "通过 tenant_id/user_id 与 B 的既有账号闭合；保留 require_change，不能按 tenant=0 全选或复制明文密码。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "pf_staff_post",
       "owner": "B",
       "strategy": "filtered-copy",
@@ -3355,6 +4100,136 @@
         "platform/platform-org/src/main/resources/db/migration/pf/V20261022.702__pf_org.sql",
         "domains/franchise/franchise-org/src/main/resources/db/migration/franchise/V20261127.1200__retire_design_posts.sql",
         "domains/franchise/franchise-org/src/main/resources/db/migration/franchise/V20261127.1211__design_post_history.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_store_location",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "account_id 回连 B 组织，再按同租户品牌、地区闭合；坐标与公开地址授权分开。",
+      "source_migrations": [
+        "platform/platform-org/src/main/resources/db/migration/pf/V20261118.988__franchise_store_map.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_task_reconciliation",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 tenant_id/org_id 及原 task_key 核准 B 在途任务；保留核对版本、决定、证据和 operator，外部执行方另行确认。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.730__platform_operations.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_audit",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 tenant_id 和已核准课程/资料 object_id 继承；保留 actor、revision 与审计顺序，序列进度另核。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_course",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 tenant_id 核准 B 总部课程；保留草稿、审核态、revision 及 active_release，与已发布 release 和课件版本闭合。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_material",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 tenant_id 核准 B 总部资料范围；保留 material_id、分类及作者，与课程/版本和私有文件闭合，不按门店 org_id 遗漏总部内容。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_material_category",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "按 tenant_id 与 B 总部资料分类核准；保留自定义、system_default、revision 和已删除分类，不重跑 seed 覆盖用户修改。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.925__training_material_categories.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_material_version",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "由同租户已核准 material_id 继承；核原始、预览、媒体、封面私有对象、hash 和版本，UPLOADING/lease 在途另核。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_play",
+      "owner": "B",
+      "strategy": "rebuild",
+      "selector": "有 expires_at 的播放会话可以在目标重新建立，已登记的学习区间由 progress 承接。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_progress",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 tenant、org、user、course/lesson/version 核真实观看区间与完课状态；原进度留存。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_release",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "同 tenant 和已确认 course_id、release_no 继承课程，核发布人、课件版与目标访问资格。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_ticket",
+      "owner": "B",
+      "strategy": "rebuild",
+      "selector": "短期 token_hash 按到期和最新课程权限重新签发，保留原课件及持久学习进度。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_upload",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "由同租户已核准 version_id/actor_id 继承；保留 request_key/fingerprint 和分片进度，未完成上传需核私有卷及唯一恢复者。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "pf_training_upload_part",
+      "owner": "B",
+      "strategy": "subset-review",
+      "selector": "通过已核准 upload_id 继承；分片 size/hash 必须与实际私有对象核对，不能仅复制元数据即声称可恢复。",
+      "source_migrations": [
+        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
       ],
       "runtime_verified": false
     },
@@ -3898,854 +4773,6 @@
       "selector": "B 自建运行状态；不复制 A 租约/票据/探针",
       "source_migrations": [
         "yudao-module-infra/src/main/resources/db/migration/platform/V20260905.001__zhongshu_baseline.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_design_reference_mirror",
-      "owner": "B",
-      "strategy": "rebuild",
-      "selector": "B仅存跨应用参考图映射和同步租约，不复制A业务数据",
-      "source_migrations": [
-        "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261115.970__reference_asset_mirror.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_commission_dispatch_manifest",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "无 company_id。用 commission_id、submission_version、design_org_id 回连委托；按原版本闭合成果文件。",
-      "source_migrations": [
-        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261115.982__commission_dispatch_manifest.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_commission_external_result",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按委托原号、request_version、company 和客户闭合；核验成果归属、文件哈希及版本。",
-      "source_migrations": [
-        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261125.1060__external_commission.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_commission_external_version",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按原委托、公司、客户及版本，核被取代审批引用和已冻结付款计划。",
-      "source_migrations": [
-        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261125.1060__external_commission.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_content_clone_default",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id、persona_id 与 clone_id、AVATAR/VOICE 类型一致；依赖 clone 归属已核实。",
-      "source_migrations": [
-        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261116.926__content_clone_defaults.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_content_material",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 tenant、company、asset_id 及 parent_asset_id 追溯合法对象；保留作者、可见性和删除状态。",
-      "source_migrations": [
-        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261118.963__content_material_library.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_content_persona_draft",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id、user_id、draft_key；保留草稿与已发布人物的版本，保留旧空值。",
-      "source_migrations": [
-        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261117.945__content_persona_drafts.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_content_publisher_account",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id、owner_user_id、platform/identifier，对应历史发布账号；保留禁用状态。",
-      "source_migrations": [
-        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261124.1023__content_publisher_accounts.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_content_task_hidden",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id、author_user_id、task_id 对原作者与任务；个人可见性不影响任务本身。",
-      "source_migrations": [
-        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261123.1022__content_task_personal_dismiss.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_customer_payment_plan_draft",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id、customer_id、revision 与作者；保留草案及原百分比和金额。",
-      "source_migrations": [
-        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1052__customer_payment_plan_draft.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_customer_payment_plan_draft_version",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按同客户和 revision 保留历史草案。",
-      "source_migrations": [
-        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1052__customer_payment_plan_draft.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_customer_step_supplement",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 B 租户及门店选择，通过 (customer_id, company_id) 闭合已选客户。保留原办理用户与任职、步骤、时间和每个附件的业务资产引用。先核对原表外键、历史人员和文件映射，再导入。",
-      "source_migrations": [
-        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1102__customer_step_supplements.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_customer_workflow",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 tenant/company、customer_id 闭合八步流程；保留模板和修订。",
-      "source_migrations": [
-        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261125.1040__customer_eight_step_workflow.sql",
-        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1104__customer_followup_single_source.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_customer_workflow_event",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "同一 workflow/步骤及版本，保留操作者与更正前后历史附件。",
-      "source_migrations": [
-        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261125.1040__customer_eight_step_workflow.sql",
-        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1104__customer_followup_single_source.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_customer_workflow_step",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "同租户同公司 workflow_id/step_code，核字段和附件 JSON 对应已接收的资产。",
-      "source_migrations": [
-        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261125.1040__customer_eight_step_workflow.sql",
-        "domains/franchise/franchise-crm/src/main/resources/db/migration/franchise/V20261126.1104__customer_followup_single_source.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_design_case_favorite",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "tenant_id、org_id、employee_user_id 对本组织员工。保留 A 发布库 external_case_id 的引用及授权，A 原图留在 A。",
-      "source_migrations": [
-        "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261114.915__local_public_case_favorites.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_design_pricing_policy",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "以 design_org_id 对审定设计组织，保留跨门店引用、定价版本、维护人及收款对象。",
-      "source_migrations": [
-        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261115.981__commission_fee_modes_pricing.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_eng_rectification",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id、工程、节点与发起人同范围，保留原整改状态。",
-      "source_migrations": [
-        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.974__site_rectification.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_eng_rectification_event",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "无 company_id。按 issue_id 继承整改所属工程和组织，核经办人。",
-      "source_migrations": [
-        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.974__site_rectification.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_fin_book",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id 对组织；按客户、委托、工程及原凭据闭合账本，资金事实仍在原收付表。",
-      "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261117.943__finance_workbench.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_fin_cost_allocation",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 company_id 归属加盟商，保留原应付、分摊版本、份额中的项目及经办人关系。",
-      "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_fin_after_sale_expense",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 company_id 归属加盟商，保留归档原项目、应付、原售后事项、凭据和经办人关系。",
-      "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_fin_payable_terms",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 company_id 归属加盟商，保留原应付、版本、生效日和凭据。",
-      "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_fin_transfer_correction",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 company_id 归属加盟商，保留原转账、提报、复核及凭据。",
-      "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_fin_fund_movement",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 company_id 归属加盟商，保留原往来与归还关系、原收付款及经办人。",
-      "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql",
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql",
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_fin_payroll_record",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "公司、user_id、月份及可空 rule_id；保持原人工快照，与真实支付凭据分别对账。",
-      "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1048__fr_payroll_ports.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_fin_payroll_rule",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按公司、岗位组、有效月份和人工规则版本；保留已存规则与经办人。",
-      "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1048__fr_payroll_ports.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_fin_project_accounting",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id、project_id、version 及确认人，原样保留 source_hash 和确认快照。",
-      "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1047__fr_project_accounting.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_sale_collection_declaration",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id 及 stage_id 对分期；申请人、凭证和已核实 receipt_id 对原单，保留申报状态。",
-      "source_migrations": [
-        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261117.944__sale_finance_confirmation.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_sale_contract_evidence_event",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id、contract_id 及前后 revision，逐个核 before/after_evidence 文件与操作者。",
-      "source_migrations": [
-        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1044__contract_evidence_history.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_sale_payment_plan_version",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按公司、合同及付款版本核历史阶段 ID 和原收退单；保留已有阶段事实。",
-      "source_migrations": [
-        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261125.1050__flexible_payment_plan.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_sale_stage_before_change",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "company_id、stage_id、contract_revision/effective_on 对原合同；保留变更前金额。",
-      "source_migrations": [
-        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261118.966__sale_stage_as_of.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_member_permission",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按组织和成员闭合已有业务科目权限。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.911__org_point_pool.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_member_quota",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "org_id 与 B_ORG、user_id 与同组织在任或历史成员一致；保留月度额度。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.911__org_point_pool.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_point_pool_backfill",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 tenant/org、actor、请求键与 existed 保留零余额开户审计；登记历史无须重新建账。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261125.1100__org_point_pool_backfill.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_announcement_audit",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "同租户 announcement_id 继承，保留发布、撤回、快照、版本及原岗位。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261125.1031__platform_announcements.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_announcement_brand",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "由同租户已审定的公告和品牌两个外键闭合其交集。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261125.1031__platform_announcements.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_franchise_account",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "tenant_id、org_id、user_id 与同组织既有账号闭合；保留 account_id、已停用/删除和账号类型差异。",
-      "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql",
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1303__allow_staff_to_hold_franchise_owner_login.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_franchise_account_alias",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "通过同 tenant_id 的 account_id 继承；别名唯一性与目标已有登录名核对。",
-      "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_map_region",
-      "owner": "B",
-      "strategy": "rebuild",
-      "selector": "地区 code、城市、省和坐标按 Git 固定源重建并核版本；人工修改单列核实。",
-      "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261118.988__franchise_store_map.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_message_read_snapshot",
-      "owner": "B",
-      "strategy": "rebuild",
-      "selector": "含 expires_at，为批量已读操作短期快照；持久读态来自 pf_message，目标页面重新生成可操作快照。",
-      "source_migrations": [
-        "platform/platform-workflow/src/main/resources/db/migration/pf/V20261118.964__message_read_snapshots.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_ops_action_audit",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 org/tenant、操作者及 request_key/hash 保留操作及前后快照。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.730__platform_operations.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_org_admin_audit",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "org_id 对 B_ORG、tenant 与 actor 对 B_ADMIN；保留开户、停用、恢复等原始审计。",
-      "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.711__pf_org_admin_audit.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_org_capability_policy",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "同租户组织和原授权科目、版本闭合；新组织无记录时沿默认关闭规则。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.730__platform_operations.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_org_profile",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "tenant_id、org_id 归入审定组织，updated_by 追溯原操作者；联络和内部地址维持原权限。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.730__platform_operations.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_store_location",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "account_id 回连 B 组织，再按同租户品牌、地区闭合；坐标与公开地址授权分开。",
-      "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261118.988__franchise_store_map.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_play",
-      "owner": "B",
-      "strategy": "rebuild",
-      "selector": "有 expires_at 的播放会话可以在目标重新建立，已登记的学习区间由 progress 承接。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_progress",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 tenant、org、user、course/lesson/version 核真实观看区间与完课状态；原进度留存。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_release",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "同 tenant 和已确认 course_id、release_no 继承课程，核发布人、课件版与目标访问资格。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_ticket",
-      "owner": "B",
-      "strategy": "rebuild",
-      "selector": "短期 token_hash 按到期和最新课程权限重新签发，保留原课件及持久学习进度。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "design_billing_binding",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 origin/org_id/ref_type/ref_id/subject 与 B 业务及原 operation 闭合；历史计费路由不得因 AI 设计入口退役而丢失或重绑。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.912__design_billing_binding.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "design_prompt_receipt",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "无直接 org_id；经已核准 B job_id/attempt_no 与 operation/billing binding 证明归属，保留 call_id/hash/outcome，无法证明的行保留源端待核。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.913__design_prompt_receipt.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_commission_simulated_order",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "通过 commission_id/submission_version 与 B 公司及设计组织闭合；仅模拟订单历史，不能映射为真实收款或应付款。",
-      "source_migrations": [
-        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261116.942__commission_simulated_payment.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_content_cover_request",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 tenant/company/author/post 和原请求键闭合；保留不确定提交、归档令牌及 cover_asset 引用，不能重发生成请求来重建历史。",
-      "source_migrations": [
-        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261124.1025__content_cover_requests.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_content_digital_clone",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "company_id IN B_ORG，并核 persona/author/post/source_asset 或 source_upload 及 operation_id；保留外部任务、授权、归档和计费在途事实，外部资源所有权另核。",
-      "source_migrations": [
-        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261115.917__fr_content_digital_clones.sql",
-        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261123.1023__content_clone_archive.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_content_hifly_upload",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "通过 B company/persona/author 与引用它的数字分身闭合；provider_file_id、有效期和实际外部归属需逐项核实，客户端 UPLOADED 不等于供应商已接收。",
-      "source_migrations": [
-        "domains/franchise/franchise-content/src/main/resources/db/migration/franchise/V20261116.924__fr_content_hifly_direct_upload.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_eng_camera",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 company_id 和同公司的 project_id 继承工程；保留摄像头归属，播放地址与外部访问授权另核，不跨公司复制。",
-      "source_migrations": [
-        "domains/franchise/franchise-engineering/src/main/resources/db/migration/franchise/V20261118.950__fr_eng_progress_camera.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_point_account",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "通过 org_id IN B_ORG 核准独立公司积分账户；非零余额和在途预留必须与 ledger/operation 对账，禁止按零余额路径初始化覆盖。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.911__org_point_pool.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_point_hq_adjustment",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "org_id 继承 B 积分账户；保留 maker/checker、原请求与执行结果，SUBMITTED 在途调整另核，不重放调点。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.917__org_point_headquarters_admin.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_point_hq_price_request",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "核总部 tenant_id/actor_id 与已核准 B price_id/subject；保留 request_key/hash 和首次价格版本，不重发价格发布。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.918__org_point_hq_price_idempotency.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_point_ledger",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "org_id 继承已核准 B 账户，完整保留 RESERVE/SETTLE/RELEASE、operation_id、biz_key 及价格快照；追加流水不删除、不改写。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.911__org_point_pool.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_point_price_audit",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "通过已核准的 B subject/price_id 继承；保留 actor、原因及追加审计，不以当前 ACTIVE 价格替换历史。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.917__org_point_headquarters_admin.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_point_simulated_purchase",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 tenant_id/org_id 核准 B 模拟购买历史；test_points/receipt 不计入正式 org_point_account 余额。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261118.990__isolated_simulated_package.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_point_simulation_review",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "通过 source_ledger_id 继承已核准 B 流水；保留财务复核人、证据及 approved_transfer，未获复核不能转正式积分。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261118.990__isolated_simulated_package.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "org_point_subject_price",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "B 公司池全局科目价格，不能用 org_id 过滤；按总部确认的 subject/version 及历史账单引用核准完整版本链，保留退役价格。",
-      "source_migrations": [
-        "platform/platform-wallet/src/main/resources/db/migration/platform-wallet/V20261114.914__org_point_subject_price.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_announcement",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 tenant_id 核准 B 公司公告；保留 ALL/BRANDS 可见范围、草稿/发布/撤回、revision 和品牌闭包，不使用 A 广播消息替代。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261125.1031__platform_announcements.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_business_message_activation",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "实例级单例，无 org_id；按 B 旧实例实际启用水位核准 activated_at，不重置为当前时间或重发历史通知。",
-      "source_migrations": [
-        "platform/platform-workflow/src/main/resources/db/migration/pf/V20261116.941__business_message_delivery.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_franchise_directory",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 tenant_id/brand_id 核准 B 名录，保留 source_key、FRANCHISE/COVERAGE、未开账号记录及覆盖区域；account_id/org_id 为空不能直接遗漏。",
-      "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261124.991__franchise_directory.sql",
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261127.1210__franchise_whole_area_coverage.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_franchise_directory_region",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "由同 tenant_id 的已审定 record_id 继承；保留一条名录对应多个地区的覆盖事实，核 region_code。",
-      "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261124.991__franchise_directory.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_franchise_org_brand",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "关联双方均按同租户核准，完整保留一加盟商多品牌关系及原组织编号。",
-      "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261129.1302__franchise_additional_brands.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_map_brand",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 tenant_id 与经审定的 B 品牌集合核准，保持品牌 ID 及目录/门店/公告引用；总部未关联门店的品牌单列核实。",
-      "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261118.988__franchise_store_map.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_message_center_activation",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "实例级启用水位，无 tenant/org；需和 B 消息投递 checkpoint、在途事件一并核准，禁止自动按源表全选。",
-      "source_migrations": [
-        "platform/platform-workflow/src/main/resources/db/migration/pf/V20261117.946__message_center_context.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_message_delivery_checkpoint",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "由已核准 B command/event 与消息 dedupe_key 证明 event_id 归属；保留已投递水位，不能全删后重建导致重复通知。",
-      "source_migrations": [
-        "platform/platform-workflow/src/main/resources/db/migration/pf/V20261117.946__message_center_context.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_staff_password_policy",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "通过 tenant_id/user_id 与 B 的既有账号闭合；保留 require_change，不能按 tenant=0 全选或复制明文密码。",
-      "source_migrations": [
-        "platform/platform-org/src/main/resources/db/migration/pf/V20261115.710__pf_franchise_account.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_task_reconciliation",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 tenant_id/org_id 及原 task_key 核准 B 在途任务；保留核对版本、决定、证据和 operator，外部执行方另行确认。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.730__platform_operations.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_audit",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "按 tenant_id 和已核准课程/资料 object_id 继承；保留 actor、revision 与审计顺序，序列进度另核。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_course",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 tenant_id 核准 B 总部课程；保留草稿、审核态、revision 及 active_release，与已发布 release 和课件版本闭合。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_material",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 tenant_id 核准 B 总部资料范围；保留 material_id、分类及作者，与课程/版本和私有文件闭合，不按门店 org_id 遗漏总部内容。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_material_category",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "按 tenant_id 与 B 总部资料分类核准；保留自定义、system_default、revision 和已删除分类，不重跑 seed 覆盖用户修改。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.925__training_material_categories.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_material_version",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "由同租户已核准 material_id 继承；核原始、预览、媒体、封面私有对象、hash 和版本，UPLOADING/lease 在途另核。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_upload",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "由同租户已核准 version_id/actor_id 继承；保留 request_key/fingerprint 和分片进度，未完成上传需核私有卷及唯一恢复者。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "pf_training_upload_part",
-      "owner": "B",
-      "strategy": "subset-review",
-      "selector": "通过已核准 upload_id 继承；分片 size/hash 必须与实际私有对象核对，不能仅复制元数据即声称可恢复。",
-      "source_migrations": [
-        "yudao-platform-operations/src/main/resources/db/migration/pf/V20261116.731__training_phase_one.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_platform_service_usage_event",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "保留同租户、同组织的服务事实；仅复制已证明归属的真实事件，不根据收藏反推浏览历史。",
-      "source_migrations": [
-        "domains/franchise/franchise-design/src/main/resources/db/migration/franchise-design-remote/V20261129.1300__fr_platform_service_usage_event.sql"
-      ],
-      "runtime_verified": false
-    },
-    {
-      "name": "fr_customer_engineering_handover",
-      "owner": "B",
-      "strategy": "filtered-copy",
-      "selector": "仅保留同租户、同门店客户的真实工程移交及其冻结版本。",
-      "source_migrations": [
-        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261202.1313__direct_customer_engineering_handover.sql"
       ],
       "runtime_verified": false
     }
