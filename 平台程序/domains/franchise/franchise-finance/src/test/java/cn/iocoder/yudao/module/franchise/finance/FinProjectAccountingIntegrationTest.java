@@ -568,6 +568,22 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(pair.get("received_date").toString()).isEqualTo(effective.toString());
         assertThat(reconciliation.monthReconciliation(company,effective.toString().substring(0,7)).grossReceiptsCents()).isZero();
 
+        var returned=new FinFundMovementService.Entry(FinFundMovementService.Kind.TRANSFER,id,50000,effective,
+                null,"账户丙","账户甲","return-out-"+company,"return-in-"+company,asset,"银行实际回转");
+        var reversed=funds.register(finance,"real-return",returned);
+        assertThat(funds.register(finance,"real-return",returned)).isEqualTo(reversed);
+        var returnDetails=funds.detail(company,Long.parseLong(reversed.get("id")));
+        assertThat(returnDetails).containsEntry("originId",Long.toString(id))
+                .containsEntry("amountCents",50000L).containsEntry("outgoingReference","return-out-"+company);
+        assertThat(funds.detail(company,id)).containsEntry("returnableCents",100000L)
+                .containsEntry("amountCents",150000L).containsEntry("outgoingReference",before.get("outgoingReference"));
+        assertThatThrownBy(()->funds.register(finance,"over-return",new FinFundMovementService.Entry(
+                FinFundMovementService.Kind.TRANSFER,id,100001,effective,null,"账户丙","账户甲",
+                "too-much-"+company,null,asset,null))).hasMessageContaining("金额");
+        assertThatThrownBy(()->funds.reverse(lead,"reverse-linked-origin",id,new FinFundMovementService.Reversal("误撤")))
+                .hasMessageContaining("银行回转");
+        assertThat(reconciliation.monthReconciliation(company,effective.toString().substring(0,7)).grossReceiptsCents()).isZero();
+
         String path=System.getProperty("ledger.rules.fixture.path");
         if (path!=null) {
             var mapper=new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()

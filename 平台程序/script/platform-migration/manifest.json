@@ -959,7 +959,7 @@
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql",
       "location": "franchise",
       "version": "20261211.1653",
-      "source_sha256": "0402ae6cc940de999d4f314a470762ff42b2e3d4fe55e4a28fbeb21bd53f94fd",
+      "source_sha256": "14bbe67c6e8ace0a0990fe3b0a8127139f51ba90e655ac8f5c53360a45feedf7",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
     },
@@ -4151,7 +4151,8 @@
       "selector": "按 company_id 归属加盟商，保留原往来与归还关系、原收付款及经办人。",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql",
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql"
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql",
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
       ],
       "runtime_verified": false
     },

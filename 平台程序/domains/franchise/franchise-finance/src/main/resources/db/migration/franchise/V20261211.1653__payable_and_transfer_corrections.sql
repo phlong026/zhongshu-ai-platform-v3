@@ -28,6 +28,12 @@ JOIN (
 ) old ON old.org_id=q.company_id AND old.aggregate_id=q.id
 WHERE NOT q.deleted AND q.total_cents>=0;
 
+ALTER TABLE fr_fin_fund_movement
+    ADD COLUMN return_of_id bigint REFERENCES fr_fin_fund_movement(id),
+    ADD CONSTRAINT ck_fr_fin_transfer_return CHECK (return_of_id IS NULL OR (kind='TRANSFER' AND id<>return_of_id));
+CREATE INDEX idx_fr_fin_transfer_return ON fr_fin_fund_movement(company_id,return_of_id)
+    WHERE return_of_id IS NOT NULL AND voided_at IS NULL;
+
 CREATE TABLE fr_fin_transfer_correction (
     id bigint PRIMARY KEY,
     company_id bigint NOT NULL,
