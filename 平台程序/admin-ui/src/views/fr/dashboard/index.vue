@@ -59,6 +59,9 @@
           <div>
             <div class="zs-stat-label">所选月末应付估算（元）</div>
             <div class="zs-stat-value">{{ centsToYuan(totals?.payableOutstandingCents) }}</div>
+            <div v-if="totals?.payableHistoryUnverifiedCount">
+              已核余额 · {{ totals.payableHistoryUnverifiedCount }} 笔历史口径待核
+            </div>
           </div>
         </div>
         <div class="zs-stat-card">

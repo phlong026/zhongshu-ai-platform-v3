@@ -54,6 +54,21 @@ public class FinLedgerBusinessController {
         return success(funds.detail(current.require().orgId(), id));
     }
 
+    @PostMapping("/fund-movements/{id}/corrections")
+    @PreAuthorize("@post.has('franchise:fin:register')")
+    public CommonResult<?> proposeTransferCorrection(@PathVariable long id,@RequestHeader("Idempotency-Key") String key,
+                                     @RequestBody FinFundMovementService.TransferProposal command) {
+        return success(funds.proposeTransferCorrection(current.require(),key,id,command));
+    }
+
+    @PostMapping("/fund-movements/{id}/corrections/{correction}/review")
+    @PreAuthorize("@post.has('franchise:fin:payment-void')")
+    public CommonResult<?> reviewTransferCorrection(@PathVariable long id,@PathVariable long correction,
+                                      @RequestHeader("Idempotency-Key") String key,
+                                      @RequestBody FinFundMovementService.TransferReview command) {
+        return success(funds.reviewTransferCorrection(current.require(),key,id,correction,command));
+    }
+
     @PostMapping("/fund-movements/{id}/reverse")
     @PreAuthorize("@post.has('franchise:fin:payment-void')")
     public CommonResult<?> reverseFund(@PathVariable long id, @RequestHeader("Idempotency-Key") String key,

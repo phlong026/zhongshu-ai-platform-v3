@@ -956,6 +956,14 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql",
+      "location": "franchise",
+      "version": "20261211.1653",
+      "source_sha256": "0402ae6cc940de999d4f314a470762ff42b2e3d4fe55e4a28fbeb21bd53f94fd",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql",
       "location": "franchise",
       "version": "20261101.804",
@@ -4113,6 +4121,26 @@
       "selector": "按 company_id 归属加盟商，保留归档原项目、应付、原售后事项、凭据和经办人关系。",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_payable_terms",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留原应付、版本、生效日和凭据。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_transfer_correction",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留原转账、提报、复核及凭据。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
       ],
       "runtime_verified": false
     },

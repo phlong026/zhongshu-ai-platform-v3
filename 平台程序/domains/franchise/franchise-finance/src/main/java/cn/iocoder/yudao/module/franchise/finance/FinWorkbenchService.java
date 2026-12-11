@@ -33,7 +33,14 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     }
     private record LegacyBookCommand(String name) {}
     public record BookSource(Long customerId,Long commissionId) {}
-    public record PayableAdjustment(long totalCents,String reason,LocalDate dueDate) {}
+    public enum PayableChange { ADJUST, CORRECT }
+    public record PayableAdjustment(Long totalCents,String reason,LocalDate dueDate,PayableChange kind,
+                                    LocalDate effectiveDate,Long evidenceFileId,Long expectedVersion) {
+        public PayableAdjustment(long totalCents,String reason,LocalDate dueDate) {
+            this(totalCents,reason,dueDate,null,null,null,null);
+        }
+    }
+    private record LegacyPayableAdjustment(long totalCents,String reason,LocalDate dueDate) {}
     public record EntryCommand(String scope,String type,String name,String category,long amountCents,
         LocalDate date,String counterparty,String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,
         @JsonInclude(JsonInclude.Include.NON_NULL) String independentReason,
@@ -378,19 +385,109 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     private void lock(PostSnapshot post,String key) {
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,post.orgId()+":fin-wb:"+key);
     }
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> payableTerms(PostSnapshot post,long id) {
+        var q=payableForTerms(post.orgId(),id,false);
+        var history=termHistory(post.orgId(),id);
+        var result=new LinkedHashMap<String,Object>();
+        result.put("originalDate",q.get("original_date"));
+        result.put("totalCents",q.get("total_cents"));
+        result.put("dueDate",q.get("due_date"));
+        result.put("version",termVersion(history));
+        result.put("history",history);
+        result.put("historyUnverified",legacyTerms(history));
+        result.put("canCorrect","store".equals(post.orgType()) && "finance-lead".equals(post.roleCode())
+                && !legacyTerms(history));
+        return result;
+    }
+
+    private List<Map<String,Object>> termHistory(long org,long id) {
+        return jdbc.queryForList("""
+            SELECT version,kind,effective_date AS "effectiveDate",total_cents AS "totalCents",due_date AS "dueDate",
+                reason,evidence_file_id::text AS "evidenceFileId",operator_user_id::text AS "operatorId",created_at AS "recordedAt"
+            FROM fr_fin_payable_terms WHERE company_id=? AND payable_id=? ORDER BY version DESC
+            """,org,id);
+    }
+
+    private static long termVersion(List<Map<String,Object>> history) {
+        return history.isEmpty()?0:((Number)history.get(0).get("version")).longValue();
+    }
+
+    private static boolean legacyTerms(List<Map<String,Object>> history) {
+        return !history.isEmpty() && "LEGACY".equals(history.get(history.size()-1).get("kind"));
+    }
+
+    private Map<String,Object> payableForTerms(long org,long id,boolean lock) {
+        var rows=jdbc.queryForList("""
+            SELECT q.*,COALESCE(q.business_date,(q.create_time AT TIME ZONE 'Asia/Shanghai')::date) original_date
+            FROM fr_fin_payable q WHERE q.id=? AND q.company_id=? AND NOT q.deleted
+            """+(lock?" FOR UPDATE":""),id,org);
+        if(rows.isEmpty())throw exception(ORG_MISMATCH);
+        var q=rows.get(0);
+        if(Set.of("design","reimbursement","engineering","performance").contains(String.valueOf(q.get("source_type")))
+                || "已作废".equals(q.get("status")) || FinFundMovementService.isMovementSource(q.get("source_ref"))
+                || Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM fr_eng_supply WHERE company_id=? AND payable_id=?)
+                        OR EXISTS(SELECT 1 FROM fr_eng_expense WHERE company_id=? AND payable_id=?)
+                    """,Boolean.class,org,id,org,id))) throw exception(FIN_SOURCE_FORBIDDEN);
+        return q;
+    }
+
     @Transactional
     public void adjustPayable(PostSnapshot post,long id,String key,PayableAdjustment cmd) {
         key=commands.requireIdempotencyKey(key);lock(post,key);
-        var input=Map.of("payableId",id,"adjustment",cmd);
+        if (cmd==null || cmd.totalCents()==null) throw exception(REFERENCE_INVALID_FIN);
+        boolean legacy=cmd.kind()==null && cmd.effectiveDate()==null && cmd.evidenceFileId()==null && cmd.expectedVersion()==null;
+        Object adjustment=legacy ? new LegacyPayableAdjustment(cmd.totalCents(),cmd.reason(),cmd.dueDate()) : cmd;
+        var input=Map.of("payableId",id,"adjustment",adjustment);
         if(commands.replayed(post,key,input).isPresent())return;
-        var rows=jdbc.queryForList("SELECT * FROM fr_fin_payable WHERE id=? AND company_id=? FOR UPDATE",id,post.orgId());
-        if(rows.isEmpty())throw exception(ORG_MISMATCH);
-        var q=rows.get(0);
-        if(Set.of("design","reimbursement").contains(String.valueOf(q.get("source_type"))) || cmd.totalCents()<0 || cmd.reason()==null || cmd.reason().isBlank())throw exception(FIN_SOURCE_FORBIDDEN);
-        if (FinFundMovementService.isMovementSource(q.get("source_ref"))
-                || cmd.totalCents() < FinCostAllocationService.assigned(jdbc, post.orgId(), id)) throw exception(FIN_SOURCE_FORBIDDEN);
-        jdbc.update("UPDATE fr_fin_payable SET total_cents=?,due_date=? WHERE id=?",cmd.totalCents(),cmd.dueDate(),id);
-        long revision=jdbc.queryForObject("SELECT COALESCE(max(revision),0)+1 FROM pf_command_event WHERE domain='franchise' AND aggregate_type='fin-payable' AND aggregate_id=?",Long.class,id);
+        long org=post.orgId();
+        var q=payableForTerms(org,id,true);
+        if (cmd.totalCents()<0 || cmd.totalCents()>1_000_000_000_000L || cmd.reason()==null
+                || cmd.reason().isBlank() || cmd.reason().trim().length()>300) throw exception(REFERENCE_INVALID_FIN);
+        var history=termHistory(org,id);
+        long version=termVersion(history);
+        if (!legacy && (cmd.kind()==null || cmd.expectedVersion()==null || cmd.expectedVersion()!=version))
+            throw exception(STATE_VERSION_CONFLICT);
+        LocalDate original=LocalDate.parse(q.get("original_date").toString());
+        LocalDate effective;
+        if (cmd.kind()==PayableChange.CORRECT) {
+            if (!"store".equals(post.orgType()) || !"finance-lead".equals(post.roleCode()) || legacyTerms(history))
+                throw exception(FIN_SOURCE_FORBIDDEN);
+            if (cmd.evidenceFileId()==null || cmd.effectiveDate()!=null) throw exception(REFERENCE_INVALID_FIN);
+            effective=original;
+        } else {
+            effective=legacy?LocalDate.now(BusinessDateGuard.BUSINESS_ZONE):BusinessDateGuard.requireValid(cmd.effectiveDate());
+            LocalDate lastEffective=history.stream().filter(r -> Set.of("ADJUST","LEGACY").contains(r.get("kind")))
+                    .map(r -> LocalDate.parse(r.get("effectiveDate").toString())).max(LocalDate::compareTo).orElse(original);
+            if (effective.isBefore(lastEffective)) throw exception(REFERENCE_INVALID_FIN);
+        }
+        receipts.requireVoucherAsset(post,cmd.evidenceFileId());
+        if (history.isEmpty()) {
+            jdbc.update("""
+                INSERT INTO fr_fin_payable_terms(company_id,payable_id,version,effective_date,total_cents,due_date,kind)
+                VALUES(?,?,0,?,?,?,'ORIGINAL')
+                """,org,id,original,q.get("total_cents"),q.get("due_date"));
+        }
+        jdbc.update("""
+            INSERT INTO fr_fin_payable_terms(company_id,payable_id,version,effective_date,total_cents,due_date,kind,
+                reason,evidence_file_id,operator_user_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?)
+            """,org,id,version+1,effective,cmd.totalCents(),cmd.dueDate(),cmd.kind()==PayableChange.CORRECT?"CORRECT":"ADJUST",
+                cmd.reason().trim(),cmd.evidenceFileId(),post.userId());
+        // On the original day, a distinct subsequent business adjustment takes precedence over original-entry corrections.
+        var current=jdbc.queryForMap("""
+            SELECT total_cents,due_date FROM fr_fin_payable_terms WHERE company_id=? AND payable_id=?
+            ORDER BY effective_date DESC,(kind='ADJUST') DESC,version DESC LIMIT 1
+            """,org,id);
+        long newTotal=((Number)current.get("total_cents")).longValue();
+        if (newTotal<FinCostAllocationService.assigned(jdbc,org,id)) throw exception(FIN_SOURCE_FORBIDDEN);
+        jdbc.update("UPDATE fr_fin_payable SET total_cents=?,due_date=? WHERE company_id=? AND id=?",
+                newTotal,current.get("due_date"),org,id);
+        long revision=jdbc.queryForObject("""
+            SELECT COALESCE(max(revision),0)+1 FROM pf_command_event
+            WHERE domain='franchise' AND aggregate_type='fin-payable' AND aggregate_id=?
+            """,Long.class,id);
         commands.record(post,"fin-payable",id,revision,"fin-payable-adjust",input,key);
     }
     public record Assignment(String scope,String reason,String expectedScope) {
@@ -671,6 +768,15 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         var rows=jdbc.queryForList("SELECT id FROM "+table+" WHERE id=? AND company_id=? FOR UPDATE",id,post.orgId());
         if(rows.isEmpty())throw exception(ORG_MISMATCH);
         if((cmd.note()==null||cmd.note().isBlank()) && cmd.voucherFileId()==null)throw exception(REFERENCE_INVALID_FIN);
+        if (cmd.voucherFileId()!=null && !"refund".equals(cmd.type())) {
+            String leg="receipt".equals(cmd.type())?"receipt_id":"payment_id";
+            boolean originalEvidence=Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM fr_fin_fund_movement t
+                    JOIN %s e ON e.id=t.%s AND e.company_id=t.company_id
+                    WHERE t.company_id=? AND e.id=? AND t.kind='TRANSFER' AND e.voucher_file_id IS NOT NULL)
+                """.formatted(table,leg),Boolean.class,post.orgId(),id));
+            if (originalEvidence) throw exception(FIN_SOURCE_FORBIDDEN);
+        }
         receipts.requireVoucherAsset(post,cmd.voucherFileId());
         if(cmd.voucherFileId()!=null)jdbc.update("UPDATE "+table+" SET voucher_file_id=? WHERE id=? AND company_id=?",cmd.voucherFileId(),id,post.orgId());
         long revision=jdbc.queryForObject("SELECT COALESCE(max(revision),0)+1 FROM pf_command_event WHERE domain='franchise' AND aggregate_type=? AND aggregate_id=?",Long.class,"fin-supplement-"+cmd.type(),id);

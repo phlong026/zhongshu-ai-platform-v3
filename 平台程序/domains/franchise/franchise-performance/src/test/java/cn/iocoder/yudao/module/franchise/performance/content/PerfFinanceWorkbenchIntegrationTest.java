@@ -247,6 +247,42 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(((Number)((Map<?,?>)report.get("payableAging")).get("undated")).longValue()).isEqualTo(140000);
  }
  @Test @org.springframework.transaction.annotation.Transactional
+ void payableTermsUseTheReportCutoffAndFlagUnrecoverableHistory() {
+  createTables();
+  var actor=fixture.post(fixture.store().orgId(),"finance",null);
+  long company=actor.orgId();
+  jdbc.update("""
+      INSERT INTO fr_fin_payable(id,company_id,total_cents,source_type,business_date,due_date)
+      VALUES(1,?,150000,'manual','2026-11-24','2026-12-15'),(2,?,20000,'manual','2026-11-24',NULL)
+      """,company,company);
+  jdbc.update("""
+      INSERT INTO fr_fin_payable_terms VALUES
+      (?,1,0,'2026-11-24',100000,'2026-11-25','ORIGINAL'),
+      (?,1,1,'2026-12-05',150000,'2026-12-15','ADJUST'),
+      (?,2,0,'2026-12-05',20000,NULL,'LEGACY')
+      """,company,company,company);
+  jdbc.update("""
+      INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,status,pay_date,funding_type,operator_user_id)
+      VALUES(1,?,1,30000,'已核实','2026-11-26','COMPANY',?)
+      """,company,actor.userId());
+  var service=new PerfOperatingService(null,null,null,jdbc);
+  var november=service.analytics(actor,"2026-11");
+  var nov=(Map<?,?>)november.get("totals");
+  assertThat(nov.get("payableOutstandingCents")).isEqualTo(70000L);
+  assertThat(nov.get("payableHistoryUnverifiedCount")).isEqualTo(1L);
+  assertThat(nov.get("coverage")).isNull();
+  assertThat(((Map<?,?>)november.get("payableAging")).get("d1_30")).isEqualTo(70000L);
+  var dec=(Map<?,?>)service.analytics(actor,"2026-12").get("totals");
+  assertThat(dec.get("payableOutstandingCents")).isEqualTo(140000L);
+  assertThat(dec.get("payableHistoryUnverifiedCount")).isNull();
+  jdbc.update("INSERT INTO fr_fin_payable_terms VALUES (?,1,2,'2026-11-24',110000,'2026-12-15','CORRECT')",company);
+  var revised=service.analytics(actor,"2026-11");
+  assertThat(((Map<?,?>)revised.get("totals")).get("payableOutstandingCents")).isEqualTo(80000L);
+  assertThat(((Map<?,?>)revised.get("payableAging")).get("notDue")).isEqualTo(80000L);
+  assertThat(service.analytics(actor,"2026-12").get("totals")).isEqualTo(dec);
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
  void fullyVoidedMovementNeverReopensThePayableInTheOperatingReport(){
   createTables();
   var actor=fixture.post(fixture.store().orgId(),"finance",null);long org=actor.orgId();
@@ -910,6 +946,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TEMP TABLE fr_fin_receipt(id bigint,company_id bigint,amount_cents bigint,status text,received_date date,source_type text,source_ref text,name text,registrar_user_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_payment(id bigint,company_id bigint,payable_id bigint,amount_cents bigint,pending_link_cents bigint,status text,pay_date date,funding_type text,operator_user_id bigint,voided_at timestamptz)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_refund(id bigint,company_id bigint,receipt_id bigint,payment_id bigint,amount_cents bigint,status text,date date,replaced_by_id bigint,refund_direction text,funding_type text)");
+  jdbc.execute("CREATE TEMP TABLE fr_fin_payable_terms(company_id bigint, payable_id bigint, version bigint, effective_date date, total_cents bigint, due_date date, kind text)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_payable(id bigint,company_id bigint,total_cents bigint,source_type text,source_ref text,business_date date,create_time timestamptz default now(),due_date date,recipient text,status text DEFAULT '进行中',update_time timestamptz)");
   jdbc.execute("CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz)");
   jdbc.execute("CREATE TEMP TABLE fr_sale_contract(id bigint,company_id bigint,customer_id bigint,status text,deleted boolean default false,signed_date date)");

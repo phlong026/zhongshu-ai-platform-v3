@@ -490,6 +490,104 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(original.get("receiptId")).isNotNull();assertThat(original.get("paymentId")).isNotNull();
     }
 
+    @Test void payableTermsAndPairedTransferCorrectionExposeTheSameOriginalThroughHttp() throws Exception {
+        long company=finance.orgId();
+        var lead=fixture.post(company,"finance-lead",null);
+        var foreign=fixture.post(fixture.store().orgId(),"finance-lead",null);
+        var now=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        var effective=now.withDayOfMonth(1);
+        var original=effective.minusDays(4);
+        long asset=IdWorker.getId(),account=IdWorker.getId();
+        org.mockito.Mockito.when(serviceAccounts.requireServiceAccount(company)).thenReturn(account);
+        for (var actor:List.of(finance,lead)) {
+            var assetActor=new cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor(company,account,actor.userId(),actor.postId());
+            org.mockito.Mockito.when(assets.validateReference(assetActor,asset,Set.of("FIN_VOUCHER"))).thenReturn(true);
+        }
+        long q=workbench.register(finance,"terms-original",new FinWorkbenchService.EntryCommand(
+                "company","payable","供应商费用","外购",100000,original,"原班组",null,null,null));
+        jdbc.update("UPDATE fr_fin_payable SET due_date=? WHERE id=?",original.plusDays(1),q);
+        var termsBefore=workbench.payableTerms(finance,q);
+        var change=new FinWorkbenchService.PayableAdjustment(150000L,"新增约定",effective.plusDays(14),
+                FinWorkbenchService.PayableChange.ADJUST,effective,null,0L);
+        workbench.adjustPayable(finance,q,"terms-adjust",change);
+        workbench.adjustPayable(finance,q,"terms-adjust",change);
+        var termsAfter=workbench.payableTerms(finance,q);
+        assertThat(termsAfter).containsEntry("version",1L).containsEntry("totalCents",150000L);
+        assertThat(termsAfter.get("history").toString()).contains("ORIGINAL","100000","ADJUST","150000");
+        var correction=new FinWorkbenchService.PayableAdjustment(110000L,"原合同金额误录",original.plusDays(1),
+                FinWorkbenchService.PayableChange.CORRECT,null,asset,1L);
+        assertThatThrownBy(()->workbench.adjustPayable(finance,q,"unauthorized-terms",correction)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->workbench.adjustPayable(lead,q,"stale-terms",change)).isInstanceOf(RuntimeException.class);
+        workbench.adjustPayable(lead,q,"correct-terms",correction);
+        assertThat(workbench.payableTerms(finance,q)).containsEntry("version",2L).containsEntry("totalCents",150000L);
+        assertThat(workbench.payableTerms(lead,q).get("history").toString()).contains("CORRECT","110000","100000");
+        assertThatThrownBy(()->workbench.payableTerms(foreign,q)).isInstanceOf(RuntimeException.class);
+
+        var originalWire=funds.register(finance,"transfer-original",new FinFundMovementService.Entry(
+                FinFundMovementService.Kind.TRANSFER,null,100000,original,null,"账户甲","账户乙",
+                "bank-out-"+company,"bank-in-"+company,asset,null));
+        long id=Long.parseLong(originalWire.get("id"));
+        var before=funds.detail(company,id);
+        var proposal=new FinFundMovementService.TransferProposal(
+                new FinFundMovementService.TransferTerms(150000,effective,"账户甲","账户丙"),0L,asset,"与银行回单核对");
+        assertThatThrownBy(()->funds.proposeTransferCorrection(foreign,"foreign-correction",id,proposal)).isInstanceOf(RuntimeException.class);
+        var pending=funds.proposeTransferCorrection(finance,"transfer-propose",id,proposal);
+        var versions=(List<Map<String,Object>>)pending.get("corrections");
+        long correctionId=Long.parseLong((String)versions.get(0).get("id"));
+        assertThat(versions.get(0)).containsEntry("state","PENDING");
+        assertThat(pending.get("amountCents")).isEqualTo(before.get("amountCents"));
+        assertThat(funds.list(company,effective.toString().substring(0,7)).get("pendingCorrections").toString()).contains(Long.toString(id));
+        assertThat(funds.proposeTransferCorrection(finance,"transfer-propose",id,proposal)).isEqualTo(pending);
+        var review=new FinFundMovementService.TransferReview(true,"核对双方银行原流水");
+        assertThatThrownBy(()->funds.reviewTransferCorrection(finance,"self-review",id,correctionId,review)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->funds.reviewTransferCorrection(foreign,"foreign-review",id,correctionId,review)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->funds.reverse(lead,"reverse-pending",id,new FinFundMovementService.Reversal("重复")))
+                .hasMessageContaining("待复核");
+        long payment=Long.parseLong((String)before.get("paymentId"));
+        long receipt=Long.parseLong((String)before.get("receiptId"));
+        jdbc.update("UPDATE fr_fin_payment SET account_name='另一项变动' WHERE id=?",payment);
+        assertThatThrownBy(()->funds.reviewTransferCorrection(lead,"stale-legs",id,correctionId,review))
+                .hasMessageContaining("人工核对");
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_receipt WHERE id=?",Long.class,receipt)).isEqualTo(100000L);
+        jdbc.update("UPDATE fr_fin_payment SET account_name='账户甲' WHERE id=?",payment);
+        var approved=funds.reviewTransferCorrection(lead,"transfer-approve",id,correctionId,review);
+        assertThat(funds.reviewTransferCorrection(lead,"transfer-approve",id,correctionId,review)).isEqualTo(approved);
+        assertThat(approved).containsEntry("amountCents",150000L).containsEntry("correctionVersion",Long.toString(correctionId))
+                .containsEntry("outgoingReference",before.get("outgoingReference"))
+                .containsEntry("incomingReference",before.get("incomingReference")).containsEntry("paymentId",before.get("paymentId"))
+                .containsEntry("receiptId",before.get("receiptId"));
+        var pair=jdbc.queryForMap("""
+                SELECT p.amount_cents outgoing,r.amount_cents incoming,p.pay_date,r.received_date,p.account_name outgoing_account,
+                    r.account_name incoming_account,p.voucher_file_id outgoing_voucher,r.voucher_file_id incoming_voucher
+                FROM fr_fin_payment p CROSS JOIN fr_fin_receipt r WHERE p.id=? AND r.id=?
+                """,payment,receipt);
+        assertThat(pair).containsEntry("outgoing",150000L).containsEntry("incoming",150000L)
+                .containsEntry("outgoing_account","账户甲").containsEntry("incoming_account","账户丙")
+                .containsEntry("outgoing_voucher",asset).containsEntry("incoming_voucher",asset);
+        assertThat(pair.get("pay_date").toString()).isEqualTo(effective.toString());
+        assertThat(pair.get("received_date").toString()).isEqualTo(effective.toString());
+        assertThat(reconciliation.monthReconciliation(company,effective.toString().substring(0,7)).grossReceiptsCents()).isZero();
+
+        String path=System.getProperty("ledger.rules.fixture.path");
+        if (path!=null) {
+            var mapper=new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
+                    .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+            MockMvc http=MockMvcBuilders.standaloneSetup(
+                    new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(workbench,currentPost),
+                    new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinLedgerBusinessController(null,funds,currentPost))
+                    .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(mapper)).build();
+            String base="/franchise/finance/workbench";
+            var terms=mapper.readTree(http.perform(get(base+"/payables/{id}/terms",q)).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray()).get("data");
+            var wire=mapper.readTree(http.perform(get(base+"/fund-movements/{id}",id)).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray()).get("data");
+            Files.writeString(Path.of(path),mapper.writeValueAsString(Map.of(
+                    "backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),"payableId",Long.toString(q),
+                    "beforeTerms",termsBefore,"terms",terms,"transfer",wire,"proposed",pending,"today",now.toString(),
+                    "requester",Long.toString(finance.userId()),"reviewer",Long.toString(lead.userId()))));
+        }
+    }
+
     @Test void afterSaleExpenseBelongsToTheArchivedProjectAndRequiresAnotherAccountingConfirmation() {
         String scope="project:"+project;
         var date=LocalDate.now().minusDays(1);
