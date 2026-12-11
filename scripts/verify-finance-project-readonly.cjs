@@ -393,7 +393,8 @@ test('同一工程的老板看成本毛利，财务看未挂应付和剩余待�
  for (const label of ['工程收款','项目费用','应付与付款','项目成本','负责人查看权限']) assert.ok(boss.text().includes(label));
  const accountingModelSource=fs.readFileSync(path.join(dir,'../accounting/model.js'),'utf8');
  const accountingWxmlSource=fs.readFileSync(path.join(dir,'../accounting/index.wxml'),'utf8');
- for (const label of ['工程毛利','项目提成','项目贡献利润']) assert.ok(accountingModelSource.includes(label));
+ assert.ok(accountingModelSource.includes('projectCommissionLines'));
+ for (const label of ['工程毛利','项目提成明细','项目贡献利润']) assert.ok(accountingWxmlSource.includes(label));
  assert.ok(accountingWxmlSource.includes('row.commissionRows'));
  assert.ok(!boss.text().includes('登记费用'));
  const finance = await realLedger('finance', undefined, projectId, (route,request) =>
