@@ -8,6 +8,11 @@ const amount = value => (typeof value === 'number' || typeof value === 'string' 
 const money = value => amount(value) == null ? '—' : (Number(value) / 100).toFixed(2);
 const label = { ON_SIGN: '签约时', BEFORE_START: '开工前', NODE_COMPLETED: '工程节点完成', ON_FINISH: '工程完工', DATE: '指定日期', MANUAL: '手动确认', LEGACY_BASE_DONE: '基础完工（原约定）', LEGACY_TOPPING: '主体封顶（原约定）' };
 const field = (key, name, type = 'text') => ({ key, label: name, type, ...(type === 'textarea' ? { maxLength: 1000 } : {}) });
+const collectionMethods = [
+  { label: '银行转账', value: 'bank' },
+  { label: '现金', value: 'cash' },
+  { label: '其他', value: 'other' }
+];
 const revoked = error => error?.postInvalid || [401, 403, 404, 1115000000].includes(Number(error?.code));
 const errorText = error => String(error?.msg || error?.message || '操作未完成，请重试');
 const beforeStart = row => ['ON_SIGN', 'BEFORE_START'].includes(row.trigger) || !row.trigger && ['SIGN_AFTER', 'START'].includes(row.key);
@@ -132,14 +137,19 @@ function apply(data, bundle, response, options = {}) {
     data.collectionDeclarations = (declarations || [])
       .filter(row => row.stage === part?.key).map(row => ({
       id: id(row.id), amountText: money(row.amountCents), date: day(row.receivedDate), transactionNo: row.transactionNo,
+      method: row.method, methodLabel: ({ bank: '银行转账', cash: '现金', other: '其他' })[row.method] || '',
       status: statuses[row.status] || '待核对', reason: row.returnReason, receiptId: id(row.receiptId)
     }));
     const term = bundle.collections?.stages?.find(row => row.stage === part?.key);
     if (data.own && part?.stageId && Array.isArray(bundle.collections?.declarations) && Number.isSafeInteger(term?.remainingCents)
         && Number.isSafeInteger(term.planVersion) && data.actions.some(a => a.action === 'dunning')) {
       part.remainingCents = term.remainingCents; part.planVersion = term.planVersion;
+      const methodField = field('method', '收款方式', 'method');
+      methodField.options = collectionMethods;
       data.fields.push(field('amount','本次到账金额（元）','digit'),field('date','实际到账日期','date'),
-        field('transaction','本笔流水号'),field('file','本笔到账凭据（图片或 PDF）','file'));
+        methodField,field('transaction','银行流水号（转账必填）'),field('file','本笔到账凭据（图片或 PDF）','file'));
+      data.collectionMethodIndex = Math.max(0, collectionMethods.findIndex(row => row.value === data.form.method));
+      if (data.form.method) data.form.methodLabel = collectionMethods.find(row => row.value === data.form.method)?.label || '';
       data.actions.push({ action: 'declare', label: '提交到账凭据给财务' });
     }
     if (!part) { data.fields = []; data.actions = []; }
@@ -149,7 +159,8 @@ function apply(data, bundle, response, options = {}) {
     const statuses = { PENDING: '待财务核实', RETURNED: '已退回', SUPERSEDED: '已重新提交', CONFIRMED: '已核实到账' };
     data.paymentDeclarations = declarations.map(row=>{
       const stage=stages.get(String(row.stage));
-      return {id:id(row.id),stage:stage?.name||row.stage,amountText:money(row.amountCents),date:day(row.receivedDate),transactionNo:row.transactionNo,status:statuses[row.status]||'待核对'};
+      return {id:id(row.id),stage:stage?.name||row.stage,amountText:money(row.amountCents),date:day(row.receivedDate),transactionNo:row.transactionNo,
+        method:row.method,methodLabel:({bank:'银行转账',cash:'现金',other:'其他'})[row.method]||'',status:statuses[row.status]||'待核对'};
     });
   }
   if (options.view === 'payments' && data.materialSummary) {
@@ -244,10 +255,14 @@ function payload(page, action, form) {
   if (action === 'declare') {
     const stage = page.data.installments.find(row => row.stageId === form.stageId && row.key === form.stage);
     const value = String(form.amount || '').trim(), transactionNo = String(form.transaction || '').trim();
+    const method = String(form.method || '').trim();
     if (!stage?.collectible || !stage.stageId || stage.waitingForWork) throw Error('请核对当前收款节点');
     if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(value) || Number(value) <= 0 || Math.round(Number(value) * 100) > stage.remainingCents) throw Error('本次金额须大于零且不超过该期余款');
-    if (!transactionNo || !day(form.date) || !form.file?.path) throw Error('请填写到账日期、流水号并选择本笔到账凭据');
-    return { stage: stage.key, stageId: stage.stageId, planVersion: stage.planVersion, amount: value, occurredAt: day(form.date), transactionNo };
+    if (!['bank','cash','other'].includes(method)) throw Error('请选择收款方式');
+    if (method === 'bank' && !transactionNo) throw Error('银行转账请填写银行流水号');
+    if (!day(form.date) || !form.file?.path) throw Error('请填写实际到账日期并选择本笔到账凭据');
+    return { stage: stage.key, stageId: stage.stageId, planVersion: stage.planVersion, amount: value,
+      occurredAt: day(form.date), method, transactionNo: transactionNo || null };
   }
   if (action === 'dunning') {
     const part = page.data.installments.find(r => r.stageId && r.stageId === form.stageId && r.key === form.stage);
