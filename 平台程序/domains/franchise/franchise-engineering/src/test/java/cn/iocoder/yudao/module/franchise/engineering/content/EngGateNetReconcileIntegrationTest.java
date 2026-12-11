@@ -72,6 +72,8 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                     org.mockito.ArgumentMatchers.eq(9002L), org.mockito.ArgumentMatchers.eq(java.util.Set.of("ENG_SITE_PHOTO", "ENG_DRAWING", "FIN_VOUCHER", "CONTRACT_ATTACHMENT")))).thenReturn(true);
             org.mockito.Mockito.when(port.isOwnAcceptedUpload(org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.eq(9002L), org.mockito.ArgumentMatchers.eq("FIN_VOUCHER"))).thenReturn(true);
+            org.mockito.Mockito.when(port.isOwnAcceptedUpload(org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.eq(9003L), org.mockito.ArgumentMatchers.eq("FIN_VOUCHER"))).thenReturn(true);
             return port;
         }
 
@@ -364,6 +366,42 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void cashCollectionsCanBeRegisteredAndDeclaredWithoutBankTransactionNumbers() {
+        LocalDate receivedDate = LocalDate.now().minusDays(1);
+        var missingMethod = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, new java.math.BigDecimal("100.00"), null, receivedDate, 9002L,
+                null, null, null);
+        assertThatThrownBy(() -> as(finance, () ->
+                collectionService.register(finance, projectId, missingMethod, idem())))
+                .isInstanceOf(ServiceException.class);
+
+        var directCommand = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, new java.math.BigDecimal("100.00"), null, receivedDate, 9002L,
+                null, null, "cash");
+        var direct = as(finance, () -> collectionService.register(finance, projectId, directCommand, idem()));
+        assertThat(jdbc.queryForObject("SELECT transaction_no FROM fr_eng_collection WHERE id=?",
+                String.class, direct.get("collectionId"))).isNull();
+        assertThat(jdbc.queryForObject("SELECT method FROM fr_fin_receipt WHERE id=?",
+                String.class, direct.get("receiptId"))).isEqualTo("cash");
+
+        var declarationCommand = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, new java.math.BigDecimal("200.00"), null, receivedDate, 9003L,
+                signStageId, 1L, "cash");
+        var declaration = as(engineer, () -> collectionService.register(engineer, projectId, declarationCommand, idem()));
+        long declarationId = ((Number) declaration.get("declarationId")).longValue();
+        assertThat(jdbc.queryForMap("SELECT method,transaction_no FROM fr_sale_collection_declaration WHERE id=?",
+                declarationId)).containsEntry("method", "cash").containsEntry("transaction_no", null);
+
+        var confirmed = as(finance, () -> contracts.confirmDeclaration(finance, declarationId,
+                new SaleContractService.DeclarationConfirmation("现金收款", "cash"), idem()));
+        long receiptId = ((Number) confirmed.get("receiptId")).longValue();
+        assertThat(jdbc.queryForObject("SELECT method FROM fr_fin_receipt WHERE id=?",
+                String.class, receiptId)).isEqualTo("cash");
+        assertThat(as(finance, () -> collectionService.summary(finance, projectId)))
+                .anySatisfy(row -> assertThat(row).containsEntry("confirmedCents", 30000L));
+    }
+
+    @Test
     void collectionRegistrationRejectsSameKeyWhenProjectDateOrEvidenceChanges() {
         String key = idem();
         String transactionNo = txn();
@@ -506,6 +544,96 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                 .isInstanceOf(ServiceException.class);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_stage_receipt WHERE stage_id=?",
                 Long.class, signStageId)).isEqualTo(1L);
+    }
+
+    @Test
+    void existingMiniProgramBankRequestCanOmitMethodWithoutRelaxingOtherValidation() {
+        var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngCollectionController();
+        var currentPost = org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.authz.CurrentPost.class);
+        org.mockito.Mockito.when(currentPost.require()).thenReturn(finance);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "collections", collectionService);
+        var body = Map.<String,Object>of("stage", SIGN_AFTER, "amount", "100.00", "transactionNo", txn(),
+                "occurredAt", LocalDate.now().minusDays(1).toString(), "fileAssetId", 9002L);
+        var blankMethod = new java.util.LinkedHashMap<String,Object>(body);
+        blankMethod.put("method", "");
+        assertThatThrownBy(() -> as(finance, () -> controller.register(projectId, blankMethod, idem())))
+                .isInstanceOf(ServiceException.class);
+        var noTransaction = new java.util.LinkedHashMap<String,Object>(body);
+        noTransaction.remove("transactionNo");
+        assertThatThrownBy(() -> as(finance, () -> controller.register(projectId, noTransaction, idem())))
+                .isInstanceOf(ServiceException.class);
+
+        var saved = as(finance, () -> controller.register(projectId, body, idem())).getData();
+        assertThat(jdbc.queryForObject("SELECT method FROM fr_fin_receipt WHERE id=?",
+                String.class, saved.get("receiptId"))).isEqualTo("bank");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void collectionReplaysPreviousFullBankFingerprintWithoutMethod(boolean dateProvided) {
+        String key = idem();
+        String transactionNo = txn();
+        LocalDate occurredAt = dateProvided ? LocalDate.now().minusDays(1) : null;
+        var command = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, new java.math.BigDecimal("100.00"), transactionNo, occurredAt, 9002L);
+        var first = as(finance, () -> collectionService.register(finance, projectId, command, key));
+
+        var previous = new java.util.LinkedHashMap<String, Object>();
+        previous.put("projectId", projectId);
+        previous.put("stage", SIGN_AFTER);
+        previous.put("amountCents", 10_000L);
+        previous.put("transactionNo", transactionNo);
+        previous.put("occurredAt", occurredAt == null ? null : occurredAt.toString());
+        previous.put("fileAssetId", 9002L);
+        previous.put("dateProvided", dateProvided);
+        String payload = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(previous);
+        assertThat(jdbc.update("UPDATE pf_command_event SET payload=?,payload_hash=? "
+                        + "WHERE aggregate_id=? AND command='eng-collect'",
+                payload, cn.hutool.crypto.digest.DigestUtil.sha256Hex(payload), first.get("collectionId"))).isOne();
+
+        var replay = as(finance, () -> collectionService.register(finance, projectId, command, key));
+        assertThat(replay).containsEntry("collectionId", first.get("collectionId"))
+                .containsEntry("receiptId", first.get("receiptId")).containsEntry("replayed", true);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_stage_receipt WHERE stage_id=?",
+                Long.class, signStageId)).isEqualTo(1L);
+    }
+
+    @Test
+    void declarationReplayPreservesStageAndPlanVersionForPreviousBankFingerprint() {
+        String key = idem();
+        String transactionNo = txn();
+        LocalDate occurredAt = LocalDate.now().minusDays(1);
+        var command = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, new java.math.BigDecimal("200.00"), transactionNo, occurredAt, 9002L,
+                signStageId, 1L);
+        var first = as(engineer, () -> collectionService.register(engineer, projectId, command, key));
+        long declarationId = ((Number) first.get("declarationId")).longValue();
+
+        var previous = new java.util.LinkedHashMap<String, Object>();
+        previous.put("projectId", projectId);
+        previous.put("stage", SIGN_AFTER);
+        previous.put("amountCents", 20_000L);
+        previous.put("transactionNo", transactionNo);
+        previous.put("occurredAt", occurredAt.toString());
+        previous.put("fileAssetId", 9002L);
+        previous.put("dateProvided", true);
+        previous.put("stageId", signStageId);
+        previous.put("planVersion", 1L);
+        String payload = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(previous);
+        assertThat(jdbc.update("UPDATE pf_command_event SET payload=?,payload_hash=? "
+                        + "WHERE aggregate_id=? AND command='eng-collection-declare'",
+                payload, cn.hutool.crypto.digest.DigestUtil.sha256Hex(payload), declarationId)).isOne();
+
+        var replay = as(engineer, () -> collectionService.register(engineer, projectId, command, key));
+        assertThat(replay).containsEntry("declarationId", declarationId).containsEntry("replayed", true);
+        var changedPlan = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, command.amount(), transactionNo, occurredAt, 9002L, signStageId, 2L);
+        assertThatThrownBy(() -> as(engineer,
+                () -> collectionService.register(engineer, projectId, changedPlan, key)))
+                .isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_collection_declaration WHERE id=?",
+                Long.class, declarationId)).isEqualTo(1L);
     }
 
     @Test

@@ -40,4 +40,21 @@ public class EngineeringPayableAdapter implements EngineeringPayablePort {
                 new FinPaymentService.EngineeringPayableUpdateCommand(payableId,cmd.sourceProjectId(),
                         cmd.sourceRef(),cmd.supplier(),cmd.amountCents(),cmd.basis()));
     }
+
+    @Override
+    public void updateUnpaidExpenseTerms(PostSnapshot post,long projectId,long expenseId,long payableId,
+                                         String supplier,String basis,long amountCents,String idempotencyKey) {
+        String sourceRef = "engineering-expense:" + projectId + ":" + expenseId;
+        payments.updateUnpaidEngineeringPayable(post,idempotencyKey,
+                new FinPaymentService.EngineeringPayableUpdateCommand(payableId,projectId,sourceRef,
+                        supplier,amountCents,basis));
+    }
+
+    @Override
+    public void voidUnpaidEngineeringExpensePayable(PostSnapshot post,long projectId,long expenseId,long payableId,
+                                                     String reason,String idempotencyKey) {
+        payments.voidUnpaidEngineeringExpensePayable(post,idempotencyKey,
+                new FinPaymentService.EngineeringExpenseVoidCommand(payableId,projectId,expenseId,
+                        "engineering-expense:" + projectId + ":" + expenseId,reason));
+    }
 }

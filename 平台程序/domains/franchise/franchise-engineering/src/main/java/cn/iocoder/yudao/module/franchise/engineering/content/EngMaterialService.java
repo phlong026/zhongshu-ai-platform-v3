@@ -268,10 +268,21 @@ public class EngMaterialService {
         if (material == null || material.getCompanyId() != post.orgId()) {
             throw exception(ENGINEERING_INPUT_INVALID, "材料不存在");
         }
+        // 材料调整、到货和节点完成共用项目行锁；锁后重新读取，避免用等待前的旧数量继续写入。
+        projects.lockById(material.getProjectId());
+        material = materials.selectById(materialId);
+        if (material == null || material.getCompanyId() != post.orgId()) {
+            throw exception(ENGINEERING_INPUT_INVALID, "材料不存在");
+        }
         FrEngProjectDO project = projectService.requireOwned(post, material.getProjectId(), "materials");
-        // M07-T01/I02：replay 与 record 必须共用同一份规范化输入（此前 replay 用 {materialId,quantity}、
-        // record 用 {materialId,from,to,reason}——字段集不同摘要不匹配，同键同输入重试被误判键复用）；
-        // LinkedHashMap 固定键序防跨 JVM 序列化漂移（批次#21 同款教训）
+        // 供应条款与材料调整共享供应事项行锁；数量变化后的财务金额由 TERMS 权限的财务人员复核。
+        jdbcTemplate.queryForList("SELECT id FROM fr_eng_supply WHERE company_id=? AND material_id=? FOR UPDATE",
+                Long.class, post.orgId(), materialId);
+        FrEngSupplyDO supply = supplies.selectByMaterial(post.orgId(), materialId);
+        if (supply == null) {
+            throw exception(ENGINEERING_INPUT_INVALID, "供应事项不存在");
+        }
+        // M07-T01/I02：replay 与 record 必须共用同一份规范化输入，避免重试摘要漂移。
         var canonical = new java.util.LinkedHashMap<String, Object>();
         canonical.put("materialId", materialId);
         canonical.put("quantity", cmd.quantity() == null ? null : cmd.quantity().toPlainString());
@@ -288,14 +299,11 @@ public class EngMaterialService {
                 || target.compareTo(BigDecimal.ZERO) < 0) {
             throw exception(ENGINEERING_INPUT_INVALID, "请填写有效需用数量");
         }
-        if (target.compareTo(material.getQuantity()) == 0) {
+        BigDecimal previousQuantity = material.getQuantity();
+        if (target.compareTo(previousQuantity) == 0) {
             throw exception(ENGINEERING_INPUT_INVALID, "调整后数量与原值相同");
         }
-        FrEngSupplyDO supply = supplies.selectByMaterial(post.orgId(), materialId);
-        if (supply == null) {
-            throw exception(ENGINEERING_INPUT_INVALID, "供应事项不存在");
-        }
-        // 已付款锁定（蓝本 paidOut：交财务在原付款事项处理）
+        // 已付款锁定（蓝本 paidOut：交财务在原付款事项处理）。
         requireNotPaid(post, supply);
         BigDecimal received = EngGuard.goodQuantity(supplyReceipts.selectBySupply(post.orgId(), supply.getId()));
         if (target.add(new BigDecimal("0.0001")).compareTo(received) < 0) {
@@ -304,17 +312,43 @@ public class EngMaterialService {
         }
         FrEngPlanNodeDO planNode = planNodes.selectById(material.getNodeId());
         if (planNode != null && FrEngPlanNodeDO.STATUS_DONE.equals(planNode.getStatus())
-                && target.compareTo(material.getQuantity()) > 0) {
+                && target.compareTo(previousQuantity) > 0) {
             throw exception(MATERIAL_INVALID, "本计划所属节点已完成，加大需用数量请先撤回节点完成");
         }
+
+        Long payableBefore = null;
+        Long payableAfter = null;
+        if (supply.getPayableId() != null) {
+            var payableRows = jdbcTemplate.queryForList(
+                    "SELECT total_cents FROM fr_fin_payable WHERE id=? AND company_id=? AND NOT deleted",
+                    supply.getPayableId(), post.orgId());
+            if (!payableRows.isEmpty()) {
+                payableBefore = ((Number) payableRows.get(0).get("total_cents")).longValue();
+                payableAfter = payableBefore;
+            }
+        }
+        // 工程数量调整只更新实物需求。已有应付时先进入待财务复核，采购条款由具备 TERMS 权限的财务人员重新确认。
+        // 这里不改写财务应付金额，避免工程写权限直接改变付款上限。
+        if (target.compareTo(BigDecimal.ZERO) > 0 && supply.getPayableId() != null) {
+            payableAfter = payableBefore;
+        }
+
         materials.updateById(new FrEngMaterialDO().setId(materialId).setQuantity(target)
                 .setStatus(target.compareTo(BigDecimal.ZERO) == 0
                         ? FrEngMaterialDO.STATUS_CANCELLED : FrEngMaterialDO.STATUS_SUBMITTED));
-        supplies.updateById(new FrEngSupplyDO().setId(supply.getId()).setQuantity(target)
-                .setStatus(target.compareTo(BigDecimal.ZERO) == 0
-                        ? FrEngSupplyDO.STATUS_CANCELLED : supply.getStatus()));
-        // record 与 replay 严格同一 canonical（from/to 若入 payload，重试时 from=现值≠首次 from 仍摘要不匹配——
-        // 变更前后值由 material.quantity 现值承载，审计粒度让步给幂等正确性，登记执行记录）
+        String nextSupplyStatus = target.compareTo(BigDecimal.ZERO) == 0
+                ? FrEngSupplyDO.STATUS_CANCELLED : FrEngSupplyDO.STATUS_PENDING_TERMS;
+        supplies.updateById(new FrEngSupplyDO().setId(supply.getId()).setQuantity(target).setStatus(nextSupplyStatus));
+
+        jdbcTemplate.update("""
+                INSERT INTO fr_eng_material_adjustment
+                    (id,company_id,project_id,material_id,supply_id,from_quantity,to_quantity,reason,
+                     payable_before_cents,payable_after_cents,author_user_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                """, cn.hutool.core.util.IdUtil.getSnowflakeNextId(), post.orgId(), material.getProjectId(),
+                materialId, supply.getId(), previousQuantity, target, StrUtil.trim(cmd.reason()),
+                payableBefore, payableAfter, post.userId());
+
         commands.record(post, AGGREGATE, material.getProjectId(),
                 projectService.bumpRevision(post, project),
                 "eng-material-adjust", canonical, idempotencyKey);
@@ -329,10 +363,17 @@ public class EngMaterialService {
         long lockKey=cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys.lockKey(
                 new cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys.PostKeyScope("franchise",post.userId()),idempotencyKey);
         jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(?)) s",Integer.class,lockKey);
+        // 与 adjust() 统一采用“项目行 → 供应事项行”的锁顺序，避免条款更新与数量调整互相等待。
+        FrEngSupplyDO candidate = supplies.selectById(supplyId);
+        if (candidate == null || candidate.getCompanyId() != post.orgId()) {
+            throw exception(ENGINEERING_INPUT_INVALID, "供应事项不存在");
+        }
+        projects.lockById(candidate.getProjectId());
         jdbcTemplate.queryForList("SELECT id FROM fr_eng_supply WHERE id=? AND company_id=? FOR UPDATE",supplyId,post.orgId());
         FrEngSupplyDO supply = supplies.selectById(supplyId);
-        if (supply == null || supply.getCompanyId() != post.orgId()) {
-            throw exception(ENGINEERING_INPUT_INVALID, "供应事项不存在");
+        if (supply == null || supply.getCompanyId() != post.orgId()
+                || !java.util.Objects.equals(supply.getProjectId(), candidate.getProjectId())) {
+            throw exception(ENGINEERING_INPUT_INVALID, "供应事项已变化，请重新加载后办理");
         }
         FrEngProjectDO project = projects.selectById(supply.getProjectId());
         if (project == null || project.getCompanyId() != post.orgId()) {
@@ -425,6 +466,10 @@ public class EngMaterialService {
             throw exception(ENGINEERING_INPUT_INVALID, "供应事项不存在");
         }
         projects.lockById(supply.getProjectId());
+        supply = supplies.selectById(supplyId);
+        if (supply == null || supply.getCompanyId() != post.orgId()) {
+            throw exception(ENGINEERING_INPUT_INVALID, "供应事项不存在");
+        }
         projectService.requireOwned(post, supply.getProjectId(), "materials");
         // 分支判定+payload 归一先于重放：重放输入=落账输入，三形态同形（评审十三 P1-3）
         // 形态③：质检处置（对既有 REJECTED 行补「更换后合格」；顶层凭据/流水不适用）
@@ -965,6 +1010,8 @@ public class EngMaterialService {
             line.put("requiredDate", m.getRequiredDate());
             line.put("cancelled", cancelled);
             line.put("termsLocked",s!=null && s.getPayableId()!=null && !Boolean.FALSE.equals(lockedByPayable.get(s.getPayableId())));
+            line.put("termsReviewPending",s!=null && s.getPayableId()!=null
+                    && FrEngSupplyDO.STATUS_PENDING_TERMS.equals(s.getStatus()));
             line.put("received", received);
             line.put("remaining", cancelled ? BigDecimal.ZERO : remaining);
             boolean qualityPending = !cancelled && receipts.stream()
@@ -1121,6 +1168,8 @@ public class EngMaterialService {
         view.put("paid", supply.getPayableId() != null
                 && ledger.paidCents(post, supply.getPayableId()) > 0);
         view.put("termsLocked",supply.getPayableId()!=null && ledger.hasActivePayment(post,supply.getPayableId()));
+        view.put("termsReviewPending",supply.getPayableId()!=null
+                && FrEngSupplyDO.STATUS_PENDING_TERMS.equals(supply.getStatus()));
         view.put("receipts", supplyReceipts.selectBySupply(post.orgId(), supply.getId()).stream()
                 .map(r -> {
                     Map<String, Object> row = new LinkedHashMap<>();

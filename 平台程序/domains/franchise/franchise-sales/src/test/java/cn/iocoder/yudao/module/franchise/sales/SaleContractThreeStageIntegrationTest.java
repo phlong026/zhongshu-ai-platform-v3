@@ -189,7 +189,7 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
     void returnedDeclarationCannotBeConfirmedAndCanBeResubmitted(){
         long customerId=newCustomer();var c=as(salesA1,()->contracts.create(salesA1,contract(customerId,100000,100000,0,0),idem()));
         as(salesA1,()->contracts.sign(salesA1,c.getId(),new SaleContractService.SignCommand(java.time.LocalDate.now(),9001L),revisionOf(c.getId()),idem()));
-        long stage=stageIdOf(c.getId(),"SIGN_AFTER");var cmd=new SaleContractService.CollectCommand(10000,"bank",txn(),java.time.LocalDate.now(),null,"公司对公户");
+        long stage=stageIdOf(c.getId(),"SIGN_AFTER");var cmd=new SaleContractService.CollectCommand(10000,"bank",txn(),java.time.LocalDate.now(),9002L,"公司对公户");
         long declaration=((Number)as(salesA1,()->contracts.collect(salesA1,stage,cmd,idem())).get("declarationId")).longValue();
         contracts.returnDeclaration(finance,declaration,"补充实际到账信息",idem());
         assertThat(contracts.contractCollectionDeclarations(salesA1,c.getId())).hasSize(1);
@@ -208,7 +208,7 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
         var c=as(salesA1,()->contracts.create(salesA1,contract(customerId,100000,100000,0,0),idem()));
         as(salesA1,()->contracts.sign(salesA1,c.getId(),new SaleContractService.SignCommand(java.time.LocalDate.now(),9001L),revisionOf(c.getId()),idem()));
         long stage=stageIdOf(c.getId(),"SIGN_AFTER");String key=idem();
-        var cmd=new SaleContractService.CollectCommand(50000,"bank",txn(),java.time.LocalDate.now(),null,"公司银行");
+        var cmd=new SaleContractService.CollectCommand(50000,"bank",txn(),java.time.LocalDate.now(),9002L,"公司银行");
         var declaration=as(salesA1,()->contracts.collect(salesA1,stage,cmd,key));
         assertThat(declaration.get("stageStatus")).isEqualTo("PENDING_CONFIRMATION");
         assertThat(contracts.stageCollected(finance,stage)).isZero();

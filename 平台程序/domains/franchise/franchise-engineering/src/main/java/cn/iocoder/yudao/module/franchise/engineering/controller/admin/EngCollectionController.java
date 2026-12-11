@@ -50,9 +50,14 @@ public class EngCollectionController {
     @PreAuthorize("@post.has('" + EngineeringPermissions.COLLECT + "') or @post.has('" + EngineeringPermissions.WRITE + "')")
     public CommonResult<Map<String, Object>> register(@PathVariable long id, @RequestBody Map<String, Object> body,
                                                       @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
+        String transactionNo = str(body.get("transactionNo"));
+        // The existing mini program did not send a method and only supported bank transfers.
+        String method = body.containsKey("method") ? str(body.get("method"))
+                : (transactionNo != null && !transactionNo.isBlank() ? "bank" : null);
         return success(collections.register(post(), id, new EngCollectionService.CollectCommand(
-                str(body.get("stage")), decimal(body.get("amount")), str(body.get("transactionNo")),
-                localDate(body.get("occurredAt")), longOrNull(body.get("fileAssetId")),longOrNull(body.get("stageId")),longOrNull(body.get("planVersion"))), requireIdem(idem)));
+                str(body.get("stage")), decimal(body.get("amount")), transactionNo,
+                localDate(body.get("occurredAt")), longOrNull(body.get("fileAssetId")),longOrNull(body.get("stageId")),
+                longOrNull(body.get("planVersion")),method), requireIdem(idem)));
     }
 
     @PostMapping("/{id}/dunning")

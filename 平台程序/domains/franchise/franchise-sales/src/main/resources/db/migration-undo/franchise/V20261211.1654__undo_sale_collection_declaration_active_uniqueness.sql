@@ -1,0 +1,2 @@
+DROP INDEX IF EXISTS uk_fr_sale_collection_declaration_active_txn;
+DROP INDEX IF EXISTS uk_fr_sale_collection_declaration_active_voucher;

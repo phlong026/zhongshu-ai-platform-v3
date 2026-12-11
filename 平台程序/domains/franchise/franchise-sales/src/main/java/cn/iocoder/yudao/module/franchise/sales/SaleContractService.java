@@ -513,7 +513,24 @@ public class SaleContractService {
     }
 
     private Map<String, Object> collect(PostSnapshot post, long stageId, CollectCommand cmd, String idempotencyKey, Long declarationId) {
-        if(!java.util.Set.of("finance","finance-lead").contains(post.roleCode())) return declareCollection(post,stageId,cmd,idempotencyKey);
+        String method = cmd.method() == null ? "" : cmd.method().trim();
+        String transactionNo = cmd.transactionNo() == null || cmd.transactionNo().isBlank()
+                ? null : cmd.transactionNo().trim();
+        boolean financeActor=java.util.Set.of("finance","finance-lead").contains(post.roleCode());
+        // Engineering declarations and finance confirmations must carry an explicit method.
+        // Preserve the existing sales finance direct-entry contract, whose older client omits
+        // method and is normalized by the finance receipt service.
+        if ((!financeActor || declarationId != null) && !java.util.Set.of("bank","cash","other").contains(method)) {
+            throw PaymentPlanRules.invalid("请选择实际收款方式");
+        }
+        if (financeActor && declarationId == null && !method.isEmpty()
+                && !java.util.Set.of("bank","cash","other").contains(method)) {
+            throw PaymentPlanRules.invalid("请选择有效的收款方式");
+        }
+        if ("bank".equals(method) && transactionNo == null) {
+            throw PaymentPlanRules.invalid("银行转账须填写银行流水号");
+        }
+        if(!financeActor) return declareCollection(post,stageId,cmd,idempotencyKey);
         String token = collectionToken(idempotencyKey);
         // R1 P1：replay 与 record 必须共用同一份规范化输入（含金额），否则同键同内容重试摘要不匹配被误判键复用；
         // R2：LinkedHashMap 固定键序——Map.of 无序，跨 JVM 序列化字段顺序漂移同样会破坏摘要
@@ -626,6 +643,15 @@ public class SaleContractService {
     /** 业务/工程提交到账线索；资金事实只在财务确认时产生。 */
     public Map<String,Object> declareCollection(PostSnapshot post,long stageId,CollectCommand cmd,String key) {
         return txTemplate.execute(status -> {
+            String method = cmd.method() == null ? "" : cmd.method().trim();
+            String transactionNo = cmd.transactionNo() == null || cmd.transactionNo().isBlank()
+                    ? null : cmd.transactionNo().trim();
+            boolean engineer=java.util.Set.of("engineer","project-manager").contains(post.roleCode());
+            if (!java.util.Set.of("bank","cash","other").contains(method)
+                    || ("bank".equals(method) && transactionNo == null)
+                    || (engineer && cmd.voucherFileId() == null)) {
+                throw PaymentPlanRules.invalid("银行转账须填写流水号，工程收款须选择到账凭据");
+            }
             String token="sale-declare:"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(FranchiseCommandKeys.normalize(key));
             jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(?,0))) s",Integer.class,post.orgId()+":"+token);
             var input=new java.util.LinkedHashMap<String,Object>();input.put("stageId",stageId);input.put("command",cmd);
@@ -635,37 +661,50 @@ public class SaleContractService {
             if(row==null || row.getCompanyId()!=post.orgId() || Boolean.TRUE.equals(row.getDeleted()))throw exception(STAGE_ALREADY_PAID);
             requireSIGNED(contracts.lockById(row.getContractId()));
             if(cmd.amountCents()<=0 || cmd.receivedDate()==null || cmd.receivedDate().isAfter(LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))))throw exception(STAGE_AMOUNT_INVALID);
-            boolean engineer=java.util.Set.of("engineer","project-manager").contains(post.roleCode());
-            if (engineer) {
-                // A fresh application may retry a returned transfer with corrected evidence. The
-                // same real transaction must still have only one pending or confirmed declaration.
-                jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,
-                        "engineering-payment:"+post.orgId()+":"+cmd.transactionNo());
+            // The sales workflow declares payment leads without a finance upload channel.
+            // Preserve that contract; whenever an identity is provided, enforce the same active-claim rules.
+            if (engineer || transactionNo != null || cmd.voucherFileId() != null) {
+                // Every declaration is bound to its evidence asset. If an optional reference number
+                // is supplied, lock it second so same-voucher and same-number races serialize in one order.
+                if (cmd.voucherFileId() != null) {
+                    jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,
+                            "engineering-payment:voucher:"+post.orgId()+":"+cmd.voucherFileId());
+                }
+                if (transactionNo != null) {
+                    jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,
+                            "engineering-payment:txn:"+post.orgId()+":"+transactionNo);
+                }
                 var pending=jdbcTemplate.queryForList("""
-                        SELECT id,status,amount_cents,method,received_date,voucher_file_id,applicant_user_id,stage_id
-                        FROM fr_sale_collection_declaration WHERE company_id=? AND transaction_no=?
-                        AND status IN ('PENDING','CONFIRMED') ORDER BY id DESC LIMIT 1
-                        """,post.orgId(),cmd.transactionNo());
+                        SELECT id,status,amount_cents,method,transaction_no,received_date,voucher_file_id,applicant_user_id,stage_id
+                        FROM fr_sale_collection_declaration
+                        WHERE company_id=? AND status IN ('PENDING','CONFIRMED')
+                          AND ((?::text IS NOT NULL AND transaction_no=?) OR voucher_file_id=?)
+                        ORDER BY id DESC LIMIT 1
+                        """,post.orgId(),transactionNo,transactionNo,cmd.voucherFileId());
                 if (!pending.isEmpty()) {
                     var existing=pending.get(0);
                     if (!"PENDING".equals(existing.get("status"))) throw PaymentPlanRules.invalid("该流水已经财务核实");
                     if (!java.util.Objects.equals(existing.get("stage_id"),stageId)
                             || !java.util.Objects.equals(existing.get("applicant_user_id"),post.userId())
                             || !java.util.Objects.equals(existing.get("amount_cents"),cmd.amountCents())
-                            || !java.util.Objects.equals(existing.get("method"),cmd.method())
+                            || !java.util.Objects.equals(existing.get("method"),method)
+                            || !java.util.Objects.equals(existing.get("transaction_no"),transactionNo)
                             || !java.util.Objects.equals(existing.get("received_date"),java.sql.Date.valueOf(cmd.receivedDate()))
                             || !java.util.Objects.equals(existing.get("voucher_file_id"),cmd.voucherFileId())) {
-                        throw PaymentPlanRules.invalid("该流水已有待核实的申报，请核对原单");
+                        throw PaymentPlanRules.invalid("该凭据或流水已有待核实的申报，请核对原单");
                     }
                     return Map.of("receiptId",0,"declarationId",existing.get("id"),"stageStatus","PENDING_CONFIRMATION","replayed",true);
                 }
-                jdbcTemplate.update("UPDATE fr_sale_collection_declaration SET status='SUPERSEDED' WHERE company_id=? AND stage_id=? AND applicant_user_id=? AND transaction_no=? AND status='RETURNED'",
-                        post.orgId(),stageId,post.userId(),cmd.transactionNo());
+                jdbcTemplate.update("""
+                        UPDATE fr_sale_collection_declaration SET status='SUPERSEDED'
+                        WHERE company_id=? AND stage_id=? AND applicant_user_id=? AND status='RETURNED'
+                          AND ((?::text IS NOT NULL AND transaction_no=?) OR voucher_file_id=?)
+                        """,post.orgId(),stageId,post.userId(),transactionNo,transactionNo,cmd.voucherFileId());
             } else {
                 jdbcTemplate.update("UPDATE fr_sale_collection_declaration SET status='SUPERSEDED' WHERE company_id=? AND stage_id=? AND applicant_user_id=? AND status='RETURNED'",post.orgId(),stageId,post.userId());
             }
             long id=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
-            jdbcTemplate.update("INSERT INTO fr_sale_collection_declaration(id,company_id,stage_id,amount_cents,method,transaction_no,received_date,applicant_user_id,voucher_file_id,account_name) VALUES(?,?,?,?,?,?,?,?,?,?)",id,post.orgId(),stageId,cmd.amountCents(),cmd.method(),cmd.transactionNo(),cmd.receivedDate(),post.userId(),cmd.voucherFileId(),cmd.accountName());
+            jdbcTemplate.update("INSERT INTO fr_sale_collection_declaration(id,company_id,stage_id,amount_cents,method,transaction_no,received_date,applicant_user_id,voucher_file_id,account_name) VALUES(?,?,?,?,?,?,?,?,?,?)",id,post.orgId(),stageId,cmd.amountCents(),method,transactionNo,cmd.receivedDate(),post.userId(),cmd.voucherFileId(),cmd.accountName());
             commands.record(post,"sale-collection-declaration",id,1,"sale-collection-declare",input,token);
             return Map.of("receiptId",0,"declarationId",id,"stageStatus","PENDING_CONFIRMATION","replayed",false);
         });

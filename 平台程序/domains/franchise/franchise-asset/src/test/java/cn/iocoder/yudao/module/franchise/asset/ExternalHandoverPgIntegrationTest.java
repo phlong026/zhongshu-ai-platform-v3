@@ -730,6 +730,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 .isEqualTo(contract);
         assertPayment(http, first, 40_000);
 
+        // Sales only declares a lead here; the authorized finance role confirms the actual receipt.
         var advance = as(sales, () -> contracts.collect(sales, first,
                 new SaleContractService.CollectCommand(15_000, "cash", null, today(), null, "合成账户"), key()));
         long declaration = ((Number) advance.get("declarationId")).longValue();
@@ -1426,12 +1427,60 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(count("fr_sale_stage_receipt","stage_id",stage.getId())).isOne();
     }
 
+    @Test void activeCashDeclarationsCannotReuseEvidenceWithDifferentOptionalReferences() throws Exception {
+        long customer=customer(sales); var contract=signed(customer);
+        var stage=as(sales,()->saleStages.selectByContract(contract.getId())).get(0);
+        long proof=upload(engineer,"FIN_VOUCHER");
+        var firstClaim=new SaleContractService.CollectCommand(10000,"cash","cash-slip-a",today(),proof,null);
+        long first=((Number)as(engineer,()->contracts.declareCollection(engineer,stage.getId(),firstClaim,key()))
+                .get("declarationId")).longValue();
+
+        var sameEvidenceDifferentReference=new SaleContractService.CollectCommand(
+                10000,"cash","cash-slip-b",today(),proof,null);
+        assertThatThrownBy(()->as(engineer,()->contracts.declareCollection(
+                engineer,stage.getId(),sameEvidenceDifferentReference,key())))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+
+        long secondProof=upload(engineer,"FIN_VOUCHER");
+        var sameReferenceDifferentEvidence=new SaleContractService.CollectCommand(
+                10000,"cash","cash-slip-a",today(),secondProof,null);
+        assertThatThrownBy(()->as(engineer,()->contracts.declareCollection(
+                engineer,stage.getId(),sameReferenceDifferentEvidence,key())))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_collection_declaration "
+                        + "WHERE company_id=? AND status IN ('PENDING','CONFIRMED')",
+                Integer.class,sales.orgId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT id FROM fr_sale_collection_declaration WHERE id=?",
+                Long.class,first)).isEqualTo(first);
+
+        assertThatThrownBy(()->jdbc.update("""
+                INSERT INTO fr_sale_collection_declaration
+                    (id,company_id,stage_id,amount_cents,method,transaction_no,received_date,
+                     applicant_user_id,voucher_file_id,status)
+                VALUES (?,?,?,?,?,?,?,?,?,'PENDING')
+                """,IdWorker.getId(),sales.orgId(),stage.getId(),10000L,"cash","cash-slip-db",
+                today(),engineer.userId(),proof))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class)
+                .hasMessageContaining("uk_fr_sale_collection_declaration_active_voucher");
+        assertThatThrownBy(()->jdbc.update("""
+                INSERT INTO fr_sale_collection_declaration
+                    (id,company_id,stage_id,amount_cents,method,transaction_no,received_date,
+                     applicant_user_id,voucher_file_id,status)
+                VALUES (?,?,?,?,?,?,?,?,?,'PENDING')
+                """,IdWorker.getId(),sales.orgId(),stage.getId(),10000L,"cash","cash-slip-a",
+                today(),engineer.userId(),secondProof))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class)
+                .hasMessageContaining("uk_fr_sale_collection_declaration_active_txn");
+    }
+
     @Test void cashConfirmationBindsTheOriginalDeclarationAndDoesNotInventBankTransactions() throws Exception {
         long customer=customer(sales); var contract=signed(customer);
         var stage=as(sales,()->saleStages.selectByContract(contract.getId())).get(0);
-        var claimed=new SaleContractService.CollectCommand(10000,"other",null,today(),null,null);
-        long first=((Number)as(sales,()->contracts.declareCollection(sales,stage.getId(),claimed,key())).get("declarationId")).longValue();
-        long second=((Number)as(sales,()->contracts.declareCollection(sales,stage.getId(),claimed,key())).get("declarationId")).longValue();
+        var firstClaim=new SaleContractService.CollectCommand(10000,"other",null,today(),null,null);
+        var secondClaim=new SaleContractService.CollectCommand(10000,"other",null,today(),null,null);
+        long first=((Number)as(sales,()->contracts.declareCollection(sales,stage.getId(),firstClaim,key())).get("declarationId")).longValue();
+        long second=((Number)as(sales,()->contracts.declareCollection(sales,stage.getId(),secondClaim,key())).get("declarationId")).longValue();
         var cash=new SaleContractService.DeclarationConfirmation("门店现金","cash"); String confirmKey=key();
         long receipt=((Number)as(finance,()->contracts.confirmDeclaration(finance,first,cash,confirmKey)).get("receiptId")).longValue();
         assertError(1099000000,()->as(finance,()->contracts.confirmDeclaration(finance,second,cash,confirmKey)));
