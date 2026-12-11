@@ -195,7 +195,7 @@ module.exports = function attachLedgerUi(page, api) {
   page.changeLedgerMonth = function (e) {
     const month=e.detail.value;
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > require('../../../utils/account').localDate().slice(0,7)) return;
-    this.setData({ bookMonth: month, bookMonthLabel: month.replace('-', '年') + '月', bookEntries: [], companyLedger: null, ledgerFundHistory:[], ledgerFundTruncated:false, ledgerFundError:'' });
+    this.setData({ bookMonth: month, bookMonthLabel: month.replace('-', '年') + '月', bookEntries: [], companyLedger: null, ledgerFundHistory:[],ledgerFundPending:[], ledgerFundTruncated:false, ledgerFundError:'' });
     return this.loadBookLedger();
   };
 

@@ -124,7 +124,7 @@ module.exports = function (page, api) {
     if (request?.type === 'tap' && this.data.bookLoading) return;
     if(quiet&&(this.__bookBackgroundRead||!this.canRefreshVisibleBook()))return;
     const scope=this.options.bookScope,alive=this.financeReadGuard?this.financeReadGuard('finance-book-ledger'):http.requestGuard('finance-book-ledger');
-    if(scope!==this.data.bookScope)this.setData({bookResult:null,bookEntryRows:[],bookEntryDetail:null,bookEntries:[],bookSummary:[],bookEmployeeRows:[],bookName:'',bookNet:'—',bookCost:'—',bookAccounting:null,bookStatus:'',bookAfterSaleScope:'',ledgerFundRows:[],ledgerFundHistory:[],ledgerFundLookup:'',ledgerFundLookupError:'',ledgerFundTruncated:false,ledgerFundError:'',bookAccountingUrl:'',bookCollectionUrl:'',bookExpensesUrl:'',bookPayablesUrl:''});
+    if(scope!==this.data.bookScope)this.setData({bookResult:null,bookEntryRows:[],bookEntryDetail:null,bookEntries:[],bookSummary:[],bookEmployeeRows:[],bookName:'',bookNet:'—',bookCost:'—',bookAccounting:null,bookStatus:'',bookAfterSaleScope:'',ledgerFundRows:[],ledgerFundHistory:[],ledgerFundPending:[],ledgerFundLookup:'',ledgerFundLookupError:'',ledgerFundTruncated:false,ledgerFundError:'',bookAccountingUrl:'',bookCollectionUrl:'',bookExpensesUrl:'',bookPayablesUrl:''});
     if(!quiet)this.setData({bookLoading:true,bookError:'',bookScope:scope,canLinkBook:String(scope||'').startsWith('book:')});
     if(quiet)this.__bookBackgroundRead=true;
     try{
@@ -220,7 +220,52 @@ module.exports = function (page, api) {
     if(!(this.data.financialStages||[]).some(r=>String(r.contract_id)===id))return this.setData({wbError:'合同数据已变化，请刷新后重试'});
     require('../../../utils/page-navigation').open('/pages/workflow/payment-plan/index?contractId='+encodeURIComponent(id));
   };
-  page.openPayableAdjustment=function(e){this.wbKey=api.idemKey('payable-adjust');this.setData({wbForm:{type:'payablechange',payableId:String(e.currentTarget.dataset.id),name:'采购/费用结算调整'},wbError:''});};
+  page.openPayableAdjustment = function (event) {
+    this.wbKey = api.idemKey('payable-adjust');
+    this.setData({ wbForm: { type: 'payablechange', payableId: String(event.currentTarget.dataset.id),
+      name: '应付结算调整', changeKind: 'ADJUST', effectiveDate: date(), termsLoading: true }, wbError: '' });
+    return this.loadPayableTerms();
+  };
+  page.loadPayableTerms = async function () {
+    const f = this.data.wbForm;
+    if (f?.type !== 'payablechange') return;
+    const guard = http.sessionGuard(), key = this.wbKey;
+    const alive = () => guard() && !this.__disposed && this.wbKey === key && this.data.wbForm?.payableId === f.payableId;
+    this.setData({ 'wbForm.termsLoading': true, wbError: '' });
+    try {
+      const terms = await http.get(base + '/payables/' + encodeURIComponent(f.payableId) + '/terms');
+      if (!alive()) return;
+      if (!terms?.originalDate || !Number.isSafeInteger(terms.version) || !Array.isArray(terms.history)) {
+        throw Error('无法核实应付原单的版本');
+      }
+      const labels = { ORIGINAL: '初始版本', LEGACY: '可核历史起点', ADJUST: '后续业务调整', CORRECT: '更正原单' };
+      const history = terms.history.map(row => ({ ...row, label: labels[row.kind], amount: yuan(row.totalCents) }));
+      this.setData({ 'wbForm.terms': { ...terms, history }, 'wbForm.amount': yuan(terms.totalCents),
+        'wbForm.dueDate': terms.dueDate || '' });
+    } catch (error) {
+      if (alive()) this.setData({ wbError: error.message || '应付原单未加载，请重试' });
+    } finally {
+      if (alive()) this.setData({ 'wbForm.termsLoading': false });
+    }
+  };
+  page.choosePayableChange = function (event) {
+    const f = this.data.wbForm, kind = event.currentTarget.dataset.kind;
+    if (f?.type !== 'payablechange' || !f.terms || this.data.wbBusy || this.data.paymentPending
+      || (kind !== 'ADJUST' && (kind !== 'CORRECT' || !f.terms.canCorrect)) || f.changeKind === kind) return;
+    const original = f.terms.history.find(row => row.kind === 'CORRECT' || row.kind === 'ORIGINAL');
+    const basis = kind === 'CORRECT' && original ? original : f.terms;
+    this.setData({ 'wbForm.changeKind': kind, 'wbForm.amount': yuan(basis.totalCents), 'wbForm.dueDate': basis.dueDate || '',
+      'wbForm.reason': '', 'wbForm.voucherFileId': null, 'wbForm.voucherPath': '', 'wbForm.voucherName': '', wbError: '' });
+  };
+  page.clearPayableDueDate = function () {
+    if (!this.data.wbBusy && !this.data.paymentPending && this.data.wbForm?.type === 'payablechange') {
+      this.setData({ 'wbForm.dueDate': '' });
+    }
+  };
+  page.openChangeEvidence = function (event) {
+    const id = event.currentTarget.dataset.id;
+    if (id) return this.openBookVoucher({ voucher_file_id: id });
+  };
   page.linkFinanceBook=function(){return require('./book-source').open(this,http,api,true);};
   page.createFinanceBook = function () {
     return require('./book-source').open(this,http,api,false);
@@ -328,8 +373,17 @@ module.exports = function (page, api) {
         if(f.type==='contractchange'){
           return this.openContractChange({currentTarget:{dataset:{id:f.contractId}}});
         }else if(f.type==='payablechange'){
-          const total=String(f.amount)==='0'?0:Money.toCents(f.amount);if(total===null||!(f.reason||'').trim())throw Error('请填写调整后结算总额和依据');
-          body={totalCents:total,reason:f.reason,dueDate:f.dueDate||undefined};endpoint=base+'/payables/'+encodeURIComponent(f.payableId)+'/adjust';
+          const total = /^0(?:\.0{1,2})?$/.test(String(f.amount)) ? 0 : Money.toCents(f.amount);
+          if (!f.terms || f.termsLoading) throw Error('请先加载并核对原应付');
+          if (total === null || !(f.reason || '').trim()) throw Error('请填写调整后结算总额和依据');
+          const correct = f.changeKind === 'CORRECT';
+          if (correct && (!f.terms.canCorrect || !f.voucherPath && !f.voucherFileId)) throw Error('更正原单需上传原始依据');
+          if (!correct && (!f.effectiveDate || f.effectiveDate < f.terms.originalDate || f.effectiveDate > date())) {
+            throw Error('生效日应在原单发生日与今天之间');
+          }
+          body = { totalCents: total, reason: f.reason.trim(), dueDate: f.dueDate || undefined, kind: f.changeKind,
+            effectiveDate: correct ? undefined : f.effectiveDate, expectedVersion: f.terms.version };
+          endpoint = base + '/payables/' + encodeURIComponent(f.payableId) + '/adjust';
         }else if(f.type==='allocation'){
           if(!f.receiptId)throw Error('请选择原实际收款');
           const selected=(this.data.allocationReceipts||[]).find(row=>String(row.id)===String(f.receiptId)&&String(row.stageId)===String(f.stageId));
@@ -406,8 +460,9 @@ module.exports = function (page, api) {
         }
       }
       if (f.voucherPath || f.voucherFileId) {
-        body.voucherFileId=f.voucherFileId||await api.uploadVoucher(f.voucherPath, f.voucherName);
-        if(alive())this.setData({'wbForm.voucherFileId':body.voucherFileId});
+        const fileId = f.voucherFileId || await api.uploadVoucher(f.voucherPath, f.voucherName);
+        body[f.type === 'payablechange' ? 'evidenceFileId' : 'voucherFileId'] = fileId;
+        if (alive()) this.setData({ 'wbForm.voucherFileId': fileId });
       }
       if (!alive()) return;
       if (f.payrollRecordId) {

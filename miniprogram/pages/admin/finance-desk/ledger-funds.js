@@ -1,4 +1,5 @@
 const http = require('../../../api/http');
+const auth = require('../../../api/auth');
 const { localDate } = require('../../../utils/account');
 const { money } = require('../../../utils/finance-workbench-view');
 const { toCents } = require('../../../utils/platform-finance');
@@ -14,13 +15,25 @@ const labels = {
 
 function canReverse(row) {
   if (row?.reversalSupported !== true || row.voidedAt) return false;
-  const post = require('../../../api/auth').currentApiPost();
+  const post = auth.currentApiPost();
   return post?.orgType === 'store' && post.roleCode === 'finance-lead'
     && (!Array.isArray(post.permissions) || post.permissions.includes('franchise:fin:payment-void'));
 }
 
 function movementDetail(row) {
-  return { ...row, label: labels[row.kind], amount: money(row.amountCents), canReverse: canReverse(row) };
+  const post = auth.currentApiPost();
+  const states = { PENDING: '待复核', APPROVED: '已生效', REJECTED: '已驳回' };
+  const format = terms => ({ ...terms, amount: money(terms.amountCents) });
+  const corrections = (row.corrections || []).map(item => ({ ...item, label: states[item.state],
+    original: format(item.original), proposed: format(item.proposed) }));
+  const pending = corrections.find(item => item.state === 'PENDING');
+  const supported = row.kind === 'TRANSFER' && row.correctionVersion != null && !row.voidedAt && post?.orgType === 'store';
+  const user = supported && pending ? String(post.userId || http.currentUserId?.() || '') : '';
+  return { ...row, label: labels[row.kind], amount: money(row.amountCents), corrections, pending,
+    canPropose: supported && !pending && ['finance', 'finance-lead'].includes(post.roleCode) &&
+      (!Array.isArray(post.permissions) || post.permissions.includes('franchise:fin:register')),
+    canReview: supported && !!pending && user !== String(pending.requestedBy) && canReverse(row),
+    canReverse: canReverse(row) && !pending };
 }
 
 module.exports = function attachFundMovement(page, api) {
@@ -42,7 +55,7 @@ module.exports = function attachFundMovement(page, api) {
   };
   page.reverseFundMovement = async function () {
     const result = this.data.journeyResult;
-    if (result?.type !== 'fund-movement' || result.loading || !canReverse(result.detail)) return;
+    if (result?.type !== 'fund-movement' || result.loading || result.correctionForm || !result.detail?.canReverse || !canReverse(result.detail)) return;
     const reason = String(result.reversalReason || '').trim();
     if (!reason || reason.length > 200) return this.setData({ 'journeyResult.error': '请填写 200 字以内的撤销原因' });
     const key = result.reversalKey || api.idemKey('fund-reverse');
@@ -67,6 +80,94 @@ module.exports = function attachFundMovement(page, api) {
       if (this.financeReadError) this.financeReadError(error, patch); else this.setData(patch);
     }
   };
+  page.openTransferCorrection = function () {
+    const row = this.data.journeyResult?.detail;
+    if (!row?.canPropose || this.data.journeyResult.loading || this.data.journeyResult.reversalKey) return;
+    this.setData({ 'journeyResult.correctionForm': { amount: (Number(row.amountCents) / 100).toFixed(2),
+      businessDate: row.businessDate, fromAccount: row.fromAccount, toAccount: row.toAccount },
+      'journeyResult.error': '' });
+  };
+  page.closeTransferCorrection = function () {
+    const result = this.data.journeyResult;
+    if (!result?.loading && !result?.correctionRequest) this.setData({ 'journeyResult.correctionForm': null, 'journeyResult.error': '' });
+  };
+  page.editTransferCorrection = function (event) {
+    const result = this.data.journeyResult;
+    if (!result?.detail || result.loading || result.correctionRequest) return;
+    const field = event.currentTarget.dataset.field;
+    if (field === 'reviewReason' && result.detail.canReview) {
+      this.setData({ 'journeyResult.reviewReason': event.detail.value, 'journeyResult.error': '' });
+    } else if (result.correctionForm && ['amount', 'businessDate', 'fromAccount', 'toAccount', 'reason'].includes(field)) {
+      this.setData({ ['journeyResult.correctionForm.' + field]: event.detail.value, 'journeyResult.error': '' });
+    }
+  };
+  page.chooseTransferEvidence = async function () {
+    const result = this.data.journeyResult;
+    if (!result?.correctionForm || result.loading || result.correctionRequest) return;
+    const guard = http.sessionGuard(), token = this.__transferEvidence = {};
+    const alive = () => guard() && !this.__disposed && this.__transferEvidence === token &&
+      this.data.journeyResult?.id === result.id && !!this.data.journeyResult.correctionForm && !this.data.journeyResult.loading;
+    try {
+      const file = await require('../../../utils/finance-voucher').selectVoucher({ alive });
+      if (file && alive()) this.setData({ 'journeyResult.correctionForm.evidence': file });
+    } catch (error) {
+      if (alive()) this.setData({ 'journeyResult.error': error.message });
+    }
+  };
+  page.saveTransferCorrection = async function (event) {
+    const result = this.data.journeyResult, row = result?.detail;
+    if (!row || result.loading || result.reversalKey) return;
+    const action = event.currentTarget.dataset.action;
+    const form = result.correctionForm;
+    let request = result.correctionRequest;
+    if (!request) {
+      const reason = String((action === 'propose' ? form?.reason : result.reviewReason) || '').trim();
+      if (!reason || reason.length > 300) return this.setData({ 'journeyResult.error': '请填写 300 字以内的依据' });
+      const path = API + '/fund-movements/' + encodeURIComponent(result.id) + '/corrections';
+      if (action === 'propose' && row.canPropose && form) {
+        const amountCents = toCents(form.amount), fromAccount = form.fromAccount.trim(), toAccount = form.toAccount.trim();
+        if (!amountCents || !form.businessDate || form.businessDate > localDate() || !fromAccount || !toAccount ||
+          fromAccount.toLowerCase() === toAccount.toLowerCase() || !form.evidence) {
+          return this.setData({ 'journeyResult.error': '请核对金额、实际日期和两个账户，并上传银行凭据' });
+        }
+        request = { key: api.idemKey('transfer-correction'), path, action, body: { reason,
+          expectedVersion: row.correctionVersion, proposed: { amountCents, businessDate: form.businessDate, fromAccount, toAccount } } };
+      } else if (row.canReview && ['approve', 'reject'].includes(action)) {
+        request = { key: api.idemKey('transfer-review'), path: path + '/' + encodeURIComponent(row.pending.id) + '/review',
+          action, body: { reason, approve: action === 'approve' } };
+      } else return;
+    }
+    const guard = http.sessionGuard();
+    const alive = () => guard() && !this.__disposed && this.data.journeyResult?.id === result.id
+      && this.data.journeyResult.correctionRequest?.key === request.key;
+    this.setData({ 'journeyResult.loading': true, 'journeyResult.correctionRequest': request, 'journeyResult.error': '' });
+    let sent = false;
+    try {
+      const body = { ...request.body };
+      if (request.action === 'propose' && !body.evidenceFileId) {
+        body.evidenceFileId = await api.uploadVoucher(form.evidence.path, form.evidence.name);
+        if (!alive()) return;
+        this.setData({ 'journeyResult.correctionRequest.body.evidenceFileId': body.evidenceFileId });
+      }
+      sent = true;
+      const saved = await http.post(request.path, body, { 'Idempotency-Key': request.key }, { includeHttpStatus: true });
+      if (!alive()) return;
+      if (String(saved.id) !== result.id || !Array.isArray(saved.corrections)) throw Error('更正回执缺少原单');
+      this.setData({ 'journeyResult.detail': movementDetail(saved), 'journeyResult.loading': false,
+        'journeyResult.correctionForm': null, 'journeyResult.correctionRequest': null, 'journeyResult.reviewReason': '' });
+      if (this.data.view === 'book' && !this.__financeHidden) await this.loadBookLedger();
+    } catch (error) {
+      if (!alive()) return;
+      const code = Number(error.code);
+      const rejected = !sent || [400,404,409,422].includes(Number(error.statusCode)) || [400,404,409,422].includes(code)
+        || (code >= 1000000000 && code < 2000000000);
+      const patch = { 'journeyResult.loading': false, 'journeyResult.error': rejected ?
+        error.message || '更正暂未保存' : '结果待确认，请重试核对同一次操作' };
+      if (rejected) patch['journeyResult.correctionRequest'] = null;
+      if (this.financeReadError) this.financeReadError(error, patch); else this.setData(patch);
+    }
+  };
+
   page.viewFundReceipt = async function () {
     const result = this.data.journeyResult;
     if (!result?.id || result.type !== 'fund-movement' || result.loading) return;
@@ -101,10 +202,11 @@ module.exports = function attachFundMovement(page, api) {
       const total = rows.reduce((n, row) => row.kind === 'DEPOSIT_OUT' || row.kind === 'EMPLOYEE_OUT' ? n + Number(row.remainingCents) : n, 0);
       this.setData({ ledgerFundRows: rows, ledgerFundReceivable: money(total), ledgerFundError: '',
         ledgerFundHistory:(data.entries||[]).map(row=>({id:row.id,label:labels[row.kind].replace('登记',''),amount:money(row.amountCents),date:row.businessDate,voided:!!row.voidedAt})),
+        ledgerFundPending:(data.pendingCorrections||[]).map(row=>({...row,amount:money(row.amountCents)})),
         ledgerFundTruncated:!!data.truncated });
     } catch (error) {
       if (alive() && this.data.bookScope === bookScope && this.data.bookMonth === bookMonth) {
-        const patch = {ledgerFundRows:[],ledgerFundHistory:[],ledgerFundTruncated:false,ledgerFundReceivable:'',ledgerFundError:error.message || '资金往来读取失败'};
+        const patch = {ledgerFundRows:[],ledgerFundHistory:[],ledgerFundPending:[],ledgerFundTruncated:false,ledgerFundReceivable:'',ledgerFundError:error.message || '资金往来读取失败'};
         if (this.financeReadError) this.financeReadError(error,patch); else this.setData(patch);
       }
     }
