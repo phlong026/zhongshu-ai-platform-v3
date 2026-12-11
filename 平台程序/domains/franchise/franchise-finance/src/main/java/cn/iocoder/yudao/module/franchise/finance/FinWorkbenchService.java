@@ -390,9 +390,9 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         var q=payableForTerms(post.orgId(),id,false);
         var history=termHistory(post.orgId(),id);
         var result=new LinkedHashMap<String,Object>();
-        result.put("originalDate",q.get("original_date"));
+        result.put("originalDate",q.get("original_date").toString());
         result.put("totalCents",q.get("total_cents"));
-        result.put("dueDate",q.get("due_date"));
+        result.put("dueDate",Objects.toString(q.get("due_date"),null));
         result.put("version",termVersion(history));
         result.put("history",history);
         result.put("historyUnverified",legacyTerms(history));
@@ -403,7 +403,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
 
     private List<Map<String,Object>> termHistory(long org,long id) {
         return jdbc.queryForList("""
-            SELECT version,kind,effective_date AS "effectiveDate",total_cents AS "totalCents",due_date AS "dueDate",
+            SELECT version,kind,effective_date::text AS "effectiveDate",total_cents AS "totalCents",due_date::text AS "dueDate",
                 reason,evidence_file_id::text AS "evidenceFileId",operator_user_id::text AS "operatorId",created_at AS "recordedAt"
             FROM fr_fin_payable_terms WHERE company_id=? AND payable_id=? ORDER BY version DESC
             """,org,id);

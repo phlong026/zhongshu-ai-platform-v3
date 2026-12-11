@@ -64,7 +64,7 @@ public class FinFundMovementService {
                         Long voucherFileId, String note) {}
 
     private static final String MOVEMENT_FIELDS = """
-            t.id::text AS id,t.kind,COALESCE(t.origin_id,t.return_of_id)::text AS "originId",t.business_date AS "businessDate",t.counterparty,
+            t.id::text AS id,t.kind,COALESCE(t.origin_id,t.return_of_id)::text AS "originId",t.business_date::text AS "businessDate",t.counterparty,
             t.amount_cents AS "amountCents",t.from_account AS "fromAccount",t.to_account AS "toAccount",
             t.receipt_id::text AS "receiptId",t.payment_id::text AS "paymentId",t.note,
             t.void_reason AS "voidReason",t.voided_at AS "voidedAt",t.void_user_id::text AS "voidUserId"
@@ -92,8 +92,8 @@ public class FinFundMovementService {
                 FROM fr_fin_transfer_correction WHERE company_id=? AND movement_id=? ORDER BY id DESC
                 """,company,id);
             for (var revision:history) {
-                revision.computeIfPresent("original",(key,json)->JsonUtils.parseObject(json.toString(),TransferTerms.class));
-                revision.computeIfPresent("proposed",(key,json)->JsonUtils.parseObject(json.toString(),TransferTerms.class));
+                revision.computeIfPresent("original",(key,json)->transferView(JsonUtils.parseObject(json.toString(),TransferTerms.class)));
+                revision.computeIfPresent("proposed",(key,json)->transferView(JsonUtils.parseObject(json.toString(),TransferTerms.class)));
             }
             row.put("correctionVersion",history.stream().filter(r->"APPROVED".equals(r.get("state"))).findFirst()
                     .map(r->r.get("id")).orElse("0"));
@@ -114,7 +114,7 @@ public class FinFundMovementService {
             throw exception(RECONCILIATION_MONTH_INVALID);
         }
         var originals = jdbc.queryForList("""
-            SELECT o.id::text,o.kind,o.business_date AS "businessDate",o.counterparty,o.amount_cents AS "amountCents",
+            SELECT o.id::text,o.kind,o.business_date::text AS "businessDate",o.counterparty,o.amount_cents AS "amountCents",
               (o.amount_cents-COALESCE(s.cents,0)) AS "remainingCents"
             FROM fr_fin_fund_movement o LEFT JOIN (
               SELECT origin_id,sum(amount_cents) cents FROM fr_fin_fund_movement
@@ -129,7 +129,7 @@ public class FinFundMovementService {
             ORDER BY business_date DESC,id DESC LIMIT 501
             """, company, period.atDay(1), period.plusMonths(1).atDay(1));
         var pending=jdbc.queryForList("""
-            SELECT t.id::text AS id,t.business_date AS "businessDate",t.amount_cents AS "amountCents",
+            SELECT t.id::text AS id,t.business_date::text AS "businessDate",t.amount_cents AS "amountCents",
                 t.from_account AS "fromAccount",t.to_account AS "toAccount"
             FROM fr_fin_transfer_correction c JOIN fr_fin_fund_movement t ON t.id=c.movement_id AND t.company_id=c.company_id
             WHERE c.company_id=? AND c.state='PENDING'
@@ -357,6 +357,11 @@ public class FinFundMovementService {
 
     private static TransferTerms readTerms(Map<String,Object> row,String field) {
         return JsonUtils.parseObject(row.get(field).toString(),TransferTerms.class);
+    }
+
+    private static Map<String,Object> transferView(TransferTerms terms) {
+        return Map.of("amountCents",terms.amountCents(),"businessDate",terms.businessDate().toString(),
+                "fromAccount",terms.fromAccount(),"toAccount",terms.toAccount());
     }
 
     private static TransferTerms validatedTransfer(TransferTerms terms) {

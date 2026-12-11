@@ -585,9 +585,9 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(reconciliation.monthReconciliation(company,effective.toString().substring(0,7)).grossReceiptsCents()).isZero();
 
         String path=System.getProperty("ledger.rules.fixture.path");
-        if (path!=null) {
+        {
             var mapper=new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
-                    .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+                    .enable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
             MockMvc http=MockMvcBuilders.standaloneSetup(
                     new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(workbench,currentPost),
                     new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinLedgerBusinessController(null,funds,currentPost))
@@ -597,7 +597,11 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                     .andReturn().getResponse().getContentAsByteArray()).get("data");
             var wire=mapper.readTree(http.perform(get(base+"/fund-movements/{id}",id)).andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsByteArray()).get("data");
-            Files.writeString(Path.of(path),mapper.writeValueAsString(Map.of(
+            assertThat(terms.get("originalDate").asText()).isEqualTo(original.toString());
+            assertThat(terms.get("dueDate").asText()).isEqualTo(effective.plusDays(14).toString());
+            assertThat(wire.get("businessDate").asText()).isEqualTo(effective.toString());
+            assertThat(wire.get("corrections").get(0).get("original").get("businessDate").asText()).isEqualTo(original.toString());
+            if (path!=null) Files.writeString(Path.of(path),mapper.writeValueAsString(Map.of(
                     "backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),"payableId",Long.toString(q),
                     "beforeTerms",termsBefore,"terms",terms,"transfer",wire,"proposed",pending,"today",now.toString(),
                     "requester",Long.toString(finance.userId()),"reviewer",Long.toString(lead.userId()))));
