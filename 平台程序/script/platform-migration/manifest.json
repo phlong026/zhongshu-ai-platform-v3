@@ -1188,6 +1188,14 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1655__engineering_expense_payable_void_status.sql",
+      "location": "franchise",
+      "version": "20261211.1655",
+      "source_sha256": "48d4615ef6b6b0fe68d38fabc5c44d22d664bb34fa35c750175eacfcb03f9520",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261022.851__fr_system_roles_menus.sql",
       "location": "franchise-system",
       "version": "20261022.851",
@@ -1566,7 +1574,7 @@
       "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261211.1654__sale_collection_declaration_active_uniqueness.sql",
       "location": "franchise",
       "version": "20261211.1654",
-      "source_sha256": "eb503f38996a88e1700a8b49e8c1eed0b522ed454d95738d21fabd2de586409f",
+      "source_sha256": "9dad3d19974930fcad7b35b1ed0133b4effc670ec63864797d0b249d22e3567f",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
     },
@@ -3130,7 +3138,8 @@
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql",
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql"
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql",
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1655__engineering_expense_payable_void_status.sql"
       ],
       "runtime_verified": false
     },
@@ -5821,6 +5830,19 @@
           }
         ],
         "limitations": "撤销仅移除活动收款申报的凭据与流水唯一索引，不修改申报或资金事实；降级前应停用新申报入口并核对重复原单。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261211.1655",
+        "source_migration": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1655__engineering_expense_payable_void_status.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-finance/src/main/resources/db/migration-undo/franchise/V20261211.1655__undo_engineering_expense_payable_void_status.sql",
+            "source_sha256": "f3a9b2fc515817e80a684f825fe0e3cfb2283cec175ab308434f42a86d097549"
+          }
+        ],
+        "limitations": "撤销仅恢复 fr_fin_payable 原有状态检查约束；执行前应确认不存在依赖 engineering_expense 作废状态的付款记录。",
         "execution_verified": false
       }
     ]
