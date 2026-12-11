@@ -327,31 +327,17 @@ public class EngMaterialService {
                 payableAfter = payableBefore;
             }
         }
-        // 部分数量调整自动同步未付款应付；整项取消保留原应付，交财务核对，不擅自注销债务。
+        // 工程数量调整只更新实物需求。已有应付时先进入待财务复核，采购条款由具备 TERMS 权限的财务人员重新确认。
+        // 这里不改写财务应付金额，避免工程写权限直接改变付款上限。
         if (target.compareTo(BigDecimal.ZERO) > 0 && supply.getPayableId() != null) {
-            if (supply.getUnitPriceCents() == null || supply.getUnitPriceCents() <= 0
-                    || StrUtil.isBlank(supply.getSupplier()) || StrUtil.isBlank(supply.getBasis())) {
-                throw exception(MATERIAL_INVALID, "采购条款不完整，请先核对供应商、单价和采购依据");
-            }
-            long adjustedCents = Math.addExact(
-                    BigDecimal.valueOf(supply.getUnitPriceCents()).multiply(target)
-                            .setScale(0, java.math.RoundingMode.HALF_UP).longValueExact(),
-                    supply.getFreightCents() == null ? 0L : supply.getFreightCents());
-            String sourceRef = "engineering-payable:" + supply.getProjectId() + ":" + supply.getId();
-            payables.updateUnpaid(post, supply.getPayableId(),
-                    new cn.iocoder.yudao.module.franchise.api.EngineeringPayablePort.PayableCommand(
-                            supply.getProjectId(), sourceRef, supply.getSupplier(), adjustedCents, supply.getBasis()),
-                    "eng-mat-adj:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(
-                            commands.requireIdempotencyKey(idempotencyKey)));
-            payableAfter = adjustedCents;
+            payableAfter = payableBefore;
         }
 
         materials.updateById(new FrEngMaterialDO().setId(materialId).setQuantity(target)
                 .setStatus(target.compareTo(BigDecimal.ZERO) == 0
                         ? FrEngMaterialDO.STATUS_CANCELLED : FrEngMaterialDO.STATUS_SUBMITTED));
         String nextSupplyStatus = target.compareTo(BigDecimal.ZERO) == 0
-                ? FrEngSupplyDO.STATUS_CANCELLED
-                : supply.getPayableId() != null ? FrEngSupplyDO.STATUS_READY_FINANCE : FrEngSupplyDO.STATUS_PENDING_TERMS;
+                ? FrEngSupplyDO.STATUS_CANCELLED : FrEngSupplyDO.STATUS_PENDING_TERMS;
         supplies.updateById(new FrEngSupplyDO().setId(supply.getId()).setQuantity(target).setStatus(nextSupplyStatus));
 
         jdbcTemplate.update("""
@@ -1024,6 +1010,8 @@ public class EngMaterialService {
             line.put("requiredDate", m.getRequiredDate());
             line.put("cancelled", cancelled);
             line.put("termsLocked",s!=null && s.getPayableId()!=null && !Boolean.FALSE.equals(lockedByPayable.get(s.getPayableId())));
+            line.put("termsReviewPending",s!=null && s.getPayableId()!=null
+                    && FrEngSupplyDO.STATUS_PENDING_TERMS.equals(s.getStatus()));
             line.put("received", received);
             line.put("remaining", cancelled ? BigDecimal.ZERO : remaining);
             boolean qualityPending = !cancelled && receipts.stream()
@@ -1180,6 +1168,8 @@ public class EngMaterialService {
         view.put("paid", supply.getPayableId() != null
                 && ledger.paidCents(post, supply.getPayableId()) > 0);
         view.put("termsLocked",supply.getPayableId()!=null && ledger.hasActivePayment(post,supply.getPayableId()));
+        view.put("termsReviewPending",supply.getPayableId()!=null
+                && FrEngSupplyDO.STATUS_PENDING_TERMS.equals(supply.getStatus()));
         view.put("receipts", supplyReceipts.selectBySupply(post.orgId(), supply.getId()).stream()
                 .map(r -> {
                     Map<String, Object> row = new LinkedHashMap<>();
