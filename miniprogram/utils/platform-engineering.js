@@ -146,6 +146,7 @@ function plansView(summary) {
       requiredDate: dateOf(l.requiredDate), cancelled: !!l.cancelled,
       supplyId: l.supplyId ? String(l.supplyId) : '',
       materialState: l.materialState, termsMissing: l.termsMissing, termsLocked: l.termsLocked,
+      termsReviewPending: l.termsReviewPending === true,
       expectedArrivalDate: dateOf(l.expectedArrivalDate),
       supplier: l.supplier || '', paymentStatus: l.paymentStatus || '',
       payableId: l.payableId ? String(l.payableId) : '',
