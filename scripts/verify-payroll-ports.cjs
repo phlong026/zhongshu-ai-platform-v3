@@ -339,3 +339,37 @@ test('既有财务和老板页面提供真实薪酬入口，总部财务不混�
   assert.match(allText(boss), /薪酬核算记录/);
   assert.equal(env.requests.length, 0);
 });
+
+test('薪酬同席位和源版本恢复内存草稿，原单版本变化时要求重新办理', async () => {
+  const env=await setup(), page=await env.open();
+  await env.fill(page);
+  page.input({currentTarget:{dataset:{key:'base'}},detail:{value:'3600'}});
+  page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'模拟草稿'}});
+  page.onHide();
+  assert.equal(page.data.form,null);
+  await page.onShow();
+  assert.equal(page.data.form.base,'3600');
+  assert.equal(page.data.form.note,'模拟草稿');
+  assert.equal(page.data.form.confirmed,false);
+  page.onHide();env.records=[record(2)];
+  await page.onShow();
+  assert.equal(page.data.form,null);
+  assert.match(page.data.error,/原薪酬核算已变化/);
+  assert.equal(env.posts().length,0);
+});
+
+test('薪酬同月名单同总数替换后重新读第一页',async()=>{
+ const env=await setup();let revision='old';
+ env.records=Array.from({length:21},(_,i)=>record(1,{id:String(8100+i),userId:String(8200+i)}));
+ env.handler=(route,request)=>route===base+'/records'?{
+   list:env.records.slice((request.data.pageNo-1)*20,request.data.pageNo*20),total:env.records.length,
+   revision,pageNo:request.data.pageNo,pageSize:20
+ }:undefined;
+ const page=await env.open();
+ assert.equal(page.data.rows[0].id,'8100');
+ revision='new';env.records=[record(1,{id:'8099',userId:'8199'}),...env.records.slice(0,-1)];
+ await page.more();
+ assert.equal(page.data.rows[0].id,'8099');assert.equal(page.data.rows.length,20);
+ await page.more();
+ assert.equal(new Set(page.data.rows.map(row=>row.userId)).size,21);assert.equal(page.data.hasMore,false);
+});

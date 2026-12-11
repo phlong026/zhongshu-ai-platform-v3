@@ -22,7 +22,7 @@
     <view class="owner-heading"><text>设置提成</text></view>
     <text class="owner-note">老板确认绩效调整后的提成金额，阶段款收齐后由财务登记付款。</text>
     <picker range="{{commissionProjects}}" range-key="name" value="{{commissionProjectIndex}}" bindchange="commissionProject"><view class="ops-field zs-select-trigger">项目：{{commissionProjects[commissionProjectIndex].name||'请选择项目'}}</view></picker>
-    <picker range="{{commissionStaff}}" range-key="name" value="{{commissionStaffIndex}}" bindchange="commissionStaff"><view class="ops-field zs-select-trigger">提成归属：{{commissionStaff[commissionStaffIndex].name||'请选择在岗人员'}}</view></picker>
+    <picker range="{{commissionStaff}}" range-key="name" value="{{commissionStaffIndex}}" bindchange="commissionStaff"><view class="ops-field zs-select-trigger">提成归属：{{commissionForm.assignee&&commissionStaff[commissionStaffIndex].name||'请选择在岗人员'}}</view></picker>
     <text class="commission-label">绩效确认后的提成总额（元）</text>
     <input class="ops-field" type="digit" data-key="amount" value="{{commissionForm.amount}}" placeholder="已确认提成总额（元）" bindinput="commissionInput"/>
     <text class="commission-label">签约后提成（元）</text>
@@ -34,7 +34,7 @@
     <textarea class="ops-field ops-note" data-key="note" value="{{commissionForm.note}}" placeholder="绩效调整依据及最终金额说明" bindinput="commissionInput"/>
     <button class="owner-outline" bindtap="commissionUpload">{{commissionForm.file?'已选择：'+commissionForm.file.name:'上传提成确认依据'}}</button>
     <button class="ops-check" bindtap="commissionToggle">{{commissionForm.checked?'☑':'☐'}} 已核对项目、固定总额、归属人和依据</button>
-    <button class="owner-primary owner-save commission-save" data-action="commission-policy" bindtap="commissionAction" loading="{{busy}}" disabled="{{busy}}">保存提成规则</button>
+    <button class="owner-primary owner-save commission-save" data-action="commission-policy" bindtap="commissionAction" loading="{{busy}}" disabled="{{busy||!commissionPolicyReady}}">保存提成规则</button>
   </view>
   <view wx:else class="commission-intro"><text>提成规则由老板设置</text><text class="owner-badge">规则只读</text></view>
   <view wx:for="{{commissionRows}}" wx:key="projectId" class="owner-card commission-card {{item.noPolicy?'commission-unset':''}}">

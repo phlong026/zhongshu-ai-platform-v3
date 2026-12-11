@@ -20,17 +20,22 @@ Page({
   actor(post) { return (this.headquarters ? organization.headquartersReader(post) : readable(post)) && String(post?.userId) === http.currentUserId() && String(post?.tenantId) === String(http.tenantId()); },
   onShow() { this._visible = true; return this.load(); },
   onHide() {
+    if (this.canEdit() && (this.data.form || this.data.ruleForm)) {
+      this._draft = { scope:this._scope, month:this.data.month, family:this.family(), kind:this.data.kind,
+        ruleVersion:this.data.activeRule?.latestVersion, form:clone(this.data.form), ruleForm:clone(this.data.ruleForm) };
+    }
     this._visible = false; this._read = null; this._listRead = null; this._formRead = null; this._versionsRead = null; this._settlementRead = null;
     this.setData({ ready: false, loading: false, context: null, activeRule: null, staff: [], rows: [], detail: null, settlement: null, settlementError: '', versions: [],
       form: null, ruleForm: null, formLoading: false, busy: false, listBusy: false, versionsLoading: false, uncertain: !!this._pending });
   },
-  onUnload() { this._disposed = true; this.onHide(); this._pending = null; },
+  onUnload() { this._disposed = true; this.onHide(); this._pending = null; this._draft = null; },
   alive(saved = this._scope) {
     const post = auth.currentApiPost();
     return !this._disposed && this._visible && !!http.token() && !!saved && saved === scope() && this.actor(post)
       && String(post.postId) === String(http.currentPostId());
   },
   clear(error = '') {
+    this._draft = null;
     this._read = null; this._listRead = null; this._formRead = null; this._versionsRead = null; this._pending = null; this._settlementRead = null;
     this.setData({ ready: false, loading: false, context: null, activeRule: null, staff: [], rows: [], form: null, ruleForm: null, detail: null,
       versions: [], settlement: null, settlementError: '', formLoading: false, busy: false, listBusy: false, versionsLoading: false, uncertain: false, conflict: false, error });
@@ -64,10 +69,47 @@ Page({
       this.setData({ context: ctx, companyName, activeRule: ctx.rules.find(r => r.family === this.family()), staff: ctx.staff.filter(p => p.family === this.family()),
         ready: true, loading: false, rows: [], hasMore: true, conflict: false, uncertain: !!this._pending,
         error: this._pending ? '上次保存结果尚未核实，请用原请求重试。' : '' });
-      this._pageNo = 0; return this.more();
+      this._pageNo = 0;
+      return Promise.all([this.more(), this.restoreDraft(request, ctx)]);
     } catch (error) {
       if (this._read !== request || !this.alive(saved)) return;
       if (revoked(error)) this.clear(message(error)); else this.setData({ loading: false, error: message(error) });
+    }
+  },
+  async restoreDraft(request, context) {
+    const draft = this._draft;
+    if (!draft) return;
+    if (draft.scope !== this._scope || draft.month !== this.data.month || draft.family !== this.family() ||
+        draft.kind !== this.data.kind || draft.ruleVersion !== this.data.activeRule?.latestVersion ||
+        !context.canWrite || this._pending) { this._draft = null; return; }
+    const form = draft.form, userId = form?.userId;
+    const staffIndex = this.data.staff.findIndex(person => person.id === userId);
+    if (userId && staffIndex < 0) { this._draft = null; return; }
+    const current = () => this._draft === draft && this._read === request && this.alive(draft.scope);
+    this.setData({ formLoading:true });
+    try {
+      if (userId) {
+        const result = await http.get(base+'/latest',{ userId, family:draft.family, month:draft.month });
+        if (!current()) return;
+        if (!result || !Object.prototype.hasOwnProperty.call(result,'record')) throw Error('原薪酬核算版本未能确认');
+        const record = result.record ? model.record(result.record,context.companyId) : null;
+        if ((record?.version || 0) !== form.expectedVersion ||
+            record && (record.userId !== userId || record.family !== draft.family || record.month !== draft.month)) {
+          this._draft = null;
+          this.setData({ formLoading:false, error:'原薪酬核算已变化，请重新选择员工后办理' });
+          return;
+        }
+      }
+      if (!current()) return;
+      this._draft = null;
+      this.setData({ form:form ? {...form,confirmed:false} : null,
+        ruleForm:draft.ruleForm ? {...draft.ruleForm,confirmed:false} : null,
+        staffIndex:Math.max(0,staffIndex), totalText:form ? model.total(form) : '—', formLoading:false });
+      for (const line of form?.commissions || []) if (line.projectId) this.loadStages(line.key,line.projectId,line.stageId);
+    } catch (error) {
+      if (!current()) return;
+      if (revoked(error)) this.clear(message(error));
+      else this.setData({ formLoading:false, error:message(error) });
     }
   },
   async more() {
@@ -77,18 +119,28 @@ Page({
     try {
       const result = await http.get(this.endpoint('/' + kind), { family, ...(kind === 'records' ? { month: this.data.month } : {}), pageNo, pageSize: 20 });
       if (this._listRead !== request || !this.alive(saved) || kind !== this.data.kind || family !== this.family()) return;
-      const parsed = model.page(result, pageNo, this.data.context.companyId, kind), rows = [...this.data.rows, ...parsed.rows];
+      const parsed = model.page(result, pageNo, this.data.context.companyId, kind);
       if (parsed.rows.some(row => row.family !== family || kind === 'records' && row.month !== this.data.month)) throw Error('薪酬列表范围不匹配');
-      this._pageNo = pageNo; this.setData({ rows, listBusy: false, hasMore: rows.length < parsed.total });
+      const revision = String(result.revision ?? '');
+      if (pageNo > 1 && (revision !== this._listRevision || parsed.total !== this._listTotal ||
+          parsed.rows.some(row => this.data.rows.some(previous => previous.id === row.id)))) {
+        this._pageNo = 0;
+        this.setData({ rows:[], listBusy:false, hasMore:true });
+        return this.more();
+      }
+      const rows = [...this.data.rows, ...parsed.rows];
+      this._listRevision = revision;
+      this._listTotal = parsed.total;
+      this._pageNo = pageNo; this.setData({ rows, listBusy:false, hasMore:rows.length < parsed.total });
     } catch (error) {
       if (this._listRead !== request || !this.alive(saved)) return;
       if (revoked(error)) this.clear(message(error)); else this.setData({ listBusy: false, listError: message(error) });
     }
   },
-  changeMonth(event) { const month = model.month(event.detail.value); if (month && this.idle()) { this.setData({ month }); return this.load(); } },
-  changeFamily(event) { const index = Number(event.currentTarget.dataset.index); if (model.FAMILIES[index] && this.idle()) { this.setData({ familyIndex: index }); return this.load(); } },
-  changeKind(event) { const kind = event.currentTarget.dataset.kind; if (['records', 'rules'].includes(kind) && this.idle()) { this.setData({ kind }); return this.load(); } },
-  newRecord() { if (this.canEdit()) this.setData({ detail: null, ruleForm: null, form: this.blank(), staffIndex: 0, totalText: '—', error: '' }); },
+  changeMonth(event) { const month = model.month(event.detail.value); if (month && this.idle()) { this._draft=null; this.setData({ month }); return this.load(); } },
+  changeFamily(event) { const index = Number(event.currentTarget.dataset.index); if (model.FAMILIES[index] && this.idle()) { this._draft=null; this.setData({ familyIndex: index }); return this.load(); } },
+  changeKind(event) { const kind = event.currentTarget.dataset.kind; if (['records', 'rules'].includes(kind) && this.idle()) { this._draft=null; this.setData({ kind }); return this.load(); } },
+  newRecord() { if (!this.canEdit()) return; this._draft=null; this.setData({ detail: null, ruleForm: null, form: this.blank(), staffIndex: 0, totalText: '—', error: '' }); },
   blank() { return { userId: '', userName: '', expectedVersion: 0, base: '', adjustment: '0.00', commissions: [], note: '', confirmed: false }; },
   async chooseStaff(event) {
     if (!this.canEdit() || !this.data.form) return;
@@ -115,6 +167,7 @@ Page({
   },
   newRule() {
     if (!this.canEdit()) return;
+    this._draft=null;
     const old = this.data.activeRule.effectiveRule;
     this.setData({ form: null, detail: null, ruleForm: { effectiveMonth: this.data.month, baseSalaryNote: old?.baseSalaryNote || '',
       assessmentNote: old?.assessmentNote || '', commissionNote: old?.commissionNote || '', evidenceNote: '', confirmed: false }, error: '' });

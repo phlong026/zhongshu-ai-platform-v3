@@ -24,7 +24,7 @@ function candidates(raw) {
 }
 
 function form(body, original) {
-  return { ...body, ...(body.afterSaleReference ? {archivedAfterSale:true} : {}), amount: original.amount, scopeLabel: original.scopeLabel,
+  return { ...body, ...(body.afterSaleReference ? {archivedAfterSale:true,separatePaymentDate:!!body.paymentDate} : {}), amount: original.amount, scopeLabel: original.scopeLabel,
     payerUserIdLabel: body.payerName || '', voucherName: body.voucherFileId ? '已保存原凭据' : '' };
 }
 

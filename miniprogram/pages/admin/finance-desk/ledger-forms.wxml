@@ -34,6 +34,7 @@
   <block wx:if="{{ledgerSplit.capable&&ledgerSplit.source}}">
    <text wx:if="{{ledgerSplit.sourceReview.text}}" class="journey-error">草稿原金额 ¥{{ledgerSplit.source.amount}}；最新显示 ¥{{ledgerSplit.sourceReview.text}}。</text>
    <text wx:if="{{ledgerSplit.sourceReview.state==='version'}}" class="journey-error">同一原单的分摊版本已更新。已保留手输内容，不能覆盖最新分摊；请核对后重新办理。</text>
+   <text wx:elif="{{ledgerSplit.sourceReview.state==='unavailable'}}" class="journey-error">原单已不属于可分摊的公司费用。已保留草稿，请核对原单归属。</text>
    <text wx:elif="{{ledgerSplit.sourceReview.state==='needed'}}" class="journey-error">原单需要核对，确认前不能提交分摊。</text>
    <button class="fin-text" loading="{{ledgerSplit.sourceReview.state==='reading'}}" disabled="{{ledgerSplit.loading||ledgerSplit.saving||ledgerSplit.locked||ledgerSplit.sourcesLoading||ledgerSplit.sourceReview.state==='reading'}}" bindtap="recheckSplitSource">复核同一原单</button>
    <button wx:if="{{ledgerSplit.sourceReview.state==='confirm'}}" class="fin-outline" disabled="{{ledgerSplit.saving||ledgerSplit.locked||ledgerSplit.sourcesLoading}}" bindtap="confirmSplitSourceAmount">{{ledgerSplit.mode==='percent'?'采用新金额并重新试算':'采用新金额并保留草稿'}}</button>
@@ -88,7 +89,11 @@
   <view wx:if="{{ledgerSpendStatus!=='due'}}" id="jf-account" class="ledger-line"><text>付款账户</text>
    <picker range="{{journeyAccounts}}" value="{{fp.index(journeyAccounts,wbForm.accountName)}}" data-field="account" bindchange="journeyPick" disabled="{{paymentPending||wbBusy}}"><view class="zs-select-trigger">{{wbForm.accountName||'选择账户'}}</view></picker>
   </view>
-  <view id="jf-date" class="ledger-line"><text>{{ledgerSpendStatus==='due'?'发生日期':'实际日期'}}</text><picker mode="date" value="{{wbForm.date}}" data-field="date" bindchange="wbInput" disabled="{{paymentPending||wbBusy}}"><view class="zs-select-trigger">{{wbForm.date}}</view></picker></view>
+  <view id="jf-date" class="ledger-line"><text>{{wbForm.archivedAfterSale||ledgerSpendStatus==='due'?'费用发生日':'实际日期'}}</text><picker mode="date" value="{{wbForm.date}}" data-field="date" bindchange="wbInput" disabled="{{paymentPending||wbBusy}}"><view class="zs-select-trigger">{{wbForm.date}}</view></picker></view>
+  <block wx:if="{{wbForm.archivedAfterSale&&ledgerSpendStatus!=='due'&&bookResult.archivedAfterSalePaymentDateEnabled}}">
+   <button class="ledger-line" bindtap="toggleAfterSalePaymentDate" aria-pressed="{{!!wbForm.separatePaymentDate}}" disabled="{{paymentPending||wbBusy}}"><text>付款日期与费用发生日不同</text><text>{{wbForm.separatePaymentDate?'已选择':'选择'}}</text></button>
+   <view id="jf-paymentDate" wx:if="{{wbForm.separatePaymentDate}}" class="ledger-line"><text>实际付款日</text><picker mode="date" value="{{wbForm.paymentDate||wbForm.date}}" data-field="paymentDate" bindchange="wbInput" disabled="{{paymentPending||wbBusy}}"><view class="zs-select-trigger">{{wbForm.paymentDate||'请选择日期'}}</view></picker></view>
+  </block>
   <button class="ledger-voucher" bindtap="wbVoucher" disabled="{{paymentPending||wbBusy}}"><image src="/assets/creation-upload.png" mode="aspectFit"/><text>{{wbForm.voucherName||'添加凭据（选填）'}}</text></button>
   <include src="./ledger-payment-more.wxml"/>
  </view>

@@ -354,6 +354,11 @@ module.exports = function (page, api) {
           ...(f.archivedAfterSale ? {afterSaleReference:f.afterSaleReference.trim()} : {}),
           fundingType:f.fundingType||'COMPANY',payerUserId:f.fundingType==='EMPLOYEE'?f.payerUserId:undefined,
           payerName:f.fundingType==='EMPLOYEE'?f.payerUserIdLabel:undefined,counterparty: f.counterparty, accountName: f.accountName, transactionNo: f.transactionNo || undefined };
+        if (f.archivedAfterSale && f.type==='expense' && f.separatePaymentDate) {
+          if (!this.data.bookResult?.archivedAfterSalePaymentDateEnabled) throw Error('当前服务版本不能分别登记这两个日期');
+          if (!f.paymentDate || f.paymentDate > date()) throw Error('请选择实际付款日，不能晚于今天');
+          if (f.paymentDate !== f.date) body.paymentDate = f.paymentDate;
+        }
         if (f.initialPayment && this.data.ledgerSpendStatus==='partial') {
           if (this.data.bookResult?.ledgerBusinessVersion !== 1) throw Error('当前后端版本尚未支持一次登记部分付款');
           if (f.fundingType==='EMPLOYEE') throw Error('部分付款由公司支付，请核对付款方');

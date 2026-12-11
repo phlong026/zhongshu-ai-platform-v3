@@ -34,8 +34,9 @@ module.exports = function attach(page, financeApi, PF) {
     if (this.data.paymentPending) return;
     this.registerIdem = null; // M08-T04：放弃表单换新键
     this._registerSeq = (this._registerSeq || 0) + 1; // R3 P2-1：取消使挂起中的旧登记回调过期（不清新表单/不复位新操作）
+    this.revisionHistGen = (this.revisionHistGen || 0) + 1;
     this._correctionCtx = null; // M08-T08 批次#34：放弃更正即清上下文
-    this.setData({ registerType: '', registerError: '', registerBusy: false, revisionForm: null, // busy 一并解除：挂起请求放弃后不阻塞下次提交
+    this.setData({ registerType: '', registerError: '', registerBusy: false, revisionBusy: false, revisionForm: null, // busy 一并解除：挂起请求放弃后不阻塞下次提交
       policyKey: null, policyKeyCtx: null, reconcileKey: null, reconcileKeyCtx: null });
   };
   page.registerInput = function (e) {
@@ -53,7 +54,20 @@ module.exports = function attach(page, financeApi, PF) {
       : (reg.refundable || []);
     const choice = options[idx];
     if (!choice) return;
+    if (field === 'receiptId' || field === 'paymentId') return this.selectRefundSource(field, choice.id, choice.label);
     this.setData({ ['registerForm.' + field]: choice.id, ['registerForm.' + field + 'Label']: choice.label,...(field==='payableId'?{'registerForm.allowEmployee':['design','manual'].includes(choice.sourceType),'registerForm.fundingType':'COMPANY'}:{}) });
+  };
+  page.selectRefundSource = function (field, id, label) {
+    const form = this.data.registerForm || {};
+    if (this.data.registerBusy || this.data.paymentPending || String(form[field]) === String(id)) return;
+    if (form.replacesId) return this.setData({ registerError: '更正须沿用原收款或付款单' });
+    this.registerIdem = null;
+    this.__voucherSelection = (this.__voucherSelection || 0) + 1;
+    this.setData({
+      ['registerForm.'+field]:String(id), ['registerForm.'+field+'Label']:label,
+      'registerForm.voucherPath':'', 'registerForm.voucherName':'',
+      registerError:form.voucherPath ? '已更换原单，请重新选择凭据' : ''
+    });
   };
   page.registerUpload = function () {
     if (this.data.registerBusy || !this.data.registerType) return;
@@ -139,6 +153,8 @@ module.exports = function attach(page, financeApi, PF) {
       const src = (reg.refundable || []).find(r => String(r.id) === String(form.receiptId));
       const receipt = this.__financeFacts?.receipts?.find(row => String(row.id) === String(form.receiptId));
       if (PF.isFundMovement(receipt)) return fail('请从资金往来原单办理');
+      const sourceDate = src?.date || receipt?.receivedDate;
+      if (sourceDate && form.date && form.date < sourceDate) return fail('退款日期不能早于原收款日期');
       if (src && amount > src.refundableCents) return fail('超过剩余可退金额，请刷新余额');
       // M08-T08 批次#34：更正链重登携 replacesId（CAS 替代原记录；雪花串传输）
       body = { receiptId: String(form.receiptId), amountCents: amount, reason: (form.reason || '').trim(),
@@ -153,6 +169,8 @@ module.exports = function attach(page, financeApi, PF) {
       const payment = this.__financeFacts?.payments?.find(row => String(row.id) === String(form.paymentId));
       const payable = payment && this.__financeFacts?.payables?.find(row => String(row.id) === String(payment.payableId));
       if (PF.isFundMovement(payable)) return fail('请从资金往来原单办理');
+      const sourceDate = src?.date || payment?.payDate;
+      if (sourceDate && form.date && form.date < sourceDate) return fail('退回日期不能早于原付款日期');
       if (src && amount > src.refundableCents) return fail('超过该付款单剩余可退回金额，请刷新余额');
       // R2 P1：日期兜底真实今日（picker 预填后仍防清空提交）；更正链携 replacesId
       body = { fundingType:form.refundFundingType, paymentId: String(form.paymentId), amountCents: amount, reason: (form.reason || '').trim(),
@@ -362,66 +380,73 @@ module.exports = function attach(page, financeApi, PF) {
     const row = (this.data.platformLedger || []).find(r => String(r.id) === String(e.currentTarget.dataset.id))
       || (this.ledgerSource || []).find(r => String(r.id) === String(e.currentTarget.dataset.id));
     if (!rawId || !row || row.category !== '收款') return this.setData({ registerError: '仅收款可修订' });
-    this.setData({ registerType: 'revision', revisionForm: { receiptId: rawId, baseRevisionVersion: row.revisionVersion || 1,
-      originAmount: row.amountText || '', amount: '', note: '' }, registerError: '',
-      revisionHistory: { status: 'loading', rows: [] } }); // R2 P2-8：打开即拉取/清空上次
-    // R2 P2-8：请求代次防迟到（切单/关闭后旧响应丢弃）
-    this.revisionHistGen = (this.revisionHistGen || 0) + 1;
-    const gen = this.revisionHistGen;
-    financeApi.revisions(rawId).then(rows => {
-      if (gen !== this.revisionHistGen || this.data.registerType !== 'revision') return;
+    const gen = this.revisionHistGen = (this.revisionHistGen || 0) + 1;
+    this.setData({ registerType: 'revision', revisionBusy:false, revisionForm: { receiptId: rawId,
+      baseRevisionVersion: row.revisionVersion || 1, originAmount: row.amountText || '', amount: '', note: '' },
+      registerError: '', revisionHistory: { status: 'loading', rows: [] } });
+    return loadRevisionHistory(this, rawId, revisionAlive(this, rawId, gen));
+  };
+  function revisionAlive(target, id, gen) {
+    const session = httpApi.sessionGuard(), post = httpApi.currentPostId();
+    return () => session() && !target.__disposed && httpApi.currentPostId() === post &&
+      gen === target.revisionHistGen && target.data.registerType === 'revision' &&
+      !target.data.revisionForm?.contract && String(target.data.revisionForm?.receiptId) === String(id);
+  }
+  async function loadRevisionHistory(target, id, alive) {
+    try {
+      const rows = await financeApi.revisions(id);
+      if (!alive()) return;
       const list = (rows || []).map(h => ({
-        versionAfter: (h.baseRevisionVersion || 0) + 1, // 修订后版本=base+1（R2 纠正：历史行存 base）
-        originalText: PF.yuan(h.originalAmountCents),
-        newText: PF.yuan(h.newAmountCents),
-        note: h.note || '',
+        versionAfter: (h.baseRevisionVersion || 0) + 1, originalText: PF.yuan(h.originalAmountCents),
+        newText: PF.yuan(h.newAmountCents), note: h.note || '',
         dateText: String(h.createTime || '').slice(0, 16).replace('T', ' ')
       }));
-      this.setData({ 'revisionHistory.status': list.length ? 'ready' : 'empty', 'revisionHistory.rows': list });
-    }).catch(() => {
-      if (gen !== this.revisionHistGen || this.data.registerType !== 'revision') return;
-      this.setData({ 'revisionHistory.status': 'failed' }); // 失败不禁用提交（D-3）
-    });
-  };
+      target.setData({ revisionHistory:{ status:list.length?'ready':'empty', rows:list } });
+    } catch (_) {
+      if (alive()) target.setData({ 'revisionHistory.status':'failed' });
+    }
+  }
   page.revisionInput = function (e) {
     this.setData({ ['revisionForm.' + e.currentTarget.dataset.field]: e.detail.value });
   };
-  page.submitRevision = function () {
-    if (this.data.revisionBusy) return;
+  page.submitRevision = async function () {
+    if (this.data.revisionBusy || this.data.revisionForm?.reloading) return;
     const form = this.data.revisionForm || {};
     const amountCents = PF.toCents(form.amount);
     if (!amountCents) return this.setData({ registerError: '请输入正确的新金额' });
     if (!String(form.note || '').trim()) return this.setData({ registerError: '请填写修订说明（留痕）' });
+    let alive = revisionAlive(this, form.receiptId, this.revisionHistGen);
+    if (!alive()) return;
     this.setData({ revisionBusy: true });
-    financeApi.reviseReceipt(form.receiptId, form.baseRevisionVersion, amountCents, form.note)
-      .then(() => { this.setData({ registerType: '', revisionForm: null, revisionKey: null }); this.loadPlatformFinance(true); wx.showToast({ title: '已修订留痕' }); })
-      .catch(err => {
-        const raw = err && (err.data || err);
-        // R2 P1-4：按错误码 1102000003 识别冲突（弃文案 indexOf）→ 回读当前收款+历史刷新基准与原金额（保留用户输入）
-        if (raw && raw.code === 1102000003) {
-          financeApi.receipts().then(receipts => {
-            const cur = (receipts || []).find(r => String(r.id) === String(form.receiptId));
-            if (!cur) return this.setData({ registerError: PF.errorMessage(err) });
-            this.setData({
-              registerError: '收款已被他人修订，已刷新最新版本与金额，请确认后重试',
-              'revisionForm.baseRevisionVersion': cur.revisionVersion,
-              'revisionForm.originAmount': PF.yuan(cur.amountCents)
-            });
-            this.revisionHistGen = (this.revisionHistGen || 0) + 1;
-            const gen = this.revisionHistGen;
-            financeApi.revisions(form.receiptId).then(rows => {
-              if (gen !== this.revisionHistGen) return;
-              const list = (rows || []).map(h => ({
-                versionAfter: (h.baseRevisionVersion || 0) + 1,
-                originalText: PF.yuan(h.originalAmountCents), newText: PF.yuan(h.newAmountCents),
-                note: h.note || '', dateText: String(h.createTime || '').slice(0, 16).replace('T', ' ')
-              }));
-              this.setData({ 'revisionHistory.status': 'ready', 'revisionHistory.rows': list });
-            }).catch(() => {});
-          }).catch(e2 => this.setData({ registerError: PF.errorMessage(e2) }));
-        } else this.setData({ registerError: PF.errorMessage(err) });
-      })
-      .finally(() => this.setData({ revisionBusy: false }));
+    try {
+      await financeApi.reviseReceipt(form.receiptId, form.baseRevisionVersion, amountCents, form.note);
+      if (!alive()) return;
+      this.setData({ registerType:'', revisionForm:null, revisionBusy:false, revisionKey:null });
+      this.loadPlatformFinance(true);
+      wx.showToast({ title:'已修订留痕' });
+    } catch (error) {
+      if (!alive()) return;
+      if (Number((error?.data || error)?.code) !== 1102000003) return this.setData({ registerError:PF.errorMessage(error) });
+      this.setData({ revisionBusy:false, 'revisionForm.reloading':true, registerError:'正在重新核对原单金额和版本' });
+      try {
+        const receipts = await financeApi.receipts();
+        if (!alive()) return;
+        const current = (receipts || []).find(row => String(row.id) === String(form.receiptId));
+        if (!current) return this.setData({ registerError:PF.errorMessage(error) });
+        const gen = this.revisionHistGen = (this.revisionHistGen || 0) + 1;
+        alive = revisionAlive(this, form.receiptId, gen);
+        this.setData({
+          registerError:'收款已被他人修订，已刷新最新版本与金额，请确认后重试',
+          'revisionForm.baseRevisionVersion':current.revisionVersion,
+          'revisionForm.originAmount':PF.yuan(current.amountCents)
+        });
+        await loadRevisionHistory(this, form.receiptId, alive);
+      } catch (readError) {
+        if (alive()) this.setData({ registerError:PF.errorMessage(readError) });
+      }
+    } finally {
+      if (alive()) this.setData({ revisionBusy:false, 'revisionForm.reloading':false });
+    }
   };
   require('./contract-receipt-correction')(page, financeApi, PF, httpApi, authApi);
 };
