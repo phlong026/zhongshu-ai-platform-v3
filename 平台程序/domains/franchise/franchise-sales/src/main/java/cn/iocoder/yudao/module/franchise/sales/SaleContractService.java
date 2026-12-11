@@ -646,10 +646,11 @@ public class SaleContractService {
             String method = cmd.method() == null ? "" : cmd.method().trim();
             String transactionNo = cmd.transactionNo() == null || cmd.transactionNo().isBlank()
                     ? null : cmd.transactionNo().trim();
+            boolean engineer=java.util.Set.of("engineer","project-manager").contains(post.roleCode());
             if (!java.util.Set.of("bank","cash","other").contains(method)
                     || ("bank".equals(method) && transactionNo == null)
-                    || cmd.voucherFileId() == null) {
-                throw PaymentPlanRules.invalid("银行转账须填写流水号，所有收款方式均须选择到账凭据");
+                    || (engineer && cmd.voucherFileId() == null)) {
+                throw PaymentPlanRules.invalid("银行转账须填写流水号，工程收款须选择到账凭据");
             }
             String token="sale-declare:"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(FranchiseCommandKeys.normalize(key));
             jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(?,0))) s",Integer.class,post.orgId()+":"+token);
@@ -660,12 +661,15 @@ public class SaleContractService {
             if(row==null || row.getCompanyId()!=post.orgId() || Boolean.TRUE.equals(row.getDeleted()))throw exception(STAGE_ALREADY_PAID);
             requireSIGNED(contracts.lockById(row.getContractId()));
             if(cmd.amountCents()<=0 || cmd.receivedDate()==null || cmd.receivedDate().isAfter(LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))))throw exception(STAGE_AMOUNT_INVALID);
-            boolean engineer=java.util.Set.of("engineer","project-manager").contains(post.roleCode());
-            if (engineer) {
+            // The sales workflow declares payment leads without a finance upload channel.
+            // Preserve that contract; whenever an identity is provided, enforce the same active-claim rules.
+            if (engineer || transactionNo != null || cmd.voucherFileId() != null) {
                 // Every declaration is bound to its evidence asset. If an optional reference number
                 // is supplied, lock it second so same-voucher and same-number races serialize in one order.
-                jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,
-                        "engineering-payment:voucher:"+post.orgId()+":"+cmd.voucherFileId());
+                if (cmd.voucherFileId() != null) {
+                    jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,
+                            "engineering-payment:voucher:"+post.orgId()+":"+cmd.voucherFileId());
+                }
                 if (transactionNo != null) {
                     jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,
                             "engineering-payment:txn:"+post.orgId()+":"+transactionNo);
