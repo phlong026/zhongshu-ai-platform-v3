@@ -545,6 +545,72 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void collectionWithDateProvidedReplaysPreviousFullBankFingerprintWithoutMethod() {
+        String key = idem();
+        String transactionNo = txn();
+        LocalDate occurredAt = LocalDate.now().minusDays(1);
+        var command = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, new java.math.BigDecimal("100.00"), transactionNo, occurredAt, 9002L);
+        var first = as(finance, () -> collectionService.register(finance, projectId, command, key));
+
+        var previous = new java.util.LinkedHashMap<String, Object>();
+        previous.put("projectId", projectId);
+        previous.put("stage", SIGN_AFTER);
+        previous.put("amountCents", 10_000L);
+        previous.put("transactionNo", transactionNo);
+        previous.put("occurredAt", occurredAt.toString());
+        previous.put("fileAssetId", 9002L);
+        previous.put("dateProvided", true);
+        String payload = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(previous);
+        assertThat(jdbc.update("UPDATE pf_command_event SET payload=?,payload_hash=? "
+                        + "WHERE aggregate_id=? AND command='eng-collect'",
+                payload, cn.hutool.crypto.digest.DigestUtil.sha256Hex(payload), first.get("collectionId"))).isOne();
+
+        var replay = as(finance, () -> collectionService.register(finance, projectId, command, key));
+        assertThat(replay).containsEntry("collectionId", first.get("collectionId"))
+                .containsEntry("receiptId", first.get("receiptId")).containsEntry("replayed", true);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_stage_receipt WHERE stage_id=?",
+                Long.class, signStageId)).isEqualTo(1L);
+    }
+
+    @Test
+    void declarationReplayPreservesStageAndPlanVersionForPreviousBankFingerprint() {
+        String key = idem();
+        String transactionNo = txn();
+        LocalDate occurredAt = LocalDate.now().minusDays(1);
+        var command = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, new java.math.BigDecimal("200.00"), transactionNo, occurredAt, 9002L,
+                signStageId, 1L);
+        var first = as(engineer, () -> collectionService.register(engineer, projectId, command, key));
+        long declarationId = ((Number) first.get("declarationId")).longValue();
+
+        var previous = new java.util.LinkedHashMap<String, Object>();
+        previous.put("projectId", projectId);
+        previous.put("stage", SIGN_AFTER);
+        previous.put("amountCents", 20_000L);
+        previous.put("transactionNo", transactionNo);
+        previous.put("occurredAt", occurredAt.toString());
+        previous.put("fileAssetId", 9002L);
+        previous.put("dateProvided", true);
+        previous.put("stageId", signStageId);
+        previous.put("planVersion", 1L);
+        String payload = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(previous);
+        assertThat(jdbc.update("UPDATE pf_command_event SET payload=?,payload_hash=? "
+                        + "WHERE aggregate_id=? AND command='eng-collection-declare'",
+                payload, cn.hutool.crypto.digest.DigestUtil.sha256Hex(payload), declarationId)).isOne();
+
+        var replay = as(engineer, () -> collectionService.register(engineer, projectId, command, key));
+        assertThat(replay).containsEntry("declarationId", declarationId).containsEntry("replayed", true);
+        var changedPlan = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, command.amount(), transactionNo, occurredAt, 9002L, signStageId, 2L);
+        assertThatThrownBy(() -> as(engineer,
+                () -> collectionService.register(engineer, projectId, changedPlan, key)))
+                .isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_collection_declaration WHERE id=?",
+                Long.class, declarationId)).isEqualTo(1L);
+    }
+
+    @Test
     void legacyCollectionReplayChecksTheOriginalReceiptFacts() {
         String key = idem();
         String txn = txn();
