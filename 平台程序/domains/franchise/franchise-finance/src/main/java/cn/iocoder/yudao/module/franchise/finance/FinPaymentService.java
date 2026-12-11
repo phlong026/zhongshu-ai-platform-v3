@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception0;
 import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.*;
 
 /**
@@ -229,6 +230,27 @@ public class FinPaymentService {
         }
         FinPayableDO source = payableMapper.selectById(cmd.payableId());
         if(source!=null) designLocks.source(source.getSourceType(),source.getSourceRef());
+        // Engineering quantity adjustment locks project -> supply. Payment uses the same order
+        // before locking the payable, so a pending finance re-approval cannot race a payment.
+        if (source != null && "engineering".equals(source.getStage())
+                && source.getSourceRef() != null && source.getSourceRef().startsWith("engineering-payable:")) {
+            if (source.getProjectId() == null || jdbc.queryForList(
+                    "SELECT id FROM fr_eng_project WHERE id=? AND company_id=? FOR UPDATE",
+                    source.getProjectId(), post.orgId()).isEmpty()) {
+                throw exception(FIN_SOURCE_FORBIDDEN);
+            }
+            var supplies = jdbc.queryForList("""
+                    SELECT id,status,project_id FROM fr_eng_supply
+                    WHERE company_id=? AND payable_id=? FOR UPDATE
+                    """, post.orgId(), source.getId());
+            if (supplies.isEmpty()
+                    || !java.util.Objects.equals(((Number) supplies.get(0).get("project_id")).longValue(), source.getProjectId())) {
+                throw exception(FIN_SOURCE_FORBIDDEN);
+            }
+            if ("PENDING_TERMS".equals(supplies.get(0).get("status"))) {
+                throw exception0(FIN_SOURCE_FORBIDDEN.getCode(), "材料数量已调整，待财务重新确认采购金额后才能付款");
+            }
+        }
         FinPayableDO payable = payableMapper.lockById(cmd.payableId());
         if (payable == null || payable.getCompanyId() != post.orgId()) {
             throw exception(PAYABLE_NOT_FOUND);
