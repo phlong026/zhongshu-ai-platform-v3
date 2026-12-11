@@ -408,6 +408,109 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
             .containsEntry("payableOutstandingCents","0");
     }
 
+    @Test void preCommissionConfirmationRemainsCurrentUntilProjectCommissionIsAdded() {
+        // The pre-commission projection of the untouched settled fixture had no payroll key.
+        String legacyBasis = jdbc.queryForObject("""
+                SELECT jsonb_build_object(
+                  'basis','CONTRACT_CONFIRMED_COST_V1','project',to_jsonb(p)-'ledger_viewer_user_id'-'ledger_visibility',
+                  'contract',to_jsonb(c),'closure',to_jsonb(k),'books','[]'::jsonb,'stages','[]'::jsonb,
+                  'stageReceipts','[]'::jsonb,'payables',md5('[]'),'receipts',md5('[]'),
+                  'payments',md5('[]'),'refunds',md5('[]'))::text
+                FROM fr_eng_project p
+                JOIN fr_sale_contract c ON c.id=p.sale_contract_id AND c.company_id=p.company_id
+                JOIN fr_eng_closure k ON k.project_id=p.id AND k.company_id=p.company_id
+                WHERE p.id=? AND p.company_id=?
+                """, String.class, project, finance.orgId());
+        String legacyHash = cn.hutool.crypto.digest.DigestUtil.sha256Hex(legacyBasis);
+        jdbc.update("""
+                INSERT INTO fr_fin_project_accounting
+                   (id,company_id,project_id,version,source_hash,snapshot,note,confirmed_by,confirmed_post_id)
+                VALUES(?,?,?,1,?,jsonb_build_object('projectId',?::text,'grossProfitCents','100000'),
+                       '旧版确认',?,?)
+                """, IdWorker.getId(), finance.orgId(), project, legacyHash, project, finance.userId(), finance.postId());
+        assertThat(accounting.get(finance, project)).containsEntry("sourceHash", legacyHash)
+                .containsEntry("state", "CURRENT").containsEntry("projectCommissionCents", "0");
+
+        insertCommissionPayroll(1, "{\"commissions\":[{\"projectId\":\"" + project
+                + "\",\"amountCents\":\"5000\",\"basis\":\"新增项目提成\"}]}");
+        assertThat(accounting.get(finance, project)).containsEntry("state", "STALE")
+                .containsEntry("projectCommissionCents", "5000");
+        assertThat(jdbc.queryForObject("""
+                SELECT source_hash FROM fr_fin_project_accounting WHERE project_id=? AND company_id=? AND version=1
+                """, String.class, project, finance.orgId())).isEqualTo(legacyHash);
+    }
+
+    private void insertCommissionPayroll(int version, String snapshot) {
+        jdbc.update("""
+                INSERT INTO fr_fin_payroll_record(id,company_id,user_id,job_family,month,version,rule_id,snapshot,note,author_user_id,author_post_id)
+                VALUES(?,?,?,'BUSINESS','2026-11',?,NULL,?::jsonb,'人工核算',?,?)
+                """, IdWorker.getId(), finance.orgId(), finance.userId(), version, snapshot, finance.userId(), finance.postId());
+    }
+
+    @Test void latestProjectCommissionChangesContributionProfitAndInvalidatesConfirmation() {
+        var before = accounting.get(finance, project);
+        assertThat(before).containsEntry("projectCommissionCents", "0")
+                .containsEntry("projectContributionProfitCents", "100000")
+                .containsEntry("grossProfitCents", "100000");
+        String v1 = "{\"commissions\":[{\"projectId\":\"" + project + "\",\"amountCents\":\"5000\",\"basis\":\"业务提成\"}]}";
+        String targetLine = "{\"projectId\":\"" + project + "\",\"amountCents\":\"7000\",\"basis\":\"业务提成复核\","
+                + "\"stage\":{\"stageId\":\"771\",\"label\":\"首款\",\"planVersion\":1,\"netCollectedCents\":\"30000\"}}";
+        long other = IdWorker.getId();
+        String otherLine = "{\"projectId\":\"" + other + "\",\"amountCents\":\"2000\",\"basis\":\"另一项目\"}";
+        String v2 = "{\"baseSalaryCents\":\"60000\",\"commissions\":[" + targetLine + "," + otherLine + "]}";
+        jdbc.update("""
+                INSERT INTO fr_fin_payroll_record(id,company_id,user_id,job_family,month,version,rule_id,snapshot,note,author_user_id,author_post_id)
+                VALUES(?,?,?,'BUSINESS','2026-11',1,NULL,?::jsonb,'人工核算 V1',?,?)
+                """, IdWorker.getId(), finance.orgId(), finance.userId(), v1, finance.userId(), finance.postId());
+        jdbc.update("""
+                INSERT INTO fr_fin_payroll_record(id,company_id,user_id,job_family,month,version,rule_id,snapshot,note,author_user_id,author_post_id)
+                VALUES(?,?,?,'BUSINESS','2026-11',2,NULL,?::jsonb,'人工核算 V2',?,?)
+                """, IdWorker.getId(), finance.orgId(), finance.userId(), v2, finance.userId(), finance.postId());
+
+        var latest = accounting.get(finance, project);
+        assertThat(latest).containsEntry("projectCommissionCents", "7000")
+                .containsEntry("projectContributionProfitCents", "93000")
+                .containsEntry("grossProfitCents", "100000")
+                .containsEntry("confirmedCostCents", "0");
+        @SuppressWarnings("unchecked") var commissionLines = (List<Map<String,Object>>) latest.get("projectCommissionLines");
+        assertThat(commissionLines).singleElement().satisfies(line -> {
+            assertThat(line).containsEntry("month", "2026-11")
+                    .containsEntry("version", 2)
+                    .containsEntry("stage", "首款")
+                    .containsEntry("amountCents", "7000")
+                    .containsEntry("basis", "业务提成复核");
+        });
+        assertThat(latest.get("sourceHash")).isNotEqualTo(before.get("sourceHash"));
+
+        // 实际发放工资进入公司现金账，不得再次增加项目直接成本或项目提成。
+        workbench.register(finance, "company-payroll-expense", entry("company", "expense", 7000, "COMPANY"));
+        var afterPayrollPayment = accounting.get(finance, project);
+        assertThat(afterPayrollPayment).containsEntry("confirmedCostCents", "0")
+                .containsEntry("projectCommissionCents", "7000")
+                .containsEntry("projectContributionProfitCents", "93000");
+
+        var confirmed = accounting.confirm(finance, project, "commission-confirm-v1", command(afterPayrollPayment));
+        assertThat(accounting.get(finance, project)).containsEntry("state", "CURRENT");
+        // Revisions of base salary, a different project, and payroll line order are not changes to this project.
+        insertCommissionPayroll(3, "{\"baseSalaryCents\":\"61000\",\"commissions\":["
+                + otherLine.replace("2000","2500") + "," + targetLine + "]}");
+        var unrelatedRevision = accounting.get(finance, project);
+        assertThat(unrelatedRevision).containsEntry("state", "CURRENT")
+                .containsEntry("sourceHash", confirmed.get("sourceHash"));
+        @SuppressWarnings("unchecked") var currentLines = (List<Map<String,Object>>) unrelatedRevision.get("projectCommissionLines");
+        assertThat(currentLines).singleElement().satisfies(line -> assertThat(line).containsEntry("version", 3));
+
+        insertCommissionPayroll(4, "{\"commissions\":[" + targetLine.replace("7000","8000") + "]}");
+        var revised = accounting.get(finance, project);
+        assertThat(revised).containsEntry("state", "STALE")
+                .containsEntry("projectCommissionCents", "8000")
+                .containsEntry("projectContributionProfitCents", "92000")
+                .containsEntry("grossProfitCents", "100000");
+        assertThat(revised.get("sourceHash")).isNotEqualTo(confirmed.get("sourceHash"));
+        assertThat(((Map<?, ?>) confirmed.get("snapshot")).get("projectCommissionCents")).isEqualTo("7000");
+        assertThat(((Map<?, ?>) confirmed.get("snapshot")).get("projectContributionProfitCents")).isEqualTo("93000");
+    }
+
     @Test void payableRowsMatchAccountingAfterOverpaymentAndEmployeeReturn() {
         String scope = "project:" + project;
         long payable = workbench.register(finance, "supplier-payable", entry(scope, "payable", 10000, "COMPANY"));
