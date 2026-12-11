@@ -904,3 +904,81 @@ test('同月资金等总数替换后重读汇总和当前分组，不混接新�
  await page.more();
  assert.equal(new Set(page.data.rows.map(row=>row.id)).size,31);assert.equal(page.data.more,false);
 });
+
+test('月度资金核对已修订原单时，同月项目明细和汇总一起重新读取', async () => {
+  const h = await setup(), reads = [];
+  let revision = 'v1', amount = '9800', version = 1;
+  h.intercept((url, request) => {
+    if (!url.startsWith(ledgerBase + '/cash-')) return false;
+    reads.push({ endpoint: url.split('/').at(-1), data: request.data });
+    const row = { ...cashReceipt(), amountCents: amount, netCashCents: amount, receiptRevisionVersion: version };
+    if (url.endsWith('/cash-overview')) {
+      const data = cashOverview(request.data.period);
+      const facts = monetary(amount, '0', '0', amount, '0', amount);
+      cashSend(request, { ...data, revision, month: facts, groups: [{ ...data.groups[0], ...facts }] });
+    } else if (url.endsWith('/cash-entries')) cashSend(request, { total: 1, list: [row], revision });
+    else cashSend(request, { row, receiptRevisions: [] });
+    return true;
+  });
+  await h.runtime.callWxMethod('navigateTo', { url: '/pages/admin/cash-ledger/index?period=2026-11' });
+  await flush();
+  const page = getCurrentPages().at(-1), ui = await h.runtime.currentPage();
+  await page.showEntries(ledgerGroup);
+  assert.equal(page.data.overview.month[0].value, '¥98.00');
+  assert.equal(page.data.rows[0].amount, '¥98.00');
+  assert.equal(page.data.more, false);
+  const selected = await ui.$('button[bindtap="select"]');
+  await selected.tap();
+  const before = reads.length;
+  revision = 'v2'; amount = '10000'; version = 2;
+  await (await ui.$('button[bindtap="loadRevisions"]')).tap();
+  await flush();
+  assert.deepEqual(reads.slice(before).map(call => call.endpoint), ['cash-record', 'cash-overview', 'cash-entries']);
+  assert.ok(reads.slice(before).every(call => call.data.period === '2026-11'));
+  assert.equal(reads.at(-1).data.groupKey, ledgerGroup);
+  assert.equal(reads.at(-1).data.pageNo, 1);
+  assert.equal(page.data.overview.month[0].value, '¥100.00');
+  assert.equal(page.data.selectedGroup.metrics[0].value, '¥100.00');
+  assert.equal(page.data.rows[0].amount, '¥100.00');
+  assert.equal(page.data.rows[0].revisionVersion, '2');
+  await (await ui.$('button[bindtap="select"]')).tap();
+  const stable = reads.length;
+  await (await ui.$('button[bindtap="loadRevisions"]')).tap();
+  assert.deepEqual(reads.slice(stable).map(call => call.endpoint), ['cash-record']);
+  assert.equal(page.data.recordVerified, true);
+});
+
+test('月度资金连续分版后，页面重试按钮恢复汇总和同组第一页', async () => {
+  const h = await setup(), reads = [];
+  let split = false;
+  h.intercept((url, request) => {
+    if (!url.startsWith(ledgerBase + '/cash-')) return false;
+    const endpoint = url.split('/').at(-1);
+    reads.push({ endpoint, data: request.data });
+    if (endpoint === 'cash-overview') cashSend(request, { ...cashOverview(request.data.period), revision: 'stable' });
+    else cashSend(request, { total: 1, list: [cashReceipt()], revision: split ? 'different' : 'stable' });
+    return true;
+  });
+  await h.runtime.callWxMethod('navigateTo', { url: '/pages/admin/cash-ledger/index?period=2026-11' });
+  await flush();
+  const page = getCurrentPages().at(-1), ui = await h.runtime.currentPage();
+  await page.showEntries(ledgerGroup);
+  split = true;
+  const before = reads.length;
+  await page.reload();
+  assert.deepEqual(reads.slice(before).map(call => call.endpoint), ['cash-overview', 'cash-entries', 'cash-overview', 'cash-entries']);
+  assert.match(page.data.overviewError, /重新加载汇总和明细/);
+  assert.equal(page.data.rowsReady, false);
+  const retry = await ui.$('view.owner-error button');
+  assert.ok(retry);
+  split = false;
+  const recover = reads.length;
+  await retry.tap();
+  await flush();
+  assert.deepEqual(reads.slice(recover).map(call => call.endpoint), ['cash-overview', 'cash-entries']);
+  assert.equal(reads.at(-1).data.groupKey, ledgerGroup);
+  assert.equal(reads.at(-1).data.pageNo, 1);
+  assert.equal(page.data.overviewError, '');
+  assert.equal(page.data.rowsReady, true);
+  assert.equal(page.data.rows[0].id, ledgerReceipt);
+});

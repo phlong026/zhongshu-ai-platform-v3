@@ -44,7 +44,7 @@
           </view>
         </block>
       </view>
-      <view wx:if="{{overviewError}}" class="owner-error" aria-live="polite"><text>{{overview?'更新失败，以下为上次数据。':'资金汇总暂无法读取。'}}{{overviewError}}</text><button class="owner-link" bindtap="loadOverview">重试汇总</button></view>
+      <view wx:if="{{overviewError}}" class="owner-error" aria-live="polite"><text>{{overview?'更新失败，以下为上次数据。':'资金汇总暂无法读取。'}}{{overviewError}}</text><button class="owner-link" bindtap="retryOverview">重试汇总和明细</button></view>
       <text wx:if="{{overviewError&&lastSuccess}}" class="owner-muted cash-status">汇总最后成功 {{lastSuccess}}（北京时间）</text>
       <view wx:if="{{overview.unassignedCount>0||overview.undated.count>0}}" class="owner-card cash-issues">
         <button wx:if="{{overview.unassignedCount>0}}" class="cash-line" id="cash-unassigned" data-key="unassigned" bindtap="group">
