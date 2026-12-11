@@ -80,13 +80,25 @@ public class FinProjectAccountingService {
           FROM fs f JOIN contract_refund_claims fa ON fa.company_id=f.company_id AND fa.refund_id=f.id
           JOIN contract_receipt_claims a ON a.company_id=f.company_id AND a.receipt_id=f.receipt_id
           JOIN chosen p ON a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)
+        ), project_cost_rows AS (
+          SELECT sc.id,
+            COALESCE(NULLIF(e.purpose,''),NULLIF(sc.category,''),'其他') AS category,
+            CASE WHEN e.amount_cents IS NULL THEN sc.amount_cents
+                 ELSE sc.amount_cents - q.total_cents + e.amount_cents END AS amount_cents
+          FROM scoped_costs sc
+          JOIN qs q ON q.id=sc.id
+          LEFT JOIN LATERAL (
+            SELECT x.amount_cents,x.purpose FROM engineering_expenses x
+            WHERE x.company_id=q.company_id AND x.payable_id=q.id AND x.status='REGISTERED'
+            ORDER BY x.id LIMIT 1
+          ) e ON true
+          UNION ALL SELECT NULL::bigint,'分入费用',amount_cents FROM project_allocations
+          UNION ALL SELECT e.id,COALESCE(NULLIF(e.purpose,''),'其他'),e.amount_cents
+            FROM engineering_expenses e WHERE e.status='REGISTERED' AND e.payable_id IS NULL
+        ), project_confirmed_cost AS (
+          SELECT COALESCE(sum(amount_cents),0) AS cents FROM project_cost_rows
         ), cost_categories AS (
-          SELECT category,sum(amount_cents) AS amount FROM (
-            SELECT COALESCE(NULLIF(category,''),'其他') AS category,amount_cents FROM scoped_costs
-            UNION ALL SELECT '分入费用',amount_cents FROM project_allocations
-            UNION ALL SELECT COALESCE(NULLIF(purpose,''),'其他'),amount_cents
-            FROM engineering_expenses WHERE status='REGISTERED' AND payable_id IS NULL
-          ) costs GROUP BY category
+          SELECT category,sum(amount_cents) AS amount FROM project_cost_rows GROUP BY category
         )
         """;
 
