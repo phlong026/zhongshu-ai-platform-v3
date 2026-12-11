@@ -1563,6 +1563,14 @@
       }
     },
     {
+      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261211.1654__sale_collection_declaration_active_uniqueness.sql",
+      "location": "franchise",
+      "version": "20261211.1654",
+      "source_sha256": "eb503f38996a88e1700a8b49e8c1eed0b522ed454d95738d21fabd2de586409f",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "platform/platform-command/src/main/resources/db/migration/pf/V20261022.701__pf_command_event.sql",
       "location": "pf",
       "version": "20261022.701",
@@ -3333,7 +3341,8 @@
       "strategy": "filtered-copy",
       "selector": "company_id 及 stage_id 对分期；申请人、凭证和已核实 receipt_id 对原单，保留申报状态。",
       "source_migrations": [
-        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261117.944__sale_finance_confirmation.sql"
+        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261117.944__sale_finance_confirmation.sql",
+        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261211.1654__sale_collection_declaration_active_uniqueness.sql"
       ],
       "runtime_verified": false
     },
@@ -5800,6 +5809,19 @@
         ],
         "limitations": "已有项目账本授权时拒绝删除授权配置列。",
         "execution_verified": true
+      },
+      {
+        "version": "20261211.1654",
+        "source_migration": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261211.1654__sale_collection_declaration_active_uniqueness.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-sales/src/main/resources/db/migration-undo/franchise/V20261211.1654__undo_sale_collection_declaration_active_uniqueness.sql",
+            "source_sha256": "28f8e4893daab7c43f0bd1b15338fe6493546effea737c4ac0cda9ed30313369"
+          }
+        ],
+        "limitations": "撤销仅移除活动收款申报的凭据与流水唯一索引，不修改申报或资金事实；降级前应停用新申报入口并核对重复原单。",
+        "execution_verified": false
       }
     ]
   },
