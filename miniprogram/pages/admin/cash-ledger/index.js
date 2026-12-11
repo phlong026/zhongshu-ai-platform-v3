@@ -198,6 +198,7 @@ Page({
     return this.loadEntries();
   },
   more() { return this.loadEntries(true); },
+  retryOverview() { return this.reload(); },
   retryRows() { return this.loadEntries(this.failedAppend); },
   select(event) {
     if (!this.active()) return;
@@ -220,7 +221,13 @@ Page({
       const current = model.entry(result.row, this.data.period, auth.currentApiPost().roleCode);
       const index = this.data.rows.findIndex(item => item.key === row.key);
       if (index < 0) return this.setData({ revisionLoading: false });
-      this.setData({ [`rows[${index}]`]: current, selected: current, revisions, revisionLoading: false, recordVerified: true });
+      // The original record is a separate read; it cannot update a row in an older monthly snapshot.
+      if (JSON.stringify(current) !== JSON.stringify(this.data.rows[index])) {
+        this.recordRequest = this.pendingRequest = null;
+        this.setData({ ...emptyEntries, overview: null, selectedGroup: null, pendingEntry: null, pendingError: false });
+        return this.reload();
+      }
+      this.setData({ selected: current, revisions, revisionLoading: false, recordVerified: true });
     } catch (error) {
       if (!this.current('recordRequest', request)) return;
       if (denied(error)) return this.clear('当前岗位无法查看同月原单');
