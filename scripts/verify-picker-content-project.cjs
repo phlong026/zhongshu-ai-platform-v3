@@ -64,6 +64,12 @@ assert.strictEqual(format.index(['现代简约', '新中式'], '新中式'), 1);
 assert.strictEqual(format.index(['现代简约', '新中式'], '已下线风格'), 0);
 
 const recordWxml = read('miniprogram/pages/build/record/index.wxml');
+const collectionFieldsTemplate = [...recordWxml.matchAll(/<template\b(?:[^>"']|"[^"]*"|'[^']*')*\/?>/g)]
+  .map(match => match[0])
+  .find(tag => tag.includes('is="record-fields"') && tag.includes("view==='collection'&&actions.length"));
+assert(collectionFieldsTemplate, '工程收款表单必须使用实际的 record-fields 模板');
+assert(collectionFieldsTemplate.includes('collectionMethodIndex:collectionMethodIndex'),
+  '工程收款表单必须将当前收款方式索引传入模板，而不是仅在其他模板中绑定');
 const recordFieldsWxml = read('miniprogram/pages/build/record/record-fields.wxml');
 for (const value of ['delayOwnerIndex', 'supplyIndex', 'qualityIndex', 'purposeIndex', 'managerTransferIndex']) {
   const binding = `value="{{${value}}}"`;
