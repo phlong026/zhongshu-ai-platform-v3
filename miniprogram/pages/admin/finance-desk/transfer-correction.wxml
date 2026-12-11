@@ -1,0 +1,32 @@
+<block wx:if="{{journeyResult.detail.correctionVersion!==undefined}}">
+ <view wx:for="{{journeyResult.detail.corrections}}" wx:key="id" class="journey-field">
+  <text class="journey-source-name">整笔转账更正 · {{item.label}}</text>
+  <view class="book-info-row"><text>更正前</text><view><text>{{item.original.businessDate}} · ¥{{item.original.amount}}</text><text class="book-transaction-meta">{{item.original.fromAccount}} → {{item.original.toAccount}}</text></view></view>
+  <view class="book-info-row"><text>更正后</text><view><text>{{item.proposed.businessDate}} · ¥{{item.proposed.amount}}</text><text class="book-transaction-meta">{{item.proposed.fromAccount}} → {{item.proposed.toAccount}}</text></view></view>
+  <text class="journey-note">{{item.reason}}</text>
+  <text wx:if="{{item.reviewReason}}" class="journey-note">复核意见 · {{item.reviewReason}}</text>
+  <button class="fin-text" data-id="{{item.evidenceFileId}}" bindtap="openChangeEvidence">查看银行依据</button>
+ </view>
+ <block wx:if="{{journeyResult.correctionForm}}">
+  <view class="journey-field"><text class="journey-label">实际转账日</text><picker mode="date" value="{{journeyResult.correctionForm.businessDate}}" data-field="businessDate" bindchange="editTransferCorrection" disabled="{{journeyResult.loading||journeyResult.correctionRequest}}"><view class="journey-input zs-select-trigger">{{journeyResult.correctionForm.businessDate}}</view></picker></view>
+  <view class="journey-field"><text class="journey-label">转账金额（元）</text><input class="journey-input" type="digit" data-field="amount" value="{{journeyResult.correctionForm.amount}}" bindinput="editTransferCorrection" disabled="{{journeyResult.loading||journeyResult.correctionRequest}}"/></view>
+  <view class="journey-field"><text class="journey-label">转出账户</text><input class="journey-input" data-field="fromAccount" value="{{journeyResult.correctionForm.fromAccount}}" maxlength="100" bindinput="editTransferCorrection" disabled="{{journeyResult.loading||journeyResult.correctionRequest}}"/></view>
+  <view class="journey-field"><text class="journey-label">转入账户</text><input class="journey-input" data-field="toAccount" value="{{journeyResult.correctionForm.toAccount}}" maxlength="100" bindinput="editTransferCorrection" disabled="{{journeyResult.loading||journeyResult.correctionRequest}}"/></view>
+  <view class="journey-field"><text class="journey-label">更正依据</text><input class="journey-input" data-field="reason" value="{{journeyResult.correctionForm.reason}}" maxlength="300" placeholder="填写与原银行流水的差异" bindinput="editTransferCorrection" disabled="{{journeyResult.loading||journeyResult.correctionRequest}}"/></view>
+  <button class="fin-outline" bindtap="chooseTransferEvidence" disabled="{{journeyResult.loading||journeyResult.correctionRequest}}">{{journeyResult.correctionForm.evidence.name||'上传银行凭据（必填）'}}</button>
+  <text class="journey-note">复核通过后，转出和转入同步更正，原流水号继续关联这笔转账。</text>
+  <button class="fin-primary" data-action="propose" bindtap="saveTransferCorrection" disabled="{{journeyResult.loading}}" loading="{{journeyResult.loading}}">{{journeyResult.correctionRequest?'核对本次提报':'提交复核'}}</button>
+  <button class="fin-text" bindtap="closeTransferCorrection" disabled="{{journeyResult.loading||journeyResult.correctionRequest}}">取消更正</button>
+ </block>
+ <block wx:elif="{{journeyResult.detail.canReview}}">
+  <view class="journey-field"><text class="journey-label">复核意见</text><input class="journey-input" data-field="reviewReason" value="{{journeyResult.reviewReason}}" maxlength="300" bindinput="editTransferCorrection" disabled="{{journeyResult.loading||journeyResult.correctionRequest}}"/></view>
+  <button wx:if="{{journeyResult.correctionRequest}}" class="fin-primary" bindtap="saveTransferCorrection" disabled="{{journeyResult.loading}}" loading="{{journeyResult.loading}}">核对本次复核</button>
+  <view wx:else class="journey-two-actions">
+   <button class="fin-outline" data-action="reject" bindtap="saveTransferCorrection" disabled="{{journeyResult.loading}}">驳回</button>
+   <button class="fin-primary" data-action="approve" bindtap="saveTransferCorrection" disabled="{{journeyResult.loading}}">确认成对更正</button>
+  </view>
+ </block>
+ <button wx:elif="{{journeyResult.detail.canPropose}}" class="fin-outline" bindtap="openTransferCorrection" disabled="{{journeyResult.loading||journeyResult.reversalKey}}">更正整笔转账</button>
+ <text wx:if="{{journeyResult.detail.returned}}" class="journey-note">已有银行回转 · 可继续登记 ¥{{journeyResult.detail.returnableAmount}}</text>
+ <button wx:if="{{journeyResult.detail.canBankReturn&&!journeyResult.correctionForm}}" class="fin-outline" bindtap="openTransferBankReturn" disabled="{{journeyResult.loading||journeyResult.reversalKey}}">登记银行实际回转</button>
+</block>

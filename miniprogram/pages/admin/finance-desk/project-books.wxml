@@ -111,6 +111,7 @@
      <block wx:if="{{bookScope==='company'&&bookResult.ledgerBusinessVersion===1}}">
       <view class="ledger-line"><input aria-label="往来单号" placeholder="输入往来单号查原单" type="number" maxlength="19" value="{{ledgerFundLookup}}" bindinput="editFundLookup"/><button class="fin-text" bindtap="findFundMovement">查原单</button></view>
       <text wx:if="{{ledgerFundLookupError}}" class="journey-error">{{ledgerFundLookupError}}</text>
+      <button wx:for="{{ledgerFundPending}}" wx:key="id" class="ledger-line" data-id="{{item.id}}" bindtap="findFundMovement"><view><text>转账更正待复核 · ¥{{item.amount}}</text><text class="book-transaction-meta">{{item.businessDate}} · {{item.fromAccount}} → {{item.toAccount}}</text></view><text>查看 ›</text></button>
       <button wx:for="{{ledgerFundHistory}}" wx:key="id" class="ledger-line" data-id="{{item.id}}" bindtap="findFundMovement"><text>{{item.date}} · {{item.label}} · ¥{{item.amount}}{{item.voided?' · 已撤销':''}}</text><text>查看原单 ›</text></button>
       <text wx:if="{{ledgerFundTruncated}}" class="ledger-support">当前显示本月最近 500 笔，可按往来单号回查。</text>
      </block>

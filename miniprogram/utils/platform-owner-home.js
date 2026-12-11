@@ -39,7 +39,7 @@ function operatingBusiness(operating, period) {
     { key: 'paid', label: '本月实付', value: current ? moneyText(current.paidCents) : dash, note: '已核实付款及退款净额' },
     { key: 'net', label: '本月净流入', value: current ? moneyText(current.netCents) : dash, note: '实收减实付' },
     { key: 'receivable', label: '待收余额', value: available ? moneyText(totals.receivableCents) : dash, note: '工程收款约定未收' },
-    { key: 'payable', label: '待付余额', value: available ? moneyText(totals.payableOutstandingCents) : dash, note: '应付扣除有效付款' },
+    { key: 'payable', label: '待付余额', value: available ? moneyText(totals.payableOutstandingCents) : dash, note: totals?.payableHistoryUnverifiedCount ? '已核余额 · ' + totals.payableHistoryUnverifiedCount + ' 笔历史口径待核' : '应付扣除有效付款' },
     { key: 'collection-rate', label: '累计回款率', value: available ? ratioText(totals.collectionRate) : dash, note: '实收占收款约定' },
     { key: 'coverage', label: '资金覆盖', value: available && totals.coverage != null ? Number(totals.coverage).toLocaleString('en-US', { maximumFractionDigits: 2 }) + '倍' : dash, note: '近 6 月净流入 / 待付' }
   ];

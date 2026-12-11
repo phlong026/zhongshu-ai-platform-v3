@@ -203,7 +203,7 @@ function metricCards(operating, period) {
   return [
     { key: 'net', label: '所选月公司净现金', value: centsText(current.netCents), sub: '实际收付和退款' },
     { key: 'receivable', label: '期末待收余额', value: centsText(totals.receivableCents), sub: '合同及旧工程约定未收' },
-    { key: 'payable', label: '期末应付余额', value: centsText(totals.payableOutstandingCents), sub: '未付应付' },
+    { key: 'payable', label: '期末应付余额', value: centsText(totals.payableOutstandingCents), sub: totals.payableHistoryUnverifiedCount ? '已核余额 · ' + totals.payableHistoryUnverifiedCount + ' 笔历史口径待核' : '未付应付' },
     { key: 'collection', label: '期末合同回款率', value: percentText(totals.collectionRate), sub: '期次净实收 ÷ 期次约定总额' },
     { key: 'coverage', label: '资金覆盖', value: ratioText(totals.coverage), sub: '近6月净流入 ÷ 未付应付' },
     { key: 'net6', label: '近 6 月净流入', value: centsText(totals.net6MonthsCents), sub: '趋势合计' }

@@ -51,9 +51,32 @@
    <text class="fin-muted">仅显示当前合同归属可用的未分配手工收款；标记“未关联客户”的收款请先核对原始凭证。</text>
   </block>
   <block wx:if="{{wbForm.type==='contractchange'}}"><button class="fin-outline" data-id="{{wbForm.contractId}}" bindtap="openContractChange" disabled="{{wbBusy||paymentPending}}">打开付款计划</button></block>
-  <block wx:if="{{wbForm.type==='payablechange'}}"><view class="fin-form-row"><text>调整后的结算总额（元）</text><input cursor-spacing="24" class="fin-input" type="digit" data-field="amount" value="{{wbForm.amount}}" bindinput="wbInput" disabled="{{wbBusy||paymentPending}}"/></view><picker mode="date" value="{{wbForm.dueDate}}" data-field="dueDate" bindchange="wbInput" disabled="{{wbBusy||paymentPending}}"><view class="fin-input zs-select-trigger">{{wbForm.dueDate||'约定付款日（选填）'}}</view></picker></block>
+  <block wx:if="{{wbForm.type==='payablechange'}}">
+   <text wx:if="{{wbForm.termsLoading}}" class="fin-muted">正在核对应付原单…</text>
+   <button wx:elif="{{!wbForm.terms}}" class="fin-text" bindtap="loadPayableTerms">重新加载原单</button>
+   <block wx:else>
+    <view class="fin-form-row"><text>原单发生日</text><text>{{wbForm.terms.originalDate}}</text></view>
+    <text wx:if="{{wbForm.terms.historyUnverified}}" class="journey-note">历史口径待核，早期金额或账期缺少原始记录。</text>
+    <view wx:if="{{wbForm.terms.canCorrect}}" class="journey-two-actions">
+     <button class="{{wbForm.changeKind==='ADJUST'?'fin-primary':'fin-outline'}}" data-kind="ADJUST" bindtap="choosePayableChange" disabled="{{wbBusy}}">后续业务调整</button>
+     <button class="{{wbForm.changeKind==='CORRECT'?'fin-primary':'fin-outline'}}" data-kind="CORRECT" bindtap="choosePayableChange" disabled="{{wbBusy}}">更正原单</button>
+    </view>
+    <view wx:if="{{wbForm.changeKind==='ADJUST'}}" class="fin-form-row zs-select-row">
+     <text>生效日</text><picker mode="date" value="{{wbForm.effectiveDate}}" start="{{wbForm.terms.originalDate}}" data-field="effectiveDate" bindchange="wbInput" disabled="{{wbBusy||paymentPending}}"><view class="fin-input zs-select-trigger">{{wbForm.effectiveDate}}</view></picker>
+    </view>
+    <text wx:else class="journey-note">按原发生日更正实时口径。已确认快照保留，可在经营简报另存新版本。</text>
+    <view class="fin-form-row"><text>调整后的结算总额（元）</text><input cursor-spacing="24" class="fin-input" type="digit" data-field="amount" value="{{wbForm.amount}}" bindinput="wbInput" disabled="{{wbBusy||paymentPending}}"/></view>
+    <view class="fin-form-row zs-select-row"><text>约定付款日</text><picker mode="date" value="{{wbForm.dueDate}}" data-field="dueDate" bindchange="wbInput" disabled="{{wbBusy||paymentPending}}"><view class="fin-input zs-select-trigger">{{wbForm.dueDate||'选择日期（选填）'}}</view></picker><button wx:if="{{wbForm.dueDate}}" class="fin-text" data-field="dueDate" bindtap="clearPayableDueDate" disabled="{{wbBusy}}">清除</button></view>
+    <view class="fin-form-row"><text>调整或更正依据</text><input cursor-spacing="24" class="fin-input" data-field="reason" value="{{wbForm.reason}}" maxlength="300" bindinput="wbInput" disabled="{{wbBusy||paymentPending}}"/></view>
+    <button class="fin-outline" bindtap="wbVoucher" disabled="{{wbBusy||paymentPending}}">{{wbForm.voucherName||(wbForm.changeKind==='CORRECT'?'上传原始依据（必填）':'添加依据（选填）')}}</button>
+    <view wx:for="{{wbForm.terms.history}}" wx:key="version" class="fin-form-row">
+     <view><text>{{item.effectiveDate}} · {{item.label}} · ¥{{item.amount}}</text><text class="book-transaction-meta">约定付款日 {{item.dueDate||'未约定'}}{{item.reason?' · '+item.reason:''}}</text></view>
+     <button wx:if="{{item.evidenceFileId}}" class="fin-text" bindtap="openChangeEvidence" data-id="{{item.evidenceFileId}}">查看依据</button>
+    </view>
+   </block>
+  </block>
   <view wx:if="{{wbForm.type==='assignbook'}}" class="fin-form-row"><text>当前归属</text><text class="fin-muted">{{wbForm.originalScopeLabel}}</text></view>
-  <view wx:if="{{wbForm.type==='contractchange'||wbForm.type==='payablechange'||wbForm.type==='assignbook'||wbForm.type==='supplement'}}" class="fin-form-row"><text>{{wbForm.type==='supplement'?'补充说明':wbForm.type==='assignbook'?(wbForm.isCorrection?'更正依据':'归属说明'):'变更依据'}}</text><input cursor-spacing="24" class="fin-input" data-field="reason" value="{{wbForm.reason}}" bindinput="wbInput" disabled="{{wbBusy||paymentPending}}"/></view>
+  <view wx:if="{{wbForm.type==='contractchange'||wbForm.type==='assignbook'||wbForm.type==='supplement'}}" class="fin-form-row"><text>{{wbForm.type==='supplement'?'补充说明':wbForm.type==='assignbook'?(wbForm.isCorrection?'更正依据':'归属说明'):'变更依据'}}</text><input cursor-spacing="24" class="fin-input" data-field="reason" value="{{wbForm.reason}}" bindinput="wbInput" disabled="{{wbBusy||paymentPending}}"/></view>
   <block wx:if="{{wbForm.type==='linkbook'}}">
    <view class="fin-form-row zs-select-row"><text>原工程</text><picker range="{{wbForm.projectChoices}}" range-key="name" value="{{fp.index(wbForm.projectChoices,wbForm.scope,'scope')}}" data-field="scope" bindchange="wbPick" disabled="{{wbBusy||wbForm.sourceLoading||wbForm.sourceFailed||paymentPending||!wbForm.projectChoices.length}}"><view class="fin-input zs-select-trigger">{{wbForm.scopeLabel||(wbForm.projectChoices.length?'选择该客户的原工程':'暂无可接续工程')}}</view></picker></view>
    <text wx:if="{{wbForm.customerId&&!wbForm.projectChoices.length}}" class="book-tab-note">暂无可接续工程，请核对客户和工程。</text>
@@ -70,6 +93,6 @@
    <view class="fin-form-row"><text>流水号（选填）</text><input cursor-spacing="24" class="fin-input" data-field="transactionNo" value="{{wbForm.transactionNo}}" bindinput="wbInput" disabled="{{wbBusy||paymentPending}}"/></view>
    <button class="fin-text" bindtap="wbVoucher" disabled="{{wbBusy||paymentPending}}">{{wbForm.voucherName||'添加凭据'}}</button>
   </block>
-  <button wx:if="{{wbForm.type==='supplement'}}" class="fin-text" bindtap="wbVoucher" disabled="{{wbBusy||paymentPending}}">{{wbForm.voucherName||'选择补充凭据'}}</button><template is="expenseReview" data="{{expenseReview,wbBusy,paymentPending}}"/><text wx:if="{{wbError}}" class="fin-error">{{wbError}}</text><button class="fin-primary" bindtap="submitWorkbench" loading="{{wbBusy}}" disabled="{{wbBusy||paymentPending}}">{{expenseReview?'确认登记独立费用':wbForm.type==='payment'||wbForm.type==='expense'?'登记付款':'保存登记'}}</button>
+  <button wx:if="{{wbForm.type==='supplement'}}" class="fin-text" bindtap="wbVoucher" disabled="{{wbBusy||paymentPending}}">{{wbForm.voucherName||'选择补充凭据'}}</button><template is="expenseReview" data="{{expenseReview,wbBusy,paymentPending}}"/><text wx:if="{{wbError}}" class="fin-error">{{wbError}}</text><button class="fin-primary" bindtap="submitWorkbench" loading="{{wbBusy}}" disabled="{{wbBusy||paymentPending||wbForm.type==='payablechange'&&!wbForm.terms}}">{{expenseReview?'确认登记独立费用':wbForm.type==='payment'||wbForm.type==='expense'?'登记付款':'保存登记'}}</button>
  </view>
 </template>

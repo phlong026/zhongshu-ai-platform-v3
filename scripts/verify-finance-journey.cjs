@@ -893,6 +893,155 @@ test('按原单查资金往来，负责人撤销丢回执复用原原因和键',
   assert.deepEqual([page.data.journeyResult.detail.paymentId,page.data.journeyResult.detail.receiptId],['7','8']);
 });
 
+test('应付记录分别提交生效日和原凭据，两种操作沿用原应付版本', async () => {
+  const h = harness('2026-12-11'), id = '9223372036854775805', writes = [];
+  const terms = { originalDate: '2026-11-24', dueDate: '2026-11-25', totalCents: 100000, version: 3,
+    canCorrect: true, history: [] };
+  h.http.get = async url => { assert.match(url, new RegExp('/payables/' + id + '/terms$')); return terms; };
+  h.http.post = async (url, body, headers) => { writes.push({ url, body, headers }); return true; };
+  h.page.loadWorkbench = () => {};
+  h.page.loadBookLedger = () => {};
+  await h.page.openPayableAdjustment(event('', { id }));
+  assert.equal(h.page.data.wbForm.amount, '1000.00');
+  h.page.setData({ 'wbForm.amount': '1500', 'wbForm.effectiveDate': '2026-12-05',
+    'wbForm.dueDate': '2026-12-15', 'wbForm.reason': '追加结算' });
+  await h.page.submitWorkbench();
+  assert.equal(writes.length, 1);
+  assert.match(writes[0].url, new RegExp('/payables/' + id + '/adjust$'));
+  assert.deepEqual(JSON.parse(JSON.stringify(writes[0].body)), {
+    totalCents: 150000, reason: '追加结算', dueDate: '2026-12-15', kind: 'ADJUST', effectiveDate: '2026-12-05', expectedVersion: 3
+  });
+  await h.page.openPayableAdjustment(event('', { id }));
+  h.page.choosePayableChange(event('', { kind: 'CORRECT' }));
+  h.page.setData({ 'wbForm.reason': '原始单据误录', 'wbForm.amount': '0.00' });
+  await h.page.submitWorkbench();
+  assert.equal(writes.length, 1);
+  h.page.setData({ 'wbForm.voucherFileId': '9223372036854775804' });
+  await h.page.submitWorkbench();
+  assert.deepEqual(JSON.parse(JSON.stringify(writes[1].body)), {
+    totalCents: 0, reason: '原始单据误录', dueDate: '2026-11-25', kind: 'CORRECT',
+    expectedVersion: 3, evidenceFileId: '9223372036854775804'
+  });
+});
+
+test('转账更正丢回执保持原凭据和幂等键，另一负责人看到成对差异才可复核', async t => {
+  const h = harness('2026-12-11'), http = require('../miniprogram/api/http'), auth = require('../miniprogram/api/auth');
+  const id = '9223372036854775805', cid = '9223372036854775804', voucher = '9223372036854775803';
+  const original = { amountCents: 100000, businessDate: '2026-11-24', fromAccount: '账户甲', toAccount: '账户乙' };
+  const proposed = { ...original, amountCents: 150000, businessDate: '2026-12-05', toAccount: '账户丙' };
+  const row = { id, kind: 'TRANSFER', ...original, paymentId: '7', receiptId: '8', correctionVersion: '0', reversalSupported: true };
+  const pending = { ...row, corrections: [{ id: cid, state: 'PENDING', reason: '银行回单', original, proposed, requestedBy: '101', evidenceFileId: voucher }] };
+  let userId = '101', roleCode = 'finance-lead', read = row, count = 0, keys = 0;
+  t.mock.method(auth, 'currentApiPost', () => ({ orgType: 'store', roleCode, userId }));
+  t.mock.method(http, 'sessionGuard', () => () => true);
+  t.mock.method(http, 'get', async () => read);
+  const writes = [];
+  t.mock.method(http, 'post', async (url, body, headers) => {
+    writes.push({ url, body, headers });
+    if (writes.length === 1) throw Error('回执丢失');
+    return writes.length === 2 ? pending : { ...pending, ...proposed, correctionVersion: cid,
+      corrections: [{ ...pending.corrections[0], state: 'APPROVED' }] };
+  });
+  h.api.idemKey = () => 'key-' + ++keys;
+  h.api.uploadVoucher = async () => { count++; return voucher; };
+  h.page.loadBookLedger = () => {};
+  h.page.setData({ bookScope: 'company' });
+  await h.page.findFundMovement(event('', { id }));
+  h.page.openTransferCorrection();
+  h.page.setData({ 'journeyResult.correctionForm.amount': '1500', 'journeyResult.correctionForm.businessDate': proposed.businessDate,
+    'journeyResult.correctionForm.toAccount': proposed.toAccount, 'journeyResult.correctionForm.reason': '银行回单',
+    'journeyResult.correctionForm.evidence': { path: '/bank.pdf', name: '银行回单.pdf' } });
+  await h.page.saveTransferCorrection(event('', { action: 'propose' }));
+  assert.match(h.page.data.journeyResult.error, /结果待确认/);
+  h.page.editTransferCorrection({ ...event('', { field: 'amount' }), detail: { value: '100' } });
+  await h.page.saveTransferCorrection(event('', { action: 'propose' }));
+  assert.deepEqual(writes[0], writes[1]);
+  assert.equal(count, 1);
+  assert.equal(h.page.data.journeyResult.detail.canReview, false);
+  assert.equal(h.page.data.journeyResult.detail.amount, '1,000.00');
+  read = pending; userId = '102';
+  await h.page.findFundMovement(event('', { id }));
+  const detail = h.page.data.journeyResult.detail;
+  assert.equal(detail.canReview, true);
+  assert.equal(detail.pending.proposed.toAccount, '账户丙');
+  assert.equal(detail.pending.original.businessDate, '2026-11-24');
+  h.page.editTransferCorrection({ ...event('', { field: 'reviewReason' }), detail: { value: '双方流水已核' } });
+  await h.page.saveTransferCorrection(event('', { action: 'approve' }));
+  assert.match(writes[2].url, new RegExp('/corrections/' + cid + '/review$'));
+  assert.equal(writes[2].body.approve, true);
+  assert.equal(h.page.data.journeyResult.detail.toAccount, '账户丙');
+  assert.equal(h.page.data.journeyResult.detail.paymentId, '7');
+  assert.equal(h.page.data.journeyResult.detail.receiptId, '8');
+});
+
+test('实际银行回转保留原转账，新流水按相反方向成对登记', async t => {
+  const { page } = harness('2026-12-11');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-11T08:00:00+08:00') });
+  const previousWx = global.wx;
+  global.wx = { ...previousWx, pageScrollTo() {} };
+  t.after(() => { global.wx = previousWx; });
+  const http = require('../miniprogram/api/http'), auth = require('../miniprogram/api/auth');
+  const id = '9223372036854775805';
+  t.mock.method(auth, 'currentApiPost', () => ({ orgType: 'store', roleCode: 'finance', userId: '103' }));
+  t.mock.method(http, 'sessionGuard', () => () => true);
+  t.mock.method(http, 'get', async () => ({ id, kind: 'TRANSFER', businessDate: '2026-12-05',
+    fromAccount: '账户甲', toAccount: '账户丙', amountCents: 150000, correctionVersion: '0', returnableCents: 100000 }));
+  page.setData({ bookScope: 'company' });
+  await page.findFundMovement(event('', { id }));
+  assert.equal(page.data.journeyResult.detail.canPropose, false);
+  assert.equal(page.data.journeyResult.detail.canBankReturn, true);
+  page.openTransferBankReturn();
+  const form = page.data.ledgerFundsForm;
+  assert.equal(form.originId, id);
+  assert.equal(form.fromAccount, '账户丙');
+  assert.equal(form.toAccount, '账户甲');
+  const writes = [];
+  page.dispatchPreparedPayment = async (body, key) => { writes.push({ body, key }); };
+  await page.submitLedgerFund();
+  assert.equal(writes.length, 0);
+  page.setData({ 'ledgerFundsForm.amount': '500', 'ledgerFundsForm.voucherPath': '/returned.pdf',
+    'ledgerFundsForm.voucherName': '回转.pdf', 'ledgerFundsForm.outgoingReference': 'RETURN-NEW' });
+  await page.submitLedgerFund();
+  assert.equal(writes.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(writes[0].body)), { kind: 'TRANSFER', originId: id, amountCents: 50000,
+    date: '2026-12-11', fromAccount: '账户丙', toAccount: '账户甲', outgoingReference: 'RETURN-NEW',
+    incomingReference: '', voucherFileId: 'voucher', note: '' });
+});
+
+if (process.env.LEDGER_RULES_HTTP_FIXTURE) test('固定 PostgreSQL 和 MockMvc 原单响应进入小程序更正入口', async t => {
+  const fixture = JSON.parse(fs.readFileSync(process.env.LEDGER_RULES_HTTP_FIXTURE, 'utf8'));
+  assert.equal(fixture.backendSha, process.env.LEDGER_PAIR_BACKEND_SHA);
+  const h = harness(fixture.today);
+  h.http.get = async () => fixture.terms;
+  await h.page.openPayableAdjustment(event('', { id: fixture.payableId }));
+  assert.equal(h.page.data.wbForm.terms.version, 2);
+  assert.deepEqual(Array.from(h.page.data.wbForm.terms.history, row => row.kind), ['CORRECT', 'ADJUST', 'ORIGINAL']);
+  assert.equal(h.page.data.wbForm.amount, '1500.00');
+
+  const http = require('../miniprogram/api/http'), auth = require('../miniprogram/api/auth');
+  const old = fixture.proposed, current = fixture.transfer, id = current.id;
+  let read = old;
+  t.mock.method(auth, 'currentApiPost', () => ({ orgType: 'store', roleCode: 'finance-lead', userId: fixture.reviewer }));
+  t.mock.method(http, 'sessionGuard', () => () => true);
+  t.mock.method(http, 'get', async url => { assert.ok(url.endsWith('/' + id)); return read; });
+  h.page.setData({ bookScope: 'company' });
+  await h.page.findFundMovement(event('', { id }));
+  let detail = h.page.data.journeyResult.detail;
+  assert.equal(detail.canReview, true);
+  assert.equal(detail.pending.original.amountCents, 100000);
+  assert.equal(detail.pending.proposed.amountCents, 150000);
+  assert.notEqual(detail.pending.original.businessDate.slice(0, 7), detail.pending.proposed.businessDate.slice(0, 7));
+  read = current;
+  await h.page.findFundMovement(event('', { id }));
+  detail = h.page.data.journeyResult.detail;
+  assert.equal(detail.pending, undefined);
+  assert.equal(detail.amountCents, 150000);
+  assert.equal(detail.returnableCents, 100000);
+  assert.equal(detail.canBankReturn, true);
+  assert.deepEqual([detail.receiptId, detail.paymentId, detail.outgoingReference, detail.incomingReference],
+    [old.receiptId, old.paymentId, old.outgoingReference, old.incomingReference]);
+});
+
 test('公司账月份筛选以账本原单计算并标示不完整金额', () => {
   const { monthPatch } = require('../miniprogram/pages/admin/finance-desk/ledger-ui');
   const rows = [
