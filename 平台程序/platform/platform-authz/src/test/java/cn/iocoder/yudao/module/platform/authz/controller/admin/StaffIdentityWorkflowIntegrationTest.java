@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.platform.authz.controller.admin;
 import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.security.core.LoginUser;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.platform.authz.FakeSystemDirectoryForOnboard;
 import cn.iocoder.yudao.module.platform.authz.RequestCurrentPost;
 import cn.iocoder.yudao.module.platform.authz.enums.PlatformAuthzErrorCodes;
@@ -111,6 +112,8 @@ class StaffIdentityWorkflowIntegrationTest extends PlatformPgIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        // Standalone MockMvc does not install the production tenant filter.
+        TenantContextHolder.setTenantId(1L);
         jdbc.update("INSERT INTO pf_org_type(code, domain, name) VALUES (?,?,?) ON CONFLICT DO NOTHING",
                 ORG_TYPE, "workflow-test", "流程测试门店");
         jdbc.update("INSERT INTO pf_post_template(role_code, domain, org_types, line, lead, inherits_role_code) VALUES "
@@ -143,6 +146,7 @@ class StaffIdentityWorkflowIntegrationTest extends PlatformPgIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        TenantContextHolder.clear();
         SecurityContextHolder.clearContext();
     }
 
