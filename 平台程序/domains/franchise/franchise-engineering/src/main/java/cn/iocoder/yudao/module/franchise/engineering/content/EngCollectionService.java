@@ -82,9 +82,14 @@ public class EngCollectionService {
     }
 
     public record CollectCommand(String stage, BigDecimal amount, String transactionNo,
-                                 LocalDate occurredAt, Long fileAssetId, Long stageId, Long planVersion) {
+                                 LocalDate occurredAt, Long fileAssetId, Long stageId, Long planVersion,
+                                 String method) {
+        public CollectCommand(String stage,BigDecimal amount,String transactionNo,LocalDate occurredAt,
+                              Long fileAssetId,Long stageId,Long planVersion) {
+            this(stage,amount,transactionNo,occurredAt,fileAssetId,stageId,planVersion,"bank");
+        }
         public CollectCommand(String stage,BigDecimal amount,String transactionNo,LocalDate occurredAt,Long fileAssetId) {
-            this(stage,amount,transactionNo,occurredAt,fileAssetId,null,null);
+            this(stage,amount,transactionNo,occurredAt,fileAssetId,null,null,"bank");
         }
     }
 
@@ -203,7 +208,7 @@ public class EngCollectionService {
                 SELECT d.id::text AS id,COALESCE(current_stage.stage,s.stage) AS stage,
                     COALESCE(r.amount_cents,d.amount_cents) AS "amountCents",
                     COALESCE(r.received_date,d.received_date)::text AS "receivedDate",
-                    d.transaction_no AS "transactionNo",d.status,d.return_reason AS "returnReason",d.receipt_id::text AS "receiptId",
+                    d.transaction_no AS "transactionNo",d.method AS method,d.status,d.return_reason AS "returnReason",d.receipt_id::text AS "receiptId",
                     s.stage AS "originalStage",d.amount_cents AS "originalAmountCents",d.received_date::text AS "originalReceivedDate"
                 FROM fr_sale_collection_declaration d JOIN fr_sale_payment_stage s ON s.id=d.stage_id AND s.company_id=d.company_id
                 LEFT JOIN fr_fin_receipt r ON r.id=d.receipt_id AND r.company_id=d.company_id
@@ -225,7 +230,8 @@ public class EngCollectionService {
         return jdbcTemplate.query("""
                 SELECT c.*,COALESCE(s.stage,c.stage) AS current_stage,
                     COALESCE(r.amount_cents,c.amount_cents) AS current_amount_cents,
-                    COALESCE(r.received_date,c.occurred_at) AS current_date
+                    COALESCE(r.received_date,c.occurred_at) AS current_date,
+                    r.method AS current_method
                 FROM fr_eng_collection c
                 LEFT JOIN fr_fin_receipt r ON r.id=c.receipt_id AND r.company_id=c.company_id
                 LEFT JOIN fr_sale_stage_receipt sr ON sr.receipt_id=r.id AND sr.company_id=c.company_id
@@ -242,6 +248,7 @@ public class EngCollectionService {
             row.put("registrarUserId", rs.getLong("registrar_user_id"));
             if (full) {
                 row.put("transactionNo", rs.getString("transaction_no"));
+                row.put("method", rs.getString("current_method"));
                 row.put("amountCents", rs.getLong("current_amount_cents"));
                 row.put("fileAssetId", rs.getObject("file_asset_id", Long.class));
                 row.put("receiptId", rs.getObject("receipt_id", Long.class));
@@ -276,9 +283,17 @@ public class EngCollectionService {
             stage = stageRaw;
         } else throw exception(ENGINEERING_INPUT_INVALID,"收款节点不合法，请刷新合同付款计划");
 
+        String method = StrUtil.blankToDefault(cmd.method(), "bank").trim();
+        if (!java.util.Set.of("bank", "cash", "other").contains(method)) {
+            throw exception(ENGINEERING_INPUT_INVALID, "请选择有效的收款方式");
+        }
         String transactionNo = StrUtil.trim(cmd.transactionNo());
-        if (StrUtil.isBlank(transactionNo) || cmd.fileAssetId() == null) {
-            throw exception(ENGINEERING_INPUT_INVALID, "请填写收款流水并留存凭据");
+        if (StrUtil.isBlank(transactionNo)) transactionNo = null;
+        if ("bank".equals(method) && transactionNo == null) {
+            throw exception(ENGINEERING_INPUT_INVALID, "银行转账请填写银行流水号");
+        }
+        if (cmd.fileAssetId() == null) {
+            throw exception(ENGINEERING_INPUT_INVALID, "请上传本笔实际到账凭据");
         }
         LocalDate date = resolveCollectionDate(cmd.occurredAt(), Clock.systemUTC());
         long amount = EngGuard.requirePositiveCents(cmd.amount());
@@ -293,6 +308,7 @@ public class EngCollectionService {
         payload.put("stage", stage);
         payload.put("amountCents", amount);
         payload.put("transactionNo", transactionNo);
+        payload.put("method", method);
         // A missing date is part of the original request; the server's default day is not.
         payload.put("occurredAt", cmd.occurredAt() == null ? null : date.toString());
         payload.put("fileAssetId", cmd.fileAssetId());
@@ -395,7 +411,7 @@ public class EngCollectionService {
                 && amount<=b.expectedCents()-b.collectedCents())) throw exception(ENGINEERING_INPUT_INVALID,"本次登记超过该期余款，请刷新核对");
         var unified = unifiedStages.collectStage(post, contractId, stage,
                 new cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.CollectInput(
-                        amount, "bank", transactionNo, date, cmd.fileAssetId(),declaration?idempotencyKey:null));
+                        amount, method, transactionNo, date, cmd.fileAssetId(),declaration?idempotencyKey:null));
         if (declaration) {
             if (!"PENDING_CONFIRMATION".equals(unified.stageStatus()) || unified.declarationId()==null)
                 throw new IllegalStateException("工程收款申报未返回待核实原单");

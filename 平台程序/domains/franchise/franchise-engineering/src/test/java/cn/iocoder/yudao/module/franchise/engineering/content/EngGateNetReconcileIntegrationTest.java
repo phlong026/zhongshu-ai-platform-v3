@@ -364,6 +364,36 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void cashCollectionsCanBeRegisteredAndDeclaredWithoutBankTransactionNumbers() {
+        LocalDate receivedDate = LocalDate.now().minusDays(1);
+
+        var directCommand = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, new java.math.BigDecimal("100.00"), null, receivedDate, 9002L,
+                null, null, "cash");
+        var direct = as(finance, () -> collectionService.register(finance, projectId, directCommand, idem()));
+        assertThat(jdbc.queryForObject("SELECT transaction_no FROM fr_eng_collection WHERE id=?",
+                String.class, direct.get("collectionId"))).isNull();
+        assertThat(jdbc.queryForObject("SELECT method FROM fr_fin_receipt WHERE id=?",
+                String.class, direct.get("receiptId"))).isEqualTo("cash");
+
+        var declarationCommand = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, new java.math.BigDecimal("200.00"), null, receivedDate, 9003L,
+                null, null, "cash");
+        var declaration = as(engineer, () -> collectionService.register(engineer, projectId, declarationCommand, idem()));
+        long declarationId = ((Number) declaration.get("declarationId")).longValue();
+        assertThat(jdbc.queryForMap("SELECT method,transaction_no FROM fr_sale_collection_declaration WHERE id=?",
+                declarationId)).containsEntry("method", "cash").containsEntry("transaction_no", null);
+
+        var confirmed = as(finance, () -> contracts.confirmDeclaration(finance, declarationId,
+                new SaleContractService.DeclarationConfirmation("现金收款", "cash"), idem()));
+        long receiptId = ((Number) confirmed.get("receiptId")).longValue();
+        assertThat(jdbc.queryForObject("SELECT method FROM fr_fin_receipt WHERE id=?",
+                String.class, receiptId)).isEqualTo("cash");
+        assertThat(as(finance, () -> collectionService.summary(finance, projectId)))
+                .anySatisfy(row -> assertThat(row).containsEntry("confirmedCents", 30000L));
+    }
+
+    @Test
     void collectionRegistrationRejectsSameKeyWhenProjectDateOrEvidenceChanges() {
         String key = idem();
         String transactionNo = txn();

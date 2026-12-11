@@ -52,7 +52,8 @@ public class EngCollectionController {
                                                       @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
         return success(collections.register(post(), id, new EngCollectionService.CollectCommand(
                 str(body.get("stage")), decimal(body.get("amount")), str(body.get("transactionNo")),
-                localDate(body.get("occurredAt")), longOrNull(body.get("fileAssetId")),longOrNull(body.get("stageId")),longOrNull(body.get("planVersion"))), requireIdem(idem)));
+                localDate(body.get("occurredAt")), longOrNull(body.get("fileAssetId")),longOrNull(body.get("stageId")),
+                longOrNull(body.get("planVersion")),str(body.get("method"))), requireIdem(idem)));
     }
 
     @PostMapping("/{id}/dunning")
