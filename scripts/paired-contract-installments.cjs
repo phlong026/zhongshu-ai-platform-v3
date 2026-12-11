@@ -113,7 +113,7 @@ async function scenario() {
     assert.equal(values[1].nodeIndex, 2);
   }
   await engineeringBalance(10000);
-  const payment = { stage, stageId: model.id(first.stageId), planVersion: 1, amount: '150.00', occurredAt: f.today, transactionNo: key('engineering-no'), fileAssetId: f.engineeringProof };
+  const payment = { stage, stageId: model.id(first.stageId), planVersion: 1, amount: '150.00', method: 'bank', occurredAt: f.today, transactionNo: key('engineering-no'), fileAssetId: f.engineeringProof };
   actor = 'secondEngineer';
   await assert.rejects(engineering.register(project, payment, key('unauthorized')));
   actor = 'engineer';
