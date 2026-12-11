@@ -633,7 +633,7 @@ test('工程负责人按期申报部分到账，回执丢失时沿用同一原�
   h.bundle.collections.declarations = [];
   const target = h.bundle.collections.stages[1]; h.page.stage = target.stage; await h.open();
   assert.deepEqual(clone(h.page.data.actions.map(action => action.action)), ['dunning', 'declare']);
-  Object.assign(h.page.data.form, { amount: '5.25', date: '2026-11-25', transaction: '原始流水-07', file: { path: '/orig.pdf' } });
+  Object.assign(h.page.data.form, { method: 'cash', amount: '5.25', date: '2026-11-25', transaction: '', file: { path: '/orig.pdf' } });
   await h.page.perform(tap('declare'));
   assert.equal(h.page.data.paymentUncertain, true);
   h.page.data.form.amount = '0.01';
@@ -641,7 +641,8 @@ test('工程负责人按期申报部分到账，回执丢失时沿用同一原�
   const attempts = h.calls.filter(([kind]) => kind === 'collect');
   assert.equal(attempts.length, 2);
   assert.deepEqual(attempts[0], attempts[1]);
-  assert.equal(attempts[0][2].amount, '5.25'); assert.equal(attempts[0][2].planVersion, target.planVersion);
+  assert.equal(attempts[0][2].amount, '5.25'); assert.equal(attempts[0][2].method, 'cash'); assert.equal(attempts[0][2].transactionNo, null);
+  assert.equal(attempts[0][2].planVersion, target.planVersion);
   assert.equal(attempts[0][2].stageId, target.stageId); assert.ok(attempts[0][2].fileAssetId);
   assert.equal(h.calls.filter(([kind]) => kind === 'upload').length, 1);
   assert.equal(h.page.data.paymentUncertain, false);

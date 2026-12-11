@@ -53,7 +53,7 @@ Page({
    if(draft)draft.fields[key]=e.detail.value;
   }
   if(this.data.view==='prepare'&&this.data.platEng&&!this.data.paymentPlan&&['total','signAfter','baseDone','capDone'].every(k=>String(this.data.form[k]==null?'':this.data.form[k]).trim()!=='')){const err=P.threeStageSumError(this.data.form);if(err)this.setData({error:err.msg});}},
- data:{view:'overview',title:'工程项目',startSaveState:'',startCanRetry:false,siteSaveState:'',siteCanRetry:false,p:null,form:{},fields:[],actions:[],pending:[],waiting:[],plans:[],delayOwnerIndex:0,supplyIndex:0,qualityIndex:0,purposeIndex:0,error:'',busy:false,showPlan:false,expanded:{},inspectionHistoryId:'',planEditorId:'',samplePreview:null,expenseMode:'register',expenseSaveState:'',expenseSaveLabel:'',externalHandoverUrl:'',externalHandoverVersion:0,materialAreaOptions,materialUnits},
+ data:{view:'overview',title:'工程项目',startSaveState:'',startCanRetry:false,siteSaveState:'',siteCanRetry:false,p:null,form:{},fields:[],actions:[],pending:[],waiting:[],plans:[],delayOwnerIndex:0,supplyIndex:0,qualityIndex:0,purposeIndex:0,collectionMethodIndex:0,error:'',busy:false,showPlan:false,expanded:{},inspectionHistoryId:'',planEditorId:'',samplePreview:null,expenseMode:'register',expenseSaveState:'',expenseSaveLabel:'',externalHandoverUrl:'',externalHandoverVersion:0,materialAreaOptions,materialUnits},
  onLoad(o={}){
   this.entry=o;
   this.nodeFocus=o.focus||(o.view==='site'?'record':o.view==='inspection'?'inspection':'');
@@ -632,7 +632,9 @@ Page({
     if(view==='prepare')data.prepareFunds=Payments.prepareFunds(data.paymentPlan,bundle.collections?.stages);
     if(this.data.opening)data.openingFunds=Payments.openingFunds(data.paymentPlan,bundle.collections?.stages,data.installments);
     this.initialized=true;
-    data.collections=(data.collections||[]).map(r=>({...r,canPreviewFile:ledgerRole,url:ledgerRole?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)):''}));
+    data.collections=(data.collections||[]).map(r=>({...r,
+      methodLabel:({bank:'银行转账',cash:'现金',other:'其他'})[r.method]||'',
+      canPreviewFile:ledgerRole,url:ledgerRole?'/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)):''}));
     if(expenseId){
       data.expenseRows=data.expenseRows.filter(row=>row.id===expenseId);
       data.routeNotice=data.expenseRows.length?'工程费用原单 '+expenseId:'原工程费用无法核对，请返回上一页';
@@ -736,6 +738,8 @@ Page({
     data.supplyIndex=Math.max(0,(form.supplyOptions||[]).findIndex(row=>String(row.id)===String(form.supplyId||'')));
     data.qualityIndex=form.quality==='不合格'?1:0;
     data.purposeIndex=Math.max(0,(data.purposes||[]).findIndex(row=>row.code===form.purposeCode));
+    const collectionMethodOptions=(data.fields||[]).find(row=>row.key==='method')?.options||[];
+    data.collectionMethodIndex=Math.max(0,collectionMethodOptions.findIndex(row=>row.value===form.method));
     let title=titles[view];
     if(view==='node'){
       data.nodeScreen=this.nodeFocus==='inspection'?'inspection':['site','record'].includes(this.nodeFocus)?'site':'summary';
@@ -1169,6 +1173,13 @@ Page({
  pickPurpose(e){if(this.__expenseSave)return; // 费用用途枚举 picker（LABOR/TRAVEL/OTHER——Codex R2 P2：code 与显示 label 同步更新）
   const i=Number(e.detail.value),p=(this.data.purposes||[])[i];
   if(p)this.setData({'form.purposeCode':p.code,purposeLabel:p.label,purposeIndex:i});
+ },
+ pickCollectionMethod(e){
+  if(this.data.busy||this.data.view!=='collection')return;
+  const index=Number(e.detail.value);
+  const options=(this.data.fields||[]).find(row=>row.key==='method')?.options||[];
+  const option=options[index];
+  if(option)this.setData({'form.method':option.value,'form.methodLabel':option.label,collectionMethodIndex:index,error:''});
  },
  expensePayable(e){
   if(this.__expenseSave||this.data.busy||this.data.view!=='expenses'||!this.data.expenseFinanceUrl

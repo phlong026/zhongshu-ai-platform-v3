@@ -43,12 +43,19 @@ const pickerTags = scopedWxml.flatMap(filesIn).flatMap(file =>
   [...read(file).matchAll(/<picker\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map(match => ({ file, tag: match[0] }))
 );
 
-assert.strictEqual(pickerTags.length, 47, '项目办理范围内的 picker 数量变化后须重新核对');
+assert.strictEqual(pickerTags.length, 48, '项目办理范围内的 picker 数量变化后须重新核对');
 for (const { file, tag } of pickerTags) {
   if (!/mode="date"/.test(tag)) {
     assert(/\bvalue=/.test(tag), `${file} 的选项 picker 必须绑定真实当前索引：${tag}`);
   }
 }
+const collectionMethodPicker = pickerTags.find(({ tag }) => tag.includes('bindchange="pickCollectionMethod"'));
+assert(collectionMethodPicker, '工程收款必须显式选择银行转账、现金或其他方式');
+assert(collectionMethodPicker.tag.includes('value="{{collectionMethodIndex}}"'), '收款方式 picker 必须绑定当前选择索引');
+const paymentPlanSource = read('miniprogram/pages/build/payment-plan.js');
+assert(paymentPlanSource.includes("{ label: '请选择', value: '' }"), '收款方式不得默认银行转账');
+assert(paymentPlanSource.includes("{ label: '现金', value: 'cash' }"), '收款方式必须支持现金');
+assert(paymentPlanSource.includes("{ label: '其他', value: 'other' }"), '收款方式必须支持其他线下方式');
 
 const workflowWxml = read('miniprogram/pages/workflow/index.wxml');
 assert(workflowWxml.includes('value="{{fmt.index('), '报价参数、需求风格和客户来源须按当前值计算索引');
@@ -57,6 +64,12 @@ assert.strictEqual(format.index(['现代简约', '新中式'], '新中式'), 1);
 assert.strictEqual(format.index(['现代简约', '新中式'], '已下线风格'), 0);
 
 const recordWxml = read('miniprogram/pages/build/record/index.wxml');
+const collectionFieldsTemplate = [...recordWxml.matchAll(/<template\b(?:[^>"']|"[^"]*"|'[^']*')*\/?>/g)]
+  .map(match => match[0])
+  .find(tag => tag.includes('is="record-fields"') && tag.includes("view==='collection'&&actions.length"));
+assert(collectionFieldsTemplate, '工程收款表单必须使用实际的 record-fields 模板');
+assert(collectionFieldsTemplate.includes('collectionMethodIndex:collectionMethodIndex'),
+  '工程收款表单必须将当前收款方式索引传入模板，而不是仅在其他模板中绑定');
 const recordFieldsWxml = read('miniprogram/pages/build/record/record-fields.wxml');
 for (const value of ['delayOwnerIndex', 'supplyIndex', 'qualityIndex', 'purposeIndex', 'managerTransferIndex']) {
   const binding = `value="{{${value}}}"`;
