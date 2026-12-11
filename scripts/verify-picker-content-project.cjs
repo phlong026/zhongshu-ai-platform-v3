@@ -43,12 +43,19 @@ const pickerTags = scopedWxml.flatMap(filesIn).flatMap(file =>
   [...read(file).matchAll(/<picker\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map(match => ({ file, tag: match[0] }))
 );
 
-assert.strictEqual(pickerTags.length, 47, '项目办理范围内的 picker 数量变化后须重新核对');
+assert.strictEqual(pickerTags.length, 48, '项目办理范围内的 picker 数量变化后须重新核对');
 for (const { file, tag } of pickerTags) {
   if (!/mode="date"/.test(tag)) {
     assert(/\bvalue=/.test(tag), `${file} 的选项 picker 必须绑定真实当前索引：${tag}`);
   }
 }
+const collectionMethodPicker = pickerTags.find(({ tag }) => tag.includes('bindchange="pickCollectionMethod"'));
+assert(collectionMethodPicker, '工程收款必须显式选择银行转账、现金或其他方式');
+assert(collectionMethodPicker.tag.includes('value="{{collectionMethodIndex}}"'), '收款方式 picker 必须绑定当前选择索引');
+const paymentPlanSource = read('miniprogram/pages/build/payment-plan.js');
+assert(paymentPlanSource.includes("{ label: '请选择', value: '' }"), '收款方式不得默认银行转账');
+assert(paymentPlanSource.includes("{ label: '现金', value: 'cash' }"), '收款方式必须支持现金');
+assert(paymentPlanSource.includes("{ label: '其他', value: 'other' }"), '收款方式必须支持其他线下方式');
 
 const workflowWxml = read('miniprogram/pages/workflow/index.wxml');
 assert(workflowWxml.includes('value="{{fmt.index('), '报价参数、需求风格和客户来源须按当前值计算索引');
