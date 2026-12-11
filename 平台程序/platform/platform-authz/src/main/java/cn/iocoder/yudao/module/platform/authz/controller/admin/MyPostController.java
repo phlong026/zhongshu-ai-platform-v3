@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.platform.authz.controller.admin;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.org.dal.StaffPostDO;
@@ -38,11 +39,11 @@ public class MyPostController {
     @Resource
     private SystemDirectory systemDirectory;
 
-    public record StaffPost(long postId, long userId, long orgId, String orgName, String orgType, String roleCode,
+    public record StaffPost(long postId, long userId, long tenantId, long orgId, String orgName, String orgType, String roleCode,
                             Long teamId, boolean lead, List<String> permissions) {
 
         public static StaffPost of(PostSnapshot snapshot, String orgName, List<String> permissions) {
-            return new StaffPost(snapshot.postId(), snapshot.userId(), snapshot.orgId(), orgName, snapshot.orgType(),
+            return new StaffPost(snapshot.postId(), snapshot.userId(), TenantContextHolder.getRequiredTenantId(), snapshot.orgId(), orgName, snapshot.orgType(),
                     snapshot.roleCode(), snapshot.teamId(), snapshot.lead(),permissions);
         }
     }
