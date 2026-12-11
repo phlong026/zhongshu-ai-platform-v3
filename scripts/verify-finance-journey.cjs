@@ -1440,3 +1440,45 @@ test('归档售后补记按费用发生日和实付日提交，旧后端不发�
  assert.deepEqual(sent.map(({body})=>[body.date,body.paymentDate,body.initialPaymentCents]),
    [['2026-11-28','2026-12-02',50000],['2026-11-28','2026-12-02',50000]]);
 });
+
+test('转账更正银行凭据只在当前原单显示，返回同一单也不接收旧预览', async t => {
+  const h = harness('2026-12-11');
+  const http = require('../miniprogram/api/http'), auth = require('../miniprogram/api/auth');
+  const download = require('../miniprogram/utils/b-asset-download'), previews = [], pending = new Map(), tickets = [];
+  const row = (id, evidenceFileId) => {
+    const original = { amountCents: 1000000, businessDate: '2026-12-10', fromAccount: '甲', toAccount: '乙' };
+    return { ...original, id, kind: 'TRANSFER', reversalSupported: true, correctionVersion: '0', corrections: [
+      { id: '9' + id, state: 'PENDING', original, proposed: { ...original, amountCents: 980000 },
+        requestedBy: '2', evidenceFileId },
+    ] };
+  };
+  const rows = { '71': row('71', '301'), '72': row('72', '302') };
+  t.mock.method(http, 'sessionGuard', () => () => true);
+  t.mock.method(auth, 'currentApiPost', () => ({ orgType: 'store', roleCode: 'finance-lead', userId: '3' }));
+  t.mock.method(http, 'get', async url => rows[url.split('/').at(-1)]);
+  h.http.post = async url => {
+    const id = url.split('/').at(-2); tickets.push(id);
+    return { downloadUrl: id };
+  };
+  t.mock.method(download, 'downloadTicketFile', ({ downloadUrl }) => new Promise(resolve => {
+    pending.set(downloadUrl, () => resolve({ contentType: 'image/png', tempFilePath: '/mock/' + downloadUrl }));
+  }));
+  h.wx.previewImage = ({ urls }) => previews.push({ file: urls[0], transfer: h.page.data.journeyResult.id });
+  h.page.setData({ bookScope: 'company' });
+  const open = id => h.page.findFundMovement(event('', { id }));
+  const peek = id => h.page.openChangeEvidence(event('', { id }));
+  await open('71');
+  const stale = peek('301'); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof pending.get('301'), 'function', '前一单的凭据下载已开始');
+  await open('72'); pending.get('301')(); await stale;
+  assert.deepEqual(previews, []);
+  await peek('301'); assert.deepEqual(tickets, ['301']);
+  const current = peek('302'); await new Promise(resolve => setImmediate(resolve));
+  pending.get('302')(); await current;
+  assert.deepEqual(previews, [{ file: '/mock/302', transfer: '72' }]);
+  await open('71');
+  const reopen = peek('301'); await new Promise(resolve => setImmediate(resolve));
+  await open('72'); await open('71');
+  pending.get('301')(); await reopen;
+  assert.equal(previews.length, 1);
+});
