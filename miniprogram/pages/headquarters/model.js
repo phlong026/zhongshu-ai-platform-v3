@@ -150,11 +150,24 @@ function accounting(value,scope) {
     const digits=String(cents).replace(/^-/, '').padStart(3,'0');
     return '¥ '+(String(cents).startsWith('-')?'-':'')+digits.slice(0,-2).replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+digits.slice(-2);
   };
+  const commissionRows = rows => (Array.isArray(rows) ? rows : []).map((line,index) => ({
+    key:String(line?.payrollRecordId || 'payroll')+':'+index,userName:text(line?.userName || '员工'),
+    month:text(line?.month),stage:text(line?.stage),basis:text(line?.basis),
+    jobFamily:text(line?.jobFamily)==='BUSINESS'?'业务提成':text(line?.jobFamily)==='ENGINEERING'?'工程提成':text(line?.jobFamily || '项目提成'),
+    amount:exact(line?.amountCents)
+  }));
   const latest=value.latestSnapshot;
   if(latest && (api.id(latest.snapshot?.projectId)!==api.id(value.projectId) || latest.snapshot.sourceHash!==latest.sourceHash)) throw Error('核算确认记录不匹配');
-  return { profit:exact(value.grossProfitCents),cash:exact(value.cashNetCents),cost:exact(value.confirmedCostCents),basis:text(value.basisLabel),
+  // Historical V3 confirmations may predate project-commission fields; keep the confirmed gross-profit value readable without rewriting the snapshot.
+  const commissionCents=value.projectCommissionCents ?? 0;
+  const contributionProfitCents=value.projectContributionProfitCents ?? value.grossProfitCents;
+  return { profit:exact(value.grossProfitCents),commission:exact(commissionCents),
+    contributionProfit:exact(contributionProfitCents),cash:exact(value.cashNetCents),cost:exact(value.confirmedCostCents),basis:text(value.basisLabel),
+    commissionRows:commissionRows(value.projectCommissionLines),
     status:{UNCONFIRMED:'尚未确认',CURRENT:'已确认',STALE:'账目有变化，待复核'}[value.state],
     latest:latest?{version:latest.version,date:date(latest.confirmedAt),note:text(latest.note),profit:exact(latest.snapshot.grossProfitCents),
+      commission:exact(latest.snapshot.projectCommissionCents ?? 0),contributionProfit:exact(latest.snapshot.projectContributionProfitCents ?? latest.snapshot.grossProfitCents),
+      commissionRows:commissionRows(latest.snapshot.projectCommissionLines),
       cash:exact(latest.snapshot.cashNetCents),outstanding:exact(latest.snapshot.payableOutstandingCents)}:null };
 }
 function ledger(value,scope) {

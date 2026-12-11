@@ -4,8 +4,10 @@
   <view wx:else class="accounting-body">
     <view class="accounting-heading"><view><text class="accounting-name">{{row.projectName}}</text><text class="accounting-state {{row.state==='STALE'?'accounting-warning':''}}">{{row.stateText}}</text></view><button class="accounting-link" bindtap="ledger">查看原账 ›</button></view>
     <view class="accounting-card">
-      <text class="accounting-caption">按已确认项目费用计算的毛利</text><view class="accounting-profit">¥ {{row.profitText}}</view>
-      <text class="accounting-muted">合同金额 − 已确认项目费用</text>
+      <text class="accounting-caption">工程毛利</text><view class="accounting-profit">¥ {{row.profitText}}</view>
+      <text class="accounting-muted">合同金额 − 已确认工程费用</text>
+      <view class="accounting-cash"><text>已确认项目提成</text><text>¥ {{row.projectCommissionText}}</text></view>
+      <view class="accounting-cash"><text>项目贡献利润</text><text>¥ {{row.contributionProfitText}}</text></view>
       <view class="accounting-cash"><text>累计项目净现金</text><text>¥ {{row.cashText}}</text></view>
       <text class="accounting-muted">当前累计项目净收款减公司净付款。</text>
       <view class="accounting-metrics"><view wx:for="{{row.metrics}}" wx:key="key"><text>{{item.label}}</text><text>¥ {{item.value}}</text></view></view>
@@ -15,6 +17,13 @@
       <text class="accounting-title">成本构成</text>
       <view wx:for="{{row.costRows}}" wx:key="key" class="accounting-cash"><text>{{item.label}}</text><text>¥ {{item.value}}</text></view>
     </view>
+    <view wx:if="{{row.commissionRows.length}}" class="accounting-card">
+      <text class="accounting-title">项目提成明细</text>
+      <view wx:for="{{row.commissionRows}}" wx:key="key" class="accounting-cash">
+        <view class="accounting-commission-info"><text>{{item.userName}} · {{item.jobFamilyLabel}}</text><text class="accounting-muted">{{item.month}} {{item.stage}} {{item.basis}}</text></view>
+        <text>¥ {{item.amountText}}</text>
+      </view>
+    </view>
     <view wx:if="{{error}}" class="accounting-error"><text>{{error}}</text><button wx:if="{{uncertain}}" class="accounting-link" bindtap="retry" disabled="{{busy}}" loading="{{busy}}">用原请求重试</button><button wx:elif="{{!busy}}" class="accounting-link" bindtap="load">载入最新核算</button></view>
     <view wx:if="{{row.canConfirm&&row.state!=='CURRENT'}}" class="accounting-card">
       <text class="accounting-title">结项核算确认</text><text class="accounting-muted">当前原账将保存为 V{{row.version+1}}，旧确认版本继续保留。</text>
@@ -23,7 +32,7 @@
       <button class="accounting-primary" bindtap="submit" disabled="{{busy||uncertain||conflict}}" loading="{{busy}}">保存核算确认版本</button>
     </view>
     <view class="accounting-history-heading"><text class="accounting-title">核算确认记录</text><text class="accounting-muted">历史金额保持不变</text></view>
-    <view wx:for="{{history}}" wx:key="id" class="accounting-card accounting-history"><view class="accounting-history-top"><text>确认版本 V{{item.version}}</text><text class="accounting-muted">{{item.date}}</text></view><view class="accounting-metrics"><view><text>项目毛利</text><text>¥ {{item.profitText}}</text></view><view><text>已确认费用</text><text>¥ {{item.costText}}</text></view><view><text>现金结余</text><text>¥ {{item.cashText}}</text></view><view><text>当时待付款</text><text>¥ {{item.outstandingText}}</text></view></view><text class="accounting-record-note">{{item.note}}</text></view>
+    <view wx:for="{{history}}" wx:key="id" class="accounting-card accounting-history"><view class="accounting-history-top"><text>确认版本 V{{item.version}}</text><text class="accounting-muted">{{item.date}}</text></view><view class="accounting-metrics"><view><text>工程毛利</text><text>¥ {{item.profitText}}</text></view><view><text>项目提成</text><text>¥ {{item.projectCommissionText}}</text></view><view><text>项目贡献利润</text><text>¥ {{item.contributionProfitText}}</text></view><view><text>已确认费用</text><text>¥ {{item.costText}}</text></view><view><text>现金结余</text><text>¥ {{item.cashText}}</text></view><view><text>当时待付款</text><text>¥ {{item.outstandingText}}</text></view></view><text class="accounting-record-note">{{item.note}}</text></view>
     <text wx:if="{{!history.length&&!historyLoading&&!historyError}}" class="accounting-empty">暂无核算确认记录</text><text wx:if="{{historyError}}" class="accounting-error">{{historyError}}</text>
     <button wx:if="{{historyMore}}" class="accounting-link accounting-more" bindtap="moreHistory" disabled="{{historyLoading}}" loading="{{historyLoading}}">{{historyError?'重试读取历史':'加载更多确认记录'}}</button>
   </view>

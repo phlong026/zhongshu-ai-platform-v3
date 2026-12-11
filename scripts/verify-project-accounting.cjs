@@ -15,7 +15,9 @@ const allText = nodes => nodes.map(node => (node.text || '') + allText(node.chil
 const fixture = patch => ({ projectId: project, projectName: '甲公司乡墅', basisCode: 'CONTRACT_CONFIRMED_COST_V1',
   basisLabel: '合同金额减已确认项目费用；员工垫付与报销只计一次费用，不含未归属费用和公司公共费用分摊',
   contractId: '51', contractRevenueCents: '10000000', confirmedCostCents: '7000000', netReceivedCents: '6000000',
-  companyNetPaidCents: '4000000', cashNetCents: '2000000', grossProfitCents: '3000000', receivableCents: '4000000', payableOutstandingCents: '1234500',
+  companyNetPaidCents: '4000000', cashNetCents: '2000000', grossProfitCents: '3000000',
+  projectCommissionCents: '0', projectContributionProfitCents: '3000000',
+  receivableCents: '4000000', payableOutstandingCents: '1234500',
   engineeringSettled: true, sourceHash: hash, latestSnapshot: null, version: 0, state: 'UNCONFIRMED', ready: true, canConfirm: true, ...patch });
 function snapshot(row, version = 1) {
   const facts = clone(row); delete facts.latestSnapshot;
@@ -54,15 +56,23 @@ test('分字符串精确展示，不能把现金结余作为项目毛利或缺�
   assert.equal(model.money('-105'), '-1.05'); assert.equal(model.money(null), '—');
   assert.equal(model.money(Number.MAX_SAFE_INTEGER + 1), '—');
   assert.equal(model.id('9223372036854775808'), '');
-  const view = model.view(fixture(), project); assert.equal(view.cashText, '20,000.00'); assert.equal(view.profitText, '30,000.00');
+  const view = model.view(fixture(), project);
+  assert.equal(view.cashText, '20,000.00'); assert.equal(view.profitText, '30,000.00');
+  assert.equal(view.projectCommissionText, '0.00'); assert.equal(view.contributionProfitText, '30,000.00');
+  const split = model.view(fixture({ projectCommissionCents: '500000', projectContributionProfitCents: '2500000' }), project);
+  assert.equal(split.profitText, '30,000.00'); assert.equal(split.projectCommissionText, '5,000.00');
+  assert.equal(split.contributionProfitText, '25,000.00');
   assert.throws(() => model.view(fixture({ projectId: '9' }), project), /不匹配/);
   assert.throws(() => model.view(fixture({ confirmedCostCents: 'garbage' }), project), /金额/);
-  assert.equal(model.view(fixture({ contractRevenueCents: null, grossProfitCents: null, contractId: null, ready: false, canConfirm: false }), project).profitText, '—');
+  const noContract = model.view(fixture({ contractRevenueCents: null, grossProfitCents: null,
+    projectContributionProfitCents: null, contractId: null, ready: false, canConfirm: false }), project);
+  assert.equal(noContract.profitText, '—'); assert.equal(noContract.contributionProfitText, '—');
 });
 
 test('真实页面展示现金、毛利和口径，并有原账与确认记录入口', async () => {
   const env = await setup(), page = await env.open(), text = env.text(page);
   assert.equal(page.data.ready, true); assert.match(text, /30,000\.00/); assert.match(text, /20,000\.00/);
+  assert.match(text, /工程毛利/); assert.match(text, /项目提成/); assert.match(text, /项目贡献利润/);
   assert.match(text, /累计项目净现金/); assert.match(text, /当前累计项目净收款减公司净付款/); assert.match(text, /核算确认记录/);
   assert.equal(env.requests.find(row => row.route === base).request.header['X-Post-Id'], '42');
   assert.equal(env.requests.find(row => row.route === base).request.header['tenant-id'], '1');
@@ -213,7 +223,10 @@ test('现有项目账本接入核算入口，切到公司账时清除项目核�
     : route.endsWith('/books') ? [{ scope: 'project:' + project, name: '甲公司乡墅' }] : undefined;
   const page = { options: { bookScope: 'project:' + project }, data: {wbForm:null,registerType:'',journeyEnabled:true,projectLedgerReadOnly:false,designReceiptForm:null,collectionDeclarations:[],financialStages:[],reimbursementRows:[],workbenchStaff:[],allocationReceipts:[]}, setData(patch) { Object.assign(this.data, patch); } };
   require('../miniprogram/pages/admin/finance-desk/workbench')(page, {}); await page.loadBookLedger();
-  assert.equal(page.data.bookAccounting.profitText, '30,000.00'); assert.equal(page.data.bookAccountingUrl, pagePath + '?projectId=' + project);
+  assert.equal(page.data.bookAccounting.profitText, '30,000.00');
+  assert.equal(page.data.bookAccounting.projectCommissionText, '0.00');
+  assert.equal(page.data.bookAccounting.contributionProfitText, '30,000.00');
+  assert.equal(page.data.bookAccountingUrl, pagePath + '?projectId=' + project);
   const file = path.join(root, 'pages/admin/finance-desk/index.wxml');
   const rendered = allText(render(file, { ...page.data, view: 'book', platformApiMode: true, ready: true }));
   assert.match(rendered, /项目核算/);
@@ -229,6 +242,8 @@ test('总部只读账本展示同口径且拒绝带写权限或项目不匹配�
   row.latestSnapshot = snapshot({ ...row, payableOutstandingCents: '501' }); row.version = 1; row.state = 'STALE';
   const ledger = hq.ledger({ summary: {}, entries: [], accounting: row }, 'project:' + project);
   assert.equal(ledger.accounting.profit, '¥ 30,000.00'); assert.equal(ledger.accounting.latest.profit, '¥ 30,000.00');
+  assert.equal(ledger.accounting.commission, '¥ 0.00'); assert.equal(ledger.accounting.contributionProfit, '¥ 30,000.00');
+  assert.equal(ledger.accounting.latest.commission, '¥ 0.00'); assert.equal(ledger.accounting.latest.contributionProfit, '¥ 30,000.00');
   assert.equal(ledger.accounting.latest.outstanding, '¥ 5.01');
   const detail = allText(render(path.join(root, 'pages/headquarters/detail.wxml'), { ready: true, kind: 'ledger', ledger }));
   assert.match(detail, /当时待付款 ¥ 5\.01/);

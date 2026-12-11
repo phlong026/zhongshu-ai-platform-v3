@@ -17,22 +17,40 @@ const version = value => Number.isSafeInteger(Number(value)) && Number(value) >=
 const hash = value => /^[0-9a-f]{64}$/.test(String(value || ''));
 const definitions = [
   ['contractRevenueCents', '已签合同金额'], ['confirmedCostCents', '已确认项目费用'],
-  ['contractNetReceiptsCents', '合同 / 工程净回款'],
+  ['projectCommissionCents', '已确认项目提成'], ['contractNetReceiptsCents', '合同 / 工程净回款'],
   ['netReceivedCents', '项目净收款'], ['companyNetPaidCents', '公司净付款'],
   ['receivableCents', '正式合同待收'], ['payableOutstandingCents', '正式应付待付']
 ];
 function amounts(row) {
   if (!row || row.basisCode !== 'CONTRACT_CONFIRMED_COST_V1') throw Error('核算口径尚未确认，请重新加载');
-  for (const key of ['confirmedCostCents', 'netReceivedCents', 'companyNetPaidCents', 'cashNetCents', 'receivableCents']) {
-    if (money(row[key]) === '—') throw Error('项目核算金额无效，请重新加载');
+  // Earlier V3 snapshots predate the contribution-profit fields; keep them readable as
+  // zero project commission and contribution profit equal to the recorded gross profit.
+  const commissionCents = row.projectCommissionCents == null ? '0' : row.projectCommissionCents;
+  const contributionCents = row.projectContributionProfitCents == null ? row.grossProfitCents : row.projectContributionProfitCents;
+  for (const value of [row.confirmedCostCents, commissionCents, row.netReceivedCents,
+    row.companyNetPaidCents, row.cashNetCents, row.receivableCents]) {
+    if (money(value) === '—') throw Error('项目核算金额无效，请重新加载');
   }
-  for (const key of ['contractRevenueCents', 'grossProfitCents']) if (row[key] != null && money(row[key]) === '—') throw Error('项目核算金额无效，请重新加载');
+  for (const value of [row.contractRevenueCents, row.grossProfitCents, contributionCents]) {
+    if (value != null && money(value) === '—') throw Error('项目核算金额无效，请重新加载');
+  }
   const outstandingText = money(row.payableOutstandingCents);
   if (row.payableOutstandingCents !== undefined && (outstandingText === '—' || outstandingText.startsWith('-'))) throw Error('项目待付款金额无效，请重新加载');
-  return { cashText: money(row.cashNetCents), profitText: money(row.grossProfitCents), costText: money(row.confirmedCostCents),
-    outstandingText, unlinkedText:money(row.unlinkedExpenseCents),
+  const commissionRows = (Array.isArray(row.projectCommissionLines) ? row.projectCommissionLines : []).map((line,index) => {
+    const amountText = money(line?.amountCents);
+    if (amountText === '—') throw Error('项目提成明细无效，请重新加载');
+    const family = String(line?.jobFamily || '');
+    return { key:String(line?.payrollRecordId || 'payroll') + ':' + index,
+      userName:String(line?.userName || '员工'), month:String(line?.month || ''),
+      stage:String(line?.stage || ''), basis:String(line?.basis || ''),
+      jobFamilyLabel:family === 'BUSINESS' ? '业务提成' : family === 'ENGINEERING' ? '工程提成' : family || '项目提成',
+      amountText };
+  });
+  return { cashText: money(row.cashNetCents), profitText: money(row.grossProfitCents),
+    projectCommissionText: money(commissionCents), contributionProfitText: money(contributionCents),
+    commissionRows, costText: money(row.confirmedCostCents), outstandingText, unlinkedText:money(row.unlinkedExpenseCents),
     costRows:Object.entries(row.costCategories || {}).map(([key, value]) => ({key, label:costCategory(key), value:money(value)})),
-    metrics: definitions.map(([key, label]) => ({ key, label, value: money(row[key]) })), basis: String(row.basisLabel || '') };
+    metrics: definitions.map(([key, label]) => ({ key, label, value: money(key === 'projectCommissionCents' ? commissionCents : row[key]) })), basis: String(row.basisLabel || '') };
 }
 function snapshot(row, projectId) {
   if (!row || !id(row.id) || version(row.version) < 1 || !hash(row.sourceHash) || id(row.snapshot?.projectId) !== projectId
