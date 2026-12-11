@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.platform.authz.controller.admin;
 
 import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.security.core.LoginUser;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.org.StaffPostService;
@@ -51,6 +52,7 @@ class MyPostControllerTest {
 
     @BeforeEach
     void setUp() {
+        TenantContextHolder.setTenantId(42L);
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
         LoginUser user = new LoginUser();
         user.setId(7L);
@@ -61,6 +63,7 @@ class MyPostControllerTest {
 
     @AfterEach
     void tearDown() {
+        TenantContextHolder.clear();
         SecurityContextHolder.clearContext();
     }
 
@@ -76,6 +79,7 @@ class MyPostControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data", hasSize(1)))
                 .andExpect(jsonPath("$.data[0].orgName").value("测试门店"))
+                .andExpect(jsonPath("$.data[0].tenantId").value(42))
                 .andExpect(jsonPath("$.data[0].postId").value(11));
     }
 
@@ -90,6 +94,7 @@ class MyPostControllerTest {
         mvc.perform(get("/platform/posts/current-context").header("X-Post-Id", "11"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.post.postId").value(11))
+                .andExpect(jsonPath("$.data.post.tenantId").value(42))
                 .andExpect(jsonPath("$.data.post.orgName").value("测试门店"))
                 .andExpect(jsonPath("$.data.permissions", hasSize(1)))
                 .andExpect(jsonPath("$.data.permissions[0]").value("platform:org:query"));
