@@ -219,9 +219,12 @@ public class FinPayrollService implements PayrollReadPort {
     public Map<String,Object> recordsAuthorized(long tenant,long company,String selectedMonth,String selectedFamily,int page,int size) {
         access.company(tenant,company);page(page,size);String month=selectedMonth==null?null:month(selectedMonth),family=optionalFamily(selectedFamily);
         String cte="WITH latest AS (SELECT DISTINCT ON(user_id,job_family,month) * FROM fr_fin_payroll_record WHERE company_id=? AND (?::text IS NULL OR month=?) AND (?::text IS NULL OR job_family=?) ORDER BY user_id,job_family,month,version DESC) ";
-        long total=jdbc.queryForObject(cte+"SELECT count(*) FROM latest",Long.class,company,month,month,family,family);
+        var stats=jdbc.queryForMap(cte+"SELECT count(*) AS total,md5(COALESCE(string_agg(id::text,',' ORDER BY id),'')) AS revision FROM latest",company,month,month,family,family);
         var rows=jdbc.queryForList(cte+"SELECT *,snapshot::text AS facts FROM latest ORDER BY month DESC,user_id,job_family LIMIT ? OFFSET ?",company,month,month,family,family,size,(long)(page-1)*size).stream().map(this::recordRow).toList();
-        access.company(tenant,company);return page(rows,total,page,size);
+        access.company(tenant,company);
+        var result=new java.util.LinkedHashMap<>(page(rows,((Number)stats.get("total")).longValue(),page,size));
+        result.put("revision",stats.get("revision"));
+        return result;
     }
     @Override @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> recordAuthorized(long tenant,long company,long id) {

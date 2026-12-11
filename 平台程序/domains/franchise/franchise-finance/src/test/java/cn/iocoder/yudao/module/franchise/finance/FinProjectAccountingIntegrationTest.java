@@ -528,6 +528,46 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(accounting.get(finance,project)).containsEntry("cashNetCents","-12000").containsEntry("payableOutstandingCents","3600");
     }
 
+    @Test void afterSalePaymentUsesItsActualMonthAndSuggestsTheSameWorkOrder() {
+        jdbc.update("UPDATE fr_eng_project SET status='ARCHIVED' WHERE id=?",project);
+        String scope="project:"+project;
+        LocalDate occurred=LocalDate.of(2026,11,28), paidOn=LocalDate.of(2026,12,2);
+        var repair=new FinWorkbenchService.EntryCommand(scope,"expense","屋面返修","售后返修",120000,occurred,
+                "防水班组","公司账户",null,null,"COMPANY",null,null,null,50000L,"WX-17",paidOn);
+        long payment=workbench.register(finance,"after-sale-two-dates",repair);
+        assertThat(jdbc.queryForMap("""
+            SELECT q.business_date,m.pay_date FROM fr_fin_payment m JOIN fr_fin_payable q ON q.id=m.payable_id WHERE m.id=?
+            """,payment)).containsEntry("business_date",java.sql.Date.valueOf(occurred)).containsEntry("pay_date",java.sql.Date.valueOf(paidOn));
+        assertThat(accounting.get(finance,project)).containsEntry("confirmedCostCents","120000")
+            .containsEntry("companyNetPaidCents","50000").containsEntry("payableOutstandingCents","70000");
+        assertThat(cash.entries(finance,"2026-11","ALL",1,30).getList()).noneMatch(row->String.valueOf(payment).equals(row.get("id")));
+        assertThat(cash.entries(finance,"2026-12","ALL",1,30).getList()).anySatisfy(row->
+            assertThat(row).containsEntry("id",Long.toString(payment)).containsEntry("date","2026-12-02"));
+        var sameWorkOrder=new FinWorkbenchService.EntryCommand(scope,"payable","另一个事项简称","售后返修",12000,occurred.plusDays(1),
+                "另一个班组",null,null,null,"COMPANY",null,null,null,null," wx-17 ");
+        assertThat(workbench.expenseCandidates(finance,sameWorkOrder)).anySatisfy(row->assertThat(row).containsEntry("type","PAYABLE"));
+        assertThatThrownBy(()->workbench.register(finance,"another-request",sameWorkOrder))
+            .isInstanceOf(FinWorkbenchService.DuplicateExpenseReview.class);
+    }
+
+    @Test void anotherProjectsChangeInTheSameAllocationKeepsThisProjectConfirmed() {
+        long payable=workbench.register(finance,"company-allocation",entry("company","payable",100000,"COMPANY"));
+        long other=IdWorker.getId();
+        String insert="""
+            INSERT INTO fr_fin_cost_allocation(id,company_id,payable_id,version,shares,reason,operator_user_id)
+            VALUES(?,?,?,?,?::jsonb,?,?)
+            """;
+        String shares="[{\"project_id\":"+project+",\"amount_cents\":30000,\"basis\":\"本项目人工\"},"
+            +"{\"project_id\":"+other+",\"amount_cents\":20000,\"basis\":\"其他工程\"}]";
+        jdbc.update(insert,IdWorker.getId(),finance.orgId(),payable,1,shares,"首次分摊",finance.userId());
+        var source=accounting.get(finance,project);
+        accounting.confirm(finance,project,"confirm-unchanged-allocation",command(source));
+        jdbc.update(insert,IdWorker.getId(),finance.orgId(),payable,2,shares.replace("20000","25000"),"调整其他工程",finance.userId());
+        assertThat(accounting.get(finance,project)).containsEntry("sourceHash",source.get("sourceHash")).containsEntry("state","CURRENT");
+        jdbc.update(insert,IdWorker.getId(),finance.orgId(),payable,3,shares.replace("本项目人工","本项目返工"),"修订本项目依据",finance.userId());
+        assertThat(accounting.get(finance,project)).containsEntry("state","STALE");
+    }
+
     @Test void confirmationIsImmutableIdempotentAndNewFinancialFactsRequireAnotherVersion() {
         long q=workbench.register(finance,"cost",entry("project:"+project,"payable",30000,"COMPANY"));
         var first=command(accounting.get(finance,project));

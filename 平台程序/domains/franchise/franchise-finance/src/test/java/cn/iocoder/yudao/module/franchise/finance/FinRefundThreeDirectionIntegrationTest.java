@@ -125,6 +125,23 @@ class FinRefundThreeDirectionIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void refundDatesCannotPrecedeTheActualOriginalCashDates() {
+        long receiptId = newReceipt(100_000L, FinReceiptService.STATUS_REGISTERED, null);
+        long paymentId = newPayment(100_000L);
+        LocalDate original = LocalDate.of(2026, 11, 3);
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", original, receiptId);
+        jdbc.update("UPDATE fr_fin_payment SET pay_date=? WHERE id=?", original, paymentId);
+        assertError(() -> as(financeA, () -> refundService.register(financeA, idem(),
+                new FinRefundService.RegisterCommand(receiptId, 1000, "早于原款", original.minusDays(1), null, null, null))), REFUND_BEFORE_SOURCE);
+        assertError(() -> as(financeA, () -> refundService.registerExpense(financeA, idem(),
+                new FinRefundService.ExpenseRefundCommand(paymentId, 1000, "早于原款", original.minusDays(1), null, null, null))), REFUND_BEFORE_SOURCE);
+        assertThat(activeRefunded(receiptId)).isZero();
+        assertThat(activeExpenseRefunded(paymentId)).isZero();
+        assertThat(as(financeA, () -> refundService.register(financeA, idem(),
+                new FinRefundService.RegisterCommand(receiptId, 1000, "原款同日", original, null, null, null)))).isPositive();
+    }
+
+    @Test
     void correctionRejectsForeignTxnOwnersAndRollsBackThenCanRetry() {
         long receipt = newReceipt(1_000_000L, FinReceiptService.STATUS_REGISTERED, null);
         long old = as(financeA, () -> refundService.register(financeA, idem(),

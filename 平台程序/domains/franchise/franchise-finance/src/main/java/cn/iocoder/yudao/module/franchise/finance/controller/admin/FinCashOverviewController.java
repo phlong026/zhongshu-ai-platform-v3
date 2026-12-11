@@ -1,7 +1,6 @@
 package cn.iocoder.yudao.module.franchise.finance.controller.admin;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
-import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.franchise.finance.FinCashOverviewService;
 import cn.iocoder.yudao.module.franchise.finance.FinPermissions;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
@@ -34,7 +33,7 @@ public class FinCashOverviewController {
 
     @GetMapping("/cash-entries")
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
-    public CommonResult<PageResult<Map<String,Object>>> entries(@RequestParam String period,
+    public CommonResult<FinCashOverviewService.CashPage> entries(@RequestParam String period,
             @RequestParam(defaultValue = "ALL") String groupKey,
             @RequestParam(defaultValue = "1") int pageNo, @RequestParam(defaultValue = "30") int pageSize) {
         return success(cash.entries(current.require(),period,groupKey,pageNo,pageSize));

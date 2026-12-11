@@ -1,6 +1,5 @@
 package cn.iocoder.yudao.module.franchise.finance;
 
-import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,6 +13,7 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -176,6 +176,20 @@ public class FinCashOverviewService {
         FROM cash c LEFT JOIN receipt_context r ON r.id=c.receipt_id
         """;
 
+    @lombok.Value
+    public static class CashPage {
+        List<Map<String,Object>> list;
+        long total;
+        String revision;
+    }
+
+    private String cashRevision(Object[] args) {
+        return jdbc.queryForObject(CASH + ", visible_cash AS (" + ENTRY_PROJECTION
+                + " WHERE (" + MONTH + ") OR c.date IS NULL) "
+                + "SELECT md5(COALESCE(string_agg(to_jsonb(v)::text, ',' ORDER BY v.type,v.id),'')) FROM visible_cash v",
+                String.class,args);
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String,Object> overview(PostSnapshot post, String period) {
         access.require(post,false);
@@ -187,6 +201,7 @@ public class FinCashOverviewService {
         result.put("periodEndExclusive",window.end().toString());
         result.put("asOf",window.today().toString());
         result.put("generatedAt",Instant.now().toString());
+        result.put("revision",cashRevision(args));
         result.put("month",jdbc.queryForMap(CASH+"SELECT "+SUMS+" FROM cash WHERE "+MONTH,args));
         result.put("throughMonthEnd",jdbc.queryForMap(CASH+"SELECT "+SUMS+" FROM cash WHERE date < (SELECT period_end FROM cfg)"
                 +" AND date <= (SELECT today FROM cfg)",args));
@@ -209,13 +224,15 @@ public class FinCashOverviewService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public PageResult<Map<String,Object>> entries(PostSnapshot post, String period, String groupKey, int pageNo, int pageSize) {
+    public CashPage entries(PostSnapshot post, String period, String groupKey, int pageNo, int pageSize) {
         access.require(post,false);
         Window window = Window.of(period);
         if (groupKey == null || groupKey.length()>100 || pageNo<1 || pageSize<1 || pageSize>100) {
             throw exception(REFERENCE_INVALID_FIN);
         }
-        var args = new java.util.ArrayList<>(java.util.Arrays.asList(window.args(post.orgId())));
+        Object[] windowArgs = window.args(post.orgId());
+        String revision = cashRevision(windowArgs);
+        var args = new java.util.ArrayList<>(java.util.Arrays.asList(windowArgs));
         String where = " WHERE " + ("UNDATED".equals(groupKey) ? "date IS NULL" : MONTH);
         if (!"ALL".equals(groupKey) && !"UNDATED".equals(groupKey)) {
             where += " AND group_key=?";
@@ -227,7 +244,7 @@ public class FinCashOverviewService {
         var rows = jdbc.queryForList(CASH+ENTRY_PROJECTION+where+" ORDER BY c.date DESC NULLS LAST,c.type,c.id DESC LIMIT ? OFFSET ?",
                 args.toArray());
         access.require(post,false);
-        return new PageResult<>(rows,total);
+        return new CashPage(rows,total,revision);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
