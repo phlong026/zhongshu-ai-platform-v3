@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.franchise.engineering.content;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.franchise.finance.FinCostAllocationService;
 import cn.iocoder.yudao.module.franchise.finance.FinProjectLedgerService;
+import cn.iocoder.yudao.module.franchise.finance.BusinessDateGuard;
 import cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.test.FranchiseFixture.Store;
@@ -2591,7 +2592,9 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         asVoid(finance, () -> refundService.registerExpense(finance, idem(), new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
                 paymentId, 4000, "原采购取消后实际退回", LocalDate.now(), null, null, null)));
         financeWorkbench.adjustPayable(finance, payableId, idem(),
-                new cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableAdjustment(0, "原采购已核对取消", null));
+                new FinWorkbenchService.PayableAdjustment(0L, "原采购已核对取消", null,
+                        FinWorkbenchService.PayableChange.ADJUST,LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,0L));
+        assertThat(financeWorkbench.payableTerms(finance,payableId)).containsEntry("totalCents",0L).containsEntry("version",1L);
         assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("materialsTotalCents", 0L).containsEntry("materialsPaidCents", 0L)
                 .containsEntry("materialsRemainingCents", 0L).containsEntry("materialsNote", "")
@@ -2916,6 +2919,10 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var withPayable = as(ledgerFinance, () -> expensesService.terms(ledgerFinance, expenseId,
                 new EngExpenseService.TermsCommand("收款人", "原凭据"), idem()));
         long payableId = Long.parseLong((String) withPayable.get("payableId"));
+        var finance=fixture.post(store.orgId(),"finance",null);
+        LocalDate today=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        financeWorkbench.adjustPayable(finance,payableId,idem(),new FinWorkbenchService.PayableAdjustment(
+                100000L,"财务核对付款日",today.plusDays(7),FinWorkbenchService.PayableChange.ADJUST,today,null,0L));
         String key = "e".repeat(80);
         for (int i=0;i<2;i++) {
             String retryKey = i == 0 ? key : " " + key + " ";
@@ -2929,7 +2936,8 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE project_id=?",Long.class,projectId)).isEqualTo(1);
         assertThat(((Number) as(ledgerFinance,()->closuresService.settleSummary(ledgerFinance,projectId)).get("expensesTotalCents"))
                 .longValue()).isEqualTo(80000);
-        var finance=fixture.post(store.orgId(),"finance",null);
+        assertThat(financeWorkbench.payableTerms(finance,payableId)).containsEntry("totalCents",80000L)
+                .containsEntry("version",2L).containsEntry("dueDate",today.plusDays(7).toString());
         long paymentId = as(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
                 payableId,100000,java.time.LocalDate.now(),null,null)));
         // 实际付出多于已修应付时保留实付证据，仅超出部分进入待关联。

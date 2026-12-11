@@ -956,6 +956,14 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql",
+      "location": "franchise",
+      "version": "20261211.1653",
+      "source_sha256": "14bbe67c6e8ace0a0990fe3b0a8127139f51ba90e655ac8f5c53360a45feedf7",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql",
       "location": "franchise",
       "version": "20261101.804",
@@ -4117,13 +4125,34 @@
       "runtime_verified": false
     },
     {
+      "name": "fr_fin_payable_terms",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留原应付、版本、生效日和凭据。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_transfer_correction",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商，保留原转账、提报、复核及凭据。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
       "name": "fr_fin_fund_movement",
       "owner": "B",
       "strategy": "filtered-copy",
       "selector": "按 company_id 归属加盟商，保留原往来与归还关系、原收付款及经办人。",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1651__ledger_cost_and_funds.sql",
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql"
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261210.1652__archived_service_expenses_and_movement_reversals.sql",
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261211.1653__payable_and_transfer_corrections.sql"
       ],
       "runtime_verified": false
     },

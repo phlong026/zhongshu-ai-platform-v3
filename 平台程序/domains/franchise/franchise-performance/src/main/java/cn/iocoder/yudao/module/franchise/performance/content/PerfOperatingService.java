@@ -329,7 +329,7 @@ public class PerfOperatingService {
         long totalTerms=receiptBalances.stream().mapToLong(r->((Number)r.get("amount_cents")).longValue()).sum();
         long collected=receiptBalances.stream().mapToLong(r->((Number)r.get("collected_cents")).longValue()).sum();
         long receivable=receiptBalances.stream().mapToLong(r->Math.max(0,((Number)r.get("amount_cents")).longValue()-((Number)r.get("collected_cents")).longValue())).sum();
-        long payableOutstanding=paymentBalances.stream().mapToLong(r->Math.max(0,((Number)r.get("due")).longValue())).sum();
+        long payableOutstanding=paymentBalances.stream().mapToLong(r->r.get("due")==null?0:Math.max(0,((Number)r.get("due")).longValue())).sum();
         Map<String, Object> totals = new LinkedHashMap<>();
         totals.put("receivableCents", receivable);
         totals.put("collectedCents", collected);
@@ -339,6 +339,11 @@ public class PerfOperatingService {
         long net6 = trend.stream().mapToLong(r -> ((Number) r.get("netCents")).longValue()).sum();
         totals.put("net6MonthsCents", net6);
         totals.put("coverage", payableOutstanding == 0 ? null : (double) net6 / payableOutstanding);
+        long unverifiedPayables=paymentBalances.stream().filter(r->r.get("due")==null).count();
+        if (unverifiedPayables>0) {
+            totals.put("payableHistoryUnverifiedCount",unverifiedPayables);
+            totals.put("coverage",null);
+        }
         report.put("totals", totals);
         // P1-14：应收/应付账龄六桶（未到期/逾期1-30/31-60/61-90/90+/未约定——约定日期=收款 occurred_at 应期）
         // M10-T04/R1 P1-7：账龄基准截止 as_of（period 月末）——晚一个月重算不改变历史快照桶位
@@ -353,7 +358,7 @@ public class PerfOperatingService {
         Map<String, Long> receivableAging = emptyBuckets.get();
         for(var row:receiptBalances){long due=Math.max(0,((Number)row.get("amount_cents")).longValue()-((Number)row.get("collected_cents")).longValue());if(due>0)bucketize(receivableAging,due,row.get("due_date")==null?null:((java.sql.Date)row.get("due_date")).toLocalDate(),today);}
         Map<String,Long> payableAging=emptyBuckets.get();
-        for(var row:paymentBalances){long due=((Number)row.get("due")).longValue();if(due>0)bucketize(payableAging,due,row.get("due_date")==null?null:((java.sql.Date)row.get("due_date")).toLocalDate(),today);}
+        for(var row:paymentBalances){if(row.get("due")==null)continue;long due=((Number)row.get("due")).longValue();if(due>0)bucketize(payableAging,due,row.get("due_date")==null?null:((java.sql.Date)row.get("due_date")).toLocalDate(),today);}
         report.put("receivableAging", receivableAging);
         report.put("payableAging", payableAging);
         // M10-T04/R1 P1-8：签名=完整 report JSON 的 SHA 摘要——覆盖全部报表依赖（构成/账龄/截面），
@@ -448,15 +453,22 @@ public class PerfOperatingService {
     }
     private List<Map<String,Object>> paymentBalances(long org,String asOf){return jdbc.queryForList("""
         WITH cutoff AS (SELECT ?::bigint AS org, ?::date AS day)
-        SELECT q.due_date,
-         CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=m.id AND f.status='已核实' AND f.funding_type='EMPLOYEE' AND f.date<=d.day),0) FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实'),0) ELSE q.total_cents END
+        SELECT CASE WHEN terms.kind IS NULL THEN q.due_date ELSE terms.due_date END AS due_date,
+         CASE WHEN terms.kind IS NULL AND EXISTS (SELECT 1 FROM fr_fin_payable_terms t
+               WHERE t.company_id=q.company_id AND t.payable_id=q.id AND t.kind='LEGACY') THEN NULL
+         ELSE CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=m.id AND f.status='已核实' AND f.funding_type='EMPLOYEE' AND f.date<=d.day),0) FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实'),0) ELSE CASE WHEN terms.kind IS NULL THEN q.total_cents ELSE terms.total_cents END END
          -COALESCE((SELECT sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=p.id AND f.status='已核实' AND f.date<=d.day),0))) FROM fr_fin_payment p
            WHERE p.payable_id=q.id AND p.company_id=q.company_id AND p.pay_date<=d.day
              AND (p.status='已核实' OR (q.source_ref LIKE 'fund-movement:%' AND p.status='已作废'
                   AND (p.voided_at AT TIME ZONE 'Asia/Shanghai')::date>d.day))),0)
-         +CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT sum(r.amount_cents) FROM fr_fin_receipt r WHERE r.company_id=q.company_id AND r.source_ref='employee-recovery:'||q.id AND r.status='已登记' AND r.received_date<=d.day),0) ELSE 0 END AS due
+         +CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT sum(r.amount_cents) FROM fr_fin_receipt r WHERE r.company_id=q.company_id AND r.source_ref='employee-recovery:'||q.id AND r.status='已登记' AND r.received_date<=d.day),0) ELSE 0 END END AS due
          FROM cutoff d JOIN fr_fin_payable q ON q.company_id=d.org
-         WHERE COALESCE(q.business_date,q.create_time::date)<=d.day
+         LEFT JOIN LATERAL (
+           SELECT t.kind,t.total_cents,t.due_date FROM fr_fin_payable_terms t
+           WHERE t.company_id=q.company_id AND t.payable_id=q.id AND t.effective_date<=d.day
+           ORDER BY t.effective_date DESC,(t.kind='ADJUST') DESC,t.version DESC LIMIT 1
+         ) terms ON true
+         WHERE COALESCE(q.business_date,(q.create_time AT TIME ZONE 'Asia/Shanghai')::date)<=d.day
            AND (q.status IS DISTINCT FROM '已作废' OR (q.update_time AT TIME ZONE 'Asia/Shanghai')::date>d.day)
         """,org,asOf);}
 

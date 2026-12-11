@@ -29,6 +29,8 @@ public class FinWorkbenchController {
     public CommonResult<?> supplement(@PathVariable long id,@RequestHeader("Idempotency-Key") String key,@RequestBody FinWorkbenchService.Supplement cmd){service.supplement(current.require(),id,key,cmd);return success(true);}
     @GetMapping("/staff") @PreAuthorize("@post.has('franchise:fin:register')")
     public CommonResult<?> staff(){return success(service.staff(current.require().orgId()));}
+    @GetMapping("/payables/{id}/terms") @PreAuthorize("@post.has('franchise:fin:query')")
+    public CommonResult<?> terms(@PathVariable long id){return success(service.payableTerms(current.require(),id));}
     @PostMapping("/payables/{id}/adjust") @PreAuthorize("@post.has('franchise:fin:register')")
     public CommonResult<?> adjust(@PathVariable long id,@RequestHeader("Idempotency-Key") String key,@RequestBody FinWorkbenchService.PayableAdjustment cmd){service.adjustPayable(current.require(),id,key,cmd);return success(true);}
     @PostMapping("/payables/{id}/assign") @PreAuthorize("@post.has('franchise:fin:register')")

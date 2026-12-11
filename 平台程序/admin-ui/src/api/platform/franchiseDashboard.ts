@@ -27,6 +27,7 @@ export interface CompositionRow {
 export interface OperatingTotals {
   receivableCents: number
   payableOutstandingCents: number
+  payableHistoryUnverifiedCount?: number
   collectionRate: number | null
   net6MonthsCents: number
   coverage: number | null
