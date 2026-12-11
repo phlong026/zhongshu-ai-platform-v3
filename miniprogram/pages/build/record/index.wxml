@@ -289,7 +289,7 @@
        </view>
        <button class="eng-outline record-add-line" bindtap="addLine" disabled="{{busy}}">添加一种材料</button>
       </view>
-      <template is="record-fields" data="{{layout:view,fields:fields,form:form}}"/>
+      <template is="record-fields" data="{{layout:view,fields:fields,form:form,collectionMethodIndex:collectionMethodIndex}}"/>
       <view wx:if="{{supportsMaterialPlanPhotos}}" class="eng-section record-field material-plan-photos">
        <text>材料图片（选填）</text>
        <button class="eng-outline" data-key="file" bindtap="upload" disabled="{{busy||form.files.length>=9}}">
