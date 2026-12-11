@@ -17,6 +17,13 @@
       <text class="accounting-title">成本构成</text>
       <view wx:for="{{row.costRows}}" wx:key="key" class="accounting-cash"><text>{{item.label}}</text><text>¥ {{item.value}}</text></view>
     </view>
+    <view wx:if="{{row.commissionRows.length}}" class="accounting-card">
+      <text class="accounting-title">项目提成明细</text>
+      <view wx:for="{{row.commissionRows}}" wx:key="key" class="accounting-cash">
+        <view class="accounting-commission-info"><text>{{item.userName}} · {{item.jobFamilyLabel}}</text><text class="accounting-muted">{{item.month}} {{item.stage}} {{item.basis}}</text></view>
+        <text>¥ {{item.amountText}}</text>
+      </view>
+    </view>
     <view wx:if="{{error}}" class="accounting-error"><text>{{error}}</text><button wx:if="{{uncertain}}" class="accounting-link" bindtap="retry" disabled="{{busy}}" loading="{{busy}}">用原请求重试</button><button wx:elif="{{!busy}}" class="accounting-link" bindtap="load">载入最新核算</button></view>
     <view wx:if="{{row.canConfirm&&row.state!=='CURRENT'}}" class="accounting-card">
       <text class="accounting-title">结项核算确认</text><text class="accounting-muted">当前原账将保存为 V{{row.version+1}}，旧确认版本继续保留。</text>
