@@ -50,7 +50,11 @@ public class FinProjectAccountingService {
         ), payroll_commission_lines AS (
           SELECT r.id AS payroll_record_id,r.company_id,r.user_id,r.job_family,r.month,r.version,
             COALESCE(NULLIF(r.snapshot->>'userName',''),'员工') AS user_name,
-            NULLIF(line->>'stage','') AS stage,
+            CASE jsonb_typeof(line->'stage')
+              WHEN 'object' THEN NULLIF(line#>>'{stage,label}','')
+              WHEN 'string' THEN NULLIF(line->>'stage','')
+            END AS stage,
+            line->'stage' AS stage_source,
             CASE WHEN line->>'projectId' ~ '^[1-9][0-9]{0,18}$' THEN (line->>'projectId')::bigint END AS project_id,
             CASE WHEN line->>'amountCents' ~ '^[1-9][0-9]{0,18}$' THEN (line->>'amountCents')::bigint END AS amount_cents,
             COALESCE(line->>'basis','') AS basis
@@ -140,15 +144,19 @@ public class FinProjectAccountingService {
             'payables',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(q) ORDER BY q.id)::text,'[]')) FROM qs q),
             'receipts',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id)::text,'[]')) FROM rs r),
             'payments',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(m) ORDER BY m.id)::text,'[]')) FROM ms m),
-            'refunds',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(f) ORDER BY f.id)::text,'[]')) FROM fs f),
-            'projectCommissions',(SELECT md5(COALESCE(jsonb_agg(
-              jsonb_build_array(payroll_record_id,version,user_id,user_name,job_family,month,stage,amount_cents,basis)
-              ORDER BY payroll_record_id,amount_cents,basis)::text,'[]')) FROM project_commissions)
+            'refunds',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(f) ORDER BY f.id)::text,'[]')) FROM fs f)
           ) || CASE WHEN EXISTS(SELECT 1 FROM engineering_expenses)
               THEN jsonb_build_object('engineeringExpenses',(SELECT md5(jsonb_agg(to_jsonb(e) ORDER BY e.id)::text) FROM engineering_expenses e))
               ELSE '{}'::jsonb END
             || CASE WHEN EXISTS(SELECT 1 FROM project_allocations)
               THEN jsonb_build_object('costAllocations',(SELECT md5(jsonb_agg(to_jsonb(a) ORDER BY a.payable_id)::text) FROM project_allocations a))
+              ELSE '{}'::jsonb END
+            -- Preserve the original confirmation basis for projects with no commission.
+            -- Payroll record IDs and versions remain in the detail, not in the project-local facts.
+            || CASE WHEN EXISTS(SELECT 1 FROM project_commissions) THEN jsonb_build_object(
+              'projectCommissions',(SELECT md5(jsonb_agg(fact ORDER BY fact)::text)
+                FROM (SELECT jsonb_build_array(user_id,job_family,month,stage_source,amount_cents,basis) AS fact
+                  FROM project_commissions) commission_facts))
               ELSE '{}'::jsonb END) AS source_basis,
           (SELECT jsonb_build_object('id',a.id::text,'version',a.version,'sourceHash',a.source_hash,
             'snapshot',a.snapshot,'note',a.note,'confirmedBy',a.confirmed_by::text,'confirmedPostId',a.confirmed_post_id::text,
