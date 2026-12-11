@@ -447,12 +447,18 @@ public class PerfOperatingService {
             """, org, asOf);
     }
     private List<Map<String,Object>> paymentBalances(long org,String asOf){return jdbc.queryForList("""
+        WITH cutoff AS (SELECT ?::bigint AS org, ?::date AS day)
         SELECT q.due_date,
-         CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=m.id AND f.status='已核实' AND f.funding_type='EMPLOYEE' AND f.date<=?::date),0) FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实'),0) ELSE q.total_cents END
-         -COALESCE((SELECT sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=p.id AND f.status='已核实' AND f.date<=?::date),0))) FROM fr_fin_payment p WHERE p.payable_id=q.id AND p.company_id=q.company_id AND p.status='已核实' AND p.pay_date<=?::date),0)
-         +CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT sum(r.amount_cents) FROM fr_fin_receipt r WHERE r.company_id=q.company_id AND r.source_ref='employee-recovery:'||q.id AND r.status='已登记' AND r.received_date<=?::date),0) ELSE 0 END AS due
-         FROM fr_fin_payable q WHERE q.company_id=? AND COALESCE(q.business_date,q.create_time::date)<=?::date
-        """,asOf,asOf,asOf,asOf,org,asOf);}
+         CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=m.id AND f.status='已核实' AND f.funding_type='EMPLOYEE' AND f.date<=d.day),0) FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实'),0) ELSE q.total_cents END
+         -COALESCE((SELECT sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=p.id AND f.status='已核实' AND f.date<=d.day),0))) FROM fr_fin_payment p
+           WHERE p.payable_id=q.id AND p.company_id=q.company_id AND p.pay_date<=d.day
+             AND (p.status='已核实' OR (q.source_ref LIKE 'fund-movement:%' AND p.status='已作废'
+                  AND (p.voided_at AT TIME ZONE 'Asia/Shanghai')::date>d.day))),0)
+         +CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT sum(r.amount_cents) FROM fr_fin_receipt r WHERE r.company_id=q.company_id AND r.source_ref='employee-recovery:'||q.id AND r.status='已登记' AND r.received_date<=d.day),0) ELSE 0 END AS due
+         FROM cutoff d JOIN fr_fin_payable q ON q.company_id=d.org
+         WHERE COALESCE(q.business_date,q.create_time::date)<=d.day
+           AND (q.status IS DISTINCT FROM '已作废' OR (q.update_time AT TIME ZONE 'Asia/Shanghai')::date>d.day)
+        """,org,asOf);}
 
     /** 账龄入桶（基准日=该笔款项最近一次收付日；无日期=未约定桶） */
     private static void bucketize(Map<String, Long> buckets, long due, LocalDate ref, LocalDate today) {

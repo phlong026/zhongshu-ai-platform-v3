@@ -101,6 +101,9 @@ public class FinRefundService {
         if (!FinReceiptService.STATUS_REGISTERED.equals(receipt.getStatus())) {
             throw exception(REFUND_SOURCE_INVALID); // 待登记/已撤销不可退
         }
+        if (receipt.getReceivedDate() != null && cmd.date().isBefore(receipt.getReceivedDate())) {
+            throw exception(REFUND_BEFORE_SOURCE);
+        }
         if (FinFundMovementService.isMovementSource(receipt.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
         long balance = receiptService.refundableBalance(receipt);
         if (cmd.amountCents() > balance) {
@@ -170,6 +173,9 @@ public class FinRefundService {
         if (payment == null) throw exception(PAYMENT_NOT_FOUND_EXPENSE);
         if (payment.getCompanyId() != post.orgId()) throw exception(ORG_MISMATCH);
         if (!"已核实".equals(payment.getStatus())) throw exception(EXPENSE_REFUND_SOURCE_INVALID);
+        if (payment.getPayDate() != null && cmd.date().isBefore(payment.getPayDate())) {
+            throw exception(REFUND_BEFORE_SOURCE);
+        }
         var payable = payableMapper.selectById(payment.getPayableId());
         if (payable != null && FinFundMovementService.isMovementSource(payable.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
         long refunded = refundMapper.selectActiveByPayment(cmd.paymentId()).stream()

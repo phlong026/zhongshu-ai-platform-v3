@@ -247,6 +247,20 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(((Number)((Map<?,?>)report.get("payableAging")).get("undated")).longValue()).isEqualTo(140000);
  }
  @Test @org.springframework.transaction.annotation.Transactional
+ void fullyVoidedMovementNeverReopensThePayableInTheOperatingReport(){
+  createTables();
+  var actor=fixture.post(fixture.store().orgId(),"finance",null);long org=actor.orgId();
+  jdbc.update("INSERT INTO fr_fin_payable(id,company_id,total_cents,source_type,source_ref,business_date,status,update_time) "
+      +"VALUES(1,?,980000,'manual','fund-movement:11','2026-10-20','已作废','2026-11-02T00:30:00+08')",org);
+  jdbc.update("INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,status,pay_date,funding_type,voided_at) "
+      +"VALUES(11,?,1,980000,'已作废','2026-10-20','COMPANY','2026-11-02T00:30:00+08')",org);
+  var service=new PerfOperatingService(null,null,null,jdbc);
+  for(String month:List.of("2026-10","2026-11")){
+   var totals=(Map<?,?>)service.analytics(actor,month).get("totals");
+   assertThat(((Number)totals.get("payableOutstandingCents")).longValue()).isZero();
+  }
+ }
+ @Test @org.springframework.transaction.annotation.Transactional
  void legacyProjectsAndVersionedSaleTermsReconcileWithoutDoubleCounting(){
   createTables();
   var actor=fixture.post(fixture.store().orgId(),"finance",null);
@@ -886,7 +900,6 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD customer_id bigint, ADD stage text");
   jdbc.execute("ALTER TABLE fr_fin_receipt ADD customer_id bigint, ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint");
   jdbc.execute("ALTER TABLE fr_fin_payable ADD project_id bigint, ADD customer_id bigint, ADD stage text, ADD deleted boolean DEFAULT false");
-  jdbc.execute("ALTER TABLE fr_fin_payable ADD status text DEFAULT '进行中'");
   jdbc.execute("ALTER TABLE fr_fin_payment ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint");
   jdbc.execute("ALTER TABLE fr_fin_refund ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint, ADD reason text");
  }
@@ -895,9 +908,9 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   // Transaction-local temporary contract tables prevent older fixtures in the shared database from changing this test.
   jdbc.execute("CREATE TEMP TABLE fr_fin_fund_movement(company_id bigint, kind text, receipt_id bigint, payment_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_receipt(id bigint,company_id bigint,amount_cents bigint,status text,received_date date,source_type text,source_ref text,name text,registrar_user_id bigint)");
-  jdbc.execute("CREATE TEMP TABLE fr_fin_payment(id bigint,company_id bigint,payable_id bigint,amount_cents bigint,pending_link_cents bigint,status text,pay_date date,funding_type text,operator_user_id bigint)");
+  jdbc.execute("CREATE TEMP TABLE fr_fin_payment(id bigint,company_id bigint,payable_id bigint,amount_cents bigint,pending_link_cents bigint,status text,pay_date date,funding_type text,operator_user_id bigint,voided_at timestamptz)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_refund(id bigint,company_id bigint,receipt_id bigint,payment_id bigint,amount_cents bigint,status text,date date,replaced_by_id bigint,refund_direction text,funding_type text)");
-  jdbc.execute("CREATE TEMP TABLE fr_fin_payable(id bigint,company_id bigint,total_cents bigint,source_type text,source_ref text,business_date date,create_time timestamptz default now(),due_date date,recipient text)");
+  jdbc.execute("CREATE TEMP TABLE fr_fin_payable(id bigint,company_id bigint,total_cents bigint,source_type text,source_ref text,business_date date,create_time timestamptz default now(),due_date date,recipient text,status text DEFAULT '进行中',update_time timestamptz)");
   jdbc.execute("CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz)");
   jdbc.execute("CREATE TEMP TABLE fr_sale_contract(id bigint,company_id bigint,customer_id bigint,status text,deleted boolean default false,signed_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_sale_payment_stage(id bigint,company_id bigint,contract_id bigint,amount_cents bigint,deleted boolean default false,due_date date)");

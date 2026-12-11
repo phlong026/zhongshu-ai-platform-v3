@@ -75,7 +75,18 @@ public class FinProjectAccountingService {
         , latest AS (
           SELECT a.* FROM fr_fin_project_accounting a JOIN chosen p ON p.id=a.project_id AND p.company_id=a.company_id
           ORDER BY a.version DESC LIMIT 1
-        )
+        ), prior_project_allocations AS (
+          SELECT a.id,a.company_id,a.payable_id,a.version,a.reason,
+            share.project_id,share.amount_cents,share.basis,q.business_date,q.stage,q.category
+          FROM project_allocations q CROSS JOIN latest snapshot
+          JOIN LATERAL (
+            SELECT id,company_id,payable_id,version,reason,shares FROM fr_fin_cost_allocation
+            WHERE company_id=q.company_id AND payable_id=q.payable_id AND created_at<=snapshot.confirmed_at
+            ORDER BY version DESC LIMIT 1
+          ) a ON true
+          CROSS JOIN LATERAL jsonb_to_recordset(a.shares) AS share(project_id bigint,amount_cents bigint,basis text)
+          WHERE share.project_id=q.project_id
+        ), accounting_facts AS (
         SELECT p.id::text AS project_id,p.name AS project_name,
           (SELECT id::text FROM project_contract WHERE status='SIGNED' AND NOT deleted) AS contract_id,
           (SELECT total_cents FROM project_contract WHERE status='SIGNED' AND NOT deleted) AS contract_revenue_cents,
@@ -108,11 +119,28 @@ public class FinProjectAccountingService {
               ELSE '{}'::jsonb END
             || CASE WHEN EXISTS(SELECT 1 FROM project_allocations)
               THEN jsonb_build_object('costAllocations',(SELECT md5(jsonb_agg(to_jsonb(a) ORDER BY a.payable_id)::text) FROM project_allocations a))
-              ELSE '{}'::jsonb END)::text AS source_basis,
+              ELSE '{}'::jsonb END) AS source_basis,
           (SELECT jsonb_build_object('id',a.id::text,'version',a.version,'sourceHash',a.source_hash,
             'snapshot',a.snapshot,'note',a.note,'confirmedBy',a.confirmed_by::text,'confirmedPostId',a.confirmed_post_id::text,
             'confirmedAt',a.confirmed_at)::text FROM latest a) AS latest_snapshot
         FROM fr_eng_project p JOIN chosen c ON c.id=p.id AND c.company_id=p.company_id
+        ), allocation_hashes AS (
+          SELECT
+            (SELECT md5(jsonb_agg(to_jsonb(a)-ARRAY['id','version','reason'] ORDER BY a.payable_id)::text)
+               FROM project_allocations a) AS current_effective,
+            (SELECT md5(jsonb_agg(to_jsonb(a)-ARRAY['id','version','reason'] ORDER BY a.payable_id)::text)
+               FROM prior_project_allocations a) AS previous_effective,
+            (SELECT md5(jsonb_agg(to_jsonb(a) ORDER BY a.payable_id)::text)
+               FROM prior_project_allocations a) AS previous_legacy
+        )
+        SELECT f.*,
+          (f.source_basis-'costAllocations' || CASE WHEN h.current_effective IS NOT NULL
+             THEN jsonb_build_object('costAllocations',h.current_effective) ELSE '{}'::jsonb END)::text AS effective_basis,
+          CASE WHEN h.current_effective IS NOT DISTINCT FROM h.previous_effective
+             THEN (f.source_basis-'costAllocations' || CASE WHEN h.previous_legacy IS NOT NULL
+               THEN jsonb_build_object('costAllocations',h.previous_legacy) ELSE '{}'::jsonb END)::text
+          END AS original_legacy_basis
+        FROM accounting_facts f CROSS JOIN allocation_hashes h
         """;
 
     /** 调用方必须先验证公司范围；工作台已按当前公司 / HQ 守卫授权，绝不修改全局 OrgScope。 */
@@ -143,11 +171,16 @@ public class FinProjectAccountingService {
         result.put("receivableCents",Long.toString(amount(row.get("receivable_cents"))));
         result.put("payableOutstandingCents",Long.toString(amount(row.get("outstanding_cents"))));
         result.put("engineeringSettled",row.get("engineering_settled"));
-        String hash=DigestUtil.sha256Hex(String.valueOf(row.get("source_basis")));
+        String hash=DigestUtil.sha256Hex(String.valueOf(row.get("effective_basis")));
         result.put("sourceHash",hash);
         Map<String,Object> latest=row.get("latest_snapshot")==null?null:parse(String.valueOf(row.get("latest_snapshot")));
         result.put("latestSnapshot",latest);result.put("version",latest==null?0:latest.get("version"));
-        result.put("state",latest==null?"UNCONFIRMED":hash.equals(latest.get("sourceHash"))?"CURRENT":"STALE");
+        // Read legacy confirmations using the allocation rows visible when they were confirmed.
+        Object legacyBasis=row.get("original_legacy_basis");
+        boolean current=latest!=null&&(hash.equals(latest.get("sourceHash"))
+                || DigestUtil.sha256Hex(String.valueOf(row.get("source_basis"))).equals(latest.get("sourceHash"))
+                || legacyBasis!=null&&DigestUtil.sha256Hex(String.valueOf(legacyBasis)).equals(latest.get("sourceHash")));
+        result.put("state",latest==null?"UNCONFIRMED":current?"CURRENT":"STALE");
         result.put("ready",revenue!=null && Boolean.TRUE.equals(row.get("engineering_settled")));
         result.put("canConfirm",false); // 总部账本直接复用此投影时始终只读。
         return result;
@@ -250,9 +283,9 @@ public class FinProjectAccountingService {
             SELECT id::text,version,source_hash,snapshot::text,note,confirmed_by::text,confirmed_post_id::text,confirmed_at
             FROM fr_fin_project_accounting WHERE company_id=? AND project_id=? ORDER BY version DESC LIMIT ? OFFSET ?
             """,post.orgId(),projectId,pageSize,(long)(pageNo-1)*pageSize).stream().map(this::historyRow).toList();
-        long count=jdbc.queryForObject("SELECT count(*) FROM fr_fin_project_accounting WHERE company_id=? AND project_id=?",Long.class,post.orgId(),projectId);
+        var stats=jdbc.queryForMap("SELECT count(*) AS total,COALESCE(max(version),0) AS revision FROM fr_fin_project_accounting WHERE company_id=? AND project_id=?",post.orgId(),projectId);
         access.require(post,false);
-        return Map.of("list",rows,"total",count,"pageNo",pageNo,"pageSize",pageSize);
+        return Map.of("list",rows,"total",stats.get("total"),"revision",stats.get("revision"),"pageNo",pageNo,"pageSize",pageSize);
     }
     private Map<String,Object> snapshot(long company,long project,long id) {
         requireProject(company,project);

@@ -38,7 +38,14 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         LocalDate date,String counterparty,String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,
         @JsonInclude(JsonInclude.Include.NON_NULL) String independentReason,
         @JsonInclude(JsonInclude.Include.NON_NULL) Long initialPaymentCents,
-        @JsonInclude(JsonInclude.Include.NON_NULL) String afterSaleReference) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) String afterSaleReference,
+        @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate paymentDate) {
+        public EntryCommand(String scope,String type,String name,String category,long amountCents,LocalDate date,String counterparty,
+                            String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,
+                            String independentReason,Long initialPaymentCents,String afterSaleReference) {
+            this(scope,type,name,category,amountCents,date,counterparty,accountName,transactionNo,voucherFileId,fundingType,payerUserId,payerName,
+                    independentReason,initialPaymentCents,afterSaleReference,null);
+        }
         public EntryCommand(String scope,String type,String name,String category,long amountCents,LocalDate date,String counterparty,
                             String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,
                             String independentReason,Long initialPaymentCents) {
@@ -272,7 +279,8 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
                 jdbc.update("UPDATE fr_fin_payable SET source_ref=? WHERE company_id=? AND id=?","after-sale:"+payable,post.orgId(),payable);
             }
             id="payable".equals(cmd.type())?payable:payments.register(post,inner+"-p",new FinPaymentService.PaymentCommand(payable,
-                    cmd.initialPaymentCents()==null?cmd.amountCents():cmd.initialPaymentCents(),cmd.date(),cmd.transactionNo(),cmd.voucherFileId(),cmd.fundingType(),cmd.payerUserId(),cmd.payerName(),cmd.accountName()));
+                    cmd.initialPaymentCents()==null?cmd.amountCents():cmd.initialPaymentCents(),
+                    cmd.paymentDate()==null?cmd.date():cmd.paymentDate(),cmd.transactionNo(),cmd.voucherFileId(),cmd.fundingType(),cmd.payerUserId(),cmd.payerName(),cmd.accountName()));
         } else throw exception(FIN_SOURCE_FORBIDDEN);
         commands.record(post,"fin-workbench-entry",id,1,"fin-workbench-register",cmd,key);return id;
     }
@@ -299,6 +307,10 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
                 || cmd.afterSaleReference().isBlank() || cmd.afterSaleReference().trim().length()>200))
             throw exception(REFERENCE_INVALID_FIN);
         BusinessDateGuard.requireValid(cmd.date());
+        if(cmd.paymentDate()!=null) {
+            if(cmd.afterSaleReference()==null || !"expense".equals(cmd.type()))throw exception(REFERENCE_INVALID_FIN);
+            BusinessDateGuard.requireValid(cmd.paymentDate());
+        }
     }
 
     private static final String PROJECT_EXPENSE_CANDIDATES = """
@@ -328,7 +340,8 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         return jdbc.queryForList("""
             WITH input AS (
               SELECT ?::bigint org,?::bigint project,?::bigint book,?::bigint amount,?::date occurred,
-                     lower(trim(?)) title,lower(trim(?)) counterparty,?::boolean is_payment,?::text txn
+                     lower(trim(?)) title,lower(trim(?)) counterparty,?::boolean is_payment,?::text txn,
+                     nullif(lower(trim(?::text)),'') AS service_reference,?::date AS paid_on
             ), payables AS (
               SELECT q.* FROM fr_fin_payable q CROSS JOIN input i
               LEFT JOIN fr_fin_book b ON b.company_id=q.company_id AND b.id=q.book_id
@@ -345,18 +358,22 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
               SELECT 'PAYABLE',q.id,q.project_id,q.id,COALESCE(q.stage,q.recipient),q.business_date,q.total_cents
               FROM payables q CROSS JOIN input i
               WHERE NOT EXISTS (SELECT 1 FROM upstream u WHERE u.payable_id=q.id)
-                AND lower(trim(q.stage))=i.title AND lower(trim(q.recipient))=i.counterparty
+                AND (EXISTS (SELECT 1 FROM fr_fin_after_sale_expense a
+                       WHERE a.company_id=i.org AND a.project_id=i.project AND a.payable_id=q.id
+                         AND lower(trim(a.service_reference))=i.service_reference)
+                  OR (lower(trim(q.stage))=i.title AND lower(trim(q.recipient))=i.counterparty
                 AND ((q.total_cents=i.amount AND COALESCE(q.business_date,(q.create_time AT TIME ZONE 'Asia/Shanghai')::date)=i.occurred)
                   OR (i.is_payment AND EXISTS (SELECT 1 FROM fr_fin_payment m
                       WHERE m.company_id=q.company_id AND m.payable_id=q.id AND NOT m.deleted AND m.status='已核实'
-                        AND (m.transaction_no=i.txn OR (i.txn IS NULL AND m.amount_cents=i.amount AND m.pay_date=i.occurred))))
-                  OR (i.is_payment AND q.status='进行中' AND q.total_cents>=i.amount))
+                        AND (m.transaction_no=i.txn OR (i.txn IS NULL AND m.amount_cents=i.amount AND m.pay_date=i.paid_on))))
+                  OR (i.is_payment AND q.status='进行中' AND q.total_cents>=i.amount))))
             )
             SELECT type,id::text,project_id::text AS "projectId",payable_id::text AS "payableId",label,date::text,
                    amount_cents::text AS "amountCents"
             FROM candidates ORDER BY CASE WHEN type='PAYABLE' THEN 1 ELSE 0 END,date DESC NULLS LAST,id DESC LIMIT 20
             """,org,scope.projectId(),scope.bookId(),cmd.amountCents(),cmd.date(),cmd.name(),cmd.counterparty(),
-                "expense".equals(cmd.type()),FinReceiptService.normalize(cmd.transactionNo()));
+                "expense".equals(cmd.type()),FinReceiptService.normalize(cmd.transactionNo()),cmd.afterSaleReference(),
+                cmd.paymentDate()==null?cmd.date():cmd.paymentDate());
     }
     private void lock(PostSnapshot post,String key) {
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,post.orgId()+":fin-wb:"+key);
@@ -621,6 +638,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         result.put("ledgerBusinessVersion",1);
         result.put("allocationSourcesPaged",true);
         result.put("archivedAfterSaleEnabled",true);
+        result.put("archivedAfterSalePaymentDateEnabled",true);
         if(s.bookId()!=null)result.put("book",jdbc.queryForMap("SELECT id::text,name,customer_id::text,commission_id::text,project_id::text FROM fr_fin_book WHERE company_id=? AND id=?",org,s.bookId()));
         // Employee balances use the complete scoped obligations, independently of the recent cash-entry window.
         result.put("reimbursementIds",jdbc.queryForList(cte()+"""
