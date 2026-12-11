@@ -341,7 +341,7 @@ public class EngMaterialService {
             payables.updateUnpaid(post, supply.getPayableId(),
                     new cn.iocoder.yudao.module.franchise.api.EngineeringPayablePort.PayableCommand(
                             supply.getProjectId(), sourceRef, supply.getSupplier(), adjustedCents, supply.getBasis()),
-                    "eng-material-adjust:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(
+                    "eng-mat-adj:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(
                             commands.requireIdempotencyKey(idempotencyKey)));
             payableAfter = adjustedCents;
         }
@@ -377,10 +377,17 @@ public class EngMaterialService {
         long lockKey=cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys.lockKey(
                 new cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys.PostKeyScope("franchise",post.userId()),idempotencyKey);
         jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(?)) s",Integer.class,lockKey);
+        // 与 adjust() 统一采用“项目行 → 供应事项行”的锁顺序，避免条款更新与数量调整互相等待。
+        FrEngSupplyDO candidate = supplies.selectById(supplyId);
+        if (candidate == null || candidate.getCompanyId() != post.orgId()) {
+            throw exception(ENGINEERING_INPUT_INVALID, "供应事项不存在");
+        }
+        projects.lockById(candidate.getProjectId());
         jdbcTemplate.queryForList("SELECT id FROM fr_eng_supply WHERE id=? AND company_id=? FOR UPDATE",supplyId,post.orgId());
         FrEngSupplyDO supply = supplies.selectById(supplyId);
-        if (supply == null || supply.getCompanyId() != post.orgId()) {
-            throw exception(ENGINEERING_INPUT_INVALID, "供应事项不存在");
+        if (supply == null || supply.getCompanyId() != post.orgId()
+                || !java.util.Objects.equals(supply.getProjectId(), candidate.getProjectId())) {
+            throw exception(ENGINEERING_INPUT_INVALID, "供应事项已变化，请重新加载后办理");
         }
         FrEngProjectDO project = projects.selectById(supply.getProjectId());
         if (project == null || project.getCompanyId() != post.orgId()) {
