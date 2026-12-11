@@ -44,13 +44,13 @@ LEFT JOIN fr_fin_receipt r
   ON r.company_id = d.company_id AND r.id = d.receipt_id
 WHERE d.status IN ('PENDING', 'CONFIRMED')
   AND (
-    d.voucher_file_id IN (
-      SELECT voucher_file_id FROM fr_sale_collection_declaration
+    (d.company_id, d.voucher_file_id) IN (
+      SELECT company_id, voucher_file_id FROM fr_sale_collection_declaration
       WHERE voucher_file_id IS NOT NULL AND status IN ('PENDING', 'CONFIRMED')
       GROUP BY company_id, voucher_file_id HAVING COUNT(*) > 1
     )
-    OR d.transaction_no IN (
-      SELECT transaction_no FROM fr_sale_collection_declaration
+    OR (d.company_id, d.transaction_no) IN (
+      SELECT company_id, transaction_no FROM fr_sale_collection_declaration
       WHERE transaction_no IS NOT NULL AND btrim(transaction_no) <> ''
         AND status IN ('PENDING', 'CONFIRMED')
       GROUP BY company_id, transaction_no HAVING COUNT(*) > 1
