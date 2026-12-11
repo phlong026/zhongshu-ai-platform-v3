@@ -974,6 +974,40 @@ test('转账更正丢回执保持原凭据和幂等键，另一负责人看到�
   assert.equal(h.page.data.journeyResult.detail.receiptId, '8');
 });
 
+test('实际银行回转保留原转账，新流水按相反方向成对登记', async t => {
+  const { page } = harness('2026-12-11');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-11T08:00:00+08:00') });
+  const previousWx = global.wx;
+  global.wx = { ...previousWx, pageScrollTo() {} };
+  t.after(() => { global.wx = previousWx; });
+  const http = require('../miniprogram/api/http'), auth = require('../miniprogram/api/auth');
+  const id = '9223372036854775805';
+  t.mock.method(auth, 'currentApiPost', () => ({ orgType: 'store', roleCode: 'finance', userId: '103' }));
+  t.mock.method(http, 'sessionGuard', () => () => true);
+  t.mock.method(http, 'get', async () => ({ id, kind: 'TRANSFER', businessDate: '2026-12-05',
+    fromAccount: '账户甲', toAccount: '账户丙', amountCents: 150000, correctionVersion: '0', returnableCents: 100000 }));
+  page.setData({ bookScope: 'company' });
+  await page.findFundMovement(event('', { id }));
+  assert.equal(page.data.journeyResult.detail.canPropose, false);
+  assert.equal(page.data.journeyResult.detail.canBankReturn, true);
+  page.openTransferBankReturn();
+  const form = page.data.ledgerFundsForm;
+  assert.equal(form.originId, id);
+  assert.equal(form.fromAccount, '账户丙');
+  assert.equal(form.toAccount, '账户甲');
+  const writes = [];
+  page.dispatchPreparedPayment = async (body, key) => { writes.push({ body, key }); };
+  await page.submitLedgerFund();
+  assert.equal(writes.length, 0);
+  page.setData({ 'ledgerFundsForm.amount': '500', 'ledgerFundsForm.voucherPath': '/returned.pdf',
+    'ledgerFundsForm.voucherName': '回转.pdf', 'ledgerFundsForm.outgoingReference': 'RETURN-NEW' });
+  await page.submitLedgerFund();
+  assert.equal(writes.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(writes[0].body)), { kind: 'TRANSFER', originId: id, amountCents: 50000,
+    date: '2026-12-11', fromAccount: '账户丙', toAccount: '账户甲', outgoingReference: 'RETURN-NEW',
+    incomingReference: '', voucherFileId: 'voucher', note: '' });
+});
+
 if (process.env.LEDGER_RULES_HTTP_FIXTURE) test('固定 PostgreSQL 和 MockMvc 原单响应进入小程序更正入口', async t => {
   const fixture = JSON.parse(fs.readFileSync(process.env.LEDGER_RULES_HTTP_FIXTURE, 'utf8'));
   assert.equal(fixture.backendSha, process.env.LEDGER_PAIR_BACKEND_SHA);
@@ -1002,6 +1036,8 @@ if (process.env.LEDGER_RULES_HTTP_FIXTURE) test('固定 PostgreSQL 和 MockMvc �
   detail = h.page.data.journeyResult.detail;
   assert.equal(detail.pending, undefined);
   assert.equal(detail.amountCents, 150000);
+  assert.equal(detail.returnableCents, 100000);
+  assert.equal(detail.canBankReturn, true);
   assert.deepEqual([detail.receiptId, detail.paymentId, detail.outgoingReference, detail.incomingReference],
     [old.receiptId, old.paymentId, old.outgoingReference, old.incomingReference]);
 });

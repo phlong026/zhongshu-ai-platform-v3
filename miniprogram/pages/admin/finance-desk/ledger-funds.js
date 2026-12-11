@@ -29,11 +29,15 @@ function movementDetail(row) {
   const pending = corrections.find(item => item.state === 'PENDING');
   const supported = row.kind === 'TRANSFER' && row.correctionVersion != null && !row.voidedAt && post?.orgType === 'store';
   const user = supported && pending ? String(post.userId || http.currentUserId?.() || '') : '';
-  return { ...row, label: labels[row.kind], amount: money(row.amountCents), corrections, pending,
-    canPropose: supported && !pending && ['finance', 'finance-lead'].includes(post.roleCode) &&
-      (!Array.isArray(post.permissions) || post.permissions.includes('franchise:fin:register')),
+  const canRegister = supported && !pending && ['finance', 'finance-lead'].includes(post.roleCode) &&
+    (!Array.isArray(post.permissions) || post.permissions.includes('franchise:fin:register'));
+  const returned = row.returnableCents != null && Number(row.returnableCents) < Number(row.amountCents);
+  return { ...row, label: row.kind === 'TRANSFER' && row.originId ? '银行实际回转' : labels[row.kind],
+    amount: money(row.amountCents), corrections, pending, returned,
+    returnableAmount: row.returnableCents != null ? money(row.returnableCents) : '',
+    canPropose: canRegister && !returned, canBankReturn: canRegister && Number(row.returnableCents) > 0,
     canReview: supported && !!pending && user !== String(pending.requestedBy) && canReverse(row),
-    canReverse: canReverse(row) && !pending };
+    canReverse: canReverse(row) && !pending && !returned };
 }
 
 module.exports = function attachFundMovement(page, api) {
@@ -79,6 +83,19 @@ module.exports = function attachFundMovement(page, api) {
         'journeyResult.error': rejected ? error.message || '本笔往来暂不能撤销' : '结果待确认，请重试核对同一次撤销' };
       if (this.financeReadError) this.financeReadError(error, patch); else this.setData(patch);
     }
+  };
+  page.openTransferBankReturn = function () {
+    const result = this.data.journeyResult, row = result?.detail;
+    if (!row?.canBankReturn || result.loading || result.correctionForm || result.reversalKey ||
+      this.data.bookScope !== 'company') return;
+    this.__fundKey = api.idemKey('fund-movement');
+    this.setData({ journeyResult: null, registerError: '', ledgerFundsForm: {
+      kind: 'TRANSFER', title: '登记银行实际回转', bankReturn: true, originId: row.id,
+      amount: (Number(row.returnableCents) / 100).toFixed(2), remainingCents: row.returnableCents,
+      startDate: row.businessDate, date: localDate(), fromAccount: row.toAccount, toAccount: row.fromAccount,
+      outgoing: true, incoming: true, outgoingReference: '', incomingReference: '', note: ''
+    } });
+    wx.pageScrollTo({ scrollTop: 0, duration: 0 });
   };
   page.openTransferCorrection = function () {
     const row = this.data.journeyResult?.detail;
@@ -201,7 +218,7 @@ module.exports = function attachFundMovement(page, api) {
         remainingText: money(row.remainingCents), action: labels[closing[row.kind]] }));
       const total = rows.reduce((n, row) => row.kind === 'DEPOSIT_OUT' || row.kind === 'EMPLOYEE_OUT' ? n + Number(row.remainingCents) : n, 0);
       this.setData({ ledgerFundRows: rows, ledgerFundReceivable: money(total), ledgerFundError: '',
-        ledgerFundHistory:(data.entries||[]).map(row=>({id:row.id,label:labels[row.kind].replace('登记',''),amount:money(row.amountCents),date:row.businessDate,voided:!!row.voidedAt})),
+        ledgerFundHistory:(data.entries||[]).map(row=>({id:row.id,label:row.kind==='TRANSFER'&&row.originId?'银行实际回转':labels[row.kind].replace('登记',''),amount:money(row.amountCents),date:row.businessDate,voided:!!row.voidedAt})),
         ledgerFundPending:(data.pendingCorrections||[]).map(row=>({...row,amount:money(row.amountCents)})),
         ledgerFundTruncated:!!data.truncated });
     } catch (error) {
@@ -251,6 +268,7 @@ module.exports = function attachFundMovement(page, api) {
     if (this.data.registerBusy || this.data.paymentPending) return;
     const field = e.currentTarget.dataset.field;
     const edits = ['amount', 'counterparty', 'fromAccount', 'toAccount', 'date', 'outgoingReference', 'incomingReference', 'note'];
+    if (this.data.ledgerFundsForm?.bankReturn && ['fromAccount', 'toAccount'].includes(field)) return;
     if (edits.includes(field)) this.setData({ ['ledgerFundsForm.' + field]: e.detail.value, registerError: '' });
   };
 
@@ -274,6 +292,9 @@ module.exports = function attachFundMovement(page, api) {
       !f.date || f.date > localDate() || f.outgoing && !f.fromAccount.trim() || f.incoming && !f.toAccount.trim() ||
       f.kind !== 'TRANSFER' && !f.counterparty.trim() || f.kind === 'TRANSFER' && f.fromAccount.trim() === f.toAccount.trim();
     if (invalid) return this.setData({ registerError: '请核对金额、对方、发生日期和资金账户。归还金额不得超过原单余额。' });
+    if (f.bankReturn && (f.date < f.startDate || !f.voucherPath || !(f.outgoingReference.trim() || f.incomingReference.trim()))) {
+      return this.setData({ registerError: '请选择银行实际回转日，并补充新流水号和银行凭据' });
+    }
     const key = this.__fundKey, valid = http.sessionGuard();
     const alive = () => valid() && this.__fundKey === key && !this.__disposed && !this.__financeHidden && !!this.data.ledgerFundsForm;
     this.setData({ registerBusy: true, registerError: '' });

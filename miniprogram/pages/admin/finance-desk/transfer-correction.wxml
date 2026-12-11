@@ -27,4 +27,6 @@
   </view>
  </block>
  <button wx:elif="{{journeyResult.detail.canPropose}}" class="fin-outline" bindtap="openTransferCorrection" disabled="{{journeyResult.loading||journeyResult.reversalKey}}">更正整笔转账</button>
+ <text wx:if="{{journeyResult.detail.returned}}" class="journey-note">已有银行回转 · 可继续登记 ¥{{journeyResult.detail.returnableAmount}}</text>
+ <button wx:if="{{journeyResult.detail.canBankReturn&&!journeyResult.correctionForm}}" class="fin-outline" bindtap="openTransferBankReturn" disabled="{{journeyResult.loading||journeyResult.reversalKey}}">登记银行实际回转</button>
 </block>

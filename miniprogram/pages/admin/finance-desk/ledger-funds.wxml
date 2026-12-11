@@ -1,18 +1,19 @@
 <view class="ledger-ui ledger-subpage {{financeKeyboardOpen?'ledger-editing':''}}">
  <view class="fin-card ledger-form-card">
+  <view wx:if="{{ledgerFundsForm.bankReturn}}" class="ledger-line"><text>原转账单号</text><text selectable>{{ledgerFundsForm.originId}}</text></view>
   <view wx:if="{{ledgerFundsForm.kind!=='TRANSFER'}}" class="ledger-line">
    <text>往来对象</text>
    <text wx:if="{{ledgerFundsForm.originId}}">{{ledgerFundsForm.counterparty}}</text>
    <input wx:else data-field="counterparty" value="{{ledgerFundsForm.counterparty}}" maxlength="100" placeholder="姓名或单位" bindinput="ledgerFundInput" disabled="{{registerBusy||paymentPending}}"/>
   </view>
-  <view wx:if="{{ledgerFundsForm.outgoing}}" class="ledger-line"><text>{{ledgerFundsForm.kind==='TRANSFER'?'转出账户':'付款账户'}}</text><input data-field="fromAccount" value="{{ledgerFundsForm.fromAccount}}" maxlength="100" placeholder="填写账户" bindinput="ledgerFundInput" disabled="{{registerBusy||paymentPending}}"/></view>
-  <view wx:if="{{ledgerFundsForm.incoming}}" class="ledger-line"><text>{{ledgerFundsForm.kind==='TRANSFER'?'转入账户':'收款账户'}}</text><input data-field="toAccount" value="{{ledgerFundsForm.toAccount}}" maxlength="100" placeholder="填写账户" bindinput="ledgerFundInput" disabled="{{registerBusy||paymentPending}}"/></view>
+  <view wx:if="{{ledgerFundsForm.outgoing}}" class="ledger-line"><text>{{ledgerFundsForm.kind==='TRANSFER'?'转出账户':'付款账户'}}</text><input data-field="fromAccount" value="{{ledgerFundsForm.fromAccount}}" maxlength="100" placeholder="填写账户" bindinput="ledgerFundInput" disabled="{{ledgerFundsForm.bankReturn||registerBusy||paymentPending}}"/></view>
+  <view wx:if="{{ledgerFundsForm.incoming}}" class="ledger-line"><text>{{ledgerFundsForm.kind==='TRANSFER'?'转入账户':'收款账户'}}</text><input data-field="toAccount" value="{{ledgerFundsForm.toAccount}}" maxlength="100" placeholder="填写账户" bindinput="ledgerFundInput" disabled="{{ledgerFundsForm.bankReturn||registerBusy||paymentPending}}"/></view>
   <view class="ledger-line"><text>本次金额（元）</text><input type="digit" data-field="amount" value="{{ledgerFundsForm.amount}}" maxlength="14" placeholder="0.00" bindinput="ledgerFundInput" disabled="{{registerBusy||paymentPending}}"/></view>
-  <view class="ledger-line"><text>实际日期</text><picker mode="date" value="{{ledgerFundsForm.date}}" data-field="date" bindchange="ledgerFundInput" disabled="{{registerBusy||paymentPending}}"><view class="zs-select-trigger">{{ledgerFundsForm.date}}</view></picker></view>
+  <view class="ledger-line"><text>实际日期</text><picker mode="date" value="{{ledgerFundsForm.date}}" start="{{ledgerFundsForm.startDate}}" data-field="date" bindchange="ledgerFundInput" disabled="{{registerBusy||paymentPending}}"><view class="zs-select-trigger">{{ledgerFundsForm.date}}</view></picker></view>
   <view wx:if="{{ledgerFundsForm.outgoing}}" class="ledger-line"><text>转出流水号</text><input data-field="outgoingReference" value="{{ledgerFundsForm.outgoingReference}}" maxlength="100" placeholder="选填" bindinput="ledgerFundInput" disabled="{{registerBusy||paymentPending}}"/></view>
   <view wx:if="{{ledgerFundsForm.incoming}}" class="ledger-line"><text>到账流水号</text><input data-field="incomingReference" value="{{ledgerFundsForm.incomingReference}}" maxlength="100" placeholder="选填" bindinput="ledgerFundInput" disabled="{{registerBusy||paymentPending}}"/></view>
   <view class="ledger-line"><text>备注</text><input data-field="note" value="{{ledgerFundsForm.note}}" maxlength="300" placeholder="选填" bindinput="ledgerFundInput" disabled="{{registerBusy||paymentPending}}"/></view>
-  <button class="ledger-voucher" bindtap="ledgerFundVoucher" disabled="{{registerBusy||paymentPending}}">{{ledgerFundsForm.voucherName||'添加凭据（选填）'}}</button>
+  <button class="ledger-voucher" bindtap="ledgerFundVoucher" disabled="{{registerBusy||paymentPending}}">{{ledgerFundsForm.voucherName||(ledgerFundsForm.bankReturn?'添加回转银行凭据（必填）':'添加凭据（选填）')}}</button>
  </view>
  <text wx:if="{{registerError}}" class="journey-error">{{registerError}}</text>
  <view class="ledger-submit"><button class="fin-primary" bindtap="submitLedgerFund" loading="{{registerBusy}}" disabled="{{registerBusy||paymentPending}}">确认登记</button></view>
