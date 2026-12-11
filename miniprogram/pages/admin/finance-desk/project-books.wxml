@@ -174,7 +174,7 @@
  <view wx:if="{{projectLedgerOwner&&!projectLedgerSection&&!ledgerProjectError&&projectLedgerSummary.length}}" class="fin-card book-overview">
   <view class="book-metrics">
    <button class="book-metric manager-ledger-metric" data-action="accounting" bindtap="openProjectLedgerSource">
-    <text class="book-metric-label">已确认项目成本</text><text class="book-metric-value">{{projectOwnerAccounting?'¥ '+projectOwnerAccounting.costText:'—'}}</text>
+    <text class="book-metric-label">已确认成本</text><text class="book-metric-value">{{projectOwnerAccounting?'¥ '+projectOwnerAccounting.costText:'—'}}</text>
    </button>
    <button class="book-metric manager-ledger-metric" data-action="accounting" bindtap="openProjectLedgerSource">
     <text class="book-metric-label">工程毛利</text><text class="book-metric-value">{{!projectOwnerAccounting||projectOwnerAccounting.profitText==='—'?'—':'¥ '+projectOwnerAccounting.profitText}}</text>
