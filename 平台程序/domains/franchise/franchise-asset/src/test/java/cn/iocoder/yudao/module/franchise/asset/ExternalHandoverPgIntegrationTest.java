@@ -730,9 +730,9 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 .isEqualTo(contract);
         assertPayment(http, first, 40_000);
 
-        long advanceProof = upload(sales, "FIN_VOUCHER");
+        // Sales only declares a lead here; the authorized finance role confirms the actual receipt.
         var advance = as(sales, () -> contracts.collect(sales, first,
-                new SaleContractService.CollectCommand(15_000, "cash", null, today(), advanceProof, "合成账户"), key()));
+                new SaleContractService.CollectCommand(15_000, "cash", null, today(), null, "合成账户"), key()));
         long declaration = ((Number) advance.get("declarationId")).longValue();
         assertThat(httpData(http, finance, "/platform/todos").path("items")).singleElement()
                 .satisfies(row -> assertThat(row.path("key").asText()).isEqualTo("fr-sale-finance:" + declaration));
@@ -1475,9 +1475,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Test void cashConfirmationBindsTheOriginalDeclarationAndDoesNotInventBankTransactions() throws Exception {
         long customer=customer(sales); var contract=signed(customer);
         var stage=as(sales,()->saleStages.selectByContract(contract.getId())).get(0);
-        long firstProof=upload(sales,"FIN_VOUCHER"), secondProof=upload(sales,"FIN_VOUCHER");
-        var firstClaim=new SaleContractService.CollectCommand(10000,"other",null,today(),firstProof,null);
-        var secondClaim=new SaleContractService.CollectCommand(10000,"other",null,today(),secondProof,null);
+        var firstClaim=new SaleContractService.CollectCommand(10000,"other",null,today(),null,null);
+        var secondClaim=new SaleContractService.CollectCommand(10000,"other",null,today(),null,null);
         long first=((Number)as(sales,()->contracts.declareCollection(sales,stage.getId(),firstClaim,key())).get("declarationId")).longValue();
         long second=((Number)as(sales,()->contracts.declareCollection(sales,stage.getId(),secondClaim,key())).get("declarationId")).longValue();
         var cash=new SaleContractService.DeclarationConfirmation("门店现金","cash"); String confirmKey=key();
@@ -1496,7 +1495,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Test void legacyConfirmedDeclarationAllowsEmptyBodyReplayButNeverChangesHistoricAccount() throws Exception {
         long customer=customer(sales); var contract=signed(customer);
         var stage=as(sales,()->saleStages.selectByContract(contract.getId())).get(0);
-        var original=new SaleContractService.CollectCommand(10000,"bank",key(),today(),upload(sales,"FIN_VOUCHER"),null);
+        var original=new SaleContractService.CollectCommand(10000,"bank",key(),today(),null,null);
         long declaration=((Number)as(sales,()->contracts.declareCollection(sales,stage.getId(),original,key())).get("declarationId")).longValue();
         String legacyKey=key(); long receipt=((Number)as(finance,()->contracts.collect(finance,stage.getId(),original,legacyKey)).get("receiptId")).longValue();
         jdbc.update("UPDATE fr_sale_collection_declaration SET status='CONFIRMED',receipt_id=? WHERE id=?",receipt,declaration);
