@@ -123,7 +123,7 @@ public class EngExpenseService {
             payableId = expense.getPayableId();
             payables.updateUnpaidExpenseTerms(post, expense.getProjectId(), expenseId, payableId,
                     cmd.supplier().trim(), cmd.basis().trim(), expense.getAmountCents(),
-                    "eng-expense-terms:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(
+                    "eng-exp-terms:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(
                             commands.requireIdempotencyKey(idempotencyKey)));
         } else {
             payableId = payables.registerPayable(post, new EngineeringPayablePort.PayableCommand(
@@ -157,7 +157,7 @@ public class EngExpenseService {
         if (expense.getPayableId() != null) {
             payables.voidUnpaidEngineeringExpensePayable(post, expense.getProjectId(), expenseId,
                     expense.getPayableId(), reason.trim(),
-                    "eng-expense-void:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(
+                    "eng-exp-void:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(
                             commands.requireIdempotencyKey(idempotencyKey)));
         }
         expenses.updateById(new FrEngExpenseDO().setId(expenseId)
