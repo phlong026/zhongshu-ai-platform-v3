@@ -327,14 +327,17 @@ public class EngCollectionService {
                 return null;
             }
             var original = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseTree(event.getPayload());
-            if (original.has("dateProvided") || !original.has("projectId")) return null;
-            if (original.has("method") && !method.equals(original.path("method").asText())) return null;
-            if (!original.has("method") && !"bank".equals(method)) return null;
+            if (!original.has("projectId")) return null;
+            boolean recordedMethod = original.has("method");
+            if (recordedMethod && !method.equals(original.path("method").asText())) return null;
+            if (!recordedMethod && !"bank".equals(method)) return null;
             Map<String, Object> recordedPayload = new LinkedHashMap<>(payload);
-            recordedPayload.remove("dateProvided");
+            // The previous full payload included project/date/evidence facts but predated the
+            // explicit method field. Only a bank request can safely inherit that historical default.
+            if (!recordedMethod) recordedPayload.remove("method");
+            if (!original.has("dateProvided")) recordedPayload.remove("dateProvided");
             if (cmd.occurredAt() == null) {
-                // The legacy fingerprint used the server's posting day, not the new business zone.
-                // A backdated explicit date could not be that former default.
+                // Older fingerprints stored the server-resolved day even when the caller omitted it.
                 var day = event.getOccurredAt().atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDate();
                 recordedPayload.put("occurredAt", day.toString());
             }
