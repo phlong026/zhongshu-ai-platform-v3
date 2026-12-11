@@ -366,6 +366,12 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     @Test
     void cashCollectionsCanBeRegisteredAndDeclaredWithoutBankTransactionNumbers() {
         LocalDate receivedDate = LocalDate.now().minusDays(1);
+        var missingMethod = new EngCollectionService.CollectCommand(
+                SIGN_AFTER, new java.math.BigDecimal("100.00"), null, receivedDate, 9002L,
+                null, null, null);
+        assertThatThrownBy(() -> as(finance, () ->
+                collectionService.register(finance, projectId, missingMethod, idem())))
+                .isInstanceOf(ServiceException.class);
 
         var directCommand = new EngCollectionService.CollectCommand(
                 SIGN_AFTER, new java.math.BigDecimal("100.00"), null, receivedDate, 9002L,
