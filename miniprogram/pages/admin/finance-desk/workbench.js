@@ -168,12 +168,17 @@ module.exports = function (page, api) {
   };
   page.openBookEntry=function(e){const key=e.currentTarget.dataset.key;const entry=(this.data.bookEntryRows||[]).find(r=>r.key===key);if(entry)this.setData({bookEntryDetail:entry});};
   page.closeBookEntry=function(){this.setData({bookEntryDetail:null});};
-  page.openBookVoucher=async function(e){
-    const entry=e&&e.voucher_file_id?e:this.data.bookEntryDetail,alive=http.sessionGuard();if(!entry||!entry.voucher_file_id)return;
+  page.openBookVoucher=async function(e,isCurrent=()=>true){
+    const entry=e&&e.voucher_file_id?e:this.data.bookEntryDetail,session=http.sessionGuard();
+    const alive=()=>session()&&!this.__disposed&&isCurrent();
+    if(!entry||!entry.voucher_file_id||!alive())return;
     try{const ticket=await http.post('/franchise/assets/'+encodeURIComponent(entry.voucher_file_id)+'/download-tickets');
-      const file=await require('../../../utils/b-asset-download').downloadTicketFile({http,downloadUrl:ticket.downloadUrl,alive:()=>alive()&&!this.__disposed,label:'凭据'});if(!alive()||this.__disposed)return;
-      if(/^image\//i.test(file.contentType))wx.previewImage({urls:[file.tempFilePath]});else wx.openDocument({filePath:file.tempFilePath,fileType:'pdf',showMenu:true,fail:()=>wx.showToast({title:'凭据打开失败',icon:'none'})});
-    }catch(e){if(alive()&&!this.__disposed)wx.showToast({title:e.message||'凭据加载失败',icon:'none'});}
+      if(!alive())return;
+      const file=await require('../../../utils/b-asset-download').downloadTicketFile({http,downloadUrl:ticket.downloadUrl,alive,label:'凭据'});
+      if(!alive())return;
+      if(/^image\//i.test(file.contentType))wx.previewImage({urls:[file.tempFilePath]});
+      else wx.openDocument({filePath:file.tempFilePath,fileType:'pdf',showMenu:true,fail:()=>{if(alive())wx.showToast({title:'凭据打开失败',icon:'none'});}});
+    }catch(e){if(alive())wx.showToast({title:e.message||'凭据加载失败',icon:'none'});}
   };
   page.loadAllocationCandidates=async function(stageId){
     const target=String((typeof stageId==='string'||typeof stageId==='number')?stageId:this.data.wbForm?.stageId||'');
@@ -263,8 +268,27 @@ module.exports = function (page, api) {
     }
   };
   page.openChangeEvidence = function (event) {
-    const id = event.currentTarget.dataset.id;
-    if (id) return this.openBookVoucher({ voucher_file_id: id });
+    const id = String(event.currentTarget.dataset.id || '');
+    if (!id || this.__financeHidden) return;
+    const result = this.data.journeyResult;
+    const isFund = result?.type === 'fund-movement';
+    const movementId = result?.id, movementRead = this.__fundReceipt;
+    const form = this.data.wbForm, formKey = this.wbKey, payableId = form?.payableId;
+    const hasEvidence = () => {
+      if (isFund) {
+        const current = this.data.journeyResult, detail = current?.detail;
+        return current?.type === 'fund-movement' && current.id === movementId && this.__fundReceipt === movementRead &&
+          [detail?.outgoingVoucherId, detail?.incomingVoucherId, ...(detail?.corrections || []).map(row => row.evidenceFileId)]
+            .some(value => String(value || '') === id);
+      }
+      const current = this.data.wbForm;
+      return current?.type === 'payablechange' && current.payableId === payableId && this.wbKey === formKey &&
+        (current.terms?.history || []).some(row => String(row.evidenceFileId || '') === id);
+    };
+    if (!hasEvidence()) return;
+    const request = this.__changeEvidenceRequest = {}, epoch = this.__financeReadEpoch;
+    return this.openBookVoucher({ voucher_file_id: id },
+      () => this.__changeEvidenceRequest === request && !this.__financeHidden && this.__financeReadEpoch === epoch && hasEvidence());
   };
   page.linkFinanceBook=function(){return require('./book-source').open(this,http,api,true);};
   page.createFinanceBook = function () {
