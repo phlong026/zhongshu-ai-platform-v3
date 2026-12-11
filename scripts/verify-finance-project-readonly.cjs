@@ -389,7 +389,7 @@ test('同一工程的老板看成本毛利，财务看未挂应付和剩余待�
  const answer = (request,data) => {request.success({statusCode:200,data:{code:0,data}});return true;};
  const boss = await realLedger('boss', undefined, projectId, (route,request) =>
   route.endsWith('/accounting') && answer(request,fixture));
- assert.match(boss.text(),/已确认项目成本\s*¥\s*300\.00/);
+ assert.match(boss.text(),/已确认成本\s*¥\s*300\.00/);
  for (const label of ['工程收款','项目费用','应付与付款','项目成本','负责人查看权限']) assert.ok(boss.text().includes(label));
  const accountingModelSource=fs.readFileSync(path.join(dir,'../accounting/model.js'),'utf8');
  const accountingWxmlSource=fs.readFileSync(path.join(dir,'../accounting/index.wxml'),'utf8');
