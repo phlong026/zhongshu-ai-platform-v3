@@ -17,20 +17,21 @@ const version = value => Number.isSafeInteger(Number(value)) && Number(value) >=
 const hash = value => /^[0-9a-f]{64}$/.test(String(value || ''));
 const definitions = [
   ['contractRevenueCents', '已签合同金额'], ['confirmedCostCents', '已确认项目费用'],
-  ['contractNetReceiptsCents', '合同 / 工程净回款'],
+  ['projectCommissionCents', '已确认项目提成'], ['contractNetReceiptsCents', '合同 / 工程净回款'],
   ['netReceivedCents', '项目净收款'], ['companyNetPaidCents', '公司净付款'],
   ['receivableCents', '正式合同待收'], ['payableOutstandingCents', '正式应付待付']
 ];
 function amounts(row) {
   if (!row || row.basisCode !== 'CONTRACT_CONFIRMED_COST_V1') throw Error('核算口径尚未确认，请重新加载');
-  for (const key of ['confirmedCostCents', 'netReceivedCents', 'companyNetPaidCents', 'cashNetCents', 'receivableCents']) {
+  for (const key of ['confirmedCostCents', 'projectCommissionCents', 'netReceivedCents', 'companyNetPaidCents', 'cashNetCents', 'receivableCents']) {
     if (money(row[key]) === '—') throw Error('项目核算金额无效，请重新加载');
   }
-  for (const key of ['contractRevenueCents', 'grossProfitCents']) if (row[key] != null && money(row[key]) === '—') throw Error('项目核算金额无效，请重新加载');
+  for (const key of ['contractRevenueCents', 'grossProfitCents', 'projectContributionProfitCents']) if (row[key] != null && money(row[key]) === '—') throw Error('项目核算金额无效，请重新加载');
   const outstandingText = money(row.payableOutstandingCents);
   if (row.payableOutstandingCents !== undefined && (outstandingText === '—' || outstandingText.startsWith('-'))) throw Error('项目待付款金额无效，请重新加载');
-  return { cashText: money(row.cashNetCents), profitText: money(row.grossProfitCents), costText: money(row.confirmedCostCents),
-    outstandingText, unlinkedText:money(row.unlinkedExpenseCents),
+  return { cashText: money(row.cashNetCents), profitText: money(row.grossProfitCents),
+    projectCommissionText: money(row.projectCommissionCents), contributionProfitText: money(row.projectContributionProfitCents),
+    costText: money(row.confirmedCostCents), outstandingText, unlinkedText:money(row.unlinkedExpenseCents),
     costRows:Object.entries(row.costCategories || {}).map(([key, value]) => ({key, label:costCategory(key), value:money(value)})),
     metrics: definitions.map(([key, label]) => ({ key, label, value: money(row[key]) })), basis: String(row.basisLabel || '') };
 }
