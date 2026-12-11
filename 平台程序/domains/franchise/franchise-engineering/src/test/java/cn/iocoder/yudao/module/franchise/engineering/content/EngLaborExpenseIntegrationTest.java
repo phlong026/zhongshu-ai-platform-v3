@@ -41,6 +41,7 @@ class EngLaborExpenseIntegrationTest extends FranchisePgIntegrationTest {
         /** 已付现金（模拟 finance 多笔付款累计+作废退回：payableId→净已付） */
         static final java.util.Map<Long, java.util.concurrent.atomic.AtomicLong> PAID =
                 new java.util.concurrent.ConcurrentHashMap<>();
+        static final java.util.Set<Long> VOIDED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         @Bean
         cn.iocoder.yudao.module.franchise.api.EngineeringPayablePort engineeringPayablePort() {
@@ -54,8 +55,25 @@ class EngLaborExpenseIntegrationTest extends FranchisePgIntegrationTest {
                 @Override
                 public void syncUnpaidExpenseAmount(PostSnapshot post, long projectId, long expenseId,
                                                    long payableId, long amountCents, String idempotencyKey) {
-                    // 此隔离测试仅模拟已登记付款；无财务金额表，真实应付更新由集成用例验证。
                     assertThat(PAYABLES.get("engineering-expense:" + projectId + ":" + expenseId)).isEqualTo(payableId);
+                    assertThat(PAID.getOrDefault(payableId,new java.util.concurrent.atomic.AtomicLong()).get()).isPositive();
+                }
+
+                @Override
+                public void updateUnpaidExpenseTerms(PostSnapshot post,long projectId,long expenseId,long payableId,
+                                                     String supplier,String basis,long amountCents,String idempotencyKey) {
+                    assertThat(PAYABLES.get("engineering-expense:" + projectId + ":" + expenseId)).isEqualTo(payableId);
+                    if (VOIDED.contains(payableId) || PAID.getOrDefault(payableId,new java.util.concurrent.atomic.AtomicLong()).get()>0)
+                        throw new ServiceException(400,"已付款或已作废的应付不能修改采购条款");
+                }
+
+                @Override
+                public void voidUnpaidEngineeringExpensePayable(PostSnapshot post,long projectId,long expenseId,long payableId,
+                                                                String reason,String idempotencyKey) {
+                    assertThat(PAYABLES.get("engineering-expense:" + projectId + ":" + expenseId)).isEqualTo(payableId);
+                    if (PAID.getOrDefault(payableId,new java.util.concurrent.atomic.AtomicLong()).get()>0)
+                        throw new ServiceException(400,"已有付款，不能直接取消");
+                    VOIDED.add(payableId);
                 }
             };
         }
@@ -188,6 +206,7 @@ class EngLaborExpenseIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("DELETE FROM eng_test_asset WHERE org_id <> -1");
         Config.PAYABLES.clear();
         Config.PAID.clear();
+        Config.VOIDED.clear();
         store = fixture.store();
         engineer = fixture.post(store.orgId(), "engineer", store.engineeringTeam());
         finance = fixture.post(store.orgId(), "finance", null);
@@ -265,7 +284,7 @@ class EngLaborExpenseIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
-    void cancelWithPayableIsRejectedAndWithoutPayableSucceeds() {
+    void unpaidPayableCanBeClosedWithExpenseButPaidPayableCannotBeCancelled() {
         var registered = as(finance, () -> expenses.register(finance, projectId,
                 new EngExpenseService.RegisterCommand("误录差旅", "TRAVEL",
                         new BigDecimal("800"), null), idem()));
@@ -286,11 +305,24 @@ class EngLaborExpenseIntegrationTest extends FranchisePgIntegrationTest {
         long expenseId2 = Long.parseLong(String.valueOf(registered2.get("expenseId")));
         as(finance, () -> expenses.terms(finance, expenseId2,
                 new EngExpenseService.TermsCommand("水电劳务队", "劳务结算单 SD-002"), idem()));
-        assertThatThrownBy(() -> asVoid(finance, () -> expenses.cancel(finance, expenseId2, "误录", idem())))
-                .isInstanceOf(ServiceException.class)
-                .hasMessageContaining("已挂应付的费用不可取消");
+        Long payableId2 = jdbc.queryForObject("SELECT payable_id FROM fr_eng_expense WHERE id=?",Long.class,expenseId2);
+        asVoid(finance, () -> expenses.cancel(finance, expenseId2, "误录", idem()));
         assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_expense WHERE id = ?",
-                String.class, expenseId2)).isEqualTo("REGISTERED");
+                String.class, expenseId2)).isEqualTo("CANCELLED");
+        assertThat(Config.VOIDED).contains(payableId2);
+
+        var registered3 = as(finance, () -> expenses.register(finance, projectId,
+                new EngExpenseService.RegisterCommand("已付款劳务", "LABOR", new BigDecimal("3000"), null), idem()));
+        long expenseId3 = Long.parseLong(String.valueOf(registered3.get("expenseId")));
+        as(finance, () -> expenses.terms(finance, expenseId3,
+                new EngExpenseService.TermsCommand("已付款劳务队", "劳务结算单 SD-003"), idem()));
+        Long payableId3 = jdbc.queryForObject("SELECT payable_id FROM fr_eng_expense WHERE id=?",Long.class,expenseId3);
+        Config.PAID.put(payableId3,new java.util.concurrent.atomic.AtomicLong(1000));
+        assertThatThrownBy(() -> asVoid(finance, () -> expenses.cancel(finance, expenseId3, "已付款误录", idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("已有付款");
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_expense WHERE id = ?",
+                String.class, expenseId3)).isEqualTo("REGISTERED");
+        assertThat(Config.VOIDED).doesNotContain(payableId3);
     }
 
     @Test
