@@ -1250,12 +1250,12 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 new EngCollectionService.CollectCommand("BASE_DONE", new BigDecimal("1000"), "TXN-VC3",
                         java.time.LocalDate.now(), wrongType), idem())))
                 .isInstanceOf(ServiceException.class); // 类型不符（非 ENG 类）
-        // 凭据缺失：既有必填校验（收款流水并留存凭据）先于域侧校验——语义锁定
+        // 所有收款方式均须上传真实到账凭据，缺失凭据时必须明确提示。
         assertThatThrownBy(() -> as(finance, () -> collectionsService.register(finance, projectId,
                 new EngCollectionService.CollectCommand("BASE_DONE", new BigDecimal("500"), "TXN-VC4",
                         java.time.LocalDate.now(), null), idem())))
                 .isInstanceOf(ServiceException.class)
-                .hasMessageContaining("留存凭据");
+                .hasMessageContaining("到账凭据");
     }
 
     @Test
