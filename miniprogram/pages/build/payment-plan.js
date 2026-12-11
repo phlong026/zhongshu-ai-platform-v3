@@ -9,6 +9,7 @@ const money = value => amount(value) == null ? '—' : (Number(value) / 100).toF
 const label = { ON_SIGN: '签约时', BEFORE_START: '开工前', NODE_COMPLETED: '工程节点完成', ON_FINISH: '工程完工', DATE: '指定日期', MANUAL: '手动确认', LEGACY_BASE_DONE: '基础完工（原约定）', LEGACY_TOPPING: '主体封顶（原约定）' };
 const field = (key, name, type = 'text') => ({ key, label: name, type, ...(type === 'textarea' ? { maxLength: 1000 } : {}) });
 const collectionMethods = [
+  { label: '请选择', value: '' },
   { label: '银行转账', value: 'bank' },
   { label: '现金', value: 'cash' },
   { label: '其他', value: 'other' }
