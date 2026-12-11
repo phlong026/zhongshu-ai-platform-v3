@@ -177,7 +177,7 @@ class SaleReceiptCorrectionIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test void confirmedDeclarationRemainsOriginalEvidenceAndReplaysTheSameCorrectedReceipt() {
         var stages=stageIds(contract());
-        var claim=new SaleContractService.CollectCommand(40000,"bank",key(),LocalDate.now());
+        var claim=new SaleContractService.CollectCommand(40000,"bank",key(),LocalDate.now(),9002L,"测试到账凭据");
         long declaration=((Number)as(sales,()->contracts.declareCollection(sales,stages.get(0),claim,key())).get("declarationId")).longValue();
         String confirmationKey=key();var confirmation=new SaleContractService.DeclarationConfirmation("原实际到账账户","bank");
         long receipt=((Number)as(finance,()->contracts.confirmDeclaration(finance,declaration,confirmation,confirmationKey)).get("receiptId")).longValue();
