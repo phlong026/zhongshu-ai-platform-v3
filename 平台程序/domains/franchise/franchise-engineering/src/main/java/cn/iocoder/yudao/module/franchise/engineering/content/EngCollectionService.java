@@ -287,8 +287,8 @@ public class EngCollectionService {
         if (!java.util.Set.of("bank", "cash", "other").contains(method)) {
             throw exception(ENGINEERING_INPUT_INVALID, "请选择有效的收款方式");
         }
-        String transactionNo = StrUtil.trim(cmd.transactionNo());
-        if (StrUtil.isBlank(transactionNo)) transactionNo = null;
+        String rawTransactionNo = StrUtil.trim(cmd.transactionNo());
+        final String transactionNo = StrUtil.isBlank(rawTransactionNo) ? null : rawTransactionNo;
         if ("bank".equals(method) && transactionNo == null) {
             throw exception(ENGINEERING_INPUT_INVALID, "银行转账请填写银行流水号");
         }

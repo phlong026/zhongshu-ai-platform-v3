@@ -276,8 +276,8 @@ public class EngMaterialService {
         }
         FrEngProjectDO project = projectService.requireOwned(post, material.getProjectId(), "materials");
         // 供应条款与材料调整共享供应事项行锁；财务应付更新在同一事务中完成。
-        jdbcTemplate.queryForList("SELECT id FROM fr_eng_supply WHERE id=(SELECT id FROM fr_eng_supply WHERE company_id=? AND material_id=?) AND company_id=? FOR UPDATE",
-                Long.class, post.orgId(), materialId, post.orgId());
+        jdbcTemplate.queryForList("SELECT id FROM fr_eng_supply WHERE company_id=? AND material_id=? FOR UPDATE",
+                Long.class, post.orgId(), materialId);
         FrEngSupplyDO supply = supplies.selectByMaterial(post.orgId(), materialId);
         if (supply == null) {
             throw exception(ENGINEERING_INPUT_INVALID, "供应事项不存在");
