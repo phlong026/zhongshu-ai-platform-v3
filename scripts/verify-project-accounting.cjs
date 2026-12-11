@@ -64,7 +64,9 @@ test('分字符串精确展示，不能把现金结余作为项目毛利或缺�
   assert.equal(split.contributionProfitText, '25,000.00');
   assert.throws(() => model.view(fixture({ projectId: '9' }), project), /不匹配/);
   assert.throws(() => model.view(fixture({ confirmedCostCents: 'garbage' }), project), /金额/);
-  assert.equal(model.view(fixture({ contractRevenueCents: null, grossProfitCents: null, contractId: null, ready: false, canConfirm: false }), project).profitText, '—');
+  const noContract = model.view(fixture({ contractRevenueCents: null, grossProfitCents: null,
+    projectContributionProfitCents: null, contractId: null, ready: false, canConfirm: false }), project);
+  assert.equal(noContract.profitText, '—'); assert.equal(noContract.contributionProfitText, '—');
 });
 
 test('真实页面展示现金、毛利和口径，并有原账与确认记录入口', async () => {
