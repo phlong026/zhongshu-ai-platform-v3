@@ -152,13 +152,47 @@ jobs:
         run: >-
           mvn -B -ntp -f 平台程序/pom.xml
           -pl yudao-platform-server -am
-          -Dtest=AdminUserServiceImplTest,OAuth2TokenServiceImplTest,DepartureHandoverDomainsIntegrationTest,StaffIdentityWorkflowIntegrationTest,OrdinaryMemberRemovalIntegrationTest,StaffHandoverHistoryQueryIntegrationTest,StaffOrgAdminControllerTest,MemberRevocationPolicyIntegrationTest,DepartureHandoverServiceIntegrationTest,OperationsIntegrationTest,OrgPointHeadquartersIntegrationTest,SixRoleCommissionIntegrationTest,PerfFinanceWorkbenchIntegrationTest,CrmIntegrationTest,PerfCommissionExportPgIntegrationTest,FranchiseBusinessMessagesTest,MessageCenterReadSnapshotIntegrationTest,FranchiseAccountAuthServiceIntegrationTest,LoginConsentControllerTest,StaffWechatLoginIntegrationTest,TrainingIntegrationTest,AnnouncementIntegrationTest,FranchiseRolesTest,FranchiseSystemSeedTest,EngMaterialAndPlanGuardIntegrationTest,PublicCaseAccessServiceTest,PublicCaseImageServiceTest,DesignAccessPublicCaseRoutingTest,FileServiceImplTest,LocalAssetServiceTest,CosObjectStorageAdapterTest,LocalAssetWiringTest,FinWorkbenchIntegrationTest,HandoverFreezeIntegrationTest,EngProgressCameraIntegrationTest,EngProgressTest,PerfCommissionUnifiedBalanceTest,ContentTaskResultSweepTest,OrgPointFlywayUpgradeIntegrationTest,StaffImportServiceIntegrationTest,StaffImportTransactionIntegrationTest,StaffImportServicePiiLogTest,StaffImportControllerHttpContractTest,StaffImportControllerConditionalTest,StaffImportAccessLogFilterTest,FranchiseDirectoryIntegrationTest,FranchiseDirectoryWorkbookTest,FranchiseRegionCatalogTest,FranchiseDirectorySecurityTest,FranchiseOnboardIntegrationTest,MyPostControllerTest,RequestCurrentPostTest,CustomerWorkflowIntegrationTest,WorkflowSourceFactsPgIntegrationTest,CustomerWorkflowAssetPgIntegrationTest,HeadquartersReadIntegrationTest,HeadquartersReadControllerTest,HeadquartersDocumentReferenceTest,HeadquartersExternalEntrustIntegrationTest,HeadquartersExternalEntrustControllerTest,PaymentPlanRulesTest,FlexiblePaymentPlanIntegrationTest,SaleContractThreeStageIntegrationTest,SaleReceiptAllocationScopeIntegrationTest,SaleReceiptCorrectionIntegrationTest,CustomerPaymentPlanDraftIntegrationTest,SalesTodayTodoPgIntegrationTest,SalesTodoProviderBusinessDateTest,SalesTodoProviderCoOwnerTest,EngPaymentDatesTest,SaleContractEvidencePgIntegrationTest,EngGateNetReconcileIntegrationTest,CommissionIntegrationTest,ExternalCommissionPgIntegrationTest,DesignGenerationRetirementTest,DesignOrgPointChargeIntegrationTest,RemoteDesignCommandStoreTest,CompanyPoolOnboardingIntegrationTest,OrgOnboardIntegrationTest,WalletAccountingIntegrationTest,WalletRefundRecoveryIntegrationTest,WalletControllerSecurityTest,WalletXpayNotifyHttpTest,WalletRecoveryWiringTest,CompanyRechargeStateTest,VirtualPaymentAdapterSafetyTest,PaymentFactValidatorTest,OrgDirectoryIntegrationTest,FinProjectAccountingIntegrationTest,FinPayrollIntegrationTest,ExternalHandoverPgIntegrationTest,DesignPostRetirementPgIntegrationTest
+          -Dtest=AdminUserServiceImplTest,OAuth2TokenServiceImplTest,DepartureHandoverDomainsIntegrationTest,StaffIdentityWorkflowIntegrationTest,OrdinaryMemberRemovalIntegrationTest,StaffHandoverHistoryQueryIntegrationTest,StaffOrgAdminControllerTest,MemberRevocationPolicyIntegrationTest,DepartureHandoverServiceIntegrationTest,OperationsIntegrationTest,OrgPointHeadquartersIntegrationTest,SixRoleCommissionIntegrationTest,PerfFinanceWorkbenchIntegrationTest,CrmIntegrationTest,PerfCommissionExportPgIntegrationTest,FranchiseBusinessMessagesTest,MessageCenterReadSnapshotIntegrationTest,FranchiseAccountAuthServiceIntegrationTest,LoginConsentControllerTest,StaffWechatLoginIntegrationTest,TrainingIntegrationTest,AnnouncementIntegrationTest,FranchiseRolesTest,FranchiseSystemSeedTest,EngMaterialAndPlanGuardIntegrationTest,PublicCaseAccessServiceTest,PublicCaseImageServiceTest,DesignAccessPublicCaseRoutingTest,FileServiceImplTest,LocalAssetServiceTest,CosObjectStorageAdapterTest,LocalAssetWiringTest,FinWorkbenchIntegrationTest,HandoverFreezeIntegrationTest,EngProgressCameraIntegrationTest,EngProgressTest,PerfCommissionUnifiedBalanceTest,ContentTaskResultSweepTest,OrgPointFlywayUpgradeIntegrationTest,StaffImportServiceIntegrationTest,StaffImportTransactionIntegrationTest,StaffImportServicePiiLogTest,StaffImportControllerHttpContractTest,StaffImportControllerConditionalTest,StaffImportAccessLogFilterTest,FranchiseDirectoryIntegrationTest,FranchiseDirectoryWorkbookTest,FranchiseRegionCatalogTest,FranchiseDirectorySecurityTest,FranchiseOnboardIntegrationTest,MyPostControllerTest,RequestCurrentPostTest,CustomerWorkflowIntegrationTest,WorkflowSourceFactsPgIntegrationTest,CustomerWorkflowAssetPgIntegrationTest,HeadquartersReadIntegrationTest,HeadquartersReadControllerTest,HeadquartersDocumentReferenceTest,HeadquartersExternalEntrustIntegrationTest,HeadquartersExternalEntrustControllerTest,PaymentPlanRulesTest,FlexiblePaymentPlanIntegrationTest,SaleContractThreeStageIntegrationTest,SaleReceiptAllocationScopeIntegrationTest,SaleReceiptCorrectionIntegrationTest,CustomerPaymentPlanDraftIntegrationTest,SalesTodayTodoPgIntegrationTest,SalesTodoProviderBusinessDateTest,SalesTodoProviderCoOwnerTest,EngPaymentDatesTest,SaleContractEvidencePgIntegrationTest,EngGateNetReconcileIntegrationTest,CommissionIntegrationTest,ExternalCommissionPgIntegrationTest,DesignGenerationRetirementTest,DesignOrgPointChargeIntegrationTest,RemoteDesignCommandStoreTest,CompanyPoolOnboardingIntegrationTest,OrgOnboardIntegrationTest,WalletAccountingIntegrationTest,WalletRefundRecoveryIntegrationTest,WalletControllerSecurityTest,WalletXpayNotifyHttpTest,WalletRecoveryWiringTest,CompanyRechargeStateTest,VirtualPaymentAdapterSafetyTest,PaymentFactValidatorTest,OrgDirectoryIntegrationTest,FinProjectAccountingIntegrationTest,FinPayrollIntegrationTest,ExternalHandoverPgIntegrationTest,DesignPostRetirementPgIntegrationTest,EngLaborExpenseIntegrationTest,EngClosurePayloadTest,EngRectificationRollbackIntegrationTest,EngProjectServiceCoOwnerVisibilityTest,CustomerHandoverProjectTest
           -Dsurefire.failIfNoSpecifiedTests=false
           -Dplatform.test.jdbc.url=jdbc:postgresql://127.0.0.1:5432/postgres
           -Dplatform.test.jdbc.username=postgres
           -Dplatform.test.jdbc.password=postgres
           -Dplatform.test.redis.address=redis://127.0.0.1:6379
           package
+      - name: Verify engineering regression suites actually executed
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from xml.etree import ElementTree
+          reports = Path("平台程序/domains/franchise/franchise-engineering/target/surefire-reports")
+          required = [
+              "EngMaterialAndPlanGuardIntegrationTest",
+              "EngGateNetReconcileIntegrationTest",
+              "EngLaborExpenseIntegrationTest",
+              "EngClosurePayloadTest",
+              "EngRectificationRollbackIntegrationTest",
+              "EngProjectServiceCoOwnerVisibilityTest",
+              "CustomerHandoverProjectTest",
+              "EngProgressCameraIntegrationTest",
+              "EngProgressTest",
+          ]
+          package = "cn.iocoder.yudao.module.franchise.engineering.content."
+          for name in required:
+              report = reports / f"TEST-{package}{name}.xml"
+              if not report.is_file():
+                  raise SystemExit(f"Required engineering suite did not produce a Surefire report: {name}")
+              root = ElementTree.parse(report).getroot()
+              tests = int(root.attrib.get("tests", "0"))
+              failures = int(root.attrib.get("failures", "0"))
+              errors = int(root.attrib.get("errors", "0"))
+              skipped = int(root.attrib.get("skipped", "0"))
+              if tests < 1 or failures or errors or skipped:
+                  raise SystemExit(
+                      f"Engineering suite did not fully pass: {name}: "
+                      f"tests={tests}, failures={failures}, errors={errors}, skipped={skipped}"
+                  )
+              print(f"{name}: {tests} tests passed")
+          PYTHON
       # A 侧（identity/commerce）契约测试：不在上一条的 reactor 里（yudao-platform-server 不依赖它们），
       # 且此前从未被 CI 执行——V20261201.007 在纯 Flyway 引导上失败 8 个类两周无人发现。
       - name: A-side contract suites (identity and commerce)
