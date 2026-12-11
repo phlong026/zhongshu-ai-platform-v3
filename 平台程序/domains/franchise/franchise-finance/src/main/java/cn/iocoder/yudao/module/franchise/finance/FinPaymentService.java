@@ -98,6 +98,7 @@ public class FinPaymentService {
                 || cn.hutool.core.util.StrUtil.isBlank(cmd.basis())) throw exception(PAYMENT_EXCEED_PAYABLE);
         if(paymentMapper.selectActiveByPayable(cmd.payableId()).stream().anyMatch(p->p.getCompanyId()==post.orgId()))
             throw exception(PAYMENT_EXCEED_PAYABLE);
+        recordEngineeringTermsChange(post,payable,cmd.totalCents(),cmd.basis());
         payableMapper.updateById(new FinPayableDO().setId(cmd.payableId()).setTotalCents(cmd.totalCents())
                 .setRecipient(cmd.recipient()).setAgreementRef(cmd.basis())
                 .setSourceType("engineering").setSourceRef(cmd.sourceRef()));
@@ -130,9 +131,22 @@ public class FinPaymentService {
         if (paymentMapper.selectActiveByPayable(cmd.payableId()).stream().anyMatch(p->p.getCompanyId()==post.orgId())) return;
         if (!"进行中".equals(payable.getStatus())) throw exception(PAYABLE_NOT_FOUND);
         if (java.util.Objects.equals(payable.getTotalCents(),cmd.totalCents())) return;
+        recordEngineeringTermsChange(post,payable,cmd.totalCents(),"工程费用金额同步");
         payableMapper.updateById(new FinPayableDO().setId(cmd.payableId()).setTotalCents(cmd.totalCents()));
         long rev=jdbc.queryForObject("SELECT COALESCE(max(revision),0)+1 FROM pf_command_event WHERE domain='franchise' AND aggregate_type='fin-payable' AND aggregate_id=?",Long.class,cmd.payableId());
         commands.record(post,"fin-payable",cmd.payableId(),rev,"engineering-expense-unpaid-sync",cmd,idempotencyKey);
+    }
+
+    /** 工程来源仍可更新未付款应付。已有财务版本时，将新业务金额写入同一历史。 */
+    private void recordEngineeringTermsChange(PostSnapshot post, FinPayableDO payable, long amount, String reason) {
+        if (java.util.Objects.equals(payable.getTotalCents(), amount)) return;
+        jdbc.update("""
+            INSERT INTO fr_fin_payable_terms(company_id,payable_id,version,effective_date,total_cents,due_date,kind,reason,operator_user_id)
+            SELECT company_id,payable_id,version+1,?,?,?,'ADJUST',left(?,300),?
+            FROM fr_fin_payable_terms WHERE company_id=? AND payable_id=?
+            ORDER BY version DESC LIMIT 1
+            """,LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),amount,payable.getDueDate(),reason,post.userId(),
+                post.orgId(),payable.getId());
     }
 
     @Transactional

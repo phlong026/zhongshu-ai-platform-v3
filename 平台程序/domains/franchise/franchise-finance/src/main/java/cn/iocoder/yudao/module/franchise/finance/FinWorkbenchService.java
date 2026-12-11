@@ -424,12 +424,9 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             """+(lock?" FOR UPDATE":""),id,org);
         if(rows.isEmpty())throw exception(ORG_MISMATCH);
         var q=rows.get(0);
-        if(Set.of("design","reimbursement","engineering","performance").contains(String.valueOf(q.get("source_type")))
-                || "已作废".equals(q.get("status")) || FinFundMovementService.isMovementSource(q.get("source_ref"))
-                || Boolean.TRUE.equals(jdbc.queryForObject("""
-                    SELECT EXISTS(SELECT 1 FROM fr_eng_supply WHERE company_id=? AND payable_id=?)
-                        OR EXISTS(SELECT 1 FROM fr_eng_expense WHERE company_id=? AND payable_id=?)
-                    """,Boolean.class,org,id,org,id))) throw exception(FIN_SOURCE_FORBIDDEN);
+        if(Set.of("design","reimbursement","performance").contains(String.valueOf(q.get("source_type")))
+                || "已作废".equals(q.get("status")) || FinFundMovementService.isMovementSource(q.get("source_ref")))
+            throw exception(FIN_SOURCE_FORBIDDEN);
         return q;
     }
 
