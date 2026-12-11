@@ -587,6 +587,52 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void materialQuantityAdjustmentUpdatesUnpaidPayableAndRestoresSupplyState() {
+        as(engineer, () -> materialsService.terms(engineer, supplyId,
+                new EngMaterialService.TermsCommand("原供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "原采购依据"), idem()));
+        long payableId = jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?", Long.class, supplyId);
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
+                .isEqualTo(10000L);
+
+        as(engineer, () -> materialsService.adjust(engineer, materialId,
+                new EngMaterialService.AdjustCommand(new BigDecimal("8.000"), "按现场复核数量核减"), idem()));
+        assertThat(jdbc.queryForObject("SELECT quantity FROM fr_eng_material WHERE id=?", BigDecimal.class, materialId))
+                .isEqualByComparingTo("8.000");
+        assertThat(jdbc.queryForObject("SELECT quantity FROM fr_eng_supply WHERE id=?", BigDecimal.class, supplyId))
+                .isEqualByComparingTo("8.000");
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?", String.class, supplyId))
+                .isEqualTo("READY_FINANCE");
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
+                .isEqualTo(8000L);
+
+        as(engineer, () -> materialsService.adjust(engineer, materialId,
+                new EngMaterialService.AdjustCommand(BigDecimal.ZERO, "取消该项材料"), idem()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_material WHERE id=?", String.class, materialId))
+                .isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?", String.class, supplyId))
+                .isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
+                .isEqualTo(8000L);
+
+        as(engineer, () -> materialsService.adjust(engineer, materialId,
+                new EngMaterialService.AdjustCommand(new BigDecimal("6.000"), "重新启用材料计划"), idem()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_material WHERE id=?", String.class, materialId))
+                .isEqualTo("SUBMITTED");
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?", String.class, supplyId))
+                .isEqualTo("READY_FINANCE");
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
+                .isEqualTo(6000L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_material_adjustment WHERE material_id=?",
+                Integer.class, materialId)).isEqualTo(3);
+        assertThat(jdbc.queryForMap("SELECT from_quantity,to_quantity,payable_before_cents,payable_after_cents "
+                + "FROM fr_eng_material_adjustment WHERE material_id=? ORDER BY create_time DESC,id DESC LIMIT 1",
+                materialId)).containsEntry("from_quantity", new BigDecimal("0.000"))
+                .containsEntry("to_quantity", new BigDecimal("6.000"))
+                .containsEntry("payable_before_cents", 8000L)
+                .containsEntry("payable_after_cents", 6000L);
+    }
+
+    @Test
     void planRetryUsesOriginalLineDetailsAndReturnsOnlyItsOwnPlan() {
         var due = java.time.LocalDate.now().plusDays(3);
         var line = new EngMaterialService.PlanLine("钢筋", "HRB400", "吨", new BigDecimal("2.000"));
