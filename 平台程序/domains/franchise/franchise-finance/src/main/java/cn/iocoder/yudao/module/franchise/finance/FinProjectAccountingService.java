@@ -49,6 +49,8 @@ public class FinProjectAccountingService {
           ORDER BY r.user_id,r.job_family,r.month,r.version DESC,r.id DESC
         ), payroll_commission_lines AS (
           SELECT r.id AS payroll_record_id,r.company_id,r.user_id,r.job_family,r.month,r.version,
+            COALESCE(NULLIF(r.snapshot->>'userName',''),'员工') AS user_name,
+            NULLIF(line->>'stage','') AS stage,
             CASE WHEN line->>'projectId' ~ '^[1-9][0-9]{0,18}$' THEN (line->>'projectId')::bigint END AS project_id,
             CASE WHEN line->>'amountCents' ~ '^[1-9][0-9]{0,18}$' THEN (line->>'amountCents')::bigint END AS amount_cents,
             COALESCE(line->>'basis','') AS basis
@@ -122,8 +124,13 @@ public class FinProjectAccountingService {
           (SELECT id::text FROM project_contract WHERE status='SIGNED' AND NOT deleted) AS contract_id,
           (SELECT total_cents FROM project_contract WHERE status='SIGNED' AND NOT deleted) AS contract_revenue_cents,
           EXISTS(SELECT 1 FROM project_closure WHERE settled_at IS NOT NULL) AS engineering_settled,
-          (SELECT cents FROM confirmed_cost) AS confirmed_cost_cents,
+          (SELECT cents FROM project_confirmed_cost) AS confirmed_cost_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM project_commissions) AS project_commission_cents,
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+            'payrollRecordId',payroll_record_id::text,'userId',user_id::text,'userName',user_name,
+            'jobFamily',job_family,'month',month,'version',version,'stage',stage,
+            'amountCents',amount_cents::text,'basis',basis
+          ) ORDER BY month DESC,user_name,payroll_record_id),'[]'::jsonb)::text FROM project_commissions) AS project_commission_lines,
           (SELECT COALESCE(sum(amount_cents),0) FROM engineering_expenses
             WHERE status='REGISTERED' AND payable_id IS NULL) AS unlinked_expense_cents,
           (SELECT COALESCE(jsonb_object_agg(category,amount::text),'{}'::jsonb)::text FROM cost_categories) AS cost_categories,
@@ -147,7 +154,7 @@ public class FinProjectAccountingService {
             'payments',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(m) ORDER BY m.id)::text,'[]')) FROM ms m),
             'refunds',(SELECT md5(COALESCE(jsonb_agg(to_jsonb(f) ORDER BY f.id)::text,'[]')) FROM fs f),
             'projectCommissions',(SELECT md5(COALESCE(jsonb_agg(
-              jsonb_build_array(payroll_record_id,version,user_id,job_family,month,amount_cents,basis)
+              jsonb_build_array(payroll_record_id,version,user_id,user_name,job_family,month,stage,amount_cents,basis)
               ORDER BY payroll_record_id,amount_cents,basis)::text,'[]')) FROM project_commissions)
           ) || CASE WHEN EXISTS(SELECT 1 FROM engineering_expenses)
               THEN jsonb_build_object('engineeringExpenses',(SELECT md5(jsonb_agg(to_jsonb(e) ORDER BY e.id)::text) FROM engineering_expenses e))
@@ -199,6 +206,8 @@ public class FinProjectAccountingService {
         result.put("contractRevenueCents",revenue==null?null:revenue.toString());
         result.put("confirmedCostCents",Long.toString(cost));
         result.put("projectCommissionCents",Long.toString(projectCommission));
+        result.put("projectCommissionLines",JsonUtils.parseArray(
+                String.valueOf(row.get("project_commission_lines")),Map.class));
         result.put("projectContributionProfitCents",revenue==null?null:
                 Long.toString(Math.subtractExact(Math.subtractExact(revenue,cost),projectCommission)));
         result.put("unlinkedExpenseCents",Long.toString(amount(row.get("unlinked_expense_cents"))));
