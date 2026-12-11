@@ -22,7 +22,7 @@ function payableRows(facts,books,stages,reimbursements=[]){
    totalText:V.money(q.totalCents),paidText:V.money(q.paidCents),remainingCents:remaining,remainingText:V.money(remaining),
    label:(q.name||stageName(q.stage))+' · '+(q.recipient||'')+' · 待付 ¥'+V.money(remaining),
    canPay:authoritative?q.status!=='已作废'&&remaining>0:q.canPay,
-   canAdjust:!['design','reimbursement','engineering'].includes(q.sourceType)&&!isFundMovement(q)&&!/^engineering[-:]/.test(q.sourceRef||''),allowEmployee:q.sourceType==='design',date:day(q.businessDate||q.dueDate)
+   canAdjust:!['design','reimbursement','performance'].includes(q.sourceType)&&!isFundMovement(q),allowEmployee:q.sourceType==='design',date:day(q.businessDate||q.dueDate)
   };
  });
 }
