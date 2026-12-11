@@ -386,7 +386,7 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
 
         var declarationCommand = new EngCollectionService.CollectCommand(
                 SIGN_AFTER, new java.math.BigDecimal("200.00"), null, receivedDate, 9003L,
-                null, null, "cash");
+                signStageId, 1L, "cash");
         var declaration = as(engineer, () -> collectionService.register(engineer, projectId, declarationCommand, idem()));
         long declarationId = ((Number) declaration.get("declarationId")).longValue();
         assertThat(jdbc.queryForMap("SELECT method,transaction_no FROM fr_sale_collection_declaration WHERE id=?",
@@ -547,10 +547,34 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
-    void collectionWithDateProvidedReplaysPreviousFullBankFingerprintWithoutMethod() {
+    void existingMiniProgramBankRequestCanOmitMethodWithoutRelaxingOtherValidation() {
+        var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngCollectionController();
+        var currentPost = org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.authz.CurrentPost.class);
+        org.mockito.Mockito.when(currentPost.require()).thenReturn(finance);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "collections", collectionService);
+        var body = Map.<String,Object>of("stage", SIGN_AFTER, "amount", "100.00", "transactionNo", txn(),
+                "occurredAt", LocalDate.now().minusDays(1).toString(), "fileAssetId", 9002L);
+        var blankMethod = new java.util.LinkedHashMap<String,Object>(body);
+        blankMethod.put("method", "");
+        assertThatThrownBy(() -> as(finance, () -> controller.register(projectId, blankMethod, idem())))
+                .isInstanceOf(ServiceException.class);
+        var noTransaction = new java.util.LinkedHashMap<String,Object>(body);
+        noTransaction.remove("transactionNo");
+        assertThatThrownBy(() -> as(finance, () -> controller.register(projectId, noTransaction, idem())))
+                .isInstanceOf(ServiceException.class);
+
+        var saved = as(finance, () -> controller.register(projectId, body, idem())).getData();
+        assertThat(jdbc.queryForObject("SELECT method FROM fr_fin_receipt WHERE id=?",
+                String.class, saved.get("receiptId"))).isEqualTo("bank");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void collectionReplaysPreviousFullBankFingerprintWithoutMethod(boolean dateProvided) {
         String key = idem();
         String transactionNo = txn();
-        LocalDate occurredAt = LocalDate.now().minusDays(1);
+        LocalDate occurredAt = dateProvided ? LocalDate.now().minusDays(1) : null;
         var command = new EngCollectionService.CollectCommand(
                 SIGN_AFTER, new java.math.BigDecimal("100.00"), transactionNo, occurredAt, 9002L);
         var first = as(finance, () -> collectionService.register(finance, projectId, command, key));
@@ -560,9 +584,9 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         previous.put("stage", SIGN_AFTER);
         previous.put("amountCents", 10_000L);
         previous.put("transactionNo", transactionNo);
-        previous.put("occurredAt", occurredAt.toString());
+        previous.put("occurredAt", occurredAt == null ? null : occurredAt.toString());
         previous.put("fileAssetId", 9002L);
-        previous.put("dateProvided", true);
+        previous.put("dateProvided", dateProvided);
         String payload = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(previous);
         assertThat(jdbc.update("UPDATE pf_command_event SET payload=?,payload_hash=? "
                         + "WHERE aggregate_id=? AND command='eng-collect'",

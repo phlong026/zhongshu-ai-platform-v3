@@ -1459,17 +1459,19 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                     (id,company_id,stage_id,amount_cents,method,transaction_no,received_date,
                      applicant_user_id,voucher_file_id,status)
                 VALUES (?,?,?,?,?,?,?,?,?,'PENDING')
-                """,IDS.incrementAndGet(),sales.orgId(),stage.getId(),10000L,"cash","cash-slip-db",
+                """,IdWorker.getId(),sales.orgId(),stage.getId(),10000L,"cash","cash-slip-db",
                 today(),engineer.userId(),proof))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class)
+                .hasMessageContaining("uk_fr_sale_collection_declaration_active_voucher");
         assertThatThrownBy(()->jdbc.update("""
                 INSERT INTO fr_sale_collection_declaration
                     (id,company_id,stage_id,amount_cents,method,transaction_no,received_date,
                      applicant_user_id,voucher_file_id,status)
                 VALUES (?,?,?,?,?,?,?,?,?,'PENDING')
-                """,IDS.incrementAndGet(),sales.orgId(),stage.getId(),10000L,"cash","cash-slip-a",
-                today(),engineer.userId(),IDS.incrementAndGet()))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                """,IdWorker.getId(),sales.orgId(),stage.getId(),10000L,"cash","cash-slip-a",
+                today(),engineer.userId(),secondProof))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class)
+                .hasMessageContaining("uk_fr_sale_collection_declaration_active_txn");
     }
 
     @Test void cashConfirmationBindsTheOriginalDeclarationAndDoesNotInventBankTransactions() throws Exception {

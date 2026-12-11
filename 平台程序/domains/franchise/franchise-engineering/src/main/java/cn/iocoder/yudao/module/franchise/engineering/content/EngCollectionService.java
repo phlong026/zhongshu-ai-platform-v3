@@ -319,11 +319,12 @@ public class EngCollectionService {
             payload.put("stageId",cmd.stageId()); payload.put("planVersion",cmd.planVersion());
         }
 
+        String replayCommand = declaration ? "eng-collection-declare" : "eng-collect";
         var replayed = commands.replayed(post, idempotencyKey, payload, legacyPayload, event -> {
             // The previous version fingerprinted the resolved day. Recover only from a matching
             // recorded collection, never from today's default or another project's receipt.
             if (!AGGREGATE.equals(event.getAggregateType())
-                    || !"eng-collect".equals(event.getCommand())) {
+                    || !replayCommand.equals(event.getCommand())) {
                 return null;
             }
             var original = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseTree(event.getPayload());
@@ -336,7 +337,7 @@ public class EngCollectionService {
             // explicit method field. Only a bank request can safely inherit that historical default.
             if (!recordedMethod) recordedPayload.remove("method");
             if (!original.has("dateProvided")) recordedPayload.remove("dateProvided");
-            if (cmd.occurredAt() == null) {
+            if (!original.has("dateProvided") && cmd.occurredAt() == null) {
                 // Older fingerprints stored the server-resolved day even when the caller omitted it.
                 var day = event.getOccurredAt().atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDate();
                 recordedPayload.put("occurredAt", day.toString());
