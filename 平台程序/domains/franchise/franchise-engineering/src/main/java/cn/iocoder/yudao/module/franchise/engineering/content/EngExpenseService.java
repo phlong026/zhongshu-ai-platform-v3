@@ -137,7 +137,7 @@ public class EngExpenseService {
         return view(post, expense.getProjectId(), expenseId);
     }
 
-    /** 取消（0 成本调整路径）：已挂应付者拒绝（交财务在原付款事项处理——与材料已付款锁定同口径） */
+    /** 取消费用：已挂应付时先在同一事务关闭未付款原单；已有付款则由财务端拒绝并走退款/冲销。 */
     @Transactional(rollbackFor = Exception.class)
     public void cancel(PostSnapshot post, long expenseId, String reason, String idempotencyKey) {
         FrEngExpenseDO expense = expenses.lockByCompany(post.orgId(), expenseId);
