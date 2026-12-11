@@ -590,7 +590,7 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         String payload = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(previous);
         assertThat(jdbc.update("UPDATE pf_command_event SET payload=?,payload_hash=? "
                         + "WHERE aggregate_id=? AND command='eng-collect'",
-                payload, cn.hutool.crypto.digest.DigestUtil.sha256Hex(payload), first.get("collectionId"))).isOne();
+                payload, cn.hutool.crypto.digest.DigestUtil.sha256Hex(payload), projectId)).isOne();
 
         var replay = as(finance, () -> collectionService.register(finance, projectId, command, key));
         assertThat(replay).containsEntry("collectionId", first.get("collectionId"))
@@ -623,7 +623,7 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         String payload = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(previous);
         assertThat(jdbc.update("UPDATE pf_command_event SET payload=?,payload_hash=? "
                         + "WHERE aggregate_id=? AND command='eng-collection-declare'",
-                payload, cn.hutool.crypto.digest.DigestUtil.sha256Hex(payload), declarationId)).isOne();
+                payload, cn.hutool.crypto.digest.DigestUtil.sha256Hex(payload), projectId)).isOne();
 
         var replay = as(engineer, () -> collectionService.register(engineer, projectId, command, key));
         assertThat(replay).containsEntry("declarationId", declarationId).containsEntry("replayed", true);
