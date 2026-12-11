@@ -316,7 +316,7 @@ function pageData(bundle) {
   p.collections = (c.records || []).map(r => ({
     id: String(r.id), receiptStage: (r.stage || 'START').toLowerCase(),
     purpose: r.purpose || '', cents: r.amountCents || 0, date: dateOf(r.occurredAt),
-    transaction: r.transactionNo || '', registrar: '',
+    method: r.method || '', transactionNo: r.transactionNo || '', transaction: r.transactionNo || '', registrar: '',
     fileAssetId: r.fileAssetId || null, // R1 P1-5：授权查看数据源（downloadTicket→预览）
     amountText: centsText(r.amountCents), status: '', url: '' // wxml 行消费键（后端登记记录无中文状态流/原记录页跳转）
   }));
