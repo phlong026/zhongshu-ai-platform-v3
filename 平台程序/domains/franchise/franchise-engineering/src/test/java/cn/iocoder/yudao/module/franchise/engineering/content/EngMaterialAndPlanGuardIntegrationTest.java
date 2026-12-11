@@ -587,6 +587,48 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void materialAdjustmentWaitsForProjectLockBeforeRecheckingAndUpdating() throws Exception {
+        as(engineer, () -> materialsService.terms(engineer, supplyId,
+                new EngMaterialService.TermsCommand("并发供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "并发采购依据"), idem()));
+        long payableId = jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?",Long.class,supplyId);
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        var locked=new java.util.concurrent.CountDownLatch(1);
+        var release=new java.util.concurrent.CountDownLatch(1);
+        try {
+            var holder=pool.submit(()->new org.springframework.transaction.support.TransactionTemplate(transactions).execute(tx->{
+                jdbc.queryForObject("SELECT id FROM fr_eng_project WHERE company_id=? AND id=? FOR UPDATE",
+                        Long.class,store.orgId(),projectId);
+                locked.countDown();
+                try {if(!release.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("project lock test timeout");}
+                catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException(e);}
+                return true;
+            }));
+            assertThat(locked.await(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var adjust=pool.submit(()->{
+                try {
+                    as(engineer,()->materialsService.adjust(engineer,materialId,
+                            new EngMaterialService.AdjustCommand(new BigDecimal("8.000"),"并发核减"),idem()));
+                    return (Throwable)null;
+                } catch(Throwable e){return e;}
+            });
+            boolean waiting=false;
+            for(int i=0;i<100;i++) {
+                if(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted)",Boolean.class)){waiting=true;break;}
+                Thread.sleep(20);
+            }
+            assertThat(waiting).isTrue();
+            assertThat(adjust.isDone()).isFalse();
+            release.countDown();
+            assertThat(holder.get(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(adjust.get(5,java.util.concurrent.TimeUnit.SECONDS)).isNull();
+            assertThat(jdbc.queryForObject("SELECT quantity FROM fr_eng_material WHERE id=?",BigDecimal.class,materialId))
+                    .isEqualByComparingTo("8.000");
+            assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payableId))
+                    .isEqualTo(8000L);
+        } finally {release.countDown();pool.shutdownNow();}
+    }
+
+    @Test
     void materialQuantityAdjustmentUpdatesUnpaidPayableAndRestoresSupplyState() {
         as(engineer, () -> materialsService.terms(engineer, supplyId,
                 new EngMaterialService.TermsCommand("原供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "原采购依据"), idem()));
