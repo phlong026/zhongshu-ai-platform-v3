@@ -429,6 +429,13 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry("projectContributionProfitCents", "93000")
                 .containsEntry("grossProfitCents", "100000")
                 .containsEntry("confirmedCostCents", "0");
+        @SuppressWarnings("unchecked") var commissionLines = (List<Map<String,Object>>) latest.get("projectCommissionLines");
+        assertThat(commissionLines).singleElement().satisfies(line -> {
+            assertThat(line).containsEntry("month", "2026-11")
+                    .containsEntry("version", 2)
+                    .containsEntry("amountCents", "7000")
+                    .containsEntry("basis", "业务提成复核");
+        });
         assertThat(latest.get("sourceHash")).isNotEqualTo(before.get("sourceHash"));
 
         // 实际发放工资进入公司现金账，不得再次增加项目直接成本或项目提成。
