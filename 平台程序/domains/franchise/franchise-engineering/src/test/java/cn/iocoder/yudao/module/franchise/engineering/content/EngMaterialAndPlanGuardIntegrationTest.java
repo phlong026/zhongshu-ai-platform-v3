@@ -655,7 +655,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
                 .isEqualTo(10000L);
         var blockedPayment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
-                payableId, 1000, LocalDate.now(), null, null);
+                payableId, 1000, LocalDate.now(), txn(), 9002L);
         assertThatThrownBy(() -> as(ledgerFinance,
                 () -> paymentService.register(ledgerFinance, idem(), blockedPayment)))
                 .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
