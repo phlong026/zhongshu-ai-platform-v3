@@ -516,11 +516,21 @@ public class SaleContractService {
         String method = cmd.method() == null ? "" : cmd.method().trim();
         String transactionNo = cmd.transactionNo() == null || cmd.transactionNo().isBlank()
                 ? null : cmd.transactionNo().trim();
-        if (!java.util.Set.of("bank","cash","other").contains(method)
-                || ("bank".equals(method) && transactionNo == null)) {
-            throw PaymentPlanRules.invalid("请选择收款方式；银行转账须填写银行流水号");
+        boolean financeActor=java.util.Set.of("finance","finance-lead").contains(post.roleCode());
+        // Engineering declarations and finance confirmations must carry an explicit method.
+        // Preserve the existing sales finance direct-entry contract, whose older client omits
+        // method and is normalized by the finance receipt service.
+        if ((!financeActor || declarationId != null) && !java.util.Set.of("bank","cash","other").contains(method)) {
+            throw PaymentPlanRules.invalid("请选择实际收款方式");
         }
-        if(!java.util.Set.of("finance","finance-lead").contains(post.roleCode())) return declareCollection(post,stageId,cmd,idempotencyKey);
+        if (financeActor && declarationId == null && !method.isEmpty()
+                && !java.util.Set.of("bank","cash","other").contains(method)) {
+            throw PaymentPlanRules.invalid("请选择有效的收款方式");
+        }
+        if ("bank".equals(method) && transactionNo == null) {
+            throw PaymentPlanRules.invalid("银行转账须填写银行流水号");
+        }
+        if(!financeActor) return declareCollection(post,stageId,cmd,idempotencyKey);
         String token = collectionToken(idempotencyKey);
         // R1 P1：replay 与 record 必须共用同一份规范化输入（含金额），否则同键同内容重试摘要不匹配被误判键复用；
         // R2：LinkedHashMap 固定键序——Map.of 无序，跨 JVM 序列化字段顺序漂移同样会破坏摘要
