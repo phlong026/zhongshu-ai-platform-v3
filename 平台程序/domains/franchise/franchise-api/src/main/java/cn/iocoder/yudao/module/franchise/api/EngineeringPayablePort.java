@@ -24,6 +24,18 @@ public interface EngineeringPayablePort {
         throw new UnsupportedOperationException("当前财务实现不支持工程费用应付修订");
     }
 
+    /** 已挂应付但尚未付款时，修改原应付供应商及采购依据，不新建第二张应付。 */
+    default void updateUnpaidExpenseTerms(PostSnapshot post,long projectId,long expenseId,long payableId,
+                                           String supplier,String basis,long amountCents,String idempotencyKey) {
+        throw new UnsupportedOperationException("当前财务实现不支持工程费用采购条款修订");
+    }
+
+    /** 取消已挂应付的工程费用时，先原子作废未付款应付；已有付款必须拒绝并走退款/冲销。 */
+    default void voidUnpaidEngineeringExpensePayable(PostSnapshot post,long projectId,long expenseId,long payableId,
+                                                      String reason,String idempotencyKey) {
+        throw new UnsupportedOperationException("当前财务实现不支持工程费用应付关闭");
+    }
+
     record PayableCommand(long sourceProjectId, String sourceRef, String supplier,
                           long amountCents, String basis) {
     }

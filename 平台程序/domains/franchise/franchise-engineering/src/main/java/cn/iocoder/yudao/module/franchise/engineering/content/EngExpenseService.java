@@ -120,7 +120,11 @@ public class EngExpenseService {
         }
         long payableId;
         if (expense.getPayableId() != null) {
-            payableId = expense.getPayableId(); // 幂等：沿用原应付
+            payableId = expense.getPayableId();
+            payables.updateUnpaidExpenseTerms(post, expense.getProjectId(), expenseId, payableId,
+                    cmd.supplier().trim(), cmd.basis().trim(), expense.getAmountCents(),
+                    "eng-expense-terms:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(
+                            commands.requireIdempotencyKey(idempotencyKey)));
         } else {
             payableId = payables.registerPayable(post, new EngineeringPayablePort.PayableCommand(
                     expense.getProjectId(), "engineering-expense:" + expense.getProjectId() + ":" + expenseId,
@@ -146,13 +150,15 @@ public class EngExpenseService {
         if (replayed.isPresent()) {
             return;
         }
-        // R1 P1-3：已挂应付费用不可单方取消（即使未付款）——应付须财务侧原子关闭（端口支持前拒绝），
-        // 否则费用状态 CANCELLED 而应付仍可付款，结算屏已排除该费用、财务却能继续付款
-        if (expense.getPayableId() != null) {
-            throw exception(ENGINEERING_INPUT_INVALID, "已挂应付的费用不可取消，请先在财务侧关闭原应付事项");
-        }
         if (reason == null || reason.isBlank()) {
             throw exception(ENGINEERING_INPUT_INVALID, "请填写取消原因");
+        }
+        // 已挂应付必须先在同一事务中关闭原财务应付；有有效付款时财务端拒绝，不能留下可继续付款的孤儿单。
+        if (expense.getPayableId() != null) {
+            payables.voidUnpaidEngineeringExpensePayable(post, expense.getProjectId(), expenseId,
+                    expense.getPayableId(), reason.trim(),
+                    "eng-expense-void:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(
+                            commands.requireIdempotencyKey(idempotencyKey)));
         }
         expenses.updateById(new FrEngExpenseDO().setId(expenseId)
                 .setStatus(FrEngExpenseDO.STATUS_CANCELLED));

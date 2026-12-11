@@ -76,22 +76,33 @@ public class FinPaymentService {
 
     public record EngineeringPayableUpdateCommand(long payableId,long projectId,String sourceRef,
                                                   String recipient,long totalCents,String basis) {}
+    public record EngineeringExpenseVoidCommand(long payableId,long projectId,long expenseId,String sourceRef,String reason) {}
 
-    /** 工程外事务持供应行锁；与付款共用应付行锁后复核无已核实付款，退回不解锁。 */
+    /** 工程外事务持供应/费用原单锁；与付款共用应付行锁后复核无已核实付款，退回不解锁。 */
     @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void updateUnpaidEngineeringPayable(PostSnapshot post,String idempotencyKey,EngineeringPayableUpdateCommand cmd) {
         idempotencyKey=commands.requireIdempotencyKey(idempotencyKey);
         designLocks.command(post,idempotencyKey);
         if(commands.replayed(post,idempotencyKey,cmd).isPresent()) return;
         var payable=payableMapper.lockById(cmd.payableId());
-        boolean sourceMatches=Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS(SELECT 1 FROM fr_eng_supply WHERE company_id=? AND project_id=? AND payable_id=?
-                AND ('engineering-payable:' || project_id || ':' || id)=?)
-            """,Boolean.class,post.orgId(),cmd.projectId(),cmd.payableId(),cmd.sourceRef()));
+        boolean expenseSource=cmd.sourceRef()!=null && cmd.sourceRef().startsWith("engineering-expense:");
+        boolean sourceMatches;
+        if(expenseSource) {
+            sourceMatches=Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM fr_eng_expense WHERE company_id=? AND project_id=? AND payable_id=?
+                    AND status='REGISTERED' AND ('engineering-expense:' || project_id || ':' || id)=?)
+                """,Boolean.class,post.orgId(),cmd.projectId(),cmd.payableId(),cmd.sourceRef()));
+        } else {
+            sourceMatches=Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM fr_eng_supply WHERE company_id=? AND project_id=? AND payable_id=?
+                    AND ('engineering-payable:' || project_id || ':' || id)=?)
+                """,Boolean.class,post.orgId(),cmd.projectId(),cmd.payableId(),cmd.sourceRef()));
+        }
+        String expectedStage=expenseSource?"engineering_expense":"engineering";
         if(payable==null || payable.getCompanyId()!=post.orgId()
                 || !java.util.Objects.equals(payable.getProjectId(),cmd.projectId())
-                || !"engineering".equals(payable.getStage()) || !sourceMatches
-                || (payable.getSourceType()!=null && (!"engineering".equals(payable.getSourceType())
+                || !expectedStage.equals(payable.getStage()) || !sourceMatches
+                || (payable.getSourceType()!=null && (!expectedStage.equals(payable.getSourceType())
                     || !java.util.Objects.equals(payable.getSourceRef(),cmd.sourceRef())))
                 || !"进行中".equals(payable.getStatus())) throw exception(PAYABLE_NOT_FOUND);
         if(cmd.totalCents()<=0 || cn.hutool.core.util.StrUtil.isBlank(cmd.recipient())
@@ -101,9 +112,39 @@ public class FinPaymentService {
         recordEngineeringTermsChange(post,payable,cmd.totalCents(),cmd.basis());
         payableMapper.updateById(new FinPayableDO().setId(cmd.payableId()).setTotalCents(cmd.totalCents())
                 .setRecipient(cmd.recipient()).setAgreementRef(cmd.basis())
-                .setSourceType("engineering").setSourceRef(cmd.sourceRef()));
+                .setSourceType(expectedStage).setSourceRef(cmd.sourceRef()));
         long revision=jdbc.queryForObject("SELECT COALESCE(max(revision),0)+1 FROM pf_command_event WHERE domain='franchise' AND aggregate_type='fin-payable' AND aggregate_id=?",Long.class,cmd.payableId());
-        commands.record(post,"fin-payable",cmd.payableId(),revision,"engineering-payable-unpaid-update",cmd,idempotencyKey);
+        var audit=new java.util.LinkedHashMap<String,Object>();
+        audit.put("payableId",cmd.payableId());audit.put("sourceRef",cmd.sourceRef());
+        audit.put("previousRecipient",payable.getRecipient());audit.put("recipient",cmd.recipient());
+        audit.put("previousBasis",payable.getAgreementRef());audit.put("basis",cmd.basis());
+        audit.put("previousAmountCents",payable.getTotalCents());audit.put("amountCents",cmd.totalCents());
+        commands.record(post,"fin-payable",cmd.payableId(),revision,"engineering-payable-unpaid-update",audit,idempotencyKey);
+    }
+
+    /** 已挂应付的工程费用只能在无有效付款时关闭；关闭与工程费用取消共用事务。 */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void voidUnpaidEngineeringExpensePayable(PostSnapshot post,String idempotencyKey,EngineeringExpenseVoidCommand cmd) {
+        idempotencyKey=commands.requireIdempotencyKey(idempotencyKey);
+        designLocks.command(post,idempotencyKey);
+        if(commands.replayed(post,idempotencyKey,cmd).isPresent()) return;
+        var payable=payableMapper.lockById(cmd.payableId());
+        boolean sourceMatches=Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM fr_eng_expense WHERE company_id=? AND project_id=? AND id=?
+                AND payable_id=? AND status='REGISTERED' AND ('engineering-expense:' || project_id || ':' || id)=?)
+            """,Boolean.class,post.orgId(),cmd.projectId(),cmd.expenseId(),cmd.payableId(),cmd.sourceRef()));
+        if(payable==null || payable.getCompanyId()!=post.orgId()
+                || !java.util.Objects.equals(payable.getProjectId(),cmd.projectId())
+                || !"engineering_expense".equals(payable.getStage()) || !sourceMatches
+                || (payable.getSourceType()!=null && (!"engineering_expense".equals(payable.getSourceType())
+                    || !java.util.Objects.equals(payable.getSourceRef(),cmd.sourceRef())))
+                || !"进行中".equals(payable.getStatus())) throw exception(PAYABLE_NOT_FOUND);
+        if(cn.hutool.core.util.StrUtil.isBlank(cmd.reason())) throw exception(PAYMENT_EXCEED_PAYABLE);
+        if(paymentMapper.selectActiveByPayable(cmd.payableId()).stream().anyMatch(p->p.getCompanyId()==post.orgId()))
+            throw exception(PAYMENT_EXCEED_PAYABLE);
+        payableMapper.updateById(new FinPayableDO().setId(cmd.payableId()).setStatus("已作废"));
+        long revision=jdbc.queryForObject("SELECT COALESCE(max(revision),0)+1 FROM pf_command_event WHERE domain='franchise' AND aggregate_type='fin-payable' AND aggregate_id=?",Long.class,cmd.payableId());
+        commands.record(post,"fin-payable",cmd.payableId(),revision,"engineering-expense-payable-void",cmd,idempotencyKey);
     }
 
     public record EngineeringExpenseAmount(long payableId, long projectId, long expenseId, long totalCents) {}
