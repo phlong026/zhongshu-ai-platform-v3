@@ -293,6 +293,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(count("fr_commission","customer_id",customer)).isZero();
         assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,project)).isEqualTo(contract);
         System.out.printf("LIUYANG_E2E HANDOVER customer=%d contract=%d project=%d progress=7/8 contractCents=%d%n",customer,contract,project,contractCents);
+        liuyangPageCheckpoint("handover",customer,contract,project,null,null);
 
         prepare(project,engineer);
         var stages = as(sales,()->saleStages.selectByContract(contract));
@@ -337,6 +338,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
             assertThat(line.get("materialState")).isEqualTo("confirm");
             assertThat(line.get("termsReviewPending")).isEqualTo(true);
         }
+        liuyangPageCheckpoint("material-review",customer,contract,project,planId,supply);
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,materialPayable)).isEqualTo(2_500_000L);
         long payProof = upload(finance,"FIN_VOUCHER");
         var prematurePayment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(materialPayable,2_500_000L,today(),key(),payProof);
@@ -373,6 +375,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         as(engineer,()->engClosure.archive(engineer,project,key()));
         assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_project WHERE id=?",String.class,project)).isEqualTo("ARCHIVED");
         assertThat(as(finance,()->contracts.stageCollected(finance,tail.getId()))).isZero();
+        liuyangPageCheckpoint("archived-unpaid",customer,contract,project,planId,supply);
         // Archive is not financial clearance. Register a small cash balance and bank remainder
         // against the same tail stage, with separate owned evidence.
         byte[] cashProof = new String(PDF,StandardCharsets.US_ASCII).replace("%%EOF","% Liuyang cash tail receipt\\n%%EOF").getBytes(StandardCharsets.US_ASCII);
@@ -422,8 +425,62 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 .hasMessageContaining("仅本公司财务");
         assertThatThrownBy(()->asAcceptanceUser(sales,()->acceptanceAccounting.get(sales,project))).isInstanceOf(ServiceException.class);
         assertThatThrownBy(()->as(other,()->projects.detail(other,project))).isInstanceOf(ServiceException.class);
+        liuyangPageCheckpoint("finished",customer,contract,project,planId,supply);
         System.out.printf("LIUYANG_E2E PASS org=%d customer=%d contract=%d project=%d payroll=%d salaryPayment=%s revenueCents=68000000 costCents=48000000 grossCents=20000000 commissionCents=1360000 contributionCents=18640000 receivable=0 payable=0%n",
                 org,customer,contract,project,payrollId,salaryPayment.get("id"));
+    }
+
+
+    private java.nio.file.Path liuyangPageClient() {
+        String entry=System.getProperty("franchise.external-handover.client");
+        if(entry==null || entry.isBlank())return null;
+        var client=java.nio.file.Path.of(entry).toAbsolutePath().resolveSibling("paired-liuyang-pages.cjs");
+        return java.nio.file.Files.isRegularFile(client)?client:null;
+    }
+
+    private void liuyangPageCheckpoint(String phase,long customer,long contract,long project,Long materialPlan,Long supply) throws Exception {
+        var client=liuyangPageClient();
+        if(client==null)return;
+        var input=new LinkedHashMap<String,Object>();
+        input.put("liuyangPageAudit",true);
+        input.put("phase",phase);
+        input.put("companyId",Long.toString(sales.orgId()));
+        input.put("customerId",Long.toString(customer));
+        input.put("contractId",Long.toString(contract));
+        input.put("projectId",Long.toString(project));
+        input.put("today",today().toString());
+        input.put("materialPlanId",materialPlan==null?"":materialPlan.toString());
+        input.put("supplyId",supply==null?"":supply.toString());
+        for(var entry:Map.of("sales",sales,"engineer",engineer,"finance",finance,"boss",boss).entrySet()){
+            var actor=new LinkedHashMap<>(miniActor(entry.getValue()));
+            actor.put("tenantId",Long.toString(tenant));
+            actor.put("orgName","浏阳市湘筑乡墅建设有限公司");
+            input.put(entry.getKey(),actor);
+        }
+        var steps=new cn.iocoder.yudao.module.franchise.crm.controller.admin.CustomerWorkflowController(workflow,currentPost);
+        var projectApi=engineeringController(new EngProjectController(),"projects",projects);
+        org.springframework.test.util.ReflectionTestUtils.setField(projectApi,"siteRecords",engSiteRecords);
+        var collectionApi=engineeringController(new EngCollectionController(),"collections",collections);
+        org.springframework.test.util.ReflectionTestUtils.setField(collectionApi,"followups",engFollowups);
+        var materialApi=engineeringController(new EngMaterialController(),"materials",materialPlans);
+        org.springframework.test.util.ReflectionTestUtils.setField(materialApi,"followups",engFollowups);
+        var profiles=new StaffProfileController();
+        var profileService=mock(StaffProfileService.class);
+        when(profileService.profile(sales.userId())).thenReturn(new UserProfile(sales.userId(),"刘思敏",null,null));
+        org.springframework.test.util.ReflectionTestUtils.setField(profiles,"staffProfileService",profileService);
+        var result=runMini(client.toString(),input,steps,profiles,
+                new cn.iocoder.yudao.module.franchise.crm.controller.admin.CustomerController(customers,currentPost,FakeSystemDirectory.INSTANCE),
+                new SalesController(requirements,quotes,contracts,null,salesAccess,null,currentPost,saleStages),
+                projectApi,collectionApi,materialApi,
+                engineeringController(new EngPlanController(),"plans",plans),
+                engineeringController(new EngClosureController(),"closures",engClosure),
+                new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinProjectAccountingController(acceptanceAccounting,currentPost),
+                new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(financeBooks,currentPost));
+        assertThat(result.path("phase").asText()).isEqualTo(phase);
+        assertThat(result.path("projectId").asText()).isEqualTo(Long.toString(project));
+        assertThat(result.path("checks").isArray()).isTrue();
+        assertThat(result.path("checks").size()).isPositive();
+        System.out.printf("LIUYANG_PAGE_AUDIT phase=%s project=%d checks=%s%n",phase,project,result.path("checks"));
     }
 
     private static CrmRegions.Option acceptanceRegion(String parent,String name) {
@@ -1434,6 +1491,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         verify(settlement,never()).ensureTailPayable(anyLong(),anyInt(),any());
         var directClient=java.nio.file.Path.of(client).toAbsolutePath().resolveSibling("paired-customer-direct-handover.cjs");
         if (java.nio.file.Files.isRegularFile(directClient)) verifyDirectCustomerPair(directClient.toString());
+        // Only the new pinned frontend contains this client; old pairs never claim this audit.
+        if(liuyangPageClient()!=null) liuyangVillaLifecycleReconcilesOneCustomerOneProjectAndFinance();
     }
 
     private void verifyDirectCustomerPair(String client) throws Exception {
@@ -2036,6 +2095,11 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                     handled++;
                     assertThat(role).isIn("sales","engineer","secondEngineer","finance","boss"); assertThat(method).isIn("GET","POST","PUT");
                     currentPost.use(switch (role) { case "sales" -> sales; case "boss" -> boss; case "finance" -> finance; case "secondEngineer" -> secondEngineer; default -> engineer; });
+                    if(Boolean.TRUE.equals(input.get("liuyangPageAudit"))) {
+                        var active=currentPost.require();
+                        SecurityContextHolder.getContext().setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                                new LoginUser().setId(active.userId()).setUserType(UserTypeEnum.ADMIN.getValue()).setTenantId(tenant),null,List.of()));
+                    }
                     String response;
                     try {
                         var http=org.springframework.test.web.servlet.request.MockMvcRequestBuilders
