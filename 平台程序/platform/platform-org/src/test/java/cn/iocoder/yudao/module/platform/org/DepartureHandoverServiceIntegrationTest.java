@@ -214,12 +214,20 @@ class DepartureHandoverServiceIntegrationTest extends PlatformPgIntegrationTest 
     @Test
     void handoverRevokesOnlyTheTargetOrgAndKeepsOtherOrgPosts() {
         long keptPostId = staffPostService.assignPost(fromUser, otherOrgId, "t-sales", null, 99L);
+        assertThat(staffPostService.findActivePost(fromUser,fromPostId)).isPresent();
+        assertThat(staffPostService.findActivePost(fromUser,keptPostId)).isPresent();
 
         DepartureHandoverService.HandoverResult result = handoverService.handover(orgId, fromUser, toUser, 99L);
 
         assertThat(result.revokedPostIds()).containsExactly(fromPostId);
         assertThat(postStatus(fromPostId)).isEqualTo(StaffPostDO.STATUS_REVOKED);
         assertThat(postStatus(keptPostId)).isEqualTo(StaffPostDO.STATUS_ACTIVE);
+        // Request-level authorization must observe the committed revocation even
+        // if the caller retains the old post ID or selects another company's post.
+        assertThat(staffPostService.findActivePost(fromUser,fromPostId)).isEmpty();
+        assertThat(staffPostService.findActivePost(toUser,fromPostId)).isEmpty();
+        assertThat(staffPostService.findActivePost(fromUser,keptPostId)).isPresent();
+        assertThat(staffPostService.findActivePost(toUser,keptPostId)).isEmpty();
     }
 
     @Test
@@ -348,6 +356,25 @@ class DepartureHandoverServiceIntegrationTest extends PlatformPgIntegrationTest 
         assertThat(jdbc.queryForObject(
                 "SELECT in_flight FROM pf_handover_pending WHERE org_id=? AND from_user_id=? AND domain='franchise-crm'",
                 Long.class, orgId, fromUser)).isEqualTo(-1L);
+    }
+
+    @Test
+    void emergencyScanFailureRevokesOnlyAffectedOrg() {
+        long keptPostId = staffPostService.assignPost(fromUser, otherOrgId, "t-sales", null, 99L);
+        crmPort.inFlight = 4;
+        crmPort.scanFail = true;
+
+        DepartureHandoverService.HandoverResult result = handoverService.emergencyRevoke(orgId, fromUser, 99L);
+
+        assertThat(result.revokedPostIds()).containsExactly(fromPostId);
+        assertThat(result.items()).contains(
+                new DepartureHandoverService.HandoverItem("franchise-crm", "客户", -1, 0, DepartureHandoverService.ST_SCAN_FAILED));
+        assertThat(staffPostService.findActivePost(fromUser, fromPostId)).isEmpty();
+        assertThat(staffPostService.findActivePost(fromUser, keptPostId)).isPresent();
+        assertThat(staffPostService.listActivePosts(fromUser)).extracting(StaffPostDO::getId)
+                .containsExactly(keptPostId);
+        assertThat(openPendingRows(orgId, fromUser)).isEqualTo(1);
+        assertThat(openPendingRows(otherOrgId, fromUser)).isZero();
     }
 
     @Test

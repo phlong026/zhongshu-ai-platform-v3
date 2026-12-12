@@ -124,6 +124,28 @@ class RequestCurrentPostTest {
     }
 
     @Test
+    void revokedPostCannotBeReusedBySameLoginOnNextRequestButOtherPostStillWorks() {
+        login(USER, UserTypeEnum.ADMIN);
+        request.addHeader(CurrentPost.HEADER, "11");
+        assertThat(currentPost.find()).contains(SALES);
+        when(staffPostService.findActivePost(USER, 11L)).thenReturn(Optional.empty());
+
+        // The current request keeps its own snapshot, but a subsequent request
+        // from the very same authenticated session must recheck the revoked post.
+        MockHttpServletRequest later = new MockHttpServletRequest();
+        later.addHeader(CurrentPost.HEADER, "11");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(later));
+        assertError(currentPost::require, POST_NOT_USABLE);
+        verify(staffPostService,times(2)).findActivePost(USER,11L);
+
+        MockHttpServletRequest switched = new MockHttpServletRequest();
+        switched.addHeader(CurrentPost.HEADER,"12");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(switched));
+        assertThat(currentPost.require()).isEqualTo(FINANCE);
+        verify(staffPostService,times(1)).findActivePost(USER,12L);
+    }
+
+    @Test
     void outsideARequestThereIsNoPostContext() {
         RequestContextHolder.resetRequestAttributes();
         login(USER, UserTypeEnum.ADMIN);
