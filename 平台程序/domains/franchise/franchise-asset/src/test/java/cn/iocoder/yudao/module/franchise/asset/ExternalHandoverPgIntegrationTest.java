@@ -1820,6 +1820,72 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 .hasMessageContaining("uk_fr_sale_collection_declaration_active_txn");
     }
 
+    /** Real business services + PostgreSQL: refunds reopen the original installment,
+     * preserve receipt evidence and cash history, and never duplicate a confirmed claim. */
+    @Test void o04ActualRefundsReopenTheOriginalInstallmentWithoutDuplicatingCash() throws Exception {
+        long customer=customer(sales); var contract=signed(customer);
+        long project=Long.parseLong(receive(submit(ready(customer),upload(sales,"BUSINESS_DOCUMENT"),engineer),engineer,key()).projectId());
+        prepare(project,engineer);
+        var stage=as(sales,()->saleStages.selectByContract(contract.getId())).get(0);
+        long receipt=declareAndConfirm(project,stage,"400.00");
+        long declaration=jdbc.queryForObject("SELECT id FROM fr_sale_collection_declaration WHERE receipt_id=?",Long.class,receipt);
+        var original=jdbc.queryForMap("SELECT company_id,customer_id,amount_cents,method,status,voucher_file_id,transaction_no FROM fr_fin_receipt WHERE id=?",receipt);
+        assertThat(original).containsEntry("customer_id",customer).containsEntry("amount_cents",40000L).containsEntry("status","已登记");
+        assertThat(as(finance,()->contracts.stageCollected(finance,stage.getId()))).isEqualTo(40000L);
+
+        var partial=new FinRefundService.RegisterCommand(receipt,10000L,"第一笔退款",today(),key(),upload(finance,"FIN_VOUCHER"),null);
+        String refundKey=key();
+        long firstRefund=as(finance,()->financeRefunds.register(finance,refundKey,partial));
+        assertThat(as(finance,()->financeRefunds.register(finance,refundKey,partial))).isEqualTo(firstRefund);
+        assertThat(as(sales,()->contracts.stageSummary(sales,contract.getId())).get(0))
+                .containsEntry("grossCents",40000L).containsEntry("refundedCents",10000L)
+                .containsEntry("collectedCents",30000L).containsEntry("balanceCents",10000L);
+        for(var role:List.of(engineer,finance,boss)) assertThat(as(role,()->collections.summary(role,project)).get(0))
+                .containsEntry("confirmedCents",30000L).containsEntry("remainingCents",10000L);
+
+        var tooMuch=new FinRefundService.RegisterCommand(receipt,30001L,"超过剩余退款",today(),null,null,null);
+        assertThatThrownBy(()->as(finance,()->financeRefunds.register(finance,key(),tooMuch))).isInstanceOf(ServiceException.class);
+        var foreignFinance=fixture.post(other.orgId(),"finance",null);
+        assertThatThrownBy(()->as(foreignFinance,()->financeRefunds.register(foreignFinance,key(),
+                new FinRefundService.RegisterCommand(receipt,1L,"非本公司原单",today(),null,null,null)))).isInstanceOf(ServiceException.class);
+        long secondRefund=as(finance,()->financeRefunds.register(finance,key(),
+                new FinRefundService.RegisterCommand(receipt,30000L,"剩余全额退款",today(),key(),null,null)));
+        assertThat(secondRefund).isNotEqualTo(firstRefund);
+        assertThat(as(sales,()->contracts.stageSummary(sales,contract.getId())).get(0))
+                .containsEntry("grossCents",40000L).containsEntry("refundedCents",40000L)
+                .containsEntry("collectedCents",0L).containsEntry("balanceCents",40000L);
+        for(var role:List.of(engineer,finance,boss)) assertThat(as(role,()->collections.summary(role,project)).get(0))
+                .containsEntry("confirmedCents",0L).containsEntry("remainingCents",40000L);
+        var start=new EngPlanService.NodeRecordCommand(today(),"开工资金门槛复验",upload(engineer,"ENG_SITE_PHOTO"),true);
+        assertError(FranchiseEngineeringErrorCodes.GATE_NOT_MET.getCode(),()->as(engineer,()->plans.start(engineer,project,start,key())));
+
+        assertThat(as(finance,()->contracts.confirmDeclaration(finance,declaration,
+                new SaleContractService.DeclarationConfirmation("公司银行尾号2468","bank"),key())))
+                .containsEntry("receiptId",receipt).containsEntry("replayed",true);
+        assertThat(count("fr_fin_receipt","customer_id",customer)).isOne();
+        long repayment=declareAndConfirm(project,stage,"400.00");
+        assertThat(repayment).isNotEqualTo(receipt);
+        assertThat(as(sales,()->contracts.stageSummary(sales,contract.getId())).get(0))
+                .containsEntry("grossCents",80000L).containsEntry("refundedCents",40000L)
+                .containsEntry("collectedCents",40000L).containsEntry("balanceCents",0L);
+        for(var role:List.of(engineer,finance,boss)) assertThat(as(role,()->collections.summary(role,project)).get(0))
+                .containsEntry("confirmedCents",40000L).containsEntry("remainingCents",0L);
+        assertThat(jdbc.queryForMap("SELECT company_id,customer_id,amount_cents,method,status,voucher_file_id,transaction_no FROM fr_fin_receipt WHERE id=?",receipt)).isEqualTo(original);
+        assertThat(count("fr_fin_refund","receipt_id",receipt)).isEqualTo(2);
+        assertThat(count("fr_fin_receipt","customer_id",customer)).isEqualTo(2);
+        assertThat(count("fr_sale_stage_receipt","stage_id",stage.getId())).isEqualTo(2);
+        var ledger=financeBooks.ledger(finance.orgId(),"project:"+project);
+        var summary=(Map<?,?>)ledger.get("summary");
+        assertThat(((Number)summary.get("received_cents")).longValue()).isEqualTo(80000L);
+        assertThat(((Number)summary.get("refunded_cents")).longValue()).isEqualTo(40000L);
+        assertThat((List<Map<String,Object>>)ledger.get("entries"))
+                .extracting(row->row.get("id")).contains(Long.toString(receipt),Long.toString(repayment),Long.toString(firstRefund),Long.toString(secondRefund));
+        as(engineer,()->plans.start(engineer,project,start,key()));
+        assertProgress(customer,8);
+        System.out.printf("O04_REFUND_ORIGINAL_DB PASS contract=%d project=%d receipt=%d refund1=%d refund2=%d repayment=%d gross=80000 refunded=40000 net=40000 balance=0%n",
+                contract.getId(),project,receipt,firstRefund,secondRefund,repayment);
+    }
+
     @Test void cashConfirmationBindsTheOriginalDeclarationAndDoesNotInventBankTransactions() throws Exception {
         long customer=customer(sales); var contract=signed(customer);
         var stage=as(sales,()->saleStages.selectByContract(contract.getId())).get(0);
