@@ -188,9 +188,17 @@ module.exports=function(page,api){
   if(field==='account')this.setData({[this.data.journeyDeclaration?'declarationForm.accountName':f.type?'wbForm.accountName':'registerForm.accountName']:this.data.journeyAccounts[i]});
   this.setData({journeyErrorField:'',wbError:'',registerError:''});this.syncJourneyForm();
  };
- page.journeyChoosePayable=function(e){const q=this.data.journeyPaymentOptions[Number(e.detail.value)];if(q)this.selectJourneyPayable(q);};
+ page.journeyChoosePayable=function(e){if(this.data.registerForm?.cancelledMaterialPayment)return;const q=this.data.journeyPaymentOptions[Number(e.detail.value)];if(q)this.selectJourneyPayable(q);};
  page.selectJourneyPayable=function(q){this.setData({'registerForm.payableId':q.id,'registerForm.payableIdLabel':q.name,'registerForm.amount':(q.remainingCents/100).toFixed(2),'registerForm.allowEmployee':q.allowEmployee,'registerForm.fundingType':'COMPANY','registerForm.reimbursement':q.sourceType==='reimbursement','registerForm.scope':q.scope,'registerForm.scopeLabel':q.projectName,'registerForm.name':q.name,journeyErrorField:'',registerError:''});this.syncJourneyForm();};
  page.payJourneyRow=function(e){const q=(this.data.journeyPayables||[]).find(r=>r.id===String(e.currentTarget.dataset.id));if(!q||!q.canPay)return;if(q.sourceType==='reimbursement')return this.reimburseEmployee(e);this.openRegister(event('payment'));this.selectJourneyPayable(q);};
+ page.recordCancelledMaterialPayment=function(e){
+  const q=(this.data.journeyPayables||[]).find(r=>r.id===String(e.currentTarget.dataset.id));
+  if(!q?.materialReview||this.data.declarationPending||this.data.paymentPending||this.data.registerBusy||this.data.wbBusy||this.data.busy)return;
+  this.openRegister(event('payment'));
+  this.selectJourneyPayable(q);
+  // A payment may already have happened offline. Do not suggest the original payable amount or today's date.
+  this.setData({'registerForm.amount':'','registerForm.payDate':'','registerForm.cancelledMaterialPayment':true,journeyRegisterTitle:'补记已实际付款'});
+ };
  const reimburse=page.reimburseEmployee;
  page.reimburseEmployee=function(e){
   if(!this.data.journeyEnabled)return reimburse.call(this,e);
@@ -251,8 +259,15 @@ module.exports=function(page,api){
     this.data.registerType===type && JSON.stringify(this.data.registerForm)===JSON.stringify(f);
   if(type==='payment'&&!f.payableId)return this.journeyInvalid('source','请选择待付款事项');
   const amount=PF.toCents(f.amount);if(!amount)return this.journeyInvalid('amount','请输入大于0的金额，最多两位小数');
-  const remaining=f.reimbursement?this.data.journeyReimbursement?.remaining:this.data.journeyPayment?.remainingCents;
-  if(type==='payment'&&remaining!=null&&amount>remaining)return this.journeyInvalid('amount','本次金额超过待付余额');
+  const cancelledMaterialPayment=type==='payment'&&f.cancelledMaterialPayment===true;
+  const payable=this.data.journeyPayment;
+  if(cancelledMaterialPayment&&(!payable?.materialReview||String(payable.id)!==String(f.payableId)||f.reimbursement))
+   return this.journeyInvalid('source','原材料核实事项已变化，请返回重新核对');
+  // Supplemental registration records cash already paid offline. The ordinary
+  // unpaid projection is intentionally zero while its original payable is reviewed.
+  const remaining=f.reimbursement?this.data.journeyReimbursement?.remaining:payable?.remainingCents;
+  if(type==='payment'&&!cancelledMaterialPayment&&remaining!=null&&amount>remaining)
+   return this.journeyInvalid('amount','本次金额超过待付余额');
   if(type==='payment'&&!String(f.accountName||'').trim())return this.journeyInvalid('account','请选择或填写实际付款账户');
   if(type==='payment'&&this.data.journeyPayment?.sourceType==='performance'){
    try{const rows=await http.get('/franchise/performance/commission/rows'),stage=rows.flatMap(r=>r.stages||[]).find(s=>String(s.payableId)===String(f.payableId));if(!alive())return;if(!stage||stage.reviewDue||!stage.eligible)return this.journeyInvalid('source','回款或提成状态已变化，请返回由老板核对');}catch(e){if(alive())return this.journeyInvalid('source','提成状态未能核实，请重试');return;}

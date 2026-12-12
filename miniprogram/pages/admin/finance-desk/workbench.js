@@ -227,8 +227,10 @@ module.exports = function (page, api) {
   };
   page.openPayableAdjustment = function (event) {
     this.wbKey = api.idemKey('payable-adjust');
+    const materialReviewId = String(event.currentTarget.dataset.materialReview || '');
     this.setData({ wbForm: { type: 'payablechange', payableId: String(event.currentTarget.dataset.id),
-      name: '应付结算调整', changeKind: 'ADJUST', effectiveDate: date(), termsLoading: true }, wbError: '' });
+      name: materialReviewId ? '核实取消材料的原应付' : '应付结算调整',
+      ...(materialReviewId ? { materialReviewId } : {}), changeKind: 'ADJUST', effectiveDate: date(), termsLoading: true }, wbError: '' });
     return this.loadPayableTerms();
   };
   page.loadPayableTerms = async function () {
@@ -243,9 +245,13 @@ module.exports = function (page, api) {
       if (!terms?.originalDate || !Number.isSafeInteger(terms.version) || !Array.isArray(terms.history)) {
         throw Error('无法核实应付原单的版本');
       }
+      if (f.materialReviewId && String(terms.materialReviewId || '') !== f.materialReviewId) {
+        this.setData({ 'wbForm.terms': null });
+        throw Error('这笔材料核实事项已变化，请关闭后刷新待付款列表');
+      }
       const labels = { ORIGINAL: '初始版本', LEGACY: '可核历史起点', ADJUST: '后续业务调整', CORRECT: '更正原单' };
       const history = terms.history.map(row => ({ ...row, label: labels[row.kind], amount: yuan(row.totalCents) }));
-      this.setData({ 'wbForm.terms': { ...terms, history }, 'wbForm.amount': yuan(terms.totalCents),
+      this.setData({ 'wbForm.terms': { ...terms, history }, 'wbForm.amount': f.materialReviewId ? '' : yuan(terms.totalCents),
         'wbForm.dueDate': terms.dueDate || '' });
     } catch (error) {
       if (alive()) this.setData({ wbError: error.message || '应付原单未加载，请重试' });
@@ -255,7 +261,7 @@ module.exports = function (page, api) {
   };
   page.choosePayableChange = function (event) {
     const f = this.data.wbForm, kind = event.currentTarget.dataset.kind;
-    if (f?.type !== 'payablechange' || !f.terms || this.data.wbBusy || this.data.paymentPending
+    if (f?.type !== 'payablechange' || f.materialReviewId || !f.terms || this.data.wbBusy || this.data.paymentPending
       || (kind !== 'ADJUST' && (kind !== 'CORRECT' || !f.terms.canCorrect)) || f.changeKind === kind) return;
     const original = f.terms.history.find(row => row.kind === 'CORRECT' || row.kind === 'ORIGINAL');
     const basis = kind === 'CORRECT' && original ? original : f.terms;
@@ -406,7 +412,8 @@ module.exports = function (page, api) {
             throw Error('生效日应在原单发生日与今天之间');
           }
           body = { totalCents: total, reason: f.reason.trim(), dueDate: f.dueDate || undefined, kind: f.changeKind,
-            effectiveDate: correct ? undefined : f.effectiveDate, expectedVersion: f.terms.version };
+            effectiveDate: correct ? undefined : f.effectiveDate, expectedVersion: f.terms.version,
+            ...(f.materialReviewId ? { materialReviewId: f.materialReviewId } : {}) };
           endpoint = base + '/payables/' + encodeURIComponent(f.payableId) + '/adjust';
         }else if(f.type==='allocation'){
           if(!f.receiptId)throw Error('请选择原实际收款');

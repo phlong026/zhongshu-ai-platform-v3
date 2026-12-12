@@ -153,9 +153,10 @@ function payableProgress(payables, payments, refunds) {
       totalCents=origin&&origin.status==='已核实'?origin.amountCents-(refunds||[]).filter(r=>r.status==='已核实'&&r.refundDirection==='expense'&&r.fundingType==='EMPLOYEE'&&String(r.paymentId)===String(origin.id)).reduce((n,r)=>n+r.amountCents,0):0;
     }
     const paidCents = paidByPayable.get(String(payable.id)) || 0;
-    const remainingCents = Math.max(0, totalCents - paidCents);
-    return { ...payable, totalCents, paidCents, remainingCents,
-      canPay: payable.status === '进行中' && remainingCents > 0, canAssign: canAssignPayable(payable) };
+    const materialReview = typeof payable.materialReviewId === 'string' && !!payable.materialReviewId;
+    const remainingCents = materialReview ? 0 : Math.max(0, totalCents - paidCents);
+    return { ...payable, totalCents, paidCents, remainingCents, ...(materialReview ? { materialReview: true } : {}),
+      canPay: !materialReview && payable.status === '进行中' && remainingCents > 0, canAssign: canAssignPayable(payable) };
   });
 }
 
