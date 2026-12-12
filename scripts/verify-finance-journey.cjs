@@ -1482,3 +1482,19 @@ test('转账更正银行凭据只在当前原单显示，返回同一单也不�
   pending.get('301')(); await reopen;
   assert.equal(previews.length, 1);
 });
+
+test('cancelled material is separate from active payables and its actual payment uses the same original id',()=>{
+ const pending={...facts.payables[0],status:'待核实',materialReviewId:'9223372036854775805'};
+ const rows=J.payableRows({...facts,payables:[pending,...facts.payables.slice(1)]},books,stages);
+ const q=rows.find(row=>row.id===pending.id);
+ assert.equal(q.totalCents,50000);assert.equal(q.paidCents,15000);
+ assert.equal(q.remainingCents,0);assert.equal(q.canPay,false);assert.equal(q.materialReview,true);
+ const cleared=J.payableRows({...facts,payables:[{...pending,status:'进行中',materialReviewId:null,totalCents:21000}]},books,stages)[0];
+ assert.equal(cleared.remainingCents,6000);assert.equal(cleared.canPay,true);
+ const {page,calls}=harness();
+ page.setData({journeyPayables:[q]});
+ page.recordCancelledMaterialPayment(event('payment',{id:q.id}));
+ assert.equal(page.data.registerForm.payableId,q.id);
+ assert.equal(page.data.registerForm.amount,'');assert.equal(page.data.registerForm.payDate,'');
+ assert.equal(calls.length,0);
+});

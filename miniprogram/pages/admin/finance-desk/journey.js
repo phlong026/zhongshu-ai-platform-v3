@@ -188,9 +188,17 @@ module.exports=function(page,api){
   if(field==='account')this.setData({[this.data.journeyDeclaration?'declarationForm.accountName':f.type?'wbForm.accountName':'registerForm.accountName']:this.data.journeyAccounts[i]});
   this.setData({journeyErrorField:'',wbError:'',registerError:''});this.syncJourneyForm();
  };
- page.journeyChoosePayable=function(e){const q=this.data.journeyPaymentOptions[Number(e.detail.value)];if(q)this.selectJourneyPayable(q);};
+ page.journeyChoosePayable=function(e){if(this.data.registerForm?.cancelledMaterialPayment)return;const q=this.data.journeyPaymentOptions[Number(e.detail.value)];if(q)this.selectJourneyPayable(q);};
  page.selectJourneyPayable=function(q){this.setData({'registerForm.payableId':q.id,'registerForm.payableIdLabel':q.name,'registerForm.amount':(q.remainingCents/100).toFixed(2),'registerForm.allowEmployee':q.allowEmployee,'registerForm.fundingType':'COMPANY','registerForm.reimbursement':q.sourceType==='reimbursement','registerForm.scope':q.scope,'registerForm.scopeLabel':q.projectName,'registerForm.name':q.name,journeyErrorField:'',registerError:''});this.syncJourneyForm();};
  page.payJourneyRow=function(e){const q=(this.data.journeyPayables||[]).find(r=>r.id===String(e.currentTarget.dataset.id));if(!q||!q.canPay)return;if(q.sourceType==='reimbursement')return this.reimburseEmployee(e);this.openRegister(event('payment'));this.selectJourneyPayable(q);};
+ page.recordCancelledMaterialPayment=function(e){
+  const q=(this.data.journeyPayables||[]).find(r=>r.id===String(e.currentTarget.dataset.id));
+  if(!q?.materialReview||this.data.declarationPending||this.data.paymentPending||this.data.registerBusy||this.data.wbBusy||this.data.busy)return;
+  this.openRegister(event('payment'));
+  this.selectJourneyPayable(q);
+  // A payment may already have happened offline. Do not suggest the original payable amount or today's date.
+  this.setData({'registerForm.amount':'','registerForm.payDate':'','registerForm.cancelledMaterialPayment':true,journeyRegisterTitle:'补记已实际付款'});
+ };
  const reimburse=page.reimburseEmployee;
  page.reimburseEmployee=function(e){
   if(!this.data.journeyEnabled)return reimburse.call(this,e);
