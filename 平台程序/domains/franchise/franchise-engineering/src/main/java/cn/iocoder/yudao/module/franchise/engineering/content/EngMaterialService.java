@@ -877,6 +877,7 @@ public class EngMaterialService {
                            s.id::text AS "supplyId", m.name, m.spec, m.unit, m.quantity,
                            n.name AS "nodeName", n.start_date::text AS "nodeStartDate",
                            s.promise_date::text AS "expectedArrivalDate",
+                           (s.payable_id IS NOT NULL AND s.status='PENDING_TERMS') AS "termsReviewPending",
                            coalesce(s.supplier, '') ~ '^[[:space:]]*$' AS missing_supplier,
                            coalesce(s.unit_price_cents, 0) <= 0 AS missing_unit_price,
                            coalesce(s.basis, '') ~ '^[[:space:]]*$' AS missing_basis
@@ -902,7 +903,7 @@ public class EngMaterialService {
                     SELECT s.*, coalesce(r.quantity, 0) AS received,
                            greatest(s.quantity - coalesce(r.quantity, 0), 0) AS remaining,
                            coalesce(r.quality_pending, false) AS "qualityPending",
-                           CASE WHEN missing_supplier OR missing_unit_price OR missing_basis THEN 'confirm'
+                           CASE WHEN "termsReviewPending" OR missing_supplier OR missing_unit_price OR missing_basis THEN 'confirm'
                                 WHEN coalesce(r.quantity, 0) < s.quantity THEN 'pending'
                                 WHEN r.quality_pending THEN 'confirm' ELSE 'received' END AS "materialState"
                     FROM scoped s LEFT JOIN receipt_totals r ON r.supply_id=s.sort_id
@@ -1023,7 +1024,7 @@ public class EngMaterialService {
                         s == null || StrUtil.isBlank(s.getBasis()));
                 line.put("termsMissing", missing);
                 line.put("materialState", cancelled || s == null ? null
-                        : !missing.isEmpty() ? "confirm" : remaining.signum() > 0 ? "pending" : qualityPending ? "confirm" : "received");
+                        : Boolean.TRUE.equals(line.get("termsReviewPending")) || !missing.isEmpty() ? "confirm" : remaining.signum() > 0 ? "pending" : qualityPending ? "confirm" : "received");
                 line.put("expectedArrivalDate", s == null ? null : s.getPromiseDate());
                 var history = byMaterial.getOrDefault(m.getId(), List.of());
                 BigDecimal allocated = BigDecimal.ZERO;
@@ -1071,6 +1072,7 @@ public class EngMaterialService {
                 if (payableId != null) total = totalsByPayable.getOrDefault(payableId, total);
                 long paid = payableId == null ? 0 : paidByPayable.getOrDefault(payableId, 0L);
                 line.put("paymentStatus", cancelled ? "已取消"
+                        : Boolean.TRUE.equals(line.get("termsReviewPending")) ? "待财务重新确认采购金额"
                         : total == 0 ? "待记录采购金额" : paid >= total ? "已付清" : paid > 0 ? "部分已付" : "待付款");
                 line.put("payableId",s==null || s.getPayableId()==null?null:String.valueOf(s.getPayableId()));
                 line.put("supplier", s == null ? "" : StrUtil.nullToEmpty(s.getSupplier()));

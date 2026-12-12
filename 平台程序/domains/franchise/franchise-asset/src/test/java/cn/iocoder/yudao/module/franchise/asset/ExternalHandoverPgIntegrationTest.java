@@ -325,6 +325,18 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,materialPayable)).isEqualTo(2_500_000L);
         as(engineer,()->materialPlans.adjust(engineer,material,new EngMaterialService.AdjustCommand(new BigDecimal("1200"),"复核施工用量，增加200袋"),key()));
         assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?",String.class,supply)).isEqualTo("PENDING_TERMS");
+        for (var role : List.of(engineer,finance,boss)) {
+            var queue=as(role,()->materialPlans.materialPage(role,"confirm",1,20,null,"水泥"));
+            assertThat((List<?>)queue.get("items")).hasSize(1);
+            var item=(Map<?,?>)((List<?>)queue.get("items")).get(0);
+            assertThat(item.get("supplyId")).isEqualTo(Long.toString(supply));
+            assertThat(item.get("termsReviewPending")).isEqualTo(true);
+            var summary=as(role,()->materialPlans.summary(role,project,planId));
+            var plan=(Map<?,?>)((List<?>)summary.get("plans")).get(0);
+            var line=(Map<?,?>)((List<?>)plan.get("lines")).get(0);
+            assertThat(line.get("materialState")).isEqualTo("confirm");
+            assertThat(line.get("termsReviewPending")).isEqualTo(true);
+        }
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,materialPayable)).isEqualTo(2_500_000L);
         long payProof = upload(finance,"FIN_VOUCHER");
         var prematurePayment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(materialPayable,2_500_000L,today(),key(),payProof);
