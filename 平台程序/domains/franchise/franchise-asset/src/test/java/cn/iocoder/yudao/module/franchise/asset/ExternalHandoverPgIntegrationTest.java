@@ -100,7 +100,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.class,
         cn.iocoder.yudao.module.franchise.finance.FinPaymentService.class,
         FinRefundService.class, FinProjectLedgerService.class, EngineeringLedgerQueryAdapter.class,
-        EngineeringPayableAdapter.class, SalesTodoProvider.class, CollectionDeclarationTodoProvider.class,
+        EngineeringPayableAdapter.class, EngExpenseService.class,
+        cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingAccess.class,
+        cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService.class,
+        cn.iocoder.yudao.module.franchise.finance.FinPayrollService.class,
+        SalesTodoProvider.class, CollectionDeclarationTodoProvider.class,
         SalePaymentProjectDatesAdapter.class, TodoServiceImpl.class, PlatformTodoController.class,
         FranchiseCommands.class, CommandLogImpl.class, ApprovalServiceImpl.class,
         SaleContractEvidencePgIntegrationTest.Config.class, ExternalHandoverPgIntegrationTest.Config.class})
@@ -166,6 +170,11 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource JdbcTemplate jdbc;
     @Resource PlatformTransactionManager transactions;
     @Resource SaleContractEvidencePgIntegrationTest.MemoryStorage storage;
+    @Resource cn.iocoder.yudao.module.platform.org.OrgService acceptanceOrgs;
+    @Resource EngExpenseService acceptanceExpenses;
+    @Resource cn.iocoder.yudao.module.franchise.finance.FinPaymentService acceptancePayments;
+    @Resource cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService acceptanceAccounting;
+    @Resource cn.iocoder.yudao.module.franchise.finance.FinPayrollService acceptancePayroll;
     private PostSnapshot sales, colleague, lead, boss, engineer, secondEngineer, finance, other;
     private long tenant;
     private PostSnapshot projectManager;
@@ -187,6 +196,272 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         TenantContextHolder.setTenantId(tenant); storage.beforeRead=null; currentPost.use(sales);
     }
     @AfterEach void clear() { storage.beforeRead=null; TenantContextHolder.clear(); }
+
+
+    /**
+     * One continuous new-build customer journey, not a collection of unrelated projects.
+     * All people/business identities and source documents are synthetic; there is no real
+     * SMS, bank transfer, or production account. Actual organization, customer, sales,
+     * engineering and finance services persist to the disposable PostgreSQL database.
+     * Directory/identity and document storage use the test-support fixtures; real login,
+     * device UX, external providers and wall-clock construction duration are out of scope.
+     */
+    @Test void liuyangVillaLifecycleReconcilesOneCustomerOneProjectAndFinance() throws Exception {
+        final String companyName = "浏阳市湘筑乡墅建设有限公司";
+        final String customerName = "李国平";
+        final long contractCents = 68_000_000L, openingCents = 27_200_000L;
+        final long materialCents = 3_000_000L, otherCostCents = 45_000_000L;
+        final long commissionCents = 1_360_000L;
+        long org = acceptanceOrgs.createOrg("store", companyName, null);
+        tenant = org;
+        TenantContextHolder.setTenantId(tenant);
+        jdbc.update("INSERT INTO system_dept(id,name,status,deleted,tenant_id) VALUES(?,?,0,0,?) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,tenant_id=EXCLUDED.tenant_id,status=0,deleted=0",org,companyName,tenant);
+        // The test-support system directory is in-memory; mirror its named users into the
+        // system directory projection required by finance's real authenticated access guard.
+        jdbc.execute("CREATE TABLE IF NOT EXISTS system_users(id bigint primary key,tenant_id bigint,username varchar(64),nickname varchar(64),password varchar(100),mobile varchar(32),status int default 0,deleted int2 default 0)");
+        long businessTeam = acceptanceOrgs.createTeam(org,null,"业务部","sales");
+        long engineeringTeam = acceptanceOrgs.createTeam(org,null,"工程部","engineering");
+        boss = namedAcceptancePost(org,"boss",null,"周建华");
+        sales = namedAcceptancePost(org,"sales",businessTeam,"刘思敏");
+        engineer = namedAcceptancePost(org,"engineer",engineeringTeam,"陈志强");
+        finance = namedAcceptancePost(org,"finance-lead",null,"彭丽娟");
+        currentPost.use(sales);
+        System.out.printf("LIUYANG_E2E START org=%d company=%s boss=%d sales=%d engineer=%d finance=%d%n",
+                org,companyName,boss.userId(),sales.userId(),engineer.userId(),finance.userId());
+
+        // Choose the actual offline address hierarchy, never invent a customer's exact address.
+        var province = acceptanceRegion("","湖南省");
+        var city = acceptanceRegion(province.code(),"长沙市");
+        var district = acceptanceRegion(city.code(),"浏阳市");
+        var town = acceptanceRegion(district.code(),"永安镇");
+        var villages = CrmRegions.children(town.code());
+        String village = villages.isEmpty() ? "村级地址待实地核验" : villages.get(0).name();
+        String region = villages.isEmpty() ? town.code() : villages.get(0).code();
+        String address = String.join("",province.name(),city.name(),district.name(),town.name(),village);
+        // The application accepts 1 + ten digits. 100-prefix fixture numbers are not
+        // intended to be dialable subscriber numbers; do not send messages to them.
+        String phone = "100"+String.format(Locale.ROOT,"%08d",Math.floorMod(IdWorker.getId(),100_000_000L));
+        var leadInput = new LeadService.CaptureCommand(customerName,phone,"两层四室自建别墅，建筑面积约240平方米",
+                "朋友介绍",province.name(),city.name(),district.name(),town.name(),village,region,"");
+        String captureKey = key();
+        var lead = as(sales,()->leads.capture(sales,leadInput,captureKey));
+        assertThat(lead.outcome()).isEqualTo(LeadService.CaptureOutcome.CREATED);
+        assertThat(as(sales,()->leads.capture(sales,leadInput,captureKey))).isEqualTo(lead);
+        long customer = lead.customerId();
+        assertThat(jdbc.queryForMap("SELECT name,town,city,district,company_id FROM fr_customer WHERE id=?",customer))
+                .containsEntry("name",customerName).containsEntry("town",town.name())
+                .containsEntry("city",city.name()).containsEntry("district",district.name()).containsEntry("company_id",org);
+        long design = upload(sales,"BUSINESS_DOCUMENT");
+        byte[] quoteBytes = new String(PDF,StandardCharsets.US_ASCII).replace("%%EOF","% Liuyang formal quotation 680000 CNY\\n%%EOF").getBytes(StandardCharsets.US_ASCII);
+        long quote = uploadBytes(sales,"BUSINESS_DOCUMENT","application/pdf",quoteBytes);
+        assertThat(quote).isNotEqualTo(design);
+        List<Map<String,Object>> inputs = List.of(
+                Map.of("contactMethod","微信","invitationResult","CONFIRMED","appointmentAt",today()+"T10:00:00"),
+                Map.of("receptionist","刘思敏","requirements","两层四室，约240平方米，主体及外装","feedback","业主认可预算范围"),
+                Map.of("selectionResult","两层四室乡墅","versionLabel","V1","confirmed",true),
+                Map.of("siteName","永安镇在建两层乡墅","address",address,"feedback","业主认可工艺"),
+                Map.of("address",address,"measurer","陈志强","width","10","depth","12","area","240","floors","2","checked",true),
+                Map.of("amountCents",Long.toString(contractCents),"scope","主体施工及外装","versionLabel","V1","communicated",true,
+                        "result","业主确认68万元正式报价","quoteFileAssetId",Long.toString(quote),"quoteFileName","李国平乡墅正式报价.pdf"));
+        long revision = as(sales,()->workflow.get(sales,customer).revision());
+        for (int n=0;n<6;n++) {
+            String step = CustomerWorkflowModel.Step.values()[n].name();
+            var attachment = new Attachment(Long.toString(n==5?quote:design),n==5?"正式报价.pdf":"业务原件.pdf");
+            var form = new CustomerWorkflowModel.SaveCommand(revision,today(),"已核对本次办理资料",inputs.get(n),List.of(attachment));
+            var saved = as(sales,()->workflow.save(sales,customer,step,form,key()));
+            revision = as(sales,()->workflow.complete(sales,customer,step,saved.revision(),key())).revision();
+            assertProgress(customer,n+1);
+        }
+        var draft = as(sales,()->contracts.create(sales,new SaleContractService.ContractCommand(customer,contractCents,0,0,0,null,null,null,List.of(
+                new PaymentPlanRules.Input(null,"开工款",openingCents,null,null,"BEFORE_START",null),
+                new PaymentPlanRules.Input(null,"完工尾款",contractCents-openingCents,null,null,"ON_FINISH",null))),key()));
+        long contract = draft.getId(), contractFile = upload(sales,"CONTRACT_ATTACHMENT");
+        long contractRevision = jdbc.queryForObject("SELECT revision FROM fr_sale_contract WHERE id=?",Long.class,contract);
+        as(sales,()->contracts.sign(sales,contract,new SaleContractService.SignCommand(today(),contractFile),contractRevision,key()));
+        assertProgress(customer,7);
+        var preview = as(sales,()->direct.get(sales,customer));
+        assertThat(preview.canSubmit()).isTrue();
+        var packet = new DirectCustomerHandoverModel.Submit(preview.revision(),preview.businessMaterials().versionToken(),
+                Long.toString(engineer.userId()),"图纸、报价、合同已核对，移交陈志强");
+        var submitted = as(sales,()->direct.submit(sales,customer,packet,key()));
+        var decision = new DirectCustomerHandoverModel.Decision(submitted.revision(),1,true,"接收原件并核对开工约定");
+        String receiveKey = key();
+        var accepted = as(engineer,()->direct.decide(engineer,customer,decision,receiveKey,true));
+        long project = Long.parseLong(accepted.projectId());
+        assertThat(as(engineer,()->direct.decide(engineer,customer,decision,receiveKey,true)).projectId()).isEqualTo(accepted.projectId());
+        assertThat(count("fr_eng_project","customer_id",customer)).isOne();
+        assertThat(count("fr_commission","customer_id",customer)).isZero();
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,project)).isEqualTo(contract);
+        System.out.printf("LIUYANG_E2E HANDOVER customer=%d contract=%d project=%d progress=7/8 contractCents=%d%n",customer,contract,project,contractCents);
+
+        prepare(project,engineer);
+        var stages = as(sales,()->saleStages.selectByContract(contract));
+        assertThat(stages).hasSize(2);
+        var opening = stages.get(0);
+        var tail = stages.get(1);
+        assertThat(opening.getAmountCents()).isEqualTo(openingCents);
+        assertThat(tail.getAmountCents()).isEqualTo(contractCents-openingCents);
+        long drawing = upload(engineer,"ENG_DRAWING"), photo = upload(engineer,"ENG_SITE_PHOTO");
+        var start = new EngPlanService.NodeRecordCommand(today(),"施工交底，现场核对完成",drawing,true);
+        assertThatThrownBy(()->as(engineer,()->plans.start(engineer,project,start,key()))).isInstanceOf(ServiceException.class);
+        long openingReceipt = acceptanceCollection(project,opening,openingCents,"bank",upload(engineer,"FIN_VOUCHER"));
+        as(engineer,()->plans.start(engineer,project,start,key()));
+        assertProgress(customer,8);
+        System.out.printf("LIUYANG_E2E OPENING project=%d receipt=%d progress=8/8 receivedCents=%d%n",project,openingReceipt,openingCents);
+        var nodes = jdbc.queryForList("SELECT id FROM fr_eng_plan_node WHERE project_id=? AND milestone IS DISTINCT FROM 'START' ORDER BY node_index",Long.class,project);
+        assertThat(nodes).isNotEmpty();
+        long firstNode = nodes.get(0);
+        as(engineer,()->plans.startNode(engineer,project,firstNode,today(),key()));
+        as(engineer,()->engSiteRecords.create(engineer,project,new EngSiteRecordService.SiteRecordCommand(firstNode,today(),"基础施工现场检查",List.of(photo)),key()));
+        var planned = as(engineer,()->materialPlans.submitPlan(engineer,project,new EngMaterialService.PlanCommand(
+                firstNode,today(),List.of(new EngMaterialService.PlanLine("水泥","P.O 42.5","袋",new BigDecimal("1000"))),
+                "基础及主体计划用量",List.of("基础")),key()));
+        long planId = ((Number)planned.get("materialPlanId")).longValue();
+        long material = jdbc.queryForObject("SELECT id FROM fr_eng_material WHERE material_plan_id=? AND project_id=?",Long.class,planId,project);
+        long supply = jdbc.queryForObject("SELECT id FROM fr_eng_supply WHERE material_id=? AND project_id=?",Long.class,material,project);
+        var terms = new EngMaterialService.TermsCommand("浏阳当地建材供应商",new BigDecimal("25"),BigDecimal.ZERO,null,today(),"采购报价和送货约定");
+        as(finance,()->materialPlans.terms(finance,supply,terms,key()));
+        long materialPayable = jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?",Long.class,supply);
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,materialPayable)).isEqualTo(2_500_000L);
+        as(engineer,()->materialPlans.adjust(engineer,material,new EngMaterialService.AdjustCommand(new BigDecimal("1200"),"复核施工用量，增加200袋"),key()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_supply WHERE id=?",String.class,supply)).isEqualTo("PENDING_TERMS");
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,materialPayable)).isEqualTo(2_500_000L);
+        long payProof = upload(finance,"FIN_VOUCHER");
+        var prematurePayment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(materialPayable,2_500_000L,today(),key(),payProof);
+        assertThatThrownBy(()->as(finance,()->acceptancePayments.register(finance,key(),prematurePayment))).hasMessageContaining("待财务重新确认");
+        as(finance,()->materialPlans.terms(finance,supply,terms,key()));
+        assertThat(jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?",Long.class,supply)).isEqualTo(materialPayable);
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,materialPayable)).isEqualTo(materialCents);
+        as(engineer,()->materialPlans.arrival(engineer,supply,new EngMaterialService.ArrivalCommand(null,new BigDecimal("1200"),new BigDecimal("1200"),
+                "OK",key(),photo,today(),"验收数量和质量均合格",null),key()));
+        var materialPayment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(materialPayable,materialCents,today(),key(),payProof);
+        String materialPayKey = key();
+        long materialPaid = as(finance,()->acceptancePayments.register(finance,materialPayKey,materialPayment));
+        assertThat(as(finance,()->acceptancePayments.register(finance,materialPayKey,materialPayment))).isEqualTo(materialPaid);
+
+        var expense = as(finance,()->acceptanceExpenses.register(finance,project,new EngExpenseService.RegisterCommand(
+                "主体及外装综合施工承包费","OTHER",new BigDecimal("450000"),"除单列水泥采购外的承包范围"),key()));
+        long expenseId = Long.parseLong(expense.get("expenseId").toString());
+        var expenseTerms = as(finance,()->acceptanceExpenses.terms(finance,expenseId,new EngExpenseService.TermsCommand("当地施工班组","已核对承包协议及完工费用清单"),key()));
+        long expensePayable = Long.parseLong(expenseTerms.get("payableId").toString());
+        var expensePayment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(expensePayable,otherCostCents,today(),key(),payProof);
+        long expensePaid = as(finance,()->acceptancePayments.register(finance,key(),expensePayment));
+        assertThatThrownBy(()->as(finance,()->{acceptanceExpenses.cancel(finance,expenseId,"不得覆盖已付事实",key());return true;}))
+                .isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_expense WHERE id=?",String.class,expenseId)).isEqualTo("REGISTERED");
+        System.out.printf("LIUYANG_E2E COST project=%d material=%d materialPayable=%d materialPayment=%d expense=%d expensePayable=%d expensePayment=%d costCents=%d%n",
+                project,material,materialPayable,materialPaid,expenseId,expensePayable,expensePaid,materialCents+otherCostCents);
+        for (Long node : nodes) {
+            if (node!=firstNode) as(engineer,()->plans.startNode(engineer,project,node,today(),key()));
+            as(engineer,()->plans.completeNode(engineer,project,node,new EngPlanService.NodeRecordCommand(
+                    today(),"节点施工检查合格",photo,node!=firstNode),key()));
+        }
+        as(engineer,()->engClosure.deliver(engineer,project,new EngClosureService.DeliverCommand(today(),customerName,null,drawing,"业主交付签收"),key()));
+        as(engineer,()->engClosure.settle(engineer,project,new EngClosureService.SettleCommand(today(),"工程已交付，尾款由财务按原期次收取",drawing),key()));
+        as(engineer,()->engClosure.archive(engineer,project,key()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_project WHERE id=?",String.class,project)).isEqualTo("ARCHIVED");
+        assertThat(as(finance,()->contracts.stageCollected(finance,tail.getId()))).isZero();
+        // Archive is not financial clearance. Register a small cash balance and bank remainder
+        // against the same tail stage, with separate owned evidence.
+        byte[] cashProof = new String(PDF,StandardCharsets.US_ASCII).replace("%%EOF","% Liuyang cash tail receipt\\n%%EOF").getBytes(StandardCharsets.US_ASCII);
+        byte[] bankProof = new String(PDF,StandardCharsets.US_ASCII).replace("%%EOF","% Liuyang bank tail receipt\\n%%EOF").getBytes(StandardCharsets.US_ASCII);
+        long cashReceipt = acceptanceCollection(project,tail,800_000L,"cash",uploadBytes(engineer,"FIN_VOUCHER","application/pdf",cashProof));
+        long bankReceipt = acceptanceCollection(project,tail,40_000_000L,"bank",uploadBytes(engineer,"FIN_VOUCHER","application/pdf",bankProof));
+        assertThat(as(finance,()->contracts.stageCollected(finance,tail.getId()))).isEqualTo(contractCents-openingCents);
+        assertThat(count("fr_sale_stage_receipt","contract_id",contract)).isEqualTo(3);
+        assertThat(count("fr_fin_receipt","customer_id",customer)).isEqualTo(3);
+        assertProgress(customer,8);
+        System.out.printf("LIUYANG_E2E ARCHIVED project=%d cashReceipt=%d bankReceipt=%d nodes=%d contractCents=%d%n",
+                project,cashReceipt,bankReceipt,nodes.size(),contractCents);
+
+        // Payroll and accounting must use the same real project and employee, not SQL-inserted
+        // financial facts. Recalculate using a newer payroll version, then pay the salary once.
+        String month = today().toString().substring(0,7);
+        var oldPayroll = new cn.iocoder.yudao.module.franchise.finance.FinPayrollService.RecordCommand(sales.userId(),"BUSINESS",month,0L,null,500_000L,0,
+                List.of(new cn.iocoder.yudao.module.franchise.finance.FinPayrollService.CommissionLine(project,null,1_200_000L,"初核项目提成")),"财务初核",true);
+        asAcceptanceUser(finance,()->acceptancePayroll.saveRecord(finance,key(),oldPayroll));
+        var prior = asAcceptanceUser(finance,()->acceptanceAccounting.get(finance,project));
+        assertThat(prior).containsEntry("projectCommissionCents","1200000");
+        asAcceptanceUser(finance,()->acceptanceAccounting.confirm(finance,project,key(),acceptanceConfirmation(prior)));
+        var finalPayroll = new cn.iocoder.yudao.module.franchise.finance.FinPayrollService.RecordCommand(sales.userId(),"BUSINESS",month,1L,null,500_000L,0,
+                List.of(new cn.iocoder.yudao.module.franchise.finance.FinPayrollService.CommissionLine(project,null,commissionCents,"合同额2%人工确认")),"老板确认最新提成",true);
+        var payroll = asAcceptanceUser(finance,()->acceptancePayroll.saveRecord(finance,key(),finalPayroll));
+        long payrollId = Long.parseLong(payroll.get("id").toString());
+        var revised = asAcceptanceUser(finance,()->acceptanceAccounting.get(finance,project));
+        assertThat(revised).containsEntry("state","STALE").containsEntry("projectCommissionCents",Long.toString(commissionCents));
+        var payout = new cn.iocoder.yudao.module.franchise.finance.FinPayrollService.PayoutCommand(0L,commissionCents+500_000L,today(),"公司付款账户",key(),payProof);
+        String payoutKey = key();
+        var salaryPayment = asAcceptanceUser(finance,()->acceptancePayroll.registerPayment(finance,payrollId,payoutKey,payout));
+        assertThat(asAcceptanceUser(finance,()->acceptancePayroll.registerPayment(finance,payrollId,payoutKey,payout))).isEqualTo(salaryPayment);
+        var accounting = asAcceptanceUser(finance,()->acceptanceAccounting.get(finance,project));
+        assertThat(accounting).containsEntry("contractRevenueCents","68000000")
+                .containsEntry("contractNetReceiptsCents","68000000")
+                .containsEntry("confirmedCostCents","48000000")
+                .containsEntry("grossProfitCents","20000000")
+                .containsEntry("projectCommissionCents","1360000")
+                .containsEntry("projectContributionProfitCents","18640000")
+                .containsEntry("receivableCents","0").containsEntry("payableOutstandingCents","0")
+                .containsEntry("companyNetPaidCents","48000000").containsEntry("engineeringSettled",true);
+        asAcceptanceUser(finance,()->acceptanceAccounting.confirm(finance,project,key(),acceptanceConfirmation(accounting)));
+        var ownerView = asAcceptanceUser(boss,()->acceptanceAccounting.get(boss,project));
+        assertThat(ownerView).containsEntry("state","CURRENT").containsEntry("canConfirm",false)
+                .containsEntry("projectContributionProfitCents","18640000");
+        assertThatThrownBy(()->asAcceptanceUser(boss,()->acceptanceAccounting.confirm(boss,project,key(),acceptanceConfirmation(ownerView))))
+                .hasMessageContaining("仅本公司财务");
+        assertThatThrownBy(()->asAcceptanceUser(sales,()->acceptanceAccounting.get(sales,project))).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(other,()->projects.detail(other,project))).isInstanceOf(ServiceException.class);
+        System.out.printf("LIUYANG_E2E PASS org=%d customer=%d contract=%d project=%d payroll=%d salaryPayment=%s revenueCents=68000000 costCents=48000000 grossCents=20000000 commissionCents=1360000 contributionCents=18640000 receivable=0 payable=0%n",
+                org,customer,contract,project,payrollId,salaryPayment.get("id"));
+    }
+
+    private static CrmRegions.Option acceptanceRegion(String parent,String name) {
+        return CrmRegions.children(parent).stream().filter(option->name.equals(option.name())).findFirst()
+                .orElseThrow(()->new IllegalStateException("验收地区目录未找到："+name));
+    }
+
+    private PostSnapshot namedAcceptancePost(long org,String role,Long team,String name) {
+        String phone = "100"+String.format(Locale.ROOT,"%08d",Math.floorMod(IdWorker.getId(),100_000_000L));
+        long user = FakeSystemDirectory.INSTANCE.createUser(name,phone,org);
+        var post = fixture.postFor(user,org,role,team);
+        jdbc.update("INSERT INTO system_users(id,tenant_id,username,nickname,password,mobile,status,deleted) VALUES(?,?,?,?,?,NULL,0,0) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,nickname=EXCLUDED.nickname,status=0,deleted=0",
+                user,tenant,"liuyang-acceptance-"+user,name,"unusable-test-password");
+        return post;
+    }
+
+    private <T>T asAcceptanceUser(PostSnapshot post,Supplier<T> work) {
+        currentPost.use(post);
+        TenantContextHolder.setTenantId(tenant);
+        SecurityContextHolder.getContext().setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                new LoginUser().setId(post.userId()).setUserType(UserTypeEnum.ADMIN.getValue()).setTenantId(tenant),null,List.of()));
+        try { return work.get(); } finally { currentPost.clear(); SecurityContextHolder.clearContext(); }
+    }
+
+    private long acceptanceCollection(long project,SalePaymentStageDO stage,long cents,String method,long proof) {
+        var command = new EngCollectionService.CollectCommand(stage.getStage(),BigDecimal.valueOf(cents,2),
+                "cash".equals(method)?null:key(),today(),proof,stage.getId(),stage.getPlanVersion().longValue(),method);
+        String declarationKey = key();
+        var submitted = as(engineer,()->collections.register(engineer,project,command,declarationKey));
+        long declaration = ((Number)submitted.get("declarationId")).longValue();
+        assertThat(as(engineer,()->collections.register(engineer,project,command,declarationKey))).containsEntry("declarationId",submitted.get("declarationId"));
+        assertThat(jdbc.queryForMap("SELECT status,receipt_id FROM fr_sale_collection_declaration WHERE id=?",declaration))
+                .containsEntry("status","PENDING").containsEntry("receipt_id",null);
+        var confirmation = new SaleContractService.DeclarationConfirmation("cash".equals(method)?"门店现金":"公司转账账户",method);
+        assertThatThrownBy(()->as(engineer,()->contracts.confirmDeclaration(engineer,declaration,confirmation,key()))).isInstanceOf(ServiceException.class);
+        String confirmKey = key();
+        var confirmed = as(finance,()->contracts.confirmDeclaration(finance,declaration,confirmation,confirmKey));
+        long receipt = ((Number)confirmed.get("receiptId")).longValue();
+        assertThat(as(finance,()->contracts.confirmDeclaration(finance,declaration,confirmation,confirmKey)))
+                .containsEntry("receiptId",confirmed.get("receiptId")).containsEntry("replayed",true);
+        var persisted = jdbc.queryForMap("SELECT amount_cents,method,transaction_no,voucher_file_id FROM fr_fin_receipt WHERE id=?",receipt);
+        assertThat(persisted).containsEntry("amount_cents",cents).containsEntry("method",method).containsEntry("voucher_file_id",proof);
+        if ("cash".equals(method)) assertThat(persisted).containsEntry("transaction_no",null);
+        return receipt;
+    }
+
+    private static cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService.Confirm acceptanceConfirmation(Map<String,Object> row) {
+        return new cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService.Confirm(
+                (String)row.get("sourceHash"),Long.parseLong(row.get("version").toString()),true,"核对同一项目的合同、收款、应付、付款和提成");
+    }
 
     @Test void projectDocumentTicketOpensFiledContractAndRechecksAssignment() throws Exception {
         long customer = customer(sales);
