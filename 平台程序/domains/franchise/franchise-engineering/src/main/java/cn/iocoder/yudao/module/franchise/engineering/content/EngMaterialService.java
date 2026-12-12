@@ -515,10 +515,7 @@ public class EngMaterialService {
             }
             return supplyView(post, supply);
         }
-        LocalDate occurredAt = cmd.occurredAt() == null ? LocalDate.now() : cmd.occurredAt();
-        if (occurredAt.isAfter(LocalDate.now())) {
-            throw exception(ENGINEERING_INPUT_INVALID, "收货日期不能晚于今天");
-        }
+        LocalDate occurredAt = EngGuard.actualDate(cmd.occurredAt(), "收货日期不能晚于今天");
         if (cmd.qualityResolution() != null && cmd.parentReceiptId() == null && cmd.actual() == null) {
             // R3 P1-5：质检处置凭据无条件过域侧校验（Number/String 双形状解析——假 ID/跨组织/未 ACCEPTED/类型不符全拒）
             long resolutionAssetId = resolutionId(cmd.qualityResolution(), "fileAssetId");
@@ -759,7 +756,7 @@ public class EngMaterialService {
         String corrections = EngPlanService.JsonList.append(receipt.getCorrections(), Map.of(
                 "from", receipt.getActualQuantity().toPlainString(),
                 "to", q.toPlainString(), "reason", cmd.reason(),
-                "date", LocalDate.now().toString(), "actorUserId", post.userId()));
+                "date", EngGuard.actualDate(null).toString(), "actorUserId", post.userId()));
         jdbcTemplate.update("UPDATE fr_eng_supply_receipt SET actual_quantity = ?, expected_quantity = ?, "
                 + "corrections = CAST(? AS jsonb), update_time = now() WHERE id = ? AND company_id = ?",
                 q, q, corrections, receiptId, post.orgId());
