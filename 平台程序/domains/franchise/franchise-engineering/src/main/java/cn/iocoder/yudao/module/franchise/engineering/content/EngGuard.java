@@ -30,9 +30,18 @@ public final class EngGuard {
 
     /** 实际发生日期统一取上海业务日；历史补录保留输入日期。 */
     static java.time.LocalDate actualDate(java.time.LocalDate supplied) {
-        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        return actualDate(supplied, "实际日期不能晚于今天");
+    }
+
+    static java.time.LocalDate actualDate(java.time.LocalDate supplied, String futureMessage) {
+        return actualDate(supplied, futureMessage, java.time.Clock.systemUTC());
+    }
+
+    // Use the same business day for validation and defaults regardless of host time zone.
+    static java.time.LocalDate actualDate(java.time.LocalDate supplied, String futureMessage, java.time.Clock clock) {
+        var today = java.time.LocalDate.now(clock.withZone(java.time.ZoneId.of("Asia/Shanghai")));
         var date = supplied == null ? today : supplied;
-        if (date.isAfter(today)) throw exception(ENGINEERING_INPUT_INVALID, "实际日期不能晚于今天");
+        if (date.isAfter(today)) throw exception(ENGINEERING_INPUT_INVALID, futureMessage);
         return date;
     }
 
