@@ -35,9 +35,14 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     public record BookSource(Long customerId,Long commissionId) {}
     public enum PayableChange { ADJUST, CORRECT }
     public record PayableAdjustment(Long totalCents,String reason,LocalDate dueDate,PayableChange kind,
-                                    LocalDate effectiveDate,Long evidenceFileId,Long expectedVersion) {
+                                    LocalDate effectiveDate,Long evidenceFileId,Long expectedVersion,
+                                    @JsonInclude(JsonInclude.Include.NON_NULL) String materialReviewId) {
+        public PayableAdjustment(Long totalCents,String reason,LocalDate dueDate,PayableChange kind,
+                                 LocalDate effectiveDate,Long evidenceFileId,Long expectedVersion) {
+            this(totalCents,reason,dueDate,kind,effectiveDate,evidenceFileId,expectedVersion,null);
+        }
         public PayableAdjustment(long totalCents,String reason,LocalDate dueDate) {
-            this(totalCents,reason,dueDate,null,null,null,null);
+            this(totalCents,reason,dueDate,null,null,null,null,null);
         }
     }
     private record LegacyPayableAdjustment(long totalCents,String reason,LocalDate dueDate) {}
@@ -385,6 +390,50 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     private void lock(PostSnapshot post,String key) {
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,post.orgId()+":fin-wb:"+key);
     }
+    // Cancelled procurement is tracked separately from ordinary payables. Identify the
+    // current cancellation event, never a previous cancellation of the same line.
+    private static final String MATERIAL_REVIEW_ID = """
+        (SELECT a.id::text
+         FROM fr_eng_supply s
+         JOIN LATERAL (
+           SELECT e.id,e.payload::jsonb->>'quantity' AS quantity
+           FROM pf_command_event e
+           WHERE e.domain='franchise' AND e.org_id=s.company_id
+             AND e.aggregate_type='fr-eng-project' AND e.aggregate_id=s.project_id
+             AND e.command='eng-material-adjust' AND e.payload::jsonb->>'materialId'=s.material_id::text
+           ORDER BY e.revision DESC LIMIT 1
+         ) a ON a.quantity IN ('0','0.0','0.00','0.000')
+         WHERE q.stage='engineering' AND NOT q.deleted AND q.status='进行中'
+           AND s.company_id=q.company_id AND s.project_id=q.project_id AND s.payable_id=q.id
+           AND s.status='CANCELLED' AND s.quantity=0
+           AND NOT EXISTS (SELECT 1 FROM pf_command_event e
+             WHERE e.domain='franchise' AND e.org_id=q.company_id
+               AND e.aggregate_type='fin-material-review' AND e.aggregate_id=a.id
+               AND e.command='fin-payable-material-review')
+         ORDER BY a.id DESC LIMIT 1)
+        """;
+
+    public List<cn.iocoder.yudao.module.franchise.finance.dal.FinPayableDO> annotatePayableReviews(
+            long org,List<cn.iocoder.yudao.module.franchise.finance.dal.FinPayableDO> rows) {
+        if (rows.stream().noneMatch(q->"engineering".equals(q.getStage()) && "进行中".equals(q.getStatus()))) return rows;
+        var ids=new HashMap<Long,String>();
+        jdbc.query("SELECT q.id,"+MATERIAL_REVIEW_ID+" AS review_id FROM fr_fin_payable q WHERE q.company_id=? "
+                        +"AND q.stage='engineering' AND q.status='进行中' AND NOT q.deleted",
+                (org.springframework.jdbc.core.RowCallbackHandler) r -> {
+                    if(r.getString("review_id")!=null) ids.put(r.getLong("id"),r.getString("review_id"));
+                },org);
+        for (var row:rows) {
+            String review=ids.get(row.getId());
+            if (review!=null) row.setMaterialReviewId(review).setStatus("待核实");
+        }
+        return rows;
+    }
+
+    private String pendingMaterialReview(long org,long id) {
+        return jdbc.queryForObject("SELECT "+MATERIAL_REVIEW_ID+" FROM fr_fin_payable q WHERE q.company_id=? AND q.id=?",
+                String.class,org,id);
+    }
+
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> payableTerms(PostSnapshot post,long id) {
         var q=payableForTerms(post.orgId(),id,false);
@@ -396,6 +445,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         result.put("version",termVersion(history));
         result.put("history",history);
         result.put("historyUnverified",legacyTerms(history));
+        result.put("materialReviewId",pendingMaterialReview(post.orgId(),id));
         result.put("canCorrect","store".equals(post.orgType()) && "finance-lead".equals(post.roleCode())
                 && !legacyTerms(history));
         return result;
@@ -434,12 +484,24 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     public void adjustPayable(PostSnapshot post,long id,String key,PayableAdjustment cmd) {
         key=commands.requireIdempotencyKey(key);lock(post,key);
         if (cmd==null || cmd.totalCents()==null) throw exception(REFERENCE_INVALID_FIN);
-        boolean legacy=cmd.kind()==null && cmd.effectiveDate()==null && cmd.evidenceFileId()==null && cmd.expectedVersion()==null;
+        boolean reviewing=cmd.materialReviewId()!=null;
+        if (reviewing && (cmd.kind()!=PayableChange.ADJUST || !"store".equals(post.orgType()))) throw exception(FIN_SOURCE_FORBIDDEN);
+        boolean legacy=!reviewing && cmd.kind()==null && cmd.effectiveDate()==null && cmd.evidenceFileId()==null && cmd.expectedVersion()==null;
         Object adjustment=legacy ? new LegacyPayableAdjustment(cmd.totalCents(),cmd.reason(),cmd.dueDate()) : cmd;
         var input=Map.of("payableId",id,"adjustment",adjustment);
         if(commands.replayed(post,key,input).isPresent())return;
         long org=post.orgId();
+        if (reviewing) {
+            var source=payableForTerms(org,id,false);
+            if (!"engineering".equals(source.get("stage")) || source.get("project_id")==null
+                    || jdbc.queryForList("SELECT id FROM fr_eng_project WHERE company_id=? AND id=? FOR UPDATE",
+                            org,source.get("project_id")).isEmpty()) throw exception(FIN_SOURCE_FORBIDDEN);
+            jdbc.queryForList("SELECT id FROM fr_eng_supply WHERE company_id=? AND project_id=? AND payable_id=? FOR UPDATE",
+                    org,source.get("project_id"),id);
+        }
         var q=payableForTerms(org,id,true);
+        if (reviewing && !Objects.equals(cmd.materialReviewId(),pendingMaterialReview(org,id)))
+            throw exception(STATE_VERSION_CONFLICT);
         if (cmd.totalCents()<0 || cmd.totalCents()>1_000_000_000_000L || cmd.reason()==null
                 || cmd.reason().isBlank() || cmd.reason().trim().length()>300) throw exception(REFERENCE_INVALID_FIN);
         var history=termHistory(org,id);
@@ -485,7 +547,12 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             SELECT COALESCE(max(revision),0)+1 FROM pf_command_event
             WHERE domain='franchise' AND aggregate_type='fin-payable' AND aggregate_id=?
             """,Long.class,id);
-        commands.record(post,"fin-payable",id,revision,"fin-payable-adjust",input,key);
+        if (reviewing) {
+            commands.record(post,"fin-material-review",Long.parseLong(cmd.materialReviewId()),1,
+                    "fin-payable-material-review",input,key);
+        } else {
+            commands.record(post,"fin-payable",id,revision,"fin-payable-adjust",input,key);
+        }
     }
     public record Assignment(String scope,String reason,String expectedScope) {
         public Assignment(String scope,String reason){this(scope,reason,null);}
@@ -587,12 +654,14 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     // Shared by the workbench totals and the individual project ledger rows.
     static final String PAYABLE_AMOUNTS = """
         payable_amounts AS (
-          SELECT q.id, paid.cents AS paid_cents, GREATEST(0,
+          SELECT q.id, paid.cents AS paid_cents, CASE WHEN
+        """ + MATERIAL_REVIEW_ID + """
+            IS NOT NULL THEN 0 ELSE GREATEST(0,
             CASE WHEN q.source_type='reimbursement' THEN advance.amount_cents
               - COALESCE((SELECT sum(f.amount_cents) FROM fs f
                  WHERE f.payment_id=advance.id AND f.funding_type='EMPLOYEE'),0)
               + COALESCE((SELECT sum(r.amount_cents) FROM rs r WHERE r.source_ref='employee-recovery:'||q.id),0)
-              ELSE q.total_cents END - paid.cents) AS remaining_cents
+              ELSE q.total_cents END - paid.cents) END AS remaining_cents
           FROM qs q
           LEFT JOIN fr_fin_payment advance ON q.source_type='reimbursement'
             AND advance.id::text=q.source_ref AND advance.company_id=q.company_id

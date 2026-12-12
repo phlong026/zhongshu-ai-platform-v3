@@ -136,6 +136,12 @@ class FinancePageHttpContractTest {
             .withBean(FinReceiptService.class, () -> mock(FinReceiptService.class))
             .withBean(FinRefundService.class, () -> mock(FinRefundService.class))
             .withBean(FinPaymentService.class, () -> mock(FinPaymentService.class))
+            .withBean(cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.class, () -> {
+                var workbench = mock(cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.class);
+                when(workbench.annotatePayableReviews(org.mockito.ArgumentMatchers.anyLong(), any()))
+                        .thenAnswer(org.mockito.AdditionalAnswers.returnsSecondArg());
+                return workbench;
+            })
             .withBean(FinBankService.class, () -> mock(FinBankService.class))
             .withBean(FinProjectAccountService.class, () -> mock(FinProjectAccountService.class))
             .withBean(cn.iocoder.yudao.module.franchise.finance.DesignFeeActionService.class, () -> mock(cn.iocoder.yudao.module.franchise.finance.DesignFeeActionService.class))

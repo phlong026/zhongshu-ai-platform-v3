@@ -679,6 +679,10 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
                 .isEqualTo(8000L);
 
+        var cancelledTerms = financeWorkbench.payableTerms(ledgerFinance,payableId);
+        assertThat(cancelledTerms).containsEntry("totalCents",8000L);
+        assertThat(cancelledTerms.get("materialReviewId")).isInstanceOf(String.class);
+
         as(engineer, () -> materialsService.adjust(engineer, materialId,
                 new EngMaterialService.AdjustCommand(new BigDecimal("6.000"), "重新启用材料计划"), idem()));
         assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_material WHERE id=?", String.class, materialId))
@@ -701,6 +705,31 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 .containsEntry("to_quantity", new BigDecimal("6.000"))
                 .containsEntry("payable_before_cents", 8000L)
                 .containsEntry("payable_after_cents", 8000L);
+    }
+
+    @Test
+    void cancelledMaterialReviewRestoresOnlyConfirmedDebtToActivePayables() {
+        as(ledgerFinance, () -> materialsService.terms(ledgerFinance,supplyId,
+                new EngMaterialService.TermsCommand("供货商",BigDecimal.TEN,BigDecimal.ZERO,null,null,"原采购依据"),idem()));
+        long payableId=jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?",Long.class,supplyId);
+        as(engineer, () -> materialsService.adjust(engineer,materialId,
+                new EngMaterialService.AdjustCommand(BigDecimal.ZERO,"取消后核对原合同"),idem()));
+        var q=financeWorkbench.payableTerms(ledgerFinance,payableId);
+        String review=(String)q.get("materialReviewId");
+        assertThat(review).isNotBlank();
+        assertThat(((Number)((Map<?,?>)financeWorkbench.ledger(store.orgId(),"project:"+projectId)
+                .get("summary")).get("outstanding_cents")).longValue()).isZero();
+        var finance=fixture.post(store.orgId(),"finance",null);
+        String key=idem();
+        var confirmed=new FinWorkbenchService.PayableAdjustment(6000L,"核实后仍应付供货商",null,
+                FinWorkbenchService.PayableChange.ADJUST,LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,0L,review);
+        financeWorkbench.adjustPayable(finance,payableId,key,confirmed);
+        financeWorkbench.adjustPayable(finance,payableId,key,confirmed);
+        assertThat(financeWorkbench.payableTerms(finance,payableId)).containsEntry("totalCents",6000L)
+                .containsEntry("version",1L).containsEntry("materialReviewId",null);
+        assertThat(((Number)((Map<?,?>)financeWorkbench.ledger(store.orgId(),"project:"+projectId)
+                .get("summary")).get("outstanding_cents")).longValue()).isEqualTo(6000L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=?",Integer.class,payableId)).isZero();
     }
 
     @Test
@@ -2687,6 +2716,11 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         long payableId = jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?", Long.class, supplyId);
         as(engineer, () -> materialsService.adjust(engineer, materialId,
                 new EngMaterialService.AdjustCommand(BigDecimal.ZERO, "取消材料需用"), idem()));
+        var pendingTerms=financeWorkbench.payableTerms(ledgerFinance,payableId);
+        String review=(String)pendingTerms.get("materialReviewId");
+        assertThat(review).isNotBlank();
+        assertThat(((Number)((Map<?,?>)financeWorkbench.ledger(store.orgId(),"project:"+projectId)
+                .get("summary")).get("outstanding_cents")).longValue()).isZero();
         var summary = as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId));
         assertThat(summary).containsEntry("materialsTotalCents", 10000L)
                 .containsEntry("materialsPaidCents", 0L).containsEntry("materialsRemainingCents", 10000L)
@@ -2710,8 +2744,9 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 paymentId, 4000, "原采购取消后实际退回", LocalDate.now(), null, null, null)));
         financeWorkbench.adjustPayable(finance, payableId, idem(),
                 new FinWorkbenchService.PayableAdjustment(0L, "原采购已核对取消", null,
-                        FinWorkbenchService.PayableChange.ADJUST,LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,0L));
-        assertThat(financeWorkbench.payableTerms(finance,payableId)).containsEntry("totalCents",0L).containsEntry("version",1L);
+                        FinWorkbenchService.PayableChange.ADJUST,LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,0L,review));
+        assertThat(financeWorkbench.payableTerms(finance,payableId))
+                .containsEntry("totalCents",0L).containsEntry("version",1L).containsEntry("materialReviewId",null);
         assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("materialsTotalCents", 0L).containsEntry("materialsPaidCents", 0L)
                 .containsEntry("materialsRemainingCents", 0L).containsEntry("materialsNote", "")

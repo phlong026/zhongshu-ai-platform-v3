@@ -71,6 +71,7 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 public class FinanceController {
     @Resource private cn.iocoder.yudao.module.franchise.finance.DesignFeeActionService designFeeActions;
     @Resource private cn.iocoder.yudao.module.franchise.finance.FinProjectLedgerService projectLedger;
+    @Resource private cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService workbench;
 
     @Resource
     private FinReceiptService receiptService;
@@ -309,7 +310,8 @@ public class FinanceController {
     @Operation(summary = "应付列表")
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
     public CommonResult<List<FinPayableDO>> payables(@RequestParam(value = "status", required = false) String status) {
-        return success(payableMapper.selectByCompany(currentPost.require().orgId(), status));
+        long org=currentPost.require().orgId();
+        return success(workbench.annotatePayableReviews(org,payableMapper.selectByCompany(org,status)));
     }
 
     @PostMapping("/payables")
