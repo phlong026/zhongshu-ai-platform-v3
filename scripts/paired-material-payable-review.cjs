@@ -83,7 +83,7 @@ async function audit(runtime,who,role){
     const view=render(path.join(root,record.route+'.wxml'),record.data);
     assert.match(txt(view),/待核实/);
     assert.ok(txt(view).includes(Home.money(f.remainingCents,false).value));
-    assert.equal(flatten(view).filter(n=>n.tag==='button'&&n.attrs?.bindtap).length,0,'owner/finance metric original is read-only');
+    assert.equal(flatten(view).filter(n=>n.tag==='button'&&n.attrs?.bindtap&&!['back','workbench','returnToOrigin'].includes(n.attrs.bindtap)).length,0,'owner/finance metric original has no write actions; navigation remains available');
   }
   checks.push(role+':actual home component/detail'+(f.review?'/read-only original':'/cleared'));
 }
