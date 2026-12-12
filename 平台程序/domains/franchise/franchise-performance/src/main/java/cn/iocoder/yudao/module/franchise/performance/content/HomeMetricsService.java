@@ -83,6 +83,9 @@ public class HomeMetricsService {
         if(customersOnly) q+=" AND contract_amount<>0 AND customer_id IN (SELECT id::text FROM customers)";
         return q;
     }
+    private static final String REVIEW_OBLIGATIONS = " FROM obligations o JOIN fr_fin_payable q ON q.id::text=o.source_id AND q.company_id=(SELECT org FROM cfg) WHERE ";
+    private static final String MATERIAL_REVIEW_ID = cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql.MATERIAL_REVIEW_ID;
+    private static final String NORMAL_PAYABLE = "SELECT o.*"+REVIEW_OBLIGATIONS+"o.amount>0 AND "+MATERIAL_REVIEW_ID+" IS NULL AND ";
     private Map<String,Metric> definitions(String role,PostSnapshot post) {
         var m=new LinkedHashMap<String,Metric>();
         if(role.equals("business")||role.equals("owner")) {
@@ -186,8 +189,9 @@ public class HomeMetricsService {
             add(m,"dueReceipt","到期待收","元",false,"约定到期日不晚于今天的施工合同待收款，包含逾期款。","SELECT * FROM debts WHERE amount>0 AND date<=(SELECT today FROM cfg)");
             add(m,"undatedReceipt","待收无到期日","元",false,"未登记财务到期日的待收期次，包含有工程节点提示的款项。","SELECT * FROM debts WHERE amount>0 AND date IS NULL");
             add(m,"payable","待付余额","元",false,"有效应付减实际核实付款；含员工待报销，扣除退款和冲抵影响。","SELECT * FROM obligations WHERE amount>0");
-            add(m,"soonPayable","近期需付","元",false,"已逾期及今天至未来6天到期的待付款，未约定日期的款项不混入。","SELECT * FROM obligations WHERE amount>0 AND date<=(SELECT today+6 FROM cfg)");
-            add(m,"undatedPayable","待付无到期日","元",false,"已有有效应付义务，尚未登记到期日。","SELECT * FROM obligations WHERE amount>0 AND date IS NULL");
+            add(m,"soonPayable","近期需付","元",false,"已逾期及今天至未来6天到期的待付款，不含材料取消待核实及无到期日款项。",NORMAL_PAYABLE+"o.date<=(SELECT today+6 FROM cfg)");
+            add(m,"undatedPayable","待付无到期日","元",false,"已有有效应付义务，尚未登记到期日，不含材料取消待核实。",NORMAL_PAYABLE+"o.date IS NULL");
+            add(m,"materialPayableReview","材料取消待核实","元",false,"取消采购尚未核实结算的应付；金额为当前未付余额（仍含于待付余额），即使未付为零也保留待核实事项。","SELECT o.id,o.title,'材料取消 · 待核实' subtitle,o.date,o.date_source,greatest(o.amount,0)::bigint amount,o.source_type,o.source_id,o.customer_id,o.project_id"+REVIEW_OBLIGATIONS+MATERIAL_REVIEW_ID+" IS NOT NULL");
             add(m,"reimbursements","待报销","笔",false,"员工垫付产生的正向未结报销应付；已包含在待付余额。","SELECT * FROM obligations WHERE amount>0 AND source_type='reimbursement'");
             add(m,"verify","待核实","笔",false,"业务或工程已申报、尚待财务登记的收款。","SELECT d.id::text id,c.name title,'合同到账申报 · 待核实' subtitle,d.received_date date,d.amount_cents amount,'declaration' source_type,d.id::text source_id,c.id::text customer_id,NULL::text project_id FROM fr_sale_collection_declaration d JOIN fr_sale_payment_stage s ON s.id=d.stage_id AND s.company_id=d.company_id JOIN customers c ON c.id=s.customer_id AND c.company_id=s.company_id WHERE d.status='PENDING'");
             add(m,"incomplete","待完善","笔",false,"已生效的收付款与退款中缺少所需交易号或凭据的记录；现金收款不要求银行流水号。","SELECT id,title,subtitle,date,amount,source_type,source_id,customer_id,project_id FROM cash WHERE missing");
@@ -360,7 +364,7 @@ public class HomeMetricsService {
             case "receipt" -> "SELECT id,company_id,status,name description,amount_cents original_cents FROM fr_fin_receipt WHERE NOT deleted";
             case "payment" -> "SELECT id,company_id,status,'公司付款' description,amount_cents original_cents FROM fr_fin_payment WHERE NOT deleted";
             case "refund" -> "SELECT id,company_id,status,reason description,amount_cents original_cents FROM fr_fin_refund WHERE NOT deleted";
-            case "payable","reimbursement" -> "SELECT id,company_id,status,recipient description,total_cents original_cents FROM fr_fin_payable WHERE NOT deleted";
+            case "payable","reimbursement" -> "SELECT id,company_id,"+("materialPayableReview".equals(key)?"'待核实' AS status":"status")+",recipient description,total_cents original_cents FROM fr_fin_payable WHERE NOT deleted";
             default -> throw exception(PERF_INPUT_INVALID,"无效原单类型");
         };
         var params=new ArrayList<>(Arrays.asList(args(post,period)));
@@ -381,7 +385,7 @@ public class HomeMetricsService {
         var args=new ArrayList<>(Arrays.asList(args(post,period)));args.add((page-1)*30);
         String routing = switch(key) {
             case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source";
-            case "payable","soonPayable","undatedPayable","reimbursements" -> ",date_source";
+            case "payable","soonPayable","undatedPayable","materialPayableReview","reimbursements" -> ",date_source";
             case "nextNodes","overdueNodes" -> ",milestone";
             default -> "";
         };
