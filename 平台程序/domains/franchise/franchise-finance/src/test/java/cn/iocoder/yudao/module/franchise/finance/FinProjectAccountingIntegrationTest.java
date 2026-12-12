@@ -588,6 +588,41 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
             .containsEntry("payableOutstandingCents","0");
     }
 
+    @Test void supplierRefundAndCostCorrectionRequireSeparateAccountingVersions() {
+        String scope="project:"+project;
+        long payment=workbench.register(finance,"supplier-audit-payment",entry(scope,"expense",30000,"COMPANY"));
+        workbench.register(finance,"supplier-audit-receipt",entry(scope,"receipt",80000,"COMPANY"));
+        var before=accounting.get(finance,project);
+        assertThat(before).containsEntry("confirmedCostCents","30000").containsEntry("grossProfitCents","70000")
+                .containsEntry("companyNetPaidCents","30000").containsEntry("payableOutstandingCents","0");
+        var original=command(before);
+        var first=accounting.confirm(finance,project,"supplier-audit-v1",original);
+        refunds.registerExpense(finance,"supplier-audit-refund",new FinRefundService.ExpenseRefundCommand(
+                payment,10000,"材料款退回",LocalDate.now(),null,null,null));
+        var returned=accounting.get(finance,project);
+        assertThat(returned).containsEntry("state","STALE").containsEntry("confirmedCostCents","30000")
+                .containsEntry("grossProfitCents","70000").containsEntry("companyNetPaidCents","20000")
+                .containsEntry("payableOutstandingCents","10000").containsEntry("netReceivedCents","80000");
+        assertThatThrownBy(()->accounting.confirm(finance,project,"supplier-audit-stale",original))
+                .hasMessageContaining("已有变化");
+        var second=accounting.confirm(finance,project,"supplier-audit-v2",command(returned));
+        long payable=jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,payment);
+        workbench.adjustPayable(finance,payable,"supplier-audit-adjust",
+                new FinWorkbenchService.PayableAdjustment(20000,"退料核实后减少原应付",null));
+        var corrected=accounting.get(finance,project);
+        assertThat(corrected).containsEntry("state","STALE").containsEntry("confirmedCostCents","20000")
+                .containsEntry("grossProfitCents","80000").containsEntry("companyNetPaidCents","20000")
+                .containsEntry("payableOutstandingCents","0").containsEntry("netReceivedCents","80000");
+        var third=accounting.confirm(finance,project,"supplier-audit-v3",command(corrected));
+        assertThat(third.get("version")).isEqualTo(3L);
+        assertThat(accounting.get(finance,project)).containsEntry("state","CURRENT");
+        assertThat(accounting.confirm(finance,project,"supplier-audit-v1",original)).isEqualTo(first);
+        assertThat(((Map<?,?>)first.get("snapshot")).get("confirmedCostCents")).isEqualTo("30000");
+        assertThat(((Map<?,?>)second.get("snapshot")).get("payableOutstandingCents")).isEqualTo("10000");
+        assertThat(((Map<?,?>)third.get("snapshot")).get("confirmedCostCents")).isEqualTo("20000");
+        assertThat(accounting.history(finance,project,1,10)).containsEntry("total",3L);
+    }
+
     @Test void clientRefundsInvalidateAccountingWithoutRewritingContractProfit() {
         String scope="project:"+project;
         workbench.register(finance,"refund-audit-cost",entry(scope,"payable",30000,"COMPANY"));
