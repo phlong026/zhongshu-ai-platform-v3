@@ -689,6 +689,68 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat((List<?>)home.detail(manager,"engineering",period,"overdueNodes",1).get("rows")).isEmpty();
  }
 
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void pausedCustomersDoNotInflateOwnerOrSalesFollowupAndResumeRestoresOriginalDueDate() {
+  createHomeCommissionTables();
+  var store=fixture.store();
+  var boss=fixture.post(store.orgId(),"boss",null);
+  var sales=fixture.post(store.orgId(),"sales",store.salesTeamA());
+  long org=store.orgId(), member=sales.userId();
+  var today=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+  String period=java.time.YearMonth.from(today).toString();
+  jdbc.execute("ALTER TABLE fr_customer ADD last_follow_at timestamptz, ADD next_visit_date date");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,customer_id bigint,status text)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_follow(customer_id bigint,company_id bigint,author_user_id bigint,contact_kind text,occurred_on date)");
+  jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");
+  jdbc.update("""
+      INSERT INTO fr_customer(id,company_id,owner_user_id,name,create_time,last_follow_at,next_visit_date) VALUES
+      (101,?,?,'正常待首次跟进',now(),NULL,NULL),
+      (102,?,?,'正常到期',now(),now(),?),
+      (103,?,?,'暂缓已到期',now(),now(),?),
+      (104,?,?,'暂缓未首次跟进',now(),NULL,NULL),
+      (105,?,?,'已流失',now(),now(),?),
+      (106,?,?,'未来预约',now(),now(),?),
+      (107,?,?,'其他门店',now(),NULL,NULL)
+      """,org,member,org,member,today,org,member,today.minusDays(1),org,member,
+      org,member,today.minusDays(1),org,member,today.plusDays(1),org+1,member);
+  jdbc.update("""
+      INSERT INTO fr_customer_workflow VALUES
+      (201,?,102,'ACTIVE'),(202,?,103,'PAUSED'),(203,?,104,'PAUSED'),(204,?,105,'LOST'),
+      (205,?,106,'ACTIVE'),(206,?,102,'PAUSED')
+      """,org,org,org,org,org,org+1);
+  var home=new HomeMetricsService(jdbc);
+  var teams=new HomeTeamService(jdbc);
+  for(var actor:List.of(boss,sales)){
+   String role=actor==boss?"owner":"business";
+   var result=home.detail(actor,role,period,"followups",1);
+   assertThat(((Number)result.get("total")).longValue()).isEqualTo(2L);
+   var rows=(List<Map<String,Object>>)result.get("rows");
+   assertThat(rows).extracting(r->r.get("id")).containsExactlyInAnyOrder("101","102");
+   var opportunities=(List<Map<String,Object>>)home.detail(actor,role,period,"opportunities",1).get("rows");
+   assertThat(opportunities).extracting(r->r.get("id")).containsExactlyInAnyOrder("102","106");
+  }
+  var teamRow=teams.members(boss,"business",period).stream()
+      .filter(m->Long.toString(member).equals(m.get("id"))).findFirst().orElseThrow();
+  assertThat(teamRow).containsEntry("assigned",6L).containsEntry("pending",2L);
+  var pending=(List<Map<String,Object>>)teams.records(boss,"business",period,member,"followups",1).get("rows");
+  assertThat(pending).extracting(r->r.get("id")).containsExactlyInAnyOrder("101","102");
+  // 恢复跟进沿用原日期，不删除客户或改写历史事实；跨门店同 ID 暂缓仍不影响本店。
+  jdbc.update("UPDATE fr_customer_workflow SET status='ACTIVE' WHERE company_id=? AND customer_id=103",org);
+  for(var actor:List.of(boss,sales)){
+   var restored=home.detail(actor,actor==boss?"owner":"business",period,"followups",1);
+   assertThat(((Number)restored.get("total")).longValue()).isEqualTo(3L);
+   assertThat((List<Map<String,Object>>)restored.get("rows")).anySatisfy(row->assertThat(row)
+       .containsEntry("id","103").containsEntry("date",today.minusDays(1).toString()));
+  }
+  var restoredTeam=teams.records(boss,"business",period,member,"followups",1);
+  assertThat((List<Map<String,Object>>)restoredTeam.get("rows")).extracting(r->r.get("id"))
+      .containsExactlyInAnyOrder("101","102","103");
+  assertThat(jdbc.queryForObject("SELECT next_visit_date FROM fr_customer WHERE company_id=? AND id=103",java.time.LocalDate.class,org))
+      .isEqualTo(today.minusDays(1));
+ }
+
  @Test @org.springframework.transaction.annotation.Transactional
  void ownerBusinessTeamReadsMonthlyVisitsFromBothSourcesWithoutDuplicates() {
   var store=fixture.store();
