@@ -1787,6 +1787,35 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(((Number)((Map<?,?>)ledgerA.get("summary")).get("received_cents")).longValue()).isEqualTo(40000L);
         assertThat(((Number)((Map<?,?>)ledgerB.get("summary")).get("received_cents")).longValue()).isZero();
         assertThat((List<Map<String,Object>>)ledgerA.get("entries")).anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(receipt)));
+        // Complete B only after observing its pending state and blocked start above.
+        String confirmBKey=key();
+        var confirmedB=as(finance,()->contracts.confirmDeclaration(finance,declarationB,confirmation,confirmBKey));
+        long receiptB=((Number)confirmedB.get("receiptId")).longValue();
+        assertThat(receiptB).isNotEqualTo(receipt);
+        assertThat(as(finance,()->contracts.confirmDeclaration(finance,declarationB,confirmation,confirmBKey)))
+                .containsEntry("receiptId",confirmedB.get("receiptId"));
+        assertThat(count("fr_fin_receipt","customer_id",first)).isOne();
+        assertThat(count("fr_fin_receipt","customer_id",second)).isOne();
+        assertThat(as(finance,()->contracts.stageCollected(finance,stageA.getId()))).isEqualTo(40000L);
+        assertThat(as(finance,()->contracts.stageCollected(finance,stageB.getId()))).isEqualTo(40000L);
+        for(var actor:List.of(finance,boss)){
+            assertThat(as(actor,()->collections.summary(actor,projectA)).get(0)).containsEntry("confirmedCents",40000L).containsEntry("remainingCents",0L);
+            assertThat(as(actor,()->collections.summary(actor,projectB)).get(0)).containsEntry("confirmedCents",40000L).containsEntry("remainingCents",0L);
+        }
+        as(secondEngineer,()->plans.start(secondEngineer,projectB,startB,key()));
+        assertProgress(first,8); assertProgress(second,8);
+        var finalLedgerA=financeBooks.ledger(finance.orgId(),"project:"+projectA);
+        var finalLedgerB=financeBooks.ledger(finance.orgId(),"project:"+projectB);
+        assertThat(((Number)((Map<?,?>)finalLedgerA.get("summary")).get("received_cents")).longValue()).isEqualTo(40000L);
+        assertThat(((Number)((Map<?,?>)finalLedgerB.get("summary")).get("received_cents")).longValue()).isEqualTo(40000L);
+        assertThat((List<Map<String,Object>>)finalLedgerA.get("entries"))
+                .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(receipt)))
+                .noneSatisfy(row->assertThat(row).containsEntry("id",Long.toString(receiptB)));
+        assertThat((List<Map<String,Object>>)finalLedgerB.get("entries"))
+                .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(receiptB)))
+                .noneSatisfy(row->assertThat(row).containsEntry("id",Long.toString(receipt)));
+        System.out.printf("O08_SECOND_CUSTOMER_CONFIRMED_DB PASS projectA=%d projectB=%d receiptA=%d receiptB=%d%n",
+                projectA,projectB,receipt,receiptB);
         System.out.printf("O08_MULTI_CUSTOMER_DB PASS first=%d second=%d projectA=%d projectB=%d confirmed=%d pending=%d receipt=%d%n",
                 first,second,projectA,projectB,declarationA,declarationB,receipt);
     }
