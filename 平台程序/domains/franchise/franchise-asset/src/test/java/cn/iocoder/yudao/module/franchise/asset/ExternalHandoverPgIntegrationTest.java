@@ -1802,6 +1802,24 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
             assertThat(as(actor,()->collections.summary(actor,projectA)).get(0)).containsEntry("confirmedCents",40000L).containsEntry("remainingCents",0L);
             assertThat(as(actor,()->collections.summary(actor,projectB)).get(0)).containsEntry("confirmedCents",40000L).containsEntry("remainingCents",0L);
         }
+        // Both projects belong to this company, but each engineer must see only
+        // their own collection declarations and never obtain the other's voucher.
+        assertThat(as(engineer,()->collections.declarations(engineer,projectA))).singleElement()
+                .satisfies(row->assertThat(row).containsEntry("id",Long.toString(declarationA))
+                        .containsEntry("receiptId",Long.toString(receipt)));
+        assertThat(as(secondEngineer,()->collections.declarations(secondEngineer,projectB))).singleElement()
+                .satisfies(row->assertThat(row).containsEntry("id",Long.toString(declarationB))
+                        .containsEntry("receiptId",Long.toString(receiptB)));
+        assertThat(as(engineer,()->collections.declarations(engineer,projectB))).isEmpty();
+        assertThat(as(secondEngineer,()->collections.declarations(secondEngineer,projectA))).isEmpty();
+        assertThat(as(engineer,()->collections.summary(engineer,projectB)).get(0))
+                .doesNotContainKeys("confirmedCents","remainingCents");
+        assertThat(as(secondEngineer,()->collections.summary(secondEngineer,projectA)).get(0))
+                .doesNotContainKeys("confirmedCents","remainingCents");
+        assertThatThrownBy(()->as(engineer,()->assets.createDownloadUrl(actor(engineer),proofB)))
+                .isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(secondEngineer,()->assets.createDownloadUrl(actor(secondEngineer),proofA)))
+                .isInstanceOf(ServiceException.class);
         as(secondEngineer,()->plans.start(secondEngineer,projectB,startB,key()));
         assertProgress(first,8); assertProgress(second,8);
         var finalLedgerA=financeBooks.ledger(finance.orgId(),"project:"+projectA);
