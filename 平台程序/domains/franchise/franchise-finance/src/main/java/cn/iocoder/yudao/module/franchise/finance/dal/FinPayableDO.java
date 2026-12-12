@@ -29,6 +29,8 @@ public class FinPayableDO {
     private String stage;
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private String name;
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String materialReviewId;
     private Long totalCents;
     private String recipient;
     private String status;
