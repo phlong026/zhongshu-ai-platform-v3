@@ -18,6 +18,7 @@
           <text class="eng-muted">{{item.projectName}} · {{item.nodeName||'施工节点'}} · {{item.nodeStartDate?'计划开工 '+item.nodeStartDate:'未排期'}}</text>
           <text class="eng-muted">{{item.receiptText}}</text>
           <text wx:if="{{item.termsMissingText}}" class="eng-muted">{{item.termsMissingText}}</text>
+          <text wx:if="{{item.termsReviewPending}}" class="eng-muted">数量已调整，待财务重新确认采购金额</text>
           <text wx:if="{{item.expectedArrivalDate}}" class="eng-muted">预计到货 {{item.expectedArrivalDate}}</text>
         </view>
         <text class="eng-link">查看 ›</text>
