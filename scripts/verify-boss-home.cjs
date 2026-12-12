@@ -418,9 +418,9 @@ test('财务归集的类别合计和待补预览分开读取，原应付入口�
   assert.ok(await ui.$('button[bindtap="openLedger"]'));
 });
 
-test('老板资金关注按所选月份请求三个当前未结指标并打开各自原单', async () => {
+test('老板资金关注按所选月份请求四个当前未结指标并打开各自原单', async () => {
   const h=await setup(), overview=homeOverview(h), calls=[];
-  const keys=['projectDueReview','undatedReceipt','undatedPayable'];
+  const keys=['projectDueReview','undatedReceipt','undatedPayable','materialPayableReview'];
   const exact='9223372036854775807', stage='9223372036854775805';
   let boardFails=false, detailFails=false;
   h.intercept((url,request)=>{
@@ -434,7 +434,7 @@ test('老板资金关注按所选月份请求三个当前未结指标并打开�
     } else if(url.endsWith('/record')) {
       cashSend(request,{id:request.data.id,title:'授权原单',status:'OPEN',original_cents:1200,amount:1200,date:null});
     } else {
-      const key=url.split('/').at(-1), expense=key==='undatedPayable';
+      const key=url.split('/').at(-1), expense=['undatedPayable','materialPayableReview'].includes(key);
       cashSend(request,{period,page:1,pageSize:30,total:1,centsExact:'1200',monthly:false,rows:[{
         id:expense?exact:stage,source_id:exact,stage_id:expense?null:stage,source_type:expense?'payable':'receivable',title:'本公司原单',
         amount_cents:'1200',date:null,date_source:'UNDATED'}]},detailFails?503:0);
@@ -455,7 +455,7 @@ test('老板资金关注按所选月份请求三个当前未结指标并打开�
     detailFails=false;
     await (await ui.$('button[bindtap="open"]')).tap();await flush();
     assert.deepEqual(calls.at(-1),{url:'/franchise/home/metrics/'+key+'/record',data:{role:'owner',period:'2026-11',
-      type:key==='undatedPayable'?'payable':'receivable',id:key==='undatedPayable'?exact:stage}});
+      type:['undatedPayable','materialPayableReview'].includes(key)?'payable':'receivable',id:['undatedPayable','materialPayableReview'].includes(key)?exact:stage}});
     await h.runtime.callWxMethod('navigateBack',{});await h.runtime.callWxMethod('navigateBack',{});
   }
   boardFails=true;await overview.component.load();assert.ok(overview.component.data.lastSuccess);
