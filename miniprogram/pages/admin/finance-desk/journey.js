@@ -259,8 +259,15 @@ module.exports=function(page,api){
     this.data.registerType===type && JSON.stringify(this.data.registerForm)===JSON.stringify(f);
   if(type==='payment'&&!f.payableId)return this.journeyInvalid('source','请选择待付款事项');
   const amount=PF.toCents(f.amount);if(!amount)return this.journeyInvalid('amount','请输入大于0的金额，最多两位小数');
-  const remaining=f.reimbursement?this.data.journeyReimbursement?.remaining:this.data.journeyPayment?.remainingCents;
-  if(type==='payment'&&remaining!=null&&amount>remaining)return this.journeyInvalid('amount','本次金额超过待付余额');
+  const cancelledMaterialPayment=type==='payment'&&f.cancelledMaterialPayment===true;
+  const payable=this.data.journeyPayment;
+  if(cancelledMaterialPayment&&(!payable?.materialReview||String(payable.id)!==String(f.payableId)||f.reimbursement))
+   return this.journeyInvalid('source','原材料核实事项已变化，请返回重新核对');
+  // Supplemental registration records cash already paid offline. The ordinary
+  // unpaid projection is intentionally zero while its original payable is reviewed.
+  const remaining=f.reimbursement?this.data.journeyReimbursement?.remaining:payable?.remainingCents;
+  if(type==='payment'&&!cancelledMaterialPayment&&remaining!=null&&amount>remaining)
+   return this.journeyInvalid('amount','本次金额超过待付余额');
   if(type==='payment'&&!String(f.accountName||'').trim())return this.journeyInvalid('account','请选择或填写实际付款账户');
   if(type==='payment'&&this.data.journeyPayment?.sourceType==='performance'){
    try{const rows=await http.get('/franchise/performance/commission/rows'),stage=rows.flatMap(r=>r.stages||[]).find(s=>String(s.payableId)===String(f.payableId));if(!alive())return;if(!stage||stage.reviewDue||!stage.eligible)return this.journeyInvalid('source','回款或提成状态已变化，请返回由老板核对');}catch(e){if(alive())return this.journeyInvalid('source','提成状态未能核实，请重试');return;}

@@ -155,7 +155,7 @@ function payableProgress(payables, payments, refunds) {
     const paidCents = paidByPayable.get(String(payable.id)) || 0;
     const materialReview = typeof payable.materialReviewId === 'string' && !!payable.materialReviewId;
     const remainingCents = materialReview ? 0 : Math.max(0, totalCents - paidCents);
-    return { ...payable, totalCents, paidCents, remainingCents, materialReview,
+    return { ...payable, totalCents, paidCents, remainingCents, ...(materialReview ? { materialReview: true } : {}),
       canPay: !materialReview && payable.status === '进行中' && remainingCents > 0, canAssign: canAssignPayable(payable) };
   });
 }

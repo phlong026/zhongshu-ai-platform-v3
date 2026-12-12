@@ -1498,3 +1498,35 @@ test('cancelled material is separate from active payables and its actual payment
  assert.equal(page.data.registerForm.amount,'');assert.equal(page.data.registerForm.payDate,'');
  assert.equal(calls.length,0);
 });
+
+test('actual cancelled-material payment submits the original payable despite zero ordinary outstanding, and retry freezes the request',async()=>{
+ const {page,api,http}=harness('2026-12-12'); const calls=[];
+ http.currentPostId=()=> 'cancelled-material-actual';
+ http.get=async()=>({});
+ api.registerPayment=async(body,key)=>{calls.push(JSON.stringify({body,key}));if(calls.length===1)throw {code:-1};return {paymentId:'808'};};
+ const id='9007199254741011';
+ const pending={id,status:'待核实',stage:'engineering',totalCents:8000,materialReviewId:'9007199254741012'};
+ const q=J.payableRows({payables:[pending]},[],[])[0];
+ page.setData({journeyPayables:[q]});
+ page.recordCancelledMaterialPayment(event('payment',{id}));
+ Object.assign(page.data.registerForm,{amount:'40',accountName:'公司银行'});
+ await page.submitJourneyRegister();
+ assert.equal(page.data.journeyErrorField,'date');assert.equal(calls.length,0);
+ page.data.registerForm.payDate='2026-12-11';
+ page.setData({'journeyPayment.id':'wrong'});
+ await page.submitJourneyRegister();
+ assert.equal(page.data.journeyErrorField,'source');assert.equal(calls.length,0);
+ page.setData({'journeyPayment.id':id});
+ await page.submitJourneyRegister();
+ assert.equal(page.data.paymentPending,true);
+ const recorded=JSON.parse(calls[0]);
+ assert.equal(recorded.body.amountCents,4000);assert.equal(recorded.body.payableId,id);
+ assert.equal(recorded.body.payDate,'2026-12-11');assert.equal(recorded.key,'sticky-key');
+ page.data.registerForm.amount='45';
+ await page.retryPendingPayment();
+ assert.equal(calls.length,2);assert.equal(calls[0],calls[1]);
+ assert.equal(page.data.journeyResult.id,'808');
+ const [confirmed]=J.payableRows({payables:[{...pending,status:'进行中',materialReviewId:null,totalCents:6000}],
+   payments:[{id:'808',payableId:id,status:'已核实',amountCents:4000}]},[],[]);
+ assert.equal(confirmed.remainingCents,2000);assert.equal(confirmed.canPay,true);
+});
