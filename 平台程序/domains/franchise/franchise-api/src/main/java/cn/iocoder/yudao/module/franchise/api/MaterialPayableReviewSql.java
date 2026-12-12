@@ -14,7 +14,7 @@ public final class MaterialPayableReviewSql {
              AND e.command='eng-material-adjust' AND e.payload::jsonb->>'materialId'=s.material_id::text
            ORDER BY e.revision DESC LIMIT 1
          ) a ON a.quantity IN ('0','0.0','0.00','0.000')
-         WHERE q.stage='engineering' AND NOT q.deleted AND q.status='进行中'
+         WHERE q.stage='engineering' AND NOT q.deleted AND q.status IN ('进行中','已结清')
            AND s.company_id=q.company_id AND s.project_id=q.project_id AND s.payable_id=q.id
            AND s.status='CANCELLED' AND s.quantity=0
            AND NOT EXISTS (SELECT 1 FROM pf_command_event e

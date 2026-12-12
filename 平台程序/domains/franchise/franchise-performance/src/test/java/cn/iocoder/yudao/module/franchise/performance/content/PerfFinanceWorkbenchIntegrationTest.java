@@ -1024,6 +1024,9 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,status,pay_date,funding_type) VALUES
       (31,?,1,30000,'已核实',current_date,'COMPANY'),(32,?,2,40000,'已核实',current_date,'COMPANY')
       """,org,org);
+  // The temporary tables do not have the production settlement trigger.
+  // Model its actual state after the second payable is fully paid.
+  jdbc.update("UPDATE fr_fin_payable SET status='已结清' WHERE id=2 AND company_id=?",org);
   var home=new HomeMetricsService(jdbc);
   for(var actor:List.of(boss,finance)) {
    String role=actor==boss?"owner":"finance";

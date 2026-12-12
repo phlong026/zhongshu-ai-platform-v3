@@ -177,6 +177,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService acceptanceAccounting;
     @Resource cn.iocoder.yudao.module.franchise.finance.FinPayrollService acceptancePayroll;
     @Resource cn.iocoder.yudao.module.franchise.performance.content.HomeMetricsService acceptanceHome;
+    @Resource cn.iocoder.yudao.module.franchise.finance.dal.FinPayableMapper acceptancePayables;
     private PostSnapshot sales, colleague, lead, boss, engineer, secondEngineer, finance, other;
     private long tenant;
     private PostSnapshot projectManager;
@@ -504,7 +505,17 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         String month=today().toString().substring(0,7), id=Long.toString(payable);
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payable)).isEqualTo(total);
         var terms=as(finance,()->financeBooks.payableTerms(finance,payable));
-        assertThat(terms.get("materialReviewId")!=null).isEqualTo(review);
+        assertThat(terms.get("materialReviewId")!=null).as("O03 phase %s review event",phase).isEqualTo(review);
+        String persistedStatus=jdbc.queryForObject("SELECT status FROM fr_fin_payable WHERE id=? AND company_id=?",String.class,payable,finance.orgId());
+        assertThat(persistedStatus).isEqualTo(remaining==0?"已结清":"进行中");
+        // The actual finance payables workbench must retain fully paid but unreviewed
+        // cancellations without changing the database's financial settlement status.
+        var source=as(finance,()->financeBooks.annotatePayableReviews(finance.orgId(),
+                acceptancePayables.selectByCompany(finance.orgId(),null))).stream()
+                .filter(row->row.getId()==payable).findFirst().orElseThrow();
+        assertThat(source.getStatus()).isEqualTo(review?"待核实":persistedStatus);
+        assertThat(source.getMaterialReviewId()).isEqualTo(terms.get("materialReviewId"));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_fin_payable WHERE id=?",String.class,payable)).isEqualTo(persistedStatus);
         for(var actor:List.of(boss,finance)){
             String role=actor==boss?"owner":"finance";
             var metric=as(actor,()->acceptanceHome.detail(actor,role,month,"materialPayableReview",1));

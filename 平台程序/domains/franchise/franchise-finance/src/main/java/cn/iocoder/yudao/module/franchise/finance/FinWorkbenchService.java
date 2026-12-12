@@ -396,10 +396,10 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
 
     public List<cn.iocoder.yudao.module.franchise.finance.dal.FinPayableDO> annotatePayableReviews(
             long org,List<cn.iocoder.yudao.module.franchise.finance.dal.FinPayableDO> rows) {
-        if (rows.stream().noneMatch(q->"engineering".equals(q.getStage()) && "进行中".equals(q.getStatus()))) return rows;
+        if (rows.stream().noneMatch(q->"engineering".equals(q.getStage()) && ("进行中".equals(q.getStatus()) || "已结清".equals(q.getStatus())))) return rows;
         var ids=new HashMap<Long,String>();
         jdbc.query("SELECT q.id,"+MATERIAL_REVIEW_ID+" AS review_id FROM fr_fin_payable q WHERE q.company_id=? "
-                        +"AND q.stage='engineering' AND q.status='进行中' AND NOT q.deleted",
+                        +"AND q.stage='engineering' AND q.status IN ('进行中','已结清') AND NOT q.deleted",
                 (org.springframework.jdbc.core.RowCallbackHandler) r -> {
                     if(r.getString("review_id")!=null) ids.put(r.getLong("id"),r.getString("review_id"));
                 },org);
