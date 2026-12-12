@@ -1739,6 +1739,11 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         long projectA=Long.parseLong(receive(submit(ready(first),upload(sales,"BUSINESS_DOCUMENT"),engineer),engineer,key()).projectId());
         long projectB=Long.parseLong(receive(submit(ready(second),upload(sales,"BUSINESS_DOCUMENT"),secondEngineer),secondEngineer,key()).projectId());
         assertThat(projectA).isNotEqualTo(projectB);
+        // The existing fixture deliberately has the same customer name and city on both distinct contracts.
+        String originalName=jdbc.queryForObject("SELECT name FROM fr_eng_project WHERE id=?",String.class,projectA);
+        String secondName=jdbc.queryForObject("SELECT name FROM fr_eng_project WHERE id=?",String.class,projectB);
+        assertThat(originalName).isEqualTo("实际八步客户 · 武汉乡墅");
+        assertThat(secondName).isEqualTo(originalName+" · "+Long.toUnsignedString(b.getId(),36));
         assertThat(count("fr_eng_project","customer_id",first)).isOne();
         assertThat(count("fr_eng_project","customer_id",second)).isOne();
         assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,projectA)).isEqualTo(a.getId());
