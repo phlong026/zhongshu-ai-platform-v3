@@ -53,12 +53,13 @@ class CustomerHandoverProjectTest {
             var command=new EngineeringPort.HandoverProject(5L,2L,"李先生","武汉","",null,2,7L,"V2","",
                     List.of(new EngineeringPort.HandoverDocument("报价原件.pdf","1101","CUSTOMER_HANDOVER","V2")),"",3L,"V2");
             for (int attempt = 0; attempt < 2; attempt++) {
-                assertThat(tx.execute(status -> {
+                Long projectId = tx.execute(status -> {
                     assertThat(db.queryForObject("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid() AND granted", Integer.class)).isZero();
                     long received = port.receiveFromCustomerHandover(post,command);
                     assertThat(db.queryForObject("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid() AND granted", Integer.class)).isEqualTo(1);
                     return received;
-                })).isEqualTo(4L);
+                });
+                assertThat(projectId).isEqualTo(4L);
             }
             assertThat(db.queryForList("SELECT file_ref FROM fr_eng_document",String.class)).containsExactlyInAnyOrder("original","1101");
             db.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=3");
