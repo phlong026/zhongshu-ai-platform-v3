@@ -511,6 +511,40 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(((Map<?, ?>) confirmed.get("snapshot")).get("projectContributionProfitCents")).isEqualTo("93000");
     }
 
+    @Test void removingOneMonthsProjectCommissionKeepsOtherMonthsAndCompanyScope() {
+        String nov = "{\"commissions\":[{\"projectId\":\"" + project + "\",\"amountCents\":\"5000\",\"basis\":\"十一月确认\"}]}";
+        String oct = "{\"commissions\":[{\"projectId\":\"" + project + "\",\"amountCents\":\"2000\",\"basis\":\"十月确认\"}]}";
+        insertCommissionPayroll(1,nov);
+        jdbc.update("""
+                INSERT INTO fr_fin_payroll_record(id,company_id,user_id,job_family,month,version,rule_id,snapshot,note,author_user_id,author_post_id)
+                VALUES(?,?,?,'BUSINESS','2026-10',1,NULL,?::jsonb,'十月人工核算',?,?)
+                """, IdWorker.getId(),finance.orgId(),finance.userId(),oct,finance.userId(),finance.postId());
+        var foreign=fixture.post(fixture.store().orgId(),"finance",null);
+        jdbc.update("""
+                INSERT INTO fr_fin_payroll_record(id,company_id,user_id,job_family,month,version,rule_id,snapshot,note,author_user_id,author_post_id)
+                VALUES(?,?,?,'BUSINESS','2026-11',1,NULL,?::jsonb,'跨公司引用测试',?,?)
+                """, IdWorker.getId(),foreign.orgId(),foreign.userId(),nov,foreign.userId(),foreign.postId());
+        var combined=accounting.get(finance,project);
+        assertThat(combined).containsEntry("projectCommissionCents","7000")
+                .containsEntry("projectContributionProfitCents","93000")
+                .containsEntry("confirmedCostCents","0");
+        var first=accounting.confirm(finance,project,"two-month-commission",command(combined));
+        insertCommissionPayroll(2,"{\"commissions\":[]}");
+        var revised=accounting.get(finance,project);
+        assertThat(revised).containsEntry("projectCommissionCents","2000")
+                .containsEntry("projectContributionProfitCents","98000")
+                .containsEntry("grossProfitCents","100000")
+                .containsEntry("state","STALE");
+        assertThat(revised.get("sourceHash")).isNotEqualTo(first.get("sourceHash"));
+        @SuppressWarnings("unchecked") var lines=(List<Map<String,Object>>)revised.get("projectCommissionLines");
+        assertThat(lines).singleElement().satisfies(line->assertThat(line)
+                .containsEntry("month","2026-10").containsEntry("amountCents","2000"));
+        assertThat(((Map<?,?>)first.get("snapshot")).get("projectCommissionCents")).isEqualTo("7000");
+        accounting.confirm(finance,project,"remove-november-commission",command(revised));
+        assertThat(accounting.get(finance,project)).containsEntry("state","CURRENT")
+                .containsEntry("projectContributionProfitCents","98000");
+    }
+
     @Test void payableRowsMatchAccountingAfterOverpaymentAndEmployeeReturn() {
         String scope = "project:" + project;
         long payable = workbench.register(finance, "supplier-payable", entry(scope, "payable", 10000, "COMPANY"));
