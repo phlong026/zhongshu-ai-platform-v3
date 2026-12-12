@@ -334,3 +334,5 @@ test('financial original still uses the existing scoped original-record endpoint
  assert.equal(f.page.data.budget,null);assert.equal(f.page.data.row.original,'1,234');assert.match(viewText(viewNodes('record',f.page.data)),/合同收款/);
  assert.equal(f.page.data.row.metricAmount,'92,233,720,368,547,758.07');
 });
+
+test('取消材料待核实显示零余额待办且两岗位原单只读路由保留精确 ID',()=>{const h=model(),row={source_type:'payable',source_id:'9223372036854775807'},raw={total:2,centsExact:'0'},route=require('../miniprogram/utils/home-source-url');for(const role of ['owner','finance']){const metric=h.metric('materialPayableReview',raw,role);assert.equal(metric.value,'0');assert.equal(metric.caption,'2 笔待核实 · 未付余额');assert.equal(metric.known,true);assert.equal(h.metric('materialPayableReview',null,role).value,'—');assert.equal(route(row,role,'materialPayableReview','2026-11'),'/pages/home-metrics/record?role='+role+'&metric=materialPayableReview&period=2026-11&type=payable&id='+row.source_id);}assert.ok(h.view('owner',{metrics:{materialPayableReview:raw}}).funds.some(x=>x.key==='materialPayableReview'));});

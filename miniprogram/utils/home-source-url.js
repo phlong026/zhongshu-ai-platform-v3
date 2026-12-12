@@ -23,7 +23,7 @@ function sourceUrl(row,role,key,period,roleCode){
  }
  case 'declaration':return '/pages/admin/finance-desk/index?view=flows&tab=receivables&messageType=sale_collection_declaration&messageObject='+id;
  case 'receipt':case 'payment':case 'refund':case 'payable':case 'reimbursement':
-  if(role==='business'||role==='owner')return '/pages/home-metrics/record?role='+role+'&metric='+encodeURIComponent(key)+'&period='+period+'&type='+row.source_type+'&id='+id;
+  if(role==='business'||role==='owner'||(role==='finance'&&key==='materialPayableReview'&&row.source_type==='payable'))return '/pages/home-metrics/record?role='+role+'&metric='+encodeURIComponent(key)+'&period='+period+'&type='+row.source_type+'&id='+id;
   return '/pages/admin/finance-desk/index?view=flows&tab=ledger&scope=all&messageType=fin_'+(row.source_type==='reimbursement'?'payable':row.source_type)+'&messageObject='+id;
  default:return '';
  }
