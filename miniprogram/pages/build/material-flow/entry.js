@@ -28,6 +28,7 @@ function materialBuckets(counts = {}) {
 
 function materialState(line) {
   if (line.cancelled || !line.supplyId) return '';
+  if (line.termsReviewPending === true) return 'confirm';
   if (line.materialState) return line.qualityPending && line.materialState==='received' ? 'confirm' : line.materialState;
   // Older summaries only identify previously recorded terms by supplier or payment lock.
   if (line.termsMissing ? line.termsMissing.length : !line.supplier && line.termsLocked !== true) return 'confirm';
@@ -87,7 +88,7 @@ function materialLine(projectId, planId, line) {
       + '&materialId=' + encodeURIComponent(line.id) : '',
     receiptText: materialReceiptText(line),
     termsMissingText: line.cancelled ? '' : materialTermsMissingText(line.termsMissing),
-    materialStateLabel: line.qualityPending ? '待质检处置' : MATERIAL_STATES.find(([key]) => key === state)?.[1] || ''
+    materialStateLabel: line.termsReviewPending === true ? '待财务重新确认采购金额' : line.qualityPending ? '待质检处置' : MATERIAL_STATES.find(([key]) => key === state)?.[1] || ''
   };
 }
 function apply(view, bundle) {

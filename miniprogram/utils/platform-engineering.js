@@ -162,6 +162,7 @@ function plansView(summary) {
   return rows;
 }
 function paymentText(planRow) {
+  if ((planRow.lines || []).some(line => !line.cancelled && line.termsReviewPending === true)) return '待财务重新确认采购金额';
   if (planRow.totalCents == null || planRow.totalCents === 0) return '待记录采购金额';
   const paid = planRow.paidCents || 0, total = planRow.totalCents;
   return paid >= total ? '已付清' : paid > 0 ? '部分已付' : '待付款';
@@ -818,7 +819,7 @@ function recordView(bundle, ctx) {
     const previousLines = form.lines || [];
     form.lines = plan.lines.filter(l=>!l.cancelled).map(l => ({ ...(previousLines.find(old => old.id === l.id) || {}), id: l.id, supplyId: l.supplyId, name: l.name, spec: l.spec || '', unit: l.unit,
       quantity: l.quantity, received: l.received, remaining: l.remaining, cancelled: !!l.cancelled,
-      locked: l.locked, termsLocked: !l.termsEditable, supplier: (previousLines.find(old => old.id === l.id) || {}).supplier || l.supplier || '',
+      locked: l.locked, termsLocked: !l.termsEditable, termsReviewPending: l.termsReviewPending === true, supplier: (previousLines.find(old => old.id === l.id) || {}).supplier || l.supplier || '',
       expectedArrivalDate: previousLines.find(old => old.id === l.id)?.expectedArrivalDate ?? l.expectedArrivalDate, actual: '', adjust: '' }));
     if (own && !delivery && plan.arrival !== '已验收齐全' && !plan.cancelled) {
       // R1 P1-4/R4 P1-2/R5 P1-2：确认到货恢复——供应事项显式选定（选项每次刷新；
