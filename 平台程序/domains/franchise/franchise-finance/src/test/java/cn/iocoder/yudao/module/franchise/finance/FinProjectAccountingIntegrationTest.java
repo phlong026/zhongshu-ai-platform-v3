@@ -588,6 +588,38 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
             .containsEntry("payableOutstandingCents","0");
     }
 
+    @Test void clientRefundsInvalidateAccountingWithoutRewritingContractProfit() {
+        String scope="project:"+project;
+        workbench.register(finance,"refund-audit-cost",entry(scope,"payable",30000,"COMPANY"));
+        long receipt=workbench.register(finance,"refund-audit-receipt",entry(scope,"receipt",80000,"COMPANY"));
+        var before=accounting.get(finance,project);
+        assertThat(before).containsEntry("netReceivedCents","80000")
+                .containsEntry("confirmedCostCents","30000").containsEntry("grossProfitCents","70000");
+        var originalCommand=command(before);
+        var first=accounting.confirm(finance,project,"refund-audit-v1",originalCommand);
+        refunds.register(finance,"refund-audit-part",new FinRefundService.RegisterCommand(
+                receipt,5000,"部分客户退款",LocalDate.now(),null,null,null));
+        var partial=accounting.get(finance,project);
+        assertThat(partial).containsEntry("state","STALE").containsEntry("netReceivedCents","75000")
+                .containsEntry("confirmedCostCents","30000").containsEntry("grossProfitCents","70000");
+        assertThat(partial.get("sourceHash")).isNotEqualTo(first.get("sourceHash"));
+        var second=accounting.confirm(finance,project,"refund-audit-v2",command(partial));
+        refunds.register(finance,"refund-audit-rest",new FinRefundService.RegisterCommand(
+                receipt,75000,"剩余全额退款",LocalDate.now(),null,null,null));
+        var full=accounting.get(finance,project);
+        assertThat(full).containsEntry("state","STALE").containsEntry("netReceivedCents","0")
+                .containsEntry("confirmedCostCents","30000").containsEntry("grossProfitCents","70000");
+        assertThat(full.get("sourceHash")).isNotEqualTo(second.get("sourceHash"));
+        var third=accounting.confirm(finance,project,"refund-audit-v3",command(full));
+        assertThat(third.get("version")).isEqualTo(3L);
+        assertThat(accounting.get(finance,project)).containsEntry("state","CURRENT");
+        assertThat(accounting.confirm(finance,project,"refund-audit-v1",originalCommand)).isEqualTo(first);
+        assertThat(((Map<?,?>)first.get("snapshot")).get("netReceivedCents")).isEqualTo("80000");
+        assertThat(((Map<?,?>)second.get("snapshot")).get("netReceivedCents")).isEqualTo("75000");
+        assertThat(((Map<?,?>)third.get("snapshot")).get("netReceivedCents")).isEqualTo("0");
+        assertThat(accounting.history(finance,project,1,10)).containsEntry("total",3L);
+    }
+
     @Test void dynamicStagesAndInactiveFactsHaveTheSameEffectiveBasisInBothLedgers() {
         long active=workbench.register(finance,"active",entry("project:"+project,"payable",10000,"COMPANY"));
         long advance=payments.register(finance,"advance-to-void",new FinPaymentService.PaymentCommand(active,9000,LocalDate.now(),null,null,"EMPLOYEE",finance.userId(),"经办员工",null));
