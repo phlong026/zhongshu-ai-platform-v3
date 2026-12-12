@@ -1721,6 +1721,71 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(count("fr_fin_receipt","customer_id",customer)).isOne();
     }
 
+    /**
+     * Two real service-backed customers in the same store, each with its own contract,
+     * handover, construction project, installment and receipt evidence. A pending
+     * declaration must not unlock construction or borrow the other project's money.
+     * This first O08 checkpoint uses synthetic identity/storage fixtures and PostgreSQL;
+     * the combined Page/WXML and multi-month scenarios are separate acceptance gates.
+     */
+    @Test void o08TwoCustomersKeepConfirmedAndPendingReceiptsOnTheirOwnProjects() throws Exception {
+        long first=customer(sales), second=customer(sales);
+        assertThat(first).isNotEqualTo(second);
+        for(long customer:List.of(first,second)){
+            completeManualSix(customer,upload(sales,"BUSINESS_DOCUMENT"),upload(sales,"BUSINESS_DOCUMENT"));
+            assertProgress(customer,6);
+        }
+        var a=signed(first); var b=signed(second);
+        long projectA=Long.parseLong(receive(submit(ready(first),upload(sales,"BUSINESS_DOCUMENT"),engineer),engineer,key()).projectId());
+        long projectB=Long.parseLong(receive(submit(ready(second),upload(sales,"BUSINESS_DOCUMENT"),secondEngineer),secondEngineer,key()).projectId());
+        assertThat(projectA).isNotEqualTo(projectB);
+        assertThat(count("fr_eng_project","customer_id",first)).isOne();
+        assertThat(count("fr_eng_project","customer_id",second)).isOne();
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,projectA)).isEqualTo(a.getId());
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,projectB)).isEqualTo(b.getId());
+        prepare(projectA,engineer); prepare(projectB,secondEngineer);
+        var stageA=as(sales,()->saleStages.selectByContract(a.getId())).get(0);
+        var stageB=as(sales,()->saleStages.selectByContract(b.getId())).get(0);
+        long proofA=upload(engineer,"FIN_VOUCHER"), proofB=upload(secondEngineer,"FIN_VOUCHER");
+        var claimA=new EngCollectionService.CollectCommand(stageA.getStage(),new BigDecimal("400.00"),key(),today(),proofA,stageA.getId(),stageA.getPlanVersion().longValue());
+        var claimB=new EngCollectionService.CollectCommand(stageB.getStage(),new BigDecimal("400.00"),key(),today(),proofB,stageB.getId(),stageB.getPlanVersion().longValue());
+        long declarationA=((Number)as(engineer,()->collections.register(engineer,projectA,claimA,key())).get("declarationId")).longValue();
+        long declarationB=((Number)as(secondEngineer,()->collections.register(secondEngineer,projectB,claimB,key())).get("declarationId")).longValue();
+        assertThat(declarationA).isNotEqualTo(declarationB);
+        var confirmation=new SaleContractService.DeclarationConfirmation("验收公司账户","bank");
+        assertThatThrownBy(()->as(secondEngineer,()->contracts.confirmDeclaration(secondEngineer,declarationB,confirmation,key()))).isInstanceOf(ServiceException.class);
+        var foreignFinance=fixture.post(other.orgId(),"finance",null);
+        assertThatThrownBy(()->as(foreignFinance,()->contracts.confirmDeclaration(foreignFinance,declarationB,confirmation,key()))).isInstanceOf(ServiceException.class);
+        String confirmKey=key();
+        var confirmed=as(finance,()->contracts.confirmDeclaration(finance,declarationA,confirmation,confirmKey));
+        long receipt=((Number)confirmed.get("receiptId")).longValue();
+        assertThat(as(finance,()->contracts.confirmDeclaration(finance,declarationA,confirmation,confirmKey))).containsEntry("receiptId",confirmed.get("receiptId"));
+        assertThat(count("fr_fin_receipt","customer_id",first)).isOne();
+        assertThat(count("fr_fin_receipt","customer_id",second)).isZero();
+        assertThat(jdbc.queryForMap("SELECT status,receipt_id FROM fr_sale_collection_declaration WHERE id=?",declarationB)).containsEntry("status","PENDING").containsEntry("receipt_id",null);
+        assertThat(as(finance,()->contracts.stageCollected(finance,stageA.getId()))).isEqualTo(40000L);
+        assertThat(as(finance,()->contracts.stageCollected(finance,stageB.getId()))).isZero();
+        for(var actor:List.of(finance,boss)){
+            assertThat(as(actor,()->collections.summary(actor,projectA)).get(0)).containsEntry("confirmedCents",40000L).containsEntry("remainingCents",0L);
+            assertThat(as(actor,()->collections.summary(actor,projectB)).get(0)).containsEntry("confirmedCents",0L).containsEntry("remainingCents",40000L);
+        }
+        assertThat(as(engineer,()->collections.summary(engineer,projectA)).get(0)).containsEntry("remainingCents",0L);
+        assertThat(as(secondEngineer,()->collections.summary(secondEngineer,projectB)).get(0)).containsEntry("remainingCents",40000L);
+        assertThatThrownBy(()->as(other,()->projects.detail(other,projectA))).isInstanceOf(ServiceException.class);
+        var startA=new EngPlanService.NodeRecordCommand(today(),"A开工资料",upload(engineer,"ENG_DRAWING"),true);
+        var startB=new EngPlanService.NodeRecordCommand(today(),"B开工资料",upload(secondEngineer,"ENG_DRAWING"),true);
+        as(engineer,()->plans.start(engineer,projectA,startA,key()));
+        assertThatThrownBy(()->as(secondEngineer,()->plans.start(secondEngineer,projectB,startB,key()))).isInstanceOf(ServiceException.class);
+        assertProgress(first,8); assertProgress(second,7);
+        var ledgerA=financeBooks.ledger(finance.orgId(),"project:"+projectA);
+        var ledgerB=financeBooks.ledger(finance.orgId(),"project:"+projectB);
+        assertThat(((Number)((Map<?,?>)ledgerA.get("summary")).get("received_cents")).longValue()).isEqualTo(40000L);
+        assertThat(((Number)((Map<?,?>)ledgerB.get("summary")).get("received_cents")).longValue()).isZero();
+        assertThat((List<Map<String,Object>>)ledgerA.get("entries")).anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(receipt)));
+        System.out.printf("O08_MULTI_CUSTOMER_DB PASS first=%d second=%d projectA=%d projectB=%d confirmed=%d pending=%d receipt=%d%n",
+                first,second,projectA,projectB,declarationA,declarationB,receipt);
+    }
+
     @Test void engineeringDeclarationConfirmationPreservesOneAccountReceiptAndAllRoleBalances() throws Exception {
         long customer=customer(sales); var contract=signed(customer);
         long project=Long.parseLong(receive(submit(ready(customer),upload(sales,"BUSINESS_DOCUMENT"),engineer),engineer,key()).projectId());
