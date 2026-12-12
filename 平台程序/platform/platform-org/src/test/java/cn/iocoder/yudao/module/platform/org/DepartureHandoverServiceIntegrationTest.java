@@ -214,12 +214,20 @@ class DepartureHandoverServiceIntegrationTest extends PlatformPgIntegrationTest 
     @Test
     void handoverRevokesOnlyTheTargetOrgAndKeepsOtherOrgPosts() {
         long keptPostId = staffPostService.assignPost(fromUser, otherOrgId, "t-sales", null, 99L);
+        assertThat(staffPostService.findActivePost(fromUser,fromPostId)).isPresent();
+        assertThat(staffPostService.findActivePost(fromUser,keptPostId)).isPresent();
 
         DepartureHandoverService.HandoverResult result = handoverService.handover(orgId, fromUser, toUser, 99L);
 
         assertThat(result.revokedPostIds()).containsExactly(fromPostId);
         assertThat(postStatus(fromPostId)).isEqualTo(StaffPostDO.STATUS_REVOKED);
         assertThat(postStatus(keptPostId)).isEqualTo(StaffPostDO.STATUS_ACTIVE);
+        // Request-level authorization must observe the committed revocation even
+        // if the caller retains the old post ID or selects another company's post.
+        assertThat(staffPostService.findActivePost(fromUser,fromPostId)).isEmpty();
+        assertThat(staffPostService.findActivePost(toUser,fromPostId)).isEmpty();
+        assertThat(staffPostService.findActivePost(fromUser,keptPostId)).isPresent();
+        assertThat(staffPostService.findActivePost(toUser,keptPostId)).isEmpty();
     }
 
     @Test
