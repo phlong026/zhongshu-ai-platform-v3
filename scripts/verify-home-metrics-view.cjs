@@ -321,3 +321,41 @@ test('financial original still uses the existing scoped original-record endpoint
 });
 
 test('取消材料待核实显示零余额待办且两岗位原单只读路由保留精确 ID',()=>{const h=model(),row={source_type:'payable',source_id:'9223372036854775807'},raw={total:2,centsExact:'0'},route=require('../miniprogram/utils/home-source-url');for(const role of ['owner','finance']){const metric=h.metric('materialPayableReview',raw,role);assert.equal(metric.value,'0');assert.equal(metric.caption,'2 笔待核实 · 未付余额');assert.equal(metric.known,true);assert.equal(h.metric('materialPayableReview',null,role).value,'—');assert.equal(route(row,role,'materialPayableReview','2026-11'),'/pages/home-metrics/record?role='+role+'&metric=materialPayableReview&period=2026-11&type=payable&id='+row.source_id);}assert.ok(h.view('owner',{metrics:{materialPayableReview:raw}}).funds.some(x=>x.key==='materialPayableReview'));});
+
+ // O05: actual detail Page/WXML, with controllable API completions.
+test('owner and finance detail ignore old month success or denial after new month loads',async()=>{
+ for(const role of ['owner','finance'])for(const late of ['success','denied']){
+  const f=budgetFixture('index',{role,metric:'received',period:'2026-10'}),p=f.page;
+  f.state.post.roleCode=role==='owner'?'boss':'finance';
+  const result=(period,id,title)=>({rows:[{id,source_id:id,source_type:'receipt',title,amount_cents:'123400'}],total:1,centsExact:'123400',period,monthly:true,page:1,pageSize:30,note:'资金口径'});
+  const old=p.load(),fresh=p.month({detail:{value:'2026-11'}});
+  assert.equal(f.pending.length,2);assert.equal(p.data.rows.length,0);
+  f.pending[1].resolve(result('2026-11','200','十一月收款'));await fresh;
+  if(late==='success')f.pending[0].resolve(result('2026-10','100','十月收款'));
+  else f.pending[0].reject({code:403,message:'旧月份权限失败'});
+  await old;
+  assert.equal(p.data.period,'2026-11');assert.equal(p.data.rows.length,1);
+  assert.equal(p.data.rows[0].source_id,'200');assert.equal(p.data.error,'');
+  const text=viewText(viewNodes('index',p.data));
+  assert.match(text,/十一月收款/);assert.doesNotMatch(text,/十月收款|旧月份权限失败/);
+ }
+});
+test('finance detail rejects inconsistent month or page and clears pending rows after organization changes',async()=>{
+ const f=budgetFixture('index',{role:'finance',metric:'received',period:'2026-11'}),p=f.page;
+ f.state.post.roleCode='finance';
+ const result=(period,page,id,title)=>({rows:[{id,source_id:id,source_type:'receipt',title,amount_cents:'100'}],total:2,centsExact:'200',period,monthly:true,page,pageSize:1,note:'资金口径'});
+ const first=p.load();f.pending[0].resolve(result('2026-11',1,'10','原有收款'));await first;
+ const wrongMonth=p.load();f.pending[1].resolve(result('2026-10',1,'20','错误月份收款'));await wrongMonth;
+ assert.match(p.data.error,/月份或页码不符/);assert.equal(p.data.stale,true);assert.equal(p.data.rows[0].source_id,'10');
+ const refresh=p.retry();f.pending[2].resolve(result('2026-11',1,'10','原有收款'));await refresh;
+ const wrongPage=p.more();f.pending[3].resolve(result('2026-11',1,'20','错误页码收款'));await wrongPage;
+ assert.match(p.data.error,/月份或页码不符/);assert.equal(p.data.rows.length,1);assert.equal(p.data.rows[0].source_id,'10');
+ const pending=p.retry();f.state.post.orgId='o2';
+ f.pending[4].resolve(result('2026-11',2,'30','原公司收款'));await pending;
+ assert.equal(p.data.rows.length,0);assert.equal(p.data.metric,null);assert.equal(p.data.ready,false);
+ assert.match(p.data.error,/工作身份已变化/);
+ await p.open({currentTarget:{dataset:{key:'receipt:10'}}});assert.equal(f.urls.length,0);
+ const text=viewText(viewNodes('index',p.data));
+ assert.doesNotMatch(text,/原有收款|错误月份收款|错误页码收款|原公司收款/);
+ assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
+});
