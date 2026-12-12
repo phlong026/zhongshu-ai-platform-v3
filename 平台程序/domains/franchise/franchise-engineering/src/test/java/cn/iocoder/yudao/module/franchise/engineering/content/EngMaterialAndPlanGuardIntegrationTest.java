@@ -2163,6 +2163,19 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     private void useLegacyArrival(String key, EngMaterialService.ArrivalCommand command) {
+        // This fixture reconstructs a pre-business-day arrival, not just its old event payload.
+        // A missing date used the JVM-local day before the Shanghai business-day fix.
+        if (command.occurredAt() == null) {
+            var recordedAt = jdbc.queryForObject(
+                    "SELECT occurred_at FROM pf_command_event WHERE org_id=? AND aggregate_id=? "
+                            + "AND command='eng-supply-arrival' AND idempotency_key=?",
+                    (rs, rowNum) -> rs.getObject(1, java.time.OffsetDateTime.class),
+                    store.orgId(), projectId, "franchise:" + engineer.userId() + ":" + key);
+            LocalDate oldDate = recordedAt.atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDate();
+            assertThat(jdbc.update("UPDATE fr_eng_supply_receipt SET occurred_at=? "
+                            + "WHERE company_id=? AND supply_id=? AND kind='RECEIPT' AND transaction_no=?",
+                    oldDate, store.orgId(), supplyId, command.transactionNo())).isOne();
+        }
         var old = new java.util.LinkedHashMap<String, Object>();
         old.put("supplyId", supplyId);
         old.put("actual", EngGuard.requireQuantity(command.actual()).toPlainString());
