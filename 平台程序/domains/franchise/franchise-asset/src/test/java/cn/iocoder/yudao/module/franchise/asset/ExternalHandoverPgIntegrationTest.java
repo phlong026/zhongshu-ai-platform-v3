@@ -104,6 +104,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingAccess.class,
         cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService.class,
         cn.iocoder.yudao.module.franchise.finance.FinPayrollService.class,
+        cn.iocoder.yudao.module.franchise.performance.content.HomeMetricsService.class,
         SalesTodoProvider.class, CollectionDeclarationTodoProvider.class,
         SalePaymentProjectDatesAdapter.class, TodoServiceImpl.class, PlatformTodoController.class,
         FranchiseCommands.class, CommandLogImpl.class, ApprovalServiceImpl.class,
@@ -175,6 +176,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource cn.iocoder.yudao.module.franchise.finance.FinPaymentService acceptancePayments;
     @Resource cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService acceptanceAccounting;
     @Resource cn.iocoder.yudao.module.franchise.finance.FinPayrollService acceptancePayroll;
+    @Resource cn.iocoder.yudao.module.franchise.performance.content.HomeMetricsService acceptanceHome;
     private PostSnapshot sales, colleague, lead, boss, engineer, secondEngineer, finance, other;
     private long tenant;
     private PostSnapshot projectManager;
@@ -426,10 +428,129 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThatThrownBy(()->asAcceptanceUser(sales,()->acceptanceAccounting.get(sales,project))).isInstanceOf(ServiceException.class);
         assertThatThrownBy(()->as(other,()->projects.detail(other,project))).isInstanceOf(ServiceException.class);
         liuyangPageCheckpoint("finished",customer,contract,project,planId,supply);
+        verifyCancelledMaterialHomeReview();
         System.out.printf("LIUYANG_E2E PASS org=%d customer=%d contract=%d project=%d payroll=%d salaryPayment=%s revenueCents=68000000 costCents=48000000 grossCents=20000000 commissionCents=1360000 contributionCents=18640000 receivable=0 payable=0%n",
                 org,customer,contract,project,payrollId,salaryPayment.get("id"));
     }
 
+
+
+    // Additional project in the same isolated acceptance company; keep the original
+    // 680k contract and its accounting assertions unchanged. All payments, refunds
+    // and review events here come from the real domain services.
+    private void verifyCancelledMaterialHomeReview() throws Exception {
+        long customer=customer(sales);
+        long contract=signed(customer).getId();
+        var created=as(engineer,()->projects.create(engineer,new EngProjectService.CreateCommand(
+                "取消材料专项"+customer,"实际八步客户","武汉市",null,new BigDecimal("260.50"),2,null,false,contract),key()));
+        long project=Long.parseLong(created.get("id").toString());
+        long node=jdbc.queryForObject("SELECT id FROM fr_eng_plan_node WHERE project_id=? AND milestone IS DISTINCT FROM 'START' ORDER BY node_index LIMIT 1",Long.class,project);
+        var plan=as(engineer,()->materialPlans.submitPlan(engineer,project,new EngMaterialService.PlanCommand(
+                node,today(),List.of(new EngMaterialService.PlanLine("取消采购测试材料","验收规格","袋",new BigDecimal("4"))),
+                "仅用于隔离验收",List.of("基础")),key()));
+        long planId=Long.parseLong(plan.get("materialPlanId").toString());
+        long material=jdbc.queryForObject("SELECT id FROM fr_eng_material WHERE material_plan_id=? AND project_id=?",Long.class,planId,project);
+        long supply=jdbc.queryForObject("SELECT id FROM fr_eng_supply WHERE material_id=? AND project_id=?",Long.class,material,project);
+        var terms=new EngMaterialService.TermsCommand("验收材料供应方",new BigDecimal("25"),BigDecimal.ZERO,null,today(),"验收采购依据");
+        as(finance,()->materialPlans.terms(finance,supply,terms,key()));
+        long payable=jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?",Long.class,supply);
+        long proof=upload(finance,"FIN_VOUCHER");
+        confirmCancelledMaterialTerms(payable,10000L,null,proof);
+        o03Checkpoint("ordinary",project,payable,10000L,10000L,false);
+        as(engineer,()->materialPlans.adjust(engineer,material,new EngMaterialService.AdjustCommand(BigDecimal.ZERO,"取消采购，待财务核实"),key()));
+        String first=as(finance,()->financeBooks.payableTerms(finance,payable)).get("materialReviewId").toString();
+        o03Checkpoint("cancelled",project,payable,10000L,10000L,true);
+        confirmCancelledMaterialTerms(payable,8000L,first,proof);
+        o03Checkpoint("reviewed-balance",project,payable,8000L,8000L,false);
+        as(engineer,()->materialPlans.adjust(engineer,material,new EngMaterialService.AdjustCommand(new BigDecimal("4"),"恢复未付款材料"),key()));
+        as(finance,()->materialPlans.terms(finance,supply,terms,key()));
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payable)).isEqualTo(10000L);
+        o03Checkpoint("restored",project,payable,10000L,10000L,false);
+        as(engineer,()->materialPlans.adjust(engineer,material,new EngMaterialService.AdjustCommand(BigDecimal.ZERO,"再次取消采购"),key()));
+        String second=as(finance,()->financeBooks.payableTerms(finance,payable)).get("materialReviewId").toString();
+        assertThat(second).isNotEqualTo(first);
+        assertThatThrownBy(()->confirmCancelledMaterialTerms(payable,10000L,first,proof)).isInstanceOf(ServiceException.class);
+        o03Checkpoint("cancelled-again",project,payable,10000L,10000L,true);
+        long firstPayment=as(finance,()->acceptancePayments.register(finance,key(),
+                new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,4000L,today(),key(),proof)));
+        o03Checkpoint("part-paid",project,payable,10000L,6000L,true);
+        assertThatThrownBy(()->as(engineer,()->materialPlans.adjust(engineer,material,
+                new EngMaterialService.AdjustCommand(new BigDecimal("4"),"已有付款不得恢复"),key()))).isInstanceOf(ServiceException.class);
+        long secondPayment=as(finance,()->acceptancePayments.register(finance,key(),
+                new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,6000L,today(),key(),proof)));
+        o03Checkpoint("fully-paid",project,payable,10000L,0L,true);
+        long refund=as(finance,()->financeRefunds.registerExpense(finance,key(),
+                new FinRefundService.ExpenseRefundCommand(secondPayment,2000L,"供应方退回多付款",today(),key(),proof,null)));
+        o03Checkpoint("refunded",project,payable,10000L,2000L,true);
+        confirmCancelledMaterialTerms(payable,8000L,second,proof);
+        o03Checkpoint("settled",project,payable,8000L,0L,false);
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_payment WHERE id=?",Long.class,firstPayment)).isEqualTo(4000L);
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_payment WHERE id=?",Long.class,secondPayment)).isEqualTo(6000L);
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_refund WHERE id=?",Long.class,refund)).isEqualTo(2000L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=? AND status='已核实'",Long.class,payable)).isEqualTo(2L);
+        System.out.printf("O03_MATERIAL_REVIEW PASS project=%d payable=%d paid=10000 refunded=2000 confirmed=8000 outstanding=0%n",project,payable);
+    }
+
+    private void confirmCancelledMaterialTerms(long payable,long total,String reviewId,long proof) {
+        var existing=as(finance,()->financeBooks.payableTerms(finance,payable));
+        long version=Long.parseLong(existing.get("version").toString());
+        var adjustment=new cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableAdjustment(
+                total,"核对实际结算金额",today(),
+                cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableChange.ADJUST,today(),proof,version,reviewId);
+        as(finance,()->{financeBooks.adjustPayable(finance,payable,key(),adjustment);return true;});
+    }
+
+    private void o03Checkpoint(String phase,long project,long payable,long total,long remaining,boolean review) throws Exception {
+        String month=today().toString().substring(0,7), id=Long.toString(payable);
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payable)).isEqualTo(total);
+        var terms=as(finance,()->financeBooks.payableTerms(finance,payable));
+        assertThat(terms.get("materialReviewId")!=null).isEqualTo(review);
+        for(var actor:List.of(boss,finance)){
+            String role=actor==boss?"owner":"finance";
+            var metric=as(actor,()->acceptanceHome.detail(actor,role,month,"materialPayableReview",1));
+            var rows=(List<?>)metric.get("rows");
+            assertThat(((Number)metric.get("total")).longValue()).isEqualTo(review?1L:0L);
+            assertThat(metric.get("centsExact")).isEqualTo(Long.toString(review?remaining:0L));
+            if(review){
+                assertThat(rows).hasSize(1);
+                assertThat(((Map<?,?>)rows.get(0)).get("source_id")).isEqualTo(id);
+                var record=as(actor,()->acceptanceHome.financialRecord(actor,role,month,"materialPayableReview","payable",payable));
+                assertThat(record).containsEntry("status","待核实").containsEntry("amount",remaining).containsEntry("original_cents",total);
+            }else{
+                assertThat(rows).isEmpty();
+                assertThatThrownBy(()->as(actor,()->acceptanceHome.financialRecord(actor,role,month,"materialPayableReview","payable",payable))).isInstanceOf(ServiceException.class);
+            }
+            for(String key:List.of("payable","soonPayable","undatedPayable")){
+                var result=as(actor,()->acceptanceHome.detail(actor,role,month,key,1));
+                var matched=((List<?>)result.get("rows")).stream().map(row->(Map<?,?>)row).filter(row->id.equals(row.get("source_id"))).toList();
+                boolean expected=remaining>0 && ("payable".equals(key)||("soonPayable".equals(key)&&!review));
+                assertThat(matched).hasSize(expected?1:0);
+                if(expected)assertThat(((Number)matched.get(0).get("amount")).longValue()).isEqualTo(remaining);
+            }
+        }
+        var foreignBoss=fixture.post(other.orgId(),"boss",null);
+        assertThatThrownBy(()->as(foreignBoss,()->acceptanceHome.financialRecord(foreignBoss,"owner",month,"materialPayableReview","payable",payable))).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(sales,()->acceptanceHome.detail(sales,"owner",month,"materialPayableReview",1))).isInstanceOf(ServiceException.class);
+
+        String entry=System.getProperty("franchise.external-handover.client");
+        if(entry==null||entry.isBlank())return;
+        var client=java.nio.file.Path.of(entry).toAbsolutePath().resolveSibling("paired-material-payable-review.cjs");
+        // Backward pairing against the previous frontend is allowed but cannot claim O03 page evidence.
+        if(!java.nio.file.Files.isRegularFile(client))return;
+        var input=new LinkedHashMap<String,Object>();
+        input.put("liuyangPageAudit",true);input.put("phase",phase);
+        input.put("projectId",Long.toString(project));input.put("payableId",id);
+        input.put("month",month);input.put("totalCents",Long.toString(total));input.put("remainingCents",Long.toString(remaining));input.put("review",review);
+        for(var item:Map.of("boss",boss,"finance",finance).entrySet()){
+            var actor=new LinkedHashMap<>(miniActor(item.getValue()));actor.put("tenantId",Long.toString(tenant));input.put(item.getKey(),actor);
+        }
+        var result=runMini(client.toString(),input,
+                new cn.iocoder.yudao.module.franchise.performance.controller.admin.HomeMetricsController(currentPost,acceptanceHome));
+        assertThat(result.path("phase").asText()).isEqualTo(phase);
+        assertThat(result.path("payableId").asText()).isEqualTo(id);
+        assertThat(result.path("checks").size()).isEqualTo(2);
+        System.out.printf("O03_PAGE_AUDIT phase=%s project=%d payable=%d remaining=%d review=%s checks=%s%n",phase,project,payable,remaining,review,result.path("checks"));
+    }
 
     private java.nio.file.Path liuyangPageClient() {
         String entry=System.getProperty("franchise.external-handover.client");
