@@ -4,9 +4,15 @@ Object.assign(labels,{projectDueReview:'项目归属待核',undatedReceipt:'待�
 const moneyKeys=['signed','customerNet','net','received','paid','clientRefund','expenseRefund','receivable','payable','dueReceipt','soonPayable','reimbursements','projectDueReview','undatedReceipt','undatedPayable'];
 const groups={business:{primary:['signed','customerNet'],secondary:['newCustomers','visits','publications','opportunities','budgets','designs'],alerts:['followups','handover']},engineering:{primary:['building','preparing','receiving'],secondary:['nextNodes','toDeliver','delivered'],alerts:['overdueNodes','materials','projectDue']},owner:{primary:['signed','customerNet'],secondary:['newCustomers','commissions','paid'],engineering:['building','delivered','attention'],funds:['dueReceipt','soonPayable','projectDue','projectDueReview','undatedReceipt','undatedPayable']},finance:{primary:['received','paid'],balances:['receivable','payable'],secondary:['verify','reimbursements','incomplete']}};
 const currentPeriod=()=>require('./account').localDate().slice(0,7);
+const validCents=value=>typeof value==='string'?/^-?\d+$/.test(value):typeof value==='number'&&Number.isSafeInteger(value);
+const validCount=value=>(typeof value==='number'||typeof value==='string'&&/^\d+$/.test(value))&&Number.isSafeInteger(Number(value))&&Number(value)>=0;
+function metricMoney(value){
+ if(!validCents(value))return '—';
+ const m=money(value);return m.value==='—'?'—':m.value+m.unit;
+}
 function money(cents,compact=true){
  const n=Number(cents);
- if(!Number.isSafeInteger(n)){
+ if(!Number.isSafeInteger(n)||!compact&&typeof cents==='string'){
   if(typeof cents!=='string'||!/^[-]?\d+$/.test(cents))return {value:'—',unit:'元'};
   const digits=cents.replace(/^-/,'').padStart(3,'0'),whole=digits.slice(0,-2).replace(/\B(?=(\d{3})+(?!\d))/g,','),decimal=digits.slice(-2).replace(/0+$/,'');
   return {value:(cents.startsWith('-')?'-':'')+whole+(decimal?'.'+decimal:''),unit:'元'};
@@ -16,7 +22,7 @@ function money(cents,compact=true){
 }
 function metric(key,raw,role){
  const isMoney=moneyKeys.includes(key),cents=raw?.centsExact??raw?.cents;
- const known=raw&&raw.total!=null&&raw.total!==''&&Number.isSafeInteger(Number(raw.total))&&cents!=null&&cents!==''&&money(cents,false).value!=='—';
+ const known=!!raw&&validCount(raw.total)&&validCents(cents);
  const out={key,label:labels[key],value:'—',unit:isMoney?'元':({newCustomers:'人',visits:'人',publications:'条',designs:'单',commissions:'单',followups:'人',materials:'单',opportunities:'项',budgets:'项',handover:'项',rectifications:'项',verify:'笔',incomplete:'笔'}[key]||'个'),known:!!known,caption:''};
  if(role==='owner'&&key==='customerNet')out.label='所选月合同 / 工程净回款';
  if(role==='owner'&&key==='net')out.label='所选月公司净现金';
@@ -39,9 +45,10 @@ function metric(key,raw,role){
  return out;
 }
 function view(role,result){const raw=result&&result.metrics||{},mapped={};Object.keys(labels).forEach(key=>mapped[key]=metric(key,raw[key],role));
- if(raw.receivable&&raw.dueReceipt)mapped.receivable.caption='到期 '+mapped.dueReceipt.value+mapped.dueReceipt.unit+' · 逾期 '+money(Number(raw.dueReceipt.overdue_cents)).value+money(Number(raw.dueReceipt.overdue_cents)).unit;
- if(raw.soonPayable)mapped.payable.caption='近期需付 '+mapped.soonPayable.value+mapped.soonPayable.unit;
- if(raw.dueReceipt)mapped.dueReceipt.caption='其中逾期 '+money(Number(raw.dueReceipt.overdue_cents)).value+money(Number(raw.dueReceipt.overdue_cents)).unit;
+ const overdue=metricMoney(raw.dueReceipt?.overdueCentsExact??raw.dueReceipt?.overdue_cents);
+ if(mapped.receivable.known&&mapped.dueReceipt.known)mapped.receivable.caption='到期 '+mapped.dueReceipt.value+mapped.dueReceipt.unit+' · 逾期 '+overdue;
+ if(mapped.payable.known&&mapped.soonPayable.known)mapped.payable.caption='近期需付 '+mapped.soonPayable.value+mapped.soonPayable.unit;
+ if(mapped.dueReceipt.known)mapped.dueReceipt.caption='其中逾期 '+overdue;
  mapped.soonPayable.caption='已逾期及未来7天';
  const out={metrics:mapped};Object.entries(groups[role]||{}).forEach(([k,keys])=>out[k]=keys.map(key=>mapped[key]));return out;
 }
