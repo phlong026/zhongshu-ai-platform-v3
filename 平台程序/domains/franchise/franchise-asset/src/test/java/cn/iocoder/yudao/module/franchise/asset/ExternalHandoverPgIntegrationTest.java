@@ -2102,8 +2102,15 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                     }
                     String response;
                     try {
-                        var http=org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                                .request(org.springframework.http.HttpMethod.valueOf(method),path);
+                        // The client passes an already-encoded URI (e.g. keyword=%E6%B0%B4%E6%B3%A5).
+                        // The String/URI-template overload encodes '%' again, causing the controller
+                        // to search for the literal escape sequence instead of 水泥. Preserve the
+                        // wire URI in this audit, just as the mini program's HTTP client does.
+                        var http=Boolean.TRUE.equals(input.get("liuyangPageAudit"))
+                                ? org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                    .request(org.springframework.http.HttpMethod.valueOf(method),java.net.URI.create(path))
+                                : org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                    .request(org.springframework.http.HttpMethod.valueOf(method),path);
                         if ("GET".equals(method) && "/platform/profile/mine".equals(path)) {
                             var login = new LoginUser().setId(currentPost.require().userId()).setUserType(UserTypeEnum.ADMIN.getValue());
                             http.with(servletRequest -> {
@@ -2114,6 +2121,13 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                         if(request.hasNonNull("body")) http.contentType("application/json").content(request.get("body").toString());
                         if(request.hasNonNull("key")) http.header("Idempotency-Key",request.get("key").asText());
                         var result=mvc.perform(http).andReturn();
+                        if(Boolean.TRUE.equals(input.get("liuyangPageAudit"))
+                                && path.startsWith("/franchise/engineering/materials/page?")
+                                && path.contains("keyword=%E6%B0%B4%E6%B3%A5")) {
+                            assertThat(result.getRequest().getParameter("keyword"))
+                                    .as("The controller receives the decoded Chinese material search term exactly once")
+                                    .isEqualTo("水泥");
+                        }
                         assertThat(result.getResponse().getStatus()).as("%s %s as %s",method,path,role).isEqualTo(200);
                         response=result.getResponse().getContentAsString(StandardCharsets.UTF_8);
                     } catch(jakarta.servlet.ServletException error) {
