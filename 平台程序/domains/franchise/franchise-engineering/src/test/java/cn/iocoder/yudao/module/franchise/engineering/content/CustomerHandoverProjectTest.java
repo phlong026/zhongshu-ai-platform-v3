@@ -7,9 +7,12 @@ import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngProjectDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngProjectMapper;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.platform.test.TestPostgres;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Set;
@@ -21,35 +24,47 @@ import static org.mockito.Mockito.*;
 
 class CustomerHandoverProjectTest {
     @Test void refreshVerifiesTheSignedContractAndRetainsEngineeringDocuments() {
-        var dataSource = new DriverManagerDataSource("jdbc:h2:mem:customerHandoverProject;MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "");
-        var db = new JdbcTemplate(dataSource);
-        db.execute("CREATE TABLE fr_eng_project(id BIGINT,company_id BIGINT,customer_id BIGINT,sale_contract_id BIGINT,drawing_version VARCHAR,update_time TIMESTAMP)");
-        db.execute("CREATE TABLE fr_sale_contract(id BIGINT,company_id BIGINT,customer_id BIGINT,status VARCHAR,deleted BOOLEAN)");
-        db.execute("CREATE TABLE fr_eng_document(company_id BIGINT,project_id BIGINT,file_ref VARCHAR,kind VARCHAR)");
-        db.update("INSERT INTO fr_eng_project VALUES(4,1,2,3,'V1',CURRENT_TIMESTAMP)");
-        db.update("INSERT INTO fr_sale_contract VALUES(3,1,2,'SIGNED',false)");
-        db.update("INSERT INTO fr_eng_document VALUES(1,4,'original','DOCUMENT'),(1,4,'previous','CUSTOMER_HANDOVER')");
-        var projects=mock(FrEngProjectMapper.class);
-        var project=new FrEngProjectDO().setId(4L).setCompanyId(1L).setCustomerId(2L).setSaleContractId(3L)
-                .setSourceCustomerHandoverId(5L).setManagerUserId(7L).setSourceType(FrEngProjectDO.SOURCE_MANUAL);
-        when(projects.selectByCustomerHandover(1,5)).thenReturn(List.of(project));
-        when(projects.lockById(4)).thenReturn(project);
-        var docs=mock(FrEngDocumentMapper.class);
-        when(docs.insert(any(FrEngDocumentDO.class))).thenAnswer(invocation -> {
-            FrEngDocumentDO row=invocation.getArgument(0);
-            return db.update("INSERT INTO fr_eng_document VALUES(?,?,?,?)",row.getCompanyId(),row.getProjectId(),row.getFileRef(),row.getKind());
-        });
-        var service=new EngProjectService(projects,docs,null,null,null,null,null,mock(FranchiseCommands.class),null,db,null);
-        var port=new EngineeringPortImpl(service);
-        var post=new PostSnapshot(10L,7L,1L,"store","engineer",null,false,Set.of());
-        var command=new EngineeringPort.HandoverProject(5L,2L,"李先生","武汉","",null,2,7L,"V2","",
-                List.of(new EngineeringPort.HandoverDocument("报价原件.pdf","1101","CUSTOMER_HANDOVER","V2")),"",3L,"V2");
-        assertThat(port.receiveFromCustomerHandover(post,command)).isEqualTo(4);
-        assertThat(port.receiveFromCustomerHandover(post,command)).isEqualTo(4);
-        assertThat(db.queryForList("SELECT file_ref FROM fr_eng_document",String.class)).containsExactlyInAnyOrder("original","1101");
-        db.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=3");
-        assertThatThrownBy(()->port.receiveFromCustomerHandover(post,command)).hasMessageContaining("已签正式施工合同");
-        assertThat(db.queryForList("SELECT file_ref FROM fr_eng_document",String.class)).containsExactlyInAnyOrder("original","1101");
-        verify(projects,never()).selectByCommission(anyLong(),anyLong());
+        // The production handover now takes a PostgreSQL transaction-scoped name lock.
+        // Use the same disposable database factory as the repository's PG tests, not an H2 lock stub.
+        try (var pg = TestPostgres.database("postgres:17-alpine")) {
+            pg.start();
+            var dataSource = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+            var db = new JdbcTemplate(dataSource);
+            db.execute("CREATE TABLE fr_eng_project(id BIGINT,company_id BIGINT,customer_id BIGINT,sale_contract_id BIGINT,drawing_version VARCHAR,update_time TIMESTAMP)");
+            db.execute("CREATE TABLE fr_sale_contract(id BIGINT,company_id BIGINT,customer_id BIGINT,status VARCHAR,deleted BOOLEAN)");
+            db.execute("CREATE TABLE fr_eng_document(company_id BIGINT,project_id BIGINT,file_ref VARCHAR,kind VARCHAR)");
+            db.update("INSERT INTO fr_eng_project VALUES(4,1,2,3,'V1',CURRENT_TIMESTAMP)");
+            db.update("INSERT INTO fr_sale_contract VALUES(3,1,2,'SIGNED',false)");
+            db.update("INSERT INTO fr_eng_document VALUES(1,4,'original','DOCUMENT'),(1,4,'previous','CUSTOMER_HANDOVER')");
+            var projects=mock(FrEngProjectMapper.class);
+            var project=new FrEngProjectDO().setId(4L).setCompanyId(1L).setCustomerId(2L).setSaleContractId(3L)
+                    .setSourceCustomerHandoverId(5L).setManagerUserId(7L).setSourceType(FrEngProjectDO.SOURCE_MANUAL);
+            when(projects.selectByCustomerHandover(1,5)).thenReturn(List.of(project));
+            when(projects.lockById(4)).thenReturn(project);
+            var docs=mock(FrEngDocumentMapper.class);
+            when(docs.insert(any(FrEngDocumentDO.class))).thenAnswer(invocation -> {
+                FrEngDocumentDO row=invocation.getArgument(0);
+                return db.update("INSERT INTO fr_eng_document VALUES(?,?,?,?)",row.getCompanyId(),row.getProjectId(),row.getFileRef(),row.getKind());
+            });
+            var service=new EngProjectService(projects,docs,null,null,null,null,null,mock(FranchiseCommands.class),null,db,null);
+            var port=new EngineeringPortImpl(service);
+            var post=new PostSnapshot(10L,7L,1L,"store","engineer",null,false,Set.of());
+            var command=new EngineeringPort.HandoverProject(5L,2L,"李先生","武汉","",null,2,7L,"V2","",
+                    List.of(new EngineeringPort.HandoverDocument("报价原件.pdf","1101","CUSTOMER_HANDOVER","V2")),"",3L,"V2");
+            for (int attempt = 0; attempt < 2; attempt++) {
+                assertThat(tx.execute(status -> {
+                    assertThat(db.queryForObject("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid() AND granted", Integer.class)).isZero();
+                    long received = port.receiveFromCustomerHandover(post,command);
+                    assertThat(db.queryForObject("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid() AND granted", Integer.class)).isEqualTo(1);
+                    return received;
+                })).isEqualTo(4L);
+            }
+            assertThat(db.queryForList("SELECT file_ref FROM fr_eng_document",String.class)).containsExactlyInAnyOrder("original","1101");
+            db.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=3");
+            assertThatThrownBy(()->tx.execute(status -> port.receiveFromCustomerHandover(post,command))).hasMessageContaining("已签正式施工合同");
+            assertThat(db.queryForList("SELECT file_ref FROM fr_eng_document",String.class)).containsExactlyInAnyOrder("original","1101");
+            verify(projects,never()).selectByCommission(anyLong(),anyLong());
+        }
     }
 }
