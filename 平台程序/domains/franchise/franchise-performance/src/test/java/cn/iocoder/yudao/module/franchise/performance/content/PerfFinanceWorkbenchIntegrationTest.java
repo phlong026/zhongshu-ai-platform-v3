@@ -391,6 +391,31 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
+ void homeMoneySummaryPreservesExactOverdueCentsSeparatelyFromTotal(){
+  createHomeCommissionTables();
+  var boss=fixture.post(fixture.store().orgId(),"boss",null);
+  long org=boss.orgId();
+  jdbc.update("""
+      INSERT INTO fr_customer(id,company_id,name) VALUES(1,?,'账龄验收客户'),(2,?,'其他门店')
+      """,org,org+1);
+  jdbc.update("""
+      INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES
+      (11,?,1,'SIGNED','2026-01-01'),(12,?,2,'SIGNED','2026-01-01')
+      """,org,org+1);
+  jdbc.update("""
+      INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,customer_id,stage,amount_cents,due_date) VALUES
+      (21,?,11,1,'SIGN_AFTER',9007199254740993,'2026-01-02'),
+      (22,?,11,1,'BASE_DONE',101,(now() AT TIME ZONE 'Asia/Shanghai')::date),
+      (23,?,12,2,'SIGN_AFTER',999,'2026-01-02')
+      """,org,org,org+1);
+  var home=new HomeMetricsService(jdbc);
+  var due=home.detail(boss,"owner","2026-11","dueReceipt",1);
+  assertThat(due).containsEntry("centsExact","9007199254741094").containsEntry("overdueCentsExact","9007199254740993");
+  assertThat(((Number)due.get("overdue_count")).longValue()).isEqualTo(1L);
+  assertThat(((Number)due.get("total")).longValue()).isEqualTo(2L);
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
  void homeUsesTheOriginalReceiptEffectiveProjectContractAndShanghaiDate() throws Exception {
   createHomeCommissionTables();
   jdbc.execute("SET LOCAL TIME ZONE 'UTC'");
