@@ -25,6 +25,27 @@ class EngGuardTest {
     }
 
     @Test
+    void actualDateUsesShanghaiMidnightEvenOnUtcHostAndRejectsTomorrow() {
+        var utc = java.time.ZoneOffset.UTC;
+        var before = java.time.Clock.fixed(java.time.Instant.parse("2026-12-12T15:59:59Z"), utc);
+        var after = java.time.Clock.fixed(java.time.Instant.parse("2026-12-12T16:00:00Z"), utc);
+        LocalDate december12 = LocalDate.of(2026, 12, 12);
+        LocalDate december13 = december12.plusDays(1);
+        for (String message : List.of("现场记录日期不能晚于今天", "收货日期不能晚于今天")) {
+            assertThat(EngGuard.actualDate(null, message, before)).isEqualTo(december12);
+            assertThatThrownBy(() -> EngGuard.actualDate(december13, message, before))
+                    .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class)
+                    .hasMessageContaining(message);
+            assertThat(EngGuard.actualDate(null, message, after)).isEqualTo(december13);
+            assertThat(EngGuard.actualDate(december13, message, after)).isEqualTo(december13);
+            assertThat(EngGuard.actualDate(december12, message, after)).isEqualTo(december12);
+            assertThatThrownBy(() -> EngGuard.actualDate(december13.plusDays(1), message, after))
+                    .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class)
+                    .hasMessageContaining(message);
+        }
+    }
+
+    @Test
     void ownerIsManagerOrAssignedEngineerOnly() {
         assertThatThrownBy(() -> EngGuard.requireOwner(project(10, null), 20))
                 .hasMessageContaining("无权办理本工程");
