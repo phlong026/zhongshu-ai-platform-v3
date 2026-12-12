@@ -439,8 +439,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("ALTER TABLE fr_eng_project ADD customer_name text, ADD create_time timestamptz DEFAULT now(), ADD status text, ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint");
   jdbc.execute("ALTER TABLE fr_eng_plan_node ADD name text");
   jdbc.execute("CREATE TEMP TABLE fr_eng_closure(project_id bigint,company_id bigint,delivered_at date)");
-  jdbc.execute("CREATE TEMP TABLE fr_eng_supply(id bigint,company_id bigint,project_id bigint,supplier text,promise_date date,quantity numeric)");
-  jdbc.execute("CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,kind text,actual_quantity numeric,quality text,quality_resolution jsonb,occurred_at date)");
+  createHomeMaterialQueueTables();
   jdbc.execute("CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date)");
   currentPost.use(fixture.post(companyId,"engineer",teamId));
   var controller=new cn.iocoder.yudao.module.franchise.performance.controller.admin.HomeMetricsController(currentPost,home);
@@ -721,35 +720,50 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
- void completedReshipsClearTheOriginalSupplyFromBothWorkbenchesOnlyAfterPhysicalArrival() {
+ void homeMaterialQueueUsesQualifiedArrivalAndExcludesCancelledAndUnconfirmedTerms() {
   createHomeTables();
   var store=fixture.store();
   var engineer=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
   var boss=fixture.post(store.orgId(),"boss",null);
   long org=boss.orgId();
   jdbc.execute("ALTER TABLE fr_eng_project ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint, ADD status text");
-  jdbc.execute("CREATE TEMP TABLE fr_eng_supply(id bigint,company_id bigint,project_id bigint,supplier text,promise_date date,quantity numeric)");
-  jdbc.execute("CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,kind text,actual_quantity numeric)");
+  createHomeMaterialQueueTables();
   jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,manager_user_id,status) VALUES(11,?,'原项目',?,'IN_PROGRESS')",org,engineer.userId());
-  jdbc.update("INSERT INTO fr_eng_supply VALUES (21,?,11,'合成供应商',NULL,10)",org);
-  jdbc.update("INSERT INTO fr_eng_supply_receipt VALUES (31,?,11,21,'RECEIPT',5),(32,?,11,21,'RESHIP',NULL),"
-          +"(33,?,11,21,'RESHIP',50)",org,org,org+1);
+  jdbc.update("""
+      INSERT INTO fr_eng_material(id,company_id,project_id,quantity,status) VALUES
+      (121,?,11,10,'SUBMITTED'),(122,?,11,10,'CANCELLED'),
+      (123,?,11,10,'SUBMITTED'),(124,?,11,10,'SUBMITTED'),(125,?,11,10,'SUBMITTED')
+      """,org,org,org,org,org);
+  jdbc.update("""
+      INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,supplier,promise_date,quantity,status,payable_id,unit_price_cents,basis) VALUES
+      (21,?,11,121,'合成供应商',NULL,10,'READY_FINANCE',201,100,'已确认'),
+      (22,?,11,122,'材料已取消',NULL,10,'READY_FINANCE',202,100,'已确认'),
+      (23,?,11,123,'供应已取消',NULL,10,'CANCELLED',203,100,'已确认'),
+      (24,?,11,124,'待财务重核',NULL,10,'PENDING_TERMS',204,100,'已确认'),
+      (25,?,11,125,'缺采购依据',NULL,10,'PENDING_TERMS',NULL,100,'  ')
+      """,org,org,org,org,org);
+  jdbc.update("""
+      INSERT INTO fr_eng_supply_receipt(id,company_id,project_id,supply_id,kind,actual_quantity,quality) VALUES
+      (31,?,11,21,'RECEIPT',5,'OK'),(32,?,11,21,'RESHIP',NULL,NULL),
+      (33,?,11,21,'RESHIP',50,'OK')
+      """,org,org,org+1);
   var home=new HomeMetricsService(jdbc);
-  for (var actor:List.of(engineer,boss)) {
-   String role=actor==boss?"owner":"engineering";
-   var pending=(List<Map<String,Object>>)home.detail(actor,role,"2026-11","materials",1).get("rows");
-   assertThat(pending).extracting(r->r.get("id")).containsExactly("21");
-  }
-  jdbc.update("UPDATE fr_eng_supply_receipt SET actual_quantity=2 WHERE id=32");
-  jdbc.update("INSERT INTO fr_eng_supply_receipt VALUES (34,?,11,21,'RESHIP',NULL)",org);
-  for (var actor:List.of(engineer,boss)) {
-   String role=actor==boss?"owner":"engineering";
-   var pending=(List<Map<String,Object>>)home.detail(actor,role,"2026-11","materials",1).get("rows");
-   assertThat(pending).extracting(r->r.get("id")).containsExactly("21");
-  }
-  jdbc.update("UPDATE fr_eng_supply_receipt SET actual_quantity=3 WHERE id=34");
-  assertThat((List<?>)home.detail(engineer,"engineering","2026-11","materials",1).get("rows")).isEmpty();
-  assertThat((List<?>)home.detail(boss,"owner","2026-11","materials",1).get("rows")).isEmpty();
+  assertMaterialPending(home,engineer,boss,"21");
+  // 未到货补发行不计数量；实际合格补发后仅减少缺口。
+  jdbc.update("UPDATE fr_eng_supply_receipt SET actual_quantity=2,quality='OK' WHERE company_id=? AND id=32",org);
+  jdbc.update("INSERT INTO fr_eng_supply_receipt(id,company_id,project_id,supply_id,kind) VALUES(34,?,11,21,'RESHIP')",org);
+  assertMaterialPending(home,engineer,boss,"21");
+  // 实到但不合格不能冲减待到货缺口。
+  jdbc.update("UPDATE fr_eng_supply_receipt SET actual_quantity=3,quality='REJECTED' WHERE company_id=? AND id=34",org);
+  assertMaterialPending(home,engineer,boss,"21");
+  jdbc.update("UPDATE fr_eng_supply_receipt SET quality_resolution=CAST(? AS jsonb) WHERE company_id=? AND id=34",
+      "{\"result\":\"更换后合格\"}",org);
+  assertMaterialPending(home,engineer,boss);
+  // 完成财务重核及缺项补录后，才重新进入待到货；原取消事项仍排除。
+  jdbc.update("UPDATE fr_eng_supply SET status='READY_FINANCE' WHERE company_id=? AND id=24",org);
+  assertMaterialPending(home,engineer,boss,"24");
+  jdbc.update("UPDATE fr_eng_supply SET basis='已确认',status='READY_FINANCE' WHERE company_id=? AND id=25",org);
+  assertMaterialPending(home,engineer,boss,"24","25");
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
@@ -914,6 +928,21 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var detail=home.detail(post,role,period,metric,1);
   assertThat(((Number)detail.get("total")).longValue()).isEqualTo(expected.length);
   assertThat((List<Map<String,Object>>)detail.get("rows")).extracting(r->r.get("id")).containsExactlyInAnyOrder((Object[])expected);
+ }
+
+ private void createHomeMaterialQueueTables() {
+  jdbc.execute("CREATE TEMP TABLE fr_eng_material(id bigint,company_id bigint,project_id bigint,quantity numeric,status text)");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_supply(id bigint,company_id bigint,project_id bigint,material_id bigint,supplier text,promise_date date,quantity numeric,status text,payable_id bigint,unit_price_cents bigint,basis text)");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,kind text,actual_quantity numeric,quality text,quality_resolution jsonb,occurred_at date)");
+ }
+
+ private void assertMaterialPending(HomeMetricsService home,
+     cn.iocoder.yudao.module.platform.org.PostSnapshot engineer,cn.iocoder.yudao.module.platform.org.PostSnapshot boss,String... expected) {
+  for (var actor:List.of(engineer,boss)) {
+   var result=home.detail(actor,actor==boss?"owner":"engineering","2026-11","materials",1);
+   assertThat(((Number)result.get("total")).longValue()).isEqualTo(expected.length);
+   assertThat((List<Map<String,Object>>)result.get("rows")).extracting(r->r.get("id")).containsExactlyInAnyOrder((Object[])expected);
+  }
  }
 
  private void createHomeCommissionTables() {
