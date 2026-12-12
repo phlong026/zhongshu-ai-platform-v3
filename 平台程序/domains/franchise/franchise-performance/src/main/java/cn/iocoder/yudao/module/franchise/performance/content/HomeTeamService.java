@@ -16,14 +16,14 @@ public class HomeTeamService {
     private final JdbcTemplate jdbc;
     public HomeTeamService(JdbcTemplate jdbc){this.jdbc=jdbc;}
     private static final String CFG="WITH cfg AS (SELECT ?::bigint org,?::date begin_date,?::date end_date,(now() AT TIME ZONE 'Asia/Shanghai')::date today), ";
-    /** 八步流程已标记流失的客户，不再进入负责人的待跟进名单。 */
-    private static final String NOT_LOST="NOT EXISTS(SELECT 1 FROM fr_customer_workflow w WHERE w.customer_id=c.id AND w.company_id=c.company_id AND w.status='LOST')";
+    /** 跟进待办与 CRM 同口径；暂缓客户保留原日期及客户归属，但不进入催办。 */
+    private static final String ACTIVE_FOLLOWUP="NOT EXISTS(SELECT 1 FROM fr_customer_workflow w WHERE w.customer_id=c.id AND w.company_id=c.company_id AND w.status IN ('LOST','PAUSED'))";
     private static final String CUSTOMERS="""
         customers AS (SELECT * FROM fr_customer WHERE company_id=(SELECT org FROM cfg)),
         facts AS (
           SELECT c.owner_user_id member,'customers' kind,c.id::text id,c.name title,c.summary note,c.id::text customer_id,NULL::text project_id,NULL::text node_id FROM customers c
           UNION ALL SELECT c.owner_user_id,'followups',c.id::text,c.name,c.summary,c.id::text,NULL,NULL FROM customers c,cfg
-            WHERE (c.last_follow_at IS NULL OR c.next_visit_date<=cfg.today) AND %NOT_LOST%
+            WHERE (c.last_follow_at IS NULL OR c.next_visit_date<=cfg.today) AND %ACTIVE_FOLLOWUP%
           UNION ALL SELECT DISTINCT x.member,'visitCustomers',c.id::text,c.name,'本月登记接待',c.id::text,NULL,NULL
           FROM (
             SELECT e.actor_user_id member,w.customer_id,w.company_id
@@ -65,7 +65,7 @@ public class HomeTeamService {
         if(!"store".equals(p.orgType())||!Set.of("boss","owner").contains(p.roleCode()))throw exception(PERFORMANCE_FORBIDDEN);
         if(!PerfMetrics.validPeriod(period))throw exception(PERF_PERIOD_INVALID);
         return CFG+switch(area){
-            case "business" -> CUSTOMERS.replace("%NOT_LOST%", NOT_LOST);
+            case "business" -> CUSTOMERS.replace("%ACTIVE_FOLLOWUP%", ACTIVE_FOLLOWUP);
             case "engineering" -> PROJECTS;
             default -> throw exception(PERF_INPUT_INVALID,"无效团队范围");
         };
