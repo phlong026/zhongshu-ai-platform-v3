@@ -81,6 +81,37 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
+ void homeEvidenceQueueDoesNotDemandABankNumberForCashReceipts(){
+  createHomeCommissionTables();
+  var store=fixture.store();
+  var finance=fixture.post(store.orgId(),"finance",null);
+  var boss=fixture.post(store.orgId(),"boss",null);
+  long org=store.orgId();
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,method,transaction_no,voucher_file_id,name) VALUES
+      (81,?,10000,'已登记','2026-11-10','cash',NULL,11,'现金收款'),
+      (82,?,20000,'已登记','2026-11-10','cash',NULL,NULL,'现金缺凭据'),
+      (83,?,30000,'已登记','2026-11-10','bank',' ',12,'转账缺流水'),
+      (84,?,40000,'已登记','2026-11-10','bank','txn84',13,'转账齐全'),
+      (85,?,50000,'已作废','2026-11-10','cash',NULL,NULL,'作废原单'),
+      (86,?,60000,'已登记','2026-11-10','cash',NULL,NULL,'跨门店收款')
+      """,org,org,org,org,org,org+1);
+  var home=new HomeMetricsService(jdbc);
+  for(var actor:List.of(finance,boss)){
+   String role=actor==boss?"owner":"finance";
+   assertHomeIds(home,actor,role,"2026-11","incomplete","82","83");
+   assertThat(home.detail(actor,role,"2026-11","received",1)).containsEntry("centsExact","100000");
+   assertThat(home.financialRecord(actor,role,"2026-11","incomplete","receipt",82)).containsEntry("original_cents",20000L);
+   assertThatThrownBy(()->home.financialRecord(actor,role,"2026-11","incomplete","receipt",81)).isInstanceOf(ServiceException.class);
+   assertThatThrownBy(()->home.financialRecord(actor,role,"2026-11","incomplete","receipt",86)).isInstanceOf(ServiceException.class);
+  }
+  jdbc.update("UPDATE fr_fin_receipt SET voucher_file_id=14 WHERE id=82");
+  jdbc.update("UPDATE fr_fin_receipt SET transaction_no='txn83' WHERE id=83");
+  assertHomeIds(home,boss,"owner","2026-11","incomplete");
+  assertThat(home.detail(boss,"owner","2026-11","received",1)).containsEntry("centsExact","100000");
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
  void externalCashOmitsOnlyTheTransferAndPreservesThePreviouslyConfirmedMonth() {
   createCashTables();
   var actor=fixture.post(fixture.store().orgId(),"finance",null);long org=actor.orgId();
@@ -1025,7 +1056,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TEMP TABLE fr_eng_plan_node(id bigint,company_id bigint,project_id bigint,milestone text,status text,node_index int,start_date date,end_date date,baseline_end_date date)");
   jdbc.execute("ALTER TABLE fr_sale_stage_receipt ADD amount_cents bigint");
   jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD customer_id bigint, ADD stage text");
-  jdbc.execute("ALTER TABLE fr_fin_receipt ADD customer_id bigint, ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint");
+  jdbc.execute("ALTER TABLE fr_fin_receipt ADD customer_id bigint, ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint, ADD method text DEFAULT 'bank'");
   jdbc.execute("ALTER TABLE fr_fin_payable ADD project_id bigint, ADD customer_id bigint, ADD stage text, ADD deleted boolean DEFAULT false");
   jdbc.execute("ALTER TABLE fr_fin_payment ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint");
   jdbc.execute("ALTER TABLE fr_fin_refund ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint, ADD reason text");
