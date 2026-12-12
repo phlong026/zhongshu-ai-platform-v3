@@ -253,6 +253,9 @@ public class FinPaymentService {
                     || !java.util.Objects.equals(((Number) supplies.get(0).get("project_id")).longValue(), source.getProjectId())) {
                 throw exception(FIN_SOURCE_FORBIDDEN);
             }
+            if ("CANCELLED".equals(supplies.get(0).get("status"))) {
+                throw exception0(FIN_SOURCE_FORBIDDEN.getCode(), "该材料已取消，不能在原材料应付登记付款");
+            }
             if ("PENDING_TERMS".equals(supplies.get(0).get("status"))) {
                 throw exception0(FIN_SOURCE_FORBIDDEN.getCode(), "材料数量已调整，待财务重新确认采购金额后才能付款");
             }
