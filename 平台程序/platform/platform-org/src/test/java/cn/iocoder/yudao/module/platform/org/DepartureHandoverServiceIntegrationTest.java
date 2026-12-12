@@ -359,6 +359,25 @@ class DepartureHandoverServiceIntegrationTest extends PlatformPgIntegrationTest 
     }
 
     @Test
+    void emergencyScanFailureRevokesOnlyAffectedOrg() {
+        long keptPostId = staffPostService.assignPost(fromUser, otherOrgId, "t-sales", null, 99L);
+        crmPort.inFlight = 4;
+        crmPort.scanFail = true;
+
+        DepartureHandoverService.HandoverResult result = handoverService.emergencyRevoke(orgId, fromUser, 99L);
+
+        assertThat(result.revokedPostIds()).containsExactly(fromPostId);
+        assertThat(result.items()).contains(
+                new DepartureHandoverService.HandoverItem("franchise-crm", "客户", -1, 0, DepartureHandoverService.ST_SCAN_FAILED));
+        assertThat(staffPostService.findActivePost(fromUser, fromPostId)).isEmpty();
+        assertThat(staffPostService.findActivePost(fromUser, keptPostId)).isPresent();
+        assertThat(staffPostService.listActivePosts(fromUser)).extracting(StaffPostDO::getId)
+                .containsExactly(keptPostId);
+        assertThat(openPendingRows(orgId, fromUser)).isEqualTo(1);
+        assertThat(openPendingRows(otherOrgId, fromUser)).isZero();
+    }
+
+    @Test
     void handoverAfterEmergencyCompletesTheBackfill() {
         crmPort.inFlight = 2;
         handoverService.emergencyRevoke(orgId, fromUser, 99L);
