@@ -100,7 +100,7 @@
  <block wx:else>
   <view class="fin-card ledger-form-card">
    <view class="ledger-line ledger-required">待付款事项</view>
-   <picker id="jf-source" range="{{journeyPaymentOptions}}" range-key="label" value="{{fp.index(journeyPaymentOptions,registerForm.payableId,'id')}}" bindchange="journeyChoosePayable" disabled="{{!journeyPaymentOptions.length||registerBusy||paymentPending}}">
+   <picker id="jf-source" range="{{journeyPaymentOptions}}" range-key="label" value="{{fp.index(journeyPaymentOptions,registerForm.payableId,'id')}}" bindchange="journeyChoosePayable" disabled="{{registerForm.cancelledMaterialPayment||!journeyPaymentOptions.length||registerBusy||paymentPending}}">
     <view class="ledger-line zs-select-trigger"><text>{{registerForm.payableIdLabel||(journeyPaymentOptions.length?'选择待付款事项':'暂无待付款事项')}}</text></view>
    </picker>
    <block wx:if="{{journeyPayment}}">

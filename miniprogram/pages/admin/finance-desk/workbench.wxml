@@ -57,7 +57,8 @@
    <block wx:else>
     <view class="fin-form-row"><text>原单发生日</text><text>{{wbForm.terms.originalDate}}</text></view>
     <text wx:if="{{wbForm.terms.historyUnverified}}" class="journey-note">历史口径待核，早期金额或账期缺少原始记录。</text>
-    <view wx:if="{{wbForm.terms.canCorrect}}" class="journey-two-actions">
+    <text wx:if="{{wbForm.materialReviewId}}" class="journey-note">填写核实后的结算总额（含已付部分）。系统扣除已登记的付款后，剩余欠款才回到普通待付。确认整笔不欠且未付，填 0。</text>
+    <view wx:if="{{wbForm.terms.canCorrect&&!wbForm.materialReviewId}}" class="journey-two-actions">
      <button class="{{wbForm.changeKind==='ADJUST'?'fin-primary':'fin-outline'}}" data-kind="ADJUST" bindtap="choosePayableChange" disabled="{{wbBusy}}">后续业务调整</button>
      <button class="{{wbForm.changeKind==='CORRECT'?'fin-primary':'fin-outline'}}" data-kind="CORRECT" bindtap="choosePayableChange" disabled="{{wbBusy}}">更正原单</button>
     </view>

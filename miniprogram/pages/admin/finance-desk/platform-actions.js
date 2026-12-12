@@ -144,6 +144,7 @@ module.exports = function attach(page, financeApi, PF) {
       call = financeApi.registerReceipt;
     } else if (type === 'payment') {
       if (!form.payableId) return fail('请选择关联应付');
+      if (form.cancelledMaterialPayment && !form.payDate) return fail('请选择实际付款日期');
       body = { payableId: String(form.payableId), amountCents: amount, // M08-T07：雪花串逐字一致（Number 截断 >2^53）
         accountName:form.accountName,fundingType: form.fundingType || 'COMPANY', payerUserId: form.payerUserId, payerName: form.payerName, payDate: form.payDate || undefined, transactionNo: (form.transactionNo || '').trim() || undefined };
       call = financeApi.registerPayment;
