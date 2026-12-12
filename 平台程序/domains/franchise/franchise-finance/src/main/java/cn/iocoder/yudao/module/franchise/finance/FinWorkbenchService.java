@@ -392,26 +392,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     }
     // Cancelled procurement is tracked separately from ordinary payables. Identify the
     // current cancellation event, never a previous cancellation of the same line.
-    private static final String MATERIAL_REVIEW_ID = """
-        (SELECT a.id::text
-         FROM fr_eng_supply s
-         JOIN LATERAL (
-           SELECT e.id,e.payload::jsonb->>'quantity' AS quantity
-           FROM pf_command_event e
-           WHERE e.domain='franchise' AND e.org_id=s.company_id
-             AND e.aggregate_type='fr-eng-project' AND e.aggregate_id=s.project_id
-             AND e.command='eng-material-adjust' AND e.payload::jsonb->>'materialId'=s.material_id::text
-           ORDER BY e.revision DESC LIMIT 1
-         ) a ON a.quantity IN ('0','0.0','0.00','0.000')
-         WHERE q.stage='engineering' AND NOT q.deleted AND q.status='进行中'
-           AND s.company_id=q.company_id AND s.project_id=q.project_id AND s.payable_id=q.id
-           AND s.status='CANCELLED' AND s.quantity=0
-           AND NOT EXISTS (SELECT 1 FROM pf_command_event e
-             WHERE e.domain='franchise' AND e.org_id=q.company_id
-               AND e.aggregate_type='fin-material-review' AND e.aggregate_id=a.id
-               AND e.command='fin-payable-material-review')
-         ORDER BY a.id DESC LIMIT 1)
-        """;
+    private static final String MATERIAL_REVIEW_ID = cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql.MATERIAL_REVIEW_ID;
 
     public List<cn.iocoder.yudao.module.franchise.finance.dal.FinPayableDO> annotatePayableReviews(
             long org,List<cn.iocoder.yudao.module.franchise.finance.dal.FinPayableDO> rows) {
