@@ -81,6 +81,37 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
+ void homeEvidenceQueueDoesNotDemandABankNumberForCashReceipts(){
+  createHomeCommissionTables();
+  var store=fixture.store();
+  var finance=fixture.post(store.orgId(),"finance",null);
+  var boss=fixture.post(store.orgId(),"boss",null);
+  long org=store.orgId();
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,method,transaction_no,voucher_file_id,name) VALUES
+      (81,?,10000,'已登记','2026-11-10','cash',NULL,11,'现金收款'),
+      (82,?,20000,'已登记','2026-11-10','cash',NULL,NULL,'现金缺凭据'),
+      (83,?,30000,'已登记','2026-11-10','bank',' ',12,'转账缺流水'),
+      (84,?,40000,'已登记','2026-11-10','bank','txn84',13,'转账齐全'),
+      (85,?,50000,'已作废','2026-11-10','cash',NULL,NULL,'作废原单'),
+      (86,?,60000,'已登记','2026-11-10','cash',NULL,NULL,'跨门店收款')
+      """,org,org,org,org,org,org+1);
+  var home=new HomeMetricsService(jdbc);
+  for(var actor:List.of(finance,boss)){
+   String role=actor==boss?"owner":"finance";
+   assertHomeIds(home,actor,role,"2026-11","incomplete","82","83");
+   assertThat(home.detail(actor,role,"2026-11","received",1)).containsEntry("centsExact","100000");
+   assertThat(home.financialRecord(actor,role,"2026-11","incomplete","receipt",82)).containsEntry("original_cents",20000L);
+   assertThatThrownBy(()->home.financialRecord(actor,role,"2026-11","incomplete","receipt",81)).isInstanceOf(ServiceException.class);
+   assertThatThrownBy(()->home.financialRecord(actor,role,"2026-11","incomplete","receipt",86)).isInstanceOf(ServiceException.class);
+  }
+  jdbc.update("UPDATE fr_fin_receipt SET voucher_file_id=14 WHERE id=82");
+  jdbc.update("UPDATE fr_fin_receipt SET transaction_no='txn83' WHERE id=83");
+  assertHomeIds(home,boss,"owner","2026-11","incomplete");
+  assertThat(home.detail(boss,"owner","2026-11","received",1)).containsEntry("centsExact","100000");
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
  void externalCashOmitsOnlyTheTransferAndPreservesThePreviouslyConfirmedMonth() {
   createCashTables();
   var actor=fixture.post(fixture.store().orgId(),"finance",null);long org=actor.orgId();
@@ -1017,6 +1048,66 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat((List<Map<String,Object>>)detail.get("rows")).extracting(r->r.get("id")).containsExactlyInAnyOrder((Object[])expected);
  }
 
+ @Test @org.springframework.transaction.annotation.Transactional
+ void cancelledProcurementReviewIsSeparateFromPaymentRemindersAndKeepsDebt() {
+  createHomeTables();
+  createHomeMaterialQueueTables();
+  var store=fixture.store();
+  var boss=fixture.post(store.orgId(),"boss",null);
+  var finance=fixture.post(store.orgId(),"finance",null);
+  long org=store.orgId();
+  jdbc.update("""
+      INSERT INTO fr_fin_payable(id,company_id,project_id,total_cents,stage,recipient,due_date) VALUES
+      (1,?,101,100000,'engineering','材料甲',current_date),
+      (2,?,102,40000,'engineering','材料乙',NULL),
+      (3,?,103,50000,'engineering','正常材料',NULL),
+      (4,?,104,20000,'engineering','正常到期',current_date),
+      (5,?,105,90000,'engineering','其他门店',current_date)
+      """,org,org,org,org,org+1);
+  jdbc.update("""
+      INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,payable_id,quantity,status) VALUES
+      (11,?,101,21,1,0,'CANCELLED'),(12,?,102,22,2,0,'CANCELLED'),
+      (13,?,103,23,3,1,'READY'),(14,?,104,24,4,1,'READY'),
+      (15,?,105,25,5,0,'CANCELLED')
+      """,org,org,org,org,org+1);
+  jdbc.update("""
+      INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,org_id,revision,command,payload) VALUES
+      (1011,'franchise','fr-eng-project',101,?,1,'eng-material-adjust','{"materialId":"21","quantity":0}'),
+      (1012,'franchise','fr-eng-project',102,?,1,'eng-material-adjust','{"materialId":"22","quantity":0}'),
+      (1015,'franchise','fr-eng-project',105,?,1,'eng-material-adjust','{"materialId":"25","quantity":0}')
+      """,org,org,org+1);
+  jdbc.update("""
+      INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,status,pay_date,funding_type) VALUES
+      (31,?,1,30000,'已核实',current_date,'COMPANY'),(32,?,2,40000,'已核实',current_date,'COMPANY')
+      """,org,org);
+  // The temporary tables do not have the production settlement trigger.
+  // Model its actual state after the second payable is fully paid.
+  jdbc.update("UPDATE fr_fin_payable SET status='已结清' WHERE id=2 AND company_id=?",org);
+  var home=new HomeMetricsService(jdbc);
+  for(var actor:List.of(boss,finance)) {
+   String role=actor==boss?"owner":"finance";
+   assertHomeIds(home,actor,role,"2026-11","materialPayableReview","1","2");
+   assertThat(home.detail(actor,role,"2026-11","materialPayableReview",1)).containsEntry("centsExact","70000");
+   assertHomeIds(home,actor,role,"2026-11","soonPayable","4");
+   assertHomeIds(home,actor,role,"2026-11","undatedPayable","3");
+   assertThat(home.detail(actor,role,"2026-11","payable",1)).containsEntry("centsExact","140000");
+   assertThat(home.financialRecord(actor,role,"2026-11","materialPayableReview","payable",1))
+       .containsEntry("status","待核实").containsEntry("amount",70000L).containsEntry("original_cents",100000L);
+   assertThatThrownBy(()->home.financialRecord(actor,role,"2026-11","materialPayableReview","payable",5)).isInstanceOf(ServiceException.class);
+  }
+  jdbc.update("INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,org_id,revision,command) VALUES(2011,'franchise','fin-material-review',1011,?,1,'fin-payable-material-review')",org);
+  assertHomeIds(home,boss,"owner","2026-11","materialPayableReview","2");
+  assertHomeIds(home,boss,"owner","2026-11","soonPayable","1","4");
+  jdbc.update("UPDATE fr_eng_supply SET quantity=1,status='READY' WHERE id=11");
+  jdbc.update("UPDATE fr_eng_supply SET quantity=0,status='CANCELLED' WHERE id=11");
+  jdbc.update("INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,org_id,revision,command,payload) VALUES(3011,'franchise','fr-eng-project',101,?,2,'eng-material-adjust','{\"materialId\":\"21\",\"quantity\":0}')",org);
+  assertHomeIds(home,boss,"owner","2026-11","materialPayableReview","1","2");
+  assertHomeIds(home,boss,"owner","2026-11","soonPayable","4");
+  jdbc.update("UPDATE fr_eng_supply SET quantity=1,status='READY' WHERE id=11");
+  assertHomeIds(home,boss,"owner","2026-11","materialPayableReview","2");
+  assertHomeIds(home,boss,"owner","2026-11","soonPayable","1","4");
+ }
+
  private void createHomeMaterialQueueTables() {
   jdbc.execute("CREATE TEMP TABLE fr_eng_material(id bigint,company_id bigint,project_id bigint,quantity numeric,status text)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_supply(id bigint,company_id bigint,project_id bigint,material_id bigint,supplier text,promise_date date,quantity numeric,status text,payable_id bigint,unit_price_cents bigint,basis text)");
@@ -1050,7 +1141,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TEMP TABLE fr_eng_plan_node(id bigint,company_id bigint,project_id bigint,milestone text,status text,node_index int,start_date date,end_date date,baseline_end_date date)");
   jdbc.execute("ALTER TABLE fr_sale_stage_receipt ADD amount_cents bigint");
   jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD customer_id bigint, ADD stage text");
-  jdbc.execute("ALTER TABLE fr_fin_receipt ADD customer_id bigint, ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint");
+  jdbc.execute("ALTER TABLE fr_fin_receipt ADD customer_id bigint, ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint, ADD method text DEFAULT 'bank'");
   jdbc.execute("ALTER TABLE fr_fin_payable ADD project_id bigint, ADD customer_id bigint, ADD stage text, ADD deleted boolean DEFAULT false");
   jdbc.execute("ALTER TABLE fr_fin_payment ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint");
   jdbc.execute("ALTER TABLE fr_fin_refund ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint, ADD reason text");
@@ -1064,7 +1155,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TEMP TABLE fr_fin_refund(id bigint,company_id bigint,receipt_id bigint,payment_id bigint,amount_cents bigint,status text,date date,replaced_by_id bigint,refund_direction text,funding_type text)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_payable_terms(company_id bigint, payable_id bigint, version bigint, effective_date date, total_cents bigint, due_date date, kind text)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_payable(id bigint,company_id bigint,total_cents bigint,source_type text,source_ref text,business_date date,create_time timestamptz default now(),due_date date,recipient text,status text DEFAULT '进行中',update_time timestamptz)");
-  jdbc.execute("CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz)");
+  jdbc.execute("CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz,id bigint,payload jsonb)");
   jdbc.execute("CREATE TEMP TABLE fr_sale_contract(id bigint,company_id bigint,customer_id bigint,status text,deleted boolean default false,signed_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_sale_payment_stage(id bigint,company_id bigint,contract_id bigint,amount_cents bigint,deleted boolean default false,due_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_sale_stage_receipt(company_id bigint,contract_id bigint,stage_id bigint,receipt_id bigint)");

@@ -104,6 +104,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingAccess.class,
         cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService.class,
         cn.iocoder.yudao.module.franchise.finance.FinPayrollService.class,
+        cn.iocoder.yudao.module.franchise.performance.content.HomeMetricsService.class,
         SalesTodoProvider.class, CollectionDeclarationTodoProvider.class,
         SalePaymentProjectDatesAdapter.class, TodoServiceImpl.class, PlatformTodoController.class,
         FranchiseCommands.class, CommandLogImpl.class, ApprovalServiceImpl.class,
@@ -175,6 +176,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource cn.iocoder.yudao.module.franchise.finance.FinPaymentService acceptancePayments;
     @Resource cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService acceptanceAccounting;
     @Resource cn.iocoder.yudao.module.franchise.finance.FinPayrollService acceptancePayroll;
+    @Resource cn.iocoder.yudao.module.franchise.performance.content.HomeMetricsService acceptanceHome;
+    @Resource cn.iocoder.yudao.module.franchise.finance.dal.FinPayableMapper acceptancePayables;
     private PostSnapshot sales, colleague, lead, boss, engineer, secondEngineer, finance, other;
     private long tenant;
     private PostSnapshot projectManager;
@@ -426,10 +429,139 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThatThrownBy(()->asAcceptanceUser(sales,()->acceptanceAccounting.get(sales,project))).isInstanceOf(ServiceException.class);
         assertThatThrownBy(()->as(other,()->projects.detail(other,project))).isInstanceOf(ServiceException.class);
         liuyangPageCheckpoint("finished",customer,contract,project,planId,supply);
+        verifyCancelledMaterialHomeReview();
         System.out.printf("LIUYANG_E2E PASS org=%d customer=%d contract=%d project=%d payroll=%d salaryPayment=%s revenueCents=68000000 costCents=48000000 grossCents=20000000 commissionCents=1360000 contributionCents=18640000 receivable=0 payable=0%n",
                 org,customer,contract,project,payrollId,salaryPayment.get("id"));
     }
 
+
+
+    // Additional project in the same isolated acceptance company; keep the original
+    // 680k contract and its accounting assertions unchanged. All payments, refunds
+    // and review events here come from the real domain services.
+    private void verifyCancelledMaterialHomeReview() throws Exception {
+        long customer=customer(sales);
+        long contract=signed(customer).getId();
+        var created=as(engineer,()->projects.create(engineer,new EngProjectService.CreateCommand(
+                "取消材料专项"+customer,"实际八步客户","武汉市",null,new BigDecimal("260.50"),2,null,false,contract),key()));
+        long project=Long.parseLong(created.get("id").toString());
+        long node=jdbc.queryForObject("SELECT id FROM fr_eng_plan_node WHERE project_id=? AND milestone IS DISTINCT FROM 'START' ORDER BY node_index LIMIT 1",Long.class,project);
+        var plan=as(engineer,()->materialPlans.submitPlan(engineer,project,new EngMaterialService.PlanCommand(
+                node,today(),List.of(new EngMaterialService.PlanLine("取消采购测试材料","验收规格","袋",new BigDecimal("4"))),
+                "仅用于隔离验收",List.of("基础")),key()));
+        long planId=Long.parseLong(plan.get("materialPlanId").toString());
+        long material=jdbc.queryForObject("SELECT id FROM fr_eng_material WHERE material_plan_id=? AND project_id=?",Long.class,planId,project);
+        long supply=jdbc.queryForObject("SELECT id FROM fr_eng_supply WHERE material_id=? AND project_id=?",Long.class,material,project);
+        var terms=new EngMaterialService.TermsCommand("验收材料供应方",new BigDecimal("25"),BigDecimal.ZERO,null,today(),"验收采购依据");
+        as(finance,()->materialPlans.terms(finance,supply,terms,key()));
+        long payable=jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?",Long.class,supply);
+        long proof=upload(finance,"FIN_VOUCHER");
+        confirmCancelledMaterialTerms(payable,10000L,null,proof);
+        o03Checkpoint("ordinary",project,payable,10000L,10000L,false);
+        as(engineer,()->materialPlans.adjust(engineer,material,new EngMaterialService.AdjustCommand(BigDecimal.ZERO,"取消采购，待财务核实"),key()));
+        String first=as(finance,()->financeBooks.payableTerms(finance,payable)).get("materialReviewId").toString();
+        o03Checkpoint("cancelled",project,payable,10000L,10000L,true);
+        confirmCancelledMaterialTerms(payable,8000L,first,proof);
+        o03Checkpoint("reviewed-balance",project,payable,8000L,8000L,false);
+        as(engineer,()->materialPlans.adjust(engineer,material,new EngMaterialService.AdjustCommand(new BigDecimal("4"),"恢复未付款材料"),key()));
+        as(finance,()->materialPlans.terms(finance,supply,terms,key()));
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payable)).isEqualTo(10000L);
+        o03Checkpoint("restored",project,payable,10000L,10000L,false);
+        as(engineer,()->materialPlans.adjust(engineer,material,new EngMaterialService.AdjustCommand(BigDecimal.ZERO,"再次取消采购"),key()));
+        String second=as(finance,()->financeBooks.payableTerms(finance,payable)).get("materialReviewId").toString();
+        assertThat(second).isNotEqualTo(first);
+        assertThatThrownBy(()->confirmCancelledMaterialTerms(payable,10000L,first,proof)).isInstanceOf(ServiceException.class);
+        o03Checkpoint("cancelled-again",project,payable,10000L,10000L,true);
+        long firstPayment=as(finance,()->acceptancePayments.register(finance,key(),
+                new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,4000L,today(),key(),proof)));
+        o03Checkpoint("part-paid",project,payable,10000L,6000L,true);
+        assertThatThrownBy(()->as(engineer,()->materialPlans.adjust(engineer,material,
+                new EngMaterialService.AdjustCommand(new BigDecimal("4"),"已有付款不得恢复"),key()))).isInstanceOf(ServiceException.class);
+        long secondPayment=as(finance,()->acceptancePayments.register(finance,key(),
+                new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,6000L,today(),key(),proof)));
+        o03Checkpoint("fully-paid",project,payable,10000L,0L,true);
+        long refund=as(finance,()->financeRefunds.registerExpense(finance,key(),
+                new FinRefundService.ExpenseRefundCommand(secondPayment,2000L,"供应方退回多付款",today(),key(),proof,null)));
+        o03Checkpoint("refunded",project,payable,10000L,2000L,true);
+        confirmCancelledMaterialTerms(payable,8000L,second,proof);
+        o03Checkpoint("settled",project,payable,8000L,0L,false);
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_payment WHERE id=?",Long.class,firstPayment)).isEqualTo(4000L);
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_payment WHERE id=?",Long.class,secondPayment)).isEqualTo(6000L);
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_refund WHERE id=?",Long.class,refund)).isEqualTo(2000L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=? AND status='已核实'",Long.class,payable)).isEqualTo(2L);
+        System.out.printf("O03_MATERIAL_REVIEW PASS project=%d payable=%d paid=10000 refunded=2000 confirmed=8000 outstanding=0%n",project,payable);
+    }
+
+    private void confirmCancelledMaterialTerms(long payable,long total,String reviewId,long proof) {
+        var existing=as(finance,()->financeBooks.payableTerms(finance,payable));
+        long version=Long.parseLong(existing.get("version").toString());
+        var adjustment=new cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableAdjustment(
+                total,"核对实际结算金额",today(),
+                cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableChange.ADJUST,today(),proof,version,reviewId);
+        as(finance,()->{financeBooks.adjustPayable(finance,payable,key(),adjustment);return true;});
+    }
+
+    private void o03Checkpoint(String phase,long project,long payable,long total,long remaining,boolean review) throws Exception {
+        String month=today().toString().substring(0,7), id=Long.toString(payable);
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payable)).isEqualTo(total);
+        var terms=as(finance,()->financeBooks.payableTerms(finance,payable));
+        assertThat(terms.get("materialReviewId")!=null).as("O03 phase %s review event",phase).isEqualTo(review);
+        String persistedStatus=jdbc.queryForObject("SELECT status FROM fr_fin_payable WHERE id=? AND company_id=?",String.class,payable,finance.orgId());
+        assertThat(persistedStatus).isEqualTo(remaining==0?"已结清":"进行中");
+        // The actual finance payables workbench must retain fully paid but unreviewed
+        // cancellations without changing the database's financial settlement status.
+        var source=as(finance,()->financeBooks.annotatePayableReviews(finance.orgId(),
+                acceptancePayables.selectByCompany(finance.orgId(),null))).stream()
+                .filter(row->row.getId()==payable).findFirst().orElseThrow();
+        assertThat(source.getStatus()).isEqualTo(review?"待核实":persistedStatus);
+        assertThat(source.getMaterialReviewId()).isEqualTo(terms.get("materialReviewId"));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_fin_payable WHERE id=?",String.class,payable)).isEqualTo(persistedStatus);
+        for(var actor:List.of(boss,finance)){
+            String role=actor==boss?"owner":"finance";
+            var metric=as(actor,()->acceptanceHome.detail(actor,role,month,"materialPayableReview",1));
+            var rows=(List<?>)metric.get("rows");
+            assertThat(((Number)metric.get("total")).longValue()).isEqualTo(review?1L:0L);
+            assertThat(metric.get("centsExact")).isEqualTo(Long.toString(review?remaining:0L));
+            if(review){
+                assertThat(rows).hasSize(1);
+                assertThat(((Map<?,?>)rows.get(0)).get("source_id")).isEqualTo(id);
+                var record=as(actor,()->acceptanceHome.financialRecord(actor,role,month,"materialPayableReview","payable",payable));
+                assertThat(record).containsEntry("status","待核实").containsEntry("amount",remaining).containsEntry("original_cents",total);
+            }else{
+                assertThat(rows).isEmpty();
+                assertThatThrownBy(()->as(actor,()->acceptanceHome.financialRecord(actor,role,month,"materialPayableReview","payable",payable))).isInstanceOf(ServiceException.class);
+            }
+            for(String key:List.of("payable","soonPayable","undatedPayable")){
+                var result=as(actor,()->acceptanceHome.detail(actor,role,month,key,1));
+                var matched=((List<?>)result.get("rows")).stream().map(row->(Map<?,?>)row).filter(row->id.equals(row.get("source_id"))).toList();
+                boolean expected=remaining>0 && ("payable".equals(key)||("soonPayable".equals(key)&&!review));
+                assertThat(matched).hasSize(expected?1:0);
+                if(expected)assertThat(((Number)matched.get(0).get("amount")).longValue()).isEqualTo(remaining);
+            }
+        }
+        var foreignBoss=fixture.post(other.orgId(),"boss",null);
+        assertThatThrownBy(()->as(foreignBoss,()->acceptanceHome.financialRecord(foreignBoss,"owner",month,"materialPayableReview","payable",payable))).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(sales,()->acceptanceHome.detail(sales,"owner",month,"materialPayableReview",1))).isInstanceOf(ServiceException.class);
+
+        String entry=System.getProperty("franchise.external-handover.client");
+        if(entry==null||entry.isBlank())return;
+        var client=java.nio.file.Path.of(entry).toAbsolutePath().resolveSibling("paired-material-payable-review.cjs");
+        // Backward pairing against the previous frontend is allowed but cannot claim O03 page evidence.
+        if(!java.nio.file.Files.isRegularFile(client))return;
+        var input=new LinkedHashMap<String,Object>();
+        input.put("liuyangPageAudit",true);input.put("phase",phase);
+        input.put("projectId",Long.toString(project));input.put("payableId",id);
+        input.put("month",month);input.put("totalCents",Long.toString(total));input.put("remainingCents",Long.toString(remaining));input.put("review",review);
+        for(var item:Map.of("boss",boss,"finance",finance).entrySet()){
+            var actor=new LinkedHashMap<>(miniActor(item.getValue()));actor.put("tenantId",Long.toString(tenant));input.put(item.getKey(),actor);
+        }
+        var result=runMini(client.toString(),input,
+                new cn.iocoder.yudao.module.franchise.performance.controller.admin.HomeMetricsController(currentPost,acceptanceHome));
+        assertThat(result.path("phase").asText()).isEqualTo(phase);
+        assertThat(result.path("payableId").asText()).isEqualTo(id);
+        assertThat(result.path("checks").size()).isEqualTo(2);
+        System.out.printf("O03_PAGE_AUDIT phase=%s project=%d payable=%d remaining=%d review=%s checks=%s%n",phase,project,payable,remaining,review,result.path("checks"));
+    }
 
     private java.nio.file.Path liuyangPageClient() {
         String entry=System.getProperty("franchise.external-handover.client");
@@ -1818,6 +1950,72 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 today(),engineer.userId(),secondProof))
                 .isInstanceOf(org.springframework.dao.DuplicateKeyException.class)
                 .hasMessageContaining("uk_fr_sale_collection_declaration_active_txn");
+    }
+
+    /** Real business services + PostgreSQL: refunds reopen the original installment,
+     * preserve receipt evidence and cash history, and never duplicate a confirmed claim. */
+    @Test void o04ActualRefundsReopenTheOriginalInstallmentWithoutDuplicatingCash() throws Exception {
+        long customer=customer(sales); var contract=signed(customer);
+        long project=Long.parseLong(receive(submit(ready(customer),upload(sales,"BUSINESS_DOCUMENT"),engineer),engineer,key()).projectId());
+        prepare(project,engineer);
+        var stage=as(sales,()->saleStages.selectByContract(contract.getId())).get(0);
+        long receipt=declareAndConfirm(project,stage,"400.00");
+        long declaration=jdbc.queryForObject("SELECT id FROM fr_sale_collection_declaration WHERE receipt_id=?",Long.class,receipt);
+        var original=jdbc.queryForMap("SELECT company_id,customer_id,amount_cents,method,status,voucher_file_id,transaction_no FROM fr_fin_receipt WHERE id=?",receipt);
+        assertThat(original).containsEntry("customer_id",customer).containsEntry("amount_cents",40000L).containsEntry("status","已登记");
+        assertThat(as(finance,()->contracts.stageCollected(finance,stage.getId()))).isEqualTo(40000L);
+
+        var partial=new FinRefundService.RegisterCommand(receipt,10000L,"第一笔退款",today(),key(),upload(finance,"FIN_VOUCHER"),null);
+        String refundKey=key();
+        long firstRefund=as(finance,()->financeRefunds.register(finance,refundKey,partial));
+        assertThat(as(finance,()->financeRefunds.register(finance,refundKey,partial))).isEqualTo(firstRefund);
+        assertThat(as(sales,()->contracts.stageSummary(sales,contract.getId())).get(0))
+                .containsEntry("grossCents",40000L).containsEntry("refundedCents",10000L)
+                .containsEntry("collectedCents",30000L).containsEntry("balanceCents",10000L);
+        for(var role:List.of(engineer,finance,boss)) assertThat(as(role,()->collections.summary(role,project)).get(0))
+                .containsEntry("confirmedCents",30000L).containsEntry("remainingCents",10000L);
+
+        var tooMuch=new FinRefundService.RegisterCommand(receipt,30001L,"超过剩余退款",today(),null,null,null);
+        assertThatThrownBy(()->as(finance,()->financeRefunds.register(finance,key(),tooMuch))).isInstanceOf(ServiceException.class);
+        var foreignFinance=fixture.post(other.orgId(),"finance",null);
+        assertThatThrownBy(()->as(foreignFinance,()->financeRefunds.register(foreignFinance,key(),
+                new FinRefundService.RegisterCommand(receipt,1L,"非本公司原单",today(),null,null,null)))).isInstanceOf(ServiceException.class);
+        long secondRefund=as(finance,()->financeRefunds.register(finance,key(),
+                new FinRefundService.RegisterCommand(receipt,30000L,"剩余全额退款",today(),key(),null,null)));
+        assertThat(secondRefund).isNotEqualTo(firstRefund);
+        assertThat(as(sales,()->contracts.stageSummary(sales,contract.getId())).get(0))
+                .containsEntry("grossCents",40000L).containsEntry("refundedCents",40000L)
+                .containsEntry("collectedCents",0L).containsEntry("balanceCents",40000L);
+        for(var role:List.of(engineer,finance,boss)) assertThat(as(role,()->collections.summary(role,project)).get(0))
+                .containsEntry("confirmedCents",0L).containsEntry("remainingCents",40000L);
+        var start=new EngPlanService.NodeRecordCommand(today(),"开工资金门槛复验",upload(engineer,"ENG_SITE_PHOTO"),true);
+        assertError(FranchiseEngineeringErrorCodes.GATE_NOT_MET.getCode(),()->as(engineer,()->plans.start(engineer,project,start,key())));
+
+        assertThat(as(finance,()->contracts.confirmDeclaration(finance,declaration,
+                new SaleContractService.DeclarationConfirmation("公司银行尾号2468","bank"),key())))
+                .containsEntry("receiptId",receipt).containsEntry("replayed",true);
+        assertThat(count("fr_fin_receipt","customer_id",customer)).isOne();
+        long repayment=declareAndConfirm(project,stage,"400.00");
+        assertThat(repayment).isNotEqualTo(receipt);
+        assertThat(as(sales,()->contracts.stageSummary(sales,contract.getId())).get(0))
+                .containsEntry("grossCents",80000L).containsEntry("refundedCents",40000L)
+                .containsEntry("collectedCents",40000L).containsEntry("balanceCents",0L);
+        for(var role:List.of(engineer,finance,boss)) assertThat(as(role,()->collections.summary(role,project)).get(0))
+                .containsEntry("confirmedCents",40000L).containsEntry("remainingCents",0L);
+        assertThat(jdbc.queryForMap("SELECT company_id,customer_id,amount_cents,method,status,voucher_file_id,transaction_no FROM fr_fin_receipt WHERE id=?",receipt)).isEqualTo(original);
+        assertThat(count("fr_fin_refund","receipt_id",receipt)).isEqualTo(2);
+        assertThat(count("fr_fin_receipt","customer_id",customer)).isEqualTo(2);
+        assertThat(count("fr_sale_stage_receipt","stage_id",stage.getId())).isEqualTo(2);
+        var ledger=financeBooks.ledger(finance.orgId(),"project:"+project);
+        var summary=(Map<?,?>)ledger.get("summary");
+        assertThat(((Number)summary.get("received_cents")).longValue()).isEqualTo(80000L);
+        assertThat(((Number)summary.get("refunded_cents")).longValue()).isEqualTo(40000L);
+        assertThat((List<Map<String,Object>>)ledger.get("entries"))
+                .extracting(row->row.get("id")).contains(Long.toString(receipt),Long.toString(repayment),Long.toString(firstRefund),Long.toString(secondRefund));
+        as(engineer,()->plans.start(engineer,project,start,key()));
+        assertProgress(customer,8);
+        System.out.printf("O04_REFUND_ORIGINAL_DB PASS contract=%d project=%d receipt=%d refund1=%d refund2=%d repayment=%d gross=80000 refunded=40000 net=40000 balance=0%n",
+                contract.getId(),project,receipt,firstRefund,secondRefund,repayment);
     }
 
     @Test void cashConfirmationBindsTheOriginalDeclarationAndDoesNotInventBankTransactions() throws Exception {
