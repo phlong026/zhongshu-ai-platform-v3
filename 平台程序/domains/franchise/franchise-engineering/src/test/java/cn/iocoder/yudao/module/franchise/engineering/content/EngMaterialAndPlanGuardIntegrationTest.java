@@ -679,6 +679,15 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?", Long.class, payableId))
                 .isEqualTo(8000L);
 
+        var cancelledMaterialPayment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
+                payableId, 1000, LocalDate.now(), "cancelled-material-" + idem(), null);
+        assertThatThrownBy(() -> as(ledgerFinance,
+                () -> paymentService.register(ledgerFinance, idem(), cancelledMaterialPayment)))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class)
+                .hasMessageContaining("该材料已取消，不能在原材料应付登记付款");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=?",
+                Integer.class, payableId)).isZero();
+
         as(engineer, () -> materialsService.adjust(engineer, materialId,
                 new EngMaterialService.AdjustCommand(new BigDecimal("6.000"), "重新启用材料计划"), idem()));
         assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_material WHERE id=?", String.class, materialId))
