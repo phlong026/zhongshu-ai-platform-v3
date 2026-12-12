@@ -153,8 +153,26 @@ async function financeBook(receivable) {
   const bookScope='project:'+f.projectId;
   // Exercise the real finance desk ledger loader, with HTTP connected to Spring,
   // not hand-authored page facts. Other unrelated workbench loaders are out of scope.
-  const page={options:{bookScope},data:{view:'book',ready:true,platformApiMode:true,journeyEnabled:true,bookFlowTab:'cash',
-    reimbursementRows:[]},setData(patch){Object.assign(this.data,patch);},financeReadGuard:guard};
+  // Use the actual finance page's route and identity initialization. The previous
+  // partial fixture omitted wbForm; the Node WXML evaluator then treated !wbForm
+  // as an unresolved expression and hid the entire projectBook template. In the
+  // real page syncFinanceIdentity explicitly initializes wbForm to null.
+  // Do not start unrelated finance-home requests against the limited test bridge.
+  const originalPage=global.Page;
+  let definition;
+  const entry=require.resolve('../miniprogram/pages/admin/finance-desk/index');
+  try {
+    global.Page=value=>{definition=value;};
+    delete require.cache[entry];
+    require(entry);
+  } finally { global.Page=originalPage; }
+  assert.ok(definition,'production finance Page definition not found');
+  const page={...definition,data:structuredClone(definition.data),setData(patch){Object.assign(this.data,patch);}};
+  page.onLoad({view:'book',bookScope});
+  page.syncFinanceIdentity(require('../miniprogram/utils/api-scope')());
+  assert.equal(page.data.wbForm,null,'finance identity initializer must clear edit form');
+  assert.equal(page.data.registerType,'');
+  page.setData({ready:true,platformApiMode:true,journeyEnabled:true,bookFlowTab:'cash',projectLedgerReadOnly:false});
   require('../miniprogram/pages/admin/finance-desk/workbench')(page,require('../miniprogram/api/finance'));
   await page.loadBookLedger();
   assert.equal(page.data.bookError,'');assert.ok(page.data.bookResult);
@@ -165,11 +183,23 @@ async function financeBook(receivable) {
   assert.equal(Number(summary.outstanding_cents),0);
   assert.equal(data.bookCost,'480,000.00');
   assert.equal(data.bookNet,Book.money(68000000-receivable-48000000));
+  // Check the visible accounting card and its exact project link, not an amount
+  // that might happen to occur in a different receipt/payment row.
+  assert.equal(data.bookAccounting.costText,'480,000.00');
+  const nodes=render(path.join(root,'pages/admin/finance-desk/index.wxml'),data);
+  const flatten=rows=>rows.flatMap(row=>[row,...flatten(row.children||[])]);
+  const all=flatten(nodes);
+  const cards=all.filter(row=>String(row.attrs?.class||'').split(/\s+/).includes('ledger-accounting'));
+  assert.equal(cards.length,1,'exactly one visible project accounting card; rendered='+txt(nodes).slice(0,800));
+  const card=cards[0];
+  assert.equal(card.attrs['data-url'],'/pages/admin/accounting/index?projectId='+f.projectId);
+  assert.match(txt([card]),/已确认成本\s*¥480,000\.00/);
+  assert.match(txt([card]),/有效合同额\s*¥680,000\.00/);
+  assert.match(txt(nodes),new RegExp('合同待收\\s*¥'+Book.money(receivable).replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,'\\$&')));
   if(receivable===0){
     assert.equal(data.bookAccounting.profitText,'200,000.00');
     assert.equal(data.bookAccounting.contributionProfitText,'186,400.00');
-    const text=displayed('pages/admin/finance-desk/index.wxml',data);
-    includes(text,'480,000.00');
+    includes(txt([card]),'已确认');
   }
   mark('finance:project ledger real loader/WXML');
 }
