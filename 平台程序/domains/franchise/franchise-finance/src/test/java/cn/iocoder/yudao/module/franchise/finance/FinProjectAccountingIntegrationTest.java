@@ -511,6 +511,40 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(((Map<?, ?>) confirmed.get("snapshot")).get("projectContributionProfitCents")).isEqualTo("93000");
     }
 
+    @Test void removingOneMonthsProjectCommissionKeepsOtherMonthsAndCompanyScope() {
+        String nov = "{\"commissions\":[{\"projectId\":\"" + project + "\",\"amountCents\":\"5000\",\"basis\":\"十一月确认\"}]}";
+        String oct = "{\"commissions\":[{\"projectId\":\"" + project + "\",\"amountCents\":\"2000\",\"basis\":\"十月确认\"}]}";
+        insertCommissionPayroll(1,nov);
+        jdbc.update("""
+                INSERT INTO fr_fin_payroll_record(id,company_id,user_id,job_family,month,version,rule_id,snapshot,note,author_user_id,author_post_id)
+                VALUES(?,?,?,'BUSINESS','2026-10',1,NULL,?::jsonb,'十月人工核算',?,?)
+                """, IdWorker.getId(),finance.orgId(),finance.userId(),oct,finance.userId(),finance.postId());
+        var foreign=fixture.post(fixture.store().orgId(),"finance",null);
+        jdbc.update("""
+                INSERT INTO fr_fin_payroll_record(id,company_id,user_id,job_family,month,version,rule_id,snapshot,note,author_user_id,author_post_id)
+                VALUES(?,?,?,'BUSINESS','2026-11',1,NULL,?::jsonb,'跨公司引用测试',?,?)
+                """, IdWorker.getId(),foreign.orgId(),foreign.userId(),nov,foreign.userId(),foreign.postId());
+        var combined=accounting.get(finance,project);
+        assertThat(combined).containsEntry("projectCommissionCents","7000")
+                .containsEntry("projectContributionProfitCents","93000")
+                .containsEntry("confirmedCostCents","0");
+        var first=accounting.confirm(finance,project,"two-month-commission",command(combined));
+        insertCommissionPayroll(2,"{\"commissions\":[]}");
+        var revised=accounting.get(finance,project);
+        assertThat(revised).containsEntry("projectCommissionCents","2000")
+                .containsEntry("projectContributionProfitCents","98000")
+                .containsEntry("grossProfitCents","100000")
+                .containsEntry("state","STALE");
+        assertThat(revised.get("sourceHash")).isNotEqualTo(first.get("sourceHash"));
+        @SuppressWarnings("unchecked") var lines=(List<Map<String,Object>>)revised.get("projectCommissionLines");
+        assertThat(lines).singleElement().satisfies(line->assertThat(line)
+                .containsEntry("month","2026-10").containsEntry("amountCents","2000"));
+        assertThat(((Map<?,?>)first.get("snapshot")).get("projectCommissionCents")).isEqualTo("7000");
+        accounting.confirm(finance,project,"remove-november-commission",command(revised));
+        assertThat(accounting.get(finance,project)).containsEntry("state","CURRENT")
+                .containsEntry("projectContributionProfitCents","98000");
+    }
+
     @Test void payableRowsMatchAccountingAfterOverpaymentAndEmployeeReturn() {
         String scope = "project:" + project;
         long payable = workbench.register(finance, "supplier-payable", entry(scope, "payable", 10000, "COMPANY"));
@@ -552,6 +586,38 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         workbench.adjustPayable(finance,payable,"reduce",new FinWorkbenchService.PayableAdjustment(20000,"退料确认后减少成本",null));
         assertThat(accounting.get(finance,project)).containsEntry("cashNetCents","55000").containsEntry("grossProfitCents","80000")
             .containsEntry("payableOutstandingCents","0");
+    }
+
+    @Test void clientRefundsInvalidateAccountingWithoutRewritingContractProfit() {
+        String scope="project:"+project;
+        workbench.register(finance,"refund-audit-cost",entry(scope,"payable",30000,"COMPANY"));
+        long receipt=workbench.register(finance,"refund-audit-receipt",entry(scope,"receipt",80000,"COMPANY"));
+        var before=accounting.get(finance,project);
+        assertThat(before).containsEntry("netReceivedCents","80000")
+                .containsEntry("confirmedCostCents","30000").containsEntry("grossProfitCents","70000");
+        var originalCommand=command(before);
+        var first=accounting.confirm(finance,project,"refund-audit-v1",originalCommand);
+        refunds.register(finance,"refund-audit-part",new FinRefundService.RegisterCommand(
+                receipt,5000,"部分客户退款",LocalDate.now(),null,null,null));
+        var partial=accounting.get(finance,project);
+        assertThat(partial).containsEntry("state","STALE").containsEntry("netReceivedCents","75000")
+                .containsEntry("confirmedCostCents","30000").containsEntry("grossProfitCents","70000");
+        assertThat(partial.get("sourceHash")).isNotEqualTo(first.get("sourceHash"));
+        var second=accounting.confirm(finance,project,"refund-audit-v2",command(partial));
+        refunds.register(finance,"refund-audit-rest",new FinRefundService.RegisterCommand(
+                receipt,75000,"剩余全额退款",LocalDate.now(),null,null,null));
+        var full=accounting.get(finance,project);
+        assertThat(full).containsEntry("state","STALE").containsEntry("netReceivedCents","0")
+                .containsEntry("confirmedCostCents","30000").containsEntry("grossProfitCents","70000");
+        assertThat(full.get("sourceHash")).isNotEqualTo(second.get("sourceHash"));
+        var third=accounting.confirm(finance,project,"refund-audit-v3",command(full));
+        assertThat(third.get("version")).isEqualTo(3L);
+        assertThat(accounting.get(finance,project)).containsEntry("state","CURRENT");
+        assertThat(accounting.confirm(finance,project,"refund-audit-v1",originalCommand)).isEqualTo(first);
+        assertThat(((Map<?,?>)first.get("snapshot")).get("netReceivedCents")).isEqualTo("80000");
+        assertThat(((Map<?,?>)second.get("snapshot")).get("netReceivedCents")).isEqualTo("75000");
+        assertThat(((Map<?,?>)third.get("snapshot")).get("netReceivedCents")).isEqualTo("0");
+        assertThat(accounting.history(finance,project,1,10)).containsEntry("total",3L);
     }
 
     @Test void dynamicStagesAndInactiveFactsHaveTheSameEffectiveBasisInBothLedgers() {
