@@ -124,6 +124,61 @@ class RequestCurrentPostTest {
     }
 
     @Test
+    void revokedPostCannotBeReusedBySameLoginOnNextRequestButOtherPostStillWorks() {
+        login(USER, UserTypeEnum.ADMIN);
+        request.addHeader(CurrentPost.HEADER, "11");
+        assertThat(currentPost.find()).contains(SALES);
+        when(staffPostService.findActivePost(USER, 11L)).thenReturn(Optional.empty());
+
+        // The current request keeps its own snapshot, but a subsequent request
+        // from the very same authenticated session must recheck the revoked post.
+        MockHttpServletRequest later = new MockHttpServletRequest();
+        later.addHeader(CurrentPost.HEADER, "11");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(later));
+        assertError(currentPost::require, POST_NOT_USABLE);
+        verify(staffPostService,times(2)).findActivePost(USER,11L);
+
+        MockHttpServletRequest switched = new MockHttpServletRequest();
+        switched.addHeader(CurrentPost.HEADER,"12");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(switched));
+        assertThat(currentPost.require()).isEqualTo(FINANCE);
+        verify(staffPostService,times(1)).findActivePost(USER,12L);
+    }
+
+    @Test
+    void headerlessRequestRechecksSolePostWhenOrganizationBecomesUnusable() {
+        login(USER, UserTypeEnum.ADMIN);
+        when(staffPostService.listActivePosts(USER)).thenReturn(List.of(post(11L)));
+        assertThat(currentPost.require()).isEqualTo(SALES);
+
+        // A remaining active row is not sufficient when full post validation
+        // fails (for example, the organization is disabled between requests).
+        when(staffPostService.findActivePost(USER, 11L)).thenReturn(Optional.empty());
+        RequestContextHolder.setRequestAttributes(
+                new ServletRequestAttributes(new MockHttpServletRequest()));
+        assertThat(currentPost.find()).isEmpty();
+        assertError(currentPost::require, POST_REQUIRED);
+        verify(staffPostService, times(2)).listActivePosts(USER);
+        verify(staffPostService, times(2)).findActivePost(USER, 11L);
+    }
+
+    @Test
+    void headerlessRequestAfterRevocationSelectsOnlyRemainingPost() {
+        login(USER, UserTypeEnum.ADMIN);
+        when(staffPostService.listActivePosts(USER)).thenReturn(List.of(post(11L), post(12L)));
+        assertError(currentPost::find, POST_SELECTION_REQUIRED);
+
+        when(staffPostService.listActivePosts(USER)).thenReturn(List.of(post(12L)));
+        when(staffPostService.findActivePost(USER, 11L)).thenReturn(Optional.empty());
+        RequestContextHolder.setRequestAttributes(
+                new ServletRequestAttributes(new MockHttpServletRequest()));
+        assertThat(currentPost.require()).isEqualTo(FINANCE);
+        verify(staffPostService, times(2)).listActivePosts(USER);
+        verify(staffPostService, times(1)).findActivePost(USER, 12L);
+        verify(staffPostService, never()).findActivePost(USER, 11L);
+    }
+
+    @Test
     void outsideARequestThereIsNoPostContext() {
         RequestContextHolder.resetRequestAttributes();
         login(USER, UserTypeEnum.ADMIN);
