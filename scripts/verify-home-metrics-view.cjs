@@ -21,6 +21,21 @@ test('客户更多按服务端状态显示流失、暂缓或恢复；取消和�
 });
 function model(){const module={exports:{}};vm.runInNewContext(fs.readFileSync('miniprogram/utils/home-metrics.js','utf8'),{module,require:p=>p==='../api/http'?{}:{localDate:()=> '2026-11-18'}});return module.exports;}
 test('金额以分计算，万元显示不丢原始明细金额，负净额保留负号',()=>{const h=model();assert.equal(h.money(18420000).value,'18.42');assert.equal(h.money(-9380000).value,'-9.38');assert.equal(h.money(12345,false).value,'123.45');assert.equal(h.money(null).value,'0');assert.equal(h.metric('net',null,'finance').value,'—');});
+test('经营首页逾期金额按精确分值展示，未知字段不伪造零',()=>{
+ const h=model(),large='9007199254740993',raw={total:2,centsExact:'9007199254741094',overdueCentsExact:large,overdue_cents:Number(large)};
+ let v=h.view('owner',{metrics:{receivable:raw,dueReceipt:raw}}).metrics;
+ assert.equal(v.dueReceipt.caption,'其中逾期 90,071,992,547,409.93元');
+ assert.match(v.receivable.caption,/逾期 90,071,992,547,409\.93元$/);
+ for(const bad of [undefined,null,'',true,' ',1.25,Number(large)]){
+  v=h.view('finance',{metrics:{dueReceipt:{total:1,cents:100,overdue_cents:bad}}}).metrics;
+  assert.equal(v.dueReceipt.caption,'其中逾期 —');
+  assert.equal(h.metric('received',{total:1,cents:bad},'finance').known,false);
+ }
+ for(const count of [true,' ',null,-1,1.5])assert.equal(h.metric('received',{total:count,cents:0},'finance').known,false);
+ assert.equal(h.metric('received',{total:0,centsExact:'0'},'finance').known,true);
+ assert.equal(h.money('9007199254740991',false).value,'90,071,992,547,409.91');
+ assert.equal(h.view('owner',{metrics:{dueReceipt:{total:1,cents:100,overdue_cents:0}}}).metrics.dueReceipt.caption,'其中逾期 0元');
+});
 test('退款和待报销按金额展示，工程到期未收按项目数展示',()=>{const h=model(),r={total:2,cents:240000};assert.equal(h.metric('reimbursements',r,'finance').value,'2,400');assert.equal(h.metric('projectDue',r,'engineering').value,'2');});
 test('日期支持后端毫秒与LocalDate数组，不出现NaN逾期天数',()=>{const h=model(),r={total:1,cents:0};for(const first_date of [Date.parse('2026-11-15T00:00:00+08:00'),[2026,11,15],'2026-11-15'])assert.equal(h.metric('overdueNodes',{...r,first_date},'engineering').caption,'最长3天');});
 test('岗位、月份、指标保留到详情URL；源单路由保留不透明大ID',()=>{const h=model(),id='9223372036854775807';assert.equal(h.detailUrl('business','signed','2026-10'),'/pages/home-metrics/index?role=business&metric=signed&period=2026-10');assert.ok(require('../miniprogram/utils/home-source-url')({source_type:'node',source_id:id,project_id:'12'},'engineering').includes('nodeId='+id));assert.ok(require('../miniprogram/utils/home-source-url')({source_type:'payment',source_id:id},'finance').includes('messageObject='+id));assert.ok(require('../miniprogram/utils/home-source-url')({source_type:'declaration',source_id:id},'finance').includes('messageType=sale_collection_declaration'));});
