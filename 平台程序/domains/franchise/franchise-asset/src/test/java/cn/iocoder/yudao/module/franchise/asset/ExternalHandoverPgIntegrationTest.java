@@ -1981,6 +1981,50 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 projectA,projectB,receipt,receiptB);
         System.out.printf("O08_MULTI_CUSTOMER_DB PASS first=%d second=%d projectA=%d projectB=%d confirmed=%d pending=%d receipt=%d%n",
                 first,second,projectA,projectB,declarationA,declarationB,receipt);
+
+        // Finish and archive A while B continues construction. Its outstanding
+        // installment and ledger must not be settled by another customer's closure.
+        String bStatus=jdbc.queryForObject("SELECT status FROM fr_eng_project WHERE id=?",String.class,projectB);
+        assertThat(bStatus).isNotNull().isNotEqualTo("ARCHIVED");
+        var tailA=as(sales,()->saleStages.selectByContract(a.getId())).get(1);
+        var tailB=as(sales,()->saleStages.selectByContract(b.getId())).get(1);
+        assertThat(tailA.getId()).isNotEqualTo(tailB.getId());
+        assertThat(tailA.getAmountCents()).isEqualTo(60000L);
+        assertThat(tailB.getAmountCents()).isEqualTo(60000L);
+        var nodesA=jdbc.queryForList("SELECT id FROM fr_eng_plan_node WHERE project_id=? AND milestone IS DISTINCT FROM 'START' ORDER BY node_index",Long.class,projectA);
+        assertThat(nodesA).isNotEmpty();
+        long photoA=upload(engineer,"ENG_SITE_PHOTO"), drawingA=upload(engineer,"ENG_DRAWING");
+        for(long node:nodesA){
+            as(engineer,()->plans.startNode(engineer,projectA,node,today(),key()));
+            as(engineer,()->plans.completeNode(engineer,projectA,node,new EngPlanService.NodeRecordCommand(
+                    today(),"客户A节点施工检查合格",photoA,true),key()));
+        }
+        byte[] tailBytes=new String(PDF,StandardCharsets.US_ASCII).replace("%%EOF","% O08 A tail receipt\n%%EOF").getBytes(StandardCharsets.US_ASCII);
+        long tailReceipt=acceptanceCollection(projectA,tailA,60000L,"bank",uploadBytes(engineer,"FIN_VOUCHER","application/pdf",tailBytes));
+        as(engineer,()->engClosure.deliver(engineer,projectA,new EngClosureService.DeliverCommand(today(),"客户A",null,drawingA,"客户A交付签收"),key()));
+        as(engineer,()->engClosure.settle(engineer,projectA,new EngClosureService.SettleCommand(today(),"客户A工程结算",drawingA),key()));
+        as(engineer,()->engClosure.archive(engineer,projectA,key()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_project WHERE id=?",String.class,projectA)).isEqualTo("ARCHIVED");
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_project WHERE id=?",String.class,projectB)).isEqualTo(bStatus);
+        assertThat(as(finance,()->contracts.stageCollected(finance,tailA.getId()))).isEqualTo(60000L);
+        assertThat(as(finance,()->contracts.stageCollected(finance,tailB.getId()))).isZero();
+        assertThat(count("fr_fin_receipt","customer_id",first)).isEqualTo(2);
+        assertThat(count("fr_fin_receipt","customer_id",second)).isOne();
+        for(var role:List.of(finance,boss)){
+            assertThat(as(role,()->collections.summary(role,projectA)).get(1)).containsEntry("confirmedCents",60000L).containsEntry("remainingCents",0L);
+            assertThat(as(role,()->collections.summary(role,projectB)).get(1)).containsEntry("confirmedCents",0L).containsEntry("remainingCents",60000L);
+        }
+        var archivedLedger=financeBooks.ledger(finance.orgId(),"project:"+projectA);
+        var ongoingLedger=financeBooks.ledger(finance.orgId(),"project:"+projectB);
+        assertThat(((Number)((Map<?,?>)archivedLedger.get("summary")).get("received_cents")).longValue()).isEqualTo(100000L);
+        assertThat(((Number)((Map<?,?>)ongoingLedger.get("summary")).get("received_cents")).longValue()).isEqualTo(40000L);
+        assertThat((List<Map<String,Object>>)archivedLedger.get("entries"))
+                .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(tailReceipt)))
+                .noneSatisfy(row->assertThat(row).containsEntry("id",Long.toString(receiptB)));
+        assertThat((List<Map<String,Object>>)ongoingLedger.get("entries"))
+                .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(receiptB)))
+                .noneSatisfy(row->assertThat(row).containsEntry("id",Long.toString(tailReceipt)));
+        System.out.printf("O08_ARCHIVE_ISOLATION_DB PASS archived=%d ongoing=%d receivedA=100000 receivedB=40000 tailB=60000%n",projectA,projectB);
     }
 
     @Test void engineeringDeclarationConfirmationPreservesOneAccountReceiptAndAllRoleBalances() throws Exception {
