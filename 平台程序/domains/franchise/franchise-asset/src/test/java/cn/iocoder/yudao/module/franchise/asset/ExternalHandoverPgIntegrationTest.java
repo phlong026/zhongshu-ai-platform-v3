@@ -2111,7 +2111,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                             .param("id",Long.toString(original))).andExpect(status().isOk())
                             .andReturn().getResponse().getContentAsString());
                     assertThat(record.path("code").asInt(-1)).isZero();
-                    assertThat(record.path("data").path("source_id").asText()).isEqualTo(Long.toString(original));
+                    assertThat(record.path("data").path("id").asText()).isEqualTo(Long.toString(original));
                     assertThat(record.path("data").path("original_cents").asLong(-1)).isEqualTo(original==tailReceipt?60000L:40000L);
                 }
             } finally { currentPost.clear(); }
