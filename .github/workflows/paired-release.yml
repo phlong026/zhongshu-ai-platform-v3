@@ -204,6 +204,47 @@ jobs:
               raise SystemExit('The eight-step customer materials test did not run and pass')
           PYTHON
           echo "八步附加资料原生页面、原事实、权限及文件原件配对通过。" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify real PostgreSQL ledger responses with the frozen mini program
+        shell: bash
+        run: |
+          ledger_pair="$(mktemp "$RUNNER_TEMP/ledger-pair.XXXXXX")"
+          mvn -B -ntp -f 平台程序/pom.xml -pl domains/franchise/franchise-finance -am test \
+            -Dtest=FinWorkbenchIntegrationTest#pairedLedgerBusinessResponses \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dledger.pair.backend="$BACKEND_REV" -Dledger.pair.file="$ledger_pair"
+          test -s "$ledger_pair"
+          python3 -I - "$ledger_pair" "$BACKEND_REV" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          pair = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+          if pair.get('backendSha') != sys.argv[2]:
+              raise SystemExit('Ledger fixture does not belong to the frozen backend')
+          company = pair['company']
+          if company.get('allocationSourcesPaged') is not True or company['monthSummary'].get('externalTransfersExcluded') is not True:
+              raise SystemExit('Current ledger fixture lacks required allocation or transfer evidence')
+          PYTHON
+          (
+            cd "$RUNNER_TEMP/mini"
+            LEDGER_BUSINESS_PAIR="$ledger_pair" LEDGER_BUSINESS_BACKEND_SHA="$BACKEND_REV" \
+              node --test --test-reporter=tap --test-reporter-destination=stdout \
+                --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/ledger-pair-replay.xml" \
+                --test-name-pattern='^回放 PostgreSQL 真实账本接口的配对数据$' scripts/verify-finance-journey.cjs
+          ) | tee "$RUNNER_TEMP/ledger-pair-replay.log"
+          # Node can report a successful file-level harness when no test matches.
+          # Require the exact named testcase in the Node-owned JUnit report, not stdout.
+          python3 -I - "$RUNNER_TEMP/ledger-pair-replay.xml" <<'PYTHON'
+          import sys
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse(sys.argv[1]).iter('testcase'))
+          expected = '回放 PostgreSQL 真实账本接口的配对数据'
+          if (len(cases) != 1 or cases[0].get('name') != expected
+                  or any(cases[0].find(tag) is not None for tag in ('skipped', 'failure', 'error'))):
+              raise SystemExit('The exact ledger replay testcase did not execute once and pass')
+          PYTHON
+          grep -Fx "# Paired backend $BACKEND_REV" "$RUNNER_TEMP/ledger-pair-replay.log"
+          grep -Fx '# pass 1' "$RUNNER_TEMP/ledger-pair-replay.log"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/ledger-pair-replay.log"
+          echo "O05_LEDGER_PAIR PASS frontend=$FRONTEND_REV backend=$BACKEND_REV"
       - name: Verify immutable package, failed migration recovery and healthy rollbacks
         run: python3 平台程序/script/release-rehearsal/run.py
       - name: Summarize accepted pair
