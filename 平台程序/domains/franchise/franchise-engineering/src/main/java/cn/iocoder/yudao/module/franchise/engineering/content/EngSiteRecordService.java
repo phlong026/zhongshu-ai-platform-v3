@@ -81,10 +81,7 @@ public class EngSiteRecordService {
             planService.requireValidAsset(post, assetId,
                     java.util.Set.of("ENG_SITE_PHOTO"), "现场");
         }
-        LocalDate date = cmd.occurredAt() == null ? LocalDate.now() : cmd.occurredAt();
-        if (date.isAfter(LocalDate.now())) {
-            throw exception(ENGINEERING_INPUT_INVALID, "现场记录日期不能晚于今天");
-        }
+        LocalDate date = EngGuard.actualDate(cmd.occurredAt(), "现场记录日期不能晚于今天");
         if (cmd.nodeId() == null) {
             if (date.isBefore(project.getActualStartAt())) {
                 throw exception(ENGINEERING_INPUT_INVALID, "现场记录日期不能早于工程实际开工日期");
@@ -177,7 +174,7 @@ public class EngSiteRecordService {
         }
         String corrections = EngPlanService.JsonList.append(record.getCorrections(), Map.of(
                 "note", StrUtil.nullToEmpty(record.getNote()), "reason", cmd.reason(),
-                "date", LocalDate.now().toString(), "actorUserId", post.userId()));
+                "date", EngGuard.actualDate(null).toString(), "actorUserId", post.userId()));
         // M07-T04 批次#36：更正补传照片同样逐张域侧校验（旁路封堵——与 node-correct 同口径）
         if (cmd.fileAssetIds() != null && !cmd.fileAssetIds().isEmpty()) {
             for (Long assetId : cmd.fileAssetIds()) {
