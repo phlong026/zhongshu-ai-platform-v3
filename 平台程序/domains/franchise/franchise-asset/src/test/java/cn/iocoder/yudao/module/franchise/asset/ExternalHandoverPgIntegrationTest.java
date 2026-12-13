@@ -2052,7 +2052,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         String monthB=java.time.YearMonth.from(previousReceiptDate).toString();
         assertThat(monthA).isNotEqualTo(monthB);
         var ledgerHttp=MockMvcBuilders.standaloneSetup(
-                new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(financeBooks,currentPost)).build();
+                new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(financeBooks,currentPost),
+                new cn.iocoder.yudao.module.franchise.performance.controller.admin.HomeMetricsController(currentPost,acceptanceHome)).build();
         // Standalone controllers exercise actual HTTP serialization with synthetic posts;
         // this is not a real login, security filter chain, or device acceptance.
         for(var role:List.of(boss,finance)){
@@ -2068,15 +2069,51 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 assertThat(prior.path("code").asInt()).isZero();
                 var currentLedger=current.path("data");
                 var priorLedger=prior.path("data");
-                assertThat(currentLedger.path("monthSummary").path("incomingCents").asText()).isEqualTo("100000");
-                assertThat(priorLedger.path("monthSummary").path("incomingCents").asText()).isEqualTo("40000");
+                // "company" is 公司日常账, not the company-wide operating totals:
+                // project receipts belong in their project books, not daily cash again.
+                assertThat(currentLedger.path("monthSummary").path("incomingCents").asText()).isEqualTo("0");
+                assertThat(priorLedger.path("monthSummary").path("incomingCents").asText()).isEqualTo("0");
                 assertThat(currentLedger.path("monthSummary").path("outgoingCents").asText()).isEqualTo("0");
                 assertThat(priorLedger.path("monthSummary").path("outgoingCents").asText()).isEqualTo("0");
+                for(var daily:List.of(currentLedger,priorLedger)){
+                    assertThat(daily.path("entries").isArray()).isTrue();
+                    List<String> ids=new ArrayList<>();
+                    daily.path("entries").forEach(row->ids.add(row.path("id").asText()));
+                    assertThat(ids).doesNotContain(Long.toString(receipt),Long.toString(tailReceipt),Long.toString(receiptB));
+                }
+
+                // The operating metrics, unlike the daily book, include every
+                // project's actual receipt once and keep the original business month.
+                String roleName=role==boss?"owner":"finance";
+                var currentOperating=JsonUtils.parseTree(ledgerHttp.perform(get("/franchise/home/metrics/received")
+                        .param("role",roleName).param("period",monthA)).andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString());
+                var priorOperating=JsonUtils.parseTree(ledgerHttp.perform(get("/franchise/home/metrics/received")
+                        .param("role",roleName).param("period",monthB)).andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString());
+                assertThat(currentOperating.path("code").asInt(-1)).isZero();
+                assertThat(priorOperating.path("code").asInt(-1)).isZero();
+                var currentMetric=currentOperating.path("data");
+                var priorMetric=priorOperating.path("data");
+                assertThat(currentMetric.path("centsExact").asText()).isEqualTo("100000");
+                assertThat(priorMetric.path("centsExact").asText()).isEqualTo("40000");
+                assertThat(currentMetric.path("rows").isArray()).isTrue();
+                assertThat(priorMetric.path("rows").isArray()).isTrue();
                 List<String> currentIds=new ArrayList<>(), priorIds=new ArrayList<>();
-                currentLedger.path("entries").forEach(row->currentIds.add(row.path("id").asText()));
-                priorLedger.path("entries").forEach(row->priorIds.add(row.path("id").asText()));
-                assertThat(currentIds).contains(Long.toString(receipt),Long.toString(tailReceipt)).doesNotContain(Long.toString(receiptB));
-                assertThat(priorIds).contains(Long.toString(receiptB)).doesNotContain(Long.toString(receipt),Long.toString(tailReceipt));
+                currentMetric.path("rows").forEach(row->currentIds.add(row.path("source_id").asText()));
+                priorMetric.path("rows").forEach(row->priorIds.add(row.path("source_id").asText()));
+                assertThat(currentIds).containsExactlyInAnyOrder(Long.toString(receipt),Long.toString(tailReceipt));
+                assertThat(priorIds).containsExactly(Long.toString(receiptB));
+                for(long original:List.of(receipt,tailReceipt,receiptB)){
+                    String period=original==receiptB?monthB:monthA;
+                    var record=JsonUtils.parseTree(ledgerHttp.perform(get("/franchise/home/metrics/received/record")
+                            .param("role",roleName).param("period",period).param("type","receipt")
+                            .param("id",Long.toString(original))).andExpect(status().isOk())
+                            .andReturn().getResponse().getContentAsString());
+                    assertThat(record.path("code").asInt(-1)).isZero();
+                    assertThat(record.path("data").path("source_id").asText()).isEqualTo(Long.toString(original));
+                    assertThat(record.path("data").path("original_cents").asLong(-1)).isEqualTo(original==tailReceipt?60000L:40000L);
+                }
             } finally { currentPost.clear(); }
         }
         System.out.printf("O08_TWO_MONTH_LEDGER_DB PASS current=%s prior=%s incomingCurrent=100000 incomingPrior=40000%n",monthA,monthB);
