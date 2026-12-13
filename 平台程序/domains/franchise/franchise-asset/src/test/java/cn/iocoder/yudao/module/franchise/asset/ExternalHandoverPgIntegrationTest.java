@@ -1952,6 +1952,18 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 .isInstanceOf(ServiceException.class);
         assertThatThrownBy(()->as(secondEngineer,()->assets.createDownloadUrl(actor(secondEngineer),proofA)))
                 .isInstanceOf(ServiceException.class);
+        // The owning finance post can read both confirmed vouchers; a finance post in
+        // another company cannot mint a download ticket or replay the owner's ticket.
+        for(long proof:List.of(proofA,proofB)){
+            var ticket=as(finance,()->assets.createDownloadUrl(actor(finance),proof));
+            String downloadToken=token(ticket.downloadUrl());
+            assertThat(as(finance,()->assets.readDownload(actor(finance),proof,downloadToken)).bytes()).isEqualTo(PDF);
+            assertThatThrownBy(()->as(foreignFinance,()->assets.createDownloadUrl(actor(foreignFinance),proof)))
+                    .isInstanceOf(ServiceException.class);
+            assertThatThrownBy(()->as(foreignFinance,()->assets.readDownload(actor(foreignFinance),proof,downloadToken)))
+                    .isInstanceOf(ServiceException.class);
+        }
+        System.out.println("O08_CROSS_COMPANY_VOUCHER_DB PASS");
         as(secondEngineer,()->plans.start(secondEngineer,projectB,startB,key()));
         assertProgress(first,8); assertProgress(second,8);
         var finalLedgerA=financeBooks.ledger(finance.orgId(),"project:"+projectA);
