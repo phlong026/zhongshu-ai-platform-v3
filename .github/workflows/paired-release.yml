@@ -226,45 +226,7 @@ jobs:
           (
             cd "$RUNNER_TEMP/mini"
             LEDGER_BUSINESS_PAIR="$ledger_pair" LEDGER_BUSINESS_BACKEND_SHA="$BACKEND_REV" \
-              node --test --test-reporter=tap --test-name-pattern='^回放 PostgreSQL 真实账本接口的配对数据        run: python3 平台程序/script/release-rehearsal/run.py
-      - name: Summarize accepted pair
-        run: python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" summarize
-      - name: Diagnose fixture boot failure
-        if: failure()
-        shell: bash
-        run: |
-          for service in zhongshu-platform-b-api-1 zhongshu-platform-b-postgres-b-1 zhongshu-platform-b-redis-b-1 paired-empty-engine; do
-            if docker inspect "$service" --format '{{.Name}} {{.State.Status}} {{.State.ExitCode}}' 2>/dev/null; then
-              docker logs --tail 600 "$service" 2>&1 | grep -Ei 'Caused by:|APPLICATION FAILED|permission denied|no space left|fatal:|unhealthy|configuration.*required' | grep -Eiv 'password|secret|credential|token|jdbc:' | tail -12 || true
-            fi
-          done
-      - name: Store verified package and evidence
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
-        with:
-          name: paired-release
-          path: ${{ runner.temp }}/delivery/
-          retention-days: 7
-          compression-level: 0
-          if-no-files-found: error
-      - name: Store slim delivery for production rollout
-        run: |
-          mkdir -p "$RUNNER_TEMP/delivery-lite"
-          tar -xzf "$RUNNER_TEMP/delivery/zhongshu-paired-release.tar.gz" -C "$RUNNER_TEMP/delivery-lite" platform.jar web manifest.json
-          tar -czf "$RUNNER_TEMP/delivery-lite/admin-web.tgz" -C "$RUNNER_TEMP/delivery-lite/web/admin" .
-          rm -rf "$RUNNER_TEMP/delivery-lite/web"
-          cp "$RUNNER_TEMP"/delivery/SHA256SUMS "$RUNNER_TEMP"/delivery/*.json "$RUNNER_TEMP/delivery-lite/"
-          test -s "$RUNNER_TEMP/delivery-lite/platform.jar"
-          test -s "$RUNNER_TEMP/delivery-lite/admin-web.tgz"
-          test -s "$RUNNER_TEMP/delivery-lite/manifest.json"
-      - name: Upload slim delivery
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
-        with:
-          name: delivery-lite
-          path: ${{ runner.temp }}/delivery-lite/
-          retention-days: 7
-          compression-level: 0
-          if-no-files-found: error
- scripts/verify-finance-journey.cjs
+              node --test --test-reporter=tap --test-name-pattern='^回放 PostgreSQL 真实账本接口的配对数据$' scripts/verify-finance-journey.cjs
           ) | tee "$RUNNER_TEMP/ledger-pair-replay.log"
           grep -Fx "# Paired backend $BACKEND_REV" "$RUNNER_TEMP/ledger-pair-replay.log"
           grep -Fx '# pass 1' "$RUNNER_TEMP/ledger-pair-replay.log"
