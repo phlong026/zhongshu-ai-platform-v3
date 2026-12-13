@@ -429,6 +429,38 @@ class FranchiseAccountAuthServiceIntegrationTest extends PlatformPgIntegrationTe
     }
 
     @Test
+    void revokedCompanyAccountCannotIssueNewTokenWhileOtherCompanyLoginRemainsUsable() {
+        long userId = IDS.incrementAndGet();
+        Account departing = createAccount(tenantId,userId,"departing-formal-login",0,"ACTIVE",false);
+        Account remaining = createAccountForExistingUser(tenantId,userId,"remaining-formal-login","另一门店");
+
+        var before = service.loginByName("departing-formal-login","Initial2026Pwd!",null);
+        assertThat(before.preferredPostId()).isEqualTo(departing.postId());
+        assertThat(before.token()).isNotNull();
+        verify(tokenIssuer,times(1)).issue(userId);
+
+        // Persist the post state that a completed departure would expose to the
+        // authentication service. This does not simulate actual token revocation.
+        assertThat(jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now() WHERE id=? AND org_id=?",
+                departing.postId(),departing.orgId())).isOne();
+        assertCode(() -> service.loginByName("departing-formal-login","Initial2026Pwd!",null),
+                ACCOUNT_CREDENTIAL_INVALID.getCode());
+        assertCode(() -> service.login(departing.accountId(),"Initial2026Pwd!",null),
+                ACCOUNT_CREDENTIAL_INVALID.getCode());
+        verify(tokenIssuer,times(1)).issue(userId);
+
+        var byName = service.loginByName("remaining-formal-login","Initial2026Pwd!",null);
+        var byId = service.login(remaining.accountId(),"Initial2026Pwd!",null);
+        for (var result : List.of(byName,byId)) {
+            assertThat(result.userId()).isEqualTo(userId);
+            assertThat(result.accountId()).isEqualTo(remaining.accountId());
+            assertThat(result.preferredPostId()).isEqualTo(remaining.postId());
+            assertThat(result.token()).isNotNull();
+        }
+        verify(tokenIssuer,times(3)).issue(userId);
+    }
+
+    @Test
     void initialPasswordNeverIssuesTokenUntilStrongPasswordIsSavedWithCostTen() {
         Account account = createAccount(tenantId, IDS.incrementAndGet(), "hjmz-jxnc-gaoxin-lizhong", 0,
                 "ACTIVE", true);
