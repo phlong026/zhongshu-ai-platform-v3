@@ -144,7 +144,7 @@ jobs:
         run: |
           module="平台程序/domains/franchise/franchise-asset"
           source="$module/src/test/java/cn/iocoder/yudao/module/franchise/asset/ExternalHandoverPgIntegrationTest.java"
-          tests="ExternalHandoverPgIntegrationTest#pairedMiniProgramRegistersExternalResultsAndReceivesOneEngineeringProject"
+          tests="ExternalHandoverPgIntegrationTest#pairedMiniProgramRegistersExternalResultsAndReceivesOneEngineeringProject+o08TwoCustomersKeepConfirmedAndPendingReceiptsOnTheirOwnProjects"
           installments=false
           if [[ -s "$RUNNER_TEMP/mini/scripts/paired-contract-installments.cjs" ]] && python3 -I - "$source" <<'PYTHON'
           from pathlib import Path
@@ -166,6 +166,25 @@ jobs:
             -Dtest="$tests" \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -Dfranchise.external-handover.client="$RUNNER_TEMP/mini/scripts/verify-paired-external-handover.cjs"
+          # O08 is a current-release gate: run the two-month DB test in this frozen pair,
+          # not only in backend CI. Require the exact testcase and its actual evidence.
+          python3 -I - "$module/target/surefire-reports" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          from xml.etree import ElementTree
+          name = 'cn.iocoder.yudao.module.franchise.asset.ExternalHandoverPgIntegrationTest'
+          method = 'o08TwoCustomersKeepConfirmedAndPendingReceiptsOnTheirOwnProjects'
+          report = ElementTree.parse(Path(sys.argv[1]) / f'TEST-{name}.xml')
+          cases = [case for case in report.iter('testcase') if case.get('classname') == name and case.get('name') == method]
+          if len(cases) != 1 or any(cases[0].find(result) is not None for result in ('skipped', 'failure', 'error')):
+              raise SystemExit('The O08 two-customer test did not execute exactly once and pass')
+          evidence = cases[0].findtext('system-out', default='')
+          markers = [line for line in evidence.splitlines() if line.startswith('O08_TWO_MONTH_LEDGER_DB PASS ')]
+          if len(markers) != 1:
+              raise SystemExit('Missing or duplicate O08 two-month ledger evidence')
+          print(markers[0])
+          PYTHON
+          echo "O08 双客户跨经营月份真实数据库专项通过（非真机、非四岗页面全链路）。" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$installments" == true ]]; then
             python3 -I - "$module/target/surefire-reports" <<'PYTHON'
           from pathlib import Path
