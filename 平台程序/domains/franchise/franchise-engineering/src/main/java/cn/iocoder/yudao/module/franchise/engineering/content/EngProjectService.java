@@ -376,6 +376,14 @@ public class EngProjectService {
         if (customerHandover && (customerId == null || saleContractId == null || post.userId() != managerUserId)) {
             throw exception(ENGINEERING_INPUT_INVALID, "请由指定接收人核对客户及已签施工合同");
         }
+        String cityPart = StrUtil.isBlank(city) ? "" : StrUtil.trim(city).replaceFirst("市$", "");
+        String defaultName = StrUtil.trim(customerName) + " · " + cityPart + "乡墅";
+        // Use the same name lock as automatic manual filing, before acquiring project/contract locks.
+        // Names are display labels, never an identity for linking different contracts.
+        if (customerId != null && saleContractId != null) {
+            jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(?,0))) s",
+                    Integer.class, "eng-project-default-name:" + post.orgId() + ":" + defaultName);
+        }
         List<FrEngProjectDO> existing = customerHandover ? projects.selectByCustomerHandover(post.orgId(), sourceId)
                 : projects.selectByCommission(post.orgId(), sourceId);
         String sourceKey = customerHandover ? "customerHandoverId" : "commissionId";
@@ -471,8 +479,20 @@ public class EngProjectService {
         if (customerId == null || saleContractId == null) {
             throw exception(ENGINEERING_INPUT_INVALID, "请先补齐客户及已签正式施工合同，再接收主工程");
         }
-        String cityPart = StrUtil.isBlank(city) ? "" : StrUtil.trim(city).replaceFirst("市$", "");
-        String name = StrUtil.trim(customerName) + " · " + cityPart + "乡墅";
+        String name = defaultName;
+        // Preserve the original label unless it is too long or already belongs to another active project.
+        // Contract identity is stable; do not reuse a same-name project's documents, money or permissions.
+        if (name.length() > 128 || projects.findActiveByName(post.orgId(), name) != null) {
+            String suffix = " · " + Long.toUnsignedString(saleContractId, 36);
+            int attempt = 0;
+            do {
+                String labelSuffix = attempt == 0 ? suffix : suffix + "-" + attempt;
+                int end = Math.min(defaultName.length(), 128 - labelSuffix.length());
+                if (end > 0 && end < defaultName.length() && Character.isHighSurrogate(defaultName.charAt(end - 1))) end--;
+                name = defaultName.substring(0, end) + labelSuffix;
+                attempt++;
+            } while (projects.findActiveByName(post.orgId(), name) != null);
+        }
         FrEngProjectDO project = new FrEngProjectDO()
                 .setCompanyId(post.orgId())
                 .setCustomerId(customerId).setCustomerName(customerName).setPhone(phone)
