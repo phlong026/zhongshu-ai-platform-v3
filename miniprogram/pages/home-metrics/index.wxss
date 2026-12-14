@@ -1,3 +1,14 @@
+/* Finance shares the metric drill-down. Keep the period and formula reachable beside the total. */
+.detail-page .finance-summary{display:flex;flex-wrap:wrap-reverse;align-items:center;justify-content:space-between;gap:4rpx 16rpx;padding:14rpx 22rpx}
+.finance-summary .detail-heading{order:2;margin-left:auto;flex-wrap:wrap}
+.finance-summary .metric-title{display:none}
+.finance-summary .detail-number{order:1;font-size:50rpx;overflow-wrap:anywhere;margin:0}
+.finance-records .record{margin-bottom:14rpx;padding:20rpx 22rpx 10rpx}
+.finance-records .record-head{gap:16rpx;align-items:flex-start}
+.finance-records .record-head>text:first-child{min-width:0;overflow-wrap:anywhere}
+.finance-records .record-head .amount{max-width:52%;text-align:right;overflow-wrap:anywhere;white-space:normal;font-variant-numeric:tabular-nums}
+.finance-records .record .record-bottom{min-height:64rpx;margin-top:0;gap:12rpx}
+.finance-records .record-bottom button{min-height:68rpx;margin:0;padding-right:0}
 page{background:#f7f5f1;color:#201c18}
 .detail-page{padding:24rpx 24rpx 80rpx}
 .detail-summary,.record{background:var(--zs-card);border-radius:var(--zs-radius);padding:26rpx;margin-bottom:20rpx}

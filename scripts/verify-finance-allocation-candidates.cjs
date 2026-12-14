@@ -153,7 +153,7 @@ test('front-end selector is wired to the domain filter and the form exposes load
   assert.match(wxml, /allocationReceiptsLoading/);
   assert.match(wxml, /allocationReceiptsError/);
   assert.match(wxml, /allocationReceiptHint/);
-  assert.match(journey, /wx:if="\{\{item\.amount_cents>item\.collected_cents\}\}" class="fin-text" data-id="\{\{item\.id\}\}" bindtap="openReceiptAllocation"/);
+  assert.match(journey, /<block wx:if="\{\{item\.hasRemaining\}\}">\s*<button class="fin-text" data-id="\{\{item\.id\}\}" bindtap="openReceiptAllocation"/);
 });
 
 test('opening the real workbench form loads only current-contract candidates and keeps the exact receipt ID', async () => {

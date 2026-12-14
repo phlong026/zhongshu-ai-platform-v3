@@ -177,6 +177,12 @@ Page({
    fail:()=>{this.__closeoutConfirm=false;}
   });
  },
+ jumpToTerms(){
+  if(this.data.canTerms&&this.data.view==='material'){
+   const status=wx.getWindowInfo?.().statusBarHeight||24;
+   wx.pageScrollTo({selector:'#material-terms',offsetTop:-status-60,duration:180});
+  }
+ },
  toggleSection(e){const key=e.currentTarget.dataset.section;if(!['plan','progress','events','arrivals','collections','declarations','dunning','followups','site','inspections','nodeProgress','delay','expenses','adjust','terms','nodeEdit','help','materialAreas'].includes(key))return;this.setData({['expanded.'+key]:!this.data.expanded[key]});},
  togglePlanNode(e){const id=String(e.currentTarget.dataset.id);this.setData({planEditorId:this.data.planEditorId===id?'':id});},
  renamePlanNode(e){

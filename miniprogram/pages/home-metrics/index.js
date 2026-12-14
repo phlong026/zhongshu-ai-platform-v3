@@ -6,6 +6,17 @@ const validMonth=value=>/^\d{4}-(0[1-9]|1[0-2])$/.test(value||'');
 const empty={rows:[],more:false,selected:null,note:'',saving:false,metric:null,noteText:'',showDefinition:false,lastSuccess:'',stale:false,ready:false};
 const denied=error=>error?.postInvalid||[error?.code,error?.statusCode,error?.status].some(code=>[401,403,1103000002].includes(Number(code)));
 const dateSources={UNDATED:'未约定财务到期日',FINANCE_REGISTERED:'财务登记到期日',ENGINEERING_ESTIMATE:'工程节点估算到期日'};
+function financeCaption(row,monthly) {
+ const stages={SIGN_AFTER:'签约后',BASE_DONE:'基础完成',CAP_DONE:'封顶',START:'开工',TOPPING:'封顶'};
+ const states={REGISTERED:'已登记',OPEN:'未结清',PARTIAL:'部分结清',PAID:'已付款',CANCELLED:'已取消',CONFIRMED:'已确认'};
+ const raw=String(row.subtitle||'').trim();
+ const kind=row.source_type==='receivable'?'合同期次':row.source_type==='project-receivable'?'工程原约定':'';
+ const label=kind?(/^STAGE_\d+$/.test(raw)?'':stages[raw]||raw):states[raw]||raw;
+ const date=row.date||'';
+ const prefix={FINANCE_REGISTERED:'财务到期日',ENGINEERING_ESTIMATE:'工程预计到期',UNDATED:'未约定到期日'}[row.date_source];
+ const when=prefix?prefix+(date?' '+date:''):date||(monthly?'实际日期待核':'无约定日期');
+ return [kind,label!==row.title&&label!==kind?label:'',when].filter(Boolean).join(' · ');
+}
 Page({
  data:{title:'业务明细',period:'',monthly:false,loading:false,error:'',...empty},
  onLoad(o={}){this.role=o.role;this.key=o.metric;this.setData({canRegisterVisit:this.role==='business'&&['sales','sales-lead'].includes((auth.currentApiPost()||{}).roleCode),key:this.key,title:Home.metric(this.key,null,this.role).label||'业务明细',period:validMonth(o.period)?o.period:Home.currentPeriod()});},
@@ -24,12 +35,12 @@ Page({
    this.setData({...empty,loading:false,error:'工作身份已变化，请重新加载'});
    return false;
   };
-  this.setData({loading:true,error:''});
+  this.setData({loading:true,error:'',financeMode:this.role==='finance'});
   try{
    const result=await Home.details(this.role,period,this.key,page);if(!alive())return;
    if(!Array.isArray(result?.rows)||result.period&&result.period!==period||result.page&&Number(result.page)!==page)throw Error('明细响应与当前月份或页码不符');
    const fresh=result.rows.map(r=>({...r,key:r.source_type+':'+r.id,amountText:(r.amount_cents??r.amount)==null?'':Home.money(r.amount_cents??r.amount,false).value,
-    dateSource:dateSources[r.date_source]||'',
+    dateSource:dateSources[r.date_source]||'',financeCaption:this.role==='finance'?financeCaption(r,result.monthly):'',
     url:sourceUrl(r,this.role,this.key,period,post.roleCode),action:r.source_type==='budget'?'核对预算':this.key==='materialPayableReview'||this.role==='owner'||(this.role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'}));
    const rows=append?[...this.data.rows,...fresh]:fresh;this.__page=page;
    const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');

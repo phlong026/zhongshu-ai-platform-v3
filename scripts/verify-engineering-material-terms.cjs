@@ -124,3 +124,22 @@ test('invalid arrival quantities and missing actual evidence stop before upload 
   const{P,calls}=harness();await assert.rejects(P.perform('arrival','91',form,null,'missing'));assert.equal(calls.length,0);
  }
 });
+
+test('待定价、部分定价和已取消的原计划分别展示，付款只关联有应付编号的材料行',()=>{
+ const make=(lines,finance=true)=>{
+  const data={plan:{id:'91',lines},materialFinanceVisible:finance,fields:[]};
+  MaterialFlow.apply(data,{detail:{id:'9007199254740999'},materials:{plans:[]}});
+  return data.plan;
+ };
+ const first={id:'1',supplyId:'101',termsMissing:['SUPPLIER','UNIT_PRICE','BASIS']};
+ const second={id:'2',supplyId:'102',payableId:'9223372036854775807'};
+ const unknown=make([first,{id:'3',cancelled:true}]);
+ assert.equal(unknown.unpriced,1);assert.equal(unknown.hasPayables,false);
+ assert.equal(unknown.lines[0].financeUrl,'');
+ const partial=make([first,second]);
+ assert.equal(partial.unpriced,1);assert.equal(partial.hasPayables,true);
+ assert.equal(partial.lines[1].financeUrl,'/pages/admin/finance-desk/index?view=flows&tab=payables&homePayable=9223372036854775807&projectId=9007199254740999');
+ assert.equal(make([second],false).lines[0].financeRoleVisible,false);
+ const canceled=make([{...second,cancelled:true}]);
+ assert.equal(canceled.unpriced,0);assert.equal(canceled.hasPayables,true);
+});

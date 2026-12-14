@@ -135,7 +135,12 @@ test('财务由核算记录进入原支出表，固定员工和月份，只登�
   const desk = getCurrentPages().at(-1); assert.equal(desk.route, 'pages/admin/finance-desk/index');
   assert.equal(desk.data.wbForm.payrollRecordId, row.id); assert.equal(desk.data.wbForm.counterparty, row.snapshot.userName);
   assert.equal(desk.data.wbForm.scope, 'company'); assert.equal(desk.data.wbForm.category, '绩效薪酬'); assert.ok(!desk.data.wbForm.amount);
-  desk.setData({ 'wbForm.amount': '123.45', 'wbForm.accountName': '公司账户' });
+  for (const [value,excess] of [['3000',false],['3000.01',true],['',false],['123.45',false]]) {
+    desk.wbInput({ currentTarget: { dataset: { field: 'amount' } }, detail: { value } });
+    assert.equal(desk.data.wbForm.payrollExcess,excess);
+    assert.equal(env.requests.filter(r => r.route === payPath).length,0);
+  }
+  desk.setData({ 'wbForm.accountName': '公司账户' });
   const save = desk.submitJourneyEntry(); desk.submitJourneyEntry(); await flush();
   assert.equal(env.requests.filter(r => r.route === payPath).length, 1); assert.equal(env.requests.filter(r => r.route.endsWith('/workbench/entries')).length, 0);
   assert.equal(pending.data.amountCents, 12345); assert.equal(pending.data.expectedRegistrationCount, 0); assert.ok(pending.header['Idempotency-Key']);

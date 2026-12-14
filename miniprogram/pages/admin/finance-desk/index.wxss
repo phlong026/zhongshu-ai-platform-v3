@@ -35,3 +35,42 @@
 .fin-refresh-status{height:32rpx;line-height:32rpx;font-size:24rpx;color:#92877a;overflow:hidden;white-space:nowrap}.fin-refresh-hint{flex-shrink:0;max-width:250rpx;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* home-overview 组件原裸标签 button 规则在本页的全局效果下沉至此（组件已改用 class），保持现有外观。 */
 button{padding:0;margin:0;background:transparent;line-height:1.4;border-radius:0;color:inherit;font-size:26rpx;text-align:left;font-weight:400}
+
+/* Secondary finance views have a single header and no persistent workspace bar. */
+.journey{padding-bottom:calc(20rpx + env(safe-area-inset-bottom))}
+.journey .fin-card{margin-bottom:16rpx}
+.journey .journey-form{padding:22rpx 24rpx}
+.journey-form .journey-field{margin-bottom:18rpx}
+.journey-form .journey-field:last-child{margin-bottom:0}
+.journey-form .journey-label{margin-bottom:6rpx;font-size:26rpx;line-height:38rpx}
+.journey-form .journey-input:not(.journey-amount-input){min-height:76rpx;padding-top:14rpx;padding-bottom:14rpx}
+.journey .journey-count{display:flex;align-items:center;justify-content:flex-end;min-height:42rpx;margin:0 0 12rpx}
+.journey .journey-money,.stage-balance,.journey .journey-employee-amount text:last-child{font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere;white-space:normal}
+.journey .journey-source-name,.journey .journey-title,.journey .journey-muted{min-width:0;overflow-wrap:anywhere}
+.journey .journey-row,.journey .journey-employee-amount{gap:14rpx;align-items:center}
+.journey .stage-card{padding:20rpx 22rpx 10rpx}
+.stage-balance{flex-shrink:0;max-width:54%;color:var(--zs-brand-press);font-size:28rpx;font-weight:600}
+.stage-balance.settled{font-size:24rpx;font-weight:400;color:#696059}
+.stage-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:0 18rpx;margin-top:8rpx}
+.journey .stage-actions button{width:auto;min-height:72rpx;margin:0;font-size:26rpx;line-height:40rpx}
+.journey .stage-actions button:first-child{margin-right:auto;color:#75685e}
+.journey .stage-actions .fin-outline{padding:10rpx 22rpx}
+.journey .pay-choices{padding:0 24rpx}
+.journey .pay-choices .fin-text,.journey .journey-inline-link{display:flex;width:100%;margin:0;padding:0;justify-content:space-between;align-items:center;min-height:80rpx}
+.material-entry{display:flex;align-items:center;justify-content:space-between;gap:18rpx;padding:20rpx 0;border-bottom:1rpx solid #eee7df}
+.journey-field .material-entry{margin-top:14rpx;border-top:1rpx solid #eee7df}
+.material-entry .fin-name,.material-entry .journey-muted{display:block;text-align:left;line-height:40rpx}
+.material-select{flex:none;color:var(--zs-brand-press);font-size:26rpx}
+.journey .book-transaction{align-items:center;gap:12rpx}
+.journey .book-transaction .fin-grow{min-width:0}
+.fin-home .fin-home-empty{min-height:0;padding:22rpx 24rpx;justify-content:flex-start}
+.fin-home .fin-home-empty image{display:none}
+.fin-home .fin-home-intro{padding-bottom:6rpx}
+.fin-home .fin-home-greeting{font-size:28rpx;line-height:42rpx}
+.fin-home .fin-home-progress .fin-heading{margin-bottom:8rpx}
+.ledger-list .search-and-create{display:flex;align-items:center;gap:18rpx;margin:0 0 12rpx}
+.ledger-list .search-and-create .book-search{flex:1;min-width:0;margin:0}
+.ledger-list .search-and-create>.fin-text{flex:none;width:auto;margin:0}
+.journey .book-transaction-main{min-width:0;flex:1}
+.journey .book-transaction-right{max-width:51%;min-width:0;flex-shrink:0}
+.journey .book-transaction-right .book-transaction-amount{overflow-wrap:anywhere;white-space:normal;text-align:right;font-variant-numeric:tabular-nums}

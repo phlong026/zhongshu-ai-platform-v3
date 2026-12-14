@@ -112,6 +112,10 @@ function apply(view, bundle) {
       flowUrl: available ? '/pages/build/material-flow/index?project=' + encodeURIComponent(bundle.detail.id)
       + '&plan=' + encodeURIComponent(view.plan.id) + '&material=' + encodeURIComponent(line.id) : '' };
   }) };
+  const active = view.plan.lines.filter(line => !line.cancelled);
+  view.plan.unpriced = active.filter(line => !line.payableId).length;
+  // A mixed plan can already have payments. Its totals only cover recorded payables.
+  view.plan.hasPayables = view.plan.lines.some(line => !!line.payableId);
   const index = view.fields.findIndex(field => field.key === 'actual');
   if (index >= 0) {
     view.fields.splice(index, 0, { key: 'batchExpected', label: '本批应到数量（短货时填写）', type: 'digit' });

@@ -266,6 +266,11 @@ Page({
       else this.setData({ settlementError: message(error) });
     }
   },
+  checkCommission() {
+    if (this.canEdit() && this.data.form?.commissions?.length) {
+      return navigation.open('/pages/admin/commission/index?from=payroll');
+    }
+  },
   openPayment() {
     const row = this.data.detail, current = this.data.settlement;
     if (!this.canEdit() || !row || !current || row.id !== current.currentRecordId) return;

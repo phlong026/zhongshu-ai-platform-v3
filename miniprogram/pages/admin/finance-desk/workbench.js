@@ -320,7 +320,12 @@ module.exports = function (page, api) {
     if (field === 'fundingType' && this.data.ledgerSpending && this.data.ledgerSpendStatus === 'partial') return;
     this.clearExpenseReview();
     const value = field === 'fundingType' ? ['COMPANY', 'EMPLOYEE'][Number(e.detail.value)] : e.detail.value;
-    this.setData({ ['wbForm.' + field]: value });
+    const patch = { ['wbForm.' + field]: value };
+    if (field === 'amount' && this.data.wbForm?.payrollRecordId) {
+      const amount = Money.toCents(value);
+      patch['wbForm.payrollExcess'] = !!amount && amount > Number(this.data.wbForm.payrollUnpaidCents);
+    }
+    this.setData(patch);
   };
   page.showExpenseReview = function (body, key, original, rows) {
     const review = require('./expense-review');
