@@ -1,4 +1,5 @@
 const byClient = new WeakMap();
+const partialUploads = new WeakMap();
 const blankState = { siteSaveState: '', siteCanRetry: false, siteCanSetAside: false };
 
 function files(form) {
@@ -127,6 +128,7 @@ function receiptPageVisible(page, ticket, http) {
 }
 
 function hide(page, http) {
+  partialUploads.delete(page);
   const ticket = store(http).get(page.__siteContext || scope(page, http));
   if (ticket?.page === page) { ticket.page = null; ticket.permitted = false; }
   if (!page.__disposed) page.setData({ p: null, actions: [], fields: [], siteCanRetry: false,
@@ -252,6 +254,7 @@ function reconcile(page, data, detail, http) {
 }
 
 function readFailed(page, http, error) {
+  partialUploads.delete(page);
   const entries = store(http), ticket = entries.get(page.__siteContext || scope(page, http));
   if (!ticket) return;
   ticket.permitted = false;
@@ -272,9 +275,15 @@ function begin(page, http, api, form, node, writeScope) {
     ticket.projectWide && ticket.authorization === currentAuthorization && ticket.projectId === String(page.id))) {
     return page.fail('有一条项目现场记录尚待核对，请先查看原记录');
   }
+  const nodeId = page.data.siteNodeOptional ? String(form.siteNodeId || '') : routeNodeId;
+  const draftKey = JSON.stringify([key, http.sessionGeneration(), currentAuthorization, nodeId,
+    form.date, form.note, files(form).map(file => file.path), page.__fileSelectionGeneration || 0]);
+  const partial = partialUploads.get(page);
+  partialUploads.delete(page);
   const ticket = {
     scope: key, projectId: String(page.id), routeNodeId, projectWide,
-    nodeId: page.data.siteNodeOptional ? String(form.siteNodeId || '') : routeNodeId,
+    nodeId,
+    uploaded: partial?.key === draftKey ? [...partial.assetIds] : [],
     slot: projectWide ? projectSlot : receiptSlot(http, page.id, routeNodeId),
     authorization: authorization(http), page, key: 'eng-site-' + Date.now() + '-' + Math.floor(Math.random() * 1e8),
     draft: { date: form.date || '', note: form.note || '', siteNodeId: form.siteNodeId,
@@ -288,6 +297,9 @@ function begin(page, http, api, form, node, writeScope) {
   page.__siteContext = key;
   page.__paymentRead = (page.__paymentRead || 0) + 1;
   page.__fileSelectionGeneration = (page.__fileSelectionGeneration || 0) + 1;
+  ticket.uploadDraftKey = JSON.stringify([key, http.sessionGeneration(), currentAuthorization, nodeId,
+    form.date, form.note, files(form).map(file => file.path), page.__fileSelectionGeneration]);
+  ticket.uploadGeneration = http.sessionGeneration();
   return send(ticket, entries, http, api);
 }
 
@@ -369,10 +381,12 @@ async function send(ticket, entries, http, api) {
   const current = () => entries.get(ticket.scope) === ticket && ticket.authorization === authorization(http);
   try {
     if (!ticket.body) {
-      const assetIds = [];
-      for (const file of files(ticket.draft)) {
+      const assetIds = ticket.uploaded;
+      for (const file of files(ticket.draft).slice(assetIds.length)) {
         const assetId = await api.uploadVoucher(file.path, 'ENG_SITE_PHOTO');
-        if (!current()) throw Error('身份已切换，请返回原岗位重新保存');
+        if (!current() || ticket.uploadGeneration !== http.sessionGeneration()) {
+          throw Error('身份已切换，请返回原岗位重新保存');
+        }
         assetIds.push(assetId);
       }
       ticket.body = Object.freeze({ nodeId: ticket.nodeId, note: ticket.draft.note, fileAssetIds: assetIds,
@@ -420,9 +434,13 @@ async function send(ticket, entries, http, api) {
   } catch (error) {
     if (entries.get(ticket.scope) !== ticket) return;
     const code = Number(error?.code ?? error?.data?.code);
-    const uncertain = ticket.body && (!Number.isFinite(code) || code < 0 || code === 0
-      || (code >= 500 && code < 600) || code === 1099000000);
-    ticket.state = uncertain || code === 409 ? 'unknown' : 'failed';
+    const retryable = !Number.isFinite(code) || code < 0 || code === 0 || (code >= 500 && code < 600) || code === 1099000000;
+    if (!ticket.body && retryable && ticket.uploaded?.length && ticket.permitted &&
+        ticket.uploadGeneration === http.sessionGeneration() && visible(ticket.page, ticket, http)) {
+      partialUploads.set(ticket.page, { key: ticket.uploadDraftKey, assetIds: ticket.uploaded });
+    }
+    const uncertain = ticket.body && retryable;
+    ticket.state = uncertain || (ticket.body && code === 409) ? 'unknown' : 'failed';
     ticket.error = error?.msg || error?.message || '现场记录未保存，请核对';
   } finally {
     const page = ticket.page;
