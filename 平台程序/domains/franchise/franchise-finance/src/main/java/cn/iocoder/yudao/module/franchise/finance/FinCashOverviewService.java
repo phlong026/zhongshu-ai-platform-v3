@@ -207,16 +207,18 @@ public class FinCashOverviewService {
         ), company_cost AS (
           SELECT q.total_cents - COALESCE((SELECT sum(a.amount_cents) FROM allocations a
                    WHERE a.company_id=q.company_id AND a.payable_id=q.id),0) amount,
-                 NULLIF(trim(q.category),'') IS NOT NULL OR COALESCE('company'=(
+                 q.business_date IS NOT NULL AND (NULLIF(trim(q.category),'') IS NOT NULL OR COALESCE('company'=(
                    SELECT e.payload::jsonb#>>'{assignment,scope}' FROM pf_command_event e
                    WHERE e.domain='franchise' AND e.org_id=q.company_id AND e.aggregate_type='fin-payable'
                      AND e.aggregate_id=q.id AND e.command='fin-payable-assign' ORDER BY e.revision DESC LIMIT 1
-                 ),false) assigned
+                 ),false)) assigned
           FROM fr_fin_payable q CROSS JOIN cfg
           WHERE q.company_id=cfg.org AND q.project_id IS NULL AND q.book_id IS NULL
-            AND q.source_type='manual' AND COALESCE(q.source_ref,'') NOT LIKE 'fund-movement:%'
+            -- 旧登记入口未写来源及业务日。无法确定归属月时保留为缺失来源，不按创建日推算。
+            AND (q.source_type='manual' OR q.source_type IS NULL)
+            AND COALESCE(q.source_ref,'') NOT LIKE 'fund-movement:%'
             AND NOT q.deleted AND q.status<>'已作废'
-            AND q.business_date>=cfg.begin_date AND q.business_date<cfg.end_date
+            AND (q.business_date IS NULL OR (q.business_date>=cfg.begin_date AND q.business_date<cfg.end_date))
         ), expenses AS (
           SELECT COALESCE(sum(amount) FILTER (WHERE assigned),0) cost,
                  count(*) FILTER (WHERE amount<0 OR (NOT assigned AND amount<>0)) unresolved FROM company_cost

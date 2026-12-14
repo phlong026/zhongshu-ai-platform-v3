@@ -139,6 +139,25 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry("profitCents",null).containsEntry("incompleteCount",1L);
     }
 
+    @Test void legacyCompanyPayablesNeedBothAttributionAndBusinessDate() {
+        long bill=payments.registerPayable(finance,"legacy-undated",
+                new FinPaymentService.PayableCommand(finance.orgId(),null,"管理费",2400,"车队","月结"));
+        var boss=fixture.post(finance.orgId(),"boss",null);
+        directory(boss);
+        actor(boss);
+        var month=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai"));
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",1L).containsEntry("profitCents",null);
+        jdbc.update("UPDATE fr_fin_payable SET category='其他费用',source_type='manual' WHERE id=?",bill);
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",1L).containsEntry("companyExpenseCents",null);
+        jdbc.update("UPDATE fr_fin_payable SET business_date=? WHERE id=?",month.atDay(1),bill);
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",0L).containsEntry("profitCents","-2400");
+        assertThat((Map<String,Object>)cash.overview(boss,month.minusMonths(1).toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",0L).containsEntry("profitCents","0");
+    }
+
     @Test void managementProfitBooksOnlyThisMonthsCorrectionAcrossShanghaiMidnight() {
         var start=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai")).atDay(1);
         for (int version=1; version<=2; version++) {
