@@ -26,3 +26,17 @@
 .login-document-scroll{height:58vh;margin:20rpx 0}.login-document-scroll .card{padding:16rpx 0;margin:0;box-shadow:none;border-radius:0}.login-document-scroll .heading{font-size:30rpx}.login-document-scroll .body-text{font-size:27rpx;line-height:42rpx}
 
 .login-remember-row{margin-top:20rpx;justify-content:space-between}.login-remember-row .remember-account{margin:0;flex:1;text-align:left}.login-remember-row .mini-action{font-size:var(--zs-font-caption)}
+
+.member-form .row input{text-align:right}
+.member-form .page-actions{margin-top:16rpx}
+.member-form .page-actions+.hint{margin-top:10rpx;line-height:1.45}
+.member-roster .heading,.member-roster .member-heading{display:flex;align-items:center;gap:12rpx}
+.member-roster .heading{justify-content:space-between;margin-bottom:6rpx}
+.member-roster .heading .hint{font-weight:400}
+.member-roster .row.member-row{gap:12rpx;padding:18rpx 0;align-items:center}
+.member-row .grow{min-width:0;overflow-wrap:anywhere}
+.member-heading{flex-wrap:wrap;margin-bottom:6rpx}
+.member-heading .strong{font-weight:600}
+.member-heading .position{font-size:22rpx;line-height:1.45;color:#804015;background:#f8f0e7;padding:2rpx 10rpx;border-radius:8rpx}
+.member-roster .member-row .hint{font-size:24rpx;line-height:1.5;overflow-wrap:anywhere}
+.member-roster .member-row .mini-action,.member-form .mini-action{display:flex;align-items:center;justify-content:center;flex:none;min-height:68rpx;min-width:84rpx;margin:0;padding:0 12rpx;font-size:24rpx;line-height:1.35}

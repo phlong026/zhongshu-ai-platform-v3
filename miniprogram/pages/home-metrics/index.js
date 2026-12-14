@@ -1,3 +1,4 @@
+const OwnerDisplay=require('./owner-display');
 const sourceUrl=require('../../utils/home-source-url');
 const Home=require('../../utils/home-metrics'),http=require('../../api/http'),auth=require('../../api/auth');
 const nav=require('../../utils/page-navigation');
@@ -17,8 +18,15 @@ function financeCaption(row,monthly) {
  return [kind,label!==row.title&&label!==kind?label:'',when].filter(Boolean).join(' · ');
 }
 Page({
- data:{title:'业务明细',period:'',monthly:false,loading:false,error:'',...empty},
- onLoad(o={}){this.role=o.role;this.key=o.metric;this.setData({canRegisterVisit:this.role==='business'&&['sales','sales-lead'].includes((auth.currentApiPost()||{}).roleCode),key:this.key,title:Home.metric(this.key,null,this.role).label||'业务明细',period:validMonth(o.period)?o.period:Home.currentPeriod()});},
+ data:{ownerMode:false,title:'业务明细',period:'',monthly:false,loading:false,error:'',...empty},
+ onLoad(o={}){
+  this.role=o.role;this.key=o.metric;
+  const ownerMode=this.role==='owner';
+  this.overdueOnly=ownerMode&&this.key==='dueReceipt'&&o.overdue==='1';
+  const title=(ownerMode&&OwnerDisplay.titles[this.key])||Home.metric(this.key,null,this.role).label||'业务明细';
+  this.setData({ownerMode,canRegisterVisit:this.role==='business'&&['sales','sales-lead'].includes((auth.currentApiPost()||{}).roleCode),
+   key:this.key,title:this.overdueOnly?'逾期待收':title,period:validMonth(o.period)?o.period:Home.currentPeriod()});
+ },
  onShow(){this.__disposed=false;this.load();},onHide(){this.__generation=(this.__generation||0)+1;this.closeDefinition();},onUnload(){this.__disposed=true;this.__generation=(this.__generation||0)+1;},
  onPullDownRefresh(){this.load().finally(()=>wx.stopPullDownRefresh());},
  async load(append=false){
@@ -27,7 +35,7 @@ Page({
   const identity=JSON.stringify([scope,period]);
   if(this.__identity!==identity){this.__identity=identity;this.__page=0;this.setData(empty);}
   if(!scope||!post){this.setData({...empty,loading:false,error:'请登录后查看业务明细'});return;}
-  const page=append?this.__page+1:1;
+  let page=append?this.__page+1:1;
   const alive=()=>{
    if(this.__disposed||generation!==this.__generation||period!==this.data.period)return false;
    if(scope===apiScope())return true;
@@ -36,16 +44,21 @@ Page({
   };
   this.setData({loading:true,error:'',financeMode:this.role==='finance'});
   try{
-   const result=await Home.details(this.role,period,this.key,page);if(!alive())return;
+   const result=this.overdueOnly?await Home.overduePage(period,page,alive):await Home.details(this.role,period,this.key,page);
+   if(!alive())return;
+   if(!result)throw Error('明细数据不完整');
+   if(this.overdueOnly)page=result.page;
+   const more=this.overdueOnly?result.more:page*result.pageSize<Number(result.total);
    if(!Array.isArray(result?.rows)||result.period&&result.period!==period||result.page&&Number(result.page)!==page)throw Error('明细响应与当前月份或页码不符');
    const fresh=result.rows.map(r=>({...r,key:r.source_type+':'+r.id,amountText:(r.amount_cents??r.amount)==null?'':Home.money(r.amount_cents??r.amount,false).value,
     dateSource:dateSources[r.date_source]||'',
+    ownerMeta:this.data.ownerMode?OwnerDisplay.detail(r,this.key,this.data.title,dateSources[r.date_source],result.monthly):'',
     url:sourceUrl(r,this.role,this.key,period,post.roleCode),action:r.source_type==='budget'?'核对预算':this.key==='materialPayableReview'||this.role==='owner'||(this.role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'}));
    // The shared row appends the date itself. Finance puts the stage and its basis on the same line.
    if(this.role==='finance')for(const row of fresh)row.dateSource=financeCaption(row,result.monthly);
    const rows=append?[...this.data.rows,...fresh]:fresh;this.__page=page;
    const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
-   this.setData({rows,monthly:result.monthly,noteText:typeof result.note==='string'?result.note.trim():'',metric:Home.metric(this.key,result,this.role),loading:false,more:page*result.pageSize<Number(result.total),lastSuccess,ready:true,stale:false});
+   this.setData({rows,monthly:result.monthly,noteText:typeof result.note==='string'?result.note.trim():'',metric:Home.metric(this.key,result,this.role),loading:false,more,lastSuccess,ready:true,stale:false});
   }catch(e){if(alive()){
    const forbidden=denied(e);
    this.__failedAppend=append&&!forbidden;

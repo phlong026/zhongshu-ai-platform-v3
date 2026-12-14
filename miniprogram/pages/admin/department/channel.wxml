@@ -1,41 +1,58 @@
-<view class="owner-page">
-  <owner-header title="渠道线索与原单" back/>
-  <view class="owner-content">
-    <view class="owner-period"><text class="owner-muted">按各事项实际发生月</text><picker mode="date" fields="month" value="{{period}}" bindchange="month"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker></view>
-    <view wx:if="{{error}}" class="owner-error"><text>{{error}}</text><button class="owner-link" bindtap="retry">重新加载</button></view>
-    <text wx:if="{{loading}}" class="owner-muted">正在读取渠道原单…</text>
-    <text wx:if="{{lastSuccess}}" class="owner-muted channel-status">{{stale?'显示上次数据 · ':''}}最后成功 {{lastSuccess}}</text>
-    <block wx:if="{{total!==null}}">
-      <view class="owner-card">
-        <view class="owner-heading"><text>所选月渠道</text><text wx:if="{{asOf}}" class="owner-muted">统计截至 {{asOf}}</text></view>
-        <text class="owner-muted">客户的原始来源线索决定后续归属。同一客户同日接待计一次。</text>
-        <view wx:for="{{groups}}" wx:key="key" class="channel-group">
-          <text class="owner-name">{{item.channel}}</text>
-          <text class="owner-muted">线索 {{item.leads}} · 接待 {{item.visits}} · 签约 {{item.contracts}}</text>
-          <text class="owner-muted">合同净回款 ¥{{item.net}}</text>
-          <text class="owner-muted">待补关联 {{item.unlinked}} · 重复线索 {{item.duplicates}} · 跨来源月 {{item.crossMonth}}</text>
-        </view>
-        <text wx:if="{{!groups.length}}" class="owner-empty">所选月无渠道事项</text>
+<owner-header title="渠道线索与原单" back/>
+<view class="dashboard channel-page">
+  <view class="panel summary">
+    <view class="heading">
+      <view class="names">渠道概况<button class="help" bindtap="showDefinition" aria-label="查看渠道统计口径">?</button></view>
+      <picker mode="date" fields="month" value="{{period}}" end="{{latest}}" bindchange="month" aria-label="选择统计月份">
+        <view class="period-pill zs-select-trigger zs-select-compact">{{periodLabel}}</view>
+      </picker>
+    </view>
+    <button wx:if="{{error}}" class="message" bindtap="retry">{{error}} · 重试</button>
+    <text wx:elif="{{loading&&!rows.length}}" class="home-empty">正在读取…</text>
+    <text wx:if="{{stale&&lastSuccess}}" class="aside">上次更新 {{lastSuccess}}</text>
+    <view wx:if="{{groups.length}}" class="channel-grid table-header">
+      <text>渠道</text><text>线索</text><text>接待</text><text>签约</text><text>净回款（元）</text>
+    </view>
+    <view wx:for="{{groups}}" wx:key="key" class="channel-group">
+      <view class="channel-grid">
+        <text class="channel-name">{{item.channel}}</text>
+        <text>{{item.leads}}</text><text>{{item.visits}}</text><text>{{item.contracts}}</text>
+        <text class="channel-net {{item.negative?'red':''}} {{item.amount.length>10?'narrow':''}}">{{item.amount}}</text>
       </view>
-      <view class="owner-card">
-        <view class="owner-heading"><text>同月原单</text><text class="owner-muted">{{total}} 条</text></view>
-        <view wx:for="{{rows}}" wx:key="key" class="channel-group">
-          <text class="owner-name">{{item.type}} · {{item.title}}</text>
-          <text class="owner-muted">{{item.day||'日期待核'}} · {{item.channel}} · {{item.status}}{{item.crossMonth?' · 跨月':''}}</text>
-          <text class="owner-muted" selectable>原单 {{item.sourceId}}{{item.leadId?' · 线索 '+item.leadId:''}}</text>
-          <text wx:if="{{item.leadDate}}" class="owner-muted">来源线索登记日 {{item.leadDate}}</text>
-          <text wx:if="{{item.receiptId}}" class="owner-muted" selectable>关联收款单 {{item.receiptId}}</text>
-          <text wx:if="{{item.cash}}" class="owner-amount">¥{{item.cash}}</text>
-          <button wx:if="{{item.hasOriginal}}" class="owner-link" data-key="{{item.key}}" bindtap="loadOriginal">核对{{item.type}}原单 ›</button>
-          <view wx:if="{{selected===item.key}}">
-            <text wx:if="{{sourceLoading}}" class="owner-muted">正在核对原单…</text>
-            <text wx:if="{{sourceError}}" class="owner-muted">{{sourceError}}</text>
-            <view wx:if="{{sourceInfo}}"><text class="owner-muted">{{sourceInfo.day||'日期待核'}} · {{sourceInfo.status}}</text><text class="owner-muted">{{sourceInfo.note||'暂无原单备注'}}</text></view>
-          </view>
-          <button wx:if="{{item.url}}" class="owner-link" data-key="{{item.key}}" bindtap="openOriginal">{{item.action}} ›</button>
+      <view wx:if="{{item.warnings}}" class="warnings">{{item.warnings}}</view>
+    </view>
+    <text wx:if="{{total===0&&!groups.length}}" class="home-empty">本月暂无渠道记录</text>
+  </view>
+
+  <view wx:if="{{total>0}}" class="panel records">
+    <view class="heading">原单明细<text class="aside">共 {{total}} 条</text></view>
+    <view wx:for="{{rows}}" wx:key="key" class="channel-item">
+      <button class="record-button" bindtap="loadOriginal" data-key="{{item.key}}" aria-expanded="{{selected===item.key}}">
+        <text class="event-type {{item.kind}}">{{item.shortType}}</text>
+        <view class="stretch">
+          <view class="record-title {{selected===item.key?'full':''}}">{{item.title}}</view>
+          <view class="record-meta">{{item.dateLabel}} · {{item.channel}}<text wx:if="{{item.warning}}" class="amber"> · {{item.warning}}</text><text wx:if="{{item.crossMonth}}"> · 跨月</text></view>
         </view>
-        <button wx:if="{{more&&!loading&&!error}}" class="owner-outline channel-more" bindtap="more">加载更多</button>
+        <text wx:if="{{item.amount}}" class="row-amount {{item.negative?'red':''}}">{{item.amount==='—'?'—':'¥'+item.amount}}</text>
+        <view class="chev {{selected===item.key?'down':''}}"/>
+      </button>
+      <view wx:if="{{selected===item.key}}" class="record-detail">
+        <text wx:if="{{sourceLoading}}" class="aside">正在读取…</text>
+        <button wx:elif="{{sourceError}}" class="message" data-key="{{item.key}}" data-retry="{{true}}" bindtap="loadOriginal">{{sourceError}} · 重试</button>
+        <text wx:elif="{{sourceInfo&&sourceInfo.note}}" class="note" selectable>{{sourceInfo.note}}</text>
+        <view class="fact">{{item.type}} · {{item.day||'日期待核'}} · {{item.status}}</view>
+        <view wx:if="{{item.leadDate&&item.leadDate!==item.day}}" class="fact">线索登记于 {{item.leadDate}}</view>
+        <view wx:if="{{showIds}}" class="identifiers">
+          <text selectable>原单 {{item.sourceId}}</text>
+          <text wx:if="{{item.leadId&&item.leadId!==item.sourceId}}" selectable>线索 {{item.leadId}}</text>
+          <text wx:if="{{item.receiptId&&item.receiptId!==item.sourceId}}" selectable>收款单 {{item.receiptId}}</text>
+        </view>
+        <view class="detail-actions">
+          <button class="ids" bindtap="toggleIds">{{showIds?'收起编号':'查看编号'}}</button>
+          <button wx:if="{{item.url}}" class="original" data-key="{{item.key}}" bindtap="openOriginal">{{item.action}}<view class="chev"/></button>
+        </view>
       </view>
-    </block>
+    </view>
+    <button wx:if="{{more&&!error}}" class="message" disabled="{{loading}}" bindtap="more">{{loading?'读取中…':'加载更多'}}</button>
   </view>
 </view>

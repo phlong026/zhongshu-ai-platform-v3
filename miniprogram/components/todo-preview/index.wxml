@@ -1,4 +1,7 @@
-<view class="todo-preview {{appearance==='home'?'home-todos':''}} {{ownerMode?'owner-today-todos':''}}">
+<button wx:if="{{ownerMode&&compact}}" class="summary todo-preview-button" data-mode="all" bindtap="openOwnerList">
+ <image src="/assets/creation-tasks.png"/>{{title}}<view class="summary-total"><text>{{total}}</text> 项  〉</view>
+</button>
+<view wx:else class="todo-preview {{appearance==='home'?'home-todos':''}} {{ownerMode?'owner-today-todos':''}}">
  <view wx:if="{{ownerMode}}" class="owner-todo-heading">
   <text class="owner-todo-title">{{title}}</text>
   <view class="owner-todo-links">

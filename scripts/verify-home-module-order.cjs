@@ -70,7 +70,13 @@ test('门店首页保持问候概览待办，总部三岗位进入带品牌公�
     }
     const greeting = nodes.find(n => hasClass(n, greetingClass));
     assert.ok(greeting, nickname + ' greeting exists');
-    assert.ok(text(greeting).includes(nickname), nickname + ' shows authenticated profile name');
+    if (['boss','owner'].includes(roleCode)) {
+      assert.equal(greeting.attrs['aria-label'], '你好，'+nickname+'，老板工作台');
+      assert.equal(greeting.attrs.title, '老板工作台');
+      const tabs=nodes.filter(n=>hasClass(n,'tab'));
+      assert.deepEqual(tabs.map(text),['经营概况','财务概况']);
+      assert.ok(nodes.find(n=>hasClass(n,'alerts')));
+    } else assert.ok(text(greeting).includes(nickname), nickname + ' shows authenticated profile name');
     const overview=nodes.find(n=>n.tag==='home-overview');
     const todo=nodes.find(n=>n.tag==='todo-preview' || (hasClass(n,todoClass) && /今日待办|待办事项|待办加载中/.test(text(n))));
     assert.ok(todo,nickname+' todo module');

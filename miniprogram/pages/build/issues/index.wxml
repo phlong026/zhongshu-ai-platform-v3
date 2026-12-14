@@ -1,5 +1,5 @@
 <brand-header title="{{quality?'材料质检处置':'现场整改与复验'}}" back="{{true}}"/>
-<view class="body"><view class="card">
+<view class="body {{ownerView?'owner-issue':''}}"><view class="card">
   <text wx:if="{{projectName}}" class="heading">{{projectName}}</text>
   <view wx:if="{{manageTeam}}" class="team">
     <text>现场人员 · {{fieldEngineer||'待指定'}}</text>
@@ -13,7 +13,11 @@
     <text wx:if="{{selected.creatorName}}" class="issue-meta">发起人 · {{selected.creatorName}}</text>
     <text wx:if="{{selected.reviewerName}}" class="issue-meta">验收人 · {{selected.reviewerName}}</text>
     <text wx:elif="{{!quality&&selected.state!=='CLOSED'}}" class="issue-meta">{{selected.ownerUserId?'请负责人核对两名在岗人员及分派':'待项目负责人分派'}}</text>
-    <text wx:if="{{selected.node}}" class="issue-meta">{{selected.node}}</text>
+    <view class="issue-line">
+      <text wx:if="{{selected.node}}" class="issue-meta">{{selected.node}}</text>
+      <button wx:if="{{ownerView}}" class="id-toggle" bindtap="toggleId" aria-expanded="{{showId}}">{{showId?'收起单号':'查看单号'}}</button>
+    </view>
+    <text wx:if="{{!ownerView||showId}}" class="issue-meta" selectable>单号 {{selected.id}}</text>
     <text wx:if="{{quality}}">{{selected.note}}</text>
     <block wx:else>
       <view class="issue-details">
@@ -33,10 +37,10 @@
 <view wx:if="{{selected&&!quality}}" class="card">
   <text class="section-title">处理记录</text>
   <view wx:for="{{selected.history}}" wx:key="id" class="history">
-    <text class="issue-value">{{item.label}}</text>
-    <text wx:if="{{item.occurredAt||item.actorLabel}}" class="issue-meta">{{item.occurredAt}}{{item.occurredAt&&item.actorLabel?' · ':''}}{{item.actorLabel}}</text>
+    <view class="history-heading"><text class="issue-value">{{item.label}}</text>
+    <text wx:if="{{item.occurredAt||item.actorLabel}}" class="issue-meta">{{item.occurredAt}}{{item.occurredAt&&item.actorLabel?' · ':''}}{{item.actorLabel}}</text></view>
     <text wx:if="{{item.note}}" class="issue-note">{{item.note}}</text>
-    <text wx:if="{{item.ownerLabel||item.dueDate}}" class="issue-meta">{{item.ownerLabel?'负责人 '+item.ownerLabel:'负责人未登记'}} · {{item.dueDate?'期限 '+item.dueDate:'期限未登记'}}</text>
+    <text wx:if="{{(item.ownerLabel||item.dueDate)&&(!ownerView||item.action==='assign'||item.ownerUserId!==selected.ownerUserId||item.ownerLabel!==selected.ownerLabel||item.dueDate!==selected.dueDate)}}" class="issue-meta">{{item.ownerLabel?'负责人 '+item.ownerLabel:'负责人未登记'}} · {{item.dueDate?'期限 '+item.dueDate:'期限未登记'}}</text>
   </view>
   <text wx:if="{{!selected.history.length}}">{{selected.note||'暂无已登记的处理记录'}}</text>
 </view>
@@ -79,5 +83,5 @@
     <button wx:if="{{!quality&&selected.canAssign&&!editingAssignment}}" class="issue-secondary" bindtap="showAssignment" disabled="{{saving}}">分派或调整负责人、期限</button>
 </view>
 <view wx:elif="{{error}}" class="card"><text class="error">{{error}}</text><button bindtap="load">重新加载</button></view>
-<view wx:elif="{{!loading&&selected&&!quality&&selected.state!=='CLOSED'}}" class="card"><text class="issue-meta">当前岗位无权办理此整改单</text></view>
+<view wx:elif="{{!loading&&selected&&!quality&&selected.state!=='CLOSED'}}" class="card issue-readonly"><text class="issue-meta">当前岗位无权办理此整改单</text></view>
 </view>

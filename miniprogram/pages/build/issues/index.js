@@ -14,7 +14,7 @@ function viewIssue(row) {
       actorLabel:person(step.actorName,step.actorUserId),ownerLabel:person(step.ownerName,step.ownerUserId)}))};
 }
 Page({
-  data:{rows:[],selected:null,loading:true,saving:false,error:'',title:'',note:'',previousDraftNote:'',photo:'',quality:false,editable:false,
+  data:{ownerView:false,showId:false,rows:[],selected:null,loading:true,saving:false,error:'',title:'',note:'',previousDraftNote:'',photo:'',quality:false,editable:false,
     handlers:[],ownerUserId:'',ownerIndex:-1,dueDate:'',editingAssignment:false,handlerError:''},
   onLoad(options){
     this.options=options;
@@ -37,7 +37,7 @@ Page({
     const keepDraft=!!identity&&this.draftScope===draftScope;
     if(!keepDraft){this.draftScope=null;this.signature='';this.key=null;}
     this.loadedSession=null;
-    this.setData({loading:!!identity,saving:false,error:identity?'':'请先选择有效工作身份',selected:null,editable:false,manageTeam:false,teamChoices:[],rows:[],handlers:[],handlerError:'',
+    this.setData({showId:false,ownerView:false,projectName:'',loading:!!identity,saving:false,error:identity?'':'请先选择有效工作身份',selected:null,editable:false,manageTeam:false,teamChoices:[],rows:[],handlers:[],handlerError:'',
       ...(keepDraft?{}:emptyDraft)});
     if(!identity)return;
     try{
@@ -90,7 +90,7 @@ Page({
       this.loadedScope=scope;
       this.draftScope=canEdit?draftScope:null;
       this.draftState=this.data.selected?.state||'NEW';
-      this.setData({projectName:p.name,loading:false,editable:canEdit,...(canEdit?{}:emptyDraft)});
+      this.setData({projectName:p.name,ownerView:['owner','boss'].includes(post.roleCode),loading:false,editable:canEdit,...(canEdit?{}:emptyDraft)});
     }catch(e){
       if(!alive())return;
       const denied=accessDenied(e);
@@ -125,6 +125,9 @@ Page({
       }catch(e){if(valid()&&this.pending===request)this.setData({teamMessage:e.msg||'请刷新后核对现场人员'});}
       finally{if(this.pending===request){this.pending=null;if(!this.closed&&valid())this.setData({saving:false});}}
     }});
+  },
+  toggleId(){
+    if(this.data.selected&&this.loadedSession?.()&&this.data.ownerView)this.setData({showId:!this.data.showId});
   },
   open(e){if(this.pending)return;this.options.issue=String(e.currentTarget.dataset.id);return this.load();},
   showAssignment(){if(!this.pending)this.setData({editingAssignment:true,error:''});},
