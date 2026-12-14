@@ -18,6 +18,12 @@
     <block wx:else>
       <view class="grid"><input type="digit" placeholder="银行实付（元）" value="{{amount}}" data-key="amount" bindinput="input"/><picker mode="date" value="{{date}}" data-key="date" bindchange="input"><view class="input zs-select-trigger">{{date||'付款日期'}}</view></picker></view>
       <view class="grid"><input placeholder="公司付款账户" maxlength="80" value="{{account}}" data-key="account" bindinput="input"/><input placeholder="真实银行流水号" maxlength="100" value="{{txn}}" data-key="txn" bindinput="input"/></view>
+      <view class="line">
+        <button bindtap="chooseVoucher" disabled="{{busy}}">{{voucher?'更换银行回单':'添加银行回单（选填）'}}</button>
+        <text wx:if="{{voucher}}" class="grow">{{voucher.name}}</text>
+        <button wx:if="{{voucher}}" bindtap="removeVoucher" disabled="{{busy}}">移除</button>
+      </view>
+      <text class="muted">同一张回单供本次所有分摊查看。</text>
       <button class="primary" bindtap="confirm" loading="{{busy}}" disabled="{{busy}}">登记合并实付</button>
     </block>
   </view>
