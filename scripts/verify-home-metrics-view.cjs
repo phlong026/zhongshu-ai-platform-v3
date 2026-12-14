@@ -338,6 +338,39 @@ test('financial original still uses the existing scoped original-record endpoint
 test('取消材料待核实显示零余额待办且两岗位原单只读路由保留精确 ID',()=>{const h=model(),row={source_type:'payable',source_id:'9223372036854775807'},raw={total:2,centsExact:'0'},route=require('../miniprogram/utils/home-source-url');for(const role of ['owner','finance']){const metric=h.metric('materialPayableReview',raw,role);assert.equal(metric.value,'0');assert.equal(metric.caption,'2 笔待核实 · 未付余额');assert.equal(metric.known,true);assert.equal(h.metric('materialPayableReview',null,role).value,'—');assert.equal(route(row,role,'materialPayableReview','2026-11'),'/pages/home-metrics/record?role='+role+'&metric=materialPayableReview&period=2026-11&type=payable&id='+row.source_id);}assert.ok(h.view('owner',{metrics:{materialPayableReview:raw}}).funds.some(x=>x.key==='materialPayableReview'));});
 
  // O05: actual detail Page/WXML, with controllable API completions.
+test('财务首页仅在取消材料笔数与未付余额均为零时紧凑显示，缺数据仍显示未知',()=>{
+ const h=model(), metric=(total,centsExact)=>h.metric('materialPayableReview',{total,centsExact},'finance');
+ assert.equal(metric(0,'0').empty,true);assert.equal(metric(1,'0').empty,false);
+ assert.equal(metric(0,'1').empty,false);assert.ok(!h.metric('materialPayableReview',null,'finance').empty);
+});
+
+test('财务期次隐藏技术阶段码，保留到期口径、原单编号及可读的业务阶段',async()=>{
+ const f=budgetFixture('index',{role:'finance',metric:'receivable',period:'2026-11'}),p=f.page;
+ f.state.post.roleCode='finance';
+ const loading=p.load(),id='9223372036854775807';
+ const base={source_type:'receivable',title:'测试客户',amount_cents:'10000'};
+ f.pending[0].resolve({rows:[{...base,id,subtitle:'STAGE_'+id,date_source:'FINANCE_REGISTERED',date:'2026-11-09'},
+  {...base,id:'21',subtitle:'BASE_DONE',date_source:'UNDATED'}],total:2,period:'2026-11',page:1,pageSize:30,monthly:false,centsExact:'20000'});
+ await loading;
+ assert.equal(p.data.rows[0].dateSource,'合同期次 · 财务到期日');
+ assert.equal(p.data.rows[1].dateSource,'合同期次 · 基础完成 · 未约定到期日');
+ assert.equal(p.data.rows[0].date,'2026-11-09');
+ assert.ok(p.data.rows[0].url.endsWith('homeStage='+id));
+});
+
+test('零条与零余额仍能点击财务首页的材料取消待核实入口',()=>{
+ const {render}=require('./role-page-runtime.cjs'),h=model();
+ const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
+ for(const total of [0,1]){
+  const board=h.view('finance',{metrics:{materialPayableReview:{total,centsExact:'0'}}});
+  const nodes=flatten(render(require('path').resolve('miniprogram/components/home-overview/index.wxml'),{role:'finance',board}));
+  const card=nodes.find(n=>n.attrs?.['data-key']==='materialPayableReview');
+  assert.ok(card);assert.equal(card.attrs.bindtap,'metric');
+  assert.ok(flatten([card]).some(n=>n.text?.includes(total+' 笔待核实')));
+  assert.equal(nodes.some(n=>n.attrs?.class?.includes('review-zero')),total===0);
+ }
+});
+
 test('owner and finance detail ignore old month success or denial after new month loads',async()=>{
  for(const role of ['owner','finance'])for(const late of ['success','denied']){
   const f=budgetFixture('index',{role,metric:'received',period:'2026-10'}),p=f.page;
@@ -373,36 +406,4 @@ test('finance detail rejects inconsistent month or page and clears pending rows 
  const text=viewText(viewNodes('index',p.data));
  assert.doesNotMatch(text,/原有收款|错误月份收款|错误页码收款|原公司收款/);
  assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
-});
-
-test('财务首页仅在取消材料笔数与未付余额均为零时紧凑显示，缺数据仍显示未知',()=>{
- const h=model(), metric=(total,centsExact)=>h.metric('materialPayableReview',{total,centsExact},'finance');
- assert.equal(metric(0,'0').empty,true);assert.equal(metric(1,'0').empty,false);
- assert.equal(metric(0,'1').empty,false);assert.ok(!h.metric('materialPayableReview',null,'finance').empty);
-});
-
-test('财务期次隐藏技术阶段码，保留到期口径、原单编号及可读的业务阶段',async()=>{
- const f=budgetFixture('index',{role:'finance',metric:'receivable',period:'2026-11'}),p=f.page;
- f.state.post.roleCode='finance';
- const loading=p.load(),id='9223372036854775807';
- const base={source_type:'receivable',title:'测试客户',amount_cents:'10000'};
- f.pending[0].resolve({rows:[{...base,id,subtitle:'STAGE_'+id,date_source:'FINANCE_REGISTERED',date:'2026-11-09'},
-  {...base,id:'21',subtitle:'BASE_DONE',date_source:'UNDATED'}],total:2,period:'2026-11',page:1,pageSize:30,monthly:false,centsExact:'20000'});
- await loading;
- assert.equal(p.data.rows[0].financeCaption,'合同期次 · 财务到期日 2026-11-09');
- assert.equal(p.data.rows[1].financeCaption,'合同期次 · 基础完成 · 未约定到期日');
- assert.ok(p.data.rows[0].url.endsWith('homeStage='+id));
-});
-
-test('零条与零余额仍能点击财务首页的材料取消待核实入口',()=>{
- const {render}=require('./role-page-runtime.cjs'),h=model();
- const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
- for(const total of [0,1]){
-  const board=h.view('finance',{metrics:{materialPayableReview:{total,centsExact:'0'}}});
-  const nodes=flatten(render(require('path').resolve('miniprogram/components/home-overview/index.wxml'),{role:'finance',board}));
-  const card=nodes.find(n=>n.attrs?.['data-key']==='materialPayableReview');
-  assert.ok(card);assert.equal(card.attrs.bindtap,'metric');
-  assert.ok(flatten([card]).some(n=>n.text?.includes(total+' 笔待核实')));
-  assert.equal(nodes.some(n=>n.attrs?.class?.includes('review-zero')),total===0);
- }
 });

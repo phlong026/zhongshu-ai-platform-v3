@@ -12,9 +12,8 @@ function financeCaption(row,monthly) {
  const raw=String(row.subtitle||'').trim();
  const kind=row.source_type==='receivable'?'合同期次':row.source_type==='project-receivable'?'工程原约定':'';
  const label=kind?(/^STAGE_\d+$/.test(raw)?'':stages[raw]||raw):states[raw]||raw;
- const date=row.date||'';
  const prefix={FINANCE_REGISTERED:'财务到期日',ENGINEERING_ESTIMATE:'工程预计到期',UNDATED:'未约定到期日'}[row.date_source];
- const when=prefix?prefix+(date?' '+date:''):date||(monthly?'实际日期待核':'无约定日期');
+ const when=prefix||(!row.date?(monthly?'实际日期待核':'无约定日期'):'');
  return [kind,label!==row.title&&label!==kind?label:'',when].filter(Boolean).join(' · ');
 }
 Page({
@@ -40,8 +39,10 @@ Page({
    const result=await Home.details(this.role,period,this.key,page);if(!alive())return;
    if(!Array.isArray(result?.rows)||result.period&&result.period!==period||result.page&&Number(result.page)!==page)throw Error('明细响应与当前月份或页码不符');
    const fresh=result.rows.map(r=>({...r,key:r.source_type+':'+r.id,amountText:(r.amount_cents??r.amount)==null?'':Home.money(r.amount_cents??r.amount,false).value,
-    dateSource:dateSources[r.date_source]||'',financeCaption:this.role==='finance'?financeCaption(r,result.monthly):'',
+    dateSource:dateSources[r.date_source]||'',
     url:sourceUrl(r,this.role,this.key,period,post.roleCode),action:r.source_type==='budget'?'核对预算':this.key==='materialPayableReview'||this.role==='owner'||(this.role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'}));
+   // The shared row appends the date itself. Finance puts the stage and its basis on the same line.
+   if(this.role==='finance')for(const row of fresh)row.dateSource=financeCaption(row,result.monthly);
    const rows=append?[...this.data.rows,...fresh]:fresh;this.__page=page;
    const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
    this.setData({rows,monthly:result.monthly,noteText:typeof result.note==='string'?result.note.trim():'',metric:Home.metric(this.key,result,this.role),loading:false,more:page*result.pageSize<Number(result.total),lastSuccess,ready:true,stale:false});
