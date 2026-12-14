@@ -61,7 +61,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         for(int i=0;i<3;i++) {
             long amount=i==1?20000:10000;
             long payable=workbench.register(finance,"batch-due-"+i,new FinWorkbenchService.EntryCommand(
-                "company","payable","合成测试采购","其他费用",amount,date,"供货方",null,null,null));
+                "company","payable","合成测试采购 "+i,"其他费用",amount,date,"测试供应商 "+i,null,null,null));
             ids.add(payments.register(finance,"batch-pay-"+i,new FinPaymentService.PaymentCommand(
                 payable,amount,date,i==0?"one-real-transfer":null,null,"COMPANY",null,null,"公司账户")));
         }
