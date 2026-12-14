@@ -730,6 +730,8 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(focus).extracting(r->r.get("id")).containsExactly("11","12");
   assertThat(focus.get(0)).containsEntry("actual_start_at",today.minusDays(4).toString());
   assertThat(focus.get(1)).containsEntry("actual_start_at",null);
+  assertThat(focus.get(0).get("attention_reason")).isEqualTo(attention.get(0).get("subtitle"));
+  assertThat(focus.get(1)).containsEntry("attention_reason","");
   var assigned=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
   jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=? WHERE id=11",assigned.userId());
   jdbc.update("UPDATE fr_eng_plan_node SET delay_owner_user_id=? WHERE id=51",assigned.userId());
@@ -932,6 +934,12 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  @Test @org.springframework.transaction.annotation.Transactional
  void handoverMetricsFollowCurrentExternalAndLegacyActionStatesRegardlessOfRegistrationMonth() {
   createHomeCommissionTables();
+  jdbc.execute("ALTER TABLE fr_customer ADD last_follow_at timestamptz, ADD next_visit_date date");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,customer_id bigint,status text)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date,note text,created_at timestamptz)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_follow(customer_id bigint,company_id bigint,author_user_id bigint,contact_kind text,occurred_on date,note text,create_time timestamptz)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_step_supplement(customer_id bigint,note text,created_at timestamptz)");
+  jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");
   var boss=fixture.post(fixture.store().orgId(),"boss",null); long org=boss.orgId();
   var home=new HomeMetricsService(jdbc);
   jdbc.update("INSERT INTO fr_customer(id,company_id,name) VALUES(1,?,'外部委托'),(2,?,'旧委托')",org,org);
@@ -943,6 +951,8 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
    jdbc.update("UPDATE fr_commission SET status=? WHERE id=101",state);
    String[] pending=Set.of("EXTERNAL_READY","HANDOVER_RETURNED").contains(state)?new String[]{"101"}:new String[0];
    for(String role:List.of("business","owner")) assertHomeIds(home,boss,role,"2026-11","handover",pending);
+   var focus=(List<Map<String,Object>>)new HomeTeamService(jdbc).focus(boss,"business","2026-11",1).get("rows");
+   assertThat(focus).filteredOn(row->Boolean.TRUE.equals(row.get("awaiting_handover"))).hasSize(pending.length);
   }
   for(String state:List.of("DESIGNING","DISPATCHED","HANDOVER_SUBMITTED","HANDOVER_RETURNED","HANDOVER_SUBMITTED","ACCEPTED")) {
    jdbc.update("UPDATE fr_commission SET status=? WHERE id=102",state);

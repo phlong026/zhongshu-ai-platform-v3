@@ -183,6 +183,51 @@ public class FinCashOverviewService {
         String revision;
     }
 
+    // 管理口径与法定利润、现金流分开。结项首次确认计全额，后续修订仅在重确月计入差额。
+    // 公司费用沿用项目成本确认口径，以原应付业务日归月，减掉分入项目的份额，不再按付款、报销重复扣。
+    private static final String MANAGEMENT = """
+        WITH cfg AS (SELECT ?::bigint org, ?::date begin_date, ?::date end_date),
+        versions AS (
+          SELECT a.project_id, a.version,
+            a.snapshot->>'projectContributionProfitCents' amount,
+            CASE WHEN a.version=1 THEN '0' ELSE prev.snapshot->>'projectContributionProfitCents' END previous
+          FROM fr_fin_project_accounting a CROSS JOIN cfg
+          LEFT JOIN fr_fin_project_accounting prev ON prev.company_id=a.company_id
+            AND prev.project_id=a.project_id AND prev.version=a.version-1
+          WHERE a.company_id=cfg.org
+            AND a.confirmed_at >= (cfg.begin_date::timestamp AT TIME ZONE 'Asia/Shanghai')
+            AND a.confirmed_at < (cfg.end_date::timestamp AT TIME ZONE 'Asia/Shanghai')
+        ), contributions AS (
+          SELECT count(DISTINCT project_id) projects,
+            count(*)-count(delta) missing, COALESCE(sum(delta),0) contribution
+          FROM (SELECT project_id, CASE WHEN amount ~ '^-?[0-9]+$' AND previous ~ '^-?[0-9]+$'
+                         THEN amount::numeric - previous::numeric END delta FROM versions) changes
+        ), allocations AS (
+        """ + FinCostAllocationService.SHARES.formatted("(SELECT org FROM cfg)") + """
+        ), company_cost AS (
+          SELECT q.total_cents - COALESCE((SELECT sum(a.amount_cents) FROM allocations a
+                   WHERE a.company_id=q.company_id AND a.payable_id=q.id),0) amount,
+                 NULLIF(trim(q.category),'') IS NOT NULL OR COALESCE('company'=(
+                   SELECT e.payload::jsonb#>>'{assignment,scope}' FROM pf_command_event e
+                   WHERE e.domain='franchise' AND e.org_id=q.company_id AND e.aggregate_type='fin-payable'
+                     AND e.aggregate_id=q.id AND e.command='fin-payable-assign' ORDER BY e.revision DESC LIMIT 1
+                 ),false) assigned
+          FROM fr_fin_payable q CROSS JOIN cfg
+          WHERE q.company_id=cfg.org AND q.project_id IS NULL AND q.book_id IS NULL
+            AND q.source_type='manual' AND COALESCE(q.source_ref,'') NOT LIKE 'fund-movement:%'
+            AND NOT q.deleted AND q.status<>'已作废'
+            AND q.business_date>=cfg.begin_date AND q.business_date<cfg.end_date
+        ), expenses AS (
+          SELECT COALESCE(sum(amount) FILTER (WHERE assigned),0) cost,
+                 count(*) FILTER (WHERE amount<0 OR (NOT assigned AND amount<>0)) unresolved FROM company_cost
+        )
+        SELECT projects AS "projectCount", missing+unresolved AS "incompleteCount",
+               CASE WHEN missing=0 THEN contribution::text END AS "confirmedContributionCents",
+               CASE WHEN unresolved=0 THEN cost::text END AS "companyExpenseCents",
+               CASE WHEN missing+unresolved=0 THEN (contribution-cost)::text END AS "profitCents"
+        FROM contributions CROSS JOIN expenses
+        """;
+
     private String cashRevision(Object[] args) {
         return jdbc.queryForObject(CASH + ", visible_cash AS (" + ENTRY_PROJECTION
                 + " WHERE (" + MONTH + ") OR c.date IS NULL) "
@@ -214,6 +259,9 @@ public class FinCashOverviewService {
             """+SUMS+" FROM cash WHERE "+MONTH+"""
               GROUP BY 1,2,3,4,5,6 ORDER BY group_type,label,group_key
             """,args));
+        if (Set.of("boss","owner").contains(post.roleCode())) {
+            result.put("managementProfit",jdbc.queryForMap(MANAGEMENT,post.orgId(),window.start(),window.end()));
+        }
         result.put("bankBalanceCents",null);
         result.put("companyProfitCents",null);
         result.put("missingSources",Map.of(

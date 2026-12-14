@@ -74,6 +74,22 @@ public class HomeMetricsService {
                     AND s.customer_id=c.id AND h.status IN ('PENDING','ACCEPTED'))
             GROUP BY c.id,c.name
             """;
+    static final String PENDING_HANDOVER = SIGNED_CUSTOMER_HANDOVER+" UNION ALL "+CUSTOMER_HANDOVER+"h.status='RETURNED' UNION ALL "+ COMMISSION+"s.status IN ('EXTERNAL_READY','DISPATCHED','HANDOVER_RETURNED') AND NOT EXISTS "
+                    +"(SELECT 1 FROM fr_sale_contract k WHERE k.company_id=c.company_id AND k.customer_id=c.id AND k.status='SIGNED' AND NOT k.deleted AND k.signed_date IS NOT NULL)";
+    static final String ATTENTION = """
+                SELECT p.id::text id,p.name title,reason.subtitle,(p.create_time AT TIME ZONE 'Asia/Shanghai')::date date,
+                       0::bigint amount,'project' source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
+                FROM projects p CROSS JOIN LATERAL (
+                    SELECT concat_ws(' · ',
+                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_plan_node n WHERE n.project_id=p.id AND n.company_id=p.company_id
+                        AND n.status<>'DONE' AND COALESCE(n.baseline_end_date,n.end_date)<(SELECT today FROM cfg)) THEN '节点逾期' END,
+                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_rectification i WHERE i.project_id=p.id AND i.company_id=p.company_id
+                        AND i.state<>'CLOSED') THEN '整改未销项' END,
+                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_supply_receipt r WHERE r.project_id=p.id AND r.company_id=p.company_id
+                        AND r.quality='REJECTED' AND r.quality_resolution->>'result' IS DISTINCT FROM '更换后合格') THEN '材料质量异常' END
+                    ) subtitle
+                ) reason WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER') AND reason.subtitle<>''
+                """;
     private static String month(String date) { if(date.endsWith("create_time")||date.endsWith("published_at"))date="("+date+" AT TIME ZONE 'Asia/Shanghai')"; return date+">=(SELECT begin_date FROM cfg) AND "+date+"<(SELECT end_date FROM cfg)"; }
     private static String cash(String kind,boolean customersOnly) {
         String select=customersOnly
@@ -100,10 +116,8 @@ public class HomeMetricsService {
             add(m,"designs","设计办理中","单",false,"已提交、尚未完成工程接收的有效设计委托。",COMMISSION+"s.status NOT IN ('DRAFT','ACCEPTED','CANCELLED','VOID')");
             add(m,"commissions","设计委托","单",true,"外部委托按首次登记、旧委托按首次提交计入当月；变更、重试和旧单转换不重复计数。",FIRST_COMMISSION+month("(COALESCE(v.create_time,e.created_at) AT TIME ZONE 'Asia/Shanghai')"));
             add(m,"followups","待跟进","人",false,"尚未首次跟进，或约定的下次跟进日期已到（含今天）的客户；已流失、暂缓不计入。",CUSTOMER.replace("(c.create_time AT TIME ZONE 'Asia/Shanghai')::date date","c.next_visit_date date")+"NOT"+INACTIVE_CUSTOMER+" AND (c.last_follow_at IS NULL OR c.next_visit_date<=(SELECT today FROM cfg))");
-            String legacyReady = COMMISSION+"s.status IN ('EXTERNAL_READY','DISPATCHED','HANDOVER_RETURNED') AND NOT EXISTS "
-                    +"(SELECT 1 FROM fr_sale_contract k WHERE k.company_id=c.company_id AND k.customer_id=c.id AND k.status='SIGNED' AND NOT k.deleted AND k.signed_date IS NOT NULL)";
             add(m,"handover","待移交","项",false,"已签约待首次移交、工程退回待补充的客户及待移交的历史业务。",
-                    SIGNED_CUSTOMER_HANDOVER+" UNION ALL "+CUSTOMER_HANDOVER+"h.status='RETURNED' UNION ALL "+legacyReady);
+                    PENDING_HANDOVER);
         }
         if(role.equals("engineering")||role.equals("owner")) {
             add(m,"building","在建项目","个",false,"当前处于施工中的工程。",PROJECT+"p.status='IN_PROGRESS'");
@@ -164,20 +178,7 @@ public class HomeMetricsService {
                         "有待收余额但尚无同公司合同与工程的可核对原单关系，暂不计入项目到期待收。",
                         "SELECT * FROM debts WHERE source_type='receivable' AND project_id IS NULL AND amount>0");
             }
-            add(m,"attention","需关注工程","个",false,"在办项目按逾期节点、未销项整改及材料质量异常去重，明细列出实际原因。","""
-                SELECT p.id::text id,p.name title,reason.subtitle,(p.create_time AT TIME ZONE 'Asia/Shanghai')::date date,
-                       0::bigint amount,'project' source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
-                FROM projects p CROSS JOIN LATERAL (
-                    SELECT concat_ws(' · ',
-                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_plan_node n WHERE n.project_id=p.id AND n.company_id=p.company_id
-                        AND n.status<>'DONE' AND COALESCE(n.baseline_end_date,n.end_date)<(SELECT today FROM cfg)) THEN '节点逾期' END,
-                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_rectification i WHERE i.project_id=p.id AND i.company_id=p.company_id
-                        AND i.state<>'CLOSED') THEN '整改未销项' END,
-                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_supply_receipt r WHERE r.project_id=p.id AND r.company_id=p.company_id
-                        AND r.quality='REJECTED' AND r.quality_resolution->>'result' IS DISTINCT FROM '更换后合格') THEN '材料质量异常' END
-                    ) subtitle
-                ) reason WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER') AND reason.subtitle<>''
-                """);
+            add(m,"attention","需关注工程","个",false,"在办项目按逾期节点、未销项整改及材料质量异常去重，明细列出实际原因。",ATTENTION);
         }
         if(role.equals("finance")||role.equals("owner")) {
             add(m,"received","已登记收款","元",true,"财务已登记的公司收款，包含经营收款及员工归还等。",cash("RECEIPT",false));
