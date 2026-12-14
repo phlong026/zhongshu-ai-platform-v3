@@ -11,3 +11,12 @@
 .payroll-picker{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .payroll-check{display:flex;align-items:center;gap:18rpx;justify-content:space-between;line-height:36rpx;font-size:24rpx;color:#76614f;margin-bottom:12rpx}
 .payroll-check .accounting-link{flex:none;margin:0;min-height:72rpx}
+
+.payroll-toolbar .payroll-families{gap:4rpx;flex:1;min-width:0}
+.payroll-toolbar .payroll-tab{flex:1;white-space:nowrap;font-size:24rpx;padding:0 6rpx}
+.payroll-money-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:14rpx}
+.score-row{display:flex;gap:12rpx;align-items:center;justify-content:space-between;padding:14rpx 0;border-bottom:1rpx solid #eee8de;font-size:25rpx}
+.score-row text:first-child{flex:1;min-width:0}
+.score-row .payroll-picker{width:128rpx;margin:0;padding:10rpx;text-align:center;min-height:66rpx}
+.score-row .accounting-link{flex:none;margin:0}
+.review-mark{padding:16rpx 18rpx;margin:18rpx 0;background:#fcf5eb;border-radius:12rpx;color:#854318;font-size:26rpx;overflow-wrap:anywhere}

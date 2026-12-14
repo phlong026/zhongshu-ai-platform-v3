@@ -11,13 +11,13 @@ const root = path.resolve(__dirname, '..');
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 
 const engineering = read('miniprogram/utils/platform-engineering.js');
-assert(engineering.includes('own, canPay: false, finance: financeRole'), '工程记录视图不得投影财务付款入口（canPay 恒 false，付款统一走财务桌面）');
+assert(engineering.includes('canPay: false, finance: financeRole'), '工程记录视图不得投影财务付款入口（canPay 恒 false，付款统一走财务桌面）');
 
 const records = read('miniprogram/utils/engineering-records.js');
 assert(records.includes("payUrl:q?'/pages/admin/finance-desk/index?view=flows&tab=payables':''"), '材料应付链接须指向财务桌面 payables 流');
 
 const recordPage = read('miniprogram/pages/build/record/index.js');
-assert(recordPage.includes("termsRole:apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||['boss','owner'].includes(apiRole))"), '老板/门店财务保留核对并记录采购金额能力');
+assert(recordPage.includes("termsRole:!routeReadOnly&&!archived&&granted('terms')&&apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||apiRole==='boss')"), '老板/门店财务保留核对并记录采购金额能力');
 assert(!recordPage.includes("canPay=O.has(a.role,'finance')"), '记录页不得自行投影财务付款权');
 
 const recordTemplate = read('miniprogram/pages/build/record/index.wxml');

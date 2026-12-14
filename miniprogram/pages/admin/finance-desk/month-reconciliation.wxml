@@ -1,3 +1,4 @@
+<navigator class="fin-card fin-heading purchase-link" url="/pages/admin/purchases/index"><text class="fin-title">采购对账</text><text class="fin-muted">计划、到货与付款 ›</text></navigator>
 <view class="fin-card">
  <view class="fin-heading"><text class="fin-title">{{monthClosing.period}} 收支</text><text class="fin-muted fin-refresh-hint" bindtap="retryMonthClosing">{{monthClosing.status==='loading'?'更新中…':monthClosing.status==='degraded'?'更新失败，点此重试':'最新流水'}}</text></view>
  <block wx:if="{{monthClosing.currentRows.length}}">

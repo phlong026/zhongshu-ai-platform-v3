@@ -20,6 +20,8 @@ module.exports=function(page,api){
    if(!alive()||this.data.wbForm||this.data.registerBusy||this.data.paymentPending||this.data.journeyResult)return;
    const row=model.record(response,route.payrollCompany),settlement=model.settlement(response.settlement);
    if(row.id!==recordId||settlement.currentRecordId!==recordId)throw Error('核算版本已有更正，请返回核算记录重新核对');
+   if(row.assessment&&response.review?.status!=='APPROVED')throw Error('该版本尚未复核通过');
+   if(row.assessment&&settlement.unpaidText==='0.00')throw Error('该版本已无未发余额');
    this.openWorkbenchEntry(event('expense'));
    if(this.data.wbForm?.type!=='expense')return;
    this.__payrollOpened=true;

@@ -34,6 +34,7 @@
        <text class="eng-muted eng-grow">{{p.manager}}</text>
        <button wx:if="{{canTransferManager&&!managerTransferOpen&&!managerTransferPending}}" class="eng-link" bindtap="openManagerTransfer" disabled="{{busy}}">转交工程<image class="plan-site-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
       </view>
+      <view wx:if="{{canTransferManager}}" class="project-manager-row"><text>现场分工</text><navigator class="eng-link" url="/pages/build/issues/index?project={{p.id}}">现场人员与整改 ›</navigator></view>
       <view wx:if="{{managerTransferOpen||managerTransferPending}}">
        <text wx:if="{{managerTransferError}}" class="eng-muted">{{managerTransferError}}</text>
        <text wx:if="{{managerTransferLoading}}" class="eng-muted">正在查找可接手同事…</text>
