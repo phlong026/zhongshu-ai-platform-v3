@@ -135,7 +135,12 @@ test('财务由核算记录进入原支出表，固定员工和月份，只登�
   const desk = getCurrentPages().at(-1); assert.equal(desk.route, 'pages/admin/finance-desk/index');
   assert.equal(desk.data.wbForm.payrollRecordId, row.id); assert.equal(desk.data.wbForm.counterparty, row.snapshot.userName);
   assert.equal(desk.data.wbForm.scope, 'company'); assert.equal(desk.data.wbForm.category, '绩效薪酬'); assert.ok(!desk.data.wbForm.amount);
-  desk.setData({ 'wbForm.amount': '123.45', 'wbForm.accountName': '公司账户' });
+  for (const [value,excess] of [['3000',false],['3000.01',true],['',false],['123.45',false]]) {
+    desk.wbInput({ currentTarget: { dataset: { field: 'amount' } }, detail: { value } });
+    assert.equal(desk.data.wbForm.payrollExcess,excess);
+    assert.equal(env.requests.filter(r => r.route === payPath).length,0);
+  }
+  desk.setData({ 'wbForm.accountName': '公司账户' });
   const save = desk.submitJourneyEntry(); desk.submitJourneyEntry(); await flush();
   assert.equal(env.requests.filter(r => r.route === payPath).length, 1); assert.equal(env.requests.filter(r => r.route.endsWith('/workbench/entries')).length, 0);
   assert.equal(pending.data.amountCents, 12345); assert.equal(pending.data.expectedRegistrationCount, 0); assert.ok(pending.header['Idempotency-Key']);
@@ -390,6 +395,29 @@ test('月奖按有效权重核算，逐项核定、代扣后付款，不能重�
   s.metrics.forEach(r=>r.na=true);assert.throws(()=>model.recordPayload(form,ctx,'FINANCE'));
 });
 
+test('按评分更正旧工资时仅提示一次历史提成，核对返回后可移除且保留工资草稿', async () => {
+  const env = await setup(), previous = env.context;
+  const scheme = { role: 'sales', family: 'BUSINESS', name: '业务员',
+    metrics: [40, 25, 20, 15].map((weight, i) => ({ weight, label: '考核' + i })) };
+  env.context = month => ({ ...previous(month), schemes: [scheme], schemeVersion: 'v1', manualOnly: false,
+    staff: [{ id: '801', name: '业务同事', role: 'sales', family: 'BUSINESS' }] });
+  const page = await env.open();
+  await env.fill(page);
+  page.setData({ 'form.commissions': [{ key: 'old', projectId: project, amount: '120.00', basis: '原项目提成' }] });
+  const text = env.text(page);
+  assert.equal((text.match(/历史提成/g) || []).length, 1);
+  assert.match(text, /查项目提成/);
+  assert.doesNotMatch(text, /已生成项目应付的提成/);
+  page.onHide();
+  await page.onShow();
+  await flush();
+  assert.equal(page.data.form.commissions[0].amount, '120.00');
+  page.removeLine({ currentTarget: { dataset: { key: 'old' } } });
+  assert.doesNotMatch(env.text(page), /历史提成|查项目提成/);
+  assert.equal(page.data.form.base, '3000.01');
+  assert.equal(env.posts().length, 0);
+});
+
 test('按在岗模板录入月奖，清单直接显示复核结论，编辑后需要重新确认',async()=>{
   const env=await setup(),orig=env.context;
   const scheme={role:'sales',family:'BUSINESS',name:'业务员',metrics:[40,25,20,15].map((weight,i)=>({weight,label:'考核'+i}))};
@@ -475,4 +503,34 @@ test('对账清单追加下一页时保留展开明细的读取和核对操作',
   assert.equal(page.data.historyLoading,false);
   assert.equal(page.data.checks[0].label,'退回');
   assert.equal(page.data.selected.canSubmit,true);
+});
+
+test('合并付款一次上传共享回单，弱网原请求重试不重复上传',async(t)=>{
+  const env=await setup(),route='/franchise/finance/purchases';
+  let uploads=0,allocation;
+  const api=require('../miniprogram/api/finance');
+  t.mock.method(api,'uploadVoucher',async(path,name)=>{
+    assert.equal(path,'/tmp/batch.pdf');assert.equal(name,'回单.pdf');
+    uploads++;return '9007199254740999981';
+  });
+  env.handler=(url,req)=>{
+    if(url===route+'/allocate'){allocation=req;return {pending:true};}
+    if(url===route)return {rows:[],count:0,page:1,canWrite:true};
+  };
+  await env.runtime.callWxMethod('navigateTo',{url:'/pages/admin/purchases/index'});await flush();
+  const page=getCurrentPages().at(-1);
+  const voucher={path:'/tmp/batch.pdf',name:'回单.pdf'};
+  const body={account:'公司户',date:'2026-12-14',transactionNo:'synthetic-1',totalCents:30000,
+    lines:[{supplyId:'51',snapshot:'a',amountCents:10000},{supplyId:'52',snapshot:'b',amountCents:20000}]};
+  page.setData({voucher});
+  const first=page.postAllocation(body,voucher);await flush();
+  assert.equal(allocation.data.voucherFileId,'9007199254740999981');
+  const key=allocation.header['Idempotency-Key'];
+  send(allocation,null,409);await first;
+  const retry=page.postAllocation(body,page.data.voucher);await flush();
+  assert.equal(allocation.header['Idempotency-Key'],key);
+  assert.equal(uploads,1);
+  assert.equal(allocation.data.totalCents,30000);
+  send(allocation,{batchId:'99'});await retry;
+  assert.equal(page.data.voucher,null);
 });

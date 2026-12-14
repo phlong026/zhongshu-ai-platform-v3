@@ -1,12 +1,12 @@
 <navigator class="fin-card fin-heading purchase-link" url="/pages/admin/purchases/index"><text class="fin-title">采购对账</text><text class="fin-muted">计划、到货与付款 ›</text></navigator>
 <view class="fin-card">
- <view class="fin-heading"><text class="fin-title">本月收支 · {{monthClosing.period}}</text><text class="fin-muted fin-refresh-hint" bindtap="retryMonthClosing">{{monthClosing.status==='loading'?'更新中…':monthClosing.status==='degraded'?'更新失败，点此重试':'最新流水'}}</text></view>
+ <view class="fin-heading"><text class="fin-title">{{monthClosing.period}} 收支</text><text class="fin-muted fin-refresh-hint" bindtap="retryMonthClosing">{{monthClosing.status==='loading'?'更新中…':monthClosing.status==='degraded'?'更新失败，点此重试':'最新流水'}}</text></view>
  <block wx:if="{{monthClosing.currentRows.length}}">
   <view wx:for="{{monthClosing.currentRows}}" wx:key="label" class="book-info-row"><text>{{item.label}}<text wx:if="{{item.count!==undefined}}"> · {{item.count}}笔</text></text><text>¥{{item.value}}</text></view>
   <text class="fin-note">员工垫付单列，实际报销计入公司实付。</text>
-  <text wx:if="{{financeRefreshing||reconciliation.status==='loading'}}" class="fin-muted">待关联资金正在核对…</text>
+  <text wx:if="{{financeRefreshing||reconciliation.status==='loading'}}" class="fin-muted">正在核对待关联资金…</text>
   <view wx:elif="{{reconciliation.status!=='ready'||reconciliation.month!==monthClosing.period||reconciliation.message}}" class="journey-note">
-   <text>待关联资金还没核对。</text><button class="fin-text" bindtap="retryPlatformFinance">重新核对</button>
+   <text>待关联资金尚未核对。</text><button class="fin-text" bindtap="retryPlatformFinance">重新核对</button>
   </view>
   <text wx:elif="{{reconciliation.abnormalCount}}" class="journey-note">全公司还有 {{reconciliation.abnormalCount}} 笔资金待关联，请核对原始记录。</text>
  </block>
@@ -18,7 +18,7 @@
  <text class="fin-note">{{monthClosing.confirmed.byName}} · {{monthClosing.confirmedAt}}</text>
  <view wx:for="{{monthClosing.confirmedRows}}" wx:key="label" class="book-info-row"><text>{{item.label}}<text wx:if="{{item.count!==undefined}}"> · {{item.count}}笔</text></text><text>¥{{item.value}}</text></view>
  <text wx:if="{{monthClosing.confirmed.legacy}}" class="journey-note">历史确认仅保留原汇总，请按最新流水复核。</text>
- <text wx:elif="{{monthClosing.needsReview}}" class="journey-note">账有变化，待复核。以上仍为上次确认金额。</text>
+ <text wx:elif="{{monthClosing.needsReview}}" class="journey-note">账目有变动，以上为上次确认金额。请复核。</text>
 </view>
 <view class="fin-card">
  <button class="fin-primary" bindtap="reconcileBook" loading="{{busy}}" disabled="{{monthClosing.status!=='ready'||busy||(monthClosing.confirmed&&!monthClosing.needsReview)}}">{{monthClosing.confirmed?(monthClosing.needsReview?'复核已入账收支':'已入账收支已确认'):'仅确认已入账收支'}}</button>

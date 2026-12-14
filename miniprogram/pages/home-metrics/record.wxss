@@ -1,1 +1,14 @@
 @import "./index.wxss";
+
+.original-card{background:#fff;border-radius:20rpx;padding:24rpx 26rpx 6rpx;line-height:1.45;overflow-wrap:anywhere}
+.original-heading,.original-field,.original-id{display:flex;align-items:center;justify-content:space-between;gap:16rpx}
+.original-heading{font-size:32rpx;font-weight:650}
+.original-state{max-width:45%;flex:none;padding:4rpx 12rpx;border-radius:10rpx;background:#f8f1e9;color:#804015;font-size:24rpx;font-weight:500}
+.original-amount{font-size:48rpx;color:#804015;font-weight:650;padding:12rpx 0 20rpx}
+.original-field,.original-id{min-height:80rpx;padding:10rpx 0;border-top:1rpx solid #ece6e0;font-size:27rpx}
+.original-field>text:first-child{color:#69635e;flex:none}
+.original-field>text:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.original-id{color:#804015;font-size:25rpx}
+.original-id image{width:14rpx;height:24rpx}
+.original-id .expanded{transform:rotate(90deg)}
+.original-number{display:block;color:#69635e;font-size:26rpx;padding-bottom:18rpx}

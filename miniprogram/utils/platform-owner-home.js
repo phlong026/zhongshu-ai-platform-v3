@@ -97,6 +97,7 @@ function projectsView(source) {
       : source.projectsStatus === 'loading' ? '重点项目加载中…' : '重点项目暂不可用',
     sites: rows.slice(0, 3).map(row => ({
       key: 'project-' + row.id,
+      owner: row.owner || '待分配',
       name: row.title,
       stage: Engineering.statusView(row.note),
       date: Engineering.dateOf(row.actual_start_at),

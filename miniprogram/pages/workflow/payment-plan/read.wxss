@@ -1,1 +1,20 @@
 @import "./index.wxss";
+
+.plan-page .plan-body{padding:12rpx 16rpx calc(36rpx + env(safe-area-inset-bottom));font-variant-numeric:tabular-nums}
+.plan-body .plan-card{margin-bottom:14rpx;border:0;border-radius:20rpx;padding:20rpx 24rpx 0}
+.plan-body .plan-heading{display:flex;align-items:center;justify-content:space-between;gap:6rpx 18rpx;flex-wrap:wrap}
+.plan-body .plan-heading>text:first-child{flex:1 1 36%;min-width:0;overflow-wrap:anywhere}
+.plan-body .plan-heading>text:last-child{max-width:100%;text-align:right;margin-left:auto;overflow-wrap:anywhere}
+.plan-body .plan-total{margin:12rpx 0 4rpx}
+.read-actions,.stage-terms{display:flex;align-items:center;gap:8rpx 16rpx;flex-wrap:wrap}
+.read-actions{justify-content:space-between;margin-top:18rpx;border-top:1rpx solid #ece6e0;min-height:82rpx}
+.read-actions .plan-link{display:flex;align-items:center;min-height:82rpx;margin:0;padding:0;background:none;color:#804015;font-size:26rpx}
+.plan-page .plan-muted,.stage-terms,.plan-id{font-size:24rpx;line-height:36rpx;color:#69635e;margin:0;overflow-wrap:anywhere}
+.plan-id{display:block;margin-top:8rpx}
+.plan-body .stage-list{padding:0 24rpx}
+.stage-list .plan-stage{padding:18rpx 0}
+.plan-stage+.plan-stage{border-top:1rpx solid #ece6e0}
+.plan-stage .plan-heading{font-size:28rpx}
+.plan-stage .plan-heading>text:last-child{color:#804015}
+.stage-terms{margin-top:4rpx}
+.matched .plan-badge{font-size:22rpx;padding:2rpx 10rpx}

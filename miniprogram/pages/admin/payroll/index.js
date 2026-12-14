@@ -290,6 +290,11 @@ Page({
     }catch(err){if(this.alive(saved))this.setData({error:message(err)});}
     finally{if(this.alive(saved))this.setData({busy:false});}
   },
+  checkCommission() {
+    if (this.canEdit() && this.data.form?.commissions?.length) {
+      return navigation.open('/pages/admin/commission/index?from=payroll');
+    }
+  },
   openPayment() {
     const row = this.data.detail, current = this.data.settlement;
     if (!this.canEdit() || !row || row.assessment&&(this.data.review?.status!=='APPROVED'||current?.unpaidText==='0.00') || !current || row.id !== current.currentRecordId) return;

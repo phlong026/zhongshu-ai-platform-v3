@@ -1,6 +1,6 @@
-.store-page{padding:32rpx 28rpx 60rpx;color:var(--zs-text-2);font-size:28rpx}
-.store-form{padding:8rpx 28rpx 32rpx;border-radius:24rpx;background:white}
-.store-form label{display:block;padding:24rpx 0 18rpx;border-bottom:1rpx solid var(--zs-line);font-size:26rpx}
-.store-form input{padding-top:12rpx;min-height:64rpx;color:var(--zs-text-1);font-size:32rpx}
-.store-form button{margin-top:32rpx;background:var(--zs-brand-press);border-radius:18rpx}
+.store-page{padding:14rpx 16rpx calc(48rpx + env(safe-area-inset-bottom));color:var(--zs-text-2);font-size:28rpx}
+.store-form{padding:0 24rpx 24rpx;border-radius:20rpx;background:white}
+.store-form label{display:flex;align-items:center;gap:20rpx;min-height:108rpx;padding:12rpx 0;border-bottom:1rpx solid var(--zs-line);font-size:26rpx}
+.store-form input{flex:1;min-width:0;min-height:72rpx;color:var(--zs-text);font-size:28rpx;text-align:right}
+.store-form button{display:flex;align-items:center;justify-content:center;width:100%;min-height:88rpx;margin:24rpx 0 0;line-height:1.4;background:var(--zs-brand);border-radius:14rpx}
 .store-error{margin:24rpx 0;color:#a54230}

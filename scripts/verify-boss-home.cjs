@@ -25,7 +25,9 @@ function departmentFixture() {
   const dependencies=id=>{
     if(id.endsWith('/http'))return http;
     if(id.endsWith('/auth'))return {currentApiPost:()=>state.post};
-    if(id.endsWith('/home-metrics'))return {...Home,load:()=>request('home',page.data.area),teamFocus:area=>request('focus',area)};
+    if(id.endsWith('/home-metrics'))return {...Home,details:async()=>null,load:()=>request('home',page.data.area),teamFocus:area=>request('focus',area)};
+    if(id==='../dashboard')return require('../miniprogram/pages/admin/dashboard');
+    if(id.endsWith('/api-scope'))return ()=>JSON.stringify(state);
     if(id==='../contract-filing')return {available:async()=>false};
     if(id.endsWith('/page-navigation'))return {open:url=>navigation.push({url})};
     if(id.endsWith('/workbench-nav'))return ()=>({tabs:tabs()});
@@ -236,7 +238,12 @@ test('老板首页账本到同月资金，项目、原定金与同月修订用�
   assert.match(await (await page.$('view.cash-group')).text(), /35,000\.00/);
   assert.deepEqual(cashRequests.at(-1).request.data, { period: '2026-11', groupKey: ledgerGroup, pageNo: 1, pageSize: 30 });
   await (await page.$('button[bindtap="select"]')).tap();
-  assert.match(await (await page.$('view.cash-record-detail')).text(), /前期定金已抵合同期款/);
+  const entry = async () => (await page.$('view.cash-record-detail')).text();
+  assert.match(await entry(), /前期定金已抵合同期款/);
+  assert.ok(!(await entry()).includes(ledgerReceipt));
+  await (await page.$('button[bindtap="toggleIds"]')).tap();
+  assert.ok((await entry()).includes(ledgerReceipt));
+  assert.ok((await entry()).includes(body.stageId));
   await (await page.$('button[bindtap="loadRevisions"]')).tap();
   assert.deepEqual(cashRequests.at(-1).request.data, { period: '2026-11', type: 'RECEIPT', id: ledgerReceipt });
   assert.match(await (await page.$('view.cash-record-detail')).text(), /2026-10-31 → 2026-11-01/);
@@ -313,7 +320,22 @@ test('老板业务 Tab 用渠道服务的关联、重复与跨月原单，显示
   const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
   assert.equal(ui.path, 'pages/admin/department/channel');
   assert.deepEqual(routes[0], { period: '2026-11', pageNo: 1, pageSize: 30 });
-  assert.match(await (await ui.$('view.channel-group')).text(), /2 · 接待 0 · 签约 0/);
+  const group=page.data.groups[0];
+  assert.deepEqual([group.leads,group.visits,group.contracts,group.amount],['2','0','0','-200']);
+  assert.match(await (await ui.$('view.channel-group')).text(), /待关联 1.*重复线索 1.*跨月 1/);
+  assert.equal(await ui.$('.identifiers'),null);
+  assert.equal(await ui.$('.record-detail'),null);
+  const refund=await ui.$('button[bindtap="loadOriginal"][data-key="refund:9223372036854775807"]');
+  assert.doesNotMatch(await refund.text(),/922337|已关联来源/);
+  await refund.tap();await flush();
+  assert.ok(await ui.$('.record-detail'));
+  assert.ok(await ui.$('.original'));
+  assert.equal(await ui.$('.identifiers'),null);
+  await (await ui.$('.ids')).tap();await flush();
+  assert.match(await (await ui.$('.identifiers')).text(),/9223372036854775807/);
+  await refund.tap();await flush();
+  assert.equal(await ui.$('.record-detail'),null);
+  assert.equal(page.data.showIds,false);
   assert.deepEqual(page.data.rows.map(row => row.status), ['重复线索关系', '待补关联', '已关联来源']);
   assert.equal(page.data.rows[2].cash, '-200.00'); assert.equal(page.data.rows[2].crossMonth, true);
   assert.match(page.data.rows[2].url, /period=2026-11&type=refund&id=9223372036854775807$/);
@@ -347,7 +369,12 @@ for (const role of ['boss', 'owner']) test(role + ' uses the separate read-only 
   await (await ledger.$('button[data-action="contractUrl"]')).tap(); await flush();
   const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
   assert.equal(ui.path, 'pages/workflow/payment-plan/read');
-  assert.match(await (await ui.$('view.plan-stage')).text(), /正式首期.*原单对应期次/s);
+  const stage = async () => (await ui.$('view.plan-stage')).text();
+  assert.match(await stage(), /正式首期.*原单对应期次/s);
+  assert.ok(!(await stage()).includes(body.stageId));
+  await (await ui.$('button[bindtap="toggleIds"]')).tap();
+  assert.ok((await stage()).includes(body.stageId));
+  assert.ok((await (await ui.$('view.plan-summary')).text()).includes(body.contractId));
   assert.equal(await ui.$('button[bindtap="startEdit"]'), null);
   assert.equal(page.submit, undefined);
   assert.deepEqual(requests.map(request => request.method), ['GET']);
@@ -981,4 +1008,222 @@ test('月度资金连续分版后，页面重试按钮恢复汇总和同组第�
   assert.equal(page.data.overviewError, '');
   assert.equal(page.data.rowsReady, true);
   assert.equal(page.data.rows[0].id, ledgerReceipt);
+});
+
+const Dashboard = require('../miniprogram/pages/admin/dashboard');
+
+test('老板四页共用月份与指标，经营预警只统计已逾期款，保留客户报价确认',async()=>{
+  const h=await setup();
+  const month=h.page.platPeriod;
+  const metrics=Object.fromEntries(Object.keys(Home.labels).map(key=>[key,{total:2,centsExact:'0'}]));
+  metrics.signed={total:3,centsExact:'87620002'};
+  metrics.dueReceipt={total:2,centsExact:'16500000',overdue_count:1,overdueCentsExact:'15000000'};
+  h.page.overview({detail:{month,result:{period:month,metrics},error:'',loading:false}});
+  const board=h.page.data.board;
+  assert.deepEqual(board.large.map(item=>item.value),['87.62','0']);
+  assert.deepEqual(board.counts.map(item=>item.value),['3','2','2']);
+  assert.deepEqual(board.business.map(item=>item.key),['newCustomers','visits','budgets','handover']);
+  assert.deepEqual(board.engineering.map(item=>item.key),['building','overdueNodes','rectifications','materials']);
+  assert.equal(board.overdueCount,1);assert.equal(board.overdue.value,'15');
+  const contents=h.nodes().map(text).join('');
+  assert.match(contents,/待确认预算/);
+  assert.doesNotMatch(contents,/超预算|未设预算|预算预警/);
+  const previous='2024-03';
+  h.page.month({detail:{value:previous}});
+  await h.runtime.callWxMethod('redirectTo',{url:'/pages/admin/department/index?area=business'});await flush();
+  assert.equal(getCurrentPages().at(-1).data.period,previous);
+  assert.equal(Dashboard.period('a-different-session'),Home.currentPeriod());
+});
+
+test('财务无可用利润时整行折叠成净现金流，真实零值和负值必须保留',()=>{
+  const month={netCashCents:'-12700',netReceiptsCents:'0',netPaymentsCents:'12700'};
+  const valid={projectCount:1,incompleteCount:0,confirmedContributionCents:'900',companyExpenseCents:'900',profitCents:'0'};
+  for(const managementProfit of [null,{...valid,incompleteCount:1},{...valid,profitCents:null},{...valid,companyExpenseCents:null}]){
+    const summary=Dashboard.financeSummary({month,managementProfit});
+    assert.deepEqual(summary.large.map(item=>item.key),['net']);
+    assert.equal(summary.large[0].value,'-127');
+    assert.equal(summary.counts[0].value,'0');
+    assert.doesNotMatch(JSON.stringify(summary),/待核算/);
+  }
+  const full=Dashboard.financeSummary({month,managementProfit:valid});
+  assert.deepEqual(full.large.map(item=>item.value),['0','-127']);
+  assert.match(full.explanation,/经营利润 0元/);
+  assert.equal(Dashboard.financeSummary({month,managementProfit:{...valid,companyExpenseCents:'1200',profitCents:'-300'}}).large[0].value,'-3');
+});
+
+test('旧服务仅按原单编号匹配关注原因，未读完的列表不推断正常施工，新服务不重复读取',async()=>{
+  const rows=[{id:'9223372036854775801',title:'同名项目'},{id:'9223372036854775802',title:'同名项目'}];
+  const result=await Dashboard.focusStatus('engineering',rows,'2026-11',async()=>({
+    period:'2026-11',total:31,rows:[{project_id:rows[1].id,subtitle:'整改未销项'}]
+  }));
+  assert.equal(Dashboard.status(result[0].attention_reason,'IN_PROGRESS').text,'在建');
+  assert.equal(Dashboard.status(result[1].attention_reason,'IN_PROGRESS').text,'整改复验');
+  const focus=[{id:'1',attention_reason:'节点逾期 · 整改未销项'},{id:'2',attention_reason:''}];
+  let calls=0;
+  assert.equal(await Dashboard.focusStatus('engineering',focus,'2026-11',async()=>{calls++;}),focus);
+  assert.equal(calls,0);
+  assert.equal(Dashboard.status(focus[0].attention_reason,'IN_PROGRESS').text,'节点逾期');
+  assert.equal(Dashboard.status(focus[1].attention_reason,'IN_PROGRESS').text,'正常施工');
+  assert.equal(Dashboard.customerStatus({awaiting_handover:true,following_due:true}).text,'待移交');
+});
+
+test('财务切月后旧响应不能回填，收支明细按所选月直接打开',async()=>{
+  const h=await setup({},'home','boss',[]);
+  const reads=[];
+  h.intercept((url,req)=>{
+    if(url.endsWith('/cash-overview')){reads.push(req);return true;}
+    if(url.endsWith('/dueReceipt')){cashSend(req,{period:req.data.period,page:1,pageSize:30,total:0,overdue_count:0,rows:[]});return true;}
+    return false;
+  });
+  h.page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'ledger'}}});
+  await flush();
+  h.page.month({detail:{value:'2024-04'}});await flush();
+  assert.equal(reads.length,2);
+  cashSend(reads[1],cashOverview('2024-04'));await flush();
+  const current=structuredClone(h.page.data.finance);
+  cashSend(reads[0],{...cashOverview(reads[0].data.period),month:{netCashCents:'99999999'}});await flush();
+  assert.deepEqual(h.page.data.finance,current);
+  const page=await h.runtime.currentPage();
+  await (await page.$('[data-view="entries"]')).tap();await flush();
+  const ledger=getCurrentPages().at(-1);
+  assert.equal(ledger.route,'pages/admin/cash-ledger/index');
+  assert.equal(ledger.data.view,'entries');assert.equal(ledger.data.period,'2024-04');
+});
+
+test('逾期待收明细排除今天到期账款，汇总和可打开的原单一致',async()=>{
+  const h=await setup();
+  const period=h.page.platPeriod;
+  h.intercept((url,req)=>{
+    if(!url.endsWith('/dueReceipt'))return false;
+    cashSend(req,{period,total:2,centsExact:'30000',overdue_count:1,overdueCentsExact:'10000',page:1,pageSize:30,
+      rows:[{id:'2',date:CRM.today(),source_type:'receivable',amount_cents:'20000'},
+        {id:'1',date:'2020-01-01',source_type:'receivable',amount_cents:'10000'}]});
+    return true;
+  });
+  h.page.metric({currentTarget:{dataset:{key:'dueReceipt'}}});await flush();
+  const d=getCurrentPages().at(-1).data;
+  assert.equal(d.title,'逾期待收');assert.equal(d.metric.value,'100');
+  assert.deepEqual(d.rows.map(row=>row.id),['1']);assert.match(d.rows[0].url,/type=receivable&id=1/);
+});
+
+if(process.env.OWNER_PAIR_FIXTURE)test('老板前后端配对，真实 MockMvc 结项确认、公司费用与项目核算响应驱动财务页',async()=>{
+  const [cash,project]=JSON.parse(require('node:fs').readFileSync(process.env.OWNER_PAIR_FIXTURE,'utf8')).map(row=>row.body.data);
+  const h=await setup({},'home','boss',[{id:project.projectId,title:project.projectName,note:'IN_PROGRESS',attention_reason:''}]);
+  assert.equal(h.page.platPeriod,cash.period);
+  h.intercept((url,req)=>{
+    if(url.endsWith('/cash-overview'))cashSend(req,cash);
+    else if(url.endsWith('/projects/'+project.projectId+'/accounting'))cashSend(req,project);
+    else if(url.endsWith('/dueReceipt'))cashSend(req,{period:cash.period,page:1,pageSize:30,total:0,overdue_count:0,rows:[]});
+    else return false;
+    return true;
+  });
+  const page=await h.runtime.currentPage();
+  await (await page.$('[data-tab="ledger"]')).tap();await flush();
+  assert.deepEqual(h.page.data.finance.large.map(item=>item.value),['530','-350']);
+  assert.match(h.page.data.finance.explanation,/减去公司费用 120元/);
+  assert.equal(h.page.data.contributions[0].value,'+650');
+  assert.equal(h.page.data.contributions[0].url,'/pages/admin/accounting/index?projectId='+project.projectId);
+  assert.match(h.nodes().map(text).join(''),/公司经营利润管理口径/);
+  assert.doesNotMatch(h.nodes().map(text).join(''),/待核算|超预算|未设预算/);
+});
+
+test('项目贡献利润按需展开，每次最多读取三个项目核算', async()=>{
+  const projects=Array.from({length:7},(_,i)=>({id:String(i+1),title:'项目'+i,note:'IN_PROGRESS',attention_reason:''}));
+  const h=await setup({},'home','owner',projects);
+  const requested=[];
+  h.intercept((url,req)=>{
+    const match=/projects\/(\d+)\/accounting$/.exec(url);
+    if(match){
+      requested.push(match[1]);
+      cashSend(req,{projectId:match[1],contractId:'23',sourceHash:'a'.repeat(64),state:'UNCONFIRMED',version:0,
+        ready:false,canConfirm:false,projectContributionProfitCents:'52000'});
+    }else if(url.endsWith('/cash-overview'))cashSend(req,cashOverview(req.data.period));
+    else if(url.endsWith('/dueReceipt'))cashSend(req,{period:req.data.period,page:1,pageSize:30,total:0,overdue_count:0,rows:[]});
+    else return false;
+    return true;
+  });
+  h.page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'ledger'}}});await flush();
+  assert.deepEqual(requested,['1','2','3']);
+  await Promise.all([h.page.moreContributions(),h.page.moreContributions()]);
+  assert.equal(h.page.data.contributions.length,6);
+  await h.page.moreContributions();
+  assert.deepEqual(requested,projects.map(row=>row.id));
+  assert.equal(h.page.data.contributions.length,7);
+});
+
+test('资金压力跳过今天到期的整页，跨页补满两笔逾期原单并与明细保持一致',async()=>{
+  const h=await setup({},'home','boss',[]);
+  let todayCount=60;
+  const requests=[];
+  h.intercept((url,req)=>{
+    if(url.endsWith('/cash-overview'))cashSend(req,cashOverview(req.data.period));
+    else if(url.endsWith('/dueReceipt')){
+      const {page,period}=req.data;
+      requests.push(page);
+      const rows=Array.from({length:todayCount+2},(_,i)=>({id:String(i),stage_id:String(i),amount_cents:'5000',
+        source_type:'receivable',date:i<todayCount?CRM.today():'2020-01-01',title:'合同'+i}));
+      cashSend(req,{period,page,pageSize:30,total:rows.length,overdue_count:2,overdueCentsExact:'10000',rows:rows.slice((page-1)*30,page*30)});
+    }else return false;
+    return true;
+  });
+  h.page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'ledger'}}});await flush();
+  assert.deepEqual(requests,[1,3]);
+  assert.deepEqual(h.page.data.overdueRows.map(row=>row.title),['合同60','合同61']);
+  todayCount=29;requests.length=0;
+  await h.page.reloadFinance();
+  assert.deepEqual(requests,[1,2]);
+  assert.deepEqual(h.page.data.overdueRows.map(row=>row.title),['合同29','合同30']);
+  requests.length=0;
+  h.page.metric({currentTarget:{dataset:{key:'dueReceipt'}}});await flush();
+  const detail=getCurrentPages().at(-1);
+  assert.equal(detail.data.more,true);
+  await detail.more();
+  assert.deepEqual(detail.data.rows.map(row=>row.title),['合同29','合同30']);
+  assert.equal(detail.data.more,false);
+});
+
+test('渠道明细不重复零值提示，切换原单或月份后不显示先前备注和编号',async()=>{
+  const h=await setup({},'department','boss');
+  const path='/franchise/performance/dashboard/channel-journey';
+  let pending;
+  h.intercept((url,request)=>{
+    if(url===path+'/record'){pending=request;return true;}
+    if(url!==path)return false;
+    const {period}=request.data;
+    cashSend(request,{period,total:2,asOf:period+'-13',groups:[{channel:'到店',leads:1,visits:0,contracts:1,
+      contractNetReceiptsCents:'105',unlinked:0,duplicates:0,crossMonth:0}],list:[
+      {type:'LEAD',sourceType:'lead',sourceId:'102',title:'客户甲',date:period+'-01',channel:'到店',linkState:'LINKED'},
+      {type:'CONTRACT',sourceType:'contract',sourceId:'103',contractId:'103',title:'客户甲',date:period+'-03',channel:'到店',linkState:'LINKED'}]});
+    return true;
+  });
+  h.page.openChannels();await flush();
+  const page=getCurrentPages().at(-1), ui=await h.runtime.currentPage();
+  assert.equal(page.data.groups[0].warnings,'');
+  assert.equal(page.data.groups[0].amount,'1.05');
+  assert.equal(await ui.$('.warnings'),null);
+  const open=key=>page.loadOriginal({currentTarget:{dataset:{key}}});
+  const loading=open('lead:102');await flush();
+  assert.equal(page.data.sourceLoading,true);
+  await open('contract:103');
+  cashSend(pending,{row:{sourceId:'102',sourceType:'lead'},fact:{note:'旧备注'}});await loading;
+  assert.equal(page.data.selected,'contract:103');
+  assert.equal(page.data.sourceInfo,null);
+  page.toggleIds();
+  assert.ok(await ui.$('.identifiers'));
+  await page.month({detail:{value:'2024-01'}});
+  assert.equal(page.data.showIds,false);
+  assert.equal(page.data.selected,null);
+  assert.equal(page.data.periodLabel,'2024年1月');
+});
+
+test('同一工程的待处理项用类型区分，跳转保留原项目和事项标识',async()=>{
+ const {page}=departmentFixture();
+ page.data.area='engineering';
+ const rows=page.decorate(['overdue','quality','issue'].map(kind=>({kind,id:'9',title:'甲项目',project_id:'2',node_id:'3'})));
+ assert.equal(new Set(rows.map(row=>row.recordKey)).size,3);
+ assert.deepEqual(Array.from(rows,row=>row.pendingLabel),['节点逾期','材料质检','整改复验']);
+ const data={...page.data,focusOpen:false,teamOpen:false,selected:{name:'负责人'},filters:[],records:rows,kind:'pending'};
+ const nodes=flatten(render(path.resolve('miniprogram/pages/admin/department/index.wxml'),data));
+ const items=nodes.filter(node=>node.attrs?.bindtap==='original'&&node.attrs['data-project']==='2');
+ assert.deepEqual(items.map(node=>node.attrs['data-kind']),['overdue','quality','issue']);
 });

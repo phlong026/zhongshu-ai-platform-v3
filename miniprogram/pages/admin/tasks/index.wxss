@@ -90,3 +90,16 @@
 .task-options-hint{padding:16rpx 20rpx}.task-options-retry{display:flex;align-items:center;gap:12rpx;padding:10rpx 20rpx}.task-options-retry .hint{flex:1}.task-options-retry button{min-width:88rpx;min-height:88rpx;color:var(--zs-brand);font-size:var(--zs-font-meta);padding:12rpx}
 .task-options-close{display:flex;align-items:center;justify-content:center;width:100%;min-height:80rpx;color:var(--zs-text-3);font-size:var(--zs-font-meta)}
 .selected-task-type{margin:-8rpx 0 24rpx;color:var(--zs-brand);font-size:var(--zs-font-meta);line-height:36rpx}
+
+.owner-tasks .task-content{padding:6rpx 16rpx}
+.task-tools{margin-bottom:14rpx}
+.owner-tasks .task-tools{display:flex;align-items:center;justify-content:space-between;gap:12rpx;margin:0 8rpx 6rpx}
+.owner-tasks .period-row{flex:1;margin:0;min-height:80rpx}
+.owner-tasks .task-tools>.cycle-link{flex:none}
+.owner-tasks .period-picker{min-height:60rpx;min-width:182rpx;padding:0 18rpx;border-radius:32rpx;font-size:26rpx;color:var(--zs-text)}
+.owner-tasks .cycle-link{display:flex;align-items:center;justify-content:flex-end;gap:12rpx;min-height:80rpx;color:var(--zs-brand);background:none;margin:0;padding:0 8rpx;font-size:26rpx;font-weight:500}
+.owner-tasks .cycle-link image{width:14rpx;height:24rpx}
+.owner-tasks .tabs{margin-bottom:14rpx}
+.owner-tasks .tabs button{min-height:76rpx}
+.owner-tasks .task-form{margin-bottom:14rpx}
+.owner-tasks .task-form .task-field{margin-bottom:18rpx}
