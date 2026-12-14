@@ -513,8 +513,10 @@ Page({
     const api=require('../../../api/franchise/engineering');
     const cameraPull=view==='cameras'?api.cameras.list(id).then(rows=>({rows})).catch(e=>({rows:[],error:P.errorText(e)})):Promise.resolve({rows:[]});
     const handlersPull=view==='delay'?api.progress.handlers(id):Promise.resolve([]);
+    // 款项、费用和材料页只依赖本页原单，结算汇总由结算等使用它的页面读取。
+    const withSettlement=!['material','materials','payments','collection','expenses'].includes(view);
     const [bundle,cameraData,handlers,payment,expenses]=await Promise.all([
-      P.loadProject(this.id,!['material','materials'].includes(view)),cameraPull,handlersPull,Payments.read(this.id,view),expensePull]);
+      P.loadProject(this.id,withSettlement),cameraPull,handlersPull,Payments.read(this.id,view),expensePull]);
     if(!alive())return;
     if(!bundle.detail || String(bundle.detail.id)!==String(id))throw Error('当前工程不存在或无权查看');
     // 读取由后端按请求岗位授权。缓存岗位只用于已有操作入口。
@@ -788,7 +790,11 @@ Page({
       wx.redirectTo({url,fail:()=>{if(alive())this.setData({error:e.message+' 请点击下方清单继续。'});}});
       return;
     }
-    const msg=P.errorText(e);
+    const code=Number(e?.code??e?.statusCode);
+    const denied=code===403&&['payments','collection','materials','material','expenses'].includes(view);
+    const message=P.errorText(e);
+    const msg=denied&&message==='无权访问该资源'
+      ? '当前岗位无权查看'+titles[view]+'，请核对门店和岗位' : message;
     if(view==='materials'){
       if(!MaterialFlow.materialTemporary(e)){
         MaterialFlow.clearMaterialTickets(scope,id);
@@ -798,11 +804,10 @@ Page({
     }
     if(view==='start')StartRecord.readFailed(this,http,e);
     if(view==='node')SiteRecord.readFailed(this,http,e);
-    const code=Number(e?.code??e?.statusCode);
     if(view==='node'&&(e?.postInvalid||!(code===-1||code>=500&&code<600)))this.__toggledSiteDraft=null;
     this.setData({hub:null});
     if(this.__externalProject||view==='documents')EH.clear(this,msg);else this.setData({p:null,node:null,delayHistory:[],handlers:[],delayUrl:'',form:{},fields:[],actions:[],paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,docs:[],fileNames:{},busy:false,error:msg});
-    wx.showToast({title:msg,icon:'none'});
+    if(!denied)wx.showToast({title:msg,icon:'none'});
    }finally{
     if(!this.__disposed&&!this.__inactive&&paymentRead===this.__paymentRead&&scope!==this.recordScope()&&this.__recordScope===scope)this.onShow();
    }

@@ -69,9 +69,15 @@ async function fixture(role = "engineer") {
       state.detailReads++;
       return send(detail);
     }
+    if (route.endsWith('/collections') && state.denyCollections) {
+      return setImmediate(() => req.success({statusCode:200,data:{code:403,msg:'无权访问该资源'}}));
+    }
     if (route.endsWith('/collections')) return send({stages:state.stages, records:[], declarations:[]});
     if (route.endsWith('/materials/summary')) return send({plans:state.plans});
-    if (route.endsWith('/settle-summary')) return send({materialsTotalCents:1200, materialsPaidCents:800, materialsRemainingCents:400});
+    if (route.endsWith('/settle-summary')) {
+      state.settlementReads = (state.settlementReads || 0) + 1;
+      return send({materialsTotalCents:1200, materialsPaidCents:800, materialsRemainingCents:400});
+    }
     if (route.endsWith('/plan/history')) return send([{version:2,nodes:'[{"nodeIndex":1,"name":"原竣工验收","startDate":"2026-11-23","endDate":"2026-11-25","status":"DONE"}]'}]);
     return send([]);
   };
@@ -103,6 +109,34 @@ test('财务可查直交工程的收支，旧版错误的移交标记也不会�
       assert.equal(page.data.closureLedger, true);
       assert.equal(page.data.own, false);
     }
+  }
+});
+
+test('在建项目款项、材料和费用不读取移交原件或结算，款项被拒时保留明确提示并清空旧项目', async () => {
+  for (const role of ['finance','finance-lead']) {
+    const f = await fixture(role);
+    Object.assign(f.detail, {status:'IN_PROGRESS', handoverMode:'CUSTOMER_DIRECT', canReadHandover:true,
+      customerId:'9', sourceCustomerHandoverId:'10', customerHandoverVersion:1});
+    f.auth.savePosts([{...f.post, permissions:['franchise:engineering:query','franchise:fin:register']}]);
+    for (const view of ['expenses','materials','payments']) {
+      const page = await f.open(view);
+      assert.equal(page.data.error,'');
+      assert.equal(page.data.p.id,id);
+    }
+    assert.equal(f.packetReads || 0,0);
+    assert.equal(f.settlementReads || 0,0);
+    const toasts = [];
+    wx.showToast = e => toasts.push(e.title);
+    f.denyCollections = true;
+    const page = getCurrentPages().at(-1);
+    await page.refreshOnline();
+    assert.equal(page.data.p,null);
+    assert.match(page.data.error,/无权查看项目款项/);
+    assert.deepEqual(toasts,[]);
+    f.denyCollections = false;
+    await page.refreshOnline();
+    assert.equal(page.data.error,'');
+    assert.equal(page.data.p.id,id);
   }
 });
 
