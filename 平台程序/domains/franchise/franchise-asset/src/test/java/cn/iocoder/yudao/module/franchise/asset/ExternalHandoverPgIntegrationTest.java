@@ -638,8 +638,12 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     private long acceptanceCollection(long project,SalePaymentStageDO stage,long cents,String method,long proof) {
+        return acceptanceCollection(project,stage,cents,method,proof,today());
+    }
+
+    private long acceptanceCollection(long project,SalePaymentStageDO stage,long cents,String method,long proof,LocalDate receiptDate) {
         var command = new EngCollectionService.CollectCommand(stage.getStage(),BigDecimal.valueOf(cents,2),
-                "cash".equals(method)?null:key(),today(),proof,stage.getId(),stage.getPlanVersion().longValue(),method);
+                "cash".equals(method)?null:key(),receiptDate,proof,stage.getId(),stage.getPlanVersion().longValue(),method);
         String declarationKey = key();
         var submitted = as(engineer,()->collections.register(engineer,project,command,declarationKey));
         long declaration = ((Number)submitted.get("declarationId")).longValue();
@@ -1867,7 +1871,11 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
             completeManualSix(customer,upload(sales,"BUSINESS_DOCUMENT"),upload(sales,"BUSINESS_DOCUMENT"));
             assertProgress(customer,6);
         }
-        var a=signed(first); var b=signed(second);
+        // Record two explicit business dates across a month boundary, not two wall-clock months.
+        // B's older signed document and receipt are backdated business evidence in this disposable fixture.
+        LocalDate currentReceiptDate=today();
+        LocalDate previousReceiptDate=currentReceiptDate.withDayOfMonth(1).minusDays(1);
+        var a=signed(first,currentReceiptDate); var b=signed(second,previousReceiptDate);
         long projectA=Long.parseLong(receive(submit(ready(first),upload(sales,"BUSINESS_DOCUMENT"),engineer),engineer,key()).projectId());
         long projectB=Long.parseLong(receive(submit(ready(second),upload(sales,"BUSINESS_DOCUMENT"),secondEngineer),secondEngineer,key()).projectId());
         assertThat(projectA).isNotEqualTo(projectB);
@@ -1884,8 +1892,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         var stageA=as(sales,()->saleStages.selectByContract(a.getId())).get(0);
         var stageB=as(sales,()->saleStages.selectByContract(b.getId())).get(0);
         long proofA=upload(engineer,"FIN_VOUCHER"), proofB=upload(secondEngineer,"FIN_VOUCHER");
-        var claimA=new EngCollectionService.CollectCommand(stageA.getStage(),new BigDecimal("400.00"),key(),today(),proofA,stageA.getId(),stageA.getPlanVersion().longValue());
-        var claimB=new EngCollectionService.CollectCommand(stageB.getStage(),new BigDecimal("400.00"),key(),today(),proofB,stageB.getId(),stageB.getPlanVersion().longValue());
+        var claimA=new EngCollectionService.CollectCommand(stageA.getStage(),new BigDecimal("400.00"),key(),currentReceiptDate,proofA,stageA.getId(),stageA.getPlanVersion().longValue());
+        var claimB=new EngCollectionService.CollectCommand(stageB.getStage(),new BigDecimal("400.00"),key(),previousReceiptDate,proofB,stageB.getId(),stageB.getPlanVersion().longValue());
         long declarationA=((Number)as(engineer,()->collections.register(engineer,projectA,claimA,key())).get("declarationId")).longValue();
         long declarationB=((Number)as(secondEngineer,()->collections.register(secondEngineer,projectB,claimB,key())).get("declarationId")).longValue();
         assertThat(declarationA).isNotEqualTo(declarationB);
@@ -2000,7 +2008,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                     today(),"客户A节点施工检查合格",photoA,true),key()));
         }
         byte[] tailBytes=new String(PDF,StandardCharsets.US_ASCII).replace("%%EOF","% O08 A tail receipt\n%%EOF").getBytes(StandardCharsets.US_ASCII);
-        long tailReceipt=acceptanceCollection(projectA,tailA,60000L,"bank",uploadBytes(engineer,"FIN_VOUCHER","application/pdf",tailBytes));
+        long tailReceipt=acceptanceCollection(projectA,tailA,60000L,"bank",uploadBytes(engineer,"FIN_VOUCHER","application/pdf",tailBytes),currentReceiptDate);
         as(engineer,()->engClosure.deliver(engineer,projectA,new EngClosureService.DeliverCommand(today(),"客户A",null,drawingA,"客户A交付签收"),key()));
         as(engineer,()->engClosure.settle(engineer,projectA,new EngClosureService.SettleCommand(today(),"客户A工程结算",drawingA),key()));
         as(engineer,()->engClosure.archive(engineer,projectA,key()));
@@ -2025,6 +2033,90 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(receiptB)))
                 .noneSatisfy(row->assertThat(row).containsEntry("id",Long.toString(tailReceipt)));
         System.out.printf("O08_ARCHIVE_ISOLATION_DB PASS archived=%d ongoing=%d receivedA=100000 receivedB=40000 tailB=60000%n",projectA,projectB);
+
+        // Reconcile the same original documents, not unrelated month fixtures.
+        assertThat(jdbc.queryForObject("SELECT received_date FROM fr_fin_receipt WHERE id=?",java.sql.Date.class,receipt))
+                .isEqualTo(java.sql.Date.valueOf(currentReceiptDate));
+        assertThat(jdbc.queryForObject("SELECT received_date FROM fr_fin_receipt WHERE id=?",java.sql.Date.class,tailReceipt))
+                .isEqualTo(java.sql.Date.valueOf(currentReceiptDate));
+        assertThat(jdbc.queryForObject("SELECT received_date FROM fr_fin_receipt WHERE id=?",java.sql.Date.class,receiptB))
+                .isEqualTo(java.sql.Date.valueOf(previousReceiptDate));
+        assertThat(as(sales,()->contracts.stageSummary(sales,a.getId())).get(1))
+                .containsEntry("collectedCents",60000L).containsEntry("balanceCents",0L);
+        assertThat(as(sales,()->contracts.stageSummary(sales,b.getId())).get(1))
+                .containsEntry("collectedCents",0L).containsEntry("balanceCents",60000L);
+        assertThat(as(secondEngineer,()->collections.summary(secondEngineer,projectB)).get(1))
+                .containsEntry("confirmedCents",0L).containsEntry("remainingCents",60000L);
+
+        String monthA=java.time.YearMonth.from(currentReceiptDate).toString();
+        String monthB=java.time.YearMonth.from(previousReceiptDate).toString();
+        assertThat(monthA).isNotEqualTo(monthB);
+        var ledgerHttp=MockMvcBuilders.standaloneSetup(
+                new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(financeBooks,currentPost),
+                new cn.iocoder.yudao.module.franchise.performance.controller.admin.HomeMetricsController(currentPost,acceptanceHome)).build();
+        // Standalone controllers exercise actual HTTP serialization with synthetic posts;
+        // this is not a real login, security filter chain, or device acceptance.
+        for(var role:List.of(boss,finance)){
+            currentPost.use(role);
+            try {
+                var current=JsonUtils.parseTree(ledgerHttp.perform(get("/franchise/finance/workbench/ledger")
+                        .param("scope","company").param("month",monthA)).andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString());
+                var prior=JsonUtils.parseTree(ledgerHttp.perform(get("/franchise/finance/workbench/ledger")
+                        .param("scope","company").param("month",monthB)).andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString());
+                assertThat(current.path("code").asInt()).isZero();
+                assertThat(prior.path("code").asInt()).isZero();
+                var currentLedger=current.path("data");
+                var priorLedger=prior.path("data");
+                // "company" is 公司日常账, not the company-wide operating totals:
+                // project receipts belong in their project books, not daily cash again.
+                assertThat(currentLedger.path("monthSummary").path("incomingCents").asText()).isEqualTo("0");
+                assertThat(priorLedger.path("monthSummary").path("incomingCents").asText()).isEqualTo("0");
+                assertThat(currentLedger.path("monthSummary").path("outgoingCents").asText()).isEqualTo("0");
+                assertThat(priorLedger.path("monthSummary").path("outgoingCents").asText()).isEqualTo("0");
+                for(var daily:List.of(currentLedger,priorLedger)){
+                    assertThat(daily.path("entries").isArray()).isTrue();
+                    List<String> ids=new ArrayList<>();
+                    daily.path("entries").forEach(row->ids.add(row.path("id").asText()));
+                    assertThat(ids).doesNotContain(Long.toString(receipt),Long.toString(tailReceipt),Long.toString(receiptB));
+                }
+
+                // The operating metrics, unlike the daily book, include every
+                // project's actual receipt once and keep the original business month.
+                String roleName=role==boss?"owner":"finance";
+                var currentOperating=JsonUtils.parseTree(ledgerHttp.perform(get("/franchise/home/metrics/received")
+                        .param("role",roleName).param("period",monthA)).andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString());
+                var priorOperating=JsonUtils.parseTree(ledgerHttp.perform(get("/franchise/home/metrics/received")
+                        .param("role",roleName).param("period",monthB)).andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString());
+                assertThat(currentOperating.path("code").asInt(-1)).isZero();
+                assertThat(priorOperating.path("code").asInt(-1)).isZero();
+                var currentMetric=currentOperating.path("data");
+                var priorMetric=priorOperating.path("data");
+                assertThat(currentMetric.path("centsExact").asText()).isEqualTo("100000");
+                assertThat(priorMetric.path("centsExact").asText()).isEqualTo("40000");
+                assertThat(currentMetric.path("rows").isArray()).isTrue();
+                assertThat(priorMetric.path("rows").isArray()).isTrue();
+                List<String> currentIds=new ArrayList<>(), priorIds=new ArrayList<>();
+                currentMetric.path("rows").forEach(row->currentIds.add(row.path("source_id").asText()));
+                priorMetric.path("rows").forEach(row->priorIds.add(row.path("source_id").asText()));
+                assertThat(currentIds).containsExactlyInAnyOrder(Long.toString(receipt),Long.toString(tailReceipt));
+                assertThat(priorIds).containsExactly(Long.toString(receiptB));
+                for(long original:List.of(receipt,tailReceipt,receiptB)){
+                    String period=original==receiptB?monthB:monthA;
+                    var record=JsonUtils.parseTree(ledgerHttp.perform(get("/franchise/home/metrics/received/record")
+                            .param("role",roleName).param("period",period).param("type","receipt")
+                            .param("id",Long.toString(original))).andExpect(status().isOk())
+                            .andReturn().getResponse().getContentAsString());
+                    assertThat(record.path("code").asInt(-1)).isZero();
+                    assertThat(record.path("data").path("id").asText()).isEqualTo(Long.toString(original));
+                    assertThat(record.path("data").path("original_cents").asLong(-1)).isEqualTo(original==tailReceipt?60000L:40000L);
+                }
+            } finally { currentPost.clear(); }
+        }
+        System.out.printf("O08_TWO_MONTH_LEDGER_DB PASS current=%s prior=%s incomingCurrent=100000 incomingPrior=40000%n",monthA,monthB);
     }
 
     @Test void engineeringDeclarationConfirmationPreservesOneAccountReceiptAndAllRoleBalances() throws Exception {
@@ -2954,13 +3046,16 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         long customer=customer(sales); signed(customer); return customer;
     }
     private SaleContractDO signed(long customer) throws Exception {
+        return signed(customer,today());
+    }
+    private SaleContractDO signed(long customer,LocalDate signedDate) throws Exception {
         var draft=as(sales,()->contracts.create(sales,new SaleContractService.ContractCommand(customer,100000,0,0,0,null,null,null,List.of(
                 new PaymentPlanRules.Input(null,"开工前",40000L,null,null,"BEFORE_START",null),
                 new PaymentPlanRules.Input(null,"完工",60000L,null,null,"ON_FINISH",null))),key()));
         long file=upload(sales,"CONTRACT_ATTACHMENT");
         // Creation uses the database default revision; read the persisted value just as the contract details page does.
         long revision=jdbc.queryForObject("SELECT revision FROM fr_sale_contract WHERE id=?",Long.class,draft.getId());
-        return as(sales,()->contracts.sign(sales,draft.getId(),new SaleContractService.SignCommand(today(),file),revision,key()));
+        return as(sales,()->contracts.sign(sales,draft.getId(),new SaleContractService.SignCommand(signedDate,file),revision,key()));
     }
     private long manualProject(long customer,PostSnapshot actor) {
         String phone=jdbc.queryForObject("SELECT phone FROM fr_customer WHERE id=?",String.class,customer);
