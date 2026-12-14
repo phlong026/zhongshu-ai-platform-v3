@@ -276,6 +276,64 @@ class StaffIdentityWorkflowIntegrationTest extends PlatformPgIntegrationTest {
                 .andExpect(jsonPath("$.data.post.postId").value(employee.postB()));
     }
 
+    @Test
+    void normalDepartureInvalidatesExistingHttpContextAndRetainsOtherOrganization() throws Exception {
+        verifyDepartureAgainstExistingHttpContext(false);
+    }
+
+    @Test
+    void emergencyDepartureInvalidatesExistingHttpContextAndRetainsOtherOrganization() throws Exception {
+        verifyDepartureAgainstExistingHttpContext(true);
+    }
+
+    private void verifyDepartureAgainstExistingHttpContext(boolean emergency) throws Exception {
+        Fixture fixture = fixture();
+        EmployeePosts employee = createEmployeeInBothOrganizations(fixture, true);
+        authenticate(employee.userId());
+        var existingAuthentication = SecurityContextHolder.getContext().getAuthentication();
+
+        mvc.perform(get("/platform/posts/current-context").header(RequestCurrentPost.HEADER, employee.postA()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.post.postId").value(employee.postA()));
+        mvc.perform(get("/platform/posts/current-context").header(RequestCurrentPost.HEADER, employee.additionalPostA()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.post.postId").value(employee.additionalPostA()));
+
+        // A separate operator changes real persisted appointments; keep the employee's
+        // original authenticated principal for subsequent HTTP requests. This does not
+        // exercise the OAuth2 filter, token issuance or WeChat authentication.
+        authenticate(fixture.bossUserId());
+        var result = emergency
+                ? handoverService.emergencyRevoke(fixture.orgA(), employee.userId(), fixture.bossUserId())
+                : handoverService.handover(fixture.orgA(), employee.userId(), fixture.bossUserId(), fixture.bossUserId());
+        assertThat(result.revokedPostIds()).containsExactlyInAnyOrder(employee.postA(), employee.additionalPostA());
+        assertThat(postStatus(employee.postA())).isEqualTo("REVOKED");
+        assertThat(postStatus(employee.additionalPostA())).isEqualTo("REVOKED");
+        assertThat(postStatus(employee.postB())).isEqualTo("ACTIVE");
+
+        SecurityContextHolder.getContext().setAuthentication(existingAuthentication);
+        for (long oldPostId : List.of(employee.postA(), employee.additionalPostA())) {
+            Throwable rejected = catchThrowable(() -> mvc.perform(get("/platform/posts/current-context")
+                    .header(RequestCurrentPost.HEADER, oldPostId)));
+            assertThat(rootCause(rejected)).isInstanceOfSatisfying(ServiceException.class,
+                    error -> assertThat(error.getCode()).isEqualTo(PlatformAuthzErrorCodes.POST_NOT_USABLE.getCode()));
+        }
+
+        mvc.perform(get("/platform/posts/mine"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(1)))
+                .andExpect(jsonPath("$.data[0].postId").value(employee.postB()));
+        mvc.perform(get("/platform/posts/current-context"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.post.postId").value(employee.postB()))
+                .andExpect(jsonPath("$.data.post.orgId").value(fixture.orgB()));
+        mvc.perform(get("/platform/posts/current-context").header(RequestCurrentPost.HEADER, employee.postB()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.post.roleCode").value(FINANCE))
+                .andExpect(jsonPath("$.data.permissions", hasSize(1)))
+                .andExpect(jsonPath("$.data.permissions[0]").value("platform:org:manage"));
+    }
+
     private Fixture fixture() {
         long suffix = SEQUENCES.incrementAndGet();
         long orgA = orgService.createOrg(ORG_TYPE, "A店-" + suffix, null);
