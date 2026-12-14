@@ -143,3 +143,17 @@ test('待定价、部分定价和已取消的原计划分别展示，付款只�
  const canceled=make([{...second,cancelled:true}]);
  assert.equal(canceled.unpriced,0);assert.equal(canceled.hasPayables,true);
 });
+
+test('单项供货的金额、状态与数量不混入同一计划的其他行，缺原始金额不借用全单合计',()=>{
+ const lines=[{id:'1',supplyId:'101'},{id:'2',supplyId:'102',payableId:'55'}];
+ const view=(id,source)=>{
+   const data={plan:{id:'91',totalText:'¥ 900',lines},materialFinanceVisible:true,fields:[]};
+   MaterialFlow.apply(data,{detail:{id:'5'},materials:{plans:[{materialPlanId:'91',lines:[source]}]}},id);
+   return data.plan;
+ };
+ const priced=view('2',{materialId:'2',totalCents:30300,paidCents:10100,remainingCents:20200});
+ assert.equal(priced.unpriced,0);assert.equal(priced.totalText,'¥ 303');assert.equal(priced.paidText,'¥ 101');
+ assert.equal(priced.remainingText,'¥ 202');assert.equal(priced.lines.length,1);assert.equal(priced.singleLine,true);
+ const pending=view('1',{materialId:'1'});assert.equal(pending.unpriced,1);assert.equal(pending.hasPayables,false);
+ assert.equal(pending.totalText,'—');assert.equal(view('2',{materialId:'1',totalCents:15300}).totalText,'—');
+});

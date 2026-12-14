@@ -26,3 +26,8 @@
 .finance .refunds{padding-top:0;flex-wrap:wrap;column-gap:8rpx;row-gap:0}
 .finance .refund-button{min-height:68rpx;white-space:normal;overflow-wrap:anywhere}
 .finance .caption-footer{padding-top:8rpx}
+
+.finance .review-zero .metric{flex-flow:row wrap;align-items:center;gap:6rpx 14rpx;min-height:72rpx}
+.review-zero .metric-number{order:2;margin:0}
+.review-zero .metric-value{font-size:30rpx}
+.finance .review-zero .metric-caption{margin:0 0 0 auto;font-size:22rpx}

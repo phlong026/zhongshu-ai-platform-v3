@@ -359,8 +359,8 @@
       <button wx:if="{{canTerms}}" class="eng-link terms-jump" bindtap="jumpToTerms">{{plan.unpriced?'补采购价':'核对采购价'}} ›</button>
      </view>
      <text class="eng-muted">{{node.name}}{{plan.usageAreasText?' · 使用部位 '+plan.usageAreasText:''}}</text>
-     <text class="eng-name">{{plan.arrival}}{{materialFinanceVisible&&plan.hasPayables?' · '+plan.payment:''}}</text>
-     <text wx:if="{{materialFinanceVisible&&plan.unpriced}}" class="eng-muted">{{plan.unpriced}} 项待定价{{plan.hasPayables?'，下方仅统计已有应付单':''}}</text>
+     <text wx:if="{{!plan.singleLine}}" class="eng-name">{{plan.arrival}}{{materialFinanceVisible&&plan.hasPayables&&!plan.unpriced?' · '+plan.payment:''}}</text>
+     <text wx:if="{{materialFinanceVisible&&plan.unpriced}}" class="eng-muted">{{plan.singleLine?'本项待定价':plan.unpriced+' 项待定价'}}{{plan.hasPayables?'，下方仅统计已有应付单':''}}</text>
      <view wx:if="{{materialFinanceVisible&&plan.hasPayables}}" class="record-money-grid">
       <view><text>应付</text><text>{{plan.totalText}}</text></view>
       <view><text>已付</text><text>{{plan.paidText}}</text></view>
@@ -377,7 +377,7 @@
       <text wx:if="{{item.reshipText}}" class="eng-muted">{{item.reshipText}}</text>
       <text wx:if="{{item.cancelled}}" class="eng-muted">{{item.payableId?'用料已取消，原应付请财务核对':'用料已取消'}}</text>
       <view class="material-detail-links">
-       <button wx:if="{{!item.cancelled&&item.supplyDetailUrl}}" class="eng-link" data-url="{{item.supplyDetailUrl}}" bindtap="go">供货详情 ›</button>
+       <button wx:if="{{!plan.singleLine&&!item.cancelled&&item.supplyDetailUrl}}" class="eng-link" data-url="{{item.supplyDetailUrl}}" bindtap="go">供货详情 ›</button>
        <button wx:if="{{!item.cancelled&&item.flowUrl}}" class="eng-link" data-url="{{item.flowUrl}}" bindtap="go">{{item.qualityPending?'处理到货质检':'材料流转与补发'}} ›</button>
        <button wx:if="{{item.financeRoleVisible&&item.financeUrl}}" class="eng-link" data-url="{{item.financeUrl}}" bindtap="go">财务原账 ›</button>
        <button wx:if="{{!item.termsReviewPending&&(canPay||item.canSupplement)&&item.payUrl}}" class="eng-outline" data-url="{{item.payUrl}}" bindtap="go">{{item.canSupplement?'补充原事项':'登记付款'}}</button>

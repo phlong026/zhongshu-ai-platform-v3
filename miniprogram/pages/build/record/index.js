@@ -593,7 +593,7 @@ Page({
     data.expenseFinanceUrl=['finance','finance-lead'].includes(apiRole) ? data.projectLedgerUrl+'&readOnly=1&section=payables&fromLedger=1' : '';
     if(view==='materials'||view==='material')data.materialBuckets=MaterialFlow.materialPlanBuckets(data.plans);
     if(view==='material'){
-      MaterialFlow.apply(data,bundle);
+      MaterialFlow.apply(data,bundle,selected.materialId);
       data.canMaterialFollowup=data.own&&!data.p.delivery&&!data.plan?.cancelled
         &&data.plan?.lines.some(line=>!line.cancelled&&Number(line.remainingQty)>0);
     }
@@ -678,11 +678,9 @@ Page({
         ? Hub.url(id,'material',{planId:this.__materialPlanReceipt.planId}) : '';
     }
     if(view==='material'&&selected.materialId){
-      const explicit=selected.materialId||this.__materialTarget?.materialId||selected.materialId;
-      const lines=data.plan.lines.filter(line=>line.id===explicit);
+      const lines=data.plan.lines;
       const receipts=new Set(lines.flatMap(line=>line.receipts.map(receipt=>String(receipt.id))));
-      data.form.lines=data.form.lines.filter(line=>line.id===explicit);
-      data.plan.lines=lines;
+      data.form.lines=data.form.lines.filter(line=>line.id===selected.materialId);
       data.arrivals=data.arrivals.filter(receipt=>receipts.has(receipt.id));
       data.canAdjust=data.canAdjust&&lines.some(line=>!line.locked);
       data.canTerms=data.canTerms&&lines.some(line=>line.termsEditable);

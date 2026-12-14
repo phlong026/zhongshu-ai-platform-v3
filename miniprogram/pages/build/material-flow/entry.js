@@ -91,7 +91,7 @@ function materialLine(projectId, planId, line) {
     materialStateLabel: line.termsReviewPending === true ? '待财务重新确认采购金额' : line.qualityPending ? '待质检处置' : MATERIAL_STATES.find(([key]) => key === state)?.[1] || ''
   };
 }
-function apply(view, bundle) {
+function apply(view, bundle, materialId) {
   if (!view.plan) return;
   const original = bundle.materials?.plans?.find(plan => String(plan.materialPlanId) === view.plan.id);
   const sources = original?.lines || [];
@@ -112,6 +112,16 @@ function apply(view, bundle) {
       flowUrl: available ? '/pages/build/material-flow/index?project=' + encodeURIComponent(bundle.detail.id)
       + '&plan=' + encodeURIComponent(view.plan.id) + '&material=' + encodeURIComponent(line.id) : '' };
   }) };
+  // A supply detail is scoped to one material. Never fall back to the entire plan's sums.
+  if (materialId) {
+    const line = view.plan.lines.find(item => item.id === materialId);
+    const source = indexed.get(materialId);
+    view.plan.singleLine = true;
+    view.plan.lines = line ? [line] : [];
+    view.plan.totalText = P.centsText(source?.totalCents);
+    view.plan.paidText = P.centsText(source?.paidCents);
+    view.plan.remainingText = P.centsText(source?.remainingCents);
+  }
   const active = view.plan.lines.filter(line => !line.cancelled);
   view.plan.unpriced = active.filter(line => !line.payableId).length;
   // A mixed plan can already have payments. Its totals only cover recorded payables.
