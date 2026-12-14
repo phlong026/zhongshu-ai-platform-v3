@@ -835,7 +835,8 @@ test('历史追加付款单独计入公司现金，财务负责人可核实误�
 
 test('授权财务从归档账本提交带实际日期、售后事项和凭据的费用', async t => {
   const h=expenseHarness(),{page}=h, scope=page.options.bookScope;
-  t.mock.method(require('../miniprogram/api/auth'),'currentApiPost',()=>({orgType:'store',roleCode:'finance',permissions:['franchise:fin:register']}));
+  h.auth.currentApiPost=()=>({orgType:'store',roleCode:'finance',permissions:['franchise:fin:register']});
+  t.mock.method(require('../miniprogram/api/auth'),'currentApiPost',h.auth.currentApiPost);
   const summary={received_cents:0,paid_cents:0,refunded_cents:0,expense_refunded_cents:0,committed_cents:0};
   h.http.get=async url=>url.endsWith('/books')?[{scope,name:'已归档乡墅',status:'ARCHIVED'}]:
       {summary,entries:[],reimbursementIds:[],ledgerBusinessVersion:1,archivedAfterSaleEnabled:true};
