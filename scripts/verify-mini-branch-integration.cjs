@@ -113,7 +113,7 @@ test('自动PR和push仍冻结各自提交，不接受手动前端版本覆盖',
 
 test('配对入口继续复用固定后端工作流与只读仓库权限', () => {
   const source = pairedWorkflow();
-  const executor = 'e06cc13f55eec03dcf9f606d1a273ee72bf768ca';
+  const executor = 'e00e0a4a268e328af913cd8534689cf00bcf9aa7';
   assert.ok(source.includes('uses: phlong026/zhongshu-ai-platform-v3/.github/workflows/paired-release.yml@' + executor));
   assert.ok(source.includes('executor_sha: ' + executor));
   assert.match(source, /permissions:\n  contents: read/);

@@ -90,6 +90,7 @@
     <view wx:if="{{workbenchReady&&!financialStages.length&&!journeyDeclarations.length}}" class="fin-card book-empty">暂无合同应收</view>
    </block>
    <block wx:if="{{flowTab==='payables'}}">
+    <navigator class="fin-card fin-heading purchase-link" url="/pages/admin/purchases/index"><text class="fin-title">采购对账</text><text class="fin-muted">计划、到货与付款 ›</text></navigator>
     <block wx:for="{{journeyPayables}}" wx:key="id">
      <view wx:if="{{item.materialReview}}" class="fin-card journey-contract">
       <view class="journey-row"><text class="journey-source-name">{{item.name}}</text><text class="journey-state">材料已取消 · 待核实</text></view>
