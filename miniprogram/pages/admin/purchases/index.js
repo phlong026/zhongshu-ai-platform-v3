@@ -36,7 +36,7 @@ Page({
     if(identity!==this.identity){this.reset();this.identity=identity;}
     const append=event===true,page=append?this.page+1:1;
     const read=this.read={};
-    this.history=null;
+    if(!append)this.history=null;
     this.setData({loading:true,error:'',...(append?{}:{selected:null,rows:[],more:false,note:''})});
     try{
       const result=await http.get(url,{query:this.data.query.trim(),state:this.data.state,page});

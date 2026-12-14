@@ -433,3 +433,46 @@ test('采购对账保留原计划，分配总额和身份变化校验在提交�
   assert.equal(env.requests.filter(r=>r.request.method==='POST').length,0);
   assert.equal(page.data.parts.length,0);
 });
+
+test('老板独立复核后回到列表即显示通过，不能代替财务登记付款',async()=>{
+  const env=await setup('boss'),orig=env.context;
+  const scheme={role:'sales',family:'BUSINESS',name:'业务员',metrics:[40,25,20,15].map((weight,i)=>({weight,label:'考核'+i}))};
+  env.context=month=>({...orig(month),schemes:[scheme],schemeVersion:'v1',manualOnly:false,canWrite:false,staff:[]});
+  const row=record(1,{reviewStatus:'PENDING'},{calculationMode:'SCORECARD',grossCents:'408000',totalCents:'400000',
+    incentive:{scheme,awardCents:'108000',scoreHundredths:9000,input:{version:'v1',role:'sales',targetCents:120000,withholdingCents:8000,scores:[90,90,90,90]}}});
+  env.records=[row];const path=base+'/records/'+row.id;
+  let approved=false;
+  env.handler=(route,r)=>{
+    if(route===path)return {...row,settlement:amounts(row),review:{status:approved?'APPROVED':'PENDING'},canReview:!approved};
+    if(route===path+'/review'){approved=r.data.approve;return {status:'APPROVED'};}
+  };
+  const page=await env.open();
+  assert.match(env.text(page),/月奖方案 v1/);assert.doesNotMatch(env.text(page),/薪酬规则待配置/);
+  await page.openRecord({currentTarget:{dataset:{id:row.id}}});
+  assert.match(env.text(page),/待独立复核/);
+  page.reviewText({detail:{value:'依据当月核对表'}});await page.reviewSalary({currentTarget:{dataset:{action:'approve'}}});
+  assert.equal(approved,true);assert.doesNotMatch(env.text(page),/登记薪酬付款/);
+  page.closeDetail();assert.match(env.text(page),/已通过/);
+  page.onHide();assert.equal(page.data.review,null);
+});
+
+test('对账清单追加下一页时保留展开明细的读取和核对操作',async()=>{
+  const env=await setup(),route='/franchise/finance/purchases';
+  const row={supplyId:stage,projectId:project,materialId:'51',planId:'52',snapshot:'snapshot',state:'MATCH',
+    quantity:1,received:1,name:'瓷砖',supplier:'甲厂',priceCents:'10000',freightCents:'0',
+    dueCents:'10000',paidCents:'10000',pendingCents:'0',balanceCents:'0',canSubmit:true};
+  let pending;
+  env.handler=(url,req)=>{
+    if(url===route){const page=Number(req.data.page);return {rows:[page===1?row:{...row,supplyId:'907'}],count:2,page,canWrite:true};}
+    if(url===route+'/'+stage){pending=req;return {pending:true};}
+  };
+  await env.runtime.callWxMethod('navigateTo',{url:'/pages/admin/purchases/index'});await flush();
+  const page=getCurrentPages().at(-1);
+  const expanded=page.open({currentTarget:{dataset:{id:stage}}});
+  await flush();assert.ok(pending);assert.equal(page.data.historyLoading,true);
+  await page.more();assert.equal(page.data.rows.length,2);
+  send(pending,{entries:[],checks:[{action:'RETURN',note:'补收货单'}]});await expanded;
+  assert.equal(page.data.historyLoading,false);
+  assert.equal(page.data.checks[0].label,'退回');
+  assert.equal(page.data.selected.canSubmit,true);
+});

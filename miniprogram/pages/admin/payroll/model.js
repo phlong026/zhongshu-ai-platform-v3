@@ -35,6 +35,9 @@ function context(value, company, period) {
       return { id:id(person.id), name:String(person.name||'本公司员工')+(scheme?' · '+scheme.name:''), family:person.family, role:person.role||'' }; }),
     projects: value.projects.map(project => { if (!id(project.id)) throw Error('项目编号无效'); return { id: id(project.id), name: String(project.name || '工程项目') }; }) };
 }
+function reviewLabel(status) {
+  return ({PENDING:'待复核',APPROVED:'已通过',RETURNED:'已退回'})[status]||'';
+}
 function record(value, company) {
   const facts = value?.snapshot;
   if (!value || !id(value.id) || id(value.companyId) !== company || !id(value.userId) || !month(value.month) || !family(value.family)
@@ -55,8 +58,7 @@ function record(value, company) {
   const assessment=award?{...award,gross:money(facts.grossCents),award:money(award.awardCents),score:(Number(award.scoreHundredths)/100).toFixed(2),
     withheld:money(String(award.input.withholdingCents)),target:money(String(award.input.targetCents)),
     metrics:award.scheme.metrics.map((metric,i)=>({...metric,score:award.input.scores[i]??'不适用'}))}:null;
-  const reviewLabel=({PENDING:'待复核',APPROVED:'已通过',RETURNED:'已退回'})[value.reviewStatus]||'';
-  return { assessment, reviewLabel, id: id(value.id), companyId: company, userId: id(value.userId), userName: String(facts.userName || '员工'), family: value.family, month: value.month,
+  return { assessment, reviewLabel:reviewLabel(value.reviewStatus), id: id(value.id), companyId: company, userId: id(value.userId), userName: String(facts.userName || '员工'), family: value.family, month: value.month,
     version: revision(value.version), date: day(value.createdAt), note: String(value.note || ''), rule: appliedRule,
     ruleLabel: appliedRule ? '规则 V' + appliedRule.version : assessment ? '月奖方案 ' + assessment.input.version : '规则待配置 · 人工确认',
     baseText: money(facts.baseSalaryCents), commissionText: money(facts.commissionCents), adjustmentText: money(facts.adjustmentCents), totalText: money(facts.totalCents),
@@ -142,4 +144,4 @@ function rulePayload(form, ctx, selectedFamily) {
   }
   return body;
 }
-module.exports = { trial, startScore, FAMILIES, id, money, month, cents, context, record, settlement, rule, page, stages, total, recordPayload, rulePayload };
+module.exports = { reviewLabel, trial, startScore, FAMILIES, id, money, month, cents, context, record, settlement, rule, page, stages, total, recordPayload, rulePayload };

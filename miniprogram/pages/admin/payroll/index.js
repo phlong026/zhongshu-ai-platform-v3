@@ -25,7 +25,7 @@ Page({
         ruleVersion:this.data.activeRule?.latestVersion, form:clone(this.data.form), ruleForm:clone(this.data.ruleForm) };
     }
     this._visible = false; this._read = null; this._listRead = null; this._formRead = null; this._versionsRead = null; this._settlementRead = null;
-    this.setData({ ready: false, loading: false, context: null, activeRule: null, staff: [], rows: [], detail: null, settlement: null, settlementError: '', versions: [],
+    this.setData({ ready: false, loading: false, review:null, reviewNote:'', canReview:false, trial:null, context: null, activeRule: null, staff: [], rows: [], detail: null, settlement: null, settlementError: '', versions: [],
       form: null, ruleForm: null, formLoading: false, busy: false, listBusy: false, versionsLoading: false, uncertain: !!this._pending });
   },
   onUnload() { this._disposed = true; this.onHide(); this._pending = null; this._draft = null; },
@@ -37,7 +37,7 @@ Page({
   clear(error = '') {
     this._draft = null;
     this._read = null; this._listRead = null; this._formRead = null; this._versionsRead = null; this._pending = null; this._settlementRead = null;
-    this.setData({ ready: false, loading: false, context: null, activeRule: null, staff: [], rows: [], form: null, ruleForm: null, detail: null,
+    this.setData({ ready: false, loading: false, review:null, reviewNote:'', canReview:false, trial:null, context: null, activeRule: null, staff: [], rows: [], form: null, ruleForm: null, detail: null,
       versions: [], settlement: null, settlementError: '', formLoading: false, busy: false, listBusy: false, versionsLoading: false, uncertain: false, conflict: false, error });
   },
   family() { return model.FAMILIES[this.data.familyIndex].key; },
@@ -240,7 +240,7 @@ Page({
       if (value.version !== command.body.expectedVersion + 1 || value.family !== command.body.family
           || command.kind === 'records' && (value.userId !== command.body.userId || value.month !== command.body.month)) throw Error('保存结果尚未核实，请用原请求重试');
       this._pending = null; this.setData({ busy: false, uncertain: false, form: null, ruleForm: null });
-      wx.showToast({ title: command.kind === 'rules' ? '规则版本已保存' : '人工核算已记录', icon: 'none' }); return this.load();
+      wx.showToast({ title: command.kind === 'rules' ? '规则版本已保存' : value.assessment ? '已提交复核' : '人工核算已记录', icon: 'none' }); return this.load();
     } catch (error) {
       if (!this.alive(command.scope) || this._pending !== command) return;
       if (revoked(error)) return this.clear(message(error));
@@ -269,7 +269,9 @@ Page({
       if (!current()) return;
       const source = model.record(response, row.companyId);
       if (source.id !== row.id || source.userId !== row.userId || source.month !== row.month || source.family !== row.family) throw Error('财务原单归属不匹配');
-      this.setData({ settlement: model.settlement(response.settlement),review:response.review||null,canReview:!this.headquarters&&response.canReview===true });
+      const review=response.review||null;
+      const rows=review?this.data.rows.map(item=>item.id===row.id?{...item,reviewLabel:model.reviewLabel(review.status)}:item):this.data.rows;
+      this.setData({ rows,settlement:model.settlement(response.settlement),review,canReview:!this.headquarters&&response.canReview===true });
     } catch (error) {
       if (!current()) return;
       if (revoked(error)) this.clear(message(error));
@@ -290,7 +292,7 @@ Page({
   },
   openPayment() {
     const row = this.data.detail, current = this.data.settlement;
-    if (!this.canEdit() || !row || row.assessment&&this.data.review?.status!=='APPROVED' || !current || row.id !== current.currentRecordId) return;
+    if (!this.canEdit() || !row || row.assessment&&(this.data.review?.status!=='APPROVED'||current?.unpaidText==='0.00') || !current || row.id !== current.currentRecordId) return;
     return navigation.open('/pages/admin/finance-desk/index?view=flows&payrollRecord=' + row.id + '&payrollCompany=' + row.companyId + '&payrollPost=' + http.currentPostId());
   },
   openPaymentSource() {
