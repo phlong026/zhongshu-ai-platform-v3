@@ -51,10 +51,12 @@ public class MyPostController {
     private static final String ANNOUNCEMENT_QUERY = "platform:announcement:query";
     private static final Set<String> HEADQUARTERS_ANNOUNCEMENT_ROLES = Set.of("hq-admin", "finance", "finance-lead");
 
-    // 小程序按当前门店岗位展示工程操作，接口仍逐次执行 @post.has 和项目范围校验。
-    private static final List<String> MINI_ENGINEERING_CAPABILITIES = List.of(
+    // 小程序按当前岗位展示操作，接口仍逐次执行 @post.has 和业务范围校验。
+    private static final String COMMISSION_SUBMIT = "franchise:commission:submit";
+    private static final List<String> MINI_STORE_CAPABILITIES = List.of(
             "franchise:engineering:query", "franchise:engineering:write",
-            "franchise:engineering:collect", "franchise:engineering:terms", "franchise:fin:register");
+            "franchise:engineering:collect", "franchise:engineering:terms",
+            "franchise:fin:register", "franchise:fin:payment-void", COMMISSION_SUBMIT);
 
     // 前端按岗位权限渲染 /fr 菜单与页面的能力清单（逐项经授权真源过滤，不暴露账号全部角色并集）。
     // 消费路由：org:query/manage→/fr/org/staff；franchise:fin:query→/fr/finance（P0 批4）；
@@ -108,11 +110,14 @@ public class MyPostController {
 
     private List<String> mapPermissions(PostSnapshot post) {
         if ("store".equals(post.orgType())) {
-            return MINI_ENGINEERING_CAPABILITIES.stream()
+            return MINI_STORE_CAPABILITIES.stream()
                     .filter(permission -> systemDirectory.roleHasPermission(post.roleCode(), permission))
                     .toList();
         }
-        return "headquarters".equals(post.orgType())
-                ? List.of(cn.iocoder.yudao.module.platform.authz.service.FranchiseMapService.READ_ALL) : List.of();
+        if (!"headquarters".equals(post.orgType())) return List.of();
+        String mapRead = cn.iocoder.yudao.module.platform.authz.service.FranchiseMapService.READ_ALL;
+        // 总部业务岗也可按原有授权办理外部委托，不继承门店财务和工程操作。
+        return systemDirectory.roleHasPermission(post.roleCode(), COMMISSION_SUBMIT)
+                ? List.of(mapRead, COMMISSION_SUBMIT) : List.of(mapRead);
     }
 }
