@@ -80,7 +80,7 @@ test('cancelled material does not tell staff a linked payable was cancelled',()=
   const tree=render(file,data);
   return (Array.isArray(tree)?tree.flatMap(textOf):textOf(tree)).join(' ');
  };
- assert.match(visible({cancelled:true,payableId:'payable-a'}),/用料已取消；原应付请财务核对/);
+ assert.match(visible({cancelled:true,payableId:'payable-a'}),/用料已取消，原应付请财务核对/);
  assert.match(visible({cancelled:true,payableId:''}),/用料已取消/);
  assert.doesNotMatch(visible({cancelled:true,payableId:''}),/原应付请财务核对/);
  assert.doesNotMatch(visible({cancelled:false,payableId:'payable-a'}),/用料已取消/);

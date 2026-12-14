@@ -40,7 +40,7 @@ function metric(key,raw,role){
  if(key==='overdueNodes'&&Number(raw.total)>0&&raw.first_date){const date=typeof raw.first_date==='number'?new Date(raw.first_date+8*3600000).toISOString().slice(0,10):Array.isArray(raw.first_date)?raw.first_date.map((n,i)=>i?String(n).padStart(2,'0'):n).join('-'):String(raw.first_date).slice(0,10);const days=Math.floor((Date.parse(require('./account').localDate())-Date.parse(date))/86400000);if(Number.isFinite(days))out.caption='最长'+Math.max(0,days)+'天';}
  if(key==='projectDue')out.caption='工程推算及约定待收 '+money(cents).value+money(cents).unit;
  if(['projectDueReview','undatedReceipt','undatedPayable'].includes(key))out.caption=raw.total+' 笔未结';
- if(key==='materialPayableReview')out.caption=raw.total+' 笔待核实 · 未付余额';
+ if(key==='materialPayableReview'){out.caption=raw.total+' 笔待核实 · 未付余额';out.empty=Number(raw.total)===0&&Number(cents)===0;}
  out.overdueCount=Number(raw.overdue_count||0);
  out.amountText=money(cents,false).value;
  return out;

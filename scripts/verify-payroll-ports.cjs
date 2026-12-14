@@ -135,7 +135,12 @@ test('财务由核算记录进入原支出表，固定员工和月份，只登�
   const desk = getCurrentPages().at(-1); assert.equal(desk.route, 'pages/admin/finance-desk/index');
   assert.equal(desk.data.wbForm.payrollRecordId, row.id); assert.equal(desk.data.wbForm.counterparty, row.snapshot.userName);
   assert.equal(desk.data.wbForm.scope, 'company'); assert.equal(desk.data.wbForm.category, '绩效薪酬'); assert.ok(!desk.data.wbForm.amount);
-  desk.setData({ 'wbForm.amount': '123.45', 'wbForm.accountName': '公司账户' });
+  for (const [value,excess] of [['3000',false],['3000.01',true],['',false],['123.45',false]]) {
+    desk.wbInput({ currentTarget: { dataset: { field: 'amount' } }, detail: { value } });
+    assert.equal(desk.data.wbForm.payrollExcess,excess);
+    assert.equal(env.requests.filter(r => r.route === payPath).length,0);
+  }
+  desk.setData({ 'wbForm.accountName': '公司账户' });
   const save = desk.submitJourneyEntry(); desk.submitJourneyEntry(); await flush();
   assert.equal(env.requests.filter(r => r.route === payPath).length, 1); assert.equal(env.requests.filter(r => r.route.endsWith('/workbench/entries')).length, 0);
   assert.equal(pending.data.amountCents, 12345); assert.equal(pending.data.expectedRegistrationCount, 0); assert.ok(pending.header['Idempotency-Key']);
@@ -388,6 +393,29 @@ test('月奖按有效权重核算，逐项核定、代扣后付款，不能重�
   assert.deepEqual(model.recordPayload(form,ctx,'FINANCE').incentive.scores,[90,null,90,90]);
   s.metrics[0].score='101';assert.equal(model.trial(form),null);
   s.metrics.forEach(r=>r.na=true);assert.throws(()=>model.recordPayload(form,ctx,'FINANCE'));
+});
+
+test('按评分更正旧工资时仅提示一次历史提成，核对返回后可移除且保留工资草稿', async () => {
+  const env = await setup(), previous = env.context;
+  const scheme = { role: 'sales', family: 'BUSINESS', name: '业务员',
+    metrics: [40, 25, 20, 15].map((weight, i) => ({ weight, label: '考核' + i })) };
+  env.context = month => ({ ...previous(month), schemes: [scheme], schemeVersion: 'v1', manualOnly: false,
+    staff: [{ id: '801', name: '业务同事', role: 'sales', family: 'BUSINESS' }] });
+  const page = await env.open();
+  await env.fill(page);
+  page.setData({ 'form.commissions': [{ key: 'old', projectId: project, amount: '120.00', basis: '原项目提成' }] });
+  const text = env.text(page);
+  assert.equal((text.match(/历史提成/g) || []).length, 1);
+  assert.match(text, /查项目提成/);
+  assert.doesNotMatch(text, /已生成项目应付的提成/);
+  page.onHide();
+  await page.onShow();
+  await flush();
+  assert.equal(page.data.form.commissions[0].amount, '120.00');
+  page.removeLine({ currentTarget: { dataset: { key: 'old' } } });
+  assert.doesNotMatch(env.text(page), /历史提成|查项目提成/);
+  assert.equal(page.data.form.base, '3000.01');
+  assert.equal(env.posts().length, 0);
 });
 
 test('按在岗模板录入月奖，清单直接显示复核结论，编辑后需要重新确认',async()=>{

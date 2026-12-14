@@ -1,0 +1,6 @@
+<picker wx:if="{{workbenchReady&&!bookEmployeeFactsLoading&&!workbenchError&&materialProjects.length}}" range="{{materialProjects}}" range-key="label" value="{{fp.index(materialProjects,materialScope,'scope')}}" bindchange="openMaterialProject" disabled="{{registerBusy||paymentPending}}">
+ <view class="material-entry zs-select-trigger">
+  <view class="fin-grow"><text class="fin-name">材料计划</text><text class="journey-muted">按项目补采购价、查应付单</text></view>
+  <text class="material-select">选项目</text>
+ </view>
+</picker>

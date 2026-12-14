@@ -1,13 +1,12 @@
 <template name="projectBooks">
  <view class="ledger-ui ledger-list">
-  <view class="book-list-heading">
-   <text class="book-page-title">我的账本</text>
+  <view class="book-list-heading search-and-create">
+   <view class="fin-search book-search">
+    <image src="/assets/search.png" mode="aspectFit"/>
+    <input cursor-spacing="24" value="{{keyword}}" bindinput="search" placeholder="搜索业主、项目或地点" maxlength="80"/>
+    <button wx:if="{{keyword}}" class="fin-text" bindtap="clear">清空</button>
+   </view>
    <button class="fin-text" bindtap="createFinanceBook">建前期账</button>
-  </view>
-  <view class="fin-search book-search">
-   <image src="/assets/search.png" mode="aspectFit"/>
-   <input cursor-spacing="24" value="{{keyword}}" bindinput="search" placeholder="搜索业主、项目或地点" maxlength="80"/>
-   <button wx:if="{{keyword}}" class="fin-text" bindtap="clear">清空</button>
   </view>
   <view class="book-tabs book-tabs-sticky">
    <button class="book-tab {{!bookListTab||bookListTab==='all'?'selected':''}}" data-tab="all" bindtap="changeBookListTab"><text class="book-tab-label">全部</text></button>
@@ -72,7 +71,7 @@
      </view>
     </block>
    </view>
-   <text wx:if="{{bookStatus==='已归档'&&bookAccounting.state==='STALE'}}" class="ledger-support">原结算后的账目有变化，请复核项目核算。</text>
+   <text wx:if="{{bookStatus==='已归档'&&bookAccounting.state==='STALE'}}" class="ledger-support">结算后账目有变动，请复核。</text>
    <view wx:if="{{journeyEnabled&&bookRegisterIssue}}" class="ledger-heading-row">
     <text class="ledger-support">{{bookRegisterIssue}}</text>
     <button class="fin-text" bindtap="refreshBookPermissions">刷新权限</button>
@@ -132,7 +131,7 @@
     </block>
     <button wx:if="{{bookFlowTab!=='employee'}}" wx:for="{{bookEntries}}" wx:key="key" class="book-transaction" data-key="{{item.key}}" bindtap="openBookEntry"><view class="book-transaction-main"><text class="book-transaction-name">{{item.name}}</text><text wx:if="{{bookFlowTab==='cost'}}" class="book-transaction-meta">{{item.sourceLabel}} · {{item.label}}<text wx:if="{{item.retainedText}}"> · 公司留存 ¥{{item.retainedText}}</text></text><text class="book-transaction-meta">{{item.date||(item.type==='PAYABLE'?'':'日期待核')}}<text wx:if="{{item.counterparty}}">{{item.date?' · ':''}}{{item.counterparty}}</text></text></view><view class="book-transaction-right"><text class="book-transaction-amount {{item.tone}}">{{item.sign}}¥{{item.amount}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png"/></view></button>
     <view wx:if="{{bookFlowTab==='employee'&&bookEmployeeDetailsMissing&&!bookResult.employeeScopeIncomplete}}" class="book-empty"><text>{{bookEmployeeFactsLoading?'正在读取员工往来…':'员工往来明细暂未读全。'}}</text><button wx:if="{{!bookEmployeeFactsLoading}}" class="fin-text" bindtap="retryBookEmployees" disabled="{{bookLoading}}">重试</button></view>
-    <view wx:if="{{bookFlowTab==='employee'&&bookResult.employeeScopeIncomplete}}" class="book-empty"><text>员工往来完整范围暂不可用，已隐藏不完整数据。</text><button class="fin-text" bindtap="loadBookLedger" disabled="{{bookLoading}}">重试</button></view>
+    <view wx:if="{{bookFlowTab==='employee'&&bookResult.employeeScopeIncomplete}}" class="book-empty"><text>员工往来未读全，暂不展示。</text><button class="fin-text" bindtap="loadBookLedger" disabled="{{bookLoading}}">重试</button></view>
     <view wx:if="{{bookFlowTab==='employee'}}" wx:for="{{bookEmployeeRows}}" wx:key="id" class="book-employee-row"><view class="fin-heading"><text class="book-transaction-name">{{item.payer_name}}</text><text class="book-employee-state">{{item.remaining>0?'待报销':item.remaining<0?'待归还':'已结清'}}</text></view><text class="book-transaction-meta">{{item.stage}} · {{item.pay_date}}</text><view class="book-employee-total"><text>{{item.remaining<0?'员工应归还':'待报销'}}</text><text>¥ {{item.remainingText}}</text></view><text class="book-transaction-meta">应报销 ¥{{item.eligibleText}} · 已报销 ¥{{item.paidText}}</text><text wx:if="{{item.recovered_cents>0}}" class="book-transaction-meta">已归还 ¥{{item.recoveredText}}</text><button wx:if="{{item.remaining>0}}" class="fin-outline" data-id="{{item.id}}" bindtap="reimburseEmployee">办理报销</button><button wx:if="{{item.remaining<0}}" class="fin-outline" data-id="{{item.id}}" bindtap="recoverEmployee">登记归还</button><button wx:if="{{journeyEnabled}}" class="fin-text" data-id="{{item.id}}" bindtap="openEmployeeAdvance">垫付明细</button></view>
     <view wx:if="{{bookFlowTab==='employee'?(!bookResult.employeeScopeIncomplete&&!bookEmployeeDetailsMissing&&!bookEmployeeRows.length):!bookEntries.length}}" class="book-empty"><text>暂无{{bookFlowTab==='cost'?'费用记录':bookFlowTab==='employee'?'员工往来':'收支记录'}}</text></view>
     <text wx:if="{{bookResult.truncated}}" class="fin-muted">已展示最近500笔，可在电脑端查看完整记录</text>
