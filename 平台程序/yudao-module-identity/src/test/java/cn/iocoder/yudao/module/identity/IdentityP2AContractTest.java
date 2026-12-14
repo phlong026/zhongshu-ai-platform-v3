@@ -496,6 +496,47 @@ class IdentityP2AContractTest {
     }
 
     @Test
+    void walletSessionRevocationPortInvalidatesActualTokensForOnlySelectedAccount() {
+        // The stub only creates two distinct test accounts; token issuance, hashing,
+        // persistence, resolution, refresh and revocation all use the real service.
+        // Org-to-service-account selection and departure HTTP authorization are separate gates.
+        var departing = loginService.login(APPID, "wallet-revocation-a", null);
+        var retained = loginService.login(APPID, "wallet-revocation-b", null);
+        assertThat(departing.accountId()).isNotEqualTo(retained.accountId());
+        var issuePort = new cn.iocoder.yudao.module.identity.session.IdentitySessionIssuePortAdapter(
+                sessionService, (appid, code) -> { throw new AssertionError("No external WeChat exchange"); });
+        var resolvePort = new cn.iocoder.yudao.module.identity.session.IdentitySessionPortAdapter(sessionService);
+
+        var first = issuePort.issueWalletSession(departing.accountId(), APPID, departing.openid(), "device-a", 1800);
+        var second = issuePort.issueWalletSession(departing.accountId(), APPID, departing.openid(), "device-b", 1800);
+        var other = issuePort.issueWalletSession(retained.accountId(), APPID, retained.openid(), "device-c", 1800);
+        assertThat(first.accessToken()).isNotEqualTo(second.accessToken());
+        for (String token : List.of(departing.accessToken(), first.accessToken(), second.accessToken())) {
+            assertThat(resolvePort.resolveByBearerToken(token).orElseThrow().accountId())
+                    .isEqualTo(departing.accountId());
+        }
+        assertThat(resolvePort.resolveByBearerToken(other.accessToken()).orElseThrow().accountId())
+                .isEqualTo(retained.accountId());
+
+        assertThat(issuePort.revokeForAccounts(List.of(departing.accountId()))).isEqualTo(3);
+        for (String token : List.of(departing.accessToken(), first.accessToken(), second.accessToken())) {
+            assertThat(resolvePort.resolveByBearerToken(token)).isEmpty();
+        }
+        assertThat(sessionService.refresh(departing.refreshToken())).isEmpty();
+        assertThat(issuePort.revokeForAccounts(List.of(departing.accountId()))).isZero();
+        assertThat(count("user_session", "account_id=" + departing.accountId() + " AND revoked_at IS NOT NULL"))
+                .isEqualTo(3);
+        assertThat(count("user_session", "account_id=" + departing.accountId() + " AND revoked_at IS NULL"))
+                .isZero();
+
+        assertThat(resolvePort.resolveByBearerToken(other.accessToken()).orElseThrow().accountId())
+                .isEqualTo(retained.accountId());
+        assertThat(resolvePort.resolveByBearerToken(retained.accessToken())).isPresent();
+        assertThat(sessionService.refresh(retained.refreshToken())).isPresent();
+        assertThat(resolvePort.resolveByBearerToken(other.accessToken())).isPresent();
+    }
+
+    @Test
     void refreshResponseRechecksGrantAfterActivationAndRevocation() {
         var login = loginService.login(APPID, "refresh-grant", null);
         redemptionService.redeem(APPID, login.openid(), null, createInlineBatch(1).get(0));
