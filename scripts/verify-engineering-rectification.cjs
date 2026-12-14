@@ -23,7 +23,7 @@ function setup({role='engineer',legacy=false,quality=false,hold=false,suspended=
     materials:{summary:async()=>({plans:[{lines:[{name:'砂石',supplyId:'52',receipts:[{id:'53',transactionNo:'S53',qualified:false}]}]}]}),
       arrival:async(id,body,key)=>calls.push({id,body:snapshot(body),key})},uploadVoucher:async()=>'111'};
   const http={token:()=>true,sessionGeneration:()=>session,currentUserId:()=>current.userId,tenantId:()=>1,currentPostId:()=>String(session),
-    get:async url=>{requests.push(url);if(url===base)return active?[snapshot(row)]:[];if(url===base+'/'+issue)return {...snapshot(row),history:snapshot(history)};
+    get:async url=>{requests.push(url);if(url===base)return active?[snapshot(row)]:[];if(url===base+'/'+issue)return {...snapshot(row),canAssign:row.state==='OPEN',canSubmit:row.state==='OPEN'&&!!row.ownerUserId,canReview:row.state==='REVIEW',history:snapshot(history)};
       if(url===base+'/handlers'){if(failHandlers)throw failHandlers;return [{id:manager,name:'张工'},...(suspended?[]:[{id:engineer,name:'李工'}]),{id:'51',name:'外项目'}];}throw Error(url);},
     post:async(url,cmd,headers)=>{calls.push({url,cmd:snapshot(cmd),headers});if(hold)await new Promise(ok=>{release=ok;});if(failSave)throw failSave;active=true;
       if(cmd.ownerUserId){row.ownerUserId=cmd.ownerUserId;row.dueDate=cmd.dueDate;}
@@ -39,7 +39,7 @@ function setup({role='engineer',legacy=false,quality=false,hold=false,suspended=
   const textOf=node=>(node.text||'')+(node.children||[]).map(textOf).join('');
   const screen=()=>render(route+'.wxml',page.data).map(textOf).join('');
   return {page,calls,requests,screen,base,switchPost:()=>session++,release:()=>release(),
-    setProjectError:e=>failProject=e,setHandlerError:e=>failHandlers=e,setIssueState:state=>row.state=state,setSaveError:e=>failSave=e};
+    setProjectError:e=>failProject=e,setHandlerError:e=>failHandlers=e,setIssueState:state=>{row.state=state;if(state==="REVIEW")row.ownerUserId=engineer;},setSaveError:e=>failSave=e};
 }
 
 test('新单需明确选择本项目负责人和期限，状态操作使用原单，逐次历史可读',async()=>{
@@ -136,7 +136,7 @@ test('同一原单待整改变待复验，原草稿仅供参考，不能作为�
 test('项目经理可退回再提交，提交失败显示原因并保留说明，已销项及仅查询岗位无办理控件',async()=>{
   const h=setup({legacy:true,role:'project-manager',permissions:[]});
   h.setIssueState('REVIEW'); await h.page.load();
-  assert.match(h.screen(),/复验通过并销项/); assert.match(h.screen(),/分派或调整/);
+  assert.match(h.screen(),/复验通过并销项/); assert.doesNotMatch(h.screen(),/分派或调整/);
   h.setSaveError({code:503,message:'合成保存失败'});
   h.page.setData({note:'补齐现场复验说明'});
   await h.page.save(event({action:'return'}));
