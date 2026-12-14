@@ -103,9 +103,11 @@ public class FinCashOverviewService {
             AND NOT EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=r.company_id AND t.kind='TRANSFER' AND t.receipt_id=r.id)
           UNION ALL
           SELECT m.id,m.pay_date,'PAYMENT',COALESCE(m.stage,m.recipient,'已核实付款'),m.category,m.routed_project,m.routed_book,m.book_name,
-            NULL,NULL,NULL,m.payable_id,NULL,m.id,m.voucher_file_id,m.transaction_no,m.source_type,m.source_ref,
+            NULL,NULL,NULL,m.payable_id,NULL,m.id,m.voucher_file_id,COALESCE(m.transaction_no,batch.transaction_no),m.source_type,m.source_ref,
             m.amount_cents,0,m.amount_cents,0
-          FROM payment_context m WHERE m.status='已核实' AND m.funding_type='COMPANY'
+          FROM payment_context m
+          LEFT JOIN fr_fin_purchase_allocation batch ON batch.company_id=m.company_id AND batch.payment_id=m.id
+          WHERE m.status='已核实' AND m.funding_type='COMPANY'
             AND NOT EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=m.company_id AND t.kind='TRANSFER' AND t.payment_id=m.id)
           UNION ALL
           SELECT f.id,f.date,CASE WHEN f.refund_direction='client' THEN 'REFUND' ELSE 'EXPENSE_REFUND' END,f.reason,

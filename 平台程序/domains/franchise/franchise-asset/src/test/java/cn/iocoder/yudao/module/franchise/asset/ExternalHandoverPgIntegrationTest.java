@@ -1686,6 +1686,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         var contract=signed(customer);
         var input=Map.<String,Object>of(
                 "contractId",contract.getId().toString(), "engineer",miniActor(engineer), "finance",miniActor(finance),
+                "secondEngineer",miniActor(secondEngineer),
                 "today",today().toString(), "drawing",Long.toString(upload(engineer,"ENG_DRAWING")),
                 "photo",Long.toString(upload(engineer,"ENG_SITE_PHOTO")));
         var projectApi = engineeringController(new EngProjectController(), "projects", projects);

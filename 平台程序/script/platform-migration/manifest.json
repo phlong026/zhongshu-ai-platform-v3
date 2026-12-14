@@ -1196,6 +1196,14 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261214.1701__finance_controls.sql",
+      "location": "franchise",
+      "version": "20261214.1701",
+      "source_sha256": "0341e69241480125deffb6988de0aef51507713a605875c856a88b57075d997f",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261022.851__fr_system_roles_menus.sql",
       "location": "franchise-system",
       "version": "20261022.851",
@@ -3169,7 +3177,18 @@
       "strategy": "filtered-copy",
       "selector": "公司、user_id、月份及可空 rule_id；保持原人工快照，与真实支付凭据分别对账。",
       "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1048__fr_payroll_ports.sql"
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1048__fr_payroll_ports.sql",
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261214.1701__finance_controls.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_payroll_review",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按公司及核算版本保留复核人与意见。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261214.1701__finance_controls.sql"
       ],
       "runtime_verified": false
     },
@@ -3179,7 +3198,8 @@
       "strategy": "filtered-copy",
       "selector": "按公司、岗位组、有效月份和人工规则版本；保留已存规则与经办人。",
       "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1048__fr_payroll_ports.sql"
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1048__fr_payroll_ports.sql",
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261214.1701__finance_controls.sql"
       ],
       "runtime_verified": false
     },
@@ -3190,6 +3210,26 @@
       "selector": "company_id、project_id、version 及确认人，原样保留 source_hash 和确认快照。",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261125.1047__fr_project_accounting.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_purchase_allocation",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按公司、供应明细、付款及银行批次保留分配记录。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261214.1701__finance_controls.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_purchase_check",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按公司、供应明细及版本保留对账事实与复核。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261214.1701__finance_controls.sql"
       ],
       "runtime_verified": false
     },
@@ -5843,6 +5883,19 @@
           }
         ],
         "limitations": "撤销仅恢复 fr_fin_payable 原有状态检查约束；执行前应确认不存在依赖 engineering_expense 作废状态的付款记录。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261214.1701",
+        "source_migration": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261214.1701__finance_controls.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-finance/src/main/resources/db/migration-undo/franchise/V20261214.1701__undo_finance_controls.sql",
+            "source_sha256": "6e0cfdffd39e316b31b6ba3a962892f86f769f6a288cea935feae36053ceebcf"
+          }
+        ],
+        "limitations": "已使用财务岗、月奖或采购复核、分配的记录会阻止回退，保留原始财务证据。",
         "execution_verified": false
       }
     ]

@@ -112,6 +112,30 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
+ void homePurchaseBatchSharesTransferEvidenceWithoutDuplicatingCash(){
+  createHomeCommissionTables();
+  var store=fixture.store();
+  var finance=fixture.post(store.orgId(),"finance",null);
+  var boss=fixture.post(store.orgId(),"boss",null);
+  long org=store.orgId();
+  jdbc.update("""
+      INSERT INTO fr_fin_payment(id,company_id,amount_cents,status,pay_date,funding_type,transaction_no,voucher_file_id) VALUES
+      (91,?,10000,'已核实','2026-11-12','COMPANY','batch-nov',11),
+      (92,?,20000,'已核实','2026-11-12','COMPANY',NULL,11),
+      (93,?,5000,'已核实','2026-11-12','COMPANY',NULL,NULL),
+      (94,?,3000,'已核实','2026-11-12','COMPANY',NULL,12)
+      """,org,org,org,org);
+  jdbc.update("INSERT INTO fr_fin_purchase_allocation VALUES (? , 91, 'batch-nov'), (? , 92, 'batch-nov'), (? , 93, 'batch-nov'), (? , 94, 'other-company')",org,org,org,org+1);
+  var home=new HomeMetricsService(jdbc);
+  for(var actor:List.of(finance,boss)){
+   String role=actor==boss?"owner":"finance";
+   assertHomeIds(home,actor,role,"2026-11","paid","91","92","93","94");
+   assertHomeIds(home,actor,role,"2026-11","incomplete","93","94");
+   assertThat(home.detail(actor,role,"2026-11","paid",1)).containsEntry("centsExact","38000");
+  }
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
  void externalCashOmitsOnlyTheTransferAndPreservesThePreviouslyConfirmedMonth() {
   createCashTables();
   var actor=fixture.post(fixture.store().orgId(),"finance",null);long org=actor.orgId();
@@ -496,6 +520,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("ALTER TABLE fr_eng_plan_node ADD name text");
   jdbc.execute("CREATE TEMP TABLE fr_eng_closure(project_id bigint,company_id bigint,delivered_at date)");
   createHomeMaterialQueueTables();
+  jdbc.execute("CREATE TEMP TABLE fr_eng_rectification_event(id bigint,issue_id bigint,actor_id bigint,action text,create_time timestamptz DEFAULT now())");
   jdbc.execute("CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date)");
   currentPost.use(fixture.post(companyId,"engineer",teamId));
   var controller=new cn.iocoder.yudao.module.franchise.performance.controller.admin.HomeMetricsController(currentPost,home);
@@ -658,6 +683,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   long org=boss.orgId();
   jdbc.execute("ALTER TABLE fr_eng_project ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint, ADD status text");
   jdbc.execute("ALTER TABLE fr_eng_plan_node ADD name text, ADD delay_owner_user_id bigint, ADD responsible_user_id bigint");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_rectification_event(id bigint,issue_id bigint,actor_id bigint,action text,create_time timestamptz DEFAULT now())");
   jdbc.execute("CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date,create_time timestamptz DEFAULT now())");
   jdbc.execute("CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,quality text,quality_resolution jsonb,occurred_at date)");
   jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,manager_user_id,assigned_engineer_user_id,status) VALUES(11,?,'庭院',?,?,'IN_PROGRESS')",org,manager.userId(),assigned.userId());
@@ -667,20 +693,28 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       (53,?,11,'已销项','CLOSED',?,NULL), (54,?,11,'跨公司','OPEN',?,NULL), (55,?,11,'人员已调走','OPEN',77,NULL)
       """,org,assigned.userId(),org,org,assigned.userId(),org+1,assigned.userId(),org);
   var home=new HomeMetricsService(jdbc);
+  jdbc.update("INSERT INTO fr_eng_rectification_event(id,issue_id,actor_id,action) VALUES(1,51,?,'submit')",assigned.userId());
   var mine=(List<Map<String,Object>>)home.detail(assigned,"engineering","2026-11","rectifications",1).get("rows");
-  assertThat(mine).singleElement().satisfies(r->assertThat(r).containsEntry("id","51").containsEntry("date","2026-12-01"));
+  assertThat(mine).isEmpty();
+  assertThat((List<Map<String,Object>>)home.detail(manager,"engineering","2026-11","rectifications",1).get("rows")).filteredOn(r->"51".equals(r.get("id"))).singleElement().satisfies(r->assertThat(r).containsEntry("id","51").containsEntry("date","2026-12-01"));
   var unassigned=(List<Map<String,Object>>)home.detail(manager,"engineering","2026-11","rectifications",1).get("rows");
-  assertThat(unassigned).extracting(r->r.get("id")).containsExactlyInAnyOrder("52","55");
-  assertThat(unassigned).allMatch(r->r.get("date")==null && r.get("subtitle").toString().contains("分派"));
+  assertThat(unassigned).extracting(r->r.get("id")).containsExactlyInAnyOrder("51","52","55");
+  assertThat(unassigned).filteredOn(r->!"51".equals(r.get("id"))).allMatch(r->r.get("date")==null && r.get("subtitle").toString().contains("分派"));
   for(String view:List.of("owner","engineering")) {
    var orgRows=(List<Map<String,Object>>)home.detail(boss,view,"2026-11","rectifications",1).get("rows");
    assertThat(orgRows).extracting(r->r.get("id")).containsExactlyInAnyOrder("51","52","55");
   }
   var teams=new HomeTeamService(jdbc);
   var pending=(List<Map<String,Object>>)teams.records(boss,"engineering","2026-11",assigned.userId(),"pending",1).get("rows");
-  assertThat(pending).extracting(r->r.get("id")).containsExactly("51");
+  assertThat(pending).isEmpty();
   var managerRows=(List<Map<String,Object>>)teams.records(boss,"engineering","2026-11",manager.userId(),"pending",1).get("rows");
-  assertThat(managerRows).extracting(r->r.get("id")).containsExactlyInAnyOrder("52","55");
+  assertThat(managerRows).extracting(r->r.get("id")).containsExactlyInAnyOrder("51","52","55");
+  assertThat(unassigned).anyMatch(r->"51".equals(r.get("id"))&&!r.get("subtitle").toString().contains("重新分派"));
+  jdbc.update("UPDATE fr_eng_rectification SET owner_user_id=? WHERE id=51",manager.userId());
+  var invalid=(List<Map<String,Object>>)home.detail(manager,"engineering","2026-11","rectifications",1).get("rows");
+  assertThat(invalid).anyMatch(r->"51".equals(r.get("id"))&&r.get("subtitle").toString().contains("重新分派"));
+  assertThat((List<?>)teams.records(boss,"engineering","2026-11",assigned.userId(),"pending",1).get("rows")).isEmpty();
+  jdbc.update("UPDATE fr_eng_rectification SET owner_user_id=? WHERE id=51",assigned.userId());
   jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now(),revoked_by=? WHERE id=?",boss.userId(),assigned.postId());
   var reassigned=(List<Map<String,Object>>)home.detail(manager,"engineering","2026-11","rectifications",1).get("rows");
   assertThat(reassigned).anyMatch(r->"51".equals(r.get("id"))&&r.get("subtitle").toString().contains("重新分派"));
@@ -700,6 +734,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   String period=today.toString().substring(0,7);
   jdbc.execute("ALTER TABLE fr_eng_project ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint, ADD customer_name text, ADD status text, ADD create_time timestamptz, ADD area numeric, ADD actual_start_at date");
   jdbc.execute("ALTER TABLE fr_eng_plan_node ADD name text, ADD delay_owner_user_id bigint, ADD responsible_user_id bigint");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_rectification_event(id bigint,issue_id bigint,actor_id bigint,action text,create_time timestamptz DEFAULT now())");
   jdbc.execute("CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,quality text,quality_resolution jsonb)");
   jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");
@@ -1154,6 +1189,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("ALTER TABLE fr_fin_receipt ADD customer_id bigint, ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint, ADD method text DEFAULT 'bank'");
   jdbc.execute("ALTER TABLE fr_fin_payable ADD project_id bigint, ADD customer_id bigint, ADD stage text, ADD deleted boolean DEFAULT false");
   jdbc.execute("ALTER TABLE fr_fin_payment ADD project_id bigint, ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint");
+  jdbc.execute("CREATE TEMP TABLE fr_fin_purchase_allocation(company_id bigint NOT NULL,payment_id bigint NOT NULL UNIQUE,transaction_no text NOT NULL)");
   jdbc.execute("ALTER TABLE fr_fin_refund ADD deleted boolean DEFAULT false, ADD transaction_no text, ADD voucher_file_id bigint, ADD reason text");
  }
 

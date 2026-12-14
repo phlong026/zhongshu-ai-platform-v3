@@ -296,6 +296,34 @@ public class CustomerService {
     public record TransferCandidate(long userId, String name, String roleCode, Long teamId, String teamName) {
     }
 
+    /** 转交页只需要原经办人和该客户的合法接手人，无需下载组织通讯录。 */
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public List<Map<String,Object>> transferOptions(PostSnapshot post,long customerId) {
+        var targets=transferCandidates(post,customerId);
+        var owner=requireReadable(post,customerId).getOwnerUserId();
+        var ids=targets.stream().map(TransferCandidate::userId).collect(java.util.stream.Collectors.toSet());
+        if(owner!=null)ids.add(owner);
+        var users=systemDirectory.usersByIds(ids).stream().collect(java.util.stream.Collectors.toMap(
+                SystemDirectory.UserBrief::userId,u->u,(a,b)->a));
+        var rows=new java.util.ArrayList<Map<String,Object>>();
+        if(owner!=null && users.containsKey(owner)) {
+            var staff=salesPostOf(post,owner);
+            if(staff!=null)rows.add(Map.of("userId",owner.toString(),"name",java.util.Objects.toString(users.get(owner).name(),""),
+                    "roleCode",staff.getRoleCode(),"active",users.get(owner).active(),"currentOwner",true));
+        }
+        for(var t:targets) {
+            var user=users.get(t.userId());
+            if(user==null || !user.active())continue;
+            boolean duplicate=targets.stream().anyMatch(o->o.userId()!=t.userId() && java.util.Objects.equals(o.name(),t.name())
+                    && java.util.Objects.equals(o.teamName(),t.teamName()));
+            String phone=java.util.Objects.toString(user.mobile(),"");
+            rows.add(Map.of("userId",Long.toString(t.userId()),"name",java.util.Objects.toString(t.name(),""),
+                    "roleCode",t.roleCode(),"active",true,"teamName",java.util.Objects.toString(t.teamName(),""),
+                    "tail",duplicate && phone.matches("1[0-9]{10}")?phone.substring(7):"","currentOwner",false));
+        }
+        return rows;
+    }
+
     public CustomerDO requireReadable(PostSnapshot post, long customerId) {
         CustomerDO customer = customerMapper.selectById(customerId);
         if (customer == null || !CustomerAccess.canRead(post, customer)) {

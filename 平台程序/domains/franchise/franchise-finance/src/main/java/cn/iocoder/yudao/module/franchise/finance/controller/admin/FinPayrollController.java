@@ -21,7 +21,13 @@ public class FinPayrollController {
     @GetMapping("/records") @PreAuthorize("@post.has('franchise:fin:query')")
     public CommonResult<?> records(@RequestParam(required=false)String month,@RequestParam(required=false)String family,@RequestParam(defaultValue="1")int pageNo,@RequestParam(defaultValue="20")int pageSize){return success(service.records(current.require(),month,family,pageNo,pageSize));}
     @PostMapping("/records") @PreAuthorize("@post.has('franchise:fin:register')")
-    public CommonResult<?> saveRecord(@RequestHeader("Idempotency-Key")String key,@RequestBody FinPayrollService.RecordCommand command){return success(service.saveRecord(current.require(),key,command));}
+    public CommonResult<?> saveRecord(@RequestHeader("Idempotency-Key")String key,@RequestBody FinPayrollService.RecordCommand command){if(command.incentive()==null)throw new cn.iocoder.yudao.framework.common.exception.ServiceException(400,"请用新版薪酬核算填写绩效依据");
+        return success(service.saveRecord(current.require(),key,command));
+    }
+    @PostMapping("/records/{id}/review") @PreAuthorize("@post.has('franchise:fin:query')")
+    public CommonResult<?> review(@PathVariable long id,@RequestBody FinPayrollService.Review cmd) {
+        return success(service.review(current.require(),id,cmd));
+    }
     @GetMapping("/records/{id}") @PreAuthorize("@post.has('franchise:fin:query')")
     public CommonResult<?> record(@PathVariable long id){return success(service.get(current.require(),id));}
     @PostMapping("/records/{id}/payments") @PreAuthorize("@post.has('franchise:fin:register')")
