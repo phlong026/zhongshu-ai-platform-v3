@@ -54,6 +54,37 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(count).isEqualTo(1);
     }
 
+    @Test void purchaseBatchEvidenceUsesOneTransferWithoutCountingCashTwice() {
+        var date=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        var month=java.time.YearMonth.from(date).toString();
+        var ids=new java.util.ArrayList<Long>();
+        for(int i=0;i<3;i++) {
+            long amount=i==1?20000:10000;
+            long payable=workbench.register(finance,"batch-due-"+i,new FinWorkbenchService.EntryCommand(
+                "company","payable","合成测试采购","其他费用",amount,date,"供货方",null,null,null));
+            ids.add(payments.register(finance,"batch-pay-"+i,new FinPaymentService.PaymentCommand(
+                payable,amount,date,i==0?"one-real-transfer":null,null,"COMPANY",null,null,"公司账户")));
+        }
+        long batch=IdWorker.getId(),voucher=IdWorker.getId();
+        for(int i=0;i<2;i++) {
+            jdbc.update("""
+                INSERT INTO fr_fin_purchase_allocation(company_id,batch_id,supply_id,payment_id,transaction_no,amount_cents,total_cents)
+                VALUES(?,?,?,?,?,?,30000)
+                """,finance.orgId(),batch,IdWorker.getId(),ids.get(i),"one-real-transfer",i==0?10000:20000);
+            jdbc.update("UPDATE fr_fin_payment SET voucher_file_id=? WHERE id=?",voucher,ids.get(i));
+        }
+        var rows=cash.entries(finance,month,"ALL",1,30).getList();
+        assertThat(rows).hasSize(3);
+        for(long id:ids.subList(0,2))assertThat(rows).filteredOn(r->Long.toString(id).equals(r.get("id")))
+            .singleElement().satisfies(r->assertThat(r).containsEntry("voucherFileId",Long.toString(voucher)).containsEntry("missingEvidence",false));
+        assertThat(rows).filteredOn(r->Long.toString(ids.get(2)).equals(r.get("id"))).singleElement()
+            .satisfies(r->assertThat(r).containsEntry("missingEvidence",true));
+        assertThat((Map<String,Object>)cash.overview(finance,month).get("month")).containsEntry("netPaymentsCents","40000");
+        jdbc.update("UPDATE fr_fin_payment SET voucher_file_id=NULL WHERE id=?",ids.get(1));
+        assertThat(cash.entries(finance,month,"ALL",1,30).getList()).filteredOn(r->Long.toString(ids.get(1)).equals(r.get("id")))
+            .singleElement().satisfies(r->assertThat(r).containsEntry("missingEvidence",true));
+    }
+
     @Resource FinProjectAccountingService accounting;
     @Resource FinProjectLedgerService projectLedger;
     @Resource FinCashOverviewService cash;
