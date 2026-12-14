@@ -114,6 +114,23 @@ class EngProgressCameraIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(issueDetail(teammate,id)).containsEntry("state","CLOSED");
     }
 
+    @Test void legacyReassignmentAfterSubmissionNeedsTheManagersReassignmentQueue() {
+        var other=fixture.post(engineer.orgId(),"engineer",engineer.teamId());
+        jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=? WHERE id=?",other.userId(),projectId);
+        long id=issues.change(engineer,projectId,issue("create",null,other.userId(),today,"现场复验"),key());
+        issues.change(other,projectId,issue("submit",id,null,null,"已提验"),key());
+        // Old data allowed a change of owner without reopening the submission.
+        jdbc.update("UPDATE fr_eng_rectification SET owner_user_id=? WHERE id=?",engineer.userId(),id);
+        assertThat(issueDetail(engineer,id)).containsEntry("canAssign",true);
+        assertThat(issueDetail(other,id)).containsEntry("canReview",false);
+        assertThat(todos.list(engineer)).anyMatch(t->t.key().equals("fr-eng:rectification:"+id)&&t.status().contains("重新分派"));
+        assertThat(todos.list(other)).noneMatch(t->t.key().equals("fr-eng:rectification:"+id));
+        issues.change(engineer,projectId,issue("assign",id,engineer.userId(),today,"核对换人"),key());
+        issues.change(engineer,projectId,issue("submit",id,null,null,"重新提验"),key());
+        assertThat(todos.list(other)).anyMatch(t->t.key().equals("fr-eng:rectification:"+id));
+        assertThat(issueDetail(other,id)).containsEntry("canReview",true);
+    }
+
     @Test void rectificationAssignmentAndHistoryDriveTheRealEngineeringTodo() {
         var assignee=fixture.post(engineer.orgId(),"engineer",engineer.teamId());
         jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=? WHERE id=?",assignee.userId(),projectId);

@@ -16,7 +16,10 @@ public final class EngineeringRectificationAssignments {
         CROSS JOIN LATERAL (
           SELECT bool_or(s.user_id=r.owner_user_id) AS owner_active,
                  bool_or(s.user_id=p.manager_user_id) AS manager_active,
-                 max(s.user_id) FILTER (WHERE s.user_id<>r.owner_user_id) AS reviewer
+                 CASE WHEN r.state='REVIEW' AND r.owner_user_id=(
+                     SELECT e.actor_id FROM fr_eng_rectification_event e
+                     WHERE e.issue_id=r.id AND e.action='submit' ORDER BY e.create_time DESC,e.id DESC LIMIT 1
+                 ) THEN max(s.user_id) FILTER (WHERE s.user_id<>r.owner_user_id) END AS reviewer
         """+ACTIVE_POSTS+"""
           AND s.org_id=r.company_id AND s.user_id IN (p.manager_user_id,p.assigned_engineer_user_id)
         ) assigned
