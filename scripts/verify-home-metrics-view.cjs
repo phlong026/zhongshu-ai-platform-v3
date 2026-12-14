@@ -166,6 +166,7 @@ function budgetFixture(name='record',options){
  let definition;
  vm.runInNewContext(fs.readFileSync('miniprogram/pages/home-metrics/'+name+'.js','utf8'),{Page:d=>definition=d,
   wx:{showToast:o=>toasts.push(o.title)},require:p=>{
+   if(p==='./owner-display')return require('../miniprogram/pages/home-metrics/owner-display');
    if(p==='../../utils/home-source-url')return require('../miniprogram/utils/home-source-url');
    if(p.endsWith('/home-metrics'))return home;
    if(p.endsWith('/http'))return http;
@@ -373,4 +374,31 @@ test('finance detail rejects inconsistent month or page and clears pending rows 
  const text=viewText(viewNodes('index',p.data));
  assert.doesNotMatch(text,/原有收款|错误月份收款|错误页码收款|原公司收款/);
  assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
+});
+
+test('老板指标只显示一次标题，业务标签不暴露自定义期次编号，按原编号和月份跳转',async()=>{
+ const f=budgetFixture('index',{role:'owner',metric:'dueReceipt',period:'2026-11'});
+ const stage='9223372036854775806';
+ const row={id:'31',stage_id:stage,title:'样例客户',source_type:'receivable',subtitle:'STAGE_'+stage,
+  date_source:'FINANCE_REGISTERED',date:'2026-11-20',amount_cents:'103'};
+ const loaded=f.page.load();f.pending[0].resolve({rows:[row],period:'2026-11',page:1,pageSize:20,total:1,cents:'103',monthly:false});await loaded;
+ const nodes=viewNodes('index',f.page.data),content=viewText(nodes);
+ assert.doesNotMatch(content,/STAGE_|查看原单|到期待收/);
+ assert.match(content,/合同期次 · 财务登记到期日 · 2026-11-20/);
+ assert.match(content,/¥1\.03/);assert.ok(viewControls(nodes).includes('open'));
+ await f.page.open({currentTarget:{dataset:{key:f.page.data.rows[0].key}}});
+ assert.equal(f.urls[0],'/pages/home-metrics/record?role=owner&metric=dueReceipt&period=2026-11&type=receivable&id='+stage);
+});
+
+test('老板合同应收保留原始单号、零余额和差额，同额只显示一次',async()=>{
+ for(const remaining of ['0','-100','12345']){
+  const id='9223372036854775806',f=budgetFixture('record',{role:'owner',metric:'receivable',period:'2026-11',type:'receivable',id});
+  const loading=f.page.onShow();f.pending[0].resolve({id,title:'样例客户',status:'STAGE_'+id,original_cents:'12345',amount_cents:remaining,date:'2026-11-23'});await loading;
+  const text=()=>viewText(viewNodes('record',f.page.data));
+  assert.doesNotMatch(text(),/STAGE_|9223372036854775806/);
+  assert.match(text(),/到期日/);assert.equal(text().split('¥123.45').length,2);
+  if(remaining==='12345')assert.doesNotMatch(text(),/本指标计入/);
+  else assert.ok(text().includes(remaining==='0'?'¥0':'¥-1'));
+  f.page.toggleId();assert.ok(text().includes(id));f.page.toggleId();assert.ok(!text().includes(id));
+ }
 });

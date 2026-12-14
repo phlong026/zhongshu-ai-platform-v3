@@ -49,6 +49,10 @@ Page({
     this.setData({ source });
     this.applyPlatformTodoUpdate();
   },
+  resetFilters() {
+    this.setData({ source: 'all', decisionsOnly: false });
+    this.applyPlatformTodoUpdate();
+  },
   toggleDecisions(e) {
     this.setData({ decisionsOnly: e.detail.value === true });
     this.applyPlatformTodoUpdate();

@@ -67,6 +67,10 @@ function view(row, projectId) {
   return { projectId, projectName: String(row.projectName || '项目核算'), sourceHash: row.sourceHash, version: version(row.version),
     state: row.state, stateText: { UNCONFIRMED: '尚未确认', CURRENT: '已确认', STALE: '账目有变化，待复核' }[row.state],
     ready: row.ready, canConfirm: row.canConfirm, latest, ...amounts(row),
+    ownerNotice: !id(row.contractId) ? '缺少已签合同，暂无法计算毛利。'
+      : !row.engineeringSettled ? '工程未结算，当前为过程核算。'
+      : row.state === 'STALE' ? '原账已变化，请复核。历史金额不变。'
+      : row.state === 'UNCONFIRMED' ? '费用归集后由财务确认结项。' : '',
     notice: !id(row.contractId) ? '尚无有效已签合同，暂不能计算项目毛利或确认核算。'
       : !row.engineeringSettled ? '当前为过程核算，工程完成结算后可核对并保存确认版本。'
       : row.state === 'STALE' ? '原账、合同或归属已有变化。历史确认保留原金额，请核对当前记录后重新确认。'

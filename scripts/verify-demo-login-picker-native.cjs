@@ -85,7 +85,10 @@ process.env.FRANCHISE_NATIVE_OUT = process.env.FRANCHISE_NATIVE_OUT || path.reso
     const page = await r.mp.currentPage();
     const greeting = await page.$(account.greeting);
     assert(greeting, account.label + '首页问候元素存在');
-    assert((await greeting.text()).includes('你好，' + account.name), account.label + '首页显示本人姓名');
+    if (account.id === 'boss') {
+      assert.equal(await page.data('desk.name'), account.name, '老板工作台绑定本人姓名');
+      assert((await (await page.$('.tabs')).text()).includes('经营概况'), '显示老板经营概况');
+    } else assert((await greeting.text()).includes('你好，' + account.name), account.label + '首页显示本人姓名');
   };
   const restore = async () => {
     const navigationErrors = [];

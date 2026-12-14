@@ -2,8 +2,13 @@
 <view class="owner-todo-page">
  <text wx:if="{{!allowed}}" class="hint">请切换到加盟商老板岗位</text>
  <block wx:else>
-  <view class="tabs"><button wx:for="{{sources}}" wx:key="key" class="{{source===item.key?'active':''}}" data-source="{{item.key}}" bindtap="selectSource">{{item.label}}</button></view>
-  <view class="filter"><text>仅看待决策</text><switch checked="{{decisionsOnly}}" color="#8b522b" bindchange="toggleDecisions" aria-label="仅看待决策"/></view>
+  <view class="controls">
+   <view class="tabs"><button wx:for="{{sources}}" wx:key="key" class="{{source===item.key?'active':''}}" data-source="{{item.key}}" bindtap="selectSource" aria-selected="{{source===item.key}}">{{item.label}}</button></view>
+   <view class="filter">
+    <text wx:if="{{rows.length&&platformTodos.status==='ready'}}" class="count">{{rows.length}} 项待办</text>
+    <label>仅看待决策<switch checked="{{decisionsOnly}}" color="#8b522b" bindchange="toggleDecisions" aria-label="仅看待决策"/></label>
+   </view>
+  </view>
   <view wx:if="{{platformTodos.warning}}" class="hint">
    <text>{{platformTodos.warning}}</text>
    <button wx:if="{{platformTodos.status==='partial'&&!platformTodos.refreshError}}" bindtap="refresh">重试</button>
@@ -12,11 +17,16 @@
   <view wx:if="{{platformTodos.status==='degraded'||platformTodos.status==='partial-empty'||platformTodos.refreshError}}" class="hint">{{platformTodos.refreshError||platformTodos.message||'待办暂时无法完整加载'}} <button bindtap="refresh">重试</button></view>
   <block wx:if="{{platformTodos.status==='ready'||platformTodos.status==='partial'}}">
    <text class="hint" wx:if="{{platformTodos.status==='partial'}}">已加载 {{rows.length}} 项待办，结果不完整</text>
-   <text class="hint" wx:else>{{rows.length}} 项待办</text>
-   <button wx:for="{{rows}}" wx:key="key" class="task" data-key="{{item.key}}" bindtap="open">
-    <view class="copy"><text>{{item.title}}</text><text class="meta">{{item.ownerMeta}}</text></view><text class="action">去处理 ›</text>
-   </button>
-   <text wx:if="{{!rows.length&&platformTodos.status==='ready'}}" class="hint">没有符合条件的待办</text>
+   <view wx:if="{{rows.length}}" class="tasks">
+    <button wx:for="{{rows}}" wx:key="key" class="task" data-key="{{item.key}}" bindtap="open">
+     <view class="copy"><text>{{item.title}}</text><text wx:if="{{item.ownerMeta}}" class="meta">{{item.ownerMeta}}</text></view><image src="/assets/creation-chevron-muted.png"/>
+    </button>
+   </view>
+   <view wx:elif="{{platformTodos.status==='ready'&&!platformTodos.refreshError}}" class="blank" aria-live="polite">
+    <view class="check" aria-hidden="true"/>
+    <text>{{decisionsOnly?'暂无待决策事项':source==='all'?'暂无待办':'该分类暂无待办'}}</text>
+    <button wx:if="{{decisionsOnly||source!=='all'}}" bindtap="resetFilters">查看全部待办</button>
+   </view>
   </block>
  </block>
 </view>
