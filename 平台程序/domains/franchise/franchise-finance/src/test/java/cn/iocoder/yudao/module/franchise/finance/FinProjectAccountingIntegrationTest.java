@@ -140,6 +140,76 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("INSERT INTO fr_eng_closure(id,company_id,project_id,settled_at) VALUES(?,?,?,?)",IdWorker.getId(),finance.orgId(),project,LocalDate.now());
     }
 
+    @Test void managementProfitUsesConfirmedDeltaAndUnallocatedCompanyCosts() throws Exception {
+        var period=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+        workbench.register(finance,"owner-project-cost",entry("project:"+project,"expense",30000,"COMPANY"));
+        long cost=workbench.register(finance,"owner-company-cost",new FinWorkbenchService.EntryCommand(
+                "company","payable","管理费","其他费用",12000,LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")),"车队",null,null,null));
+        var boss=fixture.post(finance.orgId(),"boss",null);
+        directory(boss);
+        assertThat(cash.overview(finance,period)).doesNotContainKey("managementProfit");
+        actor(boss);
+        var before=cash.overview(boss,period);
+        assertThat((Map<String,Object>)before.get("managementProfit")).containsEntry("profitCents","-12000");
+        actor(finance);
+        accounting.confirm(finance,project,"owner-confirm",command(accounting.get(finance,project)));
+        workbench.register(finance,"owner-extra-cost",entry("project:"+project,"expense",5000,"COMPANY"));
+        accounting.confirm(finance,project,"owner-reconfirm",command(accounting.get(finance,project)));
+        actor(boss);
+        var http=MockMvcBuilders.standaloneSetup(new FinCashOverviewController(cash,currentPost),
+                new FinProjectAccountingController(accounting,currentPost)).build();
+        var exchange=new ArrayList<Map<String,Object>>();
+        var base="/franchise/finance/workbench";
+        capture(http,exchange,"owner",base+"/cash-overview?period="+period,"$.data.managementProfit.profitCents","53000");
+        capture(http,exchange,"owner",base+"/projects/"+project+"/accounting","$.data.projectContributionProfitCents","65000");
+        var output=System.getProperty("owner.pair.output");
+        if(output!=null) Files.writeString(Path.of(output),new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(exchange));
+        assertThat(cash.overview(boss,period)).containsEntry("companyProfitCents",null);
+        jdbc.update("UPDATE fr_fin_payable SET category=NULL WHERE id=?",cost);
+        assertThat((Map<String,Object>)cash.overview(boss,period).get("managementProfit"))
+                .containsEntry("profitCents",null).containsEntry("incompleteCount",1L);
+    }
+
+    @Test void legacyCompanyPayablesNeedBothAttributionAndBusinessDate() {
+        long bill=payments.registerPayable(finance,"legacy-undated",
+                new FinPaymentService.PayableCommand(finance.orgId(),null,"管理费",2400,"车队","月结"));
+        var boss=fixture.post(finance.orgId(),"boss",null);
+        directory(boss);
+        actor(boss);
+        var month=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai"));
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",1L).containsEntry("profitCents",null);
+        jdbc.update("UPDATE fr_fin_payable SET category='其他费用',source_type='manual' WHERE id=?",bill);
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",1L).containsEntry("companyExpenseCents",null);
+        jdbc.update("UPDATE fr_fin_payable SET business_date=? WHERE id=?",month.atDay(1),bill);
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",0L).containsEntry("profitCents","-2400");
+        assertThat((Map<String,Object>)cash.overview(boss,month.minusMonths(1).toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",0L).containsEntry("profitCents","0");
+    }
+
+    @Test void managementProfitBooksOnlyThisMonthsCorrectionAcrossShanghaiMidnight() {
+        var start=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai")).atDay(1);
+        for (int version=1; version<=2; version++) {
+            jdbc.update("""
+                INSERT INTO fr_fin_project_accounting(id,company_id,project_id,version,source_hash,snapshot,note,
+                        confirmed_by,confirmed_post_id,confirmed_at)
+                VALUES(?,?,?,?,repeat('a',64),jsonb_build_object('projectContributionProfitCents',?::text),
+                        '复核',?,?,?::date::timestamp AT TIME ZONE 'Asia/Shanghai')
+                """,IdWorker.getId(),finance.orgId(),project,version,version==1?"30000":"25000",
+                    finance.userId(),finance.postId(),version==1?start.minusDays(1):start);
+        }
+        var boss=fixture.post(finance.orgId(),"owner",null);
+        directory(boss);
+        actor(boss);
+        var month=java.time.YearMonth.from(start);
+        assertThat((Map<String,Object>)cash.overview(boss,month.minusMonths(1).toString()).get("managementProfit"))
+                .containsEntry("profitCents","30000");
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("profitCents","-5000");
+    }
+
     @Test void pairedNovemberCashKeepsReceiptsCostsObligationsAndCompanyCashOnTheirOwnBasis() throws Exception {
         LocalDate date=LocalDate.parse("2026-11-12");
         long org=finance.orgId(),stage=IdWorker.getId(), laterStage=IdWorker.getId();
@@ -905,6 +975,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test void anotherProjectsChangeInTheSameAllocationKeepsThisProjectConfirmed() {
         long payable=workbench.register(finance,"company-allocation",entry("company","payable",100000,"COMPANY"));
+        jdbc.update("UPDATE fr_fin_payable SET business_date=? WHERE id=?",LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")),payable);
         long other=IdWorker.getId();
         String insert="""
             INSERT INTO fr_fin_cost_allocation(id,company_id,payable_id,version,shares,reason,operator_user_id)
@@ -916,6 +987,14 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         var source=accounting.get(finance,project);
         accounting.confirm(finance,project,"confirm-unchanged-allocation",command(source));
         jdbc.update(insert,IdWorker.getId(),finance.orgId(),payable,2,shares.replace("20000","25000"),"调整其他工程",finance.userId());
+        var boss=fixture.post(finance.orgId(),"boss",null);
+        directory(boss);
+        actor(boss);
+        var month=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+        assertThat((Map<String,Object>)cash.overview(boss,month).get("managementProfit"))
+                .containsEntry("companyExpenseCents","45000").containsEntry("confirmedContributionCents","70000")
+                .containsEntry("profitCents","25000");
+        actor(finance);
         assertThat(accounting.get(finance,project)).containsEntry("sourceHash",source.get("sourceHash")).containsEntry("state","CURRENT");
         jdbc.update(insert,IdWorker.getId(),finance.orgId(),payable,3,shares.replace("本项目人工","本项目返工"),"修订本项目依据",finance.userId());
         assertThat(accounting.get(finance,project)).containsEntry("state","STALE");
