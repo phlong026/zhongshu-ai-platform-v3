@@ -110,6 +110,92 @@ def require_passed_report(report):
         raise ValueError("External handover test must execute exactly once and pass without skipping")
 
 
+# Exact current-pair page evidence. The Java driver may intentionally omit these
+# clients when running alone; that is not sufficient for a paired release.
+O03_STATES = {
+    "ordinary": (10000, False), "cancelled": (10000, True),
+    "reviewed-balance": (8000, False), "restored": (10000, False),
+    "cancelled-again": (10000, True), "part-paid": (6000, True),
+    "fully-paid": (0, True), "refunded": (2000, True), "settled": (0, False),
+}
+LIUYANG_CHECKS = {
+    "handover": {
+        "sales:QUOTATION:actual Page/WXML", "sales:CONTRACT:actual Page/WXML",
+        "sales:START:actual Page/WXML", "engineer:received same customer/contract/manager",
+    },
+    "material-review": {role + ":material queue/detail/terms projection"
+                        for role in ("engineer", "finance", "boss")},
+    "archived-unpaid": {
+        role + ":archive/settlement/receivables projection"
+        for role in ("engineer", "finance", "boss")
+    } | {"finance:project ledger real loader/WXML"},
+}
+LIUYANG_CHECKS["finished"] = {
+    "sales:" + step + ":actual Page/WXML" for step in (
+        "INVITATION", "INTRODUCTION", "HOUSE_SELECTION", "SITE_VISIT",
+        "MEASUREMENT", "QUOTATION", "CONTRACT", "START")
+} | LIUYANG_CHECKS["archived-unpaid"] | {
+    "finance:accounting actual Page/WXML", "boss:accounting actual Page/WXML",
+}
+
+
+def require_business_page_report(report):
+    require_passed_report(report)
+    case = next(case for case in ET.parse(report).iter("testcase")
+                if case.get("classname") == TEST_CLASS and case.get("name") == TEST_METHOD)
+    lines = case.findtext("system-out", default="").splitlines()
+
+    def one(prefix, pattern):
+        matches = [line for line in lines if line.startswith(prefix)]
+        if len(matches) != 1 or not re.fullmatch(pattern, matches[0]):
+            raise ValueError("Missing, duplicate or invalid " + prefix)
+        return re.fullmatch(pattern, matches[0])
+
+    material = one("O03_MATERIAL_REVIEW PASS ",
+                   r"O03_MATERIAL_REVIEW PASS project=(\d+) payable=(\d+) paid=10000 refunded=2000 confirmed=8000 outstanding=0")
+    audit_lines = [line for line in lines if line.startswith("O03_PAGE_AUDIT ")]
+    seen = set()
+    for line in audit_lines:
+        match = re.fullmatch(r"O03_PAGE_AUDIT phase=([\w-]+) project=(\d+) payable=(\d+) remaining=(\d+) review=(true|false) checks=(.+)", line)
+        if not match:
+            raise ValueError("Malformed O03 page audit")
+        phase, project, payable, amount, review, checks = match.groups()
+        if (phase not in O03_STATES or phase in seen or
+                (project, payable) != material.groups() or
+                (int(amount), review == "true") != O03_STATES[phase]):
+            raise ValueError("Wrong or duplicate O03 page phase: " + phase)
+        suffix = "read-only original" if review == "true" else "cleared"
+        expected = {role + ":actual home component/detail/" + suffix for role in ("owner", "finance")}
+        actual = json.loads(checks)
+        if not isinstance(actual, list) or len(actual) != len(expected) or set(actual) != expected:
+            raise ValueError("Incomplete O03 owner/finance page checks: " + phase)
+        seen.add(phase)
+    if seen != set(O03_STATES):
+        raise ValueError("All nine O03 page states must execute in the selected pair")
+
+    lifecycle = one("LIUYANG_E2E PASS ",
+                    r"LIUYANG_E2E PASS org=\d+ customer=\d+ contract=\d+ project=(\d+) payroll=\d+ salaryPayment=\d+ revenueCents=68000000 costCents=48000000 grossCents=20000000 commissionCents=1360000 contributionCents=18640000 receivable=0 payable=0")
+    seen = set()
+    for line in lines:
+        if not line.startswith("LIUYANG_PAGE_AUDIT "):
+            continue
+        match = re.fullmatch(r"LIUYANG_PAGE_AUDIT phase=([\w-]+) project=(\d+) checks=(.+)", line)
+        if not match:
+            raise ValueError("Malformed Liuyang page audit")
+        phase, project, checks = match.groups()
+        if phase not in LIUYANG_CHECKS or phase in seen or project != lifecycle.group(1):
+            raise ValueError("Wrong or duplicate Liuyang page phase: " + phase)
+        actual = json.loads(checks)
+        expected = LIUYANG_CHECKS[phase]
+        if not isinstance(actual, list) or len(actual) != len(expected) or set(actual) != expected:
+            raise ValueError("Incomplete Liuyang role/page checks: " + phase)
+        seen.add(phase)
+    if seen != set(LIUYANG_CHECKS):
+        raise ValueError("All four Liuyang page checkpoints must execute in the selected pair")
+    print("O03_STRICT_PAGE_EVIDENCE PASS phases=9 roles=owner,finance")
+    print("O08_STRICT_LIUYANG_PAGE_EVIDENCE PASS phases=4 roles=sales,engineer,finance,boss")
+
+
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -126,7 +212,7 @@ def output(**values):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("select", "capabilities", "summarize"))
+    parser.add_argument("command", choices=("select", "capabilities", "verify-business-pages", "summarize"))
     args = parser.parse_args()
     scratch = Path(os.environ["RUNNER_TEMP"])
     selection_file = scratch / "release-pair-selection.json"
@@ -149,6 +235,8 @@ def main():
         # A report from any earlier step must never stand in for this execution.
         TEST_REPORT.unlink(missing_ok=True)
         output(run_external="true" if coverage["status"] == "pending" else "false")
+    elif args.command == "verify-business-pages":
+        require_business_page_report(TEST_REPORT)
     else:
         selection, coverage = read_json(selection_file), read_json(capability_file)
         if coverage["status"] == "pending":

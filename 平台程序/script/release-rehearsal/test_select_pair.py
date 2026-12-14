@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from select_pair import CLIENT, TEST_CLASS, TEST_METHOD, TEST_REPORT, TEST_SOURCE, capabilities, require_passed_report, select
+from select_pair import CLIENT, TEST_CLASS, TEST_METHOD, TEST_REPORT, TEST_SOURCE, capabilities, require_passed_report, require_business_page_report, select, O03_STATES, LIUYANG_CHECKS
 
 FRONT = "a" * 40
 BACK = "b" * 40
@@ -160,6 +160,43 @@ class ExternalCoverageTest(unittest.TestCase):
         (self.backend / TEST_REPORT).unlink()
         with self.assertRaises(ValueError):
             require_passed_report(self.backend / TEST_REPORT)
+
+
+    def test_current_page_evidence_requires_exact_phases_roles_and_originals(self):
+        lines = ["O03_MATERIAL_REVIEW PASS project=11 payable=22 paid=10000 refunded=2000 confirmed=8000 outstanding=0"]
+        for phase, (amount, review) in O03_STATES.items():
+            suffix = "read-only original" if review else "cleared"
+            checks = json.dumps([role + ":actual home component/detail/" + suffix for role in ("owner", "finance")])
+            lines.append(f"O03_PAGE_AUDIT phase={phase} project=11 payable=22 remaining={amount} review={str(review).lower()} checks={checks}")
+        lines.append("LIUYANG_E2E PASS org=1 customer=2 contract=3 project=4 payroll=5 salaryPayment=6 revenueCents=68000000 costCents=48000000 grossCents=20000000 commissionCents=1360000 contributionCents=18640000 receivable=0 payable=0")
+        for phase, checks in LIUYANG_CHECKS.items():
+            lines.append(f"LIUYANG_PAGE_AUDIT phase={phase} project=4 checks={json.dumps(sorted(checks))}")
+
+        def report(entries, outcome=""):
+            return self.report(self.case(outcome + "<system-out>" + "\n".join(entries) + "</system-out>"))
+
+        require_business_page_report(report(lines))
+        # Every individual line is mandatory; duplicates and alternate original IDs
+        # cannot turn an incomplete or unrelated execution into a current pass.
+        for i in range(len(lines)):
+            for invalid in (lines[:i] + lines[i+1:], lines + [lines[i]]):
+                with self.subTest(line=i), self.assertRaises(ValueError):
+                    require_business_page_report(report(invalid))
+        for old, new in (
+                ("fully-paid project=11 payable=22 remaining=0 review=true", "fully-paid project=11 payable=22 remaining=0 review=false"),
+                ("phase=refunded project=11 payable=22", "phase=refunded project=11 payable=99"),
+                ("phase=finished project=4", "phase=finished project=99"),
+                ("finance:accounting actual Page/WXML", "finance:mock accounting"),
+                ("owner:actual home component/detail/cleared", "owner:mock detail")):
+            changed = [line.replace(old, new) for line in lines]
+            self.assertNotEqual(changed, lines)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                require_business_page_report(report(changed))
+        for outcome in ("<skipped/>", "<failure/>", "<error/>"):
+            with self.assertRaises(ValueError):
+                require_business_page_report(report(lines, outcome))
+        with self.assertRaises(ValueError):
+            require_business_page_report(self.report(self.case()))
 
     def test_copied_executor_reads_event_safely_and_runs_against_backend_without_new_tools(self):
         executor = self.root / "executor"
