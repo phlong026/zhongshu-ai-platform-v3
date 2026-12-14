@@ -136,6 +136,30 @@ class MyPostControllerTest {
                 .andExpect(jsonPath("$.data.permissions", hasItem("franchise:fin:query")));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "store, finance-lead, franchise:fin:payment-void",
+            "store, sales, franchise:commission:submit",
+            "headquarters, sales-lead, franchise:commission:submit"
+    })
+    void miniActionsRespectIndividualGrantsWithoutAddingWebWriteAccess(
+            String orgType, String role, String permission) throws Exception {
+        var post = new PostSnapshot(12L, 7L, 100L, orgType, role, null, false, Set.of());
+        when(staffPostService.listActivePosts(7L)).thenReturn(List.of(new StaffPostDO().setId(12L)));
+        when(staffPostService.findActivePost(7L, 12L)).thenReturn(Optional.of(post));
+        when(currentPost.require()).thenReturn(post);
+        when(systemDirectory.roleHasPermission(anyString(), anyString())).thenAnswer(call ->
+                role.equals(call.getArgument(0)) && permission.equals(call.getArgument(1)));
+
+        var allowed = "headquarters".equals(orgType)
+                ? new String[]{"franchise:store-map:read-all", permission} : new String[]{permission};
+        mvc.perform(get("/platform/posts/mine"))
+                .andExpect(jsonPath("$.data[0].permissions", containsInAnyOrder(allowed)));
+        mvc.perform(get("/platform/posts/current-context"))
+                .andExpect(jsonPath("$.data.post.permissions", containsInAnyOrder(allowed)))
+                .andExpect(jsonPath("$.data.permissions", not(hasItem(permission))));
+    }
+
     @Test
     void currentContextUsesOnlySelectedRolesOrganizationCapabilities() throws Exception {
         lenient().when(currentPost.require()).thenReturn(SALES);
