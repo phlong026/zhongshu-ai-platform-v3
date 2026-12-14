@@ -476,3 +476,33 @@ test('对账清单追加下一页时保留展开明细的读取和核对操作',
   assert.equal(page.data.checks[0].label,'退回');
   assert.equal(page.data.selected.canSubmit,true);
 });
+
+test('合并付款一次上传共享回单，弱网原请求重试不重复上传',async(t)=>{
+  const env=await setup(),route='/franchise/finance/purchases';
+  let uploads=0,allocation;
+  const api=require('../miniprogram/api/finance');
+  t.mock.method(api,'uploadVoucher',async(path,name)=>{
+    assert.equal(path,'/tmp/batch.pdf');assert.equal(name,'回单.pdf');
+    uploads++;return '9007199254740999981';
+  });
+  env.handler=(url,req)=>{
+    if(url===route+'/allocate'){allocation=req;return {pending:true};}
+    if(url===route)return {rows:[],count:0,page:1,canWrite:true};
+  };
+  await env.runtime.callWxMethod('navigateTo',{url:'/pages/admin/purchases/index'});await flush();
+  const page=getCurrentPages().at(-1);
+  const voucher={path:'/tmp/batch.pdf',name:'回单.pdf'};
+  const body={account:'公司户',date:'2026-12-14',transactionNo:'synthetic-1',totalCents:30000,
+    lines:[{supplyId:'51',snapshot:'a',amountCents:10000},{supplyId:'52',snapshot:'b',amountCents:20000}]};
+  page.setData({voucher});
+  const first=page.postAllocation(body,voucher);await flush();
+  assert.equal(allocation.data.voucherFileId,'9007199254740999981');
+  const key=allocation.header['Idempotency-Key'];
+  send(allocation,null,409);await first;
+  const retry=page.postAllocation(body,page.data.voucher);await flush();
+  assert.equal(allocation.header['Idempotency-Key'],key);
+  assert.equal(uploads,1);
+  assert.equal(allocation.data.totalCents,30000);
+  send(allocation,{batchId:'99'});await retry;
+  assert.equal(page.data.voucher,null);
+});

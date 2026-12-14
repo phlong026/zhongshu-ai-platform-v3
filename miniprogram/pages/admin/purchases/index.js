@@ -2,10 +2,12 @@ const http=require('../../../api/http');
 const auth=require('../../../api/auth');
 const scope=require('../../../utils/api-scope');
 const nav=require('../../../utils/page-navigation');
+const finance=require('../../../api/finance');
+const {selectVoucher}=require('../../../utils/finance-voucher');
 const {money,cents,id}=require('../payroll/model');
 const url='/franchise/finance/purchases';
 const labels={TODO:'待办',PRICE:'待核价',DIFF:'有差异',OPEN:'履约中',MATCH:'待提交',REVIEW:'待复核',RETURNED:'已退回',DONE:'已对账',ALL:'全部'};
-const empty={selected:null,entries:[],checks:[],note:'',parts:[],supplier:'',account:'',date:'',txn:'',amount:'',allocated:'0.00',error:''};
+const empty={selected:null,entries:[],checks:[],note:'',parts:[],supplier:'',account:'',date:'',txn:'',amount:'',voucher:null,allocated:'0.00',error:''};
 function display(row){
   if(!id(row.supplyId)||!id(row.projectId)||!id(row.materialId)||!row.snapshot||!labels[row.state])throw Error('原单不完整，请刷新');
   const price=row.state==='PRICE';
@@ -23,7 +25,7 @@ Page({
   onHide(){this.reset();},
   onUnload(){this.reset();},
   reset(){
-    this.identity=null;this.read=null;this.history=null;
+    this.identity=null;this.read=null;this.history=null;this.voucherRequest=null;this.voucherUpload=null;
     this.setData({...fresh(),rows:[],more:false,loading:false,canWrite:false,busy:false,query:''});
   },
   alive(){return !!this.identity&&scope()===this.identity;},
@@ -92,8 +94,36 @@ Page({
   },
   remove(e){if(!this.data.busy)this.parts(this.data.parts.filter(x=>x.supplyId!==e.currentTarget.dataset.id));},
   allocate(e){if(!this.data.busy)this.parts(this.data.parts.map(p=>p.supplyId===e.currentTarget.dataset.id?{...p,value:e.detail.value}:p));},
+  async chooseVoucher(){
+    if(!this.alive()||!this.data.canWrite||this.data.busy||this.data.parts.length<2)return;
+    const saved=this.identity,request=this.voucherRequest={};
+    const alive=()=>this.voucherRequest===request&&saved===this.identity&&this.alive()&&!this.data.busy;
+    try{
+      const file=await selectVoucher({alive});
+      if(file&&alive())this.setData({voucher:file,error:''});
+    }catch(e){if(alive())this.setData({error:e.msg||e.message||'无法读取回单'});}
+  },
+  removeVoucher(){
+    if(!this.alive()||this.data.busy)return;
+    this.voucherRequest=null;
+    this.setData({voucher:null});
+  },
+  async postAllocation(body,voucher){
+    if(!this.alive()||this.data.busy)return;
+    if(!voucher)return this.post(url+'/allocate',body);
+    const saved=this.identity,request=this.voucherUpload={};
+    const alive=()=>this.voucherUpload===request&&saved===this.identity&&this.alive()&&this.data.voucher?.path===voucher.path;
+    this.setData({busy:true,error:''});
+    try{
+      const voucherFileId=voucher.fileId||id(await finance.uploadVoucher(voucher.path,voucher.name));
+      if(!alive())return;
+      if(!voucherFileId)throw Error('未收到有效回单编号');
+      this.setData({voucher:{...voucher,fileId:voucherFileId},busy:false});
+      return this.post(url+'/allocate',{...body,voucherFileId});
+    }catch(e){if(alive())this.setData({busy:false,error:e.msg||e.message||'回单上传失败，请重试'});}
+  },
   confirm(){
-    const {parts,account,date,txn,amount}=this.data;
+    const {parts,account,date,txn,amount,voucher}=this.data;
     if(!this.alive()||this.data.busy||!this.data.canWrite)return;
     const lines=parts.map(p=>({supplyId:p.supplyId,snapshot:p.snapshot,amountCents:cents(p.value)}));
     const totalCents=cents(amount);
@@ -102,7 +132,7 @@ Page({
     const body={account:account.trim(),date,transactionNo:txn.trim(),totalCents,lines};
     const identity=this.identity;
     wx.showModal({title:'登记已完成的转账',content:this.data.supplier+' · '+parts.length+' 项，实付 ¥'+money(String(totalCents))+'。仅记账，不发起转账。',success:r=>{
-      if(r.confirm&&identity===this.identity&&this.alive()&&!this.data.busy)this.post(url+'/allocate',body);
+      if(r.confirm&&identity===this.identity&&this.alive()&&!this.data.busy&&this.data.voucher?.path===voucher?.path)this.postAllocation(body,voucher);
     }});
   },
   async post(path,body){
