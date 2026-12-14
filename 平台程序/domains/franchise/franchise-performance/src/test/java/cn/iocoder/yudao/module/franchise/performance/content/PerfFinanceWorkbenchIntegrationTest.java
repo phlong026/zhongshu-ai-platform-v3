@@ -496,6 +496,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("ALTER TABLE fr_eng_plan_node ADD name text");
   jdbc.execute("CREATE TEMP TABLE fr_eng_closure(project_id bigint,company_id bigint,delivered_at date)");
   createHomeMaterialQueueTables();
+  jdbc.execute("CREATE TEMP TABLE fr_eng_rectification_event(id bigint,issue_id bigint,actor_id bigint,action text,create_time timestamptz DEFAULT now())");
   jdbc.execute("CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date)");
   currentPost.use(fixture.post(companyId,"engineer",teamId));
   var controller=new cn.iocoder.yudao.module.franchise.performance.controller.admin.HomeMetricsController(currentPost,home);
@@ -658,6 +659,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   long org=boss.orgId();
   jdbc.execute("ALTER TABLE fr_eng_project ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint, ADD status text");
   jdbc.execute("ALTER TABLE fr_eng_plan_node ADD name text, ADD delay_owner_user_id bigint, ADD responsible_user_id bigint");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_rectification_event(id bigint,issue_id bigint,actor_id bigint,action text,create_time timestamptz DEFAULT now())");
   jdbc.execute("CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date,create_time timestamptz DEFAULT now())");
   jdbc.execute("CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,quality text,quality_resolution jsonb,occurred_at date)");
   jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,manager_user_id,assigned_engineer_user_id,status) VALUES(11,?,'庭院',?,?,'IN_PROGRESS')",org,manager.userId(),assigned.userId());
@@ -667,20 +669,28 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       (53,?,11,'已销项','CLOSED',?,NULL), (54,?,11,'跨公司','OPEN',?,NULL), (55,?,11,'人员已调走','OPEN',77,NULL)
       """,org,assigned.userId(),org,org,assigned.userId(),org+1,assigned.userId(),org);
   var home=new HomeMetricsService(jdbc);
+  jdbc.update("INSERT INTO fr_eng_rectification_event(id,issue_id,actor_id,action) VALUES(1,51,?,'submit')",assigned.userId());
   var mine=(List<Map<String,Object>>)home.detail(assigned,"engineering","2026-11","rectifications",1).get("rows");
-  assertThat(mine).singleElement().satisfies(r->assertThat(r).containsEntry("id","51").containsEntry("date","2026-12-01"));
+  assertThat(mine).isEmpty();
+  assertThat((List<Map<String,Object>>)home.detail(manager,"engineering","2026-11","rectifications",1).get("rows")).filteredOn(r->"51".equals(r.get("id"))).singleElement().satisfies(r->assertThat(r).containsEntry("id","51").containsEntry("date","2026-12-01"));
   var unassigned=(List<Map<String,Object>>)home.detail(manager,"engineering","2026-11","rectifications",1).get("rows");
-  assertThat(unassigned).extracting(r->r.get("id")).containsExactlyInAnyOrder("52","55");
-  assertThat(unassigned).allMatch(r->r.get("date")==null && r.get("subtitle").toString().contains("分派"));
+  assertThat(unassigned).extracting(r->r.get("id")).containsExactlyInAnyOrder("51","52","55");
+  assertThat(unassigned).filteredOn(r->!"51".equals(r.get("id"))).allMatch(r->r.get("date")==null && r.get("subtitle").toString().contains("分派"));
   for(String view:List.of("owner","engineering")) {
    var orgRows=(List<Map<String,Object>>)home.detail(boss,view,"2026-11","rectifications",1).get("rows");
    assertThat(orgRows).extracting(r->r.get("id")).containsExactlyInAnyOrder("51","52","55");
   }
   var teams=new HomeTeamService(jdbc);
   var pending=(List<Map<String,Object>>)teams.records(boss,"engineering","2026-11",assigned.userId(),"pending",1).get("rows");
-  assertThat(pending).extracting(r->r.get("id")).containsExactly("51");
+  assertThat(pending).isEmpty();
   var managerRows=(List<Map<String,Object>>)teams.records(boss,"engineering","2026-11",manager.userId(),"pending",1).get("rows");
-  assertThat(managerRows).extracting(r->r.get("id")).containsExactlyInAnyOrder("52","55");
+  assertThat(managerRows).extracting(r->r.get("id")).containsExactlyInAnyOrder("51","52","55");
+  assertThat(unassigned).anyMatch(r->"51".equals(r.get("id"))&&!r.get("subtitle").toString().contains("重新分派"));
+  jdbc.update("UPDATE fr_eng_rectification SET owner_user_id=? WHERE id=51",manager.userId());
+  var invalid=(List<Map<String,Object>>)home.detail(manager,"engineering","2026-11","rectifications",1).get("rows");
+  assertThat(invalid).anyMatch(r->"51".equals(r.get("id"))&&r.get("subtitle").toString().contains("重新分派"));
+  assertThat((List<?>)teams.records(boss,"engineering","2026-11",assigned.userId(),"pending",1).get("rows")).isEmpty();
+  jdbc.update("UPDATE fr_eng_rectification SET owner_user_id=? WHERE id=51",assigned.userId());
   jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now(),revoked_by=? WHERE id=?",boss.userId(),assigned.postId());
   var reassigned=(List<Map<String,Object>>)home.detail(manager,"engineering","2026-11","rectifications",1).get("rows");
   assertThat(reassigned).anyMatch(r->"51".equals(r.get("id"))&&r.get("subtitle").toString().contains("重新分派"));
@@ -700,6 +710,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   String period=today.toString().substring(0,7);
   jdbc.execute("ALTER TABLE fr_eng_project ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint, ADD customer_name text, ADD status text, ADD create_time timestamptz, ADD area numeric, ADD actual_start_at date");
   jdbc.execute("ALTER TABLE fr_eng_plan_node ADD name text, ADD delay_owner_user_id bigint, ADD responsible_user_id bigint");
+  jdbc.execute("CREATE TEMP TABLE fr_eng_rectification_event(id bigint,issue_id bigint,actor_id bigint,action text,create_time timestamptz DEFAULT now())");
   jdbc.execute("CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,quality text,quality_resolution jsonb)");
   jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");

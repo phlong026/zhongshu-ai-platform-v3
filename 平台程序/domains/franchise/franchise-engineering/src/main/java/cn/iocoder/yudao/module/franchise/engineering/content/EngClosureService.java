@@ -245,7 +245,7 @@ public class EngClosureService {
         EngGuard.requireOwner(visible, post.userId());
         // Keep the authorization in the lock query too, in case the assignment changes meanwhile.
         FrEngProjectDO locked = projectService.projects().lockOwnedByCompany(projectId, post.orgId(), post.userId());
-        if (locked == null) {
+        if (locked == null || locked.getManagerUserId()!=post.userId()) {
             throw exception(ENGINEERING_FORBIDDEN);
         }
         return locked;

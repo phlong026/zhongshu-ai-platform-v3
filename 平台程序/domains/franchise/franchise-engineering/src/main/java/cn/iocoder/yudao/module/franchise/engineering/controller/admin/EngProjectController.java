@@ -94,6 +94,15 @@ public class EngProjectController {
         return success(projects.managerCandidates(post(), id));
     }
 
+    public record FieldEngineer(long userId,long previousUserId) {}
+
+    @PostMapping("/{id}/field-engineer")
+    @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
+    public CommonResult<Map<String,Object>> fieldEngineer(@PathVariable long id,@RequestBody FieldEngineer body,
+            @RequestHeader("Idempotency-Key") String key) {
+        return success(projects.assignFieldEngineer(post(),id,body.userId(),body.previousUserId(),key));
+    }
+
     @PostMapping("/{id}/manager")
     @Operation(summary = "换负责人（在岗校验 010+CAS+审计；旧负责人立即失权）")
     @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
