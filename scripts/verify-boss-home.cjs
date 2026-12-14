@@ -315,7 +315,22 @@ test('老板业务 Tab 用渠道服务的关联、重复与跨月原单，显示
   const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
   assert.equal(ui.path, 'pages/admin/department/channel');
   assert.deepEqual(routes[0], { period: '2026-11', pageNo: 1, pageSize: 30 });
-  assert.match(await (await ui.$('view.channel-group')).text(), /2 · 接待 0 · 签约 0/);
+  const group=page.data.groups[0];
+  assert.deepEqual([group.leads,group.visits,group.contracts,group.amount],['2','0','0','-200']);
+  assert.match(await (await ui.$('view.channel-group')).text(), /待关联 1.*重复线索 1.*跨月 1/);
+  assert.equal(await ui.$('.identifiers'),null);
+  assert.equal(await ui.$('.record-detail'),null);
+  const refund=await ui.$('button[bindtap="loadOriginal"][data-key="refund:9223372036854775807"]');
+  assert.doesNotMatch(await refund.text(),/922337|已关联来源/);
+  await refund.tap();await flush();
+  assert.ok(await ui.$('.record-detail'));
+  assert.ok(await ui.$('.original'));
+  assert.equal(await ui.$('.identifiers'),null);
+  await (await ui.$('.ids')).tap();await flush();
+  assert.match(await (await ui.$('.identifiers')).text(),/9223372036854775807/);
+  await refund.tap();await flush();
+  assert.equal(await ui.$('.record-detail'),null);
+  assert.equal(page.data.showIds,false);
   assert.deepEqual(page.data.rows.map(row => row.status), ['重复线索关系', '待补关联', '已关联来源']);
   assert.equal(page.data.rows[2].cash, '-200.00'); assert.equal(page.data.rows[2].crossMonth, true);
   assert.match(page.data.rows[2].url, /period=2026-11&type=refund&id=9223372036854775807$/);
@@ -1155,4 +1170,38 @@ test('资金压力跳过今天到期的整页，跨页补满两笔逾期原单�
   await detail.more();
   assert.deepEqual(detail.data.rows.map(row=>row.title),['合同29','合同30']);
   assert.equal(detail.data.more,false);
+});
+
+test('渠道明细不重复零值提示，切换原单或月份后不显示先前备注和编号',async()=>{
+  const h=await setup({},'department','boss');
+  const path='/franchise/performance/dashboard/channel-journey';
+  let pending;
+  h.intercept((url,request)=>{
+    if(url===path+'/record'){pending=request;return true;}
+    if(url!==path)return false;
+    const {period}=request.data;
+    cashSend(request,{period,total:2,asOf:period+'-13',groups:[{channel:'到店',leads:1,visits:0,contracts:1,
+      contractNetReceiptsCents:'105',unlinked:0,duplicates:0,crossMonth:0}],list:[
+      {type:'LEAD',sourceType:'lead',sourceId:'102',title:'客户甲',date:period+'-01',channel:'到店',linkState:'LINKED'},
+      {type:'CONTRACT',sourceType:'contract',sourceId:'103',contractId:'103',title:'客户甲',date:period+'-03',channel:'到店',linkState:'LINKED'}]});
+    return true;
+  });
+  h.page.openChannels();await flush();
+  const page=getCurrentPages().at(-1), ui=await h.runtime.currentPage();
+  assert.equal(page.data.groups[0].warnings,'');
+  assert.equal(page.data.groups[0].amount,'1.05');
+  assert.equal(await ui.$('.warnings'),null);
+  const open=key=>page.loadOriginal({currentTarget:{dataset:{key}}});
+  const loading=open('lead:102');await flush();
+  assert.equal(page.data.sourceLoading,true);
+  await open('contract:103');
+  cashSend(pending,{row:{sourceId:'102',sourceType:'lead'},fact:{note:'旧备注'}});await loading;
+  assert.equal(page.data.selected,'contract:103');
+  assert.equal(page.data.sourceInfo,null);
+  page.toggleIds();
+  assert.ok(await ui.$('.identifiers'));
+  await page.month({detail:{value:'2024-01'}});
+  assert.equal(page.data.showIds,false);
+  assert.equal(page.data.selected,null);
+  assert.equal(page.data.periodLabel,'2024年1月');
 });
