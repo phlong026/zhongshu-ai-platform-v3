@@ -557,6 +557,7 @@ Page({
       });
       if(!alive())return;
     }
+    if((closeout||view==='project')&&bundle.detail.canManageSite===false)writeRole=false;
     const siteEntry=view==='node'&&this.nodeFocus==='record';
     const data=P.recordView(bundle,{view:this.data.view,stage:this.stage,planId:this.planId,nodeId:this.nodeId,siteEntry,
       filter:this.filter,tag:this.tag,
@@ -566,7 +567,7 @@ Page({
       writeRole,
       expenseWrite:view==='expenses'&&!routeReadOnly&&!require('../../../utils/platform-finance').registrationIssue(apiPost),
       financeRole:O.has(apiRole,'finance')&&granted('collect')&&(view!=='collection'||(!archived&&!routeReadOnly&&apiPost.orgType==='store')),
-      termsRole:!routeReadOnly&&!archived&&granted('terms')&&apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||['boss','owner'].includes(apiRole)),
+      termsRole:!routeReadOnly&&!archived&&granted('terms')&&apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||apiRole==='boss'),
       expenses:expenses||undefined,expenseMode:this.data.expenseMode||'register'}); // 856 write 口径（后端另校验负责人本人）+collect 岗（批次#36）
     if(Array.isArray(expenses)&&!expenseId){
       const active=expenses.filter(row=>row.status==='REGISTERED');

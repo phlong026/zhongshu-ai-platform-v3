@@ -27,6 +27,7 @@ input, textarea, .picker { box-sizing: border-box; width: 100%; min-height: var(
 textarea { min-height: 150rpx; }
 .error { color: var(--zs-danger); margin: 10rpx 0; }
 
+.team{display:flex;align-items:center;justify-content:space-between;gap:16rpx;margin:12rpx 0}.team text{flex:1;min-width:0}.team button,.team .picker{width:auto;padding:8rpx 18rpx;margin:0}
 .owner-issue { padding:12rpx 16rpx calc(36rpx + env(safe-area-inset-bottom)); }
 .owner-issue .card { padding:20rpx 24rpx; margin-bottom:14rpx; }
 .owner-issue .heading { font-size:26rpx; color:#69635e; font-weight:500; }
