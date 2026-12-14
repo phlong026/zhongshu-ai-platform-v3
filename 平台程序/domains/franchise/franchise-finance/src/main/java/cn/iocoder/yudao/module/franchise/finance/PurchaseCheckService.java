@@ -23,7 +23,13 @@ public class PurchaseCheckService {
     }
     public record Check(String snapshot,long revision,String action,String note) {}
     public record Allocation(long supplyId,String snapshot,long amountCents) {}
-    public record Transfer(String account,String transactionNo,LocalDate date,long totalCents,List<Allocation> lines) {}
+    public record Transfer(String account,String transactionNo,LocalDate date,long totalCents,List<Allocation> lines,
+                           @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                           Long voucherFileId) {
+        public Transfer(String account,String transactionNo,LocalDate date,long totalCents,List<Allocation> lines) {
+            this(account,transactionNo,date,totalCents,lines,null);
+        }
+    }
 
     private static final String SQL="""
         WITH facts AS (
@@ -171,6 +177,7 @@ public class PurchaseCheckService {
         key=commands.requireIdempotencyKey(key);
         if(cmd==null||cmd.lines()==null||cmd.lines().size()<2||cmd.lines().size()>20||cmd.lines().stream().anyMatch(Objects::isNull)
                 ||cmd.account()==null||cmd.account().isBlank()||cmd.account().length()>80||cmd.date()==null
+                ||cmd.voucherFileId()!=null&&cmd.voucherFileId()<=0
                 ||cmd.transactionNo()==null||cmd.transactionNo().isBlank()||cmd.transactionNo().length()>100||cmd.totalCents()<=0)
             throw invalid("请核对同项目、同供应商的分配明细、付款账户及真实银行流水");
         var payload=new BatchRequest("purchase-transfer",cmd);
@@ -201,7 +208,7 @@ public class PurchaseCheckService {
             var part=lines.get(i);
             // The bank identity is claimed once. Every split points to that same immutable reference.
             long payment=payments.register(post,"purchase-"+batch+"-"+i,new FinPaymentService.PaymentCommand(
-                targets.get(i),part.amountCents(),cmd.date(),i==0?cmd.transactionNo().trim():null,null,"COMPANY",null,null,cmd.account().trim()));
+                targets.get(i),part.amountCents(),cmd.date(),i==0?cmd.transactionNo().trim():null,cmd.voucherFileId(),"COMPANY",null,null,cmd.account().trim()));
             if(!Boolean.TRUE.equals(jdbc.queryForObject("""
                SELECT EXISTS(SELECT 1 FROM fr_fin_payment WHERE id=? AND company_id=? AND payable_id=? AND amount_cents=?
                  AND coalesce(pending_link_cents,0)=0 AND status='已核实' AND NOT deleted)

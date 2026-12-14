@@ -54,6 +54,37 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(count).isEqualTo(1);
     }
 
+    @Test void purchaseBatchEvidenceUsesOneTransferWithoutCountingCashTwice() {
+        var date=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        var month=java.time.YearMonth.from(date).toString();
+        var ids=new java.util.ArrayList<Long>();
+        for(int i=0;i<3;i++) {
+            long amount=i==1?20000:10000;
+            long payable=workbench.register(finance,"batch-due-"+i,new FinWorkbenchService.EntryCommand(
+                "company","payable","合成测试采购 "+i,"其他费用",amount,date,"测试供应商 "+i,null,null,null));
+            ids.add(payments.register(finance,"batch-pay-"+i,new FinPaymentService.PaymentCommand(
+                payable,amount,date,i==0?"one-real-transfer":null,null,"COMPANY",null,null,"公司账户")));
+        }
+        long batch=IdWorker.getId(),voucher=IdWorker.getId();
+        for(int i=0;i<2;i++) {
+            jdbc.update("""
+                INSERT INTO fr_fin_purchase_allocation(company_id,batch_id,supply_id,payment_id,transaction_no,amount_cents,total_cents)
+                VALUES(?,?,?,?,?,?,30000)
+                """,finance.orgId(),batch,IdWorker.getId(),ids.get(i),"one-real-transfer",i==0?10000:20000);
+            jdbc.update("UPDATE fr_fin_payment SET voucher_file_id=? WHERE id=?",voucher,ids.get(i));
+        }
+        var rows=cash.entries(finance,month,"ALL",1,30).getList();
+        assertThat(rows).hasSize(3);
+        for(long id:ids.subList(0,2))assertThat(rows).filteredOn(r->Long.toString(id).equals(r.get("id")))
+            .singleElement().satisfies(r->assertThat(r).containsEntry("voucherFileId",Long.toString(voucher)).containsEntry("missingEvidence",false));
+        assertThat(rows).filteredOn(r->Long.toString(ids.get(2)).equals(r.get("id"))).singleElement()
+            .satisfies(r->assertThat(r).containsEntry("missingEvidence",true));
+        assertThat((Map<String,Object>)cash.overview(finance,month).get("month")).containsEntry("netPaymentsCents","40000");
+        jdbc.update("UPDATE fr_fin_payment SET voucher_file_id=NULL WHERE id=?",ids.get(1));
+        assertThat(cash.entries(finance,month,"ALL",1,30).getList()).filteredOn(r->Long.toString(ids.get(1)).equals(r.get("id")))
+            .singleElement().satisfies(r->assertThat(r).containsEntry("missingEvidence",true));
+    }
+
     @Resource FinProjectAccountingService accounting;
     @Resource FinProjectLedgerService projectLedger;
     @Resource FinCashOverviewService cash;
@@ -107,6 +138,76 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,status,source_commission_id,sale_contract_id) VALUES(?,?,'项目核算','SETTLED',?,?)",project,finance.orgId(),commission,contract);
         jdbc.update("UPDATE fr_eng_project SET customer_id=? WHERE id=?",bookCustomer,project);
         jdbc.update("INSERT INTO fr_eng_closure(id,company_id,project_id,settled_at) VALUES(?,?,?,?)",IdWorker.getId(),finance.orgId(),project,LocalDate.now());
+    }
+
+    @Test void managementProfitUsesConfirmedDeltaAndUnallocatedCompanyCosts() throws Exception {
+        var period=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+        workbench.register(finance,"owner-project-cost",entry("project:"+project,"expense",30000,"COMPANY"));
+        long cost=workbench.register(finance,"owner-company-cost",new FinWorkbenchService.EntryCommand(
+                "company","payable","管理费","其他费用",12000,LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")),"车队",null,null,null));
+        var boss=fixture.post(finance.orgId(),"boss",null);
+        directory(boss);
+        assertThat(cash.overview(finance,period)).doesNotContainKey("managementProfit");
+        actor(boss);
+        var before=cash.overview(boss,period);
+        assertThat((Map<String,Object>)before.get("managementProfit")).containsEntry("profitCents","-12000");
+        actor(finance);
+        accounting.confirm(finance,project,"owner-confirm",command(accounting.get(finance,project)));
+        workbench.register(finance,"owner-extra-cost",entry("project:"+project,"expense",5000,"COMPANY"));
+        accounting.confirm(finance,project,"owner-reconfirm",command(accounting.get(finance,project)));
+        actor(boss);
+        var http=MockMvcBuilders.standaloneSetup(new FinCashOverviewController(cash,currentPost),
+                new FinProjectAccountingController(accounting,currentPost)).build();
+        var exchange=new ArrayList<Map<String,Object>>();
+        var base="/franchise/finance/workbench";
+        capture(http,exchange,"owner",base+"/cash-overview?period="+period,"$.data.managementProfit.profitCents","53000");
+        capture(http,exchange,"owner",base+"/projects/"+project+"/accounting","$.data.projectContributionProfitCents","65000");
+        var output=System.getProperty("owner.pair.output");
+        if(output!=null) Files.writeString(Path.of(output),new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(exchange));
+        assertThat(cash.overview(boss,period)).containsEntry("companyProfitCents",null);
+        jdbc.update("UPDATE fr_fin_payable SET category=NULL WHERE id=?",cost);
+        assertThat((Map<String,Object>)cash.overview(boss,period).get("managementProfit"))
+                .containsEntry("profitCents",null).containsEntry("incompleteCount",1L);
+    }
+
+    @Test void legacyCompanyPayablesNeedBothAttributionAndBusinessDate() {
+        long bill=payments.registerPayable(finance,"legacy-undated",
+                new FinPaymentService.PayableCommand(finance.orgId(),null,"管理费",2400,"车队","月结"));
+        var boss=fixture.post(finance.orgId(),"boss",null);
+        directory(boss);
+        actor(boss);
+        var month=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai"));
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",1L).containsEntry("profitCents",null);
+        jdbc.update("UPDATE fr_fin_payable SET category='其他费用',source_type='manual' WHERE id=?",bill);
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",1L).containsEntry("companyExpenseCents",null);
+        jdbc.update("UPDATE fr_fin_payable SET business_date=? WHERE id=?",month.atDay(1),bill);
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",0L).containsEntry("profitCents","-2400");
+        assertThat((Map<String,Object>)cash.overview(boss,month.minusMonths(1).toString()).get("managementProfit"))
+                .containsEntry("incompleteCount",0L).containsEntry("profitCents","0");
+    }
+
+    @Test void managementProfitBooksOnlyThisMonthsCorrectionAcrossShanghaiMidnight() {
+        var start=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai")).atDay(1);
+        for (int version=1; version<=2; version++) {
+            jdbc.update("""
+                INSERT INTO fr_fin_project_accounting(id,company_id,project_id,version,source_hash,snapshot,note,
+                        confirmed_by,confirmed_post_id,confirmed_at)
+                VALUES(?,?,?,?,repeat('a',64),jsonb_build_object('projectContributionProfitCents',?::text),
+                        '复核',?,?,?::date::timestamp AT TIME ZONE 'Asia/Shanghai')
+                """,IdWorker.getId(),finance.orgId(),project,version,version==1?"30000":"25000",
+                    finance.userId(),finance.postId(),version==1?start.minusDays(1):start);
+        }
+        var boss=fixture.post(finance.orgId(),"owner",null);
+        directory(boss);
+        actor(boss);
+        var month=java.time.YearMonth.from(start);
+        assertThat((Map<String,Object>)cash.overview(boss,month.minusMonths(1).toString()).get("managementProfit"))
+                .containsEntry("profitCents","30000");
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("profitCents","-5000");
     }
 
     @Test void pairedNovemberCashKeepsReceiptsCostsObligationsAndCompanyCashOnTheirOwnBasis() throws Exception {
@@ -874,6 +975,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test void anotherProjectsChangeInTheSameAllocationKeepsThisProjectConfirmed() {
         long payable=workbench.register(finance,"company-allocation",entry("company","payable",100000,"COMPANY"));
+        jdbc.update("UPDATE fr_fin_payable SET business_date=? WHERE id=?",LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")),payable);
         long other=IdWorker.getId();
         String insert="""
             INSERT INTO fr_fin_cost_allocation(id,company_id,payable_id,version,shares,reason,operator_user_id)
@@ -885,6 +987,14 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         var source=accounting.get(finance,project);
         accounting.confirm(finance,project,"confirm-unchanged-allocation",command(source));
         jdbc.update(insert,IdWorker.getId(),finance.orgId(),payable,2,shares.replace("20000","25000"),"调整其他工程",finance.userId());
+        var boss=fixture.post(finance.orgId(),"boss",null);
+        directory(boss);
+        actor(boss);
+        var month=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+        assertThat((Map<String,Object>)cash.overview(boss,month).get("managementProfit"))
+                .containsEntry("companyExpenseCents","45000").containsEntry("confirmedContributionCents","70000")
+                .containsEntry("profitCents","25000");
+        actor(finance);
         assertThat(accounting.get(finance,project)).containsEntry("sourceHash",source.get("sourceHash")).containsEntry("state","CURRENT");
         jdbc.update(insert,IdWorker.getId(),finance.orgId(),payable,3,shares.replace("本项目人工","本项目返工"),"修订本项目依据",finance.userId());
         assertThat(accounting.get(finance,project)).containsEntry("state","STALE");

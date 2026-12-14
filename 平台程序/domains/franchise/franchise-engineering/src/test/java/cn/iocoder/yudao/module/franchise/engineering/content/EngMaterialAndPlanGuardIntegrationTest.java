@@ -2942,10 +2942,21 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                               new PurchaseCheckService.Allocation(otherSupply,second.get("snapshot").toString(),2000));
             var bad=new PurchaseCheckService.Transfer("公司户","test-"+supplyId,LocalDate.now(),12001,parts);
             assertThatThrownBy(()->checks.allocate(ledgerFinance,bad,idem())).hasMessageContaining("合计");
-            var cmd=new PurchaseCheckService.Transfer("公司户","test-"+supplyId,LocalDate.now(),12000,parts);
+            long voucher=insertAsset("FIN_VOUCHER",true,store.orgId());
+            var cmd=new PurchaseCheckService.Transfer("公司户","test-"+supplyId,LocalDate.now(),12000,parts,voucher);
             String key=idem();
             var posted=checks.allocate(ledgerFinance,cmd,key);
             assertThat(checks.allocate(ledgerFinance,cmd,key)).isEqualTo(posted);
+            var paid=jdbc.queryForList("""
+                SELECT p.amount_cents,p.transaction_no,p.voucher_file_id,a.transaction_no AS batch_txn
+                FROM fr_fin_purchase_allocation a JOIN fr_fin_payment p ON p.id=a.payment_id AND p.company_id=a.company_id
+                WHERE a.company_id=? AND a.batch_id=? ORDER BY a.supply_id
+                """,store.orgId(),Long.valueOf(posted.get("batchId").toString()));
+            assertThat(paid).hasSize(2);
+            assertThat(paid).extracting(r->r.get("voucher_file_id")).containsOnly(voucher);
+            assertThat(paid).extracting(r->r.get("batch_txn")).containsOnly(cmd.transactionNo());
+            assertThat(paid).extracting(r->r.get("transaction_no")).containsExactly(cmd.transactionNo(),null);
+            assertThat(paid.stream().mapToLong(r->((Number)r.get("amount_cents")).longValue()).sum()).isEqualTo(12000);
             assertThat(purchaseLine(ledgerFinance,otherSupply)).containsEntry("balanceCents","8000");
             var matched=purchaseLine(ledgerFinance,supplyId);
             assertThat(matched).containsEntry("state","MATCH").containsEntry("balanceCents","0");

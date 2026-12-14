@@ -82,28 +82,32 @@ public class HomeTeamService {
                 "LEFT JOIN facts f ON f.member=m.user_id GROUP BY m.user_id,u.nickname ORDER BY name,m.user_id",p.orgId(),begin,begin.plusMonths(1));
     }
     public Map<String,Object> focus(PostSnapshot p,String area,String period,int page){
-        facts(p,area,period);
+        String cte=facts(p,area,period);
+        var begin=YearMonth.parse(period).atDay(1);
         if(page<1||page>100000)throw exception(PERF_INPUT_INVALID,"无效页码");
-        String sql=area.equals("business")?"""
+        // Carry the same reasons as the owner's metric drill-down on every page of the focus list.
+        String sql=area.equals("business")?", handovers AS ("+HomeMetricsService.PENDING_HANDOVER+") "+"""
             SELECT count(*) OVER() total,c.id::text,c.name title,u.nickname owner,coalesce((
                 SELECT x.note FROM (
                   SELECT w.customer_id,e.note,e.created_at FROM fr_customer_workflow_event e JOIN fr_customer_workflow w ON w.id=e.workflow_id AND w.company_id=e.company_id WHERE e.action<>'STATUS'
                   UNION ALL SELECT customer_id,note,created_at FROM fr_customer_step_supplement WHERE btrim(note)<>''
                   UNION ALL SELECT customer_id,note,create_time FROM fr_customer_follow
-                ) x WHERE x.customer_id=c.id ORDER BY x.created_at DESC LIMIT 1),c.summary) note,c.next_visit_date::text due
-            FROM fr_customer c LEFT JOIN system_users u ON u.id=c.owner_user_id
-            WHERE c.company_id=? AND NOT EXISTS(SELECT 1 FROM fr_customer_workflow w WHERE w.customer_id=c.id AND w.company_id=c.company_id AND w.status='LOST')
+                ) x WHERE x.customer_id=c.id ORDER BY x.created_at DESC LIMIT 1),c.summary) note,c.next_visit_date::text due,
+                EXISTS (SELECT 1 FROM handovers h WHERE h.customer_id=c.id::text) AS awaiting_handover,
+                EXISTS (SELECT 1 FROM facts f WHERE f.kind='followups' AND f.customer_id=c.id::text) AS following_due
+            FROM customers c LEFT JOIN system_users u ON u.id=c.owner_user_id
+            WHERE NOT EXISTS(SELECT 1 FROM fr_customer_workflow w WHERE w.customer_id=c.id AND w.company_id=c.company_id AND w.status='LOST')
             ORDER BY c.next_visit_date NULLS LAST,c.create_time DESC,c.id LIMIT 11 OFFSET ?
-            """:"""
-            SELECT count(*) OVER() total,p.id::text,p.name title,u.nickname owner,p.status note,p.area,
+            """:", attention AS ("+HomeMetricsService.ATTENTION+") "+"""
+            SELECT count(*) OVER() total,p.id::text,p.name title,u.nickname owner,p.status note,p.area,COALESCE(a.subtitle,'') attention_reason,
                 to_char(p.actual_start_at,'YYYY-MM-DD') AS actual_start_at,
                 (SELECT json_agg(json_build_object('name',n.name,'done',n.status='DONE') ORDER BY n.node_index)::text
                  FROM fr_eng_plan_node n WHERE n.company_id=p.company_id AND n.project_id=p.id) timeline
-            FROM fr_eng_project p LEFT JOIN system_users u ON u.id=p.manager_user_id
-            WHERE p.company_id=? AND p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER')
+            FROM projects p LEFT JOIN attention a ON a.project_id=p.id::text LEFT JOIN system_users u ON u.id=p.manager_user_id
+            WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER')
             ORDER BY CASE WHEN EXISTS(SELECT 1 FROM fr_eng_plan_node n WHERE n.project_id=p.id AND n.company_id=p.company_id AND n.status<>'DONE' AND COALESCE(n.baseline_end_date,n.end_date)<(now() AT TIME ZONE 'Asia/Shanghai')::date) THEN 0 ELSE 1 END,p.create_time DESC,p.id LIMIT 11 OFFSET ?
             """;
-        var rows=jdbc.queryForList(sql,p.orgId(),(page-1)*10);
+        var rows=jdbc.queryForList(cte+sql,p.orgId(),begin,begin.plusMonths(1),(page-1)*10);
         return Map.of("rows",rows.subList(0,Math.min(10,rows.size())),"more",rows.size()>10,"total",rows.isEmpty()?0:rows.get(0).get("total"));
     }
     public Map<String,Object> records(PostSnapshot p,String area,String period,long userId,String kind,int page){
