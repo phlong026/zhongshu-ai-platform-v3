@@ -27,6 +27,7 @@ const errorText = (error, fallback) => error?.msg || error?.message || fallback;
 Page({
   data: { period: '', periodLabel: '', latestPeriod: '', accessError: '', canOpenLedger: false, ...empty },
   onLoad(options = {}) {
+    this.openEntries = options.view === 'entries';
     const latestPeriod = currentPeriod();
     this.options = { period: model.validMonth(options.period) && options.period <= latestPeriod ? options.period : latestPeriod };
     this.setData({ ...this.options, periodLabel: model.monthLabel(this.options.period), latestPeriod });
@@ -36,7 +37,8 @@ Page({
     const scope = access();
     if (!scope) return this.clear('请使用本公司老板或财务岗位查看月度资金');
     if (scope !== this.scope) { this.clear(); this.scope = scope; }
-    this.setData({ canOpenLedger: financeRole() });
+    this.setData({ canOpenLedger: financeRole(), ...(this.openEntries ? {view:'entries'} : {}) });
+    this.openEntries = false;
     const refresh = this.refreshOnResume;
     this.refreshOnResume = false;
     if (refresh || !this.data.rowsReady || !this.data.overview) return this.reload();

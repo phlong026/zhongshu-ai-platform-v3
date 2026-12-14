@@ -25,7 +25,9 @@ function departmentFixture() {
   const dependencies=id=>{
     if(id.endsWith('/http'))return http;
     if(id.endsWith('/auth'))return {currentApiPost:()=>state.post};
-    if(id.endsWith('/home-metrics'))return {...Home,load:()=>request('home',page.data.area),teamFocus:area=>request('focus',area)};
+    if(id.endsWith('/home-metrics'))return {...Home,details:async()=>null,load:()=>request('home',page.data.area),teamFocus:area=>request('focus',area)};
+    if(id==='../dashboard')return require('../miniprogram/pages/admin/dashboard');
+    if(id.endsWith('/api-scope'))return ()=>JSON.stringify(state);
     if(id==='../contract-filing')return {available:async()=>false};
     if(id.endsWith('/page-navigation'))return {open:url=>navigation.push({url})};
     if(id.endsWith('/workbench-nav'))return ()=>({tabs:tabs()});
@@ -981,4 +983,145 @@ test('月度资金连续分版后，页面重试按钮恢复汇总和同组第�
   assert.equal(page.data.overviewError, '');
   assert.equal(page.data.rowsReady, true);
   assert.equal(page.data.rows[0].id, ledgerReceipt);
+});
+
+const Dashboard = require('../miniprogram/pages/admin/dashboard');
+
+test('老板四页共用月份与指标，经营预警只统计已逾期款，保留客户报价确认',async()=>{
+  const h=await setup();
+  const month=h.page.platPeriod;
+  const metrics=Object.fromEntries(Object.keys(Home.labels).map(key=>[key,{total:2,centsExact:'0'}]));
+  metrics.signed={total:3,centsExact:'87620002'};
+  metrics.dueReceipt={total:2,centsExact:'16500000',overdue_count:1,overdueCentsExact:'15000000'};
+  h.page.overview({detail:{month,result:{period:month,metrics},error:'',loading:false}});
+  const board=h.page.data.board;
+  assert.deepEqual(board.large.map(item=>item.value),['87.62','0']);
+  assert.deepEqual(board.counts.map(item=>item.value),['3','2','2']);
+  assert.deepEqual(board.business.map(item=>item.key),['newCustomers','visits','budgets','handover']);
+  assert.deepEqual(board.engineering.map(item=>item.key),['building','overdueNodes','rectifications','materials']);
+  assert.equal(board.overdueCount,1);assert.equal(board.overdue.value,'15');
+  const contents=h.nodes().map(text).join('');
+  assert.match(contents,/待确认预算/);
+  assert.doesNotMatch(contents,/超预算|未设预算|预算预警/);
+  const previous='2024-03';
+  h.page.month({detail:{value:previous}});
+  await h.runtime.callWxMethod('redirectTo',{url:'/pages/admin/department/index?area=business'});await flush();
+  assert.equal(getCurrentPages().at(-1).data.period,previous);
+  assert.equal(Dashboard.period('a-different-session'),Home.currentPeriod());
+});
+
+test('财务无可用利润时整行折叠成净现金流，真实零值和负值必须保留',()=>{
+  const month={netCashCents:'-12700',netReceiptsCents:'0',netPaymentsCents:'12700'};
+  const valid={projectCount:1,incompleteCount:0,confirmedContributionCents:'900',companyExpenseCents:'900',profitCents:'0'};
+  for(const managementProfit of [null,{...valid,incompleteCount:1},{...valid,profitCents:null},{...valid,companyExpenseCents:null}]){
+    const summary=Dashboard.financeSummary({month,managementProfit});
+    assert.deepEqual(summary.large.map(item=>item.key),['net']);
+    assert.equal(summary.large[0].value,'-127');
+    assert.equal(summary.counts[0].value,'0');
+    assert.doesNotMatch(JSON.stringify(summary),/待核算/);
+  }
+  const full=Dashboard.financeSummary({month,managementProfit:valid});
+  assert.deepEqual(full.large.map(item=>item.value),['0','-127']);
+  assert.match(full.explanation,/经营利润 0元/);
+  assert.equal(Dashboard.financeSummary({month,managementProfit:{...valid,companyExpenseCents:'1200',profitCents:'-300'}}).large[0].value,'-3');
+});
+
+test('旧服务仅按原单编号匹配关注原因，未读完的列表不推断正常施工，新服务不重复读取',async()=>{
+  const rows=[{id:'9223372036854775801',title:'同名项目'},{id:'9223372036854775802',title:'同名项目'}];
+  const result=await Dashboard.focusStatus('engineering',rows,'2026-11',async()=>({
+    period:'2026-11',total:31,rows:[{project_id:rows[1].id,subtitle:'整改未销项'}]
+  }));
+  assert.equal(Dashboard.status(result[0].attention_reason,'IN_PROGRESS').text,'在建');
+  assert.equal(Dashboard.status(result[1].attention_reason,'IN_PROGRESS').text,'整改复验');
+  const focus=[{id:'1',attention_reason:'节点逾期 · 整改未销项'},{id:'2',attention_reason:''}];
+  let calls=0;
+  assert.equal(await Dashboard.focusStatus('engineering',focus,'2026-11',async()=>{calls++;}),focus);
+  assert.equal(calls,0);
+  assert.equal(Dashboard.status(focus[0].attention_reason,'IN_PROGRESS').text,'节点逾期');
+  assert.equal(Dashboard.status(focus[1].attention_reason,'IN_PROGRESS').text,'正常施工');
+  assert.equal(Dashboard.customerStatus({awaiting_handover:true,following_due:true}).text,'待移交');
+});
+
+test('财务切月后旧响应不能回填，收支明细按所选月直接打开',async()=>{
+  const h=await setup({},'home','boss',[]);
+  const reads=[];
+  h.intercept((url,req)=>{
+    if(url.endsWith('/cash-overview')){reads.push(req);return true;}
+    if(url.endsWith('/dueReceipt')){cashSend(req,{period:req.data.period,rows:[]});return true;}
+    return false;
+  });
+  h.page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'ledger'}}});
+  await flush();
+  h.page.month({detail:{value:'2024-04'}});await flush();
+  assert.equal(reads.length,2);
+  cashSend(reads[1],cashOverview('2024-04'));await flush();
+  const current=structuredClone(h.page.data.finance);
+  cashSend(reads[0],{...cashOverview(reads[0].data.period),month:{netCashCents:'99999999'}});await flush();
+  assert.deepEqual(h.page.data.finance,current);
+  const page=await h.runtime.currentPage();
+  await (await page.$('[data-view="entries"]')).tap();await flush();
+  const ledger=getCurrentPages().at(-1);
+  assert.equal(ledger.route,'pages/admin/cash-ledger/index');
+  assert.equal(ledger.data.view,'entries');assert.equal(ledger.data.period,'2024-04');
+});
+
+test('逾期待收明细排除今天到期账款，汇总和可打开的原单一致',async()=>{
+  const h=await setup();
+  const period=h.page.platPeriod;
+  h.intercept((url,req)=>{
+    if(!url.endsWith('/dueReceipt'))return false;
+    cashSend(req,{period,total:2,centsExact:'30000',overdue_count:1,overdueCentsExact:'10000',page:1,pageSize:30,
+      rows:[{id:'2',date:CRM.today(),source_type:'receivable',amount_cents:'20000'},
+        {id:'1',date:'2020-01-01',source_type:'receivable',amount_cents:'10000'}]});
+    return true;
+  });
+  h.page.metric({currentTarget:{dataset:{key:'dueReceipt'}}});await flush();
+  const d=getCurrentPages().at(-1).data;
+  assert.equal(d.title,'逾期待收');assert.equal(d.metric.value,'100');
+  assert.deepEqual(d.rows.map(row=>row.id),['1']);assert.match(d.rows[0].url,/type=receivable&id=1/);
+});
+
+if(process.env.OWNER_PAIR_FIXTURE)test('老板前后端配对，真实 MockMvc 结项确认、公司费用与项目核算响应驱动财务页',async()=>{
+  const [cash,project]=JSON.parse(require('node:fs').readFileSync(process.env.OWNER_PAIR_FIXTURE,'utf8')).map(row=>row.body.data);
+  const h=await setup({},'home','boss',[{id:project.projectId,title:project.projectName,note:'IN_PROGRESS',attention_reason:''}]);
+  assert.equal(h.page.platPeriod,cash.period);
+  h.intercept((url,req)=>{
+    if(url.endsWith('/cash-overview'))cashSend(req,cash);
+    else if(url.endsWith('/projects/'+project.projectId+'/accounting'))cashSend(req,project);
+    else if(url.endsWith('/dueReceipt'))cashSend(req,{period:cash.period,rows:[]});
+    else return false;
+    return true;
+  });
+  const page=await h.runtime.currentPage();
+  await (await page.$('[data-tab="ledger"]')).tap();await flush();
+  assert.deepEqual(h.page.data.finance.large.map(item=>item.value),['530','-350']);
+  assert.match(h.page.data.finance.explanation,/减去公司费用 120元/);
+  assert.equal(h.page.data.contributions[0].value,'+650');
+  assert.equal(h.page.data.contributions[0].url,'/pages/admin/accounting/index?projectId='+project.projectId);
+  assert.match(h.nodes().map(text).join(''),/公司经营利润管理口径/);
+  assert.doesNotMatch(h.nodes().map(text).join(''),/待核算|超预算|未设预算/);
+});
+
+test('项目贡献利润按需展开，每次最多读取三个项目核算', async()=>{
+  const projects=Array.from({length:7},(_,i)=>({id:String(i+1),title:'项目'+i,note:'IN_PROGRESS',attention_reason:''}));
+  const h=await setup({},'home','owner',projects);
+  const requested=[];
+  h.intercept((url,req)=>{
+    const match=/projects\/(\d+)\/accounting$/.exec(url);
+    if(match){
+      requested.push(match[1]);
+      cashSend(req,{projectId:match[1],contractId:'23',sourceHash:'a'.repeat(64),state:'UNCONFIRMED',version:0,
+        ready:false,canConfirm:false,projectContributionProfitCents:'52000'});
+    }else if(url.endsWith('/cash-overview'))cashSend(req,cashOverview(req.data.period));
+    else if(url.endsWith('/dueReceipt'))cashSend(req,{period:req.data.period,rows:[]});
+    else return false;
+    return true;
+  });
+  h.page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'ledger'}}});await flush();
+  assert.deepEqual(requested,['1','2','3']);
+  await Promise.all([h.page.moreContributions(),h.page.moreContributions()]);
+  assert.equal(h.page.data.contributions.length,6);
+  await h.page.moreContributions();
+  assert.deepEqual(requested,projects.map(row=>row.id));
+  assert.equal(h.page.data.contributions.length,7);
 });
