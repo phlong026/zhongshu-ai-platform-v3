@@ -31,16 +31,18 @@ function harness() {
 test('工程工作台、节点与归档记录统一显示北京时间，数字编号不会显示为经办人', () => {
   const { P } = harness(), value = bundle();
   const midnight = Date.parse('2026-12-07T16:00:00Z');
-  for (const input of [midnight, String(midnight), midnight / 1000, String(midnight / 1000), [2026,12,8], '2026-12-08']) {
+  for (const input of ['2026-12-07T16:00:00Z', '2026-12-08T01:00:00+09:00', midnight, String(midnight), midnight / 1000, String(midnight / 1000), [2026,12,8], '2026-12-08']) {
     assert.equal(P.listCards([{actualStartAt:input}])[0].actualStart, '2026-12-08');
   }
   assert.equal(P.dateOf(null), null);
   assert.equal(P.dateOf('900719925474099991'), '');
   assert.equal(P.dateOf(midnight - 1), '2026-12-07');
+  assert.equal(P.dateOf('2026-12-08T00:30:00+09:00'), '2026-12-07');
+  assert.equal(P.dateOf('2026-12-08T00:30:00'), '2026-12-08');
   Object.assign(value.detail, {preparedAt:midnight, closure:{archivedAt:String(midnight)},
     timelineActors:{'eng-archive':'经办人 148'}});
   const row = value.detail.siteRecords[0];
-  Object.assign(row, {operator_name:'148', author_name:'陈工', occurred_at:midnight});
+  Object.assign(row, {operator_name:'148', author_name:'陈工', occurred_at:'2026-12-07T16:00:00Z'});
   const read = () => P.recordView(value, {view:'node', nodeId:'101'});
   const data = read();
   assert.equal(data.events.find(e => e.id === 'prepare').time, '2026-12-08');
@@ -48,6 +50,8 @@ test('工程工作台、节点与归档记录统一显示北京时间，数字�
   assert.equal(data.events.find(e => e.id === 'archive').by, '经办人未留存');
   assert.equal(data.inspections[0].person, '陈工');
   assert.equal(data.inspections[0].date, '2026-12-08');
+  assert.equal(data.siteRecords[0].date, '2026-12-08');
+  assert.equal(data.inspections[0].files[0].assetId, ids[0]);
   delete row.author_name;
   assert.equal(read().inspections[0].person, '姓名未留存');
 });
