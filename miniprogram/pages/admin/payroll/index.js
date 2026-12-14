@@ -66,7 +66,7 @@ Page({
         if(this._read!==request || !this.alive(saved) || month!==this.data.month)return;
         ctx=model.context(response,model.id(post.orgId),month);ctx.canWrite=ctx.canWrite&&writable(auth.currentApiPost());
       }
-      this.setData({ context: ctx, companyName, activeRule: ctx.rules.find(r => r.family === this.family()), staff: ctx.staff.filter(p => p.family === this.family()),
+      this.setData({ context: ctx, companyName, activeRule: ctx.rules.find(r => r.family === this.family()), families:this.headquarters?model.FAMILIES:model.FAMILIES.filter(f=>ctx.rules.some(r=>r.family===f.key)), staff: ctx.staff.filter(p => p.family === this.family()),
         ready: true, loading: false, rows: [], hasMore: true, conflict: false, uncertain: !!this._pending,
         error: this._pending ? '上次保存结果尚未核实，请用原请求重试。' : '' });
       this._pageNo = 0;
@@ -83,7 +83,7 @@ Page({
         draft.kind !== this.data.kind || draft.ruleVersion !== this.data.activeRule?.latestVersion ||
         !context.canWrite || this._pending) { this._draft = null; return; }
     const form = draft.form, userId = form?.userId;
-    const staffIndex = this.data.staff.findIndex(person => person.id === userId);
+    const staffIndex = this.data.staff.findIndex(person => person.id === userId&&(!form.scorecard||person.role===form.scorecard.role&&form.scorecard.version===context.schemeVersion));
     if (userId && staffIndex < 0) { this._draft = null; return; }
     const current = () => this._draft === draft && this._read === request && this.alive(draft.scope);
     this.setData({ formLoading:true });
@@ -104,7 +104,7 @@ Page({
       this._draft = null;
       this.setData({ form:form ? {...form,confirmed:false} : null,
         ruleForm:draft.ruleForm ? {...draft.ruleForm,confirmed:false} : null,
-        staffIndex:Math.max(0,staffIndex), totalText:form ? model.total(form) : '—', formLoading:false });
+        staffIndex:Math.max(0,staffIndex),trial:model.trial(form), totalText:form ? model.total(form) : '—', formLoading:false });
       for (const line of form?.commissions || []) if (line.projectId) this.loadStages(line.key,line.projectId,line.stageId);
     } catch (error) {
       if (!current()) return;
@@ -146,7 +146,7 @@ Page({
     if (!this.canEdit() || !this.data.form) return;
     const index = Number(event.detail.value), person = this.data.staff[index]; if (!person) return;
     const request = this._formRead = {}, saved = this._scope, family = this.family(), month = this.data.month;
-    this.setData({ form: { ...this.blank(), userId: person.id, userName: person.name }, staffIndex: index, formLoading: true, totalText: '—', error: '' });
+    this.setData({ form: { ...this.blank(), ...model.startScore(this.data.context,person), userId: person.id, userName: person.name }, trial:null, staffIndex: index, formLoading: true, totalText: '—', error: '' });
     try {
       const result = await http.get(base + '/latest', { userId: person.id, family, month });
       if (this._formRead !== request || !this.alive(saved) || !this.data.form || this.data.form.userId !== person.id) return;
@@ -154,12 +154,12 @@ Page({
       if (result.record) {
         const record = model.record(result.record, this.data.context.companyId);
         if (record.userId !== person.id || record.family !== family || record.month !== month) throw Error('员工核算范围不匹配');
-        const form = { ...this.blank(), userId: person.id, userName: person.name, expectedVersion: record.version, base: record.base,
+        const form = { ...this.blank(), ...model.startScore(this.data.context,person,record.assessment), userId: person.id, userName: person.name, expectedVersion: record.version, base: record.base,
           adjustment: record.adjustment, commissions: record.commissions.map(line => ({ ...line, key: String(++this._lineNo), projectIndex: Math.max(0, this.data.context.projects.findIndex(project => project.id === line.projectId)), stageIndex: 0, stages: [], stagesLoading: false, stageError: '' })) };
         this.setData({ form, totalText: model.total(form) });
         for (const line of form.commissions) this.loadStages(line.key, line.projectId, line.stageId);
       }
-      this.setData({ formLoading: false });
+      this.setData({ formLoading: false,trial:model.trial(this.data.form) });
     } catch (error) {
       if (this._formRead !== request || !this.alive(saved)) return;
       if (revoked(error)) this.clear(message(error)); else this.setData({ formLoading: false, form: null, error: message(error) });
@@ -172,12 +172,21 @@ Page({
     this.setData({ form: null, detail: null, ruleForm: { effectiveMonth: this.data.month, baseSalaryNote: old?.baseSalaryNote || '',
       assessmentNote: old?.assessmentNote || '', commissionNote: old?.commissionNote || '', evidenceNote: '', confirmed: false }, error: '' });
   },
+  scoreInput(event) {
+    if(!this.canEdit()||!this.data.form?.scorecard)return;
+    const form=clone(this.data.form),s=form.scorecard,{key,index}=event.currentTarget.dataset;
+    if(key==='target'||key==='withheld')s[key]=event.detail.value;
+    else if(key==='na')s.metrics[index].na=!s.metrics[index].na;
+    else s.metrics[index].score=event.detail.value;
+    form.confirmed=false;
+    this.setData({form,trial:model.trial(form),totalText:model.total(form),error:''});
+  },
   input(event) {
     if (!this.canEdit()) return;
     const key = event.currentTarget.dataset.key, value = String(event.detail.value ?? '');
     if (this.data.ruleForm && ['effectiveMonth', 'baseSalaryNote', 'assessmentNote', 'commissionNote', 'evidenceNote'].includes(key)) return this.setData({ ['ruleForm.' + key]: value, error: '' });
     if (this.data.form && ['base', 'adjustment', 'note'].includes(key)) {
-      const form = { ...this.data.form, [key]: value }; this.setData({ form, totalText: model.total(form), error: '' });
+      const form = { ...this.data.form, [key]: value, confirmed:false }; this.setData({ form,trial:model.trial(form), totalText: model.total(form), error: '' });
     }
   },
   check(event) { if (this.canEdit()) this.setData({ [(this.data.ruleForm ? 'ruleForm' : 'form') + '.confirmed']: (event.detail.value || []).includes('confirmed') }); },
@@ -250,6 +259,7 @@ Page({
   async loadSettlement() {
     const row = this.data.detail, saved = this._scope;
     if (!row || !this.alive(saved)) return;
+    this.setData({review:null,canReview:false,reviewNote:""});
     const request = this._settlementRead = {};
     const current = () => this.alive(saved) && this._settlementRead === request && this.data.detail?.userId === row.userId &&
       this.data.detail.month === row.month && this.data.detail.family === row.family;
@@ -259,16 +269,28 @@ Page({
       if (!current()) return;
       const source = model.record(response, row.companyId);
       if (source.id !== row.id || source.userId !== row.userId || source.month !== row.month || source.family !== row.family) throw Error('财务原单归属不匹配');
-      this.setData({ settlement: model.settlement(response.settlement) });
+      this.setData({ settlement: model.settlement(response.settlement),review:response.review||null,canReview:!this.headquarters&&response.canReview===true });
     } catch (error) {
       if (!current()) return;
       if (revoked(error)) this.clear(message(error));
       else this.setData({ settlementError: message(error) });
     }
   },
+  reviewText(e){if(this.idle())this.setData({reviewNote:e.detail.value});},
+  async reviewSalary(e){
+    const row=this.data.detail,saved=this._scope,note=(this.data.reviewNote||'').trim();
+    if(!this.idle()||!this.alive(saved)||this.headquarters||!this.data.canReview||!row)return;
+    if(!note)return this.setData({error:'请填写复核依据或退回原因'});
+    this.setData({busy:true,error:''});
+    try {
+      await http.post(base+'/records/'+row.id+'/review',{approve:e.currentTarget.dataset.action==='approve',note});
+      if(this.alive(saved)&&this.data.detail?.id===row.id)await this.loadSettlement();
+    }catch(err){if(this.alive(saved))this.setData({error:message(err)});}
+    finally{if(this.alive(saved))this.setData({busy:false});}
+  },
   openPayment() {
     const row = this.data.detail, current = this.data.settlement;
-    if (!this.canEdit() || !row || !current || row.id !== current.currentRecordId) return;
+    if (!this.canEdit() || !row || row.assessment&&this.data.review?.status!=='APPROVED' || !current || row.id !== current.currentRecordId) return;
     return navigation.open('/pages/admin/finance-desk/index?view=flows&payrollRecord=' + row.id + '&payrollCompany=' + row.companyId + '&payrollPost=' + http.currentPostId());
   },
   openPaymentSource() {
@@ -276,7 +298,7 @@ Page({
     if (this.canEdit() && this.data.detail && id) return navigation.open('/pages/admin/finance-desk/index?view=flows&tab=ledger&scope=all&messageType=fin_payment&messageObject=' + id);
   },
   closeDetail() { if (this.idle()) { this._versionsRead = null; this._settlementRead = null; this.setData({ detail: null, settlement: null, versions: [], versionsLoading: false }); } },
-  viewVersion(event) { if (this.idle()) { const row = this.data.versions.find(r => r.id === String(event.currentTarget.dataset.id)); if (row) { this._versionsRead = null; this.setData({ detail: row, versionsLoading: false }); } } },
+  viewVersion(event) { if (this.idle()) { const row = this.data.versions.find(r => r.id === String(event.currentTarget.dataset.id)); if (row) { this._versionsRead = null; this.setData({ detail: row, versionsLoading: false });return this.loadSettlement(); } } },
   async moreVersions() {
     if (!this.alive() || this.data.loading || !this.data.detail || this.data.versionsLoading || !this.data.versionsMore) return;
     const request = this._versionsRead = {}, saved = this._scope, record = this.data.detail, pageNo = this._versionPage + 1;
@@ -289,6 +311,6 @@ Page({
       const rows = [...this.data.versions, ...result.rows]; this._versionPage = pageNo; this.setData({ versions: rows, versionsLoading: false, versionsMore: rows.length < result.total });
     } catch (error) { if (this._versionsRead !== request || !this.alive(saved)) return; if (revoked(error)) this.clear(message(error)); else this.setData({ versionsLoading: false, versionsError: message(error) }); }
   },
-  correct() { if (!this.canEdit() || !this.data.detail) return; const index = this.data.staff.findIndex(p => p.id === this.data.detail.userId); if (index < 0) return this.setData({ error: '该员工已不在本公司当前岗位，历史记录只读保留' }); this.newRecord(); return this.chooseStaff({ detail: { value: index } }); },
+  correct() { if (!this.canEdit() || !this.data.detail) return; const index = this.data.staff.findIndex(p => p.id === this.data.detail.userId&&(!this.data.detail.assessment||p.role===this.data.detail.assessment.input.role)); if (index < 0) return this.setData({ error: '该员工已不在本公司当前岗位，历史记录只读保留' }); this.newRecord(); return this.chooseStaff({ detail: { value: index } }); },
   login() { navigation.open('/pages/account/index'); }
 });

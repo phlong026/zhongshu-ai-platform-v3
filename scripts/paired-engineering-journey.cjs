@@ -32,10 +32,10 @@ function request(actor, method, path, body, idem) {
   return next;
 }
 function actor(role) {
-  auth.savePosts([fixture.engineer,fixture.finance]);
+  auth.savePosts([fixture.engineer,fixture.finance,fixture.secondEngineer].filter(Boolean));
   auth.switchPost(fixture[role].postId);
 }
-const identity = () => auth.currentApiPost()?.postId === fixture.finance.postId ? 'finance' : 'engineer';
+const identity = () => fixture.secondEngineer && String(auth.currentApiPost()?.postId)===String(fixture.secondEngineer.postId)?'secondEngineer':auth.currentApiPost()?.postId === fixture.finance.postId ? 'finance' : 'engineer';
 const path = suffix => '/franchise/engineering/'+projectId+suffix;
 
 async function main() {
@@ -153,6 +153,8 @@ async function main() {
   assert.equal(row.qualityPending,false);
 
   phase = '分派现场整改并完成施工节点验收';
+  assert.ok(fixture.secondEngineer,'需要包含现场第二人的配套后端');
+  await http.post(path('/field-engineer'),{userId:fixture.secondEngineer.userId,previousUserId:fixture.engineer.userId},{'Idempotency-Key':key()});
   const issueId=String(await http.post(path('/rectifications'),{action:'create',nodeId:firstNode,title:'现场整改',
     note:'留下整改并复验',ownerUserId:fixture.engineer.userId,dueDate:fixture.today},{'Idempotency-Key':key()}));
   for (const node of nodes) {
@@ -194,7 +196,14 @@ async function main() {
   };
   await fixed('submit');
   await assert.rejects(()=>api.closure.archive(projectId,key()),error=>error.code===1115000012);
+  assert.equal(await (await runtime.currentPage()).$('button[data-action="pass"]'),null);
+  assert.equal(current().data.selected.canReview,false);
+  await assert.rejects(()=>http.post(path('/rectifications'),{action:'pass',issueId,note:'同人自验',expectedEventId:current().data.selected.eventId},{'Idempotency-Key':key()}));
+  actor('secondEngineer');
+  await current().load();
+  assert.equal(current().data.selected.canReview,true);
   await fixed('pass');
+  actor('engineer');
   await runtime.callWxMethod('navigateBack');
   await until(()=>current().data.closure?.archiveBlockers?.length===0 && current().data.closure?.action==='archive');
   await tap(closeoutAction('archive'));

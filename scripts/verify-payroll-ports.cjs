@@ -373,3 +373,63 @@ test('薪酬同月名单同总数替换后重新读第一页',async()=>{
  await page.more();
  assert.equal(new Set(page.data.rows.map(row=>row.userId)).size,21);assert.equal(page.data.hasMore,false);
 });
+
+test('月奖按有效权重核算，逐项核定、代扣后付款，不能重复计提项目奖励',()=>{
+  const scheme={role:'finance',family:'FINANCE',name:'财务',metrics:[30,30,20,20].map(weight=>({weight,label:'指标'}))};
+  const person={id:'613',role:'finance',family:'FINANCE'};
+  const ctx={canWrite:true,schemes:[scheme],staff:[person],schemeVersion:'v1',month:'2026-12',rules:[],projects:[]};
+  const form={...model.startScore(ctx,person),userId:'613',expectedVersion:0,confirmed:true,note:'核对无样本',base:'5000',adjustment:'0',commissions:[]};
+  const s=form.scorecard;
+  s.target='1200';s.withheld='80';
+  assert.equal(model.trial(form),null);
+  s.metrics.forEach(r=>r.score='90');s.metrics[1].na=true;
+  assert.equal(model.trial(form).earned,108000);
+  assert.equal(model.total(form),'6,000.00');
+  assert.deepEqual(model.recordPayload(form,ctx,'FINANCE').incentive.scores,[90,null,90,90]);
+  s.metrics[0].score='101';assert.equal(model.trial(form),null);
+  s.metrics.forEach(r=>r.na=true);assert.throws(()=>model.recordPayload(form,ctx,'FINANCE'));
+});
+
+test('按在岗模板录入月奖，清单直接显示复核结论，编辑后需要重新确认',async()=>{
+  const env=await setup(),orig=env.context;
+  const scheme={role:'sales',family:'BUSINESS',name:'业务员',metrics:[40,25,20,15].map((weight,i)=>({weight,label:'考核'+i}))};
+  env.context=month=>({...orig(month),schemes:[scheme],schemeVersion:'v1',manualOnly:false,
+    staff:[{id:'801',name:'业务同事',role:'sales',family:'BUSINESS'}]});
+  env.records=[record(1,{reviewStatus:'RETURNED'},{calculationMode:'SCORECARD',grossCents:'408000',totalCents:'400000',
+    incentive:{scheme,awardCents:'108000',scoreHundredths:9000,input:{version:'v1',role:'sales',targetCents:120000,withholdingCents:8000,scores:[90,90,90,90]}}})];
+  const page=await env.open();
+  assert.match(env.text(page),/已退回/);
+  await env.fill(page);
+  const input=(key,value,index=0)=>page.scoreInput({currentTarget:{dataset:{key,index}},detail:{value}});
+  input('target','1200');input('withheld','80');
+  for(let i=0;i<4;i++)input('score','90',i);
+  assert.equal(page.data.totalText,'4,000.00');
+  assert.equal(page.data.form.confirmed,false);
+  assert.match(env.text(page),/1,080.00/);
+  input('na','',1);assert.equal(page.data.totalText,'4,000.00');
+  input('score','101');assert.equal(page.data.totalText,'—');
+});
+
+test('采购对账保留原计划，分配总额和身份变化校验在提交前生效',async()=>{
+  const env=await setup(),route='/franchise/finance/purchases';
+  const rows=[project,stage,'901'].map((supplyId,i)=>({supplyId,projectId:project,materialId:'51',planId:'52',
+    snapshot:'snapshot'+i,state:'OPEN',result:'待付款',quantity:1,received:1,priceCents:'10000',freightCents:'0',
+    name:'水泥',dueCents:'10000',paidCents:'0',balanceCents:'10000',pendingCents:'0',supplier:i===2?'乙厂':'甲厂',payableId:'39',canPay:true}));
+  env.handler=url=>url===route?{rows,count:3,canWrite:true,page:1}:url.startsWith(route+'/')?{entries:[],checks:[]}:undefined;
+  await env.runtime.callWxMethod('navigateTo',{url:'/pages/admin/purchases/index'});await flush();
+  const page=getCurrentPages().at(-1),open=id=>page.open({currentTarget:{dataset:{id}}});
+  assert.match(env.text(page),/甲厂/);
+  await open(project);assert.ok(page.data.selected.plan.includes('homeSupply='+project));page.add();
+  await open('901');page.add();assert.match(page.data.error,/同一项目/);
+  await open(stage);page.add();assert.equal(page.data.allocated,'200.00');
+  page.setData({account:'银行',date:period+'-02',txn:'流水123',amount:'199.99'});
+  page.confirm();assert.match(page.data.error,/请核对实付/);
+  page.allocate({currentTarget:{dataset:{id:stage}},detail:{value:'99.99'}});
+  assert.equal(page.data.allocated,'199.99');
+  let confirm;
+  wx.showModal=opts=>{confirm=opts.success;};
+  page.confirm();assert.equal(typeof confirm,'function');
+  page.onHide();confirm({confirm:true});await flush();
+  assert.equal(env.requests.filter(r=>r.request.method==='POST').length,0);
+  assert.equal(page.data.parts.length,0);
+});

@@ -1,0 +1,64 @@
+<business-header title="采购对账"/>
+<view class="body">
+  <view class="search">
+    <input placeholder="项目、材料或供应商" maxlength="80" confirm-type="search" value="{{query}}" data-key="query" bindinput="input" bindconfirm="reload" disabled="{{busy}}"/>
+    <button bindtap="reload" disabled="{{busy}}">查询</button>
+  </view>
+  <scroll-view class="tabs" scroll-x enhanced show-scrollbar="{{false}}">
+    <button wx:for="{{tabs}}" wx:key="key" class="{{state===item.key?'active':''}}" data-key="{{item.key}}" bindtap="filter">{{item.label}}</button>
+  </scroll-view>
+  <view wx:if="{{parts.length}}" class="card">
+    <view class="line"><text class="bold">{{supplier}}</text><text>已分配 ¥{{allocated}}</text></view>
+    <view class="line allocation" wx:for="{{parts}}" wx:key="supplyId">
+      <text class="grow">{{item.name}} · {{item.spec||item.unit}}</text>
+      <input type="digit" value="{{item.value}}" disabled="{{busy}}" data-id="{{item.supplyId}}" bindinput="allocate"/>
+      <button bindtap="remove" data-id="{{item.supplyId}}">移除</button>
+    </view>
+    <text wx:if="{{parts.length===1}}" class="muted">再添加一项同项目、同供应商的材料</text>
+    <block wx:else>
+      <view class="grid"><input type="digit" placeholder="银行实付（元）" value="{{amount}}" data-key="amount" bindinput="input"/><picker mode="date" value="{{date}}" data-key="date" bindchange="input"><view class="input zs-select-trigger">{{date||'付款日期'}}</view></picker></view>
+      <view class="grid"><input placeholder="公司付款账户" maxlength="80" value="{{account}}" data-key="account" bindinput="input"/><input placeholder="真实银行流水号" maxlength="100" value="{{txn}}" data-key="txn" bindinput="input"/></view>
+      <button class="primary" bindtap="confirm" loading="{{busy}}" disabled="{{busy}}">登记合并实付</button>
+    </block>
+  </view>
+  <text wx:if="{{error}}" class="alert">{{error}}</text>
+  <view wx:for="{{rows}}" wx:key="supplyId" class="card">
+    <view bindtap="open" data-id="{{item.supplyId}}">
+      <view class="line"><text class="bold grow">{{item.name}} {{item.spec||''}}</text><text class="{{item.state==='DONE'?'good':'tag'}}">{{item.stateText}} {{selected.supplyId===item.supplyId?'⌃':'›'}}</text></view>
+      <text class="muted">{{item.projectName}} · {{item.supplier||'未定供应商'}}</text>
+      <view class="line summary"><text>合格 {{item.receivedText}} / {{item.qty}} {{item.unit}}</text><text wx:if="{{item.due!=='—'}}">应付 ¥{{item.due}}</text></view>
+    </view>
+    <view wx:if="{{selected.supplyId===item.supplyId}}" class="detail">
+      <block wx:if="{{item.due!=='—'}}">
+        <text class="muted">单价 ¥{{item.price}} · 运费 ¥{{item.freight}}</text>
+        <view class="line"><text>净付 ¥{{item.paid}}</text><text class="bold">余额 ¥{{item.balance}}</text></view>
+      </block>
+      <text wx:if="{{item.basis}}" class="muted">依据 · {{item.basis}}</text>
+      <text wx:if="{{item.returned>0}}" class="alert">退料 {{item.returned}}{{item.unit}}，请核对结算与退款</text>
+      <text wx:if="{{item.pendingCents>0}}" class="alert">待关联 ¥{{item.pending}}</text>
+      <view class="buttons">
+        <button data-url="{{item.plan}}" bindtap="go">{{item.state==='PRICE'&&canWrite?'核对采购价':'材料原单'}} ›</button>
+        <button wx:if="{{item.canPay}}" data-url="{{item.payable}}" bindtap="go">登记付款 ›</button>
+        <button wx:if="{{item.canPay}}" bindtap="add">＋ 合并实付</button>
+      </view>
+      <text wx:if="{{historyLoading}}" class="muted">读取记录…</text>
+      <text wx:if="{{historyError}}" class="alert">{{historyError}}</text>
+      <view wx:for="{{entries}}" wx:key="id" class="entry">
+        <view class="line"><text>{{item.date}} · {{item.status}}</text><text>¥{{item.sum}}</text></view>
+        <text wx:if="{{item.txn}}" class="muted" selectable>流水 {{item.txn}}{{item.batch?' · 合并 ¥'+item.batch:''}}</text>
+        <text wx:if="{{item.refunded>0}}" class="muted">已退 ¥{{item.refund}}</text>
+        <button wx:if="{{canWrite}}" data-url="{{item.source}}" bindtap="go">付款原单 ›</button>
+      </view>
+      <view wx:for="{{checks}}" wx:key="revision" class="entry"><text class="muted">{{item.time}} · {{item.label}}</text><text>{{item.note}}</text></view>
+      <block wx:if="{{(item.canSubmit||item.canReview)&&!historyLoading&&!historyError}}">
+        <textarea auto-height maxlength="500" placeholder="核对依据或退回原因" value="{{note}}" data-key="note" bindinput="input" disabled="{{busy}}"/>
+        <button wx:if="{{item.canSubmit}}" class="primary" data-action="SUBMIT" bindtap="submit" disabled="{{busy}}">提交对账</button>
+        <view wx:else class="grid"><button data-action="RETURN" bindtap="submit" disabled="{{busy}}">退回</button><button class="primary" data-action="APPROVE" bindtap="submit" disabled="{{busy}}">复核通过</button></view>
+      </block>
+      <text wx:elif="{{item.state==='REVIEW'}}" class="muted">待其他财务负责人或老板复核</text>
+    </view>
+  </view>
+  <view class="empty" wx:if="{{loading}}">读取中…</view>
+  <button wx:elif="{{more}}" class="empty" bindtap="more">加载更多</button>
+  <view class="empty" wx:elif="{{!rows.length&&!error}}">暂无相关采购</view>
+</view>
