@@ -17,6 +17,8 @@ const VOUCHER_ACTIONS = ['prepare', 'start', 'node', 'site', 'node-correct', 'si
 function dateOf(v) {
   if (Array.isArray(v) && v.length >= 3) return v[0] + '-' + String(v[1]).padStart(2, '0') + '-' + String(v[2]).padStart(2, '0');
   if (typeof v === 'number' || /^\d+$/.test(v)) return /^\d{10}$|^\d{12,13}$/.test(v) ? timestampDate(v) : '';
+  // Explicitly zoned timestamps represent instants; unzoned business dates stay local.
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}.*(?:[Zz]|[+-]\d{2}:?\d{2})$/.test(v)) return timestampDate(v);
   return v == null ? null : String(v).slice(0, 10);
 }
 
