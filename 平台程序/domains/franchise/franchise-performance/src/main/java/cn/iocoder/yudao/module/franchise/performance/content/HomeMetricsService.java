@@ -281,8 +281,10 @@ public class HomeMetricsService {
           FROM receipts r LEFT JOIN contract_receipt_claims a ON a.company_id=r.company_id AND a.receipt_id=r.id
           LEFT JOIN fr_eng_project p ON p.id=COALESCE(a.engineering_project_id,r.project_id) AND p.company_id=r.company_id
           WHERE r.status='已登记' AND NOT r.deleted
-          UNION ALL SELECT m.id::text,COALESCE(q.stage,'付款'),COALESCE(q.recipient,'已核实付款'),m.pay_date,m.amount_cents,'payment',m.id::text,q.customer_id::text,m.project_id::text,'PAYMENT',(m.voucher_file_id IS NULL OR NULLIF(trim(m.transaction_no),'') IS NULL),0::bigint
-          FROM fr_fin_payment m LEFT JOIN fr_fin_payable q ON q.id=m.payable_id AND q.company_id=m.company_id WHERE m.company_id=(SELECT org FROM cfg) AND m.status='已核实' AND m.funding_type='COMPANY' AND NOT m.deleted
+          UNION ALL SELECT m.id::text,COALESCE(q.stage,'付款'),COALESCE(q.recipient,'已核实付款'),m.pay_date,m.amount_cents,'payment',m.id::text,q.customer_id::text,m.project_id::text,'PAYMENT',(m.voucher_file_id IS NULL OR NULLIF(trim(COALESCE(m.transaction_no,batch.transaction_no)),'') IS NULL),0::bigint
+          FROM fr_fin_payment m LEFT JOIN fr_fin_payable q ON q.id=m.payable_id AND q.company_id=m.company_id
+          LEFT JOIN fr_fin_purchase_allocation batch ON batch.company_id=m.company_id AND batch.payment_id=m.id
+          WHERE m.company_id=(SELECT org FROM cfg) AND m.status='已核实' AND m.funding_type='COMPANY' AND NOT m.deleted
           UNION ALL SELECT f.id::text,COALESCE(r.name,q.stage,'退款'),COALESCE(f.reason,'退款'),f.date,CASE WHEN f.refund_direction='client' THEN -f.amount_cents ELSE f.amount_cents END,'refund',f.id::text,COALESCE(a.customer_id,r.customer_id,q.customer_id,p.customer_id)::text,COALESCE(r.project_id,m.project_id)::text,CASE WHEN f.refund_direction='client' THEN 'REFUND' ELSE 'EXPENSE_REFUND' END,(f.voucher_file_id IS NULL OR NULLIF(trim(f.transaction_no),'') IS NULL),-COALESCE(fa.contract_cents,0)
           FROM valid_refunds f LEFT JOIN contract_refund_claims fa ON fa.company_id=f.company_id AND fa.refund_id=f.id
           LEFT JOIN contract_receipt_claims a ON a.company_id=f.company_id AND a.receipt_id=f.receipt_id
