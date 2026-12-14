@@ -510,7 +510,10 @@ test('已开工从真实 START 完成原单显示原文、办理人和精确凭�
   assert.equal(h.page.data.fields.length, 0);
   assert.ok(h.nodes().some(n => n.attrs?.['data-asset-id'] === '900719925474099995' && n.attrs?.bindtap === 'previewAsset'));
   delete d.timelineActors;
-  await h.open(); assert.match(h.page.data.p.actualStart.actor, /900719925474099991/);
+  await h.open(); assert.equal(h.page.data.p.actualStart.actor, '');
+  d.timelineActors = { 'eng-start': '经办人 900719925474099991' };
+  d.siteRecords.at(-1).author_name = '周师傅';
+  await h.open(); assert.equal(h.page.data.p.actualStart.actor, '周师傅');
   d.siteRecords.pop();
   await h.open();
   assert.equal(h.page.data.p.actualStart.date, '2026-11-25');
