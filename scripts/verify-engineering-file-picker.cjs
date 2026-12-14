@@ -145,3 +145,78 @@ test('质检复验照片失败有提示，取消保留前图，重选后按原�
     ['4',{qualityResolution:{receiptId:'6',note:'隔离复验',fileAssetId:'100'}}]
   ]);
 });
+
+// Site-record upload retries share this existing engineering file-picker suite.
+{
+  const test = require('node:test');
+  const assert = require('node:assert/strict');
+  const Site = require('../miniprogram/pages/build/record/site-record');
+
+  function setup() {
+    let gen = 1, failed = false, lost = false;
+    const uploads = [], receipts = [];
+    const http = { currentPostId: () => 1, sessionGeneration: () => gen, token: () => '' };
+    const form = { date: '2026-12-14', note: '基础检查',
+      files: Array.from({length: 9}, (_, i) => ({ path: 'photo-' + i })) };
+    const view = () => ({ view:'node', own:true, node:{id:'3'}, actions:[{action:'site'}],
+      form:{...form}, fileNames:{}, siteRecords:[] });
+    const page = { id:'2', __identity:'1:1', data:view(),
+      setData(values) { Object.assign(this.data, values); },
+      fail(message) { throw Error(message); },
+      async refreshOnline() { this.data = view(); Site.reconcile(this, this.data, {id:'2'}, http); } };
+    const api = {
+      async uploadVoucher(path) {
+        uploads.push(path);
+        if (!failed && path === 'photo-8') { failed = true; throw Error('timeout'); }
+        return path;
+      },
+      site: { async create(...args) {
+        receipts.push(args);
+        if (lost) { lost = false; throw Error('response lost'); }
+        return { records: [], createdId: '123' };
+      } }
+    };
+    return { uploads, receipts, page, http, api, form,
+      begin: () => Site.begin(page, http, api, page.data.form, page.data.node),
+      lose: () => { lost = true; },
+      nextSession: () => { gen++; page.__identity = '1:' + gen; page.__siteContext = ''; } };
+  }
+
+  test('partial retry transmits only the missing attachment and creates once in original order', async () => {
+    const f = setup();
+    await f.begin();
+    assert.equal(f.receipts.length, 0);
+    assert.equal(f.page.data.form.files.length, 9);
+    await f.begin();
+    const paths = f.form.files.map(row => row.path);
+    assert.deepEqual(f.uploads, [...paths, paths[8]]);
+    assert.equal(f.receipts.length, 1);
+    assert.deepEqual(f.receipts[0][3], paths);
+  });
+
+  test('changing a picture or the session prevents reuse of prior upload IDs', async () => {
+    for (const change of [
+      f => { f.page.data.form.files = [{path:'replacement'}, ...f.form.files.slice(1)]; },
+      f => f.nextSession()
+    ]) {
+      const f = setup();
+      await f.begin();
+      change(f);
+      await f.begin();
+      assert.equal(f.uploads.length, 18);
+      assert.equal(f.receipts.length, 1);
+    }
+  });
+
+  test('lost create reply retries the same body and key without more uploads', async () => {
+    const f = setup();
+    await f.begin();
+    f.lose();
+    await f.begin();
+    assert.equal(f.page.data.siteCanRetry, true);
+    await Site.retry(f.page, f.http, f.api);
+    assert.equal(f.uploads.length, 10);
+    assert.equal(f.receipts.length, 2);
+    assert.deepEqual(f.receipts[0], f.receipts[1]);
+  });
+}
