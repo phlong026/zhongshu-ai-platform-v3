@@ -710,18 +710,22 @@ public class EngProjectService {
         view.put("sourceType", project.getSourceType());
         view.put("sourceCommissionId", project.getSourceCommissionId());
         boolean customerHandover = project.getSourceCustomerHandoverId() != null;
-        var handover = commissionQuery==null || project.getSourceCommissionId()==null ? null
+        // DirectCustomerHandoverService 只允许门店老板及本项目工程人员查看已接收的直交原件。
+        // 财务可读项目收支，但不能因此读取客户业务资料（同一人切换到财务岗也不例外）。
+        boolean directReader = customerHandover && FranchiseRoles.atStore(post)
+                && (FranchiseRoles.isBoss(post) || own && FranchiseRoles.has(post, FranchiseRoles.ENGINEER));
+        var handover = customerHandover || commissionQuery==null || project.getSourceCommissionId()==null ? null
                 : commissionQuery.findHandoverContext(post.orgId(),project.getSourceCommissionId());
-        if (full && customerHandover && commissionQuery != null) {
+        if (directReader && commissionQuery != null && project.getCustomerId() != null) {
             handover = commissionQuery.findCustomerHandoverContext(post.orgId(), project.getCustomerId(),
                     project.getSourceCustomerHandoverId(), projectId);
         }
         boolean externalHandover=handover!=null && "EXTERNAL".equals(handover.mode());
-        view.put("sourceCustomerHandoverId", full ? project.getSourceCustomerHandoverId() : null);
+        view.put("sourceCustomerHandoverId", directReader ? project.getSourceCustomerHandoverId() : null);
         view.put("handoverMode", customerHandover ? "CUSTOMER_DIRECT" : handover==null?null:handover.mode());
         view.put("customerHandoverVersion", customerHandover && handover!=null ? handover.version() : null);
         view.put("externalHandoverVersion",externalHandover?handover.version():null);
-        boolean canReadPacket = full && handover != null && (externalHandover || customerHandover);
+        boolean canReadPacket = handover != null && (externalHandover && full || directReader);
         view.put("canReadHandover",canReadPacket);
         view.put("handoverPaymentPlan",full && handover!=null?handover.paymentPlan():null);
         view.put("parentProjectId", project.getParentProjectId());
@@ -770,12 +774,12 @@ public class EngProjectService {
         }).toList());
         // R2 P1-4：现场记录透出（批次#36 在线 site/site-correct 链数据源；corrections/file_asset_ids 原样 JSONB 文本）
         view.put("siteNodeOptional", true);
-        view.put("siteRecords", jdbcTemplate.queryForList(
-                "SELECT id, node_id, occurred_at, note, completion, author_user_id::text, "
+        var siteRecords = jdbcTemplate.queryForList(
+                "SELECT id, node_id, occurred_at, note, completion, author_user_id, "
                         + "file_asset_ids::text AS file_asset_ids, corrections::text AS corrections "
                         + "FROM fr_eng_site_record WHERE company_id = ? AND project_id = ? "
                         + "ORDER BY occurred_at DESC, id DESC",
-                post.orgId(), projectId));
+                post.orgId(), projectId);
         var actors = jdbcTemplate.queryForList("""
                 SELECT DISTINCT ON (command, COALESCE(payload::jsonb->>'nodeId','')) command,
                        payload::jsonb->>'nodeId' AS node, actor_user_id AS actor
@@ -784,14 +788,28 @@ public class EngProjectService {
                       'eng-node-start','eng-node-complete','eng-deliver','eng-settle','eng-archive')
                 ORDER BY command,COALESCE(payload::jsonb->>'nodeId',''),revision DESC
                 """,post.orgId(),AGGREGATE,projectId);
-        var actorIds=actors.stream().map(r->((Number)r.get("actor")).longValue()).distinct().toList();
+        // 现场记录与时间线共用一次批量查名，历史记录按实际作者展示，不用现任负责人代替。
+        var actorIds = new java.util.LinkedHashSet<Long>();
+        actors.forEach(r -> actorIds.add(((Number) r.get("actor")).longValue()));
+        for (var row : siteRecords) {
+            if (full && row.get("author_user_id") instanceof Number author) actorIds.add(author.longValue());
+        }
         var names=new java.util.HashMap<Long,String>();
-        if(!actorIds.isEmpty()) systemDirectory.usersByIds(actorIds).forEach(u->names.put(u.userId(),u.name()));
+        if (!actorIds.isEmpty()) systemDirectory.usersByIds(actorIds).forEach(user -> {
+            if (StrUtil.isNotBlank(user.name())) names.put(user.userId(), user.name());
+        });
+        for (var row : siteRecords) {
+            if (row.get("author_user_id") instanceof Number author) {
+                row.put("author_user_id", author.toString());
+                if (full) row.put("author_name", names.getOrDefault(author.longValue(), ""));
+            }
+        }
+        view.put("siteRecords", siteRecords);
         var timelineActors=new java.util.HashMap<String,String>();
         for(var r:actors) {
             long actor=((Number)r.get("actor")).longValue();
             String key=r.get("command")+(r.get("node")==null?"":":"+r.get("node"));
-            timelineActors.put(key,java.util.Objects.requireNonNullElse(names.get(actor),"经办人 "+actor));
+            timelineActors.put(key, names.getOrDefault(actor, "经办人未留存"));
         }
         view.put("timelineActors",timelineActors);
         if (closure != null) {
