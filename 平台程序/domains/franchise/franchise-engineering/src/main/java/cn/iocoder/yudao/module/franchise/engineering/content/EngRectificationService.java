@@ -17,12 +17,16 @@ import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngin
 
 @Service
 public class EngRectificationService {
-    public record Change(String action, Long issueId, Long nodeId, String title, String note, Long ownerUserId, LocalDate dueDate) {}
+    public record Change(String action, Long issueId, Long nodeId, String title, String note, Long ownerUserId, LocalDate dueDate, Long expectedEventId) {}
+    private record AssignedChange(String action, Long issueId, Long nodeId, String title, String note, Long ownerUserId, LocalDate dueDate) {}
     // Keys recorded by the first version hash these five fields in their original serialization order.
     private record LegacyChange(String action, Long issueId, Long nodeId, String title, String note) {}
 
     private static final String ISSUE = """
-            SELECT r.id::text,r.title,r.state,n.name node,r.owner_user_id::text AS "ownerUserId",r.due_date::text AS "dueDate",
+            SELECT r.id::text,r.title,r.state,n.name node,r.created_by::text AS "creatorId",
+                   (SELECT e.id::text FROM fr_eng_rectification_event e WHERE e.issue_id=r.id ORDER BY e.create_time DESC,e.id DESC LIMIT 1) AS "eventId",
+                   (SELECT e.actor_id::text FROM fr_eng_rectification_event e WHERE e.issue_id=r.id AND e.action='submit' ORDER BY e.create_time DESC,e.id DESC LIMIT 1) AS "submittedBy",
+                   r.owner_user_id::text AS "ownerUserId",r.due_date::text AS "dueDate",
                    (SELECT e.note FROM fr_eng_rectification_event e WHERE e.issue_id=r.id ORDER BY e.create_time DESC,e.id DESC LIMIT 1) note
             FROM fr_eng_rectification r LEFT JOIN fr_eng_plan_node n ON n.id=r.node_id AND n.company_id=r.company_id AND n.project_id=r.project_id
             WHERE r.company_id=? AND r.project_id=?
@@ -41,7 +45,10 @@ public class EngRectificationService {
 
     private void requireRead(PostSnapshot post,long project) {
         var current=projects.requireProject(post,project);
-        if (!Set.of("boss","owner").contains(post.roleCode())) EngGuard.requireOwner(current,post.userId());
+        if (!Set.of("boss","owner").contains(post.roleCode())) {
+            projects.requireCurrentEngineer(post);
+            EngGuard.requireOwner(current,post.userId());
+        }
     }
 
     public List<Map<String,Object>> list(PostSnapshot post,long project) {
@@ -54,6 +61,7 @@ public class EngRectificationService {
     public List<Map<String,String>> handlers(PostSnapshot post,long project) {
         var p=projects.requireProject(post,project);
         EngGuard.requireOwner(p,post.userId());
+        projects.requireCurrentEngineer(post);
         var ids=projects.activeParticipantIds(p);
         var names=new HashMap<Long,String>();
         if (!ids.isEmpty()) directory.usersByIds(ids).forEach(u->names.put(u.userId(),u.name()));
@@ -72,6 +80,7 @@ public class EngRectificationService {
             WHERE e.issue_id=? ORDER BY e.create_time,e.id
             """,issue);
         var row=matches.get(0);
+        permissions(post,projects.requireProject(post,project),row);
         var people=new ArrayList<>(history);
         people.add(row);
         addNames(people);
@@ -79,15 +88,35 @@ public class EngRectificationService {
         return row;
     }
 
+    private void permissions(PostSnapshot post,FrEngProjectDO project,Map<String,Object> row) {
+        boolean manager=project.getManagerUserId()==post.userId()
+                && Set.of("engineer","project-manager").contains(post.roleCode());
+        var active=projects.activeParticipantIds(project);
+        String me=Long.toString(post.userId());
+        boolean eligible=active.contains(post.userId()) && Set.of("engineer","project-manager").contains(post.roleCode());
+        String owner=(String)row.get("ownerUserId");
+        String reviewer=owner==null || !active.contains(Long.valueOf(owner)) ? null :
+                active.stream().map(String::valueOf).filter(id->!id.equals(owner)).findFirst().orElse(null);
+        boolean review="REVIEW".equals(row.get("state"));
+        // Older versions could reassign an issue in review. A mismatched submission must be routed again.
+        boolean valid=reviewer!=null && (!review || java.util.Objects.equals(owner,row.get("submittedBy")));
+        row.put("reviewerId",valid && !"CLOSED".equals(row.get("state"))?reviewer:null);
+        row.put("canAssign",manager && ("OPEN".equals(row.get("state")) || (review && !valid)));
+        row.put("canSubmit",eligible && "OPEN".equals(row.get("state")) && me.equals(owner) && valid);
+        row.put("canReview",eligible && review && valid && me.equals(reviewer));
+    }
+
     private void addNames(List<Map<String,Object>> rows) {
         var ids=new LinkedHashSet<Long>();
-        for (var row:rows) for (String field:List.of("ownerUserId","actorUserId")) {
+        for (var row:rows) for (String field:List.of("ownerUserId","actorUserId","creatorId","reviewerId")) {
             if (row.get(field)!=null) ids.add(Long.valueOf(row.get(field).toString()));
         }
         if (ids.isEmpty()) return;
         var names=new HashMap<String,String>();
         directory.usersByIds(new ArrayList<>(ids)).forEach(user->names.put(Long.toString(user.userId()),user.name()));
         for (var row:rows) {
+            if (row.containsKey("creatorId")) row.put("creatorName",names.get(row.get("creatorId")));
+            if (row.containsKey("reviewerId")) row.put("reviewerName",names.get(row.get("reviewerId")));
             row.put("ownerName",names.get(row.get("ownerUserId")));
             if (row.containsKey("actorUserId")) row.put("actorName",names.get(row.get("actorUserId")));
         }
@@ -99,10 +128,12 @@ public class EngRectificationService {
         jdbc.queryForList("SELECT id FROM fr_eng_project WHERE id=? AND company_id=? FOR UPDATE",project,post.orgId());
         var current=projects.requireProject(post,project);
         EngGuard.requireOwner(current,post.userId());
+        projects.requireCurrentEngineer(post);
         var input=new LinkedHashMap<String,Object>();
         input.put("project",project);
-        input.put("change",cmd.ownerUserId()==null && cmd.dueDate()==null
-                ? new LegacyChange(cmd.action(),cmd.issueId(),cmd.nodeId(),cmd.title(),cmd.note()) : cmd);
+        input.put("change",cmd.expectedEventId()!=null?cmd:cmd.ownerUserId()==null && cmd.dueDate()==null
+                ? new LegacyChange(cmd.action(),cmd.issueId(),cmd.nodeId(),cmd.title(),cmd.note())
+                : new AssignedChange(cmd.action(),cmd.issueId(),cmd.nodeId(),cmd.title(),cmd.note(),cmd.ownerUserId(),cmd.dueDate()));
         var replay=commands.replayed(post,key,input);
         if (replay.isPresent()) return replay.get().getAggregateId();
 
@@ -111,6 +142,8 @@ public class EngRectificationService {
         long id;
         if ("create".equals(cmd.action())) {
             projects.requireOwned(post,project,"node");
+            if(current.getManagerUserId()!=post.userId() && cmd.ownerUserId()!=null && cmd.ownerUserId()!=post.userId())
+                throw exception(ENGINEERING_INPUT_INVALID,"请由项目负责人指派其他人");
             // Installed clients send neither field. Keep the original issue as unassigned until it is routed.
             if (cmd.ownerUserId()!=null || cmd.dueDate()!=null) requireAssignment(current,cmd);
             if (cmd.title()==null||cmd.title().isBlank()||cmd.title().length()>160) throw exception(ENGINEERING_INPUT_INVALID,"请填写整改事项");
@@ -124,11 +157,18 @@ public class EngRectificationService {
         } else {
             if (cmd.issueId()==null) throw exception(ENGINEERING_INPUT_INVALID,"请选择原整改单");
             id=cmd.issueId();
+            var matches=jdbc.queryForList(ISSUE+" AND r.id=? FOR UPDATE OF r",post.orgId(),project,id);
+            if(matches.isEmpty())throw exception(ENGINEERING_INPUT_INVALID,"未找到本项目整改单");
+            var row=matches.get(0);
+            permissions(post,current,row);
+            if(cmd.expectedEventId()!=null && !cmd.expectedEventId().toString().equals(row.get("eventId")))
+                throw exception(ENGINEERING_INPUT_INVALID,"整改记录已变化，请刷新");
             int changed;
             if ("assign".equals(cmd.action())) {
+                if(!Boolean.TRUE.equals(row.get("canAssign")))throw exception(ENGINEERING_INPUT_INVALID,"状态已变化或无分派权限");
                 requireAssignment(current,cmd);
                 changed=jdbc.update("""
-                    UPDATE fr_eng_rectification SET owner_user_id=?,due_date=?
+                    UPDATE fr_eng_rectification SET owner_user_id=?,due_date=?,state='OPEN'
                     WHERE company_id=? AND project_id=? AND id=? AND state IN ('OPEN','REVIEW')
                     """,cmd.ownerUserId(),cmd.dueDate(),post.orgId(),project,id);
             } else {
@@ -140,6 +180,13 @@ public class EngRectificationService {
                     case "return" -> {from="REVIEW";next="OPEN";}
                     default -> throw exception(ENGINEERING_INPUT_INVALID,"无效整改操作");
                 }
+                if("submit".equals(cmd.action())) {
+                    if(!Boolean.TRUE.equals(row.get("canSubmit")))throw exception(ENGINEERING_INPUT_INVALID,"仅整改责任人可提验，请先指定另一名在岗工程人员");
+                } else if(!Boolean.TRUE.equals(row.get("canReview")) || cmd.expectedEventId()==null) {
+                    throw exception(ENGINEERING_INPUT_INVALID,"请由另一名指定验收人打开最新提验记录复验");
+                }
+                projects.requireActiveParticipant(current,Long.parseLong((String)row.get("reviewerId")));
+                projects.requireActiveParticipant(current,Long.parseLong((String)row.get("ownerUserId")));
                 changed=jdbc.update("UPDATE fr_eng_rectification SET state=? WHERE company_id=? AND project_id=? AND id=? AND state=?",
                         next,post.orgId(),project,id,from);
             }

@@ -464,6 +464,28 @@ class CrmIntegrationTest extends FranchisePgIntegrationTest {
     // ===================== 责任转交 =====================
 
     @Test
+    void sameUserChangingPostsCannotInheritSalesOrTeamManagement() {
+        long id=capture(salesA1,phone()).customerId();
+        var customer=as(salesA1,()->customers.get(salesA1,id).customer());
+        for(String role:List.of("finance-lead","finance","engineer","project-manager")) {
+            var other=new PostSnapshot(engineer.postId(),salesA1.userId(),salesA1.orgId(),"store",role,salesA1.teamId(),true,java.util.Set.of(salesA1.teamId()));
+            assertThat(CustomerAccess.canWrite(other,customer)).isFalse();
+            assertThat(CustomerAccess.canAutoLink(other,customer)).isFalse();
+            assertThat(CustomerAccess.canTransfer(other,customer)).isFalse();
+            assertThat(CustomerAccess.canLinkTo(other,customer)).isFalse();
+            assertThat(leads.listPending(other)).isEmpty();
+        }
+        assertThat(CustomerAccess.canWrite(salesA1,customer)).isTrue();
+        assertThat(CustomerAccess.canTransfer(leadA,customer)).isTrue();
+        assertThat(CustomerAccess.canTransfer(salesA1,customer)).isFalse();
+        var options=as(leadA,()->customers.transferOptions(leadA,id));
+        assertThat(options).noneMatch(x->x.containsKey("mobile") || x.get("userId").equals(Long.toString(salesB.userId())));
+        assertThat(options).anyMatch(x->Boolean.TRUE.equals(x.get("currentOwner"))&&x.get("userId").equals(Long.toString(salesA1.userId())));
+        assertThat(options).anyMatch(x->Boolean.FALSE.equals(x.get("currentOwner"))&&x.get("userId").equals(Long.toString(salesA2.userId())));
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->as(salesA1,()->customers.transferOptions(salesA1,id))).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
     void transferMovesOwnershipWithinTheManagersTeams() {
         long id = capture(salesA1, phone()).customerId();
 

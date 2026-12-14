@@ -14,13 +14,18 @@ public final class EngineeringRectificationAssignments {
     /** Join after the business row r and its project p. Personal work can only be routed to an active participant. */
     public static final String ROUTING = """
         CROSS JOIN LATERAL (
-          SELECT bool_or(s.user_id=r.owner_user_id) AS owner_active,bool_or(s.user_id=p.manager_user_id) AS manager_active
+          SELECT bool_or(s.user_id=r.owner_user_id) AS owner_active,
+                 bool_or(s.user_id=p.manager_user_id) AS manager_active,
+                 max(s.user_id) FILTER (WHERE s.user_id<>r.owner_user_id) AS reviewer
         """+ACTIVE_POSTS+"""
           AND s.org_id=r.company_id AND s.user_id IN (p.manager_user_id,p.assigned_engineer_user_id)
         ) assigned
         CROSS JOIN LATERAL (
-          SELECT CASE WHEN assigned.owner_active THEN r.owner_user_id WHEN assigned.manager_active THEN p.manager_user_id END AS handler,
-                 CASE WHEN assigned.owner_active THEN 'ASSIGNED' WHEN NOT coalesce(assigned.manager_active,false) THEN 'ORG_UNASSIGNED'
+          SELECT CASE WHEN r.state='REVIEW' AND assigned.owner_active AND assigned.reviewer IS NOT NULL THEN assigned.reviewer
+                      WHEN r.state<>'REVIEW' AND assigned.owner_active THEN r.owner_user_id
+                      WHEN assigned.manager_active THEN p.manager_user_id END AS handler,
+                 CASE WHEN assigned.owner_active AND (r.state<>'REVIEW' OR assigned.reviewer IS NOT NULL) THEN 'ASSIGNED'
+                      WHEN NOT coalesce(assigned.manager_active,false) THEN 'ORG_UNASSIGNED'
                       WHEN r.owner_user_id IS NULL THEN 'UNASSIGNED' ELSE 'REASSIGN' END AS state
         ) routing
         """;

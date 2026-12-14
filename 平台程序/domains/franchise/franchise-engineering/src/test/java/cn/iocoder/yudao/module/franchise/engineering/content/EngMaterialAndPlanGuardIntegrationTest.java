@@ -2,6 +2,8 @@ package cn.iocoder.yudao.module.franchise.engineering.content;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.franchise.finance.FinCostAllocationService;
+import cn.iocoder.yudao.module.franchise.finance.PurchaseCheckService;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.finance.FinProjectLedgerService;
 import cn.iocoder.yudao.module.franchise.finance.BusinessDateGuard;
 import cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService;
@@ -39,7 +41,7 @@ import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertE
  * 3. 工程凭据资产域侧校验：假 ID/跨组织/未 ACCEPTED 拒绝（validateReference），类型不符拒绝（assetTypeOf）。
  */
 @Import({EngProjectService.class, EngMaterialService.class, EngPlanService.class, EngCollectionService.class,
-        FinCostAllocationService.class,
+        FinCostAllocationService.class,PurchaseCheckService.class,
         EngClosureService.class, EngSiteRecordService.class,
         EngExpenseService.class, EngFollowupService.class,
         cn.iocoder.yudao.module.franchise.finance.FinPaymentService.class,
@@ -2892,6 +2894,78 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         jdbc.update("INSERT INTO fr_eng_plan_node (id, company_id, project_id, node_index, name, status, create_time) "
                 + "VALUES (?, ?, ?, 1, '主体施工', 'PENDING', now())", id, store.orgId(), projectId);
         return id;
+    }
+
+    @Resource private PurchaseCheckService checks;
+
+    private void financeActor(PostSnapshot post) {
+        currentPost.use(post);
+        TenantContextHolder.setTenantId(91L);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+            new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                new cn.iocoder.yudao.framework.security.core.LoginUser().setId(post.userId()).setUserType(2).setTenantId(91L),null,List.of()));
+        jdbc.execute("CREATE TABLE IF NOT EXISTS system_users(id bigint primary key,tenant_id bigint,username varchar(64),nickname varchar(64),password varchar(100),mobile varchar(32),status int default 0,deleted int2 default 0)");
+        jdbc.update("INSERT INTO system_dept(id,name,tenant_id,status,deleted) VALUES(?,'采购测试',91,0,0) ON CONFLICT(id) DO UPDATE SET tenant_id=91,status=0,deleted=0",post.orgId());
+        jdbc.update("INSERT INTO system_users(id,tenant_id,username,nickname,password,status,deleted) VALUES(?,91,?,'核对','unused',0,0) ON CONFLICT(id) DO UPDATE SET tenant_id=91,status=0,deleted=0",post.userId(),"purchase-"+post.userId());
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String,Object> purchaseLine(PostSnapshot post,long id) {
+        var rows=(List<Map<String,Object>>)checks.list(post,"","ALL",1).get("rows");
+        return rows.stream().filter(m->m.get("supplyId").equals(Long.toString(id))).findFirst().orElseThrow();
+    }
+
+    @Test void procurementChecksUseOriginalSupplyAndInvalidateOnCashOrQuantityChange() {
+        long other=IDS.incrementAndGet(),otherSupply=IDS.incrementAndGet();
+        jdbc.update("""
+            INSERT INTO fr_eng_material(id,company_id,project_id,material_plan_id,node_id,name,unit,quantity,status,create_time)
+            SELECT ?,company_id,project_id,material_plan_id,node_id,'水泥','吨',10,'SUBMITTED',now() FROM fr_eng_material WHERE id=?
+            """,other,materialId);
+        jdbc.update("INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,quantity,payer) VALUES(?,?,?,?,10,'STORE')",
+                otherSupply,store.orgId(),projectId,other);
+        var lead=fixture.post(store.orgId(),"finance-lead",null);
+        try {
+            financeActor(ledgerFinance);
+            assertThat(purchaseLine(ledgerFinance,supplyId)).containsEntry("state","PRICE");
+            for(long supply:List.of(supplyId,otherSupply)){
+                as(ledgerFinance,()->materialsService.terms(ledgerFinance,supply,
+                    new EngMaterialService.TermsCommand("供货商",BigDecimal.TEN,BigDecimal.ZERO,null,null,"合同"),idem()));
+                long photo=insertAsset("ENG_SITE_PHOTO",true,store.orgId());
+                as(engineer,()->materialsService.arrival(engineer,supply,new EngMaterialService.ArrivalCommand(
+                    null,BigDecimal.TEN,BigDecimal.TEN,"OK","arrival-"+supply,photo,LocalDate.now(),null,null),idem()));
+            }
+            financeActor(ledgerFinance);
+            var first=purchaseLine(ledgerFinance,supplyId);
+            var second=purchaseLine(ledgerFinance,otherSupply);
+            assertThat(first).containsEntry("state","OPEN").containsEntry("balanceCents","10000");
+            var parts=List.of(new PurchaseCheckService.Allocation(supplyId,first.get("snapshot").toString(),10000),
+                              new PurchaseCheckService.Allocation(otherSupply,second.get("snapshot").toString(),2000));
+            var bad=new PurchaseCheckService.Transfer("公司户","test-"+supplyId,LocalDate.now(),12001,parts);
+            assertThatThrownBy(()->checks.allocate(ledgerFinance,bad,idem())).hasMessageContaining("合计");
+            var cmd=new PurchaseCheckService.Transfer("公司户","test-"+supplyId,LocalDate.now(),12000,parts);
+            String key=idem();
+            var posted=checks.allocate(ledgerFinance,cmd,key);
+            assertThat(checks.allocate(ledgerFinance,cmd,key)).isEqualTo(posted);
+            assertThat(purchaseLine(ledgerFinance,otherSupply)).containsEntry("balanceCents","8000");
+            var matched=purchaseLine(ledgerFinance,supplyId);
+            assertThat(matched).containsEntry("state","MATCH").containsEntry("balanceCents","0");
+            var snapshot=matched.get("snapshot").toString();
+            checks.check(ledgerFinance,supplyId,new PurchaseCheckService.Check(snapshot,0,"SUBMIT","核对凭证"));
+            var approve=new PurchaseCheckService.Check(snapshot,1,"APPROVE","核对通过");
+            assertThatThrownBy(()->checks.check(ledgerFinance,supplyId,approve)).hasMessageContaining("复核");
+            financeActor(lead);
+            checks.check(lead,supplyId,approve);
+            assertThat(purchaseLine(lead,supplyId)).containsEntry("state","DONE");
+            assertThat((List<?>)checks.history(lead,supplyId).get("entries")).hasSize(1);
+            jdbc.update("UPDATE fr_eng_supply_receipt SET actual_quantity=8 WHERE supply_id=?",supplyId);
+            assertThat(purchaseLine(lead,supplyId)).containsEntry("result","待收齐").containsEntry("state","OPEN");
+            assertThatThrownBy(()->checks.check(lead,supplyId,approve)).hasMessageContaining("变化");
+            financeActor(engineer);
+            assertThatThrownBy(()->checks.list(engineer,"","ALL",1)).isInstanceOf(ServiceException.class);
+        } finally {
+            currentPost.clear();TenantContextHolder.clear();
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
     }
 
     private long insertMaterial() {

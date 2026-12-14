@@ -51,8 +51,52 @@ class FinPayrollIntegrationTest extends FranchisePgIntegrationTest {
     }
     @AfterEach void clearActor(){TenantContextHolder.clear();org.springframework.security.core.context.SecurityContextHolder.clearContext();}
 
+    @Test void scorecardsHaveSixRolesAndUseEffectiveWeightsWithoutRoundingTwice() {
+        assertThat(PayrollIncentives.SCHEMES).hasSize(6);
+        for(var scheme:PayrollIncentives.SCHEMES) {
+            assertThat(scheme.metrics().stream().mapToInt(PayrollIncentives.Metric::weight).sum()).isEqualTo(100);
+            var input=new PayrollIncentives.Input(PayrollIncentives.VERSION,scheme.role(),120000L,Arrays.asList(90,null,90,90),0L);
+            assertThat(PayrollIncentives.calculate(scheme.family(),input)).containsEntry("awardCents","108000");
+        }
+        assertThatThrownBy(()->PayrollIncentives.calculate("FINANCE",new PayrollIncentives.Input(PayrollIncentives.VERSION,
+                "finance",5L,List.of(101,0,0,0),0L))).hasMessageContaining("100");
+    }
+
+    @Test void salaryReviewFollowsTheExactSnapshotAndCannotBeSelfApproved() {
+        var lead=fixture.post(finance.orgId(),"finance-lead",null); directory(lead);
+        var boss=fixture.post(finance.orgId(),"boss",null);directory(boss);
+        actor(lead);
+        var input=new PayrollIncentives.Input(PayrollIncentives.VERSION,"finance",120000L,List.of(90,90,90,90),8000L);
+        var cmd=new FinPayrollService.RecordCommand(finance.userId(),"FINANCE","2026-11",0,null,500000,0,List.of(),"考核依据",true,input);
+        var row=service.saveRecord(lead,"month",cmd);
+        assertThat(facts(row)).containsEntry("totalCents","600000").containsEntry("grossCents","608000");
+        var pending=service.records(lead,"2026-11","FINANCE",1,20);
+        assertThat(((Map<?,?>)((List<?>)pending.get("list")).get(0)).get("reviewStatus")).isEqualTo("PENDING");
+        long payroll=id(row);
+        var approve=new FinPayrollService.Review(true,"已核实");
+        assertThatThrownBy(()->service.review(lead,payroll,approve)).hasMessageContaining("制表");
+        assertThatThrownBy(()->service.registerPayment(lead,payroll,"too-early",payout(0,100,null))).hasMessageContaining("复核");
+        actor(boss);
+        assertThat(service.get(boss,payroll)).containsEntry("canReview",true);
+        assertThat(service.review(boss,payroll,approve)).containsEntry("status","APPROVED");
+        assertThat(service.review(boss,payroll,approve)).containsEntry("status","APPROVED");
+        actor(lead);
+        var approved=service.records(lead,"2026-11","FINANCE",1,20);
+        assertThat(((Map<?,?>)((List<?>)approved.get("list")).get(0)).get("reviewStatus")).isEqualTo("APPROVED");
+        assertThat(approved.get("revision")).isNotEqualTo(pending.get("revision"));
+        assertThatThrownBy(()->service.registerPayment(lead,payroll,"too-much",payout(0,600001,null))).hasMessageContaining("超过");
+        service.registerPayment(lead,payroll,"once",payout(0,200000,null));
+        assertThat(((Map<?,?>)service.get(lead,payroll).get("settlement")).get("unpaidCents")).isEqualTo("400000");
+        var corrected=new FinPayrollService.RecordCommand(finance.userId(),"FINANCE","2026-11",1,null,500000,0,List.of(),"核对更正",true,input);
+        long next=id(service.saveRecord(lead,"next",corrected));
+        assertThatThrownBy(()->service.registerPayment(lead,next,"blocked",payout(1,100,null))).hasMessageContaining("复核");
+        actor(boss);
+        assertThat(service.review(boss,next,new FinPayrollService.Review(false,"请补依据"))).containsEntry("status","RETURNED");
+        assertThatThrownBy(()->service.review(boss,next,approve)).hasMessageContaining("变化");
+    }
+
     @Test void unconfiguredRulesAreExplicitAndManualRecordsDoNotCreatePayablesOrCash() {
-        var context=service.context(finance,"2026-11");assertThat(context).containsEntry("manualOnly",true).containsEntry("canWrite",true);
+        var context=service.context(finance,"2026-11");assertThat(context).containsEntry("manualOnly",false).containsEntry("canWrite",true);
         assertThat((List<?>)context.get("rules")).allSatisfy(r->assertThat(((Map<?,?>)r).get("status")).isEqualTo("UNCONFIGURED"));
         var result=service.saveRecord(finance,"manual",record(sales,"BUSINESS",0,null,300000,0,List.of()));
         var facts=facts(result);assertThat(facts).containsEntry("totalCents","300000").containsEntry("ruleStatus","UNCONFIGURED")

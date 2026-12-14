@@ -24,14 +24,14 @@ public final class CustomerAccess {
      * 小程序 authority-v2.js context() 中未配置团队的负责人默认管理整条线。
      */
     public static boolean teamAccess(PostSnapshot post, Long teamId) {
-        if (!post.lead()) {
+        if (!atStore(post) || !SALES_LEAD.equals(post.roleCode()) || !post.lead()) {
             return false;
         }
         return post.teamId() == null || teamId != null && post.managedTeamIds().contains(teamId);
     }
 
     public static boolean sameTeam(PostSnapshot post, Long teamId) {
-        return Objects.equals(post.teamId(), teamId);
+        return teamId!=null && Objects.equals(post.teamId(), teamId);
     }
 
     public static boolean isOwner(PostSnapshot post, CustomerDO customer) {
@@ -43,7 +43,7 @@ public final class CustomerAccess {
     }
 
     public static boolean canRead(PostSnapshot post, CustomerDO customer) {
-        if (!sameOrg(post, customer.getCompanyId())) {
+        if (!atStore(post) || !sameOrg(post, customer.getCompanyId())) {
             return false;
         }
         if (isBoss(post)) {
@@ -63,33 +63,42 @@ public final class CustomerAccess {
 
     /** 登记客资时能否直接关联这位同手机号原客户（growth.js findStoreCustomer） */
     public static boolean canAutoLink(PostSnapshot post, CustomerDO customer) {
-        return sameOrg(post, customer.getCompanyId()) && (isBoss(post) || isOwner(post, customer)
-                || sameTeam(post, customer.getTeamId()) || teamAccess(post, customer.getTeamId()));
+        return atStore(post) && sameOrg(post, customer.getCompanyId()) && (isBoss(post) ||
+                has(post, SALES) && (isOwner(post, customer) || sameTeam(post, customer.getTeamId())
+                    || teamAccess(post, customer.getTeamId())));
     }
 
     /** 待关联客资由老板或管理该团队的业务负责人处理（growth.js manages） */
     public static boolean canHandleLead(PostSnapshot post, LeadDO lead) {
-        return sameOrg(post, lead.getCompanyId())
+        return atStore(post) && sameOrg(post, lead.getCompanyId())
                 && (isBoss(post) || SALES_LEAD.equals(post.roleCode()) && teamAccess(post, lead.getTeamId()));
     }
 
     /** 关联时原客户也须在处理人管理范围内（growth.js existingCustomer） */
     public static boolean canLinkTo(PostSnapshot post, CustomerDO customer) {
-        return sameOrg(post, customer.getCompanyId()) && (isBoss(post) || teamAccess(post, customer.getTeamId()));
+        return atStore(post) && sameOrg(post, customer.getCompanyId()) && (isBoss(post) || teamAccess(post, customer.getTeamId()));
     }
 
     public static boolean canTransfer(PostSnapshot post, CustomerDO customer) {
-        return sameOrg(post, customer.getCompanyId())
+        return atStore(post) && sameOrg(post, customer.getCompanyId())
                 && (isBoss(post) || SALES_LEAD.equals(post.roleCode()) && teamAccess(post, customer.getTeamId()));
     }
 
     /** 列表的可见范围，写成 SQL 条件以保证分页正确；与 canRead 一致 */
     public static Consumer<LambdaQueryWrapperX<CustomerDO>> visibleTo(PostSnapshot post) {
         return query -> {
+            if (!atStore(post)) {
+                query.apply("1 = 0");
+                return;
+            }
             if (isBoss(post)) {
                 return;
             }
             if (SALES_LEAD.equals(post.roleCode())) {
+                if (!post.lead() || post.teamId()!=null && post.managedTeamIds().isEmpty()) {
+                    query.eq(CustomerDO::getOwnerUserId, post.userId());
+                    return;
+                }
                 if (post.teamId() == null) {
                     return;
                 }
