@@ -249,7 +249,7 @@ public class FinPaymentService {
                     SELECT id,status,project_id FROM fr_eng_supply
                     WHERE company_id=? AND payable_id=? FOR UPDATE
                     """, post.orgId(), source.getId());
-            if (supplies.isEmpty()
+            if (supplies.size()!=1
                     || !java.util.Objects.equals(((Number) supplies.get(0).get("project_id")).longValue(), source.getProjectId())) {
                 throw exception(FIN_SOURCE_FORBIDDEN);
             }

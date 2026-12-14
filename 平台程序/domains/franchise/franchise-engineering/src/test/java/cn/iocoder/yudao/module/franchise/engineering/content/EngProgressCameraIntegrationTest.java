@@ -56,6 +56,8 @@ class EngProgressCameraIntegrationTest extends FranchisePgIntegrationTest {
         var body = new LinkedHashMap<String,Object>();
         body.put("action",action); body.put("issueId",id); body.put("note",note);
         if ("create".equals(action)) body.put("title","二层钢筋整改");
+        if (id!=null && ("return".equals(action)||"pass".equals(action)))
+            body.put("expectedEventId",issueDetail(engineer,id).get("eventId"));
         if (owner!=null) body.put("ownerUserId",owner.toString());
         if (due!=null) body.put("dueDate",due.toString());
         return cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObject(
@@ -86,6 +88,47 @@ class EngProgressCameraIntegrationTest extends FranchisePgIntegrationTest {
                 null,2,engineer.userId(),"V1","",List.of(),signed[1],"V1")).hasMessageContaining("已关联其他工程");
         assertThatThrownBy(()->projects.receiveFromHandoverSource(engineer,true,source,signed[0]+1,"另一客户","武汉","",
                 null,2,engineer.userId(),"V1","",files,signed[1],"V1")).hasMessageContaining("与有效的已签正式施工合同不匹配");
+    }
+
+    @Test void actualMemberBindingAndSecondPersonReviewAreRequired() {
+        var teammate=fixture.post(engineer.orgId(),"project-manager",engineer.teamId());
+        long id=issues.change(engineer,projectId,issue("create",null,engineer.userId(),today,"墙面"),key());
+        var submit=issue("submit",id,null,null,"已修正");
+        assertThatThrownBy(()->issues.change(engineer,projectId,submit,key())).hasMessageContaining("另一名");
+        var link=key();
+        projects.assignFieldEngineer(engineer,projectId,teammate.userId(),engineer.userId(),link);
+        projects.assignFieldEngineer(engineer,projectId,teammate.userId(),engineer.userId(),link);
+        assertThatThrownBy(()->issues.change(teammate,projectId,submit,key())).hasMessageContaining("责任人");
+        assertThatThrownBy(()->issues.change(teammate,projectId,issue("assign",id,teammate.userId(),today,"越权"),key())).hasMessageContaining("权限");
+        issues.change(engineer,projectId,submit,key());
+        assertThat(todos.list(teammate)).anyMatch(t->t.key().equals("fr-eng:rectification:"+id));
+        assertThat(todos.list(engineer)).noneMatch(t->t.key().equals("fr-eng:rectification:"+id));
+        var pass=issue("pass",id,null,null,"通过");
+        assertThatThrownBy(()->issues.change(engineer,projectId,pass,key())).hasMessageContaining("验收人");
+        assertThatThrownBy(()->issues.change(engineer,projectId,issue("return",id,null,null,"自己退回"),key())).hasMessageContaining("验收人");
+        issues.change(teammate,projectId,issue("return",id,null,null,"需重修"),key());
+        issues.change(engineer,projectId,submit,key());
+        assertThatThrownBy(()->issues.change(teammate,projectId,pass,key())).hasMessageContaining("变化");
+        var latest=issue("pass",id,null,null,"已验证");
+        issues.change(teammate,projectId,latest,key());
+        assertThat(issueDetail(teammate,id)).containsEntry("state","CLOSED");
+    }
+
+    @Test void legacyReassignmentAfterSubmissionNeedsTheManagersReassignmentQueue() {
+        var other=fixture.post(engineer.orgId(),"engineer",engineer.teamId());
+        jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=? WHERE id=?",other.userId(),projectId);
+        long id=issues.change(engineer,projectId,issue("create",null,other.userId(),today,"现场复验"),key());
+        issues.change(other,projectId,issue("submit",id,null,null,"已提验"),key());
+        // Old data allowed a change of owner without reopening the submission.
+        jdbc.update("UPDATE fr_eng_rectification SET owner_user_id=? WHERE id=?",engineer.userId(),id);
+        assertThat(issueDetail(engineer,id)).containsEntry("canAssign",true);
+        assertThat(issueDetail(other,id)).containsEntry("canReview",false);
+        assertThat(todos.list(engineer)).anyMatch(t->t.key().equals("fr-eng:rectification:"+id)&&t.status().contains("重新分派"));
+        assertThat(todos.list(other)).noneMatch(t->t.key().equals("fr-eng:rectification:"+id));
+        issues.change(engineer,projectId,issue("assign",id,engineer.userId(),today,"核对换人"),key());
+        issues.change(engineer,projectId,issue("submit",id,null,null,"重新提验"),key());
+        assertThat(todos.list(other)).anyMatch(t->t.key().equals("fr-eng:rectification:"+id));
+        assertThat(issueDetail(other,id)).containsEntry("canReview",true);
     }
 
     @Test void rectificationAssignmentAndHistoryDriveTheRealEngineeringTodo() {
