@@ -567,12 +567,6 @@ Page({
       financeRole:O.has(apiRole,'finance')&&granted('collect')&&(view!=='collection'||(!archived&&!routeReadOnly&&apiPost.orgType==='store')),
       termsRole:!routeReadOnly&&!archived&&granted('terms')&&apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||['boss','owner'].includes(apiRole)),
       expenses:expenses||undefined,expenseMode:this.data.expenseMode||'register'}); // 856 write 口径（后端另校验负责人本人）+collect 岗（批次#36）
-    const preparedAt=String(bundle.detail.preparedAt);
-    if((view==='project'||view==='closure')&&/^\d{10}(?:\d{3})?$/.test(preparedAt)){
-      const preparedEvent=data.events.find(row=>row.id==='prepare');
-      const milliseconds=Number(preparedAt)*(preparedAt.length===10?1000:1);
-      preparedEvent.time=localDate(milliseconds);
-    }
     if(Array.isArray(expenses)&&!expenseId){
       const active=expenses.filter(row=>row.status==='REGISTERED');
       const money=require('../../../utils/money').money;
@@ -605,7 +599,11 @@ Page({
     this.__externalProject=['EXTERNAL','CUSTOMER_DIRECT'].includes(bundle.detail?.handoverMode);
     let accepted;
     try {
-      if(this.__externalProject){accepted=await EH.bind(bundle.detail,data,alive);if(!alive())return;}
+      // 仅资料和开工页面需要移交原件。账目等独立视图既不请求也不保留移交附件。
+      if(this.__externalProject && !['documents','prepare','start'].includes(view)){
+        data.docs=[];data.p.documents=[];data.externalHandoverUrl='';data.externalHandoverVersion=0;
+      }
+      else if(this.__externalProject){accepted=await EH.bind(bundle.detail,data,alive);if(!alive())return;}
       else{data.externalHandoverUrl='';data.externalHandoverVersion=0;}
       if(view==='documents'){
         data.materialsView=await require('./documents').build(bundle.detail,data,accepted,apiPost,id);
@@ -652,7 +650,7 @@ Page({
     data.nodeGateBlockers=[];
     if(view==='closure'){
       Closeout.apply(data,bundle.detail,this.data,reset,require('../../../utils/account').localDate(),bundle.settle);
-      data.closureLedger=ledgerRole;
+      data.closureLedger=!!data.projectLedgerUrl;
     }
     if(view==='materials'){
        const {city,area,floors}=data.p;

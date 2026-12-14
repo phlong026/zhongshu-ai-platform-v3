@@ -13,16 +13,23 @@ const epochMsOf = require('./epoch-ms').epochMsOf;
  */
 const VOUCHER_ACTIONS = ['prepare', 'start', 'node', 'site', 'node-correct', 'site-correct', 'collect', 'arrival', 'deliver', 'settle', 'material-terms'];
 
-/** LocalDate 双形状归一：'2026-11-20' | [2026,11,20] → '2026-11-20'（null 透传） */
+/** 业务日期保留原年月日，JDBC 和归档事件的时间戳按北京时间取日。 */
 function dateOf(v) {
   if (Array.isArray(v) && v.length >= 3) return v[0] + '-' + String(v[1]).padStart(2, '0') + '-' + String(v[2]).padStart(2, '0');
+  if (typeof v === 'number' || /^\d+$/.test(v)) return /^\d{10}$|^\d{12,13}$/.test(v) ? timestampDate(v) : '';
   return v == null ? null : String(v).slice(0, 10);
 }
 
-/** createTime（毫秒时间戳主形态，TimestampLocalDateTimeSerializer）→ 'YYYY-MM-DD'（北京时间；非法回 ''） */
+/** 秒、毫秒时间戳或 ISO 时间 → 'YYYY-MM-DD'，非法值不显示。 */
 function timestampDate(v) {
-  const ms = epochMsOf(v);
-  return Number.isFinite(ms) ? new Date(ms + 8 * 3600000).toISOString().slice(0, 10) : '';
+  const ms = /^\d{10}$/.test(v) ? Number(v) * 1000 : epochMsOf(v);
+  const date = new Date(ms + 8 * 3600000);
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : '';
+}
+
+function actorName(...values) {
+  return values.map(value => String(value || '').trim())
+    .find(name => name && name !== '经办人未留存' && !/^(?:经办人\s*)?\d+$/.test(name)) || '';
 }
 
 /** 分→元展示文本（1_150_000_000 段金额一律 cents；null→'—'） */
@@ -171,6 +178,8 @@ function paymentText(planRow) {
 function settleView(view) {
   const review = Array.isArray(view.expenseReviewRows) ? view.expenseReviewRows : [];
   return {
+    hasPayables: [view.materialsTotalCents, view.materialsPaidCents, view.materialsRemainingCents,
+      view.expensesTotalCents, view.expensesPaidCents, view.expensesRemainingCents].some(value => value != null),
     expenseReview: review.map(r => ({
       id: r.expenseId, name: r.name, revised: centsText(r.revisedCents), booked: centsText(r.bookedCents),
       paid: centsText(r.netPaidCents), above: r.netAboveRevisedCents > 0 ? centsText(r.netAboveRevisedCents) : ''
@@ -285,7 +294,7 @@ function projectView(detail) {
 }
 
 module.exports = {
-  api, online, dateOf, timestampDate, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
+  api, online, dateOf, timestampDate, actorName, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
   idemFingerprint, materialPlanPayload
@@ -653,7 +662,7 @@ function recordView(bundle, ctx) {
   const opts = ctx || {};
   const data = pageData(bundle);
   const d = bundle.detail;
-  const actor = key => d.timelineActors?.[key] || '经办人未留存';
+  const actor = key => actorName(d.timelineActors?.[key]) || '经办人未留存';
   const view = opts.view || 'overview';
   // M07-T02 三期：base（基础完成后期款）随 BASE_DONE 收款入口进入
   const stage = opts.stage || '';
@@ -670,8 +679,8 @@ function recordView(bundle, ctx) {
   if(node?.delayOwnerUserId&&!node.delayOwnerName)
     node.delayOwnerName=(opts.handlers||[]).find(h=>String(h.id)===node.delayOwnerUserId)?.name||node.delayOwnerUserId;
   const inspections = (d.siteRecords || []).filter(r => r.completion && String(r.node_id) === node?.id).map(r => ({
-    id: String(r.id), date: timestampDate(r.occurred_at), result: r.note || '已完成', passed: r.result==='PASS',
-    person: r.operator_name || r.author_name || (r.author_user_id ? '经办人 ' + r.author_user_id : '经办人未留存'),
+    id: String(r.id), date: dateOf(r.occurred_at), result: r.note || '已完成', passed: r.result==='PASS',
+    person: actorName(r.operator_name, r.author_name) || '姓名未留存',
     file: { assetId: parseJsonList(r.file_asset_ids)[0] }, files: parseJsonList(r.file_asset_ids).map(assetId => ({ assetId: String(assetId) })),
     corrections: parseJsonList(r.corrections).map((c, index) => ({
       id: String(index), date: dateOf(c.occurredAt), note: c.note || '', reason: c.reason || '', correctedAt: dateOf(c.date),
@@ -914,7 +923,7 @@ function recordView(bundle, ctx) {
         reason:correction.reason || '', files:parseJsonList(correction.fileAssetIds).map(assetId => ({assetId:String(assetId)}))
       }));
       return { id: String(r.id), nodeId: String(r.node_id ?? ''), note: r.note || '',
-        date: timestampDate(r.occurred_at), completion: !!r.completion,
+        date: dateOf(r.occurred_at), completion: !!r.completion,
         files, corrections, canCorrect: effectiveOwn && !delivery && !r.completion };
     }),
     dunning: data.dunning, materialFollowups: data.materialFollowups.filter(row => row.planId === plan?.id), collections: p.collections,
@@ -924,7 +933,7 @@ function recordView(bundle, ctx) {
       purposeText:({LABOR:'劳务',TRAVEL:'差旅',OTHER:'其它'})[e.purpose]||e.purpose||'',
       amountText:e.amountCents==null?'—':(e.amountCents/100).toFixed(2),
       statusText:e.status==='CANCELLED'?'已取消':(e.hasPayable||e.payableId?'已挂应付':'未挂应付'),
-      occurredOn:e.occurredOn||'', payableId:e.payableId||'',
+      occurredOn:dateOf(e.occurredOn)||'', payableId:e.payableId||'',
       canTerms:expenseWrite&&expenseTermsAllowed(e),
       canRevise:expenseWrite&&!archived&&e.status!=='CANCELLED',
       canCancel:expenseWrite&&!archived&&e.status!=='CANCELLED'&&!e.payableId

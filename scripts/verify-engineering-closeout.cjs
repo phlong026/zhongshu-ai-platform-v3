@@ -26,6 +26,10 @@ async function fixture(role = "engineer") {
   state.ticketRequests = [];
   wx.request = req => {
     const route = new URL(req.url).pathname;
+    if (route.endsWith('/engineering-handover')) {
+      state.packetReads = (state.packetReads || 0) + 1;
+      return setImmediate(() => req.success({statusCode:200,data:{code:1099000002,msg:'无权查看客户移交资料'}}));
+    }
     const send = data => setImmediate(() => req.success({statusCode:200, data:{code:0,data}}));
     if (req.method === 'POST' && route.endsWith('/download-tickets')) {
       state.ticketRequests.push(req);
@@ -79,6 +83,28 @@ async function fixture(role = "engineer") {
   state.screen = () => runtime.currentPage();
   return state;
 }
+
+test('财务可查直交工程的收支，旧版错误的移交标记也不会触发原件请求', async () => {
+  const f = await fixture('finance-lead');
+  Object.assign(f.detail, {handoverMode:'CUSTOMER_DIRECT', canReadHandover:true,
+    customerId:'9', sourceCustomerHandoverId:'10', customerHandoverVersion:1,
+    documents:[{kind:'CUSTOMER_HANDOVER', fileRef:'1101', name:'报价资料'}]});
+  f.detail.closure.deliveredAt = '2026-11-25';
+  for (const view of ['closure','payments','expenses','materials']) {
+    const page = await f.open(view);
+    assert.equal(page.data.error, '');
+    assert.equal(page.data.p.id, id);
+    assert.equal(page.data.docs.length, 0);
+    assert.equal(page.data.p.documents.length, 0);
+    assert.equal(page.data.externalHandoverUrl, '');
+    assert.equal(f.packetReads || 0, 0);
+    if (view === 'closure') {
+      assert.equal(page.data.settle.materialsTotalText, '¥ 12');
+      assert.equal(page.data.closureLedger, true);
+      assert.equal(page.data.own, false);
+    }
+  }
+});
 
 async function settlementFixture() {
   const f = await fixture('finance');

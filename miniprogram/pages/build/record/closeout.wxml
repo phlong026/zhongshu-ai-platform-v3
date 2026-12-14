@@ -34,11 +34,12 @@
     <text class="eng-muted">工程结算登记用于留存确认说明及凭据。款项由财务按原单办理，交付后尾款仍按合同跟进。</text>
     <text wx:if="{{p.settlement}}" class="eng-muted">{{p.settlement.date}} · {{p.settlement.note}}</text>
     <button wx:if="{{p.settlement.assetId}}" class="eng-link" data-asset-id="{{p.settlement.assetId}}" data-settlement-proof="{{true}}" catchtap="previewAsset">查看结算凭据</button>
-    <view class="settlement-table">
+    <view wx:if="{{settle.hasPayables}}" class="settlement-table">
      <view><text>支出</text><text>应付</text><text>净已付</text><text>待付</text></view>
      <view><text>材料</text><text>{{settle.materialsTotalText}}</text><text>{{settle.materialsPaidText}}</text><text>{{settle.materialsRemainingText}}</text></view>
      <view><text>费用</text><text>{{settle.expensesTotalText}}</text><text>{{settle.expensesPaidText}}</text><text>{{settle.expensesRemainingText}}{{settle.expenseReview.length?'（原账余额，待核对）':''}}</text></view>
     </view>
+    <text wx:elif="{{closureLedger}}" class="eng-muted">可在项目账本查看已授权的费用和付款明细。</text>
     <text wx:if="{{settle.materialsNote}}" class="eng-note">{{settle.materialsNote}}</text>
     <view wx:if="{{settle.expenseReview.length}}" class="eng-note">
      <text class="eng-name">工程费用已修订，请财务核对原单</text>
