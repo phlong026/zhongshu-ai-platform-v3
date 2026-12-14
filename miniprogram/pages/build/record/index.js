@@ -562,8 +562,7 @@ Page({
       cameras:cameraData.rows,cameraError:cameraData.error||'',handlers,
       today:localDate(),
       writeRole,
-      expenseWrite:!routeReadOnly&&apiPost?.orgType==='store'&&['finance','finance-lead'].includes(apiRole)
-        &&(!Array.isArray(apiPost.permissions)||apiPost.permissions.includes('franchise:fin:register')),
+      expenseWrite:view==='expenses'&&!routeReadOnly&&!require('../../../utils/platform-finance').registrationIssue(apiPost),
       financeRole:O.has(apiRole,'finance')&&granted('collect')&&(view!=='collection'||(!archived&&!routeReadOnly&&apiPost.orgType==='store')),
       termsRole:!routeReadOnly&&!archived&&granted('terms')&&apiPost?.orgType==='store'&&(O.has(apiRole,'finance')||['boss','owner'].includes(apiRole)),
       expenses:expenses||undefined,expenseMode:this.data.expenseMode||'register'}); // 856 write 口径（后端另校验负责人本人）+collect 岗（批次#36）

@@ -6,6 +6,13 @@ const {day:financeDay}=require('./finance-date');
  */
 const FIN_ROLES = ['finance', 'finance-lead'];
 
+/** 小程序任职清单按当前岗位授权。账本可读不代表可登记，缺少权限数据时允许重新获取。 */
+function registrationIssue(post) {
+  if (post?.orgType !== 'store' || !FIN_ROLES.includes(post.roleCode)) return '请切换到门店财务岗位';
+  if (!Array.isArray(post.permissions)) return '岗位权限未加载，请刷新';
+  return post.permissions.includes('franchise:fin:register') ? '' : '当前岗位无收支登记权限';
+}
+
 /** 五态判定 */
 function pageMode(post) {
   if (!post || !post.roleCode) return 'guest';
@@ -230,7 +237,7 @@ function voidNoticeText(row) {
 }
 
 module.exports = {
-  pageMode, yuan, toCents, ledgerRows, metrics, payableProgress, canAssignPayable, shortcuts, filterSealedEntries, errorMessage,
+  pageMode, registrationIssue, yuan, toCents, ledgerRows, metrics, payableProgress, canAssignPayable, shortcuts, filterSealedEntries, errorMessage,
   PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, isInternalTransfer, canVoidPayment, voidReasonError, voidNoticeText,
   SEALED
 };

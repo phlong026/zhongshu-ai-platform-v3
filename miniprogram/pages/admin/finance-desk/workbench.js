@@ -136,14 +136,13 @@ module.exports = function (page, api) {
       const accounting = result.accounting && projectId ? Accounting.view(result.accounting,projectId) : null;
       const post = auth.currentApiPost();
       const projectStatus = books.find(row => row.scope === 'project:'+projectId)?.status || book?.status;
-      const canWriteProject = !!projectId && post?.orgType === 'store'
-        && ['finance','finance-lead'].includes(post.roleCode)
-        && (!Array.isArray(post.permissions) || post.permissions.includes('franchise:fin:register'));
+      const bookRegisterIssue = Money.registrationIssue(post);
+      const canWriteProject = !!projectId && !bookRegisterIssue;
       const bookCanRegisterExpense = canWriteProject && projectStatus !== 'ARCHIVED';
       const bookAfterSaleScope = canWriteProject && projectStatus === 'ARCHIVED' && result.archivedAfterSaleEnabled === true ? 'project:'+projectId : '';
       const tab=this.data.bookFlowTab||'cash';
       this.setData({bookLoading:false,bookError:'',bookResult:{...result,employeeScopeIncomplete:!Array.isArray(result.reimbursementIds)},
-        ...(!quiet?{workbenchBooks:books,bookEntryDetail:null}:{}),bookName:book?book.name:'项目账本',bookEntryRows:entryRows,canLinkBook:String(scope).startsWith('book:')&&!projectId,
+        bookRegisterIssue, ...(!quiet?{workbenchBooks:books,bookEntryDetail:null}:{}),bookName:book?book.name:'项目账本',bookEntryRows:entryRows,canLinkBook:String(scope).startsWith('book:')&&!projectId,
         bookFlowTab:tab,bookEntries:BookView.filteredRows(entryRows,tab),...BookView.employees(result,this.data.reimbursementRows),bookSummary:BookView.summary(s),
         bookAccounting:accounting&&{...accounting,contractText:result.accounting.contractRevenueCents==null?'—':'¥'+Accounting.money(result.accounting.contractRevenueCents)},bookCanRegisterExpense,bookAfterSaleScope,bookStatus:BookView.status[projectStatus]||'',bookMaterialsUrl:projectId?'/pages/build/record/index?id='+encodeURIComponent(projectId)+'&view=materials':'',
         ...(this.data.journeyEnabled?require('./ledger-ui').monthPatch(scope,entryRows,tab,month,result.truncated,result.monthSummary):{}),bookAccountingUrl:projectId?'/pages/admin/accounting/index?projectId='+encodeURIComponent(projectId):'',
