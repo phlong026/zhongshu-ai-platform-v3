@@ -10,3 +10,12 @@
 .cycle-pages { display: flex; justify-content: space-between; align-items: center; margin-top: 16rpx; }
 .cycle-pages button { min-height: 88rpx; padding: 10rpx 18rpx; color: var(--zs-brand); }
 .cycle-pages button[disabled] { color: var(--zs-text-3); }
+
+.owner-tasks .period-row{min-height:88rpx}
+.owner-tasks .period-picker{display:flex;align-items:center;justify-content:space-between}
+.owner-tasks .cycle-empty{padding:60rpx 24rpx;text-align:center;color:#69635e;font-size:27rpx}
+.owner-tasks .cycle-member{display:flex;justify-content:space-between;gap:18rpx;align-items:center}
+.owner-tasks .cycle-member text:first-child{min-width:0;overflow-wrap:anywhere}
+.owner-tasks .cycle-member text:last-child{flex:none}
+.owner-tasks .cycle-value{flex-wrap:wrap;gap:8rpx 16rpx;overflow-wrap:anywhere}
+.owner-tasks .cycle-value>text:last-child{margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}

@@ -8,11 +8,11 @@ const model = require('./model');
 
 const base = '/franchise/finance/workbench';
 const pageSize = 30;
-const emptyRecord = { revisions: null, revisionError: '', revisionLoading: false, recordVerified: false };
+const emptyRecord = { showIds: false, revisions: null, revisionError: '', revisionLoading: false, recordVerified: false };
 const emptyEntries = { ...emptyRecord, rows: [], total: 0, rowsReady: false, more: false, rowError: '', rowsLoading: false, rowsLastSuccess: '', selected: null };
 const empty = {
   ...emptyEntries, overview: null, overviewLoading: false, overviewError: '', lastSuccess: '',
-  groupKey: 'ALL', selectedGroup: null, view: 'summary', expandedType: '', cumulative: false,
+  groupKey: 'ALL', selectedGroup: null, view: 'summary', expandedType: '', cumulative: false, showSources: false,
   pendingEntry: null, pendingError: false
 };
 const financeRole = () => ['finance', 'finance-lead'].includes(auth.currentApiPost()?.roleCode);
@@ -169,6 +169,12 @@ Page({
   },
   toggleCumulative() {
     if (this.active()) this.setData({ cumulative: !this.data.cumulative });
+  },
+  toggleSources() {
+    if (this.active() && this.data.cumulative) this.setData({ showSources: !this.data.showSources });
+  },
+  toggleIds() {
+    if (this.active() && this.data.selected) this.setData({ showIds: !this.data.showIds });
   },
   showSummary() {
     if (this.active()) this.setData({ view: 'summary' });

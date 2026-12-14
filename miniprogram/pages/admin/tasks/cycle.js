@@ -3,7 +3,7 @@ const http = require('../../../api/http');
 const { id, statuses, versions } = require('./cycle-version');
 
 const sourcePageSize = 30;
-const empty = () => ({ sourcePage: 0, sourcePages: 0, members: [], current: null, snapshot: null, versionLabels: [], versionIndex: 0,
+const empty = () => ({ showIds: false, sourcePage: 0, sourcePages: 0, members: [], current: null, snapshot: null, versionLabels: [], versionIndex: 0,
   canSubmit: false, canReview: false, note: '', saving: false });
 function identity() {
   const post = P.apiPost();
@@ -94,7 +94,7 @@ Page({
     const row = this.records.find(r => id(r.userId) === this.selectedUser);
     const actor = identity();
     const active = index === 0 && actor && actor.key === this.scope && row;
-    this.setData({versionIndex: index, note:'',
+    this.setData({versionIndex: index, showIds:false, note:'',
       canSubmit: !!(active && !this.data.team && id(row.userId) === actor.user && (!row.status || row.status === 'RETURNED' || row.status === 'PENDING_REVIEW')),
       canReview: !!(active && this.data.team && id(row.userId) !== actor.user && row.status === 'PENDING_REVIEW' && row.canReview === true)});
     this.showSources(0);
@@ -111,6 +111,9 @@ Page({
     if (!this.activeActor()) return;
     const step = event.currentTarget.dataset.step;
     if (step === 'next' || step === 'previous') this.showSources(this.data.sourcePage + (step === 'next' ? 1 : -1));
+  },
+  toggleIds() {
+    if (this.activeActor() && this.data.current) this.setData({showIds: !this.data.showIds});
   },
   selectMember(event) {
     const actor = this.activeActor(), target = id(event.currentTarget.dataset.user);

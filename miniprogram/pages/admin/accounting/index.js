@@ -9,8 +9,11 @@ const revoked = error => error?.postInvalid || [401, 403, 404, 1102000018].inclu
 const canRead = post => post?.orgType === 'store' && ['boss', 'owner', 'finance', 'finance-lead'].includes(post.roleCode);
 const canWrite = post => canRead(post) && ['finance','finance-lead'].includes(post.roleCode);
 Page({
-  data: { ready: false, loading: false, row: null, error: '', history: [], historyError: '', historyLoading: false,
+  data: { ownerView:false, showBasis:false, ready: false, loading: false, row: null, error: '', history: [], historyError: '', historyLoading: false,
     historyMore: false, note: '', checked: false, busy: false, uncertain: false, conflict: false },
+  toggleBasis() {
+    if (this.data.ready && this.data.ownerView && this.alive()) this.setData({ showBasis: !this.data.showBasis });
+  },
   onLoad(options) { this.projectId = model.id(options.projectId); },
   onShow() { this._visible = true; return this.load(); },
   onHide() {
@@ -26,7 +29,7 @@ Page({
   },
   clear(error = '') {
     this._read = null; this._historyRead = null; this._pending = null;
-    this.setData({ ready: false, loading: false, row: null, history: [], historyMore: false, historyLoading: false,
+    this.setData({ ready: false, loading: false, row: null, history: [], historyMore: false, historyLoading: false, showBasis: false,
       note: '', checked: false, busy: false, uncertain: false, conflict: false, error });
   },
   async load() {
@@ -42,7 +45,7 @@ Page({
       const response = await http.get(base(this.projectId));
       if (this._read !== request || !this.alive(saved)) return;
       const row = model.view(response, this.projectId); row.canConfirm = row.canConfirm && canWrite(auth.currentApiPost());
-      this.setData({ row, ready: true, loading: false, conflict: false, checked: false, uncertain: !!this._pending, error: this._pending ? '上一次核算确认结果尚未核实，请使用原请求重试。' : '' });
+      this.setData({ row, ownerView: !canWrite(post), ready: true, loading: false, conflict: false, checked: false, uncertain: !!this._pending, error: this._pending ? '上一次核算确认结果尚未核实，请使用原请求重试。' : '' });
       this._pageNo = 0; this.setData({ history: [], historyMore: true });
       return this.moreHistory();
     } catch (error) {

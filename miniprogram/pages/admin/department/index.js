@@ -5,7 +5,8 @@ const nav=require('../../../utils/page-navigation');
 const Filing=require('../contract-filing');
 const Dashboard=require('../dashboard');
 const apiScope=require('../../../utils/api-scope');
-const kinds={business:[['customers','名下客户'],['followups','待跟进'],['visitCustomers','当月接待客户']],engineering:[['projects','主责在建'],['pending','待处理事项']]};
+const kinds={business:[['customers','名下客户'],['followups','待跟进'],['visitCustomers','接待客户']],engineering:[['projects','主责在建'],['pending','待处理']]};
+const pendingLabels={overdue:'节点逾期',issue:'整改复验',quality:'材料质检'};
 const stateNames={PENDING_START:'待开工',IN_PROGRESS:'在建',READY_DELIVER:'待交付'};
 const emptyView=()=>({viewReady:false,canCreate:false,lastSuccess:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
 const scopeOf=page=>JSON.stringify([apiScope(),page.data.period]);
@@ -76,7 +77,9 @@ Page({
       const start=next<0?Math.max(0,nodes.length-5):Math.min(Math.max(0,nodes.length-5),Math.max(0,next-2));
       const stages=nodes.slice(start,start+5).map((n,i)=>({...n,tone:n.done?'done':start+i===next?'now':''}));
       const status=this.data.area==='business'?Dashboard.customerStatus(row):Dashboard.status(row.attention_reason,row.note);
-      return {...row,status,note:stateNames[row.note]||row.note,stage:next>=0?nodes[next].name:'',stages};
+      const note=stateNames[row.note]||row.note||'',stage=next>=0?nodes[next].name:'';
+      return {...row,status,note,stage,stages,recordKey:row.kind+':'+row.id,
+        pendingLabel:pendingLabels[row.kind]||'',focusNote:this.data.area==='business'?note:stage||(note===status.text?'':note)};
     });
   },
   month(e){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(e.detail.value)||e.detail.value===this.data.period)return;const period=Dashboard.period(apiScope(),e.detail.value);this.setData({period,periodText:Dashboard.monthLabel(period)});return this.reload();},
@@ -86,6 +89,7 @@ Page({
   toggleTeam(){this.setData({teamOpen:true,selected:null});},
   showMember(e){const m=this.data.members.find(v=>v.id===e.currentTarget.dataset.id);if(!m)return;this.setData({selected:m,filters:kinds[this.data.area],kind:kinds[this.data.area][0][0]});this.memberRows(false);},
   selectKind(e){this.setData({kind:e.currentTarget.dataset.kind});this.memberRows(false);},
+  stopTap(){},
   closeMember(){this.memberRequest=(this.memberRequest||0)+1;this.setData({teamOpen:false,focusOpen:false,selected:null,records:[],memberError:'',memberBusy:false});},
   moreRows(){this.memberRows(true);},
   async memberRows(append){

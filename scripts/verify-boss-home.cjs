@@ -238,7 +238,12 @@ test('老板首页账本到同月资金，项目、原定金与同月修订用�
   assert.match(await (await page.$('view.cash-group')).text(), /35,000\.00/);
   assert.deepEqual(cashRequests.at(-1).request.data, { period: '2026-11', groupKey: ledgerGroup, pageNo: 1, pageSize: 30 });
   await (await page.$('button[bindtap="select"]')).tap();
-  assert.match(await (await page.$('view.cash-record-detail')).text(), /前期定金已抵合同期款/);
+  const entry = async () => (await page.$('view.cash-record-detail')).text();
+  assert.match(await entry(), /前期定金已抵合同期款/);
+  assert.ok(!(await entry()).includes(ledgerReceipt));
+  await (await page.$('button[bindtap="toggleIds"]')).tap();
+  assert.ok((await entry()).includes(ledgerReceipt));
+  assert.ok((await entry()).includes(body.stageId));
   await (await page.$('button[bindtap="loadRevisions"]')).tap();
   assert.deepEqual(cashRequests.at(-1).request.data, { period: '2026-11', type: 'RECEIPT', id: ledgerReceipt });
   assert.match(await (await page.$('view.cash-record-detail')).text(), /2026-10-31 → 2026-11-01/);
@@ -364,7 +369,12 @@ for (const role of ['boss', 'owner']) test(role + ' uses the separate read-only 
   await (await ledger.$('button[data-action="contractUrl"]')).tap(); await flush();
   const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
   assert.equal(ui.path, 'pages/workflow/payment-plan/read');
-  assert.match(await (await ui.$('view.plan-stage')).text(), /正式首期.*原单对应期次/s);
+  const stage = async () => (await ui.$('view.plan-stage')).text();
+  assert.match(await stage(), /正式首期.*原单对应期次/s);
+  assert.ok(!(await stage()).includes(body.stageId));
+  await (await ui.$('button[bindtap="toggleIds"]')).tap();
+  assert.ok((await stage()).includes(body.stageId));
+  assert.ok((await (await ui.$('view.plan-summary')).text()).includes(body.contractId));
   assert.equal(await ui.$('button[bindtap="startEdit"]'), null);
   assert.equal(page.submit, undefined);
   assert.deepEqual(requests.map(request => request.method), ['GET']);
@@ -1204,4 +1214,16 @@ test('渠道明细不重复零值提示，切换原单或月份后不显示先�
   assert.equal(page.data.showIds,false);
   assert.equal(page.data.selected,null);
   assert.equal(page.data.periodLabel,'2024年1月');
+});
+
+test('同一工程的待处理项用类型区分，跳转保留原项目和事项标识',async()=>{
+ const {page}=departmentFixture();
+ page.data.area='engineering';
+ const rows=page.decorate(['overdue','quality','issue'].map(kind=>({kind,id:'9',title:'甲项目',project_id:'2',node_id:'3'})));
+ assert.equal(new Set(rows.map(row=>row.recordKey)).size,3);
+ assert.deepEqual(Array.from(rows,row=>row.pendingLabel),['节点逾期','材料质检','整改复验']);
+ const data={...page.data,focusOpen:false,teamOpen:false,selected:{name:'负责人'},filters:[],records:rows,kind:'pending'};
+ const nodes=flatten(render(path.resolve('miniprogram/pages/admin/department/index.wxml'),data));
+ const items=nodes.filter(node=>node.attrs?.bindtap==='original'&&node.attrs['data-project']==='2');
+ assert.deepEqual(items.map(node=>node.attrs['data-kind']),['overdue','quality','issue']);
 });
