@@ -1047,7 +1047,7 @@ test('财务切月后旧响应不能回填，收支明细按所选月直接打�
   const reads=[];
   h.intercept((url,req)=>{
     if(url.endsWith('/cash-overview')){reads.push(req);return true;}
-    if(url.endsWith('/dueReceipt')){cashSend(req,{period:req.data.period,rows:[]});return true;}
+    if(url.endsWith('/dueReceipt')){cashSend(req,{period:req.data.period,page:1,pageSize:30,total:0,overdue_count:0,rows:[]});return true;}
     return false;
   });
   h.page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'ledger'}}});
@@ -1088,7 +1088,7 @@ if(process.env.OWNER_PAIR_FIXTURE)test('老板前后端配对，真实 MockMvc �
   h.intercept((url,req)=>{
     if(url.endsWith('/cash-overview'))cashSend(req,cash);
     else if(url.endsWith('/projects/'+project.projectId+'/accounting'))cashSend(req,project);
-    else if(url.endsWith('/dueReceipt'))cashSend(req,{period:cash.period,rows:[]});
+    else if(url.endsWith('/dueReceipt'))cashSend(req,{period:cash.period,page:1,pageSize:30,total:0,overdue_count:0,rows:[]});
     else return false;
     return true;
   });
@@ -1113,7 +1113,7 @@ test('项目贡献利润按需展开，每次最多读取三个项目核算', as
       cashSend(req,{projectId:match[1],contractId:'23',sourceHash:'a'.repeat(64),state:'UNCONFIRMED',version:0,
         ready:false,canConfirm:false,projectContributionProfitCents:'52000'});
     }else if(url.endsWith('/cash-overview'))cashSend(req,cashOverview(req.data.period));
-    else if(url.endsWith('/dueReceipt'))cashSend(req,{period:req.data.period,rows:[]});
+    else if(url.endsWith('/dueReceipt'))cashSend(req,{period:req.data.period,page:1,pageSize:30,total:0,overdue_count:0,rows:[]});
     else return false;
     return true;
   });
@@ -1124,4 +1124,35 @@ test('项目贡献利润按需展开，每次最多读取三个项目核算', as
   await h.page.moreContributions();
   assert.deepEqual(requested,projects.map(row=>row.id));
   assert.equal(h.page.data.contributions.length,7);
+});
+
+test('资金压力跳过今天到期的整页，跨页补满两笔逾期原单并与明细保持一致',async()=>{
+  const h=await setup({},'home','boss',[]);
+  let todayCount=60;
+  const requests=[];
+  h.intercept((url,req)=>{
+    if(url.endsWith('/cash-overview'))cashSend(req,cashOverview(req.data.period));
+    else if(url.endsWith('/dueReceipt')){
+      const {page,period}=req.data;
+      requests.push(page);
+      const rows=Array.from({length:todayCount+2},(_,i)=>({id:String(i),stage_id:String(i),amount_cents:'5000',
+        source_type:'receivable',date:i<todayCount?CRM.today():'2020-01-01',title:'合同'+i}));
+      cashSend(req,{period,page,pageSize:30,total:rows.length,overdue_count:2,overdueCentsExact:'10000',rows:rows.slice((page-1)*30,page*30)});
+    }else return false;
+    return true;
+  });
+  h.page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'ledger'}}});await flush();
+  assert.deepEqual(requests,[1,3]);
+  assert.deepEqual(h.page.data.overdueRows.map(row=>row.title),['合同60','合同61']);
+  todayCount=29;requests.length=0;
+  await h.page.reloadFinance();
+  assert.deepEqual(requests,[1,2]);
+  assert.deepEqual(h.page.data.overdueRows.map(row=>row.title),['合同29','合同30']);
+  requests.length=0;
+  h.page.metric({currentTarget:{dataset:{key:'dueReceipt'}}});await flush();
+  const detail=getCurrentPages().at(-1);
+  assert.equal(detail.data.more,true);
+  await detail.more();
+  assert.deepEqual(detail.data.rows.map(row=>row.title),['合同29','合同30']);
+  assert.equal(detail.data.more,false);
 });

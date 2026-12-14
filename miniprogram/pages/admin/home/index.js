@@ -97,10 +97,10 @@ Page({
       if (data?.period !== period || !data.month) throw Error('收支月份不匹配');
       this.setData({finance:Dashboard.financeSummary(data)});
     }).catch(e => handle(e,{cashError:'月度收支加载失败',finance:Dashboard.financeSummary()}));
-    const due = Home.details('owner',period,'dueReceipt',1).then(data => {
-      if (!current() || data.period !== period) return;
+    const due = Home.overduePage(period,1,current,true).then(data => {
+      if (!current() || !data) return;
       const today = require('../../../utils/account').localDate();
-      const overdueRows = data.rows.filter(row => row.date && row.date < today).slice(0,2).map(row => ({
+      const overdueRows = data.rows.map(row => ({
         key:row.source_type+'-'+row.id, title:row.title,
         days:Math.floor((Date.parse(today)-Date.parse(row.date))/86400000),
         url:sourceUrl(row,'owner','dueReceipt',period,this.data.desk.actor.role),

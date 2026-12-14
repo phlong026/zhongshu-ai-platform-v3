@@ -57,4 +57,30 @@ function detailUrl(role,key,period){return '/pages/home-metrics/index?role='+enc
 function teamFocus(area, period, page = 1) {
   return http.get('/franchise/home/team/focus', {area, period, page});
 }
-module.exports={labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,load:(role,period)=>http.get('/franchise/home',{role,period}),details:(role,period,key,page)=>http.get('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};
+// dueReceipt is sorted by date descending. Skip whole pages due today without
+// losing the one overdue row that may straddle the preview's page boundary.
+async function overduePage(period,page,alive,preview=false){
+ const read=async n=>{
+  const r=await module.exports.details('owner',period,'dueReceipt',n);
+  if(!alive())return null;
+  if(r?.period!==period||!Array.isArray(r.rows)||Number(r.page)!==n||!validCount(r.total)
+    ||!validCount(r.overdue_count)||Number(r.overdue_count)>Number(r.total)||!(Number(r.pageSize)>0))throw Error('逾期明细不完整');
+  return r;
+ };
+ let r=await read(page);
+ if(!r)return null;
+ if(page===1&&Number(r.overdue_count)>0){
+  const first=1+Math.floor((Number(r.total)-Number(r.overdue_count))/Number(r.pageSize));
+  if(first>1){page=first;r=await read(page);if(!r)return null;}
+ }
+ const today=require('./account').localDate(),overdue=row=>row.date&&row.date<today;
+ const rows=r.rows.filter(overdue),more=page*r.pageSize<Number(r.total);
+ if(preview&&more&&rows.length<2&&Number(r.overdue_count)>rows.length){
+  const next=await read(page+1);if(!next)return null;
+  rows.push(...next.rows.filter(overdue));
+ }
+ return {...r,rows:preview?rows.slice(0,2):rows,page,more:more&&Number(r.overdue_count)>0,
+  total:r.overdue_count,centsExact:r.overdueCentsExact??r.overdue_cents,cents:null,
+  note:'仅统计约定到期日早于今天的施工合同未收款。'};
+}
+module.exports={overduePage,labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,load:(role,period)=>http.get('/franchise/home',{role,period}),details:(role,period,key,page)=>http.get('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};

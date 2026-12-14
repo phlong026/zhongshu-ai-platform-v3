@@ -26,21 +26,11 @@ Page({
   };
   this.setData({loading:true,error:''});
   try{
-   let result=await Home.details(this.role,period,this.key,page);if(!alive())return;
-   let more=page*result.pageSize<Number(result.total);
-   if(this.overdueOnly){
-    // The API orders due bills by descending date. Today's bills precede all overdue bills.
-    const overdue=Number(result.overdue_count),size=Number(result.pageSize);
-    if(!Number.isSafeInteger(overdue)||overdue<0||overdue>result.total||!(size>0))throw Error('逾期数据不完整');
-    if(!append&&overdue>0&&result.total-overdue>=size){
-     page=1+Math.floor((result.total-overdue)/size);
-     result=await Home.details(this.role,period,this.key,page);if(!alive())return;
-    }
-    more=overdue>0&&page*size<Number(result.total);
-    const today=require('../../utils/account').localDate();
-    result={...result,total:result.overdue_count,centsExact:result.overdueCentsExact??result.overdue_cents,cents:null,
-     rows:result.rows.filter(row=>row.date&&row.date<today),note:'仅统计约定到期日早于今天的施工合同未收款。'};
-   }
+   const result=this.overdueOnly?await Home.overduePage(period,page,alive):await Home.details(this.role,period,this.key,page);
+   if(!alive())return;
+   if(!result)throw Error('明细数据不完整');
+   if(this.overdueOnly)page=result.page;
+   const more=this.overdueOnly?result.more:page*result.pageSize<Number(result.total);
    if(!Array.isArray(result?.rows)||result.period&&result.period!==period||result.page&&Number(result.page)!==page)throw Error('明细响应与当前月份或页码不符');
    const fresh=result.rows.map(r=>({...r,key:r.source_type+':'+r.id,amountText:(r.amount_cents??r.amount)==null?'':Home.money(r.amount_cents??r.amount,false).value,
     dateSource:dateSources[r.date_source]||'',
