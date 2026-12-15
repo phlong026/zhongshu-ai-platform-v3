@@ -1,4 +1,4 @@
--- 仅替换结算投影，不改写历史收款、退款、应付或已确认的月账。
+-- 更正应付结算投影，不改写原始凭证、金额或已确认的月账。
 -- 已结清仅指公司不再欠付；员工应归还的负余额仍按有效净额在往来中列示。
 CREATE OR REPLACE FUNCTION fr_fin_refresh_payable(p_org bigint, p_id bigint) RETURNS void
 LANGUAGE plpgsql AS $$
@@ -91,3 +91,24 @@ DROP TRIGGER IF EXISTS fr_expense_refund_settlement ON fr_fin_refund;
 CREATE TRIGGER fr_expense_refund_settlement AFTER INSERT OR DELETE OR UPDATE OF
     payment_id,receipt_id,company_id,amount_cents,status,refund_direction,funding_type,deleted,replaced_by_id ON fr_fin_refund
     FOR EACH ROW EXECUTE FUNCTION fr_fin_payable_fact_changed();
+
+-- 新触发器不重放旧事件。仅对同公司且存在有效退款的员工归还单重算报销状态；
+-- 锁序与原结算一致；状态未变则不写入。历史收付凭证、金额及已确认快照不动。
+DO $$
+DECLARE bill record;
+BEGIN
+    FOR bill IN
+        SELECT DISTINCT q.company_id, q.id
+        FROM fr_fin_refund f
+        JOIN fr_fin_receipt r ON r.company_id=f.company_id AND r.id=f.receipt_id
+        JOIN fr_fin_payable q ON q.company_id=r.company_id AND r.source_ref='employee-recovery:'||q.id
+        JOIN fr_fin_payment m ON m.company_id=q.company_id AND m.id::text=q.source_ref
+        WHERE f.refund_direction='client' AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
+          AND r.source_type='manual' AND r.source_ref LIKE 'employee-recovery:%' AND r.status='已登记' AND NOT r.deleted
+          AND q.source_type='reimbursement' AND q.status<>'已作废' AND NOT q.deleted
+          AND m.funding_type='EMPLOYEE' AND m.status='已核实' AND NOT m.deleted
+        ORDER BY q.company_id, q.id
+    LOOP
+        PERFORM fr_fin_refresh_payable(bill.company_id, bill.id);
+    END LOOP;
+END $$;

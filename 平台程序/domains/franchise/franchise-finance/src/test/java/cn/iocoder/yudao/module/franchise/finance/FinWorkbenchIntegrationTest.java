@@ -1154,6 +1154,36 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       """,id,post.orgId(),receipt,post.userId(),LocalDate.now());
   return id;
  }
+ @Test void upgradingExistingRecoveryRefundRefreshesOnlyDerivedStateWithoutWaitingForAnotherEntry() throws Exception {
+  String oldSql=new org.springframework.core.io.ClassPathResource(
+      "db/migration/franchise/V20261118.992__payable_settlement_status.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+  String upgrade=new org.springframework.core.io.ClassPathResource(
+      "db/migration/franchise/V20261215.1713__employee_recovery_net.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+  // PostgreSQL transactional DDL isolates the legacy trigger fixture even if an assertion fails.
+  new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+   jdbc.execute(oldSql);
+   var fixture=recoveredAdvance();
+   refunds.void_(post,fixture.supplierRefund(),"原供应商退款登记有误");
+   long refund=legacyRecoveryRefund(fixture.receipt());
+   jdbc.update("UPDATE fr_fin_refund SET amount_cents=50000 WHERE company_id=? AND id=?",post.orgId(),refund);
+   String status="SELECT status FROM fr_fin_payable WHERE company_id=? AND id=?";
+   String facts="""
+       SELECT to_jsonb(r)::text AS receipt,to_jsonb(f)::text AS refund,q.total_cents
+       FROM fr_fin_receipt r JOIN fr_fin_refund f ON f.company_id=r.company_id AND f.receipt_id=r.id
+       JOIN fr_fin_payable q ON q.company_id=r.company_id AND r.source_ref='employee-recovery:'||q.id
+       WHERE r.company_id=? AND f.id=?
+       """;
+   var before=jdbc.queryForMap(facts,post.orgId(),refund);
+   assertThat(jdbc.queryForObject(status,String.class,post.orgId(),fixture.bill())).isEqualTo("进行中");
+   jdbc.execute(upgrade);
+   assertThat(jdbc.queryForObject(status,String.class,post.orgId(),fixture.bill())).isEqualTo("已结清");
+   assertThat(remaining(workbench.reimbursements(post.orgId()).get(0))).isZero();
+   assertThat(jdbc.queryForMap(facts,post.orgId(),refund)).isEqualTo(before);
+   refunds.void_(post,refund,"全额误退撤销");
+   assertThat(jdbc.queryForObject(status,String.class,post.orgId(),fixture.bill())).isEqualTo("进行中");
+   tx.setRollbackOnly();
+  });
+ }
  @Test void recoveryRejectsCustomerMutationsButHistoricalRefundAndItsVoidChangeTheSameNetBalance() {
   var fixture=recoveredAdvance();
   var day=LocalDate.now();
