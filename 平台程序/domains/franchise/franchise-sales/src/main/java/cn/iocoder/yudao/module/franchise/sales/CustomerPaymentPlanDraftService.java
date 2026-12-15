@@ -38,7 +38,15 @@ public class CustomerPaymentPlanDraftService implements CustomerPaymentPlanDraft
         jdbc.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(?)) s",Integer.class,
                 FranchiseCommandKeys.lockKey(new FranchiseCommandKeys.PostKeyScope("franchise",post.userId()),normalized));
         var payload=Map.of("customerId",customerId,"paymentPlanDraft",command);
-        if(commands.replayed(post,key,payload).isPresent()) return find(post.orgId(),customerId);
+        if(commands.replayed(post,key,payload).isPresent()) {
+            var latest=find(post.orgId(),customerId);
+            // A replay acknowledges the original edit only, never a later draft.
+            if(latest.revision()!=command.revision()+1) {
+                throw new cn.iocoder.yudao.framework.common.exception.ServiceException(409,
+                        "原付款草案已保存，但已有更新版本，请重新核对");
+            }
+            return latest;
+        }
         jdbc.queryForObject("SELECT id FROM fr_customer WHERE id=? AND company_id=? FOR UPDATE",Long.class,customerId,post.orgId());
         requireCustomer(post,customerId);
         var previous=find(post.orgId(),customerId);
