@@ -201,7 +201,9 @@ test('retries after an ASR request failure reuse both task keys and session chan
   h.page.data.link = userShare; await h.page.extract(); fail = false;
   const run = h.page.extract(); await flush(); h.changeScope();
   pending.resolve({ id: 'asr', status: 'SUCCEEDED', result: { text: '旧身份转写文案' } }); await run;
-  assert.equal(parsedKeys[0], parsedKeys[1]); assert.equal(extractedKeys[0], extractedKeys[1]);
+  assert.equal(parsedKeys.length, 1, '已收到解析任务号，重试只查原任务，不再次提交链接');
+  assert.equal(h.page.__extractAttempt.parseKey, parsedKeys[0]);
+  assert.equal(extractedKeys.length, 2); assert.equal(extractedKeys[0], extractedKeys[1]);
   assert.equal(h.state.original, ''); assert.equal(h.navigations.length, 0);
 });
 
@@ -967,4 +969,134 @@ test('F06 missing live resources still permit the exact frozen paid retry',async
  const h=harness('studio/index.js',{personas:{page:async()=>[]},clones:{list:async()=>[]},tasks:{create:async(body,key)=>{submitted.push([plain(body),key]);throw {code:503,message:'继续确认'};}}});
  h.page.data.view='digital';h.storage.set('zs-digital-attempt:post-1',attempt);h.page.restoreDigitalAttempt();await h.page.loadDigitalProfiles('21');
  assert.equal(h.page.data.avatarCloneId,'');await h.page.generateDigital();assert.deepEqual(submitted,[[attempt.payload,attempt.key]]);assert.equal(h.page.__digitalAttempt.key,attempt.key);
+});
+
+// 已交给服务端的请求不可撤销；本页只允许当前这一次、当前链接继续下一步。
+function pendingLink(step) {
+  const gate = deferred(), steps = [];
+  const answer = (name, result) => {
+    steps.push(name);
+    return name === step ? gate.promise.then(() => result) : Promise.resolve(result);
+  };
+  const h = harness('creation/index.js', {
+    links: { parse: () => answer('parse', { taskId: 'p' }) },
+    scripts: { extract: () => answer('asr', { taskId: 'a' }) },
+    poll: id => answer(id, { id, status: 'SUCCEEDED', result: id === 'p'
+      ? { audioUrl: 'https://media.example/clip.mp3' } : { text: '原口播' } })
+  });
+  const input = name => h.page.inputLink(event({}, 'https://v.example/' + name));
+  input('A');
+  return { ...h, input, gate, steps };
+}
+
+for (const step of ['parse', 'p', 'asr', 'a']) {
+  test('提取中断于 ' + step + '：同页换链接、隐藏再回、A→B→A 均不自动续跑或改写新草稿', async () => {
+    for (const reason of ['input', 'return', 'both', 'back']) {
+      const h = pendingLink(step);
+      const run = h.page.extract(); await flush();
+      assert.equal(h.steps.at(-1), step);
+      const before = h.steps.slice();
+      if (['return', 'both'].includes(reason)) { h.page.onHide(); h.page.onShow(); }
+      if (reason !== 'return') h.input('B');
+      if (reason === 'back') h.input('A');
+      h.gate.resolve(); await run;
+      assert.deepEqual(h.steps, before, reason);
+      assert.deepEqual(h.navigations, [], reason);
+      assert.equal(h.state.original, '');
+      assert.equal(h.page.data.extracting, false);
+      assert.equal(h.page.data.extractError, '');
+    }
+  });
+}
+
+test('A 迟到 503 不覆盖 B，不清 B 的忙态，B 与同值输入仍正常完成', async () => {
+  const old = deferred(), current = deferred();
+  const h = harness('creation/index.js', {
+    links: { parse: url => url.endsWith('/A') ? old.promise : current.promise },
+    scripts: { extract: async () => ({ taskId: 'b-asr' }) },
+    poll: async id => ({ id, status: 'SUCCEEDED', result: id === 'b-parse'
+      ? { audioUrl: 'https://media.example/b.mp3' } : { text: 'B 的口播' } })
+  });
+  const input = name => h.page.inputLink(event({}, 'https://v.example/' + name));
+  input('A'); const a = h.page.extract();
+  input('B'); const b = h.page.extract(); input('B');
+  old.reject(Error('A 请求失败 503')); await a;
+  assert.equal(h.page.data.extractError, '');
+  assert.equal(h.page.data.extracting, true);
+  assert.deepEqual(h.toasts, []);
+  current.resolve({ taskId: 'b-parse' }); await b;
+  assert.equal(h.state.original, 'B 的口播');
+  assert.equal(h.page.data.extracting, false);
+  assert.deepEqual(h.navigations, ['/pages/studio/index?view=remix']);
+});
+
+test('切回 A 后显式重试仍在途的提交：共用原请求，只有新的点击可以继续', async () => {
+  for (const step of ['parse', 'asr']) {
+    const h = pendingLink(step);
+    const first = h.page.extract(); await flush();
+    const key = h.page.__extractAttempt.parseKey;
+    h.page.onHide(); h.page.onShow();
+    const again = h.page.extract(); await flush();
+    h.gate.resolve(); await Promise.all([first, again]);
+    assert.equal(h.page.__extractAttempt.parseKey, key);
+    assert.equal(h.steps.filter(s => s === 'parse').length, 1);
+    assert.equal(h.steps.filter(s => s === 'asr').length, 1);
+    assert.equal(h.state.original, '原口播');
+    assert.equal(h.navigations.length, 1);
+  }
+});
+
+test('旧粘贴回执不得改写后输入的内容，隐藏后返回也不得补写', () => {
+  const h = pendingLink('parse'); let clipboard;
+  h.wx.getClipboardData = options => { clipboard = options; };
+  h.page.paste(); h.input('B'); clipboard.success({ data: 'https://v.example/A' });
+  assert.equal(h.page.data.link, 'https://v.example/B');
+  h.page.paste(); h.page.onHide(); h.page.onShow(); clipboard.fail();
+  assert.deepEqual(h.toasts, []);
+});
+
+test('已改用手动创作后，旧链接不覆盖本人输入也不自动提取', async t => {
+  const h = pendingLink('parse');
+  const restored = global.wx;
+  t.after(() => { if (restored === undefined) delete global.wx; else global.wx = restored; });
+  global.wx = h.wx;
+  const first = h.page.extract(); await flush();
+  h.page.openEditor(); h.page.inputEditor(event({}, '测试手写口播'));
+  h.gate.resolve(); await first;
+  assert.equal(h.page.data.editorText, '测试手写口播');
+  assert.equal(h.page.data.sheet, 'editor');
+  assert.deepEqual(h.steps, ['parse']);
+  assert.deepEqual(h.navigations, []);
+});
+
+test('隐藏后收到原任务号，重新点击同链接只查原任务并正常回填', async () => {
+  const h = pendingLink('parse');
+  const first = h.page.extract(); await flush();
+  h.page.onHide(); h.gate.resolve(); await first;
+  assert.deepEqual(h.steps, ['parse']);
+  h.page.onShow(); await h.page.extract();
+  assert.deepEqual(h.steps, ['parse', 'p', 'asr', 'a']);
+  assert.equal(h.state.original, '原口播');
+  assert.equal(h.navigations.length, 1);
+});
+
+test('原转写任务恢复保存未返回时，切回主动重试也只发一笔恢复请求', async () => {
+  const gate = deferred();
+  let retryCount = 0, saved = false;
+  const failure = { id: 'a', status: 'FAILED', saveRetryable: true };
+  const h = harness('creation/index.js', {
+    links: { parse: async () => ({ taskId: 'p' }) },
+    scripts: { extract: async () => ({ taskId: 'a' }) },
+    poll: async id => id === 'p' ? { id, status: 'SUCCEEDED', result: { audioUrl: 'https://media.example/a' } }
+      : saved ? { id, status: 'SUCCEEDED', result: { text: '恢复的文案' } } : failure,
+    tasks: { get: async () => failure, retrySave: async () => { retryCount++; await gate.promise; saved = true; } }
+  });
+  h.page.inputLink(event({}, 'https://v.example/failed'));
+  await h.page.extract();
+  const retry = h.page.extract(); await flush();
+  h.page.onHide(); h.page.onShow(); const current = h.page.extract(); await flush();
+  gate.resolve(); await Promise.all([retry, current]);
+  assert.equal(retryCount, 1);
+  assert.equal(h.state.original, '恢复的文案');
+  assert.equal(h.navigations.length, 1);
 });
