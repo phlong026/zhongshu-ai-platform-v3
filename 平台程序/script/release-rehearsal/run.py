@@ -13,6 +13,7 @@ import tempfile
 import urllib.request
 import zipfile
 import time
+import finance_recovery as finance
 from offline_images import write_offline_images
 from web_entries import verify_web_entries
 
@@ -68,6 +69,30 @@ def query(sql, bootstrap=False):
     return run("docker","exec","-i","zhongshu-platform-b-postgres-b-1","sh","-ec",
                'export PGPASSWORD="$(cat /run/secrets/pg_owner_password)"; exec psql -XAt -h 127.0.0.1 -U platform_owner -d zhongshu_platform_b -v ON_ERROR_STOP=1',
                data=sql.encode())
+
+
+def restore_fresh(preserved, directory, digest, *scope):
+    # Two distinct empty-target exercises on the disposable runner. Never overwrite either source.
+    sources = {"paired_failed": scratch / "freeze-backup", "paired_with_finance": scratch / "finance-backup"}
+    if preserved not in sources or sources[preserved] != directory or sha(directory / "manifest.json") != digest:
+        raise ValueError("Unexpected recovery stage or backup manifest")
+    query(f"ALTER DATABASE zhongshu_platform_b RENAME TO {preserved};", True)
+    query(f"REVOKE CONNECT ON DATABASE {preserved} FROM platform_app, PUBLIC;", True)
+    query("CREATE DATABASE zhongshu_platform_b OWNER platform_owner;", True)
+    query("REVOKE ALL ON DATABASE zhongshu_platform_b FROM PUBLIC; GRANT CONNECT ON DATABASE zhongshu_platform_b TO platform_app;", True)
+    query("REVOKE ALL ON SCHEMA public FROM PUBLIC; ALTER SCHEMA public OWNER TO platform_owner; GRANT USAGE ON SCHEMA public TO platform_app; "
+          "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO platform_app; "
+          "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO platform_app;")
+    ops(newenv, "restore", "--backup-dir", directory, "--confirm-sha256", digest, *scope)
+
+
+def database_id():
+    return query("SELECT oid FROM pg_database WHERE datname=current_database();")
+
+
+def rollback_pre_payroll_api():
+    finance.require_legacy_compatible(query)
+    ops(newenv, "rollback", "--image", oldref, "--schema-compatible")
 
 
 def redis(*args):
@@ -231,6 +256,8 @@ VALUES (810,118,'package-sim:1:118:8:9:legacy','SIMULATED_PACKAGE',120,NULL,'{"p
 assert redis("SET","r4:marker","118")=="OK"
 compose(oldenv,"stop","api")
 shutil.copytree(unpacked/"deploy/platform",deploy,dirs_exist_ok=True)
+finance.seed_legacy(query)
+finance.verify_legacy(query)
 backup = scratch/"freeze-backup"
 ops(newenv,"backup","--backup-dir",backup,"--previous-api-image",oldref)
 backup_hash=sha(backup/"manifest.json");record("frozenBackup",backup_hash)
@@ -253,17 +280,11 @@ ops(newenv,"rollback","--image",oldref,"--previous-api-image",oldref,"--schema-c
 confirm_running(oldref)
 assert original==run("docker","inspect","--format","{{.Id}}","zhongshu-platform-b-api-1")
 assert redis("GET","r4:marker")=="118"
+finance.verify_legacy(query)
 record("failedMigrationRestartedOriginal",True)
 compose(oldenv,"stop","api")
-# Preserve the failed database. Restore the trusted dump to a fresh target on this runner.
-query("ALTER DATABASE zhongshu_platform_b RENAME TO paired_failed;", True)
-query("REVOKE CONNECT ON DATABASE paired_failed FROM platform_app, PUBLIC;",True)
-query("CREATE DATABASE zhongshu_platform_b OWNER platform_owner;", True)
-query("REVOKE ALL ON DATABASE zhongshu_platform_b FROM PUBLIC; GRANT CONNECT ON DATABASE zhongshu_platform_b TO platform_app;",True)
-query("REVOKE ALL ON SCHEMA public FROM PUBLIC; ALTER SCHEMA public OWNER TO platform_owner; GRANT USAGE ON SCHEMA public TO platform_app; "
-      "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO platform_app; "
-      "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO platform_app;")
-ops(newenv,"restore","--backup-dir",backup,"--confirm-sha256",backup_hash,"--previous-api-image",oldref)
+restore_fresh("paired_failed", backup, backup_hash, "--previous-api-image", oldref)
+finance.verify_legacy(query)
 assert query("SELECT count(*) FROM flyway_schema_history WHERE version='20261118.990';")=="0"
 ops(newenv,"rollback","--image",oldref,"--previous-api-image",oldref,"--schema-compatible")
 confirm_running(oldref)
@@ -283,6 +304,7 @@ confirm_running(ref)
 check_training()
 assert query("SELECT balance FROM org_point_account WHERE org_id=118;")=="100"
 assert query("SELECT test_points FROM org_point_simulated_purchase WHERE org_id=118;")=="105"
+finance.verify_legacy(query)
 record("reviewedLegacy",{"issued":120,"reservedThenSpent":15,"formalRecharge":100,"formalRemaining":100,"testRemaining":105})
 probe=unpacked/"acceptance/WalletProbe.java"
 libs=lab/"libs";libs.mkdir()
@@ -297,12 +319,56 @@ run("docker","run","--rm","--network","zhongshu-platform-b_private","--user",str
 record("simulatedPurchasesRejectedWithoutLedgerChanges",True)
 record("formalTaskCannotUseTestPoints",True)
 compose(newenv,"stop","api")
-ops(newenv,"rollback","--image",oldref,"--schema-compatible")
+# A health-only rollback is meaningful only before data requiring the new model exists.
+rollback_pre_payroll_api()
 confirm_running(oldref)
 assert redis("GET","r4:marker")=="118" and query("SELECT balance FROM org_point_account WHERE org_id=118;")=="100"
 record("postUpgradeRollback",True)
 check_training()
 record("trainingPrivateVolumeSurvivedRollback",True)
+# R04: return to the compatible release, write synthetic records and freeze the API again.
+compose(newenv, "stop", "api")
+ops(newenv, "start")
+confirm_running(ref)
+finance.seed_new(query)
+compose(newenv, "stop", "api")
+source_id = database_id()
+fingerprint = finance.verify_current(query)
+try:
+    rollback_pre_payroll_api()
+except finance.NewFinanceData:
+    record("incompatibleFinanceRollbackBlocked", True)
+else:
+    raise AssertionError("Pre-payroll rollback was not refused")
+
+# Recover the compatible application against the SAME database, without running migrations.
+ops(newenv, "start")
+confirm_running(ref)
+if database_id() != source_id:
+    raise AssertionError("API recovery replaced the post-write database")
+finance.verify_current(query, fingerprint)
+record("financeRecoveredOnOriginalDatabase", fingerprint)
+compose(newenv, "stop", "api")
+
+# Disaster recovery is a separate test. The original frozen backup lacks the new records.
+post_write = scratch / "finance-backup"
+ops(newenv, "backup", "--backup-dir", post_write)
+post_write_hash = sha(post_write / "manifest.json")
+if post_write_hash == backup_hash or sha(post_write / "postgres.dump") == sha(backup / "postgres.dump"):
+    raise AssertionError("Post-write snapshot must not reuse the old dump")
+restore_fresh("paired_with_finance", post_write, post_write_hash)
+if database_id() == source_id or query("SELECT oid FROM pg_database WHERE datname='paired_with_finance';") != source_id:
+    raise AssertionError("Post-write recovery must retain the source and restore to a new database")
+finance.verify_current(query, fingerprint)
+ops(newenv, "start")
+confirm_running(ref)
+finance.verify_current(query, fingerprint)
+check_training()
+record("financeRecoveredFromPostWriteBackup", {
+    "backupSha256": post_write_hash, "recordsSha256": fingerprint, "legacyReceiptCents": 12001,
+    "purchaseTransferCents": 30000, "allocationCents": [10000, 20000],
+    "payrollCents": 100000, "paidCents": 75000, "unpaidCents": 25000, "duplicateKeysRejected": True,
+})
 # New daemon with no source registry, external network or inherited Docker store.
 # Only fixture credentials and unpacked delivery files are mounted into it.
 offline=lab/"offline"
