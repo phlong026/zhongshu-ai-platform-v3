@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.franchise.crm.workflow;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import static cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.RESOURCE_FORBIDDEN;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
 import cn.iocoder.yudao.module.franchise.api.CustomerWorkflowFactsPort;
@@ -1013,6 +1014,113 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(summary.overdue()).isZero();
         assertThat(summary.appointments()).isEqualTo(1);
         assertThat(summary.paused()).isEqualTo(3);
+    }
+
+    @Test
+    void measurementAddressUsesLatestLinkedRegistrationWithoutChangingCustomerOrSavedMeasurement() {
+        String phone = Long.toString(PHONES.incrementAndGet());
+        long id = as(sales, () -> leads.capture(sales, registration(phone, "一组"), null)).customerId();
+        String prefix = "湖北省 武汉市 江岸区 大智街道 保成社区 ";
+        View initial = as(sales, () -> workflow.get(sales, id));
+        assertThat(registrationAddress(initial)).isEqualTo(prefix + "一组");
+        assertThat(initial.steps().get(4).fields()).isEmpty();
+        assertThat(count("fr_customer_workflow", id)).isZero();
+
+        as(sales, () -> leads.capture(sales, registration(phone, "二组"), null));
+        as(sales, () -> leads.capture(sales, registration(phone, "三组"), null));
+        as(sales, () -> leads.capture(sales, new LeadService.CaptureCommand("测试客户", phone, "补充需求", "到店"), null));
+        View followed = as(sales, () -> workflow.save(sales, id, "INVITATION",
+                invitation(workflowRevision(id)), "address-follow"));
+        assertThat(registrationAddress(followed)).isEqualTo(prefix + "三组");
+        assertThat(as(sales, () -> customers.get(sales, id).customer().getAddressDetail())).isEqualTo("一组");
+        assertThat(registrationAddress(as(boss, () -> workflow.get(boss, id)))).isNull();
+        assertThat(registrationAddress(reads.readAuthorized(tenant, store.orgId(), id))).isNull();
+        failure(404, () -> reads.readAuthorized(tenant + 1, store.orgId(), id));
+
+        View saved = as(sales, () -> workflow.save(sales, id, "MEASUREMENT",
+                new SaveCommand(followed.revision(), today(), "", Map.of("address", "已核实的地点"), List.of()), "address-save"));
+        assertThat(registrationAddress(saved)).isNull();
+        as(sales, () -> leads.capture(sales, registration(phone, "四组"), null));
+        View reopened = as(sales, () -> workflow.get(sales, id));
+        assertThat(registrationAddress(reopened)).isNull();
+        assertThat(reopened.steps().get(4).fields()).containsEntry("address", "已核实的地点");
+    }
+
+    @Test
+    void measurementAddressRequiresSameCustomerAndCompanyAndRespectsLaterProfileEdits() {
+        String phone = Long.toString(PHONES.incrementAndGet());
+        long id = as(sales, () -> leads.capture(sales, registration(phone, "主档"), null)).customerId();
+        var pending = as(otherTeamSales, () -> leads.capture(otherTeamSales, registration(phone, "待关联"), null));
+        assertThat(registrationAddress(as(sales, () -> workflow.get(sales, id)))).endsWith(" 主档");
+        as(boss, () -> leads.link(boss, pending.leadId(), 1L, "address-link"));
+        assertThat(registrationAddress(as(sales, () -> workflow.get(sales, id)))).endsWith(" 待关联");
+
+        String otherPhone = Long.toString(PHONES.incrementAndGet());
+        as(sales, () -> leads.capture(sales, registration(otherPhone, "其他客户"), null));
+        var unrelated = as(sales, () -> leads.capture(sales, registration(otherPhone, "其他客户重登"), null));
+        as(otherSales, () -> leads.capture(otherSales, registration(phone, "其他门店"), null));
+        var foreign = as(otherSales, () -> leads.capture(otherSales, registration(phone, "其他门店重登"), null));
+        currentPost.use(sales);
+        workflow.recordConsult(sales, id, unrelated.leadId(), "同店其他客户", "到店");
+        workflow.recordConsult(sales, id, foreign.leadId(), "其他门店", "到店");
+        assertThat(registrationAddress(workflow.get(sales, id))).endsWith(" 待关联");
+
+        // 旧端省略下级地址，新端可能回传整套旧址。只改姓名、微信和备注都不应覆盖最新登记。
+        CustomerDO current = customers.get(sales, id).customer();
+        var rename = new CustomerService.UpdateCommand("新姓名", null,
+                current.getProvince(), current.getCity(), current.getSummary());
+        customers.update(sales, id, rename, current.getRevision(), "address-rename");
+        customers.update(sales, id, rename, current.getRevision(), "address-rename");
+        assertThat(registrationAddress(workflow.get(sales, id))).endsWith(" 待关联");
+        current = customers.get(sales, id).customer();
+        customers.update(sales, id, new CustomerService.UpdateCommand(current.getName(), "测试微信",
+                current.getProvince(), current.getCity(), "更新备注", current.getDistrict(), current.getTown(),
+                current.getVillage(), current.getRegionCode(), current.getAddressDetail()), current.getRevision(), null);
+        assertThat(registrationAddress(workflow.get(sales, id))).endsWith(" 待关联");
+        assertThat(customers.get(sales, id).customer().getAddressDetail()).isEqualTo("主档");
+        leads.capture(sales, registration(phone, "最新重登"), null);
+        assertThat(registrationAddress(workflow.get(sales, id))).endsWith(" 最新重登");
+        current = customers.get(sales, id).customer();
+        customers.update(sales, id, new CustomerService.UpdateCommand(current.getName(), null,
+                current.getProvince(), current.getCity(), current.getSummary(), current.getDistrict(),
+                current.getTown(), current.getVillage(), current.getRegionCode(), "编辑后的新址"), current.getRevision(), null);
+        assertThat(registrationAddress(workflow.get(sales, id))).endsWith(" 编辑后的新址");
+        assertThat(jdbc.queryForList("""
+                SELECT command FROM pf_command_event
+                WHERE domain='franchise' AND aggregate_type='customer' AND aggregate_id=? AND org_id=?
+                  AND command IN ('customer-update','customer-profile-update') ORDER BY revision
+                """, String.class, id, store.orgId()))
+                .containsExactly("customer-profile-update", "customer-profile-update", "customer-update");
+    }
+
+    @Test
+    void measurementAddressKeepsNewRegistrationOnOldEditReplayButRespectsExplicitClear() {
+        String phone = Long.toString(PHONES.incrementAndGet());
+        long id = as(sales, () -> leads.capture(sales, registration(phone, "原址"), null)).customerId();
+        currentPost.use(sales);
+        CustomerDO current = customers.get(sales, id).customer();
+        var change = new CustomerService.UpdateCommand(current.getName(), null,
+                current.getProvince(), current.getCity(), current.getSummary(), current.getDistrict(),
+                current.getTown(), current.getVillage(), current.getRegionCode(), "曾经修改的地址");
+        customers.update(sales, id, change, current.getRevision(), "prior-address-edit");
+        leads.capture(sales, registration(phone, "再次登记"), null);
+        customers.update(sales, id, change, current.getRevision(), "prior-address-edit");
+        assertThat(registrationAddress(workflow.get(sales, id))).endsWith(" 再次登记");
+
+        current = customers.get(sales, id).customer();
+        customers.update(sales, id, new CustomerService.UpdateCommand(current.getName(), null,
+                current.getProvince(), current.getCity(), current.getSummary(), current.getDistrict(),
+                current.getTown(), current.getVillage(), current.getRegionCode(), ""), current.getRevision(), null);
+        assertThat(registrationAddress(workflow.get(sales, id))).isEqualTo("湖北省 武汉市 江岸区 大智街道 保成社区");
+    }
+
+    private static LeadService.CaptureCommand registration(String phone, String detail) {
+        return new LeadService.CaptureCommand("测试客户", phone, "建房咨询", "到店",
+                "湖北省", "武汉市", "江岸区", "大智街道", "保成社区", "420102002003", detail);
+    }
+
+    private static String registrationAddress(View view) {
+        return JsonUtils.parseTree(JsonUtils.toJsonString(view)).path("registrationAddress").asText(null);
     }
 
     @Test
