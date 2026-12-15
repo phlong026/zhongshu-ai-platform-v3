@@ -30,6 +30,7 @@
    <view class="columns balances">
     <view class="cell" wx:for="{{board.balances}}" wx:key="key">
      <button data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">{{item.label}}<view class="balance {{item.value.length>6?'long-value':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view></button>
+     <view wx:if="{{item.reviewText}}" class="by">{{item.reviewText}}</view>
      <button wx:if="{{index===0}}" class="tag red" data-key="dueReceipt" bindtap="metric">其中逾期 {{board.overdue.value}}{{board.overdue.unit}}</button>
      <button wx:else class="tag amber" data-key="soonPayable" bindtap="metric">近期需付 {{board.soon.value}}{{board.soon.unit}}</button>
     </view>
@@ -38,7 +39,7 @@
     <view class="clock"/><text class="subject">{{item.title}}</text><text class="aside">逾期 {{item.days}} 天</text><view class="end red"><text class="figure">{{item.value}}</text>{{item.unit}}</view><view class="chev"/>
    </button>
    <button wx:if="{{board.extra.length}}" class="more extra" bindtap="showFunds">{{expandedFunds?'收起':'更多资金事项'}}<view class="caret"/></button>
-   <block wx:if="{{expandedFunds}}"><button wx:for="{{board.extra}}" wx:key="key" class="line" data-key="{{item.key}}" bindtap="metric">{{item.label}}<text class="end">{{item.value}}{{item.unit}}</text><view class="chev"/></button></block>
+   <block wx:if="{{expandedFunds}}"><button wx:for="{{board.extra}}" wx:key="key" class="line" data-key="{{item.key}}" bindtap="metric"><view>{{item.label}}<view wx:if="{{item.reviewText}}" class="by">{{item.reviewText}}</view></view><text class="end">{{item.value}}{{item.unit}}</text><view class="chev"/></button></block>
   </view>
   <view class="panel">
    <view class="heading">项目贡献利润<text class="aside">项目累计 · 过程核算</text></view>

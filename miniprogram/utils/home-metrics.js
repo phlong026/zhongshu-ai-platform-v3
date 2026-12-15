@@ -21,7 +21,9 @@ function money(cents,compact=true){
  return {value:(n/100).toLocaleString('en-US',{maximumFractionDigits:2}),unit:'元'};
 }
 function metric(key,raw,role){
- const isMoney=moneyKeys.includes(key),cents=raw?.centsExact??raw?.cents;
+ const isMoney=moneyKeys.includes(key);
+ const partial=['receivable','undatedReceipt','projectDue'].includes(key)&&raw?.agreementReviewCount!=null;
+ const cents=partial?raw.verifiedCentsExact:raw?.centsExact??raw?.cents;
  const known=!!raw&&validCount(raw.total)&&validCents(cents);
  const out={key,label:labels[key],value:'—',unit:isMoney?'元':({newCustomers:'人',visits:'人',publications:'条',designs:'单',commissions:'单',followups:'人',materials:'单',opportunities:'项',budgets:'项',handover:'项',rectifications:'项',verify:'笔',incomplete:'笔'}[key]||'个'),known:!!known,caption:''};
  if(role==='owner'&&key==='customerNet')out.label='所选月合同 / 工程净回款';
@@ -32,6 +34,18 @@ function metric(key,raw,role){
  if(role==='owner'&&key==='projectDue')out.label='工程到期待收';
  if(role==='owner'&&key==='newCustomers')out.label='新增客户';
  if(role==='owner'&&key==='building')out.label='当前在建';
+ if(partial){
+  const n=raw.agreementReviewCount;
+  if(!validCount(n)||Number(n)<1||!validCount(raw.total))return out;
+  if(raw.hasVerifiedTerms===true&&known){
+   Object.assign(out,isMoney?money(cents):{value:String(raw.total)});
+   out.amountText=money(cents,false).value;
+  }else if(raw.hasVerifiedTerms!==false||Number(raw.total)!==0)return out;
+  out.known=true;out.reviewCount=n;
+  const basis=known?'已核实小计':'暂无已核金额';
+  out.reviewText=out.caption=basis+(known&&!isMoney?' '+money(cents).value+money(cents).unit:'')+' · 待核 '+n+' 期';
+  return out;
+ }
  if(!known)return out;
  Object.assign(out,isMoney?money(cents):{value:String(raw.total),unit:out.unit});
  if(key==='signed')out.caption=raw.total+' 单合同';
@@ -47,7 +61,7 @@ function metric(key,raw,role){
 }
 function view(role,result){const raw=result&&result.metrics||{},mapped={};Object.keys(labels).forEach(key=>mapped[key]=metric(key,raw[key],role));
  const overdue=metricMoney(raw.dueReceipt?.overdueCentsExact??raw.dueReceipt?.overdue_cents);
- if(mapped.receivable.known&&mapped.dueReceipt.known)mapped.receivable.caption='到期 '+mapped.dueReceipt.value+mapped.dueReceipt.unit+' · 逾期 '+overdue;
+ if(mapped.receivable.known&&!mapped.receivable.reviewCount&&mapped.dueReceipt.known)mapped.receivable.caption='到期 '+mapped.dueReceipt.value+mapped.dueReceipt.unit+' · 逾期 '+overdue;
  if(mapped.payable.known&&mapped.soonPayable.known)mapped.payable.caption='近期需付 '+mapped.soonPayable.value+mapped.soonPayable.unit;
  if(mapped.dueReceipt.known)mapped.dueReceipt.caption='其中逾期 '+overdue;
  mapped.soonPayable.caption='已逾期及未来7天';

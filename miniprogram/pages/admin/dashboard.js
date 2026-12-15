@@ -44,7 +44,7 @@ function metrics(result, period) {
     overdue, overdueCount:overdue.known ? Number(due.overdue_count) : 0,
     balances:[metric('receivable'),metric('payable')], soon:metric('soonPayable'),
     extra:['projectDue','projectDueReview','undatedReceipt','undatedPayable','materialPayableReview'].map(metric)
-      .filter(item => item.known && Number(raw[item.key].total) > 0),
+      .filter(item => item.known && (item.reviewCount || Number(raw[item.key].total) > 0)),
     asOf:result?.asOf ? result.asOf.slice(5).replace('-', '月') + '日' : '今天'
   };
 }

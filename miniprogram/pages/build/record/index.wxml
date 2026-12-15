@@ -217,7 +217,8 @@
      <button class="state-tab selected" data-url="{{links[3].url}}" bindtap="go">项目款项</button>
    </view>
    <view wx:if="{{view==='payments'&&materialSummary}}" class="eng-section">
-    <view class="eng-heading"><text>合同收款</text><button wx:if="{{projectLedgerUrl}}" class="eng-link" bindtap="openProjectLedger">项目账本 ›</button></view>
+    <view class="eng-heading"><text>{{materialSummary.agreement?'历史工程约定':'合同收款'}}</text><button wx:if="{{projectLedgerUrl}}" class="eng-link" bindtap="openProjectLedger">项目账本 ›</button></view>
+    <text wx:if="{{materialSummary.reviewCount}}" class="eng-muted agreement-review">待核 {{materialSummary.reviewCount}} 期，项目合计暂不显示，请财务核对原收据。</text>
     <view class="record-money-grid">
      <view><text>净实收</text><text>{{materialSummary.netText}}</text></view>
      <view><text>待核实</text><text>{{materialSummary.pendingText}}</text></view>

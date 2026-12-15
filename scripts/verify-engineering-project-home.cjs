@@ -1590,3 +1590,55 @@ test('原材料节点完成后仅只读核对，仍可登记同工程的下一�
  assert.equal(current().data.materialPlanReceiptUrl,'');
  assert.equal(server.submissions.length,2);
 });
+
+test('F07 工程原约定同收据净收400、待收600；不明期次不当结清，项目汇总不冒充完整',async()=>{
+  const f=await fixture(), termId='900719925474099353';
+  const paid={stage:'START',engineeringAgreement:true,agreementTermId:termId,
+    expectedCents:100000,confirmedCents:40000,remainingCents:60000};
+  const pending={stage:'TOPPING',engineeringAgreement:true,agreementTermId:'32',
+    engineeringAgreementNeedsReview:true,agreementExpectedCents:50000};
+  f.collections={stages:[paid],records:[]};
+  await f.open(Hub.url(id,'payments'));
+  let data=current().data;
+  assert.equal(data.materialSummary.netText,'¥ 400');
+  assert.equal(data.materialSummary.balanceText,'¥ 600');
+  assert.equal(data.installments[0].status,'部分收款');
+  const source=require('../miniprogram/utils/home-source-url');
+  const legacy={source_type:'project-receivable',stage_code:'START',stage_id:null,agreement_term_id:termId,project_id:id};
+  assert.match(source({...legacy,stage_id:'91'},'owner','receivable','2026-11','boss'),/view=payments$/);
+  const entry=source(legacy,'owner','receivable','2026-11','boss');
+  assert.match(entry,/agreementTermId=900719925474099353/);
+  assert.doesNotMatch(entry,/installmentId=/);
+  await f.open(entry);
+  assert.equal(current().data.form.stage,'START');
+  assert.ok(!current().data.form.stageId);
+  assert.deepEqual(current().data.actions,[]);
+  assert.match(current().data.routeNotice,/仅供查阅/);
+  for (const route of [{stage:'start',installmentId:'32'},{stage:'START',agreementTermId:'32'},
+    {stage:'TOPPING',agreementTermId:termId},{stage:'START',agreementTermId:termId,installmentId:termId}]) {
+    assert.throws(()=>Hub.item(route,'collection',f),/期次/);
+  }
+  f.collections.stages.push(pending);
+  const screen=await f.open(Hub.url(id,'payments'));
+  data=current().data;
+  assert.equal(data.materialSummary.balanceText,'—');
+  assert.equal(data.materialSummary.netText,'—');
+  assert.equal(data.materialSummary.remainingCents,null);
+  assert.equal(data.installments[1].status,'待财务核原单');
+  assert.equal(data.installments[1].expected,'¥ 500');
+  assert.equal(data.installments[1].balanceCents,null);
+  assert.equal(data.installments[1].remaining,'—');
+  assert.equal(data.installments[1].settled,false);
+  assert.equal(data.installments[1].collectible,false);
+  assert.match(await (await screen.$('.agreement-review')).text(),/待核 1 期/);
+  assert.equal(f.writes.length,0);
+  const zero=P.stagesView([{...paid,confirmedCents:100000,remainingCents:0}]);
+  assert.equal(zero[0].status,'已收齐');
+  assert.equal(P.fundsSummary([],zero,id).balanceText,'¥ 0');
+  assert.equal(P.fundsSummary([],P.stagesView([{stage:'START'}]),id).balanceText,'—');
+  const linked=P.stagesView([{...paid,stageId:'91',engineeringAgreementNeedsReview:true}])[0];
+  assert.equal(linked.status,'部分收款');
+  assert.ok(!linked.agreementTermId);
+  f.collections.stages=[{stage:'SIGN_AFTER',stageId:termId,expectedCents:100000,remainingCents:60000}];
+  assert.throws(()=>Hub.item({stage:'START',agreementTermId:termId},'collection',f),/期次/);
+});

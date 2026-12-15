@@ -511,3 +511,19 @@ test('结构化交付错误兼容原提示和详情重读，并保留原供货�
   assert.match(page.data.closure.blockers[0].text, /钢筋.*HRB400.*差量 6 吨/);
   assert.match(page.data.closure.blockers[0].url, /planId=72.*homeSupply=74.*materialId=73/);
 });
+
+test('F07 历史约定核实后的待收仅供展示，交付操作沿用原登记门槛', async () => {
+  const f = await fixture();
+  const stage = {stage:'START', engineeringAgreement:true, agreementTermId:'31'};
+  f.stages = [{...stage, expectedCents:'60000', confirmedCents:'40000', remainingCents:'20000',
+    legacyDeliveryPending:false}];
+  const page = await f.open();
+  assert.deepEqual(page.data.actions.map(row=>row.action), ['deliver']);
+  assert.match(page.data.closureFinance.note, /交付按原登记/);
+  f.stages = [{...stage, engineeringAgreementNeedsReview:true, agreementExpectedCents:60000,
+    legacyDeliveryPending:true}];
+  const blocked = await f.open();
+  assert.equal(blocked.data.closure.blockers.length, 1);
+  assert.doesNotMatch(blocked.data.closure.blockers[0].text, /净实收|差额/);
+  assert.deepEqual(f.writes, []);
+});

@@ -435,3 +435,33 @@ test('老板合同应收保留原始单号、零余额和差额，同额只显�
   f.page.toggleId();assert.ok(text().includes(id));f.page.toggleId();assert.ok(!text().includes(id));
  }
 });
+
+test('F07 财务、老板和工程只展示已核实小计；仅待核时不称为零，正式到期口径不混入',()=>{
+ const h=model(), raw={total:1,agreementReviewCount:2,hasVerifiedTerms:true,verifiedCentsExact:'60000'};
+ const metrics={receivable:raw,undatedReceipt:raw,projectDue:raw,dueReceipt:{total:0,cents:0,overdue_cents:0}};
+ const owner=require('../miniprogram/pages/admin/dashboard');
+ const finance=h.view('finance',{metrics}).metrics;
+ assert.equal(finance.receivable.value,'600');
+ assert.match(finance.receivable.caption,/已核实小计.*待核 2 期/);
+ assert.doesNotMatch(finance.dueReceipt.caption,/待核/);
+ const project=h.view('engineering',{metrics}).metrics.projectDue;
+ assert.equal(project.value,'1');assert.match(project.caption,/已核实小计.*600.*待核 2 期/);
+ const board=owner.metrics({metrics},'2026-11');
+ assert.equal(board.balances[0].value,'600');
+ const {render}=require('./role-page-runtime.cjs'),path=require('node:path');
+ const visible=nodes=>nodes.map(n=>(n.text||'')+visible(n.children||[])).join('');
+ const draw=(name,data)=>visible(render(path.resolve('miniprogram/pages',name,'index.wxml'),data));
+ const page=draw('admin/home',{homeFinanceTab:'ledger',board,expandedFunds:true});
+ assert.match(page,/已核实小计/);assert.match(page,/待核 2 期/);
+ const pending={total:0,agreementReviewCount:1,hasVerifiedTerms:false};
+ const unknown=h.metric('receivable',pending,'finance');
+ assert.equal(unknown.value,'—');assert.match(unknown.caption,/待核 1 期/);
+ assert.equal(owner.metrics({metrics:{undatedReceipt:pending}},'2026-11').extra.length,1);
+ const detail=draw('home-metrics',{metric:unknown,title:'待收余额',ready:true,rows:[]});
+ assert.match(detail,/待核 1 期/);assert.doesNotMatch(detail,/当前暂无此类未结事项/);
+ const mixed=h.metric('receivable',{...raw,cents:100000,centsExact:'100000'},'owner');
+ assert.equal(mixed.value,'600');
+ assert.equal(h.metric('receivable',{...raw,verifiedCentsExact:undefined},'finance').value,'—');
+ assert.equal(h.metric('receivable',{total:0,centsExact:'0'},'finance').value,'0');
+ assert.equal(h.metric('receivable',{...raw,total:0,verifiedCentsExact:'0'},'owner').value,'0');
+});

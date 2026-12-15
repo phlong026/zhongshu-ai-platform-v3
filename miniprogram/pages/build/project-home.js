@@ -1,8 +1,8 @@
 const record = '/pages/build/record/index';
 const list = '/pages/build/projects/index';
-const contextKeys = ['nodeId', 'stage', 'planId', 'homeSupply', 'materialId', 'installmentId', 'tab', 'focus', 'filter', 'tag', 'notice'];
+const contextKeys = ['nodeId', 'stage', 'planId', 'homeSupply', 'materialId', 'installmentId', 'agreementTermId', 'tab', 'focus', 'filter', 'tag', 'notice'];
 const materialKeys = ['materialId','homeSupply','planId'];
-const objectKeys = ['nodeId','installmentId',...materialKeys];
+const objectKeys = ['nodeId','installmentId','agreementTermId',...materialKeys];
 const has = (table, key) => Object.prototype.hasOwnProperty.call(table, key);
 const groups = {
   progress: {plan:'project', site:'node'},
@@ -89,6 +89,12 @@ function item(options, target, bundle) {
   }
   if (target === 'collection') {
     const rows=P.stagesView(bundle.collections?.stages);
+    if (has(options,'agreementTermId')) {
+      const legacy=rows.filter(row=>row.agreementTermId && row.agreementTermId===options.agreementTermId);
+      if (has(options,'installmentId') || legacy.length!==1 || legacy[0].key!==options.stage
+        || rows.filter(row=>row.key===options.stage).length!==1) throw unavailable('installment','payments');
+      return {stage:legacy[0].key,readOnly:true};
+    }
     const matches=rows.filter(row=>(!options.installmentId||row.stageId===options.installmentId)
       && (!options.stage||row.key===options.stage||row.stage===options.stage));
     if(!(options.stage||options.installmentId)||matches.length!==1)throw unavailable('installment','payments');
