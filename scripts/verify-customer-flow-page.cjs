@@ -1023,6 +1023,34 @@ test('现场测量自动带入本客户登记地址，手填和已有实测地�
   assert.equal(old.callsFor('entryCustomer').length,0);assert.equal(old.page.data.form.fields.address,'实测在南侧新址');
 });
 
+test('测量优先使用本流程登记地址，客户详情不可用也能带入且不覆盖用户清空', async () => {
+  const h=harness({step:'MEASUREMENT',api:{entryCustomer:async()=>{throw Error('客户详情不可用');}}});
+  h.state.registrationAddress='重登的新地址';
+  await h.open();await tick();
+  assert.equal(h.page.data.form.fields.address,'重登的新地址');
+  assert.equal(h.page.data.dirty,false);
+  h.page.input(event('address',''));
+  h.page.select('SITE_VISIT');h.page.select('MEASUREMENT');
+  assert.equal(h.page.data.form.fields.address,'');
+  assert.equal(h.callsFor('entryCustomer').length,0);
+  assert.equal(h.toasts.length,0);
+  const legacy=harness({step:'MEASUREMENT',api:{entryCustomer:async()=>({customer:{id:'42',city:'主档地址'}})}});
+  legacy.state.registrationAddress='  ';
+  await legacy.open();await tick();
+  assert.equal(legacy.page.data.form.fields.address,'主档地址');
+});
+
+test('从带看完成后直接进入测量时使用本次回执的登记地址', async () => {
+  const h=harness({step:'SITE_VISIT'});
+  for(const step of h.state.steps.slice(0,3)) Object.assign(step,{status:'COMPLETED',canWrite:false});
+  h.state.registrationAddress='最新登记的地点';
+  await h.open();
+  await h.page.submit({currentTarget:{dataset:{action:'complete'}}});
+  assert.equal(h.page.selectedCode,'MEASUREMENT');
+  assert.equal(h.page.data.form.fields.address,'最新登记的地点');
+  assert.equal(h.callsFor('entryCustomer').length,0);
+});
+
 test('测量先填日期、测量人或勾选核对，迟到的登记地址仍补入草稿并要求重新核对', async () => {
   const source=deferred(), h=harness({step:'MEASUREMENT',api:{entryCustomer:()=>source.promise}});
   await h.open();

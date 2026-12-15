@@ -47,7 +47,8 @@ function needsMeasurementAddress(page) {
 function applySource(page, context, key, value) {
   if (!current(page, context) || page._request !== context.read || page._pending || !value || page.data.expanded[key]) return;
   if (context.code === 'MEASUREMENT') {
-    if (page.data.busy || !needsMeasurementAddress(page)) return;
+    // 上一步完成回执切换表单时 busy 尚未解除，提交是否仍在进行以 _pending 为准。
+    if (!needsMeasurementAddress(page)) return;
   } else if (!page.editable() || page.data.dirty || page.data.form.fields[key]) return;
   const form = { ...page.data.form, fields: { ...page.data.form.fields, [key]: value } };
   if (context.code === 'MEASUREMENT') {
@@ -74,6 +75,8 @@ function prepare(page, step, draft, actor, user, api) {
     visitSiteMore: show && step.code === 'SITE_VISIT' && page.data.workflow.hasMoreEvents === true, visitSiteLoading: false, visitSiteError: '' });
   if (step.code === 'MEASUREMENT') {
     if (!needsMeasurementAddress(page)) return;
+    const address = text(page.data.workflow.registrationAddress);
+    if (address) return applySource(page, context, 'address', address);
   } else if (!customerPrefill[step.code] || draft || !fresh(step)) return;
   const prefillFailed = (error, label, key) => {
     if (!current(page, context) || page._request !== context.read) return;
