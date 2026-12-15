@@ -157,6 +157,43 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
     }
     @AfterEach void clearTenant() { storage.beforeRead = null; TenantContextHolder.clear(); }
 
+    @Test void o08PausedCustomerResumesWithoutChangingAnotherCustomerOrOriginalAttachment() throws Exception {
+        long first=customer(), second=customer();
+        LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        String original=Long.toString(upload(PDF,"application/pdf"));
+        var attachment=new CustomerWorkflowModel.Attachment(original,"测量原件.pdf");
+        var a=as(sales,()->workflow.save(sales,first,"MEASUREMENT",
+                new CustomerWorkflowModel.SaveCommand(0,today,"客户A测量",Map.of(),List.of(attachment)),"o08-a-measure"));
+        var b=as(sales,()->workflow.save(sales,second,"MEASUREMENT",
+                new CustomerWorkflowModel.SaveCommand(0,today,"客户B测量",Map.of(),List.of()),"o08-b-measure"));
+        var paused=as(sales,()->workflow.status(sales,first,
+                new CustomerWorkflowModel.StatusCommand(a.revision(),"PAUSED",null,"客户暂缓",today.plusDays(3)),"o08-pause-a"));
+        assertThat(paused.status()).isEqualTo("PAUSED");
+        assertThat(paused.nextFollowOn()).isEqualTo(today.plusDays(3));
+        assertThat(paused.completedCount()).isEqualTo(a.completedCount());
+        assertThat(paused.steps()).filteredOn(step->step.code().equals("MEASUREMENT"))
+                .singleElement().satisfies(step->assertThat(step.attachments()).containsExactly(attachment));
+        denied(()->as(sales,()->workflow.save(sales,first,"MEASUREMENT",
+                new CustomerWorkflowModel.SaveCommand(paused.revision(),today,"暂缓期间不得办理",Map.of(),List.of(attachment)),"o08-paused-write")));
+        denied(()->as(other,()->workflow.status(other,first,
+                new CustomerWorkflowModel.StatusCommand(paused.revision(),"ACTIVE",null),"o08-foreign-resume")));
+        assertThat(as(sales,()->workflow.get(sales,first)).revision()).isEqualTo(paused.revision());
+        assertThat(as(sales,()->workflow.get(sales,second))).isEqualTo(b);
+        var resumed=as(sales,()->workflow.status(sales,first,
+                new CustomerWorkflowModel.StatusCommand(paused.revision(),"ACTIVE",null),"o08-resume-a"));
+        assertThat(resumed.status()).isEqualTo("ACTIVE");
+        assertThat(resumed.nextFollowOn()).isEqualTo(today);
+        assertThat(resumed.completedCount()).isEqualTo(a.completedCount());
+        assertThat(resumed.steps()).filteredOn(step->step.code().equals("MEASUREMENT"))
+                .singleElement().satisfies(step->assertThat(step.attachments()).containsExactly(attachment));
+        var saved=as(sales,()->workflow.save(sales,first,"MEASUREMENT",
+                new CustomerWorkflowModel.SaveCommand(resumed.revision(),today,"恢复后继续测量",Map.of(),List.of(attachment)),"o08-resumed-write"));
+        assertThat(saved.steps()).filteredOn(step->step.code().equals("MEASUREMENT"))
+                .singleElement().satisfies(step->assertThat(step.attachments()).containsExactly(attachment));
+        assertThat(as(sales,()->workflow.get(sales,second))).isEqualTo(b);
+        System.out.printf("O08_PAUSED_RESUME_DB PASS customerA=%d customerB=%d asset=%s%n",first,second,original);
+    }
+
     @Test void quotationCandidatesAllowAccountLocksWhenAnOriginalExists() throws Exception {
         long id = customer();
         var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(

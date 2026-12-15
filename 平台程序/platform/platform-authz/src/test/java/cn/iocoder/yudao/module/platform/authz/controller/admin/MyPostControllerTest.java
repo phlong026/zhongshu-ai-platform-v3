@@ -33,6 +33,7 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -81,6 +82,82 @@ class MyPostControllerTest {
                 .andExpect(jsonPath("$.data[0].orgName").value("测试门店"))
                 .andExpect(jsonPath("$.data[0].tenantId").value(42))
                 .andExpect(jsonPath("$.data[0].postId").value(11));
+    }
+
+    @Test
+    void miniEngineeringActionsAreCheckedPerPostAndDoNotChangeWebCapabilities() throws Exception {
+        var engineer = new PostSnapshot(11L, 7L, 100L, "store", "engineer", null, false, Set.of());
+        var finance = new PostSnapshot(12L, 7L, 100L, "store", "finance", null, false, Set.of());
+        when(staffPostService.listActivePosts(7L)).thenReturn(List.of(
+                new StaffPostDO().setId(11L), new StaffPostDO().setId(12L)));
+        when(staffPostService.findActivePost(7L, 11L)).thenReturn(Optional.of(engineer));
+        when(staffPostService.findActivePost(7L, 12L)).thenReturn(Optional.of(finance));
+        when(systemDirectory.roleHasPermission(anyString(), anyString())).thenAnswer(call -> {
+            String role = call.getArgument(0), permission = call.getArgument(1);
+            return "engineer".equals(role) ? "franchise:engineering:write".equals(permission)
+                    : Set.of("franchise:engineering:query", "franchise:engineering:terms",
+                            "franchise:fin:register").contains(permission);
+        });
+
+        mvc.perform(get("/platform/posts/mine"))
+                .andExpect(jsonPath("$.data[0].permissions", containsInAnyOrder("franchise:engineering:write")))
+                .andExpect(jsonPath("$.data[1].permissions", containsInAnyOrder("franchise:engineering:query",
+                        "franchise:engineering:terms", "franchise:fin:register")));
+        when(currentPost.require()).thenReturn(finance);
+        mvc.perform(get("/platform/posts/current-context"))
+                .andExpect(jsonPath("$.data.post.permissions", containsInAnyOrder("franchise:engineering:query",
+                        "franchise:engineering:terms", "franchise:fin:register")))
+                .andExpect(jsonPath("$.data.permissions", hasSize(0)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"finance", "finance-lead"})
+    void ledgerRegistrationTracksGrantAndRevocationOnTheNextPostRefresh(String role) throws Exception {
+        var post = new PostSnapshot(12L, 7L, 100L, "store", role, null, false, Set.of());
+        String register = "franchise:fin:register";
+        when(staffPostService.listActivePosts(7L)).thenReturn(List.of(new StaffPostDO().setId(12L)));
+        when(staffPostService.findActivePost(7L, 12L)).thenReturn(Optional.of(post));
+        when(currentPost.require()).thenReturn(post);
+        var granted = new java.util.HashSet<>(Set.of(register, "franchise:fin:query"));
+        when(systemDirectory.roleHasPermission(anyString(), anyString())).thenAnswer(call ->
+                role.equals(call.getArgument(0)) && granted.contains(call.getArgument(1)));
+
+        mvc.perform(get("/platform/posts/mine"))
+                .andExpect(jsonPath("$.data[0].permissions", hasItem(register)));
+        mvc.perform(get("/platform/posts/current-context"))
+                .andExpect(jsonPath("$.data.post.permissions", hasItem(register)))
+                .andExpect(jsonPath("$.data.permissions", not(hasItem(register))));
+
+        granted.remove(register);
+        mvc.perform(get("/platform/posts/mine"))
+                .andExpect(jsonPath("$.data[0].permissions", not(hasItem(register))));
+        mvc.perform(get("/platform/posts/current-context"))
+                .andExpect(jsonPath("$.data.post.permissions", not(hasItem(register))))
+                .andExpect(jsonPath("$.data.permissions", hasItem("franchise:fin:query")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "store, finance-lead, franchise:fin:payment-void",
+            "store, sales, franchise:commission:submit",
+            "headquarters, sales-lead, franchise:commission:submit"
+    })
+    void miniActionsRespectIndividualGrantsWithoutAddingWebWriteAccess(
+            String orgType, String role, String permission) throws Exception {
+        var post = new PostSnapshot(12L, 7L, 100L, orgType, role, null, false, Set.of());
+        when(staffPostService.listActivePosts(7L)).thenReturn(List.of(new StaffPostDO().setId(12L)));
+        when(staffPostService.findActivePost(7L, 12L)).thenReturn(Optional.of(post));
+        when(currentPost.require()).thenReturn(post);
+        when(systemDirectory.roleHasPermission(anyString(), anyString())).thenAnswer(call ->
+                role.equals(call.getArgument(0)) && permission.equals(call.getArgument(1)));
+
+        var allowed = "headquarters".equals(orgType)
+                ? new String[]{"franchise:store-map:read-all", permission} : new String[]{permission};
+        mvc.perform(get("/platform/posts/mine"))
+                .andExpect(jsonPath("$.data[0].permissions", containsInAnyOrder(allowed)));
+        mvc.perform(get("/platform/posts/current-context"))
+                .andExpect(jsonPath("$.data.post.permissions", containsInAnyOrder(allowed)))
+                .andExpect(jsonPath("$.data.permissions", not(hasItem(permission))));
     }
 
     @Test

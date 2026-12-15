@@ -117,6 +117,13 @@ public class HandoverService {
         if(input.confirmationAssetId()==null) throw exception(HANDOVER_INPUT_INVALID);
         manifests.validate(post,commission.getCompanyId(),input.confirmationAssetId(),"CONTRACT_ATTACHMENT");
         StaffPostDO manager = requireManager(post, commission.getCompanyId(), input.managerUserId());
+        // 历史内部委托首次移交、退回重提均须先签约；持有共享行锁至提交，避免并发作废。
+        var signed = jdbc.queryForList(
+                "SELECT id FROM fr_sale_contract WHERE company_id=? AND customer_id=? AND status='SIGNED' AND NOT deleted FOR SHARE",
+                Long.class, post.orgId(), commission.getCustomerId());
+        if (signed.size() != 1) {
+            throw exception(HANDOVER_SIGNED_CONTRACT_REQUIRED);
+        }
         Integer maxVersion = handoverMapper.selectMaxVersion(commissionId);
         CommissionHandoverDO handover = new CommissionHandoverDO()
                 .setCompanyId(commission.getCompanyId()).setCommissionId(commissionId)

@@ -1699,6 +1699,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         var contract=signed(customer);
         var input=Map.<String,Object>of(
                 "contractId",contract.getId().toString(), "engineer",miniActor(engineer), "finance",miniActor(finance),
+                "secondEngineer",miniActor(secondEngineer),
                 "today",today().toString(), "drawing",Long.toString(upload(engineer,"ENG_DRAWING")),
                 "photo",Long.toString(upload(engineer,"ENG_SITE_PHOTO")));
         var projectApi = engineeringController(new EngProjectController(), "projects", projects);
@@ -2130,6 +2131,42 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
             } finally { currentPost.clear(); }
         }
         System.out.printf("O08_TWO_MONTH_LEDGER_DB PASS current=%s prior=%s incomingCurrent=100000 incomingPrior=40000%n",monthA,monthB);
+
+        // The second contract explicitly makes its last installment payable after
+        // delivery. Archive its engineering records without fabricating a receipt.
+        assertThat(tailB.getAfterDelivery()).isTrue();
+        var nodesB=jdbc.queryForList("SELECT id FROM fr_eng_plan_node WHERE project_id=? AND milestone IS DISTINCT FROM 'START' ORDER BY node_index",Long.class,projectB);
+        assertThat(nodesB).isNotEmpty();
+        long photoB=upload(secondEngineer,"ENG_SITE_PHOTO"), drawingB=upload(secondEngineer,"ENG_DRAWING");
+        for(long node:nodesB){
+            as(secondEngineer,()->plans.startNode(secondEngineer,projectB,node,today(),key()));
+            as(secondEngineer,()->plans.completeNode(secondEngineer,projectB,node,new EngPlanService.NodeRecordCommand(
+                    today(),"客户B节点施工检查合格",photoB,true),key()));
+        }
+        as(secondEngineer,()->engClosure.deliver(secondEngineer,projectB,new EngClosureService.DeliverCommand(today(),"客户B",null,drawingB,"客户B交付签收"),key()));
+        as(secondEngineer,()->engClosure.settle(secondEngineer,projectB,new EngClosureService.SettleCommand(today(),"客户B工程结算，尾款尚未收齐",drawingB),key()));
+        as(secondEngineer,()->engClosure.archive(secondEngineer,projectB,key()));
+        for(long archived:List.of(projectA,projectB)){
+            assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_project WHERE id=?",String.class,archived)).isEqualTo("ARCHIVED");
+        }
+        assertThat(count("fr_fin_receipt","customer_id",first)).isEqualTo(2);
+        assertThat(count("fr_fin_receipt","customer_id",second)).isOne();
+        assertThat(as(finance,()->contracts.stageCollected(finance,tailA.getId()))).isEqualTo(60000L);
+        assertThat(as(finance,()->contracts.stageCollected(finance,tailB.getId()))).isZero();
+        assertThat(as(sales,()->contracts.stageSummary(sales,b.getId())).get(1))
+                .containsEntry("collectedCents",0L).containsEntry("balanceCents",60000L);
+        assertThat(as(secondEngineer,()->collections.summary(secondEngineer,projectB)).get(1))
+                .containsEntry("confirmedCents",0L).containsEntry("remainingCents",60000L);
+        for(var role:List.of(finance,boss)){
+            assertThat(as(role,()->collections.summary(role,projectA)).get(1)).containsEntry("confirmedCents",60000L).containsEntry("remainingCents",0L);
+            assertThat(as(role,()->collections.summary(role,projectB)).get(1)).containsEntry("confirmedCents",0L).containsEntry("remainingCents",60000L);
+        }
+        var unpaidArchiveLedger=financeBooks.ledger(finance.orgId(),"project:"+projectB);
+        assertThat(((Number)((Map<?,?>)unpaidArchiveLedger.get("summary")).get("received_cents")).longValue()).isEqualTo(40000L);
+        assertThat((List<Map<String,Object>>)unpaidArchiveLedger.get("entries"))
+                .anySatisfy(row->assertThat(row).containsEntry("id",Long.toString(receiptB)))
+                .noneSatisfy(row->assertThat(row).containsEntry("id",Long.toString(tailReceipt)));
+        System.out.printf("O08_ARCHIVED_UNPAID_DB PASS projectA=%d projectB=%d tailA=0 tailB=60000 receivedB=40000%n",projectA,projectB);
     }
 
     @Test void engineeringDeclarationConfirmationPreservesOneAccountReceiptAndAllRoleBalances() throws Exception {

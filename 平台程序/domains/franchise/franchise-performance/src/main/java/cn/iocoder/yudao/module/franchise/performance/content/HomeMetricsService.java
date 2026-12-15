@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.performance.content;
 
+import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import org.springframework.jdbc.core.JdbcTemplate;
 import static cn.iocoder.yudao.module.franchise.api.EngineeringRectificationAssignments.ROUTING;
@@ -74,6 +75,22 @@ public class HomeMetricsService {
                     AND s.customer_id=c.id AND h.status IN ('PENDING','ACCEPTED'))
             GROUP BY c.id,c.name
             """;
+    static final String PENDING_HANDOVER = SIGNED_CUSTOMER_HANDOVER+" UNION ALL "+CUSTOMER_HANDOVER+"h.status='RETURNED' UNION ALL "+ COMMISSION+"s.status IN ('EXTERNAL_READY','DISPATCHED','HANDOVER_RETURNED') AND NOT EXISTS "
+                    +"(SELECT 1 FROM fr_sale_contract k WHERE k.company_id=c.company_id AND k.customer_id=c.id AND k.status='SIGNED' AND NOT k.deleted AND k.signed_date IS NOT NULL)";
+    static final String ATTENTION = """
+                SELECT p.id::text id,p.name title,reason.subtitle,(p.create_time AT TIME ZONE 'Asia/Shanghai')::date date,
+                       0::bigint amount,'project' source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
+                FROM projects p CROSS JOIN LATERAL (
+                    SELECT concat_ws(' · ',
+                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_plan_node n WHERE n.project_id=p.id AND n.company_id=p.company_id
+                        AND n.status<>'DONE' AND COALESCE(n.baseline_end_date,n.end_date)<(SELECT today FROM cfg)) THEN '节点逾期' END,
+                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_rectification i WHERE i.project_id=p.id AND i.company_id=p.company_id
+                        AND i.state<>'CLOSED') THEN '整改未销项' END,
+                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_supply_receipt r WHERE r.project_id=p.id AND r.company_id=p.company_id
+                        AND r.quality='REJECTED' AND r.quality_resolution->>'result' IS DISTINCT FROM '更换后合格') THEN '材料质量异常' END
+                    ) subtitle
+                ) reason WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER') AND reason.subtitle<>''
+                """;
     private static String month(String date) { if(date.endsWith("create_time")||date.endsWith("published_at"))date="("+date+" AT TIME ZONE 'Asia/Shanghai')"; return date+">=(SELECT begin_date FROM cfg) AND "+date+"<(SELECT end_date FROM cfg)"; }
     private static String cash(String kind,boolean customersOnly) {
         String select=customersOnly
@@ -100,10 +117,8 @@ public class HomeMetricsService {
             add(m,"designs","设计办理中","单",false,"已提交、尚未完成工程接收的有效设计委托。",COMMISSION+"s.status NOT IN ('DRAFT','ACCEPTED','CANCELLED','VOID')");
             add(m,"commissions","设计委托","单",true,"外部委托按首次登记、旧委托按首次提交计入当月；变更、重试和旧单转换不重复计数。",FIRST_COMMISSION+month("(COALESCE(v.create_time,e.created_at) AT TIME ZONE 'Asia/Shanghai')"));
             add(m,"followups","待跟进","人",false,"尚未首次跟进，或约定的下次跟进日期已到（含今天）的客户；已流失、暂缓不计入。",CUSTOMER.replace("(c.create_time AT TIME ZONE 'Asia/Shanghai')::date date","c.next_visit_date date")+"NOT"+INACTIVE_CUSTOMER+" AND (c.last_follow_at IS NULL OR c.next_visit_date<=(SELECT today FROM cfg))");
-            String legacyReady = COMMISSION+"s.status IN ('EXTERNAL_READY','DISPATCHED','HANDOVER_RETURNED') AND NOT EXISTS "
-                    +"(SELECT 1 FROM fr_sale_contract k WHERE k.company_id=c.company_id AND k.customer_id=c.id AND k.status='SIGNED' AND NOT k.deleted AND k.signed_date IS NOT NULL)";
             add(m,"handover","待移交","项",false,"已签约待首次移交、工程退回待补充的客户及待移交的历史业务。",
-                    SIGNED_CUSTOMER_HANDOVER+" UNION ALL "+CUSTOMER_HANDOVER+"h.status='RETURNED' UNION ALL "+legacyReady);
+                    PENDING_HANDOVER);
         }
         if(role.equals("engineering")||role.equals("owner")) {
             add(m,"building","在建项目","个",false,"当前处于施工中的工程。",PROJECT+"p.status='IN_PROGRESS'");
@@ -164,20 +179,7 @@ public class HomeMetricsService {
                         "有待收余额但尚无同公司合同与工程的可核对原单关系，暂不计入项目到期待收。",
                         "SELECT * FROM debts WHERE source_type='receivable' AND project_id IS NULL AND amount>0");
             }
-            add(m,"attention","需关注工程","个",false,"在办项目按逾期节点、未销项整改及材料质量异常去重，明细列出实际原因。","""
-                SELECT p.id::text id,p.name title,reason.subtitle,(p.create_time AT TIME ZONE 'Asia/Shanghai')::date date,
-                       0::bigint amount,'project' source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
-                FROM projects p CROSS JOIN LATERAL (
-                    SELECT concat_ws(' · ',
-                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_plan_node n WHERE n.project_id=p.id AND n.company_id=p.company_id
-                        AND n.status<>'DONE' AND COALESCE(n.baseline_end_date,n.end_date)<(SELECT today FROM cfg)) THEN '节点逾期' END,
-                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_rectification i WHERE i.project_id=p.id AND i.company_id=p.company_id
-                        AND i.state<>'CLOSED') THEN '整改未销项' END,
-                      CASE WHEN EXISTS(SELECT 1 FROM fr_eng_supply_receipt r WHERE r.project_id=p.id AND r.company_id=p.company_id
-                        AND r.quality='REJECTED' AND r.quality_resolution->>'result' IS DISTINCT FROM '更换后合格') THEN '材料质量异常' END
-                    ) subtitle
-                ) reason WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER') AND reason.subtitle<>''
-                """);
+            add(m,"attention","需关注工程","个",false,"在办项目按逾期节点、未销项整改及材料质量异常去重，明细列出实际原因。",ATTENTION);
         }
         if(role.equals("finance")||role.equals("owner")) {
             add(m,"received","已登记收款","元",true,"财务已登记的公司收款，包含经营收款及员工归还等。",cash("RECEIPT",false));
@@ -281,8 +283,10 @@ public class HomeMetricsService {
           FROM receipts r LEFT JOIN contract_receipt_claims a ON a.company_id=r.company_id AND a.receipt_id=r.id
           LEFT JOIN fr_eng_project p ON p.id=COALESCE(a.engineering_project_id,r.project_id) AND p.company_id=r.company_id
           WHERE r.status='已登记' AND NOT r.deleted
-          UNION ALL SELECT m.id::text,COALESCE(q.stage,'付款'),COALESCE(q.recipient,'已核实付款'),m.pay_date,m.amount_cents,'payment',m.id::text,q.customer_id::text,m.project_id::text,'PAYMENT',(m.voucher_file_id IS NULL OR NULLIF(trim(m.transaction_no),'') IS NULL),0::bigint
-          FROM fr_fin_payment m LEFT JOIN fr_fin_payable q ON q.id=m.payable_id AND q.company_id=m.company_id WHERE m.company_id=(SELECT org FROM cfg) AND m.status='已核实' AND m.funding_type='COMPANY' AND NOT m.deleted
+          UNION ALL SELECT m.id::text,COALESCE(q.stage,'付款'),COALESCE(q.recipient,'已核实付款'),m.pay_date,m.amount_cents,'payment',m.id::text,q.customer_id::text,m.project_id::text,'PAYMENT',(m.voucher_file_id IS NULL OR NULLIF(trim(COALESCE(m.transaction_no,batch.transaction_no)),'') IS NULL),0::bigint
+          FROM fr_fin_payment m LEFT JOIN fr_fin_payable q ON q.id=m.payable_id AND q.company_id=m.company_id
+          LEFT JOIN fr_fin_purchase_allocation batch ON batch.company_id=m.company_id AND batch.payment_id=m.id
+          WHERE m.company_id=(SELECT org FROM cfg) AND m.status='已核实' AND m.funding_type='COMPANY' AND NOT m.deleted
           UNION ALL SELECT f.id::text,COALESCE(r.name,q.stage,'退款'),COALESCE(f.reason,'退款'),f.date,CASE WHEN f.refund_direction='client' THEN -f.amount_cents ELSE f.amount_cents END,'refund',f.id::text,COALESCE(a.customer_id,r.customer_id,q.customer_id,p.customer_id)::text,COALESCE(r.project_id,m.project_id)::text,CASE WHEN f.refund_direction='client' THEN 'REFUND' ELSE 'EXPENSE_REFUND' END,(f.voucher_file_id IS NULL OR NULLIF(trim(f.transaction_no),'') IS NULL),-COALESCE(fa.contract_cents,0)
           FROM valid_refunds f LEFT JOIN contract_refund_claims fa ON fa.company_id=f.company_id AND fa.refund_id=f.id
           LEFT JOIN contract_receipt_claims a ON a.company_id=f.company_id AND a.receipt_id=f.receipt_id
@@ -332,9 +336,11 @@ public class HomeMetricsService {
         obligations AS (
           SELECT q.id::text id,COALESCE(q.recipient,'待补收款方') title,COALESCE(q.stage,'待付款') subtitle,q.due_date date,
           CASE WHEN q.due_date IS NULL THEN 'UNDATED' ELSE 'FINANCE_REGISTERED' END date_source,
-          (CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id AND f.funding_type='EMPLOYEE'),0) FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted),0) ELSE q.total_cents END
-          -COALESCE((SELECT sum(LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0),m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id),0))) FROM fr_fin_payment m WHERE m.payable_id=q.id AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted),0)
-          +CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT sum(r.amount_cents) FROM fr_fin_receipt r WHERE r.company_id=q.company_id AND r.source_ref='employee-recovery:'||q.id AND r.status='已登记' AND NOT r.deleted),0) ELSE 0 END)::bigint amount,
+          (CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id AND f.funding_type='EMPLOYEE'),0)
+            +
+        """ + EmployeeRecoverySql.CURRENT + """
+            FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND m.funding_type='EMPLOYEE' AND NOT m.deleted),0) ELSE q.total_cents END
+          -COALESCE((SELECT sum(LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0),m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id),0))) FROM fr_fin_payment m WHERE m.payable_id=q.id AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted),0))::bigint amount,
           CASE WHEN q.source_type='reimbursement' THEN 'reimbursement' ELSE 'payable' END source_type,q.id::text source_id,q.customer_id::text customer_id,q.project_id::text project_id
           FROM fr_fin_payable q WHERE q.company_id=(SELECT org FROM cfg) AND NOT q.deleted AND q.status<>'已作废'
         )

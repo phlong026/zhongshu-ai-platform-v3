@@ -161,6 +161,7 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test void ledgerIncludesPreProjectDesignCostsAndPagesSameScopedSummary() {
+        FinExpenseSourceFixture.install(jdbc);
         var store=fixture.post(storeOrg,"finance",null);
         currentPost.use(store);
         new TransactionTemplate(transactionManager).executeWithoutResult(tx->{

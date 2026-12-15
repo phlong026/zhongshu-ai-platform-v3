@@ -123,6 +123,12 @@ public class CustomerController {
         return success(customerService.ownerOptions(currentPost.require()));
     }
 
+    @GetMapping("/transfer-options")
+    @PreAuthorize("@post.has('franchise:customer:transfer')")
+    public CommonResult<?> transferOptions(@RequestParam long customerId) {
+        return success(customerService.transferOptions(currentPost.require(),customerId));
+    }
+
     @GetMapping("/transfer-candidates")
     @Operation(summary = "接手人候选：本组织在岗 sales/sales-lead；非老板按授权团队收窄，停用账号排除")
     @PreAuthorize("@post.has('franchise:customer:transfer')")

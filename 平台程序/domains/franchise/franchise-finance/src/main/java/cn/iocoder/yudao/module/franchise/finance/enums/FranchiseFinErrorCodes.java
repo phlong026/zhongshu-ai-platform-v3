@@ -19,10 +19,14 @@ public interface FranchiseFinErrorCodes {
     ErrorCode REFUND_SOURCE_INVALID = new ErrorCode(1_102_000_006, "仅已登记的收款可以登记退款");
     ErrorCode REFUND_NOT_FOUND = new ErrorCode(1_102_000_007, "退款记录不存在");
     ErrorCode REFUND_ALREADY_REPLACED = new ErrorCode(1_102_000_008, "该退款已被更正，不能重复操作");
+    ErrorCode REFUND_VOID_EXCEEDS_STAGE = new ErrorCode(1_102_000_054,
+            "作废退款后该合同期次净收款将超过约定金额，请财务核对原单");
     ErrorCode TXN_NO_OCCUPIED = new ErrorCode(1_102_000_009, "该流水号已被其他记录占用");
     ErrorCode PAYMENT_EXCEED_PAYABLE = new ErrorCode(1_102_000_010, "累计付款超出应付金额");
     ErrorCode PAYMENT_PAYABLE_REQUIRED = new ErrorCode(1_102_000_011, "付款必须关联应付记录");
     ErrorCode PAYMENT_NOT_FOUND = new ErrorCode(1_102_000_012, "付款记录不存在");
+    ErrorCode PURCHASE_BATCH_PAYMENT_NOT_VOIDABLE = new ErrorCode(1_102_000_053,
+            "合并采购付款不能单笔作废，请核对原批次；仅在实际收到退款后登记支出退回");
     ErrorCode PAYMENT_NOT_FOUND_EXPENSE = new ErrorCode(1_102_000_030, "支出退回关联付款单不存在");
     ErrorCode EXPENSE_REFUND_EXCEED = new ErrorCode(1_102_000_031, "支出退回金额超过已付现金余额");
     ErrorCode EXPENSE_REFUND_SOURCE_INVALID = new ErrorCode(1_102_000_032, "仅已核实的付款可以登记支出退回");

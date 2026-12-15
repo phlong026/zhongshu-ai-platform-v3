@@ -67,7 +67,10 @@ public class EngMaterialController {
     @PreAuthorize("@post.has('" + EngineeringPermissions.TERMS + "')")
     public CommonResult<Map<String, Object>> terms(@PathVariable long supplyId, @RequestBody Map<String, Object> body,
                                                    @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
-        return success(materials.terms(post(), supplyId, new EngMaterialService.TermsCommand(
+        var actor=post();
+        if(!"store".equals(actor.orgType()) || !java.util.Set.of("finance","finance-lead","boss").contains(actor.roleCode()))
+            throw new cn.iocoder.yudao.framework.common.exception.ServiceException(403,"请由本公司财务或老板核对采购金额");
+        return success(materials.terms(actor, supplyId, new EngMaterialService.TermsCommand(
                 str(body.get("supplier")), decimal(body.get("unitPrice")), decimal(body.get("freight")),
                 str(body.get("contact")), localDate(body.get("promiseDate")), str(body.get("basis"))),
                 requireIdem(idem)));

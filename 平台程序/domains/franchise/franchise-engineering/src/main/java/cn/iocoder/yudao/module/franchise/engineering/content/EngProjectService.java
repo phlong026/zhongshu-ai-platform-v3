@@ -574,14 +574,46 @@ public class EngProjectService {
     List<Long> activeParticipantIds(FrEngProjectDO project) {
         return jdbcTemplate.queryForList("SELECT DISTINCT s.user_id "+ACTIVE_POSTS+
                 " AND s.org_id=? AND s.user_id IN (?,?) ORDER BY s.user_id",Long.class,
-                project.getCompanyId(),project.getManagerUserId(),project.getAssignedEngineerUserId());
+                project.getCompanyId(),project.getManagerUserId(),project.getAssignedEngineerUserId()).stream().filter(systemDirectory::userUsable).toList();
     }
 
     void requireActiveParticipant(FrEngProjectDO project,Long userId) {
         if (userId==null || !(userId.equals(project.getManagerUserId()) || userId.equals(project.getAssignedEngineerUserId()))
+                || !systemDirectory.userUsable(userId)
                 || jdbcTemplate.queryForList("SELECT s.id "+ACTIVE_POSTS+" AND s.org_id=? AND s.user_id=? ORDER BY s.id FOR SHARE OF s",
                     Long.class,project.getCompanyId(),userId).isEmpty())
             throw exception(ENGINEERING_INPUT_INVALID,"请选择本项目仍有有效工程任职的负责人或指定工程师");
+    }
+
+    /** 现场人员独立于负责人。旧人员的未完成整改保留原责任人，交负责人重新分派。 */
+    @Transactional(rollbackFor=Exception.class)
+    public Map<String,Object> assignFieldEngineer(PostSnapshot post,long projectId,long target,long expected,String key) {
+        key=commands.requireIdempotencyKey(key);
+        var project=projects.lockOwnedByCompany(projectId,post.orgId(),post.userId());
+        if (project==null || project.getManagerUserId()!=post.userId() || !FranchiseRoles.atStore(post)
+                || !FranchiseRoles.has(post,FranchiseRoles.ENGINEER)) throw exception(ENGINEERING_FORBIDDEN);
+        requireCurrentEngineer(post);
+        var payload=Map.of("project",projectId,"assignEngineer",target,"expected",expected);
+        var prior=commands.replayed(post,key,payload);
+        if(prior.isPresent())return detail(post,projectId);
+        EngGuard.requireActionAllowed(closures.selectByProject(post.orgId(),projectId),"project");
+        if(!java.util.Objects.equals(project.getAssignedEngineerUserId(),expected==0?null:Long.valueOf(expected)))
+            throw exception(ENGINEERING_INPUT_INVALID,"现场人员已变化，请刷新");
+        if (target==post.userId() || target==expected || !systemDirectory.userUsable(target)
+                || jdbcTemplate.queryForList("SELECT s.id "+ACTIVE_POSTS+" AND s.org_id=? AND s.user_id=? ORDER BY s.id FOR SHARE OF s",
+                    Long.class,post.orgId(),target).isEmpty()) throw exception(MANAGER_INVALID);
+        long rev=project.getRevision();
+        Revisions.requireUpdated(projects.updateByRevision(projectId,rev,u->u.set(FrEngProjectDO::getAssignedEngineerUserId,target)));
+        commands.record(post,AGGREGATE,projectId,rev+1,"eng-field-engineer",payload,key);
+        return detail(post,projectId);
+    }
+
+    void requireCurrentEngineer(PostSnapshot post) {
+        if (!FranchiseRoles.atStore(post) || !FranchiseRoles.has(post,FranchiseRoles.ENGINEER)
+                || jdbcTemplate.queryForList("SELECT s.id "+ACTIVE_POSTS+
+                    " AND s.id=? AND s.org_id=? AND s.user_id=? AND s.role_code=?"+(org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly()?"":" FOR SHARE OF s"),
+                    Long.class,post.postId(),post.orgId(),post.userId(),post.roleCode()).isEmpty())
+            throw exception(ENGINEERING_FORBIDDEN);
     }
 
     // ===================== 换负责人 =====================
@@ -710,18 +742,22 @@ public class EngProjectService {
         view.put("sourceType", project.getSourceType());
         view.put("sourceCommissionId", project.getSourceCommissionId());
         boolean customerHandover = project.getSourceCustomerHandoverId() != null;
-        var handover = commissionQuery==null || project.getSourceCommissionId()==null ? null
+        // DirectCustomerHandoverService 只允许门店老板及本项目工程人员查看已接收的直交原件。
+        // 财务可读项目收支，但不能因此读取客户业务资料（同一人切换到财务岗也不例外）。
+        boolean directReader = customerHandover && FranchiseRoles.atStore(post)
+                && (FranchiseRoles.isBoss(post) || own && FranchiseRoles.has(post, FranchiseRoles.ENGINEER));
+        var handover = customerHandover || commissionQuery==null || project.getSourceCommissionId()==null ? null
                 : commissionQuery.findHandoverContext(post.orgId(),project.getSourceCommissionId());
-        if (full && customerHandover && commissionQuery != null) {
+        if (directReader && commissionQuery != null && project.getCustomerId() != null) {
             handover = commissionQuery.findCustomerHandoverContext(post.orgId(), project.getCustomerId(),
                     project.getSourceCustomerHandoverId(), projectId);
         }
         boolean externalHandover=handover!=null && "EXTERNAL".equals(handover.mode());
-        view.put("sourceCustomerHandoverId", full ? project.getSourceCustomerHandoverId() : null);
+        view.put("sourceCustomerHandoverId", directReader ? project.getSourceCustomerHandoverId() : null);
         view.put("handoverMode", customerHandover ? "CUSTOMER_DIRECT" : handover==null?null:handover.mode());
         view.put("customerHandoverVersion", customerHandover && handover!=null ? handover.version() : null);
         view.put("externalHandoverVersion",externalHandover?handover.version():null);
-        boolean canReadPacket = full && handover != null && (externalHandover || customerHandover);
+        boolean canReadPacket = handover != null && (externalHandover && full || directReader);
         view.put("canReadHandover",canReadPacket);
         view.put("handoverPaymentPlan",full && handover!=null?handover.paymentPlan():null);
         view.put("parentProjectId", project.getParentProjectId());
@@ -730,6 +766,14 @@ public class EngProjectService {
                 .map(SystemDirectory.UserBrief::name).filter(java.util.Objects::nonNull).findFirst().orElse("");
         view.put("managerName", managerName);
         view.put("assignedEngineerUserId", project.getAssignedEngineerUserId());
+        if(own && FranchiseRoles.has(post,FranchiseRoles.ENGINEER)) {
+            view.put("canManageSite",post.userId()==project.getManagerUserId());
+            view.put("fieldEngineerName", project.getAssignedEngineerUserId()==null ||
+                project.getAssignedEngineerUserId().equals(project.getManagerUserId()) ? "" :
+                systemDirectory.usersByIds(List.of(project.getAssignedEngineerUserId())).stream()
+                    .filter(SystemDirectory.UserBrief::active).map(SystemDirectory.UserBrief::name)
+                    .filter(java.util.Objects::nonNull).findFirst().orElse("请重新指定"));
+        }
         view.put("status", project.getStatus());
         view.put("drawingVersion", project.getDrawingVersion());
         view.put("actualStartAt", project.getActualStartAt());
@@ -770,12 +814,12 @@ public class EngProjectService {
         }).toList());
         // R2 P1-4：现场记录透出（批次#36 在线 site/site-correct 链数据源；corrections/file_asset_ids 原样 JSONB 文本）
         view.put("siteNodeOptional", true);
-        view.put("siteRecords", jdbcTemplate.queryForList(
-                "SELECT id, node_id, occurred_at, note, completion, author_user_id::text, "
+        var siteRecords = jdbcTemplate.queryForList(
+                "SELECT id, node_id, occurred_at, note, completion, author_user_id, "
                         + "file_asset_ids::text AS file_asset_ids, corrections::text AS corrections "
                         + "FROM fr_eng_site_record WHERE company_id = ? AND project_id = ? "
                         + "ORDER BY occurred_at DESC, id DESC",
-                post.orgId(), projectId));
+                post.orgId(), projectId);
         var actors = jdbcTemplate.queryForList("""
                 SELECT DISTINCT ON (command, COALESCE(payload::jsonb->>'nodeId','')) command,
                        payload::jsonb->>'nodeId' AS node, actor_user_id AS actor
@@ -784,14 +828,28 @@ public class EngProjectService {
                       'eng-node-start','eng-node-complete','eng-deliver','eng-settle','eng-archive')
                 ORDER BY command,COALESCE(payload::jsonb->>'nodeId',''),revision DESC
                 """,post.orgId(),AGGREGATE,projectId);
-        var actorIds=actors.stream().map(r->((Number)r.get("actor")).longValue()).distinct().toList();
+        // 现场记录与时间线共用一次批量查名，历史记录按实际作者展示，不用现任负责人代替。
+        var actorIds = new java.util.LinkedHashSet<Long>();
+        actors.forEach(r -> actorIds.add(((Number) r.get("actor")).longValue()));
+        for (var row : siteRecords) {
+            if (full && row.get("author_user_id") instanceof Number author) actorIds.add(author.longValue());
+        }
         var names=new java.util.HashMap<Long,String>();
-        if(!actorIds.isEmpty()) systemDirectory.usersByIds(actorIds).forEach(u->names.put(u.userId(),u.name()));
+        if (!actorIds.isEmpty()) systemDirectory.usersByIds(actorIds).forEach(user -> {
+            if (StrUtil.isNotBlank(user.name())) names.put(user.userId(), user.name());
+        });
+        for (var row : siteRecords) {
+            if (row.get("author_user_id") instanceof Number author) {
+                row.put("author_user_id", author.toString());
+                if (full) row.put("author_name", names.getOrDefault(author.longValue(), ""));
+            }
+        }
+        view.put("siteRecords", siteRecords);
         var timelineActors=new java.util.HashMap<String,String>();
         for(var r:actors) {
             long actor=((Number)r.get("actor")).longValue();
             String key=r.get("command")+(r.get("node")==null?"":":"+r.get("node"));
-            timelineActors.put(key,java.util.Objects.requireNonNullElse(names.get(actor),"经办人 "+actor));
+            timelineActors.put(key, names.getOrDefault(actor, "经办人未留存"));
         }
         view.put("timelineActors",timelineActors);
         if (closure != null) {

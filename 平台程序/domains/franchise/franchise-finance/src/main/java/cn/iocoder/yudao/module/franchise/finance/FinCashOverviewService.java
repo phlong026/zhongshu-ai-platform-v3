@@ -103,9 +103,11 @@ public class FinCashOverviewService {
             AND NOT EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=r.company_id AND t.kind='TRANSFER' AND t.receipt_id=r.id)
           UNION ALL
           SELECT m.id,m.pay_date,'PAYMENT',COALESCE(m.stage,m.recipient,'已核实付款'),m.category,m.routed_project,m.routed_book,m.book_name,
-            NULL,NULL,NULL,m.payable_id,NULL,m.id,m.voucher_file_id,m.transaction_no,m.source_type,m.source_ref,
+            NULL,NULL,NULL,m.payable_id,NULL,m.id,m.voucher_file_id,COALESCE(m.transaction_no,batch.transaction_no),m.source_type,m.source_ref,
             m.amount_cents,0,m.amount_cents,0
-          FROM payment_context m WHERE m.status='已核实' AND m.funding_type='COMPANY'
+          FROM payment_context m
+          LEFT JOIN fr_fin_purchase_allocation batch ON batch.company_id=m.company_id AND batch.payment_id=m.id
+          WHERE m.status='已核实' AND m.funding_type='COMPANY'
             AND NOT EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=m.company_id AND t.kind='TRANSFER' AND t.payment_id=m.id)
           UNION ALL
           SELECT f.id,f.date,CASE WHEN f.refund_direction='client' THEN 'REFUND' ELSE 'EXPENSE_REFUND' END,f.reason,
@@ -183,6 +185,112 @@ public class FinCashOverviewService {
         String revision;
     }
 
+    // 管理口径与法定利润、现金流分开。结项首次确认计全额，后续修订仅在重确月计入差额。
+    // 公司费用沿用项目成本确认口径，以原应付业务日归月，减掉分入项目的份额，不再按付款、报销重复扣。
+    private static final String MANAGEMENT = """
+        WITH cfg AS (SELECT ?::bigint org, ?::date begin_date, ?::date end_date),
+        versions AS (
+          SELECT a.project_id, a.version,
+            a.snapshot->>'projectContributionProfitCents' amount,
+            CASE WHEN a.version=1 THEN '0' ELSE prev.snapshot->>'projectContributionProfitCents' END previous
+          FROM fr_fin_project_accounting a CROSS JOIN cfg
+          LEFT JOIN fr_fin_project_accounting prev ON prev.company_id=a.company_id
+            AND prev.project_id=a.project_id AND prev.version=a.version-1
+          WHERE a.company_id=cfg.org
+            AND a.confirmed_at >= (cfg.begin_date::timestamp AT TIME ZONE 'Asia/Shanghai')
+            AND a.confirmed_at < (cfg.end_date::timestamp AT TIME ZONE 'Asia/Shanghai')
+        ), contributions AS (
+          SELECT count(DISTINCT project_id) projects,
+            count(*)-count(delta) missing, COALESCE(sum(delta),0) contribution
+          FROM (SELECT project_id, CASE WHEN amount ~ '^-?[0-9]+$' AND previous ~ '^-?[0-9]+$'
+                         THEN amount::numeric - previous::numeric END delta FROM versions) changes
+        ), allocations AS (
+        """ + FinCostAllocationService.SHARES.formatted("(SELECT org FROM cfg)") + """
+        ), company_cost AS (
+          SELECT q.company_id,q.payroll_record_id,q.total_cents,q.business_date,q.category,
+                 q.total_cents - COALESCE((SELECT sum(a.amount_cents) FROM allocations a
+                   WHERE a.company_id=q.company_id AND a.payable_id=q.id),0) amount,
+                 q.business_date IS NOT NULL AND (NULLIF(trim(q.category),'') IS NOT NULL OR COALESCE('company'=(
+                   SELECT e.payload::jsonb#>>'{assignment,scope}' FROM pf_command_event e
+                   WHERE e.domain='franchise' AND e.org_id=q.company_id AND e.aggregate_type='fin-payable'
+                     AND e.aggregate_id=q.id AND e.command='fin-payable-assign' ORDER BY e.revision DESC LIMIT 1
+                 ),false)) assigned
+          FROM fr_fin_payable q CROSS JOIN cfg
+          WHERE q.company_id=cfg.org AND q.project_id IS NULL AND q.book_id IS NULL
+            -- 旧登记入口未写来源及业务日。无法确定归属月时保留为缺失来源，不按创建日推算。
+            AND (q.source_type='manual' OR q.source_type IS NULL)
+            AND COALESCE(q.source_ref,'') NOT LIKE 'fund-movement:%'
+            AND NOT q.deleted AND q.status<>'已作废'
+            AND (q.business_date IS NULL OR (q.business_date<cfg.end_date
+                 AND (q.business_date>=cfg.begin_date OR q.payroll_record_id IS NOT NULL)))
+        ), edges AS (
+          -- 两端各取当时最新的已确认项目快照。只冲回本月重叠额变化，不重算历史月份。
+          SELECT -1 AS sign,begin_date AS cutoff FROM cfg UNION ALL SELECT 1,end_date FROM cfg
+        ), confirmed_projects AS (
+          SELECT DISTINCT ON (e.sign,a.project_id) e.sign,a.project_id,a.snapshot
+          FROM fr_fin_project_accounting a CROSS JOIN cfg CROSS JOIN edges e
+          WHERE a.company_id=cfg.org AND a.confirmed_at < (e.cutoff::timestamp AT TIME ZONE 'Asia/Shanghai')
+          ORDER BY e.sign,a.project_id,a.version DESC
+        ), confirmed_commissions AS (
+          SELECT a.sign,a.project_id,line->>'payrollRecordId' AS record_id,line->>'userId' AS employee,
+                 line->>'jobFamily' AS family,line->>'month' AS period,count(*) AS items,
+                 sum(CASE WHEN line->>'amountCents' ~ '^[1-9][0-9]{0,18}$' THEN (line->>'amountCents')::numeric END) AS cents
+          FROM confirmed_projects a CROSS JOIN LATERAL jsonb_array_elements(
+            CASE WHEN jsonb_typeof(a.snapshot->'projectCommissionLines')='array'
+                       AND a.snapshot->'projectCommissionLines'<>'[]'::jsonb THEN a.snapshot->'projectCommissionLines'
+                 WHEN a.snapshot->>'projectCommissionCents' ~ '^[1-9][0-9]{0,18}$'
+                   THEN jsonb_build_array(jsonb_build_object('amountCents',a.snapshot->>'projectCommissionCents'))
+                 ELSE '[]'::jsonb END) line
+          GROUP BY 1,2,3,4,5,6
+        ), booked_wages AS (
+          -- 分次发放按不可变的工资版本汇总，不能在每张应付上分别扣一次提成。
+          SELECT e.sign,r.id,r.user_id,r.job_family,r.month,r.snapshot,sum(c.total_cents) AS booked,
+                 bool_and(c.assigned AND c.amount=c.total_cents) AS intact
+          FROM company_cost c JOIN edges e ON c.business_date<e.cutoff
+          JOIN fr_fin_payroll_record r ON r.company_id=c.company_id AND r.id=c.payroll_record_id
+          WHERE r.snapshot->>'calculationMode' IS DISTINCT FROM 'SCORECARD'
+          GROUP BY e.sign,r.id
+        ), commission_match AS (
+          SELECT w.sign,w.id,c.project_id,c.record_id,c.cents,w.booked,
+                 COALESCE(c.record_id=w.id::text AND w.intact AND w.booked::text=w.snapshot->>'totalCents'
+                   AND c.employee=w.user_id::text AND c.family=w.job_family AND c.period=w.month
+                   AND src.items=c.items AND src.cents=c.cents
+                   AND sum(c.cents) OVER (PARTITION BY w.sign,w.id)<=w.booked,false) AS verified
+          FROM booked_wages w JOIN confirmed_commissions c ON c.sign=w.sign AND
+            (c.record_id=w.id::text OR c.record_id IS NULL
+              OR (c.employee=w.user_id::text AND c.family=w.job_family AND c.period=w.month))
+          CROSS JOIN LATERAL (
+            SELECT count(*) AS items,
+                   sum(CASE WHEN x->>'amountCents' ~ '^[1-9][0-9]{0,18}$' THEN (x->>'amountCents')::numeric END) AS cents
+            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(w.snapshot->'commissions')='array'
+                  THEN w.snapshot->'commissions' ELSE '[]'::jsonb END) x
+            WHERE x->>'projectId'=c.project_id::text
+          ) src
+          -- 同人同岗同月但版本不同只用于标记待核，绝不能用于冲减。
+          WHERE c.record_id=w.id::text OR src.items>0
+        ), changes_in_overlap AS (
+          SELECT id,project_id,record_id,cents,booked,verified,sum(sign) AS direction
+          FROM commission_match GROUP BY id,project_id,record_id,cents,booked,verified HAVING sum(sign)<>0
+        ), payroll_adjustment AS (
+          SELECT COALESCE(sum(direction*cents) FILTER (WHERE verified),0) AS adjustment,
+                 count(*) FILTER (WHERE NOT verified) AS ambiguous FROM changes_in_overlap
+        ), expenses AS (
+          SELECT COALESCE(sum(amount) FILTER (WHERE assigned),0) cost,
+                 count(*) FILTER (WHERE amount<0 OR (NOT assigned AND amount<>0)
+                   OR (category='绩效薪酬' AND payroll_record_id IS NULL AND amount<>0
+                     AND EXISTS (SELECT 1 FROM confirmed_commissions c WHERE c.sign=1
+                       AND (c.period=substring(business_date::text,1,7)
+                         OR EXISTS (SELECT 1 FROM versions v WHERE v.project_id=c.project_id))))) unresolved
+          FROM company_cost CROSS JOIN cfg WHERE business_date IS NULL OR business_date>=cfg.begin_date
+        )
+        SELECT projects AS "projectCount", missing+unresolved+ambiguous AS "incompleteCount",
+               CASE WHEN missing=0 THEN contribution::text END AS "confirmedContributionCents",
+               CASE WHEN unresolved+ambiguous=0 THEN adjustment::text END AS "payrollCommissionOverlapCents",
+               CASE WHEN unresolved+ambiguous=0 THEN (cost-adjustment)::text END AS "companyExpenseCents",
+               CASE WHEN missing+unresolved+ambiguous=0 THEN (contribution-cost+adjustment)::text END AS "profitCents"
+        FROM contributions CROSS JOIN expenses CROSS JOIN payroll_adjustment
+        """;
+
     private String cashRevision(Object[] args) {
         return jdbc.queryForObject(CASH + ", visible_cash AS (" + ENTRY_PROJECTION
                 + " WHERE (" + MONTH + ") OR c.date IS NULL) "
@@ -214,6 +322,9 @@ public class FinCashOverviewService {
             """+SUMS+" FROM cash WHERE "+MONTH+"""
               GROUP BY 1,2,3,4,5,6 ORDER BY group_type,label,group_key
             """,args));
+        if (Set.of("boss","owner").contains(post.roleCode())) {
+            result.put("managementProfit",jdbc.queryForMap(MANAGEMENT,post.orgId(),window.start(),window.end()));
+        }
         result.put("bankBalanceCents",null);
         result.put("companyProfitCents",null);
         result.put("missingSources",Map.of(

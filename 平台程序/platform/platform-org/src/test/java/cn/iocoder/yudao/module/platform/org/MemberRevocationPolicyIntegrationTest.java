@@ -47,7 +47,11 @@ class MemberRevocationPolicyIntegrationTest extends PlatformPgIntegrationTest {
 
     static class RecordingWallet implements WalletSessionRevocation {
         final List<Long> revokedUsers = new CopyOnWriteArrayList<>();
-        @Override public void revokeForUserOrgs(long userId, List<Long> orgIds) { revokedUsers.add(userId); }
+        final List<List<Long>> revokedOrgScopes = new CopyOnWriteArrayList<>();
+        @Override public void revokeForUserOrgs(long userId, List<Long> orgIds) {
+            revokedUsers.add(userId);
+            revokedOrgScopes.add(List.copyOf(orgIds));
+        }
         @Override public void revokeForOrg(long orgId) { }
     }
 
@@ -84,6 +88,7 @@ class MemberRevocationPolicyIntegrationTest extends PlatformPgIntegrationTest {
         }
         org = orgService.createOrg("store", "撤权保护测试", null);
         wallet.revokedUsers.clear();
+        wallet.revokedOrgScopes.clear();
         port.scans.set(0);
         port.transfers.set(0);
     }
@@ -157,6 +162,43 @@ class MemberRevocationPolicyIntegrationTest extends PlatformPgIntegrationTest {
         posts.revokeAllInOrg(employee, org, 99L);
         assertThat(posts.getPost(post)).isEmpty();
         assertThat(wallet.revokedUsers).containsExactly(employee);
+    }
+
+    @Test
+    void storeHandoverRevokesOnlyTargetOrgWalletScopeAndRepeatDoesNotRevokeOtherOrg() {
+        long employee = newUser();
+        long oldPost = assign(employee, EMPLOYEE);
+        long receiver = newUser();
+        assign(receiver, EMPLOYEE);
+        long otherOrg = orgService.createOrg("store", "保留任职的其他门店", null);
+        long otherPost = posts.assignPost(employee, otherOrg, EMPLOYEE, null, 99L);
+
+        handovers.handover(org, employee, receiver, 99L);
+        assertThat(posts.findActivePost(employee, oldPost)).isEmpty();
+        assertThat(posts.findActivePost(employee, otherPost)).isPresent();
+        assertThat(wallet.revokedUsers).containsExactly(employee);
+        assertThat(wallet.revokedOrgScopes).containsExactly(List.of(org));
+
+        // 本组织已无任职，再次撤权不能扩大到仍有效的其他组织。
+        posts.revokeAllInOrg(employee, org, 99L);
+        assertThat(posts.findActivePost(employee, otherPost)).isPresent();
+        assertThat(wallet.revokedUsers).containsExactly(employee);
+        assertThat(wallet.revokedOrgScopes).containsExactly(List.of(org));
+    }
+
+    @Test
+    void emergencyDepartureRevokesOnlyTargetOrgWalletScope() {
+        long employee = newUser();
+        long oldPost = assign(employee, EMPLOYEE);
+        long otherOrg = orgService.createOrg("store", "紧急撤权保留的其他门店", null);
+        long otherPost = posts.assignPost(employee, otherOrg, EMPLOYEE, null, 99L);
+
+        handovers.emergencyRevoke(org, employee, 99L);
+
+        assertThat(posts.findActivePost(employee, oldPost)).isEmpty();
+        assertThat(posts.findActivePost(employee, otherPost)).isPresent();
+        assertThat(wallet.revokedUsers).containsExactly(employee);
+        assertThat(wallet.revokedOrgScopes).containsExactly(List.of(org));
     }
 
     @Test

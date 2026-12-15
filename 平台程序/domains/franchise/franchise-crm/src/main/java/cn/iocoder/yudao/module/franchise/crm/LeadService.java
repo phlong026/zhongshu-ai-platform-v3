@@ -117,14 +117,15 @@ public class LeadService {
 
     /** 待关联客资：老板看全部；负责人看管理范围；登记人看自己登记的 */
     public List<LeadDO> listPending(PostSnapshot post) {
+        if(!atStore(post) || !(has(post,SALES)||isBoss(post)))return List.of();
         return leadMapper.selectPending(query -> {
             if (isBoss(post)) {
                 return;
             }
-            if (SALES_LEAD.equals(post.roleCode()) && post.teamId() == null) {
+            if (SALES_LEAD.equals(post.roleCode()) && post.lead() && post.teamId() == null) {
                 return;
             }
-            if (SALES_LEAD.equals(post.roleCode())) {
+            if (SALES_LEAD.equals(post.roleCode()) && post.lead() && !post.managedTeamIds().isEmpty()) {
                 query.and(q -> q.eq(LeadDO::getRegistrarUserId, post.userId()).or().in(LeadDO::getTeamId, post.managedTeamIds()));
                 return;
             }
@@ -160,7 +161,7 @@ public class LeadService {
     @Transactional(rollbackFor = Exception.class)
     public LeadDO invalidate(PostSnapshot post, long leadId, String note, long revision, String idempotencyKey) {
         LeadDO lead = requireLead(leadId);
-        boolean registrar = lead.getRegistrarUserId() == post.userId();
+        boolean registrar = atStore(post) && has(post,SALES) && lead.getCompanyId()==post.orgId() && lead.getRegistrarUserId() == post.userId();
         if (!registrar && !CustomerAccess.canHandleLead(post, lead)) {
             throw exception(LEAD_NOT_FOUND);
         }

@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.performance.controller.admin;
 
 import cn.iocoder.yudao.framework.common.biz.infra.logger.ApiErrorLogCommonApi;
 import cn.iocoder.yudao.framework.web.core.handler.GlobalExceptionHandler;
+import cn.iocoder.yudao.module.franchise.performance.content.PerfChannelJourneyService;
 import cn.iocoder.yudao.module.franchise.performance.content.PerfDashboardService;
 import cn.iocoder.yudao.module.franchise.test.FixedCurrentPost;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
@@ -56,6 +57,7 @@ class PerfDashboardHttpContractTest {
             .withBean(SystemDirectory.class, () -> directory)
             .withBean("post", PostPermissionEvaluator.class, () -> new PostPermissionEvaluator(currentPost, directory))
             .withBean(PerfDashboardService.class, () -> service)
+            .withBean(PerfChannelJourneyService.class, () -> mock(PerfChannelJourneyService.class))
             .withBean(PerfDashboardController.class);
 
     @BeforeEach
