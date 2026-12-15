@@ -1,7 +1,21 @@
 <template name="metric"><button class="metric {{size||''}} ov-button {{item.known?'':'is-disabled'}}" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}" hover-class="metric-pressed" aria-label="{{item.label}} {{item.value}}{{item.unit}}，查看明细"><view class="metric-label"><text>{{item.label}}</text><image class="metric-chevron" src="/assets/creation-chevron.png"/></view><view class="metric-number"><text class="metric-value {{item.value.length>8?'compact':''}}">{{item.value}}</text><text class="metric-unit">{{item.unit}}</text></view><text wx:if="{{item.caption}}" class="metric-caption">{{item.caption}}</text></button></template>
+<template name="financeAmount">
+ <button class="ov-button metric {{item.key==='net'||item.key==='receivable'?'accent':''}} {{item.key==='incomplete'?'finance-reminder':''}}" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}" aria-label="查看{{item.key==='incomplete'?'待完善的账务资料':item.label}} {{item.value}}{{item.unit}}">
+  <view class="metric-label">{{item.key==='incomplete'?'资料待完善':item.label}}<image wx:if="{{(item.key==='net'||item.key==='incomplete')&&item.known}}" class="metric-chevron" src="/assets/creation-chevron-muted.png"/></view>
+  <view class="metric-number">
+   <text class="metric-value {{item.value.length>5?'compact':''}}">{{item.value}}</text>
+   <text wx:if="{{item.known}}" class="metric-unit">{{item.unit}}</text>
+  </view>
+ </button>
+</template>
 <view class="overview {{role}}">
  <view class="summary-card">
-  <view class="overview-heading"><view wx:if="{{role==='owner'}}" class="tabs"><button class="tab-button {{tab==='operating'?'selected':''}} ov-button" data-tab="operating" bindtap="switchTab">经营</button><button class="tab-button {{tab==='ledger'?'selected':''}} ov-button" data-tab="ledger" bindtap="switchTab">账本</button></view><text wx:else class="heading-title">{{role==='business'?'业务概览':role==='engineering'?'工程概览':'本月收支'}}</text><picker mode="date" fields="month" value="{{month}}" bindchange="changeMonth"><view class="month zs-select-trigger zs-select-compact">{{month}}</view></picker></view>
+  <view class="overview-heading">
+   <view wx:if="{{role==='owner'}}" class="tabs"><button class="tab-button {{tab==='operating'?'selected':''}} ov-button" data-tab="operating" bindtap="switchTab">经营</button><button class="tab-button {{tab==='ledger'?'selected':''}} ov-button" data-tab="ledger" bindtap="switchTab">账本</button></view>
+   <text wx:else class="heading-title">{{role==='business'?'业务概览':role==='engineering'?'工程概览':'月度收支'}}</text>
+   <picker class="overview-month" mode="date" fields="month" value="{{month}}" bindchange="changeMonth"><view class="month zs-select-trigger zs-select-compact">{{monthLabel||month}}</view></picker>
+   <block wx:if="{{role==='finance'}}"><slot/></block>
+  </view>
   <view class="overview-status {{(error||loading)?'active':''}}" aria-live="polite"><text class="status-text">{{error||(loading?'正在更新业务数据…':'')}}</text><button class="status-button ov-button" wx:if="{{error}}" bindtap="load">重新加载</button></view>
   <text wx:if="{{role==='owner'&&lastSuccess}}" class="metric-caption">指标最后成功 {{lastSuccess}}</text>
   <block wx:if="{{role==='business'||role==='engineering'||(role==='owner'&&tab==='operating')}}">
@@ -10,11 +24,19 @@
    <view wx:if="{{role==='owner'}}" class="secondary-grid"><template is="metric" data="{{item:board.metrics.designs}}"/></view>
   </block>
   <block wx:if="{{role==='finance'||(role==='owner'&&tab==='ledger')}}">
-   <view class="net-metric"><template is="metric" data="{{item:board.metrics.net,size:'hero'}}"/></view>
-   <view class="metric-grid two cash-grid"><template is="metric" data="{{item:board.metrics.received,size:'cash'}}"/><template is="metric" data="{{item:board.metrics.paid,size:'cash'}}"/></view>
-   <view class="refunds"><button class="refund-button ov-button" data-key="clientRefund" bindtap="metric">客户退款 <text class="refund-value">{{board.metrics.clientRefund.value}}{{board.metrics.clientRefund.unit}}</text></button><text>·</text><button class="refund-button ov-button" data-key="expenseRefund" bindtap="metric">支出退回 <text class="refund-value">{{board.metrics.expenseRefund.value}}{{board.metrics.expenseRefund.unit}}</text></button></view>
+   <view wx:if="{{role==='finance'}}" class="metric-grid three monthly-grid">
+    <template is="financeAmount" wx:for="{{board.primary}}" wx:key="key" data="{{item:item}}"/>
+   </view>
+   <block wx:else>
+    <view class="net-metric"><template is="metric" data="{{item:board.metrics.net,size:'hero'}}"/></view>
+    <view class="metric-grid two cash-grid"><template is="metric" data="{{item:board.metrics.received,size:'cash'}}"/><template is="metric" data="{{item:board.metrics.paid,size:'cash'}}"/></view>
+   </block>
+   <view wx:if="{{role==='owner'||board.showClientRefund||board.showExpenseRefund}}" class="refunds">
+    <button wx:if="{{role==='owner'||board.showClientRefund}}" class="refund-button ov-button" data-key="clientRefund" bindtap="metric" disabled="{{!board.metrics.clientRefund.known}}">客户退款 <text class="refund-value">{{board.metrics.clientRefund.value}}{{board.metrics.clientRefund.unit}}</text></button>
+    <text wx:if="{{role==='owner'||(board.showClientRefund&&board.showExpenseRefund)}}">·</text>
+    <button wx:if="{{role==='owner'||board.showExpenseRefund}}" class="refund-button ov-button" data-key="expenseRefund" bindtap="metric" disabled="{{!board.metrics.expenseRefund.known}}">支出退回 <text class="refund-value">{{board.metrics.expenseRefund.value}}{{board.metrics.expenseRefund.unit}}</text></button>
+   </view>
    <button wx:if="{{role==='owner'}}" class="caption-footer ov-button" bindtap="openCashLedger">查看月度资金及归属 ›</button>
-   <block wx:else><slot/></block>
   </block>
   <view wx:if="{{role==='business'}}" class="follow-strip"><button class="follow-button ov-button" data-key="followups" bindtap="metric"><image class="follow-icon" src="/assets/studio-clock.png"/><text>待跟进</text><text class="strip-number">{{board.metrics.followups.value}}</text><text>人</text><text wx:if="{{board.metrics.followups.overdueCount}}" class="overdue-pill">逾期 {{board.metrics.followups.overdueCount}}</text></button><button class="follow-button ov-button" data-key="handover" bindtap="metric"><image class="follow-icon" src="/assets/contract.png"/><text>待移交</text><text class="strip-number">{{board.metrics.handover.value}}</text><text>项</text><image class="arrow" src="/assets/creation-chevron.png"/></button></view>
   <view wx:if="{{role==='engineering'}}" class="engineering-alerts">
@@ -28,6 +50,40 @@
    </button>
   </view>
  </view>
- <view wx:if="{{role==='finance'}}" class="summary-card unsettled"><view class="overview-heading"><text class="heading-title">未结事项</text><text class="current">当前</text></view><view class="metric-grid two balance-grid"><template wx:for="{{board.balances}}" wx:key="key" is="metric" data="{{item:item,size:'balance'}}"/></view><view class="metric-grid three secondary-grid"><template wx:for="{{board.secondary}}" wx:key="key" is="metric" data="{{item:item}}"/></view><view class="secondary-grid"><template is="metric" data="{{item:board.metrics.materialPayableReview}}"/></view><view class="caption-footer">报销及材料取消未付余额已含在待付余额</view></view>
+ <view wx:if="{{role==='finance'}}" class="summary-card unsettled">
+  <view class="overview-heading">
+   <text class="heading-title">当前未结</text>
+   <button wx:if="{{board.hasDetails}}" class="ov-button finance-toggle" bindtap="toggleDetails" aria-expanded="{{detailsExpanded}}" aria-label="{{detailsExpanded?'收起未结明细':'展开未结明细'}}">
+    {{detailsExpanded?'收起':'明细'}}<view class="zs-disclosure-arrow {{detailsExpanded?'is-open':''}}" aria-hidden="true"/>
+   </button>
+  </view>
+  <view class="metric-grid {{board.showIncomplete?'three':'two'}} balance-grid">
+   <template is="financeAmount" wx:for="{{board.balances}}" wx:key="key" data="{{item:item}}"/>
+   <template wx:if="{{board.showIncomplete}}" is="financeAmount" data="{{item:board.metrics.incomplete}}"/>
+  </view>
+  <view wx:if="{{board.showDue||detailsExpanded}}" class="metric-grid three finance-due">
+   <view class="due-cell">到期未收<text class="due-amount">{{board.metrics.dueReceipt.value}}{{board.metrics.dueReceipt.unit}}</text></view>
+   <view class="due-cell">其中逾期<text class="due-amount">{{board.overdue}}</text></view>
+   <view class="due-cell">近期需付<text class="due-amount">{{board.metrics.soonPayable.value}}{{board.metrics.soonPayable.unit}}</text></view>
+  </view>
+  <view wx:if="{{board.showPending||detailsExpanded}}" class="metric-grid two finance-pending">
+   <button wx:for="{{board.secondary}}" wx:key="key" class="ov-button finance-row" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
+    <text>{{item.label}}</text><text class="finance-detail-value">{{item.value}}{{item.unit}}</text>
+    <image wx:if="{{item.known}}" class="metric-chevron" src="/assets/creation-chevron-muted.png"/>
+   </button>
+  </view>
+  <button wx:if="{{detailsExpanded&&board.metrics.incomplete.known&&!board.showIncomplete}}" class="ov-button finance-row extra-detail" data-key="incomplete" bindtap="metric">
+   <text>资料待完善</text><text class="finance-detail-value">{{board.metrics.incomplete.value}} 笔</text>
+   <image class="metric-chevron" src="/assets/creation-chevron-muted.png"/>
+  </button>
+  <button wx:if="{{board.showMaterial||detailsExpanded}}" class="ov-button finance-row extra-detail material-review" data-key="materialPayableReview" bindtap="metric" disabled="{{!board.metrics.materialPayableReview.known}}">
+   <text>材料取消待核实</text>
+   <text class="finance-detail-value">{{board.materialCount}} 笔 · 未付 {{board.metrics.materialPayableReview.value}}{{board.metrics.materialPayableReview.unit}}</text>
+   <image wx:if="{{board.metrics.materialPayableReview.known}}" class="metric-chevron" src="/assets/creation-chevron-muted.png"/>
+  </button>
+  <view wx:if="{{detailsExpanded}}" class="finance-hint">
+   <image class="finance-info" src="/assets/finance-info.png" aria-hidden="true"/>待付已含报销款和已取消材料的未付款
+  </view>
+ </view>
  <block wx:if="{{role==='owner'}}"><view class="summary-card owner-engineering"><view class="overview-heading"><text class="heading-title">所选月工程交付</text></view><template is="metric" data="{{item:board.metrics.delivered}}"/><view class="overview-heading"><text class="heading-title">当前工程状态</text></view><view class="metric-grid two"><template is="metric" data="{{item:board.metrics.building}}"/><template is="metric" data="{{item:board.metrics.attention}}"/></view></view><view class="summary-card"><view class="overview-heading"><text class="heading-title">资金关注</text><text class="current">截至今天</text></view><view class="funds-grid"><template wx:for="{{board.funds}}" wx:key="key" is="metric" data="{{item:item}}"/></view><button class="caption-footer ov-button" data-key="incomplete" bindtap="metric">账务资料待完善 {{board.metrics.incomplete.value}} 笔 ›</button></view></block>
 </view>

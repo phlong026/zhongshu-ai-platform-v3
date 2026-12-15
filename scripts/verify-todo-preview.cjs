@@ -4,15 +4,56 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..');
-function component(rows,scope='engineer',appearance='',ownerMode=false){
+function component(rows,scope='engineer',appearance='',ownerMode=false,financeMode=false){
  let definition;
  vm.runInNewContext(fs.readFileSync(path.join(root,'miniprogram/components/todo-preview/index.js'),'utf8'),{Component:v=>definition=v,require:require('node:module').createRequire(path.join(root,'miniprogram/components/todo-preview/index.js'))});
  const events=[];
- const c={data:{...definition.data,rows,scope,appearance,ownerMode},setData(v){Object.assign(this.data,v);},triggerEvent(name,detail){events.push({name,detail});},...definition.methods};
+ const c={data:{...definition.data,rows,scope,appearance,ownerMode,financeMode,title:definition.properties.title.value},setData(v){Object.assign(this.data,v);},triggerEvent(name,detail){events.push({name,detail});},...definition.methods};
  c.update=(items,identity=c.data.scope)=>{Object.assign(c.data,{rows:items,scope:identity});definition.observers['rows, scope'].call(c,items,identity);};
  c.update(rows);return {c,events};
 }
 const rows=n=>Array.from({length:n},(_,i)=>({key:'task-'+i,title:'工程 '+i,clickable:true,path:'/pages/build/record/index?id='+i}));
+function todoScreen(c) {
+ const {render}=require('./role-page-runtime.cjs');
+ const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children)]);
+ const nodes=flatten(render(path.join(root,'miniprogram/components/todo-preview/index.wxml'),c.data));
+ const text=node=>node.tag==='#text'?String(node.text??'').trim():node.children.map(text).join('');
+ return {nodes,text,heading:nodes.find(n=>n.attrs?.class?.includes('home-todo-heading')),
+  button:nodes.find(n=>n.attrs?.bindtap==='toggle'),rows:nodes.filter(n=>n.attrs?.bindtap==='activate')};
+}
+test('门店财务空态在待办标题同行显示，其他岗位保留原空态',()=>{
+ const {c}=component([],'store','home',false,true),view=todoScreen(c);
+ assert.equal(view.text(view.heading),'今日待办暂无待办');
+ assert.ok(view.nodes.some(n=>n.attrs?.src==='/assets/finance-check.png'));
+ assert.equal(view.rows.length,0);
+ assert.equal(view.button,undefined);
+ const hq=todoScreen(component([],'hq','home').c);
+ assert.equal(hq.text(hq.heading),'今日待办');
+ assert.ok(hq.nodes.some(n=>n.text==='当前暂无需本人办理事项'));
+});
+test('门店财务首页仅预览第一项，保留金额、状态、真实操作与原单，切岗收起',()=>{
+ const list=[
+  {key:'a',name:'设计费报销',amount:'¥1,400.00',label:'去办理',status:'可办理',clickable:true},
+  {key:'b',name:'到账核对',label:'去办理',actionLabel:'去核实',url:'/pages/admin/finance-desk/index?view=flows'},
+  {key:'c',name:'提成',status:'待老板核对',clickable:false}
+ ];
+ const {c,events}=component(list,'store','home',false,true);
+ let view=todoScreen(c);
+ assert.equal(view.rows.length,1);
+ assert.equal(view.text(view.heading),'今日待办3另 2 项');
+ for(const label of ['设计费报销','¥1,400.00','可办理','去办理']) assert.ok(view.text(view.rows[0]).includes(label));
+ c.toggle();view=todoScreen(c);
+ assert.equal(view.rows.length,3);
+ assert.equal(view.text(view.button),'收起');
+ assert.ok(view.text(view.rows[1]).includes('去核实'));
+ assert.ok(view.text(view.rows[2]).includes('待老板核对'));
+ assert.equal(view.rows[2].attrs.disabled,true);
+ for(const row of view.rows.slice(1)) c.activate({currentTarget:{dataset:{index:row.attrs['data-index']}}});
+ assert.equal(events.length,1);assert.strictEqual(events[0].detail.item,list[1]);
+ c.update(list,'other-store');assert.equal(todoScreen(c).rows.length,1);
+ c.update(list.slice(0,1));assert.equal(todoScreen(c).button,undefined);
+ assert.equal(component(list,'finance-list','',false,true).c.data.visibleRows.length,3);
+});
 test('首页待办显示前三条和剩余条数，展开后第四条仍指向原单',()=>{
  const {render}=require('./role-page-runtime.cjs');const file=path.join(root,'miniprogram/components/todo-preview/index.wxml');
  const list=rows(7),{c,events}=component(list,'finance','home');

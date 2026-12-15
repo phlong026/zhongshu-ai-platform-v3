@@ -21,11 +21,11 @@ function yuan(cents) {
 /** 财务工作台快捷入口。 */
 function shortcuts(headquarters) {
   const ledger = { label: '收支流水', icon: '/assets/book.png', url: '/pages/admin/finance-desk/index?view=flows&tab=ledger' };
-  const entry = (label, type) => ({ label, type, icon: '/assets/money.png', url: '' });
+  const entry = (label, type) => ({ label, type, icon: headquarters ? '/assets/money.png' : '/pages/admin/assets/finance-' + type + '.png', url: '' });
   return headquarters
     ? [entry('确认到账', 'receipt'), entry('登记退款', 'refund'), ledger]
     : [entry('收款登记', 'receipt'), entry('付款登记', 'payment'), entry('报销办理', 'reimbursement'),
-      { label: '薪酬核算', icon: '/pages/admin/assets/payroll-calculator.jpg', url: '/pages/admin/payroll/index' }];
+      { label: '薪酬核算', icon: '/pages/admin/assets/finance-payroll.png', url: '/pages/admin/payroll/index' }];
 }
 
 /** 登记金额：元字符串 → 分（严格十进制，拒绝逗号/超两位小数/科学计数法/非正数/超上限；非法 → null） */
