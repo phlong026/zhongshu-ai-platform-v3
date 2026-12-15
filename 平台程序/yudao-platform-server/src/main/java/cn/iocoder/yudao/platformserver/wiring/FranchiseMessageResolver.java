@@ -3,6 +3,8 @@ package cn.iocoder.yudao.platformserver.wiring;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import cn.iocoder.yudao.module.franchise.engineering.EngineeringPermissions;
+import cn.iocoder.yudao.module.franchise.finance.todo.ContractReceivableTodoProvider;
+import cn.iocoder.yudao.module.franchise.sales.CollectionDeclarationTodoProvider;
 import cn.iocoder.yudao.module.platform.workflow.TodoItem;
 import cn.iocoder.yudao.module.platform.workflow.message.MessageCenterResolver;
 import cn.iocoder.yudao.module.platform.command.dal.CommandEventDO;
@@ -62,11 +64,18 @@ public class FranchiseMessageResolver implements MessageCenterResolver {
                 field(context,"退款方向",event.equals("fin-expense-refund")?"供应商 / 劳务退回":"退给客户");
         }
         boolean simulation=Boolean.TRUE.equals(context.get("simulated"));
+        boolean engineeringReturn="sale-collection-return".equals(event)
+                && Set.of("engineer","project-manager").contains(post.roleCode());
+        boolean salesReturn="sale-collection-return".equals(event)
+                && Set.of("sales","sales-lead","boss").contains(post.roleCode());
+        boolean exactEngineeringAction=false,exactSalesAction=false;
         row.put("kind",event.contains("return")||event.contains("FAILED")||event.contains("abnormal")?"EXCEPTION":"NOTICE");
         row.put("stateLabel",simulation?"模拟 · 仅知会":"仅知会");
         if(!simulation&&!received){
             var match=todos.stream().filter(TodoItem::actionable).filter(t->matches(t,route,object,context)).findFirst();
             if(match.isPresent()){
+                exactEngineeringAction=match.get().key().startsWith("fr-eng-declaration:returned:");
+                exactSalesAction=match.get().key().startsWith(CollectionDeclarationTodoProvider.SALES_RETURNED);
                 Map<String,Object> task=new LinkedHashMap<>();task.put("context",new LinkedHashMap<>());task.put("actionPath",match.get().appPath());task.put("actionLabel","去办理");
                 resolveTodo(post,match.get(),task);
                 row.put("actionable",true);row.put("kind","TODO");row.put("stateLabel",label(match.get().status()));
@@ -74,7 +83,17 @@ public class FranchiseMessageResolver implements MessageCenterResolver {
             }
         }
         // Financial recipients may include the employee/project owner. Only financial roles get funds-operation links.
-        if(route.equals("finance")&&!Set.of("finance","finance-lead").contains(post.roleCode())){
+        if(engineeringReturn){
+            // Historical events may still contain a guessed project. Never use it for a returned declaration.
+            context.remove("projectId");context.remove("projectName");context.remove("projectManagerId");
+            context.remove("actionPath");context.remove("actionLabel");
+            if(!exactEngineeringAction){
+                row.put("actionable",false);row.put("actionPath","");row.put("actionLabel","");
+                row.put("stateLabel","原申报待核对");
+            }
+        } else if(salesReturn){
+            if(!exactSalesAction){row.put("actionable",false);row.put("actionPath","");row.put("actionLabel","");row.put("stateLabel","原申报已变化或不可办理");}
+        } else if(route.equals("finance")&&!Set.of("finance","finance-lead").contains(post.roleCode())){
             if(number(context.get("projectId"))>0&&Set.of("engineer","project-manager").contains(post.roleCode())){row.put("actionPath","/pages/build/record/index?view=collection&id="+context.get("projectId"));row.put("actionLabel","查看项目收款");}
             else if(number(context.get("customerId"))>0){row.put("actionPath","/pages/workflow/index?view=contract&id="+context.get("customerId"));row.put("actionLabel","查看关联业务");}
             else{row.put("actionPath","");row.put("actionLabel","");}
@@ -91,10 +110,26 @@ public class FranchiseMessageResolver implements MessageCenterResolver {
     }
     @Override public boolean allowTodo(PostSnapshot p,TodoItem todo){
         String path=text(todo.appPath());var q=params(path);
-        if(todo.key().startsWith("fr-sale-finance:returned:")&&Set.of("engineer","project-manager").contains(p.roleCode())){
-            var d=facts.one("fr_sale_collection_declaration",lastId(todo.key()));var stage=facts.one("fr_sale_payment_stage",d.get("stage_id"));var project=facts.projectForContract(stage.get("contract_id"),p.orgId());
-            return number(d.get("company_id"))==p.orgId()&&number(d.get("applicant_user_id"))==p.userId()&&number(project.get("manager_user_id"))==p.userId();
+        if(todo.key().startsWith(ContractReceivableTodoProvider.KEY_PREFIX)) {
+            long stageId=lastId(todo.key());
+            long planVersion=number(q.get("homeStageVersion"));
+            return ContractReceivableTodoProvider.canHandle(p,systemDirectory)&&stageId>0
+                    &&planVersion>0&&planVersion<=Integer.MAX_VALUE
+                    &&todo.key().equals(ContractReceivableTodoProvider.KEY_PREFIX+stageId)
+                    &&path.equals(ContractReceivableTodoProvider.originalPath(stageId,(int)planVersion));
         }
+        if(todo.key().startsWith(CollectionDeclarationTodoProvider.SALES_RETURNED)){
+            long declaration=number(q.get("returnDeclarationId")),customer=number(q.get("id"));
+            long stage=number(q.get("todoStageId")),contract=number(q.get("contractId"));
+            return CollectionDeclarationTodoProvider.canResubmitSales(p,systemDirectory)&&declaration>0&&customer>0&&stage>0&&contract>0
+                    &&todo.key().equals(CollectionDeclarationTodoProvider.SALES_RETURNED+declaration)
+                    &&path.equals(CollectionDeclarationTodoProvider.salesPath(customer,contract,stage,declaration))
+                    &&customerAllowed(p,facts.one("fr_customer",customer));
+        }
+        if(todo.key().startsWith("fr-eng-declaration:returned:"))
+            return Set.of("engineer","project-manager").contains(p.roleCode()) && "store".equals(p.orgType())
+                    && lastId(todo.key())>0 && lastId(todo.key())==number(q.get("returnDeclarationId"))
+                    && number(q.get("id"))>0 && number(q.get("installmentId"))>0 && number(q.get("planVersion"))>0;
         if(path.startsWith("/pages/workflow/index")&&q.containsKey("id"))return customerAllowed(p,facts.one("fr_customer",q.get("id")));
         if(q.containsKey("commissionId"))return allowed(p,"commission",number(q.get("commissionId")),Map.of());
         if(path.startsWith("/pages/build/")&&q.containsKey("id"))return allowed(p,"engineering",number(q.get("id")),Map.of());
@@ -106,7 +141,29 @@ public class FranchiseMessageResolver implements MessageCenterResolver {
         c.put("orgName",facts.organization(post.orgId()));c.put("recipientReason","由你当前的工作岗位办理");
         row.put("stateLabel",label(todo.status()));
         String path=todo.appPath()==null?"":todo.appPath(),key=todo.key();var query=params(path);
-        if(key.startsWith("fr-sale-finance:")){
+        if(key.startsWith(ContractReceivableTodoProvider.KEY_PREFIX)){
+            // The platform list was read live in this office. Do not reinterpret a stage ID as a payable ID.
+            boolean allowed=allowTodo(post,todo);
+            row.put("module","finance");
+            row.put("actionPath",allowed?path:"");row.put("actionLabel",allowed?"核对收款":"");
+            if(!allowed){row.put("actionable",false);return;}
+            String stageId=String.valueOf(lastId(key));
+            c.put("saleStageId",stageId);c.put("saleStagePlanVersion",query.get("homeStageVersion"));
+            c.put("sourceTable","fr_sale_payment_stage");
+            c.put("businessNo","合同期次 "+stageId);c.put("notice","按合同原单核对，只登记实际已收到的款项");
+        } else if(key.startsWith("fr-eng-declaration:returned:")){
+            c.put("declarationId",query.get("returnDeclarationId"));
+            c.put("notice","按退回的到账原单补充资料，提交不计入实际收款");
+            row.put("module","engineering");row.put("actionLabel","补充到账申报");
+            row.put("actionPath",path);
+        } else if(key.startsWith(CollectionDeclarationTodoProvider.SALES_RETURNED)){
+            boolean allowed=allowTodo(post,todo);
+            row.put("module","finance");row.put("actionPath",allowed?path:"");row.put("actionLabel",allowed?"补充到账申报":"");
+            if(!allowed){row.put("actionable",false);return;}
+            customer(c,facts.one("fr_customer",query.get("id")));
+            c.put("declarationId",query.get("returnDeclarationId"));c.put("businessNo","到账申报 "+query.get("returnDeclarationId"));
+            c.put("notice","只补充这笔退回申报，由财务核实后才计入实际收款");
+        } else if(key.startsWith("fr-sale-finance:")){
             long id=lastId(key);var declaration=facts.one("fr_sale_collection_declaration",id);var stage=facts.one("fr_sale_payment_stage",declaration.get("stage_id"));
             customer(c,facts.one("fr_customer",stage.get("customer_id")));c.put("businessNo","到账申报 "+id);c.put("declarationId",String.valueOf(id));
             field(c,"款项阶段",stage(first(stage,"stage")));field(c,"申报人",facts.person(declaration.get("applicant_user_id")));
@@ -204,6 +261,12 @@ public class FranchiseMessageResolver implements MessageCenterResolver {
             return number(project.get("company_id"))==p.orgId()&&(financial(p)||number(project.get("manager_user_id"))==p.userId()||number(project.get("assigned_engineer_user_id"))==p.userId()||customerAllowed(p,facts.one("fr_customer",project.get("customer_id"))));
         }
         if(route.equals("finance")){
+            if("sale-collection-return".equals(first(c,"eventCode"))){
+                var declaration=facts.one("fr_sale_collection_declaration",id);
+                return number(declaration.get("company_id"))==p.orgId()
+                        && (number(declaration.get("applicant_user_id"))==p.userId()
+                          || Set.of("finance","finance-lead").contains(p.roleCode()));
+            }
             if(financial(p))return true;
             if(number(c.get("employeeUserId"))==p.userId())return true;
             if(customerAllowed(p,facts.one("fr_customer",c.get("customerId"))))return true;
@@ -229,7 +292,15 @@ public class FranchiseMessageResolver implements MessageCenterResolver {
         if(route.equals("engineering")&&"eng-progress-overdue".equals(c.get("eventCode")))return t.key().equals("fr-eng:delay:"+text(c.get("nodeId")));
         if(route.startsWith("commission"))return number(q.get("commissionId"))==id;
         if(route.equals("customer"))return text(t.appPath()).contains("view=customer")&&number(q.get("id"))==id;
+        if(route.equals("finance")&&t.key().startsWith("fr-eng-declaration:returned:"))
+            return "sale-collection-return".equals(first(c,"eventCode"))
+                    && "fr_sale_collection_declaration".equals(text(c.get("sourceTable"))) && lastId(t.key())==id;
+        if(route.equals("finance")&&t.key().startsWith(CollectionDeclarationTodoProvider.SALES_RETURNED))
+            return "sale-collection-return".equals(first(c,"eventCode"))
+                    &&"fr_sale_collection_declaration".equals(text(c.get("sourceTable")))&&lastId(t.key())==id;
         if(route.equals("finance")&&t.key().startsWith("fr-sale-finance:"))return text(c.get("sourceTable")).equals("fr_sale_collection_declaration")&&lastId(t.key())==id;
+        if(route.equals("finance")&&t.key().startsWith(ContractReceivableTodoProvider.KEY_PREFIX))
+            return text(c.get("sourceTable")).equals("fr_sale_payment_stage")&&lastId(t.key())==id;
         if(route.equals("finance")&&t.key().startsWith("fr-fin-workbench:"))return text(c.get("sourceTable")).equals("fr_fin_payable")&&lastId(t.key())==id;
         if(route.equals("personal-performance"))return t.key().equals("perf-manual:"+id);
         return false;

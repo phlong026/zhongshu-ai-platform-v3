@@ -204,7 +204,7 @@ public class EngCollectionService {
     public List<Map<String,Object>> declarations(PostSnapshot post,long projectId) {
         var project=projectService.requireProject(post,projectId);
         if (!canViewProjectAmounts(post,project)) return List.of();
-        return jdbcTemplate.queryForList("""
+        var declared=jdbcTemplate.queryForList("""
                 SELECT d.id::text AS id,COALESCE(current_stage.stage,s.stage) AS stage,
                     COALESCE(r.amount_cents,d.amount_cents) AS "amountCents",
                     COALESCE(r.received_date,d.received_date)::text AS "receivedDate",
@@ -221,6 +221,21 @@ public class EngCollectionService {
                     AND e.payload::jsonb->>'projectId'=?)
                 ORDER BY COALESCE(r.received_date,d.received_date) DESC,d.id DESC
                 """,post.orgId(),Long.toString(projectId));
+        if (!"store".equals(post.orgType()) || !java.util.Set.of("engineer","project-manager").contains(post.roleCode())
+                || !canViewProjectAmounts(post,project)) return declared;
+        var ready=jdbcTemplate.queryForList(cn.iocoder.yudao.module.franchise.api.EngineeringDeclarationSource.RETURNED
+                +" AND p.id=?",post.orgId(),post.userId(),projectId);
+        var byId=new java.util.HashMap<String,Map<String,Object>>();
+        for (var row:ready) byId.put(String.valueOf(row.get("id")),row);
+        for (var row:declared) {
+            var original=byId.get(row.get("id"));
+            if (original==null || !"RETURNED".equals(row.get("status"))
+                    || !java.util.Objects.equals(row.get("stage"),original.get("stage"))) continue;
+            row.put("replacementStageId",original.get("stageId"));
+            row.put("replacementPlanVersion",original.get("planVersion"));
+            row.put("canResubmit",true);
+        }
+        return declared;
     }
 
     public List<Map<String, Object>> list(PostSnapshot post, long projectId) {
@@ -264,6 +279,20 @@ public class EngCollectionService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> register(PostSnapshot post, long projectId, CollectCommand cmd, String idempotencyKey) {
+        return register(post,projectId,cmd,idempotencyKey,null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String,Object> resubmit(PostSnapshot post,long projectId,long originalId,CollectCommand cmd,String idempotencyKey) {
+        if (originalId<=0 || cmd.stageId()==null || cmd.stageId()<=0 || cmd.planVersion()==null || cmd.planVersion()<=0
+                || !"store".equals(post.orgType()) || !java.util.Set.of("engineer","project-manager").contains(post.roleCode()))
+            throw exception(ENGINEERING_INPUT_INVALID,"原到账申报已变更或无权重提");
+        var result=new LinkedHashMap<>(register(post,projectId,cmd,idempotencyKey,originalId));
+        result.put("replacementDeclarationId",Long.toString(originalId));
+        return result;
+    }
+
+    private Map<String,Object> register(PostSnapshot post,long projectId,CollectCommand cmd,String idempotencyKey,Long originalId) {
         // A concurrent request may have recorded this receipt while we waited for the project.
         jdbcTemplate.queryForList("SELECT id FROM fr_eng_project WHERE company_id=? AND id=? FOR UPDATE",
                 Long.class, post.orgId(), projectId);
@@ -320,7 +349,9 @@ public class EngCollectionService {
         }
 
         String replayCommand = declaration ? "eng-collection-declare" : "eng-collect";
-        var replayed = commands.replayed(post, idempotencyKey, payload, legacyPayload, event -> {
+        if (originalId!=null) payload.put("replacementDeclarationId",originalId);
+        var replayed = originalId!=null ? commands.replayed(post,idempotencyKey,payload)
+                : commands.replayed(post, idempotencyKey, payload, legacyPayload, event -> {
             // The previous version fingerprinted the resolved day. Recover only from a matching
             // recorded collection, never from today's default or another project's receipt.
             if (!AGGREGATE.equals(event.getAggregateType())
@@ -419,7 +450,9 @@ public class EngCollectionService {
                 && amount<=b.expectedCents()-b.collectedCents())) throw exception(ENGINEERING_INPUT_INVALID,"本次登记超过该期余款，请刷新核对");
         var unified = unifiedStages.collectStage(post, contractId, stage,
                 new cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.CollectInput(
-                        amount, method, transactionNo, date, cmd.fileAssetId(),declaration?idempotencyKey:null));
+                        amount, method, transactionNo, date, cmd.fileAssetId(),declaration?idempotencyKey:null,
+                        originalId==null ? null : new cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.EngineeringReplacement(
+                                originalId,projectId,cmd.stageId(),cmd.planVersion())));
         if (declaration) {
             if (!"PENDING_CONFIRMATION".equals(unified.stageStatus()) || unified.declarationId()==null)
                 throw new IllegalStateException("工程收款申报未返回待核实原单");

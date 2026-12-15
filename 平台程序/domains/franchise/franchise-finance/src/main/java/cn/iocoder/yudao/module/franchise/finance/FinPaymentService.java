@@ -16,7 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 
+import static cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.STATE_VERSION_CONFLICT;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql.MATERIAL_REVIEW_ID;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception0;
 import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.*;
 
@@ -49,13 +51,21 @@ public class FinPaymentService {
     @Resource private FinTransactionIdentityGuard transactionIdentity;
     @Resource private org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Resource private org.springframework.beans.factory.ObjectProvider<cn.iocoder.yudao.module.franchise.api.CommissionPaymentReviewPort> commissionReviews;
+    @Resource private org.springframework.beans.factory.ObjectProvider<MaterialReturnResolutionService> materialReturns;
 
     public record PayableCommand(long companyId, Long projectId, String stage, long totalCents,
                                  String recipient, String agreementRef) {
     }
 
     public record PaymentCommand(long payableId, long amountCents, LocalDate payDate,
-                                 String transactionNo, Long voucherFileId, String fundingType, Long payerUserId, String payerName, String accountName) {
+                                 String transactionNo, Long voucherFileId, String fundingType, Long payerUserId, String payerName, String accountName,
+                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                 String materialReviewId) {
+        public PaymentCommand(long payableId,long amountCents,LocalDate payDate,String transactionNo,Long voucherFileId,
+                              String fundingType,Long payerUserId,String payerName,String accountName) {
+            this(payableId,amountCents,payDate,transactionNo,voucherFileId,fundingType,payerUserId,payerName,accountName,null);
+        }
+
         public PaymentCommand(long payableId,long amountCents,LocalDate payDate,String transactionNo,Long voucherFileId) {
             this(payableId,amountCents,payDate,transactionNo,voucherFileId,"COMPANY",null,null,null);
         }
@@ -74,6 +84,8 @@ public class FinPaymentService {
     }
 
     private record LegacyPaymentCommand(long payableId,long amountCents,LocalDate payDate,String transactionNo,Long voucherFileId) {}
+    public record MaterialReturnSupplement(long movementId,String snapshot,long expectedVersion) {}
+    private record MaterialReturnPaymentFingerprint(MaterialReturnSupplement materialReturn,PaymentCommand payment) {}
 
     public record EngineeringPayableUpdateCommand(long payableId,long projectId,String sourceRef,
                                                   String recipient,long totalCents,String basis) {}
@@ -213,10 +225,40 @@ public class FinPaymentService {
     /** 付款登记（登记即已核实）；I-2：Σ已核实（行锁内含本笔）≤ 应付总额 */
     @Transactional
     public long register(PostSnapshot post, String idempotencyKey, PaymentCommand cmd) {
+        return register(post,idempotencyKey,cmd,null,null);
+    }
+
+    /** The separate request only records a substantiated offline fact. It never resolves the return itself. */
+    @Transactional
+    public long registerMaterialReturnSupplement(PostSnapshot post,String idempotencyKey,PaymentCommand cmd,
+                                                 MaterialReturnSupplement intent) {
+        var verifier=materialReturns==null?null:materialReturns.getIfAvailable();
+        if (verifier==null || intent==null || intent.movementId()<=0 || intent.expectedVersion()<0
+                || intent.snapshot()==null || !intent.snapshot().matches("[a-f0-9]{64}")) {
+            throw exception(STATE_VERSION_CONFLICT);
+        }
+        verifier.requireSupplementPermission(post); // Replays still require the current registering role.
+        String actualTxn=cmd==null?null:FinReceiptService.normalize(cmd.transactionNo());
+        if (actualTxn!=null && actualTxn.length()>64) {
+            throw exception0(FIN_SOURCE_FORBIDDEN.getCode(),"付款流水号最多64个字符；请核对真实流水或改用原付款凭据");
+        }
+        if (cmd==null || !"COMPANY".equals(cmd.fundingType()) || cmd.materialReviewId()!=null
+                || cmd.payerUserId()!=null || cmd.payerName()!=null
+                || cn.hutool.core.util.StrUtil.isBlank(cmd.accountName()) || cmd.accountName().length()>100
+                || (cmd.voucherFileId()!=null && cmd.voucherFileId()<=0)
+                || (actualTxn==null && cmd.voucherFileId()==null)) {
+            throw exception0(FIN_SOURCE_FORBIDDEN.getCode(),"请填写实际付款账户，并提供付款流水号或凭据");
+        }
+        return register(post,idempotencyKey,cmd,intent,verifier);
+    }
+
+    private long register(PostSnapshot post,String idempotencyKey,PaymentCommand cmd,MaterialReturnSupplement returnIntent,
+                          MaterialReturnResolutionService verifier) {
         idempotencyKey = commands.requireIdempotencyKey(idempotencyKey);
         designLocks.command(post,idempotencyKey);
-        Object fingerprint=(cmd.fundingType()==null || "COMPANY".equals(cmd.fundingType())) && cmd.payerUserId()==null && cmd.payerName()==null && cmd.accountName()==null
-            ?new LegacyPaymentCommand(cmd.payableId(),cmd.amountCents(),cmd.payDate(),cmd.transactionNo(),cmd.voucherFileId()):cmd;
+        Object fingerprint=returnIntent!=null?new MaterialReturnPaymentFingerprint(returnIntent,cmd)
+            :cmd.materialReviewId()==null && (cmd.fundingType()==null || "COMPANY".equals(cmd.fundingType())) && cmd.payerUserId()==null && cmd.payerName()==null && cmd.accountName()==null
+                ?new LegacyPaymentCommand(cmd.payableId(),cmd.amountCents(),cmd.payDate(),cmd.transactionNo(),cmd.voucherFileId()):cmd;
         var replayed = commands.replayed(post, idempotencyKey, fingerprint);
         if (replayed.isPresent()) {
             return replayed.get().getAggregateId();
@@ -239,6 +281,8 @@ public class FinPaymentService {
                     || Boolean.TRUE.equals(jdbc.queryForObject("""
                         SELECT EXISTS(SELECT 1 FROM fr_eng_supply WHERE company_id=? AND payable_id=?)
                         """, Boolean.class, post.orgId(), source.getId())));
+        boolean cancelledMaterial = false;
+        boolean readyMaterial = false;
         if (materialPayable) {
             if (source.getProjectId() == null || jdbc.queryForList(
                     "SELECT id FROM fr_eng_project WHERE id=? AND company_id=? FOR UPDATE",
@@ -253,15 +297,28 @@ public class FinPaymentService {
                     || !java.util.Objects.equals(((Number) supplies.get(0).get("project_id")).longValue(), source.getProjectId())) {
                 throw exception(FIN_SOURCE_FORBIDDEN);
             }
-            if ("PENDING_TERMS".equals(supplies.get(0).get("status"))) {
+            String supplyStatus = String.valueOf(supplies.get(0).get("status"));
+            if ("PENDING_TERMS".equals(supplyStatus)) {
                 throw exception0(FIN_SOURCE_FORBIDDEN.getCode(), "材料数量已调整，待财务重新确认采购金额后才能付款");
             }
+            cancelledMaterial = "CANCELLED".equals(supplyStatus);
+            readyMaterial = "READY_FINANCE".equals(supplyStatus);
         }
         FinPayableDO payable = payableMapper.lockById(cmd.payableId());
         if (payable == null || payable.getCompanyId() != post.orgId()) {
             throw exception(PAYABLE_NOT_FOUND);
         }
         if ("已作废".equals(payable.getStatus())) throw exception(PAYABLE_VOIDED);
+        requireCurrentMaterialPaymentIntent(post,cmd,cancelledMaterial);
+        if (returnIntent!=null) {
+            if (!readyMaterial) throw exception(STATE_VERSION_CONFLICT);
+            verifier.verifyPaymentSupplement(post,cmd.payableId(),cmd.amountCents(),returnIntent);
+        } else if (readyMaterial && !Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT " + MaterialReturnResolutionSql.ALLOW_ORDINARY_PAYMENT
+                    + " FROM fr_fin_payable q WHERE q.company_id=? AND q.id=?",
+                Boolean.class,post.orgId(),cmd.payableId()))) {
+            throw exception0(FIN_SOURCE_FORBIDDEN.getCode(),"原材料还有待核实的退料，不能普通登记。已实际付款请从对应退料原单补记");
+        }
         if (FinFundMovementService.isMovementSource(payable.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
         if ("performance".equals(payable.getStage()) && payable.getAgreementRef() != null
                 && payable.getAgreementRef().startsWith("perf-commission:")) {
@@ -278,6 +335,12 @@ public class FinPaymentService {
         }
         String transactionNo=FinReceiptService.normalize(cmd.transactionNo());
         transactionIdentity.requireNoPayment(post.orgId(),transactionNo);
+        if (returnIntent!=null && transactionNo==null && Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM fr_fin_payment WHERE company_id=? AND payable_id=?
+                  AND voucher_file_id=? AND status='已核实' AND NOT deleted)
+                """,Boolean.class,post.orgId(),cmd.payableId(),cmd.voucherFileId()))) {
+            throw exception0(FIN_SOURCE_FORBIDDEN.getCode(),"同一原应付已用此凭据登记；若确系另一笔付款，请提供其独立流水号");
+        }
         if(transactionNo!=null && transactionNumbers.find(post.orgId(),transactionNo)!=null) {
             throw exception(TXN_NO_OCCUPIED);
         }
@@ -296,7 +359,7 @@ public class FinPaymentService {
                 refundMapper.selectActiveByPayment(p.getId()).stream().mapToLong(r->r.getAmountCents()).sum()
                 -(p.getPendingLinkCents()==null?0:p.getPendingLinkCents()))).sum();
             overCents=Math.max(0,paid-expenseRefunded+cmd.amountCents()-payable.getTotalCents());
-            if("design".equals(payable.getSourceType()) && overCents>0) throw exception(PAYMENT_EXCEED_PAYABLE);
+            if(("design".equals(payable.getSourceType()) || returnIntent!=null) && overCents>0) throw exception(PAYMENT_EXCEED_PAYABLE);
         }
         overCents=Math.min(cmd.amountCents(),overCents);
         long linkedCents = cmd.amountCents() - overCents;
@@ -330,6 +393,27 @@ public class FinPaymentService {
         commands.record(post, "fin-payment", payment.getId(), 1, "fin-payment-register", fingerprint, idempotencyKey);
         log.info("[register][companyId={} payment={} payable={} amount={}]", post.orgId(), payment.getId(), cmd.payableId(), cmd.amountCents());
         return payment.getId();
+    }
+
+    /** Called with project/supply/payable locked; a supplement records cash, it does not close the review. */
+    private void requireCurrentMaterialPaymentIntent(PostSnapshot post, PaymentCommand cmd, boolean cancelledMaterial) {
+        String expected = cmd.materialReviewId();
+        String pending = cancelledMaterial ? jdbc.queryForObject(
+                "SELECT " + MATERIAL_REVIEW_ID + " FROM fr_fin_payable q WHERE q.company_id=? AND q.id=?",
+                String.class, post.orgId(), cmd.payableId()) : null;
+        if (expected == null) {
+            if (pending != null) throw exception0(FIN_SOURCE_FORBIDDEN.getCode(),
+                    "材料已取消，请先核实原应付。若已实际付款，请从原材料核实事项补记");
+            return;
+        }
+        if (!expected.equals(pending)) throw exception(STATE_VERSION_CONFLICT);
+        if (!"store".equals(post.orgType()) || !java.util.Set.of("finance","finance-lead").contains(post.roleCode())
+                || !"COMPANY".equals(cmd.fundingType()) || cmd.payerUserId()!=null || cmd.payerName()!=null
+                || cn.hutool.core.util.StrUtil.isBlank(cmd.accountName())
+                || (cn.hutool.core.util.StrUtil.isBlank(cmd.transactionNo())
+                    && (cmd.voucherFileId()==null || cmd.voucherFileId()<=0))) {
+            throw exception0(FIN_SOURCE_FORBIDDEN.getCode(), "请填写实际付款账户，并提供付款流水号或凭据");
+        }
     }
 
     /** 作废（仅 finance-lead，权限码 franchise:fin:payment-void）；释放额度并留痕；重复作废幂等。
