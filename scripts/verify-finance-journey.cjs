@@ -1,5 +1,30 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm'),{createRequire}=require('module'),path=require('path');
 const J=require('../miniprogram/pages/admin/finance-desk/finance-journey-view'),V=require('../miniprogram/utils/finance-workbench-view'),PF=require('../miniprogram/utils/platform-finance');
+test('employee recoveries stay in cash, not customer refund or revision; only the legacy mistake can be voided',()=>{
+ const source={id:'9007199254740993',sourceType:'manual',sourceRef:'employee-recovery:9',status:'已登记',amountCents:50000,receivedDate:'2026-11-17'};
+ const other={...source,id:'9007199254740994',sourceRef:null,name:'员工归还 · 同名普通收款'};
+ const refund={id:'8',receiptId:source.id,status:'已核实',refundDirection:'client',amountCents:10000,date:'2026-11-17'};
+ const refunds=[refund,{...refund,id:'10',status:'已作废'},{...refund,id:'11',replacedById:refund.id},{...refund,id:'12',deleted:true}];
+ const rows=J.cashRows({receipts:[source,other],refunds},[],[],'finance-lead');
+ const receipt=rows.find(r=>r.id===source.id),historical=rows.find(r=>r.id===refund.id);
+ assert.equal(rows.length,3);
+ assert.equal(receipt.canRefund,false);assert.equal(receipt.canRevise,false);
+ assert.equal(receipt.statusText,'净归还 ¥400.00');
+ assert.equal(historical.employeeRecoveryRefund,true);assert.equal(historical.canCorrect,true);
+ assert.equal(historical.label,'员工归还退款');assert.equal(historical.sign,'−');
+ const ordinary=rows.find(r=>r.id===other.id);assert.equal(ordinary.canRefund,true);assert.equal(ordinary.canRevise,true);
+ const options=J.refundOptions([source,other].map(r=>({id:r.id,refundableCents:r.amountCents})),rows,'receipt');
+ assert.deepEqual(options.map(o=>o.id),[other.id]);
+ assert.equal(PF.metrics([source],[],refunds,'2026-11').net,'400.00');
+ assert.equal(PF.ledgerRows([source],[],refunds,'2026-11').rows.length,2);
+ const bill={id:'9',sourceType:'reimbursement',sourceRef:'3',totalCents:240000,status:'进行中'};
+ const paid=[{id:'3',payableId:'1',amountCents:240000,status:'已核实',fundingType:'EMPLOYEE'},
+             {id:'4',payableId:'9',amountCents:240000,status:'已核实',fundingType:'COMPANY'}];
+ assert.equal(PF.payableProgress([bill],paid,refunds,[source])[0].remainingCents,40000);
+ assert.equal(PF.payableProgress([bill],paid,[],[source])[0].remainingCents,50000);
+ const rebate={id:'6',paymentId:'3',amountCents:50000,status:'已核实',refundDirection:'expense',fundingType:'EMPLOYEE'};
+ assert.equal(PF.payableProgress([bill],paid,[...refunds,rebate],[source])[0].canPay,false);
+});
 test('contract receipts and their refunds show their source as contract collections',()=>{
  const source={id:'raw',sourceType:'business',status:'已登记',amountCents:5000};
  const refund={id:'ret',receiptId:source.id,status:'已核实',refundDirection:'client',amountCents:5000};

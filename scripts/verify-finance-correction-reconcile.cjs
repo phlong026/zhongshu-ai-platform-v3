@@ -53,6 +53,33 @@ function fakePage(data) {
 async function main() {
   const today = localDate();
 
+  // 历史员工归还退款只能作废误登记，不能自动转入普通客户退款。
+  {
+    const {page,calls}=fakePage({bookEntryDetail:{id:'old'}});
+    const receipt={id:'9007199254740993',sourceRef:'employee-recovery:9007199254740999',sourceType:'manual'};
+    page.__financeFacts={receipts:[receipt]};
+    const refund={id:'7',receiptId:receipt.id,refundDirection:'client',amountCents:10000,status:'已核实'};
+    page._refundRows=[refund];
+    page.openCorrection({currentTarget:{dataset:{id:'f-7'}}});
+    assert.equal(modalQueue.length,1);
+    assert.match(modalQueue[0].title,/作废.*误退/);
+    modalQueue.shift().success({confirm:true,content:'核对银行单，实际未退'});
+    await settle();
+    assert.equal(calls.voids.length,1);
+    assert.notEqual(calls.voids[0].reason,'更正重登');
+    assert.equal(page.loadPlatformFinanceCalls,1);
+    assert.equal(page.data.bookEntryDetail,null);
+    assert.notEqual(page.data.registerType,'refund');
+    assert.deepEqual(page.pendingRefundCorrections([{...refund,status:'已作废',voidReason:'更正重登'}],'finance-lead',[receipt]),[]);
+    page.data.platformLedger=[{id:'r-'+receipt.id,category:'收款',employeeRecovery:true}];
+    page.openRevision({currentTarget:{dataset:{id:'r-'+receipt.id}}});
+    assert.notEqual(page.data.registerType,'revision');
+    page.data.registerType='refund';
+    page.data.registerForm={receiptId:receipt.id,amount:'100',reason:'已过时的预填',date:today};
+    page.submitRegister();await settle();
+    assert.equal(calls.refunds.length,0);assert.match(page.data.registerError,/员工归还/);
+  }
+
   // A1：client 退款更正链全链——作废→预填→提交透传 replacesId
   {
     const { page, calls } = fakePage({bookEntryDetail:{id:'old'}});

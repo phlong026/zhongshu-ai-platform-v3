@@ -161,6 +161,44 @@ test('payables source rows load payments and refunds once and show registration 
   assert.match(page.data.rows[0].detail, /已付 ¥70\.00/);
 });
 
+test('reimbursement source rows show the same net as employee accounts; missing or late receipts never imply a zero', async () => {
+  const recovery = { id: '9007199254740993', status: '已登记', sourceType: 'manual', sourceRef: 'employee-recovery:9', amountCents: 50000 };
+  const api = {
+    payables: async () => [{ id: '9', sourceType: 'reimbursement', sourceRef: '3', totalCents: 240000, status: '进行中' }],
+    payments: async () => [
+      { id: '3', payableId: '1', status: '已核实', fundingType: 'EMPLOYEE', amountCents: 240000 },
+      { id: '4', payableId: '9', status: '已核实', fundingType: 'COMPANY', amountCents: 240000 }
+    ],
+    receipts: async () => [recovery],
+    refunds: async () => [{ id: '8', receiptId: recovery.id, status: '已核实', refundDirection: 'client', amountCents: 10000 }]
+  };
+  const { page } = designFinanceHarness(api);
+  await page.loadFinanceSourceRows();
+  assert.equal(page.data.rows[0].amountText, '¥400.00');
+  assert.equal(page.data.rows[0].canPay, true);
+  assert.match(page.data.rows[0].detail, /净归还 ¥400\.00/);
+  const originals = api.payments;
+  api.payments = async () => (await originals()).map(row => ({ ...row, status: '已作废' }));
+  await page.loadFinanceSourceRows();
+  assert.equal(page.data.rows[0].amountText, '¥0.00');
+  assert.equal(page.data.rows[0].canPay, false);
+  api.payments = originals;
+  api.receipts = async () => null;
+  await page.loadFinanceSourceRows();
+  assert.match(page.data.platformNotice, /归还/);
+  assert.equal(page.data.rows.length, 0);
+  const late = designFinanceHarness({ ...api, receipts: async () => { late.invalidate(); return [recovery]; } });
+  await late.page.loadFinanceSourceRows();
+  assert.equal(late.page.data.rows.length, 0);
+  const switched = designFinanceHarness({ ...api, receipts: async () => {
+    switched.page.data.flowTab = 'receivables';
+    switched.page.data.rows = [{ id: 'other-tab' }];
+    throw new Error('late receipt failure');
+  } });
+  await switched.page.loadFinanceSourceRows();
+  assert.equal(switched.page.data.rows[0].id, 'other-tab');
+});
+
 test('source rows preserve their error state and late-session guard when supporting finance facts fail or arrive late', async () => {
   const data = financeRows();
   const failed = designFinanceHarness({
