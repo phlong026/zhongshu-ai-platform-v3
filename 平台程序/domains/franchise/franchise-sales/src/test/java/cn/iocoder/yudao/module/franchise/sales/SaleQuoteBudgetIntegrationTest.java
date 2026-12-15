@@ -119,6 +119,52 @@ class SaleQuoteBudgetIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(budgetCount()).isEqualTo(1);
     }
 
+    private void givenStoreOriginals(java.util.Set<Long> ids) {
+        org.mockito.Mockito.when(accounts.requireServiceAccount(sales.orgId())).thenReturn(sales.orgId());
+        org.mockito.Mockito.when(originals.validateReference(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anySet())).thenAnswer(call -> {
+            var actor = call.<cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor>getArgument(0);
+            return actor.orgId() == sales.orgId() && ids.contains(call.<Long>getArgument(1));
+        });
+    }
+
+    @Test void communicatedQuoteWithoutIndependentOriginalsStaysADraft() {
+        assertIncompleteQuotation(Map.of(), "设计文件", "独立的正式报价文件");
+    }
+
+    @Test void communicatedQuoteMissingDesignStaysADraft() {
+        assertIncompleteQuotation(Map.of("quoteFileAssetId", "9002"), "设计文件");
+    }
+
+    @Test void communicatedQuoteMissingFormalFileStaysADraft() {
+        assertIncompleteQuotation(Map.of("designFileAssetId", "9001"), "独立的正式报价文件");
+    }
+
+    private void assertIncompleteQuotation(Map<String, Object> references, String... messages) {
+        bindWorkflowTenant();
+        try {
+            givenStoreOriginals(java.util.Set.of(9001L, 9002L));
+            var original = as(() -> quotes.create(sales, command("12", "门店价目"), key()));
+            var date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+            var fields = new java.util.LinkedHashMap<>(references);
+            fields.put("quoteId", original.getId().toString());
+            fields.put("communicated", true);
+            fields.put("result", "已发给客户");
+            var input = new SaveCommand(0, date, "", fields, List.of());
+            var saved = as(() -> workflow.save(sales, customer, "QUOTATION", input, key()));
+            assertThat(saved.steps().get(5).canComplete()).isFalse();
+            var rejection = assertThatThrownBy(() -> as(() -> workflow.complete(sales, customer, "QUOTATION", saved.revision(), key())))
+                    .isInstanceOf(ServiceException.class);
+            for (String message : messages) rejection.hasMessageContaining(message);
+            var draft = as(() -> workflow.get(sales, customer));
+            assertThat(draft.revision()).isEqualTo(saved.revision());
+            assertThat(draft.completedCount()).isZero();
+            assertThat(as(() -> workflow.records(sales, customer, 1, 20)).getList()).hasSize(1);
+        } finally {
+            TenantContextHolder.clear();
+        }
+    }
+
     @Test void workflowLinksOneFormalQuoteAndKeepsTheCommunicatedVersionWithoutAnotherUpload() {
         bindWorkflowTenant();
         try {
@@ -126,8 +172,10 @@ class SaleQuoteBudgetIntegrationTest extends FranchisePgIntegrationTest {
             as(() -> quotes.create(sales, command("13", "新价目"), key()));
             String originalId = original.getId().toString();
             var date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+            givenStoreOriginals(java.util.Set.of(9001L, 9002L));
             var input = new SaveCommand(0, date, "", Map.of("quoteId", originalId, "amountCents", "1",
-                    "versionLabel", "应忽略", "result", "已发给客户", "communicated", true), List.of());
+                    "versionLabel", "应忽略", "result", "已发给客户", "communicated", true,
+                    "designFileAssetId", "9001", "quoteFileAssetId", "9002"), List.of());
             String saveKey = key();
             var saved = as(() -> workflow.save(sales, customer, "QUOTATION", input, saveKey));
             assertThat(saved.completedCount()).isZero();
@@ -142,7 +190,8 @@ class SaleQuoteBudgetIntegrationTest extends FranchisePgIntegrationTest {
             assertThat(done.steps().get(5).status()).isEqualTo("COMPLETED");
             assertThat(as(() -> workflow.complete(sales, customer, "QUOTATION", saved.revision(), completeKey)).revision()).isEqualTo(done.revision());
             assertThat(as(() -> workflow.records(sales, customer, 1, 20)).getList()).hasSize(2)
-                    .allSatisfy(event -> assertThat(event.fields()).containsEntry("quoteId", originalId));
+                    .allSatisfy(event -> assertThat(event.fields()).containsEntry("quoteId", originalId)
+                            .containsEntry("designFileAssetId", "9001").containsEntry("quoteFileAssetId", "9002"));
             assertThat(budgetCount()).isEqualTo(2);
         } finally {
             TenantContextHolder.clear();
@@ -197,12 +246,7 @@ class SaleQuoteBudgetIntegrationTest extends FranchisePgIntegrationTest {
             String first = original.getId().toString(), second = replacement.getId().toString();
             assertThat(as(() -> quotes.exportSheet(sales, original.getId())))
                     .containsEntry("quoteVersionLabel", "V" + original.getBudgetVersion() + " · 原价目");
-            org.mockito.Mockito.when(accounts.requireServiceAccount(sales.orgId())).thenReturn(sales.orgId());
-            org.mockito.Mockito.when(originals.validateReference(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyLong(),
-                    org.mockito.ArgumentMatchers.anySet())).thenAnswer(call -> {
-                var actor=call.<cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor>getArgument(0);
-                return actor.orgId()==sales.orgId() && java.util.Set.of(9001L,9002L,9003L).contains(call.<Long>getArgument(1));
-            });
+            givenStoreOriginals(java.util.Set.of(9001L, 9002L, 9003L));
             var firstFields = Map.<String,Object>of("quoteId", first, "communicated", true, "result", "客户要求调整",
                     "designFileAssetId","9001","quoteFileAssetId","9002");
             var saved = as(() -> workflow.save(sales, customer, "QUOTATION",
