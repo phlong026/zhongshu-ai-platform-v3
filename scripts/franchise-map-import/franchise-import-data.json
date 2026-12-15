@@ -2,7 +2,7 @@
   "generatedAt": "2026-11-29T17:40:39",
   "sourceFile": "加盟数据(1)(1).xlsx",
   "regionDataset": "modood/Administrative-divisions-of-China pca-code.json (GB/T 2260 六位区划码)",
-  "calibers": "每行=一家加盟商；地址含多个区县的拆为多个点位；大区条目落省/市中心并标记 isRegionalHub",
+  "calibers": "历史解析快照：仅供核对的品牌区域覆盖资料（COVERAGE），非加盟商档案；区县匹配和大区标记不代表门店或开户资格",
   "brands": [
     {
       "name": "别墅先生",
