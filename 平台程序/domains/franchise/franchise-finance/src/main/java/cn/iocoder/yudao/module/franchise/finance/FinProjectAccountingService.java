@@ -33,7 +33,7 @@ public class FinProjectAccountingService {
 
     /** 每次只用一个 SQL 快照计算金额、来源摘要和最新确认，不能用明细前 500 行估算。 */
     private static final String ACCOUNTING_SCOPE = """
-        , cfg AS (SELECT company_id org FROM chosen),
+        , cfg AS (SELECT company_id org,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date today FROM chosen),
         """+ContractCashSql.ATTRIBUTION+"""
         , project_contract AS (
           SELECT c.* FROM fr_sale_contract c JOIN chosen p ON p.sale_contract_id=c.id AND p.company_id=c.company_id
@@ -77,6 +77,41 @@ public class FinProjectAccountingService {
           SELECT s.id,
             GREATEST(0,s.amount_cents-COALESCE((SELECT sum(a.collected) FROM stage_cash a WHERE a.stage_id=s.id),0)) AS amount
           FROM project_stages s
+        ), engineering_agreed_remaining AS (
+          -- 原工程约定只作独立提示，不能推断合同归属，也不进入确认版本或正式合同待收。
+          SELECT GREATEST(0,t.amount_cents-COALESCE((
+            SELECT sum(CASE WHEN x.receipt_id IS NULL THEN x.amount_cents ELSE
+              r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fs f
+                WHERE f.company_id=r.company_id AND f.receipt_id=r.id
+                  AND f.refund_direction='client' AND f.date<=d.today),0) END)
+            FROM fr_eng_collection x
+            LEFT JOIN rs r ON r.company_id=x.company_id AND r.id=x.receipt_id AND r.received_date<=d.today
+            WHERE x.company_id=t.company_id AND x.project_id=t.project_id AND x.stage=t.stage AND x.occurred_at<=d.today
+          ),0)) AS amount
+          FROM chosen p JOIN fr_eng_project e ON e.company_id=p.company_id AND e.id=p.id
+          JOIN fr_eng_collection_term t ON t.company_id=p.company_id AND t.project_id=p.id
+          CROSS JOIN cfg d
+          WHERE p.sale_contract_id IS NULL AND t.amount_cents>0
+            AND (t.create_time AT TIME ZONE 'Asia/Shanghai')::date<=d.today
+            -- 同客户已有签约历史、收据已归入正式分期时，不能再按旧约定催款。
+            AND NOT EXISTS (
+              SELECT 1 FROM fr_sale_contract c
+              WHERE c.company_id=p.company_id AND c.customer_id=e.customer_id AND NOT c.deleted
+                AND c.signed_date<=d.today AND (c.status='SIGNED' OR (c.status='VOIDED' AND EXISTS (
+                  SELECT 1 FROM pf_command_event v JOIN pf_command_event s
+                    ON s.domain=v.domain AND s.aggregate_type=v.aggregate_type AND s.aggregate_id=v.aggregate_id
+                    AND s.org_id=v.org_id AND s.command='sale-contract-sign' AND s.revision<v.revision
+                  WHERE v.domain='franchise' AND v.aggregate_type='fr-sale-contract' AND v.org_id=c.company_id
+                    AND v.aggregate_id=c.id AND v.command='sale-contract-void'
+                )))
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM fr_eng_collection x JOIN fr_sale_stage_receipt a
+                ON a.company_id=x.company_id AND a.receipt_id=x.receipt_id
+              JOIN fr_sale_contract c ON c.company_id=a.company_id AND c.id=a.contract_id
+              WHERE x.company_id=p.company_id AND x.project_id=p.id AND x.occurred_at<=d.today
+                AND NOT c.deleted AND c.signed_date<=d.today AND c.status IN ('SIGNED','VOIDED')
+            )
         ), contract_receipts AS (
           SELECT r.id,r.name,r.received_date,a.contract_cents AS amount
           FROM rs r JOIN contract_receipt_claims a ON a.company_id=r.company_id AND a.receipt_id=r.id
@@ -132,6 +167,7 @@ public class FinProjectAccountingService {
           (SELECT COALESCE(sum(amount_cents),0) FROM ms WHERE funding_type='COMPANY') AS paid_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY') AS expense_refunded_cents,
           (SELECT COALESCE(sum(amount),0) FROM stage_remaining) AS receivable_cents,
+          (SELECT sum(amount) FROM engineering_agreed_remaining) AS engineering_agreed_receivable_cents,
           (SELECT COALESCE(sum(amount),0) FROM contract_receipts)
             - (SELECT COALESCE(sum(amount),0) FROM contract_refunds) AS contract_net_receipts,
           (jsonb_build_object(
@@ -200,6 +236,8 @@ public class FinProjectAccountingService {
         long netPaid=Math.subtractExact(amount(row.get("paid_cents")),amount(row.get("expense_refunded_cents")));
         // 金额统一输出十进制分字符串，避免累计金额和长编号在 JavaScript 中丢失精度。
         result.put("contractRevenueCents",revenue==null?null:revenue.toString());
+        Object agreed=row.get("engineering_agreed_receivable_cents");
+        if (agreed!=null) result.put("engineeringAgreedReceivableCents",Long.toString(amount(agreed)));
         result.put("confirmedCostCents",Long.toString(cost));
         result.put("projectCommissionCents",Long.toString(projectCommission));
         result.put("projectCommissionLines",JsonUtils.parseArray(
