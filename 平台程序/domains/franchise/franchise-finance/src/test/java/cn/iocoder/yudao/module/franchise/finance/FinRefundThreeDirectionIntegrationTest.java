@@ -102,6 +102,8 @@ class FinRefundThreeDirectionIntegrationTest extends FranchisePgIntegrationTest 
     void organization() {
         store = fixture.store();
         financeA = fixture.post(store.orgId(), FINANCE, null);
+        // 独立财务模块不加载销售域迁移。普通收款作废退款时也需确认没有期次归属。
+        jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_stage_receipt(id bigint,company_id bigint,contract_id bigint,receipt_id bigint,stage_id bigint,amount_cents bigint)");
     }
 
     // ========== client 方向（既有路径回归） ==========

@@ -235,29 +235,74 @@ public class FinPayrollService implements PayrollReadPort {
             access.require(post,true);
             return Map.of("id",event.getAggregateId().toString(),"payrollRecordId",Long.toString(recordId));
         }
+        // 工资锁仅串行化工资入口。直接按原单付款、作废、退回同样持应付行锁；
+        // 先按 ID 锁定，再用新的 READ COMMITTED 语句读取等待期间已提交的流水。
+        Object[] scope={post.orgId(),Long.valueOf(row.get("userId").toString()),row.get("family"),row.get("month")};
+        jdbc.queryForList("SELECT q.id "+PAYROLL_BILLS+" ORDER BY q.id FOR UPDATE OF q",Long.class,scope);
         var settlement=settlement(row);
+        if(!Long.toString(recordId).equals(settlement.get("currentRecordId")) || !cmd.expectedRegistrationCount().equals(settlement.get("registrationCount")))
+            throw new ServiceException(409,"核算版本或已登记原单已有变化，请刷新后核对");
         if(((Map<?,?>)row.get("snapshot")).containsKey("incentive")) {
             if(!"APPROVED".equals(reviewState(row).get("status"))) throw invalid("本版工资须先由另一人复核通过");
             if(cmd.amountCents()>Long.parseLong(settlement.get("unpaidCents").toString()))throw invalid("付款超过本版未发金额");
         }
-        if(!Long.toString(recordId).equals(settlement.get("currentRecordId")) || !cmd.expectedRegistrationCount().equals(settlement.get("registrationCount")))
-            throw new ServiceException(409,"核算版本或已登记原单已有变化，请刷新后核对");
+        Long original=originalForPayout(scope,cmd.amountCents(),Long.parseLong(settlement.get("dueCents").toString()));
         String employee=String.valueOf(((Map<?,?>)row.get("snapshot")).get("userName"));
         var entry=new FinWorkbenchService.EntryCommand("company","expense",row.get("month")+" 绩效薪酬","绩效薪酬",cmd.amountCents(),
             cmd.date(),employee,cmd.accountName().trim(),cmd.transactionNo(),cmd.voucherFileId());
         // 原单与归属在同一事务提交。外层回执负责重试，专用内部键不会领用既有普通支出。
-        long payment=workbench.registerPayrollPayment(post,"payroll-wb-"+UUID.randomUUID(),entry);
-        int linked=jdbc.update("""
-            UPDATE fr_fin_payable q SET payroll_record_id=? FROM fr_fin_payment p
-            WHERE p.id=? AND p.company_id=? AND q.company_id=p.company_id AND q.id=p.payable_id
-              AND q.payroll_record_id IS NULL AND q.source_type='manual' AND p.funding_type='COMPANY'
-              AND p.status='已核实' AND NOT p.deleted
-            """,recordId,payment,post.orgId());
-        if(linked!=1)throw conflict();
+        long payment=workbench.registerPayrollPayment(post,"payroll-wb-"+UUID.randomUUID(),entry,original);
+        if(original==null) {
+            int linked=jdbc.update("""
+                UPDATE fr_fin_payable q SET payroll_record_id=? FROM fr_fin_payment p
+                WHERE p.id=? AND p.company_id=? AND q.company_id=p.company_id AND q.id=p.payable_id
+                  AND q.payroll_record_id IS NULL AND q.source_type='manual' AND p.funding_type='COMPANY'
+                  AND p.status='已核实' AND NOT p.deleted
+                """,recordId,payment,post.orgId());
+            if(linked!=1)throw conflict();
+        }
         commands.record(post,"fin-payroll-payment",payment,1,"fin-payroll-payment-register",payload,key);
         access.require(post,true);
         return Map.of("id",Long.toString(payment),"payrollRecordId",Long.toString(recordId));
     }
+
+    private static final String PAYROLL_BILLS = """
+        FROM fr_fin_payable q JOIN fr_fin_payroll_record r ON r.company_id=q.company_id AND r.id=q.payroll_record_id
+        WHERE r.company_id=? AND r.user_id=? AND r.job_family=? AND r.month=?
+          AND NOT q.deleted AND q.status<>'已作废'
+        """;
+    private static final String PAYROLL_BALANCES = """
+        SELECT q.id,q.total_cents,
+          q.source_type='manual' AND q.project_id IS NULL AND q.book_id IS NULL AND q.source_ref IS NULL
+            AND NOT EXISTS (SELECT 1 FROM fr_fin_payment p WHERE p.company_id=q.company_id AND p.payable_id=q.id
+              AND p.status='已核实' AND NOT p.deleted AND (p.funding_type<>'COMPANY' OR p.pending_link_cents>0)) AS eligible,
+          q.total_cents-COALESCE((SELECT sum(p.amount_cents-GREATEST(COALESCE(p.pending_link_cents,0),
+            COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f
+              WHERE f.company_id=p.company_id AND f.payment_id=p.id AND f.refund_direction='expense'
+                AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL),0)))
+            FROM fr_fin_payment p WHERE p.company_id=q.company_id AND p.payable_id=q.id
+              AND p.status='已核实' AND NOT p.deleted),0) AS remaining
+        """ + PAYROLL_BILLS;
+
+    /** 只复用归属明确的未结原单。不按姓名/金额猜单，不把一笔银行交易拆成多笔。 */
+    private Long originalForPayout(Object[] scope,long amount,long due) {
+        Long original=null;
+        long cost=0;
+        for(var bill:jdbc.queryForList(PAYROLL_BALANCES,scope)) {
+            long remaining=((Number)bill.get("remaining")).longValue();
+            cost=Math.addExact(cost,((Number)bill.get("total_cents")).longValue());
+            if(!Boolean.TRUE.equals(bill.get("eligible")) || remaining<0)
+                throw invalid("工资原应付存在异常归属或待关联款项，请先核对原单");
+            if(remaining==0)continue;
+            if(original!=null || amount>remaining)
+                throw invalid("存在多张未结工资原应付或付款超过单笔余额，请按原单核对后登记");
+            original=((Number)bill.get("id")).longValue();
+        }
+        if(original!=null && cost>due)
+            throw invalid("工资原应付合计超过本版核算金额，请先核对应付并按原单更正");
+        return original;
+    }
+
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Map<String,String> paymentResult(PostSnapshot post,long recordId,String key) {
         access.require(post,true);key=commands.requireIdempotencyKey(key);
@@ -379,9 +424,13 @@ public class FinPayrollService implements PayrollReadPort {
                 SELECT id,(snapshot->>'totalCents')::numeric AS due FROM versions ORDER BY version DESC LIMIT 1
             ), originals AS (
                 SELECT q.id FROM fr_fin_payable q JOIN versions v ON v.id=q.payroll_record_id WHERE q.company_id=?
+            ), registrations AS (
+                -- 复用原应付后仍须使旧表单失效。作废不删除登记历史，重试也不增加次数。
+                SELECT p.id,p.amount_cents,p.pay_date,p.status,p.deleted,p.funding_type
+                FROM fr_fin_payment p JOIN originals q ON q.id=p.payable_id WHERE p.company_id=?
             ), paid AS (
-                SELECT p.id,p.amount_cents,p.pay_date FROM fr_fin_payment p JOIN originals q ON q.id=p.payable_id
-                WHERE p.company_id=? AND p.status='已核实' AND NOT p.deleted AND p.funding_type='COMPANY'
+                SELECT id,amount_cents,pay_date FROM registrations
+                WHERE status='已核实' AND NOT deleted AND funding_type='COMPANY'
             ), sums AS (
                 SELECT COALESCE((SELECT sum(amount_cents) FROM paid),0) AS gross,
                     COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f JOIN paid p ON p.id=f.payment_id
@@ -391,7 +440,7 @@ public class FinPayrollService implements PayrollReadPort {
             SELECT id::text AS "currentRecordId",due::text AS "dueCents",gross::text AS "grossCents",refunded::text AS "refundedCents",
                 (gross-refunded)::text AS "paidCents",greatest(due-gross+refunded,0)::text AS "unpaidCents",
                 greatest(gross-refunded-due,0)::text AS "overpaidCents",(SELECT count(*) FROM paid) AS "paymentCount",
-                (SELECT count(*) FROM originals) AS "registrationCount",
+                (SELECT count(*) FROM registrations) AS "registrationCount",
                 (SELECT id::text FROM paid ORDER BY pay_date DESC NULLS LAST,id DESC LIMIT 1) AS "latestPaymentId" FROM latest CROSS JOIN sums
             """,company,user,row.get("family"),row.get("month"),company,company,company);
     }
