@@ -79,6 +79,10 @@ test('未关联正式合同的旧项目只列示工程约定待收，无约定�
     assert.match(text, /未关联正式合同/);
     assert.match(text, /工程约定待收\s*¥\s*600\.00/);
     assert.doesNotMatch(text, /合同待收\s*¥|已结清/);
+    const review = page({ ...unlinked, engineeringAgreementNeedsReview: true }, ownerView);
+    assert.match(review, /收据归属或状态待核/);
+    assert.match(review, /工程约定待收\s*—/);
+    assert.doesNotMatch(review, /工程约定待收\s*¥|已结清/);
   }
   assert.match(page({ ...unlinked, engineeringAgreedReceivableCents: undefined }), /工程约定待收\s*—/);
   assert.match(page({ ...unlinked, engineeringAgreedReceivableCents: '0' }), /工程约定待收\s*¥\s*0\.00/);
@@ -261,6 +265,10 @@ test('现有项目账本接入核算入口，切到公司账时清除项目核�
   assert.match(bookText(), /未关联正式合同/);
   assert.match(bookText(), /工程约定待收\s*¥600\.00/);
   assert.doesNotMatch(bookText(), /合同待收\s*¥|已结清/);
+  old.engineeringAgreementNeedsReview = true; await page.loadBookLedger();
+  assert.match(bookText(), /收据归属或状态待核/);
+  assert.match(bookText(), /工程约定待收\s*—/);
+  assert.doesNotMatch(bookText(), /工程约定待收\s*¥|已结清/);
   env.handler = route => route.endsWith('/ledger') ? { summary: { receivable_cents: 60000 }, entries: [],
     accounting: fixture({ receivableCents: '60000' }), scope: 'project:' + project } : route.endsWith('/books') ? [] : undefined;
   await page.loadBookLedger();
