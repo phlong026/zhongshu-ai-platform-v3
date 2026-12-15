@@ -78,7 +78,8 @@ async function setup(role = 'engineer', supportsFiling = true) {
   return { runtime, writes, filingRequests, projectRequests, materialRequests, materials(value) {materials=value;}, toasts, filing(value) {filingResult=value;}, projects(value) { projects = value; }, async open(url) { await runtime.callWxMethod('reLaunch', { url }); await flush(); return runtime.currentPage(); } };
 }
 
-function workspaceBar() {
+function workspaceBar(t) {
+  t.mock.timers.enable({apis: ['setTimeout']});
   const fs = require('node:fs'), vm = require('node:vm');
   const file = require.resolve('../miniprogram/custom-tab-bar/index.js');
   let definition;
@@ -87,7 +88,13 @@ function workspaceBar() {
   const bar = { ...definition.methods, data: {}, properties: {activeIndex: current().data.navigationIndex, nested: true},
     setData(patch) { Object.assign(this.data, patch); } };
   bar.refresh();
-  return index => bar.switchTab({currentTarget: {dataset: {index}}});
+  // These integration cases inspect each settled panel; burst taps are tested separately.
+  return index => {
+    bar.switchTab({currentTarget: {dataset: {index}}});
+    t.mock.timers.tick(100);
+    bar.properties.activeIndex = current().data.navigationIndex;
+    definition.properties.activeIndex.observer.call(bar);
+  };
 }
 
 async function openFiling(h) {
@@ -127,7 +134,7 @@ test('工程列表停留时同步后台分派，离开页面或正在建档时�
 });
 
 for (const role of ['engineer', 'project-manager']) {
-  test(role + ' 的首页、项目、材料连续点击保留同一页面和已加载面板', async () => {
+  test(role + ' 的首页、项目、材料连续点击保留同一页面和已加载面板', async t => {
     const h = await setup(role);
     await h.open('/pages/build/home/index');
     const home = current(), initialRequests = h.projectRequests.length, navigations = [], lifecycles = [];
@@ -137,7 +144,7 @@ for (const role of ['engineer', 'project-manager']) {
     for (const method of ['navigateTo', 'redirectTo', 'switchTab', 'reLaunch']) {
       const original = wx[method]; wx[method] = options => { navigations.push([method, options.url]); return original(options); };
     }
-    const tap = workspaceBar();
+    const tap = workspaceBar(t);
     tap(8); tap(9); tap(2); tap(9);
     await flush();
     assert.equal(current(), home, '主导航不得重建 Page 或走中间路由');
@@ -156,20 +163,20 @@ for (const role of ['engineer', 'project-manager']) {
   });
 }
 
-test('旧项目直链保留筛选、destination 和 mode，随后仍在原 Page 切换工作台', async () => {
+test('旧项目直链保留筛选、destination 和 mode，随后仍在原 Page 切换工作台', async t => {
   const h = await setup();
   await h.open('/pages/build/projects/index?filter=' + encodeURIComponent('在建') + '&destination=schedule&mode=tasks');
-  const page = current(), tap = workspaceBar();
+  const page = current(), tap = workspaceBar(t);
   assert.equal(page.data.filter, '在建'); assert.equal(page.data.destination, 'schedule'); assert.equal(page.data.mode, 'tasks');
   tap(9); tap(2); tap(8); await flush();
   assert.equal(current(), page); assert.equal(page.data.destination, ''); assert.equal(page.data.mode, '');
   assert.equal(page.data.filter, '在建');
 });
 
-test('项目建档草稿跨首页和材料保存，材料面板不显示项目建档表单', async () => {
+test('项目建档草稿跨首页和材料保存，材料面板不显示项目建档表单', async t => {
   const h = await setup();
   await h.open('/pages/build/projects/index');
-  const page = current(), tap = workspaceBar();
+  const page = current(), tap = workspaceBar(t);
   await page.openCreate(); page.setData({'createForm.name': '未提交项目'});
   tap(9); await flush();
   assert.equal(current(), page);
@@ -588,9 +595,9 @@ test('详情返回的全量刷新期间下一页不能抢占请求或把旧第�
 });
 
 for (const source of ['home', 'projects']) for (const error of [{postInvalid: true, message: '工作身份已撤销'}, {code: 1103000002, message: '工作身份已撤销'}]) {
-  test(source + ' 的 ' + (error.postInvalid ? 'postInvalid' : '1103000002') + ' 清空所有工程缓存和草稿', async () => {
+  test(source + ' 的 ' + (error.postInvalid ? 'postInvalid' : '1103000002') + ' 清空所有工程缓存和草稿', async t => {
     const h = await setup(); await h.open('/pages/build/home/index');
-    const page = current(), tap = workspaceBar(); tap(8); await flush();
+    const page = current(), tap = workspaceBar(t); tap(8); await flush();
     await page.openCreate(); page.setData({'createForm.name': '已撤销岗位草稿'});
     const api = require('../miniprogram/utils/platform-engineering').api.projects;
     const method = source === 'home' ? 'page' : 'pageChunk', original = api[method];
@@ -618,9 +625,9 @@ test('工程失权清理后，之前建档请求的迟到成功不能打开旧�
   } finally { api.create = create; api.pageChunk = chunk; }
 });
 
-test('已提交建档在其他页面返回结果时不会抢导航，回到工作台可继续使用', async () => {
+test('已提交建档在其他页面返回结果时不会抢导航，回到工作台可继续使用', async t => {
   const h = await setup(); await h.open('/pages/build/projects/index');
-  const page = current(), tap = workspaceBar(); await page.openCreate();
+  const page = current(), tap = workspaceBar(t); await page.openCreate();
   page.setData({'createForm.name': '后台建档', 'createForm.phone': '13900008158'});
   const request = wx.request, writes = [];
   wx.request = options => options.method === 'POST' ? writes.push(options) : request(options);
@@ -634,10 +641,10 @@ test('已提交建档在其他页面返回结果时不会抢导航，回到工�
 });
 
 for (const [field, value] of [['roleCode', 'project-manager'], ['orgType', 'headquarters'], ['orgId', 'other-org'], ['tenantId', 'other-tenant']]) {
-test('同 postId 的 ' + field + ' 变更立即清掉常驻首页、列表和草稿，拒绝迟到旧请求', async () => {
+test('同 postId 的 ' + field + ' 变更立即清掉常驻首页、列表和草稿，拒绝迟到旧请求', async t => {
   const h = await setup();
   await h.open('/pages/build/home/index');
-  const page = current(), tap = workspaceBar(); tap(8); await flush();
+  const page = current(), tap = workspaceBar(t); tap(8); await flush();
   await page.openCreate(); page.setData({'createForm.name': '旧岗位草稿'});
   const auth = require('../miniprogram/api/auth'), pending = [];
   wx.request = options => pending.push(options);
@@ -857,7 +864,7 @@ test('材料Tab与常用入口打开跨项目材料，点击供货转到原工�
   assert.deepEqual(h.writes, []);
 });
 
-test('门店任职的地图权限投影为空，材料底栏和项目入口沿后端授权打开同一原到货记录', async () => {
+test('门店任职的地图权限投影为空，材料底栏和项目入口沿后端授权打开同一原到货记录', async t => {
   const h = await setup();
   const auth = require('../miniprogram/api/auth');
   const post = {...auth.currentApiPost(), userId:'7101', permissions:[]};
@@ -916,7 +923,7 @@ test('门店任职的地图权限投影为空，材料底栏和项目入口沿�
   await assertOriginal();
 
   await h.open('/pages/build/home/index');
-  workspaceBar()(9); await flush();
+  workspaceBar(t)(9); await flush();
   assert.equal(reads.filter(([url])=>url.endsWith('/materials/page')).length,1,
     '材料底栏首次读取应发送后端请求，页面错误：'+current().data.materialError);
   assert.deepEqual(current().data.materialTabs.map(row=>row.count),[1,0,0]);
@@ -983,14 +990,15 @@ test('工作台显示对应岗位的待办标题，积分卡异常态仍可重�
   }
 });
 
-test('项目搜索与材料三栏独立，晚返回的材料请求不能覆盖当前栏', async () => {
+test('项目搜索与材料三栏独立，晚返回的材料请求不能覆盖当前栏', async t => {
   const h=await setup();
   const waiting=supply(rows[1],2,'confirm'), received={...supply(rows[2],3,'received'),received:12,remaining:0};
   h.materials([supply(rows[0]),waiting,received]);
   await h.open('/pages/build/projects/index');
-  const page=current(),tap=workspaceBar();
+  const page=current();
   page.filter({currentTarget:{dataset:{value:'待交付'}}});
   await page.search({detail:{value:'陈家'}});
+  const tap=workspaceBar(t);
   page.toggleProjects();
   tap(9); await flush();
   assert.equal(page.data.materialState,'pending');
@@ -1117,10 +1125,10 @@ for (const [statusCode,code] of [[401,9002],[200,401]]) {
   });
 }
 
-test('在同一个页面切回材料底栏会重新向后端核对读取范围', async () => {
+test('在同一个页面切回材料底栏会重新向后端核对读取范围', async t => {
   const h = await setup();
   await h.open('/pages/build/home/index');
-  const page = current(),tap = workspaceBar();
+  const page = current(),tap = workspaceBar(t);
   tap(9); await flush();
   assert.equal(page.data.materialRows.length,3);
   tap(2);
@@ -1134,12 +1142,12 @@ test('在同一个页面切回材料底栏会重新向后端核对读取范围',
   assert.equal(page.data.materialError,'当前身份无法查看材料');
 });
 
-test('从项目列表进入工程办理后，再切材料栏会刷新已缓存的状态', async () => {
+test('从项目列表进入工程办理后，再切材料栏会刷新已缓存的状态', async t => {
   const h=await setup();
   const pending=supply(rows[0]);
   h.materials([pending]);
   const screen=await h.open('/pages/build/projects/index');
-  const page=current(), tap=workspaceBar();
+  const page=current(), tap=workspaceBar(t);
   tap(9); await flush();
   assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,0,0]);
   tap(8); await flush();
