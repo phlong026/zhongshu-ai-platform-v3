@@ -42,7 +42,8 @@ public class EngCollectionController {
     @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")
     public CommonResult<Map<String, Object>> summary(@PathVariable long id) {
         return success(Map.of("stages", collections.summary(post(), id),
-                "records", collections.list(post(), id),"declarations",collections.declarations(post(),id)));
+                "records", collections.list(post(), id),"declarations",collections.declarations(post(),id),
+                "declarationResubmitVersion",1));
     }
 
     @PostMapping("/{id}/collections")
@@ -58,6 +59,16 @@ public class EngCollectionController {
                 str(body.get("stage")), decimal(body.get("amount")), transactionNo,
                 localDate(body.get("occurredAt")), longOrNull(body.get("fileAssetId")),longOrNull(body.get("stageId")),
                 longOrNull(body.get("planVersion")),method), requireIdem(idem)));
+    }
+
+    @PostMapping("/{id}/collection-declarations/{declarationId}/resubmit")
+    @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
+    public CommonResult<Map<String,Object>> resubmit(@PathVariable long id,@PathVariable long declarationId,
+            @RequestBody Map<String,Object> body,@RequestHeader(value="Idempotency-Key",required=false) String idem) {
+        return success(collections.resubmit(post(),id,declarationId,new EngCollectionService.CollectCommand(
+                str(body.get("stage")),decimal(body.get("amount")),str(body.get("transactionNo")),localDate(body.get("occurredAt")),
+                longOrNull(body.get("fileAssetId")),longOrNull(body.get("stageId")),longOrNull(body.get("planVersion")),
+                str(body.get("method"))),requireIdem(idem)));
     }
 
     @PostMapping("/{id}/dunning")

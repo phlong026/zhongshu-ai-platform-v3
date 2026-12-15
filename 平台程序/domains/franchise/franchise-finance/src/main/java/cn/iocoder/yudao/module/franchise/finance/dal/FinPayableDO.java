@@ -31,6 +31,9 @@ public class FinPayableDO {
     private String name;
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private String materialReviewId;
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean materialReturnHold;
     private Long totalCents;
     private String recipient;
     private String status;
