@@ -2,7 +2,7 @@ const http=require('../api/http');
 const labels={signed:'本月合同签约',customerNet:'本月净回款',newCustomers:'本月新增',visits:'实际接待',publications:'发布内容',opportunities:'跟进商机',budgets:'待确认预算',designs:'设计办理中',followups:'待跟进',handover:'待移交',building:'在建项目',preparing:'待开工',receiving:'待接收',nextNodes:'近7天节点',toDeliver:'待交付',delivered:'本月交付',overdueNodes:'逾期节点',materials:'待到货材料',rectifications:'待整改',projectDue:'到期款未收',net:'收支净额',received:'已登记收款',paid:'已登记付款',clientRefund:'客户退款',expenseRefund:'支出退回',receivable:'待收余额',payable:'待付余额',verify:'待核实',reimbursements:'待报销',incomplete:'待完善',commissions:'设计委托',attention:'需关注工程',dueReceipt:'到期待收',soonPayable:'近期需付'};
 Object.assign(labels,{projectDueReview:'项目归属待核',undatedReceipt:'待收无到期日',undatedPayable:'待付无到期日',materialPayableReview:'材料取消待核实'});
 const moneyKeys=['signed','customerNet','net','received','paid','clientRefund','expenseRefund','receivable','payable','dueReceipt','soonPayable','reimbursements','projectDueReview','undatedReceipt','undatedPayable','materialPayableReview'];
-const groups={business:{primary:['signed','customerNet'],secondary:['newCustomers','visits','publications','opportunities','budgets','designs'],alerts:['followups','handover']},engineering:{primary:['building','preparing','receiving'],secondary:['nextNodes','toDeliver','delivered'],alerts:['overdueNodes','materials','projectDue']},owner:{primary:['signed','customerNet'],secondary:['newCustomers','commissions','paid'],engineering:['building','delivered','attention'],funds:['dueReceipt','soonPayable','projectDue','projectDueReview','undatedReceipt','undatedPayable','materialPayableReview']},finance:{primary:['received','paid'],balances:['receivable','payable'],secondary:['verify','reimbursements','incomplete']}};
+const groups={business:{primary:['signed','customerNet'],secondary:['newCustomers','visits','publications','opportunities','budgets','designs'],alerts:['followups','handover']},engineering:{primary:['building','preparing','receiving'],secondary:['nextNodes','toDeliver','delivered'],alerts:['overdueNodes','materials','projectDue']},owner:{primary:['signed','customerNet'],secondary:['newCustomers','commissions','paid'],engineering:['building','delivered','attention'],funds:['dueReceipt','soonPayable','projectDue','projectDueReview','undatedReceipt','undatedPayable','materialPayableReview']},finance:{primary:['received','paid','net'],balances:['receivable','payable'],secondary:['verify','reimbursements']}};
 const currentPeriod=()=>require('./account').localDate().slice(0,7);
 const validCents=value=>typeof value==='string'?/^-?\d+$/.test(value):typeof value==='number'&&Number.isSafeInteger(value);
 const validCount=value=>(typeof value==='number'||typeof value==='string'&&/^\d+$/.test(value))&&Number.isSafeInteger(Number(value))&&Number(value)>=0;
@@ -40,21 +40,64 @@ function metric(key,raw,role){
  if(key==='overdueNodes'&&Number(raw.total)>0&&raw.first_date){const date=typeof raw.first_date==='number'?new Date(raw.first_date+8*3600000).toISOString().slice(0,10):Array.isArray(raw.first_date)?raw.first_date.map((n,i)=>i?String(n).padStart(2,'0'):n).join('-'):String(raw.first_date).slice(0,10);const days=Math.floor((Date.parse(require('./account').localDate())-Date.parse(date))/86400000);if(Number.isFinite(days))out.caption='最长'+Math.max(0,days)+'天';}
  if(key==='projectDue')out.caption='工程推算及约定待收 '+money(cents).value+money(cents).unit;
  if(['projectDueReview','undatedReceipt','undatedPayable'].includes(key))out.caption=raw.total+' 笔未结';
- if(key==='materialPayableReview')out.caption=raw.total+' 笔待核实 · 未付余额';
+ if(key==='materialPayableReview'){out.caption=raw.total+' 笔待核实 · 未付余额';out.empty=Number(raw.total)===0&&Number(cents)===0;}
  out.overdueCount=Number(raw.overdue_count||0);
  out.amountText=money(cents,false).value;
  return out;
 }
 function view(role,result){const raw=result&&result.metrics||{},mapped={};Object.keys(labels).forEach(key=>mapped[key]=metric(key,raw[key],role));
- const overdue=metricMoney(raw.dueReceipt?.overdueCentsExact??raw.dueReceipt?.overdue_cents);
+ const overdueCents=raw.dueReceipt?.overdueCentsExact??raw.dueReceipt?.overdue_cents;
+ const overdue=metricMoney(overdueCents);
  if(mapped.receivable.known&&mapped.dueReceipt.known)mapped.receivable.caption='到期 '+mapped.dueReceipt.value+mapped.dueReceipt.unit+' · 逾期 '+overdue;
  if(mapped.payable.known&&mapped.soonPayable.known)mapped.payable.caption='近期需付 '+mapped.soonPayable.value+mapped.soonPayable.unit;
  if(mapped.dueReceipt.known)mapped.dueReceipt.caption='其中逾期 '+overdue;
  mapped.soonPayable.caption='已逾期及未来7天';
- const out={metrics:mapped};Object.entries(groups[role]||{}).forEach(([k,keys])=>out[k]=keys.map(key=>mapped[key]));return out;
+ const out={metrics:mapped};
+ Object.entries(groups[role]||{}).forEach(([k,keys])=>out[k]=keys.map(key=>mapped[key]));
+ if(role==='finance'&&result?.metrics){
+  out.hasDetails=true;
+  // 已知没有金额且没有记录才折叠。取消的材料可能还有零余额原单等财务核实。
+  const needsRow=key=>!mapped[key].known||Number(raw[key].total)>0||
+   (moneyKeys.includes(key)&&Number(raw[key].centsExact??raw[key].cents)!==0);
+  out.showClientRefund=needsRow('clientRefund');
+  out.showExpenseRefund=needsRow('expenseRefund');
+  out.showIncomplete=needsRow('incomplete');
+  out.showDue=needsRow('dueReceipt')||needsRow('soonPayable')||!validCents(overdueCents)||Number(overdueCents)!==0;
+  out.overdue=overdue;
+  out.showPending=needsRow('verify')||needsRow('reimbursements');
+  out.showMaterial=needsRow('materialPayableReview');
+  out.materialCount=mapped.materialPayableReview.known?raw.materialPayableReview.total:'—';
+ }
+ return out;
 }
 function detailUrl(role,key,period){return '/pages/home-metrics/index?role='+encodeURIComponent(role)+'&metric='+encodeURIComponent(key)+'&period='+encodeURIComponent(period);}
 function teamFocus(area, period, page = 1) {
   return http.get('/franchise/home/team/focus', {area, period, page});
 }
-module.exports={labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,load:(role,period)=>http.get('/franchise/home',{role,period}),details:(role,period,key,page)=>http.get('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};
+// dueReceipt is sorted by date descending. Skip whole pages due today without
+// losing the one overdue row that may straddle the preview's page boundary.
+async function overduePage(period,page,alive,preview=false){
+ const read=async n=>{
+  const r=await module.exports.details('owner',period,'dueReceipt',n);
+  if(!alive())return null;
+  if(r?.period!==period||!Array.isArray(r.rows)||Number(r.page)!==n||!validCount(r.total)
+    ||!validCount(r.overdue_count)||Number(r.overdue_count)>Number(r.total)||!(Number(r.pageSize)>0))throw Error('逾期明细不完整');
+  return r;
+ };
+ let r=await read(page);
+ if(!r)return null;
+ if(page===1&&Number(r.overdue_count)>0){
+  const first=1+Math.floor((Number(r.total)-Number(r.overdue_count))/Number(r.pageSize));
+  if(first>1){page=first;r=await read(page);if(!r)return null;}
+ }
+ const today=require('./account').localDate(),overdue=row=>row.date&&row.date<today;
+ const rows=r.rows.filter(overdue),more=page*r.pageSize<Number(r.total);
+ if(preview&&more&&rows.length<2&&Number(r.overdue_count)>rows.length){
+  const next=await read(page+1);if(!next)return null;
+  rows.push(...next.rows.filter(overdue));
+ }
+ return {...r,rows:preview?rows.slice(0,2):rows,page,more:more&&Number(r.overdue_count)>0,
+  total:r.overdue_count,centsExact:r.overdueCentsExact??r.overdue_cents,cents:null,
+  note:'仅统计约定到期日早于今天的施工合同未收款。'};
+}
+module.exports={overduePage,labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,load:(role,period)=>http.get('/franchise/home',{role,period}),details:(role,period,key,page)=>http.get('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};

@@ -1,4 +1,4 @@
-const { startPlanReady } = require('../../../utils/platform-engineering');
+const { startPlanReady, actorName } = require('../../../utils/platform-engineering');
 
 const sections = [
   { key: 'startSite', label: '四通一平现场情况' },
@@ -43,8 +43,7 @@ function apply(data, detail) {
     ? data.siteRecords.filter(record => record.completion && record.date === actual.date) : [];
   const row = matches.length === 1 && (detail.siteRecords || []).find(record => String(record.id) === matches[0].id);
   actual.note = row?.note || '';
-  const actor = detail.timelineActors?.['eng-start'] || String(row?.author_user_id || '');
-  actual.actor = actor.replace(/^经办人 (\d+)$/, '$1');
+  actual.actor = actorName(detail.timelineActors?.['eng-start'], row?.operator_name, row?.author_name);
   actual.assetIds = proofIds(row?.file_asset_ids);
 }
 

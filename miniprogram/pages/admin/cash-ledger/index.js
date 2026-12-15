@@ -8,11 +8,11 @@ const model = require('./model');
 
 const base = '/franchise/finance/workbench';
 const pageSize = 30;
-const emptyRecord = { revisions: null, revisionError: '', revisionLoading: false, recordVerified: false };
+const emptyRecord = { showIds: false, revisions: null, revisionError: '', revisionLoading: false, recordVerified: false };
 const emptyEntries = { ...emptyRecord, rows: [], total: 0, rowsReady: false, more: false, rowError: '', rowsLoading: false, rowsLastSuccess: '', selected: null };
 const empty = {
   ...emptyEntries, overview: null, overviewLoading: false, overviewError: '', lastSuccess: '',
-  groupKey: 'ALL', selectedGroup: null, view: 'summary', expandedType: '', cumulative: false,
+  groupKey: 'ALL', selectedGroup: null, view: 'summary', expandedType: '', cumulative: false, showSources: false,
   pendingEntry: null, pendingError: false
 };
 const financeRole = () => ['finance', 'finance-lead'].includes(auth.currentApiPost()?.roleCode);
@@ -27,6 +27,7 @@ const errorText = (error, fallback) => error?.msg || error?.message || fallback;
 Page({
   data: { period: '', periodLabel: '', latestPeriod: '', accessError: '', canOpenLedger: false, ...empty },
   onLoad(options = {}) {
+    this.openEntries = options.view === 'entries';
     const latestPeriod = currentPeriod();
     this.options = { period: model.validMonth(options.period) && options.period <= latestPeriod ? options.period : latestPeriod };
     this.setData({ ...this.options, periodLabel: model.monthLabel(this.options.period), latestPeriod });
@@ -36,7 +37,8 @@ Page({
     const scope = access();
     if (!scope) return this.clear('请使用本公司老板或财务岗位查看月度资金');
     if (scope !== this.scope) { this.clear(); this.scope = scope; }
-    this.setData({ canOpenLedger: financeRole() });
+    this.setData({ canOpenLedger: financeRole(), ...(this.openEntries ? {view:'entries'} : {}) });
+    this.openEntries = false;
     const refresh = this.refreshOnResume;
     this.refreshOnResume = false;
     if (refresh || !this.data.rowsReady || !this.data.overview) return this.reload();
@@ -167,6 +169,12 @@ Page({
   },
   toggleCumulative() {
     if (this.active()) this.setData({ cumulative: !this.data.cumulative });
+  },
+  toggleSources() {
+    if (this.active() && this.data.cumulative) this.setData({ showSources: !this.data.showSources });
+  },
+  toggleIds() {
+    if (this.active() && this.data.selected) this.setData({ showIds: !this.data.showIds });
   },
   showSummary() {
     if (this.active()) this.setData({ view: 'summary' });

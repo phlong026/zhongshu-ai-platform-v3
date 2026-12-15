@@ -8,7 +8,9 @@
 .business-page.sales-page.sales-page .sales-recent{padding:0;background:transparent}.business-page.sales-page.sales-page .sales-recent-row{background:#fff;border-radius:24rpx;margin:0;padding:22rpx;min-height:164rpx;border:0;box-sizing:border-box;gap:20rpx}.business-page.sales-page.sales-page .sales-recent-row+.sales-recent-row{margin-top:12rpx}.business-page.sales-page.sales-page .sales-person-initial{width:86rpx;height:86rpx;border-radius:50%;background:#f7f0e6;color:#8b522b;font-size:36rpx;flex-shrink:0}.business-page.sales-page.sales-page .sales-recent-copy>text:first-child{font-size:29rpx;font-weight:650}.business-page.sales-page.sales-page .sales-recent-copy .hint{font-size:24rpx;margin-top:8rpx}.business-page.sales-page.sales-page .sales-recent-action{display:none}.business-page.sales-page.sales-page .sales-recent-row>image{width:246rpx;height:140rpx;border-radius:14rpx}.business-page.sales-page.sales-page .sales-empty{background:#fff;border-radius:24rpx;color:#92877a;padding:28rpx;font-size:25rpx}
 
 /* Scope the shared geometry to the four role dashboards. Cards grow with their data. */
-.wb-root .wb-content.wb-content { box-sizing:border-box;padding:20rpx 24rpx calc(150rpx + env(safe-area-inset-bottom)); }
+/* 底栏由工作台外壳统一占位。财务首页本身又嵌套了一层 fin-page。 */
+.wb-root .wb-content.wb-content { box-sizing:border-box;padding:20rpx 24rpx 0; }
+.fin-page .fin-home { min-height:0; padding-bottom:0; }
 .wb-root .wb-content .wb-greeting {display:flex;align-items:center;min-height:72rpx;margin:0;padding:0 12rpx 16rpx;box-sizing:border-box}
 .wb-root .wb-content .wb-greeting text:first-child {display:block;margin:0;font-size:34rpx;line-height:48rpx;font-weight:700;letter-spacing:0}
 .owner-page.home-page .wb-content .wb-todos {background:transparent;border:0;padding:0;margin:0 0 22rpx}

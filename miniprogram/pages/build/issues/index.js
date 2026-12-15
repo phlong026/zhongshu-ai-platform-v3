@@ -14,10 +14,11 @@ function viewIssue(row) {
       actorLabel:person(step.actorName,step.actorUserId),ownerLabel:person(step.ownerName,step.ownerUserId)}))};
 }
 Page({
-  data:{rows:[],selected:null,loading:true,saving:false,error:'',title:'',note:'',previousDraftNote:'',photo:'',quality:false,editable:false,
+  data:{ownerView:false,showId:false,rows:[],selected:null,loading:true,saving:false,error:'',title:'',note:'',previousDraftNote:'',photo:'',quality:false,editable:false,
     handlers:[],ownerUserId:'',ownerIndex:-1,dueDate:'',editingAssignment:false,handlerError:''},
   onLoad(options){
     this.options=options;
+    this.teamPath="/franchise/engineering/"+encodeURIComponent(options.project);
     this.path='/franchise/engineering/'+encodeURIComponent(options.project)+'/rectifications';
     this.setData({quality:!!options.supply});
   },
@@ -36,7 +37,7 @@ Page({
     const keepDraft=!!identity&&this.draftScope===draftScope;
     if(!keepDraft){this.draftScope=null;this.signature='';this.key=null;}
     this.loadedSession=null;
-    this.setData({loading:!!identity,saving:false,error:identity?'':'请先选择有效工作身份',selected:null,editable:false,rows:[],handlers:[],handlerError:'',
+    this.setData({showId:false,ownerView:false,projectName:'',loading:!!identity,saving:false,error:identity?'':'请先选择有效工作身份',selected:null,editable:false,manageTeam:false,teamChoices:[],rows:[],handlers:[],handlerError:'',
       ...(keepDraft?{}:emptyDraft)});
     if(!identity)return;
     try{
@@ -54,6 +55,10 @@ Page({
         this.setData({selected:{id:receipt,title:line.name,note:r.transactionNo,state:r.qualified?'CLOSED':'OPEN',status:r.qualified?'已验收':'待质检处置'}});
       }else{
         const selected=issue?viewIssue(rows):null;
+        const manager=String(p.managerUserId)===String(post.userId);
+        const manageTeam=editable&&manager&&p.canManageSite===true&&p.status!=='ARCHIVED';
+        this.setData({manageTeam,fieldEngineer:p.fieldEngineerName||'',previousUserId:String(p.assignedEngineerUserId||'0'),
+          reportOnly:!manager&&!selected,teamOpen:false,teamMessage:'',issueManager:manager});
         if(selected&&String(selected.id)!==String(issue))throw Error('原整改单已变更，请返回重新打开');
         this.setData({rows:issue?[]:rows.map(viewIssue),selected});
         const stateChanged=keepDraft&&this.draftState!==(selected?.state||'NEW');
@@ -85,13 +90,44 @@ Page({
       this.loadedScope=scope;
       this.draftScope=canEdit?draftScope:null;
       this.draftState=this.data.selected?.state||'NEW';
-      this.setData({projectName:p.name,loading:false,editable:canEdit,...(canEdit?{}:emptyDraft)});
+      this.setData({projectName:p.name,ownerView:['owner','boss'].includes(post.roleCode),loading:false,editable:canEdit,...(canEdit?{}:emptyDraft)});
     }catch(e){
       if(!alive())return;
       const denied=accessDenied(e);
       if(denied){this.draftScope=null;this.signature='';this.key=null;}
       this.setData({loading:false,error:e.msg||e.message||'读取失败',...(denied?emptyDraft:{})});
     }
+  },
+  async chooseField(){
+    if(this.pending||!this.data.manageTeam||!this.loadedSession?.())return;
+    const valid=this.loadedSession;
+    try {
+      const rows=await http.get(this.teamPath+'/manager-candidates');
+      if(!valid()||this.closed||this.loadedSession!==valid)return;
+      const teamChoices=rows.filter(p=>String(p.id)!==this.data.previousUserId);
+      this.setData({teamOpen:true,teamIndex:-1,teamChoices,teamMessage:teamChoices.length?'':'暂无其他在岗工程人员'});
+    } catch(e){if(valid()&&this.loadedSession===valid)this.setData({teamMessage:e.msg||'名单加载失败，请重试'});}
+  },
+  setField(e){
+    const person=this.data.teamChoices[Number(e.detail.value)],valid=this.loadedSession;
+    if(!person||!this.data.manageTeam||!valid?.()||this.pending)return;
+    this.setData({teamIndex:Number(e.detail.value)});
+    const previousUserId=this.data.previousUserId;
+    wx.showModal({title:'指定现场人员',content:person.name+' 将参与本项目施工与交叉验收。原现场人员的待办须重新核对。',success:async res=>{
+      if(!res.confirm||this.pending||this.closed||valid!==this.loadedSession||!valid())return;
+      const request=this.pending={valid,scope:formScope(this.options)};
+      this.setData({saving:true,teamMessage:''});
+      try{
+        await http.post(this.teamPath+'/field-engineer',{userId:String(person.id),previousUserId},{'Idempotency-Key':'team-'+Date.now()+'-'+Math.floor(Math.random()*1e8)});
+        if(this.closed||!valid()||request!==this.pending)return;
+        this.pending=null;
+        await this.load();
+      }catch(e){if(valid()&&this.pending===request)this.setData({teamMessage:e.msg||'请刷新后核对现场人员'});}
+      finally{if(this.pending===request){this.pending=null;if(!this.closed&&valid())this.setData({saving:false});}}
+    }});
+  },
+  toggleId(){
+    if(this.data.selected&&this.loadedSession?.()&&this.data.ownerView)this.setData({showId:!this.data.showId});
   },
   open(e){if(this.pending)return;this.options.issue=String(e.currentTarget.dataset.id);return this.load();},
   showAssignment(){if(!this.pending)this.setData({editingAssignment:true,error:''});},
@@ -130,7 +166,12 @@ Page({
     if(!note.trim()||(action==='create'&&!title.trim())||(quality&&!photo)){this.setData({error:'请补全事项说明及所需凭据'});return;}
     const valid=this.loadedSession;
     const cmd={action,note:note.trim(),...(action==='create'?{title:title.trim(),nodeId:this.options.node||null}:{issueId:selected.id})};
-    if(!quality&&(action==='create'||action==='assign')){
+    if(!quality&&selected){
+      const allowed={assign:selected.canAssign,submit:selected.canSubmit,pass:selected.canReview,return:selected.canReview};
+      if(allowed[action]!==true){this.setData({error:'请核对当前分工与进度'});return;}
+      if(selected.eventId)cmd.expectedEventId=String(selected.eventId);
+    }
+    if(!quality&&(action==='create'&&!this.data.reportOnly||action==='assign')){
       if(!this.data.handlers.some(h=>h.id===this.data.ownerUserId)||!/^\d{4}-\d{2}-\d{2}$/.test(this.data.dueDate)){
         this.setData({error:'请选择本项目负责人并填写整改期限'});return;
       }

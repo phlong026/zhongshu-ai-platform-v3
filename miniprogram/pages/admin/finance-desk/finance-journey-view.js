@@ -13,7 +13,7 @@ function context(row,books,stages=[]){
 }
 function payableRows(facts,books,stages,reimbursements=[]){
  const byId=new Map(reimbursements.map(row=>[String(row.id),row]));
- return PF.payableProgress(facts.payables||[],facts.payments||[],facts.refunds||[]).map(q=>{
+ return PF.payableProgress(facts.payables||[],facts.payments||[],facts.refunds||[],facts.receipts).map(q=>{
   const original=q.sourceType==='reimbursement'?byId.get(String(q.id)):null;
   const authoritative=original&&Number.isSafeInteger(Number(original.remaining));
   const remaining=authoritative?Math.max(0,Number(original.remaining)):q.remainingCents;
@@ -35,26 +35,28 @@ function cashRows(facts,books,stages,role){
  const add=(raw,type,sourceKind,date,sign,name,source)=>{
   const q=source||{},key=({receipt:'r-',payment:'p-',refund:'f-'})[sourceKind]+raw.id;
   const refundDir=sourceKind==='refund'?(raw.refundDirection==='expense'?'expense':'client'):'';
-  const returned=(facts.refunds||[]).filter(f=>f.status==='已核实'&&String(sourceKind==='receipt'?f.receiptId:f.paymentId)===String(raw.id)&&(sourceKind==='receipt'?f.refundDirection!=='expense':f.refundDirection==='expense')).reduce((n,f)=>n+Number(f.amountCents),0);
+  const recovery=sourceKind==='receipt'&&PF.isEmployeeRecovery(q);
+  const employeeRecoveryRefund=refundDir==='client'&&PF.isEmployeeRecovery(q);
+  const returned=(facts.refunds||[]).filter(f=>PF.isActiveRefund(f)&&String(sourceKind==='receipt'?f.receiptId:f.paymentId)===String(raw.id)&&(sourceKind==='receipt'?f.refundDirection!=='expense':f.refundDirection==='expense')).reduce((n,f)=>n+Number(f.amountCents),0);
   const movement = sourceKind==='payment' && typeof raw.fundMovementLeg==='boolean' ? raw.fundMovementLeg : isFundMovement(q);
-  const receiptRefund=sourceKind==='receipt'&&returned>0
+  const receiptRefund=recovery&&returned>0?'净归还 ¥'+V.money(Number(raw.amountCents)-returned):sourceKind==='receipt'&&returned>0
    ? (returned===Number(raw.amountCents)?'全额已退':'已退')+' ¥'+V.money(returned) : '';
-  rows.push({...raw,...context(q,books,stages),id:String(raw.id),key,type,sourceKind,label:type==='RECEIPT'?'收款':type==='PAYMENT'?'付款':refundDir==='expense'?'支出退回':'客户退款',
+  rows.push({...raw,...context(q,books,stages),id:String(raw.id),key,type,sourceKind,label:employeeRecoveryRefund?'员工归还退款':type==='RECEIPT'?'收款':type==='PAYMENT'?'付款':refundDir==='expense'?'支出退回':'客户退款',
    date:day(date),sign,tone:sign==='+'?'income':'expense',name,amount:V.money(raw.amountCents),amount_cents:raw.amountCents,
    counterparty:q.recipient||q.counterparty||'',source_type:q.sourceType,
    sourceLabel:q.category||(q.stage?stageName(q.stage):q.sourceType==='business'?'合同回款':type==='RECEIPT'?'其他收款':refundDir==='client'?'客户退款':'其他费用'),
    account_name:raw.accountName||'',transaction_no:raw.transactionNo||'',voucher_file_id:raw.voucherFileId,statusText:receiptRefund||'已登记',funding_type:raw.fundingType||'COMPANY',
-   fundMovement:movement,internalTransfer:sourceKind!=='refund' && movement && q.category==='账户互转',canRefund:!isFundMovement(q)&&['receipt','payment'].includes(sourceKind)&&Number(raw.amountCents)>returned,refundableCents:Math.max(0,Number(raw.amountCents)-returned),
-   canRevise:!isFundMovement(q)&&sourceKind==='receipt'&&['finance','finance-lead'].includes(role)&&['manual','business'].includes(q.sourceType),canVoid:!movement&&PF.canVoidPayment(role,sourceKind,raw.status),canCorrect:sourceKind==='refund'&&role==='finance-lead',category:type==='RECEIPT'?'收款':type==='PAYMENT'?'付款':refundDir==='expense'?'支出退回':'退款'});
+   employeeRecovery:recovery,employeeRecoveryRefund,fundMovement:movement,internalTransfer:sourceKind!=='refund' && movement && q.category==='账户互转',canRefund:!recovery&&!isFundMovement(q)&&['receipt','payment'].includes(sourceKind)&&Number(raw.amountCents)>returned,refundableCents:Math.max(0,Number(raw.amountCents)-returned),
+   canRevise:!recovery&&!isFundMovement(q)&&sourceKind==='receipt'&&['finance','finance-lead'].includes(role)&&['manual','business'].includes(q.sourceType),canVoid:!movement&&PF.canVoidPayment(role,sourceKind,raw.status),canCorrect:sourceKind==='refund'&&role==='finance-lead',category:type==='RECEIPT'?'收款':type==='PAYMENT'?'付款':refundDir==='expense'?'支出退回':'退款'});
  };
- for(const r of facts.receipts||[])if(r.status==='已登记')add(r,'RECEIPT','receipt',r.receivedDate,'+',r.name||'收款',r);
+ for(const r of facts.receipts||[])if(r.status==='已登记'&&!r.deleted)add(r,'RECEIPT','receipt',r.receivedDate,'+',r.name||'收款',r);
  for(const p of facts.payments||[])if(p.status==='已核实'&&p.fundingType!=='EMPLOYEE'){
   const q=qs.get(String(p.payableId))||p;add(p,'PAYMENT','payment',p.payDate,'−',q.name||stageName(q.stage)||'付款',q);
  }
- for(const f of facts.refunds||[])if(f.status==='已核实'&&!(f.refundDirection==='expense'&&f.fundingType==='EMPLOYEE')){
+ for(const f of facts.refunds||[])if(PF.isActiveRefund(f)&&!(f.refundDirection==='expense'&&f.fundingType==='EMPLOYEE')){
   const expense=f.refundDirection==='expense',origin=expense?ps.get(String(f.paymentId)):rs.get(String(f.receiptId));
   const q=expense?(qs.get(String(origin&&origin.payableId))||origin):origin;
-  add(f,expense?'EXPENSE_REFUND':'REFUND','refund',f.date,expense?'+':'−',(expense?'支出退回 · ':'客户退款 · ')+(q&&q.name||q&&stageName(q.stage)||origin&&origin.name||'原收付款'),q||f);
+  add(f,expense?'EXPENSE_REFUND':'REFUND','refund',f.date,expense?'+':'−',(expense?'支出退回 · ':PF.isEmployeeRecovery(q)?'员工归还退款 · ':'客户退款 · ')+(q&&q.name||q&&stageName(q.stage)||origin&&origin.name||'原收付款'),q||f);
  }
  return rows.sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id,undefined,{numeric:true}));
 }
@@ -62,7 +64,7 @@ function filterCash(rows,{month='',keyword='',direction='all',scope=''}={}){cons
 function refundOptions(sources,cashRows,sourceKind) {
  const byId=new Map(cashRows.filter(row=>row.sourceKind===sourceKind).map(row=>[row.id,row]));
  const labels=new Map(),suffixes=new Map();
- const options=sources.filter(source=>source.refundableCents>0&&!isFundMovement(source)&&!byId.get(String(source.id))?.fundMovement).map(source=>{
+ const options=sources.filter(source=>source.refundableCents>0&&!isFundMovement(source)&&!byId.get(String(source.id))?.fundMovement&&!(sourceKind==='receipt'&&(PF.isEmployeeRecovery(source)||PF.isEmployeeRecovery(byId.get(String(source.id)))))).map(source=>{
   const row=byId.get(String(source.id));
   const label=row?[row.projectName,row.name,'可退 ¥'+V.money(source.refundableCents)].join(' · '):source.label;
   const transaction=String(row?.transaction_no||source.transactionNo||'').trim();

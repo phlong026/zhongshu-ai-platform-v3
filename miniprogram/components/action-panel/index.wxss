@@ -12,8 +12,8 @@
 .field { margin-bottom: 24rpx; }
 .label { display: block; font-size:var(--zs-font-body); margin-bottom: 14rpx; }
 .input, .textarea { width: 100%; background: #f5f2ed; border-radius: 14rpx; font-size:var(--zs-font-body); padding: 20rpx; box-sizing: border-box; }
-.input { height: 80rpx; }
-.textarea { height: 150rpx; }
+.input { height: 80rpx; padding: 0 20rpx; text-align:left; }
+.textarea { height: 150rpx; text-align:left; }
 .confirm { height:88rpx; min-height:88rpx; flex-shrink:0; display:flex; align-items:center; justify-content:center; padding:0 16rpx; box-sizing:border-box; margin: 24rpx 0 0; background: var(--zs-brand); color: white; border-radius: 18rpx; font-size:var(--zs-font-emphasis); line-height: 38rpx; }
 .list-item { display: flex; align-items: center; gap: 20rpx; padding: 22rpx 0; border-bottom: 1rpx solid #ece7e1; }
 .list-info { flex: 1; min-width: 0; }

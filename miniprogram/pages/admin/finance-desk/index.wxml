@@ -11,27 +11,29 @@
   <brand-header back hide-home fixed account-font title="原设计费用"/>
   <view class="fin-content"><view class="fin-card">
    <text wx:if="{{designFeeOriginalLabel}}" class="fin-name">{{designFeeOriginalLabel}}</text>
-   <text class="fin-muted">只查看本版本已有记录，不做历史复核或付款。</text>
+   <text class="fin-muted">本版本只读，不可复核或付款。</text>
    <text wx:if="{{designFeeStatus==='loading'}}" class="fin-muted">正在查找原记录…</text>
    <text wx:if="{{designFeeError}}" class="fin-error">{{designFeeError}}</text>
    <button wx:if="{{designFeeError&&designFeeOriginalAllowed}}" class="fin-text" bindtap="loadOriginalDesignFees">重试</button>
    <view wx:for="{{designFeeRows}}" wx:key="key" class="fin-flow-row">
-    <text class="fin-name">{{item.stageLabel}} · 原单 {{item.payableId}}</text><text class="fin-muted">应付 ¥{{item.expectedText}} · 门店净付 ¥{{item.paidText}} · 平台净收 ¥{{item.receivedText}}</text>
+    <text class="fin-name">{{item.stageLabel}}</text><text selectable class="fin-muted">原单 {{item.payableId}}</text><text class="fin-muted">应付 ¥{{item.expectedText}} · 门店净付 ¥{{item.paidText}} · 平台净收 ¥{{item.receivedText}}</text>
    </view>
-   <text wx:if="{{designFeeStatus==='ready'&&!designFeeRows.length}}" class="fin-muted">当前版本暂无可查看的原设计费用记录</text>
+   <text wx:if="{{designFeeStatus==='ready'&&!designFeeRows.length}}" class="fin-muted">本版本暂无设计费用</text>
   </view></view>
  </block>
  <block wx:elif="{{view==='profile'&&ready}}"><template is="profile" data="{{loggedIn,name,identityOrganization,identityRole,learningAvailable,learningLoading,learningError,courseId,profileLoading,profileError,avatar,unread,announcementTitle,progress,courseImage,courseTitle,entries,showStoreServices,showAdminMap,showStoreMap,ownerProfile,managementEntries,nested:true}}"/></block>
- <block wx:elif="{{view==='desk'&&ready}}"><template is="financeHome" data="{{desk:deskHome,platformFinance:platformFinance,platformTodos:platformTodos,financeRefreshing:financeRefreshing}}"/></block>
+ <block wx:elif="{{view==='desk'&&ready}}">
+  <template is="financeHome" data="{{desk:deskHome,platformFinance:platformFinance,platformTodos:platformTodos,financeRefreshing:financeRefreshing,
+   progressReady:deskHome.focusUrl&&platformFinance&&platformFinance.status==='ready'&&!platformFinance.message&&!financeRefreshing&&workbenchReady&&!bookEmployeeFactsLoading&&!workbenchError}}"/>
+ </block>
  <block wx:else>
- <brand-header wx:if="{{journeyEnabled&&(ledgerFundsForm||ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" branded fixed divider account-font title="{{ledgerFundsForm?ledgerFundsForm.title:ledgerSplit?'费用分摊':ledgerCategoryOpen?'选择类目':wbForm.type==='allocation'?'前期账接续':'记支出'}}"/>
+ <brand-header wx:if="{{journeyEnabled&&(ledgerFundsForm||ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" action account-font bind:return="returnLedgerSubpage" busy="{{wbBusy||registerBusy||paymentPending}}" return-label="{{ledgerSplit?'公司日常账':ledgerCategoryOpen?'返回记支出':wbForm.type==='allocation'?journeyReturnLabel:'返回账本'}}" title="{{ledgerFundsForm?ledgerFundsForm.title:ledgerSplit?'费用分摊':ledgerCategoryOpen?'选择类目':wbForm.type==='allocation'?'前期账接续':'记支出'}}"/>
  <brand-header id="finance-page-header" wx:elif="{{journeyDeclaration||journeyEnabled&&(wbForm||registerType||journeyResult||designReceiptForm)}}" action account-font title="{{journeyResult?'登记结果':journeyDeclaration?'核实业主到账':designReceiptForm?'核实设计款到账':wbForm?journeyEntryTitles[wbForm.type]:registerType==='payment'&&registerForm.reimbursement?'办理报销':journeyEntryTitles[registerType]}}" return-label="{{journeyReturnLabel||'返回上一页'}}" busy="{{wbBusy||registerBusy||revisionBusy||designReceiptBusy||busy||declarationPending}}" bind:return="returnFinanceEntry"/>
  <brand-header wx:elif="{{projectLedgerReadOnly||sourceReturn}}" back hide-home title="{{title}}"/>
+ <brand-header wx:elif="{{journeyEnabled&&view==='book'}}" action account-font return-label="返回账本" bind:return="back" title="{{title}}"/>
+ <brand-header wx:elif="{{journeyEnabled&&view!=='projects'}}" back account-font title="{{view==='tasks'?'今日待办':title}}"/>
  <brand-header id="finance-page-header" wx:else branded fixed divider account-font title="{{title||'财务工作台'}}"/>
  <view class="fin-content">
- <button wx:if="{{journeyEnabled&&(ledgerFundsForm||ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" class="ledger-form-back" bindtap="returnLedgerSubpage" disabled="{{wbBusy||registerBusy||paymentPending}}">
-  <image src="/assets/creation-back.png" mode="aspectFit"/>{{ledgerSplit?'公司日常账':ledgerCategoryOpen?'返回记支出':wbForm.type==='allocation'?journeyReturnLabel:'返回账本'}}
- </button>
  <block wx:if="{{ready}}">
  <template wx:if="{{refundVoidable&&!registerType&&!wbForm&&!bookEntryDetail&&!journeyResult&&!journeyDeclaration&&!designReceiptForm}}" is="refundCorrectionQueue" data="{{items:platformFinance.refundCorrections}}"/>
  <block wx:if="{{(journeyEnabled||journeyDeclaration)&&!designReceiptForm}}"><include src="./journey.wxml"/></block><block wx:else>
@@ -64,7 +66,7 @@
     <view wx:if="{{ledgerError}}" class="fin-error">{{ledgerError}}</view>
     <view wx:if="{{platformFinance.bankFlows.length}}" class="fin-card"><text class="fin-title">到账待匹配</text><view wx:for="{{platformFinance.bankFlows}}" wx:key="id" wx:if="{{item.status!=='CONFIRMED'}}" class="fin-flow-row"><text>{{item.bankRef}} · ¥{{item.amountCents/100}} · {{item.bankDate}}</text><picker range="{{platformRegister.pendingReceipts}}" range-key="label" value="{{fp.index(platformRegister.pendingReceipts,bankReceiptIds[item.id],'id')}}" data-flow-id="{{item.id}}" bindchange="bankPick" disabled="{{!platformRegister.pendingReceipts.length}}"><view class="fin-input zs-select-trigger">选择待登记收款</view></picker><button class="fin-outline" data-flow-id="{{item.id}}" bindtap="confirmBankSubmit">匹配原收款</button></view></view>
 <view wx:if="{{!registerType&&!wbForm}}" class="fin-card"><view class="fin-heading"><text class="fin-title">收支流水</text><text class="fin-muted fin-refresh-hint" bindtap="retryPlatformFinance">{{financeRefreshing?'更新中…':platformFinance.message?'更新失败，点此重试':platformLedger.length+'笔'}}</text></view>
-     <view wx:for="{{platformLedger}}" wx:key="id" class="fin-flow-row"><view class="fin-row-top"><view class="fin-grow"><text class="fin-name">{{item.name}}</text><view class="fin-row-heading"><text class="fin-amount {{item.tone}}">{{item.amountText}}</text><text class="fin-status">{{item.category}}</text></view><text class="fin-muted">{{item.dateText}} · {{item.status}}</text><button class="fin-text" data-id="{{item.id}}" data-kind="{{item.sourceKind}}" bindtap="openFinanceSupplement">补充凭据／说明</button><button wx:if="{{item.category==='收款'}}" class="fin-text" data-id="{{item.id}}" bindtap="openRevision">修订收款</button><button wx:if="{{refundVoidable&&item.sourceKind==='refund'&&item.status==='已核实'}}" class="fin-text" data-id="{{item.id}}" bindtap="openCorrection">作废重登</button><button wx:if="{{item.canVoid}}" class="fin-text" data-id="{{item.id}}" bindtap="openPaymentVoid">撤销</button></view></view></view>
+     <view wx:for="{{platformLedger}}" wx:key="id" class="fin-flow-row"><view class="fin-row-top"><view class="fin-grow"><text class="fin-name">{{item.name}}</text><view class="fin-row-heading"><text class="fin-amount {{item.tone}}">{{item.amountText}}</text><text class="fin-status">{{item.category}}</text></view><text class="fin-muted">{{item.dateText}} · {{item.status}}</text><button class="fin-text" data-id="{{item.id}}" data-kind="{{item.sourceKind}}" bindtap="openFinanceSupplement">补充凭据／说明</button><button wx:if="{{item.category==='收款'&&!item.employeeRecovery}}" class="fin-text" data-id="{{item.id}}" bindtap="openRevision">修订收款</button><button wx:if="{{refundVoidable&&item.sourceKind==='refund'&&item.status==='已核实'}}" class="fin-text" data-id="{{item.id}}" bindtap="openCorrection">{{item.employeeRecoveryRefund?'作废误退':'作废重登'}}</button><button wx:if="{{item.canVoid}}" class="fin-text" data-id="{{item.id}}" bindtap="openPaymentVoid">撤销</button></view></view></view>
      <view wx:if="{{!platformLedger.length}}" class="fin-list-empty fin-empty"><text>平台台账暂无记录</text></view>
      <view wx:if="{{ledgerAllCount>platformLedger.length}}" class="fin-list-empty"><button class="fin-text" bindtap="loadMoreLedger">加载更多（{{ledgerAllCount-platformLedger.length}} 笔）</button></view>
     </view>
@@ -162,5 +164,5 @@
  <view wx:else class="fin-card"><text class="fin-error">{{error||'正在读取本组织财务数据'}}</text><button class="fin-primary" bindtap="home">返回本人工作台</button></view>
  </view>
  </block>
- <workspace-nav wx:if="{{!financeKeyboardOpen&&!(journeyEnabled&&(ledgerFundsForm||ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation'))}}" id="finance-desk-nav" active-index="{{view==='profile'?4:view==='desk'||view==='tasks'?16:17}}" nested/>
+ <workspace-nav wx:if="{{!financeKeyboardOpen&&!journeyDeclaration&&(!journeyEnabled||(!ledgerFundsForm&&!ledgerSplit&&!ledgerCategoryOpen&&!wbForm&&!registerType&&!journeyResult&&!designReceiptForm&&(view==='desk'||view==='projects'||view==='profile')))}}" id="finance-desk-nav" active-index="{{view==='profile'?4:view==='desk'||view==='tasks'?16:17}}" nested/>
 </view>

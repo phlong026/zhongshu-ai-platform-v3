@@ -15,7 +15,7 @@ Page({
     this.selectedProjectId = options.id || '';
     const stage = {SIGN_AFTER:'start',BASE_DONE:'base',CAP_DONE:'topping'}[options.reviewStage];
     if (stage && options.id) this.reviewRequest = {projectId:options.id, stage};
-    this.setData({returnLabel:options.from==='finance-profile'?'返回我的':'返回上一页'});
+    this.setData({returnLabel:options.from==='finance-profile'?'返回我的':options.from==='payroll'?'返回薪酬核算':'返回上一页'});
   },
   returnToOrigin() { if(!this.data.busy) return N.back({fallback:['finance','finance-lead'].includes(P.apiPost()?.roleCode)?'/pages/admin/finance-desk/index?view=profile':undefined}); },
   onShow() { this.refresh(); 

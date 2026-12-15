@@ -518,7 +518,14 @@ test('refreshed transfer candidates keep the selected identity through reorder a
   const employee=id=>({userId:id,name:'张三',teamName:'一组',roleCode:'sales',active:true,mobile:'13800000'+id});
   let rows=[employee('101'),employee('202')];
   const {page}=pageHarness({},[],async()=>rows);
-  page.__post={orgId:'1'};page.__pf=CRM;
+  page.__post={orgId:'1',roleCode:'sales-lead'};page.__pf=CRM;
+  page.id='88';
+  page.__http.get=async(url,o)=>{
+    assert.equal(url,'/franchise/customers/transfer-options');
+    assert.equal(o.customerId,'88');
+    return [...rows.map(({mobile,...row})=>({...row,tail:mobile.slice(-4),currentOwner:false})),
+      {currentOwner:true,userId:'900',name:'当前负责人',active:true,roleCode:'sales'}];
+  };
   await page.loadTransferTargets(1);
   assert.deepEqual(copy(page.data.ownerOptions),['张三 · 一组 · 手机尾号 0101','张三 · 一组 · 手机尾号 0202']);
   assert(!JSON.stringify(page.data).includes(employee('202').mobile));
@@ -539,7 +546,14 @@ test('indistinguishable names with missing or matching phone hints cannot be sub
   const employee=(id,mobile,name='张三')=>({userId:id,name,teamName:'一组',roleCode:'sales',active:true,mobile});
   const rows=[employee('101','13812341234'),employee('202','13945671234'),employee('303',''),employee('404','13800000404','李四')];
   const {page}=pageHarness({},[],async()=>rows);
-  page.__post={orgId:'1'};page.__pf=CRM;
+  page.__post={orgId:'1',roleCode:'sales-lead'};page.__pf=CRM;
+  page.id='88';
+  page.__http.get=async(url,o)=>{
+    assert.equal(url,'/franchise/customers/transfer-options');
+    assert.equal(o.customerId,'88');
+    return [...rows.map(({mobile,...row})=>({...row,tail:mobile.slice(-4),currentOwner:false})),
+      {currentOwner:true,userId:'900',name:'当前负责人',active:true,roleCode:'sales'}];
+  };
   await page.loadTransferTargets(1);
   assert.deepEqual(copy(page.data.ownerOptions), [
     '张三 · 一组 · 手机尾号 1234 · 需核对身份',

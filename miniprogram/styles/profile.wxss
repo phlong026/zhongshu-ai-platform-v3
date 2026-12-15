@@ -40,7 +40,7 @@
 .progress-track{height:8rpx;background:#e4dfd9;border-radius:8rpx;margin:8rpx 0;overflow:hidden}
 .progress-value{height:100%;background:#985523}
 .continue{align-self:flex-end;margin-top:auto;padding:2rpx 20rpx;border-radius:9rpx;background:#985523;color:var(--zs-card);font-size:24rpx;line-height:43rpx}
-.profile-page .profile-logout{width:100%;min-height:84rpx;line-height:82rpx;border:1rpx solid #d6bba7;color:var(--zs-brand)}
+.profile-page .profile-logout{display:flex;align-items:center;justify-content:center;text-align:center;width:100%;min-height:var(--zs-control-height);margin-bottom:16rpx;padding:20rpx 22rpx;border:1rpx solid var(--zs-brand);border-radius:var(--zs-control-radius);background:var(--zs-card);color:var(--zs-brand);font-size:var(--zs-font-emphasis);font-weight:600;line-height:40rpx}
 
 /* Headquarters manager: reuse the account modules inside the confirmed three-tab layout. */
 .profile-page.profile-headquarters{background:var(--zs-bg)}

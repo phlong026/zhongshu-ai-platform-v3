@@ -154,6 +154,7 @@ module.exports = function attach(page, financeApi, PF) {
       const src = (reg.refundable || []).find(r => String(r.id) === String(form.receiptId));
       const receipt = this.__financeFacts?.receipts?.find(row => String(row.id) === String(form.receiptId));
       if (PF.isFundMovement(receipt)) return fail('请从资金往来原单办理');
+      if (PF.isEmployeeRecovery(receipt)) return fail('员工归还不属于客户退款，请核对员工往来');
       const sourceDate = src?.date || receipt?.receivedDate;
       if (sourceDate && form.date && form.date < sourceDate) return fail('退款日期不能早于原收款日期');
       if (src && amount > src.refundableCents) return fail('超过剩余可退金额，请刷新余额');
@@ -217,10 +218,13 @@ module.exports = function attach(page, financeApi, PF) {
 
   // ===================== M08-T08 批次#34：更正链双端（作废→重登携 replacesId 走 CAS 替代） =====================
   const correctionReason = '更正重登';
+  const recoveryReceipt = (receipts, id) => id != null && (receipts || []).some(r =>
+    String(r.id) === String(id) && PF.isEmployeeRecovery(r));
+  const recoveryRefund = (row, receipts) => row?.refundDirection !== 'expense' && recoveryReceipt(receipts, row?.receiptId);
   const pendingCorrection = row => row && row.status === '已作废' &&
     row.voidReason === correctionReason && row.replacedById == null &&
     row.id != null && (row.refundDirection === 'expense' ? row.paymentId != null : row.receiptId != null);
-  page.pendingRefundCorrections = (rows, role) => role === 'finance-lead' ? (rows || []).filter(pendingCorrection)
+  page.pendingRefundCorrections = (rows, role, receipts) => role === 'finance-lead' ? (rows || []).filter(row => pendingCorrection(row) && !recoveryRefund(row, receipts))
     .map(row => ({ id: String(row.id), label: row.refundDirection === 'expense' ? '支出退回' : '客户退款',
       amount: PF.yuan(row.amountCents), date: require('../../../utils/finance-date').day(row.date) || '日期待补' })) : [];
   const correctionGuard = target => {
@@ -229,6 +233,9 @@ module.exports = function attach(page, financeApi, PF) {
       !target.__disposed && !target.__financeHidden && target.data.refundVoidable === true;
   };
   const startCorrection = (target, token, row) => {
+    if (recoveryRefund(row, target.__financeFacts?.receipts)) {
+      return finishBusy(target, token, { ledgerError: '员工归还不能作为客户退款重登，请核对员工往来' });
+    }
     if (target.data.journeyEnabled && target.rememberEntryOrigin) target.rememberEntryOrigin();
     const isExpense = row.refundDirection === 'expense', type = isExpense ? 'expense-refund' : 'refund';
     const sourceId = isExpense ? row.paymentId : row.receiptId;
@@ -254,8 +261,46 @@ module.exports = function attach(page, financeApi, PF) {
     if (!canEnterCorrection(this)) return;
     const refundId = String(e.currentTarget.dataset.id || '').replace(/^f-/, '');
     const row = (this._refundRows || []).find(r => String(r.id) === refundId);
-    if (!row || row.status !== '已核实') return this.setData({ registerError: '仅已核实的退款可更正重登' });
+    if (!PF.isActiveRefund(row)) return this.setData({ registerError: '仅已核实的退款可更正重登' });
     const alive = correctionGuard(this);
+    if (recoveryRefund(row, this.__financeFacts?.receipts)) {
+      // 只撤销实际没有发生的历史退款，不再发起一笔客户退款。
+      let handled = false;
+      return wx.showModal({
+        title: '作废员工归还误退', editable: true, placeholderText: '填写误登记原因',
+        content: '仅在实际未退款时作废 ¥' + PF.yuan(row.amountCents) + ' 的记录。员工净归还将恢复，不会自动重登或转账。',
+        success: res => {
+          if (handled || !res.confirm || !alive() || !canEnterCorrection(this)) return;
+          handled = true;
+          const reason = String(res.content || '').trim();
+          const error = PF.voidReasonError(reason);
+          if (error) return wx.showToast({title:error,icon:'none'});
+          const current = (this._refundRows || []).find(r => String(r.id) === refundId);
+          if (!PF.isActiveRefund(current) || !recoveryRefund(current, this.__financeFacts?.receipts)
+              || String(row.receiptId)!==String(current.receiptId) || row.amountCents!==current.amountCents) {
+            return wx.showToast({title:'原记录已变化，请刷新核对',icon:'none'});
+          }
+          const token = beginBusy(this); if (!token) return;
+          financeApi.voidRefund(refundId, '员工归还误退：' + reason, financeApi.idemKey('refund-void'))
+            .then(() => {
+              if (!alive()) return finishBusy(this,token);
+              if (!finishBusy(this,token,{bookEntryDetail:null,ledgerError:''})) return;
+              this.loadPlatformFinance(true);
+              this.loadWorkbench?.();
+              if (this.data.view==='book') this.loadBookLedger?.();
+              this.refreshFinanceTasks?.();
+              wx.showToast({title:'误退记录已作废'});
+            })
+            .catch(err => {
+              const active = alive();
+              if (finishBusy(this,token) && active) {
+                wx.showToast({title:PF.errorMessage(err),icon:'none'});
+                this.loadPlatformFinance(true);
+              }
+            });
+        }
+      });
+    }
     wx.showModal({
       title: row.refundDirection === 'expense' ? '作废并重登支出退回' : '作废并重登退款',
       content: '原记录 ¥' + PF.yuan(row.amountCents) + ' 将作废留痕。若中途退出，可从「退款待重登」继续。',
@@ -274,7 +319,7 @@ module.exports = function attach(page, financeApi, PF) {
   page.resumeRefundCorrection = function (e) {
     if (!canEnterCorrection(this) || this.data.registerType || this.data.wbForm) return;
     const refundId = String(e.currentTarget.dataset.id || '');
-    if (!refundId || !(this._refundRows || []).some(row => String(row.id) === refundId && pendingCorrection(row))) return;
+    if (!refundId || !(this._refundRows || []).some(row => String(row.id) === refundId && pendingCorrection(row) && !recoveryRefund(row, this.__financeFacts?.receipts))) return;
     const alive = correctionGuard(this), token = beginBusy(this);
     if (!token) return;
     return financeApi.refunds().then(rows => {
@@ -381,6 +426,9 @@ module.exports = function attach(page, financeApi, PF) {
     const row = (this.data.platformLedger || []).find(r => String(r.id) === String(e.currentTarget.dataset.id))
       || (this.ledgerSource || []).find(r => String(r.id) === String(e.currentTarget.dataset.id));
     if (!rawId || !row || row.category !== '收款') return this.setData({ registerError: '仅收款可修订' });
+    if (PF.isEmployeeRecovery(row) || recoveryReceipt(this.__financeFacts?.receipts,rawId)) {
+      return this.setData({ registerError: '员工归还不能作为普通收款修订' });
+    }
     const gen = this.revisionHistGen = (this.revisionHistGen || 0) + 1;
     this.setData({ registerType: 'revision', revisionBusy:false, revisionForm: { receiptId: rawId,
       baseRevisionVersion: row.revisionVersion || 1, originAmount: row.amountText || '', amount: '', note: '' },
@@ -413,6 +461,9 @@ module.exports = function attach(page, financeApi, PF) {
   page.submitRevision = async function () {
     if (this.data.revisionBusy || this.data.revisionForm?.reloading) return;
     const form = this.data.revisionForm || {};
+    if (recoveryReceipt(this.__financeFacts?.receipts,form.receiptId)) {
+      return this.setData({ registerError: '员工归还不能作为普通收款修订' });
+    }
     const amountCents = PF.toCents(form.amount);
     if (!amountCents) return this.setData({ registerError: '请输入正确的新金额' });
     if (!String(form.note || '').trim()) return this.setData({ registerError: '请填写修订说明（留痕）' });

@@ -43,7 +43,9 @@ const pickerTags = scopedWxml.flatMap(filesIn).flatMap(file =>
   [...read(file).matchAll(/<picker\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map(match => ({ file, tag: match[0] }))
 );
 
-assert.strictEqual(pickerTags.length, 48, '项目办理范围内的 picker 数量变化后须重新核对');
+const fieldPicker=pickerTags.find(({tag})=>tag.includes('bindchange="setField"'));
+assert(fieldPicker?.tag.includes('value="{{teamIndex}}"'),'现场人员选择器使用当前选择索引');
+assert.strictEqual(pickerTags.length, 49, '项目办理范围内的 picker 数量变化后须重新核对');
 for (const { file, tag } of pickerTags) {
   if (!/mode="date"/.test(tag)) {
     assert(/\bvalue=/.test(tag), `${file} 的选项 picker 必须绑定真实当前索引：${tag}`);

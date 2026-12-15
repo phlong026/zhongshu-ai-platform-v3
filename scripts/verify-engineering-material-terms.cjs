@@ -124,3 +124,66 @@ test('invalid arrival quantities and missing actual evidence stop before upload 
   const{P,calls}=harness();await assert.rejects(P.perform('arrival','91',form,null,'missing'));assert.equal(calls.length,0);
  }
 });
+
+test('材料到货只核对所选行剩余，超收在上传凭据前提示，已付款也可如实补齐',async()=>{
+ const {P,calls}=harness(),data=bundle();
+ data.detail.managerUserId='71';
+ data.materials.plans[0].lines.push({materialId:'95',supplyId:'96',name:'钢材',unit:'吨',quantity:'30.125',received:'10.500',remaining:'19.625',termsLocked:true,paidCents:5000});
+ const view=P.recordView(data,{view:'material',planId:'92',writeRole:true,userId:'71'});
+ const form={...view.form,supplyId:'96',actual:'20',transaction:'cljh-222',file:{path:'/receipt.png'}};
+ assert.equal(form.supplyOptions[1].limitText,'本次最多可收 19.625 吨');
+ await assert.rejects(P.perform('arrival','91',form,null,'excess'),error=>error.msg.includes('19.625 吨'));
+ assert.equal(calls.length,0);
+ await P.perform('arrival','91',{...form,actual:'19.625'},null,'exact');
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].id,'96');
+ assert.equal(calls[1].body.actual,19.625);
+});
+
+test('到货提示优先显示服务端实际原因，旧服务的通用报错不能误报付款锁定',()=>{
+ const {P}=harness();
+ const msg='累计到货超过计划数量，剩余可收 3 袋';
+ for(const detail of [{msg},{message:msg}])assert.equal(P.errorText({code:1115000004,...detail},'arrival'),msg);
+ const old={code:1115000004,message:'材料操作不合法（调整越界或已付款锁定）'};
+ assert.match(P.errorText(old,'arrival'),/可收|剩余/);
+ assert.doesNotMatch(P.errorText(old,'arrival'),/付款/);
+ assert.equal(P.errorText(old,'material-adjust'),old.message);
+});
+
+test('到货表单在实际数量旁提示所选材料当前上限',()=>{
+ const fields=fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/build/record/record-fields.wxml'),'utf8');
+ assert.ok(fields.includes('form.supplyOptions[supplyIndex].limitText'));
+});
+
+test('待定价、部分定价和已取消的原计划分别展示，付款只关联有应付编号的材料行',()=>{
+ const make=(lines,finance=true)=>{
+  const data={plan:{id:'91',lines},materialFinanceVisible:finance,fields:[]};
+  MaterialFlow.apply(data,{detail:{id:'9007199254740999'},materials:{plans:[]}});
+  return data.plan;
+ };
+ const first={id:'1',supplyId:'101',termsMissing:['SUPPLIER','UNIT_PRICE','BASIS']};
+ const second={id:'2',supplyId:'102',payableId:'9223372036854775807'};
+ const unknown=make([first,{id:'3',cancelled:true}]);
+ assert.equal(unknown.unpriced,1);assert.equal(unknown.hasPayables,false);
+ assert.equal(unknown.lines[0].financeUrl,'');
+ const partial=make([first,second]);
+ assert.equal(partial.unpriced,1);assert.equal(partial.hasPayables,true);
+ assert.equal(partial.lines[1].financeUrl,'/pages/admin/finance-desk/index?view=flows&tab=payables&homePayable=9223372036854775807&projectId=9007199254740999');
+ assert.equal(make([second],false).lines[0].financeRoleVisible,false);
+ const canceled=make([{...second,cancelled:true}]);
+ assert.equal(canceled.unpriced,0);assert.equal(canceled.hasPayables,true);
+});
+
+test('单项供货的金额、状态与数量不混入同一计划的其他行，缺原始金额不借用全单合计',()=>{
+ const lines=[{id:'1',supplyId:'101'},{id:'2',supplyId:'102',payableId:'55'}];
+ const view=(id,source)=>{
+   const data={plan:{id:'91',totalText:'¥ 900',lines},materialFinanceVisible:true,fields:[]};
+   MaterialFlow.apply(data,{detail:{id:'5'},materials:{plans:[{materialPlanId:'91',lines:[source]}]}},id);
+   return data.plan;
+ };
+ const priced=view('2',{materialId:'2',totalCents:30300,paidCents:10100,remainingCents:20200});
+ assert.equal(priced.unpriced,0);assert.equal(priced.totalText,'¥ 303');assert.equal(priced.paidText,'¥ 101');
+ assert.equal(priced.remainingText,'¥ 202');assert.equal(priced.lines.length,1);assert.equal(priced.singleLine,true);
+ const pending=view('1',{materialId:'1'});assert.equal(pending.unpriced,1);assert.equal(pending.hasPayables,false);
+ assert.equal(pending.totalText,'—');assert.equal(view('2',{materialId:'1',totalCents:15300}).totalText,'—');
+});

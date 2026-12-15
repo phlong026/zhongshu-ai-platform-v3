@@ -12,13 +12,14 @@ const event = dataset => ({currentTarget:{dataset}});
 
 function setup(items=[design,survey,quote]) {
   const fixture={items,urls:[],tickets:[],previews:[],fallback:[],savedForms:[],canEdit:true};
-  const modules={'./model':model,'../../api/http':{get:async url=>{
+  const modules={'./model':model,'../../utils/business-document':require('../miniprogram/utils/business-document'),'../../api/http':{get:async url=>{
     fixture.urls.push(url);return fixture.read?fixture.read(url):{customerId:'42',items:fixture.items};
   }},'./api':{download:async (...args)=>{fixture.tickets.push(args);return {downloadUrl:'/approved/ticket'};}},
   '../../utils/b-asset-download':{downloadTicketFile:async args=>fixture.download?fixture.download(args):
     {tempFilePath:'/approved.pdf',contentType:'application/pdf'}}};
   const module={exports:{}};
-  const wx={openDocument:args=>fixture.previews.push(args.filePath),previewImage:args=>fixture.previews.push(args.urls)};
+  const wx={openDocument:args=>fixture.previews.push(args.filePath),previewImage:args=>fixture.previews.push(args.urls),
+    showModal:args=>fixture.modal=args,shareFileMessage:args=>fixture.shared=args};
   vm.runInNewContext(fs.readFileSync(path.join(area,'quote-originals.js'),'utf8'),{module,require:id=>modules[id],wx});
   const step={code:'QUOTATION',status:'DRAFT',canWrite:true,fields:{}};
   const page=fixture.page={...module.exports.actions,selectedCode:'QUOTATION',customerId:'42',_scope:'sales-1',_visible:true,
@@ -60,6 +61,16 @@ test('可编辑的06从客户专属清单指定两类原件，保留附件和冻
   assert.deepEqual(h.tickets,[['42','HOUSE_SELECTION',design.assetId]]);
   p.data.step.fields.designFileAssetId=design.assetId;
   await p.previewAssignedOriginal(event({id:design.assetId}));assert.deepEqual(h.fallback,[design.assetId]);
+});
+
+test('已有 CAD 原件不走图片预览，关闭选件面板后不能继续转发',async()=>{
+  const h=setup([{...design,title:'现场测绘.dwg'}]),p=h.page;
+  h.download=async()=>({tempFilePath:'/approved',contentType:'image/vnd.dwg'});
+  await h.open('designFile');
+  await p.previewQuoteOriginal(event({id:design.assetId}));
+  assert.deepEqual(h.previews,[]);assert.equal(h.shared,undefined);
+  p.data.quoteDialog='';
+  h.modal.success({confirm:true});assert.equal(h.shared,undefined);
 });
 
 test('已有原件按页读取，续页失败后可重试并保留已加载的文件',async()=>{

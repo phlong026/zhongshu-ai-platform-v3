@@ -286,3 +286,13 @@
 .plan-site-arrow { width: 12rpx; height: 20rpx; flex: none; }
 
 .plan-date-error { margin: 12rpx 0 0; }
+
+.fields-material .arrival-label {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4rpx 16rpx;margin-bottom:10rpx}
+.material-detail-line{padding:20rpx 0 6rpx;margin-top:10rpx;border-top:1rpx solid #eee7df;overflow-wrap:anywhere}
+.material-detail-line .eng-name,.material-detail-line .eng-muted{display:block}
+.material-detail-links{display:flex;flex-wrap:wrap;align-items:center;gap:0 24rpx}
+.material-detail-links .eng-link,.eng-heading .terms-jump{width:auto;min-height:68rpx;margin:0;padding:0;display:flex;align-items:center;line-height:40rpx}
+.material-terms .record-node>.eng-muted{display:block;margin-top:14rpx}
+.material-terms .record-node input{margin-top:8rpx}
+.terms-price-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18rpx;margin-top:14rpx}
+.terms-price-pair input{width:100%;min-width:0;box-sizing:border-box}

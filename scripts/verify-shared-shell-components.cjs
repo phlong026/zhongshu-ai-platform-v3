@@ -51,6 +51,9 @@ assert.match(read('miniprogram/components/business-header/index.wxml'), /design-
 assert.match(read('miniprogram/components/creation-header/index.wxml'), /statusHeight \+ navHeight/);
 assert.match(read('miniprogram/pages/admin/owner-header/index.wxml'), /wx:if="\{\{back\}\}"/);
 
+assert.match(read('miniprogram/pages/admin/owner-header/index.wxml'), /class="[^"]*\breturn-home\b[^"]*" bindtap="workbench"/);
+assert.match(sharedNav, /\.return-home\{[^}]*display:flex;align-items:center;justify-content:center/);
+
 const adminModal = read('miniprogram/pages/admin/index.wxml');
 assert.match(adminModal, /<action-panel wx:if="\{\{modal&&modal.type==='preview'\}\}"/);
 assert.match(adminModal, /panel="\{\{modal\}\}"/);

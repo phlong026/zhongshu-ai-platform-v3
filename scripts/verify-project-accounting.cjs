@@ -267,3 +267,14 @@ test('核算历史翻页期间新增版本，清除旧页后从最新版本重�
  await page.moreHistory();
  assert.equal(new Set(page.data.history.map(row=>row.id)).size,22);assert.equal(page.data.historyMore,false);
 });
+
+test('老板首屏保留过程核算与真实提成，展开口径不提交确认',async()=>{
+  const env = await setup('owner');
+  env.current = fixture({engineeringSettled:false, ready:false, projectCommissionCents:'12345', projectContributionProfitCents:'2987655'});
+  const page=await env.open(), first=env.text(page);
+  assert.match(first,/过程核算/);assert.match(first,/29,876\.55/);
+  assert.equal(first.split('123.45').length,2);assert.doesNotMatch(first,/员工垫付与报销/);
+  page.toggleBasis();assert.match(env.text(page),/员工垫付与报销/);
+  page.toggleBasis();assert.doesNotMatch(env.text(page),/员工垫付与报销/);
+  assert.equal(page.data.row.canConfirm,false);assert.equal(env.posts().length,0);
+});

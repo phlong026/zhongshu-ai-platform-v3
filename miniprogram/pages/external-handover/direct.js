@@ -136,7 +136,7 @@ module.exports={
     try {
       const ticket=version?await api.directDownload(this.directId,version,step,asset):await api.workflowDownload(this.directId,step,asset);
       if(!alive())return;
-      const doc=await require('../../utils/b-asset-download').downloadTicketFile({http,downloadUrl:ticket.downloadUrl,alive,label:'工程移交原件'});
+      const doc=await require('../../utils/b-asset-download').downloadTicketFile({http,downloadUrl:ticket.downloadUrl,alive,label:'工程移交原件',timeout:120000});
       if(!alive())return;
       const latest=await api.directGet(this.directId); if(!alive())return;
       const fresh=direct.detail(latest,this.directId,auth.currentApiPost());
@@ -144,9 +144,8 @@ module.exports={
         :fresh.businessMaterials?.versionToken===materialVersion?fresh:null;
       const files=source==='group'?allowed?.businessMaterials?.sections.find(row=>row.key===group.key)?.files:allowed?.[source];
       if(!files?.some(file=>file.assetId===asset && (source==='group'||file.stepCode===step)))throw {code:403,msg:'该版本的原件访问权限已更新'};
-      const fail=()=>{if(alive())this.setData({error:'原件暂时无法预览，请重试'});};
-      if(/^image\//i.test(doc.contentType))wx.previewImage({urls:[doc.tempFilePath],fail});
-      else wx.openDocument({filePath:doc.tempFilePath,showMenu:true,fail});
+      require('../../utils/business-document').openFile(wx, {filePath:doc.tempFilePath, title:item.title,
+        contentType:doc.contentType, alive, failed:error=>this.setData({error})});
     }catch(error){
       if(!alive())return;
       if(denied(error))return this.clearDirect(message(error));
