@@ -10,6 +10,7 @@ function sales() {
 function register(kind, legacy) {
   const make = {creation:require('./sales-creation-page'),customers:require('./sales-customers-page')}[kind];
   const salesPage = make();
+  if(kind==='creation')salesPage.login=legacy.login;
   const definitions = { sales: salesPage, legacy };
   const active = () => sales() ? 'sales' : 'legacy';
   const initial = active();
@@ -33,6 +34,7 @@ function register(kind, legacy) {
   }
   definition.onLoad = function(options) { this.__nativeOptions = options || {}; initialize(this, options); };
   definition.onShow = function() {
+    if(this.data.resumeId)this.setData({resumeId:''});
     this.__nativeVisible=true;this.__nativeReady=false;this.__nativeScope=navigation.scope();this.__nativeAuthorization=null;
     const render=()=>{
       if(!this.__nativeVisible)return;
@@ -52,12 +54,15 @@ function register(kind, legacy) {
       return require('../api/auth').restoreSession().then(()=>{
         if(this.__nativeAuthorization===authorization)return render();
       }).catch(error=>{
-        if(this.__nativeAuthorization===authorization&&this.__nativeVisible&&!error.silent&&error.code!==401)wx.showToast({title:'登录状态暂未确认，请重试',icon:'none'});
+        if(this.__nativeAuthorization!==authorization||!this.__nativeVisible||error.silent)return;
+        if(error.resumeId)this.setData({resumeId:error.resumeId});
+        else if(error.code!==401)wx.showToast({title:'登录状态暂未确认，请重试',icon:'none'});
       }).finally(()=>{if(this.__nativeAuthorization===authorization)this.__nativeAuthorization=null;});
     }
     return render();
   };
   definition.onHide = function() {
+    if(this.data.resumeId)this.setData({resumeId:''});
     this.__nativeVisible=false;this.__nativeReady=false;this.__nativeAuthorization=null;navigation.clearTabEntry(ROUTES[kind],this.__nativeScope,this);
     const d = definitions[this.__nativeMode || active()]; d.onHide?.call(this);
     if (this.__nativeMode === 'sales' && kind === 'creation') {

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""加盟数据 Excel -> 规范化地图导入数据。
+"""品牌区域 Excel -> 离线覆盖核对资料（非开户、非入库文件）。
 
 用法:
     python -I convert.py <加盟数据.xlsx>
 
 输入: 四个品牌并排的统计表（别墅先生 / 墅达人 / 金宅子 / 合家美宅），地址为自由文本。
-输出: franchise-import-data.json / franchise-import-data.csv，并打印清洗统计。
+输出: coverage-review.json / coverage-review.csv，并打印清洗统计。
 
 地址解析规则:
   1. 识别省前缀（含「河北邯郸市」这类省略「省」的写法）。
@@ -320,6 +320,7 @@ def main():
     rows = list(ws.iter_rows(values_only=True))
 
     records = []
+    missing_addresses = 0
     stats = {b["name"]: {"records": 0, "areas": 0, "district": 0, "city": 0, "province": 0, "hub": 0} for b in BRANDS}
     for block in BRANDS:
         hint = None  # 省份列向下填充
@@ -332,10 +333,11 @@ def main():
                     (pc for name, pc in alias_to_prov.items() if name.startswith(prov_v)), hint)
             if not seq_v and not addr_v:
                 continue
-            if not addr_v and not prov_v:
+            if not addr_v:
+                # A province hint is not evidence of coverage when the source address is blank.
+                missing_addresses += 1
                 continue
-            raw = addr_v or prov_v  # 北京/天津这类只有地区名的行
-            res = resolve_entry(raw, hint, provinces, alias_to_prov, district_index, city_index)
+            res = resolve_entry(addr_v, hint, provinces, alias_to_prov, district_index, city_index)
             st = stats[block["name"]]
             st["records"] += 1
             st["areas"] += len(res["areas"])
@@ -346,7 +348,8 @@ def main():
             records.append({
                 "brand": block["name"],
                 "seq": seq_v,
-                "rawAddress": addr_v or prov_v,
+                "recordType": "COVERAGE",
+                "rawAddress": addr_v,
                 "sourceRow": ri,
                 "sourceCell": chr(ord("A") + block["addr"]) + str(ri),
                 "isRegionalHub": res["isRegionalHub"],
@@ -359,22 +362,22 @@ def main():
         "generatedAt": datetime.now().isoformat(timespec="seconds"),
         "sourceFile": Path(xlsx_path).name,
         "regionDataset": "modood/Administrative-divisions-of-China pca-code.json (GB/T 2260 六位区划码)",
-        "calibers": "每行=一家加盟商；地址含多个区县的拆为多个点位；大区条目落省/市中心并标记 isRegionalHub",
+        "calibers": "仅供核对的品牌区域覆盖资料（COVERAGE），非加盟商档案；区县匹配和大区标记不代表门店或开户资格",
         "brands": [{"name": b["name"], **stats[b["name"]]} for b in BRANDS],
         "records": records,
     }
-    out_json = ROOT / "franchise-import-data.json"
-    out_csv = ROOT / "franchise-import-data.csv"
+    out_json = ROOT / "coverage-review.json"
+    out_csv = ROOT / "coverage-review.csv"
     out_json.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     with open(out_csv, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
-        w.writerow(["品牌", "序号", "原文地址", "落点级别", "省", "市", "区县", "大区标记", "备注"])
+        w.writerow(["记录类型", "品牌", "序号", "原文地址", "落点级别", "省", "市", "区县", "大区标记", "备注"])
         for r in records:
             if r["unresolved"] and not r["areas"]:
-                w.writerow([r["brand"], r["seq"], r["rawAddress"], "未匹配", "", "", "", r["isRegionalHub"], ";".join(r["unresolved"])])
+                w.writerow([r["recordType"], r["brand"], r["seq"], r["rawAddress"], "未匹配", "", "", "", r["isRegionalHub"], ";".join(r["unresolved"])])
             for a in r["areas"]:
-                w.writerow([r["brand"], r["seq"], r["rawAddress"], a["level"], a["province"], a["city"] or "",
+                w.writerow([r["recordType"], r["brand"], r["seq"], r["rawAddress"], a["level"], a["province"], a["city"] or "",
                             a["district"] or "", r["isRegionalHub"], r["note"] or ""])
 
     total_rec = total_area = total_unres = 0
@@ -387,7 +390,7 @@ def main():
     for r in records:
         total_unres += len(r["unresolved"])
     print("-" * 62)
-    print(f"合计: {total_rec} 条加盟商, {total_area} 个落点, 未匹配 {total_unres} 条")
+    print(f"合计: {total_rec} 条覆盖资料, {total_area} 个候选区域, 未匹配 {total_unres} 条, 跳过空地址 {missing_addresses} 条")
     if total_unres:
         print("未匹配明细:")
         for r in records:

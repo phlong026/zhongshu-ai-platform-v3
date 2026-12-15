@@ -94,7 +94,7 @@ function financeDeskHarness(data) {
       if (request === '../../../api/http') return http;
       if (request === '../../../utils/api-scope') return () => 'finance-test-scope';
       if (request === '../../../utils/platform-finance') return platformFinance();
-      if (request.endsWith('/platform-todos-page')) return { init() {}, refresh() {} };
+      if (request.endsWith('/platform-todos-page')) return { ...require('../miniprogram/utils/platform-todos-page'), refresh() {} };
       if (request.endsWith('/franchise/performance')) return { operating: {} };
       if (request.endsWith('/fr-web-link')) return {};
       if (request.endsWith('/view-container')) return { routeValue: value => value || '' };
@@ -255,4 +255,16 @@ test('full finance load exposes malformed progress as degraded instead of a fals
   assert.equal(page.data.platformFinance.status, 'degraded');
   assert.match(page.data.platformFinance.message, /待关联金额/);
   assert.equal(page.data.platformRegister, null);
+});
+
+test('未结退料只暂停有精确标识的原应付，不清零余额或改变别单可付', async () => {
+  const raw=financeRows();raw.payables[0]={...raw.payables[0],stage:'engineering',materialReturnHold:true};
+  const PF=platformFinance();
+  const [held,other]=PF.payableProgress(raw.payables,raw.payments,raw.refunds);
+  assert.equal(held.canPay,false);assert.equal(held.paidCents,7000);assert.equal(held.remainingCents,14000);
+  assert.equal(other.canPay,true);assert.equal(other.remainingCents,5000);
+  const api={payables:async()=>raw.payables,payments:async()=>raw.payments,refunds:async()=>raw.refunds};
+  const {page}=designFinanceHarness(api);await page.loadFinanceSourceRows();
+  assert.deepEqual(Array.from(page.data.rows,r=>({status:r.status,canPay:r.canPay})),
+    [{status:'退料待核实',canPay:false},{status:'进行中',canPay:true}]);
 });

@@ -157,3 +157,50 @@ test('retired local reference-image cache remains stored while the old case entr
   assert.equal(included(reference.slice(1)), false);
   assert.ok(fs.existsSync(path.join(MINI, reference)), 'original reference image stays archived in the repository');
 });
+
+test('all real pages and components register with only the files included in the upload', t => {
+  // A registration against the working tree could silently load an excluded helper.
+  const packed = fs.mkdtempSync(path.join(os.tmpdir(), 'zs-packed-mini-'));
+  t.after(() => fs.rmSync(packed, { recursive: true, force: true }));
+  fs.cpSync(MINI, packed, {
+    recursive: true,
+    filter: file => included(path.relative(MINI, file).split(path.sep).join('/'))
+  });
+  for (const name of [
+    'budget-presentation', 'collection-commission', 'commission-attribution', 'customer-project-progress',
+    'design-admin-workbench', 'design-finance-feedback', 'engineering-context', 'finance-workbench',
+    'management-handover', 'page-visibility', 'performance', 'platform-loader', 'sales-todos'
+  ]) {
+    const file = 'utils/' + name + '.js';
+    assert.ok(fs.existsSync(path.join(MINI, file)), file + ' remains available to fixtures');
+    assert.equal(fs.existsSync(path.join(packed, file)), false, file + ' must not ship in main');
+  }
+  // Keep the WeChat globals and module cache isolated from the page runtime below.
+  require('node:child_process').execFileSync(process.execPath, ['-e', `
+    const fs = require('node:fs'), assert = require('node:assert/strict'), app = require('./app.json');
+    const pages = app.pages.concat(app.subPackages.flatMap(p => p.pages.map(page => p.root + '/' + page)));
+    const components = fs.readdirSync('.', { recursive: true })
+      .filter(f => f.endsWith('.json') && require('./' + f).component)
+      .map(f => f.slice(0, -5));
+    global.wx = { getStorageSync: () => '' };
+    let registered = 0;
+    global.App = global.Component = global.Page = () => registered++;
+    for (const file of ['app', ...pages, ...components]) require('./' + file + '.js');
+    assert.equal(registered, 1 + pages.length + components.length);
+  `], { cwd: packed });
+});
+
+test('the finance workbench loads its private styles from its own package in the existing cascade', () => {
+  const dir = 'pages/admin/finance-desk';
+  const css = fs.readFileSync(path.join(MINI, dir, 'index.wxss'), 'utf8');
+  const imports = [...css.matchAll(/@import\s*['"]([^'"]+)['"]/g)].map(match => path.posix.join(dir, match[1]));
+  for (const [name, next] of [['project-books', 'book-layout'], ['finance-journey', 'ledger-ui']]) {
+    const target = dir + '/' + name + '.wxss';
+    const i = imports.indexOf(target);
+    assert.ok(i >= 0, 'expected local import: ' + target);
+    assert.equal(imports[i + 1], dir + '/' + next + '.wxss');
+    assert.ok(included(target) && fs.existsSync(path.join(MINI, target)), target + ' must be packed');
+    assert.equal(ownerOf(target), 'pages/admin');
+    assert.equal(fs.existsSync(path.join(MINI, 'styles', name + '.wxss')), false, name + ' must not also ship in main');
+  }
+});
