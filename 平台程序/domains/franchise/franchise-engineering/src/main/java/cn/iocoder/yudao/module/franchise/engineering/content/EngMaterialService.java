@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.franchise.engineering.content;
 
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.api.EngineeringLedgerQueryPort;
 import cn.iocoder.yudao.module.franchise.api.EngineeringPayablePort;
@@ -307,13 +308,13 @@ public class EngMaterialService {
         requireNotPaid(post, supply);
         BigDecimal received = EngGuard.goodQuantity(supplyReceipts.selectBySupply(post.orgId(), supply.getId()));
         if (target.add(new BigDecimal("0.0001")).compareTo(received) < 0) {
-            throw exception(MATERIAL_INVALID, material.getName() + "已到货" + received + material.getUnit()
-                    + "，需用数量不能少于已到数量");
+            throw exception0(MATERIAL_INVALID.getCode(), "{}合格实收{}，需用数量不能少于已收数量",
+                    material.getName(), quantityWithUnit(material, received));
         }
         FrEngPlanNodeDO planNode = planNodes.selectById(material.getNodeId());
         if (planNode != null && FrEngPlanNodeDO.STATUS_DONE.equals(planNode.getStatus())
                 && target.compareTo(previousQuantity) > 0) {
-            throw exception(MATERIAL_INVALID, "本计划所属节点已完成，加大需用数量请先撤回节点完成");
+            throw exception0(MATERIAL_INVALID.getCode(), "本计划所属节点已完成，加大需用数量请先撤回节点完成");
         }
 
         Long payableBefore = null;
@@ -401,7 +402,7 @@ public class EngMaterialService {
                     && cmd.supplier().equals(supply.getSupplier())
                     && StrUtil.nullToEmpty(cmd.basis()).equals(StrUtil.nullToEmpty(supply.getBasis()));
             if (!same) {
-                throw exception(MATERIAL_INVALID, "已有付款，请沿用原采购金额和凭据，补证请在原付款事项办理");
+                throw exception0(MATERIAL_INVALID.getCode(), "已有付款，请沿用原采购金额和凭据，补证请在原付款事项办理");
             }
             commands.record(post, AGGREGATE, supply.getProjectId(),
                 projectService.bumpRevision(post, projectService.requireProject(post, supply.getProjectId())),
@@ -544,14 +545,16 @@ public class EngMaterialService {
                 throw exception(ENGINEERING_INPUT_INVALID, "补发记录不存在或已登记实收");
             }
             BigDecimal actual = EngGuard.requireQuantity(cmd.actual());
+            requireTxnFree(post, cmd.transactionNo());
             // 补发回填同样受计划量累计上限约束（评审十三 P3-3：此前经「更正+补发」链路可超计划）。
             // scale-3 定点数精确比较，不加容差——补发恰可补齐计划缺口（received+actual == quantity）必须放行
             FrEngMaterialDO reshipMaterial = materials.selectById(supply.getMaterialId());
-            if (reshipMaterial != null && qualifiedMaterialQuantity(post, supply)
-                    .add(actual).compareTo(reshipMaterial.getQuantity()) > 0) {
-                throw exception(MATERIAL_INVALID, "补发回填后累计到货超过计划数量，请先更正原记录");
+            if (reshipMaterial != null) {
+                BigDecimal received = qualifiedMaterialQuantity(post, supply);
+                if (received.add(actual).compareTo(reshipMaterial.getQuantity()) > 0) {
+                    throw overPlan(reshipMaterial, received, "补发登记，本次实到", actual);
+                }
             }
-            requireTxnFree(post, cmd.transactionNo());
             supplyReceipts.updateById(new FrEngSupplyReceiptDO().setId(reship.getId())
                     .setActualQuantity(actual)
                     .setQuality(StrUtil.blankToDefault(cmd.quality(), FrEngSupplyReceiptDO.QUALITY_OK))
@@ -588,6 +591,17 @@ public class EngMaterialService {
         return EngGuard.goodQuantity(supplyReceipts.selectByMaterial(post.orgId(), supply.getProjectId(), supply.getMaterialId()));
     }
 
+    private static String quantityWithUnit(FrEngMaterialDO material, BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString() + StrUtil.nullToEmpty(material.getUnit());
+    }
+
+    private static ServiceException overPlan(FrEngMaterialDO material, BigDecimal received, String action, BigDecimal actual) {
+        BigDecimal remaining = material.getQuantity().subtract(received).max(BigDecimal.ZERO);
+        return exception0(MATERIAL_INVALID.getCode(), "{}{}，累计超过计划数量。计划{}，合格实收{}，剩余{}。",
+                action, quantityWithUnit(material, actual), quantityWithUnit(material, material.getQuantity()),
+                quantityWithUnit(material, received), quantityWithUnit(material, remaining));
+    }
+
     private void resolveQuality(PostSnapshot post, FrEngSupplyDO supply, FrEngSupplyReceiptDO receipt,
                                 Map<String, Object> resolution) {
         if (EngGuard.qualityPassed(receipt)) throw exception(ENGINEERING_INPUT_INVALID, "该批次已处置");
@@ -596,8 +610,9 @@ public class EngMaterialService {
             throw exception(ENGINEERING_INPUT_INVALID, "材料已取消，不能确认复验");
         }
         var qualified = qualifiedMaterialQuantity(post, supply);
-        if (qualified.add(EngGuard.requireQuantity(receipt.getActualQuantity())).compareTo(material.getQuantity()) > 0) {
-            throw exception0(MATERIAL_INVALID.getCode(), "复验后合格实收超过计划数量，请核对原收货记录和需用量");
+        BigDecimal actual = EngGuard.requireQuantity(receipt.getActualQuantity());
+        if (qualified.add(actual).compareTo(material.getQuantity()) > 0) {
+            throw overPlan(material, qualified, "本次复验", actual);
         }
         String note = java.util.Objects.toString(resolution.get("note"), "");
         if (StrUtil.isBlank(note)) {
@@ -626,14 +641,15 @@ public class EngMaterialService {
         if (!FrEngSupplyReceiptDO.QUALITY_OK.equals(quality) && !FrEngSupplyReceiptDO.QUALITY_REJECTED.equals(quality)) {
             throw exception(ENGINEERING_INPUT_INVALID, "请选择有效质量结论");
         }
+        // 已登记的流水可能正是计划已收齐的原因，应先提示查看原单。
+        requireTxnFree(post, cmd.transactionNo());
         // 行锁（FOR UPDATE）串行化累计上限读-判-写（评审十三 P2-1：并发到货可越过计划量）
         BigDecimal received = qualifiedMaterialQuantity(post, supply);
         BigDecimal expected = cmd.expected() != null ? cmd.expected()
                 : material.getQuantity().subtract(received).max(BigDecimal.ZERO);
         if (received.add(actual).compareTo(material.getQuantity().add(new BigDecimal("0.0001"))) > 0) {
-            throw exception(MATERIAL_INVALID, "累计到货超过计划数量，请核对原记录");
+            throw overPlan(material, received, "本次实到", actual);
         }
-        requireTxnFree(post, cmd.transactionNo());
         FrEngSupplyReceiptDO receipt = new FrEngSupplyReceiptDO().setCompanyId(post.orgId())
                 .setProjectId(supply.getProjectId()).setSupplyId(supply.getId())
                 .setKind(FrEngSupplyReceiptDO.KIND_RECEIPT)
@@ -746,12 +762,14 @@ public class EngMaterialService {
                 .map(FrEngSupplyReceiptDO::getActualQuantity).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal correctedTotal = others.add(q);
         if (correctedTotal.compareTo(material.getQuantity()) > 0) {
-            throw exception(MATERIAL_INVALID, "更正后累计到货超过计划数量，请先调整需用数量");
+            throw exception0(MATERIAL_INVALID.getCode(), "更正后累计到货超过计划数量。计划{}，其他批次实到{}，本批最多{}。",
+                    quantityWithUnit(material, material.getQuantity()), quantityWithUnit(material, others),
+                    quantityWithUnit(material, material.getQuantity().subtract(others).max(BigDecimal.ZERO)));
         }
         FrEngPlanNodeDO planNode = planNodes.selectById(material.getNodeId());
         if (planNode != null && FrEngPlanNodeDO.STATUS_DONE.equals(planNode.getStatus())
                 && correctedTotal.compareTo(material.getQuantity()) < 0) {
-            throw exception(MATERIAL_INVALID, "本计划所属节点已完成，到货改少前请先撤回节点完成");
+            throw exception0(MATERIAL_INVALID.getCode(), "本计划所属节点已完成，到货改少前请先撤回节点完成");
         }
         String corrections = EngPlanService.JsonList.append(receipt.getCorrections(), Map.of(
                 "from", receipt.getActualQuantity().toPlainString(),
@@ -871,6 +889,7 @@ public class EngMaterialService {
                 WITH scoped AS (
                     SELECT s.id AS sort_id, s.company_id, p.id AS project_id, p.name AS "projectName",
                            m.material_plan_id::text AS "materialPlanId", m.id::text AS "materialId",
+                           s.status <> 'CANCELLED' AS supply_active,
                            s.id::text AS "supplyId", m.name, m.spec, m.unit, m.quantity,
                            n.name AS "nodeName", n.start_date::text AS "nodeStartDate",
                            s.promise_date::text AS "expectedArrivalDate",
@@ -883,7 +902,7 @@ public class EngMaterialService {
                     JOIN fr_eng_material m ON m.id=s.material_id AND m.project_id=p.id AND m.company_id=p.company_id
                     LEFT JOIN fr_eng_plan_node n ON n.id=m.node_id AND n.project_id=p.id AND n.company_id=p.company_id
                            AND n.status <> 'CANCELLED'
-                    WHERE p.company_id=? AND m.status <> 'CANCELLED' AND s.status <> 'CANCELLED'
+                    WHERE p.company_id=? AND m.status <> 'CANCELLED'
                 """ + conditions + """
                 ), receipt_totals AS (
                     SELECT r.supply_id,
@@ -896,14 +915,16 @@ public class EngMaterialService {
                         FROM fr_eng_supply_receipt WHERE actual_quantity IS NOT NULL
                     ) r ON r.supply_id=s.sort_id AND r.company_id=s.company_id AND r.project_id=s.project_id
                     GROUP BY r.supply_id
-                ), classified AS (
-                    SELECT s.*, coalesce(r.quantity, 0) AS received,
-                           greatest(s.quantity - coalesce(r.quantity, 0), 0) AS remaining,
-                           coalesce(r.quality_pending, false) AS "qualityPending",
-                           CASE WHEN "termsReviewPending" OR missing_supplier OR missing_unit_price OR missing_basis THEN 'confirm'
-                                WHEN coalesce(r.quantity, 0) < s.quantity THEN 'pending'
-                                WHEN r.quality_pending THEN 'confirm' ELSE 'received' END AS "materialState"
+                ), material_totals AS (
+                    SELECT s.*, coalesce(sum(r.quantity) OVER (PARTITION BY s."materialId"), 0) AS received,
+                           coalesce(r.quality_pending, false) AS "qualityPending"
                     FROM scoped s LEFT JOIN receipt_totals r ON r.supply_id=s.sort_id
+                ), classified AS (
+                    SELECT s.*, greatest(s.quantity - s.received, 0) AS remaining,
+                           CASE WHEN "termsReviewPending" OR missing_supplier OR missing_unit_price OR missing_basis THEN 'confirm'
+                                WHEN s.received < s.quantity THEN 'pending'
+                                WHEN s."qualityPending" THEN 'confirm' ELSE 'received' END AS "materialState"
+                    FROM material_totals s WHERE s.supply_active
                 ), counts AS (
                     SELECT count(*) FILTER (WHERE "materialState"='pending') AS pending,
                            count(*) FILTER (WHERE "materialState"='confirm') AS confirm,
@@ -929,7 +950,7 @@ public class EngMaterialService {
             if (row.get("supplyId") == null) continue;
             row.put("termsMissing", missingTerms(Boolean.TRUE.equals(row.remove("missing_supplier")),
                     Boolean.TRUE.equals(row.remove("missing_unit_price")), Boolean.TRUE.equals(row.remove("missing_basis"))));
-            for (String internal : List.of("pending", "confirm", "received_count", "revision", "sort_id", "company_id", "project_id")) {
+            for (String internal : List.of("pending", "confirm", "received_count", "revision", "sort_id", "company_id", "project_id", "supply_active")) {
                 row.remove(internal);
             }
             items.add(row);
@@ -989,12 +1010,18 @@ public class EngMaterialService {
         Map<Long, List<Map<String, Object>>> planGroups = new LinkedHashMap<>();
         Map<Long, List<String>> usageAreasByPlan = new LinkedHashMap<>();
         Map<Long, FrEngSupplyDO> supplyByMaterial = new LinkedHashMap<>();
-        supplyRows.forEach(supply -> supplyByMaterial.putIfAbsent(supply.getMaterialId(), supply));
+        // Arrival limits are per material across all supplies. Actions and their evidence stay on the selected supply.
+        Map<Long, BigDecimal> receivedByMaterial = new LinkedHashMap<>();
+        for (var supply : supplyRows) {
+            supplyByMaterial.putIfAbsent(supply.getMaterialId(), supply);
+            receivedByMaterial.merge(supply.getMaterialId(),
+                    EngGuard.goodQuantity(bySupply.getOrDefault(supply.getId(), List.of())), BigDecimal::add);
+        }
         for (FrEngMaterialDO m : rows) {
             usageAreasByPlan.computeIfAbsent(m.getMaterialPlanId(), id -> JsonUtils.parseArray(m.getUsageAreas(), String.class));
             FrEngSupplyDO s = supplyByMaterial.get(m.getId());
             List<FrEngSupplyReceiptDO> receipts = s == null ? List.of() : bySupply.getOrDefault(s.getId(), List.of());
-            BigDecimal received = EngGuard.goodQuantity(receipts);
+            BigDecimal received = receivedByMaterial.getOrDefault(m.getId(), BigDecimal.ZERO);
             BigDecimal remaining = m.getQuantity().subtract(received).max(BigDecimal.ZERO);
             boolean cancelled = FrEngMaterialDO.STATUS_CANCELLED.equals(m.getStatus())
                     || (s != null && FrEngSupplyDO.STATUS_CANCELLED.equals(s.getStatus()));
@@ -1033,8 +1060,9 @@ public class EngMaterialService {
                     }
                 }
                 line.put("consumedQuantity", consumed);
-                line.put("availableQuantity", received.subtract(allocated).max(BigDecimal.ZERO));
-                line.put("allocationShortfallQuantity", allocated.subtract(received).max(BigDecimal.ZERO));
+                BigDecimal supplyReceived = EngGuard.goodQuantity(receipts);
+                line.put("availableQuantity", supplyReceived.subtract(allocated).max(BigDecimal.ZERO));
+                line.put("allocationShortfallQuantity", allocated.subtract(supplyReceived).max(BigDecimal.ZERO));
                 line.put("movements", history.stream().map(EngMaterialService::movementView).toList());
                 line.put("pendingReships", receipts.stream()
                         .filter(r -> FrEngSupplyReceiptDO.KIND_RESHIP.equals(r.getKind()) && r.getActualQuantity() == null)
@@ -1189,7 +1217,7 @@ public class EngMaterialService {
 
     private void requireNotPaid(PostSnapshot post, FrEngSupplyDO supply) {
         if (supply.getPayableId() != null && ledger.hasActivePayment(post, supply.getPayableId())) {
-            throw exception(MATERIAL_INVALID, "已有付款，请由财务在原付款事项处理");
+            throw exception0(MATERIAL_INVALID.getCode(), "已有付款，请由财务在原付款事项处理");
         }
     }
 }

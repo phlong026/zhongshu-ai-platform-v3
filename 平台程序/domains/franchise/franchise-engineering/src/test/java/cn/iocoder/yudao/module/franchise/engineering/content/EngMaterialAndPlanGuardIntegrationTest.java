@@ -2015,6 +2015,74 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void arrivalShowsActualPlanBalanceAndKeepsRejectedAndReturnedQuantitiesDistinct() {
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        var rejected = new EngMaterialService.ArrivalCommand(null, BigDecimal.ONE, BigDecimal.ONE,
+                "REJECTED", "rejected-" + supplyId, proof, null, null, null);
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, rejected, idem()));
+        var first = new EngMaterialService.ArrivalCommand(null, new BigDecimal("6.125"), new BigDecimal("6.125"),
+                "OK", "first-" + supplyId, proof, null, null, null);
+        String firstKey = idem();
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, first, firstKey));
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, first, firstKey));
+        as(engineer, () -> materialsService.movement(engineer, projectId,
+                new EngMaterialService.MovementCommand(materialId, "RETURN", BigDecimal.ONE, "退还余料", null), idem()));
+        var duplicate = new EngMaterialService.ArrivalCommand(null, BigDecimal.ONE, BigDecimal.ONE,
+                "OK", first.transactionNo(), proof, null, null, null);
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId, duplicate, idem())))
+                .isInstanceOfSatisfying(ServiceException.class, e -> assertThat(e.getCode()).isEqualTo(1115000005))
+                .hasMessageContaining("流水号已登记");
+        for (String quality : List.of("OK", "REJECTED")) {
+            var excess = new EngMaterialService.ArrivalCommand(null, BigDecimal.valueOf(20), BigDecimal.valueOf(20),
+                    quality, "too-much-" + supplyId, proof, null, null, null);
+            assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId, excess, idem())))
+                    .isInstanceOfSatisfying(ServiceException.class, e -> assertThat(e.getCode()).isEqualTo(1115000004))
+                    .hasMessageContaining("超过计划数量").hasMessageContaining("计划10吨")
+                    .hasMessageContaining("合格实收6.125吨").hasMessageContaining("剩余3.875吨")
+                    .hasMessageContaining("本次实到20吨").hasMessageNotContaining("付款");
+        }
+        assertThat((BigDecimal) onlyMaterialSummaryLine().get("remaining")).isEqualByComparingTo("3.875");
+        var exact = new EngMaterialService.ArrivalCommand(null, new BigDecimal("3.875"), new BigDecimal("3.875"),
+                "OK", "exact-" + supplyId, proof, null, null, null);
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, exact, idem()));
+        // A new request key for the same transaction must identify the original receipt even when no balance remains.
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId, exact, idem())))
+                .isInstanceOfSatisfying(ServiceException.class, e -> assertThat(e.getCode()).isEqualTo(1115000005))
+                .hasMessageContaining("流水号已登记");
+        var line = onlyMaterialSummaryLine();
+        assertThat((BigDecimal) line.get("received")).isEqualByComparingTo("10");
+        assertThat((BigDecimal) line.get("remaining")).isZero();
+        assertThat((BigDecimal) line.get("availableQuantity")).isEqualByComparingTo("9");
+        assertThat((List<?>) line.get("receipts")).hasSize(3);
+        assertThat(line).containsEntry("qualityPending", true);
+    }
+
+    @Test
+    void arrivalLimitAndDisplayedBalanceIncludeAllSupplyRowsForThisMaterial() {
+        long other = IDS.incrementAndGet();
+        jdbc.update("INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,quantity) VALUES (?,?,?,?,10)",
+                other, store.orgId(), projectId, materialId);
+        long photo = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        for (long id : List.of(supplyId, other)) {
+            var partial = new EngMaterialService.ArrivalCommand(null, BigDecimal.valueOf(3), BigDecimal.valueOf(3),
+                    "OK", "partial-" + id, photo, null, null, null);
+            as(engineer, () -> materialsService.arrival(engineer, id, partial, idem()));
+        }
+        var line = onlyMaterialSummaryLine();
+        assertThat((BigDecimal) line.get("received")).isEqualByComparingTo("6");
+        assertThat((BigDecimal) line.get("remaining")).isEqualByComparingTo("4");
+        assertThat((List<?>) line.get("receipts")).hasSize(1);
+        assertThat(pageItems(engineer, "confirm", 1, 20)).hasSize(2).allSatisfy(row -> {
+            assertThat((BigDecimal) row.get("received")).isEqualByComparingTo("6");
+            assertThat((BigDecimal) row.get("remaining")).isEqualByComparingTo("4");
+        });
+        var over = new EngMaterialService.ArrivalCommand(null, null, new BigDecimal("4.001"),
+                "OK", "over-" + supplyId, photo, null, null, null);
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId, over, idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("剩余4吨").hasMessageContaining("本次实到4.001吨");
+    }
+
+    @Test
     void arrivalAndReshipReplayVerifyTheFullReceipt() {
         long asset = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
         long anotherAsset = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
@@ -2082,6 +2150,11 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat((BigDecimal) onlyMaterialSummaryLine().get("received")).isEqualByComparingTo("7");
         assertThat((BigDecimal) onlyMaterialSummaryLine().get("remaining")).isEqualByComparingTo("3");
 
+        var over = new EngMaterialService.ArrivalCommand(successor, null, new BigDecimal("3.001"),
+                "OK", "excess-partial-reship-" + supplyId, proof, null, null, null);
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId, over, idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("补发").hasMessageContaining("超过计划数量")
+                .hasMessageContaining("剩余3吨").hasMessageContaining("本次实到3.001吨");
         var finalDelivery = new EngMaterialService.ArrivalCommand(successor, null, new BigDecimal("3"),
                 "OK", "final-partial-reship-" + supplyId, proof, null, null, null);
         as(engineer, () -> materialsService.arrival(engineer, supplyId, finalDelivery, idem()));
@@ -2261,7 +2334,8 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat((BigDecimal) row.get("received")).isEqualByComparingTo("10");
         assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId,
                 qualityCommand(receipt, "换货复验", proof), idem())))
-                .isInstanceOf(ServiceException.class).hasMessageContaining("超过计划数量");
+                .isInstanceOf(ServiceException.class).hasMessageContaining("超过计划数量")
+                .hasMessageContaining("合格实收10吨").hasMessageContaining("剩余0吨");
         assertThat((BigDecimal) onlyMaterialSummaryLine().get("received")).isEqualByComparingTo("10");
     }
 
@@ -2392,14 +2466,16 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("79.999"), "未完成节点允许未到齐"), idem()));
         assertThatThrownBy(() -> as(engineer, () -> materialsService.arrivalCorrection(engineer, receiptId,
                 new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("80.001"), "超过计划"), idem())))
-                .isInstanceOfSatisfying(ServiceException.class, error -> assertThat(error.getCode()).isEqualTo(1115000004));
+                .isInstanceOfSatisfying(ServiceException.class, error -> assertThat(error.getCode()).isEqualTo(1115000004))
+                .hasMessageContaining("超过计划数量").hasMessageContaining("本批最多80吨");
         assertThat(jdbc.queryForObject("SELECT actual_quantity FROM fr_eng_supply_receipt WHERE id = ?",
                 BigDecimal.class, receiptId)).isEqualByComparingTo("79.999");
 
         jdbc.update("UPDATE fr_eng_plan_node SET status = 'DONE' WHERE id = ?", nodeId);
         assertThatThrownBy(() -> as(engineer, () -> materialsService.arrivalCorrection(engineer, receiptId,
                 new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("79.998"), "完成节点不能改为未到齐"), idem())))
-                .isInstanceOfSatisfying(ServiceException.class, error -> assertThat(error.getCode()).isEqualTo(1115000004));
+                .isInstanceOfSatisfying(ServiceException.class, error -> assertThat(error.getCode()).isEqualTo(1115000004))
+                .hasMessageContaining("节点已完成");
         assertThat(jdbc.queryForObject("SELECT actual_quantity FROM fr_eng_supply_receipt WHERE id = ?",
                 BigDecimal.class, receiptId)).isEqualByComparingTo("79.999");
         as(engineer, () -> materialsService.arrivalCorrection(engineer, receiptId,
@@ -3199,7 +3275,16 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT agreement_ref FROM fr_fin_payable WHERE id=?",String.class,payable)).isEqualTo("新合同");
         var finance=fixture.post(store.orgId(),"finance",null);
         asVoid(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,1,java.time.LocalDate.now(),null,null)));
-        assertThatThrownBy(()->as(engineer,()->materialsService.terms(engineer,supplyId,initial,idem()))).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(engineer,()->materialsService.terms(engineer,supplyId,initial,idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("已有付款").hasMessageContaining("原采购金额");
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.adjust(engineer, materialId,
+                new EngMaterialService.AdjustCommand(BigDecimal.valueOf(20), "增加需用"), idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("已有付款").hasMessageContaining("财务");
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                new EngMaterialService.ArrivalCommand(null, BigDecimal.TEN, BigDecimal.TEN,
+                        "OK", "after-payment-" + supplyId, proof, null, null, null), idem()));
+        assertThat((BigDecimal) onlyMaterialSummaryLine().get("remaining")).isZero();
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payable)).isEqualTo(20500);
         var other=fixture.store();var alien=fixture.post(other.orgId(),"engineer",other.engineeringTeam());
         assertThatThrownBy(()->as(alien,()->materialsService.terms(alien,supplyId,revised,idem()))).isInstanceOf(ServiceException.class);
