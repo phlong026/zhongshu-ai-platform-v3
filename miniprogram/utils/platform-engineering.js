@@ -755,10 +755,14 @@ function recordView(bundle, ctx) {
     if (view === 'prepare') {
       form.total = d.contractTotalCents ? String(d.contractTotalCents / 100) : '';
       for (const [key,stageCode] of [['signAfter','SIGN_AFTER'],['baseDone','BASE_DONE'],['capDone','CAP_DONE']]) {
-        const term = (bundle.collections?.stages || []).find(s => s.stage === stageCode);
-        form[key] = term && term.expectedCents != null ? String(term.expectedCents / 100) : '';
+        const cents=data.installments.find(row=>row.key===stageCode)?.expectedCents;
+        form[key]=cents==null ? '' : String(cents/100);
       }
-      if (!form.total && (bundle.collections?.stages || []).some(s=>s.expectedCents>0)) form.total=String((bundle.collections.stages||[]).reduce((sum,s)=>sum+Number(s.expectedCents||0),0)/100);
+      // Receipt uncertainty never changes a known agreement; do not invent a hidden amount.
+      if (!form.total && data.installments.every(row=>Number.isSafeInteger(row.expectedCents))) {
+        const total=data.installments.reduce((sum,row)=>sum+row.expectedCents,0);
+        if (Number.isSafeInteger(total) && total>0) form.total=String(total/100);
+      }
     }
   }
 

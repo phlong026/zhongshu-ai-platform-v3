@@ -1613,7 +1613,7 @@ test('F07 工程原约定同收据净收400、待收600；不明期次不当结�
   assert.equal(current().data.form.stage,'START');
   assert.ok(!current().data.form.stageId);
   assert.deepEqual(current().data.actions,[]);
-  assert.match(current().data.routeNotice,/仅供查阅/);
+  assert.equal(current().data.routeNotice,'工程原约定，仅供查阅。');
   for (const route of [{stage:'start',installmentId:'32'},{stage:'START',agreementTermId:'32'},
     {stage:'TOPPING',agreementTermId:termId},{stage:'START',agreementTermId:termId,installmentId:termId}]) {
     assert.throws(()=>Hub.item(route,'collection',f),/期次/);
@@ -1641,4 +1641,30 @@ test('F07 工程原约定同收据净收400、待收600；不明期次不当结�
   assert.ok(!linked.agreementTermId);
   f.collections.stages=[{stage:'SIGN_AFTER',stageId:termId,expectedCents:100000,remainingCents:60000}];
   assert.throws(()=>Hub.item({stage:'START',agreementTermId:termId},'collection',f),/期次/);
+});
+
+test('F07 待核只影响实收，开工准备只修改说明时保留原约定、分角与零值',async()=>{
+  const f=await fixture(), start='2026-12-12';
+  f.detail={...project,status:'PENDING_START',contractTotalCents:null,preparedAt:null,actualStartAt:null,nodes:[
+    {id:'801',name:'正式开工',status:'PENDING',milestone:'START',startDate:start,endDate:start}
+  ]};
+  f.collections={records:[],stages:[
+    {stage:'SIGN_AFTER',engineeringAgreement:true,agreementTermId:'31',engineeringAgreementNeedsReview:true,agreementExpectedCents:'100000'},
+    {stage:'BASE_DONE',expectedCents:0,confirmedCents:0,remainingCents:0},
+    {stage:'CAP_DONE',engineeringAgreement:true,agreementTermId:'32',expectedCents:12345,confirmedCents:0,remainingCents:12345}
+  ]};
+  const screen=await f.open(Hub.url(id,'prepare')), page=current();
+  for(const [key,amount] of Object.entries({total:'1123.45',signAfter:'1000',baseDone:'0',capDone:'123.45'})){
+    assert.ok(await screen.$('input[data-key="'+key+'"]'),key);
+    assert.equal(page.data.form[key],amount,key);
+  }
+  await (await screen.$('textarea[data-key="note"]')).input('原约定不动，只补施工准备说明');
+  page.setData({'form.file':{path:'fixture.jpg'}});
+  await (await screen.$('button[data-action="prepare"]')).tap();
+  await flush();
+  assert.equal(f.writes.length,1);
+  const [{path,body}]=f.writes;
+  assert.match(path,/\/prepare$/);
+  assert.deepEqual([body.total,body.signAfter,body.baseDone,body.capDone],[1123.45,1000,0,123.45]);
+  assert.equal(body.note,'原约定不动，只补施工准备说明');
 });

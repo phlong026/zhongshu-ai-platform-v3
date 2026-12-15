@@ -93,7 +93,7 @@ function item(options, target, bundle) {
       const legacy=rows.filter(row=>row.agreementTermId && row.agreementTermId===options.agreementTermId);
       if (has(options,'installmentId') || legacy.length!==1 || legacy[0].key!==options.stage
         || rows.filter(row=>row.key===options.stage).length!==1) throw unavailable('installment','payments');
-      return {stage:legacy[0].key,readOnly:true};
+      return {stage:legacy[0].key,readOnly:true,originalAgreement:true};
     }
     const matches=rows.filter(row=>(!options.installmentId||row.stageId===options.installmentId)
       && (!options.stage||row.key===options.stage||row.stage===options.stage));
