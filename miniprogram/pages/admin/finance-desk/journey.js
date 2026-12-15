@@ -6,6 +6,13 @@ const auth=require('../../../api/auth');
 const http=require('../../../api/http');
 const today=()=>require('../../../utils/account').localDate();
 const event=(type,extra={})=>({currentTarget:{dataset:{type,...extra}}});
+const receivablePrefix='fr-fin-workbench:receivable:';
+function canOpenReceivable(page){
+ const post=auth.currentApiPost();
+ return !page.__disposed&&!page.__financeHidden&&page.data.journeyEnabled&&!page.data.projectLedgerReadOnly
+   &&post?.orgType==='store'&&['finance','finance-lead'].includes(post.roleCode)
+   &&page.__financeIdentity&&require('../../../utils/api-scope')()===page.__financeIdentity;
+}
 const contractStageName=(row,stages=[])=>row.stageLabel||row.stage_label||stages.find(s=>String(s.id)===String(row.stage_id||row.stageId))?.stageLabel||J.stageName(row.stage);
 module.exports=function(page,api){
  page.openPayrollExpense=async function(){
@@ -64,11 +71,27 @@ module.exports=function(page,api){
   const row=(rows||[]).find(r=>String(r.id)===match[2]);return row?{kind,row}:null;
  };
  page.presentFinanceTask=function(task){
-  if(!this.data.journeyEnabled)return null;const target=this.financeTaskTarget(task.key);if(!target)return null;const {kind,row}=target;
+  if(!this.data.journeyEnabled)return null;
+  if(task.key?.startsWith(receivablePrefix)&&task.clickable)return {status:'待确认收款',actionLabel:'去确认'};
+  const target=this.financeTaskTarget(task.key);if(!target)return null;const {kind,row}=target;
   return {name:kind==='employee'?row.payer_name+' · '+row.stage:row.projectName+' · '+row.name,amount:'¥'+(kind==='declaration'?row.amountText:row.remainingText),status:kind==='declaration'?'核实到账':kind==='employee'?row.state:row.holdReason||(row.paidCents>0?'部分付款':'待付款'),clickable:kind!=='payable'||row.canPay};
  };
  page.openFinanceTask=function(e){
   if(e.detail&&e.detail.item)e={currentTarget:{dataset:e.detail.item}};
+  const {key,url}=e.currentTarget.dataset;
+  if(key?.startsWith(receivablePrefix)){
+   if(!canOpenReceivable(this)||this.data.wbBusy||this.data.registerBusy||this.data.busy||this.data.paymentPending||this.data.declarationPending)return;
+   // 只打开当前岗位仍可处理的原期次，进入收支页后重新读取余额和到账申报。
+   const task=this.data.platformTodos?.rows?.find(row=>row.key===key);
+   const {id}=require('../accounting/model'),stageId=id(key.slice(receivablePrefix.length));
+   const contractPath='/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+stageId;
+   const projectPrefix=contractPath+'&projectId=';
+   const validPath=url===contractPath||(url?.startsWith(projectPrefix)&&id(url.slice(projectPrefix.length)));
+   if(!stageId||!task?.clickable||url!==task.path||!validPath){
+    return wx.showToast({title:'待办已变化，请刷新后重试',icon:'none'});
+   }
+   return this.go(e);
+  }
   if(!this.data.journeyEnabled)return this.go(e);const target=this.financeTaskTarget(e.currentTarget.dataset.key||e.currentTarget.dataset.id);if(!target)return this.go(e);
   if(this.data.wbBusy||this.data.registerBusy||this.data.busy)return;
   if(target.kind==='payable'&&!target.row.canPay||target.kind==='employee'&&target.row.remaining===0){wx.showToast({title:target.row.holdReason||'该事项已办结',icon:'none'});this.loadWorkbench();this.loadPlatformFinance(true);return;}
@@ -103,11 +126,18 @@ module.exports=function(page,api){
   const homeStage=String((this.options||{}).homeStage||'');
   if(/^\d+$/.test(homeStage)&&!this.__homeStageOpened&&this.__messageWorkbenchReady&&this.__financeFacts){
    this.__homeStageOpened=true;
+   if(!canOpenReceivable(this)||this.__ledgerRouteIdentity!==this.__financeIdentity){
+    return this.setData({workbenchError:'工作身份已变化，请从当前岗位重新进入'});
+   }
+   if(this.data.wbForm||this.data.registerType||this.data.journeyDeclaration||this.data.paymentPending||this.data.declarationPending||this.data.busy)return;
    const routeProjectId=String((this.options||{}).projectId||'');
-   const stage=(this.data.financialStages||[]).find(s=>String(s.id)===homeStage
+   const stage=stages.find(s=>String(s.id)===homeStage
      &&(!routeProjectId||String(s.project_id||s.projectId||'')===routeProjectId));
-   if(stage&&Number(stage.amount_cents)>Number(stage.collected_cents))this.collectJourneyStage({currentTarget:{dataset:{id:homeStage}}});
-   else this.setData({workbenchError:'该期款项已收齐或原单已变化，请核对最新记录'});
+   const pending=declarations.filter(row=>String(row.stage_id)===homeStage);
+   if(!stage||!(Number(stage.amount_cents)>Number(stage.collected_cents)))this.setData({workbenchError:'该期款项已收齐或原单已变化，请核对最新记录'});
+   else if(pending.length===1)this.openJourneyDeclaration(event('',{id:pending[0].id}));
+   else if(pending.length>1)this.setData({workbenchError:'该期已有多笔到账申报，请在待核实到账中逐笔核对'});
+   else this.collectJourneyStage(event('',{id:homeStage}));
   }
   this.openHomePayable();
  };
