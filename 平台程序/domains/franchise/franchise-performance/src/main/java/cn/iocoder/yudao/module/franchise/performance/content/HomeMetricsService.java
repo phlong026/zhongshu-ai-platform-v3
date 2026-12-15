@@ -157,22 +157,16 @@ public class HomeMetricsService {
                        ,r.due_date,0::bigint,'issue',r.id::text,p.customer_id::text,p.id::text
                 FROM fr_eng_rectification r JOIN projects p ON p.id=r.project_id AND p.company_id=r.company_id
                 """+ROUTING+" WHERE r.state<>'CLOSED'"+ownIssue);
-            add(m,"projectDue","到期款未收","个",false,"有到期未收施工合同款的项目，每个项目计一次；明细显示待收余额。","""
-                SELECT p.id::text id,p.name title,(array_agg(d.subtitle ORDER BY t.due,d.id))[1] subtitle,
-                    (array_agg(d.stage_code ORDER BY t.due,d.id))[1] stage_code,(array_agg(d.id ORDER BY t.due,d.id))[1] stage_id,
+            add(m,"projectDue","到期款未收","个",false,"合同或工程约定到期且未收齐的项目，每个项目计一次；工程节点仅作提示，不代替财务到期日。","""
+                SELECT d.project_id id,d.project_name title,(array_agg(d.subtitle ORDER BY d.due,d.id))[1] subtitle,
+                    (array_agg(d.stage_code ORDER BY d.due,d.id))[1] stage_code,(array_agg(d.stage_id ORDER BY d.due,d.id))[1] stage_id,
+                    (array_agg(d.agreement_term_id ORDER BY d.due,d.id))[1] agreement_term_id,
                     (array_agg(CASE WHEN d.date IS NULL THEN 'ENGINEERING_ESTIMATE' ELSE d.date_source END
-                        ORDER BY t.due,d.id))[1] date_source,
-                    min(t.due) date,sum(d.amount)::bigint amount,'project-receivable' source_type,
-                    p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
-                FROM projects p JOIN debts d ON d.project_id=p.id::text
-                CROSS JOIN LATERAL (SELECT COALESCE(d.date,(
-                    SELECT CASE WHEN d.stage_code IN ('SIGN_AFTER','START','first') THEN n.start_date ELSE n.end_date END
-                    FROM fr_eng_plan_node n WHERE n.company_id=p.company_id AND n.project_id=p.id AND
-                       (d.stage_code IN ('SIGN_AFTER','START','first') OR
-                       (d.stage_code IN ('CAP_DONE','TOPPING') AND n.milestone='TOPPING') OR
-                       (d.stage_code='BASE_DONE' AND n.status='DONE' AND COALESCE(n.milestone,'') NOT IN ('START','TOPPING')))
-                    ORDER BY n.node_index,n.id LIMIT 1)) due) t
-                WHERE d.amount>0 AND t.due<=(SELECT today FROM cfg) GROUP BY p.id,p.name,p.customer_id
+                        ORDER BY d.due,d.id))[1] date_source,
+                    min(d.due) date,sum(d.amount)::bigint amount,'project-receivable' source_type,
+                    d.project_id source_id,d.project_customer_id customer_id,d.project_id
+                FROM project_debt_dates d
+                WHERE d.amount>0 AND d.due<=(SELECT today FROM cfg) GROUP BY d.project_id,d.project_name,d.project_customer_id
                 """);
             if (role.equals("owner")) {
                 add(m,"projectDueReview","待确认项目归属","元",false,
@@ -297,8 +291,10 @@ public class HomeMetricsService {
             SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=(SELECT org FROM cfg) AND t.kind='TRANSFER'
               AND ((c.kind='RECEIPT' AND t.receipt_id=c.source_id::bigint) OR (c.kind='PAYMENT' AND t.payment_id=c.source_id::bigint)))
         ),
-        debts AS (
-          SELECT s.stage stage_code,s.id::text id,s.id::text stage_id,c.name title,CASE s.stage WHEN 'SIGN_AFTER' THEN '签约后收款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款' WHEN 'tail' THEN '交付尾款' ELSE s.stage END subtitle,s.due_date date,
+        agreement_projects AS (SELECT company_id,id FROM projects),
+        """+ContractCashSql.ENGINEERING_AGREEMENTS+"""
+        , debts AS (
+          SELECT s.stage stage_code,s.id::text id,s.id::text stage_id,NULL::text agreement_term_id,c.name title,CASE s.stage WHEN 'SIGN_AFTER' THEN '签约后收款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款' WHEN 'tail' THEN '交付尾款' ELSE s.stage END subtitle,s.due_date date,
           CASE WHEN s.due_date IS NULL THEN 'UNDATED' ELSE 'FINANCE_REGISTERED' END date_source,
           GREATEST(0,s.amount_cents-COALESCE(collected.collected,0))::bigint amount,
           'receivable'::text source_type,s.contract_id::text source_id,c.id::text customer_id,
@@ -307,31 +303,21 @@ public class HomeMetricsService {
         """+UnifiedStageAccountPort.STAGE_NET+"""
           ) collected ON collected.stage_id=s.id AND collected.company_id=s.company_id JOIN customers c ON c.id=s.customer_id AND c.company_id=s.company_id
           UNION ALL
-          SELECT t.stage stage_code,t.id::text id,t.id::text stage_id,p.name title,
+          SELECT t.stage stage_code,t.id::text id,NULL::text stage_id,t.id::text agreement_term_id,p.name title,
                  ('工程约定收款 · '||COALESCE(t.stage,'未分类'))::text subtitle,NULL::date date,'UNDATED',
-                 GREATEST(0,t.amount_cents-COALESCE(collected.collected,0))::bigint amount,
+                 t.amount,
                  'project-receivable'::text source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
-          FROM projects p JOIN fr_eng_collection_term t ON t.company_id=p.company_id AND t.project_id=p.id
-          CROSS JOIN LATERAL (
-            SELECT COALESCE(sum(CASE WHEN x.receipt_id IS NULL THEN x.amount_cents ELSE
-                r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f
-                    WHERE f.company_id=r.company_id AND f.receipt_id=r.id AND f.date<=(SELECT today FROM cfg)),0)
-              END),0)::bigint collected
-            FROM fr_eng_collection x
-            LEFT JOIN receipts r ON r.id=x.receipt_id AND r.company_id=x.company_id AND r.status='已登记' AND r.received_date<=(SELECT today FROM cfg) AND NOT r.deleted
-            WHERE x.company_id=p.company_id AND x.project_id=p.id AND x.stage=t.stage AND x.occurred_at<=(SELECT today FROM cfg)
-          ) collected
-          WHERE (t.create_time AT TIME ZONE 'Asia/Shanghai')::date <= (SELECT today FROM cfg)
-            AND NOT EXISTS (
-              SELECT 1 FROM signed_history k WHERE k.company_id=p.company_id
-                AND (k.id=p.sale_contract_id OR (p.sale_contract_id IS NULL AND k.customer_id=p.customer_id))
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM fr_eng_collection x
-              JOIN fr_sale_stage_receipt a ON a.receipt_id=x.receipt_id AND a.company_id=x.company_id
-              JOIN sale_terms s ON s.id=a.stage_id AND s.company_id=a.company_id
-              WHERE x.project_id=p.id AND x.company_id=p.company_id AND x.occurred_at<=(SELECT today FROM cfg)
-            )
+          FROM projects p JOIN engineering_agreed_remaining t ON t.company_id=p.company_id AND t.project_id=p.id
+        ), project_debt_dates AS (
+          SELECT d.*,p.name project_name,p.customer_id::text project_customer_id,t.due
+          FROM projects p JOIN debts d ON d.project_id=p.id::text
+          CROSS JOIN LATERAL (SELECT COALESCE(d.date,(
+              SELECT CASE WHEN d.stage_code IN ('SIGN_AFTER','START','first') THEN n.start_date ELSE n.end_date END
+              FROM fr_eng_plan_node n WHERE n.company_id=p.company_id AND n.project_id=p.id AND
+                 (d.stage_code IN ('SIGN_AFTER','START','first') OR
+                 (d.stage_code IN ('CAP_DONE','TOPPING') AND n.milestone='TOPPING') OR
+                 (d.stage_code='BASE_DONE' AND n.status='DONE' AND COALESCE(n.milestone,'') NOT IN ('START','TOPPING')))
+              ORDER BY n.node_index,n.id LIMIT 1)) due) t
         ),
         obligations AS (
           SELECT q.id::text id,COALESCE(q.recipient,'待补收款方') title,COALESCE(q.stage,'待付款') subtitle,q.due_date date,
@@ -350,8 +336,40 @@ public class HomeMetricsService {
         return cte(p)+", rows AS ("+m.sql()+") ";
     }
     private Map<String,Object> summary(PostSnapshot p,String key,Metric m,String period) {
-        var sums=jdbc.queryForMap(query(p,m)+"SELECT count(*) total,COALESCE(sum(amount),0) cents,count(*) FILTER(WHERE date<(SELECT today FROM cfg)) overdue_count,COALESCE(sum(amount) FILTER(WHERE date<(SELECT today FROM cfg)),0) overdue_cents,min(date) first_date FROM rows",args(p,period));
-        var out=new LinkedHashMap<String,Object>();out.put("key",key);out.put("label",m.label());out.put("unit",m.unit());out.put("monthly",m.monthly());out.put("note",m.note());out.putAll(sums);out.put("centsExact",sums.get("cents").toString());out.put("overdueCentsExact",sums.get("overdue_cents").toString());return out;
+        // Count unverifiable original terms in precisely this scope. A milestone estimate does not
+        // become a financial due date, and a project with two affected stages has two terms to check.
+        String source = switch (key) {
+            case "receivable" -> "debts";
+            case "undatedReceipt" -> "debts WHERE date IS NULL";
+            case "projectDue" -> "project_debt_dates WHERE due<=(SELECT today FROM cfg)";
+            default -> null;
+        };
+        String coverage = source == null ? "" : """
+            , (SELECT count(DISTINCT (project_id,stage_code)) FILTER (WHERE amount IS NULL) FROM %s) review_terms
+            , EXISTS(SELECT 1 FROM (SELECT amount FROM %s) covered WHERE amount IS NOT NULL) verified_terms
+            """.formatted(source,source);
+        var sums=new LinkedHashMap<>(jdbc.queryForMap(query(p,m)+"""
+            SELECT count(*) total,COALESCE(sum(amount),0) cents,
+              count(*) FILTER(WHERE date<(SELECT today FROM cfg)) overdue_count,
+              COALESCE(sum(amount) FILTER(WHERE date<(SELECT today FROM cfg)),0) overdue_cents,min(date) first_date
+            """+coverage+" FROM rows",args(p,period)));
+        var out=new LinkedHashMap<String,Object>();
+        out.put("key",key);out.put("label",m.label());out.put("unit",m.unit());out.put("monthly",m.monthly());out.put("note",m.note());
+        boolean verified=Boolean.TRUE.equals(sums.remove("verified_terms"));
+        Number pending=(Number)sums.remove("review_terms");
+        if(pending!=null && pending.longValue()>0) {
+            // Old clients require cents or centsExact for a complete balance. Never put a subtotal there.
+            out.put("agreementReviewCount",pending);
+            out.put("hasVerifiedTerms",verified);
+            if(verified)out.put("verifiedCentsExact",sums.get("cents").toString());
+            out.put("total",sums.get("total"));
+            out.put("note",m.note()+" 仅列已核实小计，待核 "+pending+" 期不计金额。同一项目同一工程约定期次只计一次，请财务核对原收据。");
+        } else {
+            out.putAll(sums);
+            out.put("centsExact",sums.get("cents").toString());
+            out.put("overdueCentsExact",sums.get("overdue_cents").toString());
+        }
+        return out;
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> home(PostSnapshot post,String role,String period) {
@@ -390,7 +408,7 @@ public class HomeMetricsService {
         var out=summary(post,key,metric,period);out.put("period",period);out.put("page",page);out.put("pageSize",30);
         var args=new ArrayList<>(Arrays.asList(args(post,period)));args.add((page-1)*30);
         String routing = switch(key) {
-            case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source";
+            case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source,agreement_term_id";
             case "payable","soonPayable","undatedPayable","materialPayableReview","reimbursements" -> ",date_source";
             case "nextNodes","overdueNodes" -> ",milestone";
             default -> "";

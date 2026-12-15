@@ -852,6 +852,47 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry("remainingCents", 49000L));
     }
 
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void legacyTermUsesOnlyItsClaimAndReturnsReviewInsteadOfZeroOrAnActionableStage() {
+        long org=store.orgId(), legacy=IDS.incrementAndGet(), term=IDS.incrementAndGet(), receipt=IDS.incrementAndGet();
+        LocalDate day=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).minusDays(2);
+        jdbc.update("""
+                INSERT INTO fr_eng_project(id,company_id,customer_name,name,status,manager_user_id,
+                    assigned_engineer_user_id,source_type,revision,author_user_id,create_time,update_time)
+                VALUES (?,?,'合成客户','历史约定','PENDING_START',?,?,'HANDOVER',1,?,now(),now())
+                """,legacy,org,engineer.userId(),engineer.userId(),engineer.userId());
+        jdbc.update("INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents) VALUES(?,?,?,'START',100000)",term,org,legacy);
+        jdbc.update("""
+                INSERT INTO fr_fin_receipt(id,company_id,source_type,source_ref,name,amount_cents,status,received_date,registrar_user_id,method)
+                VALUES(?,?,'business',?,'合成收据',70000,'已登记',?,?,'cash')
+                """,receipt,org,"legacy:"+receipt,day,finance.userId());
+        jdbc.update("""
+                INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,transaction_no,occurred_at,
+                  file_asset_id,receipt_id,purpose,registrar_user_id) VALUES(?,?,?,'START',50000,?,?,9002,?,'工程预收款',?)
+                """,IDS.incrementAndGet(),org,legacy,txn(),day,receipt,finance.userId());
+        jdbc.update("""
+                INSERT INTO fr_fin_refund(id,receipt_id,company_id,amount_cents,status,reason,operator_user_id,refund_direction,date)
+                VALUES(?,?,?,10000,'已核实','合成退回',?,'client',?)
+                """,IDS.incrementAndGet(),receipt,org,finance.userId(),day.plusDays(1));
+        for(var reader:java.util.List.of(engineer,finance,fixture.post(org,"boss",null))) {
+            var rows=as(reader,()->collectionService.summary(reader,legacy));
+            assertThat(rows).singleElement().satisfies(row->assertThat(row)
+                .containsEntry("agreementTermId",Long.toString(term)).containsEntry("engineeringAgreement",true)
+                .containsEntry("confirmedCents",40000L).containsEntry("remainingCents",60000L)
+                .doesNotContainKeys("stageId","engineeringAgreementNeedsReview"));
+        }
+        // Presentation was previously using all 700 - 100. Do not silently rewrite delivery behavior.
+        jdbc.update("UPDATE fr_eng_collection_term SET amount_cents=60000 WHERE id=?",term);
+        assertThat(as(engineer,()->collectionService.summary(engineer,legacy)).get(0))
+                .containsEntry("remainingCents",20000L).containsEntry("legacyDeliveryPending",false);
+        jdbc.update("UPDATE fr_fin_receipt SET deleted=true WHERE id=?",receipt);
+        assertThat(as(engineer,()->collectionService.summary(engineer,legacy)).get(0))
+                .containsEntry("engineeringAgreementNeedsReview",true)
+                .doesNotContainKeys("stageId","expectedCents","confirmedCents","remainingCents");
+    }
+
     @Test
     @org.springframework.transaction.annotation.Transactional
     void voidingASignedContractDoesNotRestoreItsLegacyProjectExpectations() {

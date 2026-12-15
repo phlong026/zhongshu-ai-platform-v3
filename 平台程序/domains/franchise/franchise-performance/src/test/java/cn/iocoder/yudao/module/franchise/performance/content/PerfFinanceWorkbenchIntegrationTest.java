@@ -658,6 +658,70 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       .writeValueAsString(Map.of("backendSha",System.getProperty("ledger.fixture.backendSha","working-tree"),"role","boss","http",exchanges)));
  }
 
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void originalAgreementBalancesUseVerifiedSubtotalsAndDistinctScopedReviewTerms() {
+  createHomeTables();
+  var store=fixture.store();
+  long org=store.orgId();
+  var boss=fixture.post(org,"boss",null);
+  var accountant=fixture.post(org,"finance",null);
+  var engineer=fixture.post(org,"engineer",store.engineeringTeam());
+  var home=new HomeMetricsService(jdbc);
+  jdbc.execute("ALTER TABLE fr_eng_project ADD manager_user_id bigint, ADD assigned_engineer_user_id bigint");
+  jdbc.update("""
+      INSERT INTO fr_eng_project(id,company_id,customer_id,name,manager_user_id) VALUES
+      (101,?,1001,'甲',?),(102,?,1002,'乙',?),(103,?,1003,'他司',?)
+      """,org,engineer.userId(),org,engineer.userId()+1,org+1,engineer.userId());
+  jdbc.update("""
+      INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents,create_time)
+      VALUES (31,?,101,'START',100000,'2026-11-01'),(32,?,102,'START',20000,'2026-11-01'),
+             (33,?,102,'TOPPING',25000,'2026-11-01'),(34,?,103,'START',45000,'2026-11-01')
+      """,org,org,org,org+1);
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,customer_id,project_id,amount_cents,status,received_date)
+      VALUES (41,?,1001,101,70000,'已登记','2026-11-10'),(42,?,1002,102,8000,'已登记','2026-11-10')
+      """,org,org);
+  jdbc.update("""
+      INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at)
+      VALUES(?,101,'START',50000,41,'2026-11-10'),(?,102,'START',8000,42,'2026-11-10'),
+            (?,102,'TOPPING',8000,42,'2026-11-11'),(?,102,'TOPPING',1000,999,'2026-11-12')
+      """,org,org,org,org);
+  jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES(51,?,41,10000,'已核实','2026-11-12','client')",org);
+  jdbc.update("""
+      INSERT INTO fr_eng_plan_node(id,company_id,project_id,milestone,node_index,start_date)
+      VALUES (1,?,101,'START',1,'2026-11-01'),(2,?,102,'START',1,'2026-11-01')
+      """,org,org);
+  for(String role:List.of("owner","finance")) {
+   var actor="owner".equals(role)?boss:accountant;
+   for(String key:List.of("receivable","undatedReceipt")) {
+    var result=home.detail(actor,role,"2026-11",key,1);
+    assertThat(result).containsEntry("total",1L).containsEntry("verifiedCentsExact","60000")
+        .containsEntry("hasVerifiedTerms",true).containsEntry("agreementReviewCount",2L).doesNotContainKeys("cents","centsExact");
+    assertThat((List<Map<String,Object>>)result.get("rows")).singleElement().satisfies(row->assertThat(row)
+        .containsEntry("project_id","101").containsEntry("stage_id",null)
+        .containsEntry("agreement_term_id","31").containsEntry("amount",60000L));
+   }
+   assertThat(home.detail(actor,role,"2026-11","dueReceipt",1)).containsEntry("centsExact","0")
+       .containsEntry("overdueCentsExact","0").doesNotContainKey("agreementReviewCount");
+  }
+  var due=home.detail(boss,"owner","2026-11","projectDue",1);
+  assertThat(due).containsEntry("total",1L)
+      .containsEntry("verifiedCentsExact","60000").containsEntry("agreementReviewCount",1L);
+  assertThat((List<Map<String,Object>>)due.get("rows")).singleElement().satisfies(row->assertThat(row)
+      .containsEntry("stage_id",null).containsEntry("stage_code","START").containsEntry("agreement_term_id","31"));
+  assertThat(home.detail(engineer,"engineering","2026-11","projectDue",1))
+      .containsEntry("centsExact","60000").doesNotContainKey("agreementReviewCount");
+  jdbc.update("UPDATE fr_eng_collection_term SET amount_cents=40000 WHERE id=31");
+  assertThat(home.detail(boss,"owner","2026-11","receivable",1)).containsEntry("verifiedCentsExact","0")
+      .containsEntry("total",0L).containsEntry("hasVerifiedTerms",true).containsEntry("agreementReviewCount",2L);
+  jdbc.update("UPDATE fr_fin_receipt SET project_id=102 WHERE id=41");
+  assertThat(home.detail(boss,"owner","2026-11","receivable",1)).containsEntry("hasVerifiedTerms",false)
+      .containsEntry("agreementReviewCount",3L).doesNotContainKeys("cents","centsExact","verifiedCentsExact");
+  assertThat(home.detail(engineer,"engineering","2026-11","projectDue",1))
+      .containsEntry("agreementReviewCount",1L).doesNotContainKeys("cents","centsExact","verifiedCentsExact");
+ }
+
  @Test @org.springframework.transaction.annotation.Transactional
  void ownerReceivableIncludesLegacyEngineeringTermsAndSwitchesToSignedContractWithoutDoubleCounting() {
   createHomeTables();
@@ -704,7 +768,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(rows).hasSize(2);
   assertThat(rows).anySatisfy(row -> assertThat(row)
       .containsEntry("source_type","project-receivable").containsEntry("stage_code","START")
-      .containsEntry("stage_id","31").containsEntry("project_id","101"));
+      .containsEntry("stage_id",null).containsEntry("agreement_term_id","31").containsEntry("project_id","101"));
   assertThat(rows).anySatisfy(row -> assertThat(row)
       .containsEntry("source_type","receivable").containsEntry("stage_id","301")
       .containsEntry("project_id","102"));
@@ -1226,6 +1290,8 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TEMP TABLE fr_customer(id bigint,company_id bigint,name text,summary text,create_time timestamptz)");
   jdbc.execute("ALTER TABLE fr_eng_project ADD name text");
   jdbc.execute("ALTER TABLE fr_eng_collection_term ADD id bigint");
+  jdbc.execute("ALTER TABLE fr_fin_receipt ADD book_id bigint");
+  jdbc.execute("CREATE TEMP TABLE fr_fin_book(id bigint,company_id bigint,project_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_plan_node(id bigint,company_id bigint,project_id bigint,milestone text,status text,node_index int,start_date date,end_date date,baseline_end_date date)");
   jdbc.execute("ALTER TABLE fr_sale_stage_receipt ADD amount_cents bigint");
   jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD customer_id bigint, ADD stage text");

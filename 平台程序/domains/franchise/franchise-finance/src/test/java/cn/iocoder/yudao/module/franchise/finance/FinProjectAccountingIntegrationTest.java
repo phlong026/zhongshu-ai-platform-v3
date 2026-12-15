@@ -168,7 +168,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.execute("ALTER TABLE fr_eng_collection ADD COLUMN IF NOT EXISTS id bigint, ADD COLUMN IF NOT EXISTS stage text, ADD COLUMN IF NOT EXISTS amount_cents bigint");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection_term(company_id bigint,project_id bigint,stage text)");
         jdbc.execute("ALTER TABLE fr_eng_collection ADD COLUMN IF NOT EXISTS occurred_at date");
-        jdbc.execute("ALTER TABLE fr_eng_collection_term ADD COLUMN IF NOT EXISTS amount_cents bigint, ADD COLUMN IF NOT EXISTS create_time timestamptz DEFAULT now()");
+        jdbc.execute("ALTER TABLE fr_eng_collection_term ADD COLUMN IF NOT EXISTS id bigint, ADD COLUMN IF NOT EXISTS amount_cents bigint, ADD COLUMN IF NOT EXISTS create_time timestamptz DEFAULT now()");
         jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS customer_id bigint");
         jdbc.execute("ALTER TABLE fr_sale_stage_receipt ADD COLUMN IF NOT EXISTS amount_cents bigint");
         FinExpenseSourceFixture.install(jdbc);
@@ -857,6 +857,28 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 receipt,secondRefund,"第二笔退回",LocalDate.now(),null,null,null));
         assertThat(accounting.get(finance,project)).containsEntry("contractNetReceiptsCents",expectedNet)
                 .containsEntry("engineeringAgreedReceivableCents",expectedRemaining).doesNotContainKey("engineeringAgreementNeedsReview");
+    }
+
+
+    @Test void onlyATraceableUniqueVoidedReceiptIsKnownZeroAndOtherCollectionsStillCount() {
+        long org=finance.orgId();
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?",project);
+        jdbc.update("INSERT INTO fr_eng_collection_term(company_id,project_id,stage,amount_cents) VALUES(?,?,'START',100000)",org,project);
+        long receipt=workbench.register(finance,"f07-revoked",entry("project:"+project,"receipt",50000,"COMPANY"));
+        jdbc.update("""
+            INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,occurred_at,receipt_id)
+            VALUES(?,?,?,'START',50000,?,?),(?,?,?,'START',15000,?,NULL)
+            """,IdWorker.getId(),org,project,LocalDate.now(),receipt,IdWorker.getId(),org,project,LocalDate.now());
+        jdbc.update("UPDATE fr_fin_receipt SET status='已撤销' WHERE id=?",receipt);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreedReceivableCents","85000")
+                .doesNotContainKey("engineeringAgreementNeedsReview");
+        jdbc.update("UPDATE fr_eng_collection SET receipt_id=? WHERE company_id=? AND project_id=? AND receipt_id IS NULL",receipt,org,project);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreementNeedsReview",true)
+                .doesNotContainKey("engineeringAgreedReceivableCents");
+        jdbc.update("UPDATE fr_eng_collection SET receipt_id=NULL WHERE company_id=? AND project_id=? AND amount_cents=15000",org,project);
+        jdbc.update("UPDATE fr_fin_receipt SET deleted=true WHERE id=?",receipt);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreementNeedsReview",true)
+                .doesNotContainKey("engineeringAgreedReceivableCents");
     }
 
     @Test void sharedOrUnresolvedEngineeringReceiptsRequireReviewOfTheWholeAgreement() {

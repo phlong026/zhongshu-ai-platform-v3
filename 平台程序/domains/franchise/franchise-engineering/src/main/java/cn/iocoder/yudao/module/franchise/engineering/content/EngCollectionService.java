@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.engineering.content;
 
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.module.franchise.api.BusinessReceiptPort;
+import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngClosureDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionMapper;
@@ -114,29 +115,47 @@ public class EngCollectionService {
         var currentStages = balances == null || balances.isEmpty() ? List.of(FrEngCollectionTermDO.STAGE_SIGN_AFTER,
                 FrEngCollectionTermDO.STAGE_BASE_DONE, FrEngCollectionTermDO.STAGE_CAP_DONE)
                 : balances.stream().map(cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance::stage).toList();
-        var legacyCollected = unifiedContractId == null && full
-                ? legacyCollectionNet(post.orgId(), projectId) : Map.<String,Long>of();
+        var legacy = unifiedContractId == null && full
+                ? legacyTerms(post.orgId(), projectId) : Map.<String,LegacyTerm>of();
+        if (unifiedContractId == null && full && terms.stream().anyMatch(t -> t.getAmountCents() > 0)) {
+            // Use each actual term once, including pre-migration START/TOPPING. A superseded
+            // agreement must not fall back to a fully unpaid placeholder.
+            currentStages = new ArrayList<>(legacy.keySet());
+        }
         for (String stageCode : currentStages) {
             String stage = unifiedContractId == null ? legacyTermStage(terms, stageCode) : stageCode;
             var current = balances == null ? null : balances.stream().filter(b -> stage.equals(b.stage())).findFirst().orElse(null);
-            long expected = current != null ? current.expectedCents() : terms.stream().filter(t -> stage.equals(t.getStage()))
-                    .mapToLong(FrEngCollectionTermDO::getAmountCents).findFirst().orElse(0L);
+            LegacyTerm agreement = legacy.get(stage);
+            boolean review = agreement != null && agreement.needsReview();
+            long expected = current != null ? current.expectedCents() : agreement != null ? agreement.expected()
+                    : terms.stream().filter(t -> stage.equals(t.getStage())).mapToLong(FrEngCollectionTermDO::getAmountCents).findFirst().orElse(0L);
             long confirmed = current != null ? current.collectedCents() : unifiedContractId != null
                     ? unifiedStages.stageCollectedCents(post, unifiedContractId, stage)
-                    : legacyCollected.getOrDefault(stage, 0L);
+                    : agreement != null ? agreement.confirmed() : 0L;
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("stage", stage);
             if (full) {
-                row.put("expectedCents", expected);
-                row.put("confirmedCents", confirmed);
-                row.put("remainingCents", Math.max(0, expected - confirmed));
+                if (agreement != null) {
+                    row.put("engineeringAgreement", true);
+                    row.put("agreementTermId", agreement.termId());
+                    row.put("legacyDeliveryPending", agreement.deliveryPending());
+                }
+                if (review) {
+                    // Do not let older clients infer settlement from a positive expected amount with no balance.
+                    row.put("engineeringAgreementNeedsReview", true);
+                    row.put("agreementExpectedCents", expected);
+                } else {
+                    row.put("expectedCents", expected);
+                    row.put("confirmedCents", confirmed);
+                    row.put("remainingCents", Math.max(0, expected - confirmed));
+                }
             }
             var balance=current!=null?current:new cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance(stage,expected,confirmed);
             if(current!=null) {
                 row.put("stageId",current.stageId());row.put("label",current.label());
                 row.put("trigger",current.trigger());row.put("nodeIndex",current.nodeIndex());row.put("planVersion",current.planVersion());
                 row.put("afterDelivery", current.afterDelivery());
-            } else row.put("label",stageLabel(stage));
+            } else row.put("label",stageLabel(stage) + (review ? " · 原收据待核" : ""));
             row.put("due",EngPaymentDates.due(balance,nodes));
             row.put("waitingForWork",EngPaymentDates.waitingForWork(balance,nodes));
             row.put("purpose",purposeOf(stage));
@@ -180,25 +199,40 @@ public class EngCollectionService {
                 && terms.stream().anyMatch(t -> alias.equals(t.getStage())) ? alias : stage;
     }
 
-    private Map<String, Long> legacyCollectionNet(long companyId, long projectId) {
-        LocalDate cutoff = LocalDate.now(COLLECTION_BUSINESS_ZONE);
-        return jdbcTemplate.query("""
-                SELECT x.stage, COALESCE(sum(
-                    CASE WHEN x.receipt_id IS NULL THEN x.amount_cents
-                         ELSE r.amount_cents - COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f
-                                WHERE f.company_id=r.company_id AND f.receipt_id=r.id AND f.status='已核实'
-                                  AND f.replaced_by_id IS NULL AND NOT f.deleted AND f.date<=?),0)
-                    END),0)::bigint AS amount
-                FROM fr_eng_collection x
-                LEFT JOIN fr_fin_receipt r ON r.company_id=x.company_id AND r.id=x.receipt_id
-                  AND r.status='已登记' AND NOT r.deleted AND r.received_date<=?
-                WHERE x.company_id=? AND x.project_id=? AND x.occurred_at<=?
-                GROUP BY x.stage
-                """, rs -> {
-            Map<String, Long> values = new LinkedHashMap<>();
-            while (rs.next()) values.put(rs.getString("stage"), rs.getLong("amount"));
+    private record LegacyTerm(String termId, long expected, long confirmed, boolean needsReview, boolean deliveryPending) {}
+
+    private Map<String, LegacyTerm> legacyTerms(long companyId, long projectId) {
+        String sql = """
+                WITH cfg AS (SELECT ?::bigint org,?::date today),
+                agreement_projects AS (SELECT org company_id,?::bigint id FROM cfg),
+                """ + ContractCashSql.ATTRIBUTION + ", " + ContractCashSql.ENGINEERING_AGREEMENTS + """
+                -- Preserve the existing client's whole-receipt delivery pre-check as a boolean only.
+                -- This is neither the reconciled balance nor authorization to deliver.
+                , delivery_hint AS (
+                  SELECT x.stage,COALESCE(sum(CASE WHEN x.receipt_id IS NULL THEN x.amount_cents
+                    ELSE r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f
+                      WHERE f.company_id=r.company_id AND f.receipt_id=r.id AND f.status='已核实'
+                        AND f.replaced_by_id IS NULL AND NOT f.deleted AND f.date<=d.today),0)
+                    END),0) AS collected
+                  FROM fr_eng_collection x JOIN agreement_projects p ON x.company_id=p.company_id AND x.project_id=p.id
+                  CROSS JOIN cfg d
+                  LEFT JOIN fr_fin_receipt r ON r.company_id=x.company_id AND r.id=x.receipt_id
+                    AND r.status='已登记' AND NOT r.deleted AND r.received_date<=d.today
+                  WHERE x.occurred_at<=d.today GROUP BY x.stage
+                )
+                SELECT t.id::text,t.stage,t.expected_cents,t.confirmed_cents,t.needs_review,
+                       t.expected_cents>COALESCE(h.collected,0) delivery_pending
+                FROM engineering_agreed_remaining t LEFT JOIN delivery_hint h ON h.stage=t.stage
+                ORDER BY CASE t.stage WHEN 'START' THEN 1 WHEN 'SIGN_AFTER' THEN 1 WHEN 'BASE_DONE' THEN 2 ELSE 3 END,t.id
+                """;
+        return jdbcTemplate.query(sql, rs -> {
+            Map<String, LegacyTerm> values = new LinkedHashMap<>();
+            while (rs.next()) {
+                values.put(rs.getString("stage"), new LegacyTerm(rs.getString("id"), rs.getLong("expected_cents"),
+                        rs.getLong("confirmed_cents"), rs.getBoolean("needs_review"), rs.getBoolean("delivery_pending")));
+            }
             return values;
-        }, cutoff, cutoff, companyId, projectId, cutoff);
+        }, companyId, LocalDate.now(COLLECTION_BUSINESS_ZONE), projectId);
     }
 
     public List<Map<String,Object>> declarations(PostSnapshot post,long projectId) {
