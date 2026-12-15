@@ -2319,6 +2319,209 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void correctingOriginalDeliveryReconcilesOnlyTheMissingQuantityWithoutRepricing() {
+        var today = EngProgress.today();
+        markProjectStarted(today.minusDays(1));
+        as(ledgerFinance, () -> materialsService.terms(ledgerFinance, supplyId,
+                new EngMaterialService.TermsCommand("钢材供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "原采购合同"), idem()));
+        var payable = summaryLine(ledgerFinance).get("payableId");
+        assertThat(payable).isNotNull();
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, new EngMaterialService.ArrivalCommand(
+                null, BigDecimal.TEN, new BigDecimal("7"), "OK", "E02-" + supplyId, proof, today, "到货", null), idem()));
+        long original = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RECEIPT'",
+                Long.class, supplyId);
+        long pending = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE parent_receipt_id=?",
+                Long.class, original);
+
+        var nine = new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("9"), "复核实到九吨");
+        String key = idem();
+        as(engineer, () -> materialsService.arrivalCorrection(engineer, original, nine, key));
+        as(engineer, () -> materialsService.arrivalCorrection(engineer, original, nine, key));
+        var partial = summaryLine();
+        assertThat((BigDecimal) partial.get("remaining")).isEqualByComparingTo("1");
+        assertThat((List<Map<String, Object>>) partial.get("pendingReships")).singleElement().satisfies(row -> {
+            assertThat(row).containsEntry("id", String.valueOf(pending)).containsEntry("parentReceiptId", String.valueOf(original));
+            assertThat((BigDecimal) row.get("expectedQuantity")).isEqualByComparingTo("1");
+        });
+        assertThat(as(engineer, () -> planService.materialBlockers(engineer, projectId, nodeId))).singleElement().satisfies(gap -> {
+            assertThat(gap).containsEntry("qualityPending", false);
+            assertThat((BigDecimal) gap.get("shortfallQuantity")).isEqualByComparingTo("1");
+        });
+
+        var ten = new EngMaterialService.ArrivalCorrectionCommand(BigDecimal.TEN, "原批实到齐全");
+        String fullKey = idem();
+        var updated = as(engineer, () -> materialsService.arrivalCorrection(engineer, original, ten, fullKey));
+        as(engineer, () -> materialsService.arrivalCorrection(engineer, original, ten, fullKey));
+        assertThat((List<?>) updated.get("receipts")).hasSize(1);
+        var full = summaryLine(ledgerFinance);
+        assertThat(full).containsEntry("payableId", payable).containsEntry("totalCents", 10000L)
+                .containsEntry("paidCents", 0L).containsEntry("termsReviewPending", false)
+                .containsEntry("qualityPending", false).containsEntry("materialState", "received");
+        assertThat((List<?>) full.get("pendingReships")).isEmpty();
+        assertThat((BigDecimal) full.get("remaining")).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("SELECT jsonb_array_length(corrections) FROM fr_eng_supply_receipt WHERE id=?",
+                Integer.class, original)).isEqualTo(2);
+        assertThat(jdbc.queryForList("SELECT total_cents FROM fr_fin_payable WHERE project_id=?", Long.class, projectId))
+                .containsExactly(10000L);
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                new EngMaterialService.ArrivalCommand(pending, null, BigDecimal.ONE, "OK", "closed-" + supplyId,
+                        proof, today, null, null), idem()))).isInstanceOf(ServiceException.class).hasMessageContaining("补发记录");
+        assertThat(as(engineer, () -> planService.materialBlockers(engineer, projectId, null))).isEmpty();
+        as(engineer, () -> planService.completeNode(engineer, projectId, nodeId,
+                new EngPlanService.NodeRecordCommand(today, "施工完成", proof, true), idem()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_plan_node WHERE id=?", String.class, nodeId)).isEqualTo("DONE");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void correctedDeliveryKeepsAnActualRejectedReshipBlockedUntilQualityIsResolved() {
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, new EngMaterialService.ArrivalCommand(
+                null, BigDecimal.TEN, new BigDecimal("7"), "OK", "E02-Q-" + supplyId, proof, null, null, null), idem()));
+        var first = ((List<Map<String, Object>>) summaryLine().get("pendingReships")).get(0);
+        long original = Long.parseLong((String) first.get("parentReceiptId"));
+        long reship = Long.parseLong((String) first.get("id"));
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, new EngMaterialService.ArrivalCommand(
+                reship, null, BigDecimal.ONE, "REJECTED", "E02-R-" + supplyId, proof, null, "补发质量不合格", null), idem()));
+        as(engineer, () -> materialsService.arrivalCorrection(engineer, original,
+                new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("9"), "原批实到九吨"), idem()));
+        var line = summaryLine();
+        assertThat((List<?>) line.get("pendingReships")).isEmpty();
+        assertThat((List<?>) line.get("receipts")).hasSize(2);
+        assertThat(line).containsEntry("qualityPending", true);
+        assertThat(as(engineer, () -> planService.materialBlockers(engineer, projectId, nodeId))).singleElement().satisfies(gap -> {
+            assertThat(gap).containsEntry("qualityPending", true);
+            assertThat((BigDecimal) gap.get("shortfallQuantity")).isEqualByComparingTo("1");
+        });
+        as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                qualityCommand(reship, "原补发批次已更换", proof), idem()));
+        assertThat(as(engineer, () -> planService.materialBlockers(engineer, projectId, nodeId))).isEmpty();
+        assertThat(summaryLine()).containsEntry("qualityPending", false);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void legacyCorrectedReshipsProjectTheirOwnBatchWithoutRewritingOtherBatches() {
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        for (String batch : List.of("A", "B")) {
+            as(engineer, () -> materialsService.arrival(engineer, supplyId, new EngMaterialService.ArrivalCommand(
+                    null, new BigDecimal("5"), new BigDecimal("3"), "OK", batch + supplyId, proof, null, null, null), idem()));
+        }
+        long original = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE transaction_no=?",
+                Long.class, "A" + supplyId);
+        long pending = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE parent_receipt_id=?",
+                Long.class, original);
+        // Legacy correction overwrote both quantities and left the original two-tonne placeholder in place.
+        jdbc.update("""
+                UPDATE fr_eng_supply_receipt SET actual_quantity=4, expected_quantity=4,
+                    corrections='[{"from":"3","to":"4","reason":"旧版更正"}]'::jsonb WHERE id=?
+                """, original);
+        var before = (List<Map<String, Object>>) summaryLine().get("pendingReships");
+        assertThat(before).hasSize(2).anySatisfy(row -> {
+            assertThat(row).containsEntry("id", String.valueOf(pending));
+            assertThat((BigDecimal) row.get("expectedQuantity")).isEqualByComparingTo("1");
+        });
+        as(engineer, () -> materialsService.arrivalCorrection(engineer, original,
+                new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("5"), "仅更正 A 批"), idem()));
+        var after = (List<Map<String, Object>>) summaryLine().get("pendingReships");
+        assertThat(after).singleElement().satisfies(row -> {
+            assertThat(row.get("id")).isNotEqualTo(String.valueOf(pending));
+            assertThat((BigDecimal) row.get("expectedQuantity")).isEqualByComparingTo("2");
+        });
+        assertThat(jdbc.queryForObject("SELECT expected_quantity FROM fr_eng_supply_receipt WHERE id=?",
+                BigDecimal.class, pending)).isEqualByComparingTo("0");
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                new EngMaterialService.ArrivalCommand(pending, null, BigDecimal.ONE, "OK", "old-" + supplyId,
+                        proof, null, null, null), idem()))).isInstanceOf(ServiceException.class).hasMessageContaining("补发记录");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void legacyCorrectedOriginalAndReshipRecoverThePromisedTotalTogether() {
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, new EngMaterialService.ArrivalCommand(
+                null, BigDecimal.TEN, new BigDecimal("7"), "OK", "E02-D-" + supplyId, proof, null, null, null), idem()));
+        var first = ((List<Map<String, Object>>) summaryLine().get("pendingReships")).get(0);
+        long original = Long.parseLong((String) first.get("parentReceiptId"));
+        long reship = Long.parseLong((String) first.get("id"));
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, new EngMaterialService.ArrivalCommand(
+                reship, null, BigDecimal.ONE, "OK", "E02-T-" + supplyId, proof, null, "部分补发", null), idem()));
+        jdbc.update("""
+                UPDATE fr_eng_supply_receipt SET actual_quantity=7.5, expected_quantity=7.5,
+                    corrections='[{"from":"7","to":"7.5","reason":"旧版原单更正"}]'::jsonb WHERE id=?
+                """, original);
+        jdbc.update("""
+                UPDATE fr_eng_supply_receipt SET actual_quantity=2, expected_quantity=2,
+                    corrections='[{"from":"1","to":"2","reason":"旧版补发更正"}]'::jsonb WHERE id=?
+                """, reship);
+        var before = (List<Map<String, Object>>) summaryLine().get("pendingReships");
+        assertThat(before).singleElement().satisfies(row ->
+                assertThat((BigDecimal) row.get("expectedQuantity")).isEqualByComparingTo("0.5"));
+        as(engineer, () -> materialsService.arrivalCorrection(engineer, reship,
+                new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("2.5"), "补发已齐"), idem()));
+        assertThat((List<?>) summaryLine().get("pendingReships")).isEmpty();
+        assertThat(as(engineer, () -> planService.materialBlockers(engineer, projectId, nodeId))).isEmpty();
+        as(engineer, () -> materialsService.arrivalCorrection(engineer, original,
+                new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("7.25"), "原单复核"), idem()));
+        assertThat((List<Map<String, Object>>) summaryLine().get("pendingReships")).singleElement().satisfies(row ->
+                assertThat((BigDecimal) row.get("expectedQuantity")).isEqualByComparingTo("0.25"));
+    }
+
+    private long correctedOverdelivery(boolean legacyEvent) {
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        var cmd = new EngMaterialService.ArrivalCommand(null, new BigDecimal("5"), new BigDecimal("3"), "OK",
+                "E02-O-" + supplyId, proof, EngProgress.today(), null, null);
+        String key = idem();
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, cmd, key));
+        if (legacyEvent) useLegacyArrival(key, cmd);
+        long original = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RECEIPT'",
+                Long.class, supplyId);
+        long reship = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE parent_receipt_id=?",
+                Long.class, original);
+        // 单批欠 2、实补 3，原计划共 10，历史入口允许 6 ≤ 10。
+        as(engineer, () -> materialsService.arrival(engineer, supplyId, new EngMaterialService.ArrivalCommand(
+                reship, null, new BigDecimal("3"), "OK", "E02-X-" + supplyId, proof, null, null, null), idem()));
+        jdbc.update("""
+                UPDATE fr_eng_supply_receipt SET actual_quantity=3.5, expected_quantity=3.5,
+                    corrections='[{"from":"3","to":"3.5","reason":"旧原单"}]'::jsonb WHERE id=?
+                """, original);
+        jdbc.update("""
+                UPDATE fr_eng_supply_receipt SET actual_quantity=2.25, expected_quantity=2.25,
+                    corrections='[{"from":"3","to":"2.25","reason":"旧补发"}]'::jsonb WHERE id=?
+                """, reship);
+        return original;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void fullyCorrectedOverdeliveryUsesOriginalEventNotTheSumOfInitialDeliveries() {
+        long original = correctedOverdelivery(false);
+        assertThat(summaryLine()).containsEntry("reshipReviewRequired", false);
+        as(engineer, () -> materialsService.arrivalCorrection(engineer, original,
+                new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("3"), "总实到仍超过原批次应到"), idem()));
+        assertThat((List<?>) summaryLine().get("pendingReships")).isEmpty();
+        as(engineer, () -> materialsService.arrivalCorrection(engineer, original,
+                new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("2.5"), "原批欠四分之一吨"), idem()));
+        assertThat((List<Map<String, Object>>) summaryLine().get("pendingReships")).singleElement().satisfies(row ->
+                assertThat((BigDecimal) row.get("expectedQuantity")).isEqualByComparingTo("0.25"));
+    }
+
+    @Test
+    void fullyCorrectedOverdeliveryWithoutOriginalEvidenceRequiresReviewWithoutCreatingReship() {
+        long original = correctedOverdelivery(true);
+        assertThat(summaryLine()).containsEntry("reshipReviewRequired", true);
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrivalCorrection(engineer, original,
+                new EngMaterialService.ArrivalCorrectionCommand(new BigDecimal("3"), "不能按旧实收倒推应到"), idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("核对原到货单");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_supply_receipt WHERE supply_id=?",
+                Long.class, supplyId)).isEqualTo(2L);
+        assertThat(jdbc.queryForObject("SELECT actual_quantity FROM fr_eng_supply_receipt WHERE id=?",
+                BigDecimal.class, original)).isEqualByComparingTo("3.5");
+    }
+
+    @Test
     void arrivalCorrectionAcceptsExactPlanAndReplaysWithoutAnotherCorrection() {
         jdbc.update("UPDATE fr_eng_material SET quantity = 100 WHERE id = ?", materialId);
         jdbc.update("UPDATE fr_eng_supply SET quantity = 100 WHERE id = ?", supplyId);

@@ -104,7 +104,9 @@ public class FinRefundService {
         if (receipt.getReceivedDate() != null && cmd.date().isBefore(receipt.getReceivedDate())) {
             throw exception(REFUND_BEFORE_SOURCE);
         }
-        if (FinFundMovementService.isMovementSource(receipt.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
+        if (FinFundMovementService.isMovementSource(receipt.getSourceRef()) || FinReceiptService.isEmployeeRecovery(receipt.getSourceRef())) {
+            throw exception(FIN_SOURCE_FORBIDDEN);
+        }
         long balance = receiptService.refundableBalance(receipt);
         if (cmd.amountCents() > balance) {
             throw exception(REFUND_EXCEED_BALANCE);

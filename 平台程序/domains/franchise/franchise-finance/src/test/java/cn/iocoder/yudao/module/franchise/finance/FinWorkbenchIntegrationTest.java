@@ -1130,6 +1130,117 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   throw new AssertionError("并发业务未进入数据库锁等待");
  }
 
+ @Resource FinReceiptService receiptService;
+ private record RecoveredAdvance(long bill,long supplierRefund,long receipt) {}
+ private RecoveredAdvance recoveredAdvance() {
+  var day=LocalDate.now();
+  long advance=workbench.register(post,"net-advance",new FinWorkbenchService.EntryCommand(
+      "company","expense","代垫交通","差旅",240000,day,"车队","员工账户",null,null,"EMPLOYEE",post.userId(),"经办人"));
+  long bill=Long.parseLong(reimbursementId(advance));
+  payments.register(post,"net-reimburse",new FinPaymentService.PaymentCommand(bill,240000,day,null,null));
+  long supplierRefund=refunds.registerExpense(post,"net-rebate",new FinRefundService.ExpenseRefundCommand(
+      advance,50000,"供应商退给员工",day,null,null,null,"EMPLOYEE"));
+  var cmd=new FinWorkbenchService.Recovery(50000,day,"公司账户","net-original-"+bill,null);
+  long receipt=workbench.recoverEmployee(post,bill,"net-recovery",cmd);
+  assertThat(workbench.recoverEmployee(post,bill,"net-recovery",cmd)).isEqualTo(receipt);
+  return new RecoveredAdvance(bill,supplierRefund,receipt);
+ }
+ private long legacyRecoveryRefund(long receipt) {
+  // Before the guard, a recovery could be refunded via the ordinary customer route.
+  long id=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
+  jdbc.update("""
+      INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,reason,operator_user_id,date,refund_direction)
+      VALUES(?,?,?,10000,'已核实','历史退回',?,?,'client')
+      """,id,post.orgId(),receipt,post.userId(),LocalDate.now());
+  return id;
+ }
+ @Test void upgradingExistingRecoveryRefundRefreshesOnlyDerivedStateWithoutWaitingForAnotherEntry() throws Exception {
+  String oldSql=new org.springframework.core.io.ClassPathResource(
+      "db/migration/franchise/V20261118.992__payable_settlement_status.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+  String upgrade=new org.springframework.core.io.ClassPathResource(
+      "db/migration/franchise/V20261215.1713__employee_recovery_net.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+  // PostgreSQL transactional DDL isolates the legacy trigger fixture even if an assertion fails.
+  new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+   jdbc.execute(oldSql);
+   var fixture=recoveredAdvance();
+   refunds.void_(post,fixture.supplierRefund(),"原供应商退款登记有误");
+   long refund=legacyRecoveryRefund(fixture.receipt());
+   jdbc.update("UPDATE fr_fin_refund SET amount_cents=50000 WHERE company_id=? AND id=?",post.orgId(),refund);
+   String status="SELECT status FROM fr_fin_payable WHERE company_id=? AND id=?";
+   String facts="""
+       SELECT to_jsonb(r)::text AS receipt,to_jsonb(f)::text AS refund,q.total_cents
+       FROM fr_fin_receipt r JOIN fr_fin_refund f ON f.company_id=r.company_id AND f.receipt_id=r.id
+       JOIN fr_fin_payable q ON q.company_id=r.company_id AND r.source_ref='employee-recovery:'||q.id
+       WHERE r.company_id=? AND f.id=?
+       """;
+   var before=jdbc.queryForMap(facts,post.orgId(),refund);
+   assertThat(jdbc.queryForObject(status,String.class,post.orgId(),fixture.bill())).isEqualTo("进行中");
+   jdbc.execute(upgrade);
+   assertThat(jdbc.queryForObject(status,String.class,post.orgId(),fixture.bill())).isEqualTo("已结清");
+   assertThat(remaining(workbench.reimbursements(post.orgId()).get(0))).isZero();
+   assertThat(jdbc.queryForMap(facts,post.orgId(),refund)).isEqualTo(before);
+   refunds.void_(post,refund,"全额误退撤销");
+   assertThat(jdbc.queryForObject(status,String.class,post.orgId(),fixture.bill())).isEqualTo("进行中");
+   tx.setRollbackOnly();
+  });
+ }
+ @Test void recoveryRejectsCustomerMutationsButHistoricalRefundAndItsVoidChangeTheSameNetBalance() {
+  var fixture=recoveredAdvance();
+  var day=LocalDate.now();
+  assertError(()->receiptService.register(post,"manual-recovery",new FinReceiptService.RegisterCommand(
+       "manual","employee-recovery:"+fixture.bill(),"手工收款",10000,day,"other",null,null,null,null,null,null)),FIN_SOURCE_FORBIDDEN);
+  assertError(()->receiptService.revision(post,fixture.receipt(),1,40000,"普通修订"),FIN_SOURCE_FORBIDDEN);
+  assertError(()->refunds.register(post,"client-recovery",new FinRefundService.RegisterCommand(
+       fixture.receipt(),10000,"普通退款",day,null,null,null)),FIN_SOURCE_FORBIDDEN);
+  long refund=legacyRecoveryRefund(fixture.receipt());
+  var row=workbench.reimbursements(post.orgId()).get(0);
+  assertThat(((Number)row.get("recovered_cents")).longValue()).isEqualTo(40000);
+  assertThat(remaining(row)).isEqualTo(-10000);
+  var cash=(Map<?,?>)workbench.ledger(post.orgId(),"company").get("summary");
+  assertThat(((Number)cash.get("received_cents")).longValue()-((Number)cash.get("refunded_cents")).longValue()).isEqualTo(40000);
+  assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_receipt WHERE id=?",Long.class,fixture.receipt())).isEqualTo(50000);
+  refunds.void_(post,refund,"撤销历史误退");
+  refunds.void_(post,refund,"撤销历史误退");
+  assertThat(remaining(workbench.reimbursements(post.orgId()).get(0))).isZero();
+  assertError(()->workbench.recoverEmployee(post,fixture.bill(),"net-over",
+       new FinWorkbenchService.Recovery(1,day,"公司账户",null,null)),PAYMENT_EXCEED_PAYABLE);
+ }
+ @Test void netRecoveryEnablesOnlyTheActualShortfallAndReplayDoesNotCollectTwice() {
+  var fixture=recoveredAdvance();
+  long correction=legacyRecoveryRefund(fixture.receipt());
+  jdbc.update("UPDATE fr_fin_refund SET deleted=true WHERE id=?",correction);
+  assertThat(remaining(workbench.reimbursements(post.orgId()).get(0))).isZero();
+  long replaced=legacyRecoveryRefund(fixture.receipt());
+  long live=legacyRecoveryRefund(fixture.receipt());
+  jdbc.update("UPDATE fr_fin_refund SET replaced_by_id=? WHERE id=?",live,replaced);
+  assertThat(remaining(workbench.reimbursements(post.orgId()).get(0))).isEqualTo(-10000);
+  var day=LocalDate.now();
+  assertError(()->workbench.recoverEmployee(post,fixture.bill(),"net-too-much",
+      new FinWorkbenchService.Recovery(10001,day,"公司账户",null,null)),PAYMENT_EXCEED_PAYABLE);
+  var cmd=new FinWorkbenchService.Recovery(10000,day,"公司账户","net-top-up-"+fixture.bill(),null);
+  long extra=workbench.recoverEmployee(post,fixture.bill(),"net-collect",cmd);
+  assertThat(workbench.recoverEmployee(post,fixture.bill(),"net-collect",cmd)).isEqualTo(extra);
+  assertThat(remaining(workbench.reimbursements(post.orgId()).get(0))).isZero();
+  assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_receipt WHERE company_id=? AND source_ref=?",
+       Long.class,post.orgId(),"employee-recovery:"+fixture.bill())).isEqualTo(2L);
+ }
+ @Test void reversingSupplierRebateReopensOnlyNetEmployeeDebtAndReceiptRefundVoidRefreshesStatus() {
+  var fixture=recoveredAdvance();
+  long refund=legacyRecoveryRefund(fixture.receipt());
+  refunds.void_(post,fixture.supplierRefund(),"供应商退款登记有误");
+  assertThat(remaining(workbench.reimbursements(post.orgId()).get(0))).isEqualTo(40000);
+  var summary=(Map<?,?>)workbench.ledger(post.orgId(),"company").get("summary");
+  assertThat(((Number)summary.get("outstanding_cents")).longValue()).isEqualTo(40000);
+  assertError(()->payments.register(post,"net-too-high",new FinPaymentService.PaymentCommand(
+      fixture.bill(),40001,LocalDate.now(),null,null)),PAYMENT_EXCEED_PAYABLE);
+  payments.register(post,"net-exact",new FinPaymentService.PaymentCommand(fixture.bill(),40000,LocalDate.now(),null,null));
+  String sql="SELECT status FROM fr_fin_payable WHERE company_id=? AND id=?";
+  assertThat(jdbc.queryForObject(sql,String.class,post.orgId(),fixture.bill())).isEqualTo("已结清");
+  refunds.void_(post,refund,"归还退款登记有误");
+  assertThat(jdbc.queryForObject(sql,String.class,post.orgId(),fixture.bill())).isEqualTo("进行中");
+  assertThat(remaining(workbench.reimbursements(post.orgId()).get(0))).isEqualTo(10000);
+ }
+
  @Test void employeeAdvanceReimbursementAndRefundDoNotDoubleCash(){
   long q=payments.registerPayable(post,"design-q",new FinPaymentService.PayableCommand(post.orgId(),null,"FULL",240000,"平台","设计依据"));
   jdbc.update("UPDATE fr_fin_payable SET source_type='design',source_ref=?,category='设计' WHERE id=?","123:1:FULL",q);

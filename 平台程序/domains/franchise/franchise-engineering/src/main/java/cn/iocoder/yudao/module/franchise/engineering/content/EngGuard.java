@@ -123,7 +123,7 @@ public final class EngGuard {
     static MaterialGap materialGap(BigDecimal required, List<FrEngSupplyReceiptDO> receipts) {
         BigDecimal qualified = goodQuantity(receipts);
         return new MaterialGap(qualified, required.subtract(qualified).max(BigDecimal.ZERO),
-                receipts.stream().anyMatch(receipt -> !qualityPassed(receipt)));
+                receipts.stream().anyMatch(receipt -> receipt.getActualQuantity() != null && !qualityPassed(receipt)));
     }
 
     record MaterialGap(BigDecimal qualified, BigDecimal shortfall, boolean qualityPending) {

@@ -28,7 +28,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Import({FinReconciliationService.class,FinFundMovementService.class,FinCashOverviewService.class,FinProjectLedgerService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
+@Import({FinPayrollService.class,FinReconciliationService.class,FinFundMovementService.class,FinCashOverviewService.class,FinProjectLedgerService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
     FinPaymentService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
     FinRefundThreeDirectionIntegrationTest.Config.class})
 class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
@@ -85,9 +85,57 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
             .singleElement().satisfies(r->assertThat(r).containsEntry("missingEvidence",true));
     }
 
+    @Test void purchaseBatchRejectsVoidingEitherSplitButKeepsRealExpenseReturns() {
+        var date = LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        var month = java.time.YearMonth.from(date).toString();
+        long batch = IdWorker.getId();
+        var ids = new ArrayList<Long>();
+        // 同项目、同供应商：一笔银行实付 300 分到两张应付，另有一笔独立误登记作对照。
+        for (int i = 0; i < 3; i++) {
+            long amount = i == 1 ? 20000 : 10000;
+            long bill = payments.registerPayable(finance, "split-bill-" + i, new FinPaymentService.PayableCommand(
+                    finance.orgId(), project, "engineering", amount, "合成供应商", "采购单 " + i));
+            long payment = payments.register(finance, "split-pay-" + i, new FinPaymentService.PaymentCommand(
+                    bill, amount, date, i == 0 ? "split-transfer" : null, null, "COMPANY", null, null, "公司账户"));
+            ids.add(payment);
+            if (i < 2) {
+                jdbc.update("""
+                    INSERT INTO fr_fin_purchase_allocation(company_id,batch_id,supply_id,payment_id,transaction_no,amount_cents,total_cents)
+                    VALUES(?,?,?,?,'split-transfer',?,30000)
+                    """, finance.orgId(), batch, IdWorker.getId(), payment, amount);
+            }
+        }
+
+        payments.void_(finance, ids.get(2), "独立付款误录");
+        payments.void_(finance, ids.get(2), "重复提交不影响批次");
+        for (long id : ids.subList(0, 2)) {
+            assertThatThrownBy(() -> payments.void_(finance, id, "仅分摊归属有误", "split-void-" + id))
+                    .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class)
+                    .hasMessageContaining("合并采购付款不能单笔作废");
+        }
+        assertThat(jdbc.queryForObject("""
+            SELECT sum(p.amount_cents) FROM fr_fin_purchase_allocation a
+            JOIN fr_fin_payment p ON p.company_id=a.company_id AND p.id=a.payment_id
+            JOIN fr_fin_payable q ON q.company_id=p.company_id AND q.id=p.payable_id
+            WHERE a.company_id=? AND a.batch_id=? AND a.transaction_no='split-transfer' AND a.total_cents=30000
+              AND p.status='已核实' AND p.amount_cents=a.amount_cents AND q.status='已结清'
+            """, Long.class, finance.orgId(), batch)).isEqualTo(30000L);
+        assertThat((Map<String,Object>) cash.overview(finance, month).get("month")).containsEntry("netPaymentsCents", "30000");
+
+        var returned = new FinRefundService.ExpenseRefundCommand(
+                ids.get(1), 5000, "供应商实退", date, "split-return", null, null);
+        long refund = refunds.registerExpense(finance, "split-expense-return", returned);
+        assertThat(refunds.registerExpense(finance, "split-expense-return", returned)).isEqualTo(refund);
+        assertThat((Map<String,Object>) cash.overview(finance, month).get("month")).containsEntry("netPaymentsCents", "25000");
+        assertThat(jdbc.queryForObject("""
+            SELECT owner_id FROM fr_fin_txn_no WHERE company_id=? AND txn_no='split-transfer' AND owner_type='payment'
+            """, Long.class, finance.orgId())).isEqualTo(ids.get(0));
+    }
+
     @Resource FinProjectAccountingService accounting;
     @Resource FinProjectLedgerService projectLedger;
     @Resource FinCashOverviewService cash;
+    @Resource FinPayrollService payroll;
     @Resource FinWorkbenchService workbench;
     @Resource FinFundMovementService funds;
     @Resource FinReconciliationService reconciliation;
@@ -546,6 +594,90 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 INSERT INTO fr_fin_payroll_record(id,company_id,user_id,job_family,month,version,rule_id,snapshot,note,author_user_id,author_post_id)
                 VALUES(?,?,?,'BUSINESS','2026-11',?,NULL,?::jsonb,'人工核算',?,?)
                 """, IdWorker.getId(), finance.orgId(), finance.userId(), version, snapshot, finance.userId(), finance.postId());
+    }
+
+    private long legacyWageWithCommission(int version) {
+        jdbc.update("UPDATE fr_sale_contract SET total_cents=600000 WHERE company_id=? AND id=?",finance.orgId(),contract);
+        insertCommissionPayroll(version,"""
+                {"userName":"历史员工","calculationMode":"MANUAL_ONLY","baseSalaryCents":"60000",
+                 "commissionCents":"10000","totalCents":"70000","commissions":[
+                   {"projectId":"%s","amountCents":"10000","basis":"原项目提成"}]}
+                """.formatted(project));
+        return jdbc.queryForObject("""
+                SELECT id FROM fr_fin_payroll_record WHERE company_id=? AND user_id=? AND job_family='BUSINESS'
+                  AND month='2026-11' AND version=?
+                """,Long.class,finance.orgId(),finance.userId(),version);
+    }
+
+    @Test void confirmedLegacyCommissionIsNotChargedAgainOnTheCompanyPayroll() {
+        var today=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        var month=java.time.YearMonth.from(today).toString();
+        long wage=legacyWageWithCommission(1);
+        payroll.registerPayment(finance,wage,"wage-a",new FinPayrollService.PayoutCommand(0L,30000,today,"工资账户",null,null));
+        var confirmed=accounting.confirm(finance,project,"commission-v1",command(accounting.get(finance,project)));
+        var boss=fixture.post(finance.orgId(),"boss",null);directory(boss);actor(boss);
+        // 部分发放未指明其中提成占比，不能仅凭金额推测。
+        assertThat((Map<String,Object>)cash.overview(boss,month).get("managementProfit"))
+            .containsEntry("incompleteCount",1L).containsEntry("profitCents",null);
+        actor(finance);
+        payroll.registerPayment(finance,wage,"wage-b",new FinPayrollService.PayoutCommand(1L,40000,today,"工资账户",null,null));
+        accounting.confirm(finance,project,"commission-v2",command(accounting.get(finance,project)));
+        actor(boss);
+        var report=cash.overview(boss,month);
+        assertThat((Map<String,Object>)report.get("managementProfit"))
+            .containsEntry("confirmedContributionCents","590000").containsEntry("companyExpenseCents","60000")
+            .containsEntry("payrollCommissionOverlapCents","10000").containsEntry("profitCents","530000")
+            .containsEntry("incompleteCount",0L);
+        assertThat((Map<String,Object>)report.get("month")).containsEntry("netPaymentsCents","70000");
+        assertThat(((Map<?,?>)confirmed.get("snapshot")).get("projectCommissionCents")).isEqualTo("10000");
+        assertThat(jdbc.queryForObject("SELECT sum(total_cents) FROM fr_fin_payable WHERE payroll_record_id=?",Long.class,wage))
+            .isEqualTo(70000L);
+    }
+
+    @Test void priorPayrollOnlyOffsetsCommissionWhenTheProjectIsConfirmed() {
+        var month=java.time.YearMonth.now(BusinessDateGuard.BUSINESS_ZONE);
+        long wage=legacyWageWithCommission(1);
+        payroll.registerPayment(finance,wage,"prior-wage",new FinPayrollService.PayoutCommand(
+            0L,70000,month.atDay(1).minusDays(1),"工资账户",null,null));
+        accounting.confirm(finance,project,"later-project",command(accounting.get(finance,project)));
+        var boss=fixture.post(finance.orgId(),"boss",null);directory(boss);actor(boss);
+        assertThat((Map<String,Object>)cash.overview(boss,month.minusMonths(1).toString()).get("managementProfit"))
+            .containsEntry("profitCents","-70000").containsEntry("payrollCommissionOverlapCents","0");
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+            .containsEntry("profitCents","600000").containsEntry("payrollCommissionOverlapCents","10000");
+    }
+
+    @Test void identicalAmountsDoNotIdentifyAnUnlinkedOrRevisedPayrollOriginal() {
+        var today=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        var month=java.time.YearMonth.from(today).toString();
+        long wage=legacyWageWithCommission(1);
+        accounting.confirm(finance,project,"first",command(accounting.get(finance,project)));
+        workbench.register(finance,"ordinary-cost",new FinWorkbenchService.EntryCommand(
+            "company","expense","办公支出","办公费",70000,today,"历史员工","公司账户",null,null));
+        var boss=fixture.post(finance.orgId(),"boss",null);directory(boss);actor(boss);
+        assertThat((Map<String,Object>)cash.overview(boss,month).get("managementProfit"))
+            .containsEntry("profitCents","520000").containsEntry("payrollCommissionOverlapCents","0");
+        actor(finance);
+        long revised=legacyWageWithCommission(2);
+        assertThat(revised).isNotEqualTo(wage);
+        payroll.registerPayment(finance,revised,"other-version",new FinPayrollService.PayoutCommand(
+            0L,70000,today,"工资账户",null,null));
+        actor(boss);
+        assertThat((Map<String,Object>)cash.overview(boss,month).get("managementProfit"))
+            .containsEntry("incompleteCount",1L).containsEntry("companyExpenseCents",null).containsEntry("profitCents",null);
+    }
+
+    @Test void unlinkedHistoricalWageWithConfirmedCommissionNeedsReviewNotAnAmountBasedDeduction() {
+        var today=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        legacyWageWithCommission(1);
+        accounting.confirm(finance,project,"known-project",command(accounting.get(finance,project)));
+        workbench.register(finance,"no-wage-reference",new FinWorkbenchService.EntryCommand(
+            "company","expense","旧工资","绩效薪酬",70000,today,"历史员工","工资账户",null,null));
+        var boss=fixture.post(finance.orgId(),"owner",null);directory(boss);actor(boss);
+        var report=cash.overview(boss,java.time.YearMonth.from(today).toString());
+        assertThat((Map<String,Object>)report.get("managementProfit"))
+            .containsEntry("incompleteCount",1L).containsEntry("profitCents",null);
+        assertThat((Map<String,Object>)report.get("month")).containsEntry("netPaymentsCents","70000");
     }
 
     @Test void latestProjectCommissionChangesContributionProfitAndInvalidatesConfirmation() {

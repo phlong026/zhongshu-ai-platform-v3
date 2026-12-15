@@ -25,6 +25,8 @@ public interface FranchiseFinErrorCodes {
     ErrorCode PAYMENT_EXCEED_PAYABLE = new ErrorCode(1_102_000_010, "累计付款超出应付金额");
     ErrorCode PAYMENT_PAYABLE_REQUIRED = new ErrorCode(1_102_000_011, "付款必须关联应付记录");
     ErrorCode PAYMENT_NOT_FOUND = new ErrorCode(1_102_000_012, "付款记录不存在");
+    ErrorCode PURCHASE_BATCH_PAYMENT_NOT_VOIDABLE = new ErrorCode(1_102_000_053,
+            "合并采购付款不能单笔作废，请核对原批次；仅在实际收到退款后登记支出退回");
     ErrorCode PAYMENT_NOT_FOUND_EXPENSE = new ErrorCode(1_102_000_030, "支出退回关联付款单不存在");
     ErrorCode EXPENSE_REFUND_EXCEED = new ErrorCode(1_102_000_031, "支出退回金额超过已付现金余额");
     ErrorCode EXPENSE_REFUND_SOURCE_INVALID = new ErrorCode(1_102_000_032, "仅已核实的付款可以登记支出退回");
