@@ -462,14 +462,14 @@ public class PerfOperatingService {
         SELECT CASE WHEN terms.kind IS NULL THEN q.due_date ELSE terms.due_date END AS due_date,
          CASE WHEN terms.kind IS NULL AND EXISTS (SELECT 1 FROM fr_fin_payable_terms t
                WHERE t.company_id=q.company_id AND t.payable_id=q.id AND t.kind='LEGACY') THEN NULL
-         ELSE CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=m.id AND f.company_id=m.company_id AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.funding_type='EMPLOYEE' AND f.date<=d.day),0) FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted AND m.funding_type='EMPLOYEE' AND m.pay_date<=d.day),0) ELSE CASE WHEN terms.kind IS NULL THEN q.total_cents ELSE terms.total_cents END END
+         ELSE CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=m.id AND f.company_id=m.company_id AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.funding_type='EMPLOYEE' AND f.date<=d.day),0)
+           +
+        """ + EmployeeRecoverySql.AT_CUTOFF + """
+           FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted AND m.funding_type='EMPLOYEE' AND m.pay_date<=d.day),0) ELSE CASE WHEN terms.kind IS NULL THEN q.total_cents ELSE terms.total_cents END END
          -COALESCE((SELECT sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=p.id AND f.company_id=p.company_id AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.date<=d.day),0))) FROM fr_fin_payment p
            WHERE p.payable_id=q.id AND p.company_id=q.company_id AND NOT p.deleted AND p.pay_date<=d.day
              AND (p.status='已核实' OR (q.source_ref LIKE 'fund-movement:%' AND p.status='已作废'
-                  AND (p.voided_at AT TIME ZONE 'Asia/Shanghai')::date>d.day))),0)
-         +CASE WHEN q.source_type='reimbursement' THEN
-        """ + EmployeeRecoverySql.AT_CUTOFF + """
-           ELSE 0 END END AS due
+                  AND (p.voided_at AT TIME ZONE 'Asia/Shanghai')::date>d.day))),0) END AS due
          FROM cutoff d JOIN fr_fin_payable q ON q.company_id=d.org AND NOT q.deleted
          LEFT JOIN LATERAL (
            SELECT t.kind,t.total_cents,t.due_date FROM fr_fin_payable_terms t

@@ -318,6 +318,10 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(((Map<?,?>)analytics.analytics(actor,"2026-12").get("totals")).get("payableOutstandingCents")).isEqualTo(40000L);
   jdbc.update("UPDATE fr_fin_refund SET status='已作废' WHERE id=31");
   assertThat(home.detail(actor,"owner","2026-12","payable",1)).containsEntry("centsExact","50000");
+  // 历史异常：垫付及报销已作废，但派生报销单未同步作废。保留归还凭证，不产生孤立待付。
+  jdbc.update("UPDATE fr_fin_payment SET status='已作废' WHERE company_id=? AND id IN (11,12)",org);
+  assertThat(home.detail(actor,"owner","2026-12","payable",1)).containsEntry("centsExact","0");
+  assertThat(((Map<?,?>)analytics.analytics(actor,"2026-12").get("totals")).get("payableOutstandingCents")).isEqualTo(0L);
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
