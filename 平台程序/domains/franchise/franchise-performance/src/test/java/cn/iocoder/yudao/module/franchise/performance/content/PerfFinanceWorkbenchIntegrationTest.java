@@ -1291,7 +1291,8 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("ALTER TABLE fr_eng_project ADD name text");
   jdbc.execute("ALTER TABLE fr_eng_collection_term ADD id bigint");
   jdbc.execute("ALTER TABLE fr_fin_receipt ADD book_id bigint");
-  jdbc.execute("CREATE TEMP TABLE fr_fin_book(id bigint,company_id bigint,project_id bigint)");
+  jdbc.execute("ALTER TABLE fr_eng_project ADD source_commission_id bigint");
+  jdbc.execute("CREATE TEMP TABLE fr_fin_book(id bigint,company_id bigint,project_id bigint,customer_id bigint,commission_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_plan_node(id bigint,company_id bigint,project_id bigint,milestone text,status text,node_index int,start_date date,end_date date,baseline_end_date date)");
   jdbc.execute("ALTER TABLE fr_sale_stage_receipt ADD amount_cents bigint");
   jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD customer_id bigint, ADD stage text");

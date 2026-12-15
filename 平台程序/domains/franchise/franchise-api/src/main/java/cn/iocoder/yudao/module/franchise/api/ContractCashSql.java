@@ -74,7 +74,15 @@ public final class ContractCashSql {
                 AND (r.customer_id IS NULL OR p.customer_id IS NULL OR r.customer_id=p.customer_id)
                 AND (r.book_id IS NULL OR EXISTS (
                   SELECT 1 FROM fr_fin_book b WHERE b.company_id=r.company_id AND b.id=r.book_id
-                    AND (b.project_id IS NULL OR b.project_id=x.project_id)))
+                    AND (b.project_id IS NULL OR b.project_id=p.id)
+                    AND (b.customer_id IS NULL OR b.customer_id=p.customer_id)
+                    AND (b.commission_id IS NULL OR b.commission_id=p.source_commission_id)
+                    -- An unlinked book needs a known customer/entrustment identifying exactly this project.
+                    AND (b.project_id=p.id OR b.customer_id=p.customer_id AND NOT EXISTS (
+                      SELECT 1 FROM fr_eng_project other_project
+                      WHERE other_project.company_id=p.company_id AND other_project.id<>p.id
+                        AND other_project.customer_id=b.customer_id
+                        AND (b.commission_id IS NULL OR other_project.source_commission_id=b.commission_id)))))
                 -- Even a voided receipt needs one provable original; a broken link is never a zero.
                 AND NOT EXISTS (SELECT 1 FROM fr_eng_collection other WHERE other.company_id=x.company_id
                   AND other.receipt_id=x.receipt_id AND other.id<>x.id)
