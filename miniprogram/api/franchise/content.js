@@ -46,6 +46,8 @@ const tasks = {
 };
 
 const drafts = {
+  /** 工作台只读首件，旧版服务端忽略参数时仍按原列表顺序取第一件。 */
+  recent: () => http.get('/franchise/content/drafts', { recent: true }),
   /** 我的作品列表 */
   works: () => http.get('/franchise/content/drafts'),
   work: id => http.get('/franchise/content/drafts/' + encodeURIComponent(id)),

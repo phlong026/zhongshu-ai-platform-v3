@@ -2,203 +2,269 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const test = require('node:test');
+const { render } = require('./role-page-runtime.cjs');
 
-const root = path.join(__dirname, '..');
-const source = fs.readFileSync(path.join(root, 'miniprogram/pages/business/index.js'), 'utf8');
-// 服务端跟进汇总（/franchise/customers/follow-summary）的测试返回：与客户列表分栏同口径。
-const summaryOf = customers => ({ total: customers.length, due: 3, appointments: 1, overdue: 1,
-  following: customers.filter(row => row.status === '跟进中').length, lost: 0, paused: 0 });
+const root = path.join(__dirname, '../miniprogram');
+const customer = '/franchise/customers';
+const follow = customer + '/follow-summary';
+const list = '/franchise/commissions';
+const month = list + '/workbench/month';
+const works = '/franchise/content/drafts';
+const growth = '/franchise/content/growth/summary';
+const profile = '/platform/profile/mine';
+const flush = () => new Promise(resolve => setImmediate(resolve));
+const deferred = () => Promise.withResolvers();
 
-function deferred() {
-  let resolve;
-  const promise = new Promise(yes => { resolve = yes; });
-  return { promise, resolve };
-}
-
-function rows(count, make) {
-  return Array.from({ length: count }, (_, index) => make(index));
-}
-
-async function waitFor(check, message) {
-  for (let index = 0; index < 100; index += 1) {
-    await new Promise(resolve => setImmediate(resolve));
-    if (check()) return;
-  }
-  assert.fail(message);
-}
-
-function loadBusiness({ customerPage, customerSummary, commissionPage, session }) {
-  let definition;
+function fixture(roleCode, total = 125, orgType = 'store') {
+  const session = { generation: 1, token: 'session', day: '2026-11-14',
+    post: { orgId: 'company', userId: '7', postId: '9', orgType, roleCode } };
+  const calls = [], writes = [];
+  const answers = {
+    [profile]: () => ({ nickname: '业务同事' }),
+    [customer]: () => ({ list: [{ id: '123', name: '客户甲', nextVisitDate: [2026,11,10] }], total: 1 }),
+    [follow]: () => ({ total: 135, following: 120, overdue: 53, due: 74, appointments: 12 }),
+    [list]: ({ pageNo, pageSize }) => ({ total, list: Array.from({length: Math.max(0, Math.min(pageSize, total-(pageNo-1)*pageSize))},
+      (_,i) => ({ commissionId: String((pageNo-1)*pageSize+i), commission: { createTime: '2026-11-03' } })) }),
+    [month]: () => ({ period: '2026-11', count: total }),
+    [growth]: () => ({ consultations: 200, publishedCount: 30, linkedCustomers: 80, signedCustomers: 12, netPaidCustomers: 6 }),
+    [works]: () => [{ workId: '34', title: '庭院采光' }]
+  };
   const http = {
-    token: () => 'token',
-    get:async()=>({nickname:'业务同事'}),
-    sessionGeneration: () => session.generation
-  };
-  const auth = { currentApiPost: () => session.post };
-  const CRM = {
-    loadSummaryRows: require('../miniprogram/utils/platform-crm').loadSummaryRows,
-    homeSummary: require('../miniprogram/utils/platform-crm').homeSummary,
-    today: () => '2026-11-14',
-    can: () => true,
-    customerRow: row => row,
-    tabFilter: () => [],
-    toDate: value => value,
-    errorMessage: error => error.message || String(error)
-  };
-  vm.runInNewContext(source, {
-    Page: value => { definition = value; },
-    require: request => {
-      if (request === '../../utils/dashboard') return { createDashboard: (_tab, config) => config };
-      if (request === '../../utils/platform-todos-page') return { init() {}, refresh() {} };
-      if (request === '../../api/http') return http;
-      if (request === '../../utils/platform-crm') return CRM;
-      if (request === '../../api/franchise/crm') return { customers: { page: customerPage, followSummary: customerSummary } };
-      if (request === '../../api/franchise/commission') return { commissions: { page: commissionPage } };
-      if (request === '../../api/franchise/content') return {
-        growth: { summary: async () => ({ publications: { published: 30, failed: 10 }, leads: { INVALID: 5, CONVERTED: 111 },
-          converted: 80, consultations: 200, publishedCount: 30, linkedCustomers: 80, signedCustomers: 12, netPaidCustomers: 6 }) },
-        drafts: { works: async () => [] }
-      };
-      if (request === '../../api/auth') return auth;
-      if (request === '../../utils/platform-content') return { rowsOf: value => value };
-      if (request === '../../utils/account') return { load: () => ({ profile: { name: '' } }) };
-      throw new Error('未声明的测试依赖：' + request);
-    },
-    wx: {},
-    console
-  }, { filename: 'miniprogram/pages/business/index.js' });
-  return {
-    ...definition,
-    data: structuredClone(definition.data),
-    setData(patch) { Object.assign(this.data, patch); }
-  };
-}
-
-function paged(all, calls, failure) {
-  return async (pageNo, pageSize) => {
-    calls.push([pageNo, pageSize]);
-    if (failure && pageNo === failure.page) throw new Error(failure.message);
-    const start = (pageNo - 1) * pageSize;
-    return { list: all.slice(start, start + pageSize), total: all.length };
-  };
-}
-
-(async () => {
-  const customers = rows(135, index => ({ id: 'c' + index, name: '客户' + index, status: index < 120 ? '跟进中' : '已登记' }));
-  const commissions = rows(125, index => ({ id: 'm' + index, createTime: '2026-11-' + String(index % 14 + 1).padStart(2, '0'), totalCents: 10000 }));
-  const customerCalls = [], commissionCalls = [], summaryCalls = [];
-  const session = { generation: 1, post: { postId: 'boss', orgId: 'store', roleCode: 'boss' } };
-  const customerSummary = async () => { summaryCalls.push(1); return summaryOf(customers); };
-  const page = loadBusiness({
-    customerPage: paged(customers, customerCalls),
-    customerSummary,
-    commissionPage: paged(commissions, commissionCalls),
-    session
-  });
-  page.loadPlatformHome();
-  await waitFor(() => page.data.platformStatus === 'ready', '汇总应完成');
-  assert.deepEqual(summaryCalls, [1], '客户数字读一次服务端跟进汇总');
-  assert.deepEqual(customerCalls, [[1, 20]], '客户名单只取今日待跟进的第一页，不再把客户全量分页拉回来');
-  assert.deepEqual(commissionCalls, [[1, 100], [2, 100]], '委托汇总应按100条分页拉完');
-  assert.equal(page.data.bossBiz.following, 120, '跟进数来自服务端汇总');
-  assert.equal(page.data.bossBiz.due, 3, '待跟进数来自服务端汇总');
-  assert.equal(page.data.bossBiz.appointments, 1, '预约跟进数来自服务端汇总');
-  assert.equal(page.data.bossBiz.staleCount, 1, '逾期数来自服务端汇总');
-  assert.equal(page.data.bossBiz.leads, 200);
-  assert.equal(page.data.bossBiz.signed, 12);
-  assert.deepEqual(Array.from(page.data.bossBiz.funnel.slice(3), row => row.label), ['关联客户已签约', '关联客户有净实收']);
-  assert.deepEqual(Array.from(page.data.bossBiz.funnel, row => row.value), [30, 200, 80, 12, 6]);
-  assert.equal(page.data.bossBiz.commissionCount, 125, '本月委托数不得只算前50条');
-  assert.equal(page.data.bossBiz.commission.value, '1.25', '本月委托金额应基于完整结果');
-  assert.equal(page.data.bossBiz.commission.unit, '万元');
-  assert.equal(page.data.platCustomers.length, 20, '名单只保留今日待跟进的前20位');
-  assert.equal(page.data.platCommissions.length, 50, '视图不得承载全量委托');
-
-  const failedSummary = loadBusiness({
-    customerPage: paged(customers, []),
-    customerSummary: async () => { throw new Error('跟进汇总读取失败'); },
-    commissionPage: paged(commissions, []),
-    session: { generation: 1, post: session.post }
-  });
-  failedSummary.loadPlatformHome();
-  await waitFor(() => failedSummary.data.platformStatus === 'degraded', '跟进汇总失败应进入明确降级态');
-  assert.match(failedSummary.data.platformError, /跟进汇总读取失败/);
-  assert.equal(failedSummary.data.bossBiz, null, '跟进汇总失败不得展示假0数字');
-
-  const failed = loadBusiness({
-    customerPage: paged(customers, []),
-    customerSummary,
-    commissionPage: paged(commissions, [], { page: 2, message: '委托第2页失败' }),
-    session: { generation: 1, post: session.post }
-  });
-  failed.loadPlatformHome();
-  await waitFor(() => failed.data.platformStatus === 'degraded', '分页失败应进入明确降级态');
-  assert.match(failed.data.platformError, /委托第2页失败/);
-  assert.equal(failed.data.bossBiz, null, '分页失败不得展示不完整的假0汇总');
-
-  const anomalies = [
-    {
-      name: '超出上限',
-      commissionPage: async () => ({ list: [], total: 10001 }),
-      error: /超过10000条/
-    },
-    {
-      name: '分页空洞',
-      commissionPage: async pageNo => ({ list: pageNo === 1 ? commissions.slice(0, 100) : [], total: 101 }),
-      error: /空洞/
-    },
-    {
-      name: '总数变化',
-      commissionPage: async pageNo => ({ list: pageNo === 1 ? commissions.slice(0, 100) : commissions.slice(100, 101), total: pageNo === 1 ? 101 : 102 }),
-      error: /总数变化/
+    token: () => session.token, sessionGeneration: () => session.generation,
+    currentUserId: () => session.post.userId, currentPostId: () => session.post.postId,
+    tenantId: () => session.post.tenantId,
+    get: async (url, query) => {
+      calls.push({ url, query: structuredClone(query) });
+      return answers[url](query);
     }
-  ];
-  for (const anomaly of anomalies) {
-    const unsafe = loadBusiness({
-      customerPage: paged(customers, []),
-      customerSummary,
-      commissionPage: anomaly.commissionPage,
-      session: { generation: 1, post: session.post }
-    });
-    unsafe.loadPlatformHome();
-    await waitFor(() => unsafe.data.platformStatus === 'degraded', anomaly.name + '应阻断汇总');
-    assert.match(unsafe.data.platformError, anomaly.error, anomaly.name + '应给出明确错误');
-    assert.equal(unsafe.data.bossBiz, null, anomaly.name + '不得显示假汇总');
+  };
+  const auth = { currentApiPost() {
+    if (session.unreadable) throw Error('本地岗位信息暂不可读');
+    return session.post;
+  } };
+  function load(file) {
+    const module = {};
+    vm.runInNewContext(fs.readFileSync(path.join(root, file + '.js'), 'utf8'), {
+      module, require: key => key.endsWith('http') ? http : auth
+    }, {filename: file});
+    return module.exports;
   }
+  const modules = {
+    '../../utils/dashboard': { createDashboard: (_tab, config) => config },
+    '../../utils/platform-todos-page': { init() {}, refresh() {} },
+    '../../utils/api-scope': load('utils/api-scope'),
+    '../../api/http': http, '../../api/auth': auth,
+    '../../utils/platform-crm': { ...require('../miniprogram/utils/platform-crm'), today: () => session.day },
+    '../../utils/platform-content': { rowsOf: value => value },
+    '../../api/franchise/crm': load('api/franchise/crm'),
+    '../../api/franchise/commission': load('api/franchise/commission'),
+    '../../api/franchise/content': load('api/franchise/content')
+  };
+  let definition;
+  vm.runInNewContext(fs.readFileSync(path.join(root,'pages/business/index.js'), 'utf8'), {
+    require: key => { assert.ok(key in modules, 'unexpected dependency: '+key); return modules[key]; },
+    Page: value => { definition = value; }
+  }, {filename: 'pages/business/index.js'});
+  const page = { ...definition, data: structuredClone(definition.data),
+    setData(patch) { writes.push(structuredClone(patch)); Object.assign(this.data, patch); } };
+  const text = nodes => nodes.map(n => (n.text || '') + text(n.children)).join('');
+  return { page, session, answers, calls, writes, content: modules['../../api/franchise/content'],
+    visible: () => text(render(path.join(root,'pages/business/index.wxml'), page.data)) };
+}
 
-  const oldSummary = deferred();
-  let oldSummaryCalls = 0;
-  const lateSession = { generation: 1, post: session.post };
-  const late = loadBusiness({
-    customerPage: async (pageNo, pageSize) => {
-      const current = lateSession.generation === 1 ? customers : customers.slice(0, 1);
-      return { list: current.slice((pageNo - 1) * pageSize, pageNo * pageSize), total: current.length };
-    },
-    customerSummary: () => {
-      oldSummaryCalls += 1;
-      return lateSession.generation === 1 ? oldSummary.promise : Promise.resolve(summaryOf(customers.slice(0, 1)));
-    },
-    commissionPage: async (pageNo, pageSize) => {
-      const current = lateSession.generation === 1 ? commissions : commissions.slice(0, 1);
-      return { list: current.slice((pageNo - 1) * pageSize, pageNo * pageSize), total: current.length };
-    },
-    session: lateSession
+for (const role of ['sales','sales-lead']) {
+  test(role+' only fetches one DUE preview and one recent work, independently, even with 10000 commissions', async () => {
+    const { page, calls, answers, visible, content } = fixture(role, 10000);
+    const slow = deferred();
+    answers[works] = () => slow.promise;
+    const pending = page.loadPlatformHome();
+    for (let i=0; i<20; i++) assert.equal(page.loadPlatformHome(), pending);
+    await flush();
+    assert.deepEqual(calls.map(c=>c.url).sort(), [profile, customer, works].sort());
+    assert.deepEqual(calls.find(c=>c.url===customer).query, {pageNo:1, pageSize:1, followFilter:'DUE'});
+    assert.deepEqual(calls.find(c=>c.url===works).query, {recent:true});
+    assert.match(visible(), /客户甲/);
+    assert.doesNotMatch(visible(), /暂无最近/);
+    slow.resolve([{ workId:'34', title:'作品甲' }, { workId:'35', title:'旧端多返回的作品' }]);
+    await pending;
+    assert.match(visible(), /作品甲/);
+    assert.doesNotMatch(visible(), /旧端多返回/);
+    await content.drafts.works();
+    assert.equal(calls.at(-1).query, undefined, 'ordinary work library is never capped');
   });
-  late.loadPlatformHome();
-  await waitFor(() => oldSummaryCalls >= 1, '旧会话应已请求跟进汇总');
-  assert.equal(late.data.platformStatus, 'loading', '跟进汇总未返回前保持加载态');
-  lateSession.generation = 2;
-  lateSession.post = { postId: 'sales', orgId: 'store', roleCode: 'sales' };
-  late.loadPlatformHome();
-  await waitFor(() => late.data.platformStatus === 'ready' && late.data.isSalesHome, '新岗位汇总应先完成');
-  oldSummary.resolve(summaryOf(customers));
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(late.data.isSalesHome, true, '切岗后迟到的旧汇总不得覆盖新岗位');
-  assert.equal(late.data.customerCount, 1, '切岗后必须保留新会话数据');
-  assert.equal(late.data.platCustomers.length, 1, '切岗后必须保留新会话名单');
+}
 
-  console.log('业务首页汇总：服务端跟进汇总、委托完整分页、失败降级与切岗迟到守卫通过');
-})().catch(error => {
-  console.error(error);
-  process.exitCode = 1;
+for (const [role,org,total] of [['boss','store',801],['owner','store',10000],['boss','headquarters',125]]) {
+  test(role+' '+org+' reads one scoped monthly count for '+total+' rows; no drafts or paged commission reads', async () => {
+    const {page,answers,calls,visible} = fixture(role,total,org);
+    const slow=deferred();
+    answers[month] = () => slow.promise;
+    const pending = page.loadPlatformHome();
+    await flush();
+    assert.deepEqual(calls.map(c=>c.url).sort(),[customer,follow,month,growth].sort());
+    assert.deepEqual(calls.find(c=>c.url===customer).query,{pageNo:1,pageSize:20,followFilter:'DUE'});
+    assert.equal(page.data.bossBiz.following,120);
+    assert.equal(page.data.bossBiz.due,74);
+    assert.equal(page.data.bossBiz.appointments,12);
+    assert.equal(page.data.bossBiz.staleCount,53);
+    assert.equal(page.data.bossBiz.staleNames,'客户甲');
+    assert.equal(page.data.bossBiz.leads,200);
+    assert.equal(page.data.bossBiz.signed,12);
+    assert.deepEqual(Array.from(page.data.bossBiz.funnel,row=>row.value),[30,200,80,12,6]);
+    assert.deepEqual(Array.from(page.data.bossBiz.funnel.slice(3),row=>row.label),['关联客户已签约','关联客户有净实收']);
+    assert.doesNotMatch(visible(),/登录后查看|暂无委托|0 元/);
+    slow.resolve({period:'2026-11',count:String(total)});
+    await pending;
+    assert.equal(page.data.bossBiz.commissionCount,total);
+    assert.match(visible(), /金额待核/);
+    assert.match(visible(), new RegExp(total+' 单'));
+    assert.equal(page.data.platCommissions,undefined);
+  });
+}
+
+test('unsupported, denied, malformed or wrong-month responses never fall back to full paging, zero or a different permission', async () => {
+  for (const bad of [{code:404},{code:403},{period:'2026-10',count:1},{period:'2026-11',count:null},
+    {period:'2026-11',count:'1.2'},{period:'2026-11',count:-1},{period:'2026-11',count:'9007199254740993'}]) {
+    const {page,answers,calls,visible}=fixture('boss');
+    answers[month]=()=>{if(bad.code)throw bad;return bad;};
+    await page.loadPlatformHome();
+    assert.equal(page.data.platformStatus,'degraded');
+    assert.equal(page.data.bossBiz.commissionCount,'—');
+    assert.match(visible(), /重试|重新加载/);
+    assert.ok(calls.every(c=>c.url!==list&&!c.url.startsWith('/franchise/home')));
+    answers[month]=()=>({period:'2026-11',count:0});
+    await page.loadPlatformHome();
+    assert.equal(page.data.platformStatus,'ready');
+    assert.equal(page.data.bossBiz.commissionCount,0);
+  }
+});
+
+test('failed follow totals remain unknown; a preview never masquerades as an overdue total', async () => {
+  const {page,answers,visible}=fixture('boss');
+  answers[follow]=()=>{throw Error('跟进汇总读取失败');};
+  await page.loadPlatformHome();
+  assert.equal(page.data.platformStatus,'degraded');
+  assert.doesNotMatch(visible(), /没有跟进逾期|1 个客户跟进已逾期|今日待跟进 0 人/);
+  assert.equal(page.data.bossBiz.commissionCount,125);
+  assert.equal(page.data.bossBiz.signed,12);
+});
+
+test('same scope refresh preserves successful cards on transient failure, clears denied data and never flashes empty while loading', async () => {
+  const {page,answers,visible}=fixture('sales');
+  const waiting=deferred();
+  answers[customer]=()=>waiting.promise; answers[works]=()=>[];
+  const pending=page.loadPlatformHome(); await flush();
+  assert.doesNotMatch(visible(), /暂无最近办理记录/);
+  waiting.resolve({list:[{id:'4',name:'客户乙'}],total:1});await pending;
+  answers[customer]=()=>{throw Error('网络暂不可用');};
+  await page.loadPlatformHome();
+  assert.equal(page.data.recentCustomer.name,'客户乙');
+  assert.match(visible(),/重试|重新加载/);
+  answers[customer]=()=>{throw {code:403};};
+  await page.loadPlatformHome();
+  assert.doesNotMatch(visible(),/客户乙|暂无最近办理记录/);
+  answers[customer]=()=>({list:[],total:0});
+  await page.loadPlatformHome();
+  assert.match(visible(), /暂无最近办理记录/);
+});
+
+test('old role, company, user, authorization and session responses cannot paint into a new identity', async () => {
+  for (const change of [{roleCode:'sales-lead'},{orgId:'org2'},{userId:'other'},{permissions:['new']},{tenantId:'other'}]) {
+    const {page,session,answers,visible}=fixture('sales');
+    const slow=deferred();
+    answers[customer]=()=>slow.promise;
+    const old=page.loadPlatformHome();
+    Object.assign(session.post,change);
+    answers[customer]=()=>({list:[{id:'9',name:'新岗客户'}],total:1});
+    const current=page.loadPlatformHome();
+    assert.notEqual(old,current);
+    await current;
+    slow.resolve({list:[{id:'4',name:'原岗客户'}],total:1}); await old;
+    assert.match(visible(),/新岗客户/);
+    assert.doesNotMatch(visible(),/原岗客户/);
+    const late=deferred();
+    answers[works]=()=>late.promise;
+    const pending=page.loadPlatformHome();
+    session.generation++;
+    late.resolve([{id:5,title:'迟到旧作品'}]);await pending;
+    assert.doesNotMatch(visible(), /新岗客户|迟到旧作品/);
+  }
+});
+
+test('late old-month or old-boss totals cannot replace the current sales page, including after unload', async () => {
+  const {page,answers,session,writes}=fixture('boss');
+  const slow=deferred();
+  answers[month]=()=>slow.promise;
+  const old=page.loadPlatformHome();
+  session.post.roleCode='sales';
+  await page.loadPlatformHome();
+  slow.resolve({period:'2026-11',count:900}); await old;
+  assert.equal(page.data.bossBiz,null);
+  assert.equal(page.data.recentCustomer.name,'客户甲');
+  const next=page.loadPlatformHome();page.onUnload();
+  const length=writes.length;
+  await next;
+  assert.equal(writes.length,length);
+});
+
+test('works may arrive first without jumping ahead of pending customers; unchanged refresh has zero content writes', async () => {
+  const {page,writes,answers,visible}=fixture('sales');
+  const wait=deferred(), initial=answers[customer];
+  answers[customer]=()=>wait.promise;
+  const pending=page.loadPlatformHome();
+  await flush();
+  assert.match(visible(), /客户加载中.*庭院采光/s);
+  wait.resolve(initial());
+  await pending;
+  assert.match(visible(), /客户甲.*庭院采光/s);
+  const count=writes.length;
+  await page.loadPlatformHome();
+  assert.equal(writes.length,count);
+});
+
+test('a delayed end-of-month result cannot appear in the new month', async () => {
+  const {page,session,answers,writes}=fixture('boss');
+  const old=deferred();
+  answers[month]=()=>old.promise;
+  const wait=page.loadPlatformHome();
+  await flush();
+  session.day='2026-12-01';
+  answers[month]=()=>({period:'2026-12',count:4});
+  old.resolve({period:'2026-11',count:55});
+  await wait; await flush();
+  assert.equal(page.data.bossBiz.commissionCount,4);
+  assert.ok(!writes.some(p=>p.bossBiz?.commissionCount===55));
+});
+
+
+test('same height slots keep a fast work visible if the customer response is empty; denial is not an empty list', async () => {
+  const {page,answers,visible}=fixture('sales');
+  const wait=deferred();
+  answers[customer]=()=>wait.promise;
+  const loading=page.loadPlatformHome();
+  await flush();
+  assert.match(visible(),/客户加载中.*庭院采光/s);
+  wait.resolve({list:[],total:0});await loading;
+  assert.match(visible(),/暂无待跟进客户.*庭院采光/s);
+  answers[customer]=()=>{throw {code:403};};
+  await page.loadPlatformHome();
+  assert.doesNotMatch(visible(),/暂无待跟进客户/);
+  assert.match(visible(),/客户暂不可用.*庭院采光/s);
+  const markup=fs.readFileSync(path.join(root,'pages/business/index.wxml'),'utf8');
+  assert.match(markup,/class="sales-recent-row sales-empty"[^>]*>[^<]*客户加载中/);
+  assert.match(markup,/class="sales-recent-row sales-empty sales-work-slot"[^>]*>作品加载中/);
+});
+
+test('unreadable post on show or pending refresh clears previous home data rather than throwing', async () => {
+  const {page,answers,visible,session,calls}=fixture('sales');
+  await page.loadPlatformHome();
+  const wait=deferred();answers[customer]=()=>wait.promise;
+  const loading=page.loadPlatformHome();
+  session.unreadable=true;
+  wait.resolve({list:[],total:0});await loading;
+  assert.doesNotMatch(visible(),/客户甲|庭院采光/);
+  const before=calls.length;
+  await page.loadPlatformHome();
+  assert.equal(calls.length,before);
 });

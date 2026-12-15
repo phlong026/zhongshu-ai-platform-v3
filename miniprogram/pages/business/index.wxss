@@ -3,3 +3,6 @@
 /* home-overview / search-box 组件原裸标签规则在本页的全局效果下沉至此（组件已改用 class），保持现有外观。 */
 button{padding:0;margin:0;background:transparent;line-height:1.4;border-radius:0;color:inherit;font-size:26rpx;text-align:left;font-weight:400}
 input{flex:1;min-width:0;height:58rpx;font-size:var(--zs-font-body);line-height:40rpx}
+/* 与最近作品的 140rpx 封面及上下内边距对齐，先回客户或作品均不挪动相邻行。 */
+.business-page.sales-page .sales-recent-row.sales-empty{justify-content:center}
+.business-page.sales-page .sales-recent-row.sales-empty.sales-work-slot{min-height:184rpx}

@@ -5,17 +5,46 @@ const CRM = require('../../utils/platform-crm');
 const crmApi = require('../../api/franchise/crm');
 const commissionApi = require('../../api/franchise/commission');
 const contentApi = require('../../api/franchise/content');
-const loadSummaryRows=CRM.loadSummaryRows;
-// 首页的客户数字读服务端汇总（与客户列表分栏同源），不再把客户全量拉回来到端上累加；
-// 名单只取今日待跟进的前 20 位（服务端按约定日期排序，最靠前的最逾期），用于“最近办理”和老板首页的逾期提示。
-function customerHome(isStale){
- const take=value=>{if(isStale())throw {silent:true};return value;};
- return Promise.all([crmApi.customers.followSummary().then(take),crmApi.customers.page(1,20,undefined,'DUE').then(take)])
-  .then(([counts,due])=>({counts:counts||{},due:((due&&due.list)||[]).map(c=>CRM.customerRow(c,{today:CRM.today()}))}));
+const apiScope = require('../../utils/api-scope');
+
+const count = value => {
+  if ((typeof value === 'number' || typeof value === 'string' && /^\d+$/.test(value)) &&
+      Number.isSafeInteger(Number(value)) && Number(value) >= 0) return Number(value);
+  throw Error('统计数据不完整');
+};
+
+function growthCard(growth) {
+  const metrics = [['已发布', growth?.publishedCount], ['有效咨询', growth?.consultations],
+    ['关联客户', growth?.linkedCustomers], ['关联客户已签约', growth?.signedCustomers],
+    ['关联客户有净实收', growth?.netPaidCustomers]];
+  const max = Math.max(1, ...metrics.map(([, value]) => Number(value) || 0));
+  const funnel = metrics.map(([label, value]) => ({
+    label, value: value ?? '—', width: Math.round(100 * (Number(value) || 0) / max)
+  }));
+  return { leads: funnel[1].value, converted: funnel[2].value, signed: funnel[3].value, funnel };
 }
+
+const followPlaceholder = { following: '—', due: '—', appointments: '—', staleCount: null };
+const emptyBoss = () => ({ ...growthCard(), ...followPlaceholder, staleNames: '', commissionCount: '—' });
+const emptyHome = { salesName: '', isSalesHome: false, isBossBiz: false, bossBiz: null,
+  recentCustomer: null, recentCreation: null, customerPending: false, customerUnavailable: false, workPending: false,
+  platformStatus: '', platformError: '' };
+
+function dueRows(response, day) {
+  if (!Array.isArray(response?.list)) throw Error('客户预览暂不可用');
+  return response.list.map(row => CRM.customerRow(row, { today: day }));
+}
+
+function recentWork(works) {
+  if (!Array.isArray(works)) throw Error('作品预览暂不可用');
+  const work = works[0]; // 老后端忽略 recent 时同样只取第一项。
+  return work ? { id: 'work:' + (work.workId ?? work.id), title: String(work.title || '我的作品'),
+    badge: '我的作品', image: '/assets/business-video.jpg' } : null;
+}
+
 const definition=createDashboard(1, {
 data: { panel: null, keyword: '', customers: [], filteredCustomers: [],
-platCustomers: [], platCommissions: [], platGrowth: null, platformStatus: '', platformError: '', platformTodos: null,
+...emptyHome, platformStatus: 'loading', platformTodos: null,
 salesShortcuts: [{ title: '登记客户', icon: 'person-filled', action: 'customer' }, { title: '灵感检索', icon: 'home-design-icon', action: 'inspiration', url: '/design-migration/pages/library/index' }, { title: '快速预算', icon: 'plan-file', action: 'quickBudget', url: '/pages/workflow/explore/index?view=budget' }, { title: '设计与报价', icon: 'contract', action: 'documents', url: '/pages/customers/index?intent=documents' }],
 creation: [{ title: '爆款二创', icon: 'fire', action: 'remix' }, { title: '数字人口播', icon: 'person-filled', action: 'digital' }, { title: 'AI视频', icon: 'video-filled', action: 'video' }]
 },
@@ -25,69 +54,103 @@ const keyword = e.detail.value.trim();
 this.setData({keyword});this.filterCustomers();
 }
 });
-const dashboardShow=definition.onShow;
-definition.onShow=function(){const a=require('../../utils/access').context(),auth=require('../../api/auth'),post=(()=>{try{return http.token()?auth.currentApiPost():null;}catch(e){return null;}})();dashboardShow.call(this);this.setData({active:a.active||!!post});this.loadPlatformHome();};
-// API 态工作台：客资/本月委托/获客漏斗并行拉取；平台待办走 PTPage。失败显示错误态，绝不回落本地演示数据。
-definition.loadPlatformHome=function(){
-const auth=require('../../api/auth');
-const token=http.token(),post=(()=>{try{return token?auth.currentApiPost():null;}catch(e){return null;}})();
-if(!token||!post){this.guestHome();return;}
-const sessionGen=http.sessionGeneration(),scope=[sessionGen,post.orgId,post.postId].join(':');
-if(this.__homeRequest&&this.__homeRequest.scope===scope)return this.__homeRequest.promise;
-const sameScope=this.__homeScope===scope;this.__homeScope=scope;
-const gen=this.__platGen=(this.__platGen||0)+1;
-const salesHome=['sales','sales-lead'].includes(post.roleCode);
-const context={isSalesHome:salesHome,isBossBiz:['boss','owner'].includes(post.roleCode),platformError:''};
-if(!sameScope)Object.assign(context,{salesName:post.name||post.nickname||'同事',salesDate:CRM.today(),platformStatus:'loading',todayCount:'—',appointmentCount:'—',customerCount:'—',overdueCount:0,commission:{value:'—',unit:'元'},platCustomers:[],platCommissions:[],platGrowth:null,customers:[],filteredCustomers:[],bossBiz:null,recentCustomer:null,recentCreation:null});
-this.setData(context);
-http.get('/platform/profile/mine').then(profile=>{if(!this.stale(gen,sessionGen)&&profile&&profile.nickname)this.setData({salesName:profile.nickname});}).catch(()=>{});
-PTPage.refresh(this,false);
-const current=()=>this.stale(gen,sessionGen);
-const request=Promise.all([customerHome(current),loadSummaryRows(commissionApi.commissions.page,current,'委托'),contentApi.growth.summary(),contentApi.drafts.works().catch(()=>[])]).then(([home,commRows,growth,works])=>{
-if(this.stale(gen,sessionGen))return;
-this.applyPlatformHome(post,home,commRows,growth,require('../../utils/platform-content').rowsOf(works));
-}).catch(err=>{
-if(err&&err.silent)return;
-if(err&&err.code===401){if(!this.stale(gen,sessionGen))this.guestHome();return;}
-if(this.stale(gen,sessionGen))return;
-const bossView=!!(post&&['boss','owner'].includes(post.roleCode));
-this.setData({platformStatus:'degraded',platformError:CRM.errorMessage(err),platCustomers:[],platCommissions:[],platGrowth:null,customers:[],filteredCustomers:[],isSalesHome:['sales','sales-lead'].includes(post.roleCode),isBossBiz:bossView,bossBiz:null,recentCustomer:null,recentCreation:null,todayCount:'—',overdueCount:0,appointmentCount:'—',customerCount:'—',commission:{value:'—',unit:'元'}});
-});
-const pending={scope,promise:null};
-pending.promise=request.finally(()=>{if(this.__homeRequest===pending)this.__homeRequest=null;});
-this.__homeRequest=pending;return pending.promise;
-};
-definition.stale=function(gen,sessionGen){return gen!==this.__platGen||sessionGen!==http.sessionGeneration();};
-// 游客/无岗位：只保留登录引导与空态，不注入任何本地演示数据
-definition.guestHome=function(){this.__platGen=(this.__platGen||0)+1;this.__homeScope='';this.__homeRequest=null;PTPage.refresh(this,false);this.setData({platformStatus:'',platformError:'',platCustomers:[],platCommissions:[],platGrowth:null,customers:[],filteredCustomers:[],isSalesHome:false,isBossBiz:false,bossBiz:null,todayCount:0,overdueCount:0,appointmentCount:0,commission:null,recentCustomer:null,recentCreation:null});};
-definition.applyPlatformHome=function(post,home,commRows,growth,works){
-const day=CRM.today(),counts=(home&&home.counts)||{},dueRows=(home&&home.due)||[];
-const count=(value,fallback)=>Number.isFinite(Number(value))?Number(value):fallback;
-// 委托汇总沿用现有纯函数（客户传空名单）；客户数字读服务端 follow-summary，口径与客户列表分栏一致。
-const {monthRows,commission}=CRM.homeSummary([],commRows,post,day);
-const overdue = dueRows.filter(row => row.appointment && row.appointment < day);
-// wxml 客户行原键名适配：desc/button/action/avatar 由 API 行映射补齐
-const desk=dueRows.map(r=>({...r,avatar:'/assets/avatar-wang.jpg',desc:r.detail,button:r.action,action:'customerDetail'}));
-const g=growth&&typeof growth==='object'?growth:{};
-const following=count(counts.following,0);
-const week='日一二三四五六'.charAt(new Date(day+'T12:00:00+08:00').getUTCDay());
-const dateText=Number(day.slice(5,7))+'月'+Number(day.slice(8,10))+'日 周'+week;
-const patch={platformStatus:'ready',platformError:'',platCustomers:desk,platCommissions:monthRows.slice(0,50),platGrowth:g,customers:desk,filteredCustomers:this.filterRows(desk),
-recentCustomer:desk[0]?{id:desk[0].id,initial:desk[0].initial,name:desk[0].name,stage:desk[0].stageName}:null,
-recentCreation:(works&&works[0])?{id:'work:'+(works[0].workId!=null?works[0].workId:works[0].id),title:String(works[0].title||'我的作品'),badge:'我的作品',image:'/assets/business-video.jpg'}:null};
-if(['boss','owner'].includes(post.roleCode)){
-const leads=g.consultations??'—',converted=g.linkedCustomers??'—',signed=g.signedCustomers??'—';
-const metrics=[['已发布',g.publishedCount],['有效咨询',leads],['关联客户',converted],['关联客户已签约',signed],['关联客户有净实收',g.netPaidCustomers]];
-const max=Math.max(1,...metrics.map(([,v])=>Number(v)||0));
-const funnel=metrics.map(([label,v])=>({label,value:v??'—',width:Math.round(100*(Number(v)||0)/max)}));
-patch.isSalesHome=false;patch.isBossBiz=true;patch.bizDate=dateText;
-patch.bossBiz={commission,commissionCount:monthRows.length,leads,following,converted,signed,funnel,staleCount:count(counts.overdue,overdue.length),staleNames:overdue.slice(0,2).map(r=>r.name).join('、'),due:count(counts.due,0),appointments:count(counts.appointments,0)};
-}else{
-patch.isSalesHome=true;patch.isBossBiz=false;
-patch.customerCount=count(counts.total,0);
-patch.salesDate=dateText;patch.todayCount=count(counts.due,0);patch.overdueCount=count(counts.overdue,overdue.length);patch.appointmentCount=count(counts.appointments,0);patch.commission=commission;
+function currentPost() {
+  try { return http.token() ? require('../../api/auth').currentApiPost() : null; }
+  catch { return null; }
 }
-this.setData(patch);
+const dashboardShow=definition.onShow;
+definition.onShow=function(){const a=require('../../utils/access').context(),post=currentPost();dashboardShow.call(this);this.setData({active:a.active||!!post});this.loadPlatformHome();};
+// 每个区块独立落屏；Promise.all 只结束本轮刷新，不阻塞首个可用区块。
+definition.loadPlatformHome = function () {
+  const post = currentPost();
+  const isSalesHome = ['sales', 'sales-lead'].includes(post?.roleCode);
+  const isBossBiz = ['boss', 'owner'].includes(post?.roleCode);
+  if (!post || !isSalesHome && !isBossBiz) return this.guestHome();
+
+  const day = CRM.today(), identity = apiScope(), generation = http.sessionGeneration();
+  const scope = JSON.stringify([identity, day]);
+  if (this.__homeRequest?.scope === scope) return this.__homeRequest.promise;
+  const flight = { scope };
+  this.__homeRequest = flight;
+  if (this.__homeScope !== scope) {
+    this.__homeScope = scope;
+    this.setData({ ...emptyHome, isSalesHome, isBossBiz, platformStatus: 'loading',
+      customerPending: isSalesHome, workPending: isSalesHome,
+      salesName: post.name || post.nickname || '同事', bossBiz: isBossBiz ? emptyBoss() : null });
+  }
+  PTPage.refresh(this, false);
+
+  const active = () => {
+    if (this.__homeRequest !== flight) return false;
+    if (generation !== http.sessionGeneration() || !currentPost() || identity !== apiScope()) {
+      this.guestHome();
+      return false;
+    }
+    if (day === CRM.today()) return true;
+    this.loadPlatformHome();
+    return false;
+  };
+  const errors = [];
+  const patch = values => {
+    const changed = {};
+    for (const key of Object.keys(values)) {
+      if (JSON.stringify(this.data[key]) !== JSON.stringify(values[key])) changed[key] = values[key];
+    }
+    if (Object.keys(changed).length) this.setData(changed);
+  };
+  const update = values => patch(isBossBiz ? { bossBiz: { ...this.data.bossBiz, ...values } } : values);
+  const read = async (label, fetch, map, clear) => {
+    try {
+      const result = await fetch();
+      if (active()) update(map(result));
+    } catch (err) {
+      if (!active()) return;
+      if (err?.postInvalid || [401,1103000002].includes(Number(err?.code))) return this.guestHome();
+      const denied = Number(err?.code) === 403 || Number(err?.statusCode) === 403;
+      // 同身份短暂断网不清空最近办理；拒绝访问或统计无效时不能保留旧值当本次结果。
+      if (denied || isBossBiz) update(clear);
+      else if (clear.customerPending === false) patch({ customerPending: false, customerUnavailable: true });
+      else if (clear.workPending === false) patch({ workPending: false });
+      if (label) errors.push(label + (denied ? '无权查看' : '更新失败'));
+    }
+  };
+  const due = size => crmApi.customers.page(1, size, undefined, 'DUE');
+  const jobs = isSalesHome ? [
+    // 概览、待办由各自组件加载。普通业务只展示一名客户和一件作品，不需要委托或获客漏斗。
+    read('', () => http.get('/platform/profile/mine'), row => row?.nickname ? { salesName: row.nickname } : {},
+      { salesName: post.name || post.nickname || '同事' }),
+    read('客户', () => due(1), result => {
+      const row = dueRows(result, day)[0];
+      return { customerPending: false, customerUnavailable: false, recentCustomer: row ? { id: row.id, initial: row.initial, name: row.name, stage: row.stageName } : null };
+    }, { recentCustomer: null, customerPending: false, customerUnavailable: true }),
+    read('作品', contentApi.drafts.recent, rows => ({ recentCreation: recentWork(rows), workPending: false }),
+      { recentCreation: null, workPending: false })
+  ] : [
+    read('跟进统计', crmApi.customers.followSummary, result => ({
+      following: count(result?.following), staleCount: count(result?.overdue),
+      due: count(result?.due), appointments: count(result?.appointments)
+    }), followPlaceholder),
+    read('客户', () => due(20), result => ({
+      staleNames: dueRows(result, day).filter(row => row.appointment && row.appointment < day)
+        .slice(0, 2).map(row => row.name).join('、')
+    }), { staleNames: '' }),
+    read('获客', contentApi.growth.summary, growthCard, growthCard()),
+    read('委托统计', commissionApi.commissions.businessMonth, result => {
+      if (result?.period !== day.slice(0, 7)) throw Error('委托月份不匹配');
+      return { commissionCount: count(result.count) };
+    }, { commissionCount: '—' })
+  ];
+  flight.promise = Promise.all(jobs).then(() => {
+    if (active()) patch({ platformStatus: errors.length ? 'degraded' : 'ready', platformError: errors.join('、') });
+  }).finally(() => { if (this.__homeRequest === flight) this.__homeRequest = null; });
+  return flight.promise;
+};
+definition.onUnload = function () { this.__homeRequest = null; };
+definition.guestHome = function () {
+  this.__homeScope = '';
+  this.__homeRequest = null;
+  PTPage.init(this);
+  this.setData({ ...emptyHome, canBusiness: false });
 };
 definition.filterRows=function(rows){const keyword=this.data.keyword||'';if(!keyword)return rows;return rows.filter(c=>((c.name||'')+(c.searchText||'')+(c.desc||'')).includes(keyword));};
 definition.filterCustomers=function(){this.setData({filteredCustomers:this.filterRows(this.data.customers||[])});};

@@ -214,29 +214,6 @@ function tabFilter(rows, tab, ctx) {
   return rows;
 }
 
-// 业务首页与老板首页共用全量分页及统计口径；列表预览的条数不影响指标。
-async function loadSummaryRows(fetchPage, isStale, label) {
-  const pageSize = 100, limit = 10000, result = [];
-  let expectedTotal = null;
-  for (let pageNo = 1; pageNo <= Math.ceil(limit / pageSize); pageNo++) {
-    if (isStale()) throw { silent: true };
-    const response = await fetchPage(pageNo, pageSize);
-    if (isStale()) throw { silent: true };
-    const rows = response && Array.isArray(response.list) ? response.list : null;
-    const total = Number(response && response.total);
-    if (!rows || !Number.isInteger(total) || total < 0) throw new Error(label + '汇总分页返回无效');
-    if (total > limit) throw new Error(label + '记录超过' + limit + '条，汇总暂不可用');
-    if (expectedTotal === null) expectedTotal = total;
-    else if (total !== expectedTotal) throw new Error(label + '汇总期间总数变化，请重试');
-    if (rows.length > pageSize || result.length + rows.length > expectedTotal) throw new Error(label + '汇总分页数据异常');
-    if (rows.length === 0 && result.length < expectedTotal) throw new Error(label + '汇总分页存在空洞，请重试');
-    result.push(...rows);
-    if (result.length === expectedTotal) return result;
-    if (rows.length < pageSize) throw new Error(label + '汇总分页不完整，请重试');
-  }
-  throw new Error(label + '汇总超出安全分页范围');
-}
-
 function homeSummary(customers, commissions, post, day) {
   day = day || today();
   const rows = (customers || []).map(c => customerRow(c, { today: day, canWrite: can(post, 'write') }));
@@ -537,7 +514,7 @@ function errorMessage(err, action) {
 
 module.exports = {
   CRM_ROLES, CRM_ROLESTEPS, pageMode, can, collectError, toDate, dateToArray, today, daysBetween, maskPhone, statusText,
-  customerRow, workflowProgress, sortRows, stageDistribution, tabFilter, loadSummaryRows, homeSummary, latestSchemeSize, detailView,
+  customerRow, workflowProgress, sortRows, stageDistribution, tabFilter, homeSummary, latestSchemeSize, detailView,
   commandKey, capturePayload, updatePayload, addressPayload, addressError, transferPayload,
   validPhone, within, errorMessage,
   // P2 交易流（契约=docs/backend-parity/12）
