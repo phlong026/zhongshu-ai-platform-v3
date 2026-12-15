@@ -27,6 +27,7 @@ function dashboard(result, filters) {
   const money = amount(business.signedAmountCents);
   return {
     period: scope.period,
+    historyNote: thisMonth ? '' : '历史月份按当前有效门店、品牌和有效施工合同回看，并非当月快照。平台使用仅统计已记录数据，无记录不代表未使用。',
     dateRange: [scope.dateFrom, scope.dateTo].join(' — '), endMonth: String(scope.asOf).slice(0, 7),
     metrics: [
       metric('all', '合作加盟商', count(scope.franchiseCount), '家', '', count(scope.brandCount) + '个品牌', 'house'),
