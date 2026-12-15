@@ -1187,6 +1187,22 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
             .isInstanceOf(RuntimeException.class);
     }
 
+    @Test void engineeringCostIsRecognisedExactlyOnceBeforeAndAfterPostingAndPartialPayment() {
+        long expense=IdWorker.getId();
+        jdbc.update("INSERT INTO fr_eng_expense(id,company_id,project_id,name,purpose,amount_cents,author_user_id) VALUES(?,?,?,'人工费','LABOR',100000,?)",
+                expense,finance.orgId(),project,finance.userId());
+        assertThat(accounting.get(finance,project)).containsEntry("confirmedCostCents","100000")
+                .containsEntry("unlinkedExpenseCents","100000").containsEntry("payableOutstandingCents","0");
+        long payable=payments.registerPayable(finance,"f08-post",new FinPaymentService.PayableCommand(
+                finance.orgId(),project,"人工费",100000,"劳务方","原费用对应的应付"));
+        jdbc.update("UPDATE fr_eng_expense SET payable_id=? WHERE id=?",payable,expense);
+        assertThat(accounting.get(finance,project)).containsEntry("confirmedCostCents","100000")
+                .containsEntry("unlinkedExpenseCents","0").containsEntry("payableOutstandingCents","100000");
+        payments.register(finance,"f08-paid",new FinPaymentService.PaymentCommand(payable,40000,LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,null));
+        assertThat(accounting.get(finance,project)).containsEntry("confirmedCostCents","100000")
+                .containsEntry("unlinkedExpenseCents","0").containsEntry("payableOutstandingCents","60000");
+    }
+
     @Test void originalExpenseChangesInvalidateAccountingBeforeAndAfterItsPayableExists() {
         long expense=IdWorker.getId();
         jdbc.update("INSERT INTO fr_eng_expense(id,company_id,project_id,name,purpose,amount_cents,author_user_id) VALUES(?,?,?,'劳务确认','LABOR',10000,?)",expense,finance.orgId(),project,finance.userId());
