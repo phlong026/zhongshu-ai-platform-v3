@@ -33,9 +33,9 @@ const receivableId='9007199254740992',receivableContract='9007199254740987',rece
 const receivablePath='/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+receivableId+'&homeStageVersion='+receivableVersion;
 function receivableHarness(){
  const h=refreshHarness(0),{page,state,http,api,req}=h,opens=[],reads=[];
- state.post={...state.post,orgType:'store',permissions:['franchise:fin:query','franchise:fin:register','franchise:sale:collect']};
+ state.post={...state.post,orgType:'store',permissions:['franchise:fin:register']};
  const stage={id:receivableId,contract_id:receivableContract,label:'第二期',customer_name:'甲',stage:'BASE_DONE',
-   plan_version:3,amount_cents:40800000,collected_cents:0};
+   plan_version:3,can_collect:true,amount_cents:40800000,collected_cents:0};
  const wx={pageScrollTo(){},showToast(){}};
  const loadModule=(filename,override={})=>{
   const file=path.resolve('miniprogram',filename),real=createRequire(file),module={exports:{}};
@@ -51,6 +51,7 @@ function receivableHarness(){
   if(endpoint==='/platform/profile/mine')return {nickname:'原岗位'};
   if(endpoint.endsWith('/staff')&&fail==='staff')throw {statusCode:503,message:'员工名单暂不可用'};
   if(endpoint.endsWith('/staff')&&fail==='staff-denied')throw {statusCode:403,message:'员工名单权限未确认'};
+  if(endpoint.endsWith('/workbench/books'))return state.stageBooks||[];
   if(endpoint==='/franchise/sales/financial-stages'){
    if(holdStage)return holdStage();
    return [{...stage,id:Number(receivableId),customer_name:'精度不可信的记录'},stage];
@@ -169,7 +170,7 @@ test('原期次重试后换岗位，旧成功回应不能打开或污染新岗�
 });
 
 test('权限资料不可读或未获收款能力，原期次重试不得打开写表单',async()=>{
- for(const permissions of [undefined,['franchise:fin:query']]){
+ for(const permissions of [undefined,['franchise:engineering:query']]){
   const h=receivableHarness();
   h.state.post={...h.state.post,permissions};h.navigate(h.home());h.page.onShow();await tick();
   assert.match(h.page.data.homeStageNotice,/权限未确认/);
@@ -177,11 +178,34 @@ test('权限资料不可读或未获收款能力，原期次重试不得打开�
   await h.page.retryHomeStage();await tick();assert.deepEqual(h.opens,[]);
   h.page.onUnload();
  }
+ for(const canCollect of [false,undefined,'true']){
+  const deniedByServer=receivableHarness();
+  deniedByServer.stage.can_collect=canCollect;
+  deniedByServer.navigate(deniedByServer.home());deniedByServer.page.onShow();await tick();
+  assert.match(deniedByServer.page.data.homeStageNotice,/权限未确认/);
+  assert.deepEqual(deniedByServer.opens,[]);
+  deniedByServer.page.onUnload();
+ }
  const denied=receivableHarness();
  denied.navigate(denied.home());denied.readiness('staff-denied');denied.page.onShow();await tick();
  assert.equal(denied.page.data.homeStageRetry,true);assert.deepEqual(denied.opens,[]);
  denied.readiness();denied.page.retryHomeStage();await tick();
  assert.deepEqual(denied.opens,[receivableId]);denied.page.onUnload();
+});
+
+test('旧项目路径用唯一合同账本绑定原项目，两书不同项目不可猜测',async()=>{
+ const h=receivableHarness(),project='9007199254741011',other='9007199254741022';
+ h.state.stageBooks=[{scope:'project:'+project,project_id:project,sale_contract_id:receivableContract},
+  {scope:'project:'+other,project_id:other,sale_contract_id:receivableContract}];
+ h.navigate(h.home()+'&projectId='+project);h.page.onShow();await tick();
+ assert.deepEqual(h.opens,[]);
+ assert.equal(h.page.data.homeStageNotice,'原期次暂未核实');
+ assert.equal(h.page.data.homeStageRetry,true);
+ h.state.stageBooks=h.state.stageBooks.slice(0,1);
+ await h.page.retryHomeStage();await tick();
+ assert.deepEqual(h.opens,[receivableId]);
+ assert.equal(h.page.data.wbForm.scope,'project:'+project);
+ h.page.onUnload();
 });
 
 function flowViewport(){

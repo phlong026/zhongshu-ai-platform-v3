@@ -1686,13 +1686,13 @@ test('a typed due-receivable route refuses an earlier plan version, while same-v
  const {page,http,auth}=harness();
  const id='9007199254740999',contract='9007199254740998';
  http.routeScope=page.__financeIdentity=page.__ledgerRouteIdentity='finance-stage-test';
- auth.currentApiPost=()=>({roleCode:'finance',orgType:'store',permissions:['franchise:fin:query','franchise:sale:collect']});
+ auth.currentApiPost=()=>({roleCode:'finance',orgType:'store',permissions:['franchise:fin:register']});
  page.__messageWorkbenchReady=true;page.__homeStageLedgerState='ready';
  for(const candidate of [{homeStageVersion:'2'},{homeStageVersion:''},{homeStageVersion:'3'},{}]){
   page.options={homeStage:id,...candidate};
   page.__homeStageOpened=false;
   page.setData({view:'flows',flowTab:'receivables',wbForm:null,platformFinance:{status:'ready'},
-    financialStages:[{id,contract_id:contract,plan_version:3,amount_cents:40800000,collected_cents:0}]});
+    financialStages:[{id,contract_id:contract,plan_version:3,can_collect:true,amount_cents:40800000,collected_cents:0}]});
   page.refreshJourney();
   if(candidate.homeStageVersion==='3'||!Object.hasOwn(candidate,'homeStageVersion')){
    assert.equal(page.data.wbForm.stageId,id);assert.equal(page.data.wbForm.scope,'contract:'+contract);

@@ -137,7 +137,11 @@ module.exports=function(page,api){
  page.refreshJourney=function(){
   if(!this.data.journeyEnabled)return;
   const books=this.data.workbenchBooks||[],exact=!!homeStageRoute(this);
-  const stages=(this.data.financialStages||[]).filter(s=>!exact||stageId(s.id)).map(s=>({...s,project_id:s.project_id||books.find(b=>String(b.sale_contract_id)===String(s.contract_id))?.project_id})),facts=this.__financeFacts;
+  const stages=(this.data.financialStages||[]).filter(s=>!exact||stageId(s.id)).map(s=>{
+   const matchingBooks=books.filter(b=>exact?stageId(s.contract_id)&&stageId(s.contract_id)===stageId(b.sale_contract_id):String(s.contract_id)===String(b.sale_contract_id));
+   const projects=exact?[...new Set(matchingBooks.map(b=>stageId(b.project_id)).filter(Boolean))]:[];
+   return {...s,project_id:s.project_id||(exact?(projects.length===1?projects[0]:undefined):matchingBooks[0]?.project_id)};
+  }),facts=this.__financeFacts;
   const payables=facts?J.payableRows(facts,books,stages,this.data.reimbursementRows).map(q=>{if(q.sourceType!=='performance'&&q.stage!=='performance'&&!String(q.agreementRef||'').startsWith('perf-commission:'))return q;const stage=(this.__commissionStages||[]).find(s=>String(s.payableId)===q.id),hold=!stage||stage.reviewDue||!stage.eligible;return {...q,sourceType:'performance',name:stage?.label||'项目回款提成',label:(stage?.label||'项目回款提成')+' · '+q.counterparty+' · 待付 ¥'+q.remainingText,canPay:q.canPay&&!hold,canAdjust:false,commissionHold:hold&&q.remainingCents>0,holdReason:hold&&q.remainingCents>0?(!stage?'提成状态未能核实，请刷新重试':stage.reviewDue?'回款已变化，请由老板核对提成':'阶段回款尚未达到付款条件'):''};}):[];
   const cash=facts?J.cashRows(facts,books,stages,auth.currentApiPost()?.roleCode):[];
   this.__journeyCash=cash;
@@ -181,9 +185,7 @@ module.exports=function(page,api){
   if(!id||route.projectId&&!project||versioned&&!required)return homeStageNotice(this,'原期次链接不完整或原单已变化，请从最新待办核对');
   const scope=homeStageScope(this);
   if(!scope)return homeStageNotice(this,'原期次暂未核实，请切回打开此待办的门店财务岗位');
-  const permissions=auth.currentApiPost()?.permissions;
-  if(!Array.isArray(permissions)||!permissions.includes('franchise:fin:query')||!permissions.includes('franchise:sale:collect'))
-   return homeStageNotice(this,'原期次暂未核实，当前岗位收款权限未确认',true);
+  if(PF.registrationIssue(auth.currentApiPost()))return homeStageNotice(this,'原期次暂未核实，当前岗位收款权限未确认',true);
   if(scope!==this.__financeIdentity)return homeStageNotice(this,'原期次暂未核实',true);
   if(this.__homeStageLedgerState==='failed'||this.__homeStageWorkbenchFailed)return homeStageNotice(this,'原期次暂未核实',true);
   if(this.__homeStageLedgerState==='loading'||this.data.bookEmployeeFactsLoading)return homeStageNotice(this,'正在核对原期次…');
@@ -197,6 +199,9 @@ module.exports=function(page,api){
   if(!stage||!version||!contract||rawProject&&!originalProject||project&&originalProject!==project)
    return homeStageNotice(this,'原期次暂未核实',true);
   if(versioned&&version!==required)return homeStageNotice(this,'收款计划版本已变化，请从最新待办核对原期次');
+  // The position profile only advertises fin:register. The scoped server response
+  // must independently confirm the permission used by the actual collection command.
+  if(stage.can_collect!==true)return homeStageNotice(this,'原期次暂未核实，当前岗位收款权限未确认',true);
   const total=stageCents(stage.amount_cents),paid=stageCents(stage.collected_cents);
   if(!Number.isSafeInteger(total)||!Number.isSafeInteger(paid)||total<0||paid<0)
    return homeStageNotice(this,'原期次暂未核实',true);
