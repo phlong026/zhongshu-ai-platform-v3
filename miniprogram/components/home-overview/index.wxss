@@ -51,6 +51,7 @@
 .finance-pending .finance-row:first-child{margin-right:25rpx}
 .finance-pending .finance-row:last-child{margin-left:25rpx}
 .finance-detail-value{margin-left:auto;min-width:0;text-align:right;white-space:normal;overflow-wrap:anywhere;color:#191713;font-weight:500}
+.finance .material-review.review-zero{min-height:72rpx}
 .material-review .finance-detail-value{font-size:24rpx}
 .finance-hint{font-size:23rpx;line-height:1.5;color:#655f58;padding:14rpx 0 18rpx}
 .finance-info{width:27rpx;height:27rpx;flex:none}

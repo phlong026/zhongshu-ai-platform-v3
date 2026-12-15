@@ -153,10 +153,13 @@ Page({
  loadTransferTargets(sessionGenAtRequest){
   const PFc=this.__pf,post=this.__post;
   const gen=this.__candGen=(this.__candGen||0)+1,sessionGen=this.__http.sessionGeneration(),postKey=this.__postKey;
-  return require('../../api/org').orgStaff(post.orgId).then(rows=>{
+  this.__transferCandidates=[];
+  this.setData({ownerOptions:[]});
+  if(!['boss','owner','sales-lead'].includes(post.roleCode))return this.setData({platformError:'请由业务负责人或老板转交客户'});
+  return this.__http.get('/franchise/customers/transfer-options',{customerId:String(this.id)}).then(rows=>{
    if(this.__unloaded||gen!==this.__candGen||sessionGen!==this.__http.sessionGeneration()||postKey!==this.__postKey)return;
    this.__transferStaff={postKey,rows:rows||[]};
-   const targets=(rows||[]).filter(r=>['sales','sales-lead'].includes(r.roleCode)&&r.active===true);
+   const targets=(rows||[]).filter(r=>r.currentOwner===false&&['sales','sales-lead'].includes(r.roleCode)&&r.active===true);
    // 只在不同员工的姓名和部门相同时补尾号，不把完整号码写入候选或页面。
    const labelOf=r=>r.name+' · '+(r.teamName||r.roleCode||'');
    const remember=(groups,label,userId)=>{
@@ -167,7 +170,7 @@ Page({
    targets.forEach(r=>remember(byLabel,labelOf(r),String(r.userId)));
    const withHint=targets.map(r=>{
     const userId=String(r.userId),label=labelOf(r),same=byLabel.get(label).size>1;
-    const mobile=String(r.mobile||'').trim(),tail=/^1\d{10}$/.test(mobile)?mobile.slice(-4):'';
+    const tail=/^\d{4}$/.test(r.tail||'')?r.tail:'';
     const shown=same&&tail?label+' · 手机尾号 '+tail:label;
     remember(byHint,shown,userId);
     return {userId,label:shown,missingHint:same&&!tail};
@@ -184,9 +187,9 @@ Page({
    }
    this.reconcileTransferOwner();
   }).catch(err=>{
+   if(this.__unloaded||gen!==this.__candGen||sessionGen!==this.__http.sessionGeneration()||postKey!==this.__postKey)return;
    if(this.handle401(err,sessionGenAtRequest))return;
-   if(this.stale(gen,sessionGen,postKey))return;
-   this.setData({platformError:'接手人列表加载失败：'+PFc.errorMessage(err)});
+   this.setData({platformError:'接手人加载失败，'+PFc.errorMessage(err)});
   });
  },
  reconcileTransferOwner(){const customer=this.data.customer,staff=this.__transferStaff;if(!customer||!staff||staff.postKey!==this.__postKey)return;const ownerId=String(customer.ownerUserId||''),rows=(staff.rows||[]).filter(r=>r.active===true&&String(r.userId||'')===ownerId),canonical=['sales','sales-lead'].map(role=>rows.find(r=>r.roleCode===role)).find(Boolean),named=rows.find(r=>String(r.name||'').trim()),name=canonical&&String(canonical.name||named&&named.name||'').trim();this.setData({customer:{...customer,ownerDisplay:name||'负责人待核',ownerRoleName:name?(Job.roles[canonical.roleCode]||canonical.roleCode):''}});},

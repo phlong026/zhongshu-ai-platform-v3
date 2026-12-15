@@ -327,6 +327,8 @@ test('cancelled-material settlement keeps original debt and only adds the server
  const show=facts=>JSON.stringify(render(file,{view:'closure',closureOpen:'settlement',closure:{steps:[{key:'settlement'}]},p:{id:'original-project'},expanded:{},actions:[],settle:settleView(facts)}),(key,value)=>key==='parent'?undefined:value);
  const facts={materialsTotalCents:10000,materialsPaidCents:4000,materialsRemainingCents:6000,materialsNote:'已取消材料仍有原应付或实际付款，请财务核对原付款事项。'};
  const view=settleView(facts);
+ assert.equal(settleView({}).hasPayables,false);
+ assert.equal(settleView({expensesTotalCents:0}).hasPayables,true);
  assert.equal(view.materialsTotalText,'¥ 100');
  assert.equal(view.materialsPaidText,'¥ 40');
  assert.equal(view.materialsRemainingText,'¥ 60');

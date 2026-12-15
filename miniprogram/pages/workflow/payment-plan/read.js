@@ -9,7 +9,7 @@ const authorized = post => post?.orgType === 'store' && ['boss', 'owner', 'finan
   && String(post.postId) === String(http.currentPostId());
 
 Page({
-  data: { record: null, stageId: '', loading: false, error: '', fileError: '' },
+  data: { showIds: false, record: null, stageId: '', loading: false, error: '', fileError: '' },
   onLoad(options = {}) {
     this.contractId = model.id(options.contractId);
     this.stageId = model.id(options.stageId);
@@ -25,7 +25,7 @@ Page({
     if (!this.contractId || this.invalidStage) return this.setData({ record: null, loading: false, error: '原合同或期次编号无效' });
     if (!savedScope || !authorized(post)) return this.setData({ record: null, loading: false, error: '当前工作身份无权查看合同' });
     const request = this.request = { scope: savedScope };
-    this.setData({ record: null, loading: true, error: '', fileError: '' });
+    this.setData({ showIds: false, record: null, loading: true, error: '', fileError: '' });
     try {
       const response = await api.get(this.contractId);
       if (!this.active(request)) return;
@@ -40,6 +40,9 @@ Page({
     } finally {
       if (this.request === request && !this.active(request)) this.setData({ record: null, loading: false, error: '工作身份已变化，请重新加载' });
     }
+  },
+  toggleIds() {
+    if (this.data.record && this.active(this.request)) this.setData({ showIds: !this.data.showIds });
   },
   async openFile() {
     const request = this.request, record = this.data.record;

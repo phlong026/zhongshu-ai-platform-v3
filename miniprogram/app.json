@@ -74,6 +74,7 @@
         "cash-ledger/index",
         "accounting/index",
         "payroll/index",
+        "purchases/index",
         "operations/index",
         "commission/index",
         "brief/index"

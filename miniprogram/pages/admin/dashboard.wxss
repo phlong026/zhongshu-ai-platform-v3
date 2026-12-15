@@ -1,0 +1,55 @@
+page{background:#f6f5f3;color:#191613;font-family:var(--zs-font-family)}
+.dashboard{--brown:#804015;--hair:#ece6e0;--secondary:#69635e;padding-top:10rpx;padding-left:14rpx;padding-right:14rpx;font-size:26rpx;line-height:1.4}
+.dashboard button,.sheet button{background:transparent;padding:0;margin:0;line-height:inherit;font-size:inherit;text-align:left;border-radius:0;font-weight:inherit;color:inherit;min-width:0}
+.dashboard button[disabled]{color:inherit;opacity:1}
+.dashboard .panel{background:#fff;padding:15rpx 26rpx 12rpx;border-radius:20rpx;margin-bottom:12rpx;overflow:hidden}
+.dashboard .cover{position:relative;background:linear-gradient(175deg,#fff8f0,#fff 74%);border:2rpx solid #fff;padding-top:16rpx}
+.sketch{position:absolute;top:8rpx;right:22rpx;width:462rpx;height:133rpx;opacity:.67;pointer-events:none}
+.dashboard .heading,.dashboard .line,.names,.actions,.tabs,.period-pill,.dashboard .more,.columns,.dashboard .count-row .cell,.dashboard .shortcuts .cell{display:flex;align-items:center}
+.dashboard .heading{justify-content:space-between;font-size:33rpx;line-height:1.36;font-weight:680;min-height:48rpx;position:relative}
+.dashboard .title{font-size:32rpx;font-weight:680}
+.dashboard .more,.aside,.by,.start-date,.dashboard .message,.home-empty{font-size:24rpx;font-weight:400;color:var(--secondary)}
+.dashboard .more{gap:10rpx;min-height:48rpx}
+.dashboard .message,.home-empty{width:100%;display:block;padding:12rpx 8rpx;text-align:center}
+.dashboard .message{color:var(--brown)}
+.period-pill{border-radius:36rpx;padding:5rpx 19rpx;background:#fffffff0;gap:12rpx;border:1rpx solid #e4dfd9;color:#211c19;font-size:24rpx;font-weight:450}
+.caret,.chev{flex-shrink:0;width:14rpx;height:14rpx;border-right:3rpx solid #726b65;border-bottom:3rpx solid #726b65;transform:rotate(-45deg);margin-right:4rpx}
+.caret{width:12rpx;height:12rpx;transform:rotate(45deg);margin-top:-6rpx}
+.columns{position:relative;margin:0 -12rpx;align-items:stretch}
+.columns .cell{position:relative;flex:1;min-width:0}
+.columns .cell+.cell::before{content:'';position:absolute;left:0;top:12%;height:76%;border-left:1rpx solid #ded3c8}
+.hero-row{margin-top:34rpx;margin-bottom:14rpx}
+.hero-row .cell{padding-left:14rpx}
+.hero-row .cell+.cell{padding-left:28rpx}
+.hero-row .cell+.cell::before{top:40%;height:54%}
+.hero-label{font-size:25rpx;line-height:40rpx;font-weight:520;white-space:nowrap}
+.big-value,.balance,.figure{font-family:Arial,'PingFang SC',sans-serif;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
+.big-value{font-size:68rpx;color:var(--brown);line-height:1.08;letter-spacing:-1.6rpx}
+.unit{font-size:25rpx;font-weight:450;margin-left:7rpx;letter-spacing:0}
+.big-value .unit,.balance .unit{font-size:33rpx}
+.big-value.long-value{font-size:52rpx;line-height:73rpx}
+.big-value.small-value{font-size:38rpx;line-height:73rpx}
+.big-value.small-value{overflow:hidden;text-overflow:ellipsis}
+.figure{font-size:37rpx;line-height:1.24;vertical-align:middle}
+.dashboard .tiles{margin:10rpx -22rpx 4rpx}
+.dashboard .tiles .cell{padding-left:25rpx}
+.tile-label{font-size:24rpx;white-space:nowrap;line-height:36rpx}
+.cover .tiles{padding-top:16rpx;margin:14rpx -12rpx 8rpx;border-top:1rpx solid var(--hair)}
+.cover .tiles .cell+.cell::before{top:7%;height:86%}
+.dashboard .line{width:100%;gap:16rpx;font-size:27rpx;min-height:66rpx;line-height:1.45;font-weight:500}
+.line+.line{border-top:1rpx solid var(--hair)}
+.names{min-width:0;gap:16rpx}
+.stretch{flex:1;min-width:0}
+.subject,.by{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.subject{font-size:28rpx;font-weight:600}
+.by{flex-shrink:0;max-width:38%}
+.end{margin-left:auto;white-space:nowrap;flex-shrink:0}
+.end .figure,.team-row .figure{margin-right:7rpx}
+.villa{width:110rpx;height:64rpx;flex-shrink:0}
+.dashboard .red{color:#b12219}
+.dashboard .amber{color:#a45607}
+.dashboard .green{color:#087e48}
+.dashboard .tag{flex-shrink:0;font-size:24rpx;border-radius:10rpx;padding:4rpx 16rpx;background:#f7f5f2;color:#6d6259;white-space:nowrap}
+.dashboard .tag.red{background:#fff0ee;color:#b12219}
+.dashboard .tag.green{background:#eaf8f1;color:#087e48}
+.dashboard .tag.amber{background:#fff3e4;color:#9b5009}

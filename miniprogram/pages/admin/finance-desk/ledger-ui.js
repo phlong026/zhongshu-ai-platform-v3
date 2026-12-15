@@ -1,6 +1,7 @@
 const { money, filteredRows } = require('../../../utils/finance-workbench-view');
-const { toCents, isInternalTransfer } = require('../../../utils/platform-finance');
+const { toCents, isInternalTransfer, registrationIssue } = require('../../../utils/platform-finance');
 const http = require('../../../api/http');
+const auth = require('../../../api/auth');
 
 const companyCategories = ['房租物业', '水电网络', '工资社保', '办公用品', '差旅车辆', '营销推广', '业务招待', '财税服务', '手续费', '其他费用'];
 const projectCategories = ['材料', '人工班组', '专业分包', '机械租赁', '运输装卸', '设计勘测', '现场杂费', '差旅', '项目提成', '售后返修', '其他费用'];
@@ -110,13 +111,59 @@ module.exports = function attachLedgerUi(page, api) {
     }
   };
 
+  page.refreshBookPermissions = async function () {
+    if (this.__refreshingPermissions || this.data.view !== 'book' || !this.data.journeyEnabled) return;
+    const current = auth.currentApiPost();
+    if (!current?.postId || !this.data.bookRegisterIssue) return;
+    const alive = this.financeReadGuard('finance-book-permissions');
+    this.__refreshingPermissions = true;
+    try {
+      const posts = await auth.myPosts();
+      if (!alive() || this.data.view !== 'book' || this.data.wbForm || this.data.registerType) return;
+      const selected = Array.isArray(posts) && posts.find(post => post &&
+        ['postId','userId','tenantId','orgId','orgType','roleCode'].every(key => String(post[key]) === String(current[key])));
+      if (!selected || !Array.isArray(selected.permissions)) {
+        return wx.showToast({ title: '请重新选择有效的财务岗位', icon: 'none' });
+      }
+      auth.savePosts(posts);
+      const issue = registrationIssue(selected);
+      if (issue) wx.showToast({ title: issue, icon: 'none' });
+      // 权限属于页面身份的一部分，变更后通过原有生命周期清理旧草稿并重载。
+      this.onShow();
+    } catch (error) {
+      if (alive() && !error?.silent) wx.showToast({ title: '权限刷新失败，请重试', icon: 'none' });
+    } finally {
+      this.__refreshingPermissions = false;
+    }
+  };
+
+  function canRegister(page) {
+    const d = page.data;
+    if (d.wbBusy || d.registerBusy || d.paymentPending || d.busy || d.declarationPending) return false;
+    const issue = registrationIssue(auth.currentApiPost()) || d.bookRegisterIssue;
+    if (issue) {
+      wx.showToast({ title: issue, icon: 'none' });
+      return false;
+    }
+    if (page.__financeIdentity && page.__financeIdentity !== require('../../../utils/api-scope')()) {
+      wx.showToast({ title: '岗位已变化，请重新进入账本', icon: 'none' });
+      return false;
+    }
+    return true;
+  }
+
+  page.openLedgerReceipt = function () {
+    if (canRegister(this)) this.openWorkbenchEntry(event('receipt'));
+  };
+
+  page.openProjectExpense = function (e) {
+    if (canRegister(this) && this.data.bookCanRegisterExpense) this.go(e);
+  };
+
   page.openLedgerSpending = function () {
-    if (this.data.wbBusy || this.data.registerBusy || this.data.paymentPending || this.data.busy) return;
-    if (!this.data.journeyEnabled) return this.openRegister(event('payment'));
-    const post = require('../../../api/auth').currentApiPost();
-    if ((this.data.bookStatus === '已归档' && !this.data.bookAfterSaleScope)
-        || (Array.isArray(post?.permissions) && !post.permissions.includes('franchise:fin:register'))) {
-      return wx.showToast({ title: '当前账本暂不能登记支出', icon: 'none' });
+    if (!canRegister(this)) return;
+    if (this.data.bookStatus === '已归档' && !this.data.bookAfterSaleScope) {
+      return wx.showToast({ title: '项目已归档，暂不能登记售后费用', icon: 'none' });
     }
     this.setData({ ledgerSpending: true, ledgerSpendStatus: 'paid', ledgerStatuses: statuses, ledgerPaymentDetails: false });
     this.openWorkbenchEntry(event('expense'));

@@ -1,5 +1,39 @@
-@import "../owner.wxss";
-
-.channel-status{margin-bottom:18rpx}
-.channel-group{border-top:1rpx solid #ebe5dc;padding:18rpx 0;margin-top:8rpx}
-.channel-more{width:100%;margin-top:16rpx}
+@import "../dashboard.wxss";
+.channel-page{padding-bottom:calc(36rpx + env(safe-area-inset-bottom))}
+.channel-page .panel{padding:20rpx 25rpx 10rpx;margin-bottom:16rpx}
+.channel-page .summary{background:linear-gradient(180deg,#fff9f2,#fff 42%)}
+.channel-page .names{gap:5rpx}
+.channel-page .help{width:50rpx;height:50rpx;display:flex;align-items:center;justify-content:center;color:#956844;font-size:24rpx;font-weight:500;position:relative}
+.channel-page .help::after{border:2rpx solid #ba967a;width:30rpx;height:30rpx;position:absolute;left:9rpx;top:9rpx;transform:none;border-radius:50%}
+.channel-grid{display:grid;align-items:center;grid-template-columns:28% 13% 13% 13% 33%;min-height:71rpx;font-size:28rpx;text-align:center;font-variant-numeric:tabular-nums}
+.channel-grid>text:first-child{text-align:left}
+.channel-grid>text:last-child{text-align:right}
+.channel-grid text{min-width:0;overflow-wrap:anywhere;word-break:break-all}
+.table-header{margin-top:9rpx;font-size:23rpx;min-height:54rpx;color:var(--secondary)}
+.channel-group,.channel-item+.channel-item{border-top:1rpx solid var(--hair)}
+.channel-name{font-size:26rpx;padding-right:6rpx;font-weight:530}
+.channel-net,.row-amount{color:var(--brown);font-weight:600;font-family:Arial,sans-serif}
+.channel-net.narrow{font-size:22rpx}
+.warnings{color:#a45607;font-size:22rpx;margin:-5rpx 0 14rpx}
+.channel-page .record-button{display:flex;gap:16rpx;align-items:center;min-height:104rpx;width:100%;padding:15rpx 0}
+.event-type{font-size:23rpx;padding:5rpx 12rpx;flex-shrink:0;border-radius:9rpx;background:#f6f2ee;color:#75543a}
+.event-type.CONTRACT{background:#fff1dd;color:#9f550c}
+.event-type.RECEIPT{background:#eaf7f1;color:#16754f}
+.event-type.REFUND{background:#fff0ee;color:#b12219}
+.event-type.VISIT{background:#edf3f9;color:#41678b}
+.record-title,.record-meta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.record-title{font-size:27rpx;font-weight:560}
+.record-title.full,.full+.record-meta{white-space:normal;word-break:break-all}
+.record-meta{color:#736c65;font-size:23rpx;margin-top:5rpx}
+.row-amount{max-width:40%;font-size:29rpx;text-align:right;word-break:break-all}
+.chev.down{transform:rotate(45deg)}
+.record-detail{padding:18rpx 22rpx 6rpx;border-radius:15rpx;background:#faf7f2;margin-bottom:14rpx;font-size:24rpx}
+.fact,.identifiers{color:#71675d;line-height:1.65}
+.note,.identifiers text{display:block;word-break:break-all}
+.note{margin-bottom:10rpx;font-size:26rpx}
+.identifiers{margin-top:8rpx}
+.detail-actions,.detail-actions button{display:flex;align-items:center}
+.detail-actions{justify-content:space-between}
+.detail-actions button{gap:8rpx;min-height:68rpx;color:#71675d}
+.detail-actions .original{color:var(--brown);font-weight:550}
+.detail-actions .chev{border-color:var(--brown)}

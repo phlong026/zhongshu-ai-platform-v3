@@ -166,6 +166,7 @@ function budgetFixture(name='record',options){
  let definition;
  vm.runInNewContext(fs.readFileSync('miniprogram/pages/home-metrics/'+name+'.js','utf8'),{Page:d=>definition=d,
   wx:{showToast:o=>toasts.push(o.title)},require:p=>{
+   if(p==='./owner-display')return require('../miniprogram/pages/home-metrics/owner-display');
    if(p==='../../utils/home-source-url')return require('../miniprogram/utils/home-source-url');
    if(p.endsWith('/home-metrics'))return home;
    if(p.endsWith('/http'))return http;
@@ -338,6 +339,41 @@ test('financial original still uses the existing scoped original-record endpoint
 test('取消材料待核实显示零余额待办且两岗位原单只读路由保留精确 ID',()=>{const h=model(),row={source_type:'payable',source_id:'9223372036854775807'},raw={total:2,centsExact:'0'},route=require('../miniprogram/utils/home-source-url');for(const role of ['owner','finance']){const metric=h.metric('materialPayableReview',raw,role);assert.equal(metric.value,'0');assert.equal(metric.caption,'2 笔待核实 · 未付余额');assert.equal(metric.known,true);assert.equal(h.metric('materialPayableReview',null,role).value,'—');assert.equal(route(row,role,'materialPayableReview','2026-11'),'/pages/home-metrics/record?role='+role+'&metric=materialPayableReview&period=2026-11&type=payable&id='+row.source_id);}assert.ok(h.view('owner',{metrics:{materialPayableReview:raw}}).funds.some(x=>x.key==='materialPayableReview'));});
 
  // O05: actual detail Page/WXML, with controllable API completions.
+test('财务首页仅在取消材料笔数与未付余额均为零时紧凑显示，缺数据仍显示未知',()=>{
+ const h=model(), metric=(total,centsExact)=>h.metric('materialPayableReview',{total,centsExact},'finance');
+ assert.equal(metric(0,'0').empty,true);assert.equal(metric(1,'0').empty,false);
+ assert.equal(metric(0,'1').empty,false);assert.ok(!h.metric('materialPayableReview',null,'finance').empty);
+});
+
+test('财务期次隐藏技术阶段码，保留到期口径、原单编号及可读的业务阶段',async()=>{
+ const f=budgetFixture('index',{role:'finance',metric:'receivable',period:'2026-11'}),p=f.page;
+ f.state.post.roleCode='finance';
+ const loading=p.load(),id='9223372036854775807';
+ const base={source_type:'receivable',title:'测试客户',amount_cents:'10000'};
+ f.pending[0].resolve({rows:[{...base,id,subtitle:'STAGE_'+id,date_source:'FINANCE_REGISTERED',date:'2026-11-09'},
+  {...base,id:'21',subtitle:'BASE_DONE',date_source:'UNDATED'}],total:2,period:'2026-11',page:1,pageSize:30,monthly:false,centsExact:'20000'});
+ await loading;
+ assert.equal(p.data.rows[0].dateSource,'合同期次 · 财务到期日');
+ assert.equal(p.data.rows[1].dateSource,'合同期次 · 基础完成 · 未约定到期日');
+ assert.equal(p.data.rows[0].date,'2026-11-09');
+ assert.ok(p.data.rows[0].url.endsWith('homeStage='+id));
+});
+
+test('材料取消零余额有单直接展示，零单在未结明细中仍可点击',async()=>{
+ for(const total of [0,1]){
+  const {page,screen}=await financeOverview({materialPayableReview:{total,centsExact:'0'}});
+  if(!total){
+   assert.ok(!screen().button('materialPayableReview'));
+   page.toggleDetails();
+  }
+  const {button,text}=screen(),card=button('materialPayableReview');
+  assert.ok(card);assert.equal(card.attrs.bindtap,'metric');
+  assert.equal(card.attrs.disabled,false);
+  assert.ok(text.includes('材料取消待核实'+total+'笔·未付0元'));
+  assert.equal(card.attrs.class.includes('review-zero'),total===0);
+ }
+});
+
 test('owner and finance detail ignore old month success or denial after new month loads',async()=>{
  for(const role of ['owner','finance'])for(const late of ['success','denied']){
   const f=budgetFixture('index',{role,metric:'received',period:'2026-10'}),p=f.page;
@@ -485,6 +521,34 @@ test('门店财务保持归集入口及四类操作，图标可区分且不改�
  assert.doesNotMatch(viewText([progress]),/暂无/);
 });
 
+test('门店正在办理只在已加载且没有事项时在查看全部按钮内显示“暂无”',()=>{
+ const file=require('path').resolve('miniprogram/pages/admin/finance-desk/index.wxml');
+ const {render}=require('./role-page-runtime.cjs');
+ const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children)]);
+ const url='/pages/admin/finance-desk/index?view=progress';
+ function progress({status='ready',message='',refreshing=false,focus=[],focusUrl=url,workbenchReady=true,bookEmployeeFactsLoading=false,workbenchError=''}={}){
+  const nodes=render(file,{view:'desk',ready:true,financeRefreshing:refreshing,platformFinance:{status,message},
+   workbenchReady,bookEmployeeFactsLoading,workbenchError,
+   platformTodos:{status:'ready'},deskHome:{hq:false,period:'2026-12',shortcuts:[],tasks:[],focus,focusUrl}});
+  return flat(nodes).find(n=>n.attrs?.class?.split(' ').includes('fin-home-progress'));
+ }
+ const empty=progress();
+ assert.equal(empty.tag,'button');
+ assert.equal(empty.attrs.bindtap,'go');
+ assert.equal(empty.attrs['data-url'],url);
+ assert.equal(viewText([empty]).replace(/\s/g,''),'正在办理暂无查看全部');
+ assert.match(empty.attrs['aria-label'],/暂无/);
+ for(const state of [{status:'loading'},{refreshing:true},{status:'degraded'},{message:'更新失败'},
+  {workbenchReady:false},{bookEmployeeFactsLoading:true},{workbenchError:'账本及报销加载失败'},
+  {focusUrl:''},{focus:[{id:'p1',name:'材料付款',status:'审核中',amount:'600元'}]}]){
+  const row=progress(state);
+  assert.ok(row,JSON.stringify(state));
+  assert.doesNotMatch(viewText([row]),/暂无/,JSON.stringify(state));
+  assert.doesNotMatch(row.attrs['aria-label']||'',/暂无/);
+  if(state.focus)assert.ok(viewText([row]).includes('材料付款'));
+ }
+});
+
 test('门店财务加载和切月不闪现全部未结明细，展开后零笔资料不显示催办',async()=>{
  const {page,pending}=overviewFixture();
  page.properties.role='finance';
@@ -507,4 +571,60 @@ test('门店财务加载和切月不闪现全部未结明细，展开后零笔�
  pending[1].resolve({period:'2026-10',metrics:{incomplete:{total:1,cents:0}}});
  await new Promise(resolve=>setImmediate(resolve));
  assert.match(screen(),/资料待完善\s*1\s*笔/);
+});
+
+test('老板看板只保留自定义插槽，通知加载、成功与失权清空',async()=>{
+ const {page,pending}=overviewFixture(),events=[];
+ Object.assign(page.properties,{role:'owner',dashboard:true});
+ page.triggerEvent=(name,detail)=>{assert.equal(name,'overview');events.push(detail);};
+ const first=page.load();
+ assert.equal(events[0].clear,true);
+ assert.equal(events[0].loading,true);
+ const result={...overviewResult(123400),role:'owner',period:'2026-11'};
+ pending[0].resolve(result);await first;
+ assert.equal(events.at(-1).result,result);
+ assert.equal(events.at(-1).loading,false);
+ const nodes=require('./role-page-runtime.cjs').render(require('path').resolve('miniprogram/components/home-overview/index.wxml'),{...page.data,...page.properties});
+ assert.ok(nodes.some(n=>n.children.some(child=>child.tag==='slot')));
+ assert.deepEqual(viewControls(nodes),[]);
+ const refresh=page.load();
+ pending[1].reject({code:403});await refresh;
+ assert.equal(events.at(-1).clear,true);
+ assert.equal(events.at(-1).result,null);
+ assert.ok(events.at(-1).error);
+});
+
+test('老板紧凑待办只保留总数和全部待办入口',()=>{
+ const nodes=require('./role-page-runtime.cjs').render(require('path').resolve('miniprogram/components/todo-preview/index.wxml'),
+  {ownerMode:true,compact:true,title:'今日待办',total:5});
+ assert.deepEqual(viewControls(nodes),['openOwnerList']);
+ assert.equal(nodes.find(n=>n.tag==='button').attrs['data-mode'],'all');
+ assert.ok(viewText(nodes).includes('今日待办5'));
+});
+
+test('老板指标只显示一次标题，业务标签不暴露自定义期次编号，按原编号和月份跳转',async()=>{
+ const f=budgetFixture('index',{role:'owner',metric:'dueReceipt',period:'2026-11'});
+ const stage='9223372036854775806';
+ const row={id:'31',stage_id:stage,title:'样例客户',source_type:'receivable',subtitle:'STAGE_'+stage,
+  date_source:'FINANCE_REGISTERED',date:'2026-11-20',amount_cents:'103'};
+ const loaded=f.page.load();f.pending[0].resolve({rows:[row],period:'2026-11',page:1,pageSize:20,total:1,cents:'103',monthly:false});await loaded;
+ const nodes=viewNodes('index',f.page.data),content=viewText(nodes);
+ assert.doesNotMatch(content,/STAGE_|查看原单|到期待收/);
+ assert.match(content,/合同期次 · 财务登记到期日 · 2026-11-20/);
+ assert.match(content,/¥1\.03/);assert.ok(viewControls(nodes).includes('open'));
+ await f.page.open({currentTarget:{dataset:{key:f.page.data.rows[0].key}}});
+ assert.equal(f.urls[0],'/pages/home-metrics/record?role=owner&metric=dueReceipt&period=2026-11&type=receivable&id='+stage);
+});
+
+test('老板合同应收保留原始单号、零余额和差额，同额只显示一次',async()=>{
+ for(const remaining of ['0','-100','12345']){
+  const id='9223372036854775806',f=budgetFixture('record',{role:'owner',metric:'receivable',period:'2026-11',type:'receivable',id});
+  const loading=f.page.onShow();f.pending[0].resolve({id,title:'样例客户',status:'STAGE_'+id,original_cents:'12345',amount_cents:remaining,date:'2026-11-23'});await loading;
+  const text=()=>viewText(viewNodes('record',f.page.data));
+  assert.doesNotMatch(text(),/STAGE_|9223372036854775806/);
+  assert.match(text(),/到期日/);assert.equal(text().split('¥123.45').length,2);
+  if(remaining==='12345')assert.doesNotMatch(text(),/本指标计入/);
+  else assert.ok(text().includes(remaining==='0'?'¥0':'¥-1'));
+  f.page.toggleId();assert.ok(text().includes(id));f.page.toggleId();assert.ok(!text().includes(id));
+ }
 });

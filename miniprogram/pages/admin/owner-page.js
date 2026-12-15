@@ -48,7 +48,7 @@ module.exports = function(kind) {
       this.platDegraded = false; this.platOperatingDegraded = false;
       const todoGeneration = this.__ptLoadGen || 0;
       require('../../utils/platform-todos-page').init(this); this.__ptLoadGen = todoGeneration + 1;
-      this.setData({desk:null, rows:[], record:null, operating:null, canCreate:false, homeFinanceTab:'operating', expandedBusiness:'', expandedEngineering:'', expandedPerson:''});
+      this.setData({desk:null, rows:[], record:null, operating:null, canCreate:false, ownerProjectTotal:null, homeFinanceTab:'operating', expandedBusiness:'', expandedEngineering:'', expandedPerson:''});
       this.updateOwnerFeedback();
     },
     syncOwnerScope() {
@@ -100,6 +100,7 @@ module.exports = function(kind) {
         if (stale()) return;
         if (!Array.isArray(result?.rows)) throw new Error('重点项目返回无效');
         this.ownerProjectsStatus = 'ready'; this.ownerProjects = result.rows;
+        this.setData({ownerProjectTotal:result.total ?? result.rows.length});
         this.ownerProjectsLastSuccess = new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
         this.refreshPlatView();
       }).catch(failed);

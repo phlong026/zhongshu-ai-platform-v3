@@ -298,6 +298,10 @@ test('老板待办完整页组合来源与待决策过滤，切换身份后旧�
  const p={...definition,data:{...definition.data},setData(v){Object.assign(this.data,v)}};
  p.onLoad({decisions:'1'});await p.refresh();assert.deepEqual(p.data.rows.map(x=>x.key),[fee.key]);
  p.selectSource({currentTarget:{dataset:{source:'engineering'}}});assert.equal(p.data.rows.length,0);
+ p.resetFilters();assert.equal(p.data.source,'all');assert.equal(p.data.decisionsOnly,false);
+ assert.equal(p.data.rows.length,raw.length);
+ p.selectSource({currentTarget:{dataset:{source:'engineering'}}});
+ p.toggleDecisions({detail:{value:true}});assert.equal(p.data.rows.length,0);
  p.toggleDecisions({detail:{value:false}});assert.equal(p.data.rows.length,2);
  const tap={currentTarget:{dataset:{key:eng.key}}};p.open(tap);assert.deepEqual(opens,[eng.key]);
  session++;p.open(tap);assert.deepEqual(opens,[eng.key]);

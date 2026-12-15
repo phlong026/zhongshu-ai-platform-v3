@@ -8,7 +8,8 @@
   </view>
  </button>
 </template>
-<view class="overview {{role}}">
+<block wx:if="{{dashboard}}"><slot/></block>
+<view wx:else class="overview {{role}}">
  <view class="summary-card">
   <view class="overview-heading">
    <view wx:if="{{role==='owner'}}" class="tabs"><button class="tab-button {{tab==='operating'?'selected':''}} ov-button" data-tab="operating" bindtap="switchTab">经营</button><button class="tab-button {{tab==='ledger'?'selected':''}} ov-button" data-tab="ledger" bindtap="switchTab">账本</button></view>
@@ -76,7 +77,7 @@
    <text>资料待完善</text><text class="finance-detail-value">{{board.metrics.incomplete.value}} 笔</text>
    <image class="metric-chevron" src="/assets/creation-chevron-muted.png"/>
   </button>
-  <button wx:if="{{board.showMaterial||detailsExpanded}}" class="ov-button finance-row extra-detail material-review" data-key="materialPayableReview" bindtap="metric" disabled="{{!board.metrics.materialPayableReview.known}}">
+  <button wx:if="{{board.showMaterial||detailsExpanded}}" class="ov-button finance-row extra-detail material-review {{board.metrics.materialPayableReview.empty?'review-zero':''}}" data-key="materialPayableReview" bindtap="metric" disabled="{{!board.metrics.materialPayableReview.known}}">
    <text>材料取消待核实</text>
    <text class="finance-detail-value">{{board.materialCount}} 笔 · 未付 {{board.metrics.materialPayableReview.value}}{{board.metrics.materialPayableReview.unit}}</text>
    <image wx:if="{{board.metrics.materialPayableReview.known}}" class="metric-chevron" src="/assets/creation-chevron-muted.png"/>

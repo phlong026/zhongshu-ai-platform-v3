@@ -2,6 +2,7 @@ Component({
   properties: {
     rows: { type: Array, value: [] },
     scope: { type: String, value: '' },
+    compact:Boolean,
     ownerMode:{type:Boolean,value:false},
     financeMode:{type:Boolean,value:false},
     appearance:{type:String,value:''},title:{type:String,value:'今日待办'}

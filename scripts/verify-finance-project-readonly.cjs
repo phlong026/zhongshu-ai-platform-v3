@@ -50,11 +50,12 @@ function ledgerFixture() {
  ];
  return { projectName: '甲工程', summary: { receivedCents: 100000, paidCents: 86000, refundedCents: 0, expenseRefundedCents: 0, receivableCents: 100000, payableCents: 86000 }, entries: { total: rows.length, list: rows.map(row => ({ id: Number(recordId), recordId, amountCents: 1000, occurredOn: '2026-11-28', sourceRef: 'private-source-ref', ...row })) } };
 }
-async function realLedger(role = 'boss', response = ledgerFixture(), id = projectId, handler = () => undefined, routeOptions = '') {
+async function realLedger(role = 'boss', response = ledgerFixture(), id = projectId, handler = () => undefined, routeOptions = '', permissions) {
  const currentLedgerRoute = '/franchise/finance/projects/' + id + '/ledger';
  const runtime = await connect({ lifecycles: true });
  const env = { runtime, requests: [], downloads: [], opened: [], handler };
  const post = { postId: '42', userId: '701', tenantId: '1', orgId: '31', roleCode: role, orgType: 'store', orgName: '甲公司' };
+ post.permissions = permissions ?? (['finance','finance-lead'].includes(role) ? ['franchise:fin:register'] : []);
  realAuth.saveLogin({ accessToken: 'ledger-token', userId: '701' }); realAuth.savePosts([post]); realAuth.switchPost('42');
  const respond = (request, data) => request.success({ statusCode: 200, data: { code: 0, data } });
  wx.request = request => {
@@ -404,4 +405,80 @@ test('同一工程的老板看成本毛利，财务看未挂应付和剩余待�
  assert.match(finance.text(),/未挂应付\s*¥\s*180\.00\s*剩余待付\s*¥\s*410\.00/);
  for (const label of ['合同回款','项目费用','应付与付款','项目核算','登记费用']) assert.ok(finance.text().includes(label));
  assert.ok(!finance.text().includes('负责人查看权限'));
+});
+
+function financeBook(role, permissions, status = 'IN_PROGRESS', afterSale = false) {
+ return realLedger(role, undefined, projectId, (route, request) => {
+  if (!route.endsWith('/workbench/ledger')) return;
+  request.success({statusCode:200,data:{code:0,data:{
+   summary:{received_cents:11286000,paid_cents:0,refunded_cents:0,expense_refunded_cents:0,committed_cents:0},
+   entries:[],book:{name:'在建账本',status},archivedAfterSaleEnabled:afterSale,reimbursementIds:[]
+  }}});
+  return true;
+ }, '', permissions);
+}
+
+test('在建账本无已确认成本也能记支出，财务和财务负责人均按任职授权开单', async () => {
+ for (const role of ['finance','finance-lead']) {
+  const env = await financeBook(role, ['franchise:fin:register']);
+  assert.match(env.text(),/112,860\.00/);
+  assert.match(env.text(),/记支出/);
+  assert.match(env.text(),/记收款/);
+  assert.equal(env.page.data.bookCanRegisterExpense,true);
+  await (await env.ui.$('[bindtap="openLedgerSpending"]')).tap();
+  assert.equal(env.page.data.wbForm.type,'expense');
+  assert.equal(env.page.data.wbForm.scope,'project:'+projectId);
+  assert.equal(env.page.data.ledgerSpendStatus,'paid');
+  assert.ok(!env.requests.some(r => r.route.endsWith('/entries')));
+ }
+});
+
+test('只读财务隐藏登记按钮，旧权限刷新后可直接打开原项目收款表单', async () => {
+ const env = await financeBook('finance', []);
+ assert.match(env.text(),/当前岗位无收支登记权限/);
+ assert.doesNotMatch(env.text(),/记支出|记收款|登记费用/);
+ assert.equal(env.page.data.bookCanRegisterExpense,false);
+ const handler=env.handler, post=realAuth.currentApiPost();
+ env.handler=(route,request)=>{
+  if (route !== '/platform/posts/mine') return handler(route,request);
+  env.respond(request,[{...post, permissions:['franchise:fin:register']}]);
+  return true;
+ };
+ await (await env.ui.$('[bindtap="refreshBookPermissions"]')).tap();
+ await flush();
+ assert.doesNotMatch(env.text(),/刷新权限/);
+ await (await env.ui.$('[bindtap="openLedgerReceipt"]')).tap();
+ assert.equal(env.page.data.wbForm.type,'receipt');
+ assert.equal(env.page.data.wbForm.scope,'project:'+projectId);
+});
+
+test('岗位权限加载异常时只允许重试，开单前再次检查当前授权', async () => {
+ const missing=await financeBook('finance','unknown');
+ assert.match(missing.text(),/岗位权限未加载/);
+ assert.doesNotMatch(missing.text(),/记支出|记收款|登记费用/);
+ const env=await financeBook('finance',['franchise:fin:register']);
+ realAuth.savePosts([{...realAuth.currentApiPost(),permissions:[]}]);
+ env.page.openLedgerSpending();
+ env.page.openLedgerReceipt();
+ assert.ok(!env.page.data.wbForm);
+ assert.ok(!env.page.data.ledgerSpending);
+});
+
+test('刷新权限期间切岗时丢弃旧响应，归档项目不会出现普通支出', async () => {
+ const env=await financeBook('finance-lead',['franchise:fin:query']);
+ let pending;
+ env.handler=(route,request)=>{if(route==='/platform/posts/mine'){pending=request;return true;}};
+ const post=realAuth.currentApiPost(), refresh=env.page.refreshBookPermissions();
+ await flush();
+ env.switchPost();
+ env.respond(pending,[{...post,permissions:['franchise:fin:register']}]);
+ await refresh;
+ assert.equal(realAuth.currentApiPost().postId,'43');
+ assert.deepEqual(realAuth.currentApiPost().permissions,['franchise:fin:query']);
+ for(const enabled of [false,true]){
+  const archived=await financeBook('finance',['franchise:fin:register'],'ARCHIVED',enabled);
+  assert.equal(archived.text().includes('登记归档后售后费用'),enabled);
+  assert.doesNotMatch(archived.text(),/记支出|登记费用/);
+  assert.match(archived.text(),/记收款/);
+ }
 });

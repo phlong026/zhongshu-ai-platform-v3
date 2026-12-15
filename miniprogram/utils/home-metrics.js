@@ -40,7 +40,7 @@ function metric(key,raw,role){
  if(key==='overdueNodes'&&Number(raw.total)>0&&raw.first_date){const date=typeof raw.first_date==='number'?new Date(raw.first_date+8*3600000).toISOString().slice(0,10):Array.isArray(raw.first_date)?raw.first_date.map((n,i)=>i?String(n).padStart(2,'0'):n).join('-'):String(raw.first_date).slice(0,10);const days=Math.floor((Date.parse(require('./account').localDate())-Date.parse(date))/86400000);if(Number.isFinite(days))out.caption='最长'+Math.max(0,days)+'天';}
  if(key==='projectDue')out.caption='工程推算及约定待收 '+money(cents).value+money(cents).unit;
  if(['projectDueReview','undatedReceipt','undatedPayable'].includes(key))out.caption=raw.total+' 笔未结';
- if(key==='materialPayableReview')out.caption=raw.total+' 笔待核实 · 未付余额';
+ if(key==='materialPayableReview'){out.caption=raw.total+' 笔待核实 · 未付余额';out.empty=Number(raw.total)===0&&Number(cents)===0;}
  out.overdueCount=Number(raw.overdue_count||0);
  out.amountText=money(cents,false).value;
  return out;
@@ -74,4 +74,30 @@ function detailUrl(role,key,period){return '/pages/home-metrics/index?role='+enc
 function teamFocus(area, period, page = 1) {
   return http.get('/franchise/home/team/focus', {area, period, page});
 }
-module.exports={labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,load:(role,period)=>http.get('/franchise/home',{role,period}),details:(role,period,key,page)=>http.get('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};
+// dueReceipt is sorted by date descending. Skip whole pages due today without
+// losing the one overdue row that may straddle the preview's page boundary.
+async function overduePage(period,page,alive,preview=false){
+ const read=async n=>{
+  const r=await module.exports.details('owner',period,'dueReceipt',n);
+  if(!alive())return null;
+  if(r?.period!==period||!Array.isArray(r.rows)||Number(r.page)!==n||!validCount(r.total)
+    ||!validCount(r.overdue_count)||Number(r.overdue_count)>Number(r.total)||!(Number(r.pageSize)>0))throw Error('逾期明细不完整');
+  return r;
+ };
+ let r=await read(page);
+ if(!r)return null;
+ if(page===1&&Number(r.overdue_count)>0){
+  const first=1+Math.floor((Number(r.total)-Number(r.overdue_count))/Number(r.pageSize));
+  if(first>1){page=first;r=await read(page);if(!r)return null;}
+ }
+ const today=require('./account').localDate(),overdue=row=>row.date&&row.date<today;
+ const rows=r.rows.filter(overdue),more=page*r.pageSize<Number(r.total);
+ if(preview&&more&&rows.length<2&&Number(r.overdue_count)>rows.length){
+  const next=await read(page+1);if(!next)return null;
+  rows.push(...next.rows.filter(overdue));
+ }
+ return {...r,rows:preview?rows.slice(0,2):rows,page,more:more&&Number(r.overdue_count)>0,
+  total:r.overdue_count,centsExact:r.overdueCentsExact??r.overdue_cents,cents:null,
+  note:'仅统计约定到期日早于今天的施工合同未收款。'};
+}
+module.exports={overduePage,labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,load:(role,period)=>http.get('/franchise/home',{role,period}),details:(role,period,key,page)=>http.get('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};

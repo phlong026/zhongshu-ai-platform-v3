@@ -51,6 +51,15 @@ test('company cash and employee advances are shown with matching counts; confirm
  await reopened.page.reconcileBook();assert.equal(reopened.calls.writes.length,0,'unchanged confirmed cash does not create a second confirmation');
 });
 
+test('monthly employee refunds are a subset of cash out, not a second deduction',async()=>{
+ const h=harness(),base=facts({employeeRecoveryCents:50000,employeeRecoveryCount:1,clientRefundsCents:10000,clientRefundsCount:1});
+ h.state.read=async period=>({period,current:{...base,employeeRecoveryRefundCents:10000,employeeRecoveryRefundCount:1,employeeNetRecoveryCents:40000},confirmed:base,needsReview:true});
+ await h.page.loadMonthClosing();
+ const closing=h.page.data.monthClosing;
+ assert.equal(closing.currentRows.find(r=>r.label==='其中：员工归还退款').value,'100.00');
+ assert.equal(closing.currentRows.find(r=>r.label==='当月员工净归还').value,'400.00');
+ assert(!closing.confirmedRows.some(r=>r.label==='当月员工净归还'));
+});
 test('employee reimbursement recovery is shown as part of receipts without backfilling prior confirmations',async()=>{
  const h=harness(),base=facts({grossReceiptsCents:1020000,grossReceiptsCount:2,netReceivedCents:1020000,netCents:1000000});
  const detailed={...base,employeeRecoveryCents:20000,employeeRecoveryCount:1};
@@ -214,11 +223,11 @@ test('month closing never treats an unread or mismatched pending-funds count as 
  const stale={status:'ready',month:'2026-10',abnormalCount:5};
  const loading=display(stale,true);
  assert(!loading.includes('5笔资金待关联'));
- assert(loading.includes('待关联资金正在核对'));
+ assert(loading.includes('正在核对待关联资金'));
  assert(loading.includes('仅确认已入账收支'));
  const failed=display({status:'ready',month:'2026-11',abnormalCount:5,message:'读取失败'});
  assert(!failed.includes('5笔资金待关联'));
- assert(failed.includes('待关联资金还没核对'));
+ assert(failed.includes('待关联资金尚未核对'));
  const ready=display({status:'ready',month:'2026-11',abnormalCount:2});
  assert(ready.includes('全公司还有 2 笔资金待关联'));
  assert(!ready.includes('还没核对'));
