@@ -1,0 +1,53 @@
+<business-header title="退料结算"/>
+<view class="body">
+  <text wx:if="{{error}}" class="alert">{{error}}</text>
+  <button wx:if="{{requestPending}}" class="primary" disabled="{{busy}}" bindtap="retry">核验或原样重试</button>
+  <text wx:if="{{supplementNotice}}" class="muted">{{supplementNotice}}</text>
+  <text wx:if="{{supplementError}}" class="alert">{{supplementError}}</text>
+  <button wx:if="{{supplementPending}}" class="primary" disabled="{{supplementBusy||busy}}" bindtap="retrySupplement">核验或原样重试补记</button>
+  <view wx:if="{{loading}}" class="muted">正在核对原单…</view>
+  <view wx:for="{{items}}" wx:key="movementId" class="card line" data-id="{{item.movementId}}" bindtap="openRow">
+    <text>{{item.materialName}} · 退料 {{item.quantity}}{{item.unit}}</text><text>{{item.stateText}} ›</text>
+  </view>
+  <button wx:if="{{more}}" bindtap="moreRows">查看更早退料</button>
+  <view wx:if="{{record}}" class="card">
+    <view class="line"><text class="title">{{record.materialName}}</text><text>{{record.stateText}}</text></view>
+    <text>{{record.projectName}} · 退料 {{record.quantity}}{{record.unit}}</text>
+    <text wx:if="{{record.supplier}}" class="muted">供应商：{{record.supplier}}</text>
+    <view wx:if="{{record.payableId}}" class="line muted"><text>原应付 ¥{{record.payableText}}</text><text>净付 ¥{{record.paidText}}</text></view>
+    <text wx:if="{{record.state==='SOURCE_UNVERIFIED'}}" class="muted">现有记录不足以核对原供应或应付，暂不能结案。</text>
+    <view wx:if="{{record.state==='PENDING_SETTLE'&&!record.canConfirmNone&&!record.canConfirmAdjustment&&!record.refundOptions.length}}" class="muted">还没有可核实的调减或退款依据。部分退款、抵扣和关联不明的款项继续待核。</view>
+    <button wx:if="{{record.canConfirmNone}}" class="{{selection==='NONE'?'selected':''}}" data-kind="NONE" bindtap="choose" disabled="{{requestPending||supplementPending||supplementBusy||loading}}">确认没有退款或应付变化</button>
+    <button wx:if="{{record.canConfirmAdjustment}}" class="{{selection==='ADJUSTMENT'?'selected':''}}" data-kind="ADJUSTMENT" bindtap="choose" disabled="{{requestPending||supplementPending||supplementBusy||loading}}">使用已入账调减 ¥{{record.reductionText}}</button>
+    <view wx:if="{{record.refundOptions.length}}" class="muted">选择已入账的真实退款，核对相同金额的应付调减：</view>
+    <button wx:for="{{record.refundOptions}}" wx:key="refundId" class="{{refundId===item.refundId?'selected':''}}" data-kind="REFUND" data-id="{{item.refundId}}" bindtap="choose" disabled="{{requestPending||supplementPending||supplementBusy||loading}}">{{item.date}} · ¥{{item.amountText}} · {{item.txnTail?'流水尾号 '+item.txnTail:'退款 '+item.refundId}}</button>
+    <button wx:if="{{record.canReopen}}" class="{{selection==='REOPEN'?'selected':''}}" data-kind="REOPEN" bindtap="choose" disabled="{{requestPending||supplementPending||supplementBusy||loading}}">重新核实</button>
+    <view wx:if="{{selection}}">
+      <textarea auto-height maxlength="300" value="{{reason}}" placeholder="写明此次核实的依据" bindinput="edit" disabled="{{requestPending||supplementPending||supplementBusy||loading}}"/>
+      <button class="primary" bindtap="submit" disabled="{{requestPending||supplementPending||supplementBusy||loading}}" loading="{{busy}}">确认核实结果</button>
+    </view>
+  </view>
+  <view wx:if="{{record.canSupplementPayment}}" class="card">
+    <text class="title">补记已付</text>
+    <text class="muted">只登记已在系统外发生的付款。不会转账，也不结算退料。</text>
+    <button wx:if="{{!supplementDraft&&!supplementPending}}" bindtap="beginSupplement" disabled="{{requestPending||loading||busy}}">补记实际付款</button>
+    <view wx:if="{{supplementDraft}}">
+      <text class="muted">原单可登记余额 ¥{{record.supplementRemainingText}}</text>
+      <input type="digit" maxlength="14" placeholder="实际已付金额（元）" value="{{supplementDraft.amount}}" data-field="amount" bindinput="editSupplement" disabled="{{supplementPending||supplementBusy||loading}}"/>
+      <picker mode="date" end="{{supplementDateMax}}" value="{{supplementDraft.payDate}}" data-field="payDate" bindchange="editSupplement" disabled="{{supplementPending||supplementBusy||loading}}"><view class="supplement-field zs-select-trigger">{{supplementDraft.payDate||'选择实际付款日期'}}</view></picker>
+      <input maxlength="100" placeholder="实际扣款账户" value="{{supplementDraft.accountName}}" data-field="accountName" bindinput="editSupplement" disabled="{{supplementPending||supplementBusy||loading}}"/>
+      <input maxlength="-1" placeholder="付款流水号，与凭证选填一项" value="{{supplementDraft.transactionNo}}" data-field="transactionNo" bindinput="editSupplement" disabled="{{supplementPending||supplementBusy||loading}}"/>
+      <button bindtap="chooseSupplementVoucher" disabled="{{supplementPending||supplementBusy||loading}}">{{supplementDraft.voucherName||'上传实际付款凭证'}}</button>
+      <button class="primary" bindtap="submitSupplement" disabled="{{supplementPending||supplementBusy||loading}}" loading="{{supplementBusy}}">确认补记已付</button>
+      <button bindtap="cancelSupplement" disabled="{{supplementPending||supplementBusy}}">取消</button>
+    </view>
+  </view>
+  <view wx:if="{{record&&record.history.length}}" class="card">
+    <text class="title">办理记录</text>
+    <view wx:for="{{record.history}}" wx:key="version" class="history">
+      <view class="line"><text>第 {{item.version}} 次 · {{item.label}}</text><text wx:if="{{item.settledCents}}">¥{{item.amountText}}</text></view>
+      <text class="muted">{{item.reason}}</text>
+    </view>
+  </view>
+  <button wx:if="{{!loading&&!requestPending&&!supplementPending&&!supplementBusy}}" bindtap="refresh">刷新原单</button>
+</view>

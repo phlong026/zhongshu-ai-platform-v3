@@ -346,7 +346,7 @@ test('到账核实被明确拒绝后可修改；切岗清空冻结命令并拒�
  switched.http.post=()=>new Promise(done=>{resolve=done;});
  const pending=switched.page.confirmCollectionDeclaration(old);
  assert.equal(switched.page.data.wbBusy,true);
- let definition;vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>definition=p,require:()=>({})});
+ let definition;vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>definition=p,require:n=>n.endsWith('/platform-todos-page')?require('../miniprogram/utils/platform-todos-page'):({})});
  switched.page.clearFinanceSnapshot=definition.clearFinanceSnapshot;generation++;
  definition.syncFinanceIdentity.call(switched.page,'another-finance-post');
  assert.equal(switched.page.__declarationPending,null);assert.equal(switched.page.data.declarationForm,null);
@@ -363,7 +363,7 @@ test('旧待核实列表打开同一补齐表单，非财务和过期岗位不�
  h.page.data.journeyEnabled=false;h.page.data.journeyDeclarations=[];h.page.data.journeyDeclaration=null;h.page.openJourneyDeclaration(click);
  assert.equal(h.page.data.journeyDeclaration.id,'9007199254741999');assert.equal(h.page.data.declarationForm.accountName,'原账户');
  const {render}=require('./role-page-runtime.cjs'),flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
- let definition;vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>definition=p,require:()=>({})});
+ let definition;vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>definition=p,require:n=>n.endsWith('/platform-todos-page')?require('../miniprogram/utils/platform-todos-page'):({})});
  const data={...definition.data,...h.page.data,ready:true,view:'flows',platformApiMode:true,designReceiptForm:null,bookEntryDetail:null,projectLedgerReadOnly:false};
  const nodes=flatten(render(path.resolve('miniprogram/pages/admin/finance-desk/index.wxml'),data));
  assert.equal(nodes.filter(n=>n.tag==='button'&&n.attrs?.bindtap==='confirmCollectionDeclaration').length,1);
@@ -414,7 +414,7 @@ test('到账退回切换财务身份后旧回执失效，切回原身份也必�
  h.wx.showToast=()=>{toasts++;};h.page.loadWorkbench=()=>{reads++;};
  h.http.post=(...args)=>{writes.push(JSON.parse(JSON.stringify(args)));return new Promise(resolve=>{release=resolve;});};
  h.page.returnCollectionDeclaration(click);const pending=respond({confirm:true,content:'原身份退回原因'});
- let definition;vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:value=>definition=value,require:()=>({})});
+ let definition;vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:value=>definition=value,require:n=>n.endsWith('/platform-todos-page')?require('../miniprogram/utils/platform-todos-page'):({})});
  definition.syncFinanceIdentity.call(h.page,'finance-b');
  definition.syncFinanceIdentity.call(h.page,'finance-a');
  release(true);await pending;
@@ -430,7 +430,7 @@ test('到账退回旧弹窗经过身份来回切换后不能发起写入',async(
  h.page.__financeIdentity='finance-a';h.page.clearFinanceSnapshot=()=>{};
  h.wx.showModal=options=>{modals++;respond=options.success;};h.http.post=async()=>{writes++;return true;};
  h.page.returnCollectionDeclaration(click);const staleRespond=respond;
- let definition;vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:value=>definition=value,require:()=>({})});
+ let definition;vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:value=>definition=value,require:n=>n.endsWith('/platform-todos-page')?require('../miniprogram/utils/platform-todos-page'):({})});
  definition.syncFinanceIdentity.call(h.page,'finance-b');definition.syncFinanceIdentity.call(h.page,'finance-a');
  await staleRespond({confirm:true,content:'旧身份弹窗原因'});assert.equal(writes,0);
  const nextClick=openDeclaration(h);h.page.returnCollectionDeclaration(nextClick);
@@ -1521,6 +1521,7 @@ test('cancelled material is separate from active payables and its actual payment
  page.setData({journeyPayables:[q]});
  page.recordCancelledMaterialPayment(event('payment',{id:q.id}));
  assert.equal(page.data.registerForm.payableId,q.id);
+ assert.equal(page.data.registerForm.materialReviewId,pending.materialReviewId);
  assert.equal(page.data.registerForm.amount,'');assert.equal(page.data.registerForm.payDate,'');
  assert.equal(calls.length,0);
 });
@@ -1529,7 +1530,13 @@ test('actual cancelled-material payment submits the original payable despite zer
  const {page,api,http}=harness('2026-12-12'); const calls=[];
  http.currentPostId=()=> 'cancelled-material-actual';
  http.get=async()=>({});
- api.registerPayment=async(body,key)=>{calls.push(JSON.stringify({body,key}));if(calls.length===1)throw {code:-1};return {paymentId:'808'};};
+ api.registerPayment=async()=>assert.fail('explicit supplement must never use ordinary payment');
+ http.post=async(url,body,headers)=>{
+  assert.equal(url,'/franchise/finance/payments/cancelled-material-supplements');
+  calls.push(JSON.stringify({body,key:headers['Idempotency-Key']}));
+  if(calls.length===1)throw {code:-1};
+  return {paymentId:'808'};
+ };
  const id='9007199254741011';
  const pending={id,status:'待核实',stage:'engineering',totalCents:8000,materialReviewId:'9007199254741012'};
  const q=J.payableRows({payables:[pending]},[],[])[0];
@@ -1542,11 +1549,19 @@ test('actual cancelled-material payment submits the original payable despite zer
  page.setData({'journeyPayment.id':'wrong'});
  await page.submitJourneyRegister();
  assert.equal(page.data.journeyErrorField,'source');assert.equal(calls.length,0);
- page.setData({'journeyPayment.id':id});
+ page.setData({'journeyPayment.id':id,'journeyPayment.materialReviewId':'9007199254741013'});
+ await page.submitJourneyRegister();
+ assert.equal(page.data.journeyErrorField,'source');assert.equal(calls.length,0);
+ page.setData({'journeyPayment.materialReviewId':pending.materialReviewId});
+ await page.submitJourneyRegister();
+ assert.match(page.data.registerError,/付款流水号或上传付款凭据/);assert.equal(calls.length,0);
+ page.data.registerForm.transactionNo='OFFLINE-40';
  await page.submitJourneyRegister();
  assert.equal(page.data.paymentPending,true);
  const recorded=JSON.parse(calls[0]);
  assert.equal(recorded.body.amountCents,4000);assert.equal(recorded.body.payableId,id);
+ assert.equal(recorded.body.materialReviewId,pending.materialReviewId);
+ assert.equal(recorded.body.transactionNo,'OFFLINE-40');
  assert.equal(recorded.body.payDate,'2026-12-11');assert.equal(recorded.key,'sticky-key');
  page.data.registerForm.amount='45';
  await page.retryPendingPayment();
@@ -1555,6 +1570,31 @@ test('actual cancelled-material payment submits the original payable despite zer
  const [confirmed]=J.payableRows({payables:[{...pending,status:'进行中',materialReviewId:null,totalCents:6000}],
    payments:[{id:'808',payableId:id,status:'已核实',amountCents:4000}]},[],[]);
  assert.equal(confirmed.remainingCents,2000);assert.equal(confirmed.canPay,true);
+});
+
+test('旧后端未开放取消材料补记时，不回退普通付款且保留原草稿',async()=>{
+ const {page,api,http}=harness('2026-12-12'); const posts=[],lookups=[];
+ http.currentPostId=()=> 'cancelled-material-unsupported';
+ api.registerPayment=async()=>assert.fail('旧后端不能自动改为普通付款');
+ http.post=async(url,body,headers,options)=>{
+  posts.push({url,body,headers,options});
+  throw {statusCode:404,code:500,message:'No mapping'};
+ };
+ http.get=async(url,params)=>{lookups.push({url,params});return {state:'NOT_REGISTERED'};};
+ const id='9007199254741011',materialReviewId='9007199254741012';
+ page.setData({journeyPayables:J.payableRows({payables:[{id,status:'待核实',stage:'engineering',totalCents:8000,materialReviewId}]},[],[])});
+ page.recordCancelledMaterialPayment(event('payment',{id}));
+ Object.assign(page.data.registerForm,{amount:'40',accountName:'公司银行',payDate:'2026-12-11',transactionNo:'OFFLINE-40'});
+ await page.submitJourneyRegister();
+ assert.equal(posts.length,1);
+ assert.equal(posts[0].url,'/franchise/finance/payments/cancelled-material-supplements');
+ assert.equal(posts[0].body.materialReviewId,materialReviewId);
+ assert.equal(posts[0].options.includeHttpStatus,true);
+ assert.equal(lookups[0].url,'/franchise/finance/payments/registration-result');
+ assert.equal(lookups[0].params.key,'sticky-key');
+ assert.equal(page.data.registerForm.amount,'40');
+ assert.equal(page.data.paymentPending,false);
+ assert.match(page.data.registerError,/没有改用普通付款登记/);
 });
 
 test('付款入口只列有权限的项目，保持精确编号，选计划不产生支出',()=>{
@@ -1584,4 +1624,108 @@ test('合同期次按分比较，已收齐可查变更但不再显示收款按�
  assert.equal(page.data.financialStages[0].hasRemaining,true);
  assert.equal(page.data.financialStages[0].remainingText,'0.10');
  assert.equal(page.data.financialStages[1].hasRemaining,false);
+});
+
+test('a fresh 30k paused payable cannot be overridden or opened by a stale 25k payable snapshot',()=>{
+ const {page}=harness();
+ const PT=require('../miniprogram/utils/platform-todos');
+ const key='fr-fin-workbench:payable:123',base={key,title:'材料采购',amountCents:3000000,actionable:true,appPath:'/pages/admin/finance-desk/index?view=flows&tab=payables'};
+ page.data.view='desk';
+ page.data.journeyPayables=[{id:'123',canPay:true,remainingCents:2500000,remainingText:'25,000.00',projectName:'同一项目',name:'已调整材料'}];
+ for(const status of ['付款已暂停，请先核对采购','待付款']){
+  const task=PT.rowOf({...base,status});
+  page.data.platformTodos={status:'ready',rows:[task]};
+  const card={amount:task.amount,status:task.status,...page.presentFinanceTask(task)};
+  assert.equal(card.amount,'¥30000.00');assert.equal(card.status,status);assert.equal(card.actionLabel,'重新核对');
+  page.openFinanceTask(event('',{key,task:'1'}));
+  assert.equal(page.data.registerType,undefined);
+ }
+ const task=PT.rowOf({...base,status:'待付款',amountCents:2500000});
+ page.data.platformTodos.rows=[task];
+ page.openFinanceTask(event('',{key,task:'1'}));
+ assert.equal(page.data.registerForm.payableId,'123');
+});
+
+test('cancelled material review URL verifies exact project, payable and event before opening only review',()=>{
+ const {page}=harness();
+ const id='9007199254740993',project='9007199254740994',review='9007199254740995';
+ page.__messageWorkbenchReady=true;
+ const cases=[
+  {p:project,e:review,canPay:false,shouldOpen:true},
+  {p:project,e:'9007199254740996',canPay:true,shouldOpen:false},
+  {p:'9007199254740997',e:review,canPay:true,shouldOpen:false}
+ ];
+ for(const c of cases){
+  page.data.view='flows';page.options={view:'flows',homePayable:id,projectId:c.p,materialReviewId:c.e};
+  page.__homePayableOpened=false;page.data.journeyPayables=[{id,projectId:project,materialReview:!c.canPay,materialReviewId:review,canPay:c.canPay}];
+  let target=null;
+  page.openPayableAdjustment=e=>{target=e.currentTarget.dataset;};
+  page.payJourneyRow=()=>assert.fail('review route cannot downgrade to normal payment');
+  page.openJourneyCash=()=>assert.fail('review route cannot silently open another original record');
+  page.openHomePayable();
+  if(c.shouldOpen){assert.equal(target.id,id);assert.equal(target.materialReview,review);}
+  else{assert.equal(target,null);assert.match(page.data.workbenchError,/已变化/);}
+ }
+});
+
+test('progress dedup is by typed source ID, not amount, label or untyped ID',()=>{
+ const {page}=harness();
+ page.data.deskHome={};
+ page.__journeyProgress=[{id:'payable:123'},{id:'payable:124'},{id:'declaration:123'},{id:'employee:123'},{id:'declaration:125'}];
+ page.data.platformTodos={rows:[
+  {key:'fr-fin-material:cancel:123:456',clickable:true},
+  {key:'fr-fin-workbench:receivable:125',clickable:true},
+  {key:'fr-sale-finance:123',clickable:true},
+  {key:'fr-fin-workbench:reimburse:123',clickable:true}
+ ]};
+ page.syncFinanceProgress();
+ assert.equal(page.data.journeyProgress.map(r=>r.id).join(','),'payable:124,declaration:125');
+});
+
+test('a typed due-receivable route refuses an earlier plan version, while same-version and legacy links resolve the exact stage',()=>{
+ const {page}=harness();
+ const id='9007199254740999';
+ page.__messageWorkbenchReady=true;page.data.financialStages=[{id,plan_version:3,amount_cents:40800000,collected_cents:0}];
+ let target=null;
+ page.collectJourneyStage=e=>{target=e.currentTarget.dataset.id;};
+ for(const candidate of [{homeStageVersion:'2'},{homeStageVersion:''},{homeStageVersion:'3'},{}]){
+  page.options={homeStage:id,...candidate};
+  page.__homeStageOpened=false;target=null;
+  page.refreshJourney();
+  if(candidate.homeStageVersion==='3'||!Object.hasOwn(candidate,'homeStageVersion'))assert.equal(target,id);
+  else{assert.equal(target,null);assert.match(page.data.workbenchError,/原单已变化/);}
+ }
+});
+
+test('退料未结的原应付从旧提醒打开不得进付款或误开已付历史，待核原额保持',()=>{
+ const h=harness(),{page}=h;
+ const [q]=J.payableRows({...facts,payables:[{...facts.payables[0],materialReturnHold:true}]},books,stages);
+ assert.equal(q.canPay,false);assert.equal(q.remainingCents,35000);assert.match(q.label,/退料待核实/);
+ page.data.view='flows';page.options={view:'flows',homePayable:q.id,projectId:q.projectId};
+ page.__homePayableOpened=false;page.__messageWorkbenchReady=true;page.data.journeyPayables=[q];
+ page.payJourneyRow=()=>assert.fail('held original cannot enter ordinary pay');
+ page.openJourneyCash=()=>assert.fail('old reminder cannot open a historical payment as the return');
+ page.openHomePayable();
+ assert.match(page.data.workbenchError,/有退料待核实/);
+ const rendered=require('./role-page-runtime.cjs').render(path.resolve('miniprogram/pages/admin/finance-desk/journey.wxml'),{
+  ...page.data,visible:true,journeyEnabled:true,flowTab:'payables',platformFinance:{status:'ready'},journeyPayableCount:1
+ });
+ const flatten=nodes=>nodes.flatMap(node=>[node,...flatten(node.children)]);
+ const controls=flatten(rendered);
+ assert.match(controls.map(node=>node.text||'').join(''),/退料待核实/);
+ assert(!controls.some(node=>node.attrs?.bindtap==='payJourneyRow'));
+});
+
+test('已填普通付款同时发生新退料，查同一原应付的新状态后不发付款请求',async()=>{
+ const h=harness(),{page,http,calls}=h;
+ const [open]=J.payableRows({...facts,payables:[{...facts.payables[0],materialReturnHold:false}]},books,stages);
+ for(const response of [{payableId:'q',materialReturnHold:true},{payableId:'different',materialReturnHold:false},{payableId:'q'}]){
+  page.setData({journeyPayables:[open]});
+  page.payJourneyRow(event('payment',{id:'q'}));
+  page.setData({'registerForm.amount':'200','registerForm.accountName':'银行','registerForm.payDate':'2026-11-17'});
+  const reads=[];http.get=async url=>{reads.push(url);return response;};
+  await page.submitJourneyRegister();
+  assert.deepEqual(reads,['/franchise/finance/workbench/payables/q/terms']);
+  assert.equal(calls.length,0);assert.match(page.data.registerError,/核对|待核实/);
+ }
 });

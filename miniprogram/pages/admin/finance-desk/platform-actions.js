@@ -82,49 +82,64 @@ module.exports = function attach(page, financeApi, PF) {
   };
   page.bankPick = function (e) {
     const flowId = e.currentTarget.dataset.flowId;
-    const receipt = (this.data.platformRegister?.pendingReceipts || [])[Number(e.detail.value)];
-    if (flowId && receipt) this.setData({ bankReceiptIds: { ...(this.data.bankReceiptIds || {}), [flowId]: String(receipt.id) } });
+    const options = this.bankReceiptOptions ? this.bankReceiptOptions(flowId) : this.data.platformRegister?.pendingReceipts || [];
+    if(this.__bankConfirmRetry||!flowId)return;
+    const index=Number(e.detail.value),placeholder=String(e.currentTarget.dataset.hasPlaceholder)==='1';
+    // Index zero is a placeholder in the native picker; one exact candidate still requires selection.
+    const receipt=options[index-(placeholder?1:0)];
+    if(receipt||placeholder&&index===0)this.setData({bankReceiptIds:{...(this.data.bankReceiptIds||{}),[flowId]:receipt?String(receipt.id):''}});
+  };
+  const bankScope = () => {
+    const post = authApi.currentApiPost() || {};
+    return [httpApi.sessionGeneration(), String(httpApi.tenantId?.()||''), String(post.orgId||''), String(post.postId||'')].join('|');
+  };
+  page.retryBankConfirmation = function () {
+    const pending=this.__bankConfirmRetry;
+    if(!pending||pending.scope!==bankScope()||this.__financeHidden||this.__disposed)return;
+    return this.confirmBankSubmitInner({currentTarget:{dataset:{flowId:pending.flowId,frozen:true}}});
   };
   page.confirmBankSubmitInner = function (e) {
-    const flowId = e.currentTarget.dataset.flowId;
-    if (!flowId || this.data.busy) return;
-    const reg = this.data.platformRegister || {};
-    const options = reg.pendingReceipts || [];
-    const receiptId = this.data.bankReceiptIds?.[flowId];
-    const receipt = options.find(r => String(r.id) === String(receiptId));
-    if (!receipt) {
+    const {flowId:rawFlowId,frozen} = e.currentTarget.dataset;
+    const flowId=String(rawFlowId||'');
+    if (!flowId || this.data.busy||this.__financeHidden||this.__disposed) return;
+    const scope=bankScope(),pending=this.__bankConfirmRetry;
+    if(pending&&pending.scope===scope&&!frozen){
+      wx.showToast({title:'请先核对并重试原匹配',icon:'none'});
+      return;
+    }
+    if(frozen&&(!pending||pending.scope!==scope||pending.flowId!==flowId))return;
+    const options=this.bankReceiptOptions ? this.bankReceiptOptions(flowId) : this.data.platformRegister?.pendingReceipts || [];
+    const receiptId=frozen?pending.receiptId:String(this.data.bankReceiptIds?.[flowId]||'');
+    const receipt=frozen?pending:options.find(r => String(r.id) === String(receiptId));
+    if (!receiptId||!receipt) {
       wx.showToast({ title: '请先选择对应待登记应收', icon: 'none' });
       return;
     }
-    const post = authApi.currentApiPost() || {};
-    const scope = {
-      session: httpApi.sessionGeneration(),
-      orgId: String(post.orgId || ''),
-      postId: String(post.postId || '')
-    };
-    const context = [scope.session, scope.orgId, scope.postId, String(flowId), String(receipt.id)].join('|');
-    if (this.bankConfirmIdemCtx !== context) {
-      this.bankConfirmIdem = financeApi.idemKey('confirm');
-      this.bankConfirmIdemCtx = context;
-    }
-    const idem = this.bankConfirmIdem;
-    const stillSameScope = () => {
-      const current = authApi.currentApiPost() || {};
-      return scope.session === httpApi.sessionGeneration()
-        && scope.orgId === String(current.orgId || '')
-        && scope.postId === String(current.postId || '');
-    };
+    const context = [scope,flowId,receiptId].join('|');
+    const idem = frozen ? pending.idem : this.bankConfirmIdemCtx===context ? this.bankConfirmIdem : financeApi.idemKey('confirm');
+    this.bankConfirmIdem = idem;
+    this.bankConfirmIdemCtx = context;
+    const stillSameScope = () => scope===bankScope();
     const busyToken = beginBusy(this); if (!busyToken) return;
-    financeApi.confirmBank(String(flowId), receipt.id, idem) // 同一业务上下文失败重试复用同键
+    return financeApi.confirmBank(flowId, receiptId, idem) // 同一业务上下文失败重试复用同键
       .then(() => {
-        if (!ownsBusy(this, busyToken)) return;
+        if (!ownsBusy(this, busyToken)||!stillSameScope()) return;
         if (this.bankConfirmIdemCtx === context) { this.bankConfirmIdem = null; this.bankConfirmIdemCtx = null; }
-        if (!stillSameScope()) return;
-        wx.showToast({ title: '已确认入账' }); this.loadPlatformFinance(true);
+        this.__bankConfirmRetry=null;this.setData({bankConfirmRetry:false});
+        if(this.__financeHidden||this.__disposed)return;
+        wx.showToast({ title: '已确认入账' }); this.loadPlatformFinance(true); this.refreshFinanceTasks?.();
       })
-      .catch(err => { if (ownsBusy(this, busyToken) && stillSameScope()) wx.showToast({ title: PF.errorMessage(err), icon: 'none' }); })
+      .catch(err => {
+        if(!ownsBusy(this,busyToken)||!stillSameScope())return;
+        const code=Number(err?.statusCode??err?.code);
+        const unknown=code===-1||code>=500&&code<600;
+        this.__bankConfirmRetry=unknown?Object.freeze({scope,flowId,receiptId,idem}):null;
+        this.setData({bankConfirmRetry:unknown});
+        if(!this.__financeHidden&&!this.__disposed)wx.showToast({title:unknown?'未能确认原匹配结果，请按原单核对':PF.errorMessage(err),icon:'none'});
+      })
       .finally(() => finishBusy(this, busyToken));
   };
+
   page.submitRegister = function (snapshot) {
     // R1 P2-1：更正作废挂起中（busy）同样不许发起新登记——双向互斥防表单互相覆盖
     if (this.data.registerBusy || this.data.busy) return;
@@ -144,9 +159,15 @@ module.exports = function attach(page, financeApi, PF) {
       call = financeApi.registerReceipt;
     } else if (type === 'payment') {
       if (!form.payableId) return fail('请选择关联应付');
+      if (!form.cancelledMaterialPayment&&this.__financeFacts?.payables?.some(row=>
+        String(row.id)===String(form.payableId)&&row.materialReturnHold===true))return fail('原应付有退料待核实，不能登记普通付款');
       if (form.cancelledMaterialPayment && !form.payDate) return fail('请选择实际付款日期');
+      const transactionNo=(form.transactionNo || '').trim() || undefined;
+      if (form.cancelledMaterialPayment && !/^[1-9]\d*$/.test(form.materialReviewId||'')) return fail('原材料核实事项已变化，请返回重新核对');
+      if (form.cancelledMaterialPayment && !transactionNo && !form.voucherPath) return fail('请填写实际付款流水号或上传付款凭据');
       body = { payableId: String(form.payableId), amountCents: amount, // M08-T07：雪花串逐字一致（Number 截断 >2^53）
-        accountName:form.accountName,fundingType: form.fundingType || 'COMPANY', payerUserId: form.payerUserId, payerName: form.payerName, payDate: form.payDate || undefined, transactionNo: (form.transactionNo || '').trim() || undefined };
+        accountName:form.accountName,fundingType: form.fundingType || 'COMPANY', payerUserId: form.payerUserId, payerName: form.payerName, payDate: form.payDate || undefined, transactionNo,
+        ...(form.cancelledMaterialPayment ? { materialReviewId: form.materialReviewId } : {}) };
       call = financeApi.registerPayment;
     } else if (type === 'refund') {
       if (!form.receiptId) return fail('请选择关联收款');
@@ -371,6 +392,7 @@ module.exports = function attach(page, financeApi, PF) {
       // Profile and original-design read-only pages reload their own content when entered.
       if (!sameVisibleAccount() || ['profile','design-fees'].includes(this.data.view)) return;
       this.loadPlatformFinance(true);
+      this.refreshFinanceTasks?.();
       if (this.loadWorkbench) this.loadWorkbench();
       if (this.data.view === 'book' && this.loadBookLedger) this.loadBookLedger();
     };
@@ -475,6 +497,7 @@ module.exports = function attach(page, financeApi, PF) {
       if (!alive()) return;
       this.setData({ registerType:'', revisionForm:null, revisionBusy:false, revisionKey:null });
       this.loadPlatformFinance(true);
+      this.refreshFinanceTasks?.();
       wx.showToast({ title:'已修订留痕' });
     } catch (error) {
       if (!alive()) return;

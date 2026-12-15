@@ -174,7 +174,7 @@ function payableProgress(payables, payments, refunds, receipts = []) {
     const materialReview = typeof payable.materialReviewId === 'string' && !!payable.materialReviewId;
     const remainingCents = materialReview ? 0 : Math.max(0, totalCents - paidCents + recoveredCents);
     return { ...payable, totalCents, paidCents, remainingCents, ...(reimbursement ? {recoveredCents} : {}), ...(materialReview ? { materialReview: true } : {}),
-      canPay: !materialReview && payable.status === '进行中' && remainingCents > 0, canAssign: canAssignPayable(payable) };
+      canPay: !materialReview && payable.materialReturnHold !== true && payable.status === '进行中' && remainingCents > 0, canAssign: canAssignPayable(payable) };
   });
 }
 

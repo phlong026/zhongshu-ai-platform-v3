@@ -6,6 +6,7 @@
 <wxs src="./picker.wxs" module="fp"/>
 <view class="{{view==='profile'&&ready?'':'fin-page'}}" style="--finance-tabs-top:calc({{financeStatusBar||20}}px + 87rpx)">
  <view wx:if="{{paymentNotice}}" class="journey-source"><text>{{paymentNotice}}</text><button wx:if="{{paymentPending}}" disabled="{{!paymentRetry}}" bindtap="retryPendingPayment">核验原单并重试</button></view>
+ <view wx:if="{{bankConfirmRetry&&view==='flows'}}" class="journey-source"><text>入账结果待核对，原匹配不变。</text><button class="fin-outline" disabled="{{busy}}" bindtap="retryBankConfirmation">核对并重试原匹配</button></view>
 
  <block wx:if="{{view==='design-fees'}}">
   <brand-header back hide-home fixed account-font title="原设计费用"/>
@@ -61,7 +62,18 @@
    <block wx:else>
     <view wx:if="{{voidNotice}}" class="fin-card fin-void-notice"><view class="fin-heading"><text class="fin-title">台账联动提示</text><button class="fin-text" bindtap="dismissVoidNotice">知道了</button></view><text class="fin-note">{{voidNotice}}</text></view>
     <view wx:if="{{ledgerError}}" class="fin-error">{{ledgerError}}</view>
-    <view wx:if="{{platformFinance.bankFlows.length}}" class="fin-card"><text class="fin-title">到账待匹配</text><view wx:for="{{platformFinance.bankFlows}}" wx:key="id" wx:if="{{item.status!=='CONFIRMED'}}" class="fin-flow-row"><text>{{item.bankRef}} · ¥{{item.amountCents/100}} · {{item.bankDate}}</text><picker range="{{platformRegister.pendingReceipts}}" range-key="label" value="{{fp.index(platformRegister.pendingReceipts,bankReceiptIds[item.id],'id')}}" data-flow-id="{{item.id}}" bindchange="bankPick" disabled="{{!platformRegister.pendingReceipts.length}}"><view class="fin-input zs-select-trigger">选择待登记收款</view></picker><button class="fin-outline" data-flow-id="{{item.id}}" bindtap="confirmBankSubmit">匹配原收款</button></view></view>
+    <view wx:if="{{bankFlowId||platformFinance.bankFlows.length}}" class="fin-card">
+  <text class="fin-title">{{bankFlowId?'原到账流水':'到账待匹配'}}</text>
+  <button wx:if="{{bankFlowId}}" class="fin-text" bindtap="dismissBankFocus">查看全部待匹配</button>
+  <text wx:if="{{bankFlowId&&platformFinance.status==='ready'&&!financeRefreshing&&!platformFinance.message&&platformFinance.bankFocusMissing}}" class="fin-muted">该原流水已处理、已变更或当前岗位不可查看。</text>
+  <block wx:for="{{platformFinance.bankFlows}}" wx:key="id"><view wx:if="{{!bankFlowId||item.id===bankFlowId}}" class="fin-flow-row">
+   <text>{{item.bankRef}} · ¥{{item.amountCents/100}} · {{item.bankDate}}</text>
+   <block wx:if="{{item.candidates.length}}">
+    <picker range="{{item.choices}}" range-key="label" value="{{fp.index(item.choices,bankReceiptIds[item.id],'id')}}" data-flow-id="{{item.id}}" data-has-placeholder="1" bindchange="bankPick"><view class="fin-input zs-select-trigger">{{fp.label(item.candidates,bankReceiptIds[item.id])||'选择对应待登记收款'}}</view></picker>
+    <button class="fin-outline" data-flow-id="{{item.id}}" disabled="{{busy||financeRefreshing||!fp.label(item.candidates,bankReceiptIds[item.id])}}" bindtap="confirmBankSubmit">匹配原收款</button>
+   </block>
+   <text wx:else class="fin-muted">{{financeRefreshing?'正在核对原单…':platformFinance.message?'待登记原单暂无法核对':'没有同额待登记收款，请核对流水来源。'}}</text>
+  </view></block></view>
 <view wx:if="{{!registerType&&!wbForm}}" class="fin-card"><view class="fin-heading"><text class="fin-title">收支流水</text><text class="fin-muted fin-refresh-hint" bindtap="retryPlatformFinance">{{financeRefreshing?'更新中…':platformFinance.message?'更新失败，点此重试':platformLedger.length+'笔'}}</text></view>
      <view wx:for="{{platformLedger}}" wx:key="id" class="fin-flow-row"><view class="fin-row-top"><view class="fin-grow"><text class="fin-name">{{item.name}}</text><view class="fin-row-heading"><text class="fin-amount {{item.tone}}">{{item.amountText}}</text><text class="fin-status">{{item.category}}</text></view><text class="fin-muted">{{item.dateText}} · {{item.status}}</text><button class="fin-text" data-id="{{item.id}}" data-kind="{{item.sourceKind}}" bindtap="openFinanceSupplement">补充凭据／说明</button><button wx:if="{{item.category==='收款'&&!item.employeeRecovery}}" class="fin-text" data-id="{{item.id}}" bindtap="openRevision">修订收款</button><button wx:if="{{refundVoidable&&item.sourceKind==='refund'&&item.status==='已核实'}}" class="fin-text" data-id="{{item.id}}" bindtap="openCorrection">{{item.employeeRecoveryRefund?'作废误退':'作废重登'}}</button><button wx:if="{{item.canVoid}}" class="fin-text" data-id="{{item.id}}" bindtap="openPaymentVoid">撤销</button></view></view></view>
      <view wx:if="{{!platformLedger.length}}" class="fin-list-empty fin-empty"><text>平台台账暂无记录</text></view>
@@ -155,7 +167,13 @@
    <view class="fin-actions"><button wx:if="{{statement.evidenceUrl}}" class="fin-outline" data-url="{{statement.evidenceUrl}}" bindtap="go">索取原单凭证</button><button wx:if="{{statement.primary}}" class="fin-primary" data-url="{{statement.primary.url}}" bindtap="go">{{statement.primary.label}}</button></view>
   </block>
 
-  <block wx:if="{{view==='tasks'}}"><view class="fin-card"><view class="fin-heading"><text class="fin-title">今日待办</text><text class="fin-muted">{{rows.length}}笔</text></view><todo-preview id="today-todos" rows="{{rows}}" scope="{{platformTodos.sessionGen+':'+platformTodos.postKey}}" bind:activate="openFinanceTask"/><view wx:if="{{platformTodos.refreshError}}"><text class="fin-muted">待办更新失败：{{platformTodos.refreshError}}</text><button class="fin-text" bindtap="refreshFinanceTasks">重试</button></view><view wx:if="{{!rows.length}}" class="fin-list-empty fin-empty"><image src="/assets/management-schedule.jpg" mode="aspectFit"/><text>今日暂无待办</text><text class="fin-muted">可返回收支或项目查看原记录。</text></view></view><button class="fin-primary" bindtap="home">返回工作台</button></block>
+   <block wx:if="{{view==='tasks'}}"><view class="fin-card">
+    <view class="fin-heading"><text class="fin-title">今日待办</text><text wx:if="{{financeTodoState.complete||rows.length}}" class="fin-muted">{{financeTodoState.complete?'':'已加载 '}}{{rows.length}}笔</text></view>
+    <text wx:if="{{financeTodoState.loading}}" class="fin-muted">待办加载中…</text>
+    <view wx:if="{{financeTodoState.problem}}"><text class="fin-muted">{{financeTodoState.problem}}</text><button class="fin-text" bindtap="refreshFinanceTasks">重试</button></view>
+    <todo-preview wx:if="{{rows.length}}" id="today-todos" rows="{{rows}}" scope="{{platformTodos.sessionGen+':'+platformTodos.postKey}}" bind:activate="openFinanceTask"/>
+    <view wx:if="{{financeTodoState.empty}}" class="fin-list-empty fin-empty"><image src="/assets/management-schedule.jpg" mode="aspectFit"/><text>今日暂无待办</text><text class="fin-muted">可返回收支或项目查看原记录。</text></view>
+   </view><button class="fin-primary" bindtap="home">返回工作台</button></block>
  </block>
  </block>
  <view wx:else class="fin-card"><text class="fin-error">{{error||'正在读取本组织财务数据'}}</text><button class="fin-primary" bindtap="home">返回本人工作台</button></view>

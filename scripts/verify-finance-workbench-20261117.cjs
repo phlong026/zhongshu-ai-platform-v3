@@ -6,19 +6,22 @@ const PF = require('../miniprogram/utils/platform-finance');
 const path = require('node:path');
 const {render} = require('./role-page-runtime.cjs');
 const tick = () => new Promise(resolve=>setImmediate(resolve));
-function refreshHarness(count=2, wxOverrides={}){
+function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterval}){
  let spec;const requests=[],patches=[],sequences={};
  const state={hold:false,session:1,token:'token-1',userId:'user-1',tenant:'tenant-1',post:{userId:'user-1',tenantId:'tenant-1',postId:'post-1',orgId:'org-1',roleCode:'finance',orgType:'headquarters'},receipts:Array.from({length:count},(_,i)=>({id:String(i+1),name:'收款'+(i+1),status:'已登记',receivedDate:'2026-11-10',amountCents:10000}))};
  const http={token:()=>state.token,currentUserId:()=>state.userId,tenantId:()=>state.tenant,currentPostId:()=>state.post.postId,sessionGeneration:()=>state.session,
   get:async()=>({nickname:'当前财务'}),requestGuard:domain=>{const id=sequences[domain]=(sequences[domain]||0)+1,session=state.session;return()=>session===state.session&&sequences[domain]===id;}};
  const auth={currentApiPost:()=>state.post};
+ const todoModule={exports:{}};
+ vm.runInNewContext(fs.readFileSync('miniprogram/utils/platform-todos-page.js','utf8'),{module:todoModule,
+  require:n=>n.endsWith('/http')?http:n.endsWith('/auth')?auth:n.endsWith('/todos')?{list:post=>state.listTodos?state.listTodos(post):Promise.resolve({items:[],actionableCount:0,failedDomains:[]})}:n==='./platform-todos'?require('../miniprogram/utils/platform-todos'):{}});
  const scopeModule={exports:{}};vm.runInNewContext(fs.readFileSync('miniprogram/utils/api-scope.js','utf8'),{module:scopeModule,require:p=>p.endsWith('/http')?http:auth});
- const call=(kind,args)=>{const value=kind==='reconciliation'?{month:args[0],grossReceiptsCents:state.receipts.length*10000,netReceivedCents:state.receipts.length*10000}:kind==='receipts'&&!args[0]?structuredClone(state.receipts):[];
+ const call=(kind,args)=>{const value=kind==='reconciliation'?{month:args[0],grossReceiptsCents:state.receipts.length*10000,netReceivedCents:state.receipts.length*10000}:kind==='receipts'?structuredClone(args[0]?state.pendingReceipts||[]:state.receipts):kind==='bankFlows'?structuredClone(state.bankFlows||[]):[];
   const request={kind,args,value};requests.push(request);return state.hold?new Promise((resolve,reject)=>Object.assign(request,{resolve,reject})):Promise.resolve(value);};
  const api=Object.fromEntries(['receipts','payments','refunds','bankFlows','payables','reconciliation'].map(kind=>[kind,(...args)=>call(kind,args)]));
  const req=n=>n.endsWith('/api/franchise/performance')?{operating:{reconciliation:month=>state.closing(month)}}:
-  n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?scopeModule.exports:n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/accounting/model')?require('../miniprogram/pages/admin/accounting/model'):n.endsWith('/finance-date')?require('../miniprogram/utils/finance-date'):n.endsWith('/account')?{localDate:()=> '2026-11-27'}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>'/finance'}:n.endsWith('/view-container')?{routeValue:v=>v||''}:n.endsWith('/platform-todos-page')?{init(){},refresh(){}}:n.endsWith('/profile/profile-page')?()=>({onHide(){},onUnload(){}}):n.endsWith('/finance-keyboard')?{start(){},stop(){}}:{};
- vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>spec=p,require:req,Date,Promise,console,setInterval,clearInterval,wx:{pageScrollTo({complete}={}){complete?.();},showToast(){},...wxOverrides}});
+  n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?scopeModule.exports:n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/accounting/model')?require('../miniprogram/pages/admin/accounting/model'):n.endsWith('/finance-date')?require('../miniprogram/utils/finance-date'):n.endsWith('/account')?{localDate:()=> '2026-11-27'}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>'/finance'}:n.endsWith('/view-container')?{routeValue:v=>v||''}:n.endsWith('/platform-todos-page')?todoModule.exports:n.endsWith('/profile/profile-page')?()=>({onShow(){},onHide(){},onUnload(){}}):n.endsWith('/finance-keyboard')?{start(){},stop(){}}:{};
+ vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>spec=p,require:req,Date,Promise,console,...timers,wx:{pageScrollTo({complete}={}){complete?.();},showToast(){},...wxOverrides}});
  const page={...spec,__designFinance:true,__platformActions:true,__workbench:true,__journey:true,data:structuredClone(spec.data),
   setData(patch,done){patches.push(structuredClone(patch));for(const[k,v]of Object.entries(patch)){const keys=k.replace(/\[(\d+)\]/g,'.$1').split('.');let d=this.data;for(const key of keys.slice(0,-1))d=d[key]||(d[key]={});d[keys.at(-1)]=v;}if(done)done();},
   resumePayment(){},installWorkbenchActions(){},loadWorkbench(){},loadDesignFees(){},loadFinanceSourceRows(){},loadFinanceProjects(){},loadBookLedger(){}};
@@ -311,7 +314,7 @@ test('returning an unallocated overpayment does not reopen the settled supplier 
 });
 test('the selected month survives loading and the picker reloads the actual selected value', async()=>{
  let spec;const api={receipts:async()=>[],payments:async()=>[],refunds:async()=>[],payables:async()=>[],bankFlows:async()=>[],reconciliation:async month=>({month})};
- vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>spec=p,require:n=>n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?()=> 'finance-test-scope':n.endsWith('/api/auth')?{currentApiPost:()=>({roleCode:'finance'})}:n.endsWith('/api/http')?{requestGuard:()=>()=>true,get:async()=>({})}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>''}:{},Date,Promise,wx:{}});
+ vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>spec=p,require:n=>n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?()=> 'finance-test-scope':n.endsWith('/api/auth')?{currentApiPost:()=>({roleCode:'finance'})}:n.endsWith('/api/http')?{requestGuard:()=>()=>true,get:async()=>({})}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>''}:n.endsWith('/platform-todos-page')?require('../miniprogram/utils/platform-todos-page'):{},Date,Promise,wx:{}});
  const p={...spec,data:{...spec.data,view:'desk',selectedMonth:'2026-10'},setData(patch){for(const [k,v]of Object.entries(patch)){const parts=k.split('.');let d=this.data;while(parts.length>1){const f=parts.shift();d=d[f]||(d[f]={});}d[parts[0]]=v;}}};
  p.loadPlatformFinance();await new Promise(r=>setImmediate(r));assert.equal(p.data.platformFinance.month,'2026-10');
  p.month({detail:{value:'2026-09'}});await new Promise(r=>setImmediate(r));assert.equal(p.data.platformFinance.month,'2026-09');
@@ -558,4 +561,92 @@ for(const scenario of ['slow','failure','partial'])test(`project employee balanc
  }
  assert.deepEqual(Array.from(h.page.data.bookEmployeeRows,r=>r.id),ids);
  assert(!hasText('暂无员工往来')&&!hasText('员工往来明细暂未读全'));
+});
+
+test('finance desk foreground loop catches new work and drops the pre-hide/pre-mutation snapshot', async()=>{
+ const active=new Set();
+ const timers={setInterval(run,ms){const timer={run,ms};active.add(timer);return timer;},clearInterval(timer){active.delete(timer);}};
+ const {page,state}=refreshHarness(0,{},timers);
+ const queue=[];
+ state.listTodos=()=>new Promise((resolve,reject)=>queue.push({resolve,reject}));
+ const item={key:'fr-fin-workbench:receivable:9007199254740999',title:'第二期',status:'逾期收款待核对',amountCents:40800000,actionable:true,appPath:'/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage=9007199254740999'};
+ const reply=(items,failedDomains=[])=>({items,actionableCount:items.length,failedDomains});
+ page.onLoad({view:'desk'});page.onShow();await tick();
+ assert.equal(queue.length,1);assert.equal(page.data.financeTodoState.loading,true);
+ page.onHide();assert.equal(active.size,0);
+ page.onShow();await tick();assert.equal(queue.length,2);
+ queue[1].resolve(reply([item]));await tick();
+ queue[0].resolve(reply([]));await tick();
+ assert.equal(page.data.deskHome.tasks[0].url,item.appPath);
+ assert.equal(page.data.deskHome.tasks[0].status,item.status);
+ const scheduled=[...active].find(t=>t.ms===30000);assert.ok(scheduled);
+ scheduled.run();await tick();assert.equal(queue.length,3);
+ page.refreshFinanceTasks();await tick();assert.equal(queue.length,4);
+ queue[3].resolve(reply([]));await tick();
+ queue[2].resolve(reply([item]));await tick();
+ assert.equal(page.data.financeTodoState.empty,true);
+ page.onUnload();assert.equal(active.size,0);
+});
+
+test('partial, failed and still-loading finance task lists never render a cleared empty state', async()=>{
+ const {page,state}=refreshHarness(0);
+ const queue=[];
+ state.listTodos=()=>new Promise((resolve,reject)=>queue.push({resolve,reject}));
+ page.onLoad({view:'tasks'});page.onShow();await tick();
+ const financeDir='miniprogram/pages/admin/finance-desk/';
+ const flatten=tree=>tree.flatMap(n=>n.tag==='#text'?[n.text]:flatten(n.children));
+ const content=name=>flatten(render(financeDir+name,{...page.data,journeyResult:null,workbenchReady:true})).join('');
+ assert.match(content('index.wxml'),/待办加载中/);
+ assert.doesNotMatch(content('index.wxml'),/今日暂无待办/);
+ assert.doesNotMatch(content('journey.wxml'),/暂无待办事项/);
+ queue[0].resolve({items:[],actionableCount:0,failedDomains:['fr-fin-workbench']});await tick();
+ assert.match(content('index.wxml'),/部分待办暂时无法加载/);
+ assert.match(content('journey.wxml'),/部分待办暂时无法加载/);
+ assert.doesNotMatch(content('journey.wxml'),/暂无待办事项/);
+ page.refreshFinanceTasks();await tick();queue[1].resolve({items:[],actionableCount:0,failedDomains:[]});await tick();
+ assert.match(content('index.wxml'),/今日暂无待办/);
+ assert.match(content('journey.wxml'),/暂无待办事项/);
+ page.refreshFinanceTasks();await tick();queue[2].reject(Error('网络失败'));await tick();
+ assert.match(content('index.wxml'),/网络失败/);
+ assert.doesNotMatch(content('index.wxml'),/今日暂无待办/);
+ assert.doesNotMatch(content('journey.wxml'),/暂无待办事项/);
+ page.refreshFinanceTasks();await tick();queue[3].resolve({items:[{title:'缺失原单键',actionable:false}],actionableCount:0,failedDomains:[]});await tick();
+ assert.match(content('index.wxml'),/部分待办数据异常/);
+ assert.doesNotMatch(content('journey.wxml'),/暂无待办事项/);
+ page.onUnload();
+});
+
+test('opening a bank reminder focuses its exact long ID and proposes but does not claim the matching receipts',async()=>{
+ const {page,state}=refreshHarness(0);
+ const id='9007199254740999', other='9007199254740998';
+ state.bankFlows=[{id,bankRef:'测试-无候选',status:'待匹配',amountCents:900},
+  {id:other,bankRef:'测试-有候选',status:'待匹配',amountCents:800,companyId:'74',tenantId:'7'}];
+ state.pendingReceipts=[
+  {id:'11',name:'合规本店',amountCents:800,status:'待登记',companyId:'74',tenantId:'7'},
+  {id:'12',name:'设计款',amountCents:800,status:'待登记',sourceType:'design'},
+  {id:'13',name:'已登记',amountCents:800,status:'已登记'},
+  {id:'14',name:'已删除',amountCents:800,status:'待登记',deleted:true},
+  {id:'15',name:'外门店',amountCents:800,status:'待登记',companyId:'75',tenantId:'7'},
+  {id:'16',name:'外租户',amountCents:800,status:'待登记',companyId:'74',tenantId:'8'}];
+ state.post.orgType='store';
+ page.onLoad({view:'flows',tab:'ledger',bankFlowId:id});
+ page.onShow();await tick();
+ assert.equal(page.data.flowTab,'receivables');
+ assert.equal(page.data.bankFlowId,id);
+ assert.equal(page.bankReceiptOptions(id).length,0);
+ assert.equal(page.bankReceiptOptions(other)[0].id,'11');
+ assert.equal(page.bankReceiptOptions(other).length,1);
+ assert.equal(Object.keys(page.data.bankReceiptIds).length,0);
+ const flattened=tree=>tree.flatMap(n=>n.tag==='#text'?[n.text]:flattened(n.children)).join('');
+ const vars={...page.data,journeyResult:null,workbenchReady:true};
+ const card=flattened(render('miniprogram/pages/admin/finance-desk/journey.wxml',vars));
+ assert.match(card,/测试-无候选/);assert.match(card,/请核对流水来源/);assert.doesNotMatch(card,/测试-有候选/);
+ page.dismissBankFocus();assert.equal(page.data.bankFlowId,'');
+ const previousWx=global.wx;global.wx={showToast(){}};
+ try{require('../miniprogram/pages/admin/finance-desk/platform-actions')(page,{},PF);}finally{global.wx=previousWx;}
+ const pick=index=>page.bankPick({currentTarget:{dataset:{flowId:other,hasPlaceholder:'1'}},detail:{value:index}});
+ pick(0);assert.equal(page.data.bankReceiptIds[other],'');
+ pick(1);assert.equal(page.data.bankReceiptIds[other],'11');
+ pick(0);assert.equal(page.data.bankReceiptIds[other],'');
+ page.onUnload();
 });

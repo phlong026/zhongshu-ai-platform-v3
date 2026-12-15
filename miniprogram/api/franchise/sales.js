@@ -43,6 +43,9 @@ const contracts = {
 const stages = {
   /** M06-T02：分笔办理回款（写通 B1 账簿）{amountCents, method, transactionNo?, receivedDate?} → {receiptId, stageStatus, collectedCents, replayed} */
   collect: (stageId, data, key) => http.post('/franchise/sales/stages/' + stageId + '/collect', data, idem(key, 'collect')),
+  resubmitCollectionDeclaration: (stageId, declarationId, data, key) => http.post(
+    '/franchise/sales/stages/' + encodeURIComponent(stageId) + '/collection-declarations/'
+      + encodeURIComponent(declarationId) + '/resubmit', data, idem(key, 'collection-resubmit'), {includeHttpStatus:true}),
   /** M06-T02：三期收付统一视图（各期约定额/累计分笔/余额/状态）→ [{stageId, stage, label, amountCents, collectedCents, balanceCents, status}] */
   summary: (contractId) => http.get('/franchise/sales/contracts/' + contractId + '/stage-summary')
 };

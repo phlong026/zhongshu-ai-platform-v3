@@ -65,20 +65,69 @@ module.exports=function(page,api){
   const rows=kind==='employee'?this.data.journeyReimbursements:kind==='declaration'?this.data.journeyDeclarations:this.data.journeyPayables;
   const row=(rows||[]).find(r=>String(r.id)===match[2]);return row?{kind,row}:null;
  };
+ // A generic payment card may only reuse cached form data when it still agrees with the latest task.
+ const legacyPayable=key=>/^fr-fin-workbench:payable:[1-9]\d{0,18}$/.test(key);
+ const designPayable=key=>/^fr-design-fin:[1-9]\d{0,18}$/.test(key);
+ const matchesPayable=(task,row)=>['待付款','部分付款'].includes(task.status)&&task.amountCents>0&&
+  row?.canPay&&row.remainingCents===task.amountCents&&!row.materialReview&&!row.commissionHold;
  page.presentFinanceTask=function(task){
-  if(!this.data.journeyEnabled)return null;const target=this.financeTaskTarget(task.key);if(!target)return null;const {kind,row}=target;
-  return {name:kind==='employee'?row.payer_name+' · '+row.stage:row.projectName+' · '+row.name,amount:'¥'+(kind==='declaration'?row.amountText:row.remainingText),status:kind==='declaration'?'核实到账':kind==='employee'?row.state:row.holdReason||(row.paidCents>0?'部分付款':'待付款'),clickable:kind!=='payable'||row.canPay};
+  if(!this.data.journeyEnabled)return null;const target=this.financeTaskTarget(task.key);
+  if(task.clickable===false)return null;
+  if(legacyPayable(task.key)&&task.status&&!matchesPayable(task,target?.row))return {actionLabel:'重新核对'};
+  if(designPayable(task.key)&&task.status)return {actionLabel:'核对设计款项'};
+  if(task.key?.startsWith('fr-fin-material:'))return {actionLabel:'去核实'};
+  if(!target)return null;
+  const {kind,row}=target;
+  const name=kind==='employee'?row.payer_name+' · '+row.stage:row.projectName+' · '+row.name;
+  // Authoritative status/金额 stay intact; local descriptions are supplementary.
+  if(task.status)return null;
+  return {name,amount:'¥'+(kind==='declaration'?row.amountText:row.remainingText),status:kind==='declaration'?'核实到账':kind==='employee'?row.state:row.holdReason||(row.paidCents>0?'部分付款':'待付款'),clickable:kind!=='payable'||row.canPay};
  };
  page.openFinanceTask=function(e){
-  if(e.detail&&e.detail.item)e={currentTarget:{dataset:e.detail.item}};
-  if(!this.data.journeyEnabled)return this.go(e);const target=this.financeTaskTarget(e.currentTarget.dataset.key||e.currentTarget.dataset.id);if(!target)return this.go(e);
-  if(this.data.wbBusy||this.data.registerBusy||this.data.busy)return;
-  if(target.kind==='payable'&&!target.row.canPay||target.kind==='employee'&&target.row.remaining===0){wx.showToast({title:target.row.holdReason||'该事项已办结',icon:'none'});this.loadWorkbench();this.loadPlatformFinance(true);return;}
+  const d=e.detail?.item||e.currentTarget.dataset,key=d.key||d.id;
+  const task=(this.data.platformTodos?.rows||[]).find(row=>row.key===key);
+  const fromToday=!!e.detail?.item||String(d.task)==='1'||!!task;
+  const refresh=()=>{this.loadWorkbench();this.loadPlatformFinance(true);this.refreshFinanceTasks?.();};
+  const go=url=>this.go({currentTarget:{dataset:{url}}});
+  if(fromToday&&!task){wx.showToast({title:'原待办已变化，请刷新核对',icon:'none'});this.refreshFinanceTasks?.();return;}
+  if(task&&!task.clickable)return;
+  if(this.data.wbBusy||this.data.registerBusy||this.data.busy||this.data.declarationPending)return;
+  if(task&&designPayable(key)&&task.status){
+   return go('/pages/admin/finance-desk/index?view=flows&tab=ledger&messageType=design_fee&messageObject='+key.slice(key.lastIndexOf(':')+1));
+  }
+  if(!this.data.journeyEnabled)return go(task?.path||d.url);
+  const target=this.financeTaskTarget(key);
+  if(task&&legacyPayable(key)&&(!matchesPayable(task,target?.row)||this.data.financeRefreshing||this.data.platformTodos.refreshing||this.data.platformTodos.refreshError)){
+   // Never pass a stale amount/state to payment or silently fall through to a generic payment picker.
+   wx.showToast({title:target?.row?.holdReason||'原单金额或状态已变化，正在重新核对',icon:'none'});
+   refresh();return;
+  }
+  if(task&&/^fr-sale-finance:[1-9]\d{0,18}$/.test(key)&&(!target||Number(target.row.amount_cents)!==task.amountCents||this.data.financeRefreshing)){
+   return go('/pages/admin/finance-desk/index?view=flows&tab=receivables&messageType=sale_collection_declaration&messageObject='+key.slice(key.lastIndexOf(':')+1));
+  }
+  if(!target){
+   if(task?.path)return go(task.path);
+   return this.go(e);
+  }
+  if(target.kind==='payable'&&!target.row.canPay||target.kind==='employee'&&target.row.remaining===0){wx.showToast({title:target.row.holdReason||'该事项已办结',icon:'none'});refresh();return;}
   this.rememberEntryOrigin();if(this.data.view==='desk')this.setData({view:'flows',flowTab:target.kind==='declaration'?'receivables':'payables'});
   const event={currentTarget:{dataset:{id:target.row.id}}};
   if(target.kind==='employee')return target.row.remaining<0?this.recoverEmployee(event):this.reimburseEmployee(event);
   if(target.kind==='declaration')return this.openJourneyDeclaration(event);
   return this.payJourneyRow(event);
+ };
+ page.syncFinanceProgress=function(){
+  if(!this.data.journeyEnabled||!this.__journeyProgress)return;
+  const actionKeys=new Set((this.data.platformTodos?.rows||[]).filter(row=>row.clickable).flatMap(row=>{
+   let match=/^fr-fin-workbench:(payable|reimburse):([1-9]\d{0,18})$/.exec(row.key);
+   if(match)return [(match[1]==='reimburse'?'employee':'payable')+':'+match[2]];
+   match=/^(fr-sale-finance|fr-design-fin):([1-9]\d{0,18})$/.exec(row.key);
+   if(match)return [(match[1]==='fr-sale-finance'?'declaration':'payable')+':'+match[2]];
+   match=/^fr-fin-material:cancel:([1-9]\d{0,18}):[1-9]\d{0,18}$/.exec(row.key);
+   return match?['payable:'+match[1]]:[];
+  }));
+  const progress=this.__journeyProgress.filter(r=>!actionKeys.has(r.id));
+  this.setData({journeyProgress:progress,...(this.data.deskHome?{'deskHome.focus':progress.slice(0,3),'deskHome.focusUrl':'/pages/admin/finance-desk/index?view=progress'}:{})});
  };
  page.setData({journeyEntryTitles:{receipt:'登记收款',payment:'登记付款',expense:'补记其他支出',payable:'登记待付费用',refund:'登记退款','expense-refund':'登记退款（支出退回）',revision:'修订收款记录',book:'新建账本',contractchange:'合同金额变更',payablechange:'结算调整',allocation:'抵扣定金',linkbook:'关联工程',assignbook:'账本归属',supplement:'补充资料',recovery:'登记员工归还'}});
  page.rememberEntryOrigin=function(){if(!this.__entryOrigin){this.__entryOptions={...this.options};this.__entryScroll=this.__navigationScrollTop||0;this.__entryOrigin={view:this.data.view,title:this.data.title,flowTab:this.data.flowTab,bookScope:this.data.bookScope,bookFlowTab:this.data.bookFlowTab,keyword:this.data.keyword};this.setData({journeyReturnLabel:this.data.view==='book'?'返回项目账本':this.data.view==='desk'?'返回财务首页':this.data.view==='reimbursements'?'返回报销列表':this.data.view==='tasks'?'返回待办列表':'返回上一页'});}};
@@ -95,8 +144,10 @@ module.exports=function(page,api){
   const reimbursements=(this.data.reimbursementRows||[]).map(r=>({...r,...J.context(r,books,stages),eligibleText:V.money(r.eligible_cents),paidText:V.money(r.reimbursed_cents),remainingText:V.money(Math.abs(r.remaining)),recoveredText:V.money(r.recovered_cents),state:r.remaining>0?'待报销':r.remaining<0?'待归还':'已结清'}));
   const declarations=(this.data.collectionDeclarations||[]).map(r=>({...r,...J.context({project_id:r.project_id,sourceRef:'sale:'+r.contract_id},books,stages),name:(r.customer_name||'业主')+' · '+contractStageName(r,stages),amountText:V.money(r.amount_cents),date:day(r.received_date)}));
   const progress=[...reimbursements.filter(r=>r.remaining!==0).map(r=>({id:'employee:'+r.id,name:r.payer_name+' · '+r.stage,projectName:r.projectName,amount:'¥'+r.remainingText,status:r.remaining<0?'待员工归还':Number(r.reimbursed_cents)>0?'部分报销':'待报销',url:'/pages/admin/finance-desk/index?view=reimbursements'})),...payables.filter(r=>r.canPay&&r.sourceType!=='reimbursement'&&r.paidCents>0).map(r=>({id:'payable:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.remainingText,status:'部分付款',url:'/pages/admin/finance-desk/index?view=flows&tab=payables'})),...declarations.map(r=>({id:'declaration:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.amountText,status:'待核实到账',url:'/pages/admin/finance-desk/index?view=flows&tab=receivables'}))];
+  this.__journeyProgress=progress;
   const accounts=[...new Set([...(facts?.payments||[]),...(facts?.receipts||[])].map(r=>r.accountName).filter(Boolean))];
-  this.setData({journeyCashRows:filtered,journeyCashTotal:filtered.length,journeyTotals:{incoming:V.money(incoming),outgoing:V.money(outgoing),net:V.money(incoming-outgoing)},journeyPeriod:month||'全部月份',journeyPayables:payables,journeyPayableCount:payables.filter(r=>r.canPay||r.commissionHold||r.materialReview).length,journeyReimbursements:reimbursements,journeyDeclarations:declarations,journeyProgress:progress,journeyAccounts:[...new Set([...accounts,'公司银行账户','公司微信','现金'])],journeyCategories:['材料','人工','运输','设计','差旅','办公','其他费用'],financialStages:stages.map(s=>({...s,hasRemaining:Number(s.amount_cents)>Number(s.collected_cents),stageName:s.stageLabel||J.stageName(s.stage),remainingText:V.money(Math.max(0,Number(s.amount_cents)-Number(s.collected_cents)))})),'deskHome.focus':progress.slice(0,3),'deskHome.focusUrl':'/pages/admin/finance-desk/index?view=progress'});
+  this.setData({journeyCashRows:filtered,journeyCashTotal:filtered.length,journeyTotals:{incoming:V.money(incoming),outgoing:V.money(outgoing),net:V.money(incoming-outgoing)},journeyPeriod:month||'全部月份',journeyPayables:payables,journeyPayableCount:payables.filter(r=>r.canPay||r.commissionHold||r.materialReview||r.materialReturnHold===true).length,journeyReimbursements:reimbursements,journeyDeclarations:declarations,journeyAccounts:[...new Set([...accounts,'公司银行账户','公司微信','现金'])],journeyCategories:['材料','人工','运输','设计','差旅','办公','其他费用'],financialStages:stages.map(s=>({...s,hasRemaining:Number(s.amount_cents)>Number(s.collected_cents),stageName:s.stageLabel||J.stageName(s.stage),remainingText:V.money(Math.max(0,Number(s.amount_cents)-Number(s.collected_cents)))}))});
+  this.syncFinanceProgress();
   // Existing correction/void handlers operate on the same original IDs and permission flags.
   this.ledgerSource=cash.map(r=>({...r,id:r.key,amountText:r.sign+'¥'+r.amount}));
   this.syncJourneyForm();
@@ -105,21 +156,36 @@ module.exports=function(page,api){
   const homeStage=String((this.options||{}).homeStage||'');
   if(/^\d+$/.test(homeStage)&&!this.__homeStageOpened&&this.__messageWorkbenchReady&&this.__financeFacts){
    this.__homeStageOpened=true;
-   const routeProjectId=String((this.options||{}).projectId||'');
+   const route=this.options||{},routeProjectId=String(route.projectId||'');
+   const versioned=Object.prototype.hasOwnProperty.call(route,'homeStageVersion'),routeVersion=String(route.homeStageVersion||'');
    const stage=(this.data.financialStages||[]).find(s=>String(s.id)===homeStage
      &&(!routeProjectId||String(s.project_id||s.projectId||'')===routeProjectId));
-   if(stage&&Number(stage.amount_cents)>Number(stage.collected_cents))this.collectJourneyStage({currentTarget:{dataset:{id:homeStage}}});
+   const versionMatches=!versioned||(/^[1-9]\d{0,18}$/.test(routeVersion)&&String(stage?.plan_version??'')===routeVersion);
+   if(stage&&versionMatches&&Number(stage.amount_cents)>Number(stage.collected_cents))this.collectJourneyStage({currentTarget:{dataset:{id:homeStage}}});
    else this.setData({workbenchError:'该期款项已收齐或原单已变化，请核对最新记录'});
   }
   this.openHomePayable();
  };
  page.openHomePayable=function(){
-  const homePayable=String((this.options||{}).homePayable||''),projectId=String((this.options||{}).projectId||'');
+  const o=this.options||{},homePayable=String(o.homePayable||''),projectId=String(o.projectId||'');
   if(!homePayable||!projectId||this.__homePayableOpened||!this.__messageWorkbenchReady||!this.__financeFacts)return;
   this.__homePayableOpened=true;
   this.__homePayableRouteError=false;
   const payable=(this.data.journeyPayables||[]).find(r=>String(r.id)===homePayable&&String(r.projectId||r.project_id||'')===projectId);
   if(!payable){this.__homePayableRouteError=true;return this.setData({workbenchError:'原应付单已变化或当前岗位不可查看，请在项目应付列表核对'});}
+  if(Object.prototype.hasOwnProperty.call(o,'materialReviewId')){
+   const reviewId=String(o.materialReviewId||'');
+   if(/^[1-9]\d{0,18}$/.test(reviewId)&&payable.materialReview&&payable.materialReviewId===reviewId){
+    this.rememberEntryOrigin();
+    return this.openPayableAdjustment({currentTarget:{dataset:{id:homePayable,materialReview:reviewId}}});
+   }
+   this.__homePayableRouteError=true;
+   return this.setData({workbenchError:'材料核实事项已变化，请在待付事项核对原应付'});
+  }
+  if(payable.materialReturnHold===true){
+   this.__homePayableRouteError=true;
+   return this.setData({flowTab:'payables',workbenchError:'原应付有退料待核实，普通付款已暂停。请从对应的退料待办核对。'});
+  }
   if(payable.canPay)return this.payJourneyRow({currentTarget:{dataset:{id:homePayable}}});
   const cash=(this.__journeyCash||[]).find(r=>r.sourceKind==='payment'&&String(r.payableId)===homePayable);
   if(cash)return this.openJourneyCash({currentTarget:{dataset:{key:cash.key}}},true);
@@ -180,7 +246,7 @@ module.exports=function(page,api){
   if(this.options?.from==='commission')return require('../../../utils/page-navigation').back({skipLocal:true,fallback:'/pages/admin/commission/index'});
   if(this.options?.payrollRecord)return require('../../../utils/page-navigation').back({skipLocal:true,fallback:'/pages/admin/payroll/index'});
   if(this.options?.fromExpenseReview==='1'||this.options?.fromCashLedger==='1')return require('../../../utils/page-navigation').back({skipLocal:true});
-  this.refresh();if(this.data.view==='desk')this.syncPlatformTasks();wx.pageScrollTo({scrollTop:scroll,duration:0});
+  this.refresh();if(this.data.view==='desk'){this.refreshFinanceTasks?.();this.syncPlatformTasks();}wx.pageScrollTo({scrollTop:scroll,duration:0});
  };
  page.changeReceiptMode=function(e){const mode=e.currentTarget.dataset.mode;if(this.data.wbBusy||this.data.paymentPending)return;const f=this.data.wbForm||{},keep=mode==='other'?!String(f.scope||'').startsWith('contract:'):String(f.scope||'').startsWith('project:')||String(f.scope||'').startsWith('contract:');this.setData({'wbForm.receiptMode':mode,'wbForm.stageId':'','wbForm.stageLabel':'','wbForm.name':'','wbForm.scope':keep?f.scope:'','wbForm.scopeLabel':keep?f.scopeLabel:'',wbError:'',journeyErrorField:''});this.syncJourneyForm();};
  page.journeyPick=function(e){
@@ -208,11 +274,13 @@ module.exports=function(page,api){
  page.payJourneyRow=function(e){const q=(this.data.journeyPayables||[]).find(r=>r.id===String(e.currentTarget.dataset.id));if(!q||!q.canPay)return;if(q.sourceType==='reimbursement')return this.reimburseEmployee(e);this.openRegister(event('payment'));this.selectJourneyPayable(q);};
  page.recordCancelledMaterialPayment=function(e){
   const q=(this.data.journeyPayables||[]).find(r=>r.id===String(e.currentTarget.dataset.id));
-  if(!q?.materialReview||this.data.declarationPending||this.data.paymentPending||this.data.registerBusy||this.data.wbBusy||this.data.busy)return;
+  const reviewId=q?.materialReviewId;
+  if(!q?.materialReview||typeof reviewId!=='string'||!/^[1-9]\d*$/.test(reviewId)||
+      this.data.declarationPending||this.data.paymentPending||this.data.registerBusy||this.data.wbBusy||this.data.busy)return;
   this.openRegister(event('payment'));
   this.selectJourneyPayable(q);
   // A payment may already have happened offline. Do not suggest the original payable amount or today's date.
-  this.setData({'registerForm.amount':'','registerForm.payDate':'','registerForm.cancelledMaterialPayment':true,journeyRegisterTitle:'补记已实际付款'});
+  this.setData({'registerForm.amount':'','registerForm.payDate':'','registerForm.cancelledMaterialPayment':true,'registerForm.materialReviewId':reviewId,journeyRegisterTitle:'补记已实际付款'});
  };
  const reimburse=page.reimburseEmployee;
  page.reimburseEmployee=function(e){
@@ -276,7 +344,10 @@ module.exports=function(page,api){
   const amount=PF.toCents(f.amount);if(!amount)return this.journeyInvalid('amount','请输入大于0的金额，最多两位小数');
   const cancelledMaterialPayment=type==='payment'&&f.cancelledMaterialPayment===true;
   const payable=this.data.journeyPayment;
-  if(cancelledMaterialPayment&&(!payable?.materialReview||String(payable.id)!==String(f.payableId)||f.reimbursement))
+  if(type==='payment'&&!cancelledMaterialPayment&&payable?.materialReturnHold===true)
+   return this.journeyInvalid('source','原应付有退料待核实，不能登记普通付款');
+  if(cancelledMaterialPayment&&(!payable?.materialReview||String(payable.id)!==String(f.payableId)||f.reimbursement||
+     typeof f.materialReviewId!=='string'||f.materialReviewId!==payable.materialReviewId))
    return this.journeyInvalid('source','原材料核实事项已变化，请返回重新核对');
   // Supplemental registration records cash already paid offline. The ordinary
   // unpaid projection is intentionally zero while its original payable is reviewed.
@@ -288,6 +359,19 @@ module.exports=function(page,api){
    try{const rows=await http.get('/franchise/performance/commission/rows'),stage=rows.flatMap(r=>r.stages||[]).find(s=>String(s.payableId)===String(f.payableId));if(!alive())return;if(!stage||stage.reviewDue||!stage.eligible)return this.journeyInvalid('source','回款或提成状态已变化，请返回由老板核对');}catch(e){if(alive())return this.journeyInvalid('source','提成状态未能核实，请重试');return;}
   }
   const date=type==='payment'?f.payDate:f.date;if(!date||date>today())return this.journeyInvalid('date','请选择实际发生日期，不能晚于今天');
+  // A newer server explicitly projects an engineering hold. Recheck after the
+  // form has been filled so a return filed meanwhile cannot become a stale payment.
+  if(type==='payment'&&!cancelledMaterialPayment&&payable?.stage==='engineering'&&payable.materialReturnHold===false){
+   try{
+    const id=String(f.payableId);
+    const fresh=await http.get('/franchise/finance/workbench/payables/'+encodeURIComponent(id)+'/terms');
+    if(!alive())return;
+    if(fresh?.payableId!==id||typeof fresh.materialReturnHold!=='boolean')
+     return this.journeyInvalid('source','无法核对原应付状态，请刷新后再登记');
+    if(fresh.materialReturnHold||fresh.materialReviewId)
+     return this.journeyInvalid('source','原应付待核实，不能登记普通付款');
+   }catch(error){if(alive())return this.journeyInvalid('source','未能核对原应付状态，请重试');return;}
+  }
   if(type!=='payment'&&this.data.journeyRefund?.date&&date<this.data.journeyRefund.date)
    return this.journeyInvalid('date',type==='expense-refund'?'退回日期不能早于原付款日期':'退款日期不能早于原收款日期');
   if(type!=='payment'&&!String(f.reason||'').trim())return this.journeyInvalid('reason','请填写退回原因');
