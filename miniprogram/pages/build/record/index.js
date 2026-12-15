@@ -603,6 +603,8 @@ Page({
     if(view==='start'||view==='overview'){
       data.startReadiness=data.p.statusRaw==='PENDING_START'&&!data.p.actualStart
         ? StartRecord.readiness(data,bundle.detail) : null;
+      if(data.startReadiness&&data.oldReceivableView&&!data.paymentPlan)
+        data.startReadiness.payment='暂缺核实数据，请核对原收据';
     }
     this.__externalProject=['EXTERNAL','CUSTOMER_DIRECT'].includes(bundle.detail?.handoverMode);
     let accepted;

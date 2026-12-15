@@ -105,7 +105,7 @@ function stagesView(stages, urlOf) {
   return (stages || []).map(s => {
     const agreement = !s.stageId && s.engineeringAgreement === true;
     const review = agreement && s.engineeringAgreementNeedsReview === true;
-    const expectedCents = cents(review ? s.agreementExpectedCents : s.expectedCents);
+    const expectedCents = cents(review ? s.agreementExpectedCents ?? s.expectedCents : s.expectedCents);
     const confirmedCents = review ? null : cents(s.confirmedCents);
     const remainingCents = review ? null : cents(s.remainingCents);
     const expected = centsText(expectedCents), confirmed = centsText(confirmedCents), remaining = centsText(remainingCents);
@@ -337,7 +337,12 @@ async function loadProject(id, withSettlement = true) {
 function pageData(bundle) {
   const d = bundle.detail, c = bundle.collections || {};
   const p = projectView(d);
-  const installments = stagesView(c.stages);
+  const installments = stagesView(c.stages).map(row=>{
+    if (!c.oldReceivableView || row.stageId || !(row.expectedCents>0)) return row;
+    // Retain original agreement for planning and pre-existing action guards, but not raw receipt amounts.
+    return {...row,oldReceivableView:true,status:'暂缺核实口径',confirmed:'—',remaining:'—',
+      confirmedText:'—',remainingText:'—',confirmedCents:null,remainingCents:null};
+  });
   p.collections = (c.records || []).map(r => ({
     id: String(r.id), receiptStage: (r.stage || 'START').toLowerCase(),
     purpose: r.purpose || '', cents: r.amountCents || 0, date: dateOf(r.occurredAt),
@@ -346,7 +351,7 @@ function pageData(bundle) {
     amountText: centsText(r.amountCents), status: '', url: '' // wxml 行消费键（后端登记记录无中文状态流/原记录页跳转）
   }));
   return {
-    p, installments,
+    p, installments, oldReceivableView:installments.some(row=>row.oldReceivableView),
     plans: plansView({...bundle.materials, plans: projectMaterials(bundle.materials, d.id)}),
     settle: settleView(bundle.settle || {}),
     dunning: (bundle.followups || []).filter(f => f.kind === 'COLLECTION').map(f => ({
@@ -916,7 +921,7 @@ function recordView(bundle, ctx) {
     return { ready:!missing.length, missing, url:missing[0]?.url || '' };
   })();
   return {
-    p, form, fields, actions, fileNames: {}, siteSaveState,
+    p, form, fields, actions, fileNames: {}, siteSaveState, oldReceivableView:data.oldReceivableView,
     // M07-T02：期次行补 collection 跳转（BASE_DONE 收款入口；stage 已是 STAGE_URL 归一值 start/base/topping）
     installments: data.installments.map(i => {
       const tailFinanceUrl = view !== 'closure' && i.stage === 'tail' && financeRole && i.stageId

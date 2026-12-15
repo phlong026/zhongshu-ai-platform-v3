@@ -120,7 +120,7 @@ const site = {
 
 const collections = {
   /** 两期汇总+登记列表 {stages:[{stage,expectedCents,confirmedCents,remainingCents,due}],records} */
-  page: (id) => http.get('/franchise/engineering/' + id + '/collections'),
+  page: (id) => require('../../utils/receivable-read-view').read('/franchise/engineering/' + id + '/collections'),
   /** 收款登记（collect 码；TOPPING 须封顶完成；累计≤应收 006；写通 finance）→ {collectionId,receiptId,replayed} */
   register: (id, data, key) => http.post('/franchise/engineering/' + id + '/collections', data, idem(key, 'collect')),
   /** 催收回访（stage 维度，同日同内容幂等；TOPPING 须封顶完成） */

@@ -29,7 +29,7 @@ function amount(value, signed = false) {
 function metrics(result, period) {
   const raw = result?.metrics || {};
   const metric = key => {
-    const item = Home.metric(key, raw[key], 'owner');
+    const item = Home.metric(key, raw[key], 'owner', result?.oldReceivableView);
     const label = key === 'delivered' && period !== Home.currentPeriod() ? '当月交付' : labels[key] || item.label;
     return {...item, label, unit:!item.known ? '' : ['budgets','handover'].includes(key) ? '单' : key === 'materials' ? '项' : item.unit};
   };
@@ -44,7 +44,7 @@ function metrics(result, period) {
     overdue, overdueCount:overdue.known ? Number(due.overdue_count) : 0,
     balances:[metric('receivable'),metric('payable')], soon:metric('soonPayable'),
     extra:['projectDue','projectDueReview','undatedReceipt','undatedPayable','materialPayableReview'].map(metric)
-      .filter(item => item.known && (item.reviewCount || Number(raw[item.key].total) > 0)),
+      .filter(item => item.known && (item.reviewCount || item.oldReceivableView || Number(raw[item.key].total) > 0)),
     asOf:result?.asOf ? result.asOf.slice(5).replace('-', '月') + '日' : '今天'
   };
 }

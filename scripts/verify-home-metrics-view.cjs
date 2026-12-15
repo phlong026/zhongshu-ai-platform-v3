@@ -160,7 +160,8 @@ function budgetFixture(name='record',options){
  };
  const auth={currentApiPost:()=>state.post};
  const load=(file,require)=>{const module={exports:{}};vm.runInNewContext(fs.readFileSync(file,'utf8'),{module,require},{filename:file});return module.exports;};
- const home=load('miniprogram/utils/home-metrics.js',p=>p==='../api/http'?http:{localDate:()=> '2026-11-27'});
+ const view=load('miniprogram/utils/receivable-read-view.js',()=>http);
+ const home=load('miniprogram/utils/home-metrics.js',p=>p==='../api/http'?http:p==='./receivable-read-view'?view:{localDate:()=> '2026-11-27'});
  const scope=load('miniprogram/utils/api-scope.js',p=>p==='../api/http'?http:auth);
  const crm=load('miniprogram/api/franchise/crm.js',()=>http);
  let definition;
@@ -464,4 +465,20 @@ test('F07 财务、老板和工程只展示已核实小计；仅待核时不称�
  assert.equal(h.metric('receivable',{...raw,verifiedCentsExact:undefined},'finance').value,'—');
  assert.equal(h.metric('receivable',{total:0,centsExact:'0'},'finance').value,'0');
  assert.equal(h.metric('receivable',{...raw,total:0,verifiedCentsExact:'0'},'owner').value,'0');
+});
+
+test('F07 回滚时看板原接口返回的旧估算不展示为公司待收或已核实',async()=>{
+ const f=budgetFixture('index',{role:'owner',metric:'receivable',period:'2026-11'});
+ const row={id:'31',project_id:'101',title:'合成旧项目',source_type:'project-receivable',stage_code:'START',amount_cents:'50000'};
+ const result={rows:[row],period:'2026-11',page:1,pageSize:30,total:1,centsExact:'50000'};
+ const loaded=f.page.load();f.pending[0].resolve(result);await loaded;
+ const content=viewText(viewNodes('index',f.page.data));
+ assert.equal(f.calls[0].params.receivableView,'verified-v1');
+ assert.match(content,/服务暂不支持原单核实，金额暂不显示/);
+ assert.doesNotMatch(content,/¥500|已核实小计/);
+ assert.equal(f.page.data.metric.value,'—');
+ const reread=f.page.load();f.pending[1].resolve({...result,receivableView:'verified-v1',
+   centsExact:undefined,agreementReviewCount:2,hasVerifiedTerms:true,verifiedCentsExact:'60000'});await reread;
+ assert.equal(f.page.data.metric.value,'600');
+ assert.match(viewText(viewNodes('index',f.page.data)),/已核实小计 · 待核 2 期/);
 });

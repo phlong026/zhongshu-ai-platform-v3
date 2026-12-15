@@ -206,8 +206,12 @@ async function fixture() {
     const other=state.otherProjects?.find(project=>path.endsWith('/'+project.id));
     if(other)return send(0,other);
     if(path.endsWith('/payment-plan')&&state.paymentError)return send(state.paymentError,undefined,'无权查看该工程付款计划');
+    if(path.endsWith('/collections')){
+      state.receivableRequest=req.data;
+      return send(0,{...(state.collections||{stages:[],records:[]}),...(!state.oldBackend&&{receivableView:'verified-v1'})});
+    }
     const data=path.endsWith('/projects')?[state.detail]:path.endsWith('/payment-plan')?(state.payment||{paymentPlan:null,needsRefresh:false,contractChanged:false}):
-      path.endsWith('/materials/summary')?(state.materials||{plans:[]}):path.endsWith('/collections')?(state.collections||{stages:[],records:[]}):path.endsWith('/settle-summary')?{}:[];
+      path.endsWith('/materials/summary')?(state.materials||{plans:[]}):path.endsWith('/settle-summary')?{}:[];
     send(0,data);
   };
   state.open=async url=>{await runtime.callWxMethod('reLaunch',{url});await flush();return runtime.currentPage();};
@@ -1667,4 +1671,28 @@ test('F07 待核只影响实收，开工准备只修改说明时保留原约定�
   assert.match(path,/\/prepare$/);
   assert.deepEqual([body.total,body.signAfter,body.baseDone,body.capDone],[1123.45,1000,0,123.45]);
   assert.equal(body.note,'原约定不动，只补施工准备说明');
+});
+
+test('F07 回滚后端保留原开工准备字段，不把旧收款口径冒充已核实',async()=>{
+  const f=await fixture();
+  f.oldBackend=true;
+  f.detail={...project,status:'PENDING_START',contractTotalCents:0,preparedAt:null,actualStartAt:null,nodes:[]};
+  f.collections={records:[],declarations:[],stages:[
+    {stage:'SIGN_AFTER',expectedCents:12345,confirmedCents:12345,remainingCents:0},
+    {stage:'BASE_DONE',expectedCents:100000,confirmedCents:0,remainingCents:100000},
+    {stage:'CAP_DONE',expectedCents:0,confirmedCents:0,remainingCents:0}
+  ]};
+  let screen=await f.open(Hub.url(id,'payments'));
+  assert.equal(f.receivableRequest.receivableView,'verified-v1');
+  assert.equal(current().data.materialSummary.balanceText,'—');
+  assert.equal(current().data.installments[0].status,'暂缺核实口径');
+  assert.match(await (await screen.$('.legacy-read-notice')).text(),/实收与待收暂不显示/);
+  screen=await f.open(Hub.url(id,'prepare'));
+  await (await screen.$('textarea[data-key="note"]')).input('回滚期间只更新原说明');
+  current().setData({'form.file':{path:'fixture.jpg'}});
+  await (await screen.$('button[data-action="prepare"]')).tap();await flush();
+  assert.equal(f.writes.length,1);
+  const {body}=f.writes[0];
+  assert.deepEqual([body.total,body.signAfter,body.baseDone,body.capDone],[1123.45,123.45,1000,0]);
+  assert.ok(!Object.hasOwn(body,'receivableView'));
 });

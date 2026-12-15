@@ -8,6 +8,7 @@
    <picker wx:if="{{monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" bindchange="month" aria-label="选择统计月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
    <text wx:elif="{{ready&&!ownerMode}}" class="muted">当前</text>
   </view>
+  <view wx:if="{{metric.oldReceivableView}}" class="muted">{{metric.caption}}</view>
   <view wx:if="{{metric.reviewCount}}" class="muted">{{metric.caption}}，按项目和原约定期次去重。待核金额未计入，请财务核对原收据。</view>
   <view class="detail-number {{metric.value.length>12?'compact-number':''}}"><text class="number-value">{{metric.value||'—'}}</text><text class="number-unit">{{metric.unit}}</text></view>
  </view>

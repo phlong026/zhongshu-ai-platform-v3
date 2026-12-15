@@ -7,6 +7,7 @@
  <view class="eng-content">
   <view wx:if="{{missingProject}}" class="eng-empty">未指定工程<button class="eng-link" data-url="/pages/build/projects/index" bindtap="go">选择项目</button></view>
   <view wx:elif="{{!p&&!error}}" class="eng-empty">工程加载中…</view>
+  <view wx:if="{{p&&oldReceivableView&&(view==='overview'||view==='prepare'||view==='start'||view==='payments'||view==='collection'||view==='closure')}}" class="eng-muted legacy-read-notice">服务暂未支持原单核实，历史约定仍可查阅，实收与待收暂不显示。</view>
   <text wx:if="{{error}}" class="eng-error">{{error}}</text><button wx:if="{{paymentUncertain}}" class="eng-outline" bindtap="retryPayment" disabled="{{busy}}" loading="{{busy}}">重试核对保存结果</button><button wx:elif="{{paymentConflict}}" class="eng-outline" bindtap="reloadPayment" disabled="{{busy}}">重新加载付款计划</button>
   <button wx:if="{{recoveryUrl&&!p}}" class="eng-outline" data-url="{{recoveryUrl}}" bindtap="go">查看本项目清单</button><button wx:elif="{{error&&!p&&!paymentUncertain&&!paymentConflict}}" class="eng-outline" bindtap="reloadProject">重新加载工程</button>
   <button wx:if="{{error&&!p}}" class="eng-link" data-url="/pages/build/projects/index" bindtap="go">返回项目列表</button>
