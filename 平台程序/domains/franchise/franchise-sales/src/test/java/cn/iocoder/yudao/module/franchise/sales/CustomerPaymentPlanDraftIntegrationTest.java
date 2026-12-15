@@ -49,6 +49,26 @@ class CustomerPaymentPlanDraftIntegrationTest extends FranchisePgIntegrationTest
         var finance=fixture.post(store.orgId(),"finance",null);
         assertThatThrownBy(()->as(finance,()->drafts.save(finance,customer,cmd,key()))).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
     }
+    @Test void retryOfAnOlderDraftIsAConflictAndDoesNotChangeTheLatestVersion() {
+        var store=fixture.store();var sales=fixture.post(store.orgId(),"sales",store.salesTeamA());
+        tenant(sales);
+        long customer=customer(sales);String firstKey=key(),secondKey=key();
+        var first=new CustomerPaymentPlanDraftService.Save(0,10000,
+                List.of(new PaymentPlanRules.Input(null,"初次约定",10000L,null,null,"MANUAL",null)),"初次沟通");
+        var next=new CustomerPaymentPlanDraftService.Save(1,15000,
+                List.of(new PaymentPlanRules.Input(null,"修改约定",15000L,null,null,"MANUAL",null)),"再次沟通");
+        assertThat(as(sales,()->drafts.save(sales,customer,first,firstKey)).revision()).isEqualTo(1);
+        assertThat(as(sales,()->drafts.save(sales,customer,first,firstKey)).totalCents()).isEqualTo(10000);
+        var latest=as(sales,()->drafts.save(sales,customer,next,secondKey));
+        assertThatThrownBy(()->as(sales,()->drafts.save(sales,customer,first,firstKey)))
+                .isInstanceOfSatisfying(cn.iocoder.yudao.framework.common.exception.ServiceException.class,
+                        error->assertThat(error.getCode()).isEqualTo(409));
+        assertThat(as(sales,()->drafts.read(sales,customer))).isEqualTo(latest);
+        assertThat(as(sales,()->drafts.save(sales,customer,next,secondKey))).isEqualTo(latest);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_customer_payment_plan_draft_version WHERE customer_id=?",Long.class,customer)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_contract WHERE customer_id=?",Long.class,customer)).isZero();
+    }
+
     @Test void wrongTenantAndDisabledCompanyCannotReadSaveOrFreezeDrafts() {
         var store=fixture.store();var boss=fixture.post(store.orgId(),"boss",null);tenant(boss);long customer=customer(boss);
         var command=new CustomerPaymentPlanDraftService.Save(0,10000,List.of(new PaymentPlanRules.Input(null,"约定",10000L,null,null,"MANUAL",null)),"客户沟通");
