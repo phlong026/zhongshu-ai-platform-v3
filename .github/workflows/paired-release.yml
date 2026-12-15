@@ -85,6 +85,7 @@ jobs:
           python3 -I .pair-executor/平台程序/script/release-rehearsal/select_pair.py select
           mkdir -p "$RUNNER_TEMP/paired-executor-tools"
           cp .pair-executor/平台程序/script/release-rehearsal/select_pair.py .pair-executor/平台程序/script/release-rehearsal/freeze_pair.py "$RUNNER_TEMP/paired-executor-tools/"
+          cp .pair-executor/平台程序/script/release-rehearsal/verify_r01.py "$RUNNER_TEMP/paired-executor-tools/"
           cp .pair-executor/.github/maven-ci-settings.xml "$RUNNER_TEMP/paired-executor-tools/"
           printf 'MAVEN_ARGS=%s\n' "-ntp --global-settings $RUNNER_TEMP/paired-executor-tools/maven-ci-settings.xml" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -267,6 +268,29 @@ jobs:
           grep -Fx '# pass 1' "$RUNNER_TEMP/ledger-pair-replay.log"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/ledger-pair-replay.log"
           echo "O05_LEDGER_PAIR PASS frontend=$FRONTEND_REV backend=$BACKEND_REV"
+      - name: Verify manager ledger default, grant and revocation with real PostgreSQL and mini program
+        shell: bash
+        run: |
+          fixture="$(mktemp "$RUNNER_TEMP/project-ledger.XXXXXX")"
+          mvn -B -ntp -f 平台程序/pom.xml -pl domains/franchise/franchise-finance -am test \
+            -Dtest=FinProjectAccountingIntegrationTest#managerGrantsAreProjectScopedReadOnlyAndKeepOnePayableAndPaymentChain \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dproject.ledger.fixture.backendSha="$BACKEND_REV" -Dproject.ledger.fixture.path="$fixture"
+          test -s "$fixture"
+          (
+            cd "$RUNNER_TEMP/mini"
+            PROJECT_LEDGER_PAIR_FIXTURE="$fixture" \
+              node --test --test-reporter=tap --test-reporter-destination=stdout \
+                --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/project-ledger.xml" \
+                --test-name-pattern='^真实后端款项明细在小程序保持同一项目、金额口径与授权范围$' \
+                scripts/verify-finance-project-readonly.cjs
+          ) | tee "$RUNNER_TEMP/project-ledger.log"
+          python3 -I "$RUNNER_TEMP/paired-executor-tools/verify_r01.py" pair \
+            --fixture "$fixture" --backend "$BACKEND_REV" --junit "$RUNNER_TEMP/project-ledger.xml"
+          grep -Fx "# Paired backend $BACKEND_REV" "$RUNNER_TEMP/project-ledger.log"
+          grep -Fx '# pass 1' "$RUNNER_TEMP/project-ledger.log"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/project-ledger.log"
+          echo "R01_PROJECT_LEDGER_PAIR PASS frontend=$FRONTEND_REV backend=$BACKEND_REV"
       - name: Verify immutable package, failed migration recovery and healthy rollbacks
         run: python3 平台程序/script/release-rehearsal/run.py
       - name: Summarize accepted pair
