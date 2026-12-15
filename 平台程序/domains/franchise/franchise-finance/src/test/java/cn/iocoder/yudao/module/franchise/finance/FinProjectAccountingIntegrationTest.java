@@ -837,6 +837,53 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(linked.get("engineeringAgreedReceivableCents")).isNull();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"10000,0,40000,60000","30000,30000,0,100000"})
+    void legacyAgreementUsesTheSameReceiptAndRefundCapsAsNetReceipts(int firstRefund,int secondRefund,
+            String expectedNet,String expectedRemaining,
+            @org.springframework.beans.factory.annotation.Autowired FinReceiptService receipts) {
+        long org=finance.orgId();
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?",project);
+        jdbc.update("INSERT INTO fr_eng_collection_term(company_id,project_id,stage,amount_cents) VALUES(?,?,'START',100000)",org,project);
+        long receipt=workbench.register(finance,"f07-manual-"+project,entry("project:"+project,"receipt",50000,"COMPANY"));
+        jdbc.update("""
+            INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,occurred_at,receipt_id)
+            VALUES(?,?,?,'START',50000,?,?)
+            """,IdWorker.getId(),org,project,LocalDate.now(),receipt);
+        receipts.revision(finance,receipt,1,70000,"原收据含其他金额");
+        refunds.register(finance,"f07-return-"+project,new FinRefundService.RegisterCommand(
+                receipt,firstRefund,"第一笔退回",LocalDate.now(),null,null,null));
+        if (secondRefund>0) refunds.register(finance,"f07-more-"+project,new FinRefundService.RegisterCommand(
+                receipt,secondRefund,"第二笔退回",LocalDate.now(),null,null,null));
+        assertThat(accounting.get(finance,project)).containsEntry("contractNetReceiptsCents",expectedNet)
+                .containsEntry("engineeringAgreedReceivableCents",expectedRemaining).doesNotContainKey("engineeringAgreementNeedsReview");
+    }
+
+    @Test void sharedOrUnresolvedEngineeringReceiptsRequireReviewOfTheWholeAgreement() {
+        long org=finance.orgId(),second=IdWorker.getId();
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?",project);
+        jdbc.update("""
+            INSERT INTO fr_eng_collection_term(company_id,project_id,stage,amount_cents)
+            VALUES(?,?,'START',50000),(?,?,'TOPPING',50000)
+            """,org,project,org,project);
+        long receipt=workbench.register(finance,"f07-shared",entry("project:"+project,"receipt",40000,"COMPANY"));
+        refunds.register(finance,"f07-shared-return",new FinRefundService.RegisterCommand(
+                receipt,10000,"部分退回",LocalDate.now(),null,null,null));
+        jdbc.update("""
+            INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,occurred_at,receipt_id)
+            VALUES(?,?,?,'START',40000,?,?),(?,?,?,'TOPPING',40000,?,?)
+            """,IdWorker.getId(),org,project,LocalDate.now(),receipt,second,org,project,LocalDate.now(),receipt);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreementNeedsReview",true)
+                .doesNotContainKey("engineeringAgreedReceivableCents");
+        jdbc.update("UPDATE fr_eng_collection SET receipt_id=? WHERE id=?",IdWorker.getId(),second);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreementNeedsReview",true)
+                .doesNotContainKey("engineeringAgreedReceivableCents");
+        // A historical record with no receipt link is not a dangling receipt reference.
+        jdbc.update("UPDATE fr_eng_collection SET receipt_id=NULL WHERE id=?",second);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreedReceivableCents","30000")
+                .doesNotContainKey("engineeringAgreementNeedsReview");
+    }
+
     @Test void oldEngineeringAgreementUsesRealStageBalancesAndNeverInfersAContract() {
         long org=finance.orgId();
         jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?",project);

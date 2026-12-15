@@ -79,18 +79,28 @@ public class FinProjectAccountingService {
           FROM project_stages s
         ), engineering_agreed_remaining AS (
           -- 原工程约定只作独立提示，不能推断合同归属，也不进入确认版本或正式合同待收。
-          SELECT GREATEST(0,t.amount_cents-COALESCE((
-            SELECT sum(CASE WHEN x.receipt_id IS NULL THEN x.amount_cents ELSE
-              r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fs f
-                WHERE f.company_id=r.company_id AND f.receipt_id=r.id
-                  AND f.refund_direction='client' AND f.date<=d.today),0) END)
-            FROM fr_eng_collection x
-            LEFT JOIN rs r ON r.company_id=x.company_id AND r.id=x.receipt_id AND r.received_date<=d.today
-            WHERE x.company_id=t.company_id AND x.project_id=t.project_id AND x.stage=t.stage AND x.occurred_at<=d.today
-          ),0)) AS amount
+          SELECT GREATEST(0,t.amount_cents-collected.amount) AS amount,collected.needs_review
           FROM chosen p JOIN fr_eng_project e ON e.company_id=p.company_id AND e.id=p.id
           JOIN fr_eng_collection_term t ON t.company_id=p.company_id AND t.project_id=p.id
           CROSS JOIN cfg d
+          CROSS JOIN LATERAL (
+            -- 已关联收据只承认唯一归属的部分和对应退款，不能用修订后的整张收据冲抵约定。
+            SELECT COALESCE(sum(CASE WHEN x.receipt_id IS NULL THEN x.amount_cents ELSE
+                     claim.amount-COALESCE((SELECT sum(fa.contract_cents) FROM fs f JOIN contract_refund_claims fa
+                       ON fa.company_id=f.company_id AND fa.refund_id=f.id
+                       WHERE f.company_id=x.company_id AND f.receipt_id=x.receipt_id AND f.date<=d.today),0)
+                   END),0) AS amount,
+                   bool_or(x.receipt_id IS NOT NULL AND claim.amount IS NULL) AS needs_review
+            FROM fr_eng_collection x
+            LEFT JOIN LATERAL (
+              SELECT min(a.contract_cents) AS amount
+              FROM contract_receipt_claims a JOIN rs r ON r.company_id=a.company_id AND r.id=a.receipt_id
+              WHERE a.company_id=x.company_id AND a.receipt_id=x.receipt_id AND r.received_date<=d.today
+              HAVING count(*)=1 AND bool_and(a.contract_id IS NULL)
+                AND min(a.engineering_project_id)=x.project_id AND min(a.engineering_collection_id)=x.id
+            ) claim ON true
+            WHERE x.company_id=t.company_id AND x.project_id=t.project_id AND x.stage=t.stage AND x.occurred_at<=d.today
+          ) collected
           WHERE p.sale_contract_id IS NULL AND t.amount_cents>0
             AND (t.create_time AT TIME ZONE 'Asia/Shanghai')::date<=d.today
             -- 同客户已有签约历史、收据已归入正式分期时，不能再按旧约定催款。
@@ -167,7 +177,10 @@ public class FinProjectAccountingService {
           (SELECT COALESCE(sum(amount_cents),0) FROM ms WHERE funding_type='COMPANY') AS paid_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY') AS expense_refunded_cents,
           (SELECT COALESCE(sum(amount),0) FROM stage_remaining) AS receivable_cents,
-          (SELECT sum(amount) FROM engineering_agreed_remaining) AS engineering_agreed_receivable_cents,
+          -- 任一期存在失效或冲突的收据，整笔待核，既不展示片面余额也不推断为未收。
+          (SELECT CASE WHEN bool_or(needs_review) THEN NULL ELSE sum(amount) END
+            FROM engineering_agreed_remaining) AS engineering_agreed_receivable_cents,
+          (SELECT bool_or(needs_review) FROM engineering_agreed_remaining) AS engineering_agreement_needs_review,
           (SELECT COALESCE(sum(amount),0) FROM contract_receipts)
             - (SELECT COALESCE(sum(amount),0) FROM contract_refunds) AS contract_net_receipts,
           (jsonb_build_object(
@@ -237,7 +250,8 @@ public class FinProjectAccountingService {
         // 金额统一输出十进制分字符串，避免累计金额和长编号在 JavaScript 中丢失精度。
         result.put("contractRevenueCents",revenue==null?null:revenue.toString());
         Object agreed=row.get("engineering_agreed_receivable_cents");
-        if (agreed!=null) result.put("engineeringAgreedReceivableCents",Long.toString(amount(agreed)));
+        if (Boolean.TRUE.equals(row.get("engineering_agreement_needs_review"))) result.put("engineeringAgreementNeedsReview",true);
+        else if (agreed!=null) result.put("engineeringAgreedReceivableCents",Long.toString(amount(agreed)));
         result.put("confirmedCostCents",Long.toString(cost));
         result.put("projectCommissionCents",Long.toString(projectCommission));
         result.put("projectCommissionLines",JsonUtils.parseArray(
