@@ -33,7 +33,7 @@ const REQUEST_ID_DISPLAY_LENGTH = 12;
 function requestIdOf(res) {
   const header = (res && res.header) || {};
   const name = Object.keys(header).find(key => key.toLowerCase() === REQUEST_ID_HEADER);
-  const value = name ? String(header[name]).trim() : '';
+  const value = name && typeof header[name] === 'string' ? header[name].trim() : '';
   return /^[A-Za-z0-9._-]{1,64}$/.test(value) ? value : '';
 }
 function rejectWithRequestId(error, res, showInMessage) {
@@ -257,9 +257,14 @@ function refreshSession(generation) {
         // [审计 raw/05 补充，Codex 评审 D12] 404 与 5xx/429 同类：多为后端滚动发布或网关缺路由，
         // 凭据本身大概率仍有效——保留会话进入可重试态；只有后端明确拒绝（当前 400/401 口径）
         // 才清会话。将来后端提供稳定的“凭据失效”错误码后在此收紧。
-        if (res.statusCode >= 500 || res.statusCode === 429 || res.statusCode === 404
-            || Number(code) >= 500 && Number(code) < 600) {
-          reject({ code, message: '自动登录暂未完成，请稍后重试' });
+        const fault = res.statusCode >= 500 && res.statusCode < 600 || Number(code) >= 500 && Number(code) < 600;
+        if (fault || res.statusCode >= 600 || res.statusCode === 429 || res.statusCode === 404) {
+          const error = { code, message: '自动登录暂未完成，请稍后重试' };
+          if (fault) {
+            rejectWithRequestId(error, res, true);
+            error.resumeId = error.requestId;
+          }
+          reject(error);
           return;
         }
         handleUnauthorized(generation, null, reject);
