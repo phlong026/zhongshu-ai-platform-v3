@@ -1227,3 +1227,26 @@ test('同一工程的待处理项用类型区分，跳转保留原项目和事�
  const items=nodes.filter(node=>node.attrs?.bindtap==='original'&&node.attrs['data-project']==='2');
  assert.deepEqual(items.map(node=>node.attrs['data-kind']),['overdue','quality','issue']);
 });
+
+test('待挂账费用与应付余额互斥：挂账前、挂账后、部分付款与旧服务缺项', () => {
+  const sourceUrl=require('../miniprogram/utils/home-source-url');
+  const owner=require('../miniprogram/pages/home-metrics/owner-display');
+  const item=centsExact=>({centsExact,total:centsExact==='0'?0:1});
+  for(const [unposted,posted,a,b] of [['100000','0','1,000','0'],['0','100000','0','1,000'],['0','60000','0','600']]){
+    const board=Dashboard.metrics({metrics:{payable:item(posted),unpostedExpense:item(unposted)}},'2026-11');
+    assert.equal(board.unposted.value,a);
+    assert.equal(board.unposted.unit,'元');
+    assert.equal(board.balances[1].value,b);
+    assert.equal(board.extra.length,0);
+  }
+  assert.equal(Dashboard.metrics().unposted.known,false);
+  assert.equal(Dashboard.metrics().unposted.value,'—');
+  const row={source_type:'expense',source_id:'9223372036854775807',subtitle:'人工',date:null};
+  assert.equal(sourceUrl(row,'owner','unpostedExpense','2026-11'),'/pages/home-metrics/record?role=owner&metric=unpostedExpense&period=2026-11&type=expense&id=9223372036854775807');
+  assert.equal(sourceUrl(row,'finance','unpostedExpense','2026-11'),'');
+  assert.equal(sourceUrl(row,'owner','payable','2026-11'),'');
+  assert.equal(owner.detail(row,'unpostedExpense','待挂账费用',null,false),'人工 · 待挂账');
+  const template=require('node:fs').readFileSync('miniprogram/pages/admin/home/index.wxml','utf8');
+  assert.match(template,/data-key="unpostedExpense" bindtap="metric" disabled="\{\{!board\.unposted\.known\}\}"/);
+  assert.match(template,/不含在应付余额内/);
+});

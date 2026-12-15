@@ -42,7 +42,7 @@ Page({
       }
       const row=await http.get('/franchise/home/metrics/'+encodeURIComponent(metric)+'/record',{role,period,type,id});
       if(!alive())return;
-      const title=({contract:'施工合同原单',receivable:'合同应收期次',receipt:'收款原单',payment:'付款原单',refund:'退款原单',payable:'应付原单',reimbursement:'报销原单'})[type]||'资金原单';
+      const title=({expense:'工程费用原单',contract:'施工合同原单',receivable:'合同应收期次',receipt:'收款原单',payment:'付款原单',refund:'退款原单',payable:'应付原单',reimbursement:'报销原单'})[type]||'资金原单';
       const status=this.data.ownerMode?OwnerDisplay.status(type,row.status):({SIGNED:'已签署',SIGN_AFTER:'签约后收款',BASE_DONE:'基础完成款',CAP_DONE:'封顶款'})[row.status]||row.status;
       this.setData({title,row:{...row,status,original:financialAmount(row.original_cents),metricAmount:financialAmount(row.amount_cents??row.amount)}});
     }catch(e){if(alive())this.setData({error:e.msg||e.message||'原单加载失败'});}
