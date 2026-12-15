@@ -32,8 +32,10 @@ import cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngRectifi
 import cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes;
 import cn.iocoder.yudao.module.franchise.finance.EngineeringLedgerQueryAdapter;
 import cn.iocoder.yudao.module.franchise.finance.EngineeringPayableAdapter;
+import cn.iocoder.yudao.module.franchise.finance.FinPermissions;
 import cn.iocoder.yudao.module.franchise.finance.FinProjectLedgerService;
 import cn.iocoder.yudao.module.franchise.finance.FinRefundService;
+import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinanceController;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.sales.*;
 import cn.iocoder.yudao.module.franchise.sales.dal.SaleContractDO;
@@ -42,8 +44,10 @@ import cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController;
 import cn.iocoder.yudao.module.franchise.sales.todo.SalesTodoProvider;
 import cn.iocoder.yudao.module.franchise.test.FakeSystemDirectory;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
+import cn.iocoder.yudao.module.platform.authz.PostPermissionEvaluator;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import cn.iocoder.yudao.module.platform.org.controller.admin.StaffProfileController;
 import cn.iocoder.yudao.module.platform.org.profile.StaffProfileService;
 import cn.iocoder.yudao.module.platform.org.profile.StaffProfileStore.UserProfile;
@@ -55,13 +59,20 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.*;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.context.support.StaticApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.expression.method.DefaultMethodSecurityExpressionHandler;
+import org.springframework.security.authorization.method.AuthorizationManagerBeforeMethodInterceptor;
+import org.springframework.security.authorization.method.PreAuthorizeAuthorizationManager;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -472,13 +483,29 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(second).isNotEqualTo(first);
         assertThatThrownBy(()->confirmCancelledMaterialTerms(payable,10000L,first,proof)).isInstanceOf(ServiceException.class);
         o03Checkpoint("cancelled-again",project,payable,10000L,10000L,true);
-        long firstPayment=as(finance,()->acceptancePayments.register(finance,key(),
-                new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,4000L,today(),key(),proof)));
-        o03Checkpoint("part-paid",project,payable,10000L,6000L,true);
-        assertThatThrownBy(()->as(engineer,()->materialPlans.adjust(engineer,material,
-                new EngMaterialService.AdjustCommand(new BigDecimal("4"),"已有付款不得恢复"),key()))).isInstanceOf(ServiceException.class);
-        long secondPayment=as(finance,()->acceptancePayments.register(finance,key(),
-                new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,6000L,today(),key(),proof)));
+        long firstPayment,secondPayment;
+        try (var security=new StaticApplicationContext()) {
+            var paymentApi=securedCancelledMaterialPaymentController(security);
+            String firstTxn=key(), firstPaymentKey=key();
+            var ordinary=cancelledMaterialPayment(payable,4000L,firstTxn,proof,null);
+            var paidOffline=cancelledMaterialPayment(payable,4000L,firstTxn,proof,second);
+            assertThatThrownBy(()->asAcceptanceUser(finance,()->paymentApi.registerPayment(key(),ordinary)))
+                    .isInstanceOf(ServiceException.class).hasMessageContaining("材料已取消");
+            assertThatThrownBy(()->asAcceptanceUser(finance,()->paymentApi.registerPayment(key(),paidOffline)))
+                    .isInstanceOf(ServiceException.class);
+            assertThatThrownBy(()->asAcceptanceUser(engineer,()->paymentApi.registerCancelledMaterialSupplement(key(),paidOffline)))
+                    .isInstanceOf(AccessDeniedException.class);
+            var stale=cancelledMaterialPayment(payable,4000L,firstTxn,proof,first);
+            assertThatThrownBy(()->asAcceptanceUser(finance,()->paymentApi.registerCancelledMaterialSupplement(key(),stale)))
+                    .isInstanceOf(ServiceException.class);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=?",Long.class,payable)).isZero();
+
+            firstPayment=assertCancelledMaterialOfflinePayment(paymentApi,firstPaymentKey,paidOffline);
+            o03Checkpoint("part-paid",project,payable,10000L,6000L,true);
+            assertThatThrownBy(()->as(engineer,()->materialPlans.adjust(engineer,material,
+                    new EngMaterialService.AdjustCommand(new BigDecimal("4"),"已有付款不得恢复"),key()))).isInstanceOf(ServiceException.class);
+            secondPayment=assertCancelledMaterialOfflinePayment(paymentApi,key(),cancelledMaterialPayment(payable,6000L,key(),proof,second));
+        }
         o03Checkpoint("fully-paid",project,payable,10000L,0L,true);
         long refund=as(finance,()->financeRefunds.registerExpense(finance,key(),
                 new FinRefundService.ExpenseRefundCommand(secondPayment,2000L,"供应方退回多付款",today(),key(),proof,null)));
@@ -490,6 +517,52 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_refund WHERE id=?",Long.class,refund)).isEqualTo(2000L);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=? AND status='已核实'",Long.class,payable)).isEqualTo(2L);
         System.out.printf("O03_MATERIAL_REVIEW PASS project=%d payable=%d paid=10000 refunded=2000 confirmed=8000 outstanding=0%n",project,payable);
+    }
+
+    private FinanceController securedCancelledMaterialPaymentController(StaticApplicationContext security) {
+        // The standalone fixture keeps normal production method authorization and real PostgreSQL services.
+        // Only the test directory's permission seed is scoped to the acceptance finance post.
+        var directory=mock(SystemDirectory.class);
+        when(directory.roleHasPermission(finance.roleCode(),FinPermissions.REGISTER)).thenReturn(true);
+        security.getBeanFactory().registerSingleton("post",new PostPermissionEvaluator(currentPost,directory));
+        security.refresh();
+        var controller=new FinanceController();
+        ReflectionTestUtils.setField(controller,"currentPost",currentPost);
+        ReflectionTestUtils.setField(controller,"paymentService",acceptancePayments);
+        var expression=new DefaultMethodSecurityExpressionHandler();
+        expression.setApplicationContext(security);
+        var manager=new PreAuthorizeAuthorizationManager();
+        manager.setExpressionHandler(expression);
+        var proxy=new ProxyFactory(controller);
+        proxy.setProxyTargetClass(true);
+        proxy.addAdvisor(AuthorizationManagerBeforeMethodInterceptor.preAuthorize(manager));
+        return (FinanceController)proxy.getProxy();
+    }
+
+    private FinanceController.PaymentCommand cancelledMaterialPayment(long payable,long cents,String txn,long proof,String review) {
+        return new FinanceController.PaymentCommand(payable,cents,today(),txn,proof,"COMPANY",null,null,"验收公司付款账户",review);
+    }
+
+    private long assertCancelledMaterialOfflinePayment(FinanceController controller,String idempotencyKey,
+                                                       FinanceController.PaymentCommand command) {
+        var result=asAcceptanceUser(finance,()->controller.registerCancelledMaterialSupplement(idempotencyKey,command)).getData();
+        long payment=((Number)result.get("paymentId")).longValue();
+        assertThat(asAcceptanceUser(finance,()->controller.registerCancelledMaterialSupplement(idempotencyKey,command)).getData())
+                .containsEntry("paymentId",payment);
+        assertThat(jdbc.queryForMap("""
+            SELECT company_id,payable_id,amount_cents,account_name,transaction_no,voucher_file_id,status
+            FROM fr_fin_payment WHERE id=?
+            """,payment)).containsEntry("company_id",finance.orgId()).containsEntry("payable_id",command.payableId())
+                .containsEntry("amount_cents",command.amountCents()).containsEntry("account_name",command.accountName())
+                .containsEntry("transaction_no",command.transactionNo()).containsEntry("voucher_file_id",command.voucherFileId())
+                .containsEntry("status","已核实");
+        assertThat(jdbc.queryForMap("""
+            SELECT actor_user_id,actor_post_id,payload::jsonb->>'materialReviewId' AS review_id
+            FROM pf_command_event WHERE domain='franchise' AND org_id=? AND aggregate_type='fin-payment'
+              AND aggregate_id=? AND command='fin-payment-register'
+            """,finance.orgId(),payment)).containsEntry("actor_user_id",finance.userId())
+                .containsEntry("actor_post_id",finance.postId()).containsEntry("review_id",command.materialReviewId());
+        return payment;
     }
 
     private void confirmCancelledMaterialTerms(long payable,long total,String reviewId,long proof) {
@@ -1751,6 +1824,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         input.put("sales",miniActor(sales)); input.put("engineer",miniActor(engineer)); input.put("today",today().toString());
         input.put("contractFile",Long.toString(upload(sales,"CONTRACT_ATTACHMENT")));
         input.put("confirmationFile",Long.toString(upload(sales,"BUSINESS_DOCUMENT")));
+        input.put("requireExactEngineeringResubmit",true);
         input.put("engineeringProof",Long.toString(proof)); input.put("correctedProof",Long.toString(corrected)); input.put("prepaymentProof",Long.toString(otherProof));
         var eng=new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngCollectionController();
         org.springframework.test.util.ReflectionTestUtils.setField(eng,"currentPost",currentPost);
@@ -1766,6 +1840,18 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         long receipt=Long.parseLong(checked.path("receipt").asText());
         long declaration=Long.parseLong(checked.path("declaration").asText());
         assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,project)).isEqualTo(contract);
+        assertThat(checked.path("resubmissionMode").asText()).isEqualTo("exact-v1");
+        long original=Long.parseLong(checked.path("originalDeclaration").asText());
+        long unaffected=Long.parseLong(checked.path("unaffectedDeclaration").asText());
+        assertThat(jdbc.queryForMap("SELECT status,receipt_id,voucher_file_id FROM fr_sale_collection_declaration WHERE id=?",original))
+                .containsEntry("status","SUPERSEDED").containsEntry("receipt_id",null).containsEntry("voucher_file_id",proof);
+        assertThat(jdbc.queryForMap("SELECT status,receipt_id,voucher_file_id FROM fr_sale_collection_declaration WHERE id=?",unaffected))
+                .containsEntry("status","RETURNED").containsEntry("receipt_id",null).containsEntry("voucher_file_id",corrected);
+        assertThat(jdbc.queryForObject("""
+                SELECT payload::jsonb->>'replacementDeclarationId' FROM pf_command_event
+                WHERE domain='franchise' AND aggregate_type='fr-eng-project' AND org_id=? AND aggregate_id=?
+                  AND command='eng-collection-declare'
+                """,String.class,engineer.orgId(),declaration)).isEqualTo(Long.toString(original));
         assertThat(jdbc.queryForObject("SELECT receipt_id FROM fr_sale_collection_declaration WHERE id=? AND status='CONFIRMED' AND voucher_file_id=?",Long.class,declaration,corrected)).isEqualTo(receipt);
         assertThat(jdbc.queryForMap("SELECT account_name,method FROM fr_sale_collection_declaration WHERE id=?",declaration))
                 .containsEntry("account_name","公司银行尾号2468").containsEntry("method","bank");

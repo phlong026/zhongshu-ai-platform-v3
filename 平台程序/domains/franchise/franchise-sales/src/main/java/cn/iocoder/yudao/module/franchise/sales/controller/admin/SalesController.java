@@ -290,11 +290,25 @@ public class SalesController {
             @RequestBody CollectReq req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
         requireIdem(idem);
+        return success(contracts.collect(post(),stageId,collectionCommand(req),idem));
+    }
+
+    @PostMapping("/stages/{stageId}/collection-declarations/{declarationId}/resubmit")
+    @Operation(summary = "补充并重新提交指定的已退回到账申报")
+    @PreAuthorize("@post.has('franchise:sale:collect')")
+    public CommonResult<Map<String, Object>> resubmitCollectionDeclaration(@PathVariable("stageId") long stageId,
+            @PathVariable("declarationId") long declarationId, @RequestBody CollectReq req,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
+        requireIdem(idem);
+        return success(contracts.resubmitCollectionDeclaration(post(),stageId,collectionCommand(req),idem,declarationId));
+    }
+
+    private static SaleContractService.CollectCommand collectionCommand(CollectReq req) {
         if (req.amountCents() == null || req.amountCents() <= 0) {
             throw exception(new cn.iocoder.yudao.framework.common.exception.ErrorCode(400, "amountCents 必填且大于 0"));
         }
-        return success(contracts.collect(post(), stageId, new SaleContractService.CollectCommand(
-                req.amountCents(), req.method(), req.transactionNo(), req.receivedDate(),req.voucherFileId(),req.accountName()), idem));
+        return new SaleContractService.CollectCommand(
+                req.amountCents(),req.method(),req.transactionNo(),req.receivedDate(),req.voucherFileId(),req.accountName());
     }
 
     @GetMapping("/stages/{stageId}/collect/registration-result")
