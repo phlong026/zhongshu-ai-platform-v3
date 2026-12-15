@@ -152,6 +152,78 @@ class FinPayrollIntegrationTest extends FranchisePgIntegrationTest {
         payments.register(finance,"replacement-original",new FinPaymentService.PaymentCommand(payable,5000,LocalDate.now(),null,null));
         assertThat(settlement(revised)).containsEntry("paidCents","5000").containsEntry("unpaidCents","1000");
     }
+    @Test void voidedPayrollRepostsToTheSameOriginalAcrossMonthsAndRejectsStaleForms() {
+        long salary=id(service.saveRecord(finance,"original-wage",record(sales,"BUSINESS",0,null,100000,0,List.of())));
+        LocalDate prior=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE).withDayOfMonth(1).minusDays(1);
+        var first=new FinPayrollService.PayoutCommand(0L,100000,prior,"工资账户",null,null);
+        long original=Long.parseLong(service.registerPayment(finance,salary,"first-wage",first).get("id"));
+        long bill=jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,original);
+        var lead=fixture.post(finance.orgId(),"finance-lead",null);directory(lead);actor(lead);
+        payments.void_(lead,original,"付款误登，保留工资应付");
+        actor(finance);
+        assertThat(settlement(salary)).containsEntry("paidCents","0").containsEntry("registrationCount",1L);
+        var retry=payout(1,40000,null);
+        var part=service.registerPayment(finance,salary,"repost-wage",retry);
+        assertThat(service.registerPayment(finance,salary,"repost-wage",retry)).isEqualTo(part);
+        assertThat(service.paymentResult(finance,salary,"repost-wage")).isEqualTo(part);
+        assertThat(settlement(salary)).containsEntry("registrationCount",2L).containsEntry("unpaidCents","60000");
+        assertThatThrownBy(()->service.registerPayment(finance,salary,"stale-repost",retry)).hasMessageContaining("刷新");
+        service.registerPayment(finance,salary,"repost-rest",payout(2,60000,null));
+        assertThat(settlement(salary)).containsEntry("paidCents","100000").containsEntry("unpaidCents","0")
+            .containsEntry("registrationCount",3L).containsEntry("paymentCount",2L);
+        assertThat(jdbc.queryForList("SELECT id FROM fr_fin_payable WHERE payroll_record_id=?",Long.class,salary)).containsExactly(bill);
+        assertThat(jdbc.queryForMap("SELECT total_cents,status,business_date::text AS day FROM fr_fin_payable WHERE id=?",bill))
+            .containsEntry("total_cents",100000L).containsEntry("status","已结清").containsEntry("day",prior.toString());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=? AND status='已作废'",Long.class,bill)).isOne();
+    }
+
+    @Test void sameAmountRepostUsesExplicitPayrollLinkNotAnotherEmployeesIdenticalBill() {
+        long salary=id(service.saveRecord(finance,"exact-salary",record(sales,"BUSINESS",0,null,100000,0,List.of())));
+        long payment=Long.parseLong(service.registerPayment(finance,salary,"exact-payment",payout(0,100000,null)).get("id"));
+        long bill=jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,payment);
+        var lead=fixture.post(finance.orgId(),"finance-lead",null);directory(lead);actor(lead);
+        payments.void_(lead,payment,"作废后重登");actor(finance);
+        long other=payments.registerPayable(finance,"unrelated-wage",new FinPaymentService.PayableCommand(
+            finance.orgId(),null,"2026-11 绩效薪酬",100000,"本公司员工","手工应付"));
+        var result=service.registerPayment(finance,salary,"exact-repost",payout(1,100000,null));
+        assertThat(jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,Long.parseLong(result.get("id")))).isEqualTo(bill);
+        assertThat(jdbc.queryForObject("SELECT sum(total_cents) FROM fr_fin_payable WHERE payroll_record_id=?",Long.class,salary)).isEqualTo(100000L);
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_fin_payable WHERE id=?",String.class,other)).isEqualTo("进行中");
+        assertThat(settlement(salary)).containsEntry("paidCents","100000").containsEntry("unpaidCents","0");
+    }
+
+    @Test void payrollExpenseRefundAndManualPartialRepaymentRestoreOnlyTheOriginalBalance() {
+        long salary=id(service.saveRecord(finance,"salary-refund",record(sales,"BUSINESS",0,null,100000,0,List.of())));
+        long payment=Long.parseLong(service.registerPayment(finance,salary,"full-wage",payout(0,100000,null)).get("id"));
+        long bill=jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,payment);
+        refunds.registerExpense(finance,"return-part",new FinRefundService.ExpenseRefundCommand(payment,30000,"部分退回",LocalDate.now(),null,null,null));
+        payments.register(finance,"pay-on-original",new FinPaymentService.PaymentCommand(bill,10000,LocalDate.now(),null,null));
+        long revised=id(service.saveRecord(finance,"salary-revision",record(sales,"BUSINESS",1,null,100000,0,List.of())));
+        assertThat(settlement(revised)).containsEntry("unpaidCents","20000").containsEntry("registrationCount",2L);
+        assertThatThrownBy(()->service.registerPayment(finance,revised,"exceeds-original",payout(2,20001,null)))
+            .hasMessageContaining("原应付");
+        var last=service.registerPayment(finance,revised,"settle-original",payout(2,20000,null));
+        assertThat(jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,Long.parseLong(last.get("id")))).isEqualTo(bill);
+        assertThat(settlement(revised)).containsEntry("paidCents","100000").containsEntry("refundedCents","30000")
+            .containsEntry("unpaidCents","0").containsEntry("registrationCount",3L);
+        assertThat(jdbc.queryForList("SELECT payroll_record_id FROM fr_fin_payable WHERE company_id=?",Long.class,finance.orgId()))
+            .containsExactly(salary);
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_fin_payable WHERE id=?",String.class,bill)).isEqualTo("已结清");
+    }
+
+    @Test void ambiguousOrDownwardRevisedPayrollDoesNotCreateAnExtraPayable() {
+        long salary=id(service.saveRecord(finance,"split-wage",record(sales,"BUSINESS",0,null,100000,0,List.of())));
+        long first=Long.parseLong(service.registerPayment(finance,salary,"first-half",payout(0,50000,null)).get("id"));
+        long second=Long.parseLong(service.registerPayment(finance,salary,"second-half",payout(1,50000,null)).get("id"));
+        var lead=fixture.post(finance.orgId(),"finance-lead",null);directory(lead);actor(lead);
+        payments.void_(lead,first,"核对重登");payments.void_(lead,second,"核对重登");actor(finance);
+        assertThatThrownBy(()->service.registerPayment(finance,salary,"ambiguous",payout(2,50000,null))).hasMessageContaining("原应付");
+        long revised=id(service.saveRecord(finance,"reduce-wage",record(sales,"BUSINESS",1,null,75000,0,List.of())));
+        assertThatThrownBy(()->service.registerPayment(finance,revised,"reduce-repost",payout(2,75000,null))).hasMessageContaining("原应付");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE company_id=?",Long.class,finance.orgId())).isEqualTo(2);
+        assertThat(settlement(revised)).containsEntry("paidCents","0").containsEntry("registrationCount",2L);
+    }
+
     @Test void payrollPaymentScopeUsesEmployeeFamilyAndPayrollMonthAndRequiresCurrentStoreFinance() {
         long original=id(service.saveRecord(finance,"april",record(sales,"BUSINESS",0,null,10000,0,List.of())));
         var command=payout(0,1000,null);
