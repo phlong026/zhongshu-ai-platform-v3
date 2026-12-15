@@ -40,6 +40,15 @@ final class LegacyCommissionFixtures {
         return id;
     }
 
+    static long signedContract(JdbcTemplate jdbc, PostSnapshot actor, long customer) {
+        long contract = IdUtil.getSnowflakeNextId();
+        jdbc.update("""
+                INSERT INTO fr_sale_contract(id,company_id,customer_id,total_cents,first_cents,signed_date,status,author_user_id)
+                VALUES(?,?,?,68000000,40800000,CURRENT_DATE,'SIGNED',?)
+                """, contract, actor.orgId(), customer, actor.userId());
+        return contract;
+    }
+
     static void dispatch(JdbcTemplate jdbc,long id,int seq,String version,long result,long drawing,long review) {
         jdbc.update("""
                 INSERT INTO fr_commission_dispatch_manifest(id,commission_id,dispatch_seq,submission_version,design_org_id,
