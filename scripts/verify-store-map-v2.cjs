@@ -435,3 +435,23 @@ test('同一筛选内省级和市级待确认资料都计入提示，仍各自�
     assert(!view.markers.flatMap(marker=>marker.storeIds).some(id=>['province-draft','city-draft','confirmed-area'].includes(id)));
   }
 });
+
+test('历史地图 SQL 和生成器已停用，不能将区域覆盖资料批量写为加盟商', () => {
+  const { readFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const source = name => readFileSync(join(__dirname, 'franchise-map-import', name), 'utf8');
+  const sql = source('import.sql');
+  const generator = source('gen-import-sql.py');
+  assert.match(sql, /RAISE EXCEPTION/i);
+  assert.doesNotMatch(sql, /\b(?:INSERT|UPDATE|DELETE|COPY|MERGE|TRUNCATE|COMMIT)\b/i);
+  assert.match(generator, /raise SystemExit\(/);
+  assert.doesNotMatch(generator, /pf_franchise_directory|INSERT INTO|TENANT_ID/i);
+});
+
+test('离线地址清洗只输出覆盖核对资料，不再生成加盟商户数或覆盖历史文件', () => {
+  const { readFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const converter = readFileSync(join(__dirname, 'franchise-map-import', 'convert.py'), 'utf8');
+  assert.match(converter, /"recordType":\s*"COVERAGE"/);
+  assert.doesNotMatch(converter, /每行=一家加盟商|条加盟商|franchise-import-data\.(?:csv|json)/);
+});
