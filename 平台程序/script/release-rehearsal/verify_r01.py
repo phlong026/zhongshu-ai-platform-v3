@@ -22,6 +22,10 @@ REQUIRED = {
         "crossRoleStaffSeeNoCustomerListWhileReceiverSeesTransferredOnes",
     ],
     ("sales", "SaleQuoteBudgetIntegrationTest"): [
+        "communicatedQuoteWithoutIndependentOriginalsStaysADraft",
+        "communicatedQuoteMissingDesignStaysADraft",
+        "communicatedQuoteMissingFormalFileStaysADraft",
+        "workflowLinksOneFormalQuoteAndKeepsTheCommunicatedVersionWithoutAnotherUpload",
         "reopenedQuotationKeepsTheOldCommunicationAndRequiresAResultForTheReplacement",
         "workflowQuoteReadsFollowCurrentCustomerAssignmentAndDoNotExposeDetailsInThePicker",
     ],
