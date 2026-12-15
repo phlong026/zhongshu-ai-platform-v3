@@ -121,6 +121,7 @@ Page({
     this.onHide(); this._drafts = {}; this._pendingFile = null; this._localFiles = {};
   },
   clear(error = '') {
+    this._measurementAddressCleared = false;
     this._correctionRead = null; this._visitEntry = null; this._handoverRequest = null; this._initialHandoverLanding = false;
     this.__statusCommand = null;
     this._request = null; this._historyRequest = null; this._quoteRequest = null; this._previewRequest = null; this._slotPicker = null; this._pending = null; this._pendingFile = null; this._drafts = {}; this._localFiles = {};
@@ -295,6 +296,7 @@ Page({
     else if (model.definition(this.selectedCode).fields.some(f => f.key === key && !['hidden', 'reference', 'boolean'].includes(f.type))) form.fields[key] = value;
     else return;
     if (key==='versionLabel') form.manualVersion=!!value.trim();
+    if (this.selectedCode === 'MEASUREMENT' && key === 'address') this._measurementAddressCleared = !value.trim();
     this.change(form);
   },
   clearFollowUp() {

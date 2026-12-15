@@ -1007,7 +1007,7 @@ test('讲解预填失败提示手填，任职失效时关闭当前流程', async
   assert.equal(expired.page.data.error, '请重新登录');
 });
 
-test('现场测量自动带入客户登记地址，手填优先，旧记录不再请求详情', async () => {
+test('现场测量自动带入本客户登记地址，手填和已有实测地址优先', async () => {
   const customer=deferred(),h=harness({step:'MEASUREMENT',post:{userId:'20',orgId:'9'},loginUser:'20',
     api:{entryCustomer:()=>customer.promise,entryProfile:async()=>{throw Error('测量步骤不应请求个人档案');}}});
   await h.open();assert.deepEqual(h.callsFor('entryCustomer')[0].args,['42']);
@@ -1019,8 +1019,123 @@ test('现场测量自动带入客户登记地址，手填优先，旧记录不�
   assert.equal(l.page.data.form.fields.address,'现场改在村委会对面');
   const mismatch=harness({step:'MEASUREMENT',api:{entryCustomer:async()=>({customer:{id:'43',province:'湖南省'}})}});
   await mismatch.open();await tick();assert.equal(mismatch.page.data.form.fields.address,'');
-  const old=harness({step:'MEASUREMENT'});Object.assign(old.state.steps[4],{status:'DRAFT',revision:3,fields:{width:'12'}});await old.open();
-  assert.equal(old.callsFor('entryCustomer').length,0);assert.equal(old.page.data.form.fields.address,'');
+  const old=harness({step:'MEASUREMENT'});Object.assign(old.state.steps[4],{status:'DRAFT',revision:3,fields:{address:'实测在南侧新址'}});await old.open();
+  assert.equal(old.callsFor('entryCustomer').length,0);assert.equal(old.page.data.form.fields.address,'实测在南侧新址');
+});
+
+test('测量先填日期、测量人或勾选核对，迟到的登记地址仍补入草稿并要求重新核对', async () => {
+  const source=deferred(), h=harness({step:'MEASUREMENT',api:{entryCustomer:()=>source.promise}});
+  await h.open();
+  const page=h.page;
+  page.input(event('occurredOn','2026-10-03'));
+  page.input(event('measurer','经办人'));
+  page.toggle(event('checked',true));
+  source.resolve({customer:{id:'42',companyId:'9',village:'青山村',addressDetail:'三组'}});
+  await tick();
+  assert.equal(page.data.form.fields.address,'青山村 三组');
+  assert.equal(page.data.fields.find(row=>row.key==='address').value,'青山村 三组');
+  assert.equal(page.data.form.fields.checked,false);
+  assert.equal(page.data.completionIssues.some(item=>item.key==='address'),false);
+  assert.equal(page.data.completionIssues.some(item=>item.key==='checked'),true);
+  assert.equal(page.data.dirty,true);
+  page.select('SITE_VISIT');page.select('MEASUREMENT');
+  assert.equal(page.data.form.fields.address,'青山村 三组');
+  assert.equal(page.data.form.fields.measurer,'经办人');
+  assert.equal(page.data.form.occurredOn,'2026-10-03');
+  assert.equal(page.data.form.fields.checked,false);
+  assert.equal(h.callsFor('entryCustomer').length,1);
+  await page.submit();
+  assert.equal(h.callsFor('save')[0].args[2].fields.address,'青山村 三组');
+});
+
+test('测量原件上传前、中、后返回的地址均与附件一起保留', async () => {
+  for (const when of ['before','during','after']) {
+    const source=deferred(), upload=deferred();
+    const h=harness({step:'MEASUREMENT',api:{entryCustomer:()=>source.promise},upload:()=>upload.promise});
+    const fill=async()=>{source.resolve({customer:{id:'42',city:'示例市'}});await tick();};
+    await h.open();
+    if(when==='before') await fill();
+    const pending=h.page.startUpload({path:'/example.pdf',name:'测量资料.pdf'});
+    if(when==='during') await fill();
+    upload.resolve({assetId:'800',title:'测量资料.pdf',mimeType:'application/pdf'});
+    await pending;
+    if(when==='after') await fill();
+    assert.equal(h.page.data.form.fields.address,'示例市',when);
+    assert.equal(h.page.data.form.attachments[0].assetId,'800');
+    assert.equal(h.page.data.dirty,true);
+    h.page.select('SITE_VISIT');h.page.select('MEASUREMENT');
+    assert.equal(h.page.data.form.fields.address,'示例市',when);
+    assert.equal(h.page.data.form.attachments[0].assetId,'800');
+  }
+});
+
+test('已保存的可写测量草稿缺地址时补齐，已完成和只读记录保持原样', async () => {
+  const h=harness({step:'MEASUREMENT',api:{entryCustomer:async()=>({customer:{id:'42',city:'示例市'}})}});
+  Object.assign(h.state.steps[4],{status:'DRAFT',revision:3,fields:{width:'12',checked:true},attachments:[{assetId:'81',title:'原件'}]});
+  await h.open();await tick();
+  assert.equal(h.page.data.form.fields.address,'示例市');
+  assert.equal(h.page.data.form.fields.checked,false);
+  assert.equal(h.page.data.form.fields.width,'12');
+  assert.equal(h.page.data.form.attachments[0].assetId,'81');
+  assert.equal(h.page.data.dirty,false);
+  assert.equal(h.callsFor('save').length,0);
+  for (const patch of [{status:'DRAFT',canWrite:false},{status:'COMPLETED',canWrite:false,canReopen:true}]) {
+    const old=harness({step:'MEASUREMENT'});
+    Object.assign(old.state.steps[4],patch);
+    await old.open();
+    if(patch.canReopen) old.page.reopen();
+    assert.equal(old.callsFor('entryCustomer').length,0);
+  }
+});
+
+test('实测地址主动清空后，迟到的客户资料、切换步骤和保存回显不重新填入', async () => {
+  const source=deferred(),h=harness({step:'MEASUREMENT',api:{entryCustomer:()=>source.promise}});
+  await h.open();
+  h.page.input(event('address','临时地址'));h.page.input(event('address',''));
+  source.resolve({customer:{id:'42',city:'示例市'}});await tick();
+  assert.equal(h.page.data.form.fields.address,'');
+  h.page.select('SITE_VISIT');h.page.select('MEASUREMENT');await tick();
+  assert.equal(h.page.data.form.fields.address,'');
+  await h.page.submit();await tick();
+  assert.equal(h.page.data.form.fields.address,'');
+  assert.equal(h.callsFor('entryCustomer').length,1);
+});
+
+test('重新显示测量页时只使用本次客户详情，保留未保存的其他字段，权限失效则清空', async () => {
+  const first=deferred(),latest=deferred();
+  const h=harness({step:'MEASUREMENT',api:{entryCustomer:()=>first.promise}});
+  await h.open();
+  h.page.input(event('width','13'));
+  h.page.onHide();
+  h.overrides.entryCustomer=()=>latest.promise;
+  await h.open();
+  first.resolve({customer:{id:'42',city:'旧地址'}});await tick();
+  assert.equal(h.page.data.form.fields.address,'');
+  latest.resolve({customer:{id:'42',city:'新地址'}});await tick();
+  assert.equal(h.page.data.form.fields.address,'新地址');
+  assert.equal(h.page.data.form.fields.width,'13');
+  assert.equal(h.page.data.dirty,true);
+  const revoked=harness({step:'MEASUREMENT',api:{entryCustomer:async()=>{throw {code:403,message:'无权限'};}}});
+  await revoked.open();await tick();
+  assert.equal(revoked.page.data.workflow,null);
+});
+
+test('测量地址迟到时，不跨步骤、岗位、公司或保存中的请求写表单', async () => {
+  for (const scenario of ['step','session','company','saving']) {
+    const source=deferred(),saving=deferred();
+    const h=harness({step:'MEASUREMENT',api:{entryCustomer:()=>source.promise,save:()=>saving.promise}});
+    await h.open();
+    h.page.input(event('measurer','经办人'));
+    if(scenario==='step') h.page.select('SITE_VISIT');
+    if(scenario==='session') h.switchSession();
+    const pending=scenario==='saving'?h.page.submit():null;
+    source.resolve({customer:{id:'42',companyId:scenario==='company'?'10':'9',city:'示例市'}});await tick();
+    assert.equal(h.page.data.form.fields.address,'',scenario);
+    if(scenario==='saving') {
+      assert.equal(h.callsFor('save')[0].args[2].fields.address,'');
+      saving.reject({code:409,message:'版本冲突'});await pending;
+    }
+  }
 });
 
 test('切公司、已有历史、用户开始输入后，迟到的默认来源均不覆盖草稿', async () => {
