@@ -23,7 +23,14 @@ const validCounts = counts => tabs().every(({key}) => {
 module.exports = {
   data: { ...empty, materialState:'pending', materialTabs:tabs(),
     materialLoading:false, materialError:'', materialKeyword:'', materialProjectFilter:'' },
+  forgetMaterialPositions() {
+    this.cancelWorkspaceScroll?.();
+    for (const [key, pos] of Object.entries(this.__workspaceScroll || {})) {
+      if (pos.view === 'materials') delete this.__workspaceScroll[key];
+    }
+  },
   clearMaterials() {
+    this.forgetMaterialPositions();
     this.stopMaterialRead();
     this.__materialRevision = '';
     this.setData({ ...module.exports.data });
@@ -83,7 +90,7 @@ module.exports = {
       return;
     }
     // posts/mine projects map capabilities. The material endpoint authorizes its own reads.
-    const request = {};
+    const request = { touch:this.__scrollTouch };
     this.__materialRequest = request;
     const identity = scope();
     const alive = () => {
@@ -98,8 +105,13 @@ module.exports = {
       ? projectStatuses[materialProjectFilter] : '';
     const currentRevision = materialPage ? this.__materialRevision : '';
     let mayRetain = !!currentRevision && !append;
+    // Normal refresh stays at two pages. Only a real bookmark for this
+    // filter can extend it, never beyond the depth previously read.
+    const mark = this.__workspaceScroll?.[this.workspaceKey()];
+    const depth = mark?.id ? mark.pages || 1 : 1;
+    const budget = Math.max(depth, Math.min(Math.max(1, materialPage), refreshLimit));
     let first = append ? materialPage + 1 : 1;
-    let last = append ? first : Math.min(Math.max(1, materialPage), refreshLimit);
+    let last = append ? first : budget;
     this.setData({ materialLoading:true, materialError:'', materialPageUnavailable:false });
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -136,12 +148,13 @@ module.exports = {
           }
           const hasMore = result.hasMore === true;
           const more = hasMore && !!revision;
+          // Keep the rows below a page-end anchor, or native scrolling clamps it.
           if (page === last || !more) {
             this.__materialsNeedRefresh = false;
             this.__materialRevision = revision;
             this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page,
               materialMore:more, materialFirstPageOnly:hasMore && !revision, materialAppendError:'' });
-            if (first === 1) this.restoreWorkspaceScroll?.(true);
+            if (first === 1 && request.touch === this.__scrollTouch) this.restoreWorkspaceScroll?.(true);
             return;
           }
         }
@@ -149,7 +162,7 @@ module.exports = {
         append = false;
         mayRetain = false;
         first = 1;
-        last = refreshLimit;
+        last = Math.max(depth, refreshLimit);
       }
       throw Error('材料清单正在变化，请重试');
     } catch (error) {
@@ -158,6 +171,7 @@ module.exports = {
       if (readDenied(error)) {
         this.clearMaterials();
       } else if (error?.statusCode === 404) {
+        this.forgetMaterialPositions();
         this.resetMaterialRows();
         this.setData({materialPageUnavailable:true});
         return;

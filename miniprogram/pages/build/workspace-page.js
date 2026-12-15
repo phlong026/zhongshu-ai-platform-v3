@@ -45,7 +45,7 @@ module.exports=initial=>({
   this.initHome();this.__ptLoadGen=todoGeneration+1;
  },
  onShow(){
-  this.__workspaceVisible=true;this.__disposed=false;this.__inactive=false;
+  this.__workspaceVisit={};this.__workspaceVisible=true;this.__disposed=false;this.__inactive=false;
   this.syncWorkspaceScope();
   if(this.data.workspaceView==='home'){this.__homeVisited=true;this.showHome();}
   else if(this.data.workspaceView==='materials')this.loadMaterials();

@@ -81,7 +81,7 @@ module.exports={
  more(){const itemList=['待接收','待开工','已交付','已归档'];
   wx.showActionSheet({itemList,success:r=>this.changeProjectQuery({filter:itemList[r.tapIndex],mode:''})});},
  showProjects(){return this.changeProjectQuery({mode:'',filter:'全部',keyword:''});},
- applyProjectFilters(extra={}){
+ applyProjectFilters(extra={},touch){
   const d=this.data, keyword=d.keyword.trim().toLowerCase();
   const cards=P.listCards(this.__platRows||[]).filter(c=>P.statusMatches(c.statusRaw||c.status,d.filter)
     &&(!keyword||[c.name,c.customer,c.city].some(value=>String(value||'').toLowerCase().includes(keyword))));
@@ -93,7 +93,7 @@ module.exports={
   if(changed||visibleCards.length!==d.visibleCards.length)patch.visibleCards=visibleCards;
   for(const key of Object.keys(patch))if(patch[key]===d[key])delete patch[key];
   if(Object.keys(patch).length)this.setData(patch);
-  if(changed&&d.workspaceView==='projects'&&!d.creating)this.restoreWorkspaceScroll(true);
+  if(changed&&d.workspaceView==='projects'&&!d.creating&&touch===this.__scrollTouch)this.restoreWorkspaceScroll(true);
  },
  loadNextProjects(){if(this.data.hasMoreProjects)return this.refreshOnline(true);},
  toggleProjects(){this.setData({expandedProjects:!this.data.expandedProjects});this.applyProjectFilters();},
@@ -165,12 +165,12 @@ module.exports={
   const loadGen=this.__projectLoadGen=(this.__projectLoadGen||0)+1;
   const alive=()=>current()&&loadGen===this.__projectLoadGen&&!this.__disposed&&!this.__inactive&&scope()===identity
     &&(!quiet||this.canRefreshVisibleProjects());
-  const flight={scope:identity,quiet};this.__projectFlight=flight;if(!quiet)this.setData({projectRequestPending:true});
+  const flight={scope:identity,quiet,touch:this.__scrollTouch};this.__projectFlight=flight;if(!quiet)this.setData({projectRequestPending:true});
   try{
    const keyword=this.data.keyword.trim(),status=statuses[this.data.filter],query=JSON.stringify([status||'',keyword]);
    const sameQuery=this.__projectQuery===query,append=next&&sameQuery;
-   // Returning to a saved filter may need more than one page. Stop as soon
-   // as its anchor is found, never beyond that filter's previously read depth.
+   // Read only the saved filter's previous depth, including rows below
+   // a page-end anchor so the native viewport cannot clamp the target.
    const resume=!sameQuery&&this.data.expandedProjects&&this.__workspaceScroll?.[this.workspaceKey()];
    const first=append?(this.__projectPage||1)+1:1;
    const last=append?first:sameQuery?this.__projectPage||1:resume?.pages||1;
@@ -183,10 +183,10 @@ module.exports={
     let fresh=0;
     batch.forEach(row=>{if(!seen.has(String(row.id))){seen.add(String(row.id));rows.push(row);fresh++;}});
     loadedPage=page;hasMoreProjects=batch.length===pageSize&&fresh>0;
-    if(!hasMoreProjects||(resume?.id&&seen.has(resume.id)))break;
+    if(!hasMoreProjects)break;
    }
    this.__platRows=rows;this.__projectPage=loadedPage;this.__projectQuery=query;
-   if(quiet){this.applyProjectFilters({hasMoreProjects});return;}
+   if(quiet){this.applyProjectFilters({hasMoreProjects},flight.touch);return;}
    const a=Access.context();
    // 页头只读导航字段：后端任职 → apiContext → navigation（utils/workbench-nav 同款用法）
    const post=(()=>{try{return P.online()?require('../../../api/auth').currentApiPost():null;}catch(e){return null;}})();
@@ -194,7 +194,7 @@ module.exports={
    const readOnly=navCtx?['boss','owner'].includes(navCtx.role):Access.isBoss(a);
    const tabKey=readOnly?'owner-engineering':this.data.destination==='materials'?'materials':'projects';
    const navigationIndex=((navCtx&&Job.roles[navCtx.role]?Job.navigation(navCtx):Job.navigation(a)).tabs.find(tab=>tab.key===tabKey)?.index)??8;
-   this.applyProjectFilters({hasMoreProjects,allowed:true,readOnly,...(this.data.workspaceEnabled?{}:{navigationIndex}),incoming:[],tasks:[],taskCount:0,error:'',loading:false,platEng:true});
+   this.applyProjectFilters({hasMoreProjects,allowed:true,readOnly,...(this.data.workspaceEnabled?{}:{navigationIndex}),incoming:[],tasks:[],taskCount:0,error:'',loading:false,platEng:true},flight.touch);
    const canCreate=await this.checkContractFiling(navCtx,this.data.mode==='filing'&&!this.data.creating);
    if(!alive())return;
    this.setData({canCreate});
