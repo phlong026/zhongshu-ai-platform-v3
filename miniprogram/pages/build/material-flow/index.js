@@ -72,7 +72,9 @@ Page({
       const person = raw => receivers.find(r => r.id && r.id === id(raw))?.name || (id(raw) ? '人员编号 ' + id(raw) : '');
       const history = line.movements.map(m => ({ id: id(m.id), kind: kindNames[m.kind] || m.kind, quantity: m.quantity,
         date: day(m.occurredAt), note: m.note || '', author: person(m.authorUserId), receiver: person(m.receiverUserId),
-        settlement: m.settlementStatus === 'PENDING_SETTLE' ? '待财务结算' : '已登记' }));
+        settlement: m.kind === 'RETURN'
+          ? (m.financeSettlementStatus === 'SETTLED' ? '财务已结算' : '待财务结算')
+          : (m.settlementStatus === 'PENDING_SETTLE' ? '待财务结算' : '已登记') }));
       const qualityRows = line.receipts.filter(r => r.quality === 'REJECTED' && !r.qualified && id(r.id)).map(r =>
         ({ id: id(r.id), quantity: r.actualQuantity, url: '/pages/build/issues/index?project=' + this.project + '&supply=' + id(line.supplyId) + '&receipt=' + id(r.id) }));
       this.setData({ line, history, receivers, qualityRows, editable, reships: line.pendingReships.filter(r => id(r.id)),

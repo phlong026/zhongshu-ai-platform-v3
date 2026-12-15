@@ -73,6 +73,21 @@ test('复核超过阈值才出现一行提示', () => {
   assert.ok(text(render(home, { ...guest, resuming: true, resumeSlow: true })).includes('正在进入工作台'));
 });
 
+test('续期故障：普通入口和业务原生 Tab 都只出现一条可选完整编号及原重试按钮', () => {
+  const resumeId = 'gateway_503.'.padEnd(64, 'x');
+  for (const salesNative of [false, true]) {
+    const nodes = render(home, { ...guest, salesNative, resuming: !salesNative, resumeFailed: !salesNative, resumeId });
+    assert.equal(text(nodes).split(resumeId).length - 1, 1);
+    assert.equal(flat(nodes).filter(node => node.attrs?.bindtap === 'login').length, 1);
+    assert.ok(text(nodes).includes('点此重试'));
+    assert.ok(!text(nodes).includes('立即登录'));
+    assert.ok(flat(nodes).some(node => node.attrs?.class === 'launch-hint' && 'selectable' in node.attrs));
+  }
+  const missing = text(render(home, { ...guest, resuming: true, resumeFailed: true, resumeId: '' }));
+  assert.ok(!missing.includes('编号'));
+  assert.ok(missing.includes('点此重试'));
+});
+
 test('未登录访客仍然看到带图的平台首页和登录入口', () => {
   const nodes = render(home, guest);
   assert.ok(images(nodes).some(image => image.src === '/assets/home-hero.jpg'));

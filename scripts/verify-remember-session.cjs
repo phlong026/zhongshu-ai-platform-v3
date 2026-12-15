@@ -114,6 +114,83 @@ for (const failure of [{ fail: { errMsg: 'offline' } }, { statusCode: 503, data:
   broken = false; assert.equal(await env.http.get('/protected'), 'ok');
 });
 
+for (const [statusCode, code] of [[503, 503], [200, 503], [503, 401]]) test('续期暂不可用：显示完整诊断编号，点击重试恢复原账号 ' + statusCode + '/' + code, async () => {
+  const requestId = 'a1B2.c3-D4_X-more'.padEnd(64, 'x');
+  let down = true;
+  const env = boot(undefined, request => down
+    ? { statusCode, header: { 'X-ReQuEsT-Id': requestId }, data: { code, msg: '不向用户暴露网关原文' } }
+    : request.url.endsWith('/refresh-token') ? good(issued('new', future())) : good([post()]));
+  env.auth.saveLogin(issued());
+  const page = env.home();
+  const pending = page.onShow();
+  await assert.rejects(env.auth.restoreSession(), error => {
+    assert.equal(error.requestId, requestId);
+    assert.equal(error.code, code);
+    assert.doesNotMatch(error.message, /网关原文/);
+    return true;
+  });
+  await pending;
+  assert.equal(page.data.resumeId, requestId);
+  assert.equal(page.data.resumeFailed, true);
+  assert.equal(env.requests.length, 1);
+  assert.equal(env.http.token(), 'access-A');
+  assert.equal(env.navigated.length, 0);
+  down = false;
+  await page.login();
+  assert.equal(page.data.resumeId, '');
+  assert.equal(env.http.token(), 'access-new');
+  assert.deepEqual(env.navigated, ['/pages/business/index']);
+});
+
+test('续期断网、编号缺失或无效时仍可重试；限流和路由错误也不展示编号', async () => {
+  for (const failure of [
+    { fail: { errMsg: 'offline' } }, { statusCode: 503, data: { requestId: 'body-only' } },
+    ...[null, undefined, '', 'not a valid ID', 'x'.repeat(65)].map(value => ({ statusCode: 503, header: { 'x-request-id': value } })),
+    ...[404, 429, 600].map(statusCode => ({ statusCode, header: { 'X-Request-Id': 'not-a-server-fault' } }))
+  ]) {
+    const env = boot(undefined, () => failure);
+    env.auth.saveLogin(issued());
+    const page = env.home();
+    const pending = page.onShow();
+    await assert.rejects(env.auth.restoreSession(), error => {
+      assert.equal(error.requestId, undefined);
+      assert.doesNotMatch(error.message, /编号/);
+      return true;
+    });
+    await pending;
+    assert.equal(page.data.resumeFailed, true);
+    assert.ok(!page.data.resumeId);
+    assert.equal(env.http.token(), 'access-A');
+    assert.ok(env.storage.has(RESUME));
+    assert.equal(env.navigated.length, 0);
+  }
+});
+
+test('缓存业务岗的原生 Tab：相同失败只展示一处编号，重试无编号时不残留旧值', async () => {
+  const ids = ['srv-retry-00001', 'srv-retry-00002', ''];
+  const env = boot(undefined, () => ({ statusCode: 503, header: { 'x-request-id': ids.shift() } }));
+  env.auth.saveLogin(issued()); env.auth.savePosts([post()]); env.http.saveSession({ postId: 11 });
+  const page = env.home(); page.onLoad();
+  assert.equal(page.data.salesNative, true);
+  const first = page.onShow();
+  await Promise.all([first, page.onShow()]);
+  assert.equal(env.requests.length, 1);
+  assert.equal(page.data.resumeId, 'srv-retry-00001');
+  await page.login();
+  assert.equal(page.data.resumeId, 'srv-retry-00002');
+  await page.login();
+  assert.ok(!page.data.resumeId);
+  assert.equal(env.requests.length, 3);
+  assert.equal(env.http.token(), 'access-A');
+});
+
+test('离开页面后的续期错误不得展示上一轮编号', async () => {
+  const pending = deferred(); const env = boot(undefined, () => pending.promise); env.auth.saveLogin(issued());
+  const page = env.home(); const result = page.onShow(); page.onHide();
+  pending.resolve({ statusCode: 503, header: { 'X-Request-Id': 'expired-page' } });
+  await result; assert.ok(!page.data.resumeId);
+});
+
 test('主动退出清除访问和续登凭据，迟到续登不能恢复已退出账号', async () => {
   const pending = deferred(); const env = boot(undefined, () => pending.promise); env.auth.saveLogin(issued());
   const result = assert.rejects(env.http.get('/protected'), error => error.silent === true); await tick(); env.auth.logout();

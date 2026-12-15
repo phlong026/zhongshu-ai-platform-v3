@@ -62,7 +62,7 @@ async function fixture(post={postId:'91',userId:'7',orgId:'19',orgType:'store',r
       :route.endsWith('/materials/summary')?(state.materials||{plans:[]})
       :route.endsWith('/collections')?(state.collections||{stages:[],records:[]})
       :route.endsWith('/settle-summary')?{}:route.endsWith('/followups')?[]
-      :route.endsWith('/workbench/books')?[]:route.endsWith('/workbench/reimbursements')?[]
+      :route.endsWith('/workbench/books')?(state.workbenchBooks||[]):route.endsWith('/workbench/reimbursements')?[]
       :route.endsWith('/workbench/staff')?[]:route.endsWith('/collection-declarations')?[]
       :route.endsWith('/financial-stages')?(state.financialStages||[]):route.endsWith('/commission/rows')?[]
       :route.endsWith('/platform/profile/mine')?{}:route.endsWith('/platform/todos')?[]:[];
@@ -193,11 +193,15 @@ test('财务岗位可见性保持原账读入口与采购编辑入口分离',()=
 });
 
 test('交付尾款从项目款项点击进入原财务期次上下文',async()=>{
-  const state=await fixture();
+  const state=await fixture({postId:'91',userId:'7',orgId:'19',orgType:'store',roleCode:'finance',
+    permissions:['franchise:engineering:query','franchise:engineering:collect','franchise:fin:register']});
+  const contractId='9007199254741001';
+  state.workbenchBooks=[{scope:'project:'+id,project_id:id,sale_contract_id:contractId,name:'林宅'}];
   state.collections={stages:[{stageId:'951',stage:'tail',label:'交付尾款',
     expectedCents:3000,confirmedCents:0,remainingCents:3000}],records:[]};
-  state.financialStages=[{id:'951',stage:'tail',label:'交付尾款',project_id:id,
-    amount_cents:3000,collected_cents:0,customer_name:'业主'}];
+  // /financial-stages supplies the contract and current version, not a guessed project ID.
+  state.financialStages=[{id:'951',stage:'tail',label:'交付尾款',contract_id:contractId,plan_version:1,
+    can_collect:true,amount_cents:3000,collected_cents:0,customer_name:'业主'}];
   const page=await state.open(Hub.url(id,'payments'));
   await state.waitForFinance();
   const tail=page.data.installments.find(row=>row.stage==='tail');
