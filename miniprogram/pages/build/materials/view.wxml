@@ -1,4 +1,4 @@
-<view wx:if="{{materialsMounted}}" hidden="{{workspaceView!=='materials'}}" class="page engineering-desk materials-page {{workspaceView!=='materials'?'workspace-hidden':''}}">
+<view wx:if="{{materialsMounted}}" bindtouchstart="interruptWorkspaceScroll" hidden="{{workspaceView!=='materials'}}" class="page engineering-desk materials-page {{workspaceView!=='materials'?'workspace-hidden':''}}">
   <brand-header title="材料" divider="{{true}}" back="{{!workspaceEnabled}}"/>
   <view class="eng-content">
     <view wx:if="{{materialPageUnavailable}}" class="eng-empty">

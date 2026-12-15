@@ -22,6 +22,7 @@ module.exports=initial=>({
  syncWorkspaceScope(){
   const identity=scope();
   if(this.__workspaceScope===identity)return;
+  this.cancelWorkspaceScroll();
   this.__workspaceScope=identity;
   const view=this.data.workspaceView;
   this.invalidateHome();this.hideProjectList();this.stopMaterialRead();
@@ -33,6 +34,7 @@ module.exports=initial=>({
   this.__disposed=false;this.__inactive=false;
  },
  clearWorkspaceAccess(){
+  this.cancelWorkspaceScroll();this.cancelProjectSearch();
   this.__workspaceAccessGen=(this.__workspaceAccessGen||0)+1;
   this.invalidateHome();this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;
   this.__platRows=[];this.__projectPage=0;this.__projectQuery='';this.__workspaceScroll={};this.clearMaterials();
@@ -57,20 +59,14 @@ module.exports=initial=>({
   this.__projectRefreshTimer?.unref?.();
   this.restoreWorkspaceScroll();
  },
- onHide(){this.__workspaceVisible=false;clearInterval(this.__projectRefreshTimer);this.__homeVisited=false;this.__projectsVisited=false;this.__materialsNeedRefresh=true;this.invalidateHome();this.hideProjectList();this.stopMaterialRead();},
- onUnload(){this.__workspaceVisible=false;clearInterval(this.__projectRefreshTimer);this.invalidateHome();this.disposeProjectList();this.stopMaterialRead();this.__ptLoadGen=(this.__ptLoadGen||0)+1;},
- workspaceKey(){return this.data.workspaceView;},
- onPageScroll(e){this.__workspaceScroll=this.__workspaceScroll||{};this.__workspaceScroll[this.workspaceKey()]=e.scrollTop||0;},
- restoreWorkspaceScroll(){
-  const key=this.workspaceKey(),identity=scope();
-  const revision=this.__scrollRevision=(this.__scrollRevision||0)+1;
-  wx.nextTick(()=>{if(this.__workspaceVisible&&revision===this.__scrollRevision&&scope()===identity)
-   wx.pageScrollTo({scrollTop:this.__workspaceScroll?.[key]||0,duration:0});});
- },
+ onHide(){this.__workspaceVisible=false;this.cancelWorkspaceScroll();clearInterval(this.__projectRefreshTimer);this.__homeVisited=false;this.__projectsVisited=false;this.__materialsNeedRefresh=true;this.invalidateHome();this.hideProjectList();this.stopMaterialRead();},
+ onUnload(){this.__workspaceVisible=false;this.cancelWorkspaceScroll();clearInterval(this.__projectRefreshTimer);this.invalidateHome();this.disposeProjectList();this.stopMaterialRead();this.__ptLoadGen=(this.__ptLoadGen||0)+1;},
+ ...require('./workspace-scroll'),
  hasWorkspaceSubpage(){return this.data.workspaceView==='projects'&&!!(this.data.mode||this.data.destination);},
  switchWorkspaceTab(tab){
   this.syncWorkspaceScope();
   if(!engineering()||!['engineering','projects','materials'].includes(tab.key))return false;
+  if(tab.key!=='projects')this.cancelProjectSearch();
   if(tab.key!=='materials'){
    if(this.data.workspaceView==='materials')this.__materialsNeedRefresh=true;
    this.stopMaterialRead();
@@ -100,11 +96,17 @@ module.exports=initial=>({
    return true;
   }
   this.stopMaterialRead();
+  this.cancelProjectSearch();
   const previousQuery=this.data.filter+'\n'+this.data.keyword;
   this.applyProjectEntry(options);
-  this.setData({workspaceView:'projects',view:'projects',projectsMounted:true,keyword:'',expandedProjects:false});
-  this.applyProjectFilters();
-  if(!this.__projectsVisited||previousQuery!==this.data.filter+'\n'+this.data.keyword){this.__projectsVisited=true;this.showProjectList();}
+  const changed=previousQuery!==this.data.filter+'\n';
+  const needsRead=!this.__projectsVisited||changed;
+  this.setData({workspaceView:'projects',view:'projects',projectsMounted:true,keyword:'',expandedProjects:false,
+    ...(needsRead?{projectRequestPending:true}:{}),
+    ...(changed?{cards:[],visibleCards:[],hasMoreProjects:false,error:''}:{})});
+  this.restoreProjectExpansion();
+  if(!changed)this.applyProjectFilters();
+  if(needsRead){this.__projectsVisited=true;this.showProjectList();}
   this.restoreWorkspaceScroll();return true;
  },
  restoreNavigationState(){

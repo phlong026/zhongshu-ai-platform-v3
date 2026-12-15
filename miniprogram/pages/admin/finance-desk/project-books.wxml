@@ -14,7 +14,7 @@
    <button class="book-tab {{bookListTab==='book'?'selected':''}}" data-tab="book" bindtap="changeBookListTab"><text class="book-tab-label">前期账</text></button>
   </view>
   <view class="book-tab-body">
-   <view wx:if="{{financeProjectLoading||financeProjectError}}" class="fin-refresh-status" bindtap="loadFinanceProjects">{{financeProjectLoading?'更新中…':'更新失败，点此重试'}}</view>
+   <view class="fin-refresh-slot"><view wx:if="{{financeProjectLoading}}" class="fin-refresh-status">更新中…</view><view wx:elif="{{financeProjectError}}" class="fin-refresh-status" bindtap="loadFinanceProjects">更新失败，点此重试</view></view>
    <block wx:for="{{financeProjects}}" wx:key="id">
     <button wx:if="{{item.scope==='company'}}" class="fin-card book-list-item ledger-company-shortcut" data-url="{{item.url}}" bindtap="go">
      <image class="book-list-icon" src="/assets/book.png" mode="aspectFit"/>
@@ -49,7 +49,7 @@
    </picker>
    <button wx:elif="{{canLinkBook}}" class="fin-text" bindtap="linkFinanceBook">关联工程</button>
   </view>
-  <view wx:if="{{bookLoading||bookError}}" class="fin-refresh-status" bindtap="loadBookLedger">{{bookLoading?'更新中…':'更新失败，点此重试'}}</view>
+  <view class="fin-refresh-slot"><view wx:if="{{bookLoading}}" class="fin-refresh-status">更新中…</view><view wx:elif="{{bookError}}" class="fin-refresh-status" bindtap="loadBookLedger">更新失败，点此重试</view></view>
   <block wx:if="{{bookResult}}">
    <view wx:if="{{bookScope!=='company'||companyLedger}}" class="fin-card ledger-overview">
     <block wx:if="{{bookScope==='company'&&companyLedger}}">

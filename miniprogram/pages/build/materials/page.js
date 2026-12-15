@@ -61,6 +61,7 @@ module.exports = {
     this.stopMaterialRead();
     this.__materialRevision = '';
     this.setData({ ...empty, materialTabs:tabs(), materialError:'' });
+    if (this.data.workspaceView === 'materials') this.restoreWorkspaceScroll?.();
   },
   showMaterialPanel() {
     if (!this.data.materialLoading && (!this.data.materialPage || this.__materialsNeedRefresh)) return this.loadMaterials();
@@ -96,6 +97,7 @@ module.exports = {
     const projectStatus = Object.prototype.hasOwnProperty.call(projectStatuses, materialProjectFilter)
       ? projectStatuses[materialProjectFilter] : '';
     const currentRevision = materialPage ? this.__materialRevision : '';
+    let mayRetain = !!currentRevision && !append;
     let first = append ? materialPage + 1 : 1;
     let last = append ? first : Math.min(Math.max(1, materialPage), refreshLimit);
     this.setData({ materialLoading:true, materialError:'', materialPageUnavailable:false });
@@ -118,8 +120,8 @@ module.exports = {
               if (this.data.materialAppendError) this.setData({materialError:this.data.materialAppendError});
               return;
             }
-            this.__materialRevision = '';
-            this.setData({ ...empty, materialTabs:tabs() });
+            // Still visible until the replacement is complete, but no longer safe to retain on error.
+            mayRetain = false;
           }
           revision = nextRevision;
           for (const item of result.items) {
@@ -139,12 +141,13 @@ module.exports = {
             this.__materialRevision = revision;
             this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page,
               materialMore:more, materialFirstPageOnly:hasMore && !revision, materialAppendError:'' });
+            if (first === 1) this.restoreWorkspaceScroll?.(true);
             return;
           }
         }
         // Discard every page of the interrupted read before the single bounded restart.
-        this.__materialRevision = '';
-        this.setData({ ...empty, materialTabs:tabs() });
+        append = false;
+        mayRetain = false;
         first = 1;
         last = refreshLimit;
       }
@@ -160,6 +163,10 @@ module.exports = {
         return;
       } else if (append && this.data.materialPage) {
         this.setData({materialAppendError:message});
+      } else if (mayRetain && (error?.retryable || Number(error?.code) === -1
+        || error?.statusCode >= 500 && error?.statusCode < 600)) {
+        this.setData({materialError:'当前为上次结果，更新未完成：' + message});
+        return;
       } else this.resetMaterialRows();
       this.setData({ materialError:message });
     } finally {

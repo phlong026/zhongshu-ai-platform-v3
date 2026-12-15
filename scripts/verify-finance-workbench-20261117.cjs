@@ -559,3 +559,20 @@ for(const scenario of ['slow','failure','partial'])test(`project employee balanc
  assert.deepEqual(Array.from(h.page.data.bookEmployeeRows,r=>r.id),ids);
  assert(!hasText('暂无员工往来')&&!hasText('员工往来明细暂未读全'));
 });
+
+test('P-LAYOUT 财务首页与账本更新位不挤动下方卡片；闲置时无空白重试按钮', () => {
+  const base=path.resolve('miniprogram/pages/admin/finance-desk');
+  const {render}=require('./role-page-runtime.cjs');
+  const flat = nodes=>nodes.flatMap(n=>[n,...flat(n.children)]);
+  const file=path.join(base,'index.wxml');
+  for(const view of ['desk','projects']) for(const status of ['loading','ready','retry']){
+    const busy=status==='loading', error=status==='retry'?'失败':'';
+    const nodes=flat(render(file,{view,ready:true,platformApiMode:true,journeyEnabled:false,wbForm:null,keyword:"",bookListTab:"all",financeProjectReady:!busy,financeListedCount:0,financeProjectTotal:0,
+      financeProjectLoading:busy,financeProjectError:error,financeProjects:[],financeRefreshing:busy,
+      deskHome:{title:'测试',hq:true,metrics:[],focus:[],shortcuts:[],tasks:[]},platformTodos:{},
+      platformFinance:{status:busy?'loading':'ready',message:error,refundCorrections:[]}}));
+    assert.ok(nodes.some(n=>n.attrs?.class==='fin-refresh-slot'),view+' '+status);
+    assert.equal(nodes.some(n=>n.attrs?.class==='fin-refresh-status'&&n.attrs.bindtap),status==='retry');
+    if(busy)assert.ok(!nodes.some(n=>String(n.text||'').includes('暂无在办事项')));
+  }
+});
