@@ -222,6 +222,58 @@
       },
       {
         "type": "file",
+        "value": "utils/budget-presentation.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/collection-commission.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/commission-attribution.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/customer-project-progress.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/design-admin-workbench.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/design-finance-feedback.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/engineering-context.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/finance-workbench.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/management-handover.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/page-visibility.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/performance.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/platform-loader.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/sales-todos.js"
+      },
+      {
+        "type": "file",
         "value": "pages/engineering/assets/project-chen.jpg"
       },
       {
