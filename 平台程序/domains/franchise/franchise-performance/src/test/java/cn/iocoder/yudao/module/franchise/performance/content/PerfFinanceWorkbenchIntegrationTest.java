@@ -282,6 +282,35 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(PerfMetrics.taskValue(metrics.sources(actor,"2026-10",List.of()),"auto:collectionsAmount",102L)).isZero();
  }
  @Test @org.springframework.transaction.annotation.Transactional
+ void ownerAndDatedPayablesDeductOnlyEffectiveRecoveryRefundsByTheirOwnDate() throws Exception {
+  createHomeCommissionTables();
+  var actor=fixture.post(fixture.store().orgId(),"boss",null);long org=actor.orgId();
+  jdbc.update("""
+      INSERT INTO fr_fin_payable(id,company_id,total_cents,source_type,source_ref,business_date,recipient)
+      VALUES(2,?,240000,'reimbursement','11','2026-11-01','原经办人')
+      """,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,status,pay_date,funding_type,operator_user_id)
+      VALUES(11,?,1,240000,'已核实','2026-11-01','EMPLOYEE',?),(12,?,2,240000,'已核实','2026-11-02','COMPANY',?)
+      """,org,actor.userId(),org,actor.userId());
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,source_type,source_ref)
+      VALUES(21,?,50000,'已登记','2026-11-04','manual','employee-recovery:2')
+      """,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction)
+      VALUES(31,?,21,10000,'已核实','2026-12-01','client'),(32,?,21,9999,'已作废','2026-11-05','client')
+      """,org,org);
+  var home=new HomeMetricsService(jdbc);
+  assertThat(home.detail(actor,"owner","2026-12","payable",1)).containsEntry("centsExact","40000");
+  var analytics=new PerfOperatingService(null,null,null,jdbc);
+  assertThat(((Map<?,?>)analytics.analytics(actor,"2026-11").get("totals")).get("payableOutstandingCents")).isEqualTo(50000L);
+  assertThat(((Map<?,?>)analytics.analytics(actor,"2026-12").get("totals")).get("payableOutstandingCents")).isEqualTo(40000L);
+  jdbc.update("UPDATE fr_fin_refund SET status='已作废' WHERE id=31");
+  assertThat(home.detail(actor,"owner","2026-12","payable",1)).containsEntry("centsExact","50000");
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
  void bossCashDebtAndAgingUseTheSameEffectiveFacts(){
   // 事务回滚时清理临时表，避免不同测试的跨域表结构相互影响。
   createTables();
