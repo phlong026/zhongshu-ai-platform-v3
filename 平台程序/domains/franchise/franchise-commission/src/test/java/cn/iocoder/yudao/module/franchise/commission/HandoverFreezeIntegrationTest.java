@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 
 import static cn.iocoder.yudao.module.franchise.org.FranchiseRoles.*;
+import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -154,6 +155,7 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
     @Test
     void unsettledLegacyPacketKeepsItsReturnTodoOnlyForTheCurrentPendingVersion() {
         long customerId = customerWithDispatchedDesign("P1/B1/F1");
+        insertSignedContract(customerId);
         long commissionId = commissionIdOf(customerId);
         as(salesA1, () -> handovers.submit(salesA1, commissionId,
                 packet(1, "P1/B1/F1", engineer.userId()), idem()));
@@ -404,14 +406,61 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
     }
 
     @Test
-    void customerWithoutActiveContractCannotCreateAnUnfundedProject() {
-        long customerId = customerWithDispatchedDesign("P1/B1/F1"); // 不插合同
+    void historicalSubmissionRequiresThisStoresSignedContractForThisCustomerBeforeWriting() {
+        long customerId = customerWithDispatchedDesign("P1/B1/F1");
+        long id = commissionIdOf(customerId);
+        var input = packet(1, "P1/B1/F1", engineer.userId());
+        String key = idem();
+        Runnable rejected = () -> assertError(() -> as(salesA1, () -> handovers.submit(salesA1, id, input, key)),
+                FranchiseCommissionErrorCodes.HANDOVER_SIGNED_CONTRACT_REQUIRED);
+        rejected.run();
+        insertSignedContract(customerWithDispatchedDesign("P1/B1/F1")); // 同门店另一客户的合同
+        rejected.run();
+        long contract = insertSignedContract(customerId);
+        jdbc.update("UPDATE fr_sale_contract SET company_id=? WHERE id=?", fixture.store().orgId(), contract);
+        rejected.run();
+        jdbc.update("UPDATE fr_sale_contract SET company_id=?,status='WAIT_SIGN',signed_date=NULL WHERE id=?", store.orgId(), contract);
+        rejected.run();
+        jdbc.update("UPDATE fr_sale_contract SET status='SIGNED',signed_date=CURRENT_DATE,deleted=TRUE WHERE id=?", contract);
+        rejected.run();
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_commission WHERE id=?", String.class, id)).isEqualTo("DISPATCHED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_commission_handover WHERE commission_id=?", Long.class, id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE source_commission_id=?", Long.class, id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_command_event WHERE aggregate_id=? AND command='packet-submit'",
+                Long.class, id)).isZero();
+        assertThat(as(engineer, () -> todoProvider.list(engineer)))
+                .extracting(cn.iocoder.yudao.module.platform.workflow.TodoItem::key).doesNotContain("franchise:handover-review:" + id + ":1");
+
+        // 拦截不消耗命令键。补签后同一请求可以重试，且只生成一个移交包。
+        jdbc.update("UPDATE fr_sale_contract SET deleted=FALSE WHERE id=?", contract);
+        assertThat(as(salesA1, () -> handovers.submit(salesA1, id, input, key)).commission().getStatus()).isEqualTo("HANDOVER_SUBMITTED");
+        as(salesA1, () -> handovers.submit(salesA1, id, input, key));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_commission_handover WHERE commission_id=?", Long.class, id)).isOne();
+    }
+
+    @Test
+    void previouslySubmittedPacketStillRechecksContractOnReceiptAndAfterReturn() {
+        long customerId = customerWithDispatchedDesign("P1/B1/F1");
+        long contractId = insertSignedContract(customerId);
         long commissionId = commissionIdOf(customerId);
-        as(salesA1, () -> handovers.submit(salesA1, commissionId, packet(1, "P1/B1/F1", engineer.userId()), idem()));
+        var input = packet(1, "P1/B1/F1", engineer.userId());
+        String key = idem();
+        as(salesA1, () -> handovers.submit(salesA1, commissionId, input, key));
+        jdbc.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=?", contractId);
+        // 存量待收包仍可读取原提交回执；接收时合同已失效，不得建空项目。
+        as(salesA1, () -> handovers.submit(salesA1, commissionId, input, key));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> as(engineer, () -> handovers.receive(engineer, commissionId,
                 new HandoverService.DecisionCommand("", true), idem()))).isInstanceOf(ServiceException.class);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE company_id=? AND source_commission_id=?",
                 Long.class, store.orgId(), commissionId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_commission_handover WHERE commission_id=?", String.class, commissionId))
+                .isEqualTo("PENDING");
+        as(engineer, () -> handovers.returnPacket(engineer, commissionId,
+                new HandoverService.DecisionCommand("请补签施工合同", false), idem()));
+        assertError(() -> as(salesA1, () -> handovers.submit(salesA1, commissionId, input, idem())),
+                FranchiseCommissionErrorCodes.HANDOVER_SIGNED_CONTRACT_REQUIRED);
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_commission WHERE id=?", String.class, commissionId)).isEqualTo("HANDOVER_RETURNED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_commission_handover WHERE commission_id=?", Long.class, commissionId)).isOne();
     }
 
     @Test
@@ -469,12 +518,7 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
     }
 
     private long insertSignedContract(long customerId) {
-        long contractId = IDS.incrementAndGet();
-        jdbc.update("INSERT INTO fr_sale_contract (id, company_id, customer_id, total_cents, first_cents, "
-                        + "signed_date, status, revision, author_user_id, requirement_id, create_time, update_time) "
-                        + "VALUES (?, ?, ?, 68000000, 40800000, CURRENT_DATE, 'SIGNED', 1, ?, NULL, now(), now())",
-                contractId, store.orgId(), customerId, salesA1.userId());
-        return contractId;
+        return LegacyCommissionFixtures.signedContract(jdbc, salesA1, customerId);
     }
 
     private HandoverService.PacketCommand packet(int dispatchSeq, String drawingVersion, long managerUserId) {
