@@ -482,3 +482,146 @@ test('F07 回滚时看板原接口返回的旧估算不展示为公司待收或�
  assert.equal(f.page.data.metric.value,'600');
  assert.match(viewText(viewNodes('index',f.page.data)),/已核实小计 · 待核 2 期/);
 });
+
+// Exercise the real detail Page + WXML with the API adapter negotiating each response.
+const f07Period='2026-11', f07Project='9223372036854775806';
+const f07Turn=()=>new Promise(resolve=>setImmediate(resolve));
+const f07Rows=page=>Array.from(page.data.rows,row=>row.title);
+const f07Wxml=page=>viewText(viewNodes('index',page.data));
+function f07Reply(ack,page,title,id='31',period=f07Period,more=true){
+ const row={id,project_id:f07Project,title,source_type:'project-receivable',stage_code:'START',amount_cents:ack?'60000':'50000',
+   ...(ack?{stage_id:null,agreement_term_id:id}:{stage_id:id})};
+ return {rows:[row],period,page,pageSize:1,total:more?4:page,monthly:false,
+   ...(ack?{receivableView:'verified-v1',agreementReviewCount:2,hasVerifiedTerms:true,verifiedCentsExact:'60000'}:{centsExact:'50000'})};
+}
+function f07Button(page,key){
+ const flatten=nodes=>nodes.flatMap(node=>[node,...flatten(node.children)]);
+ return flatten(viewNodes('index',page.data)).find(node=>node.attrs?.bindtap==='open'&&node.attrs['data-key']===key);
+}
+async function f07Tap(f,key){
+ const button=f07Button(f.page,key);
+ assert.ok(button);
+ await f.page[button.attrs.bindtap]({currentTarget:{dataset:{key:button.attrs['data-key']}}});
+}
+
+for(const wasVerified of [true,false])test('F07 续页'+(wasVerified?'回滚':'升级')+'只重读一次第一页，不混接两套金额或入口',async()=>{
+ const f=budgetFixture('index',{role:'owner',metric:'receivable',period:f07Period}),p=f.page;
+ const first=p.load();
+ f.pending[0].resolve(f07Reply(wasVerified,1,'原页1'));
+ await first;
+ const originalKey=p.data.rows[0].key;
+ assert.ok(f07Button(p,originalKey));
+ if(wasVerified)assert.match(f07Wxml(p),/¥600/);
+ const next=p.more();
+ assert.equal(f.calls[1].params.page,2);
+ f.pending[1].resolve(f07Reply(!wasVerified,2,'不得直接展示的偏移页','32'));
+ await f07Turn();
+ assert.deepEqual(f.calls.map(call=>call.params.page),[1,2,1]);
+ assert.deepEqual(f07Rows(p),[]);
+ assert.equal(p.data.metric,null);
+ assert.equal(p.data.loading,true);
+ assert.doesNotMatch(f07Wxml(p),/原页1|不得直接展示|¥600|已核实小计/);
+ assert.equal(f07Button(p,originalKey),undefined);
+ await p.open({currentTarget:{dataset:{key:originalKey}}});
+ assert.deepEqual(f.urls,[]);
+ await p.more();
+ assert.equal(f.calls.length,3);
+ f.pending[2].resolve(f07Reply(!wasVerified,1,'当前口径页1','61'));
+ await next;
+ assert.deepEqual(f07Rows(p),['当前口径页1']);
+ assert.match(f07Wxml(p),wasVerified?/金额暂不显示/:/已核实小计 · 待核 2 期/);
+ assert.doesNotMatch(f07Wxml(p),/原页1|不得直接展示/);
+ const after=p.more();
+ assert.equal(f.calls[3].params.page,2);
+ f.pending[3].resolve(f07Reply(!wasVerified,2,'相同口径页2','62',f07Period,false));
+ await after;
+ assert.deepEqual(f07Rows(p),['当前口径页1','相同口径页2']);
+ assert.equal(f.calls.length,4);
+ await f07Tap(f,p.data.rows[0].key);
+ const expected='/pages/build/record/index?id='+f07Project+(wasVerified?'&view=payments':'&view=collection&stage=START&agreementTermId=61');
+ assert.deepEqual(f.urls,[expected]);
+});
+
+test('F07 无确认的旧工程行只开同项目款项，正式合同期次仍按原单定位',async()=>{
+ const f=budgetFixture('index',{role:'owner',metric:'receivable',period:f07Period}),p=f.page;
+ const result=f07Reply(false,1,'历史工程行','9223372036854775804',f07Period,false);
+ const official={id:'63',title:'正式合同期次',source_type:'receivable',stage_id:'9223372036854775805',amount_cents:'7000'};
+ result.rows.push(official,{...result.rows[0],id:'64',project_id:null,title:'无对应项目'});
+ result.total=3;result.pageSize=30;
+ const load=p.load();f.pending[0].resolve(result);await load;
+ assert.match(f07Wxml(p),/历史工程行[\s\S]*正式合同期次/);
+ assert.doesNotMatch(f07Wxml(p),/¥500/);
+ assert.equal(p.data.rows[0].amount_cents,null);
+ assert.equal(p.data.rows[0].stage_id,null);
+ assert.equal(p.data.rows[1].stage_id,official.stage_id);
+ await f07Tap(f,p.data.rows[0].key);
+ await f07Tap(f,p.data.rows[1].key);
+ await p.open({currentTarget:{dataset:{key:p.data.rows[2].key}}});
+ assert.deepEqual(f.urls,[
+   '/pages/build/record/index?id='+f07Project+'&view=payments',
+   '/pages/home-metrics/record?role=owner&metric=receivable&period='+f07Period+'&type=receivable&id=9223372036854775805'
+ ]);
+});
+
+test('F07 版本重读中切指标、月份及公司，迟到的原请求不能复回金额或再启动重读',async()=>{
+ const f=budgetFixture('index',{role:'owner',metric:'receivable',period:f07Period}),p=f.page;
+ const first=p.load();f.pending[0].resolve(f07Reply(true,1,'公司甲原指标'));await first;
+ const old=p.more();f.pending[1].resolve(f07Reply(false,2,'回退页不应出现','32'));await f07Turn();
+ assert.equal(f.calls[2]?.params.page,1);
+ // The already-issued recovery belongs to the old query.
+ p.key='undatedReceipt';p.month({detail:{value:'2026-10'}});
+ assert.ok(f.calls[3].url.endsWith('undatedReceipt'));assert.equal(f.calls[3].params.period,'2026-10');
+ f.pending[3].resolve(f07Reply(true,1,'十月新指标','71','2026-10'));await f07Turn();
+ const pull=p.more();f.state.post.orgId='o2';
+ f.pending[4].resolve(f07Reply(false,2,'切换前公司续页','72','2026-10'));
+ await pull;
+ assert.equal(f.calls.length,5);
+ assert.match(p.data.error,/工作身份已变化/);
+ f.pending[2].resolve(f07Reply(false,1,'旧公司重读页','73'));
+ await old;
+ assert.deepEqual(f07Rows(p),[]);
+ assert.doesNotMatch(f07Wxml(p),/公司甲|十月新指标|切换前|旧公司重读页/);
+ assert.equal(f.calls.length,5);
+ const replacement=p.load();f.pending[5].resolve(f07Reply(false,1,'新公司第一页','74','2026-10',false));await replacement;
+ assert.deepEqual(f07Rows(p),['新公司第一页']);
+ assert.equal(f.calls[5].params.page,1);
+
+ // The same organization and month do not make a different metric a continuation.
+ p.key='projectDue';const sameMonth=p.load();
+ assert.equal(f.calls[6].params.period,'2026-10');
+ assert.ok(f.calls[6].url.endsWith('projectDue'));
+ assert.deepEqual(f07Rows(p),[]);
+ f.pending[6].resolve(f07Reply(true,1,'新公司另一指标','75','2026-10',false));
+ await sameMonth;
+ assert.deepEqual(f07Rows(p),['新公司另一指标']);
+});
+
+test('F07 换口径重读失败时保空，手动重试不能递增旧页号',async()=>{
+ const f=budgetFixture('index',{role:'finance',metric:'undatedReceipt',period:f07Period}),p=f.page;
+ const first=p.load();f.pending[0].resolve(f07Reply(true,1,'早先的核实行'));await first;
+ const applying=p.more();f.pending[1].resolve(f07Reply(false,2,'旧版偏移页','81'));await f07Turn();
+ assert.equal(f.calls[2]?.params.page,1);
+ f.pending[2].reject(Error('临时离线'));await applying;
+ assert.match(f07Wxml(p),/临时离线/);
+ assert.doesNotMatch(f07Wxml(p),/早先的核实行|旧版偏移页|¥600/);
+ assert.equal(p.data.more,false);
+ await p.more();
+ assert.equal(f.calls.length,3);
+ const retry=p.retry();assert.equal(f.calls[3].params.page,1);
+ f.pending[3].resolve(f07Reply(false,1,'重新加载成功','82',f07Period,false));await retry;
+ assert.deepEqual(f07Rows(p),['重新加载成功']);
+});
+
+test('F07 旧口径无回执的空列表不能被显示成已核实没有待收',async()=>{
+ const f=budgetFixture('index',{role:'owner',metric:'receivable',period:f07Period}),p=f.page;
+ const emptyResult={rows:[],period:f07Period,page:1,pageSize:30,total:0,centsExact:'0',monthly:false};
+ const old=p.load();f.pending[0].resolve(emptyResult);await old;
+ assert.match(f07Wxml(p),/暂无法核实此类待收/);
+ assert.doesNotMatch(f07Wxml(p),/当前暂无此类未结事项/);
+ assert.equal(p.data.metric.value,'—');
+
+ const verified=p.load();f.pending[1].resolve({...emptyResult,receivableView:'verified-v1'});await verified;
+ assert.match(f07Wxml(p),/当前暂无此类未结事项/);
+ assert.doesNotMatch(f07Wxml(p),/暂无法核实此类待收/);
+ assert.equal(p.data.metric.value,'0');
+});

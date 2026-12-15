@@ -33,7 +33,7 @@
   </view>
  </view>
  <view wx:else class="records"><view wx:for="{{rows}}" wx:key="key" class="record"><view class="record-head"><text>{{item.title}}</text><text wx:if="{{item.amountText&&item.amountText!=='0'}}" class="amount">¥{{item.amountText}}</text></view><text class="record-subtitle">{{item.subtitle}}</text><text wx:if="{{key==='projectDueReview'}}" class="record-subtitle">合同与工程归属待核对</text><text wx:if="{{item.source_type==='project-receivable'}}" class="record-subtitle">工程原约定</text><text wx:if="{{item.source_type==='receivable'}}" class="record-subtitle">财务合同期次</text><view class="record-bottom"><text>{{item.dateSource}}{{item.date?(item.dateSource?' · ':'')+item.date:item.dateSource?'':monthly?'实际日期待核':'无约定日期'}}</text><button wx:if="{{item.url}}" data-key="{{item.key}}" bindtap="open">{{item.action}}<image src="/assets/creation-chevron.png"/></button></view></view></view>
- <view wx:if="{{loading}}" class="empty">正在加载明细…</view><view wx:elif="{{ready&&!rows.length&&!error}}" class="empty">{{metric.reviewCount?'暂无可列出的已核待收':monthly?'该月份暂无对应业务记录':'当前暂无此类未结事项'}}</view><button wx:if="{{more&&!loading&&!error&&!stale}}" class="more" bindtap="more">加载更多</button>
+ <view wx:if="{{loading}}" class="empty">正在加载明细…</view><view wx:elif="{{ready&&!rows.length&&!error}}" class="empty">{{metric.oldReceivableView?'暂无法核实此类待收':metric.reviewCount?'暂无可列出的已核待收':monthly?'该月份暂无对应业务记录':'当前暂无此类未结事项'}}</view><button wx:if="{{more&&!loading&&!error&&!stale}}" class="more" bindtap="more">加载更多</button>
 </view>
 <view wx:if="{{showDefinition&&noteText}}" class="overlay" catchtap="closeDefinition" catchtouchmove="noop">
  <view class="budget-sheet definition-sheet" catchtap="noop" aria-role="dialog" aria-label="{{title}}统计口径">

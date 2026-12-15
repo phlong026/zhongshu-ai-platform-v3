@@ -67,7 +67,8 @@ function view(project, plans, installments, base, own, openRectifications) {
     }
     for (const installment of installments.filter(row => !row.afterDelivery && (row.legacyDeliveryPending ?? row.collectible))) {
       blockers.push({key:'installment-'+(installment.stageId || installment.key),
-        text:installment.agreement ? installment.name+' · 请核对历史交付收款记录'
+        text:installment.oldReceivableView ? installment.name+' · 请核对原收据'
+          : installment.agreement ? installment.name+' · 请核对历史交付收款记录'
           : installmentText({...installment,netReceivedCents:installment.confirmedCents,shortfallCents:installment.remainingCents}), url:installment.url});
     }
   }
@@ -99,12 +100,13 @@ function validate(action, form, project, today) {
 function financeStatus(installments, settlement, paymentUrl) {
   const readable = installments.length && installments.every(row=>row.remaining!=='—');
   const receivable = installments.filter(row=>row.collectible);
+  const originalReceiptToReview = installments.some(row=>row.oldReceivableView || row.review);
   const payables = [settlement?.materialsRemainingCents,settlement?.expensesRemainingCents];
   const notes = [];
   if(installments.some(row=>row.agreement)) notes.push('历史约定仅供核对，交付按原登记校验。');
   if (settlement?.materialsNote || settlement?.expenseReviewRows?.length) notes.push('有费用或材料原单待财务核对');
   return {
-    receipts: receivable.length ? receivable.length+' 期待财务确认收齐' : readable ? '当前期次无待收余额' : '请财务核对',
+    receipts: originalReceiptToReview ? '请核对原收据' : receivable.length ? receivable.length+' 期待财务确认收齐' : readable ? '当前期次无待收余额' : '请财务核对',
     payable: payables.some(value=>Number(value)>0) ? '仍有待付款项'
       : payables.every(value=>value!=null) ? '当前费用无待付余额' : '请财务核对',
     note:notes.join(''),

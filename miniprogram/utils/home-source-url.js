@@ -1,4 +1,4 @@
-function sourceUrl(row,role,key,period,roleCode){
+function sourceUrl(row,role,key,period,roleCode,projectOverviewOnly=false){
  const id=encodeURIComponent(row.source_id||''),customer=encodeURIComponent(row.customer_id||''),project=encodeURIComponent(row.project_id||''),base='/pages/build/record/index?id='+project;
  switch(row.source_type){
  case 'customer':return '/pages/workflow/index?view=customer&id='+customer;
@@ -16,6 +16,7 @@ function sourceUrl(row,role,key,period,roleCode){
  case 'quality':return '/pages/build/issues/index?project='+project+'&supply='+id+'&receipt='+encodeURIComponent(row.id);
  case 'issue':return '/pages/build/issues/index?project='+project+'&issue='+id;
  case 'project-receivable': {
+  if(projectOverviewOnly)return /^[1-9]\d*$/.test(project)?base+'&view=payments':'';
   if(row.agreement_term_id)return !row.stage_id&&row.stage_code
    ?base+'&view=collection&stage='+encodeURIComponent(row.stage_code)+'&agreementTermId='+encodeURIComponent(row.agreement_term_id)
    :base+'&view=payments';

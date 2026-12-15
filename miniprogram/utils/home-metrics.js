@@ -1,5 +1,5 @@
 const http=require('../api/http');
-const {read}=require('./receivable-read-view');
+const {read,confirmsReceivableView}=require('./receivable-read-view');
 const labels={signed:'本月合同签约',customerNet:'本月净回款',newCustomers:'本月新增',visits:'实际接待',publications:'发布内容',opportunities:'跟进商机',budgets:'待确认预算',designs:'设计办理中',followups:'待跟进',handover:'待移交',building:'在建项目',preparing:'待开工',receiving:'待接收',nextNodes:'近7天节点',toDeliver:'待交付',delivered:'本月交付',overdueNodes:'逾期节点',materials:'待到货材料',rectifications:'待整改',projectDue:'到期款未收',net:'收支净额',received:'已登记收款',paid:'已登记付款',clientRefund:'客户退款',expenseRefund:'支出退回',receivable:'待收余额',payable:'待付余额',verify:'待核实',reimbursements:'待报销',incomplete:'待完善',commissions:'设计委托',attention:'需关注工程',dueReceipt:'到期待收',soonPayable:'近期需付'};
 Object.assign(labels,{projectDueReview:'项目归属待核',undatedReceipt:'待收无到期日',undatedPayable:'待付无到期日',materialPayableReview:'材料取消待核实'});
 const moneyKeys=['signed','customerNet','net','received','paid','clientRefund','expenseRefund','receivable','payable','dueReceipt','soonPayable','reimbursements','projectDueReview','undatedReceipt','undatedPayable','materialPayableReview'];
@@ -104,6 +104,6 @@ async function overduePage(period,page,alive,preview=false){
   total:r.overdue_count,centsExact:r.overdueCentsExact??r.overdue_cents,cents:null,
   note:'仅统计约定到期日早于今天的施工合同未收款。'};
 }
-module.exports={overduePage,labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,agreementMetric,
+module.exports={overduePage,labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,agreementMetric,confirmsReceivableView,
  load:(role,period)=>(role==='business'?http.get:read)('/franchise/home',{role,period}),
  details:(role,period,key,page)=>(agreementMetric(key)?read:http.get)('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};

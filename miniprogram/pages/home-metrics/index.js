@@ -4,6 +4,7 @@ const Home=require('../../utils/home-metrics'),http=require('../../api/http'),au
 const nav=require('../../utils/page-navigation');
 const apiScope=require('../../utils/api-scope');
 const validMonth=value=>/^\d{4}-(0[1-9]|1[0-2])$/.test(value||'');
+const queryIdentity=(page,scope=apiScope())=>JSON.stringify([scope,page.role,page.key,page.data.period,!!page.overdueOnly]);
 const empty={rows:[],more:false,selected:null,note:'',saving:false,metric:null,noteText:'',showDefinition:false,lastSuccess:'',stale:false,ready:false};
 const denied=error=>error?.postInvalid||[error?.code,error?.statusCode,error?.status].some(code=>[401,403,1103000002].includes(Number(code)));
 const dateSources={UNDATED:'未约定财务到期日',FINANCE_REGISTERED:'财务登记到期日',ENGINEERING_ESTIMATE:'工程节点估算到期日'};
@@ -30,46 +31,65 @@ Page({
  onShow(){this.__disposed=false;this.load();},onHide(){this.__generation=(this.__generation||0)+1;this.closeDefinition();},onUnload(){this.__disposed=true;this.__generation=(this.__generation||0)+1;},
  onPullDownRefresh(){this.load().finally(()=>wx.stopPullDownRefresh());},
  async load(append=false){
-  if(append&&(this.data.loading||!this.data.more||this.data.stale))return;
-  const post=auth.currentApiPost(),scope=apiScope(),period=this.data.period,generation=this.__generation=(this.__generation||0)+1;
-  const identity=JSON.stringify([scope,period]);
-  if(this.__identity!==identity){this.__identity=identity;this.__page=0;this.setData(empty);}
+  const post=auth.currentApiPost(),scope=apiScope(),period=this.data.period,{role,key,overdueOnly}=this;
+  const identity=queryIdentity(this,scope);
+  if(append&&this.__identity===identity&&(this.data.loading||!this.data.more||this.data.stale))return;
+  const generation=this.__generation=(this.__generation||0)+1;
+  if(this.__identity!==identity){
+   this.__identity=identity;this.__page=0;this.__receivableMode=null;this.__failedAppend=false;append=false;
+   this.setData(empty);
+  }
   if(!scope||!post){this.setData({...empty,loading:false,error:'请登录后查看业务明细'});return;}
   let page=append?this.__page+1:1;
   const alive=()=>{
-   if(this.__disposed||generation!==this.__generation||period!==this.data.period)return false;
+   if(this.__disposed||generation!==this.__generation||identity!==queryIdentity(this,scope))return false;
    if(scope===apiScope())return true;
+   this.__page=0;this.__receivableMode=null;this.__failedAppend=false;
    this.setData({...empty,loading:false,error:'工作身份已变化，请重新加载'});
    return false;
   };
-  this.setData({loading:true,error:'',financeMode:this.role==='finance'});
+  this.setData({loading:true,error:'',financeMode:role==='finance'});
   try{
-   const result=this.overdueOnly?await Home.overduePage(period,page,alive):await Home.details(this.role,period,this.key,page);
+   const result=overdueOnly?await Home.overduePage(period,page,alive):await Home.details(role,period,key,page);
    if(!alive())return;
    if(!result)throw Error('明细数据不完整');
-   if(this.overdueOnly)page=result.page;
-   const more=this.overdueOnly?result.more:page*result.pageSize<Number(result.total);
+   if(overdueOnly)page=result.page;
+   const more=overdueOnly?result.more:page*result.pageSize<Number(result.total);
    if(!Array.isArray(result?.rows)||result.period&&result.period!==period||result.page&&Number(result.page)!==page)throw Error('明细响应与当前月份或页码不符');
-   const oldReceivableView=result.oldReceivableView&&Home.agreementMetric(this.key);
-   const fresh=result.rows.map(r=>({...r,key:r.source_type+':'+r.id,amountText:(oldReceivableView&&r.source_type==='project-receivable')||(r.amount_cents??r.amount)==null?'':Home.money(r.amount_cents??r.amount,false).value,
-    dateSource:dateSources[r.date_source]||'',
-    ownerMeta:this.data.ownerMode?OwnerDisplay.detail(r,this.key,this.data.title,dateSources[r.date_source],result.monthly):'',
-    url:sourceUrl(r,this.role,this.key,period,post.roleCode),action:r.source_type==='budget'?'核对预算':this.key==='materialPayableReview'||this.role==='owner'||(this.role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'}));
+   const mode=Home.agreementMetric(key)?(Home.confirmsReceivableView(result)?'verified':'compat'):null;
+   if(append&&mode!==this.__receivableMode){
+    // Different read formats can have different rows and offsets; page 2 is not a valid replacement for page 1.
+    this.__page=0;this.__receivableMode=null;this.__failedAppend=false;
+    this.setData({...empty,loading:true});
+    return this.load();
+   }
+   const oldReceivableView=mode==='compat';
+   const fresh=result.rows.map(r=>{
+    const projectOverviewOnly=oldReceivableView&&r.source_type==='project-receivable';
+    const visible=projectOverviewOnly?{...r,stage_id:null,agreement_term_id:null,amount:null,amount_cents:null}:r;
+    return {...visible,key:r.source_type+':'+r.id,
+     amountText:(visible.amount_cents??visible.amount)==null?'':Home.money(visible.amount_cents??visible.amount,false).value,
+     dateSource:dateSources[r.date_source]||'',
+     ownerMeta:this.data.ownerMode?OwnerDisplay.detail(r,key,this.data.title,dateSources[r.date_source],result.monthly):'',
+     url:sourceUrl(r,role,key,period,post.roleCode,projectOverviewOnly),
+     action:projectOverviewOnly?'查看项目款项':r.source_type==='budget'?'核对预算':key==='materialPayableReview'||role==='owner'||(role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'};
+   });
    // The shared row appends the date itself. Finance puts the stage and its basis on the same line.
-   if(this.role==='finance')for(const row of fresh)row.dateSource=financeCaption(row,result.monthly);
-   const rows=append?[...this.data.rows,...fresh]:fresh;this.__page=page;
+   if(role==='finance')for(const row of fresh)row.dateSource=financeCaption(row,result.monthly);
+   const rows=append?[...this.data.rows,...fresh]:fresh;this.__page=page;this.__receivableMode=mode;
    const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
-   this.setData({rows,monthly:result.monthly,noteText:typeof result.note==='string'?result.note.trim():'',metric:Home.metric(this.key,result,this.role,oldReceivableView),loading:false,more,lastSuccess,ready:true,stale:false});
+   this.setData({rows,monthly:result.monthly,noteText:typeof result.note==='string'?result.note.trim():'',metric:Home.metric(key,result,role,oldReceivableView),loading:false,more,lastSuccess,ready:true,stale:false});
   }catch(e){if(alive()){
    const forbidden=denied(e);
    this.__failedAppend=append&&!forbidden;
+   if(forbidden){this.__page=0;this.__receivableMode=null;}
    this.setData({loading:false,...(forbidden?empty:{stale:this.data.ready&&!append}),error:e.message||e.msg||'明细加载失败，请重试'});
   }}
  },
- openDefinition(){if(this.data.noteText&&this.__identity===JSON.stringify([apiScope(),this.data.period]))this.setData({showDefinition:true});},
+ openDefinition(){if(this.data.noteText&&this.__identity===queryIdentity(this))this.setData({showDefinition:true});},
  closeDefinition(){if(this.data.showDefinition)this.setData({showDefinition:false});},
  more(){return this.load(true);},retry(){return this.load(this.__failedAppend);},month(e){if(!validMonth(e.detail.value)||e.detail.value===this.data.period)return;this.setData({period:e.detail.value});return this.load();},
- async open(e){const row=this.data.rows.find(r=>r.key===e.currentTarget.dataset.key);if(!row||this.__identity!==JSON.stringify([apiScope(),this.data.period]))return;
+ async open(e){const row=this.data.rows.find(r=>r.key===e.currentTarget.dataset.key);if(!row||this.__identity!==queryIdentity(this))return;
   if(row.source_type!=='budget'){if(row.url)nav.open(row.url);return;}
   const guard=http.requestGuard('home-budget'),scope=apiScope(),generation=this.__generation;
   const alive=()=>guard()&&!this.__disposed&&scope===apiScope()&&generation===this.__generation;
