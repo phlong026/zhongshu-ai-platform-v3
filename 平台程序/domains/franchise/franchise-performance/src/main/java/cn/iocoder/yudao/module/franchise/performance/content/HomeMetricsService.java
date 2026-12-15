@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.*;
 import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
+import cn.iocoder.yudao.module.franchise.api.ReceivableReadView;
 import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
 import java.util.*;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -208,7 +209,7 @@ public class HomeMetricsService {
         if(!permitted.contains(p.roleCode())) throw exception(PERFORMANCE_FORBIDDEN);
     }
     private Object[] args(PostSnapshot p,String period) {var begin=YearMonth.parse(period).atDay(1);return new Object[]{p.orgId(),begin,begin.plusMonths(1),LocalDate.now(ZoneId.of("Asia/Shanghai"))};}
-    private String cte(PostSnapshot p) {
+    private String cte(PostSnapshot p, boolean verifiedReceivable) {
         String customerScope="";
         if(p.roleCode().equals("sales")) customerScope=" AND c.owner_user_id="+p.userId();
         if(p.roleCode().equals("sales-lead")&&p.teamId()!=null) {
@@ -216,9 +217,9 @@ public class HomeMetricsService {
             customerScope=" AND (c.owner_user_id="+p.userId()+(teams.isBlank()?"":" OR c.team_id IN ("+teams+")")+")";
         }
         String projectScope=Set.of("engineer","project-manager").contains(p.roleCode())?" AND (p.manager_user_id="+p.userId()+" OR p.assigned_engineer_user_id="+p.userId()+")":"";
-        return "WITH cfg AS (SELECT ?::bigint org,?::date begin_date,?::date end_date,?::date today), customers AS (SELECT c.* FROM fr_customer c WHERE c.company_id=(SELECT org FROM cfg)"+customerScope+"), projects AS (SELECT p.* FROM fr_eng_project p WHERE p.company_id=(SELECT org FROM cfg)"+projectScope+"), "+COMMON;
+        return "WITH cfg AS (SELECT ?::bigint org,?::date begin_date,?::date end_date,?::date today,"+verifiedReceivable+" verified_receivable), customers AS (SELECT c.* FROM fr_customer c WHERE c.company_id=(SELECT org FROM cfg)"+customerScope+"), projects AS (SELECT p.* FROM fr_eng_project p WHERE p.company_id=(SELECT org FROM cfg)"+projectScope+"), "+(verifiedReceivable ? COMMON_VERIFIED : COMMON_COMPAT);
     }
-    private static final String COMMON="""
+    private static final String COMMON_FACTS="""
         valid_refunds AS (SELECT * FROM fr_fin_refund WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND replaced_by_id IS NULL AND NOT deleted),
         receipts AS (SELECT * FROM fr_fin_receipt WHERE company_id=(SELECT org FROM cfg)),
         """+ContractCashSql.ATTRIBUTION+"""
@@ -292,7 +293,37 @@ public class HomeMetricsService {
               AND ((c.kind='RECEIPT' AND t.receipt_id=c.source_id::bigint) OR (c.kind='PAYMENT' AND t.payment_id=c.source_id::bigint)))
         ),
         agreement_projects AS (SELECT company_id,id FROM projects),
-        """+ContractCashSql.ENGINEERING_AGREEMENTS+"""
+        """;
+    // This is the established, non-verified read. Keep its receipt arithmetic and linkage unchanged
+    // until older clients no longer depend on it; it is never returned as a verified subtotal.
+    private static final String COMPAT_AGREEMENTS = """
+        engineering_agreed_remaining AS (
+          SELECT t.id,t.company_id,t.project_id,t.stage,
+                 GREATEST(0,t.amount_cents-COALESCE(collected.collected,0))::bigint amount
+          FROM projects p JOIN fr_eng_collection_term t ON t.company_id=p.company_id AND t.project_id=p.id
+          CROSS JOIN LATERAL (
+            SELECT COALESCE(sum(CASE WHEN x.receipt_id IS NULL THEN x.amount_cents ELSE
+                r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f
+                    WHERE f.company_id=r.company_id AND f.receipt_id=r.id AND f.date<=(SELECT today FROM cfg)),0)
+              END),0)::bigint collected
+            FROM fr_eng_collection x
+            LEFT JOIN receipts r ON r.id=x.receipt_id AND r.company_id=x.company_id AND r.status='已登记' AND r.received_date<=(SELECT today FROM cfg) AND NOT r.deleted
+            WHERE x.company_id=p.company_id AND x.project_id=p.id AND x.stage=t.stage AND x.occurred_at<=(SELECT today FROM cfg)
+          ) collected
+          WHERE (t.create_time AT TIME ZONE 'Asia/Shanghai')::date <= (SELECT today FROM cfg)
+            AND NOT EXISTS (
+              SELECT 1 FROM signed_history k WHERE k.company_id=p.company_id
+                AND (k.id=p.sale_contract_id OR (p.sale_contract_id IS NULL AND k.customer_id=p.customer_id))
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM fr_eng_collection x
+              JOIN fr_sale_stage_receipt a ON a.receipt_id=x.receipt_id AND a.company_id=x.company_id
+              JOIN sale_terms s ON s.id=a.stage_id AND s.company_id=a.company_id
+              WHERE x.project_id=p.id AND x.company_id=p.company_id AND x.occurred_at<=(SELECT today FROM cfg)
+            )
+        )
+        """;
+    private static final String COMMON_BALANCES = """
         , debts AS (
           SELECT s.stage stage_code,s.id::text id,s.id::text stage_id,NULL::text agreement_term_id,c.name title,CASE s.stage WHEN 'SIGN_AFTER' THEN '签约后收款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款' WHEN 'tail' THEN '交付尾款' ELSE s.stage END subtitle,s.due_date date,
           CASE WHEN s.due_date IS NULL THEN 'UNDATED' ELSE 'FINANCE_REGISTERED' END date_source,
@@ -303,7 +334,9 @@ public class HomeMetricsService {
         """+UnifiedStageAccountPort.STAGE_NET+"""
           ) collected ON collected.stage_id=s.id AND collected.company_id=s.company_id JOIN customers c ON c.id=s.customer_id AND c.company_id=s.company_id
           UNION ALL
-          SELECT t.stage stage_code,t.id::text id,NULL::text stage_id,t.id::text agreement_term_id,p.name title,
+          SELECT t.stage stage_code,t.id::text id,
+                 CASE WHEN (SELECT verified_receivable FROM cfg) THEN NULL ELSE t.id::text END stage_id,
+                 CASE WHEN (SELECT verified_receivable FROM cfg) THEN t.id::text END agreement_term_id,p.name title,
                  ('工程约定收款 · '||COALESCE(t.stage,'未分类'))::text subtitle,NULL::date date,'UNDATED',
                  t.amount,
                  'project-receivable'::text source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
@@ -331,14 +364,17 @@ public class HomeMetricsService {
           FROM fr_fin_payable q WHERE q.company_id=(SELECT org FROM cfg) AND NOT q.deleted AND q.status<>'已作废'
         )
         """;
-    private String query(PostSnapshot p,Metric m) {
+    private static final String COMMON_VERIFIED = COMMON_FACTS + ContractCashSql.ENGINEERING_AGREEMENTS + COMMON_BALANCES;
+    private static final String COMMON_COMPAT = COMMON_FACTS + COMPAT_AGREEMENTS + COMMON_BALANCES;
+
+    private String query(PostSnapshot p,Metric m,boolean verifiedReceivable) {
         // cash 内部辅助列不向客户端暴露，所有指标共享这九个稳定字段。
-        return cte(p)+", rows AS ("+m.sql()+") ";
+        return cte(p,verifiedReceivable)+", rows AS ("+m.sql()+") ";
     }
-    private Map<String,Object> summary(PostSnapshot p,String key,Metric m,String period) {
+    private Map<String,Object> summary(PostSnapshot p,String key,Metric m,String period,boolean verifiedReceivable) {
         // Count unverifiable original terms in precisely this scope. A milestone estimate does not
         // become a financial due date, and a project with two affected stages has two terms to check.
-        String source = switch (key) {
+        String source = !verifiedReceivable ? null : switch (key) {
             case "receivable" -> "debts";
             case "undatedReceipt" -> "debts WHERE date IS NULL";
             case "projectDue" -> "project_debt_dates WHERE due<=(SELECT today FROM cfg)";
@@ -348,13 +384,15 @@ public class HomeMetricsService {
             , (SELECT count(DISTINCT (project_id,stage_code)) FILTER (WHERE amount IS NULL) FROM %s) review_terms
             , EXISTS(SELECT 1 FROM (SELECT amount FROM %s) covered WHERE amount IS NOT NULL) verified_terms
             """.formatted(source,source);
-        var sums=new LinkedHashMap<>(jdbc.queryForMap(query(p,m)+"""
+        var sums=new LinkedHashMap<>(jdbc.queryForMap(query(p,m,verifiedReceivable)+"""
             SELECT count(*) total,COALESCE(sum(amount),0) cents,
               count(*) FILTER(WHERE date<(SELECT today FROM cfg)) overdue_count,
               COALESCE(sum(amount) FILTER(WHERE date<(SELECT today FROM cfg)),0) overdue_cents,min(date) first_date
             """+coverage+" FROM rows",args(p,period)));
         var out=new LinkedHashMap<String,Object>();
-        out.put("key",key);out.put("label",m.label());out.put("unit",m.unit());out.put("monthly",m.monthly());out.put("note",m.note());
+        out.put("key",key);out.put("label",m.label());out.put("unit",m.unit());out.put("monthly",m.monthly());
+        out.put("note",!verifiedReceivable && key.equals("projectDue")
+                ? "有到期未收施工合同款的项目，每个项目计一次；明细显示待收余额。" : m.note());
         boolean verified=Boolean.TRUE.equals(sums.remove("verified_terms"));
         Number pending=(Number)sums.remove("review_terms");
         if(pending!=null && pending.longValue()>0) {
@@ -373,9 +411,17 @@ public class HomeMetricsService {
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> home(PostSnapshot post,String role,String period) {
-        authorize(post,role,period);var out=new LinkedHashMap<String,Object>();
-        for(var e:definitions(role,post).entrySet())out.put(e.getKey(),summary(post,e.getKey(),e.getValue(),period));
-        return Map.of("period",period,"role",role,"asOf",LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(),"metrics",out);
+        return home(post,role,period,false);
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> home(PostSnapshot post,String role,String period,boolean verifiedReceivable) {
+        authorize(post,role,period);var metrics=new LinkedHashMap<String,Object>();
+        for(var e:definitions(role,post).entrySet())metrics.put(e.getKey(),summary(post,e.getKey(),e.getValue(),period,verifiedReceivable));
+        var out=new LinkedHashMap<String,Object>(Map.of("period",period,"role",role,
+                "asOf",LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(),"metrics",metrics));
+        if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
+        return out;
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> financialRecord(PostSnapshot post, String role, String period, String key, String type, long id) {
@@ -395,7 +441,7 @@ public class HomeMetricsService {
         params.add(type);
         params.add(id);
         // Recheck membership at read time, including company, sales ownership, metric and month.
-        var rows=jdbc.queryForList(query(post,metric)+"SELECT r.id,r.title,r.subtitle,r.date::text,r.amount,"+
+        var rows=jdbc.queryForList(query(post,metric,false)+"SELECT r.id,r.title,r.subtitle,r.date::text,r.amount,"+
             "r.customer_id,r.project_id,f.status,f.description,f.original_cents FROM rows r JOIN ("+projection+
             ") f ON f.id::text="+("receivable".equals(type)?"r.id":"r.source_id")+" AND f.company_id=(SELECT org FROM cfg) WHERE r.source_type=? AND f.id=?",params.toArray());
         if(rows.size()!=1) throw exception(PERF_INPUT_INVALID,"该原单不在当前指标或岗位范围内");
@@ -403,17 +449,24 @@ public class HomeMetricsService {
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> detail(PostSnapshot post,String role,String period,String key,int page) {
+        return detail(post,role,period,key,page,false);
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> detail(PostSnapshot post,String role,String period,String key,int page,boolean verifiedReceivable) {
         authorize(post,role,period);var metric=definitions(role,post).get(key);
         if(metric==null||page<1||page>100000) throw exception(PERF_INPUT_INVALID,"指标或页码无效");
-        var out=summary(post,key,metric,period);out.put("period",period);out.put("page",page);out.put("pageSize",30);
+        var out=summary(post,key,metric,period,verifiedReceivable);
+        out.put("period",period);out.put("page",page);out.put("pageSize",30);
+        if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
         var args=new ArrayList<>(Arrays.asList(args(post,period)));args.add((page-1)*30);
         String routing = switch(key) {
-            case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source,agreement_term_id";
+            case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source"+(verifiedReceivable?",agreement_term_id":"");
             case "payable","soonPayable","undatedPayable","materialPayableReview","reimbursements" -> ",date_source";
             case "nextNodes","overdueNodes" -> ",milestone";
             default -> "";
         };
-        out.put("rows",jdbc.queryForList(query(post,metric)+"SELECT id,title,subtitle,date::text,amount,amount::text amount_cents,source_type,source_id,customer_id,project_id"+routing+" FROM rows ORDER BY date DESC NULLS LAST,source_type,id LIMIT 30 OFFSET ?",args.toArray()));
+        out.put("rows",jdbc.queryForList(query(post,metric,verifiedReceivable)+"SELECT id,title,subtitle,date::text,amount,amount::text amount_cents,source_type,source_id,customer_id,project_id"+routing+" FROM rows ORDER BY date DESC NULLS LAST,source_type,id LIMIT 30 OFFSET ?",args.toArray()));
         return out;
     }
 }

@@ -97,6 +97,10 @@ public class EngCollectionService {
     // ===================== 汇总（两期 expected/confirmed/remaining/due） =====================
 
     public List<Map<String, Object>> summary(PostSnapshot post, long projectId) {
+        return summary(post, projectId, false);
+    }
+
+    public List<Map<String, Object>> summary(PostSnapshot post, long projectId, boolean verifiedReceivable) {
         FrEngProjectDO project = projectService.requireProject(post, projectId);
         List<FrEngCollectionTermDO> terms = collectionTerms.selectByProject(post.orgId(), projectId);
         List<FrEngPlanNodeDO> nodes = planNodes.selectByProject(post.orgId(), projectId);
@@ -115,9 +119,11 @@ public class EngCollectionService {
         var currentStages = balances == null || balances.isEmpty() ? List.of(FrEngCollectionTermDO.STAGE_SIGN_AFTER,
                 FrEngCollectionTermDO.STAGE_BASE_DONE, FrEngCollectionTermDO.STAGE_CAP_DONE)
                 : balances.stream().map(cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance::stage).toList();
-        var legacy = unifiedContractId == null && full
+        var legacy = unifiedContractId == null && full && verifiedReceivable
                 ? legacyTerms(post.orgId(), projectId) : Map.<String,LegacyTerm>of();
-        if (unifiedContractId == null && full && terms.stream().anyMatch(t -> t.getAmountCents() > 0)) {
+        var legacyCollected = unifiedContractId == null && full && !verifiedReceivable
+                ? legacyCollectionNet(post.orgId(), projectId) : Map.<String,Long>of();
+        if (unifiedContractId == null && full && verifiedReceivable && terms.stream().anyMatch(t -> t.getAmountCents() > 0)) {
             // Use each actual term once, including pre-migration START/TOPPING. A superseded
             // agreement must not fall back to a fully unpaid placeholder.
             currentStages = new ArrayList<>(legacy.keySet());
@@ -131,7 +137,7 @@ public class EngCollectionService {
                     : terms.stream().filter(t -> stage.equals(t.getStage())).mapToLong(FrEngCollectionTermDO::getAmountCents).findFirst().orElse(0L);
             long confirmed = current != null ? current.collectedCents() : unifiedContractId != null
                     ? unifiedStages.stageCollectedCents(post, unifiedContractId, stage)
-                    : agreement != null ? agreement.confirmed() : 0L;
+                    : agreement != null ? agreement.confirmed() : legacyCollected.getOrDefault(stage, 0L);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("stage", stage);
             if (full) {
@@ -141,7 +147,8 @@ public class EngCollectionService {
                     row.put("legacyDeliveryPending", agreement.deliveryPending());
                 }
                 if (review) {
-                    // Do not let older clients infer settlement from a positive expected amount with no balance.
+                    // Only opted-in clients receive this format; the established face amount is still known.
+                    row.put("expectedCents", expected);
                     row.put("engineeringAgreementNeedsReview", true);
                     row.put("agreementExpectedCents", expected);
                 } else {
@@ -201,14 +208,14 @@ public class EngCollectionService {
 
     private record LegacyTerm(String termId, long expected, long confirmed, boolean needsReview, boolean deliveryPending) {}
 
-    private Map<String, LegacyTerm> legacyTerms(long companyId, long projectId) {
-        String sql = """
+    private static final String PROJECT_CASH_READ_SCOPE = """
                 WITH cfg AS (SELECT ?::bigint org,?::date today),
-                agreement_projects AS (SELECT org company_id,?::bigint id FROM cfg),
-                """ + ContractCashSql.ATTRIBUTION + ", " + ContractCashSql.ENGINEERING_AGREEMENTS + """
-                -- Preserve the existing client's whole-receipt delivery pre-check as a boolean only.
-                -- This is neither the reconciled balance nor authorization to deliver.
-                , delivery_hint AS (
+                agreement_projects AS (SELECT org company_id,?::bigint id FROM cfg)
+                """;
+    // The compatibility response and the prior delivery hint use the original whole-receipt display.
+    // Neither is evidence of a verified legacy balance.
+    private static final String LEGACY_COLLECTION_NET = """
+                legacy_collection_net AS (
                   SELECT x.stage,COALESCE(sum(CASE WHEN x.receipt_id IS NULL THEN x.amount_cents
                     ELSE r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f
                       WHERE f.company_id=r.company_id AND f.receipt_id=r.id AND f.status='已核实'
@@ -220,9 +227,25 @@ public class EngCollectionService {
                     AND r.status='已登记' AND NOT r.deleted AND r.received_date<=d.today
                   WHERE x.occurred_at<=d.today GROUP BY x.stage
                 )
+                """;
+
+    private Map<String, Long> legacyCollectionNet(long companyId, long projectId) {
+        String sql = PROJECT_CASH_READ_SCOPE + ", " + LEGACY_COLLECTION_NET
+                + " SELECT stage,collected FROM legacy_collection_net";
+        return jdbcTemplate.query(sql, rs -> {
+            Map<String, Long> values = new LinkedHashMap<>();
+            while (rs.next()) values.put(rs.getString("stage"), rs.getLong("collected"));
+            return values;
+        }, companyId, LocalDate.now(COLLECTION_BUSINESS_ZONE), projectId);
+    }
+
+    private Map<String, LegacyTerm> legacyTerms(long companyId, long projectId) {
+        String sql = PROJECT_CASH_READ_SCOPE + ", " + ContractCashSql.ATTRIBUTION
+                + ", " + ContractCashSql.ENGINEERING_AGREEMENTS
+                + ", " + LEGACY_COLLECTION_NET + """
                 SELECT t.id::text,t.stage,t.expected_cents,t.confirmed_cents,t.needs_review,
                        t.expected_cents>COALESCE(h.collected,0) delivery_pending
-                FROM engineering_agreed_remaining t LEFT JOIN delivery_hint h ON h.stage=t.stage
+                FROM engineering_agreed_remaining t LEFT JOIN legacy_collection_net h ON h.stage=t.stage
                 ORDER BY CASE t.stage WHEN 'START' THEN 1 WHEN 'SIGN_AFTER' THEN 1 WHEN 'BASE_DONE' THEN 2 ELSE 3 END,t.id
                 """;
         return jdbcTemplate.query(sql, rs -> {

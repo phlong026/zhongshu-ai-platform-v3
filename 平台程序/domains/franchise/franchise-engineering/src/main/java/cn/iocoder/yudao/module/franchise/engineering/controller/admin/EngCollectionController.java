@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.franchise.engineering.controller.admin;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.module.franchise.api.ReceivableReadView;
 import cn.iocoder.yudao.module.franchise.engineering.EngineeringPermissions;
 import cn.iocoder.yudao.module.franchise.engineering.content.EngCollectionService;
 import cn.iocoder.yudao.module.franchise.engineering.content.EngFollowupService;
@@ -40,9 +41,16 @@ public class EngCollectionController {
     @GetMapping("/{id}/collections")
     @Operation(summary = "两期汇总（expected/confirmed/remaining+约定 due）")
     @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")
-    public CommonResult<Map<String, Object>> summary(@PathVariable long id) {
-        return success(Map.of("stages", collections.summary(post(), id),
-                "records", collections.list(post(), id),"declarations",collections.declarations(post(),id)));
+    public CommonResult<Map<String, Object>> summary(@PathVariable long id,
+            @RequestParam(value = ReceivableReadView.PARAMETER, required = false) String readView) {
+        var reader = post();
+        boolean verified = ReceivableReadView.verified(readView);
+        var result = new java.util.LinkedHashMap<String,Object>();
+        result.put("stages", collections.summary(reader, id, verified));
+        result.put("records", collections.list(reader, id));
+        result.put("declarations", collections.declarations(reader, id));
+        if (verified) result.put(ReceivableReadView.PARAMETER, ReceivableReadView.VERIFIED_V1);
+        return success(result);
     }
 
     @PostMapping("/{id}/collections")

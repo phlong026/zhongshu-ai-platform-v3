@@ -74,6 +74,8 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                     org.mockito.ArgumentMatchers.eq(9002L), org.mockito.ArgumentMatchers.eq("FIN_VOUCHER"))).thenReturn(true);
             org.mockito.Mockito.when(port.isOwnAcceptedUpload(org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.eq(9003L), org.mockito.ArgumentMatchers.eq("FIN_VOUCHER"))).thenReturn(true);
+            org.mockito.Mockito.when(port.validateReference(org.mockito.ArgumentMatchers.any(cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor.class),
+                    org.mockito.ArgumentMatchers.eq(9002L), org.mockito.ArgumentMatchers.eq(java.util.Set.of("ENG_DRAWING", "ENG_SITE_PHOTO", "CONTRACT_ATTACHMENT")))).thenReturn(true);
             return port;
         }
 
@@ -877,7 +879,7 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                 VALUES(?,?,?,10000,'已核实','合成退回',?,'client',?)
                 """,IDS.incrementAndGet(),receipt,org,finance.userId(),day.plusDays(1));
         for(var reader:java.util.List.of(engineer,finance,fixture.post(org,"boss",null))) {
-            var rows=as(reader,()->collectionService.summary(reader,legacy));
+            var rows=as(reader,()->collectionService.summary(reader,legacy,true));
             assertThat(rows).singleElement().satisfies(row->assertThat(row)
                 .containsEntry("agreementTermId",Long.toString(term)).containsEntry("engineeringAgreement",true)
                 .containsEntry("confirmedCents",40000L).containsEntry("remainingCents",60000L)
@@ -885,12 +887,12 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         }
         // Presentation was previously using all 700 - 100. Do not silently rewrite delivery behavior.
         jdbc.update("UPDATE fr_eng_collection_term SET amount_cents=60000 WHERE id=?",term);
-        assertThat(as(engineer,()->collectionService.summary(engineer,legacy)).get(0))
+        assertThat(as(engineer,()->collectionService.summary(engineer,legacy,true)).get(0))
                 .containsEntry("remainingCents",20000L).containsEntry("legacyDeliveryPending",false);
         jdbc.update("UPDATE fr_fin_receipt SET deleted=true WHERE id=?",receipt);
-        assertThat(as(engineer,()->collectionService.summary(engineer,legacy)).get(0))
+        assertThat(as(engineer,()->collectionService.summary(engineer,legacy,true)).get(0))
                 .containsEntry("engineeringAgreementNeedsReview",true)
-                .doesNotContainKeys("stageId","expectedCents","confirmedCents","remainingCents");
+                .containsEntry("expectedCents",60000L).doesNotContainKeys("stageId","confirmedCents","remainingCents");
     }
 
     @Test
@@ -1218,6 +1220,80 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         SalePaymentStageDO row = stageRows.selectByContract(contractId).stream()
                 .filter(t -> stage.equals(t.getStage())).findFirst().orElseThrow();
         return row.getId();
+    }
+
+    @Test
+    void signedStagesHaveTheSameProjectionForBothReadFormats() {
+        var old=as(engineer,()->collectionService.summary(engineer,projectId));
+        var modern=as(engineer,()->collectionService.summary(engineer,projectId,true));
+        assertThat(old).isNotEmpty().isEqualTo(modern);
+    }
+
+    /** Keep the old preparation input and the new receipt review state independent. */
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void legacyPrepareKeepsFaceAmountsWhenReceiptReviewIsOptIn() throws Exception {
+        long project=IDS.incrementAndGet(),company=store.orgId(),missing=IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_project(id,company_id,customer_name,name,status,manager_user_id,assigned_engineer_user_id,
+                    source_type,revision,author_user_id,create_time,update_time)
+                VALUES(?,?,'合成客户','旧版说明测试','PENDING_START',?,?,'MANUAL',1,?,now(),now())
+                """,project,company,engineer.userId(),engineer.userId(),engineer.userId());
+        for(var term:Map.of("SIGN_AFTER",12345L,"BASE_DONE",100000L,"CAP_DONE",0L).entrySet())
+            jdbc.update("INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents) VALUES(?,?,?,?,?)",
+                    IDS.incrementAndGet(),company,project,term.getKey(),term.getValue());
+        jdbc.update("""
+                INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,transaction_no,occurred_at,
+                  file_asset_id,receipt_id,purpose,registrar_user_id)
+                VALUES(?,?,?,'BASE_DONE',70000,?,?,9002,?,'基础完成款',?)
+                """,IDS.incrementAndGet(),company,project,txn(),LocalDate.now().minusDays(2),missing,engineer.userId());
+        var collections=new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngCollectionController();
+        var plan=new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController();
+        org.springframework.test.util.ReflectionTestUtils.setField(collections,"currentPost",currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(collections,"collections",collectionService);
+        org.springframework.test.util.ReflectionTestUtils.setField(plan,"currentPost",currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(plan,"plans",planService);
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(collections,plan).build();
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        var url="/franchise/engineering/"+project;
+        try {
+            currentPost.use(engineer);
+            var stages=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url+"/collections"))
+                    .andReturn().getResponse();
+            assertThat(stages.getStatus()).isEqualTo(200);
+            var compatible=mapper.readTree(stages.getContentAsString()).path("data");
+            assertThat(compatible.has("receivableView")).isFalse();
+            var byStage=new java.util.LinkedHashMap<String,Integer>();
+            compatible.path("stages").forEach(row->byStage.put(row.path("stage").asText(),row.path("expectedCents").asInt(-1)));
+            assertThat(byStage).containsExactlyInAnyOrderEntriesOf(Map.of("SIGN_AFTER",12345,"BASE_DONE",100000,"CAP_DONE",0));
+            var negotiated=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url+"/collections")
+                    .param("receivableView","verified-v1")).andReturn().getResponse();
+            assertThat(negotiated.getStatus()).isEqualTo(200);
+            var verified=mapper.readTree(negotiated.getContentAsString()).path("data");
+            assertThat(verified.path("receivableView").asText()).isEqualTo("verified-v1");
+            var base=java.util.stream.StreamSupport.stream(verified.path("stages").spliterator(),false)
+                    .filter(row->"BASE_DONE".equals(row.path("stage").asText())).findFirst().orElseThrow();
+            assertThat(base.path("engineeringAgreementNeedsReview").asBoolean()).isTrue();
+            assertThat(base.path("expectedCents").asInt()).isEqualTo(100000);
+            assertThat(base.has("confirmedCents") || base.has("remainingCents")).isFalse();
+
+            // A note-only save sends the exact face amounts the retained legacy GET exposed.
+            var posted=mapper.createArrayNode().add(mapper.createObjectNode()
+                    .put("total",java.math.BigDecimal.valueOf(byStage.values().stream().mapToLong(Integer::longValue).sum(),2))
+                    .put("signAfter",java.math.BigDecimal.valueOf(byStage.get("SIGN_AFTER"),2))
+                    .put("baseDone",java.math.BigDecimal.valueOf(byStage.get("BASE_DONE"),2))
+                    .put("capDone",java.math.BigDecimal.valueOf(byStage.get("CAP_DONE"),2))
+                    .put("contractAssetId",9002L).put("note","只更新原说明"));
+            var save=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(url+"/prepare")
+                   .header("Idempotency-Key",idem()).contentType("application/json").content(posted.get(0).toString()))
+                   .andReturn().getResponse();
+            assertThat(save.getStatus()).isEqualTo(200);
+            assertThat(mapper.readTree(save.getContentAsString()).path("code").asInt(-1)).isZero();
+            long baseCents = jdbc.queryForObject("SELECT amount_cents FROM fr_eng_collection_term WHERE company_id=? AND project_id=? AND stage='BASE_DONE'",Long.class,company,project);
+            long total = jdbc.queryForObject("SELECT contract_total_cents FROM fr_eng_project WHERE id=?",Long.class,project);
+            assertThat(baseCents).isEqualTo(100000L);
+            assertThat(total).isEqualTo(112345L);
+        } finally { currentPost.clear(); }
     }
 
     private long revisionOf(long contractId) {

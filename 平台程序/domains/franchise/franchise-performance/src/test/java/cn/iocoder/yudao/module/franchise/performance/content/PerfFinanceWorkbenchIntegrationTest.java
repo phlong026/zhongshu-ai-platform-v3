@@ -692,33 +692,37 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       INSERT INTO fr_eng_plan_node(id,company_id,project_id,milestone,node_index,start_date)
       VALUES (1,?,101,'START',1,'2026-11-01'),(2,?,102,'START',1,'2026-11-01')
       """,org,org);
+  var compatible=home.detail(boss,"owner","2026-11","receivable",1);
+  assertThat(compatible).containsEntry("centsExact","69000").containsEntry("total",3L)
+      .doesNotContainKeys("receivableView","verifiedCentsExact","agreementReviewCount");
   for(String role:List.of("owner","finance")) {
    var actor="owner".equals(role)?boss:accountant;
    for(String key:List.of("receivable","undatedReceipt")) {
-    var result=home.detail(actor,role,"2026-11",key,1);
+    var result=home.detail(actor,role,"2026-11",key,1,true);
     assertThat(result).containsEntry("total",1L).containsEntry("verifiedCentsExact","60000")
-        .containsEntry("hasVerifiedTerms",true).containsEntry("agreementReviewCount",2L).doesNotContainKeys("cents","centsExact");
+        .containsEntry("hasVerifiedTerms",true).containsEntry("agreementReviewCount",2L)
+        .containsEntry("receivableView","verified-v1").doesNotContainKeys("cents","centsExact");
     assertThat((List<Map<String,Object>>)result.get("rows")).singleElement().satisfies(row->assertThat(row)
         .containsEntry("project_id","101").containsEntry("stage_id",null)
         .containsEntry("agreement_term_id","31").containsEntry("amount",60000L));
    }
-   assertThat(home.detail(actor,role,"2026-11","dueReceipt",1)).containsEntry("centsExact","0")
+   assertThat(home.detail(actor,role,"2026-11","dueReceipt",1,true)).containsEntry("centsExact","0")
        .containsEntry("overdueCentsExact","0").doesNotContainKey("agreementReviewCount");
   }
-  var due=home.detail(boss,"owner","2026-11","projectDue",1);
+  var due=home.detail(boss,"owner","2026-11","projectDue",1,true);
   assertThat(due).containsEntry("total",1L)
       .containsEntry("verifiedCentsExact","60000").containsEntry("agreementReviewCount",1L);
   assertThat((List<Map<String,Object>>)due.get("rows")).singleElement().satisfies(row->assertThat(row)
       .containsEntry("stage_id",null).containsEntry("stage_code","START").containsEntry("agreement_term_id","31"));
-  assertThat(home.detail(engineer,"engineering","2026-11","projectDue",1))
+  assertThat(home.detail(engineer,"engineering","2026-11","projectDue",1,true))
       .containsEntry("centsExact","60000").doesNotContainKey("agreementReviewCount");
   jdbc.update("UPDATE fr_eng_collection_term SET amount_cents=40000 WHERE id=31");
-  assertThat(home.detail(boss,"owner","2026-11","receivable",1)).containsEntry("verifiedCentsExact","0")
+  assertThat(home.detail(boss,"owner","2026-11","receivable",1,true)).containsEntry("verifiedCentsExact","0")
       .containsEntry("total",0L).containsEntry("hasVerifiedTerms",true).containsEntry("agreementReviewCount",2L);
   jdbc.update("UPDATE fr_fin_receipt SET project_id=102 WHERE id=41");
-  assertThat(home.detail(boss,"owner","2026-11","receivable",1)).containsEntry("hasVerifiedTerms",false)
+  assertThat(home.detail(boss,"owner","2026-11","receivable",1,true)).containsEntry("hasVerifiedTerms",false)
       .containsEntry("agreementReviewCount",3L).doesNotContainKeys("cents","centsExact","verifiedCentsExact");
-  assertThat(home.detail(engineer,"engineering","2026-11","projectDue",1))
+  assertThat(home.detail(engineer,"engineering","2026-11","projectDue",1,true))
       .containsEntry("agreementReviewCount",1L).doesNotContainKeys("cents","centsExact","verifiedCentsExact");
  }
 
@@ -762,7 +766,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       """,org,org);
 
   var home=new HomeMetricsService(jdbc);
-  var legacy=home.detail(boss,"owner","2026-11","receivable",1);
+  var legacy=home.detail(boss,"owner","2026-11","receivable",1,true);
   assertThat(((Number)legacy.get("cents")).longValue()).isEqualTo(162000L);
   var rows=(List<Map<String,Object>>)legacy.get("rows");
   assertThat(rows).hasSize(2);
@@ -773,7 +777,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       .containsEntry("source_type","receivable").containsEntry("stage_id","301")
       .containsEntry("project_id","102"));
   jdbc.update("UPDATE fr_sale_payment_stage SET due_date='2026-12-01' WHERE id=301");
-  assertThat((List<Map<String,Object>>)home.detail(boss,"owner","2026-11","projectDue",1).get("rows"))
+  assertThat((List<Map<String,Object>>)home.detail(boss,"owner","2026-11","projectDue",1,true).get("rows"))
       .anySatisfy(row->assertThat(row).containsEntry("project_id","102").containsEntry("date_source","FINANCE_REGISTERED")
           .containsEntry("amount",90000L));
   var operating=new PerfOperatingService(null,null,null,jdbc).analytics(boss,"2026-11");
