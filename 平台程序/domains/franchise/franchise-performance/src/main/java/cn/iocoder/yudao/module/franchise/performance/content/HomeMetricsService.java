@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.performance.content;
 
+import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import org.springframework.jdbc.core.JdbcTemplate;
 import static cn.iocoder.yudao.module.franchise.api.EngineeringRectificationAssignments.ROUTING;
@@ -335,9 +336,11 @@ public class HomeMetricsService {
         obligations AS (
           SELECT q.id::text id,COALESCE(q.recipient,'待补收款方') title,COALESCE(q.stage,'待付款') subtitle,q.due_date date,
           CASE WHEN q.due_date IS NULL THEN 'UNDATED' ELSE 'FINANCE_REGISTERED' END date_source,
-          (CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id AND f.funding_type='EMPLOYEE'),0) FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted),0) ELSE q.total_cents END
+          (CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id AND f.funding_type='EMPLOYEE'),0) FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND m.funding_type='EMPLOYEE' AND NOT m.deleted),0) ELSE q.total_cents END
           -COALESCE((SELECT sum(LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0),m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id),0))) FROM fr_fin_payment m WHERE m.payable_id=q.id AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted),0)
-          +CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT sum(r.amount_cents) FROM fr_fin_receipt r WHERE r.company_id=q.company_id AND r.source_ref='employee-recovery:'||q.id AND r.status='已登记' AND NOT r.deleted),0) ELSE 0 END)::bigint amount,
+          +CASE WHEN q.source_type='reimbursement' THEN
+        """ + EmployeeRecoverySql.CURRENT + """
+            ELSE 0 END)::bigint amount,
           CASE WHEN q.source_type='reimbursement' THEN 'reimbursement' ELSE 'payable' END source_type,q.id::text source_id,q.customer_id::text customer_id,q.project_id::text project_id
           FROM fr_fin_payable q WHERE q.company_id=(SELECT org FROM cfg) AND NOT q.deleted AND q.status<>'已作废'
         )
