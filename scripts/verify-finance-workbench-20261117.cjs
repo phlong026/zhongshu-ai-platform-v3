@@ -4,6 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const PF = require('../miniprogram/utils/platform-finance');
 const path = require('node:path');
+const {createRequire}=require('node:module');
 const {render} = require('./role-page-runtime.cjs');
 const tick = () => new Promise(resolve=>setImmediate(resolve));
 function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterval}){
@@ -28,6 +29,161 @@ function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterv
  page.onLoad({view:'flows',tab:'ledger',month:'2026-11'});
  return {page,state,requests,patches,http,api,req,scope:scopeModule.exports,release(start=0){for(const r of requests.slice(start))if(r.resolve)r.resolve(r.value);}};
 }
+const receivableId='9007199254740992',receivableContract='9007199254740987',receivableVersion='3';
+const receivablePath='/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+receivableId+'&homeStageVersion='+receivableVersion;
+function receivableHarness(){
+ const h=refreshHarness(0),{page,state,http,api,req}=h,opens=[],reads=[];
+ state.post={...state.post,orgType:'store',permissions:['franchise:fin:query','franchise:fin:register','franchise:sale:collect']};
+ const stage={id:receivableId,contract_id:receivableContract,label:'第二期',customer_name:'甲',stage:'BASE_DONE',
+   plan_version:3,amount_cents:40800000,collected_cents:0};
+ const wx={pageScrollTo(){},showToast(){}};
+ const loadModule=(filename,override={})=>{
+  const file=path.resolve('miniprogram',filename),real=createRequire(file),module={exports:{}};
+  vm.runInNewContext(fs.readFileSync(file,'utf8'),{module,wx,console,
+    require:n=>Object.hasOwn(override,n)?override[n]:/api\/(?:http|auth)$|api-scope$|\/account$/.test(n)?req(n):real(n)});
+  return module.exports;
+ };
+ let fail='',holdStage;
+ const readiness=(key='')=>{fail=key;};
+ api.idemKey=()=>'stage-test-key';http.sessionGuard=()=>{const session=state.session;return()=>session===state.session;};
+ http.get=async endpoint=>{
+  reads.push(endpoint);
+  if(endpoint==='/platform/profile/mine')return {nickname:'原岗位'};
+  if(endpoint.endsWith('/staff')&&fail==='staff')throw {statusCode:503,message:'员工名单暂不可用'};
+  if(endpoint.endsWith('/staff')&&fail==='staff-denied')throw {statusCode:403,message:'员工名单权限未确认'};
+  if(endpoint==='/franchise/sales/financial-stages'){
+   if(holdStage)return holdStage();
+   return [{...stage,id:Number(receivableId),customer_name:'精度不可信的记录'},stage];
+  }
+  return [];
+ };
+ const originalBank=api.bankFlows;
+ api.bankFlows=(...args)=>{
+   if(fail==='bank')return Promise.reject({statusCode:503,message:'银行账本暂不可用'});
+   return originalBank(...args);
+ };
+ loadModule('pages/admin/finance-desk/workbench.js')(page,api);page.installWorkbenchActions();
+ loadModule('pages/admin/finance-desk/journey.js')(page,api);
+ const collect=page.collectJourneyStage;
+ page.collectJourneyStage=function(e){opens.push(e.currentTarget.dataset.id);return collect.call(this,e);};
+ const account=async()=>{
+  let url;
+  const raw={id:'todo:fr-fin-workbench:receivable:'+receivableId,actionable:true,module:'finance',actionPath:receivablePath};
+  const msg={data:{},apiMessages:[{...raw,id:raw.id}],filter(){},setData(patch){Object.assign(this.data,patch);}};
+  const controller=loadModule('pages/account/platform-messages-page.js',{
+   '../../api/http':{...http,post:async()=>raw},'../../utils/page-navigation':{open:path=>{url=path;}}
+  });
+  await controller.action.call(msg,{currentTarget:{dataset:{id:raw.id}}});
+  return url;
+ };
+ const home=()=>{
+  let url;
+  const key='fr-fin-workbench:receivable:'+receivableId;
+  page.data.platformTodos={rows:[{key,path:receivablePath,title:'第二期',status:'收款待核对',clickable:true}]};
+  page.go=e=>{url=e.currentTarget.dataset.url;};
+  page.openFinanceTask({currentTarget:{dataset:{key,task:'1'}}});return url;
+ };
+ const navigate=url=>page.onLoad(Object.fromEntries(new URL('https://fixture.invalid'+url).searchParams));
+ const buttons=()=>{const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
+   return flat(render(path.resolve('miniprogram/pages/admin/finance-desk/index.wxml'),page.data));};
+ return {...h,stage,opens,reads,readiness,account,home,navigate,buttons,
+   holdStage:fn=>{holdStage=fn;}};
+}
+for(const [source,failed] of [['home','staff'],['account','bank']])test('原期次入口: '+source+' 的 '+failed+' 失败明确可重试，恢复后仅打开一次',async()=>{
+ const h=receivableHarness(),url=await h[source]();
+ assert.equal(url,receivablePath);h.navigate(url);
+ if(failed==='bank'){
+  // A prior ready ledger exists for the same identity. It is not sufficient after a fresh failure.
+  h.page.syncFinanceIdentity(h.scope());h.page.setData({journeyEnabled:true});await h.page.loadPlatformFinance();
+  assert.equal(h.page.data.platformFinance.status,'ready');
+ }
+ h.readiness(failed);h.page.onShow();await tick();
+ assert.deepEqual(h.opens,[]);assert.equal(h.page.data.wbForm,null);
+ assert.equal(h.page.data.homeStageNotice,'原期次暂未核实');
+ assert.equal(h.page.data.homeStageRetry,true);
+ const retry=h.buttons().find(n=>n.attrs?.bindtap==='retryHomeStage');
+ assert.ok(retry);assert.match(retry.children.map(node=>node.text||'').join(''),/重试原单/);
+ assert.equal(h.page.options.homeStage,receivableId);
+ assert.equal(h.page.options.homeStageVersion,receivableVersion);
+ const firstReadCount=h.reads.filter(p=>p.endsWith('/financial-stages')).length;
+ h.readiness();
+ const inFlight=h.page[retry.attrs.bindtap]();
+ h.page.retryHomeStage();
+ await inFlight;await tick();
+ assert.equal(h.reads.filter(p=>p.endsWith('/financial-stages')).length,firstReadCount+1);
+ assert.deepEqual(h.opens,[receivableId]);
+ assert.equal(h.page.data.wbForm.stageId,receivableId);
+ assert.equal(h.page.data.wbForm.scope,'contract:'+receivableContract);
+ assert.equal(h.page.data.wbForm.counterparty,'甲');
+ assert.equal(h.page.data.journeyStage.customer_name,'甲');
+ assert.equal(h.page.data.homeStageNotice,'');
+ h.page.refreshJourney();h.page.retryHomeStage();await tick();
+ assert.deepEqual(h.opens,[receivableId]);
+ h.page.onUnload();
+});
+
+test('无关银行尚未返回而员工接口已失败，原期次立即显示重试，不开已可读原单',async()=>{
+ const h=receivableHarness();
+ h.navigate(h.home());h.readiness('staff');
+ let finishBank;h.api.bankFlows=()=>new Promise(resolve=>{finishBank=resolve;});
+ h.page.onShow();await tick();
+ assert.ok(finishBank);assert.equal(h.page.data.homeStageNotice,'原期次暂未核实');
+ assert.equal(h.page.data.homeStageRetry,true);assert.deepEqual(h.opens,[]);
+ finishBank([]);await tick();assert.deepEqual(h.opens,[]);h.page.onUnload();
+});
+
+test('月末对账加载失败不改变已经核实的原期次打开口径',async()=>{
+ const h=receivableHarness();h.navigate(h.home());
+ h.api.reconciliation=async()=>{throw {statusCode:503,message:'月末对账暂未加载'};};
+ h.page.onShow();await tick();
+ assert.equal(h.page.data.reconciliation.status,'degraded');
+ assert.deepEqual(h.opens,[receivableId]);assert.equal(h.page.data.homeStageNotice,'');
+ h.page.onUnload();
+});
+
+test('未核实的原期次即使点击列表旧行也不能绕过原入口，重复精确 ID 继续待核',async()=>{
+ const h=receivableHarness();h.navigate(h.home());
+ h.holdStage(()=>Promise.resolve([h.stage,{...h.stage,plan_version:4}]));
+ h.page.onShow();await tick();
+ assert.equal(h.page.data.homeStageNotice,'原期次暂未核实');
+ h.page.collectJourneyStage({currentTarget:{dataset:{id:receivableId}}});
+ assert.equal(h.page.data.wbForm,null);assert.equal(h.page.data.homeStageRetry,true);
+ h.page.onUnload();
+});
+
+test('原期次重试后换岗位，旧成功回应不能打开或污染新岗位；同岗原链接需重新获取',async()=>{
+ const h=receivableHarness();
+ h.navigate(h.home());h.readiness('staff');h.page.onShow();await tick();
+ assert.equal(h.page.data.homeStageRetry,true);
+ h.readiness();let finish;
+ h.holdStage(()=>new Promise(resolve=>{finish=resolve;}));
+ const old=h.page.retryHomeStage();await tick();
+ h.holdStage();
+ h.state.post={...h.state.post,postId:'post-B'};h.state.session++;
+ h.page.onShow();await tick();
+ assert.equal(h.page.data.homeStageRetry,false);assert.match(h.page.data.homeStageNotice,/切回/);
+ finish([h.stage]);await old;await tick();
+ assert.deepEqual(h.opens,[]);assert.equal(h.page.data.wbForm,null);
+ assert.match(h.page.data.homeStageNotice,/切回/);
+ h.page.onUnload();
+});
+
+test('权限资料不可读或未获收款能力，原期次重试不得打开写表单',async()=>{
+ for(const permissions of [undefined,['franchise:fin:query']]){
+  const h=receivableHarness();
+  h.state.post={...h.state.post,permissions};h.navigate(h.home());h.page.onShow();await tick();
+  assert.match(h.page.data.homeStageNotice,/权限未确认/);
+  assert.deepEqual(h.opens,[]);
+  await h.page.retryHomeStage();await tick();assert.deepEqual(h.opens,[]);
+  h.page.onUnload();
+ }
+ const denied=receivableHarness();
+ denied.navigate(denied.home());denied.readiness('staff-denied');denied.page.onShow();await tick();
+ assert.equal(denied.page.data.homeStageRetry,true);assert.deepEqual(denied.opens,[]);
+ denied.readiness();denied.page.retryHomeStage();await tick();
+ assert.deepEqual(denied.opens,[receivableId]);denied.page.onUnload();
+});
+
 function flowViewport(){
  let view, offset=0;
  const limits={ledger:800,receivables:418.4,payables:13.6,reconcile:720};

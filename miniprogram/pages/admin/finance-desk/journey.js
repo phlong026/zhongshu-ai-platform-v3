@@ -4,8 +4,11 @@ const PF=require('../../../utils/platform-finance');
 const {day}=require('../../../utils/finance-date');
 const auth=require('../../../api/auth');
 const http=require('../../../api/http');
+const apiScope=require('../../../utils/api-scope');
 const today=()=>require('../../../utils/account').localDate();
 const event=(type,extra={})=>({currentTarget:{dataset:{type,...extra}}});
+const stageId=value=>(typeof value==='string'||Number.isSafeInteger(value))&&/^[1-9]\d{0,18}$/.test(String(value))?String(value):'';
+const stageCents=value=>typeof value==='number'||typeof value==='string'&&/^\d+$/.test(value)?Number(value):NaN;
 const contractStageName=(row,stages=[])=>row.stageLabel||row.stage_label||stages.find(s=>String(s.id)===String(row.stage_id||row.stageId))?.stageLabel||J.stageName(row.stage);
 module.exports=function(page,api){
  page.openPayrollExpense=async function(){
@@ -133,7 +136,8 @@ module.exports=function(page,api){
  page.rememberEntryOrigin=function(){if(!this.__entryOrigin){this.__entryOptions={...this.options};this.__entryScroll=this.__navigationScrollTop||0;this.__entryOrigin={view:this.data.view,title:this.data.title,flowTab:this.data.flowTab,bookScope:this.data.bookScope,bookFlowTab:this.data.bookFlowTab,keyword:this.data.keyword};this.setData({journeyReturnLabel:this.data.view==='book'?'返回项目账本':this.data.view==='desk'?'返回财务首页':this.data.view==='reimbursements'?'返回报销列表':this.data.view==='tasks'?'返回待办列表':'返回上一页'});}};
  page.refreshJourney=function(){
   if(!this.data.journeyEnabled)return;
-  const books=this.data.workbenchBooks||[],stages=(this.data.financialStages||[]).map(s=>({...s,project_id:s.project_id||books.find(b=>String(b.sale_contract_id)===String(s.contract_id))?.project_id})),facts=this.__financeFacts;
+  const books=this.data.workbenchBooks||[],exact=!!homeStageRoute(this);
+  const stages=(this.data.financialStages||[]).filter(s=>!exact||stageId(s.id)).map(s=>({...s,project_id:s.project_id||books.find(b=>String(b.sale_contract_id)===String(s.contract_id))?.project_id})),facts=this.__financeFacts;
   const payables=facts?J.payableRows(facts,books,stages,this.data.reimbursementRows).map(q=>{if(q.sourceType!=='performance'&&q.stage!=='performance'&&!String(q.agreementRef||'').startsWith('perf-commission:'))return q;const stage=(this.__commissionStages||[]).find(s=>String(s.payableId)===q.id),hold=!stage||stage.reviewDue||!stage.eligible;return {...q,sourceType:'performance',name:stage?.label||'项目回款提成',label:(stage?.label||'项目回款提成')+' · '+q.counterparty+' · 待付 ¥'+q.remainingText,canPay:q.canPay&&!hold,canAdjust:false,commissionHold:hold&&q.remainingCents>0,holdReason:hold&&q.remainingCents>0?(!stage?'提成状态未能核实，请刷新重试':stage.reviewDue?'回款已变化，请由老板核对提成':'阶段回款尚未达到付款条件'):''};}):[];
   const cash=facts?J.cashRows(facts,books,stages,auth.currentApiPost()?.roleCode):[];
   this.__journeyCash=cash;
@@ -153,18 +157,65 @@ module.exports=function(page,api){
   this.syncJourneyForm();
   if(this.syncPlatformTasks)this.syncPlatformTasks();
   this.openMessageSource();
-  const homeStage=String((this.options||{}).homeStage||'');
-  if(/^\d+$/.test(homeStage)&&!this.__homeStageOpened&&this.__messageWorkbenchReady&&this.__financeFacts){
-   this.__homeStageOpened=true;
-   const route=this.options||{},routeProjectId=String(route.projectId||'');
-   const versioned=Object.prototype.hasOwnProperty.call(route,'homeStageVersion'),routeVersion=String(route.homeStageVersion||'');
-   const stage=(this.data.financialStages||[]).find(s=>String(s.id)===homeStage
-     &&(!routeProjectId||String(s.project_id||s.projectId||'')===routeProjectId));
-   const versionMatches=!versioned||(/^[1-9]\d{0,18}$/.test(routeVersion)&&String(stage?.plan_version??'')===routeVersion);
-   if(stage&&versionMatches&&Number(stage.amount_cents)>Number(stage.collected_cents))this.collectJourneyStage({currentTarget:{dataset:{id:homeStage}}});
-   else this.setData({workbenchError:'该期款项已收齐或原单已变化，请核对最新记录'});
-  }
+  this.openHomeStage();
   this.openHomePayable();
+ };
+ // Today and message links share the same source gate; a readable stage is not write permission.
+ const homeStageRoute=page=>page.data.view==='flows'&&page.data.flowTab==='receivables'&&
+  Object.prototype.hasOwnProperty.call(page.options||{},'homeStage')?page.options:null;
+ const homeStageScope=page=>{
+  const scope=apiScope(),post=auth.currentApiPost();
+  return scope&&scope===page.__ledgerRouteIdentity&&post?.orgType==='store'&&
+   ['finance','finance-lead'].includes(post.roleCode)?scope:'';
+ };
+ const homeStageNotice=(page,notice,retry=false)=>{
+  if(page.data.homeStageNotice!==notice||page.data.homeStageRetry!==retry)
+   page.setData({homeStageNotice:notice,homeStageRetry:retry});
+ };
+ page.openHomeStage=function(){
+  if(this.__disposed||this.__financeHidden)return;
+  const route=homeStageRoute(this);
+  if(!route||this.__homeStageOpened)return homeStageNotice(this,'');
+  const id=stageId(route.homeStage),project=stageId(route.projectId);
+  const versioned=Object.prototype.hasOwnProperty.call(route,'homeStageVersion'),required=stageId(route.homeStageVersion);
+  if(!id||route.projectId&&!project||versioned&&!required)return homeStageNotice(this,'原期次链接不完整或原单已变化，请从最新待办核对');
+  const scope=homeStageScope(this);
+  if(!scope)return homeStageNotice(this,'原期次暂未核实，请切回打开此待办的门店财务岗位');
+  const permissions=auth.currentApiPost()?.permissions;
+  if(!Array.isArray(permissions)||!permissions.includes('franchise:fin:query')||!permissions.includes('franchise:sale:collect'))
+   return homeStageNotice(this,'原期次暂未核实，当前岗位收款权限未确认',true);
+  if(scope!==this.__financeIdentity)return homeStageNotice(this,'原期次暂未核实',true);
+  if(this.__homeStageLedgerState==='failed'||this.__homeStageWorkbenchFailed)return homeStageNotice(this,'原期次暂未核实',true);
+  if(this.__homeStageLedgerState==='loading'||this.data.bookEmployeeFactsLoading)return homeStageNotice(this,'正在核对原期次…');
+  // Old successful data retained after an unrelated failure is never a fresh gate.
+  if(!this.data.journeyEnabled||this.__homeStageLedgerState!=='ready'||!this.__messageWorkbenchReady||!this.__financeFacts||
+     this.data.platformFinance?.status!=='ready'||this.data.platformFinance.message)
+   return homeStageNotice(this,'原期次暂未核实',true);
+  const matches=(this.data.financialStages||[]).filter(row=>stageId(row.id)===id);
+  const stage=matches.length===1?matches[0]:null,version=stageId(stage?.plan_version);
+  const rawProject=stage?.project_id??stage?.projectId,originalProject=stageId(rawProject),contract=stageId(stage?.contract_id);
+  if(!stage||!version||!contract||rawProject&&!originalProject||project&&originalProject!==project)
+   return homeStageNotice(this,'原期次暂未核实',true);
+  if(versioned&&version!==required)return homeStageNotice(this,'收款计划版本已变化，请从最新待办核对原期次');
+  const total=stageCents(stage.amount_cents),paid=stageCents(stage.collected_cents);
+  if(!Number.isSafeInteger(total)||!Number.isSafeInteger(paid)||total<0||paid<0)
+   return homeStageNotice(this,'原期次暂未核实',true);
+  if(total<=paid)return homeStageNotice(this,'该期款项已收齐，请核对最新记录');
+  if(this.data.wbForm||this.data.registerType||this.data.journeyResult||this.data.journeyDeclaration||this.data.wbBusy||
+     this.data.registerBusy||this.data.busy||this.data.paymentPending||this.data.declarationPending)return;
+  this.__homeStageOpening=true;
+  try{this.collectJourneyStage({currentTarget:{dataset:{id}}});}
+  finally{this.__homeStageOpening=false;}
+  if(this.data.wbForm?.type==='receipt'&&this.data.wbForm.stageId===id){
+   this.__homeStageOpened=true;
+   homeStageNotice(this,'');
+  }
+ };
+ page.retryHomeStage=function(){
+  if(this.__disposed||this.__financeHidden||this.__homeStageOpened||!this.data.homeStageRetry||!homeStageRoute(this)||!homeStageScope(this))return;
+  homeStageNotice(this,'正在核对原期次…');
+  if(this.__financeIdentity!==apiScope()||!this.data.journeyEnabled)return this.onShow();
+  return Promise.allSettled([this.loadWorkbench(),this.loadPlatformFinance(true)]);
  };
  page.openHomePayable=function(){
   const o=this.options||{},homePayable=String(o.homePayable||''),projectId=String(o.projectId||'');
@@ -319,7 +370,10 @@ module.exports=function(page,api){
     declarationForm:{accountName:row.account_name||'',method:row.requires_method_confirmation===false?(row.method||''):''},declarationPending:false,workbenchError:'',registerType:'',wbForm:null,journeyResult:null});
   wx.pageScrollTo({scrollTop:0,duration:0});
  };
- page.collectJourneyStage=function(e){const r=(this.data.financialStages||[]).find(s=>String(s.id)===String(e.currentTarget.dataset.id));if(!r)return;this.openWorkbenchEntry(event('receipt'));const scope=r.project_id?'project:'+r.project_id:'contract:'+r.contract_id;const book=(this.data.workbenchBooks||[]).find(b=>b.scope===scope);this.setData({'wbForm.scope':scope,'wbForm.scopeLabel':book?.name||r.customer_name+' · 合同款','wbForm.stageId':String(r.id),'wbForm.stageLabel':(r.stageLabel||J.stageName(r.stage)),'wbForm.name':(r.stageLabel||J.stageName(r.stage)),'wbForm.counterparty':r.customer_name,'wbForm.category':'合同回款'});this.syncJourneyForm();};
+ page.collectJourneyStage=function(e){
+  const selected=e.currentTarget.dataset.id,original=stageId(homeStageRoute(this)?.homeStage);
+  if(original&&stageId(selected)===original&&!this.__homeStageOpened&&!this.__homeStageOpening)return this.openHomeStage();
+  const r=(this.data.financialStages||[]).find(s=>original&&stageId(selected)===original?stageId(s.id)===original:String(s.id)===String(selected));if(!r)return;this.openWorkbenchEntry(event('receipt'));const scope=r.project_id?'project:'+r.project_id:'contract:'+r.contract_id;const book=(this.data.workbenchBooks||[]).find(b=>b.scope===scope);this.setData({'wbForm.scope':scope,'wbForm.scopeLabel':book?.name||r.customer_name+' · 合同款','wbForm.stageId':String(r.id),'wbForm.stageLabel':(r.stageLabel||J.stageName(r.stage)),'wbForm.name':(r.stageLabel||J.stageName(r.stage)),'wbForm.counterparty':r.customer_name,'wbForm.category':'合同回款'});this.syncJourneyForm();};
  page.openJourneyVoucher=async function(){const row=this.data.journeyDeclaration;if(row?.voucher_file_id)await this.openBookVoucher({voucher_file_id:row.voucher_file_id});};
  page.financeEntrySaved=function(type,form,result){
   if(!this.data.journeyEnabled)return;

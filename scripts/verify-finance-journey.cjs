@@ -51,7 +51,7 @@ const facts={receipts:[{id:'r',status:'已登记',amountCents:100000,sourceType:
 const books=[{scope:'company',name:'公司日常账'},{scope:'project:9007199254740999',name:'张先生乡墅'}],stages=[{id:'s',contract_id:'c',project_id:'9007199254740999',customer_name:'张先生',stage:'SIGN_AFTER',amount_cents:200000,collected_cents:100000}];
 function harness(today='2026-11-17'){const dir=path.resolve('miniprogram/pages/admin/finance-desk'),http={currentPostId:()=>123,get:async()=>({entries:[]}),requestGuard:()=>()=>true,sessionGuard:()=>()=>true,post:async()=>({id:'new-record'})},auth={currentApiPost:()=>({roleCode:'finance',orgType:'store'})};let calls=[],opened=[];
  const wx={pageScrollTo(){},showToast(){},showModal(){}};
- function attach(name){const file=path.join(dir,name+'.js'),real=createRequire(file),mod={exports:{}};vm.runInNewContext(fs.readFileSync(file,'utf8'),{module:mod,require:n=>n.endsWith('/page-navigation')?{...real(n),open:url=>opened.push(url)}:n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/account')?{localDate:()=>today}:real(n),wx,console});return mod.exports;}
+ function attach(name){const file=path.join(dir,name+'.js'),real=createRequire(file),mod={exports:{}};vm.runInNewContext(fs.readFileSync(file,'utf8'),{module:mod,require:n=>n.endsWith('/page-navigation')?{...real(n),open:url=>opened.push(url)}:n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api-scope')?()=>http.routeScope||real(n)():n.endsWith('/account')?{localDate:()=>today}:real(n),wx,console});return mod.exports;}
  const api={revisions:async()=>[],idemKey:()=> 'sticky-key',registerPayment:async(body,key)=>{calls.push({body,key});return {paymentId:'p-new'}},uploadVoucher:async()=> 'voucher'};
  const page={data:{view:'book',title:'项目账本',flowTab:'ledger',journeyEnabled:true,bookScope:'project:9007199254740999',bookName:'张先生乡墅',bookFlowTab:'employee',workbenchBooks:books,financialStages:stages,collectionDeclarations:[],reimbursementRows:[{id:'reim',payable_id:'reim',project_id:'9007199254740999',payer_name:'业务甲',stage:'设计费报销',remaining:140000,eligible_cents:240000,reimbursed_cents:100000,pay_date:'2026-11-17'}],platformRegister:{payables:[],refundable:[],expenseRefundable:[]}},options:{view:'book',bookScope:'project:9007199254740999'},__financeFacts:facts,setData(patch){for(const[k,v]of Object.entries(patch)){let d=this.data;const bits=k.replace(/\[(\d+)\]/g,'.$1').split('.');for(const f of bits.slice(0,-1))d=d[f]||(d[f]={});d[bits.at(-1)]=v}},loadPlatformFinance(){},refresh(){},syncPlatformTasks(){},loadDesignFees(){},paySourceRow(){},openBookEntry(){}};
  attach('platform-actions')(page,api,PF);attach('workbench')(page,api);page.installWorkbenchActions();page.loadWorkbench=()=>{};attach('journey')(page,api);page.refreshJourney();return {page,calls,http,api,wx,auth,opened};}
@@ -1683,17 +1683,22 @@ test('progress dedup is by typed source ID, not amount, label or untyped ID',()=
 });
 
 test('a typed due-receivable route refuses an earlier plan version, while same-version and legacy links resolve the exact stage',()=>{
- const {page}=harness();
- const id='9007199254740999';
- page.__messageWorkbenchReady=true;page.data.financialStages=[{id,plan_version:3,amount_cents:40800000,collected_cents:0}];
- let target=null;
- page.collectJourneyStage=e=>{target=e.currentTarget.dataset.id;};
+ const {page,http,auth}=harness();
+ const id='9007199254740999',contract='9007199254740998';
+ http.routeScope=page.__financeIdentity=page.__ledgerRouteIdentity='finance-stage-test';
+ auth.currentApiPost=()=>({roleCode:'finance',orgType:'store',permissions:['franchise:fin:query','franchise:sale:collect']});
+ page.__messageWorkbenchReady=true;page.__homeStageLedgerState='ready';
  for(const candidate of [{homeStageVersion:'2'},{homeStageVersion:''},{homeStageVersion:'3'},{}]){
   page.options={homeStage:id,...candidate};
-  page.__homeStageOpened=false;target=null;
+  page.__homeStageOpened=false;
+  page.setData({view:'flows',flowTab:'receivables',wbForm:null,platformFinance:{status:'ready'},
+    financialStages:[{id,contract_id:contract,plan_version:3,amount_cents:40800000,collected_cents:0}]});
   page.refreshJourney();
-  if(candidate.homeStageVersion==='3'||!Object.hasOwn(candidate,'homeStageVersion'))assert.equal(target,id);
-  else{assert.equal(target,null);assert.match(page.data.workbenchError,/原单已变化/);}
+  if(candidate.homeStageVersion==='3'||!Object.hasOwn(candidate,'homeStageVersion')){
+   assert.equal(page.data.wbForm.stageId,id);assert.equal(page.data.wbForm.scope,'contract:'+contract);
+  }else{
+   assert.equal(page.data.wbForm,null);assert.match(page.data.homeStageNotice,/版本已变化|原单已变化/);
+  }
  }
 });
 
