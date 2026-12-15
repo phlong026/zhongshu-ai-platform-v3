@@ -246,6 +246,25 @@ class FinancePageHttpContractTest {
     }
 
     @Test
+    void designProgressKeepsTheOriginalQueryAndCanSelectAnExactSubmission() {
+        context.run(ctx -> {
+            var accounts = ctx.getBean(FinProjectAccountService.class);
+            when(accounts.designFeeProgress(FINANCE.orgId(),9L,null)).thenReturn(
+                    new FinProjectAccountService.DesignFeeProgress(9L,2,0,0,0,0,100000,2000));
+            when(accounts.designFeeProgress(FINANCE.orgId(),9L,1)).thenReturn(
+                    new FinProjectAccountService.DesignFeeProgress(9L,1,50000,100,0,0,0,0));
+            mvc(ctx).perform(get("/franchise/finance/design-fee-progress").param("commissionId","9"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.submissionVersion").value(2))
+                    .andExpect(jsonPath("$.data.fullNet").value(98000))
+                    .andExpect(jsonPath("$.data.tailReceived").value(0));
+            mvc(ctx).perform(get("/franchise/finance/design-fee-progress").param("commissionId","9")
+                            .param("submissionVersion","1"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.firstNet").value(49900))
+                    .andExpect(jsonPath("$.data.fullReceived").value(0));
+        });
+    }
+
+    @Test
     void legacyProjectAccountIncludesContractReceiptsFromUnifiedLedger() {
         context.run(ctx -> {
             var old=ctx.getBean(FinProjectAccountService.class);
