@@ -155,7 +155,7 @@ definition.onHide = definition.onUnload = function () {
 definition.guestHome = function () {
   this.__homeScope = '';
   this.__homeRequest = null;
-  PTPage.init(this);
+  PTPage.invalidate(this, true);
   this.setData({ ...emptyHome, canBusiness: false });
 };
 definition.filterRows=function(rows){const keyword=this.data.keyword||'';if(!keyword)return rows;return rows.filter(c=>((c.name||'')+(c.searchText||'')+(c.desc||'')).includes(keyword));};

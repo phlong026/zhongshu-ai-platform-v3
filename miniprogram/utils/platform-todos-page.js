@@ -31,6 +31,7 @@ function refresh(page, manual, list = todos.list) {
   const ctx = { loadGen: decision.loadGen, sessionGen: decision.sessionGen, postKey: decision.postKey };
   page.setData({ platformTodos: PT.loadingState(state, ctx) });
   return list(post).then(res => {
+    if (page.__ptLoadGen !== ctx.loadGen) return;
     const r = PT.applyResponse(page.data.platformTodos, res, ctx, current(page));
     if (r.changed) page.setData({ platformTodos: r.state });
   }).catch(err => {
@@ -44,14 +45,16 @@ function refresh(page, manual, list = todos.list) {
       }
       return;
     }
+    if (page.__ptLoadGen !== ctx.loadGen) return;
     const r = PT.applyFailure(page.data.platformTodos, err, ctx, current(page));
     if (r.changed) page.setData({ platformTodos: r.state });
   });
 }
 
-/** 离页时仅废弃当前页面旧请求的写入权。返回后用 refresh(page, true) 原位更新。 */
-function invalidate(page) {
+/** 仅废弃当前页的旧请求。离页原位保留；丢失身份时清场，不能像首次 init 一样重用代次。 */
+function invalidate(page, clear = false) {
   page.__ptLoadGen = (page.__ptLoadGen || 0) + 1;
+  if (clear) page.setData({ platformTodos: PT.initialState() });
 }
 
 function retry(page) {
@@ -66,7 +69,9 @@ function open(page, e) {
 
 function current(page) {
   const auth = require('../api/auth');
-  const post = http.token() ? auth.currentApiPost() : null;
+  let post;
+  try { post = http.token() ? auth.currentApiPost() : null; }
+  catch { return {}; } // 身份无法确认，不允许成功或失败响应落到当前视图。
   return { loadGen: page.__ptLoadGen || 0, sessionGen: http.sessionGeneration(), postKey: post ? PT.postKeyOf(post) : '' };
 }
 

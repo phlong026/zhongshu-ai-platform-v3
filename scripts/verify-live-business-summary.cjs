@@ -351,3 +351,28 @@ test('hidden business todos lose write permission; resume refreshes once without
   tasks[4].resolve(todos('新权限'));await flush();
   assert.equal(page.data.platformTodos.rows[0].title,'新权限');
 });
+
+for (const late of ['after recovery', 'during unreadable post', 'failure during unreadable post']) {
+  test('earlier todos cannot win after a transient post read failure: '+late,async()=>{
+    const tasks=[];
+    const {page,session,writes}=fixture('sales',1,'store',()=>{
+      const task=deferred();tasks.push(task);return task.promise;
+    });
+    const todos=title=>({items:[{key:'franchise:visit:9',title,actionable:true}],actionableCount:1,failedDomains:[]});
+    page.onLoad();page.onShow();await flush();
+    page.onHide();
+    session.unreadable=true;page.onShow();await flush();
+    assert.equal(page.data.platformTodos.rows.length,0);
+    const before=writes.length;
+    if(late.startsWith('failure'))tasks[0].reject({code:403});
+    else if(late!=='after recovery')tasks[0].resolve(todos('原待办'));
+    await flush();
+    assert.equal(writes.length,before);
+    session.unreadable=false;session.post.permissions=['new'];page.onShow();await flush();
+    assert.equal(tasks.length,2);
+    tasks[1].resolve(todos('新待办'));await flush();
+    if(late==='after recovery')tasks[0].resolve(todos('原待办'));
+    await flush();
+    assert.equal(page.data.platformTodos.rows[0].title,'新待办');
+  });
+}
