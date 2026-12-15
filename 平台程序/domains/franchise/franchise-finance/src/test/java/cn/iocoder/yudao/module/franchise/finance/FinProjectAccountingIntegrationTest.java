@@ -726,14 +726,14 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(accounting.get(finance, project)).containsEntry("state", "CURRENT");
         // Revisions of base salary, a different project, and payroll line order are not changes to this project.
         insertCommissionPayroll(3, "{\"baseSalaryCents\":\"61000\",\"commissions\":["
-                + otherLine.replace("2000","2500") + "," + targetLine + "]}");
+                + otherLine.replace("\"amountCents\":\"2000\"","\"amountCents\":\"2500\"") + "," + targetLine + "]}");
         var unrelatedRevision = accounting.get(finance, project);
         assertThat(unrelatedRevision).containsEntry("state", "CURRENT")
                 .containsEntry("sourceHash", confirmed.get("sourceHash"));
         @SuppressWarnings("unchecked") var currentLines = (List<Map<String,Object>>) unrelatedRevision.get("projectCommissionLines");
         assertThat(currentLines).singleElement().satisfies(line -> assertThat(line).containsEntry("version", 3));
 
-        insertCommissionPayroll(4, "{\"commissions\":[" + targetLine.replace("7000","8000") + "]}");
+        insertCommissionPayroll(4, "{\"commissions\":[" + targetLine.replace("\"amountCents\":\"7000\"","\"amountCents\":\"8000\"") + "]}");
         var revised = accounting.get(finance, project);
         assertThat(revised).containsEntry("state", "STALE")
                 .containsEntry("projectCommissionCents", "8000")
