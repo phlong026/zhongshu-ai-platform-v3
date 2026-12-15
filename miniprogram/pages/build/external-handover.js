@@ -104,11 +104,11 @@ async function preview(page, data, documentView) {
   const check = async () => {
     if (customerId) {
       const fresh = await http.get(customerBase(customerId));
-      return directFiles(fresh,projectId,customerId,version).originals.some(file => id(file.assetId) === assetId && file.stepCode === stepCode);
+      return directFiles(fresh,projectId,customerId,version).originals.find(file => id(file.assetId) === assetId && file.stepCode === stepCode);
     }
     const accepted = packet(await get(commissionId),projectId,commissionId,version);
-    if (stepCode) return businessFiles(accepted).some(file => file.stepCode === stepCode && id(file.assetId) === assetId);
-    return accepted.files.some(row => row.slot === slot && id(row.assetId) === assetId);
+    if (stepCode) return businessFiles(accepted).find(file => file.stepCode === stepCode && id(file.assetId) === assetId);
+    return accepted.files.find(row => row.slot === slot && id(row.assetId) === assetId);
   };
   const request = page.__externalPreview = {}, epoch = page.__accessEpoch || 0;
   const alive = () => page.__externalPreview === request && !page.__disposed && !page.__inactive && !page.__previewClosed
@@ -118,17 +118,17 @@ async function preview(page, data, documentView) {
       : stepCode ? base(commissionId) + '/versions/' + version + '/business-materials/' + encodeURIComponent(stepCode) + '/' + assetId + '/download-tickets'
       : base(commissionId) + '/versions/' + version + '/assets/' + slot + '/download-tickets';
     const ticket = await http.post(url); if (!alive()) return;
-    const file = await require('../../utils/b-asset-download').downloadTicketFile({ http, downloadUrl: ticket?.downloadUrl, alive, label: '工程移交资料' }); if (!alive()) return;
+    const file = await require('../../utils/b-asset-download').downloadTicketFile({ http, downloadUrl: ticket?.downloadUrl, alive, label: '工程移交资料', timeout: 120000 }); if (!alive()) return;
     const allowed = await check(); if (!alive()) return;
     if (!allowed) throw { code: 1099000002, msg: '移交资料权限已变化' };
-    const fail = () => {
+    const failed = message => {
       if (!alive()) return;
       require('./record/documents').warn('open-file', projectId);
-      if (documentView) return documentView.onFileError(Error('文件暂不能打开，请重试'));
-      page.fail('文件暂不能打开，请重试');
+      if (documentView) return documentView.onFileError(Error(message));
+      page.fail(message);
     };
-    if (/^image\//i.test(file.contentType)) wx.previewImage({ urls: [file.tempFilePath], fail });
-    else wx.openDocument({ filePath: file.tempFilePath, fileType: 'pdf', showMenu: true, fail });
+    require('../../utils/business-document').openFile(wx, { filePath: file.tempFilePath, title: allowed.title || data.name,
+      contentType: file.contentType, alive, failed });
   } catch (error) {
     if (!alive()) return;
     require('./record/documents').warn('download-ticket-file', projectId, error);
