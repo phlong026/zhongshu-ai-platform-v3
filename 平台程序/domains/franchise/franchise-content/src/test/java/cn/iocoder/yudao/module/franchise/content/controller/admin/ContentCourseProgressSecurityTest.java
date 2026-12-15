@@ -123,6 +123,9 @@ class ContentCourseProgressSecurityTest {
                             .content("{\"courseId\":\"course-1\",\"chapterIndex\":2}"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.code").value(403));
+            mvc.perform(get("/franchise/content/drafts").param("recent", "true"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(403));
             mvc.perform(get("/franchise/content/drafts"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.code").value(403));
@@ -130,6 +133,7 @@ class ContentCourseProgressSecurityTest {
 
         verify(drafts, never()).completeChapter(anyLong(), anyLong(), any(), anyInt());
         verify(drafts, never()).listWorks(anyLong(), anyLong());
+        verify(drafts, never()).recentWork(anyLong(), anyLong());
     }
 
     @Test
