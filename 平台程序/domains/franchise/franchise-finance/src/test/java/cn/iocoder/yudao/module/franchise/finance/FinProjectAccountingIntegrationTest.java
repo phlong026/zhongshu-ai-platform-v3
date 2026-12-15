@@ -28,7 +28,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Import({FinReconciliationService.class,FinFundMovementService.class,FinCashOverviewService.class,FinProjectLedgerService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
+@Import({FinPayrollService.class,FinReconciliationService.class,FinFundMovementService.class,FinCashOverviewService.class,FinProjectLedgerService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
     FinPaymentService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
     FinRefundThreeDirectionIntegrationTest.Config.class})
 class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
@@ -135,6 +135,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
     @Resource FinProjectAccountingService accounting;
     @Resource FinProjectLedgerService projectLedger;
     @Resource FinCashOverviewService cash;
+    @Resource FinPayrollService payroll;
     @Resource FinWorkbenchService workbench;
     @Resource FinFundMovementService funds;
     @Resource FinReconciliationService reconciliation;
@@ -594,6 +595,90 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 INSERT INTO fr_fin_payroll_record(id,company_id,user_id,job_family,month,version,rule_id,snapshot,note,author_user_id,author_post_id)
                 VALUES(?,?,?,'BUSINESS','2026-11',?,NULL,?::jsonb,'人工核算',?,?)
                 """, IdWorker.getId(), finance.orgId(), finance.userId(), version, snapshot, finance.userId(), finance.postId());
+    }
+
+    private long legacyWageWithCommission(int version) {
+        jdbc.update("UPDATE fr_sale_contract SET total_cents=600000 WHERE company_id=? AND id=?",finance.orgId(),contract);
+        insertCommissionPayroll(version,"""
+                {"userName":"历史员工","calculationMode":"MANUAL_ONLY","baseSalaryCents":"60000",
+                 "commissionCents":"10000","totalCents":"70000","commissions":[
+                   {"projectId":"%s","amountCents":"10000","basis":"原项目提成"}]}
+                """.formatted(project));
+        return jdbc.queryForObject("""
+                SELECT id FROM fr_fin_payroll_record WHERE company_id=? AND user_id=? AND job_family='BUSINESS'
+                  AND month='2026-11' AND version=?
+                """,Long.class,finance.orgId(),finance.userId(),version);
+    }
+
+    @Test void confirmedLegacyCommissionIsNotChargedAgainOnTheCompanyPayroll() {
+        var today=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        var month=java.time.YearMonth.from(today).toString();
+        long wage=legacyWageWithCommission(1);
+        payroll.registerPayment(finance,wage,"wage-a",new FinPayrollService.PayoutCommand(0L,30000,today,"工资账户",null,null));
+        var confirmed=accounting.confirm(finance,project,"commission-v1",command(accounting.get(finance,project)));
+        var boss=fixture.post(finance.orgId(),"boss",null);directory(boss);actor(boss);
+        // 部分发放未指明其中提成占比，不能仅凭金额推测。
+        assertThat((Map<String,Object>)cash.overview(boss,month).get("managementProfit"))
+            .containsEntry("incompleteCount",1L).containsEntry("profitCents",null);
+        actor(finance);
+        payroll.registerPayment(finance,wage,"wage-b",new FinPayrollService.PayoutCommand(1L,40000,today,"工资账户",null,null));
+        accounting.confirm(finance,project,"commission-v2",command(accounting.get(finance,project)));
+        actor(boss);
+        var report=cash.overview(boss,month);
+        assertThat((Map<String,Object>)report.get("managementProfit"))
+            .containsEntry("confirmedContributionCents","590000").containsEntry("companyExpenseCents","60000")
+            .containsEntry("payrollCommissionOverlapCents","10000").containsEntry("profitCents","530000")
+            .containsEntry("incompleteCount",0L);
+        assertThat((Map<String,Object>)report.get("month")).containsEntry("netPaymentsCents","70000");
+        assertThat(((Map<?,?>)confirmed.get("snapshot")).get("projectCommissionCents")).isEqualTo("10000");
+        assertThat(jdbc.queryForObject("SELECT sum(total_cents) FROM fr_fin_payable WHERE payroll_record_id=?",Long.class,wage))
+            .isEqualTo(70000L);
+    }
+
+    @Test void priorPayrollOnlyOffsetsCommissionWhenTheProjectIsConfirmed() {
+        var month=java.time.YearMonth.now(BusinessDateGuard.BUSINESS_ZONE);
+        long wage=legacyWageWithCommission(1);
+        payroll.registerPayment(finance,wage,"prior-wage",new FinPayrollService.PayoutCommand(
+            0L,70000,month.atDay(1).minusDays(1),"工资账户",null,null));
+        accounting.confirm(finance,project,"later-project",command(accounting.get(finance,project)));
+        var boss=fixture.post(finance.orgId(),"boss",null);directory(boss);actor(boss);
+        assertThat((Map<String,Object>)cash.overview(boss,month.minusMonths(1).toString()).get("managementProfit"))
+            .containsEntry("profitCents","-70000").containsEntry("payrollCommissionOverlapCents","0");
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+            .containsEntry("profitCents","600000").containsEntry("payrollCommissionOverlapCents","10000");
+    }
+
+    @Test void identicalAmountsDoNotIdentifyAnUnlinkedOrRevisedPayrollOriginal() {
+        var today=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        var month=java.time.YearMonth.from(today).toString();
+        long wage=legacyWageWithCommission(1);
+        accounting.confirm(finance,project,"first",command(accounting.get(finance,project)));
+        workbench.register(finance,"ordinary-cost",new FinWorkbenchService.EntryCommand(
+            "company","expense","办公支出","办公费",70000,today,"历史员工","公司账户",null,null));
+        var boss=fixture.post(finance.orgId(),"boss",null);directory(boss);actor(boss);
+        assertThat((Map<String,Object>)cash.overview(boss,month).get("managementProfit"))
+            .containsEntry("profitCents","520000").containsEntry("payrollCommissionOverlapCents","0");
+        actor(finance);
+        long revised=legacyWageWithCommission(2);
+        assertThat(revised).isNotEqualTo(wage);
+        payroll.registerPayment(finance,revised,"other-version",new FinPayrollService.PayoutCommand(
+            0L,70000,today,"工资账户",null,null));
+        actor(boss);
+        assertThat((Map<String,Object>)cash.overview(boss,month).get("managementProfit"))
+            .containsEntry("incompleteCount",1L).containsEntry("companyExpenseCents",null).containsEntry("profitCents",null);
+    }
+
+    @Test void unlinkedHistoricalWageWithConfirmedCommissionNeedsReviewNotAnAmountBasedDeduction() {
+        var today=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        legacyWageWithCommission(1);
+        accounting.confirm(finance,project,"known-project",command(accounting.get(finance,project)));
+        workbench.register(finance,"no-wage-reference",new FinWorkbenchService.EntryCommand(
+            "company","expense","旧工资","绩效薪酬",70000,today,"历史员工","工资账户",null,null));
+        var boss=fixture.post(finance.orgId(),"owner",null);directory(boss);actor(boss);
+        var report=cash.overview(boss,java.time.YearMonth.from(today).toString());
+        assertThat((Map<String,Object>)report.get("managementProfit"))
+            .containsEntry("incompleteCount",1L).containsEntry("profitCents",null);
+        assertThat((Map<String,Object>)report.get("month")).containsEntry("netPaymentsCents","70000");
     }
 
     @Test void latestProjectCommissionChangesContributionProfitAndInvalidatesConfirmation() {
@@ -1252,6 +1337,142 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         currentPost.use(forged);
         assertThatThrownBy(()->accounting.confirm(forged,project,"forged-finance",cmd)).hasMessageContaining("当前岗位");
     }
+
+    @Test void refundVoidRejectsEvenOneCentOverTheCurrentInstallmentAndLeavesOriginalIntact() {
+        long stage = refundStage("STAGE_17", 10_000);
+        long receipt = stageReceipt(stage, 10_000);
+        long refund = stageRefund(receipt, 2_000);
+        stageReceipt(stage, 1); // the installment has already been partly refilled
+        var before = jdbc.queryForMap("SELECT * FROM fr_fin_refund WHERE id=?", refund);
+        var lead = fixture.post(finance.orgId(), "finance-lead", null);
+        directory(lead);
+        actor(lead);
+        assertThatThrownBy(() -> refunds.void_(lead, refund, "核对后作废"))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class)
+                .hasMessageContaining("请财务核对原单");
+        assertThat(jdbc.queryForMap("SELECT * FROM fr_fin_refund WHERE id=?", refund)).isEqualTo(before);
+        assertThat(stageNet(stage)).isEqualTo(8_001);
+    }
+
+    @Test void refundVoidAtExactLimitUsesOnlyItsOwnStageAndEffectiveRefundsAndIsIdempotent() {
+        long stage = refundStage("SIGN_AFTER", 10_000);
+        long original = stageReceipt(stage, 10_000);
+        long refund = stageRefund(original, 2_000);
+        stageRefund(original, 1_000);
+        stageReceipt(stage, 1_000);
+        stageReceipt(refundStage("CAP_DONE", 90_000), 90_000);
+        var lead = fixture.post(finance.orgId(), "finance-lead", null);
+        directory(lead);
+        actor(lead);
+        refunds.void_(lead, refund, "误退更正");
+        refunds.void_(lead, refund, "重复点击");
+        assertThat(stageNet(stage)).isEqualTo(10_000);
+        assertThat(jdbc.queryForMap("SELECT status,void_reason FROM fr_fin_refund WHERE id=?", refund))
+                .containsEntry("status", "已作废").containsEntry("void_reason", "误退更正");
+    }
+
+    @Test void simultaneousVoidsOnDifferentReceiptsCannotSpendTheSameStageCapacityTwice() throws Exception {
+        long stage = refundStage("STAGE_8", 10_000);
+        long a = stageRefund(stageReceipt(stage, 8_000), 2_000);
+        long b = stageRefund(stageReceipt(stage, 4_000), 2_000);
+        assertThat(stageNet(stage)).isEqualTo(8_000);
+        var lead = fixture.post(finance.orgId(), "finance-lead", null);
+        directory(lead);
+        var pool = Executors.newFixedThreadPool(2);
+        var start = new CyclicBarrier(2);
+        try {
+            List<Future<Boolean>> results = new ArrayList<>();
+            for (long refund : List.of(a, b)) {
+                results.add(pool.submit(() -> {
+                    actor(lead);
+                    try {
+                        start.await(10, TimeUnit.SECONDS);
+                        refunds.void_(lead, refund, "并发更正");
+                        return true;
+                    } catch (cn.iocoder.yudao.framework.common.exception.ServiceException error) {
+                        assertThat(error.getMessage()).contains("请财务核对原单");
+                        return false;
+                    } finally {
+                        currentPost.clear();
+                        clearActor();
+                    }
+                }));
+            }
+            assertThat(List.of(results.get(0).get(20, TimeUnit.SECONDS), results.get(1).get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+            assertThat(stageNet(stage)).isEqualTo(10_000);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test void refundVoidWaitsForCollectionAndChecksTheNewBalanceAfterTheContractLock() throws Exception {
+        long stage = refundStage("SIGN_AFTER", 10_000);
+        long refund = stageRefund(stageReceipt(stage, 10_000), 2_000);
+        var lead = fixture.post(finance.orgId(), "finance-lead", null);
+        directory(lead);
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            var pending = new TransactionTemplate(transactions).execute(tx -> {
+                int holder = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                jdbc.queryForObject("SELECT id FROM fr_sale_contract WHERE id=? FOR UPDATE", Long.class, contract);
+                var request = pool.submit(() -> {
+                    actor(lead);
+                    try {
+                        assertThatThrownBy(() -> refunds.void_(lead, refund, "与补收同时办理"))
+                                .hasMessageContaining("请财务核对原单");
+                    } finally {
+                        currentPost.clear();
+                        clearActor();
+                    }
+                });
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+                while (!Boolean.TRUE.equals(jdbc.queryForObject(
+                        "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND ?=ANY(pg_blocking_pids(pid)))",
+                        Boolean.class, holder))) {
+                    if (request.isDone() || System.nanoTime() > deadline) throw new AssertionError("作废未等待同一合同锁");
+                    java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+                }
+                jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE id=? FOR UPDATE", Long.class, stage);
+                stageReceipt(stage, 2_000);
+                return request;
+            });
+            pending.get(10, TimeUnit.SECONDS);
+            assertThat(stageNet(stage)).isEqualTo(10_000);
+            assertThat(jdbc.queryForObject("SELECT status FROM fr_fin_refund WHERE id=?", String.class, refund)).isEqualTo("已核实");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private long refundStage(String code, long limit) {
+        long stage = IdWorker.getId();
+        jdbc.update("INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,stage,amount_cents,status) VALUES(?,?,?,?,?,'OPEN')",
+                stage, finance.orgId(), contract, code, limit);
+        return stage;
+    }
+
+    private long stageReceipt(long stage, long amount) {
+        long receipt = workbench.register(finance, "stage-cash-" + IdWorker.getId(),
+                entry("project:" + project, "receipt", amount, "COMPANY"));
+        jdbc.update("UPDATE fr_fin_receipt SET source_type='business',source_ref=? WHERE id=?",
+                "sale-allocation:" + contract + ":" + stage + ":" + receipt, receipt);
+        jdbc.update("INSERT INTO fr_sale_stage_receipt(id,company_id,contract_id,stage_id,receipt_id,amount_cents) VALUES(?,?,?,?,?,?)",
+                IdWorker.getId(), finance.orgId(), contract, stage, receipt, amount);
+        return receipt;
+    }
+
+    private long stageRefund(long receipt, long amount) {
+        return refunds.register(finance, "stage-refund-" + IdWorker.getId(),
+                new FinRefundService.RegisterCommand(receipt, amount, "部分退款", LocalDate.now(), null, null, null));
+    }
+
+    private long stageNet(long stage) {
+        return jdbc.queryForObject("SELECT collected FROM ("
+                + cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.STAGE_NET
+                + ") t WHERE company_id=? AND stage_id=?", Long.class, finance.orgId(), stage);
+    }
+
     private void directory(PostSnapshot post) {
         jdbc.update("INSERT INTO system_dept(id,name,tenant_id,status,deleted) VALUES(?,'核算测试公司',?,0,0) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,status=0,deleted=0",post.orgId(),TENANT);
         jdbc.update("INSERT INTO system_users(id,tenant_id,username,nickname,password,mobile,status,deleted) VALUES(?, ?, ?, '核算测试用户', 'unused', NULL, 0, 0) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,status=0,deleted=0",post.userId(),TENANT,"accounting-"+post.userId());
