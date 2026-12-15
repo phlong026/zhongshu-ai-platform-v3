@@ -99,6 +99,20 @@ class EngGuardTest {
     }
 
     @Test
+    void pendingReshipIsAShortageNotAQualityFailureEvenOnHistoricalCorrectedRows() {
+        var empty = receipt(null, null, null).setKind(FrEngSupplyReceiptDO.KIND_RESHIP)
+                .setExpectedQuantity(new BigDecimal("3"));
+        var partial = EngGuard.materialGap(BigDecimal.TEN, List.of(receipt("OK", null, "9"), empty));
+        assertThat(partial.shortfall()).isEqualByComparingTo("1");
+        assertThat(partial.qualityPending()).isFalse();
+        assertThat(partial.blocked()).isTrue();
+        var full = receipt("OK", null, "10");
+        assertThat(EngGuard.materialGap(BigDecimal.TEN, List.of(full, empty)).blocked()).isFalse();
+        var rejected = receipt("REJECTED", null, "1").setKind(FrEngSupplyReceiptDO.KIND_RESHIP);
+        assertThat(EngGuard.materialGap(BigDecimal.TEN, List.of(full, empty, rejected)).blocked()).isTrue();
+    }
+
+    @Test
     void materialReadyRequiresSufficientGoodReceiptsAndNoUnresolved() {
         // 足量合格 → 齐全
         assertThat(EngGuard.materialReady(List.of(fact(1, 10, false, List.of(receipt("OK", null, "10")))), null))

@@ -77,8 +77,24 @@ public class FinReceiptService {
         }
     }
 
+    static boolean isEmployeeRecovery(String sourceRef) {
+        return sourceRef != null && sourceRef.startsWith("employee-recovery:");
+    }
+
     @Transactional
     public long register(PostSnapshot post, String idempotencyKey, RegisterCommand cmd) {
+        if (isEmployeeRecovery(cmd.sourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
+        return registerReceipt(post,idempotencyKey,cmd);
+    }
+
+    // Only the workbench's locked and amount-checked employee settlement uses this path.
+    @Transactional
+    long registerEmployeeRecovery(PostSnapshot post, String idempotencyKey, RegisterCommand cmd) {
+        if (!"manual".equals(cmd.sourceType()) || !isEmployeeRecovery(cmd.sourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
+        return registerReceipt(post,idempotencyKey,cmd);
+    }
+
+    private long registerReceipt(PostSnapshot post, String idempotencyKey, RegisterCommand cmd) {
         idempotencyKey = commands.requireIdempotencyKey(idempotencyKey);
         designLocks.command(post,idempotencyKey);
         var replayed = commands.replayed(post, idempotencyKey, cmd);
@@ -222,7 +238,7 @@ public class FinReceiptService {
         if (receipt.getCompanyId() != post.orgId()) {
             throw exception(ORG_MISMATCH);
         }
-        if (FinFundMovementService.isMovementSource(receipt.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
+        if (FinFundMovementService.isMovementSource(receipt.getSourceRef()) || isEmployeeRecovery(receipt.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
         if (baseRevisionVersion == null || !baseRevisionVersion.equals(receipt.getRevisionVersion())) { // Integer 引用比较越界即恒真（同评审基线 #12 类）
             throw exception(RECEIPT_REVISION_STALE);
         }

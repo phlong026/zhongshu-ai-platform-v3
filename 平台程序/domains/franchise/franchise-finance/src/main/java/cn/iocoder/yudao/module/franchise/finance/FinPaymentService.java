@@ -281,29 +281,22 @@ public class FinPaymentService {
         if(transactionNo!=null && transactionNumbers.find(post.orgId(),transactionNo)!=null) {
             throw exception(TXN_NO_OCCUPIED);
         }
-        // R2 P1-4：paid 有效账口径=Σ(amount-pending_link_cents)——PENDING_LINK 超额部分不计入
-        // 有效余额（不冲减其他应付；reconcile 转正后计入）
-        long paid = paymentMapper.selectActiveByPayable(cmd.payableId()).stream()
-                .mapToLong(p -> amount(p) - (p.getPendingLinkCents() == null ? 0 : p.getPendingLinkCents())).sum();
-        // M10-T05/R1 P1-4：超余额部分转「已核待关联现金」独立异常留痕（不拒绝——真实资金留痕优先，
-        // 不绕有效账上限：有效账只计额度内部分；reconcile 后可转正）
-        long expenseRefunded=paymentMapper.selectActiveByPayable(cmd.payableId()).stream()
-            .mapToLong(p->Math.max(0,refundMapper.selectActiveByPayment(p.getId()).stream().mapToLong(r->r.getAmountCents()).sum()-(p.getPendingLinkCents()==null?0:p.getPendingLinkCents()))).sum();
-        long effectiveTotal=payable.getTotalCents();
+        long overCents;
         if("reimbursement".equals(payable.getSourceType())) {
-            // 原垫付行锁串行化报销与退款；公司报销不再结算平台费用。
-            long originId=Long.parseLong(payable.getSourceRef());
-            var origin=paymentMapper.lockById(originId);
+            // 原垫付行锁串行化报销与退款；报销与归还校验共用同一净余额。
+            var origin=paymentMapper.lockById(Long.parseLong(payable.getSourceRef()));
             if(origin==null || !"已核实".equals(origin.getStatus()) || origin.getCompanyId()!=post.orgId()) throw exception(PAYABLE_NOT_FOUND);
-            effectiveTotal=origin.getAmountCents()-refundMapper.selectActiveByPayment(originId).stream().filter(r->"EMPLOYEE".equals(r.getFundingType())).mapToLong(r->r.getAmountCents()).sum();
-            long recovered=jdbc.queryForObject("SELECT COALESCE(sum(amount_cents),0) FROM fr_fin_receipt WHERE company_id=? AND source_ref=? AND status='已登记'",Long.class,post.orgId(),"employee-recovery:"+payable.getId());
-            paid-=recovered;
-            if(cmd.amountCents()>effectiveTotal-paid+expenseRefunded) throw exception(PAYMENT_EXCEED_PAYABLE);
-        }
-        long overCents = Math.max(0, paid-expenseRefunded + cmd.amountCents() - effectiveTotal);
-        if("design".equals(payable.getSourceType())) {
+            if(cmd.amountCents()>FinWorkbenchService.employeeBalance(jdbc,post.orgId(),payable.getId())) throw exception(PAYMENT_EXCEED_PAYABLE);
+            overCents=0;
+        } else {
+            // 待关联部分不抵应付；退款先冲未关联额，普通付款超余额部分仍按原规则留痕。
+            var active=paymentMapper.selectActiveByPayable(cmd.payableId());
+            long paid=active.stream().mapToLong(p -> amount(p) - (p.getPendingLinkCents()==null?0:p.getPendingLinkCents())).sum();
+            long expenseRefunded=active.stream().mapToLong(p->Math.max(0,
+                refundMapper.selectActiveByPayment(p.getId()).stream().mapToLong(r->r.getAmountCents()).sum()
+                -(p.getPendingLinkCents()==null?0:p.getPendingLinkCents()))).sum();
             overCents=Math.max(0,paid-expenseRefunded+cmd.amountCents()-payable.getTotalCents());
-            if(cmd.amountCents()<=0 || overCents>0) throw exception(PAYMENT_EXCEED_PAYABLE);
+            if("design".equals(payable.getSourceType()) && overCents>0) throw exception(PAYMENT_EXCEED_PAYABLE);
         }
         overCents=Math.min(cmd.amountCents(),overCents);
         long linkedCents = cmd.amountCents() - overCents;
@@ -377,6 +370,12 @@ public class FinPaymentService {
         }
         if ("已作废".equals(payment.getStatus())) {
             return; // 幂等
+        }
+        // 一笔实付拆分后只有首行持有银行流水号，所有分摊行都必须按批次关系保护。
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM fr_fin_purchase_allocation WHERE company_id=? AND payment_id=?)
+                """, Boolean.class, post.orgId(), paymentId))) {
+            throw exception(PURCHASE_BATCH_PAYMENT_NOT_VOIDABLE);
         }
         if("EMPLOYEE".equals(payment.getFundingType()) && Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM fr_fin_payable q JOIN fr_fin_payment m ON m.payable_id=q.id WHERE q.company_id=? AND q.source_type='reimbursement' AND q.source_ref=? AND m.status='已核实')",Boolean.class,post.orgId(),String.valueOf(paymentId)))) throw exception(PAYMENT_HAS_ACTIVE_REFUND);
         if (!refundMapper.selectActiveByPayment(paymentId).isEmpty()) {
