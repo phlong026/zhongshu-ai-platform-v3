@@ -132,12 +132,7 @@ class CommissionIntegrationTest extends CommissionPgIntegrationTest {
 
     @Test void legacySubmittedPacketCanReturnResubmitAndReceiveExactlyOneOriginalProject() {
         long customer=customerWithBudget(),id=historical(customer,submit(TOTAL,FIRST),"DISPATCHED");
-        // Receiving a main project requires the customer's signed construction contract.
-        long contract=cn.hutool.core.util.IdUtil.getSnowflakeNextId();
-        jdbc.update("""
-            INSERT INTO fr_sale_contract(id,company_id,customer_id,total_cents,first_cents,signed_date,status,revision,author_user_id,create_time,update_time)
-            VALUES(?,?,?,68000000,40800000,CURRENT_DATE,'SIGNED',1,?,now(),now())
-            """,contract,store.orgId(),customer,sales.userId());
+        long contract=LegacyCommissionFixtures.signedContract(jdbc,sales,customer);
         LegacyCommissionFixtures.dispatch(jdbc,id,1,"历史图纸V1",101,102,103);
         var packet=packet(engineer.userId());
         as(sales,()->handovers.submit(sales,id,packet,commandKey()));
@@ -167,7 +162,8 @@ class CommissionIntegrationTest extends CommissionPgIntegrationTest {
     }
 
     @Test void unsettledHistoricalPacketCanStillBeReturnedButCannotCreateAProject() {
-        long id=historical(customerWithBudget(),submit(TOTAL,FIRST),"DISPATCHED");
+        long customer=customerWithBudget(),id=historical(customer,submit(TOTAL,FIRST),"DISPATCHED");
+        LegacyCommissionFixtures.signedContract(jdbc,sales,customer);
         LegacyCommissionFixtures.dispatch(jdbc,id,1,"历史图纸V1",101,102,103);
         as(sales,()->handovers.submit(sales,id,packet(engineer.userId()),commandKey()));
         jdbc.update("INSERT INTO fr_commission_simulated_order(commission_id,submission_version,company_id,design_org_id,order_number,amount_cents,status,channel,paid_by_user_id,paid_at) VALUES(?,1,?,?,?,68000000,'PAID','WECHAT',?,now())",
