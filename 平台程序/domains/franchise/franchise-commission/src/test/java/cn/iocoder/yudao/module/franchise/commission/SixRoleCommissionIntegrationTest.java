@@ -241,6 +241,7 @@ class SixRoleCommissionIntegrationTest extends FranchisePgIntegrationTest {
         assertError(()->as(sales,()->grants.requireReadable(sales,id,999,CommissionDeliverableAccessPort.Slot.RESULT)),COMMISSION_FORBIDDEN);
         assertError(()->as(engineer,()->grants.requireReadable(engineer,id,1,CommissionDeliverableAccessPort.Slot.RESULT)),COMMISSION_FORBIDDEN);
         assertError(()->as(sales,()->handovers.submit(sales,id,new HandoverService.PacketCommand(2,null,null,null,null,null,java.time.LocalDate.now(),"交底",sales.userId(),true,104L),key())),HANDOVER_TARGET_INVALID);
+        LegacyCommissionFixtures.signedContract(jdbc,sales,customer);
         var packet=as(sales,()->handovers.submit(sales,id,new HandoverService.PacketCommand(2,null,null,null,null,null,java.time.LocalDate.now(),"交底",engineer.userId(),true,104L),key()));
         assertThat(packet.handovers().get(0).getDrawingFile()).contains("202").doesNotContain("http");
         assertThat(as(engineer,()->grants.requireReadable(engineer,id,2,CommissionDeliverableAccessPort.Slot.CONFIRMATION)).assetId()).isEqualTo(104);
@@ -346,6 +347,7 @@ class SixRoleCommissionIntegrationTest extends FranchisePgIntegrationTest {
         as(finance,()->{commissions.prepareHistoricalSettlement(finance,id,review,key());return null;});
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE source_type='design' AND source_ref=?",Long.class,ref)).isEqualTo(1L);
         assertThat(as(sales,()->grants.requireReadable(sales,id,1,CommissionDeliverableAccessPort.Slot.RESULT)).assetId()).isEqualTo(101L);
+        LegacyCommissionFixtures.signedContract(jdbc,sales,customer);
         assertThat(as(sales,()->handovers.submit(sales,id,packet,key())).commission().getStatus()).isEqualTo("HANDOVER_SUBMITTED");
         assertThat(as(engineer,()->commissions.get(engineer,id)).allowedActions()).containsExactly("packet-return","packet-receive");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_commission_dispatch_manifest WHERE commission_id=?",Long.class,id)).isEqualTo(1L);

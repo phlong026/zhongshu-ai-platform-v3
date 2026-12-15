@@ -29,7 +29,7 @@
 | `GET /franchise/store-map` | V2 地图快照及旧 `stores` 兼容数据 |
 | `GET /franchise/store-map/regions` | 完整地区目录；可选 `parentCode` 返回直接子级 |
 | `GET /platform/org/franchise-directory` | 管理列表；`keyword`、`brandId`、`matchStatus`、`pageNo`、`pageSize` |
-| `GET /platform/org/franchise-directory/candidates` | 未开户候选；可选 `keyword`，返回记录仍需检查匹配状态 |
+| `GET /platform/org/franchise-directory/candidates` | 有效加盟商档案；可选 `keyword`，已开户记录用于查重，仍需检查绑定和匹配状态 |
 | `GET /platform/org/franchise-directory/regions` | 管理端地区目录，不要求选择小程序当前岗位 |
 | `POST /platform/org/franchise-directory/import/precheck` | multipart `file`；只预检，不写库 |
 | `POST /platform/org/franchise-directory/import` | multipart `file`；重新解析校验，逐行事务提交 |
@@ -39,7 +39,7 @@
 
 地图返回 `schemaVersion: 2`、`scope`、当前品牌、`brands`、`records`、`points`。地图中的所有 ID 均为字符串。`records` 包含 `recordType`、`originalRegionText`、`matchStatus`、`regionCodes`、省市代码及 `linkedOrgId`；`points` 通过 `recordId` 关联记录，包含县代码、经纬度和固定的 `locationPrecision: 'district'`。兼容 `stores` 只包含 `FRANCHISE`，每条最多取一个县中心，不把覆盖资料伪装成门店。
 
-手工登记/修订字段为 `name`、`brand`、`recordType`、`originalRegionText`、`regionCodes`、可选 `provinceCode`、`cityCode`，修订另带 `expectedVersion`。从名录开户提交 `recordId`、`expectedVersion`、`adminName`、`adminMobile`，可带 `areaPinyin`、`ownerPinyin`、`remark`、`districtCode`；多县记录必须明确本次主区县。服务器重验版本、县归属和未绑定状态，不能仅依赖前端已选择的资料。
+手工登记/修订字段为 `name`、`brand`、`recordType`、`originalRegionText`、`regionCodes`、可选 `provinceCode`、`cityCode`，修订另带 `expectedVersion`。从名录开户提交 `recordId`、`expectedVersion`、`adminName`、`adminMobile`，可带 `areaPinyin`、`ownerPinyin`、`remark`、`districtCode`；多县记录必须明确本次主区县。服务器锁定有效档案后重验版本、`FRANCHISE` 类型、`RESOLVED` 状态、县归属和未绑定状态，不能仅依赖前端已选择的资料。
 
 ## 表格导入与幂等
 
@@ -53,7 +53,9 @@
 
 名录导入不自动创建组织、用户或登录账号。原手工开户流程继续可用，通过账号触发器生成 `account:` 来源的加盟商投影；它不会按相似品牌名称或地区文字自动吞并已有覆盖资料。
 
-从名录真实开户时，选中资料变为 `FRANCHISE` 并使用开户组织名称，同时保留来源编号、指纹、原始地区文字和多县关系。开户、临时自动投影删除及原记录绑定属于同一事务。导入/手工来源的覆盖范围由名录管理：普通组织档案的名称、品牌、主区县或省市文字变化不会重建这些覆盖关系，只有受控名录修订明确替换。自动 `account:` 投影则跟随原手工开户资料的地区和原文变化。
+供应商或品牌区域资料一律按 `COVERAGE` 管理。即使已经精确定位到区县，也不是可开户的加盟商。若总部另行核实为真实加盟商，应先通过名录维护确认档案类型和真实名称，保存后再按最新版本开户。不要用历史地图 SQL 批量建档，也不要按地区名称自动合并、删除或改写历史记录。
+
+从名录开户仅绑定原有 `FRANCHISE` 档案，保留原名称、来源编号、指纹、原始地区文字和多县关系。开户、临时自动投影删除及原记录绑定属于同一事务。导入/手工来源的覆盖范围由名录管理：普通组织档案的名称、品牌、主区县或省市文字变化不会重建这些覆盖关系，只有受控名录修订明确替换。自动 `account:` 投影则跟随原手工开户资料的地区和原文变化。
 
 受控修改已开户多县记录时，沿用目标范围内有效的原主区县；目标只有一县时取唯一县。目标多县没有有效主区县时返回明确错误，不擅自取第一个。管理 UI 本轮不开放已绑定记录的覆盖编辑，日常账号资料仍从组织目录维护。
 
