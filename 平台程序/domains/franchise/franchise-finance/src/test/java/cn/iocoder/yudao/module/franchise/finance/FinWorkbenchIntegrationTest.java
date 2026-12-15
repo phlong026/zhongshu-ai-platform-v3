@@ -1,4 +1,8 @@
 package cn.iocoder.yudao.module.franchise.finance;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.module.franchise.finance.todo.WorkbenchTodoProvider;
+import cn.iocoder.yudao.module.platform.workflow.TodoItem;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
@@ -66,6 +70,119 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   // BE-T13：fr_fin_* 注册 OrgScope 后，mapper 走的服务调用（payments/refunds）需挂当前工作身份；
   // 离职交接用例内部会按岗位切换覆盖此默认值。
   currentPost.use(post);
+ }
+
+ @Nested class FirstReceiptTodos {
+  static final long TENANT=61;
+  final long contract=IdWorker.getId(),first=IdWorker.getId(),second=IdWorker.getId();
+  final String path="/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage="+first;
+
+  @BeforeEach void signedPlan(){
+   TenantContextHolder.setTenantId(TENANT);
+   jdbc.update("INSERT INTO system_dept(id,name,tenant_id) VALUES(?,'移交测试门店',?) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id",post.orgId(),TENANT);
+   jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS customer_id bigint");
+   jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD COLUMN IF NOT EXISTS customer_id bigint, ADD COLUMN IF NOT EXISTS sequence int, ADD COLUMN IF NOT EXISTS due_date date");
+   jdbc.execute("ALTER TABLE fr_commission ADD COLUMN IF NOT EXISTS handover_version int, ADD COLUMN IF NOT EXISTS status text");
+   jdbc.execute("CREATE TABLE IF NOT EXISTS fr_customer_engineering_handover(tenant_id bigint,company_id bigint,customer_id bigint,status text,frozen jsonb,project_id bigint,created_at timestamptz default now())");
+   jdbc.execute("CREATE TABLE IF NOT EXISTS fr_commission_handover(company_id bigint,commission_id bigint,version int,status text,source_mode text default 'EXTERNAL',payment_plan_snapshot jsonb,create_time timestamptz default now())");
+   jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_collection_declaration(company_id bigint,stage_id bigint,status text)");
+   jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status) VALUES(?,?,?,'SIGNED')",contract,post.orgId(),bookCustomer);
+   jdbc.update("""
+       INSERT INTO fr_sale_payment_stage(id,company_id,customer_id,contract_id,stage,sequence,amount_cents,status,due_date)
+       VALUES(?,?,?,?,'STAGE_2',2,45500000,'PENDING',CURRENT_DATE),(?,?,?,?,'STAGE_1',1,19500000,'OPEN',CURRENT_DATE+30)
+       """,second,post.orgId(),bookCustomer,contract,first,post.orgId(),bookCustomer,contract);
+  }
+  @AfterEach void clearTenant(){TenantContextHolder.clear();}
+  private List<TodoItem> todos(PostSnapshot actor){
+   return new WorkbenchTodoProvider(workbench,jdbc).list(actor).stream()
+       .filter(row->row.key().startsWith("fr-fin-workbench:receivable:")).toList();
+  }
+  private void submit(){
+   jdbc.update("""
+       INSERT INTO fr_customer_engineering_handover(tenant_id,company_id,customer_id,status,frozen)
+       VALUES(?,?,?,'PENDING',jsonb_build_object('paymentPlan',jsonb_build_object('contractId',?::text)))
+       """,TENANT,post.orgId(),bookCustomer,contract);
+  }
+  @Test void directSubmissionOpensContractThenAcceptedProjectWithoutWaitingForDueDate(){
+   assertThat(todos(post)).isEmpty();
+   submit();
+   var submitted=jdbc.queryForObject("SELECT created_at FROM fr_customer_engineering_handover WHERE company_id=?",java.time.OffsetDateTime.class,post.orgId());
+   assertThat(todos(post)).containsExactly(new TodoItem("fr-fin-workbench","fr-fin-workbench:receivable:"+first,
+       "前期账客户 · 首笔收款待确认","待确认收款",19500000L,true,null,path,submitted));
+   jdbc.update("UPDATE fr_customer_engineering_handover SET status='RETURNED' WHERE company_id=?",post.orgId());
+   assertThat(todos(post)).isEmpty();
+   submit();
+   long project=sourceProject(bookCustomer,null,contract);
+   jdbc.update("UPDATE fr_eng_project SET status='PENDING_START' WHERE id=?",project);
+   jdbc.update("UPDATE fr_customer_engineering_handover SET status='ACCEPTED',project_id=? WHERE company_id=? AND status='PENDING'",project,post.orgId());
+   assertThat(todos(post)).extracting(TodoItem::appPath).containsExactly(path+"&projectId="+project);
+   assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_receipt WHERE company_id=?",Long.class,post.orgId())).isZero();
+   sourceProject(bookCustomer,null,contract);
+   assertThat(todos(post)).isEmpty();
+  }
+  @Test void onlyActiveHandoverForThisContractAndStoreFinanceIsVisible(){
+   submit();
+   assertThat(todos(fixture.post(post.orgId(),"finance-lead",null))).hasSize(1);
+   assertThat(todos(fixture.post(post.orgId(),"boss",null))).isEmpty();
+   assertThat(todos(fixture.post(fixture.store().orgId(),FINANCE,null))).isEmpty();
+   TenantContextHolder.setTenantId(TENANT+1);
+   assertThat(todos(post)).isEmpty();
+   TenantContextHolder.setTenantId(TENANT);
+   jdbc.update("UPDATE fr_customer_engineering_handover SET frozen='{}' WHERE company_id=?",post.orgId());
+   assertThat(todos(post)).isEmpty();
+   jdbc.update("UPDATE fr_customer_engineering_handover SET status='RETURNED' WHERE company_id=?",post.orgId());
+   submit();
+   jdbc.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=?",contract);
+   assertThat(todos(post)).isEmpty();
+  }
+  @Test void pendingHandoverCanUsePrelinkedManualProjectBeforeCustomerWasBackfilled(){
+   long project=sourceProject(bookCustomer,null,contract);
+   jdbc.update("UPDATE fr_eng_project SET status='PENDING_START',customer_id=NULL WHERE id=?",project);
+   assertThat(todos(post)).isEmpty();
+   submit();
+   assertThat(todos(post)).extracting(TodoItem::appPath).containsExactly(path+"&projectId="+project);
+   jdbc.update("UPDATE fr_eng_project SET customer_id=? WHERE id=?",IdWorker.getId(),project);
+   assertThat(todos(post)).isEmpty();
+  }
+  @Test void pendingDeclarationOrFullReceiptDoesNotPromoteSecondStageAndValidRefundReopensFirst(){
+   submit();
+   jdbc.update("INSERT INTO fr_sale_collection_declaration(company_id,stage_id,status) VALUES(?,?,'PENDING')",post.orgId(),first);
+   assertThat(todos(post)).isEmpty();
+   jdbc.update("UPDATE fr_sale_collection_declaration SET status='RETURNED' WHERE stage_id=?",first);
+   long receipt=IdWorker.getId();
+   jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,name,source_type,amount_cents,registrar_user_id) VALUES(?,?,'首期到账','business',10000000,?)",receipt,post.orgId(),post.userId());
+   jdbc.update("INSERT INTO fr_sale_stage_receipt(id,company_id,contract_id,stage_id,receipt_id) VALUES(?,?,?,?,?)",IdWorker.getId(),post.orgId(),contract,first,receipt);
+   assertThat(todos(post)).extracting(TodoItem::amountCents).containsExactly(9500000L);
+   jdbc.update("UPDATE fr_fin_receipt SET amount_cents=19500000 WHERE id=?",receipt);
+   jdbc.update("UPDATE fr_sale_payment_stage SET status='SETTLED' WHERE id=?",first);
+   assertThat(todos(post)).isEmpty();
+   jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,reason,operator_user_id) VALUES(?,?,?,120000,'退差额',?)",IdWorker.getId(),post.orgId(),receipt,post.userId());
+   assertThat(todos(post)).extracting(TodoItem::amountCents).containsExactly(120000L);
+  }
+  @Test void commissionUsesCurrentVersionAndMatchesAcceptedProject(){
+   long commission=IdWorker.getId();
+   jdbc.update("INSERT INTO fr_commission(id,company_id,customer_id,handover_version,status) VALUES(?,?,?,2,'HANDOVER_SUBMITTED')",commission,post.orgId(),bookCustomer);
+   jdbc.update("INSERT INTO fr_commission_handover(company_id,commission_id,version,status,payment_plan_snapshot) VALUES(?,?,1,'PENDING',jsonb_build_object('contractId',?::bigint))",post.orgId(),commission,contract);
+   assertThat(todos(post)).isEmpty();
+   jdbc.update("UPDATE fr_commission_handover SET version=2 WHERE commission_id=?",commission);
+   assertThat(todos(post)).extracting(TodoItem::appPath).containsExactly(path);
+   jdbc.update("UPDATE fr_commission SET status='ACCEPTED' WHERE id=?",commission);
+   jdbc.update("UPDATE fr_commission_handover SET status='ACCEPTED' WHERE commission_id=?",commission);
+   assertThat(todos(post)).isEmpty();
+   long project=sourceProject(bookCustomer,commission,contract);
+   jdbc.update("UPDATE fr_eng_project SET status='IN_PROGRESS' WHERE id=?",project);
+   assertThat(todos(post)).extracting(TodoItem::appPath).containsExactly(path+"&projectId="+project);
+   jdbc.update("UPDATE fr_eng_project SET status='ARCHIVED' WHERE id=?",project);
+   assertThat(todos(post)).isEmpty();
+  }
+  @Test void onlyLegacyCommissionCanUseCustomersActiveSignedContractWithoutASnapshot(){
+   long commission=IdWorker.getId();
+   jdbc.update("INSERT INTO fr_commission(id,company_id,customer_id,handover_version,status) VALUES(?,?,?,1,'HANDOVER_SUBMITTED')",commission,post.orgId(),bookCustomer);
+   jdbc.update("INSERT INTO fr_commission_handover(company_id,commission_id,version,status) VALUES(?,?,1,'PENDING')",post.orgId(),commission);
+   assertThat(todos(post)).isEmpty();
+   jdbc.update("UPDATE fr_commission_handover SET source_mode='LEGACY' WHERE commission_id=?",commission);
+   assertThat(todos(post)).extracting(TodoItem::appPath).containsExactly(path);
+  }
  }
 
  @Test void sharedCompanyExpensePreservesCashAndCountsEachProjectShareOnce(){
