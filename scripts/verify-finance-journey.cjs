@@ -833,6 +833,41 @@ test('历史追加付款单独计入公司现金，财务负责人可核实误�
   assert.equal(PF.isFundMovement({source_ref:q.sourceRef,fund_movement_leg:false}),false);
 });
 
+test('仅项目费用可搜索并选择保险，记支出后账本沿用该类目', async t => {
+  const {page,wx,http}=expenseHarness(), oldWx=global.wx;
+  global.wx=wx;
+  t.after(()=>{global.wx=oldWx;});
+  for (const scope of ['company','book:101']) {
+    page.setData({'wbForm.scope':scope});
+    page.openLedgerCategory();
+    assert.ok(!page.data.ledgerCategories.includes('保险'));
+    page.returnLedgerSubpage();
+  }
+  page.setData({'wbForm.scope':page.data.bookScope,'wbForm.name':'工程保险','wbForm.counterparty':'保险公司'});
+  page.openLedgerCategory();
+  assert.deepEqual(page.data.ledgerCategories.slice(-3),['售后返修','保险','其他费用']);
+  page.searchLedgerCategory({detail:{value:'保险'}});
+  assert.deepEqual(page.data.ledgerCategories,['保险']);
+  page.chooseLedgerCategory(event('',{value:page.data.ledgerCategories[0]}));
+  assert.equal(page.data.wbForm.category,'其他费用');
+  page.saveLedgerCategory();
+  assert.equal(page.data.wbForm.category,'保险');
+  const entries=[];
+  http.post=async (url,body)=>{
+    if (url.endsWith('/candidates')) return {candidates:[]};
+    entries.push({url,body});
+    return {id:'612'};
+  };
+  await page.submitLedgerExpense();
+  assert.equal(entries.length,1);
+  const [{url,body}]=entries;
+  assert.equal(url,'/franchise/finance/workbench/entries');
+  assert.deepEqual([body.scope,body.category],[page.options.bookScope,'保险']);
+  const {ledgerRows}=require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+  const rows=ledgerRows([{type:'PAYABLE',source_type:'manual',id:'612',category:body.category,amount_cents:body.amountCents}]);
+  assert.deepEqual(V.filteredRows(rows,'cost').map(row=>row.sourceLabel),['保险']);
+});
+
 test('授权财务从归档账本提交带实际日期、售后事项和凭据的费用', async t => {
   const h=expenseHarness(),{page}=h, scope=page.options.bookScope;
   t.mock.method(require('../miniprogram/api/auth'),'currentApiPost',()=>({orgType:'store',roleCode:'finance',permissions:['franchise:fin:register']}));
