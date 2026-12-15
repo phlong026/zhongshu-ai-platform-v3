@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.finance;
 
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -187,10 +188,10 @@ public class FinCashOverviewService {
 
     // 管理口径与法定利润、现金流分开。结项首次确认计全额，后续修订仅在重确月计入差额。
     // 公司费用沿用项目成本确认口径，以原应付业务日归月，减掉分入项目的份额，不再按付款、报销重复扣。
-    private static final String MANAGEMENT = """
+    private static final String MANAGEMENT_SOURCES = """
         WITH cfg AS (SELECT ?::bigint org, ?::date begin_date, ?::date end_date),
         versions AS (
-          SELECT a.project_id, a.version,
+          SELECT a.id, a.project_id, a.version,
             a.snapshot->>'projectContributionProfitCents' amount,
             CASE WHEN a.version=1 THEN '0' ELSE prev.snapshot->>'projectContributionProfitCents' END previous
           FROM fr_fin_project_accounting a CROSS JOIN cfg
@@ -199,15 +200,16 @@ public class FinCashOverviewService {
           WHERE a.company_id=cfg.org
             AND a.confirmed_at >= (cfg.begin_date::timestamp AT TIME ZONE 'Asia/Shanghai')
             AND a.confirmed_at < (cfg.end_date::timestamp AT TIME ZONE 'Asia/Shanghai')
+        ), changes AS (
+          SELECT id,project_id,version,CASE WHEN amount ~ '^-?[0-9]+$' AND previous ~ '^-?[0-9]+$'
+                  THEN amount::numeric - previous::numeric END delta FROM versions
         ), contributions AS (
           SELECT count(DISTINCT project_id) projects,
-            count(*)-count(delta) missing, COALESCE(sum(delta),0) contribution
-          FROM (SELECT project_id, CASE WHEN amount ~ '^-?[0-9]+$' AND previous ~ '^-?[0-9]+$'
-                         THEN amount::numeric - previous::numeric END delta FROM versions) changes
+            count(*)-count(delta) missing, COALESCE(sum(delta),0) contribution FROM changes
         ), allocations AS (
         """ + FinCostAllocationService.SHARES.formatted("(SELECT org FROM cfg)") + """
         ), company_cost AS (
-          SELECT q.company_id,q.payroll_record_id,q.total_cents,q.business_date,q.category,
+          SELECT q.id,q.company_id,q.payroll_record_id,q.total_cents,q.business_date,q.category,
                  q.total_cents - COALESCE((SELECT sum(a.amount_cents) FROM allocations a
                    WHERE a.company_id=q.company_id AND a.payable_id=q.id),0) amount,
                  q.business_date IS NOT NULL AND (NULLIF(trim(q.category),'') IS NOT NULL OR COALESCE('company'=(
@@ -274,14 +276,21 @@ public class FinCashOverviewService {
         ), payroll_adjustment AS (
           SELECT COALESCE(sum(direction*cents) FILTER (WHERE verified),0) AS adjustment,
                  count(*) FILTER (WHERE NOT verified) AS ambiguous FROM changes_in_overlap
-        ), expenses AS (
-          SELECT COALESCE(sum(amount) FILTER (WHERE assigned),0) cost,
-                 count(*) FILTER (WHERE amount<0 OR (NOT assigned AND amount<>0)
-                   OR (category='绩效薪酬' AND payroll_record_id IS NULL AND amount<>0
-                     AND EXISTS (SELECT 1 FROM confirmed_commissions c WHERE c.sign=1
-                       AND (c.period=substring(business_date::text,1,7)
-                         OR EXISTS (SELECT 1 FROM versions v WHERE v.project_id=c.project_id))))) unresolved
+        ), month_expenses AS (
+          SELECT id,amount,assigned,payroll_record_id IS NOT NULL OR category='绩效薪酬' payroll,CASE
+            WHEN amount<0 THEN 'OVER_ALLOCATED'
+            WHEN NOT assigned AND amount<>0 THEN CASE WHEN business_date IS NULL THEN 'BUSINESS_DATE' ELSE 'ATTRIBUTION' END
+            WHEN category='绩效薪酬' AND payroll_record_id IS NULL AND amount<>0
+                 AND EXISTS (SELECT 1 FROM confirmed_commissions c WHERE c.sign=1
+                   AND (c.period=substring(business_date::text,1,7)
+                     OR EXISTS (SELECT 1 FROM versions v WHERE v.project_id=c.project_id)))
+              THEN 'WAGE_REFERENCE' END reason
           FROM company_cost CROSS JOIN cfg WHERE business_date IS NULL OR business_date>=cfg.begin_date
+        )
+        """;
+    private static final String MANAGEMENT = MANAGEMENT_SOURCES + """
+        , expenses AS (
+          SELECT COALESCE(sum(amount) FILTER (WHERE assigned),0) cost,count(reason) unresolved FROM month_expenses
         )
         SELECT projects AS "projectCount", missing+unresolved+ambiguous AS "incompleteCount",
                CASE WHEN missing=0 THEN contribution::text END AS "confirmedContributionCents",
@@ -290,6 +299,44 @@ public class FinCashOverviewService {
                CASE WHEN missing+unresolved+ambiguous=0 THEN (contribution-cost+adjustment)::text END AS "profitCents"
         FROM contributions CROSS JOIN expenses CROSS JOIN payroll_adjustment
         """;
+
+    // 来源与金额共用同一套待核条件。每项只计一次；工资仅指向可读的项目核算，不披露工资单标识、员工或金额。
+    private static final String PROFIT_REVIEW = MANAGEMENT_SOURCES + """
+        , review_sources AS (
+          SELECT 'PROJECT_SNAPSHOT' kind,id::text id,project_id,version::text version,
+                 'CONTRIBUTION' reason FROM changes WHERE delta IS NULL
+          UNION ALL
+          SELECT CASE WHEN payroll THEN 'PAYROLL' ELSE 'PAYABLE' END,
+                 CASE WHEN NOT COALESCE(payroll,false) THEN id::text END,NULL,NULL,reason
+            FROM month_expenses WHERE reason IS NOT NULL
+          UNION ALL
+          SELECT 'PAYROLL_MATCH',NULL,project_id,NULL,'COMMISSION_LINK'
+            FROM changes_in_overlap WHERE NOT verified
+        )
+        SELECT n.total,r.kind AS "sourceType",CASE WHEN r.project_id IS NULL OR p.id IS NOT NULL THEN r.id END AS id,
+               p.id::text AS "projectId",CASE WHEN p.id IS NOT NULL THEN r.version END AS version,r.reason
+        FROM (SELECT count(*) total FROM review_sources) n LEFT JOIN (
+          SELECT * FROM review_sources ORDER BY kind,id,project_id,version,reason LIMIT ? OFFSET ?
+        ) r ON true
+        LEFT JOIN fr_eng_project p ON p.company_id=(SELECT org FROM cfg) AND p.id=r.project_id
+        ORDER BY r.kind,r.id,r.project_id,r.version,r.reason
+        """;
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String,Object> profitReview(PostSnapshot post, String period, int pageNo, int pageSize) {
+        access.require(post,false);
+        if (!Set.of("boss","owner").contains(post.roleCode())) {
+            throw new ServiceException(403,"仅本公司老板可查看经营利润待核来源");
+        }
+        if (pageNo<1 || pageSize<1 || pageSize>30) throw exception(REFERENCE_INVALID_FIN);
+        Window window=Window.of(period);
+        var rows=jdbc.queryForList(PROFIT_REVIEW,post.orgId(),window.start(),window.end(),pageSize,(long)(pageNo-1)*pageSize);
+        long total=((Number)rows.get(0).get("total")).longValue();
+        rows.forEach(row->row.remove("total"));
+        access.require(post,false);
+        return Map.of("period",period,"pageNo",pageNo,"pageSize",pageSize,"total",total,
+                "list",rows.get(0).get("sourceType")==null ? List.of() : rows);
+    }
 
     private String cashRevision(Object[] args) {
         return jdbc.queryForObject(CASH + ", visible_cash AS (" + ENTRY_PROJECTION
@@ -323,7 +370,9 @@ public class FinCashOverviewService {
               GROUP BY 1,2,3,4,5,6 ORDER BY group_type,label,group_key
             """,args));
         if (Set.of("boss","owner").contains(post.roleCode())) {
-            result.put("managementProfit",jdbc.queryForMap(MANAGEMENT,post.orgId(),window.start(),window.end()));
+            var profit=jdbc.queryForMap(MANAGEMENT,post.orgId(),window.start(),window.end());
+            profit.put("reviewAvailable",true);
+            result.put("managementProfit",profit);
         }
         result.put("bankBalanceCents",null);
         result.put("companyProfitCents",null);
