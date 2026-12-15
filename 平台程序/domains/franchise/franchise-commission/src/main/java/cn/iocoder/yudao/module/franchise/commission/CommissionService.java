@@ -301,6 +301,31 @@ public class CommissionService implements DesignFeeProgressApi {
                 visibleCustomerIds(post), managedCommissionIds(post)), keyword, filters);
     }
 
+    public record BusinessMonth(String period, long count) { }
+
+    /** 仅供原生业务 Tab 使用。列表没有金额字段；不能用资金流水、报价或其他月份的费用替代。 */
+    @Transactional(readOnly = true)
+    public BusinessMonth businessMonth(PostSnapshot post) {
+        if (!FranchiseRoles.isBoss(post) || !(FranchiseRoles.atStore(post) || FranchiseRoles.atHeadquarters(post))) {
+            throw exception(COMMISSION_FORBIDDEN);
+        }
+        var zone = java.time.ZoneId.of("Asia/Shanghai");
+        var period = java.time.YearMonth.now(zone);
+        var start = period.atDay(1).atStartOfDay(zone).toOffsetDateTime();
+        var query = new cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX<CommissionDO>();
+        access.visibleTo(post, Set.of(), Set.of()).accept(query);
+        // 老板不继承工程接收人。门店角色可见本店全部客户，总部老板不走客户分支。
+        // 保留 visibleTo 在客户集合非空时才按客户过滤的语义，避免把全店客户或超长 IN 列表搬到 JVM。
+        if (FranchiseRoles.atStore(post)) {
+            query.apply("""
+                    (NOT EXISTS (SELECT 1 FROM fr_customer c WHERE c.company_id={0})
+                     OR customer_id IN (SELECT c.id FROM fr_customer c WHERE c.company_id={0}))
+                    """, post.orgId());
+        }
+        query.ge(CommissionDO::getCreateTime, start).lt(CommissionDO::getCreateTime, start.plusMonths(1));
+        return new BusinessMonth(period.toString(), commissionMapper.selectCount(query));
+    }
+
     /** 总部设计台全量状态计数，不依赖客户端已经加载了多少页。 */
     public java.util.Map<String,Long> workbenchCounts(PostSnapshot post) {
         if (!FranchiseRoles.atHeadquarters(post) || !FranchiseRoles.DESIGN_ADMIN.equals(post.roleCode())) {

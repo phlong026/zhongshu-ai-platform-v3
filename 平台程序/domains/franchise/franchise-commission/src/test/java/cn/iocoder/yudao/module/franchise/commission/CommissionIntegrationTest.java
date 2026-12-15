@@ -71,6 +71,85 @@ class CommissionIntegrationTest extends CommissionPgIntegrationTest {
         var other=fixture.store();otherSales=fixture.post(other.orgId(),SALES,other.salesTeamA());
     }
 
+    @Test void businessMonthCountsOnlyVisibleCommissionRowsAcrossShanghaiBoundaries() throws Exception {
+        var zone = java.time.ZoneId.of("Asia/Shanghai");
+        var month = java.time.YearMonth.now(zone);
+        var start = month.atDay(1).atStartOfDay(zone).toOffsetDateTime();
+        var end = start.plusMonths(1);
+        var times = List.of(start.minusSeconds(1), start, end.minusSeconds(1), end);
+        for (int i = 0; i < times.size(); i++) {
+            long id = historical(customerWithBudget(), submit(TOTAL, FIRST), i % 2 == 0 ? "FEE_RETURNED" : "DESIGNING");
+            jdbc.update("UPDATE fr_commission SET create_time=? WHERE id=?", times.get(i), id);
+        }
+        // No keyword/status filter. Include an external commission, not a second version of a legacy one.
+        long externalCustomer = customerWithBudget();
+        jdbc.update("""
+                INSERT INTO fr_commission(id,company_id,design_org_id,customer_id,customer_name,status,
+                                          submission_version,workflow_mode,create_time)
+                VALUES (?,?,?,?,?,'EXTERNAL_PENDING',1,'EXTERNAL',?)
+                """, cn.hutool.core.util.IdUtil.getSnowflakeNextId(), store.orgId(), fixture.headquarters(),
+                externalCustomer, "外部委托", start);
+        long otherCustomer = as(otherSales, () -> leads.capture(otherSales,
+                new CaptureCommand("其他门店", String.valueOf(PHONES.incrementAndGet()), "两层建房", "测试"), null).customerId());
+        jdbc.update("""
+                INSERT INTO fr_commission(id,company_id,design_org_id,customer_id,customer_name,status,submission_version,create_time)
+                VALUES (?,?,?,?,?,'DESIGNING',1,?)
+                """, cn.hutool.core.util.IdUtil.getSnowflakeNextId(), otherSales.orgId(), fixture.headquarters(),
+                otherCustomer, "另一门店", start);
+
+        // More than eight pages of this store's rows, plus a dangling customer link that the list hides.
+        jdbc.update("""
+                WITH batch AS (
+                    INSERT INTO fr_customer(id,company_id,owner_user_id,name,phone,source,status)
+                    SELECT ?::bigint - n, ?, ?, '批量客户', '180' || lpad(n::text,8,'0'), '测试', 'REGISTERED'
+                    FROM generate_series(1,798) n RETURNING id,company_id,name
+                )
+                INSERT INTO fr_commission(id,company_id,design_org_id,customer_id,customer_name,status,submission_version,create_time)
+                SELECT id,company_id,?,id,name,'ACCEPTED',1,? FROM batch
+                """, -cn.hutool.core.util.IdUtil.getSnowflakeNextId(), store.orgId(), sales.userId(), fixture.headquarters(), start);
+        jdbc.update("""
+                INSERT INTO fr_commission(id,company_id,design_org_id,customer_id,customer_name,status,submission_version,create_time)
+                VALUES (?,?,?,?,?,'DESIGNING',1,?)
+                """, cn.hutool.core.util.IdUtil.getSnowflakeNextId(), store.orgId(), fixture.headquarters(),
+                cn.hutool.core.util.IdUtil.getSnowflakeNextId(), "无关联客户", start);
+
+        var controller = new cn.iocoder.yudao.module.franchise.commission.controller.admin.CommissionController(
+                commissions, handovers, currentPost);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        var owner = new PostSnapshot(951L, boss.userId(), store.orgId(), ORG_STORE, OWNER, null, false, java.util.Set.of());
+        var headquarters = new PostSnapshot(952L, boss.userId(), fixture.headquarters(), ORG_HEADQUARTERS,
+                BOSS, null, false, java.util.Set.of());
+        var before = counts();
+        for (var post : List.of(boss, owner, headquarters)) {
+            currentPost.use(post);
+            var param = new cn.iocoder.yudao.framework.common.pojo.PageParam();
+            param.setPageNo(1);
+            param.setPageSize(100);
+            var first = commissions.page(post, param, null, null);
+            var listed = new java.util.ArrayList<>(first.getList());
+            for (int page = 2; (page - 1) * 100 < first.getTotal(); page++) {
+                param.setPageNo(page);
+                listed.addAll(commissions.page(post, param, null, null).getList());
+            }
+            assertThat(listed).hasSize(first.getTotal().intValue()).extracting(CommissionDO::getId).doesNotHaveDuplicates();
+            long visible = listed.stream().filter(c -> !c.getCreateTime().isBefore(start)
+                    && c.getCreateTime().isBefore(end)).count();
+            assertThat(visible).isEqualTo(post == headquarters ? 0L : 801L);
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                            "/franchise/commissions/workbench/month"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.period").value(month.toString()))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.count").value((int) visible))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.totalCents").doesNotExist());
+        }
+        assertError(() -> as(sales, () -> commissions.businessMonth(sales)), COMMISSION_FORBIDDEN);
+        assertError(() -> as(engineer, () -> commissions.businessMonth(engineer)), COMMISSION_FORBIDDEN);
+        var permission = org.springframework.security.access.prepost.PreAuthorize.class;
+        assertThat(controller.getClass().getMethod("businessMonth").getAnnotation(permission).value())
+                .isEqualTo("@post.has('franchise:commission:query')");
+        assertThat(counts()).isEqualTo(before);
+    }
+
     @Test void retiredSubmissionCannotCreateCommissionApprovalOrPayable() {
         long customer=customerWithBudget();
         var before=counts();
