@@ -306,7 +306,7 @@ public class EngMaterialService {
         }
         // 已付款锁定（蓝本 paidOut：交财务在原付款事项处理）。
         requireNotPaid(post, supply);
-        BigDecimal received = EngGuard.goodQuantity(supplyReceipts.selectBySupply(post.orgId(), supply.getId()));
+        BigDecimal received = qualifiedMaterialQuantity(post, supply);
         if (target.add(new BigDecimal("0.0001")).compareTo(received) < 0) {
             throw exception0(MATERIAL_INVALID.getCode(), "{}合格实收{}，需用数量不能少于已收数量",
                     material.getName(), quantityWithUnit(material, received));
@@ -809,11 +809,15 @@ public class EngMaterialService {
             throw exception(ENGINEERING_INPUT_INVALID, "到货记录不存在");
         }
         projects.lockById(receipt.getProjectId());
-        // 锁后从同一次供应单查询取得原单和补发记录，不复用等待锁之前的单行缓存。
-        var receipts = supplyReceipts.selectBySupply(post.orgId(), receipt.getSupplyId());
+        // 计划上限属于整项材料，去向和补发仍按原供应单核对。两者共用锁后的同一份到货记录。
+        FrEngSupplyDO supply = supplies.selectById(receipt.getSupplyId());
+        if (supply == null || supply.getCompanyId() != post.orgId() || !supply.getProjectId().equals(receipt.getProjectId())) {
+            throw exception(ENGINEERING_INPUT_INVALID, "供应事项不存在");
+        }
+        var materialReceipts = supplyReceipts.selectByMaterial(post.orgId(), supply.getProjectId(), supply.getMaterialId());
+        var receipts = materialReceipts.stream().filter(row -> supply.getId().equals(row.getSupplyId())).toList();
         receipt = receipts.stream().filter(row -> row.getId() == receiptId).findFirst()
                 .orElseThrow(() -> exception(ENGINEERING_INPUT_INVALID, "到货记录不存在"));
-        FrEngSupplyDO supply = supplies.selectById(receipt.getSupplyId());
         FrEngMaterialDO material = materials.selectById(supply.getMaterialId());
         projectService.requireOwned(post, supply.getProjectId(), "materials");
         if (StrUtil.isBlank(cmd.reason()) || cmd.actual() == null || cmd.actual().scale() > 3
@@ -850,14 +854,17 @@ public class EngMaterialService {
         if (q.compareTo(receipt.getActualQuantity()) == 0) {
             throw exception(ENGINEERING_INPUT_INVALID, "更正后的数量与原记录相同");
         }
-        if (EngGuard.qualityPassed(receipt) && q.compareTo(receipt.getActualQuantity()) < 0) {
+        boolean qualified = EngGuard.qualityPassed(receipt);
+        if (qualified && q.compareTo(receipt.getActualQuantity()) < 0) {
             BigDecimal correctedGood = EngGuard.goodQuantity(receipts).subtract(receipt.getActualQuantity()).add(q);
             if (correctedGood.compareTo(movements.allocatedQuantity(post.orgId(), supply.getProjectId(), material.getId())) < 0) {
                 throw exception0(MATERIAL_INVALID.getCode(), "更正后合格到货量低于已登记去向的数量，请核对领用、损耗、退料和调拨记录");
             }
         }
-        BigDecimal others = receipts.stream()
+        // 单内沿用实到校验。跨单只累计合格实收，拒收批次在复验通过时再校验计划余量。
+        BigDecimal others = materialReceipts.stream()
                 .filter(r -> r.getId() != receiptId && r.getActualQuantity() != null)
+                .filter(r -> supply.getId().equals(r.getSupplyId()) || (qualified && EngGuard.qualityPassed(r)))
                 .map(FrEngSupplyReceiptDO::getActualQuantity).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal correctedTotal = others.add(q);
         if (correctedTotal.compareTo(material.getQuantity()) > 0) {
