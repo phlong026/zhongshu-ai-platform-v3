@@ -64,17 +64,24 @@ function attach(page, api) {
         ? await Promise.all([api.payables(), api.payments(), api.refunds()])
         : [await api.receipts('待登记'), [], []];
       if (!alive() || this.__disposed || this.data.flowTab !== tab) return;
+      let receipts = [];
+      if (tab === 'payables' && source.some(row => row.sourceType === 'reimbursement' && row.status !== '已作废')) {
+        receipts = await api.receipts();
+        if (!alive() || this.__disposed || this.data.flowTab !== tab) return;
+        if (!Array.isArray(receipts)) throw new Error('员工归还记录不完整，请刷新重试');
+      }
       const keyword = String(this.data.keyword || '').trim().toLowerCase();
-      const progress = tab === 'payables' ? Finance.payableProgress(source, payments, refunds) : source;
+      const progress = tab === 'payables' ? Finance.payableProgress(source, payments, refunds, receipts) : source;
       const rows = progress.filter(row => !keyword || [row.id, row.name, row.projectId, row.sourceRef].join(' ').toLowerCase().includes(keyword)).map(row => ({
         id: String(row.id), name: row.name || ('原单 ' + row.id), status: row.status,
         amountText: '¥' + yuan(tab === 'payables' ? row.remainingCents : row.amountCents), subtitle: row.sourceRef || '',
-        dateText: row.dueDate || row.businessDate || row.receivedDate || '日期待核', detail: tab === 'payables' ? '累计应付 ¥' + yuan(row.totalCents) + ' · 已付 ¥' + yuan(row.paidCents) : '待登记原单',
+        dateText: row.dueDate || row.businessDate || row.receivedDate || '日期待核', detail: tab === 'payables' ? '累计应付 ¥' + yuan(row.totalCents) + ' · 已付 ¥' + yuan(row.paidCents)
+          + (row.recoveredCents ? ' · 净归还 ¥' + yuan(row.recoveredCents) : '') : '待登记原单',
         sourceType:row.sourceType,projectId:row.projectId,bookId:row.bookId,deleted:row.deleted,
         canAssign:tab==='payables'&&row.canAssign,
         canAdjust:!['design','reimbursement'].includes(row.sourceType),payableId: tab === 'payables' ? String(row.id) : '', canPay: tab === 'payables' && row.canPay }));
       this.setData({ rows, ready: true });
-    } catch (e) { if (alive() && !this.__disposed){const patch={platformNotice:e.message||e.msg||'原单列表加载失败'};if(this.financeReadError)this.financeReadError(e,patch);else this.setData(patch);} }
+    } catch (e) { if (alive() && !this.__disposed && this.data.flowTab === tab){const patch={platformNotice:e.message||e.msg||'原单列表加载失败',rows:[]};if(this.financeReadError)this.financeReadError(e,patch);else this.setData(patch);} }
   };
   page.paySourceRow = function (e) {
     const row = (this.data.rows || []).find(r => r.id === String(e.currentTarget.dataset.id));

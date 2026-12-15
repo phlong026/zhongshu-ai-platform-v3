@@ -123,7 +123,7 @@ function payableProgress(payables, payments, refunds, receipts = []) {
     const paymentId = String(payment.id);
     if (allPayments.has(paymentId)) throw new Error('付款数据重复，请刷新重试');
     allPayments.set(paymentId, payment);
-    if (payment.status !== '已核实') continue;
+    if (payment.status !== '已核实' || payment.deleted) continue;
     if (payment.payableId == null) throw new Error('付款数据缺少应付编号，请刷新重试');
     const amount = cents(payment.amountCents, '付款', false);
     const pending = payment.pendingLinkCents == null ? 0 : cents(payment.pendingLinkCents, '待关联', true);
@@ -160,15 +160,20 @@ function payableProgress(payables, payments, refunds, receipts = []) {
   return payables.map(payable => {
     if (!payable || payable.id == null) throw new Error('应付数据缺少编号，请刷新重试');
     let totalCents = cents(payable.totalCents, '应付', true);
-    if(payable.sourceType==='reimbursement'){
-      const origin=allPayments.get(String(payable.sourceRef));
-      totalCents=origin&&origin.status==='已核实'?origin.amountCents-(refunds||[]).filter(r=>isActiveRefund(r)&&r.refundDirection==='expense'&&r.fundingType==='EMPLOYEE'&&String(r.paymentId)===String(origin.id)).reduce((n,r)=>n+r.amountCents,0):0;
+    const reimbursement = payable.sourceType === 'reimbursement';
+    let recoveredCents = 0;
+    if (reimbursement) {
+      const origin = allPayments.get(String(payable.sourceRef));
+      const valid = origin?.status === '已核实' && !origin.deleted && origin.fundingType === 'EMPLOYEE'
+        && !payable.deleted && payable.status !== '已作废';
+      totalCents = valid ? origin.amountCents - refunds.filter(r => isActiveRefund(r) && r.refundDirection === 'expense'
+        && r.fundingType === 'EMPLOYEE' && String(r.paymentId) === String(origin.id)).reduce((n,r) => n+r.amountCents,0) : 0;
+      if (valid) recoveredCents = recoveries.get(String(payable.id)) || 0;
     }
     const paidCents = paidByPayable.get(String(payable.id)) || 0;
     const materialReview = typeof payable.materialReviewId === 'string' && !!payable.materialReviewId;
-    const recovered = payable.sourceType==='reimbursement' ? recoveries.get(String(payable.id)) || 0 : 0;
-    const remainingCents = materialReview ? 0 : Math.max(0, totalCents - paidCents + recovered);
-    return { ...payable, totalCents, paidCents, remainingCents, ...(materialReview ? { materialReview: true } : {}),
+    const remainingCents = materialReview ? 0 : Math.max(0, totalCents - paidCents + recoveredCents);
+    return { ...payable, totalCents, paidCents, remainingCents, ...(reimbursement ? {recoveredCents} : {}), ...(materialReview ? { materialReview: true } : {}),
       canPay: !materialReview && payable.status === '进行中' && remainingCents > 0, canAssign: canAssignPayable(payable) };
   });
 }
