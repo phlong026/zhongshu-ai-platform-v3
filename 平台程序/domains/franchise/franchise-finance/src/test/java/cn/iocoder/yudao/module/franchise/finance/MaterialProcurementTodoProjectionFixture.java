@@ -39,7 +39,7 @@ final class MaterialProcurementTodoProjectionFixture {
             """);
         jdbc.execute("""
             CREATE TEMP TABLE fr_eng_supply(id bigint PRIMARY KEY, company_id bigint, project_id bigint,
-                material_id bigint, payable_id bigint, payer text, status text, quantity numeric,
+                material_id bigint, payable_id bigint, supplier varchar(100), payer text, status text, quantity numeric,
                 update_time timestamptz DEFAULT now())
             """);
         jdbc.execute("""
@@ -49,8 +49,8 @@ final class MaterialProcurementTodoProjectionFixture {
         jdbc.update("INSERT INTO fr_eng_project VALUES (?,?,'南山项目','IN_PROGRESS')", PROJECT, ORG);
         jdbc.update("INSERT INTO fr_eng_material VALUES (?,?,?,?,'水泥',1000,'SUBMITTED')", MATERIAL, ORG, PROJECT, PLAN);
         jdbc.update("""
-            INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,payer,status,quantity)
-            VALUES (?,?,?,?,'STORE','PENDING_TERMS',1000)
+            INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,supplier,payer,status,quantity)
+            VALUES (?,?,?,?,'供应商','STORE','PENDING_TERMS',1000)
             """, SUPPLY, ORG, PROJECT, MATERIAL);
 
         // This provider test concerns the SQL payment projection, not unrelated reimbursements.
