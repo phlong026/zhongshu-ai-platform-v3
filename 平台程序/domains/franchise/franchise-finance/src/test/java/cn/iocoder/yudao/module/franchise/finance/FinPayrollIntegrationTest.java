@@ -177,6 +177,21 @@ class FinPayrollIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=? AND status='已作废'",Long.class,bill)).isOne();
     }
 
+    @Test void sameAmountRepostUsesExplicitPayrollLinkNotAnotherEmployeesIdenticalBill() {
+        long salary=id(service.saveRecord(finance,"exact-salary",record(sales,"BUSINESS",0,null,100000,0,List.of())));
+        long payment=Long.parseLong(service.registerPayment(finance,salary,"exact-payment",payout(0,100000,null)).get("id"));
+        long bill=jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,payment);
+        var lead=fixture.post(finance.orgId(),"finance-lead",null);directory(lead);actor(lead);
+        payments.void_(lead,payment,"作废后重登");actor(finance);
+        long other=payments.registerPayable(finance,"unrelated-wage",new FinPaymentService.PayableCommand(
+            finance.orgId(),null,"2026-11 绩效薪酬",100000,"本公司员工","手工应付"));
+        var result=service.registerPayment(finance,salary,"exact-repost",payout(1,100000,null));
+        assertThat(jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,Long.parseLong(result.get("id")))).isEqualTo(bill);
+        assertThat(jdbc.queryForObject("SELECT sum(total_cents) FROM fr_fin_payable WHERE payroll_record_id=?",Long.class,salary)).isEqualTo(100000L);
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_fin_payable WHERE id=?",String.class,other)).isEqualTo("进行中");
+        assertThat(settlement(salary)).containsEntry("paidCents","100000").containsEntry("unpaidCents","0");
+    }
+
     @Test void payrollExpenseRefundAndManualPartialRepaymentRestoreOnlyTheOriginalBalance() {
         long salary=id(service.saveRecord(finance,"salary-refund",record(sales,"BUSINESS",0,null,100000,0,List.of())));
         long payment=Long.parseLong(service.registerPayment(finance,salary,"full-wage",payout(0,100000,null)).get("id"));

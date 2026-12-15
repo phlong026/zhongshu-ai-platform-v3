@@ -249,9 +249,13 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     }
 
     // The payroll service has locked and verified its own original record and expected payout count.
-    long registerPayrollPayment(PostSnapshot post,String key,EntryCommand cmd) {
+    long registerPayrollPayment(PostSnapshot post,String key,EntryCommand cmd,Long originalPayableId) {
         if (!"company".equals(cmd.scope()) || !"expense".equals(cmd.type())) throw exception(REFERENCE_INVALID_FIN);
-        return register(post,key,cmd,false);
+        if (originalPayableId==null) return register(post,key,cmd,false);
+        // 作废或退回只重开原应付的余额，不再生成一笔公司费用，也不改原业务日。
+        validateEntry(cmd);
+        return payments.register(post,key,new FinPaymentService.PaymentCommand(originalPayableId,cmd.amountCents(),
+                cmd.date(),cmd.transactionNo(),cmd.voucherFileId(),"COMPANY",null,null,cmd.accountName()));
     }
 
     private long register(PostSnapshot post,String key,EntryCommand cmd,boolean reviewManualExpense) {
