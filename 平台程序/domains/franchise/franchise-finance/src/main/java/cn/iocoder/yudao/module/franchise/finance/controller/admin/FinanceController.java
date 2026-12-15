@@ -37,6 +37,7 @@ import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -620,10 +621,12 @@ public class FinanceController {
     }
 
     @GetMapping("/design-fee-progress")
-    @Operation(summary = "设计费净额（总部侧 source_type=design 实时聚合）")
+    @Operation(summary = "设计费净额（总部侧分版本、分首款/尾款/全款，默认当前提交）")
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
-    public CommonResult<FinProjectAccountService.DesignFeeProgress> designFeeProgress(@RequestParam("commissionId") long commissionId) {
-        return success(accountService.designFeeProgress(currentPost.require().orgId(), commissionId));
+    public CommonResult<FinProjectAccountService.DesignFeeProgress> designFeeProgress(
+            @RequestParam("commissionId") long commissionId,
+            @RequestParam(value = "submissionVersion", required = false) @Positive Integer submissionVersion) {
+        return success(accountService.designFeeProgress(currentPost.require().orgId(), commissionId, submissionVersion));
     }
 
     // ===== 凭证 =====

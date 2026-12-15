@@ -1,6 +1,8 @@
 package cn.iocoder.yudao.module.franchise.finance;
 
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.franchise.api.CommissionQueryPort;
+import cn.iocoder.yudao.module.franchise.api.DesignFeeSettlementPort.Stage;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinPaymentDO;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinPaymentMapper;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinReceiptDO;
@@ -9,8 +11,13 @@ import cn.iocoder.yudao.module.franchise.finance.dal.FinRefundDO;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinRefundMapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 项目账与设计费净额：实时聚合（不物化进度）；有效实收仅统计 status=已登记；退款只计已核实。
@@ -25,6 +32,8 @@ public class FinProjectAccountService {
     private FinRefundMapper refundMapper;
     @Resource
     private FinPaymentMapper paymentMapper;
+    @Resource
+    private CommissionQueryPort commissions;
 
     public record ProjectAccount(long projectId, long receivableRegistered, long receivedConfirmed,
                                  long refundedNet, long paidConfirmed) {
@@ -57,50 +66,68 @@ public class FinProjectAccountService {
     }
 
     public record DesignFeeProgress(long commissionId, int submissionVersion, long firstReceived,
-                                    long firstRefunded, long tailReceived, long tailRefunded) {
+                                    long firstRefunded, long tailReceived, long tailRefunded,
+                                    long fullReceived, long fullRefunded) {
+        public long getFirstNet() { return Math.subtractExact(firstReceived, firstRefunded); }
+        public long getTailNet() { return Math.subtractExact(tailReceived, tailRefunded); }
+        public long getFullNet() { return Math.subtractExact(fullReceived, fullRefunded); }
     }
 
-    /** 设计费净额（总部侧，source_ref=commissionId:version:stage 实时聚合） */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public DesignFeeProgress designFeeProgress(long designOrgId, long commissionId) {
+        return designFeeProgress(designOrgId, commissionId, null);
+    }
+
+    /** 默认跟随当前提交（包括尚未收款的新版本）；历史查询始终限定本组织、本委托、本版本。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public DesignFeeProgress designFeeProgress(long designOrgId, long commissionId, Integer requestedVersion) {
+        var fee = commissions.findCurrentFee(commissionId);
+        if (fee != null && fee.designOrgId() != designOrgId) {
+            return new DesignFeeProgress(commissionId, 0, 0, 0, 0, 0, 0, 0);
+        }
+        String prefix = commissionId + ":";
+        Integer selected = requestedVersion;
+        if (selected == null && fee != null) selected = fee.submissionVersion();
         List<FinReceiptDO> rows = receiptMapper.selectList(new LambdaQueryWrapperX<FinReceiptDO>()
                 .eq(FinReceiptDO::getCompanyId, designOrgId)
-                .eq(FinReceiptDO::getSourceType, "design")
-                .likeRight(FinReceiptDO::getSourceRef, commissionId + ":"));
-        long firstReceived = 0;
-        long firstRefunded = 0;
-        long tailReceived = 0;
-        long tailRefunded = 0;
+                .eq(FinReceiptDO::getSourceType, "design").apply("NOT deleted")
+                .likeRight(FinReceiptDO::getSourceRef, selected == null ? prefix : prefix + selected + ":"));
+        // 历史账若已找不到委托快照，只按合法来源中的最新版本展示，不混算旧版。
+        int version = selected != null ? selected : rows.stream()
+                .mapToInt(row -> validVersion(row.getSourceRef(), prefix)).max().orElse(0);
+        var stages = new HashMap<Long, Stage>();
+        var received = new EnumMap<Stage, Long>(Stage.class);
+        var refunded = new EnumMap<Stage, Long>(Stage.class);
         for (FinReceiptDO row : rows) {
-            if (!"已登记".equals(row.getStatus())) {
-                continue;
-            }
-            boolean first = String.valueOf(row.getSourceRef()).endsWith(":first");
-            if (first) {
-                firstReceived += cents(row);
-                firstRefunded += refundedOf(row);
-            } else {
-                tailReceived += cents(row);
-                tailRefunded += refundedOf(row);
+            String ref = row.getSourceRef();
+            if (!"已登记".equals(row.getStatus()) || version <= 0 || validVersion(ref, prefix) != version) continue;
+            Stage stage = Stage.valueOf(ref.substring(ref.lastIndexOf(':') + 1).toUpperCase(Locale.ROOT));
+            stages.put(row.getId(), stage);
+            received.merge(stage, cents(row), Math::addExact);
+        }
+        if (!stages.isEmpty()) {
+            var refunds = refundMapper.selectList(new LambdaQueryWrapperX<FinRefundDO>()
+                    .eq(FinRefundDO::getCompanyId, designOrgId).eq(FinRefundDO::getRefundDirection, "client")
+                    .eq(FinRefundDO::getStatus, "已核实").isNull(FinRefundDO::getReplacedById)
+                    .apply("NOT deleted").in(FinRefundDO::getReceiptId, stages.keySet()));
+            for (FinRefundDO refund : refunds) {
+                refunded.merge(stages.get(refund.getReceiptId()), refundCents(refund), Math::addExact);
             }
         }
-        return new DesignFeeProgress(commissionId, currentVersion(rows), firstReceived, firstRefunded, tailReceived, tailRefunded);
+        return new DesignFeeProgress(commissionId, version,
+                received.getOrDefault(Stage.FIRST, 0L), refunded.getOrDefault(Stage.FIRST, 0L),
+                received.getOrDefault(Stage.TAIL, 0L), refunded.getOrDefault(Stage.TAIL, 0L),
+                received.getOrDefault(Stage.FULL, 0L), refunded.getOrDefault(Stage.FULL, 0L));
     }
 
-    private long refundedOf(FinReceiptDO row) {
-        return refundMapper.selectActiveByReceipt(row.getId()).stream()
-                .mapToLong(FinProjectAccountService::refundCents).sum();
-    }
-
-    private static int currentVersion(List<FinReceiptDO> rows) {
-        return rows.stream().mapToInt(FinProjectAccountService::versionOf).max().orElse(0);
-    }
-
-    private static int versionOf(FinReceiptDO row) {
-        String ref = String.valueOf(row.getSourceRef());
-        String[] parts = ref.split(":");
+    private static int validVersion(String ref, String prefix) {
+        if (ref == null || !ref.startsWith(prefix)) return 0;
+        String[] parts = ref.substring(prefix.length()).split(":", -1);
+        if (parts.length != 2 || !parts[0].matches("[1-9][0-9]{0,9}")) return 0;
         try {
-            return Integer.parseInt(parts[1]);
-        } catch (Exception e) {
+            Stage.valueOf(parts[1].toUpperCase(Locale.ROOT));
+            return Integer.parseInt(parts[0]);
+        } catch (IllegalArgumentException invalidSource) {
             return 0;
         }
     }
