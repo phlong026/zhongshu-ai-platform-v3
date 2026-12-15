@@ -65,10 +65,17 @@
      <text class="ledger-total">¥{{bookNet}}</text>
      <view class="ledger-metrics">
       <view class="ledger-metric" wx:for="{{bookSummary}}" wx:key="key">
-       <text>{{item.key==='received'?'累计实收':item.key==='paid'?'累计实付':item.key==='receivable'?'合同待收':'项目待付'}}</text>
-       <text>¥{{item.value}}</text>
+       <block wx:if="{{item.key==='receivable'&&bookAccounting.contractUnlinked}}">
+        <text>工程约定待收</text>
+        <text>{{bookAccounting.engineeringAgreedText==='—'?'—':'¥'+bookAccounting.engineeringAgreedText}}</text>
+       </block>
+       <block wx:else>
+        <text>{{item.key==='received'?'累计实收':item.key==='paid'?'累计实付':item.key==='receivable'?'合同待收':'项目待付'}}</text>
+        <text>¥{{item.value}}</text>
+       </block>
       </view>
      </view>
+     <text wx:if="{{bookAccounting.contractUnlinked}}" class="fin-muted">未关联正式合同{{bookAccounting.engineeringAgreedText==='—'?'，工程约定待收暂无法核定。':'，工程约定单独列示。'}}</text>
     </block>
    </view>
    <text wx:if="{{bookStatus==='已归档'&&bookAccounting.state==='STALE'}}" class="ledger-support">结算后账目有变动，请复核。</text>
