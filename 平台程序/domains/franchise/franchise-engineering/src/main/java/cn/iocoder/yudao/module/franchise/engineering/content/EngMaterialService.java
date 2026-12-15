@@ -699,35 +699,47 @@ public class EngMaterialService {
     private static Map<Long, ReshipBalance> reshipBalances(List<FrEngSupplyReceiptDO> rows) {
         Map<Long, BigDecimal> delivered = new LinkedHashMap<>();
         Map<Long, FrEngSupplyReceiptDO> originals = new LinkedHashMap<>();
-        Map<Long, FrEngSupplyReceiptDO> firstReships = new LinkedHashMap<>();
+        Map<Long, List<FrEngSupplyReceiptDO>> reships = new LinkedHashMap<>();
         for (var row : rows) {
             long original = originalId(row);
             if (row.getActualQuantity() != null) delivered.merge(original, row.getActualQuantity(), BigDecimal::add);
             if (FrEngSupplyReceiptDO.KIND_RECEIPT.equals(row.getKind())) {
                 originals.put(original, row);
             } else {
-                firstReships.merge(original, row, (a, b) -> a.getId() < b.getId() ? a : b);
+                reships.computeIfAbsent(original, key -> new ArrayList<>()).add(row);
             }
         }
         Map<Long, ReshipBalance> balances = new LinkedHashMap<>();
-        firstReships.forEach((id, first) -> {
+        reships.forEach((id, children) -> {
             var root = originals.get(id);
             if (root == null || root.getExpectedQuantity() == null) return;
-            BigDecimal target = root.getExpectedQuantity();
-            // 旧版更正曾把应到覆盖成实到；由首次更正前的实到和首张补发单还原原批应到。
-            if (root.getCorrections() != null && first.getExpectedQuantity() != null) {
-                var changes = JsonUtils.parseTree(root.getCorrections());
-                if (changes.isArray() && !changes.isEmpty()) {
-                    var latest = changes.get(changes.size() - 1);
-                    String from = changes.get(0).path("from").asText("");
-                    if (!latest.has("batchExpected") && from.matches("[0-9]+([.][0-9]+)?")) {
-                        target = new BigDecimal(from).add(first.getExpectedQuantity());
-                    }
-                }
-            }
+            BigDecimal target = batchTarget(root, children);
             balances.put(id, new ReshipBalance(target, delivered.getOrDefault(id, BigDecimal.ZERO)));
         });
         return balances;
+    }
+
+    // 旧版把每一行应到覆盖成更正后的实到。沿原单/补发顺序累加更正前的实到，遇到
+    // 第一张未改过的单据就用它的原应到作尾数。新版本的批次应到快照优先，不用重推。
+    private static BigDecimal batchTarget(FrEngSupplyReceiptDO root, List<FrEngSupplyReceiptDO> reships) {
+        if (root.getCorrections() == null) return root.getExpectedQuantity();
+        var chain = new ArrayList<FrEngSupplyReceiptDO>(reships.size() + 1);
+        chain.add(root);
+        reships.stream().sorted(Comparator.comparing(FrEngSupplyReceiptDO::getId)).forEach(chain::add);
+        BigDecimal originalDelivered = BigDecimal.ZERO;
+        for (var row : chain) {
+            var changes = row.getCorrections() == null ? null : JsonUtils.parseTree(row.getCorrections());
+            if (changes == null || !changes.isArray() || changes.isEmpty()) {
+                return row.getExpectedQuantity() == null ? root.getExpectedQuantity()
+                        : originalDelivered.add(row.getExpectedQuantity());
+            }
+            String target = changes.get(changes.size() - 1).path("batchExpected").asText("");
+            if (target.matches("[0-9]+([.][0-9]+)?")) return new BigDecimal(target);
+            String first = changes.get(0).path("from").asText("");
+            if (!first.matches("[0-9]+([.][0-9]+)?")) return root.getExpectedQuantity();
+            originalDelivered = originalDelivered.add(new BigDecimal(first));
+        }
+        return originalDelivered;
     }
 
     private void requireTxnFree(PostSnapshot post, String transactionNo) {
