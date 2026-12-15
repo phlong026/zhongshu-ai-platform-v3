@@ -1196,6 +1196,48 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertHomeIds(home,boss,"owner","2026-11","soonPayable","1","4");
  }
 
+ @Test @org.springframework.transaction.annotation.Transactional
+ void ownerUnpostedEngineeringExpensesMoveToPayablesOnceWithoutChangingCost(){
+  createHomeTables();
+  var boss=fixture.post(fixture.store().orgId(),"boss",null);
+  long org=boss.orgId();
+  var finance=fixture.post(org,"finance",null);
+  var home=new HomeMetricsService(jdbc);
+  jdbc.execute("CREATE TEMP TABLE fr_eng_expense(id bigint,company_id bigint,project_id bigint,name text,amount_cents bigint,payable_id bigint,status text)");
+  jdbc.update("INSERT INTO fr_eng_project(id,company_id,name) VALUES(101,?,'本店项目'),(102,?,'其他门店项目')",org,org+1);
+  jdbc.update("""
+      INSERT INTO fr_eng_expense(id,company_id,project_id,name,amount_cents,status) VALUES
+      (11,?,101,'人工',100000,'REGISTERED'),(12,?,101,'撤销费用',90000,'CANCELLED'),
+      (13,?,102,'其他门店',90000,'REGISTERED'),(14,?,102,'未匹配本店项目',90000,'REGISTERED')
+      """,org,org,org+1,org);
+  String period="2026-11";
+  assertHomeIds(home,boss,"owner",period,"unpostedExpense","11");
+  assertThat(home.detail(boss,"owner",period,"unpostedExpense",1)).containsEntry("centsExact","100000")
+      .containsEntry("monthly",false).containsEntry("overdueCentsExact","0");
+  assertThat(home.detail(boss,"owner",period,"payable",1)).containsEntry("centsExact","0");
+  assertThat(home.financialRecord(boss,"owner",period,"unpostedExpense","expense",11))
+      .containsEntry("title","本店项目").containsEntry("original_cents",100000L).containsEntry("status","待挂账");
+  assertThatThrownBy(()->home.financialRecord(boss,"owner",period,"unpostedExpense","expense",13)).isInstanceOf(ServiceException.class);
+  assertThatThrownBy(()->home.detail(finance,"finance",period,"unpostedExpense",1)).isInstanceOf(ServiceException.class);
+  jdbc.update("INSERT INTO fr_fin_payable(id,company_id,project_id,total_cents) VALUES(21,?,101,100000)",org);
+  jdbc.update("UPDATE fr_eng_expense SET payable_id=21 WHERE id=11");
+  assertThat(home.detail(boss,"owner",period,"unpostedExpense",1)).containsEntry("centsExact","0");
+  assertThatThrownBy(()->home.financialRecord(boss,"owner",period,"unpostedExpense","expense",11)).isInstanceOf(ServiceException.class);
+  assertThat(home.detail(boss,"owner",period,"payable",1)).containsEntry("centsExact","100000");
+  jdbc.update("INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,status,pay_date,funding_type) VALUES(31,?,21,40000,'已核实',current_date,'COMPANY')",org);
+  assertThat(home.detail(boss,"owner",period,"payable",1)).containsEntry("centsExact","60000");
+  assertHomeIds(home,boss,"owner",period,"unpostedExpense");
+  assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_eng_expense WHERE id=11",Long.class)).isEqualTo(100000L);
+  // 迟到对账、作废付款不曾解除费用与应付的挂接；撤销整单也不能重新出现待挂。
+  jdbc.update("UPDATE fr_fin_payment SET status='已作废' WHERE id=31");
+  assertThat(home.detail(boss,"owner",period,"payable",1)).containsEntry("centsExact","100000");
+  assertHomeIds(home,boss,"owner",period,"unpostedExpense");
+  jdbc.update("UPDATE fr_fin_payable SET status='已作废' WHERE id=21");
+  jdbc.update("UPDATE fr_eng_expense SET status='CANCELLED' WHERE id=11");
+  assertHomeIds(home,boss,"owner",period,"payable");
+  assertHomeIds(home,boss,"owner",period,"unpostedExpense");
+ }
+
  private void createHomeMaterialQueueTables() {
   jdbc.execute("CREATE TEMP TABLE fr_eng_material(id bigint,company_id bigint,project_id bigint,quantity numeric,status text)");
   jdbc.execute("CREATE TEMP TABLE fr_eng_supply(id bigint,company_id bigint,project_id bigint,material_id bigint,supplier text,promise_date date,quantity numeric,status text,payable_id bigint,unit_price_cents bigint,basis text)");
