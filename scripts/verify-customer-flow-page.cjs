@@ -117,12 +117,15 @@ function harness(options = {}) {
     './status-sheet': require('../miniprogram/pages/customer-flow/status-sheet'),
     '../../utils/finance-date': require('../miniprogram/utils/finance-date'),
     './upload': { run: options.upload || (async () => ({ assetId: '800', title: '资料.pdf', mimeType: 'application/pdf' })) },
-    '../../utils/b-asset-download': { downloadTicketFile: async () => ({ tempFilePath: '/download.pdf', contentType: 'application/pdf' }) }
+    '../../utils/business-document': require('../miniprogram/utils/business-document'),
+    '../../utils/b-asset-download': { downloadTicketFile: options.download || (async () => ({ tempFilePath: '/download.pdf', contentType: 'application/pdf' })) }
   };
   const wx = { showToast: value => toasts.push(value), showModal: value => h.modal = value, showActionSheet: value => { h.actionSheet = value; },
     onBeforeAppRoute: listener => { h.beforeRoute = listener; },
     offBeforeAppRoute: listener => { if (h.beforeRoute === listener) h.beforeRoute = null; },
     navigateTo: value => navigations.push(value), chooseMessageFile: value => h.filePicker = value,
+    shareFileMessage: value => h.share = value, saveFileToDisk: value => h.saveFile = value,
+    getDeviceInfo: () => ({platform:options.platform || 'ios'}),
     chooseMedia: value => h.mediaPicker = value, previewImage: value => h.preview = value, openDocument: value => h.preview = value };
   if (options.routeMethods === 'none' || options.routeMethods === 'off-only') delete wx.onBeforeAppRoute;
   if (options.routeMethods === 'none' || options.routeMethods === 'on-only') delete wx.offBeforeAppRoute;
@@ -1533,6 +1536,54 @@ test('06报价设计文件独立于报价原单：换原单与改外部报价都
   assert.ok(h.page.data.activeRecord.attachments.some(file => file.assetId === '801' && file.title === '历史设计文件.pdf'));
 });
 
+const customerFileExtensions = ['pdf','jpg','jpeg','png','dwg','dxf','doc','docx','xls','xlsx'];
+test('测量原件和办理凭据都可选择 CAD 与 Office，页面标明单个文件的限额', async () => {
+  const {render}=require('./role-page-runtime.cjs');
+  const flatten=nodes=>nodes.flatMap(node=>[node,...flatten(node.children||[])]);
+  for (const step of ['HOUSE_SELECTION','MEASUREMENT','INTRODUCTION']) {
+    const h=harness({step});
+    await h.open();
+    h.page.chooseFile();
+    assert.deepEqual(copy(h.filePicker.extension),customerFileExtensions);
+    const hint=flatten(render(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),h.page.data)).map(n=>n.text || '').join(' ');
+    for (const value of ['DWG','DXF','Word','Excel','300 MB']) assert.ok(hint.includes(value),step+' '+value);
+  }
+});
+
+test('第06步本机 CAD 需确认后才转发，步骤切换和撤销文件会使旧确认失效', async () => {
+  for (const change of ['none','switch','remove','session','cancel']) {
+    const h=harness({step:'QUOTATION',upload:async()=>({assetId:'800',title:'结构图.DWG',mimeType:'image/vnd.dwg'})});
+    await h.open();
+    await h.page.startUpload({path:'/local/raw',name:'结构图.DWG'},model.SLOTS.designFile);
+    await h.page.previewFile({currentTarget:{dataset:{id:'800'}}});
+    assert.equal(h.preview,undefined);
+    assert.equal(h.share,undefined);
+    assert.equal(h.modal.confirmText,'转发文件');
+    const confirm=h.modal.success;
+    if(change==='switch')h.page.select('MEASUREMENT');
+    if(change==='remove')h.page.removeSlotFile({currentTarget:{dataset:{slot:'designFile'}}});
+    if(change==='session')h.switchSession();
+    confirm({confirm:change!=='cancel'});
+    if(change==='none')assert.deepEqual(copy(h.share),{filePath:'/local/raw',fileName:'结构图.DWG'});
+    else assert.equal(h.share,undefined,change);
+    assert.equal(h.callsFor('download').length,0);
+  }
+});
+
+test('凭票回看的 Word 和 Excel 传入文档类型，电脑端 DXF 可确认保存',async()=>{
+  for (const ext of ['doc','docx','xls','xlsx','dxf']) {
+    const h=harness({step:'MEASUREMENT',platform:'windows',download:async()=>({tempFilePath:'/tmp/file',contentType:'application/octet-stream'})});
+    h.state.steps[4].attachments=[{assetId:'89',title:'测量记录.'+ext.toUpperCase()}];
+    await h.open();
+    await h.page.previewFile({currentTarget:{dataset:{id:'89'}}});
+    assert.deepEqual(h.callsFor('download')[0].args,['42','MEASUREMENT','89']);
+    if (ext==='dxf') {
+      assert.equal(h.preview,undefined);assert.equal(h.saveFile,undefined);
+      h.modal.success({confirm:true});assert.equal(h.saveFile.filePath,'/tmp/file');assert.equal(h.share,undefined);
+    } else assert.deepEqual(copy(h.preview),{filePath:'/tmp/file',fileType:ext,showMenu:true});
+  }
+});
+
 test('专用资料拍照后按上传识别的类型预览，无需先保存或重新下载', async () => {
   const h = harness({ step: 'QUOTATION', upload: async pending => pending.file.name
     ? { assetId: '801', title: pending.file.name, mimeType: 'application/pdf' }
@@ -1602,7 +1653,7 @@ test('第06步两个正式栏分别调用拍照、相册和微信选文件，取
       p[choose](event);
       const picker = () => source ? h.mediaPicker : h.filePicker;
       if (source) assert.deepEqual(copy(picker().sourceType),[source]);
-      else assert.deepEqual(copy(picker().extension),['pdf','jpg','jpeg','png']);
+      else assert.deepEqual(copy(picker().extension),customerFileExtensions);
       picker().fail({errMsg:api+':fail cancel'});
       assert.equal(p.data.error,'');
       assert.equal(p.data.quoteDialog,'');

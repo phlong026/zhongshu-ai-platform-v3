@@ -3,6 +3,7 @@ const auth = require('../../api/auth');
 const apiScope = require('../../utils/api-scope');
 const navigation = require('../../utils/page-navigation');
 const api = require('./api');
+const documents = require('../../utils/business-document');
 const model = require('./model');
 const visitEntry = require('./visit-entry');
 const commandKey = require('../../utils/platform-crm').commandKey;
@@ -56,7 +57,7 @@ Page({
   ...require('./quote-originals').actions,
   ...statusSheet.actions,
   data: { missingTarget:'', noteChoices:[], completionIssues:[], quoteDialog:'', linkedQuoteResults:model.QUOTE_CHOICES.result.slice(0,-1), quoteChoices:model.QUOTE_CHOICES, fullValue:'', workflow: null, step: null, form: null, fields: [], facts: [], invitation: null, handoverCard: null, handoverLoading: false, handoverError: '', loading: false, refreshing: false,
-    uploadName: '', correcting: false, correctionReason: '', correctionLoading: false, legacySkipped: false, journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
+    fileHint: model.UPLOAD_HINT, uploadName: '', correcting: false, correctionReason: '', correctionLoading: false, legacySkipped: false, journeyOpen: false, showHistory: false, records: [], historyLoading: false, historyError: '', historyMore: false, activeRecord: null,
     quoteOptions: [], quotesLoading: false, quotesError: '', pickerIndexes: {note:0,scope:0,result:0,linkedResult:0,quote:0}, expanded: {}, skipMode: false, skipReason: '', skipReasonIndex:0,
     skipReasons: ['客户暂不需要带看', '客户已自行参观', '暂无法安排', '其他'], statusSheet: null, lostReasons: statusSheet.LOST_REASONS, todayStr: '' },
   onLoad(options = {}) {
@@ -705,7 +706,7 @@ Page({
   chooseFile() {
     if (!this.editable() || this.data.form.attachments.length >= 10) return;
     const savedScope = this._scope, code = this.selectedCode;
-    wx.chooseMessageFile({ count: 1, type: 'file', extension: ['pdf', 'jpg', 'jpeg', 'png'],
+    wx.chooseMessageFile({ count: 1, type: 'file', extension: documents.EXTENSIONS,
       success: response => { if (this.alive(savedScope) && code === this.selectedCode && response.tempFiles?.[0]) this.startUpload(response.tempFiles[0]); },
       fail: error => { if (this.alive(savedScope) && !/cancel/i.test(error.errMsg || '')) this.setData({ error: '文件选择失败，请重试' }); } });
   },
@@ -752,7 +753,7 @@ Page({
       success: response => receive({ file: response.tempFiles?.[0] }),
       fail: error => receive({ error: slotPickerError(source, error) }) };
     if (source !== 'wechat') return wx.chooseMedia({ ...options, mediaType: ['image'], sourceType: [source] });
-    return wx.chooseMessageFile({ ...options, type: 'file', extension: ['pdf', 'jpg', 'jpeg', 'png'] });
+    return wx.chooseMessageFile({ ...options, type: 'file', extension: documents.EXTENSIONS });
   },
   slotPickerPage() { return typeof getCurrentPages === 'function' ? getCurrentPages().slice(-1)[0] : null; },
   slotPickerMoved(picker) {
@@ -853,24 +854,26 @@ Page({
     if (!this.alive()) return;
     const assetId = String(event.currentTarget.dataset.id), record = this.data.activeRecord;
     const reused = event.currentTarget.dataset.source === 'HOUSE_SELECTION' && this.selectedCode === 'QUOTATION' && !record;
-    const source = record || (reused ? {stepCode:'HOUSE_SELECTION',attachments:model.reusableDesign(this.data.workflow)} : { stepCode: this.selectedCode,
-      attachments: (this.data.form?.attachments || []).concat(model.slotFiles(this.data.form)) });
-    const attachment = source.attachments.find(f => f.assetId === assetId);
+    const stepCode = record?.stepCode || (reused ? 'HOUSE_SELECTION' : this.selectedCode);
+    const files = () => record ? record.attachments : reused ? model.reusableDesign(this.data.workflow)
+      : (this.data.form?.attachments || []).concat(model.slotFiles(this.data.form));
+    const attachment = files().find(f => f.assetId === assetId);
     if (!attachment) return;
-    const preview = this._previewRequest = { scope: this._scope };
-    const alive = () => this.alive(preview.scope) && this._previewRequest === preview;
+    const preview = this._previewRequest = { scope: this._scope, customer: this.customerId, history: this.data.showHistory };
+    const alive = () => this._visible && this.alive(preview.scope) && this._previewRequest === preview
+      && this.customerId === preview.customer && this.data.activeRecord === record && this.data.showHistory === preview.history
+      && files().some(f => f.assetId === assetId);
     try {
       const local = this._localFiles[assetId];
       let localPath = local?.path, contentType = local?.mimeType || attachment.mimeType;
       if (!localPath) {
-        const ticket = await api.download(this.customerId, source.stepCode, assetId);
+        const ticket = await api.download(this.customerId, stepCode, assetId);
         if (!alive()) return;
-        const file = await require('../../utils/b-asset-download').downloadTicketFile({ http, downloadUrl: ticket.downloadUrl, alive, label: '节点资料' });
+        const file = await require('../../utils/b-asset-download').downloadTicketFile({ http, downloadUrl: ticket.downloadUrl, alive, label: '节点资料', timeout:120000 });
         if (!alive()) return;
         localPath = file.tempFilePath; contentType = file.contentType || contentType;
       }
-      if (/^image\//.test(contentType || '') || /\.(jpe?g|png)$/i.test(attachment.title)) wx.previewImage({ urls: [localPath] });
-      else wx.openDocument({ filePath: localPath, showMenu: true, fail: () => { if (alive()) this.setData({ error: '文件暂不能预览，请重新下载' }); } });
+      documents.openFile(wx, {filePath:localPath, title:attachment.title, contentType, alive, failed:error => this.setData({error})});
     } catch (error) {
       if (!alive()) return;
       if (accessRevoked(error)) return this.clear(model.errorText(error));

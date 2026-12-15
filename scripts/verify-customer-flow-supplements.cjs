@@ -22,9 +22,11 @@ function harness(step = 'CONTRACT') {
     async download(id,code,asset) { h.calls.push(['download',id,code,asset]); return { downloadUrl: '/original' }; }
   };
   const wx = { showActionSheet:options=>{h.sheet=options;}, chooseMedia: options => {h.picker=options;}, chooseMessageFile: options => {h.picker=options;},
+    showModal:options=>{h.modal=options;}, shareFileMessage:options=>{h.shared=options;},
     getFileSystemManager:()=>({access:options=>h.access?h.access(options):options.success()}),
     showToast: () => {}, previewImage: options => h.previews.push(options), openDocument: options => h.previews.push(options) };
   const modules = {
+    '../../../utils/business-document': require('../miniprogram/utils/business-document'),
     '../api': api, '../model': model, '../../../utils/api-scope': () => h.post ? 'orgA/post'+h.post : '',
     '../../../api/http': { token: () => h.post ? 'session' : '', currentPostId: () => h.post },
     '../../../api/auth': { currentApiPost: () => h.post ? { postId: h.post, orgId:'1', userId:'2' } : null },
@@ -98,7 +100,7 @@ test('当前已验收的图片和 PDF 可保存前分别预览，保存与回读
   h.picker.fail({errMsg:'chooseMessageFile:fail system error'});
   assert.match(c.data.writeError,/请重试/);
   h.choose(2);
-  assert.deepEqual(Array.from(h.picker.extension),['pdf','jpg','jpeg','png']);
+  assert.deepEqual(Array.from(h.picker.extension),['pdf','jpg','jpeg','png','dwg','dxf','doc','docx','xls','xlsx']);
   await h.picker.success({tempFiles:[{path:'/sample.pdf',name:'凭据.pdf'}]});
   await h.tap('openDraftAttachment',photo);
   await h.tap('openDraftAttachment',pdf);
@@ -111,6 +113,46 @@ test('当前已验收的图片和 PDF 可保存前分别预览，保存与回读
   assert.ok(!h.nodes().some(n=>n.attrs?.bindtap==='openDraftAttachment'));
   await h.tap('openAttachment',pdf);
   assert.deepEqual(h.call('download')[0].slice(1),[CUSTOMER,'INTRODUCTION',pdf]);
+});
+
+test('附加资料拒收后能移除重选，传输中断重新上传不复用旧票据',async()=>{
+  const h=harness('MEASUREMENT'), c=h.c;
+  await c.start();h.choose(2);
+  h.upload=async job=>{job.rejected=true;throw Error('资料验收未通过');};
+  await h.picker.success({tempFiles:[{name:'无效图纸.dxf',path:'/tmp/reject'}]});
+  assert.equal(c.data.retryUploadAllowed,false);
+  await h.tap('discardUpload');assert.equal(c.data.uploadError,'');
+  h.choose(2);
+  h.upload=async job=>{job.ticket={assetId:'12'};job.restartRequired=true;throw Error('文件传输中断');};
+  await h.picker.success({tempFiles:[{name:'图纸.dwg',path:'/tmp/retry'}]});
+  assert.equal(c.data.retryUploadAllowed,true);
+  h.upload=async job=>({assetId:ASSET,title:job.file.name,mimeType:'image/vnd.dwg'});
+  await h.tap('retryUpload');
+  assert.equal(h.uploads[2].ticket,undefined);
+  assert.equal(h.uploads[2].file.path,'/tmp/retry');
+  assert.deepEqual(c.data.files,[{assetId:ASSET,title:'图纸.dwg'}]);
+});
+
+test('附加资料按原件类型打开 Excel，CAD 草稿与保存后回读均需手动确认转发',async()=>{
+  const h=harness('MEASUREMENT'), c=h.c;
+  await c.start();h.choose(2);
+  assert.ok(h.nodes().some(n=>n.text?.includes('300 MB')&&n.text.includes('DWG')));
+  h.upload=async job=>job.file.name.endsWith('xlsx')
+    ? {assetId:'208',title:job.file.name,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}
+    : {assetId:ASSET,title:job.file.name,mimeType:'image/vnd.dxf'};
+  await h.picker.success({tempFiles:[{path:'/tmp/cad',name:'原图.dxf'},{path:'/tmp/table',name:'清单.xlsx'}]});
+  await h.tap('openDraftAttachment','208');
+  assert.equal(h.previews[0].fileType,'xlsx');
+  await h.tap('openDraftAttachment',ASSET);
+  assert.equal(h.shared,undefined);assert.equal(h.previews.length,1);
+  const confirmDraft=h.modal.success;
+  await h.tap('saveSupplement');
+  confirmDraft({confirm:true});assert.equal(h.shared,undefined);
+  h.download=async()=>({tempFilePath:'/tmp/download',contentType:'image/vnd.dxf; charset=binary'});
+  await h.tap('openAttachment',ASSET);
+  assert.equal(h.previews.length,1);
+  h.modal.success({confirm:true});
+  assert.equal(h.shared.fileName,'原图.dxf');assert.equal(h.shared.filePath,'/tmp/download');
 });
 
 test('切客户、切步、移除或收起后，未完成的草稿预览回调不会打开旧文件',async()=>{

@@ -69,3 +69,28 @@ test('session changes reject before request and after file arrival',async()=>{
   wxDownload({beforeSuccess:()=>{alive=false;}});
   await assert.rejects(downloadTicketFile({http,downloadUrl:ticket,alive:()=>alive}),/身份已切换/);
 });
+test('大文件下载适配微信 200 MB 上限，超限中止并提示获取原件',async()=>{
+  const limit=200*1024*1024;
+  let aborted=false;
+  const request=wxDownload();
+  const start=wx.downloadFile;
+  const download=size=>{
+    wx.downloadFile=options=>{
+      start(options);
+      return {onHeadersReceived:callback=>callback({header:{'Content-Length':String(size)}}),abort:()=>{aborted=true;}};
+    };
+    return downloadTicketFile({http,downloadUrl:ticket,timeout:120000});
+  };
+  assert.equal((await download(limit)).statusCode,200);
+  assert.equal(request().timeout,120000);assert.equal(aborted,false);
+  await assert.rejects(download(limit+1),/200 MB.*原件/);
+  assert.equal(aborted,true);
+});
+test('微信返回超限和网络失败时不展示临时下载地址',async()=>{
+  for(const [reason,message] of [['exceed max file size',/200 MB/],['connection lost',/重试/],['timeout exceeded',/重试/]]){
+    global.wx={downloadFile:options=>options.fail({errMsg:'downloadFile:fail '+reason+' '+ticket})};
+    await assert.rejects(downloadTicketFile({http,downloadUrl:ticket}),error=>{
+      assert.match(error.message,message);assert.doesNotMatch(error.message,/opaque|token=/);return true;
+    });
+  }
+});
