@@ -240,3 +240,75 @@ test('总部账本上下文未就绪时没有错亮，路由无回调只解锁�
   HQ.tap(4); h.tick();
   assert.equal(h.flights.length, 2);
 });
+
+for (const last of [2, 9, 4]) {
+  test('工程页先提交项目，旧回执不得吞掉跨窗最后一击 ' + last, t => {
+    const h = navigation(t, 'engineer'), p = h.localView(2);
+    p.tap(8); h.tick(75);
+    assert.deepEqual(h.local, [8]);
+    assert.equal(p.bar.data.selected, 2);
+    p.tap(last); h.tick(8); p.commit(); h.tick(90);
+    assert.equal(p.bar.data.selected, 8, '未收到最后回执前，不能替页面改高亮');
+    if (last === 4) {
+      assert.deepEqual(h.local, [8]);
+      assert.deepEqual(h.flights.map(f => [f.kind, f.url]), [['native', '/pages/profile/index']]);
+    } else {
+      assert.deepEqual(h.local, [8, last]);
+      p.commit(); assert.equal(p.bar.data.selected, last);
+      assert.deepEqual(h.flights, []);
+    }
+  });
+}
+
+test('工程同页 20 次慢回执：只认页面正在看的内容，不重复执行已受理的意图', t => {
+  const h = navigation(t, 'engineer'), p = h.localView(2);
+  const expected = [];
+  for (let i = 0; i < 20; i++) {
+    const index = [8, 2, 9][i % 3];
+    expected.push(index);
+    p.tap(index); h.tick(8); if (i) p.commit(); h.tick(67);
+    assert.deepEqual(h.local, expected);
+  }
+  p.tap(2); h.tick(90); p.commit();
+  assert.deepEqual(h.local, expected);
+  assert.equal(p.bar.data.selected, 2);
+});
+
+test('跨窗回执不能越过离页、换岗、令牌更新或外部视图接管', t => {
+  const h = navigation(t, 'engineer');
+  for (const reason of ['hide', 'post', 'session', 'external']) {
+    const p = h.localView(2);
+    p.tap(8); h.tick(75); p.tap(4);
+    if (reason === 'hide') p.hide();
+    if (reason === 'post') h.state.post.postId += '-new';
+    if (reason === 'session') h.state.generation++;
+    if (reason === 'external') p.page.data.navigationIndex = 9;
+    p.commit(); h.tick();
+    assert.deepEqual(h.flights, [], reason);
+  }
+});
+
+test('财务、总部及老板同页视图均以各自的已提交内容接收回点，不抢亮', t => {
+  const h = navigation(t, 'finance');
+  function check(first, next, fields, owner = false) {
+    const opened = [];
+    const p = h.mount(first, owner, {
+      data: { ...fields[first] },
+      switchWorkspaceTab(tab) {
+        opened.push(tab.index);
+        Object.assign(this.data, fields[tab.index]);
+        return true;
+      }
+    });
+    p.tap(next); h.tick(75); p.tap(first); h.tick(10);
+    if (owner) p.bar.properties.active = fields[next].area;
+    else p.bar.properties.activeIndex = next;
+    p.bar.refresh(); h.tick();
+    assert.deepEqual(opened, [next, first]);
+  }
+  check(16, 17, { 16: { view: 'desk' }, 17: { view: 'projects' } });
+  h.state.post.orgType = 'headquarters';
+  check(21, 22, { 21: { activeIndex: 21 }, 22: { activeIndex: 22 } });
+  Object.assign(h.state.post, { roleCode: 'boss', orgType: 'store' });
+  check(11, 12, { 11: { area: 'business' }, 12: { area: 'engineering' } }, true);
+});

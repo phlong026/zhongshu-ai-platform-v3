@@ -113,18 +113,34 @@ function select(index, nested, selected, bar) {
   stage({ tab, source, nested, selected, bar, state, scope });
 }
 
+// setData 会先改宿主页的数据，底栏属性 observer 可能晚一帧甚至数帧。
+// 读同一份 WXML 绑定值辨别已提交视图；只用于判定意图，不反写底栏。
+// 被保存锁/未就绪拦下的切换不会改页面数据，不能把 true 当作切换成功。
+function committedIndex(page, tabs, fallback) {
+  if (!page.switchWorkspaceTab || !page.data) return fallback;
+  const { navigationIndex, activeIndex, area, view } = page.data;
+  if (navigationIndex != null) return navigationIndex;
+  if (activeIndex != null) return activeIndex;
+  if (area) return tabs.find(t => t.key === 'owner-' + area)?.index ?? fallback;
+  if (!view || !tabs.some(t => t.key === 'finance-home')) return fallback;
+  const key = view === 'profile' ? 'profile' : ['desk', 'tasks'].includes(view) ? 'finance-home' : 'finance-books';
+  return tabs.find(t => t.key === key)?.index ?? fallback;
+}
+
 function stage(request) {
   // 初次点按与微信在途积压的意图共用窗口；点回当前栏即取消未下发的跳转。
   cancelTap();
-  const { tab, source, selected, scope } = request;
+  const { tab, source, scope } = request;
+  const selected = request.selected = committedIndex(source, nav().tabs, request.selected);
   if (tab.index === selected && !source.hasWorkspaceSubpage?.()) return;
   staged = request;
   request.timer = setTimeout(() => {
     if (staged !== request) return;
     staged = null;
     const bar = request.bar;
-    if (source !== current() || scope !== signature(nav().tabs) || bar?.__workspaceHidden || bar?.data?.hidden) return;
-    if (bar?.data?.selected != null && bar.data.selected !== selected) return;
+    const tabs = nav().tabs;
+    if (source !== current() || scope !== signature(tabs) || bar?.__workspaceHidden || bar?.data?.hidden) return;
+    if (committedIndex(source, tabs, bar?.data?.selected ?? selected) !== selected) return;
     openTab(request);
   }, TAP_WINDOW);
 }
