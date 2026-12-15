@@ -75,6 +75,9 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     private FranchiseDirectoryService.Item create(String raw,List<String> codes) {
         return directory.create(new FranchiseDirectoryService.RecordRequest("测试覆盖资料","测试甲","COVERAGE",raw,codes,"420000","420100",null),7);
     }
+    private FranchiseDirectoryService.Item franchise(String raw,List<String> codes) {
+        return directory.create(new FranchiseDirectoryService.RecordRequest("测试加盟门店","测试甲","FRANCHISE",raw,codes,"420000","420100",null),7);
+    }
     @SuppressWarnings("unchecked") private List<FranchiseMapService.MapRecord> records(Map<String,Object> snapshot){return (List<FranchiseMapService.MapRecord>)snapshot.get("records");}
     @SuppressWarnings("unchecked") private List<FranchiseMapService.Point> points(Map<String,Object> snapshot){return (List<FranchiseMapService.Point>)snapshot.get("points");}
     @SuppressWarnings("unchecked") private List<FranchiseMapService.Brand> brands(Map<String,Object> snapshot){return (List<FranchiseMapService.Brand>)snapshot.get("brands");}
@@ -205,7 +208,7 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test void directoryMultiBrandOpeningKeepsTheRecordBrandAndRejectsInvalidSelections() {
-        var item = create("黄陂区", List.of("420116"));
+        var item = franchise("黄陂区", List.of("420116"));
         var additional = brandService.create("金宅子");
         TenantContextHolder.setTenantId(IDS.incrementAndGet());
         var foreign = brandService.create("租户乙品牌");
@@ -489,7 +492,7 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test void bindingRequiresFreshConfirmedDistrictAndRetainsOriginalSourceAndMultiCountyRelationship() {
-        var item=create("黄陂区、新洲区",List.of("420116","420117"));
+        var item=franchise("黄陂区、新洲区",List.of("420116","420117"));
         var stale=new FranchiseDirectoryService.FromDirectoryRequest(item.id(),item.version()+1,"测试老板","13900001232",null,null,"","420116");
         assertThatThrownBy(()->directory.onboard(stale,7)).isInstanceOf(ServiceException.class).hasMessageContaining("已修改");
         var missingDistrict=new FranchiseDirectoryService.FromDirectoryRequest(item.id(),item.version(),"测试老板","13900001232",null,null,"",null);
@@ -515,8 +518,33 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
         assertThat(renamed.regionCodes()).containsExactly("420116","420117");
     }
 
+    @Test void resolvedCoverageCannotOpenAnAccountOrChangeTheSourceRecord() {
+        var source=row("coverage:district:1","测试甲","黄陂区",List.of("420116"));
+        var imported=directory.importRows(List.of(source),false,7);
+        var item=directory.get(imported.rows().get(0).recordId());
+        assertThat(item.matchStatus()).isEqualTo("RESOLVED");
+        assertThat(item.recordType()).isEqualTo("COVERAGE");
+        assertThat(directory.candidates("黄陂区")).isEmpty();
+        assertThatThrownBy(()->directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(
+                item.id(),item.version(),"测试老板","13900001235",null,null,"","420116"),7))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("加盟商档案");
+        assertThat(directory.get(item.id())).isEqualTo(item);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE tenant_id=?",Long.class,tenant)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM system_dept WHERE tenant_id=?",Long.class,tenant)).isZero();
+    }
+
+    @Test void inactiveFranchiseCannotOpenAnAccount() {
+        var item=franchise("黄陂区",List.of("420116"));
+        jdbc.update("UPDATE pf_franchise_directory SET active=false WHERE tenant_id=? AND id=?",tenant,item.id());
+        assertThat(directory.candidates("黄陂区")).isEmpty();
+        assertThatThrownBy(()->directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(
+                item.id(),item.version(),"测试老板","13900001236",null,null,"","420116"),7))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("停用");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE tenant_id=?",Long.class,tenant)).isZero();
+    }
+
     @Test void broadCitySourceCannotOpenAnAccountAndDoesNotCreateAccountSideEffects() {
-        var item=create("武汉市",List.of("420100"));
+        var item=franchise("武汉市",List.of("420100"));
         assertThatThrownBy(()->directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(item.id(),item.version(),"测试老板","13900001233",null,null,"","420116"),7))
                 .isInstanceOf(ServiceException.class).hasMessageContaining("具体区县");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE tenant_id=?",Long.class,tenant)).isZero();
@@ -525,7 +553,11 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     @Test void replayingTheOriginalImportAfterOpeningSkipsWithoutDowngradingTheFranchise() {
         var source=row("stable:source:1","测试甲","黄陂区、新洲区",List.of("420116","420117"));
         var imported=directory.importRows(List.of(source),false,7);
-        var item=directory.get(imported.rows().get(0).recordId());
+        var coverage=directory.get(imported.rows().get(0).recordId());
+        // Headquarters explicitly verifies the store before opening it; opening cannot change the record type.
+        var item=directory.update(coverage.id(),new FranchiseDirectoryService.RecordRequest(
+                "已确认测试门店",coverage.brand(),"FRANCHISE",coverage.originalRegionText(),coverage.regionCodes(),
+                coverage.provinceCode(),coverage.cityCode(),coverage.version()),7);
         directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(item.id(),item.version(),"测试老板","13900001239",null,null,"","420116"),7);
         var opened=directory.get(item.id());
         for(boolean dryRun:List.of(true,false)) {
@@ -569,7 +601,7 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test void linkedEditsKeepAccountAndCountyInSyncWithoutLosingMultiCountyCoverage() {
-        var item=create("黄陂区、新洲区",List.of("420116","420117"));
+        var item=franchise("黄陂区、新洲区",List.of("420116","420117"));
         var opened=directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(item.id(),item.version(),"测试老板","13900001238",null,null,"","420116"),7);
         var linked=directory.get(item.id());
         var renamed=directory.update(linked.id(),new FranchiseDirectoryService.RecordRequest("测试新档案名",linked.brand(),"FRANCHISE",linked.originalRegionText(),linked.regionCodes(),"420000","420100",linked.version()),7);
@@ -664,6 +696,10 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
         assertThat(linked.get(0).id()).isEqualTo(item.id());
         assertThat(linked.get(0).name()).isEqualTo(item.name());
         assertThat(linked.get(0).linkedOrgId()).isEqualTo(Long.toString(opened.orgId()));
+        assertThatThrownBy(()->directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(
+                item.id(),linked.get(0).version(),"测试老板","13900001240",null,null,null,"420116"),7))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("已开户");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_account WHERE tenant_id=?",Long.class,tenant)).isEqualTo(1L);
         assertThat(records(maps.snapshot()).stream().filter(r->r.recordType().equals("FRANCHISE")).toList()).hasSize(1);
     }
 }
