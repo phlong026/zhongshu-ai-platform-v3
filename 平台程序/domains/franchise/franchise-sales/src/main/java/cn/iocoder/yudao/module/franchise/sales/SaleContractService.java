@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.command.dal.CommandEventDO;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -96,6 +97,8 @@ public class SaleContractService {
     private final SalesAccess access;
     private final TransactionTemplate txTemplate;
     private final JdbcTemplate jdbcTemplate;
+    @jakarta.annotation.Resource
+    private SystemDirectory systemDirectory;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<cn.iocoder.yudao.module.franchise.api.AssetEvidenceQueryPort> evidence;
 
@@ -765,14 +768,22 @@ public class SaleContractService {
             return Map.of("receiptId",0,"declarationId",id,"stageStatus","PENDING_CONFIRMATION","replayed",false);
         });
     }
+    static boolean canRegisterFinancialStage(PostSnapshot post,SystemDirectory directory) {
+        return "store".equals(post.orgType()) && java.util.Set.of("finance","finance-lead").contains(post.roleCode())
+            && directory.roleHasPermission(post.roleCode(),"franchise:fin:query")
+            && directory.roleHasPermission(post.roleCode(),"franchise:fin:register")
+            && directory.roleHasPermission(post.roleCode(),"franchise:sale:collect");
+    }
+
     public java.util.List<Map<String,Object>> financialStages(PostSnapshot post) {
         return jdbcTemplate.queryForList("""
             SELECT s.id::text,s.contract_id::text,c.customer_id::text,customer.name AS customer_name,
               s.stage,s.label,s.sequence,s.trigger_type,s.trigger_node_index,s.plan_version,s.amount_cents,s.due_date,s.after_delivery,
+              CAST(? AS boolean) AS can_collect,
               COALESCE((SELECT sum(r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.receipt_id=r.id AND f.company_id=r.company_id AND f.status='已核实' AND f.replaced_by_id IS NULL AND NOT f.deleted),0)) FROM fr_sale_stage_receipt x JOIN fr_fin_receipt r ON r.id=x.receipt_id AND r.company_id=x.company_id WHERE x.stage_id=s.id AND x.company_id=s.company_id AND r.status='已登记' AND NOT r.deleted),0) AS collected_cents
             FROM fr_sale_payment_stage s JOIN fr_sale_contract c ON c.id=s.contract_id AND c.company_id=s.company_id LEFT JOIN fr_customer customer ON customer.id=c.customer_id AND customer.company_id=c.company_id
             WHERE s.company_id=? AND c.status='SIGNED' AND NOT c.deleted AND NOT s.deleted ORDER BY c.id,s.sequence,s.id
-            """,post.orgId());
+            """,canRegisterFinancialStage(post,systemDirectory),post.orgId());
     }
     public record ContractChange(long signAfterCents,long baseDoneCents,long capDoneCents,long tailCents,LocalDate tailDueDate,String reason){}
     /** 已发布客户端的原命令仍可重放，签后新请求不再生成计划版本。 */

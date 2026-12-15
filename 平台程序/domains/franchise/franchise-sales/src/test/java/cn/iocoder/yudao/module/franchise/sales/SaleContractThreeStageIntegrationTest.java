@@ -319,6 +319,9 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
             assertThat(r.get("id")).isEqualTo(String.valueOf(stage));
             assertThat(r.get("customer_id")).isEqualTo(String.valueOf(customerId));
             assertThat(r.get("customer_name")).isEqualTo("陈先生");
+            assertThat(r.get("contract_id")).isNotNull();
+            assertThat(r.get("plan_version")).isNotNull();
+            assertThat(r.get("can_collect")).isEqualTo(true);
         });
         String confirmationKey=idem();
         as(finance,()->contracts.confirmDeclaration(finance,id,confirmationKey));
@@ -647,6 +650,23 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
         var financial=contracts.financialStages(finance).stream()
                 .filter(row->Long.toString(stage).equals(row.get("id"))).findFirst().orElseThrow();
         assertThat(((Number)financial.get("collected_cents")).longValue()).isEqualTo(30_000_000L);
+    }
+
+    @Test
+    void collectionCapabilityRequiresEachRealPermissionOfTheCurrentFinancePost() {
+        var directory=org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.org.SystemDirectory.class);
+        String role=finance.roleCode();
+        var permissions=java.util.List.of("franchise:fin:query","franchise:fin:register","franchise:sale:collect");
+        for(String missing:permissions){
+            for(String permission:permissions)
+                org.mockito.Mockito.when(directory.roleHasPermission(role,permission)).thenReturn(!missing.equals(permission));
+            assertThat(SaleContractService.canRegisterFinancialStage(finance,directory)).isFalse();
+        }
+        for(String permission:permissions)org.mockito.Mockito.when(directory.roleHasPermission(role,permission)).thenReturn(true);
+        assertThat(SaleContractService.canRegisterFinancialStage(finance,directory)).isTrue();
+        for(String permission:permissions)
+            org.mockito.Mockito.when(directory.roleHasPermission(salesA1.roleCode(),permission)).thenReturn(true);
+        assertThat(SaleContractService.canRegisterFinancialStage(salesA1,directory)).isFalse();
     }
 
     // ========== 统一视图契约 ==========
