@@ -49,15 +49,22 @@ function toCents(input) {
  * 不回退 create_time（R04 禁止以录入时间冒充发生日期），且 monthOf 永不匹配任何月——
  * 不进入月度过滤与指标净额；核实补正后经修订链填入真实日期即回归月度。
  * M08-T08：退款按方向分流——client=客户退款（流出−）；expense=支出退回（供应商/劳务回流+）。 */
+function isEmployeeRecovery(row) {
+  return row?.employeeRecovery === true || String(row?.sourceRef || row?.source_ref || '').startsWith('employee-recovery:');
+}
+function isActiveRefund(row) {
+  return row?.status === '已核实' && !row.deleted && row.replacedById == null && row.replaced_by_id == null;
+}
 function ledgerRows(receipts, payments, refunds, month) {
+  const recoveries = new Set((receipts || []).filter(isEmployeeRecovery).map(r => String(r.id)));
   const monthOf = r => financeDay(r.receivedDate || r.payDate || r.date).slice(0, 7);
   const rows = [];
   for (const r of receipts || []) {
-    if (r.status !== '已登记') continue;
+    if (r.status !== '已登记' || r.deleted) continue;
     const date = financeDay(r.receivedDate) || '待归月';
     rows.push({ key: 'r-' + r.id, type: '收款', sign: '+', name: r.name, amountCents: r.amountCents,
       date, pendingDate: !r.receivedDate, status: r.status, id: r.id,
-      revisionVersion: r.revisionVersion });
+      revisionVersion: r.revisionVersion, ...(isEmployeeRecovery(r) ? {employeeRecovery:true} : {}) });
   }
   for (const p of payments || []) {
     if (p.status !== '已核实') continue;
@@ -66,11 +73,13 @@ function ledgerRows(receipts, payments, refunds, month) {
       date, pendingDate: !p.payDate, status: p.status, id: p.id });
   }
   for (const rf of refunds || []) {
-    if (rf.status !== '已核实') continue;
+    if (!isActiveRefund(rf)) continue;
     const expense = rf.refundDirection === 'expense';
+    const recovery = !expense && recoveries.has(String(rf.receiptId));
     const date = financeDay(rf.date) || '待归月';
     rows.push({ key: 'f-' + rf.id, type: expense ? '支出退回' : '退款', sign: expense ? '+' : '−',
-      name: expense ? (rf.fundingType==='EMPLOYEE'?'退回员工个人':'支出退回') : '客户退款', amountCents: rf.amountCents,
+      name: expense ? (rf.fundingType==='EMPLOYEE'?'退回员工个人':'支出退回') : recovery ? '员工归还退款' : '客户退款', amountCents: rf.amountCents,
+      ...(recovery ? {employeeRecoveryRefund:true} : {}),
       date, pendingDate: !rf.date, status: rf.status, id: rf.id });
   }
   const filtered = month ? rows.filter(r => monthOf(r) === month) : rows;
@@ -83,13 +92,13 @@ function ledgerRows(receipts, payments, refunds, month) {
 function metrics(receipts, payments, refunds, month, payables = []) {
   const transfers = new Set((payables || []).filter(isInternalTransfer).map(row => String(row.id)));
   const inMonth = (r, field) => !!month && financeDay(r[field]).slice(0, 7) === month; // month 空串护栏（Codex R1 边界）
-  const received = (receipts || []).filter(r => r.status === '已登记' && !isInternalTransfer(r) && inMonth(r, 'receivedDate'))
+  const received = (receipts || []).filter(r => r.status === '已登记' && !r.deleted && !isInternalTransfer(r) && inMonth(r, 'receivedDate'))
     .reduce((a, r) => a + (r.amountCents || 0), 0);
   const paid = (payments || []).filter(p => p.status === '已核实' && p.fundingType !== 'EMPLOYEE' && !isInternalTransfer(p) && (p.fundMovementLeg === false || !transfers.has(String(p.payableId))) && inMonth(p, 'payDate'))
     .reduce((a, p) => a + (p.amountCents || 0), 0);
-  const refunded = (refunds || []).filter(r => r.status === '已核实' && r.refundDirection !== 'expense' && inMonth(r, 'date'))
+  const refunded = (refunds || []).filter(r => isActiveRefund(r) && r.refundDirection !== 'expense' && inMonth(r, 'date'))
     .reduce((a, r) => a + (r.amountCents || 0), 0);
-  const expenseReturned = (refunds || []).filter(r => r.status === '已核实' && r.refundDirection === 'expense' && r.fundingType !== 'EMPLOYEE' && inMonth(r, 'date')).reduce((a,r)=>a+(r.amountCents||0),0);
+  const expenseReturned = (refunds || []).filter(r => isActiveRefund(r) && r.refundDirection === 'expense' && r.fundingType !== 'EMPLOYEE' && inMonth(r, 'date')).reduce((a,r)=>a+(r.amountCents||0),0);
   const metricYuan = cents => (cents / 100).toFixed(2);
   return {
     received: metricYuan(received),
@@ -112,7 +121,7 @@ function canAssignPayable(payable) {
     && status !== '已作废' && !payable.deleted;
 }
 
-function payableProgress(payables, payments, refunds) {
+function payableProgress(payables, payments, refunds, receipts = []) {
   if (!Array.isArray(payables)) throw new Error('应付数据不完整，请刷新重试');
   if (!Array.isArray(payments)) throw new Error('付款数据不完整，请刷新重试');
   if (!Array.isArray(refunds)) throw new Error('退款数据不完整，请刷新重试');
@@ -140,8 +149,14 @@ function payableProgress(payables, payments, refunds) {
     activePayments.set(paymentId, { payableId, pendingRemaining:pending });
     paidByPayable.set(payableId, (paidByPayable.get(payableId) || 0) + amount - pending);
   }
+  const returnedByReceipt = new Map();
   for (const refund of refunds) {
-    if (!refund || refund.status !== '已核实' || refund.refundDirection !== 'expense') continue;
+    if (!isActiveRefund(refund)) continue;
+    if (refund.refundDirection !== 'expense') {
+      const key = String(refund.receiptId);
+      if (refund.receiptId != null) returnedByReceipt.set(key, (returnedByReceipt.get(key) || 0) + cents(refund.amountCents,'退款',false));
+      continue;
+    }
     if (refund.paymentId == null) throw new Error('支出退回缺少付款编号，请刷新重试');
     const paymentId = String(refund.paymentId);
     if (!allPayments.has(paymentId)) throw new Error('支出退回对应付款不存在，请刷新重试');
@@ -152,16 +167,24 @@ function payableProgress(payables, payments, refunds) {
     payment.pendingRemaining-=returnedUnallocated;
     paidByPayable.set(payment.payableId, (paidByPayable.get(payment.payableId) || 0) - (amount-returnedUnallocated));
   }
+  const recoveries = new Map();
+  for (const receipt of receipts || []) {
+    if (!isEmployeeRecovery(receipt) || receipt.status !== '已登记' || receipt.deleted) continue;
+    const bill = String(receipt.sourceRef || receipt.source_ref).slice('employee-recovery:'.length);
+    const net = cents(receipt.amountCents,'员工归还',false) - (returnedByReceipt.get(String(receipt.id)) || 0);
+    recoveries.set(bill, (recoveries.get(bill) || 0) + net);
+  }
   return payables.map(payable => {
     if (!payable || payable.id == null) throw new Error('应付数据缺少编号，请刷新重试');
     let totalCents = cents(payable.totalCents, '应付', true);
     if(payable.sourceType==='reimbursement'){
       const origin=allPayments.get(String(payable.sourceRef));
-      totalCents=origin&&origin.status==='已核实'?origin.amountCents-(refunds||[]).filter(r=>r.status==='已核实'&&r.refundDirection==='expense'&&r.fundingType==='EMPLOYEE'&&String(r.paymentId)===String(origin.id)).reduce((n,r)=>n+r.amountCents,0):0;
+      totalCents=origin&&origin.status==='已核实'?origin.amountCents-(refunds||[]).filter(r=>isActiveRefund(r)&&r.refundDirection==='expense'&&r.fundingType==='EMPLOYEE'&&String(r.paymentId)===String(origin.id)).reduce((n,r)=>n+r.amountCents,0):0;
     }
     const paidCents = paidByPayable.get(String(payable.id)) || 0;
     const materialReview = typeof payable.materialReviewId === 'string' && !!payable.materialReviewId;
-    const remainingCents = materialReview ? 0 : Math.max(0, totalCents - paidCents);
+    const recovered = payable.sourceType==='reimbursement' ? recoveries.get(String(payable.id)) || 0 : 0;
+    const remainingCents = materialReview ? 0 : Math.max(0, totalCents - paidCents + recovered);
     return { ...payable, totalCents, paidCents, remainingCents, ...(materialReview ? { materialReview: true } : {}),
       canPay: !materialReview && payable.status === '进行中' && remainingCents > 0, canAssign: canAssignPayable(payable) };
   });
@@ -238,6 +261,6 @@ function voidNoticeText(row) {
 
 module.exports = {
   pageMode, registrationIssue, yuan, toCents, ledgerRows, metrics, payableProgress, canAssignPayable, shortcuts, filterSealedEntries, errorMessage,
-  PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, isInternalTransfer, canVoidPayment, voidReasonError, voidNoticeText,
+  PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, isInternalTransfer, isEmployeeRecovery, isActiveRefund, canVoidPayment, voidReasonError, voidNoticeText,
   SEALED
 };
