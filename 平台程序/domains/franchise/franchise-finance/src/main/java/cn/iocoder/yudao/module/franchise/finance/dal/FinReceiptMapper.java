@@ -13,10 +13,21 @@ import java.util.List;
 public interface FinReceiptMapper extends BaseMapperX<FinReceiptDO> {
     default FinReceiptDO lockById(Long id) { return selectOne(new LambdaQueryWrapperX<FinReceiptDO>().eq(FinReceiptDO::getId, id).last("FOR UPDATE")); }
 
+    /** 银行认领必须按原流水的组织和租户锁定有效收据；其他收退款入口沿用原锁定规则。 */
+    default FinReceiptDO lockForBankConfirm(Long id, Long companyId, Long tenantId) {
+        return selectOne(new LambdaQueryWrapperX<FinReceiptDO>()
+                .eq(FinReceiptDO::getId, id)
+                .eq(FinReceiptDO::getCompanyId, companyId)
+                .eq(FinReceiptDO::getTenantId, tenantId)
+                .apply("deleted = FALSE")
+                .last("FOR UPDATE"));
+    }
+
     default List<FinReceiptDO> selectByCompany(Long companyId, String status) {
         return selectList(new LambdaQueryWrapperX<FinReceiptDO>()
                 .eq(FinReceiptDO::getCompanyId, companyId)
                 .eqIfPresent(FinReceiptDO::getStatus, status)
+                .apply("待登记".equals(status), "deleted = FALSE")
                 .orderByDesc(FinReceiptDO::getCreateTime).orderByDesc(FinReceiptDO::getId));
     }
 

@@ -46,12 +46,12 @@ public class PurchaseCheckService {
                       WHEN q.id IS NULL OR q.status='已作废' OR q.stage IS DISTINCT FROM 'engineering'
                         OR q.recipient IS DISTINCT FROM s.supplier OR m.quantity<>s.quantity
                         OR s.unit_price_cents<=0 OR nullif(trim(s.basis),'') IS NULL
-                        OR round(m.quantity*s.unit_price_cents)+s.freight_cents<>q.total_cents
                         OR (q.source_ref IS NOT NULL AND q.source_ref<>('engineering-payable:'||s.project_id||':'||s.id))
                         OR EXISTS(SELECT 1 FROM fr_eng_supply other WHERE other.payable_id=q.id AND other.company_id=q.company_id AND other.id<>s.id)
                         THEN '应付不符'
                       WHEN pay.pending>0 OR pay.paid>q.total_cents OR pay.paid<0 THEN '付款待核'
-                      WHEN mv.returned>0 THEN '退料待核'
+                      WHEN mv.unsettled THEN '退料待核'
+                      WHEN round(m.quantity*s.unit_price_cents)+s.freight_cents-mv.settled_reduction<>q.total_cents THEN '应付不符'
                       WHEN a.defective THEN '待质检'
                       WHEN a.received>m.quantity THEN '超收待核'
                       WHEN a.received<m.quantity THEN '待收齐'
@@ -70,8 +70,16 @@ public class PurchaseCheckService {
                     AND actual_quantity IS NOT NULL) receipts
           ) a
           CROSS JOIN LATERAL (
-            SELECT coalesce(sum(v.quantity),0) returned,md5(string_agg(to_jsonb(v)::text,',' ORDER BY v.id)) movements
-            FROM fr_eng_material_movement v WHERE v.company_id=s.company_id AND v.project_id=p.id AND v.material_id=m.id AND v.kind='RETURN'
+            SELECT coalesce(sum(v.quantity),0) returned,md5(string_agg(to_jsonb(v)::text,',' ORDER BY v.id)) movements,
+                   coalesce(bool_or(k.unsettled),false) unsettled,
+                   coalesce(sum(settled.settled_cents) FILTER(WHERE NOT k.unsettled AND settled.outcome IN ('ADJUSTMENT','REFUND')),0) settled_reduction
+            FROM fr_eng_material_movement v
+            CROSS JOIN LATERAL (SELECT
+            """ + MaterialReturnResolutionSql.PENDING + """
+              AS unsettled) k
+            LEFT JOIN LATERAL (SELECT r.outcome,r.settled_cents FROM fr_fin_material_return_resolution r
+                WHERE r.company_id=v.company_id AND r.movement_id=v.id ORDER BY r.version DESC LIMIT 1) settled ON NOT k.unsettled
+            WHERE v.company_id=s.company_id AND v.project_id=p.id AND v.material_id=m.id AND v.kind='RETURN'
           ) mv
           CROSS JOIN LATERAL (
             SELECT coalesce(sum(t.amount_cents-greatest(coalesce(t.pending_link_cents,0),ref.amount)),0) paid,

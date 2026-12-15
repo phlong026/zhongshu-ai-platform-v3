@@ -348,14 +348,58 @@ public class FinanceController {
     @PreAuthorize("@post.has('" + FinPermissions.REGISTER + "')")
     public CommonResult<Map<String, Object>> registerPayment(@RequestHeader("Idempotency-Key") String idempotencyKey,
                                                              @Valid @RequestBody PaymentCommand cmd) {
+        if (cmd.materialReviewId() != null) throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.FIN_SOURCE_FORBIDDEN);
+        return savePayment(idempotencyKey, cmd);
+    }
+
+    @PostMapping("/payments/cancelled-material-supplements")
+    @Operation(summary = "取消材料后补记已实际付款（核对当前取消原单，不触发付款）")
+    @PreAuthorize("@post.has('" + FinPermissions.REGISTER + "')")
+    public CommonResult<Map<String, Object>> registerCancelledMaterialSupplement(
+            @RequestHeader("Idempotency-Key") String idempotencyKey, @Valid @RequestBody PaymentCommand cmd) {
+        if (cmd.materialReviewId() == null || cmd.materialReviewId().isBlank()) throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.STATE_VERSION_CONFLICT);
+        return savePayment(idempotencyKey, cmd);
+    }
+
+    @PostMapping("/payments/material-return-supplements")
+    @Operation(summary = "退料待核期间补记已实际付款（不发起付款、不关闭退料）")
+    @PreAuthorize("@post.has('" + FinPermissions.REGISTER + "')")
+    public CommonResult<Map<String, String>> registerMaterialReturnSupplement(
+            @RequestHeader("Idempotency-Key") String idempotencyKey, @Valid @RequestBody MaterialReturnPaymentCommand cmd) {
+        if (cmd.payableId()==null || cmd.movementId()==null || cmd.expectedVersion()==null) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.STATE_VERSION_CONFLICT);
+        }
+        long id=paymentService.registerMaterialReturnSupplement(currentPost.require(),idempotencyKey,
+                new FinPaymentService.PaymentCommand(cmd.payableId(),cmd.amountCents()==null?0:cmd.amountCents(),
+                        cmd.payDate(),cmd.transactionNo(),cmd.voucherFileId(),"COMPANY",null,null,
+                        cmd.accountName()==null?null:cmd.accountName().trim()),
+                new FinPaymentService.MaterialReturnSupplement(cmd.movementId(),cmd.snapshot(),cmd.expectedVersion()));
+        return success(Map.of("paymentId",Long.toString(id)));
+    }
+
+    public record MaterialReturnPaymentCommand(Long payableId, Long movementId, String snapshot, Long expectedVersion,
+                                               Long amountCents, LocalDate payDate, String accountName,
+                                               String transactionNo, Long voucherFileId) {}
+
+    private CommonResult<Map<String, Object>> savePayment(String idempotencyKey, PaymentCommand cmd) {
         long id = paymentService.register(currentPost.require(), idempotencyKey, new FinPaymentService.PaymentCommand(
                 cmd.payableId(), cmd.amountCents() == null ? 0 : cmd.amountCents(),
-                cmd.payDate(), cmd.transactionNo(), cmd.voucherFileId(), cmd.fundingType(), cmd.payerUserId(), cmd.payerName(), cmd.accountName()));
+                cmd.payDate(), cmd.transactionNo(), cmd.voucherFileId(), cmd.fundingType(), cmd.payerUserId(), cmd.payerName(), cmd.accountName(),
+                cmd.materialReviewId()));
         return success(Map.of("paymentId", id));
     }
 
     public record PaymentCommand(Long payableId, Long amountCents, LocalDate payDate,
-                                 String transactionNo, Long voucherFileId, String fundingType, Long payerUserId, String payerName, String accountName) {
+                                 String transactionNo, Long voucherFileId, String fundingType, Long payerUserId, String payerName, String accountName,
+                                 String materialReviewId) {
+        public PaymentCommand(Long payableId,Long amountCents,LocalDate payDate,String transactionNo,Long voucherFileId,
+                              String fundingType,Long payerUserId,String payerName,String accountName) {
+            this(payableId,amountCents,payDate,transactionNo,voucherFileId,fundingType,payerUserId,payerName,accountName,null);
+        }
+
         public PaymentCommand(Long payableId,Long amountCents,LocalDate payDate,String transactionNo,Long voucherFileId) {
             this(payableId,amountCents,payDate,transactionNo,voucherFileId,"COMPANY",null,null,null);
         }

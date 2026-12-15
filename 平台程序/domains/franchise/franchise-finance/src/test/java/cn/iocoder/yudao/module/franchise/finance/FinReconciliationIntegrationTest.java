@@ -2,6 +2,8 @@ package cn.iocoder.yudao.module.franchise.finance;
 
 import cn.iocoder.yudao.module.franchise.finance.dal.FinAbnormalFundDO;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinAbnormalFundMapper;
+import cn.iocoder.yudao.module.franchise.finance.dal.FinReceiptDO;
+import cn.iocoder.yudao.module.franchise.finance.dal.FinReceiptMapper;
 import cn.iocoder.yudao.module.franchise.finance.todo.FinanceTodoProvider;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.test.FranchiseFixture;
@@ -22,8 +24,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.BANK_RECEIPT_NOT_PENDING;
+import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.DESIGN_SOURCE_INVALID;
+import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.ORG_MISMATCH;
 import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.RECONCILIATION_MONTH_INVALID;
 import static cn.iocoder.yudao.module.franchise.org.FranchiseRoles.FINANCE;
+import static cn.iocoder.yudao.module.franchise.org.FranchiseRoles.FINANCE_LEAD;
 import static cn.iocoder.yudao.module.franchise.org.FranchiseRoles.SALES;
 import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 3. 待办投影：已核待关联逐条 fr-fin:abnormal-link:*，route=对账视图页，作废后即消失；非 finance 岗不可见。
  */
 @Import({FinReconciliationService.class, FinAbnormalFundService.class, FinanceTodoProvider.class,
-        FranchiseCommands.class, CommandLogImpl.class,
+        FinanceOrgScope.class, FinBankService.class, FinAttemptRecorder.class, FranchiseCommands.class, CommandLogImpl.class,
         FinReconciliationIntegrationTest.Config.class})
 class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
 
@@ -74,6 +80,10 @@ class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
     private FinAbnormalFundService abnormalFundService;
     @Resource
     private FinanceTodoProvider todoProvider;
+    @Resource
+    private FinBankService bank;
+    @Resource
+    private FinReceiptMapper receiptMapper;
     @Resource
     private FinAbnormalFundMapper abnormalFundMapper;
     @Resource
@@ -165,7 +175,98 @@ class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
                 .isTrue();
     }
 
+    @Test
+    void bankTodoRequiresAnExactActiveNonDesignReceiptAndNeverPicksOne() {
+        long org = store.orgId();
+        long flow = newBankFlow(org, 100_000L);
+        String key = "fr-fin:bank-confirm:" + flow;
+        PostSnapshot other = fixture.post(fixture.store().orgId(), FINANCE, null);
+        long foreign = bankCandidate(other.orgId(), "manual", 1L, false);
+        long otherTenant = bankCandidate(org, "manual", 2L, false);
+        long deleted = bankCandidate(org, "manual", 1L, true);
+        long design = bankCandidate(org, "design", 1L, false);
+        newReceipt(100_001L, FinReceiptService.STATUS_PENDING, null);
+        newReceipt(100_000L, FinReceiptService.STATUS_REGISTERED, LocalDate.of(2026, 11, 1));
+
+        assertThat(as(financeA, () -> todoProvider.list(financeA))).singleElement().satisfies(todo -> {
+            assertThat(todo.key()).isEqualTo(key);
+            assertThat(todo.title()).isEqualTo("核对银行流水来源 · 尾号 8712");
+            assertThat(todo.status()).isEqualTo("待核对来源");
+            assertThat(todo.amountCents()).isEqualTo(100_000L);
+            assertThat(todo.actionable()).isTrue();
+            assertThat(todo.appPath()).isEqualTo("/pages/admin/finance-desk/index?view=flows&tab=receivables&bankFlowId=" + flow);
+        });
+        assertThat(as(other, () -> todoProvider.list(other))).isEmpty();
+        // 即使误传别店快照，SQL 权限过滤也必须按实际工作身份收口。
+        assertThat(as(other, () -> todoProvider.list(financeA))).isEmpty();
+        assertThat(todoProvider.list(financeA)).isEmpty(); // as(...) 已清除工作身份
+        assertThat(as(salesA, () -> todoProvider.list(salesA))).isEmpty();
+        assertThat(as(financeA, () -> receiptMapper.selectByCompany(org, FinReceiptService.STATUS_PENDING)))
+                .extracting(FinReceiptDO::getId).doesNotContain(deleted, foreign);
+        assertError(() -> as(financeA, () -> bank.confirm(financeA, idem(), flow, foreign)), ORG_MISMATCH);
+        assertError(() -> as(financeA, () -> bank.confirm(financeA, idem(), flow, otherTenant)), ORG_MISMATCH);
+        assertError(() -> as(financeA, () -> bank.confirm(financeA, idem(), flow, deleted)), BANK_RECEIPT_NOT_PENDING);
+        assertError(() -> as(financeA, () -> bank.confirm(financeA, idem(), flow, design)), DESIGN_SOURCE_INVALID);
+
+        long first = bankCandidate(org, "manual", 1L, false);
+        PostSnapshot lead = fixture.post(org, FINANCE_LEAD, null);
+        assertThat(as(lead, () -> todoProvider.list(lead))).singleElement().satisfies(todo -> {
+            assertThat(todo.key()).isEqualTo(key);
+            assertThat(todo.title()).isEqualTo("匹配银行流水 · 尾号 8712");
+            assertThat(todo.status()).isEqualTo("待匹配");
+        });
+        long second = bankCandidate(org, "intercompany", 1L, false);
+        assertThat(as(financeA, () -> todoProvider.list(financeA))).extracting(TodoItem::key).containsExactly(key);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_bank_confirm WHERE bank_flow_id=?", Long.class, flow))
+                .isZero();
+        assertThat(as(financeA, () -> bank.confirm(financeA, idem(), flow, second))).isPositive();
+        assertThat(jdbc.queryForObject("SELECT receipt_id FROM fr_fin_bank_confirm WHERE bank_flow_id=?", Long.class, flow))
+                .isEqualTo(second);
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_fin_receipt WHERE id=?", String.class, first))
+                .isEqualTo(FinReceiptService.STATUS_PENDING);
+        assertThat(as(financeA, () -> todoProvider.list(financeA))).isEmpty();
+        // 历史状态不一致也不能重复认领已确认流水。
+        jdbc.update("UPDATE fr_fin_bank_flow SET status='待匹配' WHERE id=?", flow);
+        assertThat(as(financeA, () -> todoProvider.list(financeA))).isEmpty();
+    }
+
+    @Test
+    void bankTodoRevertsToSourceCheckAndUsesHeadquartersLedger() {
+        PostSnapshot hq = fixture.post(fixture.headquarters(), FINANCE, null);
+        long amount = SEQ.incrementAndGet(); // 总部由其他集成测试共用，避免与其候选同额
+        long flow = newBankFlow(hq.orgId(), amount);
+        long candidate = bankCandidate(hq.orgId(), "manual", 1L, false, amount);
+        String key = "fr-fin:bank-confirm:" + flow;
+        assertThat(as(hq, () -> todoProvider.list(hq))).filteredOn(t -> t.key().equals(key))
+                .singleElement().satisfies(todo -> {
+                    assertThat(todo.status()).isEqualTo("待匹配");
+                    assertThat(todo.appPath()).endsWith("&tab=ledger&bankFlowId=" + flow);
+                });
+        jdbc.update("UPDATE fr_fin_receipt SET status='已撤销' WHERE id=?", candidate);
+        assertThat(as(hq, () -> todoProvider.list(hq))).filteredOn(t -> t.key().equals(key))
+                .singleElement().satisfies(todo -> assertThat(todo.status()).isEqualTo("待核对来源"));
+    }
+
     // ========== helpers ==========
+
+    private long newBankFlow(long org, long amount) {
+        long id = 9_100_000_000_000_000L + SEQ.incrementAndGet(); // 超出前端安全整数，链接必须精确回指
+        jdbc.update("INSERT INTO fr_fin_bank_flow(id,company_id,bank_ref,amount_cents,bank_date,source)"
+                        + " VALUES(?,?,?,?,'2026-10-31','import')", id, org, "BANK-" + id + "-8712", amount);
+        return id;
+    }
+
+    private long bankCandidate(long org, String source, long tenant, boolean deleted) {
+        return bankCandidate(org, source, tenant, deleted, 100_000L);
+    }
+
+    private long bankCandidate(long org, String source, long tenant, boolean deleted, long amount) {
+        long id = SEQ.incrementAndGet();
+        jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,status,registrar_user_id,tenant_id,deleted)"
+                        + " VALUES(?,?,?,'到账核对',?,'待登记',?,?,?)",
+                id, org, source, amount, financeA.userId(), tenant, deleted);
+        return id;
+    }
 
     private void newReceipt(long amountCents, String status, LocalDate receivedDate) {
         jdbc.update("INSERT INTO fr_fin_receipt (id, company_id, source_type, name, amount_cents, status, "

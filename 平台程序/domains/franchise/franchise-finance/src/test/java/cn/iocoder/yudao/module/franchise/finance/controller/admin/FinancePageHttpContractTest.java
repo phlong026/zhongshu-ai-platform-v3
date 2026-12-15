@@ -110,6 +110,35 @@ class FinancePageHttpContractTest {
         });
     }
 
+    @Test
+    void materialReturnSupplementUsesSeparateAuthorizedRouteAndExactStringIds(){
+        String path="/franchise/finance/payments/material-return-supplements";
+        String data="""
+                {"payableId":"9223372036854775000","movementId":"9223372036854775001",
+                 "amountCents":50000,"payDate":"2026-12-12","expectedVersion":2,
+                 "snapshot":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                 "accountName":"公司实际账户","transactionNo":"流水 X"}
+                """;
+        context.run(ctx->{
+            var actualPayment=new FinPaymentService.PaymentCommand(9223372036854775000L,50000,
+                    java.time.LocalDate.of(2026,12,12),"流水 X",null,"COMPANY",null,null,"公司实际账户");
+            var intent=new FinPaymentService.MaterialReturnSupplement(9223372036854775001L,"a".repeat(64),2);
+            var service=ctx.getBean(FinPaymentService.class);
+            when(service.registerMaterialReturnSupplement(FINANCE,"precise-supplement",actualPayment,intent))
+                    .thenReturn(9223372036854775002L);
+            assertThatThrownBy(()->mvc(ctx).perform(post(path).header("Idempotency-Key","precise-supplement")
+                    .contentType(MediaType.APPLICATION_JSON).content(data))).hasRootCauseInstanceOf(AccessDeniedException.class);
+            when(directory.roleHasPermission("finance","franchise:fin:register")).thenReturn(true);
+            mvc(ctx).perform(post(path).contentType(MediaType.APPLICATION_JSON).content(data))
+                    .andExpect(status().isBadRequest());
+            mvc(ctx).perform(post(path).header("Idempotency-Key","precise-supplement")
+                    .contentType(MediaType.APPLICATION_JSON).content(data))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.paymentId").value("9223372036854775002"));
+            verify(service).registerMaterialReturnSupplement(FINANCE,"precise-supplement",actualPayment,intent);
+            org.mockito.Mockito.verify(service,org.mockito.Mockito.never()).register(any(),any(),any());
+        });
+    }
+
     private final FixedCurrentPost currentPost = new FixedCurrentPost();
     private final SystemDirectory directory = mock(SystemDirectory.class);
     private final FinReceiptMapper receiptMapper = mock(FinReceiptMapper.class);

@@ -8,6 +8,11 @@ final class FinExpenseSourceFixture {
 
     static void install(JdbcTemplate jdbc) {
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_material(id bigint primary key,company_id bigint,name text)");
+        jdbc.execute("ALTER TABLE fr_eng_material ADD COLUMN IF NOT EXISTS project_id bigint, ADD COLUMN IF NOT EXISTS status text");
+        jdbc.execute("""
+            CREATE TABLE IF NOT EXISTS fr_eng_material_movement(
+              id bigint PRIMARY KEY,company_id bigint,project_id bigint,material_id bigint,kind text,settlement_status text)
+            """);
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_supply(id bigint primary key,company_id bigint,project_id bigint,payable_id bigint,material_id bigint)");
         jdbc.execute("""
             ALTER TABLE fr_eng_supply
@@ -17,6 +22,7 @@ final class FinExpenseSourceFixture {
               ADD COLUMN IF NOT EXISTS unit_price_cents bigint DEFAULT 0,
               ADD COLUMN IF NOT EXISTS freight_cents bigint DEFAULT 0,
               ADD COLUMN IF NOT EXISTS supplier text,
+              ADD COLUMN IF NOT EXISTS payer text,
               ADD COLUMN IF NOT EXISTS status text DEFAULT 'READY_FINANCE'
             """);
     }
