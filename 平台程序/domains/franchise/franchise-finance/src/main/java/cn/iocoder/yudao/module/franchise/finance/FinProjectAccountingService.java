@@ -172,13 +172,19 @@ public class FinProjectAccountingService {
                FROM prior_project_allocations a) AS previous_legacy
         )
         SELECT f.*,
-          (f.source_basis-'costAllocations' || CASE WHEN h.current_effective IS NOT NULL
-             THEN jsonb_build_object('costAllocations',h.current_effective) ELSE '{}'::jsonb END)::text AS effective_basis,
+          -- 只去掉工程换人同时写入的字段。不递归删除原单、合同或费用自己的版本、时间、人员和凭证。
+          jsonb_set(b.effective,'{project}',(b.effective->'project')
+            -ARRAY['manager_user_id','assigned_engineer_user_id','revision','update_time'])::text AS financial_basis,
+          b.effective::text AS effective_basis,
           CASE WHEN h.current_effective IS NOT DISTINCT FROM h.previous_effective
              THEN (f.source_basis-'costAllocations' || CASE WHEN h.previous_legacy IS NOT NULL
                THEN jsonb_build_object('costAllocations',h.previous_legacy) ELSE '{}'::jsonb END)::text
           END AS original_legacy_basis
         FROM accounting_facts f CROSS JOIN allocation_hashes h
+        CROSS JOIN LATERAL (
+          SELECT f.source_basis-'costAllocations' || CASE WHEN h.current_effective IS NOT NULL
+            THEN jsonb_build_object('costAllocations',h.current_effective) ELSE '{}'::jsonb END AS effective
+        ) b
         """;
 
     /** 调用方必须先验证公司范围；工作台已按当前公司 / HQ 守卫授权，绝不修改全局 OrgScope。 */
@@ -215,13 +221,15 @@ public class FinProjectAccountingService {
         result.put("receivableCents",Long.toString(amount(row.get("receivable_cents"))));
         result.put("payableOutstandingCents",Long.toString(amount(row.get("outstanding_cents"))));
         result.put("engineeringSettled",row.get("engineering_settled"));
-        String hash=DigestUtil.sha256Hex(String.valueOf(row.get("effective_basis")));
+        // sourceHash 始终供下一次财务核对使用。历史签名只读，不能充当新提交的令牌。
+        String hash=DigestUtil.sha256Hex("project-finance:v2:"+row.get("financial_basis"));
         result.put("sourceHash",hash);
         Map<String,Object> latest=row.get("latest_snapshot")==null?null:parse(String.valueOf(row.get("latest_snapshot")));
         result.put("latestSnapshot",latest);result.put("version",latest==null?0:latest.get("version"));
-        // Read legacy confirmations using the allocation rows visible when they were confirmed.
+        // 旧确认只能按旧规则精确比对。若已换人且无法还原原始摘要，保留历史并请财务复核一次。
         Object legacyBasis=row.get("original_legacy_basis");
         boolean current=latest!=null&&(hash.equals(latest.get("sourceHash"))
+                || DigestUtil.sha256Hex(String.valueOf(row.get("effective_basis"))).equals(latest.get("sourceHash"))
                 || DigestUtil.sha256Hex(String.valueOf(row.get("source_basis"))).equals(latest.get("sourceHash"))
                 || legacyBasis!=null&&DigestUtil.sha256Hex(String.valueOf(legacyBasis)).equals(latest.get("sourceHash")));
         result.put("state",latest==null?"UNCONFIRMED":current?"CURRENT":"STALE");

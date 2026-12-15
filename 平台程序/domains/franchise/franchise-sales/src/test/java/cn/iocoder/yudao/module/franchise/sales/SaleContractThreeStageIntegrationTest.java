@@ -197,9 +197,105 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry("return_reason","补充实际到账信息").containsEntry("account_name","公司对公户").containsEntry("method","bank");
         assertThat(contracts.contractCollectionDeclarations(finance,c.getId())).isEmpty();
         assertThatThrownBy(()->contracts.confirmDeclaration(finance,declaration,idem())).isInstanceOf(ServiceException.class);
-        as(salesA1,()->contracts.collect(salesA1,stage,cmd,idem()));
-        assertThat(jdbc.queryForObject("SELECT status FROM fr_sale_collection_declaration WHERE id=?",String.class,declaration)).isEqualTo("SUPERSEDED");
+        as(salesA1,()->contracts.resubmitCollectionDeclaration(salesA1,stage,cmd,idem(),declaration));
+        assertThat(declarationStatus(declaration)).isEqualTo("SUPERSEDED");
         assertThat(contracts.stageCollected(finance,stage)).isZero();
+    }
+
+    @Test
+    void exactCashResubmissionPreservesOtherReturnedCashAndItsOriginalFacts() throws Exception {
+        var c=signedDeclarationContract();
+        long stage=stageIdOf(c.getId(),"SIGN_AFTER");
+        var original=new SaleContractService.CollectCommand(10000,"cash",null,java.time.LocalDate.now(),null,"原现金账户");
+        long first=declareAsSales(stage,original);
+        long second=declareAsSales(stage,original);
+        contracts.returnDeclaration(finance,first,"原第一笔原因",idem());
+        contracts.returnDeclaration(finance,second,"原第二笔原因",idem());
+
+        // A released client without an original ID can still submit and retry, but never closes either original.
+        String legacyKey=idem();
+        var legacy=as(salesA1,()->contracts.collect(salesA1,stage,original,legacyKey));
+        assertThat(as(salesA1,()->contracts.collect(salesA1,stage,original,legacyKey)))
+                .containsEntry("declarationId",legacy.get("declarationId")).containsEntry("replayed",true);
+        assertThat(declarationStatus(first)).isEqualTo("RETURNED");
+        assertThat(declarationStatus(second)).isEqualTo("RETURNED");
+
+        var controller=new SalesController(null,null,contracts,null,null,null,currentPost,null);
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        var corrected=new SaleContractService.CollectCommand(12000,"cash",null,original.receivedDate(),null,"已补充账户");
+        String key=idem();
+        var route="/franchise/sales/stages/"+stage+"/collection-declarations/"+second+"/resubmit";
+        var payload=cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(corrected);
+        currentPost.use(salesA1);
+        long replacement;
+        try {
+            var request=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(route)
+                    .header("Idempotency-Key",key).contentType("application/json").content(payload);
+            var reply=mvc.perform(request).andReturn().getResponse();
+            assertThat(reply.getStatus()).isEqualTo(200);
+            var body=cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseTree(reply.getContentAsString()).path("data");
+            replacement=Long.parseLong(body.path("declarationId").asText());
+            assertThat(body.path("replayed").asBoolean()).isFalse();
+        } finally { currentPost.clear(); }
+        assertThat(replacement).isNotEqualTo(first).isNotEqualTo(second);
+        assertThat(as(salesA1,()->contracts.resubmitCollectionDeclaration(salesA1,stage,corrected,key,second)))
+                .containsEntry("declarationId",replacement).containsEntry("replayed",true);
+        assertThatThrownBy(()->as(salesA1,()->contracts.resubmitCollectionDeclaration(salesA1,stage,corrected,key,first)))
+                .isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(salesA1,()->contracts.resubmitCollectionDeclaration(salesA1,stage,corrected,idem(),second)))
+                .isInstanceOf(ServiceException.class);
+        assertThat(declarationStatus(first)).isEqualTo("RETURNED");
+        assertThat(jdbc.queryForMap("SELECT status,amount_cents,account_name,return_reason FROM fr_sale_collection_declaration WHERE id=?",second))
+                .containsEntry("status","SUPERSEDED").containsEntry("amount_cents",10000L)
+                .containsEntry("account_name","原现金账户").containsEntry("return_reason","原第二笔原因");
+        assertThat(jdbc.queryForMap("SELECT status,amount_cents,account_name,receipt_id FROM fr_sale_collection_declaration WHERE id=?",replacement))
+                .containsEntry("status","PENDING").containsEntry("amount_cents",12000L)
+                .containsEntry("account_name","已补充账户").containsEntry("receipt_id",null);
+        assertThat(contracts.collectionDeclarations(finance)).extracting(r->r.get("id"))
+                .containsExactlyInAnyOrder(Long.toString(replacement),String.valueOf(legacy.get("declarationId")));
+        assertThat(jdbc.queryForObject("""
+                SELECT payload::jsonb->>'replacementDeclarationId' FROM pf_command_event
+                WHERE org_id=? AND aggregate_id=? AND command='sale-collection-declare'
+                """,String.class,salesA1.orgId(),replacement)).isEqualTo(Long.toString(second));
+        assertThat(contracts.stageCollected(finance,stage)).isZero();
+    }
+
+    @Test
+    void resubmissionRejectsPendingWrongStageWrongOwnerWrongOrganizationAndVoidedContract() {
+        var c=signedDeclarationContract();
+        long stage=stageIdOf(c.getId(),"SIGN_AFTER");
+        long anotherStage=stageIdOf(c.getId(),"BASE_DONE");
+        var cash=new SaleContractService.CollectCommand(10000,"cash",null,java.time.LocalDate.now());
+        long id=declareAsSales(stage,cash);
+        assertError(()->as(salesA1,()->contracts.resubmitCollectionDeclaration(salesA1,stage,cash,idem(),id)),REFERENCE_INVALID);
+        contracts.returnDeclaration(finance,id,"需要核对",idem());
+        assertError(()->as(salesA1,()->contracts.resubmitCollectionDeclaration(salesA1,anotherStage,cash,idem(),id)),REFERENCE_INVALID);
+        var otherSubmitter=fixture.post(store.orgId(),SALES,store.salesTeamA());
+        assertThat(otherSubmitter.userId()).isNotEqualTo(salesA1.userId());
+        assertError(()->as(otherSubmitter,()->contracts.resubmitCollectionDeclaration(otherSubmitter,stage,cash,idem(),id)),REFERENCE_INVALID);
+        assertError(()->as(finance,()->contracts.resubmitCollectionDeclaration(finance,stage,cash,idem(),id)),REFERENCE_INVALID);
+        var otherStore=fixture.store();
+        var otherCompany=fixture.post(otherStore.orgId(),SALES,otherStore.salesTeamA());
+        assertError(()->as(otherCompany,()->contracts.resubmitCollectionDeclaration(otherCompany,stage,cash,idem(),id)),STAGE_ALREADY_PAID);
+        jdbc.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=?",c.getId());
+        assertError(()->as(salesA1,()->contracts.resubmitCollectionDeclaration(salesA1,stage,cash,idem(),id)),CONTRACT_NOT_SIGNED);
+        assertThat(declarationStatus(id)).isEqualTo("RETURNED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_collection_declaration WHERE stage_id=?",Long.class,stage)).isEqualTo(1);
+    }
+
+    private SaleContractDO signedDeclarationContract() {
+        var c=as(salesA1,()->contracts.create(salesA1,contract(newCustomer(),100000,60000,40000,0),idem()));
+        as(salesA1,()->contracts.sign(salesA1,c.getId(),new SaleContractService.SignCommand(java.time.LocalDate.now(),9001L),
+                revisionOf(c.getId()),idem()));
+        return c;
+    }
+
+    private long declareAsSales(long stage,SaleContractService.CollectCommand command) {
+        return ((Number)as(salesA1,()->contracts.collect(salesA1,stage,command,idem())).get("declarationId")).longValue();
+    }
+
+    private String declarationStatus(long declarationId) {
+        return jdbc.queryForObject("SELECT status FROM fr_sale_collection_declaration WHERE id=?",String.class,declarationId);
     }
 
     @Test
@@ -223,6 +319,9 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
             assertThat(r.get("id")).isEqualTo(String.valueOf(stage));
             assertThat(r.get("customer_id")).isEqualTo(String.valueOf(customerId));
             assertThat(r.get("customer_name")).isEqualTo("陈先生");
+            assertThat(r.get("contract_id")).isNotNull();
+            assertThat(r.get("plan_version")).isNotNull();
+            assertThat(r.get("can_collect")).isEqualTo(true);
         });
         String confirmationKey=idem();
         as(finance,()->contracts.confirmDeclaration(finance,id,confirmationKey));
@@ -551,6 +650,23 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
         var financial=contracts.financialStages(finance).stream()
                 .filter(row->Long.toString(stage).equals(row.get("id"))).findFirst().orElseThrow();
         assertThat(((Number)financial.get("collected_cents")).longValue()).isEqualTo(30_000_000L);
+    }
+
+    @Test
+    void collectionCapabilityRequiresEachRealPermissionOfTheCurrentFinancePost() {
+        var directory=org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.org.SystemDirectory.class);
+        String role=finance.roleCode();
+        var permissions=java.util.List.of("franchise:fin:query","franchise:fin:register","franchise:sale:collect");
+        for(String missing:permissions){
+            for(String permission:permissions)
+                org.mockito.Mockito.when(directory.roleHasPermission(role,permission)).thenReturn(!missing.equals(permission));
+            assertThat(SaleContractService.canRegisterFinancialStage(finance,directory)).isFalse();
+        }
+        for(String permission:permissions)org.mockito.Mockito.when(directory.roleHasPermission(role,permission)).thenReturn(true);
+        assertThat(SaleContractService.canRegisterFinancialStage(finance,directory)).isTrue();
+        for(String permission:permissions)
+            org.mockito.Mockito.when(directory.roleHasPermission(salesA1.roleCode(),permission)).thenReturn(true);
+        assertThat(SaleContractService.canRegisterFinancialStage(salesA1,directory)).isFalse();
     }
 
     // ========== 统一视图契约 ==========

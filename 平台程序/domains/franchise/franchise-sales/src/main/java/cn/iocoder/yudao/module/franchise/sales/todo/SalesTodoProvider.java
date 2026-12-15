@@ -102,7 +102,8 @@ public class SalesTodoProvider implements TodoProvider {
             candidates.stream().filter(s -> today.equals(dueDate(s, engineeringDates)))
                     .findFirst().ifPresent(s -> items.add(new TodoItem(DOMAIN, DOMAIN + ":stage-pending:" + s.id(),
                             "回款待收 · " + SaleContractService.displayLabel(s.stage(), s.label()) + " · " + s.customerName(),
-                            "待收款", s.remainingCents(), true, null, contractPath(s.customerId()), s.createTime())));
+                            "待收款", s.remainingCents(), true, null,
+                            contractPath(s.customerId()) + "&todoStageId=" + s.id(), s.createTime())));
         });
         return items;
     }

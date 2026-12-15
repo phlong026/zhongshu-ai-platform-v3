@@ -361,9 +361,13 @@ public class FranchiseDirectoryService {
     @Transactional(rollbackFor=Exception.class)
     public FranchiseOnboardService.Result onboard(FromDirectoryRequest input,long actor) {
         if(input==null||text(input.recordId()).isEmpty())throw invalid("请选择加盟商名录记录");
-        lock(input.recordId());Item entry=get(input.recordId());
+        // Lock the active source row before checking eligibility or creating any account.
+        var rows=query(" AND d.id=? AND d.active=true FOR UPDATE OF d",input.recordId());
+        if(rows.isEmpty())throw new ServiceException(404,"加盟商名录记录不存在或已停用");
+        Item entry=rows.get(0);
         if(input.expectedVersion()==null||input.expectedVersion()!=entry.version())throw new ServiceException(409,"所选名录已修改，请重新选择");
         if(entry.linkedOrgId()!=null)throw new ServiceException(409,"该名录已开户，请从组织目录管理");
+        if(!"FRANCHISE".equals(entry.recordType()))throw invalid("品牌区域资料不能开户，请选择已确认的加盟商档案");
         if(!entry.matchStatus().equals("RESOLVED"))throw invalid("请先修订并确认名录的具体区县，再开通账号");
         var district=chooseDistrict(entry.regionCodes(),input.districtCode());
         var selectedBrandIds = FranchiseBrandService.parseBrandIds(input.brandIds());
@@ -382,10 +386,12 @@ public class FranchiseDirectoryService {
         if(result.reusedOrg())throw new ServiceException(409,"该加盟商已开通，请核对已有组织后关联");
         // The legacy account trigger makes a transitional row; bind the selected source row instead.
         jdbc.update("DELETE FROM pf_franchise_directory WHERE tenant_id=? AND account_id=? AND id<>? AND source_key=?",tenant(),result.accountId(),entry.id(),"account:"+result.accountId());
-        jdbc.update("""
-            UPDATE pf_franchise_directory SET account_id=?,org_id=?,record_type='FRANCHISE',whole_area_coverage=false,name=CASE WHEN record_type='FRANCHISE' THEN name ELSE ? END,version=version+1,updated_at=now()
-            WHERE tenant_id=? AND id=? AND org_id IS NULL
-            """,result.accountId(),result.orgId(),result.orgName(),tenant(),entry.id());
+        int bound=jdbc.update("""
+            UPDATE pf_franchise_directory SET account_id=?,org_id=?,version=version+1,updated_at=now()
+            WHERE tenant_id=? AND id=? AND version=? AND active=true AND record_type='FRANCHISE'
+              AND match_status='RESOLVED' AND org_id IS NULL AND account_id IS NULL
+            """,result.accountId(),result.orgId(),tenant(),entry.id(),entry.version());
+        if(bound!=1)throw new ServiceException(409,"名录状态已变化，请重新选择加盟商档案");
         return result;
     }
     private FranchiseRegionCatalog.Region chooseDistrict(List<String> codes,String chosen) {

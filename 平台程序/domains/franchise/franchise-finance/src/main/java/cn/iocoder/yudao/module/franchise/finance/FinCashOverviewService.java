@@ -175,7 +175,9 @@ public class FinCashOverviewService {
                WHEN c.contract_id IS NOT NULL THEN 'DIRECT_CONTRACT'
                WHEN c.engineering_collection_id IS NOT NULL THEN 'ENGINEERING' END AS "allocationKind",
           r.revision_version AS "receiptRevisionVersion",c.source_ref AS "sourceRef",c.category,
-          (c.voucher_file_id IS NULL OR NULLIF(trim(c.transaction_no),'') IS NULL) AS "missingEvidence"
+          -- 与财务待完善一致：仅现金收款免银行流水号；关联退款仍按退款原单核对。
+          (c.voucher_file_id IS NULL OR ((c.type<>'RECEIPT' OR COALESCE(r.method,'bank')<>'cash')
+            AND NULLIF(trim(c.transaction_no),'') IS NULL)) AS "missingEvidence"
         FROM cash c LEFT JOIN receipt_context r ON r.id=c.receipt_id
         """;
 

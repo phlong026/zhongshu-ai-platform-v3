@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.finance;
 
+import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
@@ -249,9 +250,13 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     }
 
     // The payroll service has locked and verified its own original record and expected payout count.
-    long registerPayrollPayment(PostSnapshot post,String key,EntryCommand cmd) {
+    long registerPayrollPayment(PostSnapshot post,String key,EntryCommand cmd,Long originalPayableId) {
         if (!"company".equals(cmd.scope()) || !"expense".equals(cmd.type())) throw exception(REFERENCE_INVALID_FIN);
-        return register(post,key,cmd,false);
+        if (originalPayableId==null) return register(post,key,cmd,false);
+        // 作废或退回只重开原应付的余额，不再生成一笔公司费用，也不改原业务日。
+        validateEntry(cmd);
+        return payments.register(post,key,new FinPaymentService.PaymentCommand(originalPayableId,cmd.amountCents(),
+                cmd.date(),cmd.transactionNo(),cmd.voucherFileId(),"COMPANY",null,null,cmd.accountName()));
     }
 
     private long register(PostSnapshot post,String key,EntryCommand cmd,boolean reviewManualExpense) {
@@ -398,14 +403,19 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             long org,List<cn.iocoder.yudao.module.franchise.finance.dal.FinPayableDO> rows) {
         if (rows.stream().noneMatch(q->"engineering".equals(q.getStage()) && ("进行中".equals(q.getStatus()) || "已结清".equals(q.getStatus())))) return rows;
         var ids=new HashMap<Long,String>();
-        jdbc.query("SELECT q.id,"+MATERIAL_REVIEW_ID+" AS review_id FROM fr_fin_payable q WHERE q.company_id=? "
+        var holds=new HashMap<Long,Boolean>();
+        jdbc.query("SELECT q.id,"+MATERIAL_REVIEW_ID+" AS review_id,NOT "
+                        +MaterialReturnResolutionSql.ALLOW_ORDINARY_PAYMENT+" AS return_hold FROM fr_fin_payable q WHERE q.company_id=? "
                         +"AND q.stage='engineering' AND q.status IN ('进行中','已结清') AND NOT q.deleted",
                 (org.springframework.jdbc.core.RowCallbackHandler) r -> {
-                    if(r.getString("review_id")!=null) ids.put(r.getLong("id"),r.getString("review_id"));
+                    long id=r.getLong("id");
+                    if(r.getString("review_id")!=null) ids.put(id,r.getString("review_id"));
+                    holds.put(id,r.getBoolean("return_hold"));
                 },org);
         for (var row:rows) {
             String review=ids.get(row.getId());
             if (review!=null) row.setMaterialReviewId(review).setStatus("待核实");
+            row.setMaterialReturnHold(holds.get(row.getId()));
         }
         return rows;
     }
@@ -420,6 +430,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         var q=payableForTerms(post.orgId(),id,false);
         var history=termHistory(post.orgId(),id);
         var result=new LinkedHashMap<String,Object>();
+        result.put("payableId",Long.toString(id));
         result.put("originalDate",q.get("original_date").toString());
         result.put("totalCents",q.get("total_cents"));
         result.put("dueDate",Objects.toString(q.get("due_date"),null));
@@ -427,6 +438,9 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         result.put("history",history);
         result.put("historyUnverified",legacyTerms(history));
         result.put("materialReviewId",pendingMaterialReview(post.orgId(),id));
+        result.put("materialReturnHold","engineering".equals(q.get("stage")) && Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT NOT " + MaterialReturnResolutionSql.ALLOW_ORDINARY_PAYMENT
+                    + " FROM fr_fin_payable q WHERE q.company_id=? AND q.id=?",Boolean.class,post.orgId(),id)));
         result.put("canCorrect","store".equals(post.orgType()) && "finance-lead".equals(post.roleCode())
                 && !legacyTerms(history));
         return result;
@@ -641,15 +655,15 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             CASE WHEN q.source_type='reimbursement' THEN advance.amount_cents
               - COALESCE((SELECT sum(f.amount_cents) FROM fs f
                  WHERE f.payment_id=advance.id AND f.funding_type='EMPLOYEE'),0)
-              + COALESCE((SELECT sum(r.amount_cents) FROM rs r WHERE r.source_ref='employee-recovery:'||q.id),0)
+              +
+        """ + EmployeeRecoverySql.CURRENT + """
               ELSE q.total_cents END - paid.cents) END AS remaining_cents
           FROM qs q
           LEFT JOIN fr_fin_payment advance ON q.source_type='reimbursement'
             AND advance.id::text=q.source_ref AND advance.company_id=q.company_id
-            AND advance.status='已核实' AND advance.funding_type='EMPLOYEE'
+            AND advance.status='已核实' AND NOT advance.deleted AND advance.funding_type='EMPLOYEE'
           CROSS JOIN LATERAL (
-            SELECT COALESCE(sum(CASE WHEN q.source_type='reimbursement' THEN m.amount_cents-returns.cents
-              ELSE LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0),m.amount_cents-returns.cents) END),0) AS cents
+            SELECT COALESCE(sum(LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0),m.amount_cents-returns.cents)),0) AS cents
             FROM ms m CROSS JOIN LATERAL (
               SELECT COALESCE(sum(f.amount_cents),0) AS cents FROM fs f WHERE f.payment_id=m.id
             ) returns WHERE m.payable_id=q.id
@@ -794,16 +808,33 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         if(s.projectId()!=null && accounting!=null)result.put("accounting",accounting.readAuthorized(org,s.projectId()));
         return result;
     }
+    private static final String REIMBURSEMENTS = """
+        SELECT q.id::text AS payable_id,q.project_id::text,q.book_id::text,q.recipient,q.stage,m.id::text AS origin_payment_id,
+          m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f
+            WHERE f.company_id=m.company_id AND f.payment_id=m.id AND f.funding_type='EMPLOYEE'
+              AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL),0) AS eligible_cents,
+          COALESCE((SELECT sum(p.amount_cents-GREATEST(COALESCE(p.pending_link_cents,0),
+            COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f
+              WHERE f.company_id=p.company_id AND f.payment_id=p.id AND f.status='已核实'
+                AND NOT f.deleted AND f.replaced_by_id IS NULL),0)))
+            FROM fr_fin_payment p WHERE p.company_id=q.company_id AND p.payable_id=q.id
+              AND p.status='已核实' AND NOT p.deleted),0) AS reimbursed_cents,
+        """ + EmployeeRecoverySql.CURRENT + """
+          AS recovered_cents, m.pay_date,m.payer_name,m.status AS origin_status
+        FROM fr_fin_payable q JOIN fr_fin_payment m ON m.company_id=q.company_id AND m.id::text=q.source_ref
+        WHERE q.company_id=? AND q.source_type='reimbursement' AND q.status<>'已作废' AND NOT q.deleted
+          AND m.status='已核实' AND NOT m.deleted AND m.funding_type='EMPLOYEE'
+        """;
+
     public List<Map<String,Object>> reimbursements(long org) {
-        return jdbc.queryForList("""
-            SELECT q.id::text AS payable_id,q.project_id::text,q.book_id::text,q.recipient,q.stage,m.id::text AS origin_payment_id,
-              m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=m.id AND f.status='已核实' AND f.funding_type='EMPLOYEE'),0) AS eligible_cents,
-              COALESCE((SELECT sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=p.id AND f.status='已核实'),0))) FROM fr_fin_payment p WHERE p.payable_id=q.id AND p.status='已核实'),0) AS reimbursed_cents,
-              COALESCE((SELECT sum(r.amount_cents) FROM fr_fin_receipt r WHERE r.company_id=q.company_id AND r.source_ref='employee-recovery:'||q.id AND r.status='已登记'),0) AS recovered_cents,
-              m.pay_date,m.payer_name,m.status AS origin_status
-            FROM fr_fin_payable q JOIN fr_fin_payment m ON m.company_id=q.company_id AND m.id::text=q.source_ref
-            WHERE q.company_id=? AND q.source_type='reimbursement' AND q.status<>'已作废' AND m.status='已核实' AND m.funding_type='EMPLOYEE' ORDER BY m.pay_date,q.id
-            """,org);
+        return jdbc.queryForList(REIMBURSEMENTS + " ORDER BY m.pay_date,q.id",org);
+    }
+
+    /** 正数为公司尚需报销，负数为员工尚需归还。两个写入口均先锁定同一报销单和原垫付。 */
+    static long employeeBalance(JdbcTemplate jdbc,long org,long id) {
+        return jdbc.query(REIMBURSEMENTS + " AND q.id=?", (rs,n) ->
+            rs.getLong("eligible_cents") - rs.getLong("reimbursed_cents") + rs.getLong("recovered_cents"),
+            org,id).stream().findFirst().orElseThrow(() -> exception(PAYABLE_NOT_FOUND));
     }
     public record Recovery(long amountCents,LocalDate date,String accountName,String transactionNo,Long voucherFileId) {}
     public record Supplement(String type,String note,Long voucherFileId) {}
@@ -837,12 +868,10 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         if(qs.isEmpty())throw exception(ORG_MISMATCH);var q=qs.get(0);
         if ("已作废".equals(q.get("status"))) throw exception(PAYABLE_VOIDED);
         jdbc.queryForList("SELECT id FROM fr_fin_payment WHERE id::text=? AND company_id=? FOR UPDATE",q.get("source_ref"),post.orgId());
-        var row=reimbursements(post.orgId()).stream().filter(r->String.valueOf(id).equals(r.get("payable_id")))
-                .findFirst().orElseThrow(() -> exception(PAYABLE_NOT_FOUND));
-        long recoverable=((Number)row.get("reimbursed_cents")).longValue()-((Number)row.get("eligible_cents")).longValue()-((Number)row.get("recovered_cents")).longValue();
+        long recoverable=-employeeBalance(jdbc,post.orgId(),id);
         if(cmd.amountCents()<=0 || cmd.amountCents()>recoverable || cmd.accountName()==null || cmd.accountName().isBlank())throw exception(PAYMENT_EXCEED_PAYABLE);
-        long receipt=receipts.register(post,"recover-"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(key),new FinReceiptService.RegisterCommand("manual","employee-recovery:"+id,"员工归还 · "+q.get("recipient"),cmd.amountCents(),cmd.date(),"other",cmd.transactionNo(),cmd.voucherFileId(),(Long)q.get("project_id"),null,null,null));
-        jdbc.update("UPDATE fr_fin_receipt SET book_id=?,category='员工往来',account_name=? WHERE id=?",q.get("book_id"),cmd.accountName(),receipt);
+        long receipt=receipts.registerEmployeeRecovery(post,"recover-"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(key),new FinReceiptService.RegisterCommand("manual","employee-recovery:"+id,"员工归还 · "+q.get("recipient"),cmd.amountCents(),cmd.date(),"other",cmd.transactionNo(),cmd.voucherFileId(),(Long)q.get("project_id"),null,null,null));
+        jdbc.update("UPDATE fr_fin_receipt SET book_id=?,category='员工往来',account_name=? WHERE id=? AND company_id=?",q.get("book_id"),cmd.accountName(),receipt,post.orgId());
         commands.record(post,"fin-employee-recovery",receipt,1,"fin-employee-recovery",input,key);return receipt;
     }
     public List<Map<String,Object>> staff(long org) {

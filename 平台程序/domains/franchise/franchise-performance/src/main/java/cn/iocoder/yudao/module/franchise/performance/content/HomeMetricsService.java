@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.performance.content;
 
+import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import org.springframework.jdbc.core.JdbcTemplate;
 import static cn.iocoder.yudao.module.franchise.api.EngineeringRectificationAssignments.ROUTING;
@@ -174,6 +175,14 @@ public class HomeMetricsService {
                 WHERE d.amount>0 AND t.due<=(SELECT today FROM cfg) GROUP BY p.id,p.name,p.customer_id
                 """);
             if (role.equals("owner")) {
+                // 与项目账 confirmed_cost 同口径；一经挂账就由应付承担成本，不能再叠加。
+                add(m,"unpostedExpense","待挂账费用","元",false,
+                        "本店已确认、尚未挂应付的工程费用。已计入项目成本，不含在待付余额内。","""
+                        SELECT e.id::text id,p.name title,e.name subtitle,NULL::date date,e.amount_cents amount,
+                               'expense' source_type,e.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
+                        FROM fr_eng_expense e JOIN projects p ON p.company_id=e.company_id AND p.id=e.project_id
+                        WHERE e.status='REGISTERED' AND e.payable_id IS NULL
+                        """);
                 add(m,"projectDueReview","待确认项目归属","元",false,
                         "有待收余额但尚无同公司合同与工程的可核对原单关系，暂不计入项目到期待收。",
                         "SELECT * FROM debts WHERE source_type='receivable' AND project_id IS NULL AND amount>0");
@@ -189,7 +198,7 @@ public class HomeMetricsService {
             add(m,"receivable","待收余额","元",false,"有效施工合同分期及未迁移项目工程约定，减财务确认净实收；旧工程无到期日时只计入待收余额，不计入到期待收。","SELECT * FROM debts WHERE amount>0");
             add(m,"dueReceipt","到期待收","元",false,"约定到期日不晚于今天的施工合同待收款，包含逾期款。","SELECT * FROM debts WHERE amount>0 AND date<=(SELECT today FROM cfg)");
             add(m,"undatedReceipt","待收无到期日","元",false,"未登记财务到期日的待收期次，包含有工程节点提示的款项。","SELECT * FROM debts WHERE amount>0 AND date IS NULL");
-            add(m,"payable","待付余额","元",false,"有效应付减实际核实付款；含员工待报销，扣除退款和冲抵影响。","SELECT * FROM obligations WHERE amount>0");
+            add(m,"payable","待付余额","元",false,"有效应付减实际核实付款；含员工待报销，扣除退款和冲抵影响，不含待挂账费用。","SELECT * FROM obligations WHERE amount>0");
             add(m,"soonPayable","近期需付","元",false,"已逾期及今天至未来6天到期的待付款，不含材料取消待核实及无到期日款项。",NORMAL_PAYABLE+"o.date<=(SELECT today+6 FROM cfg)");
             add(m,"undatedPayable","待付无到期日","元",false,"已有有效应付义务，尚未登记到期日，不含材料取消待核实。",NORMAL_PAYABLE+"o.date IS NULL");
             add(m,"materialPayableReview","材料取消待核实","元",false,"取消采购尚未核实结算的应付；金额为当前未付余额（仍含于待付余额），即使未付为零也保留待核实事项。","SELECT o.id,o.title,'材料取消 · 待核实' subtitle,o.date,o.date_source,greatest(o.amount,0)::bigint amount,o.source_type,o.source_id,o.customer_id,o.project_id"+REVIEW_OBLIGATIONS+MATERIAL_REVIEW_ID+" IS NOT NULL");
@@ -335,9 +344,11 @@ public class HomeMetricsService {
         obligations AS (
           SELECT q.id::text id,COALESCE(q.recipient,'待补收款方') title,COALESCE(q.stage,'待付款') subtitle,q.due_date date,
           CASE WHEN q.due_date IS NULL THEN 'UNDATED' ELSE 'FINANCE_REGISTERED' END date_source,
-          (CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id AND f.funding_type='EMPLOYEE'),0) FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted),0) ELSE q.total_cents END
-          -COALESCE((SELECT sum(LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0),m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id),0))) FROM fr_fin_payment m WHERE m.payable_id=q.id AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted),0)
-          +CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT sum(r.amount_cents) FROM fr_fin_receipt r WHERE r.company_id=q.company_id AND r.source_ref='employee-recovery:'||q.id AND r.status='已登记' AND NOT r.deleted),0) ELSE 0 END)::bigint amount,
+          (CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id AND f.funding_type='EMPLOYEE'),0)
+            +
+        """ + EmployeeRecoverySql.CURRENT + """
+            FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND m.funding_type='EMPLOYEE' AND NOT m.deleted),0) ELSE q.total_cents END
+          -COALESCE((SELECT sum(LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0),m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id),0))) FROM fr_fin_payment m WHERE m.payable_id=q.id AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted),0))::bigint amount,
           CASE WHEN q.source_type='reimbursement' THEN 'reimbursement' ELSE 'payable' END source_type,q.id::text source_id,q.customer_id::text customer_id,q.project_id::text project_id
           FROM fr_fin_payable q WHERE q.company_id=(SELECT org FROM cfg) AND NOT q.deleted AND q.status<>'已作废'
         )
@@ -367,6 +378,7 @@ public class HomeMetricsService {
             case "receipt" -> "SELECT id,company_id,status,name description,amount_cents original_cents FROM fr_fin_receipt WHERE NOT deleted";
             case "payment" -> "SELECT id,company_id,status,'公司付款' description,amount_cents original_cents FROM fr_fin_payment WHERE NOT deleted";
             case "refund" -> "SELECT id,company_id,status,reason description,amount_cents original_cents FROM fr_fin_refund WHERE NOT deleted";
+            case "expense" -> "SELECT id,company_id,'待挂账' status,name description,amount_cents original_cents FROM fr_eng_expense WHERE status='REGISTERED' AND payable_id IS NULL";
             case "payable","reimbursement" -> "SELECT id,company_id,"+("materialPayableReview".equals(key)?"'待核实' AS status":"status")+",recipient description,total_cents original_cents FROM fr_fin_payable WHERE NOT deleted";
             default -> throw exception(PERF_INPUT_INVALID,"无效原单类型");
         };

@@ -15,7 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import static org.assertj.core.api.Assertions.*;
 
-@Import({DesignFeeSettlementAdapter.class,DesignFinanceLocks.class,FranchiseCommands.class,CommandLogImpl.class,
+@Import({FinProjectAccountService.class,DesignFeeSettlementAdapter.class,DesignFinanceLocks.class,FranchiseCommands.class,CommandLogImpl.class,
         FinReceiptService.class,FinPaymentService.class,FinRefundService.class,DesignFeeActionService.class,FinProjectLedgerService.class,EngineeringLedgerQueryAdapter.class,FinBankService.class,FinAttemptRecorder.class,
         DesignFeeSettlementIntegrationTest.Config.class})
 class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
@@ -29,6 +29,7 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
         @Bean cn.iocoder.yudao.module.franchise.api.AssetAccessPort assets() {return org.mockito.Mockito.mock(cn.iocoder.yudao.module.franchise.api.AssetAccessPort.class);}
         @Bean cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort accounts() {return org->1;}
     }
+    @Resource FinProjectAccountService projectAccounts;
     @Resource DesignFeeSettlementPort settlement;
     @Resource PlatformTransactionManager transactionManager;
     @Resource JdbcTemplate jdbc;
@@ -40,6 +41,63 @@ class DesignFeeSettlementIntegrationTest extends FranchisePgIntegrationTest {
     @Resource EngineeringLedgerQueryAdapter engineeringLedger;
     @Resource FinBankService bank;
     @org.junit.jupiter.api.BeforeEach void organizations() { storeOrg=fixture.store().orgId();headquartersOrg=fixture.headquarters(); }
+
+    @Test void progressSeparatesSubmissionStagesAndOnlyDeductsEffectiveReceiptRefunds() {
+        OVERRIDES.put(610070L,new CommissionQueryPort.CommissionFeeView(610070,storeOrg,headquartersOrg,2,
+                "DESIGNING",100000,0,DesignFeeSettlementPort.Mode.AREA_FULL,321,1,1,null,null,"总部设计"));
+        currentPost.use(fixture.post(headquartersOrg,"finance",null));
+        jdbc.update("""
+            INSERT INTO fr_fin_receipt(id,company_id,source_type,source_ref,name,amount_cents,status,registrar_user_id) VALUES
+            (80701,?,'design','610070:1:FIRST','首款',50000,'已登记',1),
+            (80702,?,'design','610070:2:FULL','全款',100000,'已登记',1)
+            """,headquartersOrg,headquartersOrg);
+        var current=projectAccounts.designFeeProgress(headquartersOrg,610070);
+        assertThat(current.submissionVersion()).isEqualTo(2);
+        assertThat(current.tailReceived()).isZero();
+        assertThat(current.firstReceived()).isZero();
+        assertThat(current.fullReceived()).isEqualTo(100000);
+        jdbc.update("""
+            INSERT INTO fr_fin_receipt(id,company_id,source_type,source_ref,name,amount_cents,status,registrar_user_id) VALUES
+            (80703,?,'design','610070:1:tail','旧尾款',30000,'已登记',1),
+            (80704,?,'design','610070:1:first','旧首款',1500,'已登记',1),
+            (80705,?,'design','610070:2:FULL','非生效',600,'待登记',1),
+            (80706,?,'design','610070:2:UNKNOWN','无效期款',700,'已登记',1),
+            (80707,?,'design','610070:2:FULL:TAIL','无效来源',800,'已登记',1),
+            (80708,?,'design','610070:2:FULL','不同组织',900,'已登记',1)
+            """,headquartersOrg,headquartersOrg,headquartersOrg,headquartersOrg,headquartersOrg,storeOrg);
+        jdbc.update("""
+            INSERT INTO fr_fin_refund(id,receipt_id,company_id,amount_cents,status,reason,operator_user_id,voided_at,deleted) VALUES
+            (90701,80701,?,100,'已核实','首款退',1,null,false),
+            (90702,80702,?,2000,'已核实','全款退',1,null,false),
+            (90703,80702,?,500,'已核实','第二次退',1,null,false),
+            (90704,80703,?,400,'已核实','尾款退',1,null,false),
+            (90705,80702,?,800,'已作废','已作废',1,now(),false),
+            (90706,80702,?,700,'已核实','已删除',1,null,true)
+            """,headquartersOrg,headquartersOrg,headquartersOrg,headquartersOrg,headquartersOrg,headquartersOrg);
+        var full=projectAccounts.designFeeProgress(headquartersOrg,610070);
+        assertThat(full.fullReceived()).isEqualTo(100000);
+        assertThat(full.fullRefunded()).isEqualTo(2500);
+        assertThat(full.getFullNet()).isEqualTo(97500);
+        assertThat(full.getFirstNet()).isZero();
+        assertThat(full.getTailNet()).isZero();
+        var previous=projectAccounts.designFeeProgress(headquartersOrg,610070,1);
+        assertThat(previous.firstReceived()).isEqualTo(51500);
+        assertThat(previous.getFirstNet()).isEqualTo(51400);
+        assertThat(previous.getTailNet()).isEqualTo(29600);
+        assertThat(previous.getFullNet()).isZero();
+        currentPost.use(fixture.post(storeOrg,"finance",null));
+        assertThat(projectAccounts.designFeeProgress(storeOrg,610070).fullReceived()).isZero();
+    }
+
+    @Test void currentSubmissionWithoutReceiptsNeverBorrowsAnOlderPayment() {
+        OVERRIDES.put(610071L,new CommissionQueryPort.CommissionFeeView(610071,storeOrg,headquartersOrg,2,"DESIGNING",10000,5000));
+        currentPost.use(fixture.post(headquartersOrg,"finance",null));
+        jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,source_type,source_ref,name,amount_cents,status,registrar_user_id) VALUES(80710,?,'design','610071:1:TAIL','历史尾款',5000,'已登记',1)",headquartersOrg);
+        var current=projectAccounts.designFeeProgress(headquartersOrg,610071);
+        assertThat(current.submissionVersion()).isEqualTo(2);
+        assertThat(current.tailReceived()).isZero();
+        assertThat(projectAccounts.designFeeProgress(headquartersOrg,610071,1).tailReceived()).isEqualTo(5000);
+    }
 
     @Test void mandatoryRefusesUnscopedTransactionAndOuterFailureRollsBack() {
         var actor=fixture.post(storeOrg,"finance",null);

@@ -1204,6 +1204,22 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261215.1713__employee_recovery_net.sql",
+      "location": "franchise",
+      "version": "20261215.1713",
+      "source_sha256": "4dbb9a4a81ead6cbc8c849f997a21dcca645996f5f40810e47a54ffd2adbaa8b",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261215.1810__fr_fin_material_return_resolution.sql",
+      "location": "franchise",
+      "version": "20261215.1810",
+      "source_sha256": "ac3e01cdea066b08279d8f7d6bb06eb95cbb63489ea1a4fd61847dfaf032e38a",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261022.851__fr_system_roles_menus.sql",
       "location": "franchise-system",
       "version": "20261022.851",
@@ -3136,6 +3152,26 @@
       "selector": "bank_flow_id JOIN fr_fin_bank_flow(company_id IN B_ORG)；tried_receipt_id 引用闭包",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_material_return_claim",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商；保留同公司原退料、凭据认领及其唯一约束，条款证据闭合原应付及条款版本，退款证据闭合原退款及其付款。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261215.1810__fr_fin_material_return_resolution.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_material_return_resolution",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 归属加盟商；保留同公司原退料、供应、应付、历史结算版本、对应凭据及操作人和岗位，不合并或重写审计记录。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261215.1810__fr_fin_material_return_resolution.sql"
       ],
       "runtime_verified": false
     },
@@ -5897,6 +5933,32 @@
         ],
         "limitations": "已使用财务岗、月奖或采购复核、分配的记录会阻止回退，保留原始财务证据。",
         "execution_verified": false
+      },
+      {
+        "version": "20261215.1713",
+        "source_migration": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261215.1713__employee_recovery_net.sql",
+        "status": "STATIC_FILE_READ_NOT_EXECUTED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-finance/src/main/resources/db/migration-undo/franchise/V20261215.1713__undo_employee_recovery_net.sql",
+            "source_sha256": "75531d04e3424ec4eb04ddbd3443e0039450b33560374007301e4d4cc9d31348"
+          }
+        ],
+        "limitations": "仅替换结算函数和退款触发器，不更新历史资金或应付行。仍有有效员工归还退款时禁止回退到毛额计算。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261215.1810",
+        "source_migration": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261215.1810__fr_fin_material_return_resolution.sql",
+        "status": "ISOLATED_PG_TESTED_TARGET_NOT_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-finance/src/main/resources/db/migration-undo/franchise/V20261215.1810__undo_fr_fin_material_return_resolution.sql",
+            "source_sha256": "578d189a11b65dc0b4543a6a744d4ff265c35717212723d8919940ac63d8d1eb"
+          }
+        ],
+        "limitations": "仅两张退料审计表均为空时允许撤销；任一有结算或凭据认领记录、部分结构缺失均拒绝。应用回退保留审计表及原应付、已付和退款。未验证生产恢复。",
+        "execution_verified": true
       }
     ]
   },
