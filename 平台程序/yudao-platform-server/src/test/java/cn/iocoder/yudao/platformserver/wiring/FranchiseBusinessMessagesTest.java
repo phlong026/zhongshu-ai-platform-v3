@@ -140,6 +140,13 @@ class FranchiseBusinessMessagesTest {
         var directory=org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.org.SystemDirectory.class);
         org.mockito.Mockito.when(directory.roleHasPermission(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq("franchise:engineering:query")))
                 .thenAnswer(i->java.util.Set.of("engineer","project-manager","boss","owner","finance","finance-lead").contains(i.getArgument(0)));
+        for(String permission:java.util.List.of("franchise:fin:query","franchise:fin:register","franchise:sale:collect")){
+            org.mockito.Mockito.when(directory.roleHasPermission("finance",permission)).thenReturn(true);
+            org.mockito.Mockito.when(directory.roleHasPermission("finance-lead",permission)).thenReturn(true);
+        }
+        for(String role:java.util.List.of("sales","sales-lead","boss"))
+            for(String permission:java.util.List.of("franchise:sale:query","franchise:sale:collect"))
+                org.mockito.Mockito.when(directory.roleHasPermission(role,permission)).thenReturn(true);
         return new cn.iocoder.yudao.module.platform.workflow.message.MessageCenterService(jdbc,p->new cn.iocoder.yudao.module.platform.workflow.TodoList(tasks,tasks.size(),java.util.List.of()),java.util.List.of(new FranchiseMessageResolver(jdbc,directory)));
     }
     cn.iocoder.yudao.module.platform.workflow.message.MessageCenterService.Query query(String mode,String keyword,Integer limit,Long before){
@@ -212,6 +219,30 @@ class FranchiseBusinessMessagesTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_message_delivery_checkpoint",Long.class)).isEqualTo(1);
     }
 
+
+    @Test void dueContractStageNeverFallsThroughToPayableAndRequiresAnExactSource() {
+        String key="fr-fin-workbench:receivable:56";
+        String path="/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage=56&homeStageVersion=1";
+        var task=new cn.iocoder.yudao.module.platform.workflow.TodoItem("fr-fin-receivable",key,"合同待收","待核对",100L,true,null,path,null);
+        var wrong=new cn.iocoder.yudao.module.platform.workflow.TodoItem("fr-fin-receivable","fr-fin-workbench:receivable:57","坏链接","待核对",100L,true,null,"/pages/admin/finance-desk/index?view=flows&tab=payables",null);
+        var missingVersion=new cn.iocoder.yudao.module.platform.workflow.TodoItem("fr-fin-receivable","fr-fin-workbench:receivable:58","旧链接","待核对",100L,true,null,"/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage=58",null);
+        var center=center(java.util.List.of(task,wrong,missingVersion));
+        var finance=post(10,1,"finance");
+        var pending=center.list(finance,query("PENDING","",30,null)).items();
+        assertThat(pending).hasSize(1);
+        assertThat(pending.get(0)).containsEntry("actionPath",path).containsEntry("actionLabel","核对收款");
+        assertThat(center.open(finance,"todo:"+key)).containsEntry("actionPath",path);
+        assertThat(center.list(post(10,1,"sales"),query("PENDING","",30,null)).pending()).isZero();
+
+        jdbc.execute("""
+            INSERT INTO pf_message(id,user_id,org_id,type,route,object_id,title,business_context) VALUES
+             (41,10,1,'BUSINESS','finance',56,'同编号付款','{"sourceTable":"fr_fin_payable"}'),
+             (42,10,1,'BUSINESS','finance',56,'合同收款','{"sourceTable":"fr_sale_payment_stage"}')
+            """);
+        assertThat(center.open(finance,"41")).containsEntry("actionable",false);
+        assertThat(center.open(finance,"42")).containsEntry("actionable",true).containsEntry("actionPath",path);
+    }
+
     @Test void broadProviderResultsCannotExposeAnotherSalespersonsCustomer(){
         jdbc.execute("INSERT INTO fr_customer VALUES(101,1,77,'另一业务员客户')");
         var task=new cn.iocoder.yudao.module.platform.workflow.TodoItem("fr-sale","fr-sale:contract-sign:5","合同待签","待签订",100L,true,null,"/pages/workflow/index?view=contract&id=101",null);
@@ -224,12 +255,28 @@ class FranchiseBusinessMessagesTest {
         assertThat(cn.iocoder.yudao.module.platform.workflow.message.MessageCenterService.json("123")).isEmpty();
     }
 
-    @Test void returnedEngineeringDeclarationUsesTheEngineersProjectInsteadOfSalesContract(){
-        jdbc.execute("CREATE TABLE fr_sale_collection_declaration(id bigint,company_id bigint,stage_id bigint,applicant_user_id bigint,return_reason text); CREATE TABLE fr_sale_payment_stage(id bigint,contract_id bigint,customer_id bigint,stage text); CREATE TABLE fr_eng_project(id bigint,company_id bigint,sale_contract_id bigint,manager_user_id bigint,name text); INSERT INTO fr_sale_collection_declaration VALUES(55,1,56,30,'补充凭据'); INSERT INTO fr_sale_payment_stage VALUES(56,57,100,'BASE_DONE'); INSERT INTO fr_eng_project VALUES(58,1,57,30,'测试工程')");
-        var todo=new cn.iocoder.yudao.module.platform.workflow.TodoItem("fr-sale-finance","fr-sale-finance:returned:55","资料待补充","待补充",100L,true,null,"/pages/workflow/index?view=contract&id=100",null);
-        var c=center(java.util.List.of(todo));var rows=c.list(post(30,1,"engineer"),query("PENDING","",30,null)).items();
-        assertThat(rows).hasSize(1);assertThat(rows.get(0).get("actionPath")).isEqualTo("/pages/build/record/index?view=collection&id=58");
-        assertThat(c.list(post(31,1,"engineer"),query("PENDING","",30,null)).items()).isEmpty();
+    @Test void returnedSalesDeclarationLinkNeedsExactOriginalAndOwnCustomerScope(){
+        String path="/pages/workflow/index?view=collection-resubmit&id=100&contractId=53&todoStageId=56&returnDeclarationId=55";
+        var exact=new cn.iocoder.yudao.module.platform.workflow.TodoItem("fr-sale-finance","fr-sale-finance:returned:55",
+                "补充到账申报","待补充",100L,true,null,path,null);
+        var wrong=new cn.iocoder.yudao.module.platform.workflow.TodoItem("fr-sale-finance","fr-sale-finance:returned:56",
+                "补充到账申报","待补充",100L,true,null,path,null);
+        var legacy=new cn.iocoder.yudao.module.platform.workflow.TodoItem("fr-sale-finance","fr-sale-finance:returned:57",
+                "旧链接","待补充",100L,true,null,"/pages/workflow/index?view=contract&id=100",null);
+        var table=center(java.util.List.of(wrong,legacy,exact));
+        var mine=table.list(post(10,1,"sales"),query("PENDING","",30,null)).items();
+        assertThat(mine).hasSize(1);assertThat(mine.get(0)).containsEntry("actionPath",path).containsEntry("actionLabel","补充到账申报");
+        assertThat(table.list(post(10,2,"sales"),query("PENDING","",30,null)).items()).isEmpty();
+        assertThat(table.list(post(10,1,"engineer"),query("PENDING","",30,null)).items()).isEmpty();
+    }
+
+    @Test void returnedEngineeringDeclarationUsesOnlyItsExactEngineeringSource(){
+        String path="/pages/build/record/index?view=collection-resubmit&id=58&stage=BASE_DONE&installmentId=56&planVersion=1&returnDeclarationId=55";
+        var legacy=new cn.iocoder.yudao.module.platform.workflow.TodoItem("fr-sale-finance","fr-sale-finance:returned:55","旧链接","待补充",100L,true,null,"/pages/workflow/index?view=contract&id=100",null);
+        var exact=new cn.iocoder.yudao.module.platform.workflow.TodoItem("fr-sale-finance","fr-eng-declaration:returned:55","补充到账申报","待补充",null,true,null,path,null);
+        var c=center(java.util.List.of(legacy,exact));var rows=c.list(post(30,1,"engineer"),query("PENDING","",30,null)).items();
+        assertThat(rows).hasSize(1);assertThat(rows.get(0).get("actionPath")).isEqualTo(path);
+        assertThat(c.list(post(31,1,"finance"),query("PENDING","",30,null)).items()).isEmpty();
     }
     @Test void reassignedPerformanceTaskDoesNotExposeItsSnapshotToFormerAssignee(){
         jdbc.execute("CREATE TABLE fr_perf_task(id bigint,company_id bigint,assignee_user_id bigint,title text); INSERT INTO fr_perf_task VALUES(60,1,10,'任务A')");

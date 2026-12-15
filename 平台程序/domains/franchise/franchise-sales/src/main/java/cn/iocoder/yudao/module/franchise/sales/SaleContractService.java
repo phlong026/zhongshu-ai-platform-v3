@@ -642,6 +642,29 @@ public class SaleContractService {
      */
     /** 业务/工程提交到账线索；资金事实只在财务确认时产生。 */
     public Map<String,Object> declareCollection(PostSnapshot post,long stageId,CollectCommand cmd,String key) {
+        return declareCollection(post,stageId,cmd,key,null,null,null);
+    }
+
+    /** 业务补充已退回的原申报，只替换本期由本人提交的指定原单。 */
+    public Map<String,Object> resubmitCollectionDeclaration(PostSnapshot post,long stageId,CollectCommand cmd,
+                                                             String key,long replacementDeclarationId) {
+        if (!"store".equals(post.orgType()) || !java.util.Set.of("sales","sales-lead","boss").contains(post.roleCode()) || replacementDeclarationId<=0) {
+            throw exception(REFERENCE_INVALID);
+        }
+        return declareCollection(post,stageId,cmd,key,replacementDeclarationId,null,null);
+    }
+
+    Map<String,Object> resubmitEngineeringDeclaration(PostSnapshot post,long contractId,long stageId,CollectCommand cmd,String key,
+            cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.EngineeringReplacement replacement) {
+        if (!"store".equals(post.orgType()) || !java.util.Set.of("engineer","project-manager").contains(post.roleCode())
+                || replacement==null || replacement.originalId()<=0 || replacement.stageId()!=stageId)
+            throw exception(REFERENCE_INVALID);
+        return declareCollection(post,stageId,cmd,key,null,replacement,contractId);
+    }
+
+    private Map<String,Object> declareCollection(PostSnapshot post,long stageId,CollectCommand cmd,String key,
+            Long replacementDeclarationId,
+            cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.EngineeringReplacement replacement,Long expectedContract) {
         return txTemplate.execute(status -> {
             String method = cmd.method() == null ? "" : cmd.method().trim();
             String transactionNo = cmd.transactionNo() == null || cmd.transactionNo().isBlank()
@@ -655,11 +678,26 @@ public class SaleContractService {
             String token="sale-declare:"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(FranchiseCommandKeys.normalize(key));
             jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(?,0))) s",Integer.class,post.orgId()+":"+token);
             var input=new java.util.LinkedHashMap<String,Object>();input.put("stageId",stageId);input.put("command",cmd);
+            // Keep the original request fingerprint for released clients and bind a new retry to its exact original.
+            if(replacementDeclarationId!=null)input.put("replacementDeclarationId",replacementDeclarationId);
+            if (replacement!=null) input.put("engineeringReplacement",replacement);
             var prior=commands.replayed(post,token,input);
             if(prior.isPresent())return Map.of("receiptId",0,"declarationId",prior.get().getAggregateId(),"stageStatus","PENDING_CONFIRMATION","replayed",true);
             var row=stages.selectById(stageId);
             if(row==null || row.getCompanyId()!=post.orgId() || Boolean.TRUE.equals(row.getDeleted()))throw exception(STAGE_ALREADY_PAID);
-            requireSIGNED(contracts.lockById(row.getContractId()));
+            var contract=requireSIGNED(lockContract(post,row.getContractId()));
+            if(replacementDeclarationId!=null || replacement!=null) {
+                // Both roles lock the active contract before the exact stage; no typed replacement can move to another plan.
+                var activeStage=stages.lockById(stageId);
+                if(activeStage==null || activeStage.getCompanyId()!=post.orgId() || Boolean.TRUE.equals(activeStage.getDeleted())
+                        || !java.util.Objects.equals(activeStage.getContractId(),contract.getId())
+                        || !java.util.Objects.equals(activeStage.getPlanVersion(),contract.getPaymentPlanVersion()))
+                    throw exception(REFERENCE_INVALID);
+                if (replacement!=null && (!java.util.Objects.equals(activeStage.getContractId(),expectedContract)
+                        || activeStage.getPlanVersion()==null || activeStage.getPlanVersion().longValue()!=replacement.planVersion()
+                        || cmd.amountCents()>activeStage.getAmountCents()-stageCollectedInTx(stageId,post.orgId())))
+                    throw exception(REFERENCE_INVALID);
+            }
             if(cmd.amountCents()<=0 || cmd.receivedDate()==null || cmd.receivedDate().isAfter(LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))))throw exception(STAGE_AMOUNT_INVALID);
             // The sales workflow declares payment leads without a finance upload channel.
             // Preserve that contract; whenever an identity is provided, enforce the same active-claim rules.
@@ -684,7 +722,8 @@ public class SaleContractService {
                 if (!pending.isEmpty()) {
                     var existing=pending.get(0);
                     if (!"PENDING".equals(existing.get("status"))) throw PaymentPlanRules.invalid("该流水已经财务核实");
-                    if (!java.util.Objects.equals(existing.get("stage_id"),stageId)
+                    if (replacementDeclarationId!=null || replacement!=null
+                            || !java.util.Objects.equals(existing.get("stage_id"),stageId)
                             || !java.util.Objects.equals(existing.get("applicant_user_id"),post.userId())
                             || !java.util.Objects.equals(existing.get("amount_cents"),cmd.amountCents())
                             || !java.util.Objects.equals(existing.get("method"),method)
@@ -695,13 +734,30 @@ public class SaleContractService {
                     }
                     return Map.of("receiptId",0,"declarationId",existing.get("id"),"stageStatus","PENDING_CONFIRMATION","replayed",true);
                 }
-                jdbcTemplate.update("""
+            }
+            if (replacementDeclarationId!=null) {
+                // No evidence/amount/date matching. A new or old client without an original ID never changes any returned row.
+                // Engineering originals use a different project-scoped command and cannot be replaced from the sales form.
+                int superseded = jdbcTemplate.update("""
+                        UPDATE fr_sale_collection_declaration d SET status='SUPERSEDED'
+                        WHERE d.id=? AND d.company_id=? AND d.stage_id=? AND d.applicant_user_id=?
+                          AND d.status='RETURNED' AND d.receipt_id IS NULL AND NOT (%s)
+                          AND EXISTS (SELECT 1 FROM pf_command_event e WHERE e.domain='franchise'
+                            AND e.aggregate_type='sale-collection-declaration' AND e.command='sale-collection-declare'
+                            AND e.org_id=d.company_id AND e.aggregate_id=d.id AND e.actor_user_id=d.applicant_user_id
+                            AND e.actor_role_code IN ('sales','sales-lead','boss'))
+                        """.formatted(ENGINEERING_DECLARATION),replacementDeclarationId,post.orgId(),stageId,post.userId());
+                if(superseded!=1)throw exception(REFERENCE_INVALID);
+            } else if (replacement!=null) {
+                var originals=jdbcTemplate.queryForList(cn.iocoder.yudao.module.franchise.api.EngineeringDeclarationSource.RETURNED
+                        +" AND d.id=? AND p.id=? AND s.id=? AND s.plan_version=?",
+                        post.orgId(),post.userId(),replacement.originalId(),replacement.projectId(),stageId,replacement.planVersion());
+                if (originals.size()!=1) throw exception(REFERENCE_INVALID);
+                int changed=jdbcTemplate.update("""
                         UPDATE fr_sale_collection_declaration SET status='SUPERSEDED'
-                        WHERE company_id=? AND stage_id=? AND applicant_user_id=? AND status='RETURNED'
-                          AND ((?::text IS NOT NULL AND transaction_no=?) OR voucher_file_id=?)
-                        """,post.orgId(),stageId,post.userId(),transactionNo,transactionNo,cmd.voucherFileId());
-            } else {
-                jdbcTemplate.update("UPDATE fr_sale_collection_declaration SET status='SUPERSEDED' WHERE company_id=? AND stage_id=? AND applicant_user_id=? AND status='RETURNED'",post.orgId(),stageId,post.userId());
+                        WHERE company_id=? AND id=? AND stage_id=? AND applicant_user_id=? AND status='RETURNED' AND receipt_id IS NULL
+                        """,post.orgId(),replacement.originalId(),stageId,post.userId());
+                if (changed!=1) throw exception(REFERENCE_INVALID);
             }
             long id=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
             jdbcTemplate.update("INSERT INTO fr_sale_collection_declaration(id,company_id,stage_id,amount_cents,method,transaction_no,received_date,applicant_user_id,voucher_file_id,account_name) VALUES(?,?,?,?,?,?,?,?,?,?)",id,post.orgId(),stageId,cmd.amountCents(),method,transactionNo,cmd.receivedDate(),post.userId(),cmd.voucherFileId(),cmd.accountName());
@@ -821,8 +877,8 @@ public class SaleContractService {
             FROM fr_sale_collection_declaration d
             JOIN fr_sale_payment_stage s ON s.id=d.stage_id AND s.company_id=d.company_id
             WHERE d.company_id=? AND s.contract_id=? AND d.applicant_user_id=?
-              AND d.status IN ('PENDING','RETURNED') ORDER BY d.id DESC
-            """,post.orgId(),contractId,post.userId());
+              AND d.status IN ('PENDING','RETURNED') AND NOT (%s) ORDER BY d.id DESC
+            """.formatted(ENGINEERING_DECLARATION),post.orgId(),contractId,post.userId());
     }
     private static final String ENGINEERING_DECLARATION = """
         EXISTS (SELECT 1 FROM pf_command_event e WHERE e.domain='franchise' AND e.aggregate_type='fr-eng-project'

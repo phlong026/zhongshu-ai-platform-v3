@@ -2634,6 +2634,28 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 .containsEntry("authorUserId", Long.toString(engineer.userId())).containsEntry("receiverUserId", Long.toString(engineer.userId()));
         assertThat(history.get(0).get("id")).isInstanceOf(String.class);
         assertThat(history.get(0).get("occurredAt")).isNotNull();
+        // The finance adapter supplies only verified movement identities; absence is conservative.
+        Object originalReader=org.springframework.test.util.ReflectionTestUtils.getField(materialsService,"materialReturnSettlements");
+        long returnedId=Long.parseLong((String)history.get(0).get("id"));
+        long consumedId=Long.parseLong((String)history.get(1).get("id"));
+        var verified=(cn.iocoder.yudao.module.franchise.api.MaterialReturnSettlementStatusPort)(actor,project)->{
+            assertThat(actor.orgId()).isEqualTo(store.orgId());
+            assertThat(project).isEqualTo(projectId);
+            return java.util.Set.of(returnedId,consumedId);
+        };
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(materialsService,"materialReturnSettlements",verified);
+            var observed=(java.util.List<java.util.Map<String,Object>>)onlyMaterialSummaryLine().get("movements");
+            assertThat(observed.get(0)).containsEntry("settlementStatus","PENDING_SETTLE")
+                    .containsEntry("financeSettlementStatus","SETTLED").doesNotContainKeys("amountCents","refundId","voucherFileId");
+            assertThat(observed.get(1)).doesNotContainKey("financeSettlementStatus");
+            org.springframework.test.util.ReflectionTestUtils.setField(materialsService,"materialReturnSettlements",
+                    (cn.iocoder.yudao.module.franchise.api.MaterialReturnSettlementStatusPort)(actor,project)->java.util.Set.of());
+            var reopened=(java.util.List<java.util.Map<String,Object>>)onlyMaterialSummaryLine().get("movements");
+            assertThat(reopened.get(0)).containsEntry("settlementStatus","PENDING_SETTLE").doesNotContainKey("financeSettlementStatus");
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(materialsService,"materialReturnSettlements",originalReader);
+        }
         var pending = (java.util.List<java.util.Map<String, Object>>) row.get("pendingReships");
         assertThat(pending).hasSize(1);
         assertThat((BigDecimal) pending.get(0).get("expectedQuantity")).isEqualByComparingTo("1.000");
