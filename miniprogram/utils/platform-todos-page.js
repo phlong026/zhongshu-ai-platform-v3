@@ -49,6 +49,11 @@ function refresh(page, manual, list = todos.list) {
   });
 }
 
+/** 离页时仅废弃当前页面旧请求的写入权。返回后用 refresh(page, true) 原位更新。 */
+function invalidate(page) {
+  page.__ptLoadGen = (page.__ptLoadGen || 0) + 1;
+}
+
 function retry(page) {
   refresh(page, true);
 }
@@ -65,4 +70,4 @@ function current(page) {
   return { loadGen: page.__ptLoadGen || 0, sessionGen: http.sessionGeneration(), postKey: post ? PT.postKeyOf(post) : '' };
 }
 
-module.exports = { init, refresh, retry, open };
+module.exports = { init, refresh, invalidate, retry, open };

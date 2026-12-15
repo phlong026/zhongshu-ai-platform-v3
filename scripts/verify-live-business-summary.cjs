@@ -16,7 +16,7 @@ const profile = '/platform/profile/mine';
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => Promise.withResolvers();
 
-function fixture(roleCode, total = 125, orgType = 'store') {
+function fixture(roleCode, total = 125, orgType = 'store', todoList) {
   const session = { generation: 1, token: 'session', day: '2026-11-14',
     post: { orgId: 'company', userId: '7', postId: '9', orgType, roleCode } };
   const calls = [], writes = [];
@@ -51,8 +51,9 @@ function fixture(roleCode, total = 125, orgType = 'store') {
     return module.exports;
   }
   const modules = {
-    '../../utils/dashboard': { createDashboard: (_tab, config) => config },
-    '../../utils/platform-todos-page': { init() {}, refresh() {} },
+    '../../utils/dashboard': { createDashboard: (_tab, config) => ({ onShow(){}, ...config }) },
+    '../../utils/access': { context: () => ({active: true}) },
+    '../../utils/platform-todos-page': { init() {}, refresh() {}, invalidate() {} },
     '../../utils/api-scope': load('utils/api-scope'),
     '../../api/http': http, '../../api/auth': auth,
     '../../utils/platform-crm': { ...require('../miniprogram/utils/platform-crm'), today: () => session.day },
@@ -61,6 +62,15 @@ function fixture(roleCode, total = 125, orgType = 'store') {
     '../../api/franchise/commission': load('api/franchise/commission'),
     '../../api/franchise/content': load('api/franchise/content')
   };
+  if (todoList) {
+    const module = {};
+    const helpers = { '../api/http':http, '../api/auth':auth, '../api/todos':{list:todoList},
+      './platform-nav':{}, './platform-todos':require('../miniprogram/utils/platform-todos') };
+    vm.runInNewContext(fs.readFileSync(path.join(root,'utils/platform-todos-page.js'),'utf8'), {
+      module, require:key=>helpers[key]
+    },{filename:'utils/platform-todos-page.js'});
+    modules['../../utils/platform-todos-page']=module.exports;
+  }
   let definition;
   vm.runInNewContext(fs.readFileSync(path.join(root,'pages/business/index.js'), 'utf8'), {
     require: key => { assert.ok(key in modules, 'unexpected dependency: '+key); return modules[key]; },
@@ -267,4 +277,77 @@ test('unreadable post on show or pending refresh clears previous home data rathe
   const before=calls.length;
   await page.loadPlatformHome();
   assert.equal(calls.length,before);
+});
+
+test('after handling a customer, returning during a slow work read refreshes DUE once and ignores late work', async () => {
+  const {page,answers,calls,visible,writes}=fixture('sales');
+  const oldWork=deferred(), nextDue=deferred();
+  answers[works]=()=>oldWork.promise;
+  page.onShow();const first=page.loadPlatformHome();
+  await flush();
+  assert.match(visible(),/客户甲/);
+  page.onHide?.();
+  answers[works]=()=>[{workId:'78',title:'新作品'}];
+  answers[customer]=()=>nextDue.promise;
+  page.onShow();
+  const current=page.loadPlatformHome();
+  for(let i=0;i<10;i++) assert.equal(page.loadPlatformHome(),current);
+  assert.equal(calls.filter(c=>c.url===customer).length,2);
+  assert.equal(calls.filter(c=>c.url===works).length,2);
+  assert.match(visible(),/客户甲/,'hot return keeps the last allowed row until replacement arrives');
+  nextDue.resolve({list:[{id:'456',name:'客户乙'}],total:1});
+  await current;
+  const before=writes.length;
+  oldWork.resolve([{workId:'79',title:'旧作品'}]);await first;
+  assert.equal(writes.length,before);
+  assert.match(visible(),/客户乙.*新作品/s);
+  assert.doesNotMatch(visible(),/客户甲|旧作品/);
+  assert.equal(page.data.platformStatus,'ready');
+});
+
+for (const org of ['store','headquarters']) {
+  test('same boss re-entering '+org+' refreshes monthly total without accepting the old response', async () => {
+    const {page,answers,calls,writes}=fixture('boss',5,org);
+    const late=deferred();
+    answers[month]=()=>late.promise;
+    page.onShow();const first=page.loadPlatformHome();
+    await flush();
+    page.onHide?.();
+    answers[month]=()=>({period:'2026-11',count:6});
+    page.onShow();const current=page.loadPlatformHome();
+    assert.equal(calls.filter(c=>c.url===month).length,2);
+    await current;
+    const before=writes.length;
+    late.resolve({period:'2026-11',count:5});await first;
+    assert.equal(writes.length,before);
+    assert.equal(page.data.bossBiz.commissionCount,6);
+    assert.equal(page.data.platformStatus,'ready');
+  });
+}
+
+test('hidden business todos lose write permission; resume refreshes once without emptying the last visible snapshot', async () => {
+  const tasks=[];
+  const {page,writes,session}=fixture('sales',1,'store',()=>{
+    const item=deferred();tasks.push(item);return item.promise;
+  });
+  const todos=title=>({items:[{key:'franchise:visit:1',title,actionable:true}],actionableCount:1,failedDomains:[]});
+  page.onLoad();page.onShow();
+  tasks[0].resolve(todos('之前成功'));await flush();
+  page.onShow();await flush();
+  page.onHide?.();const before=writes.length;
+  tasks[1].resolve(todos('隐藏后过期'));await flush();
+  assert.equal(writes.length,before);
+  page.onShow();page.onShow();await flush();
+  assert.equal(tasks.length,3);
+  assert.equal(page.data.platformTodos.rows[0].title,'之前成功');
+  page.onHide?.();page.onShow();page.onShow();
+  assert.equal(tasks.length,4);
+  tasks[3].resolve(todos('已更新'));await flush();
+  tasks[2].reject({code:403});await flush();
+  assert.equal(page.data.platformTodos.rows[0].title,'已更新');
+  session.post.permissions=['changed'];
+  page.onShow();
+  assert.equal(page.data.platformTodos.rows.length,0);
+  tasks[4].resolve(todos('新权限'));await flush();
+  assert.equal(page.data.platformTodos.rows[0].title,'新权限');
 });

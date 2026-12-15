@@ -74,11 +74,12 @@ definition.loadPlatformHome = function () {
   this.__homeRequest = flight;
   if (this.__homeScope !== scope) {
     this.__homeScope = scope;
-    this.setData({ ...emptyHome, isSalesHome, isBossBiz, platformStatus: 'loading',
+    this.setData({ ...emptyHome, platformTodos: null, isSalesHome, isBossBiz, platformStatus: 'loading',
       customerPending: isSalesHome, workPending: isSalesHome,
       salesName: post.name || post.nickname || '同事', bossBiz: isBossBiz ? emptyBoss() : null });
   }
-  PTPage.refresh(this, false);
+  PTPage.refresh(this, this.__resumeHome === true);
+  this.__resumeHome = false;
 
   const active = () => {
     if (this.__homeRequest !== flight) return false;
@@ -145,7 +146,12 @@ definition.loadPlatformHome = function () {
   }).finally(() => { if (this.__homeRequest === flight) this.__homeRequest = null; });
   return flight.promise;
 };
-definition.onUnload = function () { this.__homeRequest = null; };
+// 同一可见期内复用请求。离页后可能已办理其他业务，返回时保留同身份画面但重新读一次。
+definition.onHide = definition.onUnload = function () {
+  this.__homeRequest = null;
+  this.__resumeHome = true;
+  PTPage.invalidate(this);
+};
 definition.guestHome = function () {
   this.__homeScope = '';
   this.__homeRequest = null;
