@@ -51,18 +51,22 @@ class HeadquartersExternalEntrustControllerTest {
         long asset=9007199254740999L;byte[] bytes="%PDF-1.4\n%%EOF".getBytes(StandardCharsets.US_ASCII);
         var request=new Request(Resource.CUSTOMER,101,"EXTERNAL_RESULT:3",asset);
         when(documents.requireReadable(request)).thenReturn(new HeadquartersDocumentAccessPort.Scope(11,22,33,44,55,asset,Set.of("BUSINESS_DOCUMENT")));
-        when(assets.readHeadquartersDocument(request)).thenReturn(new AssetAccessPort.ReferenceContent(bytes,"application/pdf","a".repeat(64)));
+        doAnswer(call -> {
+            AssetAccessPort.DocumentReader<?> reader = call.getArgument(1);
+            return reader.read(new AssetAccessPort.ContentMetadata("application/pdf", "a".repeat(64), bytes.length),
+                    new java.io.ByteArrayInputStream(bytes));
+        }).when(assets).readHeadquartersDocument(eq(request), any());
         mvc.perform(get("/platform/headquarters/customers/101/external-entrust/results/3/assets/"+asset+"/content"))
                 .andExpect(status().isOk()).andExpect(content().bytes(bytes))
                 .andExpect(header().string("Cache-Control","no-store")).andExpect(header().string("X-Content-Type-Options","nosniff"))
                 .andExpect(header().string("Content-Disposition","attachment; filename=\"external-document.pdf\""))
                 .andExpect(header().doesNotExist("Location"));
-        verify(assets).readHeadquartersDocument(request);verify(documents,times(2)).requireReadable(request);
+        verify(assets).readHeadquartersDocument(eq(request),any());verify(documents,times(2)).requireReadable(request);
         verify(audit).createOperateLog(argThat(event->event.getBizId()==101L&&event.getUserId()==22L&&event.getSubType().equals("results")));
     }
     @Test void workflowDownloadAliasCannotBypassTheAuditedExternalVersionRoute() {
         var ordinary=new HeadquartersDocumentController(assets);
-        assertThatThrownBy(()->ordinary.customer(101,"EXTERNAL_REQUEST:1",9)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->ordinary.customer(101,"EXTERNAL_REQUEST:1",9,new org.springframework.mock.web.MockHttpServletResponse())).isInstanceOf(RuntimeException.class);
         verifyNoInteractions(assets,documents,audit);
     }
 }

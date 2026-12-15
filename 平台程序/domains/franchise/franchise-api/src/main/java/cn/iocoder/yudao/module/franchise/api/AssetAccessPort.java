@@ -12,6 +12,11 @@ public interface AssetAccessPort {
     record UploadTicketView(long assetId, String uploadUrl) { }
     record AssetCompleted(long assetId, String uploadStatus, String rejectedReason) { }
     record ReferenceContent(byte[] bytes, String mimeType, String sha256) { }
+    /** The verified snapshot is valid only inside this synchronous call, after the second permission check. */
+    @FunctionalInterface
+    interface DocumentReader<T> {
+        T read(ContentMetadata metadata, java.io.InputStream input) throws java.io.IOException;
+    }
     record ContentMedia(byte[] bytes, String mimeType, String sha256, double durationSeconds, int width, int height) { }
 
     /** Definitive scanner rejection, distinct from a temporary upload or storage failure. */
@@ -38,6 +43,10 @@ public interface AssetAccessPort {
 
     /** Direct bytes for an independently authorized HQ business reference; never accepts a storage URL or an owner org. */
     default ReferenceContent readHeadquartersDocument(HeadquartersDocumentAccessPort.Request request) {
+        throw new IllegalArgumentException("总部资料读取未配置");
+    }
+
+    default <T> T readHeadquartersDocument(HeadquartersDocumentAccessPort.Request request, DocumentReader<T> reader) {
         throw new IllegalArgumentException("总部资料读取未配置");
     }
 

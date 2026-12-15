@@ -457,8 +457,33 @@ class CustomerWorkflowAssetPgIntegrationTest extends FranchisePgIntegrationTest 
         denied(() -> as(sales, () -> assets.readDownload(actor(sales), file, token)));
     }
 
+    @Test void documentChunkUrlsUseTheExistingAuthenticatedByteRouteAndCompleteOnce() throws Exception {
+        int part = DocumentUploadParts.PART_BYTES;
+        byte[] bytes = new byte[part + 21];
+        System.arraycopy(PDF, 0, bytes, 0, PDF.length);
+        var ticket = channel.uploadTicket(sales, "BUSINESS_DOCUMENT", "application/pdf", bytes.length, sha(bytes));
+        var controller = new cn.iocoder.yudao.module.franchise.asset.controller.admin.AssetContentController(channel, assets);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        String path = ticket.uploadUrl().substring("/admin-api".length());
+        for (int offset : new int[] {0, part}) {
+            byte[] chunk = java.util.Arrays.copyOfRange(bytes, offset, Math.min(bytes.length, offset + part));
+            var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .put(path + "&offset=" + offset).contentType("application/octet-stream").content(chunk))
+                    .andReturn().getResponse();
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.getContentAsString()).contains("\"code\":0");
+        }
+        assertThat(channel.completeUpload(sales, ticket.assetId()).uploadStatus()).isEqualTo("ACCEPTED");
+        String download = channel.createDownloadUrl(sales, ticket.assetId()).downloadUrl();
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .get(download.substring("/admin-api".length()))).andReturn().getResponse();
+        assertThat(response.getContentType()).isEqualTo("application/pdf");
+        assertThat(response.getContentAsByteArray()).isEqualTo(bytes);
+    }
+
     @Test void businessDocumentSizeMimeAndAcceptedDigestAreEnforced() throws Exception {
-        denied(() -> channel.uploadTicket(sales, "BUSINESS_DOCUMENT", "application/pdf", (30L << 20) + 1, "0".repeat(64)));
+        assertThat(channel.uploadTicket(sales, "BUSINESS_DOCUMENT", "application/pdf", 300L << 20, "0".repeat(64)).assetId()).isPositive();
+        denied(() -> channel.uploadTicket(sales, "BUSINESS_DOCUMENT", "application/pdf", (300L << 20) + 1, "0".repeat(64)));
         denied(() -> channel.uploadTicket(sales, "BUSINESS_DOCUMENT", "image/svg+xml", 10, "0".repeat(64)));
         var bad = channel.uploadTicket(sales, "BUSINESS_DOCUMENT", "image/jpeg", PDF.length, sha(PDF));
         assets.receiveUpload(actor(sales), bad.assetId(), token(bad.uploadUrl()), new ByteArrayInputStream(PDF));

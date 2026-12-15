@@ -107,20 +107,44 @@ class HeadquartersReadControllerTest {
         verify(exports).export(eq("customers"), argThat(filter -> Long.valueOf(44).equals(filter.companyId())));
     }
 
+    private void respondWith(String mime, byte[] data) {
+        doAnswer(call -> {
+            AssetAccessPort.DocumentReader<?> reader = call.getArgument(1);
+            return reader.read(new AssetAccessPort.ContentMetadata(mime, "a".repeat(64), data.length),
+                    new java.io.ByteArrayInputStream(data));
+        }).when(assets).readHeadquartersDocument(any(), any());
+    }
+
+    @Test void measurementOriginalsDownloadWithTheAcceptedMimeAndExtension() throws Exception {
+        byte[] data = "verified-original".getBytes(StandardCharsets.US_ASCII);
+        var formats = Map.of("dwg", "image/vnd.dwg", "dxf", "image/vnd.dxf", "doc", "application/msword",
+                "xls", "application/vnd.ms-excel", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        for (var format : formats.entrySet()) {
+            respondWith(format.getValue(), data);
+            mvc.perform(get("/platform/headquarters/customers/1/workflow/MEASUREMENT/assets/9/content"))
+                    .andExpect(status().isOk()).andExpect(content().bytes(data))
+                    .andExpect(content().contentType(format.getValue()))
+                    .andExpect(header().string("Content-Length", Integer.toString(data.length)))
+                    .andExpect(header().string("Content-Disposition", "attachment; filename=\"business-document." + format.getKey() + "\""))
+                    .andExpect(header().string("X-Content-Type-Options", "nosniff"));
+        }
+    }
+
     @Test void documentEndpointsPassBusinessReferencesAndNeverReturnExternalUrls() throws Exception {
         byte[] bytes = "%PDF-1.4\n%%EOF".getBytes(StandardCharsets.US_ASCII);
-        when(assets.readHeadquartersDocument(any())).thenReturn(new AssetAccessPort.ReferenceContent(bytes, "application/pdf", "a".repeat(64)));
+        respondWith("application/pdf", bytes);
         mvc.perform(get("/platform/headquarters/customers/1/workflow/HOUSE_SELECTION/assets/9/content"))
                 .andExpect(status().isOk()).andExpect(content().bytes(bytes))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(header().doesNotExist("Location"));
-        verify(assets).readHeadquartersDocument(new Request(Resource.CUSTOMER, 1, "HOUSE_SELECTION", 9));
+        verify(assets).readHeadquartersDocument(eq(new Request(Resource.CUSTOMER, 1, "HOUSE_SELECTION", 9)), any());
         mvc.perform(get("/platform/headquarters/projects/2/documents/7/content")).andExpect(status().isOk());
-        verify(assets).readHeadquartersDocument(new Request(Resource.PROJECT, 2, "DOCUMENT", 7));
+        verify(assets).readHeadquartersDocument(eq(new Request(Resource.PROJECT, 2, "DOCUMENT", 7)), any());
         mvc.perform(get("/platform/headquarters/projects/2/assets/8/content").param("section", "SITE_RECORD")).andExpect(status().isOk());
-        verify(assets).readHeadquartersDocument(new Request(Resource.PROJECT, 2, "SITE_RECORD", 8));
+        verify(assets).readHeadquartersDocument(eq(new Request(Resource.PROJECT, 2, "SITE_RECORD", 8)), any());
         mvc.perform(get("/platform/headquarters/finance/refunds/4/assets/10/content")).andExpect(status().isOk());
-        verify(assets).readHeadquartersDocument(new Request(Resource.REFUND, 4, "VOUCHER", 10));
+        verify(assets).readHeadquartersDocument(eq(new Request(Resource.REFUND, 4, "VOUCHER", 10)), any());
     }
 }

@@ -52,10 +52,20 @@ public class LocalAssetService implements AssetAccessPort {
     private static final Map<String, Long> MAX_BYTES = Map.of(
             "FIN_VOUCHER", 20L << 20, "ENG_DRAWING", 30L << 20, "ENG_SITE_PHOTO", 10L << 20,
             "CONTRACT_ATTACHMENT", 20L << 20, "CONTENT_ASSET", 50L << 20, "DESIGN_REFERENCE", 20L << 20, "DESIGN_DELIVERABLE", 20L << 20,
-            "BUSINESS_DOCUMENT", 30L << 20);
+            "BUSINESS_DOCUMENT", 300L << 20);
     private final AssetSpool spool = new AssetSpool(java.nio.file.Path.of(System.getProperty("platform.asset.spool-dir",
             java.nio.file.Path.of(System.getProperty("user.home"),".zhongshu","asset-spool").toString())),
-            Long.getLong("platform.asset.spool-max-bytes",384L << 20));
+            Long.getLong("platform.asset.spool-max-bytes",768L << 20));
+    private final DocumentUploadParts parts = new DocumentUploadParts(spool);
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60_000)
+    public void expireDocumentUploads() {
+        parts.discardBefore(System.currentTimeMillis() - DocumentUploadParts.IDLE_MILLIS);
+    }
+
+    @jakarta.annotation.PreDestroy
+    void releaseDocumentUploads() { parts.discardBefore(Long.MAX_VALUE); }
+
     @jakarta.annotation.PostConstruct
     void recoverSpool() throws java.io.IOException { spool.recover(); }
 
@@ -141,7 +151,10 @@ public class LocalAssetService implements AssetAccessPort {
         long id = IdUtil.getSnowflakeNextId();
         String token = token();
         String key = "franchise/" + tenant + "/" + actor.orgId() + "/uploads/" + id + extension(mime);
-        String storageUrl = storage.presignUploadUrl(key, UPLOAD_TTL);
+        boolean chunked = "BUSINESS_DOCUMENT".equals(type) && size > DocumentUploadParts.PART_BYTES;
+        long ttl = chunked ? 3600 : UPLOAD_TTL;
+        String storageUrl = chunked ? null : storage.presignUploadUrl(key, ttl);
+        boolean proxy = chunked || storageUrl.startsWith("local://");
         db("issue-upload", id, () -> tx.execute(status -> {
             jdbc.update("INSERT INTO fr_asset (id,tenant_id,org_id,service_account_id,creator_user_id,creator_post_id,"
                             + "asset_type,declared_mime,size_bytes,sha256,upload_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -149,10 +162,10 @@ public class LocalAssetService implements AssetAccessPort {
                     type, mime, size, sha.toLowerCase(java.util.Locale.ROOT), key);
             jdbc.update("INSERT INTO fr_asset_upload_ticket (token_hash,asset_id,tenant_id,org_id,user_id,post_id,expires_at,upload_mode)"
                             + " VALUES (?,?,?,?,?,?,?,?)", hash(token), id, tenant, actor.orgId(), actor.userId(), actor.postId(),
-                    Timestamp.from(Instant.now().plusSeconds(UPLOAD_TTL)), storageUrl.startsWith("local://") ? "PROXY" : "DIRECT");
+                    Timestamp.from(Instant.now().plusSeconds(ttl)), proxy ? "PROXY" : "DIRECT");
             return null;
         }));
-        return new UploadTicketView(id, storageUrl.startsWith("local://")
+        return new UploadTicketView(id, proxy
                 ? "/admin-api/franchise/assets/" + id + "/content?token=" + token : storageUrl);
     }
 
@@ -181,39 +194,61 @@ public class LocalAssetService implements AssetAccessPort {
         return asset.id();
     }
 
-    /** 开发字节入口。读入上限受声明大小约束；先检查票据，再以 CAS 消费，只有赢家允许写对象。 */
     public void receiveUpload(Actor actor, long id, String token, InputStream input) {
+        receive(actor, id, token, null, input);
+    }
+
+    public void receiveUploadPart(Actor actor, long id, String token, long offset, InputStream input) {
+        receive(actor, id, token, offset, input);
+    }
+
+    private void receive(Actor actor, long id, String token, Long offset, InputStream input) {
         long tenant = authorize(actor);
         Asset asset = owned(tenant, actor, id);
         requireUpload(actor,asset.type(),asset);
         if (!"PENDING".equals(asset.status())) throw exception(RESOURCE_FORBIDDEN);
         if (!validUploadTicket(tenant, actor, id, token)) throw exception(RESOURCE_FORBIDDEN);
-        try (var reservation = spool.reserve(asset.size()); var file = reservation.file()) {
-            var received = file.copy(input, asset.size());
-            if (received.size() != asset.size() || !asset.sha().equals(received.sha())) throw invalid("上传大小或摘要不匹配");
-            int consumed = db("consume-upload", id, () -> jdbc.update("UPDATE fr_asset_upload_ticket SET consumed_at=CURRENT_TIMESTAMP"
-                            + " WHERE token_hash=? AND asset_id=? AND tenant_id=? AND org_id=? AND user_id=? AND post_id=?"
-                            + " AND upload_mode='PROXY' AND consumed_at IS NULL AND expires_at>CURRENT_TIMESTAMP", hash(token), id, tenant,
-                    actor.orgId(), actor.userId(), actor.postId()));
-            if (consumed != 1) throw exception(RESOURCE_FORBIDDEN);
-            try {
-                storage.putObject(asset.uploadKey(), file.path);
-                db("finish-upload", id, () -> jdbc.update("UPDATE fr_asset_upload_ticket SET completed_at=CURRENT_TIMESTAMP"
-                        + " WHERE token_hash=? AND asset_id=? AND tenant_id=? AND org_id=? AND consumed_at IS NOT NULL",
-                        hash(token), id, tenant, actor.orgId()));
-            } catch (RuntimeException e) {
-                log.warn("B asset upload write failed tenant={} org={} asset={} error={}", tenant, actor.orgId(), id, e.getClass().getSimpleName());
-                // 写入失败不把未就绪字节送进完整性审查。重试仍必须原票据、原操作者且未过期。
-                db("release-upload", id, () -> jdbc.update("UPDATE fr_asset_upload_ticket SET consumed_at=NULL"
-                        + " WHERE token_hash=? AND asset_id=? AND tenant_id=? AND org_id=? AND completed_at IS NULL",
-                        hash(token), id, tenant, actor.orgId()));
-                throw invalid("对象写入失败，请重试上传");
+        try {
+            if (offset != null) {
+                if (!"BUSINESS_DOCUMENT".equals(asset.type())) throw invalid("该资料不支持分块上传");
+                try (var complete = parts.append(id, asset.size(), offset, input)) {
+                    if (complete != null) publishUpload(actor, asset, token, complete.file, complete.file.integrity(asset.size()));
+                }
+            } else {
+                try (var reservation = spool.reserve(asset.size()); var file = reservation.file()) {
+                    publishUpload(actor, asset, token, file, file.copy(input, asset.size()));
+                }
             }
         } catch (AssetSpool.CapacityBusy e) {
             throw invalid("暂存空间繁忙，请使用原上传票据重试");
         } catch (IOException e) {
             log.warn("B asset upload read failed tenant={} org={} asset={} error={}", tenant, actor.orgId(), id, e.getClass().getSimpleName());
             throw invalid("上传读取失败，请重新申请票据");
+        }
+    }
+
+    // Both paths must verify the complete bytes before competing to consume the one-use ticket.
+    private void publishUpload(Actor actor, Asset asset, String token, AssetUploadFile file, AssetUploadFile.Integrity received) {
+        long id = asset.id();
+        long tenant = asset.tenant();
+        if (received.size() != asset.size() || !asset.sha().equals(received.sha())) throw invalid("上传大小或摘要不匹配");
+        int consumed = db("consume-upload", id, () -> jdbc.update("UPDATE fr_asset_upload_ticket SET consumed_at=CURRENT_TIMESTAMP"
+                        + " WHERE token_hash=? AND asset_id=? AND tenant_id=? AND org_id=? AND user_id=? AND post_id=?"
+                        + " AND upload_mode='PROXY' AND consumed_at IS NULL AND expires_at>CURRENT_TIMESTAMP", hash(token), id, tenant,
+                actor.orgId(), actor.userId(), actor.postId()));
+        if (consumed != 1) throw exception(RESOURCE_FORBIDDEN);
+        try {
+            storage.putObject(asset.uploadKey(), file.path);
+            db("finish-upload", id, () -> jdbc.update("UPDATE fr_asset_upload_ticket SET completed_at=CURRENT_TIMESTAMP"
+                    + " WHERE token_hash=? AND asset_id=? AND tenant_id=? AND org_id=? AND consumed_at IS NOT NULL",
+                    hash(token), id, tenant, actor.orgId()));
+        } catch (RuntimeException e) {
+            log.warn("B asset upload write failed tenant={} org={} asset={} error={}", tenant, actor.orgId(), id, e.getClass().getSimpleName());
+            // 写入失败不把未就绪字节送进完整性审查。重试仍必须原票据、原操作者且未过期。
+            db("release-upload", id, () -> jdbc.update("UPDATE fr_asset_upload_ticket SET consumed_at=NULL"
+                    + " WHERE token_hash=? AND asset_id=? AND tenant_id=? AND org_id=? AND completed_at IS NULL",
+                    hash(token), id, tenant, actor.orgId()));
+            throw invalid("对象写入失败，请重试上传");
         }
     }
 
@@ -250,7 +285,8 @@ public class LocalAssetService implements AssetAccessPort {
             if (Set.of("VALIDATING", "ACCEPTED", "REJECTED").contains(current.status())) return completed(current);
             throw invalid("资产尚未上传完成，请重试");
         }
-        boolean image = original.mime().startsWith("image/");
+        // DWG/DXF use image/vnd.* but must retain the original drawing, without an ImageIO output reservation.
+        boolean image = Set.of("image/jpeg", "image/png").contains(original.mime());
         boolean media = "CONTENT_ASSET".equals(original.type());
         boolean normalize = image || media;
         long outputLimit = normalize ? MAX_BYTES.get(original.type()) : 0;
@@ -546,6 +582,11 @@ public class LocalAssetService implements AssetAccessPort {
     }
 
     public DownloadContent readDownload(Actor actor, long id, String token) {
+        return readDownload(actor, id, token, (metadata, input) ->
+                new DownloadContent(readBytes(input, metadata.sizeBytes()), metadata.mimeType()));
+    }
+
+    public <T> T readDownload(Actor actor, long id, String token, DocumentReader<T> reader) {
         long tenant = authorize(actor);
         if (token == null || token.length() != 64) throw exception(RESOURCE_FORBIDDEN);
         var tickets = db("read-download-scope", id, () -> jdbc.queryForList("SELECT scope_project_refs_hash,scope_project_id,owner_org_id,scope_commission_id,scope_dispatch_seq,scope_slot,scope_customer_id,scope_workflow_step,scope_contract_id,scope_handover_version"
@@ -588,61 +629,78 @@ public class LocalAssetService implements AssetAccessPort {
             asset = scopedAsset(tenant, actor, ref);
         }
         consumeDownload(tenant, actor, id, token);
-        try (InputStream input = storage.getObject(asset.objectKey())) {
-            byte[] bytes = input.readNBytes(Math.toIntExact(MAX_BYTES.get(asset.type())) + 1);
-            if (bytes.length > MAX_BYTES.get(asset.type())) throw invalid("资产大小异常");
+        var grant = ref;
+        var handover = material;
+        return readSnapshot(asset, "资料与已校验内容不一致", (metadata, input) -> {
             authorize(actor);
-            if (projectId != null || material != null) {
-                Asset current = projectId != null ? currentProjectFile(tenant, actor, projectId, id, contractId) : materialAsset(tenant, actor, material, id);
-                if (!asset.objectKey().equals(current.objectKey()) || bytes.length != current.acceptedSize()
-                        || !hash(bytes).equals(current.acceptedSha())) throw exception(RESOURCE_FORBIDDEN);
-            } else if (ref == null) {
-                // Customer ownership may change while storage I/O is in flight; the ticket is not an authorization cache.
-                Asset current = accepted(tenant, actor, id);
+            // Ownership, references and signing roles can change during the object-storage read.
+            Asset current;
+            if (projectId != null || handover != null) {
+                current = projectId != null ? currentProjectFile(tenant, actor, projectId, id, contractId)
+                        : materialAsset(tenant, actor, handover, id);
+            } else if (grant == null) {
+                current = accepted(tenant, actor, id);
                 requireDownloadScope(actor, current, customerId, workflowStep, contractId, projectRefs);
-                if (!java.util.Objects.equals(asset.objectKey(), current.objectKey())) throw exception(RESOURCE_FORBIDDEN);
-                if (("BUSINESS_DOCUMENT".equals(current.type()) || "CONTRACT_ATTACHMENT".equals(current.type()))
-                        && (bytes.length != current.acceptedSize() || !hash(bytes).equals(current.acceptedSha())))
-                    throw invalid("资料与已校验内容不一致");
             } else {
-                var current = requireScope(ref.commissionId(), ref.dispatchSeq(), ref.slot());
-                if (!ref.equals(current)) throw exception(RESOURCE_FORBIDDEN);
-                Asset confirmed = scopedAsset(tenant, actor, current);
-                if (!java.util.Objects.equals(asset.objectKey(), confirmed.objectKey())) throw exception(RESOURCE_FORBIDDEN);
-                if (current.slot().external() && (bytes.length != confirmed.acceptedSize() || !hash(bytes).equals(confirmed.acceptedSha())))
-                    throw invalid("资料与已校验内容不一致");
+                var confirmed = requireScope(grant.commissionId(), grant.dispatchSeq(), grant.slot());
+                if (!grant.equals(confirmed)) throw exception(RESOURCE_FORBIDDEN);
+                current = scopedAsset(tenant, actor, confirmed);
             }
-            return new DownloadContent(bytes, asset.contentMime());
-        } catch (IOException | RuntimeException e) {
-            if (e instanceof ServiceException serviceException) throw serviceException;
-            log.warn("B asset download failed tenant={} org={} asset={} error={}", tenant, actor.orgId(), id, e.getClass().getSimpleName());
-            throw invalid("下载暂不可用，请重新申请票据");
-        }
+            requireSameSnapshot(asset, current);
+            return reader.read(metadata, input);
+        });
+    }
+
+    @Override
+    public ReferenceContent readHeadquartersDocument(HeadquartersDocumentAccessPort.Request request) {
+        return readHeadquartersDocument(request, (metadata, input) ->
+                new ReferenceContent(readBytes(input, metadata.sizeBytes()), metadata.mimeType(), metadata.sha256()));
     }
 
     /** Does not issue a transferable URL, create a service account, or impersonate a store post. */
     @Override
-    public ReferenceContent readHeadquartersDocument(HeadquartersDocumentAccessPort.Request request) {
+    public <T> T readHeadquartersDocument(HeadquartersDocumentAccessPort.Request request, DocumentReader<T> reader) {
         if (headquartersDocuments == null) throw exception(RESOURCE_FORBIDDEN);
         var scope = headquartersDocuments.requireReadable(request);
         Asset asset = headquartersAsset(scope);
-        try (InputStream input = storage.getObject(asset.objectKey())) {
-            byte[] bytes = input.readNBytes(Math.toIntExact(MAX_BYTES.get(asset.type())) + 1);
-            if (bytes.length == 0 || bytes.length != asset.acceptedSize() || !hash(bytes).equals(asset.acceptedSha()))
-                throw invalid("资料内容与审核摘要不一致");
-            // Recheck after storage I/O: a revoked post, switched identity or removed reference cannot finish a download.
+        return readSnapshot(asset, "资料内容与审核摘要不一致", (metadata, input) -> {
             var currentScope = headquartersDocuments.requireReadable(request);
             if (!scope.equals(currentScope)) throw exception(RESOURCE_FORBIDDEN);
-            Asset current = headquartersAsset(currentScope);
-            if (!asset.objectKey().equals(current.objectKey()) || current.acceptedSize() != bytes.length
-                    || !hash(bytes).equals(current.acceptedSha())) throw exception(RESOURCE_FORBIDDEN);
-            return new ReferenceContent(bytes, current.contentMime(), current.acceptedSha());
-        } catch (IOException | RuntimeException error) {
-            if (error instanceof ServiceException serviceException) throw serviceException;
-            log.warn("B HQ document read failed tenant={} org={} asset={} error={}",
-                    scope.tenantId(), scope.ownerOrgId(), scope.assetId(), error.getClass().getSimpleName());
+            requireSameSnapshot(asset, headquartersAsset(currentScope));
+            return reader.read(metadata, input);
+        });
+    }
+
+    private static void requireSameSnapshot(Asset original, Asset current) {
+        if (!original.objectKey().equals(current.objectKey()) || original.acceptedSize() != current.acceptedSize()
+                || !original.acceptedSha().equals(current.acceptedSha()) || !original.contentMime().equals(current.contentMime()))
+            throw exception(RESOURCE_FORBIDDEN);
+    }
+
+    /** Verify one bounded, private snapshot before writing headers or any bytes to the caller. */
+    private <T> T readSnapshot(Asset asset, String mismatch, DocumentReader<T> reader) {
+        long size = asset.acceptedSize();
+        if (size <= 0 || size > MAX_BYTES.getOrDefault(asset.type(), 0L) || !isSha256(asset.acceptedSha())) throw invalid(mismatch);
+        try (var reservation = spool.reserve(size); var snapshot = reservation.file()) {
+            try (InputStream input = storage.getObject(asset.objectKey())) {
+                var bytes = snapshot.copy(input, size);
+                if (bytes.size() != size || !asset.acceptedSha().equals(bytes.sha())) throw invalid(mismatch);
+            }
+            try (InputStream input = java.nio.file.Files.newInputStream(snapshot.path)) {
+                return reader.read(new ContentMetadata(asset.contentMime(), asset.acceptedSha(), size), input);
+            }
+        } catch (IOException | ObjectStorageException error) {
+            log.warn("B asset download failed tenant={} org={} asset={} error={}", asset.tenant(), asset.org(), asset.id(),
+                    error.getClass().getSimpleName());
             throw invalid("资料读取失败，请重试");
         }
+    }
+
+    // Compatibility for internal byte-array callers. HTTP downloads use the bounded stream directly.
+    private static byte[] readBytes(InputStream input, long size) throws IOException {
+        byte[] bytes = new byte[Math.toIntExact(size)];
+        new java.io.DataInputStream(input).readFully(bytes);
+        return bytes;
     }
 
     private Asset headquartersAsset(HeadquartersDocumentAccessPort.Scope scope) {
@@ -870,8 +928,10 @@ public class LocalAssetService implements AssetAccessPort {
 
     private static boolean mimeAllowed(String type, String mime) {
         if (mime == null || type == null) return false;
+        boolean imageOrPdf = Set.of("image/jpeg", "image/png", "application/pdf").contains(mime);
         return switch (type) {
-            case "FIN_VOUCHER", "ENG_DRAWING", "CONTRACT_ATTACHMENT", "DESIGN_DELIVERABLE", "BUSINESS_DOCUMENT" -> Set.of("image/jpeg", "image/png", "application/pdf").contains(mime);
+            case "FIN_VOUCHER", "ENG_DRAWING", "CONTRACT_ATTACHMENT", "DESIGN_DELIVERABLE" -> imageOrPdf;
+            case "BUSINESS_DOCUMENT" -> imageOrPdf || BusinessDocumentFormat.forMime(mime) != null;
             case "ENG_SITE_PHOTO", "DESIGN_REFERENCE" -> Set.of("image/jpeg", "image/png").contains(mime);
             case "CONTENT_ASSET" -> ContentMediaNormalizer.supported(mime);
             default -> false;
@@ -889,6 +949,8 @@ public class LocalAssetService implements AssetAccessPort {
             case "image/jpeg" -> ".jpg"; case "image/png" -> ".png"; case "application/pdf" -> ".pdf";
             case "audio/mpeg" -> ".mp3"; case "video/mp4" -> ".mp4";
             default -> {
+                var document = BusinessDocumentFormat.forMime(mime);
+                if (document != null) yield document.extension;
                 String suffix = ContentMediaNormalizer.inputExtension(mime);
                 if (suffix == null) throw invalid("类型不支持");
                 yield suffix;
