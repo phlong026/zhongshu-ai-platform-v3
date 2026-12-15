@@ -85,6 +85,53 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
             .singleElement().satisfies(r->assertThat(r).containsEntry("missingEvidence",true));
     }
 
+    @Test void purchaseBatchRejectsVoidingEitherSplitButKeepsRealExpenseReturns() {
+        var date = LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        var month = java.time.YearMonth.from(date).toString();
+        long batch = IdWorker.getId();
+        var ids = new ArrayList<Long>();
+        // 同项目、同供应商：一笔银行实付 300 分到两张应付，另有一笔独立误登记作对照。
+        for (int i = 0; i < 3; i++) {
+            long amount = i == 1 ? 20000 : 10000;
+            long bill = payments.registerPayable(finance, "split-bill-" + i, new FinPaymentService.PayableCommand(
+                    finance.orgId(), project, "engineering", amount, "合成供应商", "采购单 " + i));
+            long payment = payments.register(finance, "split-pay-" + i, new FinPaymentService.PaymentCommand(
+                    bill, amount, date, i == 0 ? "split-transfer" : null, null, "COMPANY", null, null, "公司账户"));
+            ids.add(payment);
+            if (i < 2) {
+                jdbc.update("""
+                    INSERT INTO fr_fin_purchase_allocation(company_id,batch_id,supply_id,payment_id,transaction_no,amount_cents,total_cents)
+                    VALUES(?,?,?,?,'split-transfer',?,30000)
+                    """, finance.orgId(), batch, IdWorker.getId(), payment, amount);
+            }
+        }
+
+        payments.void_(finance, ids.get(2), "独立付款误录");
+        payments.void_(finance, ids.get(2), "重复提交不影响批次");
+        for (long id : ids.subList(0, 2)) {
+            assertThatThrownBy(() -> payments.void_(finance, id, "仅分摊归属有误", "split-void-" + id))
+                    .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class)
+                    .hasMessageContaining("合并采购付款不能单笔作废");
+        }
+        assertThat(jdbc.queryForObject("""
+            SELECT sum(p.amount_cents) FROM fr_fin_purchase_allocation a
+            JOIN fr_fin_payment p ON p.company_id=a.company_id AND p.id=a.payment_id
+            JOIN fr_fin_payable q ON q.company_id=p.company_id AND q.id=p.payable_id
+            WHERE a.company_id=? AND a.batch_id=? AND a.transaction_no='split-transfer' AND a.total_cents=30000
+              AND p.status='已核实' AND p.amount_cents=a.amount_cents AND q.status='已结清'
+            """, Long.class, finance.orgId(), batch)).isEqualTo(30000L);
+        assertThat((Map<String,Object>) cash.overview(finance, month).get("month")).containsEntry("netPaymentsCents", "30000");
+
+        var returned = new FinRefundService.ExpenseRefundCommand(
+                ids.get(1), 5000, "供应商实退", date, "split-return", null, null);
+        long refund = refunds.registerExpense(finance, "split-expense-return", returned);
+        assertThat(refunds.registerExpense(finance, "split-expense-return", returned)).isEqualTo(refund);
+        assertThat((Map<String,Object>) cash.overview(finance, month).get("month")).containsEntry("netPaymentsCents", "25000");
+        assertThat(jdbc.queryForObject("""
+            SELECT owner_id FROM fr_fin_txn_no WHERE company_id=? AND txn_no='split-transfer' AND owner_type='payment'
+            """, Long.class, finance.orgId())).isEqualTo(ids.get(0));
+    }
+
     @Resource FinProjectAccountingService accounting;
     @Resource FinProjectLedgerService projectLedger;
     @Resource FinCashOverviewService cash;
