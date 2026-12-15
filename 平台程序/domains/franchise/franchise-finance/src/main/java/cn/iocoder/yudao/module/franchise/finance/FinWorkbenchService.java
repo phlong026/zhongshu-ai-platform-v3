@@ -250,9 +250,13 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     }
 
     // The payroll service has locked and verified its own original record and expected payout count.
-    long registerPayrollPayment(PostSnapshot post,String key,EntryCommand cmd) {
+    long registerPayrollPayment(PostSnapshot post,String key,EntryCommand cmd,Long originalPayableId) {
         if (!"company".equals(cmd.scope()) || !"expense".equals(cmd.type())) throw exception(REFERENCE_INVALID_FIN);
-        return register(post,key,cmd,false);
+        if (originalPayableId==null) return register(post,key,cmd,false);
+        // 作废或退回只重开原应付的余额，不再生成一笔公司费用，也不改原业务日。
+        validateEntry(cmd);
+        return payments.register(post,key,new FinPaymentService.PaymentCommand(originalPayableId,cmd.amountCents(),
+                cmd.date(),cmd.transactionNo(),cmd.voucherFileId(),"COMPANY",null,null,cmd.accountName()));
     }
 
     private long register(PostSnapshot post,String key,EntryCommand cmd,boolean reviewManualExpense) {
@@ -399,14 +403,19 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             long org,List<cn.iocoder.yudao.module.franchise.finance.dal.FinPayableDO> rows) {
         if (rows.stream().noneMatch(q->"engineering".equals(q.getStage()) && ("进行中".equals(q.getStatus()) || "已结清".equals(q.getStatus())))) return rows;
         var ids=new HashMap<Long,String>();
-        jdbc.query("SELECT q.id,"+MATERIAL_REVIEW_ID+" AS review_id FROM fr_fin_payable q WHERE q.company_id=? "
+        var holds=new HashMap<Long,Boolean>();
+        jdbc.query("SELECT q.id,"+MATERIAL_REVIEW_ID+" AS review_id,NOT "
+                        +MaterialReturnResolutionSql.ALLOW_ORDINARY_PAYMENT+" AS return_hold FROM fr_fin_payable q WHERE q.company_id=? "
                         +"AND q.stage='engineering' AND q.status IN ('进行中','已结清') AND NOT q.deleted",
                 (org.springframework.jdbc.core.RowCallbackHandler) r -> {
-                    if(r.getString("review_id")!=null) ids.put(r.getLong("id"),r.getString("review_id"));
+                    long id=r.getLong("id");
+                    if(r.getString("review_id")!=null) ids.put(id,r.getString("review_id"));
+                    holds.put(id,r.getBoolean("return_hold"));
                 },org);
         for (var row:rows) {
             String review=ids.get(row.getId());
             if (review!=null) row.setMaterialReviewId(review).setStatus("待核实");
+            row.setMaterialReturnHold(holds.get(row.getId()));
         }
         return rows;
     }
@@ -421,6 +430,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         var q=payableForTerms(post.orgId(),id,false);
         var history=termHistory(post.orgId(),id);
         var result=new LinkedHashMap<String,Object>();
+        result.put("payableId",Long.toString(id));
         result.put("originalDate",q.get("original_date").toString());
         result.put("totalCents",q.get("total_cents"));
         result.put("dueDate",Objects.toString(q.get("due_date"),null));
@@ -428,6 +438,9 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         result.put("history",history);
         result.put("historyUnverified",legacyTerms(history));
         result.put("materialReviewId",pendingMaterialReview(post.orgId(),id));
+        result.put("materialReturnHold","engineering".equals(q.get("stage")) && Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT NOT " + MaterialReturnResolutionSql.ALLOW_ORDINARY_PAYMENT
+                    + " FROM fr_fin_payable q WHERE q.company_id=? AND q.id=?",Boolean.class,post.orgId(),id)));
         result.put("canCorrect","store".equals(post.orgType()) && "finance-lead".equals(post.roleCode())
                 && !legacyTerms(history));
         return result;

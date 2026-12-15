@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.api.EngineeringLedgerQueryPort;
 import cn.iocoder.yudao.module.franchise.api.EngineeringPayablePort;
+import cn.iocoder.yudao.module.franchise.api.MaterialReturnSettlementStatusPort;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngMaterialDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngMaterialMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngMaterialMovementDO;
@@ -58,6 +59,8 @@ public class EngMaterialService {
     private final FranchiseCommands commands;
     private final EngineeringPayablePort payables;
     private final EngineeringLedgerQueryPort ledger;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private MaterialReturnSettlementStatusPort materialReturnSettlements;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     private final EngPlanService planService; // M07-T04 批次#36：到货凭据域侧校验复用（同包）
 
@@ -1106,6 +1109,9 @@ public class EngMaterialService {
                             .thenComparing(FrEngMaterialMovementDO::getId).reversed())
                     .forEach(row -> byMaterial.computeIfAbsent(row.getMaterialId(), k -> new ArrayList<>()).add(row));
         }
+        Set<Long> settledReturns = full && byMaterial.values().stream().flatMap(List::stream)
+                .anyMatch(row->FrEngMaterialMovementDO.KIND_RETURN.equals(row.getKind()))
+                ? effectiveReturnSettlements(post,projectId) : Set.of();
         List<Map<String, Object>> plans = new ArrayList<>();
         Map<Long, List<Map<String, Object>>> planGroups = new LinkedHashMap<>();
         Map<Long, List<String>> usageAreasByPlan = new LinkedHashMap<>();
@@ -1156,7 +1162,7 @@ public class EngMaterialService {
                 line.put("consumedQuantity", consumed);
                 line.put("availableQuantity", received.subtract(allocated).max(BigDecimal.ZERO));
                 line.put("allocationShortfallQuantity", allocated.subtract(received).max(BigDecimal.ZERO));
-                line.put("movements", history.stream().map(EngMaterialService::movementView).toList());
+                line.put("movements", history.stream().map(row -> movementView(row,settledReturns)).toList());
                 var balances = reshipBalances(receipts);
                 line.put("reshipReviewRequired", balances.values().stream().anyMatch(ReshipBalance::needsReview));
                 line.put("pendingReships", receipts.stream()
@@ -1264,12 +1270,25 @@ public class EngMaterialService {
         return result;
     }
 
-    private static Map<String, Object> movementView(FrEngMaterialMovementDO movement) {
+    private Set<Long> effectiveReturnSettlements(PostSnapshot post,long projectId) {
+        if (materialReturnSettlements==null) return Set.of();
+        try {
+            return java.util.Objects.requireNonNullElse(materialReturnSettlements.effectiveSettlements(post,projectId),Set.of());
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            // Unknown finance state must not turn into an engineering settlement claim.
+            org.slf4j.LoggerFactory.getLogger(EngMaterialService.class).warn("Material return settlement status unavailable");
+            return Set.of();
+        }
+    }
+
+    private static Map<String, Object> movementView(FrEngMaterialMovementDO movement, Set<Long> settledReturns) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", movement.getId().toString());
         row.put("kind", movement.getKind());
         row.put("quantity", movement.getQuantity());
         row.put("settlementStatus", movement.getSettlementStatus());
+        if (FrEngMaterialMovementDO.KIND_RETURN.equals(movement.getKind()) && settledReturns.contains(movement.getId()))
+            row.put("financeSettlementStatus", "SETTLED");
         row.put("note", movement.getNote());
         row.put("authorUserId", movement.getAuthorUserId().toString());
         row.put("receiverUserId", movement.getReceiverUserId() == null ? null : movement.getReceiverUserId().toString());

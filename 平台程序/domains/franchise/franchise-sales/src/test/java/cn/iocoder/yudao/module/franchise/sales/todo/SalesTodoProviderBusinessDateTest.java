@@ -40,6 +40,17 @@ class SalesTodoProviderBusinessDateTest {
     }
 
     @Test
+    void paymentLinkIdentifiesTheExactStageEvenOutsideTheWorkbenchFormatter() {
+        long stageId = 9007199254740993123L;
+        when(directory.roleHasPermission("sales", SalesPermissions.COLLECT)).thenReturn(true);
+        when(stages.selectOwingForTodo(3)).thenReturn(List.of(candidate(stageId, LocalDate.of(2026, 12, 8))));
+        assertThat(list("2026-12-07T16:00:00Z")).singleElement().satisfies(todo -> {
+            assertThat(todo.key()).isEqualTo("fr-sale:stage-pending:" + stageId);
+            assertThat(todo.appPath()).isEqualTo("/pages/workflow/index?view=contract&id=5&todoStageId=" + stageId);
+        });
+    }
+
+    @Test
     void salesRoleWithoutCollectionPermissionDoesNotReceivePaymentTodo() {
         when(stages.selectOwingForTodo(3)).thenReturn(List.of(candidate(12, LocalDate.of(2026, 12, 8))));
         assertThat(list("2026-12-07T16:00:00Z")).isEmpty();

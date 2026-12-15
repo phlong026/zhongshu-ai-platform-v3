@@ -7,6 +7,7 @@ import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.finance.FinProjectLedgerService;
 import cn.iocoder.yudao.module.franchise.finance.BusinessDateGuard;
 import cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService;
+import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinanceController;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.test.FranchiseFixture.Store;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
@@ -2634,6 +2635,28 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 .containsEntry("authorUserId", Long.toString(engineer.userId())).containsEntry("receiverUserId", Long.toString(engineer.userId()));
         assertThat(history.get(0).get("id")).isInstanceOf(String.class);
         assertThat(history.get(0).get("occurredAt")).isNotNull();
+        // The finance adapter supplies only verified movement identities; absence is conservative.
+        Object originalReader=org.springframework.test.util.ReflectionTestUtils.getField(materialsService,"materialReturnSettlements");
+        long returnedId=Long.parseLong((String)history.get(0).get("id"));
+        long consumedId=Long.parseLong((String)history.get(1).get("id"));
+        var verified=(cn.iocoder.yudao.module.franchise.api.MaterialReturnSettlementStatusPort)(actor,project)->{
+            assertThat(actor.orgId()).isEqualTo(store.orgId());
+            assertThat(project).isEqualTo(projectId);
+            return java.util.Set.of(returnedId,consumedId);
+        };
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(materialsService,"materialReturnSettlements",verified);
+            var observed=(java.util.List<java.util.Map<String,Object>>)onlyMaterialSummaryLine().get("movements");
+            assertThat(observed.get(0)).containsEntry("settlementStatus","PENDING_SETTLE")
+                    .containsEntry("financeSettlementStatus","SETTLED").doesNotContainKeys("amountCents","refundId","voucherFileId");
+            assertThat(observed.get(1)).doesNotContainKey("financeSettlementStatus");
+            org.springframework.test.util.ReflectionTestUtils.setField(materialsService,"materialReturnSettlements",
+                    (cn.iocoder.yudao.module.franchise.api.MaterialReturnSettlementStatusPort)(actor,project)->java.util.Set.of());
+            var reopened=(java.util.List<java.util.Map<String,Object>>)onlyMaterialSummaryLine().get("movements");
+            assertThat(reopened.get(0)).containsEntry("settlementStatus","PENDING_SETTLE").doesNotContainKey("financeSettlementStatus");
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(materialsService,"materialReturnSettlements",originalReader);
+        }
         var pending = (java.util.List<java.util.Map<String, Object>>) row.get("pendingReships");
         assertThat(pending).hasSize(1);
         assertThat((BigDecimal) pending.get(0).get("expectedQuantity")).isEqualByComparingTo("1.000");
@@ -2950,16 +2973,12 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 .doesNotContainKeys("materialsTotalCents", "materialsPaidCents", "materialsNote");
 
         var finance = fixture.post(store.orgId(), "finance", null);
-        String paymentKey = idem();
-        var payment = new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
-                payableId, 4000, LocalDate.now(), null, null);
-        long paymentId = as(finance, () -> paymentService.register(finance, paymentKey, payment));
-        assertThat(as(finance, () -> paymentService.register(finance, paymentKey, payment))).isEqualTo(paymentId);
+        long paymentId = supplementCancelledMaterialPayment(finance, payableId, 4000L, review);
         assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("materialsTotalCents", 10000L).containsEntry("materialsPaidCents", 4000L)
                 .containsEntry("materialsRemainingCents", 6000L).containsEntry("expensesTotalCents", 0L);
         asVoid(finance, () -> refundService.registerExpense(finance, idem(), new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
-                paymentId, 4000, "原采购取消后实际退回", LocalDate.now(), null, null, null)));
+                paymentId, 4000, "原采购取消后实际退回", LocalDate.now(BusinessDateGuard.BUSINESS_ZONE), null, null, null)));
         financeWorkbench.adjustPayable(finance, payableId, idem(),
                 new FinWorkbenchService.PayableAdjustment(0L, "原采购已核对取消", null,
                         FinWorkbenchService.PayableChange.ADJUST,LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,0L,review));
@@ -2988,21 +3007,53 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var finance=fixture.post(store.orgId(),"finance",null);
         as(engineer, () -> materialsService.adjust(engineer,materialId,
                 new EngMaterialService.AdjustCommand(BigDecimal.ZERO,"甲材料取消"),idem()));
-        long payment=as(finance,()->paymentService.register(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(
-                first,10000,LocalDate.now(),null,null)));
-        financeWorkbench.adjustPayable(finance,first,idem(),
-                new cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.PayableAdjustment(0,"甲合同解除待退款",null));
+        var firstTerms = as(finance, () -> financeWorkbench.payableTerms(finance, first));
+        String review = (String) firstTerms.get("materialReviewId");
+        long version = ((Number) firstTerms.get("version")).longValue();
+        long payment = supplementCancelledMaterialPayment(finance, first, 10000L, review);
+        financeWorkbench.adjustPayable(finance, first, idem(),
+                new FinWorkbenchService.PayableAdjustment(0L, "甲合同解除待退款", null,
+                        FinWorkbenchService.PayableChange.ADJUST, LocalDate.now(BusinessDateGuard.BUSINESS_ZONE), null, version, review));
+        assertThat(financeWorkbench.payableTerms(finance, first))
+                .containsEntry("totalCents", 0L).containsEntry("materialReviewId", null);
 
         var summary=as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance,projectId));
         assertThat(summary).containsEntry("materialsTotalCents",10000L)
                 .containsEntry("materialsPaidCents",10000L).containsEntry("materialsRemainingCents",10000L);
         assertThat(summary.get("materialsNote").toString()).contains("超过原应付","退款");
         asVoid(finance,()->refundService.registerExpense(finance,idem(),new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
-                payment,10000,"甲付款已原路退回",LocalDate.now(),null,null,null)));
+                payment,10000,"甲付款已原路退回",LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,null,null)));
         assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance,projectId)))
                 .containsEntry("materialsPaidCents",0L).containsEntry("materialsRemainingCents",10000L)
                 .containsEntry("materialsNote","");
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,second)).isEqualTo(10000L);
+    }
+
+    private long supplementCancelledMaterialPayment(PostSnapshot finance, long payableId, long cents, String review) {
+        assertThat(review).isNotBlank();
+        var controller = new FinanceController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "paymentService", paymentService);
+        LocalDate actualDate = LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        long voucher = insertAsset("FIN_VOUCHER", true, finance.orgId());
+        var ordinary = new FinanceController.PaymentCommand(payableId, cents, actualDate, null, voucher,
+                "COMPANY", null, null, "公司银行账户");
+        var supplement = new FinanceController.PaymentCommand(payableId, cents, actualDate, null, voucher,
+                "COMPANY", null, null, "公司银行账户", review);
+        assertThatThrownBy(() -> as(finance, () -> controller.registerPayment(idem(), ordinary)))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("材料已取消");
+        assertThatThrownBy(() -> as(finance, () -> controller.registerPayment(idem(), supplement)))
+                .isInstanceOf(ServiceException.class);
+
+        String key = idem();
+        long payment = ((Number) as(finance, () -> controller.registerCancelledMaterialSupplement(key, supplement))
+                .getData().get("paymentId")).longValue();
+        assertThat(as(finance, () -> controller.registerCancelledMaterialSupplement(key, supplement)).getData())
+                .containsEntry("paymentId", payment);
+        assertThat(jdbc.queryForMap("SELECT payable_id,amount_cents,voucher_file_id FROM fr_fin_payment WHERE id=?", payment))
+                .containsEntry("payable_id", payableId).containsEntry("amount_cents", cents).containsEntry("voucher_file_id", voucher);
+        assertThat(financeWorkbench.payableTerms(finance, payableId)).containsEntry("materialReviewId", review);
+        return payment;
     }
 
     @Test

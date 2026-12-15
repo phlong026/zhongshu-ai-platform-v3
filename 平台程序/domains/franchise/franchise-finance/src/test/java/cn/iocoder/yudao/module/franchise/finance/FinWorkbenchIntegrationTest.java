@@ -20,6 +20,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeoutException;
+import static cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.STATE_VERSION_CONFLICT;
 import static org.assertj.core.api.Assertions.*;
 import static cn.iocoder.yudao.module.franchise.org.FranchiseRoles.FINANCE;
 import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError;
@@ -27,8 +28,16 @@ import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorC
 
 @Import({FinWorkbenchService.class,FinReceiptService.class,FinPaymentService.class,FinRefundService.class,
  FranchiseCommands.class,CommandLogImpl.class,FinRefundThreeDirectionIntegrationTest.Config.class,
- FinCostAllocationService.class,FinFundMovementService.class})
+ FinCostAllocationService.class,FinFundMovementService.class,MaterialReturnResolutionService.class,
+ FinWorkbenchIntegrationTest.MaterialReturnPaymentTestConfig.class})
 class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
+ @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods=false)
+ static class MaterialReturnPaymentTestConfig {
+  @org.springframework.context.annotation.Bean
+  FinProjectAccountingAccess materialReturnTestAccess(){
+   return org.mockito.Mockito.mock(FinProjectAccountingAccess.class);
+  }
+ }
  @Resource FinWorkbenchService workbench;
  @Resource FinCostAllocationService allocations;
  @Resource FinFundMovementService funds;
@@ -36,6 +45,7 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  @Resource cn.iocoder.yudao.module.franchise.finance.dal.FinPaymentMapper paymentMapper;
  @Resource FinRefundService refunds;
  @Resource JdbcTemplate jdbc;
+ @Resource cn.iocoder.yudao.module.platform.org.SystemDirectory systemDirectory;
  @Resource StaffPostService staffPosts;
  @Resource FranchiseCommands commands;
  @Resource PlatformTransactionManager transactions;
@@ -66,6 +76,184 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   // BE-T13：fr_fin_* 注册 OrgScope 后，mapper 走的服务调用（payments/refunds）需挂当前工作身份；
   // 离职交接用例内部会按岗位切换覆盖此默认值。
   currentPost.use(post);
+ }
+
+ @Test void purchasingRemindsOnSubmissionAndRequoteInsteadOfUsingStalePayable(){
+  runProcurementProjection(MaterialProcurementTodoProjectionFixture::firstSubmissionAndRequoteReplacePayableUntilTermsConfirmed);
+ }
+
+ @Test void cancelledMaterialRequiresItsOwnReviewBeforeAnyOrdinaryPayment(){
+  runProcurementProjection(MaterialProcurementTodoProjectionFixture::cancellationIsNotOrdinaryPaymentUntilExactEventReviewed);
+ }
+
+ private void runProcurementProjection(java.util.function.Consumer<MaterialProcurementTodoProjectionFixture> scenario){
+  // Temporary engineering fixtures share one JDBC connection and leave no data for other tests.
+  new TransactionTemplate(transactions).executeWithoutResult(status -> {
+   scenario.accept(new MaterialProcurementTodoProjectionFixture(jdbc));
+   status.setRollbackOnly();
+  });
+ }
+
+
+ @Test void dueContractReceivableProjectsLiveRemainingOncePerInstallment() {
+  new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+   // Isolated cross-domain read fixtures; these rows cannot leak to other tests in the run.
+   setupReceivableFixtures();
+   long company=post.orgId(), foreign=company+1_000_000;
+   jdbc.update("INSERT INTO fr_customer VALUES(1,?,'本店客户'),(1,?,'外店客户')",company,foreign);
+   jdbc.update("""
+     INSERT INTO fr_sale_contract VALUES
+       (2,?,1,'SIGNED',false,'2026-12-01'),(2,?,1,'SIGNED',false,'2026-12-01'),
+       (3,?,1,'WAIT_SIGN',false,'2026-12-01'),(4,?,1,'SIGNED',true,'2026-12-01'),
+       (5,?,1,'SIGNED',false,null)
+     """,company,foreign,company,company,company);
+   jdbc.update("""
+     INSERT INTO fr_sale_payment_stage VALUES
+       (10,?,2,1,1,'签约款','ON_SIGN',null,27200000,false,false,'SETTLED'),
+       (11,?,2,1,2,'第二期','DATE','2026-12-15',40800000,false,false,'PENDING'),
+       (12,?,2,1,3,'增补','MANUAL','2026-12-15',70000,false,false,'OPEN'),
+       (13,?,2,1,4,'未到期','DATE','2026-12-16',60000,false,false,'PENDING'),
+       (14,?,2,1,5,'到期不明','MANUAL',null,50000,false,false,'PENDING'),
+       (15,?,2,1,6,'未证实节点','NODE_COMPLETED','2026-12-01',40000,false,false,'PENDING'),
+       (16,?,2,1,7,'交付后','DATE','2026-12-14',30000,false,true,'PENDING'),
+       (17,?,2,1,8,'开工前','BEFORE_START','2026-12-14',20000,false,false,'PENDING'),
+       (18,?,2,1,9,'外店','DATE','2026-12-14',10000,false,false,'PENDING'),
+       (19,?,3,1,1,'未签','DATE','2026-12-14',10000,false,false,'PENDING'),
+       (20,?,4,1,1,'已作废','DATE','2026-12-14',10000,false,false,'PENDING'),
+       (21,?,5,1,1,'签约事实不完整','ON_SIGN',null,10000,false,false,'PENDING'),
+       (22,?,2,1,10,'已作废期次','DATE','2026-12-14',10000,true,false,'PENDING'),
+       (23,?,2,77,11,'客户串单','DATE','2026-12-14',10000,false,false,'PENDING')
+     """,company,company,company,company,company,company,company,company,foreign,company,company,company,company,company);
+   jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,10,90,27200000),(?,12,91,10000),(?,11,92,110000)",company,company,foreign);
+   var before=receivableAt("2026-12-14T15:59:59Z");
+   var due=receivableAt("2026-12-14T16:00:00Z");
+   var next=receivableAt("2026-12-15T16:00:00Z");
+   String prefix=cn.iocoder.yudao.module.franchise.finance.todo.ContractReceivableTodoProvider.KEY_PREFIX;
+   assertThat(before.list(post)).isEmpty();
+   var rows=due.list(post);
+   assertThat(rows).extracting(cn.iocoder.yudao.module.platform.workflow.TodoItem::key).containsExactly(prefix+11,prefix+12);
+   assertThat(rows.get(0).amountCents()).isEqualTo(40800000L);
+   assertThat(rows.get(1).amountCents()).isEqualTo(60000L);
+   assertThat(rows.get(0).appPath()).isEqualTo("/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage=11&homeStageVersion=1");
+   assertThat(next.list(post).get(0).status()).isEqualTo("逾期收款待核对");
+
+   jdbc.update("INSERT INTO fr_sale_collection_declaration VALUES (?,11,'PENDING')",foreign);
+   assertThat(due.list(post)).hasSize(2);
+   jdbc.update("INSERT INTO fr_sale_collection_declaration VALUES (?,11,'PENDING')",company);
+   assertThat(due.list(post)).extracting(cn.iocoder.yudao.module.platform.workflow.TodoItem::key).containsExactly(prefix+12);
+   jdbc.update("UPDATE fr_sale_collection_declaration SET status='RETURNED' WHERE company_id=?",company);
+   assertThat(due.list(post)).hasSize(2);
+
+   jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,11,93,40800000)",company);
+   assertThat(due.list(post)).extracting(cn.iocoder.yudao.module.platform.workflow.TodoItem::key).containsExactly(prefix+12);
+   jdbc.update("""
+     INSERT INTO fr_fin_refund VALUES
+       (90,?,'已核实',null,false,10000),(90,?,'已核实',99,false,500),
+       (90,?,'已核实',null,true,500),(90,?,'PENDING',null,false,500),(90,?,'已核实',null,false,500)
+     """,company,company,company,company,foreign);
+   var reopened=due.list(post).get(0);
+   assertThat(reopened.key()).isEqualTo(prefix+10);
+   assertThat(reopened.amountCents()).isEqualTo(10000L);
+   var sales=new PostSnapshot(post.postId(),post.userId(),company,"store","sales",null,false,java.util.Set.of());
+   var hq=new PostSnapshot(post.postId(),post.userId(),company,"headquarters","finance",null,false,java.util.Set.of());
+   assertThat(due.list(sales)).isEmpty();
+   assertThat(due.list(hq)).isEmpty();
+   var missingCollect=org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.org.SystemDirectory.class);
+   org.mockito.Mockito.when(missingCollect.roleHasPermission("finance","franchise:fin:query")).thenReturn(true);
+   org.mockito.Mockito.when(missingCollect.roleHasPermission("finance","franchise:fin:register")).thenReturn(true);
+   assertThat(new cn.iocoder.yudao.module.franchise.finance.todo.ContractReceivableTodoProvider(jdbc,missingCollect).list(post)).isEmpty();
+   assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_stage_receipt",Long.class)).isEqualTo(4L);
+  });
+ }
+
+ private cn.iocoder.yudao.module.franchise.finance.todo.ContractReceivableTodoProvider receivableAt(String instant) {
+  return new cn.iocoder.yudao.module.franchise.finance.todo.ContractReceivableTodoProvider(jdbc,systemDirectory,
+    java.time.Clock.fixed(java.time.Instant.parse(instant),java.time.ZoneOffset.UTC));
+ }
+
+ @Test void projectReceivableWaitsForTheCorrectPreparedNodeOrDeliveryFact() {
+  new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+   setupReceivableFixtures();
+   long company=post.orgId(), otherCompany=company+1_000_000;
+   jdbc.update("INSERT INTO fr_customer VALUES(1,?,'本店客户')",company);
+   jdbc.update("INSERT INTO fr_sale_contract VALUES(2,?,1,'SIGNED',false,'2026-12-01')",company);
+   jdbc.update("""
+     INSERT INTO fr_sale_payment_stage VALUES
+       (10,?,2,1,1,'开工阶段','BEFORE_START',null,11100,false,false,'PENDING',1,null),
+       (20,?,2,1,2,'约定节点','NODE_COMPLETED',null,22200,false,false,'PENDING',1,2),
+       (30,?,2,1,3,'完工款','ON_FINISH',null,33300,false,false,'PENDING',1,null),
+       (40,?,2,1,4,'交付后尾款','ON_FINISH',null,44400,false,true,'PENDING',1,null),
+       (41,?,2,1,5,'交付后限期','DATE','2026-12-16',55500,false,true,'PENDING',1,null),
+       (42,?,2,1,6,'无约定日期','MANUAL',null,66600,false,true,'PENDING',1,null),
+       (50,?,2,1,7,'基础节点不明','LEGACY_BASE_DONE',null,77700,false,false,'PENDING',1,null),
+       (60,?,2,1,8,'核实封顶','LEGACY_TOPPING',null,88800,false,false,'PENDING',1,null),
+       (70,?,2,1,9,'不存在的节点','NODE_COMPLETED',null,99900,false,false,'PENDING',1,7)
+     """,company,company,company,company,company,company,company,company,company);
+   jdbc.update("""
+     INSERT INTO fr_eng_project VALUES
+       (7,?,2,1,1,null,'HANDOVER',null,null,'PENDING_START'),
+       (8,?,2,1,1,null,'HANDOVER','2026-12-10T08:00:00+08:00','2026-12-10','DELIVERED')
+     """,company,otherCompany);
+   jdbc.update("""
+     INSERT INTO fr_eng_plan_node VALUES
+       (?,7,1,'START','PENDING',null),
+       (?,7,2,null,'IN_PROGRESS','2026-12-14'),
+       (?,7,3,'TOPPING','IN_PROGRESS',null)
+     """,company,company,company);
+   var due=receivableAt("2026-12-14T16:00:00Z");
+   var next=receivableAt("2026-12-15T16:00:00Z");
+   assertThat(receivableIds(due)).isEmpty();
+   jdbc.update("UPDATE fr_eng_project SET prepared_at='2026-12-14T08:00:00+08:00' WHERE id=7");
+   assertThat(receivableIds(due)).containsExactly(10L);
+   assertThat(due.list(post).get(0).status()).isEqualTo("开工款待核对");
+   assertThat(due.list(post).get(0).title()).startsWith("核对开工阶段款");
+
+   jdbc.update("UPDATE fr_eng_project SET actual_start_at='2026-12-14' WHERE id=7");
+   jdbc.update("UPDATE fr_eng_plan_node SET status='DONE', completed_at='2026-12-14' WHERE node_index=1");
+   assertThat(receivableIds(due)).containsExactly(10L);
+   jdbc.update("UPDATE fr_eng_plan_node SET status='DONE' WHERE node_index=2");
+   assertThat(receivableIds(due)).containsExactly(10L,20L);
+   jdbc.update("UPDATE fr_eng_plan_node SET status='PENDING' WHERE node_index=2");
+   assertThat(receivableIds(due)).containsExactly(10L);
+   jdbc.update("UPDATE fr_eng_plan_node SET status='DONE' WHERE node_index=2");
+   jdbc.update("UPDATE fr_eng_plan_node SET status='DONE',completed_at='2026-12-15' WHERE node_index=3");
+   assertThat(receivableIds(due)).containsExactly(10L,20L,30L,60L);
+
+   jdbc.update("INSERT INTO fr_eng_closure VALUES(?,7,'2026-12-15',null,null,null)",company);
+   assertThat(receivableIds(due)).containsExactly(10L,20L,30L,60L);
+   jdbc.update("UPDATE fr_eng_closure SET delivered_by=11,file_asset_id=12,recipient='验收签收人'");
+   jdbc.update("UPDATE fr_eng_project SET status='ARCHIVED' WHERE id=7");
+   assertThat(receivableIds(due)).containsExactly(10L,20L,30L,40L,60L);
+   assertThat(receivableIds(next)).containsExactly(10L,20L,30L,40L,60L,41L);
+   assertThat(due.list(post).stream().filter(t->t.key().endsWith(":40")).findFirst().orElseThrow().status()).isEqualTo("交付后收款待核对");
+
+   jdbc.update("UPDATE fr_eng_project SET payment_plan_version=2 WHERE id=7");
+   assertThat(receivableIds(due)).isEmpty();
+   jdbc.update("UPDATE fr_eng_project SET payment_plan_version=1 WHERE id=7");
+   jdbc.update("INSERT INTO fr_eng_project VALUES(9,?,2,1,99,null,'MANUAL','2026-12-14T08:00:00+08:00',null,'PENDING_START')",company);
+   assertThat(receivableIds(next)).isEmpty();
+  });
+ }
+
+ private List<Long> receivableIds(cn.iocoder.yudao.module.franchise.finance.todo.ContractReceivableTodoProvider provider) {
+  return provider.list(post).stream().map(t->Long.parseLong(t.key().substring(t.key().lastIndexOf(':')+1))).toList();
+ }
+
+ private void setupReceivableFixtures() {
+   jdbc.execute("""
+     CREATE TEMP TABLE fr_customer(id bigint,company_id bigint,name text) ON COMMIT DROP;
+     CREATE TEMP TABLE fr_sale_contract(id bigint,company_id bigint,customer_id bigint,status text,deleted boolean,signed_date date,payment_plan_version int DEFAULT 1) ON COMMIT DROP;
+     CREATE TEMP TABLE fr_sale_payment_stage(id bigint,company_id bigint,contract_id bigint,customer_id bigint,sequence int,label text,
+       trigger_type text,due_date date,amount_cents bigint,deleted boolean,after_delivery boolean,status text,
+       plan_version int DEFAULT 1,trigger_node_index int) ON COMMIT DROP;
+     CREATE TEMP TABLE fr_sale_stage_receipt(company_id bigint,stage_id bigint,receipt_id bigint,amount_cents bigint) ON COMMIT DROP;
+     CREATE TEMP TABLE fr_sale_collection_declaration(company_id bigint,stage_id bigint,status text) ON COMMIT DROP;
+     CREATE TEMP TABLE fr_eng_project(id bigint,company_id bigint,sale_contract_id bigint,customer_id bigint,payment_plan_version int,
+       parent_project_id bigint,source_type text,prepared_at timestamptz,actual_start_at date,status text) ON COMMIT DROP;
+     CREATE TEMP TABLE fr_eng_plan_node(company_id bigint,project_id bigint,node_index int,milestone text,status text,completed_at date) ON COMMIT DROP;
+     CREATE TEMP TABLE fr_eng_closure(company_id bigint,project_id bigint,delivered_at date,delivered_by bigint,file_asset_id bigint,recipient text) ON COMMIT DROP;
+     CREATE TEMP TABLE fr_fin_refund(receipt_id bigint,company_id bigint,status text,replaced_by_id bigint,deleted boolean,amount_cents bigint) ON COMMIT DROP;
+     """);
  }
 
  @Test void sharedCompanyExpensePreservesCashAndCountsEachProjectShareOnce(){
@@ -976,6 +1164,131 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
    assertThat(((Number)summary.get("outstanding_cents")).longValue()).isEqualTo(100000);
   }
  }
+ @Test void cancelledMaterialRejectsAnOrdinaryPaymentButAcceptsExplicitAuditedOfflineSupplement(){
+  long project=assignmentProject("退采前确认");
+  long q=payments.registerPayable(post,"cancel-supplement-payable",new FinPaymentService.PayableCommand(
+      post.orgId(),project,"engineering",8000,"材料供应商","原材料单"));
+  long material=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),supply=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
+  jdbc.update("INSERT INTO fr_eng_material(id,company_id,name) VALUES(?,?,'水泥')",material,post.orgId());
+  jdbc.update("""
+      INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,payable_id,quantity,status)
+      VALUES (?,?,?,?,?,0,'CANCELLED')
+      """,supply,post.orgId(),project,material,q);
+  commands.record(post,"fr-eng-project",project,1,"eng-material-adjust",
+      Map.of("materialId",Long.toString(material),"quantity","0.000"),"cancel-source");
+  var original=workbench.payableTerms(post,q);
+  String review=(String)original.get("materialReviewId");
+  assertThat(review).isNotBlank();
+  LocalDate today=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+  var ordinary=new FinPaymentService.PaymentCommand(q,4000,today,"offline-"+q,null,"COMPANY",null,null,"公司银行");
+  assertError(()->payments.register(post,"cancel-ordinary",ordinary),FIN_SOURCE_FORBIDDEN);
+  assertError(()->payments.register(post,"cancel-stale",new FinPaymentService.PaymentCommand(
+      q,4000,today,"offline-"+q,null,"COMPANY",null,null,"公司银行","1")),STATE_VERSION_CONFLICT);
+  assertError(()->payments.register(post,"cancel-no-proof",new FinPaymentService.PaymentCommand(
+      q,4000,today,null,null,"COMPANY",null,null,"公司银行",review)),FIN_SOURCE_FORBIDDEN);
+  assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=?",Long.class,q)).isZero();
+
+  var supplement=new FinPaymentService.PaymentCommand(q,4000,today,"offline-"+q,null,"COMPANY",null,null,"公司银行",review);
+  var controller=new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinanceController();
+  org.springframework.test.util.ReflectionTestUtils.setField(controller,"currentPost",currentPost);
+  org.springframework.test.util.ReflectionTestUtils.setField(controller,"paymentService",payments);
+  var typedRequest=new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinanceController.PaymentCommand(
+      q,4000L,today,"offline-"+q,null,"COMPANY",null,null,"公司银行",review);
+  assertError(()->controller.registerPayment("cancel-misdirected",typedRequest),FIN_SOURCE_FORBIDDEN);
+  long registered=((Number)controller.registerCancelledMaterialSupplement("cancel-offline",typedRequest).getData().get("paymentId")).longValue();
+  assertThat(payments.registrationResult(post,"cancel-offline")).containsEntry("paymentId",Long.toString(registered));
+  assertThat(workbench.payableTerms(post,q)).containsEntry("materialReviewId",review);
+  assertThat(jdbc.queryForObject("""
+      SELECT payload::jsonb->>'materialReviewId' FROM pf_command_event
+      WHERE domain='franchise' AND aggregate_type='fin-payment' AND aggregate_id=? AND revision=1
+      """,String.class,registered)).isEqualTo(review);
+
+  workbench.adjustPayable(post,q,"cancel-reviewed",new FinWorkbenchService.PayableAdjustment(
+      6000L,"原欠款核实仍有余额",null,FinWorkbenchService.PayableChange.ADJUST,today,null,
+      ((Number)original.get("version")).longValue(),review));
+  assertThat(workbench.payableTerms(post,q).get("materialReviewId")).isNull();
+  assertThat(payments.register(post,"cancel-offline",supplement)).isEqualTo(registered);
+  assertError(()->payments.register(post,"cancel-new-after-review",supplement),STATE_VERSION_CONFLICT);
+  assertThat(payments.register(post,"cancel-real-balance",new FinPaymentService.PaymentCommand(
+      q,2000,today,"real-balance-"+q,null))).isPositive();
+  assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=?",Long.class,q)).isEqualTo(2L);
+ }
+
+ @Test void optionalMaterialIntentPreservesPreviouslyStoredOrdinaryPaymentFingerprint(){
+  record PreviousPaymentCommand(long payableId,long amountCents,LocalDate payDate,String transactionNo,Long voucherFileId,
+                                String fundingType,Long payerUserId,String payerName,String accountName){}
+  long id=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
+  LocalDate date=LocalDate.of(2026,12,10);
+  var old=new PreviousPaymentCommand(19,1200,date,"old-proof",null,"COMPANY",null,null,"公司银行");
+  commands.record(post,"fin-payment",id,1,"fin-payment-register",old,"historic-ordinary-payment");
+  assertThat(payments.register(post,"historic-ordinary-payment",new FinPaymentService.PaymentCommand(
+      19,1200,date,"old-proof",null,"COMPANY",null,null,"公司银行"))).isEqualTo(id);
+ }
+
+ @Test void materialReturnProductUsesEvidenceWithoutCreatingCash(){
+  new TransactionTemplate(transactions).executeWithoutResult(tx->{
+   new MaterialReturnResolutionPgFixture(jdbc,post,commands,payments).paidReturnClosesReopensAndNeverReusesEvidence();
+   tx.setRollbackOnly();
+  });
+ }
+
+ @Test void materialReturnProductCannotCloseAgainstAnUnresolvedOrChangedBasis(){
+  new TransactionTemplate(transactions).executeWithoutResult(tx->{
+   new MaterialReturnResolutionPgFixture(jdbc,post,commands,payments).noEffectNeedsTheCurrentExactBalanceAndAnExplicitReason();
+   tx.setRollbackOnly();
+  });
+ }
+
+ @Test void materialReturnProductUndoKeepsAnyExistingAuditAndClaims() throws Exception {
+  String sql=new org.springframework.core.io.ClassPathResource(
+      "db/migration-undo/franchise/V20261215.1810__undo_fr_fin_material_return_resolution.sql")
+      .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+  new TransactionTemplate(transactions).executeWithoutResult(tx->{
+   Runnable setup=()->{
+    jdbc.execute("CREATE TEMP TABLE fr_fin_material_return_claim(id bigint)");
+    jdbc.execute("CREATE TEMP TABLE fr_fin_material_return_resolution(id bigint)");
+   };
+   setup.run();
+   jdbc.execute(sql);
+   for(String t:List.of("claim","resolution")) assertThat(jdbc.queryForObject(
+       "SELECT to_regclass(?)::text",String.class,"pg_temp.fr_fin_material_return_"+t)).isNull();
+   setup.run();
+   for(String populated:List.of("claim","resolution")){
+    jdbc.update("INSERT INTO pg_temp.fr_fin_material_return_"+populated+" VALUES (1)");
+    Object savepoint=tx.createSavepoint();
+    assertThatThrownBy(()->jdbc.execute(sql)).hasMessageContaining("已有退料确认或凭据认领记录");
+    tx.rollbackToSavepoint(savepoint);
+    for(String t:List.of("claim","resolution")){
+     assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_temp.fr_fin_material_return_"+t,Long.class))
+         .isEqualTo(t.equals(populated)?1L:0L);
+    }
+    jdbc.update("DELETE FROM pg_temp.fr_fin_material_return_"+populated);
+   }
+   tx.setRollbackOnly();
+  });
+ }
+
+ @Test void materialReturnProductPausesOnlyTheExactOrdinaryPayableBeforeAndAfterResolution(){
+  new TransactionTemplate(transactions).executeWithoutResult(tx->{
+   new MaterialReturnResolutionPgFixture(jdbc,post,commands,payments).ordinaryPaymentIsPausedOnlyForTheUnresolvedOriginal();
+   tx.setRollbackOnly();
+  });
+ }
+
+ @Test void materialReturnProductIndependentlyKeepsTheProcurementAndReturnHolds(){
+  new TransactionTemplate(transactions).executeWithoutResult(tx->{
+   new MaterialReturnResolutionPgFixture(jdbc,post,commands,payments).pendingTermsAndReturnEachPreserveTheOtherHold();
+   tx.setRollbackOnly();
+  });
+ }
+
+ @Test void materialReturnProductRequiresExactSubstantiatedOfflinePaymentAndNeverClosesTheReturn(){
+  new TransactionTemplate(transactions).executeWithoutResult(tx->{
+   new MaterialReturnResolutionPgFixture(jdbc,post,commands,payments).actualPaymentSupplementIsExactAndIdempotent(workbench);
+   tx.setRollbackOnly();
+  });
+ }
+
  @Test void supplierReturnAdjustsObligationWithoutNewCash(){
   long q=payments.registerPayable(post,"purchase",new FinPaymentService.PayableCommand(post.orgId(),null,"材料",1000000,"供应商","采购依据"));
   long paid=payments.register(post,"purchase-paid",new FinPaymentService.PaymentCommand(q,1000000,LocalDate.now(),"buy-"+q,null));

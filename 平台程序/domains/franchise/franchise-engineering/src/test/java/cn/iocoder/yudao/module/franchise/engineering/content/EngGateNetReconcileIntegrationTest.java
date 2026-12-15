@@ -319,6 +319,47 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void engineeringResubmissionSupersedesOnlyTheExactReturnedDeclarationAndNeverRegistersCash() {
+        LocalDate date=LocalDate.now().minusDays(1);
+        var a=new EngCollectionService.CollectCommand(SIGN_AFTER,new BigDecimal("200"),null,date,9002L,signStageId,1L,"cash");
+        var b=new EngCollectionService.CollectCommand(SIGN_AFTER,new BigDecimal("200"),null,date,9003L,signStageId,1L,"cash");
+        long first=((Number)as(engineer,()->collectionService.register(engineer,projectId,a,idem())).get("declarationId")).longValue();
+        long second=((Number)as(engineer,()->collectionService.register(engineer,projectId,b,idem())).get("declarationId")).longValue();
+        asRun(finance,()->contracts.returnDeclaration(finance,first,"原单一补凭据",idem()));
+        asRun(finance,()->contracts.returnDeclaration(finance,second,"原单二补凭据",idem()));
+        assertThat(as(engineer,()->collectionService.declarations(engineer,projectId)))
+                .allSatisfy(row->assertThat(row).containsEntry("status","RETURNED").containsEntry("canResubmit",true));
+        long newOrdinary=((Number)as(engineer,()->collectionService.register(engineer,projectId,a,idem()))
+                .get("declarationId")).longValue();
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_sale_collection_declaration WHERE id=?",String.class,first))
+                .isEqualTo("RETURNED");
+        asRun(finance,()->contracts.returnDeclaration(finance,newOrdinary,"新申报独立退回",idem()));
+        var wrongVersion=new EngCollectionService.CollectCommand(SIGN_AFTER,a.amount(),null,date,9002L,signStageId,2L,"cash");
+        assertThatThrownBy(()->as(engineer,()->collectionService.resubmit(engineer,projectId,first,wrongVersion,idem())))
+                .isInstanceOf(ServiceException.class);
+        String key=idem();
+        var result=as(engineer,()->collectionService.resubmit(engineer,projectId,first,a,key));
+        long replacement=((Number)result.get("declarationId")).longValue();
+        assertThat(result).containsEntry("replacementDeclarationId",Long.toString(first)).containsEntry("receiptId",0);
+        assertThat(replacement).isNotIn(first,second,newOrdinary);
+        assertThat(as(engineer,()->collectionService.resubmit(engineer,projectId,first,a,key)))
+                .containsEntry("declarationId",replacement).containsEntry("replayed",true);
+        assertThatThrownBy(()->as(engineer,()->collectionService.resubmit(engineer,projectId,second,a,key)))
+                .isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(engineer,()->collectionService.resubmit(engineer,projectId,first,a,idem())))
+                .isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForList("SELECT status FROM fr_sale_collection_declaration WHERE id IN (?,?,?) ORDER BY id",
+                String.class,first,second,newOrdinary)).containsExactlyInAnyOrder("SUPERSEDED","RETURNED","RETURNED");
+        assertThat(jdbc.queryForMap("SELECT status,receipt_id FROM fr_sale_collection_declaration WHERE id=?",replacement))
+                .containsEntry("status","PENDING").containsEntry("receipt_id",null);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_stage_receipt WHERE company_id=? AND stage_id=?",
+                Long.class,store.orgId(),signStageId)).isZero();
+        as(finance,()->contracts.confirmDeclaration(finance,replacement,new SaleContractService.DeclarationConfirmation("现金","cash"),idem()));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_stage_receipt WHERE company_id=? AND stage_id=?",
+                Long.class,store.orgId(),signStageId)).isOne();
+    }
+
+    @Test
     void receiptCorrectionsProjectCurrentFactsWithoutChangingOriginalEngineeringInputs() {
         LocalDate originalDate = LocalDate.now().minusDays(3), correctedDate = originalDate.plusDays(1);
         String directKey = idem(), declarationKey = idem();

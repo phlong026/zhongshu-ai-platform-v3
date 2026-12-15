@@ -19,6 +19,8 @@ public interface FranchiseFinErrorCodes {
     ErrorCode REFUND_SOURCE_INVALID = new ErrorCode(1_102_000_006, "仅已登记的收款可以登记退款");
     ErrorCode REFUND_NOT_FOUND = new ErrorCode(1_102_000_007, "退款记录不存在");
     ErrorCode REFUND_ALREADY_REPLACED = new ErrorCode(1_102_000_008, "该退款已被更正，不能重复操作");
+    ErrorCode REFUND_VOID_EXCEEDS_STAGE = new ErrorCode(1_102_000_054,
+            "作废退款后该合同期次净收款将超过约定金额，请财务核对原单");
     ErrorCode TXN_NO_OCCUPIED = new ErrorCode(1_102_000_009, "该流水号已被其他记录占用");
     ErrorCode PAYMENT_EXCEED_PAYABLE = new ErrorCode(1_102_000_010, "累计付款超出应付金额");
     ErrorCode PAYMENT_PAYABLE_REQUIRED = new ErrorCode(1_102_000_011, "付款必须关联应付记录");
