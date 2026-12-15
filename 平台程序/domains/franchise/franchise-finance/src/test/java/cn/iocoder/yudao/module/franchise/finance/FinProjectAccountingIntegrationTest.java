@@ -158,6 +158,8 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         // 财务模块单独运行的真实 PG 契约夹具；业务全量启动时由各领域迁移创建这些表。
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_project(id bigint primary key,company_id bigint,name text,status text,source_commission_id bigint,sale_contract_id bigint)");
         jdbc.execute("ALTER TABLE fr_eng_project ADD COLUMN IF NOT EXISTS manager_user_id bigint, "
+                + "ADD COLUMN IF NOT EXISTS assigned_engineer_user_id bigint, ADD COLUMN IF NOT EXISTS revision bigint DEFAULT 1, "
+                + "ADD COLUMN IF NOT EXISTS update_time timestamptz, "
                 + "ADD COLUMN IF NOT EXISTS ledger_viewer_user_id bigint, ADD COLUMN IF NOT EXISTS ledger_visibility integer NOT NULL DEFAULT 0");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_contract(id bigint primary key,company_id bigint,status text,deleted boolean default false,signed_date date)");
         jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS total_cents bigint");
@@ -558,7 +560,88 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
             .containsEntry("payableOutstandingCents","0");
     }
 
-    @Test void preCommissionConfirmationRemainsCurrentUntilProjectCommissionIsAdded() {
+    // 与普通换人和离职交接一致：改派工、工程乐观锁和时间戳，清空原负责人额外可见范围。
+    private void reassignProject(long manager) {
+        assertThat(jdbc.update("""
+                UPDATE fr_eng_project SET manager_user_id=?,assigned_engineer_user_id=?,
+                  revision=revision+1,update_time=now(),ledger_viewer_user_id=NULL,ledger_visibility=0
+                WHERE id=? AND company_id=?
+                """, manager, manager, project, finance.orgId())).isEqualTo(1);
+    }
+
+    @Test void transferKeepsConfirmationUnlessOriginalVoucherOrCostChanges() {
+        reassignProject(IdWorker.getId());
+        long due=workbench.register(finance,"transfer-due",entry("project:"+project,"payable",30000,"COMPANY"));
+        long paid=payments.register(finance,"transfer-paid",
+                new FinPaymentService.PaymentCommand(due,10000,LocalDate.now(),"transfer-wire",null));
+        var first=accounting.confirm(finance,project,"transfer-confirm",command(accounting.get(finance,project)));
+        var evidence=accounting.history(finance,project,1,10);
+        reassignProject(IdWorker.getId());
+        var unchanged=accounting.get(finance,project);
+        assertThat(unchanged).containsEntry("state","CURRENT").containsEntry("sourceHash",first.get("sourceHash"));
+        assertThat(accounting.history(finance,project,1,10)).isEqualTo(evidence);
+
+        // 只换付款原单凭证，金额不变也不能沿用原确认。
+        jdbc.update("UPDATE fr_fin_payment SET voucher_file_id=? WHERE id=? AND company_id=?",
+                IdWorker.getId(),paid,finance.orgId());
+        var changed=accounting.get(finance,project);
+        assertThat(changed).containsEntry("state","STALE").containsEntry("confirmedCostCents","30000");
+        assertThat(changed.get("sourceHash")).isNotEqualTo(first.get("sourceHash"));
+        assertThatThrownBy(()->accounting.confirm(finance,project,"old-transfer",command(unchanged)))
+                .hasMessageContaining("请刷新后重新核对");
+        accounting.confirm(finance,project,"transfer-recheck",command(changed));
+        reassignProject(IdWorker.getId());
+        workbench.adjustPayable(finance,due,"transfer-extra",new FinWorkbenchService.PayableAdjustment(40000,"新增已确认费用",null));
+        assertThat(accounting.get(finance,project)).containsEntry("state","STALE")
+                .containsEntry("confirmedCostCents","40000").containsEntry("grossProfitCents","60000");
+    }
+
+    @Test void reassignmentDoesNotRebookLastMonthsConfirmationInThisMonthsManagementProfit() {
+        var month=java.time.YearMonth.now(BusinessDateGuard.BUSINESS_ZONE);
+        var boss=fixture.post(finance.orgId(),"boss",null);
+        directory(boss);
+        reassignProject(IdWorker.getId());
+        String hash=accounting.get(finance,project).get("sourceHash").toString();
+        // 模拟上月已确认的原始快照，而不是回写确认日期。
+        jdbc.update("""
+                INSERT INTO fr_fin_project_accounting
+                   (id,company_id,project_id,version,source_hash,snapshot,note,confirmed_by,confirmed_post_id,confirmed_at)
+                VALUES(?,?,?,1,?,jsonb_build_object('projectId',?::text,'sourceHash',?::text,
+                       'projectContributionProfitCents','100000'),'上月已核对',?,?,?::timestamp AT TIME ZONE 'Asia/Shanghai')
+                """,IdWorker.getId(),finance.orgId(),project,hash,project,hash,finance.userId(),finance.postId(),month.minusMonths(1).atDay(15));
+        var history=accounting.history(finance,project,1,10);
+        reassignProject(IdWorker.getId());
+        assertThat(accounting.get(finance,project)).containsEntry("state","CURRENT").containsEntry("sourceHash",hash);
+        assertThat(accounting.history(finance,project,1,10)).isEqualTo(history);
+        actor(boss);
+        assertThat((Map<String,Object>)cash.overview(boss,month.minusMonths(1).toString()).get("managementProfit"))
+                .containsEntry("projectCount",1L).containsEntry("confirmedContributionCents","100000");
+        assertThat((Map<String,Object>)cash.overview(boss,month.toString()).get("managementProfit"))
+                .containsEntry("projectCount",0L).containsEntry("confirmedContributionCents","0");
+    }
+
+    @Test void unverifiableLegacyTransferNeedsOneRealRecheckAndNeverAcceptsAnOldCommand() {
+        reassignProject(IdWorker.getId());
+        String legacyHash=insertLegacyConfirmation();
+        var before=accounting.history(finance,project,1,10);
+        var read=accounting.get(finance,project);
+        assertThat(read).containsEntry("state","CURRENT");
+        assertThat(read.get("sourceHash")).isNotEqualTo(legacyHash);
+        assertThatThrownBy(()->accounting.confirm(finance,project,"old-client",
+                new FinProjectAccountingService.Confirm(legacyHash,1,true,"升级前已打开的页面")))
+                .hasMessageContaining("请刷新后重新核对");
+        reassignProject(IdWorker.getId());
+        var review=accounting.get(finance,project);
+        assertThat(review).containsEntry("state","STALE");
+        assertThat(accounting.history(finance,project,1,10)).isEqualTo(before);
+        var verified=accounting.confirm(finance,project,"verified-again",command(review));
+        reassignProject(IdWorker.getId());
+        assertThat(accounting.get(finance,project)).containsEntry("state","CURRENT")
+                .containsEntry("sourceHash",verified.get("sourceHash"));
+        assertThat(accounting.history(finance,project,1,10)).containsEntry("total",2L);
+    }
+
+    private String insertLegacyConfirmation() {
         // The pre-commission projection of the untouched settled fixture had no payroll key.
         String legacyBasis = jdbc.queryForObject("""
                 SELECT jsonb_build_object(
@@ -575,11 +658,17 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("""
                 INSERT INTO fr_fin_project_accounting
                    (id,company_id,project_id,version,source_hash,snapshot,note,confirmed_by,confirmed_post_id)
-                VALUES(?,?,?,1,?,jsonb_build_object('projectId',?::text,'grossProfitCents','100000'),
+                VALUES(?,?,?,1,?,jsonb_build_object('projectId',?::text,'sourceHash',?::text,'grossProfitCents','100000'),
                        '旧版确认',?,?)
-                """, IdWorker.getId(), finance.orgId(), project, legacyHash, project, finance.userId(), finance.postId());
-        assertThat(accounting.get(finance, project)).containsEntry("sourceHash", legacyHash)
-                .containsEntry("state", "CURRENT").containsEntry("projectCommissionCents", "0");
+                """, IdWorker.getId(), finance.orgId(), project, legacyHash, project, legacyHash, finance.userId(), finance.postId());
+        return legacyHash;
+    }
+
+    @Test void preCommissionConfirmationRemainsCurrentUntilProjectCommissionIsAdded() {
+        String legacyHash=insertLegacyConfirmation();
+        var read=accounting.get(finance, project);
+        assertThat((Map<String,Object>)read.get("latestSnapshot")).containsEntry("sourceHash", legacyHash);
+        assertThat(read).containsEntry("state", "CURRENT").containsEntry("projectCommissionCents", "0");
 
         insertCommissionPayroll(1, "{\"commissions\":[{\"projectId\":\"" + project
                 + "\",\"amountCents\":\"5000\",\"basis\":\"新增项目提成\"}]}");
