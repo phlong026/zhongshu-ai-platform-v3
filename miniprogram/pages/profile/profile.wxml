@@ -143,7 +143,7 @@
         <text class="row-body">设置</text><view class="chevron"/>
       </button>
     </view>
-    <button wx:if="{{loggedIn}}" class="section profile-logout" bindtap="logout">退出登录</button>
+    <button wx:if="{{loggedIn}}" class="profile-logout" bindtap="logout">退出登录</button>
   </view>
 </view>
 </template>
