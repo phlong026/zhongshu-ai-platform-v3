@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.performance.content;
 
+import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.platform.org.SystemDirectory;
@@ -171,22 +172,25 @@ public class PerfOperatingService {
                 EXISTS (SELECT 1 FROM pf_command_event e WHERE e.domain='franchise' AND e.org_id=r.company_id
                     AND e.aggregate_type='fin-employee-recovery' AND e.aggregate_id=r.id
                     AND e.revision=1 AND e.command='fin-employee-recovery') AS employee_recovery
-            FROM fr_fin_receipt r WHERE %s AND r.company_id=? AND r.status='已登记'
+            FROM fr_fin_receipt r WHERE %s AND r.company_id=? AND NOT r.deleted AND r.status='已登记'
                 AND r.received_date>=?::date AND r.received_date<?::date
             UNION ALL
             SELECT 'payment',id::text,amount_cents,funding_type,pay_date::text,false
-            FROM fr_fin_payment m WHERE %s AND company_id=? AND status='已核实' AND funding_type IN ('COMPANY','EMPLOYEE')
+            FROM fr_fin_payment m WHERE %s AND company_id=? AND NOT m.deleted AND status='已核实' AND funding_type IN ('COMPANY','EMPLOYEE')
                 AND pay_date>=?::date AND pay_date<?::date
             UNION ALL
-            SELECT refund_direction,id::text,amount_cents,funding_type,date::text,false
-            FROM fr_fin_refund WHERE company_id=? AND status='已核实' AND replaced_by_id IS NULL
+            SELECT refund_direction,id::text,amount_cents,funding_type,date::text,
+                refund_direction='client' AND EXISTS (SELECT 1 FROM pf_command_event e
+                    WHERE e.domain='franchise' AND e.org_id=f.company_id AND e.aggregate_id=f.receipt_id
+                      AND e.aggregate_type='fin-employee-recovery' AND e.revision=1 AND e.command='fin-employee-recovery')
+            FROM fr_fin_refund f WHERE company_id=? AND status='已核实' AND NOT f.deleted AND replaced_by_id IS NULL
                 AND (refund_direction='client' OR funding_type IN ('COMPANY','EMPLOYEE'))
                 AND date>=?::date AND date<?::date
             ORDER BY kind,id
             """.formatted(EXTERNAL_RECEIPT, EXTERNAL_PAYMENT), companyId, period + "-01", nextMonth(period), companyId, period + "-01", nextMonth(period),
                 companyId, period + "-01", nextMonth(period));
         Map<String, Object> out = new LinkedHashMap<>();
-        for (String name : List.of("grossReceipts", "employeeRecovery", "clientRefunds", "companyPaid", "companyReturned", "employeeAdvance", "employeeReturned")) {
+        for (String name : List.of("grossReceipts", "employeeRecovery", "employeeRecoveryRefund", "clientRefunds", "companyPaid", "companyReturned", "employeeAdvance", "employeeReturned")) {
             out.put(name + "Cents", 0L);
             out.put(name + "Count", 0);
         }
@@ -204,14 +208,16 @@ public class PerfOperatingService {
             // This is a subset of company cash receipts, not a new receipt or a supplier refund to an employee.
             // Keep the original five source fields for existing reconciliation signatures.
             if (Boolean.TRUE.equals(row.remove("employee_recovery"))) {
-                out.put("employeeRecoveryCents", cents(out, "employeeRecoveryCents") + amount);
-                out.put("employeeRecoveryCount", ((Number)out.get("employeeRecoveryCount")).intValue() + 1);
+                String part = "client".equals(kind) ? "employeeRecoveryRefund" : "employeeRecovery";
+                out.put(part + "Cents", cents(out, part + "Cents") + amount);
+                out.put(part + "Count", ((Number)out.get(part + "Count")).intValue() + 1);
             }
             out.put(name + "Cents", cents(out, name + "Cents") + amount);
             out.put(name + "Count", ((Number)out.get(name + "Count")).intValue() + 1);
         }
         long gross = cents(out, "grossReceiptsCents"), refunds = cents(out, "clientRefundsCents");
         long companyPaid = cents(out, "companyPaidCents") - cents(out, "companyReturnedCents");
+        out.put("employeeNetRecoveryCents", cents(out, "employeeRecoveryCents") - cents(out, "employeeRecoveryRefundCents"));
         out.put("netReceivedCents", gross - refunds);
         out.put("netCompanyPaidCents", companyPaid);
         out.put("employeeNetAdvanceCents", cents(out, "employeeAdvanceCents") - cents(out, "employeeReturnedCents"));
@@ -288,15 +294,15 @@ public class PerfOperatingService {
         for (int i = 5; i >= 0; i--) {
             String p = shift(period, -i);
             long income = monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_receipt r WHERE " + EXTERNAL_RECEIPT + " AND "
-                    + "company_id=? AND status='已登记' AND received_date >= ?::date AND received_date < ?::date", p);
+                    + "company_id=? AND NOT r.deleted AND status='已登记' AND received_date >= ?::date AND received_date < ?::date", p);
             // M08-T08/R1 P1：趋势支出同 reconcile 口径——client 退款流出计入，expense 退回回流冲减
             long paid = monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_payment m WHERE " + EXTERNAL_PAYMENT + " AND "
-                    + "company_id=? AND status='已核实' AND funding_type='COMPANY' AND pay_date >= ?::date AND pay_date < ?::date", p)
+                    + "company_id=? AND NOT m.deleted AND status='已核实' AND funding_type='COMPANY' AND pay_date >= ?::date AND pay_date < ?::date", p)
                     + monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_refund "
-                    + "WHERE company_id=? AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'client' "
+                    + "WHERE company_id=? AND NOT deleted AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'client' "
                     + "AND date >= ?::date AND date < ?::date", p)
                     - monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_refund "
-                    + "WHERE company_id=? AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'expense' AND funding_type='COMPANY' "
+                    + "WHERE company_id=? AND NOT deleted AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'expense' AND funding_type='COMPANY' "
                     + "AND date >= ?::date AND date < ?::date", p);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("period", p);
@@ -311,17 +317,17 @@ public class PerfOperatingService {
         String asOfDate = java.time.LocalDate.parse(nextMonth(period)).minusDays(1).toString();
         report.put("incomeComposition", jdbc.queryForList(
                 "SELECT source_type AS kind, COALESCE(SUM(amount_cents),0) AS cents FROM fr_fin_receipt r WHERE " + EXTERNAL_RECEIPT + " AND "
-                        + "company_id=? AND status='已登记' AND received_date <= ?::date "
+                        + "company_id=? AND NOT r.deleted AND status='已登记' AND received_date <= ?::date "
                         + "GROUP BY source_type ORDER BY cents DESC", org, asOfDate));
         report.put("paidComposition", jdbc.queryForList(
                 "SELECT 'payment' AS kind, COALESCE(SUM(amount_cents),0) AS cents FROM fr_fin_payment m WHERE " + EXTERNAL_PAYMENT + " AND "
-                        + "company_id=? AND status='已核实' AND funding_type='COMPANY' AND pay_date <= ?::date UNION ALL "
+                        + "company_id=? AND NOT m.deleted AND status='已核实' AND funding_type='COMPANY' AND pay_date <= ?::date UNION ALL "
                         + "SELECT 'refund', COALESCE(SUM(amount_cents),0) FROM fr_fin_refund "
-                        + "WHERE company_id=? AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'client' "
+                        + "WHERE company_id=? AND NOT deleted AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'client' "
                         + "AND date <= ?::date UNION ALL "
                         // R3 P2：expense 回流按减项语义返回负值——构成项合计=净支出（与 trend/reconcile 同口径）
                         + "SELECT 'expense-refund', -COALESCE(SUM(amount_cents),0) FROM fr_fin_refund "
-                        + "WHERE company_id=? AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'expense' AND funding_type='COMPANY' "
+                        + "WHERE company_id=? AND NOT deleted AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'expense' AND funding_type='COMPANY' "
                         + "AND date <= ?::date",
                 org, asOfDate, org, asOfDate, org, asOfDate));
         // 应收按期次汇总：统一销售合同优先，未迁移项目使用工程约定。
@@ -456,13 +462,15 @@ public class PerfOperatingService {
         SELECT CASE WHEN terms.kind IS NULL THEN q.due_date ELSE terms.due_date END AS due_date,
          CASE WHEN terms.kind IS NULL AND EXISTS (SELECT 1 FROM fr_fin_payable_terms t
                WHERE t.company_id=q.company_id AND t.payable_id=q.id AND t.kind='LEGACY') THEN NULL
-         ELSE CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=m.id AND f.status='已核实' AND f.funding_type='EMPLOYEE' AND f.date<=d.day),0) FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实'),0) ELSE CASE WHEN terms.kind IS NULL THEN q.total_cents ELSE terms.total_cents END END
-         -COALESCE((SELECT sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=p.id AND f.status='已核实' AND f.date<=d.day),0))) FROM fr_fin_payment p
-           WHERE p.payable_id=q.id AND p.company_id=q.company_id AND p.pay_date<=d.day
+         ELSE CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=m.id AND f.company_id=m.company_id AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.funding_type='EMPLOYEE' AND f.date<=d.day),0)
+           +
+        """ + EmployeeRecoverySql.AT_CUTOFF + """
+           FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted AND m.funding_type='EMPLOYEE' AND m.pay_date<=d.day),0) ELSE CASE WHEN terms.kind IS NULL THEN q.total_cents ELSE terms.total_cents END END
+         -COALESCE((SELECT sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=p.id AND f.company_id=p.company_id AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.date<=d.day),0))) FROM fr_fin_payment p
+           WHERE p.payable_id=q.id AND p.company_id=q.company_id AND NOT p.deleted AND p.pay_date<=d.day
              AND (p.status='已核实' OR (q.source_ref LIKE 'fund-movement:%' AND p.status='已作废'
-                  AND (p.voided_at AT TIME ZONE 'Asia/Shanghai')::date>d.day))),0)
-         +CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT sum(r.amount_cents) FROM fr_fin_receipt r WHERE r.company_id=q.company_id AND r.source_ref='employee-recovery:'||q.id AND r.status='已登记' AND r.received_date<=d.day),0) ELSE 0 END END AS due
-         FROM cutoff d JOIN fr_fin_payable q ON q.company_id=d.org
+                  AND (p.voided_at AT TIME ZONE 'Asia/Shanghai')::date>d.day))),0) END AS due
+         FROM cutoff d JOIN fr_fin_payable q ON q.company_id=d.org AND NOT q.deleted
          LEFT JOIN LATERAL (
            SELECT t.kind,t.total_cents,t.due_date FROM fr_fin_payable_terms t
            WHERE t.company_id=q.company_id AND t.payable_id=q.id AND t.effective_date<=d.day
