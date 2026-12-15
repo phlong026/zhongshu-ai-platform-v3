@@ -123,6 +123,8 @@ const collections = {
   page: (id) => http.get('/franchise/engineering/' + id + '/collections'),
   /** 收款登记（collect 码；TOPPING 须封顶完成；累计≤应收 006；写通 finance）→ {collectionId,receiptId,replayed} */
   register: (id, data, key) => http.post('/franchise/engineering/' + id + '/collections', data, idem(key, 'collect')),
+  resubmit: (id, original, data, key) => http.post('/franchise/engineering/' + encodeURIComponent(id)
+    + '/collection-declarations/' + encodeURIComponent(original) + '/resubmit', data, idem(key, 'collect-resubmit')),
   /** 催收回访（stage 维度，同日同内容幂等；TOPPING 须封顶完成） */
   dunning: (id, stage, promiseDate, note, key) =>
     http.post('/franchise/engineering/' + id + '/dunning', { stage, promiseDate, note }, idem(key, 'dunning')),

@@ -63,7 +63,13 @@
    <view wx:elif="{{bookEmployeeFactsLoading||financeRefreshing}}" class="fin-refresh-status">更新中…</view>
    <view wx:elif="{{!journeyProgress.length&&workbenchReady&&platformFinance.status==='ready'}}" class="fin-card book-empty">暂无进行中事项</view>
   </block>
-  <block wx:if="{{view==='tasks'}}"><view wx:if="{{rows.length}}" class="journey-count"><text class="journey-muted">共 {{rows.length}} 项</text></view><button wx:for="{{rows}}" wx:key="key" class="fin-card journey-progress" data-key="{{item.key||item.id}}" data-url="{{item.url}}" bindtap="openFinanceTask"><text class="journey-source-name">{{item.name}}</text><view class="journey-row"><text class="journey-state">{{item.status}}</text><text class="journey-money">{{item.amount}}</text></view></button><view wx:if="{{!rows.length}}" class="fin-card book-empty">{{platformNotice||'暂无待办事项'}}</view></block>
+   <block wx:if="{{view==='tasks'}}">
+    <view wx:if="{{financeTodoState.complete||rows.length}}" class="journey-count"><text class="journey-muted">{{financeTodoState.complete?'共 ':'已加载 '}}{{rows.length}} 项</text></view>
+    <text wx:if="{{financeTodoState.loading}}" class="fin-muted">待办加载中…</text>
+    <view wx:if="{{financeTodoState.problem}}"><text class="fin-muted">{{financeTodoState.problem}}</text><button class="fin-text" bindtap="refreshFinanceTasks">重试</button></view>
+    <button wx:for="{{rows}}" wx:key="key" class="fin-card journey-progress" disabled="{{!item.clickable}}" data-task="1" data-key="{{item.key}}" bindtap="openFinanceTask"><text class="journey-source-name">{{item.name}}</text><view class="journey-row"><text class="journey-state">{{item.status}}</text><text class="journey-money">{{item.amount}}</text></view><text wx:if="{{item.actionLabel}}" class="journey-muted">{{item.actionLabel}}</text></button>
+    <view wx:if="{{financeTodoState.empty}}" class="fin-card book-empty">暂无待办事项</view>
+   </block>
   <block wx:if="{{view==='flows'}}">
    <view class="book-tabs book-tabs-sticky journey-flow-tabs"><button class="book-tab {{flowTab==='ledger'?'selected':''}}" data-tab="ledger" bindtap="segment"><text class="book-tab-label">流水</text></button><button class="book-tab {{flowTab==='receivables'?'selected':''}}" data-tab="receivables" bindtap="segment"><text class="book-tab-label">业主收款</text></button><button class="book-tab {{flowTab==='payables'?'selected':''}}" data-tab="payables" bindtap="segment"><text class="book-tab-label">待付事项</text></button><button class="book-tab {{flowTab==='reconcile'?'selected':''}}" data-tab="reconcile" bindtap="segment"><text class="book-tab-label">对账</text></button></view>
    <view class="book-tab-body">
@@ -73,6 +79,7 @@
    </view>
    <view wx:if="{{platformFinance.status==='degraded'}}" class="fin-card"><text class="journey-error">{{platformFinance.message||workbenchError}}</text><button class="fin-text" bindtap="retryPlatformFinance">重新加载</button></view>
    <view class="fin-refresh-status" bindtap="retryPlatformFinance">{{financeRefreshing||((flowTab==='receivables'||flowTab==='payables')&&bookEmployeeFactsLoading)?'更新中…':platformFinance.message||(flowTab==='reconcile'&&reconciliation.message)||((flowTab==='receivables'||flowTab==='payables')&&workbenchError)?'更新失败，点此重试':''}}</view>
+   <text wx:if="{{workbenchError&&(flowTab==='receivables'||flowTab==='payables')}}" class="journey-error">{{workbenchError}}</text>
    <block wx:if="{{flowTab==='ledger'}}">
     <view class="fin-card journey-cash-summary"><view><text>流入</text><text>¥{{platformFinance.status==='ready'?journeyTotals.incoming:'—'}}</text></view><view><text>流出</text><text>¥{{platformFinance.status==='ready'?journeyTotals.outgoing:'—'}}</text></view><view><text>收支净额</text><text>¥{{platformFinance.status==='ready'?journeyTotals.net:'—'}}</text></view></view>
     <view class="fin-search"><image src="/assets/search.png"/><input cursor-spacing="24" value="{{keyword}}" bindinput="search" placeholder="搜索项目、对方或用途"/><button wx:if="{{keyword}}" class="fin-text" bindtap="clear">清空</button></view>
@@ -86,7 +93,18 @@
    <block wx:if="{{flowTab==='receivables'}}">
     <view wx:if="{{journeyDeclarations.length}}" class="journey-page-heading"><text class="journey-source-name">待核实到账</text><text class="journey-state">{{journeyDeclarations.length}}笔</text></view>
     <button wx:for="{{journeyDeclarations}}" wx:key="id" class="fin-card journey-progress" data-id="{{item.id}}" bindtap="openJourneyDeclaration"><text class="journey-source-name">{{item.name}}</text><text class="journey-muted">{{item.projectName}}</text><view class="journey-row"><text class="journey-muted">{{item.date}}</text><text class="journey-money">¥{{item.amountText}}</text></view><text class="journey-state">核实实际到账 ›</text></button>
-    <view wx:if="{{platformFinance.bankFlows.length}}" class="fin-card"><text class="journey-title">到账待匹配</text><view wx:for="{{platformFinance.bankFlows}}" wx:key="id" class="journey-source"><text>{{item.bankRef}} · ¥{{item.amountCents/100}}</text><picker range="{{platformRegister.pendingReceipts}}" range-key="label" value="{{fp.index(platformRegister.pendingReceipts,bankReceiptIds[item.id],'id')}}" data-flow-id="{{item.id}}" bindchange="bankPick" disabled="{{!platformRegister.pendingReceipts.length}}"><view class="journey-input zs-select-trigger">{{fp.label(platformRegister.pendingReceipts,bankReceiptIds[item.id])||'选择待登记收款'}}</view></picker><button class="fin-outline" data-flow-id="{{item.id}}" bindtap="confirmBankSubmit">匹配原收款</button></view></view>
+    <view wx:if="{{bankFlowId||platformFinance.bankFlows.length}}" class="fin-card">
+  <text class="journey-title">{{bankFlowId?'原到账流水':'到账待匹配'}}</text>
+  <button wx:if="{{bankFlowId}}" class="fin-text" bindtap="dismissBankFocus">查看全部待匹配</button>
+  <text wx:if="{{bankFlowId&&platformFinance.status==='ready'&&!financeRefreshing&&!platformFinance.message&&platformFinance.bankFocusMissing}}" class="fin-muted">该原流水已处理、已变更或当前岗位不可查看。</text>
+  <block wx:for="{{platformFinance.bankFlows}}" wx:key="id"><view wx:if="{{!bankFlowId||item.id===bankFlowId}}" class="journey-source">
+   <text>{{item.bankRef}} · ¥{{item.amountCents/100}}</text>
+   <block wx:if="{{item.candidates.length}}">
+    <picker range="{{item.choices}}" range-key="label" value="{{fp.index(item.choices,bankReceiptIds[item.id],'id')}}" data-flow-id="{{item.id}}" data-has-placeholder="1" bindchange="bankPick"><view class="journey-input zs-select-trigger">{{fp.label(item.candidates,bankReceiptIds[item.id])||'选择对应待登记收款'}}</view></picker>
+    <button class="fin-outline" data-flow-id="{{item.id}}" disabled="{{busy||financeRefreshing||!fp.label(item.candidates,bankReceiptIds[item.id])}}" bindtap="confirmBankSubmit">匹配原收款</button>
+   </block>
+   <text wx:else class="fin-muted">{{financeRefreshing?'正在核对原单…':platformFinance.message?'待登记原单暂无法核对':'没有同额待登记收款，请核对流水来源。'}}</text>
+  </view></block></view>
     <view class="journey-page-heading"><text class="journey-source-name">合同应收</text><button class="fin-text" data-type="receipt" bindtap="openRegister">登记收款</button></view>
     <view wx:for="{{financialStages}}" wx:key="id" class="fin-card journey-contract stage-card">
      <view class="journey-row">
@@ -115,6 +133,13 @@
        <button class="fin-outline" data-id="{{item.id}}" data-material-review="{{item.materialReviewId}}" bindtap="openPayableAdjustment">核实结算</button>
        <button class="fin-text" data-id="{{item.id}}" bindtap="recordCancelledMaterialPayment">补记已付</button>
       </view>
+     </view>
+     <view wx:elif="{{item.materialReturnHold}}" class="fin-card journey-contract">
+      <view class="journey-row"><text class="journey-source-name">{{item.name}}</text><text class="journey-state">退料待核实</text></view>
+      <text class="journey-muted">{{item.projectName}} · {{item.counterparty}} · 原单 {{item.id}}</text>
+      <view class="journey-pair"><text>原应付 ¥{{item.totalText}}</text><text>已登记 ¥{{item.paidText}}</text></view>
+      <text class="journey-note">普通付款已暂停。请从对应的退料待办核对；已实际付款的可在退料原单补记。</text>
+      <button wx:if="{{item.canAdjust}}" class="fin-text" data-id="{{item.id}}" bindtap="openPayableAdjustment">结算调整</button>
      </view>
     </block>
     <text wx:if="{{cashAssignmentNotice}}" class="journey-note">{{cashAssignmentNotice}}</text><view class="fin-card pay-choices">

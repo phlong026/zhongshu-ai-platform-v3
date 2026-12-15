@@ -130,7 +130,9 @@ function apply(data, bundle, response, options = {}) {
   if (['payments','collection','prepare'].includes(options.view) && Array.isArray(data.installments)) {
     applyCollectionPending(data, collections, declarations);
   }
+  data.collectionResubmitRequested=false; data.collectionResubmit=null; data.collectionResubmitNotice='';
   if (options.view === 'collection') {
+    const entry=options.entry||{}, exact=Object.prototype.hasOwnProperty.call(entry,'returnDeclarationId');
     const part = data.installments.find(r => r.key === data.form.stage);
     data.partLabel = part?.name || '付款节点不存在，请返回项目刷新';
     data.dunning = data.dunning.filter(r => r.stage === part?.key);
@@ -139,7 +141,13 @@ function apply(data, bundle, response, options = {}) {
       .filter(row => row.stage === part?.key).map(row => ({
       id: id(row.id), amountText: money(row.amountCents), date: day(row.receivedDate), transactionNo: row.transactionNo,
       method: row.method, methodLabel: ({ bank: '银行转账', cash: '现金', other: '其他' })[row.method] || '',
-      status: statuses[row.status] || '待核对', reason: row.returnReason, receiptId: id(row.receiptId)
+      status: statuses[row.status] || '待核对', rawStatus:row.status, reason: row.returnReason, receiptId: id(row.receiptId),
+      replacementStageId:id(row.replacementStageId), replacementPlanVersion:amount(row.replacementPlanVersion),
+      resubmitUrl: data.own && collections.declarationResubmitVersion===1 && row.canResubmit===true
+        && row.status==='RETURNED' && id(row.id) && id(bundle.detail.id) && part?.collectible && !part.waitingForWork
+        && id(row.replacementStageId)===part.stageId && amount(row.replacementPlanVersion)>0
+        ? '/pages/build/record/index?view=collection-resubmit&id='+id(bundle.detail.id)+'&stage='+encodeURIComponent(part.key)
+          +'&installmentId='+part.stageId+'&planVersion='+amount(row.replacementPlanVersion)+'&returnDeclarationId='+id(row.id) : ''
     }));
     const term = bundle.collections?.stages?.find(row => row.stage === part?.key);
     if (data.own && part?.stageId && Array.isArray(bundle.collections?.declarations) && Number.isSafeInteger(term?.remainingCents)
@@ -154,6 +162,33 @@ function apply(data, bundle, response, options = {}) {
       data.actions.push({ action: 'declare', label: '提交到账凭据给财务' });
     }
     if (!part) { data.fields = []; data.actions = []; }
+    if (exact) {
+      data.collectionResubmitRequested=true;
+      const wanted=id(entry.returnDeclarationId), wantedStage=id(entry.installmentId), wantedVersion=amount(entry.planVersion);
+      // A malformed/stale deep link never reopens an ordinary declaration or dunning form.
+      const candidates=(data.collectionDeclarations||[]).filter(row=>row.id===wanted);
+      data.collectionDeclarations=candidates.map(row=>({...row,resubmitUrl:''}));
+      const selected=candidates.length===1&&candidates[0], ready=selected?.resubmitUrl && agreedScope()
+        && wanted && wantedStage===part?.stageId && wantedVersion>0 && data.actions.some(row=>row.action==='declare')
+        && selected.replacementStageId===wantedStage && selected.replacementPlanVersion===wantedVersion
+        && term?.planVersion===wantedVersion;
+      if (!ready) {
+        data.fields=[]; data.actions=[];
+        data.collectionResubmitNotice=collections.declarationResubmitVersion!==1
+          ? '当前服务暂无法按原单重新申报。' : '这笔原申报已处理、约定已变化或当前岗位无权重提，请重新核对。';
+      } else {
+        data.collectionResubmit={id:wanted,stageId:wantedStage,planVersion:wantedVersion};
+        const editable=new Set(['amount','date','method','transaction','file']);
+        data.fields=data.fields.filter(row=>editable.has(row.key));
+        data.actions=[{action:'declare',label:'补充并重新提交财务'}];
+        if (options.reset) {
+          Object.assign(data.form,{amount:selected.amountText,date:selected.date,method:selected.method,
+            methodLabel:selected.methodLabel,transaction:selected.transactionNo||'',file:null});
+          data.collectionMethodIndex=Math.max(0,collectionMethods.findIndex(row=>row.value===selected.method));
+        }
+      }
+      function agreedScope() { return id(bundle.detail.id)===id(entry.id||entry.projectId) && entry.stage===part?.key; }
+    }
   }
   if (options.view === 'payments' && declarations) {
     const stages = new Map(data.installments.map(row=>[row.key,row]));
@@ -258,6 +293,9 @@ function payload(page, action, form) {
     const value = String(form.amount || '').trim(), transactionNo = String(form.transaction || '').trim();
     const method = String(form.method || '').trim();
     if (!stage?.collectible || !stage.stageId || stage.waitingForWork) throw Error('请核对当前收款节点');
+    const source=page.data.collectionResubmit;
+    if (page.data.collectionResubmitRequested && (!id(source?.id) || source.stageId!==stage.stageId || source.planVersion!==stage.planVersion))
+      throw Error('无法按原申报重新提交，请重新核对。');
     if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(value) || Number(value) <= 0 || Math.round(Number(value) * 100) > stage.remainingCents) throw Error('本次金额须大于零且不超过该期余款');
     if (!['bank','cash','other'].includes(method)) throw Error('请选择收款方式');
     if (method === 'bank' && !transactionNo) throw Error('银行转账请填写银行流水号');
@@ -289,7 +327,8 @@ function submit(page, action, form) {
   if (page.__identity !== String(http.currentPostId()) + ':' + http.sessionGeneration() || String(page.data.p?.id) !== String(page.id)) return page.setData({ error: '工作身份或项目已变化，请重新加载' });
   try {
     const body = payload(page, action, form), guard = http.sessionGuard(), post = http.currentPostId(), projectId = String(page.id);
-    page.__paymentPending = { action, body, projectId, filePath: action === 'declare' ? form.file.path : null, key: 'eng-plan-' + action + '-' + Date.now() + '-' + Math.random().toString(36).slice(2),
+    const returnedId=action==='declare'&&page.data.collectionResubmitRequested ? page.data.collectionResubmit.id : null;
+    page.__paymentPending = { action, body, projectId, returnedId, filePath: action === 'declare' ? form.file.path : null, key: 'eng-plan-' + action + '-' + Date.now() + '-' + Math.random().toString(36).slice(2),
       alive: () => guard() && !page.__disposed && String(page.id) === projectId && String(http.currentPostId()) === String(post) };
     return retry(page);
   } catch (error) { page.setData({ error: errorText(error) }); }
@@ -309,8 +348,12 @@ async function retry(page) {
         command.body = { ...command.body, fileAssetId: id(assetId) };
       }
       if (page.__inactive) throw Error('请返回工程收款继续提交已上传的凭据');
-      result = await api.collections.register(command.projectId, command.body, command.key);
-      if (result?.stageStatus !== 'PENDING_CONFIRMATION' || !id(result.declarationId)) throw Error('申报回执待核对，请重试');
+      result = command.returnedId
+        ? await api.collections.resubmit(command.projectId,command.returnedId,command.body,command.key)
+        : await api.collections.register(command.projectId, command.body, command.key);
+      if (result?.stageStatus !== 'PENDING_CONFIRMATION' || !id(result.declarationId)
+          || command.returnedId && (id(result.replacementDeclarationId)!==command.returnedId || id(result.declarationId)===command.returnedId))
+        throw Error('申报回执待核对，请重试');
     } else if (command.action === 'prepare') {
       result = await api.plan.prepare(command.projectId, command.body, command.key);
     } else {
@@ -329,6 +372,12 @@ async function retry(page) {
     page.initialized = false;
   } catch (error) {
     if (!command.alive() || page.__paymentPending !== command) return;
+    if (command.returnedId && [404,405,501].some(code=>[Number(error?.code),Number(error?.statusCode),Number(error?.status)].includes(code))) {
+      page.__paymentPending=null;
+      page.setData({busy:false,paymentUncertain:false,collectionResubmit:null,fields:[],actions:[],
+        collectionResubmitNotice:'当前服务暂无法按原单重新申报。'});
+      return;
+    }
     const code = Number(error?.code), uncertain = !Number.isFinite(code) || code === -1 || code >= 500 && code < 600 || code === 1099000000;
     if (!uncertain) page.__paymentPending = null;
     if (revoked(error)) {

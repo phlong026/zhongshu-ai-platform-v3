@@ -15,6 +15,8 @@ const payroll = entry => entry.type === 'payroll-payment';
 const fund = entry => entry.type === 'fund-movement';
 const workbench = entry => entry.type === 'workbench-entry';
 const stageCollection = entry => entry.type === 'stage-collection';
+const cancelledMaterial = entry => (entry.type || 'payment') === 'payment' &&
+  Object.prototype.hasOwnProperty.call(entry.body || {}, 'materialReviewId');
 const workbenchForm = entry => payroll(entry) || workbench(entry) || stageCollection(entry);
 const validSource = entry => workbench(entry)
   ? ['receipt', 'expense', 'payable'].includes(entry.body?.type) && /^(company|(project|book):[0-9]+)$/.test(entry.body?.scope || '')
@@ -75,7 +77,10 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
     if (entry.flight) return entry.flight;
     entry.notice = kind(entry).label + '请求已发送，正在确认登记结果';
     const { payrollRecordId, stageId, ...payment } = entry.body;
-    const dispatch = payroll(entry) || stageCollection(entry) ? http.post(path(entry), payment, { 'Idempotency-Key': entry.idem })
+    const dispatch = cancelledMaterial(entry)
+      ? http.post('/franchise/finance/payments/cancelled-material-supplements', entry.body,
+          { 'Idempotency-Key': entry.idem }, { includeHttpStatus: true })
+      : payroll(entry) || stageCollection(entry) ? http.post(path(entry), payment, { 'Idempotency-Key': entry.idem })
       : workbench(entry) || fund(entry) ? http.post(path(entry), entry.body, { 'Idempotency-Key': entry.idem }) : api[kind(entry).call](entry.body, entry.idem);
     entry.flight = dispatch.then(result => {
       entry.result = result;
@@ -85,8 +90,9 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
       // Financial business errors are terminal for this frozen request. A lookup
       // serialized with registration must still establish whether it committed.
       const code = Number(err.code);
-      if ((code >= 1000000000 && code < 2000000000) || code === 400 || code === 422 || payroll(entry) && code === 409) {
-        entry.rejection = PF.errorMessage(err);
+      const supplementMissing = cancelledMaterial(entry) && [404, 405].includes(Number(err.statusCode ?? err.code));
+      if (supplementMissing || (code >= 1000000000 && code < 2000000000) || code === 400 || code === 422 || payroll(entry) && code === 409) {
+        entry.rejection = supplementMissing ? '后端暂不支持取消材料后的补记，请更新后从原单重试。没有改用普通付款登记。' : PF.errorMessage(err);
         if (workbench(entry) && code === 1102000051 && require('./expense-review').duplicate(err)) {
           entry.reviewCandidates = err.data.candidates;
         }
