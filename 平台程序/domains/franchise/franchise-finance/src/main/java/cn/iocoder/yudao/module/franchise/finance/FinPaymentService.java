@@ -371,6 +371,12 @@ public class FinPaymentService {
         if ("已作废".equals(payment.getStatus())) {
             return; // 幂等
         }
+        // 一笔实付拆分后只有首行持有银行流水号，所有分摊行都必须按批次关系保护。
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM fr_fin_purchase_allocation WHERE company_id=? AND payment_id=?)
+                """, Boolean.class, post.orgId(), paymentId))) {
+            throw exception(PURCHASE_BATCH_PAYMENT_NOT_VOIDABLE);
+        }
         if("EMPLOYEE".equals(payment.getFundingType()) && Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM fr_fin_payable q JOIN fr_fin_payment m ON m.payable_id=q.id WHERE q.company_id=? AND q.source_type='reimbursement' AND q.source_ref=? AND m.status='已核实')",Boolean.class,post.orgId(),String.valueOf(paymentId)))) throw exception(PAYMENT_HAS_ACTIVE_REFUND);
         if (!refundMapper.selectActiveByPayment(paymentId).isEmpty()) {
             throw exception(PAYMENT_HAS_ACTIVE_REFUND); // 先作废退回记录，再作废付款
