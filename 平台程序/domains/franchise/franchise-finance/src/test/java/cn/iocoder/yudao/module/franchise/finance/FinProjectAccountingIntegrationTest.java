@@ -140,6 +140,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
     @Resource FinReconciliationService reconciliation;
     @org.springframework.test.context.bean.override.mockito.MockitoBean cn.iocoder.yudao.module.franchise.api.AssetAccessPort assets;
     @org.springframework.test.context.bean.override.mockito.MockitoBean cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort serviceAccounts;
+    @Resource FinReceiptService receiptService;
     @Resource FinPaymentService payments;
     @Resource FinRefundService refunds;
     @Resource JdbcTemplate jdbc;
@@ -826,6 +827,39 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         var old=new FinProjectLedgerService(jdbc).page(finance.orgId(),project,1,20).summary();
         assertThat(old.receivableCents()).isEqualTo(100000);assertThat(old.payableCents()).isEqualTo(10000);
         assertThat(new FinProjectLedgerService(jdbc).costAmounts(finance.orgId(),project)).containsOnly(Map.entry(active,10000L));
+    }
+
+    @Test void cashReceiptWithVoucherOnlyExemptsItsOwnBankReference() {
+        var day=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        var month=java.time.YearMonth.from(day).toString();
+        long voucher=IdWorker.getId(),account=IdWorker.getId();
+        org.mockito.Mockito.when(serviceAccounts.requireServiceAccount(finance.orgId())).thenReturn(account);
+        var actor=new cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor(
+                finance.orgId(),account,finance.userId(),finance.postId());
+        org.mockito.Mockito.when(assets.validateReference(actor,voucher,Set.of("FIN_VOUCHER"))).thenReturn(true);
+
+        long cashId=receiptService.register(finance,"cash-complete",new FinReceiptService.RegisterCommand(
+                "manual",null,"现金已留凭据",10000,day,"cash",null,voucher,project,null,null,null));
+        long noVoucher=receiptService.register(finance,"cash-incomplete",new FinReceiptService.RegisterCommand(
+                "manual",null,"现金未留凭据",20000,day,"cash",null,null,project,null,null,null));
+        long noReference=receiptService.register(finance,"wire-incomplete",new FinReceiptService.RegisterCommand(
+                "manual",null,"转账缺流水",30000,day,"bank"," ",voucher,project,null,null,null));
+        long wire=receiptService.register(finance,"wire-complete",new FinReceiptService.RegisterCommand(
+                "manual",null,"转账已留凭据",40000,day,"bank","wire-reference",voucher,project,null,null,null));
+        long refund=refunds.register(finance,"cash-refund",new FinRefundService.RegisterCommand(
+                cashId,1000,"退还客户",day,null,voucher,null));
+        var page=cash.entries(finance,month,"ALL",1,30);
+        assertThat(page.getList()).hasSize(5);
+        for(var check:Map.of(cashId,false,noVoucher,true,noReference,true,wire,false,refund,true).entrySet()) {
+            long id=check.getKey();
+            String type=id==refund?"REFUND":"RECEIPT";
+            assertThat(page.getList()).filteredOn(row->Long.toString(id).equals(row.get("id")))
+                    .singleElement().satisfies(row->assertThat(row).containsEntry("missingEvidence",check.getValue()));
+            var detail=(Map<String,Object>)cash.record(finance,month,type,id,false).get("row");
+            assertThat(detail).containsEntry("missingEvidence",check.getValue());
+        }
+        assertThat((Map<String,Object>)cash.overview(finance,month).get("month"))
+                .containsEntry("netReceiptsCents","99000").containsEntry("recordCount",5L);
     }
 
     @Test void monthlyCashOverviewKeepsExternalLoansAndLeavesBothTransferLegsAtTheirOriginal() {
