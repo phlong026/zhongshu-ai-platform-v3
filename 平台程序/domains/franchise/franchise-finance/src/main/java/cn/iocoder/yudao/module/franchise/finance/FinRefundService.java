@@ -239,6 +239,50 @@ public class FinRefundService {
         }
     }
 
+    private record StageLink(long contractId, long stageId) {}
+
+    private StageLink stageLink(long companyId, long receiptId) {
+        var links = jdbc.query("""
+                SELECT contract_id,stage_id FROM fr_sale_stage_receipt
+                WHERE company_id=? AND receipt_id=?
+                """, (rs, row) -> new StageLink(rs.getLong(1), rs.getLong(2)), companyId, receiptId);
+        if (links.size() > 1) throw exception(REFERENCE_INVALID_FIN);
+        return links.isEmpty() ? null : links.get(0);
+    }
+
+    /** 同销售收款、更正和前期账归单：合同 → 期次 → 原收据 → 退款。预读不作为最终归属。 */
+    private StageLink lockRefundStage(long companyId, long receiptId) {
+        StageLink link = stageLink(companyId, receiptId);
+        if (link != null) {
+            if (jdbc.queryForList("SELECT id FROM fr_sale_contract WHERE company_id=? AND id=? AND NOT deleted FOR UPDATE",
+                    Long.class, companyId, link.contractId()).isEmpty()) throw exception(REFERENCE_INVALID_FIN);
+            if (jdbc.queryForList("""
+                    SELECT id FROM fr_sale_payment_stage
+                    WHERE company_id=? AND contract_id=? AND id=? AND NOT deleted FOR UPDATE
+                    """, Long.class, companyId, link.contractId(), link.stageId()).isEmpty()) throw exception(REFERENCE_INVALID_FIN);
+        }
+        var receipt = receiptMapper.lockById(receiptId);
+        if (receipt == null || receipt.getCompanyId() != companyId) throw exception(RECEIPT_NOT_FOUND);
+        // 等锁期间可能刚归单或改期。不能拿着收据锁再反向获取合同锁。
+        if (!java.util.Objects.equals(link, stageLink(companyId, receiptId))) throw exception(RECEIPT_STATUS_CONFLICT);
+        return link;
+    }
+
+    private void requireRefundStageCapacity(long companyId, long refundId, StageLink stage) {
+        // 与 SaleContractService.collect 共用净额。仅有效对客退款的作废会恢复期次实收。
+        String sql = """
+                SELECT f.amount_cents > s.amount_cents - n.collected
+                FROM fr_sale_payment_stage s
+                JOIN (%s) n ON n.company_id=s.company_id AND n.stage_id=s.id
+                JOIN fr_fin_refund f ON f.company_id=s.company_id
+                WHERE s.company_id=? AND s.contract_id=? AND s.id=? AND f.id=?
+                  AND f.refund_direction='client' AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
+                """.formatted(cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.STAGE_NET);
+        var exceeds = jdbc.queryForList(sql, Boolean.class, companyId, stage.contractId(), stage.stageId(), refundId);
+        if (exceeds.size() != 1) throw exception(REFUND_SOURCE_INVALID);
+        if (exceeds.get(0)) throw exception(REFUND_VOID_EXCEEDS_STAGE);
+    }
+
     /** 作废（finance-lead/boss/owner；void_reason 必填；重复作废无二次效果）；余额随状态回补 */
     @Transactional
     public void void_(PostSnapshot post, long refundId, String reason) {
@@ -261,10 +305,16 @@ public class FinRefundService {
             if(refund.getPaymentId()!=null) designLocks.payment(refund.getPaymentId()); else designLocks.receipt(refund.getReceiptId());
         }
         if (refund.getPaymentId() != null) payableMapper.lockBillsForPayment(post.orgId(), refund.getPaymentId());
+        StageLink stage = null;
+        if (!design && "client".equals(refund.getRefundDirection())) {
+            if ("已作废".equals(refund.getStatus())) return;
+            stage = lockRefundStage(post.orgId(), refund.getReceiptId());
+        }
         refund = refundMapper.lockById(refundId);
         if ("已作废".equals(refund.getStatus())) {
             return; // 幂等：重复作废无二次效果
         }
+        if (stage != null) requireRefundStageCapacity(post.orgId(), refundId, stage);
         if(design && refund.getPaymentId()!=null) designLocks.requireExpenseRefundVoidCapacity(refund.getPaymentId(),refund.getAmountCents());
         if(design && refund.getReceiptId()!=null) {
             var receipt=receiptMapper.lockById(refund.getReceiptId());
