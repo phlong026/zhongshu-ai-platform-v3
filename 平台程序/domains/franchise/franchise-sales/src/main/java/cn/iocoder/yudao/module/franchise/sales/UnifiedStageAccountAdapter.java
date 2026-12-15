@@ -56,11 +56,12 @@ public class UnifiedStageAccountAdapter implements UnifiedStageAccountPort {
         if (stageRow == null) {
             throw new IllegalStateException("统一合同缺少该期约定行: " + stage);
         }
-        var result = collectService.collect(post, stageRow.getId(),
-                new SaleContractService.CollectCommand(input.amountCents(), input.method(),
-                        input.transactionNo(), input.occurredAt(),input.fileAssetId(),null),
-                input.declarationKey()==null ? "eng-unified:" + contractId + ":" + stage + ":" + input.transactionNo()
-                        : "eng-declaration:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(input.declarationKey()));
+        var command=new SaleContractService.CollectCommand(input.amountCents(), input.method(),
+                input.transactionNo(), input.occurredAt(),input.fileAssetId(),null);
+        var key=input.declarationKey()==null ? "eng-unified:" + contractId + ":" + stage + ":" + input.transactionNo()
+                : "eng-declaration:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(input.declarationKey());
+        var result=input.replacement()==null ? collectService.collect(post,stageRow.getId(),command,key)
+                : collectService.resubmitEngineeringDeclaration(post,contractId,stageRow.getId(),command,key,input.replacement());
         return new StageCollectResult(((Number) result.get("receiptId")).longValue(),
                 ((Number) result.getOrDefault("collectedCents", 0)).longValue(),
                 String.valueOf(result.get("stageStatus")),

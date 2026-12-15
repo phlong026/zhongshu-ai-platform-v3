@@ -83,11 +83,17 @@ public class FinBankService {
         transactionIdentity.requireNoPayment(post.orgId(),transactionNo);
         var identity=transactionNo==null?null:transactionNumbers.find(post.orgId(),transactionNo);
         if(identity!=null && (!"receipt".equals(identity.getOwnerType()) || identity.getOwnerId()!=receiptId)) throw exception(TXN_NO_OCCUPIED);
-        FinReceiptDO source=receiptMapper.selectById(receiptId);
-        if(source!=null && "design".equals(source.getSourceType())) throw exception(DESIGN_SOURCE_INVALID);
-        FinReceiptDO receipt = receiptMapper.lockById(receiptId);
-        if (receipt == null || receipt.getCompanyId() != post.orgId()) {
+        FinReceiptDO source = receiptMapper.selectById(receiptId);
+        if (source == null || !flow.getCompanyId().equals(source.getCompanyId())
+                || !flow.getTenantId().equals(source.getTenantId())) {
             throw exception(ORG_MISMATCH);
+        }
+        FinReceiptDO receipt = receiptMapper.lockForBankConfirm(receiptId, flow.getCompanyId(), flow.getTenantId());
+        if (receipt == null) {
+            throw exception(BANK_RECEIPT_NOT_PENDING);
+        }
+        if ("design".equals(receipt.getSourceType())) {
+            throw exception(DESIGN_SOURCE_INVALID);
         }
         if (!FinReceiptService.STATUS_PENDING.equals(receipt.getStatus())) {
             attemptRecorder.record(flowId, receiptId, "应收不处于待登记状态");
