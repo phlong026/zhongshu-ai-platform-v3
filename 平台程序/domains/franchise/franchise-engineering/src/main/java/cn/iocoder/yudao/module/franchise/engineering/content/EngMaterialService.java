@@ -690,13 +690,26 @@ public class EngMaterialService {
     }
 
     private record ReshipBalance(BigDecimal target, BigDecimal delivered) {
+        boolean needsReview() {
+            return target == null;
+        }
+
+        boolean outstanding() {
+            return !needsReview() && target.compareTo(delivered) > 0;
+        }
+
+        BigDecimal verifiedTarget() {
+            if (needsReview()) throw exception(ENGINEERING_INPUT_INVALID, "旧版原批次应到数量不明确，请核对原到货单");
+            return target;
+        }
+
         BigDecimal remaining() {
-            return target.subtract(delivered).max(BigDecimal.ZERO);
+            return verifiedTarget().subtract(delivered).max(BigDecimal.ZERO);
         }
     }
 
     // 同一供应单内先按原批次汇总实到（含未通过质检的实物），不把质量问题转换为重复补货。
-    private static Map<Long, ReshipBalance> reshipBalances(List<FrEngSupplyReceiptDO> rows) {
+    private Map<Long, ReshipBalance> reshipBalances(List<FrEngSupplyReceiptDO> rows) {
         Map<Long, BigDecimal> delivered = new LinkedHashMap<>();
         Map<Long, FrEngSupplyReceiptDO> originals = new LinkedHashMap<>();
         Map<Long, List<FrEngSupplyReceiptDO>> reships = new LinkedHashMap<>();
@@ -712,8 +725,9 @@ public class EngMaterialService {
         Map<Long, ReshipBalance> balances = new LinkedHashMap<>();
         reships.forEach((id, children) -> {
             var root = originals.get(id);
-            if (root == null || root.getExpectedQuantity() == null) return;
+            if (root == null) return;
             BigDecimal target = batchTarget(root, children);
+            if (target == null) target = originalArrivalTarget(root);
             balances.put(id, new ReshipBalance(target, delivered.getOrDefault(id, BigDecimal.ZERO)));
         });
         return balances;
@@ -730,16 +744,32 @@ public class EngMaterialService {
         for (var row : chain) {
             var changes = row.getCorrections() == null ? null : JsonUtils.parseTree(row.getCorrections());
             if (changes == null || !changes.isArray() || changes.isEmpty()) {
-                return row.getExpectedQuantity() == null ? root.getExpectedQuantity()
+                return row.getExpectedQuantity() == null ? null
                         : originalDelivered.add(row.getExpectedQuantity());
             }
             String target = changes.get(changes.size() - 1).path("batchExpected").asText("");
             if (target.matches("[0-9]+([.][0-9]+)?")) return new BigDecimal(target);
             String first = changes.get(0).path("from").asText("");
-            if (!first.matches("[0-9]+([.][0-9]+)?")) return root.getExpectedQuantity();
+            if (!first.matches("[0-9]+([.][0-9]+)?")) return null;
             originalDelivered = originalDelivered.add(new BigDecimal(first));
         }
-        return originalDelivered;
+        return null;
+    }
+
+    private BigDecimal originalArrivalTarget(FrEngSupplyReceiptDO root) {
+        // 全链更正时，末次补发实收可能大于该批欠量（但仍在计划量内）。只认原始、唯一的显式应到。
+        List<String> events = jdbcTemplate.queryForList("""
+                SELECT payload::jsonb->>'expected' FROM pf_command_event
+                WHERE domain='franchise' AND org_id=? AND aggregate_type=? AND aggregate_id=?
+                  AND command='eng-supply-arrival' AND payload::jsonb->>'supplyId'=?
+                  AND payload::jsonb->>'transactionNo'=?
+                LIMIT 2
+                """, String.class, root.getCompanyId(), AGGREGATE, root.getProjectId(),
+                root.getSupplyId().toString(), root.getTransactionNo());
+        String raw = events.size() == 1 ? events.get(0) : null;
+        if (raw == null || !raw.matches("[0-9]{1,9}([.][0-9]{1,3})?")) return null;
+        BigDecimal expected = new BigDecimal(raw);
+        return expected.signum() > 0 ? expected : null;
     }
 
     private void requireTxnFree(PostSnapshot post, String transactionNo) {
@@ -831,7 +861,7 @@ public class EngMaterialService {
         change.put("date", EngGuard.actualDate(null).toString());
         change.put("actorUserId", post.userId());
         if (balance != null) {
-            change.put("batchExpected", balance.target().toPlainString());
+            change.put("batchExpected", balance.verifiedTarget().toPlainString());
             BigDecimal due = balance.target().subtract(balance.delivered()).add(receipt.getActualQuantity()).subtract(q)
                     .max(BigDecimal.ZERO);
             int pending = jdbcTemplate.update("""
@@ -1128,10 +1158,11 @@ public class EngMaterialService {
                 line.put("allocationShortfallQuantity", allocated.subtract(received).max(BigDecimal.ZERO));
                 line.put("movements", history.stream().map(EngMaterialService::movementView).toList());
                 var balances = reshipBalances(receipts);
+                line.put("reshipReviewRequired", balances.values().stream().anyMatch(ReshipBalance::needsReview));
                 line.put("pendingReships", receipts.stream()
                         .filter(EngMaterialService::pendingReship)
                         .filter(r -> !balances.containsKey(r.getParentReceiptId())
-                                || balances.get(r.getParentReceiptId()).remaining().signum() > 0)
+                                || balances.get(r.getParentReceiptId()).outstanding())
                         .map(r -> {
                             Map<String, Object> pending = new LinkedHashMap<>();
                             pending.put("id", r.getId().toString());
@@ -1266,17 +1297,24 @@ public class EngMaterialService {
                 && FrEngSupplyDO.STATUS_PENDING_TERMS.equals(supply.getStatus()));
         var receipts = supplyReceipts.selectBySupply(post.orgId(), supply.getId());
         var balances = reshipBalances(receipts);
+        view.put("reshipReviewRequired", balances.values().stream().anyMatch(ReshipBalance::needsReview));
         view.put("receipts", receipts.stream()
                 .filter(r -> !pendingReship(r) || !balances.containsKey(r.getParentReceiptId())
-                        || balances.get(r.getParentReceiptId()).remaining().signum() > 0)
+                        || balances.get(r.getParentReceiptId()).outstanding())
                 .map(r -> {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("id", r.getId());
                     row.put("kind", r.getKind());
                     row.put("parentReceiptId", r.getParentReceiptId());
                     row.put("transactionNo", r.getTransactionNo());
-                    var balance = pendingReship(r) ? balances.get(r.getParentReceiptId()) : null;
-                    row.put("expectedQuantity", balance == null ? r.getExpectedQuantity() : balance.remaining());
+                    var balance = balances.get(originalId(r));
+                    BigDecimal expected = r.getExpectedQuantity();
+                    if (balance != null) {
+                        if (balance.needsReview()) expected = null;
+                        else if (pendingReship(r)) expected = balance.remaining();
+                        else if (FrEngSupplyReceiptDO.KIND_RECEIPT.equals(r.getKind())) expected = balance.target();
+                    }
+                    row.put("expectedQuantity", expected);
                     row.put("actualQuantity", r.getActualQuantity());
                     row.put("quality", r.getQuality());
                     row.put("qualityResolution", r.getQualityResolution());
