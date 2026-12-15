@@ -894,7 +894,7 @@ Page({
     const blockers=Closeout.serverBlockers(e,id);
     const cause=e?.data?.data||e?.data||e;
     const message={deliver:'请先处理交付缺项',archive:'请先处理待整改和待复验事项，再归档',node:'请先处理节点材料缺项'};
-    const msg=blockers.length ? message[action]||P.errorText(cause) : P.errorText(cause);
+    const msg=(blockers.length && message[action]) || P.errorText(cause,action);
     if(view==='closure'&&[1115000007,1115000009,1115000012].includes(Number(e?.code ?? e?.data?.code ?? cause?.code)))await this.refreshOnline(false);
     if(!alive())return;
     const patch={error:msg};

@@ -225,7 +225,7 @@ function fundsSummary(plans, installments, projectId) {
 }
 
 /** 后端错误文案（1_115 段十码 → 展示短句；未识别透传 msg） */
-function errorText(err) {
+function errorText(err, action) {
   const code = err && err.code;
   const map = {
     1115000000: '当前身份无权办理本工程操作',
@@ -239,6 +239,11 @@ function errorText(err) {
     1115000009: '尾段顺序不正确（交付→结算→归档）',
     1115000010: '负责人不在岗，请重新选择'
   };
+  if (Number(code) === 1115000004) {
+    const reason = String(err.msg || err.message || '').trim();
+    if (reason && reason !== map[code]) return reason;
+    if (action === 'arrival') return '本次到货超过剩余可收数量，请刷新后核对收货记录';
+  }
   if (map[code]) return map[code];
   return (err && (err.msg || err.message)) || '操作失败，请稍后重试'; // api/http reject 形状 {code,message}（platform-crm 同款兜底）
 }
@@ -544,6 +549,10 @@ async function perform(action, id, form, node, key, batchExpected) {
       const raw = String(f.actual == null ? '' : f.actual).trim(), actual = Number(raw);
       if (!/^\d+(\.\d{1,3})?$/.test(raw) || !Number.isFinite(actual) || actual <= 0)
         throw { code: 0, msg: '请填写大于0、最多三位小数的本次实际到货数量' };
+      const selected = f.supplyOptions?.find(row => row.id === f.supplyId);
+      if (selected && actual > Number(selected.remaining)) {
+        throw { code: 0, msg: selected.limitText + '，请核对实际到货数量' };
+      }
       if (!String(f.transaction || '').trim() || !f.file?.path)
         throw { code: 0, msg: '请填写收货流水并选择到货凭据' };
       return api.materials.arrival(f.supplyId, {
@@ -713,10 +722,7 @@ function recordView(bundle, ctx) {
   if (!opts.initialized || !form.nodes) {
     form = {
       ...form,
-      // R4 P1-2/R5：到货供应事项显式选定（多行待到货不再自动错指；选项=余量>0 行）
-      supplyOptions: (plan ? (plan.lines || []) : []).filter(l => !l.cancelled && l.supplyId && Number(l.remainingQty) > 0)
-        .map(l => ({ id: String(l.supplyId), label: l.name + ' · 余 ' + l.remainingQty + l.unit })),
-      supplyId: null, supplyLabel: '', // R5 P1-1：WXML 禁方法调用——label 预计算（wcc find() 编译失败教训）
+      supplyOptions: [], supplyId: null, supplyLabel: '',
       date: form.date || today, note: '', file: null, files: [],
       nodeId: (view==='materials' && !opts.nodeId ? materialNodes[0] : node)?.id, nodes: nodes.map(n => ({ ...n })),
       lines: [{ name: '', spec: '', quantity: '', unit: '包' }], due: form.due || today,
@@ -822,15 +828,13 @@ function recordView(bundle, ctx) {
       locked: l.locked, termsLocked: !l.termsEditable, termsReviewPending: l.termsReviewPending === true, supplier: (previousLines.find(old => old.id === l.id) || {}).supplier || l.supplier || '',
       expectedArrivalDate: previousLines.find(old => old.id === l.id)?.expectedArrivalDate ?? l.expectedArrivalDate, actual: '', adjust: '' }));
     if (own && !delivery && plan.arrival !== '已验收齐全' && !plan.cancelled) {
-      // R1 P1-4/R4 P1-2/R5 P1-2：确认到货恢复——供应事项显式选定（选项每次刷新；
-      // 用户已选仍有效则保留，余量归零行落选后回落首项——刷新不再指回首行）
-      // R5 P1-2：选项每次刷新（最新余量——落选行退出；用户已选仍有效则保留）
+      // 每次刷新按最新余量重建可收材料和数量提示。
       form.supplyOptions = (plan.lines || []).filter(l => !l.cancelled && l.supplyId && Number(l.remainingQty) > 0)
-        .map(l => ({ id: String(l.supplyId), label: l.name + ' · 余 ' + l.remainingQty + l.unit }));
+        .map(l => ({ id: String(l.supplyId), label: l.name + ' · 余 ' + l.remainingQty + (l.unit || ''),
+          remaining: l.remainingQty, limitText: ('本次最多可收 ' + l.remainingQty + ' ' + (l.unit || '')).trim() }));
       if (form.supplyOptions.length) {
         const stillValid = form.supplyOptions.find(o => o.id === form.supplyId);
         form.supplyId = (stillValid && form.supplyId) || form.supplyOptions[0].id;
-        // R6 P2：label 从最新选项同步（选中行余量变化时显示不再过期）
         form.supplyLabel = stillValid ? stillValid.label : form.supplyOptions[0].label;
         fields = [viewField('supplyId', '确认到货的供应事项', 'supply'),
           viewField('actual', '实际到货数量', 'digit'), viewField('date', '到货日期', 'date'),
