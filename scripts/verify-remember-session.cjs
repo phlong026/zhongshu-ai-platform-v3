@@ -271,3 +271,135 @@ test('后端无时区的到期时间按北京时间解析，冷启动仍可续�
   assert.equal(env.storage.get(RESUME).expiresAt, Date.parse('2026-01-01T12:34:56+08:00'));
   assert.equal(await env.http.get('/protected'), 'ok'); assert.equal(env.http.token(), 'access-new');
 });
+
+// 同时核对真实 WXML，不只看编号字段：无编号并不代表已就绪。
+function homeView(page) {
+  const { render } = require('./role-page-runtime.cjs');
+  const flat = nodes => nodes.flatMap(n => [n, ...flat(n.children || [])]);
+  const nodes = flat(render(path.join(ROOT, 'pages/home/index.wxml'), page.data));
+  return {
+    content: nodes.some(n => n.attrs?.bindtap === 'extract'),
+    retry: nodes.filter(n => n.attrs?.bindtap === 'login').length,
+    text: nodes.map(n => n.text || '').join('')
+  };
+}
+function creationHome(transport, expires = expired()) {
+  const env = boot(undefined, transport);
+  env.auth.saveLogin(issued('A', expires));
+  env.auth.savePosts([post()]); env.http.saveSession({ postId: 11 });
+  const page = env.home(); page.onLoad({});
+  return { env, page };
+}
+
+test('缓存业务岗冷启动：首次任职复核完成前没有创作按钮，成功后同岗热切不再闪出骨架', async () => {
+  const first = deferred(), second = deferred();
+  let count = 0;
+  const { page } = creationHome(() => ++count === 1 ? first.promise : second.promise, future());
+  assert.equal(homeView(page).content, false, '首帧不能用岗位缓存当就绪');
+  const initial = page.onShow();
+  assert.equal(homeView(page).content, false);
+  first.resolve(good([post()])); await initial;
+  assert.equal(homeView(page).content, true);
+  page.onHide();
+  const hot = page.onShow();
+  assert.equal(homeView(page).content, true, '同岗热切保留本人已确认内容');
+  second.resolve(good([post()])); await hot;
+  assert.equal(homeView(page).content, true);
+  assert.equal(count, 2, '同岗也要继续复核');
+});
+
+test('缓存业务岗：503 带编号 → 点击重试等待 → 503 无编号 → 再重试恢复，不能误闪创作', async () => {
+  const second = deferred(); let count = 0;
+  const { env, page } = creationHome(request => {
+    if (!request.url.endsWith('/refresh-token')) return good([post()]);
+    count++;
+    if (count === 1) return { statusCode: 503, header: { 'x-request-id': 'srv-retry-00001' } };
+    return count === 2 ? second.promise : good(issued('renewed', future()));
+  });
+  await page.onShow();
+  assert.match(homeView(page).text, /srv-retry-00001/);
+  assert.equal(homeView(page).retry, 1);
+  const retry = page.login();
+  const pending = homeView(page);
+  assert.doesNotMatch(pending.text, /srv-retry-00001|立即登录/);
+  assert.equal(pending.content, false, '清旧编号不能放开创作');
+  assert.equal(pending.retry, 0);
+  second.resolve({ statusCode: 503, header: {} }); await retry;
+  const failed = homeView(page);
+  assert.equal(failed.content, false);
+  assert.equal(failed.retry, 1);
+  assert.doesNotMatch(failed.text, /编号|立即登录/);
+  await page.login();
+  assert.equal(homeView(page).content, true);
+  assert.equal(homeView(page).retry, 0);
+  assert.equal(env.http.token(), 'access-renewed');
+});
+
+test('业务岗首轮无编号或断网仍可重试，隐藏、退出及切换会话时抛弃迟到回执', async () => {
+  for (const failure of [{ statusCode: 503 }, { fail: { errMsg: 'offline' } }]) {
+    const { page } = creationHome(() => failure);
+    await page.onShow();
+    assert.equal(homeView(page).content, false);
+    assert.equal(homeView(page).retry, 1);
+    assert.doesNotMatch(homeView(page).text, /编号/);
+  }
+  for (const action of ['hide', 'unload', 'logout', 'switch']) {
+    const pending = deferred();
+    const { env, page } = creationHome(() => pending.promise);
+    const result = page.onShow(); await tick();
+    if (action === 'hide') page.onHide();
+    if (action === 'unload') page.onUnload();
+    if (action === 'logout') env.auth.logout();
+    if (action === 'switch') env.auth.saveLogin({ ...issued('B', future()), userId: 99 });
+    pending.resolve(good(issued('late', future()))); await result;
+    assert.equal(homeView(page).content, false, action);
+    assert.equal(page.__nativeReady, false);
+    if (action === 'switch') assert.equal(env.http.token(), 'access-B');
+    if (action === 'logout') assert.equal(env.http.token(), '');
+  }
+});
+
+test('业务岗同页换店复核期间不沿用旧内容，失败后不残留原本已通过的状态', async () => {
+  const pending = deferred(); let count = 0;
+  const { page, env } = creationHome(() => ++count === 1 ? good([post()]) : pending.promise, future());
+  await page.onShow(); assert.equal(homeView(page).content, true);
+  page.onHide();
+  env.auth.savePosts([{ ...post(22), orgId: 42 }]); env.http.saveSession({ postId: 22 });
+  const shown = page.onShow();
+  assert.equal(homeView(page).content, false);
+  pending.resolve({ statusCode: 503 }); await shown;
+  assert.equal(homeView(page).content, false);
+  assert.equal(homeView(page).retry, 1);
+});
+
+test('同岗热切复核期间可以编辑本地输入，不发起提取也不重放；通过后一次点击正常复位', async () => {
+  const pending = deferred(); const staff = { ...post(), userId: 77 }; let calls = 0;
+  const { page, env } = creationHome(request => {
+    if (request.url.endsWith('/posts/mine')) return ++calls === 1 ? good([staff]) : pending.promise;
+    return { statusCode: 503 };
+  }, future());
+  await page.onShow();
+  page.onHide(); const next = page.onShow(); await tick();
+  page.inputLink({ detail: { value: 'https://example.invalid/clip' } });
+  await page.extract();
+  const sent = () => env.requests.filter(request => request.url.endsWith('/links/parse')).length;
+  assert.equal(sent(), 0);
+  assert.equal(page.data.extracting, false);
+  pending.resolve(good([staff])); await next;
+  assert.equal(sent(), 0, '用户未再点击不能自动启动提取');
+  await page.extract();
+  assert.equal(sent(), 1);
+  assert.equal(page.data.extracting, false);
+});
+
+test('后台更换在职岗位：自动复核一次，任职持续变化时可手动重试而非无限重载', async () => {
+  let count = 0;
+  const { page } = creationHome(() => good([post(++count === 1 ? 12 : 13)]), future());
+  await page.onShow();
+  assert.equal(count, 2);
+  assert.equal(homeView(page).retry, 1);
+  assert.equal(homeView(page).content, false);
+  await page.login();
+  assert.equal(count, 3);
+  assert.equal(homeView(page).content, true);
+});
