@@ -1,6 +1,8 @@
 const http = require('../../api/http');
 const api = require('./api');
 const session = require('./session');
+const { MIME_BY_EXT } = require('../../utils/business-document');
+const { MAX_DOWNLOAD_BYTES, TOO_LARGE } = require('../../utils/b-asset-download');
 const MAX_FILE = 32 * 1024 * 1024;
 const MAX_EXPORT = 48 * 1024 * 1024;
 const stale = () => ({ silent: true, message: '身份或页面已变化，请重新打开文件' });
@@ -38,7 +40,7 @@ function cancel(page) {
 }
 function contentType(header) {
   const key = Object.keys(header || {}).find(name => name.toLowerCase() === 'content-type');
-  return key ? String(header[key]).split(';')[0].toLowerCase() : '';
+  return key ? String(header[key]).split(';')[0].trim().toLowerCase() : '';
 }
 function bytes(data) {
   if (data instanceof ArrayBuffer || Object.prototype.toString.call(data) === '[object ArrayBuffer]') return new Uint8Array(data);
@@ -58,20 +60,31 @@ function localPath(value) {
   if (!path || !(path.startsWith('wxfile://') || path.startsWith('http://tmp/') || root && path.startsWith(root + '/'))) throw Error('下载文件路径无效');
   return path;
 }
-function verifyFile(path, mime) {
+function verifyFile(path, mime, business) {
   const fs = wx.getFileSystemManager(), size = fs.statSync(path).size;
-  if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_FILE) throw Error('附件为空或超过 32 MB，请联系资料上传人');
+  if (!Number.isSafeInteger(size) || size <= 0) throw Error('附件为空，请联系资料上传人');
+  if (size > MAX_DOWNLOAD_BYTES) throw Error(TOO_LARGE);
+  if (!business && size > MAX_FILE) throw Error('附件超过 32 MB，请联系资料上传人');
   const prefix = bytes(fs.readFileSync(path, undefined, 0, Math.min(size, 4096)));
   if (mime.includes('json') || [123, 91].includes(prefix[0])) throw responseError(prefix, 400);
   const pdf = prefix[0] === 37 && prefix[1] === 80 && prefix[2] === 68 && prefix[3] === 70 && prefix[4] === 45;
   const png = [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => prefix[index] === value);
   const jpeg = prefix[0] === 255 && prefix[1] === 216 && prefix[2] === 255;
-  if (mime === 'application/pdf' && pdf) return 'pdf';
-  if (mime === 'image/png' && png || mime === 'image/jpeg' && jpeg) return 'image';
-  throw Error('附件格式校验未通过，仅支持已验收的 PDF、PNG 和 JPEG');
+  if (mime === MIME_BY_EXT.pdf && pdf) return 'pdf';
+  if (mime === MIME_BY_EXT.png && png || mime === MIME_BY_EXT.jpg && jpeg) return 'image';
+  if (business) {
+    // 总部只读，不能调用业务端含保存和转发操作的 CAD 入口。
+    if (mime === MIME_BY_EXT.dwg || mime === MIME_BY_EXT.dxf) throw Error('微信无法直接预览 CAD 图纸，请联系资料上传人核对原件');
+    const ole = [208,207,17,224,161,177,26,225].every((value, index) => prefix[index] === value);
+    const zip = [80,75,3,4].every((value, index) => prefix[index] === value);
+    const type = (ole ? ['doc','xls'] : zip ? ['docx','xlsx'] : []).find(ext => MIME_BY_EXT[ext] === mime);
+    if (type) return type;
+  }
+  throw Error('附件格式校验未通过，请联系资料上传人');
 }
 async function download(page, action, ticket) {
   const path = api.attachmentPath(action);
+  const business = (action.type === 'workflow' && action.step !== 'CONTRACT') || action.type === 'document' || action.type === 'external';
   await authorize(page, ticket);
   return new Promise((resolve, reject) => {
     let mime = '';
@@ -84,22 +97,34 @@ async function download(page, action, ticket) {
             const fs = wx.getFileSystemManager(), size = fs.statSync(filePath).size;
             throw responseError(fs.readFileSync(filePath, undefined, 0, Math.min(size, 4096)), response.statusCode);
           }
-          const type = verifyFile(filePath, mime || contentType(response.header));
+          const type = verifyFile(filePath, mime || contentType(response.header), business);
           ensure(page, ticket); resolve({ path: filePath, type });
         } catch (error) { if (filePath) remove(filePath); reject(error); }
       },
-      fail(error) { reject(session.alive(page, ticket) ? { message: error?.errMsg || '附件下载失败，请重试' } : stale()); }
+      fail(error) {
+        const reason = String(error?.errMsg || '').toLowerCase();
+        const tooLarge = (reason.includes('exceed') && reason.includes('size'))
+          || reason.includes('too large') || reason.includes('200mb') || reason.includes('200 mb');
+        reject(session.alive(page, ticket) ? Error(tooLarge ? TOO_LARGE : '附件下载失败，请重试') : stale());
+      }
     });
     page._hqFileTask = task;
-    task?.onHeadersReceived?.(response => { mime = contentType(response.header); });
+    task?.onHeadersReceived?.(response => {
+      mime = contentType(response.header);
+      const length = Object.entries(response.header || {}).find(([key]) => key.toLowerCase() === 'content-length');
+      if (Number(length?.[1]) > MAX_DOWNLOAD_BYTES) {
+        reject(Error(TOO_LARGE));
+        task.abort?.();
+      }
+    });
   });
 }
 async function preview(page, action, ticket) {
   const file = await download(page, action, ticket); ensure(page, ticket);
   return new Promise((resolve, reject) => {
     const callbacks = { success: resolve, fail: () => reject(Error('文件已下载，但微信未能打开，请重试')) };
-    if (file.type === 'pdf') wx.openDocument({ filePath: file.path, fileType: 'pdf', showMenu: false, ...callbacks });
-    else wx.previewImage({ current: file.path, urls: [file.path], ...callbacks });
+    if (file.type === 'image') wx.previewImage({ current: file.path, urls: [file.path], ...callbacks });
+    else wx.openDocument({ filePath: file.path, fileType: file.type, showMenu: false, ...callbacks });
   });
 }
 async function exportCsv(page, dataset, filters, ticket) {
@@ -124,7 +149,8 @@ async function exportCsv(page, dataset, filters, ticket) {
   } catch (error) { remove(pathName); throw error; }
 }
 async function share(page, file, ticket) {
-  if (!file || file.scope !== ticket.scope || !page._hqFiles?.has(file.path)) throw Error('请先重新生成当前筛选的导出文件');
+  // 预览附件和 CSV 共用清理清单，只有当前筛选实际生成的导出对象可分享。
+  if (!file || file !== page._export || file.scope !== ticket.scope || !page._hqFiles?.has(file.path)) throw Error('请先重新生成当前筛选的导出文件');
   if (typeof wx.shareFileMessage !== 'function') throw Error('当前微信版本不支持文件分享，请更新微信后重试');
   const companies = new Set(authorizedCompanies(await authorize(page, ticket)));
   if (!Array.isArray(file.companyIds) || file.companyIds.some(id => !companies.has(id))) {

@@ -30,16 +30,17 @@ function uploadHarness(options = {}) {
   const finance = require('../miniprogram/api/finance'), posts = [];
   let reads = 0, puts = 0, alive = true;
   const data = options.data || Buffer.from('%PDF-1.4\nfixture document');
-  const http = { post: async (url, body) => {
+  const http = { request: options.request, post: async (url, body) => {
     posts.push({ url, body });
     if (options.post) return options.post(url, body, posts);
     return url.endsWith('upload-tickets') ? { assetId: '900719925474099999', uploadUrl: 'https://upload.test/file' } : { uploadStatus: 'ACCEPTED' };
   } };
   const api = load('miniprogram/pages/customer-flow/upload.js', {
     '../../api/http': http,
+    '../../utils/business-document': require('../miniprogram/utils/business-document'),
     '../../api/finance': { ...finance, readFileBase64: async () => { reads++; return data.toString('base64'); } },
     '../../utils/b-asset-upload': { putTicketBytes: async args => { puts++; if (options.put) await options.put(args); } }
-  }, { base64ToArrayBuffer: value => Uint8Array.from(Buffer.from(value, 'base64')).buffer });
+  }, { getFileSystemManager: () => options.fs, base64ToArrayBuffer: value => Uint8Array.from(Buffer.from(value, 'base64')).buffer });
   return { api, posts, counts: () => ({ reads, puts }), alive: () => alive, switchSession: () => alive = false };
 }
 
@@ -69,7 +70,7 @@ test('超大/空/不支持的资料在拿票前拒绝，重试不能绕过MIME�
   await assert.rejects(h.api.run(pending, h.alive), /JPG/);
   assert.equal(h.posts.length, 0); assert.equal(pending.bytes, undefined);
   const large = uploadHarness();
-  await assert.rejects(large.api.run({ file: { path: '/large.pdf', size: 30 * 1024 * 1024 + 1 } }, large.alive), /30 MB/);
+  await assert.rejects(large.api.run({ file: { path: '/large.pdf', size: 300 * 1024 * 1024 + 1 } }, large.alive), /300 MB/);
   assert.equal(large.counts().reads, 0); assert.equal(large.posts.length, 0);
   const empty = uploadHarness({ data: Buffer.alloc(0) });
   await assert.rejects(empty.api.run({ file: { path: '/empty.pdf' } }, empty.alive), /大于 0/);
@@ -87,7 +88,7 @@ test('被拒绝的资产或切岗后完成的上传都不能返回可关联文�
 test('第06步正式资料按真实字节校验，错误的 PDF 后缀不进入上传', async () => {
   const h = uploadHarness({ data: Buffer.from('not a pdf') });
   const pending = { file: { path: '/decorated.pdf' }, slot: { code: 'QUOTATION' } };
-  await assert.rejects(h.api.run(pending, h.alive), /PDF、JPG 或 PNG/);
+  await assert.rejects(h.api.run(pending, h.alive), /PDF、JPG.*Excel/);
   assert.equal(pending.rejected, true);
   assert.equal(h.posts.length, 0);
 });
@@ -151,4 +152,120 @@ test('验收中仅重试complete，明确拒绝后不能反复验收，PUT异常
   const stale = uploadHarness({ put: async () => { stale.switchSession(); throw Error('network failure'); } });
   await assert.rejects(stale.api.run({ file: { path: '/file.pdf' } }, stale.alive), /身份/);
   assert.equal(stale.posts.filter(p => p.url.endsWith('/complete')).length, 0);
+});
+
+test('测量、报价按文件头识别 CAD、Word 和 Excel，拒绝伪装的文件', async () => {
+  const { MIME_BY_EXT } = require('../miniprogram/utils/business-document');
+  const compound = Buffer.from('d0cf11e0a1b11ae1','hex'), zip = Buffer.from('504b0304','hex');
+  for (const [ext, data] of Object.entries({dwg:Buffer.from('AC1032'), dxf:Buffer.from('  0\r\nSECTION\r\n'), doc:compound, xls:compound, docx:zip, xlsx:zip})) {
+    const name = '资料.' + ext.toUpperCase();
+    const h = uploadHarness({data});
+    const file = await h.api.run({file:{name, path:'/tmp/a'}, slot:{code:'QUOTATION',fallback:'报价'}}, h.alive);
+    assert.equal(file.mimeType, MIME_BY_EXT[ext]);
+    assert.equal(h.posts[0].body.mimeType, MIME_BY_EXT[ext]);
+    assert.equal(file.title, name);
+    const bad = uploadHarness();
+    await assert.rejects(bad.api.run({file:{name,path:'/tmp/a'}},bad.alive), /文件/);
+    assert.equal(bad.posts.length, 0);
+  }
+});
+
+const PART = 4 * 1024 * 1024;
+test('旧服务的图片、PDF 在 30 MiB 内按完整文件上传，兼容直传和代理票据', async () => {
+  const proxy = '/admin-api/franchise/assets/73/content?token=' + 'e'.repeat(64);
+  for (const [name, size, signature, uploadUrl] of [
+    ['报价.PDF', PART+1, '%PDF-', 'https://upload.test/doc'],
+    ['现场.jpeg', 30*1024*1024, 'ffd8ff', proxy],
+    ['', PART+1, '89504e47', proxy]
+  ]) {
+    const data = new ArrayBuffer(size);
+    new Uint8Array(data).set(Buffer.from(signature, signature === '%PDF-' ? 'ascii' : 'hex'));
+    const received = [];
+    const h = uploadHarness({
+      fs: {
+        getFileInfo({success}) { success({size, digest:'a'.repeat(64)}); },
+        readFile({success}) { success({data}); }
+      },
+      post: async url => url.endsWith('upload-tickets') ? {assetId:'73', uploadUrl} : {uploadStatus:'ACCEPTED'},
+      put: args => received.push([args.uploadUrl, args.bytes.byteLength])
+    });
+    await h.api.run({file:{name, size, path:'/tmp/selected'}},h.alive);
+    assert.deepEqual(received, [[uploadUrl, size]]);
+    assert.equal(h.posts[0].body.sizeBytes, size);
+    assert.equal(h.posts[1].url, '/franchise/assets/73/complete');
+  }
+});
+
+function largeDocument(size, options={}) {
+  const reads = [], sent = [], closes = [], digest = 'a'.repeat(64), url = '/admin-api/franchise/assets/73/content?token=' + 'e'.repeat(64);
+  const h = uploadHarness({
+    fs: {
+      getFileInfo(args) { assert.equal(args.digestAlgorithm,'sha256'); args.success({size, digest}); },
+      open(args) { assert.equal(args.flag,'r'); args.success({fd:'7'}); },
+      read({fd,arrayBuffer,position,length,success}) {
+        assert.equal(fd,'7'); assert.ok(length<=PART); assert.equal(arrayBuffer.byteLength,length);
+        if (!position) new Uint8Array(arrayBuffer).set(Buffer.from(options.signature || 'AC1032'));
+        reads.push(position);
+        success({arrayBuffer, bytesRead: options.short ? length-1 : length});
+      },
+      close({fd,success}) { closes.push(fd); success({}); }
+    },
+    post: async path => path.endsWith('upload-tickets') ? {assetId:'73',uploadUrl:options.url || url} : {uploadStatus:'ACCEPTED'},
+    request: async (method,path,body,headers,opts) => {
+      assert.equal(method,'PUT'); assert.equal(headers['content-type'],'application/octet-stream');
+      assert.equal(opts.timeout,120000);
+      const offset = Number(path.split('&offset=')[1]);
+      assert.equal(path,url.slice('/admin-api'.length)+'&offset='+offset);
+      assert.equal(body.byteLength,Math.min(PART,size-offset));
+      sent.push(offset);
+      if (options.put) options.put(h, sent.length);
+      return true;
+    }
+  });
+  return {...h, reads, closes, sent, pending:{file:{path:'/tmp/图纸.dwg',size}}, digest};
+}
+
+test('超过 30 MiB 的 PDF 仍按 4 MiB 分块上传', async () => {
+  const h = largeDocument(30*1024*1024+1, {signature:'%PDF-'});
+  h.pending.file.path = '/tmp/报价.pdf';
+  await h.api.run(h.pending,h.alive);
+  assert.deepEqual(h.sent,Array.from({length:8},(_,i)=>i*PART));
+  assert.equal(h.posts[0].body.mimeType,'application/pdf');
+});
+
+test('300 MB 边界走原生摘要和 75 次顺序读写，不在 JS 中保留大文件，回执丢失核对原资产', async () => {
+  const size = 300 * 1024 * 1024;
+  const h = largeDocument(size, {put:(_,i)=>{if(i===75) throw Error('timeout');}});
+  const result = await h.api.run(h.pending,h.alive);
+  assert.equal(result.assetId,'73');
+  assert.equal(h.posts[0].body.sha256,h.digest);
+  assert.equal(h.posts[0].body.sizeBytes,size);
+  assert.deepEqual(h.sent,Array.from({length:75},(_,i)=>i*PART));
+  assert.deepEqual(h.reads,h.sent);
+  assert.deepEqual(h.closes,['7']);
+  assert.deepEqual(h.counts(),{reads:0,puts:0});
+  assert.equal(h.pending.bytes,undefined);
+});
+
+test('分片中断从未确认的位置继续，切岗、坏票据或短读不能完成或泄漏句柄', async () => {
+  const h = largeDocument(2*PART+31,{put:(_,i)=>{if(i===2) throw Error('offline');}});
+  await assert.rejects(h.api.run(h.pending,h.alive),/offline|中断/);
+  assert.equal(h.posts.length,1); assert.deepEqual(h.closes,['7']);
+  assert.equal((await h.api.run(h.pending,h.alive)).assetId,'73');
+  assert.deepEqual(h.sent,[0,PART,PART,2*PART]); assert.equal(h.posts.length,2);
+  for (const options of [{short:true}, {put:x=>x.switchSession()}, {url:'https://untrusted.invalid/upload'}]) {
+    const bad = largeDocument(PART+1,options);
+    await assert.rejects(bad.api.run(bad.pending,bad.alive));
+    assert.deepEqual(bad.closes,['7']); assert.ok(bad.sent.length<=1);
+    assert.equal(bad.posts.some(row=>row.url.endsWith('/complete')),false);
+  }
+});
+
+test('弱网重试保留当前分块，错误提示不回显带票据的请求地址', async () => {
+  const h = largeDocument(PART+1, {put:(_,i)=>{
+    if (i === 1) throw {code:-1, message:'request:fail interrupted /content?token=test-only'};
+  }});
+  await assert.rejects(h.api.run(h.pending,h.alive), error => /传输中断/.test(error.message) && !error.message.includes('token'));
+  assert.equal((await h.api.run(h.pending,h.alive)).assetId,'73');
+  assert.deepEqual(h.sent,[0,0,PART]);
 });

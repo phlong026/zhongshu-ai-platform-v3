@@ -1,4 +1,5 @@
 const api = require('../api');
+const documents = require('../../../utils/business-document');
 const model = require('../model');
 const http = require('../../../api/http');
 const auth = require('../../../api/auth');
@@ -30,7 +31,7 @@ function savedRow(row, customer, code) {
 
 Component({
   properties: { customerId: String, stepCode: String },
-  data: {...empty(),expanded:false},
+  data: {...empty(),expanded:false,fileHint:model.UPLOAD_HINT},
   observers: { 'customerId, stepCode': function() { if (this._mounted) return this.refresh(); } },
   lifetimes: {
     attached() { this._mounted = true; this._visible = true; return this.refresh(); },
@@ -169,7 +170,7 @@ Component({
         success: ({tapIndex}) => {
           if (!current() || !this.mayEdit(context)) { finish(); return; }
           const options = {count,success:selected,fail};
-          if (tapIndex === 2) wx.chooseMessageFile({...options,type:'file',extension:['pdf','jpg','jpeg','png']});
+          if (tapIndex === 2) wx.chooseMessageFile({...options,type:'file',extension:documents.EXTENSIONS});
           else if (tapIndex === 0 || tapIndex === 1) wx.chooseMedia({...options,mediaType:['image'],sourceType:[tapIndex === 0 ? 'camera' : 'album']});
           else finish();
         },
@@ -271,7 +272,8 @@ Component({
       if (!this.mayEdit(context) || !this.data.expanded || this._choice) return;
       const asset=String(e.currentTarget.dataset.asset),draft=this.draft(context);
       const file=draft.localFiles.get(asset);
-      if (!file?.path || !draft.files.some(row=>row.assetId===asset)) return;
+      const attachment=draft.files.find(row=>row.assetId===asset);
+      if (!file?.path || !attachment) return;
       const request=this._preview={};
       const alive=()=>this._preview===request&&this.mayEdit(context)&&this.data.expanded
         &&this._drafts?.get(context.code)===draft&&draft.localFiles.get(asset)===file;
@@ -279,9 +281,8 @@ Component({
       try {
         await new Promise((resolve,reject)=>wx.getFileSystemManager().access({path:file.path,success:resolve,fail:reject}));
         if (!alive()) return;
-        const fail=()=>{if(alive())this.setData({previewError:'附件未能打开，请重试'});};
-        if (/^image\//i.test(file.mimeType||'')) wx.previewImage({urls:[file.path],fail});
-        else wx.openDocument({filePath:file.path,fileType:'pdf',showMenu:true,fail});
+        documents.openFile(wx,{filePath:file.path,title:attachment.title,contentType:file.mimeType,alive,
+          failed:previewError=>this.setData({previewError})});
       } catch (error) {
         if (alive()) this.setData({previewError:'本机原件已无法读取，请重新选择附件'});
       }
@@ -295,11 +296,10 @@ Component({
       this.setData({previewError:''});
       try {
         const ticket=await api.download(context.customer,context.code,file.assetId);if(!alive())return;
-        const opened=await require('../../../utils/b-asset-download').downloadTicketFile({http,downloadUrl:ticket.downloadUrl,alive,label:'附加资料'});
+        const opened=await require('../../../utils/b-asset-download').downloadTicketFile({http,downloadUrl:ticket.downloadUrl,alive,label:'附加资料',timeout:120000});
         if(!alive())return;
-        const fail=()=>{if(alive())this.setData({previewError:'附件未能打开，请重试'});};
-        if (/^image\//.test(opened.contentType||'') || /\.(jpe?g|png)$/i.test(file.title)) wx.previewImage({urls:[opened.tempFilePath],fail});
-        else wx.openDocument({filePath:opened.tempFilePath,showMenu:true,fail});
+        documents.openFile(wx,{filePath:opened.tempFilePath,title:file.title,contentType:opened.contentType,alive,
+          failed:previewError=>this.setData({previewError})});
       } catch(error) {
         if(!alive())return;
         if(denied(error)) { this.clearAccess(context); this.setData({loadError:model.errorText(error)}); }

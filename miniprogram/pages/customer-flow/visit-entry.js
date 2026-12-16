@@ -38,10 +38,24 @@ function current(page, context) {
   return page._visitEntry === context && page._visible && page.alive(context.scope) && page.customerId === context.customer
     && page.selectedCode === context.code && page.data.workflow?.revision === context.revision && page.data.step?.canWrite;
 }
+// 只看实测地址是否仍可补齐。先填日期、测量人或上传原件都不代表已决定地址。
+function needsMeasurementAddress(page) {
+  const { step, form, conflict, uncertain, correcting } = page.data;
+  return step.canWrite && ['TODO', 'DRAFT'].includes(step.status) && !step.completedAt && !correcting
+    && !conflict && !uncertain && !page._pending && !page._measurementAddressCleared && !text(form.fields.address);
+}
 function applySource(page, context, key, value) {
-  if (!current(page, context) || page._request !== context.read || !page.editable() || page.data.dirty || page._pending
-      || !value || page.data.form.fields[key] || page.data.expanded[key]) return;
+  if (!current(page, context) || page._request !== context.read || page._pending || !value || page.data.expanded[key]) return;
+  if (context.code === 'MEASUREMENT') {
+    // 上一步完成回执切换表单时 busy 尚未解除，提交是否仍在进行以 _pending 为准。
+    if (!needsMeasurementAddress(page)) return;
+  } else if (!page.editable() || page.data.dirty || page.data.form.fields[key]) return;
   const form = { ...page.data.form, fields: { ...page.data.form.fields, [key]: value } };
+  if (context.code === 'MEASUREMENT') {
+    form.fields.checked = false;
+    const draft = page._drafts[context.code];
+    if (draft) draft.form.fields = { ...form.fields };
+  }
   const fields=model.fieldRows(context.code,form), field=fields.find(row=>row.key===key);
   const expanded=field?.choiceCustom ? {...page.data.expanded,[key]:true} : page.data.expanded;
   page.setData({form,fields,expanded,completionIssues:model.completionIssues(context.code,form,page.data.workflow),readyToFinish:model.readyToFinish(context.code,form,page.data.workflow)});
@@ -59,10 +73,15 @@ function prepare(page, step, draft, actor, user, api) {
     feedbackChoices,
     visitSites: show && step.code === 'SITE_VISIT' ? visitSites(page.data.workflow.events, context) : [],
     visitSiteMore: show && step.code === 'SITE_VISIT' && page.data.workflow.hasMoreEvents === true, visitSiteLoading: false, visitSiteError: '' });
-  if (!customerPrefill[step.code] || draft || !fresh(step)) return;
+  if (step.code === 'MEASUREMENT') {
+    if (!needsMeasurementAddress(page)) return;
+    const address = text(page.data.workflow.registrationAddress);
+    if (address) return applySource(page, context, 'address', address);
+  } else if (!customerPrefill[step.code] || draft || !fresh(step)) return;
   const prefillFailed = (error, label, key) => {
     if (!current(page, context) || page._request !== context.read) return;
     if (revoked(error)) return page.clear(model.errorText(error));
+    if (context.code === 'MEASUREMENT' && !needsMeasurementAddress(page)) return;
     if (!page.data.form.fields[key]) wx.showToast({ title: label + '读取失败，请手动填写', icon: 'none' });
   };
   // A profile is usable only for the same account and active appointment as this authorized customer workflow.

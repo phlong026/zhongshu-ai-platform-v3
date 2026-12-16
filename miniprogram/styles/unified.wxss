@@ -6,6 +6,9 @@
 .commission-file.commission-file,.sales-profile-learning-action.sales-profile-learning-action{display:flex;align-items:center;min-height:88rpx!important}
 .check-row.check-row,.workflow.workflow .check-row,.workflow .steps .link{min-height:88rpx!important}
 .return-home.return-home{font-size:var(--zs-font-meta)}
+/* 单行原生控件自带垂直居中。 */
+input,textarea{text-align:left!important}
+input{padding-top:0!important;padding-bottom:0!important}
 .input-row.input-row{min-height:88rpx!important}
 .input-row .input.input,.input-row.input-row input,.input-row.input-row picker{min-height:88rpx!important}
 button.link.link{min-height:88rpx!important}

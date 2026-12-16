@@ -1,6 +1,7 @@
 const http = require('../../api/http');
 const api = require('./api');
 const model = require('./model');
+const documents = require('../../utils/business-document');
 const {downloadTicketFile} = require('../../utils/b-asset-download');
 
 const roles = ['designFile', 'quoteFile'];
@@ -58,11 +59,9 @@ async function preview(page, request, item, visible) {
   try {
     const ticket = await api.download(request.customerId, item.stepCode, item.assetId);
     if (!alive()) return;
-    const document = await downloadTicketFile({http, downloadUrl:ticket.downloadUrl, alive, label:'已有原件'});
+    const document = await downloadTicketFile({http, downloadUrl:ticket.downloadUrl, alive, label:'已有原件', timeout:120000});
     if (!alive()) return;
-    const fail = () => failed('原件暂时无法预览，请重试');
-    if (/^image\//i.test(document.contentType)) wx.previewImage({urls:[document.tempFilePath],fail});
-    else wx.openDocument({filePath:document.tempFilePath,showMenu:true,fail});
+    documents.openFile(wx,{filePath:document.tempFilePath,title:item.title,contentType:document.contentType,alive,failed});
   } catch (error) {
     failed(model.errorText(error));
   }

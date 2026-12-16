@@ -54,11 +54,16 @@ async function audit(runtime,who,role){
   const remaining=f.review?f.remainingCents:'0',count=f.review?1:0;
   assert.equal(metric.value,Home.money(remaining).value);
   assert.equal(metric.caption,count+' 笔待核实 · 未付余额');
+  if(role==='finance'&&!count){
+    const closed=render(path.join(root,'components/home-overview/index.wxml'),{...c.data,role});
+    assert.ok(!flatten(closed).some(n=>n.attrs?.['data-key']==='materialPayableReview'));
+    c.toggleDetails();
+  }
   const nodes=render(path.join(root,'components/home-overview/index.wxml'),{...c.data,role});
   const card=flatten(nodes).find(n=>n.attrs?.['data-key']==='materialPayableReview');
   assert.ok(card,'missing actual overview metric card for '+role);
   assert.match(txt([card]),/材料取消待核实/);
-  assert.ok(txt([card]).includes(count+' 笔待核实'));
+  assert.ok(txt([card]).includes(count+(role==='finance'?' 笔 · 未付':' 笔待核实')));
   await runtime.mountFixture({file:path.join(root,'components/home-overview/index.wxml'),data:{...c.data,role},methods:c});
   c.metric({currentTarget:{dataset:{key:'materialPayableReview'}}});
   const detail=await until(()=>current()?.route==='pages/home-metrics/index'&&current().data.ready&&!current().data.loading&&current(),'O03 actual detail '+role);

@@ -127,6 +127,15 @@ test('registration source uses the native picker as the whole row and obeys writ
   assert.equal(Boolean(sourcePicker(page).attrs.disabled),true);
 });
 
+test('建房地址各级标签和详细地址保持单行，为长地名保留换行空间',()=>{
+  const addressStyles=fs.readFileSync(path.join(root,'miniprogram/components/customer-address/index.wxss'),'utf8');
+  const workflowStyles=fs.readFileSync(path.join(root,'miniprogram/pages/workflow/index.wxss'),'utf8');
+  assert.match(addressStyles,/\.address-label\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(addressStyles,/\.address-label\s*\{[^}]*min-width:\s*[\d.]+em/);
+  assert.match(workflowStyles,/#customer-address-detail-field\s*>\s*\.label\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(addressStyles,/\.address-value\s*\{[^}]*overflow-wrap:\s*anywhere/);
+});
+
 function componentHarness(resolver) {
   let definition,generation=1;
   vm.runInNewContext(fs.readFileSync(path.join(root,'miniprogram/components/customer-address/index.js'),'utf8'),{

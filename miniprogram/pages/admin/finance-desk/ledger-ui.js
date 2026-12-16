@@ -4,7 +4,7 @@ const http = require('../../../api/http');
 const auth = require('../../../api/auth');
 
 const companyCategories = ['房租物业', '水电网络', '工资社保', '办公用品', '差旅车辆', '营销推广', '业务招待', '财税服务', '手续费', '其他费用'];
-const projectCategories = ['材料', '人工班组', '专业分包', '机械租赁', '运输装卸', '设计勘测', '现场杂费', '差旅', '项目提成', '售后返修', '其他费用'];
+const projectCategories = ['材料', '人工班组', '专业分包', '机械租赁', '运输装卸', '设计勘测', '现场杂费', '差旅', '项目提成', '售后返修', '保险', '其他费用'];
 const earlyCategories = ['量房测绘', '设计委托', '量房差旅', '渠道及客户接待', '其他费用'];
 const transfers = ['可退押金', '员工借支', '股东借款', '账户互转'];
 const statuses = [{ id: 'paid', label: '已付清' }, { id: 'due', label: '先记欠款' }, { id: 'partial', label: '部分付款' }];

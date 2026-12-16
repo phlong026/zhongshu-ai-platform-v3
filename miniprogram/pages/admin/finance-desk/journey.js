@@ -9,6 +9,7 @@ const today=()=>require('../../../utils/account').localDate();
 const event=(type,extra={})=>({currentTarget:{dataset:{type,...extra}}});
 const stageId=value=>(typeof value==='string'||Number.isSafeInteger(value))&&/^[1-9]\d{0,18}$/.test(String(value))?String(value):'';
 const stageCents=value=>typeof value==='number'||typeof value==='string'&&/^\d+$/.test(value)?Number(value):NaN;
+const receivablePrefix='fr-fin-workbench:receivable:';
 const contractStageName=(row,stages=[])=>row.stageLabel||row.stage_label||stages.find(s=>String(s.id)===String(row.stage_id||row.stageId))?.stageLabel||J.stageName(row.stage);
 module.exports=function(page,api){
  page.openPayrollExpense=async function(){
@@ -76,6 +77,7 @@ module.exports=function(page,api){
  page.presentFinanceTask=function(task){
   if(!this.data.journeyEnabled)return null;const target=this.financeTaskTarget(task.key);
   if(task.clickable===false)return null;
+  if(task.key?.startsWith(receivablePrefix)&&task.clickable)return {status:task.status||'待确认收款',actionLabel:'去确认'};
   if(legacyPayable(task.key)&&task.status&&!matchesPayable(task,target?.row))return {actionLabel:'重新核对'};
   if(designPayable(task.key)&&task.status)return {actionLabel:'核对设计款项'};
   if(task.key?.startsWith('fr-fin-material:'))return {actionLabel:'去核实'};
@@ -95,6 +97,22 @@ module.exports=function(page,api){
   if(fromToday&&!task){wx.showToast({title:'原待办已变化，请刷新核对',icon:'none'});this.refreshFinanceTasks?.();return;}
   if(task&&!task.clickable)return;
   if(this.data.wbBusy||this.data.registerBusy||this.data.busy||this.data.declarationPending)return;
+  if(typeof key==='string'&&key.startsWith(receivablePrefix)){
+   if(this.__disposed||this.__financeHidden||this.data.projectLedgerReadOnly||this.data.paymentPending)return;
+   const id=stageId(key.slice(receivablePrefix.length)),path=typeof task?.path==='string'?task.path:'';
+   const base='/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+id;
+   const project=base+'&projectId=',version=base+'&homeStageVersion=';
+   const versioned=path.startsWith(version)&&stageId(path.slice(version.length));
+   const legacy=path===base||path.startsWith(project)&&stageId(path.slice(project.length));
+   if(!id||!task?.clickable||(d.url!==undefined&&d.url!==path)||(!legacy&&!versioned)){
+    wx.showToast({title:'待办已变化，请刷新后重试',icon:'none'});this.refreshFinanceTasks?.();return;
+   }
+   // 首页和列表只跳转到当前待办的原路径。进入收支页后再核实版本、权限和余额。
+   const scope=apiScope(),post=auth.currentApiPost();
+   if(!scope||post?.orgType!=='store'||!['finance','finance-lead'].includes(post.roleCode)||
+      (this.__financeIdentity&&scope!==this.__financeIdentity)||(legacy&&(!this.data.journeyEnabled||!this.__financeIdentity)))return;
+   return go(path);
+  }
   if(task&&designPayable(key)&&task.status){
    return go('/pages/admin/finance-desk/index?view=flows&tab=ledger&messageType=design_fee&messageObject='+key.slice(key.lastIndexOf(':')+1));
   }
@@ -185,6 +203,7 @@ module.exports=function(page,api){
   if(!id||route.projectId&&!project||versioned&&!required)return homeStageNotice(this,'原期次链接不完整或原单已变化，请从最新待办核对');
   const scope=homeStageScope(this);
   if(!scope)return homeStageNotice(this,'原期次暂未核实，请切回打开此待办的门店财务岗位');
+  if(this.data.projectLedgerReadOnly)return homeStageNotice(this,'当前账本为只读，不能登记收款');
   if(PF.registrationIssue(auth.currentApiPost()))return homeStageNotice(this,'原期次暂未核实，当前岗位收款权限未确认',true);
   if(scope!==this.__financeIdentity)return homeStageNotice(this,'原期次暂未核实',true);
   if(this.__homeStageLedgerState==='failed'||this.__homeStageWorkbenchFailed)return homeStageNotice(this,'原期次暂未核实',true);
@@ -208,6 +227,20 @@ module.exports=function(page,api){
   if(total<=paid)return homeStageNotice(this,'该期款项已收齐，请核对最新记录');
   if(this.data.wbForm||this.data.registerType||this.data.journeyResult||this.data.journeyDeclaration||this.data.wbBusy||
      this.data.registerBusy||this.data.busy||this.data.paymentPending||this.data.declarationPending)return;
+  const declarations=this.data.journeyDeclarations||[],pending=declarations.filter(row=>stageId(row.stage_id)===id);
+  if(pending.length>1)return homeStageNotice(this,'该期已有多笔到账申报，请在待核实到账中逐笔核对');
+  if(pending.length===1){
+   const row=pending[0];
+   if(!stageId(row.id)||declarations.filter(r=>String(r.id)===String(row.id)).length!==1||
+      row.contract_id&&stageId(row.contract_id)!==contract||
+      row.project_id&&stageId(row.project_id)!==originalProject)return homeStageNotice(this,'原期次暂未核实',true);
+   this.openJourneyDeclaration(event('',{id:row.id}));
+   if(this.data.journeyDeclaration?.id===row.id){
+    this.__homeStageOpened=true;
+    homeStageNotice(this,'');
+   }
+   return;
+  }
   this.__homeStageOpening=true;
   try{this.collectJourneyStage({currentTarget:{dataset:{id}}});}
   finally{this.__homeStageOpening=false;}
@@ -377,7 +410,11 @@ module.exports=function(page,api){
  };
  page.collectJourneyStage=function(e){
   const selected=e.currentTarget.dataset.id,original=stageId(homeStageRoute(this)?.homeStage);
-  if(original&&stageId(selected)===original&&!this.__homeStageOpened&&!this.__homeStageOpening)return this.openHomeStage();
+  if(original&&stageId(selected)===original&&!this.__homeStageOpening){
+   // 关闭表单后不自动重开。手动再点原期次仍应重新核对权限和申报。
+   this.__homeStageOpened=false;
+   return this.openHomeStage();
+  }
   const r=(this.data.financialStages||[]).find(s=>original&&stageId(selected)===original?stageId(s.id)===original:String(s.id)===String(selected));if(!r)return;this.openWorkbenchEntry(event('receipt'));const scope=r.project_id?'project:'+r.project_id:'contract:'+r.contract_id;const book=(this.data.workbenchBooks||[]).find(b=>b.scope===scope);this.setData({'wbForm.scope':scope,'wbForm.scopeLabel':book?.name||r.customer_name+' · 合同款','wbForm.stageId':String(r.id),'wbForm.stageLabel':(r.stageLabel||J.stageName(r.stage)),'wbForm.name':(r.stageLabel||J.stageName(r.stage)),'wbForm.counterparty':r.customer_name,'wbForm.category':'合同回款'});this.syncJourneyForm();};
  page.openJourneyVoucher=async function(){const row=this.data.journeyDeclaration;if(row?.voucher_file_id)await this.openBookVoucher({voucher_file_id:row.voucher_file_id});};
  page.financeEntrySaved=function(type,form,result){

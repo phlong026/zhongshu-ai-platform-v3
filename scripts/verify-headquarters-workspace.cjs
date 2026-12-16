@@ -48,7 +48,7 @@ async function setup(role = 'hq-admin', orgType = 'headquarters') {
   env.post = { postId: '42', userId: '701', tenantId: '1', orgId: '7', roleCode: role, orgType, orgName: '众墅总部' };
   auth.saveLogin({ accessToken: 'hq-token', userId: '701' }); auth.savePosts([env.post]); auth.switchPost('42');
   wx.getFileSystemManager = () => ({
-    statSync(file) { const bytes = env.files.get(file); if (!bytes) throw Error('missing file'); return { size: bytes.length }; },
+    statSync(file) { const bytes = env.files.get(file); if (!bytes) throw Error('missing file'); return { size: env.reportedSize ?? bytes.length }; },
     readFileSync(file, encoding, offset = 0, length) { const bytes = env.files.get(file); if (!bytes) throw Error('missing file'); const result = bytes.slice(offset, length == null ? undefined : offset + length); return encoding ? Buffer.from(result).toString(encoding) : result.buffer; },
     writeFileSync(file, data) { env.files.set(file, new Uint8Array(data).slice()); },
     unlinkSync(file) { env.removed.push(file); env.files.delete(file); }
@@ -58,7 +58,8 @@ async function setup(role = 'hq-admin', orgType = 'headquarters') {
   wx.shareFileMessage = options => { env.shared.push(options); options.success?.({}); };
   wx.downloadFile = request => {
     let headersListener;
-    const item = { request, headers: fn => { headersListener = fn; }, reply(response, mime = 'application/pdf') { headersListener?.({ header: { 'Content-Type': mime } }); request.success({ statusCode: 200, ...response }); } };
+    const item = { request, headers: fn => { headersListener = fn; }, receiveHeaders: header => headersListener?.({header}),
+      reply(response, mime = 'application/pdf') { headersListener?.({ header: { 'Content-Type': mime } }); request.success({ statusCode: 200, ...response }); } };
     env.downloads.push(item);
     if (env.downloadHandler) env.downloadHandler(item);
     else setImmediate(() => { env.files.set('/test/attachment.pdf', new Uint8Array(Buffer.from('%PDF-1.7 fixture'))); item.reply({ tempFilePath: '/test/attachment.pdf' }); });
@@ -405,6 +406,66 @@ test('附件只向受控路径携带当前岗位头，验收 PDF 后才打开', 
   assert.equal(env.downloads[0].request.header['X-Post-Id'], '42'); assert.equal(env.opened.length, 1);
   assert.equal(env.opened[0].fileType, 'pdf'); assert.equal(env.opened[0].showMenu, false);
   page.onHide(); assert.equal(page.data.detail, null);
+});
+
+test('总部受控预览 32 MB 以上的业务原件，Word、Excel 与 PDF 仅可查看，不开放菜单', async () => {
+  const { MIME_BY_EXT } = require('../miniprogram/utils/business-document');
+  const env = await setup(), page = await env.open(DETAIL + '?kind=customers&id=' + LONG);
+  const key = Array.from(page._fileActions.keys())[0];
+  env.downloadHandler = () => {};
+  const ole = [208,207,17,224,161,177,26,225], zip = [80,75,3,4];
+  for (const [type, prefix] of [['pdf',Buffer.from('%PDF-1.7')],['doc',ole],['xls',ole],['docx',zip],['xlsx',zip]]) {
+    const pending = page.openFile({ currentTarget: { dataset: { key } } }); await flush();
+    env.reportedSize = 200 * 1024 * 1024;
+    env.files.set('/test/allowed', new Uint8Array(prefix));
+    env.downloads.at(-1).reply({ tempFilePath: '/test/allowed' }, MIME_BY_EXT[type]); await pending;
+    assert.equal(page.data.fileError, '');
+    assert.equal(env.opened.at(-1).fileType, type);
+    assert.equal(env.opened.at(-1).showMenu, false);
+  }
+  const ticket = S.ticket(page);
+  await assert.rejects(Files.share(page, { path:'/test/allowed', scope:ticket.scope, companyIds:['31'], name:'原件.xlsx' }, ticket), /重新生成/);
+  assert.equal(env.shared.length, 0);
+});
+
+test('总部不能分享或预览 CAD，伪装文件、过大原件与非业务凭证也不能打开', async () => {
+  const { MIME_BY_EXT } = require('../miniprogram/utils/business-document');
+  const env = await setup(), page = await env.open(DETAIL + '?kind=customers&id=' + LONG);
+  const key = Array.from(page._fileActions.keys())[0];
+  env.downloadHandler = () => {};
+  const receipt = page.registerFile({ type:'finance', id:LONG, kind:'payments', assetId:'88' }, '凭证');
+  for (const [type, prefix, message, size, selected = key] of [
+    ['dwg',Buffer.from('AC1032'),/CAD|图纸/],['dxf',Buffer.from('0\nSECTION'),/CAD|图纸/],
+    ['docx',Buffer.from('%PDF-1.7'),/格式/],['xls',[80,75,3,4],/格式/],
+    ['pdf',Buffer.from('%PDF-1.7'),/200 MB/,200*1024*1024+1],
+    ['docx',[80,75,3,4],/格式/,undefined,receipt.key]
+  ]) {
+    const pending = page.openFile({ currentTarget: { dataset: { key:selected } } }); await flush();
+    env.reportedSize = size;
+    env.files.set('/test/rejected', new Uint8Array(prefix));
+    env.downloads.at(-1).reply({ tempFilePath: '/test/rejected' }, MIME_BY_EXT[type]); await pending;
+    assert.match(page.data.fileError, message);
+    assert.equal(env.files.has('/test/rejected'), false);
+  }
+  assert.equal(env.opened.length, 0); assert.equal(env.shared.length, 0);
+});
+
+test('总部工程移交资料在下载头已超过微信上限时中止传输，失败信息不含私有路径', async () => {
+  const env = await setup(), page = await env.open(DETAIL + '?kind=projects&id=77');
+  const [key] = [...page._fileActions].find(([, action]) => action.type === 'document');
+  env.downloadHandler = () => {};
+  const start = () => page.openFile({ currentTarget: { dataset: { key } } });
+  const pending = start(); await flush();
+  env.downloads[0].receiveHeaders({ 'Content-Length':String(200*1024*1024+1) });
+  await pending;
+  assert.ok(env.downloads[0].aborted);
+  assert.match(page.data.fileError, /200 MB/);
+  const retry = start(); await flush();
+  env.downloads[1].request.fail({errMsg:'downloadFile:fail exceed size limit /private-path'});
+  await retry;
+  assert.match(page.data.fileError, /200 MB/);
+  assert.doesNotMatch(page.data.fileError, /private-path/);
+  assert.equal(env.opened.length, 0); assert.equal(env.shared.length, 0);
 });
 
 test('附件下载后撤岗、离页或返回 JSON 错误时不打开并清理临时文件', async () => {
