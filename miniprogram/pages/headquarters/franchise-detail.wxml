@@ -13,6 +13,7 @@
           <month-select value="{{period}}" min-year="{{1900}}" end-month="{{latestMonth}}" caption="{{''}}" bind:change="changeMonth"/>
         </view>
         <view class="fd-meta">{{detail.brand}} · {{detail.region}}</view>
+        <view wx:if="{{period!==latestMonth}}" class="fd-note">历史月份按当前门店归属和当前有效施工合同回看，并非当月快照。</view>
       </view>
       <view class="fd-card">
         <view class="fd-title">经营概况</view>
