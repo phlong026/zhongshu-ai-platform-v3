@@ -6,6 +6,8 @@ const http = require('../../../api/http');
 const nav = require('../../../utils/page-navigation');
 const sourceUrl = require('../../../utils/home-source-url');
 const accounting = require('../accounting/model');
+const Workspace = require('../owner-workspace');
+const todos = require('../../../utils/platform-todos-page');
 const denied = e => e?.postInvalid || [e?.code,e?.status,e?.statusCode].some(c => [401,403,1103000002].includes(Number(c)));
 const emptyFinance = () => ({profitReview:null, moreBusy:false, moreError:'', finance:Dashboard.financeSummary(), cashError:'', projectError:'', contributions:[], overdueRows:[], cashLoading:false});
 
@@ -50,10 +52,177 @@ function reviewRow(item) {
 
 Page({
   ...base,
-  data:{...base.data, ...emptyFinance(), board:Dashboard.metrics(), projectStatus:[], overviewError:'', expandedFunds:false},
+  data:{...base.data, ...emptyFinance(), board:Dashboard.metrics(), projectStatus:[], overviewError:'', expandedFunds:false,
+    ownerArea:'home', ownerHomeMounted:false, ownerPanels:[], ownerWorkspaceVisible:false, ownerWorkspaceAccess:'', navigationIndex:10},
+  onLoad(options={}) {
+    base.onLoad.call(this, options);
+    const key=Workspace.scope();
+    this.resetOwnerWorkspace(key,key?Workspace.areaOf(options.area):'home');
+  },
   onShow() {
-    this.platPeriod = Dashboard.period(scope());
-    this.setData({periodText:Dashboard.monthLabel(this.platPeriod), latestPeriod:Home.currentPeriod()});
+    const key=Workspace.scope();
+    if (this.data.ownerWorkspaceAccess) {
+      if (String(http.currentPostId())===this.__ownerInvalidPost)return;
+      if (!key) {this.setData({ownerWorkspaceAccess:'switch'});return;}
+      this.__ownerInvalidPost=null;
+      this.setData({ownerWorkspaceAccess:''});
+    }
+    if (!key&&this.__ownerWorkspaceScope&&!Workspace.hasOwnerPost()) {
+      this.clearOwnerWorkspaceForPost('switch');
+      return;
+    }
+    const changed=key!==this.__ownerWorkspaceScope;
+    if (changed) {
+      this.resetOwnerScope(scope());
+      this.resetOwnerWorkspace(key,'home');
+    }
+    const area=this.data.ownerArea, top=key&&!changed&&this.__ownerWorkspacePaused&&this.__ownerWorkspaceScroll[area];
+    this.__ownerWorkspacePaused=false;
+    const restore=(key&&changed)||top?{area,scope:key,top:top||0}:null;
+    if (restore) this.__ownerWorkspaceRestore=restore;
+    this.setData({ownerWorkspaceVisible:true,...(area==='home'?this.ownerHomeMonthPatch():{})},
+      restore?()=>this.restoreOwnerWorkspaceScroll(restore):undefined);
+    if (area==='home') this.showOwnerHome();
+  },
+  onHide() {
+    this.__ownerWorkspacePaused=true;
+    this.cancelOwnerWorkspaceScroll();
+    this.setData({ownerWorkspaceVisible:false});
+    this.pauseOwnerHome();
+  },
+  onUnload() {
+    this.cancelOwnerWorkspaceScroll();
+    todos.invalidate(this);
+    base.onUnload.call(this);
+  },
+  ownerWorkspacePostRecovery({phase,status,invalidPostId,visible}) {
+    const id=String(invalidPostId||'');
+    if (phase==='begin') {
+      if (!id||(!this.__ownerWorkspaceScope&&this.__ownerInvalidPost!==id))return;
+      this.__ownerInvalidPost=id;
+      this.clearOwnerWorkspaceForPost('recovering');
+      return;
+    }
+    if (phase!=='end'||this.__ownerInvalidPost!==id)return;
+    if (visible&&Workspace.scope()&&String(http.currentPostId())!==id) this.onShow();
+    else this.setData({ownerWorkspaceAccess:status==='retry'?'retry':'switch'});
+  },
+  clearOwnerWorkspaceForPost(access) {
+    this.pauseOwnerHome();
+    this.cancelOwnerWorkspaceScroll();
+    this.resetOwnerScope('');
+    this.__ownerWorkspaceScope='';
+    this.__ownerWorkspaceEpoch=(this.__ownerWorkspaceEpoch||0)+1;
+    this.__ownerWorkspaceScroll={};this.__navigationScrollTop=0;
+    delete this.options.area;
+    this.setData({ownerWorkspaceAccess:access,ownerWorkspaceVisible:false,ownerHomeMounted:false,ownerPanels:[],ownerArea:'home',navigationIndex:10});
+  },
+  retryOwnerWorkspacePost() {
+    if (this.data.ownerWorkspaceAccess==='retry'&&String(http.currentPostId())===this.__ownerInvalidPost)
+      require('../../../api/auth').recoverPostInvalid(this.__ownerInvalidPost).catch(()=>{});
+  },
+  openRecoveredWorkbench(){if(this.data.ownerWorkspaceAccess==='switch')nav.home();},
+  resetOwnerWorkspace(key,area) {
+    this.cancelOwnerWorkspaceScroll();
+    this.__ownerWorkspaceScope=key;
+    this.__ownerWorkspaceEpoch=(this.__ownerWorkspaceEpoch||0)+1;
+    this.__ownerWorkspaceScroll={};
+    this.__navigationScrollTop=0;
+    this.setData({...this.ownerWorkspacePatch(area,[],false),ownerOverviewKey:[this.__ownerWorkspaceEpoch]});
+  },
+  ownerWorkspacePatch(area,panels,homeMounted) {
+    if (area!=='home'&&!panels.some(p=>p.area===area)) panels=panels.concat({area,id:this.__ownerWorkspaceEpoch+':'+area});
+    // 深层详情触发的路由回退从当前面板恢复，外部旧入口仍可独立访问。
+    if (this.__ownerWorkspaceScope) {
+      if (area==='home') delete this.options.area;
+      else this.options.area=area;
+    }
+    return {ownerArea:area,ownerPanels:panels,ownerHomeMounted:homeMounted||area==='home',navigationIndex:Workspace.tabIndexes[area]};
+  },
+  hasWorkspaceSubpage() {
+    const key=Workspace.scope();
+    // 由后台恢复到其他有效任职时，即使点回正在看的标签也要重新绑定数据。
+    return !!key&&key!==this.__ownerWorkspaceScope;
+  },
+  switchWorkspaceTab(tab) {
+    if (this.data.ownerWorkspaceAccess) return true;
+    if (!tab.key.startsWith('owner-')) return false;
+    const next=tab.key.slice(6), key=Workspace.scope();
+    if (!key||!Object.hasOwn(Workspace.tabIndexes,next)) return false;
+    const changed=key!==this.__ownerWorkspaceScope;
+    if (changed) {
+      this.pauseOwnerHome();
+      this.resetOwnerScope(scope());
+      this.resetOwnerWorkspace(key,'home');
+    }
+    const {ownerArea:current,ownerPanels,ownerHomeMounted}=this.data;
+    if (next===current) {
+      if (changed&&next==='home') {
+        const restore=this.__ownerWorkspaceRestore={area:next,scope:key,top:0};
+        this.setData(this.ownerHomeMonthPatch(),()=>this.restoreOwnerWorkspaceScroll(restore));
+        this.showOwnerHome();
+      }
+      return true;
+    }
+    if (current==='home') this.pauseOwnerHome();
+    this.cancelOwnerWorkspaceScroll();
+    const restore={area:next,scope:key,top:this.__ownerWorkspaceScroll[next]||0};
+    this.__ownerWorkspaceRestore=restore;
+    this.__navigationScrollTop=restore.top;
+    const patch=this.ownerWorkspacePatch(next,ownerPanels,ownerHomeMounted);
+    if (next==='home') Object.assign(patch,this.ownerHomeMonthPatch());
+    this.setData(patch,()=>this.restoreOwnerWorkspaceScroll(restore));
+    if (next==='home') this.showOwnerHome();
+    return true;
+  },
+  onPageScroll(e) {
+    if (this.__ownerWorkspaceRestore||!this.data.ownerWorkspaceVisible||!Number.isFinite(e.scrollTop))return;
+    const top=Math.max(0,e.scrollTop);
+    this.__navigationScrollTop=top;
+    if (this.__ownerWorkspaceScope===Workspace.scope()) this.__ownerWorkspaceScroll[this.data.ownerArea]=top;
+  },
+  ownerWorkspaceTouch(e){if(e?.currentTarget?.dataset?.pane===this.data.ownerArea)this.cancelOwnerWorkspaceScroll();},
+  cancelOwnerWorkspaceScroll() {
+    const restore=this.__ownerWorkspaceRestore;
+    if (restore?.timer) clearTimeout(restore.timer);
+    this.__ownerWorkspaceRestore=null;
+  },
+  restoreOwnerWorkspaceScroll(restore) {
+    if (this.__ownerWorkspaceRestore!==restore||this.data.ownerArea!==restore.area
+        ||!this.data.ownerWorkspaceVisible||Workspace.scope()!==restore.scope)return;
+    const done=()=>{if(this.__ownerWorkspaceRestore===restore)this.cancelOwnerWorkspaceScroll();};
+    if (typeof wx.pageScrollTo!=='function')return done();
+    restore.timer=setTimeout(done,300);
+    // complete 可先于桥上的滚动事件；短暂忽略换栏前产生的旧事件。
+    // 正在看本栏的人一开始触摸，就恢复记录，不拦截任何手势。
+    const complete=()=>{
+      if(this.__ownerWorkspaceRestore!==restore)return;
+      clearTimeout(restore.timer);
+      restore.timer=setTimeout(done,90);
+    };
+    try {wx.pageScrollTo({scrollTop:restore.top,duration:0,complete});}
+    catch (_) {done();}
+  },
+  pauseOwnerHome() {
+    base.onHide.call(this);
+    todos.invalidate(this);
+    const state=this.data.platformTodos;
+    if (state?.status==='loading'||state?.refreshing) this.setData({platformTodos:{...state,
+      status:state.status==='loading'?'idle':state.status,refreshing:false}});
+  },
+  ownerHomeMonthPatch() {
+    const period=Dashboard.period(scope()), changed=this.platPeriod&&this.platPeriod!==period;
+    this.platPeriod=period;
+    const patch={periodText:Dashboard.monthLabel(period),latestPeriod:Home.currentPeriod()};
+    if (changed) {
+      this.cashRequest=null;this.reviewRequest=null;
+      // 部门月选择共享，但快照不能跨月。切回首页和清理在同一帧提交。
+      Object.assign(patch,emptyFinance(),{board:Dashboard.metrics(),overviewError:'',overviewLoading:false});
+      if (this.data.desk) patch['desk.period']=period;
+    }
+    return patch;
+  },
+  showOwnerHome() {
     base.onShow.call(this);
     this.reloadFinance();
   },
@@ -210,5 +379,5 @@ Page({
     nav.open('/pages/admin/cash-ledger/index?period='+this.platPeriod+(summary ? '' : '&view=entries'));
   },
   showFunds() { this.setData({expandedFunds:!this.data.expandedFunds}); },
-  department(e) { this.selectComponent('#owner-navigation').go(e); }
+  department(e) { if (!this.data.ownerWorkspaceAccess&&this.data.ownerArea==='home') this.selectComponent?.('#owner-navigation')?.go(e); }
 });

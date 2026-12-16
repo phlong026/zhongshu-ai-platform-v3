@@ -187,7 +187,7 @@ test('全部真实工作台模板保留刷新中的 todo-preview，并提供局�
   ['pages/business/index.wxml',{guest:false,isSalesHome:true}],
   ['pages/engineering/index.wxml',{guest:false,canWork:true,redirectingSales:false}],
   ['pages/build/home/index.wxml',{eng:{},homeMounted:true,workspaceView:'home'}],
-  ['pages/admin/home/index.wxml',{desk:{}}],
+  ['pages/admin/home/index.wxml',{desk:{},ownerHomeMounted:true,ownerArea:'home',ownerOverviewKey:[1],ownerWorkspaceVisible:true}],
   ['pages/admin/finance-desk/index.wxml',{view:'desk',ready:true,financeRefreshing:false}],
   ['pages/admin/finance-desk/index.wxml',{view:'tasks',ready:true}]
  ];
@@ -199,6 +199,11 @@ test('全部真实工作台模板保留刷新中的 todo-preview，并提供局�
   const retry=file.includes('finance-desk')?'refreshFinanceTasks':'retryPlatformTodos';
   if(state.refreshError)assert.ok(nodes.some(n=>n.attrs?.bindtap===retry),file+' has local retry');
  }
+ const hidden=flat(render(path.join(root,'miniprogram/pages/admin/home/index.wxml'),{
+  desk:{}, ownerHomeMounted:true, ownerArea:'profile', ownerWorkspaceVisible:true, ownerOverviewKey:[1],
+  ownerPanels:[{id:'1:profile',area:'profile'}], platformTodos:states[0]
+ }));
+ assert.ok(!hidden.some(node=>node.tag==='todo-preview'),'个人资料面板不能把首页待办渲染出来');
 });
 
 test('退役销售方案入口跳转期间不绘制其他岗位的工程待办',async()=>{

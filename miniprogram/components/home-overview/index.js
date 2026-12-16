@@ -8,7 +8,12 @@ function context(component){
  return {post,role,month,key:JSON.stringify([http.sessionGeneration(),http.currentUserId?.()||'',http.tenantId?.()||'',post?.userId||'',post?.tenantId||'',post?.orgId||'',post?.postId||'',post?.roleCode||'',post?.orgType||'',role,month])};
 }
 Component({
- properties:{dashboard:Boolean,role:{type:String,value:'business',observer(){if(this.__attached&&!this.__hidden)this.load();}},period:{type:String,value:'',observer(value){if(validMonth(value)&&value!==this.data.month){this.setData({month:value});if(this.__attached&&!this.__hidden)this.load();}}}},
+ properties:{dashboard:Boolean,suspended:{type:Boolean,value:false,observer(value){
+  if(value){this.__flight=null;return;}
+  const period=this.properties.period;
+  if(validMonth(period)&&period!==this.data.month)this.setData({month:period});
+  this.load();
+ }},role:{type:String,value:'business',observer(){if(this.__attached&&!this.__hidden)this.load();}},period:{type:String,value:'',observer(value){if(validMonth(value)&&value!==this.data.month){this.setData({month:value});if(this.__attached&&!this.__hidden)this.load();}}}},
  data:{month:'',board:null,loading:false,error:'',lastSuccess:'',tab:'operating'},
  lifetimes:{attached(){this.__attached=true;this.__hidden=false;this.setData({month:validMonth(this.properties.period)?this.properties.period:Home.currentPeriod()});return this.load();},detached(){this.__attached=false;this.__flight=null;}},
  pageLifetimes:{show(){this.__hidden=false;if(this.__attached)return this.load();},hide(){this.__hidden=true;this.__flight=null;}},
@@ -20,7 +25,7 @@ Component({
     error:this.data.error,clear:!!patch.board&&!result,result:result||null});
   },
   load(){
-   if(!this.__attached||this.__hidden)return;
+   if(!this.__attached||this.__hidden||this.properties.suspended)return;
    const {post,role,month,key}=context(this);
    if(this.__flight?.key===key)return this.__flight.promise;
    const patch={loading:!!post,error:post?'':'登录后查看业务数据'};
@@ -30,7 +35,7 @@ Component({
    if(!post){this.__flight=null;return;}
    const flight={key,promise:null};this.__flight=flight;
    const alive=()=>{
-    if(!this.__attached||this.__hidden||this.__flight!==flight)return false;
+    if(!this.__attached||this.__hidden||this.properties.suspended||this.__flight!==flight)return false;
     const now=context(this);
     if(now.key===key)return true;
     // Identity can change while the request is pending, before another show event.

@@ -1,0 +1,2 @@
+<block wx:if="{{ownerPaneReady}}"><include src="./panel.wxml"/></block>
+<block wx:elif="{{active}}"><brand-header branded divider account-font fixed title="老板工作台"/><view class="owner-panel-initial" aria-live="polite">正在读取…</view></block>

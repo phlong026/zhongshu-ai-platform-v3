@@ -1,0 +1,59 @@
+.owner-department-panel .dashboard .channel{color:var(--brown);border-top:1rpx solid var(--hair);margin-top:18rpx;min-height:66rpx;padding-top:10rpx;font-weight:560}
+.owner-department-panel .channel-icon{width:39rpx;height:37rpx;position:relative;color:var(--brown)}
+.owner-department-panel .channel-icon::before,.owner-department-panel .channel-icon::after{content:'';position:absolute;top:9rpx;left:10rpx;background:currentColor;width:3rpx;height:24rpx;transform:rotate(30deg)}
+.owner-department-panel .channel-icon::after{left:26rpx;transform:rotate(-30deg)}
+.owner-department-panel .channel-icon view{width:15rpx;height:15rpx;border:3rpx solid currentColor;border-radius:50%;position:absolute;left:12rpx;background:#fff;z-index:1}
+.owner-department-panel .channel-icon view+view{top:22rpx;left:0}
+.owner-department-panel .channel-icon view:last-child{left:24rpx}
+.owner-department-panel .dashboard .panel.team,.owner-department-panel .dashboard .panel.focus{padding-top:18rpx;padding-bottom:14rpx}
+.owner-department-panel .dashboard .team-row{display:grid;align-items:center;grid-template-columns:42% 32% 1fr 20rpx;min-height:69rpx;border-top:1rpx solid var(--hair);width:100%;font-size:25rpx}
+.owner-department-panel .dashboard .team-label{color:var(--secondary);border-top:0;min-height:54rpx;font-size:23rpx}
+.owner-department-panel .profile-icon{width:53rpx;height:53rpx;border-radius:50%;flex-shrink:0}
+.owner-department-panel .dashboard .focus-item{padding:16rpx 0;min-height:97rpx}
+.owner-department-panel .note{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--secondary);font-size:23rpx;line-height:1.5;margin-top:3rpx}
+.owner-department-panel .engineering .focus-item{gap:12rpx;min-height:138rpx}
+.owner-department-panel .engineering .villa{width:130rpx;height:86rpx}
+.owner-department-panel .engineering .names{gap:12rpx}
+.owner-department-panel .engineering .by{max-width:25%}
+.owner-department-panel .timeline{display:flex;margin-top:15rpx;--now:#804015}
+.owner-department-panel .timeline.red{--now:#b12219}
+.owner-department-panel .timeline.amber{--now:#a45607}
+.owner-department-panel .timeline.green{--now:#087e48}
+.owner-department-panel .step{position:relative;flex:1;min-width:0;color:#79746e;font-size:21rpx;text-align:center}
+.owner-department-panel .step .dot{position:relative;background:white;margin:0 auto 5rpx;border:3rpx solid #ccc6be;border-radius:50%;width:20rpx;height:20rpx;z-index:1}
+.owner-department-panel .step::before{content:'';position:absolute;top:9rpx;left:50%;width:100%;height:2rpx;background:#d0ccc8}
+.owner-department-panel .step:last-child::before{display:none}
+.owner-department-panel .step.done::before,.owner-department-panel .step.done .dot{background:var(--brown);border-color:var(--brown)}
+.owner-department-panel .step.done .dot::after{content:'';position:absolute;left:2rpx;top:0;width:6rpx;height:10rpx;border-right:3rpx solid white;border-bottom:3rpx solid white;transform:rotate(45deg)}
+.owner-department-panel .step.now .dot{background:var(--now);border-color:var(--now)}
+.owner-department-panel .step.now{color:#1c1916;font-weight:600}
+.owner-department-panel .step-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3rpx}
+.owner-department-panel .shade{position:fixed;inset:0;z-index:300;background:#0005;display:flex;align-items:flex-end}
+.owner-department-panel .sheet{box-sizing:border-box;width:100%;background:#fff;border-radius:28rpx 28rpx 0 0;padding:8rpx 26rpx calc(24rpx + env(safe-area-inset-bottom));font-size:26rpx;line-height:1.45}
+.owner-department-panel .sheet-body{max-height:59vh}
+.owner-department-panel .sheet .sheet-body .record,.owner-department-panel .sheet .sheet-body .subheading{padding-right:16rpx}
+.owner-department-panel .sheet .head,.owner-department-panel .sheet .record,.owner-department-panel .filters{display:flex;align-items:center;gap:14rpx}
+.owner-department-panel .sheet .head{font-size:32rpx;font-weight:650;justify-content:space-between}
+.owner-department-panel .sheet .head>text,.owner-department-panel .name,.owner-department-panel .record-note{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.owner-department-panel .sheet .record{border-top:1rpx solid #ece8e3;width:100%;padding:15rpx 0;min-height:88rpx}
+.owner-department-panel .sheet .roster{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 25% 23% 18rpx;gap:10rpx;font-variant-numeric:tabular-nums}
+.owner-department-panel .roster>text{text-align:center}
+.owner-department-panel .roster.subheading{padding:6rpx 0 16rpx;font-size:24rpx;color:#69635e}
+.owner-department-panel .roster.subheading>text:first-child{text-align:left}
+.owner-department-panel .avatar{flex:none;width:54rpx;height:54rpx;border-radius:50%}
+.owner-department-panel .grow{flex:1;min-width:0}
+.owner-department-panel .name{font-size:28rpx;font-weight:600}
+.owner-department-panel .record-note,.owner-department-panel .muted{font-size:24rpx;color:#69635e;line-height:36rpx}
+.owner-department-panel .muted{display:block;text-align:center;padding:24rpx 0;overflow-wrap:anywhere}
+.owner-department-panel .pill{flex:none;max-width:36%;overflow-wrap:anywhere;font-size:24rpx;color:#62564c;background:#f6f4f1;padding:5rpx 13rpx;border-radius:10rpx}
+.owner-department-panel .pill.red{background:#fff0ee;color:#b12219}
+.owner-department-panel .pill.green{background:#eaf8f1;color:#087445}
+.owner-department-panel .pill.amber{background:#fff3e4}
+.owner-department-panel .sheet .amber{color:#98500c}
+.owner-department-panel .sheet .all,.owner-department-panel .sheet .link,.owner-department-panel .filters button{display:flex;align-items:center;justify-content:center;min-height:82rpx}
+.owner-department-panel .sheet .all,.owner-department-panel .sheet .link{font-size:26rpx;font-weight:500;color:#804015}
+.owner-department-panel .sheet .link{flex:none;min-width:88rpx;justify-content:flex-end}
+.owner-department-panel .sheet .all{width:100%}
+.owner-department-panel .filters{gap:12rpx;margin:0 0 16rpx}
+.owner-department-panel .filters button{flex:1;padding:0 6rpx;color:#625b54;border-radius:14rpx;background:#f7f5f2}
+.owner-department-panel .filters .active{background:#f6e9da;color:#804015;font-weight:600}

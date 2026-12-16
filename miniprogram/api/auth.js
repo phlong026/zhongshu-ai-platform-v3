@@ -148,6 +148,15 @@ function postLoadGuard() {
  */
 function recoverPostInvalid(invalidPostId) {
   const gen = http.sessionGeneration();
+  // 仅当前正展示的页面可选择暂停自己的多面板快照；不改其他页面的原恢复路径。
+  const page = recoveryStack().slice(-1)[0];
+  const signal = (phase, status) => {
+    const pages=recoveryStack(), visible=pages[pages.length-1]===page;
+    if (!page || !pages.includes(page) || typeof page.ownerWorkspacePostRecovery !== 'function') return;
+    // 已进入详情时只记录原宿主的终态，不抢焦点、不替它发起新读取。
+    try { page.ownerWorkspacePostRecovery({phase,status,invalidPostId,visible}); } catch (_) { /* 展示层失败不能阻断任职恢复。 */ }
+  };
+  signal('begin');
   return myPosts()
     .then(posts => {
       if (http.sessionGeneration() !== gen) return { status: 'stale' };
@@ -164,20 +173,25 @@ function recoverPostInvalid(invalidPostId) {
       return { status: 'none' };
     })
     .then(
-      result => { http.endPostInvalidRecovery(); return result; },
+      result => { http.endPostInvalidRecovery(); signal('end', result.status); return result; },
       err => {
         http.endPostInvalidRecovery();
         if (http.sessionGeneration() !== gen) {
+          signal('end', 'stale');
           return { status: 'stale' }; // 会话已被换走（如期间登录了新账号）：新会话自行处理，不登出、不按约定抛错
         }
         // [审计 raw/05 补充，Codex 评审 D12] 协议形状漂移（posts/mine 非数组）不是凭据失效：
         // 保留凭据进入可重试态（不登出、不清会话）；真实网络/服务失败维持既有登出兜底（J5）。
-        if (err && err.protocol) throw err;
+        if (err && err.protocol) { signal('end', 'retry'); throw err; }
         logout();
         http.notifySessionExpired();
         throw err;
       }
     );
+}
+
+function recoveryStack() {
+  try { return getCurrentPages(); } catch (_) { return []; }
 }
 
 function loginPolicy() { return http.get('/platform/auth/login-policy'); }
