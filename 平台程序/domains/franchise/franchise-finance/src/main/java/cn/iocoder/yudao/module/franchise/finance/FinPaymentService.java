@@ -330,7 +330,7 @@ public class FinPaymentService {
         String funding=cmd.fundingType()==null?"COMPANY":cmd.fundingType();
         if(!java.util.Set.of("COMPANY","EMPLOYEE").contains(funding)) throw exception(FIN_SOURCE_FORBIDDEN);
         if("EMPLOYEE".equals(funding)) {
-            if(!java.util.Set.of("design","manual").contains(String.valueOf(payable.getSourceType())) || cmd.payerUserId()==null || cn.hutool.core.util.StrUtil.isBlank(cmd.payerName())
+            if(!allowsEmployeeAdvance(payable.getSourceType(),payable.getCategory()) || cmd.payerUserId()==null || cn.hutool.core.util.StrUtil.isBlank(cmd.payerName())
                 || !Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM pf_staff_post WHERE org_id=? AND user_id=? AND status='ACTIVE')",Boolean.class,post.orgId(),cmd.payerUserId()))) throw exception(FIN_SOURCE_FORBIDDEN);
         }
         String transactionNo=FinReceiptService.normalize(cmd.transactionNo());
@@ -476,6 +476,13 @@ public class FinPaymentService {
         }
         if(design) commands.record(post,"fin-payment",paymentId,2,"fin-payment-void",java.util.Map.of("paymentId",paymentId,"reason",reason),idempotencyKey);
         log.info("[void][companyId={} payment={} by={} reason={}]", post.orgId(), paymentId, post.userId(), reason);
+    }
+
+    static boolean allowsEmployeeAdvance(String sourceType,String category) {
+        if ("design".equals(sourceType)) return true;
+        // Same gate as the new and compatibility workbench forms. Historical reimbursement facts stay unchanged.
+        return "manual".equals(sourceType) && (category==null
+                || !java.util.Set.of("材料","人工","人工班组").contains(category.strip()));
     }
 
     static long amount(FinPaymentDO payment) {

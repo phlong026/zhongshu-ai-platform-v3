@@ -317,6 +317,8 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
                 || (cmd.independentReason()!=null && cmd.independentReason().trim().length()>500)) {
             throw exception(REFERENCE_INVALID_FIN);
         }
+        if ("expense".equals(cmd.type()) && "EMPLOYEE".equals(cmd.fundingType())
+                && !FinPaymentService.allowsEmployeeAdvance("manual",cmd.category())) throw exception(FIN_SOURCE_FORBIDDEN);
         if (cmd.initialPaymentCents()!=null && (!"expense".equals(cmd.type()) || cmd.initialPaymentCents()<=0
                 || cmd.initialPaymentCents()>=cmd.amountCents() || "EMPLOYEE".equals(cmd.fundingType())))
             throw exception(REFERENCE_INVALID_FIN);
