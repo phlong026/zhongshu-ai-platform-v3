@@ -29,6 +29,52 @@ function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterv
  page.onLoad({view:'flows',tab:'ledger',month:'2026-11'});
  return {page,state,requests,patches,http,api,req,scope:scopeModule.exports,release(start=0){for(const r of requests.slice(start))if(r.resolve)r.resolve(r.value);}};
 }
+
+test('V3 03 前期账只使用右侧入口，并区别真空、搜索无结果、无权和等待',()=>{
+ const file=path.resolve('miniprogram/pages/admin/finance-desk/index.wxml'),root={
+   ready:true,platformApiMode:true,journeyEnabled:false,journeyDeclaration:null,designReceiptForm:null,wbForm:null,projectLedgerReadOnly:false,
+   view:'projects',bookListTab:'book',bookSearchActive:false,financeProjects:[],financeProjectReady:true,financeProjectTotal:0,
+   financeProjectLoading:false,financeProjectError:'',financeListedCount:0,keyword:'',canCreatePreBook:true
+ };
+ const flat=n=>n.flatMap(x=>[x,...flat(x.children||[])]);
+ const get=override=>flat(render(file,{...root,...override}));
+ const creates=nodes=>nodes.filter(x=>x.attrs?.bindtap==='createFinanceBook');
+ const texts=nodes=>nodes.filter(x=>x.tag==='#text').map(x=>String(x.text??'').trim()).filter(Boolean).join(' ');
+ assert.equal(creates(get()).length,1);
+ assert.equal(creates(get({journeyEnabled:true})).length,1);
+ assert.match(texts(get()),/暂无前期账.*可用右上角入口创建/);
+ assert.equal(creates(get({canCreatePreBook:false})).length,0);
+ assert.doesNotMatch(texts(get({canCreatePreBook:false})),/可用右上角入口创建/);
+ assert.match(texts(get({keyword:'长词',bookSearchActive:true})),/没有匹配的账本/);
+ assert.match(texts(get({keyword:'  ',bookSearchActive:false})),/暂无前期账/);
+ assert.doesNotMatch(texts(get({financeProjectLoading:true,financeProjectReady:false})),/暂无前期账|没有匹配的账本/);
+});
+
+test('V3 03 真实项目账本直达时发布建账权限，权限撤回后旧按钮不打开表单',async()=>{
+ const h=receivableHarness();
+ const {page,state,http}=h,baseGet=http.get;
+ let sourceReads=0;http.get=async(path,...args)=>{
+  if(path.endsWith('/book-sources')){sourceReads++;return {items:[]};}
+  return baseGet(path,...args);
+ };
+ h.navigate('/pages/admin/finance-desk/index?view=projects');
+ page.onShow();
+ await tick();await tick();
+ assert.equal(page.data.canCreatePreBook,true);
+ const entry=h.buttons().filter(n=>n.attrs?.bindtap==='createFinanceBook');
+ assert.equal(entry.length,1);
+ await page[entry[0].attrs.bindtap]({currentTarget:{dataset:{}}});
+ assert.equal(page.data.wbForm?.type,'book');
+ assert.equal(sourceReads,1);
+ page.setData({wbForm:null});
+ state.post={...state.post,permissions:[]};
+ await page.createFinanceBook({currentTarget:{dataset:{}}});
+ assert.equal(page.data.canCreatePreBook,false);
+ assert.equal(page.data.wbForm,null);
+ assert.equal(sourceReads,1);
+ assert.equal(h.buttons().filter(n=>n.attrs?.bindtap==='createFinanceBook').length,0);
+});
+
 const receivableId='9007199254740992',receivableContract='9007199254740987',receivableVersion='3';
 const receivablePath='/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+receivableId+'&homeStageVersion='+receivableVersion;
 function receivableHarness(){
@@ -415,7 +461,10 @@ test('离页失效的对账读取在回切时重启，健康请求和缓存继�
   const reads=[];
   state.closing=period=>new Promise(resolve=>reads.push({period,resolve}));
   const click=tab=>page.segment({currentTarget:{dataset:{tab}}});
-  const result=signature=>({period:'2026-11',current:{sourceSignature:signature,legacy:true,netCents:700}});
+  const result=signature=>({period:'2026-11',current:{sourceSignature:signature,
+   grossReceiptsCents:1000,grossReceiptsCount:1,clientRefundsCents:0,clientRefundsCount:0,netReceivedCents:1000,
+   companyPaidCents:300,companyPaidCount:1,companyReturnedCents:0,companyReturnedCount:0,
+   netCompanyPaidCents:300,netCents:700,employeeAdvanceCents:0,employeeAdvanceCount:0,employeeReturnedCents:0,employeeReturnedCount:0}});
 
   page.onLoad({view:'flows',tab:'ledger',month:'2026-11',scope:'current'});
   page.onShow();await tick();
@@ -878,8 +927,10 @@ test('batch2: 新旧报销页慢请求或失败不报空，成功空态才显示
   bankConfirmRetry:false,journeyResult:null,journeyDeclaration:null,designReceiptForm:null,wbForm:null,registerType:'',
   ledgerFundsForm:null,ledgerSplit:null,ledgerCategoryOpen:false,ledgerSpending:false,workbenchError:'',
   workbenchReady:false,bookEmployeeFactsLoading:false,journeyReimbursements:[],journeyReimbursementCounts:[],reimbursementRows:[]};
+ const {reimbursementPanel}=require('../miniprogram/pages/admin/finance-desk/finance-queue-view');
  for (const journeyEnabled of [false,true]) {
-  const draw=extra=>render(file,{...base,journeyEnabled,...extra});
+  const draw=extra=>render(file,{...base,journeyEnabled,...extra,
+   reimbursementPanel:extra.workbenchReady&&!extra.bookEmployeeFactsLoading?reimbursementPanel([]):null});
   for(const extra of [{workbenchReady:false,bookEmployeeFactsLoading:false},{workbenchReady:true,bookEmployeeFactsLoading:true}]){
    const out=words(draw(extra));
    assert.doesNotMatch(out,/暂无员工(?:报销事项|垫付记录)/);
@@ -892,8 +943,8 @@ test('batch2: 新旧报销页慢请求或失败不报空，成功空态才显示
   assert.match(words(draw({workbenchReady:true})),/暂无员工(?:报销事项|垫付记录)/);
  }
  const pending={id:'12000001',payer_name:'验收同事',projectName:'验收项目',stage:'差旅费报销',
-   pay_date:'2026-12-16',remaining:120000,eligibleText:'1,200.00',remainingText:'1,200.00',paidText:'0.00',state:'待报销'};
- const state={...base,journeyEnabled:true,workbenchReady:true,journeyReimbursements:[pending]};
+   pay_date:'2026-12-16',remaining:120000,eligible_cents:120000,reimbursed_cents:0,eligibleText:'1,200.00',remainingText:'1,200.00',paidText:'0.00',state:'待报销'};
+ const state={...base,journeyEnabled:true,workbenchReady:true,journeyReimbursements:[pending],reimbursementPanel:reimbursementPanel([pending])};
  const css=fs.readFileSync('miniprogram/pages/admin/finance-desk/index.wxss','utf8');
  assert.match(css,/\.fin-content\.reimbursement-content\s*\{[^}]*padding-top:\s*10rpx/);
  assert.match(css,/\.reimbursement-toolbar\s*\{[^}]*min-height:\s*34rpx/);

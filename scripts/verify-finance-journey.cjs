@@ -68,6 +68,12 @@ function harness(today='2026-11-17'){const dir=path.resolve('miniprogram/pages/a
  const page={data:{view:'book',title:'项目账本',flowTab:'ledger',journeyEnabled:true,bookScope:'project:9007199254740999',bookName:'张先生乡墅',bookFlowTab:'employee',workbenchBooks:books,financialStages:stages,collectionDeclarations:[],reimbursementRows:[{id:'reim',payable_id:'reim',project_id:'9007199254740999',payer_name:'业务甲',stage:'设计费报销',remaining:140000,eligible_cents:240000,reimbursed_cents:100000,pay_date:'2026-11-17'}],platformRegister:{payables:[],refundable:[],expenseRefundable:[]}},options:{view:'book',bookScope:'project:9007199254740999'},__financeFacts:facts,setData(patch){for(const[k,v]of Object.entries(patch)){let d=this.data;const bits=k.replace(/\[(\d+)\]/g,'.$1').split('.');for(const f of bits.slice(0,-1))d=d[f]||(d[f]={});d[bits.at(-1)]=v}},loadPlatformFinance(){},refresh(){},syncPlatformTasks(){},loadDesignFees(){},paySourceRow(){},openBookEntry(){}};
  attach('platform-actions')(page,api,PF);attach('workbench')(page,api);page.installWorkbenchActions();const readWorkbench=page.loadWorkbench.bind(page);page.loadWorkbench=()=>{};attach('journey')(page,api);page.refreshJourney();return {page,calls,http,api,wx,auth,opened,readWorkbench};}
 const event=(type,extra={})=>({currentTarget:{dataset:{type,...extra}}});
+const qTree=p=>require('./role-page-runtime.cjs').render(path.resolve('miniprogram/pages/admin/finance-desk/journey.wxml'),p.data);
+const qFlat=n=>n.flatMap(x=>[x,...qFlat(x.children||[])]);
+const qText=n=>qFlat(n).map(x=>x.text||'').join('');
+const qClass=(p,c)=>qFlat(qTree(p)).filter(n=>String(n.attrs?.class||'').split(/\s+/).includes(c));
+const qClaim=(id,name,remaining,eligible=120000,paid=60000)=>({id,payer_name:name,remaining,eligible_cents:eligible,reimbursed_cents:paid,recovered_cents:0,stage:'差旅费',pay_date:'2026-12-16'});
+
 
 const candidateExpense = {type:'ENGINEERING_EXPENSE', id:'9223372036854775806', projectId:'9007199254740999',
  payableId:'9223372036854775807', label:'原工程运输', date:'2026-11-17', amountCents:'600000'};
@@ -566,6 +572,41 @@ test('进入收款时已有申报先核实，已收清、换项目或换岗时�
     assert.deepEqual(h.calls,[]);
   }
 });
+
+test('V3 02 业主收款只按已核项目关系把原期次收在同一张卡片',()=>{
+ const {page,auth,http}=harness(),render=require('./role-page-runtime.cjs').render;
+ auth.currentApiPost=()=>({orgType:'store',roleCode:'finance',orgId:'17',permissions:['franchise:fin:register']});
+ http.routeScope='org:17';page.__financeIdentity='org:17';
+ Object.assign(page.data,{view:'flows',flowTab:'receivables',journeyEnabled:true,journeyDeclarations:[],
+   workbenchBooks:[{scope:'company'},{scope:'project:101',customer_id:'42',sale_contract_id:'80',project_id:'101'},
+   {scope:'project:102',customer_id:'42',sale_contract_id:'83',project_id:'102'},
+   {scope:'project:103',customer_id:'42',sale_contract_id:'83',project_id:'103'}]});
+ const stage=(id,contract_id,sequence,extra={})=>({id,contract_id,sequence,customer_id:'42',customer_name:'同名长业主示例',can_collect:true,
+   stageLabel:'原期次'+id,amount_cents:250000,collected_cents:0,...extra});
+ page.data.financialStages=[stage('9007199254740999','80',2,{can_collect:false}),stage('9007199254740998','80',1),
+  stage('25','81',1),stage('31','83',1),stage('32','83',2),stage('35','84',1,{customer_id:null}),
+  stage('45','81',2,{company_id:'99'})];
+ page.refreshJourney();
+ const snapshot=page.data.receivableCards||[];
+ assert.equal(snapshot.length,5);
+ assert.deepEqual(Array.from(snapshot[0].stages,x=>x.id),['9007199254740998','9007199254740999']);
+ assert.equal(snapshot[0].stages[0].remainingText,'2,500.00');
+ assert.equal(snapshot[0].stages[1].canCollect,false);
+ assert.equal(snapshot[0].stages[1].canAllocate,true);
+ assert.equal(snapshot[2].stages[0].canCollect,false);
+ const wxml=path.resolve('miniprogram/pages/admin/finance-desk/journey.wxml');
+ const flat=n=>n.flatMap(x=>[x,...flat(x.children||[])]);
+ let nodes=flat(render(wxml,page.data));
+ assert.deepEqual(nodes.filter(x=>x.attrs?.bindtap==='collectJourneyStage').map(x=>x.attrs['data-id']),
+  ['9007199254740998','25']);
+ assert.ok(nodes.some(x=>x.attrs?.bindtap==='openContractChange'&&x.attrs['data-id']==='80'));
+ page.toggleReceivableGroup({currentTarget:{dataset:{key:snapshot[0].key}}});
+ nodes=flat(render(wxml,page.data));
+ assert.ok(!nodes.some(x=>x.attrs?.bindtap==='collectJourneyStage'&&x.attrs['data-id']==='9007199254740998'));
+ http.routeScope='org:19';page.refreshJourney();
+ assert.equal(page.data.receivableCards.length,0);
+});
+
 test('采购原账精确选中本项目应付，锁定已付不开放登记',()=>{
   const {page}=harness();
   page.options={...page.options,view:'flows',tab:'payables',homePayable:'q',projectId:'9007199254740999'};
@@ -1872,18 +1913,26 @@ test('batch2: 报销按余额分组并准确计数，已结清不再显示待报
   {id:'1',payer_name:'待报销验收人',stage:'差旅费报销',pay_date:'2026-12-16',remaining:120000,eligible_cents:120000,reimbursed_cents:0},
   {id:'4',payer_name:'待核验收人',stage:'差旅费报销',pay_date:'2026-12-16',remaining:0.5,eligible_cents:120000,reimbursed_cents:120000}
  ]});p.refreshJourney();
- const view=require('./role-page-runtime.cjs').render(path.resolve('miniprogram/pages/admin/finance-desk/journey.wxml'),p.data);
- const rows=flat(view).filter(n=>String(n.attrs?.class||'').split(/\s+/).includes('journey-employee'));
- const t=rows.map(n=>words([n]));
- assert.equal(rows.length,4);
- assert.match(t[0],/待报销验收人/);
- assert.match(t[1],/待归还验收人/);
- assert.match(t[2],/已结清验收人/);
- assert.doesNotMatch(t[2],/待报销|待归还/);
- assert.match(t[3],/待核验收人.*原单余额待核实/s);
- assert.ok(!flat([rows[3]]).some(n=>['reimburseEmployee','recoverEmployee'].includes(n.attrs?.bindtap)));
- assert.ok(flat([rows[0]]).some(n=>n.attrs?.bindtap==='reimburseEmployee'&&n.attrs?.['data-id']==='1'));
- assert.ok(flat([rows[1]]).some(n=>n.attrs?.bindtap==='recoverEmployee'&&n.attrs?.['data-id']==='2'));
+ const file=path.resolve('miniprogram/pages/admin/finance-desk/journey.wxml'),render=require('./role-page-runtime.cjs').render;
+ const cards=()=>flat(render(file,p.data)).filter(n=>String(n.attrs?.class||'').split(/\s+/).includes('journey-employee'));
+ assert.deepEqual(Array.from(p.data.journeyReimbursements.map(row=>row.id)),['1','2','3','4']);
+ for(const [state,person,action,id] of [
+  ['待报销','待报销验收人','reimburseEmployee','1'],
+  ['待归还','待归还验收人','recoverEmployee','2'],
+  ['已结清','已结清验收人',null,'3'],
+  ['待核实','待核验收人',null,'4']
+ ]){
+  p.changeReimbursementTab(event('',{state}));
+  const rows=cards();
+  assert.equal(rows.length,1);
+  const text=words(rows);
+  assert.ok(text.includes(person));
+  const writes=flat(rows).filter(n=>['reimburseEmployee','recoverEmployee'].includes(n.attrs?.bindtap));
+  assert.deepEqual(writes.map(n=>[n.attrs.bindtap,n.attrs['data-id']]),action?[[action,id]]:[]);
+  if(state==='已结清')assert.doesNotMatch(text,/待报销|待归还/);
+  if(state==='待核实')assert.match(text,/待核验收人.*原单余额待核实/s);
+ }
+ const view=render(file,p.data);
  const toolbar=flat(view).find(n=>String(n.attrs?.class||'').split(/\s+/).includes('reimbursement-toolbar'));
  assert.match(words([toolbar]),/待报销\s*1.*待归还\s*1.*已结清\s*1.*待核实\s*1/s);
 });
@@ -1971,6 +2020,41 @@ test('退料未结的原应付从旧提醒打开不得进付款或误开已付�
  const controls=flatten(rendered);
  assert.match(controls.map(node=>node.text||'').join(''),/退料待核实/);
  assert(!controls.some(node=>node.attrs?.bindtap==='payJourneyRow'));
+});
+
+test('approved #05 distinct lanes keep their original order IDs, actions and displayed amounts',()=>{
+ const {page:p}=harness(),ordinary='90071992547409931',cancelled='90071992547409932',returning='90071992547409933',employee='90071992547409934',review='90071992547409935';
+ const history={id:'advance',payableId:'source',status:'已核实',fundingType:'EMPLOYEE',amountCents:120000,payDate:'2026-12-16'};
+ p.__financeFacts={receipts:[],refunds:[],payments:[history,{id:'paid',payableId:employee,status:'已核实',fundingType:'COMPANY',amountCents:60000,payDate:'2026-12-16'}],
+  payables:[
+   {id:ordinary,name:'正常材料',stage:'engineering',status:'进行中',totalCents:3600000},
+   {id:employee,name:'员工差旅原单',sourceType:'reimbursement',sourceRef:'advance',status:'进行中',totalCents:120000},
+   {id:cancelled,name:'已取消材料',stage:'engineering',status:'待核实',totalCents:3600000,materialReviewId:review},
+   {id:returning,name:'退料原单',stage:'engineering',status:'进行中',totalCents:2500,materialReturnHold:true}
+  ]};
+ p.setData({view:'flows',flowTab:'payables',platformFinance:{status:'ready'},workbenchReady:true,reimbursementRows:[qClaim(employee,'员工',60000)]});p.refreshJourney();
+ const lanes=qClass(p,'payable-lane');
+ assert.equal(lanes.length,3);
+ assert.match(qText([lanes[0]]),/材料待核实.*已取消材料.*退料原单/s);
+ assert.match(qText([lanes[1]]),/员工报销.*员工差旅原单.*待报销.*600\.00/s);
+ assert.match(qText([lanes[2]]),/待付款.*正常材料.*36,000\.00/s);
+ const c=(nodes,handlers)=>qFlat(nodes).filter(n=>handlers.includes(n.attrs?.bindtap)).map(n=>[n.attrs.bindtap,n.attrs['data-id'],n.attrs['data-material-review']||'']);
+ assert.deepEqual(c([lanes[0]],['payJourneyRow','recordCancelledMaterialPayment','openPayableAdjustment']),[
+  ['openPayableAdjustment',cancelled,review],['recordCancelledMaterialPayment',cancelled,''],['openPayableAdjustment',returning,'']]);
+ assert.deepEqual(c(lanes.slice(1),['payJourneyRow']).map(x=>x[1]),[employee,ordinary]);
+ assert.equal(p.data.journeyPayableCount,4);assert.equal(p.data.journeyPayables[2].remainingCents,0);
+ p.setData({reimbursementRows:[qClaim(employee,'员工',120000,120000,null)]});p.refreshJourney();
+ const unknown=qClass(p,'payable-lane')[1];
+ assert.match(qText([unknown]),/金额待核实.*余额待核实.*合计 待核实/s);
+ assert(!qFlat([unknown]).some(n=>n.attrs?.bindtap==='payJourneyRow'));
+ assert.equal(p.data.journeyPayables.find(row=>row.id===employee).remainingCents,120000,'only the presentation is gated');
+ let definition;
+ vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),
+  {Page:page=>definition=page,require:()=>({})});
+ const pageFile=path.resolve('miniprogram/pages/admin/finance-desk/index.wxml');
+ const wholePage=require('./role-page-runtime.cjs').render(pageFile,{...p.data,ready:true,platformApiMode:true,registerType:'',wbForm:null,designReceiptForm:null});
+ assert.equal(qFlat(wholePage).filter(n=>n.attrs?.class==='payable-lane').length,3);
+ definition.clearFinanceSnapshot.call(p);assert.equal(qClass(p,'payable-lane').length,0);
 });
 
 test('已填普通付款同时发生新退料，查同一原应付的新状态后不发付款请求',async()=>{
@@ -2119,4 +2203,33 @@ test('员工归还回执在跨岗位时不写结果也不清理另一个原单',
   assert.equal(reads,1,'新岗位不得查询前一个岗位的待确认原单');
   assert.equal(reopened.refreshed.length,0);
   assert.equal(first.storage.size,1,'旧回执不可清理其他岗位的待确认记录');
+});
+
+test('approved #06 tabs use the authorized snapshot: remaining highlighted, no due balance after settlement, recovery by original ID',()=>{
+ const {page:p}=harness(),origin='90071992547409933';
+ p.setData({view:'reimbursements',workbenchReady:true,reimbursementRows:[
+  qClaim('31','部分报销人',60000),qClaim(origin,'需要退回人',-30000,30000),qClaim('33','已经结清人',0,120000,120000)
+ ]});p.refreshJourney();
+ const cards=()=>qClass(p,'journey-employee'), tap=state=>p.changeReimbursementTab(event('',{state}));
+ assert.equal(cards().length,1);assert.match(qText(cards()),/部分报销人.*待报销.*600\.00/s);
+ tap('待归还');assert.equal(cards().length,1);assert.match(qText(cards()),/需要退回人.*待归还.*300\.00/s);
+ assert(qFlat(cards()).some(n=>n.attrs?.bindtap==='recoverEmployee'&&n.attrs?.['data-id']===origin));
+ tap('已结清');assert.equal(cards().length,1);assert.match(qText(cards()),/已经结清人.*已结清/s);assert.doesNotMatch(qText(cards()),/待报销|待归还/);
+ assert(!qFlat(cards()).some(n=>['reimburseEmployee','recoverEmployee'].includes(n.attrs?.bindtap)));
+ tap('待报销');assert.match(qText(cards()),/部分报销人/);
+});
+
+test('approved #06 missing amounts display as pending and refresh or error never invents an empty result',()=>{
+ const {page:p}=harness(),tap=state=>p.changeReimbursementTab(event('',{state})),words=()=>qText(qTree(p));
+ p.setData({view:'reimbursements',workbenchReady:false,bookEmployeeFactsLoading:true,reimbursementRows:[]});p.refreshJourney();
+ assert.match(words(),/正在读取报销事项/);assert.doesNotMatch(words(),/暂无/);
+ p.setData({workbenchReady:true,bookEmployeeFactsLoading:false,reimbursementRows:[
+   qClaim('31','可查原单',60000),qClaim('32','缺项原单',0,null,undefined)
+ ]});p.refreshJourney();
+ tap('待核实');const card=qClass(p,'journey-employee');assert.match(qText(card),/缺项原单.*待核实/s);
+ assert.doesNotMatch(qText(card),/已结清|¥0\.00/);assert(!qFlat(card).some(n=>['reimburseEmployee','recoverEmployee'].includes(n.attrs?.bindtap)));
+ tap('待归还');p.setData({bookEmployeeFactsLoading:true});assert.match(words(),/更新中/);assert.doesNotMatch(words(),/暂无待归还/);
+ tap('待报销');assert.match(words(),/可查原单/);
+ p.setData({bookEmployeeFactsLoading:false,workbenchError:'网络不可用'});assert.match(words(),/点此重试/);assert.match(words(),/可查原单/);
+ tap('已结清');assert.doesNotMatch(words(),/暂无已结清/);
 });

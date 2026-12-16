@@ -19,6 +19,7 @@ module.exports = function (page, api) {
       if (!alive() || this.__disposed) return;
       const rows = reimbursements.map(r => ({ ...r, pay_date:financeDay(r.pay_date), id: r.payable_id, remaining: Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0),
         absoluteAmount:yuan(Math.abs(Number(r.eligible_cents)-Number(r.reimbursed_cents)+Number(r.recovered_cents||0))),amount: yuan(Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0)), paidText: yuan(r.reimbursed_cents) }));
+      this.__rawReceivableStages=stages;
       this.setData({ allocationReceipts:this.data.wbForm?.type==='allocation'?(this.data.allocationReceipts||[]):[],financialStages: stages.map(r=>({...r,stageLabel:r.label||require("./finance-journey-view").stageName(r.stage),label: (r.customer_name||"合同收款")+" · "+(r.label||require("./finance-journey-view").stageName(r.stage))+" · 待收 ¥"+BookView.money(Math.max(0,Number(r.amount_cents)-Number(r.collected_cents)))})),workbenchBooks: books, reimbursementRows: rows, workbenchReady:true, bookEmployeeFactsLoading:false, ...BookView.employees(this.data.bookResult,rows), workbenchStaff: staff, collectionDeclarations: declarations.map(r=>({...r,amount:yuan(r.amount_cents)})),
         'deskHome.focus': rows.filter(r => r.remaining !== 0).map(r => ({ id: r.id, name: r.payer_name + ' · '+r.stage,
           amount: '¥' + BookView.money(r.remaining), status: r.remaining < 0 ? '员工应归还公司' : Number(r.reimbursed_cents) > 0 ? '部分报销' : '待报销', url: '/pages/admin/finance-desk/index?view=reimbursements' })) });
@@ -108,15 +109,16 @@ module.exports = function (page, api) {
     }
   };
   page.loadFinanceProjects = async function (round) {
-    const alive=this.financeReadGuard?this.financeReadGuard('finance-projects'):http.requestGuard('finance-projects');this.setData({financeProjectLoading:true,financeProjectError:''});
+    const alive=this.financeReadGuard?this.financeReadGuard('finance-projects'):http.requestGuard('finance-projects');this.setData({financeProjectLoading:true,financeProjectError:'',canCreatePreBook:!!this.canCreatePreBookEntry?.()});
     try{const books=await (round?.books?.()||http.get(base+'/books'));if(!alive()||this.__disposed)return;
       this.__financeProjectBooks=books;
       this.filterFinanceBooks({financeProjectLoading:false,financeProjectReady:true});
     }catch(e){if(alive()&&!this.__disposed){const patch={financeProjectLoading:false,financeProjectError:e.message||'账本加载失败'};if(this.financeReadError)this.financeReadError(e,patch);else this.setData(patch);}}
   };
   page.filterFinanceBooks=function(patch={}){
-    const rows=BookView.books(this.__financeProjectBooks,patch.keyword??this.data.keyword,patch.bookListTab??this.data.bookListTab);
-    this.setData({...patch,financeProjects:rows,financeProjectTotal:rows.length,financeListedCount:rows.filter(row=>row.scope!=='company').length});
+    const keyword=String(patch.keyword??this.data.keyword??'');
+    const rows=BookView.books(this.__financeProjectBooks,keyword,patch.bookListTab??this.data.bookListTab);
+    this.setData({...patch,bookSearchActive:!!keyword.trim(),financeProjects:rows,financeProjectTotal:rows.length,financeListedCount:rows.filter(row=>row.scope!=='company').length});
   };
   page.changeBookListTab=function(e){this.filterFinanceBooks({bookListTab:e.currentTarget.dataset.tab});};
   page.loadBookLedger = async function (request,round) {
@@ -297,6 +299,7 @@ module.exports = function (page, api) {
   };
   page.linkFinanceBook=function(){return require('./book-source').open(this,http,api,true);};
   page.createFinanceBook = function () {
+    if(this.canCreatePreBookEntry?.()===false)return this.setData({canCreatePreBook:false});
     return require('./book-source').open(this,http,api,false);
   };
   page.searchBookSources=function(){return require('./book-source').load(this,http);};

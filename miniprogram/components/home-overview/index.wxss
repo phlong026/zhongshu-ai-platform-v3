@@ -21,15 +21,15 @@
 .engineering-alerts .alert-copy>.alert-label{white-space:normal}
 
 /* 门店财务。月度收支与当前未结分别展示，金额可换行，整格可点。 */
-.finance .summary-card{padding:10rpx 24rpx 0;margin-bottom:18rpx}
-.finance .overview-heading{flex-wrap:wrap;gap:0 16rpx;min-height:76rpx;margin-bottom:0}
+.finance .summary-card{padding:8rpx 26rpx 4rpx;margin-bottom:16rpx}
+.finance .overview-heading{flex-wrap:wrap;gap:0 12rpx;min-height:76rpx;padding:0;margin-bottom:0}
 .finance .overview-month,.finance .finance-toggle{display:flex;align-items:center;min-height:76rpx}
 .finance .overview-month{margin-right:auto}
 .finance .month{padding:0 12rpx;font-size:24rpx;color:#655f58}
 .finance .heading-title{font-size:33rpx}
-.finance .metric{padding:8rpx 4rpx 18rpx;align-items:center;justify-content:center}
-.finance .metric-label{color:#655f58;font-size:25rpx;white-space:normal;text-align:center}
-.finance .metric-number{max-width:100%;justify-content:center;flex-wrap:wrap;gap:0 6rpx;margin-top:6rpx}
+.finance .metric{padding:6rpx 6rpx 12rpx;align-items:center;justify-content:flex-start}
+.finance .metric-label{color:#655f58;font-size:25rpx;white-space:normal;text-align:center;justify-content:center;gap:6rpx}
+.finance .metric-number{max-width:100%;justify-content:center;flex-wrap:wrap;gap:0 6rpx;margin-top:4rpx}
 .finance .metric-value{font-size:48rpx;max-width:100%;white-space:normal;overflow-wrap:anywhere;color:#191713}
 .finance .metric-value.compact{font-size:35rpx}
 .finance .metric-unit{font-size:29rpx;font-weight:500;color:#191713}
@@ -42,14 +42,14 @@
 .finance-toggle .zs-disclosure-arrow{border-color:#8b522b}
 .finance-reminder .metric-number{border-radius:14rpx;background:#faf3e9;padding:0 18rpx;box-sizing:border-box}
 .finance .finance-reminder .metric-value,.finance .finance-reminder .metric-unit{color:#8b522b}
-.finance-due{border-top:1rpx solid #eae6e0;padding:14rpx 0;text-align:center;font-size:23rpx;color:#655f58}
+.finance-due{border-top:1rpx solid #eae6e0;padding:12rpx 0;text-align:center;font-size:23rpx;color:#655f58}
 .due-cell{overflow-wrap:anywhere}
 .due-cell+.due-cell{border-left:1rpx solid #eae6e0}
 .due-amount{display:block;margin-top:6rpx;font-size:27rpx;color:#191713;font-weight:500}
 .finance-pending,.extra-detail,.finance-hint{border-top:1rpx solid #eae6e0}
-.finance .finance-row{gap:10rpx;min-height:80rpx;color:#655f58;font-size:25rpx;white-space:nowrap}
-.finance-pending .finance-row:first-child{margin-right:25rpx}
-.finance-pending .finance-row:last-child{margin-left:25rpx}
+.finance .finance-row{gap:8rpx;min-width:0;min-height:80rpx;color:#655f58;font-size:25rpx;white-space:nowrap}
+.finance-pending .finance-row:first-child{padding-right:12rpx}
+.finance-pending .finance-row:last-child{padding-left:12rpx}
 .finance-detail-value{margin-left:auto;min-width:0;text-align:right;white-space:normal;overflow-wrap:anywhere;color:#191713;font-weight:500}
 .finance .material-review.review-zero{min-height:72rpx}
 .material-review .finance-detail-value{font-size:24rpx}

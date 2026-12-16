@@ -20,3 +20,14 @@
 .score-row .payroll-picker{width:128rpx;margin:0;padding:10rpx;text-align:center;min-height:66rpx}
 .score-row .accounting-link{flex:none;margin:0}
 .review-mark{padding:16rpx 18rpx;margin:18rpx 0;background:#fcf5eb;border-radius:12rpx;color:#854318;font-size:26rpx;overflow-wrap:anywhere}
+
+.payroll-basis-title,.payroll-basis-note { display:block; }
+.payroll-basis-title { font-weight:650; font-size:27rpx; }
+.payroll-basis-note { color:#665f58; }
+.payroll-history-button .payroll-record-top { flex-wrap:nowrap; align-items:flex-start; }
+.payroll-record-top > text { flex:1; min-width:0; }
+.payroll-calculated-amount { flex:none; max-width:56%; text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.payroll-calculated-amount > text { display:block; }
+.payroll-calculated-amount .accounting-muted { margin:0; line-height:1.4; }
+.payroll-record-basis { margin-top:6rpx; overflow-wrap:anywhere; }
+.payroll-settlement > .accounting-title { color:#785338; }

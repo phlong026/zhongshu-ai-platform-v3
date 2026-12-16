@@ -5,12 +5,14 @@
   <view wx:else class="accounting-body">
     <view class="payroll-toolbar"><view class="payroll-families"><button wx:for="{{families}}" wx:key="key" class="payroll-tab {{index===familyIndex?'selected':''}}" data-index="{{index}}" bindtap="changeFamily" disabled="{{busy||uncertain||loading}}">{{item.label}}</button></view><picker mode="date" fields="month" value="{{month}}" bindchange="changeMonth" disabled="{{busy||uncertain||loading}}"><view class="payroll-month zs-select-trigger zs-select-compact">{{month}}</view></picker></view>
     <view wx:if="{{headquarters}}" class="payroll-notice"><text>总部只读 · {{companyName}}</text><text class="accounting-muted">查看该公司的各岗位薪酬核算及规则版本</text></view>
-    <view wx:if="{{context.schemes.length}}" class="payroll-notice">月奖按评分计算，项目提成另结。复核后登记实付。</view>
-    <view wx:else class="payroll-notice">人工核算，不自动生成工资，不代表真实发款。</view>
+    <view class="payroll-notice payroll-basis">
+      <text class="payroll-basis-title">{{headquarters?'查看核算记录':context.schemes.length?'月奖按评分核算，项目提成另结':'人工核算 · 不自动生成工资'}}</text>
+      <text class="payroll-basis-note">核算不代表真实发款。{{headquarters?'实际发放以付款原单为准。':context.schemes.length?'复核后由财务另行登记实付。':'由财务核对后另行登记实付。'}}</text>
+    </view>
     <view wx:if="{{error}}" class="accounting-error"><text>{{error}}</text><button wx:if="{{uncertain}}" class="accounting-link" bindtap="retry" loading="{{busy}}" disabled="{{busy}}">用原请求重试</button><button wx:elif="{{!busy}}" class="accounting-link" bindtap="load">载入最新</button></view>
     <block wx:if="{{detail}}">
       <view class="accounting-heading"><button class="accounting-link" bindtap="closeDetail">‹ 返回核算记录</button><button wx:if="{{context.canWrite}}" class="accounting-link" bindtap="correct">更正核算</button></view>
-      <view class="accounting-card"><view class="accounting-history-top"><text>{{detail.userName}} · V{{detail.version}}</text><text class="accounting-muted">{{detail.month}}</text></view><text class="accounting-caption">{{detail.assessment?'本月应付':'核算合计'}}</text><view class="accounting-profit">¥ {{detail.totalText}}</view><view class="accounting-metrics"><view><text>底薪</text><text>¥ {{detail.baseText}}</text></view><view wx:if="{{detail.assessment}}"><text>月奖</text><text>¥ {{detail.assessment.award}}</text></view><view wx:else><text>提成</text><text>¥ {{detail.commissionText}}</text></view><view><text>其他调整</text><text>¥ {{detail.adjustmentText}}</text></view></view><text class="accounting-record-note">{{detail.note}}</text><text class="accounting-muted">{{detail.ruleLabel}} · {{detail.date}}</text></view>
+      <view class="accounting-card payroll-calculation"><view class="accounting-history-top"><text>{{detail.userName}} · V{{detail.version}}</text><text class="accounting-muted">{{detail.month}}</text></view><text class="accounting-caption">{{detail.assessment?'本月应付':'核算合计'}}</text><view class="accounting-profit">¥ {{detail.totalText}}</view><view class="accounting-metrics"><view><text>底薪</text><text>¥ {{detail.baseText}}</text></view><view wx:if="{{detail.assessment}}"><text>月奖</text><text>¥ {{detail.assessment.award}}</text></view><view wx:else><text>提成</text><text>¥ {{detail.commissionText}}</text></view><view><text>其他调整</text><text>¥ {{detail.adjustmentText}}</text></view></view><text class="accounting-record-note">{{detail.note}}</text><text class="accounting-muted">{{detail.ruleLabel}} · {{detail.date}}</text></view>
       <view wx:if="{{detail.assessment}}" class="accounting-card">
         <view class="accounting-history-top"><text>{{detail.assessment.scheme.name}} · {{detail.assessment.score}} 分</text><text>月奖 ¥{{detail.assessment.award}}</text></view>
         <view class="score-row" wx:for="{{detail.assessment.metrics}}" wx:key="label"><text>{{item.label}} · {{item.weight}}%</text><text>{{item.score}}</text></view>
@@ -21,7 +23,7 @@
           <view class="payroll-money-fields"><button class="accounting-secondary" data-action="return" bindtap="reviewSalary" disabled="{{busy}}">退回更正</button><button class="accounting-primary" data-action="approve" bindtap="reviewSalary" disabled="{{busy}}">复核通过</button></view>
         </block>
       </view>
-      <view class="accounting-card"><text class="accounting-title">本月发放核对</text>
+      <view class="accounting-card payroll-settlement"><text class="accounting-title">本月发放核对</text>
         <block wx:if="{{settlement}}"><view class="accounting-metrics"><view><text>{{detail.assessment?'本月应付':'当前应发'}}</text><text>¥ {{settlement.dueText}}</text></view><view><text>实际已发</text><text>¥ {{settlement.paidText}}</text></view><view><text>未发</text><text>¥ {{settlement.unpaidText}}</text></view></view>
           <text class="accounting-muted">已核实公司付款 {{settlement.paymentCount}} 笔，合计 ¥{{settlement.grossText}}，支出退回 ¥{{settlement.refundedText}}。</text>
           <button wx:if="{{context.canWrite&&settlement.latestPaymentId}}" class="accounting-link" bindtap="openPaymentSource">查看最近一笔付款原单</button>
@@ -73,7 +75,18 @@
       </view>
       <block wx:else>
         <view class="payroll-list-heading"><view class="payroll-families"><button class="payroll-tab {{kind==='records'?'selected':''}}" data-kind="records" bindtap="changeKind" disabled="{{busy||uncertain||loading}}">核算记录</button><button class="payroll-tab {{kind==='rules'?'selected':''}}" data-kind="rules" bindtap="changeKind" disabled="{{busy||uncertain||loading}}">规则版本</button></view><button wx:if="{{context.canWrite&&kind==='records'}}" class="accounting-link" bindtap="newRecord" disabled="{{busy||uncertain||loading}}">登记核算</button></view>
-        <block wx:if="{{kind==='records'}}"><button wx:for="{{rows}}" wx:key="id" class="accounting-card payroll-history-button" data-id="{{item.id}}" bindtap="openRecord"><view class="accounting-history-top"><text>{{item.userName}} · V{{item.version}}</text><text>¥ {{item.totalText}}</text></view><view wx:if="{{item.assessment}}" class="accounting-history-top"><text class="accounting-muted">{{item.assessment.scheme.name}} · 月奖 ¥{{item.assessment.award}}</text><text>{{item.reviewLabel}}</text></view><text wx:else class="accounting-muted">底薪 ¥{{item.baseText}} · 提成 ¥{{item.commissionText}}</text><text class="accounting-muted">{{item.ruleLabel}} · {{item.date}}</text><text class="accounting-record-note">{{item.note}}</text></button></block>
+        <block wx:if="{{kind==='records'}}">
+          <button wx:for="{{rows}}" wx:key="id" class="accounting-card payroll-history-button" data-id="{{item.id}}" bindtap="openRecord">
+            <view class="accounting-history-top payroll-record-top">
+              <text>{{item.userName}} · V{{item.version}}</text>
+              <view class="payroll-calculated-amount"><text class="accounting-muted">核算金额</text><text>¥ {{item.totalText}}</text></view>
+            </view>
+            <text class="accounting-muted payroll-record-basis">{{families[familyIndex].label}} · {{item.ruleLabel}}<text wx:if="{{item.date}}"> · {{item.date}}</text></text>
+            <view wx:if="{{item.assessment}}" class="accounting-history-top"><text class="accounting-muted">{{item.assessment.scheme.name}} · 月奖 ¥{{item.assessment.award}}</text><text>{{item.reviewLabel}}</text></view>
+            <text wx:else class="accounting-muted">底薪 ¥{{item.baseText}} · 提成 ¥{{item.commissionText}}</text>
+            <text wx:if="{{item.note}}" class="accounting-record-note">{{item.note}}</text>
+          </button>
+        </block>
         <block wx:else><view wx:for="{{rows}}" wx:key="id" class="accounting-card"><view class="accounting-history-top"><text>规则 V{{item.version}}</text><text class="accounting-muted">{{item.effectiveMonth}} 起生效</text></view><template is="ruleText" data="{{rule:item}}"/></view></block>
         <text wx:if="{{!rows.length&&!listBusy&&!listError}}" class="accounting-empty">{{kind==='records'?'本月暂无核算记录':'尚未登记规则版本'}}</text><text wx:if="{{listError}}" class="accounting-error">{{listError}}</text><button wx:if="{{hasMore}}" class="accounting-link accounting-more" bindtap="more" disabled="{{listBusy||loading}}" loading="{{listBusy}}">{{listError?'重试读取':'加载更多'}}</button>
       </block>

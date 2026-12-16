@@ -1,0 +1,27 @@
+<template name="reimbursementQueue">
+ <view class="reimbursement-toolbar reimbursement-picker">
+  <view class="reimbursement-picker-heading"><text class="journey-title">员工报销</text><text wx:if="{{reimbursementPanel}}" class="journey-muted reimbursement-total">共 {{reimbursementPanel.visible.length}} 笔</text></view>
+  <view wx:if="{{reimbursementPanel}}" class="reimbursement-tabs">
+   <button wx:for="{{reimbursementPanel.tabs}}" wx:key="state" class="reimbursement-tab {{item.state===reimbursementPanel.active?'selected':''}}" data-state="{{item.state}}" bindtap="changeReimbursementTab" aria-label="{{item.state}} {{item.count}} 笔">{{item.state}} {{item.count}}</button>
+  </view>
+  <text wx:if="{{bookEmployeeFactsLoading||!workbenchReady&&!workbenchError}}" class="journey-muted reimbursement-status" aria-live="polite">{{reimbursementPanel?'更新中…':'正在读取报销事项…'}}</text>
+ </view>
+ <text wx:if="{{workbenchError}}" class="journey-error" bindtap="loadWorkbench">{{workbenchError}} · 点此重试</text>
+ <block wx:for="{{reimbursementPanel.visible}}" wx:for-item="entry" wx:key="id">
+  <template is="reimbursementQueueRow" data="{{item:journeyReimbursements[entry.index],entry,journeyEnabled}}"/>
+ </block>
+ <view wx:if="{{reimbursementPanel&&!reimbursementPanel.visible.length&&!workbenchError&&!bookEmployeeFactsLoading&&workbenchReady}}" class="fin-card book-empty">{{reimbursementPanel.total?'暂无'+reimbursementPanel.active+'记录':'暂无员工报销事项'}}</view>
+</template>
+<template name="reimbursementQueueRow">
+ <view wx:if="{{item.id===entry.id}}" class="fin-card journey-employee">
+  <view class="fin-heading"><text class="journey-title">{{item.payer_name}}</text><text class="journey-state">{{entry.status}}</text></view>
+  <text class="journey-muted">{{item.projectName}}</text><text class="journey-note">{{item.stage}} · {{item.pay_date}}</text>
+  <view wx:if="{{entry.status==='待报销'||entry.status==='待归还'}}" class="journey-employee-amount"><text>{{entry.status}}</text><text>¥{{item.remainingText}}</text></view>
+  <text wx:elif="{{entry.status==='待核实'}}" class="journey-muted">原单余额待核实</text>
+  <view class="journey-pair"><text>已垫付 {{entry.eligibleMoney}}</text><text>已报销 {{entry.reimbursedMoney}}</text></view>
+  <text wx:if="{{item.recovered_cents>0}}" class="journey-muted">净归还 ¥{{item.recoveredText}}</text>
+  <button wx:if="{{entry.status==='待报销'}}" class="fin-primary" data-id="{{item.id}}" bindtap="reimburseEmployee">办理报销</button>
+  <button wx:if="{{entry.status==='待归还'}}" class="fin-outline" data-id="{{item.id}}" bindtap="recoverEmployee">登记员工归还</button>
+  <button wx:if="{{journeyEnabled}}" class="fin-text" data-id="{{item.id}}" bindtap="openEmployeeAdvance">垫付明细</button>
+ </view>
+</template>

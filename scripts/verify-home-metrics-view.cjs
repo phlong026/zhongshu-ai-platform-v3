@@ -871,3 +871,42 @@ test('batch2: 财务首页仅门店显示动态一行招呼，紧凑同时保留
  assert.match(css,/\.store-finance\s+\.wb-content\.wb-content\s*\{[^}]*padding-top:\s*12rpx/);
  assert.match(css,/\.store-finance\s+\.wb-content\s+\.fin-home-intro\.wb-greeting\s*\{[^}]*min-height:\s*52rpx/);
 });
+
+test('04 门店：招呼与刷新状态同一行，长姓名原值和重试保留；四入口、在办与退款继续可达',()=>{
+ const {render}=require('./role-page-runtime.cjs');
+ const PF=require('../miniprogram/utils/platform-finance');
+ const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
+ const css=fs.readFileSync('miniprogram/pages/admin/finance-desk/index.wxss','utf8');
+ const cls=(n,name)=>String(n.attrs?.class||'').split(/\s+/).includes(name);
+ const name='萧'.repeat(60), month='2026-12', file='miniprogram/pages/admin/finance-desk/index.wxml';
+ const draw=(state,hq=false,person=name)=>flat(render(file,{view:'desk',ready:true,workbenchReady:true,bookEmployeeFactsLoading:false,workbenchError:'',financeRefreshing:state==='loading',
+   platformFinance:{status:state,message:state==='error'?'网络暂时不可用':'',refundCorrections:[{id:'117',label:'上次退回',amount:'10.00'}]},
+   platformTodos:{status:'ready'},deskHome:{hq,name:person,period:month,cashPendingCount:2,shortcuts:PF.shortcuts(hq),
+    metrics:[],tasks:[{id:'1',title:'测试待核实'}],focus:[],focusUrl:'/pages/admin/finance-desk/index?view=progress'}}));
+ for(const state of ['ready','loading','error']){
+  const nodes=draw(state), header=nodes.find(n=>cls(n,'fin-home-hero'));
+  assert.ok(header);
+  assert.ok(cls(header.parent,'wb-content'));
+  const row=flat(header.children), greeting=row.find(n=>cls(n,'fin-home-greeting'));
+  assert.equal(viewText([greeting]),'你好，'+name);
+  const refresh=row.find(n=>cls(n,'fin-refresh-slot')), status=flat(refresh.children).find(n=>cls(n,'fin-refresh-status'));
+  if(state==='ready')assert.equal(status,undefined);
+  if(state==='loading')assert.match(viewText([status]),/更新中/);
+  if(state==='error')assert.equal(status.attrs.bindtap,'retryPlatformFinance');
+  assert.equal(nodes.find(n=>n.tag==='home-overview'&&n.attrs.role==='finance').attrs['bind:monthchange'],'financeMonth');
+  assert.equal(nodes.find(n=>n.attrs?.id==='today-todos').attrs['bind:activate'],'openFinanceTask');
+  const shortcuts=nodes.filter(n=>cls(n,'fin-shortcut'));
+  assert.deepEqual(shortcuts.map(n=>viewText([n]).trim()),['收款登记','付款登记','报销办理','薪酬核算']);
+  assert.deepEqual(shortcuts.map(n=>[n.attrs['data-url'],n.attrs['data-type']]),PF.shortcuts(false).map(s=>[s.url,s.type]));
+  assert.ok(shortcuts.every(n=>n.attrs.bindtap==='openFinanceShortcut'));
+  assert.ok(nodes.some(n=>n.attrs?.bindtap==='resumeRefundCorrection'));
+  assert.ok(nodes.some(n=>n.attrs?.['data-url']?.endsWith('view=progress')&&n.attrs.bindtap==='go'));
+ }
+ assert.ok(draw('ready',false,'').some(n=>cls(n,'fin-home-greeting')&&viewText([n])==='你好，财务同事'));
+ const hq=draw('ready',true,'总部验收');
+ assert.ok(hq.some(n=>n.tag==='month-select'&&n.attrs.id==='finance-month'));
+ assert.ok(hq.some(n=>cls(n,'fin-home-greeting')&&viewText([n])==='总部验收'));
+ assert.deepEqual(hq.filter(n=>cls(n,'fin-shortcut')).map(n=>viewText([n]).trim()),['确认到账','登记退款','收支流水']);
+ assert.match(css,/\.store-finance\s+\.fin-home-hero\s*\{[^}]*display:flex/);
+ assert.match(css,/\.store-finance\s+\.wb-content\s+\.fin-home-intro\s+\.fin-home-greeting\s*\{[^}]*text-overflow:ellipsis/);
+});

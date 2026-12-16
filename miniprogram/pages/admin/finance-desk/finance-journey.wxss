@@ -4,8 +4,29 @@
 
 .book-balance-heading{display:flex;align-items:center;justify-content:space-between}.book-balance-heading>.fin-text{padding:0 8rpx;font-size:24rpx;min-height:48rpx}.journey .book-transaction-meta{font-size:25rpx;line-height:36rpx}
 
+/* 05: distinguish payment, expense claims, and material review. */
+.payable-lane { margin:16rpx 0 24rpx; }
+.payable-lane-heading { display:flex;justify-content:space-between;align-items:center;gap:12rpx; }
+.payable-lane-heading { margin:0 4rpx 3rpx; }
+.payable-lane-note { display:block;margin:0 4rpx 12rpx; }
+
 /* Native inputs center their text within the fixed height; picker views retain their padding. */
 .journey input.journey-input{display:block;padding:0 20rpx;height:84rpx;line-height:84rpx}
 .journey input.journey-amount-input{height:94rpx;line-height:94rpx}
 .journey-row.journey-amount-end{justify-content:flex-end}
 .journey-row .journey-source-reference{min-width:0;max-width:70%;text-align:right;overflow-wrap:anywhere;word-break:break-all}
+
+.journey .fin-reconcile-net{padding:14rpx 10rpx;border-bottom:0;border-radius:10rpx;background:#f7f0e6;color:var(--zs-brand);font-weight:650}
+.journey button.fin-reconcile-export{width:100%;gap:12rpx;margin-top:16rpx;font-weight:600}
+.fin-reconcile-export-icon{box-sizing:border-box;position:relative;width:30rpx;height:29rpx;flex:none;border-bottom:2rpx solid currentColor;border-radius:0 0 5rpx 5rpx}
+.fin-reconcile-export-icon::before,.fin-reconcile-export-icon::after{content:'';position:absolute;box-sizing:border-box}
+.fin-reconcile-export-icon::before{top:1rpx;left:14rpx;width:2rpx;height:17rpx;background:currentColor}
+.fin-reconcile-export-icon::after{top:8rpx;left:9rpx;width:12rpx;height:12rpx;border-right:2rpx solid currentColor;border-bottom:2rpx solid currentColor;transform:rotate(45deg)}
+
+/* 06: filter existing reimbursement rows in place without another request. */
+.reimbursement-picker-heading { display:flex;justify-content:space-between;align-items:center;gap:12rpx; }
+.reimbursement-toolbar.reimbursement-picker { display:block;margin-bottom:16rpx; }
+.reimbursement-tabs { display:flex;gap:12rpx;margin:14rpx 0 4rpx; }
+.reimbursement-tab { flex:1;min-width:0;min-height:66rpx;display:flex;align-items:center;justify-content:center;margin:0;padding:0 4rpx;border-radius:36rpx;border:1rpx solid #e6dcd0;background:#faf8f4;color:#56493e;font-size:24rpx;line-height:1.2; }
+.reimbursement-tab.selected { background:#89512a;border-color:#89512a;color:#fff;font-weight:600; }
+.reimbursement-tab::after { border:0; }
