@@ -713,6 +713,7 @@ if (shown.status === 'uncertain') { wx.showModal({ title: '结果确认中', con
 this.go('result', '&task=' + encodeURIComponent(id));
 },
 onTaskTouchStart(e) {
+this.__taskTouch=null;
 const id=String(e.currentTarget.dataset.id||'');
 const point=e.touches&&e.touches[0];
 if(!id||!point||!(this.data.tasks||[]).some(row=>row.id===id&&row.canDismiss))return;
@@ -723,16 +724,27 @@ const touch=this.__taskTouch,point=e.touches&&e.touches[0];
 if(!touch||!point)return;
 touch.dx=point.clientX-touch.x;touch.dy=point.clientY-touch.y;
 if(Math.abs(touch.dx)>12&&Math.abs(touch.dx)>Math.abs(touch.dy)) {
- const tasks=(this.data.tasks||[]).map(row=>({...row,swiped:row.id===touch.id&&row.canDismiss&&touch.dx<-28}));
- this.setData({tasks});
+ const open=touch.dx<-28;
+ if(touch.open!==open){touch.open=open;this.paintTaskSwipe(open?touch.id:'');}
 }
 },
 onTaskTouchEnd() {
 const touch=this.__taskTouch;this.__taskTouch=null;
 if(!touch)return;
 const open=touch.dx<-48&&Math.abs(touch.dx)>Math.abs(touch.dy);
-const tasks=(this.data.tasks||[]).map(row=>({...row,swiped:row.id===touch.id&&row.canDismiss?open:false}));
-this.setData({tasks});
+this.paintTaskSwipe(open?touch.id:'');
+},
+onTaskTouchCancel() {
+ this.__taskTouch=null;
+ this.paintTaskSwipe('');
+},
+paintTaskSwipe(id) {
+ const patch={};
+ (this.data.tasks||[]).forEach((row,index)=>{
+  const open=!!(id&&row.id===id&&row.canDismiss);
+  if(!!row.swiped!==open)patch['tasks['+index+'].swiped']=open;
+ });
+ if(Object.keys(patch).length)this.setData(patch);
 },
 onTaskLongPress(e) { this.dismissTaskTap(e); },
 dismissTaskTap(e) {

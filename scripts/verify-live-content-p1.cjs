@@ -35,7 +35,13 @@ function loadPage(relativePath, modules, wxOverrides = {}) {
 function instantiate(definition, data = {}) {
   const page = Object.assign({}, definition);
   page.data = Object.assign({}, structuredClone(definition.data), data);
-  page.setData = function setData(patch) { Object.assign(this.data, patch); };
+  page.setData = function setData(patch) {
+    for (const [key, value] of Object.entries(patch)) {
+      const row = /^tasks\[(\d+)\]\.swiped$/.exec(key);
+      if (row) this.data.tasks[Number(row[1])].swiped = value;
+      else this.data[key] = value;
+    }
+  };
   return page;
 }
 
@@ -728,6 +734,26 @@ test('F05 warm list loading and errors do not replace cards or flash a loading b
   const taskError = wxml.match(/<view wx:elif="\{\{([^}]*tasksError[^}]*)\}\}" class="empty">/);
   assert.ok(taskError);
   assert.equal(!!vm.runInNewContext(taskError[1], { tasksError: '刷新失败', tasksLoaded: true }), false, 'warm errors must not replace task rows');
+});
+
+test('runtime-17: 200行任务连续拖动仅更新变化行，取消手势不移除', async()=>{
+  const fixture=studioFixture({view:'tasks'}),page=fixture.page;
+  fixture.setTasks(Promise.resolve(Array.from({length:200},(_,i)=>lists.tasks.row(String(i+1)))));
+  page.refreshData();await flush();
+  const writes=[],set=page.setData.bind(page);
+  page.setData=patch=>{writes.push(Object.keys(patch));set(patch);};
+  const drag=id=>{
+    page.onTaskTouchStart({currentTarget:{dataset:{id}},touches:[{clientX:140,clientY:20}]});
+    for(let i=0;i<32;i++)page.onTaskTouchMove({touches:[{clientX:80-i,clientY:21}]});
+  };
+  drag('200');page.onTaskTouchEnd();
+  assert.equal(page.data.tasks[199].swiped,true);
+  assert.deepEqual(writes,[['tasks[199].swiped']]);
+  drag('1');page.onTaskTouchCancel();page.onTaskTouchEnd();
+  assert.equal(writes.length,3);
+  assert.equal(page.data.tasks.some(x=>x.swiped),false);
+  assert.equal(fixture.calls.dismiss,0);
+  assert.match(fs.readFileSync(path.join(root,'miniprogram/pages/studio/index.wxml'),'utf8'),/bindtouchcancel="onTaskTouchCancel"/);
 });
 
 test('task center never hides a running task or one whose generated work still needs repair', async () => {
