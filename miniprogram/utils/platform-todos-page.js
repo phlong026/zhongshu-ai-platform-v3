@@ -8,8 +8,13 @@ const nav = require('./platform-nav');
 const PT = require('./platform-todos');
 
 function init(page) {
-  page.__ptLoadGen = 0;
-  page.setData({ platformTodos: PT.initialState() });
+  invalidate(page, true);
+}
+
+/** Prevent a response started before hide, mutation or role switch from reaching this page. */
+function invalidate(page, reset = false) {
+  page.__ptLoadGen = (page.__ptLoadGen || 0) + 1;
+  if (reset) page.setData({ platformTodos: PT.initialState() });
 }
 
 /** onShow 或手动重载入口；manual=true 强制新请求（绕过自动合并） */
@@ -31,6 +36,7 @@ function refresh(page, manual, list = todos.list) {
   const ctx = { loadGen: decision.loadGen, sessionGen: decision.sessionGen, postKey: decision.postKey };
   page.setData({ platformTodos: PT.loadingState(state, ctx) });
   return list(post).then(res => {
+    if (page.__ptLoadGen !== ctx.loadGen) return;
     const r = PT.applyResponse(page.data.platformTodos, res, ctx, current(page));
     if (r.changed) page.setData({ platformTodos: r.state });
   }).catch(err => {
@@ -44,6 +50,7 @@ function refresh(page, manual, list = todos.list) {
       }
       return;
     }
+    if (page.__ptLoadGen !== ctx.loadGen) return;
     const r = PT.applyFailure(page.data.platformTodos, err, ctx, current(page));
     if (r.changed) page.setData({ platformTodos: r.state });
   });
@@ -61,8 +68,10 @@ function open(page, e) {
 
 function current(page) {
   const auth = require('../api/auth');
-  const post = http.token() ? auth.currentApiPost() : null;
+  let post;
+  try { post = http.token() ? auth.currentApiPost() : null; }
+  catch { return {}; } // 身份无法确认，不允许成功或失败响应落到当前视图。
   return { loadGen: page.__ptLoadGen || 0, sessionGen: http.sessionGeneration(), postKey: post ? PT.postKeyOf(post) : '' };
 }
 
-module.exports = { init, refresh, retry, open };
+module.exports = { init, invalidate, refresh, retry, open };

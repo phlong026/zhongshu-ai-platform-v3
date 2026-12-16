@@ -327,11 +327,12 @@ ok('nav-sync');
   let definition;
   const post = {postId:'7',orgId:'9',orgType:'store',roleCode:'sales'};
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
-    Page: d => definition = d, wx: {},
+    Page: d => definition = d, wx: {showToast(){}},
     require: n => n === '../../api/http' ? {token:()=> 'session',sessionGeneration:()=>1}
       : n === '../../api/auth' ? {currentApiPost:()=>post} : realRequire(n)
   }, {filename});
-  let calls = 0, balance = 10000, otherBalance = 10000, contractStatus = 'SIGNED', includeTarget = true;
+  let calls = 0, balance = 10000, otherBalance = 10000, contractStatus = 'SIGNED', includeTarget = true, declarations=[];
+  const typed=[];
   const stages = () => [
     {stageId:'801', label:'工程款', amountCents:10000, balanceCents:otherBalance},
     ...(includeTarget ? [{stageId:nextStage,label:'工程款',amountCents:10000,balanceCents:balance}] : [])
@@ -341,8 +342,11 @@ ok('nav-sync');
       loadTradeCustomerContext() {this.setData({customer:{name:'合成客户'}});},
       fetchLatestRequirement: async ()=> null,
       __crmSales: { contracts:{list:async id => {
-        assert.equal(id,'900'); return [{contract:{id:'800',status:contractStatus}, stages:stages()}];
-      }}, quotes:{list:async()=>[]}, stages:{collect(){calls++;throw Error('本测试不提交收款');}}}
+        assert.equal(id,'900'); return [{contract:{id:'800',status:contractStatus}, stages:stages(),declarations}];
+      }}, quotes:{list:async()=>[]}, stages:{collect(){calls++;throw Error('本测试不提交普通收款');},
+        async resubmitCollectionDeclaration(stageId,id,body,key){
+          typed.push({stageId,id,body,key});declarations=declarations.filter(d=>d.id!==id);return {stageStatus:'PENDING_CONFIRMATION'};
+        }}}
     };
     p.onLoad(Object.fromEntries(new URL('https://isolated.test'+url).searchParams)); p.onShow(); await flush(); return p;
   };
@@ -371,6 +375,26 @@ ok('nav-sync');
   const missing = await harness(row.path); assert.deepEqual(buttons(missing), []);
   assert.match(missing.data.todoCollectionError,/返回待办刷新/);
   ok('准确回款期次和失效不改选');
+  includeTarget=true;contractStatus='SIGNED';balance=10000;
+  const a='9223372036854775800',b='9223372036854775801';
+  const sameStage={stage_id:nextStage,status:'RETURNED',amount_cents:10000,received_date:'2026-06-15',method:'cash'};
+  declarations=[{...sameStage,id:a,return_reason:'原申报 A'},{...sameStage,id:b,return_reason:'原申报 B'}];
+  const salesPath='/pages/workflow/index?view=collection-resubmit&id=900&contractId=800&todoStageId='+nextStage+'&returnDeclarationId='+a;
+  assert.equal(PT.rowOf({key:'fr-sale-finance:returned:'+a,title:'补充到账申报',actionable:true,appPath:salesPath}).path,salesPath);
+  const exact=await harness(salesPath);
+  const exactButtons=flatten(render(template,exact.data)).filter(n=>n.attrs?.bindtap==='platCollect');
+  assert.deepEqual(exactButtons.map(n=>n.attrs['data-declaration-id']),[a],'同一期两张退回申报仅展示准确原单');
+  exact.platCollect({currentTarget:{dataset:{stageId:nextStage,declarationId:b}}});
+  assert.notEqual(exact.data.modal,'collect');
+  exact.platCollect({currentTarget:{dataset:{stageId:nextStage,declarationId:a}}});
+  assert.equal(exact.data.collectReplacementId,a);
+  await exact.platCollectSubmit();await flush();
+  assert.equal(typed.length,1);assert.equal(typed[0].id,a);assert.equal(typed[0].stageId,nextStage);
+  assert.equal(calls,0);
+  assert.deepEqual(declarations.map(d=>d.id),[b]);
+  assert.equal(exact.data.todoCollection,null,'不把同一期仍退回的 B 当成刚办理的 A');
+  const wrongContract=await harness(salesPath.replace('contractId=800','contractId=802'));
+  assert.equal(wrongContract.data.todoCollection,null);
 }
 
 })().catch(e => { console.error(e); process.exit(1); });

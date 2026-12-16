@@ -154,7 +154,8 @@ async function main() {
       loadFinanceProjects() {},
       loadFinanceSourceRows() {},
       refresh() {},
-      syncPlatformTasks() {}
+      syncPlatformTasks() {},
+      bankReceiptOptions() { return this.data.platformRegister?.pendingReceipts||[]; }
     };
     attach(switched, concurrentApi, PF);
 
@@ -172,6 +173,7 @@ async function main() {
     switched.loads = 0;
     switched.data.platformRegister = { pendingReceipts: [{ id: 'r-1' }] };
     assert.equal(switched.data.busy, false, '真实身份刷新必须解除旧身份的全页锁');
+    switched.bankPick({ currentTarget: { dataset: { flowId: 'f-switch' } }, detail: { value: '0' } });
     switched.confirmBankSubmitInner({ currentTarget: { dataset: { flowId: 'f-switch' } } });
     await flush();
     assert.equal(requests.length, 2, 'B身份必须能在A请求挂起时发出第二个确认');
@@ -193,12 +195,14 @@ async function main() {
     switched.onShow();
     switched.loads = 0;
     switched.data.platformRegister = { pendingReceipts: [{ id: 'r-1' }] };
+    switched.bankPick({ currentTarget: { dataset: { flowId: 'f-switch' } }, detail: { value: '0' } });
     switched.confirmBankSubmitInner({ currentTarget: { dataset: { flowId: 'f-switch' } } });
     await flush();
     session = 23; post = { postId: 'post-C', orgId: 'org-C' };
     switched.onShow();
     switched.loads = 0;
     switched.data.platformRegister = { pendingReceipts: [{ id: 'r-1' }] };
+    switched.bankPick({ currentTarget: { dataset: { flowId: 'f-switch' } }, detail: { value: '0' } });
     switched.confirmBankSubmitInner({ currentTarget: { dataset: { flowId: 'f-switch' } } });
     await flush();
     assert.equal(requests.length, 4, '失败交叉时序也应允许新身份发请求');
@@ -387,6 +391,24 @@ async function main() {
     await flush();
 
     assert.equal(page.loads, 1, '仅成功确认刷新一次账簿');
+    // A committed confirmation may disappear from both source lists before its response arrives.
+    session = 64; post = { postId:'bank-final',orgId:'org-final',roleCode:'finance' };
+    switched.onShow();
+    switched.data.platformRegister={pendingReceipts:[{id:'9007199254740996'}]};
+    const flowId='9007199254740995';
+    switched.bankPick({ currentTarget:{dataset:{flowId}},detail:{value:0} });
+    switched.confirmBankSubmitInner({currentTarget:{dataset:{flowId}}});await flush();
+    const frozen=requests.at(-1);
+    frozen.reject({code:-1,message:'回执丢失'});await flush();
+    assert.equal(switched.data.bankConfirmRetry,true);
+    switched.data.platformRegister={pendingReceipts:[]};
+    switched.data.bankReceiptIds={}; // 已确认后的重新读取无法再找到原选择
+    switched.retryBankConfirmation();await flush();
+    const retried=requests.at(-1);
+    assert.deepEqual([retried.flowId,retried.receiptId,retried.idem],[frozen.flowId,frozen.receiptId,frozen.idem]);
+    retried.resolve({confirmId:'已提交原匹配'});await flush();
+    assert.equal(switched.data.bankConfirmRetry,false);
+
     console.log('verify-finance-bank-confirm-idem ✔ 失败重试同键，成功/选择/组织/岗位变化换键');
   } finally {
     http.sessionGeneration = originalSessionGeneration;

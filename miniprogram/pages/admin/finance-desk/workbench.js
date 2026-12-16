@@ -11,7 +11,7 @@ const AllocationCandidates = require('./allocation-candidates');
 module.exports = function (page, api) {
   page.loadWorkbench = async function () {
     if(['book','linkbook'].includes(this.data.wbForm?.type)&&this.data.wbForm.sourceLoading&&this.__bookSourceEpoch!==this.__financeReadEpoch)this.searchBookSources();
-    this.__messageWorkbenchReady=false;
+    this.__messageWorkbenchReady=false;this.__homeStageWorkbenchFailed=false;
     const alive = this.financeReadGuard?this.financeReadGuard('fin-workbench'):http.requestGuard('fin-workbench');
     this.setData({ workbenchError: this.__homePayableRouteError ? this.data.workbenchError : '', bookEmployeeFactsLoading:true });
     try {
@@ -27,7 +27,7 @@ module.exports = function (page, api) {
       this.__messageWorkbenchReady=true;
       if(this.refreshJourney)this.refreshJourney();
       if(this.data.wbForm?.type==='allocation')this.loadAllocationCandidates(this.data.wbForm.stageId);
-    } catch (e) { if (alive() && !this.__disposed){const patch={workbenchError:e.message||e.msg||'账本及报销加载失败',bookEmployeeFactsLoading:false};if(this.financeReadError)this.financeReadError(e,patch);else this.setData(patch);} }
+    } catch (e) { if (alive() && !this.__disposed){this.__homeStageWorkbenchFailed=true;const patch={workbenchError:e.message||e.msg||'账本及报销加载失败',bookEmployeeFactsLoading:false};if(this.financeReadError)this.financeReadError(e,patch);else this.setData(patch);this.openHomeStage?.();} }
   };
   page.returnCollectionDeclaration=function(e){
     const id=Accounting.id(e.currentTarget.dataset.id);

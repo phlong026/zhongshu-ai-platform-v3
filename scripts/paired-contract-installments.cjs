@@ -130,17 +130,69 @@ async function scenario() {
   actor = 'finance';
   await http.post('/franchise/sales/collection-declarations/' + declaration + '/return', { reason: '请补清晰到账凭据' }, header('return'));
   actor = 'engineer';
-  const returned = (await engineering.page(project)).declarations.find(d => d.id === declaration);
+  const returnedPage = await engineering.page(project);
+  const originalDeclaration = declaration, returned = returnedPage.declarations.find(d => d.id === originalDeclaration);
   assert.equal(returned.status,'RETURNED'); assert.match(returned.returnReason,/清晰/);
   const corrected = { ...payment, fileAssetId: f.correctedProof };
-  const next = await engineering.register(project,corrected,key('correct'));
-  assert.ok(model.id(next.declarationId)); assert.notEqual(next.declarationId,declaration);
-  declaration=model.id(next.declarationId);
-  assert.equal((await engineering.register(project,corrected,key('correct'))).declarationId,declaration);
+  const exact = Object.hasOwn(returnedPage, 'declarationResubmitVersion');
+  let unaffectedDeclaration, next;
+  if (exact || f.requireExactEngineeringResubmit === true) {
+    assert.equal(returnedPage.declarationResubmitVersion, 1, 'New backend must serve exact resubmission');
+    assert.equal(returned.canResubmit, true);
+    assert.equal(returned.replacementStageId, corrected.stageId);
+    assert.equal(returned.replacementPlanVersion, corrected.planVersion);
+    // Even with exactly the same amount, date and bank reference, the old ordinary
+    // entry point can only open a new claim, never close a returned original.
+    const ordinary = await engineering.register(project, corrected, key('ordinary-after-return'));
+    unaffectedDeclaration = model.id(ordinary.declarationId);
+    assert.ok(unaffectedDeclaration && unaffectedDeclaration !== originalDeclaration);
+    assert.equal(Number(ordinary.receiptId), 0);
+    const afterOrdinary = (await engineering.page(project)).declarations;
+    assert.equal(afterOrdinary.find(d => d.id === originalDeclaration).status, 'RETURNED');
+    assert.equal(afterOrdinary.find(d => d.id === unaffectedDeclaration).status, 'PENDING');
+    await engineeringBalance(10000);
+    actor = 'finance';
+    await http.post('/franchise/sales/collection-declarations/' + unaffectedDeclaration + '/return',
+      { reason: '另一张凭据待核对，不能随原单一并关闭' }, header('return-other'));
+    actor = 'engineer';
+    const beforeExact = (await engineering.page(project)).declarations;
+    assert.equal(beforeExact.find(d => d.id === unaffectedDeclaration).status, 'RETURNED');
+    actor = 'secondEngineer';
+    await assert.rejects(engineering.resubmit(project, originalDeclaration, corrected, key('wrong-actor')));
+    actor = 'engineer';
+    await assert.rejects(engineering.resubmit(project, originalDeclaration,
+      { ...corrected, planVersion: corrected.planVersion + 1 }, key('wrong-original-version')));
+    next = await engineering.resubmit(project, originalDeclaration, corrected, key('correct'));
+    assert.equal(model.id(next.replacementDeclarationId), originalDeclaration);
+    const replay = await engineering.resubmit(project, originalDeclaration, corrected, key('correct'));
+    assert.equal(model.id(replay.declarationId), model.id(next.declarationId));
+    assert.equal(model.id(replay.replacementDeclarationId), originalDeclaration);
+    const afterExact = (await engineering.page(project)).declarations;
+    assert.equal(afterExact.find(d => d.id === originalDeclaration).status, 'SUPERSEDED');
+    assert.equal(afterExact.find(d => d.id === unaffectedDeclaration).status, 'RETURNED');
+    assert.equal(afterExact.find(d => d.id === model.id(next.declarationId)).status, 'PENDING');
+  } else {
+    // The older backend did not have the exact endpoint. Keep its original full
+    // integration scenario for historical pairs; the new driver requires exact above.
+    next = await engineering.register(project, corrected, key('correct'));
+    assert.equal(model.id((await engineering.register(project, corrected, key('correct'))).declarationId),
+      model.id(next.declarationId));
+  }
+  declaration = model.id(next.declarationId);
+  assert.ok(declaration && declaration !== originalDeclaration);
+  assert.equal(Number(next.receiptId), 0);
+  await engineeringBalance(10000);
   const confirm = '/franchise/sales/collection-declarations/' + declaration + '/confirm';
   await assert.rejects(http.post(confirm, {}, header('no-finance')));
   actor = 'finance';
-  const row = (await http.get('/franchise/sales/collection-declarations')).find(r => r.id === declaration);
+  const queue = await http.get('/franchise/sales/collection-declarations');
+  const row = queue.find(r => r.id === declaration);
+  assert.ok(row, 'Only the current replacement is pending finance confirmation');
+  assert.ok(!queue.some(r => r.id === originalDeclaration || r.id === unaffectedDeclaration));
+  if (unaffectedDeclaration) {
+    await assert.rejects(http.post('/franchise/sales/collection-declarations/' + unaffectedDeclaration + '/confirm',
+      {}, header('cannot-confirm-returned')));
+  }
   assert.equal(row.voucher_file_id, f.correctedProof); assert.equal(row.amount_cents, 15000);
   assert.equal(row.method, 'bank'); assert.equal(row.account_name, null);
   // Use the production confirmation handler, including a lost response after the real database commit.
@@ -170,15 +222,21 @@ async function scenario() {
   assert.ok(receipt && receipt !== model.id(deposit.receiptId));
   actor = 'engineer'; await engineeringBalance(25000);
   const history = (await engineering.page(project)).declarations;
-  assert.equal(history.length, 2); assert.equal(history[0].status, 'CONFIRMED'); assert.equal(history[0].receiptId, receipt);
-  assert.equal(history[1].status,'SUPERSEDED');
+  assert.equal(history.length, unaffectedDeclaration ? 3 : 2);
+  const confirmed = history.find(d => d.id === declaration);
+  assert.equal(confirmed.status, 'CONFIRMED'); assert.equal(confirmed.receiptId, receipt);
+  assert.equal(history.find(d => d.id === originalDeclaration).status, 'SUPERSEDED');
+  if (unaffectedDeclaration) {
+    assert.equal(history.find(d => d.id === unaffectedDeclaration).status, 'RETURNED');
+  }
   const reread = read(await handover.get(f.commission), f.engineer);
   assert.equal(reread.currentPacket.plan.rows[0].paidText,'100.00');
   assert.equal(reread.currentContractTerms.rows[0].paidText,'250.00');
   actor = 'sales';
   const progress = await sale.stages.summary(contract);
   assert.deepEqual(progress.map(r => [r.collectedCents,r.balanceCents]), [[25000,15000],[0,60000]]);
-  console.log(JSON.stringify({ done: true, contract, project, receipt, declaration }));
+  console.log(JSON.stringify({ done: true, contract, project, receipt, declaration, originalDeclaration,
+    unaffectedDeclaration, resubmissionMode: unaffectedDeclaration ? 'exact-v1' : 'legacy' }));
 }
 scenario().catch(error => { console.error(error); process.exitCode = 1; })
   .finally(() => { input.close(); process.stdin.destroy(); });

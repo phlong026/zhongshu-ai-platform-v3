@@ -39,34 +39,84 @@ function loadPage(platformCrm = CRM, navigations = []) {
   return definition;
 }
 
-test('sales collection resubmits the returned method and edited account and starts new declarations with defaults', async () => {
+test('sales cash resubmission sends the selected original and does not turn a stale click into a fresh claim', async () => {
   const page = harness().page;
-  const stageId = '101';
-  const row = CRM.contractRow({contract:{id:'9'},stages:[{id:stageId,stage:'SIGN_AFTER',amountCents:5000}],
-    declarations:[{id:'201',stage_id:stageId,status:'RETURNED',amount_cents:5000,method:'cash',account_name:'公司现金',received_date:'2026-11-18'}]});
+  const stageId = '101', first = '9007199254740993', second = '9007199254740997';
+  const row = CRM.contractRow({contract:{id:'9',status:'SIGNED'},stages:[{id:stageId,stage:'SIGN_AFTER',amountCents:5000}],
+    declarations:[first,second].map(id=>({id,stage_id:stageId,status:'RETURNED',amount_cents:5000,method:'cash',account_name:'公司现金',received_date:'2026-11-18'}))});
   page.setData({canCollect:true,salesContracts:[row]});
-  page.platCollect({currentTarget:{dataset:{stageId,declarationId:'201'}}});
+  const tap = (declarationId, stage = stageId) => page.platCollect({currentTarget:{dataset:{stageId:stage,declarationId}}});
+  tap(second);
+  assert.equal(page.data.collectReplacementId,second);
   assert.equal(page.data.collectForm.accountName,'公司现金');
   assert.equal(page.data.collectForm.method,'cash');
   const submitted = [];
-  page.__crmSales.stages = { collect: async (id, body) => {
-    submitted.push({ id, ...body });
-    return { stageStatus: 'PENDING_CONFIRMATION' };
-  } };
+  let failSecond = true, endpointUnavailable = false;
+  page.__crmSales.stages = {
+    collect: async (id, body, key) => submitted.push({ id, body, key, kind:'new' }),
+    resubmitCollectionDeclaration: async (id, original, body, key) => {
+      submitted.push({id,original,body,key,kind:'replacement'});
+      if(original===second&&failSecond){failSecond=false;throw {code:-1};}
+      if(endpointUnavailable)throw {code:500,statusCode:404};
+      return { stageStatus:'PENDING_CONFIRMATION' };
+    }
+  };
   page.loadPlatformContract = () => {};
   page.platCollectInput({currentTarget:{dataset:{key:'accountName'}},detail:{value:' 公司备用金 '}});
-  page.platCollectSubmit();
-  await flush();
-  assert.equal(submitted.length, 1);
-  assert.equal(submitted[0].id, stageId);
-  assert.equal(submitted[0].accountName, '公司备用金');
-  assert.equal(submitted[0].method, 'cash');
-  assert.equal(submitted[0].amountCents, 5000);
-  page.platCollect({currentTarget:{dataset:{stageId:'102',declarationId:'201'}}});
-  assert.equal(page.data.collectForm.accountName,'');
-  page.platCollect({currentTarget:{dataset:{stageId}}});
+  await page.platCollectSubmit();
+  tap(first);
+  await page.platCollectSubmit();
+  tap(second);
+  page.platCollectInput({currentTarget:{dataset:{key:'accountName'}},detail:{value:' 公司备用金 '}});
+  await page.platCollectSubmit();
+  assert.equal(submitted.length,3);
+  assert.equal(submitted[0].id,stageId);
+  assert.equal(submitted[0].original,second);
+  assert.equal(submitted[1].original,first);
+  assert.equal(submitted[2].original,second);
+  assert.equal(submitted[0].key,submitted[2].key);
+  assert.notEqual(submitted[0].key,submitted[1].key);
+  assert.equal(submitted[2].body.accountName,'公司备用金');
+  assert.equal(submitted[2].body.method,'cash');
+  assert.equal(submitted[2].body.amountCents,5000);
+  tap(second,'102');
+  assert.equal(page.data.modal,'');
+  assert.match(page.data.contractError,/已变动/);
+  await page.platCollectSubmit();
+  assert.equal(submitted.length,3);
+
+  tap(undefined);
+  assert.equal(page.data.collectReplacementId,'');
   assert.equal(page.data.collectForm.accountName,'');
   assert.equal(page.data.collectForm.method,'bank');
+  page.platCollectInput({currentTarget:{dataset:{key:'transactionNo'}},detail:{value:'BANK-001'}});
+  await page.platCollectSubmit();
+  assert.equal(submitted[3].kind,'new');
+  assert.equal(submitted[3].original,undefined);
+  endpointUnavailable = true;
+  tap(first);
+  await page.platCollectSubmit();
+  assert.equal(submitted.length,5,'接口未部署不能回落为新申报');
+  assert.equal(submitted[4].kind,'replacement');
+  assert.match(page.data.error,/暂无法按原单重新申报/);
+});
+
+test('sales exact resubmission uses its own route with decimal string IDs and no fallback to legacy collection', async () => {
+  const source = fs.readFileSync(path.join(ROOT,'miniprogram/api/franchise/sales.js'),'utf8');
+  const calls = [], mod = {exports:{}};
+  vm.runInNewContext(source,{
+    module:mod, require(id) {
+      if(id==='../http')return {post:async(...args)=>{calls.push(args);throw {code:404};}};
+      throw Error('unexpected dependency '+id);
+    }
+  },{filename:'miniprogram/api/franchise/sales.js'});
+  const stageId='9007199254740993',original='9007199254740997',body={amountCents:5000,method:'cash'};
+  await assert.rejects(mod.exports.stages.resubmitCollectionDeclaration(stageId,original,body,'exact-retry'),{code:404});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][0],'/franchise/sales/stages/'+stageId+'/collection-declarations/'+original+'/resubmit');
+  assert.equal(calls[0][1],body);
+  assert.equal(calls[0][2]['Idempotency-Key'],'exact-retry');
+  assert.equal(calls[0][3].includeHttpStatus,true);
 });
 
 function harness(options = {}) {

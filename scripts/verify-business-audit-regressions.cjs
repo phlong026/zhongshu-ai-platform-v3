@@ -514,13 +514,13 @@ function home() {
     '../../utils/dashboard': { createDashboard: (_index, config) => config },
     '../../utils/platform-todos-page': { init() {}, refresh() {} }, '../../api/http': http,
     '../../utils/platform-crm': CRM,
-    // 首页客户数字读服务端跟进汇总；测试里让它与客户名单同源（全部算待跟进）。
+    '../../utils/api-scope': () => JSON.stringify([session.generation,session.post]),
     '../../api/franchise/crm': { customers: {
       page: () => { calls.customers++; return customerResult; },
       followSummary: async () => { calls.summary++; const rows = await customerResult; return { total: rows.total, due: rows.total, appointments: 0, overdue: 0, following: 0, lost: 0, paused: 0 }; }
     } },
     '../../api/franchise/commission': { commissions: { page: async () => { calls.commissions++; return { list: [], total: 0 }; } } },
-    '../../api/franchise/content': { growth: { summary: async () => ({}) }, drafts: { works: async () => [] } },
+    '../../api/franchise/content': { growth: { summary: async () => ({}) }, drafts: { recent: async () => [] } },
     '../../api/auth': { currentApiPost: () => session.post },
     '../../utils/platform-content': { rowsOf: value => Array.isArray(value) ? value : [] }
   }, session);
@@ -530,17 +530,17 @@ function home() {
 test('overlapping home refreshes share one request group', async () => {
   const h = home(), pending = deferred(); h.setCustomers(pending.promise);
   h.page.loadPlatformHome(); h.page.loadPlatformHome();
-  try { assert.equal(h.calls.customers, 1); assert.equal(h.calls.summary, 1); assert.equal(h.calls.commissions, 1); assert.equal(h.calls.profile, 1); }
+  try { assert.equal(h.calls.customers, 1); assert.equal(h.calls.summary, 0); assert.equal(h.calls.commissions, 0); assert.equal(h.calls.profile, 1); }
   finally { pending.resolve({ list: [], total: 0 }); await flush(); }
 });
 
-test('returning to the same home preserves its visible metrics while refreshing real data', async () => {
+test('returning to the same business home preserves its visible recent work while refreshing real data', async () => {
   const h = home(); h.page.loadPlatformHome(); await flush();
-  assert.equal(h.page.data.customerCount, 1);
+  assert.equal(h.page.data.recentCustomer.id, '1');
   const pending = deferred(); h.setCustomers(pending.promise); h.page.loadPlatformHome();
-  try { assert.equal(h.page.data.customerCount, 1); }
+  try { assert.equal(h.page.data.recentCustomer.id, '1'); }
   finally { pending.resolve({ list: [], total: 0 }); await flush(); }
-  assert.equal(h.page.data.customerCount, 0);
+  assert.equal(h.page.data.recentCustomer, null);
 });
 
 test('a new organization clears the previous home data before its request completes', async () => {
@@ -548,6 +548,6 @@ test('a new organization clears the previous home data before its request comple
   const pending = deferred(); h.setCustomers(pending.promise); h.session.generation++;
   h.session.post = { ...h.session.post, postId: 'sales-2', orgId: 'other-org' };
   h.page.loadPlatformHome();
-  try { assert.equal(h.page.data.platCustomers.length, 0); assert.equal(h.page.data.recentCustomer, null); }
+  try { assert.equal(h.page.data.recentCreation, null); assert.equal(h.page.data.recentCustomer, null); }
   finally { pending.resolve({ list: [], total: 0 }); await flush(); }
 });

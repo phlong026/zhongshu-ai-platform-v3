@@ -29,7 +29,8 @@ function detail(row, key, title, dateSource, monthly) {
   if (type === 'project-receivable') parts.push('工程原约定');
   if (type === 'receivable') parts.push('合同期次');
   if (dateSource) parts.push(dateSource);
-  if (row.date) parts.push(row.date);
+  if (type === 'expense') parts.push('待挂账');
+  else if (row.date) parts.push(row.date);
   else if (!dateSource) parts.push(monthly ? '实际日期待核' : '无约定日期');
   return parts.join(' · ');
 }

@@ -3,9 +3,11 @@ const Result=require('../miniprogram/pages/studio/content-task-result');
 const Brief=require('../miniprogram/pages/workflow/commission/design-brief');
 const Commission=require('../miniprogram/pages/workflow/commission/presentation');
 
+require('./verify-workspace-navigation.cjs');
+
 function tabDefinition(tabs,globals){
  let definition;const module={exports:{}};
- vm.runInNewContext(fs.readFileSync(path.resolve('miniprogram/utils/workspace-navigation.js'),'utf8'),{...globals,module,require:id=>id.endsWith('/workbench-nav')?()=>({tabs}):id.endsWith('/auth')?{currentApiPost:()=>({postId:'fixture'})}:{sessionGeneration:()=>1}});
+ vm.runInNewContext(fs.readFileSync(path.resolve('miniprogram/utils/workspace-navigation.js'),'utf8'),{...globals,module,setTimeout,clearTimeout,require:id=>id.endsWith('/workbench-nav')?()=>({tabs}):id.endsWith('/auth')?{currentApiPost:()=>({postId:'fixture'})}:{sessionGeneration:()=>1}});
  vm.runInNewContext(fs.readFileSync(path.resolve('miniprogram/custom-tab-bar/index.js'),'utf8'),{...globals,Component:d=>definition=d,require:id=>id.endsWith('/workspace-navigation')?module.exports:()=>({tabs})});
  return definition;
 }
@@ -18,27 +20,32 @@ test('real returned packet restores a usable date, return reason and frozen orig
  assert.equal(rows[0].label,'当前进度');assert.equal(rows[1].label,'当前办理');assert(rows.some(r=>r.label==='待补充'&&r.value==='补充现场交通'));assert(rows.some(r=>r.label==='设计完成'&&r.value));assert(rows.some(r=>r.label==='交付记录'&&r.value.includes('交付清单')));
  const accepted=Commission.normalize({...dto,handovers:[{...dto.handovers[0],version:2,status:'ACCEPTED'},{...dto.handovers[0],status:'RETURNED'}]});assert.equal(accepted.returns.length,0);assert.equal(accepted.handoverHistory.length,1);assert.equal(accepted.packet.version,2);
 });
-test('rapid Tab taps retain the final destination while only one native switch is in flight',()=>{
+test('rapid Tab taps retain the final destination while only one native switch is in flight',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
  let definition;const app={globalData:{}},flights=[];const tabs=[1,2,3].map(index=>({index,native:true,url:'/tab/'+index}));
- definition=tabDefinition(tabs,{getApp:()=>app,getCurrentPages:()=>[{getTabBar:()=>bar}],wx:{switchTab:o=>flights.push(o),showToast(){}}});
+ const page={route:'tab/1',getTabBar:()=>bar};
+ definition=tabDefinition(tabs,{getApp:()=>app,getCurrentPages:()=>[page],wx:{switchTab:o=>flights.push(o),showToast(){}}});
  const bar={...definition.methods,data:{selected:1},properties:{},setData(p){Object.assign(this.data,p)}};
  const tap=index=>bar.switchTab({currentTarget:{dataset:{index}}});
- tap(2);tap(3);assert.equal(flights.length,1);bar.data.selected=2;flights[0].complete();assert.equal(flights[1].url,'/tab/3');bar.data.selected=3;flights[1].complete();assert.equal(app.globalData.workspaceNavigating,false);
+ tap(2);t.mock.timers.tick(100);tap(3);assert.equal(flights.length,1);
+ page.route='tab/2';bar.data.selected=2;flights[0].complete();t.mock.timers.tick(100);assert.equal(flights[1].url,'/tab/3');
+ page.route='tab/3';bar.data.selected=3;flights[1].complete();assert.equal(app.globalData.workspaceNavigating,false);
 });
 
-test('finance rapid taps retain a dedicated workbench target and drain from the live page',()=>{
+test('finance rapid taps retain a dedicated workbench target and drain from the live page',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
  let definition,current;const app={globalData:{}},flights=[],local=[];
  const tabs=[{index:4,native:true,url:'/pages/profile/index'},{index:16,native:false,url:'/finance'},{index:17,native:false,url:'/finance?view=flows'}];
  definition=tabDefinition(tabs,{getApp:()=>app,getCurrentPages:()=>[current],wx:{switchTab:o=>flights.push(['native',o]),navigateTo:o=>flights.push(['push',o]),redirectTo:o=>flights.push(['replace',o]),showToast(){}}});
  const bar=selected=>({...definition.methods,data:{selected},properties:{nested:true},setData(p){Object.assign(this.data,p)}}),finance=bar(16),profile=bar(4),tap=(b,index)=>b.switchTab({currentTarget:{dataset:{index}}});
- current={switchWorkspaceTab:t=>{local.push(t.index);return t.index!==4;}};tap(finance,4);tap(finance,17);assert.equal(app.globalData.workspacePending.index,17);
- current={getTabBar:()=>profile};flights[0][1].complete();assert.equal(flights[1][1].url,'/finance?view=flows');tap(profile,16);
- current={switchWorkspaceTab:t=>{local.push(t.index);return true;}};flights[1][1].complete();assert.equal(local.at(-1),16);assert.equal(flights.length,2);assert.equal(app.globalData.workspaceNavigating,false);assert.equal(app.globalData.workspacePending,undefined);
+ current={route:'finance',switchWorkspaceTab:t=>{local.push(t.index);return t.index!==4;}};tap(finance,4);t.mock.timers.tick(100);tap(finance,17);assert.equal(app.globalData.workspacePending.index,17);
+ current={route:'pages/profile/index',getTabBar:()=>profile};flights[0][1].complete();t.mock.timers.tick(100);assert.equal(flights[1][1].url,'/finance?view=flows');tap(profile,16);
+ current={route:'finance',options:{view:'flows'},switchWorkspaceTab:t=>{local.push(t.index);return true;}};flights[1][1].complete();t.mock.timers.tick(100);assert.equal(local.at(-1),16);assert.equal(flights.length,2);assert.equal(app.globalData.workspaceNavigating,false);assert.equal(app.globalData.workspacePending,undefined);
 });
 
 test('finance home, books and shared profile switch inside one page and preserve the book filters',()=>{
  let definition,profileShows=0,profileHides=0,coldLoads=0;const post={roleCode:'finance',orgType:'store'};
- vm.runInNewContext(fs.readFileSync(path.resolve('miniprogram/pages/admin/finance-desk/index.js'),'utf8'),{Page:d=>definition=d,require:id=>id==='../../../api/auth'?{currentApiPost:()=>post}:id==='../../profile/profile-page'?()=>({onShow(){profileShows++;},onHide(){profileHides++;},open(){},logout(){}}):{},wx:{pageScrollTo(){}}});
+ vm.runInNewContext(fs.readFileSync(path.resolve('miniprogram/pages/admin/finance-desk/index.js'),'utf8'),{Page:d=>definition=d,require:id=>id==='../../../api/auth'?{currentApiPost:()=>post}:id==='../../../api/http'?{token:()=>''}:id==='../../profile/profile-page'?()=>({onShow(){profileShows++;},onHide(){profileHides++;},open(){},logout(){}}):{},wx:{pageScrollTo(){}}});
  const p={...definition,__platformActions:true,__financeIdentity:'159',__financeLoadedIdentity:'159',data:{...definition.data,platformApiMode:true,view:'projects',keyword:'验收账本',flowTab:'ledger',category:'材料'},setData(patch){Object.assign(this.data,patch)},refresh(){assert.equal(this.data.ready,true);},onShow(){coldLoads++;this.__financeLoadedIdentity=this.__financeIdentity;}};
  assert.equal(p.switchWorkspaceTab({key:'profile'}),true);assert.equal(p.data.view,'profile');assert.equal(profileShows,1);p.switchWorkspaceTab({key:'finance-home'});p.switchWorkspaceTab({key:'finance-books'});assert.equal(p.data.view,'projects');assert.equal(p.data.keyword,'验收账本');assert.equal(p.data.category,'材料');assert.equal(coldLoads,0);
  assert.equal(profileHides,1,'离开共用我的视图必须使挂起资料和课程回调失效');

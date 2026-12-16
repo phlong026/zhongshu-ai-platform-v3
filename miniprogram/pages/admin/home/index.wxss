@@ -36,5 +36,6 @@
 .shortcuts .chev{border-color:var(--brown)}
 .dashboard .extra{justify-content:center;width:100%;border-top:1rpx solid var(--hair);margin-top:6rpx;padding-top:8rpx}
 .balances .tag{display:inline-flex;align-items:center;max-width:100%;white-space:normal}
-.cash-only .sketch{width:385rpx;height:116rpx;top:95rpx;right:0;opacity:.9}
-.cash-only .hero-row .cell{padding-left:14rpx}
+.dashboard .big-value.pending-profit{font-size:36rpx;color:var(--brown)}
+.profit-review .review-item{padding:14rpx 0;border-top:1rpx solid var(--hair);font-size:26rpx;word-break:break-all}
+.profit-review .review-open{font-size:24rpx;color:var(--brown);margin-top:8rpx}

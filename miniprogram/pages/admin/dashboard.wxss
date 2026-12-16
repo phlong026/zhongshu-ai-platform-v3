@@ -1,5 +1,5 @@
 page{background:#f6f5f3;color:#191613;font-family:var(--zs-font-family)}
-.dashboard{--brown:#804015;--hair:#ece6e0;--secondary:#69635e;padding:10rpx 14rpx calc(134rpx + env(safe-area-inset-bottom));font-size:26rpx;line-height:1.4}
+.dashboard{--brown:#804015;--hair:#ece6e0;--secondary:#69635e;padding-top:10rpx;padding-left:14rpx;padding-right:14rpx;font-size:26rpx;line-height:1.4}
 .dashboard button,.sheet button{background:transparent;padding:0;margin:0;line-height:inherit;font-size:inherit;text-align:left;border-radius:0;font-weight:inherit;color:inherit;min-width:0}
 .dashboard button[disabled]{color:inherit;opacity:1}
 .dashboard .panel{background:#fff;padding:15rpx 26rpx 12rpx;border-radius:20rpx;margin-bottom:12rpx;overflow:hidden}

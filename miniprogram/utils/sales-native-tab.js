@@ -10,7 +10,10 @@ function sales() {
 function register(kind, legacy) {
   const make = {creation:require('./sales-creation-page'),customers:require('./sales-customers-page')}[kind];
   const salesPage = make();
-  if(kind==='creation')salesPage.login=legacy.login;
+  if(kind==='creation') {
+    salesPage.login=legacy.login;
+    salesPage.data.creationStatus='loading';
+  }
   const definitions = { sales: salesPage, legacy };
   const active = () => sales() ? 'sales' : 'legacy';
   const initial = active();
@@ -19,7 +22,17 @@ function register(kind, legacy) {
   for (const name of new Set([...Object.keys(legacy), ...Object.keys(salesPage)])) {
     if (name === 'data' || lifecycle.has(name)) continue;
     if (typeof legacy[name] === 'function' || typeof salesPage[name] === 'function') {
-      definition[name] = function(...args) { return definitions[this.__nativeMode || active()][name]?.apply(this, args); };
+      // 同岗热切可保留画面与本地输入；复核未结束不能发任务、提交草稿或跳页，也不自动重放。
+      const action=kind==='creation'&&['extract','extractOnline','saveDraft','editRecent','chooseMode',
+        'paste','startVideo','openShortcut','allRecent','previewAsset'].includes(name);
+      definition[name] = function(...args) {
+        const mode=this.__nativeMode || active();
+        if(mode==='sales'&&action&&(!this.__nativeReady||this.__nativeScope!==navigation.scope())){
+          if(this.__nativeVisible)wx.showToast({title:'工作身份确认中，请稍后重试',icon:'none'});
+          return;
+        }
+        return definitions[mode][name]?.apply(this, args);
+      };
     }
   }
   function initialize(page, options) {
@@ -33,9 +46,14 @@ function register(kind, legacy) {
     }
   }
   definition.onLoad = function(options) { this.__nativeOptions = options || {}; initialize(this, options); };
-  definition.onShow = function() {
-    if(this.data.resumeId)this.setData({resumeId:''});
-    this.__nativeVisible=true;this.__nativeReady=false;this.__nativeScope=navigation.scope();this.__nativeAuthorization=null;
+  definition.onShow = function show(rechecked=false) {
+    const scope=navigation.scope(), creation=kind==='creation'&&sales();
+    // 只允许同一会话和岗位保留上一帧已复核的内容。诊断号仅是错误附注，不代表就绪。
+    const warm=creation&&this.__nativeMode==='sales'&&this.__nativeScope===scope&&this.data.creationStatus==='ready';
+    if(kind==='creation'&&!warm&&(this.data.creationStatus!=='loading'||this.data.resumeId||this.data.salesNative!==creation)){
+      this.setData({salesNative:creation,creationStatus:'loading',resumeId:''});
+    }
+    this.__nativeVisible=true;this.__nativeReady=false;this.__nativeScope=scope;this.__nativeAuthorization=null;
     const render=()=>{
       if(!this.__nativeVisible)return;
       initialize(this,this.__nativeOptions);this.__closed=false;
@@ -49,14 +67,25 @@ function register(kind, legacy) {
       return result;
     };
     // Home is also the cold-start entry: cached posts never substitute for server authorization.
-    if(kind==='creation'&&sales()){
-      const authorization=this.__nativeAuthorization={scope:this.__nativeScope};
-      return require('../api/auth').restoreSession().then(()=>{
-        if(this.__nativeAuthorization===authorization)return render();
+    if(creation){
+      const authorization=this.__nativeAuthorization={scope};
+      const current=()=>this.__nativeVisible&&this.__nativeAuthorization===authorization;
+      const fail=(resumeId='')=>{
+        this.__nativeReady=false;
+        this.setData({creationStatus:'failed',resumeId});
+        if(this.data.sheet)this.getTabBar?.()?.setData({hidden:false});
+      };
+      return require('../api/auth').restoreSession().then(post=>{
+        if(!current())return;
+        // 后台可能恢复到另一个在职岗位，按新身份重新进入，旧回执不直接开屏。
+        if(!post)return fail();
+        if(scope!==navigation.scope())return rechecked===true?fail():show.call(this,true);
+        const result=render();
+        if(this.__nativeReady&&this.data.creationStatus!=='ready')this.setData({creationStatus:'ready'});
+        return result;
       }).catch(error=>{
-        if(this.__nativeAuthorization!==authorization||!this.__nativeVisible||error.silent)return;
-        if(error.resumeId)this.setData({resumeId:error.resumeId});
-        else if(error.code!==401)wx.showToast({title:'登录状态暂未确认，请重试',icon:'none'});
+        if(!current())return;
+        fail(!error.silent&&scope===navigation.scope()?error.resumeId||'':'');
       }).finally(()=>{if(this.__nativeAuthorization===authorization)this.__nativeAuthorization=null;});
     }
     return render();
