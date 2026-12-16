@@ -368,6 +368,60 @@ public class OAuth2TokenServiceImplTest extends BaseDbAndRedisUnitTest {
     }
 
 
+    /**
+     * 全账号撤权与单组织岗位撤权不同：本例只验证真实 OAuth2 全账号会话删除，
+     * 不把同一用户跨组织仍有效的共享令牌当成已吊销。
+     */
+    @Test
+    public void testRemoveAccessTokensByUserClearsAllAdminSessionsWithoutTouchingOtherPrincipals() {
+        TenantContextHolder.setTenantId(0L);
+        long userId = 10101L;
+        long otherUserId = 10102L;
+        int admin = UserTypeEnum.ADMIN.getValue();
+        int member = UserTypeEnum.MEMBER.getValue();
+        String clientId = randomString();
+        OAuth2ClientDO client = randomPojo(OAuth2ClientDO.class).setClientId(clientId)
+                .setAccessTokenValiditySeconds(600).setRefreshTokenValiditySeconds(1200);
+        when(oauth2ClientService.validOAuthClientFromCache(eq(clientId))).thenReturn(client);
+        when(adminUserService.getUser(userId)).thenReturn(randomPojo(AdminUserDO.class)
+                .setStatus(CommonStatusEnum.ENABLE.getStatus()));
+        when(adminUserService.getUser(otherUserId)).thenReturn(randomPojo(AdminUserDO.class)
+                .setStatus(CommonStatusEnum.ENABLE.getStatus()));
+
+        var first = oauth2TokenService.createAccessToken(userId, admin, clientId, List.of("read"));
+        var second = oauth2TokenService.createAccessToken(userId, admin, clientId, List.of("read"));
+        var other = oauth2TokenService.createAccessToken(otherUserId, admin, clientId, List.of("read"));
+        var sameIdMember = oauth2TokenService.createAccessToken(userId, member, clientId, List.of("read"));
+        for (var token : List.of(first, second, other, sameIdMember)) {
+            assertNotNull(oauth2TokenService.checkAccessToken(token.getAccessToken()));
+            assertNotNull(oauth2AccessTokenRedisDAO.get(token.getAccessToken()));
+            assertNotNull(oauth2RefreshTokenMapper.selectByRefreshToken(token.getRefreshToken()));
+        }
+
+        oauth2TokenService.removeAccessToken(userId, admin);
+        oauth2TokenService.removeAccessToken(userId, admin); // 重试幂等
+
+        for (var revoked : List.of(first, second)) {
+            assertNull(oauth2AccessTokenMapper.selectByAccessToken(revoked.getAccessToken()));
+            assertNull(oauth2AccessTokenRedisDAO.get(revoked.getAccessToken()));
+            assertNull(oauth2RefreshTokenMapper.selectByRefreshToken(revoked.getRefreshToken()));
+            assertServiceException(() -> oauth2TokenService.checkAccessToken(revoked.getAccessToken()),
+                    new ErrorCode(401, "访问令牌不存在"));
+            assertServiceException(() -> oauth2TokenService.refreshAccessToken(revoked.getRefreshToken(), clientId),
+                    new ErrorCode(400, "无效的刷新令牌"));
+        }
+        for (var retained : List.of(other, sameIdMember)) {
+            assertEquals(retained.getUserId(),
+                    oauth2TokenService.checkAccessToken(retained.getAccessToken()).getUserId());
+            assertNotNull(oauth2AccessTokenRedisDAO.get(retained.getAccessToken()));
+            var refreshed = oauth2TokenService.refreshAccessToken(retained.getRefreshToken(), clientId);
+            assertEquals(retained.getUserId(), refreshed.getUserId());
+            assertEquals(retained.getUserType(), refreshed.getUserType());
+            assertNotEquals(retained.getAccessToken(), refreshed.getAccessToken());
+            assertNotNull(oauth2TokenService.checkAccessToken(refreshed.getAccessToken()));
+        }
+    }
+
     @Test
     public void testGetAccessTokenPage() {
         // mock 数据
