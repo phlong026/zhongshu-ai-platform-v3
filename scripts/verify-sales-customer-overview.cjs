@@ -131,3 +131,43 @@ test('P-LAYOUT 客户阶段图返回前已有固定的四个筛选入口，不�
   assert.ok(page.data.tabs.every(item=>!item.dot));
   assert.deepEqual(page.data.visibleCustomers,[]);
 });
+
+test('真实客户 API + 仅 HTTP 替身：第 201 条前等量换人不拼旧名单，重试保留检索和阶段', async t => {
+  const http=require('../miniprogram/api/http');
+  const api=require('../miniprogram/api/franchise/crm');
+  const page=require('../miniprogram/utils/sales-customers-page')();
+  page.setData=patch=>Object.assign(page.data,patch);
+  Object.assign(page,{__pf:CRM,__post:{tenantId:'1',orgId:'99',roleCode:'sales',postId:'8'},__postKey:'8',__crmApi:api,__http:http});
+  Object.assign(page.data,{tab:'due',keyword:'李'});
+  const rows=Array.from({length:250},(_,i)=>({id:String(i+1),name:'李'+i,status:'REGISTERED'}));
+  const calls=[],signature='a'.repeat(64);
+  let changed=false;
+  t.mock.method(http,'get',async(path,q)=>{
+    calls.push(q);assert.equal(path,'/franchise/customers');
+    const start=(q.pageNo-1)*q.pageSize;
+    if (start&&q.stablePrefix&&changed&&q.previousPrefix===signature) return {changed:true,list:[],total:0,prefix:null};
+    return {list:rows.slice(start,start+q.pageSize),total:250,...(q.stablePrefix?{prefix:changed?'b'.repeat(64):signature,changed:false}:{})};
+  });
+  await page.loadPlatformList();
+  for(let i=1;i<4;i++)await page.loadPlatformList(true);
+  const stage=page.data.stageOverview.segments[0].name;
+  page.data.selectedStage=stage;
+  rows[1]={...rows[1],id:'999'};changed=true;
+  await page.loadPlatformList(true);
+  assert.equal(calls[4].stablePrefix,true);
+  assert.equal(calls[4].previousPrefix,signature);
+  assert.equal(page.data.customers.length,0);
+  assert.match(page.data.platformError,/名单已变化/);
+  await page.retryPlatform();
+  assert.equal(calls.at(-1).pageNo,1);
+  assert.ok(!calls.at(-1).previousPrefix);
+  assert.ok(calls.every(q=>q.keyword==='李'&&q.followFilter==='DUE'));
+  assert.equal(page.data.selectedStage,stage);
+  assert.ok(page.data.customers.some(row=>row.id==='999'));
+  assert.ok(!page.data.customers.some(row=>row.id==='2'));
+  for(let i=1;i<=4;i++)await page.loadPlatformList(true);
+  assert.equal(page.data.customers.length,250);
+  assert.equal(calls.at(-1).previousPrefix,'b'.repeat(64));
+  await api.customers.page(1,10);
+  assert.deepEqual(calls.at(-1),{pageNo:1,pageSize:10});
+});

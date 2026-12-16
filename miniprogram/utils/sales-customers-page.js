@@ -49,6 +49,7 @@ module.exports=()=>({
   if(append&&(keyword!==this.__loadedKeyword||tab!==this.__loadedTab))append=false;
   const sessionGen=this.__http.sessionGeneration(),postKey=this.__postKey;
   const query=JSON.stringify([sessionGen,post.tenantId,post.orgId,postKey,post.roleCode,post.orgType,keyword,tab]);
+  if(this.__prefixRetry?.query!==query)this.__prefixRetry=null;
   const retry=this.__listRetry?.query===query?this.__listRetry:null;
   if(append&&retry)append=false;
   if(this.__listFlight&&this.__listFlight.query===query&&this.__listFlight.append===append&&this.__listFlight.gen===this.__loadGen)return this.__listFlight.promise;
@@ -92,12 +93,15 @@ module.exports=()=>({
    this.__prefix=res.prefix;this.__pageNo=res.loadedPage;this.__loadedKeyword=keyword;this.__loadedTab=tab;this.__loadedQuery=query;this.__total=res.total;this.__serverHasMore=merged.length<res.total&&res.lastCount>0;
    this.__listRetry=null;
    const pageSize=displaySize,stageOverview=PF.stageDistribution(merged,res.total);
-   const selectedStage=stageOverview.segments.some(item=>item.name===this.data.selectedStage)?this.data.selectedStage:'';
+   const stage=this.__prefixRetry?.stage||this.data.selectedStage;
+   this.__prefixRetry=null;
+   const selectedStage=stageOverview.segments.some(item=>item.name===stage)?stage:'';
    this.setData({platformStatus:'ready',platformRefreshing:false,platformError:'',customers:merged,pageSize,selectedStage,tabs:this.platformTabs(merged),stageOverview,...this.customerListPatch(merged,pageSize,selectedStage)});
   }).catch(err=>{
    if(this.handle401(err,sessionGen))return;
    if(this.stale(gen,sessionGen,postKey))return;
    if(err===prefixChanged){
+    this.__prefixRetry={query,stage:this.data.selectedStage};
     this.__prefix=null;this.__pageNo=0;this.__loadedQuery='';this.__listRetry=null;this.__serverHasMore=false;
     this.setData({platformStatus:'degraded',platformRefreshing:false,platformError:'客户名单已变化，请重试',pageSize:10,selectedStage:'',stageOverview:EMPTY_STAGE_OVERVIEW,customers:[],filteredCustomers:[],visibleCustomers:[],tabs:[],hasMore:false});
     return;
