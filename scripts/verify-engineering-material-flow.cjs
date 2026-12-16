@@ -81,6 +81,22 @@ test('工程原单可领用、退料、查看待结算和进入原收货质检�
   assert.match(read.text(), /已登记去向超出合格实收 0\.125吨/);
 });
 
+test('工程退料只回显财务已核实状态，失效后重现待结，不推动登记', async () => {
+  const state=await open(), row=state.row.movements[0];
+  assert.match(state.text(), /待财务结算/);
+  row.financeSettlementStatus='SETTLED';
+  await state.page.load();
+  assert.match(state.text(), /财务已结算/);
+  assert.doesNotMatch(state.text(), /待财务结算/);
+  delete row.financeSettlementStatus;
+  await state.page.load();
+  assert.match(state.text(), /待财务结算/);
+  row.kind='CONSUME';row.settlementStatus='REGISTERED';row.financeSettlementStatus='SETTLED';
+  await state.page.load();
+  assert.doesNotMatch(state.text(), /财务已结算/);
+  assert.equal(state.calls.length,0);
+});
+
 test('退料仅登记原材料去向，补发实收绑定待补原行及凭据', async () => {
   const s=await open(),p=s.page;
   p.pickKind({ detail: { value: '2' } }); input(p,'quantity','0.250'); input(p,'note','退供应商');
