@@ -51,15 +51,17 @@ module.exports = {
     const local = !kind && this._localFile?.assetId === assetId ? this._localFile : null;
     const code = String(data.code || '');
     const previewToken = this.data.context.submissionTerms?.businessMaterials?.versionToken;
+    const material = directory => directory?.sections
+      .filter(section => section.code === code && (kind !== 'workflow' || section.workflowSource))
+      .flatMap(section => section.files).find(file => file.assetId === assetId);
     const referenced = (context, source) => kind === 'workflow'
       ? context.canSubmit && context.submissionTerms?.businessMaterials?.versionToken === previewToken
-        && context.submissionTerms?.businessMaterials?.sections.some(section => section.workflowSource && section.code === code && section.files.some(file => file.assetId === assetId))
+        && material(context.submissionTerms?.businessMaterials)
       : kind === 'business'
-      ? context.packets.find(record => record.version === version)?.businessMaterials?.sections
-        .some(section => section.code === code && section.files.some(file => file.assetId === assetId))
+      ? material(context.packets.find(record => record.version === version)?.businessMaterials)
       : kind === 'results'
-      ? context.canSubmit && source?.resultVersion === version && source.files.some(file => file.assetId === assetId && file.slot === slot)
-      : kind === 'packets' && context.packets.some(record => record.version === version && record.files.some(file => file.assetId === assetId && file.slot === slot));
+      ? context.canSubmit && source?.resultVersion === version && source.files.find(file => file.assetId === assetId && file.slot === slot)
+      : kind === 'packets' && context.packets.find(record => record.version === version)?.files.find(file => file.assetId === assetId && file.slot === slot);
     if (!local && !referenced(this.data.context, this.data.source)) return;
     const request = this._preview = { scope: this._scope }, edit = this._edit;
     const alive = () => this._visible && this.alive(request.scope) && this._preview === request && (!local || this._edit === edit);
@@ -70,7 +72,7 @@ module.exports = {
           : kind === 'business' ? await api.businessDownload(this.commissionId, version, code, assetId)
           : kind === 'results' ? await api.sourceDownload(this.data.context.customerId, version, assetId) : await api.download(this.commissionId, version, slot);
         if (!alive()) return;
-        const file = await require('../../utils/b-asset-download').downloadTicketFile({ http, downloadUrl: ticket.downloadUrl, alive, label: '工程移交资料' });
+        const file = await require('../../utils/b-asset-download').downloadTicketFile({ http, downloadUrl: ticket.downloadUrl, alive, label: '工程移交资料', timeout: 120000 });
         if (!alive()) return; path = file.tempFilePath; mime = file.contentType;
       }
       const fresh = await api.get(this.commissionId); if (!alive()) return;
@@ -79,9 +81,10 @@ module.exports = {
       if (kind === 'results' && context.canSubmit) {
         const result = await api.source(context.customerId); if (!alive()) return; source = model.source(result, context, model.id(post.orgId));
       }
-      if (local ? !context.canSubmit : !referenced(context, source)) throw { code: 1099000002, msg: '移交资料访问范围已变化' };
-      if (/^image\//i.test(mime || '')) wx.previewImage({ urls: [path] });
-      else wx.openDocument({ filePath: path, fileType: 'pdf', showMenu: true, fail: () => { if (alive()) this.setData({ error: '文件暂不能预览，请重试' }); } });
+      const allowed = local ? context.canSubmit && { title: this.data.confirmationTitle } : referenced(context, source);
+      if (!allowed) throw { code: 1099000002, msg: '移交资料访问范围已变化' };
+      require('../../utils/business-document').openFile(wx, { filePath: path, title: allowed.title,
+        contentType: mime, alive, failed: error => this.setData({ error }) });
     } catch (error) {
       if (!alive()) return;
       if (revoked(error)) return this.recheckAccess(error);

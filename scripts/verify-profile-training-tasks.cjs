@@ -483,6 +483,14 @@ test('总部课程缺失不使用示例课，未开始和完成课程的入口�
  }
 });
 
+test('个人页退出登录在独立按钮内水平、垂直居中，并沿用统一控件高度', () => {
+  const styles = fs.readFileSync(path.join(__dirname, '../miniprogram/styles/profile.wxss'), 'utf8');
+  const logout = styles.split('.profile-page .profile-logout{')[1].split('}')[0];
+  for (const rule of ['display:flex','align-items:center','justify-content:center','text-align:center','min-height:var(--zs-control-height)']) {
+    assert.ok(logout.includes(rule), rule);
+  }
+});
+
 test('总部我的可逐行进入业务查询、未读消息、设置和账号隐私，退出需二次确认', async () => {
   const env = await setup('hq-admin', url => url === '/platform/messages/center/summary' ? { count: 105 } : undefined);
   const post = { ...env.post, orgType: 'headquarters' };

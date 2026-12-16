@@ -9,14 +9,15 @@
  </view>
 </template>
 <template name="financeHome">
-<view class="wb-root fin-page fin-home"><brand-header branded divider account-font title="{{desk.title||'财务工作台'}}"/>
+<view class="wb-root fin-page fin-home {{desk.hq?'':'store-finance'}}"><brand-header branded divider account-font title="{{desk.title||'财务工作台'}}"/>
  <view class="fin-content wb-content">
   <view class="fin-home-intro wb-greeting"><view><text class="fin-home-greeting">{{desk.name}}</text></view><month-select wx:if="{{desk.hq}}" id="finance-month" class="fin-month-control" value="{{desk.period}}" bind:change="financeMonth"/></view>
 <view class="fin-refresh-slot"><view wx:if="{{financeRefreshing}}" class="fin-refresh-status">更新中…</view><view wx:elif="{{platformFinance.message}}" class="fin-refresh-status" bindtap="retryPlatformFinance">更新失败，点此重试</view></view>
   <home-overview id="role-overview" wx:if="{{!desk.hq}}" role="finance" period="{{desk.period}}" bind:monthchange="financeMonth">
-   <button class="finance-cash-entry" data-url="/pages/admin/cash-ledger/index?period={{desk.period}}" bindtap="go">
-    <text>月度资金归集</text><text wx:if="{{desk.cashPendingCount>0}}" class="finance-cash-badge">待补归属 {{desk.cashPendingCount}}笔</text>
-    <image class="finance-cash-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
+   <button class="finance-cash-entry" data-url="/pages/admin/cash-ledger/index?period={{desk.period}}" bindtap="go" aria-label="{{desk.period}} 月度资金归集{{desk.cashPendingCount>0?'，待补归属 '+desk.cashPendingCount+' 笔':''}}">
+    <image wx:if="{{!desk.cashPendingCount}}" class="finance-book-icon" src="/pages/admin/assets/finance-book.png" mode="aspectFit" aria-hidden="true"/>
+    <text>资金归集</text><text wx:if="{{desk.cashPendingCount>0}}" class="finance-cash-badge">待补归属 {{desk.cashPendingCount}}笔</text>
+    <image class="finance-cash-arrow" src="/assets/creation-chevron.png" mode="aspectFit" aria-hidden="true"/>
    </button>
   </home-overview>
   <view wx:else class="fin-card fin-home-summary"><view class="fin-home-metrics"><button wx:for="{{desk.metrics}}" wx:key="label" class="fin-home-metric {{item.tone}}" data-url="{{item.url}}" bindtap="go"><text>{{item.label}}</text><text>{{platformFinance&&!item.taskMetric?'¥':''}}{{item.value}}</text></button></view></view>
@@ -28,7 +29,12 @@
    <todo-preview wx:if="{{desk.tasks.length||(desk.todoState?desk.todoState.empty:(platformTodos.status==='ready'&&!platformTodos.refreshing&&!platformTodos.warning&&!platformTodos.refreshError))}}" appearance="home" finance-mode="{{!desk.hq}}" id="today-todos" rows="{{desk.tasks}}" scope="{{platformTodos.sessionGen+':'+platformTodos.postKey}}" bind:activate="openFinanceTask"/>
   </view>
   <view class="fin-card fin-home-shortcuts wb-tools"><view class="fin-heading"><text class="fin-title">常用办理</text></view><view class="fin-shortcuts {{desk.hq?'fin-shortcuts-three':''}}"><button class="fin-shortcut" wx:for="{{desk.shortcuts}}" wx:key="label" data-type="{{item.type}}" data-url="{{item.url}}" bindtap="openFinanceShortcut"><image src="{{item.icon}}" mode="aspectFit"/><text>{{item.label}}</text></button></view></view>
-  <view class="fin-card fin-home-list fin-home-progress"><view class="fin-heading"><text class="fin-title">正在办理</text><text wx:if="{{desk.todoState&&desk.todoState.complete&&!desk.hq&&desk.focusUrl&&!desk.focus.length&&!financeRefreshing&&platformFinance.status==='ready'}}" class="fin-muted">暂无</text><button class="fin-text" data-url="{{desk.focusUrl}}" bindtap="go">查看全部<image class="fin-chevron" src="/assets/creation-chevron-muted.png"/></button></view><button wx:for="{{desk.focus}}" wx:key="id" class="fin-link-row" data-key="{{item.id}}" data-url="{{item.url}}" bindtap="openFinanceTask"><view class="fin-grow"><text class="fin-name">{{item.name}}</text><text class="fin-muted">{{item.status}} · {{item.amount}}</text></view><image class="fin-chevron" src="/assets/creation-chevron-muted.png"/></button><view wx:if="{{!desk.focus.length&&desk.hq&&!financeRefreshing&&platformFinance.status==='ready'}}" class="fin-empty fin-home-empty"><text>暂无在办事项</text></view></view>
+  <button wx:if="{{!desk.hq&&!desk.focus.length}}" class="fin-card fin-home-progress fin-no-progress" data-url="{{desk.focusUrl}}" bindtap="go" aria-label="{{progressReady&&desk.todoState&&desk.todoState.complete?'暂无正在办理事项，查看全部':'查看全部正在办理事项'}}">
+   <text class="fin-title">正在办理</text>
+   <text wx:if="{{progressReady&&desk.todoState&&desk.todoState.complete}}" class="fin-muted">暂无</text>
+   <view class="fin-progress-link">查看全部<image class="fin-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view>
+  </button>
+  <view wx:else class="fin-card fin-home-list fin-home-progress"><view class="fin-heading"><text class="fin-title">正在办理</text><button class="fin-text" data-url="{{desk.focusUrl}}" bindtap="go">查看全部<image class="fin-chevron" src="/assets/creation-chevron-muted.png"/></button></view><button wx:for="{{desk.focus}}" wx:key="id" class="fin-link-row" data-key="{{item.id}}" data-url="{{item.url}}" bindtap="openFinanceTask"><view class="fin-grow"><text class="fin-name">{{item.name}}</text><text class="fin-muted">{{item.status}} · {{item.amount}}</text></view><image class="fin-chevron" src="/assets/creation-chevron-muted.png"/></button><view wx:if="{{!desk.focus.length&&desk.hq&&!financeRefreshing&&platformFinance.status==='ready'}}" class="fin-empty fin-home-empty"><text>暂无在办事项</text></view></view>
  </view>
 </view>
 </template>

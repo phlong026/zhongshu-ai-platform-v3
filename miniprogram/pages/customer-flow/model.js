@@ -348,4 +348,5 @@ function facts(step, workflow = {}) {
   return [];
 }
 function errorText(error) { return String(error && (error.msg || error.message) || '操作未完成，请重试'); }
-module.exports = { choices, choiceState, customChoice, completionIssues, QUOTE_CHOICES, houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, readyToFinish, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, reusableDesign, quotationMaterials, handoverChecklist, errorText };
+const UPLOAD_HINT = '支持 PDF、JPG/JPEG、PNG、DWG/DXF、Word、Excel。单个文件最大 300 MB，超过 200 MB 的文件无法在微信重新下载。';
+module.exports = { UPLOAD_HINT, choices, choiceState, customChoice, completionIssues, QUOTE_CHOICES, houseSelection, STEPS, SLOTS, definition, dateLabel, id, date, dateTime, fromCents, toCents, form, fieldRows, readyToFinish, payload, quoteOptions, slotFiles, workflow, records, facts, invitationView, reusableDesign, quotationMaterials, handoverChecklist, errorText };

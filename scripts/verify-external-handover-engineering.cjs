@@ -122,6 +122,21 @@ test('工程待接收及已建档项目直接打开本客户移交，原件使�
   assert.equal(h.previews.length,2);assert.ok(!h.calls.some(row=>row[0]==='GENERIC'));
   assert.equal(docs[2].file.text,'原工程的笔记');assert.equal(docs[3].file.assetId,'700');
 });
+test('工程档案用八步原件的真实类型打开表格，DXF 不进入图片或 PDF 预览',async()=>{
+  const requests=[];
+  const h=harness({download:async options=>{
+    requests.push(options);
+    return {tempFilePath:'/private',contentType:requests.length===1?'application/vnd.ms-excel':'image/vnd.dxf'};
+  }});
+  directProject(h);
+  await h.open();
+  for(const row of h.page.data.docs.slice(0,2)) await h.page.preview({currentTarget:{dataset:{file:row.file}}});
+  assert.equal(h.previews[0].fileType,'xls');
+  assert.equal(h.previews.length,1);
+  assert.match(h.page.data.error,/图纸|CAD/);
+  assert.deepEqual(requests.map(r=>r.timeout),[120000,120000]);
+  assert.ok(!h.calls.some(row=>row[0]==='GENERIC'));
+});
 test('直接移交只暴露有权访问的原件，其他客户和未接受的版本不会打开',async()=>{
   const h=harness();directProject(h);h.bundle.detail.canReadHandover=false;await h.open();
   assert.equal(h.calls.length,0);assert.equal(h.page.data.externalHandoverUrl,'');

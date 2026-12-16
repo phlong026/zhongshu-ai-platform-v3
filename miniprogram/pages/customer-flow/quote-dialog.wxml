@@ -7,8 +7,8 @@
       <button wx:else class="flow-link" bindtap="closeQuoteDialog">返回报价</button>
     </view>
     <block wx:if="{{quoteDialog==='upload'}}">
-      <view class="quote-sheet-hint flow-muted">每份不超过 30 MB，支持 PDF、JPG、JPEG、PNG。</view>
-      <view class="flow-muted">手机里的 PDF 可先发到文件传输助手，再从微信选。</view>
+      <view class="quote-sheet-hint flow-muted">{{fileHint}}</view>
+      <view class="flow-muted">手机里的文件可先发给文件传输助手，再从微信选。</view>
       <view wx:if="{{quotePickerError}}" class="flow-error" aria-live="polite">{{quotePickerError}}</view>
       <view class="quote-upload-sources">
         <button class="flow-secondary" data-slot="{{quoteUploadSlot}}" bindtap="chooseSlotCamera">拍照</button>
@@ -45,7 +45,7 @@
         </view>
         <block wx:if="{{step.canWrite}}">
           <view class="quote-sheet-hint flow-muted">关联本客户已办理的正式报价，带入原单、金额和版本。</view>
-          <view class="flow-muted">快速测算用于估价。外部 PDF 请在「报价文件」上传。</view>
+          <view class="flow-muted">快速测算用于估价。外部报价请在「报价文件」上传。</view>
           <view wx:if="{{quotesLoading}}" class="quote-sheet-hint flow-muted">正在读取本客户的正式报价</view>
           <view wx:elif="{{quotesError}}" class="flow-inline-actions">
             <text class="flow-muted">报价列表读取失败</text>
@@ -69,6 +69,7 @@
       </view></scroll-view>
 
       <button wx:if="{{step.canWrite&&form.attachments.length<10}}" class="add-evidence" bindtap="chooseEvidence">添加文件</button>
+      <text wx:if="{{step.canWrite&&form.attachments.length<10}}" class="flow-file-hint">{{fileHint}}</text>
     </block>
   </view>
 </view>

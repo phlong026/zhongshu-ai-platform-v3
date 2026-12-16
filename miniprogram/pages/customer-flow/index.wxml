@@ -84,6 +84,7 @@
           <view wx:for="{{form.attachments}}" wx:key="assetId" class="flow-file"><button class="flow-file-name" data-id="{{item.assetId}}" bindtap="previewFile">{{item.title}}</button><button wx:if="{{step.canWrite}}" class="flow-link" data-id="{{item.assetId}}" bindtap="removeFile" disabled="{{busy||uploading||uncertain||conflict}}">移除</button></view>
           <text wx:if="{{!form.attachments.length&&!step.canWrite}}" class="flow-muted">暂无资料</text>
           <button wx:if="{{step.canWrite&&form.attachments.length<10}}" class="add-evidence" bindtap="chooseEvidence" disabled="{{busy||uploading||uncertain||conflict}}">＋ {{step.code==='HOUSE_SELECTION'?(form.fields.selectionMode==='EXTERNAL_CUSTOM'?'添加定制方向凭据':'上传设计方案'):'添加测量原件'}}</button>
+          <text wx:if="{{step.canWrite&&form.attachments.length<10}}" class="flow-file-hint">{{fileHint}}</text>
         </view>
         <view wx:if="{{step.code==='INVITATION'&&(invitation.actualText||invitation.overdue||!step.canWrite&&invitation.appointmentText)}}" class="flow-card">
           <view wx:if="{{!step.canWrite&&invitation.appointmentText&&form.fields.invitationResult!=='CONFIRMED'}}" class="flow-fact"><text>约定到店</text><text>{{invitation.appointmentText||'未约定'}}</text></view>
@@ -126,7 +127,7 @@
           <view wx:for="{{form.attachments}}" wx:key="assetId" class="flow-file"><button class="flow-file-name" data-id="{{item.assetId}}" bindtap="previewFile">{{item.title}}</button><button wx:if="{{step.canWrite}}" class="flow-link" data-id="{{item.assetId}}" data-index="{{index}}" bindtap="removeFile" disabled="{{busy||uploading||uncertain||conflict}}">移除</button></view>
           <text wx:if="{{!form.attachments.length&&!step.canWrite}}" class="flow-muted">暂无资料</text>
           <view wx:if="{{step.canWrite&&form.attachments.length<10}}" class="flow-inline-actions"><button class="flow-secondary" bindtap="chooseFile" disabled="{{busy||uploading||uncertain||conflict}}">上传文件</button><button class="flow-secondary" bindtap="choosePhoto" disabled="{{busy||uploading||uncertain||conflict}}">拍照／相册</button></view>
-          <text wx:if="{{step.canWrite}}" class="flow-file-hint">PDF、JPG、PNG，单件最多 30 MB</text>
+          <text wx:if="{{step.canWrite&&form.attachments.length<10}}" class="flow-file-hint">{{fileHint}}</text>
         </view>
         <view wx:if="{{uploading||uploadFailed}}" class="flow-upload-state"><text>{{uploading?'正在上传：':'上传未完成：'}}{{uploadName}}</text><view wx:if="{{uploadFailed}}" class="flow-inline-actions"><button wx:if="{{uploadRetryable}}" class="flow-link" bindtap="retryUpload">重试核对</button><button wx:if="{{uploadRestartAllowed}}" class="flow-link" bindtap="restartUpload">重新上传</button><button class="flow-link" bindtap="discardUpload">取消</button></view></view>
         </block>

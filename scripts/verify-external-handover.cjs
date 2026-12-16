@@ -190,6 +190,34 @@ test('只标识已核对的 03/06 业务原件，按原归档位置申请预览'
   assert.equal(h.page.data.direct,null);
   assert.equal(h.controls().filter(node=>node.attrs?.bindtap==='directPreview').length,0);
 });
+test('客户直接移交按原件格式打开报价表，CAD 图纸不能当成图片',async()=>{
+  const value=directState(), requests=[];
+  value.designFiles[0].title='结构图.dwg'; value.quoteFiles[0].title='预算.xlsx';
+  const h=harness({route:{customerId:'42'},api:{directGet:async()=>copy(value),directReceivers:async()=>[]},
+    download:async options=>{
+      requests.push(options);
+      return {tempFilePath:'/ticket-file',contentType:requests.length===1?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'image/vnd.dwg'};
+    }});
+  await h.open();
+  await h.page.directPreview(originalButton(h,'quoteFiles','111'));
+  assert.equal(h.previews[0].fileType,'xlsx');
+  await h.page.directPreview(originalButton(h,'designFiles',value.designFiles[0].assetId));
+  assert.equal(h.previews.length,1);
+  assert.match(h.page.data.error,/图纸|CAD/);
+  assert.deepEqual(requests.map(r=>r.timeout),[120000,120000]);
+});
+test('外委移交已冻结的测量附件按原格式预览，并保留版本绑定',async()=>{
+  const h=harness({kind:'pending',role:'engineer',download:async()=>({tempFilePath:'/private',contentType:'application/msword'})});
+  const section={code:'MEASUREMENT',recordId:'23',entries:[],files:[{assetId:'292',title:'测量报告.doc'}]};
+  h.state.currentPacket.businessMaterials={versionToken:'frozen',sections:[section]};
+  h.state.packets=[copy(h.state.currentPacket)];
+  await h.open();
+  await h.page.previewFile(fileEvent({kind:'business',version:1,code:'MEASUREMENT',assetId:'292'}));
+  assert.deepEqual(h.callsFor('businessDownload')[0].args,['91',1,'MEASUREMENT','292']);
+  assert.equal(h.previews[0].fileType,'doc');
+  await h.page.previewFile(fileEvent({kind:'business',version:2,code:'MEASUREMENT',assetId:'292'}));
+  assert.equal(h.previews.length,1);
+});
 test('06 同源原件缺显式 originSource 时按授权同版目录标识，历史按自己冻结的材料核对',async()=>{
   const value=directState();
   const [quote]=value.quoteFiles;

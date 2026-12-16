@@ -125,6 +125,36 @@ test('invalid arrival quantities and missing actual evidence stop before upload 
  }
 });
 
+test('材料到货只核对所选行剩余，超收在上传凭据前提示，已付款也可如实补齐',async()=>{
+ const {P,calls}=harness(),data=bundle();
+ data.detail.managerUserId='71';
+ data.materials.plans[0].lines.push({materialId:'95',supplyId:'96',name:'钢材',unit:'吨',quantity:'30.125',received:'10.500',remaining:'19.625',termsLocked:true,paidCents:5000});
+ const view=P.recordView(data,{view:'material',planId:'92',writeRole:true,userId:'71'});
+ const form={...view.form,supplyId:'96',actual:'20',transaction:'cljh-222',file:{path:'/receipt.png'}};
+ assert.equal(form.supplyOptions[1].limitText,'本次最多可收 19.625 吨');
+ await assert.rejects(P.perform('arrival','91',form,null,'excess'),error=>error.msg.includes('19.625 吨'));
+ assert.equal(calls.length,0);
+ await P.perform('arrival','91',{...form,actual:'19.625'},null,'exact');
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].id,'96');
+ assert.equal(calls[1].body.actual,19.625);
+});
+
+test('到货提示优先显示服务端实际原因，旧服务的通用报错不能误报付款锁定',()=>{
+ const {P}=harness();
+ const msg='累计到货超过计划数量，剩余可收 3 袋';
+ for(const detail of [{msg},{message:msg}])assert.equal(P.errorText({code:1115000004,...detail},'arrival'),msg);
+ const old={code:1115000004,message:'材料操作不合法（调整越界或已付款锁定）'};
+ assert.match(P.errorText(old,'arrival'),/可收|剩余/);
+ assert.doesNotMatch(P.errorText(old,'arrival'),/付款/);
+ assert.equal(P.errorText(old,'material-adjust'),old.message);
+});
+
+test('到货表单在实际数量旁提示所选材料当前上限',()=>{
+ const fields=fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/build/record/record-fields.wxml'),'utf8');
+ assert.ok(fields.includes('form.supplyOptions[supplyIndex].limitText'));
+});
+
 test('待定价、部分定价和已取消的原计划分别展示，付款只关联有应付编号的材料行',()=>{
  const make=(lines,finance=true)=>{
   const data={plan:{id:'91',lines},materialFinanceVisible:finance,fields:[]};

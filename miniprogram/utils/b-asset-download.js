@@ -1,4 +1,6 @@
 /** B 短票据代理带当前身份；外部 HTTPS 签名地址不携带平台凭据。 */
+const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
+const TOO_LARGE = '微信单次下载最多 200 MB，请联系上传人获取原件';
 function downloadError(message) {
   const error = new Error(message);
   error.msg = message;
@@ -45,7 +47,7 @@ async function downloadTicketFile(options) {
     const task = wx.downloadFile({
       url: proxy ? origin + path : rawUrl,
       header,
-      timeout: 15000,
+      timeout: opts.timeout || 15000,
       success(response) {
         try {
           requireSession(opts.alive);
@@ -64,17 +66,28 @@ async function downloadTicketFile(options) {
       },
       fail(error) {
         try { requireSession(opts.alive); } catch (stale) { reject(stale); return; }
-        reject(downloadError(error && error.errMsg || '文件下载失败，请重试'));
+        // 客户端错误可能包含带票据的完整地址，不能直接展示给用户。
+        const reason = String(error?.errMsg || '').toLowerCase();
+        const tooLarge = (reason.includes('exceed') && reason.includes('size'))
+          || reason.includes('too large') || reason.includes('200mb') || reason.includes('200 mb');
+        reject(downloadError(tooLarge ? TOO_LARGE : '文件下载失败，请重试'));
       }
     });
-    if (task && typeof task.onHeadersReceived === 'function') {
-      task.onHeadersReceived(response => {
-        const headers = response && response.header || {};
-        const key = Object.keys(headers).find(name => name.toLowerCase() === 'content-type');
-        contentType = key ? String(headers[key]) : '';
-      });
-    }
+    const checkSize = size => {
+      if (Number(size) > MAX_DOWNLOAD_BYTES) {
+        reject(downloadError(TOO_LARGE));
+        task.abort?.();
+      }
+    };
+    task?.onHeadersReceived?.(response => {
+      const headers = response?.header || {};
+      for (const [key, value] of Object.entries(headers)) {
+        if (key.toLowerCase() === 'content-type') contentType = String(value);
+        if (key.toLowerCase() === 'content-length') checkSize(value);
+      }
+    });
+    task?.onProgressUpdate?.(progress => checkSize(progress.totalBytesExpectedToWrite));
   });
 }
 
-module.exports = {downloadTicketFile};
+module.exports = {downloadTicketFile, MAX_DOWNLOAD_BYTES, TOO_LARGE};

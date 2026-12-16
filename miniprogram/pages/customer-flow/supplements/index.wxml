@@ -11,7 +11,7 @@
       <button class="flow-secondary {{(files.length>=20||picking||saving||uncertain||uploading||uploadName)?'is-disabled':''}}" bindtap="chooseAttachment" disabled="{{files.length>=20||picking||saving||uncertain||uploading||uploadName}}">添加文件</button>
       <button class="flow-primary {{(picking||saving||uploading||uploadName)?'is-disabled':''}}" bindtap="saveSupplement" loading="{{saving}}" disabled="{{picking||saving||uploading||uploadName}}">{{uncertain?'重试原记录':'保存附加资料'}}</button>
     </view>
-    <text class="flow-muted">支持 PDF、JPG、PNG，每件最多 30 MB，最多 20 件</text>
+    <text class="flow-muted">最多 20 件。{{fileHint}}</text>
     <view wx:if="{{uploadName}}" class="flow-upload-state"><text>{{uploading?'正在上传':'待上传'}} · {{uploadName}}</text><text wx:if="{{uploadError}}">{{uploadError}}</text>
       <view wx:if="{{!uploading}}" class="flow-inline-actions"><button wx:if="{{retryUploadAllowed}}" class="flow-link" bindtap="retryUpload">重试上传</button><button class="flow-link" bindtap="discardUpload">移除这项</button></view>
     </view>
