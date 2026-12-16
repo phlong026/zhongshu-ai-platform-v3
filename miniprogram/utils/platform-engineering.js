@@ -57,7 +57,7 @@ function homeStats(cards, available = true) {
     ['IN_PROGRESS', '在建'], ['PENDING_START', '待开工'],
     ['READY_DELIVER', '待交付'], ['', '全部项目']
   ].map(([status, label]) => ({
-    label, value: available ? (status ? cards.filter(card => card.statusKey === status).length : cards.length) : '—',
+    label, value: available ? (status ? cards.filter(card => (card.statusKey ?? card.status) === status).length : cards.length) : '—',
     filter: status ? label : '全部'
   }));
 }

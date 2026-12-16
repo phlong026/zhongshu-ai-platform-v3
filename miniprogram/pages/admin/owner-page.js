@@ -107,6 +107,7 @@ module.exports = function(kind) {
       const filing = Filing.available().then(canCreate => {
         if (!stale()) this.setData({canCreate});
       }).catch(failed);
+      flight.projects = projects; // 账本只依赖项目读取，建档仍须独立确认资格。
       flight.promise = Promise.all([projects, filing]).finally(() => this.finishOwnerRead('__ownerHomeFlight', flight));
       this.refreshPlatView();
       return flight.promise;

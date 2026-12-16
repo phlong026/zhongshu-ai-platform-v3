@@ -209,9 +209,13 @@ async function uploadVoucher(filePath, assetType, { nodeEvidence = false } = {})
   const alive = http.sessionGuard();
   const requireAlive = () => { if (!alive()) throw { code: 0, msg: '身份已切换，请重新选择文件' }; };
   const financeApi = require('../finance');
-  const fsData = await financeApi.readFileBase64(filePath);
+  // 真机默认返回 ArrayBuffer，避免同时保留 Base64 和逐字节 JS 字符串。
+  const fs = wx.getFileSystemManager();
+  const raw = await new Promise((resolve,reject) => fs.readFile({
+    filePath, success: result => resolve(result.data), fail: reject
+  }));
   requireAlive();
-  const binary = base64ToBinary(fsData);
+  const binary = typeof raw === 'string' ? wx.base64ToArrayBuffer(raw) : raw;
   // Only node acceptance may choose the existing PDF evidence type; site photos remain image-only.
   const mimeType = financeApi.voucherMime(filePath, binary, { allowPdf: nodeEvidence || assetType !== 'ENG_SITE_PHOTO' });
   if (nodeEvidence) assetType = mimeType === 'application/pdf' ? 'ENG_DRAWING' : 'ENG_SITE_PHOTO';
@@ -224,15 +228,16 @@ async function uploadVoucher(filePath, assetType, { nodeEvidence = false } = {})
     requireAlive();
     if (voucherIdentity() === identity) return cachedAssetId; // 同身份、同会话重试复用
   }
-  const stat = wx.getFileSystemManager().statSync(filePath);
-  const sizeBytes = stat.size || binary.length;
+  const sizeBytes = binary.byteLength;
   // MIME 以字节魔数为准；识别不出的格式（HEIC/WebP/GIF…）在本地直接拒绝，不浪费一次票据上传。
   // 现场照片只收 JPG/PNG，图纸/合同/财务凭据额外允许 PDF。
   const ticket = await assets.uploadTicket(assetType, mimeType, sizeBytes, sha);
   requireAlive();
   const assetId = ticket.assetId;
   await BAsset.putTicketBytes({ http, uploadUrl: ticket.uploadUrl,
-    bytes: wx.base64ToArrayBuffer(fsData), mimeType, alive, label: '工程凭据' });
+    // 按 1 Mbps 上行、双路平分、传输留 25% 余量 + 12 秒连接预算；大图另限单路，绝对上限 120 秒。
+    timeout: Math.min(120000, Math.max(15000, 12000 + Math.ceil(sizeBytes * 8 * 2 * 1.25 / 1000))),
+    bytes: binary, mimeType, alive, label: '工程凭据' });
   requireAlive();
   const completed = await assets.complete(assetId);
   requireAlive();

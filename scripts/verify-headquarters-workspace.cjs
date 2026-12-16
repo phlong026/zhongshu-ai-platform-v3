@@ -597,3 +597,15 @@ test('无租户字段的岗位仍拒绝切租户、切岗后的旧结果与显�
   auth.savePosts([{ ...post, tenantId: '2' }]);
   assert.equal(S.current(), null);
 });
+
+test('runtime-16: 总部工作台仅合并同岗位同时显示，隐藏后重新核身份', async () => {
+  const env=await setup();
+  const page=await env.open('/pages/headquarters/workbench');
+  const count=()=>env.requests.filter(x=>x.route===PREFIX+'/context').length;
+  const initial=count();
+  const first=page.onShow(),second=page.onShow();
+  await Promise.all([first,second]);await flush();
+  assert.equal(count()-initial,1);
+  page.onHide();await page.onShow();await flush();
+  assert.equal(count()-initial,2);
+});

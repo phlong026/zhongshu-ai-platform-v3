@@ -1767,3 +1767,29 @@ test('P-LAYOUT A11 锚点恰在页尾仍恢复已读后页，不能被视口高�
   assert.equal(top,5060);
   list.onUnload();
 });
+
+test('runtime-15: 工程首页统计不再为每项建立卡片，最近档案和统计仍精确',async t=>{
+  const h=await setup();
+  const P=require('../miniprogram/utils/platform-engineering');
+  const sizes=[],make=P.listCards;
+  t.mock.method(P,'listCards',function(records){sizes.push(records.length);return make(records);});
+  h.projects(Array.from({length:200},(_,i)=>({...rows[i%3],id:String(i+1)})));
+  await h.open('/pages/build/home/index');const page=current();
+  assert.equal(page.data.eng.projectCount,200);
+  assert.deepEqual(page.data.eng.stats.map(x=>x.value),[67,67,66,200]);
+  assert.equal(page.data.eng.recent.name, rows[0].name);
+  assert.deepEqual(sizes,[1]);
+});
+
+test('runtime-15: 工程列表闲置才退避，变更后恢复首轮，隐藏即停',async t=>{
+  t.mock.timers.enable({apis:['setInterval']});
+  const h=await setup(); await h.open('/pages/build/projects/index');const page=current();
+  const start=h.projectRequests.length;
+  const tick=async()=>{t.mock.timers.tick(6000);await flush();};
+  await tick();assert.equal(h.projectRequests.length-start,1);
+  await tick();assert.equal(h.projectRequests.length-start,1,'内容不变时跳过第二次整表读取');
+  h.projects(rows.slice(1));
+  await tick();assert.equal(page.data.cards.length,2);
+  await tick();assert.equal(h.projectRequests.length-start,3);
+  page.onHide();await tick();assert.equal(h.projectRequests.length-start,3);
+});
