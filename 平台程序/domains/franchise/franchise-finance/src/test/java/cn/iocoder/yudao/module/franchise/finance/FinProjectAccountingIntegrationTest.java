@@ -172,7 +172,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.execute("ALTER TABLE fr_eng_collection ADD COLUMN IF NOT EXISTS id bigint, ADD COLUMN IF NOT EXISTS stage text, ADD COLUMN IF NOT EXISTS amount_cents bigint");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection_term(company_id bigint,project_id bigint,stage text)");
         jdbc.execute("ALTER TABLE fr_eng_collection ADD COLUMN IF NOT EXISTS occurred_at date");
-        jdbc.execute("ALTER TABLE fr_eng_collection_term ADD COLUMN IF NOT EXISTS amount_cents bigint, ADD COLUMN IF NOT EXISTS create_time timestamptz DEFAULT now()");
+        jdbc.execute("ALTER TABLE fr_eng_collection_term ADD COLUMN IF NOT EXISTS id bigint, ADD COLUMN IF NOT EXISTS amount_cents bigint, ADD COLUMN IF NOT EXISTS create_time timestamptz DEFAULT now()");
         jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS customer_id bigint");
         jdbc.execute("ALTER TABLE fr_sale_stage_receipt ADD COLUMN IF NOT EXISTS amount_cents bigint");
         FinExpenseSourceFixture.install(jdbc);
@@ -1032,6 +1032,75 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 receipt,secondRefund,"第二笔退回",LocalDate.now(),null,null,null));
         assertThat(accounting.get(finance,project)).containsEntry("contractNetReceiptsCents",expectedNet)
                 .containsEntry("engineeringAgreedReceivableCents",expectedRemaining).doesNotContainKey("engineeringAgreementNeedsReview");
+    }
+
+
+    @Test void onlyATraceableUniqueVoidedReceiptIsKnownZeroAndOtherCollectionsStillCount() {
+        long org=finance.orgId();
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?",project);
+        jdbc.update("INSERT INTO fr_eng_collection_term(company_id,project_id,stage,amount_cents) VALUES(?,?,'START',100000)",org,project);
+        long receipt=workbench.register(finance,"f07-revoked",entry("project:"+project,"receipt",50000,"COMPANY"));
+        jdbc.update("""
+            INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,occurred_at,receipt_id)
+            VALUES(?,?,?,'START',50000,?,?),(?,?,?,'START',15000,?,NULL)
+            """,IdWorker.getId(),org,project,LocalDate.now(),receipt,IdWorker.getId(),org,project,LocalDate.now());
+        jdbc.update("UPDATE fr_fin_receipt SET status='已撤销' WHERE id=?",receipt);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreedReceivableCents","85000")
+                .doesNotContainKey("engineeringAgreementNeedsReview");
+        jdbc.update("UPDATE fr_eng_collection SET receipt_id=? WHERE company_id=? AND project_id=? AND receipt_id IS NULL",receipt,org,project);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreementNeedsReview",true)
+                .doesNotContainKey("engineeringAgreedReceivableCents");
+        jdbc.update("UPDATE fr_eng_collection SET receipt_id=NULL WHERE company_id=? AND project_id=? AND amount_cents=15000",org,project);
+        jdbc.update("UPDATE fr_fin_receipt SET deleted=true WHERE id=?",receipt);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreementNeedsReview",true)
+                .doesNotContainKey("engineeringAgreedReceivableCents");
+    }
+
+    @Test void unlinkedBookMustIdentifyTheOriginalProjectBeforeAgreementCanCountItsReceipt() {
+        long org=finance.orgId(), otherCustomer=IdWorker.getId();
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?",project);
+        jdbc.update("INSERT INTO fr_customer(id,company_id,name,phone) VALUES(?,?,'另一户前期客户',?)",
+                otherCustomer,org,Long.toString(otherCustomer));
+        jdbc.update("INSERT INTO fr_eng_collection_term(company_id,project_id,stage,amount_cents) VALUES(?,?,'SIGN_AFTER',100000)",org,project);
+        long book=workbench.createBook(finance,"f07-other-customer-book",new FinWorkbenchService.BookCommand("另一户前期账",otherCustomer,null));
+        long receipt=workbench.register(finance,"f07-book-receipt",entry("book:"+book,"receipt",50000,"COMPANY"));
+        assertThat(jdbc.queryForMap("SELECT book_id,project_id,customer_id FROM fr_fin_receipt WHERE id=?",receipt))
+                .containsEntry("book_id",book).containsEntry("project_id",null).containsEntry("customer_id",null);
+        var day=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        jdbc.update("""
+            INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,occurred_at,receipt_id)
+            VALUES(?,?,?,'SIGN_AFTER',50000,?,?)
+            """,IdWorker.getId(),org,project,day,receipt);
+        assertUnknownOriginalBook();
+
+        jdbc.update("UPDATE fr_fin_book SET customer_id=? WHERE id=?",bookCustomer,book);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreedReceivableCents","50000")
+                .doesNotContainKey("engineeringAgreementNeedsReview");
+        // The same customer alone no longer identifies this project when that customer has two projects.
+        long otherProject=IdWorker.getId();
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,customer_id,name,status) VALUES(?,?,?,'客户第二个项目','PENDING_START')",
+                otherProject,org,bookCustomer);
+        assertUnknownOriginalBook();
+        jdbc.update("UPDATE fr_fin_book SET commission_id=? WHERE id=?",IdWorker.getId(),book);
+        assertUnknownOriginalBook();
+
+        jdbc.update("UPDATE fr_fin_book SET commission_id=? WHERE id=?",commission,book);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreedReceivableCents","50000")
+                .doesNotContainKey("engineeringAgreementNeedsReview");
+        jdbc.update("UPDATE fr_fin_receipt SET status='已撤销' WHERE id=?",receipt);
+        jdbc.update("""
+            INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,occurred_at,receipt_id)
+            VALUES(?,?,?,'SIGN_AFTER',15000,?,NULL)
+            """,IdWorker.getId(),org,project,day);
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreedReceivableCents","85000")
+                .doesNotContainKey("engineeringAgreementNeedsReview");
+        jdbc.update("UPDATE fr_fin_book SET customer_id=NULL,commission_id=NULL WHERE id=?",book);
+        assertUnknownOriginalBook();
+    }
+
+    private void assertUnknownOriginalBook() {
+        assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreementNeedsReview",true)
+                .doesNotContainKey("engineeringAgreedReceivableCents");
     }
 
     @Test void sharedOrUnresolvedEngineeringReceiptsRequireReviewOfTheWholeAgreement() {
