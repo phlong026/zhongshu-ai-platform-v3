@@ -292,6 +292,72 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(PerfMetrics.taskValue(metrics.sources(actor,"2026-10",List.of()),"auto:collectionsAmount",102L)).isZero();
  }
  @Test @org.springframework.transaction.annotation.Transactional
+ void operatingReimbursementsUseExactlyOneEligibleOriginalAndKeepUnknownTermsSeparate() {
+  createTables();
+  // The production payment id is a globally unique bigint. Match the real constraint in the fixture.
+  jdbc.execute("ALTER TABLE fr_fin_payment ADD PRIMARY KEY (id)");
+  jdbc.execute("SET LOCAL TIME ZONE 'UTC'");
+  var boss=fixture.post(fixture.store().orgId(),"boss",null);
+  long org=boss.orgId();
+  jdbc.update("""
+      INSERT INTO fr_fin_payable(id,company_id,total_cents,source_type,source_ref,business_date,due_date)
+      SELECT id,?::bigint,amount,kind,reference,DATE '2026-10-01',due::date FROM (VALUES
+        (1,777777,'reimbursement','101','2026-10-10'),
+        (2,777777,'reimbursement','0101',NULL),(3,777777,'reimbursement','+101',NULL),
+        (4,777777,'reimbursement','9223372036854775808',NULL),(5,777777,'reimbursement','102',NULL),
+        (6,777777,'reimbursement','103',NULL),(7,10000,'manual',NULL,NULL),
+        (8,8000,'manual',NULL,NULL),(9,777777,'reimbursement','104','2026-12-10'),
+        (10,777777,'reimbursement','105',NULL),(11,777777,'reimbursement','106',NULL)
+      ) x(id,amount,kind,reference,due)
+      """,org);
+  jdbc.update("INSERT INTO fr_fin_payable_terms VALUES(?,8,0,'2026-12-01',8000,NULL,'LEGACY')",org);
+  jdbc.update("""
+      INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,pending_link_cents,status,pay_date,funding_type,voided_at,deleted)
+      SELECT id,?::bigint + other,payable,amount,pending,status,day::date,funding,void_at::timestamptz,removed FROM (VALUES
+        (101,0,91,11000,NULL,'已核实','2026-10-02','EMPLOYEE',NULL,false),
+        (102,1,92,11000,NULL,'已核实','2026-10-02','EMPLOYEE',NULL,false),
+        (103,0,93,11000,NULL,'已作废','2026-10-02','EMPLOYEE','2026-10-31 16:00:00+00',false),
+        (104,0,94,13000,NULL,'已核实','2026-11-01','EMPLOYEE',NULL,false),
+        (105,0,95,11000,NULL,'已核实','2026-10-02','COMPANY',NULL,false),
+        (106,0,96,11000,NULL,'已核实','2026-10-02','EMPLOYEE',NULL,true),
+        (107,0,1,2100,NULL,'已核实','2026-10-06','COMPANY',NULL,false),
+        (108,0,7,7000,1000,'已核实','2026-10-03','COMPANY',NULL,false),
+        (109,0,7,5000,3000,'已核实','2026-10-07','COMPANY',NULL,false)
+      ) x(id,other,payable,amount,pending,status,day,funding,void_at,removed)
+      """,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,source_type,source_ref)
+      VALUES(201,?,1000,'已登记','2026-10-05','manual','employee-recovery:1'),
+            (202,?,550,'已登记','2026-10-05','manual','employee-recovery:3')
+      """,org,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_refund(id,company_id,receipt_id,payment_id,amount_cents,status,date,refund_direction,funding_type)
+      VALUES (301,?,NULL,101,2000,'已核实','2026-10-03','expense','EMPLOYEE'),
+             (302,?,201,NULL,120,'已核实','2026-10-05','client',NULL),
+             (303,?,NULL,108,5000,'已核实','2026-10-07','expense','COMPANY'),
+             (304,?,NULL,104,1600,'已核实','2026-11-01','expense','EMPLOYEE')
+      """,org,org,org,org);
+  // 11000-2000+(1000-120)-2100 for the only supported October reimbursement.
+  // Ordinary payments cap each line before adding: min(6000,2000)+min(2000,5000).
+  var october=operating.analytics(boss,"2026-10");
+  var totals=(Map<?,?>)october.get("totals");
+  var aging=(Map<?,?>)october.get("payableAging");
+  assertThat(totals.get("payableOutstandingCents")).isEqualTo(13780L);
+  assertThat(totals.get("payableHistoryUnverifiedCount")).isEqualTo(1L);
+  assertThat(totals.get("coverage")).isNull();
+  assertThat(aging.get("d1_30")).isEqualTo(7780L);
+  assertThat(aging.get("undated")).isEqualTo(6000L);
+  var november=operating.analytics(boss,"2026-11");
+  assertThat(((Map<?,?>)november.get("totals")).get("payableOutstandingCents")).isEqualTo(25180L);
+  assertThat(((Map<?,?>)november.get("payableAging")).get("notDue")).isEqualTo(11400L);
+  var december=operating.analytics(boss,"2026-12");
+  assertThat(((Map<?,?>)december.get("totals")).get("payableOutstandingCents")).isEqualTo(33180L);
+  assertThat(((Map<?,?>)december.get("totals")).get("payableHistoryUnverifiedCount")).isNull();
+  assertThat(JsonUtils.toJsonString(operating.analytics(boss,"2026-10"))).isEqualTo(JsonUtils.toJsonString(october));
+ }
+
+
+ @Test @org.springframework.transaction.annotation.Transactional
  void ownerAndDatedPayablesDeductOnlyEffectiveRecoveryRefundsByTheirOwnDate() throws Exception {
   createHomeCommissionTables();
   var actor=fixture.post(fixture.store().orgId(),"boss",null);long org=actor.orgId();
@@ -1349,7 +1415,223 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("ALTER TABLE fr_fin_refund ADD transaction_no text, ADD voucher_file_id bigint, ADD reason text");
  }
 
+ @Test @org.springframework.transaction.annotation.Transactional
+ @SuppressWarnings("unchecked")
+ void sixMonthOperatingTrendPreservesCashFactsAndSnapshotOrder(){
+  createTables();
+  var actor=fixture.post(fixture.store().orgId(),"boss",null);
+  long org=actor.orgId();
+  // Business DATE, not the session time zone: cross a year and a leap day; keep a zero month.
+  jdbc.execute("SET LOCAL TIME ZONE 'America/Los_Angeles'");
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,source_type,deleted)
+      SELECT id,?::bigint + other,amount,status,day::date,'manual',removed FROM (VALUES
+        (1,0,5000000007,'已登记','2023-11-01',false), (2,0,1234,'已登记','2024-02-29',false),
+        (3,0,1234,'已登记','2024-02-29',false), (4,0,500,'已登记','2024-02-29',false),
+        (5,0,700,'已登记','2023-10-31',false), (6,0,800,'已登记','2024-05-01',false),
+        (7,0,21,'已登记',NULL,false), (8,0,22,'已作废','2024-03-01',false),
+        (9,0,23,'已登记','2024-03-01',true), (10,1,24,'已登记','2024-03-01',false)
+      ) x(id,other,amount,status,day,removed)
+      """,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_payment(id,company_id,amount_cents,status,pay_date,funding_type,deleted)
+      SELECT id,?::bigint + other,amount,status,day::date,funding,removed FROM (VALUES
+        (11,0,20200,'已核实','2023-12-31','COMPANY',false), (12,0,500,'已核实','2024-02-29','COMPANY',false),
+        (13,0,31,'已核实','2024-03-01','EMPLOYEE',false), (14,0,32,'已作废','2024-03-01','COMPANY',false),
+        (15,0,33,'已核实','2024-03-01','COMPANY',true), (16,1,34,'已核实','2024-03-01','COMPANY',false),
+        (17,0,35,'已核实',NULL,'COMPANY',false), (18,0,36,'已核实','2024-05-01','COMPANY',false)
+      ) x(id,other,amount,status,day,funding,removed)
+      """,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_fund_movement VALUES
+        (?,'TRANSFER',4,12),(?,'TRANSFER',2,11),(?,'LOAN_IN',3,NULL)
+      """,org,org+1,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_refund(id,company_id,amount_cents,status,date,refund_direction,funding_type,replaced_by_id,deleted)
+      SELECT id,?::bigint + other,amount,status,day::date,kind,funding,replaced,removed FROM (VALUES
+        (21,0,5200,'已核实','2024-01-01','expense','COMPANY',NULL,false),
+        (22,0,100,'已核实','2024-04-30','client',NULL,NULL,false),
+        (23,0,20,'已核实','2024-04-30','expense','COMPANY',NULL,false),
+        (24,0,41,'已核实','2024-03-01','expense','EMPLOYEE',NULL,false),
+        (25,0,42,'已作废','2024-03-01','client',NULL,NULL,false),
+        (26,0,43,'已核实','2024-03-01','client',NULL,22,false),
+        (27,0,44,'已核实','2024-03-01','expense','COMPANY',NULL,true),
+        (28,1,45,'已核实','2024-03-01','client',NULL,NULL,false),
+        (29,0,46,'已核实',NULL,'client',NULL,NULL,false),
+        (30,0,47,'已核实','2024-05-01','client',NULL,NULL,false)
+      ) x(id,other,amount,status,day,kind,funding,replaced,removed)
+      """,org);
+  var report=operating.analytics(actor,"2024-04");
+  var trend=(List<Map<String,Object>>)report.get("trend");
+  assertThat(trend).allSatisfy(row -> assertThat(row.keySet()).containsExactly("period","incomeCents","paidCents","netCents"));
+  assertThat(trend).extracting(row->row.get("period"),row->row.get("incomeCents"),row->row.get("paidCents"),row->row.get("netCents"))
+      .containsExactly(tuple("2023-11",5000000007L,0L,5000000007L),tuple("2023-12",0L,20200L,-20200L),
+          tuple("2024-01",0L,-5200L,5200L),tuple("2024-02",2468L,0L,2468L),
+          tuple("2024-03",0L,0L,0L),tuple("2024-04",0L,80L,-80L));
+  assertThat(((Map<?,?>)report.get("totals")).get("net6MonthsCents")).isEqualTo(4999987395L);
+  // Byte-for-byte signature of the same synthetic report produced by the original 24 queries.
+  assertThat(report.get("sourceSignature")).isEqualTo("0d66ffc5ae0b51adcde2fcfa2fd3eaca3207f013f6cd27a62d0b9792a7588765");
+  jdbc.update("UPDATE fr_fin_refund SET status='已作废' WHERE id=22");
+  assertThat(operating.analytics(actor,"2024-04").get("sourceSignature")).isNotEqualTo(report.get("sourceSignature"));
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ @SuppressWarnings("unchecked")
+ void emptySixMonthOperatingReportUsesOneTrendQueryAndFourOtherReads(){
+  createTables();
+  var actor=fixture.post(fixture.store().orgId(),"boss",null);
+  var counted=new JdbcTemplate(jdbc.getDataSource()){
+   int statements;
+   @Override protected void applyStatementSettings(java.sql.Statement statement) throws java.sql.SQLException {
+    super.applyStatementSettings(statement);
+    statements++;
+   }
+  };
+  var report=new PerfOperatingService(null,null,null,counted).analytics(actor,"2024-04");
+  var trend=(List<Map<String,Object>>)report.get("trend");
+  assertThat(trend).hasSize(6).allSatisfy(row->assertThat(row).containsEntry("incomeCents",0L)
+      .containsEntry("paidCents",0L).containsEntry("netCents",0L));
+  assertThat(counted.statements).as("trend + two compositions + two balance reads").isEqualTo(5);
+ }
+
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void historicalOperatingSnapshotDoesNotVersionUntilFinancialFactsChange(){
+  createTablesWithMigratedCommands();
+  var actor=fixture.post(fixture.store().orgId(),"boss",null);
+  long org=actor.orgId();
+  jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,source_type) VALUES(1,?,100000,'已登记','2024-03-31','manual')",org);
+  operating.snapshot(actor,"2024-04","original","trend-v1");
+  String reports="SELECT report::text FROM fr_perf_operating_snapshot WHERE company_id=? AND period='2024-04' ORDER BY version";
+  String first=jdbc.queryForObject(reports,String.class,org);
+  assertThat(first).contains("a92f03112d10f08e498b7dcefc8155c12f43662d8e223fb26ff100e02ab2d38f");
+  assertThatThrownBy(()->operating.snapshot(actor,"2024-04","same inputs","trend-nochange"))
+      .isInstanceOfSatisfying(ServiceException.class,e->assertThat(e.getCode()).isEqualTo(1_116_000_002));
+  assertThat(jdbc.queryForList(reports,String.class,org)).containsExactly(first);
+  jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES(2,?,1,20000,'已核实','2024-04-01','client')",org);
+  operating.snapshot(actor,"2024-04","verified refund","trend-v2");
+  var versions=jdbc.queryForList(reports,String.class,org);
+  assertThat(versions).hasSize(2);
+  assertThat(versions.get(0)).isEqualTo(first);
+  assertThat(jdbc.queryForObject("""
+      SELECT (v2.report#>>'{totals,net6MonthsCents}')::bigint FROM fr_perf_operating_snapshot v2
+       JOIN fr_perf_operating_snapshot v1 ON v2.supersedes=v1.id AND v1.company_id=v2.company_id
+       WHERE v2.company_id=? AND v2.period='2024-04' AND v1.version=1 AND v2.version=2
+      """,Long.class,org)).isEqualTo(80000L);
+ }
+
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void operatingReceivablesKeepEachTermAndRequireTheLinkedReceiptAtTheCutoff() {
+  createTables();
+  var boss=fixture.post(fixture.store().orgId(),"boss",null);
+  long org=boss.orgId();
+  jdbc.execute("SET LOCAL TIME ZONE 'UTC'");
+  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES(100,?,501,'SIGNED','2026-09-01')",org);
+  jdbc.update("""
+      INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,amount_cents,due_date)
+      VALUES (101,?,100,12000,'2026-12-20'), (102,?,100,10000,'2026-11-10')
+      """,org,org);
+  jdbc.update("INSERT INTO fr_sale_stage_before_change VALUES(?,101,2,'2026-11-01',10000,'2026-10-20',false)",org);
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,source_type)
+      VALUES (201,?,7000,'已登记','2026-10-30','business'), (202,?,7000,'已登记','2026-10-31','business'),
+             (203,?,9000,'已登记','2026-11-01','business'), (204,?,2000,'已登记','2026-11-01','engineering'),
+             (205,?,850000,'已登记','2026-10-02','engineering'), (206,?,850000,'已撤销','2026-10-03','engineering')
+      """,org,org,org,org,org+1,org);
+  jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,100,101,201),(?,100,101,202),(?,100,102,203)",org,org,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_refund(company_id,receipt_id,amount_cents,status,date,refund_direction,replaced_by_id)
+      VALUES (?,201,1000,'已核实','2026-10-31','client',NULL),(?,201,3000,'已核实','2026-11-01','client',NULL),
+             (?,201,8888,'已作废','2026-10-31','client',NULL),(?,201,9999,'已核实','2026-10-31','client',8)
+      """,org,org,org,org);
+  jdbc.update("INSERT INTO fr_eng_project VALUES(301,?,NULL,504),(302,?,NULL,505)",org,org);
+  jdbc.update("""
+      INSERT INTO fr_eng_collection_term VALUES
+      (?,301,'START',5000,'2026-10-30 16:00:00+00'),(?,302,'START',90000,'2026-10-30 16:00:00+00'),
+      (?,301,'TAIL',850,'2026-10-31 16:00:00+00')
+      """,org,org,org);
+  // A linked receipt not yet eligible must NOT fall back to the engineering entry's amount.
+  // The cash allocated to a visible official term also cannot be counted as legacy engineering cash.
+  jdbc.update("""
+      INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at)
+      VALUES (?,301,'START',1200,NULL,'2026-10-31'),(?,301,'START',88000,204,'2026-10-31'),
+             (?,301,'START',88000,205,'2026-10-31'),(?,301,'START',88000,206,'2026-10-31'),
+             (?,301,'START',300,NULL,'2026-11-01'),(?,302,'START',7000,201,'2026-10-31')
+      """,org,org,org,org,org,org);
+  var october=operating.analytics(boss,"2026-10");
+  var november=operating.analytics(boss,"2026-11");
+  assertThat(((Map<?,?>)october.get("totals")).get("collectedCents")).isEqualTo(14200L);
+  assertThat(((Map<?,?>)october.get("totals")).get("receivableCents")).isEqualTo(13800L);
+  assertThat(((Map<?,?>)october.get("receivableAging")).get("notDue")).isEqualTo(10000L);
+  assertThat(((Map<?,?>)october.get("receivableAging")).get("undated")).isEqualTo(3800L);
+  assertThat(((Map<?,?>)november.get("totals")).get("collectedCents")).isEqualTo(22500L);
+  assertThat(((Map<?,?>)november.get("totals")).get("receivableCents")).isEqualTo(5350L);
+  assertThat(((Map<?,?>)november.get("receivableAging")).get("d1_30")).isEqualTo(1000L);
+  assertThat(((Map<?,?>)november.get("receivableAging")).get("undated")).isEqualTo(2350L);
+  assertThat(JsonUtils.toJsonString(operating.analytics(boss,"2026-10"))).isEqualTo(JsonUtils.toJsonString(october));
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void operatingLegacyTermsTestTheExplicitBindingBeforeAnyCustomerMatch() {
+  createTables();
+  jdbc.execute("SET LOCAL TIME ZONE 'UTC'");
+  var boss=fixture.post(fixture.store().orgId(),"boss",null);
+  long org=boss.orgId();
+  jdbc.update("""
+      INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date)
+      VALUES (11,?,901,'SIGNED','2026-09-01'),(12,?,902,'VOIDED','2026-09-01'),(13,?,903,'WAIT_SIGN',NULL),
+             (14,?,905,'SIGNED','2026-09-01'),(15,?,906,'VOIDED','2026-09-01')
+      """,org,org,org,org+1,org);
+  jdbc.update("""
+      INSERT INTO pf_command_event(domain,aggregate_type,aggregate_id,org_id,revision,command,occurred_at)
+      VALUES ('franchise','fr-sale-contract',12,?,1,'sale-contract-sign','2026-08-31 16:00:00+00'),
+             ('franchise','fr-sale-contract',12,?,2,'sale-contract-void','2026-10-31 16:00:00+00'),
+             ('franchise','fr-sale-contract',15,?,2,'sale-contract-void','2026-10-31 16:00:00+00')
+      """,org,org,org);
+  jdbc.update("""
+      INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,amount_cents,due_date,deleted)
+      VALUES (21,?,11,20000,'2026-12-01',false),(22,?,12,7500,NULL,true)
+      """,org,org);
+  // Bound-to-unsigned is not "unbound"; same-client signed history is only consulted without a binding.
+  // A signed-then-voided contract suppresses revival of legacy terms, but a never-signed one does not.
+  jdbc.update("""
+      INSERT INTO fr_eng_project(id,company_id,sale_contract_id,customer_id)
+      VALUES (31,?,13,901),(32,?,NULL,901),(33,?,12,902),(34,?,NULL,905),(35,?,NULL,906),(36,?,NULL,907)
+      """,org,org,org,org,org,org);
+  jdbc.update("""
+      INSERT INTO fr_eng_collection_term(company_id,project_id,stage,amount_cents,create_time)
+      SELECT ?::bigint,id,'START',amount,'2026-09-01 00:00:00+08'::timestamptz
+      FROM (VALUES (31,1000),(32,7000),(33,10000),(34,2000),(35,3000),(36,4000)) x(id,amount)
+      """,org);
+  // Formal allocation suppresses the legacy copy from the recorded collection date, even
+  // if that receipt never contributes cash (revoked here). It must not suppress earlier months.
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,source_type)
+      VALUES (41,?,18000,'已撤销','2026-11-01','business')
+      """,org);
+  jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,11,21,41)",org);
+  jdbc.update("""
+      INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at)
+      VALUES (?,36,'START',18000,41,'2026-11-01')
+      """,org);
+  var october=operating.analytics(boss,"2026-10");
+  assertThat(((Map<?,?>)october.get("totals")).get("receivableCents")).isEqualTo(37500L);
+  assertThat(((Map<?,?>)october.get("receivableAging")).get("undated")).isEqualTo(17500L);
+  var november=operating.analytics(boss,"2026-11");
+  assertThat(((Map<?,?>)november.get("totals")).get("receivableCents")).isEqualTo(26000L);
+  assertThat(((Map<?,?>)november.get("receivableAging")).get("undated")).isEqualTo(6000L);
+  assertThat(((Map<?,?>)november.get("totals")).get("collectedCents")).isEqualTo(0L);
+  assertThat(JsonUtils.toJsonString(operating.analytics(boss,"2026-10"))).isEqualTo(JsonUtils.toJsonString(october));
+ }
+
+
  private void createTables(){
+  createTablesWithMigratedCommands();
+  jdbc.execute("CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz,id bigint,payload jsonb)");
+ }
+
+ private void createTablesWithMigratedCommands(){
   // Transaction-local temporary contract tables prevent older fixtures in the shared database from changing this test.
   jdbc.execute("CREATE TEMP TABLE fr_fin_fund_movement(company_id bigint, kind text, receipt_id bigint, payment_id bigint)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_receipt(id bigint,company_id bigint,amount_cents bigint,status text,received_date date,source_type text,source_ref text,name text,registrar_user_id bigint,deleted boolean DEFAULT false)");
@@ -1357,7 +1639,6 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TEMP TABLE fr_fin_refund(id bigint,company_id bigint,receipt_id bigint,payment_id bigint,amount_cents bigint,status text,date date,replaced_by_id bigint,refund_direction text,funding_type text,deleted boolean DEFAULT false)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_payable_terms(company_id bigint, payable_id bigint, version bigint, effective_date date, total_cents bigint, due_date date, kind text)");
   jdbc.execute("CREATE TEMP TABLE fr_fin_payable(id bigint,company_id bigint,total_cents bigint,source_type text,source_ref text,business_date date,create_time timestamptz default now(),due_date date,recipient text,status text DEFAULT '进行中',update_time timestamptz,deleted boolean DEFAULT false)");
-  jdbc.execute("CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz,id bigint,payload jsonb)");
   jdbc.execute("CREATE TEMP TABLE fr_sale_contract(id bigint,company_id bigint,customer_id bigint,status text,deleted boolean default false,signed_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_sale_payment_stage(id bigint,company_id bigint,contract_id bigint,amount_cents bigint,deleted boolean default false,due_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_sale_stage_receipt(company_id bigint,contract_id bigint,stage_id bigint,receipt_id bigint)");
