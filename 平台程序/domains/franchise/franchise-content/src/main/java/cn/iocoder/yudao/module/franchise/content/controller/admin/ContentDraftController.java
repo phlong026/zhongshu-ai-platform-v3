@@ -45,9 +45,10 @@ public class ContentDraftController {
     @GetMapping("/drafts")
     @Operation(summary = "我的作品列表")
     @org.springframework.security.access.prepost.PreAuthorize("@post.has('" + ContentPermissions.QUERY + "')")
-    public CommonResult<List<Map<String, Object>>> drafts() {
+    public CommonResult<List<Map<String, Object>>> drafts(@RequestParam(name = "recent", defaultValue = "false") boolean recent) {
         PostSnapshot post = post();
-        return success(workList(drafts.listWorks(post.orgId(), post.userId())));
+        return success(workList(recent ? drafts.recentWork(post.orgId(), post.userId())
+                : drafts.listWorks(post.orgId(), post.userId())));
     }
 
     @GetMapping("/drafts/trash")

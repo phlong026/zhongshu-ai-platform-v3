@@ -121,13 +121,22 @@ public class ContentDraftService {
     }
 
     public List<FrContentDraftDO> listWorks(long companyId, long userId, boolean trashed) {
+        return listWorks(companyId, userId, trashed, false);
+    }
+
+    public List<FrContentDraftDO> recentWork(long companyId, long userId) {
+        return listWorks(companyId, userId, false, true);
+    }
+
+    private List<FrContentDraftDO> listWorks(long companyId, long userId, boolean trashed, boolean recent) {
         List<FrContentDraftDO> rows = drafts.selectList(new LambdaQueryWrapper<FrContentDraftDO>()
                 .eq(FrContentDraftDO::getCompanyId, companyId)
                 .eq(FrContentDraftDO::getAuthorUserId, userId)
                 .eq(FrContentDraftDO::getDeleted, false)
                 .isNull(!trashed, FrContentDraftDO::getTrashedAt)
                 .isNotNull(trashed, FrContentDraftDO::getTrashedAt)
-                .orderByDesc(FrContentDraftDO::getUpdateTime, FrContentDraftDO::getId));
+                .orderByDesc(FrContentDraftDO::getUpdateTime, FrContentDraftDO::getId)
+                .last(recent, "LIMIT 1"));
         List<FrContentDraftDO> recoverable = rows.stream()
                 .filter(row -> blankTitle(row) || legacyDefaultTitle(row))
                 .toList();
