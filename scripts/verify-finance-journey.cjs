@@ -68,6 +68,12 @@ function harness(today='2026-11-17'){const dir=path.resolve('miniprogram/pages/a
  const page={data:{view:'book',title:'项目账本',flowTab:'ledger',journeyEnabled:true,bookScope:'project:9007199254740999',bookName:'张先生乡墅',bookFlowTab:'employee',workbenchBooks:books,financialStages:stages,collectionDeclarations:[],reimbursementRows:[{id:'reim',payable_id:'reim',project_id:'9007199254740999',payer_name:'业务甲',stage:'设计费报销',remaining:140000,eligible_cents:240000,reimbursed_cents:100000,pay_date:'2026-11-17'}],platformRegister:{payables:[],refundable:[],expenseRefundable:[]}},options:{view:'book',bookScope:'project:9007199254740999'},__financeFacts:facts,setData(patch){for(const[k,v]of Object.entries(patch)){let d=this.data;const bits=k.replace(/\[(\d+)\]/g,'.$1').split('.');for(const f of bits.slice(0,-1))d=d[f]||(d[f]={});d[bits.at(-1)]=v}},loadPlatformFinance(){},refresh(){},syncPlatformTasks(){},loadDesignFees(){},paySourceRow(){},openBookEntry(){}};
  attach('platform-actions')(page,api,PF);attach('workbench')(page,api);page.installWorkbenchActions();const readWorkbench=page.loadWorkbench.bind(page);page.loadWorkbench=()=>{};attach('journey')(page,api);page.refreshJourney();return {page,calls,http,api,wx,auth,opened,readWorkbench};}
 const event=(type,extra={})=>({currentTarget:{dataset:{type,...extra}}});
+const qTree=p=>require('./role-page-runtime.cjs').render(path.resolve('miniprogram/pages/admin/finance-desk/journey.wxml'),p.data);
+const qFlat=n=>n.flatMap(x=>[x,...qFlat(x.children||[])]);
+const qText=n=>qFlat(n).map(x=>x.text||'').join('');
+const qClass=(p,c)=>qFlat(qTree(p)).filter(n=>String(n.attrs?.class||'').split(/\s+/).includes(c));
+const qClaim=(id,name,remaining,eligible=120000,paid=60000)=>({id,payer_name:name,remaining,eligible_cents:eligible,reimbursed_cents:paid,recovered_cents:0,stage:'差旅费',pay_date:'2026-12-16'});
+
 
 const candidateExpense = {type:'ENGINEERING_EXPENSE', id:'9223372036854775806', projectId:'9007199254740999',
  payableId:'9223372036854775807', label:'原工程运输', date:'2026-11-17', amountCents:'600000'};

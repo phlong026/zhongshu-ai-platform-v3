@@ -1,5 +1,6 @@
 const ReceivableView=require('./contract-receivable-view');
 const J=require('./finance-journey-view');
+const Q=require('./finance-queue-view');
 const V=require('../../../utils/finance-workbench-view');
 const PF=require('../../../utils/platform-finance');
 const {day}=require('../../../utils/finance-date');
@@ -181,7 +182,15 @@ module.exports=function(page,api){
   const post=auth.currentApiPost(),rawProjects=this.__rawReceivableStages&&new Map(this.__rawReceivableStages.map(row=>[stageId(row.id),row.project_id]));
   const receivableCards=scope&&scope===this.__financeIdentity?
    ReceivableView.cards(stageViews.map((row,index)=>({...row,project_id:rawProjects?rawProjects.get(stageId(row.id)):originals[index].project_id})),books,post,!PF.registrationIssue(post),this.__receivableCollapsed):[];
-  this.setData({receivableCards,journeyCashRows:filtered,journeyCashTotal:filtered.length,journeyTotals:{incoming:V.money(incoming),outgoing:V.money(outgoing),net:V.money(incoming-outgoing)},journeyPeriod:month||'全部月份',journeyPayables:payables,journeyPayableCount:payables.filter(r=>r.canPay||r.commissionHold||r.materialReview||r.materialReturnHold===true).length,journeyReimbursements:reimbursements,journeyReimbursementCounts:reimbursementCounts,journeyDeclarations:declarations,journeyAccounts:[...new Set([...accounts,'公司银行账户','公司微信','现金'])],journeyCategories:['材料','人工','运输','设计','差旅','办公','其他费用'],financialStages:stageViews});
+  this.setData({
+   receivableCards,
+   journeyCashRows:filtered,journeyCashTotal:filtered.length,journeyTotals:{incoming:V.money(incoming),outgoing:V.money(outgoing),net:V.money(incoming-outgoing)},journeyPeriod:month||'全部月份',
+   journeyPayables:payables,
+   journeyPayableCount:payables.filter(r=>r.canPay||r.commissionHold||r.materialReview||r.materialReturnHold===true).length,
+   journeyReimbursements:reimbursements,journeyReimbursementCounts:reimbursementCounts,
+   journeyDeclarations:declarations,journeyAccounts:[...new Set([...accounts,'公司银行账户','公司微信','现金'])],journeyCategories:['材料','人工','运输','设计','差旅','办公','其他费用'],
+   financialStages:stageViews
+  });
   this.syncFinanceProgress();
   // Existing correction/void handlers operate on the same original IDs and permission flags.
   this.ledgerSource=cash.map(r=>({...r,id:r.key,amountText:r.sign+'¥'+r.amount}));
