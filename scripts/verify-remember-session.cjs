@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '../miniprogram');
 const TOKEN = 'zs-api-token-v1', RESUME = 'zs-api-resume-v1';
-const post = (id = 11, roleCode = 'sales') => ({ postId: id, orgId: 31, roleCode });
+const post = (id = 11, roleCode = 'sales') => ({ postId: id, orgId: 31, orgType:'store', roleCode });
 const good = data => ({ statusCode: 200, data: { code: 0, data } });
 const expired = () => Date.now() - 1000;
 const future = () => Date.now() + 3600000;
@@ -28,7 +28,7 @@ function boot(storage = new Map(), transport = () => good([post()])) {
     uploadFile(options) { requests.push(options); Promise.resolve().then(() => transport(options)).then(
       result => options.success({ ...result, data: JSON.stringify(result.data) }), error => options.fail(error)); }
   };
-  const org = { apiContext: p => p, navigation: p => ({ tabs: [{ url: p.roleCode === 'boss' ? '/pages/admin/index?view=home' : '/pages/business/index', native: p.roleCode !== 'boss' }] }) };
+  const org = { ...require('../miniprogram/utils/organization'), apiContext: p => p, navigation: p => ({ tabs: [{ url: p.roleCode === 'boss' ? '/pages/admin/index?view=home' : '/pages/business/index', native: p.roleCode !== 'boss' }] }) };
   function load(file) {
     file = path.resolve(ROOT, file); if (!path.extname(file)) file += '.js';
     if (cache.has(file)) return cache.get(file).exports;

@@ -604,18 +604,17 @@ test('F05 an old permission error cannot erase the newer identity response', asy
   assert.deepEqual(plain(fixture.page.data), snapshot);
 });
 
-test('F05 task and publication filters reject late responses and never show a different filter snapshot', async () => {
+test('F05 task and publication filters never show another filter and reuse the unfiltered read', async () => {
   for (const view of ['tasks', 'records']) {
-    const list = lists[view], filter = view === 'tasks' ? 'taskFilter' : 'recordFilter';
+    const list = lists[view], change = view === 'tasks' ? 'changeTaskFilter' : 'changeRecordFilter';
     const fixture = studioFixture({ view }), page = fixture.page;
     fixture[list.setter](Promise.resolve([list.row('11')])); page.refreshData(); await flush();
-    const old = deferred(); fixture[list.setter](old.promise); page.refreshData();
-    page.setData({ [filter]: 3 });
-    const next = deferred(); fixture[list.setter](next.promise); page.refreshData();
-    assert.deepEqual(shownIds(page, view), [], 'different filters cannot display the previous snapshot');
-    next.resolve([{ ...list.row('22'), status: view === 'tasks' ? 'FAILED' : 'failed' }]); await flush();
-    old.resolve([list.row('11')]); await flush();
-    assert.deepEqual(shownIds(page, view), ['22']);
+    const fresh = deferred(); fixture[list.setter](fresh.promise); page.refreshData();
+    page[change]({currentTarget:{dataset:{index:3}}});
+    assert.deepEqual(shownIds(page, view), [], 'an authorized snapshot has no row in the selected filter yet');
+    fresh.resolve([list.row('11'), { ...list.row('22'), status: view === 'tasks' ? 'FAILED' : 'failed' }]); await flush();
+    assert.deepEqual(shownIds(page, view), ['22'], 'the pending response projects into the current filter');
+    assert.equal(fixture.calls[view],2,'changing local filter does not create a second HTTP request');
   }
 });
 

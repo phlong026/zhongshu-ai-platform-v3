@@ -2,6 +2,13 @@
 <view class="page profile-page {{nested?'profile-nested':''}} {{headquartersProfile?'profile-headquarters':''}}">
   <brand-header title="我的" fixed="{{headquartersProfile}}" divider="{{true}}" branded="{{true}}"/>
   <view class="content">
+    <view wx:if="{{loggedIn===null}}" class="profile-card">
+      <view class="profile-info">
+        <text class="profile-name">{{profileError || '正在确认工作身份…'}}</text>
+        <button wx:if="{{!profileLoading}}" class="text-link" data-action="retryProfileWorkspace" bindtap="open">核对工作身份</button>
+      </view>
+    </view>
+    <block wx:else>
     <view wx:if="{{loggedIn}}" class="profile-card">
       <block wx:if="{{headquartersProfile}}">
         <button class="hq-profile-person" data-action="profile" bindtap="open" aria-label="查看和编辑个人资料">
@@ -35,6 +42,7 @@
       <text class="profile-name">欢迎来到众墅之家</text>
       <text class="login-link">登录</text>
     </button>
+    <view wx:if="{{workbenchUnavailable}}" class="section profile-card"><text class="profile-organization">当前岗位工作台暂未开放，可切换其他工作身份</text></view>
     <point-asset-card wx:if="{{loggedIn&&!showAdminMap}}" id="company-points"/>
     <view class="section service-section announcement-section">
       <button class="service-row" data-action="announcements" bindtap="open">
@@ -62,9 +70,9 @@
         </button>
       </view>
     </view>
-    <view wx:elif="{{loggedIn&&(!showAdminMap||managementEntries.length)}}" class="section service-section management-section">
+    <view wx:elif="{{loggedIn&&((!workbenchUnavailable&&!showAdminMap)||managementEntries.length||entries.length)}}" class="section service-section management-section">
       <view class="section-heading"><text class="section-title">{{showAdminMap?'平台管理':ownerProfile?'门店管理':'岗位工作'}}</text></view>
-      <button wx:if="{{!showAdminMap}}" class="service-row" data-action="performance" bindtap="open">
+      <button wx:if="{{!showAdminMap&&!workbenchUnavailable}}" class="service-row" data-action="performance" bindtap="open">
         <image src="/assets/account-chart.jpg" mode="aspectFit"/>
         <text class="row-body">{{ownerProfile?'绩效任务':'我的绩效任务'}}</text><view class="chevron"/>
       </button>
@@ -144,6 +152,8 @@
       </button>
     </view>
     <button wx:if="{{loggedIn}}" class="profile-logout" bindtap="logout">退出登录</button>
+    </block>
+    <button wx:if="{{loggedIn===null&&!profileLoading}}" class="profile-logout" bindtap="logout">退出登录</button>
   </view>
 </view>
 </template>

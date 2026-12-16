@@ -144,11 +144,13 @@ test('我的页挂起后按最新岗位切换底栏，不复用上个门店老�
   profile.hide();
   Object.assign(h.state.post, { roleCode:'boss', orgType:'headquarters', postId:'hq-post' });
   profile.show();
-  assert.equal(profile.bar.data.ownerFooter, false, '总部老板自己的原生栏目布局不改变');
+  assert.equal(profile.bar.data.ownerFooter, true, '总部老板改用其独立紧凑底栏');
+  assert.equal(profile.bar.data.compactOwnerFooter,true,'没有沿用上一门店老板的 44rpx 皮肤');
   profile.hide();
   Object.assign(h.state.post, { roleCode:'boss', orgType:'store', postId:'boss-post' });
   profile.show();
   assert.equal(profile.bar.data.ownerFooter, true);
+  assert.equal(profile.bar.data.compactOwnerFooter,false,'回店后不复用总部老板紧凑皮肤');
   assert.deepEqual(Array.from(profile.bar.data.tabs, tab => tab.text), ['工作台', '业务', '工程', '我的']);
   assert.equal(profile.bar.data.selected, 4);
 });
@@ -746,4 +748,30 @@ test('详情自身触发任职变化后，返回前老板工作台时不以销�
   assert.deepEqual(page.data.ownerPanels,[]);
   assert.equal(page.data.ownerHomeMounted,false);
   assert.equal(reads.length,before,'不触发老板工作台的刷新请求');
+});
+
+test('batch2: footer variants really follow the active scope and nested route, not just a template flag',t=>{
+ const store=navigation(t,'finance','store'),f=store.mount(16);
+ assert.equal(f.bar.data.stableFinanceFooter,true);
+ assert.equal(store.mount(16,false,{}, {nested:false}).bar.data.stableFinanceFooter,false);
+ store.state.post={...store.state.post,roleCode:'finance-lead',orgType:'headquarters'};
+ f.bar.refresh();
+ assert.equal(f.bar.data.stableFinanceFooter,false);
+ assert.equal(f.bar.data.ownerFooter,false);
+});
+
+test('batch2: HQ owner matches compact skin and selected native tabs while store owner keeps its original footer',t=>{
+ const h=navigation(t,'boss','headquarters');
+ for(const index of [10,11,12,4]){
+  const m=h.mount(index,index===10);
+  assert.equal(m.bar.data.compactOwnerFooter,true);
+  if(index!==10){
+   assert.equal(m.bar.data.ownerFooter,true);
+   assert.equal(m.bar.data.selected,index);
+  }
+ }
+ assert.equal(h.mount(4,false,{}, {nested:true}).bar.data.compactOwnerFooter,false);
+ h.state.post={...h.state.post,orgType:'store'};
+ assert.equal(h.mount(4).bar.data.compactOwnerFooter,false);
+ assert.equal(h.mount(4).bar.data.ownerFooter,true);
 });

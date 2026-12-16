@@ -166,3 +166,15 @@ test('岗位仅有地图能力时不误判工程权限，后端拒绝仍不能�
   await h.page.save(event({action:'pass'}));
   assert.equal(h.calls.length,0);
 });
+
+test('整改读取失败不同时声称没有整改单，只有成功空响应才显示空态',async()=>{
+  const h=setup();
+  h.setProjectError({code:503,message:'项目暂时无法加载'});
+  await h.page.load();
+  assert.match(h.screen(),/项目暂时无法加载/);
+  assert.doesNotMatch(h.screen(),/暂无现场整改单/);
+  h.setProjectError(null);
+  await h.page.load();
+  assert.match(h.screen(),/暂无现场整改单/);
+  assert.doesNotMatch(h.screen(),/项目暂时无法加载/);
+});

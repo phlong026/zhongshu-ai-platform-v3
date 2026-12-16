@@ -260,7 +260,8 @@ function errorText(err, action) {
     1115000007: '资金或材料门禁未满足',
     1115000008: '同名项目已存在',
     1115000009: '尾段顺序不正确（交付→结算→归档）',
-    1115000010: '负责人不在岗，请重新选择'
+    1115000010: '负责人不在岗，请重新选择',
+    1115000013: '施工计划已更新，请核对最新节点后再保存'
   };
   if (Number(code) === 1115000004) {
     const reason = String(err.msg || err.message || '').trim();
@@ -316,7 +317,7 @@ module.exports = {
   api, online, dateOf, timestampDate, actorName, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
-  idemFingerprint, materialPlanPayload
+  idemFingerprint, materialPlanPayload, materialLineIssue, emptyArrival
 };
 
 // ===================== 在线编排（record/projects/home 页 API 态；wx 依赖仅限上传 helper） =====================
@@ -428,12 +429,31 @@ function idemFingerprint(action, form) {
        return { rows: (v || []).map(project).filter(r => r.id != null || r.adjust != null) };
     }
     // 计划表仅 plan 动作入指纹（内部键改名 ns——避免 replacer 对返回值内同名键递归命中自身死循环）
-    if (k === 'nodes') return action === 'plan' ? { ns: (v || []).map(FP_NODES) } : undefined;
+    if (k === 'nodes') return (action === 'plan' || action === 'prepare') ? { ns: (v || []).map(FP_NODES) } : undefined;
     return v;
   });
 }
 
+function emptyArrival(date) {
+  return { actual:'', batchExpected:'', quality:'合格', transaction:'', note:'', file:null, date, supplyReview:'' };
+}
+
+function materialLineIssue(lines = []) {
+  for (const [index, row] of lines.entries()) {
+    const name = String(row.name ?? '').trim(), unit = String(row.unit ?? '').trim();
+    const quantity = String(row.quantity ?? '').trim();
+    if (!name && !quantity && !String(row.spec ?? '').trim() && !row.customUnit && (!unit || unit === '包')) continue;
+    const reason = !name ? '请填写材料名称' : !unit || [...unit].length > 16 ? '请填写16字以内的单位'
+      : !/^\d+(?:\.\d{1,3})?$/.test(quantity) || Number(quantity) <= 0 || Number(quantity) > 10000000
+        ? '请填写大于0且不超过10000000的数量，最多三位小数' : '';
+    if (reason) return { index, message: '第' + (index + 1) + '行：' + reason };
+  }
+  return null;
+}
+
 function materialPlanPayload(form, node) {
+  const issue = materialLineIssue(form.lines);
+  if (issue) throw Error(issue.message);
   const lines = (form.lines || []).filter(line => String(line.name || '').trim());
   const usageAreas = [...new Set([...(form.usageAreas || []), form.customUsageArea]
     .map(area => String(area || '').trim()).filter(Boolean))];
@@ -471,6 +491,7 @@ async function perform(action, id, form, node, key, batchExpected) {
         capDone: stageAmount('capDone'),
         contractAssetId: await uploadVoucher(f.file && f.file.path, 'ENG_DRAWING'),
         note: f.note, workers: f.workers || '',
+        ...(f.constructionPlanToken != null ? {expectedPlanToken: f.constructionPlanToken} : {}),
         nodes: (f.nodes || []).map(n => ({nodeIndex:Number(n.nodeIndex ?? n.index),name:n.name,startDate:dateOf(n.start),endDate:dateOf(n.end)}))
       }, key);
     }
@@ -637,7 +658,7 @@ async function perform(action, id, form, node, key, batchExpected) {
         nodeIndex: Number(n.nodeIndex || n.index || 0), name: n.name,
         startDate: dateOf(n.start), endDate: dateOf(n.end)
       }));
-      return api.plan.save(id, nodes, key);
+      return api.plan.save(id, nodes, key, f.constructionPlanToken);
     }
     default:
       throw { code: 0, msg: '该操作暂未开通在线办理' };
@@ -753,6 +774,7 @@ function recordView(bundle, ctx) {
       supplyOptions: [], supplyId: null, supplyLabel: '',
       date: form.date || today, note: '', file: null, files: [],
       nodeId: (view==='materials' && !opts.nodeId ? materialNodes[0] : node)?.id, nodes: nodes.map(n => ({ ...n })),
+      ...(['prepare','project'].includes(view) ? {constructionPlanToken: d.constructionPlanToken ?? null} : {}),
       lines: [{ name: '', spec: '', quantity: '', unit: '包' }], due: form.due || today,
       ...(view==='materials'?{usageAreas:[],usageAreaChecked:{},customUsageArea:''}:{}),
       stage, transaction: '', amount: '', total: '', first: '', receiver: '', recipient: '',
@@ -859,15 +881,24 @@ function recordView(bundle, ctx) {
       quantity: l.quantity, received: l.received, remaining: l.remaining, cancelled: !!l.cancelled,
       locked: l.locked, termsLocked: !l.termsEditable, termsReviewPending: l.termsReviewPending === true, supplier: (previousLines.find(old => old.id === l.id) || {}).supplier || l.supplier || '',
       expectedArrivalDate: previousLines.find(old => old.id === l.id)?.expectedArrivalDate ?? l.expectedArrivalDate, actual: '', adjust: '' }));
-    if (own && !delivery && plan.arrival !== '已验收齐全' && !plan.cancelled) {
-      // 每次刷新按最新余量重建可收材料和数量提示。
-      form.supplyOptions = (plan.lines || []).filter(l => !l.cancelled && l.supplyId && Number(l.remainingQty) > 0)
-        .map(l => ({ id: String(l.supplyId), label: l.name + ' · 余 ' + l.remainingQty + (l.unit || ''),
-          remaining: l.remainingQty, limitText: ('本次最多可收 ' + l.remainingQty + ' ' + (l.unit || '')).trim() }));
+    // 余量可变，草稿只归属于原项目、计划、材料、供货四元组。
+    const old = form.supplyOptions?.find(o => o.id === form.supplyId);
+    if (!opts.initialized) Object.assign(form, emptyArrival(today));
+    const receivable = own && !delivery && plan.arrival !== '已验收齐全' && !plan.cancelled;
+    form.supplyOptions = !receivable ? [] : plan.lines.filter(l => !l.cancelled && l.supplyId && Number(l.remainingQty) > 0
+      && (!opts.arrivalSupplyId || String(l.supplyId) === String(opts.arrivalSupplyId)))
+      .map(l => ({ id:String(l.supplyId), target:JSON.stringify([String(d.id),plan.id,l.id,String(l.supplyId)]),
+        label:l.name + ' · 余 ' + l.remainingQty + (l.unit || ''), remaining:l.remainingQty,
+        limitText:('本次最多可收 ' + l.remainingQty + ' ' + (l.unit || '')).trim() }));
+    const current = old && form.supplyOptions.find(o => o.target === old.target);
+    if (form.supplyId && !current) {
+      Object.assign(form, emptyArrival(today), {supplyReview:'原供货项已收齐或变更，请核对后重新选择，原凭据不会转记。'});
+    }
+    const selected = current || (!form.supplyReview && form.supplyOptions[0]);
+    form.supplyId = selected?.id || '';
+    form.supplyLabel = selected?.label || '';
+    if (receivable) {
       if (form.supplyOptions.length) {
-        const stillValid = form.supplyOptions.find(o => o.id === form.supplyId);
-        form.supplyId = (stillValid && form.supplyId) || form.supplyOptions[0].id;
-        form.supplyLabel = stillValid ? stillValid.label : form.supplyOptions[0].label;
         fields = [viewField('supplyId', '确认到货的供应事项', 'supply'),
           viewField('actual', '实际到货数量', 'digit'), viewField('date', '到货日期', 'date'),
           viewField('transaction', '收货流水号'), viewField('file', '到货凭据（JPG/PNG）', 'file'),

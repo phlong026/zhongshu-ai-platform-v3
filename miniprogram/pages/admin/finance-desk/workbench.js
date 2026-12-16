@@ -427,7 +427,8 @@ module.exports = function (page, api) {
         }else if(f.type==='supplement'){
           if(!f.voucherPath&&!(f.reason||'').trim())throw Error('请填写补充说明或凭据');body={type:f.sourceType,note:f.reason};endpoint=base+'/entries/'+encodeURIComponent(f.sourceId)+'/supplement';
         }else if(f.type==='recovery'){
-          const amount=Money.toCents(f.amount);if(!amount||!f.accountName||!f.date)throw Error('请填写归还金额、账户及实际日期');
+          const amount=Money.toCents(f.amount);
+          if(!Accounting.id(f.payableId)||!amount||!f.accountName||!f.date)throw Error('请核对原报销单、归还金额、账户及实际日期');
           body={amountCents:amount,date:f.date,accountName:f.accountName,transactionNo:f.transactionNo||undefined};endpoint=base+'/reimbursements/'+encodeURIComponent(f.payableId)+'/recover';
         }else if(f.type==='assignbook'){
           if(!f.scope||!f.reason)throw Error('请选择账本并填写依据');body={scope:f.scope,reason:f.reason,expectedScope:f.expectedScope};endpoint=base+'/payables/'+encodeURIComponent(f.payableId)+'/assign';
@@ -511,6 +512,8 @@ module.exports = function (page, api) {
           this.wbKey,f,'stage-collection');
       }
       if (endpoint==='/entries') return await this.dispatchPreparedPayment(body,this.wbKey,f,'workbench-entry');
+      if (f.type==='recovery') return await this.dispatchPreparedPayment(
+        {...body,payableId:String(f.payableId)},this.wbKey,f,'employee-recovery');
       const result=await http.post(endpoint.startsWith('/franchise/')?endpoint:base + endpoint, body, { 'Idempotency-Key': this.wbKey });
       if (!alive()) return;
       if(f.type==='linkbook')this.options={...this.options,bookScope:f.scope};

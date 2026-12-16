@@ -1,5 +1,6 @@
 const { persistMedia } = require('../../utils/creation');
 const studio = require('../../utils/studio');
+const attempts=require('../../utils/content-attempt');
 const P=require('../../utils/platform-content');       // 内容域纯函数层（阶段 1.5：F11 参数映射/降级文案）
 
 const contentApi=require('../../api/franchise/content');
@@ -25,7 +26,7 @@ return {...item,id:item.id||'reference-'+index+'-'+assetId(item.assetId),assetId
 Page({
 ...textResize.handlers,
 data: {
-mode: 'frames', description: '', firstFrame: '', lastFrame: '', firstFrameSource:{},lastFrameSource:{},firstFrameAssetId:'', lastFrameAssetId:'', references: [], editingTaskId: '', taskLoading:false,taskDraftBlocked:false,draftConflicted:false,submissionPending:false,invalidMessage: '', draftStatus:'',mediaLoading:false,mediaError:'',durationInput:'8',durationError:'',
+mode: 'frames', description: '', firstFrame: '', lastFrame: '', firstFrameSource:{},lastFrameSource:{},firstFrameAssetId:'', lastFrameAssetId:'', references: [], editingTaskId: '', taskLoading:false,taskDraftBlocked:false,draftConflicted:false,submissionPending:false,submissionKnown:false,submissionIssue:'',invalidMessage: '', draftStatus:'',mediaLoading:false,mediaError:'',durationInput:'8',durationError:'',
 parameters: [
 { key: 'resolution', label: '分辨率', options: ['768P', '2K'], value: 0 },
 { key: 'duration', label: '时长', value: '8 秒' },
@@ -34,7 +35,8 @@ parameters: [
 ]
 },
 onLoad(options) {
-if(!studio.guard())return;this.__closed=false;this.actorScope=studio.scope();this.__draftSession=http.sessionGuard();
+if(!studio.guard())return;this.__closed=false;this.__videoHidden=false;this.actorScope=studio.scope();this.__draftSession=http.sessionGuard();
+if(http.token())this.restoreVideoSubmission();
 if (options && options.task) {
 this.setData({editingTaskId:String(options.task)});
 return this.restoreTaskInput();
@@ -93,8 +95,13 @@ return draft.start().then(ready=>{
   return ready;
 }).catch(()=>false);
 },
-onShow(){if(!studio.guard())return;if(this.actorScope!==studio.scope()||this.__draftSession&&!this.__draftSession())wx.redirectTo({url:'/pages/ai-video/index'+(this.data.editingTaskId?'?task='+encodeURIComponent(this.data.editingTaskId):'')});},
-onHide() { this.cancelDraftSave();return this.saveDraft(); },
+onShow(){
+  this.__videoHidden=false;
+  if(!studio.guard())return;
+  if(this.actorScope!==studio.scope()||this.__draftSession&&!this.__draftSession())return wx.redirectTo({url:'/pages/ai-video/index'+(this.data.editingTaskId?'?task='+encodeURIComponent(this.data.editingTaskId):'')});
+  if(http.token()&&!this.data.generating)this.restoreVideoSubmission();
+},
+onHide() { this.__videoHidden=true;this.cancelDraftSave();return this.saveDraft(); },
 onUnload() { this.__closed=true;this.cancelDraftSave();return this.saveDraft(true); },
 cancelDraftSave(){if(this.__draftTimer!=null){clearTimeout(this.__draftTimer);this.__draftTimer=null;}},
 queueDraftSave(){
@@ -188,6 +195,7 @@ retryDraft(){
 async useOriginalTask(){
   const original=this.__originalTaskForm,id=this.data.editingTaskId;
   if(!original||!this.data.taskDraftBlocked||this.data.taskLoading||this.data.generating||!this.videoAlive()||this.__draft?.conflicted())return;
+  if(!this.restoreVideoSubmission())return;
   if(this.__videoSubmission)return this.generateOnline(original);
   const result=await new Promise(resolve=>wx.showModal({title:'用原任务另建',content:'将使用原任务的文案和素材创建新任务，按当前规则计费。尚未读取的修改稿会保留。',confirmText:'用原任务',success:resolve,fail:()=>resolve({confirm:false})}));
   if(!result.confirm||!this.videoAlive()||id!==this.data.editingTaskId||original!==this.__originalTaskForm||!this.data.taskDraftBlocked)return;
@@ -277,8 +285,29 @@ if (!http.token()) return wx.showToast({ title: '请先登录后再优化提示�
 // 提示词优化无在线通道，不回退演示。
 wx.showToast({ title: '提示词智能优化暂未开通，请手动调整画面描述', icon: 'none' });
 },
+videoSubmissionStore() {
+  const store=attempts.open(wx,http,()=>require('../../api/auth').currentApiPost(),'video');
+  if(this.__videoSubmissionOwner&&this.__videoSubmissionOwner!==store.identity)throw Error('工作身份已变化，请重新进入创作页面');
+  this.__videoSubmissionOwner=store.identity;
+  return store;
+},
+showVideoSubmission(value, message='') {
+  if(!this.__videoSubmission||!value||this.__videoSubmission.key!==value.key||this.__videoSubmission.taskId!==value.taskId)this.__videoSubmission=value;
+  this.setData({submissionPending:!!value,submissionKnown:!!value?.taskId,submissionIssue:message});
+},
+restoreVideoSubmission() {
+  try {
+    const store=this.videoSubmissionStore();
+    this.showVideoSubmission(store.read());
+    return store;
+  }catch(error){
+    this.showVideoSubmission(null,error.message);
+    return null;
+  }
+},
 async generate() {
 if (this.data.invalidMessage||this.data.taskLoading||this.data.taskDraftBlocked||this.__draft?.conflicted()) return;
+if(http.token()&&!this.restoreVideoSubmission())return;
 if(this.__videoSubmission)return this.generateOnline();
 if(!/^\d+$/.test(this.data.durationInput)||Number(this.data.durationInput)<4||Number(this.data.durationInput)>15){this.setData({durationError:'请输入 4–15 的整数秒'});return;}
 if (!this.data.description.trim()) { wx.showToast({ title: '请先填写画面描述', icon: 'none' }); return; }
@@ -289,18 +318,21 @@ wx.showToast({ title: '请先登录后端账号后再生成视频', icon: 'none'
 },
 async generateOnline(originalForm) {
 const useOriginal=!!originalForm&&originalForm===this.__originalTaskForm;
-if(!this.videoAlive()||this.data.generating||this.data.invalidMessage||this.data.taskLoading||this.data.taskDraftBlocked&&!useOriginal||this.__draft?.conflicted())return;
-const submission=this.__videoSubmission,retrying=!!submission;
+if(!this.videoAlive()||this.__videoHidden||this.data.generating||this.data.invalidMessage||this.data.taskLoading||this.data.taskDraftBlocked&&!useOriginal||this.__draft?.conflicted())return;
+const store=this.restoreVideoSubmission();if(!store)return;
+let submission=this.__videoSubmission;
+const retrying=!!submission;
 if(!retrying&&!useOriginal&&(!/^\d+$/.test(this.data.durationInput)||Number(this.data.durationInput)<4||Number(this.data.durationInput)>15)){this.setData({durationError:'请输入 4–15 的整数秒'});return;}
 const sessionAlive=http.sessionGuard(),scope=this.actorScope;
-const alive=()=>!this.__closed&&sessionAlive()&&scope===studio.scope();
+const sameActor=()=>sessionAlive()&&scope===studio.scope()&&store.current();
+const alive=()=>!this.__closed&&!this.__videoHidden&&sameActor();
 this.setData({generating:true});
 let submitted=false;
 try {
-if(retrying){
-  const description=String(submission.payload.description||''),preview=description.slice(0,120)+(description.length>120?'…':'');
-  const result=await new Promise(resolve=>wx.showModal({title:'按原内容重试',content:'如果原任务已创建，本次只恢复原任务；如果上次未提交成功，本次会按原内容创建任务并按当前规则计费。当前修改不参与本次重试。\n\n原文案：'+preview,confirmText:'确认重试',success:resolve,fail:()=>resolve({confirm:false})}));
-  if(!result.confirm||!alive()||this.__videoSubmission!==submission||this.__draft?.conflicted())return;
+if(retrying&&!submission.taskId){
+  if(!await attempts.confirm(wx,submission.payload.description)||!alive()||this.__draft?.conflicted())return;
+  // An earlier in-flight receipt may have arrived while the confirmation was open.
+  submission=store.match(submission);if(!submission)return;
 }
 // 重试先恢复冻结请求，再校验新表单。
 // 服务端先查原任务；新建时再授权素材。
@@ -333,27 +365,37 @@ for(const input of inputs){
   }
   if(references.length)payload.references=references;
   if(this.__draft?.conflicted())throw Error('请先选择要使用的草稿版本');
-  this.__videoSubmission={payload,key:'video-'+Date.now()+'-'+Math.floor(Math.random()*1e8)};
+  submission=store.start(payload);this.showVideoSubmission(submission);
 }
 if(!alive())return;
-submitted=true;
-const res=await contentApi.tasks.create(this.__videoSubmission.payload,this.__videoSubmission.key);
+if(submission.taskId){
+  const original=await contentApi.tasks.get(submission.taskId);
+  if(!original||attempts.taskId(original.id||original.taskId)!==submission.taskId||original.kind!=='ai_video')throw Error('原任务暂无法核对');
+}else{
+  submitted=true;
+  const res=await contentApi.tasks.create(submission.payload,submission.key);
+  if(!sameActor())return;
+  const id=attempts.taskId(res?.id||res?.taskId);
+  if(!id)throw Error('未取得任务回执，请按原内容核对');
+  // Keep the receipt even if the user left this page, but do not navigate from a hidden page.
+  submission=store.remember(submission,id);if(!submission)return;
+}
 if(!alive())return;
-const taskId = res && (res.taskId||res.id) ? String(res.taskId||res.id) : '';
-if (!taskId) throw Error('任务创建失败，请稍后重试');
-this.__videoSubmission=null;
-this.setData({submissionPending:false});
-wx.showToast({ title: '任务已提交，可在任务中心查看进度', icon: 'none' });
+store.forget(submission);this.showVideoSubmission(null);
+wx.showToast({ title: retrying?'已找到原任务，可在任务中心查看':'任务已提交，可在任务中心查看进度', icon: 'none' });
 const nav = { url: '/pages/studio/index?view=tasks' };
 if (getCurrentPages().length >= 9) wx.redirectTo(nav); else wx.navigateTo(nav);
 }catch(error){if(alive()){
-  const code=Number(error&&error.code);
-  // 仅首次确定拒绝可修改；不确定请求不得改写原请求。
-  if(!retrying&&submitted&&Number.isFinite(code)&&code>0&&code!==429&&(code<500||code>=600))this.__videoSubmission=null;
-  this.setData({submissionPending:!!this.__videoSubmission});
-  wx.showToast({ title: P.degradeMessage(error), icon: 'none' });
+    let message=P.degradeMessage(error);
+  try{
+    if(!retrying&&submitted&&submission&&attempts.rejected(error))store.forget(submission);
+    const pending=store.read();
+    if(pending)message=pending.taskId?'原任务暂无法核对，请到任务中心查看，勿重复提交':message+'。请按原内容核对，勿重新创建。';
+    this.showVideoSubmission(pending,message);
+  }catch(storageError){this.setData({submissionIssue:storageError.message});message=storageError.message;}
+  wx.showToast({ title: message, icon: 'none' });
 }}
-finally{if(alive())this.setData({generating:false});}
+finally{if(!this.__closed&&sameActor())this.setData({generating:false});}
 },
 returnToTasks() { wx.redirectTo({ url: '/pages/studio/index?view=tasks' }); },
 noop() {}

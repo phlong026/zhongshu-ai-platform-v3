@@ -3,10 +3,17 @@ const templates={store:['sales','sales-lead','engineer','project-manager','finan
 const teamForRole=r=>r==='hq-admin'?'management':['sales','sales-lead'].includes(r)?'sales':['engineer','project-manager'].includes(r)?'engineering':r.startsWith('hq-operations')?'operations':r.startsWith('hq-')?'design':['finance','finance-lead'].includes(r)?'finance':'management';
 const allowed=(type,role)=>(templates[type]||[]).includes(role);
 const enabled=(type,role)=>allowed(type,role)&&(type!=='headquarters'||['hq-admin','finance','finance-lead','boss'].includes(role));
+// 未开放的真实任职仍显示在身份页，但不能优先压过已开放的工作台。
+function entryPost(posts, preferred) {
+ const list=(Array.isArray(posts)?posts:[]).filter(Boolean);
+ const requested=list.find(p=>String(p.postId)===String(preferred));
+ const open=p=>p&&enabled(p.orgType,p.roleCode);
+ return (open(requested)?requested:list.find(open))||requested||list[0]||null;
+}
 const headquartersReader=c=>!!c&&c.orgType==='headquarters'&&['hq-admin','finance','finance-lead'].includes(c.roleCode||c.role);
 // [审计 raw/05 补充，Codex 评审 D12-4] 后端新增岗位而前端未发版（c.api 且 roles 无此键）：
 // 一律视为非工作岗，只给「我的」资料页，绝不落到本地演示身份。
-const home=c=>c.active&&c.api&&headquartersReader(c)?'headquarters':!c.active||c.role==='hq-admin'||(c.api&&!roles[c.role])?'profile':['finance','finance-lead','boss','owner'].includes(c.role)?'management':['engineer','project-manager'].includes(c.role)?'engineering':'business';
+const home=c=>c.active&&c.api&&headquartersReader(c)?'headquarters':!c.active||c.role==='hq-admin'||(c.api&&!enabled(c.orgType,c.role))?'profile':['finance','finance-lead','boss','owner'].includes(c.role)?'management':['engineer','project-manager'].includes(c.role)?'engineering':'business';
 function navigation(c){
  const guest=!c.loggedIn,boss=['boss','owner'].includes(c.role),canBusiness=c.active&&(boss||['sales','sales-lead'].includes(c.role)),canEngineering=c.active&&(boss||['engineer','project-manager'].includes(c.role)),canManagement=c.active&&(boss||['finance','finance-lead'].includes(c.role)),homeTab=home(c),homeTitle={business:'业务工作台',engineering:'工程工作台',management:['finance','finance-lead'].includes(c.role)?'财务工作台':'管理工作台',headquarters:'总部工作台',profile:'我的'}[homeTab];
  const base=[{key:'home',text:'首页',index:0},{key:'business',text:'业务',index:1},{key:'engineering',text:'工程',index:2},{key:'management',text:!guest&&['finance','finance-lead'].includes(c.role)?'财务':'管理',index:3},{key:'profile',text:'我的',index:4}];
@@ -23,7 +30,7 @@ function navigation(c){
    {...base[4],native:false,url:'/pages/admin/finance-desk/index?view=profile'}
   ];
  }
- else if(!c.active||c.role==='hq-admin'||(c.api&&!roles[c.role]))tabs=[base[4]];
+ else if(!c.active||c.role==='hq-admin'||(c.api&&!enabled(c.orgType,c.role)))tabs=[base[4]];
  else if(boss) {
   const store=c.orgType==='store';
   tabs=[
@@ -41,9 +48,11 @@ function navigation(c){
 
  else if(['finance','finance-lead'].includes(c.role))tabs=[{key:'finance-home',text:'首页',index:16,icon:'home',native:false,url:'/pages/admin/finance-desk/index'},{key:'finance-books',text:c.orgType==='headquarters'?'账本':'项目账本',index:17,icon:'management',native:false,url:c.orgType==='headquarters'?'/pages/admin/finance-desk/index?view=flows&tab=ledger':'/pages/admin/finance-desk/index?view=projects'},{...base[4],native:false,url:'/pages/admin/finance-desk/index?view=profile'}];
  else{const primary=base.find(t=>t.key===homeTab)||base[4];tabs=[{...primary,text:'首页',icon:'home'},...base.filter(t=>t.key!==homeTab&&t.index!==0&&(t.index===4||[false,canBusiness,canEngineering,canManagement][t.index]))];}
- // 原生「我的」和老板分包共享同一外观；总部和其他岗位仍用各自原栏。
+ // Only the matching role and organization opt into another footer presentation.
  const ownerFooter=!guest&&c.active&&boss&&c.orgType==='store';
- return {guest,canBusiness,canEngineering,canManagement,homeTab,homeTitle,ownerFooter,tabs:tabs.map(t=>({...t,url:t.url||'/pages/'+t.key+'/index',native:t.native!==false}))};
+ const compactOwnerFooter=!guest&&c.active&&boss&&c.orgType==='headquarters';
+ const stableFinanceFooter=!guest&&c.active&&c.api&&c.orgType==='store'&&['finance','finance-lead'].includes(c.role);
+ return {guest,canBusiness,canEngineering,canManagement,homeTab,homeTitle,ownerFooter,compactOwnerFooter,stableFinanceFooter,tabs:tabs.map(t=>({...t,url:t.url||'/pages/'+t.key+'/index',native:t.native!==false}))};
 }
 const inherited={'sales-lead':'sales','project-manager':'engineer','finance-lead':'finance','hq-operations-lead':'hq-operations'};
 const has=(role,wanted)=>role===wanted||inherited[role]===wanted;
@@ -70,4 +79,4 @@ function defaultAssignee(book, department) {
 // 后端任职（/platform/posts/mine 的 StaffPost：roleCode 与本文件角色 key 同名）→ 导航上下文。
 // 仅接管导航与落地页；业务数据可见性仍走 demo 上下文（业务数据后端化逐页接入后再收口）。
 const apiContext=p=>p?{loggedIn:true,active:true,role:p.roleCode,orgType:p.orgType,api:true,postId:p.postId,teamId:p.teamId||null,lead:!!p.lead}:null;
-module.exports={defaultAssignee,defaultRole,has,staffHas,sortPostsForDisplay,roles,templates,teamForRole,allowed,enabled,home,navigation,apiContext,headquartersReader};
+module.exports={defaultAssignee,defaultRole,has,staffHas,sortPostsForDisplay,roles,templates,teamForRole,allowed,enabled,home,navigation,apiContext,headquartersReader,entryPost};

@@ -6,7 +6,8 @@ const moduleP={exports:{}};
 vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/utils/platform-content'),'utf8'),{module:moduleP,require:()=>({}),setTimeout,Date});
 const P=moduleP.exports;
 const taskInput=(taskId,description,extra={})=>({taskId,kind:'ai_video',mode:'frames',description,firstFrameAssetId:'',lastFrameAssetId:'',references:[],parameters:{duration:8,resolution:'768P',ratio:'9:16'},...extra});
-function harness({disk=new Map(),cloud=new Map(),read,save,task,input,upload,download,preview,create}={}){
+function harness({disk=new Map(),cloud=new Map(),read,save,task,input,upload,download,preview,create,lookup,identity={}}={}){
+  const actor={tenantId:'1',orgId:'org-1',userId:'user-1',postId:'post-1',...identity};
   let definition,valid=true;const writes=[],submissions=[],uploads=[],downloads=[],toasts=[],inputReads=[],draftReads=[];
   let nextTimer=0;const timers=new Map();
   const state={tasks:[]};
@@ -15,10 +16,10 @@ function harness({disk=new Map(),cloud=new Map(),read,save,task,input,upload,dow
     writes.push(structuredClone(body));if(save)return save(body);
     const prior=cloud.get(body.draftKey)||{revision:0};if(body.revision!==prior.revision)throw{code:1114000011};
     const result={...prior,...body,exists:true,revision:prior.revision+1};cloud.set(body.draftKey,result);return {id:'draft',mode:body.mode,revision:result.revision};
-  }},assets:{downloadUrl:async id=>{downloads.push(id);return download?download(id):{downloadUrl:'https://signed.example/'+id};}},tasks:{editableInput:async id=>{inputReads.push(id);if(input)return input(id);if(!originals.has(id))throw Error('任务不存在或无权读取');return structuredClone(originals.get(id));},create:async (body,key)=>{submissions.push(JSON.parse(JSON.stringify(body)));return create?create(body,key):{id:'task'};}}};
+  }},assets:{downloadUrl:async id=>{downloads.push(id);return download?download(id):{downloadUrl:'https://signed.example/'+id};}},tasks:{get:lookup,editableInput:async id=>{inputReads.push(id);if(input)return input(id);if(!originals.has(id))throw Error('任务不存在或无权读取');return structuredClone(originals.get(id));},create:async (body,key)=>{submissions.push(JSON.parse(JSON.stringify(body)));return create?create(body,key):{id:'300'};}}};
   const media={upload:async(path,alive)=>{uploads.push(path);return upload?upload(path,alive):String(100+uploads.length);},source:async(id,alive,options={})=>{await api.assets.downloadUrl(id);if(!alive())throw Error('身份已切换');return preview?preview(id,options):options.type==='image'?(options.localPath||'/authorized/'+id+'.png'):'';}};
-  const modules={'../../utils/creation':{assets:[]},'../../utils/studio':{guard:()=>true,allowed:()=>valid,scope:()=>valid?'actor':'other',scopedKey:k=>'actor:'+k,read:()=>state,write:()=>{}},'../../utils/platform-content':P,'../../api/franchise/content':api,'../../api/http':{token:()=>true,sessionGuard:()=>()=>valid},'../../utils/content-media':media,'../../utils/storage-keys':{videoDraft:'legacy'},'../../utils/creation-text-resize':require('../miniprogram/utils/creation-text-resize'),'./video-draft':Draft};
-  const wx={getStorageSync:k=>disk.get(k),setStorageSync:(k,v)=>disk.set(k,structuredClone(v)),showToast:o=>toasts.push(o.title),navigateTo(){},redirectTo(){}};
+  const modules={'../../utils/creation':{assets:[]},'../../utils/studio':{guard:()=>true,allowed:()=>valid,scope:()=>valid?'actor':'other',scopedKey:k=>'actor:'+k,read:()=>state,write:()=>{}},'../../utils/platform-content':P,'../../api/franchise/content':api,'../../api/http':{token:()=>true,tenantId:()=>actor.tenantId,currentUserId:()=>actor.userId,currentPostId:()=>actor.postId,sessionGuard:()=>()=>valid},'../../api/auth':{currentApiPost:()=>actor},'../../utils/content-attempt':require('../miniprogram/utils/content-attempt'),'../../utils/content-media':media,'../../utils/storage-keys':{videoDraft:'legacy'},'../../utils/creation-text-resize':require('../miniprogram/utils/creation-text-resize'),'./video-draft':Draft};
+  const wx={getStorageSync:k=>disk.get(k),removeStorageSync:k=>disk.delete(k),setStorageSync:(k,v)=>disk.set(k,structuredClone(v)),showToast:o=>toasts.push(o.title),navigateTo(){},redirectTo(){}};
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/ai-video/index'),'utf8'),{Page:d=>definition=d,require:p=>{assert(p in modules,p);return modules[p]},wx,getCurrentPages:()=>[],console,Date,setTimeout:fn=>{const id=++nextTimer;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id)});
   const page={...definition,data:structuredClone(definition.data),setData(values){for(const[k,v]of Object.entries(values)){if(k.startsWith('parameters[')){const i=Number(k.match(/\d+/)[0]);this.data.parameters[i].value=v;}else this.data[k]=v;}}};
   page.onLoad(task?{task}:{});
@@ -111,7 +112,7 @@ test('fresh device restores all media from the real asset-ID draft DTO and gener
   assert.equal(second.page.data.firstFrameAssetId,'101');assert.equal(second.page.data.firstFrame,'/authorized/101.png');
   assert.equal(second.page.data.lastFrameAssetId,'102');assert.equal(second.page.data.references.length,2);
   assert.equal(second.page.data.references[0].type,'image');assert.equal(second.page.data.references[1].type,'audio');
-  second.page.onHide();await tick();assert.equal(second.writes.length,0,'preview tickets must not dirty a cloud draft');
+  second.page.onHide();await tick();assert.equal(second.writes.length,0,'preview tickets must not dirty a cloud draft');second.page.onShow();
   await second.page.generateOnline();
   assert.deepEqual(second.submissions[0].references.map(r=>r.assetId),['101','102']);
   second.page.setData({mode:'reference'});await second.page.generateOnline();
@@ -203,7 +204,7 @@ test('a fresh device with no local tasks restores the authorized original input 
   assert.equal(h.page.data.description,original.description);assert.equal(h.page.data.firstFrameAssetId,original.firstFrameAssetId);
   assert.equal(h.page.data.lastFrameAssetId,original.lastFrameAssetId);assert.equal(h.page.data.firstFrame,'/authorized/'+original.firstFrameAssetId+'.png');
   assert.deepEqual(JSON.parse(JSON.stringify(P.mapVideoParameters(h.page.data.parameters))),original.parameters);
-  h.page.onHide();await tick();assert.equal(h.writes.length,0,'reading the original input is not a draft edit');
+  h.page.onHide();await tick();assert.equal(h.writes.length,0,'reading the original input is not a draft edit');h.page.onShow();
   h.page.inputDescription({detail:{value:'改为傍晚镜头'}});await h.page.saveDraft();await h.page.generate();
   assert.equal(h.writes[0].draftKey,'task:'+id);assert.equal(h.submissions[0].description,'改为傍晚镜头');
   assert.deepEqual(h.submissions[0].references,[{role:'first_frame',assetId:original.firstFrameAssetId},{role:'last_frame',assetId:original.lastFrameAssetId}]);
@@ -329,7 +330,7 @@ test('a draft conflict reported during material preparation blocks the final sub
   cloud.set('new',{...taskInput('101','另一设备'),exists:true,revision:2});
   h.page.inputDescription({detail:{value:'准备时又有修改'}});await h.page.saveDraft();
   permission.resolve({downloadUrl:'https://signed.example/901'});await attempt;
-  assert.equal(h.page.__draft.conflicted(),true);assert.equal(h.submissions.length,0);assert.equal(h.page.__videoSubmission,undefined);
+  assert.equal(h.page.__draft.conflicted(),true);assert.equal(h.submissions.length,0);assert.equal(h.page.__videoSubmission,null);
 });
 
 test('using the original task after a draft read failure requires confirmation and preserves the unread draft',async()=>{
@@ -512,4 +513,93 @@ test('identity changes cancel a final upload or any remaining queued cloud save'
   const ack=later(),pending=harness({save:()=>ack.promise});await tick();pending.page.inputDescription({detail:{value:'已发送的旧版本'}});
   const first=pending.page.saveDraft();pending.page.inputDescription({detail:{value:'不得用新身份保存'}});const finishing=pending.page.onUnload();pending.invalidate();ack.resolve({revision:1});
   await first;await finishing;await tick();assert.equal(pending.writes.length,1);
+});
+
+for (const accepted of [false,true]) test('a video POST lost '+(accepted?'after acceptance':'before acceptance')+' survives closing; only confirmed replay uses the original request',async()=>{
+  const cloud=new Map(),disk=new Map(),ledger=new Map(),attempts=[];
+  const create=async(body,key)=>{
+    attempts.push({body:structuredClone(body),key});
+    if(attempts.length===1){if(accepted)ledger.set(key,{id:'301'});throw{code:503,message:'response lost'};}
+    if(!ledger.has(key))ledger.set(key,{id:'301'});
+    return ledger.get(key);
+  };
+  const first=harness({cloud,disk,create});await tick();
+  first.page.inputDescription({detail:{value:'已确认原文案'}});
+  first.page.inputDuration({detail:{value:'8'}});
+  await first.page.generate();first.page.onUnload();
+  const next=harness({cloud,disk,create});await tick();
+  assert.equal(next.page.data.submissionPending,true);
+  assert.equal(attempts.length,1,'no silent POST after reopening');
+  next.page.inputDescription({detail:{value:'新的文案'}});
+  next.page.inputDuration({detail:{value:'15'}});
+  next.wx.showModal=o=>o.success({confirm:false});
+  await next.page.generate();assert.equal(attempts.length,1);
+  next.wx.showModal=o=>o.success({confirm:true});
+  await next.page.generate();assert.equal(attempts.length,2);
+  assert.deepEqual(attempts[1],attempts[0]);assert.equal(ledger.size,1);
+  assert.equal(next.page.data.description,'新的文案');
+  assert.equal(next.page.data.submissionPending,false);
+  const after=harness({cloud,disk,create});await tick();assert.equal(after.page.data.submissionPending,false);
+});
+
+test('video task receipt after unload is remembered; retry only reads the known exact task ID',async()=>{
+  const cloud=new Map(),disk=new Map(),response=later(),lookups=[];
+  const first=harness({cloud,disk,create:()=>response.promise});await tick();
+  first.page.inputDescription({detail:{value:'返回后才收到回执'}});
+  const run=first.page.generate();await tick();
+  assert.equal(first.submissions.length,1);first.page.onUnload();
+  response.resolve({id:'9007199254740993'});await run;
+  const next=harness({cloud,disk,lookup:async id=>{lookups.push(id);return{id,kind:'ai_video',status:'QUEUED'};}});await tick();
+  assert.equal(next.page.data.submissionPending,true);
+  await next.page.generate();
+  assert.deepEqual(lookups,['9007199254740993']);
+  assert.equal(next.submissions.length,0);
+  assert.equal(next.page.data.submissionPending,false);
+});
+
+test('video attempt never enters another tenant, organization, user or work post',async()=>{
+  const disk=new Map(),first=harness({disk,create:async()=>{throw{code:429,message:'try later'};}});await tick();
+  first.page.inputDescription({detail:{value:'某公司的提示词'}});
+  await first.page.generate();first.page.onUnload();
+  for(const identity of [{tenantId:'2'},{orgId:'other'},{userId:'other'},{postId:'other'}]){
+    const next=harness({disk,identity});await tick();
+    assert.equal(next.page.data.submissionPending,false);
+    assert.equal(next.submissions.length,0);next.page.onUnload();
+  }
+  const same=harness({disk});await tick();assert.equal(same.page.data.submissionPending,true);
+});
+
+test('video paid task is blocked if it is not possible to durably record the original request',async()=>{
+  const h=harness();await tick();h.page.inputDescription({detail:{value:'生成测试'}});
+  const set=h.wx.setStorageSync;h.wx.setStorageSync=(key,value)=>{if(key.startsWith('zs-content-attempt-v1:'))return;set(key,value);};
+  await h.page.generate();
+  assert.equal(h.submissions.length,0);assert.match(h.toasts.at(-1),/保存|存储/);
+});
+
+
+test('known but unavailable video tasks remain read-only and do not fall back to a new POST',async()=>{
+  const disk=new Map(),cloud=new Map(),response=later(),lookups=[];
+  const first=harness({cloud,disk,create:()=>response.promise});await tick();
+  first.page.inputDescription({detail:{value:'不能重复扣费的原任务'}});
+  const run=first.page.generate();await tick();first.page.onUnload();
+  response.resolve({id:'301'});await run;
+  const next=harness({disk,cloud,lookup:async id=>{lookups.push(id);throw{code:1114000004,message:'原任务不存在'};}});await tick();
+  await next.page.generate();await next.page.generate();
+  assert.deepEqual(lookups,['301','301']);assert.equal(next.submissions.length,0);
+  assert.equal(next.page.data.submissionPending,true);
+  assert.match(next.page.data.submissionIssue,/任务中心.*勿重复提交/);
+});
+
+test('initial invalid input can be corrected after reopening, but a gateway failure with a 400 body cannot rotate the key',async()=>{
+  for(const statusCode of [200,502]){
+    const cloud=new Map(),disk=new Map(),attempts=[];
+    const create=async(body,key)=>{attempts.push({body:structuredClone(body),key});if(attempts.length===1)throw{code:400,statusCode,message:'输入不合法'};return{id:'301'};};
+    const first=harness({cloud,disk,create});await tick();first.page.inputDescription({detail:{value:'原稿'}});await first.page.generate();first.page.onUnload();
+    const next=harness({cloud,disk,create});await tick();next.page.inputDescription({detail:{value:'改稿'}});
+    assert.equal(next.page.data.submissionPending,statusCode===502);
+    next.wx.showModal=o=>o.success({confirm:true});
+    await next.page.generate();assert.equal(attempts.length,2);
+    if(statusCode===502)assert.deepEqual(attempts[1],attempts[0]);
+    else{assert.notEqual(attempts[0].key,attempts[1].key);assert.equal(attempts[1].body.description,'改稿');}
+  }
 });

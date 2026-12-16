@@ -9,6 +9,10 @@
   <view wx:elif="{{!p&&!error}}" class="eng-empty">工程加载中…</view>
   <view wx:if="{{p&&oldReceivableView&&(view==='overview'||view==='prepare'||view==='start'||view==='payments'||view==='collection'||view==='closure')}}" class="eng-muted legacy-read-notice">服务暂未支持原单核实，历史约定仍可查阅，实收与待收暂不显示。</view>
   <text wx:if="{{error}}" class="eng-error">{{error}}</text><button wx:if="{{paymentUncertain}}" class="eng-outline" bindtap="retryPayment" disabled="{{busy}}" loading="{{busy}}">重试核对保存结果</button><button wx:elif="{{paymentConflict}}" class="eng-outline" bindtap="reloadPayment" disabled="{{busy}}">重新加载付款计划</button>
+  <view wx:if="{{planConflict&&p&&(view==='project'||view==='prepare')}}" class="eng-error">
+   施工计划已更新，旧草稿暂不能提交。
+   <button class="eng-outline" bindtap="reloadConstructionPlan" disabled="{{busy||paymentUncertain}}">加载最新施工计划</button>
+  </view>
   <button wx:if="{{recoveryUrl&&!p}}" class="eng-outline" data-url="{{recoveryUrl}}" bindtap="go">查看本项目清单</button><button wx:elif="{{error&&!p&&!paymentUncertain&&!paymentConflict}}" class="eng-outline" bindtap="reloadProject">重新加载工程</button>
   <button wx:if="{{error&&!p}}" class="eng-link" data-url="/pages/build/projects/index" bindtap="go">返回项目列表</button>
   <view wx:if="{{view==='expenses'&&expenseSaveState}}" class="eng-section">
@@ -279,7 +283,8 @@
          <text wx:if="{{form.customUsageArea}}">{{form.customUsageArea}}</text>
         </view>
        </view>
-       <view wx:for="{{form.lines}}" wx:key="index" class="record-node">
+       <view wx:for="{{form.lines}}" wx:key="index" class="record-node" id="material-line-{{index}}">
+        <text wx:if="{{materialLineIssue&&materialLineIssue.index===index}}" class="eng-error material-line-error">{{materialLineIssue.message}}</text>
         <input placeholder="材料名称" value="{{item.name}}" data-index="{{index}}" data-key="name" bindinput="lineInput" disabled="{{busy}}"/>
         <input placeholder="规格（选填）" value="{{item.spec}}" data-index="{{index}}" data-key="spec" bindinput="lineInput" disabled="{{busy}}"/>
         <view class="record-grid">
@@ -353,6 +358,7 @@
      </block>
    </block>
    <block wx:if="{{view==='material'&&plan}}">
+    <text wx:if="{{form.supplyReview}}" class="eng-error">{{form.supplyReview}}</text>
     <view wx:if="{{plan.note||plan.photoAssetIds.length}}" class="eng-section material-plan-evidence">
      <view class="eng-heading"><text>材料计划说明</text></view>
      <text wx:if="{{plan.note}}" class="eng-muted">{{plan.note}}</text>

@@ -21,7 +21,7 @@ function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterv
   const request={kind,args,value};requests.push(request);return state.hold?new Promise((resolve,reject)=>Object.assign(request,{resolve,reject})):Promise.resolve(value);};
  const api=Object.fromEntries(['receipts','payments','refunds','bankFlows','payables','reconciliation'].map(kind=>[kind,(...args)=>call(kind,args)]));
  const req=n=>n.endsWith('/api/franchise/performance')?{operating:{reconciliation:month=>state.closing(month)}}:
-  n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?scopeModule.exports:n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/accounting/model')?require('../miniprogram/pages/admin/accounting/model'):n.endsWith('/finance-date')?require('../miniprogram/utils/finance-date'):n.endsWith('/account')?{localDate:()=> '2026-11-27'}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>'/finance'}:n.endsWith('/view-container')?{routeValue:v=>v||''}:n.endsWith('/platform-todos-page')?todoModule.exports:n.endsWith('/profile/profile-page')?()=>({onShow(){},onHide(){},onUnload(){}}):n.endsWith('/finance-keyboard')?{start(){},stop(){}}:{};
+  n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?scopeModule.exports:n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/accounting/model')?require('../miniprogram/pages/admin/accounting/model'):n.endsWith('/finance-date')?require('../miniprogram/utils/finance-date'):n.endsWith('/account')?{localDate:()=> '2026-11-27'}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>'/finance'}:n.endsWith('/view-container')?{routeValue:v=>v||''}:n.endsWith('/platform-todos-page')?todoModule.exports:n.endsWith('/profile/profile-page')?()=>state.profileController||({onShow(){},onHide(){},onUnload(){}}):n.endsWith('/finance-keyboard')?{start(){},stop(){}}:{};
  vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>spec=p,require:req,Date,Promise,console,...timers,wx:{pageScrollTo({complete}={}){complete?.();},showToast(){},...wxOverrides}});
  const page={...spec,__designFinance:true,__platformActions:true,__workbench:true,__journey:true,data:structuredClone(spec.data),
   setData(patch,done){patches.push(structuredClone(patch));for(const[k,v]of Object.entries(patch)){const keys=k.replace(/\[(\d+)\]/g,'.$1').split('.');let d=this.data;for(const key of keys.slice(0,-1))d=d[key]||(d[key]={});d[keys.at(-1)]=v;}if(done)done();},
@@ -868,4 +868,151 @@ test('P-LAYOUT 财务首页与账本更新位不挤动下方卡片；闲置时�
     assert.equal(nodes.some(n=>n.attrs?.class==='fin-refresh-status'&&n.attrs.bindtap),status==='retry');
     if(busy)assert.ok(!nodes.some(n=>String(n.text||'').includes('暂无在办事项')));
   }
+});
+
+test('batch2: 新旧报销页慢请求或失败不报空，成功空态才显示；刷新与首卡计数同槽', () => {
+ const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
+ const words=nodes=>flat(nodes).map(n=>n.text||'').join('');
+ const file=path.resolve('miniprogram/pages/admin/finance-desk/index.wxml');
+ const base={view:'reimbursements',title:'报销办理',ready:true,platformApiMode:true,projectLedgerReadOnly:false,sourceReturn:false,
+  bankConfirmRetry:false,journeyResult:null,journeyDeclaration:null,designReceiptForm:null,wbForm:null,registerType:'',
+  ledgerFundsForm:null,ledgerSplit:null,ledgerCategoryOpen:false,ledgerSpending:false,workbenchError:'',
+  workbenchReady:false,bookEmployeeFactsLoading:false,journeyReimbursements:[],journeyReimbursementCounts:[],reimbursementRows:[]};
+ for (const journeyEnabled of [false,true]) {
+  const draw=extra=>render(file,{...base,journeyEnabled,...extra});
+  for(const extra of [{workbenchReady:false,bookEmployeeFactsLoading:false},{workbenchReady:true,bookEmployeeFactsLoading:true}]){
+   const out=words(draw(extra));
+   assert.doesNotMatch(out,/暂无员工(?:报销事项|垫付记录)/);
+   assert.match(out,/正在读取报销|更新中/);
+  }
+  const failed=draw({workbenchReady:false,workbenchError:'弱网暂未读到报销'});
+  assert.match(words(failed),/弱网暂未读到报销/);
+  assert.doesNotMatch(words(failed),/暂无员工(?:报销事项|垫付记录)/);
+  assert.ok(flat(failed).some(n=>['bindtap','bind:tap'].some(k=>n.attrs?.[k]==='loadWorkbench')));
+  assert.match(words(draw({workbenchReady:true})),/暂无员工(?:报销事项|垫付记录)/);
+ }
+ const pending={id:'12000001',payer_name:'验收同事',projectName:'验收项目',stage:'差旅费报销',
+   pay_date:'2026-12-16',remaining:120000,eligibleText:'1,200.00',remainingText:'1,200.00',paidText:'0.00',state:'待报销'};
+ const state={...base,journeyEnabled:true,workbenchReady:true,journeyReimbursements:[pending]};
+ const css=fs.readFileSync('miniprogram/pages/admin/finance-desk/index.wxss','utf8');
+ assert.match(css,/\.fin-content\.reimbursement-content\s*\{[^}]*padding-top:\s*10rpx/);
+ assert.match(css,/\.reimbursement-toolbar\s*\{[^}]*min-height:\s*34rpx/);
+ for(const loading of [false,true]){
+  const out=flat(render(file,{...state,bookEmployeeFactsLoading:loading}));
+  const toolbar=out.find(n=>String(n.attrs?.class||'').split(/\s+/).includes('reimbursement-toolbar'));
+  assert.ok(toolbar);
+  assert.match(words([toolbar]),/共 1 笔/);
+  assert.equal(/更新中/.test(words([toolbar])),loading);
+  const button=out.find(n=>n.attrs?.bindtap==='reimburseEmployee');
+  assert.equal(button?.attrs?.['data-id'],pending.id,'刷新不更改卡片的原单');
+  assert.ok(out.find(n=>n.tag==='brand-header'&&n.attrs.title==='报销办理'));
+ }
+});
+
+test('batch2: 小程序门店财务首次进我的在真实身份写入前只见中性占位，同岗回切不重新清屏', () => {
+ const h=refreshHarness(0),p=h.page;
+ h.state.post={...h.state.post,orgType:'store',orgName:'验收门店',permissions:['franchise:fin:register']};
+ p.setData({view:'desk',ready:true,journeyEnabled:true,financeKeyboardOpen:false,designReceiptForm:null,loggedIn:true,name:'旧组织姓名',identityRole:'旧岗位'});
+ const file=path.resolve('miniprogram/pages/admin/finance-desk/index.wxml');
+ const all=nodes=>nodes.flatMap(n=>[n,...all(n.children||[])]);
+ const snaps=[], original=p.setData.bind(p);
+ p.setData=(patch,done)=>{original(patch,done);if(p.data.view==='profile'){
+  const nodes=all(render(file,p.data)),t=nodes.map(n=>n.text||'').join('');
+  snaps.push({t,nav:nodes.find(n=>n.tag==='workspace-nav')?.attrs?.['active-index']});
+ }};
+ h.state.profileController={onShow(){this.setData({loggedIn:true,identityRole:'财务专员',name:'真实验收身份'});},onHide(){},onUnload(){}};
+ assert.equal(p.switchWorkspaceTab({key:'profile'}),true);
+ assert.match(snaps[0].t,/正在确认个人资料/);
+ assert.doesNotMatch(snaps[0].t,/欢迎来到众墅之家|旧组织姓名|旧岗位/);
+ assert.equal(snaps[0].nav,4);
+ assert.match(snaps.at(-1).t,/真实验收身份/);
+ const previous=snaps.length;
+ p.showFinanceProfile();
+ assert.ok(snaps.slice(previous).every(s=>!/正在确认个人资料|旧组织姓名/.test(s.t)));
+});
+
+test('batch2: 总部财务确有旧账本入口，只有可对应的栏位才高亮',()=>{
+ const file=path.resolve('miniprogram/pages/admin/finance-desk/index.wxml');
+ const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
+ const base={ready:true,journeyEnabled:false,financeKeyboardOpen:false,journeyDeclaration:null,platformApiMode:true,
+  wbForm:null,registerType:'',ledgerFundsForm:null,ledgerSplit:null,ledgerCategoryOpen:false,journeyResult:null,
+  designReceiptForm:null,headquartersFinanceTabs:true};
+ const index=(view,flowTab,override={})=>flatten(render(file,{...base,view,flowTab,...override})).find(n=>n.tag==='workspace-nav').attrs['active-index'];
+ assert.equal(index('desk','ledger'),21);
+ assert.equal(index('flows','ledger'),22);
+ assert.equal(index('flows','payables'),-1,'总部应付原页不伪装成账本入口');
+ assert.equal(index('project','ledger'),-1);
+ assert.equal(index('profile','ledger'),4);
+ assert.equal(index('desk','ledger',{headquartersFinanceTabs:false}),16);
+ assert.equal(index('projects','ledger',{headquartersFinanceTabs:false}),17);
+});
+
+test('batch2: 走实际财务页面加载，弱网有原单状态而不是假空或重复报销',async()=>{
+ const h=receivableHarness(),page=h.page;
+ page.onLoad({view:'reimbursements'});
+ const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
+ const screen=()=>flat(render(path.resolve('miniprogram/pages/admin/finance-desk/index.wxml'),page.data));
+ const textOf=nodes=>nodes.map(n=>n.text||'').join('');
+ const orig=h.http.get, replies=[];
+ h.http.get=url=>url.endsWith('/reimbursements')?new Promise((resolve,reject)=>replies.push({resolve,reject})):orig(url);
+ const jobs=[],workbench=page.loadWorkbench;
+ page.loadWorkbench=function(...args){const result=workbench.apply(this,args);jobs.push(result);return result;};
+ page.onShow();await tick();
+ const first=jobs[0];
+ assert.equal(replies.length,1);
+ assert.match(textOf(screen()),/正在读取报销事项/);
+ assert.doesNotMatch(textOf(screen()),/暂无员工报销事项/);
+ replies[0].reject(Error('隔离弱网'));
+ await first;
+ assert.match(textOf(screen()),/隔离弱网/);
+ assert.doesNotMatch(textOf(screen()),/暂无员工报销事项/);
+ const second=page.loadWorkbench();
+ assert.match(textOf(screen()),/正在读取报销事项/);
+ const id='9007199254740997';
+ replies[1].resolve([{payable_id:id,payer_name:'验收同事',stage:'差旅费报销',eligible_cents:120000,reimbursed_cents:0,recovered_cents:0,pay_date:'2026-12-16'}]);
+ await second;
+ const nodes=screen();
+ assert.equal(nodes.find(n=>n.attrs?.bindtap==='reimburseEmployee')?.attrs?.['data-id'],id);
+ assert.match(textOf(nodes),/¥1,200\.00/);
+ assert.match(textOf(nodes),/已报销 ¥0\.00/);
+ assert.doesNotMatch(textOf(nodes),/隔离弱网|暂无员工报销事项/);
+ const third=page.loadWorkbench();
+ replies[2].resolve([]);await third;
+ assert.match(textOf(screen()),/暂无员工报销事项/);
+ page.onUnload();
+});
+
+test('batch2: 已进入岗位恢复时保留共用我的页核对入口，不覆盖为一直加载',()=>{
+ const h=refreshHarness(0),p=h.page,actions=[];
+ h.state.post={...h.state.post,orgType:'store',orgName:'验收新门店',permissions:['franchise:fin:register']};
+ p.setData({view:'profile',ready:true,journeyEnabled:true,loggedIn:null,profileLoading:false,profileError:'新工作台打开失败，请重新进入'});
+ h.state.profileController={onShow(){},open(e){actions.push(e.currentTarget.dataset.action);},logout(){actions.push('logout');}};
+ p.showFinanceProfile();
+ assert.equal(p.data.loggedIn,null);
+ assert.equal(p.data.financeProfileIdentityPending,false);
+ const input=action=>({currentTarget:{dataset:{action}}});
+ p.open(input('profile'));p.open(input('retryProfileWorkspace'));
+ assert.deepEqual(actions,['retryProfileWorkspace']);
+ // The shared Profile only offers logout when recovery is no longer in flight.
+ p.setData({profileLoading:true});p.logout();
+ assert.deepEqual(actions,['retryProfileWorkspace']);
+ p.setData({profileLoading:false});p.logout();
+ assert.deepEqual(actions,['retryProfileWorkspace','logout']);
+ // If the shared access guard enters while the placeholder is rendered, it must win immediately.
+ p.setData({financeProfileIdentityPending:true});
+ p.open(input('retryProfileWorkspace'));
+ assert.deepEqual(actions,['retryProfileWorkspace','logout','retryProfileWorkspace']);
+ const nodes=render(path.resolve('miniprogram/pages/admin/finance-desk/index.wxml'),p.data);
+ const flat=views=>views.flatMap(node=>[node,...flat(node.children||[])]);
+ assert.ok(!flat(nodes).some(node=>node.attrs?.class?.includes('finance-profile-neutral')));
+});
+
+test('batch2: 详情期间改成非财务岗位，仍把正在核验的我的交还共享页面',()=>{
+ const h=refreshHarness(0),p=h.page;
+ h.state.post={...h.state.post,roleCode:'sales',postId:'new-sales',orgType:'store'};
+ h.state.profileController={onShow(){return 'recovery-delegated';}};
+ p.setData({view:'profile',loggedIn:null});p.__profileRecovery={id:'old-finance',status:'switched'};
+ assert.equal(p.onShow(),'recovery-delegated');
+ assert.equal(p.data.loggedIn,null);
+ assert.equal(h.requests.length,0,'撤岗核验不发旧财务读取');
 });

@@ -1609,6 +1609,130 @@ test('P-LAYOUT A11 项目数据重新排序期间手动触摸优先',async()=>{
   page.onUnload();
 });
 
+test('按合同建档：输入立即使旧候选与在途同词请求失效，重选前确认未保存表单',async t=>{
+  const h=await setup();
+  const screen=await h.open('/pages/build/projects/index');
+  const page=current(), request=wx.request, pending=[];
+  wx.request=opts=>opts.url.endsWith('/contract-filing/candidates')?pending.push(opts):request(opts);
+  const type=value=>page.filingKeyword({detail:{value}});
+  const select=contractId=>page.pickFilingContract({currentTarget:{dataset:{id:contractId}}});
+  const resolve=(n,rows)=>pending[n].success({statusCode:200,data:{code:0,data:rows}});
+  const first=page.openCreate();
+  type('林宅');
+  assert.equal(page.data.filingMode,'idle');
+  const second=page.searchFiling();
+  type('余宅');type('林宅');
+  resolve(1,[{contractId:'old'}]);resolve(0,[{contractId:'older'}]);
+  await Promise.all([first,second]);
+  assert.deepEqual(page.data.filingRows,[]);
+  select('old');assert.equal(page.data.filingSelected,null);
+  await page.submitCreateOnline();
+  assert.equal(h.filingRequests.length,0);
+  const latest=page.searchFiling();
+  resolve(2,[{contractId:'301',customer:'林宅',city:'南昌'}]);await latest;
+  assert.equal(page.data.filingRows.length,1);
+  type('张宅');select('301');
+  assert.equal(page.data.filingSelected,null);assert.deepEqual(page.data.filingRows,[]);
+  const b=page.searchFiling();
+  resolve(3,[{contractId:'302',customer:'张宅',city:'吉安'}]);await b;
+  select('302');
+  page.createInput({currentTarget:{dataset:{key:'name'}},detail:{value:'张宅 A 座'}});
+  let confirm=false;
+  t.mock.method(wx,'showModal',({content,success})=>{assert.match(content,/未保存/);success({confirm});});
+  await page.searchFiling();
+  assert.equal(page.data.filingSelected.contractId,'302');assert.equal(page.data.createForm.name,'张宅 A 座');
+  assert.equal(pending.length,4);
+  confirm=true;const reload=page.searchFiling();await flush();
+  assert.equal(pending[4].data.keyword,'张宅');
+  resolve(4,[]);await reload;
+  assert.equal(page.data.filingSelected,null);
+  assert.equal(page.data.createForm.name,'');
+  assert.equal(page.data.filingMode,'select');
+  assert.equal(h.filingRequests.length,0);
+});
+
+for(const target of ['projects','materials']){
+ test('工程原生我的→'+target+'：重建工作台从服务器恢复筛选与锚点，详情正常压栈返回',async t=>{
+  const h=await setup(), nav=require('../miniprogram/utils/workspace-navigation');
+  const material=target==='materials', index=material?9:8;
+  if(material)h.materials(Array.from({length:24},(_,i)=>supply(rows[0],i+1)));
+  else h.projects(Array.from({length:54},(_,i)=>({...rows[0],id:String(i+1)})));
+  await h.open('/pages/build/projects/index'+(material?'?destination=materials':''));
+  const source=current();
+  if(material){
+   await source.searchMaterials({detail:{value:'螺纹钢'}});
+   await source.moreMaterials();
+  }else{
+   await source.filter({currentTarget:{dataset:{value:'在建'}}});
+   source.toggleProjects();await source.loadNextProjects();
+  }
+  const key=source.workspaceKey(), list=()=>material?current().data.materialRows:current().data.visibleCards;
+  let top=material?1100:2600;
+  wx.pageScrollTo=o=>{top=o.scrollTop;};
+  wx.createSelectorQuery=()=>({
+   selectViewport:()=>({scrollOffset(){}}),selectAll:()=>({boundingClientRect(){}}),
+   exec:done=>done([{scrollTop:top},list().map((r,i)=>({
+     dataset:{id:material?r.supplyId:r.id},top:50+i*50-top,bottom:100+i*50-top
+   }))])
+  });
+  source.onPageScroll({scrollTop:top});
+  const mark=source.__workspaceScroll[key];
+  assert.equal(mark.pages,2);
+  t.mock.timers.enable({apis:['setTimeout']});
+  nav.select(4,true,index);
+  t.mock.timers.tick(100);await flush();
+  assert.equal(current().route,'pages/profile/index');
+  assert.equal(source.__workspaceVisible,false);
+  top=0;
+  const requests=material?h.materialRequests:h.projectRequests, before=requests.length;
+  nav.select(index,false,4);
+  t.mock.timers.tick(100);await flush();
+  const rebuilt=current();
+  assert.notEqual(rebuilt,source);
+  assert.equal(rebuilt.data.workspaceView,target);
+  assert.equal(rebuilt.data.navigationIndex,index);
+  assert.equal(rebuilt.workspaceKey(),key);
+  assert.deepEqual(requests.slice(before).map(q=>q.page),[1,2]);
+  assert.equal(top,mark.top);
+  const previous=getCurrentPages().length;
+  if(material)await (await (await h.runtime.currentPage()).$('.material-supply')).tap();
+  else rebuilt.open({currentTarget:{dataset:{id:list()[0].id}}});
+  await flush();
+  assert.equal(getCurrentPages().length,previous+1);
+  assert.equal(current().route,'pages/build/record/index');
+  await h.runtime.callWxMethod('navigateBack',{delta:1});await flush();
+  assert.equal(current(),rebuilt);assert.equal(current().data.navigationIndex,index);
+  assert.equal(current().workspaceKey(),key);
+ });
+}
+
+for(const changed of ['新登录','明确深链','首页']){
+ test('工程我的返回书签仅同一身份、同一列表有效：'+changed,async t=>{
+  const h=await setup(), nav=require('../miniprogram/utils/workspace-navigation');
+  await h.open('/pages/build/projects/index');
+  const page=current();
+  await page.filter({currentTarget:{dataset:{value:'在建'}}});
+  t.mock.timers.enable({apis:['setTimeout']});
+  nav.select(4,true,8);t.mock.timers.tick(100);await flush();
+  assert.equal(current().route,'pages/profile/index');
+  if(changed==='新登录'){
+    const auth=require('../miniprogram/api/auth'),post=auth.currentApiPost();
+    auth.saveLogin({accessToken:'new-fixture',userId:'new-engineer'});
+    auth.savePosts([{...post,userId:'new-engineer'}]);auth.switchPost(post.postId);
+  }
+  if(changed==='明确深链'){
+   await h.runtime.callWxMethod('navigateTo',{url:'/pages/build/projects/index?filter='+encodeURIComponent('待开工')});
+  }else{
+   nav.select(changed==='首页'?2:8,false,4);t.mock.timers.tick(100);
+  }
+  await flush();
+  assert.equal(current().data.workspaceView,changed==='首页'?'home':'projects');
+  assert.equal(current().data.navigationIndex,changed==='首页'?2:8);
+  assert.equal(current().data.filter,changed==='明确深链'?'待开工':'全部');
+  assert.equal(current().data.keyword,'');
+ });
+}
+
 test('P-LAYOUT A11 锚点恰在页尾仍恢复已读后页，不能被视口高度截断',async()=>{
   const v=await materialViewport((target,count)=>Math.min(target,Math.max(0,150+100*count+160-650)));
   const {h,page}=v;

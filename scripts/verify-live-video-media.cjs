@@ -4,7 +4,12 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 function load(modules, wx) {
-  let definition;
+  let definition; const disk=new Map();
+  Object.assign(wx,{getStorageSync:k=>disk.get(k),setStorageSync:(k,v)=>disk.set(k,structuredClone(v)),removeStorageSync:k=>disk.delete(k)});
+  const actor={tenantId:'1',orgId:'1',userId:'1',postId:'1'};
+  Object.assign(modules['../../api/http'],{tenantId:()=>actor.tenantId,currentUserId:()=>actor.userId,currentPostId:()=>actor.postId});
+  modules['../../api/auth']={currentApiPost:()=>actor};
+  modules['../../utils/content-attempt']=require('../miniprogram/utils/content-attempt');
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../miniprogram/pages/ai-video/index.js'), 'utf8'), {
     Page: value => { definition = value; }, require: id => {
       if(id.endsWith("creation-keyboard"))return require("../miniprogram/utils/creation-keyboard");
@@ -26,7 +31,7 @@ test('selected frames are uploaded and included in the paid task; upload failure
     '../../utils/content-media': { upload: async file => {
       uploaded.push(file); if (fail) throw Error('upload failed'); return '9007199254740993';
     } },
-    '../../api/franchise/content': { assets:{downloadUrl:async()=>({downloadUrl:'https://signed.example/media'})},tasks: { create: async body => { sent.push(body); return { id: 'task' }; } } }
+    '../../api/franchise/content': { assets:{downloadUrl:async()=>({downloadUrl:'https://signed.example/media'})},tasks: { create: async body => { sent.push(body); return { id: '301' }; } } }
   }, { showToast() {}, navigateTo() {}, redirectTo() {} });
   Object.assign(p.data, { description: '庭院', firstFrame: '/tmp/first.jpg', lastFrame: '/tmp/last.jpg' });
   await p.generateOnline();
@@ -45,7 +50,7 @@ test('reference media keeps asset ids and type roles; stale uploads never submit
     '../../utils/platform-content': { mapVideoParameters: () => ({}), mapReferences: () => [], degradeMessage: e => e.message },
     '../../api/http': { token: () => 'session', sessionGuard: () => () => alive },
     '../../utils/content-media': { upload: () => new Promise(resolve => { resolveUpload = resolve; }) },
-    '../../api/franchise/content': { tasks: { create: async body => { sent.push(body); return { id: 'task' }; } } }
+    '../../api/franchise/content': { tasks: { create: async body => { sent.push(body); return { id: '301' }; } } }
   }, { showToast() {}, navigateTo() {} });
   Object.assign(p.data, { description: '庭院', mode: 'reference', references: [{ type: 'video', path: '/tmp/r.mp4', name: '参考视频' }] });
   const pending = p.generateOnline();
@@ -116,14 +121,14 @@ test('task response loss retries the same payload and idempotency key without up
     '../../api/http': { token: () => 'session', sessionGuard: () => () => true },
     '../../utils/content-media': { upload: async file => { uploads.push(file); return 'asset'; } },
     '../../api/franchise/content': { assets:{downloadUrl:async()=>({downloadUrl:'https://signed.example/media'})},tasks: { create: async (body, key) => {
-      calls.push({ body, key }); if (calls.length === 1) throw Error('timeout'); return { id: 'task' };
+      calls.push({ body, key }); if (calls.length === 1) throw Error('timeout'); return { id: '301' };
     } } }
   }, { showToast() {}, navigateTo() {}, showModal:options=>options.success({confirm:true}) });
   Object.assign(p.data, { description: '庭院', firstFrame: '/tmp/first.jpg' });
   await p.generateOnline(); await p.generateOnline();
   assert.equal(calls.length, 2);
   assert.equal(calls[0].key, calls[1].key);
-  assert.equal(calls[0].body, calls[1].body);
+  assert.equal(JSON.stringify(calls[0].body), JSON.stringify(calls[1].body));
   assert.equal(uploads.length, 1);
 });
 

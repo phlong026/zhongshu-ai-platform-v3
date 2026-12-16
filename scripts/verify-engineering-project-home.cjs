@@ -194,6 +194,7 @@ async function fixture() {
     }
     if(req.method && req.method!=='GET'){
       state.writes.push({path,body:req.data});
+      if(state.planConflict&&/\/(plan|prepare)$/.test(path))return send(1115000013,null,'施工计划已更新');
       if(state.completeNode&&path.endsWith('/complete'))return send(0,state.completeNode(req.data));
       if(state.createSite&&path.endsWith('/site-records'))return send(0,state.createSite(req.data));
       if(state.noReceipt)return setImmediate(()=>req.fail({errMsg:'request:fail timeout'}));
@@ -1695,4 +1696,156 @@ test('F07 回滚后端保留原开工准备字段，不把旧收款口径冒充�
   const {body}=f.writes[0];
   assert.deepEqual([body.total,body.signAfter,body.baseDone,body.capDone],[1123.45,123.45,1000,0]);
   assert.ok(!Object.hasOwn(body,'receivableView'));
+});
+
+test('整单收货：换行不带旧凭据，原行同时收齐不能自动改记另一种材料',async()=>{
+ const f=await fixture();
+ const lines=[
+   {materialId:'21',supplyId:'22',name:'钢筋',quantity:12,received:6,remaining:6,unit:'吨',termsLocked:false},
+   {materialId:'31',supplyId:'32',name:'水泥',quantity:10,received:0,remaining:10,unit:'袋',termsLocked:false}
+ ];
+ f.materials={projectId:id,plans:[{materialPlanId:'20',nodeId:'802',arrival:'部分到货',lines}]};
+ await f.open(Hub.url(id,'material',{planId:'20'}));
+ const p=getCurrentPages().at(-1);
+ const draft=()=>p.setData({'form.actual':'2','form.batchExpected':'3','form.note':'钢筋到场','form.transaction':'steel-1',
+   'form.file':{path:'/steel.jpg'},'fileNames.file':'steel.jpg','form.date':'2026-01-01','form.quality':'不合格'});
+ draft();
+ p.supplyPick({detail:{value:'0'}});
+ assert.equal(p.data.form.transaction,'steel-1');
+ p.supplyPick({detail:{value:'1'}});
+ assert.equal(p.data.form.supplyId,'32');
+ for(const k of ['actual','batchExpected','note','transaction','file'])assert.ok(!p.data.form[k],k);
+ assert.notEqual(p.data.form.date,'2026-01-01');
+ assert.notEqual(p.data.form.quality,'不合格');
+ assert.ok(!p.data.fileNames.file);
+ p.supplyPick({detail:{value:'0'}});draft();
+ lines.reverse();
+ await p.refreshOnline(false);
+ assert.equal(p.data.form.supplyId,'22');assert.equal(p.data.form.transaction,'steel-1');
+ lines[1].remaining=0;lines[1].received=12;
+ await p.refreshOnline(false);await p.refreshOnline(false);
+ assert.ok(!p.data.form.supplyId);
+ assert.ok(!p.data.form.file);
+ assert.match(p.data.form.supplyReview,/重新选择|核对/);
+ await p.perform({currentTarget:{dataset:{action:'arrival'}}});
+ assert.equal(f.writes.length,0);
+ p.supplyPick({detail:{value:'0'}});
+ assert.equal(p.data.form.supplyId,'32');assert.ok(!p.data.form.supplyReview);
+ assert.ok(!p.data.form.transaction);
+});
+test('同号供应事项更换项目、计划、材料或原项取消均不继承已选凭据',()=>{
+ for(const target of ['project','plan','line','cancel']){
+  const line={materialId:'21',supplyId:'22',name:'钢筋',quantity:12,received:6,remaining:6,unit:'吨'};
+  const plan={materialPlanId:'20',arrival:'部分到货',lines:[line]};
+  const data={detail:{id,managerUserId:'71'},materials:{plans:[plan]}};
+  const ctx={view:'material',planId:'20',userId:'71',writeRole:true};
+  const form=P.recordView(data,ctx).form;form.transaction='A';form.file={path:'/A.jpg'};
+  if(target==='project')data.detail.id='9191';
+  if(target==='plan')plan.materialPlanId=ctx.planId='9090';
+  if(target==='line')line.materialId='98';
+  if(target==='cancel')line.cancelled=true;
+  const changed=P.recordView(data,{...ctx,initialized:true,form});
+  assert.ok(!changed.form.file,target);assert.ok(!changed.form.transaction,target);
+  assert.ok(!changed.form.supplyId,target);
+ }
+});
+
+test('材料计划拦截半填行，保留完整行且不签发上传；修正后按顺序仅提交非空行',async()=>{
+ const f=await fixture();f.materials={supportsPlanPhotos:true,plans:[]};
+ const server=syntheticMaterialWriter(f);
+ await f.open(Hub.url(id,'materials'));
+ const p=current(),untouched={name:'  ',unit:'包',quantity:'',spec:''};
+ const partial={name:' ',spec:'HRB400',unit:'吨',quantity:'3'};
+ const lines=[{name:'水泥',unit:'袋',quantity:'2'},partial,untouched];
+ p.setData({'expanded.materialPlan':true,'form.nodeId':'802','form.due':'2026-12-18','form.lines':lines,
+  'form.files':[{name:'照片.jpg',path:'/tmp/material-receipt-photo.jpg'}]});
+ const before=f.writes.length;
+ await p.perform(event('material-plan','802'));
+ assert.equal(server.submissions.length,0);
+ assert.equal(f.writes.length,before);
+ assert.equal(p.data.materialLineIssue.index,1);
+ assert.match(p.data.materialLineIssue.message,/第2行.*名称/);
+ assert.equal(p.data.form.lines[0].name,'水泥');
+ assert.ok(await (await f.runtime.currentPage()).$('.material-line-error'));
+ p.lineInput({currentTarget:{dataset:{index:1,key:'name'}},detail:{value:'钢筋'}});
+ await p.perform(event('material-plan','802'));await flush();
+ assert.equal(server.submissions.length,1);
+ assert.deepEqual(server.submissions[0].body.lines.map(l=>l.name),['水泥','钢筋']);
+});
+
+test('单位、规格、数量单独填写均非空行；数量与后端三位小数及上限一致',()=>{
+ const full={name:'水泥',unit:'袋',quantity:'2'};
+ for(const row of [{unit:'吨'},{unit:'',customUnit:true},{spec:'HRB400'},{quantity:0},{quantity:'2'},
+   {...full,quantity:'0'},{...full,quantity:'0.0001'},{...full,quantity:'10000001'},{...full,unit:' '}]) {
+  assert.throws(()=>P.materialPlanPayload({lines:[full,row]}),/第2行/);
+ }
+ assert.equal(P.materialPlanPayload({lines:[full,{},{name:' ',unit:'包'}]}).lines.length,1);
+ assert.equal(P.materialPlanPayload({lines:[{...full,quantity:'0.001'}]}).lines[0].quantity,0.001);
+});
+
+test('施工计划：保存携带草稿原版本，冲突保留日期，取消不动，确认后只用新版本重填',async t=>{
+  const f=await fixture();
+  f.detail={...project,constructionPlanToken:'A',nodes:[
+    {id:'801',nodeIndex:0,name:'正式开工',milestone:'START',status:'DONE',startDate:'2026-12-09',endDate:'2026-12-09'},
+    {id:'802',nodeIndex:1,name:'主体施工',milestone:'TOPPING',status:'PENDING',startDate:'2026-12-10',endDate:'2026-12-27'}
+  ]};
+  const screen=await f.open(Hub.url(id,'project'));
+  const page=current(),save=await screen.$('button[data-action="plan"]');
+  page.nodeInput({currentTarget:{dataset:{index:1,key:'end'}},detail:{value:'2026-12-28'}});
+  f.detail={...f.detail,constructionPlanToken:'B',nodes:[f.detail.nodes[0],{...f.detail.nodes[1],endDate:'2026-12-31'}]};
+  f.planConflict=true;
+  await save.tap();await flush();
+  assert.equal(f.writes[0].body.expectedPlanToken,'A');
+  assert.equal(page.data.planConflict,true);
+  assert.equal(page.data.form.nodes[1].end,'2026-12-28');
+  await page.refreshOnline(false);
+  assert.equal(page.data.form.constructionPlanToken,'A');
+  assert.equal(page.data.planConflict,true);
+  await save.tap();await flush();
+  assert.equal(f.writes.length,1);
+  let confirm=false;
+  t.mock.method(wx,'showModal',({success})=>success({confirm}));
+  const reload=await screen.$('[bindtap="reloadConstructionPlan"]');
+  await reload.tap();await flush();
+  assert.equal(page.data.form.nodes[1].end,'2026-12-28');
+  confirm=true;f.planConflict=false;
+  await reload.tap();await flush();
+  assert.equal(page.data.form.nodes[1].end,'2026-12-31');
+  assert.equal(page.data.planConflict,false);
+  await (await screen.$('button[data-action="plan"]')).tap();await flush();
+  assert.equal(f.writes[1].body.expectedPlanToken,'B');
+  assert.equal(f.writes[1].body.nodes[1].endDate,'2026-12-31');
+});
+
+test('开工准备：跨步骤未保存日期不借用新施工版本，刷新保留现场说明，独立提交付款版本',async t=>{
+  const f=await fixture();
+  f.detail={...project,status:'PENDING_START',preparedAt:null,actualStartAt:null,constructionPlanToken:'old',nodes:[
+    {id:'801',nodeIndex:0,name:'正式开工',status:'PENDING',milestone:'START'},
+    {id:'802',nodeIndex:1,name:'主体施工',status:'PENDING',milestone:'TOPPING'}
+  ]};
+  f.payment={paymentPlan:{contractId:'51',version:5,totalCents:10000,stages:[
+    {id:'904',key:'INSTALLMENT',trigger:'BEFORE_START',label:'开工前',amountCents:10000}
+  ]},preparedVersion:null,needsRefresh:true,contractChanged:false};
+  f.collections={stages:[{stageId:'904',stage:'INSTALLMENT',planVersion:5,expectedCents:10000,confirmedCents:0,remainingCents:10000,pendingCents:0}],records:[]};
+  const screen=await f.open(Hub.url(id,'opening')),page=current();
+  const tap=async selector=>{const el=await screen.$(selector);assert.ok(el,selector);await el.tap();await flush();};
+  page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'现场已清理'}});
+  page.nodeInput({currentTarget:{dataset:{index:0,key:'start'}},detail:{value:'2027-01-08'}});
+  await tap('[bindtap="switchOpening"][data-view="start"]');
+  f.detail={...f.detail,constructionPlanToken:'new',nodes:[{...f.detail.nodes[0],startDate:'2027-01-10',endDate:'2027-01-10'},f.detail.nodes[1]]};
+  await tap('[bindtap="switchOpening"][data-view="prepare"]');
+  assert.equal(page.data.planConflict,true);
+  assert.equal(page.data.form.nodes[0].start,'2027-01-08');
+  await tap('button[data-action="prepare"]');
+  assert.equal(f.writes.length,0);
+  t.mock.method(wx,'showModal',({success})=>success({confirm:true}));
+  await tap('[bindtap="reloadConstructionPlan"]');
+  assert.equal(page.data.form.note,'现场已清理');
+  assert.equal(page.data.form.nodes[0].start,'2027-01-10');
+  f.planConflict=true;
+  await tap('button[data-action="prepare"]');
+  assert.equal(f.writes[0].body.expectedPlanToken,'new');
+  assert.equal(f.writes[0].body.paymentPlanVersion,5);
+  assert.equal(page.data.planConflict,true);
+  assert.equal(page.data.paymentUncertain,false);
 });

@@ -7,6 +7,34 @@ const indexFor={home:2,projects:8,materials:9};
 const defaults=view=>({...home.data,...projects.data,...materials.data,workspaceView:view,view,workspaceEnabled:false,
  homeMounted:view==='home',projectsMounted:view==='projects',materialsMounted:view==='materials',navigationIndex:indexFor[view]});
 
+// switchTab(我的) 会销毁工程 Page。只交接一次原列表的位置与筛选，不保存行数据、表单或凭据。
+let profileBookmark;
+const bookmarkScope=()=>JSON.stringify([scope(),http.currentUserId?.(),auth.currentApiPost()?.userId,auth.currentApiPost()?.permissions]);
+function rememberList(page){
+  profileBookmark=null;
+  const d=page.data,view=d.workspaceView;
+  if(!page.__workspaceVisible||!page.data.workspaceEnabled||page.__workspaceScope!==scope())return;
+  let query;
+  if(view==='projects'&&!d.creating&&!d.mode&&!d.destination&&d.allowed){
+    query={filter:d.filter,keyword:d.keyword,expandedProjects:d.expandedProjects,moreSelected:d.moreSelected};
+  }else if(view==='materials'&&d.materialPage){
+    query={materialState:d.materialState,materialKeyword:d.materialKeyword,materialProjectFilter:d.materialProjectFilter};
+  }else return;
+  const key=page.workspaceKey(),position=page.__workspaceScroll[key];
+  profileBookmark={view,query,key,position:position&&{...position},scope:bookmarkScope(),time:Date.now()};
+}
+function resumeList(page,view,options){
+  const saved=profileBookmark;
+  profileBookmark=null;
+  if(!saved||saved.view!==view||!page.data.workspaceEnabled||saved.scope!==bookmarkScope()
+    ||Date.now()-saved.time>300000||getCurrentPages().slice(-2)[0]?.route!=='pages/profile/index'
+    ||page.route!=='pages/build/projects/index'||Object.keys(options).some(k=>k!=='destination'||options[k]!=='materials'))return;
+  page.setData(saved.query);
+  if(saved.position)page.__workspaceScroll[saved.key]=saved.position;
+  // 新实例只有身份和查询条件，没有缓存数据；showProjectList 仍按原权限重新读取。
+  if(view==='projects')page.__identity=scope();
+}
+
 // Both historical entry routes host this same build-subpackage workbench.
 // Public Page lifecycles run only on native navigation, never on local tab changes.
 module.exports=initial=>({
@@ -18,6 +46,7 @@ module.exports=initial=>({
   this.initHome();
   if(view==='projects')this.applyProjectEntry(options);
   if(view==='materials')this.applyMaterialEntry(options);
+  resumeList(this,view,options);
  },
  syncWorkspaceScope(){
   const identity=scope();
@@ -69,6 +98,7 @@ module.exports=initial=>({
  hasWorkspaceSubpage(){return this.data.workspaceView==='projects'&&!!(this.data.mode||this.data.destination);},
  switchWorkspaceTab(tab){
   this.syncWorkspaceScope();
+  if(tab.key==='profile'&&tab.native&&engineering()){rememberList(this);return false;}
   if(!engineering()||!['engineering','projects','materials'].includes(tab.key))return false;
   this.__skipProjectTick=false;
   if(tab.key!=='projects')this.cancelProjectSearch();
