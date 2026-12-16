@@ -96,9 +96,12 @@ test('工作台月份弹层按后端截止月限制，跨年确认后查询所�
   assert.equal(dashboards[1].data.period,historical);
   send(dashboards[1], {...response, scope:{...scope, period:historical}}); await done;
   assert.equal(page.data.view.period,historical);
+  assert.match(page.data.view.historyNote,/当前有效门店.*并非当月快照/);
+  assert.match(page.data.view.historyNote,/无记录不代表未使用/);
   const restored = returnToLatest(); assert.equal(dashboards[2].data.period,'2026-11');
   send(dashboards[2], {...response, scope:{...scope, period:'2026-11'}}); await restored;
   assert.equal(page.data.view.period,'2026-11');
+  assert.equal(page.data.view.historyNote,'');
 });
 
 test('原财务调用保留收支说明和跨年选择未来月份的能力', () => {
