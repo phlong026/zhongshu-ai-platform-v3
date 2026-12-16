@@ -100,20 +100,30 @@ function stagesView(stages, urlOf) {
   const STAGE_NAME = { SIGN_AFTER: '签约后期款', BASE_DONE: '基础完成后期款', CAP_DONE: '封顶后期款',
     START: '开工款', TOPPING: '封顶款', tail:'交付尾款' };
   const STAGE_URL = { SIGN_AFTER: 'start', BASE_DONE: 'base', CAP_DONE: 'topping', START: 'start', TOPPING: 'topping', tail:'tail' };
+  const cents=value=>(typeof value==='number' || typeof value==='string' && /^-?\d+$/.test(value))
+    && Number.isSafeInteger(Number(value)) ? Number(value) : null;
   return (stages || []).map(s => {
-    const expected = centsText(s.expectedCents), confirmed = centsText(s.confirmedCents), remaining = centsText(s.remainingCents);
-    const pendingCents = Number(s.pendingCents || 0);
+    const agreement = !s.stageId && s.engineeringAgreement === true;
+    const review = agreement && s.engineeringAgreementNeedsReview === true;
+    const expectedCents = cents(review ? s.agreementExpectedCents ?? s.expectedCents : s.expectedCents);
+    const confirmedCents = review ? null : cents(s.confirmedCents);
+    const remainingCents = review ? null : cents(s.remainingCents);
+    const expected = centsText(expectedCents), confirmed = centsText(confirmedCents), remaining = centsText(remainingCents);
+    const pendingCents = expectedCents == null ? null : Number(s.pendingCents || 0);
     return {
       stage: STAGE_URL[s.stage] || String(s.stage || ''), key: String(s.stage || ''), trigger: s.trigger, waitingForWork: !!s.waitingForWork, stageId: s.stageId && (typeof s.stageId==='string' || Number.isSafeInteger(s.stageId)) ? String(s.stageId) : '', planVersion: s.planVersion,
       name: s.label || STAGE_NAME[s.stage] || s.stage,
       expected, confirmed, remaining, due: dateOf(s.due),
-      expectedCents:Number(s.expectedCents || 0), confirmedCents:Number(s.confirmedCents || 0),
-      pendingCents, pendingText: (pendingCents / 100).toFixed(2), remainingCents:Number(s.remainingCents || 0),
+      expectedCents, confirmedCents, remainingCents, agreement, review,
+      agreementTermId:agreement && typeof s.agreementTermId==='string' ? s.agreementTermId : '',
+      legacyDeliveryPending:agreement ? s.legacyDeliveryPending : undefined,
+      pendingCents, pendingText: pendingCents==null ? '—' : (pendingCents / 100).toFixed(2),
       afterDelivery: s.afterDelivery ?? (s.trigger === 'ON_FINISH'),
       expectedText: expected, confirmedText: confirmed, remainingText: remaining,
-      settled: (s.confirmedCents || 0) >= (s.expectedCents || 0) && (s.expectedCents || 0) > 0,
-      collectible: Number(s.expectedCents) > 0 && Number(s.remainingCents) > 0,
-      status: s.expectedCents === 0 ? '未约定收款' : (s.expectedCents || 0) > 0 && (s.remainingCents || 0) <= 0 ? '已收齐' : (s.confirmedCents || 0) > 0 ? '部分收款' : '待财务登记收款',
+      settled: !review && expectedCents>0 && confirmedCents>=expectedCents,
+      collectible: !review && expectedCents>0 && remainingCents>0,
+      status: review ? '待财务核原单' : expectedCents==null ? '—' : expectedCents===0 ? '未约定收款'
+        : remainingCents===0 ? '已收齐' : confirmedCents>0 ? '部分收款' : '待财务登记收款',
       url: urlOf ? urlOf(STAGE_URL[s.stage] || String(s.stage || '')) : ''
     };
   });
@@ -216,6 +226,12 @@ function fundsSummary(plans, installments, projectId) {
     if (!amounts.has(signature)) amounts.set(signature,{totalCents,paidCents,remainingCents});
   }
   const projectedPayables=[...payableAmounts.values()].flatMap(amounts=>[...amounts.values()]);
+  const sum=key=>{
+    if (!installments.length || !installments.every(row=>Number.isSafeInteger(row[key]))) return null;
+    const total=installments.reduce((n,row)=>n+row[key],0);
+    return Number.isSafeInteger(total) ? total : null;
+  };
+  const confirmedCents=sum('confirmedCents'), pendingCents=sum('pendingCents'), remainingCents=sum('remainingCents');
   const payableCents = projectedPayables.reduce((total, payable) => total + payable.totalCents, 0);
   const paidCents = projectedPayables.reduce((total, payable) => total + payable.paidCents, 0);
   const remainingAmountCents = projectedPayables.reduce((total, payable) => total + Math.max(0, payable.remainingCents), 0);
@@ -225,13 +241,9 @@ function fundsSummary(plans, installments, projectId) {
     payableText: centsText(payableCents),
     paidText: centsText(paidCents),
     remainingText: centsText(remainingAmountCents),
-    receivedCents: installments.reduce((total, row) => total + Number(row.expectedCents || 0), 0),
-    confirmedCents: installments.reduce((total, row) => total + Number(row.confirmedCents || 0), 0),
-    pendingCents: installments.reduce((total, row) => total + Number(row.pendingCents || 0), 0),
-    remainingCents: installments.reduce((total, row) => total + Number(row.remainingCents || 0), 0),
-    netText: centsText(installments.reduce((total, row) => total + Number(row.confirmedCents || 0), 0)),
-    pendingText: centsText(installments.reduce((total, row) => total + Number(row.pendingCents || 0), 0)),
-    balanceText: centsText(installments.reduce((total, row) => total + Number(row.remainingCents || 0), 0))
+    agreement:installments.some(row=>row.agreement), reviewCount:installments.filter(row=>row.review).length,
+    receivedCents:sum('expectedCents'), confirmedCents, pendingCents, remainingCents,
+    netText:centsText(confirmedCents), pendingText:centsText(pendingCents), balanceText:centsText(remainingCents)
   };
 }
 
@@ -325,7 +337,12 @@ async function loadProject(id, withSettlement = true) {
 function pageData(bundle) {
   const d = bundle.detail, c = bundle.collections || {};
   const p = projectView(d);
-  const installments = stagesView(c.stages);
+  const installments = stagesView(c.stages).map(row=>{
+    if (!c.oldReceivableView || row.stageId || !(row.expectedCents>0)) return row;
+    // Retain original agreement for planning and pre-existing action guards, but not raw receipt amounts.
+    return {...row,oldReceivableView:true,status:'暂缺核实口径',confirmed:'—',remaining:'—',
+      confirmedText:'—',remainingText:'—',confirmedCents:null,remainingCents:null};
+  });
   p.collections = (c.records || []).map(r => ({
     id: String(r.id), receiptStage: (r.stage || 'START').toLowerCase(),
     purpose: r.purpose || '', cents: r.amountCents || 0, date: dateOf(r.occurredAt),
@@ -334,7 +351,7 @@ function pageData(bundle) {
     amountText: centsText(r.amountCents), status: '', url: '' // wxml 行消费键（后端登记记录无中文状态流/原记录页跳转）
   }));
   return {
-    p, installments,
+    p, installments, oldReceivableView:installments.some(row=>row.oldReceivableView),
     plans: plansView({...bundle.materials, plans: projectMaterials(bundle.materials, d.id)}),
     settle: settleView(bundle.settle || {}),
     dunning: (bundle.followups || []).filter(f => f.kind === 'COLLECTION').map(f => ({
@@ -743,10 +760,14 @@ function recordView(bundle, ctx) {
     if (view === 'prepare') {
       form.total = d.contractTotalCents ? String(d.contractTotalCents / 100) : '';
       for (const [key,stageCode] of [['signAfter','SIGN_AFTER'],['baseDone','BASE_DONE'],['capDone','CAP_DONE']]) {
-        const term = (bundle.collections?.stages || []).find(s => s.stage === stageCode);
-        form[key] = term && term.expectedCents != null ? String(term.expectedCents / 100) : '';
+        const cents=data.installments.find(row=>row.key===stageCode)?.expectedCents;
+        form[key]=cents==null ? '' : String(cents/100);
       }
-      if (!form.total && (bundle.collections?.stages || []).some(s=>s.expectedCents>0)) form.total=String((bundle.collections.stages||[]).reduce((sum,s)=>sum+Number(s.expectedCents||0),0)/100);
+      // Receipt uncertainty never changes a known agreement; do not invent a hidden amount.
+      if (!form.total && data.installments.every(row=>Number.isSafeInteger(row.expectedCents))) {
+        const total=data.installments.reduce((sum,row)=>sum+row.expectedCents,0);
+        if (Number.isSafeInteger(total) && total>0) form.total=String(total/100);
+      }
     }
   }
 
@@ -754,11 +775,11 @@ function recordView(bundle, ctx) {
   let fields = [], actions = [];
   if (view === 'collection') {
     // M07-T04 批次#36/R1 P1-4：在线收款登记恢复（finance 系岗——856 collect 码；封顶门禁后端裁决）
-    if (financeRole && part && part.collectible && (part.stage !== 'topping' || toppingReached)) {
+    if (financeRole && part && !part.agreement && part.collectible && (part.stage !== 'topping' || toppingReached)) {
       fields = [viewField('amount', '本次收款金额（元）', 'digit'), viewField('date', '收款日期', 'date'),
         viewField('transaction', '收款流水或凭据编号'), viewField('file', '收款凭据（jpg/png/pdf）', 'file')];
       actions = [{ action: 'collect', label: '登记实际收款' }];
-    } else if (own && part && part.collectible && !part.waitingForWork && (part.stage !== 'topping' || toppingReached)) {
+    } else if (own && part && !part.agreement && part.collectible && !part.waitingForWork && (part.stage !== 'topping' || toppingReached)) {
       fields = [viewField('promiseDate', '业主承诺付款日（选填）', 'date'), viewField('note', '催收情况说明（选填）', 'textarea')];
       actions = [{ action: 'dunning', label: '登记已催收' }];
     }
@@ -900,7 +921,7 @@ function recordView(bundle, ctx) {
     return { ready:!missing.length, missing, url:missing[0]?.url || '' };
   })();
   return {
-    p, form, fields, actions, fileNames: {}, siteSaveState,
+    p, form, fields, actions, fileNames: {}, siteSaveState, oldReceivableView:data.oldReceivableView,
     // M07-T02：期次行补 collection 跳转（BASE_DONE 收款入口；stage 已是 STAGE_URL 归一值 start/base/topping）
     installments: data.installments.map(i => {
       const tailFinanceUrl = view !== 'closure' && i.stage === 'tail' && financeRole && i.stageId
@@ -910,8 +931,9 @@ function recordView(bundle, ctx) {
         ? {url:tailFinanceUrl, detailUrl:tailFinanceUrl}
         : {url:base + 'collection&stage=' + encodeURIComponent(i.key || i.stage), stageId:i.stageId, stage:i.key};
       if (view === 'closure') context.url = installments.find(row => row.key === i.key)?.url || context.url;
-      return {...i, ...context, netCents:Number(i.confirmedCents || 0), pendingCents:Number(i.pendingCents || 0), balanceCents:Number(i.remainingCents || 0),
-        detailUrl:tailFinanceUrl || (base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId ? '&installmentId=' + encodeURIComponent(i.stageId) : ''))};
+      if(i.agreementTermId)context.url+='&agreementTermId='+encodeURIComponent(i.agreementTermId);
+      return {...i, ...context, netCents:i.confirmedCents, balanceCents:i.remainingCents,
+        detailUrl:i.agreementTermId ? context.url : tailFinanceUrl || (base + 'collection&stage=' + encodeURIComponent(i.key || i.stage) + (i.stageId ? '&installmentId=' + encodeURIComponent(i.stageId) : ''))};
     }),
     materialSummary:fundsSummary(data.plans, data.installments, d.id),
     materialHistory,

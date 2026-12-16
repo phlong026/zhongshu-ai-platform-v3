@@ -457,12 +457,14 @@ test('老板资金关注按所选月份请求四个当前未结指标并打开�
     const {period}=request.data;
     if(url==='/franchise/home') {
       const metrics=Object.fromEntries(keys.map(key=>[key,{total:1,centsExact:exact}]));
-      cashSend(request,{period,role:'owner',metrics},boardFails?500:0);
+      assert.equal(request.data.receivableView,'verified-v1');
+      cashSend(request,{period,role:'owner',metrics,receivableView:'verified-v1'},boardFails?500:0);
     } else if(url.endsWith('/record')) {
       cashSend(request,{id:request.data.id,title:'授权原单',status:'OPEN',original_cents:1200,amount:1200,date:null});
     } else {
       const key=url.split('/').at(-1), expense=['undatedPayable','materialPayableReview'].includes(key);
-      cashSend(request,{period,page:1,pageSize:30,total:1,centsExact:'1200',monthly:false,rows:[{
+      assert.equal(request.data.receivableView,key==='undatedReceipt'?'verified-v1':undefined);
+      cashSend(request,{period,page:1,pageSize:30,total:1,centsExact:'1200',monthly:false,receivableView:request.data.receivableView,rows:[{
         id:expense?exact:stage,source_id:exact,stage_id:expense?null:stage,source_type:expense?'payable':'receivable',title:'本公司原单',
         amount_cents:'1200',date:null,date_source:'UNDATED'}]},detailFails?503:0);
     }
@@ -656,7 +658,7 @@ test('老板和经营者首页只取实际消费的数据，指标及换月由�
     assert.equal(h.page.data.desk.home.engineering.available,true);
     assert.equal(h.nodes().filter(n=>hasClass(n,'home-project-row')).length,3);
     assert.equal(overview.component.data.board.metrics.signed.known,true);
-    assert.deepEqual(h.calls.filter(row=>row.url==='/franchise/home').map(row=>row.data),[{role:'owner',period:h.page.platPeriod}]);
+    assert.deepEqual(h.calls.filter(row=>row.url==='/franchise/home').map(row=>row.data),[{role:'owner',period:h.page.platPeriod,receivableView:'verified-v1'}]);
     overview.component.changeMonth({detail:{value:'2026-10'}});await flush();
     assert.equal(h.page.data.desk.period,'2026-10');
     assert.equal(h.calls.filter(row=>row.url==='/franchise/home').at(-1).data.period,'2026-10');
