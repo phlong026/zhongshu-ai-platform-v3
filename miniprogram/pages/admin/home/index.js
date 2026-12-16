@@ -300,7 +300,7 @@ Page({
       }));
       this.setData({overdueRows});
     }).catch(e => handle(e,{overdueRows:[],cashError:'到期待收明细加载失败'}));
-    const projects = Promise.resolve(this.__ownerHomeFlight?.promise).then(async () => {
+    const projects = Promise.resolve(this.__ownerHomeFlight?.projects).then(async () => {
       if (!current()) return;
       this.contributionSource = this.ownerProjects || [];
       this.contributionPage = 1;

@@ -90,6 +90,28 @@ function receivableHarness(){
  return {...h,stage,opens,reads,readiness,account,home,navigate,buttons,
    holdStage:fn=>{holdStage=fn;}};
 }
+test('收款反回归：移交后首款和到期入口核版本，只开原单；已收、变版或缺失不递补下一期',async()=>{
+ for(const condition of ['first','due','collected','version','missing']){
+  const h=receivableHarness();
+  const first={...h.stage,label:'首款',stage:'SIGN_AFTER',plan_version:condition==='version'?4:3,
+    collected_cents:condition==='collected'?h.stage.amount_cents:0};
+  const second={...h.stage,id:'9007199254740993'};
+  h.holdStage(()=>Promise.resolve(condition==='missing'?[second]:[second,first]));
+  const url=condition==='due'?await h.account():h.home();
+  assert.equal(url,receivablePath);
+  h.navigate(url);h.page.onShow();await tick();
+  if(['first','due'].includes(condition)){
+   assert.deepEqual(h.opens,[receivableId]);
+   assert.equal(h.page.data.wbForm.stageId,receivableId);
+  }else{
+   assert.deepEqual(h.opens,[],condition);
+   assert.equal(h.page.data.wbForm,null);
+   assert.match(h.page.data.homeStageNotice,/已收齐|版本已变化|暂未核实/);
+  }
+  h.page.onUnload();
+ }
+});
+
 for(const [source,failed] of [['home','staff'],['account','bank']])test('原期次入口: '+source+' 的 '+failed+' 失败明确可重试，恢复后仅打开一次',async()=>{
  const h=receivableHarness(),url=await h[source]();
  assert.equal(url,receivablePath);h.navigate(url);

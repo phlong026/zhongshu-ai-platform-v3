@@ -8,7 +8,7 @@ function sales() {
   return !!post && ['sales', 'sales-lead'].includes(post.roleCode);
 }
 function register(kind, legacy) {
-  const make = {creation:require('./sales-creation-page'),customers:require('./sales-customers-page')}[kind];
+  const make = kind === 'creation' ? require('./sales-creation-page') : require('./sales-customers-page');
   const salesPage = make();
   if(kind==='creation') {
     salesPage.login=legacy.login;

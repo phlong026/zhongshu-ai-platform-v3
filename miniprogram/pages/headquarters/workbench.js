@@ -19,7 +19,15 @@ Page({
   },
   onHide() { S.hide(this); },
   onUnload() { S.hide(this); },
-  onShow() { return this.reload(); },
+  onShow() {
+    const previous = this.__visibleFlight;
+    if (previous && S.alive(this, previous.ticket)) return previous.promise;
+    const request = this.reload();
+    const flight = this.__visibleFlight = { ticket: S.ticket(this) };
+    return flight.promise = request.finally(() => {
+      if (this.__visibleFlight === flight) this.__visibleFlight = null;
+    });
+  },
   async reload() {
     this.clearPrivate();
     const ticket = S.start(this);

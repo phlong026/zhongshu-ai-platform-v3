@@ -47,7 +47,7 @@ function putTicketBytes(options) {
       url,
       method: 'PUT',
       data: opts.bytes,
-      timeout: 15000,
+      timeout: opts.timeout || 15000,
       header,
       success(response) {
         try { requireCurrentSession(opts.alive); } catch (error) { reject(error); return; }

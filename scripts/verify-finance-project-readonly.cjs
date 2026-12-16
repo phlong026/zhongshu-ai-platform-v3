@@ -482,3 +482,22 @@ test('刷新权限期间切岗时丢弃旧响应，归档项目不会出现普�
   assert.match(archived.text(),/记收款/);
  }
 });
+
+test('runtime-16: 工作台与账本仅同轮共读，无条件收款不吞待登记、刷新和换岗另读',async()=>{
+ const env=await realLedger('finance',undefined,projectId);
+ const reads=()=>env.requests.filter(x=>x.route==='/franchise/finance/receipts');
+ const books=()=>env.requests.filter(x=>x.route==='/franchise/finance/workbench/books');
+ const verify=n=>{
+   assert.equal(reads().filter(x=>!x.request.data?.status).length,n,'同轮收款只取一次');
+   assert.equal(reads().filter(x=>x.request.data?.status==='待登记').length,n);
+   assert.equal(books().length,n,'同轮账本只取一次');
+ };
+ verify(1);
+ env.page.onShow();await flush();verify(2);
+ await env.page.loadPlatformFinance(true);await flush();
+ assert.equal(reads().length,6,'写后强制刷新不能复用之前的事实');
+ env.switchPost();env.page.onShow();await flush();
+ assert.equal(reads().length,8,'岗位变更再读');
+ assert.equal(books().length,3);
+ env.page.onHide();
+});

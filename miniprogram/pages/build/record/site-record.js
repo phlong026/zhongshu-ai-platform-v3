@@ -5,7 +5,7 @@ const blankState = { siteSaveState: '', siteCanRetry: false, siteCanSetAside: fa
 function files(form) {
   const rows = form.files && form.files.length ? form.files : form.file ? [form.file] : [];
   if (!rows.length || rows.length > 9) throw Error('请选择1至9份现场凭据');
-  return rows.map(row => ({ name: row.name || '', path: row.path }));
+  return rows.map(row => ({ name: row.name || '', path: row.path, size: row.size }));
 }
 
 function authorization(http) {
@@ -374,6 +374,10 @@ function setAside(page, http) {
   });
 }
 
+function canRetry(code) {
+  return !Number.isFinite(code) || code <= 0 || (code >= 500 && code < 600) || code === 1099000000;
+}
+
 async function send(ticket, entries, http, api) {
   ticket.state = 'sending';
   const initialPage = ticket.page;
@@ -382,12 +386,39 @@ async function send(ticket, entries, http, api) {
   try {
     if (!ticket.body) {
       const assetIds = ticket.uploaded;
-      for (const file of files(ticket.draft).slice(assetIds.length)) {
-        const assetId = await api.uploadVoucher(file.path, 'ENG_SITE_PHOTO');
+      const photos = files(ticket.draft);
+      // 以原下标记成功项，不假定成功项一定是连续前缀。出错后等待已发出的请求收拢。
+      let failure;
+      const assertCurrent = () => {
         if (!current() || ticket.uploadGeneration !== http.sessionGeneration()) {
           throw Error('身份已切换，请返回原岗位重新保存');
         }
-        assetIds.push(assetId);
+      };
+      // 首张单独确认本次上传可用，再按两路发送；首张未确认时换岗，不启动后续上传。
+      // 单张允许 10 MiB。大图或大小未知时单路，避免两张大图平分弱网上行后超时。
+      const small = file => Number.isSafeInteger(file?.size) && file.size > 0 && file.size <= 5 * 1024 * 1024;
+      for (let i = 0; i < photos.length;) {
+        assertCurrent();
+        const dual = i > 0 && small(photos[i]) && small(photos[i + 1]);
+        const batch = photos.slice(i, i + (dual ? 2 : 1));
+        await Promise.all(batch.map(async (file, offset) => {
+          const index = i + offset;
+          if (assetIds[index] != null) return;
+          try {
+            const id = await api.uploadVoucher(file.path, 'ENG_SITE_PHOTO');
+            assertCurrent();
+            if (id == null || id === '') throw Error('现场照片未上传成功，请重试');
+            assetIds[index] = id;
+          } catch (error) {
+            // 明确拒绝优先于网络超时，不复用已失效的上传。
+            if (!failure || !canRetry(Number(error?.code ?? error?.data?.code))) {
+              failure = error || Error('现场照片未上传成功，请重试');
+            }
+          }
+        }));
+        assertCurrent();
+        if (failure) throw failure;
+        i += batch.length;
       }
       ticket.body = Object.freeze({ nodeId: ticket.nodeId, note: ticket.draft.note, fileAssetIds: assetIds,
         occurredAt: ticket.draft.date || null });
@@ -434,7 +465,7 @@ async function send(ticket, entries, http, api) {
   } catch (error) {
     if (entries.get(ticket.scope) !== ticket) return;
     const code = Number(error?.code ?? error?.data?.code);
-    const retryable = !Number.isFinite(code) || code < 0 || code === 0 || (code >= 500 && code < 600) || code === 1099000000;
+    const retryable = canRetry(code);
     if (!ticket.body && retryable && ticket.uploaded?.length && ticket.permitted &&
         ticket.uploadGeneration === http.sessionGeneration() && visible(ticket.page, ticket, http)) {
       partialUploads.set(ticket.page, { key: ticket.uploadDraftKey, assetIds: ticket.uploaded });

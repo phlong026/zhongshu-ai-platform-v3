@@ -17,6 +17,36 @@ const images = nodes => flat(nodes).filter(node => node.tag === 'image').map(nod
 const text = nodes => flat(nodes).filter(node => node.tag === '#text').map(node => node.text).join('');
 
 // ---------- 分包预下载 ----------
+test('runtime-18: 分包异步失败可在下一次显示时重试，不自动连发', t => {
+  const Preload = fresh('utils/subpackage-preload.js');
+  const requests = [];
+  const saved = global.wx;
+  t.after(() => { global.wx = saved; });
+  global.wx = {loadSubpackage(options) { requests.push(options); }};
+  Preload.preload(['pages/build']);
+  assert.equal(requests.length, 1);
+  requests[0].fail?.({errMsg:'offline'});
+  assert.equal(requests.length, 1);
+  Preload.preload(['pages/build']);
+  assert.equal(requests.length, 2);
+  requests[0].fail?.({errMsg:'stale'});
+  Preload.preload(['pages/build']);
+  assert.equal(requests.length, 2, '旧请求不能清掉新一轮占位');
+});
+
+test('runtime-18: 只求值当前业务 Tab 对应的实现', () => {
+  for (const kind of ['creation','customers']) {
+    const evaluated = [], module = {exports:{}};
+    vm.runInNewContext(read('utils/sales-native-tab.js'), {module, Page(){}, require(id) {
+      if (id === './page-navigation') return {salesTabs:{}};
+      if (id === '../api/http') return {token:()=>''};
+      evaluated.push(id);
+      return () => ({data:{}});
+    }});
+    module.exports.register(kind, {data:{}});
+    assert.deepEqual(evaluated, ['./sales-' + kind + '-page']);
+  }
+});
 test('预下载用的分包清单与 app.json 保持一致', () => {
   const Preload = fresh('utils/subpackage-preload.js');
   assert.deepEqual([...Preload.ROOTS].sort(), require('../miniprogram/app.json').subPackages.map(pkg => pkg.root).sort());
