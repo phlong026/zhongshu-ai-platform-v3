@@ -31,7 +31,7 @@ function departmentFixture() {
     if(id==='../contract-filing')return {available:async()=>false};
     if(id.endsWith('/page-navigation'))return {open:url=>navigation.push({url})};
     if(id.endsWith('/workbench-nav'))return ()=>({tabs:tabs()});
-    if(id.endsWith('/workspace-navigation')){const module={exports:{}};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/utils/workspace-navigation.js'),'utf8'),{module,require:dependencies,wx,getApp:()=>app,getCurrentPages:()=>[page]});return module.exports;}
+    if(id.endsWith('/workspace-navigation')){const module={exports:{}};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/utils/workspace-navigation.js'),'utf8'),{module,require:dependencies,wx,getApp:()=>app,getCurrentPages:()=>[page],setTimeout,clearTimeout});return module.exports;}
     throw Error('Unexpected department dependency '+id);
   };
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/admin/department/index.js'),'utf8'),{Page:value=>definition=value,require:dependencies,wx});
@@ -54,12 +54,13 @@ test('owner department return preserves visible content and shares an in-flight 
   await h.settle();assert.equal(h.page.data.refreshing,false);
 });
 
-test('owner business and engineering tabs reuse one page and restore their own loaded view',async()=>{
+test('owner business and engineering tabs reuse one page and restore their own loaded view',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
   const h=departmentFixture();h.page.onShow();await h.settle();
   const before=JSON.stringify(h.page.data.members);
-  h.tap('engineering');assert.equal(h.page.data.area,'engineering');assert.equal(h.navigation.length,0);
+  h.tap('engineering');t.mock.timers.tick(100);assert.equal(h.page.data.area,'engineering');assert.equal(h.navigation.length,0);
   await h.settle();assert.equal(h.page.data.members[0].name,'engineering同事');
-  h.tap('business');assert.equal(h.page.data.area,'business');assert.equal(h.navigation.length,0);
+  h.tap('business');t.mock.timers.tick(100);assert.equal(h.page.data.area,'business');assert.equal(h.navigation.length,0);
   assert.equal(JSON.stringify(h.page.data.members),before);
   await h.settle();
 });
@@ -76,13 +77,14 @@ test('owner department network failure preserves its view but permission changes
   assert.equal(h.page.data.members.length,0);assert.equal(h.page.data.large.length,0);
 });
 
-test('owner navigation uses one transition and keeps only the last queued destination',()=>{
+test('owner navigation uses one transition and keeps only the last queued destination',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
   const h=departmentFixture();h.page.switchWorkspaceTab=()=>false;
-  h.tap('home');h.tap('engineering');h.tap('profile');
+  h.tap('home');t.mock.timers.tick(100);h.tap('engineering');h.tap('profile');
   assert.equal(h.navigation.length,1);
-  h.navigation[0].complete();
+  h.page.route='pages/admin/home/index';h.navigation[0].complete();t.mock.timers.tick(100);
   assert.equal(h.navigation.length,2);assert.equal(h.navigation[1].url,'/pages/profile/index');
-  h.navigation[1].complete();assert.equal(h.app.globalData.workspaceNavigating,false);
+  h.page.route='pages/profile/index';h.navigation[1].complete();assert.equal(h.app.globalData.workspaceNavigating,false);
 });
 
 async function setup(initialFailure={}, kind='home', role='boss', focusRows) {
@@ -767,9 +769,10 @@ test('hide and return recover a selected member request',async()=>{
  assert.equal(h.page.data.memberBusy,true);h.page.onHide();h.page.onShow();await h.settle();await h.settle();
  assert.equal(h.page.data.memberBusy,false,'the retained member sheet remains stuck loading');
 });
-test('repeated owner-home taps do not redirect to the just reached page again',()=>{
- const h=departmentFixture();h.page.switchWorkspaceTab=()=>false;h.tap('home');h.tap('home');
- assert.equal(h.navigation.length,1);h.page.route='pages/admin/home/index';h.navigation[0].complete();
+test('repeated owner-home taps do not redirect to the just reached page again',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const h=departmentFixture();h.page.switchWorkspaceTab=()=>false;h.tap('home');t.mock.timers.tick(100);h.tap('home');
+ assert.equal(h.navigation.length,1);h.page.route='pages/admin/home/index';h.navigation[0].complete();t.mock.timers.tick(100);
  assert.equal(h.navigation.length,1,'a queued tap to the current non-native owner page adds a second transition');
 });
 test('focus pagination rejects a same-session role change',async()=>{
