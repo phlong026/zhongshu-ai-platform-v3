@@ -260,7 +260,8 @@ function errorText(err, action) {
     1115000007: '资金或材料门禁未满足',
     1115000008: '同名项目已存在',
     1115000009: '尾段顺序不正确（交付→结算→归档）',
-    1115000010: '负责人不在岗，请重新选择'
+    1115000010: '负责人不在岗，请重新选择',
+    1115000013: '施工计划已更新，请核对最新节点后再保存'
   };
   if (Number(code) === 1115000004) {
     const reason = String(err.msg || err.message || '').trim();
@@ -428,7 +429,7 @@ function idemFingerprint(action, form) {
        return { rows: (v || []).map(project).filter(r => r.id != null || r.adjust != null) };
     }
     // 计划表仅 plan 动作入指纹（内部键改名 ns——避免 replacer 对返回值内同名键递归命中自身死循环）
-    if (k === 'nodes') return action === 'plan' ? { ns: (v || []).map(FP_NODES) } : undefined;
+    if (k === 'nodes') return (action === 'plan' || action === 'prepare') ? { ns: (v || []).map(FP_NODES) } : undefined;
     return v;
   });
 }
@@ -490,6 +491,7 @@ async function perform(action, id, form, node, key, batchExpected) {
         capDone: stageAmount('capDone'),
         contractAssetId: await uploadVoucher(f.file && f.file.path, 'ENG_DRAWING'),
         note: f.note, workers: f.workers || '',
+        ...(f.constructionPlanToken != null ? {expectedPlanToken: f.constructionPlanToken} : {}),
         nodes: (f.nodes || []).map(n => ({nodeIndex:Number(n.nodeIndex ?? n.index),name:n.name,startDate:dateOf(n.start),endDate:dateOf(n.end)}))
       }, key);
     }
@@ -656,7 +658,7 @@ async function perform(action, id, form, node, key, batchExpected) {
         nodeIndex: Number(n.nodeIndex || n.index || 0), name: n.name,
         startDate: dateOf(n.start), endDate: dateOf(n.end)
       }));
-      return api.plan.save(id, nodes, key);
+      return api.plan.save(id, nodes, key, f.constructionPlanToken);
     }
     default:
       throw { code: 0, msg: '该操作暂未开通在线办理' };
@@ -772,6 +774,7 @@ function recordView(bundle, ctx) {
       supplyOptions: [], supplyId: null, supplyLabel: '',
       date: form.date || today, note: '', file: null, files: [],
       nodeId: (view==='materials' && !opts.nodeId ? materialNodes[0] : node)?.id, nodes: nodes.map(n => ({ ...n })),
+      ...(['prepare','project'].includes(view) ? {constructionPlanToken: d.constructionPlanToken ?? null} : {}),
       lines: [{ name: '', spec: '', quantity: '', unit: '包' }], due: form.due || today,
       ...(view==='materials'?{usageAreas:[],usageAreaChecked:{},customUsageArea:''}:{}),
       stage, transaction: '', amount: '', total: '', first: '', receiver: '', recipient: '',

@@ -320,7 +320,8 @@ function payload(page, action, form) {
       || !!n.startDate !== !!n.endDate || n.startDate && n.endDate < n.startDate
       || form.nodes[index].milestone === 'start' && n.startDate !== n.endDate)) throw Error('请保留原施工节点；起止日期须成对填写且结束不早于开始，计划开工只填同一天');
   if (plan.rows.some(r => r.trigger === 'NODE_COMPLETED' && !nodes.some(n => n.nodeIndex === r.nodeIndex))) throw Error('合同付款节点对应的施工节点不存在，请核对合同');
-  return { paymentPlanVersion: plan.version, note, workers: String(form.workers || '').trim(), nodes };
+  return { paymentPlanVersion: plan.version, note, workers: String(form.workers || '').trim(), nodes,
+    ...(form.constructionPlanToken != null ? {expectedPlanToken: form.constructionPlanToken} : {}) };
 }
 function submit(page, action, form) {
   if (page.data.busy || page.__paymentPending || !page.data.actions.some(a => a.action === action)) return;
@@ -386,7 +387,9 @@ async function retry(page) {
       page.setData({ p: null, form: {}, fields: [], actions: [], docs: [], fileNames: {}, paymentPlan: null, installments: [], dunning: [], collections: [], busy: false, paymentUncertain: false, error: errorText(error) });
       return;
     }
-    page.setData({ busy: false, paymentUncertain: uncertain, paymentConflict: !uncertain && /付款计划|合同已变更|合同.*作废/.test(errorText(error)),
+    page.setData({ busy: false, paymentUncertain: uncertain,
+      ...(command.action === 'prepare' && code === 1115000013 ? {planConflict: true} : {}),
+      paymentConflict: !uncertain && /付款计划|合同已变更|合同.*作废/.test(errorText(error)),
       error: uncertain ? '保存结果尚未确认，请用原请求重试核对。' : errorText(error) });
   }
 }

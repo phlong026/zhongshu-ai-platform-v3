@@ -125,6 +125,7 @@ Page({
   for(const field of data.fields){
    if(Object.prototype.hasOwnProperty.call(draft.fields,field.key))data.form[field.key]=draft.fields[field.key];
   }
+  if(draft.dates.size)data.form.constructionPlanToken=draft.token;
   data.form.nodes=(data.form.nodes||[]).map(node=>{
    const dates=draft.dates.get(String(node.id));
    return dates&&node.active!==false&&node.status!=='已完成'?{...node,...dates}:node;
@@ -226,6 +227,7 @@ Page({
     if(draft){
      const id=String(node.id),dates={...draft.dates.get(id),[key]:e.detail.value};
      if(key==='start'&&node.milestone==='start')dates.end=e.detail.value;
+     if(!draft.dates.size)draft.token=form.constructionPlanToken;
      draft.dates.set(id,dates);
     }
    }
@@ -497,7 +499,17 @@ Page({
  onUnload(){this.__disposed=true;this.__toggledSiteDraft=null;const http=require('../../../api/http');if(this.data.view==='start')StartRecord.hide(this,http);if(this.data.view==='node')SiteRecord.hide(this,http);this.__previewClosed=true;this.__externalPreview=null;this.__managerRead=null;this.__managerChoice=null;this.__managerCommand=null;this.detachExpense();},
  previewProjectDocument(e){return require('./documents').preview(this,e);},
  closeSamplePreview(){this.setData({samplePreview:null});},
-  async refreshOnline(reset){
+  reloadConstructionPlan(){
+   const {view,planConflict,busy,paymentUncertain}=this.data;
+   if(!planConflict||busy||paymentUncertain||!['project','prepare'].includes(view))return;
+   const scope=this.recordScope(),id=this.id,epoch=this.__accessEpoch;
+   wx.showModal({title:'加载最新施工计划？',content:'将替换未保存的节点名称和日期，保留开工说明及班组信息。',confirmText:'加载最新',
+    success:({confirm})=>{
+     if(confirm&&!this.__disposed&&!this.__inactive&&this.__accessEpoch===epoch&&scope===this.recordScope()
+       &&this.id===id&&this.data.view===view&&this.data.planConflict&&!this.data.busy)return this.refreshOnline(false,true);
+    }});
+  },
+  async refreshOnline(reset,reloadPlan=false){
    if(this.data.recoveryUrl||this.data.paymentUncertain||this.__paymentPending||this.__expenseSave)return;
    const paymentRead=this.__paymentRead=(this.__paymentRead||0)+1; // API 态：详情聚合+recordView 同构视图（fields/actions/form/各区块键）；失败只显示错误态
    const http=require('../../../api/http'),current=http.requestGuard('engineering-record:'+this.id+':'+this.data.view),id=this.id,view=this.data.view,post=http.currentPostId(),epoch=this.__accessEpoch||0;
@@ -607,6 +619,18 @@ Page({
     }
     Payments.apply(data,bundle,payment,{view,entry:this.entry,reset:!this.initialized||reset});
     if(view==='prepare')this.restoreOpeningPrepareDraft(data);
+    data.planConflict=false;
+    if(view==='prepare'||view==='project'){
+      const token=bundle.detail.constructionPlanToken??null;
+      // 刷新不能把新版标识贴在旧日期上；用户明确接受后才整体换入本次读取的节点。
+      if(reloadPlan&&token&&data.own){
+        data.form.nodes=data.p.plan.nodes.map(node=>({...node}));
+        data.form.constructionPlanToken=token;
+        if(view==='prepare')this.openingPrepareDraft()?.dates.clear();
+        data.planEditorId='';
+      }
+      data.planConflict=(data.form.constructionPlanToken??null)!==token;
+    }
     if(view==='start'||view==='overview'){
       data.startReadiness=data.p.statusRaw==='PENDING_START'&&!data.p.actualStart
         ? StartRecord.readiness(data,bundle.detail) : null;
@@ -807,6 +831,10 @@ Page({
       return;
     }
     const code=Number(e?.code??e?.statusCode);
+    if(reloadPlan&&(!Number.isFinite(code)||code===-1||code>=500&&code<600)){
+      this.setData({error:'加载失败，原施工计划草稿已保留，请重试。',planConflict:true});
+      return;
+    }
     const denied=code===403&&['payments','collection','materials','material','expenses'].includes(view);
     const message=P.errorText(e);
     const msg=denied&&message==='无权访问该资源'
@@ -830,6 +858,7 @@ Page({
   },
   async performOnline(action,f,node,control){
    if(this.data.routeNotice||this.data.recoveryUrl||this.data.missingProject||(!this.data.p&&this.data.error))return;
+   if((action==='plan'||action==='prepare')&&this.data.planConflict)return this.fail('施工计划已更新，请先加载最新计划并核对');
    if(!this.acceptsWrite(action,f||this.data.form,node||this.data.node,control))return;
    if(this.__expenseSave||this.data.busy||this.data.paymentUncertain||this.data.managerTransferPending)return;
    if(this.data.view==='closure'){
@@ -925,6 +954,7 @@ Page({
     if(view==='closure'&&[1115000007,1115000009,1115000012].includes(Number(e?.code ?? e?.data?.code ?? cause?.code)))await this.refreshOnline(false);
     if(!alive())return;
     const patch={error:msg};
+    if((action==='plan'||action==='prepare')&&Number(e?.code??cause?.code)===1115000013)patch.planConflict=true;
     if(action==='deliver'&&blockers.length&&this.data.own&&this.data.closure?.stage==='delivery'&&String(this.data.p?.id)===String(id)) {
      patch['closure.blockers']=blockers;
     }
