@@ -13,6 +13,8 @@ const policies = {
 };
 
 const commissions = {
+  /** 业务原生页：上海本月创建的可见委托单数，无金额字段。 */
+  businessMonth: () => http.get('/franchise/commissions/workbench/month'),
   simulatedReceipt: id => http.get('/franchise/commissions/'+id+'/simulated-payment-receipt'),
   historicalSettlement: (id, data, idempotencyKey) =>
     http.post('/franchise/commissions/' + id + '/historical-settlement', data, keyHeader(idempotencyKey)),

@@ -1,3 +1,9 @@
+<template name="businessSectionProblem">
+  <view wx:if="{{problem}}" class="business-section-problem">
+    <text class="hint">{{problem.text}}</text>
+    <button wx:if="{{problem.retryable}}" class="text-link" data-section="{{section}}" bindtap="retryHomeSection" disabled="{{problem.retrying}}">{{problem.retrying?'重试中…':'重试'}}</button>
+  </view>
+</template>
 <template name="businessTodos">
   <view wx:if="{{!guest&&platformTodos&&platformTodos.status!=='idle'}}" class="section platform-todos-section">
 
@@ -17,34 +23,45 @@
     <view class="sales-greeting wb-greeting"><text>你好，{{salesName}}</text></view>
     <home-overview id="role-overview" role="business"/>
     <template is="businessTodos" data="{{guest:guest,platformTodos:platformTodos}}"/>
-    <view wx:if="{{platformError}}" class="section"><text class="hint">{{platformError}}</text><button class="text-link" bindtap="loadPlatformHome">重新加载</button></view>
     <view class="section sales-shortcuts wb-tools"><view class="section-heading"><text class="section-title">常用功能</text></view><view class="sales-home-tools"><button wx:for="{{salesShortcuts}}" wx:key="action" data-action="{{item.action}}" data-url="{{item.url}}" bindtap="openSalesShortcut"><image src="/assets/{{item.icon}}.png" mode="aspectFit" /><text>{{item.title}}</text></button></view></view>
-    <view class="section sales-recent"><view class="section-heading"><text class="section-title">最近办理</text></view><button wx:if="{{recentCustomer}}" class="sales-recent-row" bindtap="continueSalesCustomer"><view class="sales-person-initial">{{recentCustomer.initial}}</view><view class="sales-recent-copy"><text>{{recentCustomer.name}}</text><text class="hint">{{recentCustomer.stage}}</text></view><text class="sales-recent-action">继续办理</text><view class="chevron" /></button><button wx:if="{{recentCreation}}" class="sales-recent-row" bindtap="continueSalesCreation"><image src="{{recentCreation.image}}" mode="aspectFill"/><view class="sales-recent-copy"><text>{{recentCreation.title}}</text><text class="hint">{{recentCreation.badge}}</text></view><text class="sales-recent-action">继续创作</text><view class="chevron" /></button><view wx:if="{{!recentCustomer&&!recentCreation}}" class="sales-empty">暂无最近办理记录</view></view>
+    <view class="section sales-recent"><view class="section-heading"><text class="section-title">最近办理</text></view>
+      <button wx:if="{{recentCustomer}}" class="sales-recent-row" bindtap="continueSalesCustomer"><view class="sales-person-initial">{{recentCustomer.initial}}</view><view class="sales-recent-copy"><text>{{recentCustomer.name}}</text><text class="hint">{{recentCustomer.stage}}</text></view><text class="sales-recent-action">继续办理</text><view class="chevron" /></button>
+      <view wx:elif="{{customerPending || workPending || recentCreation}}" class="sales-recent-row sales-empty">{{customerPending?'客户加载中…':customerUnavailable?'客户暂不可用':'暂无待跟进客户'}}</view>
+      <template is="businessSectionProblem" data="{{problem:homeProblems.customer,section:'customer'}}"/>
+      <button wx:if="{{recentCreation}}" class="sales-recent-row" bindtap="continueSalesCreation"><image src="{{recentCreation.image}}" mode="aspectFill"/><view class="sales-recent-copy"><text>{{recentCreation.title}}</text><text class="hint">{{recentCreation.badge}}</text></view><text class="sales-recent-action">继续创作</text><view class="chevron" /></button>
+      <view wx:elif="{{workPending}}" class="sales-recent-row sales-empty sales-work-slot">作品加载中…</view>
+      <template is="businessSectionProblem" data="{{problem:homeProblems.work,section:'work'}}"/>
+      <view wx:if="{{!recentCustomer&&!recentCreation&&!customerPending&&!workPending&&!homeProblems.customer&&!homeProblems.work}}" class="sales-empty">暂无最近办理记录</view>
+    </view>
   </view>
   <view wx:elif="{{isBossBiz}}" class="content boss-biz-content">
     <view class="sales-greeting"><text>业务情况</text></view>
-    <empty-state wx:if="{{!bossBiz}}" custom-class="empty" message="{{platformError||'登录后查看业务总览'}}"/>
     <block wx:if="{{bossBiz}}">
-    <view class="boss-biz-card boss-biz-hero"><text class="boss-biz-k">本月设计委托</text><view class="boss-biz-hero-row"><view class="boss-biz-v">{{bossBiz.commission.value}}<text class="boss-biz-unit">{{bossBiz.commission.unit}}</text></view><text class="boss-biz-count">{{bossBiz.commissionCount}} 单</text></view>
+    <view class="boss-biz-card boss-biz-hero"><text class="boss-biz-k">本月设计委托</text><view class="boss-biz-hero-row"><view class="boss-biz-v">金额待核</view><text class="boss-biz-count">{{bossBiz.commissionCount}} 单</text></view>
+      <template is="businessSectionProblem" data="{{problem:homeProblems.commission,section:'commission'}}"/>
       <view class="boss-biz-quad"><view class="boss-biz-quad-item"><text class="boss-biz-n">{{bossBiz.leads}}</text><text class="boss-biz-l">累计内容咨询</text></view><view class="boss-biz-quad-item"><text class="boss-biz-n">{{bossBiz.following}}</text><text class="boss-biz-l">跟进中</text></view><view class="boss-biz-quad-item"><text class="boss-biz-n">{{bossBiz.converted}}</text><text class="boss-biz-l">关联客户</text></view><view class="boss-biz-quad-item"><text class="boss-biz-n">{{bossBiz.signed}}</text><text class="boss-biz-l">关联客户已签约</text></view></view>
     </view>
     <template is="businessTodos" data="{{guest:guest,platformTodos:platformTodos}}"/>
     <view class="section"><view class="section-heading"><text class="section-title">内容获客（累计）</text></view>
       <view class="boss-biz-card"><view wx:for="{{bossBiz.funnel}}" wx:key="label" class="boss-biz-frow"><text class="boss-biz-fk">{{item.label}}</text><view class="boss-biz-bar"><view class="boss-biz-fill" style="width:{{item.width}}%"/></view><text class="boss-biz-fv">{{item.value}}</text></view></view>
+      <template is="businessSectionProblem" data="{{problem:homeProblems.growth,section:'growth'}}"/>
     </view>
     <view class="section"><view class="section-heading"><text class="section-title">今天要留意</text></view>
       <view class="boss-biz-card">
-        <view class="boss-biz-alert"><view class="boss-biz-dot {{bossBiz.staleCount?'red':'green'}}"/><text>{{bossBiz.staleCount?bossBiz.staleCount+' 个客户跟进已逾期'+(bossBiz.staleNames?' · '+bossBiz.staleNames:''):'没有跟进逾期的客户'}}</text></view>
+        <view wx:if="{{bossBiz.staleCount===null}}" class="boss-biz-alert"><view class="boss-biz-dot amber"/><text>逾期跟进 · —</text></view>
+        <view wx:else class="boss-biz-alert"><view class="boss-biz-dot {{bossBiz.staleCount?'red':'green'}}"/><text>{{bossBiz.staleCount?bossBiz.staleCount+' 个客户跟进已逾期'+(bossBiz.staleNames?' · '+bossBiz.staleNames:''):'没有跟进逾期的客户'}}</text></view>
         <view class="boss-biz-alert"><view class="boss-biz-dot amber"/><text>今日待跟进 {{bossBiz.due}} 人 · 预约跟进 {{bossBiz.appointments}} 人</text></view>
+        <template is="businessSectionProblem" data="{{problem:homeProblems.follow,section:'follow'}}"/>
+        <template is="businessSectionProblem" data="{{problem:homeProblems.customer,section:'customer'}}"/>
         <view class="boss-biz-alert"><view class="boss-biz-dot green"/><text>价目表内报价自动通过，政策外才需要你确认</text></view>
       </view>
     </view>
     </block>
     <button class="boss-biz-entry" data-url="/pages/customers/index" bindtap="openBossLink">客户列表与跟进<view class="chevron"/></button>
   </view>
-  <view wx:else class="content"><login-guide wx:if="{{guest}}" title="业务工作台" description="客户跟进、方案设计、视频创作与工程移交按岗位分工办理，登录后查看本人工作台。" /><workbench-denied wx:elif="{{!canBusiness}}" title="{{active?'当前身份无业务办理权限':'登录后查看业务工作台'}}" lines="{{['客户跟进、设计和移交按岗位分工办理。请使用本人已授权的工作台。']}}" home-title="{{homeTitle||''}}" active="{{active}}" bind:home="goTab" bind:identity="openAction"/><block wx:else>
+  <view wx:elif="{{platformStatus!=='loading'}}" class="content"><login-guide wx:if="{{guest}}" title="业务工作台" description="客户跟进、方案设计、视频创作与工程移交按岗位分工办理，登录后查看本人工作台。" /><workbench-denied wx:elif="{{!canBusiness}}" title="{{active?'当前身份无业务办理权限':'登录后查看业务工作台'}}" lines="{{['客户跟进、设计和移交按岗位分工办理。请使用本人已授权的工作台。']}}" home-title="{{homeTitle||''}}" active="{{active}}" bind:home="goTab" bind:identity="openAction"/><block wx:else>
     <template is="businessTodos" data="{{guest:guest,platformTodos:platformTodos}}"/>
-    <empty-state wx:if="{{platformStatus==='degraded'}}" custom-class="empty" message="{{platformError||'数据加载失败，请稍后重试'}}"/>
+    <empty-state wx:if="{{platformStatus==='degraded'}}" custom-class="empty" message="数据加载失败，请稍后重试"/>
     <search-box variant="business" clearable="{{false}}" value="{{keyword}}" placeholder="搜索客户、项目或方案" aria-label="搜索客户、项目或方案" bind:input="search"/>
     <view class="section todo-section">
       <view class="section-heading"><text class="section-title">客户跟进</text><button wx:if="{{canSalesWrite}}" class="primary" data-action="customer" bindtap="openAction" hover-class="pressed"><text class="plus">＋</text>客户</button></view>
