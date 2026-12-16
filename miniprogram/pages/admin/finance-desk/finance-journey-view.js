@@ -20,8 +20,8 @@ function payableRows(facts,books,stages,reimbursements=[]){
   return {
  ...q,id:String(q.id),...context(q,books,stages),name:q.name||stageName(q.stage),counterparty:q.recipient||'收款方待补充',
    totalText:V.money(q.totalCents),paidText:V.money(q.paidCents),remainingCents:remaining,remainingText:V.money(remaining),
-   label:(q.name||stageName(q.stage))+' · '+(q.recipient||'')+' · 待付 ¥'+V.money(remaining),
-   canPay:authoritative?q.status!=='已作废'&&remaining>0:q.canPay,
+   label:(q.name||stageName(q.stage))+' · '+(q.recipient||'')+' · '+(q.materialReturnHold===true?'退料待核实':'待付 ¥'+V.money(remaining)),
+   canPay:q.materialReturnHold!==true&&(authoritative?q.status!=='已作废'&&remaining>0:q.canPay),
    canAdjust:!['design','reimbursement','performance'].includes(q.sourceType)&&!isFundMovement(q),allowEmployee:q.sourceType==='design',date:day(q.businessDate||q.dueDate)
   };
  });

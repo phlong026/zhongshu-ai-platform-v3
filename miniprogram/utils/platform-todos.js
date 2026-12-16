@@ -80,7 +80,7 @@ function applyResponse(state, res, ctx, now) {
   const partial = failedDomains.length > 0;
   const status = partial ? (rows.length ? 'partial' : 'partial-empty') : 'ready';
   const warning = partial ? '部分待办暂时无法加载（' + failedDomains.join('、') + '）' : '';
-  const mismatch = count !== serverCount ? '部分待办数据异常已过滤' : '';
+  const mismatch = anomaly || count !== serverCount ? '部分待办数据异常，未能完整加载' : '';
   return {
     changed: true,
     state: {
@@ -125,6 +125,8 @@ function rowOf(item) {
   return {
     key: item.key,
     title: item.title,
+    status: typeof item.status === 'string' ? item.status : '',
+    amountCents: Number.isSafeInteger(item.amountCents) ? item.amountCents : null,
     typeLabel,
     actionHint: item.actionable ? '可办理' : '等待他人办理',
     amount: formatAmount(item.amountCents),

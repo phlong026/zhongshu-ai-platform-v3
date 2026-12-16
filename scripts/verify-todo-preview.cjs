@@ -60,8 +60,8 @@ function platformHarness() {
 }
 const todoResponse=(n=5,prefix='task')=>({items:Array.from({length:n},(_,i)=>({key:prefix+'-'+i,title:'待办 '+i,actionable:true,appPath:'/pages/workflow/commission/index?id='+i})),actionableCount:n,failedDomains:[]});
 const flushTodos=()=>new Promise(resolve=>setImmediate(resolve));
-async function loadedTodos(n=5) {
- const h=platformHarness();h.helper.refresh(h.page,false);h.pending[0].resolve(todoResponse(n));await flushTodos();return h;
+async function loadedTodos(n=5,role='boss') {
+ const h=platformHarness();h.context.post.roleCode=role;h.helper.refresh(h.page,false);h.pending[0].resolve(todoResponse(n));await flushTodos();return h;
 }
 
 test('同会话后台刷新保留待办与展开状态，重复 onShow 合并请求',async()=>{
@@ -166,13 +166,13 @@ test('并发请求任一当前 401 使会话失效时清场，较新请求的迟
 });
 
 test('财务待办失败重试按钮调用真实页面方法并重新请求',async()=>{
- const h=await loadedTodos();h.helper.refresh(h.page,false);h.pending[1].reject({message:'更新失败'});await flushTodos();
+ const h=await loadedTodos(5,'finance');h.helper.refresh(h.page,false);h.pending[1].reject({message:'更新失败'});await flushTodos();
  const {render}=require('./role-page-runtime.cjs'),flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children)]);
  let definition;vm.runInNewContext(fs.readFileSync(path.join(root,'miniprogram/pages/admin/finance-desk/index.js'),'utf8'),
-  {Page:value=>definition=value,require:name=>name.endsWith('/platform-todos-page')?h.helper:{}});
- const nodes=flat(render(path.join(root,'miniprogram/pages/admin/finance-desk/index.wxml'),{
-  view:'desk',ready:true,platformFinance:null,platformTodos:h.page.data.platformTodos,deskHome:{tasks:h.page.data.platformTodos.rows}
- }));
+  {Page:value=>definition=value,require:name=>name.endsWith('/platform-todos-page')?h.helper:name.endsWith('/api/auth')?{currentApiPost:()=>h.context.post}:name.endsWith('/api/http')?{token:()=>h.context.token}:{}});
+ Object.assign(h.page,definition,{data:{...definition.data,...h.page.data,view:'desk',ready:true,platformApiMode:true,platformFinance:null,deskHome:{tasks:h.page.data.platformTodos.rows}}});
+ h.page.syncPlatformTasks();
+ const nodes=flat(render(path.join(root,'miniprogram/pages/admin/finance-desk/index.wxml'),h.page.data));
  const button=nodes.find(n=>n.tag==='button'&&n.children.some(c=>c.text==='重试'));
  assert.ok(button);assert.equal(typeof definition[button.attrs.bindtap],'function','重试必须连接已定义的页面方法');
  definition[button.attrs.bindtap].call(h.page);assert.equal(h.pending.length,3);assert.equal(h.page.data.platformTodos.rows.length,5);
@@ -192,7 +192,7 @@ test('全部真实工作台模板保留刷新中的 todo-preview，并提供局�
   ['pages/admin/finance-desk/index.wxml',{view:'tasks',ready:true}]
  ];
  for(const [file,data]of surfaces)for(const state of states){
-  const nodes=flat(render(path.join(root,'miniprogram',file),{...data,platformFinance:null,platformTodos:state,rows:state.rows,deskHome:{tasks:state.rows}}));
+  const nodes=flat(render(path.join(root,'miniprogram',file),{...data,platformFinance:null,platformTodos:state,financeTodoState:{problem:state.refreshError,complete:!state.refreshing&&!state.refreshError},rows:state.rows,deskHome:{tasks:state.rows}}));
   const preview=nodes.find(n=>n.tag==='todo-preview');
   assert.ok(preview,file+' retains preview in '+state.status);
   assert.equal(preview.attrs.scope,state.sessionGen+':'+state.postKey,file+' scopes expansion by session and post');

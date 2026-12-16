@@ -5,6 +5,8 @@ const V=require('./views');
 // 与 utils/platform-design 的 DESIGN_ROLES 保持一致，仅用于控制客户跟进页的设计入口展示。
 const DESIGN_ROLES=['sales','sales-lead','hq-design-admin'];
 const todoCollectionChanged='这笔回款已收清或有变动，请返回待办刷新。';
+const todoReturnChanged='这笔退回申报已变化或不可办理，请返回待办刷新。';
+const originalId=value=>typeof value==='string'&&/^[1-9][0-9]{0,18}$/.test(value);
 Page({
  data:{"view":"customers","title":"我的客户","customer":null,"contentSources":[],"form":{},"sections":[],"modal":"","keyword":"","filter":"全部","filters":["全部","待跟进","跟进中","已到店"],"filteredCustomers":[],"activeCustomerTab":0,"showAllProgressRecords":false,"foundationOptions":["独立基础","条形基础","桩基础"],"structureOptions":["框架结构","砖混结构"],"roofOptions":["坡屋顶","平屋顶"],"sourceOptions":["视频号咨询","抖音咨询","朋友介绍","到店咨询","其他"],"platformMode":true,"platformStatus":"","platformError":"","requirementsStatus":"","requirementsError":"","customerTabs":["概况","跟进","项目进度"],"showSizeBlock":false,"todayStr":"","requirementStyles":["现代简约","新中式"],"error":"","busy":false,"selectingCustomer":false,"flow":null,"rail":[],"nextFollowText":"","nextFollowLate":false,"canChange":false,"timeline":[],"timelineTotal":0,"timelineMore":false,"timelineError":""},
  onLoad(options={}){this.initFormKeyboard();this.options=options;this.__post=null;this.__postKey='';this.__cmdKeys={};
@@ -40,14 +42,18 @@ Page({
   this.homeContract=routeValue(options.contractId)||'';
   const requested=(options.view==='ai-facade'?'facade-config':options.view)||'';
   if(requested==='commission')return require('../../utils/page-navigation').open('/pages/workflow/commission/index?view=submit&customerId='+encodeURIComponent(this.id),{replace:true});
-  const allowed=['customers','customer','arrival','transfer','requirement','budget','budget-result','contract','delivery','progress'];
+  const returnFocus=requested==='collection-resubmit';
+  const returnId=returnFocus?routeValue(options.returnDeclarationId):'';
+  if(returnFocus&&(!originalId(this.id)||!originalId(this.homeContract)||!originalId(returnId)||!originalId(routeValue(options.todoStageId))))
+   return this.platformBlocked(requested);
+  const allowed=['customers','customer','arrival','transfer','requirement','budget','budget-result','contract','collection-resubmit','delivery','progress'];
   if(requested&&!allowed.includes(requested))return this.platformBlocked(requested);
-  let view=requested?(requested==='arrival'?'customer':requested):'customer';
+  let view=returnFocus?'contract':requested?(requested==='arrival'?'customer':requested):'customer';
   if(view==='budget-result')view='budget';// 结果为页面内态；深链直达回参数页
   if(view!=='customers'&&!this.id)view='customers';
   const todoStage=view==='contract'?routeValue(options.todoStageId):'';
-  this.todoStage=todoStage;
-  this.setData({todoCollectionFocus:!!todoStage,todoCollection:null,todoCollectionError:'',
+  this.todoStage=todoStage;this.todoDeclaration=returnId;
+  this.setData({todoCollectionFocus:!!todoStage,todoCollection:null,todoCollectionReturn:null,todoReturnFocus:returnFocus,todoCollectionError:'',
    platformMode:true,view,title:todoStage?'待办回款':V.titles[view]||'客户工作区',transferMode:0,customer:null,sections:[],form:{},modal:'',error:'',busy:false,blocked:null,customerTabs:['概况','跟进'],activeCustomerTab:view==='customer'&&String(options.tab)==='1'?1:0,todayStr:PF.today(),role:Job.roles[post.roleCode]||post.roleCode,isBossView:['boss','owner'].includes(post.roleCode),saleWrite:PF.can(post,'saleWrite'),canDesign:DESIGN_ROLES.includes(post.roleCode)});
   // 加载统一由 onShow→refresh 触发（onLoad→onShow 连续生命周期，避免重复请求）
   if(options.modal&&view==='customers')this.openModal(options.modal);
@@ -418,9 +424,11 @@ Page({
   const PFc=this.__pf;
   const gen=this.__loadGen=(this.__loadGen||0)+1,sessionGen=this.__http.sessionGeneration(),postKey=this.__postKey;
   const saleWrite=this.platformTradeFrame();
-  const todoStage=this.todoStage, canCollect=PF.can(this.__post,'collect');
+  const todoStage=this.todoStage,returnId=this.todoDeclaration;
+  const canCollect=PF.can(this.__post,'collect')&&(!returnId||this.__post?.orgType==='store'&&
+   ['sales','sales-lead','boss'].includes(this.__post.roleCode));
   this.setData({view:'contract',title:todoStage?'待办回款':'签订合同',salesContracts:null,contractsError:'',salesQuotes:null,quotesError:'',canRegister:false,canFollow:false,canCollect,
-   todoCollection:null,todoCollectionError:''});// 新建与调整付款计划由独立页面保留填写。
+   todoCollection:null,todoCollectionReturn:null,todoCollectionError:''});// 新建与调整付款计划由独立页面保留填写。
   this.loadTradeCustomerContext(gen,sessionGen,postKey);
   if(!saleWrite||todoStage&&!canCollect){
    if(todoStage)this.setData({todoCollectionError:'当前岗位不能办理这笔回款，请返回待办刷新。'});
@@ -431,6 +439,16 @@ Page({
    if(this.stale(gen,sessionGen,postKey))return;
    const cards=(rows||[]).map(r=>PF.contractRow(r));
    const visible=this.homeContract?cards.filter(c=>String(c.id)===this.homeContract):cards;
+   if(todoStage&&returnId){
+    const matches=visible.filter(c=>c.status==='SIGNED'&&c.id===this.homeContract).flatMap(c=>{
+     const stage=c.stages.find(stage=>stage.id===todoStage&&stage.owing);
+     return !stage?[]:(c.declarations||[]).filter(d=>d.id===returnId&&d.stageId===todoStage&&d.status==='RETURNED')
+       .map(declaration=>({stage,declaration}));
+    });
+    const original=matches.length===1?matches[0]:null;
+    return this.setData({salesContracts:[],todoCollection:original?.stage||null,todoCollectionReturn:original?.declaration||null,
+     todoCollectionError:original?'':todoReturnChanged});
+   }
    if(todoStage){
     const matches=/^[1-9][0-9]{0,18}$/.test(todoStage)?visible.filter(c=>c.status==='SIGNED')
      .flatMap(c=>c.stages.filter(stage=>stage.id===todoStage&&stage.owing)):[];
@@ -512,37 +530,53 @@ Page({
   // R1：合同页渲染源=salesContracts（progressContracts 是另一视图）——两处都查，取首个命中
   const ctx=(this.todoStage?this.data.todoCollection:null)||(this.data.salesContracts||[]).concat(this.data.progressContracts||[])
    .flatMap(c=>c.stages||[]).find(st=>String(st.id)===String(stageId))||{};
-  const returned=(this.data.salesContracts||[]).flatMap(c=>c.declarations||[])
-   .find(d=>d.id===String(e.currentTarget.dataset.declarationId)&&d.stageId===String(stageId)&&d.status==='RETURNED');
-  return this.setData({modal:'collect',error:'',collectStageId:stageId,
+  const declarationId=String(e.currentTarget.dataset.declarationId||'');
+  if(this.todoDeclaration&&declarationId!==this.todoDeclaration)return this.setData({modal:'',todoCollectionError:todoReturnChanged});
+  const candidates=this.todoDeclaration?[this.data.todoCollectionReturn]:(this.data.salesContracts||[]).flatMap(c=>c.declarations||[]);
+  const returned=candidates.find(d=>d?.id===declarationId&&d.stageId===String(stageId)&&d.status==='RETURNED');
+  if(declarationId&&!returned)return this.setData({modal:'',contractError:'这笔退回申报已变动，请刷新后核对。'});
+  return this.setData({modal:'collect',error:'',contractError:'',collectStageId:stageId,collectReplacementId:returned?.id||'',
    collectStageText:(ctx.stageText||'期款')+' · 剩余可收 ¥'+(ctx.balanceText||ctx.amountText||'0'),
    collectForm:{method:returned?.method||'bank',accountName:returned?.accountName||'',transactionNo:returned?.transactionNo||'',receivedDate:returned?.date||PF.today(),amount:returned?.amountText||(ctx.balanceText||ctx.amountText||'')}});
  },
  platCollectInput(e){const key=e.currentTarget.dataset.key;this.setData({['collectForm.'+key]:e.detail.value,error:''});},
  platCollectPick(e){const values=['bank','cash'];this.setData({['collectForm.method']:values[Number(e.detail.value)]||'bank',error:''});},
  platCollectSubmit(){
-  if(this.data.busy)return;
-  const form=this.data.collectForm||{},stageId=this.data.collectStageId;
+  if(this.data.busy||this.data.modal!=='collect')return;
+  const form=this.data.collectForm||{},stageId=this.data.collectStageId,replacementId=this.data.collectReplacementId;
   const fail=msg=>this.setData({error:msg});
+  const candidates=this.todoDeclaration?[this.data.todoCollectionReturn]:(this.data.salesContracts||[]).flatMap(c=>c.declarations||[]);
+  if(this.todoDeclaration&&replacementId!==this.todoDeclaration)return this.setData({modal:'',todoCollectionError:todoReturnChanged});
+  if(replacementId&&(!this.data.canCollect||!candidates
+   .some(d=>d?.id===replacementId&&d.stageId===String(stageId)&&d.status==='RETURNED'))){
+   return this.setData({modal:'',contractError:'这笔退回申报已变动，请刷新后核对。'});
+  }
   if(this.todoStage&&(!this.data.canCollect||!this.data.customer||!stageId||this.data.todoCollection?.id!==String(stageId))){
    return this.setData({modal:'',error:'',todoCollectionError:this.data.todoCollectionError||todoCollectionChanged});
   }
   const err=PF.collectError(form);
   if(err)return fail(err);
-  const key=this.platformCommandFor('collect',stageId);
+  const action=replacementId?'collection-resubmit':'collect';
+  const target=replacementId?String(stageId)+':'+replacementId:stageId;
+  const key=this.platformCommandFor(action,target);
   const gen=this.__loadGen=(this.__loadGen||0)+1,sessionGen=this.__http.sessionGeneration(),postKey=this.__postKey;
   this.setData({busy:true,error:''});
-  // M06-T02 分笔：amountCents=本次回款金额（≤期剩余可收额，后端限额裁决）
-  this.platformSalesApi().stages.collect(stageId,{amountCents:PF.toCents(form.amount),method:form.method,accountName:(form.accountName||'').trim()||undefined,transactionNo:(form.transactionNo||'').trim()||undefined,receivedDate:form.receivedDate||undefined},key).then((result)=>{
+  // 旧服务端不认识明确重提入口时失败，不改走普通申报，以免旧逻辑误关闭其他退回单。
+  const stages=this.platformSalesApi().stages;
+  const body={amountCents:PF.toCents(form.amount),method:form.method,accountName:(form.accountName||'').trim()||undefined,transactionNo:(form.transactionNo||'').trim()||undefined,receivedDate:form.receivedDate||undefined};
+  const request=replacementId?stages.resubmitCollectionDeclaration(stageId,replacementId,body,key):stages.collect(stageId,body,key);
+  return request.then((result)=>{
    if(this.stale(gen,sessionGen,postKey))return;
-   this.platformDropCommandFor('collect',stageId);this.setData({busy:false,modal:'',error:''});
+   this.platformDropCommandFor(action,target);this.setData({busy:false,modal:'',error:''});
    wx.showToast({title:result&&result.stageStatus==='PENDING_CONFIRMATION'?'已提交，待财务核实':'已核实回款',icon:'none'});
    this.loadPlatformContract();
   }).catch(err2=>{
    if(this.handle401(err2,sessionGen))return;
    if(this.stale(gen,sessionGen,postKey))return;
    this.setData({busy:false});
-   if((err2&&err2.code)!==-1)this.platformDropCommandFor('collect',stageId);
+   if((err2&&err2.code)!==-1)this.platformDropCommandFor(action,target);
+   if(replacementId&&(Number(err2?.statusCode)===404||Number(err2?.code)===404))
+    return fail('暂无法按原单重新申报，请稍后重试，不要另建一笔。');
    fail(PF.errorMessageSales(err2));
   });
  },
