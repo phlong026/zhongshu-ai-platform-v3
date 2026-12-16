@@ -1100,3 +1100,69 @@ test('原转写任务恢复保存未返回时，切回主动重试也只发一�
   assert.equal(h.state.original, '恢复的文案');
   assert.equal(h.navigations.length, 1);
 });
+
+for (const latePhase of ['parse', 'asr']) {
+  test('处理 B 时收到 A 的 '+latePhase+' 受理号：仅手点 A 后读取原任务，不再 POST', async () => {
+    const old = deferred(), other = deferred(), submits = [], polls = [];
+    const h = harness('creation/index.js', {
+      links: { parse: async (url, key) => {
+        const link = url.split('/').at(-1); submits.push([link, 'parse', key]);
+        if (link === 'B') await other.promise;
+        if (link === 'A' && latePhase === 'parse') await old.promise;
+        return {taskId: 'p'+link};
+      }},
+      scripts: { extract: async ({sourceUrl}, key) => {
+        const link = sourceUrl.split('/').at(-1); submits.push([link, 'asr', key]);
+        if (link === 'A' && latePhase === 'asr') await old.promise;
+        return {taskId: 't'+link};
+      }},
+      tasks: {get: async id => ({id, status: 'SUCCEEDED'})},
+      poll: async id => {
+        polls.push(id);
+        return {id, status:'SUCCEEDED', result:id.startsWith('p')
+          ? {audioUrl:'https://media.example/'+id.slice(1)} : {text:'口播 '+id.slice(1)}};
+      }
+    });
+    const input = value => h.page.inputLink(event({}, 'https://v.example/'+value));
+    input('A'); const a=h.page.extract(); await flush();
+    assert.deepEqual(submits.at(-1).slice(0,2), ['A',latePhase]);
+    input('B'); const b=h.page.extract(); await flush(); const before=polls.length;
+    old.resolve(); await a;
+    assert.equal(polls.length,before); assert.equal(h.page.data.extracting,true);
+    assert.equal(h.state.original,''); assert.deepEqual(h.navigations,[]);
+    input('A'); await h.page.extract();
+    assert.deepEqual(submits.filter(s=>s[0]==='A').map(s=>s[1]), ['parse','asr']);
+    assert.equal(h.state.original,'口播 A'); assert.equal(h.navigations.length,1);
+    other.resolve(); await b; assert.equal(h.state.original,'口播 A'); assert.equal(h.navigations.length,1);
+  });
+}
+
+test('过期的 A 回执不复活已轮换、已删除或其他会话的本机记录', async () => {
+  for (const mode of ['parseKey','asrKey','missing','identity','conflictingReceipt']) {
+    const a=deferred(), b=deferred();
+    const h=harness('creation/index.js',{links:{parse:url=>url.endsWith('/A')?a.promise:b.promise}});
+    const input=value=>h.page.inputLink(event({},'https://v.example/'+value));
+    input('A');const first=h.page.extract();await flush();const [k,r]=[...h.storage].find(([,v])=>v.url?.endsWith('/A'));
+    input('B');const second=h.page.extract();await flush();
+    if(mode==='missing')h.storage.delete(k);
+    else if(mode==='identity')h.changeScope();
+    else if(mode==='conflictingReceipt')h.storage.set(k,{...r,taskIds:{parse:'confirmed-new'}});
+    else h.storage.set(k,{...r,[mode]:'new-operation-key'});
+    const expected=h.storage.get(k);
+    a.resolve({taskId:'obsolete'});await first;
+    assert.deepEqual(h.storage.get(k),expected,mode);
+    h.page.onHide();b.resolve({taskId:'B'});await second;
+    assert.deepEqual(h.navigations,[]);
+  }
+});
+
+test('当前 A 的本机记录已被替换：不在不明回执上继续轮询、转写或回填', async () => {
+  const a=deferred();
+  const h=harness('creation/index.js',{links:{parse:()=>a.promise}});
+  h.page.inputLink(event({},'https://v.example/A'));const run=h.page.extract();await flush();
+  const [k,r]=[...h.storage].find(([,v])=>v.url?.endsWith('/A'));
+  h.storage.set(k,{...r,parseKey:'another-operation'});
+  a.resolve({taskId:'obsolete'});await run;
+  assert.deepEqual(h.calls,[]);assert.deepEqual(h.navigations,[]);
+  assert.equal(h.state.original,'');assert.equal(h.page.data.extracting,false);assert.match(h.page.data.extractError,/原任务记录无法确认/);
+});
