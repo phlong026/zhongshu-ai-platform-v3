@@ -221,3 +221,64 @@ test('opening the real workbench form loads only current-contract candidates and
   page.wbPick({ currentTarget: { dataset: { field: 'receiptId' } }, detail: { value: '0' } });
   assert.equal(page.data.wbForm.receiptId, 'receipt-1');
 });
+
+const { render } = require('./role-page-runtime.cjs');
+const { summary } = require('../miniprogram/utils/finance-workbench-view');
+const { monthPatch } = require('../miniprogram/pages/admin/finance-desk/ledger-ui');
+const deskWxml = require('node:path').resolve(__dirname, '../miniprogram/pages/admin/finance-desk/index.wxml');
+const flattenScreen = nodes => nodes.flatMap(node => [node, ...flattenScreen(node.children || [])]);
+const screenText = node => flattenScreen([node]).map(x => x.text || '').join('').replace(/\s+/g, ' ').trim();
+const card = (nodes, name) => {
+  const node = nodes.find(x => (x.attrs?.class || '').split(/\s+/).includes(name));
+  assert.ok(node, 'expected WXML section ' + name);
+  return node;
+};
+const ledgerScreen = (fields = {}) => flattenScreen(render(deskWxml, {
+  ready: true, view: 'book', platformApiMode: true, journeyEnabled: true, bookScope: 'company',
+  journeyDeclaration: null, designReceiptForm: null, wbForm: null, registerType: '',
+  bookResult: {}, bookFlowTab: 'cash', bookEntries: [], bookEmployeeRows: [], bookSummary: [],
+  bookAccounting: null, bookAccountingUrl: '', bookStatus: '', bookEmployeeDetailsMissing: false,
+  ledgerFundRows: [], ledgerFundHistory: [], ledgerFundPending: [], stats: [], ...fields
+}));
+
+test('财务对照 08：日常费用和实际收支使用同月已有值，互转可从往来区回查且保留旧流水', () => {
+  const rows = [
+    { key: 'c1', date: '2026-12-10', type: 'PAYMENT', amount_cents: 600000, name: '公司实付' },
+    { key: 'c2', date: '2026-12-10', type: 'CONFIRMED_ENGINEERING_COST', amount_cents: 450000, name: '费用归集' },
+    { key: 'c3', date: '2026-12-12', type: 'RECEIPT', amount_cents: 100000, category: '账户互转', fundMovementLeg: true, name: '互转入账' },
+    { key: 'c4', date: '2026-11-22', type: 'RECEIPT', amount_cents: 500000, name: '非当前月份' }
+  ];
+  const data = { bookScope: 'company', bookName: '公司日常账', bookResult: { ledgerBusinessVersion: 1 },
+    bookSummary: summary({ outstanding_cents: 23000 }), ledgerFundReceivable: '106.00',
+    ledgerFundHistory: [{ id: '9007199254741777', label: '账户互转', date: '2026-12-12', amount: '1,000.00' }]
+  };
+  const draw = tab => ledgerScreen({ ...data, bookFlowTab: tab, ...monthPatch('company', rows, tab, '2026-12', false,
+    { incomingCents: '0', outgoingCents: '600000', costCents: '450000', externalTransfersExcluded: true }) });
+  const cash = draw('cash');
+  assert.match(screenText(card(cash, 'ledger-daily-expense')), /本月日常费用\s*¥4,500\.00/);
+  assert.match(screenText(card(cash, 'ledger-company-cash')), /实际收支.*实收\s*¥0\.00.*实付\s*¥6,000\.00.*收支净额\s*−¥6,000\.00/);
+  assert.match(screenText(card(cash, 'ledger-queue')), /待付款\s*¥230\.00.*押金及借支待收回\s*¥106\.00.*费用分摊/);
+  assert.ok(!cash.some(node => node.attrs?.bindtap === 'findFundMovement'));
+  assert.ok(cash.some(node => node.attrs?.bindtap === 'openBookEntry' && node.attrs['data-key'] === 'c3'), '保留账户互转的原流水');
+  const costs = draw('cost');
+  assert.ok(costs.some(node => node.attrs?.['data-key'] === 'c2'));
+  assert.ok(!costs.some(node => node.attrs?.['data-key'] === 'c3'));
+  const fund = draw('employee');
+  const lookup = card(fund, 'ledger-fund-lookup');
+  assert.match(screenText(lookup), /查原单/);
+  assert.ok(flattenScreen([lookup]).some(n => n.attrs?.bindinput === 'editFundLookup' && n.attrs.maxlength === '19'));
+  const original = fund.find(node => node.attrs?.bindtap === 'findFundMovement' && node.attrs['data-id'] === '9007199254741777');
+  assert.ok(original);
+  assert.match(screenText(original), /账户互转\s*·\s*¥1,000\.00.*查看原单/);
+  assert.match(screenText(card(fund, 'ledger-fund-section')), /资金往来.*互转不计入日常费用/);
+  assert.ok(fund.some(node => node.attrs?.bindchange === 'changeLedgerMonth' && node.attrs.value === '2026-12'));
+});
+
+test('财务对照 08：日常账未读全仍是待核无金额，旧版本不出现登记资金往来入口', () => {
+  const nodes = ledgerScreen({ bookScope: 'company', bookResult: { ledgerBusinessVersion: 0 }, bookFlowTab: 'employee',
+    ...monthPatch('company', [], 'employee', '2026-11', true) });
+  assert.match(screenText(card(nodes, 'ledger-daily-expense')), /本月日常费用\s*—/);
+  assert.match(screenText(card(nodes, 'ledger-company-cash')), /实收\s*—.*实付\s*—.*收支净额\s*—/);
+  assert.match(screenText(card(nodes, 'ledger-overview')), /当前月份明细未读全/);
+  assert.ok(!nodes.some(node => ['chooseLedgerFundKind', 'findFundMovement'].includes(node.attrs?.bindtap)));
+});

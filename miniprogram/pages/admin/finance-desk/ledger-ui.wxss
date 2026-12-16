@@ -156,3 +156,14 @@
  background:#e8dcd1;
  color:#625247;
 }
+
+/* Company ledger: monthly expense and actual cash are different from funds in transit. */
+.ledger-detail .ledger-company-cash { border-top:1rpx solid var(--ledger-line); }
+.ledger-detail .ledger-company-cash .ledger-summary-title { display:block; padding-top:12rpx; color:var(--ledger-brand); font-size:24rpx; line-height:34rpx; font-weight:650; }
+.ledger-detail .ledger-company-cash .ledger-metric { border-top:0; padding-top:4rpx; }
+.ledger-detail .ledger-cash-note { color:var(--ledger-muted); font-size:23rpx; font-weight:400; margin-left:8rpx; }
+.ledger-detail .ledger-fund-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4rpx 12rpx; padding:12rpx 0 4rpx; font-size:26rpx; font-weight:650; line-height:36rpx; }
+.ledger-detail .ledger-fund-heading > text + text { color:var(--ledger-muted); font-size:23rpx; font-weight:400; }
+.ledger-detail .ledger-employee-heading { border-top:1rpx solid var(--ledger-line); margin-top:6rpx; }
+.ledger-detail .ledger-fund-lookup > input,.ledger-detail .ledger-fund-original > text:first-child,.ledger-detail .ledger-fund-original > view:first-child { flex:1; min-width:0; overflow-wrap:anywhere; }
+.ledger-detail .ledger-fund-lookup > button,.ledger-detail .ledger-fund-original > text:last-child { flex:none; color:var(--ledger-brand); white-space:nowrap; }

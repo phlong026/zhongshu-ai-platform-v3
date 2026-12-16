@@ -53,10 +53,15 @@
   <block wx:if="{{bookResult}}">
    <view wx:if="{{bookScope!=='company'||companyLedger}}" class="fin-card ledger-overview">
     <block wx:if="{{bookScope==='company'&&companyLedger}}">
-     <text class="ledger-total-label">本月日常费用</text>
-     <text class="ledger-total">¥{{companyLedger.cost}}</text>
-     <view class="ledger-metrics ledger-company-metrics">
-      <view wx:for="{{companyLedger.metrics}}" wx:key="label" class="ledger-metric"><text>{{item.label}}</text><text>{{item.value}}</text></view>
+     <view class="ledger-daily-expense">
+      <text class="ledger-total-label">本月日常费用</text>
+      <text class="ledger-total">{{companyLedger.cost==='—'?'—':'¥'+companyLedger.cost}}</text>
+     </view>
+     <view class="ledger-company-cash">
+      <text class="ledger-summary-title">实际收支 <text class="ledger-cash-note">不含账户互转</text></text>
+      <view class="ledger-metrics ledger-company-metrics">
+       <view wx:for="{{companyLedger.metrics}}" wx:key="label" class="ledger-metric"><text>{{item.label}}</text><text>{{item.value}}</text></view>
+      </view>
      </view>
      <text wx:if="{{companyLedger.incomplete}}" class="fin-muted">当前月份明细未读全</text>
     </block>
@@ -138,22 +143,28 @@
      <button class="book-tab {{bookFlowTab==='employee'?'selected':''}}" data-tab="employee" bindtap="changeBookFlowTab"><text class="book-tab-label">往来待结</text></button>
     </view>
     <block wx:if="{{bookFlowTab==='employee'}}">
-     <button wx:if="{{bookScope==='company'&&bookResult.ledgerBusinessVersion===1}}" class="ledger-line" bindtap="chooseLedgerFundKind"><text>登记资金往来</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
      <button wx:if="{{bookAccountingUrl}}" class="ledger-line" data-url="{{bookPayablesUrl}}" bindtap="go"><text>供应商及班组待付</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
      <button wx:if="{{bookDepositStage}}" class="ledger-line" data-id="{{bookDepositStage}}" bindtap="openReceiptAllocation"><text>抵扣前期定金</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
-     <block wx:if="{{bookScope==='company'&&bookResult.ledgerBusinessVersion===1}}">
-      <view class="ledger-line"><input aria-label="往来单号" placeholder="输入往来单号查原单" type="number" maxlength="19" value="{{ledgerFundLookup}}" bindinput="editFundLookup"/><button class="fin-text" bindtap="findFundMovement">查原单</button></view>
-      <text wx:if="{{ledgerFundLookupError}}" class="journey-error">{{ledgerFundLookupError}}</text>
-      <button wx:for="{{ledgerFundPending}}" wx:key="id" class="ledger-line" data-id="{{item.id}}" bindtap="findFundMovement"><view><text>转账更正待复核 · ¥{{item.amount}}</text><text class="book-transaction-meta">{{item.businessDate}} · {{item.fromAccount}} → {{item.toAccount}}</text></view><text>查看 ›</text></button>
-      <button wx:for="{{ledgerFundHistory}}" wx:key="id" class="ledger-line" data-id="{{item.id}}" bindtap="findFundMovement"><text>{{item.date}} · {{item.label}} · ¥{{item.amount}}{{item.voided?' · 已撤销':''}}</text><text>查看原单 ›</text></button>
-      <text wx:if="{{ledgerFundTruncated}}" class="ledger-support">当前显示本月最近 500 笔，可按往来单号回查。</text>
-     </block>
-     <button wx:if="{{ledgerFundError}}" class="ledger-line" bindtap="loadLedgerFunds">{{ledgerFundError}}，重试</button>
-     <view wx:for="{{ledgerFundRows}}" wx:key="id" class="ledger-line">
-      <view><text>{{item.label}} · {{item.counterparty}}</text><text class="book-transaction-meta">未结 ¥{{item.remainingText}}</text></view>
-      <button class="fin-text" data-id="{{item.id}}" bindtap="openLedgerFund">{{item.action}}</button>
+     <view class="ledger-fund-section">
+      <view wx:if="{{bookScope==='company'&&(bookResult.ledgerBusinessVersion===1||ledgerFundError||ledgerFundRows.length)}}" class="ledger-fund-heading">
+       <text>资金往来</text><text>互转不计入日常费用</text>
+      </view>
+      <block wx:if="{{bookScope==='company'&&bookResult.ledgerBusinessVersion===1}}">
+       <button class="ledger-line" bindtap="chooseLedgerFundKind"><text>登记资金往来</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
+       <view class="ledger-line ledger-fund-lookup"><input aria-label="往来单号" placeholder="输入往来单号查原单" type="number" maxlength="19" value="{{ledgerFundLookup}}" bindinput="editFundLookup"/><button class="fin-text" bindtap="findFundMovement">查原单</button></view>
+       <text wx:if="{{ledgerFundLookupError}}" class="journey-error">{{ledgerFundLookupError}}</text>
+       <button wx:for="{{ledgerFundPending}}" wx:key="id" class="ledger-line ledger-fund-original" data-id="{{item.id}}" bindtap="findFundMovement"><view><text>转账更正待复核 · ¥{{item.amount}}</text><text class="book-transaction-meta">{{item.businessDate}} · {{item.fromAccount}} → {{item.toAccount}}</text></view><text>查看 ›</text></button>
+       <button wx:for="{{ledgerFundHistory}}" wx:key="id" class="ledger-line ledger-fund-original" data-id="{{item.id}}" bindtap="findFundMovement"><text>{{item.date}} · {{item.label}} · ¥{{item.amount}}{{item.voided?' · 已撤销':''}}</text><text>查看原单 ›</text></button>
+       <text wx:if="{{ledgerFundTruncated}}" class="ledger-support">当前显示本月最近 500 笔，可按往来单号回查。</text>
+      </block>
+      <button wx:if="{{ledgerFundError}}" class="ledger-line" bindtap="loadLedgerFunds">{{ledgerFundError}}，重试</button>
+      <view wx:for="{{ledgerFundRows}}" wx:key="id" class="ledger-line">
+       <view><text>{{item.label}} · {{item.counterparty}}</text><text class="book-transaction-meta">未结 ¥{{item.remainingText}}</text></view>
+       <button class="fin-text" data-id="{{item.id}}" bindtap="openLedgerFund">{{item.action}}</button>
+      </view>
      </view>
      <button wx:for="{{bookPendingPayables}}" wx:key="id" class="ledger-line" data-id="{{item.id}}" bindtap="payJourneyRow"><text>{{item.name}}</text><text>¥{{item.remainingText}}　›</text></button>
+     <text wx:if="{{bookScope==='company'&&bookResult.ledgerBusinessVersion===1}}" class="ledger-fund-heading ledger-employee-heading">员工往来</text>
     </block>
     <button wx:if="{{bookFlowTab!=='employee'}}" wx:for="{{bookEntries}}" wx:key="key" class="book-transaction" data-key="{{item.key}}" bindtap="openBookEntry"><view class="book-transaction-main"><text class="book-transaction-name">{{item.name}}</text><text wx:if="{{bookFlowTab==='cost'}}" class="book-transaction-meta">{{item.sourceLabel}} · {{item.label}}<text wx:if="{{item.retainedText}}"> · 公司留存 ¥{{item.retainedText}}</text></text><text class="book-transaction-meta">{{item.date||(item.type==='PAYABLE'?'':'日期待核')}}<text wx:if="{{item.counterparty}}">{{item.date?' · ':''}}{{item.counterparty}}</text></text></view><view class="book-transaction-right"><text class="book-transaction-amount {{item.tone}}">{{item.sign}}¥{{item.amount}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png"/></view></button>
     <view wx:if="{{bookFlowTab==='employee'&&bookEmployeeDetailsMissing&&!bookResult.employeeScopeIncomplete}}" class="book-empty"><text>{{bookEmployeeFactsLoading?'正在读取员工往来…':'员工往来明细暂未读全。'}}</text><button wx:if="{{!bookEmployeeFactsLoading}}" class="fin-text" bindtap="retryBookEmployees" disabled="{{bookLoading}}">重试</button></view>
