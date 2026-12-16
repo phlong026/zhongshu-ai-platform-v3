@@ -289,28 +289,7 @@ public class PerfOperatingService {
     public Map<String, Object> analytics(PostSnapshot post, String period) {
         long org = post.orgId();
         Map<String, Object> report = new LinkedHashMap<>();
-        // 近 6 月趋势（含当月）
-        List<Map<String, Object>> trend = new ArrayList<>();
-        for (int i = 5; i >= 0; i--) {
-            String p = shift(period, -i);
-            long income = monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_receipt r WHERE " + EXTERNAL_RECEIPT + " AND "
-                    + "company_id=? AND NOT r.deleted AND status='已登记' AND received_date >= ?::date AND received_date < ?::date", p);
-            // M08-T08/R1 P1：趋势支出同 reconcile 口径——client 退款流出计入，expense 退回回流冲减
-            long paid = monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_payment m WHERE " + EXTERNAL_PAYMENT + " AND "
-                    + "company_id=? AND NOT m.deleted AND status='已核实' AND funding_type='COMPANY' AND pay_date >= ?::date AND pay_date < ?::date", p)
-                    + monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_refund "
-                    + "WHERE company_id=? AND NOT deleted AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'client' "
-                    + "AND date >= ?::date AND date < ?::date", p)
-                    - monthSum(org, "SELECT COALESCE(SUM(amount_cents),0) FROM fr_fin_refund "
-                    + "WHERE company_id=? AND NOT deleted AND status='已核实' AND replaced_by_id IS NULL AND refund_direction = 'expense' AND funding_type='COMPANY' "
-                    + "AND date >= ?::date AND date < ?::date", p);
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("period", p);
-            row.put("incomeCents", income);
-            row.put("paidCents", paid);
-            row.put("netCents", income - paid);
-            trend.add(row);
-        }
+        List<Map<String, Object>> trend = monthlyTrend(org, period);
         report.put("trend", trend);
         // 收/支构成（按来源类型）
         // M10-T04：构成/截面补 period 月末截止（11 月收付不污染 10 月快照）
@@ -414,7 +393,9 @@ public class PerfOperatingService {
                 -- Voiding only soft-deletes pending stages. Prior months use the stage before that deletion.
                 WHERE NOT COALESCE(h.deleted, CASE WHEN c.void_date IS NOT NULL THEN false ELSE s.deleted END)
             ),
-            receipts AS (
+            -- The two term branches already constrain the receipt key. Let the planner
+            -- use that key instead of rescanning a company-wide materialized CTE per term.
+            receipts AS NOT MATERIALIZED (
                 SELECT r.id,r.company_id,r.amount_cents-COALESCE((
                     SELECT sum(f.amount_cents) FROM fr_fin_refund f
                     WHERE f.company_id=r.company_id AND f.receipt_id=r.id AND f.status='已核实'
@@ -428,8 +409,12 @@ public class PerfOperatingService {
                 FROM cutoff d JOIN fr_eng_project p ON p.company_id=d.org
                 WHERE NOT EXISTS (
                     SELECT 1 FROM signed_history c WHERE c.company_id=p.company_id
-                      AND (c.id=p.sale_contract_id OR (p.sale_contract_id IS NULL AND c.customer_id=p.customer_id))
+                      AND c.id=p.sale_contract_id
                 )
+                  -- A bound project only matches by contract id; only unbound projects match by customer.
+                  AND (p.sale_contract_id IS NOT NULL OR NOT EXISTS (
+                      SELECT 1 FROM signed_history c WHERE c.company_id=p.company_id AND c.customer_id=p.customer_id
+                  ))
                   AND NOT EXISTS (
                       SELECT 1 FROM fr_eng_collection x
                       JOIN fr_sale_stage_receipt a ON a.receipt_id=x.receipt_id AND a.company_id=x.company_id
@@ -462,15 +447,24 @@ public class PerfOperatingService {
         SELECT CASE WHEN terms.kind IS NULL THEN q.due_date ELSE terms.due_date END AS due_date,
          CASE WHEN terms.kind IS NULL AND EXISTS (SELECT 1 FROM fr_fin_payable_terms t
                WHERE t.company_id=q.company_id AND t.payable_id=q.id AND t.kind='LEGACY') THEN NULL
-         ELSE CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=m.id AND f.company_id=m.company_id AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.funding_type='EMPLOYEE' AND f.date<=d.day),0)
+         ELSE CASE WHEN q.source_type='reimbursement' THEN
+           CASE WHEN m.id IS NULL THEN 0 ELSE COALESCE(m.amount_cents-COALESCE((
+               SELECT sum(f.amount_cents) FROM fr_fin_refund f
+               WHERE f.payment_id=m.id AND f.company_id=m.company_id AND f.status='已核实'
+                 AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.funding_type='EMPLOYEE' AND f.date<=d.day
+           ),0)
            +
         """ + EmployeeRecoverySql.AT_CUTOFF + """
-           FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted AND m.funding_type='EMPLOYEE' AND m.pay_date<=d.day),0) ELSE CASE WHEN terms.kind IS NULL THEN q.total_cents ELSE terms.total_cents END END
+           ,0) END ELSE CASE WHEN terms.kind IS NULL THEN q.total_cents ELSE terms.total_cents END END
          -COALESCE((SELECT sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=p.id AND f.company_id=p.company_id AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.date<=d.day),0))) FROM fr_fin_payment p
            WHERE p.payable_id=q.id AND p.company_id=q.company_id AND NOT p.deleted AND p.pay_date<=d.day
              AND (p.status='已核实' OR (q.source_ref LIKE 'fund-movement:%' AND p.status='已作废'
                   AND (p.voided_at AT TIME ZONE 'Asia/Shanghai')::date>d.day))),0) END AS due
          FROM cutoff d JOIN fr_fin_payable q ON q.company_id=d.org AND NOT q.deleted
+         -- m.id is the payment primary key. Keep the exact legacy source_ref text match.
+         LEFT JOIN fr_fin_payment m
+           ON q.source_type='reimbursement' AND m.id::text=q.source_ref AND m.company_id=q.company_id
+              AND m.status='已核实' AND NOT m.deleted AND m.funding_type='EMPLOYEE' AND m.pay_date<=d.day
          LEFT JOIN LATERAL (
            SELECT t.kind,t.total_cents,t.due_date FROM fr_fin_payable_terms t
            WHERE t.company_id=q.company_id AND t.payable_id=q.id AND t.effective_date<=d.day
@@ -493,8 +487,55 @@ public class PerfOperatingService {
         buckets.merge(bucket, due, Long::sum);
     }
 
-    private long monthSum(long org, String sql, String period) {
-        return jdbc.queryForObject(sql, Long.class, org, period + "-01", nextMonth(period));
+    /**
+     * Six calendar months ending in the requested month. Group each source before
+     * joining so that receipts, payments and refunds never multiply each other.
+     * All three business dates are DATE; use timestamps without a session zone.
+     */
+    private List<Map<String, Object>> monthlyTrend(long org, String period) {
+        return jdbc.query("""
+            WITH bounds AS NOT MATERIALIZED (
+                SELECT ?::bigint AS org, ?::date AS start_day, ?::date AS end_day
+            ), receipts AS (
+                SELECT date_trunc('month', r.received_date::timestamp) AS month_start, sum(r.amount_cents) AS income
+                FROM fr_fin_receipt r CROSS JOIN bounds b
+                WHERE r.company_id=b.org AND NOT r.deleted AND r.status='已登记'
+                  AND r.received_date>=b.start_day AND r.received_date<b.end_day AND %s
+                GROUP BY 1
+            ), payments AS (
+                SELECT date_trunc('month', m.pay_date::timestamp) AS month_start, sum(m.amount_cents) AS paid
+                FROM fr_fin_payment m CROSS JOIN bounds b
+                WHERE m.company_id=b.org AND NOT m.deleted AND m.status='已核实' AND m.funding_type='COMPANY'
+                  AND m.pay_date>=b.start_day AND m.pay_date<b.end_day AND %s
+                GROUP BY 1
+            ), refunds AS (
+                SELECT date_trunc('month', f.date::timestamp) AS month_start,
+                       sum(f.amount_cents) FILTER (WHERE f.refund_direction='client') AS client,
+                       sum(f.amount_cents) FILTER (WHERE f.refund_direction='expense' AND f.funding_type='COMPANY') AS expense
+                FROM fr_fin_refund f CROSS JOIN bounds b
+                WHERE f.company_id=b.org AND NOT f.deleted AND f.status='已核实' AND f.replaced_by_id IS NULL
+                  AND f.date>=b.start_day AND f.date<b.end_day
+                GROUP BY 1
+            )
+            SELECT to_char(month_start,'YYYY-MM') AS period, coalesce(income,0) AS income,
+                   coalesce(paid,0) AS paid, coalesce(client,0) AS client, coalesce(expense,0) AS expense
+            FROM bounds b CROSS JOIN generate_series(b.start_day::timestamp,
+                     b.end_day::timestamp - interval '1 month', interval '1 month') AS months(month_start)
+            LEFT JOIN receipts USING (month_start)
+            LEFT JOIN payments USING (month_start)
+            LEFT JOIN refunds USING (month_start)
+            ORDER BY month_start
+            """.formatted(EXTERNAL_RECEIPT, EXTERNAL_PAYMENT), (rs, rowNum) -> {
+            long income = rs.getLong("income");
+            // 客户退款增加支出，公司费用退回冲减支出；保留原分项 long 运算和归档签名字段顺序。
+            long paid = rs.getLong("paid") + rs.getLong("client") - rs.getLong("expense");
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("period", rs.getString("period"));
+            row.put("incomeCents", income);
+            row.put("paidCents", paid);
+            row.put("netCents", income - paid);
+            return row;
+        }, org, shift(period, -5) + "-01", nextMonth(period));
     }
 
     private static String currentPeriod() {
