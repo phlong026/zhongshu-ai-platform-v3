@@ -35,6 +35,7 @@ import cn.iocoder.yudao.module.franchise.finance.EngineeringPayableAdapter;
 import cn.iocoder.yudao.module.franchise.finance.FinPermissions;
 import cn.iocoder.yudao.module.franchise.finance.FinProjectLedgerService;
 import cn.iocoder.yudao.module.franchise.finance.FinRefundService;
+import cn.iocoder.yudao.module.franchise.finance.todo.ContractReceivableTodoProvider;
 import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinanceController;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.sales.*;
@@ -1218,7 +1219,9 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 beforeHandover.path("actionableCount"));
         assertThat(beforeHandover.path("items")).isEmpty();
 
-        var financeTodos = new cn.iocoder.yudao.module.franchise.finance.todo.WorkbenchTodoProvider(financeBooks, jdbc);
+        var financeTodos = new ContractReceivableTodoProvider(jdbc, FakeSystemDirectory.INSTANCE);
+        String firstPath = "/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage=" + first
+                + "&homeStageVersion=" + updated.getPaymentPlanVersion();
         String firstKey = "fr-fin-workbench:receivable:" + first;
         assertThat(as(finance, () -> financeTodos.list(finance))).noneMatch(row -> row.key().equals(firstKey));
         var preview = as(sales, () -> direct.get(sales, customer));
@@ -1227,14 +1230,17 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(as(finance, () -> financeTodos.list(finance))).filteredOn(row -> row.key().equals(firstKey))
                 .singleElement().satisfies(row -> {
                     assertThat(row.amountCents()).isEqualTo(40_000L);
-                    assertThat(row.appPath()).endsWith("homeStage=" + first);
+                    assertThat(row.appPath()).isEqualTo(firstPath);
                 });
         var received = as(engineer, () -> direct.decide(engineer, customer,
                 new DirectCustomerHandoverModel.Decision(sent.revision(), 1, true, "接收合成工程"), key(), true));
         long project = Long.parseLong(received.projectId());
         assertThat(httpData(http, sales, "/platform/todos").path("items")).isEmpty();
+        // 接收后仍用同一合同期次的版本化原单链接，工程归属由服务端解析。
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE company_id=? AND id=?",
+                Long.class, finance.orgId(), project)).isEqualTo(contract);
         assertThat(as(finance, () -> financeTodos.list(finance))).filteredOn(row -> row.key().equals(firstKey))
-                .singleElement().satisfies(row -> assertThat(row.appPath()).endsWith("&projectId=" + project));
+                .singleElement().satisfies(row -> assertThat(row.appPath()).isEqualTo(firstPath));
         prepare(project, engineer, updated.getPaymentPlanVersion());
         assertThat(jdbc.queryForObject("""
                 SELECT start_date FROM fr_eng_plan_node WHERE company_id=? AND project_id=? AND milestone='START'
