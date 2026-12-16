@@ -187,10 +187,10 @@ test('底栏常态与选中图同时渲染，只用透明度切换', () => {
 
 test('老板底栏同样两态常驻；单张图始终可见', () => {
   const tabs = [{ key: 'owner-home', page: 'home', text: '工作台', index: 10, image: '/assets/tab-home.png', activeImage: '/assets/tab-home-active.png' },
-    { key: 'owner-business', page: 'business', text: '业务', index: 11, image: '/pages/admin/owner-nav/art/business.png', activeImage: '/pages/admin/owner-nav/art/business-active.png' },
+    { key: 'owner-business', page: 'business', text: '业务', index: 11, image: '/assets/owner-nav-business.png', activeImage: '/assets/owner-nav-business-active.png' },
     { key: 'owner-finance', page: 'finance', text: '财务', index: 12, image: '/assets/money.png', activeImage: '' }];
   assert.deepEqual(images(render(path.join(MINI, 'pages/admin/owner-nav/index.wxml'), { active: 'business', tabs })),
-    [{ src: '/assets/tab-home.png', on: true }, { src: '/assets/tab-home-active.png', on: false }, { src: '/pages/admin/owner-nav/art/business.png', on: false }, { src: '/pages/admin/owner-nav/art/business-active.png', on: true }, { src: '/assets/money.png', on: true }]);
+    [{ src: '/assets/tab-home.png', on: true }, { src: '/assets/tab-home-active.png', on: false }, { src: '/assets/owner-nav-business.png', on: false }, { src: '/assets/owner-nav-business-active.png', on: true }, { src: '/assets/money.png', on: true }]);
 });
 
 test('底栏 refresh 只提交变化项，页面每次 onShow 不整表重设', async () => {

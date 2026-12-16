@@ -1,0 +1,12 @@
+<template name="owner-footer">
+  <view class="boss-nav zs-theme">
+    <button wx:for="{{tabs}}" wx:key="key" class="boss-nav-item {{(active ? active === item.page : selected === item.index) ? 'active' : ''}}" data-page="{{item.page}}" data-index="{{item.index}}" bindtap="go" aria-label="{{item.text}}">
+      <!-- 两态图片同时保留，只切换透明度，不在点选时重新加载。 -->
+      <view class="boss-nav-icon {{(active ? active === item.page : selected === item.index) ? '' : 'muted'}}">
+        <image class="boss-nav-img {{item.activeImage && (active ? active === item.page : selected === item.index) ? '' : 'is-on'}}" src="{{item.image}}" mode="aspectFit"/>
+        <image wx:if="{{item.activeImage}}" class="boss-nav-img {{(active ? active === item.page : selected === item.index) ? 'is-on' : ''}}" src="{{item.activeImage}}" mode="aspectFit"/>
+      </view>
+      <text>{{item.text}}</text>
+    </button>
+  </view>
+</template>
