@@ -19,15 +19,82 @@ module.exports={
  showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__platRows=[];this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
   if(this.data.creating&&this.data.filingMode==='loading'&&!this.__filingRequest)return this.searchFiling();
   },
- hideProjectList(){this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.__filingRequest=null;this.setData({projectRequestPending:false});},
+ hideProjectList(){this.cancelProjectSearch();this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.__filingRequest=null;this.setData({projectRequestPending:false});},
  disposeProjectList(){this.__disposed=true;this.hideProjectList();},
  refresh(){this.refreshOnline();}, // 本地快照分支已删除：无条件在线拉取，失败显示错误态
- search(e){this.setData({keyword:e.detail.value,expandedProjects:false});this.applyProjectFilters();return this.refreshOnline();},clear(){this.setData({keyword:'',expandedProjects:false});this.applyProjectFilters();return this.refreshOnline();},
- filter(e){this.setData({filter:e.currentTarget.dataset.value,mode:'',expandedProjects:false});this.applyProjectFilters();return this.refreshOnline();},
- more(){const itemList=['待接收','待开工','已交付','已归档']; // 恒为固定四项（「待验收」为本地口径，随本地分支下线）
-  wx.showActionSheet({itemList,success:r=>{this.setData({filter:itemList[r.tapIndex],mode:'',expandedProjects:false});this.applyProjectFilters();return this.refreshOnline();}});},
- showProjects(){this.setData({mode:'',filter:'全部',keyword:'',expandedProjects:false});this.applyProjectFilters();return this.refreshOnline();},
- applyProjectFilters(){const keyword=this.data.keyword.trim().toLowerCase();const cards=P.listCards(this.__platRows||[]).filter(c=>P.statusMatches(c.statusRaw||c.status,this.data.filter)&&(!keyword||[c.name,c.customer,c.city].some(value=>String(value||'').toLowerCase().includes(keyword))));this.setData({cards,visibleCards:this.data.expandedProjects?cards:cards.slice(0,1),allCount:(this.__platRows||[]).length,moreSelected:!this.data.filters.includes(this.data.filter)});},
+ cancelProjectSearch(){
+  const pending=this.__projectSearch;
+  if(!pending)return;
+  clearTimeout(pending.timer);
+  this.__projectSearch=null;
+  this.__projectsVisited=false;
+  pending.resolve();
+ },
+ restoreProjectExpansion(){
+  if(this.__workspaceScroll?.[this.workspaceKey()]?.expanded)this.setData({expandedProjects:true});
+ },
+ changeProjectQuery(patch,debounce=false){
+  this.syncWorkspaceScope();
+  this.cancelProjectSearch();
+  this.__projectsVisited=true;
+  // Invalidate the previous read immediately, not at the end of the debounce window.
+  this.__projectLoadGen=(this.__projectLoadGen||0)+1;
+  this.__projectFlight=null;
+  this.setData({...patch,expandedProjects:false,projectRequestPending:true,error:'',hasMoreProjects:false,
+    ...(this.data.cards.length?{cards:[],visibleCards:[]}:{}),
+    moreSelected:!this.data.filters.includes(patch.filter||this.data.filter)});
+  this.restoreProjectExpansion();
+  this.restoreWorkspaceScroll();
+  if(!debounce)return this.refreshOnline();
+  const identity=scope();
+  return new Promise(resolve=>{
+   const job=this.__projectSearch={resolve};
+   job.run=()=>{
+    if(this.__projectSearch!==job)return;
+    this.__projectSearch=null;
+    if(!this.__workspaceVisible||this.data.workspaceView!=='projects'||identity!==scope()){
+     this.__projectsVisited=false;
+     this.syncWorkspaceScope();
+     return resolve();
+    }
+    resolve(this.refreshOnline());
+   };
+   job.timer=setTimeout(job.run,250);
+  });
+ },
+ search(e){
+  const keyword=e.detail.value;
+  if(keyword===this.data.keyword)return;
+  if(keyword.trim()===this.data.keyword.trim())return this.setData({keyword});
+  return this.changeProjectQuery({keyword},true);
+ },
+ confirmProjectSearch(e){
+  if(e.detail.value.trim()!==this.data.keyword.trim())return this.changeProjectQuery({keyword:e.detail.value});
+  const pending=this.__projectSearch;
+  if(pending){clearTimeout(pending.timer);pending.run();}
+ },
+ clear(){return this.changeProjectQuery({keyword:''});},
+ filter(e){
+  const filter=e.currentTarget.dataset.value;
+  if(filter!==this.data.filter||this.data.mode)return this.changeProjectQuery({filter,mode:''});
+ },
+ more(){const itemList=['待接收','待开工','已交付','已归档'];
+  wx.showActionSheet({itemList,success:r=>this.changeProjectQuery({filter:itemList[r.tapIndex],mode:''})});},
+ showProjects(){return this.changeProjectQuery({mode:'',filter:'全部',keyword:''});},
+ applyProjectFilters(extra={},touch){
+  const d=this.data, keyword=d.keyword.trim().toLowerCase();
+  const cards=P.listCards(this.__platRows||[]).filter(c=>P.statusMatches(c.statusRaw||c.status,d.filter)
+    &&(!keyword||[c.name,c.customer,c.city].some(value=>String(value||'').toLowerCase().includes(keyword))));
+  const patch={...extra,allCount:(this.__platRows||[]).length,moreSelected:!d.filters.includes(d.filter)};
+  // listCards projects flat primitive fields. A changed progress or status must still paint.
+  const changed=cards.length!==d.cards.length||cards.some((card,i)=>Object.keys(card).some(k=>card[k]!==d.cards[i][k]));
+  const visibleCards=d.expandedProjects?cards:cards.slice(0,1);
+  if(changed)patch.cards=cards;
+  if(changed||visibleCards.length!==d.visibleCards.length)patch.visibleCards=visibleCards;
+  for(const key of Object.keys(patch))if(patch[key]===d[key])delete patch[key];
+  if(Object.keys(patch).length)this.setData(patch);
+  if(changed&&d.workspaceView==='projects'&&!d.creating&&touch===this.__scrollTouch)this.restoreWorkspaceScroll(true);
+ },
  loadNextProjects(){if(this.data.hasMoreProjects)return this.refreshOnline(true);},
  toggleProjects(){this.setData({expandedProjects:!this.data.expandedProjects});this.applyProjectFilters();},
  open(e){const d=e.currentTarget.dataset;if(d.url){navigate({url:d.url});return;}const p=this.data.cards.find(p=>p.id===d.id);if(!p)return this.refresh();
@@ -89,7 +156,7 @@ module.exports={
  canRefreshVisibleProjects(){
   const d=this.data;
   return this.__workspaceVisible&&d.workspaceView==='projects'&&!d.mode&&d.allowed&&!d.loading
-    &&!d.creating&&!d.busy;
+    &&!d.creating&&!d.busy&&!this.__projectSearch;
  },
  async refreshOnline(next=false,quiet=false){ // API 态：工程列表在线（工程岗仅本人/财务线全量）；失败显示错误态，不回落本地演示数据
   this.syncWorkspaceScope?.();
@@ -98,11 +165,15 @@ module.exports={
   const loadGen=this.__projectLoadGen=(this.__projectLoadGen||0)+1;
   const alive=()=>current()&&loadGen===this.__projectLoadGen&&!this.__disposed&&!this.__inactive&&scope()===identity
     &&(!quiet||this.canRefreshVisibleProjects());
-  const flight={scope:identity,quiet};this.__projectFlight=flight;if(!quiet)this.setData({projectRequestPending:true});
+  const flight={scope:identity,quiet,touch:this.__scrollTouch};this.__projectFlight=flight;if(!quiet)this.setData({projectRequestPending:true});
   try{
    const keyword=this.data.keyword.trim(),status=statuses[this.data.filter],query=JSON.stringify([status||'',keyword]);
    const sameQuery=this.__projectQuery===query,append=next&&sameQuery;
-   const first=append?(this.__projectPage||1)+1:1,last=append?first:sameQuery?this.__projectPage||1:1;
+   // Read only the saved filter's previous depth, including rows below
+   // a page-end anchor so the native viewport cannot clamp the target.
+   const resume=!sameQuery&&this.data.expandedProjects&&this.__workspaceScroll?.[this.workspaceKey()];
+   const first=append?(this.__projectPage||1)+1:1;
+   const last=append?first:sameQuery?this.__projectPage||1:resume?.pages||1;
    const rows=append?(this.__platRows||[]).slice():[],seen=new Set(rows.map(r=>String(r.id)));
    let loadedPage=first,hasMoreProjects=false;
    // Restore all previously loaded pages before replacing a visible snapshot.
@@ -115,8 +186,7 @@ module.exports={
     if(!hasMoreProjects)break;
    }
    this.__platRows=rows;this.__projectPage=loadedPage;this.__projectQuery=query;
-   this.setData({hasMoreProjects});
-   if(quiet){this.applyProjectFilters();return;}
+   if(quiet){this.applyProjectFilters({hasMoreProjects},flight.touch);return;}
    const a=Access.context();
    // 页头只读导航字段：后端任职 → apiContext → navigation（utils/workbench-nav 同款用法）
    const post=(()=>{try{return P.online()?require('../../../api/auth').currentApiPost():null;}catch(e){return null;}})();
@@ -124,8 +194,7 @@ module.exports={
    const readOnly=navCtx?['boss','owner'].includes(navCtx.role):Access.isBoss(a);
    const tabKey=readOnly?'owner-engineering':this.data.destination==='materials'?'materials':'projects';
    const navigationIndex=((navCtx&&Job.roles[navCtx.role]?Job.navigation(navCtx):Job.navigation(a)).tabs.find(tab=>tab.key===tabKey)?.index)??8;
-   this.setData({allowed:true,readOnly,...(this.data.workspaceEnabled?{}:{navigationIndex}),incoming:[],tasks:[],taskCount:0,error:'',loading:false,platEng:true});
-   this.applyProjectFilters();
+   this.applyProjectFilters({hasMoreProjects,allowed:true,readOnly,...(this.data.workspaceEnabled?{}:{navigationIndex}),incoming:[],tasks:[],taskCount:0,error:'',loading:false,platEng:true},flight.touch);
    const canCreate=await this.checkContractFiling(navCtx,this.data.mode==='filing'&&!this.data.creating);
    if(!alive())return;
    this.setData({canCreate});

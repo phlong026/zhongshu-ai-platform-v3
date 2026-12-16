@@ -1215,3 +1215,431 @@ test('建档二次校验明确拒绝时不开放表单或临时重试入口', as
   assert.equal(await page.$('.eng-filing-retry'),null);
   assert.deepEqual(h.writes,[]);
 });
+
+test('P-LAYOUT 工程搜索只发末次请求，输入时不报暂无；切页取消，迟到响应不覆盖', async t => {
+  const h = await setup();
+  await h.open('/pages/build/projects/index');
+  const page = current(), start = h.projectRequests.length;
+  t.mock.timers.enable({apis:['setTimeout']});
+  const searches = ['陈','陈家','陈家乡墅'].map(value=>page.search({detail:{value}}));
+  t.mock.timers.tick(249);
+  assert.equal(h.projectRequests.length,start,'输入防抖期间不逐字请求');
+  const view = () => render(page.file,page.data).map(content).join('');
+  assert.doesNotMatch(view(), /暂无符合条件的项目|暂无项目/);
+  t.mock.timers.tick(1);
+  await Promise.all(searches);
+  assert.equal(h.projectRequests.length,start+1);
+  assert.equal(h.projectRequests.at(-1).keyword,'陈家乡墅');
+  assert.deepEqual(page.data.cards.map(row=>row.id),[rows[2].id]);
+  const req = wx.request, waiting = [];
+  wx.request = options => options.url.endsWith('/engineering/projects') ? waiting.push(options) : req(options);
+  const slow = page.search({detail:{value:'王家'}});
+  t.mock.timers.tick(250);
+  assert.equal(waiting.length,1);
+  const next = page.search({detail:{value:'陈家'}});
+  waiting[0].success({statusCode:200,data:{code:0,data:[rows[1]]}});
+  await slow;
+  assert.notEqual(page.__platRows[0]?.id, rows[1].id);
+  assert.doesNotMatch(view(), /暂无符合条件的项目|暂无项目/);
+  page.switchWorkspaceTab({key:'materials'});
+  t.mock.timers.tick(500);
+  await next;
+  assert.equal(waiting.length,1,'离开项目时不再发送尾请求');
+  page.switchWorkspaceTab({key:'projects'});
+  assert.equal(waiting.length,2);
+  waiting[1].success({statusCode:200,data:{code:0,data:[rows[2]]}});
+  await flush();
+  assert.equal(page.data.cards[0].id,rows[2].id);
+  assert.equal(page.data.projectRequestPending,false);
+});
+
+test('P-LAYOUT 工程同表静默刷新不重写卡片，实际进度变化仍刷新', async () => {
+  const h = await setup();
+  await h.open('/pages/build/projects/index');
+  const page = current(), writes = [], apply = page.setData.bind(page);
+  page.setData = patch => { writes.push(Object.keys(patch)); apply(patch); };
+  await page.refreshOnline(false,true);
+  assert.deepEqual(writes,[], '相同快照不产生原生桥写入');
+  h.projects([{...rows[0],completedNodes:1,totalNodes:4},...rows.slice(1)]);
+  await page.refreshOnline(false,true);
+  assert.equal(page.data.visibleCards[0].progress,25);
+  assert.equal(writes.filter(keys=>keys.includes('visibleCards')).length,1);
+});
+
+test('P-LAYOUT 工程首屏未返回不可显示暂无，空结果或失败分别表达', async () => {
+  const h = await setup(), request = wx.request, blocked = [];
+  wx.request = o => o.url.endsWith('/engineering/projects') ? blocked.push(o) : request(o);
+  const screen = await h.open('/pages/build/home/index');
+  const recent = async()=> (await screen.$('.eng-recent')).text();
+  assert.doesNotMatch(await recent(), /暂无项目/);
+  assert.match(await recent(), /加载中/);
+  blocked.shift().success({statusCode:200,data:{code:0,data:[]}});
+  await flush();
+  assert.match(await recent(), /暂无项目/);
+  const other = await h.open('/pages/build/home/index');
+  blocked.shift().success({statusCode:503,data:{code:503,msg:'暂时不可用'}});
+  await flush();
+  assert.doesNotMatch(await (await other.$('.eng-recent')).text(), /暂无项目|加载中/);
+});
+
+test('P-LAYOUT 工程深滚按筛选、项目 ID 及屏内偏移还原；切岗丢弃待回写位置', async t => {
+  const h = await setup();
+  await h.open('/pages/build/projects/index');
+  const page=current(), moves=[];
+  t.mock.timers.enable({apis:['setTimeout']});
+  page.toggleProjects();
+  const anchors = () => rendered('pages/build/projects/view.wxml',page.data)
+    .filter(n=>n.attrs?.class?.split(' ').includes('eng-project-anchor')).map(n=>n.attrs['data-id']);
+  assert.deepEqual(anchors(),rows.map(row=>row.id));
+  let top=610, delayed, hold=false;
+  wx.pageScrollTo = options => { moves.push(options.scrollTop); top=options.scrollTop; options.complete?.(); };
+  wx.createSelectorQuery = () => {
+    const result=[];
+    return {
+      in(){return this;},
+      selectViewport(){return {scrollOffset(){result.push({scrollTop:top});}};},
+      selectAll(){return {boundingClientRect(){result.push(anchors().map((id,i)=>{
+        const y=(i===0?100:590+(i-1)*150)-top;
+        return {dataset:{id},top:y,bottom:y+(i===0?480:140)};
+      }));}};},
+      exec(done){if(hold)delayed=()=>done(result);else done(result);}
+    };
+  };
+  page.onPageScroll({scrollTop:top});
+  t.mock.timers.tick(72);
+  page.switchWorkspaceTab({key:'materials'});
+  await flush();
+  h.projects([rows[0],rows[2],rows[1]]);
+  page.switchWorkspaceTab({key:'projects'});
+  await page.refreshOnline(false,true);
+  assert.equal(moves.at(-1),760,'第二行移到第三行，顶部仍在 -20px 而非旧的绝对位置');
+  page.onPageScroll({scrollTop:top});
+  t.mock.timers.tick(250);
+  await page.filter({currentTarget:{dataset:{value:'在建'}}});
+  assert.equal(moves.at(-1),0,'不同筛选不继承深滚');
+  await page.filter({currentTarget:{dataset:{value:'全部'}}});
+  assert.equal(moves.at(-1),760);
+  hold=true;
+  top=100;
+  page.restoreWorkspaceScroll();
+  const beforeTouch=moves.length;
+  page.interruptWorkspaceScroll();
+  delayed();
+  assert.equal(moves.length,beforeTouch,'手动操作应取消迟到的布局校正');
+  page.restoreWorkspaceScroll();
+  const auth=require('../miniprogram/api/auth'), post=auth.currentApiPost();
+  auth.savePosts([post,{...post,orgId:'next',postId:'next'}]);
+  auth.switchPost('next');
+  const count=moves.length;
+  delayed();
+  assert.equal(moves.length,count);
+  hold=false;
+  page.onShow(); await flush();
+  assert.equal(moves.at(-1),0);
+});
+
+test('P-LAYOUT 材料同筛选换版两页整批替换，中途不坍缩，也不混用前后版本', async () => {
+  const h=await setup();
+  const old=Array.from({length:21},(_,i)=>supply(rows[0],i+1));
+  h.materials(old);
+  await h.open('/pages/build/projects/index?destination=materials');
+  const page=current();
+  await page.moreMaterials();
+  const pending=[];
+  wx.request=o=>pending.push(o);
+  const incoming=old.slice(1).concat(supply(rows[0],22));
+  const reply=(p,items,hasMore)=>p.success({statusCode:200,data:{code:0,data:{
+    items,counts:{pending:21,confirm:0,received:0},revision:'rev-b',hasMore
+  }}});
+  const refresh=page.loadMaterials();
+  reply(pending.shift(),incoming.slice(0,20),true);
+  await flush();
+  assert.equal(page.data.materialRows.length,21);
+  assert.equal(page.data.materialRows[0].supplyId,old[0].supplyId);
+  reply(pending.shift(),incoming.slice(20),false);
+  await refresh;
+  assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),incoming.map(row=>row.supplyId));
+});
+
+test('P-LAYOUT 返回筛选时等待新列表，输入确认立即查一次，不读旧身份', async t => {
+  const h=await setup();
+  await h.open('/pages/build/projects/index');
+  const page=current(), start=h.projectRequests.length;
+  t.mock.timers.enable({apis:['setTimeout']});
+  const value={detail:{value:'王家'}};
+  const input=rendered('pages/build/projects/view.wxml',page.data).find(n=>n.attrs?.bindinput==='search');
+  assert.equal(input.attrs.bindconfirm,'confirmProjectSearch');
+  const first=page.search(value);
+  page[input.attrs.bindconfirm](value);
+  await first;
+  assert.equal(h.projectRequests.length,start+1);
+  const spaces=page.search({detail:{value:'王家 '}});
+  t.mock.timers.tick(500);
+  await spaces;
+  assert.equal(h.projectRequests.length,start+1);
+  const next=page.search({detail:{value:'陈家'}});
+  const auth=require('../miniprogram/api/auth'), post=auth.currentApiPost();
+  auth.savePosts([post,{...post,orgId:'another',postId:'another'}]);
+  auth.switchPost('another');
+  t.mock.timers.tick(250);
+  await next;
+  assert.equal(h.projectRequests.length,start+1);
+  assert.deepEqual(page.data.visibleCards,[]);
+  assert.equal(page.data.keyword,'');
+});
+
+test('P-LAYOUT 离线计时：不混淆稳定可点与数据到达，不以少量样本代替验收', () => {
+  const measure = require('./measure-workspace-stability.cjs');
+  const samples=Array.from({length:20},(_,i)=>({tap:100,highlight:140,usable:382+i,data:1600+i,
+    offset:i===0?-4:null,defects:[]}));
+  const batch={source:'synthetic',device:'android',network:'weak',mode:'warm',action:'normal',attempts:20,samples};
+  assert.deepEqual(measure(batch),{source:'synthetic',device:'android',network:'weak',mode:'warm',n:20,
+    action:'normal',attempts:20,failed:0,highlightP95:40,usableP95:300,usableMax:301,over300:1,dataP95:1518,maxOffset:4,issues:[]});
+  assert.equal(measure({...batch,attempts:19,samples:samples.slice(1)}).issues.length,2);
+  samples[0].defects=['flash'];
+  samples[1].offset=-5;
+  assert.equal(measure(batch).issues.length,2);
+  samples[2].usable=null;
+  assert.throws(()=>measure(batch),/第 3 条/);
+});
+
+test('P-LAYOUT A03 分组留住长尾和失败，不把漏记或全超时当达标', () => {
+  const measure = require('./measure-workspace-stability.cjs');
+  const samples=Array.from({length:20},()=>({tap:100,highlight:110,usable:300,data:350,offset:null,defects:[]}));
+  const batch={source:'synthetic',device:'ios',network:'normal',mode:'warm',action:'burst',attempts:20,samples};
+  samples[19].usable=4900;
+  const tail=measure(batch);
+  assert.equal(tail.usableP95,200);
+  assert.equal(tail.usableMax,4800);
+  assert.equal(tail.over300,1);
+  assert.throws(()=>measure({...batch,samples:samples.slice(0,-1)}));
+  assert.throws(()=>measure({...batch,action:'mixed'}));
+  samples[1].defects=['flash'];
+  samples[2]={tap:100,failed:true,defects:['timeout']};
+  const failed=measure({...batch,action:'inflight'});
+  assert.equal(failed.attempts,20);
+  assert.equal(failed.failed,2);
+  assert.equal(failed.n,19);
+  assert.ok(failed.issues.length);
+  const timeout=measure({...batch,attempts:1,samples:[samples[2]]});
+  assert.equal(timeout.usableP95,null);
+  assert.equal(timeout.usableMax,null);
+  assert.ok(timeout.issues.length);
+});
+
+test('P-LAYOUT 同一身份材料刷新临时失败保留上版，403 必须清空', async () => {
+  const h=await setup();
+  await h.open('/pages/build/projects/index?destination=materials');
+  const page=current(), snapshot=structuredClone(page.data.materialRows);
+  let status=503;
+  wx.request=o=>setImmediate(()=>o.success({statusCode:status,data:{code:status,msg:'合成异常'}}));
+  await page.loadMaterials();
+  assert.deepEqual(page.data.materialRows,snapshot);
+  assert.match(page.data.materialError,/上次/);
+  status=403;
+  await page.retryMaterials();
+  assert.deepEqual(page.data.materialRows,[]);
+  assert.equal(page.data.materialPage,0);
+});
+
+test('P-LAYOUT 返回筛选保留已读第 2 页锚点，其他筛选不额外翻页', async t=>{
+  const h=await setup();
+  const projects=Array.from({length:54},(_,i)=>({...rows[0],id:String(i+1)}));
+  h.projects(projects);
+  await h.open('/pages/build/projects/index');
+  const page=current();
+  page.toggleProjects();
+  await page.loadNextProjects();
+  assert.equal(page.data.visibleCards.length,54);
+  let top=2600;
+  t.mock.timers.enable({apis:['setTimeout']});
+  wx.pageScrollTo=o=>{top=o.scrollTop;};
+  wx.createSelectorQuery=()=>({
+    selectViewport:()=>({scrollOffset(){}}),
+    selectAll:()=>({boundingClientRect(){}}),
+    exec:done=>done([{scrollTop:top},page.data.visibleCards.map((r,i)=>({
+      dataset:{id:r.id},top:50+i*50-top,bottom:100+i*50-top
+    }))])
+  });
+  page.onPageScroll({scrollTop:top});
+  t.mock.timers.tick(200);
+  await page.filter({currentTarget:{dataset:{value:'在建'}}});
+  assert.equal(top,0);
+  h.projects([projects[53],...projects.slice(0,53)]);
+  await page.filter({currentTarget:{dataset:{value:'全部'}}});
+  assert.deepEqual(h.projectRequests.map(r=>r.page),[1,2,1,1,2]);
+  assert.equal(top,2650);
+});
+
+test('P-LAYOUT 连续滚动只读一次布局，迟到测量只能补同次可见期的原位置', async t => {
+  const h=await setup();
+  await h.open('/pages/build/projects/index');
+  const page=current(), pending=[], moves=[];
+  t.mock.timers.enable({apis:['setTimeout']});
+  page.toggleProjects();
+  let top=590;
+  wx.pageScrollTo=o=>{top=o.scrollTop;moves.push(top);};
+  wx.createSelectorQuery=()=>({
+    selectViewport:()=>({scrollOffset(){}}),
+    selectAll:()=>({boundingClientRect(){}}),
+    exec:done=>{
+      const geometry=[{scrollTop:top},page.data.visibleCards.map((row,i)=>({
+        dataset:{id:row.id},top:440+i*150-top,bottom:580+i*150-top
+      }))];
+      pending.push(()=>done(geometry));
+    }
+  });
+  for(;top<=610;top++)page.onPageScroll({scrollTop:top});
+  const key=page.workspaceKey();
+  page.switchWorkspaceTab({key:'materials'});
+  assert.equal(pending.length,1,'不依赖 90ms 到期或逐帧查询');
+  const switched=moves.length;
+  pending.shift()();
+  assert.equal(moves.length,switched);
+  assert.equal(page.__workspaceScroll[key].id,rows[1].id);
+  assert.equal(page.__workspaceScroll[key].offset,-20);
+  page.switchWorkspaceTab({key:'projects'});
+  pending.shift()();
+  assert.equal(top,610);
+  page.onPageScroll({scrollTop:612});
+  assert.equal(pending.length,1);
+  page.onHide();
+  page.onShow();
+  pending.shift()();
+  assert.equal(page.__workspaceScroll[key].id,undefined,'整页失焦后旧测量不得再回写');
+  page.onUnload();
+});
+
+// One synthetic row = 100px. These numbers validate cross-page targeting,
+// not actual device dimensions or frame times.
+async function materialViewport(clamp=value=>value) {
+  const h=await setup(), list=Array.from({length:75},(_,i)=>supply(rows[0],i+1));
+  h.materials(list);
+  await h.open('/pages/build/projects/index?destination=materials');
+  const page=current(), moves=[];
+  await page.moreMaterials();
+  let top=0;
+  wx.pageScrollTo=o=>{top=clamp(o.scrollTop,page.data.materialRows.length);moves.push(top);};
+  wx.createSelectorQuery=()=>({
+    selectViewport:()=>({scrollOffset(){}}),
+    selectAll:()=>({boundingClientRect(){}}),
+    exec:done=>done([{scrollTop:top},page.data.materialRows.map((row,i)=>({
+      dataset:{id:row.supplyId},top:150+i*100-top,bottom:245+i*100-top
+    }))])
+  });
+  const scroll=value=>{top=value;page.onPageScroll({scrollTop:top});};
+  return {h,list,page,moves,scroll,top:()=>top};
+}
+
+test('P-LAYOUT A11 材料筛选恢复第二页，第三页换版插入、移除锚点只回读已读深度',async()=>{
+  const {h,list,page,scroll,top}=await materialViewport();
+  const key=page.workspaceKey();
+  scroll(2560);
+  assert.equal(page.__workspaceScroll[key].id,'2025');
+  const state=value=>{
+    page.interruptWorkspaceScroll();
+    return page.selectMaterialState({currentTarget:{dataset:{state:value}}});
+  };
+  await state('confirm');
+  assert.equal(top(),0);
+  await state('pending');
+  assert.equal(page.data.materialPage,2);
+  assert.deepEqual(h.materialRequests.map(r=>r.page),[1,2,1,1,2]);
+  assert.equal(top(),2560);
+  await page.moreMaterials();
+  scroll(4660);
+  assert.equal(page.__workspaceScroll[key].id,'2046');
+  const updated=[supply(rows[1],101),...list];
+  h.materials(updated);
+  page.onHide();page.onShow();await flush();
+  assert.equal(page.data.materialPage,3);
+  assert.equal(top(),4760);
+  assert.ok(page.data.materialRows.some(r=>r.supplyId==='2046'));
+  scroll(top());
+  h.materials(updated.filter(r=>r.supplyId!=='2046'));
+  page.onHide();page.onShow();await flush();
+  assert.equal(top(),0);
+  assert.notEqual(page.__workspaceScroll[key]?.id,'2046');
+  assert.deepEqual(h.materialRequests.slice(5).map(r=>r.page),[3,1,2,3,1,2,3]);
+  assert.equal(page.data.materialMore,true,'不能为了找旧锚点自动拉取第 4 页');
+  page.onUnload();
+});
+
+test('P-LAYOUT A11 材料跨页刷新期间触摸优先，拒权清除原位置',async()=>{
+  const {h,list,page,moves,scroll}=await materialViewport();
+  scroll(2560);
+  const key=page.workspaceKey(),request=wx.request,held=[];
+  h.materials([supply(rows[1],101),...list]);
+  wx.request=o=>o.url.endsWith('/materials/page')&&o.data.page===2?held.push(o):request(o);
+  page.onHide();page.onShow();await flush();
+  assert.equal(held.length,1);
+  page.interruptWorkspaceScroll();
+  const before=moves.length;
+  request(held.shift());await flush();
+  assert.equal(page.data.materialRows[0].supplyId,'2101');
+  assert.equal(moves.length,before);
+  wx.request=o=>o.url.endsWith('/materials/page')
+    ? setImmediate(()=>o.success({statusCode:403,data:{code:403,msg:'不可读'}})) : request(o);
+  await page.loadMaterials();
+  assert.equal(page.data.materialRows.length,0);
+  assert.equal(page.__workspaceScroll[key],undefined);
+  page.onUnload();
+});
+
+test('P-LAYOUT A11 项目数据重新排序期间手动触摸优先',async()=>{
+  const h=await setup();
+  await h.open('/pages/build/projects/index');
+  const page=current(),moves=[];
+  page.toggleProjects();
+  wx.pageScrollTo=o=>moves.push(o.scrollTop);
+  wx.createSelectorQuery=()=>({
+    selectViewport:()=>({scrollOffset(){}}),
+    selectAll:()=>({boundingClientRect(){}}),
+    exec:done=>done([{scrollTop:610},page.data.visibleCards.map((row,i)=>({
+      dataset:{id:row.id},top:440+i*150-610,bottom:580+i*150-610
+    }))])
+  });
+  page.onPageScroll({scrollTop:610});
+  h.projects([rows[0],rows[2],rows[1]]);
+  const refresh=page.refreshOnline(false,true);
+  page.interruptWorkspaceScroll();
+  await refresh;
+  assert.equal(page.data.visibleCards[2].id,rows[1].id);
+  assert.deepEqual(moves,[]);
+  page.onUnload();
+});
+
+test('P-LAYOUT A11 锚点恰在页尾仍恢复已读后页，不能被视口高度截断',async()=>{
+  const v=await materialViewport((target,count)=>Math.min(target,Math.max(0,150+100*count+160-650)));
+  const {h,page}=v;
+  v.scroll(2060);
+  assert.equal(page.__workspaceScroll[page.workspaceKey()].id,'2020');
+  await page.selectMaterialState({currentTarget:{dataset:{state:'confirm'}}});
+  await page.selectMaterialState({currentTarget:{dataset:{state:'pending'}}});
+  assert.deepEqual(h.materialRequests.map(r=>r.page),[1,2,1,1,2]);
+  assert.equal(v.top(),2060);
+  page.onUnload();
+
+  const projects=await setup();
+  projects.projects(Array.from({length:75},(_,i)=>({...rows[0],id:String(i+1)})));
+  await projects.open('/pages/build/projects/index');
+  const list=current();
+  list.toggleProjects();
+  await list.loadNextProjects();
+  let top=5060;
+  wx.pageScrollTo=o=>{top=Math.min(o.scrollTop,Math.max(0,150+100*list.data.visibleCards.length+160-650));};
+  wx.createSelectorQuery=()=>({
+    selectViewport:()=>({scrollOffset(){}}),
+    selectAll:()=>({boundingClientRect(){}}),
+    exec:done=>done([{scrollTop:top},list.data.visibleCards.map((row,i)=>({
+      dataset:{id:row.id},top:150+i*100-top,bottom:245+i*100-top
+    }))])
+  });
+  list.onPageScroll({scrollTop:top});
+  assert.equal(list.__workspaceScroll[list.workspaceKey()].id,'50');
+  await list.filter({currentTarget:{dataset:{value:'在建'}}});
+  await list.filter({currentTarget:{dataset:{value:'全部'}}});
+  assert.deepEqual(projects.projectRequests.map(r=>r.page),[1,2,1,1,2]);
+  assert.equal(top,5060);
+  list.onUnload();
+});

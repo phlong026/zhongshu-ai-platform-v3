@@ -35,11 +35,15 @@
 }
 
 .customer-stage-overview {
+  height: 248rpx;
+  box-sizing: border-box;
   margin-top: 16rpx;
   padding: 20rpx;
 }
 
 .customer-stage-heading {
+  line-height: 42rpx;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -53,7 +57,10 @@
   font-weight: 600;
 }
 
-.customer-stage-heading > text:last-child {
+.customer-stage-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--sales-muted);
   font-size: 22rpx;
 }
@@ -88,11 +95,20 @@
   display: none;
 }
 
+.customer-stage-placeholder {
+  color: var(--sales-muted);
+  font-size: var(--zs-font-caption);
+}
+
+.customer-stage-window {
+  height: 114rpx;
+  margin-top: 10rpx;
+}
+
 .customer-stage-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 2rpx 14rpx;
-  margin-top: 10rpx;
 }
 
 .customer-stage-legend button {
@@ -130,6 +146,7 @@
 .sales-page .customer-tabs.customer-work-filters.customer-work-filters {
   display: flex;
   gap: 8rpx;
+  min-height: 70rpx;
   margin: 10rpx 0 0;
   overflow: visible;
   border-bottom: 1rpx solid var(--sales-line);
@@ -178,7 +195,7 @@
 }
 
 .customer-sync-state {
-  min-height: 40rpx;
+  height: 40rpx;
   display: flex;
   align-items: center;
   justify-content: flex-end;

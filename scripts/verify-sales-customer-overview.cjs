@@ -104,3 +104,30 @@ test('客户列表阶段图可点击筛选，同时保留登记、详情、跟�
   }
   assert.match(view, /\{\{item\.engineeringHint\}\}/, '历史委托提示仍应可见');
 });
+
+test('P-LAYOUT 客户阶段、筛选与同步提示在首屏、空态、更新和重试均保持原位', () => {
+  const { render } = require('./role-page-runtime.cjs');
+  const flat = nodes=>nodes.flatMap(n=>[n,...flat(n.children)]);
+  const data = require('../miniprogram/utils/sales-customers-page')().data;
+  const view=path.join(root,'miniprogram/templates/sales-customers.wxml');
+  for (const status of ['loading','ready','refresh','retry','degraded']) {
+    const stageOverview = CRM.stageDistribution(['refresh','retry'].includes(status)?[{stageName:'开工大吉'}]:[],1);
+    const nodes=flat(render(view,{...data,platformMode:true,platformStatus:['refresh','retry'].includes(status)?'ready':status,
+      platformError:status==='retry'?'重试':'',platformRefreshing:status==='refresh',stageOverview}));
+    for(const cls of ['customer-stage-overview','customer-work-filters','customer-sync-state']){
+      assert.equal(nodes.filter(n=>n.attrs?.class?.split(' ').includes(cls)).length,1,status+' '+cls);
+    }
+    assert.equal(nodes.filter(n=>n.attrs?.class?.includes('customer-stage-segment')).length,stageOverview.segments.length);
+  }
+  const css=fs.readFileSync(path.join(root,'miniprogram/styles/sales-customers.wxss'),'utf8');
+  for(const name of ['customer-stage-overview','customer-sync-state']){
+    assert.match(css,new RegExp('\\.'+name+'\\s*\\{[^}]*\\bheight:\\s*\\d+rpx'));
+  }
+});
+
+test('P-LAYOUT 客户阶段图返回前已有固定的四个筛选入口，不显示其他岗位数据',async () => {
+  const page=require('../miniprogram/utils/sales-customers-page')();
+  assert.deepEqual(page.data.tabs.map(item=>item.key),['all','due','appointments','visited']);
+  assert.ok(page.data.tabs.every(item=>!item.dot));
+  assert.deepEqual(page.data.visibleCustomers,[]);
+});
