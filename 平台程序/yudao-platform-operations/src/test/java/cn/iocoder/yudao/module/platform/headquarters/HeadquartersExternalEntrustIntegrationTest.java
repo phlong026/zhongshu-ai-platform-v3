@@ -28,6 +28,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.TestPropertySource;
@@ -184,10 +185,13 @@ class HeadquartersExternalEntrustIntegrationTest extends PlatformPgIntegrationTe
         result(commission,tenant,companyA,customerA,1,1,one);
         jdbc.update("UPDATE fr_commission SET external_request_version=2,external_result_version=1 WHERE id=?",commission);
         actor(admin,tenant);
-        var response=controller.content(customerA,"requests",1,one);
-        assertThat(response.getBody()).isEqualTo(PDF);assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
-        assertThat(response.getHeaders().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");assertThat(response.getHeaders().getLocation()).isNull();
-        assertThat(controller.content(customerA,"results",1,one).getBody()).isEqualTo(PDF);
+        var response=new MockHttpServletResponse();
+        controller.content(customerA,"requests",1,one,response);
+        assertThat(response.getContentAsByteArray()).isEqualTo(PDF);assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+        assertThat(response.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");assertThat(response.getHeader("Location")).isNull();
+        var result=new MockHttpServletResponse();
+        controller.content(customerA,"results",1,one,result);
+        assertThat(result.getContentAsByteArray()).isEqualTo(PDF);
         assertThat(posts.require()).isEqualTo(admin);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_asset_download_ticket WHERE tenant_id=?",Long.class,tenant)).isZero();
         var capture=ArgumentCaptor.forClass(OperateLogCreateReqDTO.class);verify(audit,times(2)).createOperateLog(capture.capture());
@@ -205,25 +209,28 @@ class HeadquartersExternalEntrustIntegrationTest extends PlatformPgIntegrationTe
         request(commission,tenant,companyA,customerA,2,wrongType);request(commission,tenant,companyA,customerA,3,pending.assetId());
         actor(admin,tenant);
         for(var item:List.of(new long[]{1,wrongCompany},new long[]{2,wrongType},new long[]{3,pending.assetId()}))
-            code(1099000002,()->controller.content(customerA,"requests",(int)item[0],item[1]));
+            code(1099000002,()->controller.content(customerA,"requests",(int)item[0],item[1],new MockHttpServletResponse()));
         verifyNoInteractions(audit);
     }
 
     @Test void revocationAndCompanyTenantChangesDuringStorageReadCannotReleaseBytes() throws Exception {
         long file=upload(salesA,"BUSINESS_DOCUMENT"),commission=commission(companyA,customerA);request(commission,tenant,companyA,customerA,1,file);actor(admin,tenant);
         storage.beforeRead=()->jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now() WHERE id=?",admin.postId());
-        code(403,()->controller.content(customerA,"requests",1,file));verifyNoInteractions(audit);
+        code(403,()->controller.content(customerA,"requests",1,file,new MockHttpServletResponse()));verifyNoInteractions(audit);
         jdbc.update("UPDATE pf_staff_post SET status='ACTIVE',revoked_at=NULL WHERE id=?",admin.postId());
         storage.beforeRead=()->jdbc.update("UPDATE system_dept SET tenant_id=? WHERE id=?",foreignTenant,companyA);
-        code(404,()->controller.content(customerA,"requests",1,file));verifyNoInteractions(audit);
+        code(404,()->controller.content(customerA,"requests",1,file,new MockHttpServletResponse()));verifyNoInteractions(audit);
     }
 
     @Test void failedAuditOrRevocationDuringAuditCannotReleasePreviouslyLoadedBytes() throws Exception {
         long file=upload(salesA,"BUSINESS_DOCUMENT"),commission=commission(companyA,customerA);request(commission,tenant,companyA,customerA,1,file);actor(admin,tenant);
+        var response=new MockHttpServletResponse();
         doThrow(new IllegalStateException("audit unavailable")).when(audit).createOperateLog(any());
-        assertThatThrownBy(()->controller.content(customerA,"requests",1,file)).hasMessageContaining("audit unavailable");
+        assertThatThrownBy(()->controller.content(customerA,"requests",1,file,response)).hasMessageContaining("audit unavailable");
+        assertThat(response.getContentAsByteArray()).isEmpty();
         reset(audit);doAnswer(call->{jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now() WHERE id=?",admin.postId());return null;}).when(audit).createOperateLog(any());
-        code(403,()->controller.content(customerA,"requests",1,file));
+        code(403,()->controller.content(customerA,"requests",1,file,response));
+        assertThat(response.getContentAsByteArray()).isEmpty();
     }
 
     @Test void headquartersProjectNumericReferencesNeedTheAcceptedExternalPacketAndRejectUnrelatedAssets() throws Exception {

@@ -24,7 +24,7 @@ services:
     pids_limit: 256
     tmpfs: ["/tmp:size=128m,mode=1777"]
     environment:
-      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=/tmp -Dplatform.asset.spool-dir=/var/lib/platform/asset-spool -Dplatform.asset.spool-max-bytes=402653184
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=/tmp -Dplatform.asset.spool-dir=/var/lib/platform/asset-spool -Dplatform.asset.spool-max-bytes=805306368
       PF_DESIGN_PUBLIC_CASES_ORIGIN: ${PF_DESIGN_PUBLIC_CASES_ORIGIN:-}
     command:
       - --spring.profiles.active=pg,prod

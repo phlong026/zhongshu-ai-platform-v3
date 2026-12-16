@@ -1218,13 +1218,23 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 beforeHandover.path("actionableCount"));
         assertThat(beforeHandover.path("items")).isEmpty();
 
+        var financeTodos = new cn.iocoder.yudao.module.franchise.finance.todo.WorkbenchTodoProvider(financeBooks, jdbc);
+        String firstKey = "fr-fin-workbench:receivable:" + first;
+        assertThat(as(finance, () -> financeTodos.list(finance))).noneMatch(row -> row.key().equals(firstKey));
         var preview = as(sales, () -> direct.get(sales, customer));
         var sent = as(sales, () -> direct.submit(sales, customer, new DirectCustomerHandoverModel.Submit(
                 preview.revision(), preview.businessMaterials().versionToken(), Long.toString(engineer.userId()), ""), key()));
+        assertThat(as(finance, () -> financeTodos.list(finance))).filteredOn(row -> row.key().equals(firstKey))
+                .singleElement().satisfies(row -> {
+                    assertThat(row.amountCents()).isEqualTo(40_000L);
+                    assertThat(row.appPath()).endsWith("homeStage=" + first);
+                });
         var received = as(engineer, () -> direct.decide(engineer, customer,
                 new DirectCustomerHandoverModel.Decision(sent.revision(), 1, true, "接收合成工程"), key(), true));
         long project = Long.parseLong(received.projectId());
         assertThat(httpData(http, sales, "/platform/todos").path("items")).isEmpty();
+        assertThat(as(finance, () -> financeTodos.list(finance))).filteredOn(row -> row.key().equals(firstKey))
+                .singleElement().satisfies(row -> assertThat(row.appPath()).endsWith("&projectId=" + project));
         prepare(project, engineer, updated.getPaymentPlanVersion());
         assertThat(jdbc.queryForObject("""
                 SELECT start_date FROM fr_eng_plan_node WHERE company_id=? AND project_id=? AND milestone='START'
@@ -1235,6 +1245,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         var collected = as(finance, () -> contracts.collect(finance, first,
                 new SaleContractService.CollectCommand(40_000, "cash", null, today(), null, "合成账户"), key()));
         long receipt = ((Number) collected.get("receiptId")).longValue();
+        assertThat(as(finance, () -> financeTodos.list(finance))).noneMatch(row -> row.key().equals(firstKey));
         long startProof = upload(engineer, "ENG_SITE_PHOTO");
         as(engineer, () -> plans.start(engineer, project,
                 new EngPlanService.NodeRecordCommand(today(), "正式开工合成验收", startProof, true), key()));
@@ -1243,6 +1254,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         as(finance, () -> financeRefunds.register(finance, key(),
                 new FinRefundService.RegisterCommand(receipt, 2_500, "开工日补收核验", today(), null, null, null)));
         assertPayment(http, first, 2_500);
+        assertThat(as(finance, () -> financeTodos.list(finance))).filteredOn(row -> row.key().equals(firstKey))
+                .singleElement().satisfies(row -> assertThat(row.amountCents()).isEqualTo(2_500L));
         System.out.println("Actual start today with verified refund: explicit BEFORE_START remainder=2500");
     }
 

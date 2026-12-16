@@ -42,7 +42,7 @@ def plain_full_model():
     services["api"]["environment"] = {"PF_DESIGN_ORIGIN": "https://design-provider:48443",
                                       "PF_DESIGN_PUBLIC_CASES_ORIGIN": "https://public-a.example.test",
                                       "JAVA_TOOL_OPTIONS": "-Dplatform.asset.spool-dir=/var/lib/platform/asset-spool "
-                                                           "-Dplatform.asset.spool-max-bytes=402653184"}
+                                                           "-Dplatform.asset.spool-max-bytes=805306368"}
     services["api"]["volumes"] = [{"type": "volume", "source": "asset-spool",
                                    "target": "/var/lib/platform/asset-spool"}]
     services["ai-runtime"].update({"environment": {"ZS_AI_CORE_URL": "https://design-provider:48443"},
@@ -81,7 +81,7 @@ class CapabilityDeploymentTest(unittest.TestCase):
             lambda s: s["environment"].update(JAVA_TOOL_OPTIONS=s["environment"]["JAVA_TOOL_OPTIONS"]
                                              + " -Dplatform.asset.spool-dir=/tmp"),
             lambda s: s["environment"].update(JAVA_TOOL_OPTIONS=s["environment"]["JAVA_TOOL_OPTIONS"]
-                                             .replace("402653184", "1")),
+                                             .replace("805306368", "1")),
             lambda s: s.update(volumes=[]),
             lambda s: s["volumes"][0].update(read_only=True),
             lambda s: s["volumes"][0].update(source="shared-assets"),

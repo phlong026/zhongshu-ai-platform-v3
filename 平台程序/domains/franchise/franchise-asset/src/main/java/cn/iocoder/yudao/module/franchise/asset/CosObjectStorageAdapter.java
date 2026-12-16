@@ -61,7 +61,7 @@ public class CosObjectStorageAdapter implements ObjectStoragePort {
             @Value("${zhongshu.franchise.asset.storage.cos.secret-id:}") String secretId,
             @Value("${zhongshu.franchise.asset.storage.cos.secret-key:}") String secretKey,
             @Value("${zhongshu.franchise.asset.storage.cos.path-style-access:false}") boolean pathStyleAccess,
-            @Value("${zhongshu.franchise.asset.storage.cos.api-call-timeout-ms:20000}") long apiCallTimeoutMs) {
+            @Value("${zhongshu.franchise.asset.storage.cos.api-call-timeout-ms:120000}") long apiCallTimeoutMs) {
         this(buildS3(endpoint, region, secretId, secretKey, pathStyleAccess, apiCallTimeoutMs),
                 buildPresigner(endpoint, region, secretId, secretKey, pathStyleAccess),
                 bucket, apiCallTimeoutMs);
@@ -157,11 +157,7 @@ public class CosObjectStorageAdapter implements ObjectStoragePort {
         }
     }
 
-    /**
-     * 覆写对象（EXIF 消毒后回写、管理端案例上传）：服务端直接 PUT 字节。Content-Type 按 objectKey 扩展名推断
-     * （AssetService 生成的 key 必带正确扩展名 .jpg/.png/.pdf），令消毒回写后对象仍带正确 MIME——否则 SDK 默认
-     * {@code application/octet-stream} 会覆盖客户端直传时设置的形象 MIME，导致后续预签名 GET 内联展示异常。
-     */
+    /** 服务端按已校验的对象键设置 Content-Type，避免 SDK 默认值覆盖原件的实际类型。 */
     @Override
     public void putObject(String objectKey, java.nio.file.Path content) {
         requireKey(objectKey);
@@ -300,9 +296,8 @@ public class CosObjectStorageAdapter implements ObjectStoragePort {
         return Duration.ofSeconds(ttlSeconds);
     }
 
-    /** 按 objectKey 扩展名推断 Content-Type（AssetService 生成 key 必带 .jpg/.png/.pdf 扩展名）。 */
     private static String contentTypeFromKey(String objectKey) {
-        String lower = objectKey.toLowerCase();
+        String lower = objectKey.toLowerCase(java.util.Locale.ROOT);
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
             return "image/jpeg";
         }
@@ -311,6 +306,9 @@ public class CosObjectStorageAdapter implements ObjectStoragePort {
         }
         if (lower.endsWith(".pdf")) {
             return "application/pdf";
+        }
+        for (var document : BusinessDocumentFormat.values()) {
+            if (lower.endsWith(document.extension)) return document.mime;
         }
         return "application/octet-stream";
     }

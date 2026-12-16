@@ -271,7 +271,41 @@ public class CustomerWorkflowReadService {
                 1, summary.status(), workflow == null ? 0 : workflow.revision(), summary.completedCount(), 8, summary.progressPercent(),
                 summary.currentStepCode(), summary.nextStepCode(), projection.steps().stream().anyMatch(step -> step.canWrite() || step.canReopen()),
                 projection.steps(), more ? events.subList(0, 20) : events, more,
-                summary.nextFollowOn(), summary.statusReasonCode(), summary.statusReason(), summary.reconsulted(), projection.writable());
+                summary.nextFollowOn(), summary.statusReasonCode(), summary.statusReason(), summary.reconsulted(), projection.writable(),
+                registrationAddress(customer, projection));
+    }
+
+    /** 仅给可办理且缺少实测地址的表单提供默认值。重登不会覆盖客户主档和测量原件。 */
+    private String registrationAddress(CustomerDO customer, Projection projection) {
+        StepView measurement = projection.steps().get(Step.MEASUREMENT.ordinal());
+        if (!measurement.canWrite() || !Objects.toString(measurement.fields().get("address"), "").isBlank()) return null;
+        WorkflowRow workflow = projection.workflow();
+        if (workflow != null) {
+            // 仅比较已关联的重登和实际改址。旧版 customer-update 无法区分改址，保守沿用当时的主档优先级。
+            var linked = jdbc.queryForList("""
+                    SELECT address FROM (
+                        SELECT l.create_time, l.id,
+                               trim(concat_ws(' ',l.province,l.city,l.district,l.town,l.village,l.address_detail)) AS address
+                        FROM fr_customer_workflow_event e
+                        JOIN fr_lead l ON l.company_id=e.company_id AND l.id=CASE
+                            WHEN pg_input_is_valid(e.fields->>'leadId','bigint') THEN (e.fields->>'leadId')::bigint END
+                        WHERE e.tenant_id=? AND e.company_id=? AND e.workflow_id=? AND e.action='CONSULT'
+                          AND l.customer_id=? AND l.status='CONVERTED' AND l.conversion IN ('EXISTING','LINKED')
+                    ) registrations
+                    WHERE address<>'' AND create_time > COALESCE((
+                        SELECT occurred_at FROM pf_command_event
+                        WHERE domain='franchise' AND aggregate_type='customer' AND aggregate_id=? AND org_id=?
+                          AND command='customer-update' ORDER BY revision DESC LIMIT 1
+                    ), '-infinity'::timestamptz)
+                    ORDER BY create_time DESC, id DESC LIMIT 1
+                    """, String.class, workflow.tenantId(), customer.getCompanyId(), workflow.id(),
+                    customer.getId(), customer.getId(), customer.getCompanyId());
+            if (!linked.isEmpty()) return linked.get(0);
+        }
+        String address = java.util.stream.Stream.of(customer.getProvince(), customer.getCity(), customer.getDistrict(),
+                        customer.getTown(), customer.getVillage(), customer.getAddressDetail())
+                .filter(value -> value != null && !value.isBlank()).map(String::trim).collect(Collectors.joining(" "));
+        return address.isEmpty() ? null : address;
     }
 
     private List<RecordView> records(WorkflowRow workflow, int limit, long offset) {

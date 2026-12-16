@@ -479,11 +479,18 @@ public class CustomerService {
     public Detail update(PostSnapshot post, long customerId, UpdateCommand command, long revision, String idempotencyKey) {
         CustomerDO customer = requireWritable(post, customerId);
         UpdateCommand input = normalize(command);
-        boolean replaceAddress = command.district()!=null || command.town()!=null || command.village()!=null
-                || command.regionCode()!=null || command.addressDetail()!=null
-                || !java.util.Objects.equals(input.province(),customer.getProvince())
-                || !java.util.Objects.equals(input.city(),customer.getCity());
         if (commands.replayed(post, idempotencyKey, input).isEmpty()) {
+            boolean provinceOrCityChanged = !Objects.equals(input.province(), customer.getProvince())
+                    || !Objects.equals(input.city(), customer.getCity());
+            boolean replaceAddress = provinceOrCityChanged || command.district() != null || command.town() != null
+                    || command.village() != null || command.regionCode() != null || command.addressDetail() != null;
+            // 旧客户端省略下级地址时保留原值。全量回传相同地址也不能覆盖更近的重登地址。
+            boolean addressChanged = provinceOrCityChanged || replaceAddress && (
+                    !Objects.equals(input.district(), customer.getDistrict())
+                    || !Objects.equals(input.town(), customer.getTown())
+                    || !Objects.equals(input.village(), customer.getVillage())
+                    || !Objects.equals(input.regionCode(), customer.getRegionCode())
+                    || !Objects.equals(input.addressDetail(), customer.getAddressDetail()));
             Revisions.requireUpdated(customerMapper.updateByRevision(customerId, revision, u -> u
                     .set(CustomerDO::getName, input.name())
                     .set(CustomerDO::getWechat, input.wechat())
@@ -495,7 +502,8 @@ public class CustomerService {
                     .set(replaceAddress, CustomerDO::getRegionCode, input.regionCode())
                     .set(replaceAddress, CustomerDO::getAddressDetail, input.addressDetail())
                     .set(CustomerDO::getSummary, input.summary())));
-            commands.record(post, AGGREGATE, customerId, revision + 1, "customer-update", input, idempotencyKey);
+            commands.record(post, AGGREGATE, customerId, revision + 1,
+                    addressChanged ? "customer-update" : "customer-profile-update", input, idempotencyKey);
         }
         return get(post, customerId);
     }

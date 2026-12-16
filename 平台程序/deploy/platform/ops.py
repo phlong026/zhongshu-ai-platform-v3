@@ -53,7 +53,7 @@ def validate_asset_spool(service):
     """Validate the effective JVM options, including after capability overlays."""
     options = shlex.split(service.get("environment", {}).get("JAVA_TOOL_OPTIONS", ""))
     for key, expected in (("platform.asset.spool-dir", "/var/lib/platform/asset-spool"),
-                          ("platform.asset.spool-max-bytes", "402653184")):
+                          ("platform.asset.spool-max-bytes", "805306368")):
         prefix = f"-D{key}="
         values = [option[len(prefix):] for option in options if option.startswith(prefix)]
         demand(values == [expected], f"API requires one fixed JVM setting for {key}")

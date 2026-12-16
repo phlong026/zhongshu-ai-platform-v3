@@ -76,7 +76,8 @@ public final class CustomerWorkflowModel {
                        int totalSteps, BigDecimal progressPercent, String currentStepCode,
                        String nextStepCode, boolean canWrite, List<StepView> steps,
                        List<RecordView> events, boolean hasMoreEvents, LocalDate nextFollowOn,
-                       String statusReasonCode, String statusReason, boolean reconsulted, boolean canChangeStatus) {
+                       String statusReasonCode, String statusReason, boolean reconsulted, boolean canChangeStatus,
+                       String registrationAddress) {
         @com.fasterxml.jackson.annotation.JsonProperty("supportsAutomaticDocumentVersions")
         public boolean supportsAutomaticDocumentVersions() { return true; }
 

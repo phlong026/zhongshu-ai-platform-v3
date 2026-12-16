@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.finance.todo;
 
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
 import cn.iocoder.yudao.module.franchise.org.FranchiseRoles;
 import cn.iocoder.yudao.module.franchise.finance.FinPermissions;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
@@ -27,7 +29,37 @@ public class ContractReceivableTodoProvider implements TodoProvider {
     private static final Set<String> ROLES = Set.of(FranchiseRoles.FINANCE, FranchiseRoles.FINANCE_LEAD);
 
     private static final String DUE_RECEIVABLES = """
-            WITH eligible AS (
+            WITH first_receipts AS (
+                -- 业务移交即可核对首笔。先选当前计划的首期，再判断申报和实收，不能把提醒递补给后续期次。
+                SELECT first_stage.id, handover.submitted_at
+                FROM fr_sale_contract c
+                JOIN system_dept org ON org.id=c.company_id AND org.tenant_id=? AND org.status=0 AND org.deleted=0
+                LEFT JOIN fr_eng_project p ON p.company_id=c.company_id AND p.sale_contract_id=c.id
+                CROSS JOIN LATERAL (
+                    SELECT h.created_at AS submitted_at FROM fr_customer_engineering_handover h
+                    WHERE h.tenant_id=org.tenant_id AND h.company_id=c.company_id AND h.customer_id=c.customer_id
+                      AND h.frozen #>> '{paymentPlan,contractId}'=c.id::text
+                      AND (h.status='PENDING' OR (h.status='ACCEPTED' AND h.project_id=p.id AND p.customer_id=c.customer_id))
+                    UNION ALL
+                    SELECT h.create_time FROM fr_commission m JOIN fr_commission_handover h
+                      ON h.company_id=m.company_id AND h.commission_id=m.id AND h.version=m.handover_version
+                    WHERE m.company_id=c.company_id AND m.customer_id=c.customer_id
+                      AND (h.source_mode='LEGACY' OR h.payment_plan_snapshot->>'contractId'=c.id::text)
+                      AND ((m.status='HANDOVER_SUBMITTED' AND h.status='PENDING')
+                        OR (m.status='ACCEPTED' AND h.status='ACCEPTED' AND p.source_commission_id=m.id AND p.customer_id=c.customer_id))
+                    ORDER BY submitted_at DESC LIMIT 1
+                ) handover
+                CROSS JOIN LATERAL (
+                    SELECT stage.id FROM fr_sale_payment_stage stage
+                    WHERE stage.company_id=c.company_id AND stage.customer_id=c.customer_id AND stage.contract_id=c.id
+                      AND stage.plan_version=c.payment_plan_version AND NOT stage.deleted AND stage.amount_cents>0
+                    ORDER BY stage.sequence,stage.id LIMIT 1
+                ) first_stage
+                WHERE c.company_id=? AND c.status='SIGNED' AND NOT c.deleted
+                  AND (p.id IS NULL OR ((p.customer_id IS NULL OR p.customer_id=c.customer_id) AND p.status<>'ARCHIVED'
+                    AND NOT EXISTS (SELECT 1 FROM fr_eng_project other
+                      WHERE other.company_id=c.company_id AND other.sale_contract_id=c.id AND other.id<>p.id)))
+            ), eligible AS (
                 SELECT s.id, s.company_id, s.contract_id, s.customer_id, s.sequence, customer.name AS customer_name,
                        COALESCE(NULLIF(BTRIM(s.label), ''), '合同第' || s.sequence || '期', '合同款') AS stage_label,
                        s.trigger_type, s.trigger_node_index, s.plan_version, s.after_delivery,
@@ -89,13 +121,14 @@ public class ContractReceivableTodoProvider implements TodoProvider {
                     WHERE n.company_id = p.company_id AND n.project_id = p.id AND p.actual_start_at >= e.signed_date
                 ) finish ON e.after_delivery IS NOT TRUE AND e.trigger_type = 'ON_FINISH'
             )
-            SELECT d.id, d.stage_label, d.customer_name, d.trigger_type, d.after_delivery, d.plan_version, d.due_on,
+            SELECT d.id, d.stage_label, d.customer_name, d.trigger_type, d.after_delivery, d.plan_version, d.due_on, h.submitted_at,
                    d.amount_cents - COALESCE(net.collected, 0) AS remaining_cents
             FROM dated d
+            LEFT JOIN first_receipts h ON h.id=d.id
             LEFT JOIN (
             """ + UnifiedStageAccountPort.STAGE_NET + """
             ) net ON net.company_id = d.company_id AND net.stage_id = d.id
-            WHERE d.due_on <= ? AND d.amount_cents > COALESCE(net.collected, 0)
+            WHERE (d.due_on <= ? OR h.submitted_at IS NOT NULL) AND d.amount_cents > COALESCE(net.collected, 0)
             ORDER BY d.due_on, d.contract_id, d.sequence, d.id
             """;
 
@@ -142,6 +175,12 @@ public class ContractReceivableTodoProvider implements TodoProvider {
         return jdbc.query(DUE_RECEIVABLES, (rs, index) -> {
             long id = rs.getLong("id");
             LocalDate due = rs.getObject("due_on", LocalDate.class);
+            // 只发一条版本化的原单链接。合同已到期时优先展示原到期状态。
+            if (due == null || due.isAfter(today)) {
+                return new TodoItem(DOMAIN, KEY_PREFIX + id, rs.getString("customer_name") + " · 首笔收款待确认",
+                        "待确认收款", rs.getLong("remaining_cents"), true, null,
+                        originalPath(id, rs.getInt("plan_version")), rs.getObject("submitted_at", OffsetDateTime.class));
+            }
             String stage = rs.getString("stage_label");
             String title = "核对" + stage + (stage.endsWith("款") ? "" : "款") + " · " + rs.getString("customer_name");
             String status = rs.getBoolean("after_delivery") ? "交付后收款待核对" : switch (rs.getString("trigger_type")) {
@@ -152,6 +191,6 @@ public class ContractReceivableTodoProvider implements TodoProvider {
             };
             return new TodoItem(DOMAIN, KEY_PREFIX + id, title, status, rs.getLong("remaining_cents"),
                     true, null, originalPath(id, rs.getInt("plan_version")), due.atStartOfDay(BUSINESS_ZONE).toOffsetDateTime());
-        }, post.orgId(), today, today);
+        }, TenantContextHolder.getTenantId(), post.orgId(), post.orgId(), today, today);
     }
 }

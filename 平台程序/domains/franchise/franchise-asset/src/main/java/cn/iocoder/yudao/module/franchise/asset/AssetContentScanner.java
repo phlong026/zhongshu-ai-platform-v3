@@ -26,10 +26,12 @@ public class AssetContentScanner {
         try (var input = Files.newInputStream(original)) {
             prefix = input.readNBytes(68);
         }
-        String actual = sniffMime(prefix);
-        if (!mime.equals(actual)) return "MAGIC_NUMBER: 声明 " + mime + " 实际 " + actual;
         if (new String(prefix, java.nio.charset.StandardCharsets.US_ASCII)
                 .contains("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR")) return "MALWARE: EICAR 测试样本";
+        var document = BusinessDocumentFormat.forMime(mime);
+        if (document != null) return document.matches(original, prefix) ? null : "DOCUMENT_FORMAT: 文件内容与格式不符";
+        String actual = sniffMime(prefix);
+        if (!mime.equals(actual)) return "MAGIC_NUMBER: 声明 " + mime + " 实际 " + actual;
         if (!mime.startsWith("image/")) return null;
         try (var stream = ImageIO.createImageInputStream(original.toFile())) {
             var readers = ImageIO.getImageReaders(stream);

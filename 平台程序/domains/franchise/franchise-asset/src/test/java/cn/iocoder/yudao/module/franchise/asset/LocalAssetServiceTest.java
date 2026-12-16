@@ -44,6 +44,142 @@ class LocalAssetServiceTest {
     private long businessMaterialId;
     private boolean ownerMappingActive;
 
+    private void allowOwnedBusinessDocuments() {
+        service.setVisibilityPolicies(java.util.List.of(new AssetVisibilityPort() {
+            public boolean supports(String type) { return "BUSINESS_DOCUMENT".equals(type); }
+            public void requireReadable(long tenant, Actor actor, long id) { assertThat(actor).isEqualTo(ACTOR); }
+        }));
+    }
+
+    @Test
+    void documentPartsRejectGapsAndBadSizesAndPublishOnlyOnce() throws Exception {
+        current = new PostSnapshot(11, 22, 33, "store", "sales", null, false, Set.of());
+        allowOwnedBusinessDocuments();
+        int chunk = 4 << 20;
+        byte[] data = new byte[chunk + 17];
+        System.arraycopy("AC1032".getBytes(StandardCharsets.US_ASCII), 0, data, 0, 6);
+        data[16] = 1;
+        data[chunk] = 2;
+        storage.externalUploads = true;
+        var ticket = service.createUploadTicket(ACTOR, "BUSINESS_DOCUMENT", "image/vnd.dwg", data.length, sha(data));
+        long id = ticket.assetId();
+        assertThat(ticket.uploadUrl()).startsWith("/admin-api/franchise/assets/" + id + "/content?token=");
+        String token = tokenOf(ticket.uploadUrl());
+        assertThatThrownBy(() -> service.receiveUploadPart(ACTOR, id, token, chunk, new ByteArrayInputStream(data, chunk, 17)))
+                .hasMessageContaining("分块");
+        assertThatThrownBy(() -> service.receiveUploadPart(ACTOR, id, token, 0, new ByteArrayInputStream(data)))
+                .hasMessageContaining("分块");
+        assertThatThrownBy(() -> service.receiveUploadPart(ACTOR, id, "a".repeat(64), 0, new ByteArrayInputStream(data, 0, chunk)))
+                .isInstanceOf(RuntimeException.class);
+        for (int i = 0; i < 2; i++)
+            service.receiveUploadPart(ACTOR, id, token, 0, new ByteArrayInputStream(data, 0, chunk));
+        assertThatThrownBy(() -> service.completeUpload(ACTOR, id)).hasMessageContaining("尚未上传完成");
+        assertThatThrownBy(() -> service.receiveUploadPart(ACTOR, id, token, chunk, new ByteArrayInputStream(data, chunk, 16)))
+                .hasMessageContaining("分块");
+        assertThat(storage.values).isEmpty();
+        service.receiveUploadPart(ACTOR, id, token, chunk, new ByteArrayInputStream(data, chunk, 17));
+        assertThatThrownBy(() -> service.receiveUploadPart(ACTOR, id, token, chunk, new ByteArrayInputStream(data, chunk, 17)))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(storage.values.values()).hasSize(1);
+        assertThat(storage.values.values().iterator().next()).isEqualTo(data);
+        assertThat(service.completeUpload(ACTOR, id).uploadStatus()).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void partialUploadDoesNotPublishWrongDigestOrAllowOtherAssetTypes() throws Exception {
+        allowOwnedBusinessDocuments();
+        byte[] part = new byte[4 << 20];
+        var voucher = service.createUploadTicket(ACTOR, "FIN_VOUCHER", "application/pdf", part.length+1, "0".repeat(64));
+        assertThatThrownBy(() -> service.receiveUploadPart(ACTOR, voucher.assetId(), tokenOf(voucher.uploadUrl()), 0, new ByteArrayInputStream(part)))
+                .hasMessageContaining("分块");
+        current = new PostSnapshot(11, 22, 33, "store", "sales", null, false, Set.of());
+        var ticket = service.createUploadTicket(ACTOR, "BUSINESS_DOCUMENT", "application/pdf", part.length+1, "0".repeat(64));
+        String token = tokenOf(ticket.uploadUrl());
+        service.receiveUploadPart(ACTOR, ticket.assetId(), token, 0, new ByteArrayInputStream(part));
+        assertThatThrownBy(() -> service.receiveUploadPart(ACTOR, ticket.assetId(), token, part.length, new ByteArrayInputStream(new byte[1])))
+                .hasMessageContaining("摘要");
+        assertThat(storage.values).isEmpty();
+    }
+
+    @Test
+    void onlyBusinessDocumentsAcceptCadOfficeAndUpTo300MiB() {
+        current = new PostSnapshot(11, 22, 33, "store", "sales", null, false, Set.of());
+        var formats = Map.of("dwg", "image/vnd.dwg", "dxf", "image/vnd.dxf", "doc", "application/msword",
+                "xls", "application/vnd.ms-excel", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "pdf", "application/pdf", "jpg", "image/jpeg", "png", "image/png");
+        for (var format : formats.entrySet()) {
+            String mime = format.getValue();
+            var ticket = service.createUploadTicket(ACTOR, "BUSINESS_DOCUMENT", mime, 300L << 20, "0".repeat(64));
+            assertThat(jdbc.queryForObject("SELECT upload_key FROM fr_asset WHERE id=?", String.class, ticket.assetId()))
+                    .endsWith("." + format.getKey());
+            assertThatThrownBy(() -> service.createUploadTicket(ACTOR, "BUSINESS_DOCUMENT", mime, (300L << 20) + 1, "0".repeat(64)))
+                    .hasMessageContaining("大小");
+        }
+        assertThatThrownBy(() -> service.createUploadTicket(ACTOR, "BUSINESS_DOCUMENT", "application/zip", 100, "0".repeat(64)))
+                .hasMessageContaining("类型");
+        current = POST;
+        assertThatThrownBy(() -> service.createUploadTicket(ACTOR, "FIN_VOUCHER", "image/vnd.dwg", 100, "0".repeat(64)))
+                .hasMessageContaining("类型");
+        assertThatThrownBy(() -> service.createUploadTicket(ACTOR, "FIN_VOUCHER", "application/pdf", (20L << 20) + 1, "0".repeat(64)))
+                .hasMessageContaining("大小");
+    }
+
+    @Test
+    void cadIsAnOriginalDocumentNotARasterImage() throws Exception {
+        current = new PostSnapshot(11, 22, 33, "store", "sales", null, false, Set.of());
+        allowOwnedBusinessDocuments();
+        byte[] dxf = "  0\r\nSECTION\r\n  2\r\nENTITIES\r\n  0\r\nENDSEC\r\n  0\r\nEOF\r\n".getBytes(StandardCharsets.US_ASCII);
+        var ticket = service.createUploadTicket(ACTOR, "BUSINESS_DOCUMENT", "image/vnd.dxf", dxf.length, sha(dxf));
+        long id = ticket.assetId();
+        service.receiveUpload(ACTOR, id, tokenOf(ticket.uploadUrl()), new ByteArrayInputStream(dxf));
+        assertThat(service.completeUpload(ACTOR, id).uploadStatus()).isEqualTo("ACCEPTED");
+        String token = tokenOf(service.createDownloadUrl(ACTOR, id).downloadUrl());
+        var downloaded = service.readDownload(ACTOR, id, token);
+        assertThat(downloaded.mimeType()).isEqualTo("image/vnd.dxf");
+        assertThat(downloaded.bytes()).isEqualTo(dxf);
+
+        String anotherToken = tokenOf(service.createDownloadUrl(ACTOR, id).downloadUrl());
+        String key = jdbc.queryForObject("SELECT object_key FROM fr_asset WHERE id=?", String.class, id);
+        storage.putObject(key, new byte[dxf.length]);
+        assertThatThrownBy(() -> service.readDownload(ACTOR, id, anotherToken,
+                (metadata, input) -> fail("Corrupt content reached the response")))
+                .hasMessageContaining("资料与已校验内容不一致");
+    }
+
+    @Test
+    void maximumBusinessDocumentRoundTripsInBoundedChunks(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        configureStorage(new LocalObjectStorageAdapter(dir.resolve("objects").toString()));
+        current = new PostSnapshot(11, 22, 33, "store", "sales", null, false, Set.of());
+        allowOwnedBusinessDocuments();
+        int size = 300 << 20;
+        int chunk = DocumentUploadParts.PART_BYTES;
+        // Valid DXF comment groups pad the drawing to exactly 300 MiB without a file-sized allocation.
+        byte[] middle = "999\nabc\n".repeat(chunk / 8).getBytes(StandardCharsets.US_ASCII);
+        byte[] first = middle.clone(), last = middle.clone();
+        System.arraycopy("   0\nSECTION\n2\nENTITIES\n".getBytes(StandardCharsets.US_ASCII), 0, first, 0, 24);
+        System.arraycopy(" 0\nENDSEC\n0\nEOF\n".getBytes(StandardCharsets.US_ASCII), 0, last, chunk - 16, 16);
+        var digest = MessageDigest.getInstance("SHA-256");
+        digest.update(first);
+        for (int offset = chunk; offset < size - chunk; offset += chunk) digest.update(middle);
+        String sha = HexFormat.of().formatHex(digest.digest(last));
+        var ticket = service.createUploadTicket(ACTOR, "BUSINESS_DOCUMENT", "image/vnd.dxf", size, sha);
+        long id = ticket.assetId();
+        for (int offset = 0; offset < size; offset += chunk) {
+            byte[] part = offset == 0 ? first : (offset == size - chunk ? last : middle);
+            service.receiveUploadPart(ACTOR, id, tokenOf(ticket.uploadUrl()), offset, new ByteArrayInputStream(part));
+        }
+        assertThat(service.completeUpload(ACTOR, id).uploadStatus()).isEqualTo("ACCEPTED");
+        String token = tokenOf(service.createDownloadUrl(ACTOR, id).downloadUrl());
+        long count = service.readDownload(ACTOR, id, token, (metadata, input) -> {
+            assertThat(metadata.mimeType()).isEqualTo("image/vnd.dxf");
+            assertThat(metadata.sizeBytes()).isEqualTo(size);
+            return input.transferTo(new java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(), digest));
+        });
+        assertThat(count).isEqualTo(size);
+        assertThat(HexFormat.of().formatHex(digest.digest())).isEqualTo(sha);
+    }
+
     @Test
     void generatedCoverUsesOrdinaryImageValidationAndCurrentActorOwnership() throws Exception {
         current = new PostSnapshot(11, 22, 33, "store", "sales", null, false, Set.of());
@@ -614,9 +750,10 @@ class LocalAssetServiceTest {
         final Map<String, byte[]> values = new ConcurrentHashMap<>();
         boolean fail;
         boolean externalDownloads;
+        boolean externalUploads;
         Runnable onPut;
         Runnable onGet;
-        public String presignUploadUrl(String key, long ttl) { return "local://" + key; }
+        public String presignUploadUrl(String key, long ttl) { return (externalUploads ? "https://storage.invalid/" : "local://") + key; }
         public String presignDownloadUrl(String key, long ttl) { return (externalDownloads ? "https://storage.invalid/" : "local://") + key; }
         public boolean hasSize(String key, long size) {
             if (fail) throw new IllegalStateException("storage unavailable");
