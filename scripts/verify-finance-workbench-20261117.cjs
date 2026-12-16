@@ -393,7 +393,10 @@ test('离页失效的对账读取在回切时重启，健康请求和缓存继�
   const reads=[];
   state.closing=period=>new Promise(resolve=>reads.push({period,resolve}));
   const click=tab=>page.segment({currentTarget:{dataset:{tab}}});
-  const result=signature=>({period:'2026-11',current:{sourceSignature:signature,legacy:true,netCents:700}});
+  const result=signature=>({period:'2026-11',current:{sourceSignature:signature,
+   grossReceiptsCents:1000,grossReceiptsCount:1,clientRefundsCents:0,clientRefundsCount:0,netReceivedCents:1000,
+   companyPaidCents:300,companyPaidCount:1,companyReturnedCents:0,companyReturnedCount:0,
+   netCompanyPaidCents:300,netCents:700,employeeAdvanceCents:0,employeeAdvanceCount:0,employeeReturnedCents:0,employeeReturnedCount:0}});
 
   page.onLoad({view:'flows',tab:'ledger',month:'2026-11',scope:'current'});
   page.onShow();await tick();

@@ -1,17 +1,33 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../miniprogram/pages/admin/finance-desk/index.js'),'utf8');
 const {render}=require('./role-page-runtime.cjs');
+const reconcileTemplate=path.join(__dirname,'../miniprogram/pages/admin/finance-desk/month-reconciliation.wxml');
+const controls=nodes=>nodes.flatMap(node=>[node,...controls(node.children)]).filter(node=>node.tag==='button');
+const button=(p,label)=>controls(render(reconcileTemplate,p.data)).find(node=>text(node.children).trim()===label);
+const tap=(p,label)=>{const node=button(p,label);assert(node,`缺少可见入口：${label}`);assert(!node.attrs.disabled,`入口被禁用：${label}`);return p[node.attrs.bindtap]();};
 const text=nodes=>nodes.map(n=>(n.text||'')+text(n.children)).join('');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
 function facts(overrides={}){return{grossReceiptsCents:100000,grossReceiptsCount:1,clientRefundsCents:0,clientRefundsCount:0,netReceivedCents:100000,companyPaidCents:20000,companyPaidCount:1,companyReturnedCents:0,companyReturnedCount:0,netCompanyPaidCents:20000,netCents:80000,employeeAdvanceCents:30000,employeeAdvanceCount:1,employeeReturnedCents:0,employeeReturnedCount:0,sourceSignature:'v1',...overrides};}
 function harness({strictDate=false}={}){
  let page,session=1,post={roleCode:'finance',orgType:'store',orgName:'测试门店',postId:'post-1'},sequence=0;
- const calls={reads:[],writes:[],toasts:[]};
+ const calls={reads:[],writes:[],toasts:[],files:[],shared:[],saved:[],cleared:[]};
  const state={read:async period=>({period,current:facts(),confirmed:null,needsReview:false}),write:async(period,key,signature)=>({...facts(),period,sourceSignature:signature,byName:'财务甲',updateTime:'2026-11-23T03:00:00Z'})};
  const http={token:()=>true,currentUserId:()=> 'user-1',tenantId:()=> 'tenant-1',currentPostId:()=>post.postId,sessionGeneration:()=>session,requestGuard:()=>{const old=session;return()=>old===session;}};
  const scopeModule={exports:{}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../miniprogram/utils/api-scope.js'),'utf8'),{module:scopeModule,require:n=>n.endsWith('/http')?http:{currentApiPost:()=>post}});
  const scope=scopeModule.exports;
+ const files=new Map();
+ const wx={showToast:options=>calls.toasts.push(options.title),pageScrollTo:o=>o.complete?.(),env:{USER_DATA_PATH:'/test'},getDeviceInfo:()=>({platform:'ios'}),
+  getFileSystemManager:()=>({
+   writeFileSync(file,data,encoding){
+    if(state.fileError)throw new Error('磁盘已满');
+    files.set(file,Buffer.from(data,encoding));calls.files.push(file);
+   },
+   unlinkSync(file){files.delete(file);calls.cleared.push(file);}
+  }),
+  shareFileMessage(o){calls.shared.push({filePath:o.filePath,fileName:o.fileName,bytes:files.get(o.filePath),parameters:Object.keys(o)});if(state.share)return state.share(o);o.success();},
+  saveFileToDisk(o){calls.saved.push({filePath:o.filePath,bytes:files.get(o.filePath)});o.success();}
+ };
  vm.runInNewContext(source,{Page:definition=>{page=definition;},require(request){
   if(request.endsWith('/finance-workbench-view'))return require('../miniprogram/utils/finance-workbench-view');
   if(request.endsWith('/finance-desk'))return {url:()=>''};
@@ -23,15 +39,16 @@ function harness({strictDate=false}={}){
   if(request.endsWith('/profile/profile-page'))return()=>({onHide(){},onUnload(){}});
   if(request.endsWith('/finance-keyboard'))return{stop(){}};
   if(request.endsWith('/platform-todos-page'))return require('../miniprogram/utils/platform-todos-page');
-  if(request.endsWith('/platform-finance'))return {errorMessage:error=>error.message||'读取失败'};
+  if(request==='./month-reconciliation-export')return require('../miniprogram/pages/admin/finance-desk/month-reconciliation-export');
+ if(request.endsWith('/platform-finance'))return {errorMessage:error=>error.message||'读取失败'};
   if(request.endsWith('/franchise/performance'))return {operating:{reconciliation:period=>{calls.reads.push(period);return state.read(period);},reconcile:(...args)=>{calls.writes.push(args);return state.write(...args);}}};
   if(request.endsWith('/view-container'))return {routeValue:value=>value||''};
   return {};
- },wx:{showToast:options=>calls.toasts.push(options.title)},console,Date:strictDate?class extends Date{static parse(value){return /\.\d{4,}/.test(value)?NaN:Date.parse(value);}}:Date,Promise,setInterval,clearInterval});
- page.data={...page.data,view:'flows',flowTab:'reconcile',selectedMonth:'2026-11',platformApiMode:true};
+ },wx,console,Date:strictDate?class extends Date{static parse(value){return /\.\d{4,}/.test(value)?NaN:Date.parse(value);}}:Date,Promise,setInterval,clearInterval});
+ page.data={...page.data,view:'flows',flowTab:'reconcile',selectedMonth:'2026-11',platformApiMode:true,journeyEnabled:true};
  page.setData=patch=>{for(const[key,value]of Object.entries(patch)){const keys=key.split('.');let target=page.data;for(const part of keys.slice(0,-1))target=target[part]||(target[part]={});target[keys.at(-1)]=value;}};
- page.syncFinanceIdentity(scope());
- return{page,calls,state,changePost(patch){post={...post,...patch};},switchIdentity(){session++;post={...post,postId:'post-2'};page.syncFinanceIdentity(scope());}};
+ page.syncFinanceIdentity(scope());page.setData({journeyEnabled:true});
+ return{page,calls,state,files,wx,changePost(patch){post={...post,...patch};},switchIdentity(){session++;post={...post,postId:'post-2'};page.syncFinanceIdentity(scope());}};
 }
 
 test('company cash and employee advances are shown with matching counts; confirmation stays readable after reopening',async()=>{
@@ -234,4 +251,167 @@ test('month closing never treats an unread or mismatched pending-funds count as 
  assert(!ready.includes('还没核对'));
  const zero=display({status:'ready',month:'2026-11',abnormalCount:0});
  assert(!zero.includes('还没核对'));
+});
+
+
+test('store month close keeps its confirmation button and exports only the freshly read summary with all original rows',async()=>{
+ const h=harness(),current=facts({grossReceiptsCents:125050,grossReceiptsCount:2,employeeRecoveryCents:25000,employeeRecoveryCount:1,clientRefundsCents:35020,
+    clientRefundsCount:2,employeeRecoveryRefundCents:5000,employeeRecoveryRefundCount:1,employeeNetRecoveryCents:20000,netReceivedCents:90030,
+    companyPaidCents:95540,companyReturnedCents:1080,companyReturnedCount:1,netCompanyPaidCents:94460,netCents:-4430,employeeReturnedCents:3500,
+    employeeReturnedCount:1,privateDetail:'测试电话-12345',sourceSignature:'verified-snapshot'});
+ h.state.read=async period=>({period,current,confirmed:{...facts(),byName:'测试确认人',byUserId:'test-user'},needsReview:true});
+ await h.page.loadMonthClosing();
+ assert(!button(h.page,'在电脑端核对'));
+ assert(button(h.page,'复核已入账收支'));
+ await tap(h.page,'导出表格');
+ assert.deepEqual(h.calls.reads,['2026-11','2026-11'],'only reread the requested month');
+ assert.equal(h.calls.writes.length,0,'export must not send a reconciliation command');
+ const {bytes,fileName,parameters}=h.calls.shared[0];
+ assert.equal(fileName,'月末对账-2026-11.csv');
+ assert.deepEqual(parameters.sort(),['fail','fileName','filePath','success'],'native selector does not contain recipients');
+ assert.deepEqual([...bytes.subarray(0,3)],[239,187,191],'Excel-compatible UTF-8 BOM');
+ const csv=bytes.toString('utf8');
+ assert(csv.includes('导出不代表确认对账'));
+ assert(csv.includes('2026-11')&&csv.includes('当前门店'));
+ const rows=csv.trimEnd().split('\r\n').slice(5);
+ assert.deepEqual(rows,[
+   '"已登记收款",1250.50,2','"其中：员工归还多领报销",250.00,1','"退款流出",350.20,2','"其中：员工归还退款",50.00,1',
+   '"当月员工净归还",200.00,','"净实收",900.30,','"公司实付（含报销）",955.40,1','"支出退回公司",10.80,1','"公司净支出",944.60,',
+   '"收支结余",-44.30,','"员工垫付",300.00,1','"垫付退回员工",35.00,1'
+ ]);
+ for(const omitted of ['测试门店','测试确认人','test-user','支付凭证','verified-snapshot','测试电话-12345','待关联资金'])assert(!csv.includes(omitted),omitted);
+ assert.equal(h.files.size,0,'remove the file after the native handoff');
+ assert(!h.page.data.monthClosingExportBusy);
+ assert.equal(h.page.data.monthClosing.confirmed.byName,'测试确认人');
+});
+
+test('clicking confirmation still sends only its existing signed command and never exports',async()=>{
+ const h=harness();await h.page.loadMonthClosing();
+ await tap(h.page,'仅确认已入账收支');await tick();
+ assert.deepEqual(h.calls.writes,[['2026-11','test-1','v1']]);
+ assert.equal(h.calls.shared.length,0);assert.equal(h.calls.files.length,0);
+});
+
+test('spreadsheet has literal escaped text and exact signed cents rather than rounded or calculated values',()=>{
+ const output=require('../miniprogram/pages/admin/finance-desk/month-reconciliation-export');
+ const csv=output.csv('2026-01',[
+  {label:'测试,含"引号"\n第二行',amountCents:0,count:0},
+  {label:' =1+1',amountCents:-Number.MAX_SAFE_INTEGER},
+  {label:'正常',amountCents:100001,count:1}
+ ]);
+ assert(csv.includes('"测试,含""引号""\n第二行",0.00,0'));
+ assert(csv.includes("\"' =1+1\",-90071992547409.91,"));
+ assert(csv.includes('"正常",1000.01,1'));
+ for(const bad of [undefined,null,NaN,'10',Number.MAX_SAFE_INTEGER+1])assert.throws(()=>output.csv('2026-01',[{label:'测试',amountCents:bad}]),/不完整/);
+ assert.throws(()=>output.csv('2026-13',[{label:'测试',amountCents:0}]),/不完整/);
+});
+
+test('an unverified amount is never shown as zero, exported, or confirmed',async()=>{
+ const h=harness();
+ h.state.read=async period=>({period,current:facts({grossReceiptsCents:undefined}),confirmed:null});
+ await h.page.loadMonthClosing();
+ assert.equal(h.page.data.monthClosing.status,'degraded');
+ assert(!text(render(reconcileTemplate,h.page.data)).includes('¥0.00'));
+ assert(button(h.page,'导出表格').attrs.disabled&&button(h.page,'仅确认已入账收支').attrs.disabled);
+ await h.page.exportMonthClosing();await h.page.reconcileBook();
+ assert.equal(h.calls.files.length,0);assert.equal(h.calls.writes.length,0);
+});
+
+for(const changedSignature of [false,true])test(`new finance facts require deliberate re-export (signature changed: ${changedSignature})`,async()=>{
+ const h=harness();
+ await h.page.loadMonthClosing();
+ h.state.read=async period=>({period,current:facts({employeeRecoveryCents:20000,employeeRecoveryCount:1,sourceSignature:changedSignature?'new-v2':'v1'})});
+ await tap(h.page,'导出表格');
+ assert.equal(h.calls.shared.length,0);assert.equal(h.calls.files.length,0);
+ assert(h.calls.toasts.some(value=>value.includes('核对后重新导出')));
+ assert(h.page.data.monthClosing.currentRows.some(row=>row.label==='其中：员工归还多领报销'));
+ await tap(h.page,'导出表格');
+ assert(h.calls.shared[0].bytes.toString('utf8').includes('其中：员工归还多领报销'));
+});
+
+test('duplicate taps share one attempt; weak-network failure blocks the retained figures and can retry a new read',async()=>{
+ const h=harness();await h.page.loadMonthClosing();const pending=deferred();h.state.read=()=>pending.promise;
+ const first=tap(h.page,'导出表格');await tick();
+ await h.page.exportMonthClosing();await h.page.reconcileBook();
+ assert.equal(h.calls.reads.length,2);assert.equal(h.calls.writes.length,0);
+ pending.reject({status:500,message:'网络超时'});await first;
+ assert.equal(h.calls.files.length,0);assert.equal(h.page.data.monthClosing.status,'degraded');
+ assert(button(h.page,'导出表格').attrs.disabled);
+ h.state.read=async period=>({period,current:facts()});
+ await h.page.retryMonthClosing();await tap(h.page,'导出表格');
+ assert.equal(h.calls.shared.length,1);
+});
+
+test('an authorization rejection clears the prior month and cannot export a new or retained file',async()=>{
+ const h=harness();await h.page.loadMonthClosing();h.state.read=async()=>{throw{statusCode:403,message:'岗位无权读取'};};
+ await tap(h.page,'导出表格');
+ assert.equal(h.page.data.monthClosing.status,'degraded');
+ assert.deepEqual(Array.from(h.page.data.monthClosing.currentRows),[]);
+ assert.equal(h.calls.files.length,0);assert.equal(h.calls.writes.length,0);
+ assert(!h.page.data.monthClosingExportBusy);
+});
+
+for(const change of ['换月后切回','切到另一门店','切到总部','离开对账再切回','隐藏再恢复'])test(`export drops the old asynchronous intent: ${change}`,async()=>{
+ const h=harness();await h.page.loadMonthClosing();const pending=deferred();h.state.read=()=>pending.promise;
+ const first=tap(h.page,'导出表格');await tick();
+ if(change.includes('换月')){
+  const oldMonth=h.page.data.selectedMonth;
+  h.page.loadPlatformFinance=()=>h.page.loadMonthClosing();
+  h.state.read=async period=>({period,current:facts()});
+  await h.page.month({detail:{value:'2026-10'}});await h.page.month({detail:{value:oldMonth}});
+ }else if(change==='切到另一门店'){h.changePost({orgId:42});h.switchIdentity();}
+ else if(change==='切到总部')h.changePost({orgType:'headquarters'});
+ else if(change==='离开对账再切回'){h.page.switchFlowTab('ledger');h.page.switchFlowTab('reconcile');}
+ else{h.page.onHide();h.page.__financeHidden=false;}
+ pending.resolve({period:'2026-11',current:facts()});await first;
+ assert.equal(h.calls.files.length,0);assert.equal(h.calls.shared.length,0);assert.equal(h.calls.writes.length,0);
+ assert(!h.page.data.monthClosingExportBusy);
+});
+
+test('headquarters and other roles cannot use the store export even with retained finance rows',async()=>{
+ for(const identity of [{orgType:'headquarters'},{roleCode:'boss'},{roleCode:'sales'},{orgType:'platform'}]){
+  const h=harness();await h.page.loadMonthClosing();h.changePost(identity);
+  await h.page.exportMonthClosing();assert.equal(h.calls.reads.length,1);assert.equal(h.calls.files.length,0);
+  assert(!button({...h.page,data:{...h.page.data,journeyEnabled:false,hq:identity.orgType==='headquarters'}},'导出表格'));
+ }
+});
+
+test('mobile picker failures and cancellations clean up the generated files; desktop uses Save As only',async()=>{
+ const h=harness();await h.page.loadMonthClosing();h.state.share=o=>o.fail({errMsg:'shareFileMessage:fail cancel'});
+ await tap(h.page,'导出表格');assert.equal(h.files.size,0);assert.equal(h.calls.toasts.length,0);
+ h.state.share=o=>o.fail({errMsg:'shareFileMessage:fail no delivery'});
+ await tap(h.page,'导出表格');assert(h.calls.toasts.at(-1).includes('未完成'));assert.equal(h.files.size,0);
+ h.state.fileError=true;await tap(h.page,'导出表格');assert(h.calls.toasts.at(-1).includes('写入'));assert.equal(h.calls.shared.length,2);
+ h.state.fileError=false;h.wx.getDeviceInfo=()=>({platform:'windows'});
+ await tap(h.page,'导出表格');assert.equal(h.calls.saved.length,1);assert.equal(h.calls.shared.length,2);assert.equal(h.files.size,0);
+});
+
+test('unsupported WeChat gives a clear prompt, no fake success, no new read and no local file',async()=>{
+ const h=harness();await h.page.loadMonthClosing();delete h.wx.shareFileMessage;
+ await tap(h.page,'导出表格');
+ assert(h.calls.toasts.at(-1).includes('不支持导出'));
+ assert.equal(h.calls.files.length,0);assert.equal(h.calls.reads.length,1);
+});
+
+
+test('export remains read-independent when the current month is already confirmed and has zero activity',async()=>{
+ const h=harness(),zero=facts({grossReceiptsCents:0,grossReceiptsCount:0,netReceivedCents:0,companyPaidCents:0,
+    companyPaidCount:0,netCompanyPaidCents:0,netCents:0,employeeAdvanceCents:0,employeeAdvanceCount:0});
+ h.state.read=async period=>({period,current:zero,confirmed:zero,needsReview:false});
+ await h.page.loadMonthClosing();
+ assert(button(h.page,'已入账收支已确认').attrs.disabled);
+ await tap(h.page,'导出表格');
+ assert(h.calls.shared[0].bytes.toString('utf8').includes('"已登记收款",0.00,0'));
+ assert.equal(h.calls.writes.length,0);
+});
+
+test('after native picker hides the page, stale callbacks do not display an error or release the new export',async()=>{
+ const h=harness();await h.page.loadMonthClosing();let original;h.state.share=o=>{original=o;};
+ const first=tap(h.page,'导出表格');await tick();assert(original);h.page.onHide();h.page.__financeHidden=false;
+ let newer;h.state.share=o=>{newer=o;};
+ const second=tap(h.page,'导出表格');await tick();assert(newer);
+ original.fail({errMsg:'native old failure'});await first;
+ assert.equal(h.calls.toasts.length,0);assert(h.page.data.monthClosingExportBusy);assert.equal(h.files.size,1);
+ newer.fail({errMsg:'cancel'});await second;
+ assert(!h.page.data.monthClosingExportBusy);assert.equal(h.files.size,0);
 });
