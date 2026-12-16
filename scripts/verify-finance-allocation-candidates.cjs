@@ -147,13 +147,21 @@ test('unsafe refund receipt identity blocks the selector rather than undercounti
 test('front-end selector is wired to the domain filter and the form exposes loading, empty and retry states', () => {
   const workbench = fs.readFileSync('miniprogram/pages/admin/finance-desk/workbench.js', 'utf8');
   const wxml = fs.readFileSync('miniprogram/pages/admin/finance-desk/workbench.wxml', 'utf8');
-  const journey = fs.readFileSync('miniprogram/pages/admin/finance-desk/journey.wxml', 'utf8');
+  const journey = require('node:path').resolve('miniprogram/pages/admin/finance-desk/journey.wxml');
   assert.match(workbench, /AllocationCandidates\.candidates/);
   assert.match(workbench, /api\.refunds\(\)/);
   assert.match(wxml, /allocationReceiptsLoading/);
   assert.match(wxml, /allocationReceiptsError/);
   assert.match(wxml, /allocationReceiptHint/);
-  assert.match(journey, /<block wx:if="\{\{item\.hasRemaining\}\}">\s*<button class="fin-text" data-id="\{\{item\.id\}\}" bindtap="openReceiptAllocation"/);
+  const {render}=require('./role-page-runtime.cjs');
+  const flat=nodes=>nodes.flatMap(node=>[node,...flat(node.children||[])]);
+  const stages=[
+    {id:'9007199254741234',contractId,stageName:'可抵扣的原期次',hasRemaining:true,balanceKnown:true,canAllocate:true},
+    {id:'9007199254741235',contractId,stageName:'原期次未授权',hasRemaining:true,balanceKnown:true,canAllocate:false}
+  ];
+  const nodes=flat(render(journey,{view:'flows',flowTab:'receivables',receivableCards:[{grouped:true,owner:'原业主',stages}]}));
+  const allocation=nodes.filter(node=>node.attrs?.bindtap==='openReceiptAllocation');
+  assert.deepEqual(allocation.map(node=>node.attrs['data-id']),[stages[0].id]);
 });
 
 test('opening the real workbench form loads only current-contract candidates and keeps the exact receipt ID', async () => {

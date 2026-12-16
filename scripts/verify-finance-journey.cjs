@@ -566,6 +566,41 @@ test('进入收款时已有申报先核实，已收清、换项目或换岗时�
     assert.deepEqual(h.calls,[]);
   }
 });
+
+test('V3 02 业主收款只按已核项目关系把原期次收在同一张卡片',()=>{
+ const {page,auth,http}=harness(),render=require('./role-page-runtime.cjs').render;
+ auth.currentApiPost=()=>({orgType:'store',roleCode:'finance',orgId:'17',permissions:['franchise:fin:register']});
+ http.routeScope='org:17';page.__financeIdentity='org:17';
+ Object.assign(page.data,{view:'flows',flowTab:'receivables',journeyEnabled:true,journeyDeclarations:[],
+   workbenchBooks:[{scope:'company'},{scope:'project:101',customer_id:'42',sale_contract_id:'80',project_id:'101'},
+   {scope:'project:102',customer_id:'42',sale_contract_id:'83',project_id:'102'},
+   {scope:'project:103',customer_id:'42',sale_contract_id:'83',project_id:'103'}]});
+ const stage=(id,contract_id,sequence,extra={})=>({id,contract_id,sequence,customer_id:'42',customer_name:'同名长业主示例',can_collect:true,
+   stageLabel:'原期次'+id,amount_cents:250000,collected_cents:0,...extra});
+ page.data.financialStages=[stage('9007199254740999','80',2,{can_collect:false}),stage('9007199254740998','80',1),
+  stage('25','81',1),stage('31','83',1),stage('32','83',2),stage('35','84',1,{customer_id:null}),
+  stage('45','81',2,{company_id:'99'})];
+ page.refreshJourney();
+ const snapshot=page.data.receivableCards||[];
+ assert.equal(snapshot.length,5);
+ assert.deepEqual(Array.from(snapshot[0].stages,x=>x.id),['9007199254740998','9007199254740999']);
+ assert.equal(snapshot[0].stages[0].remainingText,'2,500.00');
+ assert.equal(snapshot[0].stages[1].canCollect,false);
+ assert.equal(snapshot[0].stages[1].canAllocate,true);
+ assert.equal(snapshot[2].stages[0].canCollect,false);
+ const wxml=path.resolve('miniprogram/pages/admin/finance-desk/journey.wxml');
+ const flat=n=>n.flatMap(x=>[x,...flat(x.children||[])]);
+ let nodes=flat(render(wxml,page.data));
+ assert.deepEqual(nodes.filter(x=>x.attrs?.bindtap==='collectJourneyStage').map(x=>x.attrs['data-id']),
+  ['9007199254740998','25']);
+ assert.ok(nodes.some(x=>x.attrs?.bindtap==='openContractChange'&&x.attrs['data-id']==='80'));
+ page.toggleReceivableGroup({currentTarget:{dataset:{key:snapshot[0].key}}});
+ nodes=flat(render(wxml,page.data));
+ assert.ok(!nodes.some(x=>x.attrs?.bindtap==='collectJourneyStage'&&x.attrs['data-id']==='9007199254740998'));
+ http.routeScope='org:19';page.refreshJourney();
+ assert.equal(page.data.receivableCards.length,0);
+});
+
 test('采购原账精确选中本项目应付，锁定已付不开放登记',()=>{
   const {page}=harness();
   page.options={...page.options,view:'flows',tab:'payables',homePayable:'q',projectId:'9007199254740999'};

@@ -1,3 +1,4 @@
+const ReceivableView=require('./contract-receivable-view');
 const J=require('./finance-journey-view');
 const V=require('../../../utils/finance-workbench-view');
 const PF=require('../../../utils/platform-finance');
@@ -155,7 +156,8 @@ module.exports=function(page,api){
  page.refreshJourney=function(){
   if(!this.data.journeyEnabled)return;
   const books=this.data.workbenchBooks||[],exact=!!homeStageRoute(this);
-  const stages=(this.data.financialStages||[]).filter(s=>!exact||stageId(s.id)).map(s=>{
+  const originals=(this.data.financialStages||[]).filter(s=>!exact||stageId(s.id));
+  const stages=originals.map(s=>{
    const matchingBooks=books.filter(b=>exact?stageId(s.contract_id)&&stageId(s.contract_id)===stageId(b.sale_contract_id):String(s.contract_id)===String(b.sale_contract_id));
    const projects=exact?[...new Set(matchingBooks.map(b=>stageId(b.project_id)).filter(Boolean))]:[];
    return {...s,project_id:s.project_id||(exact?(projects.length===1?projects[0]:undefined):matchingBooks[0]?.project_id)};
@@ -173,7 +175,13 @@ module.exports=function(page,api){
   const progress=[...reimbursements.filter(r=>r.state==='待报销'||r.state==='待归还').map(r=>({id:'employee:'+r.id,name:r.payer_name+' · '+r.stage,projectName:r.projectName,amount:'¥'+r.remainingText,status:r.remaining<0?'待员工归还':Number(r.reimbursed_cents)>0?'部分报销':'待报销',url:'/pages/admin/finance-desk/index?view=reimbursements'})),...payables.filter(r=>r.canPay&&r.sourceType!=='reimbursement'&&r.paidCents>0).map(r=>({id:'payable:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.remainingText,status:'部分付款',url:'/pages/admin/finance-desk/index?view=flows&tab=payables'})),...declarations.map(r=>({id:'declaration:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.amountText,status:'待核实到账',url:'/pages/admin/finance-desk/index?view=flows&tab=receivables'}))];
   this.__journeyProgress=progress;
   const accounts=[...new Set([...(facts?.payments||[]),...(facts?.receipts||[])].map(r=>r.accountName).filter(Boolean))];
-  this.setData({journeyCashRows:filtered,journeyCashTotal:filtered.length,journeyTotals:{incoming:V.money(incoming),outgoing:V.money(outgoing),net:V.money(incoming-outgoing)},journeyPeriod:month||'全部月份',journeyPayables:payables,journeyPayableCount:payables.filter(r=>r.canPay||r.commissionHold||r.materialReview||r.materialReturnHold===true).length,journeyReimbursements:reimbursements,journeyReimbursementCounts:reimbursementCounts,journeyDeclarations:declarations,journeyAccounts:[...new Set([...accounts,'公司银行账户','公司微信','现金'])],journeyCategories:['材料','人工','运输','设计','差旅','办公','其他费用'],financialStages:stages.map(s=>({...s,hasRemaining:Number(s.amount_cents)>Number(s.collected_cents),stageName:s.stageLabel||J.stageName(s.stage),remainingText:V.money(Math.max(0,Number(s.amount_cents)-Number(s.collected_cents)))}))});
+  const stageViews=stages.map(s=>({...s,hasRemaining:Number(s.amount_cents)>Number(s.collected_cents),stageName:s.stageLabel||J.stageName(s.stage),remainingText:V.money(Math.max(0,Number(s.amount_cents)-Number(s.collected_cents)))}));
+  const scope=this.__financeIdentity?apiScope():'';
+  if(this.__receivableViewScope!==scope){this.__receivableViewScope=scope;this.__receivableCollapsed=new Set();}
+  const post=auth.currentApiPost(),rawProjects=this.__rawReceivableStages&&new Map(this.__rawReceivableStages.map(row=>[stageId(row.id),row.project_id]));
+  const receivableCards=scope&&scope===this.__financeIdentity?
+   ReceivableView.cards(stageViews.map((row,index)=>({...row,project_id:rawProjects?rawProjects.get(stageId(row.id)):originals[index].project_id})),books,post,!PF.registrationIssue(post),this.__receivableCollapsed):[];
+  this.setData({receivableCards,journeyCashRows:filtered,journeyCashTotal:filtered.length,journeyTotals:{incoming:V.money(incoming),outgoing:V.money(outgoing),net:V.money(incoming-outgoing)},journeyPeriod:month||'全部月份',journeyPayables:payables,journeyPayableCount:payables.filter(r=>r.canPay||r.commissionHold||r.materialReview||r.materialReturnHold===true).length,journeyReimbursements:reimbursements,journeyReimbursementCounts:reimbursementCounts,journeyDeclarations:declarations,journeyAccounts:[...new Set([...accounts,'公司银行账户','公司微信','现金'])],journeyCategories:['材料','人工','运输','设计','差旅','办公','其他费用'],financialStages:stageViews});
   this.syncFinanceProgress();
   // Existing correction/void handlers operate on the same original IDs and permission flags.
   this.ledgerSource=cash.map(r=>({...r,id:r.key,amountText:r.sign+'¥'+r.amount}));
@@ -394,6 +402,15 @@ module.exports=function(page,api){
  };
  page.paySourceRow=function(e){return this.data.journeyEnabled?this.payJourneyRow(e):paySource.call(this,e);};
  page.journeyChooseRefund=function(e){const r=this.data.journeyRefundOptions[Number(e.detail.value)];if(!r)return;const field=this.data.registerType==='expense-refund'?'paymentId':'receiptId';this.selectRefundSource(field,r.id,r.sourceName);this.syncJourneyForm();};
+ page.toggleReceivableGroup=function(e){
+  const key=e.currentTarget.dataset.key,scope=apiScope();
+  if(!scope||scope!==this.__financeIdentity||scope!==this.__receivableViewScope||this.data.view!=='flows'||this.data.flowTab!=='receivables')return;
+  const index=this.data.receivableCards.findIndex(row=>row.grouped&&row.key===key);
+  if(index<0)return;
+  const collapsed=this.__receivableCollapsed,fold=!collapsed.has(key);
+  if(fold)collapsed.add(key);else collapsed.delete(key);
+  this.setData({['receivableCards['+index+'].collapsed']:fold});
+ };
  page.changeCashDirection=function(e){this.setData({journeyDirection:e.currentTarget.dataset.direction});this.refreshJourney();};
  page.openJourneyCash=async function(e,readOnly=false){const r=(this.__journeyCash||[]).find(r=>r.key===e.currentTarget.dataset.key);if(!r)return;this.setData({bookEntryDetail:r,homeBookEntryReadOnly:!!readOnly});if(r.scope.startsWith('contract:'))return;const alive=http.requestGuard('journey-entry-detail');try{const result=await http.get('/franchise/finance/workbench/ledger',{scope:r.scope});if(!alive()||this.__disposed||this.data.bookEntryDetail?.key!==r.key)return;const detail=(result.entries||[]).find(x=>String(x.id)===r.id&&x.type===r.type);if(detail)this.setData({bookEntryDetail:{...r,note:detail.note,voucher_file_id:detail.voucher_file_id||r.voucher_file_id,fundMovement:r.fundMovement||J.isFundMovement(detail)}});}catch(e){if(alive()&&this.data.bookEntryDetail?.key===r.key)wx.showToast({title:'补充资料暂未加载，可稍后重试',icon:'none'});}};
  const bookEntry=page.openBookEntry;
