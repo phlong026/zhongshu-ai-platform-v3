@@ -236,7 +236,7 @@ Page({
   cancelMonthClosingExport(this);
   this.__monthClosingFlight=null;this.__monthClosingScope='';this.__financeFlight=null;this.__financeSnapshotKey='';this.__financeFacts=null;this.ledgerSource=[];this._refundRows=[];
   this.__monthClosingSeq=(this.__monthClosingSeq||0)+1;
-  this.setData({platformFinance:null,platformRegister:null,reconciliation:null,monthClosing:null,deskHome:null,platformLedger:[],ledgerAllCount:0,ledgerPage:1,rows:[],journeyCashRows:[],journeyPayables:[],financeRefreshing:false});
+  this.setData({platformFinance:null,platformRegister:null,reconciliation:null,monthClosing:null,deskHome:null,platformLedger:[],ledgerAllCount:0,ledgerPage:1,rows:[],journeyCashRows:[],journeyPayables:[],journeyPayableLanes:null,financeRefreshing:false});
  },
  financeReadGuard(domain){
   const scope=apiScope();if(this.__financeIdentity!==scope)this.syncFinanceIdentity(scope);

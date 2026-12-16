@@ -5,6 +5,7 @@ for(const file of [
  'project-books.wxml',
  'finance-home.wxml',
  'journey.wxml',
+ 'payable-queue.wxml',
  'journey-forms.wxml',
  'receipt-revision.wxml'
 ]){

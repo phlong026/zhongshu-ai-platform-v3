@@ -185,7 +185,7 @@ module.exports=function(page,api){
   this.setData({
    receivableCards,
    journeyCashRows:filtered,journeyCashTotal:filtered.length,journeyTotals:{incoming:V.money(incoming),outgoing:V.money(outgoing),net:V.money(incoming-outgoing)},journeyPeriod:month||'全部月份',
-   journeyPayables:payables,
+   journeyPayables:payables,journeyPayableLanes:facts?Q.payableLanes(payables,facts.payables||[],facts.payments||[],reimbursements):null,
    journeyPayableCount:payables.filter(r=>r.canPay||r.commissionHold||r.materialReview||r.materialReturnHold===true).length,
    journeyReimbursements:reimbursements,journeyReimbursementCounts:reimbursementCounts,
    journeyDeclarations:declarations,journeyAccounts:[...new Set([...accounts,'公司银行账户','公司微信','现金'])],journeyCategories:['材料','人工','运输','设计','差旅','办公','其他费用'],

@@ -1,4 +1,5 @@
 <import src="./receipt-revision.wxml"/>
+<import src="./payable-queue.wxml"/>
 <import src="./project-books.wxml"/>
 <import src="./workbench.wxml"/>
 <import src="./finance-home.wxml"/>

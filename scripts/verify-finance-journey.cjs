@@ -2014,6 +2014,41 @@ test('退料未结的原应付从旧提醒打开不得进付款或误开已付�
  assert(!controls.some(node=>node.attrs?.bindtap==='payJourneyRow'));
 });
 
+test('approved #05 distinct lanes keep their original order IDs, actions and displayed amounts',()=>{
+ const {page:p}=harness(),ordinary='90071992547409931',cancelled='90071992547409932',returning='90071992547409933',employee='90071992547409934',review='90071992547409935';
+ const history={id:'advance',payableId:'source',status:'已核实',fundingType:'EMPLOYEE',amountCents:120000,payDate:'2026-12-16'};
+ p.__financeFacts={receipts:[],refunds:[],payments:[history,{id:'paid',payableId:employee,status:'已核实',fundingType:'COMPANY',amountCents:60000,payDate:'2026-12-16'}],
+  payables:[
+   {id:ordinary,name:'正常材料',stage:'engineering',status:'进行中',totalCents:3600000},
+   {id:employee,name:'员工差旅原单',sourceType:'reimbursement',sourceRef:'advance',status:'进行中',totalCents:120000},
+   {id:cancelled,name:'已取消材料',stage:'engineering',status:'待核实',totalCents:3600000,materialReviewId:review},
+   {id:returning,name:'退料原单',stage:'engineering',status:'进行中',totalCents:2500,materialReturnHold:true}
+  ]};
+ p.setData({view:'flows',flowTab:'payables',platformFinance:{status:'ready'},workbenchReady:true,reimbursementRows:[qClaim(employee,'员工',60000)]});p.refreshJourney();
+ const lanes=qClass(p,'payable-lane');
+ assert.equal(lanes.length,3);
+ assert.match(qText([lanes[0]]),/材料待核实.*已取消材料.*退料原单/s);
+ assert.match(qText([lanes[1]]),/员工报销.*员工差旅原单.*待报销.*600\.00/s);
+ assert.match(qText([lanes[2]]),/待付款.*正常材料.*36,000\.00/s);
+ const c=(nodes,handlers)=>qFlat(nodes).filter(n=>handlers.includes(n.attrs?.bindtap)).map(n=>[n.attrs.bindtap,n.attrs['data-id'],n.attrs['data-material-review']||'']);
+ assert.deepEqual(c([lanes[0]],['payJourneyRow','recordCancelledMaterialPayment','openPayableAdjustment']),[
+  ['openPayableAdjustment',cancelled,review],['recordCancelledMaterialPayment',cancelled,''],['openPayableAdjustment',returning,'']]);
+ assert.deepEqual(c(lanes.slice(1),['payJourneyRow']).map(x=>x[1]),[employee,ordinary]);
+ assert.equal(p.data.journeyPayableCount,4);assert.equal(p.data.journeyPayables[2].remainingCents,0);
+ p.setData({reimbursementRows:[qClaim(employee,'员工',120000,120000,null)]});p.refreshJourney();
+ const unknown=qClass(p,'payable-lane')[1];
+ assert.match(qText([unknown]),/金额待核实.*余额待核实.*合计 待核实/s);
+ assert(!qFlat([unknown]).some(n=>n.attrs?.bindtap==='payJourneyRow'));
+ assert.equal(p.data.journeyPayables.find(row=>row.id===employee).remainingCents,120000,'only the presentation is gated');
+ let definition;
+ vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),
+  {Page:page=>definition=page,require:()=>({})});
+ const pageFile=path.resolve('miniprogram/pages/admin/finance-desk/index.wxml');
+ const wholePage=require('./role-page-runtime.cjs').render(pageFile,{...p.data,ready:true,platformApiMode:true,registerType:'',wbForm:null,designReceiptForm:null});
+ assert.equal(qFlat(wholePage).filter(n=>n.attrs?.class==='payable-lane').length,3);
+ definition.clearFinanceSnapshot.call(p);assert.equal(qClass(p,'payable-lane').length,0);
+});
+
 test('已填普通付款同时发生新退料，查同一原应付的新状态后不发付款请求',async()=>{
  const h=harness(),{page,http,calls}=h;
  const [open]=J.payableRows({...facts,payables:[{...facts.payables[0],materialReturnHold:false}]},books,stages);

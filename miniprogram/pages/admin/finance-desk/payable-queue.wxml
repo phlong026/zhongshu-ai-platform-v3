@@ -1,0 +1,43 @@
+<template name="payableLaneList">
+ <view wx:for="{{journeyPayableLanes}}" wx:for-item="lane" wx:key="kind" class="payable-lane">
+  <view class="payable-lane-heading"><text class="journey-source-name">{{lane.title}}</text><text class="journey-muted">{{lane.items.length}} 笔</text></view>
+  <text class="journey-note payable-lane-note">{{lane.subtitle}}</text>
+  <block wx:for="{{lane.items}}" wx:for-item="entry" wx:key="id">
+   <template is="payableLaneRow" data="{{item:journeyPayables[entry.index],amountKnown:entry.amountKnown,laneKind:lane.kind,entryId:entry.id}}"/>
+  </block>
+ </view>
+</template>
+
+<template name="payableLaneRow">
+ <block wx:if="{{item.id===entryId}}">
+     <view wx:if="{{item.materialReview}}" class="fin-card journey-contract">
+      <view class="journey-row"><text class="journey-source-name">{{item.name}}</text><text class="journey-state">材料已取消 · 待核实</text></view>
+      <text class="journey-muted">{{item.projectName}} · {{item.counterparty}} · 原单 {{item.id}}</text>
+      <view class="journey-pair"><text>原应付 {{amountKnown?'¥'+item.totalText:'待核实'}}</text><text>已登记 ¥{{item.paidText}}</text></view>
+      <text class="journey-note">不计入普通待付。请核实原采购是否还欠，已线下支付的可先补记实际付款。</text>
+      <view class="journey-two-actions">
+       <button class="fin-outline" data-id="{{item.id}}" data-material-review="{{item.materialReviewId}}" bindtap="openPayableAdjustment">核实结算</button>
+       <button class="fin-text" data-id="{{item.id}}" bindtap="recordCancelledMaterialPayment">补记已付</button>
+      </view>
+     </view>
+     <view wx:elif="{{item.materialReturnHold}}" class="fin-card journey-contract">
+      <view class="journey-row"><text class="journey-source-name">{{item.name}}</text><text class="journey-state">退料待核实</text></view>
+      <text class="journey-muted">{{item.projectName}} · {{item.counterparty}} · 原单 {{item.id}}</text>
+      <view class="journey-pair"><text>原应付 {{amountKnown?'¥'+item.totalText:'待核实'}}</text><text>已登记 ¥{{item.paidText}}</text></view>
+      <text class="journey-note">普通付款已暂停。请从对应的退料待办核对；已实际付款的可在退料原单补记。</text>
+      <button wx:if="{{item.canAdjust}}" class="fin-text" data-id="{{item.id}}" bindtap="openPayableAdjustment">结算调整</button>
+     </view>
+     <view wx:else class="fin-card journey-contract">
+      <view class="journey-row"><text class="journey-source-name">{{item.name}}</text><text class="journey-state">{{item.commissionHold?'待老板核对':!amountKnown?'金额待核实':laneKind==='employee'?'待报销':item.paidCents>0?'部分付款':'待付款'}}</text></view>
+      <text class="journey-muted">{{item.projectName}} · {{item.counterparty}}</text>
+      <view class="journey-employee-amount"><text>{{laneKind==='employee'?'待报销':'待付款'}}</text><text>{{amountKnown?'¥'+item.remainingText:'余额待核实'}}</text></view>
+      <view class="journey-pair"><text>合计 {{amountKnown?'¥'+item.totalText:'待核实'}}</text><text>{{laneKind==='employee'?'已报销':'已付'}} ¥{{item.paidText}}</text></view>
+      <text wx:if="{{item.commissionHold}}" class="journey-note">{{item.holdReason}}</text>
+      <button wx:if="{{item.canPay&&amountKnown}}" class="fin-primary" data-id="{{item.id}}" bindtap="payJourneyRow">{{item.sourceType==='reimbursement'?'办理报销':'登记付款'}}</button>
+      <view class="journey-two-actions">
+       <button wx:if="{{item.canAdjust}}" class="fin-text" data-id="{{item.id}}" bindtap="openPayableAdjustment">结算调整</button>
+       <button wx:if="{{item.canAssign}}" class="fin-text" data-id="{{item.id}}" bindtap="assignPayableBook">{{item.projectId||item.project_id||item.bookId||item.book_id?'更正归属':'账本归属'}}</button>
+      </view>
+     </view>
+ </block>
+</template>
