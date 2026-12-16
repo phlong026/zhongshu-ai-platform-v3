@@ -851,3 +851,23 @@ test('老板首页面板暂停不读库，跨月唤醒只读目标月并拒绝�
  f.pending[1].resolve({period:'2020-01',...overviewResult(432100)});await resumed;
  assert.equal(f.page.data.board.metrics.signed.value,'4,321');
 });
+
+test('batch2: 财务首页仅门店显示动态一行招呼，紧凑同时保留刷新槽和总部选月', () => {
+ const { render }=require('./role-page-runtime.cjs');
+ const file='miniprogram/pages/admin/finance-desk/index.wxml';
+ const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
+ const copy=n=>(n?.text||'')+(n?.children||[]).map(copy).join('');
+ const base={view:'desk',ready:true,financeRefreshing:false,platformFinance:{},platformTodos:{status:'ready'}};
+ const draw=(hq,name,financeRefreshing=false)=>flat(render(file,{...base,financeRefreshing,deskHome:{hq,name,period:'2026-12',metrics:[],tasks:[],shortcuts:[],focus:[]}}));
+ const cls=(nodes,name)=>nodes.find(n=>String(n.attrs?.class||'').split(/\s+/).includes(name));
+ const main=draw(false,'验收同事'), empty=draw(false,''), hq=draw(true,'总部验收');
+ assert.equal(copy(cls(main,'fin-home-greeting')),'你好，验收同事');
+ assert.equal(copy(cls(empty,'fin-home-greeting')),'你好，财务同事');
+ assert.equal(copy(cls(hq,'fin-home-greeting')),'总部验收');
+ assert.ok(hq.some(n=>n.tag==='month-select'&&n.attrs.id==='finance-month'));
+ assert.ok(cls(main,'fin-refresh-slot'));
+ assert.ok(copy(cls(draw(false,'验收同事',true),'fin-refresh-slot')).includes('更新中'));
+ const css=fs.readFileSync('miniprogram/pages/admin/finance-desk/index.wxss','utf8');
+ assert.match(css,/\.store-finance\s+\.wb-content\.wb-content\s*\{[^}]*padding-top:\s*12rpx/);
+ assert.match(css,/\.store-finance\s+\.wb-content\s+\.fin-home-intro\.wb-greeting\s*\{[^}]*min-height:\s*52rpx/);
+});

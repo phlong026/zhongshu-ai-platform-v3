@@ -11,7 +11,7 @@
 <template name="financeHome">
 <view class="wb-root fin-page fin-home {{desk.hq?'':'store-finance'}}"><brand-header branded divider account-font title="{{desk.title||'财务工作台'}}"/>
  <view class="fin-content wb-content">
-  <view class="fin-home-intro wb-greeting"><view><text class="fin-home-greeting">{{desk.name}}</text></view><month-select wx:if="{{desk.hq}}" id="finance-month" class="fin-month-control" value="{{desk.period}}" bind:change="financeMonth"/></view>
+  <view class="fin-home-intro wb-greeting"><view><text class="fin-home-greeting">{{desk.hq?desk.name:("你好，"+(desk.name||"财务同事"))}}</text></view><month-select wx:if="{{desk.hq}}" id="finance-month" class="fin-month-control" value="{{desk.period}}" bind:change="financeMonth"/></view>
 <view class="fin-refresh-slot"><view wx:if="{{financeRefreshing}}" class="fin-refresh-status">更新中…</view><view wx:elif="{{platformFinance.message}}" class="fin-refresh-status" bindtap="retryPlatformFinance">更新失败，点此重试</view></view>
   <home-overview id="role-overview" wx:if="{{!desk.hq}}" role="finance" period="{{desk.period}}" bind:monthchange="financeMonth">
    <button class="finance-cash-entry" data-url="/pages/admin/cash-ledger/index?period={{desk.period}}" bindtap="go" aria-label="{{desk.period}} 月度资金归集{{desk.cashPendingCount>0?'，待补归属 '+desk.cashPendingCount+' 笔':''}}">

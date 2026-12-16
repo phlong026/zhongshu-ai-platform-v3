@@ -26,6 +26,19 @@
 .fin-source-actions button{margin:0;min-height:64rpx}
 @import "../../../styles/role-home.wxss";
 
+/* Only the store greeting is tighter; the shared role cards and HQ month control keep their layout. */
+.store-finance .wb-content.wb-content { padding-top:12rpx; }
+.store-finance .wb-content .fin-home-intro.wb-greeting { min-height:52rpx;padding-bottom:4rpx; }
+.store-finance .wb-content .fin-home-intro .fin-home-greeting { font-size:var(--zs-font-emphasis);line-height:42rpx;overflow-wrap:anywhere; }
+.fin-content.reimbursement-content { padding-top:10rpx; }
+.reimbursement-toolbar { display:flex;align-items:center;justify-content:space-between;gap:8rpx;min-height:34rpx;margin-bottom:6rpx; }
+.reimbursement-counts { display:flex;align-items:center;gap:4rpx 12rpx;flex-wrap:wrap;min-width:0; }
+.reimbursement-toolbar .journey-muted { line-height:32rpx; }
+.reimbursement-total { white-space:nowrap;flex-shrink:0; }
+.reimbursement-status { flex-shrink:0; }
+.finance-profile-neutral .profile-avatar { background:#f3ede7; }
+.finance-profile-neutral .profile-name { font-size:var(--zs-font-body);color:var(--zs-text-3);font-weight:500; }
+
 .fin-home .fin-shortcut{background:transparent}
 .fin-home .finance-cash-entry{margin-left:auto;display:flex;align-items:center;gap:8rpx;min-height:76rpx;font-size:26rpx;font-weight:500;color:#8b522b;white-space:nowrap}
 .finance-book-icon{width:30rpx;height:30rpx;flex:none}

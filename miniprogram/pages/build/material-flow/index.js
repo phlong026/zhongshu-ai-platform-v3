@@ -22,9 +22,10 @@ function thousandths(value) {
   const result = Number(parts[1]) * 1000 + Number((parts[2] || '').padEnd(3, '0'));
   return result <= 10000000000 ? result : -1;
 }
+const movementForm = { quantity: '', note: '', kindIndex: 0, receiverIndex: 0, receiverId: '' };
+const reshipForm = { selectedReship: '', arrivalQuantity: '', transaction: '', arrivalNote: '', arrivalDate: '', qualityIndex: 0, photo: '' };
 const initial = { line: null, editable: false, history: [], qualityRows: [], reships: [], receivers: [],
-  quantity: '', note: '', kindIndex: 0, receiverIndex: 0, receiverId: '', selectedReship: '', arrivalQuantity: '',
-  transaction: '', arrivalNote: '', arrivalDate: '', qualityIndex: 0, photo: '', error: '', saving: false, uncertain: false };
+  ...movementForm, ...reshipForm, error: '', saving: false, uncertain: false };
 const pendingKey = (post, page) => ['zs-material-flow-v1', post.tenantId, post.orgId, post.userId, post.postId,
   page.project, page.material].join(':');
 
@@ -40,7 +41,8 @@ Page({
     const post = auth.currentApiPost() || {};
     const key = pendingKey(post, this);
     if (this.cacheKey !== key) {
-      this.cacheKey = key; this.ticket = null; this.setData({ ...initial });
+      this.cacheKey = key; this.ticket = null; this.draftSupply = ''; this.__reshipPhoto = null;
+      this.setData({ ...initial });
     }
     const valid = this.scopeValid = http.sessionGuard(), version = this.version = (this.version || 0) + 1;
     const alive = () => this.active && !this.closed && valid() && this.version === version;
@@ -59,6 +61,15 @@ Page({
       const editable = hasWrite(auth.currentApiPost()) && post.orgType === 'store' && ['engineer','project-manager'].includes(post.roleCode)
         && [id(project.managerUserId), id(project.assignedEngineerUserId)].includes(id(post.userId))
         && !!id(post.userId) && !line.cancelled && ['PENDING_START','IN_PROGRESS','READY_DELIVER'].includes(project.status);
+      const supply = id(line.supplyId);
+      if (!editable || this.draftSupply && this.draftSupply !== supply) {
+        this.__reshipPhoto = null;
+        this.setData({ ...movementForm, ...reshipForm });
+      } else if (this.data.selectedReship && !line.pendingReships.some(r => id(r.id) === this.data.selectedReship)) {
+        this.__reshipPhoto = null;
+        this.setData({ ...reshipForm, error: '原补发批次已变化，请核对到货记录' });
+      }
+      this.draftSupply = supply;
       const receivers = [{ id: '', name: '未指定' }];
       for (const [userId, name] of [[project.managerUserId, project.managerName || '项目负责人'],
         [project.assignedEngineerUserId, project.assignedEngineerName || '现场工程师']]) {
@@ -79,6 +90,7 @@ Page({
         ({ id: id(r.id), quantity: r.actualQuantity, url: '/pages/build/issues/index?project=' + this.project + '&supply=' + id(line.supplyId) + '&receipt=' + id(r.id) }));
       this.setData({ line, history, receivers, qualityRows, editable, reships: line.pendingReships.filter(r => id(r.id)),
         loading: false, uncertain: !!this.ticket, receiverIndex: Math.max(0, receivers.findIndex(r => r.id === this.data.receiverId)) });
+      this.restorePhoto();
     } catch (e) { if (alive()) this.setData({ loading: false, error: e.message || '读取材料原单失败' }); }
   },
   canWrite() {
@@ -100,28 +112,54 @@ Page({
   pickReship(e) {
     const selected = id(e.currentTarget.dataset.id);
     if (this.canWrite() && !this.data.saving && !this.ticket && this.data.reships.some(r => id(r.id) === selected)) {
-      this.setData({ selectedReship: selected, arrivalQuantity: '', transaction: '', arrivalNote: '', arrivalDate: day(Date.now()), qualityIndex: 0, photo: '', error: '' });
+      const { selectedReship, arrivalQuantity, transaction, arrivalNote, arrivalDate, qualityIndex, photo } = this.data;
+      if (selected === selectedReship) return;
+      const supply = this.draftSupply, key = this.cacheKey;
+      const change = () => {
+        if (!this.canWrite() || this.ticket || this.data.saving || this.cacheKey !== key || this.draftSupply !== supply
+            || this.data.selectedReship !== selectedReship || !this.data.reships.some(r => id(r.id) === selected)) return;
+        this.__reshipPhoto = null;
+        const defaultDate=this.__reshipDefaultDate=day(Date.now());
+        this.setData({ ...reshipForm, selectedReship: selected, arrivalDate: defaultDate, error: '' });
+      };
+      if (selectedReship && (arrivalQuantity || transaction || arrivalNote || arrivalDate!==this.__reshipDefaultDate || qualityIndex || photo)) {
+        wx.showModal({ title: '切换补发批次？', content: '本批次尚未保存的填写内容和照片会被清除。',
+          success: ({confirm}) => { if (confirm) change(); } });
+      } else change();
     }
   },
   choosePhoto() {
     if (!this.canWrite() || this.data.saving || this.ticket) return;
     const valid = http.sessionGuard(), selected = this.data.selectedReship;
-    const selection = this.__reshipPhoto = {};
-    const alive = () => valid() && this.data.selectedReship === selected && this.__reshipPhoto === selection && this.canWrite();
+    if (!selected) return;
+    const selection = this.__reshipPhoto = { valid, selected, supply: this.draftSupply };
+    // 系统相机可能先回调、后触发 onShow；照片仅临时留在页面，重读原单后才显示。
+    const alive = () => valid() && !this.closed && this.data.selectedReship === selected && this.__reshipPhoto === selection;
     wx.chooseMedia({ count: 1, mediaType: ['image'], success: async result => {
       const path = result.tempFiles[0]?.tempFilePath;
       if (!path || !alive()) return;
       try {
         await require('./entry').validatePhoto(path);
-        if (alive() && !this.data.saving) this.setData({ photo:path, error:'' });
-      } catch (error) { if (alive()) this.setData({ error:error.message || error.msg || '无法读取到货凭据' }); }
+        if (alive()) { selection.path = path; this.restorePhoto(); }
+      } catch (error) { if (alive()) { selection.error = error.message || error.msg || '无法读取到货凭据'; this.restorePhoto(); } }
     }, fail: error => {
       if (!/cancel/i.test(error?.errMsg || '') && alive() && !this.data.saving) {
         const message = '照片选择失败，请检查相册或相机权限后重试';
-        this.setData({ error: message });
-        wx.showToast({ title: message, icon: 'none' });
+        selection.error = message;
+        this.restorePhoto();
       }
     } });
+  },
+  restorePhoto() {
+    const choice = this.__reshipPhoto;
+    if ((!choice?.path && !choice?.error) || this.data.loading || this.data.saving || !this.active || this.ticket) return;
+    this.__reshipPhoto = null;
+    if (!choice.valid() || !this.canWrite() || choice.supply !== this.draftSupply || choice.selected !== this.data.selectedReship
+        || !this.data.reships.some(r => id(r.id) === choice.selected)) return;
+    if (choice.error) {
+      this.setData({ error: choice.error });
+      wx.showToast({ title: choice.error, icon: 'none' });
+    } else this.setData({ photo: choice.path, error: '' });
   },
   openQuality(e) {
     const row = this.data.qualityRows.find(r => r.id === id(e.currentTarget.dataset.id));
@@ -144,11 +182,12 @@ Page({
         || !day(arrivalDate) || arrivalDate > day(Date.now())) {
       return this.setData({ error: '请选择待补原单，填写实际数量、收货流水并上传现场照片' });
     }
-    const valid = http.sessionGuard();
+    const valid = http.sessionGuard(), supply = this.draftSupply;
     this.setData({ saving: true, error: '' });
     try {
       const fileAssetId = await api.uploadVoucher(photo, 'ENG_SITE_PHOTO');
-      if (!this.canWrite() || !valid() || this.data.selectedReship !== selectedReship) return;
+      if (!this.canWrite() || !valid() || this.draftSupply !== supply || this.data.selectedReship !== selectedReship
+          || !this.data.reships.some(r => id(r.id) === selectedReship)) return;
       await this.storeAndSend('reship', { parentReceiptId: selectedReship, actual: String(arrivalQuantity).trim(),
         transactionNo: transaction.trim(), quality: qualityIndex === 1 ? 'REJECTED' : 'OK', fileAssetId, occurredAt: arrivalDate, note: arrivalNote.trim() });
     } catch (e) { if (this.active && valid()) this.setData({ error: e.message || e.msg || '上传现场照片失败' }); }
@@ -174,13 +213,16 @@ Page({
       clear();
       if (!valid() || this.closed || key !== this.cacheKey) return;
       this.ticket = null;
-      this.setData({ ...initial, loading: true });
+      if (ticket.action === 'reship') this.__reshipPhoto = null;
+      this.setData({ ...(ticket.action === 'movement' ? movementForm : reshipForm), uncertain: false, error: '', loading: true });
       if (this.active) { wx.showToast({ title: '已登记' }); await this.load(); }
     } catch (e) {
       if (!valid() || this.closed || key !== this.cacheKey) return;
       const code = Number(e.code), uncertain = !Number.isFinite(code) || code <= 0 || code === 1099000000 || code >= 500 && code < 600;
       if (!uncertain) { clear(); this.ticket = null; }
       this.setData({ uncertain, error: uncertain ? '提交结果待核对，可重试原请求' : e.message || e.msg || '登记失败' });
-    } finally { if (valid() && !this.closed && key === this.cacheKey) this.setData({ saving: false }); }
+    } finally {
+      if (valid() && !this.closed && key === this.cacheKey) { this.setData({ saving: false }); this.restorePhoto(); }
+    }
   }
 });

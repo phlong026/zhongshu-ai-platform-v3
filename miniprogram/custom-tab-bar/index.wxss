@@ -11,3 +11,6 @@
 .tab-icon-state.is-on { opacity: 1; }
 .tab-icon.muted-icon { filter: grayscale(1); opacity: .55; }
 .pressed { opacity: .7; }
+.tab.finance-pressed { background:#f5f1eb; }
+.finance-tab-glyph { display:block;width:100%;height:100%; }
+.finance-tab-glyph.finance-tab-glyph-neutral { filter:grayscale(1); }

@@ -14,6 +14,7 @@
             <input placeholder="搜索客户、城市或合同编号" aria-label="搜索已签合同" maxlength="80" value="{{filingKeyword}}" bindinput="filingKeyword" confirm-type="search" bindconfirm="searchFiling"/>
             <button class="eng-outline" bindtap="searchFiling" loading="{{filingMode==='loading'}}" disabled="{{filingMode==='loading'||busy}}">查询合同</button>
           </view>
+          <text wx:if="{{filingMode==='idle'}}" class="eng-muted">请查询后选择已签合同。</text>
           <text wx:if="{{filingMode==='select'&&!filingRows.length}}" class="eng-muted">未找到可办理的已签合同。请核对搜索内容或联系业务确认签约。</text>
           <button wx:for="{{filingRows}}" wx:key="contractId" class="eng-row" data-id="{{item.contractId}}" bindtap="pickFilingContract">
             <view class="eng-grow"><text class="eng-name">{{item.customer}} {{item.city}}</text><text class="eng-muted">{{item.signedDate}} · 合同 {{item.contractId}}</text><text wx:if="{{item.projectId}}">已有工程 · {{item.projectName}}</text></view><text>选择 ›</text>

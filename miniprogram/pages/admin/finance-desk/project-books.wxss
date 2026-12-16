@@ -31,3 +31,25 @@
 .fin-page .book-transactions{padding-top:0}
 
 .fin-page .book-entry-actions.book-entry-actions-standalone{margin-bottom:18rpx}
+
+/* Payment details only: reuse the existing mask, scroll viewport and safe area. */
+.payment-detail-sheet .fin-heading{margin-bottom:14rpx}
+.payment-detail-sheet .fin-title{font-size:34rpx;line-height:1.35;min-width:0;overflow-wrap:anywhere}
+.fin-page .payment-detail-sheet .fin-heading .fin-text{min-width:44px;min-height:44px;font-size:var(--zs-font-body)}
+.payment-detail-summary{background:#f7f1e8;border-radius:18rpx;padding:20rpx 26rpx 24rpx;margin-bottom:24rpx}
+.payment-detail-name{display:block;color:var(--zs-brand);font-size:30rpx;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+.payment-detail-summary-row{display:flex;flex-wrap:wrap;align-items:center;gap:8rpx 20rpx;margin-top:10rpx}
+.payment-detail-amount{min-width:0;color:var(--zs-text);font-size:var(--zs-font-display);font-weight:720;line-height:1.16;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.payment-detail-status{border-radius:999rpx;padding:3rpx 14rpx;background:#efe2d0;color:var(--zs-brand);font-size:var(--zs-font-meta);line-height:1.45;overflow-wrap:anywhere}
+.payment-detail-status.is-void{background:var(--zs-danger-bg);color:var(--zs-danger)}
+.payment-detail-heading{display:block;color:var(--zs-text);font-size:var(--zs-font-title);font-weight:600;line-height:1.4;margin-bottom:4rpx}
+.payment-detail-sheet .book-info-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:start;gap:16rpx;padding:14rpx 0;font-size:var(--zs-font-body);line-height:1.45}
+.payment-detail-sheet .book-info-row>text:first-child{overflow-wrap:anywhere}
+.payment-detail-sheet .book-info-row>text:last-child{min-width:0;overflow-wrap:anywhere;white-space:normal;word-break:break-word}
+.payment-detail-actions{display:flex;flex-direction:column;gap:10rpx;margin-top:24rpx}
+.fin-page .payment-detail-sheet .payment-detail-cta{width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere;text-align:center;font-size:var(--zs-font-emphasis);font-weight:600;line-height:1.4}
+.fin-page .payment-detail-sheet .payment-detail-voucher{width:100%;min-height:44px;margin-top:0}
+.payment-detail-secondary{display:flex;flex-wrap:wrap;align-items:center}
+.fin-page .payment-detail-sheet .payment-detail-secondary .fin-text{flex:1 1 238rpx;min-height:44px;padding:8rpx;text-align:center;white-space:normal}
+.fin-page .payment-detail-sheet .payment-detail-secondary .payment-detail-void{color:var(--zs-danger);border-left:1rpx solid var(--zs-line)}
+@media (max-width:360px){.payment-detail-amount{font-size:52rpx}.payment-detail-sheet .book-info-row{gap:10rpx}}

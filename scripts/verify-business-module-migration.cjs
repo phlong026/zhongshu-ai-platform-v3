@@ -63,13 +63,19 @@ function harness(file, api = {}, role = 'sales-lead', persistence = {}) {
       throw Error('Unexpected dependency ' + name);
     }
   });
-  page.data = plain(page.data); page.actorScope = scope; page.actorSessionGeneration = generation;
-  page.setData = patch => { for (const [key, value] of Object.entries(patch)) {
-    const segments = key.replace(/\[(\d+)\]/g, '.$1').split('.'); let target = page.data;
-    for (const segment of segments.slice(0, -1)) target = target[segment] || (target[segment] = {});
-    target[segments.at(-1)] = value;
-  } };
-  return { page, state, calls, navigations, storage, toasts,wx, changeScope() { scope = 'post-2'; generation++; }, changeRole(value) { role = value; }, changeOrgType(value) { orgType = value; }, logout() { token = ''; generation++; } };
+  const definition=page;
+  function instantiate(){
+    const instance={...definition,data:plain(definition.data),actorScope:scope,actorSessionGeneration:generation};
+    instance.setData = patch => { for (const [key, value] of Object.entries(patch)) {
+      const segments = key.replace(/\[(\d+)\]/g, '.$1').split('.'); let target = instance.data;
+      for (const segment of segments.slice(0, -1)) target = target[segment] || (target[segment] = {});
+      target[segments.at(-1)] = value;
+    } };
+    return instance;
+  }
+  page=instantiate();
+  return { page, state, calls, navigations, storage, toasts,wx, changeScope() { scope = 'post-2'; generation++; }, changeRole(value) { role = value; }, changeOrgType(value) { orgType = value; }, logout() { token = ''; generation++; },
+    taskCenter(follow) { const center=instantiate();center.onLoad({view:'tasks',follow});center.onShow();return center; } };
 }
 
 test('link submission locks immediately and duplicate tap does not create another paid parse', async () => {
@@ -359,21 +365,25 @@ test('digital network retry freezes complete payload and key across page recreat
 
 test('digital submission accepts the real task DTO id and saves the same completed task', async () => {
   const id='90071992547409931',requests=[],saves=[];
-  const h=await readyDigital({tasks:taskApi(async(url,body,headers)=>{
+  const tasks=taskApi(async(url,body,headers)=>{
     if(url==='/franchise/content/tasks'){
       requests.push([plain(body),headers['Idempotency-Key']]);
       return {id,kind:'digital',status:'QUEUED',generationStatus:'QUEUED',resultState:'PENDING',result:{}};
     }
     assert.equal(url,'/franchise/content/tasks/'+id+'/save-work');saves.push([id,body.title]);return {workId:'90071992547409932'};
-  })});
+  });
+  tasks.page=async()=>[{id,kind:'digital',status:'QUEUED'}];
+  const h=await readyDigital({tasks,poll:async taskId=>({id:taskId,kind:'digital',status:'SUCCEEDED'})});
   Object.assign(h.page.data,{script:'同一人物口播',title:'张工',digitalPersonaId:'21',avatarCloneId:'31',voiceCloneId:'32'});
-  await h.page.generateDigitalOnline();assert.equal(requests[0][0].avatarCloneId,'31');assert.equal(requests[0][0].voiceCloneId,'32');assert.deepEqual(saves,[['90071992547409931','数字人口播｜张工']]);
-  assert.deepEqual(h.calls,[['poll',id]]);
-  assert.equal(h.page.data.digitalRetry,false);assert.equal(h.storage.size,0);assert.match(h.navigations[0],/view=tasks/);
+  await h.page.generateDigitalOnline();assert.equal(requests[0][0].avatarCloneId,'31');assert.equal(requests[0][0].voiceCloneId,'32');
+  assert.deepEqual(h.calls,[]);assert.equal(saves.length,0);assert.match(h.navigations[0],new RegExp('view=tasks&follow='+id+'$'));
+  h.page.onHide();h.taskCenter(id);await flush();
+  assert.deepEqual(saves,[[id,'数字人口播｜张工']]);assert.deepEqual(h.calls,[['poll',id]]);
+  assert.equal(h.page.data.digitalRetry,false);assert.equal(h.storage.size,0);
 });
 
 test('digital retry after a lost response replays the frozen request and resumes its original task id', async () => {
-  const requests=[],saves=[],accepted=new Map();let loseResponse=true;
+  const id='90071992547409933',requests=[],saves=[],accepted=new Map();let loseResponse=true;
   const tasks=taskApi(async(url,body,headers)=>{
     if(url==='/franchise/content/tasks'){
       const key=headers['Idempotency-Key'];requests.push([plain(body),key]);
@@ -386,11 +396,14 @@ test('digital retry after a lost response replays the frozen request and resumes
   });
   const first=await readyDigital({tasks});Object.assign(first.page.data,{script:'原口播稿',title:'原标题',digitalPersonaId:'21',avatarCloneId:'31',voiceCloneId:'32'});
   await first.page.generateDigitalOnline();assert.equal(first.page.data.digitalRetry,true);assert.equal(first.navigations.length,0);
-  const retry=harness('studio/index.js',{tasks},'sales-lead',{storage:first.storage});
+  tasks.page=async()=>[{id,kind:'digital',status:'RUNNING'}];
+  const retry=harness('studio/index.js',{tasks,poll:async taskId=>({id:taskId,kind:'digital',status:'SUCCEEDED'})},'sales-lead',{storage:first.storage});
   retry.page.restoreDigitalAttempt();retry.page.data.script='重试不应替换原稿';await retry.page.generateDigitalOnline();
   assert.deepEqual(requests[0],requests[1]);assert.equal(accepted.size,1);
-  assert.deepEqual(retry.calls,[['poll','90071992547409933']]);assert.deepEqual(saves,[{title:'数字人口播｜原标题'}]);
-  assert.equal(retry.page.data.digitalRetry,false);assert.equal(retry.storage.size,0);assert.match(retry.navigations[0],/view=tasks/);
+  assert.deepEqual(retry.calls,[]);assert.equal(saves.length,0);assert.match(retry.navigations[0],new RegExp('view=tasks&follow='+id+'$'));
+  retry.page.onHide();retry.taskCenter(id);await flush();
+  assert.deepEqual(retry.calls,[['poll',id]]);assert.deepEqual(saves,[{title:'数字人口播｜原标题'}]);
+  assert.equal(retry.page.data.digitalRetry,false);assert.equal(retry.storage.size,0);
 });
 
 test('task create normalizes the legacy taskId response without replacing the canonical id', async () => {
@@ -728,12 +741,19 @@ test('task center hides explicit test records but retains real text and video ta
  assert.equal(h.page.data.tasks[0].outputType,'text');assert.equal(h.page.data.tasks[1].stageLabel,'正在处理');
  assert.equal(h.page.data.tasks[1].progress,undefined);assert.match(h.page.data.tasks[1].image,/video-filled/);
 });
-test('task filter switches and account changes reject late task list responses',async()=>{
- const first=deferred(),second=deferred();let n=0;const h=harness('studio/index.js',{tasks:{page:()=>++n===1?first.promise:second.promise}});h.page.data.view='tasks';
- const a=h.page.syncApiTasks();h.page.data.taskFilter=2;const b=h.page.syncApiTasks();
- second.resolve([{id:'2',kind:'digital',status:'SUCCEEDED'}]);await b;
- first.resolve([{id:'1',kind:'digital',status:'RUNNING'}]);await a;
+test('task filter uses the newest selected tab and account changes reject late task list responses',async()=>{
+ const initial=deferred(),stale=deferred();let n=0;
+ const h=harness('studio/index.js',{tasks:{page:()=>++n===1?initial.promise:n===2?stale.promise:Promise.resolve([{id:'3',kind:'digital',status:'SUCCEEDED'}])}});
+ h.page.data.view='tasks';
+ const a=h.page.syncApiTasks();h.page.changeTaskFilter(event({index:2}));const b=h.page.syncApiTasks();
+ assert.equal(a,b,'filter switching shares the same unfiltered request');
+ initial.resolve([{id:'1',kind:'digital',status:'RUNNING'},{id:'2',kind:'digital',status:'SUCCEEDED'}]);await a;
  assert.deepEqual(plain(h.page.data.tasks.map(t=>t.id)),['2']);
+ const pending=h.page.syncApiTasks();h.changeScope();h.page.onShow();
+ const other=h.taskCenter('');await flush();
+ stale.resolve([{id:'4',kind:'digital',status:'SUCCEEDED'}]);await pending;
+ assert.deepEqual(plain(other.data.tasks.map(t=>t.id)),['3']);
+ assert.deepEqual(plain(h.page.data.tasks),[]);
 });
 
 test('ASR success plus exhausted save retries restores the same task without new transcription or charge',async()=>{

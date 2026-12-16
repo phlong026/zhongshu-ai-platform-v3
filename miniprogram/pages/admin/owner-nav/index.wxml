@@ -1,2 +1,2 @@
 <import src="../../../templates/owner-footer.wxml"/>
-<template is="owner-footer" data="{{tabs,active,selected:-1}}"/>
+<template is="owner-footer" data="{{tabs,active,selected:-1,compact:compactOwnerFooter}}"/>

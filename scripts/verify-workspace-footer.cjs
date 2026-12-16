@@ -186,3 +186,30 @@ test('原生底栏老板皮肤只给活动门店老板，其他角色和停用�
     assert.ok(bars[0].attrs.class.split(/\s+/).includes('tabbar'), role);
   }
 });
+
+test('batch2: 门店财务三栏每项只绘一次同源图标，按压及选中不缩不换图；总部老板紧凑而门店老板保持原尺寸', () => {
+ const { navigation }=require('../miniprogram/utils/organization');
+ const { render }=require('./role-page-runtime.cjs');
+ const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
+ const cfg=(role,orgType)=>navigation({role,orgType,api:true,loggedIn:true,active:true});
+ const styleOf=(role,orgType)=>cfg(role,orgType).stableFinanceFooter;
+ assert.equal(styleOf('finance','store'),true);
+ assert.equal(styleOf('finance-lead','store'),true);
+ assert.equal(!!styleOf('finance','headquarters'),false);
+ assert.equal(!!styleOf('sales','store'),false);
+ const nav=cfg('finance','store');
+ const stem='custom-tab-bar/index.wxml';
+ const draw=selected=>flatten(render(path.join(root,stem),{...nav,selected,hidden:false}));
+ const images=nodes=>nodes.filter(n=>n.tag==='image').map(n=>n.attrs.src);
+ const a=draw(16),b=draw(4);
+ assert.equal(images(a).length,3);
+ assert.deepEqual(images(a),images(b));
+ assert.ok(a.filter(n=>n.tag==='button').every(n=>n.attrs['hover-class']==='finance-pressed'));
+ assert.doesNotMatch(rules('custom-tab-bar/index.wxss','.tab.finance-pressed'),/opacity|transform/);
+ assert.match(rules('custom-tab-bar/index.wxss','.tab.finance-pressed'),/background/);
+ assert.equal(cfg('boss','headquarters').compactOwnerFooter,true);
+ assert.equal(!!cfg('hq-admin','headquarters').compactOwnerFooter,false);
+ assert.equal(!!cfg('boss','store').compactOwnerFooter,false);
+ assert.match(rules('pages/admin/owner-nav/index.wxss','.boss-nav.owner-compact .boss-nav-icon'),/width:40rpx;height:40rpx/);
+ assert.match(rules('pages/admin/owner-nav/index.wxss','.boss-nav-icon'),/width:44rpx;height:44rpx/);
+});
