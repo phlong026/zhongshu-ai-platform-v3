@@ -41,6 +41,14 @@
         "type": "file"
       },
       {
+        "value": "assets/avatar-wang.jpg",
+        "type": "file"
+      },
+      {
+        "value": "assets/creation-down.png",
+        "type": "file"
+      },
+      {
         "value": "assets/studio-record-cover.jpg",
         "type": "file"
       },

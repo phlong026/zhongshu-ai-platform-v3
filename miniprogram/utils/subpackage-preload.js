@@ -5,8 +5,8 @@
  */
 // 与 app.json subPackages.root 保持一致（verify-launch-experience.cjs 校验两者相等）。
 const ROOTS = ['pages/design','pages/workflow','pages/contract-documents','pages/build','pages/account','pages/admin','pages/growth','pages/studio','pages/creation','pages/ai-video','pages/wallet','design-migration','pages/home-metrics','pages/customer-flow','pages/headquarters','pages/external-entrust','pages/external-handover'];
-// 每个进程内同一下载只发起一次；已下载的分包由微信常驻本地。
-const started = new Set();
+// 仅合并在途和已成功的预取；失败不自旋，下一次进入时可重试。
+const started = new Map();
 
 /** 页面路径所属分包 root；主包页面返回空串 */
 function packageOf(url) {
@@ -29,13 +29,13 @@ function preload(names) {
   const launched = [];
   for (const name of names || []) {
     if (!name || started.has(name)) continue;
-    started.add(name);
+    const request = {};
+    started.set(name, request);
+    const fail = () => { if (started.get(name) === request) started.delete(name); };
     try {
-      wx.loadSubpackage({ name });
+      wx.loadSubpackage({ name, fail });
       launched.push(name);
-    } catch (error) {
-      started.delete(name);
-    }
+    } catch (error) { fail(); }
   }
   return launched;
 }
