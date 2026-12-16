@@ -136,6 +136,13 @@ public class CommissionController {
                 commissionService.displayStatus(c),commissionService.allowedActions(post,c))).toList(),result.getTotal()));
     }
 
+    @GetMapping("/commissions/workbench/month")
+    @Operation(summary = "旧业务总览：本月创建的可见委托单数，不代表设计费或实收")
+    @PreAuthorize("@post.has('franchise:commission:query')")
+    public CommonResult<CommissionService.BusinessMonth> businessMonth() {
+        return success(commissionService.businessMonth(currentPost.require()));
+    }
+
     @GetMapping("/commissions/workbench-counts")
     @PreAuthorize("@post.has('franchise:commission:query')")
     public CommonResult<java.util.Map<String,Long>> workbenchCounts() {

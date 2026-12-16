@@ -33,6 +33,39 @@ class ContentDigitalFlowPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource ContentTaskStore store;
     final ObjectMapper json=new ObjectMapper();
 
+    @Test void businessRecentWorkIsTheFirstAuthorizedWorkAndDoesNotLimitTheLibrary() throws Exception {
+        var jdbc = new JdbcTemplate(dataSource);
+        store.insert(920L, 76L, 22L, "digital", "{\"text\":\"屋顶采光\"}", null);
+        jdbc.update("""
+                INSERT INTO fr_content_draft(id,company_id,author_user_id,task_id,kind,title,update_time,trashed_at,deleted)
+                VALUES (1920,76,22,NULL,'digital','较早','2026-12-01',NULL,false),
+                       (1921,76,22,NULL,'digital','同日','2026-12-02',NULL,false),
+                       (1922,76,22,920,'digital','','2026-12-02',NULL,false),
+                       (1923,76,33,NULL,'digital','其他人','2026-12-03',NULL,false),
+                       (1924,77,22,NULL,'digital','其他门店','2026-12-04',NULL,false),
+                       (1925,76,22,NULL,'digital','回收站','2026-12-05',now(),false),
+                       (1926,76,22,NULL,'digital','已删除','2026-12-06',NULL,true)
+                """);
+        var drafts = new ContentDraftService(draftMapper, null, null, null, jdbc);
+        currentPost.use(new PostSnapshot(920L,22L,76L,"store","sales",null,false,Set.of()));
+        var controller = new cn.iocoder.yudao.module.franchise.content.controller.admin.ContentDraftController();
+        ReflectionTestUtils.setField(controller,"currentPost", currentPost);
+        ReflectionTestUtils.setField(controller,"drafts", drafts);
+        ReflectionTestUtils.setField(controller,"postPermissions",
+                mock(cn.iocoder.yudao.module.platform.authz.PostPermissionEvaluator.class));
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        for (String mode : List.of("", "?recent=true", "?recent=false")) {
+            var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                    "/franchise/content/drafts"+mode)).andReturn().getResponse();
+            assertThat(response.getStatus()).isEqualTo(200);
+            var rows = json.readTree(response.getContentAsByteArray()).path("data");
+            assertThat(rows.size()).isEqualTo(mode.equals("?recent=true") ? 1 : 3);
+            assertThat(rows.get(0).path("workId").asText()).isEqualTo("1922");
+            assertThat(rows.get(0).path("title").asText()).isEqualTo("数字人口播｜屋顶采光");
+        }
+        assertThat(drafts.listWorks(76L,22L,true)).extracting(FrContentDraftDO::getId).containsExactly(1925L);
+    }
+
     @Test void workTitleDefaultsToTheTaskThemeAndHistoricalBlankTitlesOnlyReadTheirOwnTasks() {
         var jdbc = new JdbcTemplate(dataSource);
         long companyId = 73L;
