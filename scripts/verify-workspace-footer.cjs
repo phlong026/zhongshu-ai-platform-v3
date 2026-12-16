@@ -112,3 +112,77 @@ test('禁用整页滚动的原生创作页保留内部滚动，末条作品与�
   assert.equal(owner.attrs.bindtap, 'go');
   assert.equal(owner.attrs['data-page'], 'profile');
 });
+
+test('门店老板四个页面共用同一底栏样式、按钮和图标，切换只改选中态', () => {
+  const { render } = require('./role-page-runtime.cjs');
+  const { navigation } = require('../miniprogram/utils/organization');
+  const flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])]);
+  const hasClass = (node, name) => (node.attrs?.class || '').split(/\s+/).includes(name);
+  const native = 'custom-tab-bar/index.wxml', owner = 'pages/admin/owner-nav/index.wxml';
+  const packedRoots = JSON.parse(read('app.json')).subPackages.map(pkg => pkg.root + '/');
+  const ignore = require('../project.config.json').packOptions.ignore;
+  function footer(file, data) {
+    const nodes = flatten(render(path.join(root, file), data));
+    const bars = nodes.filter(node => hasClass(node, 'boss-nav') || hasClass(node, 'tabbar'));
+    assert.equal(bars.length, 1, '只渲染一条底栏');
+    assert.ok(hasClass(bars[0], 'boss-nav'), file + ' 必须使用现有老板样式');
+    return flatten(bars[0].children).filter(node => node.tag === 'button').map(button => ({
+      label: button.attrs['aria-label'], to: button.attrs['data-index'], page: button.attrs['data-page'],
+      selected: hasClass(button, 'active'), tap: button.attrs.bindtap,
+      images: flatten(button.children).filter(node => node.tag === 'image').map(image =>
+        [image.attrs.src, hasClass(image, 'is-on')])
+    }));
+  }
+  for (const role of ['boss', 'owner']) {
+    const nav = navigation({ role, orgType: 'store', loggedIn: true, active: true, api: true });
+    assert.deepEqual(nav.tabs.map(tab => tab.text), ['工作台', '业务', '工程', '我的']);
+    const views = [
+      ...['home', 'business', 'engineering'].map(active => footer(owner, { tabs: nav.tabs, active })),
+      footer(native, { ...nav, selected: 4, hidden: false })
+    ];
+    for (const [index, buttons] of views.entries()) {
+      assert.deepEqual(buttons.map(button => button.selected), views.map((_, i) => i === index));
+      assert.deepEqual(buttons.map(button => button.label), ['工作台', '业务', '工程', '我的']);
+      assert.deepEqual(buttons.map(button => Number(button.to)), [10, 11, 12, 4]);
+      assert.ok(buttons.every(button => button.tap === 'go'));
+      const pictures = buttons.map(button => button.images.map(([src]) => src));
+      assert.deepEqual(pictures, views[0].map(button => button.images.map(([src]) => src)));
+      assert.deepEqual(pictures.map(sources => sources.length), [2, 2, 2, 2]);
+      assert.ok(buttons.every(button => button.images.filter(([, on]) => on).length === 1));
+      for (const src of pictures.flat()) {
+        const file = src.slice(1);
+        assert.ok(src.startsWith('/assets/'));
+        assert.ok(!packedRoots.some(pkg => file.startsWith(pkg)), '原生我的不能引用分包资源');
+        assert.ok(!ignore.some(rule => rule.type === 'file' && rule.value === file));
+        assert.ok(fs.existsSync(path.join(root, file)), src);
+      }
+    }
+    assert.deepEqual(views[3][1].images.map(([src]) => src), [
+      '/assets/owner-nav-business.png', '/assets/owner-nav-business-active.png'
+    ], '保留老板原有业务图标，不换成通用图标');
+  }
+  for (const selector of ['.boss-nav', '.boss-nav-item', '.boss-nav-icon', '.boss-nav-img',
+    '.boss-nav-img.is-on', '.boss-nav-item.active', '.boss-nav-item .muted']) {
+    const css = rules('pages/admin/owner-nav/index.wxss', selector);
+    assert.ok(css, selector);
+    assert.equal(rules('custom-tab-bar/index.wxss', selector), css, selector);
+  }
+});
+
+test('原生底栏老板皮肤只给活动门店老板，其他角色和停用岗位保留原样', () => {
+  const { render } = require('./role-page-runtime.cjs');
+  const { navigation } = require('../miniprogram/utils/organization');
+  const file = path.join(root, 'custom-tab-bar/index.wxml');
+  for (const [role, orgType, active, loggedIn] of [
+    ['boss', 'headquarters', true, true], ['hq-admin', 'headquarters', true, true],
+    ['finance', 'headquarters', true, true], ['finance-lead', 'store', true, true],
+    ['sales', 'store', true, true], ['engineer', 'store', true, true],
+    ['owner', 'store', false, true], ['boss', 'store', true, false],
+    ['unmapped', 'store', true, true]
+  ]) {
+    const nav = navigation({ role, orgType, active, loggedIn, api: true });
+    const bars = render(file, { ...nav, selected: 4, hidden: false }).filter(node => node.tag === 'view');
+    assert.equal(bars.length, 1, role);
+    assert.ok(bars[0].attrs.class.split(/\s+/).includes('tabbar'), role);
+  }
+});

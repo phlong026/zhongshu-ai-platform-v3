@@ -8,7 +8,8 @@ const read = path => fs.readFileSync(require.resolve('../miniprogram/' + path), 
 function navigation(t, roleCode = 'sales', orgType = 'store') {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const state = { generation: 1, post: { roleCode, orgType, orgId: 'shop', postId: 'post', tenantId: 'tenant' } };
-  const tabs = () => O.navigation({ active: true, loggedIn: true, api: true, role: state.post.roleCode, orgType: state.post.orgType }).tabs;
+  const config = () => O.navigation({ active: true, loggedIn: true, api: true, role: state.post.roleCode, orgType: state.post.orgType });
+  const tabs = () => config().tabs;
   const app = { globalData: {} }, flights = [], messages = [], writes = [], local = [];
   const route = kind => options => { flights.push({ kind, ...options }); };
   const wx = { navigateTo: route('push'), redirectTo: route('replace'), switchTab: route('native'),
@@ -19,21 +20,21 @@ function navigation(t, roleCode = 'sales', orgType = 'store') {
   const dependencies = id => {
     if (id.endsWith('/auth')) return auth;
     if (id.endsWith('/http')) return http;
-    if (id.endsWith('/workbench-nav')) return () => ({ tabs: tabs() });
+    if (id.endsWith('/workbench-nav')) return config;
     if (id.endsWith('/workspace-navigation')) return module.exports;
     return {};
   };
   const globals = { module, require: dependencies, wx, getCurrentPages: () => page ? [page] : [], getApp: () => app, setTimeout, clearTimeout };
   vm.runInNewContext(read('utils/workspace-navigation.js'), globals);
   const tick = (ms = 100) => t.mock.timers.tick(ms);
-  function mount(index, owner = false, methods = {}) {
+  function mount(index, owner = false, methods = {}, tabProperties = {}) {
     const target = tabs().find(tab => tab.index === index);
     const [path, query] = target.url.split('?');
     const componentFile = owner ? 'pages/admin/owner-nav/index.js' : 'custom-tab-bar/index.js';
     vm.runInNewContext(read(componentFile), { ...globals, Component: definition => { component = definition; } });
     const bound = component;
     const instance = { ...bound.methods, data: structuredClone(bound.data),
-      properties: { active: target.key.replace(/^owner-/, ''), activeIndex: target.native ? -1 : index, nested: !target.native },
+      properties: { active: target.key.replace(/^owner-/, ''), activeIndex: target.native ? -1 : index, nested: !target.native, ...tabProperties },
       setData(patch) { Object.assign(this.data, patch); writes.push({ ...patch }); } };
     page = { route: path.slice(1), options: Object.fromEntries(new URLSearchParams(query)), data: {},
       getTabBar: () => target.native ? instance : null, ...methods };
@@ -43,7 +44,8 @@ function navigation(t, roleCode = 'sales', orgType = 'store') {
       show: () => bound.pageLifetimes.show.call(instance),
       tap(i) {
         if (owner) return instance.go({ currentTarget: { dataset: { page: tabs().find(tab => tab.index === i).key.slice(6) } } });
-        return instance.switchTab({ currentTarget: { dataset: { index: i } } });
+        const e = { currentTarget: { dataset: { index: i } } };
+        return instance.data.ownerFooter ? instance.go(e) : instance.switchTab(e);
       } };
   }
   function localView(index, allow = true) {
@@ -111,7 +113,9 @@ test('业务原生 20 连点不经过中间路由；完成前只亮当前页，�
 
 test('老板从原生我的连点到工程只 push 一次；分包之间 replace；回原生走 switchTab', t => {
   const h = navigation(t, 'boss'), profile = h.mount(4);
+  assert.equal(profile.bar.data.ownerFooter, true);
   profile.tap(10); profile.tap(11); profile.tap(12); h.tick();
+  assert.equal(profile.bar.data.selected, 4, '目标页面提交前仍只高亮我的');
   assert.deepEqual(h.flights.map(r => [r.kind, r.url]), [['push', '/pages/admin/department/index?area=engineering']]);
   profile.hide(); const department = h.mount(12, true); h.flights[0].complete(); h.tick();
   department.tap(4); department.tap(10); h.tick();
@@ -121,6 +125,48 @@ test('老板从原生我的连点到工程只 push 一次；分包之间 replace
   owner.tap(4); h.tick();
   assert.equal(h.flights[2].kind, 'native');
   assert.equal(h.flights[2].url, '/pages/profile/index');
+});
+
+test('我的页挂起后按最新岗位切换底栏，不复用上个门店老板的皮肤', t => {
+  const h = navigation(t, 'owner'), profile = h.mount(4);
+  assert.equal(profile.bar.data.ownerFooter, true);
+  assert.equal(profile.bar.data.selected, 4);
+  h.writes.length = 0;
+  profile.bar.refresh();
+  assert.deepEqual(h.writes, [], '没有变化时不重绘按钮或皮肤');
+  profile.hide();
+  Object.assign(h.state.post, { roleCode:'sales', postId:'sales-post' });
+  profile.bar.refresh();
+  assert.deepEqual(h.writes, [], '挂起时不回写');
+  profile.show();
+  assert.equal(h.writes.length, 1);
+  assert.equal(profile.bar.data.ownerFooter, false);
+  assert.deepEqual(Array.from(profile.bar.data.tabs, tab => tab.text), ['首页', '创作', '客户', '我的']);
+  assert.equal(profile.bar.data.selected, 4);
+  profile.hide();
+  Object.assign(h.state.post, { roleCode:'boss', orgType:'headquarters', postId:'hq-post' });
+  profile.show();
+  assert.equal(profile.bar.data.ownerFooter, false, '总部老板自己的原生栏目布局不改变');
+  profile.hide();
+  Object.assign(h.state.post, { roleCode:'boss', orgType:'store', postId:'boss-post' });
+  profile.show();
+  assert.equal(profile.bar.data.ownerFooter, true);
+  assert.deepEqual(Array.from(profile.bar.data.tabs, tab => tab.text), ['工作台', '业务', '工程', '我的']);
+  assert.equal(profile.bar.data.selected, 4);
+});
+
+test('老板从资金原单打开只读项目账，嵌套公用栏不被改成老板的我的栏', t => {
+  const h = navigation(t, 'boss');
+  const ledger = h.mount(4, false, {
+    route: 'pages/admin/finance-desk/index', options: { view: 'project', readOnly: '1', id: '123' }
+  }, { activeIndex: 17, nested: true });
+  assert.equal(ledger.bar.data.ownerFooter, false);
+  assert.equal(ledger.bar.data.selected, 17, '修复不改变二级页已有选中值');
+  const detail = h.mount(4, false, { route: 'pages/admin/finance-desk/index' });
+  assert.equal(detail.bar.data.ownerFooter, false, '即使调用方漏传 nested，也不替换二级页皮肤');
+  const nested = h.mount(4, false, {}, { nested: true });
+  assert.equal(nested.bar.data.ownerFooter, false, '嵌套实例只走原渲染分支');
+  assert.equal(h.mount(4).bar.data.ownerFooter, true, '真正的原生我的仍用老板皮肤');
 });
 
 test('微信切换已发出时只保留最新意图；回调早于目标页时不在旧页执行', t => {
