@@ -23,7 +23,7 @@ function thousandths(value) {
   return result <= 10000000000 ? result : -1;
 }
 const initial = { line: null, editable: false, history: [], qualityRows: [], reships: [], receivers: [],
-  quantity: '', note: '', kindIndex: 0, receiverIndex: 0, selectedReship: '', arrivalQuantity: '',
+  quantity: '', note: '', kindIndex: 0, receiverIndex: 0, receiverId: '', selectedReship: '', arrivalQuantity: '',
   transaction: '', arrivalNote: '', arrivalDate: '', qualityIndex: 0, photo: '', error: '', saving: false, uncertain: false };
 const pendingKey = (post, page) => ['zs-material-flow-v1', post.tenantId, post.orgId, post.userId, post.postId,
   page.project, page.material].join(':');
@@ -78,7 +78,7 @@ Page({
       const qualityRows = line.receipts.filter(r => r.quality === 'REJECTED' && !r.qualified && id(r.id)).map(r =>
         ({ id: id(r.id), quantity: r.actualQuantity, url: '/pages/build/issues/index?project=' + this.project + '&supply=' + id(line.supplyId) + '&receipt=' + id(r.id) }));
       this.setData({ line, history, receivers, qualityRows, editable, reships: line.pendingReships.filter(r => id(r.id)),
-        loading: false, uncertain: !!this.ticket, receiverIndex: this.data.receiverIndex < receivers.length ? this.data.receiverIndex : 0 });
+        loading: false, uncertain: !!this.ticket, receiverIndex: receivers.findIndex(r => r.id === this.data.receiverId) });
     } catch (e) { if (alive()) this.setData({ loading: false, error: e.message || '读取材料原单失败' }); }
   },
   canWrite() {
@@ -95,7 +95,7 @@ Page({
     }
   },
   pickKind(e) { if (!this.data.saving && !this.ticket && kinds[e.detail.value]) this.setData({ kindIndex: Number(e.detail.value) }); },
-  pickReceiver(e) { if (!this.data.saving && !this.ticket && this.data.receivers[e.detail.value]) this.setData({ receiverIndex: Number(e.detail.value) }); },
+  pickReceiver(e) { if (!this.data.saving && !this.ticket && this.data.receivers[e.detail.value]) this.setData({ receiverIndex: Number(e.detail.value), receiverId: this.data.receivers[e.detail.value].id, error: '' }); },
   pickQuality(e) { if (!this.data.saving && !this.ticket && qualityOptions[e.detail.value]) this.setData({ qualityIndex: Number(e.detail.value) }); },
   pickReship(e) {
     const selected = id(e.currentTarget.dataset.id);
@@ -130,11 +130,12 @@ Page({
   submitMovement() {
     if (!this.canWrite() || this.data.saving || this.ticket) return;
     const { line, quantity, note, kindIndex, receiverIndex, receivers } = this.data;
+    if (receivers[receiverIndex]?.id !== this.data.receiverId) return this.setData({ error: '接收人已变更，请重新选择接收人或未指定' });
     const amount = thousandths(quantity);
     if (amount <= 0 || amount > thousandths(line.availableQuantity)) return this.setData({ error: '数量须大于零、最多三位小数，并在可分配量内' });
     if (!note.trim() || note.trim().length > 500) return this.setData({ error: '请填写500字以内的用途或原因' });
     return this.storeAndSend('movement', { materialId: this.material, kind: kinds[kindIndex].code, quantity: String(quantity).trim(),
-      note: note.trim(), receiverUserId: receivers[receiverIndex]?.id || null });
+      note: note.trim(), receiverUserId: this.data.receiverId || null });
   },
   async submitReship() {
     if (!this.canWrite() || this.data.saving || this.ticket) return;
