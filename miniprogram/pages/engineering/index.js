@@ -16,7 +16,8 @@ if (retiredSales) { wx.switchTab({ url: '/pages/business/index', fail: () => wx.
 if (post ? O.has(post.roleCode, 'engineer') : a.active && O.has(a.role, 'engineer')) { wx.reLaunch({ url: '/pages/build/home/index' }); return; }
 const nav = require('../../utils/workbench-nav')();
 this.setData({ ...nav, panel: null, canWork: nav.canEngineering, active: !nav.guest, deskTitle: '工程工作台', homeName:post&&post.name||'同事', roleLabel: post ? (O.roles[post.roleCode] || post.roleCode) : (X.roles[a.role] || '访客'), projectCount: '—', activeCount: '—', pendingCount: '—', deliveryCount: '—', todoCount: '—' });
-if (this.getTabBar()) { this.getTabBar().refresh?.(); this.getTabBar().setData({ selected: 2, hidden: false }); }
+const bar = this.getTabBar();
+if (bar) { bar.refresh?.(); if (bar.data?.hidden) bar.setData({ hidden: false }); }
 PTPage.refresh(this, false);
 this.refreshProjectCounts();
 },
