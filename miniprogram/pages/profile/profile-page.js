@@ -43,6 +43,75 @@ const emptyPrivate = () => ({ ...emptyCourse(), name: '', avatar: Profile.emptyP
   identityOrganization: '', identityRole: '', announcementTitle: '', entries: [], managementEntries: [], profileLoading: false, learningLoading: false,
   showAdminMap:false, showStoreMap:false, headquartersProfile:false });
 
+// Logged-in, guest and identity-gated are distinct. Never render guest or old role
+// menus while recovering an assignment; all profile hosts pass loggedIn to the template.
+function profileBar(page) { return page.getTabBar?.() || page.selectComponent?.('#finance-desk-nav'); }
+function showProfileGate(page, loading, message, hideBar=true) {
+  page.__profileFlight=null;
+  page.__profileKey='';
+  page.__courseCover='';
+  page.apiUnread=0;
+  const bar=profileBar(page);
+  if(!hideBar)bar?.refresh?.();
+  bar?.setData({hidden:hideBar,selected:4});
+  page.setData({ ...emptyPrivate(), loggedIn:null, profileLoading:loading, profileError:message,
+    ownerProfile:false, engineeringProfile:false, showStoreServices:false, learningAvailable:false });
+}
+function enterRecoveredProfileWorkspace(page, recovery) {
+  if(page.__profileHidden)return;
+  const scope=profileScope();
+  // 详情期间若用户另行换岗或换号，不把已失效的恢复结果当成新导航意图。
+  if(!scope||scope!==recovery.targetScope){
+    page.__profileRecovery=null;
+    return page.onShow();
+  }
+  if(recovery.landing)return;
+  const post=http.token()&&auth.currentApiPost();
+  if(!post||String(post.postId)!==String(http.currentPostId())||String(post.postId)===recovery.id)
+    return showProfileGate(page,false,'请核对工作身份后重试');
+  const target=O.navigation(O.apiContext(post)).tabs[0];
+  if(target.native&&target.url==='/'+page.route){
+    page.__profileRecovery=null;
+    return page.onShow();
+  }
+  const landing=recovery.landing={};
+  const current=()=>page.__profileRecovery===recovery&&recovery.landing===landing&&profileScope()===scope;
+  const options={url:target.url,success(){
+    if(current())page.__profileRecovery=null;
+  },fail(){
+    if(!current())return;
+    recovery.landing=null;
+    if(!page.__profileHidden)showProfileGate(page,false,'新工作台打开失败，请重新进入');
+  }};
+  try { return target.native?wx.switchTab(options):wx.reLaunch(options); }
+  catch (_) { options.fail(); }
+}
+function handleProfilePostRecovery({phase,status,invalidPostId,visible}) {
+  const id=String(invalidPostId||'');
+  if(phase==='begin'){
+    if(!id||this.__profileHidden||!http.token()||String(http.currentPostId())!==id)return;
+    this.__profileRecovery={id,status:'pending',originalScope:profileScope()};
+    showProfileGate(this,true,'正在确认工作身份…');
+    return;
+  }
+  const recovery=this.__profileRecovery;
+  if(!recovery||recovery.id!==id)return;
+  recovery.status=status;
+  if(status==='switched')recovery.targetScope=profileScope();
+  if(!visible||this.__profileHidden)return;
+  if(status==='switched')return enterRecoveredProfileWorkspace(this,recovery);
+  showProfileGate(this,false,status==='retry'?'身份暂未核实，请重试':'当前工作身份已变化，请重新进入');
+}
+function retryProfileWorkspace(page) {
+  const recovery=page.__profileRecovery;
+  if(page.data.profileLoading||recovery?.landing)return;
+  if(!http.token())return require('../../utils/page-navigation').open(account('login'));
+  if(recovery?.status==='retry'&&recovery.originalScope===profileScope()&&recovery.id===String(http.currentPostId()))
+    return auth.recoverPostInvalid(recovery.id).catch(()=>{});
+  if(recovery?.status==='switched')return enterRecoveredProfileWorkspace(page,recovery);
+  return require('../../utils/page-navigation').open(account('identity'));
+}
+
 function managementEntries(a) {
   if (!a.active) return [];
   if (a.api && a.orgType === 'headquarters' && a.role === 'hq-admin') return [
@@ -95,10 +164,22 @@ module.exports = function (tabIndex) {
     onHide() { this.__profileHidden = true; this.__profileFlight = null; },
     onUnload() { this.onHide(); },
     onShow() {
+      this.profilePostRecovery=handleProfilePostRecovery;
+      this.__profileHidden=false;
+      const apiPost=http.token()?auth.currentApiPost():null, recovery=this.__profileRecovery;
+      if(recovery){
+        if(recovery.status==='switched'&&http.token())return enterRecoveredProfileWorkspace(this,recovery);
+        if(recovery.status==='pending'&&recovery.originalScope===profileScope())return showProfileGate(this,true,'正在确认工作身份…');
+        if(recovery.status==='retry'&&recovery.originalScope===profileScope()&&recovery.id===String(http.currentPostId()))
+          return showProfileGate(this,false,'身份暂未核实，请重试');
+        this.__profileRecovery=null;
+      }
+      if(apiPost&&!Object.hasOwn(O.roles,apiPost.roleCode))
+        return showProfileGate(this,false,'当前岗位工作台暂未开放，可切换其他工作身份',false);
+      // 已知历史任职仍有本人资料和原已开放入口（例如旧设计行政的计价查询）。
+      const workbenchUnavailable=!!apiPost&&!O.enabled(apiPost.orgType,apiPost.roleCode);
       const s = A.load(), c = A.company(s), a = A.access.context(s);
-      const apiPost = http.token() ? auth.currentApiPost() : null;
       const key = profileScope(), sameScope = !!key && key === this.__profileKey;
-      this.__profileHidden = false;
       if (!sameScope) { this.__profileFlight = null; this.__courseCover = ''; this.apiUnread = 0; this.__profileDenied = false; }
       this.__profileKey = key;
       const bar = this.getTabBar && this.getTabBar();
@@ -123,7 +204,7 @@ module.exports = function (tabIndex) {
         learningAvailable: storeProfile || apiLoggedIn || !!course, learningLoading: apiLoggedIn, learningError: '',
         engineeringProfile, ownerProfile, headquartersProfile, loggedIn, showStoreServices: !loggedIn || storeProfile || (actor.orgType === 'headquarters' && !showAdminMap),
         showAdminMap, showStoreMap: !loggedIn || storeProfile || showAdminMap,
-        entries: entries(actor), managementEntries: managementEntries(actor),
+        entries: entries(actor), managementEntries: workbenchUnavailable?[]:managementEntries(actor), workbenchUnavailable,
         name: this.__profileDenied ? '' : s.profile.name, avatar: this.__profileDenied ? Profile.emptyProfile().avatar : s.profile.avatar, profileLoading: !!http.token(), profileError: '', role,
         company: apiLoggedIn ? (apiPost.orgName || '当前组织') : (c ? require('../../utils/access').rawBook(a.companyId)?.managementSettings?.company?.displayName || c.name : '未选择公司'),
         unread: apiLoggedIn ? (this.apiUnread || 0) : M.totalUnread(A.scoped(s,s.messages).filter(x => !x.read).length,0)
@@ -189,11 +270,16 @@ module.exports = function (tabIndex) {
     },
     open(e) {
       const d = e.currentTarget.dataset;
+      if (this.data.loggedIn===null) {
+        if(d.action==='retryProfileWorkspace')return retryProfileWorkspace(this);
+        return;
+      }
       if (d.admin) return openAdmin(d.admin);
       // entries carry a ready-made url; everything else is a named action (or, from older callers, a raw account view)
       let target = d.url;
       if (!target) {
         const action = d.action || (ACTIONS[d.view] ? d.view : ''), eng = this.data.engineeringProfile;
+        if (action === 'performance' && this.data.workbenchUnavailable) return;
         if (action === 'settings' && (!this.data.headquartersProfile || this.__profileKey !== profileScope())) return;
         if (action === 'storeMap' && !this.data.showStoreMap || action === 'performance' && this.data.showAdminMap) return;
         if (['services','selection','academy'].includes(action) && !this.data.showStoreServices) return;

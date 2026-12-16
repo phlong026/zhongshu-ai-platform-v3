@@ -333,7 +333,7 @@ for (const [role, expected] of [
   ['owner', { kind: 'reLaunch', url: '/pages/admin/home/index' }],
   ['finance', { kind: 'reLaunch', url: '/pages/admin/finance-desk/index' }],
   ['engineer', { kind: 'reLaunch', url: '/pages/build/home/index' }],
-  ['hq-design-admin', { kind: 'switchTab', url: '/pages/business/index' }],
+  ['hq-design-admin', { kind: 'switchTab', url: '/pages/profile/index' }],
   ['sales', { kind: 'switchTab', url: '/pages/business/index' }],
 ]) {
   test(role + ': home() 直达岗位首页，不经中转 tab 二次导航', () => {

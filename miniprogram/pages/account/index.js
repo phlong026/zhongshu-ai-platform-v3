@@ -14,11 +14,16 @@ const PFProfile=require('../../utils/platform-profile');
 const trainingRoot = '/pages/account/training/index';
 const storeMap = '/pages/account/store-map/index';
 const servicePreview = { services:'services', service:'services', selection:'selection', product:'selection' };
-function openApiHome(post) {
- const home=O.navigation(O.apiContext(post)).tabs[0];
- const options={url:home.url,fail:()=>wx.showToast({title:'工作台打开失败，请重试',icon:'none'})};
- // 专属工作台直接换根，避免 switchTab 的 onShow 内再次导航而互相等待。
- return home.native?wx.switchTab(options):wx.reLaunch(options);
+function openDestination(target, callbacks) {
+ const options={url:target.url,...callbacks};
+ try { return target.native?wx.switchTab(options):wx.reLaunch(options); }
+ catch (error) { callbacks.fail(error); }
+}
+const homeDestination=post=>O.navigation(O.apiContext(post)).tabs[0];
+function stayInPost(post){
+ const gen=http.sessionGuard();
+ const fields=['postId','orgId','orgType','tenantId','roleCode'];
+ return ()=>{const current=auth.currentApiPost();return gen()&&current&&fields.every(key=>String(current[key])===String(post[key]));};
 }
 const Files=require('../../utils/sample-files');
 const displayPurchase=p=>p?{...p,quote:p.quote?{...p.quote,file:Files.displayFile(p.quote.file)}:p.quote}:p;
@@ -30,7 +35,7 @@ const titles={selection:'众墅甄选',product:'商品详情',procure:'采购需
 const Learning=require('../../utils/learning-catalog');
 const courses=Learning.courses,resources=Learning.resources;
 Page({
- data:{view:'learning',title:'学习中心',tab:'课程',category:'全部',categories:['全部','自媒体运营','招商','业务销售','设计','工程','财务绩效','AI应用'],messageTab:'全部',messageTabs:['全部','业务','学习','系统'],messageStatus:'',messageError:'',profileLoading:false,profileError:'',messageHasMore:false,messageBusy:false,messageMode:'ALL',messagePending:0,messageModule:'',messageModuleIndex:0,messageModules:[],messageKeyword:'',messageDetail:null,messagePartial:'',orderTab:'全部',orderTabs:['全部','待沟通','待确认','进行中','已完成'],feedbackTab:'提交反馈',feedbackType:'使用问题',keyword:'',form:{},error:'',checked:false,expanded:false,courseTab:'课程目录',modal:null,paymentReceipt:null,busy:false,loginMode:'account',loginPolicy:null,consentOpen:false,consentChecked:false,consentDocument:'',passwordVisible:false,newPasswordVisible:false,confirmPasswordVisible:false,loginBusy:false,defaultAccount:null,rememberDefault:true,passwordChangeRequired:false,pendingAccountLogin:null,wechatPhoneRequired:false,wechatPhoneGeneration:null,staffAccountDelivery:null,services:A.services,chapters:A.chapters,apiLeavers:[],handoverLeaverIndex:0,apiReceivers:[],apiPendingRows:[],handoverPendingError:false,handoverSource:null,handoverItems:[],handoverRequirements:[],handoverReceivers:{},handoverPreviewBusy:false,handoverPreviewReady:false,handoverPreviewError:'',handoverBusy:false,handoverResult:null,reassignHint:'',handoverSearchQuery:'',handoverSearchRows:[],handoverSearchPage:0,handoverSearchHasMore:false,handoverSearchBusy:false,handoverSearchError:''},
+ data:{view:'learning',title:'学习中心',tab:'课程',category:'全部',categories:['全部','自媒体运营','招商','业务销售','设计','工程','财务绩效','AI应用'],messageTab:'全部',messageTabs:['全部','业务','学习','系统'],messageStatus:'',messageError:'',profileLoading:false,profileError:'',messageHasMore:false,messageBusy:false,messageMode:'ALL',messagePending:0,messageModule:'',messageModuleIndex:0,messageModules:[],messageKeyword:'',messageDetail:null,messagePartial:'',orderTab:'全部',orderTabs:['全部','待沟通','待确认','进行中','已完成'],feedbackTab:'提交反馈',feedbackType:'使用问题',keyword:'',form:{},error:'',checked:false,expanded:false,courseTab:'课程目录',modal:null,paymentReceipt:null,busy:false,loginMode:'account',loginPolicy:null,consentOpen:false,consentChecked:false,consentDocument:'',passwordVisible:false,newPasswordVisible:false,confirmPasswordVisible:false,loginBusy:false,loginLandingRetry:false,identitySwitching:false,defaultAccount:null,rememberDefault:true,passwordChangeRequired:false,pendingAccountLogin:null,wechatPhoneRequired:false,wechatPhoneGeneration:null,staffAccountDelivery:null,services:A.services,chapters:A.chapters,apiLeavers:[],handoverLeaverIndex:0,apiReceivers:[],apiPendingRows:[],handoverPendingError:false,handoverSource:null,handoverItems:[],handoverRequirements:[],handoverReceivers:{},handoverPreviewBusy:false,handoverPreviewReady:false,handoverPreviewError:'',handoverBusy:false,handoverResult:null,reassignHint:'',handoverSearchQuery:'',handoverSearchRows:[],handoverSearchPage:0,handoverSearchHasMore:false,handoverSearchBusy:false,handoverSearchError:''},
  onLoad(options){
   const preview = Object.hasOwn(servicePreview,options.view) && servicePreview[options.view];
   if (preview && !http.token()) {
@@ -46,7 +51,7 @@ Page({
   this.setData({loginBusy:true,error:''});
   return auth.restoreSession().then(post=>{if(this.loginFlowCurrent(generation)&&post)this.goAfterLogin(generation);})
    .catch(error=>{if(this.loginFlowCurrent(generation)&&!error.silent&&error.code!==401)this.setData({error:'自动登录暂未完成，请检查网络后重试'});})
-   .finally(()=>{if(this.loginFlowCurrent(generation))this.setData({loginBusy:false});});
+   .finally(()=>{if(this.loginFlowCurrent(generation)&&!this.__loginLanding)this.setData({loginBusy:false});});
  },
  refresh(reset=false){const s=A.load(),c=A.company(s),a=A.access.context(s),v=this.data.view,apiPost=(()=>{try{return http.token()?auth.currentApiPost():null;}catch(e){return null;}})(),apiLoggedIn=!!apiPost,loggedIn=s.session.loggedIn||apiLoggedIn;const profileKey=http.token()?'api:'+(http.currentUserId()||('session-'+http.sessionGeneration())):'local',profileChanged=this.__profileKey!==profileKey;this.__profileKey=profileKey;if(profileChanged&&(v==='profile'||v==='identity'))this.setData({profile:s.profile,'form.name':s.profile.name,profileLoading:false,profileError:'',busy:false});this.learningRole=apiLoggedIn?apiPost.roleCode:(a.active?a.role:'');const visibleCourses=Learning.coursesFor(this.learningRole),visibleResources=Learning.resourcesFor(this.learningRole);const key=apiLoggedIn?['api',apiPost.orgId,apiPost.postId].join(':'):[a.companyId,a.staffId,a.role].join(':');if(this.paymentActorKey&&this.paymentActorKey!==key)this.setData({paymentReceipt:null});if(this.paymentActorKey!==key){require('./platform-messages-page').invalidateAction(this);this.__messagesGen=(this.__messagesGen||0)+1;this.__messagesFlight=null;this.apiMessages=[];this.apiUnread=0;this.setData({messageStatus:'',messageError:'',messageHasMore:false,messageBusy:false,messageDetail:null,messagePending:0,messagePartial:''});}this.paymentActorKey=key;const guarded=['learning','course','resource','api-members','profile','messages','request','orders','order','plan','delivery','cancel','personal-performance','devices','permissions','binding','feedback','procure','purchases','purchase'],apiViews=['learning','course','resource','profile','messages','identity','devices','permissions','binding','personal-performance'],performancePeriod=v==='personal-performance'&&validPeriod(this.options.period)?this.options.period:'',localAllowed=v==='api-members'?false:v==='identity'?s.session.loggedIn:A.permitted(s,'account'),apiAllowed=apiLoggedIn&&(apiViews.includes(v)||v==='api-members'&&isOrgManager(apiPost));if((guarded.includes(v)||v==='identity')&&!localAllowed&&!apiAllowed){wx.redirectTo({url:'/pages/account/index?view='+(loggedIn?'access':'login')+'&return='+encodeURIComponent('/pages/account/index?view='+v+(this.id?'&id='+encodeURIComponent(this.id):'')+(performancePeriod?'&period='+performancePeriod:''))});return;}
  if((v==='course'&&!visibleCourses.some(course=>course.id===this.id))||(v==='resource'&&!visibleResources.some(resource=>resource.id===this.id))){this.setData({learningDenied:true,missing:false,currentCourse:null,resource:null,chapters:[],filteredCourses:[],filteredResources:[],error:''});return;}
@@ -202,7 +207,22 @@ Page({
  perform(action){try{A.mutate(s=>A.transition(s,this.id,action,{designerId:this.data.form.designerId,version:this.data.planVersion,checked:this.data.checked,note:this.data.form.note||'',result:this.data.form.cancelResult,file:this.data.form.cancelProof?.length?{name:'取消核对依据',paths:this.data.form.cancelProof}:null}));this.closeModal();this.setData({checked:false});this.refresh();wx.showToast({title:'已保存本地记录',icon:'none'});}catch(e){this.fail(e.message);}},
  previewPlan(){if(!this.data.order||!this.data.order.plan)return this.fail('方案尚未提交');const p=this.data.order.plan;this.setData({modal:{type:'preview',title:p.name,image:p.image,text:'当前订单 '+this.data.order.id+' · 方案 V'+p.version}});},
  previewDelivery(e){const file=(this.data.order&&this.data.order.delivery&&this.data.order.delivery.files||[])[Number(e.currentTarget.dataset.index)];if(!file)return this.fail('交付文件不存在');if(file.path)return wx.openDocument({filePath:file.path,showMenu:true,fail:()=>this.fail('文件无法读取，请联系服务方补传')});this.setData({modal:{type:'notice',title:file.name,text:'该文件暂不可下载。'}});},pickCancel(e){this.setData({'form.cancelResult':['核实未收款，取消','退回取消申请','款项待核实'][Number(e.detail.value)]});},selectRole(e){this.setData({selectedRole:e.currentTarget.dataset.role});},
- selectApiPost(e){const postId=e.currentTarget.dataset.postId;const post=auth.apiPosts().find(p=>String(p.postId)===String(postId));if(!post)return this.fail('岗位不存在或已失效，请重新登录');if(!O.enabled(post.orgType,post.roleCode))return this.fail('该岗位工作台暂未开放，请选择其他身份');auth.switchPost(postId);this.setData({staffAccountDelivery:null});wx.showToast({title:'已切换为'+(O.roles[post.roleCode]||post.roleCode)});this.refresh();openApiHome(post);},
+ selectApiPost(e){
+  if(this.__identityLanding)return;
+  const postId=e.currentTarget.dataset.postId,post=auth.apiPosts().find(p=>String(p.postId)===String(postId));
+  if(!post)return this.fail('岗位不存在或已失效，请重新登录');
+  if(!O.enabled(post.orgType,post.roleCode))return this.fail('该岗位工作台暂未开放，请选择其他身份');
+  if(String(http.currentPostId())!==String(postId))auth.switchPost(postId);
+  const attempt=this.__identityLanding={},sameSession=stayInPost(post);
+  this.setData({identitySwitching:true,staffAccountDelivery:null,error:''});
+  // success 可能早于目标页上栈。成功由原页 onHide 解锁，失败才原地释放。
+  return openDestination(homeDestination(post),{fail:()=>{
+   if(this.__identityLanding!==attempt)return;
+   this.stopIdentityLanding();
+   if(sameSession()){this.refresh();this.fail('工作身份已选，工作台打开失败，点该岗位重试');}
+  }});
+ },
+ stopIdentityLanding(){if(this.__identityLanding){this.__identityLanding=null;this.setData({identitySwitching:false});}},
  logoutApi(){try{auth.logout();this.setData({checked:false,staffAccountDelivery:null});this.refresh();wx.showToast({title:'已退出后端账号',icon:'none'});}catch(e){this.fail('退出失败，请重试');}},
  loadApiMembers(){const post=auth.currentApiPost();if(this.memberPageHidden||!isOrgManager(post)){this.setData({apiStaffRows:[],memberRosterStatus:''});return Promise.resolve();}const alive=http.sessionGuard();const seq=this.memberLoadSeq=(this.memberLoadSeq||0)+1; // R2 P1-2：序号守卫——旧刷新响应丢弃，不覆盖操作后最新列表
   const prevCtx=this.handoverCtx;
@@ -449,7 +469,7 @@ Page({
  togglePasswordVisibility(e){const keys={password:'passwordVisible',newPassword:'newPasswordVisible',confirmPassword:'confirmPasswordVisible'},key=keys[e.currentTarget.dataset.field];if(key)this.setData({[key]:!this.data[key]});},
  loginError(error,fallback){if(Number(error&&error.code)===1104000016){AccountLogin.clearConsent();this.loginConsent=null;this.setData({loginPolicy:null});}this.fail(error&&error.message||fallback);},
  passwordLoginError(error){if(Number(error&&error.code)===1104000016)return this.loginError(error,'请重新确认登录协议');this.setData({passwordLoginRecovery:true,error:'登录未完成，请核对完整账号和密码后重试。'});},
- cancelLoginFlow(options){const opts=options||{};this.loginGeneration=(this.loginGeneration||0)+1;this.accountLoginSeq=(this.accountLoginSeq||0)+1;if(this.loginSessionGeneration&&!opts.keepSession){auth.logout();this.loginSessionGeneration=0;}this.pendingConsentAction='';const patch={passwordLoginRecovery:false,loginBusy:false,wechatPhoneRequired:false,wechatPhoneGeneration:null,consentOpen:false,consentChecked:false,consentDocument:''};if(opts.clearSensitive)Object.assign(patch,{passwordVisible:false,newPasswordVisible:false,confirmPasswordVisible:false,passwordChangeRequired:false,pendingAccountLogin:null,'form.password':'','form.newPassword':'','form.confirmPassword':''});this.setData(patch);return this.loginGeneration;},
+ cancelLoginFlow(options){const opts=options||{};this.__loginLanding=null;this.__loginLandingScope=null;this.loginGeneration=(this.loginGeneration||0)+1;this.accountLoginSeq=(this.accountLoginSeq||0)+1;if(this.loginSessionGeneration&&!opts.keepSession){auth.logout();this.loginSessionGeneration=0;}this.pendingConsentAction='';const patch={passwordLoginRecovery:false,loginBusy:false,loginLandingRetry:false,wechatPhoneRequired:false,wechatPhoneGeneration:null,consentOpen:false,consentChecked:false,consentDocument:''};if(opts.clearSensitive)Object.assign(patch,{passwordVisible:false,newPasswordVisible:false,confirmPasswordVisible:false,passwordChangeRequired:false,pendingAccountLogin:null,'form.password':'','form.newPassword':'','form.confirmPassword':''});this.setData(patch);return this.loginGeneration;},
  loginFlowCurrent(generation){return generation===this.loginGeneration&&this.data.view==='login';},
  selectLoginMode(e){const mode=e.currentTarget.dataset.mode;if(mode===this.data.loginMode)return;this.cancelLoginFlow({clearSensitive:true});this.setData({loginMode:mode,error:''});},
  toggleRememberDefault(){this.setData({rememberDefault:!this.data.rememberDefault});},
@@ -460,6 +480,7 @@ Page({
  },
  accountLogin(){
   if(this.data.loginBusy)return;
+  if(this.data.loginLandingRetry)return this.retryLoginLanding();
   const loginName=String(this.data.form.accountQuery||'').trim(),password=this.data.form.password||'';
   if(!loginName)return this.fail('请输入管理员提供的完整账号');
   if(!password)return this.fail('请输入密码');
@@ -496,7 +517,9 @@ Page({
   return this.startWechatLogin(code);
  },
  startWechatLogin(phoneCode){
-  if(this.data.loginBusy)return;if(!this.ensureLoginConsent('wechat'))return;
+  if(this.data.loginBusy)return;
+  if(this.data.loginLandingRetry)return this.retryLoginLanding();
+  if(!this.ensureLoginConsent('wechat'))return;
   const generation=this.cancelLoginFlow({clearSensitive:true});this.setData({loginBusy:true,error:''});
   auth.login({appid:auth.appId(),phoneCode:phoneCode||undefined,consent:this.loginConsent}).then(result=>{
    if(!this.loginFlowCurrent(generation))return;
@@ -511,29 +534,47 @@ Page({
   });
  },
  finishAccountLogin(result,generation,account){const gen=generation===undefined?this.loginGeneration:generation;if(!this.loginFlowCurrent(gen))return;this.loadLoginSession(result,gen).then(()=>{if(!this.loginFlowCurrent(gen))return;if(account){if(this.data.rememberDefault){AccountLogin.saveDefault(account);this.setData({defaultAccount:account});}else if(this.data.defaultAccount&&String(this.data.defaultAccount.accountId)===String(account.accountId)){AccountLogin.clearDefault();this.setData({defaultAccount:null});}}this.goAfterLogin(gen);}).catch(()=>{});},
- loadLoginSession(result,generation){if(!this.loginFlowCurrent(generation))return Promise.reject({silent:true});if(!result||!result.accessToken){this.setData({loginBusy:false,error:'登录未完成，请重试'});return Promise.reject({silent:true});}auth.saveLogin(result,{remember:this.data.loginMode==='wechat'||this.data.rememberDefault});this.loginSessionGeneration=generation;const alive=auth.postLoadGuard();return auth.myPosts().then(posts=>{if(!this.loginFlowCurrent(generation)||!alive())return Promise.reject({silent:true});const list=(posts||[]).filter(Boolean);if(!list.length){auth.logout();this.loginSessionGeneration=0;this.setData({loginBusy:false,error:'当前账号暂无有效任职，请联系门店老板或平台管理员'});return Promise.reject({silent:true});}const preferred=list.find(p=>String(p.postId)===String(result.preferredPostId)),next=preferred||list[0];auth.savePosts(list);http.saveSession({postId:next.postId});return list;}).catch(e=>{if(!this.loginFlowCurrent(generation)||!alive()||e&&e.silent)throw e;this.setData({loginBusy:false,error:'岗位信息获取失败，请重试或返回登录'});throw e;});},
+ loadLoginSession(result,generation){if(!this.loginFlowCurrent(generation))return Promise.reject({silent:true});if(!result||!result.accessToken){this.setData({loginBusy:false,error:'登录未完成，请重试'});return Promise.reject({silent:true});}auth.saveLogin(result,{remember:this.data.loginMode==='wechat'||this.data.rememberDefault});this.loginSessionGeneration=generation;const alive=auth.postLoadGuard();return auth.myPosts().then(posts=>{if(!this.loginFlowCurrent(generation)||!alive())return Promise.reject({silent:true});const list=(posts||[]).filter(Boolean);if(!list.length){auth.logout();this.loginSessionGeneration=0;this.setData({loginBusy:false,error:'当前账号暂无有效任职，请联系门店老板或平台管理员'});return Promise.reject({silent:true});}const next=O.entryPost(list,result.preferredPostId);auth.savePosts(list);http.saveSession({postId:next.postId});return list;}).catch(e=>{if(!this.loginFlowCurrent(generation)||!alive()||e&&e.silent)throw e;this.setData({loginBusy:false,error:'岗位信息获取失败，请重试或返回登录'});throw e;});},
  afterRealLogin(result){this.finishAccountLogin(result);},
- goAfterLogin(generation){
-  if(generation!==undefined&&!this.loginFlowCurrent(generation))return;
-  const post=auth.currentApiPost();
-  if(!post){auth.logout();this.loginSessionGeneration=0;this.setData({loginBusy:false,error:'当前账号暂无有效任职，请联系门店老板或平台管理员'});return;}
-  this.loginSessionGeneration=0;wx.showToast({title:'以'+(O.roles[post.roleCode]||post.roleCode)+'身份进入',icon:'none'});
-  const requested=this.data.view==='login'&&this.options?.return;
-  if(typeof requested==='string'&&requested.length<=300&&String(post.postId)===String(http.currentPostId())&&O.enabled(post.orgType,post.roleCode)){
-   const destination=routeValue(requested);
-   if(destination==='/pages/profile/index')return wx.switchTab({url:destination});
-   if(destination==='/pages/wallet/company-recharge/index')return wx.reLaunch({url:destination});
-   const announcement=require('./announcements/model').returnPath(requested);
-   if(announcement)return wx.reLaunch({url:announcement,fail:()=>wx.showToast({title:'公告打开失败，请重试',icon:'none'})});
+ loginDestination(post,workbenchOnly){
+  const home=homeDestination(post),requested=!workbenchOnly&&this.data.view==='login'&&this.options?.return;
+  if(typeof requested!=='string'||requested.length>300||String(post.postId)!==String(http.currentPostId())||!O.enabled(post.orgType,post.roleCode))return home;
+  const destination=routeValue(requested);
+  if(destination==='/pages/profile/index')return {url:destination,native:true};
+  if(destination==='/pages/wallet/company-recharge/index')return {url:destination};
+  const announcement=require('./announcements/model').returnPath(requested);
+  if(announcement)return {url:announcement};
    const allowedService = post.orgType==='store' && ['/pages/account/index?view=services','/pages/account/index?view=selection',trainingRoot+'?entry=academy'].includes(destination);
    const allowedMap = destination===storeMap && (post.orgType==='store'||require('../../utils/store-map-access').canViewAllStores(post));
    const allowedEngineering = post.orgType==='store' && /^\/pages\/build\/(?:projects|record)\/index(?:\?[^#\s]*)?$/.test(destination);
-   if (allowedService || allowedMap || allowedEngineering || destination===trainingRoot) return wx.reLaunch({url:destination,fail:()=>openApiHome(post)});
-  }
-  return openApiHome(post);
+  return allowedService||allowedMap||allowedEngineering||destination===trainingRoot?{url:destination}:home;
  },
- onHide(){if(['profile','identity'].includes(this.data.view)&&(this.data.profileLoading||this.data.busy)&&http.token()){this.__profileNeedsRefresh=true;this.setData({profileLoading:false});}if(this.data.view==='messages'){this.__messagesGen=(this.__messagesGen||0)+1;require('./platform-messages-page').invalidateAction(this);}this.__policySeq=(this.__policySeq||0)+1;this.loginPolicyPromise=null;this.__profileGeneration=(this.__profileGeneration||0)+1;if(this.data.view==='profile')this.setData({busy:false});if(this.data.view==='login')this.cancelLoginFlow({clearSensitive:true});if(this.data.view==='api-members'){this.memberPageHidden=true;this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.resetHandoverPreview();this.resetHandoverSearch();this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({apiMembersBusy:false,staffAccountDelivery:null,apiStaffRows:[],memberRosterStatus:''});}},
- onUnload(){this.__photoSelections=null;this.memberPageClosed=true;this.handoverActionSeq=(this.handoverActionSeq||0)+1;this.handoverDeferredOutcome=null;this.memberPageHidden=true;this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.resetHandoverPreview();this.resetHandoverSearch();if(this.data.view==='messages')require('./platform-messages-page').invalidateAction(this,false);this.__messagesGen=(this.__messagesGen||0)+1;this.__messagesFlight=null;this.__policySeq=(this.__policySeq||0)+1;this.loginPolicyPromise=null;this.__profileGeneration=(this.__profileGeneration||0)+1;this.cancelLoginFlow({clearSensitive:true});this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({apiMembersBusy:false,staffAccountDelivery:null});},
+ goAfterLogin(generation,workbenchOnly=false){
+  if((generation!==undefined&&!this.loginFlowCurrent(generation))||this.__loginLanding)return;
+  const post=auth.currentApiPost();
+  if(!post){auth.logout();this.loginSessionGeneration=0;this.setData({loginBusy:false,error:'当前账号暂无有效任职，请联系门店老板或平台管理员'});return;}
+  // 凭据和任职已确认；只重试进入页面，不重复提交密码或微信凭据。
+  this.loginSessionGeneration=0;
+  const attempt=this.__loginLanding={},sameSession=this.__loginLandingScope=stayInPost(post);
+  const destination=this.loginDestination(post,workbenchOnly);
+  this.setData({loginBusy:true,loginLandingRetry:false,loginLandingHomeAvailable:destination.url!==homeDestination(post).url,error:'','form.password':'','form.newPassword':'','form.confirmPassword':''});
+  const complete=(failed)=>{
+   if(this.__loginLanding!==attempt)return;
+   this.__loginLanding=null;
+   if(!sameSession())return this.setData({loginBusy:false,loginLandingRetry:false,error:'工作身份已变化，请重新进入'});
+   this.setData({loginBusy:false,loginLandingRetry:failed,error:failed?'登录已完成，但页面打开失败。请重试。':''});
+  };
+  return openDestination(destination,{success:()=>complete(false),fail:()=>complete(true)});
+ },
+ retryLoginLanding(event){
+  if(this.data.loginBusy||!this.data.loginLandingRetry)return;
+  const workbenchOnly=String(event?.currentTarget?.dataset?.workbench)==='true';
+  if(http.token()&&this.__loginLandingScope?.())return this.goAfterLogin(this.loginGeneration,workbenchOnly);
+  if(http.token())return this.resumeLogin();
+  this.setData({loginLandingRetry:false,error:'登录已失效，请重新登录'});
+ },
+ onHide(){this.stopIdentityLanding();if(['profile','identity'].includes(this.data.view)&&(this.data.profileLoading||this.data.busy)&&http.token()){this.__profileNeedsRefresh=true;this.setData({profileLoading:false});}if(this.data.view==='messages'){this.__messagesGen=(this.__messagesGen||0)+1;require('./platform-messages-page').invalidateAction(this);}this.__policySeq=(this.__policySeq||0)+1;this.loginPolicyPromise=null;this.__profileGeneration=(this.__profileGeneration||0)+1;if(this.data.view==='profile')this.setData({busy:false});if(this.data.view==='login')this.cancelLoginFlow({clearSensitive:true});if(this.data.view==='api-members'){this.memberPageHidden=true;this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.resetHandoverPreview();this.resetHandoverSearch();this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({apiMembersBusy:false,staffAccountDelivery:null,apiStaffRows:[],memberRosterStatus:''});}},
+ onUnload(){this.stopIdentityLanding();this.__photoSelections=null;this.memberPageClosed=true;this.handoverActionSeq=(this.handoverActionSeq||0)+1;this.handoverDeferredOutcome=null;this.memberPageHidden=true;this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.resetHandoverPreview();this.resetHandoverSearch();if(this.data.view==='messages')require('./platform-messages-page').invalidateAction(this,false);this.__messagesGen=(this.__messagesGen||0)+1;this.__messagesFlight=null;this.__policySeq=(this.__policySeq||0)+1;this.loginPolicyPromise=null;this.__profileGeneration=(this.__profileGeneration||0)+1;this.cancelLoginFlow({clearSensitive:true});this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({apiMembersBusy:false,staffAccountDelivery:null});},
  logout(){this.setData({modal:{type:'logout',title:'退出登录',text:'退出后保留本机已有记录，可重新登录查看。'}});},
  confirmModal(){const m=this.data.modal;if(!m)return;if(m.type==='logout'){try{A.mutate(s=>{A.logout(s);});wx.switchTab({url:'/pages/profile/index'});}catch(e){this.fail('退出失败，请重试');}return;}if(m.type==='lesson')return this.completeLesson();if(m.type==='demo'||m.type==='cancel'||m.type==='cancel-resolution')return this.perform(m.action);this.closeModal();},closeModal(){this.setData({modal:null,error:''});},
  notice(e){const key=e.currentTarget.dataset.key,texts={companies:'已加入公司：'+this.data.state.companies.map(x=>x.name).join('、')+'。',contact:'如需联系服务方，请在“帮助与反馈”提交问题。',faq:'常见问题：在“公司与工作身份”切换已授权角色；订单中的确认和接收由门店负责人办理。',quote:'该订单尚无正式报价记录，服务内容、费用和周期应在沟通后单独确认。',delete:'如需注销账号，请联系所在公司管理员或客服办理。',policy:'本页内容由运营主体发布，以正式公示版本为准。'};this.setData({modal:{type:'notice',title:{contact:'联系服务方',faq:'常见问题',quote:'服务报价',delete:'注销账号',policy:'个人信息使用说明'}[key]||'提示',text:texts[key]||'该服务尚未接入。'}});},backHome(){wx.switchTab({url:'/pages/profile/index'});},noop(){}

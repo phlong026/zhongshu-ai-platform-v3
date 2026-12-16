@@ -35,9 +35,11 @@ const base = id => '/franchise/customers/' + encodeURIComponent(id);
 const idem = idempotencyKey => (idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined);
 
 const customers = {
-  // [2026-12-01 清理，审计 raw/06 B-15] stablePrefix/previousPrefix 两个参数全仓无调用方传入，已移除。
-  page: (pageNo, pageSize, keyword, followFilter) =>
-    http.get('/franchise/customers', { pageNo, pageSize, ...(keyword ? {keyword} : {}), ...(followFilter ? {followFilter} : {}) }),
+  // 前序签名仅用于拼页；首屏、筛选变化和主动重取从第一页重新建立签名。
+  page: (pageNo, pageSize, keyword, followFilter, stablePrefix = false, previousPrefix) =>
+    http.get('/franchise/customers', { pageNo, pageSize, ...(keyword ? {keyword} : {}), ...(followFilter ? {followFilter} : {}),
+      ...(stablePrefix ? {stablePrefix:true} : {}),
+      ...(stablePrefix && pageNo > 1 && previousPrefix ? {previousPrefix} : {}) }),
   /** 跟进汇总（与列表分栏同口径） */
   followSummary: () => http.get('/franchise/customers/follow-summary'),
   /** 详情（含升级前的跟进与方案版本；follows createTime ASC、schemes kind,version ASC） */

@@ -125,6 +125,7 @@ Page({
   for(const field of data.fields){
    if(Object.prototype.hasOwnProperty.call(draft.fields,field.key))data.form[field.key]=draft.fields[field.key];
   }
+  if(draft.dates.size)data.form.constructionPlanToken=draft.token;
   data.form.nodes=(data.form.nodes||[]).map(node=>{
    const dates=draft.dates.get(String(node.id));
    return dates&&node.active!==false&&node.status!=='已完成'?{...node,...dates}:node;
@@ -202,7 +203,12 @@ Page({
   });
  },
  toggle(e){const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:!this.data.form[key]});},
- lineInput(e){const d=e.currentTarget.dataset;this.setData({['form.lines['+d.index+'].'+d.key]:e.detail.value,error:''});},
+ lineInput(e){
+  if(this.data.busy)return;
+  const d=e.currentTarget.dataset;
+  this.setData({['form.lines['+d.index+'].'+d.key]:e.detail.value,error:'',
+   ...(this.data.materialLineIssue?.index===Number(d.index)?{materialLineIssue:null}:{})});
+ },
   clearMaterialDate(e){
    if(this.data.busy)return;
    const index=e.currentTarget.dataset.index;
@@ -221,6 +227,7 @@ Page({
     if(draft){
      const id=String(node.id),dates={...draft.dates.get(id),[key]:e.detail.value};
      if(key==='start'&&node.milestone==='start')dates.end=e.detail.value;
+     if(!draft.dates.size)draft.token=form.constructionPlanToken;
      draft.dates.set(id,dates);
     }
    }
@@ -316,7 +323,7 @@ Page({
    if(!line||!choice)return;
    const customUnit=choice==='自定义单位';
    const unit=customUnit?(line.customUnit?line.unit:''):choice;
-   this.setData({['form.lines['+index+']']:{...line,unit,unitIndex,customUnit},error:''});
+   this.setData({['form.lines['+index+']']:{...line,unit,unitIndex,customUnit},materialLineIssue:null,error:''});
   },
  pickTemplate(e){const i=Number(e.detail.value);if(this.data.templates[i])this.setData({templateIndex:i,selectedTemplateId:this.data.templates[i].id});},
  applyTemplate(e){try{const nodes=R.applyTemplate(this.data.p,this.data.templates[this.data.templateIndex]);this.setData({'form.nodes':nodes,error:''});wx.showToast({title:'已恢复标准节点清单，请逐项填写日期',icon:'none',duration:2500});}catch(err){this.fail(err.message);}},
@@ -492,7 +499,17 @@ Page({
  onUnload(){this.__disposed=true;this.__toggledSiteDraft=null;const http=require('../../../api/http');if(this.data.view==='start')StartRecord.hide(this,http);if(this.data.view==='node')SiteRecord.hide(this,http);this.__previewClosed=true;this.__externalPreview=null;this.__managerRead=null;this.__managerChoice=null;this.__managerCommand=null;this.detachExpense();},
  previewProjectDocument(e){return require('./documents').preview(this,e);},
  closeSamplePreview(){this.setData({samplePreview:null});},
-  async refreshOnline(reset){
+  reloadConstructionPlan(){
+   const {view,planConflict,busy,paymentUncertain}=this.data;
+   if(!planConflict||busy||paymentUncertain||!['project','prepare'].includes(view))return;
+   const scope=this.recordScope(),id=this.id,epoch=this.__accessEpoch;
+   wx.showModal({title:'加载最新施工计划？',content:'将替换未保存的节点名称和日期，保留开工说明及班组信息。',confirmText:'加载最新',
+    success:({confirm})=>{
+     if(confirm&&!this.__disposed&&!this.__inactive&&this.__accessEpoch===epoch&&scope===this.recordScope()
+       &&this.id===id&&this.data.view===view&&this.data.planConflict&&!this.data.busy)return this.refreshOnline(false,true);
+    }});
+  },
+  async refreshOnline(reset,reloadPlan=false){
    if(this.data.recoveryUrl||this.data.paymentUncertain||this.__paymentPending||this.__expenseSave)return;
    const paymentRead=this.__paymentRead=(this.__paymentRead||0)+1; // API 态：详情聚合+recordView 同构视图（fields/actions/form/各区块键）；失败只显示错误态
    const http=require('../../../api/http'),current=http.requestGuard('engineering-record:'+this.id+':'+this.data.view),id=this.id,view=this.data.view,post=http.currentPostId(),epoch=this.__accessEpoch||0;
@@ -568,7 +585,7 @@ Page({
     if((closeout||view==='project')&&bundle.detail.canManageSite===false)writeRole=false;
     const siteEntry=view==='node'&&this.nodeFocus==='record';
     const data=P.recordView(bundle,{view:this.data.view,stage:this.stage,planId:this.planId,nodeId:this.nodeId,siteEntry,
-      filter:this.filter,tag:this.tag,
+      filter:this.filter,tag:this.tag,arrivalSupplyId:selected.supplyId||this.homeSupply,
       form:this.data.form,initialized:this.initialized&&!reset,userId,
       cameras:cameraData.rows,cameraError:cameraData.error||'',handlers,
       today:localDate(),
@@ -602,6 +619,18 @@ Page({
     }
     Payments.apply(data,bundle,payment,{view,entry:this.entry,reset:!this.initialized||reset});
     if(view==='prepare')this.restoreOpeningPrepareDraft(data);
+    data.planConflict=false;
+    if(view==='prepare'||view==='project'){
+      const token=bundle.detail.constructionPlanToken??null;
+      // 刷新不能把新版标识贴在旧日期上；用户明确接受后才整体换入本次读取的节点。
+      if(reloadPlan&&token&&data.own){
+        data.form.nodes=data.p.plan.nodes.map(node=>({...node}));
+        data.form.constructionPlanToken=token;
+        if(view==='prepare')this.openingPrepareDraft()?.dates.clear();
+        data.planEditorId='';
+      }
+      data.planConflict=(data.form.constructionPlanToken??null)!==token;
+    }
     if(view==='start'||view==='overview'){
       data.startReadiness=data.p.statusRaw==='PENDING_START'&&!data.p.actualStart
         ? StartRecord.readiness(data,bundle.detail) : null;
@@ -632,7 +661,7 @@ Page({
       this.__materialTarget={planId:this.planId,materialId:this.entry?.materialId||selected.materialId,supplyId:this.homeSupply||selected.supplyId};
       // An arrival opened from a todo must never default to an unrelated supply.
       const options=(data.form.supplyOptions||[]).filter(row=>row.id===(selected.supplyId||this.homeSupply));
-      data.form.supplyOptions=options;data.form.supplyId=options[0]?.id||'';data.form.supplyLabel=options[0]?.label||'';
+      data.form.supplyOptions=options;
       if(!options.length){data.fields=[];data.actions=data.actions.filter(row=>row.action!=='arrival');}
     }
     if(!this.initialized&&(view==='prepare'||view==='project'&&this.entry?.focus==='start-plan')){
@@ -729,6 +758,7 @@ Page({
       data.actions=data.actions.filter(row=>row.action==='site').map(row=>({...row,label:'保存现场记录'}));
       data.fields=data.fields.map(row=>({...row,label:({date:'记录日期',note:'记录事项',file:'现场照片（必填）'})[row.key]||row.label}));
     }
+    if(view==='material'&&data.form.supplyReview)this.__fileSelectionGeneration=(this.__fileSelectionGeneration||0)+1;
     data.error='';data.busy=false;
     if(view==='start')StartRecord.reconcile(this,data,bundle.detail,http);
     const refreshSiteReceipt=view==='node'&&SiteRecord.reconcile(this,data,bundle.detail,http);
@@ -801,6 +831,10 @@ Page({
       return;
     }
     const code=Number(e?.code??e?.statusCode);
+    if(reloadPlan&&(!Number.isFinite(code)||code===-1||code>=500&&code<600)){
+      this.setData({error:'加载失败，原施工计划草稿已保留，请重试。',planConflict:true});
+      return;
+    }
     const denied=code===403&&['payments','collection','materials','material','expenses'].includes(view);
     const message=P.errorText(e);
     const msg=denied&&message==='无权访问该资源'
@@ -824,6 +858,7 @@ Page({
   },
   async performOnline(action,f,node,control){
    if(this.data.routeNotice||this.data.recoveryUrl||this.data.missingProject||(!this.data.p&&this.data.error))return;
+   if((action==='plan'||action==='prepare')&&this.data.planConflict)return this.fail('施工计划已更新，请先加载最新计划并核对');
    if(!this.acceptsWrite(action,f||this.data.form,node||this.data.node,control))return;
    if(this.__expenseSave||this.data.busy||this.data.paymentUncertain||this.data.managerTransferPending)return;
    if(this.data.view==='closure'){
@@ -852,6 +887,15 @@ Page({
   if(action==='site')return SiteRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form,node||this.data.node,originalWriteScope);
    if(action==='delay')return Delay.save(this,f||this.data.form,node||this.data.node);
    if(action==='expense-register')return this.saveExpense(f||this.data.form);
+   if(action==='material-plan'){
+    const issue=P.materialLineIssue((f||this.data.form).lines);
+    this.setData({materialLineIssue:issue});
+    if(issue){
+     this.setData({'expanded.materialPlan':true,error:issue.message},()=>
+      wx.pageScrollTo?.({selector:'#material-line-'+issue.index,offsetTop:-100,duration:0}));
+     return;
+    }
+   }
    if(action==='material-plan'&&MaterialFlow.materialTickets(this.recordScope())
        .has(MaterialFlow.materialTicketKey(this.id,(f||this.data.form).nodeId))){
     this.showMaterialPending();
@@ -910,6 +954,7 @@ Page({
     if(view==='closure'&&[1115000007,1115000009,1115000012].includes(Number(e?.code ?? e?.data?.code ?? cause?.code)))await this.refreshOnline(false);
     if(!alive())return;
     const patch={error:msg};
+    if((action==='plan'||action==='prepare')&&Number(e?.code??cause?.code)===1115000013)patch.planConflict=true;
     if(action==='deliver'&&blockers.length&&this.data.own&&this.data.closure?.stage==='delivery'&&String(this.data.p?.id)===String(id)) {
      patch['closure.blockers']=blockers;
     }
@@ -1114,6 +1159,7 @@ Page({
   reloadPayment(){if(!this.data.busy&&!this.data.paymentUncertain)return this.refreshOnline(false);},
   perform(e){if(this.__expenseSave||this.data.busy||this.data.paymentUncertain||this.data.paymentConflict||this.data.managerTransferPending)return; // 本地 R.run 分支已下线：无条件在线；离线态 fields/actions 为空天然禁用
   const action=e.currentTarget.dataset.action,f={...this.data.form};
+   if(action==='arrival'&&f.supplyReview)return this.fail(f.supplyReview);
    if(action==='material-plan'&&f.files?.length&&!this.data.supportsMaterialPlanPhotos){
     return this.fail('当前服务暂时无法保存材料图片，请重新加载工程后再试');
    }
@@ -1180,7 +1226,16 @@ Page({
  pickArrivalQuality(e){if(!this.data.busy){const qualityIndex=Number(e.detail.value);this.setData({'form.quality':qualityIndex===1?'不合格':'合格',qualityIndex});}},
  supplyPick(e){ // R4 P1-2/R5：到货供应事项显式选定（picker index→id+label 预计算——WXML 只读字段）
   const idx=Number(e.detail.value),opts=(this.data.form&&this.data.form.supplyOptions)||[];
-  if(opts[idx])this.setData({'form.supplyId':opts[idx].id,'form.supplyLabel':opts[idx].label,supplyIndex:idx});
+  if(!opts[idx]||this.data.busy)return;
+  const f=this.data.form;
+  if(f.supplyId===opts[idx].id)return;
+  const patch={'form.supplyId':opts[idx].id,'form.supplyLabel':opts[idx].label,supplyIndex:idx};
+  if(f.supplyId||f.supplyReview){
+   this.__fileSelectionGeneration=(this.__fileSelectionGeneration||0)+1;
+   for(const [key,value] of Object.entries(P.emptyArrival(localDate())))patch['form.'+key]=value;
+   Object.assign(patch,{'fileNames.file':'',qualityIndex:0,error:''});
+  }
+  this.setData(patch);
  },
  pickPurpose(e){if(this.__expenseSave)return; // 费用用途枚举 picker（LABOR/TRAVEL/OTHER——Codex R2 P2：code 与显示 label 同步更新）
   const i=Number(e.detail.value),p=(this.data.purposes||[])[i];

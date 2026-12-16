@@ -25,7 +25,7 @@ async function open(role = 'engineer', permissions = [query,write], status = 'IN
     const write = request.method === 'POST';
     let data;
     if (write) { calls.push({ url, body: request.data, key: request.header['Idempotency-Key'] }); data = {}; }
-    else if (url === prefix + project) data = { id: project, status, managerUserId: '71' };
+    else if (url === prefix + project) data = { id: project, status, managerUserId: '71', ...state.assignment };
     else if (url.endsWith('/materials/summary')) data = { projectId: project, plans: [{ materialPlanId: plan, lines: [row] }] };
     else if (url.endsWith('/handlers')) data = [{ id: '71', name: '现场负责人' }];
     else if (url === '/platform/posts/mine') data = [post];
@@ -141,4 +141,23 @@ test('同任职撤销 WRITE 后中止在途凭据提交且不建立原请求', a
     assert.equal(s.calls.length,0);
     assert.equal(p.ticket,null);
   } finally { eng.uploadVoucher = original; }
+});
+
+test('领用人按人员编号恢复，顺序变化不换人，调离后必须重新选择',async()=>{
+ const s=await open('project-manager'),page=s.page;
+ s.assignment={assignedEngineerUserId:'9007199254740998'};
+ await page.load();
+ page.pickReceiver({detail:{value:'2'}});
+ input(page,'quantity','1');input(page,'note','主楼领用');
+ s.assignment={managerUserId:'9007199254740998',assignedEngineerUserId:'71'};
+ await page.load();
+ assert.equal(page.data.receivers[page.data.receiverIndex].id,'9007199254740998');
+ s.assignment={managerUserId:'9007199254740999',assignedEngineerUserId:'71'};
+ await page.load();await page.load();
+ await page.submitMovement();
+ assert.equal(s.calls.length,0);
+ assert.match(s.text(),/重新选择/);
+ page.pickReceiver({detail:{value:'1'}});
+ await page.submitMovement();
+ assert.equal(s.calls[0].body.receiverUserId,'9007199254740999');
 });
