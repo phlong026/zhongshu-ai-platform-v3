@@ -1,7 +1,9 @@
 /* Project ledger: amounts keep their own column; technical IDs stay in details. */
 .book-page-title{display:block;font-size:36rpx;font-weight:600;line-height:50rpx;color:var(--zs-text);overflow-wrap:anywhere}
 .book-list-heading,.book-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:20rpx;margin:6rpx 4rpx 24rpx}
-.book-search{margin-bottom:18rpx}.book-search input{flex:1;min-width:0;font-size:28rpx}
+.book-search{margin-bottom:18rpx}
+.ledger-list .search-and-create>.pre-book-create{flex:0 0 auto;width:auto;max-width:45%;min-height:44px;height:auto;margin:0;padding:10rpx 17rpx;border-radius:16rpx;line-height:1.35;font-size:26rpx;white-space:normal}
+.ledger-list .pre-book-empty-hint{color:var(--zs-text-3);font-size:24rpx;line-height:1.45}.book-search input{flex:1;min-width:0;font-size:28rpx}
 .book-tabs{display:flex;gap:8rpx;margin:0 0 20rpx;align-items:center}.book-tab{flex:1;padding:18rpx 8rpx;min-height:80rpx;line-height:40rpx;border-radius:14rpx;color:var(--zs-text-3);font-size:28rpx;white-space:nowrap}.book-tab.selected{color:var(--zs-brand);background:#f1e8dc;font-weight:600}
 .book-list-item{display:flex;width:100%;align-items:center;gap:20rpx;padding:26rpx 24rpx;text-align:left;min-height:150rpx}.book-list-icon{width:64rpx;height:64rpx;flex-shrink:0;opacity:.85}.book-list-main{flex:1;min-width:0}.book-list-name{display:block;font-weight:600;font-size:32rpx;line-height:46rpx;overflow-wrap:anywhere}.book-list-meta{display:block;font-size:25rpx;line-height:36rpx;color:var(--zs-text-3);margin-top:8rpx}.book-list-state{flex-shrink:0;font-size:24rpx;color:var(--zs-text-3)}.book-chevron{width:13rpx;height:20rpx;opacity:.6;flex-shrink:0}
 .book-overview{padding:30rpx 28rpx 0}.book-balance-label{font-size:27rpx;color:var(--zs-text-3);line-height:40rpx}.book-balance{display:flex;align-items:baseline;gap:10rpx;font-size:52rpx;font-weight:600;line-height:78rpx;letter-spacing:0;color:var(--zs-brand);font-variant-numeric:tabular-nums;white-space:nowrap;padding:2rpx 0 24rpx}.book-currency{font-size:24rpx;font-weight:400;margin-right:7rpx;opacity:.75}

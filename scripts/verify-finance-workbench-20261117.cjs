@@ -29,6 +29,52 @@ function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterv
  page.onLoad({view:'flows',tab:'ledger',month:'2026-11'});
  return {page,state,requests,patches,http,api,req,scope:scopeModule.exports,release(start=0){for(const r of requests.slice(start))if(r.resolve)r.resolve(r.value);}};
 }
+
+test('V3 03 前期账只使用右侧入口，并区别真空、搜索无结果、无权和等待',()=>{
+ const file=path.resolve('miniprogram/pages/admin/finance-desk/index.wxml'),root={
+   ready:true,platformApiMode:true,journeyEnabled:false,journeyDeclaration:null,designReceiptForm:null,wbForm:null,projectLedgerReadOnly:false,
+   view:'projects',bookListTab:'book',bookSearchActive:false,financeProjects:[],financeProjectReady:true,financeProjectTotal:0,
+   financeProjectLoading:false,financeProjectError:'',financeListedCount:0,keyword:'',canCreatePreBook:true
+ };
+ const flat=n=>n.flatMap(x=>[x,...flat(x.children||[])]);
+ const get=override=>flat(render(file,{...root,...override}));
+ const creates=nodes=>nodes.filter(x=>x.attrs?.bindtap==='createFinanceBook');
+ const texts=nodes=>nodes.filter(x=>x.tag==='#text').map(x=>String(x.text??'').trim()).filter(Boolean).join(' ');
+ assert.equal(creates(get()).length,1);
+ assert.equal(creates(get({journeyEnabled:true})).length,1);
+ assert.match(texts(get()),/暂无前期账.*可用右上角入口创建/);
+ assert.equal(creates(get({canCreatePreBook:false})).length,0);
+ assert.doesNotMatch(texts(get({canCreatePreBook:false})),/可用右上角入口创建/);
+ assert.match(texts(get({keyword:'长词',bookSearchActive:true})),/没有匹配的账本/);
+ assert.match(texts(get({keyword:'  ',bookSearchActive:false})),/暂无前期账/);
+ assert.doesNotMatch(texts(get({financeProjectLoading:true,financeProjectReady:false})),/暂无前期账|没有匹配的账本/);
+});
+
+test('V3 03 真实项目账本直达时发布建账权限，权限撤回后旧按钮不打开表单',async()=>{
+ const h=receivableHarness();
+ const {page,state,http}=h,baseGet=http.get;
+ let sourceReads=0;http.get=async(path,...args)=>{
+  if(path.endsWith('/book-sources')){sourceReads++;return {items:[]};}
+  return baseGet(path,...args);
+ };
+ h.navigate('/pages/admin/finance-desk/index?view=projects');
+ page.onShow();
+ await tick();await tick();
+ assert.equal(page.data.canCreatePreBook,true);
+ const entry=h.buttons().filter(n=>n.attrs?.bindtap==='createFinanceBook');
+ assert.equal(entry.length,1);
+ await page[entry[0].attrs.bindtap]({currentTarget:{dataset:{}}});
+ assert.equal(page.data.wbForm?.type,'book');
+ assert.equal(sourceReads,1);
+ page.setData({wbForm:null});
+ state.post={...state.post,permissions:[]};
+ await page.createFinanceBook({currentTarget:{dataset:{}}});
+ assert.equal(page.data.canCreatePreBook,false);
+ assert.equal(page.data.wbForm,null);
+ assert.equal(sourceReads,1);
+ assert.equal(h.buttons().filter(n=>n.attrs?.bindtap==='createFinanceBook').length,0);
+});
+
 const receivableId='9007199254740992',receivableContract='9007199254740987',receivableVersion='3';
 const receivablePath='/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+receivableId+'&homeStageVersion='+receivableVersion;
 function receivableHarness(){

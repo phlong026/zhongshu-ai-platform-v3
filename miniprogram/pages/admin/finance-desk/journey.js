@@ -506,7 +506,7 @@ module.exports=function(page,api){
  };
  // Every secondary form keeps the same return target as the primary entry points.
  for(const name of ['createFinanceBook','linkFinanceBook','openReceiptAllocation','openFinanceSupplement','recoverEmployee','assignPayableBook','openPayableAdjustment','openRevision']){
-  const original=page[name];page[name]=function(e){if(this.data.declarationPending)return;if(this.data.journeyEnabled){if(this.data.wbBusy||this.data.registerBusy||this.data.busy)return;this.rememberEntryOrigin();this.setData({journeyResult:null,journeyDeclaration:null,registerType:'',wbForm:null,bookEntryDetail:null});}const result=original.call(this,e);if(this.data.journeyEnabled){this.syncJourneyForm();wx.pageScrollTo({scrollTop:0,duration:0});}return result;};
+  const original=page[name];page[name]=function(e){if(name==='createFinanceBook'&&this.canCreatePreBookEntry?.()===false)return this.setData({canCreatePreBook:false});if(this.data.declarationPending)return;if(this.data.journeyEnabled){if(this.data.wbBusy||this.data.registerBusy||this.data.busy)return;this.rememberEntryOrigin();this.setData({journeyResult:null,journeyDeclaration:null,registerType:'',wbForm:null,bookEntryDetail:null});}const result=original.call(this,e);if(this.data.journeyEnabled){this.syncJourneyForm();wx.pageScrollTo({scrollTop:0,duration:0});}return result;};
  }
  require('./ledger-ui')(page, api);
  page.cancelRegister=function(){return this.data.journeyEnabled?this.closeFinanceEntry():cancelRegister.call(this);};

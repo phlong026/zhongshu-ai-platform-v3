@@ -109,15 +109,16 @@ module.exports = function (page, api) {
     }
   };
   page.loadFinanceProjects = async function () {
-    const alive=this.financeReadGuard?this.financeReadGuard('finance-projects'):http.requestGuard('finance-projects');this.setData({financeProjectLoading:true,financeProjectError:''});
+    const alive=this.financeReadGuard?this.financeReadGuard('finance-projects'):http.requestGuard('finance-projects');this.setData({financeProjectLoading:true,financeProjectError:'',canCreatePreBook:!!this.canCreatePreBookEntry?.()});
     try{const books=await http.get(base+'/books');if(!alive()||this.__disposed)return;
       this.__financeProjectBooks=books;
       this.filterFinanceBooks({financeProjectLoading:false,financeProjectReady:true});
     }catch(e){if(alive()&&!this.__disposed){const patch={financeProjectLoading:false,financeProjectError:e.message||'账本加载失败'};if(this.financeReadError)this.financeReadError(e,patch);else this.setData(patch);}}
   };
   page.filterFinanceBooks=function(patch={}){
-    const rows=BookView.books(this.__financeProjectBooks,patch.keyword??this.data.keyword,patch.bookListTab??this.data.bookListTab);
-    this.setData({...patch,financeProjects:rows,financeProjectTotal:rows.length,financeListedCount:rows.filter(row=>row.scope!=='company').length});
+    const keyword=String(patch.keyword??this.data.keyword??'');
+    const rows=BookView.books(this.__financeProjectBooks,keyword,patch.bookListTab??this.data.bookListTab);
+    this.setData({...patch,bookSearchActive:!!keyword.trim(),financeProjects:rows,financeProjectTotal:rows.length,financeListedCount:rows.filter(row=>row.scope!=='company').length});
   };
   page.changeBookListTab=function(e){this.filterFinanceBooks({bookListTab:e.currentTarget.dataset.tab});};
   page.loadBookLedger = async function (request) {
@@ -298,6 +299,7 @@ module.exports = function (page, api) {
   };
   page.linkFinanceBook=function(){return require('./book-source').open(this,http,api,true);};
   page.createFinanceBook = function () {
+    if(this.canCreatePreBookEntry?.()===false)return this.setData({canCreatePreBook:false});
     return require('./book-source').open(this,http,api,false);
   };
   page.searchBookSources=function(){return require('./book-source').load(this,http);};

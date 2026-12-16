@@ -6,7 +6,7 @@
     <input cursor-spacing="24" value="{{keyword}}" bindinput="search" placeholder="搜索业主、项目或地点" maxlength="80"/>
     <button wx:if="{{keyword}}" class="fin-text" bindtap="clear">清空</button>
    </view>
-   <button class="fin-text" bindtap="createFinanceBook">建前期账</button>
+   <button wx:if="{{canCreatePreBook}}" class="fin-primary pre-book-create" bindtap="createFinanceBook">建前期账</button>
   </view>
   <view class="book-tabs book-tabs-sticky">
    <button class="book-tab {{!bookListTab||bookListTab==='all'?'selected':''}}" data-tab="all" bindtap="changeBookListTab"><text class="book-tab-label">全部</text></button>
@@ -34,8 +34,8 @@
    </view>
    <view wx:if="{{financeProjectReady&&financeProjectTotal===0&&!financeProjectLoading&&!financeProjectError}}" class="fin-card book-empty">
     <image src="/assets/book.png" mode="aspectFit"/>
-    <text>{{keyword?'没有匹配的账本':bookListTab==='book'?'暂无前期账':bookListTab==='project'?'暂无项目账':'暂无账本'}}</text>
-    <button wx:if="{{!keyword&&bookListTab==='book'}}" class="fin-text" bindtap="createFinanceBook">建前期账</button>
+    <text>{{bookSearchActive?'没有匹配的账本':bookListTab==='book'?'暂无前期账':bookListTab==='project'?'暂无项目账':'暂无账本'}}</text>
+    <text wx:if="{{!bookSearchActive&&bookListTab==='book'&&canCreatePreBook}}" class="pre-book-empty-hint">可用右上角入口创建</text>
    </view>
   </view>
  </view>

@@ -47,7 +47,7 @@
  <block wx:elif="{{ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation'}}"><include src="./ledger-forms.wxml"/></block>
  <block wx:elif="{{registerType||wbForm}}"><include src="./journey-forms.wxml"/></block>
  <block wx:else>
-  <template wx:if="{{view==='projects'}}" is="projectBooks" data="{{keyword,bookListTab,financeProjects,financeProjectLoading,financeProjectReady,financeProjectError,financeListedCount,financeProjectTotal}}"/>
+  <template wx:if="{{view==='projects'}}" is="projectBooks" data="{{keyword,bookSearchActive,canCreatePreBook,bookListTab,financeProjects,financeProjectLoading,financeProjectReady,financeProjectError,financeListedCount,financeProjectTotal}}"/>
   <template wx:if="{{view==='book'}}" is="projectBook" data="{{journeyEnabled,wbForm,bookName,bookNet,bookCost,bookAccounting,bookRegisterIssue,bookCanRegisterExpense,bookAfterSaleScope,bookAccountingUrl,bookScope,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookEmployeeDetailsMissing,bookEmployeeFactsLoading,bookFlowTab,canLinkBook,bookLoading,bookError,bookCollectionUrl,bookExpensesUrl,bookPayablesUrl,bookMaterialsUrl,bookStatus,bookMonth,bookMonthLabel,companyLedger,bookDepositStage,bookPendingPayables,ledgerFundRows,ledgerFundHistory,ledgerFundPending,ledgerFundLookup,ledgerFundLookupError,ledgerFundTruncated,ledgerFundReceivable,ledgerFundError}}"/>
   <block wx:if="{{view==='reimbursements'}}">
    <view wx:if="{{journeyReimbursements.length||bookEmployeeFactsLoading||!workbenchReady&&!workbenchError}}" class="reimbursement-toolbar">
