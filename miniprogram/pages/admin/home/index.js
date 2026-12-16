@@ -7,7 +7,7 @@ const nav = require('../../../utils/page-navigation');
 const sourceUrl = require('../../../utils/home-source-url');
 const accounting = require('../accounting/model');
 const denied = e => e?.postInvalid || [e?.code,e?.status,e?.statusCode].some(c => [401,403,1103000002].includes(Number(c)));
-const emptyFinance = () => ({moreBusy:false, moreError:'', finance:Dashboard.financeSummary(), cashError:'', projectError:'', contributions:[], overdueRows:[], cashLoading:false});
+const emptyFinance = () => ({profitReview:null, moreBusy:false, moreError:'', finance:Dashboard.financeSummary(), cashError:'', projectError:'', contributions:[], overdueRows:[], cashLoading:false});
 
 const basePath = '/franchise/finance/workbench';
 async function readContribution(row) {
@@ -23,6 +23,29 @@ async function readContribution(row) {
     if (denied(error)) throw error;
     return {...item,value:'暂不可用',failed:true};
   }
+}
+
+// 只展示本岗位可见的来源；工资待核仅指向项目或提示财务核对，不带出工资单信息。
+function reviewRow(item) {
+  const project = accounting.id(item?.projectId);
+  const {sourceType,reason} = item || {};
+  const titles = {CONTRIBUTION:'本版或上版项目贡献利润缺失',OVER_ALLOCATED:'项目分摊超过原应付',
+    BUSINESS_DATE:'应付缺少业务日期',ATTRIBUTION:'费用归属待确认',WAGE_REFERENCE:'工资来源待核对',
+    COMMISSION_LINK:'工资和项目提成未能对应'};
+  const title = titles[reason];
+  if (!title || typeof title !== 'string') throw Error('待核原因不完整');
+  if (sourceType === 'PAYABLE' && accounting.id(item.id)) {
+    return {title,source:'应付原单 ' + accounting.id(item.id)};
+  }
+  if (sourceType === 'PROJECT_SNAPSHOT' && project && accounting.id(item.id) && accounting.id(item.version)) {
+    return {title,source:'项目核算原单 ' + accounting.id(item.id) + ' · V' + accounting.id(item.version),
+      url:'/pages/admin/accounting/index?projectId=' + project};
+  }
+  if (sourceType === 'PAYROLL_MATCH' && project) {
+    return {title,source:'项目 ' + project + ' · 请财务核工资原单',url:'/pages/admin/accounting/index?projectId=' + project};
+  }
+  if (['PROJECT_SNAPSHOT','PAYROLL','PAYROLL_MATCH'].includes(sourceType)) return {title,source:'请财务核对原单'};
+  throw Error('待核来源不完整');
 }
 
 Page({
@@ -91,7 +114,7 @@ Page({
       if (denied(error)) this.invalidateOwnerAccess(error);
       else this.setData(patch);
     };
-    this.setData({cashLoading:true, cashError:'', projectError:'',moreBusy:false,moreError:''});
+    this.setData({profitReview:null,cashLoading:true, cashError:'', projectError:'',moreBusy:false,moreError:''});
     const cash = http.get(basePath+'/cash-overview',{period}).then(data => {
       if (!current()) return;
       if (data?.period !== period || !data.month) throw Error('收支月份不匹配');
@@ -148,12 +171,38 @@ Page({
     const {key} = e.currentTarget.dataset;
     if (this.ownerHomeScope !== scope()) return;
     if (key === 'profit') {
-      if (!this.data.finance.explanation) return;
+      if (this.data.finance.canReview) return this.reviewPage();
       return wx.showModal({title:'经营利润 · 管理口径',showCancel:false,
         content:this.data.periodText+'\n'+this.data.finance.explanation+'\n\n按结项确认月计入项目贡献利润，修订只计差额。扣除当月未计入项目的公司费用，按原应付业务日归月。'});
     }
     if (['net','received','paid'].includes(key)) return this.openLedger(e);
     nav.open(Home.detailUrl('owner',key,this.platPeriod)+(key === 'dueReceipt' ? '&overdue=1' : ''));
+  },
+  closeReview() {
+    this.reviewRequest = null;
+    this.setData({profitReview:null});
+  },
+  async reviewPage(e) {
+    const cash = this.cashRequest, {canReview,reviewCount} = this.data.finance;
+    if (!cash || !this.ownerReadCurrent('cashRequest',cash) || !canReview || this.data.profitReview?.busy) return;
+    const pageSize = 5, pageNo = Number(e?.currentTarget?.dataset?.page ?? 1);
+    if (!Number.isInteger(pageNo) || pageNo < 1 || (pageNo - 1) * pageSize >= reviewCount) return;
+    const period = this.platPeriod, request = this.reviewRequest = {};
+    const current = () => this.reviewRequest === request && this.ownerReadCurrent('cashRequest',cash) && period === this.platPeriod;
+    this.setData({profitReview:{busy:true}});
+    try {
+      const result = await http.get(basePath+'/profit-review',{period,pageNo,pageSize});
+      if (!current()) return;
+      const remaining = reviewCount - (pageNo - 1) * pageSize;
+      if (result?.period !== period || result.pageNo !== pageNo || result.pageSize !== pageSize ||
+        String(result.total) !== String(reviewCount) || !Array.isArray(result.list) ||
+        result.list.length !== Math.min(pageSize,remaining)) throw Error('待核清单已变化');
+      this.setData({profitReview:{rows:result.list.map(reviewRow),pageNo,more:remaining > pageSize}});
+    } catch (error) {
+      if (!current()) return;
+      if (denied(error)) return this.invalidateOwnerAccess(error);
+      this.setData({profitReview:{error:'待核来源暂不可用或已变化，点此刷新财务概况'}});
+    }
   },
   openLedger(e) {
     if (this.ownerHomeScope !== scope()) return;

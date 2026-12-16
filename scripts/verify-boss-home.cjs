@@ -1037,20 +1037,69 @@ test('老板四页共用月份与指标，经营预警只统计已逾期款，�
   assert.equal(Dashboard.period('a-different-session'),Home.currentPeriod());
 });
 
-test('财务无可用利润时整行折叠成净现金流，真实零值和负值必须保留',()=>{
+test('公司利润区分真实 0、缺失、已知待核项及核清后的负值，净现金不受影响',()=>{
   const month={netCashCents:'-12700',netReceiptsCents:'0',netPaymentsCents:'12700'};
   const valid={projectCount:1,incompleteCount:0,confirmedContributionCents:'900',companyExpenseCents:'900',profitCents:'0'};
-  for(const managementProfit of [null,{...valid,incompleteCount:1},{...valid,profitCents:null},{...valid,companyExpenseCents:null}]){
+  for(const managementProfit of [null,{...valid,profitCents:null},{...valid,companyExpenseCents:null},
+    ...[null,undefined,false,'',' ','1.5',-1,'9007199254740992'].map(incompleteCount=>({...valid,incompleteCount}))]){
     const summary=Dashboard.financeSummary({month,managementProfit});
-    assert.deepEqual(summary.large.map(item=>item.key),['net']);
-    assert.equal(summary.large[0].value,'-127');
+    assert.deepEqual(summary.large.map(item=>item.key),['profit','net']);
+    assert.deepEqual(summary.large.map(item=>item.value),['—','-127']);
+    assert.equal(summary.large[0].known,false);
     assert.equal(summary.counts[0].value,'0');
-    assert.doesNotMatch(JSON.stringify(summary),/待核算/);
+    assert.equal(summary.reviewCount,null);
   }
+  const pending=Dashboard.financeSummary({month,managementProfit:{...valid,incompleteCount:'2'}});
+  assert.equal(pending.large[0].value,'待核 2 项');
+  assert.equal(pending.reviewCount,2);
+  assert.equal(pending.canReview,false);
+  assert.doesNotMatch(pending.explanation,/经营利润 0元/);
   const full=Dashboard.financeSummary({month,managementProfit:valid});
   assert.deepEqual(full.large.map(item=>item.value),['0','-127']);
   assert.match(full.explanation,/经营利润 0元/);
   assert.equal(Dashboard.financeSummary({month,managementProfit:{...valid,companyExpenseCents:'1200',profitCents:'-300'}}).large[0].value,'-3');
+});
+
+test('老板按需查看本月待核来源，授权项目直达核算，工资不显示员工资料，切月拒收旧原单',async()=>{
+  const h=await setup({},'home','boss',[]);
+  const held=[];
+  const id='9223372036854775807';
+  const valid={projectCount:1,incompleteCount:0,confirmedContributionCents:'300',companyExpenseCents:'300',profitCents:'0'};
+  let pending=true,hold=false,reads=0;
+  h.intercept((url,req)=>{
+    const {period,pageNo}=req.data||{};
+    if(url.endsWith('/cash-overview'))cashSend(req,{...cashOverview(period),managementProfit:pending?{incompleteCount:6,reviewAvailable:true}:valid});
+    else if(url.endsWith('/profit-review')){
+      reads++;
+      if(hold){held.push(req);return true;}
+      const list=pageNo===1?[{sourceType:'PROJECT_SNAPSHOT',reason:'CONTRIBUTION',id:'8',version:'2',projectId:id},
+        {sourceType:'PAYROLL_MATCH',reason:'COMMISSION_LINK',projectId:id,id:'11111',employee:'不可显示',amountCents:'123456789'},
+        {sourceType:'PAYROLL',reason:'WAGE_REFERENCE'},
+        {sourceType:'PAYABLE',reason:'BUSINESS_DATE',id:'20'},
+        {sourceType:'PAYABLE',reason:'ATTRIBUTION',id:'21'}]:[{sourceType:'PAYABLE',reason:'OVER_ALLOCATED',id:'22'}];
+      cashSend(req,{period,pageNo,pageSize:5,total:6,list});
+    }else if(url.endsWith('/dueReceipt'))cashSend(req,{period,page:1,pageSize:30,total:0,overdue_count:0,rows:[]});
+    else return false;
+    return true;
+  });
+  h.page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'ledger'}}});await flush();
+  assert.equal(reads,0);
+  assert.equal(h.page.data.finance.large[0].value,'待核 6 项');
+  await h.page.metric({currentTarget:{dataset:{key:'profit'}}});await flush();
+  assert.equal(reads,1);
+  const rows=h.page.data.profitReview.rows;
+  assert.equal(rows.length,5);assert.equal(rows[0].url,'/pages/admin/accounting/index?projectId='+id);
+  assert.match(h.nodes().map(text).join(''),/项目核算原单/);
+  assert.doesNotMatch(JSON.stringify(rows),/不可显示|123456789|11111/);
+  await h.page.reviewPage({currentTarget:{dataset:{page:2}}});await flush();
+  assert.equal(h.page.data.profitReview.rows.length,1);
+  assert.match(h.page.data.profitReview.rows[0].source,/22/);
+  hold=true;h.page.reviewPage({currentTarget:{dataset:{page:1}}});await flush();
+  assert.equal(held.length,1);
+  pending=false;h.page.month({detail:{value:'2024-04'}});await flush();
+  cashSend(held[0],{period:held[0].data.period,total:1,list:[{id:'999'}]});await flush();
+  assert.equal(h.page.data.profitReview,null);
+  assert.equal(h.page.data.finance.large[0].value,'0');
 });
 
 test('旧服务仅按原单编号匹配关注原因，未读完的列表不推断正常施工，新服务不重复读取',async()=>{
