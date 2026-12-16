@@ -807,6 +807,7 @@ public class EngProjectService {
         var progressNames = new java.util.HashMap<Long,String>();
         if (!progressOwners.isEmpty()) systemDirectory.usersByIds(new java.util.ArrayList<>(progressOwners))
                 .forEach(u -> progressNames.put(u.userId(),java.util.Objects.toString(u.name(),"")));
+        view.put("constructionPlanToken", constructionPlanToken(projectId, nodes));
         view.put("nodes", nodes.stream().map(n -> {
             var row=nodeView(n);
             row.put("delayOwnerName", progressNames.getOrDefault(n.getDelayOwnerUserId(),""));
@@ -880,6 +881,14 @@ public class EngProjectService {
                 WHERE company_id = ? AND project_id = ? AND state IN ('OPEN', 'REVIEW')
                 ORDER BY due_date NULLS LAST, id
                 """, post.orgId(), projectId);
+    }
+
+    // 使用页面实际读到的有序节点生成版本，不跟随无关费用、收款及每日派生的偏移天数变化。
+    static String constructionPlanToken(long projectId, List<FrEngPlanNodeDO> nodes) {
+        var state = nodes.stream().map(n -> java.util.Arrays.asList(n.getId(), n.getNodeIndex(), n.getName(),
+                n.getStartDate(), n.getEndDate(), n.getStatus(), n.getMilestone())).toList();
+        return cn.hutool.crypto.digest.DigestUtil.sha256Hex(
+                cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(List.of(projectId, state)));
     }
 
     static Map<String, Object> nodeView(FrEngPlanNodeDO n) {

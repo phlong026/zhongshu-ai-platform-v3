@@ -127,10 +127,18 @@ public class EngPlanService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> prepare(PostSnapshot post, long projectId, PrepareCommand cmd, String idempotencyKey) {
+        return prepare(post, projectId, cmd, idempotencyKey, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> prepare(PostSnapshot post, long projectId, PrepareCommand cmd,
+                                        String idempotencyKey, String expectedPlanToken) {
         projectService.requireOwned(post, projectId, "prepare");
         projectService.projects().lockById(projectId);
         FrEngProjectDO project = projectService.requireOwned(post, projectId, "prepare");
-        var replayed = commands.replayed(post, idempotencyKey, preparePayload(cmd));
+        var payload = preparePayload(cmd);
+        if (expectedPlanToken != null) payload.put("expectedPlanToken", expectedPlanToken);
+        var replayed = commands.replayed(post, idempotencyKey, payload);
         if (replayed.isPresent()) {
             if(replayed.get().getAggregateId()!=projectId) throw exception(IDEMPOTENCY_KEY_REUSED);
             return projectService.detail(post, projectId);
@@ -235,12 +243,12 @@ public class EngPlanService {
         }
         // 准备时可一并保存已知日期；沿用原节点，远期日期可后补。
         if (cmd.nodes() != null && !cmd.nodes().isEmpty()) {
-            saveNodeDates(post, project, cmd.nodes(), "prepare");
+            saveNodeDates(post, project, cmd.nodes(), expectedPlanToken);
         }
         projectService.recalcStatus(post, project);
         commands.record(post, AGGREGATE, projectId,
                 projectService.bumpRevision(post, project),
-                "eng-prepare", preparePayload(cmd), idempotencyKey);
+                "eng-prepare", payload, idempotencyKey);
         return projectService.detail(post, projectId);
     }
 
@@ -411,16 +419,24 @@ public class EngPlanService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> savePlan(PostSnapshot post, long projectId,
                                         List<NodeInput> inputs, String idempotencyKey) {
+        return savePlan(post, projectId, inputs, idempotencyKey, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> savePlan(PostSnapshot post, long projectId, List<NodeInput> inputs,
+                                        String idempotencyKey, String expectedPlanToken) {
         lockPlanCommandKey(post, idempotencyKey);
         FrEngProjectDO project = projectService.lockOwnedProject(post, projectId, "plan");
         var legacy = planPayload(inputs);
         var payload = planCommandPayload(projectId, "eng-plan-save", legacy);
-        var replayed = commands.replayed(post, idempotencyKey, payload, legacy);
+        if (expectedPlanToken != null) payload.put("expectedPlanToken", expectedPlanToken);
+        var replayed = expectedPlanToken == null ? commands.replayed(post, idempotencyKey, payload, legacy)
+                : commands.replayed(post, idempotencyKey, payload);
         if (replayed.isPresent()) {
             requirePlanEvent(replayed.get(), projectId, "eng-plan-save");
             return planView(post, projectId);
         }
-        saveNodeDates(post, project, inputs, "plan");
+        saveNodeDates(post, project, inputs, expectedPlanToken);
         commands.record(post, AGGREGATE, projectId, projectService.bumpRevision(post, project),
                 "eng-plan-save", payload, idempotencyKey);
         return planView(post, projectId);
@@ -466,8 +482,12 @@ public class EngPlanService {
      * 节点日期整体写入（prepare 携带节点与 PUT plan 共用）：
      * 保留原节点及编号；日期可整对留空或并行，START 为单日；已完成记录不改。
      */
-    private void saveNodeDates(PostSnapshot post, FrEngProjectDO project, List<NodeInput> inputs, String action) {
+    private void saveNodeDates(PostSnapshot post, FrEngProjectDO project, List<NodeInput> inputs, String expectedPlanToken) {
         List<FrEngPlanNodeDO> nodes = planNodes.selectByProject(post.orgId(), project.getId());
+        // 两个入口均已锁住同一项目并先处理过幂等重放。开工准备发生冲突时整笔事务回滚。
+        if (expectedPlanToken != null && !expectedPlanToken.equals(EngProjectService.constructionPlanToken(project.getId(), nodes))) {
+            throw exception(PLAN_CHANGED);
+        }
         if (inputs.size() != nodes.size()) {
             throw exception(PLAN_INVALID); // 请保留原施工节点
         }
@@ -978,8 +998,9 @@ public class EngPlanService {
         FrEngProjectDO project = projectService.requireProject(post, projectId);
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("projectId", projectId);
-        view.put("nodes", planNodes.selectByProject(post.orgId(), projectId).stream()
-                .map(EngProjectService::nodeView).toList());
+        var nodes = planNodes.selectByProject(post.orgId(), projectId);
+        view.put("constructionPlanToken", EngProjectService.constructionPlanToken(projectId, nodes));
+        view.put("nodes", nodes.stream().map(EngProjectService::nodeView).toList());
         return view;
     }
 

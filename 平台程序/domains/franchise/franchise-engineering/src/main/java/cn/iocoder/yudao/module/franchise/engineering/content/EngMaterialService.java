@@ -134,6 +134,7 @@ public class EngMaterialService {
                 .filter(l -> l != null && StrUtil.isNotBlank(l.name()))
                 .map(EngMaterialService::normalizedPlanLine).toList();
         if (lines.isEmpty()) {
+            requireNamedPlanRows(cmd.lines());
             throw exception(ENGINEERING_INPUT_INVALID, "请填写材料清单");
         }
         List<String> usageAreas = normalizeUsageAreas(cmd.usageAreas());
@@ -158,6 +159,8 @@ public class EngMaterialService {
             }
             return submittedPlan(post, projectId, planId);
         }
+        // 原键先按当时的归一化指纹核对；新请求不得在过滤掉半填行后只下其余材料。
+        requireNamedPlanRows(cmd.lines());
         FrEngPlanNodeDO node = planNodes.selectByProject(post.orgId(), projectId).stream()
                 .filter(n -> n.getId() == cmd.nodeId()).findFirst()
                 .orElseThrow(() -> exception(ENGINEERING_INPUT_INVALID, "请选择本项目的施工节点"));
@@ -188,6 +191,19 @@ public class EngMaterialService {
         Map<String, Object> view = summary(post, projectId, planId);
         view.put("materialPlanId", planId);
         return view;
+    }
+
+    private static void requireNamedPlanRows(List<PlanLine> rows) {
+        if (rows == null) return;
+        for (int index = 0; index < rows.size(); index++) {
+            PlanLine row = rows.get(index);
+            if (row == null || StrUtil.isNotBlank(row.name())) continue;
+            String unit = StrUtil.trimToEmpty(row.unit());
+            // 小程序初始空白行带默认单位“包”，但数量 0、规格或自选单位均代表已输入。
+            if (row.quantity() != null || StrUtil.isNotBlank(row.spec()) || (!unit.isEmpty() && !"包".equals(unit))) {
+                throw exception(ENGINEERING_INPUT_INVALID, "第" + (index + 1) + "行请填写材料名称");
+            }
+        }
     }
 
     private static PlanLine normalizedPlanLine(PlanLine line) {

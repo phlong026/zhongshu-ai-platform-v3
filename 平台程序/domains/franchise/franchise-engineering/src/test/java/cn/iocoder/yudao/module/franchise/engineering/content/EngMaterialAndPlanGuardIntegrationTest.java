@@ -736,6 +736,64 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void unnamedPartialMaterialLineRejectsNewPlanBeforeAnyWritesAndAllowsSameKeyCorrection() {
+        var due = LocalDate.now().plusDays(3);
+        var full = new EngMaterialService.PlanLine("外墙砖", "灰", "箱", BigDecimal.TEN);
+        var incomplete = List.of(
+                new EngMaterialService.PlanLine("  ", "", "包", BigDecimal.ONE),
+                new EngMaterialService.PlanLine("", "", "", BigDecimal.ZERO),
+                new EngMaterialService.PlanLine(null, "42.5", null, null),
+                new EngMaterialService.PlanLine(" ", "", " 吨 ", null));
+        var state = constructionPlanState(projectId);
+        var supplies = jdbc.queryForList("SELECT id FROM fr_eng_supply WHERE project_id=? ORDER BY id", Long.class, projectId);
+        String key = idem();
+        for (var line : incomplete) {
+            var command = new EngMaterialService.PlanCommand(nodeId, due, List.of(full, line), null);
+            assertThatThrownBy(() -> as(engineer, () -> materialsService.submitPlan(engineer, projectId, command, key)))
+                    .isInstanceOf(ServiceException.class).hasMessageContaining("第2行").hasMessageContaining("材料名称");
+            assertThat(constructionPlanState(projectId)).isEqualTo(state);
+            assertThat(jdbc.queryForList("SELECT id FROM fr_eng_supply WHERE project_id=? ORDER BY id", Long.class, projectId))
+                    .isEqualTo(supplies);
+        }
+        var fixed = new EngMaterialService.PlanLine("水泥", "42.5", "包", BigDecimal.ONE);
+        var corrected = new EngMaterialService.PlanCommand(nodeId, due, List.of(full, fixed), null);
+        var saved = as(engineer, () -> materialsService.submitPlan(engineer, projectId, corrected, key));
+        assertThat(as(engineer, () -> materialsService.submitPlan(engineer, projectId, corrected, key))).isEqualTo(saved);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_material WHERE material_plan_id=?", Integer.class,
+                saved.get("materialPlanId"))).isEqualTo(2);
+    }
+
+    @Test
+    void materialPlanIgnoresTrulyBlankRowsAndReplaysBothHistoricalFingerprintsWithoutNewOrders() {
+        var due = LocalDate.now().plusDays(4);
+        var full = new EngMaterialService.PlanLine("外墙砖", "灰", "箱", BigDecimal.TEN);
+        var blank = new EngMaterialService.PlanLine(" ", " ", " 包 ", null);
+        var empty = new EngMaterialService.PlanLine(null, null, null, null);
+        var command = new EngMaterialService.PlanCommand(nodeId, due, List.of(blank, full, empty), null);
+        String key = idem();
+        var saved = as(engineer, () -> materialsService.submitPlan(engineer, projectId, command, key));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_material WHERE material_plan_id=?", Integer.class,
+                saved.get("materialPlanId"))).isOne();
+        // Earlier clients dropped unnamed lines before creating the normalized event fingerprint.
+        var half = new EngMaterialService.PlanLine(" ", "规格有值", "吨", BigDecimal.ONE);
+        var original = new EngMaterialService.PlanCommand(nodeId, due, List.of(full, half), null);
+        var state = constructionPlanState(projectId);
+        assertThat(as(engineer, () -> materialsService.submitPlan(engineer, projectId, original, key))).isEqualTo(saved);
+        assertThat(constructionPlanState(projectId)).isEqualTo(state);
+        // Even older events had only node/date/raw line count, so verify against the unique saved batch as before.
+        var old = new java.util.LinkedHashMap<String,Object>();
+        old.put("nodeId", nodeId);
+        old.put("due", due.toString());
+        old.put("lineCount", 2);
+        useOldMaterialEvent("eng-material-plan", old);
+        var legacyState = constructionPlanState(projectId);
+        assertThat(as(engineer, () -> materialsService.submitPlan(engineer, projectId, original, key))).isEqualTo(saved);
+        var changed = new EngMaterialService.PlanLine("外墙砖", "白", "箱", BigDecimal.TEN);
+        assertPlanKeyConflict(new EngMaterialService.PlanCommand(nodeId, due, List.of(changed, half), null), key);
+        assertThat(constructionPlanState(projectId)).isEqualTo(legacyState);
+    }
+
+    @Test
     void planRetryUsesOriginalLineDetailsAndReturnsOnlyItsOwnPlan() {
         var due = java.time.LocalDate.now().plusDays(3);
         var line = new EngMaterialService.PlanLine("钢筋", "HRB400", "吨", new BigDecimal("2.000"));
@@ -847,6 +905,48 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError(
                 () -> as(engineer, () -> materialsService.submitPlan(engineer, projectId, command, key)),
                 cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.IDEMPOTENCY_KEY_REUSED);
+    }
+
+    @Test
+    void constructionPlanTokenTracksTheNodesInBothReadModels() {
+        var original = as(engineer, () -> projectService.detail(engineer, projectId)).get("constructionPlanToken");
+        assertThat(original).isNotNull().isEqualTo(as(engineer, () -> planService.planView(engineer, projectId)).get("constructionPlanToken"));
+        var saved = as(engineer, () -> planService.savePlan(engineer, projectId, constructionPlanInputs(), idem()));
+        assertThat(saved.get("constructionPlanToken")).isNotNull().isNotEqualTo(original)
+                .isEqualTo(as(engineer, () -> projectService.detail(engineer, projectId)).get("constructionPlanToken"));
+    }
+
+    @Test
+    void stalePlanAndPreparationCannotUndoAnotherSaveOrRescheduleButOriginalRetryStillWorks() {
+        var inputs = constructionPlanInputs();
+        String first = (String) as(engineer, () -> projectService.detail(engineer, projectId)).get("constructionPlanToken");
+        String key = idem();
+        var saved = as(engineer, () -> planService.savePlan(engineer, projectId, inputs, key, first));
+        String second = (String) saved.get("constructionPlanToken");
+        var shift = new EngPlanService.RescheduleCommand(1, inputs.get(1).startDate().plusDays(2), "顺延两天");
+        var current = as(engineer, () -> planService.reschedule(engineer, projectId, shift, idem()));
+        assertThat(current.get("constructionPlanToken")).isNotEqualTo(second);
+        var state = constructionPlanState(projectId);
+        assertThat(as(engineer, () -> planService.savePlan(engineer, projectId, inputs, key, first))).isEqualTo(current);
+        assertError(() -> as(engineer, () -> planService.savePlan(engineer, projectId, inputs, key, second)), IDEMPOTENCY_KEY_REUSED);
+        for (var stale : List.of(first, second, "")) {
+            assertThatThrownBy(() -> as(engineer, () -> planService.savePlan(engineer, projectId, inputs, idem(), stale)))
+                    .isInstanceOf(ServiceException.class).hasMessageContaining("施工计划已更新");
+        }
+        long asset = insertAsset("ENG_DRAWING", true, store.orgId());
+        var base = startCmd(asset);
+        var prepare = new EngPlanService.PrepareCommand(base.total(), base.signAfter(), base.baseDone(), base.capDone(),
+                asset, base.note(), null, inputs);
+        assertThatThrownBy(() -> as(engineer, () -> planService.prepare(engineer, projectId, prepare, idem(), second)))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("施工计划已更新");
+        assertThat(constructionPlanState(projectId)).isEqualTo(state);
+        assertThat(as(engineer, () -> projectService.detail(engineer, projectId)).get("preparedAt")).isNull();
+        String now = (String) current.get("constructionPlanToken");
+        String prepareKey = idem();
+        var prepared = as(engineer, () -> planService.prepare(engineer, projectId, prepare, prepareKey, now));
+        assertThat(prepared.get("preparedAt")).isNotNull();
+        assertThat(as(engineer, () -> planService.prepare(engineer, projectId, prepare, prepareKey, now))
+                .get("constructionPlanToken")).isEqualTo(prepared.get("constructionPlanToken"));
     }
 
     @Test

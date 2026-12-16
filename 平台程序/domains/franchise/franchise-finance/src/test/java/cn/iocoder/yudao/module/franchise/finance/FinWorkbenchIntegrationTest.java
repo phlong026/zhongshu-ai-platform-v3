@@ -1495,7 +1495,10 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  }
  @Test void sameAdvanceSerializesRefundRecoveryReimbursementAndVoid() throws Exception {
   LocalDate today = LocalDate.now();
-  long advance = workbench.register(post,"adv",new FinWorkbenchService.EntryCommand("company","expense","材料采购","材料",10000,today,"供应商","员工个人账户",null,null,"EMPLOYEE",post.userId(),"经办人"));
+  long advance = workbench.register(post,"adv",new FinWorkbenchService.EntryCommand("company","expense","材料采购","其他费用",10000,today,"供应商","员工个人账户",null,null,"EMPLOYEE",post.userId(),"经办人"));
+  // 此并发场景保护已存在的历史材料垫付；新登记已不允许员工承担这类原单。
+  jdbc.update("UPDATE fr_fin_payable SET category='材料' WHERE company_id=? AND id=(SELECT payable_id FROM fr_fin_payment WHERE company_id=? AND id=?)",
+      post.orgId(),post.orgId(),advance);
   long debt = Long.parseLong((String)workbench.reimbursements(post.orgId()).get(0).get("payable_id"));
   var initialPay = new FinPaymentService.PaymentCommand(debt,8000,today,null,null);
   payments.register(post,"first-pay",initialPay);
@@ -1589,6 +1592,82 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(workbench.recoverEmployee(post,bill,"net-recovery",cmd)).isEqualTo(receipt);
   return new RecoveredAdvance(bill,supplierRefund,receipt);
  }
+ @Test void employeeRecoveryLookupProvesOnlyTheExactActorPostAndOriginal() throws Exception {
+  var recovery=recoveredAdvance();
+  var old=workbench.registrationResult(post,"net-recovery");
+  assertThat(old).containsExactlyEntriesOf(Map.of("state","NOT_REGISTERED"));
+  var found=workbench.employeeRecoveryRegistrationResult(post,recovery.bill(),"net-recovery");
+  assertThat(found).containsExactlyInAnyOrderEntriesOf(Map.of("kind","EMPLOYEE_RECOVERY","state","REGISTERED",
+      "payableId",Long.toString(recovery.bill()),"receiptId",Long.toString(recovery.receipt())));
+  assertThat(workbench.employeeRecoveryRegistrationResult(post,recovery.bill(),"unknown-recovery"))
+      .containsEntry("state","NOT_REGISTERED").doesNotContainKey("receiptId");
+  assertThat(workbench.employeeRecoveryRegistrationResult(post,recovery.bill()+1,"net-recovery"))
+      .containsEntry("state","REVIEW_REQUIRED").doesNotContainKey("receiptId");
+
+  var teammate=fixture.post(post.orgId(),FINANCE,null);
+  var foreign=fixture.post(fixture.store().orgId(),FINANCE,null);
+  assertThat(workbench.employeeRecoveryRegistrationResult(teammate,recovery.bill(),"net-recovery"))
+      .containsEntry("state","NOT_REGISTERED").doesNotContainKey("receiptId");
+  assertThat(workbench.employeeRecoveryRegistrationResult(foreign,recovery.bill(),"net-recovery"))
+      .containsEntry("state","NOT_REGISTERED").doesNotContainKey("receiptId");
+  var otherPostOfSameUser=new PostSnapshot(post.postId()+1,post.userId(),post.orgId(),post.orgType(),
+      post.roleCode(),post.teamId(),post.lead(),post.managedTeamIds());
+  assertThat(workbench.employeeRecoveryRegistrationResult(otherPostOfSameUser,recovery.bill(),"net-recovery"))
+      .containsEntry("state","NOT_REGISTERED").doesNotContainKey("receiptId");
+
+  currentPost.use(post);
+  var controller=new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(workbench,currentPost);
+  var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+  var get=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/franchise/finance/workbench/entries/registration-result")
+      .param("key","net-recovery").param("reimbursementId",Long.toString(recovery.bill()));
+  var response=mvc.perform(get).andReturn().getResponse();
+  assertThat(response.getStatus()).isEqualTo(200);
+  var data=cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObject(response.getContentAsString(),Map.class);
+  assertThat(data.get("data")).isEqualTo(found);
+
+  // Losing or voiding the original receipt does not let an old committed event masquerade as "unsubmitted".
+  jdbc.update("UPDATE fr_fin_receipt SET deleted=true WHERE company_id=? AND id=?",post.orgId(),recovery.receipt());
+  assertThat(workbench.employeeRecoveryRegistrationResult(post,recovery.bill(),"net-recovery"))
+      .containsEntry("state","REVIEW_REQUIRED").doesNotContainKey("receiptId");
+ }
+
+ @Test void knownBankReferenceIsUniquePerCompanyButEqualInstallmentsAndCashRemainSeparate() {
+  var day=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+  long advance=workbench.register(post,"distinct-finance-facts",
+      new FinWorkbenchService.EntryCommand("company","expense","归还验收原垫付","差旅",100000,day,
+          "测试收款商户","员工个人账户",null,null,"EMPLOYEE",post.userId(),"付款员工"));
+  long bill=Long.parseLong(reimbursementId(advance));
+  var teammate=fixture.post(post.orgId(),FINANCE,null);
+  String bank="REIMBANK-"+advance;
+  currentPost.use(post);
+  var firstCmd=new FinPaymentService.PaymentCommand(bill,10000,day," "+bank+" ",null);
+  long first=payments.register(post,"one-reimbursement",firstCmd);
+  assertThat(payments.register(post,"one-reimbursement",firstCmd)).isEqualTo(first);
+  currentPost.use(teammate);
+  assertError(() -> payments.register(teammate,"separate-operator-same-bank",
+      new FinPaymentService.PaymentCommand(bill,10000,day,bank,null)),TXN_NO_OCCUPIED);
+  var second=payments.register(teammate,"equal-valid-second-transfer",
+      new FinPaymentService.PaymentCommand(bill,10000,day,bank+"-2",null));
+  var cash=new FinPaymentService.PaymentCommand(bill,10000,day,null,null,"COMPANY",null,null,"现金");
+  var cash1=payments.register(teammate,"equal-cash-first-actual-fact",cash);
+  var cash2=payments.register(teammate,"equal-cash-second-actual-fact",cash);
+  assertThat(List.of(first,second,cash1,cash2)).doesNotHaveDuplicates();
+  assertThat(workbench.reimbursements(post.orgId())).singleElement().satisfies(row->{
+   assertThat(((Number)row.get("reimbursed_cents")).longValue()).isEqualTo(40000);
+   assertThat(remaining(row)).isEqualTo(60000);
+  });
+
+  var foreign=fixture.post(fixture.store().orgId(),FINANCE,null);
+  currentPost.use(foreign);
+  long foreignBill=payments.registerPayable(foreign,"other-store-original",
+      new FinPaymentService.PayableCommand(foreign.orgId(),null,"日常开支",20000,"测试购方","另一公司凭据"));
+  assertThat(payments.register(foreign,"other-store-same-reference",
+      new FinPaymentService.PaymentCommand(foreignBill,10000,day,bank,null))).isPositive();
+  currentPost.use(post);
+  assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE company_id=? AND payable_id=?",
+      Long.class,post.orgId(),bill)).isEqualTo(4);
+ }
+
  private long legacyRecoveryRefund(long receipt) {
   // Before the guard, a recovery could be refunded via the ordinary customer route.
   long id=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
@@ -1683,6 +1762,53 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   refunds.void_(post,refund,"归还退款登记有误");
   assertThat(jdbc.queryForObject(sql,String.class,post.orgId(),fixture.bill())).isEqualTo("进行中");
   assertThat(remaining(workbench.reimbursements(post.orgId()).get(0))).isEqualTo(10000);
+ }
+
+ @Test void personalAdvanceCannotCreateAMaterialOrCrewExpenseThroughEitherEntry() {
+  var day=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+  for (String category : List.of("材料","人工","人工班组"," 人工班组 ")) {
+   String name="既有分类 "+category;
+   var direct=new FinWorkbenchService.EntryCommand("company","expense",name,category,2000,day,
+       "测试收款方","实际付款账户",null,null,"EMPLOYEE",post.userId(),"同店垫付人");
+   assertError(() -> workbench.register(post,"direct-employee-"+category,direct),FIN_SOURCE_FORBIDDEN);
+   assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE company_id=? AND stage=?",
+       Long.class,post.orgId(),name)).isZero();
+   long original=workbench.register(post,"create-ordinary-"+category,
+       new FinWorkbenchService.EntryCommand("company","payable",name,category,2000,day,
+           "测试收款方",null,null,null));
+   var staffPayment=new FinPaymentService.PaymentCommand(original,2000,day,null,null,
+       "EMPLOYEE",post.userId(),"同店垫付人","员工账户");
+   assertError(() -> payments.register(post,"pay-employee-"+category,staffPayment),FIN_SOURCE_FORBIDDEN);
+   assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE company_id=? AND payable_id=?",
+       Long.class,post.orgId(),original)).isZero();
+   // This gate only protects employee funding. Company payment of the same original still works.
+   assertThat(payments.register(post,"pay-company-"+category,
+       new FinPaymentService.PaymentCommand(original,2000,day,null,null))).isPositive();
+  }
+  assertThat(workbench.reimbursements(post.orgId())).isEmpty();
+ }
+
+ @Test void aPreviouslyRegisteredAdvanceCanStillBeReplayedAndSettledWithoutChangingItsOriginal() {
+  var day=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+  long original=workbench.register(post,"legacy-advance-original",
+      new FinWorkbenchService.EntryCommand("company","payable","原垫付","差旅",3000,day,
+          "测试收款方",null,null,null));
+  var cmd=new FinPaymentService.PaymentCommand(original,3000,day,null,null,
+      "EMPLOYEE",post.userId(),"同店垫付人","员工账户");
+  long advance=payments.register(post,"legacy-advance-registered",cmd);
+  long reimbursement=Long.parseLong(reimbursementId(advance));
+  // Model an already-established legacy fact without writing such a new advance.
+  jdbc.update("UPDATE fr_fin_payable SET category='人工班组' WHERE id=? AND company_id=?",
+      original,post.orgId());
+  assertThat(payments.register(post,"legacy-advance-registered",cmd)).isEqualTo(advance);
+  assertThat(payments.register(post,"legacy-advance-reimburse",
+      new FinPaymentService.PaymentCommand(reimbursement,3000,day,null,null))).isPositive();
+  assertThat(workbench.reimbursements(post.orgId())).singleElement().satisfies(row -> {
+   assertThat(row.get("origin_payment_id")).isEqualTo(Long.toString(advance));
+   assertThat(remaining(row)).isZero();
+  });
+  assertThat(jdbc.queryForObject("SELECT category FROM fr_fin_payable WHERE id=? AND company_id=?",
+      String.class,original,post.orgId())).isEqualTo("人工班组");
  }
 
  @Test void employeeAdvanceReimbursementAndRefundDoNotDoubleCash(){

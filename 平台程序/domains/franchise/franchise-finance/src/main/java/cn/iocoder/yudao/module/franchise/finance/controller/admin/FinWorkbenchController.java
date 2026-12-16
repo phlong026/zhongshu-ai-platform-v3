@@ -51,5 +51,10 @@ public class FinWorkbenchController {
         return success(Map.of("candidates",service.expenseCandidates(current.require(),cmd)));
     }
     @GetMapping("/entries/registration-result") @PreAuthorize("@post.has('franchise:fin:register')")
-    public CommonResult<?> registrationResult(@RequestParam("key") String key){return success(service.registrationResult(current.require(),key));}
+    public CommonResult<?> registrationResult(@RequestParam("key") String key,
+                                               @RequestParam(value="reimbursementId",required=false) Long reimbursementId){
+        var post=current.require();
+        return success(reimbursementId==null ? service.registrationResult(post,key)
+                : service.employeeRecoveryRegistrationResult(post,reimbursementId,key));
+    }
 }
