@@ -1,0 +1,3 @@
+<import src="../../profile/profile.wxml"/>
+<template wx:if="{{ownerPaneReady}}" is="profile" data="{{loggedIn,headquartersProfile,courseSummary,name,identityOrganization,identityRole,learningAvailable,learningLoading,learningError,courseId,profileLoading,profileError,avatar,unread,announcementTitle,progress,courseImage,courseTitle,entries,showStoreServices,showAdminMap,showStoreMap,ownerProfile,managementEntries}}"/>
+<block wx:elif="{{active}}"><brand-header branded divider title="我的"/><view class="owner-panel-initial" aria-live="polite">正在读取…</view></block>

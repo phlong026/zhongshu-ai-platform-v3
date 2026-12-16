@@ -1,6 +1,9 @@
+<view wx:if="{{ownerHomeMounted}}" hidden="{{ownerArea!=='home'}}" data-pane="home" bindtouchstart="ownerWorkspaceTouch">
 <brand-header class="owner-hello" aria-label="{{'你好，'+(desk.name||'同事')+'，老板工作台'}}" branded divider account-font fixed title="老板工作台"/>
 <view class="dashboard">
- <home-overview id="role-overview" role="owner" period="{{desk.period}}" dashboard bind:overview="overview" bind:monthchange="month"/>
+ <block wx:for="{{ownerOverviewKey}}" wx:key="*this">
+ <home-overview id="role-overview" role="owner" period="{{desk.period}}" suspended="{{ownerArea!=='home'||!ownerWorkspaceVisible}}" dashboard bind:overview="overview" bind:monthchange="month"/>
+ </block>
  <view class="panel cover">
   <image class="sketch" src="/pages/admin/assets/owner-hero.png" mode="aspectFit"/>
   <view class="heading">
@@ -128,4 +131,19 @@
  </block>
 
 </view>
-<owner-nav id="owner-navigation" active="home"/>
+</view>
+<block wx:for="{{ownerPanels}}" wx:for-item="panel" wx:key="id">
+ <view hidden="{{ownerArea!==panel.area}}" data-pane="{{panel.area}}" bindtouchstart="ownerWorkspaceTouch">
+  <owner-profile-pane wx:if="{{panel.area==='profile'}}" active="{{ownerWorkspaceVisible&&ownerArea==='profile'}}"/>
+  <owner-department-pane wx:else area="{{panel.area}}" active="{{ownerWorkspaceVisible&&ownerArea===panel.area}}"/>
+ </view>
+</block>
+<block wx:if="{{ownerWorkspaceAccess}}">
+ <brand-header title="老板工作台" branded fixed divider account-font/>
+ <view class="owner-panel-initial" aria-live="polite">
+  <text>{{ownerWorkspaceAccess==='recovering'?'正在重新确认你的任职…':ownerWorkspaceAccess==='retry'?'任职暂未验证，请重试。':'当前任职已变化，请进入对应工作台。'}}</text>
+  <button wx:if="{{ownerWorkspaceAccess==='retry'}}" class="text-link" bindtap="retryOwnerWorkspacePost">重试</button>
+  <button wx:elif="{{ownerWorkspaceAccess==='switch'}}" class="text-link" bindtap="openRecoveredWorkbench">去岗位工作台</button>
+ </view>
+</block>
+<owner-nav wx:else id="owner-navigation" active="{{ownerArea}}"/>

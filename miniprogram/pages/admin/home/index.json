@@ -3,6 +3,8 @@
     "brand-header": "/components/brand-header/index",
     "owner-nav": "../owner-nav/index",
     "todo-preview": "/components/todo-preview/index",
-    "home-overview": "/components/home-overview/index"
+    "home-overview": "/components/home-overview/index",
+    "owner-department-pane": "../department/workspace",
+    "owner-profile-pane": "./workspace-profile"
   }
 }

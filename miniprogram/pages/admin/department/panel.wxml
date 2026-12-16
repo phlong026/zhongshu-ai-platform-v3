@@ -1,0 +1,104 @@
+<view class="owner-department-panel">
+<brand-header branded divider account-font fixed title="老板工作台"/>
+<view class="dashboard {{area}}">
+ <view class="panel cover">
+  <image class="sketch" src="/pages/admin/assets/owner-hero.png" mode="aspectFit"/>
+  <view class="heading">
+   <text>{{area==='business'?'业务概况':'工程概况'}}</text>
+   <picker mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month" aria-label="选择统计月份"><view class="period-pill zs-select-trigger zs-select-compact">{{periodText}}</view></picker>
+  </view>
+  <view class="columns hero-row">
+   <button wx:for="{{large}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
+    <view class="hero-label">{{item.label}}</view>
+    <view class="big-value {{item.value.length>8?'small-value':item.value.length>6?'long-value':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view>
+   </button>
+  </view>
+  <view class="columns tiles">
+   <button wx:for="{{small}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
+    <view class="tile-label">{{item.label}}</view>
+    <view class="figure {{item.key==='overdueNodes'&&item.value>0?'red':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view>
+   </button>
+  </view>
+  <button wx:if="{{area==='business'}}" class="line channel" bindtap="openChannels"><view class="channel-icon"><view/><view/><view/></view>渠道线索与原单<view class="chev end"/></button>
+  <button wx:elif="{{canCreate}}" class="line channel eng-create-entry" bindtap="openContractFiling">按合同建档<view class="chev end"/></button>
+ </view>
+ <button wx:if="{{busy||refreshing||error}}" class="message" bindtap="reload">{{error?error+' · 重试':'更新中…'}}{{error&&lastSuccess?' · 上次更新 '+lastSuccess:''}}</button>
+ <block wx:if="{{viewReady}}">
+  <view class="panel team">
+   <view class="heading">{{area==='business'?'团队业务':'工程分工'}}<button class="more" bindtap="toggleTeam">全部 {{members.length}} 人<view class="chev"/></button></view>
+   <view class="team-row team-label"><text>{{area==='business'?'业务员':'负责人'}}</text><text>{{area==='business'?'名下客户':'在建项目'}}</text><text>{{area==='business'?'待跟进':'待处理'}}</text></view>
+   <button class="team-row person" wx:for="{{members}}" wx:key="id" wx:if="{{index<4}}" data-id="{{item.id}}" bindtap="showMember">
+    <view class="names"><image class="profile-icon" src="./art/{{area==='business'?'sales':'engineer'}}.png"/><text class="subject">{{item.name}}</text></view>
+    <view><text class="figure">{{item.assigned}}</text>{{area==='business'?'人':'个'}}</view>
+    <view class="{{item.pending>0?'amber':''}}"><text class="figure">{{item.pending}}</text>{{area==='business'?'人':'项'}}</view>
+    <view class="chev"/>
+   </button>
+   <text wx:if="{{!members.length}}" class="home-empty">暂无人员记录</text>
+  </view>
+  <view class="panel focus">
+   <view class="heading">{{area==='business'?'客户跟进':'重点项目'}}<button class="more" bindtap="showFocus">全部 {{focusTotal}} {{area==='business'?'条':'个'}}<view class="chev"/></button></view>
+   <button wx:for="{{focus}}" wx:key="id" wx:if="{{index<3}}" id="focus-{{index}}" class="line focus-item" data-id="{{item.id}}" bindtap="original">
+    <image wx:if="{{area==='engineering'}}" class="villa" src="/pages/admin/assets/owner-villa.png" mode="aspectFit"/>
+    <view class="stretch">
+     <view class="names"><text class="subject">{{item.title}}</text><text class="by">{{item.owner||'待分配'}}</text>
+      <text wx:if="{{area==='engineering'}}" class="tag end {{item.status.tone}}">{{item.status.text}}</text>
+     </view>
+     <view wx:if="{{area==='business'}}" class="note">{{item.note||'暂无跟进记录'}}</view>
+     <view wx:elif="{{item.stages.length}}" class="timeline {{item.status.tone}}">
+      <view wx:for="{{item.stages}}" wx:for-item="step" wx:key="index" class="step {{step.tone}}"><view class="dot"/><view class="step-name">{{step.name}}</view></view>
+     </view>
+     <view wx:else class="note">{{item.note}} · 暂无计划节点</view>
+    </view>
+    <text wx:if="{{area==='business'}}" class="tag {{item.status.tone}}">{{item.status.text}}</text><view class="chev"/>
+   </button>
+   <text wx:if="{{!focus.length}}" class="home-empty">暂无对应记录</text>
+  </view>
+ </block>
+</view>
+<view wx:if="{{teamOpen||selected||focusOpen}}" class="shade" catchtap="closeMember">
+ <view class="sheet" catchtap="stopTap" aria-role="dialog">
+  <view class="head">
+   <text>{{focusOpen?(area==='business'?'客户跟进':'重点项目'):selected?selected.name:'全部人员'}}</text>
+   <button id="close-member" class="link" bindtap="closeMember">关闭</button>
+  </view>
+  <view wx:if="{{selected}}" class="filters">
+   <button wx:for="{{filters}}" wx:key="0" data-kind="{{item[0]}}" class="{{kind===item[0]?'active':''}}" bindtap="selectKind" aria-selected="{{kind===item[0]}}">{{item[1]}}</button>
+  </view>
+  <text wx:if="{{selected&&kind==='visitCustomers'}}" class="muted">{{periodText}} · 按本人实际接待客户去重</text>
+  <scroll-view scroll-y class="sheet-body">
+   <block wx:if="{{focusOpen}}">
+    <button class="record" wx:for="{{focus}}" wx:key="id" data-id="{{item.id}}" bindtap="original">
+     <view class="grow">
+      <text class="name">{{item.title}}</text>
+      <text class="record-note">{{item.owner||'待分配'}}{{item.focusNote?' · '+item.focusNote:''}}</text>
+     </view>
+     <text wx:if="{{item.status.text!=='查看详情'}}" class="pill {{item.status.tone}}">{{item.status.text}}</text><view class="chev"/>
+    </button>
+    <text wx:if="{{!focus.length}}" class="muted">暂无对应记录</text>
+    <button wx:if="{{focusMore}}" class="all" disabled="{{focusBusy||busy||refreshing}}" bindtap="expandFocus">{{focusBusy?'加载中…':focusError||'加载更多'}}</button>
+   </block>
+   <block wx:elif="{{!selected}}">
+    <view class="roster subheading"><text>姓名</text><text>{{area==='business'?'名下客户':'在建项目'}}</text><text>{{area==='business'?'待跟进':'待处理'}}</text></view>
+    <button class="record roster" wx:for="{{members}}" wx:key="id" data-id="{{item.id}}" bindtap="showMember">
+     <view class="names"><image class="avatar" src="./art/{{area==='business'?'sales':'engineer'}}.png"/><text class="name">{{item.name}}</text></view>
+     <text>{{item.assigned}}</text><text class="{{item.pending>0?'amber':''}}">{{item.pending}}</text><view class="chev"/>
+    </button>
+    <text wx:if="{{!members.length}}" class="muted">暂无人员记录</text>
+   </block>
+   <block wx:else>
+    <button id="personal-{{index}}" class="record" wx:for="{{records}}" wx:key="recordKey" data-id="{{item.id}}" data-project="{{item.project_id}}" data-node="{{item.node_id}}" data-kind="{{item.kind}}" bindtap="original">
+     <view class="grow">
+      <text class="name">{{item.title}}</text>
+      <text wx:if="{{item.note&&kind!=='projects'&&item.kind!=='quality'}}" class="record-note">{{item.note}}</text>
+     </view>
+     <text wx:if="{{item.pendingLabel}}" class="pill {{item.kind==='overdue'?'red':'amber'}}">{{item.pendingLabel}}</text>
+     <text wx:elif="{{kind==='projects'}}" class="pill">{{item.note}}</text>
+     <view class="chev"/>
+    </button>
+    <text wx:if="{{memberBusy||memberError||!records.length}}" class="muted" aria-live="polite">{{memberBusy?'正在读取…':memberError||'暂无对应记录'}}</text>
+    <button wx:if="{{more}}" disabled="{{memberBusy||busy||refreshing}}" class="all" bindtap="moreRows">加载更多</button>
+   </block>
+  </scroll-view>
+ </view>
+</view>
+</view>

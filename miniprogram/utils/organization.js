@@ -28,8 +28,8 @@ function navigation(c){
   const store=c.orgType==='store';
   tabs=[
    ['home','工作台',10,'/pages/admin/home/index',false],
-   ['business','业务',11,store?'/pages/admin/department/index?area=business':'/pages/business/index',!store],
-   ['engineering','工程',12,store?'/pages/admin/department/index?area=engineering':'/pages/engineering/index',!store],
+   ['business','业务',11,store?'/pages/admin/home/index?area=business':'/pages/business/index',!store],
+   ['engineering','工程',12,store?'/pages/admin/home/index?area=engineering':'/pages/engineering/index',!store],
    ['profile','我的',4,'/pages/profile/index',true]
   ].map(([page,text,index,url,native])=>{
    const art='/assets/'+(page==='business'?'owner-nav-business':'tab-'+page);

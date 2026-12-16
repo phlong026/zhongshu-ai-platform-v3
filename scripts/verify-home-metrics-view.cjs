@@ -452,7 +452,7 @@ test('F07 财务、老板和工程只展示已核实小计；仅待核时不称�
  const {render}=require('./role-page-runtime.cjs'),path=require('node:path');
  const visible=nodes=>nodes.map(n=>(n.text||'')+visible(n.children||[])).join('');
  const draw=(name,data)=>visible(render(path.resolve('miniprogram/pages',name,'index.wxml'),data));
- const page=draw('admin/home',{homeFinanceTab:'ledger',board,expandedFunds:true});
+ const page=draw('admin/home',{ownerHomeMounted:true,ownerArea:'home',homeFinanceTab:'ledger',board,expandedFunds:true});
  assert.match(page,/已核实小计/);assert.match(page,/待核 2 期/);
  const pending={total:0,agreementReviewCount:1,hasVerifiedTerms:false};
  const unknown=h.metric('receivable',pending,'finance');
@@ -624,4 +624,24 @@ test('F07 旧口径无回执的空列表不能被显示成已核实没有待收'
  assert.match(f07Wxml(p),/当前暂无此类未结事项/);
  assert.doesNotMatch(f07Wxml(p),/暂无法核实此类待收/);
  assert.equal(p.data.metric.value,'0');
+});
+
+test('老板首页面板暂停不读库，跨月唤醒只读目标月并拒绝休眠前回包', async ()=>{
+ const f=overviewFixture();
+ f.page.properties.role='owner';
+ const pending=f.page.load();
+ assert.equal(f.pending.length,1);
+ f.page.properties.suspended=true;f.definition.properties.suspended.observer.call(f.page,true);
+ f.page.properties.period='2020-01';
+ f.definition.properties.period.observer.call(f.page,'2020-01');
+ f.definition.pageLifetimes.show.call(f.page);
+ assert.equal(f.pending.length,1,'隐藏面板上的月份刷新不请求');
+ f.page.properties.suspended=false;f.definition.properties.suspended.observer.call(f.page,false);
+ const resumed=f.page.load();
+ assert.equal(f.pending.length,2,'唤醒及重复 onShow 共享同一请求');
+ assert.equal(f.pending[1].month,'2020-01');
+ f.pending[0].resolve({period:'2026-11',...overviewResult(555000)});await pending;
+ assert.equal(f.page.data.board.metrics.signed.known,false,'迟到旧月结果不能补回');
+ f.pending[1].resolve({period:'2020-01',...overviewResult(432100)});await resumed;
+ assert.equal(f.page.data.board.metrics.signed.value,'4,321');
 });

@@ -1,4 +1,6 @@
 @import "../dashboard.wxss";
+@import "../department/panel.wxss";
+@import "../../../styles/profile.wxss";
 .tabs{gap:32rpx}
 .dashboard .tab{color:#706760;font-size:29rpx;font-weight:480;padding:0 0 10rpx;position:relative;white-space:nowrap}
 .dashboard .tab.chosen{color:var(--brown);font-weight:660}
@@ -39,3 +41,5 @@
 .dashboard .big-value.pending-profit{font-size:36rpx;color:var(--brown)}
 .profit-review .review-item{padding:14rpx 0;border-top:1rpx solid var(--hair);font-size:26rpx;word-break:break-all}
 .profit-review .review-open{font-size:24rpx;color:var(--brown);margin-top:8rpx}
+
+.owner-panel-initial{min-height:55vh;padding:32rpx 24rpx;color:var(--zs-text-3);font-size:var(--zs-font-meta)}

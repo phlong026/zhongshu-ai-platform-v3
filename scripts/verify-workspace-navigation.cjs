@@ -111,20 +111,18 @@ test('业务原生 20 连点不经过中间路由；完成前只亮当前页，�
   assert.equal(h.flights.length, 1);
 });
 
-test('老板从原生我的连点到工程只 push 一次；分包之间 replace；回原生走 switchTab', t => {
+test('老板从外部原生我的连点，只进入一次新工作台的工程面板', t => {
   const h = navigation(t, 'boss'), profile = h.mount(4);
   assert.equal(profile.bar.data.ownerFooter, true);
   profile.tap(10); profile.tap(11); profile.tap(12); h.tick();
   assert.equal(profile.bar.data.selected, 4, '目标页面提交前仍只高亮我的');
-  assert.deepEqual(h.flights.map(r => [r.kind, r.url]), [['push', '/pages/admin/department/index?area=engineering']]);
+  assert.deepEqual(h.flights.map(r => [r.kind, r.url]), [['push', '/pages/admin/home/index?area=engineering']]);
   profile.hide(); const department = h.mount(12, true); h.flights[0].complete(); h.tick();
-  department.tap(4); department.tap(10); h.tick();
-  assert.equal(h.flights[1].kind, 'replace');
-  assert.equal(h.flights[1].url, '/pages/admin/home/index');
-  department.detach(); const owner = h.mount(10, true); h.flights[1].complete(); h.tick();
-  owner.tap(4); h.tick();
-  assert.equal(h.flights[2].kind, 'native');
-  assert.equal(h.flights[2].url, '/pages/profile/index');
+  assert.equal(department.page.route, 'pages/admin/home/index');
+  assert.equal(department.page.options.area, 'engineering');
+  department.tap(12); h.tick();
+  assert.equal(h.flights.length, 1, '目标页重复点击同一项不重新进栈');
+  assert.equal(h.app.globalData.workspaceNavigating, false);
 });
 
 test('我的页挂起后按最新岗位切换底栏，不复用上个门店老板的皮肤', t => {
@@ -357,4 +355,395 @@ test('财务、总部及老板同页视图均以各自的已提交内容接收�
   check(21, 22, { 21: { activeIndex: 21 }, 22: { activeIndex: 22 } });
   Object.assign(h.state.post, { roleCode: 'boss', orgType: 'store' });
   check(11, 12, { 11: { area: 'business' }, 12: { area: 'engineering' } }, true);
+});
+
+test('门店老板工作台四个底栏入口两两切换时只更换可见面板，不打开新页面', async t => {
+  const { connect, render } = require('./role-page-runtime.cjs');
+  const r = await connect({ lifecycles: true });
+  const auth = require('../miniprogram/api/auth');
+  auth.saveLogin({ accessToken: 'workspace-nav-test', userId: 7 });
+  auth.savePosts([{ postId: 11, userId: 7, orgId: 31, orgType: 'store', roleCode: 'boss' }]);
+  auth.switchPost(11);
+  wx.request = () => {}; // No real backend is called.
+  await r.callWxMethod('reLaunch', { url: '/pages/admin/home/index' });
+  const page = getCurrentPages().at(-1);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const nativeRoutes = [];
+  for (const method of ['navigateTo', 'redirectTo', 'switchTab', 'reLaunch']) {
+    wx[method] = opts => nativeRoutes.push([method, opts.url]);
+  }
+  let definition;
+  const previous = global.Component;
+  global.Component = d => { definition = d; };
+  const comp = require.resolve('../miniprogram/pages/admin/owner-nav/index');
+  delete require.cache[comp];
+  try { require(comp); } finally { global.Component = previous; }
+  const bar = { ...definition.methods, data: structuredClone(definition.data), properties: { active: 'home' },
+    setData(patch) { Object.assign(this.data, patch); } };
+  definition.lifetimes.attached.call(bar);
+  const tabs = ['home', 'business', 'engineering', 'profile'];
+  function tap(name) {
+    bar.go({ currentTarget: { dataset: { page: name } } });
+    t.mock.timers.tick(100);
+    assert.deepEqual(nativeRoutes, [], '切换一级 Tab 不应调用任何原生跨页路由');
+    assert.equal(getCurrentPages().at(-1), page, '工作台页面实例始终相同');
+    assert.equal(page.data.ownerArea, name);
+    const flat=nodes=>nodes.flatMap(node=>[node,...flat(node.children||[])]);
+    const nodes=flat(render(page.file,page.data));
+    const navs=nodes.filter(node=>node.tag==='owner-nav');
+    assert.equal(navs.length,1,'没有第二条底栏盖在当前页上');
+    assert.equal(navs[0].attrs.active,name);
+    const tags=['home-overview','owner-department-pane','owner-profile-pane'];
+    const shown=nodes.filter(node=>tags.includes(node.tag));
+    const tag=name==='home'?tags[0]:name==='profile'?tags[2]:tags[1];
+    assert.deepEqual(shown.map(node=>node.tag),[tag],'只展示目标面板');
+    if (tag===tags[1]) assert.equal(shown[0].attrs.area,name);
+    bar.properties.active = page.data.ownerArea;
+    definition.properties.active.observer.call(bar);
+  }
+  tap('business');
+  for (const from of tabs) {
+    for (const to of tabs) { tap(from); tap(to); }
+  }
+  assert.equal(getCurrentPages().length, 1);
+  definition.lifetimes.detached.call(bar);
+});
+
+async function ownerShell({ role = 'owner', deepArea = 'home', request = () => {} } = {}) {
+  const { connect } = require('./role-page-runtime.cjs');
+  const runtime = await connect({lifecycles:true}), auth = require('../miniprogram/api/auth');
+  auth.saveLogin({accessToken:'workspace-shell-tests', userId:7});
+  const post=(postId,orgId,roleCode)=>({postId,userId:7,orgId,orgType:'store',roleCode});
+  auth.savePosts([post(11,31,role),post(12,32,'boss'),post(13,31,'sales')]); auth.switchPost(11);
+  wx.request=request;
+  await runtime.callWxMethod('reLaunch',{url:'/pages/admin/home/index?area='+deepArea});
+  return {runtime,auth,page:getCurrentPages().at(-1)};
+}
+
+function ownerPane(name, area) {
+  let definition;
+  const original=global.Component;
+  global.Component=d=>{definition=d;};
+  const file=require.resolve('../miniprogram/pages/admin/'+name);
+  delete require.cache[file];
+  try {require(file);} finally {global.Component=original;}
+  const pane={...definition.methods,data:structuredClone(definition.data),properties:{active:true,area},
+    setData(patch){Object.assign(this.data,patch);}};
+  definition.lifetimes.attached.call(pane);
+  return {pane,active(value){pane.properties.active=value;definition.properties.active.observer.call(pane);},
+    hide(){definition.pageLifetimes.hide.call(pane);},show(){definition.pageLifetimes.show.call(pane);},
+    detach(){definition.lifetimes.detached.call(pane);}};
+}
+
+async function flushOwnerReads() { for (let i=0;i<12;i++) await new Promise(clear=>setImmediate(clear)); }
+const tickShell = (page,area)=>page.switchWorkspaceTab({key:'owner-'+area});
+
+test('老板深链进入同宿主工程面板：只加载工程、保持独立滚动，返回和过期回调不抢位置', async () => {
+  const req=[];
+  const {page,auth}=await ownerShell({deepArea:'engineering',request:options=>req.push(options)});
+  assert.equal(page.data.ownerArea,'engineering');
+  assert.equal(page.data.ownerHomeMounted,false);
+  assert.equal(page.data.navigationIndex,12);
+  assert.equal(req.length,0,'打开工程深链不能抢先请求首页');
+  const callbacks=[], calls=[];
+  const setter=page.setData;
+  page.setData=function(p,cb){setter.call(this,p);if(cb)callbacks.push(cb);};
+  wx.pageScrollTo=o=>calls.push(o);
+  page.onPageScroll({scrollTop:260});
+  assert.equal(tickShell(page,'business'),true);
+  const old=callbacks.shift();
+  assert.equal(tickShell(page,'profile'),true);
+  old();
+  assert.equal(calls.length,0,'旧面板的迟到渲染回调不能恢复滚动');
+  callbacks.shift()(); assert.equal(calls[0].scrollTop,0);
+  page.onPageScroll({scrollTop:400}); // 旧视图迟到的 scroll 不能存进 Profile。
+  calls[0].complete();
+  page.ownerWorkspaceTouch({currentTarget:{dataset:{pane:'engineering'}}});
+  page.onPageScroll({scrollTop:555});
+  assert.equal(page.__navigationScrollTop,0,'两个旧事件晚于 complete 也不能覆盖目标栏');
+  page.ownerWorkspaceTouch({currentTarget:{dataset:{pane:'profile'}}});
+  page.onPageScroll({scrollTop:90});
+  assert.equal(tickShell(page,'engineering'),true);
+  callbacks.shift()();
+  assert.equal(calls[1].scrollTop,260);
+  assert.equal(calls[1].duration,0);
+  calls[1].complete();
+  page.ownerWorkspaceTouch({currentTarget:{dataset:{pane:'engineering'}}});
+  page.onPageScroll({scrollTop:275});
+  page.onHide();page.onShow();
+  callbacks.shift()(); assert.equal(calls.at(-1).scrollTop,275,'普通详情返回后还在原面板和位置');
+  calls.at(-1).complete();
+  assert.equal(page.data.ownerArea,'engineering');
+  assert.equal(page.options.area,'engineering','深转原路由保存当前面板而不是初始面板');
+  tickShell(page,'profile');
+  page.ownerWorkspaceTouch({currentTarget:{dataset:{pane:'profile'}}}); callbacks.shift()();
+  assert.equal(calls.length,3,'用户开始触摸后不强制恢复旧位置');
+  const prior=page.data.ownerPanels.map(x=>x.id);
+  auth.switchPost(12);
+  page.onShow();
+  assert.equal(page.data.ownerArea,'home');
+  assert.deepEqual(page.data.ownerPanels,[]);
+  callbacks.shift()();
+  assert.equal(calls.at(-1).scrollTop,0,'换店后不能保持旧店的页内定位');
+  calls.at(-1).complete();
+  tickShell(page,'profile');
+  assert.ok(!prior.includes(page.data.ownerPanels[0].id),'跨组织不复用旧面板实例');
+});
+
+test('同一组织业务 A1→工程→业务 A2：隐藏的请求被废弃，旧回包不上屏', async t => {
+  const {page}=await ownerShell({deepArea:'business'});
+  const http=require('../miniprogram/api/http'), requests=[];
+  t.mock.method(http,'get',(url,args)=>new Promise(resolve=>requests.push({url,args,resolve})));
+  const b=ownerPane('department/workspace','business');
+  const a1=requests.slice();
+  assert.ok(a1.some(item=>item.url==='/franchise/home/team'&&item.args.area==='business'));
+  tickShell(page,'engineering'); b.active(false);
+  const e=ownerPane('department/workspace','engineering');
+  assert.ok(requests.some(item=>item.url==='/franchise/home/team'&&item.args.area==='engineering'));
+  tickShell(page,'business'); e.active(false);
+  const before=requests.length; b.active(true); const a2=requests.slice(before);
+  assert.ok(a2.some(item=>item.url==='/franchise/home/team'&&item.args.area==='business'),'恢复可见后发出新的 A2');
+  function settle(rows,name) {
+    for(const item of rows) {
+      if(item.url==='/franchise/home/team')item.resolve([{id:name,name}]);
+      else if(item.url.endsWith('/team/focus'))item.resolve({rows:[],total:0,more:false});
+      else item.resolve({metrics:{}});
+    }
+  }
+  settle(a2,'A2');await flushOwnerReads();
+  assert.equal(b.pane.data.members[0]?.name,'A2');
+  settle(a1,'A1');await flushOwnerReads();
+  assert.equal(b.pane.data.members[0]?.name,'A2','旧任活请求不能覆盖现任活数据');
+  b.detach();e.detach();
+});
+
+test('门店 A 的业务隔离到个人资料，换门店或非老板后禁止渲染 A 的迟到内容', async t => {
+  for (const nextPost of [12,13]) {
+    const {page, auth}=await ownerShell({deepArea:'business'});
+    const http=require('../miniprogram/api/http'), pending=[];
+    const fixture=t.mock.method(http,'get',(url,args)=>new Promise(resolve=>pending.push({url,args,resolve})));
+    const b=ownerPane('department/workspace','business');
+    tickShell(page,'profile'); b.active(false);
+    const mine=ownerPane('home/workspace-profile','profile');
+    assert.equal(mine.pane.data.ownerPaneReady,true);
+    assert.equal(mine.pane.data.loggedIn,true);
+    assert.equal(mine.pane.data.ownerProfile,true);
+    page.onHide(); mine.hide(); auth.switchPost(nextPost);
+    mine.show();page.onShow();
+    for(const row of pending) {
+      if(row.url==='/franchise/home/team')row.resolve([{id:'old-A',name:'old-A'}]);
+      else if(row.url.endsWith('/team/focus'))row.resolve({rows:[],total:0,more:false});
+      else row.resolve({metrics:{},nickname:'old-A'});
+    }
+    await flushOwnerReads();
+    assert.equal(page.data.ownerArea,'home');
+    assert.deepEqual(page.data.ownerPanels,[]);
+    assert.equal(b.pane.data.members.some(m=>m.id==='old-A'),false);
+    assert.equal(mine.pane.data.ownerPaneReady,false);
+    assert.notEqual(mine.pane.data.name,'old-A');
+    if (nextPost===13) {
+      assert.equal(page.data.ownerWorkspaceAccess,'switch');
+      tickShell(page,'business'); // 恢复后旧点击被丢弃，不把非老板带进旧入口。
+      assert.equal(page.data.ownerArea,'home');
+      assert.deepEqual(page.data.ownerPanels,[]);
+      assert.doesNotThrow(()=>page.department({currentTarget:{dataset:{page:'business'}}}));
+    }
+    b.detach();mine.detach();fixture.mock.restore();
+  }
+});
+
+test('旧工程直达链接仍可打开详情，回到原页保留成员筛选', async () => {
+  const {runtime}=await ownerShell();
+  await runtime.callWxMethod('reLaunch',{url:'/pages/admin/department/index?area=engineering'});
+  const page=getCurrentPages().at(-1), routes=[];
+  assert.equal(page.route,'pages/admin/department/index');
+  assert.equal(page.data.area,'engineering');
+  page.setData({selected:{id:'42',name:'负责人'},kind:'pending'});
+  const push=wx.navigateTo;
+  wx.navigateTo=o=>{routes.push(o.url);return push(o);};
+  page.original({currentTarget:{dataset:{id:'123'}}});
+  assert.deepEqual(routes,['/pages/build/record/index?id=123&view=overview']);
+  assert.equal(getCurrentPages().length,2,'原单详情仍正常 push');
+  await runtime.callWxMethod('navigateBack',{delta:1});
+  assert.equal(getCurrentPages().at(-1),page);
+  assert.equal(page.data.selected.id,'42');
+  assert.equal(page.data.kind,'pending');
+});
+
+test('部门换统计月后回老板首页，同批清掉旧月资金和指标；同月回切保留', async () => {
+  const {page}=await ownerShell();
+  const dashboard=require('../miniprogram/pages/admin/dashboard');
+  const scope=require('../miniprogram/utils/api-scope')();
+  const old=page.platPeriod, sample={...dashboard.financeSummary(),large:[{key:'net',value:'5550'}]};
+  assert.notEqual(old,'2020-01');
+  page.setData({homeFinanceTab:'ledger',finance:sample,contributions:[{title:'旧月贡献'}],
+    overdueRows:[{key:'old'}],profitReview:{busy:false},board:{...dashboard.metrics(),large:[{key:'signed',value:'777'}]}});
+  tickShell(page,'business');
+  dashboard.period(scope,'2020-01');
+  const commits=[], setter=page.setData;
+  page.setData=function(p,cb){commits.push(p);setter.call(this,p,cb);};
+  tickShell(page,'home');
+  const visible=commits.find(p=>p.ownerArea==='home');
+  assert.equal(visible.periodText,'2020年1月');
+  assert.ok(!JSON.stringify(visible.finance).includes('5550'));
+  assert.ok(!JSON.stringify(visible.board).includes('777'));
+  assert.deepEqual(visible.overdueRows,[]);assert.deepEqual(visible.contributions,[]);
+  assert.equal(visible.profitReview,null);
+  assert.equal(page.platPeriod,'2020-01');
+  page.setData({finance:sample});
+  tickShell(page,'engineering');tickShell(page,'home');
+  assert.equal(page.data.finance.large[0].value,'5550','同月返回时保留可展示的当前月缓存');
+});
+
+test('仍在老板同页时后台更换有效任职，工作台首次点击立即读取新组织', async () => {
+  const reads=[];
+  const {page,auth}=await ownerShell({deepArea:'engineering',request:options=>reads.push(options)});
+  const before=reads.length;
+  auth.switchPost(12); // 接口重新选择任职，不触发原生 onShow。
+  assert.equal(tickShell(page,'home'),true);
+  assert.equal(page.data.ownerArea,'home');
+  assert.equal(page.__ownerHidden,false,'合法新岗位的首页不可留在隐藏状态');
+  assert.ok(reads.length>before,'首次切到新岗位后必须重新读工作台');
+  assert.deepEqual(page.data.ownerPanels,[]);
+  assert.ok(page.data.ownerHomeMounted);
+});
+
+test('后台改为另一门店的有效任职，仍选中的工作台被再点时也必须重新读', async t => {
+  const reads=[];
+  const {page,auth}=await ownerShell({role:'boss',request:options=>reads.push(options)});
+  page.setData({desk:{actor:{companyId:'31'},name:'旧门店'}});
+  let definition;
+  const previous=global.Component;
+  global.Component=d=>{definition=d;};
+  const file=require.resolve('../miniprogram/pages/admin/owner-nav/index');
+  delete require.cache[file];
+  try { require(file); } finally { global.Component=previous; }
+  const bar={...definition.methods,data:structuredClone(definition.data),properties:{active:'home'},
+    setData(p){Object.assign(this.data,p);}};
+  definition.lifetimes.attached.call(bar);
+  const before=reads.length;
+  t.mock.timers.enable({apis:['setTimeout']});
+  const tap=()=>{bar.go({currentTarget:{dataset:{page:'home'}}});t.mock.timers.tick(100);};
+  tap();
+  assert.equal(reads.length,before,'同任职重复点击不发请求');
+  auth.switchPost(12);
+  tap();
+  assert.ok(reads.length>before,'新门店不能被当成重复点击');
+  assert.notEqual(page.data.desk?.actor?.companyId,'31');
+  assert.notEqual(page.data.desk?.name,'旧门店');
+  assert.equal(page.data.ownerArea,'home');
+  definition.lifetimes.detached.call(bar);
+});
+
+test('隐藏首页请求报告岗位撤销时，可见业务面板即刻移除旧组织已就绪内容', async () => {
+  const reads=[];
+  const {page,auth}=await ownerShell({role:'boss',request:options=>reads.push(options)});
+  const pathOf=o=>new URL(o.url).pathname.replace('/admin-api','');
+  function respond(o,data,code=0) { o.success({statusCode:200,data:{code,data}}); }
+  const oldHome=reads.find(o=>pathOf(o)==='/platform/profile/mine');
+  assert.ok(oldHome);
+  tickShell(page,'business');
+  const before=reads.length, b=ownerPane('department/workspace','business');
+  const businessReads=reads.slice(before);
+  for (const o of businessReads) {
+    const path=pathOf(o);
+    if(path==='/franchise/home/team')respond(o,[{id:'old-a',name:'仅旧门店可见'}]);
+    else if(path==='/franchise/home/team/focus')respond(o,{rows:[],total:0,more:false});
+    else respond(o,{metrics:{}});
+  }
+  await flushOwnerReads();
+  assert.equal(b.pane.data.members[0]?.id,'old-a','先验证旧组织名单确实已上屏');
+  respond(oldHome,null,1103000002);
+  const posts=reads.find(o=>pathOf(o)==='/platform/posts/mine');
+  assert.ok(posts,'隐藏旧请求也执行真实任职恢复链');
+  assert.equal(page.data.ownerWorkspaceAccess,'recovering');
+  assert.deepEqual(page.data.ownerPanels,[],'不用等新岗位返回就立即清除已渲染的旧组织标签');
+  assert.equal(page.data.ownerHomeMounted,false);
+  b.detach();
+  respond(posts,[{postId:13,userId:7,orgId:32,orgType:'store',roleCode:'sales'}]);
+  await flushOwnerReads();
+  assert.equal(auth.currentApiPost()?.roleCode,'sales');
+  assert.equal(page.data.ownerWorkspaceAccess,'switch');
+  assert.deepEqual(page.data.ownerPanels,[]);
+  assert.equal(page.data.ownerHomeMounted,false,'非老板不能看到或重读老板工作台');
+});
+
+test('任职复核返回协议异常保留凭据并给重试，后续合法备用老板使用新门店内容', async () => {
+  const reads=[];
+  const {page,auth}=await ownerShell({role:'boss',request:options=>reads.push(options)});
+  const isPosts=o=>o.url.endsWith('/platform/posts/mine');
+  const send=(o,data)=>o.success({statusCode:200,data:{code:0,data}});
+  const p=auth.recoverPostInvalid(11);
+  assert.equal(page.data.ownerWorkspaceAccess,'recovering');
+  send(reads.find(isPosts),{list:[]});
+  await assert.rejects(p,error=>error.protocol===true);
+  assert.equal(page.data.ownerWorkspaceAccess,'retry');
+  assert.equal(page.data.ownerHomeMounted,false);
+  assert.equal(auth.currentApiPost()?.postId,11);
+  page.retryOwnerWorkspacePost();
+  const request=reads.filter(isPosts).at(-1);
+  assert.equal(page.data.ownerWorkspaceAccess,'recovering');
+  const before=reads.length;
+  send(request,[{postId:12,userId:7,orgId:39,orgType:'store',roleCode:'owner'}]);
+  await flushOwnerReads();
+  assert.equal(auth.currentApiPost()?.orgId,39);
+  assert.equal(page.data.ownerWorkspaceAccess,'');
+  assert.equal(page.data.ownerArea,'home');
+  assert.equal(page.data.ownerHomeMounted,true);
+  assert.ok(reads.slice(before).some(o=>String(o.header['X-Post-Id'])==='12'));
+});
+
+test('任职复核期间打开正常详情，旧工作台不主动拉回；返回时只展示新任职提示', async () => {
+  const reads=[];
+  const {page,runtime,auth}=await ownerShell({role:'boss',request:options=>reads.push(options)});
+  const p=auth.recoverPostInvalid(11);
+  assert.equal(page.data.ownerWorkspaceAccess,'recovering');
+  await runtime.callWxMethod('navigateTo',{url:'/pages/account/announcements/index'});
+  const detail=getCurrentPages().at(-1);
+  assert.notEqual(detail,page);
+  reads.find(o=>o.url.endsWith('/platform/posts/mine')).success({statusCode:200,data:{code:0,
+    data:[{postId:13,userId:7,orgId:39,orgType:'store',roleCode:'sales'}]}});
+  await p;
+  assert.equal(auth.currentApiPost()?.roleCode,'sales');
+  assert.equal(getCurrentPages().at(-1),detail,'迟到岗位返回不能抢返回栈');
+  await runtime.callWxMethod('navigateBack',{delta:1});
+  assert.equal(getCurrentPages().at(-1),page);
+  assert.equal(page.data.ownerWorkspaceAccess,'switch');
+  assert.deepEqual(page.data.ownerPanels,[]);
+  assert.equal(page.data.ownerHomeMounted,false);
+});
+
+test('任职协议异常在详情页收到，返回老板页不挂死在重新确认状态', async () => {
+  const reads=[];
+  const {page,runtime,auth}=await ownerShell({role:'boss',request:options=>reads.push(options)});
+  const p=auth.recoverPostInvalid(11);
+  await runtime.callWxMethod('navigateTo',{url:'/pages/account/announcements/index'});
+  const detail=getCurrentPages().at(-1);
+  reads.find(o=>o.url.endsWith('/platform/posts/mine')).success({statusCode:200,data:{code:0,data:{list:[]}}});
+  await assert.rejects(p,error=>error.protocol===true);
+  assert.equal(getCurrentPages().at(-1),detail,'不能主动跳回隐藏页');
+  await runtime.callWxMethod('navigateBack',{delta:1});
+  assert.equal(getCurrentPages().at(-1),page);
+  assert.equal(page.data.ownerWorkspaceAccess,'retry');
+  assert.equal(page.data.ownerHomeMounted,false);
+});
+
+test('详情自身触发任职变化后，返回前老板工作台时不以销售岗读取老板域', async () => {
+  const reads=[];
+  const {page,runtime,auth}=await ownerShell({role:'boss',request:options=>reads.push(options)});
+  tickShell(page,'business');
+  await runtime.callWxMethod('navigateTo',{url:'/pages/account/announcements/index'});
+  const detail=getCurrentPages().at(-1);
+  assert.notEqual(detail,page);
+  const p=auth.recoverPostInvalid(11);
+  reads.find(o=>o.url.endsWith('/platform/posts/mine')).success({statusCode:200,data:{code:0,
+    data:[{postId:13,userId:7,orgId:39,orgType:'store',roleCode:'sales'}]}});
+  await p;
+  const before=reads.length;
+  await runtime.callWxMethod('navigateBack',{delta:1});
+  assert.equal(getCurrentPages().at(-1),page);
+  assert.equal(page.data.ownerWorkspaceAccess,'switch');
+  assert.deepEqual(page.data.ownerPanels,[]);
+  assert.equal(page.data.ownerHomeMounted,false);
+  assert.equal(reads.length,before,'不触发老板工作台的刷新请求');
 });
