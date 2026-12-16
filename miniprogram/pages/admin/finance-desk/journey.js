@@ -154,6 +154,11 @@ module.exports=function(page,api){
  };
  page.setData({journeyEntryTitles:{receipt:'登记收款',payment:'登记付款',expense:'补记其他支出',payable:'登记待付费用',refund:'登记退款','expense-refund':'登记退款（支出退回）',revision:'修订收款记录',book:'新建账本',contractchange:'合同金额变更',payablechange:'结算调整',allocation:'抵扣定金',linkbook:'关联工程',assignbook:'账本归属',supplement:'补充资料',recovery:'登记员工归还'}});
  page.rememberEntryOrigin=function(){if(!this.__entryOrigin){this.__entryOptions={...this.options};this.__entryScroll=this.__navigationScrollTop||0;this.__entryOrigin={view:this.data.view,title:this.data.title,flowTab:this.data.flowTab,bookScope:this.data.bookScope,bookFlowTab:this.data.bookFlowTab,keyword:this.data.keyword};this.setData({journeyReturnLabel:this.data.view==='book'?'返回项目账本':this.data.view==='desk'?'返回财务首页':this.data.view==='reimbursements'?'返回报销列表':this.data.view==='tasks'?'返回待办列表':'返回上一页'});}};
+ page.changeReimbursementTab=function(e){
+  const active=e.currentTarget.dataset.state,panel=this.data.reimbursementPanel;
+  if(!this.data.journeyEnabled||this.data.view!=='reimbursements'||!panel||active===panel.active||!panel.tabs.some(tab=>tab.state===active))return;
+  this.setData({reimbursementPanel:Q.reimbursementPanel(this.data.journeyReimbursements,active)});
+ };
  page.refreshJourney=function(){
   if(!this.data.journeyEnabled)return;
   const books=this.data.workbenchBooks||[],exact=!!homeStageRoute(this);
@@ -187,7 +192,7 @@ module.exports=function(page,api){
    journeyCashRows:filtered,journeyCashTotal:filtered.length,journeyTotals:{incoming:V.money(incoming),outgoing:V.money(outgoing),net:V.money(incoming-outgoing)},journeyPeriod:month||'全部月份',
    journeyPayables:payables,journeyPayableLanes:facts?Q.payableLanes(payables,facts.payables||[],facts.payments||[],reimbursements):null,
    journeyPayableCount:payables.filter(r=>r.canPay||r.commissionHold||r.materialReview||r.materialReturnHold===true).length,
-   journeyReimbursements:reimbursements,journeyReimbursementCounts:reimbursementCounts,
+   journeyReimbursements:reimbursements,journeyReimbursementCounts:reimbursementCounts,reimbursementPanel:this.data.workbenchReady?Q.reimbursementPanel(reimbursements,this.data.reimbursementPanel?.active):null,
    journeyDeclarations:declarations,journeyAccounts:[...new Set([...accounts,'公司银行账户','公司微信','现金'])],journeyCategories:['材料','人工','运输','设计','差旅','办公','其他费用'],
    financialStages:stageViews
   });

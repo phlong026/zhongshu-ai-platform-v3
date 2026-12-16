@@ -2,6 +2,7 @@ const fs=require('fs'),vm=require('vm');let count=0;
 for(const file of [
  'index.wxml',
  'workbench.wxml',
+ 'reimbursement-queue.wxml',
  'project-books.wxml',
  'finance-home.wxml',
  'journey.wxml',

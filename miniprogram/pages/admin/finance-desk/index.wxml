@@ -2,6 +2,7 @@
 <import src="./payable-queue.wxml"/>
 <import src="./project-books.wxml"/>
 <import src="./workbench.wxml"/>
+<import src="./reimbursement-queue.wxml"/>
 <import src="./finance-home.wxml"/>
 <import src="../../profile/profile.wxml"/>
 <wxs src="./picker.wxs" module="fp"/>

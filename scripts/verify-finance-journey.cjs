@@ -1913,18 +1913,26 @@ test('batch2: 报销按余额分组并准确计数，已结清不再显示待报
   {id:'1',payer_name:'待报销验收人',stage:'差旅费报销',pay_date:'2026-12-16',remaining:120000,eligible_cents:120000,reimbursed_cents:0},
   {id:'4',payer_name:'待核验收人',stage:'差旅费报销',pay_date:'2026-12-16',remaining:0.5,eligible_cents:120000,reimbursed_cents:120000}
  ]});p.refreshJourney();
- const view=require('./role-page-runtime.cjs').render(path.resolve('miniprogram/pages/admin/finance-desk/journey.wxml'),p.data);
- const rows=flat(view).filter(n=>String(n.attrs?.class||'').split(/\s+/).includes('journey-employee'));
- const t=rows.map(n=>words([n]));
- assert.equal(rows.length,4);
- assert.match(t[0],/待报销验收人/);
- assert.match(t[1],/待归还验收人/);
- assert.match(t[2],/已结清验收人/);
- assert.doesNotMatch(t[2],/待报销|待归还/);
- assert.match(t[3],/待核验收人.*原单余额待核实/s);
- assert.ok(!flat([rows[3]]).some(n=>['reimburseEmployee','recoverEmployee'].includes(n.attrs?.bindtap)));
- assert.ok(flat([rows[0]]).some(n=>n.attrs?.bindtap==='reimburseEmployee'&&n.attrs?.['data-id']==='1'));
- assert.ok(flat([rows[1]]).some(n=>n.attrs?.bindtap==='recoverEmployee'&&n.attrs?.['data-id']==='2'));
+ const file=path.resolve('miniprogram/pages/admin/finance-desk/journey.wxml'),render=require('./role-page-runtime.cjs').render;
+ const cards=()=>flat(render(file,p.data)).filter(n=>String(n.attrs?.class||'').split(/\s+/).includes('journey-employee'));
+ assert.deepEqual(Array.from(p.data.journeyReimbursements.map(row=>row.id)),['1','2','3','4']);
+ for(const [state,person,action,id] of [
+  ['待报销','待报销验收人','reimburseEmployee','1'],
+  ['待归还','待归还验收人','recoverEmployee','2'],
+  ['已结清','已结清验收人',null,'3'],
+  ['待核实','待核验收人',null,'4']
+ ]){
+  p.changeReimbursementTab(event('',{state}));
+  const rows=cards();
+  assert.equal(rows.length,1);
+  const text=words(rows);
+  assert.ok(text.includes(person));
+  const writes=flat(rows).filter(n=>['reimburseEmployee','recoverEmployee'].includes(n.attrs?.bindtap));
+  assert.deepEqual(writes.map(n=>[n.attrs.bindtap,n.attrs['data-id']]),action?[[action,id]]:[]);
+  if(state==='已结清')assert.doesNotMatch(text,/待报销|待归还/);
+  if(state==='待核实')assert.match(text,/待核验收人.*原单余额待核实/s);
+ }
+ const view=render(file,p.data);
  const toolbar=flat(view).find(n=>String(n.attrs?.class||'').split(/\s+/).includes('reimbursement-toolbar'));
  assert.match(words([toolbar]),/待报销\s*1.*待归还\s*1.*已结清\s*1.*待核实\s*1/s);
 });
@@ -2195,4 +2203,33 @@ test('员工归还回执在跨岗位时不写结果也不清理另一个原单',
   assert.equal(reads,1,'新岗位不得查询前一个岗位的待确认原单');
   assert.equal(reopened.refreshed.length,0);
   assert.equal(first.storage.size,1,'旧回执不可清理其他岗位的待确认记录');
+});
+
+test('approved #06 tabs use the authorized snapshot: remaining highlighted, no due balance after settlement, recovery by original ID',()=>{
+ const {page:p}=harness(),origin='90071992547409933';
+ p.setData({view:'reimbursements',workbenchReady:true,reimbursementRows:[
+  qClaim('31','部分报销人',60000),qClaim(origin,'需要退回人',-30000,30000),qClaim('33','已经结清人',0,120000,120000)
+ ]});p.refreshJourney();
+ const cards=()=>qClass(p,'journey-employee'), tap=state=>p.changeReimbursementTab(event('',{state}));
+ assert.equal(cards().length,1);assert.match(qText(cards()),/部分报销人.*待报销.*600\.00/s);
+ tap('待归还');assert.equal(cards().length,1);assert.match(qText(cards()),/需要退回人.*待归还.*300\.00/s);
+ assert(qFlat(cards()).some(n=>n.attrs?.bindtap==='recoverEmployee'&&n.attrs?.['data-id']===origin));
+ tap('已结清');assert.equal(cards().length,1);assert.match(qText(cards()),/已经结清人.*已结清/s);assert.doesNotMatch(qText(cards()),/待报销|待归还/);
+ assert(!qFlat(cards()).some(n=>['reimburseEmployee','recoverEmployee'].includes(n.attrs?.bindtap)));
+ tap('待报销');assert.match(qText(cards()),/部分报销人/);
+});
+
+test('approved #06 missing amounts display as pending and refresh or error never invents an empty result',()=>{
+ const {page:p}=harness(),tap=state=>p.changeReimbursementTab(event('',{state})),words=()=>qText(qTree(p));
+ p.setData({view:'reimbursements',workbenchReady:false,bookEmployeeFactsLoading:true,reimbursementRows:[]});p.refreshJourney();
+ assert.match(words(),/正在读取报销事项/);assert.doesNotMatch(words(),/暂无/);
+ p.setData({workbenchReady:true,bookEmployeeFactsLoading:false,reimbursementRows:[
+   qClaim('31','可查原单',60000),qClaim('32','缺项原单',0,null,undefined)
+ ]});p.refreshJourney();
+ tap('待核实');const card=qClass(p,'journey-employee');assert.match(qText(card),/缺项原单.*待核实/s);
+ assert.doesNotMatch(qText(card),/已结清|¥0\.00/);assert(!qFlat(card).some(n=>['reimburseEmployee','recoverEmployee'].includes(n.attrs?.bindtap)));
+ tap('待归还');p.setData({bookEmployeeFactsLoading:true});assert.match(words(),/更新中/);assert.doesNotMatch(words(),/暂无待归还/);
+ tap('待报销');assert.match(words(),/可查原单/);
+ p.setData({bookEmployeeFactsLoading:false,workbenchError:'网络不可用'});assert.match(words(),/点此重试/);assert.match(words(),/可查原单/);
+ tap('已结清');assert.doesNotMatch(words(),/暂无已结清/);
 });

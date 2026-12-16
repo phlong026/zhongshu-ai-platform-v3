@@ -905,8 +905,10 @@ test('batch2: 新旧报销页慢请求或失败不报空，成功空态才显示
   bankConfirmRetry:false,journeyResult:null,journeyDeclaration:null,designReceiptForm:null,wbForm:null,registerType:'',
   ledgerFundsForm:null,ledgerSplit:null,ledgerCategoryOpen:false,ledgerSpending:false,workbenchError:'',
   workbenchReady:false,bookEmployeeFactsLoading:false,journeyReimbursements:[],journeyReimbursementCounts:[],reimbursementRows:[]};
+ const {reimbursementPanel}=require('../miniprogram/pages/admin/finance-desk/finance-queue-view');
  for (const journeyEnabled of [false,true]) {
-  const draw=extra=>render(file,{...base,journeyEnabled,...extra});
+  const draw=extra=>render(file,{...base,journeyEnabled,...extra,
+   reimbursementPanel:extra.workbenchReady&&!extra.bookEmployeeFactsLoading?reimbursementPanel([]):null});
   for(const extra of [{workbenchReady:false,bookEmployeeFactsLoading:false},{workbenchReady:true,bookEmployeeFactsLoading:true}]){
    const out=words(draw(extra));
    assert.doesNotMatch(out,/暂无员工(?:报销事项|垫付记录)/);
@@ -919,8 +921,8 @@ test('batch2: 新旧报销页慢请求或失败不报空，成功空态才显示
   assert.match(words(draw({workbenchReady:true})),/暂无员工(?:报销事项|垫付记录)/);
  }
  const pending={id:'12000001',payer_name:'验收同事',projectName:'验收项目',stage:'差旅费报销',
-   pay_date:'2026-12-16',remaining:120000,eligibleText:'1,200.00',remainingText:'1,200.00',paidText:'0.00',state:'待报销'};
- const state={...base,journeyEnabled:true,workbenchReady:true,journeyReimbursements:[pending]};
+   pay_date:'2026-12-16',remaining:120000,eligible_cents:120000,reimbursed_cents:0,eligibleText:'1,200.00',remainingText:'1,200.00',paidText:'0.00',state:'待报销'};
+ const state={...base,journeyEnabled:true,workbenchReady:true,journeyReimbursements:[pending],reimbursementPanel:reimbursementPanel([pending])};
  const css=fs.readFileSync('miniprogram/pages/admin/finance-desk/index.wxss','utf8');
  assert.match(css,/\.fin-content\.reimbursement-content\s*\{[^}]*padding-top:\s*10rpx/);
  assert.match(css,/\.reimbursement-toolbar\s*\{[^}]*min-height:\s*34rpx/);
