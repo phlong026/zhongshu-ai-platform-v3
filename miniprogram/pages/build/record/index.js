@@ -381,6 +381,8 @@ Page({
    if(view==='materials'&&!materialPhotos)return;
    const multi=key==='file'&&(view==='node'||materialPhotos),arrival=view==='material'&&key==='file';
    const photosOnly=arrival||materialPhotos||view==='node'&&this.data.siteEntry&&key==='file';
+   // 选择器尺寸只用于控制并发；签票仍使用文件原始字节数，未知尺寸按单路处理。
+   const siteSize=file=>view==='node'&&photosOnly&&Number.isSafeInteger(file.size)&&file.size>0?{size:file.size}:{};
    const demo=!photosOnly&&!Files.release()&&X.context().demo,itemList=['拍照或从相册选择','选择聊天文件'];
    const remaining=multi?9-(this.data.form.files||[]).length:1;
    if(remaining<=0)return;
@@ -401,7 +403,7 @@ Page({
    if(r.tapIndex===0)return wx.chooseMedia({count:remaining,mediaType:['image'],sourceType:['album','camera'],success:r=>{
     if(!alive())return;
     if(arrival){const path=r.tempFiles[0]?.tempFilePath;if(path)return saveArrival(path);return;}
-    const files=r.tempFiles.map((f,i)=>({name:'现场照片-'+(i+1)+'.jpg',path:f.tempFilePath}));let saved=0;
+    const files=r.tempFiles.map((f,i)=>({name:'现场照片-'+(i+1)+'.jpg',path:f.tempFilePath,...siteSize(f)}));let saved=0;
     if(photosOnly)return this.setPhotos(key,files,multi);
     files.forEach(f=>wx.saveFile({tempFilePath:f.path,success:res=>{if(!alive())return;f.path=res.savedFilePath;if(++saved===files.length)this.setPhotos(key,files,multi);},fail:()=>{if(alive())this.fail('照片保存失败，请重新选择');}}));
    },fail:selectionFailure('照片选择失败，请检查相册或相机权限后重试')});
@@ -409,7 +411,7 @@ Page({
     if(!alive())return;
     const f=r.tempFiles[0];if(!f)return;
     if(arrival)return saveArrival(f.path,f.name);
-    if(photosOnly)return this.setFile(key,{name:f.name,path:f.path});
+    if(photosOnly)return this.setFile(key,{name:f.name,path:f.path,...siteSize(f)});
     wx.saveFile({tempFilePath:f.path,success:r=>{if(alive())this.setFile(key,{name:f.name,path:r.savedFilePath});},fail:()=>{if(alive())this.fail('凭据保存失败，请重新选择');}});
    },
     fail:selectionFailure('聊天文件选择失败，请从微信聊天重新选择')});

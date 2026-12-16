@@ -157,7 +157,7 @@ test('质检复验照片失败有提示，取消保留前图，重选后按原�
     const uploads = [], receipts = [];
     const http = { currentPostId: () => 1, sessionGeneration: () => gen, token: () => '' };
     const form = { date: '2026-12-14', note: '基础检查',
-      files: Array.from({length: 9}, (_, i) => ({ path: 'photo-' + i })) };
+      files: Array.from({length: 9}, (_, i) => ({ path: 'photo-' + i, size:1024 })) };
     const view = () => ({ view:'node', own:true, node:{id:'3'}, actions:[{action:'site'}],
       form:{...form}, fileNames:{}, siteRecords:[] });
     const page = { id:'2', __identity:'1:1', data:view(),
@@ -203,6 +203,61 @@ test('质检复验照片失败有提示，取消保留前图，重选后按原�
     assert.equal(attempts.filter(x => x === 'photo-2').length, 1);
     assert.deepEqual(f.receipts[0][3], f.form.files.map(x => 'asset:' + x.path));
     assert.equal(f.receipts.length, 1);
+  });
+
+  test('runtime-14: 现场拍照与聊天文件保留调度字节数，不把无大小文件假定为小图', async () => {
+    const h=harness('pages/build/record/index');
+    h.page.onLoad({id:'1',view:'node'});
+    h.page.setData({siteEntry:true,form:{files:[]}});
+    h.tap('upload',{key:'file'});h.pickers.sheet.success({tapIndex:0});
+    h.pickers.media.success({tempFiles:[
+      {tempFilePath:'/large.jpg',size:10*1024*1024},{tempFilePath:'/unknown.png'}
+    ]});
+    h.tap('upload',{key:'file'});h.pickers.sheet.success({tapIndex:1});
+    h.pickers.chat.success({tempFiles:[{name:'small.png',path:'/small.png',size:65536}]});
+    assert.deepEqual(Array.from(h.page.data.form.files,file=>file.size),[10*1024*1024,undefined,65536]);
+  });
+
+  test('runtime-14: 5MiB 边界可并发，超过、10MiB 与大小未知单路，按原序保存',async()=>{
+    const f=setup(),MiB=1024*1024;
+    const sizes=[1,5*MiB,5*MiB,5*MiB+1,2*MiB,10*MiB,undefined,1,2*MiB];
+    f.form.files.forEach((file,i)=>file.size=sizes[i]);
+    let active=0,peak=0;const pairs=[];
+    f.api.uploadVoucher=async path=>{
+      if(active)pairs.push(path);
+      peak=Math.max(peak,++active);
+      await new Promise(resolve=>setImmediate(resolve));
+      active--;return path;
+    };
+    await f.begin();
+    assert.equal(peak,2);
+    assert.deepEqual(pairs,['photo-2','photo-8']);
+    assert.deepEqual(f.receipts[0][3],f.form.files.map(file=>file.path));
+    assert.equal(f.receipts.length,1);
+  });
+
+  test('runtime-14: 三张 10MiB 全程单路，中断后原草稿保尺寸且不重传已确认图',async()=>{
+    const f=setup(),requests=[];
+    f.form.files.length=3;
+    f.form.files.forEach(file=>file.size=10*1024*1024);
+    let active=0,peak=0,fail=true;
+    f.api.uploadVoucher=async path=>{
+      requests.push(path);
+      peak=Math.max(peak,++active);
+      await new Promise(resolve=>setImmediate(resolve));
+      active--;
+      if(path==='photo-1'&&fail){fail=false;throw Error('timeout');}
+      return path;
+    };
+    await f.begin();
+    assert.equal(f.receipts.length,0);
+    assert.deepEqual(requests,['photo-0','photo-1']);
+    assert.ok(f.page.data.form.files.every(file=>file.size===10*1024*1024));
+    await f.begin();
+    assert.equal(peak,1);
+    assert.deepEqual(requests,['photo-0','photo-1','photo-1','photo-2']);
+    assert.deepEqual(f.receipts[0][3],['photo-0','photo-1','photo-2']);
+    assert.equal(f.receipts.length,1);
   });
 
   test('runtime-14: 上传间换岗不续传、不创建现场单', async () => {

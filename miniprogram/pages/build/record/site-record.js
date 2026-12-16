@@ -5,7 +5,7 @@ const blankState = { siteSaveState: '', siteCanRetry: false, siteCanSetAside: fa
 function files(form) {
   const rows = form.files && form.files.length ? form.files : form.file ? [form.file] : [];
   if (!rows.length || rows.length > 9) throw Error('请选择1至9份现场凭据');
-  return rows.map(row => ({ name: row.name || '', path: row.path }));
+  return rows.map(row => ({ name: row.name || '', path: row.path, size: row.size }));
 }
 
 function authorization(http) {
@@ -395,9 +395,12 @@ async function send(ticket, entries, http, api) {
         }
       };
       // 首张单独确认本次上传可用，再按两路发送；首张未确认时换岗，不启动后续上传。
+      // 单张允许 10 MiB。大图或大小未知时单路，避免两张大图平分弱网上行后超时。
+      const small = file => Number.isSafeInteger(file?.size) && file.size > 0 && file.size <= 5 * 1024 * 1024;
       for (let i = 0; i < photos.length;) {
         assertCurrent();
-        const batch = photos.slice(i, i + (i === 0 ? 1 : 2));
+        const dual = i > 0 && small(photos[i]) && small(photos[i + 1]);
+        const batch = photos.slice(i, i + (dual ? 2 : 1));
         await Promise.all(batch.map(async (file, offset) => {
           const index = i + offset;
           if (assetIds[index] != null) return;

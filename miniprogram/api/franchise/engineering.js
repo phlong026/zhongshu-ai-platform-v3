@@ -234,8 +234,8 @@ async function uploadVoucher(filePath, assetType, { nodeEvidence = false } = {})
   requireAlive();
   const assetId = ticket.assetId;
   await BAsset.putTicketBytes({ http, uploadUrl: ticket.uploadUrl,
-    // 两路共用 1 Mbps 上行，预留 12 秒建立连接；小文件仍用 15 秒，最多 120 秒。
-    timeout: Math.min(120000, Math.max(15000, 12000 + Math.ceil(sizeBytes * 16 / 1000))),
+    // 按 1 Mbps 上行、双路平分、传输留 25% 余量 + 12 秒连接预算；大图另限单路，绝对上限 120 秒。
+    timeout: Math.min(120000, Math.max(15000, 12000 + Math.ceil(sizeBytes * 8 * 2 * 1.25 / 1000))),
     bytes: binary, mimeType, alive, label: '工程凭据' });
   requireAlive();
   const completed = await assets.complete(assetId);

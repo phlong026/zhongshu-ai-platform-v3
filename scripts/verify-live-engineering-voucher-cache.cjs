@@ -140,11 +140,13 @@ test('runtime-14: 工程直读二进制、按文件大小分配弱网时限且�
     statSync: () => ({size:bytes.length})
   }),request(options) { sent=options;options.success({statusCode:204}); }};
   t.after(()=>{global.wx=previous;});
-  for(const size of [128,4*1024*1024]) {
+  for(const size of [128,4*1024*1024,5*1024*1024,10*1024*1024]) {
     bytes=new Uint8Array(size);
     bytes.set([255,216,255,224,0,16,74,70,73,70]);
     await engineering.uploadVoucher('/tmp/weak-'+size+'.jpg','ENG_SITE_PHOTO');
-    if (size>128) assert.ok(sent.timeout >= 67109 && sent.timeout <= 120000);
+    const lanes=size<=5*1024*1024?2:1;
+    const weakBudget=12000+Math.ceil(size*8*lanes*1.25/1000);
+    if (size>128) assert.ok(sent.timeout >= weakBudget && sent.timeout <= 120000);
     else assert.equal(sent.timeout,15000);
     assert.equal(sent.data===bytes.buffer,true,'不经 Base64 复制');
     assert.equal(ticketBodies.at(-1).sha256,require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
