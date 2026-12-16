@@ -31,7 +31,7 @@
       <text>{{item.title}} · {{item.status}} ›</text>
       <text>{{item.ownerLabel||'负责人未登记'}} · {{item.dueDate||'期限未登记'}}</text>
     </button>
-    <text wx:if="{{!rows.length}}">暂无现场整改单</text>
+    <text wx:if="{{!error&&!rows.length}}">暂无现场整改单</text>
   </block>
 </view>
 <view wx:if="{{selected&&!quality}}" class="card">

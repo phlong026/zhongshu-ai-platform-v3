@@ -111,16 +111,35 @@ module.exports={
   this.__filingRequest=null;this.setData({mode:'',creating:false,error:'',filingRows:[],filingSelected:null});
   if(fromWorkbench&&getCurrentPages().length>1)wx.navigateBack({delta:1});
  },
- filingKeyword(e){this.setData({filingKeyword:e.detail.value});},
- async searchFiling(){
-  if(!this.data.creating||this.data.busy)return;
-  const request={}, identity=scope();
+ filingKeyword(e){
+  if(!this.data.creating||this.data.busy||this.data.filingSelected)return;
+  const filingKeyword=e.detail.value;
+  if(filingKeyword.trim()===this.data.filingKeyword.trim())return this.setData({filingKeyword});
+  // 即使用户将 A 改为 B 再改回 A，也不能复活第一次查询或选中旧结果。
+  this.__filingRequest=null;
+  this.setData({filingKeyword,filingMode:'idle',filingRows:[],error:''});
+ },
+ async searchFiling(e){
+  if(!this.data.creating||this.data.busy||this.__filingConfirm||this.__disposed||this.__inactive)return;
+  if(e?.type==='confirm'&&typeof e.detail?.value==='string')this.filingKeyword(e);
+  const request={}, identity=scope(), {filingSelected:selected,createForm:form}=this.data;
+  if(selected&&!selected.projectId&&(form.name||form.area||form.city!==(selected.city||'')||form.floors!=='2')){
+   const previous=this.__filingRequest;
+   this.__filingConfirm=true;
+   const confirmed=await new Promise(resolve=>wx.showModal({title:'重选合同？',content:'当前项目有未保存的内容，重选将清空这些填写。',confirmText:'继续重选',
+    success:({confirm})=>resolve(confirm),fail:()=>resolve(false)}));
+   this.__filingConfirm=false;
+   if(!confirmed||previous!==this.__filingRequest||scope()!==identity||this.__inactive||this.__disposed
+     ||this.data.busy||!this.data.creating||this.data.filingSelected?.contractId!==selected.contractId)return;
+  }
+  const keyword=this.data.filingKeyword.trim();
   this.__filingRequest=request;
   this.setData({filingMode:'loading',filingRows:[],filingSelected:null,createForm:createForm(),error:''});
-  const visible=()=>this.__filingRequest===request&&this.data.creating&&!this.__inactive&&!this.__disposed&&scope()===identity;
+  const visible=()=>this.__filingRequest===request&&this.data.creating&&!this.__inactive&&!this.__disposed
+    &&scope()===identity&&this.data.filingKeyword.trim()===keyword;
   try {
    const rows=await require('../../../api/http').get('/franchise/engineering/projects/contract-filing/candidates',
-    {keyword:this.data.filingKeyword.trim()});
+    {keyword});
    if(!visible())return;
    if(!Array.isArray(rows))throw Error('未收到已签合同清单，请重新查询');
    this.setData({filingMode:'select',filingRows:rows});
@@ -132,7 +151,7 @@ module.exports={
   }
  },
  pickFilingContract(e){
-  if(!this.data.creating||this.data.busy||this.data.filingMode!=='select')return;
+  if(!this.data.creating||this.data.busy||this.data.filingMode!=='select'||this.data.filingSelected||this.__inactive||this.__disposed)return;
   const row=this.data.filingRows.find(item=>item.contractId===e.currentTarget.dataset.id);
   if(!row)return;
   this.setData({filingSelected:row,createForm:{...createForm(),contractId:row.contractId,city:row.city||''},error:''});
@@ -227,7 +246,7 @@ module.exports={
   try{
    const f=this.data.createForm, selected=this.data.filingSelected;
    if(this.data.filingMode==='select'&&!selected)return this.setData({busy:false,error:'请先选择已签合同'});
-   if(['loading','error'].includes(this.data.filingMode))return this.setData({busy:false,error:'请先查询已签合同'});
+   if(['idle','loading','error'].includes(this.data.filingMode))return this.setData({busy:false,error:'请先查询已签合同'});
    const fields={name:f.name,city:f.city,floors:Number(f.floors)||2,area:f.area?Number(f.area):undefined};
    const body=f.contractId?{...fields,contractId:f.contractId}:{...fields,customer:f.customer,phone:f.phone||undefined};
    const fingerprint=JSON.stringify(body);

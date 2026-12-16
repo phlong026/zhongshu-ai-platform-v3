@@ -1862,6 +1862,98 @@ test('a typed due-receivable route refuses an earlier plan version, while same-v
  }
 });
 
+test('batch2: 报销按余额分组并准确计数，已结清不再显示待报销零元',()=>{
+ const h=harness(),flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
+ const words=nodes=>flat(nodes).map(n=>n.text||'').join('');
+ const p=h.page;
+ p.setData({view:'reimbursements',workbenchReady:true,reimbursementRows:[
+  {id:'3',payer_name:'已结清验收人',stage:'差旅费报销',pay_date:'2026-12-16',remaining:0,eligible_cents:120000,reimbursed_cents:120000},
+  {id:'2',payer_name:'待归还验收人',stage:'差旅费报销',pay_date:'2026-12-16',remaining:-10000,eligible_cents:110000,reimbursed_cents:120000},
+  {id:'1',payer_name:'待报销验收人',stage:'差旅费报销',pay_date:'2026-12-16',remaining:120000,eligible_cents:120000,reimbursed_cents:0},
+  {id:'4',payer_name:'待核验收人',stage:'差旅费报销',pay_date:'2026-12-16',remaining:0.5,eligible_cents:120000,reimbursed_cents:120000}
+ ]});p.refreshJourney();
+ const view=require('./role-page-runtime.cjs').render(path.resolve('miniprogram/pages/admin/finance-desk/journey.wxml'),p.data);
+ const rows=flat(view).filter(n=>String(n.attrs?.class||'').split(/\s+/).includes('journey-employee'));
+ const t=rows.map(n=>words([n]));
+ assert.equal(rows.length,4);
+ assert.match(t[0],/待报销验收人/);
+ assert.match(t[1],/待归还验收人/);
+ assert.match(t[2],/已结清验收人/);
+ assert.doesNotMatch(t[2],/待报销|待归还/);
+ assert.match(t[3],/待核验收人.*原单余额待核实/s);
+ assert.ok(!flat([rows[3]]).some(n=>['reimburseEmployee','recoverEmployee'].includes(n.attrs?.bindtap)));
+ assert.ok(flat([rows[0]]).some(n=>n.attrs?.bindtap==='reimburseEmployee'&&n.attrs?.['data-id']==='1'));
+ assert.ok(flat([rows[1]]).some(n=>n.attrs?.bindtap==='recoverEmployee'&&n.attrs?.['data-id']==='2'));
+ const toolbar=flat(view).find(n=>String(n.attrs?.class||'').split(/\s+/).includes('reimbursement-toolbar'));
+ assert.match(words([toolbar]),/待报销\s*1.*待归还\s*1.*已结清\s*1.*待核实\s*1/s);
+});
+
+test('batch2: 项目账结清仍保留原金额和历史，未结及归还仍使用各自原单',()=>{
+ const {page}=harness(),flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]);
+ const words=nodes=>flat(nodes).map(n=>n.text||'').join('');
+ const data={...page.data,view:'book',ready:true,platformApiMode:true,projectLedgerReadOnly:false,journeyDeclaration:null,designReceiptForm:null,wbForm:null,registerType:null,bookScope:'project',bookFlowTab:'employee',bookResult:{},bookEmployeeRows:[
+  {id:'settled-1200',payer_name:'结清验收',remaining:0,remainingText:'0.00',eligibleText:'1,200.00',paidText:'1,200.00'},
+  {id:'pending-1200',payer_name:'待报销验收',remaining:120000,remainingText:'1,200.00',eligibleText:'1,200.00',paidText:'0.00'},
+  {id:'return-100',payer_name:'归还验收',remaining:-10000,remainingText:'100.00',eligibleText:'1,100.00',paidText:'1,200.00'}
+ ]};
+ for(const journeyEnabled of [true,false]){
+  const view=require('./role-page-runtime.cjs').render(path.resolve('miniprogram/pages/admin/finance-desk/index.wxml'),{...data,journeyEnabled});
+  const rows=flat(view).filter(n=>n.attrs?.class==='book-employee-row');
+  assert.equal(rows.length,3);
+  const [settled,pending,returning]=rows;
+  assert.match(words([settled]),/结清验收.*已结清.*应报销 ¥1,200\.00.*已报销 ¥1,200\.00/s);
+  assert.doesNotMatch(words([settled]),/待报销|员工应归还|办理报销|登记归还/);
+  assert.match(words([pending]),/待报销.*¥ 1,200\.00/s);
+  assert.match(words([returning]),/员工应归还.*¥ 100\.00/s);
+  assert.ok(flat([pending]).some(n=>n.attrs?.bindtap==='reimburseEmployee'&&n.attrs?.['data-id']==='pending-1200'));
+  assert.ok(flat([returning]).some(n=>n.attrs?.bindtap==='recoverEmployee'&&n.attrs?.['data-id']==='return-100'));
+  if(journeyEnabled)assert.ok(flat([settled]).some(n=>n.attrs?.bindtap==='openEmployeeAdvance'&&n.attrs?.['data-id']==='settled-1200'));
+ }
+});
+
+test('batch2: 付款详情严格显示真实原始付款信息，办理按钮仍按现有权限与能力',()=>{
+ const {render}=require('./role-page-runtime.cjs');
+ const file=path.resolve('miniprogram/pages/admin/finance-desk/index.wxml');
+ const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]),words=node=>flat([node]).map(n=>n.text||'').join('');
+ const byClass=(nodes,name)=>nodes.find(n=>String(n.attrs?.class||'').split(/\s+/).includes(name));
+ const id='9223372036854773123',key='p-'+id,number='原流水20261216abcdefghijklmnopqrstuvwxyz9876543210';
+ const payment={id,key,type:'PAYMENT',label:'付款',fundMovement:false,name:'验收窗户及工地运输费用（一期暖色调样式）',sign:'−',amount:'20,000.00',tone:'expense',statusText:'已登记',date:'2026-12-15',counterparty:'李师傅',sourceLabel:'材料',account_name:'验收银行账户',transaction_no:number,note:'保留长备注与原字段',payable_id:'9223372036854773122',voucher_file_id:'12345',canRefund:true,canVoid:true};
+ const state={view:'flows',flowTab:'ledger',journeyEnabled:true,journeyDeclaration:null,designReceiptForm:null,ready:true,bookEntryReadOnly:false,homeBookEntryReadOnly:false,projectLedgerFinance:false,
+  wbForm:null,registerType:'',journeyResult:null,ledgerFundsForm:null,ledgerSplit:null,ledgerCategoryOpen:false,ledgerSpending:false,platformFinance:{status:'ready'}};
+ const draw=(detail,extra={})=>flat(render(file,{...state,bookEntryDetail:detail,...extra}));
+ const action=(nodes,name)=>nodes.find(n=>n.attrs?.bindtap===name);
+ const nodes=draw(payment);
+ assert.ok(byClass(nodes,'book-detail-sheet'),'真实付款详情模板要先渲染');
+ const sheet=byClass(nodes,'payment-detail-sheet'),summary=byClass(nodes,'payment-detail-summary');
+ assert.ok(sheet&&summary,'按确认稿显示付款专属米色摘要');
+ assert.match(words(sheet),/付款详情.*(?:已登记).*付款信息.*日期.*对方.*分类.*账户.*记录编号/s);
+ assert.match(words(summary),/验收窗户及工地运输费用.*−¥20,000\.00.*已登记/s);
+ assert.equal(nodes.filter(n=>n.attrs?.selectable!=null && [id,number].includes(words(n))).length,2,'编号及流水不脱敏/不截断并可选择复制');
+ assert.ok(words(sheet).includes(payment.note));
+ assert.ok(words(sheet).includes(payment.payable_id));
+ assert.ok(byClass(nodes,'book-detail-scroll')?.attrs?.['scroll-y']!==undefined);
+ assert.ok(byClass(nodes,'book-detail-mask')?.attrs?.bindtap==='closeBookEntry');
+ assert.equal(action(nodes,'refundBookEntry')?.attrs?.class?.includes('fin-primary'),true);
+ assert.equal(action(nodes,'openFinanceSupplement')?.attrs?.['data-id'],id);
+ assert.equal(action(nodes,'openFinanceSupplement')?.attrs?.['data-kind'],'payment');
+ assert.equal(action(nodes,'openPaymentVoid')?.attrs?.['data-id'],key);
+ assert.ok(action(nodes,'openBookVoucher'));
+ const unlockedOrder=flat([byClass(nodes,'payment-detail-actions')]).filter(n=>n.tag==='button').map(n=>n.attrs.bindtap);
+ assert.deepEqual(unlockedOrder,['refundBookEntry','openBookVoucher','openFinanceSupplement','openPaymentVoid']);
+ const locked=draw({...payment,canRefund:false,canVoid:false,statusText:'已作废',voucher_file_id:''});
+ assert.match(words(byClass(locked,'payment-detail-summary')),/已作废/);
+ assert.ok(!action(locked,'refundBookEntry')&&!action(locked,'openPaymentVoid')&&!action(locked,'openBookVoucher'));
+ const readonly=draw(payment,{bookEntryReadOnly:true,homeBookEntryReadOnly:true});
+ assert.ok(action(readonly,'openBookVoucher')&&!action(readonly,'openFinanceSupplement')&&!action(readonly,'refundBookEntry')&&!action(readonly,'openPaymentVoid'));
+ const fund=draw({...payment,fundMovement:true});
+ assert.ok(!byClass(fund,'payment-detail-sheet')&&!action(fund,'refundBookEntry')&&!action(fund,'openPaymentVoid'));
+ const receipt=draw({...payment,type:'RECEIPT',label:'收款',sign:'+'});
+ assert.ok(!byClass(receipt,'payment-detail-sheet')&&words(action(receipt,'refundBookEntry'))==='登记退款');
+ const css=fs.readFileSync('miniprogram/pages/admin/finance-desk/project-books.wxss','utf8');
+ assert.match(css,/\.payment-detail-summary-row\s*\{[^}]*flex-wrap:\s*wrap/);
+ assert.match(css,/\.payment-detail-sheet \.book-info-row>text:last-child\s*\{[^}]*overflow-wrap:\s*anywhere/);
+});
+
 test('退料未结的原应付从旧提醒打开不得进付款或误开已付历史，待核原额保持',()=>{
  const h=harness(),{page}=h;
  const [q]=J.payableRows({...facts,payables:[{...facts.payables[0],materialReturnHold:true}]},books,stages);

@@ -48,9 +48,11 @@ function navigation(c){
 
  else if(['finance','finance-lead'].includes(c.role))tabs=[{key:'finance-home',text:'首页',index:16,icon:'home',native:false,url:'/pages/admin/finance-desk/index'},{key:'finance-books',text:c.orgType==='headquarters'?'账本':'项目账本',index:17,icon:'management',native:false,url:c.orgType==='headquarters'?'/pages/admin/finance-desk/index?view=flows&tab=ledger':'/pages/admin/finance-desk/index?view=projects'},{...base[4],native:false,url:'/pages/admin/finance-desk/index?view=profile'}];
  else{const primary=base.find(t=>t.key===homeTab)||base[4];tabs=[{...primary,text:'首页',icon:'home'},...base.filter(t=>t.key!==homeTab&&t.index!==0&&(t.index===4||[false,canBusiness,canEngineering,canManagement][t.index]))];}
- // 原生「我的」和老板分包共享同一外观；总部和其他岗位仍用各自原栏。
+ // Only the matching role and organization opt into another footer presentation.
  const ownerFooter=!guest&&c.active&&boss&&c.orgType==='store';
- return {guest,canBusiness,canEngineering,canManagement,homeTab,homeTitle,ownerFooter,tabs:tabs.map(t=>({...t,url:t.url||'/pages/'+t.key+'/index',native:t.native!==false}))};
+ const compactOwnerFooter=!guest&&c.active&&boss&&c.orgType==='headquarters';
+ const stableFinanceFooter=!guest&&c.active&&c.api&&c.orgType==='store'&&['finance','finance-lead'].includes(c.role);
+ return {guest,canBusiness,canEngineering,canManagement,homeTab,homeTitle,ownerFooter,compactOwnerFooter,stableFinanceFooter,tabs:tabs.map(t=>({...t,url:t.url||'/pages/'+t.key+'/index',native:t.native!==false}))};
 }
 const inherited={'sales-lead':'sales','project-manager':'engineer','finance-lead':'finance','hq-operations-lead':'hq-operations'};
 const has=(role,wanted)=>role===wanted||inherited[role]===wanted;

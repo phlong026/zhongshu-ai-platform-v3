@@ -161,3 +161,64 @@ test('领用人按人员编号恢复，顺序变化不换人，调离后必须�
  await page.submitMovement();
  assert.equal(s.calls[0].body.receiverUserId,'9007199254740999');
 });
+
+test('领用与补发各自清空，重复点原批次保留照片，弱网原票据重试只清成功表',async t=>{
+  const s=await open(),p=s.page;
+  const select=()=>p.pickReship({currentTarget:{dataset:{id:batch}}});
+  select();input(p,'arrivalQuantity','0.5');input(p,'transaction','同批实收');
+  p.setData({photo:'/arrival.jpg'});select();
+  assert.equal(p.data.photo,'/arrival.jpg');
+  input(p,'quantity','0.2');input(p,'note','主体施工');
+  s.fail=true;await p.submitMovement();
+  assert.equal(p.data.uncertain,true);
+  assert.equal(p.data.transaction,'同批实收');
+  s.fail=false;await p.retry();
+  assert.equal(s.calls[0].key,s.calls[1].key);
+  assert.equal(p.data.quantity,'');assert.equal(p.data.note,'');
+  assert.equal(p.data.selectedReship,batch);assert.equal(p.data.arrivalQuantity,'0.5');
+  assert.equal(p.data.transaction,'同批实收');assert.equal(p.data.photo,'/arrival.jpg');
+  input(p,'quantity','0.25');input(p,'note','下一次领用');
+  t.mock.method(eng,'uploadVoucher',async()=> '905');
+  await p.submitReship();
+  assert.equal(p.data.arrivalQuantity,'');assert.equal(p.data.photo,'');
+  assert.equal(p.data.selectedReship,'');assert.equal(p.data.transaction,'');
+  assert.equal(p.data.quantity,'0.25');assert.equal(p.data.note,'下一次领用');
+});
+
+test('只改补发到货日期也是草稿，换批次先确认且取消不丢日期',async t=>{
+ const s=await open(),p=s.page,next='90071992547409936',manual='2026-11-05';
+ s.row.pendingReships.push({id:next,parentReceiptId:'702',expectedQuantity:0.25});await p.load();
+ const select=id=>p.pickReship({currentTarget:{dataset:{id}}});
+ let modal;t.mock.method(wx,'showModal',opts=>{modal=opts;});
+ select(batch);const initial=p.data.arrivalDate;assert.notEqual(manual,initial);
+ input(p,'arrivalDate',manual);select(next);
+ assert.match(modal?.title||'',/切换补发批次/);
+ modal.success({confirm:false});assert.equal(p.data.selectedReship,batch);assert.equal(p.data.arrivalDate,manual);
+ select(next);modal.success({confirm:true});
+ assert.equal(p.data.selectedReship,next);assert.equal(p.data.arrivalDate,initial);
+ assert.equal(s.calls.length,0);
+});
+
+test('补发拍照返回先于 onShow 或原单重读：只在同供货、同批次且可编辑时恢复',async t=>{
+  const s=await open(),p=s.page;
+  const select=()=>p.pickReship({currentTarget:{dataset:{id:batch}}});
+  let picker;
+  wx.chooseMedia=opts=>{picker=opts;};
+  t.mock.method(require('../miniprogram/pages/build/material-flow/entry'),'validatePhoto',async()=> 'jpg');
+  select();input(p,'arrivalQuantity','0.25');
+  p.choosePhoto();p.onHide();
+  await picker.success({tempFiles:[{tempFilePath:'/first.jpg'}]});
+  assert.equal(p.data.photo,'');
+  await p.onShow();
+  assert.equal(p.data.photo,'/first.jpg');assert.equal(p.data.arrivalQuantity,'0.25');
+  p.choosePhoto();p.onHide();const reload=p.onShow();
+  await picker.success({tempFiles:[{tempFilePath:'/replacement.jpg'}]});
+  await reload;
+  assert.equal(p.data.photo,'/replacement.jpg');
+  p.choosePhoto();p.onHide();
+  s.row.supplyId='906';
+  await picker.success({tempFiles:[{tempFilePath:'/wrong.jpg'}]});
+  await p.onShow();
+  assert.equal(p.data.selectedReship,'');assert.equal(p.data.photo,'');
+  assert.equal(p.data.arrivalQuantity,'');assert.equal(s.calls.length,0);
+});

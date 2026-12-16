@@ -83,4 +83,16 @@ function refundOptions(sources,cashRows,sourceKind) {
   return {...source,label,referenceLabel:transaction?'原流水号':'原单号',reference:transaction||String(source.id)};
  });
 }
-module.exports={isFundMovement,stageName,scopeOf,context,payableRows,cashRows,filterCash,refundOptions};
+// Presentation only: retain original IDs and net balances; an unavailable balance is not a settled record.
+function reimbursementPresentation(records){
+ const groups=['待报销','待归还','已结清','待核实'].map(state=>({state,rows:[]}));
+ for(const record of records){
+  const remaining=record.remaining;
+  const group=groups[!Number.isSafeInteger(remaining)?3:remaining>0?0:remaining<0?1:2];
+  group.rows.push({...record,state:group.state});
+ }
+ return {rows:groups.flatMap(group=>group.rows),counts:groups
+  .filter((group,index)=>index<3||group.rows.length)
+  .map(group=>({state:group.state,count:group.rows.length}))};
+}
+module.exports={isFundMovement,stageName,scopeOf,context,payableRows,cashRows,filterCash,refundOptions,reimbursementPresentation};

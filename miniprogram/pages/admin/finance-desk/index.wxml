@@ -4,7 +4,7 @@
 <import src="./finance-home.wxml"/>
 <import src="../../profile/profile.wxml"/>
 <wxs src="./picker.wxs" module="fp"/>
-<view class="{{view==='profile'&&ready?'':'fin-page'}}" style="--finance-tabs-top:calc({{financeStatusBar||20}}px + 87rpx)">
+<view class="{{view==='profile'&&(ready||financeProfileIdentityPending)?'':'fin-page'}}" style="--finance-tabs-top:calc({{financeStatusBar||20}}px + 87rpx)">
  <view wx:if="{{paymentNotice}}" class="journey-source"><text>{{paymentNotice}}</text><button wx:if="{{paymentPending}}" disabled="{{!paymentRetry}}" bindtap="retryPendingPayment">核验原单并重试</button></view>
  <view wx:if="{{bankConfirmRetry&&view==='flows'}}" class="journey-source"><text>入账结果待核对，原匹配不变。</text><button class="fin-outline" disabled="{{busy}}" bindtap="retryBankConfirmation">核对并重试原匹配</button></view>
 
@@ -22,7 +22,13 @@
    <text wx:if="{{designFeeStatus==='ready'&&!designFeeRows.length}}" class="fin-muted">本版本暂无设计费用</text>
   </view></view>
  </block>
- <block wx:elif="{{view==='profile'&&ready}}"><template is="profile" data="{{loggedIn,name,identityOrganization,identityRole,learningAvailable,learningLoading,learningError,courseId,profileLoading,profileError,avatar,unread,announcementTitle,progress,courseImage,courseTitle,entries,showStoreServices,showAdminMap,showStoreMap,ownerProfile,managementEntries,nested:true}}"/></block>
+ <block wx:elif="{{view==='profile'&&(ready||financeProfileIdentityPending)}}">
+  <view wx:if="{{financeProfileIdentityPending&&loggedIn!==null}}" class="page profile-page profile-nested finance-profile-neutral">
+   <brand-header title="我的" divider branded/>
+   <view class="content"><view class="profile-card"><view class="profile-avatar" aria-hidden="true"/><text class="profile-name" aria-live="polite">正在确认个人资料…</text></view></view>
+  </view>
+  <template is="profile" data="{{loggedIn,name,identityOrganization,identityRole,learningAvailable,learningLoading,learningError,courseId,profileLoading,profileError,avatar,unread,announcementTitle,progress,courseImage,courseTitle,entries,showStoreServices,showAdminMap,showStoreMap,ownerProfile,managementEntries,nested:true}}" wx:else/>
+ </block>
  <block wx:elif="{{view==='desk'&&ready}}">
   <template is="financeHome" data="{{desk:deskHome,platformFinance:platformFinance,platformTodos:platformTodos,financeRefreshing:financeRefreshing,
    progressReady:deskHome.focusUrl&&platformFinance&&platformFinance.status==='ready'&&!platformFinance.message&&!financeRefreshing&&workbenchReady&&!bookEmployeeFactsLoading&&!workbenchError}}"/>
@@ -34,7 +40,7 @@
  <brand-header wx:elif="{{journeyEnabled&&view==='book'}}" action account-font return-label="返回账本" bind:return="back" title="{{title}}"/>
  <brand-header wx:elif="{{journeyEnabled&&view!=='projects'}}" back account-font title="{{view==='tasks'?'今日待办':title}}"/>
  <brand-header id="finance-page-header" wx:else branded fixed divider account-font title="{{title||'财务工作台'}}"/>
- <view class="fin-content">
+ <view class="fin-content {{view==='reimbursements'&&!wbForm&&!registerType&&!journeyResult?'reimbursement-content':''}}">
  <view wx:if="{{homeStageNotice&&view==='flows'&&flowTab==='receivables'&&!wbForm&&!registerType&&!journeyDeclaration&&!journeyResult}}" class="fin-card">
   <text class="fin-muted">{{homeStageNotice}}</text>
   <button wx:if="{{homeStageRetry}}" class="fin-text" bindtap="retryHomeStage">重试原单</button>
@@ -42,7 +48,7 @@
  <block wx:if="{{ready}}">
  <template wx:if="{{refundVoidable&&!registerType&&!wbForm&&!bookEntryDetail&&!journeyResult&&!journeyDeclaration&&!designReceiptForm}}" is="refundCorrectionQueue" data="{{items:platformFinance.refundCorrections}}"/>
  <block wx:if="{{(journeyEnabled||journeyDeclaration)&&!designReceiptForm}}"><include src="./journey.wxml"/></block><block wx:else>
-  <template wx:if="{{platformApiMode&&!projectLedgerReadOnly}}" is="workbench" data="{{view,registerType,bookScope,canLinkBook,bookLoading,bookError,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookEmployeeDetailsMissing,bookEmployeeFactsLoading,bookName,bookNet,bookCost,bookAccounting,bookCanRegisterExpense,bookAfterSaleScope,bookAccountingUrl,bookFlowTab,bookEntryDetail,bookCollectionUrl,bookExpensesUrl,bookPayablesUrl,bookMaterialsUrl,bookStatus,workbenchError,reimbursementRows,wbForm,wbBusy,paymentPending,wbError,expenseReview,workbenchBooks,collectionDeclarations,financialStages,allocationReceipts,allocationReceiptsLoading,allocationReceiptsError,allocationReceiptHint,workbenchStaff}}"/>
+  <template wx:if="{{platformApiMode&&!projectLedgerReadOnly}}" is="workbench" data="{{view,registerType,bookScope,canLinkBook,bookLoading,bookError,bookSummary,bookEntries,bookResult,bookEmployeeRows,bookEmployeeDetailsMissing,bookEmployeeFactsLoading,workbenchReady,bookName,bookNet,bookCost,bookAccounting,bookCanRegisterExpense,bookAfterSaleScope,bookAccountingUrl,bookFlowTab,bookEntryDetail,bookCollectionUrl,bookExpensesUrl,bookPayablesUrl,bookMaterialsUrl,bookStatus,workbenchError,reimbursementRows,wbForm,wbBusy,paymentPending,wbError,expenseReview,workbenchBooks,collectionDeclarations,financialStages,allocationReceipts,allocationReceiptsLoading,allocationReceiptsError,allocationReceiptHint,workbenchStaff}}"/>
   <template wx:if="{{platformApiMode&&view==='projects'&&!wbForm}}" is="projectBooks" data="{{keyword,bookListTab,financeProjects,financeProjectLoading,financeProjectReady,financeProjectError,financeListedCount,financeProjectTotal}}"/>
   <view wx:if="{{platformApiMode&&view==='flows'&&!registerType&&!wbForm&&!designReceiptForm}}" class="fin-card">
    <view class="fin-heading"><text class="fin-title">设计费 · 门店付款 / 平台核收</text><button class="fin-text" bindtap="loadDesignFees">{{designFeeStatus==='loading'?'更新中…':designFeeError?'更新失败，重试':'刷新'}}</button></view>
@@ -186,5 +192,5 @@
  <view wx:else class="fin-card"><text class="fin-error">{{error||'正在读取本组织财务数据'}}</text><button class="fin-primary" bindtap="home">返回本人工作台</button></view>
  </view>
  </block>
- <workspace-nav wx:if="{{!financeKeyboardOpen&&!journeyDeclaration&&(!journeyEnabled||(!ledgerFundsForm&&!ledgerSplit&&!ledgerCategoryOpen&&!wbForm&&!registerType&&!journeyResult&&!designReceiptForm&&(view==='desk'||view==='projects'||view==='profile')))}}" id="finance-desk-nav" active-index="{{view==='profile'?4:view==='desk'||view==='tasks'?16:17}}" nested/>
+ <workspace-nav wx:if="{{!financeKeyboardOpen&&!journeyDeclaration&&(!journeyEnabled||(!ledgerFundsForm&&!ledgerSplit&&!ledgerCategoryOpen&&!wbForm&&!registerType&&!journeyResult&&!designReceiptForm&&(view==='desk'||view==='projects'||view==='profile')))}}" id="finance-desk-nav" active-index="{{view==='profile'?4:headquartersFinanceTabs?(view==='desk'?21:view==='flows'&&flowTab==='ledger'?22:-1):view==='desk'||view==='tasks'?16:17}}" nested/>
 </view>
