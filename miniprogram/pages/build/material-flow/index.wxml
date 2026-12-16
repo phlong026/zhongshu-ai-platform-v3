@@ -17,7 +17,7 @@
         <view class="eng-heading"><text>登记材料去向</text></view>
         <view class="flow-field"><text>去向</text><picker range="{{kinds}}" range-key="name" value="{{kindIndex}}" bindchange="pickKind"><view class="zs-select-trigger">{{kinds[kindIndex].name}} </view></picker></view>
         <label class="flow-field"><text>数量（{{line.unit}}）</text><input type="digit" value="{{quantity}}" data-key="quantity" bindinput="input"/></label>
-        <view class="flow-field"><text>接收人（选填）</text><picker range="{{receivers}}" range-key="name" value="{{receiverIndex<0?0:receiverIndex}}" bindchange="pickReceiver"><view class="zs-select-trigger">{{receiverIndex<0?'接收人已变更，请重新选择':receivers[receiverIndex].name}} </view></picker></view>
+        <view class="flow-field"><text>接收人（选填）</text><picker range="{{receivers}}" range-key="name" value="{{receiverIndex}}" bindchange="pickReceiver"><view class="zs-select-trigger">{{receiverId&&!receiverIndex?'接收人已变更，请重新选择':receivers[receiverIndex].name}} </view></picker></view>
         <label class="flow-field"><text>用途或原因</text><textarea value="{{note}}" data-key="note" bindinput="input" maxlength="500" auto-height/></label>
         <text wx:if="{{kindIndex===2}}" class="eng-muted">退料登记后进入待财务结算。</text>
         <button class="eng-outline" bindtap="submitMovement" disabled="{{saving}}" loading="{{saving}}">保存材料去向</button>

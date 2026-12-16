@@ -78,7 +78,7 @@ Page({
       const qualityRows = line.receipts.filter(r => r.quality === 'REJECTED' && !r.qualified && id(r.id)).map(r =>
         ({ id: id(r.id), quantity: r.actualQuantity, url: '/pages/build/issues/index?project=' + this.project + '&supply=' + id(line.supplyId) + '&receipt=' + id(r.id) }));
       this.setData({ line, history, receivers, qualityRows, editable, reships: line.pendingReships.filter(r => id(r.id)),
-        loading: false, uncertain: !!this.ticket, receiverIndex: receivers.findIndex(r => r.id === this.data.receiverId) });
+        loading: false, uncertain: !!this.ticket, receiverIndex: Math.max(0, receivers.findIndex(r => r.id === this.data.receiverId)) });
     } catch (e) { if (alive()) this.setData({ loading: false, error: e.message || '读取材料原单失败' }); }
   },
   canWrite() {
