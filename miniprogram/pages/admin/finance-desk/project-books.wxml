@@ -61,21 +61,34 @@
      <text wx:if="{{companyLedger.incomplete}}" class="fin-muted">当前月份明细未读全</text>
     </block>
     <block wx:else>
-     <text class="ledger-total-label">{{bookAccountingUrl?'项目累计净收付':'账本累计净收付'}}</text>
-     <text class="ledger-total">¥{{bookNet}}</text>
-     <view class="ledger-metrics">
-      <view class="ledger-metric" wx:for="{{bookSummary}}" wx:key="key">
-       <block wx:if="{{item.key==='receivable'&&bookAccounting.contractUnlinked}}">
-        <text>工程约定待收</text>
-        <text>{{bookAccounting.engineeringAgreedText==='—'?'—':'¥'+bookAccounting.engineeringAgreedText}}</text>
-       </block>
-       <block wx:else>
-        <text>{{item.key==='received'?'累计实收':item.key==='paid'?'累计实付':item.key==='receivable'?'合同待收':'项目待付'}}</text>
-        <text>¥{{item.value}}</text>
+     <view class="ledger-cash-summary">
+      <text class="ledger-total-label">{{bookAccountingUrl?'项目累计净收付':'账本累计净收付'}}</text>
+      <text class="ledger-total">¥{{bookNet}}</text>
+      <view class="ledger-metrics">
+       <block wx:for="{{bookSummary}}" wx:key="key">
+        <view wx:if="{{item.key==='received'||item.key==='paid'}}" class="ledger-metric">
+         <text>{{item.key==='received'?'累计实收':'累计实付'}}</text><text>¥{{item.value}}</text>
+        </view>
        </block>
       </view>
      </view>
-     <text wx:if="{{bookAccounting.contractUnlinked}}" class="fin-muted">{{bookAccounting.contractNotice}}</text>
+     <view class="ledger-commitments">
+      <text class="ledger-summary-title">应收与应付</text>
+      <view class="ledger-metrics">
+       <block wx:for="{{bookSummary}}" wx:key="key">
+        <view wx:if="{{item.key==='receivable'||item.key==='payable'}}" class="ledger-metric">
+         <block wx:if="{{item.key==='receivable'&&bookAccounting.contractUnlinked}}">
+          <text>工程约定待收</text>
+          <text>{{bookAccounting.engineeringAgreedText==='—'?'—':'¥'+bookAccounting.engineeringAgreedText}}</text>
+         </block>
+         <block wx:else>
+          <text>{{item.key==='receivable'?'合同待收':'项目待付'}}</text><text>¥{{item.value}}</text>
+         </block>
+        </view>
+       </block>
+      </view>
+      <text wx:if="{{bookAccounting.contractUnlinked}}" class="fin-muted ledger-contract-note">{{bookAccounting.contractNotice}}</text>
+     </view>
     </block>
    </view>
    <text wx:if="{{bookStatus==='已归档'&&bookAccounting.state==='STALE'}}" class="ledger-support">结算后账目有变动，请复核。</text>
@@ -98,7 +111,13 @@
     <button data-url="{{bookPayablesUrl}}" bindtap="go">应付与付款</button>
    </view>
    <button wx:if="{{bookAccountingUrl}}" class="fin-card ledger-accounting" data-url="{{bookAccountingUrl}}" bindtap="go">
-    <view class="ledger-heading-row"><text class="book-page-title">项目核算</text><text class="ledger-badge ledger-badge-warm">{{bookAccounting.state==='CURRENT'?'已确认':'成本待核实'}}</text></view>
+    <view class="ledger-heading-row ledger-accounting-heading">
+     <text class="book-page-title">项目核算</text>
+     <view class="ledger-accounting-meta">
+      <text class="ledger-badge ledger-badge-warm">{{bookAccounting.state==='CURRENT'?'已确认':'成本待核实'}}</text>
+      <text class="ledger-accounting-cta">成本结构 ›</text>
+     </view>
+    </view>
     <view class="ledger-line"><text>有效合同额</text><text>{{bookAccounting.contractText}}</text></view>
     <view class="ledger-line"><text>已确认成本</text><text>{{bookAccounting.costText&&bookAccounting.costText!=='—'?'¥'+bookAccounting.costText:'—'}}</text></view>
    </button>

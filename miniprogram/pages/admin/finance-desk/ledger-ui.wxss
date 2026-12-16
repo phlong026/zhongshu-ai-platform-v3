@@ -35,6 +35,15 @@
 .ledger-metric text { display:block; color:var(--ledger-muted); font-size:24rpx; line-height:36rpx; }
 .ledger-metric text + text { color:var(--ledger-ink); font-weight:650; font-size:30rpx; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .ledger-company-metrics .ledger-metric text + text { font-size:27rpx; }
+
+/* Project ledger: cash, obligations and accounting keep their own labels. */
+.ledger-detail .ledger-commitments { border-top:1rpx solid var(--ledger-line); }
+.ledger-detail .ledger-commitments .ledger-summary-title { display:block; padding-top:12rpx; color:var(--ledger-brand); font-size:24rpx; line-height:34rpx; font-weight:650; }
+.ledger-detail .ledger-commitments .ledger-metric { border-top:0; padding-top:4rpx; }
+.ledger-detail .ledger-contract-note { display:block; padding:2rpx 0 8rpx; }
+.ledger-detail .ledger-accounting-heading,.ledger-detail .ledger-accounting-meta { display:flex; align-items:center; flex-wrap:wrap; gap:8rpx 14rpx; }
+.ledger-detail .ledger-accounting-cta { color:var(--ledger-brand); font-size:24rpx; line-height:36rpx; white-space:nowrap; }
+
 .ledger-detail .ledger-main-actions { margin: 0 0 15rpx; gap: 18rpx; }
 .ledger-ui .fin-primary,.ledger-ui .fin-outline { min-height:64rpx; border-radius:12rpx; line-height:38rpx; padding:12rpx 14rpx; font-size:28rpx; box-sizing:border-box; }
 .ledger-ui .fin-primary { background:var(--ledger-brand); color:#fff; }

@@ -135,3 +135,63 @@ test('linked old book URL resolves its saved project and no longer offers a seco
   assert.match(page.data.bookExpensesUrl, new RegExp('id=' + first));
   await page.linkFinanceBook(); assert.equal(page.data.wbForm, null);
 });
+
+const { render } = require('./role-page-runtime.cjs');
+const { summary, money } = require('../miniprogram/utils/finance-workbench-view');
+const deskWxml = require('node:path').resolve(__dirname, '../miniprogram/pages/admin/finance-desk/index.wxml');
+const flattenScreen = nodes => nodes.flatMap(node => [node, ...flattenScreen(node.children || [])]);
+const screenText = node => flattenScreen([node]).map(x => x.text || '').join('').replace(/\s+/g, ' ').trim();
+const card = (nodes, name) => {
+  const node = nodes.find(x => (x.attrs?.class || '').split(/\s+/).includes(name));
+  assert.ok(node, 'expected WXML section ' + name);
+  return node;
+};
+const ledgerScreen = (fields = {}) => flattenScreen(render(deskWxml, {
+  ready: true, view: 'book', platformApiMode: true, journeyEnabled: true, bookScope: 'project:' + first,
+  journeyDeclaration: null, designReceiptForm: null, wbForm: null, registerType: '',
+  bookResult: {}, bookFlowTab: 'cash', bookEntries: [], bookEmployeeRows: [], bookSummary: [],
+  bookAccounting: null, bookAccountingUrl: '', bookStatus: '', bookEmployeeDetailsMissing: false,
+  ledgerFundRows: [], ledgerFundHistory: [], ledgerFundPending: [], stats: [], ...fields
+}));
+
+test('财务对照 07：项目实际收付、应收应付及核算分别展示原账字段，登记与查看原单入口不变', () => {
+  const facts = { received_cents: 320000, paid_cents: 516500, refunded_cents: 1000, expense_refunded_cents: 3000,
+    receivable_cents: 14600, outstanding_cents: 21200 };
+  const net = money(facts.received_cents + facts.expense_refunded_cents - facts.refunded_cents - facts.paid_cents);
+  const url = '/pages/admin/accounting/index?projectId=' + first;
+  const nodes = ledgerScreen({ bookSummary: summary(facts), bookNet: net, bookAccountingUrl: url,
+    bookAccounting: { state: 'CURRENT', contractText: '¥4,820.00', costText: '6,032.00' },
+    bookEntries: [{ key: 'ref-1', name: '前期定金原单', type: 'RECEIPT', date: '2026-12-01', sign: '+', amount: '320.00' }]
+  });
+  const cash = screenText(card(nodes, 'ledger-cash-summary'));
+  const commitments = screenText(card(nodes, 'ledger-commitments'));
+  const accounting = card(nodes, 'ledger-accounting');
+  assert.ok(cash.includes('项目累计净收付') && cash.includes('¥' + net));
+  assert.match(cash, /累计实收\s*¥3,200\.00.*累计实付\s*¥5,165\.00/);
+  assert.doesNotMatch(cash, /利润|合同待收|项目待付|已确认成本/);
+  assert.match(commitments, /合同待收\s*¥146\.00.*项目待付\s*¥212\.00/);
+  assert.doesNotMatch(commitments, /累计实收|已确认成本/);
+  assert.match(screenText(accounting), /项目核算.*已确认.*成本结构.*有效合同额\s*¥4,820\.00.*已确认成本\s*¥6,032\.00/);
+  assert.equal(accounting.attrs.bindtap, 'go');
+  assert.equal(accounting.attrs['data-url'], url);
+  assert.ok(nodes.some(node => node.attrs?.bindtap === 'openLedgerSpending'));
+  assert.ok(nodes.some(node => node.attrs?.bindtap === 'openLedgerReceipt'));
+  assert.ok(nodes.some(node => node.attrs?.bindtap === 'openBookEntry' && node.attrs['data-key'] === 'ref-1'));
+});
+
+test('财务对照 07：未关联正式合同时不把未知待收当零，不丢失原定金抵扣或前期账入口', () => {
+  const facts = summary({ received_cents: 30000, paid_cents: 0, receivable_cents: 0, outstanding_cents: 27000 });
+  const nodes = ledgerScreen({ bookSummary: facts, bookNet: '300.00', bookDepositStage: '7771', bookFlowTab: 'employee',
+    bookAccountingUrl: '/pages/admin/accounting/index?projectId=' + first,
+    bookAccounting: { state: 'STALE', contractUnlinked: true, engineeringAgreedText: '—',
+      contractNotice: '未关联正式合同，收据归属或状态待核，请财务核对工程登记和原收据。', contractText: '—', costText: '533.00' }
+  });
+  const text = screenText(card(nodes, 'ledger-commitments'));
+  assert.match(text, /工程约定待收\s*—.*项目待付\s*¥270\.00.*未关联正式合同/);
+  assert.doesNotMatch(text, /合同待收|¥0\.00/);
+  assert.ok(nodes.some(node => node.attrs?.bindtap === 'openReceiptAllocation' && node.attrs['data-id'] === '7771'));
+  const early = ledgerScreen({ bookScope: 'book:' + book, canLinkBook: true, bookSummary: facts, bookNet: '300.00' });
+  assert.match(screenText(card(early, 'ledger-cash-summary')), /账本累计净收付/);
+  assert.ok(early.some(node => node.attrs?.bindtap === 'linkFinanceBook'));
+  assert.ok(!early.some(node => (node.attrs?.class || '').split(/\s+/).includes('ledger-accounting')));
+});
