@@ -17,7 +17,7 @@
   <view class="original-heading"><text>{{row.title}}</text><text wx:if="{{row.status}}" class="original-state">{{row.status}}</text></view>
   <view class="original-amount">{{row.original==='—'?'—':'¥'+row.original}}</view>
   <view wx:if="{{row.metricAmount!==row.original}}" class="original-field"><text>本指标计入</text><text>{{row.metricAmount==='—'?'—':'¥'+row.metricAmount}}</text></view>
-  <view class="original-field"><text>{{optionsType==='receivable'?'到期日':'业务日期'}}</text><text>{{row.date||'未约定'}}</text></view>
+  <view wx:if="{{optionsType!=='expense'}}" class="original-field"><text>{{optionsType==='receivable'?'到期日':'业务日期'}}</text><text>{{row.date||'未约定'}}</text></view>
   <view wx:if="{{row.description&&row.description!==row.title&&row.description!=='合同约定收款期次'}}" class="original-field"><text>说明</text><text>{{row.description}}</text></view>
   <view class="original-id" aria-role="button" aria-expanded="{{showId}}" bindtap="toggleId">{{showId?'收起单号':'查看单号'}}<image class="{{showId?'expanded':''}}" src="/assets/creation-chevron-muted.png"/></view>
   <text wx:if="{{showId}}" class="original-number" selectable>{{row.id}}</text>

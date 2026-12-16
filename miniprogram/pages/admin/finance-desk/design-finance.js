@@ -73,7 +73,7 @@ function attach(page, api) {
       const keyword = String(this.data.keyword || '').trim().toLowerCase();
       const progress = tab === 'payables' ? Finance.payableProgress(source, payments, refunds, receipts) : source;
       const rows = progress.filter(row => !keyword || [row.id, row.name, row.projectId, row.sourceRef].join(' ').toLowerCase().includes(keyword)).map(row => ({
-        id: String(row.id), name: row.name || ('原单 ' + row.id), status: row.status,
+        id: String(row.id), name: row.name || ('原单 ' + row.id), status: row.materialReturnHold===true?'退料待核实':row.status,
         amountText: '¥' + yuan(tab === 'payables' ? row.remainingCents : row.amountCents), subtitle: row.sourceRef || '',
         dateText: row.dueDate || row.businessDate || row.receivedDate || '日期待核', detail: tab === 'payables' ? '累计应付 ¥' + yuan(row.totalCents) + ' · 已付 ¥' + yuan(row.paidCents)
           + (row.recoveredCents ? ' · 净归还 ¥' + yuan(row.recoveredCents) : '') : '待登记原单',

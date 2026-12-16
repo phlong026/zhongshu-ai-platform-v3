@@ -457,12 +457,14 @@ test('老板资金关注按所选月份请求四个当前未结指标并打开�
     const {period}=request.data;
     if(url==='/franchise/home') {
       const metrics=Object.fromEntries(keys.map(key=>[key,{total:1,centsExact:exact}]));
-      cashSend(request,{period,role:'owner',metrics},boardFails?500:0);
+      assert.equal(request.data.receivableView,'verified-v1');
+      cashSend(request,{period,role:'owner',metrics,receivableView:'verified-v1'},boardFails?500:0);
     } else if(url.endsWith('/record')) {
       cashSend(request,{id:request.data.id,title:'授权原单',status:'OPEN',original_cents:1200,amount:1200,date:null});
     } else {
       const key=url.split('/').at(-1), expense=['undatedPayable','materialPayableReview'].includes(key);
-      cashSend(request,{period,page:1,pageSize:30,total:1,centsExact:'1200',monthly:false,rows:[{
+      assert.equal(request.data.receivableView,key==='undatedReceipt'?'verified-v1':undefined);
+      cashSend(request,{period,page:1,pageSize:30,total:1,centsExact:'1200',monthly:false,receivableView:request.data.receivableView,rows:[{
         id:expense?exact:stage,source_id:exact,stage_id:expense?null:stage,source_type:expense?'payable':'receivable',title:'本公司原单',
         amount_cents:'1200',date:null,date_source:'UNDATED'}]},detailFails?503:0);
     }
@@ -656,7 +658,7 @@ test('老板和经营者首页只取实际消费的数据，指标及换月由�
     assert.equal(h.page.data.desk.home.engineering.available,true);
     assert.equal(h.nodes().filter(n=>hasClass(n,'home-project-row')).length,3);
     assert.equal(overview.component.data.board.metrics.signed.known,true);
-    assert.deepEqual(h.calls.filter(row=>row.url==='/franchise/home').map(row=>row.data),[{role:'owner',period:h.page.platPeriod}]);
+    assert.deepEqual(h.calls.filter(row=>row.url==='/franchise/home').map(row=>row.data),[{role:'owner',period:h.page.platPeriod,receivableView:'verified-v1'}]);
     overview.component.changeMonth({detail:{value:'2026-10'}});await flush();
     assert.equal(h.page.data.desk.period,'2026-10');
     assert.equal(h.calls.filter(row=>row.url==='/franchise/home').at(-1).data.period,'2026-10');
@@ -1226,4 +1228,27 @@ test('同一工程的待处理项用类型区分，跳转保留原项目和事�
  const nodes=flatten(render(path.resolve('miniprogram/pages/admin/department/index.wxml'),data));
  const items=nodes.filter(node=>node.attrs?.bindtap==='original'&&node.attrs['data-project']==='2');
  assert.deepEqual(items.map(node=>node.attrs['data-kind']),['overdue','quality','issue']);
+});
+
+test('待挂账费用与应付余额互斥：挂账前、挂账后、部分付款与旧服务缺项', () => {
+  const sourceUrl=require('../miniprogram/utils/home-source-url');
+  const owner=require('../miniprogram/pages/home-metrics/owner-display');
+  const item=centsExact=>({centsExact,total:centsExact==='0'?0:1});
+  for(const [unposted,posted,a,b] of [['100000','0','1,000','0'],['0','100000','0','1,000'],['0','60000','0','600']]){
+    const board=Dashboard.metrics({metrics:{payable:item(posted),unpostedExpense:item(unposted)}},'2026-11');
+    assert.equal(board.unposted.value,a);
+    assert.equal(board.unposted.unit,'元');
+    assert.equal(board.balances[1].value,b);
+    assert.equal(board.extra.length,0);
+  }
+  assert.equal(Dashboard.metrics().unposted.known,false);
+  assert.equal(Dashboard.metrics().unposted.value,'—');
+  const row={source_type:'expense',source_id:'9223372036854775807',subtitle:'人工',date:null};
+  assert.equal(sourceUrl(row,'owner','unpostedExpense','2026-11'),'/pages/home-metrics/record?role=owner&metric=unpostedExpense&period=2026-11&type=expense&id=9223372036854775807');
+  assert.equal(sourceUrl(row,'finance','unpostedExpense','2026-11'),'');
+  assert.equal(sourceUrl(row,'owner','payable','2026-11'),'');
+  assert.equal(owner.detail(row,'unpostedExpense','待挂账费用',null,false),'人工 · 待挂账');
+  const template=require('node:fs').readFileSync('miniprogram/pages/admin/home/index.wxml','utf8');
+  assert.match(template,/data-key="unpostedExpense" bindtap="metric" disabled="\{\{!board\.unposted\.known\}\}"/);
+  assert.match(template,/不含在应付余额内/);
 });
