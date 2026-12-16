@@ -51,10 +51,14 @@ module.exports=initial=>({
   else if(this.data.workspaceView==='materials')this.loadMaterials();
   else{this.__projectsVisited=true;this.showProjectList();}
   clearInterval(this.__projectRefreshTimer);
+  this.__skipProjectTick=false;
   this.__projectRefreshTimer=setInterval(()=>{
    if(!this.__workspaceVisible||this.data.workspaceView!=='projects')return;
    this.syncWorkspaceScope();
-   if(http.token()&&this.canRefreshVisibleProjects())return this.refreshOnline(false,true);
+   if(!http.token()||!this.canRefreshVisibleProjects()){this.__skipProjectTick=false;return;}
+   // 只在整页未变时让过一个 6 秒时隙；变更、重试、重新进入立即恢复。
+   if(this.__skipProjectTick){this.__skipProjectTick=false;return;}
+   return this.refreshOnline(false,true);
   },6000);
   this.__projectRefreshTimer?.unref?.();
   this.restoreWorkspaceScroll();
@@ -66,6 +70,7 @@ module.exports=initial=>({
  switchWorkspaceTab(tab){
   this.syncWorkspaceScope();
   if(!engineering()||!['engineering','projects','materials'].includes(tab.key))return false;
+  this.__skipProjectTick=false;
   if(tab.key!=='projects')this.cancelProjectSearch();
   if(tab.key!=='materials'){
    if(this.data.workspaceView==='materials')this.__materialsNeedRefresh=true;

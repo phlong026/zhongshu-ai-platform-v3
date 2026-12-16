@@ -31,12 +31,12 @@ loadOnline(){
   });
   return P.api.projects.page().then(async rows=>{
     if(!current())return;
-    const cards=P.listCards(rows);
-    const recent=cards[0]||null;
+    // 列表服务返回的顺序已是最近更新优先；只为首项构造展示卡。
+    const recent=P.listCards(rows.slice(0,1))[0]||null;
     this.setData({homeError:'',eng:{
       name:this.homeProfileName||(auth.currentApiPost()||{}).name||'工程同事',date:'',
-      stats:P.homeStats(cards),
-      loaded:true,projectCount:cards.length,
+      stats:P.homeStats(rows),
+      loaded:true,projectCount:rows.length,
       recent:recent?{name:recent.name,stage:recent.statusText,image:recent.image,status:recent.statusText,
         date:recent.actualStart||recent.date||'',progress:recent.progress>=0?recent.progress:null,
         progressKnown:recent.progress>=0,url:recent.url,overdue:0}:null

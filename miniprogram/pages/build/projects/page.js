@@ -94,6 +94,7 @@ module.exports={
   for(const key of Object.keys(patch))if(patch[key]===d[key])delete patch[key];
   if(Object.keys(patch).length)this.setData(patch);
   if(changed&&d.workspaceView==='projects'&&!d.creating&&touch===this.__scrollTouch)this.restoreWorkspaceScroll(true);
+  return changed;
  },
  loadNextProjects(){if(this.data.hasMoreProjects)return this.refreshOnline(true);},
  toggleProjects(){this.setData({expandedProjects:!this.data.expandedProjects});this.applyProjectFilters();},
@@ -165,6 +166,7 @@ module.exports={
   const loadGen=this.__projectLoadGen=(this.__projectLoadGen||0)+1;
   const alive=()=>current()&&loadGen===this.__projectLoadGen&&!this.__disposed&&!this.__inactive&&scope()===identity
     &&(!quiet||this.canRefreshVisibleProjects());
+  this.__skipProjectTick=false;
   const flight={scope:identity,quiet,touch:this.__scrollTouch};this.__projectFlight=flight;if(!quiet)this.setData({projectRequestPending:true});
   try{
    const keyword=this.data.keyword.trim(),status=statuses[this.data.filter],query=JSON.stringify([status||'',keyword]);
@@ -186,7 +188,12 @@ module.exports={
     if(!hasMoreProjects)break;
    }
    this.__platRows=rows;this.__projectPage=loadedPage;this.__projectQuery=query;
-   if(quiet){this.applyProjectFilters({hasMoreProjects},flight.touch);return;}
+   if(quiet){
+    const moreChanged=hasMoreProjects!==this.data.hasMoreProjects;
+    const changed=this.applyProjectFilters({hasMoreProjects},flight.touch);
+    this.__skipProjectTick=!changed&&!moreChanged;
+    return;
+   }
    const a=Access.context();
    // 页头只读导航字段：后端任职 → apiContext → navigation（utils/workbench-nav 同款用法）
    const post=(()=>{try{return P.online()?require('../../../api/auth').currentApiPost():null;}catch(e){return null;}})();
