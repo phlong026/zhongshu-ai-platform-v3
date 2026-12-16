@@ -202,7 +202,12 @@ Page({
   });
  },
  toggle(e){const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:!this.data.form[key]});},
- lineInput(e){const d=e.currentTarget.dataset;this.setData({['form.lines['+d.index+'].'+d.key]:e.detail.value,error:''});},
+ lineInput(e){
+  if(this.data.busy)return;
+  const d=e.currentTarget.dataset;
+  this.setData({['form.lines['+d.index+'].'+d.key]:e.detail.value,error:'',
+   ...(this.data.materialLineIssue?.index===Number(d.index)?{materialLineIssue:null}:{})});
+ },
   clearMaterialDate(e){
    if(this.data.busy)return;
    const index=e.currentTarget.dataset.index;
@@ -316,7 +321,7 @@ Page({
    if(!line||!choice)return;
    const customUnit=choice==='自定义单位';
    const unit=customUnit?(line.customUnit?line.unit:''):choice;
-   this.setData({['form.lines['+index+']']:{...line,unit,unitIndex,customUnit},error:''});
+   this.setData({['form.lines['+index+']']:{...line,unit,unitIndex,customUnit},materialLineIssue:null,error:''});
   },
  pickTemplate(e){const i=Number(e.detail.value);if(this.data.templates[i])this.setData({templateIndex:i,selectedTemplateId:this.data.templates[i].id});},
  applyTemplate(e){try{const nodes=R.applyTemplate(this.data.p,this.data.templates[this.data.templateIndex]);this.setData({'form.nodes':nodes,error:''});wx.showToast({title:'已恢复标准节点清单，请逐项填写日期',icon:'none',duration:2500});}catch(err){this.fail(err.message);}},
@@ -853,6 +858,15 @@ Page({
   if(action==='site')return SiteRecord.begin(this,require('../../../api/http'),require('../../../api/franchise/engineering'),f||this.data.form,node||this.data.node,originalWriteScope);
    if(action==='delay')return Delay.save(this,f||this.data.form,node||this.data.node);
    if(action==='expense-register')return this.saveExpense(f||this.data.form);
+   if(action==='material-plan'){
+    const issue=P.materialLineIssue((f||this.data.form).lines);
+    this.setData({materialLineIssue:issue});
+    if(issue){
+     this.setData({'expanded.materialPlan':true,error:issue.message},()=>
+      wx.pageScrollTo?.({selector:'#material-line-'+issue.index,offsetTop:-100,duration:0}));
+     return;
+    }
+   }
    if(action==='material-plan'&&MaterialFlow.materialTickets(this.recordScope())
        .has(MaterialFlow.materialTicketKey(this.id,(f||this.data.form).nodeId))){
     this.showMaterialPending();

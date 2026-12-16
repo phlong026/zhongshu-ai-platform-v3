@@ -279,7 +279,8 @@
          <text wx:if="{{form.customUsageArea}}">{{form.customUsageArea}}</text>
         </view>
        </view>
-       <view wx:for="{{form.lines}}" wx:key="index" class="record-node">
+       <view wx:for="{{form.lines}}" wx:key="index" class="record-node" id="material-line-{{index}}">
+        <text wx:if="{{materialLineIssue&&materialLineIssue.index===index}}" class="eng-error material-line-error">{{materialLineIssue.message}}</text>
         <input placeholder="材料名称" value="{{item.name}}" data-index="{{index}}" data-key="name" bindinput="lineInput" disabled="{{busy}}"/>
         <input placeholder="规格（选填）" value="{{item.spec}}" data-index="{{index}}" data-key="spec" bindinput="lineInput" disabled="{{busy}}"/>
         <view class="record-grid">

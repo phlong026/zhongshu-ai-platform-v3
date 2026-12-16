@@ -316,7 +316,7 @@ module.exports = {
   api, online, dateOf, timestampDate, actorName, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
-  idemFingerprint, materialPlanPayload, emptyArrival
+  idemFingerprint, materialPlanPayload, materialLineIssue, emptyArrival
 };
 
 // ===================== 在线编排（record/projects/home 页 API 态；wx 依赖仅限上传 helper） =====================
@@ -437,7 +437,22 @@ function emptyArrival(date) {
   return { actual:'', batchExpected:'', quality:'合格', transaction:'', note:'', file:null, date, supplyReview:'' };
 }
 
+function materialLineIssue(lines = []) {
+  for (const [index, row] of lines.entries()) {
+    const name = String(row.name ?? '').trim(), unit = String(row.unit ?? '').trim();
+    const quantity = String(row.quantity ?? '').trim();
+    if (!name && !quantity && !String(row.spec ?? '').trim() && !row.customUnit && (!unit || unit === '包')) continue;
+    const reason = !name ? '请填写材料名称' : !unit || [...unit].length > 16 ? '请填写16字以内的单位'
+      : !/^\d+(?:\.\d{1,3})?$/.test(quantity) || Number(quantity) <= 0 || Number(quantity) > 10000000
+        ? '请填写大于0且不超过10000000的数量，最多三位小数' : '';
+    if (reason) return { index, message: '第' + (index + 1) + '行：' + reason };
+  }
+  return null;
+}
+
 function materialPlanPayload(form, node) {
+  const issue = materialLineIssue(form.lines);
+  if (issue) throw Error(issue.message);
   const lines = (form.lines || []).filter(line => String(line.name || '').trim());
   const usageAreas = [...new Set([...(form.usageAreas || []), form.customUsageArea]
     .map(area => String(area || '').trim()).filter(Boolean))];

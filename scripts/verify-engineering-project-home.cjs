@@ -1748,3 +1748,36 @@ test('同号供应事项更换项目、计划、材料或原项取消均不继�
   assert.ok(!changed.form.supplyId,target);
  }
 });
+
+test('材料计划拦截半填行，保留完整行且不签发上传；修正后按顺序仅提交非空行',async()=>{
+ const f=await fixture();f.materials={supportsPlanPhotos:true,plans:[]};
+ const server=syntheticMaterialWriter(f);
+ await f.open(Hub.url(id,'materials'));
+ const p=current(),untouched={name:'  ',unit:'包',quantity:'',spec:''};
+ const partial={name:' ',spec:'HRB400',unit:'吨',quantity:'3'};
+ const lines=[{name:'水泥',unit:'袋',quantity:'2'},partial,untouched];
+ p.setData({'expanded.materialPlan':true,'form.nodeId':'802','form.due':'2026-12-18','form.lines':lines,
+  'form.files':[{name:'照片.jpg',path:'/tmp/material-receipt-photo.jpg'}]});
+ const before=f.writes.length;
+ await p.perform(event('material-plan','802'));
+ assert.equal(server.submissions.length,0);
+ assert.equal(f.writes.length,before);
+ assert.equal(p.data.materialLineIssue.index,1);
+ assert.match(p.data.materialLineIssue.message,/第2行.*名称/);
+ assert.equal(p.data.form.lines[0].name,'水泥');
+ assert.ok(await (await f.runtime.currentPage()).$('.material-line-error'));
+ p.lineInput({currentTarget:{dataset:{index:1,key:'name'}},detail:{value:'钢筋'}});
+ await p.perform(event('material-plan','802'));await flush();
+ assert.equal(server.submissions.length,1);
+ assert.deepEqual(server.submissions[0].body.lines.map(l=>l.name),['水泥','钢筋']);
+});
+
+test('单位、规格、数量单独填写均非空行；数量与后端三位小数及上限一致',()=>{
+ const full={name:'水泥',unit:'袋',quantity:'2'};
+ for(const row of [{unit:'吨'},{unit:'',customUnit:true},{spec:'HRB400'},{quantity:0},{quantity:'2'},
+   {...full,quantity:'0'},{...full,quantity:'0.0001'},{...full,quantity:'10000001'},{...full,unit:' '}]) {
+  assert.throws(()=>P.materialPlanPayload({lines:[full,row]}),/第2行/);
+ }
+ assert.equal(P.materialPlanPayload({lines:[full,{},{name:' ',unit:'包'}]}).lines.length,1);
+ assert.equal(P.materialPlanPayload({lines:[{...full,quantity:'0.001'}]}).lines[0].quantity,0.001);
+});
