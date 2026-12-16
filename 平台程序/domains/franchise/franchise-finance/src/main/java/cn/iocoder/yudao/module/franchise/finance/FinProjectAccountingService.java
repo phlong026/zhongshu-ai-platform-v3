@@ -33,7 +33,7 @@ public class FinProjectAccountingService {
 
     /** 每次只用一个 SQL 快照计算金额、来源摘要和最新确认，不能用明细前 500 行估算。 */
     private static final String ACCOUNTING_SCOPE = """
-        , cfg AS (SELECT company_id org FROM chosen),
+        , cfg AS (SELECT company_id org,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date today FROM chosen),
         """+ContractCashSql.ATTRIBUTION+"""
         , project_contract AS (
           SELECT c.* FROM fr_sale_contract c JOIN chosen p ON p.sale_contract_id=c.id AND p.company_id=c.company_id
@@ -77,7 +77,9 @@ public class FinProjectAccountingService {
           SELECT s.id,
             GREATEST(0,s.amount_cents-COALESCE((SELECT sum(a.collected) FROM stage_cash a WHERE a.stage_id=s.id),0)) AS amount
           FROM project_stages s
-        ), contract_receipts AS (
+        ), agreement_projects AS (SELECT company_id,id FROM chosen),
+        """+ContractCashSql.ENGINEERING_AGREEMENTS+"""
+        , contract_receipts AS (
           SELECT r.id,r.name,r.received_date,a.contract_cents AS amount
           FROM rs r JOIN contract_receipt_claims a ON a.company_id=r.company_id AND a.receipt_id=r.id
           JOIN chosen p ON a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)
@@ -132,6 +134,10 @@ public class FinProjectAccountingService {
           (SELECT COALESCE(sum(amount_cents),0) FROM ms WHERE funding_type='COMPANY') AS paid_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY') AS expense_refunded_cents,
           (SELECT COALESCE(sum(amount),0) FROM stage_remaining) AS receivable_cents,
+          -- 任一期存在失效或冲突的收据，整笔待核，既不展示片面余额也不推断为未收。
+          (SELECT CASE WHEN bool_or(needs_review) THEN NULL ELSE sum(amount) END
+            FROM engineering_agreed_remaining) AS engineering_agreed_receivable_cents,
+          (SELECT bool_or(needs_review) FROM engineering_agreed_remaining) AS engineering_agreement_needs_review,
           (SELECT COALESCE(sum(amount),0) FROM contract_receipts)
             - (SELECT COALESCE(sum(amount),0) FROM contract_refunds) AS contract_net_receipts,
           (jsonb_build_object(
@@ -206,6 +212,9 @@ public class FinProjectAccountingService {
         long netPaid=Math.subtractExact(amount(row.get("paid_cents")),amount(row.get("expense_refunded_cents")));
         // 金额统一输出十进制分字符串，避免累计金额和长编号在 JavaScript 中丢失精度。
         result.put("contractRevenueCents",revenue==null?null:revenue.toString());
+        Object agreed=row.get("engineering_agreed_receivable_cents");
+        if (Boolean.TRUE.equals(row.get("engineering_agreement_needs_review"))) result.put("engineeringAgreementNeedsReview",true);
+        else if (agreed!=null) result.put("engineeringAgreedReceivableCents",Long.toString(amount(agreed)));
         result.put("confirmedCostCents",Long.toString(cost));
         result.put("projectCommissionCents",Long.toString(projectCommission));
         result.put("projectCommissionLines",JsonUtils.parseArray(
