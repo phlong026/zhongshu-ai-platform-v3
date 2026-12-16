@@ -60,7 +60,7 @@ function harness(route) {
     }
   } };
   const wxml = fs.readFileSync(source.replace(/\.js$/, '.wxml'), 'utf8');
-  return { page, pickers, notices, checked, saved, switchSession: () => generation++,
+  return { page, pickers, notices, checked, saved, dependencies, wx, switchSession: () => generation++,
     tap(handler, dataset = {}) {
       assert.ok(wxml.includes('bindtap="' + handler + '"'));
       return page[handler]({ currentTarget: { dataset } });
@@ -181,6 +181,86 @@ test('质检复验照片失败有提示，取消保留前图，重选后按原�
       lose: () => { lost = true; },
       nextSession: () => { gen++; page.__identity = '1:' + gen; page.__siteContext = ''; } };
   }
+
+  test('runtime-14: 现场图限双路、乱序局部失败只补缺图且原序入单', async () => {
+    const f = setup(), attempts = [];
+    let active = 0, peak = 0;
+    f.api.uploadVoucher = async path => {
+      attempts.push(path);
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      if (path === 'photo-1' && attempts.filter(p => p === path).length === 1) throw Error('timeout');
+      return 'asset:' + path;
+    };
+    await f.begin();
+    assert.equal(peak, 2);
+    assert.equal(active, 0, '失败后必须收拢飞行中的上传');
+    assert.equal(f.receipts.length, 0);
+    await f.begin();
+    assert.equal(attempts.filter(x => x === 'photo-0').length, 1);
+    assert.equal(attempts.filter(x => x === 'photo-1').length, 2);
+    assert.equal(attempts.filter(x => x === 'photo-2').length, 1);
+    assert.deepEqual(f.receipts[0][3], f.form.files.map(x => 'asset:' + x.path));
+    assert.equal(f.receipts.length, 1);
+  });
+
+  test('runtime-14: 上传间换岗不续传、不创建现场单', async () => {
+    const f = setup(), attempts = [];
+    f.api.uploadVoucher = async path => {
+      attempts.push(path);
+      await new Promise(resolve => setImmediate(resolve));
+      f.nextSession();
+      return path;
+    };
+    await f.begin();
+    assert.equal(attempts.length, 1);
+    assert.equal(f.receipts.length, 0);
+  });
+
+  test('现场图首张确认后换岗：不再启动下一对，不跨身份落单', async () => {
+    const f=setup(), requests=[];
+    f.api.uploadVoucher=async path=>{
+      requests.push(path);
+      if(path==='photo-1') {
+        await new Promise(resolve=>setImmediate(resolve));
+        f.nextSession();
+      }
+      return path;
+    };
+    await f.begin();
+    assert.deepEqual(requests,['photo-0','photo-1','photo-2']);
+    assert.equal(f.receipts.length,0);
+  });
+
+  test('runtime-14: 同一现场展开三次做在途去重、三路预览，换岗不回填', async () => {
+    const { page, wx, dependencies, switchSession } = harness('pages/build/record/index');
+    const photos=Array.from({length:9},(_,i)=>({assetId:String(i+1)}));
+    page.id='42';page.recordScope=()=> 'same';page.data.nodeThumbnails={};
+    wx.downloadFile=()=>{};
+    let active=0,peak=0,started=0,writes=0;
+    dependencies['../../../api/franchise/engineering'].assets={downloadTicket:async id=>{
+      started++; peak=Math.max(peak,++active);
+      return {downloadUrl:id};
+    }};
+    dependencies['../../../utils/b-asset-download']={downloadTicketFile:async({downloadUrl})=>{
+      await new Promise(resolve=>setImmediate(resolve));active--;
+      return {contentType:'image/jpeg',tempFilePath:'wxfile://'+downloadUrl};
+    }};
+    const set=page.setData.bind(page);
+    page.setData=patch=>{writes++;set(patch);};
+    await Promise.all([page.loadSitePhotos(photos),page.loadSitePhotos(photos),page.loadSitePhotos(photos)]);
+    assert.equal(peak,3);
+    assert.equal(started,9);
+    assert.equal(Object.keys(page.data.nodeThumbnails).length,9);
+    assert.ok(writes<=3);
+    const oldProject=page.loadSitePhotos([{assetId:'12'}]);page.id='43';await oldProject;
+    assert.equal(page.data.nodeThumbnails['12'],undefined);
+    const oldEpoch=page.loadSitePhotos([{assetId:'11'}]);page.__accessEpoch=1;await oldEpoch;
+    assert.equal(page.data.nodeThumbnails['11'],undefined);
+    const old=page.loadSitePhotos([{assetId:'10'}]);switchSession();await old;
+    assert.equal(page.data.nodeThumbnails['10'],undefined);
+  });
 
   test('partial retry transmits only the missing attachment and creates once in original order', async () => {
     const f = setup();

@@ -127,3 +127,26 @@ test('node evidence selects existing types by actual bytes and ordinary site pho
   await assert.rejects(engineering.uploadVoucher('/tmp/acceptance-without-extension','ENG_SITE_PHOTO'),e=>/JPG.*PNG/.test(e.msg));
   assert.equal(ticketBodies.length,before+2,'ordinary photos cannot reuse the PDF evidence asset');
 });
+
+test('runtime-14: 工程直读二进制、按文件大小分配弱网时限且沿用原字节摘要', async t => {
+  const previous = global.wx;
+  let bytes, sent;
+  login({postId:'eng-slow',userId:'user',orgId:'org',roleCode:'engineer'}, 'weak');
+  global.wx = {...previous, getFileSystemManager: () => ({
+    readFile({success,encoding}) {
+      if (encoding) return success({data:Buffer.from(bytes).toString('base64')});
+      success({data:bytes.buffer});
+    },
+    statSync: () => ({size:bytes.length})
+  }),request(options) { sent=options;options.success({statusCode:204}); }};
+  t.after(()=>{global.wx=previous;});
+  for(const size of [128,4*1024*1024]) {
+    bytes=new Uint8Array(size);
+    bytes.set([255,216,255,224,0,16,74,70,73,70]);
+    await engineering.uploadVoucher('/tmp/weak-'+size+'.jpg','ENG_SITE_PHOTO');
+    if (size>128) assert.ok(sent.timeout >= 67109 && sent.timeout <= 120000);
+    else assert.equal(sent.timeout,15000);
+    assert.equal(sent.data===bytes.buffer,true,'不经 Base64 复制');
+    assert.equal(ticketBodies.at(-1).sha256,require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
+  }
+});

@@ -447,15 +447,34 @@ Page({
   if(!assets?.length||typeof wx.downloadFile!=='function')return;
   const http=require('../../../api/http'),download=require('../../../utils/b-asset-download').downloadTicketFile;
   const safe=http.sessionGuard(),scope=this.recordScope(),generation=this.__paymentRead;
+  const project=this.id,epoch=this.__accessEpoch;
   const alive=()=>current()&&safe()&&!this.__inactive&&!this.__disposed&&!this.__previewClosed
-   &&scope===this.recordScope()&&generation===this.__paymentRead;
-  await Promise.all(assets.filter(({assetId})=>!this.data.nodeThumbnails?.[assetId]).map(async({assetId})=>{
-   try{
-    const ticket=await require('../../../api/franchise/engineering').assets.downloadTicket(assetId);
-    const file=await download({http,downloadUrl:ticket?.downloadUrl,alive,label:'现场凭据'});
-    if(alive()&&/^image\//i.test(file.contentType))this.setData({['nodeThumbnails.'+assetId]:file.tempFilePath});
-   }catch(_){ /* 缩略图加载失败时仍可点击原凭据。 */ }
-  }));
+   &&scope===this.recordScope()&&generation===this.__paymentRead&&project===this.id&&epoch===this.__accessEpoch;
+  const key=JSON.stringify([scope,project,generation,epoch]);
+  let queue=this.__sitePhotoQueue;
+  if(!queue||queue.key!==key)queue=this.__sitePhotoQueue={key,ids:new Set()};
+  const valid=()=>this.__sitePhotoQueue===queue&&alive();
+  for(const {assetId} of assets){
+   if(assetId!=null&&!this.data.nodeThumbnails?.[assetId])queue.ids.add(String(assetId));
+  }
+  if(queue.drain)return queue.drain;
+  const drain=async()=>{
+   while(valid()&&queue.ids.size){
+    const batch=Array.from(queue.ids).slice(0,3),patch={};
+    await Promise.all(batch.map(async id=>{
+     try{
+      const ticket=await require('../../../api/franchise/engineering').assets.downloadTicket(id);
+      if(!valid())return;
+      const file=await download({http,downloadUrl:ticket?.downloadUrl,alive:valid,label:'现场凭据'});
+      if(/^image\//i.test(file.contentType))patch['nodeThumbnails.'+id]=file.tempFilePath;
+     }catch(_){ /* 预览失败可重新展开或点击原凭据。 */ }
+    }));
+    batch.forEach(id=>queue.ids.delete(id));
+    if(valid()&&Object.keys(patch).length)this.setData(patch);
+   }
+  };
+  try{queue.drain=drain();await queue.drain;}
+  finally{if(this.__sitePhotoQueue===queue)this.__sitePhotoQueue=null;}
  },
  async previewAsset(e){
   const d=e.currentTarget.dataset,id=d.assetId,settlement=!!d.settlementProof,project=this.id;
@@ -486,6 +505,7 @@ Page({
   }catch(err){if(alive())this.fail((err&&err.msg)||(err&&err.message)||'授权查看失败，请重试');}
  },
  onHide(){
+  this.__sitePhotoQueue=null;
   this.__closeoutVisibilityEpoch=(this.__closeoutVisibilityEpoch||0)+1;
   this.__inactive=true;const http=require('../../../api/http');if(this.data.view==='start')StartRecord.hide(this,http);if(this.data.view==='node')SiteRecord.hide(this,http);this.__previewClosed=true;this.__externalPreview=null;this.setData({playbackUrl:'',playingCameraId:'',nodeThumbnails:{},sitePhotoIndex:null,sitePhotoZoomed:false});
  },
