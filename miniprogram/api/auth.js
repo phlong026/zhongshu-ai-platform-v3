@@ -54,7 +54,7 @@ function restoreSession() {
     if (!Array.isArray(posts)) throw { code: -1, protocol: true, retryable: true, message: '任职数据格式异常，请稍后重试' };
     const list = posts.filter(Boolean);
     if (!list.length) { logout(); http.notifySessionExpired(); throw { code: 401, message: '当前账号暂无有效任职' }; }
-    const post = list.find(item => String(item.postId) === String(http.currentPostId())) || list[0];
+    const post = require('../utils/organization').entryPost(list, http.currentPostId());
     savePosts(list);
     if (String(http.currentPostId()) !== String(post.postId)) http.saveSession({ postId: post.postId });
     return post;
@@ -148,13 +148,14 @@ function postLoadGuard() {
  */
 function recoverPostInvalid(invalidPostId) {
   const gen = http.sessionGeneration();
-  // 仅当前正展示的页面可选择暂停自己的多面板快照；不改其他页面的原恢复路径。
+  // 仅通知发起恢复时可见且仍在栈内的宿主。老板原有保护优先，普通「我的」另行选择接管。
   const page = recoveryStack().slice(-1)[0];
+  const hook = page?.ownerWorkspacePostRecovery || page?.profilePostRecovery;
   const signal = (phase, status) => {
     const pages=recoveryStack(), visible=pages[pages.length-1]===page;
-    if (!page || !pages.includes(page) || typeof page.ownerWorkspacePostRecovery !== 'function') return;
+    if (!page || !pages.includes(page) || typeof hook !== 'function') return;
     // 已进入详情时只记录原宿主的终态，不抢焦点、不替它发起新读取。
-    try { page.ownerWorkspacePostRecovery({phase,status,invalidPostId,visible}); } catch (_) { /* 展示层失败不能阻断任职恢复。 */ }
+    try { hook.call(page,{phase,status,invalidPostId,visible}); } catch (_) { /* 展示层失败不能阻断任职恢复。 */ }
   };
   signal('begin');
   return myPosts()
@@ -163,7 +164,7 @@ function recoverPostInvalid(invalidPostId) {
       if (!Array.isArray(posts)) throw { code: -1, protocol: true, retryable: true, message: '任职数据格式异常，请稍后重试' };
       const list = posts.filter(Boolean);
       savePosts(list);
-      const next = list.find(p => String(p.postId) !== String(invalidPostId));
+      const next = require('../utils/organization').entryPost(list.filter(p => String(p.postId) !== String(invalidPostId)));
       if (next) {
         http.saveSession({ postId: next.postId });
         return { status: 'switched', post: next };

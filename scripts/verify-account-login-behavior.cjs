@@ -36,7 +36,7 @@ function createPage(overrides = {}) {
     saveLogin: result => saved.push(result), myPosts: async () => [currentPost], savePosts() {}, postLoadGuard: () => () => true,
     currentApiPost: () => currentPost, apiPosts: () => [currentPost], bindWechat: async () => ({}), logout() {}, ...overrides.auth
   };
-  const http = { token: () => saved.length ? 'token' : '', saveSession() {}, sessionGuard: () => () => true, ...overrides.http };
+  const http = { token: () => saved.length ? 'token' : '', currentPostId:()=>currentPost.postId, saveSession() {}, sessionGuard: () => () => true, ...overrides.http };
   const wx = {
     getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, value), removeStorageSync: key => storage.delete(key),
     login: options => options.success({ code: 'wx-code' }), showToast() {}, switchTab: options => navigated.push(options.url),
@@ -52,7 +52,7 @@ function createPage(overrides = {}) {
         '../../utils/store-map-access': require('../miniprogram/utils/store-map-access'),
         './announcements/model': require('../miniprogram/pages/account/announcements/model'),
         '../../api/auth': auth, '../../utils/account-login': { defaultAccount: () => null, clearDefault() {}, saveDefault() {}, validNewPassword: () => true, consent: policy => ({accepted:true,agreementVersion:policy.agreementVersion,privacyVersion:policy.privacyVersion}), saveConsent:policy=>({accepted:true,agreementVersion:policy.agreementVersion,privacyVersion:policy.privacyVersion}), clearConsent(){}, ...overrides.accountLoginUtils },
-        '../../api/http': http, '../../api/org': overrides.org || {}, '../../utils/organization': { roles: { boss: '老板', owner: '门店负责人', sales: '业务员', 'sales-lead': '业务负责人' }, templates: { store: ['boss', 'owner', 'sales', 'sales-lead'], headquarters: ['boss', 'owner', 'sales'] }, enabled: () => true, navigation: () => ({ tabs: [{ url: '/pages/admin/index', native: true }] }), apiContext: post => post, ...overrides.organization },
+        '../../api/http': http, '../../api/org': overrides.org || {}, '../../utils/organization': { ...require('../miniprogram/utils/organization'), roles: { boss: '老板', owner: '门店负责人', sales: '业务员', 'sales-lead': '业务负责人' }, templates: { store: ['boss', 'owner', 'sales', 'sales-lead'], headquarters: ['boss', 'owner', 'sales'] }, enabled: () => true, navigation: () => ({ tabs: [{ url: '/pages/admin/index', native: true }] }), apiContext: post => post, ...overrides.organization },
         '../../utils/sample-files': {}, './procurement': { products: [] }, '../../utils/account': account,
         '../../utils/platform-profile': require('../miniprogram/utils/platform-profile'),
         '../../utils/platform-messages': { totalUnread: () => 0 }
