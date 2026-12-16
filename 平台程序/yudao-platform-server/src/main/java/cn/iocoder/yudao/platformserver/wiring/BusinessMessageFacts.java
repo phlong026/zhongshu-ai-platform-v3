@@ -213,7 +213,8 @@ public class BusinessMessageFacts {
             Object employee=payable.get("payer_user_id");if(number(employee)<=0)employee=source.get("payer_user_id");
             context.put("employeeUserId",text(employee));add(recipients,employee,org,"此款项涉及你的垫付或报销");
             if(table.equals("fr_sale_collection_declaration")){
-                var s=one("fr_sale_payment_stage",subject.get("stage_id"));customer(context,one("fr_customer",s.get("customer_id")));project(context,projectForContract(s.get("contract_id"),org));
+                var s=one("fr_sale_payment_stage",subject.get("stage_id"));customer(context,one("fr_customer",s.get("customer_id")));
+                if(!command.equals("sale-collection-return"))project(context,projectForContract(s.get("contract_id"),org));
                 context.put("customerId",text(s.get("customer_id")));context.put("declarationId",String.valueOf(object));
                 field(context,"款项阶段",stage(first(s,"stage")));field(context,"退回原因",first(subject,"return_reason"));
                 context.put("notice",command.equals("sale-collection-declare")?"付款信息已申报，财务核实前不计入实际收款":"请按退回原因补充原申报资料");
@@ -222,6 +223,10 @@ public class BusinessMessageFacts {
             add(recipients,one("fr_customer",context.get("customerId")).get("owner_user_id"),org,"此收支事项关联你负责的客户");
             roles(recipients,org,"由本组织财务核对、办理","finance","finance-lead");
             var project=one("fr_eng_project",context.get("projectId"));add(recipients,project.get("manager_user_id"),org,"此资金事项关联你负责的项目");
+            if(command.equals("sale-collection-return") && table.equals("fr_sale_collection_declaration")){
+                recipients.clear();
+                add(recipients,subject.get("applicant_user_id"),org,"你提交了这笔到账资料");
+            }
             if(table.equals("fr_sale_contract")){
                 var c=one("fr_customer",subject.get("customer_id"));customer(context,c);add(recipients,c.get("owner_user_id"),org,"你是合同客户负责人");
             }

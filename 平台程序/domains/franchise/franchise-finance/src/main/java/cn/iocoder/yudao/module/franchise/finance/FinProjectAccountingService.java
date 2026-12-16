@@ -33,7 +33,7 @@ public class FinProjectAccountingService {
 
     /** 每次只用一个 SQL 快照计算金额、来源摘要和最新确认，不能用明细前 500 行估算。 */
     private static final String ACCOUNTING_SCOPE = """
-        , cfg AS (SELECT company_id org FROM chosen),
+        , cfg AS (SELECT company_id org,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date today FROM chosen),
         """+ContractCashSql.ATTRIBUTION+"""
         , project_contract AS (
           SELECT c.* FROM fr_sale_contract c JOIN chosen p ON p.sale_contract_id=c.id AND p.company_id=c.company_id
@@ -77,7 +77,9 @@ public class FinProjectAccountingService {
           SELECT s.id,
             GREATEST(0,s.amount_cents-COALESCE((SELECT sum(a.collected) FROM stage_cash a WHERE a.stage_id=s.id),0)) AS amount
           FROM project_stages s
-        ), contract_receipts AS (
+        ), agreement_projects AS (SELECT company_id,id FROM chosen),
+        """+ContractCashSql.ENGINEERING_AGREEMENTS+"""
+        , contract_receipts AS (
           SELECT r.id,r.name,r.received_date,a.contract_cents AS amount
           FROM rs r JOIN contract_receipt_claims a ON a.company_id=r.company_id AND a.receipt_id=r.id
           JOIN chosen p ON a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)
@@ -132,6 +134,10 @@ public class FinProjectAccountingService {
           (SELECT COALESCE(sum(amount_cents),0) FROM ms WHERE funding_type='COMPANY') AS paid_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY') AS expense_refunded_cents,
           (SELECT COALESCE(sum(amount),0) FROM stage_remaining) AS receivable_cents,
+          -- 任一期存在失效或冲突的收据，整笔待核，既不展示片面余额也不推断为未收。
+          (SELECT CASE WHEN bool_or(needs_review) THEN NULL ELSE sum(amount) END
+            FROM engineering_agreed_remaining) AS engineering_agreed_receivable_cents,
+          (SELECT bool_or(needs_review) FROM engineering_agreed_remaining) AS engineering_agreement_needs_review,
           (SELECT COALESCE(sum(amount),0) FROM contract_receipts)
             - (SELECT COALESCE(sum(amount),0) FROM contract_refunds) AS contract_net_receipts,
           (jsonb_build_object(
@@ -172,13 +178,19 @@ public class FinProjectAccountingService {
                FROM prior_project_allocations a) AS previous_legacy
         )
         SELECT f.*,
-          (f.source_basis-'costAllocations' || CASE WHEN h.current_effective IS NOT NULL
-             THEN jsonb_build_object('costAllocations',h.current_effective) ELSE '{}'::jsonb END)::text AS effective_basis,
+          -- 只去掉工程换人同时写入的字段。不递归删除原单、合同或费用自己的版本、时间、人员和凭证。
+          jsonb_set(b.effective,'{project}',(b.effective->'project')
+            -ARRAY['manager_user_id','assigned_engineer_user_id','revision','update_time'])::text AS financial_basis,
+          b.effective::text AS effective_basis,
           CASE WHEN h.current_effective IS NOT DISTINCT FROM h.previous_effective
              THEN (f.source_basis-'costAllocations' || CASE WHEN h.previous_legacy IS NOT NULL
                THEN jsonb_build_object('costAllocations',h.previous_legacy) ELSE '{}'::jsonb END)::text
           END AS original_legacy_basis
         FROM accounting_facts f CROSS JOIN allocation_hashes h
+        CROSS JOIN LATERAL (
+          SELECT f.source_basis-'costAllocations' || CASE WHEN h.current_effective IS NOT NULL
+            THEN jsonb_build_object('costAllocations',h.current_effective) ELSE '{}'::jsonb END AS effective
+        ) b
         """;
 
     /** 调用方必须先验证公司范围；工作台已按当前公司 / HQ 守卫授权，绝不修改全局 OrgScope。 */
@@ -200,6 +212,9 @@ public class FinProjectAccountingService {
         long netPaid=Math.subtractExact(amount(row.get("paid_cents")),amount(row.get("expense_refunded_cents")));
         // 金额统一输出十进制分字符串，避免累计金额和长编号在 JavaScript 中丢失精度。
         result.put("contractRevenueCents",revenue==null?null:revenue.toString());
+        Object agreed=row.get("engineering_agreed_receivable_cents");
+        if (Boolean.TRUE.equals(row.get("engineering_agreement_needs_review"))) result.put("engineeringAgreementNeedsReview",true);
+        else if (agreed!=null) result.put("engineeringAgreedReceivableCents",Long.toString(amount(agreed)));
         result.put("confirmedCostCents",Long.toString(cost));
         result.put("projectCommissionCents",Long.toString(projectCommission));
         result.put("projectCommissionLines",JsonUtils.parseArray(
@@ -215,13 +230,15 @@ public class FinProjectAccountingService {
         result.put("receivableCents",Long.toString(amount(row.get("receivable_cents"))));
         result.put("payableOutstandingCents",Long.toString(amount(row.get("outstanding_cents"))));
         result.put("engineeringSettled",row.get("engineering_settled"));
-        String hash=DigestUtil.sha256Hex(String.valueOf(row.get("effective_basis")));
+        // sourceHash 始终供下一次财务核对使用。历史签名只读，不能充当新提交的令牌。
+        String hash=DigestUtil.sha256Hex("project-finance:v2:"+row.get("financial_basis"));
         result.put("sourceHash",hash);
         Map<String,Object> latest=row.get("latest_snapshot")==null?null:parse(String.valueOf(row.get("latest_snapshot")));
         result.put("latestSnapshot",latest);result.put("version",latest==null?0:latest.get("version"));
-        // Read legacy confirmations using the allocation rows visible when they were confirmed.
+        // 旧确认只能按旧规则精确比对。若已换人且无法还原原始摘要，保留历史并请财务复核一次。
         Object legacyBasis=row.get("original_legacy_basis");
         boolean current=latest!=null&&(hash.equals(latest.get("sourceHash"))
+                || DigestUtil.sha256Hex(String.valueOf(row.get("effective_basis"))).equals(latest.get("sourceHash"))
                 || DigestUtil.sha256Hex(String.valueOf(row.get("source_basis"))).equals(latest.get("sourceHash"))
                 || legacyBasis!=null&&DigestUtil.sha256Hex(String.valueOf(legacyBasis)).equals(latest.get("sourceHash")));
         result.put("state",latest==null?"UNCONFIRMED":current?"CURRENT":"STALE");

@@ -59,10 +59,15 @@ public interface UnifiedStageAccountPort {
     /** 按期分笔收款（转调 sales 收款链：限额/幂等/审计/资金登记全在统一侧） */
     StageCollectResult collectStage(PostSnapshot post, long contractId, String stage, CollectInput input);
 
+    record EngineeringReplacement(long originalId,long projectId,long stageId,long planVersion) {}
+
     record CollectInput(long amountCents, String method, String transactionNo,
-                        LocalDate occurredAt, Long fileAssetId,String declarationKey) {
-        public CollectInput(long amountCents,String method,String transactionNo,LocalDate occurredAt,Long fileAssetId) {
-            this(amountCents,method,transactionNo,occurredAt,fileAssetId,null);
+                        LocalDate occurredAt, Long fileAssetId,String declarationKey,EngineeringReplacement replacement) {
+        public CollectInput(long amountCents,String method,String transactionNo,LocalDate occurredAt,Long fileAssetId,String declarationKey) {
+            this(amountCents,method,transactionNo,occurredAt,fileAssetId,declarationKey,null);
+        }
+        public CollectInput(long amountCents, String method, String transactionNo, LocalDate occurredAt, Long fileAssetId) {
+            this(amountCents, method, transactionNo, occurredAt, fileAssetId, null);
         }
     }
 

@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.*;
 import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
+import cn.iocoder.yudao.module.franchise.api.ReceivableReadView;
 import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
 import java.util.*;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -157,24 +158,26 @@ public class HomeMetricsService {
                        ,r.due_date,0::bigint,'issue',r.id::text,p.customer_id::text,p.id::text
                 FROM fr_eng_rectification r JOIN projects p ON p.id=r.project_id AND p.company_id=r.company_id
                 """+ROUTING+" WHERE r.state<>'CLOSED'"+ownIssue);
-            add(m,"projectDue","到期款未收","个",false,"有到期未收施工合同款的项目，每个项目计一次；明细显示待收余额。","""
-                SELECT p.id::text id,p.name title,(array_agg(d.subtitle ORDER BY t.due,d.id))[1] subtitle,
-                    (array_agg(d.stage_code ORDER BY t.due,d.id))[1] stage_code,(array_agg(d.id ORDER BY t.due,d.id))[1] stage_id,
+            add(m,"projectDue","到期款未收","个",false,"合同或工程约定到期且未收齐的项目，每个项目计一次；工程节点仅作提示，不代替财务到期日。","""
+                SELECT d.project_id id,d.project_name title,(array_agg(d.subtitle ORDER BY d.due,d.id))[1] subtitle,
+                    (array_agg(d.stage_code ORDER BY d.due,d.id))[1] stage_code,(array_agg(d.stage_id ORDER BY d.due,d.id))[1] stage_id,
+                    (array_agg(d.agreement_term_id ORDER BY d.due,d.id))[1] agreement_term_id,
                     (array_agg(CASE WHEN d.date IS NULL THEN 'ENGINEERING_ESTIMATE' ELSE d.date_source END
-                        ORDER BY t.due,d.id))[1] date_source,
-                    min(t.due) date,sum(d.amount)::bigint amount,'project-receivable' source_type,
-                    p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
-                FROM projects p JOIN debts d ON d.project_id=p.id::text
-                CROSS JOIN LATERAL (SELECT COALESCE(d.date,(
-                    SELECT CASE WHEN d.stage_code IN ('SIGN_AFTER','START','first') THEN n.start_date ELSE n.end_date END
-                    FROM fr_eng_plan_node n WHERE n.company_id=p.company_id AND n.project_id=p.id AND
-                       (d.stage_code IN ('SIGN_AFTER','START','first') OR
-                       (d.stage_code IN ('CAP_DONE','TOPPING') AND n.milestone='TOPPING') OR
-                       (d.stage_code='BASE_DONE' AND n.status='DONE' AND COALESCE(n.milestone,'') NOT IN ('START','TOPPING')))
-                    ORDER BY n.node_index,n.id LIMIT 1)) due) t
-                WHERE d.amount>0 AND t.due<=(SELECT today FROM cfg) GROUP BY p.id,p.name,p.customer_id
+                        ORDER BY d.due,d.id))[1] date_source,
+                    min(d.due) date,sum(d.amount)::bigint amount,'project-receivable' source_type,
+                    d.project_id source_id,d.project_customer_id customer_id,d.project_id
+                FROM project_debt_dates d
+                WHERE d.amount>0 AND d.due<=(SELECT today FROM cfg) GROUP BY d.project_id,d.project_name,d.project_customer_id
                 """);
             if (role.equals("owner")) {
+                // 与项目账 confirmed_cost 同口径；一经挂账就由应付承担成本，不能再叠加。
+                add(m,"unpostedExpense","待挂账费用","元",false,
+                        "本店已确认、尚未挂应付的工程费用。已计入项目成本，不含在待付余额内。","""
+                        SELECT e.id::text id,p.name title,e.name subtitle,NULL::date date,e.amount_cents amount,
+                               'expense' source_type,e.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
+                        FROM fr_eng_expense e JOIN projects p ON p.company_id=e.company_id AND p.id=e.project_id
+                        WHERE e.status='REGISTERED' AND e.payable_id IS NULL
+                        """);
                 add(m,"projectDueReview","待确认项目归属","元",false,
                         "有待收余额但尚无同公司合同与工程的可核对原单关系，暂不计入项目到期待收。",
                         "SELECT * FROM debts WHERE source_type='receivable' AND project_id IS NULL AND amount>0");
@@ -190,7 +193,7 @@ public class HomeMetricsService {
             add(m,"receivable","待收余额","元",false,"有效施工合同分期及未迁移项目工程约定，减财务确认净实收；旧工程无到期日时只计入待收余额，不计入到期待收。","SELECT * FROM debts WHERE amount>0");
             add(m,"dueReceipt","到期待收","元",false,"约定到期日不晚于今天的施工合同待收款，包含逾期款。","SELECT * FROM debts WHERE amount>0 AND date<=(SELECT today FROM cfg)");
             add(m,"undatedReceipt","待收无到期日","元",false,"未登记财务到期日的待收期次，包含有工程节点提示的款项。","SELECT * FROM debts WHERE amount>0 AND date IS NULL");
-            add(m,"payable","待付余额","元",false,"有效应付减实际核实付款；含员工待报销，扣除退款和冲抵影响。","SELECT * FROM obligations WHERE amount>0");
+            add(m,"payable","待付余额","元",false,"有效应付减实际核实付款；含员工待报销，扣除退款和冲抵影响，不含待挂账费用。","SELECT * FROM obligations WHERE amount>0");
             add(m,"soonPayable","近期需付","元",false,"已逾期及今天至未来6天到期的待付款，不含材料取消待核实及无到期日款项。",NORMAL_PAYABLE+"o.date<=(SELECT today+6 FROM cfg)");
             add(m,"undatedPayable","待付无到期日","元",false,"已有有效应付义务，尚未登记到期日，不含材料取消待核实。",NORMAL_PAYABLE+"o.date IS NULL");
             add(m,"materialPayableReview","材料取消待核实","元",false,"取消采购尚未核实结算的应付；金额为当前未付余额（仍含于待付余额），即使未付为零也保留待核实事项。","SELECT o.id,o.title,'材料取消 · 待核实' subtitle,o.date,o.date_source,greatest(o.amount,0)::bigint amount,o.source_type,o.source_id,o.customer_id,o.project_id"+REVIEW_OBLIGATIONS+MATERIAL_REVIEW_ID+" IS NOT NULL");
@@ -214,7 +217,7 @@ public class HomeMetricsService {
         if(!permitted.contains(p.roleCode())) throw exception(PERFORMANCE_FORBIDDEN);
     }
     private Object[] args(PostSnapshot p,String period) {var begin=YearMonth.parse(period).atDay(1);return new Object[]{p.orgId(),begin,begin.plusMonths(1),LocalDate.now(ZoneId.of("Asia/Shanghai"))};}
-    private String cte(PostSnapshot p) {
+    private String cte(PostSnapshot p, boolean verifiedReceivable) {
         String customerScope="";
         if(p.roleCode().equals("sales")) customerScope=" AND c.owner_user_id="+p.userId();
         if(p.roleCode().equals("sales-lead")&&p.teamId()!=null) {
@@ -222,9 +225,9 @@ public class HomeMetricsService {
             customerScope=" AND (c.owner_user_id="+p.userId()+(teams.isBlank()?"":" OR c.team_id IN ("+teams+")")+")";
         }
         String projectScope=Set.of("engineer","project-manager").contains(p.roleCode())?" AND (p.manager_user_id="+p.userId()+" OR p.assigned_engineer_user_id="+p.userId()+")":"";
-        return "WITH cfg AS (SELECT ?::bigint org,?::date begin_date,?::date end_date,?::date today), customers AS (SELECT c.* FROM fr_customer c WHERE c.company_id=(SELECT org FROM cfg)"+customerScope+"), projects AS (SELECT p.* FROM fr_eng_project p WHERE p.company_id=(SELECT org FROM cfg)"+projectScope+"), "+COMMON;
+        return "WITH cfg AS (SELECT ?::bigint org,?::date begin_date,?::date end_date,?::date today,"+verifiedReceivable+" verified_receivable), customers AS (SELECT c.* FROM fr_customer c WHERE c.company_id=(SELECT org FROM cfg)"+customerScope+"), projects AS (SELECT p.* FROM fr_eng_project p WHERE p.company_id=(SELECT org FROM cfg)"+projectScope+"), "+(verifiedReceivable ? COMMON_VERIFIED : COMMON_COMPAT);
     }
-    private static final String COMMON="""
+    private static final String COMMON_FACTS="""
         valid_refunds AS (SELECT * FROM fr_fin_refund WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND replaced_by_id IS NULL AND NOT deleted),
         receipts AS (SELECT * FROM fr_fin_receipt WHERE company_id=(SELECT org FROM cfg)),
         """+ContractCashSql.ATTRIBUTION+"""
@@ -297,20 +300,14 @@ public class HomeMetricsService {
             SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=(SELECT org FROM cfg) AND t.kind='TRANSFER'
               AND ((c.kind='RECEIPT' AND t.receipt_id=c.source_id::bigint) OR (c.kind='PAYMENT' AND t.payment_id=c.source_id::bigint)))
         ),
-        debts AS (
-          SELECT s.stage stage_code,s.id::text id,s.id::text stage_id,c.name title,CASE s.stage WHEN 'SIGN_AFTER' THEN '签约后收款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款' WHEN 'tail' THEN '交付尾款' ELSE s.stage END subtitle,s.due_date date,
-          CASE WHEN s.due_date IS NULL THEN 'UNDATED' ELSE 'FINANCE_REGISTERED' END date_source,
-          GREATEST(0,s.amount_cents-COALESCE(collected.collected,0))::bigint amount,
-          'receivable'::text source_type,s.contract_id::text source_id,c.id::text customer_id,
-          (SELECT min(p.id)::text FROM project_contracts p WHERE p.company_id=s.company_id AND p.effective_contract_id=s.contract_id HAVING count(*)=1) project_id
-          FROM sale_terms s LEFT JOIN (
-        """+UnifiedStageAccountPort.STAGE_NET+"""
-          ) collected ON collected.stage_id=s.id AND collected.company_id=s.company_id JOIN customers c ON c.id=s.customer_id AND c.company_id=s.company_id
-          UNION ALL
-          SELECT t.stage stage_code,t.id::text id,t.id::text stage_id,p.name title,
-                 ('工程约定收款 · '||COALESCE(t.stage,'未分类'))::text subtitle,NULL::date date,'UNDATED',
-                 GREATEST(0,t.amount_cents-COALESCE(collected.collected,0))::bigint amount,
-                 'project-receivable'::text source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
+        agreement_projects AS (SELECT company_id,id FROM projects),
+        """;
+    // This is the established, non-verified read. Keep its receipt arithmetic and linkage unchanged
+    // until older clients no longer depend on it; it is never returned as a verified subtotal.
+    private static final String COMPAT_AGREEMENTS = """
+        engineering_agreed_remaining AS (
+          SELECT t.id,t.company_id,t.project_id,t.stage,
+                 GREATEST(0,t.amount_cents-COALESCE(collected.collected,0))::bigint amount
           FROM projects p JOIN fr_eng_collection_term t ON t.company_id=p.company_id AND t.project_id=p.id
           CROSS JOIN LATERAL (
             SELECT COALESCE(sum(CASE WHEN x.receipt_id IS NULL THEN x.amount_cents ELSE
@@ -332,6 +329,36 @@ public class HomeMetricsService {
               JOIN sale_terms s ON s.id=a.stage_id AND s.company_id=a.company_id
               WHERE x.project_id=p.id AND x.company_id=p.company_id AND x.occurred_at<=(SELECT today FROM cfg)
             )
+        )
+        """;
+    private static final String COMMON_BALANCES = """
+        , debts AS (
+          SELECT s.stage stage_code,s.id::text id,s.id::text stage_id,NULL::text agreement_term_id,c.name title,CASE s.stage WHEN 'SIGN_AFTER' THEN '签约后收款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款' WHEN 'tail' THEN '交付尾款' ELSE s.stage END subtitle,s.due_date date,
+          CASE WHEN s.due_date IS NULL THEN 'UNDATED' ELSE 'FINANCE_REGISTERED' END date_source,
+          GREATEST(0,s.amount_cents-COALESCE(collected.collected,0))::bigint amount,
+          'receivable'::text source_type,s.contract_id::text source_id,c.id::text customer_id,
+          (SELECT min(p.id)::text FROM project_contracts p WHERE p.company_id=s.company_id AND p.effective_contract_id=s.contract_id HAVING count(*)=1) project_id
+          FROM sale_terms s LEFT JOIN (
+        """+UnifiedStageAccountPort.STAGE_NET+"""
+          ) collected ON collected.stage_id=s.id AND collected.company_id=s.company_id JOIN customers c ON c.id=s.customer_id AND c.company_id=s.company_id
+          UNION ALL
+          SELECT t.stage stage_code,t.id::text id,
+                 CASE WHEN (SELECT verified_receivable FROM cfg) THEN NULL ELSE t.id::text END stage_id,
+                 CASE WHEN (SELECT verified_receivable FROM cfg) THEN t.id::text END agreement_term_id,p.name title,
+                 ('工程约定收款 · '||COALESCE(t.stage,'未分类'))::text subtitle,NULL::date date,'UNDATED',
+                 t.amount,
+                 'project-receivable'::text source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id
+          FROM projects p JOIN engineering_agreed_remaining t ON t.company_id=p.company_id AND t.project_id=p.id
+        ), project_debt_dates AS (
+          SELECT d.*,p.name project_name,p.customer_id::text project_customer_id,t.due
+          FROM projects p JOIN debts d ON d.project_id=p.id::text
+          CROSS JOIN LATERAL (SELECT COALESCE(d.date,(
+              SELECT CASE WHEN d.stage_code IN ('SIGN_AFTER','START','first') THEN n.start_date ELSE n.end_date END
+              FROM fr_eng_plan_node n WHERE n.company_id=p.company_id AND n.project_id=p.id AND
+                 (d.stage_code IN ('SIGN_AFTER','START','first') OR
+                 (d.stage_code IN ('CAP_DONE','TOPPING') AND n.milestone='TOPPING') OR
+                 (d.stage_code='BASE_DONE' AND n.status='DONE' AND COALESCE(n.milestone,'') NOT IN ('START','TOPPING')))
+              ORDER BY n.node_index,n.id LIMIT 1)) due) t
         ),
         obligations AS (
           SELECT q.id::text id,COALESCE(q.recipient,'待补收款方') title,COALESCE(q.stage,'待付款') subtitle,q.due_date date,
@@ -345,19 +372,64 @@ public class HomeMetricsService {
           FROM fr_fin_payable q WHERE q.company_id=(SELECT org FROM cfg) AND NOT q.deleted AND q.status<>'已作废'
         )
         """;
-    private String query(PostSnapshot p,Metric m) {
+    private static final String COMMON_VERIFIED = COMMON_FACTS + ContractCashSql.ENGINEERING_AGREEMENTS + COMMON_BALANCES;
+    private static final String COMMON_COMPAT = COMMON_FACTS + COMPAT_AGREEMENTS + COMMON_BALANCES;
+
+    private String query(PostSnapshot p,Metric m,boolean verifiedReceivable) {
         // cash 内部辅助列不向客户端暴露，所有指标共享这九个稳定字段。
-        return cte(p)+", rows AS ("+m.sql()+") ";
+        return cte(p,verifiedReceivable)+", rows AS ("+m.sql()+") ";
     }
-    private Map<String,Object> summary(PostSnapshot p,String key,Metric m,String period) {
-        var sums=jdbc.queryForMap(query(p,m)+"SELECT count(*) total,COALESCE(sum(amount),0) cents,count(*) FILTER(WHERE date<(SELECT today FROM cfg)) overdue_count,COALESCE(sum(amount) FILTER(WHERE date<(SELECT today FROM cfg)),0) overdue_cents,min(date) first_date FROM rows",args(p,period));
-        var out=new LinkedHashMap<String,Object>();out.put("key",key);out.put("label",m.label());out.put("unit",m.unit());out.put("monthly",m.monthly());out.put("note",m.note());out.putAll(sums);out.put("centsExact",sums.get("cents").toString());out.put("overdueCentsExact",sums.get("overdue_cents").toString());return out;
+    private Map<String,Object> summary(PostSnapshot p,String key,Metric m,String period,boolean verifiedReceivable) {
+        // Count unverifiable original terms in precisely this scope. A milestone estimate does not
+        // become a financial due date, and a project with two affected stages has two terms to check.
+        String source = !verifiedReceivable ? null : switch (key) {
+            case "receivable" -> "debts";
+            case "undatedReceipt" -> "debts WHERE date IS NULL";
+            case "projectDue" -> "project_debt_dates WHERE due<=(SELECT today FROM cfg)";
+            default -> null;
+        };
+        String coverage = source == null ? "" : """
+            , (SELECT count(DISTINCT (project_id,stage_code)) FILTER (WHERE amount IS NULL) FROM %s) review_terms
+            , EXISTS(SELECT 1 FROM (SELECT amount FROM %s) covered WHERE amount IS NOT NULL) verified_terms
+            """.formatted(source,source);
+        var sums=new LinkedHashMap<>(jdbc.queryForMap(query(p,m,verifiedReceivable)+"""
+            SELECT count(*) total,COALESCE(sum(amount),0) cents,
+              count(*) FILTER(WHERE date<(SELECT today FROM cfg)) overdue_count,
+              COALESCE(sum(amount) FILTER(WHERE date<(SELECT today FROM cfg)),0) overdue_cents,min(date) first_date
+            """+coverage+" FROM rows",args(p,period)));
+        var out=new LinkedHashMap<String,Object>();
+        out.put("key",key);out.put("label",m.label());out.put("unit",m.unit());out.put("monthly",m.monthly());
+        out.put("note",!verifiedReceivable && key.equals("projectDue")
+                ? "有到期未收施工合同款的项目，每个项目计一次；明细显示待收余额。" : m.note());
+        boolean verified=Boolean.TRUE.equals(sums.remove("verified_terms"));
+        Number pending=(Number)sums.remove("review_terms");
+        if(pending!=null && pending.longValue()>0) {
+            // Old clients require cents or centsExact for a complete balance. Never put a subtotal there.
+            out.put("agreementReviewCount",pending);
+            out.put("hasVerifiedTerms",verified);
+            if(verified)out.put("verifiedCentsExact",sums.get("cents").toString());
+            out.put("total",sums.get("total"));
+            out.put("note",m.note()+" 仅列已核实小计，待核 "+pending+" 期不计金额。同一项目同一工程约定期次只计一次，请财务核对原收据。");
+        } else {
+            out.putAll(sums);
+            out.put("centsExact",sums.get("cents").toString());
+            out.put("overdueCentsExact",sums.get("overdue_cents").toString());
+        }
+        return out;
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> home(PostSnapshot post,String role,String period) {
-        authorize(post,role,period);var out=new LinkedHashMap<String,Object>();
-        for(var e:definitions(role,post).entrySet())out.put(e.getKey(),summary(post,e.getKey(),e.getValue(),period));
-        return Map.of("period",period,"role",role,"asOf",LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(),"metrics",out);
+        return home(post,role,period,false);
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> home(PostSnapshot post,String role,String period,boolean verifiedReceivable) {
+        authorize(post,role,period);var metrics=new LinkedHashMap<String,Object>();
+        for(var e:definitions(role,post).entrySet())metrics.put(e.getKey(),summary(post,e.getKey(),e.getValue(),period,verifiedReceivable));
+        var out=new LinkedHashMap<String,Object>(Map.of("period",period,"role",role,
+                "asOf",LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(),"metrics",metrics));
+        if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
+        return out;
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> financialRecord(PostSnapshot post, String role, String period, String key, String type, long id) {
@@ -370,6 +442,7 @@ public class HomeMetricsService {
             case "receipt" -> "SELECT id,company_id,status,name description,amount_cents original_cents FROM fr_fin_receipt WHERE NOT deleted";
             case "payment" -> "SELECT id,company_id,status,'公司付款' description,amount_cents original_cents FROM fr_fin_payment WHERE NOT deleted";
             case "refund" -> "SELECT id,company_id,status,reason description,amount_cents original_cents FROM fr_fin_refund WHERE NOT deleted";
+            case "expense" -> "SELECT id,company_id,'待挂账' status,name description,amount_cents original_cents FROM fr_eng_expense WHERE status='REGISTERED' AND payable_id IS NULL";
             case "payable","reimbursement" -> "SELECT id,company_id,"+("materialPayableReview".equals(key)?"'待核实' AS status":"status")+",recipient description,total_cents original_cents FROM fr_fin_payable WHERE NOT deleted";
             default -> throw exception(PERF_INPUT_INVALID,"无效原单类型");
         };
@@ -377,7 +450,7 @@ public class HomeMetricsService {
         params.add(type);
         params.add(id);
         // Recheck membership at read time, including company, sales ownership, metric and month.
-        var rows=jdbc.queryForList(query(post,metric)+"SELECT r.id,r.title,r.subtitle,r.date::text,r.amount,"+
+        var rows=jdbc.queryForList(query(post,metric,false)+"SELECT r.id,r.title,r.subtitle,r.date::text,r.amount,"+
             "r.customer_id,r.project_id,f.status,f.description,f.original_cents FROM rows r JOIN ("+projection+
             ") f ON f.id::text="+("receivable".equals(type)?"r.id":"r.source_id")+" AND f.company_id=(SELECT org FROM cfg) WHERE r.source_type=? AND f.id=?",params.toArray());
         if(rows.size()!=1) throw exception(PERF_INPUT_INVALID,"该原单不在当前指标或岗位范围内");
@@ -385,17 +458,24 @@ public class HomeMetricsService {
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> detail(PostSnapshot post,String role,String period,String key,int page) {
+        return detail(post,role,period,key,page,false);
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> detail(PostSnapshot post,String role,String period,String key,int page,boolean verifiedReceivable) {
         authorize(post,role,period);var metric=definitions(role,post).get(key);
         if(metric==null||page<1||page>100000) throw exception(PERF_INPUT_INVALID,"指标或页码无效");
-        var out=summary(post,key,metric,period);out.put("period",period);out.put("page",page);out.put("pageSize",30);
+        var out=summary(post,key,metric,period,verifiedReceivable);
+        out.put("period",period);out.put("page",page);out.put("pageSize",30);
+        if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
         var args=new ArrayList<>(Arrays.asList(args(post,period)));args.add((page-1)*30);
         String routing = switch(key) {
-            case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source";
+            case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source"+(verifiedReceivable?",agreement_term_id":"");
             case "payable","soonPayable","undatedPayable","materialPayableReview","reimbursements" -> ",date_source";
             case "nextNodes","overdueNodes" -> ",milestone";
             default -> "";
         };
-        out.put("rows",jdbc.queryForList(query(post,metric)+"SELECT id,title,subtitle,date::text,amount,amount::text amount_cents,source_type,source_id,customer_id,project_id"+routing+" FROM rows ORDER BY date DESC NULLS LAST,source_type,id LIMIT 30 OFFSET ?",args.toArray()));
+        out.put("rows",jdbc.queryForList(query(post,metric,verifiedReceivable)+"SELECT id,title,subtitle,date::text,amount,amount::text amount_cents,source_type,source_id,customer_id,project_id"+routing+" FROM rows ORDER BY date DESC NULLS LAST,source_type,id LIMIT 30 OFFSET ?",args.toArray()));
         return out;
     }
 }
