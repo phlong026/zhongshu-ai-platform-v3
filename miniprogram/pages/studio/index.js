@@ -63,7 +63,7 @@ Page({
 data: {
 ...MaterialLibrary.data,
 resultLoading:false,resultSaving:false,resultError:'',resultUrlNote:'',resultVideoHeight:1148,
-view: 'remix', pageTitle: '', original: '', script: '', title: studio.title, rewriteMode: 0, ipIndex: 0, rewriting: false, optimizing:false, optimizationRetry:false, operationError: '',
+view: 'remix', pageTitle: '', original: '', script: '', title: studio.title, rewriteMode: 0, ipIndex: 0, rewriting: false, rewritePending:false, rewriteKnown:false, rewriteIssue:'', optimizing:false, optimizationRetry:false, operationError: '',
 ipOptions: ['不指定人物'], personaOptions: [{id:'',name:'不指定人物'}], selectedPersonaId: '', requirement: '',digitalSubmitting:false,digitalRetry:false,
 taskFilter: 0, recordFilter: 0, taskTabs: ['全部', '生成中', '已完成', '异常'], recordTabs: ['全部', '进行中', '已发布', '异常'],
 taskCount:0,tasks: [], records: [], works: [],  publicationPlatforms:studio.publicationPlatforms||[], sheet: '', sheetTitle: '', editingText: '', selectedAccount: 0,publicationAccount:'',publishSubmitting:false,linkSubmitting:false,linkRecordId:'',linkSaved:false,leadOpen:false,leadName:'',leadPhone:'',leadNeed:'',publishedUrlInput:'',receiptError:'',receiptSaved:false,receiptSaving:false,receiptLoading:false,tasksError:'',tasksLoading:false,worksLoading:false,worksError:'',recordsLoading:false,recordsError:'',
@@ -132,8 +132,8 @@ onHide() {
 this.__worksHidden=true;this.__workConfirm=null;this.__workRead=null;
 if(this.__listFlights){this.__listFlights={};this.setData({tasksLoading:false,worksLoading:false,recordsLoading:false});}
 if(this.data.view==='digital')this.cancelDigitalResources();
-this.stopOptimization();if(this.data.view==='library')this.materialHide(); keyboard.stop(this);if(this.__voiceAudio)this.__voiceAudio.stop();this.persistEditor(); },
-onUnload() { this.stopOptimization();if (this.__digitalPoll && this.__digitalPoll.cancel) this.__digitalPoll.cancel(); if(this.data.view==='library')this.materialUnload(); keyboard.stop(this);if(this.__voiceAudio)this.__voiceAudio.destroy();if(this.data.digitalSubmitting)wx.hideLoading(); this.__closed=true; this.persistEditor(); }, // 终止任务轮询（防 UI 长时间占锁）
+this.stopRewrite();this.stopOptimization();if(this.data.view==='library')this.materialHide(); keyboard.stop(this);if(this.__voiceAudio)this.__voiceAudio.stop();this.persistEditor(); },
+onUnload() { this.stopRewrite();this.stopOptimization();if (this.__digitalPoll && this.__digitalPoll.cancel) this.__digitalPoll.cancel(); if(this.data.view==='library')this.materialUnload(); keyboard.stop(this);if(this.__voiceAudio)this.__voiceAudio.destroy();if(this.data.digitalSubmitting)wx.hideLoading(); this.__closed=true; this.persistEditor(); }, // 终止任务轮询（防 UI 长时间占锁）
 persistEditor() {
 if(!studio.allowed()||this.actorScope!==studio.scope())return;
 if(this.data.view==='receipt'&&!this.data.receiptSaved&&['publishing','verify'].includes(this.data.detail&&this.data.detail.status)){const state=studio.read();state.publicationLinkDrafts=state.publicationLinkDrafts||{};state.publicationLinkDrafts[this.data.recordId]=this.data.publishedUrlInput;studio.write(state);}
@@ -154,6 +154,7 @@ if (['remix', 'digital'].includes(this.data.view)) { // 编辑器文案（草稿
 const state = studio.read();
 this.setData({ title: state.title, original: state.original, script: state.script, scriptShort: state.script.split('\n').slice(0, 2).join('\n'), scriptLength: state.script.length, estimatedSeconds: Math.ceil(state.script.replace(/\s/g, '').length / 4), extraction: state.extraction || null, rewriteVersion: (state.rewriteHistory[state.rewriteHistory.length - 1] || {}).version || 0, optimizationRetry:!!state.optimizationAttempt });
 }
+if (this.data.view === 'remix'&&!this.data.rewriting)this.restoreRewritePending();
 if (this.data.view === 'library') return this.materialInit();
 if (this.data.view === 'tasks') return this.syncApiTasks();
 if (this.data.view === 'works') return this.syncApiWorks();
@@ -393,56 +394,106 @@ this.setData({ script: state.script, scriptShort: state.script.split('\n').slice
 regenerate() {
 if(this.data.rewriting||this.data.optimizing)return;
 if(studio.read().optimizationAttempt)return wx.showToast({title:'请先确认上次优化结果',icon:'none'});
-const onlineOriginal=String(this.data.original||'').trim();
-if(!http.token())return wx.showToast({title:'请先登录后再生成二创',icon:'none'}); // 无 token：提示登录，不回落本地改写
-if(!onlineOriginal)return wx.showToast({title:'请先粘贴链接或填写口播原文',icon:'none'});
-this.setData({rewriting:true,operationError:''});
-return this.regenerateOnline(onlineOriginal); // 在线：口播改写走后端（人设库匹配）
+if(!http.token())return wx.showToast({title:'请先登录后再生成二创',icon:'none'});
+return this.regenerateOnline(String(this.data.original||'').trim());
 },
-/** 在线二创改写：scripts.optimize {sourceText,requirement?,personaId?}；人设按名称匹配组织人设库，未匹配不传（后端按补充要求兜底） */
-regenerateOnline(original) {
-const persona=this.data.rewriteMode===1?String(this.data.customIp||'').trim():String(this.data.ipOptions[this.data.ipIndex]||'');
-const requirement=String(this.data.requirement||'').trim();
-const scope=this.actorScope;
-const revision=studio.read().copyRevision;
-const guard=http.requestGuard('remix-generate');
-const alive=()=>!this.__closed&&guard()&&this.actorScope===scope&&scope===studio.scope();
-const finish=()=>{if(alive()){this.setData({rewriting:false});this.scrollToCopy();}};
-const apply=text=>{
-if(!alive())return;
-const state=studio.read();
-const version=((state.rewriteHistory[state.rewriteHistory.length-1]||{}).version||0)+1;
-const applied=state.copyRevision===revision&&this.data.original.trim()===original&&this.data.sheet!=='editor';
-if(applied){state.original=original;state.script=text;delete state.editorBuffer;
-state.rewriteSettings={rewriteMode:this.data.rewriteMode,customIp:this.data.customIp||'',ipIndex:this.data.ipIndex,selectedPersonaId:this.data.selectedPersonaId||'',requirement};}
-state.rewriteHistory=state.rewriteHistory.concat({version,online:true,mode:'api-optimize',persona,requirement,original,script:text,applied,at:Date.now()});
-studio.write(state);
-const key=studio.scopedKey(require('../../utils/storage-keys').creationDraft),draft=wx.getStorageSync(key);
-if(applied&&draft&&draft.text===original)wx.setStorageSync(key,Object.assign({},draft,{rewrittenText:text,updatedAt:Date.now()}));
-if(applied)this.setData({script:text,scriptShort:text.split('\n').slice(0,2).join('\n'),scriptLength:text.length,estimatedSeconds:Math.ceil(text.replace(/\s/g,'').length/4),rewriteVersion:version});
-wx.showToast({title:applied?'二创已生成':'稿件已修改，生成结果已保留，可到任务中心查看',icon:'none'});
-finish();
-};
-return this.fetchPersonaId(persona).then(personaId=>{
-if(!alive())throw {cancelled:true};
-const payload={sourceText:original};
-const custom=this.data.rewriteMode===1?persona:'';
-if(requirement||custom)payload.requirement=[requirement,custom?'人物设定：'+custom:''].filter(Boolean).join('\n');
-if(personaId)payload.personaId=personaId;
-return this.resolveText(contentApi.scripts.optimize(payload));
-}).then(apply).catch(error=>{
-if(!alive()||(error&&error.cancelled))return;
-const message=P.degradeMessage(error);
-this.setData({operationError:message});
-wx.showToast({title:message,icon:'none'});
-finish();
-});
+rewriteStore() {
+const store=require('../../utils/content-attempt').open(wx,http,()=>require('../../api/auth').currentApiPost(),'rewrite');
+if(this.__rewriteOwner&&this.__rewriteOwner!==store.identity)throw Error('工作身份已变化，请重新进入创作页面');
+this.__rewriteOwner=store.identity;
+return store;
 },
-/** 组织人设库按名称匹配（personas.page）；列表为空/未命中/接口失败均返回空串 */
-fetchPersonaId(label) {
-if(this.data.rewriteMode===1||!this.data.selectedPersonaId)return Promise.resolve('');
+showRewritePending(pending) {
+this.setData({rewritePending:!!pending,rewriteKnown:!!pending?.taskId,rewriteIssue:''});
+},
+restoreRewritePending() {
+try{this.showRewritePending(this.rewriteStore().read());}catch(error){this.setData({rewriteIssue:error.message});}
+},
+stopRewrite() {
+this.__rewriteGuard=null;
+if(this.__rewritePoll?.cancel)this.__rewritePoll.cancel();
+this.__rewritePoll=null;
+if(this.data.rewriting)this.setData({rewriting:false});
+},
+rewriteSelection() {
+const {rewriteMode,ipIndex,selectedPersonaId,customIp,requirement}=this.data;
+return {rewriteMode,ipIndex,selectedPersonaId:String(selectedPersonaId||''),customIp:String(customIp||'').trim(),requirement:String(requirement||'').trim()};
+},
+/** Initial generation and explicit recovery share one durable paid request. Edited work is never replaced by an old result. */
+async regenerateOnline(original) {
+if(this.__closed||this.__worksHidden||this.data.view!=='remix'||this.data.rewriting||this.data.optimizing
+    ||this.actorScope!==studio.scope()||this.actorSessionGeneration!==http.sessionGeneration())return;
+const recovery=require('../../utils/content-attempt'),scope=this.actorScope;
+const guard=this.__rewriteGuard=http.requestGuard('remix-generate');
+let store,attempt,fresh=false,creating=false;
+const sameActor=()=>this.actorSessionGeneration===http.sessionGeneration()&&scope===studio.scope()&&(!store||store.current());
+const alive=()=>!this.__closed&&!this.__worksHidden&&this.__rewriteGuard===guard&&guard()&&sameActor();
+this.setData({rewriting:true,operationError:'',rewriteIssue:''});
+try {
+  store=this.rewriteStore();attempt=store.read();
+  if(!attempt){
+    if(!original)return wx.showToast({title:'请先粘贴链接或填写口播原文',icon:'none'});
+    const settings=this.rewriteSelection(),revision=studio.read().copyRevision;
+    const persona=settings.rewriteMode===1?settings.customIp:String(this.data.ipOptions[settings.ipIndex]||'');
+    const personaId=await this.fetchPersonaId(persona,settings);
+    if(!alive())return;
+    const payload={sourceText:original};
+    if(settings.requirement||settings.rewriteMode===1&&persona)payload.requirement=[settings.requirement,settings.rewriteMode===1&&persona?'人物设定：'+persona:''].filter(Boolean).join('\n');
+    if(personaId)payload.personaId=personaId;
+    attempt=store.start(payload,{settings,persona,revision});fresh=true;
+  }else if(!attempt.taskId){
+    if(!await recovery.confirm(wx,attempt.payload.sourceText)||!alive())return;
+    attempt=store.match(attempt);if(!attempt)return;
+  }
+  const context=attempt.context;
+  if(!context?.settings||!Number.isSafeInteger(context.revision))throw Error('原二创记录无法确认，请到任务中心核对');
+  this.showRewritePending(store.read());
+  creating=!attempt.taskId;
+  const response=attempt.taskId?{taskId:attempt.taskId}:await contentApi.scripts.optimize(attempt.payload,attempt.key);
+  creating=false;if(!sameActor())return;
+  if(response?.taskId&&!attempt.taskId){attempt=store.remember(attempt,response.taskId);if(!attempt)return;}
+  if(!alive())return;
+  const text=await this.resolveText(Promise.resolve(attempt.taskId?{taskId:attempt.taskId}:response),{isCurrent:alive,onPoll:poll=>{this.__rewritePoll=poll;}});
+  if(!alive()||!store.match(attempt))return;
+
+  const state=studio.read(),source=attempt.payload.sourceText;
+  const version=((state.rewriteHistory[state.rewriteHistory.length-1]||{}).version||0)+1;
+  const applied=state.copyRevision===context.revision&&state.original.trim()===source&&this.data.original.trim()===source
+    &&this.data.sheet!=='editor'&&JSON.stringify(this.rewriteSelection())===JSON.stringify(context.settings);
+  if(!state.rewriteHistory.some(row=>row.attemptKey===attempt.key)){
+    if(applied){state.script=text;delete state.editorBuffer;state.rewriteSettings=context.settings;}
+    state.rewriteHistory=state.rewriteHistory.concat({version,online:true,mode:'api-optimize',persona:context.persona,
+      requirement:context.settings.requirement,original:source,script:text,applied,at:Date.now(),attemptKey:attempt.key});
+    const key=studio.scopedKey(require('../../utils/storage-keys').creationDraft),draft=wx.getStorageSync(key);
+    if(applied&&draft&&draft.text===source)wx.setStorageSync(key,Object.assign({},draft,{rewrittenText:text,updatedAt:Date.now()}));
+    studio.write(state);
+  }
+  store.forget(attempt);this.showRewritePending(store.read());
+  this.refreshData();
+  wx.showToast({title:applied?'二创已生成':'生成结果已保留，可到任务中心查看',icon:'none'});
+  if(applied)this.scrollToCopy();
+}catch(error){
+  if(!alive()||error?.cancelled)return;
+  let message=P.degradeMessage(error);
+  if(store){
+    try {
+      if(attempt&&(error.taskFailed&&!!attempt.taskId||fresh&&creating&&recovery.rejected(error)))store.forget(attempt);
+      const pending=store.read();
+      if(pending)message=pending.taskId?'原任务暂无法核对，请到任务中心查看，勿重复提交':message+'。请按原内容核对，勿重新提交。';
+      this.showRewritePending(pending);
+    }catch(storageError){message=storageError.message;}
+  }
+  this.setData({operationError:message});wx.showToast({title:message,icon:'none'});
+}finally{
+  if(alive()){this.__rewriteGuard=null;this.__rewritePoll=null;this.setData({rewriting:false});}
+}
+},
+/** Resolve the frozen selection before the initial POST; recovery never rematches a different persona. */
+fetchPersonaId(label,settings=this.rewriteSelection()) {
+const selected=String(settings.selectedPersonaId||'');
+if(settings.rewriteMode===1||!selected)return Promise.resolve('');
 return contentApi.personas.page().then(rows=>{
-const hit=P.rowsOf(rows).find(item=>item&&String(item.id)===String(this.data.selectedPersonaId)&&item.enabled!==false);
+const hit=P.rowsOf(rows).find(item=>item&&String(item.id)===selected&&item.enabled!==false);
 if(!hit)throw Error('所选人物已停用或不存在，请重新选择');
 return String(hit.id);
 });
@@ -469,7 +520,7 @@ return text;
 },
 scrollToCopy(){if(!wx.createSelectorQuery)return;const scroll=()=>{try{const q=wx.createSelectorQuery();if(!q.selectViewport)return;q.select('.rewritten-card').boundingClientRect();q.selectViewport().scrollOffset();q.exec(rows=>{if(rows&&rows[0]&&rows[1])wx.pageScrollTo({scrollTop:Math.max(0,rows[0].top+rows[1].scrollTop-((getApp().globalData.windowInfo||wx.getSystemInfoSync()).statusBarHeight+56)),duration:250});});}catch(_){/* Scrolling must never block a successfully generated script. */}};if(wx.nextTick)wx.nextTick(scroll);else scroll();},
 openOptimization(){
-if(this.data.optimizing||this.data.rewriting)return;
+if(this.data.optimizing||this.data.rewriting||this.data.rewritePending||this.data.rewriteIssue)return;
 const attempt=studio.read().optimizationAttempt;
 if(!attempt&&!this.data.script.trim())return wx.showToast({title:'请先生成二创文案',icon:'none'});
 this.setData({sheet:'optimize',sheetTitle:'AI优化',optimizationRetry:!!attempt,optimizeRequirement:attempt?.payload?.requirement||'口语自然'});
@@ -493,7 +544,7 @@ if(JSON.stringify(studio.read().optimizationAttempt)!==JSON.stringify(attempt))t
 },
 /** One paid operation keeps its payload/key until confirmed. A later edit only receives history, never an automatic overwrite. */
 async optimizeOnline(current) {
-if(this.data.optimizing||this.data.rewriting||this.__closed||this.actorScope!==studio.scope()||this.actorSessionGeneration!==http.sessionGeneration())return;
+if(this.data.optimizing||this.data.rewriting||this.data.rewritePending||this.data.rewriteIssue||this.__closed||this.actorScope!==studio.scope()||this.actorSessionGeneration!==http.sessionGeneration())return;
 const scope=this.actorScope,guard=this.__optimizationGuard=http.requestGuard('remix-optimize');
 const alive=()=>!this.__closed&&this.__optimizationGuard===guard&&guard()&&scope===studio.scope();
 let attempt,creating=false;

@@ -10,16 +10,18 @@ const input = value => ({ detail: { value } });
 
 // Use the real scoped draft store and API adapter: storage reads are copies, as on WeChat.
 function fixture({ submit = async () => ({ taskId: '9007199254740993', status: 'QUEUED' }), poll, personas = [], clones = [] } = {}) {
-  let generation = 1, postId = 'one', failStorage = false;
+  let generation = 1, failStorage = false, confirmation = true;
+  const actor={tenantId:'1',orgId:'org-1',userId:'user-1',postId:'one',roleCode:'sales'},modals=[];
   const storage = new Map(), requests = [], polls = [], toasts = [], seq = {};
   const wx = {
     getStorageSync: key => storage.has(key) ? plain(storage.get(key)) : '',
     setStorageSync(key, value) { if (failStorage) throw Error('存储空间不足'); storage.set(key, plain(value)); },
     showToast: value => toasts.push(value.title), redirectTo() {}, nextTick: fn => fn(),
+    showModal(value) { modals.push(value.title);value.success({confirm:confirmation}); },
     showLoading() {}, hideLoading() {}, removeStorageSync: key => storage.delete(key)
   };
   const http = {
-    token: () => 'token', sessionGeneration: () => generation, tenantId: () => 1,
+    token: () => 'token', sessionGeneration: () => generation, tenantId: () => actor.tenantId,currentUserId:()=>actor.userId,currentPostId:()=>actor.postId,
     requestGuard(domain) { const g = generation, n = seq[domain] = (seq[domain] || 0) + 1; return () => generation === g && seq[domain] === n; },
     post(url, body, headers) { requests.push(plain({ url, body, headers })); return submit(body, headers['Idempotency-Key']); }
   };
@@ -33,7 +35,7 @@ function fixture({ submit = async () => ({ taskId: '9007199254740993', status: '
       if (name === './storage-keys') return { studio: 'studio', account: 'account', management: 'management' };
       if (name === './clone') return plain;
       if (name === '../api/http') return http;
-      if (name === '../api/auth') return { currentApiPost: () => ({ postId, roleCode: 'sales' }) };
+      if (name === '../api/auth') return { currentApiPost: () => ({ ...actor }) };
       throw Error(name);
     }
   });
@@ -50,9 +52,10 @@ function fixture({ submit = async () => ({ taskId: '9007199254740993', status: '
       Page: item => { value = item; }, wx,
       require(name) {
         if (name === '../../utils/studio') return studio;
+        if (name === '../../utils/content-attempt') return require('../miniprogram/utils/content-attempt');
         if (name === '../../utils/platform-content') return utility;
         if (name === '../../api/http') return http;
-        if (name === '../../api/auth') return { currentApiPost: () => ({ postId, roleCode: 'sales' }) };
+        if (name === '../../api/auth') return { currentApiPost: () => ({ ...actor }) };
         if (name === '../../api/franchise/crm') return { leads: { capture: async () => ({ result: 'CREATED', customerId: 'customer-1' }) } };
         if (name === '../../utils/storage-keys') return { creationDraft: 'creation-draft' };
         if (name === '../../utils/creation-keyboard') return { open() {}, close() {}, stop() {} };
@@ -66,9 +69,10 @@ function fixture({ submit = async () => ({ taskId: '9007199254740993', status: '
     value.onLoad(options);
     return value;
   }
-  return { page, studio, wx, storage, requests, polls, toasts,
+  return { page, studio, wx, storage, requests, polls, toasts, modals, confirm: value => {confirmation=value;},
+    identity: fields => {Object.assign(actor,fields);generation++;},
     failStorage: value => { failStorage = value; },
-    changeSession: () => { generation++; }, changePost: () => { postId = 'two'; generation++; }
+    changeSession: () => { generation++; }, changePost: () => { actor.postId = 'two'; generation++; }
   };
 }
 
@@ -307,4 +311,92 @@ test('generated results drop an explicit first-line title without guessing from 
   assert.equal(await p.resolveText(Promise.resolve({taskId:'copy-123'})), '今天聊建房。\n这是第二句。');
   assert.equal(await p.resolveText(Promise.resolve({text:'这是一句很长但没有标记的开场白。\n正文不变。'})), '这是一句很长但没有标记的开场白。\n正文不变。');
   await assert.rejects(p.resolveText(Promise.resolve({text:'标题：只有标题'})), /未返回文案/);
+});
+
+for (const accepted of [false,true]) test('rewrite loss '+(accepted?'after acceptance':'before acceptance')+' restores the original brief/key only after consent',async()=>{
+  const ledger=new Map();
+  const f=fixture({ submit:async(body,key)=>{
+    if(f.requests.length===1){if(accepted)ledger.set(key,{taskId:'301'});throw{code:503,message:'丢回包'};}
+    if(!ledger.has(key))ledger.set(key,{taskId:'301'});return ledger.get(key);
+  }});
+  const page=f.page();await flush();
+  page.inputRequirement(input('原补充要求'));
+  await page.regenerate();page.onUnload();
+  const next=f.page();await flush();
+  assert.equal(next.data.rewritePending,true);assert.equal(f.requests.length,1);
+  next.inputOriginal(input('另一篇原文'));next.inputRewrittenScript(input('人工新稿'));
+  next.inputRequirement(input('新补充要求'));
+  f.confirm(false);await next.regenerate();assert.equal(f.requests.length,1);
+  f.confirm(true);await next.regenerate();
+  assert.equal(f.requests.length,2);assert.deepEqual(f.requests[1],f.requests[0]);
+  assert.equal(ledger.size,1);assert.deepEqual(f.polls,['301']);
+  assert.equal(f.studio.read().script,'人工新稿');
+  assert.equal(f.studio.read().rewriteHistory.at(-1).applied,false);
+  assert.equal(next.data.rewritePending,false);
+});
+
+test('rewrite polling failure retains known task ID; reopen and read without another POST',async()=>{
+  let polls=0;
+  const f=fixture({poll:async id=>{if(++polls===1)throw{code:504,message:'读取超时'};return{id,status:'SUCCEEDED',result:{text:'原二创稿'}};}});
+  const first=f.page();await flush();await first.regenerate();first.onUnload();
+  const next=f.page();await flush();assert.equal(next.data.rewritePending,true);
+  f.confirm(false);await next.regenerate();
+  assert.equal(f.requests.length,1);assert.deepEqual(f.polls,['9007199254740993','9007199254740993']);
+  assert.equal(f.studio.read().script,'原二创稿');assert.equal(next.data.rewritePending,false);
+  assert.equal(f.modals.length,0,'known tasks only do read-only recovery');
+});
+
+test('expired/inaccessible rewrite receipt is not made into another paid attempt',async()=>{
+  const f=fixture({poll:async()=>{throw{code:1114000004,message:'任务不存在'};}});
+  const first=f.page();await flush();await first.regenerate();first.onUnload();
+  const next=f.page();await flush();await next.regenerate();await next.regenerate();
+  assert.equal(f.requests.length,1);assert.equal(next.data.rewritePending,true);
+  assert.match(next.data.operationError,/任务中心/);
+});
+
+test('different tenant, organization, account and role cannot restore another rewrite attempt',async()=>{
+  const f=fixture({submit:async()=>{throw{code:503,message:'丢回包'};}});
+  const first=f.page();await flush();await first.regenerate();first.onUnload();
+  for(const changes of [{tenantId:'2'},{orgId:'other'},{userId:'other'},{postId:'other'}]){
+    f.identity(changes);
+    const page=f.page();await flush();assert.equal(page.data.rewritePending,false);assert.equal(f.requests.length,1);
+    f.identity({tenantId:'1',orgId:'org-1',userId:'user-1',postId:'one'});
+  }
+  const page=f.page();await flush();assert.equal(page.data.rewritePending,true);
+});
+
+test('storage failure prevents rewrite POST and a game of double-tap cannot create a second intent',async()=>{
+  const pending=deferred();let hold=false;const f=fixture({submit:()=>hold?pending.promise:Promise.resolve({taskId:'100'})});
+  const page=f.page();await flush();
+  f.failStorage(true);await page.regenerate();assert.equal(f.requests.length,0);
+  f.failStorage(false);hold=true;const initial=page.regenerate();for(let i=0;i<10;i++)page.regenerate();
+  await flush();assert.equal(f.requests.length,1);
+  pending.resolve({taskId:'101'});await initial;
+  assert.equal(f.requests.length,1);
+});
+
+
+test('an unavailable old receipt keeps the last good draft while explicit generation failure allows a deliberate new intent',async()=>{
+  let options={};
+  const f=fixture({poll:async id=>({id,status:'FAILED',saveRetryable:options.saveRetryable,failedReason:'明确生成失败'})});
+  const p=f.page();await flush();await p.regenerate();
+  assert.equal(p.data.rewritePending,false);
+  assert.equal(f.studio.read().script,'已有二创稿');
+  options={saveRetryable:true};await p.regenerate();
+  assert.equal(f.requests.length,2);assert.notEqual(f.requests[0].headers['Idempotency-Key'],f.requests[1].headers['Idempotency-Key']);
+  assert.equal(p.data.rewritePending,true);
+  await p.regenerate();
+  assert.equal(f.requests.length,2);
+});
+
+test('closing or changing work scope during user confirmation never replays an unknown rewrite',async()=>{
+  for(const leave of ['close','switch']){
+    const f=fixture({submit:async()=>{throw{code:503,message:'未确认'};}});
+    const page=f.page();await flush();await page.regenerate();
+    let modal;f.wx.showModal=value=>{modal=value;};
+    const run=page.regenerate();await flush();assert.equal(modal.title,'按原内容重试');
+    if(leave==='close')page.onUnload();else f.identity({tenantId:'2'});
+    modal.success({confirm:true});await run;
+    assert.equal(f.requests.length,1);
+  }
 });

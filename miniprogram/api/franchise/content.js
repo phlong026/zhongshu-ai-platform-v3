@@ -19,7 +19,7 @@ const scripts = {
   /** 文案提取（ASR；同素材 sha256 命中缓存零外呼）{assetId?,sourceUrl?,durationSec?,sha256?} → {taskId,status} */
   extract: (data, key) => http.post('/franchise/content/scripts/extract', data, idem(key, 'asr')),
   /** 口播文案改写（DeepSeek 同款；未配置 Key 时 rules 兜底 engine='rules'） */
-  optimize: (data, key) => http.post('/franchise/content/scripts/optimize', data, idem(key, 'copy')),
+  optimize: (data, key) => http.post('/franchise/content/scripts/optimize', data, idem(key, 'copy'), { includeHttpStatus:true }),
   /** 文案历史（?taskId= 过滤）；详情含 engine/model/prompt 快照 */
   page: (taskId) => http.get('/franchise/content/scripts', taskId ? { taskId } : undefined),
   get: (id) => http.get('/franchise/content/scripts/' + id)
@@ -27,7 +27,7 @@ const scripts = {
 
 const tasks = {
   /** 创建生成任务返回统一任务 DTO {id,kind,status,...}；兼容旧 taskId 回包，Long ID 保持字符串。 */
-  create: (data, key) => http.post('/franchise/content/tasks', data, idem(key, 'task'))
+  create: (data, key) => http.post('/franchise/content/tasks', data, idem(key, 'task'), { includeHttpStatus:true })
     .then(task => task && ({ ...task, id: String(task.id || task.taskId || '') })),
   /** 任务列表（?status= 过滤七态） */
   page: (status) => http.get('/franchise/content/tasks', status ? { status } : undefined),
