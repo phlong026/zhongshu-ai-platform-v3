@@ -242,6 +242,71 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry("incompleteCount",0L).containsEntry("profitCents","0");
     }
 
+    @Test void bossProfitReviewSourcesMatchTheCountAndClearAfterTheOriginalIsCompleted() throws Exception {
+        String period=java.time.YearMonth.now(BusinessDateGuard.BUSINESS_ZONE).toString();
+        long bill=payments.registerPayable(finance,"profit-missing-date",
+                new FinPaymentService.PayableCommand(finance.orgId(),null,"管理费",2400,"车队","月结"));
+        assertThatThrownBy(()->cash.profitReview(finance,period,1,5))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+        var boss=fixture.post(finance.orgId(),"boss",null);
+        directory(boss);actor(boss);
+        var http=MockMvcBuilders.standaloneSetup(new FinCashOverviewController(cash,currentPost)).build();
+        http.perform(get("/franchise/finance/workbench/profit-review").param("period",period))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1))
+            .andExpect(jsonPath("$.data.list[0].id").value(Long.toString(bill)))
+            .andExpect(jsonPath("$.data.list[0].sourceType").value("PAYABLE"))
+            .andExpect(jsonPath("$.data.list[0].reason").value("BUSINESS_DATE"));
+        assertThat(cash.profitReview(boss,period,2,1)).containsEntry("total",1L).containsEntry("list",List.of());
+        jdbc.update("UPDATE fr_fin_payable SET business_date=? WHERE id=?",LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),bill);
+        assertThat((List<Map<String,Object>>)cash.profitReview(boss,period,1,5).get("list")).singleElement()
+            .satisfies(row->assertThat(row).containsEntry("reason","ATTRIBUTION"));
+        jdbc.update("UPDATE fr_fin_payable SET category='其他费用' WHERE id=?",bill);
+        assertThat(cash.profitReview(boss,period,1,5)).containsEntry("total",0L).containsEntry("list",List.of());
+        assertThat((Map<String,Object>)cash.overview(boss,period).get("managementProfit"))
+                .containsEntry("incompleteCount",0L).containsEntry("profitCents","-2400");
+    }
+
+    @Test void profitReviewUsesOnlyActiveOwnersInTheCurrentStoreAcrossPages() {
+        String period=java.time.YearMonth.now(BusinessDateGuard.BUSINESS_ZONE).toString();
+        for (int i=0;i<2;i++) payments.registerPayable(finance,"f11-review-"+i,
+            new FinPaymentService.PayableCommand(finance.orgId(),null,"管理费",2400+i,"车队","月结"));
+        var boss=fixture.post(finance.orgId(),"boss",null);
+        var other=fixture.post(fixture.store().orgId(),"boss",null);
+        var coOwner=fixture.post(finance.orgId(),"boss",null);
+        directory(boss);directory(other);directory(coOwner);
+        actor(boss);
+        var first=cash.profitReview(boss,period,1,1);
+        var second=cash.profitReview(boss,period,2,1);
+        assertThat(first).containsEntry("total",2L);
+        assertThat(second).containsEntry("total",2L);
+        assertThat(first.get("list")).isNotEqualTo(second.get("list"));
+        actor(other);
+        assertThat(cash.profitReview(other,period,1,5)).containsEntry("total",0L).containsEntry("list",List.of());
+        actor(coOwner);
+        assertThat(cash.profitReview(coOwner,period,1,1)).isEqualTo(first);
+        jdbc.update("UPDATE system_users SET status=1 WHERE id=?",coOwner.userId());
+        assertThatThrownBy(()->cash.profitReview(coOwner,period,1,5)).hasMessageContaining("当前岗位");
+    }
+
+    @Test void missingProjectProfitRetainsExactSnapshotIdVersionAndProject() {
+        var date=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
+        String period=java.time.YearMonth.from(date).toString();
+        long id=IdWorker.getId();
+        jdbc.update("""
+            INSERT INTO fr_fin_project_accounting(id,company_id,project_id,version,source_hash,snapshot,note,
+                    confirmed_by,confirmed_post_id,confirmed_at)
+            VALUES(?,?,?,1,repeat('a',64),'{}'::jsonb,'历史核算',?,?,?::date::timestamp AT TIME ZONE 'Asia/Shanghai')
+            """,id,finance.orgId(),project,finance.userId(),finance.postId(),date);
+        var boss=fixture.post(finance.orgId(),"owner",null);
+        directory(boss);actor(boss);
+        assertThat((Map<String,Object>)cash.overview(boss,period).get("managementProfit"))
+                .containsEntry("incompleteCount",1L).containsEntry("profitCents",null);
+        assertThat((List<Map<String,Object>>)cash.profitReview(boss,period,1,5).get("list")).singleElement()
+            .satisfies(row->assertThat(row).containsEntry("sourceType","PROJECT_SNAPSHOT")
+                .containsEntry("id",Long.toString(id)).containsEntry("projectId",Long.toString(project))
+                .containsEntry("version","1").containsEntry("reason","CONTRIBUTION"));
+    }
+
     @Test void managementProfitBooksOnlyThisMonthsCorrectionAcrossShanghaiMidnight() {
         var start=java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai")).atDay(1);
         for (int version=1; version<=2; version++) {
@@ -757,6 +822,10 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         actor(boss);
         assertThat((Map<String,Object>)cash.overview(boss,month).get("managementProfit"))
             .containsEntry("incompleteCount",1L).containsEntry("companyExpenseCents",null).containsEntry("profitCents",null);
+        assertThat((List<Map<String,Object>>)cash.profitReview(boss,month,1,5).get("list")).singleElement()
+            .satisfies(row->assertThat(row).containsEntry("sourceType","PAYROLL_MATCH")
+                .containsEntry("id",null).containsEntry("projectId",Long.toString(project))
+                .doesNotContainKeys("amountCents","employee","snapshot"));
     }
 
     @Test void unlinkedHistoricalWageWithConfirmedCommissionNeedsReviewNotAnAmountBasedDeduction() {
