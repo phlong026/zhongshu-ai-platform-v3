@@ -171,6 +171,31 @@ test('测量、报价按文件头识别 CAD、Word 和 Excel，拒绝伪装的�
 });
 
 const PART = 4 * 1024 * 1024;
+test('旧服务的图片、PDF 在 30 MiB 内按完整文件上传，兼容直传和代理票据', async () => {
+  const proxy = '/admin-api/franchise/assets/73/content?token=' + 'e'.repeat(64);
+  for (const [name, size, signature, uploadUrl] of [
+    ['报价.PDF', PART+1, '%PDF-', 'https://upload.test/doc'],
+    ['现场.jpeg', 30*1024*1024, 'ffd8ff', proxy],
+    ['', PART+1, '89504e47', proxy]
+  ]) {
+    const data = new ArrayBuffer(size);
+    new Uint8Array(data).set(Buffer.from(signature, signature === '%PDF-' ? 'ascii' : 'hex'));
+    const received = [];
+    const h = uploadHarness({
+      fs: {
+        getFileInfo({success}) { success({size, digest:'a'.repeat(64)}); },
+        readFile({success}) { success({data}); }
+      },
+      post: async url => url.endsWith('upload-tickets') ? {assetId:'73', uploadUrl} : {uploadStatus:'ACCEPTED'},
+      put: args => received.push([args.uploadUrl, args.bytes.byteLength])
+    });
+    await h.api.run({file:{name, size, path:'/tmp/selected'}},h.alive);
+    assert.deepEqual(received, [[uploadUrl, size]]);
+    assert.equal(h.posts[0].body.sizeBytes, size);
+    assert.equal(h.posts[1].url, '/franchise/assets/73/complete');
+  }
+});
+
 function largeDocument(size, options={}) {
   const reads = [], sent = [], closes = [], digest = 'a'.repeat(64), url = '/admin-api/franchise/assets/73/content?token=' + 'e'.repeat(64);
   const h = uploadHarness({
@@ -179,7 +204,7 @@ function largeDocument(size, options={}) {
       open(args) { assert.equal(args.flag,'r'); args.success({fd:'7'}); },
       read({fd,arrayBuffer,position,length,success}) {
         assert.equal(fd,'7'); assert.ok(length<=PART); assert.equal(arrayBuffer.byteLength,length);
-        if (!position) new Uint8Array(arrayBuffer).set(Buffer.from('AC1032'));
+        if (!position) new Uint8Array(arrayBuffer).set(Buffer.from(options.signature || 'AC1032'));
         reads.push(position);
         success({arrayBuffer, bytesRead: options.short ? length-1 : length});
       },
@@ -199,6 +224,14 @@ function largeDocument(size, options={}) {
   });
   return {...h, reads, closes, sent, pending:{file:{path:'/tmp/图纸.dwg',size}}, digest};
 }
+
+test('超过 30 MiB 的 PDF 仍按 4 MiB 分块上传', async () => {
+  const h = largeDocument(30*1024*1024+1, {signature:'%PDF-'});
+  h.pending.file.path = '/tmp/报价.pdf';
+  await h.api.run(h.pending,h.alive);
+  assert.deepEqual(h.sent,Array.from({length:8},(_,i)=>i*PART));
+  assert.equal(h.posts[0].body.mimeType,'application/pdf');
+});
 
 test('300 MB 边界走原生摘要和 75 次顺序读写，不在 JS 中保留大文件，回执丢失核对原资产', async () => {
   const size = 300 * 1024 * 1024;

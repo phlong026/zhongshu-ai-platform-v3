@@ -3,6 +3,7 @@ const finance = require('../../api/finance');
 const upload = require('../../utils/b-asset-upload');
 const { MIME_BY_EXT, EXTENSIONS } = require('../../utils/business-document');
 const MAX_BYTES = 300 * 1024 * 1024;
+const LEGACY_MAX_BYTES = 30 * 1024 * 1024;
 const PART = 4 * 1024 * 1024;
 const TIMEOUT = {timeout:120000};
 
@@ -12,10 +13,14 @@ function rejectFile(pending, message) {
   throw Error(message);
 }
 
+function extension(file) {
+  const name = String(file.name || file.path || file.tempFilePath).toLowerCase();
+  return EXTENSIONS.find(key => name.endsWith('.' + key));
+}
+
 // Office 共用容器签名，具体文档类型由服务端检查内部结构后认定。
 function identify(pending, bytes) {
-  const name = String(pending.file.name || pending.file.path || pending.file.tempFilePath).toLowerCase();
-  const ext = EXTENSIONS.find(key => name.endsWith('.' + key));
+  const ext = extension(pending.file);
   const head = String.fromCharCode(...new Uint8Array(bytes, 0, Math.min(4096, bytes.byteLength)));
   const actual = finance.sniffMime(bytes);
   if (actual && (!ext || MIME_BY_EXT[ext] === actual)) return actual;
@@ -95,15 +100,26 @@ async function transfer(pending, alive, check) {
     }
     const actual = pending.info?.size ?? size;
     if (actual > MAX_BYTES || actual === 0) rejectFile(pending, '文件须大于 0 字节且不超过 300 MB');
-    if (actual > PART) return sendParts(pending, fs, filePath, pending.info || {}, check);
-    const encoded = await finance.readFileBase64(filePath);
+    // 旧代理会把首块当成整个文件。保留原图片和 PDF 的整包上传，包括无后缀的临时照片。
+    const ext = extension(pending.file);
+    const wholeLimit = !ext || ['pdf','jpg','jpeg','png'].includes(ext) ? LEGACY_MAX_BYTES : PART;
+    if (actual > wholeLimit) return sendParts(pending, fs, filePath, pending.info || {}, check);
+    const bytes = actual > PART && fs?.readFile
+      ? (await fileCall(fs, 'readFile', {filePath})).data
+      : wx.base64ToArrayBuffer(await finance.readFileBase64(filePath));
     check();
-    const bytes = wx.base64ToArrayBuffer(encoded);
-    if (!bytes.byteLength || bytes.byteLength > MAX_BYTES) rejectFile(pending, '文件须大于 0 字节且不超过 300 MB');
+    if (!bytes?.byteLength) rejectFile(pending, '文件须大于 0 字节且不超过 300 MB');
+    if (bytes.byteLength > wholeLimit || (pending.info && pending.info.size !== bytes.byteLength)) {
+      rejectFile(pending, '文件大小已变化，请重新选择');
+    }
     pending.mimeType = identify(pending, bytes);
     pending.bytes = bytes;
   }
-  if (!pending.ticket) pending.ticket = await getTicket(pending, pending.bytes.byteLength, finance.sha256Hex(pending.bytes), check);
+  if (!pending.ticket) {
+    const digest = pending.info?.digest;
+    const sha256 = /^[0-9a-f]{64}$/i.test(digest) ? digest : finance.sha256Hex(pending.bytes);
+    pending.ticket = await getTicket(pending, pending.bytes.byteLength, sha256, check);
+  }
   pending.putAttempted = true;
   try {
     await upload.putTicketBytes({ http, uploadUrl: pending.ticket.uploadUrl, bytes: pending.bytes, mimeType: pending.mimeType, alive, label: '节点资料' });
