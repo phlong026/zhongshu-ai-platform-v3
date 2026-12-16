@@ -9,13 +9,13 @@ const base = '/franchise/finance/workbench';
 const Accounting = require('../accounting/model');
 const AllocationCandidates = require('./allocation-candidates');
 module.exports = function (page, api) {
-  page.loadWorkbench = async function () {
+  page.loadWorkbench = async function (round) {
     if(['book','linkbook'].includes(this.data.wbForm?.type)&&this.data.wbForm.sourceLoading&&this.__bookSourceEpoch!==this.__financeReadEpoch)this.searchBookSources();
     this.__messageWorkbenchReady=false;this.__homeStageWorkbenchFailed=false;
     const alive = this.financeReadGuard?this.financeReadGuard('fin-workbench'):http.requestGuard('fin-workbench');
     this.setData({ workbenchError: this.__homePayableRouteError ? this.data.workbenchError : '', bookEmployeeFactsLoading:true });
     try {
-      const [books, reimbursements, staff, declarations, stages, receipts,commission] = await Promise.all([http.get(base + '/books'), http.get(base + '/reimbursements'), http.get(base + '/staff'),http.get('/franchise/sales/collection-declarations'),http.get('/franchise/sales/financial-stages'),api.receipts(),http.get('/franchise/performance/commission/rows').catch(()=>null)]);
+      const [books, reimbursements, staff, declarations, stages, receipts,commission] = await Promise.all([round?.books?.()||http.get(base + '/books'), http.get(base + '/reimbursements'), http.get(base + '/staff'),http.get('/franchise/sales/collection-declarations'),http.get('/franchise/sales/financial-stages'),round?.receipts?.()||api.receipts(),http.get('/franchise/performance/commission/rows').catch(()=>null)]);
       if (!alive() || this.__disposed) return;
       const rows = reimbursements.map(r => ({ ...r, pay_date:financeDay(r.pay_date), id: r.payable_id, remaining: Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0),
         absoluteAmount:yuan(Math.abs(Number(r.eligible_cents)-Number(r.reimbursed_cents)+Number(r.recovered_cents||0))),amount: yuan(Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0)), paidText: yuan(r.reimbursed_cents) }));
@@ -107,9 +107,9 @@ module.exports = function (page, api) {
       if(this.financeReadError)this.financeReadError(error,patch);else this.setData(patch);
     }
   };
-  page.loadFinanceProjects = async function () {
+  page.loadFinanceProjects = async function (round) {
     const alive=this.financeReadGuard?this.financeReadGuard('finance-projects'):http.requestGuard('finance-projects');this.setData({financeProjectLoading:true,financeProjectError:''});
-    try{const books=await http.get(base+'/books');if(!alive()||this.__disposed)return;
+    try{const books=await (round?.books?.()||http.get(base+'/books'));if(!alive()||this.__disposed)return;
       this.__financeProjectBooks=books;
       this.filterFinanceBooks({financeProjectLoading:false,financeProjectReady:true});
     }catch(e){if(alive()&&!this.__disposed){const patch={financeProjectLoading:false,financeProjectError:e.message||'账本加载失败'};if(this.financeReadError)this.financeReadError(e,patch);else this.setData(patch);}}
@@ -119,7 +119,7 @@ module.exports = function (page, api) {
     this.setData({...patch,financeProjects:rows,financeProjectTotal:rows.length,financeListedCount:rows.filter(row=>row.scope!=='company').length});
   };
   page.changeBookListTab=function(e){this.filterFinanceBooks({bookListTab:e.currentTarget.dataset.tab});};
-  page.loadBookLedger = async function (request) {
+  page.loadBookLedger = async function (request,round) {
     const quiet = request === true;
     if (request?.type === 'tap' && this.data.bookLoading) return;
     if(quiet&&(this.__bookBackgroundRead||!this.canRefreshVisibleBook()))return;
@@ -129,7 +129,7 @@ module.exports = function (page, api) {
     if(quiet)this.__bookBackgroundRead=true;
     try{
       const month = scope==='company' ? (this.data.bookMonth || date().slice(0,7)) : '';
-      const [result,books]=await Promise.all([http.get(base+'/ledger',month?{scope,month}:{scope}),quiet?this.data.workbenchBooks||[]:http.get(base+'/books')]);
+      const [result,books]=await Promise.all([http.get(base+'/ledger',month?{scope,month}:{scope}),quiet?this.data.workbenchBooks||[]:round?.books?.()||http.get(base+'/books')]);
       if(!alive()||this.__disposed||scope!==this.options.bookScope||quiet&&!this.canRefreshVisibleBook())return;
       const s=result.summary,entryRows=this.data.journeyEnabled ? require('./ledger-ui').ledgerRows(result.entries) : BookView.bookRows(result.entries),book=result.book||books.find(b=>b.scope===scope);
       const projectId = String(scope).startsWith('project:') ? Accounting.id(String(scope).slice(8)) : Accounting.id(book?.project_id);

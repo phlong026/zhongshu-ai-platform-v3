@@ -1306,3 +1306,22 @@ test('待挂账费用与应付余额互斥：挂账前、挂账后、部分付�
   assert.match(template,/data-key="unpostedExpense" bindtap="metric" disabled="\{\{!board\.unposted\.known\}\}"/);
   assert.match(template,/不含在应付余额内/);
 });
+
+test('runtime-16: 老板账本项目贡献不等待建档资格，建档仍按独立结果开放', async()=>{
+  const h=await setup();
+  let held;
+  h.intercept((url,req)=>{
+    if(url.endsWith('/projects/contract-filing')){held=req;return true;}
+    return false;
+  });
+  const refresh=h.page.refreshHomeModules(true);
+  h.page.setData({homeFinanceTab:'ledger'});
+  const cash=h.page.reloadFinance();
+  await flush();
+  assert.ok(held);
+  assert.equal(h.page.data.canCreate,false);
+  assert.equal(h.page.data.contributions.length,3);
+  held.success({statusCode:200,data:{code:0,data:true}});
+  await Promise.all([refresh,cash]);await flush();
+  assert.equal(h.page.data.canCreate,true);
+});
