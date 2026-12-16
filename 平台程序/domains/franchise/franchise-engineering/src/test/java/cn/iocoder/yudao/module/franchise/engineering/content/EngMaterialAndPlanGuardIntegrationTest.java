@@ -850,6 +850,48 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void constructionPlanTokenTracksTheNodesInBothReadModels() {
+        var original = as(engineer, () -> projectService.detail(engineer, projectId)).get("constructionPlanToken");
+        assertThat(original).isNotNull().isEqualTo(as(engineer, () -> planService.planView(engineer, projectId)).get("constructionPlanToken"));
+        var saved = as(engineer, () -> planService.savePlan(engineer, projectId, constructionPlanInputs(), idem()));
+        assertThat(saved.get("constructionPlanToken")).isNotNull().isNotEqualTo(original)
+                .isEqualTo(as(engineer, () -> projectService.detail(engineer, projectId)).get("constructionPlanToken"));
+    }
+
+    @Test
+    void stalePlanAndPreparationCannotUndoAnotherSaveOrRescheduleButOriginalRetryStillWorks() {
+        var inputs = constructionPlanInputs();
+        String first = (String) as(engineer, () -> projectService.detail(engineer, projectId)).get("constructionPlanToken");
+        String key = idem();
+        var saved = as(engineer, () -> planService.savePlan(engineer, projectId, inputs, key, first));
+        String second = (String) saved.get("constructionPlanToken");
+        var shift = new EngPlanService.RescheduleCommand(1, inputs.get(1).startDate().plusDays(2), "顺延两天");
+        var current = as(engineer, () -> planService.reschedule(engineer, projectId, shift, idem()));
+        assertThat(current.get("constructionPlanToken")).isNotEqualTo(second);
+        var state = constructionPlanState(projectId);
+        assertThat(as(engineer, () -> planService.savePlan(engineer, projectId, inputs, key, first))).isEqualTo(current);
+        assertError(() -> as(engineer, () -> planService.savePlan(engineer, projectId, inputs, key, second)), IDEMPOTENCY_KEY_REUSED);
+        for (var stale : List.of(first, second, "")) {
+            assertThatThrownBy(() -> as(engineer, () -> planService.savePlan(engineer, projectId, inputs, idem(), stale)))
+                    .isInstanceOf(ServiceException.class).hasMessageContaining("施工计划已更新");
+        }
+        long asset = insertAsset("ENG_DRAWING", true, store.orgId());
+        var base = startCmd(asset);
+        var prepare = new EngPlanService.PrepareCommand(base.total(), base.signAfter(), base.baseDone(), base.capDone(),
+                asset, base.note(), null, inputs);
+        assertThatThrownBy(() -> as(engineer, () -> planService.prepare(engineer, projectId, prepare, idem(), second)))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("施工计划已更新");
+        assertThat(constructionPlanState(projectId)).isEqualTo(state);
+        assertThat(as(engineer, () -> projectService.detail(engineer, projectId)).get("preparedAt")).isNull();
+        String now = (String) current.get("constructionPlanToken");
+        String prepareKey = idem();
+        var prepared = as(engineer, () -> planService.prepare(engineer, projectId, prepare, prepareKey, now));
+        assertThat(prepared.get("preparedAt")).isNotNull();
+        assertThat(as(engineer, () -> planService.prepare(engineer, projectId, prepare, prepareKey, now))
+                .get("constructionPlanToken")).isEqualTo(prepared.get("constructionPlanToken"));
+    }
+
+    @Test
     void constructionPlanKeyRejectsAnotherProjectOperationOrInputWithoutWriting() {
         var inputs = constructionPlanInputs();
         String key = idem();

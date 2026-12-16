@@ -44,7 +44,13 @@ public class EngPlanController {
                 decimal(body.get("total")), decimal(body.get("signAfter")), decimal(body.get("baseDone")),
                 decimal(body.get("capDone")), longOrNull(body.get("contractAssetId")),
                 str(body.get("note")), str(body.get("workers")), nodeInputs(body.get("nodes")),
-                body.get("paymentPlanVersion")==null?null:integer(body.get("paymentPlanVersion"))), requireIdem(idem)));
+                body.get("paymentPlanVersion")==null?null:integer(body.get("paymentPlanVersion"))), requireIdem(idem),
+                expectedPlanToken(body)));
+    }
+
+    private static String expectedPlanToken(Map<String, Object> body) {
+        // 只有完全不发送此字段的旧版请求沿用原契约；显式空值不能绕过冲突检查。
+        return body.containsKey("expectedPlanToken") ? java.util.Objects.toString(body.get("expectedPlanToken"), "") : null;
     }
 
     @GetMapping("/{id}/payment-plan")
@@ -68,7 +74,7 @@ public class EngPlanController {
     @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
     public CommonResult<Map<String, Object>> savePlan(@PathVariable long id, @RequestBody Map<String, Object> body,
                                                       @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
-        return success(plans.savePlan(post(), id, nodeInputs(body.get("nodes")), requireIdem(idem)));
+        return success(plans.savePlan(post(), id, nodeInputs(body.get("nodes")), requireIdem(idem), expectedPlanToken(body)));
     }
 
     @PostMapping("/{id}/plan/reschedule")
