@@ -8,8 +8,13 @@ const nav = require('./platform-nav');
 const PT = require('./platform-todos');
 
 function init(page) {
-  page.__ptLoadGen = 0;
-  page.setData({ platformTodos: PT.initialState() });
+  invalidate(page, true);
+}
+
+/** Prevent a response started before hide, mutation or role switch from reaching this page. */
+function invalidate(page, reset = false) {
+  page.__ptLoadGen = (page.__ptLoadGen || 0) + 1;
+  if (reset) page.setData({ platformTodos: PT.initialState() });
 }
 
 /** onShow 或手动重载入口；manual=true 强制新请求（绕过自动合并） */
@@ -51,12 +56,6 @@ function refresh(page, manual, list = todos.list) {
   });
 }
 
-/** 仅废弃当前页的旧请求。离页原位保留；丢失身份时清场，不能像首次 init 一样重用代次。 */
-function invalidate(page, clear = false) {
-  page.__ptLoadGen = (page.__ptLoadGen || 0) + 1;
-  if (clear) page.setData({ platformTodos: PT.initialState() });
-}
-
 function retry(page) {
   refresh(page, true);
 }
@@ -75,4 +74,4 @@ function current(page) {
   return { loadGen: page.__ptLoadGen || 0, sessionGen: http.sessionGeneration(), postKey: post ? PT.postKeyOf(post) : '' };
 }
 
-module.exports = { init, refresh, invalidate, retry, open };
+module.exports = { init, invalidate, refresh, retry, open };

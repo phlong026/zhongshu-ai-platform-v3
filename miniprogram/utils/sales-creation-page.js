@@ -5,6 +5,21 @@ const http=require('../api/http');
 const linkDraft=require('./creation-link-draft');
 const keyboard=require('./creation-keyboard');
 const textResize = require('./creation-text-resize');
+// 用户离开本次提取，只结束前端等待。后台已受理的任务和幂等记录保留。
+function leaveExtraction(page) {
+  page.__linkRevision=(page.__linkRevision||0)+1;
+  page.__parsePoll?.cancel?.();
+  page.__parsePoll=null;
+  if(page.data.extracting)page.setData({extracting:false,extractStage:'',parseProgress:0});
+}
+// 切回同一链接后用户主动重试，若上一笔提交仍未返回，复用原请求而不是再发一次。
+function submitOnce(page, key, submit) {
+  const pending=page.__linkSubmissions||(page.__linkSubmissions=new Map());
+  if(pending.has(key))return pending.get(key);
+  const flight=Promise.resolve(submit()).finally(()=>pending.delete(key));
+  pending.set(key,flight);
+  return flight;
+}
 module.exports=()=>({
 ...textResize.handlers,
 data: {
@@ -27,21 +42,32 @@ if (options.section === 'digital') wx.redirectTo({ url: '/pages/studio/index?vie
 this.applyEntryIntent(options);
 },
 applyEntryIntent(options={}) { if (options.editor === '1') this.openEditor(); },
-onShow() {if(!studio.guard())return;if(this.actorScope!==studio.scope()||this.actorSessionGeneration!==http.sessionGeneration()){if(this.__parsePoll&&this.__parsePoll.cancel)this.__parsePoll.cancel();this.__extractAttempt=null;this.actorScope=studio.scope();this.actorSessionGeneration=http.sessionGeneration();this.setData({link:linkDraft.read(this.actorScope,this.actorSessionGeneration),sheet:"",editorText:"",extracting:false,extractError:''});}
+onShow() {if(!studio.guard())return;this.__closed=false;if(this.actorScope!==studio.scope()||this.actorSessionGeneration!==http.sessionGeneration()){leaveExtraction(this);this.__extractAttempt=null;this.actorScope=studio.scope();this.actorSessionGeneration=http.sessionGeneration();this.setData({link:linkDraft.read(this.actorScope,this.actorSessionGeneration),sheet:"",editorText:"",extracting:false,extractError:''});}
 const draft = wx.getStorageSync(studio.scopedKey(require('./storage-keys').creationDraft)) || null;
 const recent = studio.recentItems(studio.read()).slice(0, 2).map(item=>({...item,updatedText:item.updatedAt?studio.formatTime(item.updatedAt):''}));
 this.setData({ draft, recent });
 if(this.data.sheet==='editor')keyboard.open(this);
 },
-onHide() { keyboard.stop(this); },
-onUnload() { keyboard.stop(this);this.__closed=true; if (this.__parsePoll && this.__parsePoll.cancel) this.__parsePoll.cancel(); },
-inputLink(e) { this.setData({ link: linkDraft.write(this.actorScope,this.actorSessionGeneration,e.detail.value), extractError: '' }); },
+onHide() { keyboard.stop(this);this.__closed=true;leaveExtraction(this); },
+onUnload() {
+  keyboard.stop(this);this.__closed=true;
+  if(this.__parsePoll&&this.__parsePoll.cancel)this.__parsePoll.cancel();
+  this.__linkRevision=(this.__linkRevision||0)+1;
+},
+inputLink(e) {
+  // 同岗原生页热切可保留本地输入，但不可用旧身份修改其他店员的链接。
+  if((this.__closed&&!this.__nativeVisible)||this.actorSessionGeneration!==http.sessionGeneration()||this.actorScope!==studio.scope())return;
+  const link=linkDraft.write(this.actorScope,this.actorSessionGeneration,e.detail.value);
+  if(link!==this.data.link)leaveExtraction(this);
+  this.setData({link,extractError:''});
+},
 chooseMode(e){const mode=e.currentTarget.dataset.mode;if(mode==='digital')wx.navigateTo({url:'/pages/studio/index?view=digital'});else if(mode==='ai')this.startVideo();},
 paste() {
-const scope=this.actorScope,generation=this.actorSessionGeneration;
+const scope=this.actorScope,generation=this.actorSessionGeneration,revision=this.__linkRevision;
+const current=()=>!this.__closed&&revision===this.__linkRevision&&scope===studio.scope()&&generation===http.sessionGeneration();
 wx.getClipboardData({
-success: ({ data }) => {if(!this.__closed&&scope===studio.scope()&&generation===http.sessionGeneration())this.inputLink({detail:{value:data}});},
-fail: () => wx.showToast({ title: '未能读取剪贴板，请手动粘贴', icon: 'none' })
+success: ({ data }) => {if(current())this.inputLink({detail:{value:data}});},
+fail: () => {if(current())wx.showToast({ title: '未能读取剪贴板，请手动粘贴', icon: 'none' });}
 });
 },
 extract() {
@@ -53,17 +79,20 @@ return this.extractOnline(); // 在线：后端链接解析（任务化轮询）
 },
 /** 先解析媒体再转写口播；解析结果的 text 是发布简介，不能作为视频完整文案。重试复用同一请求键。 */
 async extractOnline() {
-const url=P.shareLinkUrl(this.data.link),scope=this.actorScope;
-if(!url)return;
-if(scope!==studio.scope()||this.actorSessionGeneration!==http.sessionGeneration())return;
+const link=this.data.link,url=P.shareLinkUrl(link),scope=this.actorScope;
+const revision=this.__linkRevision,generation=this.actorSessionGeneration;
+const sameActor=()=>scope===studio.scope()&&generation===http.sessionGeneration();
+if(!url||this.__closed||this.__nativeVisible===false||!sameActor())return;
 const requestAlive=http.requestGuard('creation-extract');
-const alive=()=>!this.__closed&&requestAlive()&&scope===studio.scope();
+const alive=()=>!this.__closed&&this.__nativeVisible!==false&&revision===this.__linkRevision&&
+  this.data.link===link&&requestAlive()&&sameActor();
 let attempt;
 this.setData({extracting:true,extractStage:'解析链接中',parseProgress:0,extractError:''});
 const wait=async (res,phase)=>{
+// 迟到的受理号也仅归属于原账号、原尝试；不得据此自行续跑。
+if(res?.taskId&&sameActor()&&!attempt.taskIds[phase])linkDraft.remember(scope,generation,attempt,phase,res.taskId);
 if(!alive())throw {cancelled:true};
 if(!res||!res.taskId)throw Error('解析任务创建失败，请稍后重试');
-linkDraft.remember(scope,this.actorSessionGeneration,attempt,phase,res.taskId);
 const poll=this.__parsePoll=P.pollTask(String(res.taskId),{onTick:task=>{if(alive())this.setData({parseProgress:P.progressOf(task.status)});}});
 const task=await poll;
 if(this.__parsePoll===poll)this.__parsePoll=null;
@@ -87,20 +116,25 @@ if(attempt.taskIds.asr){
  if(!alive())throw {cancelled:true};
  if(P.saveFailure(original)){
   this.setData({extractStage:'正在恢复文案保存'});
-  await P.api.tasks.retrySave(attempt.taskIds.asr);
+  await submitOnce(this,generation+':'+attempt.asrKey+':retry-save',()=>P.api.tasks.retrySave(attempt.taskIds.asr));
  }
  submitted={taskId:attempt.taskIds.asr};
 }else{
- const parsed=await wait(await P.api.links.parse(url,attempt.parseKey),'parse');
+ const receipt=attempt.taskIds.parse?{taskId:attempt.taskIds.parse}:
+   await submitOnce(this,generation+':'+attempt.parseKey,()=>P.api.links.parse(url,attempt.parseKey));
+ const parsed=await wait(receipt,'parse');
+ if(!alive())return;
  media=parsed.result||{};
  const sourceUrl=[media.audioUrl,media.videoUrl].map(value=>String(value||'').trim()).find(value=>/^https?:\/\//i.test(value));
  if(!sourceUrl)throw Error('未解析到可转写的音视频，请重新复制链接或手动填写文案');
  this.setData({extractStage:'提取文案中',parseProgress:0});
  const payload={sourceUrl};
  if(Number(media.durationMs)>0)payload.durationSec=Number(media.durationMs)/1000;
- submitted=await P.api.scripts.extract(payload,attempt.asrKey);
+ if(!alive())return;
+ submitted=await submitOnce(this,generation+':'+attempt.asrKey,()=>P.api.scripts.extract(payload,attempt.asrKey));
 }
 const task=await wait(submitted,'asr');
+if(!alive())return;
 const text=String((task.result&&(task.result.text||task.result.script))||'').trim();
 if(!text)throw Error('未提取到口播文案，可手动填写');
 const state=studio.read();
@@ -108,8 +142,9 @@ state.title=text.split('\n')[0].slice(0,28);
 state.original=text;state.script='';state.rewriteHistory=[];state.copyOptimizations=[];
 state.extraction={online:true,taskId:String(task.id||''),sourceTitle:String(media.title||url),sourceUrl:url,extractedAt:Date.now()};
 delete state.editorBuffer;
+if(!alive())return;
 studio.write(state);
-wx.navigateTo({url:'/pages/studio/index?view=remix'});
+if(alive())wx.navigateTo({url:'/pages/studio/index?view=remix'});
 }catch(error){
 if(!alive()||(error&&error.cancelled))return;
 const message=P.degradeMessage(error);
@@ -118,6 +153,7 @@ wx.showToast({title:message,icon:'none'});
 }finally{if(alive())this.setData({extracting:false});}
 },
 openEditor() {
+leaveExtraction(this);
 const draft = this.data.draft;
 const stored = wx.getStorageSync(studio.scopedKey(require('./storage-keys').creationDraft)) || draft;
 this.getTabBar?.()?.setData({hidden:true});

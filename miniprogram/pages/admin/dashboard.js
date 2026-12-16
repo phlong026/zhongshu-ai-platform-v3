@@ -29,7 +29,7 @@ function amount(value, signed = false) {
 function metrics(result, period) {
   const raw = result?.metrics || {};
   const metric = key => {
-    const item = Home.metric(key, raw[key], 'owner');
+    const item = Home.metric(key, raw[key], 'owner', result?.oldReceivableView);
     const label = key === 'delivered' && period !== Home.currentPeriod() ? '当月交付' : labels[key] || item.label;
     return {...item, label, unit:!item.known ? '' : ['budgets','handover'].includes(key) ? '单' : key === 'materials' ? '项' : item.unit};
   };
@@ -42,26 +42,32 @@ function metrics(result, period) {
     counts:[{...business[0],label:'签约',value:business[0].known ? String(raw.signed.total) : '—',unit:business[0].known ? '单' : ''},
       metric('commissions'), {...engineering[1],label:'工程交付'}],
     overdue, overdueCount:overdue.known ? Number(due.overdue_count) : 0,
-    balances:[metric('receivable'),metric('payable')], soon:metric('soonPayable'),
+    balances:[metric('receivable'),metric('payable')], unposted:metric('unpostedExpense'), soon:metric('soonPayable'),
     extra:['projectDue','projectDueReview','undatedReceipt','undatedPayable','materialPayableReview'].map(metric)
-      .filter(item => item.known && Number(raw[item.key].total) > 0),
+      .filter(item => item.known && (item.reviewCount || item.oldReceivableView || Number(raw[item.key].total) > 0)),
     asOf:result?.asOf ? result.asOf.slice(5).replace('-', '月') + '日' : '今天'
   };
 }
+const count = n => (typeof n === 'string' ? /^\d+$/.test(n) : Number.isSafeInteger(n)) &&
+  Number.isSafeInteger(Number(n)) && Number(n) >= 0 ? Number(n) : null;
 function financeSummary(data) {
   const month = data?.month, profit = data?.managementProfit;
   const contribution = amount(profit?.confirmedContributionCents), expense = amount(profit?.companyExpenseCents);
-  const value = profit && Number(profit.incompleteCount) === 0 && contribution.known && expense.known
-    ? amount(profit.profitCents) : amount(null);
-  const large = [{key:'net',label:'公司净现金流',...amount(month?.netCashCents,true)}];
-  let explanation = '';
+  const incomplete = count(profit?.incompleteCount);
+  const reviewCount = incomplete > 0 ? incomplete : null;
+  const canReview = reviewCount !== null && profit.reviewAvailable === true;
+  const value = incomplete === 0 && contribution.known && expense.known ? amount(profit.profitCents) : amount(null);
+  if (reviewCount) value.value = '待核 ' + reviewCount + ' 项';
+  const large = [{key:'profit',label:'公司经营利润',...value},
+    {key:'net',label:'公司净现金流',...amount(month?.netCashCents,true)}];
+  let explanation = reviewCount ? '待核 ' + reviewCount + ' 项，请财务核对原单。' : '核算依据不完整，暂不展示金额，不代表利润为零。';
   if (value.known) {
-    large.unshift({key:'profit',label:'公司经营利润',...value});
-    explanation = '结项确认 ' + profit.projectCount + ' 个项目\n贡献利润 ' + contribution.exact
+    const projects = count(profit.projectCount);
+    explanation = (projects === null ? '' : '结项确认 ' + projects + ' 个项目\n') + '贡献利润 ' + contribution.exact
       + '\n减去公司费用 ' + expense.exact + '\n经营利润 ' + value.exact;
   }
   return {
-    large, explanation,
+    large, explanation, reviewCount, canReview,
     counts:[{key:'received',label:'净收款',...amount(month?.netReceiptsCents)},
       {key:'paid',label:'净付款',...amount(month?.netPaymentsCents)}]
   };

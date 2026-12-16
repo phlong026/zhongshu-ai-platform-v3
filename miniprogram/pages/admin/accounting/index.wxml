@@ -19,7 +19,7 @@
       <view class="accounting-card">
         <view class="accounting-title">合同与收支</view>
         <view class="accounting-metrics">
-          <view wx:for="{{row.metrics}}" wx:key="key" wx:if="{{item.key!=='projectCommissionCents'}}"><text>{{item.key==='payableOutstandingCents'?'应付余额':item.key==='receivableCents'?'合同待收':item.key==='contractNetReceiptsCents'?'合同与工程净回款':item.label}}</text><text>{{item.value==='—'?'—':'¥'+item.value}}</text></view>
+          <block wx:for="{{row.metrics}}" wx:key="key"><view wx:if="{{item.key!=='projectCommissionCents'}}"><text>{{item.key==='payableOutstandingCents'?'应付余额':item.key==='receivableCents'?'合同待收':item.key==='contractNetReceiptsCents'?'合同与工程净回款':item.label}}</text><text>{{item.value==='—'?'—':'¥'+item.value}}</text></view></block>
         </view>
       </view>
     </block>
@@ -31,7 +31,7 @@
       <view class="accounting-cash"><text>项目贡献利润</text><text>¥ {{row.contributionProfitText}}</text></view>
       <view class="accounting-cash"><text>累计项目净现金</text><text>¥ {{row.cashText}}</text></view>
       <text class="accounting-muted">当前累计项目净收款减公司净付款。</text>
-      <view class="accounting-metrics"><view wx:for="{{row.metrics}}" wx:key="key"><text>{{item.label}}</text><text>¥ {{item.value}}</text></view></view>
+      <view class="accounting-metrics"><view wx:for="{{row.metrics}}" wx:key="key"><text>{{item.label}}</text><text>{{item.value==='—'?'—':'¥ '+item.value}}</text></view></view>
     </view>
     <view class="accounting-note"><text>{{row.notice}}</text><text class="accounting-muted">{{row.basis}}</text></view>
     </block>

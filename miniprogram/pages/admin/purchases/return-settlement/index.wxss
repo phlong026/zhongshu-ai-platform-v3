@@ -1,0 +1,3 @@
+.body{padding:24rpx 28rpx 60rpx;background:#faf8f4;min-height:100vh}.card{padding:24rpx;background:white;border-radius:20rpx;margin:16rpx 0}.line{display:flex;align-items:center;justify-content:space-between;gap:16rpx}.title{font-weight:650;font-size:34rpx}.muted{display:block;color:#68605a;font-size:26rpx;margin:14rpx 0}.alert{display:block;color:#a13a26;margin:12rpx 0}.history{padding:14rpx 0;border-top:1rpx solid #ede7df}button{margin:14rpx 0;font-size:28rpx}.primary,.selected{background:#795731;color:white}textarea{width:auto;background:#faf8f4;padding:14rpx;border-radius:12rpx;margin:18rpx 0}
+
+.supplement-field,input{background:#faf8f4;margin:14rpx 0;padding:18rpx 16rpx;border-radius:12rpx;font-size:28rpx}

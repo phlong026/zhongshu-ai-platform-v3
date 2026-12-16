@@ -28,7 +28,7 @@ const followPlaceholder = { following: '—', due: '—', appointments: '—', s
 const emptyBoss = () => ({ ...growthCard(), ...followPlaceholder, staleNames: '', commissionCount: '—' });
 const emptyHome = { salesName: '', isSalesHome: false, isBossBiz: false, bossBiz: null,
   recentCustomer: null, recentCreation: null, customerPending: false, customerUnavailable: false, workPending: false,
-  platformStatus: '', platformError: '' };
+  platformStatus: '', homeProblems: {} };
 
 function dueRows(response, day) {
   if (!Array.isArray(response?.list)) throw Error('客户预览暂不可用');
@@ -69,9 +69,12 @@ definition.loadPlatformHome = function () {
 
   const day = CRM.today(), identity = apiScope(), generation = http.sessionGeneration();
   const scope = JSON.stringify([identity, day]);
-  if (this.__homeRequest?.scope === scope) return this.__homeRequest.promise;
-  const flight = { scope };
-  this.__homeRequest = flight;
+  const previous = this.__homeFlight;
+  if (previous?.scope === scope) {
+    if (!previous.done) return previous.promise;
+    if (previous.running.size) return Promise.all([...previous.running.values()]);
+  }
+  const flight = this.__homeFlight = { scope, running: new Map(), done: false };
   if (this.__homeScope !== scope) {
     this.__homeScope = scope;
     this.setData({ ...emptyHome, platformTodos: null, isSalesHome, isBossBiz, platformStatus: 'loading',
@@ -82,7 +85,7 @@ definition.loadPlatformHome = function () {
   this.__resumeHome = false;
 
   const active = () => {
-    if (this.__homeRequest !== flight) return false;
+    if (this.__homeFlight !== flight) return false;
     if (generation !== http.sessionGeneration() || !currentPost() || identity !== apiScope()) {
       this.guestHome();
       return false;
@@ -91,7 +94,6 @@ definition.loadPlatformHome = function () {
     this.loadPlatformHome();
     return false;
   };
-  const errors = [];
   const patch = values => {
     const changed = {};
     for (const key of Object.keys(values)) {
@@ -100,61 +102,85 @@ definition.loadPlatformHome = function () {
     if (Object.keys(changed).length) this.setData(changed);
   };
   const update = values => patch(isBossBiz ? { bossBiz: { ...this.data.bossBiz, ...values } } : values);
-  const read = async (label, fetch, map, clear) => {
-    try {
-      const result = await fetch();
-      if (active()) update(map(result));
-    } catch (err) {
-      if (!active()) return;
-      if (err?.postInvalid || [401,1103000002].includes(Number(err?.code))) return this.guestHome();
-      const denied = Number(err?.code) === 403 || Number(err?.statusCode) === 403;
-      // 同身份短暂断网不清空最近办理；拒绝访问或统计无效时不能保留旧值当本次结果。
-      if (denied || isBossBiz) update(clear);
-      else if (clear.customerPending === false) patch({ customerPending: false, customerUnavailable: true });
-      else if (clear.workPending === false) patch({ workPending: false });
-      if (label) errors.push(label + (denied ? '无权查看' : '更新失败'));
-    }
+  const status = problems => Object.keys(problems).length ? 'degraded' : flight.done ? 'ready' : 'loading';
+  const report = (key, problem) => {
+    const problems = { ...this.data.homeProblems };
+    if (problem) problems[key] = problem;
+    else delete problems[key];
+    patch({ homeProblems: problems, platformStatus: status(problems) });
+  };
+  const read = (key, label, fetch, map, clear) => {
+    if (flight.running.has(key)) return flight.running.get(key);
+    if (!active()) return;
+    const problem = this.data.homeProblems[key];
+    if (problem?.retryable) report(key, { ...problem, retrying: true });
+    const result = (async () => {
+      try {
+        const response = await fetch();
+        if (!active()) return;
+        update(map(response));
+        if (label && this.data.homeProblems[key]) report(key, null);
+      } catch (err) {
+        if (!active()) return;
+        if (err?.postInvalid || [401,1103000002].includes(Number(err?.code)) || Number(err?.statusCode) === 401)
+          return this.guestHome();
+        const denied = Number(err?.code) === 403 || Number(err?.statusCode) === 403;
+        // 同身份临时断网保留最后一次结果；拒绝访问和未核实的统计不沿用旧值。
+        if (denied || isBossBiz) update(clear);
+        else if (key === 'customer') patch({ customerPending: false, customerUnavailable: true });
+        else if (key === 'work') patch({ workPending: false });
+        if (label) report(key, { text: label + (denied ? '无权查看' : '更新失败'), retryable: !denied, retrying: false });
+      }
+    })().finally(() => flight.running.delete(key));
+    flight.running.set(key, result);
+    return result;
   };
   const due = size => crmApi.customers.page(1, size, undefined, 'DUE');
-  const jobs = isSalesHome ? [
+  flight.jobs = isSalesHome ? {
     // 概览、待办由各自组件加载。普通业务只展示一名客户和一件作品，不需要委托或获客漏斗。
-    read('', () => http.get('/platform/profile/mine'), row => row?.nickname ? { salesName: row.nickname } : {},
+    profile: () => read('profile', '', () => http.get('/platform/profile/mine'), row => row?.nickname ? { salesName: row.nickname } : {},
       { salesName: post.name || post.nickname || '同事' }),
-    read('客户', () => due(1), result => {
+    customer: () => read('customer', '客户', () => due(1), result => {
       const row = dueRows(result, day)[0];
       return { customerPending: false, customerUnavailable: false, recentCustomer: row ? { id: row.id, initial: row.initial, name: row.name, stage: row.stageName } : null };
     }, { recentCustomer: null, customerPending: false, customerUnavailable: true }),
-    read('作品', contentApi.drafts.recent, rows => ({ recentCreation: recentWork(rows), workPending: false }),
+    work: () => read('work', '作品', contentApi.drafts.recent, rows => ({ recentCreation: recentWork(rows), workPending: false }),
       { recentCreation: null, workPending: false })
-  ] : [
-    read('跟进统计', crmApi.customers.followSummary, result => ({
+  } : {
+    follow: () => read('follow', '跟进统计', crmApi.customers.followSummary, result => ({
       following: count(result?.following), staleCount: count(result?.overdue),
       due: count(result?.due), appointments: count(result?.appointments)
     }), followPlaceholder),
-    read('客户', () => due(20), result => ({
+    customer: () => read('customer', '客户', () => due(20), result => ({
       staleNames: dueRows(result, day).filter(row => row.appointment && row.appointment < day)
         .slice(0, 2).map(row => row.name).join('、')
     }), { staleNames: '' }),
-    read('获客', contentApi.growth.summary, growthCard, growthCard()),
-    read('委托统计', commissionApi.commissions.businessMonth, result => {
+    growth: () => read('growth', '获客', contentApi.growth.summary, growthCard, growthCard()),
+    commission: () => read('commission', '委托统计', commissionApi.commissions.businessMonth, result => {
       if (result?.period !== day.slice(0, 7)) throw Error('委托月份不匹配');
       return { commissionCount: count(result.count) };
     }, { commissionCount: '—' })
-  ];
-  flight.promise = Promise.all(jobs).then(() => {
-    if (active()) patch({ platformStatus: errors.length ? 'degraded' : 'ready', platformError: errors.join('、') });
-  }).finally(() => { if (this.__homeRequest === flight) this.__homeRequest = null; });
+  };
+  flight.promise = Promise.all(Object.values(flight.jobs).map(job => job())).then(() => {
+    flight.done = true;
+    if (active()) patch({ platformStatus: status(this.data.homeProblems) });
+  });
   return flight.promise;
+};
+definition.retryHomeSection = function (e) {
+  const key = e.currentTarget.dataset.section;
+  const job = this.__homeFlight?.jobs?.[key];
+  if (typeof job === 'function' && this.data.homeProblems[key]?.retryable) return job();
 };
 // 同一可见期内复用请求。离页后可能已办理其他业务，返回时保留同身份画面但重新读一次。
 definition.onHide = definition.onUnload = function () {
-  this.__homeRequest = null;
+  this.__homeFlight = null;
   this.__resumeHome = true;
   PTPage.invalidate(this);
 };
 definition.guestHome = function () {
   this.__homeScope = '';
-  this.__homeRequest = null;
+  this.__homeFlight = null;
   PTPage.invalidate(this, true);
   this.setData({ ...emptyHome, canBusiness: false });
 };

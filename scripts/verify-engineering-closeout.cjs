@@ -511,3 +511,43 @@ test('结构化交付错误兼容原提示和详情重读，并保留原供货�
   assert.match(page.data.closure.blockers[0].text, /钢筋.*HRB400.*差量 6 吨/);
   assert.match(page.data.closure.blockers[0].url, /planId=72.*homeSupply=74.*materialId=73/);
 });
+
+test('F07 历史约定核实后的待收仅供展示，交付操作沿用原登记门槛', async () => {
+  const f = await fixture();
+  const stage = {stage:'START', engineeringAgreement:true, agreementTermId:'31'};
+  f.stages = [{...stage, expectedCents:'60000', confirmedCents:'40000', remainingCents:'20000',
+    legacyDeliveryPending:false}];
+  const page = await f.open();
+  assert.deepEqual(page.data.actions.map(row=>row.action), ['deliver']);
+  assert.match(page.data.closureFinance.note, /交付按原登记/);
+  f.stages = [{...stage, engineeringAgreementNeedsReview:true, agreementExpectedCents:60000,
+    legacyDeliveryPending:true}];
+  const blocked = await f.open();
+  assert.equal(blocked.data.closure.blockers.length, 1);
+  assert.doesNotMatch(blocked.data.closure.blockers[0].text, /净实收|差额/);
+  assert.deepEqual(f.writes, []);
+});
+
+test('F07 交付无核实回执仅提示核对原收据，不推断期数或改变交付门槛', async () => {
+  const f = await fixture();
+  f.stages = [{stage:'START',expectedCents:60000,confirmedCents:40000,remainingCents:20000}];
+  f.detail.status = 'DELIVERED';
+  f.detail.closure.deliveredAt = '2026-11-26';
+  let page = await f.open();
+  const tree=render(join('miniprogram','pages','build','record','index.wxml'),page.data);
+  const visible=nodes=>nodes.map(node=>(node.text||'')+visible(node.children||[])).join('');
+  assert.match(visible(tree),/收款 · 请核对原收据/);
+  assert.doesNotMatch(visible(tree),/期待财务确认收齐|当前期次无待收余额/);
+  assert.deepEqual(page.data.actions.map(row=>row.action),['settle']);
+
+  f.detail.status = 'READY_DELIVER';
+  f.detail.closure.deliveredAt = null;
+  page = await f.open();
+  assert.equal(page.data.installments[0].oldReceivableView,true);
+  assert.equal(page.data.installments[0].collectible,true);
+  assert.equal(page.data.closure.blockers.length,1);
+  assert.deepEqual(page.data.actions,[]);
+  assert.match(page.data.closure.blockers[0].text,/请核对原收据/);
+  assert.doesNotMatch(page.data.closure.blockers[0].text,/净实收|差额/);
+  assert.deepEqual(f.writes,[]);
+});

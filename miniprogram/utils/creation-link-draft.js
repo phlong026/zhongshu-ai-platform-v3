@@ -47,7 +47,18 @@ function failed(scope,generation,previous,phase,createKey){
  persist(next);draft.attempt=next;
 }
 function remember(scope,generation,previous,phase,taskId){
- if(!owns(scope,generation,previous))return;
- previous.taskIds[phase]=String(taskId);persist(previous);
+ if(!draft||draft.scope!==scope||draft.generation!==generation)return;
+ // B 可以是当前编辑项；迟到的 A 回执只并入原身份、原链接和原幂等键对应的记录。
+ const matches=v=>v&&v.owner===previous.owner&&v.url===previous.url&&v.parseKey===previous.parseKey&&v.asrKey===previous.asrKey;
+ const saved=previous.owner?restore(previous.owner,previous.url):draft.attempt;
+ const id=String(taskId);
+ if(!matches(saved)||(saved.taskIds[phase]&&saved.taskIds[phase]!==id)){
+  if(owns(scope,generation,previous))throw Error('原任务记录无法确认，请到任务中心查看，勿重复提交');
+  return;
+ }
+ if(!saved.taskIds[phase])persist({...saved,taskIds:{...saved.taskIds,[phase]:id}});
+ // 不替换当前草稿。用户若已切回 A，可同步同一笔回执；其余实例不受影响。
+ previous.taskIds[phase]=id;
+ if(matches(draft.attempt))draft.attempt.taskIds[phase]=id;
 }
 module.exports={read,write,attempt,failed,remember};

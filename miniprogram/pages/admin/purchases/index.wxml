@@ -40,7 +40,8 @@
         <view class="line"><text>净付 ¥{{item.paid}}</text><text class="bold">余额 ¥{{item.balance}}</text></view>
       </block>
       <text wx:if="{{item.basis}}" class="muted">依据 · {{item.basis}}</text>
-      <text wx:if="{{item.returned>0}}" class="alert">退料 {{item.returned}}{{item.unit}}，请核对结算与退款</text>
+      <text wx:if="{{item.returned>0}}" class="{{item.result==='退料待核'?'alert':'muted'}}">已退料 {{item.returned}}{{item.unit}}{{item.result==='退料待核'?'，请核对结算与退款':''}}</text>
+      <button wx:if="{{item.returned>0&&canWrite}}" data-url="{{'/pages/admin/purchases/return-settlement/index?supplyId='+item.supplyId}}" bindtap="go">查看退料结算 ›</button>
       <text wx:if="{{item.pendingCents>0}}" class="alert">待关联 ¥{{item.pending}}</text>
       <view class="buttons">
         <button data-url="{{item.plan}}" bindtap="go">{{item.state==='PRICE'&&canWrite?'核对采购价':'材料原单'}} ›</button>

@@ -6,3 +6,5 @@ input{flex:1;min-width:0;height:58rpx;font-size:var(--zs-font-body);line-height:
 /* 与最近作品的 140rpx 封面及上下内边距对齐，先回客户或作品均不挪动相邻行。 */
 .business-page.sales-page .sales-recent-row.sales-empty{justify-content:center}
 .business-page.sales-page .sales-recent-row.sales-empty.sales-work-slot{min-height:184rpx}
+
+.business-section-problem{display:flex;align-items:center;justify-content:space-between;gap:12rpx;padding:12rpx 0}

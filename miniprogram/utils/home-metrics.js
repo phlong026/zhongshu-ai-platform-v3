@@ -1,7 +1,8 @@
 const http=require('../api/http');
+const {read,confirmsReceivableView}=require('./receivable-read-view');
 const labels={signed:'本月合同签约',customerNet:'本月净回款',newCustomers:'本月新增',visits:'实际接待',publications:'发布内容',opportunities:'跟进商机',budgets:'待确认预算',designs:'设计办理中',followups:'待跟进',handover:'待移交',building:'在建项目',preparing:'待开工',receiving:'待接收',nextNodes:'近7天节点',toDeliver:'待交付',delivered:'本月交付',overdueNodes:'逾期节点',materials:'待到货材料',rectifications:'待整改',projectDue:'到期款未收',net:'收支净额',received:'已登记收款',paid:'已登记付款',clientRefund:'客户退款',expenseRefund:'支出退回',receivable:'待收余额',payable:'待付余额',verify:'待核实',reimbursements:'待报销',incomplete:'待完善',commissions:'设计委托',attention:'需关注工程',dueReceipt:'到期待收',soonPayable:'近期需付'};
-Object.assign(labels,{projectDueReview:'项目归属待核',undatedReceipt:'待收无到期日',undatedPayable:'待付无到期日',materialPayableReview:'材料取消待核实'});
-const moneyKeys=['signed','customerNet','net','received','paid','clientRefund','expenseRefund','receivable','payable','dueReceipt','soonPayable','reimbursements','projectDueReview','undatedReceipt','undatedPayable','materialPayableReview'];
+Object.assign(labels,{unpostedExpense:'待挂账费用',projectDueReview:'项目归属待核',undatedReceipt:'待收无到期日',undatedPayable:'待付无到期日',materialPayableReview:'材料取消待核实'});
+const moneyKeys=['signed','customerNet','net','received','paid','clientRefund','expenseRefund','receivable','payable','unpostedExpense','dueReceipt','soonPayable','reimbursements','projectDueReview','undatedReceipt','undatedPayable','materialPayableReview'];
 const groups={business:{primary:['signed','customerNet'],secondary:['newCustomers','visits','publications','opportunities','budgets','designs'],alerts:['followups','handover']},engineering:{primary:['building','preparing','receiving'],secondary:['nextNodes','toDeliver','delivered'],alerts:['overdueNodes','materials','projectDue']},owner:{primary:['signed','customerNet'],secondary:['newCustomers','commissions','paid'],engineering:['building','delivered','attention'],funds:['dueReceipt','soonPayable','projectDue','projectDueReview','undatedReceipt','undatedPayable','materialPayableReview']},finance:{primary:['received','paid'],balances:['receivable','payable'],secondary:['verify','reimbursements','incomplete']}};
 const currentPeriod=()=>require('./account').localDate().slice(0,7);
 const validCents=value=>typeof value==='string'?/^-?\d+$/.test(value):typeof value==='number'&&Number.isSafeInteger(value);
@@ -20,8 +21,11 @@ function money(cents,compact=true){
  if(compact&&Math.abs(n)>=1000000)return {value:(n/1000000).toFixed(2).replace(/\.?0+$/,''),unit:'万'};
  return {value:(n/100).toLocaleString('en-US',{maximumFractionDigits:2}),unit:'元'};
 }
-function metric(key,raw,role){
- const isMoney=moneyKeys.includes(key),cents=raw?.centsExact??raw?.cents;
+const agreementMetric=key=>['receivable','undatedReceipt','projectDue'].includes(key);
+function metric(key,raw,role,oldReceivableView){
+ const isMoney=moneyKeys.includes(key);
+ const partial=agreementMetric(key)&&raw?.agreementReviewCount!=null;
+ const cents=partial?raw.verifiedCentsExact:raw?.centsExact??raw?.cents;
  const known=!!raw&&validCount(raw.total)&&validCents(cents);
  const out={key,label:labels[key],value:'—',unit:isMoney?'元':({newCustomers:'人',visits:'人',publications:'条',designs:'单',commissions:'单',followups:'人',materials:'单',opportunities:'项',budgets:'项',handover:'项',rectifications:'项',verify:'笔',incomplete:'笔'}[key]||'个'),known:!!known,caption:''};
  if(role==='owner'&&key==='customerNet')out.label='所选月合同 / 工程净回款';
@@ -32,6 +36,23 @@ function metric(key,raw,role){
  if(role==='owner'&&key==='projectDue')out.label='工程到期待收';
  if(role==='owner'&&key==='newCustomers')out.label='新增客户';
  if(role==='owner'&&key==='building')out.label='当前在建';
+ if(raw&&oldReceivableView&&agreementMetric(key)){
+  out.oldReceivableView=true;out.known=true;
+  out.reviewText=out.caption='服务暂不支持原单核实，金额暂不显示';
+  return out;
+ }
+ if(partial){
+  const n=raw.agreementReviewCount;
+  if(!validCount(n)||Number(n)<1||!validCount(raw.total))return out;
+  if(raw.hasVerifiedTerms===true&&known){
+   Object.assign(out,isMoney?money(cents):{value:String(raw.total)});
+   out.amountText=money(cents,false).value;
+  }else if(raw.hasVerifiedTerms!==false||Number(raw.total)!==0)return out;
+  out.known=true;out.reviewCount=n;
+  const basis=known?'已核实小计':'暂无已核金额';
+  out.reviewText=out.caption=basis+(known&&!isMoney?' '+money(cents).value+money(cents).unit:'')+' · 待核 '+n+' 期';
+  return out;
+ }
  if(!known)return out;
  Object.assign(out,isMoney?money(cents):{value:String(raw.total),unit:out.unit});
  if(key==='signed')out.caption=raw.total+' 单合同';
@@ -45,9 +66,9 @@ function metric(key,raw,role){
  out.amountText=money(cents,false).value;
  return out;
 }
-function view(role,result){const raw=result&&result.metrics||{},mapped={};Object.keys(labels).forEach(key=>mapped[key]=metric(key,raw[key],role));
+function view(role,result){const raw=result&&result.metrics||{},mapped={};Object.keys(labels).forEach(key=>mapped[key]=metric(key,raw[key],role,result?.oldReceivableView));
  const overdue=metricMoney(raw.dueReceipt?.overdueCentsExact??raw.dueReceipt?.overdue_cents);
- if(mapped.receivable.known&&mapped.dueReceipt.known)mapped.receivable.caption='到期 '+mapped.dueReceipt.value+mapped.dueReceipt.unit+' · 逾期 '+overdue;
+ if(mapped.receivable.known&&!mapped.receivable.reviewCount&&!mapped.receivable.oldReceivableView&&mapped.dueReceipt.known)mapped.receivable.caption='到期 '+mapped.dueReceipt.value+mapped.dueReceipt.unit+' · 逾期 '+overdue;
  if(mapped.payable.known&&mapped.soonPayable.known)mapped.payable.caption='近期需付 '+mapped.soonPayable.value+mapped.soonPayable.unit;
  if(mapped.dueReceipt.known)mapped.dueReceipt.caption='其中逾期 '+overdue;
  mapped.soonPayable.caption='已逾期及未来7天';
@@ -83,4 +104,6 @@ async function overduePage(period,page,alive,preview=false){
   total:r.overdue_count,centsExact:r.overdueCentsExact??r.overdue_cents,cents:null,
   note:'仅统计约定到期日早于今天的施工合同未收款。'};
 }
-module.exports={overduePage,labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,load:(role,period)=>http.get('/franchise/home',{role,period}),details:(role,period,key,page)=>http.get('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};
+module.exports={overduePage,labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,agreementMetric,confirmsReceivableView,
+ load:(role,period)=>(role==='business'?http.get:read)('/franchise/home',{role,period}),
+ details:(role,period,key,page)=>(agreementMetric(key)?read:http.get)('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
-const { render } = require('./role-page-runtime.cjs');
+const { connect, render } = require('./role-page-runtime.cjs');
 
 const root = path.join(__dirname, '../miniprogram');
 const customer = '/franchise/customers';
@@ -141,7 +141,8 @@ test('unsupported, denied, malformed or wrong-month responses never fall back to
     await page.loadPlatformHome();
     assert.equal(page.data.platformStatus,'degraded');
     assert.equal(page.data.bossBiz.commissionCount,'—');
-    assert.match(visible(), /重试|重新加载/);
+    assert.match(visible(), bad.code===403 ? /委托统计无权查看/ : /委托统计更新失败.*重试/s);
+    if (bad.code===403) assert.doesNotMatch(visible(), /重试|重新加载/);
     assert.ok(calls.every(c=>c.url!==list&&!c.url.startsWith('/franchise/home')));
     answers[month]=()=>({period:'2026-11',count:0});
     await page.loadPlatformHome();
@@ -376,3 +377,111 @@ for (const late of ['after recovery', 'during unreadable post', 'failure during 
     assert.equal(page.data.platformTodos.rows[0].title,'新待办');
   });
 }
+
+test('销售作品 503 立即在最近办理提示；称呼仍挂起且已加载客户继续显示', async () => {
+  const {page,answers,visible} = fixture('sales');
+  const slow=deferred();
+  answers[profile]=()=>slow.promise;
+  answers[works]=()=>{throw {code:503};};
+  page.onShow(); const round=page.loadPlatformHome();
+  try {
+    await flush();
+    assert.match(visible(),/最近办理.*客户甲.*作品更新失败/s);
+    assert.doesNotMatch(visible(),/作品加载中|暂无最近办理记录/);
+  } finally {slow.resolve({nickname:'业务同事'});await round;}
+});
+
+test('老板委托统计 503 立即提示；获客仍挂起、跟进不丢失且未知非零', async () => {
+  const {page,answers,visible} = fixture('boss');
+  await page.loadPlatformHome();
+  const slow=deferred();
+  answers[growth]=()=>slow.promise;
+  answers[month]=()=>{throw {code:503};};
+  page.onShow(); const round=page.loadPlatformHome();
+  try {
+    await flush();
+    assert.match(visible(),/本月设计委托.*金额待核.*— 单.*委托统计更新失败/s);
+    assert.match(visible(),/120.*跟进中|今日待跟进 74 人/s);
+    assert.doesNotMatch(visible(),/125 单|0 单/);
+  } finally {slow.resolve({consultations:201});await round;}
+});
+
+test('原生业务 Tab 的可见重试只重读失败区块，跨岗迟回不污染，待办仍跳精确原期次', async t => {
+  const oldGlobals = [global.wx, global.Page, global.getCurrentPages, global.getApp];
+  const runtime = await connect({lifecycles:true});
+  const http=require('../miniprogram/api/http'), auth=require('../miniprogram/api/auth'), CRM=require('../miniprogram/utils/platform-crm');
+  const oldHttp=[http.token,http.get,http.sessionGeneration],oldPost=auth.currentApiPost;
+  t.after(async () => {
+    [http.token,http.get,http.sessionGeneration]=oldHttp;
+    auth.currentApiPost=oldPost;
+    await runtime.disconnect();
+    ['wx','Page','getCurrentPages','getApp'].forEach((key,i)=>{if(oldGlobals[i]===undefined)delete global[key];else global[key]=oldGlobals[i];});
+  });
+  let generation=1;
+  const post={postId:'701',userId:'31',orgId:'21',orgType:'store',roleCode:'sales'};
+  const days=CRM.today(),period=days.slice(0,7), slowProfile=deferred(), slowGrowth=deferred(), slowWork=deferred(), slowMonth=deferred();
+  const stage='900719925474099393', path='/pages/workflow/index?view=contract&id=900', todos='/platform/todos';
+  const calls=[], navs=[];
+  http.token=()=> 'test-workbench'; http.sessionGeneration=()=>generation; auth.currentApiPost=()=>post;
+  http.get=async url=>{
+    calls.push(url);
+    if(url===profile)return slowProfile.promise;
+    if(url===growth)return slowGrowth.promise;
+    if(url===customer)return {list:[{id:'88',name:'王先生'}],total:1};
+    if(url===follow)return {following:7,due:2,appointments:3,overdue:1};
+    if(url===todos)return {items:post.roleCode==='sales'?[{
+      key:'fr-sale:stage-pending:'+stage, title:'回款待收 · 第二期', actionable:true, appPath:path
+    }]:[],failedDomains:[]};
+    if(url===works||url===month){
+      if(calls.filter(u=>u===url).length===1)throw {statusCode:503};
+      return (url===works?slowWork:slowMonth).promise;
+    }
+    throw Error('unexpected request: '+url);
+  };
+  wx.navigateTo=o=>navs.push(o.url); // 截断最终导航，仅验证工作台交给微信的真实路径。
+  wx.switchTab({url:'/pages/business/index'});await flush();
+  const sales=await runtime.currentPage(), rawSales=getCurrentPages().at(-1);
+  assert.equal(sales.path,'pages/business/index');
+  assert.match(await (await sales.$('.sales-recent')).text(), /王先生.*作品更新失败/s);
+  const workButton=await sales.$('.sales-recent button[data-section="work"]');
+  assert.equal(await workButton.text(),'重试');
+  const salesReads=calls.slice(), retryWork=workButton.tap(), duplicateWork=workButton.tap();
+  await flush();assert.deepEqual(calls.slice(salesReads.length),[works]);
+  assert.equal(await (await sales.$('button[data-section="work"]')).text(),'重试中…');
+  const todo=rawSales.data.platformTodos.rows[0];
+  rawSales.openPlatformTodo({detail:{item:todo}});
+  assert.deepEqual(navs,[path+'&todoStageId='+stage]);
+  generation++;Object.assign(post,{roleCode:'boss',postId:'702'});
+  wx.switchTab({url:'/pages/business/index'});await flush();
+  const boss=await runtime.currentPage(), rawBoss=getCurrentPages().at(-1);
+  assert.equal(rawBoss.data.bossBiz.commissionCount,'—');
+  assert.match(await (await boss.$('.boss-biz-hero')).text(), /— 单.*委托统计更新失败.*7.*跟进中/s);
+  const monthButton=await boss.$('.boss-biz-hero button[data-section="commission"]'), bossReads=calls.slice();
+  const retryMonth=monthButton.tap(), duplicateMonth=monthButton.tap();
+  await flush();assert.deepEqual(calls.slice(bossReads.length),[month]);
+  slowWork.resolve([{workId:'90',title:'前岗旧作品'}]);slowProfile.resolve({nickname:'前岗旧称呼'});
+  await Promise.all([retryWork,duplicateWork]);
+  assert.equal(rawSales.data.recentCreation,null);
+  assert.equal(rawBoss.data.recentCreation,null);
+  assert.doesNotMatch(await (await boss.$('.business-page')).text(),/前岗旧作品|前岗旧称呼/);
+  slowMonth.resolve({period,count:0});await Promise.all([retryMonth,duplicateMonth]);
+  assert.match(await (await boss.$('.boss-biz-hero')).text(),/0 单/);
+  assert.equal(await boss.$('button[data-section="commission"]'),null);
+  slowGrowth.resolve({consultations:3});await flush();
+  assert.equal(rawBoss.data.bossBiz.leads,3);
+});
+
+test('作品权限撤回后立即清掉旧卡，不提供针对 403 的重试入口', async () => {
+  const {page,answers,visible}=fixture('sales');
+  await page.loadPlatformHome();
+  const slow=deferred();
+  answers[profile]=()=>slow.promise;
+  answers[works]=()=>{throw {statusCode:403};};
+  const pending=page.loadPlatformHome();
+  try {
+    await flush();
+    assert.match(visible(),/客户甲.*作品无权查看/s);
+    assert.doesNotMatch(visible(),/庭院采光|重试/);
+    assert.equal(page.data.recentCreation,null);
+  } finally {slow.resolve({});await pending;}
+});

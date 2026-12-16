@@ -76,7 +76,7 @@ test('复核超过阈值才出现一行提示', () => {
 test('续期故障：普通入口和业务原生 Tab 都只出现一条可选完整编号及原重试按钮', () => {
   const resumeId = 'gateway_503.'.padEnd(64, 'x');
   for (const salesNative of [false, true]) {
-    const nodes = render(home, { ...guest, salesNative, resuming: !salesNative, resumeFailed: !salesNative, resumeId });
+    const nodes = render(home, { ...guest, salesNative, creationStatus: 'failed', resuming: !salesNative, resumeFailed: !salesNative, resumeId });
     assert.equal(text(nodes).split(resumeId).length - 1, 1);
     assert.equal(flat(nodes).filter(node => node.attrs?.bindtap === 'login').length, 1);
     assert.ok(text(nodes).includes('点此重试'));

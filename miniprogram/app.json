@@ -75,6 +75,7 @@
         "accounting/index",
         "payroll/index",
         "purchases/index",
+        "purchases/return-settlement/index",
         "operations/index",
         "commission/index",
         "brief/index"

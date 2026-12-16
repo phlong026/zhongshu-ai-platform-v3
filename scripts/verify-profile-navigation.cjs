@@ -245,7 +245,8 @@ for (const role of ['boss', 'owner', 'sales', null]) {
 }
 
 for (const role of ['boss', 'owner', 'sales']) {
-  test(role + ': 连续往返与重复点击当前我的项，不累积页面或再次重定向', () => {
+  test(role + ': 连续往返与重复点击当前我的项，不累积页面或再次重定向', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     reset(role);
     const original = show('/pages/profile/index');
     settleNavigation();
@@ -254,12 +255,14 @@ for (const role of ['boss', 'owner', 'sales']) {
       original.bar.refresh();
       navigation = [];
       original.bar.switchTab({ currentTarget: { dataset: { index: 4 } } });
+      t.mock.timers.tick(100);
       const current = settleNavigation();
       assert.equal(current, original, 'reuse the native profile instance');
       assert.equal(pages.length, 1);
       assert.deepEqual(navigation, [{ kind: 'switchTab', url: '/pages/profile/index' }]);
       navigation = [];
       current.bar.switchTab({ currentTarget: { dataset: { index: 4 } } });
+      t.mock.timers.tick(100);
       assert.equal(navigation.length, 0, 'tapping the selected profile must not navigate again');
     }
   });
