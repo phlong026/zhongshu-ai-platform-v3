@@ -534,3 +534,32 @@ test('合并付款一次上传共享回单，弱网原请求重试不重复上�
   send(allocation,{batchId:'99'});await retry;
   assert.equal(page.data.voucher,null);
 });
+test('财务对照 09：适用规则、记录所用历史规则及已发事实独立展示，不追加请求或登记入口', async () => {
+  const env = await setup(), used = rule(1), current = rule(2);
+  const row = record(3, {}, { rule: used, ruleStatus: 'CONFIGURED' });
+  env.rules = [used, current]; env.records = [row];
+  env.handler = route => route === base + '/records/' + row.id ? { ...row, settlement: {
+    currentRecordId: row.id, dueCents: '300000', paidCents: '120000', unpaidCents: '180000', overpaidCents: '0',
+    grossCents: '150000', refundedCents: '30000', registrationCount: 1, paymentCount: 1, latestPaymentId: '99' } } : undefined;
+  const page = await env.open();
+  const flat = nodes => nodes.flatMap(node => [node, ...flat(node.children || [])]);
+  const shown = name => {
+    const node = flat(render(path.join(root, page.route + '.wxml'), page.data))
+      .find(x => (x.attrs?.class || '').split(/\s+/).includes(name));
+    assert.ok(node, 'expected WXML section ' + name);
+    return allText([node]).replace(/\s+/g, ' ').trim();
+  };
+  assert.match(shown('payroll-rule-status'), /适用规则 V2.*生效月份/);
+  assert.match(shown('payroll-record-basis'), /业务岗位\s*·\s*规则 V1/);
+  assert.match(shown('payroll-calculated-amount'), /核算金额\s*¥ 3,000\.00/);
+  assert.doesNotMatch(env.text(page), /实际已发|登记薪酬付款/);
+  const reads = env.requests.length;
+  await page.openRecord({ currentTarget: { dataset: { id: row.id } } }); await flush();
+  assert.match(shown('payroll-calculation'), /核算合计\s*¥ 3,000\.00/);
+  assert.doesNotMatch(shown('payroll-calculation'), /实际已发/);
+  assert.match(shown('payroll-settlement'), /实际已发\s*¥ 1,200\.00.*未发\s*¥ 1,800\.00/);
+  assert.match(shown('payroll-settlement'), /查看最近一笔付款原单/);
+  assert.match(env.text(page), /本版本引用的规则 V1/);
+  assert.equal(env.requests.length - reads, 2, '详情仅复用既有的核对原单与历史版本读取');
+  assert.equal(env.posts().length, 0);
+});
