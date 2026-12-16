@@ -31,6 +31,13 @@ public class FinCashOverviewController {
         return success(cash.overview(current.require(),period));
     }
 
+    @GetMapping("/profit-review")
+    @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
+    public CommonResult<Map<String,Object>> profitReview(@RequestParam String period,
+            @RequestParam(defaultValue = "1") int pageNo, @RequestParam(defaultValue = "5") int pageSize) {
+        return success(cash.profitReview(current.require(),period,pageNo,pageSize));
+    }
+
     @GetMapping("/cash-entries")
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
     public CommonResult<FinCashOverviewService.CashPage> entries(@RequestParam String period,
