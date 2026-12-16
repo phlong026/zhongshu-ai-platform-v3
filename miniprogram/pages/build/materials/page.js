@@ -23,7 +23,14 @@ const validCounts = counts => tabs().every(({key}) => {
 module.exports = {
   data: { ...empty, materialState:'pending', materialTabs:tabs(),
     materialLoading:false, materialError:'', materialKeyword:'', materialProjectFilter:'' },
+  forgetMaterialPositions() {
+    this.cancelWorkspaceScroll?.();
+    for (const [key, pos] of Object.entries(this.__workspaceScroll || {})) {
+      if (pos.view === 'materials') delete this.__workspaceScroll[key];
+    }
+  },
   clearMaterials() {
+    this.forgetMaterialPositions();
     this.stopMaterialRead();
     this.__materialRevision = '';
     this.setData({ ...module.exports.data });
@@ -61,6 +68,7 @@ module.exports = {
     this.stopMaterialRead();
     this.__materialRevision = '';
     this.setData({ ...empty, materialTabs:tabs(), materialError:'' });
+    if (this.data.workspaceView === 'materials') this.restoreWorkspaceScroll?.();
   },
   showMaterialPanel() {
     if (!this.data.materialLoading && (!this.data.materialPage || this.__materialsNeedRefresh)) return this.loadMaterials();
@@ -82,7 +90,7 @@ module.exports = {
       return;
     }
     // posts/mine projects map capabilities. The material endpoint authorizes its own reads.
-    const request = {};
+    const request = { touch:this.__scrollTouch };
     this.__materialRequest = request;
     const identity = scope();
     const alive = () => {
@@ -96,8 +104,14 @@ module.exports = {
     const projectStatus = Object.prototype.hasOwnProperty.call(projectStatuses, materialProjectFilter)
       ? projectStatuses[materialProjectFilter] : '';
     const currentRevision = materialPage ? this.__materialRevision : '';
+    let mayRetain = !!currentRevision && !append;
+    // Normal refresh stays at two pages. Only a real bookmark for this
+    // filter can extend it, never beyond the depth previously read.
+    const mark = this.__workspaceScroll?.[this.workspaceKey()];
+    const depth = mark?.id ? mark.pages || 1 : 1;
+    const budget = Math.max(depth, Math.min(Math.max(1, materialPage), refreshLimit));
     let first = append ? materialPage + 1 : 1;
-    let last = append ? first : Math.min(Math.max(1, materialPage), refreshLimit);
+    let last = append ? first : budget;
     this.setData({ materialLoading:true, materialError:'', materialPageUnavailable:false });
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -118,8 +132,8 @@ module.exports = {
               if (this.data.materialAppendError) this.setData({materialError:this.data.materialAppendError});
               return;
             }
-            this.__materialRevision = '';
-            this.setData({ ...empty, materialTabs:tabs() });
+            // Still visible until the replacement is complete, but no longer safe to retain on error.
+            mayRetain = false;
           }
           revision = nextRevision;
           for (const item of result.items) {
@@ -134,19 +148,21 @@ module.exports = {
           }
           const hasMore = result.hasMore === true;
           const more = hasMore && !!revision;
+          // Keep the rows below a page-end anchor, or native scrolling clamps it.
           if (page === last || !more) {
             this.__materialsNeedRefresh = false;
             this.__materialRevision = revision;
             this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page,
               materialMore:more, materialFirstPageOnly:hasMore && !revision, materialAppendError:'' });
+            if (first === 1 && request.touch === this.__scrollTouch) this.restoreWorkspaceScroll?.(true);
             return;
           }
         }
         // Discard every page of the interrupted read before the single bounded restart.
-        this.__materialRevision = '';
-        this.setData({ ...empty, materialTabs:tabs() });
+        append = false;
+        mayRetain = false;
         first = 1;
-        last = refreshLimit;
+        last = Math.max(depth, refreshLimit);
       }
       throw Error('材料清单正在变化，请重试');
     } catch (error) {
@@ -155,11 +171,16 @@ module.exports = {
       if (readDenied(error)) {
         this.clearMaterials();
       } else if (error?.statusCode === 404) {
+        this.forgetMaterialPositions();
         this.resetMaterialRows();
         this.setData({materialPageUnavailable:true});
         return;
       } else if (append && this.data.materialPage) {
         this.setData({materialAppendError:message});
+      } else if (mayRetain && (error?.retryable || Number(error?.code) === -1
+        || error?.statusCode >= 500 && error?.statusCode < 600)) {
+        this.setData({materialError:'当前为上次结果，更新未完成：' + message});
+        return;
       } else this.resetMaterialRows();
       this.setData({ materialError:message });
     } finally {

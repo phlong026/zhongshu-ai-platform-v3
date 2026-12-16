@@ -9,10 +9,9 @@ const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[40
 // 工程工作台首页（纯 API 态）：项目统计/最近项目来自 engineering projects 接口，待办走平台待办中心；
 // 本地账簿视图（build/workbench.home）已随生产剔除下线。
 const emptyDesk=()=>({name:(auth.currentApiPost()||{}).name||'工程同事',date:'',
-  stats:P.homeStats([],false),recent:null,projectCount:0});
+  stats:P.homeStats([],false),loaded:false,recent:null,projectCount:0});
 module.exports={data:{eng:null,homeError:'',platformTodos:null},initHome(){PTPage.init(this);},showHome(){
   if(!auth.currentApiPost()||!P.online()){wx.switchTab({url:'/pages/profile/index'});return;}
-  if(!this.data.eng)this.setData({eng:emptyDesk(),homeError:''});
   this.loadOnline();
   PTPage.refresh(this,false);
 },
@@ -37,7 +36,7 @@ loadOnline(){
     this.setData({homeError:'',eng:{
       name:this.homeProfileName||(auth.currentApiPost()||{}).name||'工程同事',date:'',
       stats:P.homeStats(cards),
-      projectCount:cards.length,
+      loaded:true,projectCount:cards.length,
       recent:recent?{name:recent.name,stage:recent.statusText,image:recent.image,status:recent.statusText,
         date:recent.actualStart||recent.date||'',progress:recent.progress>=0?recent.progress:null,
         progressKnown:recent.progress>=0,url:recent.url,overdue:0}:null

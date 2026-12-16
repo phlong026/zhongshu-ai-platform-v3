@@ -6,7 +6,7 @@ const TABS=[['all','全部'],['due','今日待跟进'],['appointments','预约�
 const EMPTY={due:'今天的跟进都办完了',appointments:'暂无预约跟进的客户',visited:'暂无已到店的客户',all:'当前没有可见客户，可先登记客户。'};
 const EMPTY_API={due:'今天的跟进都办完了',appointments:'暂无预约跟进客户',visited:'暂无已到店客户',all:'当前没有可见客户，可先登记客户。'};
 module.exports=()=>({
- data:{keyword:'',tab:'all',tabs:[],customers:[],filteredCustomers:[],visibleCustomers:[],pageSize:10,selectedStage:'',stageOverview:EMPTY_STAGE_OVERVIEW,platformMode:false,platformStatus:'',platformError:'',platformRefreshing:false,authError:false},
+ data:{keyword:'',tab:'all',tabs:TABS.map(([key,label])=>({key,label})),customers:[],filteredCustomers:[],visibleCustomers:[],pageSize:10,selectedStage:'',stageOverview:EMPTY_STAGE_OVERVIEW,platformMode:false,platformStatus:'',platformError:'',platformRefreshing:false,authError:false},
  onLoad(o={}){this.applyEntryIntent(o);},
  applyEntryIntent(o={},refresh=false){this.cancelSearch();this.setData({intent:['documents','entrust','commission'].includes(o.intent)?'documents':'',...(TABS.some(([key])=>key===o.focus)?{tab:o.focus,keyword:'',selectedStage:'',stageOverview:EMPTY_STAGE_OVERVIEW,pageSize:10}:{})});if(refresh)return this.loadPlatformList();},
  onHide(){this.__loadGen=(this.__loadGen||0)+1;this.__listFlight=null;this.__moreRequest=null;this.cancelSearch();this.setData({platformRefreshing:false,moreCustomerId:''});},
@@ -18,7 +18,7 @@ module.exports=()=>({
   if(PF.pageMode(http.token(),post)==='api'){
    this.__post=post;this.__pf=PF;this.__http=http;this.__crmApi=this.__crmApi||require('../api/franchise/crm');
    const postKey=String(post.postId),scope=JSON.stringify([http.sessionGeneration(),post.tenantId,post.orgId,postKey,post.roleCode,post.orgType]);
-   if(this.__customerScope!==scope){this.__customerScope=scope;this.__postKey=postKey;this.__pageNo=0;this.__prefix=null;this.__serverHasMore=false;this.__total=0;this.__loadedQuery='';this.__listFlight=null;this.__listRetry=null;this.setData({keyword:'',tab:this.data.tab,pageSize:10,selectedStage:'',stageOverview:EMPTY_STAGE_OVERVIEW,platformMode:true,platformRefreshing:false,authError:false,customers:[],filteredCustomers:[],visibleCustomers:[],tabs:[]});}
+   if(this.__customerScope!==scope){this.__customerScope=scope;this.__postKey=postKey;this.__pageNo=0;this.__prefix=null;this.__serverHasMore=false;this.__total=0;this.__loadedQuery='';this.__listFlight=null;this.__listRetry=null;this.setData({keyword:'',tab:this.data.tab,pageSize:10,selectedStage:'',stageOverview:EMPTY_STAGE_OVERVIEW,platformMode:true,platformRefreshing:false,authError:false,customers:[],filteredCustomers:[],visibleCustomers:[],tabs:this.platformTabs([]),platformStatus:'loading',platformError:'',hasMore:false});}
    else if(!this.data.platformMode)this.setData({platformMode:true});
    const isBossView=['boss','owner'].includes(post.roleCode),isLead=post.roleCode==='sales-lead',actor=Job.apiContext(post);
    const navigationIndex=Job.navigation(actor).tabs.find(tab=>tab.key===(isBossView?'owner-business':'customers'))?.index??7;

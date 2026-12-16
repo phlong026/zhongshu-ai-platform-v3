@@ -1,4 +1,4 @@
-<view wx:if="{{projectsMounted}}" hidden="{{workspaceView!=='projects'}}" class="page engineering-desk projects-page {{workspaceView!=='projects'?'workspace-hidden':''}}">
+<view wx:if="{{projectsMounted}}" bindtouchstart="interruptWorkspaceScroll" hidden="{{workspaceView!=='projects'}}" class="page engineering-desk projects-page {{workspaceView!=='projects'?'workspace-hidden':''}}">
   <brand-header wx:if="{{readOnly}}" title="{{destination==='materials'?'材料':'项目'}}" back="{{true}}" divider="{{true}}"/>
   <brand-header wx:else title="{{destination==='materials'?'材料':'项目'}}" divider="{{true}}"/>
   <view class="eng-content">
@@ -42,15 +42,15 @@
         <text wx:else>正在打开合同建档…</text>
       </view>
       <block wx:else>
-        <view class="eng-search"><image src="/pages/engineering/assets/search.png"/><input class="eng-search-input" placeholder="搜索项目、客户或地址" value="{{keyword}}" bindinput="search" aria-label="搜索授权项目"/><button class="eng-search-clear" wx:if="{{keyword}}" bindtap="clear">清空</button></view>
+        <view class="eng-search"><image src="/pages/engineering/assets/search.png"/><input class="eng-search-input" placeholder="搜索项目、客户或地址" value="{{keyword}}" bindinput="search" confirm-type="search" bindconfirm="confirmProjectSearch" aria-label="搜索授权项目"/><button class="eng-search-clear" wx:if="{{keyword}}" bindtap="clear">清空</button></view>
         <view wx:if="{{mode==='tasks'}}" class="eng-mode-row"><text class="eng-task-heading">全部待办 <text class="eng-tasks-count">{{tasks.length}}项</text></text><button wx:if="{{allCount}}" class="eng-link" bindtap="showProjects">查看项目</button></view>
         <block wx:if="{{mode==='tasks'}}">
           <view wx:for="{{tasks}}" wx:key="id" class="eng-section"><text class="eng-name">{{item.name}}</text><text class="eng-next">{{item.title}}</text><text class="eng-muted">{{item.city}} {{item.date}}</text><button class="eng-outline eng-submit" data-url="{{item.url}}" bindtap="open">{{item.button}}</button></view>
-          <view wx:if="{{!tasks.length}}" class="eng-empty">暂无待办</view>
+          <view wx:if="{{!tasks.length&&!error}}" class="eng-empty">{{projectRequestPending?'待办加载中…':'暂无待办'}}</view>
         </block>
         <block wx:else>
           <view class="eng-filters"><button wx:for="{{filters}}" wx:key="*this" class="{{filter===item?'selected':''}}" data-value="{{item}}" bindtap="filter">{{item}}</button><button class="{{moreSelected?'selected':''}}" bindtap="more">{{moreSelected?filter:'更多'}}</button></view>
-          <view wx:for="{{visibleCards}}" wx:key="id" class="eng-section {{index===0?'eng-project-card':'eng-project-compact'}}">
+          <view wx:for="{{visibleCards}}" wx:key="id" data-id="{{item.id}}" class="eng-section eng-project-anchor {{index===0?'eng-project-card':'eng-project-compact'}}">
             <block wx:if="{{index===0}}">
               <view class="eng-project-line"><text class="eng-name">{{item.name}}</text><text class="eng-tag">{{item.stage}}</text></view>
               <text wx:if="{{item.city||item.area||item.floors}}" class="eng-muted eng-project-meta">{{item.city}}{{item.area?' · '+item.area+'㎡':''}}{{item.floors?' · '+item.floors+'层':''}}</text>
@@ -69,7 +69,8 @@
           </view>
           <view wx:if="{{cards.length>1}}" class="eng-project-more"><button class="eng-link" bindtap="toggleProjects">{{expandedProjects?'收起项目':'显示更多'}}<image class="eng-arrow {{expandedProjects?'is-expanded':''}}" src="/assets/creation-chevron-muted.png"/></button></view>
           <button wx:if="{{expandedProjects&&hasMoreProjects}}" class="eng-link" disabled="{{projectRequestPending}}" bindtap="loadNextProjects">加载下一页</button>
-          <view wx:if="{{!cards.length&&!error}}" class="eng-empty"><text>{{keyword||filter!=='全部'?'暂无符合条件的项目':'暂无项目'}}</text><button wx:if="{{filter!=='全部'||keyword}}" class="eng-link eng-reset-filter" bindtap="showProjects">清除筛选</button></view>
+          <view wx:if="{{!cards.length&&projectRequestPending&&!error}}" class="eng-empty">项目加载中…</view>
+          <view wx:elif="{{!cards.length&&!error}}" class="eng-empty"><text>{{keyword||filter!=='全部'?'暂无符合条件的项目':'暂无项目'}}</text><button wx:if="{{filter!=='全部'||keyword}}" class="eng-link eng-reset-filter" bindtap="showProjects">清除筛选</button></view>
           <button wx:if="{{error}}" class="eng-outline eng-submit" bindtap="refresh">重新加载</button>
         </block>
       </block>
