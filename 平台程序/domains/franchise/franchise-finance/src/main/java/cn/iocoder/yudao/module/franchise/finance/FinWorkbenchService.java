@@ -245,6 +245,32 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         return ids.isEmpty()?Map.of("state","NOT_REGISTERED"):Map.of("id",Long.toString(ids.get(0)));
     }
     @Transactional
+    public Map<String,String> employeeRecoveryRegistrationResult(PostSnapshot post,long reimbursementId,String key) {
+        if (reimbursementId<=0) throw exception(REFERENCE_INVALID_FIN);
+        key=commands.requireIdempotencyKey(key);
+        // A lookup for a lost response waits for the same offline registration to finish.
+        lock(post,key);
+        var receipts=jdbc.queryForList("""
+            SELECT r.id::text FROM pf_command_event e
+            LEFT JOIN fr_fin_payable q ON q.company_id=e.org_id AND q.id=?
+              AND q.source_type='reimbursement' AND NOT q.deleted AND q.status<>'已作废'
+            LEFT JOIN fr_fin_receipt r ON r.company_id=e.org_id AND r.id=e.aggregate_id
+              AND r.source_type='manual' AND r.source_ref='employee-recovery:'||q.id
+              AND r.status='已登记' AND NOT r.deleted
+            WHERE e.domain='franchise' AND e.aggregate_type='fin-employee-recovery'
+              AND e.revision=1 AND e.command='fin-employee-recovery' AND e.org_id=?
+              AND e.actor_user_id=? AND e.actor_post_id=? AND e.idempotency_key=?
+            """,String.class,reimbursementId,post.orgId(),post.userId(),post.postId(),
+                "franchise:"+post.userId()+":"+key);
+        String original=Long.toString(reimbursementId);
+        if (receipts.size()==1 && receipts.get(0)!=null) {
+            return Map.of("kind","EMPLOYEE_RECOVERY","state","REGISTERED","payableId",original,"receiptId",receipts.get(0));
+        }
+        // An unmatched or retired receipt is not proof the money was never registered.
+        return Map.of("kind","EMPLOYEE_RECOVERY","payableId",original,
+                "state",receipts.isEmpty()?"NOT_REGISTERED":"REVIEW_REQUIRED");
+    }
+    @Transactional
     public long register(PostSnapshot post,String key,EntryCommand cmd) {
         return register(post,key,cmd,true);
     }
