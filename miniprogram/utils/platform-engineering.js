@@ -316,7 +316,7 @@ module.exports = {
   api, online, dateOf, timestampDate, actorName, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
-  idemFingerprint, materialPlanPayload
+  idemFingerprint, materialPlanPayload, emptyArrival
 };
 
 // ===================== 在线编排（record/projects/home 页 API 态；wx 依赖仅限上传 helper） =====================
@@ -431,6 +431,10 @@ function idemFingerprint(action, form) {
     if (k === 'nodes') return action === 'plan' ? { ns: (v || []).map(FP_NODES) } : undefined;
     return v;
   });
+}
+
+function emptyArrival(date) {
+  return { actual:'', batchExpected:'', quality:'合格', transaction:'', note:'', file:null, date, supplyReview:'' };
 }
 
 function materialPlanPayload(form, node) {
@@ -859,15 +863,24 @@ function recordView(bundle, ctx) {
       quantity: l.quantity, received: l.received, remaining: l.remaining, cancelled: !!l.cancelled,
       locked: l.locked, termsLocked: !l.termsEditable, termsReviewPending: l.termsReviewPending === true, supplier: (previousLines.find(old => old.id === l.id) || {}).supplier || l.supplier || '',
       expectedArrivalDate: previousLines.find(old => old.id === l.id)?.expectedArrivalDate ?? l.expectedArrivalDate, actual: '', adjust: '' }));
-    if (own && !delivery && plan.arrival !== '已验收齐全' && !plan.cancelled) {
-      // 每次刷新按最新余量重建可收材料和数量提示。
-      form.supplyOptions = (plan.lines || []).filter(l => !l.cancelled && l.supplyId && Number(l.remainingQty) > 0)
-        .map(l => ({ id: String(l.supplyId), label: l.name + ' · 余 ' + l.remainingQty + (l.unit || ''),
-          remaining: l.remainingQty, limitText: ('本次最多可收 ' + l.remainingQty + ' ' + (l.unit || '')).trim() }));
+    // 余量可变，草稿只归属于原项目、计划、材料、供货四元组。
+    const old = form.supplyOptions?.find(o => o.id === form.supplyId);
+    if (!opts.initialized) Object.assign(form, emptyArrival(today));
+    const receivable = own && !delivery && plan.arrival !== '已验收齐全' && !plan.cancelled;
+    form.supplyOptions = !receivable ? [] : plan.lines.filter(l => !l.cancelled && l.supplyId && Number(l.remainingQty) > 0
+      && (!opts.arrivalSupplyId || String(l.supplyId) === String(opts.arrivalSupplyId)))
+      .map(l => ({ id:String(l.supplyId), target:JSON.stringify([String(d.id),plan.id,l.id,String(l.supplyId)]),
+        label:l.name + ' · 余 ' + l.remainingQty + (l.unit || ''), remaining:l.remainingQty,
+        limitText:('本次最多可收 ' + l.remainingQty + ' ' + (l.unit || '')).trim() }));
+    const current = old && form.supplyOptions.find(o => o.target === old.target);
+    if (form.supplyId && !current) {
+      Object.assign(form, emptyArrival(today), {supplyReview:'原供货项已收齐或变更，请核对后重新选择，原凭据不会转记。'});
+    }
+    const selected = current || (!form.supplyReview && form.supplyOptions[0]);
+    form.supplyId = selected?.id || '';
+    form.supplyLabel = selected?.label || '';
+    if (receivable) {
       if (form.supplyOptions.length) {
-        const stillValid = form.supplyOptions.find(o => o.id === form.supplyId);
-        form.supplyId = (stillValid && form.supplyId) || form.supplyOptions[0].id;
-        form.supplyLabel = stillValid ? stillValid.label : form.supplyOptions[0].label;
         fields = [viewField('supplyId', '确认到货的供应事项', 'supply'),
           viewField('actual', '实际到货数量', 'digit'), viewField('date', '到货日期', 'date'),
           viewField('transaction', '收货流水号'), viewField('file', '到货凭据（JPG/PNG）', 'file'),

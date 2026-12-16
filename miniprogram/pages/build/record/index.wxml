@@ -353,6 +353,7 @@
      </block>
    </block>
    <block wx:if="{{view==='material'&&plan}}">
+    <text wx:if="{{form.supplyReview}}" class="eng-error">{{form.supplyReview}}</text>
     <view wx:if="{{plan.note||plan.photoAssetIds.length}}" class="eng-section material-plan-evidence">
      <view class="eng-heading"><text>材料计划说明</text></view>
      <text wx:if="{{plan.note}}" class="eng-muted">{{plan.note}}</text>

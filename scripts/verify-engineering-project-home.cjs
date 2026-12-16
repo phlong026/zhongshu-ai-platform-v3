@@ -1696,3 +1696,55 @@ test('F07 回滚后端保留原开工准备字段，不把旧收款口径冒充�
   assert.deepEqual([body.total,body.signAfter,body.baseDone,body.capDone],[1123.45,123.45,1000,0]);
   assert.ok(!Object.hasOwn(body,'receivableView'));
 });
+
+test('整单收货：换行不带旧凭据，原行同时收齐不能自动改记另一种材料',async()=>{
+ const f=await fixture();
+ const lines=[
+   {materialId:'21',supplyId:'22',name:'钢筋',quantity:12,received:6,remaining:6,unit:'吨',termsLocked:false},
+   {materialId:'31',supplyId:'32',name:'水泥',quantity:10,received:0,remaining:10,unit:'袋',termsLocked:false}
+ ];
+ f.materials={projectId:id,plans:[{materialPlanId:'20',nodeId:'802',arrival:'部分到货',lines}]};
+ await f.open(Hub.url(id,'material',{planId:'20'}));
+ const p=getCurrentPages().at(-1);
+ const draft=()=>p.setData({'form.actual':'2','form.batchExpected':'3','form.note':'钢筋到场','form.transaction':'steel-1',
+   'form.file':{path:'/steel.jpg'},'fileNames.file':'steel.jpg','form.date':'2026-01-01','form.quality':'不合格'});
+ draft();
+ p.supplyPick({detail:{value:'0'}});
+ assert.equal(p.data.form.transaction,'steel-1');
+ p.supplyPick({detail:{value:'1'}});
+ assert.equal(p.data.form.supplyId,'32');
+ for(const k of ['actual','batchExpected','note','transaction','file'])assert.ok(!p.data.form[k],k);
+ assert.notEqual(p.data.form.date,'2026-01-01');
+ assert.notEqual(p.data.form.quality,'不合格');
+ assert.ok(!p.data.fileNames.file);
+ p.supplyPick({detail:{value:'0'}});draft();
+ lines.reverse();
+ await p.refreshOnline(false);
+ assert.equal(p.data.form.supplyId,'22');assert.equal(p.data.form.transaction,'steel-1');
+ lines[1].remaining=0;lines[1].received=12;
+ await p.refreshOnline(false);await p.refreshOnline(false);
+ assert.ok(!p.data.form.supplyId);
+ assert.ok(!p.data.form.file);
+ assert.match(p.data.form.supplyReview,/重新选择|核对/);
+ await p.perform({currentTarget:{dataset:{action:'arrival'}}});
+ assert.equal(f.writes.length,0);
+ p.supplyPick({detail:{value:'0'}});
+ assert.equal(p.data.form.supplyId,'32');assert.ok(!p.data.form.supplyReview);
+ assert.ok(!p.data.form.transaction);
+});
+test('同号供应事项更换项目、计划、材料或原项取消均不继承已选凭据',()=>{
+ for(const target of ['project','plan','line','cancel']){
+  const line={materialId:'21',supplyId:'22',name:'钢筋',quantity:12,received:6,remaining:6,unit:'吨'};
+  const plan={materialPlanId:'20',arrival:'部分到货',lines:[line]};
+  const data={detail:{id,managerUserId:'71'},materials:{plans:[plan]}};
+  const ctx={view:'material',planId:'20',userId:'71',writeRole:true};
+  const form=P.recordView(data,ctx).form;form.transaction='A';form.file={path:'/A.jpg'};
+  if(target==='project')data.detail.id='9191';
+  if(target==='plan')plan.materialPlanId=ctx.planId='9090';
+  if(target==='line')line.materialId='98';
+  if(target==='cancel')line.cancelled=true;
+  const changed=P.recordView(data,{...ctx,initialized:true,form});
+  assert.ok(!changed.form.file,target);assert.ok(!changed.form.transaction,target);
+  assert.ok(!changed.form.supplyId,target);
+ }
+});
