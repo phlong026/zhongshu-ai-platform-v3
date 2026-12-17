@@ -287,7 +287,7 @@
       <block wx:if="{{form.nodeReplaceAssetId}}"><button class="eng-outline" data-key="nodeFile" bindtap="upload">{{fileNames.nodeFile||'选择替换这一张的新凭据'}}</button><button wx:if="{{form.nodeFile}}" class="eng-link" data-file="{{form.nodeFile}}" bindtap="preview">预览新凭据</button></block>
      </view>
      <view class="record-field"><text>更正或撤回原因</text><input value="{{form.nodeReason}}" data-key="nodeReason" bindinput="input"/></view>
-     <button class="eng-outline eng-submit" data-action="node-correct" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" disabled="{{busy}}">保存更正</button><button wx:if="{{canReopen}}" class="eng-outline eng-submit" data-action="node-reopen" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" disabled="{{busy}}">撤回本节点完成</button><text wx:else class="eng-muted">只有最近完成、且下一节点还没开始记录的节点可以撤回。</text>
+     <button class="eng-outline eng-submit" data-action="node-correct" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" disabled="{{busy}}">保存更正</button><button wx:if="{{canReopen}}" class="eng-outline eng-submit" data-action="node-reopen" data-project-id="{{p.id}}" data-object-id="{{writeObject}}" bindtap="perform" disabled="{{busy}}">撤回本节点完成</button><text wx:else class="eng-muted">{{reopenReason || '只有最近完成、且下一节点还没开始记录的节点可以撤回。'}}</text>
     </view>
   <button class="eng-outline node-rectify" data-url="/pages/build/issues/index?project={{p.id}}&node={{node.id}}" bindtap="go">现场整改与复验<image class="eng-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></button>
   <view wx:if="{{node.status==='已完成'&&nextNodeUrl}}" class="page-actions record-actions node-actions">

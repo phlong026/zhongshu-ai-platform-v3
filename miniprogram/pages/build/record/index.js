@@ -640,7 +640,7 @@ Page({
     const siteEntry=view==='node'&&this.nodeFocus==='record';
     const data=P.recordView(bundle,{view:this.data.view,stage:this.stage,planId:this.planId,nodeId:this.nodeId,siteEntry,
       filter:this.filter,tag:this.tag,arrivalSupplyId:selected.supplyId||this.homeSupply,
-      form:this.data.form,initialized:this.initialized&&!reset,userId,
+      form:this.data.form,initialized:this.initialized&&!reset,userId,postId:post,
       cameras:cameraData.rows,cameraError:cameraData.error||'',handlers,
       today:localDate(),
       writeRole,
