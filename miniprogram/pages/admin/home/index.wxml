@@ -24,6 +24,7 @@
     <text>{{item.label}}</text><text class="figure {{item.value.length>6?'fitted':''}}">{{item.value}}</text>{{item.unit}}
    </button>
   </view>
+  <button class="more brief-link" bindtap="openBrief">经营简报 · 查看历史版本 ›</button>
  </view>
  <button wx:if="{{homeAccessError||homeRefreshError||overviewError||homeRefreshing||overviewLoading}}" class="message" bindtap="retryHome">{{homeAccessError||overviewError||(homeRefreshError?'更新失败': '更新中…')}}{{homeAccessError||homeRefreshError||overviewError?' · 点此重试':''}}</button>
  <block wx:if="{{homeFinanceTab==='ledger'}}">

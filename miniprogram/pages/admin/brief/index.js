@@ -51,42 +51,72 @@ Page({
     return context.postKey === String((PP.apiPost() || {}).postId || '');
   },
 
+  clearSource() {
+    this._source = null;
+    this._snapshotKey = null;
+    this._snapshotPeriod = '';
+    this.setData({ ready:false, brief:null, lastSuccess:'', archiveNotice:'', archiveError:'' });
+  },
+  currentSource() {
+    if (this._hidden || this.data.refreshing || this.data.archiveBusy) return null;
+    if (!PP.online() || !this.stillHere(this._source?.context)) {
+      this.clearSource();
+      return null;
+    }
+    return this._source;
+  },
+  openSnapshot(e) {
+    const source = this.currentSource();
+    if (!source) return;
+    const id = String(e.currentTarget.dataset.id);
+    const rows = source.snapshots.filter(row=>String(row.id)===id);
+    if (rows.length!==1) return;
+    this.setData({brief:Brief.archivedBrief(source,rows[0]),archiveNotice:'',archiveError:''});
+  },
+  showLive() {
+    // 回到「实时」时重新读，不把归档前的旧查询结果当成最新经营数字。
+    if (this.data.brief?.mode === 'frozen' && this.currentSource()) return this.load();
+  },
   retry() {
     return this.load();
   },
   cashLedger() {
-    if (PP.online() && !this._hidden) require('../../../utils/page-navigation').open('/pages/admin/cash-ledger/index?period=' + encodeURIComponent(this.data.period));
+    if (this.data.brief?.mode!=='frozen' && this.currentSource()) require('../../../utils/page-navigation').open('/pages/admin/cash-ledger/index?period=' + encodeURIComponent(this.data.period));
   },
 
   async load() {
     if (!PP.online()) {
-      this._operating = null;
+      this.clearSource();
       this.setData({ ready: false, refreshing: false, lastSuccess: '', error: '请先登录后端账号', brief: null });
       return;
     }
     const period = this.data.period, scope = apiScope(), request = this._load = {};
-    const identity = JSON.stringify([scope, period]);
+    const context = {scope, period, session:http.sessionGeneration(), postKey:String((PP.apiPost()||{}).postId||'')};
+    const identity = JSON.stringify(context);
     if (this._identity !== identity) {
       this._identity = identity;
-      this._operating = null;
+      this.clearSource();
       this.setData({ ready: false, brief: null, lastSuccess: '' });
     }
     this.setData({ error: '', refreshing: true });
     const [analytics, snapshots] = await Promise.allSettled([PP.api.operating.analytics(period), PP.api.operating.snapshots(period)]);
     if (this._hidden || this._load !== request || period !== this.data.period) return;
-    if (scope !== apiScope() || [analytics, snapshots].some(result => denied(result.reason))) {
-      this._operating = null;
+    if (!this.stillHere(context) || [analytics, snapshots].some(result => denied(result.reason))) {
+      this.clearSource();
       this.setData({ ready: false, refreshing: false, brief: null, lastSuccess: '', error: '当前身份无法查看经营简报' });
       return;
     }
-    const updated = analytics.status === 'fulfilled' && Array.isArray(analytics.value?.trend);
-    if (updated) this._operating = analytics.value;
-    const snapshotsReady = snapshots.status === 'fulfilled' && Array.isArray(snapshots.value?.snapshots);
-    this.setData({ ready: true, refreshing: false,
-      ...(updated ? { lastSuccess: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') } : {}),
-      error: !updated && this._operating ? '经营简报更新失败，显示上次数据' : '',
-      brief: Brief.briefView({ period, currentPeriod: PP.currentPeriod(), operating: this._operating,
-        snapshots: snapshotsReady ? snapshots.value.snapshots : [], snapshotsStatus: snapshotsReady ? 'ready' : 'error' }) });
+    const updated = analytics.status === 'fulfilled' && Array.isArray(analytics.value?.trend)
+      && (!analytics.value.period || analytics.value.period === period)
+      && analytics.value.trend.every(row=>row && typeof row === 'object')
+      && (!analytics.value.trend.length || analytics.value.trend.some(row=>row.period===period));
+    const snapshotsReady = snapshots.status === 'fulfilled' && snapshots.value?.period===period
+      && Array.isArray(snapshots.value.snapshots) && snapshots.value.snapshots.every(row=>row&&row.id!=null);
+    this._source = {context,period,currentPeriod:PP.currentPeriod(),operating:updated ? analytics.value : null,
+      snapshots:snapshotsReady ? snapshots.value.snapshots : [],snapshotsStatus:snapshotsReady?'ready':'error'};
+    this.setData({ ready:true, refreshing:false, error:'',
+      lastSuccess:updated ? new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '',
+      brief:Brief.briefView(this._source) });
   },
 
   month(e) {
@@ -114,7 +144,8 @@ Page({
   /** 归档快照：二次确认 + 可选备注（后端只允许过去月；当月按钮已禁用） */
   archive() {
     const brief = this.data.brief;
-    if (!brief || brief.archive.disabled || this.data.archiveBusy || this.data.refreshing || this.data.error) return;
+    const source = this.currentSource();
+    if (!source || !source.operating || !brief || brief.archive.disabled || this.data.archiveBusy || this.data.refreshing || this.data.error) return;
     if (!PP.online()) return this.setData({ archiveError: '请先登录后端账号' });
     const period = this.data.period;
     wx.showModal({
@@ -123,7 +154,7 @@ Page({
       editable: true,
       placeholderText: '归档备注（可选，200 字以内）',
       success: res => {
-        if (!res.confirm) return;
+        if (!res.confirm || this._source !== source || this.data.brief?.mode==='frozen' || this.currentSource()!==source) return;
         const note = String(res.content || '').trim();
         if (note.length > 200) return this.setData({ archiveError: '归档备注请控制在 200 字以内' });
         this.setData({ archiveBusy: true, archiveError: '', archiveNotice: '' });

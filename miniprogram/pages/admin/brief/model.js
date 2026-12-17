@@ -231,11 +231,11 @@ function briefView(input) {
     periodLabel: periodLabel(period),
     mode,
     cutoffText: operating?.asOf ? '截至 ' + operating.asOf : mode === 'live' ? '当月实时' : '截至所选月末',
-    modeText: mode === 'live' ? '当月 · 实时简报' : (mode === 'archive' ? '历史月 · 可归档' : '未开始月份'),
+    modeText: mode === 'live' ? '当月 · 实时简报' : (mode === 'archive' ? '历史月 · 实时查询' : '未开始月份'),
     modeNote: mode === 'live'
       ? '当月为实时口径：直读经营分析，不生成快照。'
       : (mode === 'archive'
-        ? '历史月为归档口径：可按需归档快照，数据修订后再次归档生成新版本。'
+        ? '按目前已核实记录重算所选月，非已归档金额。可在下方分别查看各版本。'
         : '该月份尚未开始，暂无经营数据。'),
     degraded: !operating,
     degradedText: operating ? '' : '经营数据加载失败，请稍后重试',
@@ -260,7 +260,30 @@ function briefView(input) {
   return view;
 }
 
+/** 已归档数据来自所选记录自身，绝不与实时数拼接。JSON 字符串为旧后端合同。 */
+function archivedBrief(input,row) {
+  let report = row.report;
+  if (typeof report === 'string') {
+    try { report = JSON.parse(report); } catch (_) { report = null; }
+  }
+  const period = input.period;
+  const end = new Date(Date.UTC(Number(period.slice(0,4)), Number(period.slice(5)), 0)).toISOString().slice(0,10);
+  const valid = String(row.asOf) === end && Number.isSafeInteger(Number(row.version)) && Number(row.version)>0
+    && report && (!report.period || report.period === period) && (!report.asOf || report.asOf === end)
+    && Array.isArray(report.trend) && report.trend.every(r=>r&&typeof r==='object')
+    && report.trend.some(r=>r.period===period) && report.totals && typeof report.totals==='object'
+    && ['incomeComposition','paidComposition'].every(key=>report[key]==null || (Array.isArray(report[key]) && report[key].every(r=>r && typeof r==='object')));
+  const result = briefView({...input, operating:valid ? {...report,asOf:undefined} : null});
+  result.mode = 'frozen';
+  result.modeText = '已归档 · v' + row.version;
+  result.modeNote = valid ? '仅显示归档时保存的金额，不含归档后修订。' : '此版本不可读取，请核对原快照。';
+  result.cutoffText = '归档截至 ' + end;
+  result.degradedText = valid ? '' : '原快照缺失或与所选月份不符，不展示实时金额';
+  result.archive = { disabled:true, label:'查看归档中' };
+  return result;
+}
 module.exports = {
+  archivedBrief,
   DASH,
   AGING_ORDER,
   AGING_LABEL,

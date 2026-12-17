@@ -373,3 +373,51 @@ test('经营简报和历史快照：只展示已核待收，待核不进账龄�
   assert.match(liveText, /截至 2026-11-15/);
   assert.doesNotMatch(liveText, /截至所选月末|期末待收余额/);
 });
+
+// V3-C07：历史版本只能回放原快照，不借用最新金额。
+function briefHarness(){
+  const fs=require('node:fs'),vm=require('node:vm');
+  const period='2026-11', report=net=>({trend:[{period,netCents:net}],totals:{payableOutstandingCents:net,verifiedReceivableCents:net}});
+  const state={scope:'org-1',writes:0,version:1};
+  state.rows=[{id:'90071992547409971',version:1,asOf:'2026-11-30',report:JSON.stringify(report(12300))},
+    {id:'90071992547409972',version:2,asOf:'2026-11-30',supersedes:'90071992547409971',report:JSON.stringify(report(45600))}];
+  state.api={analytics:async()=>report(79900),snapshots:async()=>({period,snapshots:state.rows}),snapshot:async()=>{state.writes++}};
+  const deps={'../../../utils/platform-performance':{api:{operating:state.api},online:()=>true,apiPost:()=>({postId:'7',roleCode:'boss',orgType:'store'}),currentPeriod:()=>'2026-12'},
+    './model':require('../miniprogram/pages/admin/brief/model'),'../../../api/http':{sessionGeneration:()=>state.version},'../../../utils/api-scope':()=>state.scope};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'pages/admin/brief/index.js'),'utf8'),{
+    Page(page){state.page={...page,setData(p){Object.assign(this.data,p)}}},
+    wx:{showModal(args){state.modal=args}},require:name=>deps[name]
+  });
+  state.page.onLoad({period});state.select=index=>state.page.openSnapshot({currentTarget:{dataset:{id:state.rows[index].id}}});
+  state.net=()=>state.page.data.brief.metrics.find(m=>m.key==='net').value;
+  return state;
+}
+
+test('工作台进入简报继承所选月，回看历史 v1/v2 与实时互不覆盖',async()=>{
+  const fs=require('node:fs'),home=path.join(root,'pages/admin/home/');
+  assert.match(fs.readFileSync(home+'index.wxml','utf8'),/bindtap="openBrief"[^>]*>[^<]*经营简报/);
+  assert.match(fs.readFileSync(home+'index.js','utf8'),/admin\/brief\/index\?period=.*this\.platPeriod/);
+  const h=briefHarness();await h.page.onShow();
+  assert.equal(h.net(),'¥799.00');assert.match(h.page.data.brief.modeText,/实时/);
+  h.select(0);assert.equal(h.net(),'¥123.00');assert.match(h.page.data.brief.modeText,/v1/);
+  h.select(1);assert.equal(h.net(),'¥456.00');assert.match(h.page.data.brief.modeText,/v2/);
+  h.page.archive();assert.equal(h.modal,undefined);
+  h.api.analytics=async()=>({trend:[{period:'2026-11',netCents:81500}],totals:{}});
+  await h.page.showLive();assert.equal(h.net(),'¥815.00');assert.equal(h.writes,0);
+});
+test('错月、损坏快照、过期会话不回退到实时数字，不跨岗归档',async()=>{
+  const h=briefHarness();h.rows[0].report='{}';h.rows[1].asOf='2026-10-31';await h.page.onShow();
+  for(const i of [0,1]){h.select(i);assert.equal(h.page.data.brief.degraded,true);assert.deepEqual(Array.from(h.page.data.brief.metrics),[]);await h.page.showLive()}
+  h.page.archive();assert.ok(h.modal);h.version++;h.modal.success({confirm:true,content:''});assert.equal(h.writes,0);
+  h.select(0);assert.equal(h.page.data.brief,null);
+});
+test('实时简报失败不保留旧金额，仍可单独查看有效的冻结版本',async()=>{
+  const h=briefHarness();await h.page.onShow();h.api.analytics=async()=>{throw Error('断网')};await h.page.retry();
+  assert.equal(h.page.data.brief.degraded,true);h.select(1);assert.equal(h.net(),'¥456.00');
+  h.scope='org-2';h.select(0);assert.equal(h.page.data.brief,null);
+});
+test('错月实时响应不能替代目标月，归档后的回看仍只展示原版本',async()=>{
+  const h=briefHarness();h.api.analytics=async()=>({trend:[{period:'2026-10',netCents:10000}],totals:{}});
+  await h.page.onShow();assert.equal(h.page.data.brief.degraded,true);
+  h.select(1);assert.equal(h.net(),'¥456.00');assert.equal(h.writes,0);
+});

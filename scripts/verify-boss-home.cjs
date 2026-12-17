@@ -1325,3 +1325,25 @@ test('runtime-16: 老板账本项目贡献不等待建档资格，建档仍按�
   await Promise.all([refresh,cash]);await flush();
   assert.equal(h.page.data.canCreate,true);
 });
+
+test('老板部门页严格按当前业务/工程取数，刷新失败不显示旧资金',async()=>{
+  const h=await setup({},'department','owner');
+  const calls=()=>h.calls.filter(c=>c.url==='/franchise/home');
+  assert.equal(calls().at(-1).data.department,'business');
+  assert.equal(calls().at(-1).data.role,'owner');
+  await h.page.reload('engineering');assert.equal(calls().at(-1).data.department,'engineering');
+  h.intercept((url,request)=>{if(url!=='/franchise/home')return false;request.fail({errMsg:'断网'});return true});
+  await h.page.reload('business');
+  assert.ok(h.page.data.large.every(c=>!c.known && c.value==='—'));
+});
+
+test('C07 从老板工作台直接点进简报时带上当前月份，不必重复选择', async() => {
+  const h=await setup();
+  h.page.platPeriod='2026-10';
+  const ui=await h.runtime.currentPage();
+  const entry=await ui.$('button[bindtap="openBrief"]');
+  assert.ok(entry);
+  await entry.tap();await flush();
+  assert.equal(getCurrentPages().at(-1).route,'pages/admin/brief/index');
+  assert.equal(getCurrentPages().at(-1).data.period,'2026-10');
+});

@@ -373,6 +373,10 @@ Page({
       this.setData({profitReview:{error:'待核来源暂不可用或已变化，点此刷新财务概况'}});
     }
   },
+  openBrief() {
+    if (this.ownerHomeScope !== scope() || this.data.ownerArea !== 'home' || !this.platPeriod) return;
+    nav.open('/pages/admin/brief/index?period='+encodeURIComponent(this.platPeriod));
+  },
   openLedger(e) {
     if (this.ownerHomeScope !== scope()) return;
     const summary = e.currentTarget.dataset.view === 'summary';
