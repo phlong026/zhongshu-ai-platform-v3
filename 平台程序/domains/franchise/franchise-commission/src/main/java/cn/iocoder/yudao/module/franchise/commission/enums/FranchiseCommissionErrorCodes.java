@@ -30,6 +30,8 @@ public interface FranchiseCommissionErrorCodes {
     ErrorCode HANDOVER_DECISION_FORBIDDEN = new ErrorCode(1_111_000_019, "移交由被指定的工程负责人本人核查");
     ErrorCode HANDOVER_RETURN_REASON_REQUIRED = new ErrorCode(1_111_000_020, "退回请填写原因");
 
+    ErrorCode HANDOVER_BASIS_STALE = new ErrorCode(1_111_000_026,
+            "施工合同、付款计划或移交包已变更，请重新打开核对；原依据失效须退回补交");
     ErrorCode HANDOVER_SIGNED_CONTRACT_REQUIRED = new ErrorCode(1_111_000_025, "请先签署该客户的正式施工合同，再提交工程移交");
 
     ErrorCode SIMULATION_FORBIDDEN = new ErrorCode(1_111_000_022, "实体费用支付入口已取消，请在外部付款后登记实际流水和凭证");

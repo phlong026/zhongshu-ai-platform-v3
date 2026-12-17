@@ -40,6 +40,18 @@ final class LegacyCommissionFixtures {
         return id;
     }
 
+    static HandoverService.DecisionCommand reviewed(CommissionService commissions, PostSnapshot engineer, long id,
+                                                     String reason, boolean confirmed) {
+        return reviewed(commissions, engineer, id, reason, confirmed, false);
+    }
+
+    static HandoverService.DecisionCommand reviewed(CommissionService commissions, PostSnapshot engineer, long id,
+                                                     String reason, boolean confirmed, boolean transfer) {
+        var current = commissions.get(engineer, id).handovers().stream()
+                .filter(packet -> packet.getDecisionToken() != null).findFirst().orElseThrow();
+        return new HandoverService.DecisionCommand(reason, confirmed, transfer, current.getDecisionToken(), current.isDecisionReview());
+    }
+
     static long signedContract(JdbcTemplate jdbc, PostSnapshot actor, long customer) {
         long contract = IdUtil.getSnowflakeNextId();
         jdbc.update("""

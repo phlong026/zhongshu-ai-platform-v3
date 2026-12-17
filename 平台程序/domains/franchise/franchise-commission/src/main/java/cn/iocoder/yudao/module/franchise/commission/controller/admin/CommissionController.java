@@ -192,9 +192,10 @@ public class CommissionController {
             case "commission-feedback" -> commissionService.feedback(post, id, new FeedbackCommand(text(body)), key);
             case "packet-submit" -> handoverService.submit(post, id, packet(body), key);
             case "packet-return" -> handoverService.returnPacket(post, id,
-                    new DecisionCommand(str(body, "reason"), false), key);
+                    new DecisionCommand(str(body, "reason"), false, false, str(body, "decisionToken"), bool(body, "reviewed")), key);
             case "packet-receive" -> handoverService.receive(post, id,
-                    new DecisionCommand(null, bool(body, "confirmed"), bool(body, "confirmManagerTransfer")), key);
+                    new DecisionCommand(null, bool(body, "confirmed"), bool(body, "confirmManagerTransfer"),
+                            str(body, "decisionToken"), bool(body, "reviewed")), key);
             default -> throw exception(COMMISSION_STATE_INVALID);
         };
         return success(CommissionDetail.of(result));
