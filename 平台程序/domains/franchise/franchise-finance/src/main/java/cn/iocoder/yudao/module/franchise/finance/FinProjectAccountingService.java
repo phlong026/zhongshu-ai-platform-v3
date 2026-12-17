@@ -67,6 +67,13 @@ public class FinProjectAccountingService {
           SELECT l.* FROM payroll_commission_lines l
           JOIN chosen p ON p.company_id=l.company_id AND p.id=l.project_id
           WHERE l.amount_cents>0
+          UNION ALL
+          -- Contract commissions are independent payables, not payroll or engineering expenses.
+          SELECT NULL::bigint,q.company_id,split_part(q.source_ref,':',5)::bigint,split_part(q.source_ref,':',4),
+            to_char(q.business_date,'YYYY-MM'),NULL::integer,q.recipient,
+            '第'||split_part(q.source_ref,':',6)||'笔',to_jsonb(q.id),p.id,q.total_cents,'按合同签约额及已核实回款核算'
+          FROM qs q JOIN chosen p ON p.company_id=q.company_id AND p.sale_contract_id::text=split_part(q.source_ref,':',3)
+          WHERE q.source_type='performance' AND NOT q.deleted AND q.status<>'已作废'
         ), stage_cash AS (
         """ + ContractCashSql.STAGE_NET_AT_CUTOFF + """
         ), stage_remaining AS (
@@ -122,7 +129,9 @@ public class FinProjectAccountingService {
             'payrollRecordId',payroll_record_id::text,'userId',user_id::text,'userName',user_name,
             'jobFamily',job_family,'month',month,'version',version,'stage',stage,
             'amountCents',amount_cents::text,'basis',basis
-          ) ORDER BY month DESC,user_name,payroll_record_id),'[]'::jsonb)::text FROM project_commissions) AS project_commission_lines,
+          ) || CASE WHEN payroll_record_id IS NULL THEN jsonb_build_object('source','CONTRACT',
+            'payableId',stage_source#>>'{}') ELSE '{}'::jsonb END
+            ORDER BY month DESC,user_name,payroll_record_id,stage_source),'[]'::jsonb)::text FROM project_commissions) AS project_commission_lines,
           (SELECT COALESCE(sum(amount_cents),0) FROM engineering_expenses
             WHERE status='REGISTERED' AND payable_id IS NULL) AS unlinked_expense_cents,
           (SELECT COALESCE(jsonb_object_agg(category,amount::text),'{}'::jsonb)::text FROM cost_categories) AS cost_categories,

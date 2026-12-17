@@ -320,6 +320,10 @@ public class FinanceController {
     @PreAuthorize("@post.has('" + FinPermissions.REGISTER + "')")
     public CommonResult<Map<String, Object>> registerPayable(@RequestHeader("Idempotency-Key") String idempotencyKey,
                                                              @Valid @RequestBody PaymentServicePayableCommand cmd) {
+        if ("performance".equalsIgnoreCase(cmd.stage()) ||
+                cmd.agreementRef()!=null && cmd.agreementRef().startsWith("perf-commission:")) {
+            throw new cn.iocoder.yudao.framework.common.exception.ServiceException(403,"项目提成只能由核算原单生成");
+        }
         long id = paymentService.registerPayable(currentPost.require(), idempotencyKey, new FinPaymentService.PayableCommand(
                 currentPost.require().orgId(), cmd.projectId(), cmd.stage(),
                 cmd.totalCents() == null ? 0 : cmd.totalCents(), cmd.recipient(), cmd.agreementRef()));

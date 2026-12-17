@@ -36,6 +36,9 @@ class FinPayrollIntegrationTest extends FranchisePgIntegrationTest {
         directory(finance);directory(sales);directory(engineer);actor(finance);
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_project(id bigint primary key,company_id bigint,name text,status text,source_commission_id bigint,sale_contract_id bigint)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_contract(id bigint primary key,company_id bigint,status text,deleted boolean default false,signed_date date)");
+        jdbc.execute("ALTER TABLE fr_eng_project ADD COLUMN IF NOT EXISTS customer_id bigint");
+        jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS customer_id bigint");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS fr_perf_contract_rule(company_id bigint,contract_id bigint)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_payment_stage(id bigint primary key,company_id bigint,contract_id bigint,stage text,amount_cents bigint,status text,deleted boolean default false)");
         jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD COLUMN IF NOT EXISTS label varchar(80)");
         jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD COLUMN IF NOT EXISTS sequence int");
@@ -50,6 +53,13 @@ class FinPayrollIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,stage,label,sequence,trigger_type,trigger_node_index,plan_version,amount_cents,status) VALUES(?,?,?,'STAGE_CUSTOM','外墙验收',4,'NODE_COMPLETED',6,3,20000,'PENDING')",stage,finance.orgId(),contract);
     }
     @AfterEach void clearActor(){TenantContextHolder.clear();org.springframework.security.core.context.SecurityContextHolder.clearContext();}
+
+    @Test void legacyClientsCannotAddAnIndependentCommissionToSalary() {
+        jdbc.update("INSERT INTO fr_perf_contract_rule(company_id,contract_id) VALUES(?,?)",finance.orgId(),contract);
+        var line=new FinPayrollService.CommissionLine(project,stage,500,"项目提成");
+        var oldClient=record(sales,"BUSINESS",0,null,90000,0,List.of(line));
+        assertThatThrownBy(()->service.saveRecord(finance,"duplicate",oldClient)).hasMessageContaining("勿计入工资");
+    }
 
     @Test void scorecardsHaveSixRolesAndUseEffectiveWeightsWithoutRoundingTwice() {
         assertThat(PayrollIncentives.SCHEMES).hasSize(6);
