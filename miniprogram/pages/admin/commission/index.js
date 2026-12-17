@@ -9,18 +9,22 @@ const blankForm = () => ({ amount:'', signAfter:'',baseDone:'',capDone:'',assign
 const clean = () => ({ ready:false, commissionPolicyReady:false, error:'', busy:false, actor:{}, canEditPolicy:false, commissionRows:[], commissionProjects:[], commissionProjectIndex:0, commissionStaff:[], commissionStaffIndex:0, commissionForm:blankForm() });
 
 Page({
+  ...require('./contracts'),
   data:clean(),
   onLoad(options = {}) {
     this.options = options;
     this.selectedProjectId = options.id || '';
     const stage = {SIGN_AFTER:'start',BASE_DONE:'base',CAP_DONE:'topping'}[options.reviewStage];
     if (stage && options.id) this.reviewRequest = {projectId:options.id, stage};
-    this.setData({returnLabel:options.from==='finance-profile'?'返回我的':options.from==='payroll'?'返回薪酬核算':'返回上一页'});
+    this.setData({contractMode:!this.reviewRequest,returnLabel:['finance-profile','owner-profile'].includes(options.from)?'返回我的':options.from==='payroll'?'返回薪酬核算':'返回上一页'});
   },
   returnToOrigin() { if(!this.data.busy) return N.back({fallback:['finance','finance-lead'].includes(P.apiPost()?.roleCode)?'/pages/admin/finance-desk/index?view=profile':undefined}); },
-  onShow() { this.refresh(); 
+  onShow() {
+    if (this.__upload && this.__contracts?.alive()) return;
+    return this.refresh();
   },
   refresh() {
+    if (this.data.contractMode) return this.loadContracts();
     if (P.online()) return this.refreshOnline();
     this.setData({ ...clean(), error: '请先登录后端账号' });
   },
@@ -40,7 +44,7 @@ Page({
           .catch(() => [])
       ]);
       if(!alive())return;
-      const projects = view.map(row => ({ id: row.projectId, name: row.project }));
+      const projects = view.filter(row=>!row.noPolicy).map(row => ({ id: row.projectId, name: row.project }));
       if (!projects.some(row => row.id === this.selectedProjectId)) this.selectedProjectId = projects[0]?.id || '';
       const selected = view.find(row => row.projectId === this.selectedProjectId);
       const staff = members.length ? members : [];
@@ -49,7 +53,7 @@ Page({
       this.__policyScope = selected && actualBoss ? { projectId:selected.projectId, session, post:requested } : null;
       this.setData({
         ready: true, commissionPolicyReady:!!this.__policyScope, error: '', actor: { role: post.roleCode, companyId: post.orgId, demo: false },
-        canEditPolicy: actualBoss, commissionRows: view, commissionProjects: projects,
+        canEditPolicy: actualBoss && projects.length>0, commissionRows: view.filter(row=>!row.noPolicy), commissionProjects: projects,
         commissionProjectIndex: Math.max(0, projects.findIndex(x => x.id === this.selectedProjectId)),
         commissionStaff: staff, commissionStaffIndex: staffIndex,
         commissionForm: { ...blankForm(), amount: selected && selected.totalText !== '—'
@@ -74,7 +78,7 @@ Page({
     if (!project || this.data.busy || project.id === this.selectedProjectId) return;
     this.selectedProjectId = project.id;
     this.setData({ commissionProjectIndex:index, commissionForm:blankForm(), commissionReview:null, error:'' });
-    this.refresh();
+    if (P.online()) this.refreshOnline();
   },
   commissionStaff(event) {
     const index = Number(event.detail.value), member = this.data.commissionStaff[index];

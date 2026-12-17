@@ -59,6 +59,9 @@ const cycles = {
 };
 
 const commission = {
+  contracts: () => http.get('/franchise/performance/commission/contracts'),
+  confirmContract: (action, data, key) =>
+    http.post('/franchise/performance/commission/contracts/' + action, data, idem(key, action)),
   /** 对账行（每策略×两阶段五态状态机+paid/outstanding/reviewDue） */
   rows: () => http.get('/franchise/performance/commission/rows'),
   /** 提成规则（幂等；严格 boss——owner 持码越界 000；已有 release 硬锁 004） */

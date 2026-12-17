@@ -126,6 +126,7 @@ function managementEntries(a) {
       const items = [{ text: '成员与权限', url: account('api-members'), icon: '/assets/icons/profile-users.svg' }];
       if (a.orgType === 'store' && a.role === 'boss') {
         items.unshift({ text: '加盟商资料', url: '/pages/account/store-profile/index', icon: '/assets/account-shop.jpg' });
+        items.unshift({ text: '提成规则', url: '/pages/admin/commission/index?from=owner-profile', icon:'/assets/management-receipt.jpg' });
       }
       return items;
     }
