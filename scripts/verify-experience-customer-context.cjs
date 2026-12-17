@@ -734,3 +734,25 @@ test('an explicit old contract link reads that original history and cannot fall 
   assert.equal(h.page.data.noSignedContract,true);
   assert.equal(h.page.data.delivery,null);
 });
+
+test('pending declaration prevents the sales contract void dialog and stale server refusals remain actionable', () => {
+  const file = path.join(ROOT,'miniprogram/pages/workflow/index.js');
+  const modals = [];
+  let page;
+  vm.runInNewContext(fs.readFileSync(file,'utf8'),{
+    Page: value => { page = value; },
+    require: require('node:module').createRequire(file),
+    wx: {showModal: config => modals.push(config)}
+  });
+  page.setData = patch => Object.assign(page.data,patch);
+  const card = CRM.contractRow({contract:{id:'11',status:'SIGNED',revision:7},declarations:[
+    {id:'333',status:'PENDING',stage_id:'101',amount_cents:10000,method:'cash'}]});
+  page.setData({salesContracts:[card]});
+  page.platformContractVoid({currentTarget:{dataset:{id:'11'}}});
+  assert.equal(modals.length,0);
+  assert.match(page.data.contractError,/请财务核对原单/);
+  card.declarations[0].status='RETURNED';
+  page.platformContractVoid({currentTarget:{dataset:{id:'11'}}});
+  assert.equal(modals.length,1);
+  assert.match(CRM.errorMessageSales({code:1113000013}),/请财务核对原单/);
+});

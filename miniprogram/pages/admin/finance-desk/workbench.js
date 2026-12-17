@@ -33,6 +33,9 @@ module.exports = function (page, api) {
   page.returnCollectionDeclaration=function(e){
     const id=Accounting.id(e.currentTarget.dataset.id);
     if(!id)return;
+    const source=String(this.data.journeyDeclaration?.id)===id?this.data.journeyDeclaration:
+      this.data.collectionDeclarations?.find(row=>String(row.id)===id);
+    const voided=source?.contract_voided===true;
     const requests=this.__collectionReturnRequests ||= new Map();
     const authorized=()=>requests===this.__collectionReturnRequests&&!this.__disposed&&['finance','finance-lead'].includes(auth.currentApiPost()?.roleCode);
     if(!authorized()||this.data.wbBusy||this.data.declarationPending)return;
@@ -47,7 +50,7 @@ module.exports = function (page, api) {
         if(!alive())return;
         requests.delete(id);
         if(String(this.data.journeyDeclaration?.id||'')===id&&this.closeFinanceEntry)this.closeFinanceEntry();
-        this.loadWorkbench();if(this.refreshFinanceTasks)this.refreshFinanceTasks();wx.showToast({title:'已退回补充'});
+        this.loadWorkbench();if(this.refreshFinanceTasks)this.refreshFinanceTasks();wx.showToast({title:voided?'已退回原申报':'已退回补充'});
       }catch(error){
         if(!alive())return;
         const code=Number(error?.code??error?.status??error?.statusCode);
@@ -59,7 +62,7 @@ module.exports = function (page, api) {
     };
     if(requests.has(id))return run(requests.get(id));
     const alive=http.sessionGuard();
-    wx.showModal({title:'退回补充到账资料',editable:true,placeholderText:'填写需补充或更正的内容',success:result=>{
+    wx.showModal({title:voided?'退回原申报':'退回补充到账资料',editable:true,placeholderText:voided?'请填写原单核对结果和退回原因':'填写需补充或更正的内容',success:result=>{
       if(!result.confirm||!alive()||!authorized()||requests.has(id)||this.data.wbBusy||this.data.declarationPending)return;
       const reason=(result.content||'').trim();
       if(!reason||reason.length>500)return this.setData({workbenchError:'请填写退回原因，不超过500字'});
@@ -79,6 +82,7 @@ module.exports = function (page, api) {
     if(!['finance','finance-lead'].includes(auth.currentApiPost()?.roleCode))return;
     if(!this.data.journeyDeclaration||String(this.data.journeyDeclaration.id)!==id)return;
     if(!this.__declarationFormAlive?.())return;
+    if(this.data.journeyDeclaration.contract_voided)return this.setData({workbenchError:'原合同已作废，请核对原申报，不能直接确认到账。'});
     if(this.__collectionReturnRequests?.get(id)?.alive())return this.setData({workbenchError:'请先核对这笔退回结果，再确认到账'});
     let command=this.__declarationPending;
     if(command&&command.id!==id)return;
@@ -105,6 +109,10 @@ module.exports = function (page, api) {
       const code=Number(error?.code??error?.status??error?.statusCode),uncertain=!Number.isFinite(code)||code===-1||code>=500&&code<600;
       if(!uncertain)this.__declarationPending=null;
       const patch={wbBusy:false,declarationPending:uncertain,workbenchError:uncertain?'核实结果尚未确认，请按原资料重试。':error.message||error.msg||'核实失败'};
+      if(code===1113000014){
+        patch.journeyDeclaration={...this.data.journeyDeclaration,contract_voided:true};
+        patch.workbenchError='原合同已作废，请核对原申报，不能直接确认到账。';
+      }
       if(this.financeReadError)this.financeReadError(error,patch);else this.setData(patch);
     }
   };

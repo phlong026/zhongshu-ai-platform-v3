@@ -499,6 +499,8 @@ Page({
   const id=e.currentTarget.dataset.id,card=(this.data.salesContracts||[]).find(c=>c.id===String(id));
   if(this.data.busy)return;
   if(!card||card.revision==null)return this.setData({contractError:'数据已变化，请刷新后重试'});
+  // 这里只能看到本人申报；其他员工及工程申报由服务端在合同锁内统一判断。
+  if(card.declarations?.some(d=>d.status==='PENDING'))return this.setData({contractError:PF.errorMessageSales({code:1113000013})});
   wx.showModal({title:'作废合同',editable:true,placeholderText:'请填写作废原因',success:r=>{
    if(!r.confirm)return;
    const reason=(r.content||'').trim();

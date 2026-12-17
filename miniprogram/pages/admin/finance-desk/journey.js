@@ -88,7 +88,7 @@ module.exports=function(page,api){
   const name=kind==='employee'?row.payer_name+' · '+row.stage:row.projectName+' · '+row.name;
   // Authoritative status/金额 stay intact; local descriptions are supplementary.
   if(task.status)return null;
-  return {name,amount:'¥'+(kind==='declaration'?row.amountText:row.remainingText),status:kind==='declaration'?'核实到账':kind==='employee'?row.state:row.holdReason||(row.paidCents>0?'部分付款':'待付款'),clickable:kind!=='payable'||row.canPay};
+  return {name,amount:'¥'+(kind==='declaration'?row.amountText:row.remainingText),status:kind==='declaration'?(row.contract_voided?'原合同已作废 · 待核对':'核实到账'):kind==='employee'?row.state:row.holdReason||(row.paidCents>0?'部分付款':'待付款'),clickable:kind!=='payable'||row.canPay};
  };
  page.openFinanceTask=function(e){
   const d=e.detail?.item||e.currentTarget.dataset,key=d.key||d.id;
@@ -178,7 +178,7 @@ module.exports=function(page,api){
   const {rows:reimbursements,counts:reimbursementCounts}=J.reimbursementPresentation((this.data.reimbursementRows||[]).map(r=>({...r,...J.context(r,books,stages),
    eligibleText:V.money(r.eligible_cents),paidText:V.money(r.reimbursed_cents),remainingText:V.money(Math.abs(r.remaining)),recoveredText:V.money(r.recovered_cents)})));
   const declarations=(this.data.collectionDeclarations||[]).map(r=>({...r,...J.context({project_id:r.project_id,sourceRef:'sale:'+r.contract_id},books,stages),name:(r.customer_name||'业主')+' · '+contractStageName(r,stages),amountText:V.money(r.amount_cents),date:day(r.received_date)}));
-  const progress=[...reimbursements.filter(r=>r.state==='待报销'||r.state==='待归还').map(r=>({id:'employee:'+r.id,name:r.payer_name+' · '+r.stage,projectName:r.projectName,amount:'¥'+r.remainingText,status:r.remaining<0?'待员工归还':Number(r.reimbursed_cents)>0?'部分报销':'待报销',url:'/pages/admin/finance-desk/index?view=reimbursements'})),...payables.filter(r=>r.canPay&&r.sourceType!=='reimbursement'&&r.paidCents>0).map(r=>({id:'payable:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.remainingText,status:'部分付款',url:'/pages/admin/finance-desk/index?view=flows&tab=payables'})),...declarations.map(r=>({id:'declaration:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.amountText,status:'待核实到账',url:'/pages/admin/finance-desk/index?view=flows&tab=receivables'}))];
+  const progress=[...reimbursements.filter(r=>r.state==='待报销'||r.state==='待归还').map(r=>({id:'employee:'+r.id,name:r.payer_name+' · '+r.stage,projectName:r.projectName,amount:'¥'+r.remainingText,status:r.remaining<0?'待员工归还':Number(r.reimbursed_cents)>0?'部分报销':'待报销',url:'/pages/admin/finance-desk/index?view=reimbursements'})),...payables.filter(r=>r.canPay&&r.sourceType!=='reimbursement'&&r.paidCents>0).map(r=>({id:'payable:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.remainingText,status:'部分付款',url:'/pages/admin/finance-desk/index?view=flows&tab=payables'})),...declarations.map(r=>({id:'declaration:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.amountText,status:r.contract_voided?'原合同已作废 · 待核对':'待核实到账',url:'/pages/admin/finance-desk/index?view=flows&tab=receivables'}))];
   this.__journeyProgress=progress;
   const accounts=[...new Set([...(facts?.payments||[]),...(facts?.receipts||[])].map(r=>r.accountName).filter(Boolean))];
   const stageViews=stages.map(s=>({...s,hasRemaining:Number(s.amount_cents)>Number(s.collected_cents),stageName:s.stageLabel||J.stageName(s.stage),remainingText:V.money(Math.max(0,Number(s.amount_cents)-Number(s.collected_cents)))}));
