@@ -188,3 +188,23 @@ test('旧材料计划合计不可分配给多笔原应付或混有其他金额�
   assert.deepEqual(amounts(view([one,{...two,cancelled:true,materialReviewPending:true,...totals}]).materialSummary),[10000,3000,0]);
   assert.deepEqual(amounts(view([{...one,...totals},two]).materialSummary),[10000,3000,7000]);
 });
+
+test('只回部分字段的旧材料与父合计冲突时不拼接出新金额',()=>{
+  const projectId='4';
+  const line={nodeId:'3',name:'材料1',materialId:'10',payableId:'30',quantity:1};
+  const view=totalCents=>Eng.recordView({detail:{id:projectId,nodes:[{id:'3',name:'基础',status:'IN_PROGRESS'}]},
+    materials:{projectId,plans:[{totalCents:10000,paidCents:3000,remainingCents:7000,materialPlanId:'20',nodeId:'3',
+      lines:[{...line,totalCents}]}]},collections:{stages:[]},settle:{},followups:[]},
+    {view:'funding',nodeId:'3',termsRole:true});
+  const conflict=view(8000);
+  const {materialSummary,nodeMoney}=conflict;
+  for(const row of [materialSummary,nodeMoney]){
+    assert.equal(row.payableCents,null);
+    assert.equal(row.paidCents,null);
+    assert.equal(row.remainingAmountCents,null);
+  }
+  const html=screen('build/record/index',{...conflict,view:'funding',materialFinanceVisible:true}).replace(/\s+/g,' ');
+  assert.match(html,/材料应付\s*—.*已付\s*—.*扣除待核后余额\s*—.*旧材料金额不一致.*核对原应付/);
+  const accepted=view(10000).materialSummary;
+  assert.deepEqual([accepted.payableCents,accepted.paidCents,accepted.remainingAmountCents],[10000,3000,7000]);
+});

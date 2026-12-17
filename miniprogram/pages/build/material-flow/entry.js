@@ -118,9 +118,11 @@ function apply(view, bundle, materialId) {
     const source = indexed.get(materialId);
     view.plan.singleLine = true;
     view.plan.lines = line ? [line] : [];
-    view.plan.totalText = P.centsText(source?.totalCents);
-    view.plan.paidText = P.centsText(source?.paidCents);
-    view.plan.remainingText = P.centsText(source?.remainingCents);
+    if (!view.plan.amountReviewPending) {
+      view.plan.totalText = P.centsText(source?.totalCents);
+      view.plan.paidText = P.centsText(source?.paidCents);
+      view.plan.remainingText = P.centsText(source?.remainingCents);
+    }
   }
   const active = view.plan.lines.filter(line => !line.cancelled);
   view.plan.unpriced = active.filter(line => !line.payableId).length;

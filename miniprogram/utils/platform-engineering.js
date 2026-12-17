@@ -150,9 +150,12 @@ function plansView(summary, projectId = summary?.projectId ?? summary?.project_i
     // 多笔有效行、其他行有金额（即使是外工程/取消）时，不能把计划合计猜给某个原单。
     const lines = planRow.lines || [];
     const active = lines.filter(row => sameProject(row, projectId) && !row.cancelled && row.materialReviewPending!==true);
-    const fallback = !cancelledMaterialPlan(planRow) && sameProject(planRow, projectId) && active.length===1
-      && lines.every(row => row===active[0] || ['totalCents','paidCents','remainingCents']
-        .every(key => row[key]==null || Number(row[key])===0)) ? active[0] : null;
+    const moneyKeys = ['totalCents','paidCents','remainingCents'];
+    const candidate = !cancelledMaterialPlan(planRow) && sameProject(planRow, projectId) && active.length===1
+      && lines.every(row => row===active[0] || moneyKeys.every(key => row[key]==null || Number(row[key])===0)) ? active[0] : null;
+    const amountReviewPending = !!candidate && moneyKeys.some(key => candidate[key]==null && planRow[key]!=null)
+      && moneyKeys.some(key => candidate[key]!=null && planRow[key]!=null && Number(candidate[key])!==Number(planRow[key]));
+    const fallback = amountReviewPending ? null : candidate;
     const lineRemaining=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.remainingCents||0),0);
     return {
     id: String(planRow.materialPlanId), projectId: planRow.projectId ?? planRow.project_id,
@@ -165,8 +168,10 @@ function plansView(summary, projectId = summary?.projectId ?? summary?.project_i
     known: (planRow.lines || []).filter(l => !l.cancelled).every(l => l.totalCents > 0), complete: planRow.arrival === '已验收齐全',
     total: planRow.totalCents ?? lineTotal, paid: planRow.paidCents ?? linePaid,
     remaining: planRow.remainingCents ?? lineRemaining,
-    totalText: centsText(planRow.totalCents ?? lineTotal), paidText: centsText(planRow.paidCents ?? linePaid),
-    remainingText: centsText(planRow.remainingCents ?? lineRemaining),
+    amountReviewPending,
+    totalText: centsText(amountReviewPending ? null : planRow.totalCents ?? lineTotal),
+    paidText: centsText(amountReviewPending ? null : planRow.paidCents ?? linePaid),
+    remainingText: centsText(amountReviewPending ? null : planRow.remainingCents ?? lineRemaining),
     lines: (planRow.lines || []).map(l => ({
       id: String(l.materialId), projectId: l.projectId ?? l.project_id, name: l.name, spec: l.spec || '', unit: l.unit,
       remainingQty: l.remaining,
@@ -268,11 +273,13 @@ function fundsSummary(plans, installments, projectId, includeLegacy = false) {
     return Number.isSafeInteger(total) ? total : null;
   };
   const confirmedCents=sum('confirmedCents'), pendingCents=sum('pendingCents'), remainingCents=sum('remainingCents');
-  const payableCents = projectedPayables.reduce((total, payable) => total + payable.totalCents, 0);
-  const paidCents = projectedPayables.reduce((total, payable) => total + payable.paidCents, 0);
-  const remainingAmountCents = projectedPayables.reduce((total, payable) => total + (payable.held ? 0 : Math.max(0, payable.remainingCents)), 0);
+  const amountReviewPending = plans.some(plan => inProject(plan) && plan.amountReviewPending===true);
+  const payableCents = amountReviewPending ? null : projectedPayables.reduce((total, payable) => total + payable.totalCents, 0);
+  const paidCents = amountReviewPending ? null : projectedPayables.reduce((total, payable) => total + payable.paidCents, 0);
+  const remainingAmountCents = amountReviewPending ? null
+    : projectedPayables.reduce((total, payable) => total + (payable.held ? 0 : Math.max(0, payable.remainingCents)), 0);
   return {
-    payableCents, paidCents,
+    payableCents, paidCents, amountReviewPending,
     materialReviewCount:pending.size, termsReviewCount:holds.size, unknownReviewCount:unknown.size,
     materialReviewText:reviewText(line=>line.remainingCents ?? line.remainingAmountCents),
     reviewPaidText:reviewText(line=>line.paidCents),
