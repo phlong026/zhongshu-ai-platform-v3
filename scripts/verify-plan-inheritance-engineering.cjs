@@ -175,8 +175,10 @@ test('工程准备只读继承正式节点，保存只提交版本/现场/班组
   assert.ok(['total','first','signAfter','baseDone','capDone','file'].every(k => !(k in h.page.data.form)));
   const keys = h.nodes().filter(n => ['input','textarea','picker'].includes(n.tag)).map(n => n.attrs?.['data-key']);
   assert.ok(!keys.includes('total') && !keys.includes('signAfter'));
+  h.page.input({currentTarget:{dataset:{key:'workers'}},detail:{value:'木工班'}});
   await h.page.perform(tap('prepare'));
   const saved = h.calls.find(c => c[0] === 'prepare');
+  assert.equal(saved[2].workers, '木工班');
   assert.deepEqual(Object.keys(saved[2]).sort(), ['nodes','note','paymentPlanVersion','workers']);
   assert.equal(saved[2].paymentPlanVersion, 3); assert.equal(saved[2].nodes[1].nodeIndex, 2);
   assert.equal(h.calls.filter(c => c[0] === 'get').length, 2);
@@ -722,5 +724,104 @@ test('已保存准备遇到读款失败仍保留原事实；临时失败原地�
       assert.equal(start.page.data.form.note,'本次原现场说明');
       assert.ok(start.page.data.actions.some(row=>row.action==='start'));
     } else assert.match(start.page.data.startReadiness.payment,/无权查看/);
+  }
+});
+
+test('B03 仅改备注不回传旧班组，重读后也不覆盖另一人的新班组', async () => {
+  for (const refresh of [false,true]) {
+    const h = harness();
+    h.bundle.detail.preparedWorkers = '["木工班", "钢筋班"]';
+    await h.open();
+    assert.equal(h.page.data.form.workers, '木工班、钢筋班');
+    h.page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'只改开工说明'}});
+    h.bundle.detail.preparedWorkers = ['瓦工班'];
+    if (refresh) await h.page.refreshOnline();
+    await h.page.perform(tap('prepare'));
+    const body = h.calls.find(c => c[0] === 'prepare')[2];
+    assert.equal(body.note, '只改开工说明');
+    assert.equal('workers' in body, false);
+    assert.equal('clearWorkers' in body, false);
+  }
+});
+
+test('B03 只有真正删空才明确清空，丢回执时原键和载荷不变', async () => {
+  const h = harness('prepare', { prepare: async () => { throw { code: -1, msg: 'timeout' }; } });
+  h.bundle.detail.preparedWorkers = ['木工班', '钢筋班'];
+  await h.open();
+  assert.equal(h.page.data.form.workers, '木工班、钢筋班');
+  h.page.input({currentTarget:{dataset:{key:'workers'}},detail:{value:''}});
+  await h.page.perform(tap('prepare'));
+  assert.equal(h.page.data.paymentUncertain, true);
+  h.overrides.prepare = async () => ({id:'100'});
+  await h.page.retryPayment();
+  const saves = h.calls.filter(c => c[0] === 'prepare');
+  assert.equal(saves.length, 2);
+  assert.equal(saves[0][2].workers, '');
+  assert.equal(saves[0][2].clearWorkers, true);
+  assert.deepEqual(saves[0].slice(1), saves[1].slice(1));
+});
+
+test('B03 只有分隔符或空白不是清空，不能提交',async () => {
+  for (const value of ['、，,', '　 、 ', '   ']) {
+    const h = harness(); await h.open();
+    h.page.input({currentTarget:{dataset:{key:'workers'}},detail:{value}});
+    await h.page.perform(tap('prepare'));
+    assert.equal(h.calls.some(c => c[0] === 'prepare'), false);
+    assert.match(h.page.data.error, /班组/);
+  }
+});
+
+test('B03 历史三期页面不展示班组，不写回隐藏的旧值',async () => {
+  const h = harness();
+  h.payment.paymentPlan = null;
+  await h.open();
+  assert.equal(h.page.data.fields.some(field => field.key === 'workers'), false);
+  Object.assign(h.page.data.form, {total:'100',signAfter:'50',baseDone:'30',capDone:'20',
+    file:{path:'wxfile://contract.pdf'},note:'更新现场备注',workers:'不应写回'});
+  await h.page.perform(tap('prepare'));
+  const body = h.calls.find(c => c[0] === 'prepare')[2];
+  assert.equal(body.note, '更新现场备注');
+  assert.equal('workers' in body || 'clearWorkers' in body, false);
+});
+
+test('B03 开工办理撤回试填后不恢复旧草稿，也不清除或覆盖别人刚填的班组', async () => {
+  for (const [original, restored] of [['',''],['木工班','木工班'],['木工班',' 木工班  '],['木工班、瓦工班','木工班，瓦工班']]) {
+    const h = harness();
+    h.bundle.detail.preparedWorkers = original ? [original] : [];
+    h.page.data.opening = true;
+    h.page.__recordScope = h.page.recordScope();
+    await h.open();
+    const input = (key,value) => h.page.input({currentTarget:{dataset:{key}},detail:{value}});
+    input('workers','试填');
+    input('workers',restored);
+    input('note','只改备注');
+    h.bundle.detail.preparedWorkers = ['新班'];
+    await h.page.refreshOnline();
+    assert.equal(h.page.data.form.workers, '新班');
+    await h.page.perform(tap('prepare'));
+    const body = h.calls.find(c => c[0] === 'prepare')[2];
+    assert.equal(body.note, '只改备注');
+    assert.equal('workers' in body || 'clearWorkers' in body, false);
+  }
+});
+
+test('B03 开工办理仍保留实际改动，恢复到新原值或同值已写入后不再保留陈旧草稿', async () => {
+  for (const restored of [true,false]) {
+    const h = harness();
+    h.page.data.opening = true;
+    h.page.__recordScope = h.page.recordScope();
+    await h.open();
+    const input = value => h.page.input({currentTarget:{dataset:{key:'workers'}},detail:{value}});
+    input('试填');
+    h.bundle.detail.preparedWorkers = [restored ? '新班' : '试填'];
+    await h.page.refreshOnline();
+    assert.equal(h.page.data.form.workers, '试填');
+    if (restored) input('新班');
+    h.bundle.detail.preparedWorkers = ['最新班'];
+    await h.page.refreshOnline();
+    assert.equal(h.page.data.form.workers, '最新班');
+    await h.page.perform(tap('prepare'));
+    const body = h.calls.find(c => c[0] === 'prepare')[2];
+    assert.equal('workers' in body || 'clearWorkers' in body, false);
   }
 });

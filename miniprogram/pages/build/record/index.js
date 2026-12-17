@@ -50,7 +50,10 @@ Page({
   const key=e.currentTarget.dataset.key;
   if(key==='note'||key==='workers'){
    const draft=this.openingPrepareDraft(true);
-   if(draft)draft.fields[key]=e.detail.value;
+   if(draft){
+    if(key==='workers'&&Payments.sameCrew(e.detail.value,this.data.form.workersAtLoad))delete draft.fields.workers;
+    else draft.fields[key]=e.detail.value;
+   }
   }
   if(this.data.view==='prepare'&&this.data.platEng&&!this.data.paymentPlan&&['total','signAfter','baseDone','capDone'].every(k=>String(this.data.form[k]==null?'':this.data.form[k]).trim()!=='')){const err=P.threeStageSumError(this.data.form);if(err)this.setData({error:err.msg});}},
  data:{view:'overview',title:'工程项目',startSaveState:'',startCanRetry:false,siteSaveState:'',siteCanRetry:false,p:null,form:{},fields:[],actions:[],pending:[],waiting:[],plans:[],delayOwnerIndex:0,supplyIndex:0,qualityIndex:0,purposeIndex:0,collectionMethodIndex:0,error:'',busy:false,showPlan:false,expanded:{},inspectionHistoryId:'',planEditorId:'',samplePreview:null,expenseMode:'register',expenseSaveState:'',expenseSaveLabel:'',externalHandoverUrl:'',externalHandoverVersion:0,materialAreaOptions,materialUnits},
@@ -122,6 +125,8 @@ Page({
  restoreOpeningPrepareDraft(data){
   const draft=this.openingPrepareDraft();
   if(!this.data.opening||!draft||!data.actions.some(row=>row.action==='prepare'))return;
+  // 试填后撤回或别处已保存同一个值时，草稿不应在下一次刷新覆盖更新的班组。
+  if(Payments.sameCrew(draft.fields.workers,data.form.workersAtLoad))delete draft.fields.workers;
   for(const field of data.fields){
    if(Object.prototype.hasOwnProperty.call(draft.fields,field.key))data.form[field.key]=draft.fields[field.key];
   }

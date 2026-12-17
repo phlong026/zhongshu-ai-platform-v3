@@ -29,6 +29,14 @@ function timestampDate(v) {
   return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : '';
 }
 
+function crewText(value) {
+  let names = value;
+  if (typeof names === 'string' && names.trim().startsWith('[')) {
+    try { names = JSON.parse(names); } catch (_) { return value; }
+  }
+  return Array.isArray(names) ? names.join('、') : String(names || '');
+}
+
 function actorName(...values) {
   return values.map(value => String(value || '').trim())
     .find(name => name && name !== '经办人未留存' && !/^(?:经办人\s*)?\d+$/.test(name)) || '';
@@ -345,7 +353,7 @@ function projectView(detail) {
         total: detail.contractTotalCents, first: detail.firstCents,
         version: detail.contractVersion || 1, date: dateOf(detail.contractDate)
       } : null,
-      prepared: detail.preparedAt ? { note: detail.preparedNote || '', workers: detail.preparedWorkers } : null
+      prepared: detail.preparedAt ? { note: detail.preparedNote || '', workers: crewText(detail.preparedWorkers) } : null
     },
     actualStart: detail.actualStartAt ? { date: dateOf(detail.actualStartAt) } : null,
     plan: { version: 0, nodes: nodes.map(n => ({ ...n, id: n.id, start: n.start || '', end: n.end || '' })) },
@@ -537,14 +545,15 @@ async function perform(action, id, form, node, key, batchExpected) {
         baseDone: stageAmount('baseDone'),
         capDone: stageAmount('capDone'),
         contractAssetId: await uploadVoucher(f.file && f.file.path, 'ENG_DRAWING'),
-        note: f.note, workers: f.workers || '',
+        note: f.note, // 历史三期没有班组输入框，不提交隐藏的旧值。
         ...(f.constructionPlanToken != null ? {expectedPlanToken: f.constructionPlanToken} : {}),
         nodes: (f.nodes || []).map(n => ({nodeIndex:Number(n.nodeIndex ?? n.index),name:n.name,startDate:dateOf(n.start),endDate:dateOf(n.end)}))
       }, key);
     }
     case 'delay':
-      if(!f.delayOwnerUserId||!f.recoveryDate)throw Error('请选择处理责任人及预计完成日期');
-      return api.progress.save(id,node.id,{reason:f.delayReason,ownerUserId:f.delayOwnerUserId,recoveryDate:f.recoveryDate,action:f.recoveryAction},key);
+      if(!f.delayOwnerUserId)throw Error('请选择处理责任人');
+      if(node?.status!=='已完成'&&!f.recoveryDate)throw Error('请选择预计完成日期');
+      return api.progress.save(id,node.id,{reason:f.delayReason,ownerUserId:f.delayOwnerUserId,recoveryDate:node.status==='已完成'?null:f.recoveryDate,action:f.recoveryAction},key);
     case 'camera-save':
       return api.cameras.save(id,{cameraId:f.cameraId||null,name:f.cameraName,location:f.cameraLocation,url:f.cameraUrl||'',enabled:f.cameraEnabled!==false},key);
     case 'start':
@@ -833,6 +842,7 @@ function recordView(bundle, ctx) {
       promiseDate: '', materialFollowupDate:'', materialFollowupNote:''
     };
     if (view === 'prepare') {
+      form.note = d.preparedNote || '';
       form.total = d.contractTotalCents ? String(d.contractTotalCents / 100) : '';
       for (const [key,stageCode] of [['signAfter','SIGN_AFTER'],['baseDone','BASE_DONE'],['capDone','CAP_DONE']]) {
         const cents=data.installments.find(row=>row.key===stageCode)?.expectedCents;
