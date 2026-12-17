@@ -100,7 +100,7 @@ public class FinPayrollService implements PayrollReadPort {
         if(cmd.commissions()==null || cmd.commissions().size()>30)throw invalid("提成明细最多30项，没有提成时请提交空明细");
         lock(post.orgId()+":payroll-rule:"+family);
         lock(post.orgId()+":payroll-employee:"+cmd.userId()+":"+month);
-        lock(post.orgId()+":payroll-record:"+cmd.userId()+":"+family+":"+month);access.require(post,true);
+        new PayrollBalance(post.orgId(),cmd.userId(),family,month).lock(jdbc);access.require(post,true);
         var payload=new RecordPayload("payroll-record",cmd);var replay=commands.replayed(post,key,payload);
         if(replay.isPresent()) {var old=detail(post.orgId(),replay.get().getAggregateId());access.require(post,true);return old;}
         var member=member(post.orgId(),cmd.userId(),family);var applied=effectiveRule(post.orgId(),family,month);
@@ -204,7 +204,7 @@ public class FinPayrollService implements PayrollReadPort {
         var row=record(post.orgId(),recordId);
         if(!reviewer(post,row) || !((Map<?,?>)row.get("snapshot")).containsKey("incentive"))
             throw new ServiceException(403,"请由制表人与领薪人以外的财务负责人或老板复核");
-        lock(post.orgId()+":payroll-record:"+row.get("userId")+":"+row.get("family")+":"+row.get("month"));
+        PayrollBalance.from(row).lock(jdbc);
         if(!Long.toString(recordId).equals(settlement(row).get("currentRecordId")))throw conflict();
         var state=reviewState(row);
         if("PENDING".equals(state.get("status"))) {
@@ -215,7 +215,7 @@ public class FinPayrollService implements PayrollReadPort {
         access.require(post,false);
         return reviewState(row);
     }
-    @Transactional
+    @Transactional(isolation=Isolation.READ_COMMITTED)
     public Map<String,String> registerPayment(PostSnapshot post,long recordId,String key,PayoutCommand cmd) {
         access.require(post,true);
         key=commands.requireIdempotencyKey(key);
@@ -224,7 +224,8 @@ public class FinPayrollService implements PayrollReadPort {
             throw invalid("请核对原单次数、实际付款金额和付款账户");
         lock(post.orgId()+":payroll-payment-key:"+key);
         var row=record(post.orgId(),recordId);
-        lock(post.orgId()+":payroll-record:"+row.get("userId")+":"+row.get("family")+":"+row.get("month"));
+        var balance=PayrollBalance.from(row);
+        balance.lock(jdbc);
         access.require(post,true);
         var payload=new PayoutPayload(recordId,cmd);
         var replay=commands.replayed(post,key,payload);
@@ -235,18 +236,11 @@ public class FinPayrollService implements PayrollReadPort {
             access.require(post,true);
             return Map.of("id",event.getAggregateId().toString(),"payrollRecordId",Long.toString(recordId));
         }
-        // 工资锁仅串行化工资入口。直接按原单付款、作废、退回同样持应付行锁；
-        // 先按 ID 锁定，再用新的 READ COMMITTED 语句读取等待期间已提交的流水。
-        Object[] scope={post.orgId(),Long.valueOf(row.get("userId").toString()),row.get("family"),row.get("month")};
-        jdbc.queryForList("SELECT q.id "+PAYROLL_BILLS+" ORDER BY q.id FOR UPDATE OF q",Long.class,scope);
-        var settlement=settlement(row);
+        var settlement=balance.lockBillsAndRead(jdbc);
         if(!Long.toString(recordId).equals(settlement.get("currentRecordId")) || !cmd.expectedRegistrationCount().equals(settlement.get("registrationCount")))
             throw new ServiceException(409,"核算版本或已登记原单已有变化，请刷新后核对");
-        if(((Map<?,?>)row.get("snapshot")).containsKey("incentive")) {
-            if(!"APPROVED".equals(reviewState(row).get("status"))) throw invalid("本版工资须先由另一人复核通过");
-            if(cmd.amountCents()>Long.parseLong(settlement.get("unpaidCents").toString()))throw invalid("付款超过本版未发金额");
-        }
-        Long original=originalForPayout(scope,cmd.amountCents(),Long.parseLong(settlement.get("dueCents").toString()));
+        balance.requirePayout(jdbc,settlement,cmd.amountCents());
+        Long original=originalForPayout(balance.parameters(),cmd.amountCents(),Long.parseLong(settlement.get("dueCents").toString()));
         String employee=String.valueOf(((Map<?,?>)row.get("snapshot")).get("userName"));
         var entry=new FinWorkbenchService.EntryCommand("company","expense",row.get("month")+" 绩效薪酬","绩效薪酬",cmd.amountCents(),
             cmd.date(),employee,cmd.accountName().trim(),cmd.transactionNo(),cmd.voucherFileId());
@@ -266,11 +260,6 @@ public class FinPayrollService implements PayrollReadPort {
         return Map.of("id",Long.toString(payment),"payrollRecordId",Long.toString(recordId));
     }
 
-    private static final String PAYROLL_BILLS = """
-        FROM fr_fin_payable q JOIN fr_fin_payroll_record r ON r.company_id=q.company_id AND r.id=q.payroll_record_id
-        WHERE r.company_id=? AND r.user_id=? AND r.job_family=? AND r.month=?
-          AND NOT q.deleted AND q.status<>'已作废'
-        """;
     private static final String PAYROLL_BALANCES = """
         SELECT q.id,q.total_cents,
           q.source_type='manual' AND q.project_id IS NULL AND q.book_id IS NULL AND q.source_ref IS NULL
@@ -282,7 +271,7 @@ public class FinPayrollService implements PayrollReadPort {
                 AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL),0)))
             FROM fr_fin_payment p WHERE p.company_id=q.company_id AND p.payable_id=q.id
               AND p.status='已核实' AND NOT p.deleted),0) AS remaining
-        """ + PAYROLL_BILLS;
+        """ + PayrollBalance.PAYROLL_BILLS;
 
     /** 只复用归属明确的未结原单。不按姓名/金额猜单，不把一笔银行交易拆成多笔。 */
     private Long originalForPayout(Object[] scope,long amount,long due) {
@@ -416,33 +405,7 @@ public class FinPayrollService implements PayrollReadPort {
         return result;
     }
     private Map<String,Object> settlement(Map<String,Object> row) {
-        long company=Long.parseLong((String)row.get("companyId")),user=Long.parseLong((String)row.get("userId"));
-        return jdbc.queryForMap("""
-            WITH versions AS (
-                SELECT id,version,snapshot FROM fr_fin_payroll_record WHERE company_id=? AND user_id=? AND job_family=? AND month=?
-            ), latest AS (
-                SELECT id,(snapshot->>'totalCents')::numeric AS due FROM versions ORDER BY version DESC LIMIT 1
-            ), originals AS (
-                SELECT q.id FROM fr_fin_payable q JOIN versions v ON v.id=q.payroll_record_id WHERE q.company_id=?
-            ), registrations AS (
-                -- 复用原应付后仍须使旧表单失效。作废不删除登记历史，重试也不增加次数。
-                SELECT p.id,p.amount_cents,p.pay_date,p.status,p.deleted,p.funding_type
-                FROM fr_fin_payment p JOIN originals q ON q.id=p.payable_id WHERE p.company_id=?
-            ), paid AS (
-                SELECT id,amount_cents,pay_date FROM registrations
-                WHERE status='已核实' AND NOT deleted AND funding_type='COMPANY'
-            ), sums AS (
-                SELECT COALESCE((SELECT sum(amount_cents) FROM paid),0) AS gross,
-                    COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f JOIN paid p ON p.id=f.payment_id
-                        WHERE f.company_id=? AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
-                          AND f.refund_direction='expense' AND f.funding_type='COMPANY'),0) AS refunded
-            )
-            SELECT id::text AS "currentRecordId",due::text AS "dueCents",gross::text AS "grossCents",refunded::text AS "refundedCents",
-                (gross-refunded)::text AS "paidCents",greatest(due-gross+refunded,0)::text AS "unpaidCents",
-                greatest(gross-refunded-due,0)::text AS "overpaidCents",(SELECT count(*) FROM paid) AS "paymentCount",
-                (SELECT count(*) FROM registrations) AS "registrationCount",
-                (SELECT id::text FROM paid ORDER BY pay_date DESC NULLS LAST,id DESC LIMIT 1) AS "latestPaymentId" FROM latest CROSS JOIN sums
-            """,company,user,row.get("family"),row.get("month"),company,company,company);
+        return PayrollBalance.from(row).read(jdbc);
     }
     private Map<String,Object> record(long company,long id) {
         var rows=jdbc.queryForList("SELECT *,snapshot::text AS facts FROM fr_fin_payroll_record WHERE company_id=? AND id=?",company,id);
