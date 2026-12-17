@@ -297,7 +297,8 @@ Page({
   },
   openPayment() {
     const row = this.data.detail, current = this.data.settlement;
-    if (!this.canEdit() || !row || row.assessment&&(this.data.review?.status!=='APPROVED'||current?.unpaidText==='0.00') || !current || row.id !== current.currentRecordId) return;
+    if (!this.canEdit() || !row || !current?.canRegister || row.id !== current.currentRecordId ||
+        (row.assessment && this.data.review?.status !== 'APPROVED')) return;
     return navigation.open('/pages/admin/finance-desk/index?view=flows&payrollRecord=' + row.id + '&payrollCompany=' + row.companyId + '&payrollPost=' + http.currentPostId());
   },
   openPaymentSource() {

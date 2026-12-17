@@ -9,6 +9,11 @@ const yuan = n => (Number(n || 0) / 100).toFixed(2);
 const base = '/franchise/finance/workbench';
 const Accounting = require('../accounting/model');
 const AllocationCandidates = require('./allocation-candidates');
+function withinPayrollBalance(cents, unpaid) {
+  const balance = Number(unpaid);
+  return typeof unpaid === 'string' && /^\d+$/.test(unpaid) && Number.isSafeInteger(balance) &&
+    balance > 0 && balance <= 1e12 && cents <= balance;
+}
 module.exports = function (page, api) {
   page.loadWorkbench = async function (round) {
     if(['book','linkbook'].includes(this.data.wbForm?.type)&&this.data.wbForm.sourceLoading&&this.__bookSourceEpoch!==this.__financeReadEpoch)this.searchBookSources();
@@ -360,7 +365,7 @@ module.exports = function (page, api) {
     const patch = { ['wbForm.' + field]: value };
     if (field === 'amount' && this.data.wbForm?.payrollRecordId) {
       const amount = Money.toCents(value);
-      patch['wbForm.payrollExcess'] = !!amount && amount > Number(this.data.wbForm.payrollUnpaidCents);
+      patch['wbForm.payrollExcess'] = !!amount && !withinPayrollBalance(amount, this.data.wbForm.payrollUnpaidCents);
     }
     this.setData(patch);
   };
@@ -476,6 +481,9 @@ module.exports = function (page, api) {
       }else if (f.type !== 'book') {
         const amountCents = Money.toCents(f.amount);
         if (!amountCents || (!f.scope&&!f.stageId) || !f.date || f.date > date() || (f.type!=='payable'&&!String(f.accountName||'').trim())) throw Error('请填写归属、金额、实际日期及收付账户');
+        if (f.payrollRecordId && !withinPayrollBalance(amountCents, f.payrollUnpaidCents)) {
+          throw Error('不能超过未发余额，请返回薪酬核算核对付款原单');
+        }
         if (f.type !== 'receipt' && !(f.counterparty || '').trim()) throw Error('请填写实际收款方');
         body = { scope: f.scope, type: f.type, name: f.name.trim(), amountCents, category: f.category, date: f.date,
           ...(f.archivedAfterSale ? {afterSaleReference:f.afterSaleReference.trim()} : {}),

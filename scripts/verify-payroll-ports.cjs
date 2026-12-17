@@ -124,6 +124,64 @@ test('实际页面明确规则待配置与人工核算，没有自动工资或�
 
 const amounts = row => ({ currentRecordId: row.id, dueCents: '300000', paidCents: '0', unpaidCents: '300000', overpaidCents: '0',
   grossCents: '0', refundedCents: '0', registrationCount: 0, paymentCount: 0 });
+test('人工核算结清后不再开付款单，已核实多发单列待核，保留实际付款及原单', async () => {
+  for (const over of [0, 1]) {
+    const env = await setup(), row = record(), paid = String(300000 + over);
+    env.records = [row];
+    env.handler = route => route === base + '/records/' + row.id ? { ...row, settlement: {
+      ...amounts(row), grossCents:paid, paidCents:paid, unpaidCents:'0', overpaidCents:String(over),
+      paymentCount:1, registrationCount:1, latestPaymentId:'8100' } } : undefined;
+    const page = await env.open();
+    await page.openRecord({ currentTarget: { dataset: { id: row.id } } }); await flush();
+    const text = env.text(page);
+    assert.doesNotMatch(text, /登记薪酬付款/); assert.match(text, /查看最近一笔付款原单/);
+    if (over) {
+      assert.match(text, /实际已发[\s\S]*3,000\.01/);
+      assert.match(text, /待核[\s\S]*0\.01[\s\S]*财务[\s\S]*原单/);
+    } else assert.doesNotMatch(text, /多发待核/);
+    await page.openPayment(); await flush();
+    assert.equal(getCurrentPages().at(-1), page); assert.equal(env.posts().length,0);
+  }
+});
+
+test('从核算页到财务台期间另一人已登记足额时，旧入口也不能打开付款表', async () => {
+  const env = await setup(), row = record(); env.records = [row];
+  let settlement = amounts(row);
+  env.handler = route => route === base + '/records/' + row.id ? { ...row, settlement } : undefined;
+  const page = await env.open();
+  await page.openRecord({ currentTarget: { dataset: { id: row.id } } }); await flush();
+  settlement = { ...settlement, paidCents:'300000', grossCents:'300000', unpaidCents:'0', registrationCount:1, paymentCount:1, latestPaymentId:'8800' };
+  await page.openPayment(); await flush();
+  const desk = getCurrentPages().at(-1);
+  assert.equal(desk.route, 'pages/admin/finance-desk/index');
+  assert.ok(!desk.data.wbForm); assert.match(desk.data.paymentNotice, /未发/); assert.equal(env.posts().length,0);
+});
+
+test('工资退回后以净未发为限：即使标识失效也拒绝超一分，改回足额可按原记录登记', async () => {
+  const env = await setup(), row = record(), path = base + '/records/' + row.id; env.records = [row];
+  env.handler = route => route === path ? { ...row, settlement:{
+    ...amounts(row), paidCents:'299999', grossCents:'300000', refundedCents:'1', unpaidCents:'1',
+    paymentCount:1, registrationCount:2, latestPaymentId:'8801' }
+  } : route === path + '/payments' ? { id:'8802', payrollRecordId:row.id } : undefined;
+  const page = await env.open(); await page.openRecord({ currentTarget:{ dataset:{ id:row.id } } });
+  await page.openPayment(); await flush();
+  const desk = getCurrentPages().at(-1);
+  desk.setData({ 'wbForm.accountName':'公司账户', 'wbForm.amount':'0.02', 'wbForm.payrollExcess':false });
+  await desk.submitJourneyEntry(); await flush();
+  assert.equal(env.posts().length,0); assert.match(desk.data.wbError, /未发/); assert.ok(!desk.data.paymentPending);
+  const unpaid = desk.data.wbForm.payrollUnpaidCents;
+  desk.setData({ 'wbForm.payrollUnpaidCents':undefined });
+  await desk.submitWorkbench(); await flush();
+  assert.equal(env.posts().length,0); assert.match(desk.data.wbError, /未发/);
+  desk.setData({ 'wbForm.payrollUnpaidCents':unpaid });
+  desk.wbInput({ currentTarget:{ dataset:{ field:'amount' } }, detail:{ value:'0.01' } });
+  await desk.submitJourneyEntry(); await flush();
+  assert.equal(env.posts().length,1); assert.equal(env.posts()[0].route,path + '/payments');
+  assert.equal(env.posts()[0].request.data.amountCents,1);
+  assert.equal(env.posts()[0].request.data.expectedRegistrationCount,2);
+  assert.equal(desk.data.journeyResult.id,'8802');
+});
+
 test('财务由核算记录进入原支出表，固定员工和月份，只登记实际输入金额，双击只出一张原单', async () => {
   const env = await setup(), row = record(), resultId = '9007199254740999881'; env.records = [row];
   const recordPath = base + '/records/' + row.id, payPath = recordPath + '/payments';
