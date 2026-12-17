@@ -80,6 +80,22 @@ public class EngProjectController {
         return success(projects.list(post(), status, page, pageSize, keyword));
     }
 
+    @GetMapping(value="/projects",params="projection=home")
+    @Operation(summary = "工程首页：授权范围内的四项计数和最近一个项目")
+    @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")
+    public CommonResult<Map<String,Object>> projectHome() {
+        return success(projects.projectHome(post()));
+    }
+
+    @GetMapping(value="/projects",params="projection=cards")
+    @Operation(summary = "工程卡片：分页并核对已加载前缀；probe 只返回版本与分页状态")
+    @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")
+    public CommonResult<Map<String,Object>> projectCards(@RequestParam(required=false) String status,
+            @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="50") int pageSize,
+            @RequestParam(required=false) String keyword, @RequestParam(defaultValue="false") boolean probe) {
+        return success(projects.projectCards(post(),status,page,pageSize,keyword,probe));
+    }
+
     @GetMapping("/{id}")
     @Operation(summary = "工程详情聚合（档案+计划+文档+尾段，按身份脱敏 D-13）")
     @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")
