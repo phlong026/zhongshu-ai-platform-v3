@@ -207,6 +207,7 @@ async function fixture() {
     const other=state.otherProjects?.find(project=>path.endsWith('/'+project.id));
     if(other)return send(0,other);
     if(path.endsWith('/payment-plan')&&state.paymentError)return send(state.paymentError,undefined,'无权查看该工程付款计划');
+    if(state.outages?.some(suffix=>path.endsWith(suffix)))return send(503,null,'合成断网');
     if(path.endsWith('/collections')){
       state.receivableRequest=req.data;
       return send(0,{...(state.collections||{stages:[],records:[]}),...(!state.oldBackend&&{receivableView:'verified-v1'})});
@@ -1848,4 +1849,33 @@ test('开工准备：跨步骤未保存日期不借用新施工版本，刷新�
   assert.equal(f.writes[0].body.paymentPlanVersion,5);
   assert.equal(page.data.planConflict,true);
   assert.equal(page.data.paymentUncertain,false);
+});
+
+test('现场留照只读项目及授权，不被结算、催办、材料或款项汇总异常卡住', async()=>{
+  const f=await fixture();
+  f.outages=['/settle-summary','/followups','/materials/summary','/collections'];
+  const screen=await f.open(Hub.url(id,'progress',{tab:'site',nodeId:'802',focus:'site'}));
+  await (await screen.$('[bindtap="toggleSiteEntry"]')).tap();await flush();
+  assert.ok(await screen.$('button[data-action="site"]'));
+  assert.deepEqual(f.requests.filter(path=>f.outages.some(s=>path.endsWith(s))),[]);
+  f.detail.siteRecords=[];
+  f.createSite=body=>{f.detail.siteRecords.push({id:'7010',node_id:body.nodeId,note:body.note,occurred_at:body.occurredAt,file_asset_ids:JSON.stringify(body.fileAssetIds)});return {id:'7010'};};
+  const save=await screen.$('button[data-action="site"]');
+  await save.tap();await flush();assert.equal(f.writes.length,0);
+  current().setData({'form.date':'2026-12-09','form.note':'核实现场','form.files':[{path:'/test/site.jpg',name:'site.jpg'}]});
+  await save.tap();await flush();
+  assert.equal(f.writes.length,1);assert.equal(f.writes[0].body.note,'核实现场');
+});
+
+test('催收记录未载入有独立重试，保留表单且不发写命令', async()=>{
+  const f=await fixture();
+  f.outages=['/followups'];
+  f.collections={stages:[{stage:'BASE_DONE',stageId:'30',expectedCents:100,remainingCents:100}]};
+  const screen=await f.open('/pages/build/index?id='+id+'&view=collection&stage=base&installmentId=30');
+  assert.equal(current().data.followupsUnavailable,true);
+  current().setData({'form.note':'核对中'});
+  f.outages=[];const retry=await screen.$('[bindtap="reloadFollowups"]');
+  assert.ok(retry);await retry.tap();await flush();
+  assert.equal(current().data.followupsUnavailable,false);
+  assert.equal(current().data.form.note,'核对中');assert.equal(f.writes.length,0);
 });

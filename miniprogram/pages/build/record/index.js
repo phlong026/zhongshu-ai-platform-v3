@@ -560,10 +560,11 @@ Page({
     const api=require('../../../api/franchise/engineering');
     const cameraPull=view==='cameras'?api.cameras.list(id).then(rows=>({rows})).catch(e=>({rows:[],error:P.errorText(e)})):Promise.resolve({rows:[]});
     const handlersPull=view==='delay'?api.progress.handlers(id):Promise.resolve([]);
-    // 款项、费用和材料页只依赖本页原单，结算汇总由结算等使用它的页面读取。
-    const withSettlement=!['material','materials','payments','collection','expenses'].includes(view);
+    // 仅结算页消费结算汇总；现场留照不依赖几个跨模块的金额接口。
+    const withSettlement=view==='closure';
+    const readView=view==='node'&&['record','site'].includes(this.nodeFocus)?'site-record':view;
     const [bundle,cameraData,handlers,payment,expenses]=await Promise.all([
-      P.loadProject(this.id,withSettlement),cameraPull,handlersPull,Payments.read(this.id,view),expensePull]);
+      P.loadProject(this.id,withSettlement,readView),cameraPull,handlersPull,Payments.read(this.id,view),expensePull]);
     if(!alive())return;
     if(!bundle.detail || String(bundle.detail.id)!==String(id))throw Error('当前工程不存在或无权查看');
     // 读取由后端按请求岗位授权。缓存岗位只用于已有操作入口。
@@ -1319,6 +1320,12 @@ Page({
  cameraVideoError(){this.setData({playbackError:'画面暂时不可用，请核对摄像头网络或更新播放地址',playbackLoading:false});},
  cameraVideoReady(){this.setData({playbackError:'',playbackLoading:false});},
  reloadCameras(){this.refreshOnline(false);},
+ async reloadFollowups(){
+   if(!this.data.followupsUnavailable||this.__historyReload||this.data.busy||this.__inactive||this.__disposed)return;
+   if(!['collection','material'].includes(this.data.view))return;
+   this.__historyReload=true;
+   try{await this.refreshOnline(false);}finally{this.__historyReload=false;}
+ },
  reloadProject(){this.__previewClosed=false;return this.refreshOnline(true);},
  home(){Nav.open('/pages/build/home/index');},back(){Nav.back();},
  fail(error){this.setData({error});wx.showToast({title:error,icon:'none'});}

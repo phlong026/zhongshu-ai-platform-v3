@@ -331,12 +331,21 @@ function uploadVoucher(filePath, assetType, options) {
   return api.uploadVoucher(filePath, assetType, options);
 }
 
-async function loadProject(id, withSettlement = true) {
+async function loadProject(id, withSettlement = true, view = '') {
+  // Only the dedicated photo/record entry skips financial and materials reads.
+  // Node completion and reopening still require the original gate data.
+  const siteOnly = view === 'site-record';
+  const needsHistory = !view || view === 'collection' || view === 'material';
+  const history = needsHistory ? api.collections.followups(id).catch(error => {
+    if (error?.silent || error?.postInvalid || [401,403,404,1115000000].includes(Number(error?.code))) throw error;
+    return null;
+  }) : [];
   const [detail, collections, materials, settle, followups] = await Promise.all([
-    api.projects.get(id), api.collections.page(id), api.materials.summary(id),
-    withSettlement ? api.closure.settleSummary(id) : {}, api.collections.followups(id).catch(() => [])
+    api.projects.get(id), siteOnly ? {} : api.collections.page(id), siteOnly ? {} : api.materials.summary(id),
+    withSettlement ? api.closure.settleSummary(id) : {}, history
   ]);
-  return { detail, collections, materials, settle, followups };
+  return { detail, collections, materials, settle, siteOnly,
+    followupsUnavailable: !Array.isArray(followups), followups: Array.isArray(followups) ? followups : [] };
 }
 
 /** record 页 data 增量（p 形状适配+两期/计划单/结算/催办/收款列表；脱敏字段缺省即不展示） */
@@ -860,7 +869,7 @@ function recordView(bundle, ctx) {
       actions = [{ action: 'node-correct', label: '更正节点记录' }];
       const index = nodes.findIndex(n => n.id === node.id);
       const nextId = nodes[index + 1]?.id;
-      if (!nodes.slice(index + 1).some(n => n.status === '已完成')
+      if (!bundle.siteOnly && !nodes.slice(index + 1).some(n => n.status === '已完成')
         && !nodes[index + 1]?.actualStartedAt && !(d.siteRecords || []).some(r => String(r.node_id) === nextId)
         && !(node.milestone === 'topping' && (bundle.collections?.records || []).some(c => c.stage === 'CAP_DONE'))) {
         actions.push({ action: 'node-reopen', label: '撤回节点完成' });
@@ -985,6 +994,7 @@ function recordView(bundle, ctx) {
         date: dateOf(r.occurred_at), completion: !!r.completion,
         files, corrections, canCorrect: effectiveOwn && !delivery && !r.completion };
     }),
+    followupsUnavailable: !!bundle.followupsUnavailable,
     dunning: data.dunning, materialFollowups: data.materialFollowups.filter(row => row.planId === plan?.id), collections: p.collections,
     // 直接项目费用清单（行内 label/操作位预计算——WXML 禁方法调用）
     expenseRows:(opts.expenses||[]).map(e=>({
