@@ -27,29 +27,35 @@ public class FinCashOverviewController {
 
     @GetMapping("/cash-overview")
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
-    public CommonResult<Map<String,Object>> overview(@RequestParam String period) {
-        return success(cash.overview(current.require(),period));
+    public CommonResult<Map<String,Object>> overview(@RequestParam String period,
+            @RequestParam(required=false) String range,@RequestParam(required=false) String asOf) {
+        return success(cash.overview(current.require(),period,range,asOf));
     }
 
     @GetMapping("/profit-review")
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
     public CommonResult<Map<String,Object>> profitReview(@RequestParam String period,
-            @RequestParam(defaultValue = "1") int pageNo, @RequestParam(defaultValue = "5") int pageSize) {
-        return success(cash.profitReview(current.require(),period,pageNo,pageSize));
+            @RequestParam(defaultValue = "1") int pageNo, @RequestParam(defaultValue = "5") int pageSize,
+            @RequestParam(required=false) String range,@RequestParam(required=false) String asOf) {
+        return success(cash.profitReview(current.require(),period,pageNo,pageSize,range,asOf));
     }
 
     @GetMapping("/cash-entries")
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
-    public CommonResult<FinCashOverviewService.CashPage> entries(@RequestParam String period,
+    public CommonResult<?> entries(@RequestParam String period,
             @RequestParam(defaultValue = "ALL") String groupKey,
-            @RequestParam(defaultValue = "1") int pageNo, @RequestParam(defaultValue = "30") int pageSize) {
-        return success(cash.entries(current.require(),period,groupKey,pageNo,pageSize));
+            @RequestParam(defaultValue = "1") int pageNo, @RequestParam(defaultValue = "30") int pageSize,
+            @RequestParam(required=false) String range,@RequestParam(required=false) String asOf) {
+        var post=current.require();
+        return range==null&&asOf==null?success(cash.entries(post,period,groupKey,pageNo,pageSize)):
+                success(cash.ownerEntries(post,period,groupKey,pageNo,pageSize,range,asOf));
     }
 
     @GetMapping("/cash-record")
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
     public CommonResult<Map<String,Object>> record(@RequestParam String period,@RequestParam String type,
-            @RequestParam long id,@RequestParam(defaultValue="false") boolean undated) {
-        return success(cash.record(current.require(),period,type,id,undated));
+            @RequestParam long id,@RequestParam(defaultValue="false") boolean undated,
+            @RequestParam(required=false) String range,@RequestParam(required=false) String asOf) {
+        return success(cash.record(current.require(),period,type,id,undated,range,asOf));
     }
 }
