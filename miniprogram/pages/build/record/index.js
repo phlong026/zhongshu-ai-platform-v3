@@ -661,6 +661,11 @@ Page({
     }else data.expenseSummary=null;
     const ledgerRole=apiPost?.orgType==='store'&&['boss','owner','finance','finance-lead'].includes(apiRole);
     data.materialFinanceVisible=ledgerRole;
+    const budgetState=bundle.detail.materialBudgetState;
+    data.materialBudgetLabel=!routeReadOnly && ['prepare','project','materials'].includes(view)
+      ? require('../material-budget/model').labels[budgetState] || '' : '';
+    data.materialBudgetDue=['EMPTY','DRAFT'].includes(budgetState) && !data.p.delivery && !data.p.archived;
+    data.materialBudgetUrl='/pages/build/material-budget/index?id='+encodeURIComponent(String(id));
     data.projectLedgerUrl=(ledgerRole||apiPost?.orgType==='store'&&engineering&&!!userId&&String(managerUserId)===String(userId))
       ? '/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)) : '';
     data.expenseFinanceUrl=['finance','finance-lead'].includes(apiRole) ? data.projectLedgerUrl+'&readOnly=1&section=payables&fromLedger=1' : '';
@@ -941,6 +946,10 @@ Page({
    if(action==='delay')return Delay.save(this,f||this.data.form,node||this.data.node);
    if(action==='expense-register')return this.saveExpense(f||this.data.form);
    if(action==='material-plan'){
+    if(this.data.materialBudgetDue && !this.data.materialPlanPending){
+     wx.pageScrollTo?.({selector:'#budget-entry',offsetTop:-110,duration:100});
+     return this.fail('请先确认本项目材料预算，再提交首张材料计划。');
+    }
     const issue=P.materialLineIssue((f||this.data.form).lines);
     this.setData({materialLineIssue:issue});
     if(issue){

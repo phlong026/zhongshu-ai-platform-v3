@@ -226,6 +226,29 @@ async function main(){
     await materialReview();
   }else if(f.phase==='archived-unpaid'){
     await closeout(40800000);await financeBook(40800000);
+    if(f.materialBudget){
+      for (const role of ['engineer','finance','boss']) {
+        selectActor(role);
+        await runtime.callWxMethod('reLaunch',{url:'/pages/build/material-budget/index?id='+f.projectId});
+        const budget=await until(()=>current()?.data?.budget,'材料预算详情');
+        assert.equal(budget.current.formatted,'¥25,000');
+        assert.equal(current().data.editable,false);
+        const text=displayed(current().route+'.wxml',current().data);
+        if(role==='engineer') {
+          assert.equal(budget.canSeeCosts,false);
+          assert.ok(!text.includes('30,000'));
+        } else {
+          assert.equal(budget.actualText,'¥30,000');
+          assert.equal(budget.deltaText,'+¥5,000');
+          assert.equal(budget.rate,'超支 20.0%');
+          includes(text,'¥30,000');
+          includes(text,'超支 20.0%');
+          assert.equal(String(budget.costs[0].planId),f.materialPlanId);
+        }
+        // The release guard pins the legacy phase's exact check names. Report this assertion separately.
+        console.error('MATERIAL_BUDGET_PAGE PASS role='+role+' project='+f.projectId);
+      }
+    }
   }else {
     await customerPages(runtime,Flow.STEPS.map(step=>step.code),8);
     await closeout(0);await financeBook(0);
