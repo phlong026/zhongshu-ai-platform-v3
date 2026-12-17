@@ -123,6 +123,7 @@
       <view wx:for="{{card.stages}}" wx:for-item="stage" wx:key="key" class="contract-receivable-stage">
        <view class="journey-row"><text class="journey-source-name">{{stage.stageName}}</text>
         <text class="stage-balance {{stage.hasRemaining?'':'settled'}}">{{!stage.balanceKnown?'待核':stage.hasRemaining?'待收 ¥'+stage.remainingText:'已收齐'}}</text></view>
+       <text wx:if="{{stage.asOf}}" class="journey-muted">待收截至 {{stage.asOf}}{{stage.registrationText?' · 按当前原单可登记 ¥'+stage.registrationText:''}}</text>
        <view class="stage-actions">
         <button wx:if="{{stage.contractId}}" class="fin-text" data-id="{{stage.contractId}}" bindtap="openContractChange">计划与变更</button>
         <button wx:if="{{stage.canAllocate}}" class="fin-text" data-id="{{stage.id}}" bindtap="openReceiptAllocation">抵扣定金</button>

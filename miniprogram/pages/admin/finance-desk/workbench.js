@@ -1,3 +1,4 @@
+const {finance:stageMoney}=require('../../../utils/contract-stage-money');
 const BookView=require('../../../utils/finance-workbench-view');
 const {day:financeDay}=require('../../../utils/finance-date');
 const http = require('../../../api/http');
@@ -20,7 +21,11 @@ module.exports = function (page, api) {
       const rows = reimbursements.map(r => ({ ...r, pay_date:financeDay(r.pay_date), id: r.payable_id, remaining: Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0),
         absoluteAmount:yuan(Math.abs(Number(r.eligible_cents)-Number(r.reimbursed_cents)+Number(r.recovered_cents||0))),amount: yuan(Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0)), paidText: yuan(r.reimbursed_cents) }));
       this.__rawReceivableStages=stages;
-      this.setData({ allocationReceipts:this.data.wbForm?.type==='allocation'?(this.data.allocationReceipts||[]):[],financialStages: stages.map(r=>({...r,stageLabel:r.label||require("./finance-journey-view").stageName(r.stage),label: (r.customer_name||"合同收款")+" · "+(r.label||require("./finance-journey-view").stageName(r.stage))+" · 待收 ¥"+BookView.money(Math.max(0,Number(r.amount_cents)-Number(r.collected_cents)))})),workbenchBooks: books, reimbursementRows: rows, workbenchReady:true, bookEmployeeFactsLoading:false, ...BookView.employees(this.data.bookResult,rows), workbenchStaff: staff, collectionDeclarations: declarations.map(r=>({...r,amount:yuan(r.amount_cents)})),
+      this.setData({ allocationReceipts:this.data.wbForm?.type==='allocation'?(this.data.allocationReceipts||[]):[],financialStages: stages.map(r=>{
+        const title=r.label||require("./finance-journey-view").stageName(r.stage);
+        const {balance}=stageMoney(r);
+        return {...r,stageLabel:title,label:(r.customer_name||"合同收款")+" · "+title+(balance==null?" · 待核":" · 待收 ¥"+BookView.money(balance))};
+      }),workbenchBooks: books, reimbursementRows: rows, workbenchReady:true, bookEmployeeFactsLoading:false, ...BookView.employees(this.data.bookResult,rows), workbenchStaff: staff, collectionDeclarations: declarations.map(r=>({...r,amount:yuan(r.amount_cents)})),
         'deskHome.focus': rows.filter(r => r.remaining !== 0).map(r => ({ id: r.id, name: r.payer_name + ' · '+r.stage,
           amount: '¥' + BookView.money(r.remaining), status: r.remaining < 0 ? '员工应归还公司' : Number(r.reimbursed_cents) > 0 ? '部分报销' : '待报销', url: '/pages/admin/finance-desk/index?view=reimbursements' })) });
       this.__commissionStages=commission===null?null:commission.flatMap(r=>r.stages||[]);
@@ -231,10 +236,10 @@ module.exports = function (page, api) {
     const stageId=String(e&&e.currentTarget&&e.currentTarget.dataset&&e.currentTarget.dataset.id||'');
     const stage=(this.data.financialStages||[]).find(row=>String(row.id)===stageId);
     if(!stage)return this.setData({wbError:'合同期次信息已变化，请刷新后重试'});
-    const amount=Number(stage.amount_cents),collected=Number(stage.collected_cents);
-    if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(collected)||amount<=collected)return this.setData({wbError:'该期款项已收齐或金额暂不可核对，请刷新后重试'});
+    const {registration}=stageMoney(stage);
+    if(!(registration>0))return this.setData({wbError:'该期款项已收齐或金额暂不可核对，请刷新后重试'});
     this.wbKey=api.idemKey('allocate');
-    this.setData({wbForm:{type:'allocation',name:'前期定金抵合同款',stageId,stageLabel:stage.stageLabel||stage.label||'合同款',stageRemainingText:BookView.money(amount-collected)},allocationReceipts:[],allocationReceiptsLoading:true,allocationReceiptsError:'',allocationReceiptHint:'',wbError:''});
+    this.setData({wbForm:{type:'allocation',name:'前期定金抵合同款',stageId,stageLabel:stage.stageLabel||stage.label||'合同款',stageRemainingText:BookView.money(registration)},allocationReceipts:[],allocationReceiptsLoading:true,allocationReceiptsError:'',allocationReceiptHint:'',wbError:''});
     return this.loadAllocationCandidates(stageId);
   };
   page.openFinanceSupplement=function(e){this.setData({bookEntryDetail:null});this.wbKey=api.idemKey('supplement');this.setData({wbForm:{type:'supplement',sourceType:e.currentTarget.dataset.kind,sourceId:String(e.currentTarget.dataset.id).replace(/^[rpf]-/,''),name:'补充原收付资料'},wbError:''});};

@@ -41,7 +41,7 @@
    </block>
   </block>
   <block wx:if="{{wbForm.type==='allocation'}}">
-   <view class="fin-form-row"><text>抵扣期次</text><text class="fin-input">{{wbForm.stageLabel}} · 待收 ¥{{wbForm.stageRemainingText}}</text></view>
+   <view class="fin-form-row"><text>抵扣期次</text><text class="fin-input">{{wbForm.stageLabel}} · 当前可抵扣 ¥{{wbForm.stageRemainingText}}</text></view>
    <view class="fin-form-row"><text>关联原实际收款</text>
     <picker wx:if="{{allocationReceipts.length}}" range="{{allocationReceipts}}" range-key="label" value="{{fp.index(allocationReceipts,wbForm.receiptId,'id')}}" data-field="receiptId" bindchange="wbPick" disabled="{{wbBusy||paymentPending||allocationReceiptsLoading}}"><view class="fin-input zs-select-trigger">{{wbForm.receiptLabel||'选择原收款'}}</view></picker>
     <text wx:elif="{{allocationReceiptsLoading}}" class="fin-muted">正在核对当前合同可抵扣的收款…</text>

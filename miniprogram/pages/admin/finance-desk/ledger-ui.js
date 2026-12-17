@@ -1,3 +1,4 @@
+const { finance:stageMoney } = require('../../../utils/contract-stage-money');
 const { money, filteredRows } = require('../../../utils/finance-workbench-view');
 const { toCents, isInternalTransfer, registrationIssue } = require('../../../utils/platform-finance');
 const http = require('../../../api/http');
@@ -92,7 +93,7 @@ module.exports = function attachLedgerUi(page, api) {
       const scope = this.data.bookScope;
       this.setData({
         bookPendingPayables: scope === 'company' ? (this.data.journeyPayables || []).filter(row => row.scope === scope && row.canPay) : [],
-        bookDepositStage: (this.data.financialStages || []).find(row => scope === 'project:' + row.project_id && Number(row.amount_cents) > Number(row.collected_cents))?.id || '',
+        bookDepositStage: (this.data.financialStages || []).find(row => scope === 'project:' + row.project_id && stageMoney(row).registration > 0)?.id || '',
       });
     }
     if (this.data.ledgerSpending) {
@@ -105,7 +106,7 @@ module.exports = function attachLedgerUi(page, api) {
       const original = (this.data.allocationReceipts || []).find(r => String(r.id) === String(f.receiptId));
       const stage = (this.data.financialStages || []).find(r => String(r.id) === String(f.stageId));
       const project = (this.data.workbenchBooks || []).find(r => r.scope === 'project:' + stage?.project_id);
-      const remaining = Number(stage?.amount_cents) - Number(stage?.collected_cents) - Number(original?.availableAmountCents);
+      const remaining = (stageMoney(stage).registration ?? NaN) - Number(original?.availableAmountCents);
       this.setData({ ledgerDeposit: { project: project?.name, date: original?.receivedDate, name: original ? original.name || '原收款' : '',
         amount: original ? displayMoney(original.availableAmountCents) : '', remaining: Number.isFinite(remaining) && remaining >= 0 ? displayMoney(remaining) : '' } });
     }
