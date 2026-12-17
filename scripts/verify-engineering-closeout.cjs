@@ -551,3 +551,9 @@ test('F07 交付无核实回执仅提示核对原收据，不推断期数或改�
   assert.doesNotMatch(page.data.closure.blockers[0].text,/净实收|差额/);
   assert.deepEqual(f.writes,[]);
 });
+
+test('B02 原合同缺失时保留原单核对入口，不误指为已欠款或待交付',()=>{
+ const view=require('../miniprogram/pages/build/record/closeout');
+ const rows=view.serverBlockers({code:1115000007,data:{blockers:[{kind:'payment-review'}]}},'101');
+ assert.equal(rows.length,1);assert.match(rows[0].text,/原单/);assert.match(rows[0].url,/view=payments/);
+});
