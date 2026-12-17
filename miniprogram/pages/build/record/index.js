@@ -203,8 +203,25 @@ Page({
   });
  },
  toggle(e){const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:!this.data.form[key]});},
- termsJournal(){
-  return this.__materialJournals?.get(JSON.stringify([this.recordScope(),String(this.id),this.data.form.planId,'material-terms']));
+ termsJournal(planId=this.data.form.planId){
+  return this.__materialJournals?.get(JSON.stringify([this.recordScope(),String(this.id),planId,'material-terms']));
+ },
+ reconcileMaterialRows(form){
+  // The page may have been hidden when the response was lost. A subsequent payment can lock
+  // editing, but same-actor receipt lookup must remain available without a second order.
+  const terms=this.termsJournal(form.planId);
+  const adjust=this.__materialJournals?.get(JSON.stringify([this.recordScope(),String(this.id),form.planId,'material-adjust']));
+  form.termsPending=!!terms&&Array.from(terms.values()).some(row=>row.unknown);
+  for(const line of form.lines||[]){
+   line.termsResult=this.materialRowResult(terms?.get(String(line.supplyId)),true);
+   line.adjustResult=this.materialRowResult(adjust?.get(String(line.id)),false);
+  }
+ },
+ materialRowResult(mark,terms){
+  if(!mark)return '';
+  if(mark.saved)return '已保存，不重复提交';
+  if(mark.unknown)return terms?'回执待核，请核对上次提交':'回执待核，请原样重试';
+  return '未保存，修正后重试';
  },
  async verifyTermsReceipt(){
   const journal=this.termsJournal(),scope=this.recordScope();
@@ -816,6 +833,7 @@ Page({
       data.actions=data.actions.filter(row=>row.action==='site').map(row=>({...row,label:'保存现场记录'}));
       data.fields=data.fields.map(row=>({...row,label:({date:'记录日期',note:'记录事项',file:'现场照片（必填）'})[row.key]||row.label}));
     }
+    if(view==='material')this.reconcileMaterialRows(data.form);
     if(view==='material'&&data.form.supplyReview)this.__fileSelectionGeneration=(this.__fileSelectionGeneration||0)+1;
     data.error='';data.busy=false;
     if(view==='start')StartRecord.reconcile(this,data,bundle.detail,http);
@@ -1027,7 +1045,7 @@ Page({
      const saved=marks.filter(mark=>mark?.saved).length,failed=marks.findIndex(mark=>mark&&!mark.saved);
      if(failed>=0)patch.error='已保存 '+saved+' 行，第'+(failed+1)+'行'+(marks[failed].unknown?'回执待核':'未保存')+'：'+msg;
      marks.forEach((mark,i)=>{
-      if(mark)patch['form.lines['+i+'].'+(terms?'termsResult':'adjustResult')]=mark.saved?'已保存，不重复提交':mark.unknown?(terms?'回执待核，请核对上次提交':'回执待核，请原样重试'):'未保存，修正后重试';
+      if(mark)patch['form.lines['+i+'].'+(terms?'termsResult':'adjustResult')]=this.materialRowResult(mark,terms);
      });
     }
     if((action==='plan'||action==='prepare')&&Number(e?.code??cause?.code)===1115000013)patch.planConflict=true;

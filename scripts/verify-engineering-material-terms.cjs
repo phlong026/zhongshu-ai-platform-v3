@@ -305,3 +305,49 @@ test('B04/05 原键未命中或核对掉线均不自动补写应付',async()=>{
  assert.equal(calls.filter(x=>x.id&&!x.lookup).length,1);
  assert.equal(calls.filter(x=>x.upload).length,1);
 });
+
+test('B04/05 真页面隐藏后丢回执，回来时已付款也可只读核对，不切给其他岗位',async()=>{
+ let lose,loading,writes=0;
+ const {P,calls,http}=harness({terms:()=>{writes++;return new Promise((_ok,reject)=>{lose=reject;});}});
+ const b=bundle(),line=b.materials.plans[0].lines[0];
+ Object.assign(b.detail,{companyId:'1',status:'IN_PROGRESS',closure:{}});
+ Object.assign(line,{termsVersion:'v10'});
+ const filename=path.resolve(__dirname,'../miniprogram/pages/build/record/index.js'),real=createRequire(filename);
+ let page;
+ const post=()=>({orgType:'store',roleCode:'finance',userId:'101',orgId:'1',postId:http.currentPostId()});
+ vm.runInNewContext(fs.readFileSync(filename,'utf8'),{
+  Page:s=>{page=s;},getApp:()=>({globalData:{}}),wx:{...global.wx,showToast(){},pageScrollTo(){}},
+  require:n=>n.endsWith('/platform-engineering')?{...P,loadProject:async()=>b}
+   :n.endsWith('/api/auth')?{currentApiPost:post}
+   :n==='../payment-plan'?{read:async()=>undefined,apply(){}}
+   :real(n)
+ });
+ page.setData=function(patch,cb){for(const [k,v] of Object.entries(patch)){
+  let obj=this.data;const parts=k.replace(/\[(\d+)\]/g,'.$1').split('.');const leaf=parts.pop();
+  for(const name of parts)obj=obj[name];
+  obj[leaf]=v;
+ }if(cb)cb();};
+ page.refresh=function(){loading=this.refreshOnline();};
+ page.id='91'; page.entry={planId:'92'};page.planId='92';page.data.view='material';
+ page.onShow();await loading;
+ assert.equal(page.data.canTerms,true,page.data.error);
+ const form=page.data.form;
+ Object.assign(form.lines[0],{supplier:'供货方',unitPrice:'2'});form.file={path:'/original.pdf'};
+ const saving=page.performOnline('material-terms',form,null,{projectId:'91',objectId:page.data.writeObject});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(writes,1,page.data.error);
+ page.onHide();lose(Error('响应丢失'));await saving;
+ Object.assign(line,{termsVersion:'v12',termsLocked:true,paidCents:2000,totalCents:2000});
+ page.onShow();await loading;
+ assert.equal(page.data.canTerms,false,page.data.error);
+ assert.equal(page.data.form.termsPending,true,'已锁价也要保留只读核对入口');
+ await page.verifyTermsReceipt();
+ assert.equal(page.data.form.termsPending,false);
+ assert.equal(page.data.form.lines[0].termsResult,'已保存，不重复提交');
+ assert.equal(calls.at(-1).lookup,true);assert.equal(calls.at(-1).key,calls[1].key);
+ assert.equal(calls.at(-1).body.termsVersion,'v10');assert.equal(writes,1);
+ http.saveSession({token:'TEST-ONLY-new',postId:'other-finance',tenantId:'1'});
+ page.onShow();await loading;
+ assert.notEqual(page.data.form.lines[0].termsResult,'已保存，不重复提交');
+ assert.equal(!!page.data.form.termsPending,false);
+});
