@@ -210,10 +210,12 @@ module.exports = function attachFundMovement(page, api) {
   page.loadLedgerFunds = async function () {
     const { bookScope, bookMonth, bookResult } = this.data;
     if (bookScope !== 'company' || bookResult?.ledgerBusinessVersion !== 1) return;
-    const alive = this.financeReadGuard ? this.financeReadGuard('company-funds') : http.requestGuard('company-funds');
+    const guard = this.financeReadGuard ? this.financeReadGuard('company-funds') : http.requestGuard('company-funds');
+    const alive = () => guard() && this.data.bookScope === bookScope && this.data.bookMonth === bookMonth
+      && this.data.bookResult?.ledgerBusinessVersion === 1;
     try {
       const data = await http.get(API + '/fund-movements', { month: bookMonth });
-      if (!alive() || this.data.bookScope !== bookScope || this.data.bookMonth !== bookMonth) return;
+      if (!alive()) return;
       const rows = data.openItems.map(row => ({ ...row, label: labels[row.kind].replace('登记', ''),
         remainingText: money(row.remainingCents), action: labels[closing[row.kind]] }));
       const total = rows.reduce((n, row) => row.kind === 'DEPOSIT_OUT' || row.kind === 'EMPLOYEE_OUT' ? n + Number(row.remainingCents) : n, 0);
@@ -222,7 +224,7 @@ module.exports = function attachFundMovement(page, api) {
         ledgerFundPending:(data.pendingCorrections||[]).map(row=>({...row,amount:money(row.amountCents)})),
         ledgerFundTruncated:!!data.truncated });
     } catch (error) {
-      if (alive() && this.data.bookScope === bookScope && this.data.bookMonth === bookMonth) {
+      if (alive()) {
         const patch = {ledgerFundRows:[],ledgerFundHistory:[],ledgerFundPending:[],ledgerFundTruncated:false,ledgerFundReceivable:'',ledgerFundError:error.message || '资金往来读取失败'};
         if (this.financeReadError) this.financeReadError(error,patch); else this.setData(patch);
       }

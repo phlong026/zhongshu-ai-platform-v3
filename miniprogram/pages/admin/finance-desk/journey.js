@@ -428,7 +428,13 @@ module.exports=function(page,api){
  page.changeCashDirection=function(e){this.setData({journeyDirection:e.currentTarget.dataset.direction});this.refreshJourney();};
  page.openJourneyCash=async function(e,readOnly=false){const r=(this.__journeyCash||[]).find(r=>r.key===e.currentTarget.dataset.key);if(!r)return;this.setData({bookEntryDetail:r,homeBookEntryReadOnly:!!readOnly});if(r.scope.startsWith('contract:'))return;const alive=http.requestGuard('journey-entry-detail');try{const result=await http.get('/franchise/finance/workbench/ledger',{scope:r.scope});if(!alive()||this.__disposed||this.data.bookEntryDetail?.key!==r.key)return;const detail=(result.entries||[]).find(x=>String(x.id)===r.id&&x.type===r.type);if(detail)this.setData({bookEntryDetail:{...r,note:detail.note,voucher_file_id:detail.voucher_file_id||r.voucher_file_id,fundMovement:r.fundMovement||J.isFundMovement(detail)}});}catch(e){if(alive()&&this.data.bookEntryDetail?.key===r.key)wx.showToast({title:'补充资料暂未加载，可稍后重试',icon:'none'});}};
  const bookEntry=page.openBookEntry;
- page.openBookEntry=function(e){bookEntry.call(this,e);const r=this.data.bookEntryDetail;if(!r||!this.data.journeyEnabled)return;const cash=(this.__journeyCash||[]).find(c=>c.id===String(r.id)&&c.type===r.type);this.setData({bookEntryDetail:{...r,...cash,scope:this.data.bookScope,projectName:this.data.bookName,fundMovement:cash?.fundMovement||J.isFundMovement(r)}});};
+ page.openBookEntry=function(e){
+  const r=bookEntry.call(this,e);if(!r||!this.data.journeyEnabled)return;
+  const scope=this.data.bookScope;
+  const cash=(this.__journeyCash||[]).find(c=>c.id===String(r.id)&&c.type===r.type&&
+   (scope!=='company'||(c.scope===scope&&c.date===r.date&&Number(c.amount_cents)===Number(r.amount_cents))));
+  this.setData({bookEntryDetail:{...r,...cash,scope,projectName:this.data.bookName,fundMovement:cash?.fundMovement||J.isFundMovement(r)}});
+ };
  page.refundBookEntry=function(){const r=this.data.bookEntryDetail;if(!r||r.fundMovement||J.isFundMovement(r)||PF.isEmployeeRecovery(r))return;const type=r.type==='RECEIPT'?'refund':'expense-refund',id=String(r.id);this.openRegister(event(type));this.setData({['registerForm.'+(type==='refund'?'receiptId':'paymentId')]:id,['registerForm.'+(type==='refund'?'receiptIdLabel':'paymentIdLabel')]:r.name,'registerForm.scope':r.scope||this.data.bookScope,'registerForm.scopeLabel':r.projectName||this.data.bookName});this.syncJourneyForm();};
  page.openJourneyDeclaration=function(e){
   if(this.data.wbBusy||this.data.registerBusy||this.data.busy||this.data.declarationPending)return;

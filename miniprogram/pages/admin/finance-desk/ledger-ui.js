@@ -242,7 +242,16 @@ module.exports = function attachLedgerUi(page, api) {
   page.changeLedgerMonth = function (e) {
     const month=e.detail.value;
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > require('../../../utils/account').localDate().slice(0,7)) return;
-    this.setData({ bookMonth: month, bookMonthLabel: month.replace('-', '年') + '月', bookEntries: [], companyLedger: null, ledgerFundHistory:[],ledgerFundPending:[], ledgerFundTruncated:false, ledgerFundError:'' });
+    if (this.data.bookScope !== 'company' || !this.bookContextActive()) return;
+    if (month === this.data.bookMonth && this.data.bookLoading) return;
+    // 跨月先撤下整份月账（包括能从旧点击重新打开的原单），不能只清当前 Tab。
+    if (month !== this.data.bookMonth) this.setData({
+      bookMonth: month, bookMonthLabel: month.replace('-', '年') + '月', bookLoading: true, bookError: '',
+      bookResult: null, companyLedger: null, bookEntryRows: [], bookEntries: [], bookEntryDetail: null,
+      bookSummary: [], bookNet: '—', bookCost: '—', bookEmployeeRows: [], bookEmployeeDetailsMissing: false,
+      ledgerFundRows: [], ledgerFundReceivable: '', ledgerFundHistory: [], ledgerFundPending: [],
+      ledgerFundLookup: '', ledgerFundLookupError: '', ledgerFundTruncated: false, ledgerFundError: ''
+    });
     return this.loadBookLedger();
   };
 
