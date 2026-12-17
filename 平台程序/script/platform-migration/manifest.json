@@ -1478,6 +1478,14 @@
       }
     },
     {
+      "path": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261217.1811__contract_commission.sql",
+      "location": "franchise",
+      "version": "20261217.1811",
+      "source_sha256": "34080b3a4a8a7e56a4597e81690df95a5c50f97897cad234b1ae72cb87f41c8b",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261102.808__fr_sales.sql",
       "location": "franchise",
       "version": "20261102.808",
@@ -3347,6 +3355,26 @@
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261102.818__fr_perf_commission.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_perf_contract_release",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id IN B_ORG；保留原合同、人员、收款快照、财务应付及核算审计关联",
+      "source_migrations": [
+        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261217.1811__contract_commission.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_perf_contract_rule",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id IN B_ORG；保留原合同、人员、收款快照、财务应付及核算审计关联",
+      "source_migrations": [
+        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261217.1811__contract_commission.sql"
       ],
       "runtime_verified": false
     },
@@ -5959,6 +5987,19 @@
         ],
         "limitations": "仅两张退料审计表均为空时允许撤销；任一有结算或凭据认领记录、部分结构缺失均拒绝。应用回退保留审计表及原应付、已付和退款。未验证生产恢复。",
         "execution_verified": true
+      },
+      {
+        "version": "20261217.1811",
+        "source_migration": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261217.1811__contract_commission.sql",
+        "status": "UNVERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-performance/src/main/resources/db/migration-undo/franchise/V20261217.1811__undo_contract_commission.sql",
+            "source_sha256": "12211d0270479df5be29f98a35bb2e37e4d89f9bf023fc5f2fbf9c9c0e5bb9be"
+          }
+        ],
+        "limitations": "仅允许两表均空时撤销；已有规则或应付必须保留审计记录。",
+        "execution_verified": false
       }
     ]
   },

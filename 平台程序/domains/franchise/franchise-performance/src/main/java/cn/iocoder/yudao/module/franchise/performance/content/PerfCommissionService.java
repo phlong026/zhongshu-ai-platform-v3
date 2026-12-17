@@ -45,6 +45,8 @@ public class PerfCommissionService implements CommissionPaymentReviewPort {
 
     private final FrPerfCommissionPolicyMapper policies;
     private final FrPerfCommissionReleaseMapper releases;
+    @jakarta.annotation.Resource
+    private org.springframework.beans.factory.ObjectProvider<ContractCommissionService> contractCommissions;
     private final PerformancePayablePort payables;
     private final FranchiseCommands commands;
     private final cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort unifiedStages;
@@ -112,6 +114,7 @@ public class PerfCommissionService implements CommissionPaymentReviewPort {
             throw exception(PERF_INPUT_INVALID, "请填写提成总额、在岗归属人、凭据与说明");
         }
         var proof=resolveVoucher(post,evidenceRef,note);
+        ContractCommissionService.excludeContractRule(jdbc,post.orgId(),projectId);
         FrPerfCommissionPolicyDO current = policies.selectByProject(post.orgId(), projectId);
         // R2 P2-17：policy 行锁前置（硬锁检查与 release 竞争窗口互斥——先锁再查 release）
         if (current != null) {
@@ -665,7 +668,12 @@ public class PerfCommissionService implements CommissionPaymentReviewPort {
     @Transactional
     public void requirePayable(PostSnapshot post, long payableId) {
         var release = releases.lockByPayable(post.orgId(), payableId);
-        if (release == null) throw exception(COMMISSION_RELEASE_INVALID);
+        if (release == null) {
+            var contracts=contractCommissions==null?null:contractCommissions.getIfAvailable();
+            if (contracts==null) throw exception(COMMISSION_RELEASE_INVALID);
+            contracts.requirePayable(post,payableId);
+            return;
+        }
         var policy = requirePolicy(post, release.getProjectId());
         String stage = requireStage(release.getStage());
         // Serialise with finance refund registration, including refunds on engineering-only receipts.

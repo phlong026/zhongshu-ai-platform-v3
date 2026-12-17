@@ -1,0 +1,246 @@
+package cn.iocoder.yudao.module.franchise.performance.content;
+
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.security.core.LoginUser;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
+import cn.iocoder.yudao.module.franchise.api.PerformancePayablePort;
+import cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort;
+import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
+import cn.iocoder.yudao.module.franchise.performance.content.ContractCommissionService.*;
+import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
+import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
+import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.platform.org.SystemDirectory;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import jakarta.annotation.Resource;
+import org.junit.jupiter.api.*;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@Import({FranchiseCommands.class, CommandLogImpl.class})
+@Transactional
+class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
+    @Resource JdbcTemplate jdbc;
+    @Resource FranchiseCommands commands;
+    @Resource SystemDirectory directory;
+    ContractCommissionService service;
+    PostSnapshot boss,finance,sales,engineer;
+    long org;
+
+    @BeforeEach void prepare() {
+        var store=fixture.store();
+        org=store.orgId();
+        boss=fixture.post(org,"boss",null);
+        finance=fixture.post(org,"finance",null);
+        sales=fixture.post(org,"sales",store.salesTeamA());
+        engineer=fixture.post(org,"engineer",store.engineeringTeam());
+        // Other domains are ports at build time. Keep their read-model fixtures connection-local.
+        jdbc.execute("""
+            CREATE TEMP TABLE system_users(id bigint,tenant_id bigint,nickname text,status int,deleted int);
+            CREATE TEMP TABLE system_dept(id bigint,tenant_id bigint,status int,deleted int);
+            CREATE TEMP TABLE fr_customer(id bigint,company_id bigint,name text);
+            CREATE TEMP TABLE fr_sale_contract(id bigint,company_id bigint,customer_id bigint,total_cents bigint,
+              signed_date date,status text,payment_plan_version int,deleted boolean);
+            CREATE TEMP TABLE fr_sale_payment_stage(id bigint,company_id bigint,customer_id bigint,contract_id bigint,
+              stage text,label text,sequence int,amount_cents bigint,trigger_type text,trigger_node_index int,
+              after_delivery boolean,plan_version int,deleted boolean);
+            CREATE TEMP TABLE fr_sale_stage_receipt(company_id bigint,contract_id bigint,receipt_id bigint,stage_id bigint,amount_cents bigint);
+            CREATE TEMP TABLE fr_fin_receipt(id bigint,company_id bigint,customer_id bigint,project_id bigint,
+              amount_cents bigint,revision_version int,received_date date,source_type text,status text,deleted boolean,source_ref text);
+            CREATE TEMP TABLE fr_eng_project(id bigint,company_id bigint,sale_contract_id bigint,customer_id bigint,name text,
+              source_type text,parent_project_id bigint,contract_total_cents bigint,payment_plan_version int,status text,actual_start_at date);
+            CREATE TEMP TABLE fr_eng_plan_node(company_id bigint,project_id bigint,node_index int,milestone text,status text,completed_at date);
+            CREATE TEMP TABLE fr_eng_closure(company_id bigint,project_id bigint,delivered_at date,recipient text,file_asset_id bigint,delivered_by bigint);
+            CREATE TEMP TABLE fr_fin_payroll_record(company_id bigint,snapshot jsonb);
+            CREATE TEMP TABLE fr_fin_payable(id bigint,company_id bigint,project_id bigint,stage text,total_cents bigint,
+              source_type text,source_ref text,agreement_ref text,recipient text,status text,deleted boolean);
+            CREATE TEMP TABLE fr_fin_payment(id bigint,company_id bigint,payable_id bigint,status text,amount_cents bigint,pending_link_cents bigint,deleted boolean);
+            CREATE TEMP TABLE fr_fin_refund(id bigint,company_id bigint,receipt_id bigint,payment_id bigint,amount_cents bigint,
+              refund_direction text,status text,replaced_by_id bigint,deleted boolean);
+            """);
+        jdbc.update("INSERT INTO system_dept VALUES(?,61,0,0)",org);
+        for (var post:List.of(boss,sales,finance,engineer)) {
+            jdbc.update("INSERT INTO system_users VALUES(?,61,?,0,0)",post.userId(),post.roleCode());
+        }
+        jdbc.update("INSERT INTO fr_customer VALUES(1,?,'张先生')",org);
+        jdbc.update("INSERT INTO fr_sale_contract VALUES(2,?,1,20100,current_date-40,'SIGNED',2,false)",org);
+        jdbc.update("""
+            INSERT INTO fr_sale_payment_stage VALUES
+            (101,?,1,2,'STAGE_1','签约',1,10050,'BEFORE_START',NULL,false,2,false),
+            (102,?,1,2,'STAGE_2','工程款',2,2050,'NODE_COMPLETED',7,false,2,false),
+            (103,?,1,2,'STAGE_3','工程款',3,3000,'NODE_COMPLETED',7,false,2,false),
+            (104,?,1,2,'STAGE_4','工程款',4,5000,'DATE',NULL,true,2,false)
+            """,org,org,org,org);
+        var assets=mock(AssetAccessPort.class);
+        var accounts=mock(StoreServiceAccountPort.class);
+        when(accounts.requireServiceAccount(org)).thenReturn(777L);
+        for (var post:List.of(boss,finance)) {
+            when(assets.validateReference(new AssetAccessPort.Actor(org,777L,post.userId(),post.postId()),
+                    88L,Set.of("FIN_VOUCHER"))).thenReturn(true);
+        }
+        PerformancePayablePort payables=(post,cmd)->{
+            long id=IdWorker.getId();
+            jdbc.update("""
+                INSERT INTO fr_fin_payable VALUES(?,?,?,'performance',?,'performance',?,?,?,'进行中',false)
+                """,id,post.orgId(),cmd.sourceProjectId(),cmd.amountCents(),cmd.agreementRef(),cmd.agreementRef(),cmd.recipient());
+            return id;
+        };
+        service=new ContractCommissionService(jdbc,commands,payables,currentPost,directory,assets,accounts);
+        as(boss);
+    }
+    void as(PostSnapshot p) {
+        currentPost.use(p);
+        TenantContextHolder.setTenantId(61L);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                new LoginUser().setId(p.userId()).setUserType(2).setTenantId(61L),null,List.of()));
+    }
+    @AfterEach void clear() {TenantContextHolder.clear();SecurityContextHolder.clearContext();}
+    Map<String,Object> first(PostSnapshot post,String key) {
+        var list=(List<Map<String,Object>>)service.dashboard(post).get(key);
+        return list.get(0);
+    }
+    ConfirmRule rule(PostSnapshot member) {
+        return new ConfirmRule("2",member==sales?"BUSINESS":"ENGINEERING",Long.toString(member.userId()),"100",
+                "88","已核实签约及既往提成",(String)first(boss,"contracts").get("expected"),true);
+    }
+    ConfirmRelease release() {
+        var row=first(finance,"rows");
+        return new ConfirmRelease((String)row.get("ruleId"),(String)row.get("expected"),true);
+    }
+    void pay(int receipt,int stage,long amount) {
+        jdbc.update("INSERT INTO fr_fin_receipt VALUES(?,?,1,NULL,?,1,current_date-1,'business','已登记',false,'sale:2:STAGE_1:9')",receipt,org,amount);
+        jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,2,?,?,?)",org,receipt,stage,amount);
+    }
+    void link() {
+        jdbc.update("INSERT INTO fr_eng_project VALUES(3,?,2,1,'张宅','HANDOVER',NULL,20100,2,'IN_PROGRESS',current_date-20)",org);
+        jdbc.update("INSERT INTO fr_eng_plan_node VALUES(?,3,7,'TOPPING','IN_PROGRESS',NULL)",org);
+    }
+    void top() {jdbc.update("UPDATE fr_eng_plan_node SET status='DONE',completed_at=current_date-5");}
+    long payable() {return jdbc.queryForObject("SELECT id FROM fr_fin_payable ORDER BY id LIMIT 1",Long.class);}
+
+    @Test void firstReceiptBeforeFilingThenFourRealTermsAndResidualCent() {
+        var rule=rule(sales);
+        assertThat(service.saveRule(boss,rule,"rule")).isTrue();
+        assertThat(service.saveRule(boss,rule,"rule")).isTrue();
+        as(finance);
+        assertThat(service.list(finance)).isEmpty();
+        pay(1,101,10050);
+        var task=service.list(finance).get(0);
+        assertThat(task.amountCents()).isEqualTo(101);
+        assertThat(task.appPath()).contains("contractId=2","ruleId=","post="+finance.postId());
+        var first=release();
+        assertThat(service.release(finance,first,"first")).isTrue();
+        assertThat(service.release(finance,first,"first")).isTrue();
+        assertThatThrownBy(()->service.release(finance,first,"duplicate")).isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE project_id IS NULL",Integer.class)).isEqualTo(1);
+        service.requirePayable(finance,payable());
+        jdbc.update("INSERT INTO fr_fin_payment VALUES(5,?,?,'已核实',101,0,false)",org,payable());
+        assertThat(service.list(finance)).isEmpty();
+        link();
+        assertThatThrownBy(()->ContractCommissionService.excludeContractRule(jdbc,org,3)).hasMessageContaining("重复");
+        pay(2,102,2050);
+        var stale=release();
+        pay(3,103,3000);
+        assertThatThrownBy(()->service.release(finance,stale,"stale")).isInstanceOf(ServiceException.class);
+        pay(4,104,2500);pay(5,104,2500);
+        assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.amountCents()).isEqualTo(100));
+        service.release(finance,release(),"rest");
+        assertThat(jdbc.queryForObject("SELECT sum(total_cents) FROM fr_fin_payable",Long.class)).isEqualTo(201);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment",Long.class)).isEqualTo(1);
+    }
+
+    @Test void engineeringNeedsBothFactsInEitherOrder() {
+        link();
+        service.saveRule(boss,rule(engineer),"engineering");
+        as(finance);
+        pay(1,101,10050); pay(2,102,2050); pay(3,103,2999);
+        assertThat(service.list(finance)).isEmpty();
+        top();
+        assertThat(service.list(finance)).isEmpty();
+        pay(4,103,1);
+        assertThat(service.list(finance).get(0).amountCents()).isEqualTo(100);
+        service.release(finance,release(),"cap");
+        pay(5,104,5000);
+        assertThat(first(finance,"rows")).containsEntry("nextCents",0L);
+        jdbc.update("UPDATE fr_eng_project SET status='DELIVERED'");
+        assertThat(first(finance,"rows")).containsEntry("nextCents",0L);
+        jdbc.update("INSERT INTO fr_eng_closure VALUES(?,3,current_date,'张先生',77,10)",org);
+        assertThat(first(finance,"rows")).containsEntry("nextCents",101L);
+        service.release(finance,release(),"delivery");
+        assertThat(first(finance,"rows")).containsEntry("releasedCents",201L).containsEntry("nextCents",0L);
+        jdbc.update("UPDATE fr_eng_plan_node SET status='IN_PROGRESS'");
+        assertThatThrownBy(()->service.requirePayable(finance,payable())).isInstanceOf(ServiceException.class);
+    }
+
+    @Test void originalChangesRequireProofNeverCreateASecondPayable() {
+        service.saveRule(boss,rule(sales),"sales");
+        pay(1,102,2000);
+        as(finance);
+        service.release(finance,release(),"amount");
+        jdbc.update("UPDATE fr_sale_stage_receipt SET stage_id=103");
+        assertThatThrownBy(()->service.requirePayable(finance,payable())).isInstanceOf(ServiceException.class);
+        assertThat(service.list(finance).get(0).status()).isEqualTo("待核对");
+        var r=release();
+        service.review(finance,new ConfirmReview(r.ruleId(),r.expected(),"88","核对原单",true),"check");
+        service.requirePayable(finance,payable());
+        jdbc.update("INSERT INTO fr_fin_refund VALUES(55,?,1,NULL,100,'client','已核实',NULL,false)",org);
+        assertThat(first(finance,"rows")).containsEntry("reviewDue",false).containsEntry("nextCents",0L);
+        var reduced=release();
+        assertThatThrownBy(()->service.review(finance,new ConfirmReview(reduced.ruleId(),reduced.expected(),"88","重核",true),"bad"))
+                .hasMessageContaining("高于");
+        pay(2,103,100);
+        var restored=release();
+        assertThat(first(finance,"rows")).containsEntry("reviewDue",true);
+        service.review(finance,new ConfirmReview(restored.ruleId(),restored.expected(),"88","补收",true),"recheck");
+        service.requirePayable(finance,payable());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable",Long.class)).isEqualTo(1);
+        jdbc.update("UPDATE fr_sale_contract SET payment_plan_version=3");
+        assertThatThrownBy(()->service.requirePayable(finance,payable())).isInstanceOf(ServiceException.class);
+    }
+
+    @Test void paymentReturnOrVoidMustBeReviewedBeforeTheOriginalBillCanReopen() {
+        service.saveRule(boss,rule(sales),"sales");
+        pay(1,101,10050);
+        as(finance);
+        service.release(finance,release(),"release");
+        jdbc.update("INSERT INTO fr_fin_payment VALUES(5,?,?,'已核实',101,0,false)",org,payable());
+        assertThat(service.list(finance)).isEmpty();
+        jdbc.update("INSERT INTO fr_fin_refund VALUES(9,?,NULL,5,30,'expense','已核实',NULL,false)",org);
+        assertThatThrownBy(()->service.requirePayable(finance,payable())).isInstanceOf(ServiceException.class);
+        var r=release();
+        service.review(finance,new ConfirmReview(r.ruleId(),r.expected(),"88","已退",true),"review");
+        service.requirePayable(finance,payable());
+        assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.amountCents()).isEqualTo(30));
+        jdbc.update("UPDATE fr_fin_refund SET id=10 WHERE id=9");
+        assertThatThrownBy(()->service.requirePayable(finance,payable())).isInstanceOf(ServiceException.class);
+        jdbc.update("UPDATE fr_fin_refund SET status='已作废'");
+        jdbc.update("UPDATE fr_fin_payment SET status='已作废'");
+        assertThatThrownBy(()->service.requirePayable(finance,payable())).isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable",Long.class)).isEqualTo(1);
+    }
+
+    @Test void scopeOldPayoutsAndActiveBeneficiaryCheckedOnWrite() {
+        link();
+        var input=rule(sales);
+        as(finance);
+        assertThatThrownBy(()->service.saveRule(finance,input,"bad-role")).isInstanceOf(ServiceException.class);
+        as(boss);
+        TenantContextHolder.setTenantId(62L);
+        assertThatThrownBy(()->service.dashboard(boss)).isInstanceOf(ServiceException.class);
+        as(boss);
+        jdbc.update("INSERT INTO fr_fin_payroll_record VALUES(?,?::jsonb)",org,"{\"commissions\":[{\"projectId\":\"3\"}]}");
+        assertThatThrownBy(()->service.saveRule(boss,rule(sales),"old-salary")).hasMessageContaining("工资");
+        jdbc.update("DELETE FROM fr_fin_payroll_record");
+        jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now() WHERE id=?",sales.postId());
+        assertThatThrownBy(()->service.saveRule(boss,input,"revoked")).isInstanceOf(ServiceException.class);
+    }
+}

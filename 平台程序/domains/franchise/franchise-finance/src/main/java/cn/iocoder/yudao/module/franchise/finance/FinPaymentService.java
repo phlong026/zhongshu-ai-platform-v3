@@ -217,6 +217,11 @@ public class FinPaymentService {
                 .setCompanyId(post.orgId()).setProjectId(cmd.projectId()).setStage(cmd.stage())
                 .setTotalCents(cmd.totalCents()).setRecipient(cmd.recipient())
                 .setStatus("进行中").setAgreementRef(cmd.agreementRef());
+        if ("performance".equals(cmd.stage()) && cmd.agreementRef()!=null
+                && cmd.agreementRef().startsWith("perf-commission:contract:")) {
+            payable.setSourceType("performance").setSourceRef(cmd.agreementRef()).setCategory("项目提成")
+                    .setBusinessDate(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")));
+        }
         payableMapper.insert(payable);
         commands.record(post, "fin-payable", payable.getId(), 1, "fin-payable-register", cmd, idempotencyKey);
         return payable.getId();
@@ -328,6 +333,10 @@ public class FinPaymentService {
             throw exception0(FIN_SOURCE_FORBIDDEN.getCode(),"原材料还有待核实的退料，不能普通登记。已实际付款请从对应退料原单补记");
         }
         if (FinFundMovementService.isMovementSource(payable.getSourceRef())) throw exception(FIN_SOURCE_FORBIDDEN);
+        if ("performance".equals(payable.getSourceType())
+                && (!"performance".equals(payable.getStage()) || payable.getAgreementRef()==null
+                || !payable.getAgreementRef().startsWith("perf-commission:contract:")
+                || !payable.getAgreementRef().equals(payable.getSourceRef()))) throw exception(FIN_SOURCE_FORBIDDEN);
         if ("performance".equals(payable.getStage()) && payable.getAgreementRef() != null
                 && payable.getAgreementRef().startsWith("perf-commission:")) {
             var review = commissionReviews.getIfAvailable();
@@ -367,7 +376,8 @@ public class FinPaymentService {
                 refundMapper.selectActiveByPayment(p.getId()).stream().mapToLong(r->r.getAmountCents()).sum()
                 -(p.getPendingLinkCents()==null?0:p.getPendingLinkCents()))).sum();
             overCents=Math.max(0,paid-expenseRefunded+cmd.amountCents()-payable.getTotalCents());
-            if((payable.getPayrollRecordId()!=null || "design".equals(payable.getSourceType()) || returnIntent!=null) && overCents>0) throw exception(PAYMENT_EXCEED_PAYABLE);
+            if((payable.getPayrollRecordId()!=null || "design".equals(payable.getSourceType())
+                    || "performance".equals(payable.getSourceType()) || returnIntent!=null) && overCents>0) throw exception(PAYMENT_EXCEED_PAYABLE);
         }
         overCents=Math.min(cmd.amountCents(),overCents);
         long linkedCents = cmd.amountCents() - overCents;

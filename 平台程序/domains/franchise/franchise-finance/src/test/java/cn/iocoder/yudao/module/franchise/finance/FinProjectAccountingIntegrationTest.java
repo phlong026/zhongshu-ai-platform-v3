@@ -803,6 +803,21 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         return legacyHash;
     }
 
+    @Test void preFilingBusinessAndEngineeringCommissionsReduceContributionNotEngineeringMarginOrWages() {
+        long org=finance.orgId();
+        long first=payments.registerPayable(finance,"business-claim",new FinPaymentService.PayableCommand(
+                org,null,"performance",900,"业务员","perf-commission:contract:"+contract+":BUSINESS:81:1:75"));
+        payments.registerPayable(finance,"engineering-claim",new FinPaymentService.PayableCommand(
+                org,project,"performance",600,"工程师","perf-commission:contract:"+contract+":ENGINEERING:82:1:76"));
+        var read=accounting.get(finance,project);
+        assertThat(read).containsEntry("confirmedCostCents","0").containsEntry("grossProfitCents","100000")
+                .containsEntry("projectContributionProfitCents","98500").containsEntry("projectCommissionCents","1500");
+        var lines=(List<Map<String,Object>>)read.get("projectCommissionLines");
+        assertThat(lines).hasSize(2).anySatisfy(line->assertThat(line)
+                .containsEntry("source","CONTRACT").containsEntry("payableId",Long.toString(first))
+                .containsEntry("jobFamily","BUSINESS").containsEntry("payrollRecordId",null));
+    }
+
     @Test void preCommissionConfirmationRemainsCurrentUntilProjectCommissionIsAdded() {
         String legacyHash=insertLegacyConfirmation();
         var read=accounting.get(finance, project);

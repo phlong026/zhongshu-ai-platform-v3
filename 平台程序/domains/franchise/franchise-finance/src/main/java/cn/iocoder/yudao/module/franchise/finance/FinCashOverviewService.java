@@ -245,6 +245,7 @@ public class FinCashOverviewService {
                  WHEN a.snapshot->>'projectCommissionCents' ~ '^[1-9][0-9]{0,18}$'
                    THEN jsonb_build_array(jsonb_build_object('amountCents',a.snapshot->>'projectCommissionCents'))
                  ELSE '[]'::jsonb END) line
+          WHERE line->>'source' IS DISTINCT FROM 'CONTRACT'
           GROUP BY 1,2,3,4,5,6
         ), booked_wages AS (
           -- 分次发放按不可变的工资版本汇总，不能在每张应付上分别扣一次提成。

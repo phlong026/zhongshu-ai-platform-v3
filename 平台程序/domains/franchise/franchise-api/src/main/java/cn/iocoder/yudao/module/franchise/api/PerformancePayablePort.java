@@ -10,10 +10,20 @@ import cn.iocoder.yudao.module.platform.org.PostSnapshot;
  */
 public interface PerformancePayablePort {
 
+    String LOCK_CLAIMS="SELECT pg_advisory_xact_lock(hashtextextended(?,0))";
+    // Old projects with no formal contract link could have used a customer fallback.
+    // It is a reason to stop a duplicate claim, never evidence to grant one.
+    String HAS_CONTRACT_RULE="""
+        SELECT EXISTS(SELECT 1 FROM fr_eng_project p JOIN fr_perf_contract_rule r ON r.company_id=p.company_id
+            JOIN fr_sale_contract c ON c.company_id=r.company_id AND c.id=r.contract_id
+            WHERE p.company_id=? AND p.id=?
+              AND (p.sale_contract_id=c.id OR p.sale_contract_id IS NULL AND p.customer_id=c.customer_id))
+        """;
+
     /** @return 应付 id（重放返回既有） */
     long registerPayable(PostSnapshot post, PayableCommand command);
 
-    record PayableCommand(long sourceProjectId, String sourceRef, String recipient, long amountCents,
+    record PayableCommand(Long sourceProjectId, String sourceRef, String recipient, long amountCents,
                           String agreementRef, String stageLabel) {
     }
 }
