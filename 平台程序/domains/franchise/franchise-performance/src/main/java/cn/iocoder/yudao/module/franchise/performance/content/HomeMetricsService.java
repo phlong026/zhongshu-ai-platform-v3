@@ -96,6 +96,44 @@ public class HomeMetricsService {
                 ) reason WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER') AND reason.subtitle<>''
                 """;
     private static String month(String date) { if(date.endsWith("create_time")||date.endsWith("published_at"))date="("+date+" AT TIME ZONE 'Asia/Shanghai')"; return date+">=(SELECT begin_date FROM cfg) AND "+date+"<(SELECT end_date FROM cfg)"; }
+    private static final List<String> OWNER_PERIOD_KEYS=List.of("signed","customerNet","newCustomers","visits","videoPublications");
+
+    // A manual publication link is a receipt, not the external platform's first publication date.
+    // For video, require the original task result and its matching result snapshot, without fetching either URL.
+    private static final String OWNER_PUBLICATION_FACTS = """
+        SELECT pub.id::text id,pub.title,pub.platform subtitle,(pub.published_at AT TIME ZONE 'Asia/Shanghai')::date date,
+               0::bigint amount,'publication' source_type,pub.work_id::text source_id,NULL::text customer_id,NULL::text project_id,
+               CASE WHEN pub.published_url ~ '[^[:space:]]' AND w.kind IN ('digital','ai_video') AND t.kind=w.kind
+                         AND t.result_url=(t.result_snapshot->>'videoUrl')
+                         AND t.result_url ~* '^https?://([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])*[a-z0-9]([a-z0-9-]*[a-z0-9])?[.]?(:[0-9]{1,5})?([/?#]([a-z0-9._~:/?@!$&''()*+,;=#-]|%[a-f0-9]{2})*)?$'
+                         AND (t.kind='digital' OR t.result_url ~* '^https://') THEN true
+                    WHEN w.kind='remix' AND t.kind IN ('copy','asr','link_parse') THEN false END video
+        FROM fr_content_publication pub
+        LEFT JOIN fr_content_draft w ON w.company_id=pub.company_id AND w.author_user_id=pub.author_user_id
+          AND w.id=pub.work_id AND NOT w.deleted
+        LEFT JOIN fr_content_task t ON t.company_id=w.company_id AND t.author_user_id=w.author_user_id
+          AND t.id=w.task_id AND t.status='SUCCEEDED'
+        WHERE pub.company_id=(SELECT org FROM cfg) AND pub.status='published' AND
+        """+month("pub.published_at");
+    private static final Metric OWNER_VIDEOS=new Metric("视频发布","条",true,
+            "按本店数字人口播或 AI 视频成功登记发布链接的日期，每条回执计一次。仅计可核实的原视频，不代表外部平台首发日期。",
+            "SELECT * FROM classified_publications WHERE video IS TRUE");
+
+    private static final String OWNER_DUE_SCOPE = """
+        WITH request AS (SELECT ?::bigint org,?::date selected_from,?::date selected_to,?::date today),
+        cfg AS (SELECT org,DATE '-infinity' start_date,today+1 end_date,today FROM request),
+        projects AS (SELECT p.* FROM fr_eng_project p JOIN cfg d ON d.org=p.company_id)
+        """ + EngineeringReceivableFacts.terms(true);
+    private static final Metric OWNER_PROJECT_DUE=new Metric("到期未收","元",false,
+            "截至今天，全店按正式合同约定日期、实际节点或交付触发的未收期次，包含未关联工程但签约即到期的合同款。待核期次不计入已知金额。",
+            """
+            SELECT id::text id,title,label subtitle,due_on date,remaining::bigint amount,'receivable'::text source_type,
+                   contract_id::text source_id,customer_id::text customer_id,project_id::text project_id,
+                   stage stage_code,id::text stage_id,'CONTRACT_TRIGGER'::text date_source,NULL::text agreement_term_id,
+                   plan_version,amount_cents original_cents,stage_status
+            FROM balances WHERE remaining>0
+            """);
+
     private static String cash(String kind,boolean customersOnly) {
         String select=customersOnly
                 ? "SELECT id,title,subtitle,date,contract_amount AS amount,source_type,source_id,customer_id,project_id"
@@ -107,6 +145,26 @@ public class HomeMetricsService {
     private static final String REVIEW_OBLIGATIONS = " FROM obligations o JOIN fr_fin_payable q ON q.id::text=o.source_id AND q.company_id=(SELECT org FROM cfg) WHERE ";
     private static final String MATERIAL_REVIEW_ID = cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql.MATERIAL_REVIEW_ID;
     private static final String NORMAL_PAYABLE = "SELECT o.*"+REVIEW_OBLIGATIONS+"o.amount>0 AND "+MATERIAL_REVIEW_ID+" IS NULL AND ";
+    private static String publicationScope(PostSnapshot post,boolean businessPeriod) {
+        String own="author_user_id="+post.userId();
+        if (post.roleCode().equals("sales")||businessPeriod&&!post.lead()) return " AND "+own;
+        if (!post.roleCode().equals("sales-lead")||post.teamId()==null) return "";
+        if (!businessPeriod) return " AND author_user_id IN (SELECT owner_user_id FROM customers)";
+        if (post.managedTeamIds().isEmpty()) return " AND "+own;
+
+        // Publishing is independent of CRM assignments. Use current sales posts in the authorized team tree.
+        String teams=post.managedTeamIds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+        return """
+             AND (%s OR author_user_id IN (
+                 SELECT s.user_id FROM pf_staff_post s
+                 JOIN pf_org_unit t ON t.dept_id=s.team_id AND t.org_id=s.org_id AND t.kind='TEAM' AND t.status='ACTIVE'
+                 JOIN system_dept d ON d.id=s.org_id AND d.status=0 AND d.deleted=0
+                 JOIN system_users u ON u.id=s.user_id AND u.tenant_id=d.tenant_id AND u.status=0 AND u.deleted=0
+                 WHERE s.org_id=(SELECT org FROM cfg) AND s.status='ACTIVE'
+                   AND s.role_code IN ('sales','sales-lead') AND s.team_id IN (%s)
+             ))
+            """.formatted(own,teams);
+    }
     private Map<String,Metric> definitions(String role,PostSnapshot post) {
         return definitions(role,post,false);
     }
@@ -117,9 +175,7 @@ public class HomeMetricsService {
             add(m,"customerNet","本月净回款","元",true,"有效合同期次或工程原单关联的财务实收减客户退款，按各笔有效发生日归月。",cash("RECEIPT",true)+" UNION ALL "+cash("REFUND",true));
             add(m,"newCustomers","本月新增","人",true,"本月登记的客户，每位客户只计一次。",CUSTOMER+month("c.create_time"));
             add(m,"visits","实际接待","人",true,"按实际发生日期统计本月到店客户并去重；仅计已确认到店的店面讲解和旧实际接待；暂存、邀约、电话和普通跟进不计入。",VISITS);
-            // A sale's own completed publication does not require an assigned CRM customer.
-            boolean ownAuthor=post.roleCode().equals("sales")||businessPeriod&&!post.lead();
-            String author=ownAuthor?" AND author_user_id="+post.userId():post.roleCode().equals("sales-lead")&&post.teamId()!=null?" AND author_user_id IN (SELECT owner_user_id FROM customers)":"";
+            String author=publicationScope(post,businessPeriod);
             add(m,"publications","发布内容","条",true,"已登记发布成功的内容，按实际发布时间统计。","SELECT id::text,title,platform subtitle,(published_at AT TIME ZONE 'Asia/Shanghai')::date date,0::bigint amount,'publication' source_type,work_id::text source_id,NULL::text customer_id,NULL::text project_id FROM fr_content_publication WHERE company_id=(SELECT org FROM cfg) AND status='published' AND "+month("published_at")+author);
             add(m,"opportunities","跟进商机","项",false,"有跟进记录、未流失且未暂缓、尚未签署施工合同的客户。",CUSTOMER+"c.last_follow_at IS NOT NULL AND NOT"+INACTIVE_CUSTOMER+" AND NOT EXISTS(SELECT 1 FROM fr_sale_contract s WHERE s.company_id=c.company_id AND s.customer_id=c.id AND s.status='SIGNED' AND NOT s.deleted)");
             add(m,"budgets","待确认预算","项",false,"每位客户最新的预算版本，尚未登记客户确认且未签施工合同。","SELECT b.id::text id,c.name title,b.title||' · V'||b.version subtitle,(b.create_time AT TIME ZONE 'Asia/Shanghai')::date date,COALESCE(b.total_cents,0) amount,'budget' source_type,b.id::text source_id,c.id::text customer_id,NULL::text project_id FROM customers c JOIN LATERAL (SELECT * FROM fr_customer_scheme b WHERE b.customer_id=c.id AND b.company_id=c.company_id AND b.kind='BUDGET' ORDER BY version DESC LIMIT 1) b ON true WHERE b.confirmed_at IS NULL AND NOT EXISTS(SELECT 1 FROM fr_sale_contract s WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.status='SIGNED' AND NOT s.deleted)");
@@ -399,7 +455,10 @@ public class HomeMetricsService {
 
     private String query(ReadScope scope,Metric m) {
         // cash 内部辅助列不向客户端暴露，所有指标共享这九个稳定字段。
-        return cte(scope.post(),scope.verifiedReceivable(),scope.businessPeriod())+", rows AS ("+m.sql()+") ";
+        if(m==OWNER_PROJECT_DUE)return OWNER_DUE_SCOPE+", rows AS ("+m.sql()+") ";
+        return cte(scope.post(),scope.verifiedReceivable(),scope.businessPeriod())
+                +(m==OWNER_VIDEOS?", classified_publications AS ("+OWNER_PUBLICATION_FACTS+")":"")
+                +", rows AS ("+m.sql()+") ";
     }
     private Map<String,Object> summary(ReadScope scope,String key,Metric m) {
         boolean verifiedReceivable=scope.verifiedReceivable();
@@ -415,6 +474,8 @@ public class HomeMetricsService {
             , (SELECT count(DISTINCT (project_id,stage_code)) FILTER (WHERE amount IS NULL) FROM %s) review_terms
             , EXISTS(SELECT 1 FROM (SELECT amount FROM %s) covered WHERE amount IS NOT NULL) verified_terms
             """.formatted(source,source);
+        if(m==OWNER_PROJECT_DUE) coverage=", (SELECT count(*) FROM balances WHERE remaining IS NULL) review_count";
+        if(m==OWNER_VIDEOS) coverage=", (SELECT count(*) FROM classified_publications WHERE video IS NULL) unclassified";
         var sums=new LinkedHashMap<>(jdbc.queryForMap(query(scope,m)+"""
             SELECT count(*) total,COALESCE(sum(amount),0) cents,
               count(*) FILTER(WHERE date<(SELECT today FROM cfg)) overdue_count,
@@ -424,6 +485,16 @@ public class HomeMetricsService {
         out.put("key",key);out.put("label",m.label());out.put("unit",m.unit());out.put("monthly",m.monthly());
         out.put("note",!verifiedReceivable && key.equals("projectDue")
                 ? "有到期未收施工合同款的项目，每个项目计一次；明细显示待收余额。" : m.note());
+        if (m==OWNER_PROJECT_DUE) {
+            Number unknown=(Number)sums.remove("review_count");
+            out.put("reviewCount",unknown);
+            if(unknown.longValue()>0)out.put("note",m.note()+" 待核 "+unknown+" 期；仅列可核实的原期次。");
+        }
+        if (m==OWNER_VIDEOS) {
+            Number unknown=(Number)sums.remove("unclassified");
+            out.put("unclassifiedCount",unknown);
+            if (unknown.longValue()>0) out.put("note",m.note()+" "+unknown+" 条回执缺少可核实的原作品，未计入。");
+        }
         boolean verified=Boolean.TRUE.equals(sums.remove("verified_terms"));
         Number pending=(Number)sums.remove("review_terms");
         if(pending!=null && pending.longValue()>0) {
@@ -506,6 +577,7 @@ public class HomeMetricsService {
         if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
         var args=new ArrayList<>(Arrays.asList(scope.dates()));args.add((page-1)*30);
         String routing = switch(key) {
+            case "projectDueAmount" -> ",stage_code,stage_id,date_source,plan_version";
             case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source"+(verifiedReceivable?",agreement_term_id":"");
             case "payable","soonPayable","undatedPayable","materialPayableReview","reimbursements" -> ",date_source";
             case "nextNodes","overdueNodes" -> ",milestone";
@@ -535,7 +607,7 @@ public class HomeMetricsService {
             default -> original.label();
         };
         String note="publications".equals(key)?"按成功登记发布链接的日期统计，不代表外部平台首发日期。"
-                :original.note().replace("本月","所选期间");
+                :original.note().replace("本月","所选期间").replace("归月","归入所选期间");
         return new Metric(label,original.unit(),original.monthly(),note,original.sql());
     }
 
@@ -574,6 +646,80 @@ public class HomeMetricsService {
         if (!Set.of("receipt","refund").contains(type)||id<=0) throw exception(PERF_INPUT_INVALID,"无效原单");
         var out=businessMetadata(period);
         out.putAll(financialRecord(scope,definitions("business",post,true).get("customerNet"),"customerNet",type,id));
+        out.put("type",type);
+        return out;
+    }
+
+    private ReadScope ownerScope(PostSnapshot post,BusinessHomePeriod period) {
+        authorize(post,"owner",YearMonth.from(period.asOf()).toString());
+        return new ReadScope(post,new Object[]{post.orgId(),period.startDate(),period.endDateExclusive(),
+                BusinessHomePeriod.today()},true,false);
+    }
+
+    private static Map<String,Object> ownerMetadata(BusinessHomePeriod period) {
+        return new LinkedHashMap<>(Map.of("role","owner","range",period.range(),"asOf",period.asOf().toString(),
+                "startDate",period.startDate().toString(),"endDateExclusive",period.endDateExclusive().toString(),
+                ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1));
+    }
+
+    private Metric ownerMetric(PostSnapshot post,String key) {
+        if ("projectDueAmount".equals(key)) return OWNER_PROJECT_DUE;
+        if (!OWNER_PERIOD_KEYS.contains(key)) throw exception(PERF_INPUT_INVALID,"无效指标");
+        if ("videoPublications".equals(key)) return OWNER_VIDEOS;
+        var original=definitions("owner",post).get(key);
+        var labels=Map.of("signed","合同签约","customerNet","合同与工程净回款","newCustomers","新增客户");
+        return new Metric(labels.getOrDefault(key,original.label()),original.unit(),true,
+            original.note().replace("本月","所选期间").replace("归月","归入所选期间"),original.sql());
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> ownerHome(PostSnapshot post,BusinessHomePeriod period,boolean includeCurrent) {
+        var scope=ownerScope(post,period);
+        var metrics=new LinkedHashMap<String,Object>();
+        for (String key:OWNER_PERIOD_KEYS) metrics.put(key,summary(scope,key,ownerMetric(post,key)));
+        if (includeCurrent) metrics.put("projectDueAmount",summary(scope,"projectDueAmount",OWNER_PROJECT_DUE));
+        var out=ownerMetadata(period);
+        out.put("metrics",metrics);
+        return out;
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> ownerDetail(PostSnapshot post,BusinessHomePeriod period,String key,int page) {
+        var scope=ownerScope(post,period);
+        var out=ownerMetadata(period);
+        out.putAll(detail(scope,ownerMetric(post,key),key,page));
+        return out;
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> ownerRecord(PostSnapshot post,BusinessHomePeriod period,String key,String type,long id,
+                                         Long contractId,Integer planVersion,Long projectId) {
+        var scope=ownerScope(post,period);
+        if (id<=0 || !("customerNet".equals(key)&&Set.of("receipt","refund").contains(type)
+                    || "projectDueAmount".equals(key)&&"receivable".equals(type))) {
+            throw exception(PERF_INPUT_INVALID,"无效原单");
+        }
+        var out=ownerMetadata(period);
+        if ("projectDueAmount".equals(key)) {
+            if (contractId==null||contractId<=0||planVersion==null||planVersion<=0||projectId!=null&&projectId<=0) {
+                throw exception(PERF_INPUT_INVALID,"合同期次、项目或计划版本无效");
+            }
+            var params=new ArrayList<>(Arrays.asList(scope.dates()));
+            params.addAll(List.of(id,contractId,planVersion));
+            params.add(projectId);
+            var rows=jdbc.queryForList(query(scope,OWNER_PROJECT_DUE)+"""
+                SELECT r.id,r.title,r.subtitle,r.date::text,r.amount,r.customer_id,r.project_id,r.source_id contract_id,
+                       r.plan_version,r.stage_code status,'合同到期收款期次' description,r.original_cents
+                FROM rows r WHERE r.id=?::text AND r.source_id=?::text AND r.plan_version=?
+                  AND r.project_id IS NOT DISTINCT FROM ?::text
+                """,params.toArray());
+            if(rows.size()!=1)throw exception(PERF_INPUT_INVALID,"该期次不在当前合同、工程或计划版本内");
+            out.putAll(rows.get(0));
+        } else {
+            if (contractId!=null||planVersion!=null||projectId!=null)throw exception(PERF_INPUT_INVALID,"无效原单参数");
+            out.putAll(financialRecord(scope,ownerMetric(post,key),key,type,id));
+        }
+        out.put("key",key);
         out.put("type",type);
         return out;
     }
