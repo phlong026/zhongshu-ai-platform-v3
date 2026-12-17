@@ -1,0 +1,17 @@
+<brand-header title="{{title}}" back="{{true}}"/>
+<view class="period-detail">
+ <view class="period-detail-card">
+  <view class="period-detail-heading"><text>{{title}}</text><text class="period-detail-date">{{dateLabel}}</text></view>
+  <view class="period-detail-number" wx:if="{{metric}}">{{metric.value}}<text class="period-detail-unit">{{metric.unit}}</text></view>
+  <text class="period-detail-muted" wx:if="{{metric.caption}}">{{metric.caption}}</text>
+  <text class="period-detail-muted" wx:if="{{definition}}">{{definition}}</text>
+ </view>
+ <view wx:if="{{error}}" class="period-detail-card period-detail-error" aria-live="polite"><text>{{error}}</text><button bindtap="retry">重新加载</button></view>
+ <button wx:for="{{rows}}" wx:key="id" class="period-detail-card period-detail-line" data-id="{{item.id}}" bindtap="open" disabled="{{loading||opening}}" aria-label="查看{{item.title}} {{item.label}} 原单">
+  <view class="period-detail-main"><text>{{item.title}}</text><text wx:if="{{item.amountText}}" class="period-detail-money">{{item.amountText}}</text></view>
+  <text>{{item.label}}</text><text class="period-detail-muted">{{item.caption}}{{item.statusText?' · '+item.statusText:''}}</text>
+ </button>
+ <view wx:if="{{loading}}" class="period-detail-message">正在加载明细…</view>
+ <view wx:elif="{{metric&&!error&&!rows.length}}" class="period-detail-message">暂无可列出的明细</view>
+ <button wx:if="{{more&&!loading&&!error}}" class="period-detail-more" bindtap="more">加载更多</button>
+</view>

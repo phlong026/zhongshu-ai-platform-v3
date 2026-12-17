@@ -4,6 +4,6 @@
     "stat-grid": "../../../components/stat-grid/index",
     "brand-header": "/components/brand-header/index",
     "todo-preview": "/components/todo-preview/index",
-    "home-overview": "/components/home-overview/index"
+    "engineering-overview": "/pages/build/overview/index"
   }
 }

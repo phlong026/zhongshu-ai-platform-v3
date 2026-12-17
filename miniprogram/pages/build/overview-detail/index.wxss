@@ -1,0 +1,17 @@
+page{background:#f6f4f1;color:#191713}
+.period-detail{padding:20rpx 24rpx 36rpx}
+.period-detail-card{background:#fff;border-radius:22rpx;padding:18rpx 24rpx;margin:0 0 16rpx}
+.period-detail-heading,.period-detail-main,.period-detail-error{display:flex;justify-content:space-between;align-items:center;gap:10rpx}
+.period-detail-heading{font-size:34rpx;font-weight:700}
+.period-detail-date,.period-detail-muted{font-size:24rpx;color:#756c63;font-weight:400}
+.period-detail-muted{display:block;line-height:1.45;margin-top:6rpx}
+.period-detail-number{font-size:52rpx;font-weight:700;line-height:1.2;color:#8b522b;overflow-wrap:anywhere}
+.period-detail-unit{font-size:26rpx;margin-left:5rpx}
+.period-detail-line{display:block;width:100%;text-align:left;font-size:28rpx;line-height:1.35;color:inherit;min-height:44px}
+.period-detail-line[disabled]{color:inherit;background:#fff;opacity:.65}
+.period-detail-main,.period-detail-money{font-weight:650;overflow-wrap:anywhere}
+.period-detail-money{color:#8b522b}
+.period-detail-message,.period-detail-more{font-size:26rpx;color:#756c63;text-align:center}
+.period-detail-error button,.period-detail-more{border:0;background:transparent;color:#8b522b;min-height:44px;font-size:26rpx}
+.period-detail-error button{margin:0;white-space:nowrap;flex:none}
+.period-detail button::after{border:0}
