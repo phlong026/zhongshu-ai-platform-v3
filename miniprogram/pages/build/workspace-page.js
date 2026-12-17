@@ -55,7 +55,7 @@ module.exports=initial=>({
   this.__workspaceScope=identity;
   const view=this.data.workspaceView;
   this.invalidateHome();this.hideProjectList();this.stopMaterialRead();
-  this.__platRows=[];this.__projectPage=0;this.__projectQuery='';this.__workspaceScroll={};
+  this.__platRows=[];this.__projectPage=0;this.__projectQuery='';this.__projectRevision='';this.__projectStale=false;this.__projectReadError=null;this.__workspaceScroll={};
   this.__homeVisited=false;this.__projectsVisited=false;this.homeProfileName='';
   this.setData({...defaults(view),workspaceEnabled:engineering()});
   const todoGeneration=this.__ptLoadGen||0;
@@ -66,7 +66,7 @@ module.exports=initial=>({
   this.cancelWorkspaceScroll();this.cancelProjectSearch();
   this.__workspaceAccessGen=(this.__workspaceAccessGen||0)+1;
   this.invalidateHome();this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;
-  this.__platRows=[];this.__projectPage=0;this.__projectQuery='';this.__workspaceScroll={};this.clearMaterials();
+  this.__platRows=[];this.__projectPage=0;this.__projectQuery='';this.__projectRevision='';this.__projectStale=false;this.__projectReadError=null;this.__workspaceScroll={};this.clearMaterials();
   this.__homeVisited=false;this.__projectsVisited=false;this.homeProfileName='';
   const {navigationIndex,destination,selectedLabel,mode}=this.data;
   this.setData({...projects.data,navigationIndex,destination,selectedLabel,mode,eng:null,homeError:'',loading:false});
