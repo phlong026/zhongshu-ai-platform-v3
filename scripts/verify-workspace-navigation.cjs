@@ -572,29 +572,28 @@ test('旧工程直达链接仍可打开详情，回到原页保留成员筛选',
   assert.equal(page.data.kind,'pending');
 });
 
-test('部门换统计月后回老板首页，同批清掉旧月资金和指标；同月回切保留', async () => {
+test('部门换月不改变老板首页的已选期间，返回仍保留同日同岗位快照', async () => {
   const {page}=await ownerShell();
   const dashboard=require('../miniprogram/pages/admin/dashboard');
+  const ownerPeriod=require('../miniprogram/utils/owner-home-period');
   const scope=require('../miniprogram/utils/api-scope')();
-  const old=page.platPeriod, sample={...dashboard.financeSummary(),large:[{key:'net',value:'5550'}]};
-  assert.notEqual(old,'2020-01');
-  page.setData({homeFinanceTab:'ledger',finance:sample,contributions:[{title:'旧月贡献'}],
-    overdueRows:[{key:'old'}],profitReview:{busy:false},board:{...dashboard.metrics(),large:[{key:'signed',value:'777'}]}});
+  const current=page.platPeriod, window=ownerPeriod.request('week');
+  const finance={...dashboard.financeSummary(),large:[{key:'net',value:'5550'}]};
+  const board={...dashboard.homeMetrics(),large:[{key:'signed',value:'777'}]};
+  assert.notEqual(current,'2020-01');
+  page.setData({homeFinanceTab:'ledger',ownerRange:'week',financeWindow:window,finance,board,
+    contributions:[{title:'当前项目核算'}],overdueRows:[{key:'current'}]});
   tickShell(page,'business');
   dashboard.period(scope,'2020-01');
-  const commits=[], setter=page.setData;
-  page.setData=function(p,cb){commits.push(p);setter.call(this,p,cb);};
   tickShell(page,'home');
-  const visible=commits.find(p=>p.ownerArea==='home');
-  assert.equal(visible.periodText,'2020年1月');
-  assert.ok(!JSON.stringify(visible.finance).includes('5550'));
-  assert.ok(!JSON.stringify(visible.board).includes('777'));
-  assert.deepEqual(visible.overdueRows,[]);assert.deepEqual(visible.contributions,[]);
-  assert.equal(visible.profitReview,null);
-  assert.equal(page.platPeriod,'2020-01');
-  page.setData({finance:sample});
-  tickShell(page,'engineering');tickShell(page,'home');
-  assert.equal(page.data.finance.large[0].value,'5550','同月返回时保留可展示的当前月缓存');
+  assert.equal(dashboard.period(scope),'2020-01','旧部门的月份独立保留');
+  assert.equal(page.platPeriod,current,'首页今天状态不能被旧部门换月污染');
+  assert.equal(page.data.ownerRange,'week');
+  assert.deepEqual(page.data.financeWindow,window);
+  assert.equal(page.data.finance.large[0].value,'5550');
+  assert.equal(page.data.board.large[0].value,'777');
+  assert.deepEqual(page.data.overdueRows,[{key:'current'}]);
+  assert.deepEqual(page.data.contributions,[{title:'当前项目核算'}]);
 });
 
 test('仍在老板同页时后台更换有效任职，工作台首次点击立即读取新组织', async () => {

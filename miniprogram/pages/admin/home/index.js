@@ -332,8 +332,10 @@ Page({
       if(denied(error))this.invalidateOwnerAccess(error);
       else this.setData(patch);
     };
+    const shown=this.data.financeWindow;
+    const samePeriod=shown?.asOf===selected.asOf&&shown?.range===selected.range;
     this.setData({profitReview:null,cashLoading:true,cashError:'',projectError:'',moreBusy:false,moreError:'',
-      financeWindow:null,finance:Dashboard.financeSummary()});
+      ...(samePeriod?{}:{financeWindow:null,finance:Dashboard.financeSummary()})});
     const cash=http.get(basePath+'/cash-overview',OwnerPeriod.financeParams(selected)).then(data=>{
       if(!current())return;
       const financeWindow=OwnerPeriod.financeWindow(data,selected);
