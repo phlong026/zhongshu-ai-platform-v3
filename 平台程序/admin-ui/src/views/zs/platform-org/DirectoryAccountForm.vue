@@ -60,6 +60,16 @@
         </el-select>
         <span v-if="regionError" class="field-error">地区加载失败，请重新打开本页。</span>
       </el-form-item>
+      <el-form-item v-if="eligible" label="开户名称" required>
+        <el-input
+          v-model.trim="accountDisplayName"
+          :disabled="busy"
+          maxlength="30"
+          show-word-limit
+          placeholder="请填写能区分门店的开户名称"
+        />
+        <span class="preview-muted">保留名录原名。超长请填 30 字以内简称，同名异店请加品牌或门店标识。</span>
+      </el-form-item>
       <el-form-item label="老板姓名">
         <el-input
           v-model.trim="adminName"
@@ -165,6 +175,8 @@ const selectedBrands = ref<FranchiseBrand[]>([])
 const districtCode = ref('')
 const adminName = ref('')
 const adminMobile = ref('')
+const accountDisplayName = ref('')
+const previewedName = ref('')
 const ownerPinyin = ref('')
 const remark = ref('')
 const busy = ref(false)
@@ -214,7 +226,10 @@ const canSubmit = computed(
   () =>
     eligible.value &&
     !!selectedDistrict.value &&
+    !!accountDisplayName.value.trim() &&
+    accountDisplayName.value.trim().length <= 30 &&
     !!preview.value &&
+    previewedName.value === accountDisplayName.value.trim() &&
     !previewLoading.value &&
     !busy.value &&
     /^1\d{10}$/.test(adminMobile.value)
@@ -268,6 +283,8 @@ function selectRecord(id: string) {
     ownerPinyin.value = ''
     remark.value = ''
   }
+  const original = next?.name?.trim() || ''
+  accountDisplayName.value = original.length <= 30 ? original : ''
   record.value = next
   districtCode.value = districtOptions.value.length === 1 ? districtOptions.value[0].code : ''
   clearCredentials()
@@ -281,16 +298,21 @@ function schedulePreview() {
   previewError.value = ''
   previewLoading.value = false
   if (!active || !eligible.value || !selectedDistrict.value || !adminName.value.trim()) return
+  if (!accountDisplayName.value.trim() || accountDisplayName.value.trim().length > 30) {
+    previewError.value = '请填写 30 字以内的开户名称，名录原名不会改动'
+    return
+  }
   previewLoading.value = true
   timer = setTimeout(async () => {
     const region = selectedDistrict.value
     const selected = record.value
     if (!region || !selected) return
     try {
+      const displayName = accountDisplayName.value.trim()
       const data = await previewFranchise({
         brand: selected.brandName || selected.brand,
         brandId: directoryBrand.value?.id,
-        customOrgName: selected.name,
+        customOrgName: displayName,
         brandIds: directoryBrand.value ? selectedBrandIds.value : undefined,
         province: region.provinceName,
         city: region.cityName,
@@ -298,10 +320,17 @@ function schedulePreview() {
         adminName: adminName.value.trim(),
         ownerPinyin: ownerPinyin.value.trim() || undefined
       })
-      if (active && generation === previewGeneration) preview.value = data
+      if (active && generation === previewGeneration) {
+        previewedName.value = displayName
+        preview.value = data
+      }
     } catch (error: any) {
-      if (active && generation === previewGeneration)
-        previewError.value = error?.msg || error?.message || '账号预览失败，请检查姓名和区县'
+      if (active && generation === previewGeneration) {
+        const reason = error?.msg || error?.message || '账号预览失败，请检查姓名和区县'
+        previewError.value = /不属于当前品牌|同名/.test(reason)
+          ? reason + '。如是不同门店，请在开户名称中加入品牌或分店标识'
+          : reason
+      }
     } finally {
       if (active && generation === previewGeneration) previewLoading.value = false
     }
@@ -319,6 +348,9 @@ async function submit() {
     const response = await onboardFromDirectory({
       recordId: selected.id,
       expectedVersion: selected.version,
+      accountDisplayName: accountDisplayName.value.trim() === selected.name
+        ? undefined
+        : accountDisplayName.value.trim(),
       brandIds: directoryBrand.value ? selectedBrandIds.value : undefined,
       districtCode: districtCode.value,
       adminName: adminName.value.trim(),
@@ -355,7 +387,7 @@ async function copyCredentials() {
 }
 
 watch(
-  [districtCode, adminName, ownerPinyin, () => selectedBrandIds.value.join(',')],
+  [districtCode, accountDisplayName, adminName, ownerPinyin, () => selectedBrandIds.value.join(',')],
   () => {
     clearCredentials()
     schedulePreview()

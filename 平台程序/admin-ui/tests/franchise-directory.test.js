@@ -608,3 +608,60 @@ test('C04 scoped lookup sends the exact brand, rejects stale/foreign records and
   state.selectRecord('other')
   assert.equal(state.eligible.value, false)
 })
+
+test('长原档不截断，不使用超长名称预览，确认开户简称后仍提交原档 ID 和版本',async()=>{
+  const original='精'.repeat(128)
+  const item={...onboardEntry,name:original}
+  const previews=[],writes=[]
+  const {state,hooks,flushTimers}=loadView('DirectoryAccountForm.vue',{
+    getDirectoryRegions:async()=>[region],
+    getDirectoryCandidates:async()=>[item],
+    previewFranchise:async payload=>{previews.push(payload);return {orgName:payload.customOrgName,loginName:'test-login'}},
+    onboardFromDirectory:async payload=>{writes.push(payload);return {orgId:'9',aliases:[]}}
+  },{initialRecord:item})
+  await hooks.mounted()
+  state.adminName.value='测试人'
+  state.adminMobile.value='13800000000'
+  await vue.nextTick();await flushTimers()
+  assert.equal(previews.length,0)
+  assert.equal(state.canSubmit.value,false)
+  assert.equal(state.record.value.name,original)
+  state.accountDisplayName.value='测试品牌-武汉旗舰店'
+  await vue.nextTick();await flushTimers()
+  assert.equal(previews.at(-1).customOrgName,'测试品牌-武汉旗舰店')
+  await state.submit()
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].recordId,item.id)
+  assert.equal(writes[0].expectedVersion,7)
+  assert.equal(writes[0].accountDisplayName,'测试品牌-武汉旗舰店')
+  assert.equal(state.record.value.name,original)
+})
+
+test('不同品牌同名，预览提示后可指定可区分的开户名，切换原档清空上一次简称',async()=>{
+  const other={...onboardEntry,id:'other-record',name:'新店'}
+  const previews=[]
+  const {state,hooks,flushTimers}=loadView('DirectoryAccountForm.vue',{
+    getDirectoryRegions:async()=>[region],
+    getDirectoryCandidates:async()=>[onboardEntry,other],
+    previewFranchise:async payload=>{
+      previews.push(payload.customOrgName)
+      if(payload.customOrgName===onboardEntry.name)throw new Error('加盟商不属于当前品牌')
+      return {orgName:payload.customOrgName,loginName:'test-login'}
+    }
+  },{initialRecord:onboardEntry})
+  await hooks.mounted()
+  state.adminName.value='测试人'
+  state.adminMobile.value='13800000000'
+  await vue.nextTick();await flushTimers()
+  assert.equal(state.canSubmit.value,false)
+  assert.match(state.previewError.value,/开户名/)
+  state.accountDisplayName.value='乙品牌-旗舰店'
+  await vue.nextTick();await flushTimers()
+  assert.equal(state.canSubmit.value,true)
+  assert.equal(previews.at(-1),'乙品牌-旗舰店')
+  state.accountDisplayName.value='更正后的开户名'
+  assert.equal(state.canSubmit.value,false,'改名后不沿用上一份预览，即便监听尚未执行')
+  state.selectRecord(other.id)
+  assert.equal(state.accountDisplayName.value,'新店')
+  assert.equal(state.canSubmit.value,false)
+})

@@ -124,7 +124,10 @@ public class FranchiseOnboardService {
                     JOIN pf_map_brand b ON b.tenant_id=d.tenant_id AND b.id=d.brand_id
                     WHERE d.tenant_id=? AND d.active AND d.record_type='FRANCHISE'
                       AND b.name=? AND btrim(d.name,' 　')=? AND d.id IS DISTINCT FROM ?
-                      AND (? OR d.org_id IS NULL)
+                      AND (? OR d.org_id IS NULL OR EXISTS (
+                          SELECT 1 FROM pf_franchise_account a
+                          WHERE a.tenant_id=d.tenant_id AND a.org_id=d.org_id AND a.account_type='BOSS'
+                            AND a.org_name <> btrim(d.name,' 　')))
                 )
                 """, Boolean.class, tenant, brand.trim(), title, exceptId, includeLinked);
         if (Boolean.TRUE.equals(duplicate))

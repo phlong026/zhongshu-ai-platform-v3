@@ -234,6 +234,48 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
                 opened.orgId())).isEqualTo(1L);
     }
 
+    private FranchiseDirectoryService.FromDirectoryRequest namedAccount(FranchiseDirectoryService.Item item,String displayName) {
+        return new com.fasterxml.jackson.databind.ObjectMapper()
+                .disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .convertValue(Map.of("recordId",item.id(),"expectedVersion",item.version(),
+                        "adminName","张三","adminMobile","13900001983","districtCode","420116",
+                        "brandIds",List.of(item.brandId()),"accountDisplayName",displayName),
+                        FranchiseDirectoryService.FromDirectoryRequest.class);
+    }
+
+    @Test void namedDirectoryAccountsKeepTwoBrandsAndTheSameOwnerSeparate() {
+        var first=directory.create(new FranchiseDirectoryService.RecordRequest("旗舰店","测试甲","FRANCHISE",
+                "黄陂区",List.of("420116"),"420000","420100",null),7);
+        var second=directory.create(new FranchiseDirectoryService.RecordRequest("旗舰店","测试乙","FRANCHISE",
+                "黄陂区",List.of("420116"),"420000","420100",null),7);
+        var a=directory.onboard(namedAccount(first,"旗舰店"),7);
+        var b=directory.onboard(namedAccount(second,"测试乙-旗舰店"),7);
+        assertThat(b.orgName()).isEqualTo("测试乙-旗舰店");
+        assertThat(b.orgId()).isNotEqualTo(a.orgId());
+        assertThat(b.adminUserId()).isEqualTo(a.adminUserId());
+        assertThat(directory.get(first.id()).name()).isEqualTo("旗舰店");
+        assertThat(directory.get(second.id()).name()).isEqualTo("旗舰店");
+        assertThat(directory.get(second.id()).linkedOrgId()).isEqualTo(Long.toString(b.orgId()));
+        assertThatThrownBy(()->directory.onboard(namedAccount(second,"另一个简称"),7)).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(() -> onboard.onboardWithDistrict(second.brand(), "湖北省", "武汉市", "黄陂区",
+                "张三", "13900001983", null, null, null, 7, "420116", Long.parseLong(second.brandId()), second.name()))
+                .hasMessageContaining("请先查询原档");
+    }
+
+    @Test void namedDirectoryAccountsKeepLongOriginalAndBindThePreviewedShortName() {
+        var original="武汉黄陂区"+"甲".repeat(120)+"旗舰店";
+        var item=directory.create(new FranchiseDirectoryService.RecordRequest(original,"测试甲","FRANCHISE",
+                "黄陂区",List.of("420116"),"420000","420100",null),7);
+        assertThatThrownBy(()->directory.onboard(namedAccount(item,""),7)).hasMessageContaining("30字以内");
+        String shortName="测试甲-武汉旗舰店";
+        var preview=onboard.preview(item.brand(),"湖北省","武汉市","黄陂区","张三",null,null,Long.parseLong(item.brandId()),shortName);
+        var result=directory.onboard(namedAccount(item,shortName),7);
+        assertThat(result.orgName()).isEqualTo(preview.orgName());
+        assertThat(result.loginName()).isEqualTo(preview.loginName());
+        assertThat(directory.get(item.id()).name()).isEqualTo(original);
+        assertThat(directory.get(item.id()).linkedOrgId()).isEqualTo(Long.toString(result.orgId()));
+    }
+
     private FranchiseDirectoryWorkbook.Row storeRow(String key, String name, int line) {
         return new FranchiseDirectoryWorkbook.Row(key,line,"Synthetic","C"+line,"测试甲",name,"湖北省","武汉市",
                 "黄陂区","FRANCHISE",List.of("420116"),"");

@@ -32,7 +32,12 @@ public class FranchiseDirectoryService {
     }
     public record FromDirectoryRequest(String recordId,Long expectedVersion,String adminName,String adminMobile,
                                        String areaPinyin,String ownerPinyin,String remark,String districtCode,
-                                       List<String> brandIds) {
+                                       List<String> brandIds,String accountDisplayName) {
+        public FromDirectoryRequest(String recordId,Long expectedVersion,String adminName,String adminMobile,
+                                    String areaPinyin,String ownerPinyin,String remark,String districtCode,
+                                    List<String> brandIds) {
+            this(recordId,expectedVersion,adminName,adminMobile,areaPinyin,ownerPinyin,remark,districtCode,brandIds,null);
+        }
         public FromDirectoryRequest(String recordId,Long expectedVersion,String adminName,String adminMobile,
                                     String areaPinyin,String ownerPinyin,String remark,String districtCode) {
             this(recordId,expectedVersion,adminName,adminMobile,areaPinyin,ownerPinyin,remark,districtCode,null);
@@ -400,9 +405,14 @@ public class FranchiseDirectoryService {
         if (!selectedBrandIds.isEmpty() && !selectedBrandIds.contains(recordBrandId)) {
             throw invalid("请保留名录所属品牌");
         }
+        String displayName=text(input.accountDisplayName());
+        if(displayName.isEmpty())displayName=entry.name();
+        if(displayName.length()>30)throw invalid("名录原名保留，请填写30字以内的开户名称");
+        // The source row is already locked; an explicit alias must not bypass original-name screening.
+        if(!displayName.equals(entry.name())) onboard.requireDistinctDirectoryName(entry.brand(),entry.name(),entry.id(),false,true);
         var result = onboard.onboardWithDirectory(entry.brand(), district.provinceName(), district.cityName(), district.name(),
                 input.adminName(), input.adminMobile(), input.areaPinyin(), input.ownerPinyin(), input.remark(), actor,
-                district.code(), recordBrandId, entry.name(),
+                district.code(), recordBrandId, displayName,
                 selectedBrandIds.stream().filter(id -> id != recordBrandId).toList(),entry.id());
         if(result.reusedOrg())throw new ServiceException(409,"该加盟商已开通，请核对已有组织后关联");
         // The legacy account trigger makes a transitional row; bind the selected source row instead.

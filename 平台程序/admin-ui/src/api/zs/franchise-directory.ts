@@ -136,6 +136,7 @@ export const onboardFromDirectory = (data: {
   expectedVersion: number
   brandIds?: string[]
   districtCode: string
+  accountDisplayName?: string
   adminName: string
   adminMobile: string
   areaPinyin?: string
