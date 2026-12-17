@@ -445,7 +445,8 @@ Page({
    if(!result||result.period!==month||!result.current||!result.current.sourceSignature)throw new Error('对账数据暂时无法加载，请重试');
    const currentRows=closingRows(result.current);
    if(result.current.legacy||currentRows.some(({amountCents,count})=>!Number.isSafeInteger(amountCents)||(count!==undefined&&(!Number.isSafeInteger(count)||count<0))))throw Error('对账汇总金额或笔数不完整，请重新读取');
-   this.setData({monthClosing:{status:'ready',period:month,current:result.current,currentRows,confirmed:result.confirmed||null,confirmedRows:closingRows(result.confirmed),confirmedAt:closingTime(result.confirmed&&result.confirmed.updateTime),needsReview:!!result.needsReview}});
+   const exportCode=isStoreFinance(post)&&this.data.journeyEnabled?require('./month-reconciliation-export').storeCode(httpApi.tenantId(),post.orgId):'';
+   this.setData({monthClosing:{status:'ready',period:month,exportCode,current:result.current,currentRows,confirmed:result.confirmed||null,confirmedRows:closingRows(result.confirmed),confirmedAt:closingTime(result.confirmed&&result.confirmed.updateTime),needsReview:!!result.needsReview}});
    return true;
   }).catch(error=>{
    if(!alive())return;
@@ -468,15 +469,15 @@ Page({
   const alive=()=>this.__monthClosingExport===ticket&&readGuard()&&inView();
   this.__monthClosingExport=ticket;this.setData({monthClosingExportBusy:true});
   try{
-   const send=fileOutput(wx);
+   const send=fileOutput(wx,seen.exportCode);
    if(!send)return show('当前微信不支持导出，请更新微信');
-   const preview=csv(period,seen.currentRows);
+   const preview=csv(period,seen.currentRows,seen.exportCode);
    // Fresh authorization of the same store and period; retained rows after failure may not be exported.
    const ok=await this.loadMonthClosing(period,true);
    if(!alive())return;
    const latest=this.data.monthClosing;
    if(!ok||latest?.period!==period||latest?.status!=='ready')return show('对账数据未更新，请重试');
-   const current=csv(period,latest.currentRows);
+   const current=csv(period,latest.currentRows,latest.exportCode);
    if(latest.current.sourceSignature!==seen.current.sourceSignature||current!==preview)return show('账有变化，请核对后重新导出');
    if(!this.data.busy)await send(period,current,()=>alive()&&this.data.monthClosing?.status==='ready'&&this.data.monthClosing.period===period);
   }catch(error){

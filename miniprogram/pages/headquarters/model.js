@@ -26,14 +26,18 @@ const ENUM = { CONFIRMED: '确认到店', PENDING: '待确认', DECLINED: '暂�
   CUSTOMER: '客户退款', EXPENSE: '支出退回', COMPANY: '公司资金', PERSONAL: '个人垫付', ADVANCE: '垫付款', EXTERNAL_CUSTOM: '外部定制' };
 const text = value => value == null || value === '' ? '—' : ['string', 'number', 'boolean'].includes(typeof value) ? String(value) : '—';
 const status = value => STATUS[value] || text(value);
-const date = value => text(value).replace('T', ' ').replace(/\.\d+(Z)?$/, '$1');
+const DATE_FIELDS = new Set(['date', 'dueDate', 'createTime', 'nextVisitDate', 'lastFollowAt', 'appointmentAt', 'nextContactOn',
+  'signedDate', 'actualStartAt', 'deliveredAt', 'settledAt', 'archivedAt']);
+const ENUM_FIELDS = new Set(['invitationResult', 'selectionMode', 'sourceType', 'fundingType', 'refundDirection']);
+const date = value => text(value).replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?(Z|[+-]\d{2}:\d{2})?$/, '$1 $2$3');
 const workflowTime = value => require('../../utils/platform-messages').formatTime(typeof value === 'number' && value < 1e12 ? value * 1000 : value);
 const brand = row => row.brandState === 'AMBIGUOUS' ? '品牌归属待核对' : row.brandState === 'UNASSIGNED' ? '未关联品牌' : text(row.brandName);
 const title = kind => SECTIONS.concat(FINANCE).find(item => item.key === kind)?.label || '总部详情';
 function fields(row, names) {
   return Object.entries(names).filter(([key]) => row[key] !== null && row[key] !== undefined && row[key] !== '').map(([key, label]) => ({
     label, value: key.endsWith('Cents') ? money(row[key]) : typeof row[key] === 'boolean' ? row[key] ? '是' : '否'
-      : key === 'customDirection' || SITE_OBSERVATIONS[key] ? text(row[key]) : key === 'status' ? status(row[key]) : ENUM[row[key]] || date(row[key])
+      : key === 'status' ? status(row[key]) : DATE_FIELDS.has(key) ? date(row[key])
+      : ENUM_FIELDS.has(key) && Object.prototype.hasOwnProperty.call(ENUM, row[key]) ? ENUM[row[key]] : text(row[key])
   }));
 }
 const measurementObservations = row => fields(row, SITE_OBSERVATIONS);
