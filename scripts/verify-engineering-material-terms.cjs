@@ -15,6 +15,8 @@ function harness(hooks={}){
   calls.push({id,quantity,reason,key});
   if(hooks.adjust)await hooks.adjust({id,quantity,reason,key,http});
   return {projectId:'91',plans:[{materialPlanId:'92',lines:[{materialId:id,quantity}]}]};
+ },termsReceipt:async(id,body,key)=>{
+  calls.push({lookup:true,id,body,key});return hooks.lookup?hooks.lookup({id,body,key,http}):{recorded:true,supplyId:id};
  },arrival:async(id,body,key)=>{calls.push({arrival:true,id,body,key});return{id};},terms:async(id,body,key)=>{calls.push({id,body,key});if(hooks.terms)await hooks.terms({id,body,key,http});return{id};}},uploadVoucher:async(p,type)=>{calls.push({upload:p,type});if(hooks.upload)await hooks.upload(http);return'9007199254740999';}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),{module,require:n=>n==='../api/franchise/engineering'?api:real(n),wx:{getStorageSync:()=>'',getSystemInfoSync:()=>({})}});
  return{P:module.exports,calls,http,storage};
@@ -259,4 +261,47 @@ test('B06 已为原批保留的到货不能再次按新批登记，补发和换�
  }
  Object.assign(line,{remaining:10,ordinaryArrivalLimit:3});
  assert.equal(Number(P.recordView(data,ctx).form.supplyOptions[0].remaining),3);
+});
+
+test('B04/05 采购已记账但回包丢失，刷新后只查原键和凭据，下一次主动核价使用独立版本',async()=>{
+ let writes=0;
+ const {P,calls}=harness({terms:()=>{if(++writes===1)throw Error('响应丢失');}});
+ const b=bundle(),line=b.materials.plans[0].lines[0],ctx={view:'material',planId:'92',financeRole:true};
+ line.termsVersion='v10';
+ const form=P.recordView(b,ctx).form,journal=new Map();
+ Object.assign(form.lines[0],{supplier:'供货方',unitPrice:'2'});form.file={path:'/original.pdf'};
+ await assert.rejects(P.perform('material-terms','91',form,null,'first',null,journal));
+ Object.assign(line,{quantity:12,termsVersion:'v12'});
+ const fresh=P.recordView(b,{...ctx,initialized:true,form}).form;
+ fresh.file={path:'/new.pdf'};fresh.lines[0].unitPrice='3';
+ assert.equal(calls.length,2);
+ const seen=await P.perform('material-terms','91',fresh,null,'updated',null,journal);
+ assert.equal(seen.verifiedReceipt,true);
+ assert.equal(calls.length,3);
+ assert.equal(calls[2].lookup,true);assert.equal(calls[2].key,calls[1].key);
+ assert.deepEqual(calls[2].body,calls[1].body);
+ assert.equal(calls[2].body.termsVersion,'v10');
+ assert.equal(calls[2].body.expectedQuantity,10);
+ assert.equal(calls[2].body.unitPrice,2);
+ assert.equal(journal.get('94').saved,true);
+ fresh.lines[0].reviewQuantity=false;
+ await P.perform('material-terms','91',fresh,null,'new-operation',null,new Map());
+ assert.equal(writes,2);assert.notEqual(calls[4].key,calls[2].key);
+ assert.equal(calls[4].body.termsVersion,'v12');assert.equal(calls[4].body.unitPrice,3);
+});
+
+test('B04/05 原键未命中或核对掉线均不自动补写应付',async()=>{
+ let lookups=0;
+ const {P,calls}=harness({terms:()=>{throw Error('网络中断');},lookup:({id})=>{
+   if(++lookups===1)throw Error('核对掉线');
+   return {recorded:false,supplyId:id};
+ }});
+ const form={planId:'92',file:{path:'/asset.pdf'},lines:[{id:'93',supplyId:'94',quantity:10,termsVersion:'v10',supplier:'甲',unitPrice:'5'}]};
+ const journal=new Map(),run=()=>P.perform('material-terms','91',form,null,'same',null,journal);
+ await assert.rejects(run);await assert.rejects(run);
+ assert.equal(journal.get('94').unknown,true);
+ await assert.rejects(run,e=>/未查到/.test(e.msg));
+ assert.equal(journal.get('94').unknown,false);
+ assert.equal(calls.filter(x=>x.id&&!x.lookup).length,1);
+ assert.equal(calls.filter(x=>x.upload).length,1);
 });

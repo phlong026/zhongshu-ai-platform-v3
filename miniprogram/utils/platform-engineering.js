@@ -364,7 +364,7 @@ module.exports = {
   api, online, dateOf, timestampDate, actorName, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
   uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
-  idemFingerprint, materialPlanPayload, materialLineIssue, emptyArrival
+  idemFingerprint, materialPlanPayload, materialLineIssue, emptyArrival, lookupTermsReceipt
 };
 
 // ===================== 在线编排（record/projects/home 页 API 态；wx 依赖仅限上传 helper） =====================
@@ -520,6 +520,23 @@ function materialIdentity() {
 }
 
 // 只在当前项目、计划、身份和操作的页内批次复用。回执未知不能用新键覆盖原请求。
+// A lost response must never turn into a fresh purchase after onShow refreshes the supply version.
+// The read-only route accepts only the original immutable command and its scoped operation key.
+async function lookupTermsReceipt(journal, alive = materialIdentity()) {
+  const pending = journal && Array.from(journal).find(([,row])=>row.unknown);
+  if (!pending) throw {code:0,msg:'未找到待核回执，请核对原应付'};
+  const [id,row] = pending;
+  alive();
+  const receipt = await api.materials.termsReceipt(id,row.body,row.key);
+  alive();
+  if (String(receipt?.supplyId)!==id || typeof receipt.recorded!=='boolean' || journal.get(id)!==row)
+    throw {code:0,msg:'原单回执待核，请稍后重试'};
+  row.unknown=false;
+  if (!receipt.recorded) throw {code:0,msg:'未查到原回执，请核对数量和原应付，再主动保存'};
+  Object.assign(row,{receipt,saved:true});
+  return {verifiedReceipt:true,supplyId:id};
+}
+
 async function materialRow(journal, id, key, body, send, alive) {
   alive();
   const previous = journal?.get(id);
@@ -527,7 +544,7 @@ async function materialRow(journal, id, key, body, send, alive) {
   const fp = JSON.stringify(body);
   if (previous?.unknown && previous.fp !== fp)
     throw {code:0,msg:'上次回执未确认，请恢复原行内容重试或核对原单'};
-  const row = {key:previous?.fp === fp ? previous.key : key, fp, unknown:true};
+  const row = {key:previous?.fp === fp ? previous.key : key, fp, body:Object.freeze({...body}), unknown:true};
   journal?.set(id,row);
   try {
     const receipt = await send(row.key);
@@ -637,8 +654,10 @@ async function perform(action, id, form, node, key, batchExpected, journal) {
       return api.materials.submit(id, materialPlanPayload(f, node), key);
     case 'material-terms': {
       const requireAlive = materialIdentity();
+      if (journal && Array.from(journal.values()).some(row=>row.unknown))
+        return lookupTermsReceipt(journal,requireAlive);
       const rows = (f.lines || []).filter((l,index) => {
-        if (l.cancelled || l.locked || l.termsLocked) return false;
+        if (journal?.get(String(l.supplyId))?.saved || l.cancelled || l.locked || l.termsLocked) return false;
         const typed = String(l.unitPrice ?? '').trim();
         if (l.reviewQuantity && typed) throw {code:0,msg:'第'+(index+1)+'行数量或采购条款已变化，请复核后再保存'};
         const supplier = String(l.supplier || '').trim();

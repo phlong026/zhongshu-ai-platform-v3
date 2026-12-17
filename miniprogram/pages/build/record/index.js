@@ -203,6 +203,37 @@ Page({
   });
  },
  toggle(e){const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:!this.data.form[key]});},
+ termsJournal(){
+  return this.__materialJournals?.get(JSON.stringify([this.recordScope(),String(this.id),this.data.form.planId,'material-terms']));
+ },
+ async verifyTermsReceipt(){
+  const journal=this.termsJournal(),scope=this.recordScope();
+  if(this.data.busy||!journal||this.__inactive||this.__disposed)return;
+  const alive=()=>!this.__disposed&&!this.__inactive&&this.recordScope()===scope&&this.termsJournal()===journal;
+  this.setData({busy:true,error:''});
+  try{
+   const result=await P.lookupTermsReceipt(journal);
+   if(alive())this.applyTermsReceipt(result.supplyId);
+  }catch(err){
+   if(alive())this.setData({error:err?.msg||'原回执仍待核，请稍后重试',
+    'form.termsPending':Array.from(journal.values()).some(row=>row.unknown)});
+  }finally{if(alive())this.setData({busy:false});}
+ },
+ applyTermsReceipt(supplyId){
+  const i=this.data.form.lines.findIndex(line=>String(line.supplyId)===supplyId);
+  const patch={'form.termsPending':false,error:'上次采购金额已保存，未提交本次修改'};
+  if(i>=0)patch['form.lines['+i+'].termsResult']='已保存，不重复提交';
+  this.setData(patch);
+ },
+ editVerifiedTerms(e){
+  const i=e.currentTarget.dataset.index,line=this.data.form.lines?.[i],journal=this.termsJournal();
+  if(this.data.busy||!line||line.termsLocked||!journal?.get(String(line.supplyId))?.saved)return;
+  journal.delete(String(line.supplyId));
+  for(const id of Object.keys(this.__idemKeys||{}))if(id.startsWith('material-terms'))delete this.__idemKeys[id];
+  this.setData({['form.lines['+i+'].termsResult']:'',['form.lines['+i+'].reviewQuantity']:!!line.termsVersion,
+   ['form.lines['+i+'].previousQuantity']:line.previousQuantity??line.quantity,error:''});
+  return this.refreshOnline(false);
+ },
  reviewMaterialQuantity(e){
   const {index,version}=e.currentTarget.dataset,line=this.data.form.lines?.[index];
   if(this.data.busy||!line?.reviewQuantity||!version||version!==line.termsVersion||line.termsLocked)return;
@@ -970,6 +1001,7 @@ Page({
          return this.sendMaterialTicket({project,body,key,scope:this.recordScope()},alive);
         })
      : await P.perform(action,String(id),f0,node||this.data.node,cached.key,batch,journal);
+    if(result?.verifiedReceipt){if(alive())this.applyTermsReceipt(result.supplyId);return;}
     if(journal)this.__materialJournals?.delete(batchScope);
     if(!alive())return;
     delete this.__idemKeys[idemId]; // 成功后释放；失败保留，同目标同内容重试复用同键（指纹匹配时）
@@ -991,10 +1023,11 @@ Page({
     if(journal?.size){
      const terms=action==='material-terms',rows=f0.lines||[];
      const marks=rows.map(l=>journal.get(String(terms?l.supplyId:l.id)));
+     if(terms)patch['form.termsPending']=Array.from(journal.values()).some(row=>row.unknown);
      const saved=marks.filter(mark=>mark?.saved).length,failed=marks.findIndex(mark=>mark&&!mark.saved);
      if(failed>=0)patch.error='已保存 '+saved+' 行，第'+(failed+1)+'行'+(marks[failed].unknown?'回执待核':'未保存')+'：'+msg;
      marks.forEach((mark,i)=>{
-      if(mark)patch['form.lines['+i+'].'+(terms?'termsResult':'adjustResult')]=mark.saved?'已保存，不重复提交':mark.unknown?'回执待核，请原样重试':'未保存，修正后重试';
+      if(mark)patch['form.lines['+i+'].'+(terms?'termsResult':'adjustResult')]=mark.saved?'已保存，不重复提交':mark.unknown?(terms?'回执待核，请核对上次提交':'回执待核，请原样重试'):'未保存，修正后重试';
      });
     }
     if((action==='plan'||action==='prepare')&&Number(e?.code??cause?.code)===1115000013)patch.planConflict=true;
