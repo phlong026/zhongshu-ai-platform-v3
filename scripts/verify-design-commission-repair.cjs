@@ -72,14 +72,14 @@ test('原负责人转交后，指定接收人可以在原页面确认移交',asy
   if(!approved)throw {code:1115000011,message:'请联系现负责人在工程档案中变更负责人'};
   return {};
  });
- page.view='receive';page.id='8001';page.action='packet-receive';page.data.form={checked:true};
+ page.__commission={handover:{decisionToken:'current-packet'}};page.view='receive';page.id='8001';page.action='packet-receive';page.data.form={checked:true};
  await page.submit();
  assert.equal(page.view,'receive');
  assert.match(page.data.error,/联系现负责人/);
  approved=true;
  await page.submit();
  assert.equal(calls.length,2);
- for(const call of calls) assert.deepEqual({...call.payload},{confirmed:true});
+ for(const call of calls) assert.deepEqual({...call.payload},{confirmed:true,decisionToken:'current-packet',reviewed:false});
  assert.equal(calls[1].key,calls[0].key);
  assert.equal(page.view,'progress');
 });
@@ -121,4 +121,18 @@ test('archive pagination uses the committed keyword and discards stale search re
  assert.equal(page.data.rows.length,1);
  assert.equal(page.data.rows[0].id,'2');
  assert.equal(page.data.selected,'');
+});
+
+test('B01 旧接收页无版本不可提交，接收与退回都带本次检查凭据',()=>{
+ const {page}=commissionPage(null,async()=>{});
+ page.view='receive';page.id='8001';page.data.form={checked:true,note:'待补资料'};
+ assert.throws(()=>page.commandPayload('packet-receive'),/重新/);
+ page.__commission={handover:{version:2,decisionToken:'test-A',decisionReview:true}};
+ page.data.form.checked=false;
+ assert.throws(()=>page.commandPayload('packet-return'),/复核/);
+ page.data.form.checked=true;
+ for (const action of ['packet-receive','packet-return']) {
+   const input=page.commandPayload(action);
+   assert.equal(input.decisionToken,'test-A');assert.equal(input.reviewed,true);
+ }
 });

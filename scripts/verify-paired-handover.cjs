@@ -1,7 +1,7 @@
 // Spring's paired regression runs this client and answers requests over stdin/stdout.
 const assert = require('node:assert/strict');
 const { createInterface } = require('node:readline');
-const [commissionId, projectId, engineerId, receiveKey] = process.argv.slice(2);
+const [commissionId, projectId, engineerId, receiveKey, decisionToken] = process.argv.slice(2);
 const replies = createInterface({input: process.stdin})[Symbol.asyncIterator]();
 let actor = 'receiver';
 let page;
@@ -22,7 +22,7 @@ const engineering = require('../miniprogram/utils/platform-engineering');
 
 async function verify() {
   Object.assign(page, {
-    id: commissionId, view: 'receive', action: 'packet-receive', options: {}, initialized: true,
+    __commission: { handover: { decisionToken } }, id: commissionId, view: 'receive', action: 'packet-receive', options: {}, initialized: true,
     actor: () => ({}), refresh() {}, cmdKey: () => receiveKey, dropCmdKey() {},
     setData(update) { Object.assign(this.data, update); }
   });
