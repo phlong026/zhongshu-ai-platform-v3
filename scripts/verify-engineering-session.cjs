@@ -6,10 +6,10 @@ const path=require('node:path');
 const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return{promise,resolve};};
 
 
-function fixture(file,P){
+function fixture(file,P,postFields={}){
   let post='A',gen=0,spec;const mod={exports:{}};const notices=[],sequences={};
   const http={currentPostId:()=>post,sessionGeneration:()=>gen,sessionGuard:()=>{const g=gen;return()=>g===gen;},requestGuard:key=>{const g=gen,s=sequences[key]=(sequences[key]||0)+1;return()=>g===gen&&s===sequences[key];},token:()=> 'token'};
-  const auth={currentApiPost:()=>({postId:post,orgId:post,roleCode:'engineer'})};
+  const auth={currentApiPost:()=>({postId:post,orgId:post,roleCode:'engineer',...postFields})};
   const org={roles:{engineer:{}},has:()=>false,apiContext:p=>({role:p.roleCode}),navigation:()=>({tabs:[]})};
   const wx={showToast:x=>notices.push(x),switchTab:()=>{},navigateTo:()=>{}};
   const transfer={exports:{}};
@@ -43,6 +43,25 @@ test('old detail reply is ignored after a post switch even without a second requ
   const f=fixture('pages/build/record/index.js',P);f.page.id='1';
   const old=f.page.refreshOnline();f.switchPost();a.resolve({id:'A',documents:[{assetId:'secret-A'}]});await old;
   assert.equal(f.page.data.p,null);assert.deepEqual(f.notices,[]);
+});
+test('工程统计原单接力绑定原任职：同人同店换任职前后都不能读旧入口',async()=>{
+  const data=deferred();let reads=0;
+  const P={loadProject:()=>{reads++;return data.promise;},recordView:()=>{throw Error('不能呈现旧任职原单');},errorText:e=>e.message};
+  const f=fixture('pages/build/record/index.js',P,{orgId:'100',orgType:'store',userId:'7'});
+  const entry={id:'1',view:'collection',installmentId:'21',stage:'STAGE_1',metricOriginal:'1',metricStoreId:'100',metricPostId:'A'};
+  f.page.onLoad(entry);
+  const started=f.page.refreshOnline();assert.equal(reads,1,'原任职可发起真实读取');
+  f.switchPost();
+  data.resolve({detail:{id:'1',companyId:'100',managerUserId:'7',saleContractId:'31'}});
+  await started;
+  assert.equal(f.page.data.p,null);assert.match(f.page.data.error,/工作身份已变化/);
+  const after=f.newPage();after.onLoad(entry);await after.refreshOnline();
+  assert.equal(reads,1,'切换为另一同店任职后在读前失败');
+  assert.equal(after.data.p,null);assert.match(after.data.error,/工作身份已变化/);
+  const wrong=fixture('pages/build/record/index.js',{...P,loadProject:async()=>({detail:{id:'1',companyId:'101',managerUserId:'7'}})},
+    {orgId:'100',orgType:'store',userId:'7'});
+  wrong.page.onLoad(entry);await wrong.page.refreshOnline();
+  assert.equal(wrong.page.data.p,null);assert.match(wrong.page.data.error,/不能查看该工程原单/);
 });
 test('old engineering failure cannot erase the new view or show an old toast',async()=>{
   let reject;const a=new Promise((_r,j)=>{reject=j;});

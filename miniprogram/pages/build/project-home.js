@@ -99,6 +99,9 @@ function item(options, target, bundle) {
       && (!options.stage||row.key===options.stage||row.stage===options.stage));
     if(!(options.stage||options.installmentId)||matches.length!==1)throw unavailable('installment','payments');
     const row=matches[0];
+    if(options.metricOriginal==='1'&&(!row.stageId||row.stageId!==options.installmentId||row.key!==options.stage
+      ||!options.contractId||String(bundle.detail.saleContractId)!==options.contractId
+      ||!options.installmentVersion||String(row.planVersion)!==String(options.installmentVersion)))throw unavailable('installment','payments');
     if(!row.key || rows.some(other=>other!==row && (other.key===row.key || row.stageId && row.stageId===other.stageId)))throw unavailable('installment','payments');
     return {stage:row.key,installmentId:row.stageId,readOnly:!row.stageId};
   }

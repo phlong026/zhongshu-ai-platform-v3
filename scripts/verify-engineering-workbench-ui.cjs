@@ -753,43 +753,11 @@ test('存量增项保留自己的记录 ID，并提供原主工程的合同及�
  assert.deepEqual(h.writes,[]);
 });
 
-test('工程概览指标进入对应月份的工程明细，最近项目随数量显示入口', async () => {
+test('工程首页使用专用概览，最近项目仍随数量显示原入口', async () => {
   const h = await setup();
   const home = await h.open('/pages/build/home/index');
-  assert.ok(await home.$('home-overview[role="engineering"]'));
-  const file = require.resolve('../miniprogram/components/home-overview/index.js');
-  let overview;
-  require('node:vm').runInNewContext(require('node:fs').readFileSync(file, 'utf8'), {
-    Component: value => { overview = value; }, require: require('node:module').createRequire(file)
-  });
-  const metrics = ['overdueNodes', 'materials', 'projectDue'];
-  const board = require('../miniprogram/utils/home-metrics').view('engineering', {
-    metrics: {
-      overdueNodes: {total: 0, cents: 0},
-      materials: {total: 0, cents: 0},
-      rectifications: {total: 1, cents: 0},
-      projectDue: {total: 1, cents: 15000000}
-    }
-  });
-  const overviewFile = file.replace(/\.js$/, '.wxml');
-  const data = {role: 'engineering', month: '2026-10', board};
-  const alerts = rendered('components/home-overview/index.wxml', data)
-    .filter(node => node.attrs?.class?.split(' ').includes('alert-button'));
-  assert.deepEqual(alerts.map(node => node.attrs['data-key']), metrics);
-  assert.ok(alerts[2].attrs.class.includes('alert-project-due'));
-  assert.match(content(alerts[2]), /到期款未收.*工程推算及约定待收 15万.*1个/s);
-  assert.ok(flat(alerts[2].children).some(node => node.attrs?.src === '/assets/contract.png'));
-  for (const key of metrics) {
-    const page = await h.runtime.mountFixture({
-      file: overviewFile, data,
-      methods: {properties: {role: 'engineering'}, metric: overview.methods.metric}
-    });
-    await (await page.$('button[data-key="' + key + '"]')).tap(); await flush();
-    assert.equal(current().route, 'pages/home-metrics/index');
-    assert.equal(current().role, 'engineering');
-    assert.equal(current().key, key);
-    assert.equal(current().data.period, '2026-10');
-  }
+  assert.ok(await home.$('engineering-overview'));
+  assert.equal(await home.$('home-overview[role="engineering"]'),null);
   for (const count of [0, 1, 3]) {
     h.projects(rows.slice(0, count));
     const page = await h.open('/pages/build/home/index');
