@@ -1,7 +1,8 @@
 const {id}=require('../accounting/model');
 const identity=value=>typeof value==='string'||typeof value==='number'?id(value):'';
 const companyId=row=>row.company_id??row.companyId;
-const cents=value=>value!==null&&value!==undefined&&(/^[0-9]+$/.test(String(value)))&&Number.isSafeInteger(Number(value));
+const {finance:stageMoney}=require('../../../utils/contract-stage-money');
+const {money}=require('../../../utils/finance-workbench-view');
 
 function cards(rows,books,post,allowRegistration,collapsed){
  const company=identity(post?.orgId);
@@ -30,11 +31,13 @@ function cards(rows,books,post,allowRegistration,collapsed){
    linked.size>1||(explicit&&linked.size===1&&!linked.has(explicit));
   const project=conflict?'':explicit||links[0]?.project||(complete?'unlinked':'');
   const original=stageId&&contract&&customer&&stageCounts.get(stageId)===1&&!conflict;
-  const amounts=cents(row.amount_cents)&&cents(row.collected_cents);
-  const canAllocate=!!(allowRegistration&&original&&amounts&&row.hasRemaining);
+  const {balance,registration,difference}=stageMoney(row);
+  const canAllocate=!!(allowRegistration&&original&&registration>0);
+  const canCollect=canAllocate&&row.can_collect===true;
   const stage={id:stageId,key:'stage:'+index,contractId:contract,stageName:row.stageName,
-   remainingText:row.remainingText,hasRemaining:amounts&&row.hasRemaining,balanceKnown:amounts,
-   sequence:row.sequence,canAllocate,canCollect:canAllocate&&row.can_collect===true};
+   remainingText:balance==null?'':money(balance),hasRemaining:balance>0,balanceKnown:balance!=null,
+   asOf:row.verified_as_of||'',registrationText:canCollect&&difference?money(registration):'',
+   sequence:row.sequence,canAllocate,canCollect};
   const groupedKey=contract&&customer&&project&&!conflict
    ?['contract',company,customer,contract,project].join(':'):'';
   const key=groupedKey||'single:'+index;

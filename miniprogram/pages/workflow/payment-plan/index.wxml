@@ -58,7 +58,8 @@
           <view class="plan-field"><view class="plan-label-row"><text class="plan-label">到期日期{{item.trigger==='DATE'?'':'（选填）'}}<text wx:if="{{item.trigger==='DATE'}}" class="sign-required">★</text></text><button wx:if="{{item.dueDate}}" class="plan-link" data-key="dueDate" data-row="{{item.key}}" bindtap="clearDate" disabled="{{busy||uncertain||conflict}}">清除</button></view><picker mode="date" value="{{item.dueDate}}" data-key="dueDate" data-row="{{item.key}}" bindchange="input" disabled="{{busy||uncertain||conflict}}"><view class="plan-input plan-picker zs-select-trigger"><text>{{item.dueDate||'选择到期日期'}}</text></view></picker></view>
         </block>
         <block wx:else><text class="plan-stage-label">{{item.label}}</text><view class="plan-amount-line"><text class="plan-stage-amount">¥ {{item.amount}}</text><text wx:if="{{item.ratio}}" class="plan-muted">{{item.ratio}}%</text></view><view class="plan-fact"><text>到期条件</text><text>{{item.triggerLabel}}{{item.trigger==='NODE_COMPLETED'?' · 第'+item.nodeIndex+'个节点':''}}</text></view><view wx:if="{{item.dueDate}}" class="plan-fact"><text>到期日期</text><text>{{item.dueDate}}</text></view></block>
-        <view wx:if="{{item.collectedCents}}" class="plan-collected">已确认净收款 ¥{{item.collectedText}}</view>
+        <view wx:if="{{!editing&&!signing&&item.verifiedAsOf}}" class="plan-collected">截至 {{item.verifiedAsOf}} · 净收 ¥{{item.verifiedCollectedText}} · 待收 ¥{{item.verifiedBalanceText}}</view>
+        <view wx:elif="{{item.collectedCents}}" class="plan-collected">已确认净收款 ¥{{item.collectedText}}</view>
       </view>
       </block>
       <button wx:if="{{editing}}" class="plan-secondary plan-add" bindtap="addRow" disabled="{{form.rows.length>=20||busy||uncertain||conflict}}">＋ 添加付款节点</button>

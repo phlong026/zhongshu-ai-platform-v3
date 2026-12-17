@@ -6,6 +6,7 @@
  * Long 超出 ±(2^53-1) 输出字符串（边界值本身也是字符串）——ID 一律不透明值，禁止数值化。
  * 客户跟进只有八步流程一个事实来源：下次跟进日期读客户表的 nextVisitDate（由八步服务同步）。
  */
+const {contract:stageMoney}=require('./contract-stage-money');
 const CRM_ROLES = ['sales', 'sales-lead', 'boss', 'owner'];
 const DESIGN_STATUS_TEXT = {EXTERNAL_PENDING:'等待外部成果',EXTERNAL_READY:'外部成果已登记',FEE_PENDING:'委托待审核',FEE_RETURNED:'委托待修改',DESIGNING:'设计中',DESIGN_COMPLETED:'设计完成',DISPATCHED:'成果已下发',HANDOVER_SUBMITTED:'待工程接收',HANDOVER_RETURNED:'移交待补充',ACCEPTED:'已移交工程'};
 const customerStatus = c => DESIGN_STATUS_TEXT[c.designStatus] || statusText(c.status);
@@ -436,6 +437,7 @@ function contractRow(row) {
     stages: (row.stages || []).map(s => ({
       id: String(s.stageId != null ? s.stageId : s.id), stage: s.stage,
       stageText: s.label || STAGE_TEXT[s.stage] || s.stage,
+      ...stageMoney(s),
       amountText: s.amountCents != null ? (s.amountCents / 100).toFixed(2) : '',
       collectedText: s.collectedCents != null ? (s.collectedCents / 100).toFixed(2) : '',
       balanceText: s.balanceCents != null ? (s.balanceCents / 100).toFixed(2) : '',
@@ -477,7 +479,8 @@ function errorMessageSales(err) {
     '1113000003': '交付节点须按顺序登记',
     '1113000004': '引用对象不存在或不属于本客户',
     '1113000005': '合同尚未签订，不能办理回款',
-    '1113000006': '该客户已有一份有效主合同，作废后方可重签'
+    '1113000006': '该客户已有一份有效主合同，作废后方可重签',
+    '1113000013': '合同还有待核收款，请财务核对原单后刷新，再作废'
   };
   if (code != null && map[String(code)]) return map[String(code)];
   return errorMessage(err);

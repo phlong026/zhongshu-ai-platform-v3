@@ -42,7 +42,9 @@ const contracts = {
 
 const stages = {
   /** M06-T02：分笔办理回款（写通 B1 账簿）{amountCents, method, transactionNo?, receivedDate?} → {receiptId, stageStatus, collectedCents, replayed} */
-  collect: (stageId, data, key) => http.post('/franchise/sales/stages/' + stageId + '/collect', data, idem(key, 'collect')),
+  collect: (stageId, data, key) => http.post('/franchise/sales/stages/' + stageId + '/collect', data, idem(key, 'collect'), {includeHttpStatus:true}),
+  declarationResult: (stageId, key) => http.get(
+    '/franchise/sales/stages/' + encodeURIComponent(stageId) + '/collection-declarations/registration-result', {key}),
   resubmitCollectionDeclaration: (stageId, declarationId, data, key) => http.post(
     '/franchise/sales/stages/' + encodeURIComponent(stageId) + '/collection-declarations/'
       + encodeURIComponent(declarationId) + '/resubmit', data, idem(key, 'collection-resubmit'), {includeHttpStatus:true}),

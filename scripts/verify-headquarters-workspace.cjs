@@ -55,6 +55,8 @@ async function setup(role = 'hq-admin', orgType = 'headquarters') {
   });
   wx.openDocument = options => { env.opened.push(options); options.success?.({}); };
   wx.previewImage = options => { env.opened.push(options); options.success?.({}); };
+  env.modals = [];
+  wx.showModal = options => { env.modals.push(options); options.success({ confirm: true }); };
   wx.shareFileMessage = options => { env.shared.push(options); options.success?.({}); };
   wx.downloadFile = request => {
     let headersListener;
@@ -482,9 +484,287 @@ test('附件下载后撤岗、离页或返回 JSON 错误时不打开并清理�
   }
 });
 
+const editFilter = (page, field, value) => page.input({ currentTarget: { dataset: { field } }, detail: { value } });
+const posts = env => env.reads().filter(item => item.route.endsWith('/exports'));
+const exportResponse = body => ({ raw: { statusCode: 200, header: { 'Content-Type': 'text/csv;charset=UTF-8' }, data: Uint8Array.from(Buffer.from('\ufeff' + body)).buffer } });
+const receiptCsv = (name = '甲公司', brand = name === '乙公司' ? '金宅子' : '合家美宅') => '"品牌","公司","编号","名称","金额（元）","状态","业务日期","往来方","账户","流水号"\r\n'
+  + [brand, name].map(value => '"' + value.replace(/"/g, '""') + '"').join(',')
+  + ',"1","合同,含""引号""\r\n第二行","1.20","已登记","2026-11-03","CT工程","T银行","TRX2026.123"\r\n';
+const receiptsCsv = (...files) => files[0].split('\r\n', 1)[0] + '\r\n' + files.map(file => file.slice(file.indexOf('\r\n') + 2)).join('');
+
+const customerCsv = '"品牌","公司","编号","名称","联系电话","状态","跟进人员","下次回访","登记时间"\r\n'
+  + '"合家美宅","甲公司","1","张先生","","跟进中","业务甲","","2026-11-03 10:30:00"\r\n';
+
+test('同条数但错误门店、期间、状态、数据集或截断列均拒绝；同月不同店原单文件可核对', async () => {
+  const env = await setup('finance'); let csv = receiptCsv();
+  env.handler = (route, request) => {
+    if (route.endsWith('/exports')) return exportResponse(csv);
+    if (route.endsWith('/receipts')) return pageResult([row('1', request.data.companyId === '32' ? { companyId: '32', companyName: '乙公司' } : {})]);
+  };
+  const page = await env.open(HOME);
+  await page.selectCompany({ detail: { value: 1 } });
+  editFilter(page, 'dateFrom', '2026-11-01'); editFilter(page, 'dateTo', '2026-11-30'); editFilter(page, 'status', '已登记');
+  for (csv of [receiptCsv('乙公司'), receiptCsv().replace('2026-11-03', '2026-12-01'), receiptCsv().replace('已登记', '已作废'),
+      customerCsv, receiptCsv().replace(',"TRX2026.123"', '')]) {
+    await page.applyFilters(); await page.exportRows(); await page.shareExport();
+    assert.equal(env.files.size, 0); assert.equal(env.shared.length, 0); assert.ok(page.data.exportError);
+  }
+  for (const [index, name] of ['甲公司', '乙公司'].entries()) {
+    csv = receiptCsv(name); await page.selectCompany({ detail: { value: index + 1 } }); await page.exportRows(); await page.shareExport();
+    const file = env.shared.at(-1);
+    assert.ok(file.fileName.includes('2026-11-01')); assert.ok(file.fileName.includes('2026-11-30'));
+    const code = file.fileName.match(/[0-9A-F]{12}/)?.[0]; assert.ok(code && env.modals.at(-1).content.includes(code));
+    assert.ok(env.modals.at(-1).content.includes(name));
+    assert.equal(Buffer.from(env.files.get(file.filePath)).toString('utf8'), '\ufeff' + csv);
+  }
+  assert.equal(env.shared.length, 2); assert.notEqual(env.shared[0].fileName, env.shared[1].fileName);
+});
+
+test('核对导出每行真实品牌与公司组合，不能把同范围内的两个名称任意搭配', async () => {
+  const env = await setup('finance');
+  let csv = receiptsCsv(receiptCsv(), receiptCsv('乙公司')), total = 2;
+  env.handler = route => route.endsWith('/receipts') ? pageResult([row('1')], total) : route.endsWith('/exports') ? exportResponse(csv) : undefined;
+  const page = await env.open(HOME); await page.exportRows();
+  assert.equal(page.data.exportReady, true); assert.equal(env.files.size, 1);
+  for (const wrong of [receiptCsv('未知门店'), receiptCsv('乙公司', '合家美宅'), receiptCsv('甲公司', '')]) {
+    csv = receiptsCsv(receiptCsv(), wrong);
+    await page.applyFilters(); await page.exportRows(); await page.shareExport();
+    assert.equal(env.files.size, 0); assert.equal(env.shared.length, 0);
+    assert.equal(page.data.canExport, false); assert.match(page.data.exportError, /重新查询/);
+  }
+  total = 1; csv = receiptCsv('乙公司', '合家美宅');
+  await page.selectBrand({ detail: { value: 1 } }); await page.exportRows();
+  assert.deepEqual(posts(env).at(-1).query, { dataset: 'receipts', brandId: '1' });
+  assert.equal(env.files.size, 0);
+});
+
+test('总部同名门店若品牌不同可辨；CSV 仍依赖后台精确 ID 筛选', async () => {
+  const env = await setup('finance');
+  env.handler = route => {
+    if (route.endsWith('/context')) {
+      const value = context(env.post);
+      value.companies[1].name = value.companies[0].name;
+      return value;
+    }
+    if (route.endsWith('/receipts')) return pageResult([row('1')]);
+    if (route.endsWith('/exports')) return exportResponse(receiptCsv('甲公司', '金宅子'));
+  };
+  const page = await env.open(HOME); await page.selectCompany({ detail: { value: 1 } }); await page.exportRows();
+  assert.deepEqual(posts(env).at(-1).query, { dataset: 'receipts', companyId: '31' });
+  assert.equal(env.files.size, 0); assert.equal(page.data.exportReady, false);
+});
+
+test('目录允许的未挂品牌、旧版标签缺省及带引号的真实字段不会误拒或改写', async () => {
+  const env = await setup('finance'); const legacyBrand = '旧版,引号"牌';
+  const legacyCompany = '\u00a0=史,\r\n"门店"';
+  const assignedCompany = '\u001f=已挂品牌';
+  const all = receiptsCsv(receiptCsv('待核公司', ''), receiptCsv('', ''), receiptCsv(legacyCompany, legacyBrand),
+    receiptCsv("'" + assignedCompany));
+  let csv = all;
+  env.handler = route => {
+    if (route.endsWith('/context')) {
+      const value = context(env.post);
+      value.brands.push({ id: '8', name: legacyBrand });
+      value.companies.push(
+        { id: '34', name: null, orgType: 'store', brandState: 'UNASSIGNED', brandName: null },
+        { id: '35', name: legacyCompany, orgType: 'store', brandState: 'RESOLVED', brandId: '8' },
+        { id: '36', name: assignedCompany, orgType: 'store', brandState: 'RESOLVED', brandId: '1', brandName: '合家美宅' });
+      return value;
+    }
+    if (route.endsWith('/receipts')) return pageResult([row('1')], csv === all ? 4 : 1);
+    if (route.endsWith('/exports')) return exportResponse(csv);
+  };
+  const page = await env.open(HOME); await page.exportRows();
+  assert.equal(page.data.exportReady, true);
+  assert.deepEqual(Buffer.from([...env.files.values()][0]), Buffer.from('\ufeff' + all));
+  csv = receiptCsv('', '');
+  await page.selectCompany({ detail: { value: 4 } }); await page.exportRows();
+  assert.equal(page.data.exportReady, true);
+  assert.deepEqual(posts(env).at(-1).query, { dataset: 'receipts', companyId: '34' });
+  assert.match(env.modals.at(-1).content, /未命名公司/);
+});
+
+test('授权 ID 与企业名称未变但重新挂品牌，也要先重新核对范围才可生成文件', async () => {
+  const env = await setup('finance'), page = await env.open(HOME);
+  env.handler = route => {
+    if (route.endsWith('/exports')) return exportResponse(receiptCsv('甲公司', '金宅子'));
+    if (route.endsWith('/context')) {
+      const value = context(env.post);
+      Object.assign(value.companies[0], { brandId: '2', brandName: '金宅子' }); return value;
+    }
+  };
+  await page.exportRows();
+  assert.equal(posts(env).length, 0); assert.equal(env.files.size, 0);
+});
+
+test('总部导出未打开原生分享时后台隐藏立即删文件，迟到的分享授权也不能恢复', async () => {
+  for (const pendingAuth of [false, true]) {
+    const env = await setup('finance');
+    let contextReply;
+    env.handler = route => route.endsWith('/receipts') ? pageResult([row('1')]) : route.endsWith('/exports') ? exportResponse(receiptCsv()) : undefined;
+    const page = await env.open(HOME); await page.exportRows();
+    assert.equal(env.files.size, 1);
+    if (pendingAuth) env.handler = (route, request) => route.endsWith('/context') ? (contextReply = request, { pending: true }) : undefined;
+    const pending = pendingAuth ? page.shareExport() : null;
+    await flush(); page.onHide();
+    const filesOnHide = env.files.size;
+    if (pendingAuth) { send(contextReply, context(env.post)); await pending; }
+    assert.equal(filesOnHide, 0);
+    assert.equal(page.data.exportReady, false); assert.equal(env.shared.length, 0);
+  }
+});
+
+test('总部分享时进入微信原生选择器不可提前删文件；返回后清理，不将旧文件分享给新岗位', async () => {
+  const env = await setup('finance');
+  env.handler = route => route.endsWith('/receipts') ? pageResult([row('1')]) : route.endsWith('/exports') ? exportResponse(receiptCsv()) : undefined;
+  const page = await env.open(HOME); await page.exportRows();
+  let picker; wx.shareFileMessage = options => { picker = options; };
+  const pending = page.shareExport(); await flush();
+  page._hqFiles.add('/test/older.csv'); env.files.set('/test/older.csv', new Uint8Array());
+  page.onHide(); assert.ok(env.files.has(picker.filePath)); assert.equal(page.data.exportReady, false);
+  const olderRemoved = !env.files.has('/test/older.csv');
+  await page.onShow(); assert.ok(env.files.has(picker.filePath)); // Some devices resume the page before the picker callback.
+  picker.fail({ errMsg: 'cancel' }); await pending;
+  assert.equal(olderRemoved, true); assert.equal(env.files.size, 0); assert.equal(page.data.exportReady, false);
+});
+
+test('原单流水、户名及自由文本逐字保留；仅日期和枚举字段格式化', async () => {
+  const env = await setup('finance');
+  env.handler = route => route.endsWith('/finance/receipts/1') ? row('1', {
+    readOnly: true, name: 'COMPANY', counterparty: 'CT工程', accountName: 'T银行', transactionNo: 'TRX2026.123',
+    date: '2026-11-03', createTime: '2026-11-03T10:22:33.456Z', fundingType: 'COMPANY'
+  }) : undefined;
+  const page = await env.open(DETAIL + '?kind=receipts&id=1');
+  const fields = Object.fromEntries(page.data.detail.fields.map(item => [item.label, item.value]));
+  assert.equal(fields['交易流水号'], 'TRX2026.123');
+  assert.equal(fields['账户'], 'T银行'); assert.equal(fields['往来单位 / 人员'], 'CT工程');
+  assert.equal(fields['名称'], 'COMPANY'); assert.equal(fields['资金来源'], '公司资金');
+  assert.equal(fields['登记时间'], '2026-11-03 10:22:33Z'); assert.equal(fields['业务日期'], '2026-11-03');
+  for (const value of ['CONTRACT', '2026-11-03T10:22:33.123Z', '00123.000', 'constructor']) {
+    const original = require('../miniprogram/pages/headquarters/model').finance('payments', row('1', { readOnly: true, transactionNo: value }));
+    assert.equal(original.fields.find(item => item.label === '交易流水号').value, value);
+  }
+});
+
+test('改日期、状态、关键词后须重新查询，不能靠翻页或恢复旧输入来解锁；失败后重试绑定新筛选', async () => {
+  const env = await setup('finance'); let fail = false;
+  env.handler = (route, request) => {
+    if (route.endsWith('/exports')) return exportResponse(receiptCsv());
+    if (route.endsWith('/receipts')) {
+      if (fail) { setImmediate(() => send(request, null, 500)); return { pending: true }; }
+      return pageResult([row('1')], request.data.keyword ? 1 : 21, request.data.pageNo);
+    }
+  };
+  const page = await env.open(HOME); await page.selectCompany({ detail: { value: 1 } });
+  for (const [key, value] of Object.entries({ dateFrom: '2026-11-01', dateTo: '2026-11-30', status: '已登记', keyword: '合同' })) {
+    editFilter(page, key, value); await page.more(); await page.exportRows();
+    assert.equal(posts(env).length, 0, key); assert.equal(page.data.exportReady, false);
+    assert.ok(env.text(page).includes('重新查询')); assert.equal(page.data.rows.length, 0);
+    await page.applyFilters();
+  }
+  editFilter(page, 'keyword', '不同'); editFilter(page, 'keyword', '合同'); await page.exportRows();
+  assert.equal(posts(env).length, 0);
+  fail = true; await page.applyFilters(); await page.exportRows();
+  assert.equal(posts(env).length, 0); assert.ok(page.data.error);
+  fail = false; await page.retry(); await page.exportRows();
+  assert.deepEqual(posts(env)[0].query, { dataset: 'receipts', companyId: '31', keyword: '合同', status: '已登记', dateFrom: '2026-11-01', dateTo: '2026-11-30' });
+  assert.equal(page.data.exportReady, true); assert.equal(env.modals.length, 1);
+  for (const part of ['甲公司', '2026-11-01', '2026-11-30', '收款', '已登记', '1 条', '内部互转']) assert.ok(env.modals[0].content.includes(part), part);
+  assert.deepEqual(Buffer.from([...env.files.values()][0]), Buffer.from('\ufeff' + receiptCsv()));
+  editFilter(page, 'dateFrom', '2026-12-01'); await page.applyFilters(); await page.retry(); await page.exportRows(); await page.shareExport();
+  assert.equal(posts(env).length, 1); assert.ok(page.data.error); assert.equal(env.files.size, 0); assert.equal(env.shared.length, 0);
+});
+
+test('旧查询晚于编辑、公司或数据集切换时不能恢复导出；只确认最新成功的数据集和公司', async () => {
+  const env = await setup('finance'); const pending = [];
+  env.handler = (route, request) => {
+    if (route.includes('/finance/')) { pending.push(request); return { pending: true }; }
+    if (route.endsWith('/exports')) return exportResponse(receiptCsv('乙公司').replace('"账户"', '"资金来源","账户"').replace('"T银行"', '"COMPANY","T银行"'));
+  };
+  const page = await env.open(HOME);
+  editFilter(page, 'dateFrom', '2026-11-01'); send(pending.shift(), pageResult([row('1')])); await flush(); await page.exportRows();
+  assert.equal(posts(env).length, 0); assert.equal(page.data.loading, false);
+  page.selectCompany({ detail: { value: 1 } }); page.selectFinance({ currentTarget: { dataset: { kind: 'payments' } } });
+  page.selectCompany({ detail: { value: 2 } }); await flush();
+  await page.exportRows(); assert.equal(posts(env).length, 0);
+  send(pending[2], pageResult([row('2', { companyId: '32', companyName: '乙公司' })]));
+  send(pending[0], pageResult([row('1')])); send(pending[1], pageResult([row('1')])); await flush();
+  assert.equal(page.data.rows[0].companyName, '乙公司');
+  await page.exportRows();
+  assert.deepEqual(posts(env)[0].query, { dataset: 'payments', companyId: '32', dateFrom: '2026-11-01' });
+  assert.match(env.modals[0].content, /乙公司/); assert.match(env.modals[0].content, /付款/); assert.equal(page.data.exportReady, true);
+});
+
+test('确认前取消、弹窗失败、重复点击、切店、换岗、改条件或离页均不能误发审计导出', async () => {
+  for (const mode of ['cancel', 'failure', 'company', 'post', 'input', 'hide']) {
+    const env = await setup('finance-lead'), page = await env.open(HOME);
+    let dialog, calls = 0;
+    wx.showModal = options => { dialog = options; calls++; };
+    const first = page.exportRows(); await flush(); await page.exportRows();
+    assert.equal(calls, 1); assert.equal(posts(env).length, 0);
+    if (mode === 'company') await page.selectCompany({ detail: { value: 1 } });
+    if (mode === 'post') auth.savePosts([{ ...env.post, roleCode: 'sales', orgType: 'store' }]);
+    if (mode === 'input') editFilter(page, 'status', '已登记');
+    if (mode === 'hide') page.onHide();
+    if (mode === 'failure') dialog.fail({ errMsg: 'failed' }); else dialog.success({ confirm: mode !== 'cancel' });
+    await first;
+    assert.equal(posts(env).length, 0); assert.equal(page.data.fileBusy, false); assert.equal(env.files.size, 0);
+    if (mode === 'failure') assert.ok(page.data.exportError);
+    if (mode === 'cancel') assert.equal(page.data.exportError, '');
+  }
+});
+
+test('确认总条数而非已读页；返回记录数量变化、残缺 CSV、错误 BOM 或超过五万条都不可保存', async () => {
+  const env = await setup('finance'); let total = 21, file = exportResponse(receiptCsv());
+  env.handler = route => route.endsWith('/receipts') ? pageResult([row('1')], total) : route.endsWith('/exports') ? file : undefined;
+  const page = await env.open(HOME); await page.exportRows();
+  assert.equal(page.data.exportReady, false); assert.equal(env.files.size, 0); assert.ok(page.data.exportError);
+  assert.match(env.modals[0].content, /21 条/); assert.match(env.modals[0].content, /全部公司/);
+  total = 1;
+  const badBom = exportResponse(receiptCsv()); new Uint8Array(badBom.raw.data)[0] = 0;
+  for (file of [exportResponse('"列"\r\n"未闭合\r\n'), exportResponse(''), badBom]) {
+    await page.applyFilters(); await page.exportRows(); assert.equal(env.files.size, 0);
+  }
+  total = 50001; await page.applyFilters(); await page.exportRows();
+  assert.equal(posts(env).length, 4); assert.match(env.text(page), /50,000/);
+  total = 50000; await page.applyFilters(); wx.showModal = dialog => dialog.success({ confirm: false });
+  await page.exportRows(); assert.equal(posts(env).length, 4);
+});
+
+test('显示和确认的授权公司范围变化时，不允许按新范围直接导出', async () => {
+  const env = await setup('finance'), page = await env.open(HOME);
+  env.handler = route => route.endsWith('/context') ? { ...context(env.post), companies: context(env.post).companies.slice(1) } : undefined;
+  await page.exportRows(); assert.equal(posts(env).length, 0); assert.equal(env.files.size, 0);
+});
+
+test('前一门店迟到的文件授权响应不能覆盖新查询的公司目录', async () => {
+  const env = await setup('finance'), page = await env.open(HOME); let pending;
+  env.handler = (route, request) => route.endsWith('/context') ? (pending = request, { pending: true }) : undefined;
+  const old = page.exportRows(); await flush();
+  await page.selectCompany({ detail: { value: 2 } });
+  send(pending, { ...context(env.post), companies: context(env.post).companies.slice(0, 1) }); await old;
+  env.handler = () => undefined; await page.applyFilters();
+  assert.equal(page.data.ready, true); assert.equal(page.data.companyName, '乙公司');
+  assert.equal(posts(env).length, 0); assert.equal(env.files.size, 0);
+});
+
+test('五万条上限内的收款原单可校验；校验期间切换筛选必须停止，不能留下文件', async () => {
+  const env = await setup('finance');
+  const [header, ...lines] = receiptCsv().split('\r\n');
+  const response = exportResponse(header + '\r\n' + lines.join('\r\n').repeat(50000));
+  env.handler = route => route.endsWith('/receipts') ? pageResult([row('1')], 50000) : route.endsWith('/exports') ? response : undefined;
+  const page = await env.open(HOME);
+  const first = page.exportRows(); await flush();
+  assert.equal(posts(env).length, 1); assert.equal(page.data.fileBusy, true);
+  editFilter(page, 'dateFrom', '2026-11-01'); await first;
+  assert.equal(env.files.size, 0); assert.equal(env.removed.length, 0);
+  await page.applyFilters(); await page.exportRows();
+  assert.equal(page.data.exportReady, true); assert.equal(env.files.size, 1);
+});
+
 test('CSV 导出使用已查询条件和审计 POST，只有用户点击才调用文件分享', async () => {
   const env = await setup();
-  env.handler = route => route === PREFIX + '/exports' ? { raw: { statusCode: 200, header: { 'content-type': 'text/csv;charset=UTF-8' }, data: Uint8Array.from(Buffer.from('\ufeff公司,客户\r\n甲公司,张先生\r\n')).buffer } } : undefined;
+  env.handler = route => route === PREFIX + '/customers' ? pageResult([row()]) : route === PREFIX + '/exports' ? exportResponse(customerCsv) : undefined;
   const page = await env.open(HOME + '?section=customers');
   page.input({ currentTarget: { dataset: { field: 'keyword' } }, detail: { value: '姓名 %_ & 测试' } });
   await page.applyFilters(); await page.exportRows();
@@ -492,7 +772,7 @@ test('CSV 导出使用已查询条件和审计 POST，只有用户点击才调�
   assert.equal(request.request.method, 'POST'); assert.equal(request.query.keyword, '姓名 %_ & 测试');
   assert.equal(request.query.dataset, 'customers'); assert.equal(request.request.responseType, 'arraybuffer');
   assert.equal(page.data.exportReady, true); assert.equal(env.shared.length, 0); assert.equal(env.files.size, 1);
-  await page.shareExport(); assert.equal(env.shared.length, 1); assert.equal(env.shared[0].fileName, '总部客户记录.csv');
+  await page.shareExport(); assert.equal(env.shared.length, 1); assert.equal(env.shared[0].fileName, '总部客户记录-1条.csv');
 });
 
 test('导出期间改筛选或换身份不能保存和分享过期字节', async () => {
@@ -540,7 +820,7 @@ test('任一请求返回撤权后，同一旧页面的并发资料请求不能�
 
 test('导出后公司移出租户时，岗位未变化也不能分享旧 CSV 并删除文件', async () => {
   const env = await setup(); let revoked = false;
-  env.handler = route => route.endsWith('/exports') ? { raw: { statusCode: 200, header: { 'content-type': 'text/csv' }, data: Uint8Array.from(Buffer.from('\ufeff公司,客户\r\n甲公司,客户')).buffer } }
+  env.handler = route => route === PREFIX + '/customers' ? pageResult([row()]) : route.endsWith('/exports') ? exportResponse(customerCsv)
     : route.endsWith('/context') && revoked ? { ...context(env.post), companies: context(env.post).companies.filter(row => row.id !== '31') } : undefined;
   const page = await env.open(HOME + '?section=customers'); await page.exportRows();
   assert.equal(page.data.exportReady, true); assert.equal(env.files.size, 1);
