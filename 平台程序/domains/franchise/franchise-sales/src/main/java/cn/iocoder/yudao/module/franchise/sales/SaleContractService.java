@@ -698,12 +698,30 @@ public class SaleContractService {
             SELECT d.id, d.status FROM pf_command_event e
             JOIN fr_sale_collection_declaration d ON d.id=e.aggregate_id AND d.company_id=e.org_id
                 AND d.applicant_user_id=e.actor_user_id AND d.stage_id=?
-            WHERE e.domain='franchise' AND e.aggregate_type='sale-collection-declaration'
-              AND e.command='sale-collection-declare' AND e.org_id=? AND e.actor_user_id=?
+            WHERE e.domain='franchise' AND e.org_id=? AND e.actor_user_id=?
+              AND ((e.aggregate_type='sale-collection-declaration' AND e.command='sale-collection-declare')
+                OR (e.aggregate_type='sale-collection-replay-key' AND e.command='sale-collection-key-bind'))
               AND e.actor_post_id=? AND e.idempotency_key=?
             """,(rs,n)->Map.of("declarationId",rs.getString("id"),"state",rs.getString("status")),
                 stageId,post.orgId(),post.userId(),post.postId(),"franchise:"+post.userId()+":"+token);
         return matches.isEmpty()?Map.of("state","NOT_REGISTERED"):matches.get(0);
+    }
+
+    // A legacy app can retry an evidenced declaration with a fresh key. Bind that key to the
+    // original without producing a second declaration event, notification or financial transaction.
+    // Callers already hold the contract and evidence locks: alias revisions serialize per original.
+    private void bindSalesDeclarationKey(PostSnapshot post,long original,Map<String,Object> input,String token) {
+        var next=jdbcTemplate.queryForList("""
+            SELECT COALESCE((SELECT MAX(k.revision) FROM pf_command_event k WHERE k.domain=e.domain
+                AND k.aggregate_type='sale-collection-replay-key' AND k.aggregate_id=e.aggregate_id),0)+1
+            FROM pf_command_event e
+            WHERE e.domain='franchise' AND e.aggregate_type='sale-collection-declaration'
+              AND e.aggregate_id=? AND e.command='sale-collection-declare' AND e.revision=1
+              AND e.org_id=? AND e.actor_user_id=? AND e.actor_post_id=?
+              AND e.actor_role_code IN ('sales','sales-lead','boss')
+            """,Long.class,original,post.orgId(),post.userId(),post.postId());
+        if(next.size()!=1)throw exception(REFERENCE_INVALID);
+        commands.record(post,"sale-collection-replay-key",original,next.get(0),"sale-collection-key-bind",input,token);
     }
 
     private Map<String,Object> declareCollection(PostSnapshot post,long stageId,CollectCommand cmd,String key,
@@ -725,7 +743,12 @@ public class SaleContractService {
             if(replacementDeclarationId!=null)input.put("replacementDeclarationId",replacementDeclarationId);
             if (replacement!=null) input.put("engineeringReplacement",replacement);
             var prior=commands.replayed(post,token,input);
-            if(prior.isPresent())return Map.of("receiptId",0,"declarationId",prior.get().getAggregateId(),"stageStatus","PENDING_CONFIRMATION","replayed",true);
+            if(prior.isPresent()) {
+                var event=prior.get();
+                if(!engineer && (!java.util.Objects.equals(event.getActorPostId(),post.postId())
+                        || !java.util.Objects.equals(event.getActorUserId(),post.userId())))throw exception(REFERENCE_INVALID);
+                return Map.of("receiptId",0,"declarationId",event.getAggregateId(),"stageStatus","PENDING_CONFIRMATION","replayed",true);
+            }
             var row=stages.selectById(stageId);
             if(row==null || row.getCompanyId()!=post.orgId() || Boolean.TRUE.equals(row.getDeleted()))throw exception(STAGE_ALREADY_PAID);
             var contract=requireSIGNED(lockContract(post,row.getContractId()));
@@ -756,7 +779,7 @@ public class SaleContractService {
                             "engineering-payment:txn:"+post.orgId()+":"+transactionNo);
                 }
                 var pending=jdbcTemplate.queryForList("""
-                        SELECT id,status,amount_cents,method,transaction_no,received_date,voucher_file_id,applicant_user_id,stage_id
+                        SELECT id,status,amount_cents,method,transaction_no,received_date,voucher_file_id,applicant_user_id,stage_id,account_name
                         FROM fr_sale_collection_declaration
                         WHERE company_id=? AND status IN ('PENDING','CONFIRMED')
                           AND ((?::text IS NOT NULL AND transaction_no=?) OR voucher_file_id=?)
@@ -771,10 +794,13 @@ public class SaleContractService {
                             || !java.util.Objects.equals(existing.get("amount_cents"),cmd.amountCents())
                             || !java.util.Objects.equals(existing.get("method"),method)
                             || !java.util.Objects.equals(existing.get("transaction_no"),transactionNo)
+                            || (!engineer && !java.util.Objects.toString(existing.get("account_name"),"").strip()
+                                    .equals(java.util.Objects.toString(cmd.accountName(),"").strip()))
                             || !java.util.Objects.equals(existing.get("received_date"),java.sql.Date.valueOf(cmd.receivedDate()))
                             || !java.util.Objects.equals(existing.get("voucher_file_id"),cmd.voucherFileId())) {
                         throw PaymentPlanRules.invalid("该凭据或流水已有待核实的申报，请核对原单");
                     }
+                    if(!engineer)bindSalesDeclarationKey(post,((Number)existing.get("id")).longValue(),input,token);
                     return Map.of("receiptId",0,"declarationId",existing.get("id"),"stageStatus","PENDING_CONFIRMATION","replayed",true);
                 }
             }
