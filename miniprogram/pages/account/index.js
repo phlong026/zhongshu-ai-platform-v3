@@ -258,7 +258,8 @@ Page({
  logoutApi(){try{auth.logout();this.setData({checked:false,staffAccountDelivery:null});this.refresh();wx.showToast({title:'已退出后端账号',icon:'none'});}catch(e){this.fail('退出失败，请重试');}},
  resetMemberScope(patch={}){
   this.handoverCtx=null;this.memberScopeAlive=null;this.handoverDeferredOutcome=null;
-  for(const key of ['memberLoadSeq','memberAccountGeneration','handoverActionSeq','handoverSearchSeq','handoverPreviewSeq'])this[key]=(this[key]||0)+1;
+  this.teamCreatePending=null;this.teamCreateRetry=null;
+  for(const key of ['teamCreateGeneration','memberLoadSeq','memberAccountGeneration','handoverActionSeq','handoverSearchSeq','handoverPreviewSeq'])this[key]=(this[key]||0)+1;
   this.setData({...emptyRoster(),...emptyPreview(),...emptySearch(),apiPendingRows:[],handoverPendingError:false,
    'form.memberName':'','form.memberMobile':'','form.memberTeamId':'','form.teamIndex':0,'form.roleIndex':0,
    handoverSource:null,handoverResult:null,reassignHint:'',handoverBusy:false,staffAccountDelivery:null,
@@ -431,7 +432,9 @@ Page({
  createGroup(){
   if(this.data.apiMembersBusy||this.teamCreatePending||this.memberPageHidden||this.memberPageClosed)return;
   const post=this.assertManage();if(!post)return;
-  const alive=http.sessionGuard(),scope=JSON.stringify([String(post.orgId),String(post.postId)]);
+  // 同一登录内任职可能原地改变；切走再回来也不是原弹窗的办理范围。
+  const sameMember=memberGuard(post),scope=this.teamCreateGeneration;
+  const alive=()=>sameMember()&&scope===this.teamCreateGeneration;
   const here=()=>alive()&&!this.memberPageHidden&&!this.memberPageClosed&&this.data.view==='api-members';
   wx.showModal({title:'新建分组',editable:true,placeholderText:'输入分组名称',confirmText:'创建',success:res=>{
    if(!res.confirm||!here()||this.teamCreatePending||this.data.apiMembersBusy)return;

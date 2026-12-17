@@ -1025,3 +1025,67 @@ test('建首组和团队改序不自动改新增员工归属，删除已选分�
   staff();await flush();await flush();
   assert.equal(sent[2].teamId,null);
 });
+
+function groupHarness() {
+ let post={orgId:'a',postId:'p1',userId:'u1',roleCode:'boss',orgType:'store',tenantId:'t1'},reads=0;
+ const calls=[],dialogs=[],messages=[];
+ const {page}=createPage({auth:{currentApiPost:()=>post},http:{token:()=> 'signed-in'},
+  wx:{showModal:o=>dialogs.push(o),showToast:o=>messages.push(o.title)},
+  org:{...rosterApi,orgTeams:async()=>{reads++;return[];},createTeam:(body,key)=>{
+   const flight=deferred();calls.push({org:body.orgId,key,...flight});return flight.promise;
+  }}});
+ page.data.view='api-members';
+ const choose=(name='业务组')=>{page.createGroup();const modal=dialogs.shift();assert.ok(modal,'本组织允许打开分组弹窗');
+  return ()=>modal.success({confirm:true,content:name});};
+ return {page,choose,calls,messages,reads:()=>reads,switchTo:patch=>{post={...post,...patch};return page.loadApiMembers();}};
+}
+
+test('分组请求切组织立即解锁，旧成功、旧错误与 finally 都不能影响新组织',async()=>{
+ for(const failed of [true,false]){
+  const h=groupHarness();await h.page.loadApiMembers();
+  const first=h.choose()();
+  await h.switchTo({orgId:'b'});
+  const second=h.choose()();
+  assert.deepEqual(h.calls.map(c=>c.org),['a','b']);
+  assert.notEqual(h.calls[0].key,h.calls[1].key);
+  const reads=h.reads();
+  if(failed)h.calls[0].reject(new Error('旧响应'));else h.calls[0].resolve({});
+  await first;
+  assert.deepEqual(h.messages,[]);assert.equal(h.reads(),reads);assert.equal(h.page.data.error,'');
+  assert.equal(h.page.teamCreatePending.key,h.calls[1].key);
+  h.calls[1].resolve({});await second;
+  assert.deepEqual(h.messages,['分组已创建']);assert.equal(h.reads(),reads+1);
+ }
+});
+
+test('分组弹窗只允许原成员范围确认，同组织换岗、换人、切出再切回都作废',async()=>{
+ for(const changes of [[{tenantId:'t2'}],[{userId:'u2'}],[{roleCode:'owner'}],[{orgId:'b'},{orgId:'a'}]]){
+  const h=groupHarness();await h.page.loadApiMembers();
+  const old=h.choose();
+  for(const patch of changes)await h.switchTo(patch);
+  const done=old();
+  if(h.calls.length)h.calls[0].resolve({});
+  await done;
+  assert.equal(h.calls.length,0);assert.deepEqual(h.messages,[]);
+ }
+});
+
+test('分组同范围断网重试复用原键，切岗再返回只用新键',async()=>{
+ const h=groupHarness();await h.page.loadApiMembers();
+ const submit=async()=>{const done=h.choose()();h.calls.at(-1).reject(new Error('网络中断'));await done;};
+ await submit();await h.page.loadApiMembers();await submit();
+ assert.equal(h.calls[0].key,h.calls[1].key);
+ await h.switchTo({orgId:'b'});await h.switchTo({orgId:'a'});await submit();
+ assert.notEqual(h.calls[1].key,h.calls[2].key);
+});
+
+test('分组操作切出后再回同一岗位，先前未完成请求也不得弹提示或刷新名单',async()=>{
+ for(const ok of [true,false]){
+  const h=groupHarness();await h.page.loadApiMembers();const done=h.choose()();
+  await h.switchTo({orgId:'b'});await h.switchTo({orgId:'a'});
+  const before=h.reads();
+  if(ok)h.calls[0].resolve({});else h.calls[0].reject(new Error('原分组请求失败'));
+  await done;
+  assert.equal(h.reads(),before);assert.deepEqual(h.messages,[]);assert.equal(h.page.data.error,'');
+ }
+});
