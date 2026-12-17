@@ -724,3 +724,15 @@ test('已保存准备遇到读款失败仍保留原事实；临时失败原地�
     } else assert.match(start.page.data.startReadiness.payment,/无权查看/);
   }
 });
+
+test('B03 历史班组沿用数组内容，清空时要明确表达清空，不误写 JSON',async()=>{
+ for(const edit of [false,true]){
+   const h=harness();h.bundle.detail.preparedWorkers='["木工班", "钢筋班"]';await h.open();
+   assert.equal(h.page.data.form.workers,'木工班、钢筋班');
+   h.page.setData({'form.note':'只改开工说明'});
+   if(edit)h.page.input({currentTarget:{dataset:{key:'workers'}},detail:{value:''}});
+   await h.page.perform(tap('prepare'));
+   const body=h.calls.find(c=>c[0]==='prepare')[2];
+   assert.equal(body.workers,edit?'':'木工班、钢筋班');assert.equal(!!body.clearWorkers,edit);
+ }
+});

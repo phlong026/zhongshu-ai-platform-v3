@@ -255,7 +255,7 @@ function apply(data, bundle, response, options = {}) {
       : !data.p.actualStart && response.needsRefresh && detail.preparedAt ? '付款计划已有变更，请重新确认开工准备。'
       : unpaid.length ? '开工前待确认：' + unpaid[0].label : '';
     if (options.view === 'prepare') {
-      if (options.reset) { data.form.note = detail.preparedNote || ''; data.form.workers = detail.preparedWorkers || ''; }
+      if (options.reset) { data.form.note = detail.preparedNote || ''; data.form.workers = data.p.recordFlow.prepared?.workers || ''; }
       for (const key of ['total', 'first', 'signAfter', 'baseDone', 'capDone', 'file']) delete data.form[key];
       data.form.paymentPlanVersion = plan.version;
       if (data.actions.some(a => a.action === 'prepare') && !mixed) {
@@ -320,7 +320,9 @@ function payload(page, action, form) {
       || !!n.startDate !== !!n.endDate || n.startDate && n.endDate < n.startDate
       || form.nodes[index].milestone === 'start' && n.startDate !== n.endDate)) throw Error('请保留原施工节点；起止日期须成对填写且结束不早于开始，计划开工只填同一天');
   if (plan.rows.some(r => r.trigger === 'NODE_COMPLETED' && !nodes.some(n => n.nodeIndex === r.nodeIndex))) throw Error('合同付款节点对应的施工节点不存在，请核对合同');
-  return { paymentPlanVersion: plan.version, note, workers: String(form.workers || '').trim(), nodes,
+  const workers = String(form.workers || '').trim();
+  return { paymentPlanVersion: plan.version, note, workers, nodes,
+    ...(!workers && page.data.p?.recordFlow?.prepared?.workers && form.workers != null ? {clearWorkers:true} : {}),
     ...(form.constructionPlanToken != null ? {expectedPlanToken: form.constructionPlanToken} : {}) };
 }
 function submit(page, action, form) {
