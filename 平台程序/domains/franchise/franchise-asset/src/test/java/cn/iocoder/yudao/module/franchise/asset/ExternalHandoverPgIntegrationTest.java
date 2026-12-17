@@ -117,6 +117,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService.class,
         cn.iocoder.yudao.module.franchise.finance.FinPayrollService.class,
         cn.iocoder.yudao.module.franchise.performance.content.HomeMetricsService.class,
+        cn.iocoder.yudao.module.franchise.performance.content.PerfOperatingService.class,
         SalesTodoProvider.class, CollectionDeclarationTodoProvider.class,
         SalePaymentProjectDatesAdapter.class, TodoServiceImpl.class, PlatformTodoController.class,
         FranchiseCommands.class, CommandLogImpl.class, ApprovalServiceImpl.class,
@@ -189,6 +190,9 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingService acceptanceAccounting;
     @Resource cn.iocoder.yudao.module.franchise.finance.FinPayrollService acceptancePayroll;
     @Resource cn.iocoder.yudao.module.franchise.performance.content.HomeMetricsService acceptanceHome;
+    @Resource cn.iocoder.yudao.module.franchise.performance.content.PerfOperatingService operatingReport;
+    @Resource cn.iocoder.yudao.module.franchise.performance.dal.FrPerfOperatingSnapshotMapper operatingSnapshots;
+    @Resource cn.iocoder.yudao.module.franchise.performance.dal.FrPerfReconciliationMapper operatingReconciliations;
     @Resource cn.iocoder.yudao.module.franchise.finance.dal.FinPayableMapper acceptancePayables;
     private PostSnapshot sales, colleague, lead, boss, engineer, secondEngineer, finance, other;
     private long tenant;
@@ -1932,6 +1936,124 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 sources.get(0).get("workId"),sources.get(0).get("publicationId"),sources.stream().map(row->row.get("leadId")).toList(),
                 customer,quotationFile,commission,contract,project,today(),started.completedCount(),started.totalSteps(),node,declaration,receipts,
                 salesBalance.stream().map(row->List.of(row.get("amountCents"),row.get("collectedCents"),row.get("balanceCents"))).toList());
+    }
+
+    @Test void a03SingleAllocatedReceiptBalancesAgreeAcrossReadSurfacesWithoutOpeningTheWriteLimit() throws Exception {
+        LocalDate businessDay=today();
+        LocalDate priorEnd=java.time.YearMonth.from(businessDay).minusMonths(1).atEndOfMonth();
+        String month=java.time.YearMonth.from(businessDay).toString(), prior=java.time.YearMonth.from(priorEnd).toString();
+        long org=finance.orgId(), customer=customer(sales);
+        var draft=as(sales,()->contracts.create(sales,new SaleContractService.ContractCommand(customer,100000,0,0,0,null,null,null,List.of(
+                new PaymentPlanRules.Input(null,"第一期",100000L,null,null,"ON_SIGN",null))),key()));
+        long file=upload(sales,"CONTRACT_ATTACHMENT");
+        long revision=jdbc.queryForObject("SELECT revision FROM fr_sale_contract WHERE id=?",Long.class,draft.getId());
+        long contract=as(sales,()->contracts.sign(sales,draft.getId(),new SaleContractService.SignCommand(priorEnd,file),revision,key())).getId();
+        long stage=as(sales,()->saleStages.selectByContract(contract)).get(0).getId();
+        long project=manualProject(customer,engineer);
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=? WHERE company_id=? AND id=?",contract,org,project);
+        long first=((Number)as(finance,()->contracts.collect(finance,stage,
+                new SaleContractService.CollectCommand(50000,"bank",key(),priorEnd),key())).get("receiptId")).longValue();
+        long later=((Number)as(finance,()->contracts.collect(finance,stage,
+                new SaleContractService.CollectCommand(30000,"bank",key(),businessDay),key())).get("receiptId")).longValue();
+        // Isolated historic/legacy imports: the original has an unallocated ¥200 remainder;
+        // import a future-dated row even though normal collection forbids future business dates.
+        jdbc.update("UPDATE fr_fin_receipt SET amount_cents=70000 WHERE company_id=? AND id=?",org,first);
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE company_id=? AND id=?",businessDay.plusDays(1),org,later);
+        long refunded=as(finance,()->financeRefunds.register(finance,key(),
+                new FinRefundService.RegisterCommand(first,10000L,"退款原单",priorEnd,key(),null,null)));
+        jdbc.update("""
+            INSERT INTO fr_fin_refund(id,receipt_id,company_id,amount_cents,status,reason,operator_user_id,refund_direction,date)
+            VALUES (?,?,?,9000,'已核实','导入的未来日期退款',?,'client',?)
+            """,IdWorker.getId(),first,org,finance.userId(),businessDay.plusDays(1));
+
+        long pendingProject=IdWorker.getId();
+        jdbc.update("""
+            INSERT INTO fr_eng_project(id,company_id,customer_id,source_type,manager_user_id,name,author_user_id,create_time)
+            VALUES (?,?,?,'MANUAL',?,'存量工程待核',?,?::date::timestamp AT TIME ZONE 'Asia/Shanghai')
+            """,pendingProject,org,customer(sales),engineer.userId(),engineer.userId(),priorEnd);
+        for (String term:List.of("START","TOPPING")) {
+            jdbc.update("""
+                INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents,create_time)
+                VALUES (?,?,?,?,10000,?::date::timestamp AT TIME ZONE 'Asia/Shanghai')
+                """,IdWorker.getId(),org,pendingProject,term,priorEnd);
+            jdbc.update("""
+                INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,transaction_no,occurred_at,file_asset_id,receipt_id,purpose,registrar_user_id)
+                VALUES (?,?,?,?,2000,?,?,?,?,?,?)
+                """,IdWorker.getId(),org,pendingProject,term,key(),priorEnd,file,IdWorker.getId(),
+                    "START".equals(term)?"工程预收款":"工程尾款",engineer.userId());
+        }
+
+        var home=acceptanceHome.detail(boss,"owner",month,"receivable",1,true);
+        var ledger=financeBooks.ledger(org,"project:"+project);
+        var brief=operatingReport.analytics(boss,month);
+        assertThat(home).containsEntry("verifiedCentsExact","60000").doesNotContainKey("centsExact");
+        assertThat(((Number)home.get("agreementReviewCount")).longValue()).isEqualTo(2L);
+        assertThat(((Number)((Map<?,?>)ledger.get("summary")).get("receivable_cents")).longValue()).isEqualTo(60000L);
+        assertThat((Map<String,Object>)ledger.get("accounting")).containsEntry("receivableCents","60000");
+        var totals=(Map<String,Object>)brief.get("totals");
+        assertThat(totals).containsEntry("verifiedReceivableCents",60000L).containsEntry("agreementReviewCount",2L)
+                .doesNotContainKey("receivableCents");
+        assertThat(totals.get("collectionRate")).isNull();
+        assertThat(((Map<String,Object>)brief.get("verifiedReceivableAging")).values().stream()
+                .mapToLong(x->((Number)x).longValue()).sum()).isEqualTo(60000L);
+        // Supply a JDBC sync point immediately after the trend query, with a committed
+        // correction on a second PG connection. No sleeps or timing-based assumptions.
+        var interleaved = new java.util.concurrent.atomic.AtomicBoolean();
+        var monitored = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override public List<Map<String,Object>> queryForList(String sql,Object... args) {
+                if (sql.contains("GROUP BY source_type ORDER BY cents DESC") && interleaved.compareAndSet(false,true)) {
+                    var writer = new TransactionTemplate(transactions);
+                    writer.setPropagationBehaviorName("PROPAGATION_REQUIRES_NEW");
+                    writer.executeWithoutResult(tx->jdbc.update("UPDATE fr_fin_receipt SET amount_cents=35000 WHERE company_id=? AND id=?",org,first));
+                }
+                return super.queryForList(sql,args);
+            }
+        };
+        var archiveTarget = new cn.iocoder.yudao.module.franchise.performance.content.PerfOperatingService(
+                operatingReconciliations,operatingSnapshots,commands,monitored);
+        var proxy = new org.springframework.aop.framework.ProxyFactory(archiveTarget);
+        proxy.setProxyTargetClass(true);
+        proxy.addAdvice(new org.springframework.transaction.interceptor.TransactionInterceptor(
+                transactions,new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource()));
+        var archiveService = (cn.iocoder.yudao.module.franchise.performance.content.PerfOperatingService)proxy.getProxy();
+        var archived=(Map<String,Object>)((List<?>)as(boss,()->archiveService.snapshot(boss,prior,"原单核对",key())).get("snapshots")).get(0);
+        assertThat(interleaved.get()).isTrue();
+        String original=(String)archived.get("report");
+        var snapshot=cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObject(original,Map.class);
+        assertThat(((Number)((Map<?,?>)snapshot.get("totals")).get("verifiedReceivableCents")).longValue()).isEqualTo(60000L);
+        assertThat(archived.get("asOf")).isEqualTo(priorEnd);
+        assertThat(((Number)((Map<?,?>)((List<?>)snapshot.get("incomeComposition")).get(0)).get("cents")).longValue())
+                .isEqualTo(70000L);
+        assertThat((Map<String,Object>)operatingReport.analytics(boss,prior).get("totals"))
+                .containsEntry("verifiedReceivableCents",75000L);
+        // Restore the synthetic source row for comparison with the already captured live views.
+        jdbc.update("UPDATE fr_fin_receipt SET amount_cents=70000 WHERE company_id=? AND id=?",org,first);
+        // Only command gates see the live registration balance. Formatting a read must not
+        // accidentally make another ¥210.00 legally registerable against this stage.
+        var financial=as(finance,()->contracts.financialStages(finance)).stream()
+                .filter(row->Long.toString(stage).equals(row.get("id"))).findFirst().orElseThrow();
+        assertThat(financial).containsEntry("verified_collected_cents",40000L).containsEntry("verified_balance_cents",60000L)
+                .containsEntry("verified_as_of",businessDay.toString()).containsEntry("registration_collected_cents",61000L);
+        assertThat(((Number)financial.get("collected_cents")).longValue()).isEqualTo(81000L);
+        var summary=(List<Map<String,Object>>)as(finance,()->contracts.paymentPlanDetail(finance,contract)).get("stages");
+        assertThat(summary).singleElement().satisfies(row->assertThat(row)
+                .containsEntry("verifiedCollectedCents",40000L).containsEntry("verifiedBalanceCents",60000L)
+                .containsEntry("verifiedGrossCents",50000L).containsEntry("verifiedRefundedCents",10000L)
+                .containsEntry("verifiedAsOf",businessDay.toString()).containsEntry("balanceCents",39000L));
+        var otherFinance=fixture.post(other.orgId(),"finance",null);
+        assertThat(as(otherFinance,()->contracts.financialStages(otherFinance))).noneMatch(row->Long.toString(stage).equals(row.get("id")));
+        assertThatThrownBy(()->as(finance,()->contracts.collect(finance,stage,
+                new SaleContractService.CollectCommand(39001,"bank",key(),businessDay),key())))
+                .isInstanceOfSatisfying(ServiceException.class,err->assertThat(err.getCode()).isEqualTo(
+                        cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.STAGE_AMOUNT_EXCEED.getCode()));
+        assertThat(as(finance,()->contracts.stageCollected(finance,stage))).isEqualTo(61000L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fr_fin_refund WHERE id=?",Long.class,refunded)).isOne();
+        assertThat(((Map<?,?>)((List<?>)operatingReport.snapshotView(boss,prior).get("snapshots")).get(0)).get("report")).isEqualTo(original);
+        String artifact=System.getProperty("ledger.fixture.a03Path");
+        if (artifact!=null) java.nio.file.Files.writeString(java.nio.file.Path.of(artifact),
+                cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(Map.of(
+                    "analytics",brief,"snapshot",snapshot,"financial",financial,"summary",summary,"projectLedger",ledger,
+                    "contractId",Long.toString(contract),"companyId",Long.toString(org),"customerId",Long.toString(customer))));
     }
 
     private long declareAndConfirm(long project,SalePaymentStageDO stage,String yuan) throws Exception {

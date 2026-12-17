@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.performance.content;
 
+import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
 import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -233,7 +235,9 @@ public class PerfOperatingService {
 
     // ===================== 经营快照（只允许过去月） =====================
 
-    @Transactional(rollbackFor = Exception.class)
+    // The self-call to analytics does not cross the transaction proxy. Keep the
+    // eligibility check, report queries, and write on one repeatable snapshot.
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String, Object> snapshot(PostSnapshot post, String period, String note, String idempotencyKey) {
         requirePeriod(period);
         if (!period.equals(previousPeriod(currentPeriod()) ) && period.compareTo(currentPeriod()) >= 0) {
@@ -286,14 +290,22 @@ public class PerfOperatingService {
     // ===================== 实时 analytics =====================
 
     /** 近6月趋势/收支构成/应收应付合计/回款率/资金覆盖；sourceSignature 内嵌（快照幂等依据） */
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String, Object> analytics(PostSnapshot post, String period) {
+        requirePeriod(period);
         long org = post.orgId();
         Map<String, Object> report = new LinkedHashMap<>();
-        List<Map<String, Object>> trend = monthlyTrend(org, period);
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        LocalDate monthEnd = LocalDate.parse(nextMonth(period)).minusDays(1);
+        boolean live = java.time.YearMonth.from(today).toString().equals(period);
+        LocalDate cutoff = live ? today : monthEnd;
+        String asOfDate = cutoff.toString();
+        // Keep historical signatures byte-stable for unchanged facts; only live views need an explicit asOf.
+        if (live) report.put("asOf", asOfDate);
+        List<Map<String, Object>> trend = monthlyTrend(org, period, cutoff);
         report.put("trend", trend);
         // 收/支构成（按来源类型）
         // M10-T04：构成/截面补 period 月末截止（11 月收付不污染 10 月快照）
-        String asOfDate = java.time.LocalDate.parse(nextMonth(period)).minusDays(1).toString();
         report.put("incomeComposition", jdbc.queryForList(
                 "SELECT source_type AS kind, COALESCE(SUM(amount_cents),0) AS cents FROM fr_fin_receipt r WHERE " + EXTERNAL_RECEIPT + " AND "
                         + "company_id=? AND NOT r.deleted AND status='已登记' AND received_date <= ?::date "
@@ -311,15 +323,27 @@ public class PerfOperatingService {
                 org, asOfDate, org, asOfDate, org, asOfDate));
         // 应收按期次汇总：统一销售合同优先，未迁移项目使用工程约定。
         var receiptBalances=receiptBalances(org,asOfDate);var paymentBalances=paymentBalances(org,asOfDate);
-        long totalTerms=receiptBalances.stream().mapToLong(r->((Number)r.get("amount_cents")).longValue()).sum();
-        long collected=receiptBalances.stream().mapToLong(r->((Number)r.get("collected_cents")).longValue()).sum();
-        long receivable=receiptBalances.stream().mapToLong(r->Math.max(0,((Number)r.get("amount_cents")).longValue()-((Number)r.get("collected_cents")).longValue())).sum();
+        var verified = receiptBalances.stream().filter(row -> row.get("collected_cents") != null).toList();
+        long pending = receiptBalances.size() - verified.size();
+        long totalTerms = verified.stream().mapToLong(row -> cents(row, "amount_cents")).sum();
+        long collected = verified.stream().mapToLong(row -> cents(row, "collected_cents")).sum();
+        long receivable = verified.stream().mapToLong(PerfOperatingService::remaining).sum();
         long payableOutstanding=paymentBalances.stream().mapToLong(r->r.get("due")==null?0:Math.max(0,((Number)r.get("due")).longValue())).sum();
         Map<String, Object> totals = new LinkedHashMap<>();
-        totals.put("receivableCents", receivable);
-        totals.put("collectedCents", collected);
+        if (pending == 0) {
+            totals.put("receivableCents", receivable);
+            totals.put("collectedCents", collected);
+        } else {
+            // Never put a subtotal in the legacy whole-company fields, including for old clients.
+            totals.put("agreementReviewCount", pending);
+            totals.put("hasVerifiedTerms", !verified.isEmpty());
+            if (!verified.isEmpty()) {
+                totals.put("verifiedReceivableCents", receivable);
+                totals.put("verifiedCollectedCents", collected);
+            }
+        }
         totals.put("payableOutstandingCents", Math.max(0, payableOutstanding));
-        totals.put("collectionRate", totalTerms == 0 ? null : (double) collected / totalTerms);
+        totals.put("collectionRate", pending > 0 || totalTerms == 0 ? null : (double) collected / totalTerms);
         // 资金覆盖=近6月净流入合计/未付应付
         long net6 = trend.stream().mapToLong(r -> ((Number) r.get("netCents")).longValue()).sum();
         totals.put("net6MonthsCents", net6);
@@ -332,7 +356,6 @@ public class PerfOperatingService {
         report.put("totals", totals);
         // P1-14：应收/应付账龄六桶（未到期/逾期1-30/31-60/61-90/90+/未约定——约定日期=收款 occurred_at 应期）
         // M10-T04/R1 P1-7：账龄基准截止 as_of（period 月末）——晚一个月重算不改变历史快照桶位
-        LocalDate today = java.time.LocalDate.parse(nextMonth(period)).minusDays(1);
         java.util.function.Supplier<Map<String, Long>> emptyBuckets = () -> {
             Map<String, Long> m0 = new LinkedHashMap<>();
             for (String b : java.util.List.of("notDue", "d1_30", "d31_60", "d61_90", "d90Plus", "undated")) {
@@ -341,10 +364,15 @@ public class PerfOperatingService {
             return m0;
         };
         Map<String, Long> receivableAging = emptyBuckets.get();
-        for(var row:receiptBalances){long due=Math.max(0,((Number)row.get("amount_cents")).longValue()-((Number)row.get("collected_cents")).longValue());if(due>0)bucketize(receivableAging,due,row.get("due_date")==null?null:((java.sql.Date)row.get("due_date")).toLocalDate(),today);}
+        for (var row : verified) {
+            long due = remaining(row);
+            if (due > 0) bucketize(receivableAging, due, row.get("due_date") == null ? null
+                    : ((java.sql.Date) row.get("due_date")).toLocalDate(), cutoff);
+        }
         Map<String,Long> payableAging=emptyBuckets.get();
-        for(var row:paymentBalances){if(row.get("due")==null)continue;long due=((Number)row.get("due")).longValue();if(due>0)bucketize(payableAging,due,row.get("due_date")==null?null:((java.sql.Date)row.get("due_date")).toLocalDate(),today);}
-        report.put("receivableAging", receivableAging);
+        for(var row:paymentBalances){if(row.get("due")==null)continue;long due=((Number)row.get("due")).longValue();if(due>0)bucketize(payableAging,due,row.get("due_date")==null?null:((java.sql.Date)row.get("due_date")).toLocalDate(),cutoff);}
+        if (pending == 0) report.put("receivableAging", receivableAging);
+        else if (!verified.isEmpty()) report.put("verifiedReceivableAging", receivableAging);
         report.put("payableAging", payableAging);
         // M10-T04/R1 P1-8：签名=完整 report JSON 的 SHA 摘要——覆盖全部报表依赖（构成/账龄/截面），
         // 历史修订改变任一维度都会生成新版本（旧按月分桶签名漏构成/账龄变更）
@@ -353,12 +381,17 @@ public class PerfOperatingService {
         return report;
     }
 
+    private static long remaining(Map<String, Object> row) {
+        return Math.max(0, cents(row, "amount_cents") - cents(row, "collected_cents"));
+    }
+
     // A recorded signing date and dated cash corrections can affect past months. Contract
     // changes take effect on their recorded business day and voids on the command day.
     // Once a project moves to sales terms, voiding those terms does not revive legacy debt.
     private List<Map<String,Object>> receiptBalances(long org, String asOf) {
         return jdbc.queryForList("""
             WITH cutoff AS (SELECT ?::bigint AS org, ?::date AS day),
+            cfg AS (SELECT org, day AS today FROM cutoff),
             signed_history AS (
                 SELECT c.id,c.company_id,c.customer_id,
                     (v.occurred_at AT TIME ZONE 'Asia/Shanghai')::date AS void_date
@@ -393,18 +426,7 @@ public class PerfOperatingService {
                 -- Voiding only soft-deletes pending stages. Prior months use the stage before that deletion.
                 WHERE NOT COALESCE(h.deleted, CASE WHEN c.void_date IS NOT NULL THEN false ELSE s.deleted END)
             ),
-            -- The two term branches already constrain the receipt key. Let the planner
-            -- use that key instead of rescanning a company-wide materialized CTE per term.
-            receipts AS NOT MATERIALIZED (
-                SELECT r.id,r.company_id,r.amount_cents-COALESCE((
-                    SELECT sum(f.amount_cents) FROM fr_fin_refund f
-                    WHERE f.company_id=r.company_id AND f.receipt_id=r.id AND f.status='已核实'
-                      AND f.replaced_by_id IS NULL AND f.date<=d.day
-                ),0) AS collected_cents
-                FROM cutoff d JOIN fr_fin_receipt r ON r.company_id=d.org
-                    AND r.status='已登记' AND r.received_date<=d.day
-            ),
-            legacy_projects AS (
+            agreement_projects AS (
                 SELECT p.id,p.company_id
                 FROM cutoff d JOIN fr_eng_project p ON p.company_id=d.org
                 WHERE NOT EXISTS (
@@ -422,24 +444,16 @@ public class PerfOperatingService {
                       WHERE x.project_id=p.id AND x.company_id=p.company_id
                         AND x.occurred_at<=d.day
                   )
+            ),
+            """ + ContractCashSql.AT_CUTOFF + """
+            , stage_cash AS (
+            """ + ContractCashSql.STAGE_NET_AT_CUTOFF + """
             )
-            SELECT s.amount_cents,s.due_date,COALESCE((
-                SELECT sum(r.collected_cents) FROM fr_sale_stage_receipt a
-                JOIN receipts r ON r.id=a.receipt_id AND r.company_id=a.company_id
-                WHERE a.stage_id=s.id AND a.company_id=s.company_id
-            ),0) AS collected_cents
-            FROM sale_terms s
+            SELECT s.amount_cents,s.due_date,COALESCE(n.collected,0) AS collected_cents
+            FROM sale_terms s LEFT JOIN stage_cash n
+              ON n.company_id=s.company_id AND n.contract_id=s.contract_id AND n.stage_id=s.id
             UNION ALL
-            SELECT t.amount_cents,NULL::date AS due_date,COALESCE((
-                SELECT sum(CASE WHEN x.receipt_id IS NULL THEN x.amount_cents ELSE r.collected_cents END)
-                FROM fr_eng_collection x
-                LEFT JOIN receipts r ON r.id=x.receipt_id AND r.company_id=x.company_id
-                WHERE x.company_id=t.company_id AND x.project_id=t.project_id AND x.stage=t.stage
-                  AND x.occurred_at<=d.day
-            ),0) AS collected_cents
-            FROM cutoff d JOIN legacy_projects p ON p.company_id=d.org
-            JOIN fr_eng_collection_term t ON t.project_id=p.id AND t.company_id=p.company_id
-            WHERE (t.create_time AT TIME ZONE 'Asia/Shanghai')::date<=d.day
+            SELECT expected_cents,NULL::date,confirmed_cents FROM engineering_agreed_remaining
             """, org, asOf);
     }
     private List<Map<String,Object>> paymentBalances(long org,String asOf){return jdbc.queryForList("""
@@ -492,7 +506,7 @@ public class PerfOperatingService {
      * joining so that receipts, payments and refunds never multiply each other.
      * All three business dates are DATE; use timestamps without a session zone.
      */
-    private List<Map<String, Object>> monthlyTrend(long org, String period) {
+    private List<Map<String, Object>> monthlyTrend(long org, String period, LocalDate cutoff) {
         return jdbc.query("""
             WITH bounds AS NOT MATERIALIZED (
                 SELECT ?::bigint AS org, ?::date AS start_day, ?::date AS end_day
@@ -520,7 +534,7 @@ public class PerfOperatingService {
             SELECT to_char(month_start,'YYYY-MM') AS period, coalesce(income,0) AS income,
                    coalesce(paid,0) AS paid, coalesce(client,0) AS client, coalesce(expense,0) AS expense
             FROM bounds b CROSS JOIN generate_series(b.start_day::timestamp,
-                     b.end_day::timestamp - interval '1 month', interval '1 month') AS months(month_start)
+                     date_trunc('month', (b.end_day-1)::timestamp), interval '1 month') AS months(month_start)
             LEFT JOIN receipts USING (month_start)
             LEFT JOIN payments USING (month_start)
             LEFT JOIN refunds USING (month_start)
@@ -535,11 +549,11 @@ public class PerfOperatingService {
             row.put("paidCents", paid);
             row.put("netCents", income - paid);
             return row;
-        }, org, shift(period, -5) + "-01", nextMonth(period));
+        }, org, shift(period, -5) + "-01", cutoff.plusDays(1).toString());
     }
 
     private static String currentPeriod() {
-        LocalDate now = LocalDate.now();
+        LocalDate now = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         return String.format("%04d-%02d", now.getYear(), now.getMonthValue());
     }
 

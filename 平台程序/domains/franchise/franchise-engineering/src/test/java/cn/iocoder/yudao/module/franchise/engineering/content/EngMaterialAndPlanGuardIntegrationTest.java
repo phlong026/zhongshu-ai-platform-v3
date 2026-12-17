@@ -728,6 +728,11 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 FinWorkbenchService.PayableChange.ADJUST,LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,0L,review);
         financeWorkbench.adjustPayable(finance,payableId,key,confirmed);
         financeWorkbench.adjustPayable(finance,payableId,key,confirmed);
+        assertThat(summaryLine(ledgerFinance)).containsEntry("materialReviewPending",false);
+        @SuppressWarnings("unchecked") var afterReview=(Map<String,Object>)financeWorkbench
+                .ledger(store.orgId(),"project:"+projectId).get("summary");
+        assertThat(afterReview).containsEntry("posted_outstanding_cents","6000").containsEntry("material_review_count",0L)
+                .containsEntry("material_review_cents","0").containsEntry("actionable_outstanding_cents","6000");
         assertThat(financeWorkbench.payableTerms(finance,payableId)).containsEntry("totalCents",6000L)
                 .containsEntry("version",1L).containsEntry("materialReviewId",null);
         assertThat(((Number)((Map<?,?>)financeWorkbench.ledger(store.orgId(),"project:"+projectId)
@@ -3218,6 +3223,15 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
                 .containsEntry("materialsTotalCents", 10000L).containsEntry("materialsPaidCents", 4000L)
                 .containsEntry("materialsRemainingCents", 6000L).containsEntry("expensesTotalCents", 0L);
+        assertThat(summaryLine(ledgerFinance)).containsEntry("materialReviewPending",true)
+                .containsEntry("totalCents",10000L).containsEntry("paidCents",4000L).containsEntry("remainingCents",6000L);
+        assertThat(summaryLine(engineer)).containsEntry("materialReviewPending",true)
+                .doesNotContainKeys("totalCents","paidCents","remainingCents");
+        @SuppressWarnings("unchecked") var ledgerSummary=(Map<String,Object>)financeWorkbench
+                .ledger(store.orgId(),"project:"+projectId).get("summary");
+        assertThat(ledgerSummary).containsEntry("posted_outstanding_cents","6000")
+                .containsEntry("material_review_count",1L).containsEntry("material_review_cents","6000")
+                .containsEntry("actionable_outstanding_cents","0");
         asVoid(finance, () -> refundService.registerExpense(finance, idem(), new cn.iocoder.yudao.module.franchise.finance.FinRefundService.ExpenseRefundCommand(
                 paymentId, 4000, "原采购取消后实际退回", LocalDate.now(BusinessDateGuard.BUSINESS_ZONE), null, null, null)));
         financeWorkbench.adjustPayable(finance, payableId, idem(),

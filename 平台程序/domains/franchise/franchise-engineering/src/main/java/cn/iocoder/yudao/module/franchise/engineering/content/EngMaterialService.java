@@ -1129,16 +1129,22 @@ public class EngMaterialService {
         Map<Long, Long> paidByPayable = finance ? ledger.paidCentsByPayableIds(post, payableIds) : Map.of();
         Map<Long, Boolean> lockedByPayable = ledger.activePaymentsByPayableIds(post, payableIds);
         Map<Long, Long> totalsByPayable = new LinkedHashMap<>();
-        if (finance && !payableIds.isEmpty()) {
-            new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbcTemplate).query(
-                    "SELECT id, total_cents FROM fr_fin_payable WHERE company_id=:companyId AND id IN (:ids)",
-                    Map.of("companyId", post.orgId(), "ids", payableIds), rs -> {
-                        totalsByPayable.put(rs.getLong("id"), rs.getLong("total_cents"));
-                    });
-        }
         boolean full = finance
                 || post.userId() == project.getManagerUserId()
                 || (project.getAssignedEngineerUserId() != null && post.userId() == project.getAssignedEngineerUserId());
+        // 与财务使用同一次取消事件；工程负责人仅见待核标志，不下发金额、应付编号或操作令牌。
+        Map<Long, Boolean> cancelledReviews = new LinkedHashMap<>();
+        if (full && !payableIds.isEmpty()) {
+            new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbcTemplate).query(
+                    "SELECT q.id,CASE WHEN :finance THEN q.total_cents END AS total_cents,"
+                            + cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql.MATERIAL_REVIEW_ID
+                            + " IS NOT NULL AS pending FROM fr_fin_payable q WHERE q.company_id=:companyId"
+                            + " AND q.project_id=:projectId AND q.id IN (:ids) AND NOT q.deleted AND q.status<>'已作废'",
+                    Map.of("companyId",post.orgId(),"projectId",projectId,"finance",finance,"ids",payableIds), rs -> {
+                        if (finance) totalsByPayable.put(rs.getLong("id"),rs.getLong("total_cents"));
+                        cancelledReviews.put(rs.getLong("id"),rs.getBoolean("pending"));
+                    });
+        }
         Map<Long, JsonNode> planDetails = full && !rows.isEmpty()
                 ? planDetails(post, projectId, materialPlanId) : Map.of();
 
@@ -1185,6 +1191,8 @@ public class EngMaterialService {
             line.put("quantity", m.getQuantity());
             line.put("requiredDate", m.getRequiredDate());
             line.put("cancelled", cancelled);
+            if (cancelled && s!=null && cancelledReviews.containsKey(s.getPayableId()))
+                line.put("materialReviewPending",cancelledReviews.get(s.getPayableId()));
             line.put("termsLocked",s!=null && s.getPayableId()!=null && !Boolean.FALSE.equals(lockedByPayable.get(s.getPayableId())));
             line.put("termsReviewPending",s!=null && s.getPayableId()!=null
                     && FrEngSupplyDO.STATUS_PENDING_TERMS.equals(s.getStatus()));

@@ -17,13 +17,18 @@ public interface UnifiedStageAccountPort {
     String PROJECT_CONTRACT = "COALESCE(p.sale_contract_id,(" + SIGNED_CONTRACT
             + "AND k.company_id=p.company_id AND k.customer_id=p.customer_id" + LATEST_CONTRACT + "))";
 
-    String STAGE_NET = """
+    String STAGE_NET_SOURCE = """
         SELECT x.stage_id, x.company_id, SUM(x.amount_cents - COALESCE((
             SELECT SUM(g.amount_cents) FROM fr_fin_refund g
             WHERE g.receipt_id=x.receipt_id AND g.company_id=x.company_id AND g.status='已核实' AND g.replaced_by_id IS NULL AND NOT g.deleted
         ),0))::bigint AS collected
-        FROM fr_sale_stage_receipt x GROUP BY x.company_id,x.stage_id
+        FROM fr_sale_stage_receipt x
         """;
+    String STAGE_NET_GROUP = " GROUP BY x.company_id,x.stage_id";
+    // Keep this a compile-time constant: mapper annotations also embed it.
+    String STAGE_NET = STAGE_NET_SOURCE + STAGE_NET_GROUP;
+    /** The same registration guard formula, for readers with a one-row cfg(org). */
+    String STAGE_NET_IN_SCOPE = STAGE_NET_SOURCE + " WHERE x.company_id=(SELECT org FROM cfg)" + STAGE_NET_GROUP;
 
     /** 客户当前活跃（SIGNED）统一合同编号；无则 null（工程收款将拒绝——I05 规则从严） */
     Long activeContractId(PostSnapshot post, long customerId);

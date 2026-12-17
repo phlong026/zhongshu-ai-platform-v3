@@ -76,15 +76,16 @@ public class CollectionDeclarationTodoProvider implements TodoProvider {
   if(!FINANCE.contains(post.roleCode())||!directory.roleHasPermission(post.roleCode(),"franchise:fin:query")
       ||!directory.roleHasPermission(post.roleCode(),"franchise:fin:register"))return List.of();
   return jdbc.query("""
-    SELECT d.id,d.amount_cents,d.create_time,customer.name,
+    SELECT d.id,d.amount_cents,d.create_time,customer.name,c.status='VOIDED' AS contract_voided,
            COALESCE(NULLIF(BTRIM(s.label),''),'合同第'||s.sequence||'期','合同款') AS stage_name
     FROM fr_sale_collection_declaration d
     JOIN fr_sale_payment_stage s ON s.id=d.stage_id AND s.company_id=d.company_id
+    LEFT JOIN fr_sale_contract c ON c.company_id=s.company_id AND c.id=s.contract_id
     LEFT JOIN fr_customer customer ON customer.id=s.customer_id AND customer.company_id=s.company_id
     WHERE d.company_id=? AND d.status='PENDING' ORDER BY d.create_time,d.id
     """,
     (rs,n)->new TodoItem(domain(),domain()+":"+rs.getLong("id"),
-      "核实到账 · "+(rs.getString("name")==null?"原申报 "+rs.getLong("id"):rs.getString("name"))+" · "+rs.getString("stage_name"),
+      (rs.getBoolean("contract_voided")?"原合同已作废，待核对 · ":"核实到账 · ")+(rs.getString("name")==null?"原申报 "+rs.getLong("id"):rs.getString("name"))+" · "+rs.getString("stage_name"),
       "待核实",rs.getLong("amount_cents"),true,null,
       "/pages/admin/finance-desk/index?view=flows&tab=ledger&messageType=sale_collection_declaration&messageObject="+rs.getLong("id"),
       rs.getObject("create_time",OffsetDateTime.class)),post.orgId());

@@ -329,3 +329,20 @@ test('loadDashboardBlocks applies synchronously before a next-microtask request 
   assert.deepEqual(applied, [{ generation: 1, month: '2026-10' }])
   assert.equal(generation, 2)
 })
+
+test('待核的期次不能挤入全部待收、账龄或回款率', () => {
+  const partial = { totals: { agreementReviewCount: 2, hasVerifiedTerms: true,
+    verifiedReceivableCents: 60000, receivableCents: 69000, collectionRate: .524 },
+    verifiedReceivableAging: { undated: 60000 } }
+  const display = model.receivableSummary(partial)
+  assert.equal(display.cents, 60000)
+  assert.equal(display.aging.undated, 60000)
+  assert.equal(display.rate, null)
+  assert.match(display.note, /待核 2 期/)
+  const only = model.receivableSummary({ totals: { ...partial.totals, hasVerifiedTerms: false } })
+  assert.equal(only.cents, null)
+  assert.equal(only.aging, null)
+  const zero = model.receivableSummary({ totals: { receivableCents: 0, collectionRate: 1 } })
+  assert.equal(zero.cents, 0)
+  assert.equal(zero.rate, 1)
+})

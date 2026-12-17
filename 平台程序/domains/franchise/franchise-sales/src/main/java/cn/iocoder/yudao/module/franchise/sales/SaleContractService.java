@@ -4,6 +4,8 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.sales.dal.*;
 import cn.iocoder.yudao.module.franchise.api.BusinessReceiptPort;
+import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
+import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
 import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
 import cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort;
 import cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort.ServiceAccountInactiveException;
@@ -35,6 +37,8 @@ import static cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageDO.STA
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.CONTRACT_DUPLICATE;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.REFERENCE_INVALID;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.CONTRACT_NOT_SIGNED;
+import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.CONTRACT_PENDING_DECLARATION;
+import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.DECLARATION_VOIDED_CONTRACT;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.STAGE_ALREADY_PAID;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.STAGE_AMOUNT_EXCEED;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.STAGE_AMOUNT_INVALID;
@@ -472,6 +476,17 @@ public class SaleContractService {
         if (revision == null || !java.util.Objects.equals(revision, contract.getRevision())) { // Long 引用比较越界即恒真（评审基线强制清单 #12）
             throw exception(cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.STATE_VERSION_CONFLICT);
         }
+        // All sales and engineering declarations take this contract lock before insertion. Read pending
+        // facts without locking their rows: finance may hold one and be waiting on this same contract.
+        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM fr_sale_collection_declaration d
+                    JOIN fr_sale_payment_stage s ON s.company_id=d.company_id AND s.id=d.stage_id
+                    WHERE d.company_id=? AND s.contract_id=? AND d.status='PENDING'
+                )
+                """,Boolean.class,post.orgId(),contractId))) {
+            throw exception(CONTRACT_PENDING_DECLARATION);
+        }
         contract.setStatus(STATUS_VOIDED);
         RevisionsUpdate(contract);
         // PENDING stage 软删；PAID 不动（资金事实不回滚，退款走 B1 退款链）
@@ -665,6 +680,50 @@ public class SaleContractService {
         return declareCollection(post,stageId,cmd,key,null,replacement,contractId);
     }
 
+    // Read and write take the same transaction lock. A retry must not miss an uncommitted declaration.
+    private String lockDeclarationKey(PostSnapshot post,String key) {
+        String token="sale-declare:"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(FranchiseCommandKeys.normalize(key));
+        jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(?,0))) s",
+                Integer.class,post.orgId()+":"+token);
+        return token;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String,String> declarationRegistrationResult(PostSnapshot post,long stageId,String key) {
+        if (!"store".equals(post.orgType()) || !java.util.Set.of("sales","sales-lead","boss").contains(post.roleCode())) {
+            throw exception(REFERENCE_INVALID);
+        }
+        String token=lockDeclarationKey(post,key);
+        var matches=jdbcTemplate.query("""
+            SELECT d.id, d.status FROM pf_command_event e
+            JOIN fr_sale_collection_declaration d ON d.id=e.aggregate_id AND d.company_id=e.org_id
+                AND d.applicant_user_id=e.actor_user_id AND d.stage_id=?
+            WHERE e.domain='franchise' AND e.org_id=? AND e.actor_user_id=?
+              AND ((e.aggregate_type='sale-collection-declaration' AND e.command='sale-collection-declare')
+                OR (e.aggregate_type='sale-collection-replay-key' AND e.command='sale-collection-key-bind'))
+              AND e.actor_post_id=? AND e.idempotency_key=?
+            """,(rs,n)->Map.of("declarationId",rs.getString("id"),"state",rs.getString("status")),
+                stageId,post.orgId(),post.userId(),post.postId(),"franchise:"+post.userId()+":"+token);
+        return matches.isEmpty()?Map.of("state","NOT_REGISTERED"):matches.get(0);
+    }
+
+    // A legacy app can retry an evidenced declaration with a fresh key. Bind that key to the
+    // original without producing a second declaration event, notification or financial transaction.
+    // Callers already hold the contract and evidence locks: alias revisions serialize per original.
+    private void bindSalesDeclarationKey(PostSnapshot post,long original,Map<String,Object> input,String token) {
+        var next=jdbcTemplate.queryForList("""
+            SELECT COALESCE((SELECT MAX(k.revision) FROM pf_command_event k WHERE k.domain=e.domain
+                AND k.aggregate_type='sale-collection-replay-key' AND k.aggregate_id=e.aggregate_id),0)+1
+            FROM pf_command_event e
+            WHERE e.domain='franchise' AND e.aggregate_type='sale-collection-declaration'
+              AND e.aggregate_id=? AND e.command='sale-collection-declare' AND e.revision=1
+              AND e.org_id=? AND e.actor_user_id=? AND e.actor_post_id=?
+              AND e.actor_role_code IN ('sales','sales-lead','boss')
+            """,Long.class,original,post.orgId(),post.userId(),post.postId());
+        if(next.size()!=1)throw exception(REFERENCE_INVALID);
+        commands.record(post,"sale-collection-replay-key",original,next.get(0),"sale-collection-key-bind",input,token);
+    }
+
     private Map<String,Object> declareCollection(PostSnapshot post,long stageId,CollectCommand cmd,String key,
             Long replacementDeclarationId,
             cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.EngineeringReplacement replacement,Long expectedContract) {
@@ -678,14 +737,18 @@ public class SaleContractService {
                     || (engineer && cmd.voucherFileId() == null)) {
                 throw PaymentPlanRules.invalid("银行转账须填写流水号，工程收款须选择到账凭据");
             }
-            String token="sale-declare:"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(FranchiseCommandKeys.normalize(key));
-            jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(?,0))) s",Integer.class,post.orgId()+":"+token);
+            String token=lockDeclarationKey(post,key);
             var input=new java.util.LinkedHashMap<String,Object>();input.put("stageId",stageId);input.put("command",cmd);
             // Keep the original request fingerprint for released clients and bind a new retry to its exact original.
             if(replacementDeclarationId!=null)input.put("replacementDeclarationId",replacementDeclarationId);
             if (replacement!=null) input.put("engineeringReplacement",replacement);
             var prior=commands.replayed(post,token,input);
-            if(prior.isPresent())return Map.of("receiptId",0,"declarationId",prior.get().getAggregateId(),"stageStatus","PENDING_CONFIRMATION","replayed",true);
+            if(prior.isPresent()) {
+                var event=prior.get();
+                if(!engineer && (!java.util.Objects.equals(event.getActorPostId(),post.postId())
+                        || !java.util.Objects.equals(event.getActorUserId(),post.userId())))throw exception(REFERENCE_INVALID);
+                return Map.of("receiptId",0,"declarationId",event.getAggregateId(),"stageStatus","PENDING_CONFIRMATION","replayed",true);
+            }
             var row=stages.selectById(stageId);
             if(row==null || row.getCompanyId()!=post.orgId() || Boolean.TRUE.equals(row.getDeleted()))throw exception(STAGE_ALREADY_PAID);
             var contract=requireSIGNED(lockContract(post,row.getContractId()));
@@ -716,7 +779,7 @@ public class SaleContractService {
                             "engineering-payment:txn:"+post.orgId()+":"+transactionNo);
                 }
                 var pending=jdbcTemplate.queryForList("""
-                        SELECT id,status,amount_cents,method,transaction_no,received_date,voucher_file_id,applicant_user_id,stage_id
+                        SELECT id,status,amount_cents,method,transaction_no,received_date,voucher_file_id,applicant_user_id,stage_id,account_name
                         FROM fr_sale_collection_declaration
                         WHERE company_id=? AND status IN ('PENDING','CONFIRMED')
                           AND ((?::text IS NOT NULL AND transaction_no=?) OR voucher_file_id=?)
@@ -731,10 +794,13 @@ public class SaleContractService {
                             || !java.util.Objects.equals(existing.get("amount_cents"),cmd.amountCents())
                             || !java.util.Objects.equals(existing.get("method"),method)
                             || !java.util.Objects.equals(existing.get("transaction_no"),transactionNo)
+                            || (!engineer && !java.util.Objects.toString(existing.get("account_name"),"").strip()
+                                    .equals(java.util.Objects.toString(cmd.accountName(),"").strip()))
                             || !java.util.Objects.equals(existing.get("received_date"),java.sql.Date.valueOf(cmd.receivedDate()))
                             || !java.util.Objects.equals(existing.get("voucher_file_id"),cmd.voucherFileId())) {
                         throw PaymentPlanRules.invalid("该凭据或流水已有待核实的申报，请核对原单");
                     }
+                    if(!engineer)bindSalesDeclarationKey(post,((Number)existing.get("id")).longValue(),input,token);
                     return Map.of("receiptId",0,"declarationId",existing.get("id"),"stageStatus","PENDING_CONFIRMATION","replayed",true);
                 }
             }
@@ -775,15 +841,29 @@ public class SaleContractService {
             && directory.roleHasPermission(post.roleCode(),"franchise:sale:collect");
     }
 
+    /** Dated balances are for display. Registration always uses the command's locked net;
+     * retain collected_cents for existing clients whose meaning cannot change in place. */
     public java.util.List<Map<String,Object>> financialStages(PostSnapshot post) {
         return jdbcTemplate.queryForList("""
+            WITH cfg AS (SELECT ?::bigint org, (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date today),
+            verified AS (
+            """ + ContractCashSql.STAGE_NET_AT_CUTOFF + """
+            ), registration_net AS (
+            """ + UnifiedStageAccountPort.STAGE_NET_IN_SCOPE + """
+            )
             SELECT s.id::text,s.contract_id::text,c.customer_id::text,customer.name AS customer_name,
               s.stage,s.label,s.sequence,s.trigger_type,s.trigger_node_index,s.plan_version,s.amount_cents,s.due_date,s.after_delivery,
               CAST(? AS boolean) AS can_collect,
-              COALESCE((SELECT sum(r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.receipt_id=r.id AND f.company_id=r.company_id AND f.status='已核实' AND f.replaced_by_id IS NULL AND NOT f.deleted),0)) FROM fr_sale_stage_receipt x JOIN fr_fin_receipt r ON r.id=x.receipt_id AND r.company_id=x.company_id WHERE x.stage_id=s.id AND x.company_id=s.company_id AND r.status='已登记' AND NOT r.deleted),0) AS collected_cents
-            FROM fr_sale_payment_stage s JOIN fr_sale_contract c ON c.id=s.contract_id AND c.company_id=s.company_id LEFT JOIN fr_customer customer ON customer.id=c.customer_id AND customer.company_id=c.company_id
-            WHERE s.company_id=? AND c.status='SIGNED' AND NOT c.deleted AND NOT s.deleted ORDER BY c.id,s.sequence,s.id
-            """,canRegisterFinancialStage(post,systemDirectory),post.orgId());
+              COALESCE((SELECT sum(r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.receipt_id=r.id AND f.company_id=r.company_id AND f.status='已核实' AND f.replaced_by_id IS NULL AND NOT f.deleted),0)) FROM fr_sale_stage_receipt x JOIN fr_fin_receipt r ON r.id=x.receipt_id AND r.company_id=x.company_id WHERE x.stage_id=s.id AND x.company_id=s.company_id AND r.status='已登记' AND NOT r.deleted),0) AS collected_cents,
+              CASE WHEN c.signed_date<=d.today THEN d.today::text END AS verified_as_of,
+              CASE WHEN c.signed_date<=d.today THEN COALESCE(v.collected,0) END AS verified_collected_cents,
+              CASE WHEN c.signed_date<=d.today THEN GREATEST(0,s.amount_cents-COALESCE(v.collected,0)) END AS verified_balance_cents,
+              COALESCE(n.collected,0) AS registration_collected_cents
+            FROM cfg d JOIN fr_sale_payment_stage s ON s.company_id=d.org JOIN fr_sale_contract c ON c.id=s.contract_id AND c.company_id=s.company_id LEFT JOIN fr_customer customer ON customer.id=c.customer_id AND customer.company_id=c.company_id
+            LEFT JOIN verified v ON v.company_id=s.company_id AND v.contract_id=s.contract_id AND v.stage_id=s.id
+            LEFT JOIN registration_net n ON n.company_id=s.company_id AND n.stage_id=s.id
+            WHERE c.status='SIGNED' AND NOT c.deleted AND NOT s.deleted ORDER BY c.id,s.sequence,s.id
+            """,post.orgId(),canRegisterFinancialStage(post,systemDirectory));
     }
     public record ContractChange(long signAfterCents,long baseDoneCents,long capDoneCents,long tailCents,LocalDate tailDueDate,String reason){}
     /** 已发布客户端的原命令仍可重放，签后新请求不再生成计划版本。 */
@@ -900,6 +980,7 @@ public class SaleContractService {
         return jdbcTemplate.queryForList("""
             SELECT d.id::text,d.stage_id::text,d.amount_cents,d.received_date,d.transaction_no,d.status,d.return_reason,
               d.account_name,d.method,d.voucher_file_id::text,s.contract_id::text,s.stage,c.customer_id::text,customer.name AS customer_name,
+              c.status='VOIDED' AS contract_voided,
               %s AS requires_method_confirmation
             FROM fr_sale_collection_declaration d
             JOIN fr_sale_payment_stage s ON s.id=d.stage_id AND s.company_id=d.company_id
@@ -928,12 +1009,17 @@ public class SaleContractService {
             jdbcTemplate.queryForMap("SELECT pg_advisory_xact_lock(?)",
                     FranchiseCommandKeys.lockKey(new FranchiseCommandKeys.PostKeyScope("franchise",post.userId()),token));
             var rows=jdbcTemplate.queryForList("""
-                SELECT d.*, %s AS requires_method_confirmation FROM fr_sale_collection_declaration d
+                SELECT d.*, %s AS requires_method_confirmation,c.status='VOIDED' AS contract_voided
+                FROM fr_sale_collection_declaration d
+                LEFT JOIN fr_sale_payment_stage s ON s.company_id=d.company_id AND s.id=d.stage_id
+                LEFT JOIN fr_sale_contract c ON c.company_id=s.company_id AND c.id=s.contract_id
                 WHERE d.id=? AND d.company_id=? FOR UPDATE OF d
                 """.formatted(ENGINEERING_DECLARATION),id,post.orgId());
             if(rows.isEmpty())throw exception(REFERENCE_INVALID);var d=rows.get(0);
             boolean confirmed = "CONFIRMED".equals(d.get("status"));
             if(!confirmed && !"PENDING".equals(d.get("status")))throw exception(REFERENCE_INVALID);
+            // Preserve a previously confirmed receipt and its replay. Never credit an orphaned pending claim.
+            if (!confirmed && Boolean.TRUE.equals(d.get("contract_voided"))) throw exception(DECLARATION_VOIDED_CONTRACT);
             String account = confirmation != null && confirmation.accountName() != null ? confirmation.accountName().trim() : (String)d.get("account_name");
             String method = confirmation != null && confirmation.method() != null ? confirmation.method().trim() : (String)d.get("method");
             long stageId = ((Number)d.get("stage_id")).longValue();
@@ -977,7 +1063,28 @@ public class SaleContractService {
     public java.util.List<Map<String, Object>> stageSummary(PostSnapshot post, long contractId) {
         // R1 P2：合同行锁（FOR UPDATE）持有至事务结束——读取期次与分笔之间到达的 collect 会等待本锁，
         // 消除「旧状态配新累计」的撕裂读
-        lockContract(post, contractId);
+        var contract = lockContract(post, contractId);
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        boolean active = STATUS_SIGNED.equals(contract.getStatus())
+                && contract.getSignedDate() != null && !contract.getSignedDate().isAfter(today);
+        var verified = new java.util.HashMap<Long, Map<String, Object>>();
+        if (active) {
+            for (var row : jdbcTemplate.queryForList("""
+                    WITH cfg AS (
+                        SELECT id contract_id, company_id org, ?::date today
+                        FROM fr_sale_contract WHERE company_id=? AND id=? AND NOT deleted
+                    ), cash AS (
+                    """ + ContractCashSql.STAGE_NET_AT_CUTOFF + """
+                    )
+                    SELECT s.id stage_id, COALESCE(v.gross,0) gross, COALESCE(v.refunded,0) refunded,
+                           COALESCE(v.collected,0) collected
+                    FROM cfg d JOIN fr_sale_payment_stage s ON s.company_id=d.org AND s.contract_id=d.contract_id
+                    LEFT JOIN cash v ON v.company_id=s.company_id AND v.contract_id=s.contract_id AND v.stage_id=s.id
+                    WHERE NOT s.deleted
+                    """, today, post.orgId(), contractId)) {
+                verified.put(((Number)row.get("stage_id")).longValue(),row);
+            }
+        }
         java.util.List<Map<String, Object>> rows = new java.util.ArrayList<>();
         for (SalePaymentStageDO stage : stages.selectByContract(contractId)) {
             if (Boolean.TRUE.equals(stage.getDeleted())) continue;
@@ -1010,6 +1117,17 @@ public class SaleContractService {
             row.put("grossCents", gross);
             row.put("refundedCents", refunded); // M09-T03：真实退款（已核实）——毛额/退款/净额可对账
             row.put("balanceCents", Math.max(0, stage.getAmountCents() - collected));
+            // Other callers use balanceCents/collectedCents for receiving work and
+            // workflow gates. Never let a dated report value replace those live facts.
+            var dated = verified.get(stage.getId());
+            if (dated != null) {
+                long known = ((Number)dated.get("collected")).longValue();
+                row.put("verifiedAsOf",today.toString());
+                row.put("verifiedGrossCents",dated.get("gross"));
+                row.put("verifiedRefundedCents",dated.get("refunded"));
+                row.put("verifiedCollectedCents",known);
+                row.put("verifiedBalanceCents",Math.max(0,stage.getAmountCents()-known));
+            }
             row.put("status", stage.getStatus());
             rows.add(row);
         }
