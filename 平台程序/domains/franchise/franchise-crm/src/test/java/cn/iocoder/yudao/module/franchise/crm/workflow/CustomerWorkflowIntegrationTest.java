@@ -1261,15 +1261,45 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(as(boss, () -> customers.followSummary(boss)).total()).isEqualTo(4);
     }
 
+    private void actualVisit(PostSnapshot actor,long id,LocalDate day) {
+        var fields=Map.<String,Object>of("receptionist","经办业务","requirements","两层住宅","feedback","已讲解建房流程");
+        var draft=as(actor,()->workflow.save(actor,id,"INTRODUCTION",new SaveCommand(0,day,"已到店",fields,List.of()),"intro-"+id));
+        as(actor,()->workflow.complete(actor,id,"INTRODUCTION",draft.revision(),"arrived-"+id));
+    }
+
+    @Test
+    void completingOrSupplementingOlderDraftNeverMovesNewerCustomerAppointment() {
+        long id=customer();
+        var old=today().plusDays(7);var current=today().plusDays(2);
+        var fields=Map.<String,Object>of("receptionist","经办人","requirements","两层住宅","feedback","了解方案");
+        var draft=as(sales,()->workflow.save(sales,id,"INTRODUCTION",new SaveCommand(0,today(),"暂存",fields,List.of(),old),"draft"));
+        as(sales,()->customers.follow(sales,id,new CustomerService.FollowCommand("重新约定",current,"FOLLOW",today()),"rescheduled"));
+        assertThat(as(sales,()->workflow.get(sales,id)).nextFollowOn()).isEqualTo(current);
+        failure(409,()->as(sales,()->workflow.save(sales,id,"INTRODUCTION",
+                new SaveCommand(draft.revision(),today(),"旧页面",fields,List.of(),old.plusDays(5),old.toString()),"stale-form")));
+        assertThat(as(sales,()->workflow.get(sales,id)).revision()).isEqualTo(draft.revision());
+        var done=as(sales,()->workflow.complete(sales,id,"INTRODUCTION",draft.revision(),"complete-old"));
+        assertThat(done.nextFollowOn()).isEqualTo(current);
+        assertThat(visitedIds(sales)).containsExactly(id);
+        var reopened=as(sales,()->workflow.reopen(sales,id,"INTRODUCTION",new ReopenCommand(done.revision(),"补材料"),"reopen-old"));
+        var edited=as(sales,()->workflow.save(sales,id,"INTRODUCTION",new SaveCommand(reopened.revision(),today(),"补资料",fields,List.of(),old),"legacy-edit"));
+        assertThat(edited.nextFollowOn()).isEqualTo(current);
+        var moved=as(sales,()->workflow.save(sales,id,"INTRODUCTION",new SaveCommand(edited.revision(),today(),"再次改约",fields,List.of(),old.plusDays(1)),"new-appointment"));
+        assertThat(moved.nextFollowOn()).isEqualTo(old.plusDays(1));
+        var explicit=as(sales,()->workflow.save(sales,id,"INTRODUCTION",
+                new SaveCommand(moved.revision(),today(),"主动改回",fields,List.of(),old,moved.nextFollowOn().toString()),"explicit-change"));
+        assertThat(explicit.nextFollowOn()).isEqualTo(old);
+    }
+
     @Test
     void visitedListKeepsTheVisibilityScopeAndLeavesOutLostCustomers() {
         var page = new PageParam(); page.setPageNo(1); page.setPageSize(50);
         long visited = customer(), lost = customer(), abroad = as(otherSales, () -> capture(otherSales));
         for (long id : List.of(visited, lost)) {
-            as(sales, () -> workflow.save(sales, id, "INTRODUCTION", new SaveCommand(0, today(), "已到店", Map.of(), List.of()), "intro-" + id));
+            actualVisit(sales,id,today());
         }
-        as(otherSales, () -> workflow.save(otherSales, abroad, "INTRODUCTION", new SaveCommand(0, today(), "已到店", Map.of(), List.of()), "intro-abroad"));
-        as(sales, () -> workflow.status(sales, lost, new StatusCommand(1, "LOST", "PLAN", null, null), "lost"));
+        actualVisit(otherSales,abroad,today());
+        as(sales, () -> workflow.status(sales, lost, new StatusCommand(2, "LOST", "PLAN", null, null), "lost"));
         // 到过店的客户在列；已流失的不在；同店其他业务员、别的门店看不到不是自己的客户
         assertThat(as(sales, () -> customers.page(sales, page, null, null, null, CustomerMapper.FollowFilter.VISITED).getList()))
                 .extracting(CustomerDO::getId).containsExactly(visited);
@@ -1281,23 +1311,23 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
-    void visitedListRequiresTheCurrentActualDateAndKeepsDatedDraftsCompletedAndReopenedRecords() {
+    void visitedListRequiresCurrentCompletedReceptionAndNeverCountsUnconfirmedDrafts() {
         long id=customer();
         var blank=as(sales,()->workflow.save(sales,id,"INTRODUCTION",new SaveCommand(0,null,"",Map.of(),List.of()),"empty-introduction"));
         assertThat(blank.steps().get(1).status()).isEqualTo("DRAFT");
         assertThat(visitedIds(sales)).isEmpty();
         var dated=as(sales,()->workflow.save(sales,id,"INTRODUCTION",new SaveCommand(blank.revision(),today(),"已实际到店，资料待补",Map.of(),List.of()),"dated-introduction"));
         assertThat(dated.steps().get(1).status()).isEqualTo("DRAFT");
-        assertThat(visitedIds(sales)).containsExactly(id);
+        assertThat(visitedIds(sales)).isEmpty();
         var fields=Map.<String,Object>of("receptionist","经办业务","requirements","两层住宅","feedback","已讲解建房流程");
         var completeDraft=as(sales,()->workflow.save(sales,id,"INTRODUCTION",new SaveCommand(dated.revision(),today(),"",fields,List.of()),"complete-introduction-draft"));
         var completed=as(sales,()->workflow.complete(sales,id,"INTRODUCTION",completeDraft.revision(),"complete-introduction"));
         assertThat(visitedIds(sales)).containsExactly(id);
         var reopened=as(sales,()->workflow.reopen(sales,id,"INTRODUCTION",new ReopenCommand(completed.revision(),"核对实际到店日期"),"reopen-introduction"));
-        assertThat(visitedIds(sales)).containsExactly(id);
+        assertThat(visitedIds(sales)).isEmpty();
         var previousMonth=today().withDayOfMonth(1).minusDays(1);
         var corrected=as(sales,()->workflow.save(sales,id,"INTRODUCTION",new SaveCommand(reopened.revision(),previousMonth,"更正实际日期",fields,List.of()),"correct-introduction-date"));
-        assertThat(visitedIds(sales)).containsExactly(id);
+        assertThat(visitedIds(sales)).isEmpty();
         assertThat(corrected.steps().get(1).occurredOn()).isEqualTo(previousMonth);
         assertThat(corrected.events()).extracting(RecordView::occurredOn).contains(today(),previousMonth);
         as(sales,()->workflow.save(sales,id,"INTRODUCTION",new SaveCommand(corrected.revision(),null,"原日期误填，待核对",fields,List.of()),"clear-invalid-date"));
@@ -1311,7 +1341,7 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         for(long id:List.of(legacy,both))
             as(sales,()->customers.follow(sales,id,new CustomerService.FollowCommand("实际到店接待",null,"VISIT",today()),"legacy-visit-"+id));
         as(sales,()->workflow.save(sales,both,"INTRODUCTION",new SaveCommand(0,today(),"同一次接待补资料",Map.of(),List.of()),"both-visit-sources"));
-        as(sales,()->workflow.save(sales,lastMonth,"INTRODUCTION",new SaveCommand(0,today().withDayOfMonth(1).minusDays(1),"上月实际到店",Map.of(),List.of()),"previous-month-visit"));
+        actualVisit(sales,lastMonth,today().withDayOfMonth(1).minusDays(1));
         as(sales,()->customers.follow(sales,ordinary,new CustomerService.FollowCommand("电话沟通",null,"FOLLOW",today()),"ordinary-follow"));
         jdbc.update("INSERT INTO fr_customer_follow(id,company_id,customer_id,contact_kind,note,author_user_id,author_post_id) VALUES(?,?,?,'VISIT','旧记录日期待核对',?,?)",
                 com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),store.orgId(),undated,sales.userId(),sales.postId());
