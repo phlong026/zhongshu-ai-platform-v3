@@ -165,6 +165,11 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 }
 
                 @Override
+                public boolean lockGatePlan(PostSnapshot post, Long customer, long contractId, Integer expectedVersion) {
+                    // 此夹具只替代合同域；真实作废、无期次及全交付后期次另由 EngGateNetReconcileIntegrationTest 覆盖。
+                    return customer!=null && ACTIVE_CONTRACT_ID.get()==contractId;
+                }
+                @Override
                 public java.util.List<StageBalance> stageBalances(PostSnapshot post,long contractId) {
                     return FORMAL_PLAN==null?java.util.List.of():FORMAL_PLAN.stages().stream().map(s->new StageBalance(s.key(),s.amountCents(),STAGE_COLLECTED_MAP.getOrDefault(s.key(),0L),s.dueDate(),s.id(),0,s.label(),s.trigger(),s.nodeIndex(),FORMAL_PLAN.version())).toList();
                 }
@@ -1765,7 +1770,16 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var response = as(engineer, () -> controller.deliver(projectId, body, idem()));
         assertThat(response.getCode()).isEqualTo(1115000009);
         assertThat(response.getData()).containsEntry("code", response.getCode()).containsEntry("msg", response.getMsg());
-        var gaps = (List<?>) response.getData().get("blockers");
+        // The fixture has a customer with an active agreement, but the project has not selected it.
+        // Keep every original blocker and add a non-monetary request to verify this project's source.
+        var unresolved = (List<?>) response.getData().get("blockers");
+        assertThat(unresolved).hasSize(4);
+        assertThat(unresolved.get(3)).isEqualTo(Map.of("kind","payment-review","name","请核对原施工合同及付款计划"));
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=? WHERE id=?",Config.ACTIVE_CONTRACT_ID.get(),projectId);
+        var linked = as(engineer, () -> controller.deliver(projectId, body, idem()));
+        assertThat(linked.getCode()).isEqualTo(1115000009);
+        var gaps = (List<?>) linked.getData().get("blockers");
+        assertThat(gaps).isEqualTo(unresolved.subList(0,3));
         assertThat(gaps).hasSize(3);
         assertThat(((Map<?, ?>) gaps.get(0)).get("kind")).isEqualTo("start");
         assertThat(((Map<?, ?>) gaps.get(1)).get("nodeId")).isEqualTo(Long.toString(nodeId));
