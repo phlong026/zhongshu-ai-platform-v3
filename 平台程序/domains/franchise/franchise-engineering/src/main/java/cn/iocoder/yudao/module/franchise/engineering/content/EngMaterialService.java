@@ -398,7 +398,7 @@ public class EngMaterialService {
         if(supply==null || supply.getCompanyId()!=post.orgId())
             throw exception(ENGINEERING_INPUT_INVALID,"供应事项不存在");
         var seen=commands.replayed(post,original,termsPayload(supplyId,cmd));
-        if(seen.isPresent() && (!"eng-material-terms".equals(seen.get().getCommand())
+        if(seen.isPresent() && (!java.util.Set.of("eng-material-terms", "eng-material-terms-replay").contains(seen.get().getCommand())
                 || !java.util.Objects.equals(seen.get().getAggregateId(),supply.getProjectId())))
             throw exception(IDEMPOTENCY_KEY_REUSED);
         return Map.of("supplyId",Long.toString(supplyId),"recorded",seen.isPresent());
@@ -993,7 +993,22 @@ public class EngMaterialService {
             throw exception0(MATERIAL_INVALID.getCode(), "本计划所属节点已完成，到货改少前请先撤回节点完成");
         }
         long original = originalId(receipt);
-        var balance = reshipBalances(receipts).get(original);
+        var balances = reshipBalances(materialReceipts);
+        var balance = balances.get(original);
+        // 普通原单虽无补发，也不能占用其他批次的短货、换货及尚未核实的余量。
+        BigDecimal increase = q.subtract(receipt.getActualQuantity());
+        if (balance == null && increase.signum() > 0) {
+            BigDecimal remaining = material.getQuantity().subtract(EngGuard.goodQuantity(materialReceipts));
+            BigDecimal free = ordinaryArrivalLimit(remaining,materialReceipts,balances);
+            if (increase.compareTo(free) > 0) {
+                if (balances.values().stream().anyMatch(ReshipBalance::needsReview)) {
+                    throw exception(ENGINEERING_INPUT_INVALID, "其他原批应到数量不明确，请核对原到货单");
+                }
+                throw exception0(MATERIAL_INVALID.getCode(),"其他原批待补或换货已预留{}，本批最多{}，请核对原到货单",
+                        quantityWithUnit(material,remaining.subtract(free).max(BigDecimal.ZERO)),
+                        quantityWithUnit(material,receipt.getActualQuantity().add(free)));
+            }
+        }
         var change = new LinkedHashMap<String, Object>();
         change.put("from", receipt.getActualQuantity().toPlainString());
         change.put("to", q.toPlainString());

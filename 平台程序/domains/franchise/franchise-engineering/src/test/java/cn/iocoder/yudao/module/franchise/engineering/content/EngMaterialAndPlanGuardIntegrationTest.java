@@ -2184,11 +2184,50 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                         new EngMaterialService.ArrivalCorrectionCommand(BigDecimal.valueOf(8), "复核送货单"), idem())))
                         .isInstanceOf(ServiceException.class).hasMessageContaining("本批最多7吨"));
 
+        // B's one pending unit belongs to B, even when A and B are different orders.
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrivalCorrection(engineer, receipt,
+                new EngMaterialService.ArrivalCorrectionCommand(BigDecimal.valueOf(7), "占用了另单待补"), idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("其他原批").hasMessageContaining("预留1吨");
+        assertThat((BigDecimal) onlyMaterialSummaryLine().get("received")).isEqualByComparingTo("6");
         as(engineer, () -> materialsService.arrivalCorrection(engineer, receipt,
-                new EngMaterialService.ArrivalCorrectionCommand(BigDecimal.valueOf(7), "按实收更正"), idem()));
-        assertThat((BigDecimal) onlyMaterialSummaryLine().get("received")).isEqualByComparingTo("10");
+                new EngMaterialService.ArrivalCorrectionCommand(BigDecimal.valueOf(6), "按实收更正"), idem()));
+        assertThat((BigDecimal) onlyMaterialSummaryLine().get("received")).isEqualByComparingTo("9");
         assertThat(jdbc.queryForObject("SELECT expected_quantity FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RESHIP' AND actual_quantity IS NULL",
                 BigDecimal.class, other)).isEqualByComparingTo("1");
+        long missing=jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RESHIP' AND actual_quantity IS NULL",
+                Long.class,other);
+        var complete=new EngMaterialService.ArrivalCommand(missing,null,BigDecimal.ONE,"OK","back-"+other,photo,null,null,null);
+        String key=idem();
+        for(int i=0;i<2;i++)as(engineer,()->materialsService.arrival(engineer,other,complete,key));
+        assertThat((BigDecimal)onlyMaterialSummaryLine().get("received")).isEqualByComparingTo("10");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RESHIP' AND actual_quantity=1",
+                Long.class,other)).isOne();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE project_id=?",Long.class,projectId)).isZero();
+    }
+
+    @Test
+    void b06CorrectionsDoNotConsumeOrCountAnotherMaterialPlanOrProject() {
+        long first=insertArrivalForCorrection("3");
+        long photo=insertAsset("ENG_SITE_PHOTO",true,store.orgId());
+        for(long project:List.of(projectId,insertProject("独立项目采购"))) {
+            long node=IDS.incrementAndGet(),plan=IDS.incrementAndGet(),material=IDS.incrementAndGet(),supply=IDS.incrementAndGet();
+            jdbc.update("INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,status,create_time) VALUES(?,?,?,2,'独立采购','PENDING',now())",
+                    node,store.orgId(),project);
+            jdbc.update("INSERT INTO fr_eng_plan_version(id,company_id,project_id,version,nodes,source,author_user_id,create_time) VALUES(?,?,?,2,'{}','MANUAL',?,now())",
+                    plan,store.orgId(),project,engineer.userId());
+            jdbc.update("INSERT INTO fr_eng_material(id,company_id,project_id,material_plan_id,node_id,name,unit,quantity,status,create_time) VALUES(?,?,?,?,?,'螺纹钢','吨',10,'SUBMITTED',now())",
+                    material,store.orgId(),project,plan,node);
+            jdbc.update("INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,quantity,payer) VALUES(?,?,?,?,10,'STORE')",
+                    supply,store.orgId(),project,material);
+            as(engineer,()->materialsService.arrival(engineer,supply,new EngMaterialService.ArrivalCommand(
+                    null,BigDecimal.TEN,BigDecimal.ONE,"OK","independent-"+supply,photo,null,null,null),idem()));
+        }
+        as(engineer,()->materialsService.arrivalCorrection(engineer,first,
+                new EngMaterialService.ArrivalCorrectionCommand(BigDecimal.TEN,"核实本计划原单"),idem()));
+        assertThat(jdbc.queryForObject("SELECT actual_quantity FROM fr_eng_supply_receipt WHERE id=?",BigDecimal.class,first))
+                .isEqualByComparingTo("10");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_supply_receipt WHERE company_id=? AND kind='RESHIP' AND actual_quantity IS NULL AND expected_quantity=9",
+                Long.class,store.orgId())).isEqualTo(2);
     }
 
     @Test
@@ -3505,6 +3544,26 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         }
     }
 
+
+    @Test
+    void b05LookupRecognizesPaidNoOpWithoutCreatingAnyNewFinancialRecord() {
+        var original=new EngMaterialService.TermsCommand("供货商",BigDecimal.TEN,BigDecimal.ZERO,null,null,"原采购依据");
+        as(ledgerFinance,()->materialsService.terms(ledgerFinance,supplyId,original,idem()));
+        long payable=jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?",Long.class,supplyId);
+        as(ledgerFinance,()->paymentService.register(ledgerFinance,idem(),
+                new cn.iocoder.yudao.module.franchise.finance.FinPaymentService.PaymentCommand(payable,1000,EngProgress.today(),null,null)));
+        String key=idem(), version=(String)summaryLine(ledgerFinance).get("termsVersion");
+        var same=new EngMaterialService.TermsCommand("供货商",BigDecimal.TEN,BigDecimal.ZERO,null,null,"原采购依据",BigDecimal.TEN,version);
+        as(ledgerFinance,()->materialsService.terms(ledgerFinance,supplyId,same,key));
+        for(int i=0;i<2;i++)
+            assertThat(as(ledgerFinance,()->materialsService.termsReceipt(ledgerFinance,supplyId,same,key))).containsEntry("recorded",true);
+        assertThatThrownBy(()->as(ledgerFinance,()->materialsService.termsReceipt(ledgerFinance,supplyId,original,key)))
+                .isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_command_event WHERE aggregate_id=? AND command='eng-material-terms-replay'",Long.class,projectId)).isOne();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE project_id=?",Long.class,projectId)).isOne();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=?",Long.class,payable)).isOne();
+    }
+
     @Test
     void b05ReadOnlyReceiptLookupAfterLostResponseKeepsTheOriginalPriceAndVersion() throws Exception {
         var controller=new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngMaterialController();
@@ -3611,6 +3670,36 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(as(engineer,()->planService.materialBlockers(engineer,projectId,nodeId))).isNotEmpty();
         b06Record(second,0,2,"OK","b-back",proof);
         b06AssertComplete(4);
+    }
+
+
+    @Test
+    void b06FullBatchCannotConsumeAnotherLotsMissingUnits() {
+        long proof=insertAsset("ENG_SITE_PHOTO",true,store.orgId());
+        b06Record(null,4,4,"OK","a",proof);
+        long first=jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=?",Long.class,supplyId);
+        b06Record(null,6,4,"OK","b",proof);
+        long missing=jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RESHIP'",Long.class,supplyId);
+        assertThatThrownBy(()->as(engineer,()->materialsService.arrivalCorrection(engineer,first,
+                new EngMaterialService.ArrivalCorrectionCommand(BigDecimal.valueOf(6),"把乙批待补误加给甲批"),idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("原批");
+        assertThat((BigDecimal)onlyMaterialSummaryLine().get("received")).isEqualByComparingTo("8");
+        assertThat(as(engineer,()->planService.materialBlockers(engineer,projectId,nodeId))).isNotEmpty();
+        b06Record(missing,0,2,"OK","b-back",proof);
+        b06AssertComplete(3);
+    }
+
+    @Test
+    void b06FullBatchCanCorrectIntoUnreservedQuantity() {
+        long proof=insertAsset("ENG_SITE_PHOTO",true,store.orgId());
+        b06Record(null,4,4,"OK","a",proof);
+        long first=jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=?",Long.class,supplyId);
+        var correction=new EngMaterialService.ArrivalCorrectionCommand(BigDecimal.valueOf(6),"原单漏登二件");
+        String key=idem();
+        for(int i=0;i<2;i++)as(engineer,()->materialsService.arrivalCorrection(engineer,first,correction,key));
+        assertThat((BigDecimal)onlyMaterialSummaryLine().get("received")).isEqualByComparingTo("6");
+        b06Record(null,4,4,"OK","b",proof);
+        b06AssertComplete(2);
     }
 
     @Test
