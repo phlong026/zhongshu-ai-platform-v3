@@ -60,12 +60,13 @@ function statusMatches(status, filter) {
 }
 
 // 两个首页共用项目状态与顺序；未加载时用占位符，不能误报为零。
-function homeStats(cards, available = true) {
+function homeStats(cards, available = true, summary) {
   return [
-    ['IN_PROGRESS', '在建'], ['PENDING_START', '待开工'],
-    ['READY_DELIVER', '待交付'], ['', '全部项目']
-  ].map(([status, label]) => ({
-    label, value: available ? (status ? cards.filter(card => (card.statusKey ?? card.status) === status).length : cards.length) : '—',
+    ['IN_PROGRESS', '在建','active'], ['PENDING_START', '待开工','pending'],
+    ['READY_DELIVER', '待交付','delivery'], ['', '全部项目','total']
+  ].map(([status, label, key]) => ({
+    label, value: !available ? '—' : summary ? summary[key] : status
+      ? cards.filter(card => (card.statusKey ?? card.status) === status).length : cards.length,
     filter: status ? label : '全部'
   }));
 }
@@ -544,7 +545,7 @@ async function perform(action, id, form, node, key, batchExpected) {
         baseDone: stageAmount('baseDone'),
         capDone: stageAmount('capDone'),
         contractAssetId: await uploadVoucher(f.file && f.file.path, 'ENG_DRAWING'),
-        note: f.note, workers: f.workers || '',
+        note: f.note, // 历史三期没有班组输入框，不提交隐藏的旧值。
         ...(f.constructionPlanToken != null ? {expectedPlanToken: f.constructionPlanToken} : {}),
         nodes: (f.nodes || []).map(n => ({nodeIndex:Number(n.nodeIndex ?? n.index),name:n.name,startDate:dateOf(n.start),endDate:dateOf(n.end)}))
       }, key);
@@ -841,7 +842,6 @@ function recordView(bundle, ctx) {
       promiseDate: '', materialFollowupDate:'', materialFollowupNote:''
     };
     if (view === 'prepare') {
-      form.workers = crewText(d.preparedWorkers);
       form.note = d.preparedNote || '';
       form.total = d.contractTotalCents ? String(d.contractTotalCents / 100) : '';
       for (const [key,stageCode] of [['signAfter','SIGN_AFTER'],['baseDone','BASE_DONE'],['capDone','CAP_DONE']]) {

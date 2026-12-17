@@ -2577,3 +2577,37 @@ test('历史自定义原文自动展开并在无关改动后原样保存，未�
   assert.equal(contact.optionLabel,'短信');
   assert.equal(contact.optionIndex,0);
 });
+
+test('跨步骤补资料沿用客户最新跟进日，不以旧步骤日期覆盖新约；无约不恢复',async()=>{
+  for(const step of ['INVITATION','INTRODUCTION']) {
+    const h=harness({step});const row=h.state.steps.find(item=>item.code===step);
+    Object.assign(row,{status:'DRAFT',occurredOn:dayText(-1),nextFollowOn:dayText(8),
+      fields: step==='INVITATION'?{contactMethod:'微信',invitationResult:'PENDING'}:{receptionist:'张业务'}});
+    h.state.nextFollowOn=dayText(2);
+    await h.open();
+    assert.equal(h.page.data.form.nextFollowOn,dayText(2));
+    h.page.input(event('note','补资料'));
+    await h.page.submit({currentTarget:{dataset:{action:'save'}}});
+    const saved=h.callsFor('save')[0].args[2];
+    assert.equal(saved.nextFollowOn,dayText(2));
+    assert.equal(saved.expectedNextFollowOn,dayText(2));
+    assert.equal(model.form({...row,canWrite:true},null).nextFollowOn,'');
+    assert.equal(model.form({...row,canWrite:false,nextFollowOn:dayText(8)},dayText(2)).nextFollowOn,dayText(8));
+  }
+});
+test('改约页本地草稿与外部新约同时存在时，保存仍携带旧基线，不静默换约',async()=>{
+  const h=harness({step:'INTRODUCTION'});h.state.nextFollowOn=dayText(4);
+  await h.open();h.page.input(event('note','补讲解记录'));
+  h.page.select('MEASUREMENT');
+  h.page.data.workflow.nextFollowOn=dayText(7);
+  h.page.select('INTRODUCTION');
+  await h.page.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('save')[0].args[2].expectedNextFollowOn,dayText(4));
+});
+test('接待页明确区分暂存与已到店，暂存不调用完成接口',async()=>{
+  const h=harness({step:'INTRODUCTION'});await h.open();
+  h.page.input(event('note','等客户到店'));await h.page.submit({currentTarget:{dataset:{action:'save'}}});
+  assert.equal(h.callsFor('save').length,1);assert.equal(h.callsFor('complete').length,0);
+  const markup=fs.readFileSync(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),'utf8');
+  assert.match(markup,/暂存[^<]{0,16}不计到店/);assert.match(markup,/确认已到店/);
+});
