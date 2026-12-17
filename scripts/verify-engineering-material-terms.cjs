@@ -231,3 +231,17 @@ test('B04 数量整批校验、换岗终止旧批次',async()=>{
  await assert.rejects(P.perform('material-adjust','91',form,null,'good'),e=>/身份已切换/.test(e.msg||e.message));
  assert.equal(calls.length,1);
 });
+
+test('B05 核价使用编辑时的数量和版本，刷新遇到数量变化只保留草稿不自动改价',async()=>{
+ const {P,calls}=harness(),b=bundle(),line=b.materials.plans[0].lines[0],ctx={view:'material',planId:'92',financeRole:true};
+ line.termsVersion='v10';
+ const form=P.recordView(b,ctx).form;
+ Object.assign(form.lines[0],{supplier:'供应方',unitPrice:'2'});form.file={path:'/real.pdf'};
+ await P.perform('material-terms','91',form,null,'t1');
+ assert.equal(calls[1].body.expectedQuantity,10);assert.equal(calls[1].body.termsVersion,'v10');
+ Object.assign(line,{quantity:12,termsVersion:'v12'});
+ const fresh=P.recordView(b,{...ctx,initialized:true,form}).form;
+ assert.equal(fresh.lines[0].unitPrice,'2');
+ await assert.rejects(P.perform('material-terms','91',fresh,null,'t2'),e=>/复核/.test(e.msg||e.message));
+ assert.equal(calls.length,2);
+});

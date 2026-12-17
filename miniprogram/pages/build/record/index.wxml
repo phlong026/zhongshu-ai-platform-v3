@@ -405,6 +405,9 @@
       <text class="eng-name">{{item.name}}</text><text wx:if="{{item.termsReviewPending}}" class="eng-muted">数量已调整，请复核采购价后再付款。</text><text wx:if="{{item.termsLocked}}" class="eng-muted">请到原财务事项处理。</text>
       <text wx:elif="{{item.termsResult==='已保存，不重复提交'}}" class="eng-muted">{{item.termsResult}}</text>
       <block wx:else>
+       <text class="eng-muted">本次核价 {{item.quantity}}{{item.unit}}</text>
+       <view wx:if="{{item.reviewQuantity}}"><text>原数量 {{item.previousQuantity}}{{item.unit}}，数量或采购条款已变化。请复核单价、运费与凭据。</text>
+        <button class="eng-link" data-index="{{index}}" data-version="{{item.termsVersion}}" bindtap="reviewMaterialQuantity" disabled="{{busy}}">已复核最新数量和采购条款</button></view>
        <text class="eng-muted">供应商</text><input placeholder="填写供应商名称" value="{{item.supplier}}" data-index="{{index}}" data-key="supplier" bindinput="lineInput"/>
        <view class="terms-price-pair"><view><text class="eng-muted">实际单价（元）</text><input type="digit" placeholder="0.00" value="{{item.unitPrice}}" data-index="{{index}}" data-key="unitPrice" bindinput="lineInput"/>
        </view><view><text class="eng-muted">本项运费（元）</text><input type="digit" placeholder="无运费填 0" value="{{item.freight}}" data-index="{{index}}" data-key="freight" bindinput="lineInput"/>

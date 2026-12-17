@@ -181,7 +181,7 @@ function plansView(summary, projectId = summary?.projectId ?? summary?.project_i
       remainingAmountCents:l.remainingCents ?? (l===fallback ? planRow.remainingCents : undefined),
       requiredDate: dateOf(l.requiredDate), cancelled: !!l.cancelled,
       supplyId: l.supplyId ? String(l.supplyId) : '',
-      materialState: l.materialState, termsMissing: l.termsMissing, termsLocked: l.termsLocked,
+      termsVersion:l.termsVersion || '', materialState: l.materialState, termsMissing: l.termsMissing, termsLocked: l.termsLocked,
       termsReviewPending: l.termsReviewPending === true,
       materialReviewPending: typeof l.materialReviewPending==='boolean' ? l.materialReviewPending : null,
       returnReviewPending: (l.movements || []).some(m=>m.kind==='RETURN' && m.settlementStatus==='PENDING_SETTLE'
@@ -464,7 +464,7 @@ function idemFingerprint(action, form) {
   if (action === 'archive') return '{}';
   const FP_LINES = {
     'material-adjust': l => ({ id: l.id, adjust: l.adjust }),
-    'material-terms': l => ({ id: l.id, supplyId: l.supplyId, supplier: l.supplier, unitPrice: l.unitPrice, freight: l.freight, expectedArrivalDate: l.expectedArrivalDate })
+    'material-terms': l => ({ id: l.id, supplyId: l.supplyId, termsVersion:l.termsVersion, quantity:l.quantity, supplier: l.supplier, unitPrice: l.unitPrice, freight: l.freight, expectedArrivalDate: l.expectedArrivalDate })
   };
   const FP_NODES = n => ({ nodeIndex: n.nodeIndex ?? n.index, name: n.name, startDate: n.start, endDate: n.end });
   return JSON.stringify(form || {}, (k, v) => {
@@ -639,6 +639,7 @@ async function perform(action, id, form, node, key, batchExpected, journal) {
       const rows = (f.lines || []).filter((l,index) => {
         if (l.cancelled || l.locked || l.termsLocked) return false;
         const typed = String(l.unitPrice ?? '').trim();
+        if (l.reviewQuantity && typed) throw {code:0,msg:'第'+(index+1)+'行数量或采购条款已变化，请复核后再保存'};
         const supplier = String(l.supplier || '').trim();
         const edited = supplier !== (l.initialSupplier || '') || String(l.freight ?? '').trim()
           || (l.expectedArrivalDate || '') !== (l.initialArrivalDate || '');
@@ -654,7 +655,8 @@ async function perform(action, id, form, node, key, batchExpected, journal) {
         if (!l.supplyId || !supplier || !/^\d+(\.\d{1,2})?$/.test(String(l.unitPrice).trim()) || !/^\d+(\.\d{1,2})?$/.test(raw))
           throw { code: 0, msg: '请填写实际供应方和有效采购金额（最多两位小数）' };
         return { supplyId: String(l.supplyId), supplier, unitPrice: yuan(l, 'unitPrice', '单价'), freight: Number(raw),
-          promiseDate: l.expectedArrivalDate || null };
+          promiseDate: l.expectedArrivalDate || null,
+          ...(l.termsVersion?{termsVersion:l.termsVersion,expectedQuantity:l.quantity}:{}) };
       });
       requireAlive();
       const assetId = await uploadVoucher(f.file.path, 'FIN_VOUCHER');
@@ -665,7 +667,8 @@ async function perform(action, id, form, node, key, batchExpected, journal) {
         // 页面回包守卫无法阻止后续循环使用新岗位发送；每次 await 两侧都锁定入口身份。
         requireAlive();
         const suffix = '-s' + c.supplyId;
-        const body = {supplier:c.supplier,unitPrice:c.unitPrice,freight:c.freight,promiseDate:c.promiseDate,basis};
+        const body = {supplier:c.supplier,unitPrice:c.unitPrice,freight:c.freight,promiseDate:c.promiseDate,basis,
+          ...(c.termsVersion ? {termsVersion:c.termsVersion,expectedQuantity:c.expectedQuantity} : {})};
         results.push(await materialRow(journal, c.supplyId, String(key).slice(-(80 - suffix.length))+suffix, body,
           rowKey=>api.materials.terms(c.supplyId,body,rowKey),requireAlive));
         requireAlive();
@@ -968,11 +971,18 @@ function recordView(bundle, ctx) {
   } else if (view === 'material' && plan) {
     form.planId = plan.id;
     const previousLines = form.lines || [];
-    form.lines = plan.lines.filter(l=>!l.cancelled).map(l => ({ ...(previousLines.find(old => old.id === l.id) || {}), id: l.id, supplyId: l.supplyId, name: l.name, spec: l.spec || '', unit: l.unit,
-      quantity: l.quantity, received: l.received, remaining: l.remaining, cancelled: !!l.cancelled,
-      initialSupplier: String(l.supplier || '').trim(), initialArrivalDate: l.expectedArrivalDate || '',
-      locked: l.locked, termsLocked: !l.termsEditable, termsReviewPending: l.termsReviewPending === true, supplier: (previousLines.find(old => old.id === l.id) || {}).supplier || l.supplier || '',
-      expectedArrivalDate: previousLines.find(old => old.id === l.id)?.expectedArrivalDate ?? l.expectedArrivalDate, actual: '', adjust: '' }));
+    form.lines = plan.lines.filter(l=>!l.cancelled).map(l => {
+      const old = previousLines.find(row=>row.id===l.id && row.supplyId===l.supplyId);
+      const editing = old && (old.unitPrice || old.freight || old.supplier!==old.initialSupplier || old.expectedArrivalDate!==old.initialArrivalDate);
+      const changed = !!editing && (old.reviewQuantity || old.termsVersion!==l.termsVersion || Number(old.quantity)!==Number(l.quantity));
+      return {...(old||{}),id:l.id,supplyId:l.supplyId,name:l.name,spec:l.spec||'',unit:l.unit,termsVersion:l.termsVersion,
+        quantity:l.quantity,received:l.received,remaining:l.remaining,cancelled:!!l.cancelled,
+        reviewQuantity:changed,previousQuantity:changed?(old.previousQuantity??old.quantity):null,
+        initialSupplier:String(l.supplier||'').trim(),initialArrivalDate:l.expectedArrivalDate||'',
+        locked:l.locked,termsLocked:!l.termsEditable,termsReviewPending:l.termsReviewPending===true,
+        supplier:editing?old.supplier:l.supplier||'',
+        expectedArrivalDate:editing?old.expectedArrivalDate:l.expectedArrivalDate||'',actual:'',adjust:old?.adjust||''};
+    });
     // 余量可变，草稿只归属于原项目、计划、材料、供货四元组。
     const old = form.supplyOptions?.find(o => o.id === form.supplyId);
     if (!opts.initialized) Object.assign(form, emptyArrival(today));

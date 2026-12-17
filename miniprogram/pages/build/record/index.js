@@ -203,6 +203,11 @@ Page({
   });
  },
  toggle(e){const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:!this.data.form[key]});},
+ reviewMaterialQuantity(e){
+  const {index,version}=e.currentTarget.dataset,line=this.data.form.lines?.[index];
+  if(this.data.busy||!line?.reviewQuantity||!version||version!==line.termsVersion||line.termsLocked)return;
+  this.setData({['form.lines['+index+'].reviewQuantity']:false,['form.lines['+index+'].previousQuantity']:null,error:''});
+ },
  lineInput(e){
   if(this.data.busy)return;
   const d=e.currentTarget.dataset;
@@ -979,6 +984,7 @@ Page({
     const cause=e?.data?.data||e?.data||e;
     const message={deliver:'请先处理交付缺项',archive:'请先处理待整改和待复验事项，再归档',node:'请先处理节点材料缺项'};
     const msg=(blockers.length && message[action]) || P.errorText(cause,action);
+    if(action==='material-terms'&&String(e?.msg||cause?.msg||'').includes('复核采购数量'))await this.refreshOnline(false);
     if(view==='closure'&&[1115000007,1115000009,1115000012].includes(Number(e?.code ?? e?.data?.code ?? cause?.code)))await this.refreshOnline(false);
     if(!alive())return;
     const patch={error:msg};
