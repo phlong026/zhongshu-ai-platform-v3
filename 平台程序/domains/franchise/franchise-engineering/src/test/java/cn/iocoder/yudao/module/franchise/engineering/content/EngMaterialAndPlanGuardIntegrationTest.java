@@ -3323,6 +3323,78 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void projectProjectionKeepsScopedSummaryAndDetectsChangesBelowFirstPage() throws Exception {
+        var other=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
+        var outside=fixture.store();
+        long base=IDS.addAndGet(220);
+        jdbc.update("""
+            INSERT INTO fr_eng_project(id,company_id,source_type,manager_user_id,assigned_engineer_user_id,
+              name,author_user_id,update_time)
+            SELECT ?+n,?,'MANUAL',?,CASE WHEN n<=199 THEN ? END,'项目100%-'||n,?,
+                now()+n*interval '1 second'
+            FROM generate_series(1,200) AS n
+            """,base,store.orgId(),other.userId(),engineer.userId(),other.userId());
+        jdbc.update("""
+            INSERT INTO fr_eng_project(id,company_id,source_type,manager_user_id,name,author_user_id,update_time)
+            VALUES(?,?,'MANUAL',?,'跨公司不可见',?,now()+interval '1 day')
+            """,base+201,outside.orgId(),engineer.userId(),engineer.userId());
+        currentPost.use(engineer);
+        var controller=new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngProjectController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"currentPost",currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"projects",projectService);
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        var home=projectResponse(mvc,"home",1,false,null);
+        assertThat(home.path("total").asInt()).isEqualTo(200);
+        assertThat(home.path("pending").asInt()).isEqualTo(200);
+        assertThat(home.path("recent").path("id").asLong()).isEqualTo(base+199);
+        assertThat(home.path("recent").has("customer")).isFalse();
+        assertThat(home.path("recent").has("contractTotalCents")).isFalse();
+        assertThat(projectResponse(mvc,null,1,false,null).isArray()).isTrue();
+
+        var first=projectResponse(mvc,"cards",1,false,null);
+        var second=projectResponse(mvc,"cards",2,false,null);
+        var fourth=projectResponse(mvc,"cards",4,false,null);
+        assertThat(first.path("items")).hasSize(50);
+        assertThat(first.path("hasMore").asBoolean()).isTrue();
+        assertThat(second.path("previous").asText()).isEqualTo(first.path("revision").asText());
+        assertThat(fourth.path("items")).hasSize(50);
+        assertThat(fourth.path("hasMore").asBoolean()).isFalse();
+        assertThat(fourth.path("items").get(49).path("id").asLong()).isEqualTo(projectId);
+        var probe=projectResponse(mvc,"cards",4,true,null);
+        assertThat(probe.path("items").size()).isZero();
+        assertThat(probe.path("revision").asText()).hasSize(64).isEqualTo(fourth.path("revision").asText());
+        var filtered=projectResponse(mvc,"cards",4,false,"100%");
+        assertThat(filtered.path("items")).hasSize(49);
+        assertThat(filtered.path("revision").asText()).isNotEqualTo(probe.path("revision").asText());
+        // Node-only changes need not advance a project's update_time.
+        jdbc.update("UPDATE fr_eng_plan_node SET status='DONE' WHERE id=?",nodeId);
+        var progress=projectResponse(mvc,"cards",4,true,null);
+        assertThat(progress.path("revision").asText()).isNotEqualTo(probe.path("revision").asText());
+        assertThat(projectResponse(mvc,"cards",4,false,null).path("items").get(49).path("completedNodes").asInt()).isOne();
+        jdbc.update("UPDATE fr_eng_project SET name='已更名' WHERE id=?",base+151);
+        assertThat(projectResponse(mvc,"cards",2,false,null).path("previous").asText())
+            .isNotEqualTo(first.path("revision").asText());
+        jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=NULL WHERE id=?",base+199);
+        assertThat(projectResponse(mvc,"home",1,false,null).path("total").asInt()).isEqualTo(199);
+        currentPost.use(ledgerFinance);
+        assertThat(projectResponse(mvc,"home",1,false,null).path("total").asInt()).isEqualTo(201);
+        jdbc.update("DELETE FROM fr_eng_project WHERE id>? AND id<=? AND company_id IN (?,?)",
+                base,base+201,store.orgId(),outside.orgId());
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode projectResponse(org.springframework.test.web.servlet.MockMvc mvc,
+            String projection,int page,boolean probe,String keyword) throws Exception {
+        var request=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/franchise/engineering/projects")
+                .param("page",String.valueOf(page)).param("pageSize","50");
+        if(projection!=null)request.param("projection",projection);
+        if(probe)request.param("probe","true");
+        if(keyword!=null)request.param("keyword",keyword);
+        var response=mvc.perform(request).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsByteArray()).path("data");
+    }
+
+    @Test
     void largeOrganizationListFiltersManagerAndAssignedEngineerBeforeReturningRows() {
         var another=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
         var otherStore=fixture.store();
