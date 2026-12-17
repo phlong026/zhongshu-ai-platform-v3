@@ -8,6 +8,38 @@ const RESERVED_MEMBER_REASON='老板与门店负责人由总部维护，操作�
 const isReservedMemberRole=(post,role)=>!!post&&post.orgType==='store'&&['boss','owner'].includes(role);
 const isOrgManager=post=>!!http.token()&&!!post&&['boss','owner'].includes(post.roleCode);
 const O=require('../../utils/organization');
+const emptyRoster=()=>({apiStaffRows:[],apiLeavers:[],apiReceivers:[],apiTeamOptions:[],apiTeamChoices:[],
+ apiRoleOptionsForAdd:[],handoverLeaverIndex:0,memberPeopleCount:0,memberPostCount:0});
+const emptyPreview=()=>({handoverItems:[],handoverRequirements:[],handoverReceivers:{},handoverPreviewBusy:false,handoverPreviewReady:false,handoverPreviewError:''});
+const emptySearch=()=>({handoverSearchQuery:'',handoverSearchRows:[],handoverSearchPage:0,handoverSearchHasMore:false,handoverSearchBusy:false,handoverSearchError:''});
+// A role change or replacement of a post in place need not rotate the login session.
+function memberScope(post){
+ if(!isOrgManager(post))return '';
+ return JSON.stringify([http.currentUserId?.(),http.tenantId?.(),post.tenantId,post.userId,post.orgId,
+  post.postId,post.roleCode,post.orgType,post.teamId,post.lead,post.permissions]);
+}
+function memberGuard(post=auth.currentApiPost()){
+ const alive=http.sessionGuard(),key=memberScope(post);
+ return ()=>!!key&&alive()&&key===memberScope(auth.currentApiPost());
+}
+function activeRoster(rows){
+ const people=new Map(), posts=new Set();
+ for(const row of rows){
+  if(row.active===false||!row.userId)continue;
+  const id=String(row.userId);
+  posts.add(row.postId!=null?String(row.postId):id+':'+row.roleCode);
+  if(!people.has(id))people.set(id,{userId:row.userId,name:row.name,roleName:row.roleName,roleCodes:[],removalBlockedReason:row.suspendBlockedReason});
+  people.get(id).roleCodes.push(row.roleCode);
+ }
+ return {leavers:[...people.values()],postCount:posts.size};
+}
+function eligibleReceivers(people,domain){
+ const roles=domain==='franchise-crm'?['sales','sales-lead']:['franchise-engineering','franchise-commission'].includes(domain)?['engineer','project-manager']:[];
+ return people.filter(person=>(person.roleCodes||[]).some(role=>roles.includes(role)));
+}
+function pendingRows(pending,names={}){
+ return pending.map(r=>({...r,fromName:names[String(r.fromUserId)]||('用户'+r.fromUserId),inFlightText:r.inFlight<0?'数量待核':'在途 '+r.inFlight+' 项'}));
+}
 // [2026-12-01 安全整改，审计 raw/05 C-10] 成员列表/交接检索的手机号展示统一走 maskPhone，
 // 与本人资料页同一遮罩口径（前三后四）；初始密码不再与账号一起进剪贴板，单独复制。
 const PFProfile=require('../../utils/platform-profile');
@@ -35,7 +67,7 @@ const titles={selection:'众墅甄选',product:'商品详情',procure:'采购需
 const Learning=require('../../utils/learning-catalog');
 const courses=Learning.courses,resources=Learning.resources;
 Page({
- data:{view:'learning',title:'学习中心',tab:'课程',category:'全部',categories:['全部','自媒体运营','招商','业务销售','设计','工程','财务绩效','AI应用'],messageTab:'全部',messageTabs:['全部','业务','学习','系统'],messageStatus:'',messageError:'',profileLoading:false,profileError:'',messageHasMore:false,messageBusy:false,messageMode:'ALL',messagePending:0,messageModule:'',messageModuleIndex:0,messageModules:[],messageKeyword:'',messageDetail:null,messagePartial:'',orderTab:'全部',orderTabs:['全部','待沟通','待确认','进行中','已完成'],feedbackTab:'提交反馈',feedbackType:'使用问题',keyword:'',form:{},error:'',checked:false,expanded:false,courseTab:'课程目录',modal:null,paymentReceipt:null,busy:false,loginMode:'account',loginPolicy:null,consentOpen:false,consentChecked:false,consentDocument:'',passwordVisible:false,newPasswordVisible:false,confirmPasswordVisible:false,loginBusy:false,loginLandingRetry:false,identitySwitching:false,defaultAccount:null,rememberDefault:true,passwordChangeRequired:false,pendingAccountLogin:null,wechatPhoneRequired:false,wechatPhoneGeneration:null,staffAccountDelivery:null,services:A.services,chapters:A.chapters,apiLeavers:[],handoverLeaverIndex:0,apiReceivers:[],apiPendingRows:[],handoverPendingError:false,handoverSource:null,handoverItems:[],handoverRequirements:[],handoverReceivers:{},handoverPreviewBusy:false,handoverPreviewReady:false,handoverPreviewError:'',handoverBusy:false,handoverResult:null,reassignHint:'',handoverSearchQuery:'',handoverSearchRows:[],handoverSearchPage:0,handoverSearchHasMore:false,handoverSearchBusy:false,handoverSearchError:''},
+ data:{view:'learning',title:'学习中心',tab:'课程',category:'全部',categories:['全部','自媒体运营','招商','业务销售','设计','工程','财务绩效','AI应用'],messageTab:'全部',messageTabs:['全部','业务','学习','系统'],messageStatus:'',messageError:'',profileLoading:false,profileError:'',messageHasMore:false,messageBusy:false,messageMode:'ALL',messagePending:0,messageModule:'',messageModuleIndex:0,messageModules:[],messageKeyword:'',messageKeywordDraft:'',messageDetail:null,messagePartial:'',orderTab:'全部',orderTabs:['全部','待沟通','待确认','进行中','已完成'],feedbackTab:'提交反馈',feedbackType:'使用问题',keyword:'',form:{},error:'',checked:false,expanded:false,courseTab:'课程目录',modal:null,paymentReceipt:null,busy:false,loginMode:'account',loginPolicy:null,consentOpen:false,consentChecked:false,consentDocument:'',passwordVisible:false,newPasswordVisible:false,confirmPasswordVisible:false,loginBusy:false,loginLandingRetry:false,identitySwitching:false,defaultAccount:null,rememberDefault:true,passwordChangeRequired:false,pendingAccountLogin:null,wechatPhoneRequired:false,wechatPhoneGeneration:null,staffAccountDelivery:null,services:A.services,chapters:A.chapters,apiLeavers:[],handoverLeaverIndex:0,apiReceivers:[],apiPendingRows:[],handoverPendingError:false,handoverSource:null,handoverItems:[],handoverRequirements:[],handoverReceivers:{},handoverPreviewBusy:false,handoverPreviewReady:false,handoverPreviewError:'',handoverBusy:false,handoverResult:null,reassignHint:'',handoverSearchQuery:'',handoverSearchRows:[],handoverSearchPage:0,handoverSearchHasMore:false,handoverSearchBusy:false,handoverSearchError:''},
  onLoad(options){
   const preview = Object.hasOwn(servicePreview,options.view) && servicePreview[options.view];
   if (preview && !http.token()) {
@@ -53,11 +85,11 @@ Page({
    .catch(error=>{if(this.loginFlowCurrent(generation)&&!error.silent&&error.code!==401)this.setData({error:'自动登录暂未完成，请检查网络后重试'});})
    .finally(()=>{if(this.loginFlowCurrent(generation)&&!this.__loginLanding)this.setData({loginBusy:false});});
  },
- refresh(reset=false){const s=A.load(),c=A.company(s),a=A.access.context(s),v=this.data.view,apiPost=(()=>{try{return http.token()?auth.currentApiPost():null;}catch(e){return null;}})(),apiLoggedIn=!!apiPost,loggedIn=s.session.loggedIn||apiLoggedIn;const profileKey=http.token()?'api:'+(http.currentUserId()||('session-'+http.sessionGeneration())):'local',profileChanged=this.__profileKey!==profileKey;this.__profileKey=profileKey;if(profileChanged&&(v==='profile'||v==='identity'))this.setData({profile:s.profile,'form.name':s.profile.name,profileLoading:false,profileError:'',busy:false});this.learningRole=apiLoggedIn?apiPost.roleCode:(a.active?a.role:'');const visibleCourses=Learning.coursesFor(this.learningRole),visibleResources=Learning.resourcesFor(this.learningRole);const key=apiLoggedIn?['api',apiPost.orgId,apiPost.postId].join(':'):[a.companyId,a.staffId,a.role].join(':');if(this.paymentActorKey&&this.paymentActorKey!==key)this.setData({paymentReceipt:null});if(this.paymentActorKey!==key){require('./platform-messages-page').invalidateAction(this);this.__messagesGen=(this.__messagesGen||0)+1;this.__messagesFlight=null;this.apiMessages=[];this.apiUnread=0;this.setData({messageStatus:'',messageError:'',messageHasMore:false,messageBusy:false,messageDetail:null,messagePending:0,messagePartial:''});}this.paymentActorKey=key;const guarded=['learning','course','resource','api-members','profile','messages','request','orders','order','plan','delivery','cancel','personal-performance','devices','permissions','binding','feedback','procure','purchases','purchase'],apiViews=['learning','course','resource','profile','messages','identity','devices','permissions','binding','personal-performance'],performancePeriod=v==='personal-performance'&&validPeriod(this.options.period)?this.options.period:'',localAllowed=v==='api-members'?false:v==='identity'?s.session.loggedIn:A.permitted(s,'account'),apiAllowed=apiLoggedIn&&(apiViews.includes(v)||v==='api-members'&&isOrgManager(apiPost));if((guarded.includes(v)||v==='identity')&&!localAllowed&&!apiAllowed){wx.redirectTo({url:'/pages/account/index?view='+(loggedIn?'access':'login')+'&return='+encodeURIComponent('/pages/account/index?view='+v+(this.id?'&id='+encodeURIComponent(this.id):'')+(performancePeriod?'&period='+performancePeriod:''))});return;}
+ refresh(reset=false){const s=A.load(),c=A.company(s),a=A.access.context(s),v=this.data.view,apiPost=(()=>{try{return http.token()?auth.currentApiPost():null;}catch(e){return null;}})(),apiLoggedIn=!!apiPost,loggedIn=s.session.loggedIn||apiLoggedIn;const profileKey=http.token()?'api:'+(http.currentUserId()||('session-'+http.sessionGeneration())):'local',profileChanged=this.__profileKey!==profileKey;this.__profileKey=profileKey;if(profileChanged&&(v==='profile'||v==='identity'))this.setData({profile:s.profile,'form.name':s.profile.name,profileLoading:false,profileError:'',busy:false});this.learningRole=apiLoggedIn?apiPost.roleCode:(a.active?a.role:'');const visibleCourses=Learning.coursesFor(this.learningRole),visibleResources=Learning.resourcesFor(this.learningRole);const key=apiLoggedIn?['api',apiPost.orgId,apiPost.postId,...(v==='messages'||v==='profile'?[apiPost.userId,http.sessionGeneration()]:[])].join(':'):[a.companyId,a.staffId,a.role].join(':');if(this.paymentActorKey&&this.paymentActorKey!==key)this.setData({paymentReceipt:null});if(this.paymentActorKey!==key){require('./platform-messages-page').invalidateAction(this);this.__messagesGen=(this.__messagesGen||0)+1;this.__messagesFlight=null;this.__messagesCursor='';this.__messagesSnapshot=null;this.__messageRetryAppend=false;this.apiMessages=[];this.apiUnread=0;this.setData({messageStatus:'',messageError:'',messageHasMore:false,messageBusy:false,messageDetail:null,messagePending:0,messagePartial:''});}this.paymentActorKey=key;const guarded=['learning','course','resource','api-members','profile','messages','request','orders','order','plan','delivery','cancel','personal-performance','devices','permissions','binding','feedback','procure','purchases','purchase'],apiViews=['learning','course','resource','profile','messages','identity','devices','permissions','binding','personal-performance'],performancePeriod=v==='personal-performance'&&validPeriod(this.options.period)?this.options.period:'',localAllowed=v==='api-members'?false:v==='identity'?s.session.loggedIn:A.permitted(s,'account'),apiAllowed=apiLoggedIn&&(apiViews.includes(v)||v==='api-members'&&isOrgManager(apiPost));if((guarded.includes(v)||v==='identity')&&!localAllowed&&!apiAllowed){if(v==='api-members')this.resetMemberScope();wx.redirectTo({url:'/pages/account/index?view='+(loggedIn?'access':'login')+'&return='+encodeURIComponent('/pages/account/index?view='+v+(this.id?'&id='+encodeURIComponent(this.id):'')+(performancePeriod?'&period='+performancePeriod:''))});return;}
  if((v==='course'&&!visibleCourses.some(course=>course.id===this.id))||(v==='resource'&&!visibleResources.some(resource=>resource.id===this.id))){this.setData({learningDenied:true,missing:false,currentCourse:null,resource:null,chapters:[],filteredCourses:[],filteredResources:[],error:''});return;}
  if(v==='personal-performance'){if(this.performanceRedirecting)return;const period=validPeriod(this.options.period)?this.options.period:validPeriod(this.id)?this.id:'';this.performanceRedirecting=true;wx.redirectTo({url:'/pages/admin/tasks/index?view=mine'+(period?'&period='+period:''),fail:()=>{this.performanceRedirecting=false;this.fail('绩效页面打开失败，请重试');}});return;}
  const service=A.services.find(x=>x.id===this.serviceId)||A.services[0],o=A.order(s,this.id),currentCourse=visibleCourses.find(x=>x.id===this.id)||visibleCourses[0]||{},progress=this.courseProgressView(currentCourse.id);const form=reset?(v==='profile'?{name:s.profile.name}:v==='request'?Object.assign({service:this.serviceId,token:'request-'+Date.now(),address:'',contact:s.profile.name,phone:'',note:'',photos:[],sizePhotos:[]},s.drafts[A.draftKey(s,this.serviceId)]||{}):v==='login'?this.data.form:{}):this.data.form;
- const resource=visibleResources.find(x=>x.id===this.id);this.setData({learningDenied:false,displayCompany:apiPost?apiPost.orgName||'':c?c.name:'',categories:['全部',...new Set(visibleCourses.map(course=>course.category))],resumeCourse:visibleCourses[0]||null,resourceName:(resources.find(row=>row.id===currentCourse.resourceId)||{}).name||'',state:A.visible(s),canPurchaseQuote:require('../../utils/organization').has(a.role,'engineer')||['boss','owner'].includes(a.role),canPurchaseEngineering:require('../../utils/organization').has(a.role,'engineer'),canConfirmService:!!o&&['boss','owner'].includes(s.session.role)&&o.companyId===s.session.companyId,loggedIn,profile:s.profile,company:c,title:v==='learning'&&this.options.entry==='academy'?'商学院':v==='service'&&service.id!=='store'?service.name:titles[v],role:this.displayRole(apiPost,s.session.role),accessLabel:routeValue(this.options.content)||((this.options.return||'').match(/view=([a-z-]+)/)||[])[1]||'企业业务',form,service,order:A.displayOrder(o),progress,currentCourse,chapters:Learning.chapters[currentCourse.id]||[],courseImage:currentCourse.image||'',resource:resource||null,resourceFavorite:A.permitted(s,'account')&&s.favorites.includes(this.id),unread:http.token()?(this.apiUnread||0):M.totalUnread(A.scoped(s,s.messages).filter(m=>!m.read).length,0),selectedRole:this.data.selectedRole||s.session.role,roleOptions:(c?c.roles:[]).map(id=>({id,name:A.roles[id],description:require('../../utils/organization').navigation({...a,role:id}).homeTitle+' · 按该岗位授权范围办理'})),apiLoggedIn,apiRoleOptions:this.apiPostOptions(),apiCurrentName:apiPost?(O.roles[apiPost.roleCode]||apiPost.roleCode)+'（'+(apiPost.orgType==='headquarters'?'总部':'门店')+'）':'',apiCanManage:!!apiPost&&['boss','owner'].includes(apiPost.roleCode),maskedPhone:s.profile.phone?PFProfile.maskPhone(s.profile.phone):'未绑定',feedbacks:A.scoped(s,s.feedback),missing:['order','plan','delivery','cancel'].includes(v)&&!o||['service','request'].includes(v)&&!A.services.some(x=>x.id===this.serviceId)});if(reset&&o&&o.plan)this.setData({planVersion:o.plan.version});this.refreshProcurement(reset);if(v==='messages'||v==='profile')this.syncApiMessages();if((v==='profile'||v==='identity')&&(reset||profileChanged||this.__profileNeedsRefresh))this.syncApiProfile();if(v==='learning'||v==='course')this.syncCourseProgress();this.filter();if(v==='api-members')this.loadApiMembers();},
+ const resource=visibleResources.find(x=>x.id===this.id);this.setData({learningDenied:false,displayCompany:apiPost?apiPost.orgName||'':c?c.name:'',categories:['全部',...new Set(visibleCourses.map(course=>course.category))],resumeCourse:visibleCourses[0]||null,resourceName:(resources.find(row=>row.id===currentCourse.resourceId)||{}).name||'',state:A.visible(s),canPurchaseQuote:require('../../utils/organization').has(a.role,'engineer')||['boss','owner'].includes(a.role),canPurchaseEngineering:require('../../utils/organization').has(a.role,'engineer'),canConfirmService:!!o&&['boss','owner'].includes(s.session.role)&&o.companyId===s.session.companyId,loggedIn,profile:s.profile,company:c,title:v==='learning'&&this.options.entry==='academy'?'商学院':v==='service'&&service.id!=='store'?service.name:titles[v],role:this.displayRole(apiPost,s.session.role),accessLabel:routeValue(this.options.content)||((this.options.return||'').match(/view=([a-z-]+)/)||[])[1]||'企业业务',form,service,order:A.displayOrder(o),progress,currentCourse,chapters:Learning.chapters[currentCourse.id]||[],courseImage:currentCourse.image||'',resource:resource||null,resourceFavorite:A.permitted(s,'account')&&s.favorites.includes(this.id),unread:http.token()?(this.apiUnread||0):M.totalUnread(A.scoped(s,s.messages).filter(m=>!m.read).length,0),selectedRole:this.data.selectedRole||s.session.role,roleOptions:(c?c.roles:[]).map(id=>({id,name:A.roles[id],description:require('../../utils/organization').navigation({...a,role:id}).homeTitle+' · 按该岗位授权范围办理'})),apiLoggedIn,apiRoleOptions:this.apiPostOptions(),apiCurrentName:apiPost?(O.roles[apiPost.roleCode]||apiPost.roleCode)+'（'+(apiPost.orgType==='headquarters'?'总部':'门店')+'）':'',apiCanManage:!!apiPost&&['boss','owner'].includes(apiPost.roleCode),maskedPhone:s.profile.phone?PFProfile.maskPhone(s.profile.phone):'未绑定',feedbacks:A.scoped(s,s.feedback),missing:['order','plan','delivery','cancel'].includes(v)&&!o||['service','request'].includes(v)&&!A.services.some(x=>x.id===this.serviceId)});if(reset&&o&&o.plan)this.setData({planVersion:o.plan.version});this.refreshProcurement(reset);if(!reset&&(v==='messages'||v==='profile'))this.syncApiMessages();if((v==='profile'||v==='identity')&&(reset||profileChanged||this.__profileNeedsRefresh))this.syncApiProfile();if(v==='learning'||v==='course')this.syncCourseProgress();this.filter();if(v==='api-members')this.loadApiMembers();},
  displayRole(apiPost,legacyRole){return apiPost?(O.roles[apiPost.roleCode]||apiPost.roleCode):(A.roles[legacyRole]||'');},
  apiPostOptions(){try{const cur=auth.currentApiPost();return O.sortPostsForDisplay(auth.apiPosts()).map(p=>({postId:p.postId,name:O.roles[p.roleCode]||p.roleCode,orgName:p.orgName||'',enabled:O.enabled(p.orgType,p.roleCode),orgType:p.orgType==='headquarters'?'总部':'门店',lead:p.lead?'· 负责人':'',selected:!!cur&&String(p.postId)===String(cur.postId)}));}catch(e){return[];}},
  courseProgressView(courseId){ // 学习进度 API 视图（无 token/未加载=零进度，不回落本地——切生产口径）
@@ -180,13 +212,13 @@ Page({
  readApi(m){return require('./platform-messages-page').read.call(this,m);},
  messageChange(e){const d=e.currentTarget.dataset;return require('./platform-messages-page').change.call(this,{[d.key]:d.value});},
  messageModuleChange(e){const i=Number(e.detail.value),m=this.data.messageModules[i];if(m)return require('./platform-messages-page').change.call(this,{messageModule:m.id,messageModuleIndex:i});},
- messageSearchInput(e){this.setData({messageKeyword:e.detail.value});},
- messageSearch(){return require('./platform-messages-page').change.call(this,{messageKeyword:(this.data.messageKeyword||'').trim()});},
+ messageSearchInput(e){this.setData({messageKeywordDraft:e.detail.value});},
+ messageSearch(){return require('./platform-messages-page').change.call(this,{messageKeyword:(this.data.messageKeywordDraft||'').trim()});},
  messageDetails(e){return require('./platform-messages-page').details.call(this,e);},
  messageAction(e){return require('./platform-messages-page').action.call(this,e);},
  closeMessageDetail(){this.setData({messageDetail:null});},
  syncApiMessages(append=false){return require('./platform-messages-page').sync.call(this,append);},
- retryMessages(){return this.syncApiMessages(false);},
+ retryMessages(){return this.syncApiMessages(!!this.__messageRetryAppend);},
  moreMessages(){return this.syncApiMessages(true);},
  syncApiProfile(){
   if(!http.token())return;this.__profileNeedsRefresh=false;
@@ -224,22 +256,41 @@ Page({
  },
  stopIdentityLanding(){if(this.__identityLanding){this.__identityLanding=null;this.setData({identitySwitching:false});}},
  logoutApi(){try{auth.logout();this.setData({checked:false,staffAccountDelivery:null});this.refresh();wx.showToast({title:'已退出后端账号',icon:'none'});}catch(e){this.fail('退出失败，请重试');}},
- loadApiMembers(){const post=auth.currentApiPost();if(this.memberPageHidden||!isOrgManager(post)){this.setData({apiStaffRows:[],memberRosterStatus:''});return Promise.resolve();}const alive=http.sessionGuard();const seq=this.memberLoadSeq=(this.memberLoadSeq||0)+1; // R2 P1-2：序号守卫——旧刷新响应丢弃，不覆盖操作后最新列表
-  const prevCtx=this.handoverCtx;
-  const ctxChanged=!prevCtx||prevCtx.postId!==String(post.postId)||String(prevCtx.orgId)!==String(post.orgId)||(prevCtx.alive&&!prevCtx.alive());
-  // 先收起上一个身份的名单，再请求新名单；不能等到新请求成功才替换。
-  this.setData({apiMembersBusy:true,memberRosterStatus:'loading',...(ctxChanged?{apiStaffRows:[]}:{}),...(ctxChanged&&prevCtx?{staffAccountDelivery:null}:{})});
+ resetMemberScope(patch={}){
+  this.handoverCtx=null;this.memberScopeAlive=null;this.handoverDeferredOutcome=null;
+  this.teamCreatePending=null;this.teamCreateRetry=null;
+  for(const key of ['teamCreateGeneration','memberLoadSeq','memberAccountGeneration','handoverActionSeq','handoverSearchSeq','handoverPreviewSeq'])this[key]=(this[key]||0)+1;
+  this.setData({...emptyRoster(),...emptyPreview(),...emptySearch(),apiPendingRows:[],handoverPendingError:false,
+   'form.memberName':'','form.memberMobile':'','form.memberTeamId':'','form.teamIndex':0,'form.roleIndex':0,
+   handoverSource:null,handoverResult:null,reassignHint:'',handoverBusy:false,staffAccountDelivery:null,
+   memberRosterStatus:'',apiMembersBusy:false,error:'',...patch});
+ },
+ loadApiMembers(){
+  const post=auth.currentApiPost();
+  if(this.memberPageHidden||!isOrgManager(post)){this.resetMemberScope();return Promise.resolve();}
+  const alive=memberGuard(post);
+  // Keep the identity guard across transient read failures, independently of the validated action context.
+  const ctxChanged=!this.memberScopeAlive||!this.memberScopeAlive();
+  const loading={apiMembersBusy:true,memberRosterStatus:'loading'};
+  if(ctxChanged)this.resetMemberScope(loading);else this.setData(loading);
+  this.memberScopeAlive=alive;
+  const seq=this.memberLoadSeq=(this.memberLoadSeq||0)+1;
   // R3 P1：返回完整 Promise 链（交接链 return this.loadApiMembers() 须等刷新完成才释放 busy）
-  return Promise.all([orgApi.orgTeams(post.orgId),orgApi.orgStaff(post.orgId),orgApi.handoverPending(post.orgId).catch(()=>{if(!alive())return [];this.handoverPendingFailed=true;return this.data.apiPendingRows||[];})]).then(([teams,staff,pending])=>{
+  // 各请求只写回本轮结果。名单失败时仍可查看紧急撤权待交接，不使用旧人选。
+  const read=request=>request.catch(error=>{if(error&&(error.postInvalid||[401,403].includes(Number(error.statusCode||error.status||error.code))))throw {postInvalid:true};return null;});
+  return Promise.all([read(orgApi.orgTeams(post.orgId)),read(orgApi.orgStaff(post.orgId)),read(orgApi.handoverPending(post.orgId))]).then(([teams,staff,rawPending])=>{
   if(seq!==this.memberLoadSeq)return; // 较新的请求拥有名单，旧响应不得覆盖或清空。
-  if(!alive()){this.setData({apiStaffRows:[],apiMembersBusy:false,memberRosterStatus:'error',staffAccountDelivery:null});return;}
-  const roles=(O.templates[post.orgType]||[]).filter(r=>O.enabled(post.orgType,r)&&(post.orgType!=='store'||!['boss','owner'].includes(r)));const reservedUsers=new Set(staff.filter(r=>isReservedMemberRole(post,r.roleCode)).map(r=>String(r.userId)));const rows=staff.map(r=>({...r,roleName:O.roles[r.roleCode]||r.roleCode,displayMobile:PFProfile.maskPhone(r.mobile),revokeBlockedReason:isReservedMemberRole(post,r.roleCode)?RESERVED_MEMBER_REASON:'',suspendBlockedReason:reservedUsers.has(String(r.userId))?RESERVED_MEMBER_REASON:''}));const names=Object.fromEntries(rows.map(r=>[String(r.userId),r.name]));const seen={},leavers=rows.filter(r=>r.active!==false&&!seen[String(r.userId)]&&(seen[String(r.userId)]=1)).map(r=>({userId:r.userId,name:r.name,roleName:r.roleName,removalBlockedReason:r.suspendBlockedReason}));
+  if(!alive())throw {postInvalid:true};
+  const pendingFailed=!Array.isArray(rawPending),pending=pendingFailed?[]:rawPending;
+  if(!Array.isArray(staff)||!Array.isArray(teams)){
+   this.handoverCtx=null;this.resetHandoverPreview();this.resetHandoverSearch();
+   this.setData({...emptyRoster(),apiMembersBusy:false,memberRosterStatus:'error',handoverSource:null,apiPendingRows:pendingRows(pending),handoverPendingError:pendingFailed});
+   return;
+  }
+  const roles=(O.templates[post.orgType]||[]).filter(r=>O.enabled(post.orgType,r)&&(post.orgType!=='store'||!['boss','owner'].includes(r)));const reservedUsers=new Set(staff.filter(r=>isReservedMemberRole(post,r.roleCode)).map(r=>String(r.userId)));const rows=staff.map(r=>({...r,roleName:O.roles[r.roleCode]||r.roleCode,displayMobile:PFProfile.maskPhone(r.mobile),revokeBlockedReason:isReservedMemberRole(post,r.roleCode)?RESERVED_MEMBER_REASON:'',suspendBlockedReason:reservedUsers.has(String(r.userId))?RESERVED_MEMBER_REASON:''}));const names=Object.fromEntries(rows.map(r=>[String(r.userId),r.name]));const {leavers,postCount}=activeRoster(rows);
   // M01-T04 R1：交接来源与在岗列表分离——handoverSource 独立保留（补交接的已撤权人不在在岗列表，按 userId 对回真实条目；
   // 接收人恒从真实在岗成员生成（合成条目不进接收人）；接收人索引随刷新钳制
-  // R7 P1：先比对旧上下文——组织/岗位已变（自动切岗）或无已完成加载（ctx 空）则不保留旧交接双方，
-  // 防止旧 userId 提交到新组织；R8 P2-1：ctx 变化同步清结果清单/补交接提示（同组织刷新保留）
   let source=this.data.handoverSource;
-  if(ctxChanged){source=null;this.handoverActionSeq=(this.handoverActionSeq||0)+1;this.handoverDeferredOutcome=null;this.resetHandoverPreview();this.resetHandoverSearch();this.setData({handoverBusy:false,handoverResult:null,reassignHint:''});} // R8 P2-1：切组织同步清旧组织的结果清单与补交接提示
   if(source){const real=leavers.find(l=>String(l.userId)===String(source.userId));
     // R6 P2：合成「已撤权」条目仅在该来源仍有待分配行时保留；交接完成/无待办后清空（结果清单继续显示，不影响重复提交）
     if(real)source={...real};
@@ -250,27 +301,34 @@ Page({
   const missing=!!teamId&&!teamOptions.some(team=>String(team.deptId)===teamId);
   const teamChoices=[...(missing?[{name:'原分组已变更，请重选',missing:true}]:[]),{deptId:null,name:'全店（不分组）'},...teamOptions];
   const teamIndex=missing?0:teamChoices.findIndex(team=>String(team.deptId??'')===teamId);
-  const pendingFailed=this.handoverPendingFailed===true;this.handoverPendingFailed=false;
   const handoverLeaverIndex=Math.max(0,leavers.findIndex(person=>source&&String(person.userId)===String(source.userId)));
-  this.setData({apiMembersBusy:false,apiTeamOptions:teamOptions,apiTeamChoices:teamChoices,apiStaffRows:rows,memberRosterStatus:'ready',apiRoleOptionsForAdd:roles.map(r=>({id:r,name:O.roles[r]})),apiLeavers:leavers,handoverLeaverIndex,handoverSource:source,apiReceivers:receivers,handoverPendingError:pendingFailed,apiPendingRows:(pending||[]).map(r=>({...r,fromName:names[String(r.fromUserId)]||('用户'+r.fromUserId),inFlightText:r.inFlight<0?'数量待核':'在途 '+r.inFlight+' 项'})),'form.teamIndex':teamIndex,'form.memberTeamId':teamId,'form.roleIndex':this.data.form.roleIndex||0});
-  this.handoverCtx={orgId:post.orgId,postId:String(post.postId),alive:http.sessionGuard()};
+  this.setData({apiMembersBusy:false,apiTeamOptions:teamOptions,apiTeamChoices:teamChoices,apiStaffRows:rows,memberPeopleCount:leavers.length,memberPostCount:postCount,memberRosterStatus:'ready',apiRoleOptionsForAdd:roles.map(r=>({id:r,name:O.roles[r]})),apiLeavers:leavers,handoverLeaverIndex,handoverSource:source,apiReceivers:receivers,handoverPendingError:pendingFailed,apiPendingRows:pendingRows(pending,names),'form.teamIndex':teamIndex,'form.memberTeamId':teamId,'form.roleIndex':this.data.form.roleIndex||0});
+  this.handoverCtx={orgId:post.orgId,postId:String(post.postId),alive};
   this.syncHandoverReceivers();
   if(source)return this.loadHandoverPreview();
   this.resetHandoverPreview();
-  }).catch(e=>{if(seq!==this.memberLoadSeq)return;const scopeLost=!alive()||!!(e&&e.postInvalid);this.setData({apiMembersBusy:false,apiStaffRows:[],memberRosterStatus:'error',...(scopeLost?{staffAccountDelivery:null}:{})});if(alive())this.fail(e&&e.message||'成员名单加载失败，请重试');});},
- resetHandoverSearch(){this.handoverSearchSeq=(this.handoverSearchSeq||0)+1;this.setData({handoverSearchQuery:'',handoverSearchRows:[],handoverSearchPage:0,handoverSearchHasMore:false,handoverSearchBusy:false,handoverSearchError:''});},
+  }).catch(e=>{
+   if(seq!==this.memberLoadSeq)return;
+   if(!alive()||e&&e.postInvalid){this.resetMemberScope({memberRosterStatus:'error'});return;}
+   this.handoverCtx=null;this.resetHandoverPreview();this.resetHandoverSearch();
+   this.setData({...emptyRoster(),apiPendingRows:[],handoverPendingError:true,handoverSource:null,apiMembersBusy:false,memberRosterStatus:'error'});
+   this.fail(e&&e.message||'成员名单加载失败，请重试');
+  });
+ },
+ resetHandoverSearch(){this.handoverSearchSeq=(this.handoverSearchSeq||0)+1;this.setData(emptySearch());},
  inputHandoverSearch(e){this.handoverSearchSeq=(this.handoverSearchSeq||0)+1;this.setData({handoverSearchQuery:e.detail.value,handoverSearchRows:[],handoverSearchPage:0,handoverSearchHasMore:false,handoverSearchBusy:false,handoverSearchError:''});},
- searchHandoverHistory(e){if(this.data.handoverSearchBusy)return;const post=this.assertManage();if(!post)return;const keyword=(this.data.handoverSearchQuery||'').trim();if(!keyword)return this.fail('请输入原员工姓名、手机号或编号');const more=!!(e&&e.currentTarget&&e.currentTarget.dataset.more),pageNo=more?this.data.handoverSearchPage+1:1,seq=this.handoverSearchSeq=(this.handoverSearchSeq||0)+1,alive=http.sessionGuard();this.setData({handoverSearchBusy:true,handoverSearchError:''});return orgApi.handoverSources(post.orgId,keyword,pageNo).then(result=>{if(seq!==this.handoverSearchSeq||!alive())return;const rows=(result&&result.items||[]).map(item=>({...item,displayMobile:PFProfile.maskPhone(item.mobile)}));this.setData({handoverSearchRows:more?this.data.handoverSearchRows.concat(rows):rows,handoverSearchPage:pageNo,handoverSearchHasMore:!!(result&&result.hasMore),handoverSearchBusy:false});}).catch(error=>{if(seq!==this.handoverSearchSeq||!alive()||error&&error.silent)return;this.setData({handoverSearchBusy:false,handoverSearchError:error.message||'查找失败，请重试'});});},
+ searchHandoverHistory(e){if(this.data.handoverSearchBusy)return;const post=this.assertManage();if(!post)return;const keyword=(this.data.handoverSearchQuery||'').trim();if(!keyword)return this.fail('请输入原员工姓名、手机号或编号');const more=!!(e&&e.currentTarget&&e.currentTarget.dataset.more),pageNo=more?this.data.handoverSearchPage+1:1,seq=this.handoverSearchSeq=(this.handoverSearchSeq||0)+1,alive=memberGuard();this.setData({handoverSearchBusy:true,handoverSearchError:''});return orgApi.handoverSources(post.orgId,keyword,pageNo).then(result=>{if(seq!==this.handoverSearchSeq||!alive())return;const rows=(result&&result.items||[]).map(item=>({...item,displayMobile:PFProfile.maskPhone(item.mobile)}));this.setData({handoverSearchRows:more?this.data.handoverSearchRows.concat(rows):rows,handoverSearchPage:pageNo,handoverSearchHasMore:!!(result&&result.hasMore),handoverSearchBusy:false});}).catch(error=>{if(seq!==this.handoverSearchSeq||!alive()||error&&error.silent)return;this.setData({handoverSearchBusy:false,handoverSearchError:error.message||'查找失败，请重试'});});},
  selectHandoverHistory(e){const person=this.data.handoverSearchRows.find(row=>String(row.userId)===String(e.currentTarget.dataset.userId));if(!person||!this.assertManage())return;const pending=this.setHandoverSource({userId:person.userId,name:person.name,roleName:'历史任职',fromHistory:true});this.setData({handoverResult:null,reassignHint:'历史员工补交接：核实本组织在办事项后，按类别选择接收人。'});return pending;},
  pickHandoverLeaver(e){const source=this.data.apiLeavers[Number(e.detail.value)];if(source)return this.setHandoverSource(source);},
- resetHandoverPreview(){this.handoverPreviewSeq=(this.handoverPreviewSeq||0)+1;this.setData({handoverItems:[],handoverRequirements:[],handoverReceivers:{},handoverPreviewBusy:false,handoverPreviewReady:false,handoverPreviewError:''});},
+ resetHandoverPreview(){this.handoverPreviewSeq=(this.handoverPreviewSeq||0)+1;this.setData(emptyPreview());},
  syncHandoverReceivers(){
   const choices={},people=this.data.apiReceivers||[],previous=this.data.handoverReceivers||{};
   const requirements=(this.data.handoverItems||[]).filter(item=>item.inFlight>0).map(item=>{
-   const targetIndex=people.findIndex(person=>String(person.userId)===String(previous[item.domain]));
-   const target=targetIndex>=0?people[targetIndex]:null;if(target)choices[item.domain]=target.userId;
+   const candidates=eligibleReceivers(people,item.domain);
+   const targetIndex=candidates.findIndex(person=>String(person.userId)===String(previous[item.domain]));
+   const target=targetIndex>=0?candidates[targetIndex]:null;if(target)choices[item.domain]=target.userId;
    const hint=item.domain==='franchise-crm'?'请选择销售或销售负责人':['franchise-commission','franchise-engineering'].includes(item.domain)?'请选择工长或工程经理':'请选择接收人';
-   return {...item,targetIndex,targetName:target?target.name:hint};
+   return {...item,candidates,targetIndex,targetName:target?target.name:candidates.length?hint:'暂无符合岗位的在岗接收人'};
   });
   this.setData({handoverReceivers:choices,handoverRequirements:requirements});
  },
@@ -284,7 +342,7 @@ Page({
  loadHandoverPreview(){
   if(this.memberPageHidden)return Promise.resolve();
   const post=this.assertManage(),source=this.data.handoverSource;if(!post||!source)return Promise.resolve();
-  const seq=this.handoverPreviewSeq=(this.handoverPreviewSeq||0)+1,alive=http.sessionGuard();
+  const seq=this.handoverPreviewSeq=(this.handoverPreviewSeq||0)+1,alive=memberGuard();
   const current=()=>seq===this.handoverPreviewSeq&&!this.memberPageHidden&&alive()&&this.data.view==='api-members'&&this.data.handoverSource&&String(this.data.handoverSource.userId)===String(source.userId)&&String((auth.currentApiPost()||{}).orgId)===String(post.orgId)&&String((auth.currentApiPost()||{}).postId)===String(post.postId);
   this.setData({handoverPreviewBusy:true,handoverPreviewReady:false,handoverPreviewError:''});
   return orgApi.handoverPreview(post.orgId,source.userId).then(items=>{
@@ -294,16 +352,22 @@ Page({
   }).catch(error=>{if(current())this.setData({handoverPreviewBusy:false,handoverPreviewReady:false,handoverPreviewError:'在办事项暂时没加载，请重试读取后再交接。'});});
  },
  pickHandoverTarget(e){
-  if(this.data.handoverBusy)return;
-  const domain=e.currentTarget.dataset.domain,target=this.data.apiReceivers[Number(e.detail.value)];
-  if(!this.data.handoverRequirements.some(item=>item.domain===domain))return;
+  if(this.data.handoverBusy||this.data.apiMembersBusy||!this.assertManage())return;
+  const domain=e.currentTarget.dataset.domain,group=this.data.handoverRequirements.find(item=>item.domain===domain);
+  if(!group)return;
+  const target=group.candidates[Number(e.detail.value)];
   const choices={...this.data.handoverReceivers};if(target)choices[domain]=target.userId;else delete choices[domain];
   this.setData({handoverReceivers:choices});this.syncHandoverReceivers();
  },
- assertManage(){const post=http.token()?auth.currentApiPost():null;if(!post)return this.fail('请先登录后端账号')&&null;if(!isOrgManager(post))return this.fail('成员与权限由老板或门店负责人办理')&&null;
-  const ctx=this.handoverCtx;
-  if(!ctx||ctx.postId!==String(post.postId)||String(ctx.orgId)!==String(post.orgId)||(ctx.alive&&!ctx.alive())){this.resetHandoverPreview();this.setData({handoverSource:null,handoverLeaverIndex:0,apiReceivers:[],reassignHint:''});return this.fail('岗位或组织已切换，请重新选择交接人员')&&null;}
-  return post;},
+ assertManage(){
+  const post=http.token()?auth.currentApiPost():null,ctx=this.handoverCtx;
+  if(!isOrgManager(post)){this.resetMemberScope();this.fail(post?'成员与权限由老板或门店负责人办理':'请先登录后端账号');return null;}
+  if(this.memberPageHidden||this.data.memberRosterStatus==='loading'||this.data.memberRosterStatus==='error')return null;
+  if(!ctx||ctx.postId!==String(post.postId)||String(ctx.orgId)!==String(post.orgId)||(ctx.alive&&!ctx.alive())){
+   this.resetMemberScope({memberRosterStatus:'error'});this.fail('岗位或组织已切换，请重新选择交接人员');return null;
+  }
+  return post;
+ },
  // 隐藏时只缓存本会话结果；卸载或切会话后，旧提交不能再操作页面或占用新会话的忙碌状态。
  restoreHandoverOutcome(){
   const outcome=this.handoverDeferredOutcome;this.handoverDeferredOutcome=null;
@@ -313,7 +377,7 @@ Page({
   this.setData(patch);if(outcome.error)this.fail(outcome.error);
  },
  runHandoverAction(request,source,emergency){
-  const alive=http.sessionGuard(),seq=this.handoverActionSeq=(this.handoverActionSeq||0)+1;
+  const alive=memberGuard(),seq=this.handoverActionSeq=(this.handoverActionSeq||0)+1;
   const current=()=>alive()&&seq===this.handoverActionSeq&&!this.memberPageClosed;
   const cache=patch=>{this.handoverDeferredOutcome={...this.handoverDeferredOutcome,...patch,seq,alive};};
   this.handoverDeferredOutcome=null;this.setData({handoverBusy:true,handoverResult:null});
@@ -346,7 +410,7 @@ Page({
   const receivers={...this.data.handoverReceivers};
   return this.runHandoverAction(()=>orgApi.staffHandover({orgId:post.orgId,fromUserId:source.userId,receivers}),source,false);
  },
- confirmEmergency(){if(this.data.handoverBusy||this.data.apiMembersBusy||this.memberPageHidden||this.memberPageClosed)return;const post=this.assertManage();if(!post)return;const source=this.data.handoverSource;if(!source)return this.fail('请选择要撤权的成员');const blocked=this.memberRemovalReason(source.userId);if(blocked)return this.fail(blocked);wx.showModal({title:'紧急撤权',content:'立即撤销 '+source.name+' 在本组织的任职与钱包会话，不等待交接；个人负责的在途事项转入待分配，组织共享账款由财务岗继续处理。确认执行？',confirmText:'立即撤权',confirmColor:'#ad4a4a',success:r=>{if(!r.confirm||this.data.handoverBusy||this.data.apiMembersBusy||this.memberPageHidden||this.memberPageClosed)return;
+ confirmEmergency(){if(this.data.handoverBusy||this.data.apiMembersBusy||this.memberPageHidden||this.memberPageClosed)return;const post=this.assertManage();if(!post)return;const source=this.data.handoverSource;if(!source)return this.fail('请选择要撤权的成员');const blocked=this.memberRemovalReason(source.userId);if(blocked)return this.fail(blocked);const confirmedScope=memberGuard(post);wx.showModal({title:'紧急撤权',content:'立即撤销 '+source.name+' 在本组织的任职与钱包会话，不等待交接；个人负责的在途事项转入待分配，组织共享账款由财务岗继续处理。确认执行？',confirmText:'立即撤权',confirmColor:'#ad4a4a',success:r=>{if(!confirmedScope()||this.memberPageHidden)return;if(!r.confirm||this.data.handoverBusy||this.data.apiMembersBusy||this.memberPageHidden||this.memberPageClosed)return;
   // R8 P2-2：确认时核对捕获的岗位/组织与来源仍有效（弹窗打开期间可能切岗或刷新清源）
   const cur=this.assertManage();if(!cur)return;
   const srcNow=this.data.handoverSource;
@@ -354,8 +418,8 @@ Page({
   const nowBlocked=this.memberRemovalReason(source.userId);if(nowBlocked)return this.fail(nowBlocked);
   return this.runHandoverAction(()=>orgApi.staffEmergencyRevoke({orgId:post.orgId,userId:source.userId}),source,true);
  }});},
- reassignRow(e){const fromUserId=e.currentTarget.dataset.userId,name=e.currentTarget.dataset.name;const real=this.data.apiLeavers.find(l=>String(l.userId)===String(fromUserId));const pending=this.setHandoverSource(real?{...real}:{userId:fromUserId,name:name||('用户'+fromUserId),roleName:'已撤权'});wx.pageScrollTo({scrollTop:0,duration:0});this.setData({handoverResult:null,reassignHint:'待分配补交接：'+(name||'该成员')+'的在办事项，请按类别选择接收人后发起交接'});return pending;},
- pickMemberField(e){const key=e.currentTarget.dataset.key,index=Number(e.detail.value);
+ reassignRow(e){if(this.data.apiMembersBusy||!this.assertManage())return;const fromUserId=e.currentTarget.dataset.userId,name=e.currentTarget.dataset.name;const real=this.data.apiLeavers.find(l=>String(l.userId)===String(fromUserId));const pending=this.setHandoverSource(real?{...real}:{userId:fromUserId,name:name||('用户'+fromUserId),roleName:'已撤权'});wx.pageScrollTo({scrollTop:0,duration:0});this.setData({handoverResult:null,reassignHint:'待分配补交接：'+(name||'该成员')+'的在办事项，请按类别选择接收人后发起交接'});return pending;},
+ pickMemberField(e){if(this.data.apiMembersBusy||!this.assertManage())return;const key=e.currentTarget.dataset.key,index=Number(e.detail.value);
   if(key!=='teamIndex')return this.setData({['form.'+key]:index});
   const choice=(this.data.apiTeamChoices||[])[index];if(!choice||choice.missing)return;
   this.setData({'form.teamIndex':index,'form.memberTeamId':String(choice.deptId??'')});
@@ -368,7 +432,9 @@ Page({
  createGroup(){
   if(this.data.apiMembersBusy||this.teamCreatePending||this.memberPageHidden||this.memberPageClosed)return;
   const post=this.assertManage();if(!post)return;
-  const alive=http.sessionGuard(),scope=JSON.stringify([String(post.orgId),String(post.postId)]);
+  // 同一登录内任职可能原地改变；切走再回来也不是原弹窗的办理范围。
+  const sameMember=memberGuard(post),scope=this.teamCreateGeneration;
+  const alive=()=>sameMember()&&scope===this.teamCreateGeneration;
   const here=()=>alive()&&!this.memberPageHidden&&!this.memberPageClosed&&this.data.view==='api-members';
   wx.showModal({title:'新建分组',editable:true,placeholderText:'输入分组名称',confirmText:'创建',success:res=>{
    if(!res.confirm||!here()||this.teamCreatePending||this.data.apiMembersBusy)return;
@@ -400,23 +466,23 @@ Page({
   return {title:res&&res.mode==='EMERGENCY'?fromName+' 紧急撤权清单':fromName+(toName?' → '+toName:'')+' 交接清单',items,openCount:items.filter(row=>row.rawStatus==='PENDING_UNASSIGNED').length};
  },
  memberCandidates(mobile){const byUser=new Map();(this.data.apiStaffRows||[]).filter(row=>String(row.mobile||'').trim()===mobile).forEach(row=>{const key=String(row.userId||'');if(!key)return;let candidate=byUser.get(key);if(!candidate){candidate={userId:row.userId,name:row.name||'未命名员工',roles:[]};byUser.set(key,candidate);}const role=row.roleName||O.roles[row.roleCode]||row.roleCode||'未标注岗位';if(!candidate.roles.includes(role))candidate.roles.push(role);});return [...byUser.values()].map(candidate=>({...candidate,label:candidate.name+' · '+candidate.roles.join('/')+' · 编号 '+candidate.userId}));},
- memberAddContext(post,name,mobile,role,team){return {alive:http.sessionGuard(),accountGeneration:this.memberAccountGeneration||0,postId:String(post.postId),orgId:String(post.orgId),orgType:post.orgType,name,mobile,roleCode:role.id,teamId:team?team.deptId:null,roleName:role.name};},
+ memberAddContext(post,name,mobile,role,team){return {alive:memberGuard(),accountGeneration:this.memberAccountGeneration||0,postId:String(post.postId),orgId:String(post.orgId),orgType:post.orgType,name,mobile,roleCode:role.id,teamId:team?team.deptId:null,roleName:role.name};},
  sameMemberAddContext(ctx){let post=null;try{post=http.token()?auth.currentApiPost():null;}catch(e){return false;}const role=(this.data.apiRoleOptionsForAdd||[])[Number(this.data.form.roleIndex||0)],team=this.selectedMemberTeam();return team!==undefined&&!!post&&isOrgManager(post)&&String(post.postId)===ctx.postId&&String(post.orgId)===ctx.orgId&&(this.data.form.memberName||'').trim()===ctx.name&&(this.data.form.memberMobile||'').trim()===ctx.mobile&&!!role&&role.id===ctx.roleCode&&String(team?team.deptId:'')===String(ctx.teamId||'');},
  submitMember(ctx,userId){const payload={orgId:ctx.orgId,name:ctx.name,mobile:ctx.mobile,roleCode:ctx.roleCode,teamId:ctx.teamId};if(userId!==undefined&&userId!==null)payload.userId=userId;const request=ctx.orgType==='store'?orgApi.openStaffAccount(payload):orgApi.addStaff(payload);request.then(result=>{if(!ctx.alive()||ctx.accountGeneration!==(this.memberAccountGeneration||0))return;if(!this.sameMemberAddContext(ctx)){this.setData({apiMembersBusy:false});return this.fail('添加信息或工作身份已变化，请重新确认');}const delivery=ctx.orgType==='store'?{accountId:result.accountId,personName:result.name||ctx.name,roleName:result.roleName||ctx.roleName,shortOrgName:result.shortOrgName||'',orgName:result.orgName||'',loginName:result.loginName||'',initialPassword:result.initialPassword||null,reusedUser:!!result.reusedUser}:null;this.setData({apiMembersBusy:false,staffAccountDelivery:delivery,'form.memberName':'','form.memberMobile':''});wx.showToast({title:delivery?'员工账号已开通':'已加入并指派'+ctx.roleName,icon:'none'});this.loadApiMembers();}).catch(e=>{if(!ctx.alive()||ctx.accountGeneration!==(this.memberAccountGeneration||0)||e&&e.silent)return;if(ctx.orgType!=='store'&&e&&e.code===STAFF_MOBILE_AMBIGUOUS&&userId===undefined)return this.chooseMemberAccount(ctx);this.setData({apiMembersBusy:false});this.fail(e.message||'添加失败，请重试');});},
  chooseMemberAccount(ctx){if(!this.sameMemberAddContext(ctx)){this.setData({apiMembersBusy:false});return this.fail('添加信息或工作身份已变化，请重新确认');}const candidates=this.memberCandidates(ctx.mobile);if(!candidates.length){this.setData({apiMembersBusy:false});return this.fail('本店成员列表无可分辨候选，请联系总部核对同号账号');}try{wx.showActionSheet({itemList:candidates.map(candidate=>candidate.label),success:result=>{try{if(!ctx.alive())return;if(!this.sameMemberAddContext(ctx)){this.setData({apiMembersBusy:false});return this.fail('添加信息或工作身份已变化，请重新确认');}const selected=candidates[Number(result.tapIndex)],fresh=selected&&this.memberCandidates(ctx.mobile).find(candidate=>String(candidate.userId)===String(selected.userId));if(!fresh){this.setData({apiMembersBusy:false});return this.fail('员工候选已变化，请刷新后重新选择');}this.submitMember(ctx,fresh.userId);}catch(e){this.setData({apiMembersBusy:false});this.fail('选择员工失败，请重试');}},fail:()=>{if(ctx.alive())this.setData({apiMembersBusy:false});}});}catch(e){this.setData({apiMembersBusy:false});this.fail('员工选择器打开失败，请重试');}},
  addMember(){if(this.data.apiMembersBusy)return;const post=this.assertManage();if(!post)return;this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({staffAccountDelivery:null});const name=(this.data.form.memberName||'').trim(),mobile=(this.data.form.memberMobile||'').trim(),roles=this.data.apiRoleOptionsForAdd;if(!name)return this.fail('请填写员工姓名');if(!/^1\d{10}$/.test(mobile))return this.fail('请输入正确的手机号');const role=roles[Number(this.data.form.roleIndex||0)];if(!role)return this.fail('请选择岗位');const team=this.selectedMemberTeam();if(team===undefined)return this.fail('原分组已变更，请重新选择部门');const ctx=this.memberAddContext(post,name,mobile,role,team);this.setData({apiMembersBusy:true});this.submitMember(ctx);},
- copyStaffAccount(){const delivery=this.data.staffAccountDelivery;if(!delivery||!delivery.loginName)return this.fail('账号信息已失效，请重新开通或查询');const lines=['姓名：'+(delivery.personName||'员工'),'岗位：'+(delivery.roleName||'员工'),'门店：'+(delivery.shortOrgName||delivery.orgName||'当前门店'),'员工登录账号：'+delivery.loginName,delivery.initialPassword?'密码请单独复制转发':'密码沿用原密码','小程序登录请输入以上完整账号，不使用姓名或简称。'];wx.setClipboardData({data:lines.join('\n'),success:()=>wx.showToast({title:delivery.initialPassword?'账号已复制，密码请单独复制':'账号已复制，可发送给员工',icon:'none'}),fail:()=>this.fail('复制失败，请长按账号手动复制')});},
- copyInitialPassword(){const delivery=this.data.staffAccountDelivery;if(!delivery||!delivery.initialPassword)return this.fail('初始密码已失效或不存在，请改用原密码');wx.setClipboardData({data:delivery.initialPassword,success:()=>wx.showToast({title:'密码已复制，请粘贴后立即转发，并提醒员工尽快改密',icon:'none'}),fail:()=>this.fail('复制失败，请长按密码手动复制')});},
+ copyStaffAccount(){if(this.data.memberRosterStatus!=='ready'||!this.assertManage())return;const delivery=this.data.staffAccountDelivery;if(!delivery||!delivery.loginName)return this.fail('账号信息已失效，请重新开通或查询');const lines=['姓名：'+(delivery.personName||'员工'),'岗位：'+(delivery.roleName||'员工'),'门店：'+(delivery.shortOrgName||delivery.orgName||'当前门店'),'员工登录账号：'+delivery.loginName,delivery.initialPassword?'密码请单独复制转发':'密码沿用原密码','小程序登录请输入以上完整账号，不使用姓名或简称。'];wx.setClipboardData({data:lines.join('\n'),success:()=>wx.showToast({title:delivery.initialPassword?'账号已复制，密码请单独复制':'账号已复制，可发送给员工',icon:'none'}),fail:()=>this.fail('复制失败，请长按账号手动复制')});},
+ copyInitialPassword(){if(this.data.memberRosterStatus!=='ready'||!this.assertManage())return;const delivery=this.data.staffAccountDelivery;if(!delivery||!delivery.initialPassword)return this.fail('初始密码已失效或不存在，请改用原密码');wx.setClipboardData({data:delivery.initialPassword,success:()=>wx.showToast({title:'密码已复制，请粘贴后立即转发，并提醒员工尽快改密',icon:'none'}),fail:()=>this.fail('复制失败，请长按密码手动复制')});},
  memberRemovalReason(userId,postId){const post=auth.currentApiPost();return (this.data.apiStaffRows||[]).some(row=>(postId!=null?String(row.postId)===String(postId):String(row.userId)===String(userId))&&isReservedMemberRole(post,row.roleCode))?RESERVED_MEMBER_REASON:'';},
  revokeRow(e){
   const post=this.assertManage();if(!post)return;
   const postId=e.currentTarget.dataset.postId,name=e.currentTarget.dataset.name;
   const blocked=this.memberRemovalReason(null,postId);if(blocked)return this.fail(blocked);
-  wx.showModal({title:'撤销任职',content:'撤销 '+name+' 的该岗位？撤销后其登录将不再显示此身份。',confirmText:'撤销',success:r=>{
-   if(!r.confirm)return;
+  const confirmedScope=memberGuard(post);wx.showModal({title:'撤销任职',content:'撤销 '+name+' 的该岗位？撤销后其登录将不再显示此身份。',confirmText:'撤销',success:r=>{
+   if(!confirmedScope()||this.memberPageHidden)return;if(!r.confirm)return;
    const current=this.assertManage();if(!current)return;
    if(String(current.postId)!==String(post.postId)||String(current.orgId)!==String(post.orgId))return this.fail('工作身份已变化，请重新确认');
-   const alive=http.sessionGuard();
+   const alive=memberGuard();
    const nowBlocked=this.memberRemovalReason(null,postId);if(nowBlocked)return this.fail(nowBlocked);
    orgApi.revokePost(postId).then(()=>{if(!alive())return;wx.showToast({title:'已撤销'});this.loadApiMembers();}).catch(err=>{if(alive()&&!err.silent){this.fail(err.message||'撤销结果未确认，请核对成员和待分配清单');this.loadApiMembers();}});
   }});
@@ -426,11 +492,11 @@ Page({
   const post=this.assertManage();if(!post)return;
   const userId=e.currentTarget.dataset.userId,name=e.currentTarget.dataset.name,raw=e.currentTarget.dataset.active,active=raw===true||raw==='true';
   const blocked=this.memberRemovalReason(userId);if(active&&blocked)return this.fail(blocked);
-  wx.showModal({title:active?'停用员工':'恢复任职',content:active?'停用后 '+name+' 在本组织的全部任职立即撤销，个人负责的在途事项转入待分配，组织共享账款由财务岗继续处理。请按清单安排补交接，其他组织不受影响。':'全局停用请联系平台管理员启用；本组织停职请通过「加人/追加岗位」重新指派岗位。',confirmText:active?'停用':'知道了',showCancel:active,success:r=>{
-   if(!r.confirm||!active||this.data.handoverBusy||this.data.apiMembersBusy)return;
+  const confirmedScope=memberGuard(post);wx.showModal({title:active?'停用员工':'恢复任职',content:active?'停用后 '+name+' 在本组织的全部任职立即撤销，个人负责的在途事项转入待分配，组织共享账款由财务岗继续处理。请按清单安排补交接，其他组织不受影响。':'全局停用请联系平台管理员启用；本组织停职请通过「加人/追加岗位」重新指派岗位。',confirmText:active?'停用':'知道了',showCancel:active,success:r=>{
+   if(!confirmedScope()||this.memberPageHidden)return;if(!r.confirm||!active||this.data.handoverBusy||this.data.apiMembersBusy)return;
    const current=this.assertManage();if(!current)return;
    if(String(current.postId)!==String(post.postId)||String(current.orgId)!==String(post.orgId))return this.fail('工作身份已变化，请重新确认');
-   const alive=http.sessionGuard();
+   const alive=memberGuard();
    const nowBlocked=this.memberRemovalReason(userId);if(nowBlocked)return this.fail(nowBlocked);
    this.setData({handoverBusy:true,handoverResult:null});orgApi.staffEmergencyRevoke({orgId:current.orgId,userId}).then(result=>{if(!alive())return;this.setData({handoverResult:{...this.handoverResultView(result,name,''),title:name+' 停用与待交接清单'}});wx.showToast({title:'已停用，请核对交接清单',icon:'none'});return this.loadApiMembers();}).then(()=>{if(alive())this.setData({handoverBusy:false});}).catch(err=>{if(alive()&&!err.silent){this.setData({handoverBusy:false});this.fail(err.message||'停用结果未确认，请核对成员和待分配清单');this.loadApiMembers();}});
   }});
@@ -573,7 +639,7 @@ Page({
   if(http.token())return this.resumeLogin();
   this.setData({loginLandingRetry:false,error:'登录已失效，请重新登录'});
  },
- onHide(){this.stopIdentityLanding();if(['profile','identity'].includes(this.data.view)&&(this.data.profileLoading||this.data.busy)&&http.token()){this.__profileNeedsRefresh=true;this.setData({profileLoading:false});}if(this.data.view==='messages'){this.__messagesGen=(this.__messagesGen||0)+1;require('./platform-messages-page').invalidateAction(this);}this.__policySeq=(this.__policySeq||0)+1;this.loginPolicyPromise=null;this.__profileGeneration=(this.__profileGeneration||0)+1;if(this.data.view==='profile')this.setData({busy:false});if(this.data.view==='login')this.cancelLoginFlow({clearSensitive:true});if(this.data.view==='api-members'){this.memberPageHidden=true;this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.resetHandoverPreview();this.resetHandoverSearch();this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({apiMembersBusy:false,staffAccountDelivery:null,apiStaffRows:[],memberRosterStatus:''});}},
+ onHide(){this.stopIdentityLanding();if(['profile','identity'].includes(this.data.view)&&(this.data.profileLoading||this.data.busy)&&http.token()){this.__profileNeedsRefresh=true;this.setData({profileLoading:false});}if(this.data.view==='messages'){this.__messagesGen=(this.__messagesGen||0)+1;require('./platform-messages-page').invalidateAction(this);}this.__policySeq=(this.__policySeq||0)+1;this.loginPolicyPromise=null;this.__profileGeneration=(this.__profileGeneration||0)+1;if(this.data.view==='profile')this.setData({busy:false});if(this.data.view==='login')this.cancelLoginFlow({clearSensitive:true});if(this.data.view==='api-members'){this.memberPageHidden=true;this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.resetHandoverPreview();this.resetHandoverSearch();this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({...emptyRoster(),apiMembersBusy:false,staffAccountDelivery:null,memberRosterStatus:''});}},
  onUnload(){this.stopIdentityLanding();this.__photoSelections=null;this.memberPageClosed=true;this.handoverActionSeq=(this.handoverActionSeq||0)+1;this.handoverDeferredOutcome=null;this.memberPageHidden=true;this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.resetHandoverPreview();this.resetHandoverSearch();if(this.data.view==='messages')require('./platform-messages-page').invalidateAction(this,false);this.__messagesGen=(this.__messagesGen||0)+1;this.__messagesFlight=null;this.__policySeq=(this.__policySeq||0)+1;this.loginPolicyPromise=null;this.__profileGeneration=(this.__profileGeneration||0)+1;this.cancelLoginFlow({clearSensitive:true});this.memberAccountGeneration=(this.memberAccountGeneration||0)+1;this.setData({apiMembersBusy:false,staffAccountDelivery:null});},
  logout(){this.setData({modal:{type:'logout',title:'退出登录',text:'退出后保留本机已有记录，可重新登录查看。'}});},
  confirmModal(){const m=this.data.modal;if(!m)return;if(m.type==='logout'){try{A.mutate(s=>{A.logout(s);});wx.switchTab({url:'/pages/profile/index'});}catch(e){this.fail('退出失败，请重试');}return;}if(m.type==='lesson')return this.completeLesson();if(m.type==='demo'||m.type==='cancel'||m.type==='cancel-resolution')return this.perform(m.action);this.closeModal();},closeModal(){this.setData({modal:null,error:''});},

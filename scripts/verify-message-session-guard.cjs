@@ -46,8 +46,12 @@ const assert = require('node:assert/strict');
   http.saveSession({ postId: 11 });
 
   const open = url => { wx.reLaunch({ url }); return getCurrentPages().at(-1); };
+  const firstRequests=[];
+  const replyFirst=options=>{firstRequests.push(options.url);options.success({statusCode:200,data:{code:0,data:MSG(ID_A,'首屏')}});};
+  handlers.push(replyFirst,replyFirst);
   let page = open('/pages/account/index?view=messages');
   await wait(30);
+  ok(firstRequests.length===1,'首次进入消息中心仅发一笔列表请求');
   handlers.length = 0; holds.length = 0; // 清掉 onShow 自发的请求残留
 
   console.log('[msg-guard] 同会话重叠刷新：A 挂起 → B 即时 → 释放 A → 旧响应丢弃');
