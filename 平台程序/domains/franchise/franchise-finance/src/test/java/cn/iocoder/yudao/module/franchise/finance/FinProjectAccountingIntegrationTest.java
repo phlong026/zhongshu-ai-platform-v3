@@ -803,6 +803,45 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         return legacyHash;
     }
 
+    @Test void preFilingBusinessAndEngineeringCommissionsReduceContributionNotEngineeringMarginOrWages() {
+        long org=finance.orgId();
+        long first=payments.registerPayable(finance,"business-claim",new FinPaymentService.PayableCommand(
+                org,null,"performance",900,"业务员","perf-commission:contract:"+contract+":BUSINESS:81:1:75"));
+        payments.registerPayable(finance,"engineering-claim",new FinPaymentService.PayableCommand(
+                org,project,"performance",600,"工程师","perf-commission:contract:"+contract+":ENGINEERING:82:1:76"));
+        var read=accounting.get(finance,project);
+        assertThat(read).containsEntry("confirmedCostCents","0").containsEntry("grossProfitCents","100000")
+                .containsEntry("projectContributionProfitCents","98500").containsEntry("projectCommissionCents","1500");
+        var lines=(List<Map<String,Object>>)read.get("projectCommissionLines");
+        assertThat(lines).hasSize(2).anySatisfy(line->assertThat(line)
+                .containsEntry("source","CONTRACT").containsEntry("payableId",Long.toString(first))
+                .containsEntry("jobFamily","BUSINESS").containsEntry("payrollRecordId",null));
+    }
+
+    @Test void preFilingCommissionPaymentAndReturnFollowOnlyTheSingleOriginalContractProject() {
+        long org=finance.orgId(), payment=IdWorker.getId();
+        LocalDate date=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        String month=java.time.YearMonth.from(date).toString();
+        long bill=payments.registerPayable(finance,"prior-claim",new FinPaymentService.PayableCommand(
+                org,null,"performance",900,"业务员","perf-commission:contract:"+contract+":BUSINESS:81:1:75"));
+        jdbc.update("""
+            INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,operator_user_id,pay_date)
+            VALUES(?,?,?,900,?,?)
+            """,payment,org,bill,finance.userId(),date);
+        long refund=refunds.registerExpense(finance,"commission-return",new FinRefundService.ExpenseRefundCommand(
+                payment,150,"提成实退",date,"commission-refund",null,null));
+        assertThat(cash.entries(finance,month,"project:"+project,1,30).getList())
+                .extracting(line->line.get("id")).containsExactlyInAnyOrder(Long.toString(payment),Long.toString(refund));
+        assertThat(cash.entries(finance,month,"unassigned",1,30).getList()).isEmpty();
+        var boss=fixture.post(org,"boss",null);
+        directory(boss);actor(boss);
+        assertThat((List<Map<String,Object>>)cash.overview(boss,month).get("groups")).anySatisfy(row->assertThat(row)
+                .containsEntry("groupKey","project:"+project).containsEntry("netCashCents","-750"));
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?",project);
+        assertThat(cash.entries(boss,month,"project:"+project,1,30).getList()).isEmpty();
+        assertThat(cash.entries(boss,month,"unassigned",1,30).getList()).hasSize(2);
+    }
+
     @Test void preCommissionConfirmationRemainsCurrentUntilProjectCommissionIsAdded() {
         String legacyHash=insertLegacyConfirmation();
         var read=accounting.get(finance, project);
