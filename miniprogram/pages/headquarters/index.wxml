@@ -35,10 +35,11 @@
       </block>
       <block wx:elif="{{section==='books'}}">
         <block wx:if="{{companyIndex===0}}"><text class="hq-section-caption">选择公司，查看其公司账、项目账和前期账本</text><button wx:for="{{companies}}" wx:key="id" class="hq-card hq-entry" data-index="{{index}}" bindtap="chooseBookCompany"><view><text class="hq-title">{{item.name}}</text><text class="hq-meta">{{item.brandName}}</text></view><text class="hq-arrow">›</text></button><text wx:if="{{!companies.length&&!loading}}" class="hq-empty">当前品牌下暂无可查看的公司</text></block>
-        <block wx:else><button wx:for="{{books}}" wx:key="scope" class="hq-card hq-entry" data-index="{{index}}" bindtap="openBook"><view><text class="hq-title">{{item.name}}</text><text class="hq-meta">{{item.type}} · {{item.status}}</text></view><text class="hq-arrow">›</text></button><text wx:if="{{!books.length&&!loading&&!error}}" class="hq-empty">当前公司暂无匹配的账本</text></block>
+        <block wx:else><button wx:for="{{books}}" wx:key="scope" class="hq-card hq-entry" data-index="{{index}}" bindtap="openBook"><view><text class="hq-title">{{item.name}}</text><text class="hq-meta">{{item.type}} · {{item.status}}</text></view><text class="hq-arrow">›</text></button><text wx:if="{{!filtersDirty&&!books.length&&!loading&&!error}}" class="hq-empty">当前公司暂无匹配的账本</text></block>
       </block>
       <block wx:else>
-        <view class="hq-results-heading"><text class="hq-meta">共 {{total}} 条 · 已显示 {{rows.length}} 条</text><text class="hq-meta">只读查询</text></view>
+        <text wx:if="{{filtersDirty}}" class="hq-meta">筛选已变化，请重新查询后导出</text>
+        <view wx:else class="hq-results-heading"><text class="hq-meta">共 {{total}} 条 · 已显示 {{rows.length}} 条</text><text class="hq-meta">只读查询</text></view>
         <button wx:for="{{rows}}" wx:key="id" class="hq-card hq-record" data-index="{{index}}" bindtap="openRow">
           <view class="hq-record-top"><text class="hq-title">{{item.name}}</text><text class="hq-status">{{item.status}}</text></view>
           <text class="hq-company">{{item.brandName}} · {{item.companyName}}</text>
@@ -47,9 +48,9 @@
           <view wx:if="{{section==='customers'}}" class="hq-progress"><view class="hq-progress-caption"><text>{{item.step}}</text><text>{{item.progress===null?'暂无进度':item.progress+'%'}}</text></view><view wx:if="{{item.progress!==null}}" class="hq-progress-track"><view style="width:{{item.progress}}%"></view></view></view>
           <text class="hq-open-hint">查看详情 ›</text>
         </button>
-        <text wx:if="{{!rows.length&&!loading&&!error}}" class="hq-empty">当前范围暂无匹配记录</text>
+        <text wx:if="{{!filtersDirty&&!rows.length&&!loading&&!error}}" class="hq-empty">当前范围暂无匹配记录</text>
         <button wx:if="{{hasMore}}" class="hq-outline hq-more" disabled="{{loading}}" loading="{{loading}}" bindtap="more">加载更多</button>
-        <view class="hq-card hq-export"><text class="hq-title">导出查询记录</text><text class="hq-meta">按已查询的品牌、公司和条件生成 CSV，最多 50,000 条。每次导出均记录操作日志。</text><button class="hq-outline" disabled="{{loading||fileBusy||!!error}}" loading="{{fileBusy}}" bindtap="exportRows">生成当前筛选的导出文件</button><button wx:if="{{exportReady}}" class="hq-primary" disabled="{{fileBusy}}" bindtap="shareExport">保存 / 发送导出文件</button><text wx:if="{{exportError}}" class="hq-error">{{exportError}}</text></view>
+        <view class="hq-card hq-export"><text class="hq-title">导出查询记录</text><text class="hq-meta">按已查询的品牌、公司和条件生成 CSV，最多 50,000 条。每次导出均记录操作日志。</text><button class="hq-outline" disabled="{{!canExport||loading||fileBusy||!!error}}" loading="{{fileBusy}}" bindtap="exportRows">生成当前筛选的导出文件</button><button wx:if="{{exportReady}}" class="hq-primary" disabled="{{fileBusy}}" bindtap="shareExport">保存 / 发送导出文件</button><text wx:if="{{exportError}}" class="hq-error">{{exportError}}</text></view>
       </block>
     </block>
   </view>
