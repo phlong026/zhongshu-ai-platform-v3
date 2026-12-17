@@ -4,7 +4,10 @@ package cn.iocoder.yudao.module.franchise.api;
 public final class ContractCashSql {
     private ContractCashSql() { }
 
-    public static final String ATTRIBUTION = """
+    // Only trusted, constant sources are substituted. A historical brief must not see
+    // engineering claims or sales links that first become effective after its cutoff.
+    private static String attribution(String stageLinks, String collections) {
+        return """
         contract_receipt_claims AS (
           SELECT r.id receipt_id, r.company_id, s.contract_id, s.id stage_id,
                  CASE WHEN s.id IS NOT NULL THEN c.customer_id ELSE e.customer_id END customer_id,
@@ -13,13 +16,13 @@ public final class ContractCashSql {
                       WHEN e.id IS NOT NULL THEN LEAST(r.amount_cents, e.amount_cents)
                       ELSE 0 END contract_cents
           FROM fr_fin_receipt r
-          LEFT JOIN fr_sale_stage_receipt x ON x.company_id=r.company_id AND x.receipt_id=r.id
+          LEFT JOIN %1$s x ON x.company_id=r.company_id AND x.receipt_id=r.id
           LEFT JOIN fr_sale_contract c ON c.company_id=x.company_id AND c.id=x.contract_id AND NOT c.deleted
             AND c.signed_date IS NOT NULL
           LEFT JOIN fr_sale_payment_stage s ON s.company_id=c.company_id AND s.contract_id=c.id AND s.id=x.stage_id
           LEFT JOIN LATERAL (
             SELECT min(e.id) id, min(e.project_id) project_id, min(p.customer_id) customer_id, min(e.amount_cents) amount_cents
-            FROM fr_eng_collection e JOIN fr_eng_collection_term t
+            FROM %2$s e JOIN fr_eng_collection_term t
               ON t.company_id=e.company_id AND t.project_id=e.project_id AND t.stage=e.stage
             JOIN fr_eng_project p ON p.company_id=e.company_id AND p.id=e.project_id
             WHERE e.company_id=r.company_id AND e.receipt_id=r.id
@@ -28,7 +31,7 @@ public final class ContractCashSql {
           WHERE r.company_id=(SELECT org FROM cfg) AND r.status='已登记' AND NOT r.deleted
         ),
         contract_refund_claims AS (
-          SELECT f.id refund_id, f.company_id,
+          SELECT f.id refund_id, f.company_id, f.receipt_id, f.date refund_date,
                  LEAST(f.amount_cents, GREATEST(0, COALESCE(c.contract_cents,0) - COALESCE(
                    sum(f.amount_cents) OVER (PARTITION BY f.company_id,f.receipt_id
                      ORDER BY f.date NULLS LAST,f.id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0)))::bigint contract_cents
@@ -37,6 +40,33 @@ public final class ContractCashSql {
           WHERE f.company_id=(SELECT org FROM cfg) AND f.status='已核实' AND NOT f.deleted
             AND f.replaced_by_id IS NULL AND f.refund_direction='client'
         )
+        """.formatted(stageLinks, collections);
+    }
+
+    public static final String ATTRIBUTION = attribution("fr_sale_stage_receipt", "fr_eng_collection");
+
+    /**
+     * Formal terms at cfg(org,today). One receipt belongs to one stage (uk_fr_sale_stage_receipt).
+     * For a balance, capping the cumulative customer refunds at the allocated share is the
+     * aggregate equivalent of the ordered per-refund caps in ATTRIBUTION. Never subtract the
+     * unallocated remainder of the original receipt, or use a later receipt/refund.
+     */
+    public static final String STAGE_NET_AT_CUTOFF = """
+        SELECT a.company_id,a.contract_id,a.stage_id,
+               sum(LEAST(r.amount_cents,a.amount_cents))::bigint AS gross,
+               sum(LEAST(LEAST(r.amount_cents,a.amount_cents),COALESCE(f.refunded,0)))::bigint AS refunded,
+               sum(GREATEST(0,LEAST(r.amount_cents,a.amount_cents)-COALESCE(f.refunded,0)))::bigint AS collected
+        FROM cfg d JOIN fr_sale_stage_receipt a ON a.company_id=d.org
+        JOIN fr_fin_receipt r ON r.company_id=a.company_id AND r.id=a.receipt_id
+          AND r.status='已登记' AND NOT r.deleted AND r.received_date<=d.today
+        LEFT JOIN (
+            SELECT f.company_id,f.receipt_id,sum(f.amount_cents) AS refunded
+            FROM fr_fin_refund f JOIN cfg d ON d.org=f.company_id
+            WHERE f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
+              AND f.refund_direction='client' AND f.date<=d.today
+            GROUP BY f.company_id,f.receipt_id
+        ) f ON f.company_id=a.company_id AND f.receipt_id=a.receipt_id
+        GROUP BY a.company_id,a.contract_id,a.stage_id
         """;
 
     /**
@@ -44,7 +74,8 @@ public final class ContractCashSql {
      * already scoped to the reader, and ATTRIBUTION. A null amount means an unverifiable term,
      * not settlement. Keep source rows, contract accounting and dated cash-flow totals separate.
      */
-    public static final String ENGINEERING_AGREEMENTS = """
+    private static String agreements(String stageLinks, String collections, String projectRule) {
+        return """
         engineering_agreed_remaining AS (
           SELECT t.id,t.company_id,t.project_id,t.stage,t.amount_cents expected_cents,
                  CASE WHEN NOT n.needs_review THEN n.collected END confirmed_cents,
@@ -63,12 +94,11 @@ public final class ContractCashSql {
                 WHEN a.engineering_collection_id=x.id AND a.engineering_project_id=x.project_id
                   AND a.contract_id IS NULL THEN
                   CASE WHEN r.received_date>d.today THEN 0 ELSE a.contract_cents-COALESCE((
-                    SELECT sum(fa.contract_cents) FROM fr_fin_refund f JOIN contract_refund_claims fa
-                      ON fa.company_id=f.company_id AND fa.refund_id=f.id
-                    WHERE f.company_id=x.company_id AND f.receipt_id=x.receipt_id AND f.date<=d.today
+                    SELECT sum(f.contract_cents) FROM contract_refund_claims f
+                    WHERE f.company_id=x.company_id AND f.receipt_id=x.receipt_id AND f.refund_date<=d.today
                   ),0) END
               END net
-              FROM fr_eng_collection x
+              FROM %2$s x
               LEFT JOIN fr_fin_receipt r ON r.company_id=x.company_id AND r.id=x.receipt_id AND NOT r.deleted
                 AND (r.project_id IS NULL OR r.project_id=x.project_id)
                 AND (r.customer_id IS NULL OR p.customer_id IS NULL OR r.customer_id=p.customer_id)
@@ -84,17 +114,23 @@ public final class ContractCashSql {
                         AND other_project.customer_id=b.customer_id
                         AND (b.commission_id IS NULL OR other_project.source_commission_id=b.commission_id)))))
                 -- Even a voided receipt needs one provable original; a broken link is never a zero.
-                AND NOT EXISTS (SELECT 1 FROM fr_eng_collection other WHERE other.company_id=x.company_id
+                AND NOT EXISTS (SELECT 1 FROM %2$s other WHERE other.company_id=x.company_id
                   AND other.receipt_id=x.receipt_id AND other.id<>x.id)
-                AND NOT EXISTS (SELECT 1 FROM fr_sale_stage_receipt sr WHERE sr.company_id=r.company_id
+                AND NOT EXISTS (SELECT 1 FROM %1$s sr WHERE sr.company_id=r.company_id
                   AND sr.receipt_id=r.id)
               LEFT JOIN contract_receipt_claims a ON a.company_id=r.company_id AND a.receipt_id=r.id
               WHERE x.company_id=t.company_id AND x.project_id=t.project_id
                 AND x.stage=t.stage AND x.occurred_at<=d.today
             ) v
           ) n
-          WHERE p.sale_contract_id IS NULL AND t.amount_cents>0
-            AND (t.create_time AT TIME ZONE 'Asia/Shanghai')::date<=d.today
+          WHERE t.amount_cents>0 AND (t.create_time AT TIME ZONE 'Asia/Shanghai')::date<=d.today
+            %3$s
+        )
+        """.formatted(stageLinks, collections, projectRule);
+    }
+
+    public static final String ENGINEERING_AGREEMENTS = agreements("fr_sale_stage_receipt", "fr_eng_collection", """
+            AND p.sale_contract_id IS NULL
             -- 同客户已有签约历史、收据已归入正式分期时，不能再按旧约定催款。
             AND NOT EXISTS (
               SELECT 1 FROM fr_sale_contract c
@@ -114,6 +150,20 @@ public final class ContractCashSql {
               WHERE x.company_id=p.company_id AND x.project_id=p.id AND x.occurred_at<=d.today
                 AND NOT c.deleted AND c.signed_date<=d.today AND c.status IN ('SIGNED','VOIDED')
             )
-        )
-        """;
+        """);
+
+    /**
+     * Dated reports supply cfg(org,today), signed_history, sale_terms and the historically
+     * eligible agreement_projects. Net refunds use the same ordered, capped allocation as
+     * the project ledger. An engineering entry linked to a formal term is not a second receipt.
+     */
+    public static final String AT_CUTOFF = """
+        dated_stage_links AS NOT MATERIALIZED (
+            SELECT a.* FROM fr_sale_stage_receipt a
+            JOIN signed_history c ON c.company_id=a.company_id AND c.id=a.contract_id
+        ), dated_collections AS NOT MATERIALIZED (
+            SELECT x.* FROM fr_eng_collection x JOIN cfg d ON d.org=x.company_id AND x.occurred_at<=d.today
+        ),
+        """ + attribution("dated_stage_links", "dated_collections") + ", "
+        + agreements("dated_stage_links", "dated_collections", "");
 }

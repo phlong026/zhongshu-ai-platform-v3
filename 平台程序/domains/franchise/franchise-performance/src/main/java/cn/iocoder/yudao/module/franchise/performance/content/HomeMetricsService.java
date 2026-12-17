@@ -331,7 +331,8 @@ public class HomeMetricsService {
             )
         )
         """;
-    private static final String COMMON_BALANCES = """
+    private static String balances(String stageNet) {
+        return """
         , debts AS (
           SELECT s.stage stage_code,s.id::text id,s.id::text stage_id,NULL::text agreement_term_id,c.name title,CASE s.stage WHEN 'SIGN_AFTER' THEN '签约后收款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款' WHEN 'tail' THEN '交付尾款' ELSE s.stage END subtitle,s.due_date date,
           CASE WHEN s.due_date IS NULL THEN 'UNDATED' ELSE 'FINANCE_REGISTERED' END date_source,
@@ -339,7 +340,7 @@ public class HomeMetricsService {
           'receivable'::text source_type,s.contract_id::text source_id,c.id::text customer_id,
           (SELECT min(p.id)::text FROM project_contracts p WHERE p.company_id=s.company_id AND p.effective_contract_id=s.contract_id HAVING count(*)=1) project_id
           FROM sale_terms s LEFT JOIN (
-        """+UnifiedStageAccountPort.STAGE_NET+"""
+        """ + stageNet + """
           ) collected ON collected.stage_id=s.id AND collected.company_id=s.company_id JOIN customers c ON c.id=s.customer_id AND c.company_id=s.company_id
           UNION ALL
           SELECT t.stage stage_code,t.id::text id,
@@ -372,8 +373,10 @@ public class HomeMetricsService {
           FROM fr_fin_payable q WHERE q.company_id=(SELECT org FROM cfg) AND NOT q.deleted AND q.status<>'已作废'
         )
         """;
-    private static final String COMMON_VERIFIED = COMMON_FACTS + ContractCashSql.ENGINEERING_AGREEMENTS + COMMON_BALANCES;
-    private static final String COMMON_COMPAT = COMMON_FACTS + COMPAT_AGREEMENTS + COMMON_BALANCES;
+    }
+    private static final String COMMON_VERIFIED = COMMON_FACTS + ContractCashSql.ENGINEERING_AGREEMENTS
+            + balances(ContractCashSql.STAGE_NET_AT_CUTOFF);
+    private static final String COMMON_COMPAT = COMMON_FACTS + COMPAT_AGREEMENTS + balances(UnifiedStageAccountPort.STAGE_NET);
 
     private String query(PostSnapshot p,Metric m,boolean verifiedReceivable) {
         // cash 内部辅助列不向客户端暴露，所有指标共享这九个稳定字段。

@@ -86,6 +86,22 @@ export function mergeStatusBuckets(base: string[], actual?: StatusBuckets | null
   return out
 }
 
+/** 有待核原单时，不把已核小计、账龄或回款率当作全量。 */
+export function receivableSummary(report?: OperatingAnalytics | null) {
+  const totals = report?.totals
+  const count = Number(totals?.agreementReviewCount)
+  if (!(count > 0)) {
+    return { cents: totals?.receivableCents, aging: report?.receivableAging, rate: totals?.collectionRate, note: '' }
+  }
+  const known = totals?.hasVerifiedTerms === true && totals.verifiedReceivableCents != null
+  return {
+    cents: known ? totals.verifiedReceivableCents : null,
+    aging: known ? report?.verifiedReceivableAging : null,
+    rate: null,
+    note: (known ? '已核小计' : '暂无已核金额') + ' · 待核 ' + count + ' 期'
+  }
+}
+
 /** 分 → 元（两位小数、千分位）。 */
 export function centsToYuan(cents: number | null | undefined): string {
   if (cents === null || cents === undefined || Number.isNaN(cents)) return '-'

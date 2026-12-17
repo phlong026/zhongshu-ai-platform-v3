@@ -90,6 +90,9 @@ class FinPayrollIntegrationTest extends FranchisePgIntegrationTest {
         var corrected=new FinPayrollService.RecordCommand(finance.userId(),"FINANCE","2026-11",1,null,500000,0,List.of(),"核对更正",true,input);
         long next=id(service.saveRecord(lead,"next",corrected));
         assertThatThrownBy(()->service.registerPayment(lead,next,"blocked",payout(1,100,null))).hasMessageContaining("复核");
+        long bill=jdbc.queryForObject("SELECT id FROM fr_fin_payable WHERE payroll_record_id=?",Long.class,payroll);
+        assertThatThrownBy(()->payments.register(lead,"pending-direct",new FinPaymentService.PaymentCommand(bill,1,LocalDate.now(),null,null)))
+            .hasMessageContaining("复核");
         actor(boss);
         assertThat(service.review(boss,next,new FinPayrollService.Review(false,"请补依据"))).containsEntry("status","RETURNED");
         assertThatThrownBy(()->service.review(boss,next,approve)).hasMessageContaining("变化");
@@ -118,6 +121,145 @@ class FinPayrollIntegrationTest extends FranchisePgIntegrationTest {
     private FinPayrollService.PayoutCommand payout(long count,long amount,String txn) {
         return new FinPayrollService.PayoutCommand(count,amount,LocalDate.now(),"财务公司账户",txn,null);
     }
+    @Test void manualPaymentCannotExceedTheLatestUnpaidEvenWithFreshCountOrNoPreviousBill() {
+        long salary=id(service.saveRecord(finance,"monthly",record(sales,"BUSINESS",0,null,300000,0,List.of())));
+        assertThatThrownBy(()->service.registerPayment(finance,salary,"over-first",payout(0,300001,null)))
+            .hasMessageContaining("未发");
+        var part=service.registerPayment(finance,salary,"part",payout(0,299999,null));
+        assertThatThrownBy(()->service.registerPayment(finance,salary,"over-part",payout(1,2,null)))
+            .hasMessageContaining("未发");
+        var last=service.registerPayment(finance,salary,"last",payout(1,1,null));
+        assertThatThrownBy(()->service.registerPayment(finance,salary,"after-full",payout(2,1,null)))
+            .hasMessageContaining("未发");
+        assertThat(service.registerPayment(finance,salary,"last",payout(1,1,null))).isEqualTo(last);
+        assertThat(service.paymentResult(finance,salary,"after-full")).containsEntry("state","NOT_REGISTERED");
+        assertThat(settlement(salary)).containsEntry("paidCents","300000").containsEntry("registrationCount",2L)
+            .containsEntry("unpaidCents","0").containsEntry("overpaidCents","0");
+        long revised=id(service.saveRecord(finance,"reduced",record(sales,"BUSINESS",1,null,299900,0,List.of())));
+        assertThatThrownBy(()->service.registerPayment(finance,revised,"on-overpaid",payout(2,1,null)))
+            .hasMessageContaining("原单");
+        assertThat(settlement(revised)).containsEntry("grossCents","300000").containsEntry("overpaidCents","100")
+            .containsEntry("paidCents","300000").containsEntry("registrationCount",2L);
+        assertThat(service.registerPayment(finance,salary,"part",payout(0,299999,null))).isEqualTo(part);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE company_id=?",Long.class,finance.orgId())).isEqualTo(2);
+    }
+
+    @Test void directRepaymentHonorsLatestPayrollAndOriginalLimitsOnlyForExplicitlyLinkedBills() {
+        long salary=id(service.saveRecord(finance,"monthly",record(sales,"BUSINESS",0,null,300000,0,List.of())));
+        long first=id(service.registerPayment(finance,salary,"full",payout(0,300000,null)));
+        long bill=jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,first);
+        refunds.registerExpense(finance,"returned",new FinRefundService.ExpenseRefundCommand(first,50000,"部分退回",LocalDate.now(),null,null,null));
+        long latest=id(service.saveRecord(finance,"reduced",record(sales,"BUSINESS",1,null,260000,0,List.of())));
+        assertThatThrownBy(()->payments.register(finance,"excess",new FinPaymentService.PaymentCommand(bill,10001,LocalDate.now(),null,null)))
+            .hasMessageContaining("未发");
+        var original=new FinPaymentService.PaymentCommand(bill,10000,LocalDate.now(),null,null);
+        long paid=payments.register(finance,"by-bill",original);
+        assertThat(payments.register(finance,"by-bill",original)).isEqualTo(paid);
+        assertThat(settlement(latest)).containsEntry("paidCents","260000").containsEntry("unpaidCents","0");
+        long raised=id(service.saveRecord(finance,"raised",record(sales,"BUSINESS",2,null,350000,0,List.of())));
+        assertThatThrownBy(()->payments.register(finance,"over-original",new FinPaymentService.PaymentCommand(bill,40001,LocalDate.now(),null,null)))
+            .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+        assertThat(settlement(raised)).containsEntry("unpaidCents","90000").containsEntry("registrationCount",2L);
+        long other=payments.registerPayable(finance,"unlinked",new FinPaymentService.PayableCommand(finance.orgId(),null,
+            "2026-11 绩效薪酬",100,"本公司员工","手工应付"));
+        long payment=payments.register(finance,"normal",new FinPaymentService.PaymentCommand(other,101,LocalDate.now(),null,null));
+        assertThat(jdbc.queryForObject("SELECT pending_link_cents FROM fr_fin_payment WHERE id=?",Long.class,payment)).isEqualTo(1);
+        assertThat(settlement(raised)).containsEntry("unpaidCents","90000").containsEntry("registrationCount",2L);
+    }
+
+    @Test void compatibilityAdvancesUseNetHeadroomWithoutReclassifyingCompanyCashOrEmployeeReimbursement() {
+        long salary=id(service.saveRecord(finance,"salary",record(sales,"BUSINESS",0,null,300000,0,List.of())));
+        long first=id(service.registerPayment(finance,salary,"paid",payout(0,300000,null)));
+        long bill=jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,first);
+        refunds.registerExpense(finance,"return",new FinRefundService.ExpenseRefundCommand(first,50000,"退回",LocalDate.now(),null,null,null));
+        long latest=id(service.saveRecord(finance,"reduce",record(sales,"BUSINESS",1,null,260000,0,List.of())));
+        var advance=new FinPaymentService.PaymentCommand(bill,6500,LocalDate.now(),null,null,"EMPLOYEE",engineer.userId(),"同事",null);
+        long paidByEmployee=payments.register(finance,"advance",advance);
+        assertThat(payments.register(finance,"advance",advance)).isEqualTo(paidByEmployee);
+        assertThat(settlement(latest)).containsEntry("paidCents","250000").containsEntry("registrationCount",2L);
+        assertThatThrownBy(()->payments.register(finance,"over-after-advance",
+                new FinPaymentService.PaymentCommand(bill,3501,LocalDate.now(),null,null))).hasMessageContaining("未发");
+        refunds.registerExpense(finance,"return-employee",new FinRefundService.ExpenseRefundCommand(
+                paidByEmployee,1500,"退给垫付人",LocalDate.now(),null,null,null));
+        payments.register(finance,"remaining",new FinPaymentService.PaymentCommand(bill,5000,LocalDate.now(),null,null));
+        assertThatThrownBy(()->payments.register(finance,"extra-advance",new FinPaymentService.PaymentCommand(
+                bill,1,LocalDate.now(),null,null,"EMPLOYEE",engineer.userId(),"同事",null))).hasMessageContaining("未发");
+        assertThat(settlement(latest)).containsEntry("paidCents","255000").containsEntry("registrationCount",3L)
+            .containsEntry("refundedCents","50000");
+        long reimbursement=jdbc.queryForObject("SELECT id FROM fr_fin_payable WHERE company_id=? AND source_type='reimbursement' AND source_ref=?",
+                Long.class,finance.orgId(),Long.toString(paidByEmployee));
+        assertThat(FinWorkbenchService.employeeBalance(jdbc,finance.orgId(),reimbursement)).isEqualTo(5000);
+    }
+
+    @Test void concurrentSameKeyReplaysExactlyOneFullWageBeforeRecheckingTheBalance() throws Exception {
+        long salary=id(service.saveRecord(finance,"monthly",record(sales,"BUSINESS",0,null,300000,0,List.of())));
+        var start=new CyclicBarrier(2);var pool=Executors.newFixedThreadPool(2);
+        try {
+            Callable<String> submit=()->{
+                actor(finance);
+                try {
+                    start.await(10,TimeUnit.SECONDS);
+                    return service.registerPayment(finance,salary,"same-cash",payout(0,300000,null)).get("id");
+                } finally{clearActor();}
+            };
+            var first=pool.submit(submit);var second=pool.submit(submit);
+            assertThat(first.get(20,TimeUnit.SECONDS)).isNotNull().isEqualTo(second.get(20,TimeUnit.SECONDS));
+            assertThat(settlement(salary)).containsEntry("paidCents","300000").containsEntry("registrationCount",1L);
+            assertThatThrownBy(()->service.registerPayment(finance,salary,"new-after-race",payout(1,1,null))).hasMessageContaining("未发");
+        } finally {pool.shutdownNow();}
+    }
+
+    @Test void directAndPayrollWritersCompeteForTheSameRefundedBalance() throws Exception {
+        long salary=id(service.saveRecord(finance,"monthly",record(sales,"BUSINESS",0,null,300000,0,List.of())));
+        long paid=id(service.registerPayment(finance,salary,"full",payout(0,300000,null)));
+        long bill=jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,paid);
+        refunds.registerExpense(finance,"returned",new FinRefundService.ExpenseRefundCommand(paid,1,"退回",LocalDate.now(),null,null,null));
+        var start=new CyclicBarrier(2);var pool=Executors.newFixedThreadPool(2);
+        try {
+            var calls=new ArrayList<Future<Boolean>>();
+            for(boolean direct:List.of(true,false))calls.add(pool.submit(()->{
+                actor(finance);
+                try {
+                    start.await(10,TimeUnit.SECONDS);
+                    if(direct)payments.register(finance,"from-bill",new FinPaymentService.PaymentCommand(bill,1,LocalDate.now(),null,null));
+                    else service.registerPayment(finance,salary,"from-payroll",payout(1,1,null));
+                    return true;
+                } catch(cn.iocoder.yudao.framework.common.exception.ServiceException ex){
+                    assertThat(ex.getMessage()).containsAnyOf("未发","刷新");return false;
+                } finally {clearActor();}
+            }));
+            assertThat(calls.get(0).get(20,TimeUnit.SECONDS)).isNotEqualTo(calls.get(1).get(20,TimeUnit.SECONDS));
+            assertThat(settlement(salary)).containsEntry("paidCents","300000").containsEntry("registrationCount",2L);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE company_id=?",Long.class,finance.orgId())).isOne();
+        } finally {pool.shutdownNow();}
+    }
+
+    @Test void lockedPayrollUsesFreshBalanceAfterReturnVoidEvenWhenRegistrationCountDidNotChange() throws Exception {
+        long salary=id(service.saveRecord(finance,"monthly",record(sales,"BUSINESS",0,null,300000,0,List.of())));
+        long paid=id(service.registerPayment(finance,salary,"full",payout(0,300000,null)));
+        long refund=refunds.registerExpense(finance,"returned",new FinRefundService.ExpenseRefundCommand(paid,100,"退回",LocalDate.now(),null,null,null));
+        var lead=fixture.post(finance.orgId(),"finance-lead",null); directory(lead);
+        var changed=new CountDownLatch(1);var release=new CountDownLatch(1);var started=new CountDownLatch(1);
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var writer=pool.submit(()->{actor(lead);try{
+                new TransactionTemplate(transactions).executeWithoutResult(status->{
+                    refunds.void_(lead,refund,"撤销误退回"); changed.countDown(); await(release);
+                });
+            }finally{clearActor();}});
+            assertThat(changed.await(10,TimeUnit.SECONDS)).isTrue();
+            var reader=pool.submit(()->{actor(finance);try{
+                started.countDown();
+                assertThatThrownBy(()->service.registerPayment(finance,salary,"after-return-void",payout(1,100,null))).hasMessageContaining("未发");
+            }finally{clearActor();}});
+            assertThat(started.await(10,TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(()->reader.get(300,TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+            release.countDown();writer.get(20,TimeUnit.SECONDS);reader.get(20,TimeUnit.SECONDS);
+            assertThat(settlement(salary)).containsEntry("unpaidCents","0").containsEntry("paidCents","300000")
+                .containsEntry("refundedCents","0").containsEntry("registrationCount",1L);
+        } finally {release.countDown();pool.shutdownNow();}
+    }
+
     @Test void payrollPaymentUsesExactlyOneOriginalAcrossRetriesAndTracksRealRefundsVoidsAndVersions() {
         long salary=id(service.saveRecord(finance,"salary",record(sales,"BUSINESS",0,null,10000,0,List.of())));
         var command=payout(0,7500,"PAYROLL-ORIGINAL-"+salary);
@@ -389,7 +531,7 @@ class FinPayrollIntegrationTest extends FranchisePgIntegrationTest {
 
     private FinPayrollService.RuleCommand rule(String family,long version,String month,String note){return new FinPayrollService.RuleCommand(family,month,version,"按劳动约定逐人核对底薪","考核按管理层确认表","提成按项目实际约定人工核对",note,true);}
     private FinPayrollService.RecordCommand record(PostSnapshot person,String family,long version,Long rule,long base,long adjustment,List<FinPayrollService.CommissionLine> lines){return new FinPayrollService.RecordCommand(person.userId(),family,"2026-11",version,rule,base,adjustment,lines,"财务已逐项核对本月人工核算金额",true);}
-    private static long id(Map<String,Object> row){return Long.parseLong(row.get("id").toString());}
+    private static long id(Map<String,?> row){return Long.parseLong(row.get("id").toString());}
     @SuppressWarnings("unchecked") private static Map<String,Object> facts(Map<String,Object> row){return (Map<String,Object>)row.get("snapshot");}
     private void directory(PostSnapshot post){jdbc.update("INSERT INTO system_dept(id,name,tenant_id,status,deleted) VALUES(?,'薪酬测试公司',?,0,0) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,status=0,deleted=0",post.orgId(),TENANT);jdbc.update("INSERT INTO system_users(id,tenant_id,username,nickname,password,status,deleted) VALUES(?,?,?,'本公司员工','unused',0,0) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,status=0,deleted=0",post.userId(),TENANT,"payroll-"+post.userId());}
     private void actor(PostSnapshot post){currentPost.use(post);TenantContextHolder.setTenantId(TENANT);org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(new cn.iocoder.yudao.framework.security.core.LoginUser().setId(post.userId()).setUserType(2).setTenantId(TENANT),null,List.of()));}

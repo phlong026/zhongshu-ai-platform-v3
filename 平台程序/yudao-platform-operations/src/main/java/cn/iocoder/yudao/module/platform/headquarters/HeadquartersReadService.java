@@ -73,7 +73,10 @@ public class HeadquartersReadService {
         "payables",new Dataset("fr_fin_payable", """
             r.id::text AS id,coalesce(r.stage,r.recipient) AS name,r.project_id::text AS "projectId",
             r.total_cents AS "amountCents",r.status,r.business_date AS date,r.due_date AS "dueDate",
-            r.recipient AS counterparty,r.category,r.source_type AS "sourceType",r.create_time AS "createTime"
+            r.recipient AS counterparty,r.category,r.source_type AS "sourceType",r.create_time AS "createTime",
+            EXISTS (SELECT 1 FROM fr_fin_payable q WHERE q.company_id=r.company_id AND q.id=r.id AND
+            """ + cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql.MATERIAL_REVIEW_ID + """
+              IS NOT NULL) AS "materialReviewPending"
             ""","","concat_ws(' ',r.stage,r.recipient,r.agreement_ref)","r.business_date","r.deleted=FALSE"),
         "payments",new Dataset("fr_fin_payment", """
             r.id::text AS id,coalesce(q.stage,q.recipient,'付款登记') AS name,r.project_id::text AS "projectId",

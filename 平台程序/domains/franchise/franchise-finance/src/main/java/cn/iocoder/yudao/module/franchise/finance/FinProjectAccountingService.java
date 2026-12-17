@@ -68,26 +68,24 @@ public class FinProjectAccountingService {
           JOIN chosen p ON p.company_id=l.company_id AND p.id=l.project_id
           WHERE l.amount_cents>0
         ), stage_cash AS (
-          SELECT a.stage_id, a.receipt_id, a.contract_cents - COALESCE((
-            SELECT sum(fa.contract_cents) FROM fs f JOIN contract_refund_claims fa
-              ON fa.company_id=f.company_id AND fa.refund_id=f.id WHERE f.receipt_id=a.receipt_id
-          ),0) AS collected
-          FROM contract_receipt_claims a JOIN project_stages s ON s.id=a.stage_id AND s.company_id=a.company_id
+        """ + ContractCashSql.STAGE_NET_AT_CUTOFF + """
         ), stage_remaining AS (
-          SELECT s.id,
-            GREATEST(0,s.amount_cents-COALESCE((SELECT sum(a.collected) FROM stage_cash a WHERE a.stage_id=s.id),0)) AS amount
-          FROM project_stages s
+          SELECT s.id, GREATEST(0,s.amount_cents-COALESCE(a.collected,0)) AS amount
+          FROM project_stages s LEFT JOIN stage_cash a
+            ON a.company_id=s.company_id AND a.contract_id=s.contract_id AND a.stage_id=s.id
         ), agreement_projects AS (SELECT company_id,id FROM chosen),
         """+ContractCashSql.ENGINEERING_AGREEMENTS+"""
         , contract_receipts AS (
           SELECT r.id,r.name,r.received_date,a.contract_cents AS amount
           FROM rs r JOIN contract_receipt_claims a ON a.company_id=r.company_id AND a.receipt_id=r.id
           JOIN chosen p ON a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)
+          WHERE r.received_date<=(SELECT today FROM cfg)
         ), contract_refunds AS (
           SELECT f.id,f.date,fa.contract_cents AS amount
           FROM fs f JOIN contract_refund_claims fa ON fa.company_id=f.company_id AND fa.refund_id=f.id
           JOIN contract_receipt_claims a ON a.company_id=f.company_id AND a.receipt_id=f.receipt_id
           JOIN chosen p ON a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)
+          WHERE f.date<=(SELECT today FROM cfg) AND EXISTS (SELECT 1 FROM contract_receipts r WHERE r.id=f.receipt_id)
         ), cost_categories AS (
           SELECT category,sum(amount_cents) AS amount FROM (
             SELECT COALESCE(NULLIF(category,''),'其他') AS category,amount_cents FROM scoped_costs
@@ -128,16 +126,15 @@ public class FinProjectAccountingService {
           (SELECT COALESCE(sum(amount_cents),0) FROM engineering_expenses
             WHERE status='REGISTERED' AND payable_id IS NULL) AS unlinked_expense_cents,
           (SELECT COALESCE(jsonb_object_agg(category,amount::text),'{}'::jsonb)::text FROM cost_categories) AS cost_categories,
-          (SELECT cents FROM payable_balance) AS outstanding_cents,
-          (SELECT COALESCE(sum(amount_cents),0) FROM rs) AS received_cents,
+        """ + FinWorkbenchService.BALANCE_COLUMNS + """
+          , (SELECT COALESCE(sum(amount_cents),0) FROM rs) AS received_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='client') AS client_refunded_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM ms WHERE funding_type='COMPANY') AS paid_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY') AS expense_refunded_cents,
           (SELECT COALESCE(sum(amount),0) FROM stage_remaining) AS receivable_cents,
-          -- 任一期存在失效或冲突的收据，整笔待核，既不展示片面余额也不推断为未收。
-          (SELECT CASE WHEN bool_or(needs_review) THEN NULL ELSE sum(amount) END
-            FROM engineering_agreed_remaining) AS engineering_agreed_receivable_cents,
-          (SELECT bool_or(needs_review) FROM engineering_agreed_remaining) AS engineering_agreement_needs_review,
+          -- 老端不把部分金额当作完整余额；新版用独立字段展示已核期次小计。
+          (SELECT sum(amount) FROM engineering_agreed_remaining) AS engineering_agreed_receivable_cents,
+          (SELECT count(*) FROM engineering_agreed_remaining WHERE needs_review) AS agreement_review_count,
           (SELECT COALESCE(sum(amount),0) FROM contract_receipts)
             - (SELECT COALESCE(sum(amount),0) FROM contract_refunds) AS contract_net_receipts,
           (jsonb_build_object(
@@ -213,8 +210,12 @@ public class FinProjectAccountingService {
         // 金额统一输出十进制分字符串，避免累计金额和长编号在 JavaScript 中丢失精度。
         result.put("contractRevenueCents",revenue==null?null:revenue.toString());
         Object agreed=row.get("engineering_agreed_receivable_cents");
-        if (Boolean.TRUE.equals(row.get("engineering_agreement_needs_review"))) result.put("engineeringAgreementNeedsReview",true);
-        else if (agreed!=null) result.put("engineeringAgreedReceivableCents",Long.toString(amount(agreed)));
+        long pending = amount(row.get("agreement_review_count"));
+        if (pending > 0) {
+            result.put("engineeringAgreementNeedsReview", true);
+            result.put("agreementReviewCount", pending);
+            if (agreed != null) result.put("verifiedEngineeringAgreedReceivableCents", Long.toString(amount(agreed)));
+        } else if (agreed != null) result.put("engineeringAgreedReceivableCents", Long.toString(amount(agreed)));
         result.put("confirmedCostCents",Long.toString(cost));
         result.put("projectCommissionCents",Long.toString(projectCommission));
         result.put("projectCommissionLines",JsonUtils.parseArray(
@@ -229,6 +230,12 @@ public class FinProjectAccountingService {
         result.put("grossProfitCents",revenue==null?null:Long.toString(Math.subtractExact(revenue,cost)));
         result.put("receivableCents",Long.toString(amount(row.get("receivable_cents"))));
         result.put("payableOutstandingCents",Long.toString(amount(row.get("outstanding_cents"))));
+        result.put("postedOutstandingCents",row.get("posted_outstanding_cents"));
+        result.put("materialReviewCents",row.get("material_review_cents"));
+        result.put("materialReviewCount",row.get("material_review_count"));
+        result.put("otherHoldCents",row.get("other_hold_cents"));
+        result.put("otherHoldCount",row.get("other_hold_count"));
+        result.put("actionableOutstandingCents",row.get("actionable_outstanding_cents"));
         result.put("engineeringSettled",row.get("engineering_settled"));
         // sourceHash 始终供下一次财务核对使用。历史签名只读，不能充当新提交的令牌。
         String hash=DigestUtil.sha256Hex("project-finance:v2:"+row.get("financial_basis"));

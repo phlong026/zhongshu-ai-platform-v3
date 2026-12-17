@@ -21,6 +21,12 @@ public class FinPayableDO {
     private Long id;
     private Long companyId;
     private Long bookId;
+    // 仅供付款守卫读取，不向通用应付列表暴露，也不由通用应付写接口变更。
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @com.baomidou.mybatisplus.annotation.TableField(
+            insertStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER,
+            updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER)
+    private Long payrollRecordId;
     private String category;
     private LocalDate businessDate;
     private LocalDate dueDate;

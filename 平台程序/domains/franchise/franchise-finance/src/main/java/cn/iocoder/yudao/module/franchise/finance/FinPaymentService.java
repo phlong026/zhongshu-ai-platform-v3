@@ -272,6 +272,12 @@ public class FinPaymentService {
         }
         FinPayableDO source = payableMapper.selectById(cmd.payableId());
         if(source!=null) designLocks.source(source.getSourceType(),source.getSourceRef());
+        // 原单入口也可能补登工资。先拿工资锁，再拿应付行锁，避免和工资入口反序。
+        if (source!=null && source.getCompanyId()==post.orgId() && source.getPayrollRecordId()!=null) {
+            var payroll=PayrollBalance.forRecord(jdbc,post.orgId(),source.getPayrollRecordId());
+            payroll.lock(jdbc);
+            payroll.requirePayout(jdbc,payroll.lockBillsAndRead(jdbc),cmd.amountCents());
+        }
         // Engineering quantity adjustment locks project -> supply. Payment uses the same order
         // before locking the payable, so a pending finance re-approval cannot race a payment.
         // The original registration stores the authoritative link on fr_eng_supply,
@@ -309,6 +315,8 @@ public class FinPaymentService {
             throw exception(PAYABLE_NOT_FOUND);
         }
         if ("已作废".equals(payable.getStatus())) throw exception(PAYABLE_VOIDED);
+        if (!java.util.Objects.equals(source==null ? null : source.getPayrollRecordId(),payable.getPayrollRecordId()))
+            throw exception(STATE_VERSION_CONFLICT);
         requireCurrentMaterialPaymentIntent(post,cmd,cancelledMaterial);
         if (returnIntent!=null) {
             if (!readyMaterial) throw exception(STATE_VERSION_CONFLICT);
@@ -359,7 +367,7 @@ public class FinPaymentService {
                 refundMapper.selectActiveByPayment(p.getId()).stream().mapToLong(r->r.getAmountCents()).sum()
                 -(p.getPendingLinkCents()==null?0:p.getPendingLinkCents()))).sum();
             overCents=Math.max(0,paid-expenseRefunded+cmd.amountCents()-payable.getTotalCents());
-            if(("design".equals(payable.getSourceType()) || returnIntent!=null) && overCents>0) throw exception(PAYMENT_EXCEED_PAYABLE);
+            if((payable.getPayrollRecordId()!=null || "design".equals(payable.getSourceType()) || returnIntent!=null) && overCents>0) throw exception(PAYMENT_EXCEED_PAYABLE);
         }
         overCents=Math.min(cmd.amountCents(),overCents);
         long linkedCents = cmd.amountCents() - overCents;
