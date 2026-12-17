@@ -373,6 +373,16 @@ public class EngProjectService {
                                           String customerName, String city, String phone, BigDecimal area, Integer floors,
                                           long managerUserId, String drawingVersion, String drawingFile,
                                           List<Map<String, String>> documentRows, Long saleContractId, String frozenSchemeVersion) {
+        return receiveFromHandoverSource(post,customerHandover,sourceId,customerId,customerName,city,phone,area,floors,
+                managerUserId,drawingVersion,drawingFile,documentRows,saleContractId,frozenSchemeVersion,null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public long receiveFromHandoverSource(PostSnapshot post, boolean customerHandover, long sourceId, Long customerId,
+                                          String customerName, String city, String phone, BigDecimal area, Integer floors,
+                                          long managerUserId, String drawingVersion, String drawingFile,
+                                          List<Map<String, String>> documentRows, Long saleContractId, String frozenSchemeVersion,
+                                          Integer reviewedPaymentPlanVersion) {
         if (customerHandover && (customerId == null || saleContractId == null || post.userId() != managerUserId)) {
             throw exception(ENGINEERING_INPUT_INVALID, "请由指定接收人核对客户及已签施工合同");
         }
@@ -398,6 +408,15 @@ public class EngProjectService {
                     Long.class, post.orgId(), saleContractId);
             if (contractCustomers.size() != 1 || customerId == null || !customerId.equals(contractCustomers.get(0))) {
                 throw exception(ENGINEERING_INPUT_INVALID, "移交客户与有效的已签正式施工合同不匹配，请退回核对");
+            }
+            // Lock order is identical to manual filing/preparation. Do not write a project on a stale
+            // decision even when only the payment plan changed while the manager waited for the lock.
+            if (reviewedPaymentPlanVersion != null && !Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM fr_sale_contract WHERE company_id=? AND id=? AND customer_id=?
+                        AND status='SIGNED' AND NOT deleted AND payment_plan_version=?
+                        AND signed_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date)
+                    """,Boolean.class,post.orgId(),saleContractId,customerId,reviewedPaymentPlanVersion))) {
+                throw exception(ENGINEERING_INPUT_INVALID,"原施工合同或付款计划已变化，请重新核对移交资料");
             }
             // A manual project may have been created while this transaction waited for its contract.
             // Retry with that project first instead of taking a newly discovered project lock in reverse order.

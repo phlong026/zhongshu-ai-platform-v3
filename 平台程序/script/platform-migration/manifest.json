@@ -1603,6 +1603,14 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261217.1216__legacy_handover_contract_basis.sql",
+      "location": "franchise",
+      "version": "20261217.1216",
+      "source_sha256": "6874de50463e4a110532eeca9830da63a3f1dfec328499b4f8b4053952d6528c",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "platform/platform-command/src/main/resources/db/migration/pf/V20261022.701__pf_command_event.sql",
       "location": "pf",
       "version": "20261022.701",
@@ -2498,7 +2506,8 @@
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
-        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261022.803__fr_commission.sql"
+        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261022.803__fr_commission.sql",
+        "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261217.1216__legacy_handover_contract_basis.sql"
       ],
       "runtime_verified": false
     },
@@ -5959,6 +5968,19 @@
         ],
         "limitations": "仅两张退料审计表均为空时允许撤销；任一有结算或凭据认领记录、部分结构缺失均拒绝。应用回退保留审计表及原应付、已付和退款。未验证生产恢复。",
         "execution_verified": true
+      },
+      {
+        "version": "20261217.1216",
+        "source_migration": "domains/franchise/franchise-commission/src/main/resources/db/migration/franchise/V20261217.1216__legacy_handover_contract_basis.sql",
+        "status": "NOT_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-commission/src/main/resources/db/migration-undo/franchise/V20261217.1216__undo_legacy_handover_contract_basis.sql",
+            "source_sha256": "a80869e29d5526804ad3865a2da18845ead343073b8d66358edd6cfc0ea1e1b4"
+          }
+        ],
+        "limitations": "只允许在没有内部合同快照时撤销，已有快照的环境回退应用必须保留列，不回填或抹除原依据。",
+        "execution_verified": false
       }
     ]
   },

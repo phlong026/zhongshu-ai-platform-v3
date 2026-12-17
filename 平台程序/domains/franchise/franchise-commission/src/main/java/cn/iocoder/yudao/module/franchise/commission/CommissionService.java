@@ -425,6 +425,13 @@ public class CommissionService implements DesignFeeProgressApi {
         }
         var simulated = simulatedPayment(commission);
         var packets=handoverMapper.selectByCommission(commission.getId());
+        if (!ExternalCommissionService.external(commission)) {
+            packets.stream().filter(h -> Objects.equals(h.getCompanyId(), commission.getCompanyId())
+                    && Objects.equals(h.getVersion(), commission.getHandoverVersion())
+                    && CommissionHandoverDO.STATUS_PENDING.equals(h.getStatus())
+                    && access.isHandoverManager(post, commission.getCompanyId(), h.getManagerUserId()))
+                    .findFirst().ifPresent(h -> InternalHandoverBasis.current(jdbc, commission, false).describe(h));
+        }
         return new Detail(commission, submissions, progressMapper.selectByCommission(commission.getId()),
                 packets, approval, allowedActions(post, commission),
                 displayStatus(commission), designAdmin || simulated != null || ExternalCommissionService.external(commission) ? null : settlement(commission),

@@ -18,6 +18,17 @@ public interface CommissionHandoverMapper extends BaseMapperX<CommissionHandover
         return latest == null ? null : latest.getVersion();
     }
 
+    default CommissionHandoverDO lockPending(long org,long commissionId,long id,Integer version,long manager) {
+        return selectOne(new LambdaQueryWrapperX<CommissionHandoverDO>()
+                .eq(CommissionHandoverDO::getCompanyId,org)
+                .eq(CommissionHandoverDO::getCommissionId,commissionId)
+                .eq(CommissionHandoverDO::getId,id)
+                .eq(CommissionHandoverDO::getVersion,version)
+                .eq(CommissionHandoverDO::getManagerUserId,manager)
+                .eq(CommissionHandoverDO::getStatus,CommissionHandoverDO.STATUS_PENDING)
+                .last("FOR UPDATE"));
+    }
+
     default List<CommissionHandoverDO> selectByCommission(long commissionId) {
         return selectList(new LambdaQueryWrapperX<CommissionHandoverDO>()
                 .eq(CommissionHandoverDO::getCommissionId, commissionId)

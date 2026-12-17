@@ -44,6 +44,6 @@ public class EngineeringPortImpl implements EngineeringPort {
         return projects.receiveFromHandoverSource(post, customerHandover, command.sourceId(), command.customerId(),
                 command.customerName(), command.city(), command.phone(), command.area(), command.floors(),
                 command.managerUserId(), command.drawingVersion(), command.drawingFile(), documentRows,
-                command.saleContractId(), command.frozenSchemeVersion());
+                command.saleContractId(), command.frozenSchemeVersion(), command.reviewedPaymentPlanVersion());
     }
 }

@@ -217,11 +217,12 @@ class CommissionIntegrationTest extends CommissionPgIntegrationTest {
         as(sales,()->handovers.submit(sales,id,packet,commandKey()));
         assertThat(as(engineer,()->commissions.get(engineer,id)).allowedActions()).containsExactly("packet-return","packet-receive");
         assertError(()->as(sales,()->handovers.returnPacket(sales,id,new DecisionCommand("非指定人",false),commandKey())),HANDOVER_DECISION_FORBIDDEN);
-        as(engineer,()->handovers.returnPacket(engineer,id,new DecisionCommand("补充交底",false),commandKey()));
+        as(engineer,()->handovers.returnPacket(engineer,id,LegacyCommissionFixtures.reviewed(commissions, engineer, id, "补充交底",false),commandKey()));
         as(sales,()->handovers.submit(sales,id,packet,commandKey()));
         String receive=commandKey();
-        var accepted=as(engineer,()->handovers.receive(engineer,id,new DecisionCommand(null,true),receive));
-        as(engineer,()->handovers.receive(engineer,id,new DecisionCommand(null,true),receive));
+        var confirmation=as(engineer,()->LegacyCommissionFixtures.reviewed(commissions, engineer, id, null,true));
+        var accepted=as(engineer,()->handovers.receive(engineer,id,confirmation,receive));
+        as(engineer,()->handovers.receive(engineer,id,confirmation,receive));
         assertThat(accepted.commission().getStatus()).isEqualTo("ACCEPTED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE source_commission_id=?",Long.class,id)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE source_commission_id=?",Long.class,id)).isEqualTo(contract);
@@ -249,9 +250,9 @@ class CommissionIntegrationTest extends CommissionPgIntegrationTest {
                 id,store.orgId(),fixture.headquarters(),"OLD-"+id,sales.userId());
         assertThat(as(engineer,()->commissions.get(engineer,id)).allowedActions()).containsExactly("packet-return");
         var before=counts();
-        assertError(()->as(engineer,()->handovers.receive(engineer,id,new DecisionCommand(null,true),commandKey())),HISTORICAL_SETTLEMENT_REQUIRED);
+        assertError(()->as(engineer,()->handovers.receive(engineer,id,LegacyCommissionFixtures.reviewed(commissions, engineer, id, null,true),commandKey())),HISTORICAL_SETTLEMENT_REQUIRED);
         assertThat(counts()).isEqualTo(before);
-        var returned=as(engineer,()->handovers.returnPacket(engineer,id,new DecisionCommand("原资料待补充",false),commandKey()));
+        var returned=as(engineer,()->handovers.returnPacket(engineer,id,LegacyCommissionFixtures.reviewed(commissions, engineer, id, "原资料待补充",false),commandKey()));
         assertThat(returned.commission().getStatus()).isEqualTo("HANDOVER_RETURNED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE source_commission_id=?",Long.class,id)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE source_type='design' AND source_ref LIKE ?",Long.class,id+":%")).isZero();

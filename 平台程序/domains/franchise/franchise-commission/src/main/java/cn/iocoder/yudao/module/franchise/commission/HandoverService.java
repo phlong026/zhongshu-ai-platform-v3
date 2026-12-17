@@ -46,9 +46,13 @@ public class HandoverService {
 
     public record DecisionCommand(String reason, boolean confirmed,
                                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
-                                  boolean confirmManagerTransfer) {
+                                  boolean confirmManagerTransfer,
+                                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                  String decisionToken,
+                                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+                                  boolean reviewed) {
         public DecisionCommand(String reason, boolean confirmed) {
-            this(reason, confirmed, false);
+            this(reason, confirmed, false, null, false);
         }
     }
 
@@ -62,7 +66,6 @@ public class HandoverService {
     private final CustomerService customerService;
     private final CommissionSubmissionMapper submissionMapper;
     private final EngineeringPort engineering;
-    private final cn.iocoder.yudao.module.franchise.api.SaleContractQueryPort saleContracts;
     @jakarta.annotation.Resource private CommissionManifestService manifests;
     @jakarta.annotation.Resource private org.springframework.jdbc.core.JdbcTemplate jdbc;
     @jakarta.annotation.Resource private cn.iocoder.yudao.module.platform.org.SystemDirectory directory;
@@ -80,8 +83,7 @@ public class HandoverService {
                            StaffPostService staffPostService, FranchiseCommands commands, CommissionAccess access,
                            CommissionService commissionService, CustomerMapper customerMapper,
                            CustomerService customerService, CommissionSubmissionMapper submissionMapper,
-                           EngineeringPort engineering,
-                           cn.iocoder.yudao.module.franchise.api.SaleContractQueryPort saleContracts) {
+                           EngineeringPort engineering) {
         this.commissionMapper = commissionMapper;
         this.handoverMapper = handoverMapper;
         this.staffPostService = staffPostService;
@@ -92,7 +94,6 @@ public class HandoverService {
         this.customerService = customerService;
         this.submissionMapper = submissionMapper;
         this.engineering = engineering;
-        this.saleContracts = saleContracts;
     }
 
     /** 提交移交（首次与退回后重提同一命令）：请求的 dispatchSeq 必须等于当前有效下发 */
@@ -118,15 +119,14 @@ public class HandoverService {
         manifests.validate(post,commission.getCompanyId(),input.confirmationAssetId(),"CONTRACT_ATTACHMENT");
         StaffPostDO manager = requireManager(post, commission.getCompanyId(), input.managerUserId());
         // 历史内部委托首次移交、退回重提均须先签约；持有共享行锁至提交，避免并发作废。
-        var signed = jdbc.queryForList(
-                "SELECT id FROM fr_sale_contract WHERE company_id=? AND customer_id=? AND status='SIGNED' AND NOT deleted FOR SHARE",
-                Long.class, post.orgId(), commission.getCustomerId());
-        if (signed.size() != 1) {
+        var signed = InternalHandoverBasis.current(jdbc, commission, true);
+        if (signed.contractId() == null) {
             throw exception(HANDOVER_SIGNED_CONTRACT_REQUIRED);
         }
         Integer maxVersion = handoverMapper.selectMaxVersion(commissionId);
         CommissionHandoverDO handover = new CommissionHandoverDO()
                 .setCompanyId(commission.getCompanyId()).setCommissionId(commissionId)
+                .setInternalContractId(signed.contractId()).setInternalPlanVersion(signed.planVersion())
                 .setVersion(maxVersion == null ? 1 : maxVersion + 1)
                 .setDispatchSeq(input.dispatchSeq())
                 .setResultFile(CommissionManifestService.fileRef(commissionId,input.dispatchSeq(),"RESULT",manifest.resultAssetId(),"正式设计成果"))
@@ -190,12 +190,28 @@ public class HandoverService {
         if (!access.isHandoverManager(post, commission.getCompanyId(), handover.getManagerUserId())) {
             throw exception(HANDOVER_DECISION_FORBIDDEN);
         }
+        if (!java.util.Objects.equals(handover.getCompanyId(), commission.getCompanyId())
+                || !CommissionHandoverDO.STATUS_PENDING.equals(handover.getStatus())) throw exception(HANDOVER_NOT_FOUND);
         if (accept) commissionService.requireHistoricalSettlement(post, commission);
+        // Serialize competing decisions on the same packet. Receiving must never take a shared
+        // contract lock and later upgrade it while holding the packet/project (two keys can deadlock).
+        handover=handoverMapper.lockPending(post.orgId(),commissionId,handover.getId(),commission.getHandoverVersion(),post.userId());
+        if (handover==null) throw exception(HANDOVER_BASIS_STALE);
+        // Return has no project work. Receive rechecks this exact version after name → project → contract.
+        var basis = InternalHandoverBasis.current(jdbc, commission, !accept);
+        basis.describe(handover);
+        if (!handover.getDecisionToken().equals(command.decisionToken())
+                || handover.isDecisionReview() && !command.reviewed()
+                || accept && handover.isDecisionReturnOnly()) throw exception(HANDOVER_BASIS_STALE);
         String reason = StrUtil.trim(command.reason());
         if (accept ? !command.confirmed() : StrUtil.isBlank(reason) || reason.length() > 500) {
             throw exception(accept ? HANDOVER_DECISION_FORBIDDEN : HANDOVER_RETURN_REASON_REQUIRED);
         }
-        handoverMapper.updateById(new CommissionHandoverDO().setId(handover.getId())
+        var decision = new CommissionHandoverDO().setId(handover.getId());
+        if (handover.getInternalContractId() == null && basis.contractId() != null) {
+            decision.setInternalContractId(basis.contractId()).setInternalPlanVersion(basis.planVersion());
+        }
+        handoverMapper.updateById(decision
                 .setStatus(accept ? CommissionHandoverDO.STATUS_ACCEPTED : CommissionHandoverDO.STATUS_RETURNED)
                 .setDecisionNote(reason).setDecidedByUserId(post.userId())
                 .setDecidedAt(OffsetDateTime.now()));
@@ -205,13 +221,13 @@ public class HandoverService {
                         : CommissionDO.STATUS_HANDOVER_RETURNED)));
         if (accept) {
             // 阶段 2（D-4）：接收成功同事务建档工程档案（内部 Port，幂等由 (company, source_commission_id) 兜底）
-            engineering.receiveFromHandover(post, handoverCommand(post, commission, handover));
+            engineering.receiveFromHandover(post, handoverCommand(post, commission, handover, basis));
         }
         commands.record(post, CommissionService.AGGREGATE, commissionId, revision + 1, commandName, command, idempotencyKey);
     }
 
     /** 组装建档数据：客户称呼/城市/电话随客户行，面积/层数取最新预算方案（v3 蓝本 basis 口径） */
-    private EngineeringPort.HandoverProject handoverCommand(PostSnapshot post, CommissionDO commission, CommissionHandoverDO handover) {
+    private EngineeringPort.HandoverProject handoverCommand(PostSnapshot post, CommissionDO commission, CommissionHandoverDO handover, InternalHandoverBasis basis) {
         CustomerDO customer = customerMapper.selectById(commission.getCustomerId());
         // R1 P1/R2：面积/层数按「下发冻结的实际提交版本」取参数（dispatch_seq=下发次数≠提交次数；
         // V1 下发后保存未确认 V2 预算不得进档案）；无对应提交（存量/异常）时 fallback 最新预算
@@ -230,8 +246,6 @@ public class HandoverService {
         String briefNote = handover.getNote() == null ? ""
                 : handover.getNote().length() <= 900 ? handover.getNote() : handover.getNote().substring(0, 900) + "…";
         String briefFile = "{\"name\":\"电子交底记录\",\"text\":" + JsonUtils.toJsonString(briefNote) + "}";
-        // M06-T03：解析统一建房合同（活跃 SIGNED；无则 null 兼容）——工程档案关联统一 contractId
-        Long saleContractId = saleContracts.findActiveSignedId(post, commission.getCustomerId());
         return new EngineeringPort.HandoverProject(commission.getId(), commission.getCustomerId(), customerName,
                 city, phone,
                 frozenSubmission != null ? frozenSubmission.getArea() : (budget != null ? budget.getArea() : null),
@@ -242,7 +256,7 @@ public class HandoverService {
                         new EngineeringPort.HandoverDocument("线下专业审核依据", handover.getReviewFile(), "DOCUMENT", drawingVersion),
                         new EngineeringPort.HandoverDocument("客户确认凭据", handover.getConfirmationFile(), "DOCUMENT", drawingVersion),
                         new EngineeringPort.HandoverDocument("电子交底", briefFile, "DOCUMENT", drawingVersion)),
-                handover.getNote(), saleContractId, handover.getFrozenSchemeVersion());
+                handover.getNote(), basis.contractId(), handover.getFrozenSchemeVersion(),basis.planVersion());
     }
 
     /** 接收人：同组织有效工程线任职（engineer / project-manager，sales-flow.js:106），且不是提交人本人 */
