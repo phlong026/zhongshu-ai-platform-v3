@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
+import cn.iocoder.yudao.module.franchise.api.PerformancePayablePort;
 import java.util.*;
 
 /** 月度核算与复核。保存版本不改变资金，付款登记单独核对。 */
@@ -122,8 +123,11 @@ public class FinPayrollService implements PayrollReadPort {
                 throw invalid("该员工当月已有其他岗位底薪，请只在主岗位计入");
         }
         var lines=new ArrayList<Map<String,Object>>();long commission=0;
+        if (!cmd.commissions().isEmpty()) lock(post.orgId()+":contract-commission");
         for(var line:cmd.commissions()) {
             if(line==null || line.projectId()<=0 || line.amountCents()<=0 || line.amountCents()>MAX_CENTS)throw invalid("请填写有效提成项目及人工核定金额");
+            if (Boolean.TRUE.equals(jdbc.queryForObject(PerformancePayablePort.HAS_CONTRACT_RULE,
+                    Boolean.class,post.orgId(),line.projectId()))) throw invalid("该合同的提成已由项目应付单独结算，请勿计入工资");
             var evidence=projectEvidence(post.orgId(),line.projectId());
             var fact=new LinkedHashMap<String,Object>();fact.put("projectId",Long.toString(line.projectId()));fact.put("projectName",evidence.get("projectName"));
             fact.put("amountCents",Long.toString(line.amountCents()));fact.put("basis",text(line.basis(),1000));

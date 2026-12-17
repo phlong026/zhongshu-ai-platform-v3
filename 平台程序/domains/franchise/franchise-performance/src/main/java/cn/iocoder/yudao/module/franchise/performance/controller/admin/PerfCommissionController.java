@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.franchise.performance.controller.admin;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.franchise.performance.PerformancePermissions;
 import cn.iocoder.yudao.module.franchise.performance.content.PerfCommissionService;
+import cn.iocoder.yudao.module.franchise.performance.content.ContractCommissionService;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import io.swagger.v3.oas.annotations.Operation;
@@ -29,6 +30,8 @@ public class PerfCommissionController {
     private CurrentPost currentPost;
     @Resource
     private PerfCommissionService commissions;
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<ContractCommissionService> contracts;
 
     private PostSnapshot post() {
         return currentPost.require();
@@ -37,8 +40,38 @@ public class PerfCommissionController {
     @GetMapping("/commission/rows")
     @Operation(summary = "对账行（每策略×两阶段五态状态机+paid/outstanding）")
     @PreAuthorize("@post.has('" + PerformancePermissions.COMMISSION + "')")
-    public CommonResult<List<Map<String, Object>>> rows() {
-        return success(commissions.rows(post()));
+    public CommonResult<List<Map<String, Object>>> rows(@RequestParam(value="includeContract",defaultValue="false") boolean includeContract) {
+        var post=post();
+        var rows=new java.util.ArrayList<>(commissions.rows(post));
+        if (includeContract) rows.addAll(contracts.getObject().paymentRows(post));
+        return success(rows);
+    }
+
+    @GetMapping("/commission/contracts")
+    @PreAuthorize("@post.has('" + PerformancePermissions.COMMISSION + "')")
+    public CommonResult<Map<String,Object>> contracts() {
+        return success(contracts.getObject().dashboard(post()));
+    }
+
+    @PostMapping("/commission/contracts/rule")
+    @PreAuthorize("@post.has('" + PerformancePermissions.COMMISSION + "')")
+    public CommonResult<Boolean> saveRule(@RequestBody ContractCommissionService.ConfirmRule input,
+                                           @RequestHeader("Idempotency-Key") String key) {
+        return success(contracts.getObject().saveRule(post(),input,key));
+    }
+
+    @PostMapping("/commission/contracts/release")
+    @PreAuthorize("@post.has('" + PerformancePermissions.COMMISSION + "')")
+    public CommonResult<Boolean> releaseContract(@RequestBody ContractCommissionService.ConfirmRelease input,
+                                                  @RequestHeader("Idempotency-Key") String key) {
+        return success(contracts.getObject().release(post(),input,key));
+    }
+
+    @PostMapping("/commission/contracts/review")
+    @PreAuthorize("@post.has('" + PerformancePermissions.COMMISSION + "')")
+    public CommonResult<Boolean> reviewContract(@RequestBody ContractCommissionService.ConfirmReview input,
+                                                 @RequestHeader("Idempotency-Key") String key) {
+        return success(contracts.getObject().review(post(),input,key));
     }
 
     @PostMapping("/commission/policy")

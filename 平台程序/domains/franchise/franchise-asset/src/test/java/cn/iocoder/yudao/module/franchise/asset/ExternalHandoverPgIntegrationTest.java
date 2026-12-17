@@ -105,7 +105,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         SalesAccess.class, SalesOrgScope.class, SaleContractService.class, SaleRequirementService.class, SaleQuoteService.class,
         SaleContractQueryAdapter.class, SaleWorkflowFactsAdapter.class, ContractDocumentAccessPolicy.class,
         UnifiedStageAccountAdapter.class, CustomerPaymentPlanDraftService.class,
-        EngProjectService.class, EngPlanService.class, EngMaterialService.class, EngineeringPortImpl.class,
+        EngProjectService.class, EngPlanService.class, EngMaterialService.class, EngMaterialBudgetService.class,
+        cn.iocoder.yudao.module.franchise.finance.MaterialBudgetCostReader.class, EngineeringPortImpl.class,
         EngineeringProjectContextAdapter.class, EngineeringOrgScope.class, EngWorkflowFactsAdapter.class, EngCollectionService.class,
         EngClosureService.class, EngRectificationService.class, EngSiteRecordService.class, EngFollowupService.class,
         cn.iocoder.yudao.module.franchise.finance.FinReceiptService.class,
@@ -173,6 +174,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
     @Resource cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageMapper saleStages;
     @Resource EngPlanService plans;
     @Resource EngMaterialService materialPlans;
+    @Resource EngMaterialBudgetService materialBudgets;
     @Resource EngClosureService engClosure;
     @Resource EngRectificationService engRectification;
     @Resource EngSiteRecordService engSiteRecords;
@@ -312,6 +314,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(count("fr_commission","customer_id",customer)).isZero();
         assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE id=?",Long.class,project)).isEqualTo(contract);
         System.out.printf("LIUYANG_E2E HANDOVER customer=%d contract=%d project=%d progress=7/8 contractCents=%d%n",customer,contract,project,contractCents);
+        // A customer-facing PDF and the contract total are not structured procurement costs.
+        assertThat(as(engineer,()->materialBudgets.quote(engineer,project))).isEmpty();
         liuyangPageCheckpoint("handover",customer,contract,project,null,null);
 
         prepare(project,engineer);
@@ -333,6 +337,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         long firstNode = nodes.get(0);
         as(engineer,()->plans.startNode(engineer,project,firstNode,today(),key()));
         as(engineer,()->engSiteRecords.create(engineer,project,new EngSiteRecordService.SiteRecordCommand(firstNode,today(),"基础施工现场检查",List.of(photo)),key()));
+        as(engineer,()->materialBudgets.save(engineer,project,new EngMaterialBudgetService.Command(0L,"CONFIRM",
+                List.of(new EngMaterialBudgetService.Line("水泥","P.O 42.5","袋","1000","25")),""),key()));
         var planned = as(engineer,()->materialPlans.submitPlan(engineer,project,new EngMaterialService.PlanCommand(
                 firstNode,today(),List.of(new EngMaterialService.PlanLine("水泥","P.O 42.5","袋",new BigDecimal("1000"))),
                 "基础及主体计划用量",List.of("基础")),key()));
@@ -462,6 +468,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 "取消材料专项"+customer,"实际八步客户","武汉市",null,new BigDecimal("260.50"),2,null,false,contract),key()));
         long project=Long.parseLong(created.get("id").toString());
         long node=jdbc.queryForObject("SELECT id FROM fr_eng_plan_node WHERE project_id=? AND milestone IS DISTINCT FROM 'START' ORDER BY node_index LIMIT 1",Long.class,project);
+        as(engineer,()->materialBudgets.save(engineer,project,new EngMaterialBudgetService.Command(0L,"CONFIRM",
+                List.of(new EngMaterialBudgetService.Line("取消采购测试材料","验收规格","袋","4","25")),""),key()));
         var plan=as(engineer,()->materialPlans.submitPlan(engineer,project,new EngMaterialService.PlanCommand(
                 node,today(),List.of(new EngMaterialService.PlanLine("取消采购测试材料","验收规格","袋",new BigDecimal("4"))),
                 "仅用于隔离验收",List.of("基础")),key()));
@@ -627,7 +635,8 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         // Backward pairing against the previous frontend is allowed but cannot claim O03 page evidence.
         if(!java.nio.file.Files.isRegularFile(client))return;
         var input=new LinkedHashMap<String,Object>();
-        input.put("liuyangPageAudit",true);input.put("phase",phase);
+        input.put("liuyangPageAudit",true);
+        input.put("materialBudget",true);input.put("phase",phase);
         input.put("projectId",Long.toString(project));input.put("payableId",id);
         input.put("month",month);input.put("totalCents",Long.toString(total));input.put("remainingCents",Long.toString(remaining));input.put("review",review);
         for(var item:Map.of("boss",boss,"finance",finance).entrySet()){
@@ -653,6 +662,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         if(client==null)return;
         var input=new LinkedHashMap<String,Object>();
         input.put("liuyangPageAudit",true);
+        input.put("materialBudget",true);
         input.put("phase",phase);
         input.put("companyId",Long.toString(sales.orgId()));
         input.put("customerId",Long.toString(customer));
@@ -1706,7 +1716,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
             org.springframework.test.util.ReflectionTestUtils.setField(materialApi, "materials", materialPlans);
             org.springframework.test.util.ReflectionTestUtils.setField(materialApi, "currentPost", currentPost);
             var materialCheck = runMini(materialClient.toString(), Map.of("projectId", Long.toString(project),
-                    "nodeId", materialNode.toString(), "today", today().toString()), materialApi);
+                    "nodeId", materialNode.toString(), "today", today().toString(), "materialBudget", true), materialApi);
             assertThat(materialCheck.path("materialPlanId").asText()).isNotBlank();
             assertThat(count("fr_eng_material", "project_id", project)).isEqualTo(2);
         }
@@ -1780,8 +1790,10 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         Assumptions.assumeTrue(java.nio.file.Files.isRegularFile(client),"Client precedes the engineering journey");
         long customer=customer(sales);
         var contract=signed(customer);
+        var engineerPost=new LinkedHashMap<>(miniActor(engineer));
+        engineerPost.put("permissions",List.of("franchise:engineering:query","franchise:engineering:write"));
         var input=Map.<String,Object>of(
-                "contractId",contract.getId().toString(), "engineer",miniActor(engineer), "finance",miniActor(finance),
+                "contractId",contract.getId().toString(), "engineer",engineerPost, "finance",miniActor(finance),
                 "secondEngineer",miniActor(secondEngineer),
                 "today",today().toString(), "drawing",Long.toString(upload(engineer,"ENG_DRAWING")),
                 "photo",Long.toString(upload(engineer,"ENG_SITE_PHOTO")));
@@ -2808,6 +2820,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         var json=builder.build();
         // Any mounted customer step can refresh its current engineering handover.
         List<Object> routes=new ArrayList<>(Arrays.asList(controllers));
+        routes.add(new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngMaterialBudgetController(currentPost,materialBudgets));
         routes.add(new cn.iocoder.yudao.module.franchise.commission.controller.admin.DirectCustomerHandoverController(direct,currentPost));
         var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(routes.toArray())
                 .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(json)).build();
