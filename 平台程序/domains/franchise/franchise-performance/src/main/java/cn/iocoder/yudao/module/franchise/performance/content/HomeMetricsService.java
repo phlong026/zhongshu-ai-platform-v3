@@ -119,14 +119,19 @@ public class HomeMetricsService {
             "按本店数字人口播或 AI 视频成功登记发布链接的日期，每条回执计一次。仅计可核实的原视频，不代表外部平台首发日期。",
             "SELECT * FROM classified_publications WHERE video IS TRUE");
 
+    private static final String OWNER_DUE_SCOPE = """
+        WITH request AS (SELECT ?::bigint org,?::date selected_from,?::date selected_to,?::date today),
+        cfg AS (SELECT org,DATE '-infinity' start_date,today+1 end_date,today FROM request),
+        projects AS (SELECT p.* FROM fr_eng_project p JOIN cfg d ON d.org=p.company_id)
+        """ + EngineeringReceivableFacts.terms(true);
     private static final Metric OWNER_PROJECT_DUE=new Metric("到期未收","元",false,
-            "截至今天，已明确关联工程的施工合同到期未收余额，含今天到期。按财务约定期次减已登记净收款，不计未关联合同或工程预计日期。",
+            "截至今天，全店按正式合同约定日期、实际节点或交付触发的未收期次，包含未关联工程但签约即到期的合同款。待核期次不计入已知金额。",
             """
-            SELECT d.* FROM debts d
-            JOIN projects p ON p.id::text=d.project_id AND (p.customer_id IS NULL OR p.customer_id::text=d.customer_id)
-            JOIN signed_history c ON c.company_id=p.company_id AND c.id::text=d.source_id AND c.customer_id::text=d.customer_id
-            WHERE d.source_type='receivable' AND d.date_source='FINANCE_REGISTERED'
-              AND d.date<=(SELECT today FROM cfg) AND d.amount>0
+            SELECT id::text id,title,label subtitle,due_on date,remaining::bigint amount,'receivable'::text source_type,
+                   contract_id::text source_id,customer_id::text customer_id,project_id::text project_id,
+                   stage stage_code,id::text stage_id,'CONTRACT_TRIGGER'::text date_source,NULL::text agreement_term_id,
+                   plan_version,amount_cents original_cents,stage_status
+            FROM balances WHERE remaining>0
             """);
 
     private static String cash(String kind,boolean customersOnly) {
@@ -432,6 +437,7 @@ public class HomeMetricsService {
 
     private String query(ReadScope scope,Metric m) {
         // cash 内部辅助列不向客户端暴露，所有指标共享这九个稳定字段。
+        if(m==OWNER_PROJECT_DUE)return OWNER_DUE_SCOPE+", rows AS ("+m.sql()+") ";
         return cte(scope.post(),scope.verifiedReceivable(),scope.businessPeriod())
                 +(m==OWNER_VIDEOS?", classified_publications AS ("+OWNER_PUBLICATION_FACTS+")":"")
                 +", rows AS ("+m.sql()+") ";
@@ -450,6 +456,7 @@ public class HomeMetricsService {
             , (SELECT count(DISTINCT (project_id,stage_code)) FILTER (WHERE amount IS NULL) FROM %s) review_terms
             , EXISTS(SELECT 1 FROM (SELECT amount FROM %s) covered WHERE amount IS NOT NULL) verified_terms
             """.formatted(source,source);
+        if(m==OWNER_PROJECT_DUE) coverage=", (SELECT count(*) FROM balances WHERE remaining IS NULL) review_count";
         if(m==OWNER_VIDEOS) coverage=", (SELECT count(*) FROM classified_publications WHERE video IS NULL) unclassified";
         var sums=new LinkedHashMap<>(jdbc.queryForMap(query(scope,m)+"""
             SELECT count(*) total,COALESCE(sum(amount),0) cents,
@@ -460,6 +467,11 @@ public class HomeMetricsService {
         out.put("key",key);out.put("label",m.label());out.put("unit",m.unit());out.put("monthly",m.monthly());
         out.put("note",!verifiedReceivable && key.equals("projectDue")
                 ? "有到期未收施工合同款的项目，每个项目计一次；明细显示待收余额。" : m.note());
+        if (m==OWNER_PROJECT_DUE) {
+            Number unknown=(Number)sums.remove("review_count");
+            out.put("reviewCount",unknown);
+            if(unknown.longValue()>0)out.put("note",m.note()+" 待核 "+unknown+" 期；仅列可核实的原期次。");
+        }
         if (m==OWNER_VIDEOS) {
             Number unknown=(Number)sums.remove("unclassified");
             out.put("unclassifiedCount",unknown);
@@ -515,9 +527,6 @@ public class HomeMetricsService {
             case "payable","reimbursement" -> "SELECT id,company_id,"+("materialPayableReview".equals(key)?"'待核实' AS status":"status")+",recipient description,total_cents original_cents FROM fr_fin_payable WHERE NOT deleted";
             default -> throw exception(PERF_INPUT_INVALID,"无效原单类型");
         };
-        if (metric==OWNER_PROJECT_DUE && "receivable".equals(type)) {
-            projection="SELECT id,company_id,stage status,'合同约定收款期次' description,amount_cents original_cents FROM sale_terms";
-        }
         var params=new ArrayList<>(Arrays.asList(scope.dates()));
         params.add(type);
         params.add(id);
@@ -550,7 +559,8 @@ public class HomeMetricsService {
         if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
         var args=new ArrayList<>(Arrays.asList(scope.dates()));args.add((page-1)*30);
         String routing = switch(key) {
-            case "projectDue","projectDueReview","projectDueAmount","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source"+(verifiedReceivable?",agreement_term_id":"");
+            case "projectDueAmount" -> ",stage_code,stage_id,date_source,plan_version";
+            case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source"+(verifiedReceivable?",agreement_term_id":"");
             case "payable","soonPayable","undatedPayable","materialPayableReview","reimbursements" -> ",date_source";
             case "nextNodes","overdueNodes" -> ",milestone";
             default -> "";
@@ -664,14 +674,33 @@ public class HomeMetricsService {
     }
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public Map<String,Object> ownerRecord(PostSnapshot post,BusinessHomePeriod period,String key,String type,long id) {
+    public Map<String,Object> ownerRecord(PostSnapshot post,BusinessHomePeriod period,String key,String type,long id,
+                                         Long contractId,Integer planVersion,Long projectId) {
         var scope=ownerScope(post,period);
         if (id<=0 || !("customerNet".equals(key)&&Set.of("receipt","refund").contains(type)
                     || "projectDueAmount".equals(key)&&"receivable".equals(type))) {
             throw exception(PERF_INPUT_INVALID,"无效原单");
         }
         var out=ownerMetadata(period);
-        out.putAll(financialRecord(scope,ownerMetric(post,key),key,type,id));
+        if ("projectDueAmount".equals(key)) {
+            if (contractId==null||contractId<=0||planVersion==null||planVersion<=0||projectId!=null&&projectId<=0) {
+                throw exception(PERF_INPUT_INVALID,"合同期次、项目或计划版本无效");
+            }
+            var params=new ArrayList<>(Arrays.asList(scope.dates()));
+            params.addAll(List.of(id,contractId,planVersion));
+            params.add(projectId);
+            var rows=jdbc.queryForList(query(scope,OWNER_PROJECT_DUE)+"""
+                SELECT r.id,r.title,r.subtitle,r.date::text,r.amount,r.customer_id,r.project_id,r.source_id contract_id,
+                       r.plan_version,r.stage_code status,'合同到期收款期次' description,r.original_cents
+                FROM rows r WHERE r.id=?::text AND r.source_id=?::text AND r.plan_version=?
+                  AND r.project_id IS NOT DISTINCT FROM ?::text
+                """,params.toArray());
+            if(rows.size()!=1)throw exception(PERF_INPUT_INVALID,"该期次不在当前合同、工程或计划版本内");
+            out.putAll(rows.get(0));
+        } else {
+            if (contractId!=null||planVersion!=null||projectId!=null)throw exception(PERF_INPUT_INVALID,"无效原单参数");
+            out.putAll(financialRecord(scope,ownerMetric(post,key),key,type,id));
+        }
         out.put("key",key);
         out.put("type",type);
         return out;

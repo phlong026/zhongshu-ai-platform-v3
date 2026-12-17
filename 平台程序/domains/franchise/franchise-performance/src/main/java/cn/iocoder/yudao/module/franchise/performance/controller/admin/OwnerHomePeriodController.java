@@ -39,7 +39,9 @@ public class OwnerHomePeriodController {
 
     @GetMapping("/metrics/{key}/record")
     public CommonResult<?> record(@PathVariable String key,@RequestParam String range,@RequestParam String asOf,
-                                  @RequestParam String type,@RequestParam long id) {
-        return success(service.ownerRecord(current.require(),BusinessHomePeriod.anchored(range,asOf),key,type,id));
+                                  @RequestParam String type,@RequestParam long id,
+                                  @RequestParam(required=false) Long contractId,@RequestParam(required=false) Integer planVersion,
+                                  @RequestParam(required=false) Long projectId) {
+        return success(service.ownerRecord(current.require(),BusinessHomePeriod.anchored(range,asOf),key,type,id,contractId,planVersion,projectId));
     }
 }
