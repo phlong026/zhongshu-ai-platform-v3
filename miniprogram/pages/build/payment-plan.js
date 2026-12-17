@@ -158,6 +158,8 @@ function apply(data, bundle, response, options = {}) {
           +'&installmentId='+part.stageId+'&planVersion='+amount(row.replacementPlanVersion)+'&returnDeclarationId='+id(row.id) : ''
     }));
     const term = bundle.collections?.stages?.find(row => row.stage === part?.key);
+    const blockDunning = part?.stageId && term?.afterDelivery === true && term.dunningNotDue === true
+      && stageBalance(collections.stages, {key:part.key,id:part.stageId}, part.planVersion) === term;
     if (data.own && part?.stageId && Array.isArray(bundle.collections?.declarations) && Number.isSafeInteger(term?.remainingCents)
         && Number.isSafeInteger(term.planVersion) && data.actions.some(a => a.action === 'dunning')) {
       part.remainingCents = term.remainingCents; part.planVersion = term.planVersion;
@@ -168,6 +170,12 @@ function apply(data, bundle, response, options = {}) {
       data.collectionMethodIndex = Math.max(0, collectionMethods.findIndex(row => row.value === data.form.method));
       if (data.form.method) data.form.methodLabel = collectionMethods.find(row => row.value === data.form.method)?.label || '';
       data.actions.push({ action: 'declare', label: '提交到账凭据给财务' });
+    }
+    if (blockDunning) {
+      // The existing owner/receipt checks still build the declaration form before removing only dunning controls.
+      part.dunningNotDue = true;
+      data.actions = data.actions.filter(row => row.action !== 'dunning');
+      data.fields = data.fields.filter(row => row.key !== 'promiseDate' && row.key !== 'note');
     }
     if (!part) { data.fields = []; data.actions = []; }
     if (exact) {
@@ -319,6 +327,7 @@ function payload(page, action, form) {
   }
   if (action === 'dunning') {
     const part = page.data.installments.find(r => r.stageId && r.stageId === form.stageId && r.key === form.stage);
+    if (part?.dunningNotDue === true) throw Error('本期尚未到期，请核对正式交付和合同约定日期');
     if (!part || !part.collectible || part.waitingForWork) throw Error('本节点暂不满足催收条件，请刷新核对');
     if (form.promiseDate && !day(form.promiseDate)) throw Error('请选择有效承诺付款日期');
     return { stage: part.key, stageId: part.stageId, promiseDate: form.promiseDate || null, note: String(form.note || '').trim() };
