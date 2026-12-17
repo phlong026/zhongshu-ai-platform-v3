@@ -19,7 +19,7 @@ const deferred = () => Promise.withResolvers();
 function fixture(roleCode, total = 125, orgType = 'store', todoList) {
   const session = { generation: 1, token: 'session', day: '2026-11-14',
     post: { orgId: 'company', userId: '7', postId: '9', orgType, roleCode } };
-  const calls = [], writes = [];
+  const calls = [], writes = [], opened=[], notices=[];
   const answers = {
     [profile]: () => ({ nickname: '业务同事' }),
     [customer]: () => ({ list: [{ id: '123', name: '客户甲', nextVisitDate: [2026,11,10] }], total: 1 }),
@@ -51,6 +51,7 @@ function fixture(roleCode, total = 125, orgType = 'store', todoList) {
     return module.exports;
   }
   const modules = {
+    '../../utils/page-navigation':{open:url=>opened.push(url)},
     '../../utils/dashboard': { createDashboard: (_tab, config) => ({ onShow(){}, ...config }) },
     '../../utils/access': { context: () => ({active: true}) },
     '../../utils/platform-todos-page': { init() {}, refresh() {}, invalidate() {} },
@@ -74,12 +75,13 @@ function fixture(roleCode, total = 125, orgType = 'store', todoList) {
   let definition;
   vm.runInNewContext(fs.readFileSync(path.join(root,'pages/business/index.js'), 'utf8'), {
     require: key => { assert.ok(key in modules, 'unexpected dependency: '+key); return modules[key]; },
+    wx:{showModal:row=>notices.push(row),showToast:row=>notices.push(row)},
     Page: value => { definition = value; }
   }, {filename: 'pages/business/index.js'});
   const page = { ...definition, data: structuredClone(definition.data),
     setData(patch) { writes.push(structuredClone(patch)); Object.assign(this.data, patch); } };
   const text = nodes => nodes.map(n => (n.text || '') + text(n.children)).join('');
-  return { page, session, answers, calls, writes, content: modules['../../api/franchise/content'],
+  return { page, session, answers, calls, writes, opened, notices, content: modules['../../api/franchise/content'],
     visible: () => text(render(path.join(root,'pages/business/index.wxml'), page.data)) };
 }
 
@@ -484,4 +486,21 @@ test('作品权限撤回后立即清掉旧卡，不提供针对 403 的重试入
     assert.doesNotMatch(visible(),/庭院采光|重试/);
     assert.equal(page.data.recentCreation,null);
   } finally {slow.resolve({});await pending;}
+});
+
+test('业务工作台直接核验原作品，切岗时丢弃晚到的原文和跳转', async()=>{
+  const {page,answers,opened,notices,session}=fixture('sales');
+  await page.loadPlatformHome();
+  const tap={currentTarget:{dataset:{id:'work:34'}}};
+  answers[works+'/34']=()=>({workId:'34',script:'原稿正文'});
+  await page.continueSalesCreation(tap);
+  assert.equal(notices.at(-1).content,'原稿正文');
+  answers[works]=()=>[{workId:'34',taskId:'9007199254740998'}];
+  await page.loadPlatformHome();
+  await page.continueSalesCreation(tap);
+  assert.deepEqual(opened,['/pages/studio/index?view=result&task=9007199254740998']);
+  const pending=deferred();answers[works+'/34']=()=>pending.promise;
+  const task=page.continueSalesCreation(tap);
+  session.generation++;pending.resolve({workId:'34',script:'换岗不应显示'});
+  await task;assert.equal(notices.length,1);assert.equal(opened.length,1);
 });
