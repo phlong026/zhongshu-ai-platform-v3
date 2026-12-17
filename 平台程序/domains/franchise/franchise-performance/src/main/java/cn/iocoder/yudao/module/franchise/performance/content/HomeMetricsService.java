@@ -29,15 +29,15 @@ public class HomeMetricsService {
     private static final String BASELINE_END="COALESCE(n.baseline_end_date,n.end_date)";
     /** 与 CRM 跟进汇总同口径：暂缓和流失均不进入到期催办，恢复后重新按原日期判断。 */
     private static final String INACTIVE_CUSTOMER=" EXISTS(SELECT 1 FROM fr_customer_workflow w WHERE w.customer_id=c.id AND w.company_id=c.company_id AND w.status IN ('LOST','PAUSED'))";
-    /** 实际接待：与客户已到店列表一样要求发生日期；月窗自然排除空日期，不以步骤完成或附件齐备为前置。旧 VISIT 同口径计入。 */
+    /** 实际接待只认确认已到店的当前步骤与历史 VISIT，不认带日期的暂存。 */
     private static final String VISITS="""
             SELECT c.id::text id,c.name title,COALESCE(c.summary,'') subtitle,max(v.visited_on) date,0::bigint amount,'customer' source_type,c.id::text source_id,c.id::text customer_id,NULL::text project_id
             FROM customers c JOIN (
               SELECT w.customer_id,s.occurred_on AS visited_on FROM fr_customer_workflow_step s JOIN fr_customer_workflow w ON w.id=s.workflow_id AND w.company_id=s.company_id
-              WHERE s.step_code='INTRODUCTION' AND s.occurred_on>=(SELECT begin_date FROM cfg) AND s.occurred_on<(SELECT end_date FROM cfg)
+              WHERE s.company_id=(SELECT org FROM cfg) AND s.step_code='INTRODUCTION' AND s.status='COMPLETED' AND s.occurred_on>=(SELECT begin_date FROM cfg) AND s.occurred_on<(SELECT end_date FROM cfg)
               UNION ALL
               SELECT f.customer_id,f.occurred_on FROM fr_customer_follow f
-              WHERE f.contact_kind='VISIT' AND f.occurred_on>=(SELECT begin_date FROM cfg) AND f.occurred_on<(SELECT end_date FROM cfg)
+              WHERE f.company_id=(SELECT org FROM cfg) AND f.contact_kind='VISIT' AND f.occurred_on>=(SELECT begin_date FROM cfg) AND f.occurred_on<(SELECT end_date FROM cfg)
             ) v ON v.customer_id=c.id GROUP BY c.id,c.name,c.summary
             """;
     private static final String NODE="SELECT n.id::text id,p.name title,n.name subtitle,%s date,0::bigint amount,'node' source_type,n.milestone milestone,n.id::text source_id,p.customer_id::text customer_id,p.id::text project_id FROM fr_eng_plan_node n JOIN projects p ON p.id=n.project_id AND p.company_id=n.company_id WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER') AND n.status<>'DONE' AND ";
@@ -110,7 +110,7 @@ public class HomeMetricsService {
             add(m,"signed","本月合同签约","元",true,"已签署且未作废的施工合同，按签署日期统计。",CONTRACT);
             add(m,"customerNet","本月净回款","元",true,"有效合同期次或工程原单关联的财务实收减客户退款，按各笔有效发生日归月。",cash("RECEIPT",true)+" UNION ALL "+cash("REFUND",true));
             add(m,"newCustomers","本月新增","人",true,"本月登记的客户，每位客户只计一次。",CUSTOMER+month("c.create_time"));
-            add(m,"visits","实际接待","人",true,"按实际发生日期统计本月到店客户并去重；店面讲解待补资料仍计入，空草稿、电话、预约和普通跟进不计入。",VISITS);
+            add(m,"visits","实际接待","人",true,"按实际发生日期统计本月到店客户并去重；仅计已确认到店的店面讲解和旧实际接待；暂存、邀约、电话和普通跟进不计入。",VISITS);
             String author=post.roleCode().equals("sales")?" AND author_user_id="+post.userId():post.roleCode().equals("sales-lead")&&post.teamId()!=null?" AND author_user_id IN (SELECT owner_user_id FROM customers)":"";
             add(m,"publications","发布内容","条",true,"已登记发布成功的内容，按实际发布时间统计。","SELECT id::text,title,platform subtitle,(published_at AT TIME ZONE 'Asia/Shanghai')::date date,0::bigint amount,'publication' source_type,work_id::text source_id,NULL::text customer_id,NULL::text project_id FROM fr_content_publication WHERE company_id=(SELECT org FROM cfg) AND status='published' AND "+month("published_at")+author);
             add(m,"opportunities","跟进商机","项",false,"有跟进记录、未流失且未暂缓、尚未签署施工合同的客户。",CUSTOMER+"c.last_follow_at IS NOT NULL AND NOT"+INACTIVE_CUSTOMER+" AND NOT EXISTS(SELECT 1 FROM fr_sale_contract s WHERE s.company_id=c.company_id AND s.customer_id=c.id AND s.status='SIGNED' AND NOT s.deleted)");

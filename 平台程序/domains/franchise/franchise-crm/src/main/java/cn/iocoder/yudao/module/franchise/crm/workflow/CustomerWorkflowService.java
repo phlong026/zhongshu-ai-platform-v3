@@ -135,7 +135,7 @@ public class CustomerWorkflowService {
         inputFields.remove("referenceCaseName"); // the catalog, not the caller, supplies the persisted display name
         // 只有请求里明确的 nextFollowOn 才改客户的下次跟进日期。第 1 步升级前的“下次联系”是八步自己的日期，
         // 不并入（与小程序 PR #287 一致：客户列表的提醒只认客户的下次跟进日期）。
-        return new SaveCommand(normalized.revision(), normalized.occurredOn(), normalized.note(), inputFields, normalized.attachments(), normalized.nextFollowOn());
+        return new SaveCommand(normalized.revision(), normalized.occurredOn(), normalized.note(), inputFields, normalized.attachments(), normalized.nextFollowOn(), request.expectedNextFollowOn());
     }
 
     private void saveDraft(PostSnapshot post, CustomerDO customer, Step step, SaveCommand request, SaveCommand input, String key) {
@@ -146,6 +146,16 @@ public class CustomerWorkflowService {
         requireActive(workflow);
         var previous = reads.step(workflow.tenantId(), workflow.companyId(), workflow.id(), step);
         if (previous != null && "COMPLETED".equals(previous.status())) throw conflict("请先重开已完成步骤，再补充或更正资料");
+        // 跟进记录可直接更新客户的约定，不一定推进八步 revision。始终在客户锁内核对。
+        LocalDate next = input.nextFollowOn();
+        if (next != null && input.expectedNextFollowOn() != null) {
+            String current = customer.getNextVisitDate() == null ? "" : customer.getNextVisitDate().toString();
+            if (!current.equals(input.expectedNextFollowOn())) throw conflict("客户下次跟进日期已变更，请刷新后核对");
+        } else if (next != null && previous != null && next.equals(previous.nextFollowOn())
+                && !next.equals(customer.getNextVisitDate())) {
+            // 无基线的旧客户端原样回填本步旧日期，不作主动改约。
+            next = null;
+        }
         // Pre-link mini programs omit quoteId entirely. The current external-quote form sends an explicit blank.
         if (step == Step.QUOTATION && previous != null && previous.fields().containsKey("quoteId")
                 && !input.fields().containsKey("quoteId")
@@ -195,11 +205,11 @@ public class CustomerWorkflowService {
                 """, workflow.id(), workflow.tenantId(), workflow.companyId(), step.name(), stepRevision,
                 input.occurredOn(), input.note(), JsonUtils.toJsonString(fields), JsonUtils.toJsonString(input.attachments()), input.nextFollowOn());
         record(post, workflow, step, "SAVE", input.occurredOn(), input.note(), fields, input.attachments(), input.nextFollowOn(), fingerprint, key);
-        touch(customer, input.nextFollowOn());
+        touch(customer, next);
     }
 
     /**
-     * 完成本步沿用这条记录约定的下次跟进日期。是否必填目前由小程序把关：已发布的八步页版本不带该字段，
+     * 完成本步不重新登记跟进日期，步骤保留原约定快照。是否必填目前由小程序把关：已发布的八步页版本不带该字段，
      * 服务端此时强制会让它无法完成步骤；旧版本退出后在清理批改为服务端必填。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -235,7 +245,7 @@ public class CustomerWorkflowService {
         jdbc.update("UPDATE fr_customer_workflow_step SET status='COMPLETED',revision=revision+1,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"
                 + " WHERE tenant_id=? AND company_id=? AND workflow_id=? AND step_code=?", workflow.tenantId(), workflow.companyId(), workflow.id(), step.name());
         record(post, workflow, step, "COMPLETE", draft.occurredOn(), draft.note(), draft.fields(), draft.attachments(), draft.nextFollowOn(), fingerprint, key);
-        touch(customer, draft.nextFollowOn());
+        touch(customer, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -318,7 +328,7 @@ public class CustomerWorkflowService {
         // Explicit empty slot/reference values mean "remove"; absent keys preserve legacy references.
         var orderedFields = source.fields() == null ? Map.<String,Object>of() : new java.util.TreeMap<>(source.fields());
         var replayInput = new SaveCommand(source.revision(), source.occurredOn(), source.note(), orderedFields,
-                source.attachments(), source.nextFollowOn());
+                source.attachments(), source.nextFollowOn(), source.expectedNextFollowOn());
         var fingerprint = new Mutation("CORRECT", customerId, step.name(),
                 new Correction(post.postId(), new CorrectCommand(reason, replayInput, request.complete())));
         CustomerDO customer = lockWritable(post, customerId, key);
@@ -328,7 +338,7 @@ public class CustomerWorkflowService {
         reopenStep(post, customer, step, new ReopenCommand(source.revision(), reason), fingerprint, key);
         long reopenedRevision = source.revision() + 1;
         var updated = new SaveCommand(reopenedRevision, normalized.occurredOn(), normalized.note(), normalized.fields(),
-                normalized.attachments(), normalized.nextFollowOn());
+                normalized.attachments(), normalized.nextFollowOn(), source.expectedNextFollowOn());
         saveDraft(post, customer, step, source, updated, null);
         if (request.complete()) completeDraft(post, customer, step, reopenedRevision + 1, null);
         return reads.read(post, refreshed(customer));
