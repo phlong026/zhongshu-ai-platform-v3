@@ -96,6 +96,39 @@ public class HomeMetricsService {
                 ) reason WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER') AND reason.subtitle<>''
                 """;
     private static String month(String date) { if(date.endsWith("create_time")||date.endsWith("published_at"))date="("+date+" AT TIME ZONE 'Asia/Shanghai')"; return date+">=(SELECT begin_date FROM cfg) AND "+date+"<(SELECT end_date FROM cfg)"; }
+    private static final List<String> OWNER_PERIOD_KEYS=List.of("signed","customerNet","newCustomers","visits","videoPublications");
+
+    // A manual publication link is a receipt, not the external platform's first publication date.
+    // For video, require the original task result and its matching result snapshot, without fetching either URL.
+    private static final String OWNER_PUBLICATION_FACTS = """
+        SELECT pub.id::text id,pub.title,pub.platform subtitle,(pub.published_at AT TIME ZONE 'Asia/Shanghai')::date date,
+               0::bigint amount,'publication' source_type,pub.work_id::text source_id,NULL::text customer_id,NULL::text project_id,
+               CASE WHEN pub.published_url ~ '[^[:space:]]' AND w.kind IN ('digital','ai_video') AND t.kind=w.kind
+                         AND t.result_url=(t.result_snapshot->>'videoUrl')
+                         AND t.result_url ~* '^https?://([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])*[a-z0-9]([a-z0-9-]*[a-z0-9])?[.]?(:[0-9]{1,5})?([/?#]([a-z0-9._~:/?@!$&''()*+,;=#-]|%[a-f0-9]{2})*)?$'
+                         AND (t.kind='digital' OR t.result_url ~* '^https://') THEN true
+                    WHEN w.kind='remix' AND t.kind IN ('copy','asr','link_parse') THEN false END video
+        FROM fr_content_publication pub
+        LEFT JOIN fr_content_draft w ON w.company_id=pub.company_id AND w.author_user_id=pub.author_user_id
+          AND w.id=pub.work_id AND NOT w.deleted
+        LEFT JOIN fr_content_task t ON t.company_id=w.company_id AND t.author_user_id=w.author_user_id
+          AND t.id=w.task_id AND t.status='SUCCEEDED'
+        WHERE pub.company_id=(SELECT org FROM cfg) AND pub.status='published' AND
+        """+month("pub.published_at");
+    private static final Metric OWNER_VIDEOS=new Metric("视频发布","条",true,
+            "按本店数字人口播或 AI 视频成功登记发布链接的日期，每条回执计一次。仅计可核实的原视频，不代表外部平台首发日期。",
+            "SELECT * FROM classified_publications WHERE video IS TRUE");
+
+    private static final Metric OWNER_PROJECT_DUE=new Metric("到期未收","元",false,
+            "截至今天，已明确关联工程的施工合同到期未收余额，含今天到期。按财务约定期次减已登记净收款，不计未关联合同或工程预计日期。",
+            """
+            SELECT d.* FROM debts d
+            JOIN projects p ON p.id::text=d.project_id AND (p.customer_id IS NULL OR p.customer_id::text=d.customer_id)
+            JOIN signed_history c ON c.company_id=p.company_id AND c.id::text=d.source_id AND c.customer_id::text=d.customer_id
+            WHERE d.source_type='receivable' AND d.date_source='FINANCE_REGISTERED'
+              AND d.date<=(SELECT today FROM cfg) AND d.amount>0
+            """);
+
     private static String cash(String kind,boolean customersOnly) {
         String select=customersOnly
                 ? "SELECT id,title,subtitle,date,contract_amount AS amount,source_type,source_id,customer_id,project_id"
@@ -399,7 +432,9 @@ public class HomeMetricsService {
 
     private String query(ReadScope scope,Metric m) {
         // cash 内部辅助列不向客户端暴露，所有指标共享这九个稳定字段。
-        return cte(scope.post(),scope.verifiedReceivable(),scope.businessPeriod())+", rows AS ("+m.sql()+") ";
+        return cte(scope.post(),scope.verifiedReceivable(),scope.businessPeriod())
+                +(m==OWNER_VIDEOS?", classified_publications AS ("+OWNER_PUBLICATION_FACTS+")":"")
+                +", rows AS ("+m.sql()+") ";
     }
     private Map<String,Object> summary(ReadScope scope,String key,Metric m) {
         boolean verifiedReceivable=scope.verifiedReceivable();
@@ -415,6 +450,7 @@ public class HomeMetricsService {
             , (SELECT count(DISTINCT (project_id,stage_code)) FILTER (WHERE amount IS NULL) FROM %s) review_terms
             , EXISTS(SELECT 1 FROM (SELECT amount FROM %s) covered WHERE amount IS NOT NULL) verified_terms
             """.formatted(source,source);
+        if(m==OWNER_VIDEOS) coverage=", (SELECT count(*) FROM classified_publications WHERE video IS NULL) unclassified";
         var sums=new LinkedHashMap<>(jdbc.queryForMap(query(scope,m)+"""
             SELECT count(*) total,COALESCE(sum(amount),0) cents,
               count(*) FILTER(WHERE date<(SELECT today FROM cfg)) overdue_count,
@@ -424,6 +460,11 @@ public class HomeMetricsService {
         out.put("key",key);out.put("label",m.label());out.put("unit",m.unit());out.put("monthly",m.monthly());
         out.put("note",!verifiedReceivable && key.equals("projectDue")
                 ? "有到期未收施工合同款的项目，每个项目计一次；明细显示待收余额。" : m.note());
+        if (m==OWNER_VIDEOS) {
+            Number unknown=(Number)sums.remove("unclassified");
+            out.put("unclassifiedCount",unknown);
+            if (unknown.longValue()>0) out.put("note",m.note()+" "+unknown+" 条回执缺少可核实的原作品，未计入。");
+        }
         boolean verified=Boolean.TRUE.equals(sums.remove("verified_terms"));
         Number pending=(Number)sums.remove("review_terms");
         if(pending!=null && pending.longValue()>0) {
@@ -474,6 +515,9 @@ public class HomeMetricsService {
             case "payable","reimbursement" -> "SELECT id,company_id,"+("materialPayableReview".equals(key)?"'待核实' AS status":"status")+",recipient description,total_cents original_cents FROM fr_fin_payable WHERE NOT deleted";
             default -> throw exception(PERF_INPUT_INVALID,"无效原单类型");
         };
+        if (metric==OWNER_PROJECT_DUE && "receivable".equals(type)) {
+            projection="SELECT id,company_id,stage status,'合同约定收款期次' description,amount_cents original_cents FROM sale_terms";
+        }
         var params=new ArrayList<>(Arrays.asList(scope.dates()));
         params.add(type);
         params.add(id);
@@ -506,7 +550,7 @@ public class HomeMetricsService {
         if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
         var args=new ArrayList<>(Arrays.asList(scope.dates()));args.add((page-1)*30);
         String routing = switch(key) {
-            case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source"+(verifiedReceivable?",agreement_term_id":"");
+            case "projectDue","projectDueReview","projectDueAmount","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source"+(verifiedReceivable?",agreement_term_id":"");
             case "payable","soonPayable","undatedPayable","materialPayableReview","reimbursements" -> ",date_source";
             case "nextNodes","overdueNodes" -> ",milestone";
             default -> "";
@@ -574,6 +618,61 @@ public class HomeMetricsService {
         if (!Set.of("receipt","refund").contains(type)||id<=0) throw exception(PERF_INPUT_INVALID,"无效原单");
         var out=businessMetadata(period);
         out.putAll(financialRecord(scope,definitions("business",post,true).get("customerNet"),"customerNet",type,id));
+        out.put("type",type);
+        return out;
+    }
+
+    private ReadScope ownerScope(PostSnapshot post,BusinessHomePeriod period) {
+        authorize(post,"owner",YearMonth.from(period.asOf()).toString());
+        return new ReadScope(post,new Object[]{post.orgId(),period.startDate(),period.endDateExclusive(),
+                BusinessHomePeriod.today()},true,false);
+    }
+
+    private static Map<String,Object> ownerMetadata(BusinessHomePeriod period) {
+        return new LinkedHashMap<>(Map.of("role","owner","range",period.range(),"asOf",period.asOf().toString(),
+                "startDate",period.startDate().toString(),"endDateExclusive",period.endDateExclusive().toString(),
+                ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1));
+    }
+
+    private Metric ownerMetric(PostSnapshot post,String key) {
+        if ("projectDueAmount".equals(key)) return OWNER_PROJECT_DUE;
+        if (!OWNER_PERIOD_KEYS.contains(key)) throw exception(PERF_INPUT_INVALID,"无效指标");
+        if ("videoPublications".equals(key)) return OWNER_VIDEOS;
+        var original=definitions("owner",post).get(key);
+        var labels=Map.of("signed","合同签约","customerNet","合同与工程净回款","newCustomers","新增客户");
+        return new Metric(labels.getOrDefault(key,original.label()),original.unit(),true,
+            original.note().replace("本月","所选期间").replace("归月","归入所选期间"),original.sql());
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> ownerHome(PostSnapshot post,BusinessHomePeriod period,boolean includeCurrent) {
+        var scope=ownerScope(post,period);
+        var metrics=new LinkedHashMap<String,Object>();
+        for (String key:OWNER_PERIOD_KEYS) metrics.put(key,summary(scope,key,ownerMetric(post,key)));
+        if (includeCurrent) metrics.put("projectDueAmount",summary(scope,"projectDueAmount",OWNER_PROJECT_DUE));
+        var out=ownerMetadata(period);
+        out.put("metrics",metrics);
+        return out;
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> ownerDetail(PostSnapshot post,BusinessHomePeriod period,String key,int page) {
+        var scope=ownerScope(post,period);
+        var out=ownerMetadata(period);
+        out.putAll(detail(scope,ownerMetric(post,key),key,page));
+        return out;
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> ownerRecord(PostSnapshot post,BusinessHomePeriod period,String key,String type,long id) {
+        var scope=ownerScope(post,period);
+        if (id<=0 || !("customerNet".equals(key)&&Set.of("receipt","refund").contains(type)
+                    || "projectDueAmount".equals(key)&&"receivable".equals(type))) {
+            throw exception(PERF_INPUT_INVALID,"无效原单");
+        }
+        var out=ownerMetadata(period);
+        out.putAll(financialRecord(scope,ownerMetric(post,key),key,type,id));
+        out.put("key",key);
         out.put("type",type);
         return out;
     }

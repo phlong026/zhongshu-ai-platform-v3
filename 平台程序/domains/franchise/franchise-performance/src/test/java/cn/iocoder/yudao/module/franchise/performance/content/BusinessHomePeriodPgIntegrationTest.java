@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.performance.content;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.franchise.performance.controller.admin.BusinessHomePeriodController;
+import cn.iocoder.yudao.module.franchise.performance.controller.admin.OwnerHomePeriodController;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import jakarta.annotation.Resource;
@@ -215,6 +216,107 @@ class BusinessHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(rows(first)).hasSize(30);
         assertThat(rows(next)).hasSize(2).noneMatch(rows(first)::contains);
         assertThat(rows(home.businessDetail(sales,week,"visits",3))).isEmpty();
+    }
+
+    @Test @Transactional
+    void ownerRangesUseStoreOriginalsAndProveBothVideoAndEngineeringAmounts() throws Exception {
+        schema();
+        jdbc.execute("""
+            SET LOCAL TIME ZONE 'UTC';
+            ALTER TABLE fr_content_publication ADD published_url text;
+            CREATE TEMP TABLE fr_content_draft(id bigint,company_id bigint,author_user_id bigint,task_id bigint,kind text,deleted boolean);
+            CREATE TEMP TABLE fr_content_task(id bigint,company_id bigint,author_user_id bigint,kind text,status text,result_url text,result_snapshot jsonb)
+            """);
+        long org=fixture.store().orgId(),other=fixture.store().orgId();
+        var boss=fixture.post(org,"boss",null);
+        var sales=fixture.post(org,"sales",null);
+        jdbc.update("""
+            INSERT INTO fr_customer(id,company_id,name,owner_user_id,create_time) VALUES
+             (1,?,'第一位',9,'2026-02-22 16:00+00'),(2,?,'第二位',8,'2026-02-28 16:00+00'),
+             (3,?,'次日',9,'2026-03-01 16:00+00'),(4,?,'别门店',9,'2026-02-28 16:00+00')
+            """,org,org,org,other);
+        jdbc.update("""
+            INSERT INTO fr_sale_contract(id,company_id,customer_id,total_cents,status,signed_date) VALUES
+             (201,?,1,65000000,'SIGNED','2026-02-23'),(202,?,2,35000000,'SIGNED','2026-03-01'),
+             (203,?,3,77777,'SIGNED','2026-03-02'),(204,?,4,66666,'SIGNED','2026-03-01'),
+             (205,?,1,99999,'VOIDED','2026-03-01')
+            """,org,org,org,other,org);
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,sale_contract_id,customer_id) VALUES(11,?,201,1)",org);
+        jdbc.update("""
+            INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,customer_id,stage,amount_cents,due_date) VALUES
+             (9223372036854775801,?,201,1,'BASE_DONE',10000,'2026-02-26'),
+             (302,?,202,2,'SIGN_AFTER',90000,'2026-03-01')
+            """,org,org);
+        jdbc.update("""
+            INSERT INTO fr_fin_receipt(id,company_id,customer_id,name,amount_cents,status,received_date,source_type,source_ref) VALUES
+             (501,?,1,'原单',4000,'已登记','2026-02-24','business','sale:201'),
+             (502,?,1,'同额未核归属',4000,'已登记','2026-03-01','manual',NULL)
+            """,org,org);
+        jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,201,9223372036854775801,501,4000)",org);
+        jdbc.update("""
+            INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES
+             (601,?,501,1000,'已核实','2026-03-01','client')
+            """,org);
+        jdbc.update("""
+            INSERT INTO fr_content_task(id,company_id,author_user_id,kind,status,result_url,result_snapshot)
+            SELECT id,?::bigint,9,kind,'SUCCEEDED',url,jsonb_build_object('videoUrl',saved)
+            FROM (VALUES
+              (1,'digital','http://media.example.test/render/1','http://media.example.test/render/1'),
+              (2,'ai_video','HTTPS://media.example.test/render/2?token=ab%2Bc','HTTPS://media.example.test/render/2?token=ab%2Bc'),
+              (3,'digital',NULL,''),(4,'digital','https:///render/4','https:///render/4'),
+              (5,'ai_video','http://media.example.test/render/5','http://media.example.test/render/5'),
+              (6,'digital','https://media.example.test/render/6','https://media.example.test/other'),
+              (7,'copy',NULL,NULL),(8,'digital',' ',' ')
+            ) t(id,kind,url,saved)
+            """,org);
+        jdbc.execute("""
+            INSERT INTO fr_content_draft
+            SELECT id+10,company_id,author_user_id,id,CASE WHEN kind='copy' THEN 'remix' ELSE kind END,false FROM fr_content_task;
+            INSERT INTO fr_content_publication
+            SELECT 9223372036854775700+id,company_id,kind,'douyin','published',
+                CASE WHEN id=1 THEN '2026-02-22 16:00+00'::timestamptz ELSE '2026-02-28 16:00+00'::timestamptz END,
+                author_user_id,id+10,'https://published.example.test/'||id FROM fr_content_task
+            """);
+        var home=new HomeMetricsService(jdbc);
+        assertThatThrownBy(()->home.ownerHome(sales,window("week"),false)).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->home.ownerRecord(boss,window("day"),"customerNet","receipt",501)).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->home.ownerRecord(boss,window("week"),"customerNet","receipt",502)).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->home.ownerRecord(boss,window("week"),"projectDueAmount","receivable",302)).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->home.ownerDetail(boss,window("week"),"budgets",1)).isInstanceOf(ServiceException.class);
+
+        for(String range:List.of("day","week","month","year")) {
+            var metrics=map(home.ownerHome(boss,window(range),true).get("metrics"));
+            boolean wide=range.equals("week")||range.equals("year");
+            assertThat(map(metrics.get("signed"))).containsEntry("total",wide?2L:1L)
+                    .containsEntry("centsExact",wide?"100000000":"35000000");
+            assertThat(map(metrics.get("newCustomers"))).containsEntry("total",wide?2L:1L);
+            assertThat(map(metrics.get("customerNet"))).containsEntry("centsExact",wide?"3000":"-1000");
+            assertThat(map(metrics.get("videoPublications"))).containsEntry("total",wide?2L:1L).containsEntry("unclassifiedCount",5L);
+            assertThat(map(metrics.get("projectDueAmount"))).containsEntry("total",1L).containsEntry("centsExact","7000");
+        }
+        assertThat(map(home.ownerHome(boss,window("day"),false).get("metrics"))).doesNotContainKey("projectDueAmount");
+        assertThat(rows(home.ownerDetail(boss,window("week"),"projectDueAmount",1))).singleElement().satisfies(row->
+            assertThat(row).containsEntry("stage_id","9223372036854775801").containsEntry("project_id","11")
+                .containsEntry("date_source","FINANCE_REGISTERED").containsEntry("amount_cents","7000"));
+        assertThat(home.ownerRecord(boss,window("week"),"projectDueAmount","receivable",9223372036854775801L))
+            .containsEntry("id","9223372036854775801").containsEntry("amount",7000L).containsEntry("original_cents",10000L);
+        currentPost.use(boss);
+        var mvc=MockMvcBuilders.standaloneSetup(new OwnerHomePeriodController(currentPost,home)).build();
+        String base="/franchise/home/owner-period";
+        var exchanges=new java.util.LinkedHashMap<String,String>();
+        for(String key:List.of("signed","videoPublications","projectDueAmount","customerNet")){
+            exchanges.put(key,mvc.perform(get(base+"/metrics/"+key).param("range","week").param("asOf",anchor.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.key").value(key)).andReturn().getResponse().getContentAsString());
+        }
+        exchanges.put("overview",mvc.perform(get(base).param("range","week").param("asOf",anchor.toString()).param("includeCurrent","true"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.startDate").value("2026-02-23"))
+            .andExpect(jsonPath("$.data.metrics.videoPublications.total").value(2)).andReturn().getResponse().getContentAsString());
+        exchanges.put("installment",mvc.perform(get(base+"/metrics/projectDueAmount/record").param("range","week").param("asOf",anchor.toString())
+                .param("type","receivable").param("id","9223372036854775801"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.type").value("receivable")).andReturn().getResponse().getContentAsString());
+        var output=System.getProperty("owner.period.metrics.output");
+        if(output!=null)java.nio.file.Files.writeString(java.nio.file.Path.of(output),
+            new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(exchanges));
     }
 
     @SuppressWarnings("unchecked")
