@@ -1,0 +1,256 @@
+package cn.iocoder.yudao.module.franchise.performance.content;
+
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.franchise.performance.controller.admin.BusinessHomePeriodController;
+import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
+import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import jakarta.annotation.Resource;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+class BusinessHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest {
+    @Resource JdbcTemplate jdbc;
+
+    private final LocalDate anchor = LocalDate.of(2026, 3, 1);
+    private BusinessHomePeriod window(String kind) {
+        // A Sunday immediately after a new month; requests return the original date bounds even on Monday.
+        return BusinessHomePeriod.at(kind, anchor.toString(), anchor.plusDays(1));
+    }
+
+    @Test
+    void shanghaiCalendarRangesStopAfterAnchorAndRejectInvalidOrFutureDates() {
+        assertThat(window("day").startDate()).isEqualTo("2026-03-01");
+        assertThat(window("week").startDate()).isEqualTo("2026-02-23");
+        assertThat(window("month").startDate()).isEqualTo("2026-03-01");
+        assertThat(window("year").startDate()).isEqualTo("2026-01-01");
+        assertThat(window("week").endDateExclusive()).isEqualTo("2026-03-02");
+        var monday = BusinessHomePeriod.at("week", "2026-03-02", anchor.plusDays(1));
+        assertThat(monday.startDate()).isEqualTo("2026-03-02");
+        assertThat(monday.endDateExclusive()).isEqualTo("2026-03-03");
+        var leap = BusinessHomePeriod.at("month", "2024-02-29", anchor);
+        assertThat(leap.endDateExclusive()).isEqualTo("2024-03-01");
+        var newYear = BusinessHomePeriod.at("week", "2026-01-01", anchor);
+        assertThat(newYear.startDate()).isEqualTo("2025-12-29");
+        for (String invalid : List.of("", "2026-3-1", "2026-02-29", "2026-03-02", "2026-03-01Z", "0000-01-01")) {
+            assertThatThrownBy(() -> BusinessHomePeriod.at("day", invalid, anchor)).isInstanceOf(ServiceException.class);
+        }
+        assertThatThrownBy(() -> BusinessHomePeriod.at("quarter", anchor.toString(), anchor)).isInstanceOf(ServiceException.class);
+    }
+
+    @Test @Transactional
+    void rangeCardsDetailsAndOriginalCashUseTheSameAuthorizedFacts() throws Exception {
+        schema();
+        jdbc.execute("SET LOCAL TIME ZONE 'UTC'");
+        var store = fixture.store();
+        var sales = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        var partner = fixture.post(store.orgId(), "sales", store.salesTeamB());
+        var other = fixture.post(fixture.store().orgId(), "sales", null);
+        long org=sales.orgId(), me=sales.userId(), team=store.salesTeamA();
+        jdbc.update("""
+            INSERT INTO fr_customer(id,company_id,name,owner_user_id,team_id,create_time,last_follow_at,next_visit_date) VALUES
+             (1,?,'旧签约',?,?,'2026-01-04 16:00+00',now(),current_date-1),
+             (2,?,'边界客户一',?,?,'2026-02-22 16:00+00',now(),current_date-2),
+             (3,?,'边界客户二',?,?,'2026-02-28 16:00+00',now(),current_date+30),
+             (4,?,'超出区间',?,?,'2026-03-01 16:00+00',now(),current_date+30),
+             (5,?,'同店其他岗',?,?,'2026-02-22 16:00+00',now(),current_date+30),
+             (6,?,'跨店同名',?,?,'2026-02-22 16:00+00',now(),current_date-1)
+            """,org,me,team,org,me,team,org,me,team,org,me,team,org,partner.userId(),store.salesTeamB(),
+                other.orgId(),me,team);
+        jdbc.update("""
+            INSERT INTO fr_sale_contract(id,company_id,customer_id,total_cents,status,signed_date,deleted) VALUES
+             (200,?,1,1000000,'SIGNED','2026-02-20',false),
+             (201,?,2,65000000,'SIGNED','2026-02-25',false),
+             (202,?,3,65000000,'SIGNED','2026-03-01',false),
+             (203,?,3,9000000,'VOIDED','2026-02-28',false),
+             (204,?,3,8000000,'SIGNED','2026-03-01',true),
+             (205,?,4,8000000,'SIGNED','2026-03-02',false),
+             (206,?,5,65000000,'SIGNED','2026-03-01',false),
+             (207,?,6,65000000,'SIGNED','2026-03-01',false)
+            """,org,org,org,org,org,org,org,other.orgId());
+        // Multiple signed-contract events and a schedule revision do not become extra signed rows.
+        jdbc.update("""
+            INSERT INTO pf_command_event(domain,aggregate_type,aggregate_id,org_id,revision,command,occurred_at,id)
+            VALUES ('franchise','fr-sale-contract',201,?,1,'sale-contract-sign','2026-02-25 10:10+08',91),
+                   ('franchise','fr-sale-contract',201,?,2,'sale-payment-plan-amend','2026-02-28 13:10+08',92)
+            """,org,org);
+        jdbc.update("""
+            INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,customer_id,stage,amount_cents)
+            VALUES (300,?,200,1,'SIGN_AFTER',1000000),(301,?,206,5,'SIGN_AFTER',1000000)
+            """,org,org);
+        jdbc.update("""
+            INSERT INTO fr_fin_receipt(id,company_id,customer_id,name,amount_cents,status,received_date,source_type,source_ref)
+            VALUES (501,?,1,'原合同实收',200000,'已登记','2026-02-24','business','sale:200'),
+                   (502,?,1,'同额无合同归属',200000,'已登记','2026-02-24','manual',NULL),
+                   (503,?,5,'同额其他业务员',200000,'已登记','2026-02-24','business','sale:206'),
+                   (504,?,1,'期外原合同实收',200000,'已登记','2026-02-22','business','sale:200')
+            """,org,org,org,org);
+        jdbc.update("""
+            INSERT INTO fr_sale_stage_receipt(company_id,contract_id,stage_id,receipt_id,amount_cents)
+            VALUES (?,200,300,501,200000),(?,206,301,503,200000),(?,200,300,504,200000)
+            """,org,org,org);
+        jdbc.update("""
+            INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction,replaced_by_id)
+            VALUES (601,?,501,5000,'已核实','2026-03-01','client',NULL),
+                   (602,?,501,8000,'已核实','2026-03-01','client',601),
+                   (603,?,501,1000,'已核实','2026-03-02','client',NULL)
+            """,org,org,org);
+        jdbc.update("INSERT INTO fr_customer_workflow VALUES (71,?,2,'ACTIVE'),(72,?,3,'ACTIVE')",org,org);
+        jdbc.update("""
+            INSERT INTO fr_customer_workflow_step VALUES (71,?,'INTRODUCTION','COMPLETED','2026-02-27'),
+                   (72,?,'INTRODUCTION','DRAFT','2026-03-01'),(72,?,'INVITATION','COMPLETED','2026-03-01')
+            """,org,org,org);
+        jdbc.update("""
+            INSERT INTO fr_customer_follow VALUES (2,?,'VISIT','2026-03-01'),(2,?,'VISIT','2026-02-25'),
+                (3,?,'FOLLOW','2026-03-01'),(5,?,'VISIT','2026-03-01'),(6,?,'VISIT','2026-03-01')
+            """,org,org,org,org,other.orgId());
+        jdbc.update("""
+            INSERT INTO fr_content_publication VALUES (81,?,'已回填一','wechat','published','2026-02-22 16:00+00',?,92),
+               (82,?,'期末已回填','douyin','published','2026-02-28 16:00+00',?,93),
+               (83,?,'回执还没登记','douyin','verify','2026-02-28 16:00+00',?,94),
+               (84,?,'期后回填','wechat','published','2026-03-01 16:00+00',?,95)
+            """,org,me,org,me,org,me,org,me);
+        var home = new HomeMetricsService(jdbc);
+        var week=window("week");
+        var board=home.businessHome(sales,week,true);
+        assertThat(board).containsEntry("range","week").containsEntry("startDate","2026-02-23")
+                .containsEntry("asOf","2026-03-01").containsEntry("endDateExclusive","2026-03-02").doesNotContainKey("period");
+        var metrics=map(board.get("metrics"));
+        assertThat(metrics.keySet()).containsExactly("signed","customerNet","newCustomers","visits","publications","followups","handover");
+        var published=rows(home.businessDetail(sales,week,"publications",1));
+        assertThat(published).extracting(row->row.get("id")).containsExactly("82","81");
+        assertThat(published.get(0)).containsEntry("source_id","93");
+        assertThat(rows(home.businessDetail(sales,week,"newCustomers",1))).extracting(row->row.get("id")).containsExactly("3","2");
+        assertThat(rows(home.businessDetail(sales,week,"visits",1))).singleElement()
+                .satisfies(row->assertThat(row).containsEntry("customer_id","2").containsEntry("date","2026-03-01"));
+        var sign=home.businessDetail(sales,week,"signed",1);
+        var net=home.businessDetail(sales,week,"customerNet",1);
+        assertThat(sign).containsEntry("total",2L).containsEntry("centsExact","130000000");
+        assertThat(rows(sign)).extracting(row->row.get("id")).containsExactly("202","201");
+        assertThat(net).containsEntry("total",2L).containsEntry("centsExact","195000");
+        assertThat(rows(net)).extracting(row->row.get("id")).containsExactly("601","501");
+        for (String key : List.of("signed","customerNet","newCustomers","visits","publications","followups","handover")) {
+            var metric=home.businessDetail(sales,week,key,1);
+            assertThat(map(metrics.get(key)).get("total")).isEqualTo(metric.get("total"));
+            assertThat(map(metrics.get(key)).get("centsExact")).isEqualTo(metric.get("centsExact"));
+        }
+        assertThat(home.businessDetail(sales,window("day"),"customerNet",1)).containsEntry("centsExact","-5000");
+        assertThat(map(home.businessHome(sales,window("month"),true).get("metrics")).get("followups")).isEqualTo(metrics.get("followups"));
+        assertThat(map(home.businessHome(sales,window("year"),false).get("metrics"))).doesNotContainKeys("followups","handover");
+        assertThat(home.businessCashRecord(sales,week,"receipt",501)).containsEntry("id","501").containsEntry("original_cents",200000L);
+        assertThat(home.businessCashRecord(sales,week,"refund",601)).containsEntry("id","601").containsEntry("amount",-5000L);
+        for (long denied : new long[]{502,503,504}) {
+            assertThatThrownBy(()->home.businessCashRecord(sales,week,"receipt",denied)).isInstanceOf(ServiceException.class);
+        }
+        for (String key:List.of("opportunities","paid","budgets")) {
+            assertThatThrownBy(()->home.businessDetail(sales,week,key,1)).isInstanceOf(ServiceException.class);
+        }
+        var leadLabelOnly=new PostSnapshot(sales.postId(),me,org,"store","sales-lead",null,false,Set.of(store.salesTeamB()));
+        assertThat(home.businessDetail(leadLabelOnly,week,"signed",1)).containsEntry("total",2L);
+        assertThat(home.detail(leadLabelOnly,"business","2026-03","signed",1)).containsEntry("total",3L).containsEntry("period","2026-03").doesNotContainKey("range");
+        var assignedLead=new PostSnapshot(sales.postId(),me,org,"store","sales-lead",team,true,Set.of(store.salesTeamB()));
+        assertThat(home.businessDetail(assignedLead,week,"signed",1)).containsEntry("total",3L);
+
+        var publisher=fixture.post(org,"sales",store.salesTeamB());
+        var leadWithoutClients=new PostSnapshot(publisher.postId(),publisher.userId(),org,"store",
+                "sales-lead",store.salesTeamB(),false,Set.of());
+        jdbc.update("""
+            INSERT INTO fr_content_publication VALUES
+               (85,?,'本人发布，无已分客户','wechat','published','2026-02-28 16:00+00',?,96),
+               (86,?,'同团队他人发布','wechat','published','2026-02-28 16:00+00',?,97)
+            """,org,publisher.userId(),org,partner.userId());
+        assertThat(rows(home.businessDetail(leadWithoutClients,week,"publications",1)))
+                .extracting(row->row.get("id")).containsExactly("85");
+        assertThat(map(map(home.businessHome(leadWithoutClients,week,false).get("metrics")).get("publications")))
+                .containsEntry("total",1L);
+        assertThat(home.detail(leadWithoutClients,"business","2026-03","publications",1)).containsEntry("total",0L);
+
+        assertThatThrownBy(()->home.businessHome(fixture.post(org,"finance",null),week,true)).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->home.businessCashRecord(other,week,"receipt",501)).isInstanceOf(ServiceException.class);
+
+        currentPost.use(sales);
+        var mvc=MockMvcBuilders.standaloneSetup(new BusinessHomePeriodController(currentPost,home)).build();
+        String url="/franchise/home/business-period/metrics";
+        mvc.perform(get(url+"/customerNet").param("range","week").param("asOf",anchor.toString()))
+           .andExpect(status().isOk()).andExpect(jsonPath("$.data.startDate").value("2026-02-23"))
+           .andExpect(jsonPath("$.data.centsExact").value("195000"));
+        mvc.perform(get(url+"/customerNet/record").param("range","week").param("asOf",anchor.toString())
+                        .param("type","receipt").param("id","501"))
+           .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value("501"));
+        mvc.perform(get(url+"/customerNet").param("range","week")).andExpect(status().isBadRequest());
+    }
+
+    @Test @Transactional
+    void moreThanOnePageDeduplicatesByOriginalCustomerBeforePagination() {
+        schema();
+        var sales=fixture.post(fixture.store().orgId(),"sales",null);
+        long org=sales.orgId(),me=sales.userId();
+        jdbc.update("""
+            INSERT INTO fr_customer(id,company_id,name,owner_user_id,create_time)
+            SELECT n,?,n::text,?,'2026-02-24T01:00:00+08' FROM generate_series(1,32) n
+            """,org,me);
+        jdbc.update("""
+            INSERT INTO fr_customer_follow
+            SELECT n,?,'VISIT',d FROM generate_series(1,32) n
+            CROSS JOIN (VALUES (DATE '2026-02-25'),(DATE '2026-03-01')) dates(d)
+            """,org);
+        var home=new HomeMetricsService(jdbc);
+        var week=window("week");
+        var first=home.businessDetail(sales,week,"visits",1);
+        var next=home.businessDetail(sales,week,"visits",2);
+        assertThat(first).containsEntry("total",32L).containsEntry("pageSize",30);
+        assertThat(next).containsEntry("total",32L).containsEntry("asOf","2026-03-01");
+        assertThat(rows(first)).hasSize(30);
+        assertThat(rows(next)).hasSize(2).noneMatch(rows(first)::contains);
+        assertThat(rows(home.businessDetail(sales,week,"visits",3))).isEmpty();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String,Object> map(Object value) { return (Map<String,Object>)value; }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String,Object>> rows(Map<String,Object> data) { return (List<Map<String,Object>>)data.get("rows"); }
+
+    private void schema() {
+        // The performance test module doesn't import the writer domains. Temp facts only live in this transaction.
+        jdbc.execute("""
+           CREATE TEMP TABLE fr_customer(id bigint,company_id bigint,name text,summary text,create_time timestamptz,owner_user_id bigint,team_id bigint,last_follow_at timestamptz,next_visit_date date);
+           CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,customer_id bigint,status text);
+           CREATE TEMP TABLE fr_customer_workflow_step(workflow_id bigint,company_id bigint,step_code text,status text,occurred_on date);
+           CREATE TEMP TABLE fr_customer_follow(customer_id bigint,company_id bigint,contact_kind text,occurred_on date);
+           CREATE TEMP TABLE fr_content_publication(id bigint,company_id bigint,title text,platform text,status text,published_at timestamptz,author_user_id bigint,work_id bigint);
+           CREATE TEMP TABLE fr_commission(id bigint,company_id bigint,customer_id bigint,status text,workflow_mode text,create_time timestamptz,handover_version int,customer_name text);
+           CREATE TEMP TABLE fr_commission_handover(id bigint,company_id bigint,commission_id bigint,version int,status text,manager_user_id bigint,create_time timestamptz);
+           CREATE TEMP TABLE fr_customer_engineering_handover(id bigint,tenant_id bigint,company_id bigint,customer_id bigint,version int,status text,manager_user_id bigint,created_at timestamptz);
+           CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz,id bigint,payload jsonb);
+           CREATE TEMP TABLE fr_fin_fund_movement(company_id bigint,kind text,receipt_id bigint,payment_id bigint);
+           CREATE TEMP TABLE fr_fin_receipt(id bigint,company_id bigint,amount_cents bigint,status text,received_date date,source_type text,source_ref text,name text,registrar_user_id bigint,deleted boolean DEFAULT false,book_id bigint,customer_id bigint,project_id bigint,transaction_no text,voucher_file_id bigint,method text DEFAULT 'bank');
+           CREATE TEMP TABLE fr_fin_book(id bigint,company_id bigint,project_id bigint,customer_id bigint,commission_id bigint);
+           CREATE TEMP TABLE fr_fin_payment(id bigint,company_id bigint,payable_id bigint,amount_cents bigint,pending_link_cents bigint,status text,pay_date date,funding_type text,operator_user_id bigint,voided_at timestamptz,deleted boolean DEFAULT false,project_id bigint,transaction_no text,voucher_file_id bigint);
+           CREATE TEMP TABLE fr_fin_refund(id bigint,company_id bigint,receipt_id bigint,payment_id bigint,amount_cents bigint,status text,date date,replaced_by_id bigint,refund_direction text,funding_type text,deleted boolean DEFAULT false,transaction_no text,voucher_file_id bigint,reason text);
+           CREATE TEMP TABLE fr_fin_payable_terms(company_id bigint,payable_id bigint,version bigint,effective_date date,total_cents bigint,due_date date,kind text);
+           CREATE TEMP TABLE fr_fin_payable(id bigint,company_id bigint,total_cents bigint,source_type text,source_ref text,business_date date,create_time timestamptz DEFAULT now(),due_date date,recipient text,status text DEFAULT '进行中',update_time timestamptz,deleted boolean DEFAULT false,project_id bigint,customer_id bigint,stage text);
+           CREATE TEMP TABLE fr_fin_purchase_allocation(company_id bigint,payment_id bigint,transaction_no text);
+           CREATE TEMP TABLE fr_sale_contract(id bigint,company_id bigint,customer_id bigint,status text,deleted boolean DEFAULT false,signed_date date,total_cents bigint);
+           CREATE TEMP TABLE fr_sale_payment_stage(id bigint,company_id bigint,contract_id bigint,amount_cents bigint,deleted boolean DEFAULT false,due_date date,customer_id bigint,stage text);
+           CREATE TEMP TABLE fr_sale_stage_receipt(company_id bigint,contract_id bigint,stage_id bigint,receipt_id bigint,amount_cents bigint);
+           CREATE TEMP TABLE fr_sale_stage_before_change(company_id bigint,stage_id bigint,contract_revision bigint,effective_on date,amount_cents bigint,due_date date,deleted boolean);
+           CREATE TEMP TABLE fr_eng_project(id bigint,company_id bigint,sale_contract_id bigint,customer_id bigint,source_commission_id bigint,name text);
+           CREATE TEMP TABLE fr_eng_collection_term(company_id bigint,project_id bigint,stage text,amount_cents bigint,create_time timestamptz,id bigint);
+           CREATE TEMP TABLE fr_eng_collection(company_id bigint,project_id bigint,stage text,amount_cents bigint,receipt_id bigint,occurred_at date,id bigint GENERATED ALWAYS AS IDENTITY);
+           CREATE TEMP TABLE fr_eng_plan_node(id bigint,company_id bigint,project_id bigint,milestone text,status text,node_index int,start_date date,end_date date,baseline_end_date date);
+           """);
+    }
+}
