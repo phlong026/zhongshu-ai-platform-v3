@@ -44,7 +44,8 @@ public class EngPlanController {
                 decimal(body.get("total")), decimal(body.get("signAfter")), decimal(body.get("baseDone")),
                 decimal(body.get("capDone")), longOrNull(body.get("contractAssetId")),
                 str(body.get("note")), str(body.get("workers")), nodeInputs(body.get("nodes")),
-                body.get("paymentPlanVersion")==null?null:integer(body.get("paymentPlanVersion"))), requireIdem(idem),
+                body.get("paymentPlanVersion")==null?null:integer(body.get("paymentPlanVersion")),
+                Boolean.TRUE.equals(body.get("clearWorkers"))), requireIdem(idem),
                 expectedPlanToken(body)));
     }
 
