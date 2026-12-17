@@ -159,3 +159,32 @@ test('公司历史月收支页不能把当前已挂未付误读成所选月末�
   assert.match(page,/当前已挂未付\s*¥90\.00/);
   assert.match(page,/不代表可直接付款/);
 });
+
+test('核算保留原应付余额指标键及旧值，新页面只展示正确的分列口径',()=>{
+  const row=Accounting.view(fixture.accounting,fixture.accounting.projectId);
+  // ¥20 为旧接口未付，¥90 为含取消待核的新口径，不得用同一个键表达两个金额。
+  assert.equal(row.metrics.find(item=>item.key==='payableOutstandingCents')?.value,'20.00');
+  for(const ownerView of [false,true]){
+    const body=screen('admin/accounting/index',{ready:true,ownerView,row,history:[]}).replace(/\s+/g,' ');
+    assert.match(body,/已挂未付\s*¥\s*90\.00/);
+    assert.match(body,/扣除材料待核后的余额\s*¥\s*20\.00/);
+    assert.doesNotMatch(body,/(应付余额|正式应付待付)\s*¥\s*20\.00/);
+  }
+});
+
+test('旧材料计划合计不可分配给多笔原应付或混有其他金额来源的计划',()=>{
+  const projectId='4';
+  const one={nodeId:'3',name:'材料1',materialId:'10',payableId:'30',quantity:1};
+  const two={...one,name:'材料2',materialId:'11',payableId:'31'};
+  const three={...one,name:'材料3',materialId:'12',payableId:'32'};
+  const totals={totalCents:10000,paidCents:3000,remainingCents:7000};
+  const view=lines=>Eng.recordView({detail:{id:projectId,nodes:[{id:'3',name:'基础',status:'IN_PROGRESS'}]},
+    materials:{projectId,plans:[{...totals,materialPlanId:'20',nodeId:'3',lines}]},collections:{stages:[]},settle:{},followups:[]},
+    {view:'funding',nodeId:'3',termsRole:true});
+  const amounts=({payableCents,paidCents,remainingAmountCents})=>[payableCents,paidCents,remainingAmountCents];
+  assert.deepEqual(amounts(view([one,{...two,projectId:'5'},{...three,cancelled:true}]).materialSummary),[10000,3000,7000]);
+  assert.deepEqual(amounts(view([one,two]).materialSummary),[0,0,0]);
+  assert.deepEqual(amounts(view([one,{...two,project_id:'5',...totals}]).materialSummary),[0,0,0]);
+  assert.deepEqual(amounts(view([one,{...two,cancelled:true,materialReviewPending:true,...totals}]).materialSummary),[10000,3000,0]);
+  assert.deepEqual(amounts(view([{...one,...totals},two]).materialSummary),[10000,3000,7000]);
+});

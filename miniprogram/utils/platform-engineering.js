@@ -138,12 +138,21 @@ function projectMaterials(summary, projectId) {
   if (outer != null && String(outer) !== String(projectId ?? '')) return [];
   return Array.isArray(summary?.plans) ? summary.plans : [];
 }
-function plansView(summary) {
+function sameProject(row, projectId) {
+  const owner = row.projectId ?? row.project_id;
+  return !projectId || owner == null || String(owner)===String(projectId);
+}
+function plansView(summary, projectId = summary?.projectId ?? summary?.project_id) {
   const rows = (summary && summary.plans || []).map(planRow => {
     const lineTotal=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.totalCents||0),0);
     const linePaid=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.paidCents||0),0);
-    // 兼容只回传合计的单行旧计划；多行不能把整张计划的金额重复当作每一笔。
-    const single = planRow.lines?.length===1 ? planRow : {};
+    // 旧计划合计仅回退到可唯一归属的原单。其他行只有占位记录时，不影响这笔；
+    // 多笔有效行、其他行有金额（即使是外工程/取消）时，不能把计划合计猜给某个原单。
+    const lines = planRow.lines || [];
+    const active = lines.filter(row => sameProject(row, projectId) && !row.cancelled && row.materialReviewPending!==true);
+    const fallback = !cancelledMaterialPlan(planRow) && sameProject(planRow, projectId) && active.length===1
+      && lines.every(row => row===active[0] || ['totalCents','paidCents','remainingCents']
+        .every(key => row[key]==null || Number(row[key])===0)) ? active[0] : null;
     const lineRemaining=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.remainingCents||0),0);
     return {
     id: String(planRow.materialPlanId), projectId: planRow.projectId ?? planRow.project_id,
@@ -162,9 +171,9 @@ function plansView(summary) {
       id: String(l.materialId), projectId: l.projectId ?? l.project_id, name: l.name, spec: l.spec || '', unit: l.unit,
       remainingQty: l.remaining,
       quantity: l.quantity, received: l.received, remaining: l.remaining,
-      totalCents:Number(l.totalCents ?? single.totalCents ?? 0),
-      paidCents:Number(l.paidCents ?? single.paidCents ?? 0),
-      remainingAmountCents:l.remainingCents ?? single.remainingCents,
+      totalCents:Number(l.totalCents ?? (l===fallback ? planRow.totalCents : null) ?? 0),
+      paidCents:Number(l.paidCents ?? (l===fallback ? planRow.paidCents : null) ?? 0),
+      remainingAmountCents:l.remainingCents ?? (l===fallback ? planRow.remainingCents : undefined),
       requiredDate: dateOf(l.requiredDate), cancelled: !!l.cancelled,
       supplyId: l.supplyId ? String(l.supplyId) : '',
       materialState: l.materialState, termsMissing: l.termsMissing, termsLocked: l.termsLocked,
@@ -221,8 +230,7 @@ function nodeFunds(rows,projectId) {
     committedText:totals.payableText,expenses:[]};
 }
 function fundsSummary(plans, installments, projectId, includeLegacy = false) {
-  const inProject = row => !projectId || row.projectId == null && row.project_id == null
-    || String(row.projectId ?? row.project_id ?? '') === String(projectId);
+  const inProject = row => sameProject(row, projectId);
   // 已付与原应付是原单事实。取消、重核价和待退料只影响扣除待核后的余额，不抹去历史付款。
   const payableAmounts = new Map(), pending = new Map(), holds = new Set(), unknown = new Set();
   for (const plan of plans.filter(inProject)) for (const line of plan.lines.filter(inProject)) {
@@ -389,7 +397,7 @@ function pageData(bundle) {
   }));
   return {
     p, installments, oldReceivableView:installments.some(row=>row.oldReceivableView),
-    plans: plansView({...bundle.materials, plans: projectMaterials(bundle.materials, d.id)}),
+    plans: plansView({...bundle.materials, plans: projectMaterials(bundle.materials, d.id)}, d.id),
     settle: settleView(bundle.settle || {}),
     dunning: (bundle.followups || []).filter(f => f.kind === 'COLLECTION').map(f => ({
       id: String(f.id == null ? '' : f.id), stage: String(f.stage || ''), label: installments.find(i=>i.key===f.stage)?.name || f.stage || '',

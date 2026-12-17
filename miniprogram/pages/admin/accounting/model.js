@@ -72,7 +72,8 @@ function view(row, projectId) {
     current.balanceNotice=split[0].notice;
     current.holdRows=holdRows(row);
     current.outstandingText=split[0].value;
-    current.metrics=current.metrics.filter(item=>item.key!=='payableOutstandingCents').concat(split);
+    // 旧端和历史验收保留原键、原口径；最新页面不把它当成含材料待核的已挂未付。
+    current.metrics=current.metrics.map(item=>item.key==='payableOutstandingCents' ? {...item, superseded:true} : item).concat(split);
   }
   // 工程约定只读原账给出的余额。没有正式合同不等于已经结清，也不能用项目净收倒算。
   const contractUnlinked = !id(row.contractId) && row.contractRevenueCents == null;
