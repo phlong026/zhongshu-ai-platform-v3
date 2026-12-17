@@ -3,6 +3,8 @@ package cn.iocoder.yudao.module.franchise.engineering.content;
 import cn.iocoder.yudao.module.franchise.api.SalePaymentProjectDatesPort.Term;
 import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngPlanNodeDO;
+import org.springframework.jdbc.core.JdbcTemplate;
+
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
@@ -14,16 +16,58 @@ public final class EngPaymentDates {
         return "ON_SIGN".equals(trigger) || "BEFORE_START".equals(trigger)
                 || trigger==null && ("SIGN_AFTER".equals(key) || "START".equals(key));
     }
-    public static LocalDate due(StageBalance stage,List<FrEngPlanNodeDO> nodes) {
-        return due(stage.trigger(), stage.stage(), stage.nodeIndex(), stage.dueDate(), nodes, false);
+    public record FormalDelivery(LocalDate date, int planVersion) {}
+
+    /** Only the frozen agreement and this project's recorded owner acceptance can prove a delivery date. */
+    public static FormalDelivery formalDelivery(JdbcTemplate jdbc, long companyId, long projectId,
+                                                 long contractId, LocalDate today) {
+        return jdbc.query("""
+                SELECT d.delivered_at,c.payment_plan_version
+                FROM fr_eng_project p
+                JOIN fr_sale_contract c ON c.id=p.sale_contract_id AND c.company_id=p.company_id
+                    AND c.customer_id=p.customer_id AND c.status='SIGNED' AND NOT c.deleted
+                    AND c.payment_plan_version=p.payment_plan_version
+                JOIN fr_eng_closure d ON d.company_id=p.company_id AND d.project_id=p.id
+                WHERE p.company_id=? AND p.id=? AND c.id=?
+                    AND p.parent_project_id IS NULL AND p.source_type IN ('HANDOVER','MANUAL')
+                    AND p.actual_start_at>=c.signed_date
+                    AND d.delivered_at>=p.actual_start_at AND d.delivered_at<=?
+                    AND d.delivered_by IS NOT NULL AND d.file_asset_id IS NOT NULL
+                    AND NULLIF(BTRIM(d.recipient),'') IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM fr_eng_project other WHERE other.company_id=c.company_id
+                        AND other.sale_contract_id=c.id AND other.id<>p.id)
+                """, rs -> rs.next() ? new FormalDelivery(rs.getObject("delivered_at", LocalDate.class),
+                rs.getInt("payment_plan_version")) : null, companyId, projectId, contractId, today);
     }
 
-    static LocalDate dueForSales(Term term, List<FrEngPlanNodeDO> nodes) {
-        return due(term.trigger(), term.stage(), term.nodeIndex(), null, nodes, true);
+    public static LocalDate due(StageBalance stage,List<FrEngPlanNodeDO> nodes,FormalDelivery delivery) {
+        if (!stage.afterDelivery()) {
+            return ordinaryDue(stage.trigger(), stage.stage(), stage.nodeIndex(), stage.dueDate(), nodes, false);
+        }
+        return stage.stageId() == null ? null : deliveryDue(stage.trigger(),stage.dueDate(),stage.planVersion(),delivery);
     }
 
-    private static LocalDate due(String trigger, String stage, Integer nodeIndex, LocalDate dueDate,
-                                 List<FrEngPlanNodeDO> nodes, boolean actualLegacyCompletion) {
+    private static LocalDate deliveryDue(String trigger, LocalDate promisedDate, Integer planVersion, FormalDelivery delivery) {
+        if (delivery == null || !Objects.equals(planVersion, delivery.planVersion())) return null;
+        // A fixed date on a delivery term never makes the balance due before actual delivery.
+        if ("ON_FINISH".equals(trigger)) return delivery.date();
+        if (("DATE".equals(trigger) || "MANUAL".equals(trigger)) && promisedDate != null) {
+            return promisedDate.isAfter(delivery.date()) ? promisedDate : delivery.date();
+        }
+        return null;
+    }
+
+    public static boolean deliveryTermNotDue(StageBalance stage, LocalDate due, LocalDate today) {
+        return stage.afterDelivery() && (due == null || due.isAfter(today));
+    }
+
+    static LocalDate dueForSales(Term term, List<FrEngPlanNodeDO> nodes, FormalDelivery delivery) {
+        return term.afterDelivery() ? deliveryDue(term.trigger(),term.dueDate(),term.planVersion(),delivery)
+                : ordinaryDue(term.trigger(), term.stage(), term.nodeIndex(), null, nodes, true);
+    }
+
+    private static LocalDate ordinaryDue(String trigger, String stage, Integer nodeIndex, LocalDate dueDate,
+                                         List<FrEngPlanNodeDO> nodes, boolean actualLegacyCompletion) {
         String resolvedTrigger = trigger != null ? trigger : switch(stage) {
             case "SIGN_AFTER","START" -> "BEFORE_START";
             case "BASE_DONE" -> "LEGACY_BASE_DONE";
@@ -46,9 +90,11 @@ public final class EngPaymentDates {
             default -> null;
         };
     }
+    // Also controls the existing arrival-evidence form: physical completion and eligibility to remind are different.
     public static boolean waitingForWork(StageBalance stage,List<FrEngPlanNodeDO> nodes) {
         String t=stage.trigger();
         return ("NODE_COMPLETED".equals(t) || "ON_FINISH".equals(t) || "LEGACY_TOPPING".equals(t)
-                || t==null && ("CAP_DONE".equals(stage.stage()) || "TOPPING".equals(stage.stage()))) && due(stage,nodes)==null;
+                || t==null && ("CAP_DONE".equals(stage.stage()) || "TOPPING".equals(stage.stage())))
+                && ordinaryDue(t,stage.stage(),stage.nodeIndex(),stage.dueDate(),nodes,false)==null;
     }
 }

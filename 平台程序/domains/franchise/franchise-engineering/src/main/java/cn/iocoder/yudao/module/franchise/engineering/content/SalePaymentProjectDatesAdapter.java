@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.engineering.content;
 
 import cn.iocoder.yudao.module.franchise.api.SalePaymentProjectDatesPort;
 import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
+import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngPlanNodeDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngPlanNodeMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -23,7 +24,7 @@ public class SalePaymentProjectDatesAdapter implements SalePaymentProjectDatesPo
     }
 
     @Override
-    public Map<Long, LocalDate> dueDates(long companyId, long contractId, List<Term> terms) {
+    public Map<Long, LocalDate> dueDates(long companyId, long contractId, List<Term> terms, LocalDate today) {
         // Prefer the frozen link. Where legacy handovers have no contract link, use the existing active contract
         // lookup within the same company and customer. Multiple projects at the same priority are ambiguous.
         var projects = jdbc.query("""
@@ -43,10 +44,14 @@ public class SalePaymentProjectDatesAdapter implements SalePaymentProjectDatesPo
             return Map.of();
         }
 
-        var nodes = planNodes.selectByProject(companyId, projects.get(0).id());
+        var project = projects.get(0);
+        List<FrEngPlanNodeDO> nodes = terms.stream().allMatch(Term::afterDelivery)
+                ? List.of() : planNodes.selectByProject(companyId, project.id());
+        var delivery = project.linked() && terms.stream().anyMatch(Term::afterDelivery)
+                ? EngPaymentDates.formalDelivery(jdbc, companyId, project.id(), contractId, today) : null;
         Map<Long, LocalDate> result = new HashMap<>();
         for (var term : terms) {
-            LocalDate due = EngPaymentDates.dueForSales(term, nodes);
+            LocalDate due = EngPaymentDates.dueForSales(term, nodes, delivery);
             if (due != null) {
                 result.put(term.stageId(), due);
             }

@@ -128,6 +128,9 @@ public class EngCollectionService {
             // agreement must not fall back to a fully unpaid placeholder.
             currentStages = new ArrayList<>(legacy.keySet());
         }
+        LocalDate today = LocalDate.now(COLLECTION_BUSINESS_ZONE);
+        var delivery = unifiedContractId != null && balances != null && balances.stream().anyMatch(b -> b.afterDelivery())
+                ? EngPaymentDates.formalDelivery(jdbcTemplate, post.orgId(), projectId, unifiedContractId, today) : null;
         for (String stageCode : currentStages) {
             String stage = unifiedContractId == null ? legacyTermStage(terms, stageCode) : stageCode;
             var current = balances == null ? null : balances.stream().filter(b -> stage.equals(b.stage())).findFirst().orElse(null);
@@ -163,8 +166,10 @@ public class EngCollectionService {
                 row.put("trigger",current.trigger());row.put("nodeIndex",current.nodeIndex());row.put("planVersion",current.planVersion());
                 row.put("afterDelivery", current.afterDelivery());
             } else row.put("label",stageLabel(stage) + (review ? " · 原收据待核" : ""));
-            row.put("due",EngPaymentDates.due(balance,nodes));
+            var due = EngPaymentDates.due(balance,nodes,delivery);
+            row.put("due",due);
             row.put("waitingForWork",EngPaymentDates.waitingForWork(balance,nodes));
+            if (balance.afterDelivery()) row.put("dunningNotDue",EngPaymentDates.deliveryTermNotDue(balance,due,today));
             row.put("purpose",purposeOf(stage));
             stages.add(row);
         }

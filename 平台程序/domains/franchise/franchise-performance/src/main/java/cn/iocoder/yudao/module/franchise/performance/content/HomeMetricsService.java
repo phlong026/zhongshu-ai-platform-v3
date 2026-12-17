@@ -145,6 +145,26 @@ public class HomeMetricsService {
     private static final String REVIEW_OBLIGATIONS = " FROM obligations o JOIN fr_fin_payable q ON q.id::text=o.source_id AND q.company_id=(SELECT org FROM cfg) WHERE ";
     private static final String MATERIAL_REVIEW_ID = cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql.MATERIAL_REVIEW_ID;
     private static final String NORMAL_PAYABLE = "SELECT o.*"+REVIEW_OBLIGATIONS+"o.amount>0 AND "+MATERIAL_REVIEW_ID+" IS NULL AND ";
+    private static String publicationScope(PostSnapshot post,boolean businessPeriod) {
+        String own="author_user_id="+post.userId();
+        if (post.roleCode().equals("sales")||businessPeriod&&!post.lead()) return " AND "+own;
+        if (!post.roleCode().equals("sales-lead")||post.teamId()==null) return "";
+        if (!businessPeriod) return " AND author_user_id IN (SELECT owner_user_id FROM customers)";
+        if (post.managedTeamIds().isEmpty()) return " AND "+own;
+
+        // Publishing is independent of CRM assignments. Use current sales posts in the authorized team tree.
+        String teams=post.managedTeamIds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+        return """
+             AND (%s OR author_user_id IN (
+                 SELECT s.user_id FROM pf_staff_post s
+                 JOIN pf_org_unit t ON t.dept_id=s.team_id AND t.org_id=s.org_id AND t.kind='TEAM' AND t.status='ACTIVE'
+                 JOIN system_dept d ON d.id=s.org_id AND d.status=0 AND d.deleted=0
+                 JOIN system_users u ON u.id=s.user_id AND u.tenant_id=d.tenant_id AND u.status=0 AND u.deleted=0
+                 WHERE s.org_id=(SELECT org FROM cfg) AND s.status='ACTIVE'
+                   AND s.role_code IN ('sales','sales-lead') AND s.team_id IN (%s)
+             ))
+            """.formatted(own,teams);
+    }
     private Map<String,Metric> definitions(String role,PostSnapshot post) {
         return definitions(role,post,false);
     }
@@ -155,9 +175,7 @@ public class HomeMetricsService {
             add(m,"customerNet","本月净回款","元",true,"有效合同期次或工程原单关联的财务实收减客户退款，按各笔有效发生日归月。",cash("RECEIPT",true)+" UNION ALL "+cash("REFUND",true));
             add(m,"newCustomers","本月新增","人",true,"本月登记的客户，每位客户只计一次。",CUSTOMER+month("c.create_time"));
             add(m,"visits","实际接待","人",true,"按实际发生日期统计本月到店客户并去重；仅计已确认到店的店面讲解和旧实际接待；暂存、邀约、电话和普通跟进不计入。",VISITS);
-            // A sale's own completed publication does not require an assigned CRM customer.
-            boolean ownAuthor=post.roleCode().equals("sales")||businessPeriod&&!post.lead();
-            String author=ownAuthor?" AND author_user_id="+post.userId():post.roleCode().equals("sales-lead")&&post.teamId()!=null?" AND author_user_id IN (SELECT owner_user_id FROM customers)":"";
+            String author=publicationScope(post,businessPeriod);
             add(m,"publications","发布内容","条",true,"已登记发布成功的内容，按实际发布时间统计。","SELECT id::text,title,platform subtitle,(published_at AT TIME ZONE 'Asia/Shanghai')::date date,0::bigint amount,'publication' source_type,work_id::text source_id,NULL::text customer_id,NULL::text project_id FROM fr_content_publication WHERE company_id=(SELECT org FROM cfg) AND status='published' AND "+month("published_at")+author);
             add(m,"opportunities","跟进商机","项",false,"有跟进记录、未流失且未暂缓、尚未签署施工合同的客户。",CUSTOMER+"c.last_follow_at IS NOT NULL AND NOT"+INACTIVE_CUSTOMER+" AND NOT EXISTS(SELECT 1 FROM fr_sale_contract s WHERE s.company_id=c.company_id AND s.customer_id=c.id AND s.status='SIGNED' AND NOT s.deleted)");
             add(m,"budgets","待确认预算","项",false,"每位客户最新的预算版本，尚未登记客户确认且未签施工合同。","SELECT b.id::text id,c.name title,b.title||' · V'||b.version subtitle,(b.create_time AT TIME ZONE 'Asia/Shanghai')::date date,COALESCE(b.total_cents,0) amount,'budget' source_type,b.id::text source_id,c.id::text customer_id,NULL::text project_id FROM customers c JOIN LATERAL (SELECT * FROM fr_customer_scheme b WHERE b.customer_id=c.id AND b.company_id=c.company_id AND b.kind='BUDGET' ORDER BY version DESC LIMIT 1) b ON true WHERE b.confirmed_at IS NULL AND NOT EXISTS(SELECT 1 FROM fr_sale_contract s WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.status='SIGNED' AND NOT s.deleted)");
@@ -608,7 +626,7 @@ public class HomeMetricsService {
             default -> original.label();
         };
         String note="publications".equals(key)?"按成功登记发布链接的日期统计，不代表外部平台首发日期。"
-                :original.note().replace("本月","所选期间");
+                :original.note().replace("本月","所选期间").replace("归月","归入所选期间");
         return new Metric(label,original.unit(),original.monthly(),note,original.sql());
     }
 

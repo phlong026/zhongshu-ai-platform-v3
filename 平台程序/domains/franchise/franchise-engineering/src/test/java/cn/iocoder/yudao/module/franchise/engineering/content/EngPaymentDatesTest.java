@@ -15,24 +15,42 @@ class EngPaymentDatesTest {
     @Test void aPlannedDateDoesNotPretendTheSpecifiedNodeHasCompleted() {
         var node=new FrEngPlanNodeDO().setNodeIndex(4).setStatus("PENDING").setEndDate(today.minusDays(10));
         var payment=balance("NODE_COMPLETED",4,null);
-        assertThat(EngPaymentDates.due(payment,List.of(node))).isNull();
+        assertThat(EngPaymentDates.due(payment,List.of(node),null)).isNull();
         assertThat(EngPaymentDates.waitingForWork(payment,List.of(node))).isTrue();
         node.setStatus("DONE").setCompletedAt(today);
-        assertThat(EngPaymentDates.due(payment,List.of(node))).isEqualTo(today);
+        assertThat(EngPaymentDates.due(payment,List.of(node),null)).isEqualTo(today);
         assertThat(EngPaymentDates.waitingForWork(payment,List.of(node))).isFalse();
     }
     @Test void finishWaitsForAllActualCompletionDatesAndManualDoesNotUseStartDate() {
         var first=new FrEngPlanNodeDO().setNodeIndex(1).setMilestone("START").setStatus("DONE").setStartDate(today.minusDays(20)).setCompletedAt(today.minusDays(20));
         var last=new FrEngPlanNodeDO().setNodeIndex(2).setStatus("IN_PROGRESS").setEndDate(today.minusDays(1));
-        assertThat(EngPaymentDates.due(balance("ON_FINISH",null,null),List.of(first,last))).isNull();
+        assertThat(EngPaymentDates.due(balance("ON_FINISH",null,null),List.of(first,last),null)).isNull();
         last.setStatus("DONE").setCompletedAt(today);
-        assertThat(EngPaymentDates.due(balance("ON_FINISH",null,null),List.of(first,last))).isEqualTo(today);
-        assertThat(EngPaymentDates.due(balance("MANUAL",null,null),List.of(first,last))).isNull();
-        assertThat(EngPaymentDates.due(balance("DATE",null,today.plusDays(30)),List.of(first,last))).isEqualTo(today.plusDays(30));
+        assertThat(EngPaymentDates.due(balance("ON_FINISH",null,null),List.of(first,last),null)).isEqualTo(today);
+        assertThat(EngPaymentDates.due(balance("MANUAL",null,null),List.of(first,last),null)).isNull();
+        assertThat(EngPaymentDates.due(balance("DATE",null,today.plusDays(30)),List.of(first,last),null)).isEqualTo(today.plusDays(30));
         assertThat(EngPaymentDates.beforeStart("MANUAL","STAGE_1")).isFalse();
         assertThat(EngPaymentDates.beforeStart("ON_SIGN","STAGE_1")).isTrue();
         assertThat(EngPaymentDates.beforeStart("BEFORE_START","STAGE_2")).isTrue();
     }
+    @Test void onlyFormalDeliveryDatesAndTheAgreedDateCountForDeliveryTerms() {
+        var last = new FrEngPlanNodeDO().setStatus("DONE").setCompletedAt(today.minusDays(2));
+        var tail = deliveryTerm("ON_FINISH", null, 2);
+        var delivery = new EngPaymentDates.FormalDelivery(today, 2);
+        assertThat(EngPaymentDates.due(tail, List.of(last), null)).isNull();
+        assertThat(EngPaymentDates.waitingForWork(tail, List.of(last))).isFalse();
+        assertThat(EngPaymentDates.due(tail, List.of(last), delivery)).isEqualTo(today);
+        assertThat(EngPaymentDates.due(tail, List.of(last), new EngPaymentDates.FormalDelivery(today, 1))).isNull();
+
+        assertThat(EngPaymentDates.due(deliveryTerm("MANUAL", null, 2), List.of(last), delivery)).isNull();
+        assertThat(EngPaymentDates.due(deliveryTerm("DATE", today.minusDays(3), 2), List.of(last), delivery)).isEqualTo(today);
+        var later = deliveryTerm("DATE", today.plusDays(3), 2);
+        var due = EngPaymentDates.due(later, List.of(last), delivery);
+        assertThat(due).isEqualTo(today.plusDays(3));
+        assertThat(EngPaymentDates.deliveryTermNotDue(later, due, today)).isTrue();
+        assertThat(EngPaymentDates.deliveryTermNotDue(later, due, due)).isFalse();
+    }
+
     @Test void collectionDatesUseShanghaiCalendarWhenTheServerIsStillOnThePreviousDay() {
         Clock serverClock = Clock.fixed(Instant.parse("2026-11-26T16:30:00Z"), ZoneOffset.UTC);
         LocalDate shanghaiToday = LocalDate.of(2026, 11, 27);
@@ -46,7 +64,11 @@ class EngPaymentDatesTest {
                 .hasMessageContaining("收款日期不能晚于今天");
     }
 
+    private StageBalance deliveryTerm(String trigger, LocalDate promisedDate, int version) {
+        return new StageBalance("STAGE_8",100,0,promisedDate,8L,0,"交付尾款",trigger,null,version,true);
+    }
+
     private StageBalance balance(String trigger,Integer index,LocalDate due) {
-        return new StageBalance("STAGE_1",100,0,due,1L,0,"约定款",trigger,index,1);
+        return new StageBalance("STAGE_1",100,0,due,1L,0,"约定款",trigger,index,1,false);
     }
 }

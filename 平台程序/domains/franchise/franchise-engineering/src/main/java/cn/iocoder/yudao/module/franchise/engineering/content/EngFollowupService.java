@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngPlanNodeMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngProjectDO;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,12 +44,14 @@ public class EngFollowupService {
     private final FrEngPlanNodeMapper planNodes;
     private final FrEngMaterialMapper materials;
     private final FranchiseCommands commands;
+    private final JdbcTemplate jdbc;
     private final org.springframework.beans.factory.ObjectProvider<cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort> paymentAccounts;
 
     public EngFollowupService(EngProjectService projectService, FrEngFollowupMapper followups,
                               FrEngCollectionTermMapper collectionTerms, FrEngCollectionMapper collections,
                               FrEngPlanNodeMapper planNodes, FrEngMaterialMapper materials,
-                              FranchiseCommands commands,org.springframework.beans.factory.ObjectProvider<cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort> paymentAccounts) {
+                              FranchiseCommands commands, JdbcTemplate jdbc,
+                              org.springframework.beans.factory.ObjectProvider<cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort> paymentAccounts) {
         this.projectService = projectService;
         this.followups = followups;
         this.collectionTerms = collectionTerms;
@@ -56,6 +59,7 @@ public class EngFollowupService {
         this.planNodes = planNodes;
         this.materials = materials;
         this.commands = commands;
+        this.jdbc = jdbc;
         this.paymentAccounts=paymentAccounts;
     }
 
@@ -96,12 +100,20 @@ public class EngFollowupService {
             long confirmed=collections.selectByProject(post.orgId(),projectId).stream().filter(c->stage.equals(c.getStage())).mapToLong(FrEngCollectionDO::getAmountCents).sum();
             balance=new cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance(stage,expected,confirmed);
         }
-        if(EngPaymentDates.waitingForWork(balance,planNodes.selectByProject(post.orgId(),projectId))) throw exception(ENGINEERING_INPUT_INVALID,"请先完成约定施工节点再登记催收");
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        if (balance.afterDelivery()) {
+            var delivery = contractId == null ? null : EngPaymentDates.formalDelivery(jdbc, post.orgId(), projectId, contractId, today);
+            var due = EngPaymentDates.due(balance, List.of(), delivery);
+            if (EngPaymentDates.deliveryTermNotDue(balance,due,today)) {
+                throw exception(ENGINEERING_INPUT_INVALID,"本期约定交付后收款，请先核对正式交付凭据和到期日期");
+            }
+        } else if (EngPaymentDates.waitingForWork(balance,planNodes.selectByProject(post.orgId(),projectId))) {
+            throw exception(ENGINEERING_INPUT_INVALID,"请先完成约定施工节点再登记催收");
+        }
         long expected=balance.expectedCents(),confirmed=balance.collectedCents();
         if (expected - confirmed <= 0) {
             throw exception(ENGINEERING_INPUT_INVALID, "本期款项已收齐，无需催收登记");
         }
-        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
         if (cmd.promiseDate() != null && cmd.promiseDate().isBefore(today)) {
             throw exception(ENGINEERING_INPUT_INVALID, "承诺付款日须为今天或之后的日期");
         }
