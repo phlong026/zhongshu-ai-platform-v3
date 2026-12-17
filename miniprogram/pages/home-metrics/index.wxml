@@ -4,7 +4,7 @@
  <view class="detail-summary">
   <view class="detail-heading">
    <text wx:if="{{!ownerMode}}" class="metric-title">{{title}}</text>
-   <button wx:if="{{noteText}}" class="definition-trigger" bindtap="openDefinition" aria-label="查看{{title}}统计口径">口径<text class="definition-icon">?</text></button>
+   <button wx:if="{{noteText}}" class="definition-trigger" bindtap="openDefinition" aria-label="查看{{title}}统计口径">口径<image class="definition-icon" src="/assets/finance-info.png" aria-hidden="true"/></button>
    <picker wx:if="{{historicalLimit&&monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" end="{{historicalLimit}}" bindchange="month" aria-label="查看历史月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
    <picker wx:elif="{{monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" bindchange="month" aria-label="选择统计月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
    <text wx:elif="{{ready&&!ownerMode}}" class="muted">当前</text>
