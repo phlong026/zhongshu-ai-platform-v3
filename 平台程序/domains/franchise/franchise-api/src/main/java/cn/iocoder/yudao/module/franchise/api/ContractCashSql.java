@@ -53,6 +53,8 @@ public final class ContractCashSql {
      */
     public static final String STAGE_NET_AT_CUTOFF = """
         SELECT a.company_id,a.contract_id,a.stage_id,
+               sum(LEAST(r.amount_cents,a.amount_cents))::bigint AS gross,
+               sum(LEAST(LEAST(r.amount_cents,a.amount_cents),COALESCE(f.refunded,0)))::bigint AS refunded,
                sum(GREATEST(0,LEAST(r.amount_cents,a.amount_cents)-COALESCE(f.refunded,0)))::bigint AS collected
         FROM cfg d JOIN fr_sale_stage_receipt a ON a.company_id=d.org
         JOIN fr_fin_receipt r ON r.company_id=a.company_id AND r.id=a.receipt_id

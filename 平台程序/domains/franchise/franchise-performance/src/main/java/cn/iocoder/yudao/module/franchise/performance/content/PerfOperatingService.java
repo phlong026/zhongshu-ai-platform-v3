@@ -235,7 +235,9 @@ public class PerfOperatingService {
 
     // ===================== 经营快照（只允许过去月） =====================
 
-    @Transactional(rollbackFor = Exception.class)
+    // The self-call to analytics does not cross the transaction proxy. Keep the
+    // eligibility check, report queries, and write on one repeatable snapshot.
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String, Object> snapshot(PostSnapshot post, String period, String note, String idempotencyKey) {
         requirePeriod(period);
         if (!period.equals(previousPeriod(currentPeriod()) ) && period.compareTo(currentPeriod()) >= 0) {

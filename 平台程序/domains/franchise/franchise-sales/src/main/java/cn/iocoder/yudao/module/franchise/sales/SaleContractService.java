@@ -4,6 +4,8 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.sales.dal.*;
 import cn.iocoder.yudao.module.franchise.api.BusinessReceiptPort;
+import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
+import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
 import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
 import cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort;
 import cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort.ServiceAccountInactiveException;
@@ -813,15 +815,29 @@ public class SaleContractService {
             && directory.roleHasPermission(post.roleCode(),"franchise:sale:collect");
     }
 
+    /** Dated balances are for display. Registration always uses the command's locked net;
+     * retain collected_cents for existing clients whose meaning cannot change in place. */
     public java.util.List<Map<String,Object>> financialStages(PostSnapshot post) {
         return jdbcTemplate.queryForList("""
+            WITH cfg AS (SELECT ?::bigint org, (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date today),
+            verified AS (
+            """ + ContractCashSql.STAGE_NET_AT_CUTOFF + """
+            ), registration_net AS (
+            """ + UnifiedStageAccountPort.STAGE_NET_IN_SCOPE + """
+            )
             SELECT s.id::text,s.contract_id::text,c.customer_id::text,customer.name AS customer_name,
               s.stage,s.label,s.sequence,s.trigger_type,s.trigger_node_index,s.plan_version,s.amount_cents,s.due_date,s.after_delivery,
               CAST(? AS boolean) AS can_collect,
-              COALESCE((SELECT sum(r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.receipt_id=r.id AND f.company_id=r.company_id AND f.status='已核实' AND f.replaced_by_id IS NULL AND NOT f.deleted),0)) FROM fr_sale_stage_receipt x JOIN fr_fin_receipt r ON r.id=x.receipt_id AND r.company_id=x.company_id WHERE x.stage_id=s.id AND x.company_id=s.company_id AND r.status='已登记' AND NOT r.deleted),0) AS collected_cents
-            FROM fr_sale_payment_stage s JOIN fr_sale_contract c ON c.id=s.contract_id AND c.company_id=s.company_id LEFT JOIN fr_customer customer ON customer.id=c.customer_id AND customer.company_id=c.company_id
-            WHERE s.company_id=? AND c.status='SIGNED' AND NOT c.deleted AND NOT s.deleted ORDER BY c.id,s.sequence,s.id
-            """,canRegisterFinancialStage(post,systemDirectory),post.orgId());
+              COALESCE((SELECT sum(r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.receipt_id=r.id AND f.company_id=r.company_id AND f.status='已核实' AND f.replaced_by_id IS NULL AND NOT f.deleted),0)) FROM fr_sale_stage_receipt x JOIN fr_fin_receipt r ON r.id=x.receipt_id AND r.company_id=x.company_id WHERE x.stage_id=s.id AND x.company_id=s.company_id AND r.status='已登记' AND NOT r.deleted),0) AS collected_cents,
+              CASE WHEN c.signed_date<=d.today THEN d.today::text END AS verified_as_of,
+              CASE WHEN c.signed_date<=d.today THEN COALESCE(v.collected,0) END AS verified_collected_cents,
+              CASE WHEN c.signed_date<=d.today THEN GREATEST(0,s.amount_cents-COALESCE(v.collected,0)) END AS verified_balance_cents,
+              COALESCE(n.collected,0) AS registration_collected_cents
+            FROM cfg d JOIN fr_sale_payment_stage s ON s.company_id=d.org JOIN fr_sale_contract c ON c.id=s.contract_id AND c.company_id=s.company_id LEFT JOIN fr_customer customer ON customer.id=c.customer_id AND customer.company_id=c.company_id
+            LEFT JOIN verified v ON v.company_id=s.company_id AND v.contract_id=s.contract_id AND v.stage_id=s.id
+            LEFT JOIN registration_net n ON n.company_id=s.company_id AND n.stage_id=s.id
+            WHERE c.status='SIGNED' AND NOT c.deleted AND NOT s.deleted ORDER BY c.id,s.sequence,s.id
+            """,post.orgId(),canRegisterFinancialStage(post,systemDirectory));
     }
     public record ContractChange(long signAfterCents,long baseDoneCents,long capDoneCents,long tailCents,LocalDate tailDueDate,String reason){}
     /** 已发布客户端的原命令仍可重放，签后新请求不再生成计划版本。 */
@@ -1021,7 +1037,28 @@ public class SaleContractService {
     public java.util.List<Map<String, Object>> stageSummary(PostSnapshot post, long contractId) {
         // R1 P2：合同行锁（FOR UPDATE）持有至事务结束——读取期次与分笔之间到达的 collect 会等待本锁，
         // 消除「旧状态配新累计」的撕裂读
-        lockContract(post, contractId);
+        var contract = lockContract(post, contractId);
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        boolean active = STATUS_SIGNED.equals(contract.getStatus())
+                && contract.getSignedDate() != null && !contract.getSignedDate().isAfter(today);
+        var verified = new java.util.HashMap<Long, Map<String, Object>>();
+        if (active) {
+            for (var row : jdbcTemplate.queryForList("""
+                    WITH cfg AS (
+                        SELECT id contract_id, company_id org, ?::date today
+                        FROM fr_sale_contract WHERE company_id=? AND id=? AND NOT deleted
+                    ), cash AS (
+                    """ + ContractCashSql.STAGE_NET_AT_CUTOFF + """
+                    )
+                    SELECT s.id stage_id, COALESCE(v.gross,0) gross, COALESCE(v.refunded,0) refunded,
+                           COALESCE(v.collected,0) collected
+                    FROM cfg d JOIN fr_sale_payment_stage s ON s.company_id=d.org AND s.contract_id=d.contract_id
+                    LEFT JOIN cash v ON v.company_id=s.company_id AND v.contract_id=s.contract_id AND v.stage_id=s.id
+                    WHERE NOT s.deleted
+                    """, today, post.orgId(), contractId)) {
+                verified.put(((Number)row.get("stage_id")).longValue(),row);
+            }
+        }
         java.util.List<Map<String, Object>> rows = new java.util.ArrayList<>();
         for (SalePaymentStageDO stage : stages.selectByContract(contractId)) {
             if (Boolean.TRUE.equals(stage.getDeleted())) continue;
@@ -1054,6 +1091,17 @@ public class SaleContractService {
             row.put("grossCents", gross);
             row.put("refundedCents", refunded); // M09-T03：真实退款（已核实）——毛额/退款/净额可对账
             row.put("balanceCents", Math.max(0, stage.getAmountCents() - collected));
+            // Other callers use balanceCents/collectedCents for receiving work and
+            // workflow gates. Never let a dated report value replace those live facts.
+            var dated = verified.get(stage.getId());
+            if (dated != null) {
+                long known = ((Number)dated.get("collected")).longValue();
+                row.put("verifiedAsOf",today.toString());
+                row.put("verifiedGrossCents",dated.get("gross"));
+                row.put("verifiedRefundedCents",dated.get("refunded"));
+                row.put("verifiedCollectedCents",known);
+                row.put("verifiedBalanceCents",Math.max(0,stage.getAmountCents()-known));
+            }
             row.put("status", stage.getStatus());
             rows.add(row);
         }
