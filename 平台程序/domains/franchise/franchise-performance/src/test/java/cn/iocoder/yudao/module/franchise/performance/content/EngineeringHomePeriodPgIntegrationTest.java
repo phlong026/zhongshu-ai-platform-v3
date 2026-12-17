@@ -210,6 +210,8 @@ class EngineeringHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest 
         project(32,me,null,null,1,"PENDING_START");
         project(33,peer,null,null,1,"PENDING_START");
         jdbc.update("INSERT INTO fr_customer(id,company_id,name) VALUES (71,?,'待接收客户'),(72,?,'未处理的业务')",org,org);
+        // The test directory creates departments in memory; the legacy receiving SQL verifies the real tenant row.
+        jdbc.update("INSERT INTO system_dept(id,name,status,deleted,tenant_id) VALUES(?,'工程统计门店',0,0,1) ON CONFLICT(id) DO NOTHING",org);
         long tenant=jdbc.queryForObject("SELECT tenant_id FROM system_dept WHERE id=?",Long.class,org);
         jdbc.update("""
             INSERT INTO fr_customer_engineering_handover VALUES
