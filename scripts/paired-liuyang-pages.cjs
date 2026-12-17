@@ -141,8 +141,12 @@ async function accounting(runtime,role) {
   assert.equal(d.row.commissionRows[0].userName,'刘思敏');
   assert.equal(d.row.metrics.find(x=>x.key==='receivableCents').value,'0.00');
   assert.equal(d.row.metrics.find(x=>x.key==='payableOutstandingCents').value,'0.00');
+  assert.equal(d.row.metrics.find(x=>x.key==='payable').value,'0.00');
+  assert.equal(d.row.metrics.find(x=>x.key==='actionable').value,'0.00');
   if(role==='boss')assert.equal(d.row.canConfirm,false);
   const rendered=displayed(page.route+'.wxml',d);
+  assert.match(rendered,/已挂未付\s*¥\s*0\.00/);
+  includes(rendered,'不代表可直接付款');
   for(const text of ['200,000.00','186,400.00','13,600.00','480,000.00','刘思敏'])includes(rendered,text);
   assert.ok(!rendered.includes('保存核算确认版本'),'确认完成后不能显示再次确认；老板必须只读');
   mark(role+':accounting actual Page/WXML');

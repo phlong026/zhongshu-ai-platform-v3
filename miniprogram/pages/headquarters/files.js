@@ -11,16 +11,9 @@ function ensure(page, ticket) { if (!session.alive(page, ticket) || ticket.fileE
 async function authorize(page, ticket) {
   ensure(page, ticket);
   const context = await api.context();
+  ensure(page, ticket); // Do not replace the active company directory with a superseded authorization response.
   if (!session.context(page, ticket, context)) throw stale();
-  ensure(page, ticket);
   return context;
-}
-function authorizedCompanies(context, filters = {}) {
-  if (!Array.isArray(context.companies)) throw { code: 403, message: '公司授权范围不完整，请重新进入工作台' };
-  const companies = context.companies.filter(row => (!filters.companyId || String(row.id) === filters.companyId)
-    && (!filters.brandId || row.brandState === 'RESOLVED' && String(row.brandId) === filters.brandId)).map(row => api.id(row.id)).sort();
-  if (filters.companyId && !companies.includes(filters.companyId)) throw { code: 403, message: '该公司已不在当前授权范围内' };
-  return companies;
 }
 function remove(filePath) {
   if (!filePath) return;
@@ -31,8 +24,11 @@ function own(page, filePath) {
   page._hqFiles.add(filePath);
 }
 function cleanup(page) {
-  for (const filePath of page._hqFiles || []) remove(filePath);
-  page._hqFiles = new Set();
+  for (const filePath of page._hqFiles || []) {
+    // The native picker can hide or resume the page before it has read this file.
+    if (filePath === page._hqSharing?.path) continue;
+    remove(filePath); page._hqFiles.delete(filePath);
+  }
 }
 function cancel(page) {
   const task = page._hqFileTask; page._hqFileTask = null;
@@ -127,9 +123,53 @@ async function preview(page, action, ticket) {
     else wx.openDocument({ filePath: file.path, fileType: file.type, showMenu: false, ...callbacks });
   });
 }
-async function exportCsv(page, dataset, filters, ticket) {
-  const path = api.exportPath(dataset, filters);
-  const companyIds = authorizedCompanies(await authorize(page, ticket), filters);
+function exportScope(context, filters) {
+  if (!Array.isArray(context.companies) || !Array.isArray(context.brands)) throw { code: 403, message: '公司授权范围不完整，请重新进入工作台' };
+  const brands = new Map(context.brands.map(row => [api.id(row.id), row.name]));
+  const companies = context.companies.filter(row => (!filters.companyId || String(row.id) === filters.companyId)
+    && (!filters.brandId || row.brandState === 'RESOLVED' && String(row.brandId) === filters.brandId)).map(row => {
+    const brandId = row.brandId == null || row.brandId === '' ? '' : api.id(row.brandId);
+    // The server exports the raw directory labels, not the UI's "未关联品牌". Older contexts
+    // may omit brandName, but a resolved brand can still be identified by its directory ID.
+    const brandName = row.brandName === undefined && row.brandState === 'RESOLVED' ? brands.get(brandId) : row.brandName;
+    return { id: api.id(row.id), brandId, brandState: row.brandState || '', brandName: String(brandName ?? ''), name: String(row.name ?? '') };
+  }).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const selected = companies.find(row => row.id === filters.companyId);
+  if (filters.companyId && !selected || filters.brandId && !brands.has(filters.brandId)) {
+    throw { code: 403, message: '公司或品牌范围已变化，请重新进入工作台' };
+  }
+  const company = selected ? selected.name || '未命名公司' : '全部公司';
+  const brand = filters.brandId ? brands.get(filters.brandId) || '未命名品牌' : '全部品牌';
+  return { company, brand, pairs: companies.map(row => [row.brandName, row.name]), key: JSON.stringify([brand, companies]) };
+}
+function review(context, dataset, filters, total) {
+  if (total > 50000) return null;
+  const scope = exportScope(context, filters), title = require('./model').title(dataset);
+  const code = filters.companyId ? require('../../utils/export-store-code')(context.tenantId, filters.companyId) : '';
+  const from = filters.dateFrom, to = filters.dateTo;
+  const period = from || to ? (from || '不限') + ' 至 ' + (to || '不限') : '全部期间';
+  const content = [
+    scope.brand + ' · ' + scope.company + (code ? '（' + code + '）' : ''), period,
+    title + ' · 共 ' + total + ' 条', filters.status && '状态：' + filters.status, filters.keyword && '已按关键词筛选',
+    ['receipts', 'payments'].includes(dataset) && '原单可能包含内部互转，不代表对外净收支。'
+  ].filter(Boolean).join('\n');
+  const name = ['总部' + title + '记录', code, (from || to) && period, total + '条'].filter(Boolean).join('-') + '.csv';
+  return { path: api.exportPath(dataset, filters), scope, dataset, filters, total, content, name };
+}
+function confirmExport(query) {
+  return new Promise((resolve, reject) => wx.showModal({
+    title: '确认导出范围', content: query.content, confirmText: '生成文件',
+    success: result => resolve(result.confirm === true), fail: () => reject(Error('未能确认导出范围，请重试'))
+  }));
+}
+async function verifyScope(page, ticket, query) {
+  const now = exportScope(await authorize(page, ticket), query.filters);
+  if (now.key !== query.scope.key) throw { code: 403, message: '公司范围已变化，请重新查询后导出' };
+  ensure(page, ticket);
+}
+async function exportCsv(page, query, ticket) {
+  const { path, name } = query;
+  await verifyScope(page, ticket, query); ensure(page, ticket);
   const response = await new Promise((resolve, reject) => {
     page._hqFileTask = wx.request({ url: http.base() + path, method: 'POST', header: headers(), responseType: 'arraybuffer', timeout: 120000,
       success: resolve, fail: () => reject(Error('导出请求未完成，请重试')) });
@@ -138,27 +178,34 @@ async function exportCsv(page, dataset, filters, ticket) {
   const data = bytes(response.data);
   if (response.statusCode !== 200 || contentType(response.header) !== 'text/csv') throw responseError(data, response.statusCode);
   if (data.length < 3 || data.length > MAX_EXPORT || data[0] !== 239 || data[1] !== 187 || data[2] !== 191) throw Error('导出文件格式或大小无效，请缩小筛选范围');
-  const currentCompanies = authorizedCompanies(await authorize(page, ticket), filters);
-  if (JSON.stringify(companyIds) !== JSON.stringify(currentCompanies)) throw { code: 403, message: '导出期间公司范围已变化，请重新查询后导出' };
+  await verifyScope(page, ticket, query); ensure(page, ticket);
+  await require('./verify-export')(data, query, () => ensure(page, ticket));
+  ensure(page, ticket);
   const pathName = wx.env.USER_DATA_PATH + '/hq-export-' + Date.now() + '-' + Math.random().toString(36).slice(2, 9) + '.csv';
   own(page, pathName);
   try {
     wx.getFileSystemManager().writeFileSync(pathName, response.data);
     ensure(page, ticket);
-    return { path: pathName, scope: ticket.scope, companyIds, name: '总部' + ({ customers: '客户', projects: '工程', receipts: '收款', payables: '应付', payments: '付款', refunds: '退款' }[dataset]) + '记录.csv' };
+    return { path: pathName, scope: ticket.scope, query, name };
   } catch (error) { remove(pathName); throw error; }
 }
 async function share(page, file, ticket) {
   // 预览附件和 CSV 共用清理清单，只有当前筛选实际生成的导出对象可分享。
   if (!file || file !== page._export || file.scope !== ticket.scope || !page._hqFiles?.has(file.path)) throw Error('请先重新生成当前筛选的导出文件');
   if (typeof wx.shareFileMessage !== 'function') throw Error('当前微信版本不支持文件分享，请更新微信后重试');
-  const companies = new Set(authorizedCompanies(await authorize(page, ticket)));
-  if (!Array.isArray(file.companyIds) || file.companyIds.some(id => !companies.has(id))) {
-    remove(file.path); page._hqFiles.delete(file.path);
-    throw { code: 403, message: '导出所含公司已不在授权范围，文件已失效，请重新导出' };
-  }
+  if (!file.query || file.query !== page._queried) throw stale();
+  await verifyScope(page, ticket, file.query);
   ensure(page, ticket);
-  return new Promise((resolve, reject) => wx.shareFileMessage({ filePath: file.path, fileName: file.name, success: resolve,
-    fail: error => reject(/cancel/i.test(error?.errMsg || '') ? { silent: true } : Error('文件分享未完成，可重新操作')) }));
+  if (page._hqSharing) throw Error('上一次文件分享尚未结束，请关闭分享窗口后重试');
+  page._hqSharing = file;
+  try {
+    return await new Promise((resolve, reject) => wx.shareFileMessage({ filePath: file.path, fileName: file.name, success: resolve,
+      fail: error => reject(/cancel/i.test(error?.errMsg || '') ? { silent: true } : Error('文件分享未完成，可重新操作')) }));
+  } finally {
+    page._hqSharing = null;
+    if (page._export !== file) {
+      remove(file.path); page._hqFiles.delete(file.path);
+    }
+  }
 }
-module.exports = { cleanup, cancel, preview, exportCsv, share, download };
+module.exports = { cleanup, cancel, preview, review, confirmExport, exportCsv, share, download };

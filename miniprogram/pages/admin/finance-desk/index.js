@@ -89,7 +89,9 @@ Page({
   this.__allocationCandidateRequest=null;
   this.clearExpenseReview?.();
   this.wbGeneration=(this.wbGeneration||0)+1;this.setData({wbForm:null,wbBusy:false,workbenchBooks:[],reimbursementRows:[],workbenchStaff:[],collectionDeclarations:[],financialStages:[],bookResult:null,bookEntryRows:[],bookEntryDetail:null,bookEntries:[],bookSummary:[],bookEmployeeRows:[],bookScope:'',bookName:'',bookNet:'—',bookCost:'—',bookAccounting:null,bookAccountingUrl:'',bookLoading:false,bookError:'',canLinkBook:false,bookCollectionUrl:'',bookExpensesUrl:'',bookPayablesUrl:'',allocationReceipts:[],allocationReceiptsLoading:false,allocationReceiptsError:'',allocationReceiptHint:''});this.registerIdem=null;this._registerSeq=(this._registerSeq||0)+1;this._correctionCtx=null;
-  this.__financeFacts=null;this.__journeyCash=null;this.__commissionStages=null;this.__messageWorkbenchReady=false;this.__entryOrigin=null;this.__entryOptions=null;this.setData({ledgerSplit:null,ledgerFundsForm:null,ledgerFundRows:[],ledgerFundHistory:[],ledgerFundPending:[],ledgerFundLookup:'',ledgerFundLookupError:'',ledgerFundTruncated:false,bookAfterSaleScope:'',ledgerFundReceivable:'',ledgerSpending:false,ledgerCategoryOpen:false,bookMonth:'',financeListedCount:0,journeyEnabled:false,journeyResult:null,journeyChoice:null,journeyCashRows:[],journeyCashTotal:0,journeyPayables:[],journeyPayableCount:0,journeyDeclarations:[],journeyReimbursements:[],journeyReimbursementCounts:[],reimbursementPanel:null,journeyProgress:[],journeyAccounts:[],journeyTotals:null,journeyDeclaration:null,platformFinance:null,platformRegister:null,reconciliation:null,deskHome:null,busy:false,designFeeRows:[],designReceiptForm:null,designReceiptBusy:false,financeProjects:[],financeProjectTotal:0,financeProjectLoading:false,financeProjectError:'',projectBookName:'',projectBookNet:'—',projectLedgerEntries:[],projectLedgerSummary:[],projectLedgerTotal:0,ledgerProjectLoading:false,registerType:'',registerForm:{},registerBusy:false,paymentPending:false,paymentRetry:false,paymentNotice:''});
+  this.__financeFacts=null;this.__journeyCash=null;this.__commissionStages=null;this.__messageWorkbenchReady=false;this.__entryOrigin=null;this.__entryOptions=null;this.setData({
+   companyLedger:null,bookMonthLabel:'',bookPendingPayables:[],bookDepositStage:'',ledgerFundError:'',
+   ledgerSplit:null,ledgerFundsForm:null,ledgerFundRows:[],ledgerFundHistory:[],ledgerFundPending:[],ledgerFundLookup:'',ledgerFundLookupError:'',ledgerFundTruncated:false,bookAfterSaleScope:'',ledgerFundReceivable:'',ledgerSpending:false,ledgerCategoryOpen:false,bookMonth:'',financeListedCount:0,journeyEnabled:false,journeyResult:null,journeyChoice:null,journeyCashRows:[],journeyCashTotal:0,journeyPayables:[],journeyPayableCount:0,journeyDeclarations:[],journeyReimbursements:[],journeyReimbursementCounts:[],reimbursementPanel:null,journeyProgress:[],journeyAccounts:[],journeyTotals:null,journeyDeclaration:null,platformFinance:null,platformRegister:null,reconciliation:null,deskHome:null,busy:false,designFeeRows:[],designReceiptForm:null,designReceiptBusy:false,financeProjects:[],financeProjectTotal:0,financeProjectLoading:false,financeProjectError:'',projectBookName:'',projectBookNet:'—',projectLedgerEntries:[],projectLedgerSummary:[],projectLedgerTotal:0,ledgerProjectLoading:false,registerType:'',registerForm:{},registerBusy:false,paymentPending:false,paymentRetry:false,paymentNotice:''});
   if(resetFlowScroll){this.__navigationScrollTop=0;wx.pageScrollTo({scrollTop:0,duration:0});}
   return true;
  },
@@ -443,7 +445,8 @@ Page({
    if(!result||result.period!==month||!result.current||!result.current.sourceSignature)throw new Error('对账数据暂时无法加载，请重试');
    const currentRows=closingRows(result.current);
    if(result.current.legacy||currentRows.some(({amountCents,count})=>!Number.isSafeInteger(amountCents)||(count!==undefined&&(!Number.isSafeInteger(count)||count<0))))throw Error('对账汇总金额或笔数不完整，请重新读取');
-   this.setData({monthClosing:{status:'ready',period:month,current:result.current,currentRows,confirmed:result.confirmed||null,confirmedRows:closingRows(result.confirmed),confirmedAt:closingTime(result.confirmed&&result.confirmed.updateTime),needsReview:!!result.needsReview}});
+   const exportCode=isStoreFinance(post)&&this.data.journeyEnabled?require('./month-reconciliation-export').storeCode(httpApi.tenantId(),post.orgId):'';
+   this.setData({monthClosing:{status:'ready',period:month,exportCode,current:result.current,currentRows,confirmed:result.confirmed||null,confirmedRows:closingRows(result.confirmed),confirmedAt:closingTime(result.confirmed&&result.confirmed.updateTime),needsReview:!!result.needsReview}});
    return true;
   }).catch(error=>{
    if(!alive())return;
@@ -466,15 +469,15 @@ Page({
   const alive=()=>this.__monthClosingExport===ticket&&readGuard()&&inView();
   this.__monthClosingExport=ticket;this.setData({monthClosingExportBusy:true});
   try{
-   const send=fileOutput(wx);
+   const send=fileOutput(wx,seen.exportCode);
    if(!send)return show('当前微信不支持导出，请更新微信');
-   const preview=csv(period,seen.currentRows);
+   const preview=csv(period,seen.currentRows,seen.exportCode);
    // Fresh authorization of the same store and period; retained rows after failure may not be exported.
    const ok=await this.loadMonthClosing(period,true);
    if(!alive())return;
    const latest=this.data.monthClosing;
    if(!ok||latest?.period!==period||latest?.status!=='ready')return show('对账数据未更新，请重试');
-   const current=csv(period,latest.currentRows);
+   const current=csv(period,latest.currentRows,latest.exportCode);
    if(latest.current.sourceSignature!==seen.current.sourceSignature||current!==preview)return show('账有变化，请核对后重新导出');
    if(!this.data.busy)await send(period,current,()=>alive()&&this.data.monthClosing?.status==='ready'&&this.data.monthClosing.period===period);
   }catch(error){

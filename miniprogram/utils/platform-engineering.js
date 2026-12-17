@@ -139,10 +139,24 @@ function projectMaterials(summary, projectId) {
   if (outer != null && String(outer) !== String(projectId ?? '')) return [];
   return Array.isArray(summary?.plans) ? summary.plans : [];
 }
-function plansView(summary) {
+function sameProject(row, projectId) {
+  const owner = row.projectId ?? row.project_id;
+  return !projectId || owner == null || String(owner)===String(projectId);
+}
+function plansView(summary, projectId = summary?.projectId ?? summary?.project_id) {
   const rows = (summary && summary.plans || []).map(planRow => {
     const lineTotal=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.totalCents||0),0);
     const linePaid=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.paidCents||0),0);
+    // 旧计划合计仅回退到可唯一归属的原单。其他行只有占位记录时，不影响这笔；
+    // 多笔有效行、其他行有金额（即使是外工程/取消）时，不能把计划合计猜给某个原单。
+    const lines = planRow.lines || [];
+    const active = lines.filter(row => sameProject(row, projectId) && !row.cancelled && row.materialReviewPending!==true);
+    const moneyKeys = ['totalCents','paidCents','remainingCents'];
+    const candidate = !cancelledMaterialPlan(planRow) && sameProject(planRow, projectId) && active.length===1
+      && lines.every(row => row===active[0] || moneyKeys.every(key => row[key]==null || Number(row[key])===0)) ? active[0] : null;
+    const amountReviewPending = !!candidate && moneyKeys.some(key => candidate[key]==null && planRow[key]!=null)
+      && moneyKeys.some(key => candidate[key]!=null && planRow[key]!=null && Number(candidate[key])!==Number(planRow[key]));
+    const fallback = amountReviewPending ? null : candidate;
     const lineRemaining=(planRow.lines || []).reduce((sum,line)=>sum+Number(line.remainingCents||0),0);
     return {
     id: String(planRow.materialPlanId), projectId: planRow.projectId ?? planRow.project_id,
@@ -151,22 +165,28 @@ function plansView(summary) {
     // R2 P1-3：供应事项 id（行级 lines[].supplyId 聚合——arrival 提交路径 /supplies/{supplyId}/arrival）
     supplyId: (planRow.lines || []).map(l => l.supplyId).filter(Boolean)[0] || null,
     arrival: planRow.arrival, cancelled:cancelledMaterialPlan(planRow), payment: paymentText(planRow),
+    materialReviewCount: (planRow.lines || []).filter(l=>l.materialReviewPending===true).length,
     known: (planRow.lines || []).filter(l => !l.cancelled).every(l => l.totalCents > 0), complete: planRow.arrival === '已验收齐全',
     total: planRow.totalCents ?? lineTotal, paid: planRow.paidCents ?? linePaid,
     remaining: planRow.remainingCents ?? lineRemaining,
-    totalText: centsText(planRow.totalCents ?? lineTotal), paidText: centsText(planRow.paidCents ?? linePaid),
-    remainingText: centsText(planRow.remainingCents ?? lineRemaining),
+    amountReviewPending,
+    totalText: centsText(amountReviewPending ? null : planRow.totalCents ?? lineTotal),
+    paidText: centsText(amountReviewPending ? null : planRow.paidCents ?? linePaid),
+    remainingText: centsText(amountReviewPending ? null : planRow.remainingCents ?? lineRemaining),
     lines: (planRow.lines || []).map(l => ({
       id: String(l.materialId), projectId: l.projectId ?? l.project_id, name: l.name, spec: l.spec || '', unit: l.unit,
       remainingQty: l.remaining,
       quantity: l.quantity, received: l.received, remaining: l.remaining,
-      totalCents:Number(l.totalCents ?? planRow.totalCents ?? 0),
-      paidCents:Number(l.paidCents ?? planRow.paidCents ?? 0),
-      remainingAmountCents:l.remainingCents ?? planRow.remainingCents,
+      totalCents:Number(l.totalCents ?? (l===fallback ? planRow.totalCents : null) ?? 0),
+      paidCents:Number(l.paidCents ?? (l===fallback ? planRow.paidCents : null) ?? 0),
+      remainingAmountCents:l.remainingCents ?? (l===fallback ? planRow.remainingCents : undefined),
       requiredDate: dateOf(l.requiredDate), cancelled: !!l.cancelled,
       supplyId: l.supplyId ? String(l.supplyId) : '',
       materialState: l.materialState, termsMissing: l.termsMissing, termsLocked: l.termsLocked,
       termsReviewPending: l.termsReviewPending === true,
+      materialReviewPending: typeof l.materialReviewPending==='boolean' ? l.materialReviewPending : null,
+      returnReviewPending: (l.movements || []).some(m=>m.kind==='RETURN' && m.settlementStatus==='PENDING_SETTLE'
+        && m.financeSettlementStatus!=='SETTLED'),
       expectedArrivalDate: dateOf(l.expectedArrivalDate),
       supplier: l.supplier || '', paymentStatus: l.paymentStatus || '',
       payableId: l.payableId ? String(l.payableId) : '',
@@ -182,6 +202,7 @@ function plansView(summary) {
   return rows;
 }
 function paymentText(planRow) {
+  if ((planRow.lines || []).some(line => line.materialReviewPending === true)) return '材料取消待核';
   if ((planRow.lines || []).some(line => !line.cancelled && line.termsReviewPending === true)) return '待财务重新确认采购金额';
   if (planRow.totalCents == null || planRow.totalCents === 0) return '待记录采购金额';
   const paid = planRow.paidCents || 0, total = planRow.totalCents;
@@ -209,14 +230,28 @@ function settleView(view) {
   };
 }
 
-function fundsSummary(plans, installments, projectId) {
-  const inProject = row => !projectId || row.projectId == null && row.project_id == null
-    || String(row.projectId ?? row.project_id ?? '') === String(projectId);
-  const activeLines = plans.filter(plan => !plan.cancelled && !cancelledMaterialPlan(plan) && inProject(plan))
-    .reduce((rows, plan) => rows.concat(plan.lines.filter(line => !line.cancelled && inProject(line))), []);
-  const payableAmounts = new Map();
-  for (const line of activeLines) {
-    const payableId = String(line.payableId || '');
+function nodeFunds(rows,projectId) {
+  const totals=fundsSummary(rows,[],projectId,true);
+  return {...totals,known:rows.every(r=>r.known),plannedText:totals.payableText,
+    committedText:totals.payableText,expenses:[]};
+}
+function fundsSummary(plans, installments, projectId, includeLegacy = false) {
+  const inProject = row => sameProject(row, projectId);
+  // 已付与原应付是原单事实。取消、重核价和待退料只影响扣除待核后的余额，不抹去历史付款。
+  const payableAmounts = new Map(), pending = new Map(), holds = new Set(), unknown = new Set();
+  for (const plan of plans.filter(inProject)) for (const line of plan.lines.filter(inProject)) {
+    const payableId = String(line.payableId || (includeLegacy && !line.cancelled && line.totalCents ? 'legacy:'+plan.id+':'+line.id : ''));
+    const identity = payableId || 'line:'+line.id;
+    if (line.materialReviewPending === true) {
+      pending.set(identity,line);
+      holds.delete(identity);
+    } else if ((line.cancelled || cancelledMaterialPlan(plan)) && line.materialReviewPending !== false) {
+      // 旧端没有核对标志时，不把撤销的历史计划推断成有效应付。
+      if (line.payableId) unknown.add(payableId);
+      continue;
+    } else if ((line.termsReviewPending || line.returnReviewPending) && !pending.has(identity)) {
+      holds.add(identity);
+    }
     const totalCents = Number(line.totalCents ?? 0), paidCents = Number(line.paidCents ?? 0);
     if (!payableId) continue;
     const remainingCents=Number(line.remainingCents ?? line.remainingAmountCents
@@ -226,18 +261,29 @@ function fundsSummary(plans, installments, projectId) {
     const amounts=payableAmounts.get(payableId);
     if (!amounts.has(signature)) amounts.set(signature,{totalCents,paidCents,remainingCents});
   }
-  const projectedPayables=[...payableAmounts.values()].flatMap(amounts=>[...amounts.values()]);
+  const projectedPayables=[...payableAmounts].flatMap(([id,amounts])=>
+    [...amounts.values()].map(row=>({...row,held:pending.has(id)||holds.has(id)})));
+  const reviewText = fn => {
+    const values=[...pending.values()].map(fn).map(Number);
+    const total=values.reduce((n,amount)=>n+amount,0);
+    return values.every(Number.isSafeInteger)&&Number.isSafeInteger(total)?centsText(total):'—';
+  };
   const sum=key=>{
     if (!installments.length || !installments.every(row=>Number.isSafeInteger(row[key]))) return null;
     const total=installments.reduce((n,row)=>n+row[key],0);
     return Number.isSafeInteger(total) ? total : null;
   };
   const confirmedCents=sum('confirmedCents'), pendingCents=sum('pendingCents'), remainingCents=sum('remainingCents');
-  const payableCents = projectedPayables.reduce((total, payable) => total + payable.totalCents, 0);
-  const paidCents = projectedPayables.reduce((total, payable) => total + payable.paidCents, 0);
-  const remainingAmountCents = projectedPayables.reduce((total, payable) => total + Math.max(0, payable.remainingCents), 0);
+  const amountReviewPending = plans.some(plan => inProject(plan) && plan.amountReviewPending===true);
+  const payableCents = amountReviewPending ? null : projectedPayables.reduce((total, payable) => total + payable.totalCents, 0);
+  const paidCents = amountReviewPending ? null : projectedPayables.reduce((total, payable) => total + payable.paidCents, 0);
+  const remainingAmountCents = amountReviewPending ? null
+    : projectedPayables.reduce((total, payable) => total + (payable.held ? 0 : Math.max(0, payable.remainingCents)), 0);
   return {
-    payableCents, paidCents,
+    payableCents, paidCents, amountReviewPending,
+    materialReviewCount:pending.size, termsReviewCount:holds.size, unknownReviewCount:unknown.size,
+    materialReviewText:reviewText(line=>line.remainingCents ?? line.remainingAmountCents),
+    reviewPaidText:reviewText(line=>line.paidCents),
     remainingAmountCents,
     payableText: centsText(payableCents),
     paidText: centsText(paidCents),
@@ -359,7 +405,7 @@ function pageData(bundle) {
   }));
   return {
     p, installments, oldReceivableView:installments.some(row=>row.oldReceivableView),
-    plans: plansView({...bundle.materials, plans: projectMaterials(bundle.materials, d.id)}),
+    plans: plansView({...bundle.materials, plans: projectMaterials(bundle.materials, d.id)}, d.id),
     settle: settleView(bundle.settle || {}),
     dunning: (bundle.followups || []).filter(f => f.kind === 'COLLECTION').map(f => ({
       id: String(f.id == null ? '' : f.id), stage: String(f.stage || ''), label: installments.find(i=>i.key===f.stage)?.name || f.stage || '',
@@ -1022,7 +1068,7 @@ function recordView(bundle, ctx) {
     delayHistory:(node?.delayHistory||[]).map((r,i)=>({...r,id:String(i),recordedAt:timestampDate(r.recordedAt),recoveryDate:dateOf(r.recoveryDate),ownerName:r.ownerName||(opts.handlers||[]).find(h=>String(h.id)===String(r.ownerUserId))?.name||'原责任人'})),
     nodePlans:plans.filter(r=>r.nodeId===node?.id),
     materialGate,
-    nodeMoney:node?(()=>{const rows=plans.filter(r=>r.nodeId===node.id),sum=k=>rows.reduce((n,r)=>n+Number(r[k]||0),0);return{known:rows.every(r=>r.known),plannedText:centsText(sum('total')),committedText:centsText(sum('total')),paidText:centsText(sum('paid')),remainingText:centsText(sum('remaining')),expenses:[]};})():null,
+    nodeMoney:node?nodeFunds(plans.filter(r=>r.nodeId===node.id),d.id):null,
     inspections,nodeEvidenceOptions,
     nodeEvidenceIndex:Math.max(0,nodeEvidenceOptions.findIndex(option=>option.recordId===(form.nodeRecordId||'')&&option.assetId===(form.nodeReplaceAssetId||''))),
     arrivals:(plan?.lines||[]).flatMap(l=>(l.receipts||[]).map(r=>({id:String(r.id),materialName:l.name,unit:l.unit,date:dateOf(r.occurredAt),actual:r.actualQuantity,note:r.transactionNo||'',qualityText:r.qualified?'合格实收':'实收待质检处理',file:r.fileAssetId?{assetId:String(r.fileAssetId)}:null,corrections:parseJsonList(r.corrections),canCorrect:own&&!delivery&&!plan.cancelled&&!l.cancelled&&!!r.id}))),

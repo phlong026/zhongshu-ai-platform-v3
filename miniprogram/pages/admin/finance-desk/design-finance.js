@@ -26,6 +26,8 @@ function projectLedgerRow(row, index, projectId) {
   const originalExpenseId = LedgerValue.id(row.originalExpenseId);
   const id = LedgerValue.id(row.recordId) || (row.type === 'CONFIRMED_ENGINEERING_COST' ? originalExpenseId : '') || LedgerValue.id(row.id);
   const details = row.details || {};
+  const holdLabel = LedgerValue.holdLabel(details.payableHold);
+  const posted = details.postedRemainingCents ?? details.payableRemainingCents;
   const label = ledgerLabels[row.type] || '账目记录', amount = LedgerValue.money(row.amountCents), date = financeDay(row.occurredOn);
   const income = ['RECEIPT', 'EXPENSE_REFUND'].includes(row.type);
   const sign = income ? '+' : ['PAYMENT', 'REFUND', 'ADVANCE'].includes(row.type) ? '−' : '';
@@ -35,12 +37,12 @@ function projectLedgerRow(row, index, projectId) {
   return { ...row, id, originalExpenseId, expenseSource, engineeringAmounts, key: row.type + ':' + (id || 'unresolved-' + index), label, typeLabel: label,
     name: ledgerNames[details.name] || details.name || label, amount, amountText: amount, date, dateText: date,
     payablePaidText: details.payablePaidCents == null ? '' : LedgerValue.money(details.payablePaidCents),
-    payableRemainingText: details.payableRemainingCents == null ? '' : LedgerValue.money(details.payableRemainingCents),
+    holdLabel, payableRemainingText: posted == null ? '' : LedgerValue.money(posted),
     tone: row.type === 'EMPLOYEE_REFUND' ? '' : income ? 'income' : 'expense', sign, counterparty: details.counterparty || '',
     account_name: details.accountName || '', transaction_no: details.transactionNo || '',
     voucher_file_id: LedgerValue.id(details.voucherFileId), note: details.note || '',
     sourceLabel: ledgerCategories[details.category] || details.category || label,
-    statusText: ({ PENDING: '待收款', OPEN: '待收款', PARTIAL: '部分到账', SETTLED: '已收齐' })[row.status] || row.status };
+    statusText: holdLabel || ({ PENDING: '待收款', OPEN: '待收款', PARTIAL: '部分到账', SETTLED: '已收齐' })[row.status] || row.status };
 }
 
 function receiptBody(row, payment, form) {
@@ -216,6 +218,11 @@ function attach(page, api) {
         ].filter(([key]) => key === 'profit' ? sections.includes('profit')
           : !managerLedgerGrants[key] || sections.includes(managerLedgerGrants[key]))
           .map(([key, label, value]) => ({key, label, value:LedgerValue.money(value)}));
+        const payable = metrics.find(item => item.key === 'payables');
+        if (payable) {
+          payable.holdRows = LedgerValue.holdRows(s.payableSplit);
+          if (Number(s.payableSplit?.materialReviewCount)>0) payable.label='待付（不含取消）';
+        }
         const grant = managerLedgerGrants[section];
         const revoked = grant && !sections.includes(grant);
         const breakdown = revoked ? null : result.breakdown;
@@ -256,7 +263,7 @@ function attach(page, api) {
         metrics.push({key:'refunded',label:'收款退款',value:LedgerValue.money(s.refundedCents)},
           {key:'returned',label:'支出退回',value:LedgerValue.money(s.expenseRefundedCents)});
       }
-      metrics.push({key:'contract',label:'合同期次约定',value:LedgerValue.money(s.receivableCents)},
+      metrics.push({key:'contract',label:'合同期次约定',value:s.receivableCents > 0 ? LedgerValue.money(s.receivableCents) : '—'},
         {key:'cost',label:'已确认项目费用',value:LedgerValue.money(s.payableCents)});
       const cash = [s.receivedCents, s.expenseRefundedCents, s.paidCents, s.refundedCents];
       const [received, returned, paid, refunded] = cash.map(Number);

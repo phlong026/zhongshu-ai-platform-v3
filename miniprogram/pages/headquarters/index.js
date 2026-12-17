@@ -6,7 +6,7 @@ const O = require('../../utils/organization');
 const navigation = require('../../utils/page-navigation');
 const empty = () => ({ ready: false, loading: false, error: '', orgName: '', roleName: '', brands: [], companies: [], companyChoices: [],
   brandIndex: 0, companyIndex: 0, brandName: '全部品牌', companyName: '全部公司', rows: [], books: [], total: 0, pageNo: 0,
-  summary: null, keyword: '', status: '', dateFrom: '', dateTo: '', hasMore: false, exportReady: false, fileBusy: false, exportError: '', canOpenPayroll: false });
+  summary: null, keyword: '', status: '', dateFrom: '', dateTo: '', hasMore: false, filtersDirty: false, canExport: false, exportReady: false, fileBusy: false, exportError: '', canOpenPayroll: false });
 
 Page({
   data: { ...empty(), sections: M.SECTIONS, financeKinds: M.FINANCE, section: 'overview', financeKind: 'receipts', activeIndex: 21 },
@@ -15,16 +15,22 @@ Page({
     this._section = M.SECTIONS.some(item => item.key === options.section) ? options.section : '';
     this._filters = {}; this._listSequence = 0;
   },
-  clearPrivate() {
+  invalidateExport() {
     this._fileEpoch = (this._fileEpoch || 0) + 1;
-    this._listSequence += 1; this._rows = []; this._export = null; this._catalog = null;
+    this._queried = null; this._export = null;
+    Files.cancel(this);
+    Files.cleanup(this);
+  },
+  clearPrivate() {
+    this.invalidateExport();
+    this._listSequence += 1; this._rows = []; this._catalog = null;
     this.setData(empty());
   },
   onShow() { return this.reload(); },
-  onHide() { Files.cancel(this); S.hide(this); },
-  onUnload() { this.onHide(); Files.cleanup(this); },
+  onHide() { S.hide(this); },
+  onUnload() { this.onHide(); },
   async reload() {
-    Files.cancel(this); Files.cleanup(this); this.clearPrivate();
+    this.clearPrivate();
     const ticket = S.start(this), post = S.current();
     if (!post) return this.setData({ error: '请使用总部管理员或总部财务的有效工作身份进入' });
     if (this._filterScope !== ticket.scope) this._filters = {};
@@ -53,17 +59,21 @@ Page({
       keyword: this._filters.keyword || '', status: this._filters.status || '', dateFrom: this._filters.dateFrom || '', dateTo: this._filters.dateTo || '' });
   },
   dataset() { return this._section === 'finance' ? this.data.financeKind : this._section; },
+  visibleFilters() {
+    const { keyword, status, dateFrom, dateTo } = this.data;
+    return api.filters({ ...this._filters, keyword, status, dateFrom, dateTo });
+  },
   async loadContent(more = false) {
     const ticket = S.ticket(this);
     if (!this._hqContext || !S.alive(this, ticket) || more && (this.data.loading || !this.data.hasMore)) return;
     const sequence = ++this._listSequence, pageNo = more ? this.data.pageNo + 1 : 1, section = this._section;
-    const filters = { ...this._filters };
     const current = () => S.alive(this, ticket) && this._listSequence === sequence;
-    this._fileEpoch += 1; this._export = null; Files.cancel(this); Files.cleanup(this);
-    this.setData({ loading: true, error: '', exportReady: false, exportError: '', fileBusy: false,
+    this.invalidateExport();
+    this.setData({ loading: true, error: '', filtersDirty: false, canExport: false, exportReady: false, exportError: '', fileBusy: false,
       ...(!more ? { rows: [], books: [], summary: null, total: 0, pageNo: 0, hasMore: false } : {}) });
     if (!more) this._rows = [];
     try {
+      const filters = this.visibleFilters();
       if (section === 'overview') {
         const summary = await api.summary(filters);
         if (!current()) return;
@@ -79,7 +89,9 @@ Page({
         const rows = result.list.map(row => M.card(kind, row));
         const merged = more ? this._rows.concat(rows) : rows;
         this._rows = Array.from(new Map(merged.map(row => [row.id, row])).values());
-        this.setData({ rows: this._rows, total: result.total, pageNo, hasMore: pageNo * 20 < result.total, loading: false });
+        this._queried = Files.review(this._hqContext, kind, filters, result.total);
+        this.setData({ rows: this._rows, total: result.total, pageNo, hasMore: pageNo * 20 < result.total, loading: false,
+          canExport: !!this._queried, exportError: this._queried ? '' : '超过 50,000 条，请缩小范围后重新查询' });
       }
     } catch (error) { if (current()) S.fail(this, ticket, error, { loading: false }); }
   },
@@ -111,16 +123,13 @@ Page({
   input(event) {
     const key = event.currentTarget.dataset.field;
     if (!['keyword', 'status', 'dateFrom', 'dateTo'].includes(key)) return;
-    this.setData({ [key]: String(event.detail.value || '') });
-    this._fileEpoch += 1; Files.cancel(this); Files.cleanup(this);
-    this._export = null; this.setData({ exportReady: false, fileBusy: false });
+    // Any edit invalidates even an in-flight query and its pagination, including A → B → A.
+    this._filters[key] = String(event.detail.value || '');
+    this._listSequence += 1; this._rows = []; this.invalidateExport();
+    this.setData({ [key]: this._filters[key], filtersDirty: true, loading: false, error: '', books: [], rows: [], pageNo: 0,
+      total: 0, hasMore: false, canExport: false, exportReady: false, exportError: '', fileBusy: false });
   },
-  applyFilters() {
-    try {
-      const filters = api.filters({ ...this._filters, keyword: this.data.keyword, status: this.data.status, dateFrom: this.data.dateFrom, dateTo: this.data.dateTo });
-      this._filters = filters; return this.loadContent();
-    } catch (error) { this.setData({ error: error.message }); }
-  },
+  applyFilters() { return this.loadContent(); },
   clearFilters() {
     this._filters = { brandId: this._filters.brandId, companyId: this._filters.companyId };
     this.syncChoices(); return this.loadContent();
@@ -142,27 +151,32 @@ Page({
     const company = this._catalog?.companies.find(row => row.id === this._filters.companyId && row.orgType === 'store');
     if (company) navigation.open('/pages/admin/payroll/index?headquarters=1&companyId=' + api.id(company.id));
   },
+  matchesQuery(query) {
+    if (!query || query !== this._queried || !this.data.canExport || this.data.loading || this.data.error || this.data.filtersDirty) return false;
+    try { return query.path === api.exportPath(this.dataset(), this.visibleFilters()) && query.total === this.data.total; }
+    catch (_) { return false; }
+  },
   async exportRows() {
-    const ticket = { ...S.ticket(this), fileEpoch: this._fileEpoch + 1 };
-    if (!this._hqContext || !S.alive(this, ticket) || this.data.fileBusy || this.data.loading || !api.DATASETS.includes(this.dataset())) return;
+    const query = this._queried, ticket = { ...S.ticket(this), fileEpoch: this._fileEpoch + 1 };
+    if (!this._hqContext || !S.alive(this, ticket) || this.data.fileBusy || !this.matchesQuery(query)) return;
     this._fileEpoch = ticket.fileEpoch;
-    const sequence = this._listSequence, kind = this.dataset(), filters = { ...this._filters };
-    this._export = null; Files.cleanup(this);
-    this.setData({ fileBusy: true, exportReady: false, exportError: '' });
+    const current = () => S.alive(this, ticket) && ticket.fileEpoch === this._fileEpoch;
+    this.setData({ fileBusy: true, exportError: '' });
     try {
-      const file = await Files.exportCsv(this, kind, filters, ticket);
-      if (!S.alive(this, ticket) || sequence !== this._listSequence || ticket.fileEpoch !== this._fileEpoch) return;
+      if (!await Files.confirmExport(query) || !current() || !this.matchesQuery(query)) return;
+      this._export = null; Files.cleanup(this); this.setData({ exportReady: false });
+      const file = await Files.exportCsv(this, query, ticket);
+      if (!current() || !this.matchesQuery(query)) return;
       this._export = file; this.setData({ exportReady: true });
     } catch (error) {
-      if (S.alive(this, ticket) && sequence === this._listSequence && ticket.fileEpoch === this._fileEpoch) {
-        if ([401, 403].includes(Number(error.code)) || error.postInvalid) S.fail(this, ticket, error);
-        else if (!error.silent) this.setData({ exportError: error.message || '导出失败，请重试' });
-      }
-    } finally { if (S.alive(this, ticket) && sequence === this._listSequence && ticket.fileEpoch === this._fileEpoch) this.setData({ fileBusy: false }); }
+      if (!current()) return;
+      if ([401, 403].includes(Number(error.code)) || error.postInvalid) S.fail(this, ticket, error);
+      else if (!error.silent) this.setData({ exportError: error.message || '导出失败，请重试', ...(error.requery ? { canExport: false } : {}) });
+    } finally { if (current()) this.setData({ fileBusy: false }); }
   },
   async shareExport() {
     const ticket = { ...S.ticket(this), fileEpoch: this._fileEpoch };
-    if (this.data.fileBusy || !this._export || !this._hqContext) return;
+    if (this.data.fileBusy || !this._export || !this._hqContext || !this.matchesQuery(this._queried)) return;
     this.setData({ fileBusy: true, exportError: '' });
     try { await Files.share(this, this._export, ticket); }
     catch (error) {

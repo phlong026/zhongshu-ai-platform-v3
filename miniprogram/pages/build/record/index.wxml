@@ -353,7 +353,7 @@
       </view>
       <view wx:if="{{materialHistory.length}}" class="eng-section">
       <view class="eng-heading"><text>取消历史</text></view>
-      <button wx:for="{{materialHistory}}" wx:key="id" class="eng-row" data-url="{{item.url+'&history=1'}}" bindtap="go"><view class="eng-grow"><text>材料计划 · {{item.due||'未填写需到场日期'}}</text></view><text class="eng-link">查看历史 ›</text></button>
+      <button wx:for="{{materialHistory}}" wx:key="id" class="eng-row" data-url="{{item.url+'&history=1'}}" bindtap="go"><view class="eng-grow"><text>材料计划 · {{item.due||'未填写需到场日期'}}</text><text wx:if="{{item.materialReviewCount}}" class="eng-muted">取消待核 {{item.materialReviewCount}} 笔</text></view><text class="eng-link">查看历史 ›</text></button>
       </view>
      </block>
    </block>
@@ -375,8 +375,11 @@
      <view wx:if="{{materialFinanceVisible&&plan.hasPayables}}" class="record-money-grid">
       <view><text>应付</text><text>{{plan.totalText}}</text></view>
       <view><text>已付</text><text>{{plan.paidText}}</text></view>
-      <view><text>待付</text><text>{{plan.remainingText}}</text></view>
+      <view><text>未付余额</text><text>{{plan.remainingText}}</text></view>
      </view>
+     <text wx:if="{{materialFinanceVisible&&plan.amountReviewPending}}" class="eng-muted">旧材料金额不一致，请核对原应付。</text>
+     <text wx:if="{{materialFinanceVisible&&plan.payableSplit.materialReviewCount}}" class="eng-muted">其中取消待核 {{plan.payableSplit.materialReviewCount}} 笔 · 未付 {{plan.payableSplit.materialReviewText}} · 已付 {{plan.payableSplit.reviewPaidText}}</text>
+     <text wx:if="{{materialFinanceVisible&&(plan.payableSplit.materialReviewCount||plan.payableSplit.termsReviewCount)}}" class="eng-muted">扣除材料待核后的余额 {{plan.payableSplit.remainingText}}，不含取消、重核价或退料待核。</text>
      <view wx:for="{{plan.lines}}" wx:key="id" class="material-detail-line">
       <text class="eng-name">{{item.name}} {{item.spec}}</text>
       <text class="eng-muted">{{item.receiptText}}{{item.dueText?' · '+item.dueText:''}}</text>
@@ -386,7 +389,7 @@
       <text wx:if="{{item.expectedArrivalDate}}" class="eng-muted">预计到货 {{item.expectedArrivalDate}}</text>
       <text wx:if="{{materialFinanceVisible&&item.payableId&&!item.termsReviewPending}}" class="eng-muted">{{item.supplier}}{{item.supplier&&item.paymentStatus?' · ':''}}{{item.paymentStatus}}</text>
       <text wx:if="{{item.reshipText}}" class="eng-muted">{{item.reshipText}}</text>
-      <text wx:if="{{item.cancelled}}" class="eng-muted">{{item.payableId?'用料已取消，原应付请财务核对':'用料已取消'}}</text>
+      <text wx:if="{{item.cancelled}}" class="eng-muted">{{item.materialReviewPending?'用料已取消 · 原应付取消待核':item.materialReviewPending===false?'用料已取消 · 以当前原应付为准':item.payableId?'用料已取消，原应付请财务核对':'用料已取消'}}</text>
       <view class="material-detail-links">
        <button wx:if="{{!plan.singleLine&&!item.cancelled&&item.supplyDetailUrl}}" class="eng-link" data-url="{{item.supplyDetailUrl}}" bindtap="go">供货详情 ›</button>
        <button wx:if="{{!item.cancelled&&item.flowUrl}}" class="eng-link" data-url="{{item.flowUrl}}" bindtap="go">{{item.qualityPending?'处理到货质检':'材料流转与补发'}} ›</button>
@@ -424,7 +427,12 @@
     </view>
    </block>
    <view wx:if="{{view==='funding'&&node}}" class="eng-section"><text class="eng-name">{{node.name}} · {{node.status}}</text><text class="eng-muted">计划 {{node.start}} 至 {{node.end}}</text><button wx:if="{{view==='funding'}}" class="eng-link" data-url="{{nodeRecordUrl}}" bindtap="go">查看施工节点</button></view>
-   <view wx:if="{{view==='funding'&&materialFinanceVisible&&nodeMoney}}" class="eng-section"><view class="eng-heading"><text>节点资金</text></view><view class="record-money-grid"><view><text>材料应付</text><text>{{nodeMoney.committedText}}</text></view><view><text>已付</text><text>{{nodeMoney.paidText}}</text></view><view><text>待付</text><text>{{nodeMoney.remainingText}}</text></view></view><text wx:if="{{!nodeMoney.known}}" class="eng-muted">含未定价材料，金额待补全</text><text wx:if="{{nodeMoney.funding}}" class="eng-muted">计划用款 {{nodeMoney.funding.due}} · {{nodeMoney.funding.note}}</text><block wx:if="{{view==='funding'}}"><button wx:for="{{nodePlans}}" wx:key="id" class="eng-row" data-url="{{item.url}}" bindtap="go"><view class="eng-grow"><text>材料计划 · {{item.due}}</text><text class="eng-muted">{{item.payment}} · 应付 {{item.totalText}}</text></view><text>查看</text></button><view wx:for="{{nodeMoney.expenses}}" wx:key="id" class="record-field"><text>{{item.name}} · {{item.amountText}}</text><text class="eng-muted">{{item.status==='approved'?'已批准':item.status==='pending'?'待确认':'原事项待补充'}}</text></view></block></view>
+   <view wx:if="{{view==='funding'&&materialFinanceVisible&&nodeMoney}}" class="eng-section"><view class="eng-heading"><text>节点资金</text></view><view class="record-money-grid"><view><text>材料应付</text><text>{{nodeMoney.committedText}}</text></view><view><text>已付</text><text>{{nodeMoney.paidText}}</text></view><view><text>扣除待核后余额</text><text>{{nodeMoney.remainingText}}</text></view></view>
+    <text wx:if="{{nodeMoney.materialReviewCount}}" class="eng-muted">其中取消待核 {{nodeMoney.materialReviewCount}} 笔 · 未付 {{nodeMoney.materialReviewText}} · 已付 {{nodeMoney.reviewPaidText}}</text>
+    <text wx:if="{{nodeMoney.termsReviewCount}}" class="eng-muted">其中重核价或退料待核 {{nodeMoney.termsReviewCount}} 笔</text>
+    <text wx:if="{{nodeMoney.unknownReviewCount}}" class="eng-muted">旧材料取消记录请财务核对，未计入小计。</text>
+    <text wx:if="{{nodeMoney.amountReviewPending}}" class="eng-muted">旧材料金额不一致，请核对原应付。</text>
+    <text wx:elif="{{!nodeMoney.known}}" class="eng-muted">含未定价材料，金额待补全</text><text wx:if="{{nodeMoney.funding}}" class="eng-muted">计划用款 {{nodeMoney.funding.due}} · {{nodeMoney.funding.note}}</text><block wx:if="{{view==='funding'}}"><button wx:for="{{nodePlans}}" wx:key="id" class="eng-row" data-url="{{item.url}}" bindtap="go"><view class="eng-grow"><text>材料计划 · {{item.due}}</text><text class="eng-muted">{{item.payment}} · 应付 {{item.totalText}}</text></view><text>查看</text></button><view wx:for="{{nodeMoney.expenses}}" wx:key="id" class="record-field"><text>{{item.name}} · {{item.amountText}}</text><text class="eng-muted">{{item.status==='approved'?'已批准':item.status==='pending'?'待确认':'原事项待补充'}}</text></view></block></view>
    <view wx:if="{{view==='funding'&&projectLedgerUrl}}" class="eng-section"><button class="eng-outline eng-submit" bindtap="openProjectLedger">项目账本</button></view>
    <template wx:if="{{view==='documents'}}" is="project-documents" data="{{materialsView:materialsView, externalHandoverUrl:externalHandoverUrl, externalHandoverVersion:externalHandoverVersion}}"/>
    <view wx:if="{{view==='expenses'}}" class="eng-section"><view class="eng-heading"><text>{{unlinkedExpensesOnly?'未挂应付费用':'项目费用清单'}}</text><button wx:if="{{!expenseSaveState&&expenseMode!=='register'}}" class="eng-link" data-mode="register" bindtap="expenseMode">{{p.archived?'返回费用清单':'返回登记'}}</button></view><view wx:if="{{expenseSummary}}" class="record-money-grid funds-detail"><view><text>已登记费用</text><text>{{expenseSummary.registered}}</text></view><view><text>未挂应付</text><text>{{expenseSummary.unlinked}}</text></view></view><view wx:for="{{expenseRows}}" wx:key="id" wx:if="{{expanded.expenses||index<3}}" class="record-field"><view class="eng-grow"><text>{{item.name}} · {{item.purposeText}} · {{item.amountText}}元</text><text class="eng-muted">{{item.occurredOn?item.occurredOn+' · ':''}}{{item.statusText}}</text></view><view wx:if="{{!expenseSaveState}}"><button wx:if="{{item.payableId&&expenseFinanceUrl}}" class="eng-link" data-id="{{item.id}}" bindtap="expensePayable">原应付与付款</button><button wx:if="{{item.canTerms}}" class="eng-link" data-mode="terms" data-id="{{item.id}}" bindtap="expenseMode">挂应付</button><button wx:if="{{item.canRevise}}" class="eng-link" data-mode="revise" data-id="{{item.id}}" bindtap="expenseMode">修订</button><button wx:if="{{item.canCancel}}" class="eng-link" data-mode="cancel" data-id="{{item.id}}" bindtap="expenseMode">取消</button></view></view><template is="record-more" data="{{total:expenseRows.length,open:expanded.expenses,section:'expenses',label:'记录'}}"/><text wx:if="{{!expenseRows.length}}" class="eng-muted">暂无项目费用</text><button wx:if="{{expenseFinanceUrl}}" class="eng-link" data-url="{{expenseFinanceUrl}}" bindtap="go">应付与付款 ›</button><text wx:if="{{expenseMode!=='register'&&expenseTarget}}" class="eng-name">当前操作：{{expenseTarget}}</text></view>
