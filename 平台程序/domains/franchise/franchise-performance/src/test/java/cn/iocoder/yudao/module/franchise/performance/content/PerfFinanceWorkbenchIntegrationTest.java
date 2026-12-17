@@ -14,6 +14,36 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 @Import({PerfOperatingService.class, FranchiseCommands.class, CommandLogImpl.class})
 class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
+ @Test void ownerDepartmentProjectionOnlyQueriesVisibleCardsAndNeverExpandsRoleScope() {
+  var store=fixture.store();
+  var post=fixture.post(store.orgId(),"boss",null);
+  var calls=new ArrayList<String>();
+  var companyArgs=new ArrayList<Object>();
+  var home=new HomeMetricsService(new JdbcTemplate() {
+   @Override public Map<String,Object> queryForMap(String sql,Object... args) {
+    calls.add(sql);companyArgs.add(args[0]);
+    return Map.of("cents",0L,"overdue_cents",0L,"total",0L);
+   }
+  });
+  var business=home.home(post,"owner","2026-11",true,"business");
+  assertThat(((Map<?,?>)business.get("metrics")).keySet().stream().map(Object::toString).toList())
+      .containsExactlyInAnyOrder("signed","customerNet","newCustomers","visits","budgets","handover");
+  assertThat(calls).hasSize(6);assertThat(companyArgs).containsOnly(store.orgId());calls.clear();companyArgs.clear();
+  var engineering=home.home(post,"owner","2026-11",true,"engineering");
+  assertThat(((Map<?,?>)engineering.get("metrics")).keySet().stream().map(Object::toString).toList())
+      .containsExactlyInAnyOrder("building","delivered","overdueNodes","rectifications","materials","attention");
+  assertThat(calls).hasSize(6);calls.clear();
+  var sales=fixture.post(store.orgId(),"sales",store.salesTeamA());
+  assertThatThrownBy(()->home.home(sales,"owner","2026-11",true,"business")).isInstanceOf(RuntimeException.class);
+  assertThatThrownBy(()->home.home(post,"owner","2026-11",true,"finance")).isInstanceOf(RuntimeException.class);
+  assertThatThrownBy(()->home.home(sales,"business","2026-11",true,"engineering")).isInstanceOf(RuntimeException.class);
+  assertThatThrownBy(()->home.home(post,"owner","2026-11",true,"")).isInstanceOf(ServiceException.class);
+  assertThat(calls).isEmpty();
+  var all=home.home(post,"owner","2026-11",true);
+  assertThat(all).doesNotContainKey("department");
+  assertThat(calls).hasSizeGreaterThan(6);
+ }
+
  @Resource JdbcTemplate jdbc;
  @Resource PerfOperatingService operating;
  @Resource FranchiseCommands commands;

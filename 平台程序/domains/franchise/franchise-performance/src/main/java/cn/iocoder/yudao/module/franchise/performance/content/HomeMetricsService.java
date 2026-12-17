@@ -518,11 +518,30 @@ public class HomeMetricsService {
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> home(PostSnapshot post,String role,String period,boolean verifiedReceivable) {
-        authorize(post,role,period);var metrics=new LinkedHashMap<String,Object>();
+        return home(post,role,period,verifiedReceivable,null);
+    }
+
+    /** 老板部门页只查当前部门显示的指标；仍按原月度范围及核对口径读取。 */
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> home(PostSnapshot post,String role,String period,boolean verifiedReceivable,String department) {
+        authorize(post,role,period);
+        Set<String> selected=null;
+        if (department!=null) {
+            if (!"owner".equals(role)) throw exception(PERFORMANCE_FORBIDDEN);
+            selected=switch(department) {
+                case "business" -> Set.of("signed","customerNet","newCustomers","visits","budgets","handover");
+                case "engineering" -> Set.of("building","delivered","overdueNodes","rectifications","materials","attention");
+                default -> throw exception(PERF_INPUT_INVALID,"未知部门");
+            };
+        }
+        var metrics=new LinkedHashMap<String,Object>();
         var scope=new ReadScope(post,args(post,period),verifiedReceivable,false);
-        for(var e:definitions(role,post).entrySet())metrics.put(e.getKey(),summary(scope,e.getKey(),e.getValue()));
+        for (var e:definitions(role,post).entrySet()) {
+            if (selected==null || selected.contains(e.getKey())) metrics.put(e.getKey(),summary(scope,e.getKey(),e.getValue()));
+        }
         var out=new LinkedHashMap<String,Object>(Map.of("period",period,"role",role,
                 "asOf",LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(),"metrics",metrics));
+        if (department!=null) out.put("department",department);
         if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
         return out;
     }
