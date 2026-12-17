@@ -1941,3 +1941,30 @@ test('P5: 静默探测已确认失效，加载更多抢占后重读失败仍清�
   assert.equal(page.data.cards.length,3);
   assert.equal(page.data.error,'');
 });
+
+test('P5: 静默重读失败后自动恢复时只清除当前列表自己的错误',async()=>{
+  const h=await setup();
+  let revision='a',broken=false;
+  projectProjection(({probe})=>broken&&!probe?{}:{
+    revision:revision.repeat(64),items:probe?[]:revision==='a'?rows:rows.slice(1),hasMore:false
+  });
+  await h.open('/pages/build/projects/index');
+  const page=current();
+  revision='b';broken=true;await page.refreshOnline(false,true);
+  assert.ok(page.data.error);
+  assert.deepEqual(page.data.cards,[]);
+  broken=false;await page.refreshOnline(false,true);
+  assert.equal(page.data.cards.length,2);
+  assert.equal(page.data.error,'','无需手动刷新才能消除列表读取错误');
+  await page.refreshOnline(false,true);
+  assert.equal(page.data.error,'','后续无变化探测不再遗留错误');
+
+  revision='c';broken=true;await page.refreshOnline(false,true);
+  assert.ok(page.data.error);
+  page.setData({error:'请核对合同建档信息'});
+  broken=false;await page.refreshOnline(false,true);
+  assert.equal(page.data.cards.length,2);
+  assert.equal(page.data.error,'请核对合同建档信息','不能吞掉后写入的非列表错误');
+  await page.refreshOnline(false,true);
+  assert.equal(page.data.error,'请核对合同建档信息');
+});

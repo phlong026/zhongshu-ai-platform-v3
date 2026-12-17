@@ -49,7 +49,7 @@ module.exports={
   const mode=o.mode==='tasks'||(o.mode==='filing'&&!destination)?o.mode:'';
   this.setData({filter:routeValue(o.filter)||(destination==='prepare'?'待开工':'全部'),destination,selectedLabel:labels[destination]||'',navigationIndex:destination==='materials'?9:8,mode});
  },
- showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__platRows=[];this.__projectStale=false;this.__projectRevision='';this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
+ showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__projectReadError=null;this.__platRows=[];this.__projectStale=false;this.__projectRevision='';this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
   if(this.data.creating&&this.data.filingMode==='loading'&&!this.__filingRequest)return this.searchFiling();
   },
  hideProjectList(){this.cancelProjectSearch();this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.__filingRequest=null;this.setData({projectRequestPending:false});},
@@ -72,7 +72,7 @@ module.exports={
   this.__projectsVisited=true;
   // Invalidate the previous read immediately, not at the end of the debounce window.
   this.__projectLoadGen=(this.__projectLoadGen||0)+1;
-  this.__projectFlight=null;
+  this.__projectFlight=null;this.__projectReadError=null;
   this.setData({...patch,expandedProjects:false,projectRequestPending:true,error:'',hasMoreProjects:false,
     ...(this.data.cards.length?{cards:[],visibleCards:[]}:{}),
     moreSelected:!this.data.filters.includes(patch.filter||this.data.filter)});
@@ -138,6 +138,7 @@ module.exports={
   navigate({url:'/pages/build/record/index?id='+encodeURIComponent(String(p.id))+'&view='+view});},
  openCreate(){
   if(!this.data.canCreate)return;
+  this.__projectReadError=null;
   this.setData({creating:true,error:'',createForm:createForm(),filingMode:'loading',filingKeyword:'',filingRows:[],filingSelected:null});
   return this.searchFiling();
  },
@@ -224,6 +225,7 @@ module.exports={
   const flight={scope:identity,quiet,touch:this.__scrollTouch};this.__projectFlight=flight;if(!quiet)this.setData({projectRequestPending:true});
   try{
    const keyword=this.data.keyword.trim(),status=statuses[this.data.filter],query=JSON.stringify([status||'',keyword]);
+   flight.query=query;
    // 失效属于已显示的列表，不属于某次请求。加载更多抢占静默刷新时，不能再试用旧前缀。
    const sameQuery=this.__projectQuery===query,append=next&&sameQuery&&!this.__projectStale;
    // Read only the saved filter's previous depth, including rows below
@@ -234,12 +236,16 @@ module.exports={
     append,rows:this.__platRows||[],probe:!append&&sameQuery&&!this.__projectStale&&this.data.allowed,revision:this.__projectRevision||'',more:this.data.hasMoreProjects
    },alive,()=>{this.__projectStale=true;});
    if(!alive()||!window)return;
-   if(quiet&&window.unchanged){this.__skipProjectTick=true;return;}
+   // 列表和合同建档共用错误条。只在相同任职、筛选重读成功后撤掉列表自己的提示。
+   const priorError=this.__projectReadError;
+   const recovered=priorError?.scope===identity&&priorError.query===query&&priorError.message===this.data.error;
+   this.__projectReadError=null;
+   if(quiet&&window.unchanged&&!recovered){this.__skipProjectTick=true;return;}
    const hasMoreProjects=window.more;
    this.__projectStale=false;this.__platRows=window.rows;this.__projectPage=window.page;this.__projectQuery=query;this.__projectRevision=window.revision;
    if(quiet){
     const moreChanged=hasMoreProjects!==this.data.hasMoreProjects;
-    const changed=this.applyProjectFilters({hasMoreProjects},flight.touch);
+    const changed=this.applyProjectFilters({hasMoreProjects,...(recovered?{error:''}:{})},flight.touch);
     this.__skipProjectTick=!changed&&!moreChanged;
     return;
    }
@@ -266,9 +272,11 @@ module.exports={
    if(this.__projectStale&&!unauthorized){
     // 已明确旧列表过期（例如项目被移交），失败不可继续展示旧岗位数据。
     this.__platRows=[];this.__projectStale=false;this.__projectRevision='';this.__projectQuery='';this.__projectPage=0;
+    this.__projectReadError={scope:identity,query:flight.query,message:msg};
     this.applyProjectFilters({hasMoreProjects:false,error:msg,loading:false},flight.touch);return;
    }
    if(quiet&&!unauthorized)return;
+   this.__projectReadError=null;
    if(!unauthorized&&(next||this.data.allowed)){this.setData({error:msg,loading:false});return;}
    if(unauthorized){this.clearWorkspaceAccess();this.setData({error:msg});return;}
    this.__platRows=[];
