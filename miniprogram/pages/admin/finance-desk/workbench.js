@@ -21,7 +21,7 @@ module.exports = function (page, api) {
     const alive = this.financeReadGuard?this.financeReadGuard('fin-workbench'):http.requestGuard('fin-workbench');
     this.setData({ workbenchError: this.__homePayableRouteError ? this.data.workbenchError : '', bookEmployeeFactsLoading:true });
     try {
-      const [books, reimbursements, staff, declarations, stages, receipts,commission] = await Promise.all([round?.books?.()||http.get(base + '/books'), http.get(base + '/reimbursements'), http.get(base + '/staff'),http.get('/franchise/sales/collection-declarations'),http.get('/franchise/sales/financial-stages'),round?.receipts?.()||api.receipts(),http.get('/franchise/performance/commission/rows').catch(()=>null)]);
+      const [books, reimbursements, staff, declarations, stages, receipts,commission] = await Promise.all([round?.books?.()||http.get(base + '/books'), http.get(base + '/reimbursements'), http.get(base + '/staff'),http.get('/franchise/sales/collection-declarations'),http.get('/franchise/sales/financial-stages'),round?.receipts?.()||api.receipts(),http.get('/franchise/performance/commission/rows',{includeContract:true}).catch(()=>null)]);
       if (!alive() || this.__disposed) return;
       const rows = reimbursements.map(r => ({ ...r, pay_date:financeDay(r.pay_date), id: r.payable_id, remaining: Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0),
         absoluteAmount:yuan(Math.abs(Number(r.eligible_cents)-Number(r.reimbursed_cents)+Number(r.recovered_cents||0))),amount: yuan(Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0)), paidText: yuan(r.reimbursed_cents) }));

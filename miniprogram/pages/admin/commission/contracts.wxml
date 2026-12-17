@@ -1,0 +1,76 @@
+<view wx:if="{{ready&&currentContract}}" class="owner-card">
+  <view class="owner-heading"><text>签约合同</text><text class="commission-state">{{currentContract.signedDate}}</text></view>
+  <picker disabled="{{targeted||busy||evidenceUploading}}" range="{{choices}}" range-key="label" value="{{contractIndex}}" bindchange="selectContract">
+    <view class="ops-field {{targeted?'':'zs-select-trigger'}}">{{currentContract.name}} · {{currentContract.contractId}}</view>
+  </picker>
+  <view class="commission-money-grid">
+    <view><text class="commission-label">合同签约额</text><text class="commission-money">{{currentContract.signed}}</text></view>
+    <view><text class="commission-label">累计净回款</text><text class="commission-money">{{currentContract.net}}</text></view>
+  </view>
+  <text wx:if="{{currentContract.problem}}" class="commission-reason warning">{{currentContract.problem}}</text>
+  <view wx:if="{{currentContract.projectId}}" class="commission-collection">
+    <text>{{currentContract.topped?'主体已封顶':'主体未封顶'}}</text>
+    <text>{{currentContract.delivered?'工程已交付':'工程未交付'}}</text>
+  </view>
+  <button class="owner-link" bindtap="toggleContractFacts">{{showFacts?'收起':'展开'}}付款计划与收款原单</button>
+  <block wx:if="{{showFacts}}">
+    <view wx:for="{{currentContract.stages}}" wx:key="stageId" class="commission-stage">
+      <view class="commission-stage-heading">第{{item.sequence}}期 · {{item.label}}{{item.topping?'（封顶）':''}}</view>
+      <view class="commission-collection"><text>约定 {{item.planned}}</text><text>净收 {{item.received}}</text></view>
+      <view wx:for="{{item.receipts}}" wx:for-item="receipt" wx:key="receiptId" class="commission-label">
+        {{receipt.date}} · 收款 {{receipt.received}}{{receipt.returned?' · 已退 '+receipt.returned:''}}
+        <text class="commission-label">原单 {{receipt.receiptId}} {{receipt.valid?'':'· 待核实'}}</text>
+      </view>
+    </view>
+  </block>
+</view>
+<view wx:if="{{ready&&!currentContract}}" class="owner-card">
+  <text class="owner-note">{{isBoss?'暂无正式签约合同':'暂无已确认的提成规则'}}</text>
+</view>
+<view wx:if="{{currentContract&&isBoss}}" class="owner-card">
+  <view class="owner-heading"><text>设置提成规则</text></view>
+  <view class="commission-money-grid">
+    <button class="{{family==='BUSINESS'?'owner-primary':'owner-outline'}}" data-family="BUSINESS" bindtap="selectFamily">业务提成</button>
+    <button class="{{family==='ENGINEERING'?'owner-primary':'owner-outline'}}" data-family="ENGINEERING" bindtap="selectFamily">工程提成</button>
+  </view>
+  <text class="owner-note">{{family==='BUSINESS'?'首笔到账后按实际净回款进度核算，不固定期数。':'主体封顶且对应款收齐后发 50%，交付且全部收齐后发余款。'}}</text>
+  <block wx:if="{{canConfigure}}">
+    <picker range="{{availableStaff}}" range-key="display" bindchange="selectMember" disabled="{{busy||!availableStaff.length}}">
+      <view class="ops-field zs-select-trigger">{{contractForm.person.display||(availableStaff.length?'请选择在岗归属人':'暂无对应岗位人员')}}</view>
+    </picker>
+    <text class="commission-label">提成比例（%）</text>
+    <input class="ops-field" type="digit" placeholder="例如 1.5 表示 1.5%" value="{{contractForm.percent}}" data-field="percent" bindinput="changeContractField" disabled="{{busy}}"/>
+    <view class="commission-stage-heading"><text>提成总额</text><text>{{contractForm.preview||'待设置比例'}}</text></view>
+    <textarea class="ops-field ops-note" maxlength="500" data-field="note" value="{{contractForm.note}}" bindinput="changeContractField" placeholder="填写确认依据" disabled="{{busy}}"/>
+    <button class="owner-outline" bindtap="contractVoucher" loading="{{evidenceUploading}}" disabled="{{busy||evidenceUploading}}">{{contractForm.file?'已选：'+contractForm.file.name:'上传确认凭据'}}</button>
+    <button class="ops-check" bindtap="confirmContractFields">{{contractForm.checked?'☑':'☐'}} 已核对合同、比例和人员，确认无重复发放</button>
+    <button class="owner-primary owner-save" data-action="rule" bindtap="submitContract" loading="{{busy}}" disabled="{{busy||evidenceUploading}}">确认提成规则</button>
+  </block>
+  <text wx:elif="{{!currentContract.problem}}" class="commission-reason">{{noProject?'工程建档后可设置':'该岗位已确认，详见下方原单'}}</text>
+</view>
+<view wx:for="{{currentContract.rules}}" wx:key="ruleId" class="owner-card">
+  <view class="commission-project-heading"><text>{{item.title}} · {{item.assignee}}</text><text class="commission-state">{{item.rate}}%</text></view>
+  <text class="commission-reason">{{item.status}}</text>
+  <view class="commission-money-grid">
+    <view><text class="commission-label">提成总额</text><text class="commission-money">{{item.total}}</text></view>
+    <view><text class="commission-label">累计符合发放条件</text><text class="commission-money">{{item.eligible}}</text></view>
+    <view><text class="commission-label">已核算</text><text class="commission-money">{{item.released}}</text></view>
+    <view><text class="commission-label">本次可核算</text><text class="commission-money">{{item.next}}</text></view>
+  </view>
+  <button class="owner-link" data-id="{{item.evidenceId}}" bindtap="openCommissionEvidence">查看提成依据</button>
+  <button wx:if="{{item.canRelease}}" class="owner-primary owner-save" data-action="release" data-rule="{{item.ruleId}}" bindtap="submitContract" disabled="{{busy||evidenceUploading}}">确认核算并生成应付</button>
+  <button wx:if="{{item.canReview}}" class="owner-outline" data-rule="{{item.ruleId}}" bindtap="toggleContractReview">{{contractForm.review===item.ruleId?'取消核对':'核对收付变动'}}</button>
+  <block wx:if="{{item.canReview&&contractForm.review===item.ruleId}}">
+    <textarea class="ops-field ops-note" maxlength="500" data-field="note" value="{{contractForm.note}}" bindinput="changeContractField" placeholder="填入收付变动及核对意见" disabled="{{busy}}"/>
+    <button class="owner-outline" bindtap="contractVoucher" loading="{{evidenceUploading}}" disabled="{{busy||evidenceUploading}}">{{contractForm.file?'已选：'+contractForm.file.name:'上传核对凭据'}}</button>
+    <button class="ops-check" bindtap="confirmContractFields">{{contractForm.checked?'☑':'☐'}} 已核对最新净收付及原应付</button>
+    <button class="owner-primary owner-save" data-action="review" data-rule="{{item.ruleId}}" bindtap="submitContract" disabled="{{busy||evidenceUploading}}">确认核对意见</button>
+  </block>
+  <view wx:for="{{item.bills}}" wx:for-item="bill" wx:key="payableId" class="commission-stage">
+    <view class="commission-stage-heading"><text>{{bill.label}}</text><text>{{bill.amount}}</text></view>
+    <view class="commission-collection"><text>应付 {{bill.payableId}}</text><text>净已付 {{bill.paid}}</text><text wx:if="{{bill.returned}}">已退 {{bill.returned}}</text></view>
+    <button wx:if="{{bill.canPay}}" class="owner-link" data-payable="{{bill.payableId}}" bindtap="payContract">登记线下付款</button>
+  </view>
+</view>
+<button wx:if="{{error}}" class="owner-link" bindtap="loadContracts">重新核对原单</button>
+<button wx:if="{{ready&&!targeted}}" class="owner-link" bindtap="useLegacyCommission">查看原分期提成</button>
