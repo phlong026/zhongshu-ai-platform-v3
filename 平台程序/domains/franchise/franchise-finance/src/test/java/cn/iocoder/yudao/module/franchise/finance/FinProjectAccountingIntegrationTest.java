@@ -818,6 +818,30 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry("jobFamily","BUSINESS").containsEntry("payrollRecordId",null));
     }
 
+    @Test void preFilingCommissionPaymentAndReturnFollowOnlyTheSingleOriginalContractProject() {
+        long org=finance.orgId(), payment=IdWorker.getId();
+        LocalDate date=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        String month=java.time.YearMonth.from(date).toString();
+        long bill=payments.registerPayable(finance,"prior-claim",new FinPaymentService.PayableCommand(
+                org,null,"performance",900,"业务员","perf-commission:contract:"+contract+":BUSINESS:81:1:75"));
+        jdbc.update("""
+            INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,operator_user_id,pay_date)
+            VALUES(?,?,?,900,?,?)
+            """,payment,org,bill,finance.userId(),date);
+        long refund=refunds.registerExpense(finance,"commission-return",new FinRefundService.ExpenseRefundCommand(
+                payment,150,"提成实退",date,"commission-refund",null,null));
+        assertThat(cash.entries(finance,month,"project:"+project,1,30).getList())
+                .extracting(line->line.get("id")).containsExactlyInAnyOrder(Long.toString(payment),Long.toString(refund));
+        assertThat(cash.entries(finance,month,"unassigned",1,30).getList()).isEmpty();
+        var boss=fixture.post(org,"boss",null);
+        directory(boss);actor(boss);
+        assertThat((List<Map<String,Object>>)cash.overview(boss,month).get("groups")).anySatisfy(row->assertThat(row)
+                .containsEntry("groupKey","project:"+project).containsEntry("netCashCents","-750"));
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?",project);
+        assertThat(cash.entries(boss,month,"project:"+project,1,30).getList()).isEmpty();
+        assertThat(cash.entries(boss,month,"unassigned",1,30).getList()).hasSize(2);
+    }
+
     @Test void preCommissionConfirmationRemainsCurrentUntilProjectCommissionIsAdded() {
         String legacyHash=insertLegacyConfirmation();
         var read=accounting.get(finance, project);

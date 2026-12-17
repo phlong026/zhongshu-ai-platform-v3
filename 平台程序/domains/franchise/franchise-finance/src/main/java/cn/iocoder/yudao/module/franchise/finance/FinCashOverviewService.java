@@ -90,7 +90,9 @@ public class FinCashOverviewService {
             SELECT min(p.id) project_id FROM fr_eng_project p
             WHERE p.company_id=m.company_id AND
               ((q.source_type='design' AND p.source_commission_id::text=split_part(q.source_ref,':',1))
-               OR (original.source_type='design' AND p.source_commission_id::text=split_part(original.source_ref,':',1)))
+               OR (original.source_type='design' AND p.source_commission_id::text=split_part(original.source_ref,':',1))
+               OR (q.source_type='performance' AND q.source_ref LIKE 'perf-commission:contract:%'
+                   AND p.sale_contract_id::text=split_part(q.source_ref,':',3)))
             HAVING count(*)=1
           ) design ON true
           WHERE m.company_id=(SELECT org FROM cfg) AND NOT m.deleted
