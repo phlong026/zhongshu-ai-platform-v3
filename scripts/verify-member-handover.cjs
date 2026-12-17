@@ -54,7 +54,7 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   const teamsMock = [{ deptId: 1, name: '门店团队' }];
   const staffMock = [
     { postId: 11, userId: 3, name: '李业务', mobile: '13800000003', roleCode: 'sales', teamName: '门店团队', active: true },
-    { postId: 12, userId: 4, name: '王工程', mobile: '13800000004', roleCode: 'engineer', teamName: '门店团队', active: true },
+    { postId: 12, userId: 4, name: '王业务', mobile: '13800000004', roleCode: 'sales', teamName: '门店团队', active: true },
     { postId: 13, userId: 5, name: '赵财务', mobile: '13800000005', roleCode: 'finance', teamName: '门店团队', active: true }
   ];
   const respond = options => {
@@ -212,8 +212,8 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
     if (url.endsWith('/platform/org/staff-handover-preview')) res = ok(previewItems);
     else if (url.endsWith('/platform/org/teams')) res = ok([{ deptId: 1, name: '门店团队' }]);
     else if (url.endsWith('/platform/org/staff')) res = ok([
-      { postId: 14, userId: 5, name: '赵财务', mobile: '13800000005', roleCode: 'finance', teamName: '门店团队', active: true },
-      { postId: 15, userId: 6, name: '钱工程', mobile: '13800000006', roleCode: 'engineer', teamName: '门店团队', active: true }
+      { postId: 14, userId: 5, name: '赵业务', mobile: '13800000005', roleCode: 'sales-lead', teamName: '门店团队', active: true },
+      { postId: 15, userId: 6, name: '钱业务', mobile: '13800000006', roleCode: 'sales', teamName: '门店团队', active: true }
     ]);
     else if (url.endsWith('/platform/org/handover-pending')) res = ok([{ id: 2, orgId: 9, fromUserId: 9, domain: 'franchise-crm', domainLabel: '客户', inFlight: 3, createTime: '2026-11-04' }]);
     requests.push(options);
@@ -257,8 +257,12 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   auth.savePosts([{ postId: 22, roleCode: 'boss', orgId: 9, orgType: 'store', lead: false }]);
   httpPage.saveSession({ postId: 22 });
   const pendingDispatch = [];
-  const delayed = (options, ms) => { pendingDispatch.push({ options, at: Date.now() + ms }); };
-  const flushAt = cutoff => {
+  // Simulate network time independently of host load; a long event-loop pause must not
+  // accidentally release both the stale first response and the winning second one.
+  let networkTime = 0;
+  const delayed = (options, ms) => { pendingDispatch.push({ options, at: networkTime + ms }); };
+  const advanceNetwork = ms => {
+    const cutoff = networkTime += ms;
     const due = pendingDispatch.filter(item => item.at <= cutoff);
     for (let i = pendingDispatch.length - 1; i >= 0; i--) if (pendingDispatch[i].at <= cutoff) pendingDispatch.splice(i, 1);
     for (const item of due) { item.options.success && item.options.success(respondSync(item.options)); item.options.complete && item.options.complete(); }
@@ -274,32 +278,24 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
       const isFirstSnapshot = options.__firstLoad === true; // 快照按请求期标记（响应乱序不串）
       const rows = isFirstSnapshot
         ? [{ postId: 11, userId: 3, name: '李业务', mobile: '13800000003', roleCode: 'sales', teamName: '门店团队', active: true },
-           { postId: 12, userId: 4, name: '王工程', mobile: '13800000004', roleCode: 'engineer', teamName: '门店团队', active: true },
+           { postId: 12, userId: 4, name: '王业务', mobile: '13800000004', roleCode: 'sales', teamName: '门店团队', active: true },
            { postId: 13, userId: 5, name: '赵财务', mobile: '13800000005', roleCode: 'finance', teamName: '门店团队', active: true }]
         : [{ postId: 11, userId: 3, name: '李业务', mobile: '13800000003', roleCode: 'sales', teamName: '门店团队', active: true },
-           { postId: 12, userId: 4, name: '王工程', mobile: '13800000004', roleCode: 'engineer', teamName: '门店团队', active: true }];
+           { postId: 12, userId: 4, name: '王业务', mobile: '13800000004', roleCode: 'sales', teamName: '门店团队', active: true }];
       return ok(rows);
     }
     if (url.endsWith('/platform/org/handover-pending')) return ok([]);
     if (url.endsWith('/platform/org/staff-handover')) return ok({ mode: 'NORMAL', orgId: 9, items: [{ domain: 'franchise-crm', label: '客户', inFlight: 1, transferred: 1, status: 'HANDED_OVER' }] });
     return ok(null);
   };
-  const flushDue = () => {
-    const now = Date.now();
-    const due = pendingDispatch.filter(item => item.at <= now);
-    for (let i = pendingDispatch.length - 1; i >= 0; i--) if (pendingDispatch[i].at <= now) pendingDispatch.splice(i, 1);
-    for (const item of due) { item.options.success && item.options.success(respondSync(item.options)); item.options.complete && item.options.complete(); }
-    return due.length;
-  };
   const flushAll = () => { while (pendingDispatch.length) { pendingDispatch.splice(0).forEach(item => { item.options.success && item.options.success(respondSync(item.options)); item.options.complete && item.options.complete(); }); } };
   // 时间窗分层：初始两轮加载 +60ms；handover +150ms；交接链刷新 +60ms（自其发起时刻）——三阶段互不重叠
-  const handoverAt = { v: 0 };
   let nonHandoverCount = 0;
   global.wx.request = options => {
     requests.push(options);
     if (options.url.endsWith('/staff-handover-preview')) { options.success(respondSync(options)); if (options.complete) options.complete(); return; }
     let ms;
-    if (options.url.endsWith('staff-handover')) { ms = 150; handoverAt.v = Date.now() + ms; }
+    if (options.url.endsWith('staff-handover')) { ms = 150; }
     else { nonHandoverCount++; options.__firstLoad = nonHandoverCount <= 3; ms = nonHandoverCount <= 3 ? 150 : 60; } // load#1（旧快照，请求期标记）后完成、load#2 先完成——序号守卫变异敏感
     delayed(options, ms);
   };
@@ -313,14 +309,14 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   assert.ok(p7.data.apiMembersBusy, 'AC7 加载在途（apiMembersBusy=true）');
   assert.ok(!requests.some(r => r.url.endsWith('/platform/org/staff-handover')), 'AC7 刷新在途（apiMembersBusy）不发交接请求');
   assert.ok(!p7.data.error, 'AC7 在途拦截静默（不误报错误）：' + p7.data.error + ' apiMembersBusy=' + p7.data.apiMembersBusy);
-  flushAt(Date.now());
+  advanceNetwork(80);
   await new Promise(r => setTimeout(r, 10));
   assert.equal(p7.data.apiLeavers.length, 2, 'AC7 初始加载完成（新快照胜出）');
   // R7 P2：单独释放旧快照（load#1 +150 到期）——旧快照后到不得覆盖新状态（删守卫则此处覆盖为 3 → 红）
   await new Promise(r => setTimeout(r, 120));
   const staleQueued = pendingDispatch.filter(item => item.options.url.endsWith('/platform/org/staff'));
-  assert.ok(staleQueued.length >= 1, 'AC7 旧快照仍在队列待释放');
-  flushAt(Date.now());
+  assert.ok(staleQueued.length === 1 && staleQueued[0].options.__firstLoad, 'AC7 旧快照仍在队列待释放');
+  advanceNetwork(120);
   await new Promise(r => setTimeout(r, 10));
   assert.equal(p7.data.apiLeavers.length, 2, 'AC7 旧快照单独释放后被序号守卫丢弃（R6 P2 变异敏感：删守卫则变 3）');
   // R5 P2-1：紧急撤权弹窗确认回调复查双锁——空闲期开弹窗、确认时刷新已在途 → 拦截
@@ -337,7 +333,7 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   assert.ok(!requests.some(r => r.url.endsWith('/platform/org/staff-emergency-revoke')), 'AC7 弹窗确认回调双锁拦截（刷新在途不发生撤权请求）');
   wx.showModal = prevModal;
   await new Promise(r => setTimeout(r, 80)); // 等 emergency 交错的刷新响应到期
-  flushAt(Date.now()); // 放行刷新响应，恢复空闲态再进提交流程
+  advanceNetwork(80); // 放行刷新响应，恢复空闲态再进提交流程
   await new Promise(r => setTimeout(r, 10));
   assert.equal(p7.data.apiMembersBusy, false, 'AC7 交错刷新完成后恢复空闲');
   p7.setData({ handoverSource: null });
@@ -350,7 +346,7 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   assert.equal(p7.data.handoverBusy, true, 'AC7 handover 响应未回期间旧刷新不能释放 busy（R1 P1-2 回归）');
   // 阶段 1：等 handover 响应（+150ms）到期并只放行它——交接链刷新（+60ms 自发起≈+240ms 后才到期）仍压在队列
   await new Promise(r => setTimeout(r, 160));
-  flushAt(Date.now());
+  advanceNetwork(160);
   await new Promise(r => setTimeout(r, 20)); // 交接回调微任务创建刷新请求入队
   assert.equal(p7.data.handoverBusy, true, 'AC7 刷新未完成 busy 仍持有（交接链 return loadApiMembers 真实等待）');
   assert.ok(p7.data.apiMembersBusy, 'AC7 刷新请求已由交接链发起（在途）');
@@ -375,7 +371,7 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   httpPage.saveSession({ postId: 41 });
   p7.loadApiMembers();
   await new Promise(r => setTimeout(r, 80)); // AC7 延迟 spy 仍在——等响应到期
-  flushAt(Date.now());
+  advanceNetwork(80);
   await new Promise(r => setTimeout(r, 10));
   assert.equal(p7.data.handoverSource, null, 'AC8 切岗后刷新清空旧来源（不按 userId 保留到新组织）');
   assert.deepEqual(p7.data.handoverReceivers, {}, 'AC8 切岗后清空各类旧接收人');
@@ -397,7 +393,7 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   p7.loadApiMembers();
   await new Promise(r => setTimeout(r, 80));
   const queuedBefore = pendingDispatch.length;
-  flushAt(Date.now());
+  advanceNetwork(80);
   await new Promise(r => setTimeout(r, 10));
   assert.equal(p7.data.handoverResult, null, 'AC8 切组织清旧结果清单（R8 P2-1）');
   assert.equal(p7.data.reassignHint, '', 'AC8 切组织清补交接提示（R8 P2-1）');
