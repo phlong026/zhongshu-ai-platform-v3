@@ -155,6 +155,7 @@ bossProfile.onShow();
 assert.equal(bossProfile.data.company, '南宁门店');
 assert.ok(bossProfile.data.managementEntries.some(row => row.text === '成员与权限'));
 assert.deepEqual(bossProfile.data.managementEntries.map(({text,url})=>({text,url})), [
+  { text: '提成规则', url: '/pages/admin/commission/index?from=owner-profile' },
   { text: '加盟商资料', url: '/pages/account/store-profile/index' },
   { text: '成员与权限', url: '/pages/account/index?view=api-members' }
 ]);
