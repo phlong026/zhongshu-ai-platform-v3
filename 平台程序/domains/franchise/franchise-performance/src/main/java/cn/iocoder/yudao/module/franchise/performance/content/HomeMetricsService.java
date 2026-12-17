@@ -553,7 +553,7 @@ public class HomeMetricsService {
             default -> original.label();
         };
         String note="publications".equals(key)?"按成功登记发布链接的日期统计，不代表外部平台首发日期。"
-                :original.note().replace("本月","所选期间");
+                :original.note().replace("本月","所选期间").replace("归月","归入所选期间");
         return new Metric(label,original.unit(),original.monthly(),note,original.sql());
     }
 

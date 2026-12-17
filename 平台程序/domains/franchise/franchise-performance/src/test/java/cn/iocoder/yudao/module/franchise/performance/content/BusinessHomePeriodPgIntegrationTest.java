@@ -144,6 +144,9 @@ class BusinessHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(sign).containsEntry("total",2L).containsEntry("centsExact","130000000");
         assertThat(rows(sign)).extracting(row->row.get("id")).containsExactly("202","201");
         assertThat(net).containsEntry("total",2L).containsEntry("centsExact","195000");
+        assertThat((String)net.get("note")).contains("归入所选期间").doesNotContain("归月");
+        assertThat(map(metrics.get("customerNet"))).containsEntry("note",net.get("note"));
+        assertThat((String)home.detail(sales,"business","2026-03","customerNet",1).get("note")).contains("归月");
         assertThat(rows(net)).extracting(row->row.get("id")).containsExactly("601","501");
         for (String key : List.of("signed","customerNet","newCustomers","visits","publications","followups","handover")) {
             var metric=home.businessDetail(sales,week,key,1);
@@ -189,7 +192,8 @@ class BusinessHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest {
         String url="/franchise/home/business-period/metrics";
         mvc.perform(get(url+"/customerNet").param("range","week").param("asOf",anchor.toString()))
            .andExpect(status().isOk()).andExpect(jsonPath("$.data.startDate").value("2026-02-23"))
-           .andExpect(jsonPath("$.data.centsExact").value("195000"));
+           .andExpect(jsonPath("$.data.centsExact").value("195000"))
+           .andExpect(jsonPath("$.data.note").value(net.get("note")));
         mvc.perform(get(url+"/customerNet/record").param("range","week").param("asOf",anchor.toString())
                         .param("type","receipt").param("id","501"))
            .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value("501"));
