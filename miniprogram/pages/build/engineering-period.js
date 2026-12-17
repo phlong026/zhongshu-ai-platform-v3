@@ -87,13 +87,13 @@ function tileFor(key,raw,exact=false){
 }
 const icons={overdueNodes:'/assets/studio-clock.png',nodeCompletion:'/pages/engineering/assets/tasks.png',materialBudget:'/assets/money.png',unreceived:'/assets/contract.png'};
 const withIcon=item=>({...item,icon:icons[item.key]});
-const unknownTiles=()=>[tile('overdueNodes'),tile('nodeCompletion'),tile('materialBudget','—','','待建预算'),tile('unreceived')].map(withIcon);
+const unknownTiles=()=>[tile('overdueNodes'),tile('nodeCompletion'),tile('materialBudget'),tile('unreceived')].map(withIcon);
 function periodResult(raw,ctx,range){
  const window=confirmWindow(raw,ctx,range);
  if(raw.metrics?.materialBudget!=='NO_COMPARABLE_BUDGET')throw Error('材料预算口径未核实');
  const {nodes,unreceived}=raw.metrics;
  return {window,tiles:[tileFor('overdueNodes',nodes),tileFor('nodeCompletion',nodes),
-  tile('materialBudget','—','','待建预算'),tileFor('unreceived',unreceived)].map(withIcon)};
+  tile('materialBudget','—','','暂无可比预算'),tileFor('unreceived',unreceived)].map(withIcon)};
 }
 function validRow(raw,key,window){
  if(!id(raw?.id)||!id(raw.projectId)||typeof raw.title!=='string'||typeof raw.label!=='string'||!calendar(raw.dueOn)

@@ -71,7 +71,7 @@ test('工程首页使用单卡实际布局，日周月年、三项现时及两�
  assert.equal(c.data.dateLabel,'3月1日');
  assert.deepEqual(Array.from(c.data.current,t=>[t.label,t.value]),[['在建项目','2'],['待开工','0'],['待接收','1']]);
  assert.deepEqual(Array.from(c.data.metrics,t=>[t.label,t.value,t.caption]),[
-  ['逾期节点','1',''],['节点完成率','50','1 / 2 个已完成'],['材料预算差额','—','待建预算'],['未收款','68','本期到期未收']]);
+  ['逾期节点','1',''],['节点完成率','50','1 / 2 个已完成'],['材料预算差额','—','暂无可比预算'],['未收款','68','本期到期未收']]);
  const nodes=flat(render(path.resolve(base+'overview/index.wxml'),c.data));
  const has=name=>nodes.filter(n=>n.attrs?.class?.split(' ').includes(name));
  assert.equal(has('eng-overview').length,1);
@@ -92,6 +92,28 @@ test('工程首页使用单卡实际布局，日周月年、三项现时及两�
  c.openPeriod(evt('key','materialBudget'));assert.equal(f.urls.length,1);
  c.openPeriod(evt('key','unreceived'));
  assert.match(f.urls.at(-1),/overview-detail\/index\?key=unreceived&range=month&asOf=2026-03-01&storeId=100&postId=71$/);
+});
+
+test('材料预算差额：日周月年无同期口径不推断项目未建，加载或失败也不显示假值',async()=>{
+ const f=setup(),[config,c]=f.make('overview/index.js','Component');
+ config.lifetimes.attached.call(c);
+ f.take(endpoint+'/current').resolve(current());
+ const budget=()=>flat(render(path.resolve(base+'overview/index.wxml'),c.data)).find(n=>n.attrs?.['data-key']==='materialBudget');
+ for(const range of ['month','day','week','year']){
+  if(range!=='month')c.select(evt('range',range));
+  assert.equal(card(c,'materialBudget').caption,'');
+  f.take(endpoint).resolve(board(range));await tick();
+  const item=budget();
+  assert.match(words(item),/暂无可比预算/);
+  assert.doesNotMatch(words(item),/待建|未建|0%/);
+  assert.equal(item.attrs.disabled,true);
+  c.openPeriod(evt('key','materialBudget'));
+ }
+ c.select(evt('range','month'));
+ f.take(endpoint).reject({statusCode:503});await tick();
+ assert.equal(card(c,'materialBudget').caption,'');
+ assert.equal(card(c,'materialBudget').value,'—');
+ assert.deepEqual(f.urls,[]);
 });
 
 test('切期间不重读待办或现时三项；乱序旧范围/旧店不会覆盖，失权清空',async()=>{
