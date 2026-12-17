@@ -3488,6 +3488,35 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         }
     }
 
+    @Test
+    void b05PricingRejectsChangedQuantityAndAbaAndReplaysExactOriginal() {
+        var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngMaterialController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "materials", materialsService);
+        var terms = new java.util.HashMap<String,Object>(Map.of("supplier","水泥厂","unitPrice","2.00","basis","采购单"));
+        var original = summaryLine(ledgerFinance);
+        terms.put("expectedQuantity", original.get("quantity"));
+        terms.put("termsVersion", original.get("termsVersion"));
+        var key = idem();
+        java.util.function.Supplier<?> price = () -> as(ledgerFinance, () -> controller.terms(supplyId, terms, key));
+        for (int amount : new int[]{12,10}) {
+            as(engineer, () -> materialsService.adjust(engineer, materialId,
+                    new EngMaterialService.AdjustCommand(BigDecimal.valueOf(amount), "现场复核"), idem()));
+            assertThatThrownBy(price::get).isInstanceOf(ServiceException.class).hasMessageContaining("复核");
+            assertThat(supply().getPayableId()).isNull();
+        }
+        var current = summaryLine(ledgerFinance);
+        assertThat(current.get("termsVersion")).isNotNull().isNotEqualTo(original.get("termsVersion"));
+        terms.put("termsVersion", current.get("termsVersion"));
+        price.get();
+        long payable = supply().getPayableId();
+        price.get();
+        assertThat(supply().getPayableId()).isEqualTo(payable);
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payable)).isEqualTo(2000L);
+        assertThatThrownBy(() -> as(ledgerFinance, () -> controller.terms(supplyId, terms, idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("复核");
+    }
+
     private long insertMaterial() {
         long materialId = IDS.incrementAndGet();
         long planId = IDS.incrementAndGet();

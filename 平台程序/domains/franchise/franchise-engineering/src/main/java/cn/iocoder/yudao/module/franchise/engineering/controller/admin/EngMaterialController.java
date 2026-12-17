@@ -72,7 +72,8 @@ public class EngMaterialController {
             throw new cn.iocoder.yudao.framework.common.exception.ServiceException(403,"请由本公司财务或老板核对采购金额");
         return success(materials.terms(actor, supplyId, new EngMaterialService.TermsCommand(
                 str(body.get("supplier")), decimal(body.get("unitPrice")), decimal(body.get("freight")),
-                str(body.get("contact")), localDate(body.get("promiseDate")), str(body.get("basis"))),
+                str(body.get("contact")), localDate(body.get("promiseDate")), str(body.get("basis")),
+                decimal(body.get("expectedQuantity")), java.util.Objects.toString(body.get("termsVersion"),"")),
                 requireIdem(idem)));
     }
 

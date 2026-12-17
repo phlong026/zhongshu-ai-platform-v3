@@ -104,7 +104,12 @@ public class EngMaterialService {
     }
 
     public record TermsCommand(String supplier, BigDecimal unitPrice, BigDecimal freight,
-                               String contact, LocalDate promiseDate, String basis) {
+                               String contact, LocalDate promiseDate, String basis,
+                               BigDecimal expectedQuantity, String termsVersion) {
+        public TermsCommand(String supplier, BigDecimal unitPrice, BigDecimal freight, String contact,
+                            LocalDate promiseDate, String basis) {
+            this(supplier, unitPrice, freight, contact, promiseDate, basis, null, null);
+        }
     }
 
     public record ArrivalCommand(Long parentReceiptId, BigDecimal expected, BigDecimal actual,
@@ -414,6 +419,22 @@ public class EngMaterialService {
         if (material == null || FrEngMaterialDO.STATUS_CANCELLED.equals(material.getStatus())) {
             throw exception(ENGINEERING_INPUT_INVALID, "材料已取消，无需记录采购金额");
         }
+        if (!java.util.Objects.equals(material.getCompanyId(), post.orgId())
+                || !java.util.Objects.equals(material.getProjectId(), supply.getProjectId())
+                || material.getQuantity().compareTo(supply.getQuantity()) != 0) {
+            throw exception(ENGINEERING_INPUT_INVALID, "请复核采购数量及原供应事项");
+        }
+        // 先重放再核版本。旧页面只允许未经过调量、尚未核价的首次采购；历史同键回执不受影响。
+        if (cmd.termsVersion() != null || cmd.expectedQuantity() != null) {
+            long edits = adjustmentCounts(post.orgId(), project.getId()).getOrDefault(material.getId(), 0L);
+            boolean pristineLegacy = "".equals(cmd.termsVersion()) && cmd.expectedQuantity() == null
+                    && edits == 0 && supply.getTermsAt() == null && supply.getPayableId() == null;
+            if (!pristineLegacy && (cmd.expectedQuantity() == null
+                    || material.getQuantity().compareTo(cmd.expectedQuantity()) != 0
+                    || !termsVersion(material, supply, edits).equals(cmd.termsVersion()))) {
+                throw exception(ENGINEERING_INPUT_INVALID, "供应事项已变化，请复核采购数量和条款后再保存");
+            }
+        }
         // 已付款锁定：金额/凭据沿用原值（蓝本 :64）
         if (supply.getPayableId() != null && ledger.hasActivePayment(post, supply.getPayableId())) {
             boolean same = supply.getUnitPriceCents() != null && supply.getUnitPriceCents() == unitPrice
@@ -465,9 +486,34 @@ public class EngMaterialService {
         }
     }
 
+    // 一次批量查询，数量改回原值时历史调整仍使旧版本失效，不以整个项目版本误伤同批其他材料。
+    private Map<Long, Long> adjustmentCounts(long orgId, long projectId) {
+        return jdbcTemplate.query("""
+                SELECT material_id, count(*) FROM fr_eng_material_adjustment
+                WHERE company_id=? AND project_id=? GROUP BY material_id
+                """, rs -> {
+            Map<Long, Long> result = new LinkedHashMap<>();
+            while (rs.next()) result.put(rs.getLong(1),rs.getLong(2));
+            return result;
+        },orgId,projectId);
+    }
+
+    private static String termsVersion(FrEngMaterialDO material, FrEngSupplyDO supply, long edits) {
+        return cn.hutool.crypto.digest.DigestUtil.sha256Hex(JsonUtils.toJsonString(java.util.Arrays.asList(
+                material.getCompanyId(), material.getProjectId(), material.getId(), supply.getId(),
+                material.getQuantity().stripTrailingZeros().toPlainString(), edits, supply.getStatus(),
+                supply.getTermsAt() == null ? null : supply.getTermsAt().toInstant().toString(),
+                supply.getSupplier(), supply.getUnitPriceCents(), supply.getFreightCents(),
+                supply.getPromiseDate(), supply.getPayableId(), supply.getBasis())));
+    }
+
     private static Map<String, Object> termsPayload(long supplyId, TermsCommand cmd) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("supplyId", supplyId);
+        if (cmd.expectedQuantity()!=null || StrUtil.isNotBlank(cmd.termsVersion())) {
+            m.put("expectedQuantity", cmd.expectedQuantity()==null ? null : cmd.expectedQuantity().stripTrailingZeros().toPlainString());
+            m.put("termsVersion",cmd.termsVersion());
+        }
         m.put("supplier", StrUtil.trim(cmd.supplier()));
         m.put("unitPrice", cmd.unitPrice() == null ? null : cmd.unitPrice().stripTrailingZeros().toPlainString());
         m.put("freight", cmd.freight() == null ? "0" : cmd.freight().stripTrailingZeros().toPlainString());
@@ -1145,6 +1191,7 @@ public class EngMaterialService {
                         cancelledReviews.put(rs.getLong("id"),rs.getBoolean("pending"));
                     });
         }
+        Map<Long, Long> edits = finance && !rows.isEmpty() ? adjustmentCounts(post.orgId(), projectId) : Map.of();
         Map<Long, JsonNode> planDetails = full && !rows.isEmpty()
                 ? planDetails(post, projectId, materialPlanId) : Map.of();
 
@@ -1189,6 +1236,9 @@ public class EngMaterialService {
             line.put("spec", m.getSpec());
             line.put("unit", m.getUnit());
             line.put("quantity", m.getQuantity());
+            if (finance && s!=null && !cancelled) {
+                line.put("termsVersion", termsVersion(m, s, edits.getOrDefault(m.getId(),0L)));
+            }
             line.put("requiredDate", m.getRequiredDate());
             line.put("cancelled", cancelled);
             if (cancelled && s!=null && cancelledReviews.containsKey(s.getPayableId()))
