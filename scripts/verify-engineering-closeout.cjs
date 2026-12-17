@@ -69,10 +69,11 @@ async function fixture(role = "engineer") {
       state.detailReads++;
       return send(detail);
     }
+    if (route.endsWith('/collections') && state.collectionsTimeout) return setImmediate(() => req.fail({errMsg:'request:fail timeout'}));
     if (route.endsWith('/collections') && state.denyCollections) {
       return setImmediate(() => req.success({statusCode:200,data:{code:403,msg:'无权访问该资源'}}));
     }
-    if (route.endsWith('/collections')) return send({stages:state.stages, records:[], declarations:[]});
+    if (route.endsWith('/collections')) return send({stages:state.stages, records:[], declarations:[],...state.roofCollections});
     if (route.endsWith('/materials/summary')) return send({plans:state.plans});
     if (route.endsWith('/settle-summary')) {
       state.settlementReads = (state.settlementReads || 0) + 1;
@@ -556,4 +557,36 @@ test('B02 原合同缺失时保留原单核对入口，不误指为已欠款或�
  const view=require('../miniprogram/pages/build/record/closeout');
  const rows=view.serverBlockers({code:1115000007,data:{blockers:[{kind:'payment-review'}]}},'101');
  assert.equal(rows.length,1);assert.match(rows[0].text,/原单/);assert.match(rows[0].url,/view=payments/);
+});
+
+test('B02 线上封顶撤回只在服务端同人同岗同工程同节点已核后恢复入口，提交仍以当次响应为准',async()=>{
+ const f=await fixture();
+ Object.assign(f.detail.nodes[0],{milestone:'TOPPING',nodeIndex:9,name:'主体封顶'});
+ const check={projectId:id,nodeId:'801',userId:'7',postId:'91',cleared:true,reason:''};
+ f.roofCollections={receivableView:'verified-v1',records:[{stage:'CAP_DONE',id:'901'}]};
+ const open=()=>f.open('node&nodeId=801');
+ assert.equal((await open()).data.canReopen,false);
+ for(const invalid of [{cleared:false},{cleared:'true'},{reason:'未复核'},{projectId:'102'},{nodeId:'802'},{userId:'8'},{postId:'92'}]){
+   f.roofCollections.toppingReopen={...check,...invalid};
+   assert.equal((await open()).data.canReopen,false);
+ }
+ f.roofCollections.toppingReopen=check;
+ f.roofCollections.receivableView='unknown';
+ assert.equal((await open()).data.canReopen,false);
+ f.roofCollections.receivableView='verified-v1';
+ const page=await open();
+ assert.equal(page.data.canReopen,true);
+ f.rejectWrite={code:1115000003,msg:'封顶款未核清，请财务核对原单后再撤回'};
+ await page.performOnline('node-reopen',{nodeId:'801',nodeReason:'记录需调整'},page.data.node);
+ assert.match(page.data.error,/核对原单/);
+ assert.equal(page.data.node.status,'已完成');
+ const before=page.data.node;
+ f.collectionsTimeout=true;
+ await page.refreshOnline(false);
+ await page.performOnline('node-reopen',{nodeId:'801',nodeReason:'记录需调整'},before);
+ assert.equal(page.data.p,null);
+ assert.deepEqual(f.writes.map(x=>x.action),['reopen']);
+ const P=require('../miniprogram/utils/platform-engineering');
+ assert.doesNotMatch(P.errorText(f.rejectWrite,'node-correct'),/核对原单/);
+ assert.doesNotMatch(P.errorText({...f.rejectWrite,msg:'其他内部消息'},'node-reopen'),/其他内部消息/);
 });
