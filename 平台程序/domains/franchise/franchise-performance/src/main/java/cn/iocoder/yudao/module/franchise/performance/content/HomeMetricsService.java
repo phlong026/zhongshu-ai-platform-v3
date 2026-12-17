@@ -24,6 +24,9 @@ public class HomeMetricsService {
     private final JdbcTemplate jdbc;
     public HomeMetricsService(JdbcTemplate jdbc) { this.jdbc=jdbc; }
     record Metric(String label,String unit,boolean monthly,String note,String sql) {}
+    private record ReadScope(PostSnapshot post,Object[] dates,boolean verifiedReceivable,boolean businessPeriod) {}
+    private static final List<String> BUSINESS_PERIOD_METRICS=List.of("signed","customerNet","newCustomers","visits","publications");
+    private static final List<String> BUSINESS_CURRENT_METRICS=List.of("followups","handover");
     private static final String CUSTOMER="SELECT c.id::text id,c.name title,COALESCE(c.summary,'') subtitle,(c.create_time AT TIME ZONE 'Asia/Shanghai')::date date,0::bigint amount,'customer' source_type,c.id::text source_id,c.id::text customer_id,NULL::text project_id FROM customers c WHERE ";
     private static final String PROJECT="SELECT p.id::text id,p.name title,COALESCE(p.customer_name,'') subtitle,(p.create_time AT TIME ZONE 'Asia/Shanghai')::date date,0::bigint amount,'project' source_type,p.id::text source_id,p.customer_id::text customer_id,p.id::text project_id FROM projects p WHERE ";
     private static final String BASELINE_END="COALESCE(n.baseline_end_date,n.end_date)";
@@ -105,13 +108,18 @@ public class HomeMetricsService {
     private static final String MATERIAL_REVIEW_ID = cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql.MATERIAL_REVIEW_ID;
     private static final String NORMAL_PAYABLE = "SELECT o.*"+REVIEW_OBLIGATIONS+"o.amount>0 AND "+MATERIAL_REVIEW_ID+" IS NULL AND ";
     private Map<String,Metric> definitions(String role,PostSnapshot post) {
+        return definitions(role,post,false);
+    }
+    private Map<String,Metric> definitions(String role,PostSnapshot post,boolean businessPeriod) {
         var m=new LinkedHashMap<String,Metric>();
         if(role.equals("business")||role.equals("owner")) {
             add(m,"signed","本月合同签约","元",true,"已签署且未作废的施工合同，按签署日期统计。",CONTRACT);
             add(m,"customerNet","本月净回款","元",true,"有效合同期次或工程原单关联的财务实收减客户退款，按各笔有效发生日归月。",cash("RECEIPT",true)+" UNION ALL "+cash("REFUND",true));
             add(m,"newCustomers","本月新增","人",true,"本月登记的客户，每位客户只计一次。",CUSTOMER+month("c.create_time"));
             add(m,"visits","实际接待","人",true,"按实际发生日期统计本月到店客户并去重；仅计已确认到店的店面讲解和旧实际接待；暂存、邀约、电话和普通跟进不计入。",VISITS);
-            String author=post.roleCode().equals("sales")?" AND author_user_id="+post.userId():post.roleCode().equals("sales-lead")&&post.teamId()!=null?" AND author_user_id IN (SELECT owner_user_id FROM customers)":"";
+            // A sale's own completed publication does not require an assigned CRM customer.
+            boolean ownAuthor=post.roleCode().equals("sales")||businessPeriod&&!post.lead();
+            String author=ownAuthor?" AND author_user_id="+post.userId():post.roleCode().equals("sales-lead")&&post.teamId()!=null?" AND author_user_id IN (SELECT owner_user_id FROM customers)":"";
             add(m,"publications","发布内容","条",true,"已登记发布成功的内容，按实际发布时间统计。","SELECT id::text,title,platform subtitle,(published_at AT TIME ZONE 'Asia/Shanghai')::date date,0::bigint amount,'publication' source_type,work_id::text source_id,NULL::text customer_id,NULL::text project_id FROM fr_content_publication WHERE company_id=(SELECT org FROM cfg) AND status='published' AND "+month("published_at")+author);
             add(m,"opportunities","跟进商机","项",false,"有跟进记录、未流失且未暂缓、尚未签署施工合同的客户。",CUSTOMER+"c.last_follow_at IS NOT NULL AND NOT"+INACTIVE_CUSTOMER+" AND NOT EXISTS(SELECT 1 FROM fr_sale_contract s WHERE s.company_id=c.company_id AND s.customer_id=c.id AND s.status='SIGNED' AND NOT s.deleted)");
             add(m,"budgets","待确认预算","项",false,"每位客户最新的预算版本，尚未登记客户确认且未签施工合同。","SELECT b.id::text id,c.name title,b.title||' · V'||b.version subtitle,(b.create_time AT TIME ZONE 'Asia/Shanghai')::date date,COALESCE(b.total_cents,0) amount,'budget' source_type,b.id::text source_id,c.id::text customer_id,NULL::text project_id FROM customers c JOIN LATERAL (SELECT * FROM fr_customer_scheme b WHERE b.customer_id=c.id AND b.company_id=c.company_id AND b.kind='BUDGET' ORDER BY version DESC LIMIT 1) b ON true WHERE b.confirmed_at IS NULL AND NOT EXISTS(SELECT 1 FROM fr_sale_contract s WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.status='SIGNED' AND NOT s.deleted)");
@@ -217,10 +225,11 @@ public class HomeMetricsService {
         if(!permitted.contains(p.roleCode())) throw exception(PERFORMANCE_FORBIDDEN);
     }
     private Object[] args(PostSnapshot p,String period) {var begin=YearMonth.parse(period).atDay(1);return new Object[]{p.orgId(),begin,begin.plusMonths(1),LocalDate.now(ZoneId.of("Asia/Shanghai"))};}
-    private String cte(PostSnapshot p, boolean verifiedReceivable) {
+    private String cte(PostSnapshot p,boolean verifiedReceivable,boolean businessPeriod) {
         String customerScope="";
-        if(p.roleCode().equals("sales")) customerScope=" AND c.owner_user_id="+p.userId();
-        if(p.roleCode().equals("sales-lead")&&p.teamId()!=null) {
+        // New business links go to CRM originals; a lead title without actual lead scope is owner-only.
+        if(p.roleCode().equals("sales")||businessPeriod&&!p.lead()) customerScope=" AND c.owner_user_id="+p.userId();
+        else if(p.roleCode().equals("sales-lead")&&p.teamId()!=null) {
             String teams=p.managedTeamIds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
             customerScope=" AND (c.owner_user_id="+p.userId()+(teams.isBlank()?"":" OR c.team_id IN ("+teams+")")+")";
         }
@@ -378,11 +387,12 @@ public class HomeMetricsService {
             + balances(ContractCashSql.STAGE_NET_AT_CUTOFF);
     private static final String COMMON_COMPAT = COMMON_FACTS + COMPAT_AGREEMENTS + balances(UnifiedStageAccountPort.STAGE_NET);
 
-    private String query(PostSnapshot p,Metric m,boolean verifiedReceivable) {
+    private String query(ReadScope scope,Metric m) {
         // cash 内部辅助列不向客户端暴露，所有指标共享这九个稳定字段。
-        return cte(p,verifiedReceivable)+", rows AS ("+m.sql()+") ";
+        return cte(scope.post(),scope.verifiedReceivable(),scope.businessPeriod())+", rows AS ("+m.sql()+") ";
     }
-    private Map<String,Object> summary(PostSnapshot p,String key,Metric m,String period,boolean verifiedReceivable) {
+    private Map<String,Object> summary(ReadScope scope,String key,Metric m) {
+        boolean verifiedReceivable=scope.verifiedReceivable();
         // Count unverifiable original terms in precisely this scope. A milestone estimate does not
         // become a financial due date, and a project with two affected stages has two terms to check.
         String source = !verifiedReceivable ? null : switch (key) {
@@ -395,11 +405,11 @@ public class HomeMetricsService {
             , (SELECT count(DISTINCT (project_id,stage_code)) FILTER (WHERE amount IS NULL) FROM %s) review_terms
             , EXISTS(SELECT 1 FROM (SELECT amount FROM %s) covered WHERE amount IS NOT NULL) verified_terms
             """.formatted(source,source);
-        var sums=new LinkedHashMap<>(jdbc.queryForMap(query(p,m,verifiedReceivable)+"""
+        var sums=new LinkedHashMap<>(jdbc.queryForMap(query(scope,m)+"""
             SELECT count(*) total,COALESCE(sum(amount),0) cents,
               count(*) FILTER(WHERE date<(SELECT today FROM cfg)) overdue_count,
               COALESCE(sum(amount) FILTER(WHERE date<(SELECT today FROM cfg)),0) overdue_cents,min(date) first_date
-            """+coverage+" FROM rows",args(p,period)));
+            """+coverage+" FROM rows",scope.dates()));
         var out=new LinkedHashMap<String,Object>();
         out.put("key",key);out.put("label",m.label());out.put("unit",m.unit());out.put("monthly",m.monthly());
         out.put("note",!verifiedReceivable && key.equals("projectDue")
@@ -428,7 +438,8 @@ public class HomeMetricsService {
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> home(PostSnapshot post,String role,String period,boolean verifiedReceivable) {
         authorize(post,role,period);var metrics=new LinkedHashMap<String,Object>();
-        for(var e:definitions(role,post).entrySet())metrics.put(e.getKey(),summary(post,e.getKey(),e.getValue(),period,verifiedReceivable));
+        var scope=new ReadScope(post,args(post,period),verifiedReceivable,false);
+        for(var e:definitions(role,post).entrySet())metrics.put(e.getKey(),summary(scope,e.getKey(),e.getValue()));
         var out=new LinkedHashMap<String,Object>(Map.of("period",period,"role",role,
                 "asOf",LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(),"metrics",metrics));
         if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
@@ -439,6 +450,10 @@ public class HomeMetricsService {
         authorize(post,role,period);
         var metric=definitions(role,post).get(key);
         if(metric==null) throw exception(PERF_INPUT_INVALID,"无效指标");
+        return financialRecord(new ReadScope(post,args(post,period),false,false),metric,key,type,id);
+    }
+
+    private Map<String,Object> financialRecord(ReadScope scope,Metric metric,String key,String type,long id) {
         String projection=switch(type) {
             case "contract" -> "SELECT id,company_id,status,\'已签署施工合同\' description,total_cents original_cents FROM fr_sale_contract WHERE NOT deleted";
             case "receivable" -> "SELECT id,company_id,stage status,\'合同约定收款期次\' description,amount_cents original_cents FROM fr_sale_payment_stage WHERE NOT deleted";
@@ -449,11 +464,11 @@ public class HomeMetricsService {
             case "payable","reimbursement" -> "SELECT id,company_id,"+("materialPayableReview".equals(key)?"'待核实' AS status":"status")+",recipient description,total_cents original_cents FROM fr_fin_payable WHERE NOT deleted";
             default -> throw exception(PERF_INPUT_INVALID,"无效原单类型");
         };
-        var params=new ArrayList<>(Arrays.asList(args(post,period)));
+        var params=new ArrayList<>(Arrays.asList(scope.dates()));
         params.add(type);
         params.add(id);
-        // Recheck membership at read time, including company, sales ownership, metric and month.
-        var rows=jdbc.queryForList(query(post,metric,false)+"SELECT r.id,r.title,r.subtitle,r.date::text,r.amount,"+
+        // Recheck exact membership under the same company, sales owner and date bounds as the list.
+        var rows=jdbc.queryForList(query(scope,metric)+"SELECT r.id,r.title,r.subtitle,r.date::text,r.amount,"+
             "r.customer_id,r.project_id,f.status,f.description,f.original_cents FROM rows r JOIN ("+projection+
             ") f ON f.id::text="+("receivable".equals(type)?"r.id":"r.source_id")+" AND f.company_id=(SELECT org FROM cfg) WHERE r.source_type=? AND f.id=?",params.toArray());
         if(rows.size()!=1) throw exception(PERF_INPUT_INVALID,"该原单不在当前指标或岗位范围内");
@@ -466,19 +481,90 @@ public class HomeMetricsService {
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> detail(PostSnapshot post,String role,String period,String key,int page,boolean verifiedReceivable) {
-        authorize(post,role,period);var metric=definitions(role,post).get(key);
+        authorize(post,role,period);
+        var scope=new ReadScope(post,args(post,period),verifiedReceivable,false);
+        var out=detail(scope,definitions(role,post).get(key),key,page);
+        out.put("period",period);
+        return out;
+    }
+
+    private Map<String,Object> detail(ReadScope scope,Metric metric,String key,int page) {
         if(metric==null||page<1||page>100000) throw exception(PERF_INPUT_INVALID,"指标或页码无效");
-        var out=summary(post,key,metric,period,verifiedReceivable);
-        out.put("period",period);out.put("page",page);out.put("pageSize",30);
+        var out=summary(scope,key,metric);
+        out.put("page",page);out.put("pageSize",30);
+        boolean verifiedReceivable=scope.verifiedReceivable();
         if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
-        var args=new ArrayList<>(Arrays.asList(args(post,period)));args.add((page-1)*30);
+        var args=new ArrayList<>(Arrays.asList(scope.dates()));args.add((page-1)*30);
         String routing = switch(key) {
             case "projectDue","projectDueReview","receivable","dueReceipt","undatedReceipt" -> ",stage_code,stage_id,date_source"+(verifiedReceivable?",agreement_term_id":"");
             case "payable","soonPayable","undatedPayable","materialPayableReview","reimbursements" -> ",date_source";
             case "nextNodes","overdueNodes" -> ",milestone";
             default -> "";
         };
-        out.put("rows",jdbc.queryForList(query(post,metric,verifiedReceivable)+"SELECT id,title,subtitle,date::text,amount,amount::text amount_cents,source_type,source_id,customer_id,project_id"+routing+" FROM rows ORDER BY date DESC NULLS LAST,source_type,id LIMIT 30 OFFSET ?",args.toArray()));
+        out.put("rows",jdbc.queryForList(query(scope,metric)+"SELECT id,title,subtitle,date::text,amount,amount::text amount_cents,source_type,source_id,customer_id,project_id"+routing+" FROM rows ORDER BY date DESC NULLS LAST,source_type,id LIMIT 30 OFFSET ?",args.toArray()));
+        return out;
+    }
+
+    private ReadScope businessScope(PostSnapshot post,BusinessHomePeriod period) {
+        authorize(post,"business",YearMonth.from(period.asOf()).toString());
+        if (!Set.of("sales","sales-lead").contains(post.roleCode())) throw exception(PERFORMANCE_FORBIDDEN);
+        return new ReadScope(post,new Object[]{post.orgId(),period.startDate(),period.endDateExclusive(),
+                BusinessHomePeriod.today()},false,true);
+    }
+
+    private static Map<String,Object> businessMetadata(BusinessHomePeriod period) {
+        return new LinkedHashMap<>(Map.of("role","business","range",period.range(),"asOf",period.asOf().toString(),
+                "startDate",period.startDate().toString(),"endDateExclusive",period.endDateExclusive().toString()));
+    }
+
+    private static Metric businessMetric(String key,Metric original) {
+        String label=switch(key) {
+            case "signed" -> "合同签约额";
+            case "customerNet" -> "净回款";
+            case "newCustomers" -> "新增客户";
+            default -> original.label();
+        };
+        String note="publications".equals(key)?"按成功登记发布链接的日期统计，不代表外部平台首发日期。"
+                :original.note().replace("本月","所选期间");
+        return new Metric(label,original.unit(),original.monthly(),note,original.sql());
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> businessHome(PostSnapshot post,BusinessHomePeriod period,boolean includeCurrent) {
+        var scope=businessScope(post,period);
+        var definitions=definitions("business",post,true);
+        var metrics=new LinkedHashMap<String,Object>();
+        for (String key:BUSINESS_PERIOD_METRICS) {
+            metrics.put(key,summary(scope,key,businessMetric(key,definitions.get(key))));
+        }
+        // These status counters always use Shanghai today, not the selected result interval.
+        if (includeCurrent) for (String key:BUSINESS_CURRENT_METRICS) {
+            metrics.put(key,summary(scope,key,definitions.get(key)));
+        }
+        var out=businessMetadata(period);
+        out.put("metrics",metrics);
+        return out;
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> businessDetail(PostSnapshot post,BusinessHomePeriod period,String key,int page) {
+        var scope=businessScope(post,period);
+        if (!BUSINESS_PERIOD_METRICS.contains(key)&&!BUSINESS_CURRENT_METRICS.contains(key)) {
+            throw exception(PERF_INPUT_INVALID,"无效指标");
+        }
+        var original=definitions("business",post,true).get(key);
+        var out=businessMetadata(period);
+        out.putAll(detail(scope,businessMetric(key,original),key,page));
+        return out;
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> businessCashRecord(PostSnapshot post,BusinessHomePeriod period,String type,long id) {
+        var scope=businessScope(post,period);
+        if (!Set.of("receipt","refund").contains(type)||id<=0) throw exception(PERF_INPUT_INVALID,"无效原单");
+        var out=businessMetadata(period);
+        out.putAll(financialRecord(scope,definitions("business",post,true).get("customerNet"),"customerNet",type,id));
+        out.put("type",type);
         return out;
     }
 }
