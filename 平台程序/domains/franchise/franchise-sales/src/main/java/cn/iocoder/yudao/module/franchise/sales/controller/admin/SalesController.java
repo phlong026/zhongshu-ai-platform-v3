@@ -311,6 +311,15 @@ public class SalesController {
                 req.amountCents(),req.method(),req.transactionNo(),req.receivedDate(),req.voucherFileId(),req.accountName());
     }
 
+    @GetMapping("/stages/{stageId}/collection-declarations/registration-result")
+    @Operation(summary = "按原请求核验本人当前岗位的到账申报，不代表财务实收")
+    @PreAuthorize("@post.has('franchise:sale:collect')")
+    public CommonResult<Map<String,String>> declarationRegistrationResult(@PathVariable("stageId") long stageId,
+            @RequestParam("key") String key) {
+        requireIdem(key);
+        return success(contracts.declarationRegistrationResult(post(),stageId,key));
+    }
+
     @GetMapping("/stages/{stageId}/collect/registration-result")
     @PreAuthorize("@post.has('franchise:fin:register')")
     public CommonResult<Map<String,String>> collectionRegistrationResult(@PathVariable("stageId") long stageId,

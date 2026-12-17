@@ -665,6 +665,32 @@ public class SaleContractService {
         return declareCollection(post,stageId,cmd,key,null,replacement,contractId);
     }
 
+    // Read and write take the same transaction lock. A retry must not miss an uncommitted declaration.
+    private String lockDeclarationKey(PostSnapshot post,String key) {
+        String token="sale-declare:"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(FranchiseCommandKeys.normalize(key));
+        jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(?,0))) s",
+                Integer.class,post.orgId()+":"+token);
+        return token;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String,String> declarationRegistrationResult(PostSnapshot post,long stageId,String key) {
+        if (!"store".equals(post.orgType()) || !java.util.Set.of("sales","sales-lead","boss").contains(post.roleCode())) {
+            throw exception(REFERENCE_INVALID);
+        }
+        String token=lockDeclarationKey(post,key);
+        var matches=jdbcTemplate.query("""
+            SELECT d.id, d.status FROM pf_command_event e
+            JOIN fr_sale_collection_declaration d ON d.id=e.aggregate_id AND d.company_id=e.org_id
+                AND d.applicant_user_id=e.actor_user_id AND d.stage_id=?
+            WHERE e.domain='franchise' AND e.aggregate_type='sale-collection-declaration'
+              AND e.command='sale-collection-declare' AND e.org_id=? AND e.actor_user_id=?
+              AND e.actor_post_id=? AND e.idempotency_key=?
+            """,(rs,n)->Map.of("declarationId",rs.getString("id"),"state",rs.getString("status")),
+                stageId,post.orgId(),post.userId(),post.postId(),"franchise:"+post.userId()+":"+token);
+        return matches.isEmpty()?Map.of("state","NOT_REGISTERED"):matches.get(0);
+    }
+
     private Map<String,Object> declareCollection(PostSnapshot post,long stageId,CollectCommand cmd,String key,
             Long replacementDeclarationId,
             cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.EngineeringReplacement replacement,Long expectedContract) {
@@ -678,8 +704,7 @@ public class SaleContractService {
                     || (engineer && cmd.voucherFileId() == null)) {
                 throw PaymentPlanRules.invalid("银行转账须填写流水号，工程收款须选择到账凭据");
             }
-            String token="sale-declare:"+cn.hutool.crypto.digest.DigestUtil.sha256Hex(FranchiseCommandKeys.normalize(key));
-            jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(?,0))) s",Integer.class,post.orgId()+":"+token);
+            String token=lockDeclarationKey(post,key);
             var input=new java.util.LinkedHashMap<String,Object>();input.put("stageId",stageId);input.put("command",cmd);
             // Keep the original request fingerprint for released clients and bind a new retry to its exact original.
             if(replacementDeclarationId!=null)input.put("replacementDeclarationId",replacementDeclarationId);

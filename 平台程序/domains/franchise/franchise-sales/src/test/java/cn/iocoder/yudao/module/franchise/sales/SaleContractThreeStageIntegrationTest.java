@@ -496,6 +496,92 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
                 "SELECT COUNT(*) FROM fr_sale_stage_receipt WHERE stage_id = ?", Long.class, signStageId)).isEqualTo(1);
     }
 
+    private com.fasterxml.jackson.databind.JsonNode declarationResult(PostSnapshot actor,long stage,String key) throws Exception {
+        var controller = new SalesController(null,null,contracts,null,null,null,currentPost,null);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        currentPost.use(actor);
+        try {
+            var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .get("/franchise/sales/stages/"+stage+"/collection-declarations/registration-result")
+                    .param("key",key)).andReturn().getResponse();
+            assertThat(response.getStatus()).as("sales declaration original-key lookup").isEqualTo(200);
+            return cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseTree(response.getContentAsString()).path("data");
+        } finally {
+            currentPost.clear();
+        }
+    }
+
+    @Test
+    void declarationLookupKeepsDistinctCashPaymentsAndUsesOnlyTheOriginalActorPostAndStage() throws Exception {
+        var contract = signedDeclarationContract();
+        long stage = stageIdOf(contract.getId(),"SIGN_AFTER");
+        String key = idem();
+        var cash = new SaleContractService.CollectCommand(10000,"cash",null,java.time.LocalDate.now(),null,"公司现金");
+        assertThat(declarationResult(salesA1,stage,key).path("state").asText()).isEqualTo("NOT_REGISTERED");
+        var first = as(salesA1,()->contracts.collect(salesA1,stage,cash,key));
+        var found = declarationResult(salesA1,stage,key);
+        assertThat(found.path("declarationId").textValue()).isEqualTo(first.get("declarationId").toString());
+        assertThat(found.path("state").textValue()).isEqualTo("PENDING");
+        assertThat(found.size()).isEqualTo(2);
+        assertThat(as(salesA1,()->contracts.collect(salesA1,stage,cash,key)))
+                .containsEntry("declarationId",first.get("declarationId")).containsEntry("replayed",true);
+        var next = declareAsSales(stage,cash);
+        assertThat(next).isNotEqualTo(((Number)first.get("declarationId")).longValue());
+        assertThat(contracts.collectionDeclarations(finance)).hasSize(2);
+        assertThat(contracts.stageCollected(finance,stage)).isZero();
+        var changedPost = new PostSnapshot(salesA1.postId()+1,salesA1.userId(),salesA1.orgId(),"store",
+                "sales",salesA1.teamId(),false,java.util.Set.of());
+        for (var actor : List.of(changedPost,boss,fixture.post(fixture.store().orgId(),BOSS,null))) {
+            assertThat(declarationResult(actor,stage,key).has("declarationId")).isFalse();
+        }
+        assertThat(declarationResult(salesA1,stageIdOf(contract.getId(),"BASE_DONE"),key).has("declarationId")).isFalse();
+        long id = ((Number)first.get("declarationId")).longValue();
+        contracts.returnDeclaration(finance,id,"请补充",idem());
+        assertThat(declarationResult(salesA1,stage,key).path("state").asText()).isEqualTo("RETURNED");
+        String replacementKey = idem();
+        var replacement = as(salesA1,()->contracts.resubmitCollectionDeclaration(salesA1,stage,cash,replacementKey,id));
+        assertThat(declarationResult(salesA1,stage,key).path("state").asText()).isEqualTo("SUPERSEDED");
+        assertThat(declarationResult(salesA1,stage,replacementKey).path("declarationId").asText())
+                .isEqualTo(replacement.get("declarationId").toString());
+        as(finance,()->contracts.confirmDeclaration(finance,((Number)replacement.get("declarationId")).longValue(),idem()));
+        assertThat(declarationResult(salesA1,stage,replacementKey).path("state").asText()).isEqualTo("CONFIRMED");
+        assertThat(contracts.stageCollected(finance,stage)).isEqualTo(10000L);
+    }
+
+    @Test
+    void declarationLookupWaitsForOriginalCashCommandCommit() throws Exception {
+        long stage = stageIdOf(signedDeclarationContract().getId(),"SIGN_AFTER");
+        String key = idem();
+        var written = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(()->{
+                TenantContextHolder.setTenantId(store.orgId());
+                try {
+                    return new org.springframework.transaction.support.TransactionTemplate(transactions).execute(tx->{
+                        var result = as(salesA1,()->contracts.collect(salesA1,stage,
+                                new SaleContractService.CollectCommand(10000,"cash",null,java.time.LocalDate.now()),key));
+                        written.countDown();
+                        try {
+                            if(!release.await(12,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("commit timeout");
+                        } catch(InterruptedException ex) { Thread.currentThread().interrupt();throw new RuntimeException(ex); }
+                        return result;
+                    });
+                } finally { TenantContextHolder.clear(); }
+            });
+            assertThat(written.await(8,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var lookup = pool.submit(()->declarationResult(salesA1,stage,key));
+            org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).until(()->Boolean.TRUE.equals(jdbc.queryForObject(
+                    "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted)",Boolean.class)));
+            assertThat(lookup.isDone()).isFalse();
+            release.countDown();
+            assertThat(lookup.get().path("declarationId").asText()).isEqualTo(first.get().get("declarationId").toString());
+            assertThat(contracts.collectionDeclarations(finance)).hasSize(1);
+            assertThat(contracts.stageCollected(finance,stage)).isZero();
+        } finally { release.countDown(); pool.shutdownNow(); }
+    }
+
     @Test
     void directCollectionResultWaitsForTheOriginalTransaction() throws Exception {
         var contract=as(salesA1,()->contracts.create(salesA1,contract(newCustomer(),100000,100000,0,0),idem()));
