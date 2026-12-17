@@ -37,7 +37,7 @@ function metrics(result, period) {
       const pending=Home.metric('materialPayableReview',raw.materialPayableReview,'owner');
       if(pending.known) item.reviewText='含取消待核 '+raw.materialPayableReview.total+' 笔 · '+pending.value+pending.unit;
     }
-    return {...item, label, unit:!item.known ? '' : ['budgets','handover'].includes(key) ? '单' : key === 'materials' ? '项' : item.unit};
+    return {...item, label, unit:!item.known ? '' : key==='budgets' ? '单' : key === 'materials' ? '项' : item.unit};
   };
   const business = groups.business.map(metric), engineering = groups.engineering.map(metric);
   const due = raw.dueReceipt;
@@ -60,14 +60,14 @@ function homeMetrics(today,result,projectDue) {
   const periodic=key=>OwnerPeriod.metric(key,ranged[key],result?.verified);
   const current=(key,label,unit)=> {
     const item=Home.metric(key,items[key],'owner',today?.oldReceivableView);
-    return {...item,label,unit:item.known?unit:''};
+    return {...item,label,unit:item.known?(unit??item.unit):''};
   };
   const added=periodic('newCustomers'), signed=periodic('signed');
   const building=current('building','在建项目','个'), delivery=current('toDeliver','待交付','个');
   const signedCount={...signed,label:'新增签约',value:signed.known?String(ranged.signed.total):'—',unit:signed.known?'单':''};
   const due=OwnerPeriod.metric('projectDueAmount',projectDue?.metric,projectDue?.verified);
   return {...board,large:[signed,periodic('customerNet')],counts:[added,signedCount,building,delivery],
-    business:[added,periodic('visits'),periodic('videoPublications'),current('handover','待移交','单')],
+    business:[added,periodic('visits'),periodic('videoPublications'),current('handover','待移交')],
     engineering:[building,current('overdueNodes','逾期节点','个'),due,
       {key:'materialDifference',label:OwnerPeriod.labels.materialDifference,value:'—',unit:'',known:false,caption:'暂无可比预算'}]};
 }

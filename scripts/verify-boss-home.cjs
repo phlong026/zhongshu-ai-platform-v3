@@ -1078,6 +1078,42 @@ test('老板首页同排日周月年，定稿四格数据分清期间与当前�
   assert.deepEqual(oldDepartment.business.map(item=>item.key),['newCustomers','visits','budgets','handover']);
 });
 
+test('老板首页和业务部门的待移交同用明细项数，不改变原单范围',async()=>{
+  const h=await setup({},'home','boss',[]);
+  const period=h.page.platPeriod;
+  const fact={key:'handover',label:'待移交',unit:'项',total:2,centsExact:'0',monthly:false,note:'待移交的客户与历史业务。'};
+  const rows=[
+    {id:'991',title:'待移交客户',subtitle:'待移交',date:'2026-12-17',source_type:'customer_handover',source_id:'991',customer_id:'991',amount:0},
+    {id:'992',title:'退回待移交客户',subtitle:'RETURNED',date:'2026-12-17',source_type:'customer_handover',source_id:'992',customer_id:'993',amount:0}
+  ];
+  h.intercept((url,req)=>{
+    if(url==='/franchise/home')cashSend(req,{period:req.data.period,metrics:{handover:fact}});
+    else if(url==='/franchise/home/metrics/handover')cashSend(req,{...fact,period:req.data.period,page:1,pageSize:30,rows});
+    else return false;
+    return true;
+  });
+  h.page.overview({detail:{month:period,result:{period,metrics:{handover:fact}},error:'',loading:false}});
+  const check=async()=>{
+    const tile=await (await h.runtime.currentPage()).$('button[data-key="handover"]');
+    assert.ok(tile);
+    assert.match(await tile.text(),/待移交\s*2\s*项/);
+    await tile.tap();await flush();
+    const detail=getCurrentPages().at(-1);
+    assert.equal(detail.route,'pages/home-metrics/index');
+    assert.deepEqual([detail.role,detail.data.key,detail.data.period],['owner','handover',period]);
+    assert.deepEqual(detail.data.rows.map(row=>row.url),['/pages/external-handover/index?customerId=991','/pages/external-handover/index?customerId=993']);
+    assert.match(await (await (await h.runtime.currentPage()).$('.detail-number')).text(),/2\s*项/);
+  };
+  await check();
+  await h.runtime.callWxMethod('reLaunch',{url:'/pages/admin/department/index?area=business'});await flush();
+  await check();
+  assert.deepEqual(h.calls.filter(row=>row.url==='/franchise/home/metrics/handover').map(row=>row.data),[
+    {role:'owner',period,page:1},{role:'owner',period,page:1}
+  ]);
+  const unloaded=Dashboard.homeMetrics().business.find(item=>item.key==='handover');
+  assert.deepEqual([unloaded.value,unloaded.unit,unloaded.known],['—','',false]);
+});
+
 test('老板材料差额仅表示暂无可比依据，不否定已确认的项目预算或跳到无关累计',async()=>{
   const h=await setup();
   const month=h.page.platPeriod;
