@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.franchise.sales.dal.SaleContractDO;
 import cn.iocoder.yudao.module.franchise.sales.SaleContractService;
 import cn.iocoder.yudao.module.franchise.sales.SaleRequirementService;
 import cn.iocoder.yudao.module.franchise.sales.UnifiedStageAccountAdapter;
+import cn.iocoder.yudao.module.franchise.sales.todo.SalesTodoProvider;
 import cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageDO;
 import cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageMapper;
 import cn.iocoder.yudao.module.franchise.test.FranchiseFixture.Store;
@@ -15,6 +16,7 @@ import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.workflow.TodoItem;
+import cn.iocoder.yudao.module.platform.workflow.TodoServiceImpl;
 import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +34,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.CLOSURE_ORDER_INVALID;
+import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.ENGINEERING_INPUT_INVALID;
 import static cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.GATE_NOT_MET;
 import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,6 +51,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @Import({EngProjectService.class, EngMaterialService.class, EngPlanService.class, EngCollectionService.class, EngFollowupService.class,
         EngClosureService.class, EngExpenseService.class, EngTodoProvider.class,
+        SalesTodoProvider.class, SalePaymentProjectDatesAdapter.class,
         SaleContractService.class, SaleRequirementService.class,
         cn.iocoder.yudao.module.franchise.sales.SalesAccess.class, UnifiedStageAccountAdapter.class,
         FranchiseCommands.class, CommandLogImpl.class,
@@ -186,6 +190,7 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     private EngCollectionService collectionService;
     @Resource
     private EngTodoProvider todoProvider;
+    @Resource private SalesTodoProvider salesTodoProvider;
     @Resource
     private SaleContractService contracts;
     @Resource
@@ -216,6 +221,11 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     private void seedProjectWithSignedPlan(java.util.List<cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input> installments) {
+        seedProjectWithSignedPlan(installments, LocalDate.now());
+    }
+
+    private void seedProjectWithSignedPlan(java.util.List<cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input> installments,
+                                           LocalDate signedOn) {
         customerId = IDS.incrementAndGet();
         jdbc.update("INSERT INTO fr_customer (id, company_id, owner_user_id, name, phone, source, status, create_time, update_time) "
                         + "VALUES (?, ?, ?, '陈先生', ?, '视频号咨询', 'REGISTERED', now(), now())",
@@ -225,7 +235,7 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                         10_000_000L, null, null, null, installments),
                 idem()));
         as(engineer, () -> contracts.sign(engineer, created.getId(),
-                new SaleContractService.SignCommand(LocalDate.now(), 9001L),
+                new SaleContractService.SignCommand(signedOn, 9001L),
                 revisionOf(created.getId()), idem()));
         if (installments==null) signStageId = stageRowOf(created.getId(), SIGN_AFTER);
         // 工程项目：挂同一客户 + 冻结统一合同 id；约定行（term）SIGN_AFTER 40 万
@@ -839,6 +849,146 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                 new SaleContractService.PaymentPlanCommand(68_000_000L,inputs,revisionOf(contractId),"交付后重排"),idem())))
                 .hasMessageContaining("付款计划已锁定");
         assertThat(as(finance,()->contracts.paymentPlanDetail(finance,contractId))).containsEntry("canEdit",false).containsEntry("stages",unchanged);
+    }
+
+    @Test
+    void completionDoesNotStartATailReminderUntilTheRealDelivery() {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        Tail tail = completedProjectWithDeliveryTail(today);
+        var sales = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        var dunning = new EngFollowupService.DunningCommand(tail.stage(), null, "请按合同核对原期次");
+        assertThat(tailBalance(tail)).containsEntry("due", null).containsEntry("waitingForWork", false)
+                .containsEntry("dunningNotDue", true);
+        assertThat(tailTodo(engineer, tail)).isNull();
+        assertThat(salesTailTodo(sales, tail)).isNull();
+        assertError(() -> asRun(engineer, () -> followupService.dunning(engineer, projectId, dunning, idem())),
+                ENGINEERING_INPUT_INVALID);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_followup WHERE company_id=? AND project_id=?",
+                Long.class, store.orgId(), projectId)).isZero();
+
+        deliverTailProject(today);
+        assertThat(jdbc.queryForObject("SELECT delivered_at FROM fr_eng_closure WHERE company_id=? AND project_id=?",
+                LocalDate.class, store.orgId(), projectId)).isEqualTo(today);
+        assertThat(tailBalance(tail)).containsEntry("due", today).containsEntry("waitingForWork", false)
+                .containsEntry("dunningNotDue", false);
+        assertThat(tailTodo(engineer, tail)).satisfies(todo -> {
+            assertThat(todo.status()).isEqualTo("pending");
+            assertThat(todo.title()).doesNotContain("已逾期");
+            assertThat(todo.amountCents()).isEqualTo(28_000_000L);
+        });
+        assertThat(tailTodo(fixture.post(store.orgId(), "engineer", store.engineeringTeam()), tail)).isNull();
+
+        // A retained clause can say both "after delivery" and a later explicit date.
+        jdbc.update("UPDATE fr_sale_payment_stage SET trigger_type='DATE',due_date=? WHERE company_id=? AND id=?",
+                today.plusDays(1), store.orgId(), tail.id());
+        assertThat(tailBalance(tail)).containsEntry("due", today.plusDays(1)).containsEntry("dunningNotDue", true)
+                .containsEntry("waitingForWork", false);
+        assertThat(tailTodo(engineer, tail)).isNull();
+        assertThat(salesTailTodo(sales, tail)).isNull();
+        assertError(() -> asRun(engineer, () -> followupService.dunning(engineer, projectId, dunning, idem())),
+                ENGINEERING_INPUT_INVALID);
+        jdbc.update("UPDATE fr_sale_payment_stage SET trigger_type='ON_FINISH',due_date=NULL WHERE company_id=? AND id=?",
+                store.orgId(), tail.id());
+        assertThat(as(engineer, () -> followupService.dunning(engineer, projectId, dunning, idem())))
+                .anySatisfy(row -> assertThat(row).containsEntry("stage", tail.stage()));
+        assertThat(salesTailTodo(sales, tail)).satisfies(todo -> {
+            assertThat(todo.amountCents()).isEqualTo(28_000_000L);
+            assertThat(todo.appPath()).endsWith("&todoStageId=" + tail.id());
+        });
+        receiveTailInFull(tail,today);
+        assertThat(salesTailTodo(sales, tail)).isNull();
+        refundTail(tail,today);
+        assertThat(salesTailTodo(sales, tail)).satisfies(todo -> assertThat(todo.amountCents()).isEqualTo(12500L));
+
+        // Even a completed project cannot borrow a formal date across plan revisions.
+        jdbc.update("UPDATE fr_eng_project SET payment_plan_version=payment_plan_version+1 WHERE id=?", projectId);
+        assertThat(tailBalance(tail)).containsEntry("due", null).containsEntry("waitingForWork", false)
+                .containsEntry("dunningNotDue", true);
+        assertThat(tailTodo(engineer, tail)).isNull();
+        assertThat(salesTailTodo(sales, tail)).isNull();
+    }
+
+    @Test
+    void theOriginalTailBecomesOverdueTheNextDayAndReopensAfterItsVerifiedRefund() {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        Tail tail = completedProjectWithDeliveryTail(today);
+        LocalDate deliveredOn = today.minusDays(1);
+        var sales = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        deliverTailProject(deliveredOn);
+        assertThat(salesTailTodo(sales, tail)).isNull(); // Sales keeps its existing due-day-only schedule.
+        assertThat(tailBalance(tail)).containsEntry("due", deliveredOn);
+        assertThat(tailTodo(engineer, tail)).satisfies(todo -> assertThat(todo.status()).isEqualTo("overdue"));
+
+        receiveTailInFull(tail,today);
+        assertThat(tailBalance(tail)).containsEntry("remainingCents", 0L);
+        assertThat(tailTodo(engineer, tail)).isNull();
+        refundTail(tail,today);
+        assertThat(tailBalance(tail)).containsEntry("due", deliveredOn)
+                .containsEntry("stageId", tail.id()).containsEntry("remainingCents", 12500L);
+        assertThat(tailTodo(engineer, tail)).satisfies(todo -> {
+            assertThat(todo.status()).isEqualTo("overdue");
+            assertThat(todo.amountCents()).isEqualTo(12500L);
+        });
+    }
+
+    private void receiveTailInFull(Tail tail, LocalDate today) {
+        as(finance, () -> contracts.collect(finance, tail.id(),
+                new SaleContractService.CollectCommand(28_000_000L, "bank", txn(), today), idem()));
+    }
+
+    private void refundTail(Tail tail, LocalDate today) {
+        long receipt = jdbc.queryForObject("SELECT receipt_id FROM fr_sale_stage_receipt WHERE company_id=? AND stage_id=?",
+                Long.class, store.orgId(), tail.id());
+        jdbc.update("""
+                INSERT INTO fr_fin_refund(id,receipt_id,company_id,amount_cents,status,reason,operator_user_id,refund_direction,date)
+                VALUES (?,?,?,12500,'已核实','合成退款',?,'client',?)
+                """, IDS.incrementAndGet(), receipt, store.orgId(), finance.userId(), today);
+    }
+
+    private record Tail(long id, String stage) {}
+
+    private Tail completedProjectWithDeliveryTail(LocalDate today) {
+        seedProjectWithSignedPlan(java.util.List.of(
+                installment("签约款", 40_000_000L, "ON_SIGN"),
+                installment("交付尾款", 28_000_000L, "ON_FINISH")), today.minusDays(5));
+        long contract = contractsActiveId();
+        long first = jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND trigger_type='ON_SIGN'",
+                Long.class, contract);
+        as(finance, () -> contracts.collect(finance, first,
+                new SaleContractService.CollectCommand(40_000_000L, "bank", txn(), today.minusDays(4)), idem()));
+        jdbc.update("""
+                UPDATE fr_eng_project p SET actual_start_at=?,status='READY_DELIVER',payment_plan_version=c.payment_plan_version
+                FROM fr_sale_contract c WHERE p.id=? AND c.id=p.sale_contract_id AND c.company_id=p.company_id
+                """, today.minusDays(3), projectId);
+        jdbc.update("""
+                INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,milestone,status,end_date,completed_at)
+                VALUES(?,?,?,8,'主体完工','TOPPING','DONE',?,?)
+                """, IDS.incrementAndGet(), store.orgId(), projectId, today.minusDays(2), today.minusDays(2));
+        return jdbc.queryForObject("SELECT id,stage FROM fr_sale_payment_stage WHERE contract_id=? AND after_delivery",
+                (rs, i) -> new Tail(rs.getLong("id"), rs.getString("stage")), contract);
+    }
+
+    private void deliverTailProject(LocalDate date) {
+        var command = new EngClosureService.DeliverCommand(date, "合成签收人", null, 9002L, "正式交付");
+        assertThat(as(engineer, () -> closureService.deliver(engineer, projectId, command, idem())))
+                .containsEntry("status", "DELIVERED");
+    }
+
+    private Map<String, Object> tailBalance(Tail tail) {
+        return as(engineer, () -> collectionService.summary(engineer, projectId, true)).stream()
+                .filter(row -> java.util.Objects.equals(row.get("stageId"), tail.id())).findFirst().orElseThrow();
+    }
+
+    private TodoItem tailTodo(PostSnapshot post, Tail tail) {
+        return as(post, () -> todoProvider.list(post)).stream()
+                .filter(row -> row.key().equals("eng-collect:" + projectId + ":" + tail.stage())).findFirst().orElse(null);
+    }
+
+    private TodoItem salesTailTodo(PostSnapshot post, Tail tail) {
+        var result = as(post, () -> new TodoServiceImpl(java.util.List.of(salesTodoProvider)).list(post));
+        assertThat(result.failedDomains()).isEmpty();
+        return result.items().stream().filter(row -> row.key().equals("fr-sale:stage-pending:" + tail.id()))
+                .findFirst().orElse(null);
     }
 
     private static cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input installment(String label, long cents, String trigger) {
