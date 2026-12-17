@@ -1069,13 +1069,31 @@ test('老板首页同排日周月年，定稿四格数据分清期间与当前�
     ['新增客户','0','人'],['新增签约','3','单'],['在建项目','2','个'],['待交付','2','个']]);
   assert.deepEqual(board.business.map(item=>item.key),['newCustomers','visits','videoPublications','handover']);
   assert.deepEqual(board.engineering.map(item=>item.key),['building','overdueNodes','projectDueAmount','materialDifference']);
-  assert.deepEqual([board.engineering[3].value,board.engineering[3].caption],['—','待建预算']);
+  assert.deepEqual([board.engineering[3].value,board.engineering[3].caption],['—','暂无可比预算']);
   assert.equal(board.overdueCount,1);assert.equal(board.overdue.value,'15');
   assert.equal(h.page.platPeriod,period);assert.deepEqual(h.page.data.platformTodos,before);
   assert.equal(h.calls.slice(calls).some(call=>call.url==='/platform/todos'),false);
   assert.match(h.nodes().map(text).join(''),/在建、待交付按当前状态/);
   const oldDepartment=Dashboard.metrics({metrics:today},period);
   assert.deepEqual(oldDepartment.business.map(item=>item.key),['newCustomers','visits','budgets','handover']);
+});
+
+test('老板材料差额仅表示暂无可比依据，不否定已确认的项目预算或跳到无关累计',async()=>{
+  const h=await setup();
+  const month=h.page.platPeriod;
+  h.page.overview({detail:{month,result:{period:month,metrics:{
+    materialBudget:{status:'CONFIRMED',total:1,centsExact:'1200000',actualCentsExact:'1100000'},
+    materials:{total:3,centsExact:'2400000'}
+  }},error:'',loading:false}});
+  const metric=h.page.data.board.engineering.find(r=>r.key==='materialDifference');
+  assert.deepEqual([metric.value,metric.caption,metric.known],['—','暂无可比预算',false]);
+  const tile=h.nodes().find(n=>n.attrs?.['data-key']==='materialDifference');
+  assert.ok(tile);
+  assert.match(text(tile),/材料差额.*—.*暂无可比预算/s);
+  assert.doesNotMatch(text(tile),/待建预算|12,000|11,000|24,000/);
+  const before=getCurrentPages().length;
+  h.page.metric({currentTarget:{dataset:{key:'materialDifference'}}});
+  assert.equal(getCurrentPages().length,before);
 });
 
 test('公司利润区分真实 0、缺失、已知待核项及核清后的负值，净现金不受影响',()=>{

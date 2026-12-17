@@ -69,7 +69,7 @@ function homeMetrics(today,result,projectDue) {
   return {...board,large:[signed,periodic('customerNet')],counts:[added,signedCount,building,delivery],
     business:[added,periodic('visits'),periodic('videoPublications'),current('handover','待移交','单')],
     engineering:[building,current('overdueNodes','逾期节点','个'),due,
-      {key:'materialDifference',label:OwnerPeriod.labels.materialDifference,value:'—',unit:'',known:false,caption:'待建预算'}]};
+      {key:'materialDifference',label:OwnerPeriod.labels.materialDifference,value:'—',unit:'',known:false,caption:'暂无可比预算'}]};
 }
 const count = n => (typeof n === 'string' ? /^\d+$/.test(n) : Number.isSafeInteger(n)) &&
   Number.isSafeInteger(Number(n)) && Number(n) >= 0 ? Number(n) : null;
