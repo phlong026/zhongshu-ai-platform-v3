@@ -430,7 +430,7 @@ public class CommissionService implements DesignFeeProgressApi {
                     && Objects.equals(h.getVersion(), commission.getHandoverVersion())
                     && CommissionHandoverDO.STATUS_PENDING.equals(h.getStatus())
                     && access.isHandoverManager(post, commission.getCompanyId(), h.getManagerUserId()))
-                    .findFirst().ifPresent(h -> InternalHandoverBasis.current(jdbc, commission).describe(h));
+                    .findFirst().ifPresent(h -> InternalHandoverBasis.current(jdbc, commission, false).describe(h));
         }
         return new Detail(commission, submissions, progressMapper.selectByCommission(commission.getId()),
                 packets, approval, allowedActions(post, commission),

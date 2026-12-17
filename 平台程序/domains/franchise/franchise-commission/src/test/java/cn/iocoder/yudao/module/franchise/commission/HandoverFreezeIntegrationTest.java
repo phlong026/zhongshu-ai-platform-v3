@@ -97,8 +97,9 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
         as(salesA1, () -> handovers.submit(salesA1, commissionId, packet(1, "P1/B1/F1", engineer.userId()), idem()));
         // 同键重放验证：键提取变量（idem() 每次新键会被状态门正确拒绝）
         String receiveKey = idem();
+        var firstReceive = as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions, engineer, commissionId, "", true));
         as(engineer, () -> handovers.receive(engineer, commissionId,
-                new HandoverService.DecisionCommand("", true), receiveKey));
+                firstReceive, receiveKey));
         long projectId = jdbc.queryForObject(
                 "SELECT id FROM fr_eng_project WHERE company_id = ? AND source_commission_id = ?",
                 Long.class, store.orgId(), commissionId);
@@ -111,7 +112,7 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
                         + "AND payload LIKE '%P1/B1/F1%'", Integer.class, projectId);
         assertThat(frozenAudit).isEqualTo(1);
         as(engineer, () -> handovers.receive(engineer, commissionId,
-                new HandoverService.DecisionCommand("", true), receiveKey));
+                firstReceive, receiveKey));
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM fr_eng_project WHERE company_id = ? AND source_commission_id = ?",
                 Long.class, store.orgId(), commissionId)).isEqualTo(1);
@@ -142,9 +143,9 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
             }
             var detail = receive
                     ? as(engineer, () -> handovers.receive(engineer, commissionId,
-                            new HandoverService.DecisionCommand("", true), idem()))
+                            LegacyCommissionFixtures.reviewed(commissions, engineer, commissionId, "", true), idem()))
                     : as(engineer, () -> handovers.returnPacket(engineer, commissionId,
-                            new HandoverService.DecisionCommand("请补齐交底资料", false), idem()));
+                            LegacyCommissionFixtures.reviewed(commissions, engineer, commissionId, "请补齐交底资料", false), idem()));
             assertThat(detail.commission().getStatus()).isEqualTo(
                     receive ? CommissionDO.STATUS_ACCEPTED : CommissionDO.STATUS_HANDOVER_RETURNED);
             assertThat(as(engineer, () -> todoProvider.list(engineer)))
@@ -176,11 +177,11 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
         jdbc.update("UPDATE fr_commission_handover SET status='PENDING' WHERE commission_id=?", commissionId);
         cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError(
                 () -> as(engineer, () -> handovers.receive(engineer, commissionId,
-                        new HandoverService.DecisionCommand(null, true), idem())),
+                        LegacyCommissionFixtures.reviewed(commissions, engineer, commissionId, null, true), idem())),
                 FranchiseCommissionErrorCodes.HISTORICAL_SETTLEMENT_REQUIRED);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE source_commission_id=?",Long.class,commissionId)).isZero();
         as(engineer, () -> handovers.returnPacket(engineer, commissionId,
-                new HandoverService.DecisionCommand("核对历史费用及原资料", false), idem()));
+                LegacyCommissionFixtures.reviewed(commissions, engineer, commissionId, "核对历史费用及原资料", false), idem()));
         assertThat(as(engineer, () -> todoProvider.list(engineer)))
                 .extracting(cn.iocoder.yudao.module.platform.workflow.TodoItem::key).doesNotContain(key);
     }
@@ -204,19 +205,19 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
         as(salesA1, () -> handovers.submit(salesA1,commission,packet(1,"P1/B1/F1",engineer.userId()),idem()));
         String receiveKey = idem();
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> as(engineer, () -> handovers.receive(engineer,commission,
-                new HandoverService.DecisionCommand(null,true),receiveKey))).hasMessageContaining("联系现负责人");
+                LegacyCommissionFixtures.reviewed(commissions, engineer, commission, null,true),receiveKey))).hasMessageContaining("联系现负责人");
         assertThat(jdbc.queryForObject("SELECT status FROM fr_commission WHERE id=?",String.class,commission))
                 .isEqualTo(CommissionDO.STATUS_HANDOVER_SUBMITTED);
         assertThat(jdbc.queryForObject("SELECT status FROM fr_commission_handover WHERE commission_id=?",String.class,commission))
                 .isEqualTo("PENDING");
         assertThat(jdbc.queryForObject("SELECT source_commission_id FROM fr_eng_project WHERE id=?",Long.class,project)).isNull();
-        var oldClient = new HandoverService.DecisionCommand(null,true,true);
+        var oldClient = as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions, engineer, commission, null,true,true));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> as(engineer, () -> handovers.receive(engineer,commission,oldClient,receiveKey)))
                 .hasMessageContaining("联系现负责人");
         var approve = new cn.iocoder.yudao.module.franchise.engineering.content.EngProjectService.ManagerCommand(engineer.userId(), "同意合同工程转交");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> as(engineer, () -> engProjects.changeManager(engineer,project,approve,idem())))
                 .isInstanceOf(ServiceException.class);
-        var transfer = new HandoverService.DecisionCommand(null,true);
+        var transfer = as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions, engineer, commission, null,true));
         String pairedClient = System.getProperty("franchise.handover.client");
         if (pairedClient != null) {
             receiveThroughMiniProgram(pairedClient, original, commission, project, receiveKey);
@@ -309,6 +310,7 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
         long customer = customerWithDispatchedDesign("P1/B1/F1");
         long contract = insertSignedContract(customer), id = commissionIdOf(customer);
         as(salesA1, () -> handovers.submit(salesA1, id, packet(1, "P1/B1/F1", engineer.userId()), idem()));
+        jdbc.update("UPDATE fr_commission_handover SET internal_contract_id=NULL, internal_plan_version=NULL WHERE commission_id=?", id);
         String rows = "SELECT * FROM fr_commission_handover WHERE commission_id=?";
         var original = jdbc.queryForMap(rows, id);
         var api = new cn.iocoder.yudao.module.franchise.commission.controller.admin.CommissionController(commissions, handovers, currentPost);
@@ -332,6 +334,21 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
     }
 
     @Test
+    void b01LegacyCommandsRequireReopeningEvenWhenContractStillMatches() {
+        long customer = customerWithDispatchedDesign("P1/B1/F1");
+        insertSignedContract(customer);
+        long id = commissionIdOf(customer);
+        as(salesA1, () -> handovers.submit(salesA1, id, packet(1, "P1/B1/F1", engineer.userId()), idem()));
+        var api = new cn.iocoder.yudao.module.franchise.commission.controller.admin.CommissionController(commissions, handovers, currentPost);
+        assertError(() -> as(engineer, () -> api.command(id, "packet-receive", Map.of("confirmed", true), idem())),
+                FranchiseCommissionErrorCodes.HANDOVER_BASIS_STALE);
+        assertError(() -> as(engineer, () -> api.command(id, "packet-return", Map.of("reason", "请补资料"), idem())),
+                FranchiseCommissionErrorCodes.HANDOVER_BASIS_STALE);
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_commission_handover WHERE commission_id=?", String.class, id)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE source_commission_id=?", Integer.class, id)).isZero();
+    }
+
+    @Test
     void importedSecondDispatchKeepsOriginalVersionHistory() {
         long customerId = customerWithDispatchedDesign("P1/B1/F1");
         insertSignedContract(customerId);
@@ -351,7 +368,7 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
                 String.class, commissionId)).isEqualTo("P2/B2/F2");
         // 接收：档案冻结版本与之一致
         as(engineer, () -> handovers.receive(engineer, commissionId,
-                new HandoverService.DecisionCommand("", true), idem()));
+                LegacyCommissionFixtures.reviewed(commissions, engineer, commissionId, "", true), idem()));
         long projectId = jdbc.queryForObject(
                 "SELECT id FROM fr_eng_project WHERE company_id = ? AND source_commission_id = ?",
                 Long.class, store.orgId(), commissionId);
@@ -375,7 +392,7 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
         insertSubmission(commissionId, 2); // V2 提交（area=120/floors=2，与 V1 预算 400 不同）
         as(salesA1, () -> handovers.submit(salesA1, commissionId, packet(1, "P1/B1/F1", engineer.userId()), idem()));
         as(engineer, () -> handovers.receive(engineer, commissionId,
-                new HandoverService.DecisionCommand("", true), idem()));
+                LegacyCommissionFixtures.reviewed(commissions, engineer, commissionId, "", true), idem()));
         long projectId = jdbc.queryForObject(
                 "SELECT id FROM fr_eng_project WHERE company_id = ? AND source_commission_id = ?",
                 Long.class, store.orgId(), commissionId);
@@ -496,13 +513,13 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
         // 存量待收包仍可读取原提交回执；接收时合同已失效，不得建空项目。
         as(salesA1, () -> handovers.submit(salesA1, commissionId, input, key));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> as(engineer, () -> handovers.receive(engineer, commissionId,
-                new HandoverService.DecisionCommand("", true), idem()))).isInstanceOf(ServiceException.class);
+                LegacyCommissionFixtures.reviewed(commissions, engineer, commissionId, "", true), idem()))).isInstanceOf(ServiceException.class);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE company_id=? AND source_commission_id=?",
                 Long.class, store.orgId(), commissionId)).isZero();
         assertThat(jdbc.queryForObject("SELECT status FROM fr_commission_handover WHERE commission_id=?", String.class, commissionId))
                 .isEqualTo("PENDING");
         as(engineer, () -> handovers.returnPacket(engineer, commissionId,
-                new HandoverService.DecisionCommand("请补签施工合同", false), idem()));
+                LegacyCommissionFixtures.reviewed(commissions, engineer, commissionId, "请补签施工合同", false), idem()));
         assertError(() -> as(salesA1, () -> handovers.submit(salesA1, commissionId, input, idem())),
                 FranchiseCommissionErrorCodes.HANDOVER_SIGNED_CONTRACT_REQUIRED);
         assertThat(jdbc.queryForObject("SELECT status FROM fr_commission WHERE id=?", String.class, commissionId)).isEqualTo("HANDOVER_RETURNED");
@@ -561,6 +578,137 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
                         + "'总部财务', 120.00, 2, 'EXCEPTION', ?, ?, now())",
                 IDS.incrementAndGet(), store.orgId(), commissionId, commissionId, version,
                 salesA1.userId(), salesA1.postId());
+    }
+
+
+    @Test
+    void b01AStaleOldConfirmationCannotUseAReplacementContractOrReturnItsPacket() {
+        long customerId = customerWithDispatchedDesign("P1/B1/F1");
+        long contractId = insertSignedContract(customerId), id = commissionIdOf(customerId);
+        as(salesA1, () -> handovers.submit(salesA1, id, packet(1, "P1/B1/F1", engineer.userId()), idem()));
+        jdbc.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=?", contractId);
+        insertSignedContract(customerId);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> as(engineer, () -> handovers.returnPacket(engineer, id,
+                new HandoverService.DecisionCommand("上次核对", false), idem()))).isInstanceOf(ServiceException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> as(engineer, () -> handovers.receive(engineer, id,
+                new HandoverService.DecisionCommand(null, true), idem()))).isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE source_commission_id=?", Integer.class,id)).isZero();
+    }
+    @Test
+    void b01ContractPlanAndPacketChangesInvalidateBothOldActions() {
+        long customer = customerWithDispatchedDesign("P1/B1/F1");
+        long contract = insertSignedContract(customer), id = commissionIdOf(customer);
+        var request = packet(1, "P1/B1/F1", engineer.userId());
+        as(salesA1, () -> handovers.submit(salesA1, id, request, idem()));
+        var first = as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions, engineer, id, "", true));
+        var oldReturn = as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions, engineer, id, "请重新移交", false));
+        jdbc.update("UPDATE fr_sale_contract SET payment_plan_version=2 WHERE id=?", contract);
+        assertError(() -> as(engineer, () -> handovers.receive(engineer, id, first, idem())), FranchiseCommissionErrorCodes.HANDOVER_BASIS_STALE);
+        assertError(() -> as(engineer, () -> handovers.returnPacket(engineer, id, oldReturn, idem())), FranchiseCommissionErrorCodes.HANDOVER_BASIS_STALE);
+        var stale = as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions, engineer, id, "计划已变", false));
+        jdbc.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=?", contract);
+        long replacement = insertSignedContract(customer);
+        assertError(() -> as(engineer, () -> handovers.returnPacket(engineer, id, stale, idem())), FranchiseCommissionErrorCodes.HANDOVER_BASIS_STALE);
+        var reread = as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions, engineer, id, null, true));
+        assertError(() -> as(engineer, () -> handovers.receive(engineer, id, reread, idem())), FranchiseCommissionErrorCodes.HANDOVER_BASIS_STALE);
+        as(engineer, () -> handovers.returnPacket(engineer, id,
+                LegacyCommissionFixtures.reviewed(commissions, engineer, id, "重新核对合同", false), idem()));
+        as(salesA1, () -> handovers.submit(salesA1, id, request, idem()));
+        assertError(() -> as(engineer, () -> handovers.returnPacket(engineer, id, oldReturn, idem())), FranchiseCommissionErrorCodes.HANDOVER_BASIS_STALE);
+        assertError(() -> as(engineer, () -> handovers.receive(engineer, id, first, idem())), FranchiseCommissionErrorCodes.HANDOVER_BASIS_STALE);
+        var current = as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions, engineer, id, null, true));
+        as(engineer, () -> handovers.receive(engineer, id, current, idem()));
+        assertThat(jdbc.queryForObject("SELECT sale_contract_id FROM fr_eng_project WHERE source_commission_id=?", Long.class, id)).isEqualTo(replacement);
+    }
+
+    @Test
+    void b01HistoricalPacketRequiresOneFreshReviewAndReplaysWithoutCreatingAnotherProject() {
+        long customer = customerWithDispatchedDesign("P1/B1/F1");
+        long contract = insertSignedContract(customer), id = commissionIdOf(customer);
+        as(salesA1, () -> handovers.submit(salesA1, id, packet(1, "P1/B1/F1", engineer.userId()), idem()));
+        jdbc.update("UPDATE fr_commission_handover SET internal_contract_id=NULL, internal_plan_version=NULL WHERE commission_id=?", id);
+        var confirmed = as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions, engineer, id, null, true));
+        assertThat(confirmed.reviewed()).isTrue();
+        var unverified = new HandoverService.DecisionCommand(null, true, false, confirmed.decisionToken(), false);
+        String key = idem();
+        assertError(() -> as(engineer, () -> handovers.receive(engineer, id, unverified, key)), FranchiseCommissionErrorCodes.HANDOVER_BASIS_STALE);
+        for (int i = 0; i < 2; i++) as(engineer, () -> handovers.receive(engineer, id, confirmed, key));
+        assertThat(jdbc.queryForObject("SELECT internal_contract_id FROM fr_commission_handover WHERE commission_id=?", Long.class, id)).isEqualTo(contract);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE source_commission_id=?", Integer.class, id)).isOne();
+    }
+
+
+    @Test
+    void b01ConcurrentReceivesWithDifferentKeysSerializeWithoutLockUpgrade() throws Exception {
+        long customer=customerWithDispatchedDesign("P1/B1/F1");
+        insertSignedContract(customer);
+        long id=commissionIdOf(customer);
+        as(salesA1, () -> handovers.submit(salesA1,id,packet(1,"P1/B1/F1",engineer.userId()),idem()));
+        var command=as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions,engineer,id,null,true));
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        currentPost.use(engineer);
+        try (var hold=jdbc.getDataSource().getConnection();var sql=hold.createStatement()) {
+            hold.setAutoCommit(false);
+            sql.execute("SELECT id FROM fr_commission_handover WHERE commission_id="+id+" FOR UPDATE");
+            java.util.concurrent.Callable<Throwable> submit=()->{
+                try { handovers.receive(engineer,id,command,idem()); return null; }
+                catch (Throwable e) { return e; }
+            };
+            var first=pool.submit(submit);
+            var second=pool.submit(submit);
+            awaitDecisionLocks("fr_commission_handover",2);
+            hold.commit();
+            var a=first.get(20,java.util.concurrent.TimeUnit.SECONDS);
+            var b=second.get(20,java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(a==null ^ b==null).as("only one manager command decided the packet").isTrue();
+            assertThat(a==null?b:a).as("business conflict, not a database deadlock").isInstanceOf(ServiceException.class);
+        } finally {
+            currentPost.clear();
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE source_commission_id=?",Integer.class,id)).isOne();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_command_event WHERE aggregate_id=? AND command='packet-receive'",Integer.class,id)).isOne();
+    }
+
+    @Test
+    void b01LockedContractChangesDuringAcceptanceRejectTheOldPacketAtomically() throws Exception {
+        long customer=customerWithDispatchedDesign("P1/B1/F1");
+        long contract=insertSignedContract(customer),id=commissionIdOf(customer);
+        as(salesA1, () -> handovers.submit(salesA1,id,packet(1,"P1/B1/F1",engineer.userId()),idem()));
+        var command=as(engineer, () -> LegacyCommissionFixtures.reviewed(commissions,engineer,id,null,true));
+        var pool=java.util.concurrent.Executors.newSingleThreadExecutor();
+        currentPost.use(engineer);
+        try(var hold=jdbc.getDataSource().getConnection();var sql=hold.createStatement()) {
+            hold.setAutoCommit(false);
+            sql.execute("SELECT id FROM fr_sale_contract WHERE id="+contract+" FOR UPDATE");
+            var accept=pool.submit(()->{
+                try { handovers.receive(engineer,id,command,idem()); return (Throwable)null; }
+                catch (Throwable e) { return e; }
+            });
+            awaitDecisionLocks("fr_sale_contract",1);
+            sql.executeUpdate("UPDATE fr_sale_contract SET payment_plan_version=payment_plan_version+1 WHERE id="+contract);
+            hold.commit();
+            assertThat(accept.get(20,java.util.concurrent.TimeUnit.SECONDS)).isInstanceOf(ServiceException.class);
+        } finally {
+            currentPost.clear();
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_commission_handover WHERE commission_id=?",String.class,id)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_project WHERE source_commission_id=?",Integer.class,id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_command_event WHERE aggregate_id=? AND command='packet-receive'",Integer.class,id)).isZero();
+    }
+
+    // Verify real PostgreSQL lock waits instead of relying on thread timing.
+    private void awaitDecisionLocks(String table,int waiters) throws InterruptedException {
+        for (int i=0;i<300;i++) {
+            int n=jdbc.queryForObject("""
+                    SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
+                    AND wait_event_type='Lock' AND query ILIKE ?
+                    """,Integer.class,"%"+table+"%");
+            if (n>=waiters) return;
+            Thread.sleep(30);
+        }
+        throw new AssertionError("expected "+waiters+" concurrent requests waiting for "+table);
     }
 
     private long insertSignedContract(long customerId) {

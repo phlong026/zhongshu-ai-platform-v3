@@ -245,7 +245,7 @@ class SixRoleCommissionIntegrationTest extends FranchisePgIntegrationTest {
         var packet=as(sales,()->handovers.submit(sales,id,new HandoverService.PacketCommand(2,null,null,null,null,null,java.time.LocalDate.now(),"交底",engineer.userId(),true,104L),key()));
         assertThat(packet.handovers().get(0).getDrawingFile()).contains("202").doesNotContain("http");
         assertThat(as(engineer,()->grants.requireReadable(engineer,id,2,CommissionDeliverableAccessPort.Slot.CONFIRMATION)).assetId()).isEqualTo(104);
-        as(engineer,()->handovers.returnPacket(engineer,id,new HandoverService.DecisionCommand("交底需补充",false),key()));
+        as(engineer,()->handovers.returnPacket(engineer,id,LegacyCommissionFixtures.reviewed(commissions, engineer, id, "交底需补充",false),key()));
         var newEngineer=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
         as(sales,()->handovers.submit(sales,id,new HandoverService.PacketCommand(2,null,null,null,null,null,java.time.LocalDate.now(),"补充交底",newEngineer.userId(),true,104L),key()));
         assertError(()->as(engineer,()->grants.requireReadable(engineer,id,2,CommissionDeliverableAccessPort.Slot.RESULT)),COMMISSION_FORBIDDEN);

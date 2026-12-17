@@ -25,7 +25,15 @@ public interface EngineeringPort {
     record HandoverProject(long sourceId, Long customerId, String customerName, String city, String phone,
                            BigDecimal area, Integer floors, long managerUserId,
                            String drawingVersion, String drawingFile, List<HandoverDocument> documents,
-                           String note, Long saleContractId, String frozenSchemeVersion) {
+                           String note, Long saleContractId, String frozenSchemeVersion, Integer reviewedPaymentPlanVersion) {
+        public HandoverProject(long sourceId, Long customerId, String customerName, String city, String phone,
+                               BigDecimal area, Integer floors, long managerUserId,
+                               String drawingVersion, String drawingFile, List<HandoverDocument> documents,
+                               String note, Long saleContractId, String frozenSchemeVersion) {
+            this(sourceId,customerId,customerName,city,phone,area,floors,managerUserId,drawingVersion,drawingFile,
+                    documents,note,saleContractId,frozenSchemeVersion,null);
+        }
+
         /** 旧委托调用方使用的来源名称。 */
         public long commissionId() { return sourceId; }
     }

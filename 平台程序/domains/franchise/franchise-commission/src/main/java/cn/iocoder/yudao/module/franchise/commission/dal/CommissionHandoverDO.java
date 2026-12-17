@@ -41,6 +41,8 @@ public class CommissionHandoverDO {
     private String note;
     /** M06-T03：提交时冻结的当时有效下发方案版本（后续变更留版本不覆盖） */
     private String frozenSchemeVersion;
+    private Long internalContractId;
+    private Integer internalPlanVersion;
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private String decisionToken;
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
