@@ -22,7 +22,13 @@ public class FinProjectLedgerService {
     public record Details(String name,String category,String counterparty,String accountName,
                           String transactionNo,String voucherFileId,String note,String engineeringAmountCents,
                           String effectivePayableAmountCents,String revisionDifferenceCents,
-                          String payablePaidCents,String payableRemainingCents) {
+                          String payablePaidCents,String payableRemainingCents,String payableHold,String postedRemainingCents) {
+        public Details(String name,String category,String counterparty,String accountName,String transactionNo,
+                       String voucherFileId,String note,String engineeringAmountCents,String effectivePayableAmountCents,
+                       String revisionDifferenceCents,String payablePaidCents,String payableRemainingCents) {
+            this(name,category,counterparty,accountName,transactionNo,voucherFileId,note,engineeringAmountCents,
+                    effectivePayableAmountCents,revisionDifferenceCents,payablePaidCents,payableRemainingCents,null,null);
+        }
         public Details(String name,String category,String counterparty,String accountName,String transactionNo,
                        String voucherFileId,String note,String engineeringAmountCents,
                        String effectivePayableAmountCents,String revisionDifferenceCents) {
@@ -120,6 +126,7 @@ public class FinProjectLedgerService {
           CASE WHEN linked.id IS NOT NULL AND q.status<>'已作废' THEN q.total_cents::text END AS effective_payable_amount_cents,
           CASE WHEN linked.id IS NOT NULL AND q.status<>'已作废' THEN (linked.amount_cents-q.total_cents)::text END AS revision_difference_cents,
           ps.paid_cents::text AS payable_paid_cents, ps.remaining_cents::text AS payable_remaining_cents,
+          ps.hold AS payable_hold,ps.posted_cents::text AS posted_remaining_cents,
           COALESCE(r.counterparty,q.recipient,original_receipt.counterparty) AS counterparty,
           COALESCE(m.account_name,r.account_name) AS account_name,
           COALESCE(m.transaction_no,r.transaction_no,f.transaction_no) AS transaction_no,
@@ -181,7 +188,7 @@ public class FinProjectLedgerService {
         // Stable type/ID ordering makes the revision independent of the requested page and page size.
         var revision=jdbc.queryForObject(SCOPE+"""
             SELECT count(*),md5(COALESCE(string_agg(md5(jsonb_build_array(l.type,l.id,l.occurred_on,l.amount_cents,
-              l.status,ps.paid_cents,ps.remaining_cents)::text),'' ORDER BY l.type,l.id),''))
+              l.status,ps.paid_cents,ps.remaining_cents,ps.hold,ps.posted_cents)::text),'' ORDER BY l.type,l.id),''))
             FROM ledger l LEFT JOIN payable_amounts ps ON l.type='PAYABLE' AND ps.id=l.id
             """+filter,(rs,n)->new LedgerRevision(rs.getLong(1),rs.getString(2)),project,org,org);
         return new Ledger(summary, rows(org, project, pageNo, pageSize, filter, false, revision.total()),
@@ -198,17 +205,23 @@ public class FinProjectLedgerService {
                 (rs,n)->new Row(rs.getLong("id"),rs.getString("type"),rs.getObject("occurred_on",LocalDate.class),rs.getLong("amount_cents"),limited ? null : rs.getString("source_ref"),rs.getString("status"),
                         limited ? null : rs.getString("original_expense_id"),rs.getString("record_id"),
                         limited ? new Details(rs.getString("name"), rs.getString("category"), null, null, null, null, null,
-                                null, null, null, rs.getString("payable_paid_cents"), rs.getString("payable_remaining_cents"))
+                                null, null, null, rs.getString("payable_paid_cents"), rs.getString("payable_remaining_cents"),
+                                rs.getString("payable_hold"),rs.getString("posted_remaining_cents"))
                                 : new Details(rs.getString("name"),rs.getString("category"),rs.getString("counterparty"),rs.getString("account_name"),
                                 rs.getString("transaction_no"),rs.getString("voucher_file_id"),rs.getString("note"),
                                 rs.getString("engineering_amount_cents"),rs.getString("effective_payable_amount_cents"),
                                 rs.getString("revision_difference_cents"),
-                                rs.getString("payable_paid_cents"),rs.getString("payable_remaining_cents"))),project,org,org,pageSize,(long)(pageNo-1)*pageSize);
+                                rs.getString("payable_paid_cents"),rs.getString("payable_remaining_cents"),
+                                rs.getString("payable_hold"),rs.getString("posted_remaining_cents"))),project,org,org,pageSize,(long)(pageNo-1)*pageSize);
         return new PageResult<>(rows,total);
     }
 
+    // 付款授权只能看应付构成，不能因查看待核状态获得工程成本、利润、收款人或凭据。
+    public record PayableSplit(String postedOutstandingCents, String materialReviewCents, String materialReviewCount,
+                               String otherHoldCents, String otherHoldCount, String actionableOutstandingCents) {}
     public record ManagerSummary(String receivedCents, String receivableCents, String payableOutstandingCents,
-                                 String confirmedCostCents, String grossProfitCents, String companyNetPaidCents) {}
+                                 String confirmedCostCents, String grossProfitCents, String companyNetPaidCents,
+                                 PayableSplit payableSplit) {}
     public record ManagerLedger(ManagerSummary summary, PageResult<Row> entries, String projectName, List<String> sections,
                                 FinProjectAccountingService.ManagerBreakdown breakdown) {}
     public record ManagerAccess(String managerUserId, List<String> sections) {}
@@ -242,7 +255,11 @@ public class FinProjectLedgerService {
                 payments ? text(facts, "payableOutstandingCents") : null,
                 costs ? text(facts, "confirmedCostCents") : null,
                 ProjectLedgerVisibility.PROFIT.contains(mask) ? text(facts, "grossProfitCents") : null,
-                payments ? text(facts, "companyNetPaidCents") : null);
+                payments ? text(facts, "companyNetPaidCents") : null,
+                payments ? new PayableSplit(text(facts, "postedOutstandingCents"),
+                        text(facts, "materialReviewCents"), text(facts, "materialReviewCount"),
+                        text(facts, "otherHoldCents"), text(facts, "otherHoldCount"),
+                        text(facts, "actionableOutstandingCents")) : null);
         boolean canReadBreakdown = switch (section) {
             case "" -> false;
             case "receipts", "receivables" -> true;

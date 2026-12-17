@@ -32,6 +32,78 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     FinPaymentService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
     FinRefundThreeDirectionIntegrationTest.Config.class})
 class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
+    @Test @SuppressWarnings("unchecked")
+    void payableSplitRetainsPaidCashAndCountsZeroBalanceCancellations() throws Exception {
+        long org=finance.orgId();
+        String scope="project:"+project;
+        var ids=new ArrayList<Long>();
+        for (int i=0;i<2;i++) {
+            long due=i==0?10000:4000, paid=i==0?3000:4000;
+            long q=payments.registerPayable(finance,"a06-registered-"+i,
+                    new FinPaymentService.PayableCommand(org,project,"engineering",due,"材料商"+i,"原材料凭据"+i));
+            ids.add(q);
+            long material=IdWorker.getId(), supply=IdWorker.getId();
+            jdbc.update("INSERT INTO fr_eng_material(id,company_id,project_id,name) VALUES(?,?,?,'材料')",material,org,project);
+            jdbc.update("INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,payable_id,quantity,status) VALUES(?,?,?,?,?,1,'READY_FINANCE')",
+                    supply,org,project,material,q);
+            payments.register(finance,"a06-paid-"+i,new FinPaymentService.PaymentCommand(
+                    q,paid,LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,null,"COMPANY",null,null,"现金"));
+            jdbc.update("UPDATE fr_eng_supply SET quantity=0,status='CANCELLED' WHERE id=?",supply);
+            jdbc.update("""
+                INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,org_id,revision,command,payload,actor_user_id,payload_hash)
+                VALUES(?,'franchise','fr-eng-project',?,?,?,'eng-material-adjust',jsonb_build_object('materialId',?::text,'quantity',0)::text,?,repeat('a',64))
+                """,IdWorker.getId(),project,org,i+1,material,finance.userId());
+        }
+        workbench.register(finance,"a06-normal",new FinWorkbenchService.EntryCommand(
+                scope,"payable","其他费用","其他费用",2000,LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),"代办",null,null,null));
+        jdbc.update("INSERT INTO fr_eng_expense(id,company_id,project_id,name,purpose,amount_cents,author_user_id) VALUES(?,?,?,'确认未挂账','LABOR',700,?)",
+                IdWorker.getId(),org,project,finance.userId());
+        var ledger=workbench.ledger(org,scope);
+        var s=(Map<String,Object>)ledger.get("summary");
+        assertThat(((Number)s.get("outstanding_cents")).longValue()).isEqualTo(2000);
+        assertThat(((Number)s.get("committed_cents")).longValue()).isEqualTo(16700);
+        assertThat(((Number)s.get("paid_cents")).longValue()).isEqualTo(7000);
+        assertThat(s).containsEntry("posted_outstanding_cents","9000").containsEntry("material_review_cents","7000")
+                .containsEntry("material_review_count",2L).containsEntry("actionable_outstanding_cents","2000")
+                .containsEntry("unlinked_expense_cents","700").containsEntry("contract_linked",true);
+        assertThat((List<Map<String,Object>>)ledger.get("entries")).filteredOn(r->"CANCELLED".equals(r.get("payable_hold")))
+                .extracting(r->r.get("payable_id")).containsExactlyInAnyOrder(ids.get(0).toString(),ids.get(1).toString());
+        assertThat((Map<String,Object>)ledger.get("accounting")).containsEntry("payableOutstandingCents","2000")
+                .containsEntry("postedOutstandingCents","9000").containsEntry("materialReviewCents","7000")
+                .containsEntry("materialReviewCount",2L).containsEntry("actionableOutstandingCents","2000")
+                .containsEntry("unlinkedExpenseCents","700").containsEntry("companyNetPaidCents","7000");
+        var page=projectLedger.pageInSection(org,project,1,20,"payables");
+        assertThat(page.entries().getList()).filteredOn(r->ids.contains(r.id())).hasSize(2)
+                .allSatisfy(r->{
+                    assertThat(r.details().payableRemainingCents()).isEqualTo("0");
+                    assertThat(r.details().payableHold()).isEqualTo("CANCELLED");
+                    assertThat(r.details().postedRemainingCents()).isEqualTo(r.id()==ids.get(0)?"7000":"0");
+                });
+        var path=System.getProperty("ledger.fixture.a06Path");
+        if(path!=null) Files.writeString(Path.of(path),cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(
+                Map.of("ledger",ledger,"page",page)));
+        var manager=fixture.post(org,"project-manager",null);
+        var boss=fixture.post(org,"boss",null);
+        jdbc.update("UPDATE fr_eng_project SET manager_user_id=? WHERE id=?",manager.userId(),project);
+        var hidden=projectLedger.managerPage(manager,project,1,20,"payables",accounting);
+        assertThat(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(hidden.summary()))
+                .doesNotContain("postedOutstandingCents","materialReviewCount","unlinkedExpenseCents");
+        projectLedger.saveManagerAccess(boss,project,manager.userId(),List.of("payments"));
+        var visible=projectLedger.managerPage(manager,project,1,20,"payables",accounting);
+        assertThat(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(visible.summary()))
+                .contains("\"postedOutstandingCents\":\"9000\"","\"materialReviewCount\":\"2\"","\"actionableOutstandingCents\":\"2000\"")
+                .doesNotContain("unlinkedExpenseCents");
+        assertThat(visible.breakdown().list()).extracting(FinProjectAccountingService.BreakdownLine::amountCents).containsExactly("2000");
+        jdbc.update("UPDATE fr_eng_supply SET quantity=2,status='PENDING_TERMS' WHERE payable_id=?",ids.get(0));
+        assertThat((Map<String,Object>)workbench.ledger(org,scope).get("summary"))
+                .containsEntry("material_review_count",1L).containsEntry("material_review_cents","0")
+                .containsEntry("other_hold_count",1L).containsEntry("other_hold_cents","7000")
+                .containsEntry("posted_outstanding_cents","9000").containsEntry("actionable_outstanding_cents","2000");
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?",project);
+        assertThat((Map<String,Object>)workbench.ledger(org,scope).get("summary")).containsEntry("contract_linked",false);
+        assertThat(jdbc.queryForObject("SELECT sum(amount_cents) FROM fr_fin_payment WHERE project_id=?",Long.class,project)).isEqualTo(7000);
+    }
+
     @Test void explicitCompanyAssignmentResolvesAnUncategorisedHistoricalPayment() {
         var date = LocalDate.now();
         var month = java.time.YearMonth.from(date).toString();

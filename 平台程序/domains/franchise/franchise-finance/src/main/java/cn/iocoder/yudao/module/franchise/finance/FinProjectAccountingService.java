@@ -126,8 +126,8 @@ public class FinProjectAccountingService {
           (SELECT COALESCE(sum(amount_cents),0) FROM engineering_expenses
             WHERE status='REGISTERED' AND payable_id IS NULL) AS unlinked_expense_cents,
           (SELECT COALESCE(jsonb_object_agg(category,amount::text),'{}'::jsonb)::text FROM cost_categories) AS cost_categories,
-          (SELECT cents FROM payable_balance) AS outstanding_cents,
-          (SELECT COALESCE(sum(amount_cents),0) FROM rs) AS received_cents,
+        """ + FinWorkbenchService.BALANCE_COLUMNS + """
+          , (SELECT COALESCE(sum(amount_cents),0) FROM rs) AS received_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='client') AS client_refunded_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM ms WHERE funding_type='COMPANY') AS paid_cents,
           (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY') AS expense_refunded_cents,
@@ -230,6 +230,12 @@ public class FinProjectAccountingService {
         result.put("grossProfitCents",revenue==null?null:Long.toString(Math.subtractExact(revenue,cost)));
         result.put("receivableCents",Long.toString(amount(row.get("receivable_cents"))));
         result.put("payableOutstandingCents",Long.toString(amount(row.get("outstanding_cents"))));
+        result.put("postedOutstandingCents",row.get("posted_outstanding_cents"));
+        result.put("materialReviewCents",row.get("material_review_cents"));
+        result.put("materialReviewCount",row.get("material_review_count"));
+        result.put("otherHoldCents",row.get("other_hold_cents"));
+        result.put("otherHoldCount",row.get("other_hold_count"));
+        result.put("actionableOutstandingCents",row.get("actionable_outstanding_cents"));
         result.put("engineeringSettled",row.get("engineering_settled"));
         // sourceHash 始终供下一次财务核对使用。历史签名只读，不能充当新提交的令牌。
         String hash=DigestUtil.sha256Hex("project-finance:v2:"+row.get("financial_basis"));

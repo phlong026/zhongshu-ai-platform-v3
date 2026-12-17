@@ -672,21 +672,37 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
           UNION ALL SELECT e.id,'CONFIRMED_ENGINEERING_COST',(e.create_time AT TIME ZONE 'Asia/Shanghai')::date,e.amount_cents,e.name,e.purpose,NULL,'已确认'
              FROM engineering_expenses e WHERE e.status='REGISTERED' AND e.payable_id IS NULL),
         """ + PAYABLE_AMOUNTS + """
-        , payable_balance AS (SELECT COALESCE(sum(remaining_cents),0) AS cents FROM payable_amounts)
+        , payable_balance AS (
+          SELECT COALESCE(sum(remaining_cents),0) AS cents,
+            COALESCE(sum(posted_cents),0)::text AS posted_outstanding_cents,
+            COALESCE(sum(posted_cents) FILTER (WHERE hold='CANCELLED'),0)::text AS material_review_cents,
+            count(*) FILTER (WHERE hold='CANCELLED') AS material_review_count,
+            COALESCE(sum(posted_cents) FILTER (WHERE hold IS NOT NULL AND hold<>'CANCELLED'),0)::text AS other_hold_cents,
+            count(*) FILTER (WHERE hold IS NOT NULL AND hold<>'CANCELLED') AS other_hold_count,
+            COALESCE(sum(posted_cents) FILTER (WHERE hold IS NULL),0)::text AS actionable_outstanding_cents
+          FROM payable_amounts)
         """; }
 
     // Shared by the workbench totals and the individual project ledger rows.
     static final String PAYABLE_AMOUNTS = """
-        payable_amounts AS (
-          SELECT q.id, paid.cents AS paid_cents, CASE WHEN
+        payable_facts AS MATERIALIZED (
+          SELECT q.id, paid.cents AS paid_cents,
+            CASE WHEN q.stage='engineering' THEN CASE WHEN
         """ + MATERIAL_REVIEW_ID + """
-            IS NOT NULL THEN 0 ELSE GREATEST(0,
+                IS NOT NULL THEN 'CANCELLED'
+              WHEN EXISTS(SELECT 1 FROM fr_eng_supply s WHERE s.company_id=q.company_id
+                AND s.project_id=q.project_id AND s.payable_id=q.id AND s.status='PENDING_TERMS') THEN 'REPRICE'
+              WHEN NOT
+        """ + MaterialReturnResolutionSql.ALLOW_ORDINARY_PAYMENT + """
+                THEN 'RETURN'
+              END
+            END AS hold, GREATEST(0,
             CASE WHEN q.source_type='reimbursement' THEN advance.amount_cents
               - COALESCE((SELECT sum(f.amount_cents) FROM fs f
                  WHERE f.payment_id=advance.id AND f.funding_type='EMPLOYEE'),0)
               +
         """ + EmployeeRecoverySql.CURRENT + """
-              ELSE q.total_cents END - paid.cents) END AS remaining_cents
+              ELSE q.total_cents END - paid.cents) AS posted_cents
           FROM qs q
           LEFT JOIN fr_fin_payment advance ON q.source_type='reimbursement'
             AND advance.id::text=q.source_ref AND advance.company_id=q.company_id
@@ -698,7 +714,20 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             ) returns WHERE m.payable_id=q.id
           ) paid
           WHERE NOT q.deleted AND q.status<>'已作废'
-            AND (q.source_type IS DISTINCT FROM 'reimbursement' OR advance.id IS NOT NULL))
+            AND (q.source_type IS DISTINCT FROM 'reimbursement' OR advance.id IS NOT NULL)),
+        payable_amounts AS (
+          -- 保留旧端的未付口径，仅排除取消待核。新端用独立字段，不从最近 500 条原单倒算。
+          SELECT *, CASE WHEN hold='CANCELLED' THEN 0 ELSE posted_cents END AS remaining_cents FROM payable_facts)
+        """;
+
+    static final String BALANCE_COLUMNS = """
+          (SELECT cents FROM payable_balance) AS outstanding_cents,
+          (SELECT posted_outstanding_cents FROM payable_balance) AS posted_outstanding_cents,
+          (SELECT material_review_cents FROM payable_balance) AS material_review_cents,
+          (SELECT material_review_count FROM payable_balance) AS material_review_count,
+          (SELECT other_hold_cents FROM payable_balance) AS other_hold_cents,
+          (SELECT other_hold_count FROM payable_balance) AS other_hold_count,
+          (SELECT actionable_outstanding_cents FROM payable_balance) AS actionable_outstanding_cents
         """;
 
     private static final String EXTERNAL_CASH = """
@@ -743,8 +772,11 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
               (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='client') AS refunded_cents,
               (SELECT COALESCE(sum(amount_cents),0) FROM fs WHERE refund_direction='expense' AND funding_type='COMPANY') AS expense_refunded_cents,
               (SELECT cents FROM confirmed_cost) AS committed_cents,
-              (SELECT cents FROM payable_balance) AS outstanding_cents
-            """,args);
+              (SELECT COALESCE(sum(amount_cents),0)::text FROM engineering_expenses
+                WHERE status='REGISTERED' AND payable_id IS NULL) AS unlinked_expense_cents,
+              EXISTS(SELECT 1 FROM chosen p JOIN fr_sale_contract c ON c.id=p.sale_contract_id AND c.company_id=p.company_id
+                WHERE c.status='SIGNED' AND NOT c.deleted) AS contract_linked,
+            """ + BALANCE_COLUMNS,args);
         Map<String,Object> monthSummary = null;
         if (period!=null) monthSummary=jdbc.queryForMap(cte()+EXTERNAL_CASH+"""
             , period AS (SELECT ?::date AS start_day,?::date AS end_day)
@@ -773,6 +805,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
               COALESCE(m.funding_type,f.funding_type,'COMPANY') funding_type,
               original.id::text AS original_expense_id,original.amount_cents::text AS engineering_amount_cents,
               (SELECT amount_cents FROM scoped_costs WHERE id=q.id AND e.type='PAYABLE') AS retained_cost_cents,
+              balance.hold AS payable_hold, balance.posted_cents::text AS posted_remaining_cents,
               CASE WHEN original.id IS NOT NULL AND q.status<>'已作废' THEN q.total_cents::text END AS effective_payable_amount_cents,
               CASE WHEN original.id IS NOT NULL AND q.status<>'已作废' THEN (original.amount_cents-q.total_cents)::text END AS revision_difference_cents,
               COALESCE((SELECT c.payload::jsonb#>>'{supplement,note}' FROM pf_command_event c
@@ -783,6 +816,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
                 ORDER BY c.revision DESC LIMIT 1), original.note) note
             FROM entries e LEFT JOIN ms m ON e.type IN ('PAYMENT','ADVANCE') AND m.id=e.id
             LEFT JOIN qs q ON q.id=CASE WHEN e.type='PAYABLE' THEN e.id ELSE m.payable_id END
+            LEFT JOIN payable_amounts balance ON e.type='PAYABLE' AND balance.id=q.id
             LEFT JOIN fr_fin_after_sale_expense af ON af.company_id=q.company_id AND af.payable_id=q.id
             LEFT JOIN rs r ON e.type='RECEIPT' AND r.id=e.id
             LEFT JOIN fs f ON e.type IN ('REFUND','EXPENSE_REFUND') AND f.id=e.id

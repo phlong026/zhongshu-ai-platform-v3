@@ -606,6 +606,41 @@ class HeadquartersReadIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void cancelledPayableShowsReviewInReadOnlyOriginalEvenAtZeroBalance() {
+        long project=project(companyA,customerA,contract(companyA,customerA,7001));
+        long payable=id(), material=id(), event=id();
+        jdbc.update("INSERT INTO fr_fin_payable(id,company_id,project_id,stage,total_cents,recipient,status) VALUES(?,?,?,'engineering',5000,'材料商','已结清')",
+                payable,companyA,project);
+        jdbc.update("INSERT INTO fr_fin_payment(id,company_id,payable_id,project_id,amount_cents,operator_user_id) VALUES(?,?,?,?,5000,?)",
+                id(),companyA,payable,project,user);
+        jdbc.update("INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,payable_id,quantity,status) VALUES(?,?,?,?,?,0,'CANCELLED')",
+                id(),companyA,project,material,payable);
+        jdbc.update("""
+                INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,org_id,revision,command,payload,actor_user_id,payload_hash)
+                VALUES(?,'franchise','fr-eng-project',?,?,1,'eng-material-adjust',
+                  jsonb_build_object('materialId',?::text,'quantity',0)::text,?,repeat('a',64))
+                """,event,project,companyA,material,user);
+        assertThat(reads.detail("payables",payable)).containsEntry("materialReviewPending",true)
+                .containsEntry("readOnly",true).containsEntry("status","已结清");
+        assertThat(reads.page("payables", filter(null,companyA,1,20)).list())
+                .filteredOn(r->s(payable).equals(r.get("id"))).singleElement().satisfies(r->assertThat(r).containsEntry("materialReviewPending",true));
+        var ledger=reads.ledger(companyA,"project:"+project);
+        var summary=(Map<String,Object>)ledger.get("summary");
+        assertThat(summary).containsEntry("material_review_count",1L).containsEntry("material_review_cents","0")
+                .containsEntry("posted_outstanding_cents","0").containsEntry("actionable_outstanding_cents","0");
+        assertThat(((Number)summary.get("paid_cents")).longValue()).isEqualTo(5000);
+        assertThat((List<Map<String,Object>>)ledger.get("entries")).anySatisfy(row->
+                assertThat(row).containsEntry("id",s(payable)).containsEntry("payable_hold","CANCELLED"));
+        jdbc.update("""
+                INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,org_id,revision,command,actor_user_id,payload_hash)
+                VALUES(?,'franchise','fin-material-review',?,?,1,'fin-payable-material-review',?,repeat('b',64))
+                """,id(),event,companyA,user);
+        assertThat(reads.detail("payables",payable)).containsEntry("materialReviewPending",false)
+                .containsEntry("status","已结清");
+    }
+
+    @Test
     void financeUsesCanonicalCompanyTenantAndDoesNotJoinOtherCompaniesCounterparties() {
         long ownReceipt = receipt(companyA, "本公司收款", 5000, 9001), otherReceipt = receipt(foreignCompany, "外租户收款", 9000, 9002);
         assertThat(jdbc.queryForObject("SELECT tenant_id FROM fr_fin_receipt WHERE id=?", Long.class, ownReceipt)).isEqualTo(1);
