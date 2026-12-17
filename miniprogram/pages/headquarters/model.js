@@ -50,9 +50,11 @@ function page(value, expectedPage, readonly = true) {
       || readonly && (value.readOnly !== true || value.pageNo !== expectedPage)) throw Error('分页数据不完整，请刷新重试');
   return value;
 }
+const financeStatus = (kind,row) => kind==='payables' && row.materialReviewPending===true
+  ? '材料取消待核 · '+status(row.status) : status(row.status);
 function card(kind, row) {
   const result = { id: api.id(row.id), name: text(row.name), companyId: api.id(row.companyId), companyName: text(row.companyName),
-    brandName: brand(row), status: status(row.status), amount: '', lines: [] };
+    brandName: brand(row), status: financeStatus(kind,row), amount: '', lines: [] };
   if (kind === 'customers') {
     result.lines = [row.phone && '电话 ' + row.phone, row.ownerName && '跟进人 ' + row.ownerName, row.nextVisitDate && '下次联系 ' + date(row.nextVisitDate)].filter(Boolean);
     const workflow = row.workflow || {};
@@ -133,7 +135,7 @@ function project(row, register) {
 }
 function finance(kind, row, register) {
   if (row.readOnly !== true) throw Error('当前财务记录不是总部只读视图');
-  return { id: api.id(row.id), name: text(row.name), companyId: api.id(row.companyId), companyName: text(row.companyName), brandName: brand(row), status: status(row.status),
+  return { id: api.id(row.id), name: text(row.name), companyId: api.id(row.companyId), companyName: text(row.companyName), brandName: brand(row), status: financeStatus(kind,row),
     fields: fields(row, FINANCE_FIELDS), files: kind !== 'payables' && row.assetId ? [register({ type: 'finance', kind, id: api.id(row.id), assetId: api.id(row.assetId) }, '登记凭证')] : [] };
 }
 function books(rows) {
@@ -172,11 +174,18 @@ function accounting(value,scope) {
 }
 function ledger(value,scope) {
   if (!value || !value.summary || !Array.isArray(value.entries)) throw Error('账本数据不完整');
-  const names = { received_cents: '已收款', paid_cents: '已付款', refunded_cents: '客户退款', expense_refunded_cents: '支出退回', committed_cents: '应付总额', outstanding_cents: '待付款', receivable_cents: '待收款' };
-  const types = { RECEIPT: '收款', PAYABLE: '应付', PAYMENT: '付款', ADVANCE: '垫付', REFUND: '客户退款', EXPENSE_REFUND: '支出退回' };
+  const names = { received_cents: '已收款', paid_cents: '已付款', refunded_cents: '客户退款', expense_refunded_cents: '支出退回', committed_cents: '已确认成本' };
+  const Commitments = require('../../utils/ledger-commitments');
+  const split=Commitments.payableRows(value.summary);
+  const summary=Object.entries(names).map(([key,label])=>({label,value:money(value.summary[key],{na:'—'})}));
+  const expanded=scope==='company'?[]:[Commitments.receivable(value.summary,value.accounting,scope)];
+  expanded.push(...split);
+  summary.push(...expanded.map(row=>({label:row.label,value:row.value==='—'?'—':'¥ '+row.value})));
+  if (!split.length) summary.push({label:'待付（旧口径）',value:money(value.summary.outstanding_cents,{na:'—'})});
+  const types = { ALLOCATED_COST:'分入费用', CONFIRMED_ENGINEERING_COST:'已确认工程费用 · 待挂账', RECEIPT: '收款', PAYABLE: '应付', PAYMENT: '付款', ADVANCE: '垫付', REFUND: '客户退款', EXPENSE_REFUND: '支出退回' };
   const kinds = { RECEIPT: 'receipts', PAYABLE: 'payables', PAYMENT: 'payments', ADVANCE: 'payments', REFUND: 'refunds', EXPENSE_REFUND: 'refunds' };
-  return { accounting:accounting(value.accounting,scope), summary: Object.entries(names).map(([key, label]) => ({ label, value: money(value.summary[key]) })), truncated: value.truncated === true,
+  return { accounting:accounting(value.accounting,scope), summary, truncated: value.truncated === true,
     entries: value.entries.map((row, index) => ({ id: api.id(row.id), key: row.type + ':' + row.id + ':' + index, kind: kinds[row.type] || '', type: types[row.type] || text(row.type),
-      name: text(row.name), date: date(row.date), amount: money(row.amount_cents), status: status(row.status), note: row.note || '', counterparty: row.counterparty || '' })) };
+      name: text(row.name), date: date(row.date), amount: money(row.amount_cents), status: Commitments.holdLabel(row.payable_hold) || status(row.status), note: row.note || '', counterparty: row.counterparty || '' })) };
 }
 module.exports = { SECTIONS, FINANCE, STEP_NAMES, context, page, card, customer, records, documents, siteRecords, project, finance, books, ledger, title, text, money, measurementObservations };

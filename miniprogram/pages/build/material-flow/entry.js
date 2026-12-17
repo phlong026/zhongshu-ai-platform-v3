@@ -126,6 +126,8 @@ function apply(view, bundle, materialId) {
   view.plan.unpriced = active.filter(line => !line.payableId).length;
   // A mixed plan can already have payments. Its totals only cover recorded payables.
   view.plan.hasPayables = view.plan.lines.some(line => !!line.payableId);
+  if (view.materialFinanceVisible && view.plan.hasPayables)
+    view.plan.payableSplit=P.fundsSummary([view.plan],[],bundle.detail.id);
   const index = view.fields.findIndex(field => field.key === 'actual');
   if (index >= 0) {
     view.fields.splice(index, 0, { key: 'batchExpected', label: '本批应到数量（短货时填写）', type: 'digit' });

@@ -501,3 +501,16 @@ test('runtime-16: 工作台与账本仅同轮共读，无条件收款不吞待�
  assert.equal(books().length,3);
  env.page.onHide();
 });
+
+test('负责人只在付款授权内见取消待核和可办理；未挂成本不可由付款授权推出', async () => {
+  const payableSplit={postedOutstandingCents:'9000',materialReviewCents:'7000',materialReviewCount:'2',
+    otherHoldCount:'0',otherHoldCents:'0',actionableOutstandingCents:'2000'};
+  const ledger={projectName:'甲工程',summary:{receivedCents:'0',receivableCents:null,payableOutstandingCents:'2000',
+    companyNetPaidCents:'7000',payableSplit},breakdown:{total:0,list:[]}};
+  const restricted=await realLedger('project-manager',{...ledger,sections:[]});
+  assert.doesNotMatch(restricted.text(),/取消待核|可办理小计|已挂未付/);
+  const allowed=await realLedger('project-manager',{...ledger,sections:['payments']});
+  assert.match(allowed.text(),/取消待核.*2 笔.*70\.00/);
+  assert.match(allowed.text(),/可办理小计.*20\.00/);
+  assert.doesNotMatch(allowed.text(),/待挂账成本/);
+});

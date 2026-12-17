@@ -1,4 +1,5 @@
 const { day } = require('../../../utils/finance-date');
+const Commitments = require('../../../utils/ledger-commitments');
 const maxId = '9223372036854775807';
 function id(value) {
   if (typeof value === 'number' && !Number.isSafeInteger(value)) return '';
@@ -65,6 +66,13 @@ function view(row, projectId) {
   const latest = row.latestSnapshot == null ? null : snapshot(row.latestSnapshot, projectId);
   if ((row.state === 'UNCONFIRMED') !== (latest == null) || latest && latest.version !== version(row.version)) throw Error('核算版本不一致，请重新加载');
   const current = amounts(row);
+  const split = Commitments.payableRows(row,true);
+  if (split.length) {
+    current.hasPayableSplit=true;
+    current.holdRows=holdRows(row);
+    current.outstandingText=split[0].value;
+    current.metrics=current.metrics.filter(item=>item.key!=='payableOutstandingCents').concat(split);
+  }
   // 工程约定只读原账给出的余额。没有正式合同不等于已经结清，也不能用项目净收倒算。
   const contractUnlinked = !id(row.contractId) && row.contractRevenueCents == null;
   const needsReview = contractUnlinked && row.engineeringAgreementNeedsReview === true;
@@ -99,4 +107,8 @@ function history(response, projectId, pageNo) {
     throw Error('核算历史分页响应无效');
   return { rows: response.list.map(row => snapshot(row, projectId)), total: Number(response.total) };
 }
-module.exports = { id, money, costCategory, view, snapshot, history };
+function holdRows(split) {
+  if (!split || !(Number(split.materialReviewCount) > 0 || Number(split.otherHoldCount) > 0)) return [];
+  return Commitments.payableRows(split,true).filter(row => row.key !== 'unlinked');
+}
+module.exports = { id, money, holdRows, holdLabel: Commitments.holdLabel, costCategory, view, snapshot, history };
