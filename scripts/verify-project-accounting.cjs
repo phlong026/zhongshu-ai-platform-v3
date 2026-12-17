@@ -82,6 +82,11 @@ test('未关联正式合同的旧项目只列示工程约定待收，无约定�
     const review = page({ ...unlinked, engineeringAgreementNeedsReview: true }, ownerView);
     assert.match(review, /收据归属或状态待核/);
     assert.match(review, /工程约定待收\s*—/);
+    const mixed = page({ ...unlinked, engineeringAgreementNeedsReview: true, agreementReviewCount: 2,
+      verifiedEngineeringAgreedReceivableCents: '60000' }, ownerView);
+    assert.match(mixed, /工程约定待收（已核）\s*¥\s*600\.00/);
+    assert.match(mixed, /待核 2 期/);
+    assert.doesNotMatch(mixed, /正式合同待收|已结清/);
     assert.doesNotMatch(review, /工程约定待收\s*¥|已结清/);
   }
   assert.match(page({ ...unlinked, engineeringAgreedReceivableCents: undefined }), /工程约定待收\s*—/);
@@ -269,6 +274,10 @@ test('现有项目账本接入核算入口，切到公司账时清除项目核�
   assert.match(bookText(), /收据归属或状态待核/);
   assert.match(bookText(), /工程约定待收\s*—/);
   assert.doesNotMatch(bookText(), /工程约定待收\s*¥|已结清/);
+  old.agreementReviewCount = 2; old.verifiedEngineeringAgreedReceivableCents = '60000';
+  await page.loadBookLedger();
+  assert.match(bookText(), /工程约定待收（已核）\s*¥600\.00/);
+  assert.match(bookText(), /待核 2 期/);
   env.handler = route => route.endsWith('/ledger') ? { summary: { receivable_cents: 60000 }, entries: [],
     accounting: fixture({ receivableCents: '60000' }), scope: 'project:' + project } : route.endsWith('/books') ? [] : undefined;
   await page.loadBookLedger();
@@ -318,4 +327,49 @@ test('老板首屏保留过程核算与真实提成，展开口径不提交确�
   page.toggleBasis();assert.match(env.text(page),/员工垫付与报销/);
   page.toggleBasis();assert.doesNotMatch(env.text(page),/员工垫付与报销/);
   assert.equal(page.data.row.canConfirm,false);assert.equal(env.posts().length,0);
+});
+
+
+test('经营简报和历史快照：只展示已核待收，待核不进账龄和全量回款率', () => {
+  const Brief = require('../miniprogram/pages/admin/brief/model');
+  const Owner = require('../miniprogram/utils/platform-owner-home');
+  const period = '2026-11';
+  const input = process.env.A03_REPORT ? JSON.parse(require('node:fs').readFileSync(process.env.A03_REPORT, 'utf8')) : {};
+  const mixed = input.analytics || { trend: [], totals: { verifiedReceivableCents: 60000, verifiedCollectedCents: 40000,
+    agreementReviewCount: 2, hasVerifiedTerms: true }, verifiedReceivableAging: { undated: 60000 } };
+  const brief = operating => Brief.briefView({ period, currentPeriod: '2026-12', operating });
+  const card = (view, key) => view.metrics.find(row => row.key === key);
+  for (const operating of [mixed, input.snapshot || clone(mixed)]) {
+    const view = brief(operating);
+    assert.equal(card(view,'receivable').value, '¥600.00');
+    assert.match(card(view,'receivable').sub, /已核.*待核 2 期/);
+    assert.equal(card(view,'collection').value, '—');
+    assert.equal(view.aging.receivableTotalText, '¥600.00');
+    assert.equal(view.aging.rows.find(row => row.key === 'undated').receivableText, '¥600.00');
+    const html = allText(render(path.join(root, 'pages/admin/brief/index.wxml'), { ready: true, brief: view }));
+    assert.match(html, /待核 2 期/);
+    assert.match(html, /账龄.*仅含已核/);
+    const alternate = Owner.operatingBusiness(operating, period);
+    assert.equal(alternate.summary.find(row => row.key === 'receivable').value, '¥600.00');
+    assert.equal(alternate.aging.find(row => row.key === 'undated').receivable, '¥600.00');
+  }
+  const unverified = { totals: { agreementReviewCount: 3, hasVerifiedTerms: false, receivableCents: 0,
+    verifiedReceivableCents: 0, collectionRate: 1 }, receivableAging: { undated: 0 } };
+  const unknown = brief(unverified);
+  assert.equal(card(unknown,'receivable').value, '—');
+  assert.equal(card(unknown,'collection').value, '—');
+  assert.equal(unknown.aging.receivableTotalText, '—');
+  assert.ok(unknown.aging.rows.every(row => row.receivableText === '—'));
+  assert.ok(Owner.operatingBusiness(unverified, period).aging.every(row => row.receivable === '—'));
+  const zero = brief({ totals: { agreementReviewCount: 1, hasVerifiedTerms: true, verifiedReceivableCents: 0 },
+    verifiedReceivableAging: { undated: 0 } });
+  assert.equal(card(zero,'receivable').value, '¥0.00');
+  assert.equal(zero.aging.receivableTotalText, '¥0.00');
+  const prior = brief({ totals: { receivableCents: 60000, collectionRate: .4 }, receivableAging: { undated: 60000 } });
+  assert.equal(card(prior,'receivable').value, '¥600.00');
+  assert.equal(card(prior,'collection').value, '40.0%');
+  const live = Brief.briefView({ period, currentPeriod: period, operating: { ...mixed, asOf: '2026-11-15' } });
+  const liveText = allText(render(path.join(root, 'pages/admin/brief/index.wxml'), { ready: true, brief: live }));
+  assert.match(liveText, /截至 2026-11-15/);
+  assert.doesNotMatch(liveText, /截至所选月末|期末待收余额/);
 });

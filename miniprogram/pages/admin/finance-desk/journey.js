@@ -1,4 +1,5 @@
 const ReceivableView=require('./contract-receivable-view');
+const {finance:stageMoney}=require('../../../utils/contract-stage-money');
 const J=require('./finance-journey-view');
 const Q=require('./finance-queue-view');
 const V=require('../../../utils/finance-workbench-view');
@@ -10,7 +11,6 @@ const apiScope=require('../../../utils/api-scope');
 const today=()=>require('../../../utils/account').localDate();
 const event=(type,extra={})=>({currentTarget:{dataset:{type,...extra}}});
 const stageId=value=>(typeof value==='string'||Number.isSafeInteger(value))&&/^[1-9]\d{0,18}$/.test(String(value))?String(value):'';
-const stageCents=value=>typeof value==='number'||typeof value==='string'&&/^\d+$/.test(value)?Number(value):NaN;
 const receivablePrefix='fr-fin-workbench:receivable:';
 const contractStageName=(row,stages=[])=>row.stageLabel||row.stage_label||stages.find(s=>String(s.id)===String(row.stage_id||row.stageId))?.stageLabel||J.stageName(row.stage);
 module.exports=function(page,api){
@@ -27,7 +27,7 @@ module.exports=function(page,api){
    const row=model.record(response,route.payrollCompany),settlement=model.settlement(response.settlement);
    if(row.id!==recordId||settlement.currentRecordId!==recordId)throw Error('核算版本已有更正，请返回核算记录重新核对');
    if(row.assessment&&response.review?.status!=='APPROVED')throw Error('该版本尚未复核通过');
-   if(row.assessment&&settlement.unpaidText==='0.00')throw Error('该版本已无未发余额');
+   if(!settlement.canRegister)throw Error('已无可登记的未发余额，请返回薪酬核算核对原单');
    this.openWorkbenchEntry(event('expense'));
    if(this.data.wbForm?.type!=='expense')return;
    this.__payrollOpened=true;
@@ -88,7 +88,7 @@ module.exports=function(page,api){
   const name=kind==='employee'?row.payer_name+' · '+row.stage:row.projectName+' · '+row.name;
   // Authoritative status/金额 stay intact; local descriptions are supplementary.
   if(task.status)return null;
-  return {name,amount:'¥'+(kind==='declaration'?row.amountText:row.remainingText),status:kind==='declaration'?'核实到账':kind==='employee'?row.state:row.holdReason||(row.paidCents>0?'部分付款':'待付款'),clickable:kind!=='payable'||row.canPay};
+  return {name,amount:'¥'+(kind==='declaration'?row.amountText:row.remainingText),status:kind==='declaration'?(row.contract_voided?'原合同已作废 · 待核对':'核实到账'):kind==='employee'?row.state:row.holdReason||(row.paidCents>0?'部分付款':'待付款'),clickable:kind!=='payable'||row.canPay};
  };
  page.openFinanceTask=function(e){
   const d=e.detail?.item||e.currentTarget.dataset,key=d.key||d.id;
@@ -178,10 +178,13 @@ module.exports=function(page,api){
   const {rows:reimbursements,counts:reimbursementCounts}=J.reimbursementPresentation((this.data.reimbursementRows||[]).map(r=>({...r,...J.context(r,books,stages),
    eligibleText:V.money(r.eligible_cents),paidText:V.money(r.reimbursed_cents),remainingText:V.money(Math.abs(r.remaining)),recoveredText:V.money(r.recovered_cents)})));
   const declarations=(this.data.collectionDeclarations||[]).map(r=>({...r,...J.context({project_id:r.project_id,sourceRef:'sale:'+r.contract_id},books,stages),name:(r.customer_name||'业主')+' · '+contractStageName(r,stages),amountText:V.money(r.amount_cents),date:day(r.received_date)}));
-  const progress=[...reimbursements.filter(r=>r.state==='待报销'||r.state==='待归还').map(r=>({id:'employee:'+r.id,name:r.payer_name+' · '+r.stage,projectName:r.projectName,amount:'¥'+r.remainingText,status:r.remaining<0?'待员工归还':Number(r.reimbursed_cents)>0?'部分报销':'待报销',url:'/pages/admin/finance-desk/index?view=reimbursements'})),...payables.filter(r=>r.canPay&&r.sourceType!=='reimbursement'&&r.paidCents>0).map(r=>({id:'payable:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.remainingText,status:'部分付款',url:'/pages/admin/finance-desk/index?view=flows&tab=payables'})),...declarations.map(r=>({id:'declaration:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.amountText,status:'待核实到账',url:'/pages/admin/finance-desk/index?view=flows&tab=receivables'}))];
+  const progress=[...reimbursements.filter(r=>r.state==='待报销'||r.state==='待归还').map(r=>({id:'employee:'+r.id,name:r.payer_name+' · '+r.stage,projectName:r.projectName,amount:'¥'+r.remainingText,status:r.remaining<0?'待员工归还':Number(r.reimbursed_cents)>0?'部分报销':'待报销',url:'/pages/admin/finance-desk/index?view=reimbursements'})),...payables.filter(r=>r.canPay&&r.sourceType!=='reimbursement'&&r.paidCents>0).map(r=>({id:'payable:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.remainingText,status:'部分付款',url:'/pages/admin/finance-desk/index?view=flows&tab=payables'})),...declarations.map(r=>({id:'declaration:'+r.id,name:r.name,projectName:r.projectName,amount:'¥'+r.amountText,status:r.contract_voided?'原合同已作废 · 待核对':'待核实到账',url:'/pages/admin/finance-desk/index?view=flows&tab=receivables'}))];
   this.__journeyProgress=progress;
   const accounts=[...new Set([...(facts?.payments||[]),...(facts?.receipts||[])].map(r=>r.accountName).filter(Boolean))];
-  const stageViews=stages.map(s=>({...s,hasRemaining:Number(s.amount_cents)>Number(s.collected_cents),stageName:s.stageLabel||J.stageName(s.stage),remainingText:V.money(Math.max(0,Number(s.amount_cents)-Number(s.collected_cents)))}));
+  const stageViews=stages.map(s=>{
+   const {balance,registration}=stageMoney(s);
+   return {...s,hasRemaining:registration>0,stageName:s.stageLabel||J.stageName(s.stage),remainingText:balance==null?'':V.money(balance)};
+  });
   const scope=this.__financeIdentity?apiScope():'';
   if(this.__receivableViewScope!==scope){this.__receivableViewScope=scope;this.__receivableCollapsed=new Set();}
   const post=auth.currentApiPost(),rawProjects=this.__rawReceivableStages&&new Map(this.__rawReceivableStages.map(row=>[stageId(row.id),row.project_id]));
@@ -244,10 +247,9 @@ module.exports=function(page,api){
   // The position profile only advertises fin:register. The scoped server response
   // must independently confirm the permission used by the actual collection command.
   if(stage.can_collect!==true)return homeStageNotice(this,'原期次暂未核实，当前岗位收款权限未确认',true);
-  const total=stageCents(stage.amount_cents),paid=stageCents(stage.collected_cents);
-  if(!Number.isSafeInteger(total)||!Number.isSafeInteger(paid)||total<0||paid<0)
-   return homeStageNotice(this,'原期次暂未核实',true);
-  if(total<=paid)return homeStageNotice(this,'该期款项已收齐，请核对最新记录');
+  const {registration}=stageMoney(stage);
+  if(registration==null)return homeStageNotice(this,'原期次暂未核实',true);
+  if(registration===0)return homeStageNotice(this,'该期款项已收齐，请核对最新记录');
   if(this.data.wbForm||this.data.registerType||this.data.journeyResult||this.data.journeyDeclaration||this.data.wbBusy||
      this.data.registerBusy||this.data.busy||this.data.paymentPending||this.data.declarationPending)return;
   const declarations=this.data.journeyDeclarations||[],pending=declarations.filter(row=>stageId(row.stage_id)===id);
@@ -314,7 +316,9 @@ module.exports=function(page,api){
    const choices=stages.filter(s=>f.scope==='project:'+s.project_id||f.scope==='contract:'+s.contract_id);
    const stage=stages.find(s=>String(s.id)===String(f.stageId));
    const pending=(this.data.journeyDeclarations||[]).filter(d=>String(d.stage_id)===String(f.stageId));
-   this.setData({journeyScopes:scopes,journeyStages:choices,journeyStage:stage?{...stage,remainingText:V.money(Math.max(0,Number(stage.amount_cents)-Number(stage.collected_cents)))}:null,journeyReceiptPending:pending,journeyFormTitle:f.type==='receipt'?'登记收款':f.type==='payable'?'登记待付费用':'补记其他支出'});
+   const cash=stage?stageMoney(stage):null;
+   this.setData({journeyScopes:scopes,journeyStages:choices,journeyStage:stage?{...stage,remainingText:cash.balance==null?'':V.money(cash.balance),
+    registrationText:stage.can_collect===true&&cash.difference?V.money(cash.registration):''}:null,journeyReceiptPending:pending,journeyFormTitle:f.type==='receipt'?'登记收款':f.type==='payable'?'登记待付费用':'补记其他支出'});
   }
   const form=this.data.registerForm||{},q=(this.data.journeyPayables||[]).find(r=>r.id===String(form.payableId));
   const scope=this.__entryOrigin?.view==='book'?this.data.bookScope:'';
@@ -428,7 +432,13 @@ module.exports=function(page,api){
  page.changeCashDirection=function(e){this.setData({journeyDirection:e.currentTarget.dataset.direction});this.refreshJourney();};
  page.openJourneyCash=async function(e,readOnly=false){const r=(this.__journeyCash||[]).find(r=>r.key===e.currentTarget.dataset.key);if(!r)return;this.setData({bookEntryDetail:r,homeBookEntryReadOnly:!!readOnly});if(r.scope.startsWith('contract:'))return;const alive=http.requestGuard('journey-entry-detail');try{const result=await http.get('/franchise/finance/workbench/ledger',{scope:r.scope});if(!alive()||this.__disposed||this.data.bookEntryDetail?.key!==r.key)return;const detail=(result.entries||[]).find(x=>String(x.id)===r.id&&x.type===r.type);if(detail)this.setData({bookEntryDetail:{...r,note:detail.note,voucher_file_id:detail.voucher_file_id||r.voucher_file_id,fundMovement:r.fundMovement||J.isFundMovement(detail)}});}catch(e){if(alive()&&this.data.bookEntryDetail?.key===r.key)wx.showToast({title:'补充资料暂未加载，可稍后重试',icon:'none'});}};
  const bookEntry=page.openBookEntry;
- page.openBookEntry=function(e){bookEntry.call(this,e);const r=this.data.bookEntryDetail;if(!r||!this.data.journeyEnabled)return;const cash=(this.__journeyCash||[]).find(c=>c.id===String(r.id)&&c.type===r.type);this.setData({bookEntryDetail:{...r,...cash,scope:this.data.bookScope,projectName:this.data.bookName,fundMovement:cash?.fundMovement||J.isFundMovement(r)}});};
+ page.openBookEntry=function(e){
+  const r=bookEntry.call(this,e);if(!r||!this.data.journeyEnabled)return;
+  const scope=this.data.bookScope;
+  const cash=(this.__journeyCash||[]).find(c=>c.id===String(r.id)&&c.type===r.type&&
+   (scope!=='company'||(c.scope===scope&&c.date===r.date&&Number(c.amount_cents)===Number(r.amount_cents))));
+  this.setData({bookEntryDetail:{...r,...cash,scope,projectName:this.data.bookName,fundMovement:cash?.fundMovement||J.isFundMovement(r)}});
+ };
  page.refundBookEntry=function(){const r=this.data.bookEntryDetail;if(!r||r.fundMovement||J.isFundMovement(r)||PF.isEmployeeRecovery(r))return;const type=r.type==='RECEIPT'?'refund':'expense-refund',id=String(r.id);this.openRegister(event(type));this.setData({['registerForm.'+(type==='refund'?'receiptId':'paymentId')]:id,['registerForm.'+(type==='refund'?'receiptIdLabel':'paymentIdLabel')]:r.name,'registerForm.scope':r.scope||this.data.bookScope,'registerForm.scopeLabel':r.projectName||this.data.bookName});this.syncJourneyForm();};
  page.openJourneyDeclaration=function(e){
   if(this.data.wbBusy||this.data.registerBusy||this.data.busy||this.data.declarationPending)return;

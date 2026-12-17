@@ -1,5 +1,6 @@
 const { toCents } = require('../../../utils/platform-finance');
 const { day } = require('../../../utils/finance-date');
+const {contract:stageMoney} = require('../../../utils/contract-stage-money');
 const MAX_CENTS = 1000000000000;
 const TRIGGERS = [
   { value: 'ON_SIGN', label: '签约时' }, { value: 'BEFORE_START', label: '开工前' },
@@ -43,7 +44,7 @@ function stage(row, index) {
     dueDate: day(row.dueDate ?? row.due_date), trigger: row.trigger || row.trigger_type || '',
     legacyTrigger: LEGACY_TRIGGERS[row.trigger || row.trigger_type] ? row.trigger || row.trigger_type : '',
     nodeIndex: String(row.nodeIndex ?? row.trigger_node_index ?? ''), sequence: row.sequence ?? index + 1,
-    collectedCents: cents(row.collectedCents) || 0, hasRecords: row.hasRecords === true || cents(row.grossCents) > 0,
+    ...stageMoney(row), collectedCents: cents(row.collectedCents) || 0, hasRecords: row.hasRecords === true || cents(row.grossCents) > 0,
     planVersion: row.planVersion ?? row.plan_version };
 }
 function detail(response, contractId, companyId) {

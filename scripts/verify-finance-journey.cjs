@@ -2233,3 +2233,37 @@ test('approved #06 missing amounts display as pending and refresh or error never
  p.setData({bookEmployeeFactsLoading:false,workbenchError:'网络不可用'});assert.match(words(),/点此重试/);assert.match(words(),/可查原单/);
  tap('已结清');assert.doesNotMatch(words(),/暂无已结清/);
 });
+
+test('作废合同的历史悬单保留待核、原始凭据和退回入口，禁止直接入账',async()=>{
+ const h=harness(),click=openDeclaration(h,{contract_voided:true,account_name:'原账户'}),writes=[];
+ h.http.post=async(...args)=>{writes.push(args);return {receiptId:'100'};};
+ const tree=qTree(h.page),nodes=qFlat(tree);
+ assert.match(qText(tree),/原合同已作废/);
+ assert.match(qText(tree),/待核对/);
+ assert.match(qText(tree),/actual-bank-reference/);
+ assert.ok(nodes.some(n=>n.attrs?.bindtap==='openJourneyVoucher'));
+ assert.ok(nodes.some(n=>n.attrs?.bindtap==='returnCollectionDeclaration'));
+ assert.ok(!nodes.some(n=>n.attrs?.bindtap==='confirmCollectionDeclaration'));
+ assert.ok(!nodes.some(n=>n.attrs?.bindinput==='declarationInput'));
+ await h.page.confirmCollectionDeclaration(click);
+ assert.equal(writes.length,0);
+ assert.match(h.page.data.workbenchError,/原合同已作废/);
+ let modal;
+ h.wx.showModal=opts=>{modal=opts;};
+ h.page.returnCollectionDeclaration(click);
+ assert.match(modal.title,/退回原申报/);
+ await modal.success({confirm:true,content:'核对原单，未收到款'});
+ assert.equal(writes.length,1);
+ assert.equal(writes[0][0],'/franchise/sales/collection-declarations/9007199254741999/return');
+ assert.equal(writes[0][1].reason,'核对原单，未收到款');
+});
+
+test('财务旧列表收到合同已作废的明确拒绝时立即切为原单待核', async () => {
+ const h=harness(),click=openDeclaration(h,{account_name:'原账户'}),writes=[];
+ h.http.post=async(...args)=>{writes.push(args);throw {code:1113000014,message:'原合同已作废，请核对'};};
+ await h.page.confirmCollectionDeclaration(click);
+ assert.equal(h.page.data.journeyDeclaration.contract_voided,true);
+ assert.match(qText(qTree(h.page)),/待核对/);
+ await h.page.confirmCollectionDeclaration(click);
+ assert.equal(writes.length,1);
+});

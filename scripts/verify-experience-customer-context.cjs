@@ -15,7 +15,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function loadPage(platformCrm = CRM, navigations = []) {
+function loadPage(platformCrm = CRM, navigations = [], storage = new Map(), notices = []) {
   let definition;
   const source = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/workflow/index.js'), 'utf8');
   vm.runInNewContext(source, {
@@ -26,10 +26,16 @@ function loadPage(platformCrm = CRM, navigations = []) {
       if (id === '../../utils/platform-crm') return platformCrm;
       if (id === '../../api/http') return { token: () => 'token' };
       if (id === '../../utils/page-navigation') return { open: url => navigations.push(url) };
+      if (id === './declaration-recovery') return require('../miniprogram/pages/workflow/declaration-recovery');
       if (id === './views') return { titles: {} };
       throw new Error('unexpected require: ' + id);
     },
-    wx: { showToast() {} },
+    wx: {
+      showToast({title}) { notices.push(title); },
+      getStorageSync: k => structuredClone(storage.get(k)),
+      setStorageSync: (k,v) => storage.set(k,structuredClone(v)),
+      removeStorageSync: k => storage.delete(k)
+    },
     console,
     Promise,
     Date,
@@ -53,12 +59,13 @@ test('sales cash resubmission sends the selected original and does not turn a st
   const submitted = [];
   let failSecond = true, endpointUnavailable = false;
   page.__crmSales.stages = {
-    collect: async (id, body, key) => submitted.push({ id, body, key, kind:'new' }),
+    collect: async (id, body, key) => { submitted.push({ id, body, key, kind:'new' }); return {stageStatus:'PENDING_CONFIRMATION',declarationId:'111'}; },
+    declarationResult: async () => ({state:'NOT_REGISTERED'}),
     resubmitCollectionDeclaration: async (id, original, body, key) => {
       submitted.push({id,original,body,key,kind:'replacement'});
       if(original===second&&failSecond){failSecond=false;throw {code:-1};}
       if(endpointUnavailable)throw {code:500,statusCode:404};
-      return { stageStatus:'PENDING_CONFIRMATION' };
+      return { stageStatus:'PENDING_CONFIRMATION', declarationId:'111' };
     }
   };
   page.loadPlatformContract = () => {};
@@ -101,6 +108,187 @@ test('sales cash resubmission sends the selected original and does not turn a st
   assert.match(page.data.error,/暂无法按原单重新申报/);
 });
 
+function cashPage(storage, stages, notices = [], post = {}) {
+  const h = harness({storage, notices});
+  const page = h.page;
+  const stageId = '900719925474099333';
+  const row = CRM.contractRow({contract:{id:'9',status:'SIGNED'},
+    stages:[{stageId,stage:'SIGN_AFTER',amountCents:20000,balanceCents:20000}]});
+  Object.assign(page.__post,post);
+  page.__postKey = page.__post.postId;
+  page.setData({canCollect:true,salesContracts:[row]});
+  page.loadPlatformContract = () => {};
+  page.__crmSales.stages = stages;
+  const open = () => page.platCollect({currentTarget:{dataset:{stageId}}});
+  const input = value => {
+    page.platCollectPick({detail:{value:1}});
+    page.platCollectInput({currentTarget:{dataset:{key:'amount'}},detail:{value}});
+  };
+  open();
+  return {...h,open,input,stageId};
+}
+
+for (const error of [{code:504},{code:408},{code:400,statusCode:502},{code:-1},{},null]) {
+  test('cash lost reply '+JSON.stringify(error)+': on restart look up the original, no second write; same amount can be a new payment', async () => {
+    const storage = new Map(), calls = [], notices = [];
+    const api = {
+      async collect(id,body,key) {
+        calls.push(['post',id,key,body.amountCents]);
+        if (calls.length===1) { if (error===null) return {}; throw error; }
+        return {stageStatus:'PENDING_CONFIRMATION',declarationId:'125'};
+      },
+      async declarationResult(id,key) { calls.push(['get',id,key]); return {state:'PENDING',declarationId:'124'}; }
+    };
+    const first = cashPage(storage,api,notices);
+    first.input('100');
+    await first.page.platCollectSubmit();
+    first.page.onUnload();
+    const second = cashPage(storage,api,notices);
+    second.input('100');
+    await second.page.platCollectSubmit();
+    assert.deepEqual(calls.map(c=>c[0]),['post','get']);
+    assert.equal(calls[1][1],first.stageId);
+    assert.equal(calls[1][2],calls[0][2]);
+    assert.match(notices.at(-1),/待财务核实/);
+    assert.equal(storage.size,0);
+    second.open();
+    second.input('100');
+    await second.page.platCollectSubmit();
+    assert.deepEqual(calls.map(c=>c[0]),['post','get','post']);
+    assert.equal(calls[2][3],10000);
+    assert.notEqual(calls[2][2],calls[0][2]);
+  });
+}
+
+test('cash retry keeps exact body, ignores edits, fails closed on unknown lookup and only retries after NOT_REGISTERED', async () => {
+  const storage = new Map(), writes = [], reads = [];
+  const api = {
+    async collect(stage,body,key) {
+      writes.push({stage,body:JSON.stringify(body),key});
+      if (writes.length===1) throw {statusCode:504};
+      return {stageStatus:'PENDING_CONFIRMATION',declarationId:'900719925474099399'};
+    },
+    async declarationResult(stage,key) {
+      reads.push(key);
+      if (reads.length===1) throw {code:504};
+      if (reads.length===2) return {state:'NOT_REGISTERED',declarationId:'122'};
+      return {state:'NOT_REGISTERED'};
+    }
+  };
+  const h = cashPage(storage,api);
+  h.input('100');
+  await h.page.platCollectSubmit();
+  h.input('150');
+  await h.page.platCollectSubmit();
+  assert.equal(writes.length,1);
+  const resumed = cashPage(storage,api);
+  assert.equal(Number(resumed.page.data.collectForm.amount),100);
+  assert.equal(resumed.page.data.collectForm.method,'cash');
+  await resumed.page.platCollectSubmit();
+  assert.equal(writes.length,1);
+  await resumed.page.platCollectSubmit();
+  assert.deepEqual(reads,[writes[0].key,writes[0].key,writes[0].key]);
+  assert.deepEqual(writes,[writes[0],writes[0]]);
+  assert.equal(storage.size,0);
+});
+
+test('sales recovery cannot cross tenant, company, user, post or stale lookup response', async () => {
+  const storage = new Map(), query = deferred(), writes = [];
+  const api = {
+    async collect(id,body,key) { writes.push(key); throw {code:408}; },
+    declarationResult: () => query.promise
+  };
+  const h = cashPage(storage,api); h.input('100');
+  await h.page.platCollectSubmit();
+  for (const change of [{orgId:'other'},{userId:'other'},{postId:'other'}]) {
+    const peer = cashPage(storage,api,[],change);
+    assert.equal(peer.page.data.collectForm.method,'bank');
+    assert.equal(Number(peer.page.data.collectForm.amount),200);
+  }
+  const old = h.page.platCollectSubmit();
+  h.switchPost();
+  query.resolve({state:'NOT_REGISTERED'});
+  await old;
+  assert.equal(writes.length,1);
+  assert.equal(storage.size,1);
+});
+
+test('sales claim persistence failure does not issue an unrecoverable cash request', async () => {
+  const storage = new Map(), writes = [];
+  storage.set = () => { throw Error('full'); };
+  const h = cashPage(storage,{collect: async () => writes.push(1)});
+  h.input('100');
+  await h.page.platCollectSubmit();
+  assert.equal(writes.length,0);
+  assert.match(h.page.data.error,/保存/);
+});
+
+test('sales recovery route does not use the finance registration-result reader', async () => {
+  const calls = [], mod = {exports:{}};
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT,'miniprogram/api/franchise/sales.js'),'utf8'),{
+    module:mod, require:()=>({get:(...args)=>calls.push(args),post:(...args)=>calls.push(args)})
+  });
+  const stages = mod.exports.stages;
+  await stages.collect('123',{},'original');
+  assert.equal(calls[0][3]?.includeHttpStatus,true);
+  await stages.declarationResult('123','original');
+  assert.equal(calls[1][0],'/franchise/sales/stages/123/collection-declarations/registration-result');
+  assert.equal(calls[1][1].key,'original');
+});
+
+test('background return during a cash POST does not invalidate its callback or unlock a second write', async () => {
+  const storage = new Map(), post = deferred(), calls = [];
+  const h = cashPage(storage,{collect: (id,body,key) => { calls.push(key); return post.promise; }});
+  h.page.data.view='contract';
+  h.page.loadPlatformContract = function () { this.__loadGen++; };
+  h.input('100');
+  const first = h.page.platCollectSubmit();
+  h.page.onHide();
+  h.page.onShow();
+  await h.page.platCollectSubmit();
+  post.reject({code:408});
+  await first;
+  assert.equal(calls.length,1);
+  assert.equal(h.page.data.busy,false);
+  assert.equal(h.page.data.collectPending,true);
+  assert.equal(storage.size,1);
+});
+
+test('cash lookup rejects a mismatched receipt and a new tenant cannot resume it', async () => {
+  const storage = new Map(), writes = [];
+  const api = {
+    collect: async (id,body,key) => { writes.push(key); throw {code:504}; },
+    declarationResult: async () => ({state:'NOT_REGISTERED',receiptId:'999'})
+  };
+  const h = cashPage(storage,api);
+  h.input('100');
+  await h.page.platCollectSubmit();
+  await h.page.platCollectSubmit();
+  assert.equal(writes.length,1);
+  h.page.__http.tenantId=()=> 'other';
+  h.open();
+  assert.equal(h.page.data.collectForm.method,'bank');
+  assert.equal(h.page.data.collectPending,false);
+});
+
+test('sales explicit server rejection permits corrected data with a new key, unknown codes do not', async () => {
+  const storage = new Map(), writes = [];
+  const h = cashPage(storage,{collect: async (id,body,key) => {
+    writes.push(key);
+    if (writes.length===1) throw {code:1113000009};
+    throw {code:1987654321};
+  }});
+  h.input('100');
+  await h.page.platCollectSubmit();
+  assert.equal(storage.size,0);
+  assert.equal(h.page.data.collectPending,false);
+  h.input('80');
+  await h.page.platCollectSubmit();
+  assert.equal(writes.length,2);
+  assert.notEqual(writes[0],writes[1]);
+  assert.equal(storage.size,1);
+});
+
 test('sales exact resubmission uses its own route with decimal string IDs and no fallback to legacy collection', async () => {
   const source = fs.readFileSync(path.join(ROOT,'miniprogram/api/franchise/sales.js'),'utf8');
   const calls = [], mod = {exports:{}};
@@ -122,7 +310,7 @@ test('sales exact resubmission uses its own route with decimal string IDs and no
 function harness(options = {}) {
   const platformCrm = options.platformCrm || CRM;
   const navigations = [];
-  const definition = loadPage(platformCrm, navigations);
+  const definition = loadPage(platformCrm, navigations, options.storage, options.notices);
   let sessionGeneration = 1;
   const detailCalls = [];
   const requirementListCalls = [];
@@ -153,7 +341,7 @@ function harness(options = {}) {
     }
   };
   const http = {
-    token: () => 'token',
+    token: () => 'token', tenantId: () => '1', base: () => 'https://isolated.test',
     sessionGeneration: () => sessionGeneration,
     clearSession() { sessionGeneration += 1; }
   };
@@ -178,7 +366,7 @@ function harness(options = {}) {
   };
   Object.assign(page, {
     id: 'customer-9',
-    __post: { postId: 'post-1', roleCode: 'sales' },
+    __post: { postId: 'post-1', orgId:'store-1', userId:'user-1', orgType:'store', roleCode: 'sales' },
     __postKey: 'post-1',
     __pageSession: sessionGeneration,
     platformSession() { return this.__post; },
@@ -545,4 +733,26 @@ test('an explicit old contract link reads that original history and cannot fall 
   assert.deepEqual(calls,['old-contract']);
   assert.equal(h.page.data.noSignedContract,true);
   assert.equal(h.page.data.delivery,null);
+});
+
+test('pending declaration prevents the sales contract void dialog and stale server refusals remain actionable', () => {
+  const file = path.join(ROOT,'miniprogram/pages/workflow/index.js');
+  const modals = [];
+  let page;
+  vm.runInNewContext(fs.readFileSync(file,'utf8'),{
+    Page: value => { page = value; },
+    require: require('node:module').createRequire(file),
+    wx: {showModal: config => modals.push(config)}
+  });
+  page.setData = patch => Object.assign(page.data,patch);
+  const card = CRM.contractRow({contract:{id:'11',status:'SIGNED',revision:7},declarations:[
+    {id:'333',status:'PENDING',stage_id:'101',amount_cents:10000,method:'cash'}]});
+  page.setData({salesContracts:[card]});
+  page.platformContractVoid({currentTarget:{dataset:{id:'11'}}});
+  assert.equal(modals.length,0);
+  assert.match(page.data.contractError,/请财务核对原单/);
+  card.declarations[0].status='RETURNED';
+  page.platformContractVoid({currentTarget:{dataset:{id:'11'}}});
+  assert.equal(modals.length,1);
+  assert.match(CRM.errorMessageSales({code:1113000013}),/请财务核对原单/);
 });

@@ -118,14 +118,18 @@ function apply(view, bundle, materialId) {
     const source = indexed.get(materialId);
     view.plan.singleLine = true;
     view.plan.lines = line ? [line] : [];
-    view.plan.totalText = P.centsText(source?.totalCents);
-    view.plan.paidText = P.centsText(source?.paidCents);
-    view.plan.remainingText = P.centsText(source?.remainingCents);
+    if (!view.plan.amountReviewPending) {
+      view.plan.totalText = P.centsText(source?.totalCents);
+      view.plan.paidText = P.centsText(source?.paidCents);
+      view.plan.remainingText = P.centsText(source?.remainingCents);
+    }
   }
   const active = view.plan.lines.filter(line => !line.cancelled);
   view.plan.unpriced = active.filter(line => !line.payableId).length;
   // A mixed plan can already have payments. Its totals only cover recorded payables.
   view.plan.hasPayables = view.plan.lines.some(line => !!line.payableId);
+  if (view.materialFinanceVisible && view.plan.hasPayables)
+    view.plan.payableSplit=P.fundsSummary([view.plan],[],bundle.detail.id);
   const index = view.fields.findIndex(field => field.key === 'actual');
   if (index >= 0) {
     view.fields.splice(index, 0, { key: 'batchExpected', label: '本批应到数量（短货时填写）', type: 'digit' });
