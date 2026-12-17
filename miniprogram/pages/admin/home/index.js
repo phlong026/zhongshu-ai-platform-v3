@@ -444,6 +444,11 @@ Page({
       this.setData({profitReview:{error:'待核来源暂不可用或已变化，点此刷新财务概况'}});
     }
   },
+  openBrief() {
+    const actor=Workspace.scope();
+    if(!actor || this.ownerHomeScope!==actor || this.__ownerHidden || !this.data.ownerWorkspaceVisible || this.data.ownerArea!=='home')return;
+    nav.open('/pages/admin/brief/index?period='+encodeURIComponent(Home.currentPeriod()));
+  },
   openLedger(e) {
     const key=Workspace.scope();
     if (!key||this.ownerHomeScope!==key||this.data.homeFinanceTab!=='ledger'||!this.data.financeWindow) return;

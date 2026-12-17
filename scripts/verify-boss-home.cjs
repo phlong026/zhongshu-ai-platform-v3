@@ -1537,3 +1537,35 @@ test('老板 PostgreSQL+MockMvc实录 → 首页周切换 → 发布/工程/资�
   assert.equal(active.data.recordVerified,true);
   assert.deepEqual([...seen].sort(),['cash-entries','cash-overview','cash-record','installment','overview','profit-review','projectDueAmount','videoPublications'].sort());
 });
+
+test('老板部门页严格按当前业务/工程取数，刷新失败不显示旧资金',async()=>{
+  const h=await setup({},'department','owner');
+  const calls=()=>h.calls.filter(c=>c.url==='/franchise/home');
+  assert.equal(calls().at(-1).data.department,'business');
+  assert.equal(calls().at(-1).data.role,'owner');
+  await h.page.reload('engineering');assert.equal(calls().at(-1).data.department,'engineering');
+  h.intercept((url,request)=>{if(url!=='/franchise/home')return false;request.fail({errMsg:'断网'});return true});
+  await h.page.reload('business');
+  assert.ok(h.page.data.large.every(c=>!c.known && c.value==='—'));
+});
+
+test('C07 老板首页进入本月简报，业务和工程部门分别沿用历史选择', async() => {
+  const Home=require('../miniprogram/utils/home-metrics');
+  const home=await setup();
+  home.page.platPeriod='2026-10';
+  home.page.setData({ownerRange:'year'});
+  const ui=await home.runtime.currentPage();
+  const entry=await ui.$('button[bindtap="openBrief"]');
+  assert.ok(entry);
+  await entry.tap();await flush();
+  assert.equal(getCurrentPages().at(-1).route,'pages/admin/brief/index');
+  assert.equal(getCurrentPages().at(-1).data.period,Home.currentPeriod());
+  const dept=await setup({},'department','owner');
+  await dept.page.month({detail:{value:'2026-10'}});
+  for (const area of ['business','engineering']) {
+    await dept.page.reload(area);
+    dept.page.openDepartmentBrief();await flush();
+    assert.equal(getCurrentPages().at(-1).route,'pages/admin/brief/index');
+    assert.equal(getCurrentPages().at(-1).data.period,'2026-10');
+  }
+});
