@@ -88,11 +88,20 @@ public class FranchiseOnboardService {
                                       String mobile, String areaPinyin, String ownerPinyin, String remark,
                                       long operator, String districtCode, Long brandId, String customOrgName,
                                       List<Long> additionalBrandIds) {
+        return onboardWithDirectory(brand, province, city, area, owner, mobile, areaPinyin, ownerPinyin, remark,
+                operator, districtCode, brandId, customOrgName, additionalBrandIds, null);
+    }
+
+    // Only FranchiseDirectoryService can supply an ID after locking and checking the original tenant record.
+    Result onboardWithDirectory(String brand, String province, String city, String area, String owner,
+                                String mobile, String areaPinyin, String ownerPinyin, String remark,
+                                long operator, String districtCode, Long brandId, String customOrgName,
+                                List<Long> additionalBrandIds, String recordId) {
         long tenant = TenantContextHolder.getRequiredTenantId();
         validateAdditionalBrands(tenant, additionalBrandIds);
         var description = describe(brand, province, city, area, owner, areaPinyin, ownerPinyin, brandId, customOrgName);
         var result = onboard(description, mobile, remark, operator, brandId, additionalBrandIds,
-                FranchiseAccountNaming.cleanDisplayName(customOrgName).isEmpty());
+                FranchiseAccountNaming.cleanDisplayName(customOrgName).isEmpty(), recordId);
         if (districtCode!=null && !districtCode.isBlank()) {
             int updated=jdbc.update("""
                     UPDATE pf_franchise_account a SET map_district_code=r.code FROM pf_map_region r
@@ -102,6 +111,24 @@ public class FranchiseOnboardService {
         }
         if (!additionalBrandIds.isEmpty()) linkAdditionalBrands(tenant, result, brandId, additionalBrandIds);
         return result;
+    }
+
+    // Same brand + exact registered name is a reason to review the source, never to auto-merge by district.
+    void requireDistinctDirectoryName(String brand, String name, String exceptId, boolean write, boolean includeLinked) {
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        String title = FranchiseAccountNaming.cleanDisplayName(name);
+        if (write) units.lockOrgKeyForOnboard("franchise-original:" + tenant + ":" + title);
+        Boolean duplicate = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM pf_franchise_directory d
+                    JOIN pf_map_brand b ON b.tenant_id=d.tenant_id AND b.id=d.brand_id
+                    WHERE d.tenant_id=? AND d.active AND d.record_type='FRANCHISE'
+                      AND b.name=? AND btrim(d.name,' 　')=? AND d.id IS DISTINCT FROM ?
+                      AND (? OR d.org_id IS NULL)
+                )
+                """, Boolean.class, tenant, brand.trim(), title, exceptId, includeLinked);
+        if (Boolean.TRUE.equals(duplicate))
+            throw new ServiceException(409, "名录已有同品牌同名门店，请先查询原档；不同门店请使用可区分的全称");
     }
 
     private void validateAdditionalBrands(long tenant, List<Long> brandIds) {
@@ -140,7 +167,7 @@ public class FranchiseOnboardService {
     public Result onboard(String brand, String province, String city, String area, String owner, String mobile,
                           String areaPinyin, String ownerPinyin, String remark, long operator) {
         var description = naming.describe(brand, province, city, area, owner, areaPinyin, ownerPinyin);
-        return onboard(description, mobile, remark, operator, null, List.of(), true);
+        return onboard(description, mobile, remark, operator, null, List.of(), true, null);
     }
 
     private FranchiseAccountNaming.Description describe(String brand, String province, String city, String area,
@@ -154,7 +181,7 @@ public class FranchiseOnboardService {
     }
 
     private Result onboard(FranchiseAccountNaming.Description description, String mobile, String remark,
-                           long operator, Long brandId, List<Long> additionalBrandIds, boolean generatedName) {
+                           long operator, Long brandId, List<Long> additionalBrandIds, boolean generatedName, String recordId) {
         if (mobile == null || !mobile.matches("1\\d{10}")) throw new IllegalArgumentException("请输入11位老板手机号");
         if (remark != null && remark.length() > 500) throw new IllegalArgumentException("备注最多500字");
         long tenant = TenantContextHolder.getRequiredTenantId();
@@ -162,6 +189,7 @@ public class FranchiseOnboardService {
         units.lockOrgKeyForOnboard("franchise-mobile:" + tenant + ":" + mobile);
         units.lockOrgKeyForOnboard("franchise-login:" + tenant + ":" + description.baseLogin());
         units.lockOrgKeyForOnboard("org-onboard:" + tenant + ":store:" + description.orgName());
+        requireDistinctDirectoryName(description.brand(), description.orgName(), recordId, true, false);
         Long existingUser = directory.userIdByMobile(mobile);
         if (existingUser != null && !directory.userUsable(existingUser)) {
             throw new IllegalArgumentException("该账号已被停用，请联系平台管理员");
@@ -183,7 +211,7 @@ public class FranchiseOnboardService {
                     account.ownerName(), account.loginName(), null, account.accountId(), tenant);
         }
 
-        if (generatedName && existingUser != null && brandId != null) {
+        if ((generatedName || recordId != null) && existingUser != null && brandId != null) {
             rejectDuplicateGeneratedStore(tenant, existingUser, description, brandId, additionalBrandIds);
         }
         List<Long> matchingOrgs = directory.findRootDeptIdsByName(description.orgName());
@@ -229,7 +257,8 @@ public class FranchiseOnboardService {
         var selected = new ArrayList<>(additionalBrandIds);
         selected.add(primaryId);
         // This suffix is generated from the normalized location and owner, independently of the brand order.
-        String suffix = store.orgName().substring(store.brand().length());
+        String suffix = "-" + store.province() + (store.province().equals(store.city()) ? "" : store.city())
+                + "-" + store.area() + "-" + store.ownerName();
         var matches = new NamedParameterJdbcTemplate(jdbc).queryForObject("""
                 SELECT EXISTS (
                     SELECT 1 FROM pf_franchise_account candidate

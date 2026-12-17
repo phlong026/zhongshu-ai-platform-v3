@@ -234,6 +234,50 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
                 opened.orgId())).isEqualTo(1L);
     }
 
+    private FranchiseDirectoryWorkbook.Row storeRow(String key, String name, int line) {
+        return new FranchiseDirectoryWorkbook.Row(key,line,"Synthetic","C"+line,"测试甲",name,"湖北省","武汉市",
+                "黄陂区","FRANCHISE",List.of("420116"),"");
+    }
+
+    @Test void reorderingSourceRowsKeepsIdentityAndNeverPromotesCoverageOrCreatesAnAliasForTheSameStore() {
+        var source=row("supplier:1","测试甲","黄陂区",List.of("420116"));
+        var created=directory.importRows(List.of(source,storeRow("store:1","东西湖分店",4),storeRow("store:2","光谷分店",5)),false,7);
+        assertThat(created.created()).isEqualTo(3);
+        var result=directory.importRows(List.of(storeRow("store:2","光谷分店",3),storeRow("store:1","武汉西店",4)),false,7);
+        assertThat(result.skipped()).isEqualTo(1);
+        assertThat(result.updated()).isEqualTo(1);
+        assertThat(directory.get(created.rows().get(1).recordId()).name()).isEqualTo("武汉西店");
+        assertThat(directory.get(created.rows().get(2).recordId()).name()).isEqualTo("光谷分店");
+        for(boolean dryRun:List.of(true,false)) {
+            var rejected=directory.importRows(List.of(storeRow("supplier:1","新增店",1),storeRow("store:3","光谷分店",2)),dryRun,7);
+            assertThat(rejected.failed()).isEqualTo(2);
+            var ambiguous=directory.importRows(List.of(storeRow("store:1","冲突一店",4),storeRow("store:1","冲突二店",5)),dryRun,7);
+            assertThat(ambiguous.failed()).isEqualTo(2);
+            assertThat(directory.get(created.rows().get(1).recordId()).name()).isEqualTo("武汉西店");
+        }
+        assertThat(directory.get(created.rows().get(0).recordId()).recordType()).isEqualTo("COVERAGE");
+        assertThat(directory.candidates("黄陂区")).hasSize(2);
+    }
+
+    @Test void sameDistrictSameOwnerDifferentVerifiedStoreNamesKeepSeparateAccountsAndBlockManualDuplicate() {
+        var created=directory.importRows(List.of(storeRow("shop:1","江北一店",3),storeRow("shop:2","江北二店",4)),false,7);
+        var first=directory.get(created.rows().get(0).recordId());
+        var second=directory.get(created.rows().get(1).recordId());
+        assertThatThrownBy(()->onboard.onboardWithDistrict(first.brand(),"湖北省","武汉市","黄陂区","张三","13900001989",
+                null,null,null,7,"420116",Long.parseLong(first.brandId()),first.name())).hasMessageContaining("名录");
+        var a=directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(
+                first.id(),first.version(),"张三","13900001989",null,null,null,"420116"),7);
+        var b=directory.onboard(new FranchiseDirectoryService.FromDirectoryRequest(
+                second.id(),second.version(),"张三","13900001989",null,null,null,"420116"),7);
+        assertThat(a.orgName()).isEqualTo(first.name());
+        assertThat(b.orgName()).isEqualTo(second.name());
+        assertThat(a.orgId()).isNotEqualTo(b.orgId());
+        assertThat(a.adminUserId()).isEqualTo(b.adminUserId());
+        assertThat(directory.candidates("黄陂区")).hasSize(2);
+        assertThat(directory.get(first.id()).linkedOrgId()).isEqualTo(Long.toString(a.orgId()));
+        assertThat(directory.get(second.id()).linkedOrgId()).isEqualTo(Long.toString(b.orgId()));
+    }
+
     @Test void precheckDoesNotWriteAndRepeatedSubmissionKeepsOneSourceRecordWithTwoDistricts() {
         var input=row("source:sheet1:C3","测试甲","黄陂区、新洲区",List.of("420116","420117"));
         var preview=directory.importRows(List.of(input),true,7);
@@ -677,9 +721,15 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
             FROM pf_franchise_directory CROSS JOIN generate_series(1,50) AS fixture(n)
             WHERE tenant_id=? AND id=?
             """,tenant,unopened.id());
+        var secondary=directory.create(new FranchiseDirectoryService.RecordRequest("Z 另一品牌","测试乙","FRANCHISE",
+                "黄陂区", List.of("420116"), "420000","420100",null),7);
+        jdbc.update("UPDATE pf_franchise_directory SET org_id=9100150 WHERE tenant_id=? AND id=?",tenant,secondary.id());
+        assertThat(directory.candidates("黄陂区",secondary.brandId())).extracting(FranchiseDirectoryService.Item::id)
+                .containsExactly(secondary.id());
         var results=directory.candidates("黄陂区");
         assertThat(results).hasSize(50);
         assertThat(results.get(0).id()).isEqualTo(unopened.id());
+        assertThat(results).extracting(FranchiseDirectoryService.Item::id).doesNotContain(secondary.id());
         assertThat(directory.candidates("A 测试已开户档案 50")).extracting(FranchiseDirectoryService.Item::id)
                 .containsExactly("linked-search-50");
     }

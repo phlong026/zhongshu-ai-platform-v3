@@ -106,14 +106,19 @@ public class FranchiseDirectoryService {
         return new PageResult<>(query(filter+" ORDER BY d.created_at DESC,d.id LIMIT ? OFFSET ?",args.toArray()),total==null?0:total);
     }
     public List<Item> candidates(String keyword) {
+        return candidates(keyword,null);
+    }
+    public List<Item> candidates(String keyword,String brandId) {
         String search=text(keyword);
+        Long scopedBrand=text(brandId).isEmpty()?null:parseBrand(brandId);
         if(search.length()>100)throw invalid("搜索内容最多100字");
         return query("""
              AND d.active=true AND d.record_type='FRANCHISE'
+             AND (?::bigint IS NULL OR d.brand_id=?)
              AND CONCAT_WS(' ',d.name,b.name,d.original_region_text) ILIKE ? ESCAPE '!'
              ORDER BY CASE WHEN lower(d.name)=lower(?) THEN 0 ELSE 1 END,
                       (d.org_id IS NOT NULL),d.name,d.id LIMIT 50
-            ""","%"+like(search)+"%",search);
+            """,scopedBrand,scopedBrand,"%"+like(search)+"%",search);
     }
     public List<Item> mapRecords(Long brandId) {
         String filter="""
@@ -133,10 +138,19 @@ public class FranchiseDirectoryService {
     ImportResult importRows(List<FranchiseDirectoryWorkbook.Row> rows,boolean dryRun,long actor) {
         if(rows==null||rows.isEmpty()||rows.size()>2000)throw invalid("每次导入须为1至2000条来源记录");
         var catalog=regions.all();Set<String> seen=new HashSet<>();List<ImportRow> results=new ArrayList<>();
+        // Conflicting rows with one ID cannot be resolved by their file order. Keep all other rows usable.
+        Map<String,FranchiseDirectoryWorkbook.Row> first=new HashMap<>();
+        Set<String> conflicts=new HashSet<>();
+        for(var row:rows) {
+            if(row==null || text(row.sourceKey()).isEmpty()) continue;
+            var previous=first.putIfAbsent(text(row.sourceKey()),row);
+            if(previous!=null && !fingerprint(previous).equals(fingerprint(row))) conflicts.add(text(row.sourceKey()));
+        }
         for(var row:rows) {
             try {
                 if(row==null)throw invalid("来源记录为空");
-                if(!seen.add(text(row.sourceKey())))throw invalid("同一文件中来源编号重复");
+                if(conflicts.contains(text(row.sourceKey())))throw invalid("同一来源编号指向不同资料，请核对后重导");
+                if(!text(row.sourceKey()).isEmpty() && !seen.add(text(row.sourceKey())))throw invalid("同一文件中来源编号重复");
                 Prepared prepared=prepare(row,catalog);
                 ImportRow result=dryRun?persist(prepared,actor,false):transactions.execute(tx->{
                     jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",tenant()+":franchise-import:"+row.sourceKey());
@@ -168,6 +182,11 @@ public class FranchiseDirectoryService {
         String status=before==null?"CREATED":fingerprint.equals(previousFingerprint)||same(before,prepared)?"SKIPPED":"UPDATED";
         if(before!=null&&before.linkedOrgId()!=null&&!status.equals("SKIPPED"))throw invalid("该来源记录已开户，请从名录维护资料，导入不会覆盖已开户档案");
         String id=before==null?null:before.id();
+        if (!status.equals("SKIPPED")) {
+            if (before!=null && !before.recordType().equals(row.recordType()))
+                throw invalid("导入不能改动记录类型，请从名录核实后人工修改");
+            checkDistinctStore(row,id,write);
+        }
         if(write&&!status.equals("SKIPPED")) {
             long brand=brand(row.brand());
             if(before==null) {
@@ -206,6 +225,11 @@ public class FranchiseDirectoryService {
         return before.name().equals(row.name().trim())&&before.brand().equals(row.brand().trim())&&before.recordType().equals(row.recordType())
                 &&before.originalRegionText().equals(row.originalRegionText().trim())&&before.matchStatus().equals(r.status())
                 &&new HashSet<>(before.regionCodes()).equals(new HashSet<>(r.codes()))&&before.provinceCode().equals(r.provinceCode())&&before.cityCode().equals(r.cityCode());
+    }
+    private void checkDistinctStore(FranchiseDirectoryWorkbook.Row row, String exceptId, boolean write) {
+        if ("FRANCHISE".equals(row.recordType())) {
+            onboard.requireDistinctDirectoryName(row.brand(),row.name(),exceptId,write,true);
+        }
     }
     private static String fingerprint(FranchiseDirectoryWorkbook.Row row) {
         String input=cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(List.of(text(row.brand()),text(row.name()),text(row.recordType()),
@@ -295,6 +319,7 @@ public class FranchiseDirectoryService {
         Prepared after=prepare(requestRow(input,before.sourceKey()),regions.all());
         var row=after.row();
         boolean wholeArea=wholeAreaCoverage(input,after,before);
+        checkDistinctStore(row,id,true);
         if(before.linkedOrgId()!=null) {
             if(!"FRANCHISE".equals(row.recordType())||!"RESOLVED".equals(after.resolution().status()))throw invalid("已开户加盟商须保留明确区县和加盟商档案类型");
             var accounts=jdbc.queryForList("""
@@ -375,14 +400,10 @@ public class FranchiseDirectoryService {
         if (!selectedBrandIds.isEmpty() && !selectedBrandIds.contains(recordBrandId)) {
             throw invalid("请保留名录所属品牌");
         }
-        var result = selectedBrandIds.isEmpty()
-                ? onboard.onboardWithDistrict(entry.brand(), district.provinceName(), district.cityName(), district.name(),
-                        input.adminName(), input.adminMobile(), input.areaPinyin(), input.ownerPinyin(), input.remark(), actor,
-                        district.code())
-                : onboard.onboardWithDistrict(entry.brand(), district.provinceName(), district.cityName(), district.name(),
-                        input.adminName(), input.adminMobile(), input.areaPinyin(), input.ownerPinyin(), input.remark(), actor,
-                        district.code(), recordBrandId, null,
-                        selectedBrandIds.stream().filter(id -> id != recordBrandId).toList());
+        var result = onboard.onboardWithDirectory(entry.brand(), district.provinceName(), district.cityName(), district.name(),
+                input.adminName(), input.adminMobile(), input.areaPinyin(), input.ownerPinyin(), input.remark(), actor,
+                district.code(), recordBrandId, entry.name(),
+                selectedBrandIds.stream().filter(id -> id != recordBrandId).toList(),entry.id());
         if(result.reusedOrg())throw new ServiceException(409,"该加盟商已开通，请核对已有组织后关联");
         // The legacy account trigger makes a transitional row; bind the selected source row instead.
         jdbc.update("DELETE FROM pf_franchise_directory WHERE tenant_id=? AND account_id=? AND id<>? AND source_key=?",tenant(),result.accountId(),entry.id(),"account:"+result.accountId());

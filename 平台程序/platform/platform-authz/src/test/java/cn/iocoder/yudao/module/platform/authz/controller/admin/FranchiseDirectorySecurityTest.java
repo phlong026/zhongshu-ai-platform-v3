@@ -41,7 +41,7 @@ class FranchiseDirectorySecurityTest {
             var response=new MockHttpServletResponse();
             var file=new MockMultipartFile("file","synthetic.xlsx","application/octet-stream",new byte[]{1});
             assertThatThrownBy(()->controller.page("",null,null,1,20)).isInstanceOf(AccessDeniedException.class);
-            assertThatThrownBy(()->controller.candidates("")).isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(()->controller.candidates("",null)).isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(()->controller.regions(null)).isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(()->controller.precheck(file,response)).isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(()->controller.submit(file,response)).isInstanceOf(AccessDeniedException.class);

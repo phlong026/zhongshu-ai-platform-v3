@@ -488,6 +488,7 @@ test('opening from a resolved record carries its stable ID/version and does not 
   await vue.nextTick()
   await flushTimers()
   assert.equal(previews.at(-1).brandId, onboardEntry.brandId)
+  assert.equal(previews.at(-1).customOrgName, onboardEntry.name)
   assert.deepEqual(plain(previews.at(-1).brandIds), [onboardEntry.brandId, '9007199254740994'])
   assert.equal(state.canSubmit.value, true)
   const first = state.submit()
@@ -581,5 +582,29 @@ test('onboarding search labels opened stores, excludes coverage, and clears cont
   assert.equal(state.adminName.value, '')
   assert.equal(state.adminMobile.value, '')
   assert.deepEqual(plain(state.selectedOnboardBrands.value.map((brand) => brand.id)), ['80'])
+  assert.equal(state.eligible.value, false)
+})
+
+test('C04 scoped lookup sends the exact brand, rejects stale/foreign records and does not unlock manual on offline/error', async () => {
+  const calls = []
+  const foreign = { ...onboardEntry, id: 'other', brandId: '9007199254740994' }
+  const { state, hooks, events } = loadView('DirectoryAccountForm.vue', {
+    getDirectoryRegions: async () => [region],
+    getDirectoryCandidates: async (keyword, brand) => {
+      calls.push([keyword, brand])
+      if (keyword === 'offline') throw new Error('offline')
+      return [entry, foreign, onboardEntry]
+    }
+  }, { initialRecord: foreign, brandId: onboardEntry.brandId })
+  await hooks.mounted()
+  assert.equal(state.record.value, null)
+  assert.deepEqual(calls[0], ['', onboardEntry.brandId])
+  assert.deepEqual(plain(state.candidates.value.map(r => r.id)), [onboardEntry.id])
+  await state.searchCandidates('武汉')
+  assert.deepEqual(plain(events.at(-1)), ['searched', true])
+  await state.searchCandidates('offline')
+  assert.deepEqual(plain(events.at(-1)), ['searched', false])
+  assert.match(state.searchError.value,/offline/)
+  state.selectRecord('other')
   assert.equal(state.eligible.value, false)
 })
