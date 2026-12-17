@@ -120,7 +120,7 @@ public class EngCollectionService {
                 FrEngCollectionTermDO.STAGE_BASE_DONE, FrEngCollectionTermDO.STAGE_CAP_DONE)
                 : balances.stream().map(cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance::stage).toList();
         var legacy = unifiedContractId == null && full && verifiedReceivable
-                ? legacyTerms(post.orgId(), projectId) : Map.<String,LegacyTerm>of();
+                ? legacyTerms(jdbcTemplate,post.orgId(), projectId) : Map.<String,LegacyTerm>of();
         var legacyCollected = unifiedContractId == null && full && !verifiedReceivable
                 ? legacyCollectionNet(post.orgId(), projectId) : Map.<String,Long>of();
         if (unifiedContractId == null && full && verifiedReceivable && terms.stream().anyMatch(t -> t.getAmountCents() > 0)) {
@@ -206,7 +206,7 @@ public class EngCollectionService {
                 && terms.stream().anyMatch(t -> alias.equals(t.getStage())) ? alias : stage;
     }
 
-    private record LegacyTerm(String termId, long expected, long confirmed, boolean needsReview, boolean deliveryPending) {}
+    record LegacyTerm(String termId, long expected, long confirmed, boolean needsReview, boolean deliveryPending) {}
 
     private static final String PROJECT_CASH_READ_SCOPE = """
                 WITH cfg AS (SELECT ?::bigint org,?::date today),
@@ -239,7 +239,7 @@ public class EngCollectionService {
         }, companyId, LocalDate.now(COLLECTION_BUSINESS_ZONE), projectId);
     }
 
-    private Map<String, LegacyTerm> legacyTerms(long companyId, long projectId) {
+    static Map<String, LegacyTerm> legacyTerms(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate, long companyId, long projectId) {
         String sql = PROJECT_CASH_READ_SCOPE + ", " + ContractCashSql.ATTRIBUTION
                 + ", " + ContractCashSql.ENGINEERING_AGREEMENTS
                 + ", " + LEGACY_COLLECTION_NET + """

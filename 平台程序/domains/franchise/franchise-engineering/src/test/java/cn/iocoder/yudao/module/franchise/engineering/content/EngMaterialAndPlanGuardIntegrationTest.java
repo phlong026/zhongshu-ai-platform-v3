@@ -163,6 +163,11 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 }
 
                 @Override
+                public boolean lockGatePlan(PostSnapshot post, Long customer, long contractId, Integer expectedVersion) {
+                    // 此夹具只替代合同域；真实作废、无期次及全交付后期次另由 EngGateNetReconcileIntegrationTest 覆盖。
+                    return customer!=null && ACTIVE_CONTRACT_ID.get()==contractId;
+                }
+                @Override
                 public java.util.List<StageBalance> stageBalances(PostSnapshot post,long contractId) {
                     return FORMAL_PLAN==null?java.util.List.of():FORMAL_PLAN.stages().stream().map(s->new StageBalance(s.key(),s.amountCents(),STAGE_COLLECTED_MAP.getOrDefault(s.key(),0L),s.dueDate(),s.id(),0,s.label(),s.trigger(),s.nodeIndex(),FORMAL_PLAN.version())).toList();
                 }

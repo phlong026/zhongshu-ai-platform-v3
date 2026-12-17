@@ -37,6 +37,21 @@ public class UnifiedStageAccountAdapter implements UnifiedStageAccountPort {
     }
 
     @Override
+    public boolean lockGatePlan(PostSnapshot post, Long customerId, long contractId, Integer expectedVersion) {
+        if (customerId == null || !Long.valueOf(contractId).equals(activeContractId(post, customerId))) return false;
+        var c = contracts.lockById(contractId);
+        if (c == null || c.getCompanyId() != post.orgId() || !customerId.equals(c.getCustomerId())
+                || (expectedVersion != null && !expectedVersion.equals(c.getPaymentPlanVersion()))
+                || !"SIGNED".equals(c.getStatus()) || c.getSignedDate() == null
+                || c.getSignedDate().isAfter(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")))) return false;
+        var rows = stages.selectByContract(contractId).stream().filter(s -> !Boolean.TRUE.equals(s.getDeleted())).toList();
+        return !rows.isEmpty() && rows.stream().allMatch(s -> s.getCompanyId() == post.orgId()
+                && customerId.equals(s.getCustomerId()) && s.getAfterDelivery() != null
+                && java.util.Objects.equals(s.getPlanVersion(), c.getPaymentPlanVersion()))
+                && rows.stream().mapToLong(SalePaymentStageDO::getAmountCents).sum() == c.getTotalCents();
+    }
+
+    @Override
     public long stageCollectedCents(PostSnapshot post, long contractId, String stage) {
         Map<String, SalePaymentStageDO> byStage = stages.selectByContract(contractId).stream()
                 .filter(s -> !Boolean.TRUE.equals(s.getDeleted()) && s.getCompanyId()==post.orgId())

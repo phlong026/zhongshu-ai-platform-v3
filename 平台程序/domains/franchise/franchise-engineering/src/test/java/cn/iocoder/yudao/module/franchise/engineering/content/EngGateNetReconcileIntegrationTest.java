@@ -768,6 +768,51 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void b02NoBeforeDeliveryStagesIsNotTheSameAsMissingOrVoidedContract() {
+        long contract = contractsActiveId();
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=CURRENT_DATE WHERE id=?", projectId);
+        jdbc.update("UPDATE fr_sale_payment_stage SET after_delivery=true WHERE contract_id=?",contract);
+        var cmd = new EngClosureService.DeliverCommand(LocalDate.now(), "接收人", null, 9002L, "交付");
+        jdbc.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=?",contract);
+        assertError(() -> asRun(engineer, () -> closureService.deliver(engineer, projectId, cmd, idem())), GATE_NOT_MET);
+        jdbc.update("UPDATE fr_sale_contract SET status='SIGNED' WHERE id=?",contract);
+        jdbc.update("UPDATE fr_sale_payment_stage SET deleted=true WHERE contract_id=?",contract);
+        assertError(() -> asRun(engineer, () -> closureService.deliver(engineer, projectId, cmd, idem())), GATE_NOT_MET);
+        jdbc.update("UPDATE fr_sale_payment_stage SET deleted=false WHERE contract_id=?",contract);
+        as(engineer, () -> closureService.deliver(engineer, projectId, cmd, idem()));
+        assertThat(jdbc.queryForObject("SELECT delivered_at FROM fr_eng_closure WHERE project_id=?",LocalDate.class,projectId))
+                .isEqualTo(cmd.date());
+    }
+
+    @Test
+    void b02LegacyUnlinkedProjectDoesNotBorrowAContractsPaymentPlanOrUseAStaleVersion() {
+        long contract=contractsActiveId();
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=CURRENT_DATE,sale_contract_id=NULL WHERE id=?",projectId);
+        jdbc.update("UPDATE fr_sale_payment_stage SET after_delivery=true WHERE contract_id=?",contract);
+        var cmd = new EngClosureService.DeliverCommand(LocalDate.now(),"接收人",null,9002L,"交付");
+        assertError(() -> asRun(engineer, () -> closureService.deliver(engineer, projectId, cmd, idem())), GATE_NOT_MET);
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=?,payment_plan_version=99 WHERE id=?",contract,projectId);
+        assertError(() -> asRun(engineer, () -> closureService.deliver(engineer, projectId, cmd, idem())), GATE_NOT_MET);
+        assertThat(jdbc.queryForObject("SELECT delivered_at FROM fr_eng_closure WHERE project_id=?",LocalDate.class,projectId)).isNull();
+    }
+
+    @Test
+    void b02FinanceRegisteredToppingWithoutEngineeringMirrorStillBlocksReopen() {
+        long node = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,milestone,status,end_date,completed_at)
+                VALUES (?,?,?,9,'封顶节点','TOPPING','DONE',CURRENT_DATE,CURRENT_DATE)
+                """, node,store.orgId(),projectId);
+        long stage = stageRowOf(contractsActiveId(),"CAP_DONE");
+        as(finance, () -> contracts.collect(finance, stage,
+                new SaleContractService.CollectCommand(10000L, "bank", txn(), LocalDate.now()), idem()));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_collection WHERE project_id=?",Integer.class,projectId)).isZero();
+        assertError(() -> asRun(engineer, () -> planService.reopenNode(engineer,projectId,node,"调整",idem())),
+                cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.NODE_ACTION_INVALID);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_sale_stage_receipt WHERE stage_id=?", Integer.class, stage)).isOne();
+    }
+
+    @Test
     void deliveryUsesEachCustomInstallmentsNetAndIgnoresUnpaidTail() {
         var inputs = java.util.List.of(
                 installment("签约款", 10_000_000L, "ON_SIGN"),

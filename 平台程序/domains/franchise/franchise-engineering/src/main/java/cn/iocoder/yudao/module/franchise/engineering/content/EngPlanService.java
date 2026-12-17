@@ -762,7 +762,7 @@ public class EngPlanService {
         List<FrEngPlanNodeDO> nodes = planNodes.selectByProject(post.orgId(), projectId);
         FrEngPlanNodeDO node = nodes.stream().filter(n -> n.getId() == nodeId).findFirst()
                 .orElseThrow(() -> exception(NODE_ACTION_INVALID));
-        String block = reopenBlock(post, projectId, nodes, node);
+        String block = reopenBlock(post, project, nodes, node);
         if (block != null) {
             throw exception(NODE_ACTION_INVALID);
         }
@@ -798,7 +798,8 @@ public class EngPlanService {
     }
 
     /** 蓝本 reopenBlock（:36）：最近完成+下一节点无记录+topping 未收封顶款；null=可撤回 */
-    private String reopenBlock(PostSnapshot post, long projectId, List<FrEngPlanNodeDO> nodes, FrEngPlanNodeDO node) {
+    private String reopenBlock(PostSnapshot post, FrEngProjectDO project, List<FrEngPlanNodeDO> nodes, FrEngPlanNodeDO node) {
+        long projectId = project.getId();
         if ("START".equals(node.getMilestone())) return "正式开工记录不能按施工节点撤回";
         if (!FrEngPlanNodeDO.STATUS_DONE.equals(node.getStatus())) {
             return "请选择已完成的施工节点";
@@ -819,8 +820,27 @@ public class EngPlanService {
             }
         }
         if (FrEngPlanNodeDO.MILESTONE_TOPPING.equals(node.getMilestone())) {
-            boolean toppingPaid = collections.selectByProject(post.orgId(), projectId).stream()
-                    .anyMatch(c -> FrEngCollectionDO.STAGE_CAP_DONE.equals(c.getStage()));
+            Long contract = project.getSaleContractId();
+            if (contract == null && project.getCustomerId()!=null
+                    && unifiedStages.activeContractId(post,project.getCustomerId()) != null) return "请核对原合同";
+            boolean toppingPaid;
+            if (contract != null) {
+                if (!unifiedStages.lockGatePlan(post, project.getCustomerId(), contract,project.getPaymentPlanVersion())) return "请核对原合同";
+                toppingPaid = Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                        WITH cfg AS (SELECT ?::bigint org, ?::date today), cash AS (
+                        """ + cn.iocoder.yudao.module.franchise.api.ContractCashSql.STAGE_NET_AT_CUTOFF + """
+                        )
+                        SELECT EXISTS(SELECT 1 FROM fr_sale_payment_stage s
+                          JOIN cash v ON v.company_id=s.company_id AND v.contract_id=s.contract_id AND v.stage_id=s.id
+                          WHERE s.contract_id=? AND NOT s.deleted AND v.collected>0
+                            AND (s.stage='CAP_DONE' OR s.trigger_type='LEGACY_TOPPING'
+                              OR (s.trigger_type='NODE_COMPLETED' AND s.trigger_node_index=?)))
+                        """, Boolean.class, post.orgId(), EngGuard.actualDate(null), contract, node.getNodeIndex()));
+            } else {
+                toppingPaid = EngCollectionService.legacyTerms(jdbcTemplate, post.orgId(), projectId).entrySet().stream()
+                        .anyMatch(row -> java.util.Set.of("CAP_DONE","TOPPING").contains(row.getKey())
+                                && (row.getValue().needsReview() || row.getValue().confirmed()>0));
+            }
             if (toppingPaid) {
                 return "已登记封顶款，不能撤回主体封顶";
             }
