@@ -2,7 +2,7 @@
 <brand-header class="owner-hello" aria-label="{{'你好，'+(desk.name||'同事')+'，老板工作台'}}" branded divider account-font fixed title="老板工作台"/>
 <view class="dashboard">
  <block wx:for="{{ownerOverviewKey}}" wx:key="*this">
- <home-overview id="role-overview" role="owner" period="{{desk.period}}" suspended="{{ownerArea!=='home'||!ownerWorkspaceVisible}}" dashboard bind:overview="overview" bind:monthchange="month"/>
+ <home-overview id="role-overview" role="owner" period="{{desk.period}}" suspended="{{ownerArea!=='home'||!ownerWorkspaceVisible}}" dashboard bind:overview="overview"/>
  </block>
  <view class="panel cover">
   <image class="sketch" src="/pages/admin/assets/owner-hero.png" mode="aspectFit"/>
@@ -11,21 +11,25 @@
     <button class="tab {{homeFinanceTab==='operating'?'chosen':''}}" data-tab="operating" bindtap="switchHomeFinanceTab">经营概况</button>
     <button class="tab {{homeFinanceTab==='ledger'?'chosen':''}}" data-tab="ledger" bindtap="switchHomeFinanceTab">财务概况</button>
    </view>
-   <picker mode="date" fields="month" value="{{desk.period}}" end="{{latestPeriod}}" bindchange="month" aria-label="选择统计月份"><view class="period-pill zs-select-trigger zs-select-compact">{{periodText}}</view></picker>
+   <view class="owner-ranges" aria-label="选择概览统计期间">
+    <button wx:for="{{ownerRanges}}" wx:key="key" class="owner-range {{ownerRange===item.key?'is-selected':''}}" data-range="{{item.key}}" bindtap="changeOwnerRange" aria-selected="{{ownerRange===item.key}}">{{item.label}}</button>
+   </view>
   </view>
+  <text wx:if="{{homeFinanceTab==='operating'?ownerWindow:financeWindow}}" class="range-caption">{{homeFinanceTab==='operating'?ownerWindow.label:financeWindow.label}}</text>
   <view class="columns hero-row">
    <button wx:for="{{homeFinanceTab==='operating'?board.large:finance.large}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known&&item.key!=='profit'}}">
     <view class="hero-label">{{item.label}}<text wx:if="{{item.key==='profit'}}" class="basis">管理口径</text></view>
     <view class="big-value {{item.key==='profit'&&!item.known?'pending-profit':''}} {{item.value.length>8?'small-value':item.value.length>6?'long-value':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view>
    </button>
   </view>
-  <view class="columns count-row">
+  <view class="columns count-row {{homeFinanceTab==='operating'?'operating-counts':''}}">
    <button wx:for="{{homeFinanceTab==='operating'?board.counts:finance.counts}}" wx:key="key" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
-    <text>{{item.label}}</text><text class="figure {{item.value.length>6?'fitted':''}}">{{item.value}}</text>{{item.unit}}
+    <text class="count-label">{{item.label}}</text><text class="count-amount"><text class="figure {{item.value.length>4?'fitted':''}}">{{item.value}}</text>{{item.unit}}</text>
    </button>
   </view>
+  <text wx:if="{{homeFinanceTab==='operating'}}" class="range-caption current-caption">在建、待交付按当前状态</text>
  </view>
- <button wx:if="{{homeAccessError||homeRefreshError||overviewError||homeRefreshing||overviewLoading}}" class="message" bindtap="retryHome">{{homeAccessError||overviewError||(homeRefreshError?'更新失败': '更新中…')}}{{homeAccessError||homeRefreshError||overviewError?' · 点此重试':''}}</button>
+ <button wx:if="{{homeAccessError||homeRefreshError||overviewError||ownerRangeError||homeRefreshing||overviewLoading||ownerRangeLoading}}" class="message" bindtap="retryHome">{{homeAccessError||overviewError||ownerRangeError||(homeRefreshError?'更新失败':'更新中…')}}{{homeAccessError||homeRefreshError||overviewError||ownerRangeError?' · 点此重试':''}}</button>
  <block wx:if="{{homeFinanceTab==='ledger'}}">
   <button wx:if="{{cashError||projectError||cashLoading}}" class="message" bindtap="reloadFinance">{{cashError||projectError||'更新中…'}}{{cashError||projectError?' · 重试':''}}</button>
   <view wx:if="{{profitReview}}" class="panel profit-review">
@@ -74,8 +78,8 @@
    <text wx:if="{{!contributions.length}}" class="home-empty">{{cashLoading?'正在读取项目核算…':ownerProjectsError||projectError||'当前暂无在办项目'}}</text>
   </view>
   <view class="panel columns shortcuts">
-   <button class="cell" data-view="summary" bindtap="openLedger"><image src="/assets/creation-folder.png"/>资金归属<view class="chev"/></button>
-   <button class="cell" data-view="entries" bindtap="openLedger"><image src="/assets/creation-tasks.png"/>收支明细<view class="chev"/></button>
+   <button class="cell" data-view="summary" bindtap="openLedger" disabled="{{!financeWindow}}"><image src="/assets/creation-folder.png"/>资金归属<view class="chev"/></button>
+   <button class="cell" data-view="entries" bindtap="openLedger" disabled="{{!financeWindow}}"><image src="/assets/creation-tasks.png"/>收支明细<view class="chev"/></button>
   </view>
  </block>
  <block wx:else>
@@ -100,16 +104,18 @@
    <view class="columns tiles">
    <button wx:for="{{board.business}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
     <view class="tile-label">{{item.label}}</view>
-    <view class="figure {{item.key==='overdueNodes'&&item.value>0?'red':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view>
+    <view class="figure {{item.key==='overdueNodes'&&item.value>0?'red':''}} {{item.value.length>6?'tile-fit':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view>
+    <text wx:if="{{item.caption&&(item.key==='videoPublications'||item.key==='projectDueAmount'||item.key==='materialDifference')}}" class="tile-caption">{{item.caption}}</text>
    </button>
   </view>
   </view>
   <view class="panel">
-   <view class="heading"><text>工程概况</text><button class="more" data-page="engineering" bindtap="department">查看全部<view class="chev"/></button></view>
+   <view class="heading"><text>工程概况</text><text class="aside now-hint">截至今天</text><button class="more" data-page="engineering" bindtap="department">查看全部<view class="chev"/></button></view>
    <view class="columns tiles">
    <button wx:for="{{board.engineering}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
     <view class="tile-label">{{item.label}}</view>
-    <view class="figure {{item.key==='overdueNodes'&&item.value>0?'red':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view>
+    <view class="figure {{item.key==='overdueNodes'&&item.value>0?'red':''}} {{item.value.length>6?'tile-fit':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view>
+    <text wx:if="{{item.caption&&(item.key==='videoPublications'||item.key==='projectDueAmount'||item.key==='materialDifference')}}" class="tile-caption">{{item.caption}}</text>
    </button>
   </view>
   </view>

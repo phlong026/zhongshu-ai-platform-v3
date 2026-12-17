@@ -20,6 +20,15 @@ function currentExpenseScope(http) {
  if(expenseScope?.identity!==identity)expenseScope={identity,tickets:new Map()};
  return expenseScope;
 }
+// Reusing an otherwise readable project in another appointment is not the original metric handoff.
+function sameMetricOrigin(entry,http,post){
+ if(entry?.metricOriginal!=='1')return true;
+ const selected=http.currentPostId();
+ return !!entry.metricStoreId&&!!entry.metricPostId&&post?.orgType==='store'
+  &&['engineer','project-manager'].includes(post.roleCode)
+  &&String(post.orgId)===entry.metricStoreId&&String(post.postId)===entry.metricPostId
+  &&(!selected||String(selected)===entry.metricPostId);
+}
 const expenseLabel=form=>String(form.expenseName||'费用')+' · '+String(form.expenseAmount||'')+'元';
 const materialAreaOptions=['基础','地下室','主体一层','主体二层','主体三层','屋面','外墙','内墙','地面','楼梯','阳台','厨卫','门窗','给排水','电气','室外'];
 const materialUnits=['包','袋','件','个','块','片','根','张','卷','套','箱','桶','米','平方米','立方米','千克','吨','升','自定义单位'];
@@ -536,12 +545,24 @@ Page({
        &&this.id===id&&this.data.view===view&&this.data.planConflict&&!this.data.busy)return this.refreshOnline(false,true);
     }});
   },
+  clearMetricOrigin(){
+   this.__writeTarget=null;this.__paymentRead=(this.__paymentRead||0)+1;
+   this.setData({p:null,node:null,hub:null,form:{},fields:[],actions:[],busy:false,
+     paymentPlan:null,paymentUncertain:false,paymentConflict:false,installments:[],docs:[],fileNames:{},
+     siteSaveState:'',siteCanRetry:false,siteCanSetAside:false,error:'工作身份已变化，请返回工程明细重新查看'});
+  },
   async refreshOnline(reset,reloadPlan=false){
    if(this.data.recoveryUrl||this.data.paymentUncertain||this.__paymentPending||this.__expenseSave)return;
    const paymentRead=this.__paymentRead=(this.__paymentRead||0)+1; // API 态：详情聚合+recordView 同构视图（fields/actions/form/各区块键）；失败只显示错误态
    const http=require('../../../api/http'),current=http.requestGuard('engineering-record:'+this.id+':'+this.data.view),id=this.id,view=this.data.view,post=http.currentPostId(),epoch=this.__accessEpoch||0;
-   const scope=this.recordScope();
-   const alive=()=>scope===this.recordScope()&&current()&&!this.__disposed&&!this.__inactive&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post)&&paymentRead===this.__paymentRead&&(this.__accessEpoch||0)===epoch;
+   const scope=this.recordScope(),readPost=()=>http.token()?require('../../../api/auth').currentApiPost():null;
+   const origin=()=>this.entry?.metricOriginal!=='1'||sameMetricOrigin(this.entry,http,readPost());
+   if(!origin()){this.clearMetricOrigin();return;}
+   const alive=()=>{
+    if(this.__disposed||this.__inactive||id!==this.id||view!==this.data.view||paymentRead!==this.__paymentRead||(this.__accessEpoch||0)!==epoch)return false;
+    if(!origin()){this.clearMetricOrigin();return false;}
+    return scope===this.recordScope()&&current()&&String(http.currentPostId())===String(post);
+   };
    this.__externalPreview=null;
    this.__writeTarget=null;
    if(this.data.own&&['prepare','project','start','closure'].includes(view))this.setData({own:false,fields:[],actions:[]});
@@ -572,11 +593,16 @@ Page({
     if(!alive())return;
     if(!bundle.detail || String(bundle.detail.id)!==String(id))throw Error('当前工程不存在或无权查看');
     // 读取由后端按请求岗位授权。缓存岗位只用于已有操作入口。
-    const cachedPost=http.token()?require('../../../api/auth').currentApiPost():null;
+    const cachedPost=readPost();
     const apiPost=!post||String(cachedPost?.postId)===String(post)?cachedPost:null;
     const apiRole=apiPost&&apiPost.roleCode||'';
     const userId=apiPost?.userId||http.currentUserId?.();
     const granted=key=>!Array.isArray(apiPost?.permissions)||apiPost.permissions.includes('franchise:engineering:'+key);
+    if(this.entry?.metricOriginal==='1'&&(!userId||!sameMetricOrigin(this.entry,http,apiPost)
+      ||bundle.detail.companyId!=null&&String(bundle.detail.companyId)!==this.entry.metricStoreId
+      ||![bundle.detail.managerUserId,bundle.detail.assignedEngineerUserId].some(person=>String(person)===String(userId)))){
+     throw Error('当前岗位已不能查看该工程原单');
+    }
     const route={...this.entry};
     if(this.nodeId)route.nodeId=this.nodeId;
     if(this.stage)route.stage=this.stage;
@@ -635,6 +661,11 @@ Page({
     }else data.expenseSummary=null;
     const ledgerRole=apiPost?.orgType==='store'&&['boss','owner','finance','finance-lead'].includes(apiRole);
     data.materialFinanceVisible=ledgerRole;
+    const budgetState=bundle.detail.materialBudgetState;
+    data.materialBudgetLabel=!routeReadOnly && ['prepare','project','materials'].includes(view)
+      ? require('../material-budget/model').labels[budgetState] || '' : '';
+    data.materialBudgetDue=['EMPTY','DRAFT'].includes(budgetState) && !data.p.delivery && !data.p.archived;
+    data.materialBudgetUrl='/pages/build/material-budget/index?id='+encodeURIComponent(String(id));
     data.projectLedgerUrl=(ledgerRole||apiPost?.orgType==='store'&&engineering&&!!userId&&String(managerUserId)===String(userId))
       ? '/pages/admin/finance-desk/index?view=project&id='+encodeURIComponent(String(this.id)) : '';
     data.expenseFinanceUrl=['finance','finance-lead'].includes(apiRole) ? data.projectLedgerUrl+'&readOnly=1&section=payables&fromLedger=1' : '';
@@ -851,7 +882,7 @@ Page({
    }catch(e){
     if(!alive())return;
     this.__writeTarget=null;
-    if(e.parent&&Hub.notices[e.kind]){
+    if(e.parent&&Hub.notices[e.kind]&&this.entry?.metricOriginal!=='1'){
       const url=Hub.fallbackUrl(id,e,this.entry||{});
       this.setData({p:null,hub:null,form:{},fields:[],actions:[],error:e.message,recoveryUrl:url});
       wx.redirectTo({url,fail:()=>{if(alive())this.setData({error:e.message+' 请点击下方清单继续。'});}});
@@ -915,6 +946,10 @@ Page({
    if(action==='delay')return Delay.save(this,f||this.data.form,node||this.data.node);
    if(action==='expense-register')return this.saveExpense(f||this.data.form);
    if(action==='material-plan'){
+    if(this.data.materialBudgetDue && !this.data.materialPlanPending){
+     wx.pageScrollTo?.({selector:'#budget-entry',offsetTop:-110,duration:100});
+     return this.fail('请先确认本项目材料预算，再提交首张材料计划。');
+    }
     const issue=P.materialLineIssue((f||this.data.form).lines);
     this.setData({materialLineIssue:issue});
     if(issue){

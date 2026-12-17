@@ -1,13 +1,15 @@
 const OwnerDisplay=require('./owner-display');
+const Business=require('../../utils/business-home-period');
 const sourceUrl=require('../../utils/home-source-url');
 const Home=require('../../utils/home-metrics'),http=require('../../api/http'),auth=require('../../api/auth');
 const nav=require('../../utils/page-navigation');
 const apiScope=require('../../utils/api-scope');
 const validMonth=value=>/^\d{4}-(0[1-9]|1[0-2])$/.test(value||'');
-const queryIdentity=(page,scope=apiScope())=>JSON.stringify([scope,page.role,page.key,page.data.period,!!page.overdueOnly]);
-const empty={rows:[],more:false,selected:null,note:'',saving:false,metric:null,noteText:'',showDefinition:false,lastSuccess:'',stale:false,ready:false};
+const queryIdentity=(page,scope=apiScope())=>JSON.stringify([scope,page.role,page.key,page.data.period,!!page.overdueOnly,
+ page.businessWindow?.range,page.businessWindow?.asOf,page.ownerWindow?.range,page.ownerWindow?.asOf]);
+const empty={rows:[],more:false,selected:null,note:'',saving:false,metric:null,noteText:'',showDefinition:false,lastSuccess:'',stale:false,ready:false,intervalLabel:''};
 const denied=error=>error?.postInvalid||[error?.code,error?.statusCode,error?.status].some(code=>[401,403,1103000002].includes(Number(code)));
-const dateSources={UNDATED:'未约定财务到期日',FINANCE_REGISTERED:'财务登记到期日',ENGINEERING_ESTIMATE:'工程节点估算到期日'};
+const dateSources={UNDATED:'未约定财务到期日',FINANCE_REGISTERED:'财务登记到期日',ENGINEERING_ESTIMATE:'工程节点估算到期日',CONTRACT_TRIGGER:'合同正式触发到期日'};
 function financeCaption(row,monthly) {
  const stages={SIGN_AFTER:'签约后',BASE_DONE:'基础完成',CAP_DONE:'封顶',START:'开工',TOPPING:'封顶'};
  const states={REGISTERED:'已登记',OPEN:'未结清',PARTIAL:'部分结清',PAID:'已付款',CANCELLED:'已取消',CONFIRMED:'已确认'};
@@ -23,10 +25,21 @@ Page({
  onLoad(o={}){
   this.role=o.role;this.key=o.metric;
   const ownerMode=this.role==='owner';
+  const ranged=o.range!==undefined||o.asOf!==undefined;
+  this.ownerRequested=ownerMode&&ranged;
+  const OwnerPeriod=this.ownerPeriod=this.ownerRequested?require('../../utils/owner-home-period'):null;
+  this.ownerWindow=this.ownerRequested&&OwnerPeriod.canReadKey(this.key)&&OwnerPeriod.validRange(o.range)&&
+   OwnerPeriod.validAnchor(o.asOf)?{range:o.range,asOf:o.asOf}:null;
+  this.businessRequested=ranged&&!ownerMode;
+  const businessKey=this.businessRequested&&this.role==='business'&&
+   (Business.periodKeys.includes(this.key)||Business.currentKeys.includes(this.key));
+  this.businessWindow=businessKey&&Business.validRange(o.range)&&Business.validAnchor(o.asOf)?{range:o.range,asOf:o.asOf}:null;
+  this.businessEntryDate=this.businessWindow?.asOf||'';
   this.overdueOnly=ownerMode&&this.key==='dueReceipt'&&o.overdue==='1';
-  const title=(ownerMode&&OwnerDisplay.titles[this.key])||Home.metric(this.key,null,this.role).label||'业务明细';
+  const title=(this.ownerRequested&&OwnerPeriod.labels[this.key])||(businessKey&&Business.labels[this.key])||(ownerMode&&OwnerDisplay.titles[this.key])||Home.metric(this.key,null,this.role).label||'业务明细';
   this.setData({ownerMode,canRegisterVisit:this.role==='business'&&['sales','sales-lead'].includes((auth.currentApiPost()||{}).roleCode),
-   key:this.key,title:this.overdueOnly?'逾期待收':title,period:validMonth(o.period)?o.period:Home.currentPeriod()});
+   ownerPeriodMode:this.ownerRequested,key:this.key,title:this.overdueOnly?'逾期待收':title,historicalLimit:this.businessEntryDate.slice(0,7),
+   period:this.ownerWindow?this.ownerWindow.asOf.slice(0,7):this.businessWindow?this.businessEntryDate.slice(0,7):validMonth(o.period)?o.period:Home.currentPeriod()});
  },
  onShow(){this.__disposed=false;this.load();},onHide(){this.__generation=(this.__generation||0)+1;this.closeDefinition();},onUnload(){this.__disposed=true;this.__generation=(this.__generation||0)+1;},
  onPullDownRefresh(){this.load().finally(()=>wx.stopPullDownRefresh());},
@@ -40,6 +53,15 @@ Page({
    this.setData(empty);
   }
   if(!scope||!post){this.setData({...empty,loading:false,error:'请登录后查看业务明细'});return;}
+  const business=this.businessWindow,owner=this.ownerWindow,OwnerPeriod=this.ownerPeriod;
+  if(this.ownerRequested&&(!owner||!OwnerPeriod.canRead(post))){
+   this.setData({...empty,loading:false,error:owner?'当前身份无法查看老板指标':'统计期间无效，请从老板工作台重新进入'});
+   return;
+  }
+  if(this.businessRequested&&(!business||!Business.canRead(post))){
+   this.setData({...empty,loading:false,error:business?'当前身份无法查看业务明细':'统计期间无效，请从业务工作台重新进入'});
+   return;
+  }
   let page=append?this.__page+1:1;
   const alive=()=>{
    if(this.__disposed||generation!==this.__generation||identity!==queryIdentity(this,scope))return false;
@@ -50,9 +72,11 @@ Page({
   };
   this.setData({loading:true,error:'',financeMode:role==='finance'});
   try{
-   const result=overdueOnly?await Home.overduePage(period,page,alive):await Home.details(role,period,key,page);
+   const result=owner?await OwnerPeriod.details(http,key,page,owner):business?await Business.details(http,key,page,business):overdueOnly?
+    await Home.overduePage(period,page,alive):await Home.details(role,period,key,page);
    if(!alive())return;
    if(!result)throw Error('明细数据不完整');
+   const window=owner?OwnerPeriod.readDetail(result,key,page,owner):business&&Business.readDetail(result,key,page,business);
    if(overdueOnly)page=result.page;
    const more=overdueOnly?result.more:page*result.pageSize<Number(result.total);
    if(!Array.isArray(result?.rows)||result.period&&result.period!==period||result.page&&Number(result.page)!==page)throw Error('明细响应与当前月份或页码不符');
@@ -67,28 +91,51 @@ Page({
    const fresh=result.rows.map(r=>{
     const projectOverviewOnly=oldReceivableView&&r.source_type==='project-receivable';
     const visible=projectOverviewOnly?{...r,stage_id:null,agreement_term_id:null,amount:null,amount_cents:null}:r;
+    let url=business&&key==='customerNet'?Business.cashUrl(r,window):sourceUrl(r,role,key,period,post.roleCode,projectOverviewOnly);
+    if(owner&&url&&(key==='customerNet'||key==='projectDueAmount'))url+=OwnerPeriod.query(window)+(key==='projectDueAmount'?OwnerPeriod.dueQuery(r):'');
     return {...visible,key:r.source_type+':'+r.id,
      amountText:(visible.amount_cents??visible.amount)==null?'':Home.money(visible.amount_cents??visible.amount,false).value,
      dateSource:dateSources[r.date_source]||'',
-     ownerMeta:this.data.ownerMode?OwnerDisplay.detail(r,key,this.data.title,dateSources[r.date_source],result.monthly):'',
-     url:sourceUrl(r,role,key,period,post.roleCode,projectOverviewOnly),
+     ownerMeta:this.data.ownerMode?(owner&&key==='projectDueAmount'&&!r.project_id?'未关联工程 · ':'')+
+       OwnerDisplay.detail(r,key,this.data.title,dateSources[r.date_source],result.monthly):'',
+     url,
      action:projectOverviewOnly?'查看项目款项':r.source_type==='budget'?'核对预算':key==='materialPayableReview'||role==='owner'||(role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'};
    });
    // The shared row appends the date itself. Finance puts the stage and its basis on the same line.
    if(role==='finance')for(const row of fresh)row.dateSource=financeCaption(row,result.monthly);
-   const rows=append?[...this.data.rows,...fresh]:fresh;this.__page=page;this.__receivableMode=mode;
+   const rows=append?[...this.data.rows,...fresh]:fresh;
+   const facts=(business||owner)&&JSON.stringify([String(result.total),String(result.centsExact??result.cents),result.unclassifiedCount]);
+   if((business||owner)&&(new Set(rows.map(row=>row.key)).size!==rows.length||append&&facts!==this.__businessFacts)){
+    this.__page=0;
+    this.__failedAppend=false;
+    this.setData({...empty,loading:false,error:'明细列表已变化，请重新加载'});
+    return;
+   }
+   this.__page=page;this.__receivableMode=mode;this.__businessFacts=facts;
    const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
-   this.setData({rows,monthly:result.monthly,noteText:typeof result.note==='string'?result.note.trim():'',metric:Home.metric(key,result,role,oldReceivableView),loading:false,more,lastSuccess,ready:true,stale:false});
+   const metric=owner?OwnerPeriod.metric(key,result,Home.confirmsReceivableView(result)):Home.metric(key,result,role,oldReceivableView);
+   this.setData({rows,intervalLabel:window&&result.monthly?window.label:'',monthly:result.monthly,
+    noteText:typeof result.note==='string'?result.note.trim():'',metric,loading:false,more,lastSuccess,ready:true,stale:false});
   }catch(e){if(alive()){
-   const forbidden=denied(e);
+   const forbidden=denied(e)||business&&Business.denied(e)||owner&&OwnerPeriod.denied(e);
    this.__failedAppend=append&&!forbidden;
    if(forbidden){this.__page=0;this.__receivableMode=null;}
-   this.setData({loading:false,...(forbidden?empty:{stale:this.data.ready&&!append}),error:e.message||e.msg||'明细加载失败，请重试'});
+   this.setData({loading:false,...(forbidden?empty:{stale:this.data.ready&&!append}),error:(business||owner)&&Business.unavailable(e)?'当前服务暂不支持该期间明细':e.message||e.msg||'明细加载失败，请重试'});
   }}
  },
  openDefinition(){if(this.data.noteText&&this.__identity===queryIdentity(this))this.setData({showDefinition:true});},
  closeDefinition(){if(this.data.showDefinition)this.setData({showDefinition:false});},
- more(){return this.load(true);},retry(){return this.load(this.__failedAppend);},month(e){if(!validMonth(e.detail.value)||e.detail.value===this.data.period)return;this.setData({period:e.detail.value});return this.load();},
+ more(){return this.load(true);},retry(){return this.load(this.__failedAppend);},
+ month(e){
+  const value=e.detail.value;
+  if(this.ownerRequested||!validMonth(value)||value===this.data.period)return;
+  if(this.businessRequested){
+   const asOf=Business.anchorForMonth(value,this.businessEntryDate);
+   if(!asOf||!Business.periodKeys.includes(this.key))return;
+   this.businessWindow={range:'month',asOf};
+  }
+  this.setData({period:value});return this.load();
+ },
  async open(e){const row=this.data.rows.find(r=>r.key===e.currentTarget.dataset.key);if(!row||this.__identity!==queryIdentity(this))return;
   if(row.source_type!=='budget'){if(row.url)nav.open(row.url);return;}
   const guard=http.requestGuard('home-budget'),scope=apiScope(),generation=this.__generation;

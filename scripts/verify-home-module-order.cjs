@@ -77,7 +77,8 @@ test('门店首页保持问候概览待办，总部三岗位进入带品牌公�
       assert.deepEqual(tabs.map(text),['经营概况','财务概况']);
       assert.ok(nodes.find(n=>hasClass(n,'alerts')));
     } else assert.ok(text(greeting).includes(nickname), nickname + ' shows authenticated profile name');
-    const overview=nodes.find(n=>n.tag==='home-overview');
+    const shopEngineering=['engineer','project-manager'].includes(roleCode);
+    const overview=nodes.find(n=>n.tag===(shopEngineering?'engineering-overview':'home-overview'));
     const todo=nodes.find(n=>n.tag==='todo-preview' || (hasClass(n,todoClass) && /今日待办|待办事项|待办加载中/.test(text(n))));
     assert.ok(todo,nickname+' todo module');
     if (roleCode==='boss' || roleCode==='owner') {
@@ -92,7 +93,9 @@ test('门店首页保持问候概览待办，总部三岗位进入带品牌公�
     } else {
       assert.ok(overview,nickname+' shared overview');
       const expected=roleCode.startsWith('sales')?'business':['boss','owner'].includes(roleCode)?'owner':roleCode.startsWith('finance')?'finance':'engineering';
-      assert.equal(overview.attrs.role,expected);first=last=overview;
+      if(shopEngineering)assert.equal(overview.attrs.active,true);
+      else assert.equal(overview.attrs.role,expected);
+      first=last=overview;
     }
     assert.ok(nodes.indexOf(greeting)<nodes.indexOf(first) && nodes.indexOf(last)<nodes.indexOf(todo),nickname+' greeting → overview → todos');
   }

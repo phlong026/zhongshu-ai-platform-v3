@@ -89,6 +89,9 @@ const cameras = {
   playback: (id,cameraId) => http.get('/franchise/engineering/'+id+'/cameras/'+cameraId+'/playback')
 };
 const materials = {
+  budget: id => http.get('/franchise/engineering/' + id + '/material-budget'),
+  budgetQuote: id => http.get('/franchise/engineering/' + id + '/material-budget/quote'),
+  saveBudget: (id, data, key) => http.post('/franchise/engineering/' + id + '/material-budget', data, idem(key, 'budget'), {includeHttpStatus:true}),
   /** 材料计划登记（每次提交一个计划单分组 → materialPlanId） */
   submit: (id, data, key) => http.post('/franchise/engineering/' + id + '/materials', data, idem(key, 'mplan'), {includeHttpStatus:true}),
   /** 需用数量调整（0=取消；边界 1_115_000_004） */

@@ -37,10 +37,12 @@
         "index",
         "home/index",
         "projects/index",
+        "material-budget/index",
         "materials/index",
         "record/index",
         "issues/index",
-        "material-flow/index"
+        "material-flow/index",
+        "overview-detail/index"
       ]
     },
     {

@@ -1,6 +1,7 @@
 const OwnerDisplay=require('./owner-display');
 const http=require('../../api/http');
 const Home=require('../../utils/home-metrics');
+const Business=require('../../utils/business-home-period');
 const apiScope=require('../../utils/api-scope');
 const {day}=require('../../utils/finance-date');
 const financialAmount=value=>value==null||value===''?'—':Home.money(value,false).value;
@@ -28,11 +29,20 @@ Page({
   onHide(){this.__sequence=(this.__sequence||0)+1;},
   onUnload(){this.__sequence=(this.__sequence||0)+1;},
   async onShow(){
-    const {role,period,metric,type,id}=this.options;
+    const {role,period,metric,type,id,range,asOf}=this.options;
+    const ranged=range!==undefined||asOf!==undefined;
+    const owner=ranged&&role==='owner',business=ranged&&!owner;
+    const OwnerPeriod=owner?require('../../utils/owner-home-period'):null;
+    const window={range,asOf};
+    const ref=owner&&metric==='projectDueAmount'?OwnerPeriod.dueRef(this.options.contractId,this.options.planVersion,this.options.projectId):null;
     const guard=http.requestGuard('home-financial-record'),scope=apiScope(),sequence=this.__sequence=(this.__sequence||0)+1;
     const alive=()=>guard()&&scope===apiScope()&&sequence===this.__sequence;
     this.setData({row:null,budget:null,showId:false,error:'',...(type==='budget'?{title:'参考预算原单'}:{})});
     try{
+      if(owner&&(!OwnerPeriod.canRead(require('../../api/auth').currentApiPost())||!OwnerPeriod.canReadRecord(metric,type)||
+        !OwnerPeriod.numberId(id)||!OwnerPeriod.validRange(range)||!OwnerPeriod.validAnchor(asOf)||metric==='projectDueAmount'&&!ref))throw Error('当前身份或资金原单期间无效');
+      if(business&&(role!=='business'||metric!=='customerNet'||!['receipt','refund'].includes(type)||
+        !Business.numberId(id)||!Business.validRange(range)||!Business.validAnchor(asOf)))throw Error('资金原单的统计期间无效');
       if(type==='budget'){
         const {customerId,version}=this.options;
         if(![customerId,id,version].every(v=>typeof v==='string'&&/^[1-9]\d*$/.test(v)))throw Error('预算原单编号或版本无效');
@@ -40,8 +50,10 @@ Page({
         if(alive())this.setData({budget:budgetRecord(detail,customerId,id,version)});
         return;
       }
-      const row=await http.get('/franchise/home/metrics/'+encodeURIComponent(metric)+'/record',{role,period,type,id});
+      const result=owner?await OwnerPeriod.record(http,metric,type,id,window,ref):business?await Business.cash(http,type,id,window):
+       await http.get('/franchise/home/metrics/'+encodeURIComponent(metric)+'/record',{role,period,type,id});
       if(!alive())return;
+      const row=owner?OwnerPeriod.readRecord(result,metric,type,id,window,ref):business?Business.readCash(result,type,id,window):result;
       const title=({expense:'工程费用原单',contract:'施工合同原单',receivable:'合同应收期次',receipt:'收款原单',payment:'付款原单',refund:'退款原单',payable:'应付原单',reimbursement:'报销原单'})[type]||'资金原单';
       const status=this.data.ownerMode?OwnerDisplay.status(type,row.status):({SIGNED:'已签署',SIGN_AFTER:'签约后收款',BASE_DONE:'基础完成款',CAP_DONE:'封顶款'})[row.status]||row.status;
       this.setData({title,row:{...row,status,original:financialAmount(row.original_cents),metricAmount:financialAmount(row.amount_cents??row.amount)}});

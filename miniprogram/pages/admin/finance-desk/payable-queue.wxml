@@ -28,7 +28,7 @@
       <button wx:if="{{item.canAdjust}}" class="fin-text" data-id="{{item.id}}" bindtap="openPayableAdjustment">结算调整</button>
      </view>
      <view wx:else class="fin-card journey-contract">
-      <view class="journey-row"><text class="journey-source-name">{{item.name}}</text><text class="journey-state">{{item.commissionHold?'待老板核对':!amountKnown?'金额待核实':laneKind==='employee'?'待报销':item.paidCents>0?'部分付款':'待付款'}}</text></view>
+      <view class="journey-row"><text class="journey-source-name">{{item.name}}</text><text class="journey-state">{{item.commissionHold?(item.contractCommission?'暂停付款':'待老板核对'):!amountKnown?'金额待核实':laneKind==='employee'?'待报销':item.paidCents>0?'部分付款':'待付款'}}</text></view>
       <text class="journey-muted">{{item.projectName}} · {{item.counterparty}}</text>
       <view class="journey-employee-amount"><text>{{laneKind==='employee'?'待报销':'待付款'}}</text><text>{{amountKnown?'¥'+item.remainingText:'余额待核实'}}</text></view>
       <view class="journey-pair"><text>合计 {{amountKnown?'¥'+item.totalText:'待核实'}}</text><text>{{laneKind==='employee'?'已报销':'已付'}} ¥{{item.paidText}}</text></view>

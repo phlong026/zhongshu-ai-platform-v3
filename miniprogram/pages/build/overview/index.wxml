@@ -1,0 +1,29 @@
+<view class="eng-overview">
+ <view class="eng-overview-head">
+  <text class="eng-overview-title">工程概览</text>
+  <view class="eng-ranges" aria-role="group" aria-label="工程指标统计周期">
+   <button wx:for="{{choices}}" wx:key="key" class="eng-range {{range===item.key?'selected':''}}" data-range="{{item.key}}" bindtap="select" aria-pressed="{{range===item.key}}" aria-label="按{{item.label}}">{{item.label}}</button>
+  </view>
+ </view>
+ <view class="eng-overview-dates"><text wx:if="{{dateLabel}}">{{dateLabel}}</text><text class="eng-current-date">截至今天</text></view>
+ <view class="eng-current-grid">
+  <button wx:for="{{current}}" wx:key="key" class="eng-current" data-key="{{item.key}}" bindtap="openCurrent" disabled="{{!item.enabled||currentLoading}}" aria-label="{{item.label}} {{item.value}}{{item.unit}}，截至今天">
+   <view class="eng-metric-label"><text>{{item.label}}</text><image wx:if="{{item.enabled}}" class="eng-current-arrow" src="/assets/creation-chevron.png" aria-hidden="true"/></view>
+   <view class="eng-number"><text class="eng-now-value">{{item.value}}</text><text wx:if="{{item.unit}}" class="eng-unit">{{item.unit}}</text></view>
+  </button>
+ </view>
+ <view class="eng-facts-grid">
+  <button wx:for="{{metrics}}" wx:key="key" class="eng-fact" data-key="{{item.key}}" bindtap="openPeriod" disabled="{{!item.enabled}}" aria-label="{{item.label}} {{item.value}}{{item.unit}}{{item.caption?'，'+item.caption:''}}">
+   <view class="eng-fact-icon"><image src="{{item.icon}}" mode="aspectFit" aria-hidden="true"/></view>
+   <view class="eng-fact-content">
+    <text class="eng-metric-label">{{item.label}}</text>
+    <view class="eng-number"><text class="eng-fact-value {{item.value.length>8?'small':''}}">{{item.value}}</text><text wx:if="{{item.unit}}" class="eng-unit">{{item.unit}}</text></view>
+    <text wx:if="{{item.caption}}" class="eng-fact-note">{{item.caption}}</text>
+   </view>
+  </button>
+ </view>
+ <view wx:if="{{error||currentError||loading}}" class="eng-metric-status" aria-live="polite">
+  <text>{{error||currentError||'正在读取本期指标…'}}</text>
+  <button wx:if="{{error||currentError}}" class="eng-metric-retry" bindtap="retry">重试</button>
+ </view>
+</view>

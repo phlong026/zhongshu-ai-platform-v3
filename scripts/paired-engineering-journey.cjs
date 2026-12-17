@@ -90,6 +90,22 @@ async function main() {
   const date = await control('.schedule-editor picker[data-key="start"]');
   await date.trigger('change',{value:fixture.today});
   await (await control('textarea[data-key="note"]')).input('开工准备已现场核实');
+  if (detail.materialBudgetState) {
+    phase = '开工准备进入材料预算，保存草稿但不阻拦开工';
+    assert.equal(detail.materialBudgetState,'EMPTY');
+    await tap('.budget-entry-link');
+    await until(()=>current()?.data?.editing);
+    await tap('button[bindtap="add"]');
+    for (const [field,value] of Object.entries({name:'水泥',unit:'袋',quantity:'10',unitPrice:'10'}))
+      await (await control('input[data-field="'+field+'"]')).input(value);
+    assert.equal(current().data.totalText,'¥ 100.00');
+    await tap('button[data-action="SAVE"]');
+    await until(()=>current()?.data?.budget?.state==='DRAFT');
+    await runtime.callWxMethod('navigateBack');
+    await until(()=>current()===opening && opening.data.materialBudgetLabel==='待确认');
+    assert.equal(opening.data.form.note,'开工准备已现场核实');
+    assert.ok(opening.data.form.nodes.some(node=>node.start===fixture.today));
+  }
   await tap('.record-actions [data-action="prepare"]');
   await until(() => current()===opening&&opening.data.view==='start'&&opening.data.startReadiness?.prepare==='已保存');
   const installment = opening.data.installments.find(row=>row.trigger==='BEFORE_START');
@@ -121,8 +137,25 @@ async function main() {
   const firstNode = String(nodes[0].id);
   await api.plan.startNode(projectId,firstNode,fixture.today,key());
   await api.site.create(projectId,firstNode,'施工现场记录',[fixture.photo],fixture.today,key());
-  const saved = await api.materials.submit(projectId,{nodeId:firstNode,due:fixture.today,
-    lines:[{name:'水泥',unit:'袋',quantity:10}],usageAreas:['基础']},key());
+  const plan = {nodeId:firstNode,due:fixture.today,
+    lines:[{name:'水泥',unit:'袋',quantity:10}],usageAreas:['基础']};
+  if (detail.materialBudgetState) {
+    phase = '旧包直交首单被拦，工程材料页确认同一预算';
+    await assert.rejects(api.materials.submit(projectId,plan,key()),/确认材料预算.*更新小程序/);
+    await open(Hub.url(projectId,'materials'),'materials');
+    await tap('.budget-entry-link');
+    await until(()=>current()?.data?.editing);
+    assert.equal(current().data.budget.state,'DRAFT');
+    assert.equal(current().data.totalText,'¥ 100.00');
+    await tap('button[data-action="CONFIRM"]');
+    const budget=await until(()=>current()?.data?.budget?.state==='CONFIRMED' && current().data.budget);
+    assert.equal(budget.original.total,10000);
+    assert.equal(budget.canSeeCosts,false);
+    await runtime.callWxMethod('navigateBack');
+    await until(()=>current()?.data?.materialBudgetLabel==='已确认');
+    phase = '当前工程现场记录与材料计划';
+  }
+  const saved = await api.materials.submit(projectId,plan,key());
   const planId = String(saved.materialPlanId);
   const supply = async () => (await api.materials.summary(projectId,planId)).plans[0].lines[0];
   const initialSupply = await supply();

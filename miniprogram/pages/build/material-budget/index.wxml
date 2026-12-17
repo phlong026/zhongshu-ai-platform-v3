@@ -1,0 +1,115 @@
+<view class="engineering-desk budget">
+  <brand-header title="{{editing?(budget.current?'申请预算变更':'设置材料预算'):'材料预算详情'}}" back="{{true}}"/>
+  <view class="eng-content">
+    <text class="eng-muted">工程 · 项目详情 · 材料</text>
+    <view wx:if="{{loading}}" class="eng-muted">正在读取材料预算…</view>
+    <view wx:if="{{error}}" class="eng-section warning">
+      <text>{{error}}</text>
+      <button wx:if="{{uncertain}}" class="eng-link" bindtap="retry" disabled="{{busy}}">重试原提交</button>
+      <button class="eng-link" bindtap="load" disabled="{{busy}}">{{budget?'刷新原预算':'重新加载'}}</button>
+    </view>
+    <block wx:if="{{budget}}">
+      <view class="project {{editing?'eng-section':''}}">
+        <text>{{budget.name}}</text>
+        <text class="badge {{budget.state==='CONFIRMED'?'confirmed':''}}">{{budget.label}}</text>
+      </view>
+      <block wx:if="{{editing}}">
+        <view class="tools">
+          <button bindtap="quote" disabled="{{busy||uncertain}}">从正式报价带出</button>
+          <button bindtap="add" disabled="{{busy||uncertain}}">＋ 手动新增</button>
+        </view>
+        <text wx:if="{{quoteNotice}}" class="eng-muted">{{quoteNotice}}</text>
+        <view class="eng-section editor">
+          <view class="eng-heading"><text>预算明细</text></view>
+          <view class="grid head"><text>材料</text><text>数量</text><text>预算单价</text><text>小计</text></view>
+          <text wx:if="{{!rows.length}}" class="eng-muted">暂无材料，请添加</text>
+          <view wx:for="{{rows}}" wx:key="key" class="entry">
+            <view class="grid">
+              <input placeholder="名称" data-key="{{item.key}}" data-field="name" value="{{item.name}}" maxlength="100" bindinput="input" disabled="{{busy||uncertain}}"/>
+              <input type="digit" placeholder="数量" data-key="{{item.key}}" data-field="quantity" value="{{item.quantity}}" maxlength="13" bindinput="input" disabled="{{busy||uncertain}}"/>
+              <input type="digit" placeholder="元" data-key="{{item.key}}" data-field="unitPrice" value="{{item.unitPrice}}" maxlength="12" bindinput="input" disabled="{{busy||uncertain}}"/>
+              <text>{{item.subtotal}}</text>
+            </view>
+            <view class="spec">
+              <input placeholder="规格（选填）" data-key="{{item.key}}" data-field="spec" value="{{item.spec}}" maxlength="200" bindinput="input" disabled="{{busy||uncertain}}"/>
+              <input placeholder="单位" data-key="{{item.key}}" data-field="unit" value="{{item.unit}}" maxlength="16" bindinput="input" disabled="{{busy||uncertain}}"/>
+              <button class="eng-link" data-key="{{item.key}}" bindtap="remove" disabled="{{busy||uncertain}}">删除</button>
+            </view>
+          </view>
+          <view class="total"><text>预算合计</text><text>{{totalText}}</text></view>
+          <input wx:if="{{budget.current}}" class="reason" placeholder="调整原因（必填）" maxlength="200" bindinput="note" value="{{reason}}" disabled="{{busy||uncertain}}"/>
+        </view>
+        <view class="hint">只计公司采购材料，不含人工和甲供材。确认后，调整通过预算变更留痕。</view>
+        <view class="foot">
+          <button wx:if="{{budget.current}}" class="eng-outline" bindtap="cancelEdit" disabled="{{busy||uncertain}}">取消</button>
+          <button wx:else class="eng-outline" data-action="SAVE" bindtap="submit" disabled="{{busy||uncertain}}">保存草稿</button>
+          <button class="confirm" data-action="{{budget.current?'REQUEST':'CONFIRM'}}" bindtap="submit" disabled="{{busy||uncertain}}">{{budget.current?'提交变更':'确认预算'}}</button>
+        </view>
+      </block>
+      <block wx:elif="{{budget.current}}">
+        <text class="eng-muted">{{budget.projectStatus}} · 项目累计</text>
+        <view class="eng-section cards">
+          <view><text>现行总预算</text><text>{{budget.current.formatted}}</text></view>
+          <view><text>累计材料成本</text><text>{{budget.actualText}}</text></view>
+          <view><text>{{budget.deltaTitle}}</text><text class="{{budget.over?'warning':''}}">{{budget.deltaText}}</text></view>
+          <view><text>偏差率</text><text class="{{budget.over?'warning':''}}">{{budget.rate}}</text></view>
+        </view>
+        <view class="eng-section summary">
+          <text>原预算 {{budget.original.formatted}}</text><text>已确认变更 {{budget.changed}}</text>
+          <button class="eng-link" data-panel="history" bindtap="toggle">变更记录 ›</button>
+        </view>
+        <view wx:if="{{panel==='history'}}" class="eng-section">
+          <view>原预算 · {{budget.original.date}} · {{budget.original.formatted}}</view>
+          <text wx:for="{{budget.original.lines}}" wx:key="index" class="eng-muted">{{item.name}} {{item.spec}} · {{item.quantity}}{{item.unit}} × ¥{{item.unitPrice}}</text>
+          <view class="entry" wx:for="{{budget.changes}}" wx:key="index">
+            <text>{{item.date}} · {{item.action==='APPROVE'?'已确认':'已退回'}} · {{item.request.formatted}}</text>
+            <text class="eng-muted">{{item.request.reason}}{{item.reply?' · '+item.reply:''}}</text>
+            <text wx:for="{{item.request.lines}}" wx:for-item="row" wx:key="index" class="eng-muted">{{row.name}} {{row.spec}} · {{row.quantity}}{{row.unit}} × ¥{{row.unitPrice}}</text>
+          </view>
+          <text wx:if="{{!budget.changes.length}}" class="eng-muted">暂无已处理变更</text>
+        </view>
+        <view wx:if="{{budget.request}}" class="eng-section">
+          <view class="eng-heading"><text>待确认变更</text><text>{{budget.request.formatted}}</text></view>
+          <text>{{budget.request.reason}}</text>
+          <text wx:for="{{budget.request.lines}}" wx:key="index" class="eng-muted">{{item.name}} {{item.spec}} · {{item.quantity}}{{item.unit}} × ¥{{item.unitPrice}}</text>
+          <block wx:if="{{review}}">
+            <input class="reason" placeholder="退回时请填写原因" maxlength="200" value="{{reason}}" bindinput="note" disabled="{{busy||uncertain}}"/>
+            <view class="tools">
+              <button data-action="REJECT" bindtap="submit" disabled="{{busy||uncertain}}">退回</button>
+              <button data-action="APPROVE" bindtap="submit" disabled="{{busy||uncertain}}">确认变更</button>
+            </view>
+          </block>
+        </view>
+        <view class="eng-section">
+          <view class="eng-heading"><text>材料明细</text></view>
+          <view class="grid head"><text>材料</text><text>预算</text><text>实际</text><text>偏差</text></view>
+          <view wx:for="{{budget.items}}" wx:key="index" class="entry">
+            <view class="grid"><text>{{item.name}}</text><text>{{item.budget}}</text><text>{{item.actualText}}</text><text class="{{item.over?'warning':''}}">{{item.deltaText}}</text></view>
+            <text class="eng-muted">{{item.spec}} {{item.quantity}}{{item.unit}} × ¥{{item.unitPrice}}</text>
+          </view>
+        </view>
+        <view wx:if="{{budget.canSeeCosts&&panel==='costs'}}" class="eng-section">
+          <view class="eng-heading"><text>成本明细</text></view>
+          <text wx:if="{{!budget.costs.length}}" class="eng-muted">{{budget.unknown?'原始金额待核':'暂无合格入库记录'}}</text>
+          <view class="entry" wx:for="{{budget.costs}}" wx:key="receipts">
+            <view class="eng-heading"><text>{{item.name||'原材料待核'}} {{item.spec}}</text><text>{{item.actualText}}</text></view>
+            <text class="eng-muted">合格入库 {{item.received}}{{item.unit}} · {{item.gross}}</text>
+            <text wx:if="{{item.returns}}" class="eng-muted">已确认退料及折让 {{item.reduction}}</text>
+            <text wx:if="{{item.pendingReturn}}" class="eng-muted">退料待结算，暂未扣减</text>
+            <text wx:if="{{item.issue}}" class="warning">{{item.issue}}</text>
+            <button wx:if="{{item.url}}" class="eng-link" data-index="{{index}}" bindtap="original">查看材料原单 ›</button>
+          </view>
+        </view>
+        <view class="definition">
+          <text>口径 ⓘ</text>
+          <text>实际成本＝合格入库金额－已确认退料及折让。未到货、预付款、待结算退料及另计运费不计入。施工中未超支只显示预算剩余。</text>
+        </view>
+        <view class="foot" wx:if="{{budget.canSeeCosts||(editable&&!budget.request)}}">
+          <button wx:if="{{budget.canSeeCosts}}" class="eng-outline" data-panel="costs" bindtap="toggle">{{panel==='costs'?'收起成本明细':'查看成本明细'}}</button>
+          <button wx:if="{{editable&&!budget.request}}" class="eng-outline" bindtap="change">申请预算变更</button>
+        </view>
+      </block>
+      <text wx:else class="eng-muted">{{budget.state==='LEGACY'?'已有历史采购，未建立原预算。':'预算尚未确认，暂无可对比的金额。'}}</text>
+    </block>
+  </view>
+</view>

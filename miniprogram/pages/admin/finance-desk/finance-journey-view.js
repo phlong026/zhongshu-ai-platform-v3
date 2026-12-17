@@ -5,7 +5,7 @@ const stageName=s=>({SIGN_AFTER:'签约款',BASE_DONE:'基础完成款',CAP_DONE
 const scopeOf=r=>r.projectId||r.project_id?'project:'+String(r.projectId||r.project_id):r.bookId||r.book_id?'book:'+String(r.bookId||r.book_id):'company';
 function context(row,books,stages=[]){
  let scope=scopeOf(row);
- const contract=String(row.sourceRef||'').match(/^sale(?:-allocation)?:([^:]+)/);
+ const contract=String(row.sourceRef||'').match(/^(?:sale(?:-allocation)?|perf-commission:contract):([^:]+)/);
  const stage=contract&&stages.find(s=>String(s.contract_id)===contract[1]);
  if(contract){const matched=books.find(b=>String(b.sale_contract_id)===contract[1]);scope=matched?matched.scope:stage?.project_id?'project:'+stage.project_id:'contract:'+contract[1];}
  const book=books.find(b=>b.scope===scope);
