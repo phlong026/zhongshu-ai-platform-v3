@@ -113,7 +113,9 @@ public class FinCashOverviewService {
             SELECT min(p.id) project_id FROM fr_eng_project p
             WHERE p.company_id=m.company_id AND
               ((q.source_type='design' AND p.source_commission_id::text=split_part(q.source_ref,':',1))
-               OR (original.source_type='design' AND p.source_commission_id::text=split_part(original.source_ref,':',1)))
+               OR (original.source_type='design' AND p.source_commission_id::text=split_part(original.source_ref,':',1))
+               OR (q.source_type='performance' AND q.source_ref LIKE 'perf-commission:contract:%'
+                   AND p.sale_contract_id::text=split_part(q.source_ref,':',3)))
             HAVING count(*)=1
           ) design ON true
           WHERE m.company_id=(SELECT org FROM cfg) AND NOT m.deleted
@@ -268,6 +270,7 @@ public class FinCashOverviewService {
                  WHEN a.snapshot->>'projectCommissionCents' ~ '^[1-9][0-9]{0,18}$'
                    THEN jsonb_build_array(jsonb_build_object('amountCents',a.snapshot->>'projectCommissionCents'))
                  ELSE '[]'::jsonb END) line
+          WHERE line->>'source' IS DISTINCT FROM 'CONTRACT'
           GROUP BY 1,2,3,4,5,6
         ), booked_wages AS (
           -- 分次发放按不可变的工资版本汇总，不能在每张应付上分别扣一次提成。

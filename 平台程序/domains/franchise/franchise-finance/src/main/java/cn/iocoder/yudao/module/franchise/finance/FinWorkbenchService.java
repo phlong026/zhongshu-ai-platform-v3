@@ -633,6 +633,9 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
           JOIN scope_input i ON i.company_id=p.company_id AND i.project_id=p.id),
         qs AS (SELECT q.* FROM fr_fin_payable q WHERE q.company_id=? AND (
           q.book_id IN(SELECT id FROM fr_fin_book WHERE company_id=q.company_id AND (id=? OR project_id=?))
+          OR (q.source_type='performance' AND q.project_id IS NULL AND EXISTS (
+            SELECT 1 FROM chosen p WHERE p.sale_contract_id::text=split_part(q.source_ref,':',3)
+              AND NOT EXISTS(SELECT 1 FROM fr_eng_project x WHERE x.company_id=p.company_id AND x.sale_contract_id=p.sale_contract_id AND x.id<>p.id)))
           OR q.project_id=? OR (q.project_id IS NULL AND q.book_id IS NULL AND q.source_type='design' AND split_part(q.source_ref,':',1) IN(SELECT source_commission_id::text FROM chosen))
           OR (q.project_id IS NULL AND q.book_id IS NULL AND q.source_type='reimbursement' AND EXISTS(SELECT 1 FROM fr_fin_payment a JOIN fr_fin_payable b ON b.id=a.payable_id AND b.company_id=a.company_id WHERE a.id::text=q.source_ref AND a.company_id=q.company_id AND b.source_type='design' AND split_part(b.source_ref,':',1) IN(SELECT source_commission_id::text FROM chosen)))
           OR (? AND q.project_id IS NULL AND q.book_id IS NULL AND (q.source_type='manual' OR (q.source_type='reimbursement' AND EXISTS(SELECT 1 FROM fr_fin_payment a JOIN fr_fin_payable b ON b.id=a.payable_id AND b.company_id=a.company_id WHERE a.id::text=q.source_ref AND a.company_id=q.company_id AND b.project_id IS NULL AND b.book_id IS NULL AND b.source_type='manual')))))),
@@ -648,6 +651,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
                SELECT sum(a.amount_cents) FROM active_allocations a WHERE a.payable_id=q.id AND a.company_id=q.company_id
              ),0) AS amount_cents
           FROM qs q WHERE NOT q.deleted AND q.source_type IS DISTINCT FROM 'reimbursement' AND q.status<>'已作废'
+            AND q.source_type IS DISTINCT FROM 'performance'
             AND COALESCE(q.source_ref,'') NOT LIKE 'fund-movement:%'
         ),
         confirmed_cost AS (

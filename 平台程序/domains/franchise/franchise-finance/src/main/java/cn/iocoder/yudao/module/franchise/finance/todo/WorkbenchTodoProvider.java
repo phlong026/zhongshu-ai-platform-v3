@@ -22,6 +22,7 @@ public class WorkbenchTodoProvider implements TodoProvider {
     SELECT q.id::text,CASE q.stage WHEN 'engineering' THEN '材料采购' WHEN 'engineering_expense' THEN '工程费用' ELSE COALESCE(q.stage,'采购/费用') END title,q.recipient,
       q.total_cents-COALESCE((SELECT sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=p.id AND f.status='已核实'),0))) FROM fr_fin_payment p WHERE p.payable_id=q.id AND p.status='已核实'),0) remaining
     FROM fr_fin_payable q WHERE q.company_id=? AND NOT q.deleted AND q.status='进行中' AND q.source_type IS DISTINCT FROM 'reimbursement' AND q.source_type IS DISTINCT FROM 'design'
+      AND q.source_type IS DISTINCT FROM 'performance'
       AND (q.due_date IS NULL OR q.due_date<=CURRENT_DATE)
       AND
     """ + MaterialProcurementTodoSql.ORDINARY_PAYMENT_ALLOWED
