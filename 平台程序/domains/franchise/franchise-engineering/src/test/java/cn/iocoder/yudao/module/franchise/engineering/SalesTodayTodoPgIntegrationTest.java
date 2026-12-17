@@ -161,6 +161,34 @@ class SalesTodayTodoPgIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void completedWorkAndAnUnlinkedOrUnprovenDeliveryDoNotTriggerATailTodo() throws Exception {
+        long org = sales.orgId();
+        long contract = contract(sales, "SIGNED", today.minusDays(5));
+        long tail = stage(contract, org, "STAGE_1", 1, "ON_FINISH", null, null, 10_000);
+        long project = project(contract);
+        long closure = IdWorker.getId();
+        jdbc.update("UPDATE fr_sale_payment_stage SET after_delivery=true WHERE id=?", tail);
+        jdbc.update("UPDATE fr_eng_project SET payment_plan_version=1,actual_start_at=? WHERE id=?", today.minusDays(3), project);
+        node(project, 1, "TOPPING", today, today, "DONE", today);
+
+        // Completion on this same business day used to make this tail clickable in the sales workbench.
+        assertThat(paymentKeys(todos(sales))).isEmpty();
+        jdbc.update("""
+                INSERT INTO fr_eng_closure (id,company_id,project_id,delivered_at,recipient,file_asset_id)
+                VALUES (?,?,?,?,'合成签收人',901)
+                """, closure, org, project, today);
+        assertThat(paymentKeys(todos(sales))).isEmpty(); // A legacy row without its recorder is not proof.
+        jdbc.update("UPDATE fr_eng_closure SET delivered_by=? WHERE id=?", sales.userId(), closure);
+        assertThat(paymentKeys(todos(sales))).containsExactly(paymentKey(tail));
+
+        long another = project(contract);
+        assertThat(paymentKeys(todos(sales))).isEmpty(); // Whole-store ambiguity, not selected by engineer or title.
+        jdbc.update("DELETE FROM fr_eng_project WHERE id=?", another);
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?", project);
+        assertThat(paymentKeys(todos(sales))).isEmpty(); // The legacy customer fallback cannot prove this tail.
+    }
+
+    @Test
     void legacyMilestonesUseRecordedCompletionAndTheUnlinkedHandoverFallbackRequiresOneProject() throws Exception {
         long org = sales.orgId();
         long contract = contract(sales, "SIGNED", today.minusDays(1));

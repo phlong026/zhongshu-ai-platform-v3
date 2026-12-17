@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.engineering.todo;
 
+import cn.iocoder.yudao.module.franchise.engineering.content.EngPaymentDates;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionTermDO;
@@ -95,18 +96,22 @@ public class EngTodoProvider implements TodoProvider {
                                 contractId==null?cash.stream().filter(c->t.getStage().equals(c.getStage())).mapToLong(FrEngCollectionDO::getAmountCents).sum():unifiedStages.stageCollectedCents(post,contractId,t.getStage()))).toList();
             }
             if(project.getActualStartAt()==null) {
-                long shortfall=current.stream().filter(b->cn.iocoder.yudao.module.franchise.engineering.content.EngPaymentDates.beforeStart(b.trigger(),b.stage()))
+                long shortfall=current.stream().filter(b->EngPaymentDates.beforeStart(b.trigger(),b.stage()))
                         .mapToLong(b->Math.max(0,b.expectedCents()-b.collectedCents())).sum();
                 if(shortfall>0) todos.add(new TodoItem(domain(),"fr-eng:gate-shortfall:"+project.getId(),
                         "开工资金门槛不足待补收 · "+project.getName(),"shortfall",shortfall,true,null,
                         "/pages/build/record/index?id="+project.getId()+"&view=payments",project.getCreateTime()));
             }
             var contactHistory=followups.selectByProject(post.orgId(),project.getId());
+            var delivery = contractId != null && current.stream().anyMatch(b -> b.afterDelivery() && b.expectedCents() > b.collectedCents())
+                    ? EngPaymentDates.formalDelivery(jdbc, post.orgId(), project.getId(), contractId, today)
+                    : null;
             for(var balance:current) {
-                if(cn.iocoder.yudao.module.franchise.engineering.content.EngPaymentDates.waitingForWork(balance,nodes)) continue;
                 long remaining=balance.expectedCents()-balance.collectedCents();
                 if(remaining<=0) continue;
-                LocalDate due=cn.iocoder.yudao.module.franchise.engineering.content.EngPaymentDates.due(balance,nodes);
+                LocalDate due=EngPaymentDates.due(balance,nodes,delivery);
+                if (balance.afterDelivery() ? EngPaymentDates.deliveryTermNotDue(balance,due,today)
+                        : EngPaymentDates.waitingForWork(balance,nodes)) continue;
                 boolean overdue=due!=null && due.isBefore(today);
                 var last=contactHistory.stream().filter(f->FrEngFollowupDO.KIND_COLLECTION.equals(f.getKind()) && balance.stage().equals(f.getStage())).findFirst().orElse(null);
                 String label=balance.label()==null?stageTitle(balance.stage()):balance.label();

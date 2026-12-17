@@ -94,10 +94,11 @@ public class SalesTodoProvider implements TodoProvider {
         List<TodoItem> items = new ArrayList<>();
         byContract.forEach((contractId, candidates) -> {
             var terms = candidates.stream().filter(SalesTodoProvider::usesProjectDate)
-                    .map(s -> new SalePaymentProjectDatesPort.Term(s.id(), s.stage(), s.triggerType(), s.triggerNodeIndex()))
+                    .map(s -> new SalePaymentProjectDatesPort.Term(s.id(), s.stage(), s.triggerType(), s.triggerNodeIndex(),
+                            s.dueDate(), s.planVersion(), s.afterDelivery()))
                     .toList();
             Map<Long, LocalDate> engineeringDates = terms.isEmpty() ? Map.of()
-                    : projectDates.map(port -> port.dueDates(companyId, contractId, terms)).orElseGet(Map::of);
+                    : projectDates.map(port -> port.dueDates(companyId, contractId, terms, today)).orElseGet(Map::of);
             // Mapper order is contract sequence, then stage ID. Elect a stage only after testing its own due date.
             candidates.stream().filter(s -> today.equals(dueDate(s, engineeringDates)))
                     .findFirst().ifPresent(s -> items.add(new TodoItem(DOMAIN, DOMAIN + ":stage-pending:" + s.id(),
@@ -109,6 +110,7 @@ public class SalesTodoProvider implements TodoProvider {
     }
 
     private static boolean usesProjectDate(TodoCandidate stage) {
+        if (stage.afterDelivery()) return true;
         return switch (stage.triggerType()) {
             case "BEFORE_START", "NODE_COMPLETED", "ON_FINISH", "LEGACY_BASE_DONE", "LEGACY_TOPPING" -> true;
             default -> false;
@@ -116,6 +118,7 @@ public class SalesTodoProvider implements TodoProvider {
     }
 
     private static LocalDate dueDate(TodoCandidate stage, Map<Long, LocalDate> engineeringDates) {
+        if (stage.afterDelivery()) return engineeringDates.get(stage.id());
         return switch (stage.triggerType()) {
             case "ON_SIGN" -> stage.signedDate();
             case "DATE", "MANUAL" -> stage.dueDate();
