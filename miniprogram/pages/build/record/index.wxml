@@ -209,6 +209,13 @@
      <image class="disclosure-arrow {{expanded.plan?'is-open':''}}" src="/assets/creation-chevron-muted.png"/>
     </button>
    </block></view>
+   <view wx:if="{{materialBudgetLabel&&(view==='prepare'||view==='project'||view==='materials')}}" id="budget-entry" class="eng-section">
+    <view class="eng-heading">
+     <text>材料预算</text>
+     <button class="eng-link budget-entry-link" bindtap="go" data-url="{{materialBudgetUrl}}" disabled="{{busy||paymentUncertain||startSaveState}}">{{materialBudgetLabel}} ›</button>
+    </view>
+    <text wx:if="{{materialBudgetDue}}" class="eng-muted">可后补，首张采购单提交前确认</text>
+   </view>
    <block wx:if="{{view==='prepare'}}">
     <include src="payment-plan.wxml"/>
    <template wx:if="{{view==='prepare'&&fields.length&&own}}" is="record-fields" data="{{layout:view,fields:fields,form:form,fileNames:fileNames,demo:demo,purposes:purposes,purposeLabel:purposeLabel,handlers:handlers,delayOwnerIndex:delayOwnerIndex,supplyIndex:supplyIndex,qualityIndex:qualityIndex,purposeIndex:purposeIndex}}"/>

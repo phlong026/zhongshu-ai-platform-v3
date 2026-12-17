@@ -25,6 +25,10 @@ async function verify() {
   assert.equal(summary.supportsUsageAreas, true);
   const form = { nodeId: fixture.nodeId, due: fixture.today, usageAreas: ['屋面', '外墙'], customUsageArea: '东侧挡土墙',
     lines: [{ name: '水泥', unit: '袋', quantity: '20' }, { name: '饰面砖', unit: '托盘', quantity: '2' }] };
+  if (fixture.materialBudget) {
+    await engineering.api.materials.saveBudget(id, {revision:0, action:'CONFIRM', reason:'',
+      lines:form.lines.map(row=>({...row,spec:'',unitPrice:'25'}))},'paired-budget-'+id);
+  }
   const submit = () => engineering.perform('material-plan', id, form, null, 'paired-material-' + id);
   const saved = await submit();
   assert.equal((await submit()).materialPlanId, saved.materialPlanId);

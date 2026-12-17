@@ -12,6 +12,24 @@ const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resol
 const file = path.resolve(__dirname, '../miniprogram/pages/admin/home/index.wxml');
 const focusRoute = '/franchise/home/team/focus';
 const focusResponse = rows => ({rows, total: rows.length, more: false});
+const ownerRoute='/franchise/home/owner-period';
+const applyRange=(data,{range,asOf,period})=>{
+  if(!range||!asOf)return data;
+  const start=new Date(asOf+'T00:00:00Z'),end=new Date(start);
+  if(range==='week')start.setUTCDate(start.getUTCDate()-(start.getUTCDay()+6)%7);
+  if(range==='month')start.setUTCDate(1);
+  if(range==='year')start.setUTCMonth(0,1);
+  end.setUTCDate(end.getUTCDate()+1);
+  return {...data,period,role:'owner',range,asOf,startDate:start.toISOString().slice(0,10),
+    endDateExclusive:end.toISOString().slice(0,10),receivableView:'verified-v1'};
+};
+const evidence=(key,total=0,centsExact='0',extra={})=>({key,total,centsExact,monthly:key!=='projectDueAmount',...extra});
+const periodBoard=(request,metrics={})=>applyRange({metrics:{
+  signed:evidence('signed',2,'350000'),customerNet:evidence('customerNet'),newCustomers:evidence('newCustomers'),visits:evidence('visits'),
+  videoPublications:evidence('videoPublications',0,'0',{unit:'条',unclassifiedCount:0}),
+  ...((request.data||request).includeCurrent?{projectDueAmount:evidence('projectDueAmount',0,'0',{unit:'元',reviewCount:0})}:{}),...metrics
+}},request.data||request);
+const clickRange=(page,range)=>page.changeOwnerRange({currentTarget:{dataset:{range}}});
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 
 function departmentFixture() {
@@ -114,6 +132,10 @@ async function setup(initialFailure={}, kind='home', role='boss', focusRows) {
     let failed = false;
     if (url === '/platform/profile/mine') data = { nickname:'裴火荣' };
     else if (url === '/platform/todos') data = { items:[], failedDomains:[], actionableCount:0 };
+    else if (url === ownerRoute) {
+      data=periodBoard(options);
+      if(initialFailure.noCurrentDue)delete data.metrics.projectDueAmount;
+    }
     else if (url === '/franchise/home') data = {metrics:{signed:{total:2,cents:350000},building:{total:1,cents:0}}};
     else if (url === focusRoute) { data = focusResponse(focusRows); failed = projectsFailure; }
     // 业务首页的客户数字改读服务端跟进汇总，口径与这批客户数据一致：待跟进 3、预约 1、已逾期 1、跟进过 133。
@@ -178,7 +200,7 @@ function homeOverview(h) {
   let def;const previous=global.Component;
   try {global.Component=d=>{def=d;};delete require.cache[require.resolve(mod)];require(mod);}finally{global.Component=previous;delete require.cache[require.resolve(mod)];}
   const component={...def.methods,properties:{role:'owner',period:h.page.data.desk.period},data:structuredClone(def.data),
-    setData(patch){Object.assign(this.data,patch);},triggerEvent(name,detail){if(name==='monthchange')h.page.month({detail});}};
+    setData(patch){Object.assign(this.data,patch);},triggerEvent(){}};
   return {component,attach:()=>def.lifetimes.attached.call(component)};
 }
 
@@ -655,7 +677,7 @@ if(process.env.LEDGER_PAIR_CHANNEL_FIXTURE)for(const role of ['boss','owner'])te
   assert.equal(page.data.total,2);
   assert.ok(page.data.rows.every(row=>row.crossMonth&&row.receiptId&&row.cash.startsWith('-')));
 });
-test('老板和经营者首页只取实际消费的数据，指标及换月由现有概览组件读取', async () => {
+test('老板和经营者只取实际消费的数据，当天状态和所选期间各走实际入口', async () => {
   for(const role of ['boss','owner']) {
     const h=await setup({business:true,summary:true},'home',role), overview=homeOverview(h);
     await overview.attach();
@@ -663,9 +685,10 @@ test('老板和经营者首页只取实际消费的数据，指标及换月由�
     assert.equal(h.nodes().filter(n=>hasClass(n,'home-project-row')).length,3);
     assert.equal(overview.component.data.board.metrics.signed.known,true);
     assert.deepEqual(h.calls.filter(row=>row.url==='/franchise/home').map(row=>row.data),[{role:'owner',period:h.page.platPeriod,receivableView:'verified-v1'}]);
-    overview.component.changeMonth({detail:{value:'2026-10'}});await flush();
-    assert.equal(h.page.data.desk.period,'2026-10');
-    assert.equal(h.calls.filter(row=>row.url==='/franchise/home').at(-1).data.period,'2026-10');
+    await clickRange(h.page,'year');await flush();
+    assert.equal(h.page.data.desk.period,Home.currentPeriod());
+    assert.equal(h.calls.filter(row=>row.url==='/franchise/home').at(-1).data.period,Home.currentPeriod());
+    assert.equal(h.calls.filter(row=>row.url===ownerRoute).at(-1).data.range,'year');
     h.page.retryHome();h.page.onShow();await flush();
     for(const route of unusedHomeRoutes)assert.equal(h.calls.filter(row=>row.url===route).length,0,route);
     assert.equal(h.page.platSummary,null);assert.equal(h.page.data.homeRefreshError,false);
@@ -731,10 +754,10 @@ test('普通失败保留重点工程，成功空结果才显示真实空态', as
   const empty=h.nodes().find(n=>hasClass(n,'home-empty'));assert.ok(empty);assert.equal(text(empty),'当前暂无在办项目');
 });
 
-test('换月只影响经营账本；换岗与迟到响应不会恢复旧模块内容', async () => {
+test('老板首页切期只影响发生数据；换岗与迟到响应不会恢复旧模块内容', async () => {
   const h = await setup();
   const originalProjects = h.page.ownerProjects;
-  h.page.month({detail:{value:'2026-10'}}); await flush();
+  clickRange(h.page,'year'); await flush();
   assert.deepEqual(h.page.ownerProjects,originalProjects);assert.equal(h.calls.filter(row=>unusedHomeRoutes.includes(row.url)).length,0);
   const delayed = deferred();
   h.intercept((url, options) => {
@@ -1019,27 +1042,94 @@ test('月度资金连续分版后，页面重试按钮恢复汇总和同组第�
 
 const Dashboard = require('../miniprogram/pages/admin/dashboard');
 
-test('老板四页共用月份与指标，经营预警只统计已逾期款，保留客户报价确认',async()=>{
-  const h=await setup();
-  const month=h.page.platPeriod;
-  const metrics=Object.fromEntries(Object.keys(Home.labels).map(key=>[key,{total:2,centsExact:'0'}]));
-  metrics.signed={total:3,centsExact:'87620002'};
-  metrics.dueReceipt={total:2,centsExact:'16500000',overdue_count:1,overdueCentsExact:'15000000'};
-  h.page.overview({detail:{month,result:{period:month,metrics},error:'',loading:false}});
+test('老板首页同排日周月年，定稿四格数据分清期间与当前，部门继续使用旧月',async()=>{
+  const h=await setup({}),period=h.page.platPeriod,ui=await h.runtime.currentPage();
+  const month=Home.currentPeriod(),anchor=CRM.today(),held=[];
+  const today=Object.fromEntries(Object.keys(Home.labels).map(key=>[key,{total:2,centsExact:'0'}]));
+  today.dueReceipt={total:2,centsExact:'16500000',overdue_count:1,overdueCentsExact:'15000000'};
+  h.page.overview({detail:{month,result:{period:month,metrics:today},error:'',loading:false}});
+  h.intercept((url,req)=>{
+    if(url!==ownerRoute)return false;
+    held.push(req);return true;
+  });
+  assert.equal(h.page.data.ownerRange,'month');
+  assert.deepEqual(h.nodes().filter(n=>hasClass(n,'owner-range')).map(text),['日','周','月','年']);
+  const before=h.page.data.platformTodos;
+  const calls=h.calls.length;
+  const dayTap=(await ui.$('button[data-range="day"]')).tap();await flush();
+  const weekTap=(await ui.$('button[data-range="week"]')).tap();await flush();
+  assert.equal(held.length,2);
+  assert.deepEqual(held.map(req=>[req.data.range,req.data.asOf,req.data.includeCurrent]),[['day',anchor,false],['week',anchor,false]]);
+  cashSend(held[1],periodBoard(held[1].data,{signed:evidence('signed',3,'87620002')}));
+  cashSend(held[0],periodBoard(held[0].data,{signed:evidence('signed',99,'99990000')}));
+  await Promise.all([dayTap,weekTap]);await flush();
   const board=h.page.data.board;
   assert.deepEqual(board.large.map(item=>item.value),['87.62','0']);
-  assert.deepEqual(board.counts.map(item=>item.value),['3','2','2']);
-  assert.deepEqual(board.business.map(item=>item.key),['newCustomers','visits','budgets','handover']);
-  assert.deepEqual(board.engineering.map(item=>item.key),['building','overdueNodes','rectifications','materials']);
+  assert.deepEqual(board.counts.map(item=>[item.label,item.value,item.unit]),[
+    ['新增客户','0','人'],['新增签约','3','单'],['在建项目','2','个'],['待交付','2','个']]);
+  assert.deepEqual(board.business.map(item=>item.key),['newCustomers','visits','videoPublications','handover']);
+  assert.deepEqual(board.engineering.map(item=>item.key),['building','overdueNodes','projectDueAmount','materialDifference']);
+  assert.deepEqual([board.engineering[3].value,board.engineering[3].caption],['—','暂无可比预算']);
   assert.equal(board.overdueCount,1);assert.equal(board.overdue.value,'15');
-  const contents=h.nodes().map(text).join('');
-  assert.match(contents,/待确认预算/);
-  assert.doesNotMatch(contents,/超预算|未设预算|预算预警/);
-  const previous='2024-03';
-  h.page.month({detail:{value:previous}});
-  await h.runtime.callWxMethod('redirectTo',{url:'/pages/admin/department/index?area=business'});await flush();
-  assert.equal(getCurrentPages().at(-1).data.period,previous);
-  assert.equal(Dashboard.period('a-different-session'),Home.currentPeriod());
+  assert.equal(h.page.platPeriod,period);assert.deepEqual(h.page.data.platformTodos,before);
+  assert.equal(h.calls.slice(calls).some(call=>call.url==='/platform/todos'),false);
+  assert.match(h.nodes().map(text).join(''),/在建、待交付按当前状态/);
+  const oldDepartment=Dashboard.metrics({metrics:today},period);
+  assert.deepEqual(oldDepartment.business.map(item=>item.key),['newCustomers','visits','budgets','handover']);
+});
+
+test('老板首页和业务部门的待移交同用明细项数，不改变原单范围',async()=>{
+  const h=await setup({},'home','boss',[]);
+  const period=h.page.platPeriod;
+  const fact={key:'handover',label:'待移交',unit:'项',total:2,centsExact:'0',monthly:false,note:'待移交的客户与历史业务。'};
+  const rows=[
+    {id:'991',title:'待移交客户',subtitle:'待移交',date:'2026-12-17',source_type:'customer_handover',source_id:'991',customer_id:'991',amount:0},
+    {id:'992',title:'退回待移交客户',subtitle:'RETURNED',date:'2026-12-17',source_type:'customer_handover',source_id:'992',customer_id:'993',amount:0}
+  ];
+  h.intercept((url,req)=>{
+    if(url==='/franchise/home')cashSend(req,{period:req.data.period,metrics:{handover:fact}});
+    else if(url==='/franchise/home/metrics/handover')cashSend(req,{...fact,period:req.data.period,page:1,pageSize:30,rows});
+    else return false;
+    return true;
+  });
+  h.page.overview({detail:{month:period,result:{period,metrics:{handover:fact}},error:'',loading:false}});
+  const check=async()=>{
+    const tile=await (await h.runtime.currentPage()).$('button[data-key="handover"]');
+    assert.ok(tile);
+    assert.match(await tile.text(),/待移交\s*2\s*项/);
+    await tile.tap();await flush();
+    const detail=getCurrentPages().at(-1);
+    assert.equal(detail.route,'pages/home-metrics/index');
+    assert.deepEqual([detail.role,detail.data.key,detail.data.period],['owner','handover',period]);
+    assert.deepEqual(detail.data.rows.map(row=>row.url),['/pages/external-handover/index?customerId=991','/pages/external-handover/index?customerId=993']);
+    assert.match(await (await (await h.runtime.currentPage()).$('.detail-number')).text(),/2\s*项/);
+  };
+  await check();
+  await h.runtime.callWxMethod('reLaunch',{url:'/pages/admin/department/index?area=business'});await flush();
+  await check();
+  assert.deepEqual(h.calls.filter(row=>row.url==='/franchise/home/metrics/handover').map(row=>row.data),[
+    {role:'owner',period,page:1},{role:'owner',period,page:1}
+  ]);
+  const unloaded=Dashboard.homeMetrics().business.find(item=>item.key==='handover');
+  assert.deepEqual([unloaded.value,unloaded.unit,unloaded.known],['—','',false]);
+});
+
+test('老板材料差额仅表示暂无可比依据，不否定已确认的项目预算或跳到无关累计',async()=>{
+  const h=await setup();
+  const month=h.page.platPeriod;
+  h.page.overview({detail:{month,result:{period:month,metrics:{
+    materialBudget:{status:'CONFIRMED',total:1,centsExact:'1200000',actualCentsExact:'1100000'},
+    materials:{total:3,centsExact:'2400000'}
+  }},error:'',loading:false}});
+  const metric=h.page.data.board.engineering.find(r=>r.key==='materialDifference');
+  assert.deepEqual([metric.value,metric.caption,metric.known],['—','暂无可比预算',false]);
+  const tile=h.nodes().find(n=>n.attrs?.['data-key']==='materialDifference');
+  assert.ok(tile);
+  assert.match(text(tile),/材料差额.*—.*暂无可比预算/s);
+  assert.doesNotMatch(text(tile),/待建预算|12,000|11,000|24,000/);
+  const before=getCurrentPages().length;
+  h.page.metric({currentTarget:{dataset:{key:'materialDifference'}}});
+  assert.equal(getCurrentPages().length,before);
 });
 
 test('公司利润区分真实 0、缺失、已知待核项及核清后的负值，净现金不受影响',()=>{
@@ -1065,7 +1155,7 @@ test('公司利润区分真实 0、缺失、已知待核项及核清后的负值
   assert.equal(Dashboard.financeSummary({month,managementProfit:{...valid,companyExpenseCents:'1200',profitCents:'-300'}}).large[0].value,'-3');
 });
 
-test('老板按需查看本月待核来源，授权项目直达核算，工资不显示员工资料，切月拒收旧原单',async()=>{
+test('老板按需查看所选期间待核来源，项目直达核算，工资不显示员工资料，切期拒收旧原单',async()=>{
   const h=await setup({},'home','boss',[]);
   const held=[];
   const id='9223372036854775807';
@@ -1073,7 +1163,7 @@ test('老板按需查看本月待核来源，授权项目直达核算，工资�
   let pending=true,hold=false,reads=0;
   h.intercept((url,req)=>{
     const {period,pageNo}=req.data||{};
-    if(url.endsWith('/cash-overview'))cashSend(req,{...cashOverview(period),managementProfit:pending?{incompleteCount:6,reviewAvailable:true}:valid});
+    if(url.endsWith('/cash-overview'))cashSend(req,applyRange({...cashOverview(period),managementProfit:pending?{incompleteCount:6,reviewAvailable:true}:valid},req.data));
     else if(url.endsWith('/profit-review')){
       reads++;
       if(hold){held.push(req);return true;}
@@ -1082,7 +1172,7 @@ test('老板按需查看本月待核来源，授权项目直达核算，工资�
         {sourceType:'PAYROLL',reason:'WAGE_REFERENCE'},
         {sourceType:'PAYABLE',reason:'BUSINESS_DATE',id:'20'},
         {sourceType:'PAYABLE',reason:'ATTRIBUTION',id:'21'}]:[{sourceType:'PAYABLE',reason:'OVER_ALLOCATED',id:'22'}];
-      cashSend(req,{period,pageNo,pageSize:5,total:6,list});
+      cashSend(req,applyRange({period,pageNo,pageSize:5,total:6,list},req.data));
     }else if(url.endsWith('/dueReceipt'))cashSend(req,{period,page:1,pageSize:30,total:0,overdue_count:0,rows:[]});
     else return false;
     return true;
@@ -1101,7 +1191,7 @@ test('老板按需查看本月待核来源，授权项目直达核算，工资�
   assert.match(h.page.data.profitReview.rows[0].source,/22/);
   hold=true;h.page.reviewPage({currentTarget:{dataset:{page:1}}});await flush();
   assert.equal(held.length,1);
-  pending=false;h.page.month({detail:{value:'2024-04'}});await flush();
+  pending=false;clickRange(h.page,'week');await flush();
   cashSend(held[0],{period:held[0].data.period,total:1,list:[{id:'999'}]});await flush();
   assert.equal(h.page.data.profitReview,null);
   assert.equal(h.page.data.finance.large[0].value,'0');
@@ -1123,27 +1213,46 @@ test('旧服务仅按原单编号匹配关注原因，未读完的列表不推�
   assert.equal(Dashboard.customerStatus({awaiting_handover:true,following_due:true}).text,'待移交');
 });
 
-test('财务切月后旧响应不能回填，收支明细按所选月直接打开',async()=>{
+test('财务切期后旧响应不能回填，收支明细和资金原单锁定首页的周及截止日',async()=>{
   const h=await setup({},'home','boss',[]);
-  const reads=[];
+  const reads=[],entries=[],records=[];
+  let holding=true;
+  const row={...cashReceipt(),date:CRM.today(),groupKey:'project:'+ledgerProject};
   h.intercept((url,req)=>{
-    if(url.endsWith('/cash-overview')){reads.push(req);return true;}
+    if(url.endsWith('/cash-overview')){
+      if(holding){reads.push(req);return true;}
+      cashSend(req,applyRange({...cashOverview(req.data.period),revision:'linked'},req.data));return true;
+    }
     if(url.endsWith('/dueReceipt')){cashSend(req,{period:req.data.period,page:1,pageSize:30,total:0,overdue_count:0,rows:[]});return true;}
+    if(url.endsWith('/cash-entries')){
+      entries.push(req.data);
+      cashSend(req,applyRange({total:1,list:[row],revision:'linked',pageNo:req.data.pageNo,pageSize:req.data.pageSize,groupKey:req.data.groupKey},req.data));return true;
+    }
+    if(url.endsWith('/cash-record')){
+      records.push(req.data);cashSend(req,applyRange({row,receiptRevisions:[]},req.data));return true;
+    }
     return false;
   });
   h.page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'ledger'}}});
-  await flush();
-  h.page.month({detail:{value:'2024-04'}});await flush();
+  await flush();clickRange(h.page,'week');await flush();
   assert.equal(reads.length,2);
-  cashSend(reads[1],cashOverview('2024-04'));await flush();
+  assert.deepEqual(reads.map(req=>req.data.range),['month','week']);
+  cashSend(reads[1],applyRange(cashOverview(reads[1].data.period),reads[1].data));await flush();
   const current=structuredClone(h.page.data.finance);
-  cashSend(reads[0],{...cashOverview(reads[0].data.period),month:{netCashCents:'99999999'}});await flush();
+  cashSend(reads[0],applyRange({...cashOverview(reads[0].data.period),month:{netCashCents:'99999999'}},reads[0].data));await flush();
   assert.deepEqual(h.page.data.finance,current);
+  assert.equal(h.page.data.financeWindow.range,'week');
+  holding=false;
   const page=await h.runtime.currentPage();
   await (await page.$('[data-view="entries"]')).tap();await flush();
   const ledger=getCurrentPages().at(-1);
   assert.equal(ledger.route,'pages/admin/cash-ledger/index');
-  assert.equal(ledger.data.view,'entries');assert.equal(ledger.data.period,'2024-04');
+  assert.equal(ledger.data.view,'entries');assert.equal(ledger.data.period,Home.currentPeriod());
+  assert.equal(ledger.data.ownerRangeMode,true);
+  assert.deepEqual([entries[0].range,entries[0].asOf,ledger.data.rows[0].id],['week',CRM.today(),ledgerReceipt]);
+  ledger.select({currentTarget:{dataset:{key:'RECEIPT:'+ledgerReceipt}}});await ledger.loadRevisions();
+  assert.equal(ledger.data.recordVerified,true);
+  assert.deepEqual([records[0].range,records[0].asOf,records[0].id],['week',CRM.today(),ledgerReceipt]);
 });
 
 test('逾期待收明细排除今天到期账款，汇总和可打开的原单一致',async()=>{
@@ -1175,8 +1284,9 @@ if(process.env.OWNER_PAIR_FIXTURE)test('老板前后端配对，真实 MockMvc �
   });
   const page=await h.runtime.currentPage();
   await (await page.$('[data-tab="ledger"]')).tap();await flush();
-  assert.deepEqual(h.page.data.finance.large.map(item=>item.value),['530','-350']);
-  assert.match(h.page.data.finance.explanation,/减去公司费用 120元/);
+  // Archived monthly backend responses are not a signed interval response for the new screen.
+  assert.deepEqual(h.page.data.finance.large.map(item=>item.value),['—','—']);
+  assert.deepEqual(Dashboard.financeSummary(cash).large.map(item=>item.value),['530','-350']);
   assert.equal(h.page.data.contributions[0].value,'+650');
   assert.equal(h.page.data.contributions[0].url,'/pages/admin/accounting/index?projectId='+project.projectId);
   assert.match(h.nodes().map(text).join(''),/公司经营利润管理口径/);
@@ -1324,4 +1434,106 @@ test('runtime-16: 老板账本项目贡献不等待建档资格，建档仍按�
   held.success({statusCode:200,data:{code:0,data:true}});
   await Promise.all([refresh,cash]);await flush();
   assert.equal(h.page.data.canCreate,true);
+});
+
+test('老板新统计缺证不报零：旧服务只保留当前预警，切岗丢弃迟到期间数据',async()=>{
+  const h=await setup({noCurrentDue:true});
+  const held=[],period=h.page.platPeriod;
+  h.page.overview({detail:{month:period,result:{period,metrics:{building:{total:4,centsExact:'0'},
+    toDeliver:{total:1,centsExact:'0'},dueReceipt:{total:1,overdue_count:1,overdueCentsExact:'12000'}}},error:'',loading:false}});
+  h.intercept((url,req)=>{
+    if(url!==ownerRoute)return false;
+    if(req.data.range==='day'){req.success({statusCode:404,data:{code:404,msg:'旧服务'}});return true;}
+    if(req.data.range==='year'){
+      cashSend(req,periodBoard(req.data,{videoPublications:evidence('videoPublications',0,'0',{unit:'条',unclassifiedCount:4}),
+        projectDueAmount:evidence('projectDueAmount',0,'0',{unit:'元',reviewCount:2})}));return true;
+    }
+    held.push(req);
+    return true;
+  });
+  await clickRange(h.page,'day');await flush();
+  assert.match(h.page.data.ownerRangeError,/暂不支持/);
+  assert.deepEqual(h.page.data.board.counts.map(r=>r.value),['—','—','4','1']);
+  assert.equal(h.page.data.board.overdue.value,'120');
+  await clickRange(h.page,'year');await flush();
+  const video=h.page.data.board.business.find(r=>r.key==='videoPublications');
+  assert.deepEqual([video.value,video.caption,video.known],['—','待核实',false]);
+  assert.deepEqual([h.page.data.board.engineering[2].known,h.page.data.board.engineering[2].value,h.page.data.board.engineering[2].caption],
+    [false,'—','待核实 2 期']);
+  const waiting=clickRange(h.page,'week');await flush();
+  // Same authenticated session, but a different valid store/post.
+  h.auth.savePosts([h.post,{...h.post,postId:'another-boss',orgId:'store-2'}]);
+  h.auth.switchPost('another-boss');
+  cashSend(held[0],periodBoard(held[0].data,{signed:evidence('signed',1,'65000000')}));
+  await waiting;await flush();
+  assert.equal(h.page.data.board.large[0].value,'—');
+  assert.equal(h.page.data.ownerWindow,null);
+});
+
+if(process.env.OWNER_PERIOD_METRICS_FIXTURE&&process.env.OWNER_PERIOD_FINANCE_FIXTURE)
+test('老板 PostgreSQL+MockMvc实录 → 首页周切换 → 发布/工程/资金同一原单',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-03-01T10:00:00+08:00')});
+  const read=filename=>Object.fromEntries(Object.entries(JSON.parse(require('node:fs').readFileSync(filename,'utf8')))
+    .map(([key,body])=>[key,JSON.parse(body).data]));
+  const performance=read(process.env.OWNER_PERIOD_METRICS_FIXTURE);
+  const finance=read(process.env.OWNER_PERIOD_FINANCE_FIXTURE);
+  const h=await setup({noCurrentDue:true},'home','boss',[]);
+  const seen=new Set();
+  h.intercept((url,req)=>{
+    let match=null;
+    if(url===ownerRoute&&req.data.range==='week')match='overview';
+    if(url.startsWith(ownerRoute+'/metrics/'))match=url.endsWith('/record')?'installment':url.split('/').at(-1);
+    if(match){
+      assert.equal(req.data.asOf,'2026-03-01');
+      assert.equal(req.data.range,'week');
+      seen.add(match);cashSend(req,performance[match]);return true;
+    }
+    if(url.endsWith('/dueReceipt')){cashSend(req,{period:req.data.period,page:1,pageSize:30,total:0,overdue_count:0,rows:[]});return true;}
+    const endpoint=url.split('/').at(-1);
+    if(Object.hasOwn(finance,endpoint)){
+      assert.equal(req.data.range,'week');
+      assert.equal(req.data.asOf,'2026-03-01');
+      seen.add(endpoint);cashSend(req,finance[endpoint]);return true;
+    }
+    return false;
+  });
+  const ui=await h.runtime.currentPage();
+  await (await ui.$('button[data-range="week"]')).tap();await flush();
+  assert.deepEqual(h.page.data.board.large.map(r=>r.value),['100','30']);
+  assert.equal(h.page.data.board.counts[1].value,'2');
+  const video=h.page.data.board.business.find(r=>r.key==='videoPublications');
+  assert.deepEqual([video.value,video.unit,video.caption],['2','条','仅已核实']);
+  await (await ui.$('button[data-key="videoPublications"]')).tap();await flush();
+  let active=getCurrentPages().at(-1);
+  assert.match(active.data.rows[0].url,/pages\/studio\/index\?view=detail&record=9223372036854775702$/);
+  assert.equal(active.data.metric.unit,'条');
+  await h.runtime.callWxMethod('navigateBack',{delta:1});await flush();
+  const op=await h.runtime.currentPage();
+  await (await op.$('button[data-key="projectDueAmount"]')).tap();await flush();
+  active=getCurrentPages().at(-1);
+  assert.equal(active.data.metric.value,'970');
+  assert.equal(active.data.metric.reviewCount,1);
+  const item=active.data.rows.find(row=>row.id==='9223372036854775801');
+  const signing=active.data.rows.find(row=>row.id==='302');
+  assert.match(signing.url,/contractId=202&planVersion=2$/);
+  assert.ok(!signing.url.includes('projectId='));
+  assert.match(item.url,/type=receivable&id=9223372036854775801&range=week&asOf=2026-03-01&contractId=201&planVersion=2&projectId=11$/);
+  await active.open({currentTarget:{dataset:{key:item.key}}});await flush();
+  active=getCurrentPages().at(-1);
+  assert.equal(active.data.row.id,'9223372036854775801');
+  assert.equal(active.data.row.metricAmount,'70');
+  await h.runtime.callWxMethod('navigateBack',{delta:2});await flush();
+  const homeUI=await h.runtime.currentPage();
+  await (await homeUI.$('button[data-tab="ledger"]')).tap();await flush();
+  assert.deepEqual(h.page.data.finance.large.map(r=>r.value),['待核 1 项','+100']);
+  await h.page.metric({currentTarget:{dataset:{key:'profit'}}});await flush();
+  assert.match(h.page.data.profitReview.rows[0].source,/32/);
+  await (await homeUI.$('button[data-view="entries"]')).tap();await flush();
+  active=getCurrentPages().at(-1);
+  const entry=active.data.rows[0];
+  assert.deepEqual([entry.id,entry.date],['9223372036854775803','2026-02-23']);
+  active.select({currentTarget:{dataset:{key:entry.key}}});
+  await active.loadRevisions();
+  assert.equal(active.data.recordVerified,true);
+  assert.deepEqual([...seen].sort(),['cash-entries','cash-overview','cash-record','installment','overview','profit-review','projectDueAmount','videoPublications'].sort());
 });

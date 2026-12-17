@@ -247,19 +247,24 @@ Page({
     const view = this.view;
     const n = Presentation.stateOf(c);
     const action = Presentation.actionFor(view);
-    const can = !this.historyOnly && !!action && Presentation.canDo(c, view);
+    const receive = view === 'receive';
+    const can = !this.historyOnly && !!action && Presentation.canDo(c, view) && !(receive && c.handover?.decisionReturnOnly);
     const canReturn = !this.historyOnly && view === 'receive' && c.allowedActions.includes('packet-return');
     const basis = c.request && c.request.basis;
     const handover = view === 'handover';
-    const target = handover ? handoverVersion(c) : null;
-    const changed = handover && this.__handoverTarget && this.__handoverTarget !== target;
+    const target = handover ? handoverVersion(c) : receive ? c.handover?.decisionToken || 'missing' : null;
+    const changed = (handover || receive) && this.__handoverTarget && this.__handoverTarget !== target;
     const wasWritable = handover && this.action === 'packet-submit';
     const revoked = handover && !can && wasWritable;
     if (changed || revoked || reset) {
       this.discardFileSelection();
       this.dropCmdKey('packet-submit');
+      if (receive) {
+        this.dropCmdKey('packet-return');
+        this.dropCmdKey('packet-receive');
+      }
     }
-    const keepDraft = !reset && this.initialized && (!handover || can && wasWritable && !changed);
+    const keepDraft = !reset && !changed && this.initialized && (!handover || can && wasWritable);
     const fields = Presentation.fieldsFor(c, view, can, canReturn);
     const rows = Presentation.rowsFor(c, n).filter(row=>!(Brief.snapshot(c.request)&&row.label==='设计需求'));
     let managerError = '';
@@ -280,7 +285,8 @@ Page({
       const selected = this.data.managerOptions.find(p => p.id === String(form.managerUserId || ''));
       form = { ...form, managerUserId: selected?.id || '', managerName: selected?.label || '' };
     }
-    const handoverNotice = changed ? '下发成果或移交包已更新，请核对当前记录后重新选择凭据'
+    const handoverNotice = receive ? [changed ? '合同、付款计划或移交包已变更，请重新核对' : '',
+      c.handover?.decisionHint].filter(Boolean).join('。') : changed ? '下发成果或移交包已更新，请核对当前记录后重新选择凭据'
       : handover && keepDraft ? this.data.handoverNotice : '';
     this.__handoverTarget = target;
     this.initialized = true;
@@ -419,14 +425,20 @@ Page({
       if (!assetId(f.confirmationFile) || !/^\d+$/.test(String(f.managerUserId || ''))) throw Error('请上传客户确认凭据并选择有效工程接收人');
       return { dispatchSeq: f.dispatchVersion, confirmationAssetId: assetId(f.confirmationFile), confirmationDate: f.confirmationDate, note: String(f.note || '').trim(), managerUserId: String(f.managerUserId), confirmed: true };
     }
+    const decision = this.__commission?.handover;
+    if (action === 'packet-receive' || action === 'packet-return') {
+      if (!decision?.decisionToken) throw Error('原移交版本无法核实，请重新打开后办理');
+      if (decision.decisionReturnOnly && action === 'packet-receive') throw Error('原合同或付款计划已失效，请退回补交');
+      if (decision.decisionReview && !f.checked) throw Error('请先复核施工合同、付款计划和原移交资料');
+    }
     if (action === 'packet-return') {
       const note = String(f.note || '').trim();
       if (!note) throw Error('请填写资料退回原因');
-      return { reason: note, confirmed: true };
+      return { reason: note, confirmed: true, decisionToken:decision.decisionToken, reviewed:!!decision.decisionReview };
     }
     if (action === 'packet-receive') {
       if (!f.checked) throw Error('请核对本次图纸、签认依据和交底资料');
-      return { confirmed: true };
+      return { confirmed: true, decisionToken:decision.decisionToken, reviewed:!!decision.decisionReview };
     }
     throw Error('旧设计办理已停用，请从客户跟进继续办理');
   },
