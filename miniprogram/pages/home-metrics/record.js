@@ -30,11 +30,16 @@ Page({
   onUnload(){this.__sequence=(this.__sequence||0)+1;},
   async onShow(){
     const {role,period,metric,type,id,range,asOf}=this.options;
-    const business=range!==undefined||asOf!==undefined;
+    const ranged=range!==undefined||asOf!==undefined;
+    const owner=ranged&&role==='owner',business=ranged&&!owner;
+    const OwnerPeriod=owner?require('../../utils/owner-home-period'):null;
+    const window={range,asOf};
     const guard=http.requestGuard('home-financial-record'),scope=apiScope(),sequence=this.__sequence=(this.__sequence||0)+1;
     const alive=()=>guard()&&scope===apiScope()&&sequence===this.__sequence;
     this.setData({row:null,budget:null,showId:false,error:'',...(type==='budget'?{title:'参考预算原单'}:{})});
     try{
+      if(owner&&(!OwnerPeriod.canRead(require('../../api/auth').currentApiPost())||!OwnerPeriod.canReadRecord(metric,type)||
+        !OwnerPeriod.numberId(id)||!OwnerPeriod.validRange(range)||!OwnerPeriod.validAnchor(asOf)))throw Error('当前身份或资金原单期间无效');
       if(business&&(role!=='business'||metric!=='customerNet'||!['receipt','refund'].includes(type)||
         !Business.numberId(id)||!Business.validRange(range)||!Business.validAnchor(asOf)))throw Error('资金原单的统计期间无效');
       if(type==='budget'){
@@ -44,10 +49,10 @@ Page({
         if(alive())this.setData({budget:budgetRecord(detail,customerId,id,version)});
         return;
       }
-      const result=business?await Business.cash(http,type,id,{range,asOf}):
+      const result=owner?await OwnerPeriod.record(http,metric,type,id,window):business?await Business.cash(http,type,id,window):
        await http.get('/franchise/home/metrics/'+encodeURIComponent(metric)+'/record',{role,period,type,id});
       if(!alive())return;
-      const row=business?Business.readCash(result,type,id,{range,asOf}):result;
+      const row=owner?OwnerPeriod.readRecord(result,metric,type,id,window):business?Business.readCash(result,type,id,window):result;
       const title=({expense:'工程费用原单',contract:'施工合同原单',receivable:'合同应收期次',receipt:'收款原单',payment:'付款原单',refund:'退款原单',payable:'应付原单',reimbursement:'报销原单'})[type]||'资金原单';
       const status=this.data.ownerMode?OwnerDisplay.status(type,row.status):({SIGNED:'已签署',SIGN_AFTER:'签约后收款',BASE_DONE:'基础完成款',CAP_DONE:'封顶款'})[row.status]||row.status;
       this.setData({title,row:{...row,status,original:financialAmount(row.original_cents),metricAmount:financialAmount(row.amount_cents??row.amount)}});

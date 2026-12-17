@@ -14,9 +14,9 @@ const validAnchor=value=>!!day(value);
 const numberId=value=>typeof value==='string'&&/^[1-9][0-9]{0,18}$/.test(value);
 const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,403,1103000002,1116000000].includes(Number(code)));
 const unavailable=e=>[e?.code,e?.statusCode].some(code=>Number(code)===404);
-function windowOf(data,range,anchor){
+function windowOf(data,range,anchor,role="business"){
  const from=day(data?.startDate),to=day(data?.endDateExclusive),at=day(data?.asOf);
- if(!validRange(range)||data?.role!=='business'||data.range!==range||!from||!to||!at||anchor&&data.asOf!==anchor)return null;
+ if(!validRange(range)||data?.role!==role||data.range!==range||!from||!to||!at||anchor&&data.asOf!==anchor)return null;
  const expected=new Date(at),end=new Date(at);
  if(range==='week')expected.setUTCDate(at.getUTCDate()-(at.getUTCDay()+6)%7);
  if(range==='month')expected.setUTCDate(1);
@@ -79,7 +79,7 @@ function readCash(data,type,id,requested){
  return data;
 }
 module.exports={ranges,labels,currentKeys,periodKeys,validRange,validAnchor,numberId,denied,unavailable,anchorForMonth,
- board,readOverview,readDetail,readCash,
+ board,readOverview,readDetail,readCash,windowOf,inside,
  canRead:post=>post?.orgType==='store'&&['sales','sales-lead'].includes(post.roleCode),
  home:(http,range,includeCurrent)=>http.get(API,{range,includeCurrent},{includeHttpStatus:true}),
  details:(http,key,page,window)=>http.get(API+'/metrics/'+encodeURIComponent(key),{...periodParams(window),page},{includeHttpStatus:true}),

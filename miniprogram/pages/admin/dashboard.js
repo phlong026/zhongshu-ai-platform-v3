@@ -1,4 +1,5 @@
 const Home = require('../../utils/home-metrics');
+const OwnerPeriod = require('../../utils/owner-home-period');
 
 const groups = {
   business: ['signed', 'customerNet', 'newCustomers', 'visits', 'budgets', 'handover'],
@@ -52,6 +53,25 @@ function metrics(result, period) {
       .filter(item => item.known && (item.reviewCount || item.oldReceivableView || Number(raw[item.key].total) > 0)),
     asOf:result?.asOf ? result.asOf.slice(5).replace('-', '月') + '日' : '今天'
   };
+}
+// 首页的四格与部门页各自保留，不改部门卡片或既有的当天预警。
+function homeMetrics(today,result,projectDue) {
+  const items=today?.metrics||{}, ranged=result?.metrics||{}, board=metrics(today,Home.currentPeriod());
+  const periodic=key=>OwnerPeriod.metric(key,ranged[key],result?.verified);
+  const current=(key,label,unit)=> {
+    const item=Home.metric(key,items[key],'owner',today?.oldReceivableView);
+    return {...item,label,unit:item.known?unit:''};
+  };
+  const added=periodic('newCustomers'), signed=periodic('signed');
+  const building=current('building','在建项目','个'), delivery=current('toDeliver','待交付','个');
+  const signedCount={...signed,label:'新增签约',value:signed.known?String(ranged.signed.total):'—',unit:signed.known?'单':''};
+  const due=OwnerPeriod.metric('projectDueAmount',projectDue?.metric,projectDue?.verified);
+  const review=Home.metric('projectDueReview',items.projectDueReview,'owner');
+  if(due.known&&review.known&&Number(items.projectDueReview.total)>0)due.caption='已关联工程';
+  return {...board,large:[signed,periodic('customerNet')],counts:[added,signedCount,building,delivery],
+    business:[added,periodic('visits'),periodic('videoPublications'),current('handover','待移交','单')],
+    engineering:[building,current('overdueNodes','逾期节点','个'),due,
+      {key:'materialDifference',label:OwnerPeriod.labels.materialDifference,value:'—',unit:'',known:false,caption:'待建预算'}]};
 }
 const count = n => (typeof n === 'string' ? /^\d+$/.test(n) : Number.isSafeInteger(n)) &&
   Number.isSafeInteger(Number(n)) && Number(n) >= 0 ? Number(n) : null;
@@ -116,4 +136,4 @@ async function focusStatus(area, rows, period, details) {
   return rows.map(row => ({...row, awaiting_handover:row.awaiting_handover ?? transfers.has(String(row.id)),
     following_due:row.following_due ?? pending.has(String(row.id))}));
 }
-module.exports = {focusStatus,period,monthLabel,metrics,financeSummary,amount,status,customerStatus};
+module.exports = {focusStatus,period,monthLabel,metrics,homeMetrics,financeSummary,amount,status,customerStatus};

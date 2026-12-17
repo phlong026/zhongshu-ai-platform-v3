@@ -1,6 +1,7 @@
 const base = require('../owner-page')('home');
 const Dashboard = require('../dashboard');
 const Home = require('../../../utils/home-metrics');
+const OwnerPeriod = require('../../../utils/owner-home-period');
 const scope = require('../../../utils/api-scope');
 const http = require('../../../api/http');
 const nav = require('../../../utils/page-navigation');
@@ -9,7 +10,7 @@ const accounting = require('../accounting/model');
 const Workspace = require('../owner-workspace');
 const todos = require('../../../utils/platform-todos-page');
 const denied = e => e?.postInvalid || [e?.code,e?.status,e?.statusCode].some(c => [401,403,1103000002].includes(Number(c)));
-const emptyFinance = () => ({profitReview:null, moreBusy:false, moreError:'', finance:Dashboard.financeSummary(), cashError:'', projectError:'', contributions:[], overdueRows:[], cashLoading:false});
+const emptyFinance = () => ({profitReview:null, moreBusy:false, moreError:'', finance:Dashboard.financeSummary(), financeWindow:null, cashError:'', projectError:'', contributions:[], overdueRows:[], cashLoading:false});
 
 const basePath = '/franchise/finance/workbench';
 async function readContribution(row) {
@@ -52,7 +53,8 @@ function reviewRow(item) {
 
 Page({
   ...base,
-  data:{...base.data, ...emptyFinance(), board:Dashboard.metrics(), projectStatus:[], overviewError:'', expandedFunds:false,
+  data:{...base.data, ...emptyFinance(), board:Dashboard.homeMetrics(), projectStatus:[], overviewError:'', expandedFunds:false,
+    ownerRange:'month', ownerRanges:OwnerPeriod.ranges, ownerRangeLoading:false, ownerRangeError:'', ownerWindow:null,
     ownerArea:'home', ownerHomeMounted:false, ownerPanels:[], ownerWorkspaceVisible:false, ownerWorkspaceAccess:'', navigationIndex:10},
   onLoad(options={}) {
     base.onLoad.call(this, options);
@@ -80,7 +82,7 @@ Page({
     this.__ownerWorkspacePaused=false;
     const restore=(key&&changed)||top?{area,scope:key,top:top||0}:null;
     if (restore) this.__ownerWorkspaceRestore=restore;
-    this.setData({ownerWorkspaceVisible:true,...(area==='home'?this.ownerHomeMonthPatch():{})},
+    this.setData({ownerWorkspaceVisible:true,...(area==='home'?this.ownerHomePeriodPatch():{})},
       restore?()=>this.restoreOwnerWorkspaceScroll(restore):undefined);
     if (area==='home') this.showOwnerHome();
   },
@@ -159,7 +161,7 @@ Page({
     if (next===current) {
       if (changed&&next==='home') {
         const restore=this.__ownerWorkspaceRestore={area:next,scope:key,top:0};
-        this.setData(this.ownerHomeMonthPatch(),()=>this.restoreOwnerWorkspaceScroll(restore));
+        this.setData(this.ownerHomePeriodPatch(),()=>this.restoreOwnerWorkspaceScroll(restore));
         this.showOwnerHome();
       }
       return true;
@@ -170,7 +172,7 @@ Page({
     this.__ownerWorkspaceRestore=restore;
     this.__navigationScrollTop=restore.top;
     const patch=this.ownerWorkspacePatch(next,ownerPanels,ownerHomeMounted);
-    if (next==='home') Object.assign(patch,this.ownerHomeMonthPatch());
+    if (next==='home') Object.assign(patch,this.ownerHomePeriodPatch());
     this.setData(patch,()=>this.restoreOwnerWorkspaceScroll(restore));
     if (next==='home') this.showOwnerHome();
     return true;
@@ -210,31 +212,33 @@ Page({
     if (state?.status==='loading'||state?.refreshing) this.setData({platformTodos:{...state,
       status:state.status==='loading'?'idle':state.status,refreshing:false}});
   },
-  ownerHomeMonthPatch() {
-    const period=Dashboard.period(scope()), changed=this.platPeriod&&this.platPeriod!==period;
+  ownerHomePeriodPatch() {
+    const period=Home.currentPeriod(), day=OwnerPeriod.request(this.data.ownerRange).asOf;
+    if(this.__ownerDay===day&&this.platPeriod===period)return {};
+    this.__ownerDay=day;
     this.platPeriod=period;
-    const patch={periodText:Dashboard.monthLabel(period),latestPeriod:Home.currentPeriod()};
-    if (changed) {
-      this.cashRequest=null;this.reviewRequest=null;
-      // 部门月选择共享，但快照不能跨月。切回首页和清理在同一帧提交。
-      Object.assign(patch,emptyFinance(),{board:Dashboard.metrics(),overviewError:'',overviewLoading:false});
-      if (this.data.desk) patch['desk.period']=period;
-    }
-    return patch;
+    this.__ownerToday=this.__ownerResult=this.__ownerDue=null;
+    this.financeCurrentReady=false;
+    this.cashRequest=this.reviewRequest=this.ownerRangeRequest=null;
+    return {...emptyFinance(), board:Dashboard.homeMetrics(), ownerWindow:null,overviewError:'',
+      ownerRangeLoading:false,ownerRangeError:'',...(this.data.desk?{'desk.period':period}:{})};
   },
   showOwnerHome() {
     base.onShow.call(this);
-    this.reloadFinance();
+    if(this.data.homeFinanceTab==='ledger')this.reloadFinance();
+    else this.loadOwnerPeriod();
   },
   cancelOwnerReads() {
-    this.cashRequest = null;
+    this.cashRequest=this.reviewRequest=this.ownerRangeRequest=null;
     base.cancelOwnerReads.call(this);
   },
   resetOwnerScope(key) {
     base.resetOwnerScope.call(this,key);
-    this.platPeriod = Dashboard.period(key);
-    this.setData({...emptyFinance(), board:Dashboard.metrics(), periodText:Dashboard.monthLabel(this.platPeriod),
-      projectStatus:[], overviewError:'', expandedFunds:false});
+    this.__ownerToday=this.__ownerResult=this.__ownerDue=null;
+    this.financeCurrentReady=false;
+    this.platPeriod=Home.currentPeriod();this.__ownerDay=OwnerPeriod.request('month').asOf;
+    this.setData({...emptyFinance(), board:Dashboard.homeMetrics(), ownerRange:'month',ownerWindow:null,ownerRangeLoading:false,
+      ownerRangeError:'',overviewLoading:false,projectStatus:[], overviewError:'', expandedFunds:false});
   },
   refreshPlatView() {
     base.refreshPlatView.call(this);
@@ -250,65 +254,118 @@ Page({
       if (current()) this.setData({projectStatus:statuses(list)});
     }).catch(error => { if (current() && denied(error)) this.invalidateOwnerAccess(error); });
   },
-  month(e) {
-    const value = Dashboard.period(scope(), e.detail.value);
-    if (value === this.platPeriod) return;
-    this.cashRequest = null;
-    this.setData({...emptyFinance(), board:Dashboard.metrics(), periodText:Dashboard.monthLabel(value), overviewError:''});
-    base.month.call(this, {detail:{value}});
-    this.reloadFinance();
+  changeOwnerRange(e) {
+    const range=e.currentTarget.dataset.range;
+    if (!OwnerPeriod.validRange(range)||range===this.data.ownerRange||this.data.ownerArea!=='home'||
+        this.__ownerHidden||this.ownerHomeScope!==scope()||!scope()) return;
+    const today=this.ownerHomePeriodPatch();
+    this.__ownerResult=null;
+    this.ownerRangeRequest=this.cashRequest=this.reviewRequest=null;
+    this.setData({...today,ownerRange:range,ownerWindow:null,financeWindow:null,profitReview:null,
+      board:Dashboard.homeMetrics(this.__ownerToday,null,this.__ownerDue),finance:Dashboard.financeSummary(),
+      ownerRangeError:'',cashError:'',moreBusy:false,moreError:''});
+    return this.data.homeFinanceTab==='ledger'?this.reloadFinance(true):this.loadOwnerPeriod(false);
   },
   overview(e) {
-    const {month,result,clear,error,loading} = e.detail;
-    if (this.__ownerHidden || month !== this.platPeriod || scope() !== this.ownerHomeScope) return;
-    this.setData({overviewError:error, overviewLoading:loading, ...((clear || result) ? {board:Dashboard.metrics(result, month)} : {})});
+    const {month,result,clear,error,loading}=e.detail;
+    if (this.__ownerHidden||month!==this.platPeriod||scope()!==this.ownerHomeScope) return;
+    if(clear&&!result) this.__ownerToday=null;
+    if(result) this.__ownerToday=result;
+    this.setData({overviewError:error,overviewLoading:loading,
+      board:Dashboard.homeMetrics(this.__ownerToday,this.__ownerResult,this.__ownerDue)});
+  },
+  async loadOwnerPeriod(refreshCurrent=true) {
+    const key=scope();
+    if (!key||key!==this.ownerHomeScope||this.__ownerHidden||this.data.ownerArea!=='home')return;
+    this.setData(this.ownerHomePeriodPatch());
+    const selected=OwnerPeriod.request(this.data.ownerRange), includeCurrent=refreshCurrent||this.__ownerDue?.asOf!==selected.asOf;
+    const selection=JSON.stringify([key,selected.range,selected.asOf,includeCurrent]);
+    if(this.ownerRangeRequest?.selection===selection)return this.ownerRangeRequest.promise;
+    const request=this.ownerRangeRequest={scope:key,selection};
+    const current=()=>this.ownerReadCurrent('ownerRangeRequest',request)&&this.data.homeFinanceTab==='operating'&&
+      this.data.ownerRange===selected.range;
+    this.setData({ownerRangeLoading:true,ownerRangeError:''});
+    request.promise=OwnerPeriod.home(http,selected,includeCurrent).then(data=>{
+      if(!current())return;
+      this.__ownerResult=OwnerPeriod.readOverview(data,selected);
+      if(includeCurrent){
+        const metric=data.metrics.projectDueAmount, verified=this.__ownerResult.verified;
+        this.__ownerDue=OwnerPeriod.metric('projectDueAmount',metric,verified).known?{asOf:selected.asOf,metric,verified}:null;
+      }
+      this.setData({ownerWindow:this.__ownerResult.window,ownerRangeLoading:false,
+        board:Dashboard.homeMetrics(this.__ownerToday,this.__ownerResult,this.__ownerDue)});
+    }).catch(error=>{
+      if(!current())return;
+      if(OwnerPeriod.denied(error))return this.invalidateOwnerAccess(error);
+      this.__ownerResult=null;
+      if(includeCurrent)this.__ownerDue=null;
+      this.setData({ownerWindow:null,ownerRangeLoading:false,
+        board:Dashboard.homeMetrics(this.__ownerToday,null,this.__ownerDue),
+        ownerRangeError:OwnerPeriod.unavailable(error)?'当前服务暂不支持日周月年统计':'期间统计暂不可用'});
+    }).finally(()=>{if(this.ownerRangeRequest===request)this.ownerRangeRequest=null;});
+    return request.promise;
   },
   retryHome() {
     base.retryHome.call(this);
     this.selectComponent?.('#role-overview')?.load();
-    this.reloadFinance();
+    if(this.data.homeFinanceTab==='ledger')return this.reloadFinance();
+    return this.loadOwnerPeriod();
   },
   switchHomeFinanceTab(e) {
-    if (e.currentTarget.dataset.tab === this.data.homeFinanceTab) return;
+    if (e.currentTarget.dataset.tab===this.data.homeFinanceTab) return;
     base.switchHomeFinanceTab.call(this,e);
-    if (this.data.homeFinanceTab === 'ledger') this.reloadFinance();
-    else this.cashRequest = null;
+    if (this.data.homeFinanceTab==='ledger') {
+      this.ownerRangeRequest=null;this.setData({ownerRangeLoading:false,ownerRangeError:''});
+      return this.reloadFinance();
+    }
+    this.cashRequest=this.reviewRequest=null;
+    if (!this.__ownerResult)return this.loadOwnerPeriod();
   },
-  async reloadFinance() {
-    if (this.data.homeFinanceTab !== 'ledger' || !scope() || this.__ownerHidden) return;
-    const period = this.platPeriod, request = this.cashRequest = {period, scope:scope()};
-    const current = () => this.ownerReadCurrent('cashRequest',request);
-    const handle = (error,patch) => {
-      if (!current()) return;
-      if (denied(error)) this.invalidateOwnerAccess(error);
+  async reloadFinance(rangeOnly=false) {
+    if (this.data.homeFinanceTab!=='ledger'||!scope()||this.__ownerHidden) return;
+    this.setData(this.ownerHomePeriodPatch());
+    const period=this.platPeriod, selected=OwnerPeriod.request(this.data.ownerRange);
+    const request=this.cashRequest={period,scope:scope()};
+    const current=()=>this.ownerReadCurrent('cashRequest',request)&&this.data.ownerRange===selected.range;
+    const handle=(error,patch)=>{
+      if(!current())return;
+      if(denied(error))this.invalidateOwnerAccess(error);
       else this.setData(patch);
     };
-    this.setData({profitReview:null,cashLoading:true, cashError:'', projectError:'',moreBusy:false,moreError:''});
-    const cash = http.get(basePath+'/cash-overview',{period}).then(data => {
-      if (!current()) return;
-      if (data?.period !== period || !data.month) throw Error('收支月份不匹配');
-      this.setData({finance:Dashboard.financeSummary(data)});
-    }).catch(e => handle(e,{cashError:'月度收支加载失败',finance:Dashboard.financeSummary()}));
-    const due = Home.overduePage(period,1,current,true).then(data => {
-      if (!current() || !data) return;
-      const today = require('../../../utils/account').localDate();
-      const overdueRows = data.rows.map(row => ({
-        key:row.source_type+'-'+row.id, title:row.title,
-        days:Math.floor((Date.parse(today)-Date.parse(row.date))/86400000),
-        url:sourceUrl(row,'owner','dueReceipt',period,this.data.desk.actor.role),
-        ...Dashboard.amount(row.amount_cents ?? row.amount)
-      }));
-      this.setData({overdueRows});
-    }).catch(e => handle(e,{overdueRows:[],cashError:'到期待收明细加载失败'}));
-    const projects = Promise.resolve(this.__ownerHomeFlight?.projects).then(async () => {
-      if (!current()) return;
-      this.contributionSource = this.ownerProjects || [];
-      this.contributionPage = 1;
-      const contributions = await Promise.all(this.contributionSource.slice(0,3).map(readContribution));
-      if (current()) this.setData({contributions,projectError:contributions.some(item => item.failed) ? '部分项目核算加载失败' : ''});
-    }).catch(e => handle(e,{contributions:[],projectError:'项目核算加载失败'}));
-    await Promise.all([cash,due,projects]);
-    if (current()) this.setData({cashLoading:false});
+    this.setData({profitReview:null,cashLoading:true,cashError:'',projectError:'',moreBusy:false,moreError:'',
+      financeWindow:null,finance:Dashboard.financeSummary()});
+    const cash=http.get(basePath+'/cash-overview',OwnerPeriod.financeParams(selected)).then(data=>{
+      if(!current())return;
+      const financeWindow=OwnerPeriod.financeWindow(data,selected);
+      if(!data.month)throw Error('收支数据不完整');
+      this.setData({finance:Dashboard.financeSummary(data),financeWindow});
+    }).catch(e=>handle(e,{cashError:'期间财务数据暂不可用',financeWindow:null,finance:Dashboard.financeSummary()}));
+    // Finance pressure and project accounting stay on the present snapshot, independent of the pivot.
+    const loads=[cash];
+    if(rangeOnly!==true||!this.financeCurrentReady){
+      const due=Home.overduePage(period,1,current,true).then(data=>{
+        if (!current()||!data) return;
+        const today=require('../../../utils/account').localDate();
+        const overdueRows=data.rows.map(row=>({
+          key:row.source_type+'-'+row.id,title:row.title,
+          days:Math.floor((Date.parse(today)-Date.parse(row.date))/86400000),
+          url:sourceUrl(row,'owner','dueReceipt',period,this.data.desk.actor.role),
+          ...Dashboard.amount(row.amount_cents??row.amount)
+        }));
+        this.setData({overdueRows});
+      }).catch(e=>handle(e,{overdueRows:[],projectError:'到期待收明细加载失败'}));
+      const projects=Promise.resolve(this.__ownerHomeFlight?.projects).then(async()=>{
+        if(!current())return;
+        this.contributionSource=this.ownerProjects||[];
+        this.contributionPage=1;
+        const contributions=await Promise.all(this.contributionSource.slice(0,3).map(readContribution));
+        if(current()&&contributions.some(item=>item.failed))this.setData({projectError:'部分项目核算加载失败'});
+        if(current())this.setData({contributions});
+      }).catch(e=>handle(e,{contributions:[],projectError:'项目核算加载失败'}));
+      loads.push(Promise.all([due,projects]).then(()=>{if(current())this.financeCurrentReady=!this.data.projectError;}));
+    }
+    await Promise.all(loads);
+    if(current())this.setData({cashLoading:false});
   },
   async moreContributions() {
     const request = this.cashRequest;
@@ -337,33 +394,42 @@ Page({
     }
   },
   metric(e) {
-    const {key} = e.currentTarget.dataset;
-    if (this.ownerHomeScope !== scope()) return;
-    if (key === 'profit') {
-      if (this.data.finance.canReview) return this.reviewPage();
+    const {key}=e.currentTarget.dataset;
+    if(!scope()||this.ownerHomeScope!==scope()||this.__ownerHidden||this.data.ownerArea!=='home')return;
+    if(key==='profit'){
+      if(this.data.finance.canReview)return this.reviewPage();
       return wx.showModal({title:'经营利润 · 管理口径',showCancel:false,
-        content:this.data.periodText+'\n'+this.data.finance.explanation+'\n\n按结项确认月计入项目贡献利润，修订只计差额。扣除当月未计入项目的公司费用，按原应付业务日归月。'});
+        content:(this.data.financeWindow?.label||'期间金额未核实')+'\n'+this.data.finance.explanation+
+          '\n\n项目贡献利润按结项确认日期计入，修订只计差额；公司费用按原应付业务日计入。'});
     }
-    if (['net','received','paid'].includes(key)) return this.openLedger(e);
-    nav.open(Home.detailUrl('owner',key,this.platPeriod)+(key === 'dueReceipt' ? '&overdue=1' : ''));
+    if(['net','received','paid'].includes(key))return this.openLedger(e);
+    if(OwnerPeriod.canReadKey(key)){
+      const window=key==='projectDueAmount'?this.__ownerDue&&OwnerPeriod.request(this.data.ownerRange,this.__ownerDue.asOf):this.data.ownerWindow;
+      const item=[...this.data.board.large,...this.data.board.business,...this.data.board.engineering].find(item=>item.key===key);
+      if(window&&item?.known)nav.open(OwnerPeriod.detailUrl(key,window));
+      return;
+    }
+    if(key==='materialDifference')return;
+    nav.open(Home.detailUrl('owner',key,this.platPeriod)+(key==='dueReceipt'?'&overdue=1':''));
   },
   closeReview() {
     this.reviewRequest = null;
     this.setData({profitReview:null});
   },
   async reviewPage(e) {
-    const cash = this.cashRequest, {canReview,reviewCount} = this.data.finance;
-    if (!cash || !this.ownerReadCurrent('cashRequest',cash) || !canReview || this.data.profitReview?.busy) return;
+    const cash = this.cashRequest, {canReview,reviewCount} = this.data.finance, window=this.data.financeWindow;
+    if (!cash || !window || !this.ownerReadCurrent('cashRequest',cash) || !canReview || this.data.profitReview?.busy) return;
     const pageSize = 5, pageNo = Number(e?.currentTarget?.dataset?.page ?? 1);
     if (!Number.isInteger(pageNo) || pageNo < 1 || (pageNo - 1) * pageSize >= reviewCount) return;
-    const period = this.platPeriod, request = this.reviewRequest = {};
-    const current = () => this.reviewRequest === request && this.ownerReadCurrent('cashRequest',cash) && period === this.platPeriod;
+    const request = this.reviewRequest = {};
+    const current = () => this.reviewRequest===request&&this.ownerReadCurrent('cashRequest',cash)&&this.data.financeWindow?.asOf===window.asOf&&this.data.financeWindow?.range===window.range;
     this.setData({profitReview:{busy:true}});
     try {
-      const result = await http.get(basePath+'/profit-review',{period,pageNo,pageSize});
+      const result = await http.get(basePath+'/profit-review',{...OwnerPeriod.financeParams(window),pageNo,pageSize});
       if (!current()) return;
+      OwnerPeriod.financeWindow(result,window);
       const remaining = reviewCount - (pageNo - 1) * pageSize;
-      if (result?.period !== period || result.pageNo !== pageNo || result.pageSize !== pageSize ||
+      if (result.pageNo !== pageNo || result.pageSize !== pageSize ||
         String(result.total) !== String(reviewCount) || !Array.isArray(result.list) ||
         result.list.length !== Math.min(pageSize,remaining)) throw Error('待核清单已变化');
       this.setData({profitReview:{rows:result.list.map(reviewRow),pageNo,more:remaining > pageSize}});
@@ -374,9 +440,8 @@ Page({
     }
   },
   openLedger(e) {
-    if (this.ownerHomeScope !== scope()) return;
-    const summary = e.currentTarget.dataset.view === 'summary';
-    nav.open('/pages/admin/cash-ledger/index?period='+this.platPeriod+(summary ? '' : '&view=entries'));
+    if (!scope()||this.ownerHomeScope!==scope()||this.data.homeFinanceTab!=='ledger'||!this.data.financeWindow) return;
+    nav.open(OwnerPeriod.ledgerUrl(e.currentTarget.dataset.view==='summary'?'summary':'entries',this.data.financeWindow));
   },
   showFunds() { this.setData({expandedFunds:!this.data.expandedFunds}); },
   department(e) { if (!this.data.ownerWorkspaceAccess&&this.data.ownerArea==='home') this.selectComponent?.('#owner-navigation')?.go(e); }
