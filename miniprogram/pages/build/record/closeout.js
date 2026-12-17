@@ -87,7 +87,13 @@ function view(project, plans, installments, base, own, openRectifications) {
 
 function validate(action, form, project, today) {
   if (action === 'archive') return '';
-  if (action === 'settle') return String(form.note || '').trim() ? '' : '请填写结算确认说明';
+  if (action === 'settle') {
+    if (!project.delivery?.date) return '请核对交付日期';
+    if (!form.date) return '请选择结算日期';
+    if (form.date < project.delivery.date) return '结算日期不能早于交付日期';
+    if (form.date > today) return '结算日期不能晚于今天';
+    return String(form.note || '').trim() ? '' : '请填写结算确认说明';
+  }
   if (!form.date) return '请选择交付日期';
   if (form.date > today) return '交付日期不能晚于今天';
   const earliest = project.plan.nodes.reduce((date, node) =>

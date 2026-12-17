@@ -339,9 +339,9 @@ test('工程和材料列表省略未选筛选，保留显式筛选和页码', as
   await h.open('/pages/build/home/index');
   assert.equal(Object.hasOwn(h.projectRequests[0],'status'),false,'原生 wx.request 会把显式 undefined 发成字符串');
   await h.open('/pages/build/projects/index');
-  assert.deepEqual(h.projectRequests.at(-1),{page:1,pageSize:50});
+  assert.deepEqual(h.projectRequests.at(-1),{projection:'cards',page:1,pageSize:50});
   await current().search({detail:{value:'合成关键词'}});
-  assert.deepEqual(h.projectRequests.at(-1),{page:1,pageSize:50,keyword:'合成关键词'});
+  assert.deepEqual(h.projectRequests.at(-1),{projection:'cards',page:1,pageSize:50,keyword:'合成关键词'});
   await h.open('/pages/build/projects/index?destination=materials');
   assert.deepEqual(h.materialRequests.at(-1),{state:'pending',page:1,pageSize:20,keyword:''});
   await h.open('/pages/build/projects/index?destination=materials&filter='+encodeURIComponent('在建'));
@@ -1792,4 +1792,179 @@ test('runtime-15: 工程列表闲置才退避，变更后恢复首轮，隐藏�
   await tick();assert.equal(page.data.cards.length,2);
   await tick();assert.equal(h.projectRequests.length-start,3);
   page.onHide();await tick();assert.equal(h.projectRequests.length-start,3);
+});
+
+// Server opt-in on the existing route: an old backend ignores projection and returns an array.
+function projectProjection(feed) {
+  const old=wx.request, calls=[];
+  wx.request=options=>{
+    if(!options.url.endsWith('/franchise/engineering/projects'))return old(options);
+    const {projection,page,pageSize,probe}=options.data;
+    if(!projection)return old(options);
+    calls.push(options.data);
+    const data=feed({projection,page,pageSize,probe});
+    setImmediate(()=>options.success({statusCode:200,data:{code:0,data}}));
+  };
+  return calls;
+}
+
+test('P5: 两个工程首页一次读取200个项目的摘要，空摘要不冒充零', async ()=>{
+  for(const role of ['engineer','boss']){
+    const h=await setup(role);
+    h.projects(Array.from({length:200},(_,i)=>({...rows[0],id:String(i+1)})));
+    const calls=projectProjection(()=>({total:200,active:141,pending:30,delivery:20,recent:rows[0]}));
+    await h.open(role==='engineer'?'/pages/build/home/index':'/pages/engineering/index');
+    assert.deepEqual(calls.map(c=>c.projection),['home']);
+    assert.equal(h.projectRequests.length,0);
+    const data=current().data;
+    if(role==='engineer'){
+      assert.deepEqual(data.eng.stats.map(s=>s.value),[141,30,20,200]);
+      assert.equal(data.eng.recent.name,rows[0].name);
+      assert.ok(data.eng.recent.url.includes('9007199254740993'));
+    }else assert.deepEqual([data.activeCount,data.pendingCount,data.deliveryCount,data.projectCount],[141,30,20,200]);
+  }
+  const h=await setup();projectProjection(()=>({total:200,pending:30}));
+  await h.open('/pages/build/home/index');
+  assert.equal(current().data.eng.loaded,false);
+  assert.ok(current().data.homeError);
+  assert.ok(current().data.eng.stats.every(item=>item.value==='—'));
+});
+
+test('P5: 四页快照只探测一次，节点进度变化即更新；追加遇漂移不能拼接旧页',async()=>{
+  const h=await setup();
+  let source=Array.from({length:201},(_,i)=>({...rows[0],id:String(i+1),completedNodes:1,totalNodes:2}));
+  let epoch=0;
+  const tag=n=>String(epoch*100+n).padStart(64,'0');
+  const calls=projectProjection(({page,pageSize,probe})=>{
+    const offset=(page-1)*pageSize;
+    return {previous:tag(page-1),revision:tag(page),items:probe?[]:source.slice(offset,offset+pageSize),hasMore:offset+pageSize<source.length};
+  });
+  await h.open('/pages/build/projects/index');
+  const page=current();
+  for(let p=2;p<=4;p++)await page.loadNextProjects();
+  assert.equal(page.data.cards.length,200);
+  const cards=page.data.cards;
+  const start=calls.length;
+  await page.refreshOnline(false,true);
+  assert.equal(calls.length-start,1);
+  assert.deepEqual([calls.at(-1).probe,calls.at(-1).page],[true,4]);
+  assert.equal(page.data.cards,cards,'未变化不要重绘');
+  source[176]={...source[176],completedNodes:2};epoch++;
+  await page.refreshOnline(false,true);
+  assert.equal(page.data.cards[176].progress,100);
+  source=[{...rows[1],id:'new'},...source];epoch++;
+  await page.loadNextProjects();
+  assert.equal(page.data.cards[0].id,'new');
+  assert.equal(page.data.cards.length,202);
+  assert.equal(new Set(page.data.cards.map(row=>row.id)).size,202);
+  assert.equal(page.data.hasMoreProjects,false);
+});
+
+test('P5: 旧服务首批数组不丢不重，跨版本途中不能混用两种分页',async()=>{
+  const h=await setup();
+  const source=Array.from({length:200},(_,i)=>({...rows[0],id:String(i+1)}));
+  h.projects(source);
+  await h.open('/pages/build/home/index');
+  assert.deepEqual(h.projectRequests.map(q=>q.page),[1,2,3]);
+  assert.equal(current().data.eng.projectCount,200);
+  const legacy=wx.request;
+  projectProjection(()=>({revision:'a'.repeat(64),items:source.slice(0,50),hasMore:true}));
+  await h.open('/pages/build/projects/index');
+  const page=current();
+  wx.request=legacy;
+  h.projects([{...rows[1],id:'new'},...source]);
+  await page.loadNextProjects();
+  assert.equal(page.data.cards.length,100);
+  assert.equal(page.data.cards[0].id,'new');
+  assert.equal(page.__projectRevision,'');
+});
+
+test('P5: 已知项目权限范围变化，首次重读失败也不能留旧卡片；恢复可再读',async()=>{
+  const h=await setup();
+  let mode='original';
+  projectProjection(({probe})=>mode==='broken'&&!probe?{}:{
+    revision:(mode==='original'?'a':'b').repeat(64),items:probe?[]:mode==='original'?rows:rows.slice(1),hasMore:false
+  });
+  await h.open('/pages/build/projects/index');
+  const page=current();
+  mode='broken';await page.refreshOnline(false,true);
+  assert.deepEqual(page.data.cards,[]);
+  assert.deepEqual(page.__platRows,[]);
+  assert.ok(page.data.error);
+  mode='recovered';await page.refreshOnline();
+  assert.equal(page.data.cards.length,2);
+  assert.equal(page.data.error,'');
+  const before=page.data.cards;
+  await page.refreshOnline();
+  assert.equal(page.data.cards,before);
+});
+
+test('P5: 静默探测已确认失效，加载更多抢占后重读失败仍清空旧行，迟到响应不能复活',async()=>{
+  const h=await setup();
+  const old=wx.request;
+  const source=Array.from({length:50},(_,i)=>({...rows[0],id:String(i+1)}));
+  const calls=[];
+  let mode='first',held;
+  wx.request=options=>{
+    if(!options.url.endsWith('/franchise/engineering/projects'))return old(options);
+    calls.push(options.data);
+    const success=data=>options.success({statusCode:200,data:{code:0,data}});
+    if(mode==='first')return setImmediate(()=>success({revision:'a'.repeat(64),items:source,hasMore:true}));
+    if(mode==='malformed')return setImmediate(()=>success({}));
+    if(mode==='unknown'||mode==='supersede')return setImmediate(()=>options.success({statusCode:503,data:{code:503,msg:'暂时无法读取'}}));
+    if(options.data.probe)return setImmediate(()=>success({revision:'b'.repeat(64),items:[],hasMore:false}));
+    if(mode==='hold'){held=success;return;}
+    return setImmediate(()=>success({revision:'c'.repeat(64),items:rows,hasMore:false}));
+  };
+  await h.open('/pages/build/projects/index');
+  const page=current();
+  mode='unknown';await page.refreshOnline(false,true);
+  mode='malformed';await page.refreshOnline(false,true);
+  assert.equal(page.data.cards.length,50,'首次探测网络错误，不等于已知范围变化');
+  assert.equal(page.data.error,'');
+  mode='hold';
+  const quiet=page.refreshOnline(false,true);await flush();
+  assert.ok(held,'静默读取已进入新版本的首屏');
+  page.open({currentTarget:{dataset:{id:page.data.cards[0].id}}});
+  await flush();assert.equal(current(),page,'新版本尚未到达，旧项目不可点开');
+  mode='supersede';await page.loadNextProjects();
+  assert.equal(page.data.cards.length,0,'不能继续点击已从当前权限范围移除的旧项目');
+  assert.deepEqual(page.data.visibleCards,[]);
+  assert.deepEqual(page.__platRows,[]);
+  assert.equal(page.data.hasMoreProjects,false);
+  assert.equal(page.data.projectRequestPending,false);
+  assert.ok(page.data.error);
+  assert.equal(calls.at(-1).page,1,'已知旧前缀失效时不得继续追加');
+  held({revision:'b'.repeat(64),items:rows.slice(1),hasMore:false});await quiet;
+  assert.deepEqual(page.data.cards,[]);
+  mode='retry';await page.refreshOnline();
+  assert.equal(page.data.cards.length,3);
+  assert.equal(page.data.error,'');
+});
+
+test('P5: 静默重读失败后自动恢复时只清除当前列表自己的错误',async()=>{
+  const h=await setup();
+  let revision='a',broken=false;
+  projectProjection(({probe})=>broken&&!probe?{}:{
+    revision:revision.repeat(64),items:probe?[]:revision==='a'?rows:rows.slice(1),hasMore:false
+  });
+  await h.open('/pages/build/projects/index');
+  const page=current();
+  revision='b';broken=true;await page.refreshOnline(false,true);
+  assert.ok(page.data.error);
+  assert.deepEqual(page.data.cards,[]);
+  broken=false;await page.refreshOnline(false,true);
+  assert.equal(page.data.cards.length,2);
+  assert.equal(page.data.error,'','无需手动刷新才能消除列表读取错误');
+  await page.refreshOnline(false,true);
+  assert.equal(page.data.error,'','后续无变化探测不再遗留错误');
+
+  revision='c';broken=true;await page.refreshOnline(false,true);
+  assert.ok(page.data.error);
+  page.setData({error:'请核对合同建档信息'});
+  broken=false;await page.refreshOnline(false,true);
+  assert.equal(page.data.cards.length,2);
+  assert.equal(page.data.error,'请核对合同建档信息','不能吞掉后写入的非列表错误');
+  await page.refreshOnline(false,true);
+  assert.equal(page.data.error,'请核对合同建档信息');
 });

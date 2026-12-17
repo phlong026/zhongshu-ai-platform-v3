@@ -8,6 +8,39 @@ const statuses={'在建':'IN_PROGRESS','待开工':'PENDING_START','待交付':'
 const {routeValue}=require('../../../utils/view-container');
 const scope=require('../workspace-scope');
 const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,403,1103000002].includes(Number(code)));
+// 同一次读取仅在各页前缀一致时替换当前视图。遇到重排、换服务版本，最多从头重试一次。
+async function readWindow(status,keyword,last,prior,alive,invalidate){
+ const read=(page,probe=false)=>P.api.projects.pageChunk(status,keyword,page,pageSize,'cards',probe);
+ const valid=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+ if(prior.probe&&prior.revision){
+  const check=await read(last,true);
+  if(!alive())return;
+  if(!Array.isArray(check)&&(!valid(check?.revision)||typeof check.hasMore!=='boolean'||!Array.isArray(check.items)||check.items.length))throw Error('项目版本校验失败，请刷新重试');
+  if(check?.revision===prior.revision&&check.hasMore===prior.more)return {unchanged:true,rows:prior.rows,page:last,more:prior.more,revision:prior.revision};
+  invalidate();
+ }
+ for(let attempt=0;attempt<2;attempt++){
+  const append=prior.append&&!attempt;
+  const rows=append?prior.rows.slice():[],seen=new Set(rows.map(row=>String(row.id)));
+  let revision=append?prior.revision:'';
+  for(let page=append?last:1;page<=last;page++){
+   const result=await read(page);
+   if(!alive())return;
+   const legacy=Array.isArray(result),batch=legacy?result:result?.items;
+   if(!Array.isArray(batch)||batch.length>pageSize||!legacy&&(!valid(result.revision)||typeof result.hasMore!=='boolean'
+      ||result.hasMore&&batch.length!==pageSize))throw Error('项目列表不完整，请刷新重试');
+   if(page>1&&(legacy?!!revision:!revision||result.previous!==revision))break;
+   revision=legacy?'':result.revision;
+   const before=rows.length;
+   for(const row of batch)if(!seen.has(String(row.id))){seen.add(String(row.id));rows.push(row);}
+   if(!legacy&&rows.length-before!==batch.length)break;
+   const more=legacy?batch.length===pageSize&&rows.length>before:result.hasMore;
+   if(!more||page===last)return {rows,page,more,revision};
+  }
+  invalidate();
+ }
+ throw Error('项目列表已变化，请刷新重试');
+}
 module.exports={
  data:{ allowed:false,canCreate:false,readOnly:true,hasMoreProjects:false,allCount:0,taskCount:0,moreSelected:false,platEng:false,projectRequestPending:false,navigationIndex:8,filter:'全部',keyword:'',destination:'',selectedLabel:'',mode:'',cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],error:'',loading:true,filters:['全部','在建','待交付'],creating:false,createForm:createForm(),filingRows:[],filingSelected:null,filingMode:'',filingKeyword:'',busy:false},
  applyProjectEntry(o={}){
@@ -16,7 +49,7 @@ module.exports={
   const mode=o.mode==='tasks'||(o.mode==='filing'&&!destination)?o.mode:'';
   this.setData({filter:routeValue(o.filter)||(destination==='prepare'?'待开工':'全部'),destination,selectedLabel:labels[destination]||'',navigationIndex:destination==='materials'?9:8,mode});
  },
- showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__platRows=[];this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
+ showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__projectReadError=null;this.__platRows=[];this.__projectStale=false;this.__projectRevision='';this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
   if(this.data.creating&&this.data.filingMode==='loading'&&!this.__filingRequest)return this.searchFiling();
   },
  hideProjectList(){this.cancelProjectSearch();this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.__filingRequest=null;this.setData({projectRequestPending:false});},
@@ -39,7 +72,7 @@ module.exports={
   this.__projectsVisited=true;
   // Invalidate the previous read immediately, not at the end of the debounce window.
   this.__projectLoadGen=(this.__projectLoadGen||0)+1;
-  this.__projectFlight=null;
+  this.__projectFlight=null;this.__projectReadError=null;
   this.setData({...patch,expandedProjects:false,projectRequestPending:true,error:'',hasMoreProjects:false,
     ...(this.data.cards.length?{cards:[],visibleCards:[]}:{}),
     moreSelected:!this.data.filters.includes(patch.filter||this.data.filter)});
@@ -98,11 +131,14 @@ module.exports={
  },
  loadNextProjects(){if(this.data.hasMoreProjects)return this.refreshOnline(true);},
  toggleProjects(){this.setData({expandedProjects:!this.data.expandedProjects});this.applyProjectFilters();},
- open(e){const d=e.currentTarget.dataset;if(d.url){navigate({url:d.url});return;}const p=this.data.cards.find(p=>p.id===d.id);if(!p)return this.refresh();
+ open(e){
+  if(this.__projectStale){if(!this.__projectFlight)return this.refresh();return;}
+  const d=e.currentTarget.dataset;if(d.url){navigate({url:d.url});return;}const p=this.data.cards.find(p=>p.id===d.id);if(!p)return this.refresh();
   const view=({prepare:'opening',schedule:'project',documents:'documents',payments:'payments',site:'site',inspection:'inspection',node:'inspection',materials:'materials'})[d.view||this.data.destination]||'overview';
   navigate({url:'/pages/build/record/index?id='+encodeURIComponent(String(p.id))+'&view='+view});},
  openCreate(){
   if(!this.data.canCreate)return;
+  this.__projectReadError=null;
   this.setData({creating:true,error:'',createForm:createForm(),filingMode:'loading',filingKeyword:'',filingRows:[],filingSelected:null});
   return this.searchFiling();
  },
@@ -189,27 +225,27 @@ module.exports={
   const flight={scope:identity,quiet,touch:this.__scrollTouch};this.__projectFlight=flight;if(!quiet)this.setData({projectRequestPending:true});
   try{
    const keyword=this.data.keyword.trim(),status=statuses[this.data.filter],query=JSON.stringify([status||'',keyword]);
-   const sameQuery=this.__projectQuery===query,append=next&&sameQuery;
+   flight.query=query;
+   // 失效属于已显示的列表，不属于某次请求。加载更多抢占静默刷新时，不能再试用旧前缀。
+   const sameQuery=this.__projectQuery===query,append=next&&sameQuery&&!this.__projectStale;
    // Read only the saved filter's previous depth, including rows below
    // a page-end anchor so the native viewport cannot clamp the target.
    const resume=!sameQuery&&this.data.expandedProjects&&this.__workspaceScroll?.[this.workspaceKey()];
-   const first=append?(this.__projectPage||1)+1:1;
-   const last=append?first:sameQuery?this.__projectPage||1:resume?.pages||1;
-   const rows=append?(this.__platRows||[]).slice():[],seen=new Set(rows.map(r=>String(r.id)));
-   let loadedPage=first,hasMoreProjects=false;
-   // Restore all previously loaded pages before replacing a visible snapshot.
-   for(let page=first;page<=last;page++){
-    const batch=await P.api.projects.pageChunk(status,keyword,page,pageSize);
-    if(!alive())return;
-    let fresh=0;
-    batch.forEach(row=>{if(!seen.has(String(row.id))){seen.add(String(row.id));rows.push(row);fresh++;}});
-    loadedPage=page;hasMoreProjects=batch.length===pageSize&&fresh>0;
-    if(!hasMoreProjects)break;
-   }
-   this.__platRows=rows;this.__projectPage=loadedPage;this.__projectQuery=query;
+   const last=append?(this.__projectPage||1)+1:sameQuery?this.__projectPage||1:resume?.pages||1;
+   const window=await readWindow(status,keyword,last,{
+    append,rows:this.__platRows||[],probe:!append&&sameQuery&&!this.__projectStale&&this.data.allowed,revision:this.__projectRevision||'',more:this.data.hasMoreProjects
+   },alive,()=>{this.__projectStale=true;});
+   if(!alive()||!window)return;
+   // 列表和合同建档共用错误条。只在相同任职、筛选重读成功后撤掉列表自己的提示。
+   const priorError=this.__projectReadError;
+   const recovered=priorError?.scope===identity&&priorError.query===query&&priorError.message===this.data.error;
+   this.__projectReadError=null;
+   if(quiet&&window.unchanged&&!recovered){this.__skipProjectTick=true;return;}
+   const hasMoreProjects=window.more;
+   this.__projectStale=false;this.__platRows=window.rows;this.__projectPage=window.page;this.__projectQuery=query;this.__projectRevision=window.revision;
    if(quiet){
     const moreChanged=hasMoreProjects!==this.data.hasMoreProjects;
-    const changed=this.applyProjectFilters({hasMoreProjects},flight.touch);
+    const changed=this.applyProjectFilters({hasMoreProjects,...(recovered?{error:''}:{})},flight.touch);
     this.__skipProjectTick=!changed&&!moreChanged;
     return;
    }
@@ -233,7 +269,14 @@ module.exports={
    if(!alive())return;
    const msg=P.errorText(e&&e.data?e.data:e);
    const unauthorized=denied(e);
+   if(this.__projectStale&&!unauthorized){
+    // 已明确旧列表过期（例如项目被移交），失败不可继续展示旧岗位数据。
+    this.__platRows=[];this.__projectStale=false;this.__projectRevision='';this.__projectQuery='';this.__projectPage=0;
+    this.__projectReadError={scope:identity,query:flight.query,message:msg};
+    this.applyProjectFilters({hasMoreProjects:false,error:msg,loading:false},flight.touch);return;
+   }
    if(quiet&&!unauthorized)return;
+   this.__projectReadError=null;
    if(!unauthorized&&(next||this.data.allowed)){this.setData({error:msg,loading:false});return;}
    if(unauthorized){this.clearWorkspaceAccess();this.setData({error:msg});return;}
    this.__platRows=[];
@@ -241,7 +284,11 @@ module.exports={
    this.setData({error:msg,cards:[],visibleCards:[],incoming:[],tasks:[],allCount:0,hasMoreProjects:false,taskCount:0,loading:false});
    wx.showToast({title:msg,icon:'none'});
   }finally{
-   if(this.__projectFlight===flight){this.__projectFlight=null;if(!quiet&&!this.__disposed&&scope()===identity)this.setData({projectRequestPending:false});}
+   if(this.__projectFlight===flight){
+    if(this.__projectStale)this.__projectsVisited=false;
+    this.__projectFlight=null;
+    if(!quiet&&!this.__disposed&&scope()===identity)this.setData({projectRequestPending:false});
+   }
   }
  },
  async submitCreateOnline(){ // API 态新建（查重 1_115_000_008 → 文案提示）
