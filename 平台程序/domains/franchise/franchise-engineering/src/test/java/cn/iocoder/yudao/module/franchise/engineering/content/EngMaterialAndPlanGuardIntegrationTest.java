@@ -1768,7 +1768,16 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var response = as(engineer, () -> controller.deliver(projectId, body, idem()));
         assertThat(response.getCode()).isEqualTo(1115000009);
         assertThat(response.getData()).containsEntry("code", response.getCode()).containsEntry("msg", response.getMsg());
-        var gaps = (List<?>) response.getData().get("blockers");
+        // The fixture has a customer with an active agreement, but the project has not selected it.
+        // Keep every original blocker and add a non-monetary request to verify this project's source.
+        var unresolved = (List<?>) response.getData().get("blockers");
+        assertThat(unresolved).hasSize(4);
+        assertThat(unresolved.get(3)).isEqualTo(Map.of("kind","payment-review","name","请核对原施工合同及付款计划"));
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=? WHERE id=?",Config.ACTIVE_CONTRACT_ID.get(),projectId);
+        var linked = as(engineer, () -> controller.deliver(projectId, body, idem()));
+        assertThat(linked.getCode()).isEqualTo(1115000009);
+        var gaps = (List<?>) linked.getData().get("blockers");
+        assertThat(gaps).isEqualTo(unresolved.subList(0,3));
         assertThat(gaps).hasSize(3);
         assertThat(((Map<?, ?>) gaps.get(0)).get("kind")).isEqualTo("start");
         assertThat(((Map<?, ?>) gaps.get(1)).get("nodeId")).isEqualTo(Long.toString(nodeId));
