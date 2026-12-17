@@ -2152,7 +2152,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat((BigDecimal) onlyMaterialSummaryLine().get("remaining")).isEqualByComparingTo("3.875");
         var exact = new EngMaterialService.ArrivalCommand(null, new BigDecimal("3.875"), new BigDecimal("3.875"),
                 "OK", "exact-" + supplyId, proof, null, null, null);
-        as(engineer, () -> materialsService.arrival(engineer, supplyId, exact, idem()));
+        legacyUnlinkedArrival(supplyId, exact);
         // A new request key for the same transaction must identify the original receipt even when no balance remains.
         assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId, exact, idem())))
                 .isInstanceOfSatisfying(ServiceException.class, e -> assertThat(e.getCode()).isEqualTo(1115000005))
@@ -2237,7 +2237,7 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         jdbc.update("UPDATE fr_eng_supply SET supplier='供应商', unit_price_cents=1000, basis='原凭据' WHERE material_id=?", materialId);
         var last = new EngMaterialService.ArrivalCommand(null, BigDecimal.valueOf(4), BigDecimal.valueOf(4),
                 "OK", "last-" + primary, photo, null, null, null);
-        as(engineer, () -> materialsService.arrival(engineer, primary, last, idem()));
+        legacyUnlinkedArrival(primary, last);
         assertThat(onlyMaterialSummaryLine()).containsEntry("qualityPending", true).containsEntry("materialState", "confirm");
         assertThat(pageItems(engineer, "received", 1, 20)).isEmpty();
         assertThat(pageItems(engineer, "confirm", 1, 20)).hasSize(2).allSatisfy(row -> {
@@ -2490,9 +2490,8 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                         "REJECTED", txn, proof, null, "", null), idem()));
         long receipt = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND transaction_no=?",
                 Long.class, supplyId, txn);
-        as(engineer, () -> materialsService.arrival(engineer, supplyId,
-                new EngMaterialService.ArrivalCommand(null, BigDecimal.TEN, BigDecimal.TEN,
-                        "OK", "accepted-full-" + supplyId, proof, null, "", null), idem()));
+        legacyUnlinkedArrival(supplyId, new EngMaterialService.ArrivalCommand(null, BigDecimal.TEN, BigDecimal.TEN,
+                "OK", "accepted-full-" + supplyId, proof, null, "", null));
         var row = onlyMaterialSummaryLine();
         assertThat(row).containsEntry("qualityPending", true);
         assertThat((BigDecimal) row.get("received")).isEqualByComparingTo("10");
@@ -2518,9 +2517,8 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                         "REJECTED", txn, proof, null, "", null), idem()));
         long receipt = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND transaction_no=?",
                 Long.class, supplyId, txn);
-        as(engineer, () -> materialsService.arrival(engineer, another,
-                new EngMaterialService.ArrivalCommand(null, BigDecimal.TEN, BigDecimal.TEN,
-                        "OK", "accepted-sibling-" + another, proof, null, "", null), idem()));
+        legacyUnlinkedArrival(another, new EngMaterialService.ArrivalCommand(null, BigDecimal.TEN, BigDecimal.TEN,
+                "OK", "accepted-sibling-" + another, proof, null, "", null));
         assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId,
                 qualityCommand(receipt, "复验原批", proof), idem())))
                 .isInstanceOf(ServiceException.class).hasMessageContaining("超过计划数量");
@@ -2726,8 +2724,14 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         long reship = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE parent_receipt_id=?",
                 Long.class, original);
         // 单批欠 2、实补 3，原计划共 10，历史入口允许 6 ≤ 10。
-        as(engineer, () -> materialsService.arrival(engineer, supplyId, new EngMaterialService.ArrivalCommand(
-                reship, null, new BigDecimal("3"), "OK", "E02-X-" + supplyId, proof, null, null, null), idem()));
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId,
+                new EngMaterialService.ArrivalCommand(reship, null, new BigDecimal("3"), "OK",
+                        "E02-X-" + supplyId, proof, null, null, null), idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("原批待补");
+        jdbc.update("""
+                UPDATE fr_eng_supply_receipt SET actual_quantity=3, quality='OK', occurred_at=CURRENT_DATE,
+                    transaction_no=?, file_asset_id=?, author_user_id=? WHERE id=?
+                """, "E02-X-" + supplyId, proof, engineer.userId(), reship);
         jdbc.update("""
                 UPDATE fr_eng_supply_receipt SET actual_quantity=3.5, expected_quantity=3.5,
                     corrections='[{"from":"3","to":"3.5","reason":"旧原单"}]'::jsonb WHERE id=?
@@ -2970,6 +2974,19 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         var plans = (java.util.List<java.util.Map<String,Object>>) materialsService.summary(engineer, projectId, null).get("plans");
         return plans.stream().flatMap(x -> ((java.util.List<java.util.Map<String,Object>>) x.get("lines")).stream())
                 .filter(row -> row.get("materialId").equals(materialId)).findFirst().orElseThrow();
+    }
+
+    // New writes cannot take a reserved slot. Seed the inconsistent pre-upgrade row
+    // explicitly: the summary, duplicate and correction assertions still cover historical data.
+    private void legacyUnlinkedArrival(long supply, EngMaterialService.ArrivalCommand command) {
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supply, command, idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("原批次");
+        jdbc.update("""
+                INSERT INTO fr_eng_supply_receipt (id, company_id, project_id, supply_id, kind,
+                    transaction_no, occurred_at, file_asset_id, quality, actual_quantity, expected_quantity, author_user_id)
+                VALUES (?, ?, ?, ?, 'RECEIPT', ?, CURRENT_DATE, ?, 'OK', ?, ?, ?)
+                """, IDS.incrementAndGet(), store.orgId(), projectId, supply, command.transactionNo(),
+                command.fileAssetId(), command.actual(), command.expected(), engineer.userId());
     }
 
     private long insertArrivalForCorrection(String actual) {
@@ -3515,6 +3532,71 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payable)).isEqualTo(2000L);
         assertThatThrownBy(() -> as(ledgerFinance, () -> controller.terms(supplyId, terms, idem())))
                 .isInstanceOf(ServiceException.class).hasMessageContaining("复核");
+    }
+
+    @Test
+    void b06OrdinarySplitOnlyCountsEachDeliveryOnce() {
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        b06Record(null, 7, 7, "OK", "ordinary", proof);
+        b06Record(null, 3, 3, "OK", "second", proof);
+        b06AssertComplete(2);
+    }
+
+    @Test
+    void b06ShortDeliveryMustUseOriginalReshipAndNeverCreatesTwoReceiptsForTheSameDelivery() {
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        b06Record(null, 10, 7, "OK", "short", proof);
+        assertThatThrownBy(() -> b06Record(null, 3, 3, "OK", "wrong-new", proof))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("原批");
+        Long parent = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RESHIP'", Long.class, supplyId);
+        b06Record(parent, 0, 3, "OK", "reship", proof);
+        b06AssertComplete(2);
+    }
+
+    @Test
+    void b06PartialBatchCannotBorrowFromAnotherUnreceivedLot() {
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        b06Record(null, 6, 4, "OK", "short", proof);
+        Long parent = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RESHIP'", Long.class, supplyId);
+        assertThatThrownBy(() -> b06Record(parent, 0, 3, "OK", "over-lot", proof))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("原批");
+        b06Record(parent, 0, 2, "OK", "back", proof);
+        b06Record(null, 4, 4, "OK", "next", proof);
+        b06AssertComplete(3);
+    }
+
+    @Test
+    void b06ReplacementRechecksRejectedOriginalAndDoesNotCreateNewQuantityOrPayment() {
+        long proof = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        b06Record(null, 10, 10, "REJECTED", "rejected", proof);
+        assertThatThrownBy(() -> b06Record(null, 10, 10, "OK", "wrong-new", proof))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("原批");
+        Long original = jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RECEIPT'", Long.class, supplyId);
+        var resolve = new EngMaterialService.ArrivalCommand(null, null, null, null, null, null, null, null,
+                java.util.Map.of("receiptId", original.toString(), "fileAssetId", proof, "note", "换货复验"));
+        String key = idem();
+        for (int i = 0; i < 2; i++) as(engineer, () -> materialsService.arrival(engineer, supplyId, resolve, key));
+        assertThatThrownBy(() -> as(engineer, () -> materialsService.arrival(engineer, supplyId, resolve, idem())))
+                .isInstanceOf(ServiceException.class);
+        b06AssertComplete(1);
+    }
+
+    private void b06Record(Long parent, int expected, int quantity, String quality, String reference, long proof) {
+        var input = new EngMaterialService.ArrivalCommand(parent, expected == 0 ? null : BigDecimal.valueOf(expected),
+                BigDecimal.valueOf(quantity), quality, reference + "-" + supplyId, proof, null, null, null);
+        String key = idem();
+        for (int i = 0; i < 2; i++) as(engineer, () -> materialsService.arrival(engineer, supplyId, input, key));
+    }
+
+    private void b06AssertComplete(int rows) {
+        var line = onlyMaterialSummaryLine();
+        assertThat((BigDecimal) line.get("received")).isEqualByComparingTo("10");
+        assertThat((BigDecimal) line.get("remaining")).isZero();
+        assertThat((List<?>) line.get("receipts")).hasSize(rows);
+        assertThat((List<?>) line.get("pendingReships")).isEmpty();
+        assertThat(line).containsEntry("qualityPending", false);
+        assertThat(as(engineer, () -> planService.materialBlockers(engineer, projectId, nodeId))).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?", Long.class, supplyId)).isNull();
     }
 
     private long insertMaterial() {
