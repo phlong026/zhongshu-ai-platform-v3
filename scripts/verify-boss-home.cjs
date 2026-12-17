@@ -27,7 +27,7 @@ const evidence=(key,total=0,centsExact='0',extra={})=>({key,total,centsExact,mon
 const periodBoard=(request,metrics={})=>applyRange({metrics:{
   signed:evidence('signed',2,'350000'),customerNet:evidence('customerNet'),newCustomers:evidence('newCustomers'),visits:evidence('visits'),
   videoPublications:evidence('videoPublications',0,'0',{unit:'条',unclassifiedCount:0}),
-  ...((request.data||request).includeCurrent?{projectDueAmount:evidence('projectDueAmount',0,'0',{unit:'元'})}:{}),...metrics
+  ...((request.data||request).includeCurrent?{projectDueAmount:evidence('projectDueAmount',0,'0',{unit:'元',reviewCount:0})}:{}),...metrics
 }},request.data||request);
 const clickRange=(page,range)=>page.changeOwnerRange({currentTarget:{dataset:{range}}});
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
@@ -1392,7 +1392,7 @@ test('老板新统计缺证不报零：旧服务只保留当前预警，切岗�
     if(req.data.range==='day'){req.success({statusCode:404,data:{code:404,msg:'旧服务'}});return true;}
     if(req.data.range==='year'){
       cashSend(req,periodBoard(req.data,{videoPublications:evidence('videoPublications',0,'0',{unit:'条',unclassifiedCount:4}),
-        projectDueAmount:evidence('projectDueAmount',1,'0',{unit:'元'})}));return true;
+        projectDueAmount:evidence('projectDueAmount',0,'0',{unit:'元',reviewCount:2})}));return true;
     }
     held.push(req);
     return true;
@@ -1404,7 +1404,8 @@ test('老板新统计缺证不报零：旧服务只保留当前预警，切岗�
   await clickRange(h.page,'year');await flush();
   const video=h.page.data.board.business.find(r=>r.key==='videoPublications');
   assert.deepEqual([video.value,video.caption,video.known],['—','待核实',false]);
-  assert.equal(h.page.data.board.engineering[2].known,false);
+  assert.deepEqual([h.page.data.board.engineering[2].known,h.page.data.board.engineering[2].value,h.page.data.board.engineering[2].caption],
+    [false,'—','待核实 2 期']);
   const waiting=clickRange(h.page,'week');await flush();
   // Same authenticated session, but a different valid store/post.
   h.auth.savePosts([h.post,{...h.post,postId:'another-boss',orgId:'store-2'}]);
@@ -1456,9 +1457,13 @@ test('老板 PostgreSQL+MockMvc实录 → 首页周切换 → 发布/工程/资�
   const op=await h.runtime.currentPage();
   await (await op.$('button[data-key="projectDueAmount"]')).tap();await flush();
   active=getCurrentPages().at(-1);
-  assert.equal(active.data.metric.value,'70');
-  const item=active.data.rows[0];
-  assert.match(item.url,/type=receivable&id=9223372036854775801&range=week&asOf=2026-03-01$/);
+  assert.equal(active.data.metric.value,'970');
+  assert.equal(active.data.metric.reviewCount,1);
+  const item=active.data.rows.find(row=>row.id==='9223372036854775801');
+  const signing=active.data.rows.find(row=>row.id==='302');
+  assert.match(signing.url,/contractId=202&planVersion=2$/);
+  assert.ok(!signing.url.includes('projectId='));
+  assert.match(item.url,/type=receivable&id=9223372036854775801&range=week&asOf=2026-03-01&contractId=201&planVersion=2&projectId=11$/);
   await active.open({currentTarget:{dataset:{key:item.key}}});await flush();
   active=getCurrentPages().at(-1);
   assert.equal(active.data.row.id,'9223372036854775801');

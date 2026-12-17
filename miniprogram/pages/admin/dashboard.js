@@ -66,8 +66,6 @@ function homeMetrics(today,result,projectDue) {
   const building=current('building','在建项目','个'), delivery=current('toDeliver','待交付','个');
   const signedCount={...signed,label:'新增签约',value:signed.known?String(ranged.signed.total):'—',unit:signed.known?'单':''};
   const due=OwnerPeriod.metric('projectDueAmount',projectDue?.metric,projectDue?.verified);
-  const review=Home.metric('projectDueReview',items.projectDueReview,'owner');
-  if(due.known&&review.known&&Number(items.projectDueReview.total)>0)due.caption='已关联工程';
   return {...board,large:[signed,periodic('customerNet')],counts:[added,signedCount,building,delivery],
     business:[added,periodic('visits'),periodic('videoPublications'),current('handover','待移交','单')],
     engineering:[building,current('overdueNodes','逾期节点','个'),due,

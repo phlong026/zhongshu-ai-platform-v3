@@ -255,9 +255,9 @@ Page({
     }).catch(error => { if (current() && denied(error)) this.invalidateOwnerAccess(error); });
   },
   changeOwnerRange(e) {
-    const range=e.currentTarget.dataset.range;
+    const range=e.currentTarget.dataset.range,key=Workspace.scope();
     if (!OwnerPeriod.validRange(range)||range===this.data.ownerRange||this.data.ownerArea!=='home'||
-        this.__ownerHidden||this.ownerHomeScope!==scope()||!scope()) return;
+        this.__ownerHidden||!key||this.ownerHomeScope!==key) return;
     const today=this.ownerHomePeriodPatch();
     this.__ownerResult=null;
     this.ownerRangeRequest=this.cashRequest=this.reviewRequest=null;
@@ -275,7 +275,7 @@ Page({
       board:Dashboard.homeMetrics(this.__ownerToday,this.__ownerResult,this.__ownerDue)});
   },
   async loadOwnerPeriod(refreshCurrent=true) {
-    const key=scope();
+    const key=Workspace.scope();
     if (!key||key!==this.ownerHomeScope||this.__ownerHidden||this.data.ownerArea!=='home')return;
     this.setData(this.ownerHomePeriodPatch());
     const selected=OwnerPeriod.request(this.data.ownerRange), includeCurrent=refreshCurrent||this.__ownerDue?.asOf!==selected.asOf;
@@ -290,7 +290,8 @@ Page({
       this.__ownerResult=OwnerPeriod.readOverview(data,selected);
       if(includeCurrent){
         const metric=data.metrics.projectDueAmount, verified=this.__ownerResult.verified;
-        this.__ownerDue=OwnerPeriod.metric('projectDueAmount',metric,verified).known?{asOf:selected.asOf,metric,verified}:null;
+        const view=OwnerPeriod.metric('projectDueAmount',metric,verified);
+        this.__ownerDue=view.known||view.reviewCount?{asOf:selected.asOf,metric,verified}:null;
       }
       this.setData({ownerWindow:this.__ownerResult.window,ownerRangeLoading:false,
         board:Dashboard.homeMetrics(this.__ownerToday,this.__ownerResult,this.__ownerDue)});
@@ -322,10 +323,11 @@ Page({
     if (!this.__ownerResult)return this.loadOwnerPeriod();
   },
   async reloadFinance(rangeOnly=false) {
-    if (this.data.homeFinanceTab!=='ledger'||!scope()||this.__ownerHidden) return;
+    const key=Workspace.scope();
+    if (this.data.homeFinanceTab!=='ledger'||!key||key!==this.ownerHomeScope||this.__ownerHidden) return;
     this.setData(this.ownerHomePeriodPatch());
     const period=this.platPeriod, selected=OwnerPeriod.request(this.data.ownerRange);
-    const request=this.cashRequest={period,scope:scope()};
+    const request=this.cashRequest={period,scope:key};
     const current=()=>this.ownerReadCurrent('cashRequest',request)&&this.data.ownerRange===selected.range;
     const handle=(error,patch)=>{
       if(!current())return;
@@ -397,7 +399,8 @@ Page({
   },
   metric(e) {
     const {key}=e.currentTarget.dataset;
-    if(!scope()||this.ownerHomeScope!==scope()||this.__ownerHidden||this.data.ownerArea!=='home')return;
+    const actor=Workspace.scope();
+    if(!actor||this.ownerHomeScope!==actor||this.__ownerHidden||this.data.ownerArea!=='home')return;
     if(key==='profit'){
       if(this.data.finance.canReview)return this.reviewPage();
       return wx.showModal({title:'经营利润 · 管理口径',showCancel:false,
@@ -442,7 +445,8 @@ Page({
     }
   },
   openLedger(e) {
-    if (!scope()||this.ownerHomeScope!==scope()||this.data.homeFinanceTab!=='ledger'||!this.data.financeWindow) return;
+    const key=Workspace.scope();
+    if (!key||this.ownerHomeScope!==key||this.data.homeFinanceTab!=='ledger'||!this.data.financeWindow) return;
     nav.open(OwnerPeriod.ledgerUrl(e.currentTarget.dataset.view==='summary'?'summary':'entries',this.data.financeWindow));
   },
   showFunds() { this.setData({expandedFunds:!this.data.expandedFunds}); },

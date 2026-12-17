@@ -9,7 +9,7 @@ const queryIdentity=(page,scope=apiScope())=>JSON.stringify([scope,page.role,pag
  page.businessWindow?.range,page.businessWindow?.asOf,page.ownerWindow?.range,page.ownerWindow?.asOf]);
 const empty={rows:[],more:false,selected:null,note:'',saving:false,metric:null,noteText:'',showDefinition:false,lastSuccess:'',stale:false,ready:false,intervalLabel:''};
 const denied=error=>error?.postInvalid||[error?.code,error?.statusCode,error?.status].some(code=>[401,403,1103000002].includes(Number(code)));
-const dateSources={UNDATED:'未约定财务到期日',FINANCE_REGISTERED:'财务登记到期日',ENGINEERING_ESTIMATE:'工程节点估算到期日'};
+const dateSources={UNDATED:'未约定财务到期日',FINANCE_REGISTERED:'财务登记到期日',ENGINEERING_ESTIMATE:'工程节点估算到期日',CONTRACT_TRIGGER:'合同正式触发到期日'};
 function financeCaption(row,monthly) {
  const stages={SIGN_AFTER:'签约后',BASE_DONE:'基础完成',CAP_DONE:'封顶',START:'开工',TOPPING:'封顶'};
  const states={REGISTERED:'已登记',OPEN:'未结清',PARTIAL:'部分结清',PAID:'已付款',CANCELLED:'已取消',CONFIRMED:'已确认'};
@@ -92,11 +92,12 @@ Page({
     const projectOverviewOnly=oldReceivableView&&r.source_type==='project-receivable';
     const visible=projectOverviewOnly?{...r,stage_id:null,agreement_term_id:null,amount:null,amount_cents:null}:r;
     let url=business&&key==='customerNet'?Business.cashUrl(r,window):sourceUrl(r,role,key,period,post.roleCode,projectOverviewOnly);
-    if(owner&&url&&(key==='customerNet'||key==='projectDueAmount'))url+=OwnerPeriod.query(window);
+    if(owner&&url&&(key==='customerNet'||key==='projectDueAmount'))url+=OwnerPeriod.query(window)+(key==='projectDueAmount'?OwnerPeriod.dueQuery(r):'');
     return {...visible,key:r.source_type+':'+r.id,
      amountText:(visible.amount_cents??visible.amount)==null?'':Home.money(visible.amount_cents??visible.amount,false).value,
      dateSource:dateSources[r.date_source]||'',
-     ownerMeta:this.data.ownerMode?OwnerDisplay.detail(r,key,this.data.title,dateSources[r.date_source],result.monthly):'',
+     ownerMeta:this.data.ownerMode?(owner&&key==='projectDueAmount'&&!r.project_id?'未关联工程 · ':'')+
+       OwnerDisplay.detail(r,key,this.data.title,dateSources[r.date_source],result.monthly):'',
      url,
      action:projectOverviewOnly?'查看项目款项':r.source_type==='budget'?'核对预算':key==='materialPayableReview'||role==='owner'||(role==='business'&&['receipt','refund'].includes(r.source_type))?'查看原单':'进入办理'};
    });
